@@ -1,11 +1,13 @@
-//! QD-NEVPT2's functional E\[W\] = Σ_MN W_MN H_MN over a state average and
-//! its adjoint, SC's and PC's (`docs/nevpt2_gradient.md`, "The QD
-//! functional and its Lagrangian"): the port of `qd_arrays`,
-//! `qd_sc_energy`, `qd_pc_energy`, `qd_adjoint`, `qd_sc_adjoint` and
-//! `qd_pc_adjoint` (`cpp-final:src/nevpt2/gradient/qd.cpp`; its README's
-//! "SC-QD-NEVPT2: the functional E\[W\] and its adjoint" and PC's).
-//! [`builders`] builds every pair's inputs from `(h, B)` and the roots,
-//! which `sc_effective_hamiltonian` or `pc_effective_hamiltonian` walk;
+//! Computes QD-NEVPT2's functional E\[W\] = Σ_MN W_MN H_MN over a state
+//! average and its adjoint, SC's and PC's (`docs/nevpt2_gradient.md`, "The
+//! QD functional and its Lagrangian").
+//!
+//! It is the port of `qd_arrays`, `qd_sc_energy`, `qd_pc_energy`,
+//! `qd_adjoint`, `qd_sc_adjoint` and `qd_pc_adjoint`
+//! (`cpp-final:src/nevpt2/gradient/qd.cpp`; its README's "SC-QD-NEVPT2:
+//! the functional E\[W\] and its adjoint" and PC's). [`builders`] builds
+//! every pair's inputs from `(h, B)` and the roots, which
+//! `sc_effective_hamiltonian` or `pc_effective_hamiltonian` walk;
 //! [`qd_adjoint`] runs either walk backwards at H̄ = W and the builders
 //! after it, onto h̄, Λ, every root's ȳ and the weights' bars.
 //!
@@ -154,11 +156,13 @@ fn own_lens(a: usize) -> [usize; OWN_RUNS] {
     [a * a, a.pow(4), n6, n6, n6, 0, 0, 0, 0, 0]
 }
 
-/// The doubles of `arrays` and of `bars` [`qd_adjoint`] takes over `roots`
-/// roots: arrays, [`Functional::arrays_len`]'s shared arrays, each root's
-/// own RDMs and each ordered pair's transition dm1, dm2 and dm3; bars, the
-/// shared arrays' bars and each root's own RDMs'. [`builders`] takes the
-/// first.
+/// Returns the doubles of `arrays` and of `bars` [`qd_adjoint`] takes over
+/// `roots` roots.
+///
+/// They are: arrays, [`Functional::arrays_len`]'s shared arrays, each
+/// root's own RDMs and each ordered pair's transition dm1, dm2 and dm3;
+/// bars, the shared arrays' bars and each root's own RDMs'. [`builders`]
+/// takes the first.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -184,10 +188,13 @@ pub fn arrays_len(f: &Functional, roots: usize) -> (usize, usize) {
     (bars + pairs * transition_len(a), bars)
 }
 
-/// [`arrays_len`] over the streamed builders' layout, [`builders_streamed`]'
-/// and [`qd_adjoint_streamed`]'s: the shared arrays and their bars
-/// [`Functional::streamed_lens`]' in place of [`Functional::arrays_len`]'s,
-/// each root's own RDMs and each pair's transition ones as they are there.
+/// Returns [`arrays_len`]'s doubles over the streamed builders' layout,
+/// [`builders_streamed`]' and [`qd_adjoint_streamed`]'s.
+///
+/// They are the shared arrays and their bars
+/// [`Functional::streamed_lens`]' in place of
+/// [`Functional::arrays_len`]'s, each root's own RDMs and each pair's
+/// transition ones as they are there.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -278,14 +285,16 @@ fn own_scratch(
     Ok(adjoint.max(n_det + a.pow(4) + tile))
 }
 
-/// The `(device, pinned)` doubles of scratch [`qd_adjoint`] takes over
-/// CI vectors of `n_det` determinants, the walk's `walk` beside it: the
-/// hand-off, held through the walk, and then the more of the walk's, the
-/// forward's ([`Functional::builders_scratch`]) and the reverse's (the
-/// builders' adjoints and `rdm3_adjoint`'s with its two outputs), each at
-/// a tile of every determinant capped at the tile cap, never under one
-/// determinant's, and unfolded, as its callers declare no parity; pinned,
-/// the more of the walk's and [`Functional::adjoint_scratch`]'s.
+/// Returns the `(device, pinned)` doubles of scratch [`qd_adjoint`] takes
+/// over CI vectors of `n_det` determinants, the walk's `walk` beside it.
+///
+/// They are the hand-off, held through the walk, and then the more of the
+/// walk's, the forward's ([`Functional::builders_scratch`]) and the
+/// reverse's (the builders' adjoints and `rdm3_adjoint`'s with its two
+/// outputs), each at a tile of every determinant capped at the tile cap,
+/// never under one determinant's, and unfolded, as its callers declare no
+/// parity; pinned, the more of the walk's and
+/// [`Functional::adjoint_scratch`]'s.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -320,21 +329,22 @@ pub fn adjoint_scratch(
     Ok((handoff_len(f, n_det)? + rest, walk.1.max(pinned)))
 }
 
-/// [`adjoint_scratch`] over the streamed builders ([`qd_adjoint_streamed`],
-/// or [`qd_adjoint_streamed_seeds`] over `seeds` seeds) at `roots` roots,
-/// each declared `parity`: the forward's and the builders' adjoints'
+/// Returns [`adjoint_scratch`]'s doubles over the streamed builders
+/// ([`qd_adjoint_streamed`], or [`qd_adjoint_streamed_seeds`] over `seeds`
+/// seeds) at `roots` roots, each declared `parity`.
+///
+/// It takes the forward's and the builders' adjoints'
 /// [`Functional::streamed_scratch`]'s at `parity`, and a root's
-/// `rdm3_adjoint` there, in place of
-/// [`Functional::builders_scratch`]'s and [`Functional::adjoint_scratch`]'s,
-/// so without Λ's device symmetrization copy, a run of the whole core's
-/// rows at a time. The hand-off holds only every seed's ordered pairs'
-/// transition bars through the walk (`seeds roots (roots − 1)` of
-/// `n_act² + n_act⁴ + n_act⁶`) and folds them onto ȳ after it, in the
-/// walk's room: the more of the forward's, the reverse's, and the held
-/// bars beside the more of the walk's (at `seeds` seeds) and the fold's.
-/// The walk's four stage slots and their two host ends are the caller's,
-/// `fb_mrpt::integrals::streamed_scratch`'s each at any number
-/// of seeds.
+/// `rdm3_adjoint` there, in place of [`Functional::builders_scratch`]'s
+/// and [`Functional::adjoint_scratch`]'s, so without Λ's device
+/// symmetrization copy, a run of the whole core's rows at a time. The
+/// hand-off holds only every seed's ordered pairs' transition bars through
+/// the walk (`seeds roots (roots − 1)` of `n_act² + n_act⁴ + n_act⁶`) and
+/// folds them onto ȳ after it, in the walk's room: the more of the
+/// forward's, the reverse's, and the held bars beside the more of the
+/// walk's (at `seeds` seeds) and the fold's. The walk's four stage slots
+/// and their two host ends are the caller's,
+/// `fb_mrpt::integrals::streamed_scratch`'s each at any number of seeds.
 ///
 /// ```
 /// use fb_ci::rdm::Parity;
@@ -485,13 +495,14 @@ pub(super) fn reverse_dm3_onto(
     reversal_pass(gpu, a, 3, &*tmp, 1.0, to)
 }
 
-/// The tangent of [`reversed_f3`] at (I, J)'s `eri` and dm3 along
+/// Builds the tangent of [`reversed_f3`] at (I, J)'s `eri` and dm3 along
 /// `dot`, the directions of `eri`, dm3, f3ca and f3ac in that order: (J,
-/// I)'s f3ca and f3ac moved, into `to`, on `gpu`'s stream. The map is
-/// linear in the f3s and bilinear in `eri` and dm3, so each of its rows
-/// is summed once per operand, that operand's direction in its place and
-/// the point's in the others'; the f3s at the point are not read.
-/// `delta` is the `n_act²` identity; `scratch` holds
+/// I)'s f3ca and f3ac moved, into `to`, on `gpu`'s stream.
+///
+/// The map is linear in the f3s and bilinear in `eri` and dm3, so each of
+/// its rows is summed once per operand, that operand's direction in its
+/// place and the point's in the others'; the f3s at the point are not
+/// read. `delta` is the `n_act²` identity; `scratch` holds
 /// [`reversed_f3_scratch`]'s doubles, the forward's rows'. Enqueue-only.
 ///
 /// # Errors
@@ -566,9 +577,11 @@ pub fn reversed_f3_tangent<T: DeviceSliceMut<f64>>(
     Ok(())
 }
 
-/// The adjoint of [`reversed_f3`] at (I, J)'s `eri` and dm3: the bars
-/// `bar` of (J, I)'s f3ca and f3ac carried onto `onto`, the bars of
-/// (I, J)'s `eri`, dm3, f3ca and f3ac in that order, each added to, raw
+/// Runs the adjoint of [`reversed_f3`] at (I, J)'s `eri` and dm3, on
+/// `gpu`'s stream.
+///
+/// The bars `bar` of (J, I)'s f3ca and f3ac carried onto `onto`, the bars
+/// of (I, J)'s `eri`, dm3, f3ca and f3ac in that order, each added to, raw
 /// (`eri`'s unsymmetrized), on `gpu`'s stream. Each row's bar goes onto
 /// each of its operands but δ by the einsum's adjoint; the f3s at the
 /// point are not read. `delta` is the `n_act²` identity; `scratch` holds
@@ -917,13 +930,15 @@ fn build_forward(
     Ok(())
 }
 
-/// Every pair's inputs of E\[W\] over `weights.len()` roots, from `h_mo`
-/// (`Cᵀ h C`, `n_mo²` row-major), `b_mo` (B over every orbital,
-/// [`super::adjoint::BMo`], whole on gpu0 or on its host end) and the unit CI vectors `vectors` over `alpha`
-/// and `beta` in the full layout, root r at `[r n_det, (r + 1) n_det)`,
-/// each of the swap `parity` its caller declares (`rdm3`'s and
-/// `trans_rdm3`'s, `fb_ci::rdm::Parity`),
-/// into `arrays` on `gpu`'s stream (the module's "The functional"), its
+/// Builds every pair's inputs of E\[W\] over `weights.len()` roots from
+/// `h_mo`, `b_mo` and the unit CI vectors `vectors` into `arrays`, on
+/// `gpu`'s stream (the module's "The functional").
+///
+/// `h_mo` is `Cᵀ h C`, `n_mo²` row-major; `b_mo` is B over every orbital,
+/// [`super::adjoint::BMo`], whole on gpu0 or on its host end; `vectors`
+/// are over `alpha` and `beta` in the full layout, root r at `[r n_det,
+/// (r + 1) n_det)`, each of the swap `parity` its caller declares
+/// (`rdm3`'s and `trans_rdm3`'s, `fb_ci::rdm::Parity`). `arrays` takes its
 /// first [`arrays_len`] doubles, with `scratch` of
 /// [`Functional::builders_scratch`]'s doubles and a host end of its pinned
 /// ones. γ_SA is `Σ_r weights[r] γ_r`. It waits on the stream for ε_SA,
@@ -971,17 +986,19 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     )
 }
 
-/// [`builders`] with B_cv, B_vc and B_cc never on gpu0
+/// Runs [`builders`] with B_cv, B_vc and B_cc never on gpu0
 /// (`docs/nevpt2_gradient.md`, "What it holds"), as
-/// [`super::adjoint::builders_streamed`] is [`super::adjoint::builders`]:
+/// [`super::adjoint::builders_streamed`] is [`super::adjoint::builders`].
+///
 /// `b_mo` is B over every orbital on the host, `[p][q][Q]`, the shared
-/// arrays are [`super::adjoint::builders_streamed`]' over no state (the module's "The functional"),
-/// and `arrays` holds [`streamed_lens`]' first count. γ_SA's rebuild of g
-/// and ε adds ε's terms over B_cc and B_cv again a run of the whole core's
-/// rows at a time, the runs [`super::adjoint::builders_streamed`] took.
-/// [`QdBuilt::blocks`]' B_cv and B_vc are empty: a walk reads them
-/// streamed from B's host end ([`qd_adjoint_streamed`]). `scratch` and the
-/// host end hold [`Functional::streamed_scratch`]'s doubles.
+/// arrays are [`super::adjoint::builders_streamed`]' over no state (the
+/// module's "The functional"), and `arrays` holds [`streamed_lens`]' first
+/// count. γ_SA's rebuild of g and ε adds ε's terms over B_cc and B_cv
+/// again a run of the whole core's rows at a time, the runs
+/// [`super::adjoint::builders_streamed`] took. [`QdBuilt::blocks`]' B_cv
+/// and B_vc are empty: a walk reads them streamed from B's host end
+/// ([`qd_adjoint_streamed`]). `scratch` and the host end hold
+/// [`Functional::streamed_scratch`]'s doubles.
 ///
 /// # Errors
 /// [`builders`]', [`super::adjoint::builders_streamed`]' in place of
@@ -1287,20 +1304,21 @@ pub struct QdAdjoint<T> {
 /// ordered pair's transition bars, to take onto ȳ_bra and ȳ_ket.
 pub type Handoff<'h> = dyn FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status + 'h;
 
-/// E\[W\]'s adjoint (the module's "The reverse pass"): [`builders`] into
-/// `arrays` over the roots `vectors` at `weights`, then `walk`, a QD walk
-/// backwards at H̄ = W, over the [`QdBuilt`] arrays onto the bars it is
-/// handed, one [`EnergyBars`] a root (zeroed; root 0's the shared fields'
-/// and its own RDMs', every other root's its own RDMs' and empty shared
-/// fields), onto Λ at the frame's corner (`(lambda, frozen)`), and each
-/// transition pair's bars through the hand-off, with the host end and the
-/// scratch; then the builders backwards into `bars`, [`arrays_len`]'s
-/// second count. It writes, each overwritten, `h_bar` = h̄ (`n_mo²`),
-/// `lambda` = Λ (`n_aux n_mo²` in B_MO's layout), both symmetrized, and
-/// `y` = ȳ, `vectors`' layout, every root's raw and unprojected; it
-/// returns the walk's result, ε_SA, γ̄_SA and ⟨γ̄_SA, γ_r⟩ a root.
-/// `scratch` and the host end hold [`adjoint_scratch`]'s doubles at the
-/// walk's.
+/// Builds E\[W\]'s adjoint (the module's "The reverse pass").
+///
+/// It runs [`builders`] into `arrays` over the roots `vectors` at
+/// `weights`, then `walk`, a QD walk backwards at H̄ = W, over the
+/// [`QdBuilt`] arrays onto the bars it is handed, one [`EnergyBars`] a
+/// root (zeroed; root 0's the shared fields' and its own RDMs', every
+/// other root's its own RDMs' and empty shared fields), onto Λ at the
+/// frame's corner (`(lambda, frozen)`), and each transition pair's bars
+/// through the hand-off, with the host end and the scratch; then the
+/// builders backwards into `bars`, [`arrays_len`]'s second count. It
+/// writes, each overwritten, `h_bar` = h̄ (`n_mo²`), `lambda` = Λ (`n_aux
+/// n_mo²` in B_MO's layout), both symmetrized, and `y` = ȳ, `vectors`'
+/// layout, every root's raw and unprojected; it returns the walk's result,
+/// ε_SA, γ̄_SA and ⟨γ̄_SA, γ_r⟩ a root. `scratch` and the host end hold
+/// [`adjoint_scratch`]'s doubles at the walk's.
 ///
 /// SC's walk is
 /// [`sc_effective_hamiltonian_adjoint`](super::sc_adjoint::sc_effective_hamiltonian_adjoint)
@@ -1426,13 +1444,14 @@ where
     )
 }
 
-/// [`qd_adjoint`] with Λ on the host, never whole on gpu0, as
-/// [`super::adjoint::sc_adjoint_rows`] is [`super::adjoint::sc_adjoint`]:
-/// the walk and h2e's adjoint onto the builders' block bars over the
-/// frame, every bar onto `lambda` (`n_aux n_mo²` on the host, B_MO's
+/// Runs [`qd_adjoint`] with Λ on the host, never whole on gpu0, as
+/// [`super::adjoint::sc_adjoint_rows`] is [`super::adjoint::sc_adjoint`].
+///
+/// It runs the walk and h2e's adjoint onto the builders' block bars over
+/// the frame, every bar onto `lambda` (`n_aux n_mo²` on the host, B_MO's
 /// layout) a run of its orbital rows at a time, and each Λ_L symmetrized
-/// on the host. `scratch` and the host end hold one row of Λ,
-/// `n_mo n_aux`, too.
+/// on the host. `scratch` and the host end hold one row of Λ, `n_mo
+/// n_aux`, too.
 ///
 /// # Errors
 /// [`qd_adjoint`]'s, and `InvalidConfig` for a scratch or a host end under
@@ -1495,15 +1514,16 @@ where
     )
 }
 
-/// [`qd_adjoint`] at several W̄ in one walk: the builders once,
-/// then `walk`, the QD walk backwards over every seed, handed each seed's
-/// bar sets (as [`qd_adjoint`]'s, one a seed), its Λ target at the frame's
-/// corner and the seeded hand-off `(seed, bra, ket, [dm1, dm2, dm3])`, each
-/// seed's pairs folded onto its own ȳ; then each seed's builders backwards
-/// in turn. `outs` are each seed's h̄, Λ and ȳ, [`qd_adjoint`]'s three
-/// outputs; `bars` holds `outs.len()` times [`arrays_len`]'s second count.
-/// It returns each seed's [`QdAdjoint`], the walk's result the same in
-/// each. The walk is
+/// Runs [`qd_adjoint`] at several W̄ in one walk.
+///
+/// It runs the builders once, then `walk`, the QD walk backwards over
+/// every seed, handed each seed's bar sets (as [`qd_adjoint`]'s, one a
+/// seed), its Λ target at the frame's corner and the seeded hand-off
+/// `(seed, bra, ket, [dm1, dm2, dm3])`, each seed's pairs folded onto its
+/// own ȳ; then each seed's builders backwards in turn. `outs` are each
+/// seed's h̄, Λ and ȳ, [`qd_adjoint`]'s three outputs; `bars` holds
+/// `outs.len()` times [`arrays_len`]'s second count. It returns each
+/// seed's [`QdAdjoint`], the walk's result the same in each. The walk is
 /// [`sc_effective_hamiltonian_adjoint_seeds`](super::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds)
 /// or
 /// [`pc_effective_hamiltonian_adjoint_seeds`](super::pc_adjoint::pc_effective_hamiltonian_adjoint_seeds)
@@ -1586,11 +1606,13 @@ where
     Ok(each_seed(got))
 }
 
-/// [`qd_adjoint_seeds`] with Λ on the host, as [`qd_adjoint_rows`] is
-/// [`qd_adjoint`]: each seed's walk onto its own builders' block bars over
-/// the frame, its every bar onto its own `lambda` (`n_aux n_mo²` on the
-/// host, B_MO's layout). `scratch` and the host end hold one row of Λ,
-/// `n_mo n_aux`, too.
+/// Runs [`qd_adjoint_seeds`] with Λ on the host, as [`qd_adjoint_rows`] is
+/// [`qd_adjoint`].
+///
+/// It runs each seed's walk onto its own builders' block bars over the
+/// frame, its every bar onto its own `lambda` (`n_aux n_mo²` on the host,
+/// B_MO's layout). `scratch` and the host end hold one row of Λ, `n_mo
+/// n_aux`, too.
 ///
 /// # Errors
 /// [`qd_adjoint_seeds`]'.
@@ -1681,24 +1703,26 @@ fn each_seed<T: Clone>((walked, epsilon, each): Seeded<T>) -> Vec<QdAdjoint<T>> 
         .collect()
 }
 
-/// [`qd_adjoint_rows`] with B_cv, B_vc and B_cc never on gpu0
+/// Runs [`qd_adjoint_rows`] with B_cv, B_vc and B_cc never on gpu0
 /// (`docs/nevpt2_gradient.md`, "What it holds"), as
 /// [`super::adjoint::sc_adjoint_streamed`] is
-/// [`super::adjoint::sc_adjoint_rows`]: `b` is B's pinned host end with
-/// its resident pieces, as [`super::adjoint::sc_adjoint_streamed`]'s, the arrays are [`builders_streamed`]' and the bars
-/// [`streamed_lens`]' second count. The walk reads B_cv and B_vc from B's
-/// host end through the [`Streamed`] source it is handed, over the
-/// arrays' B_aa, B_ca and B_va, the first two of `stage`'s four device
-/// slots and its first pinned end (each slot and end
-/// `fb_mrpt::integrals::streamed_scratch`'s doubles); it adds
-/// onto the [`StreamedBars`] target it is handed, B_aa's, B_ca's and
-/// B_va's bars on gpu0 and B_cv's and B_vc's through the last two slots
-/// and the second end onto Λ's rows, flushed after the walk. `lambda` is
-/// Λ by its rows, as [`super::adjoint::sc_adjoint_streamed`]'s. The
-/// table's terms over B_cv and B_cc run backwards first, a run
-/// of the whole core's rows at a time, their bars on the run's B_cv and
-/// B_cc added onto Λ's rows; then everything is
-/// [`qd_adjoint_rows`]', B_cc's diagonal's bar added onto Λ's. Each transition pair's bars are held as the walk hands them
+/// [`super::adjoint::sc_adjoint_rows`].
+///
+/// `b` is B's pinned host end with its resident pieces, as
+/// [`super::adjoint::sc_adjoint_streamed`]'s, the arrays are
+/// [`builders_streamed`]' and the bars [`streamed_lens`]' second count.
+/// The walk reads B_cv and B_vc from B's host end through the [`Streamed`]
+/// source it is handed, over the arrays' B_aa, B_ca and B_va, the first
+/// two of `stage`'s four device slots and its first pinned end (each slot
+/// and end `fb_mrpt::integrals::streamed_scratch`'s doubles); it adds onto
+/// the [`StreamedBars`] target it is handed, B_aa's, B_ca's and B_va's
+/// bars on gpu0 and B_cv's and B_vc's through the last two slots and the
+/// second end onto Λ's rows, flushed after the walk. `lambda` is Λ by its
+/// rows, as [`super::adjoint::sc_adjoint_streamed`]'s. The table's terms
+/// over B_cv and B_cc run backwards first, a run of the whole core's rows
+/// at a time, their bars on the run's B_cv and B_cc added onto Λ's rows;
+/// then everything is [`qd_adjoint_rows`]', B_cc's diagonal's bar added
+/// onto Λ's. Each transition pair's bars are held as the walk hands them
 /// over and folded onto ȳ after it (the module's "The reverse pass", step
 /// 1). `scratch` and the host end hold [`streamed_scratch`]'s doubles at
 /// `weights.len()` roots and the walk's.
@@ -1775,21 +1799,23 @@ where
     )
 }
 
-/// [`qd_adjoint_streamed`] at several W̄ in one walk, as
-/// [`qd_adjoint_rows_seeds`] is [`qd_adjoint_rows`]: the streamed
-/// builders once, then `walk` over every seed, handed the [`Streamed`]
-/// source, each seed's bar sets and [`StreamedBars`] target, one a seed,
-/// and the seeded hand-off; then each seed's builders backwards onto its
-/// own h̄, Λ (by its rows) and ȳ (`outs`). Each of `stage`'s two bar slots
-/// is carved into `outs.len()` sub-slots, seed i's bars on B_cv and B_vc
-/// in the i-th of each, so the stage's device bytes are the same at any
-/// number of seeds; the source's two slots keep their length, each run of
-/// B_cv's or B_vc's rows uploaded once for every seed, and its runs and
-/// tiles are capped at a sub-slot's rows. The seeds' bars flush through
-/// the one second host end in turn. `bars` holds `outs.len()` times
-/// [`streamed_lens`]' second count; `scratch` and the host end hold
-/// [`streamed_scratch`]'s at `outs.len()` seeds and the walk's. It returns
-/// each seed's [`QdAdjoint`], the walk's result the same in each.
+/// Runs [`qd_adjoint_streamed`] at several W̄ in one walk, as
+/// [`qd_adjoint_rows_seeds`] is [`qd_adjoint_rows`].
+///
+/// It runs the streamed builders once, then `walk` over every seed, handed
+/// the [`Streamed`] source, each seed's bar sets and [`StreamedBars`]
+/// target, one a seed, and the seeded hand-off; then each seed's builders
+/// backwards onto its own h̄, Λ (by its rows) and ȳ (`outs`). Each of
+/// `stage`'s two bar slots is carved into `outs.len()` sub-slots, seed i's
+/// bars on B_cv and B_vc in the i-th of each, so the stage's device bytes
+/// are the same at any number of seeds; the source's two slots keep their
+/// length, each run of B_cv's or B_vc's rows uploaded once for every seed,
+/// and its runs and tiles are capped at a sub-slot's rows. The seeds' bars
+/// flush through the one second host end in turn. `bars` holds
+/// `outs.len()` times [`streamed_lens`]' second count; `scratch` and the
+/// host end hold [`streamed_scratch`]'s at `outs.len()` seeds and the
+/// walk's. It returns each seed's [`QdAdjoint`], the walk's result the
+/// same in each.
 ///
 /// # Errors
 /// [`qd_adjoint_streamed`]'s and [`qd_adjoint_seeds`]', and
@@ -2746,10 +2772,12 @@ fn uniform_fold_scratch(f: &Functional, n_det: usize, parity: Parity) -> Result<
     Ok(trace_scratch(f.counts.act)?.max(uniform_pair_fold_scratch(f, n_det, parity)?))
 }
 
-/// The doubles of scratch [`uniform_pair_fold`] takes over `n_det`
-/// determinants at `parity`: the more of the f3 reversal's adjoint's, the
-/// dm3 reversal's `n_act⁶` and, beside the bra's, the ket's and the
-/// integrals' bars, `trans_rdm3_f3_adjoint`'s tile under `f`'s cap.
+/// Returns the doubles of scratch [`uniform_pair_fold`] takes over `n_det`
+/// determinants at `parity`.
+///
+/// They are the more of the f3 reversal's adjoint's, the dm3 reversal's
+/// `n_act⁶` and, beside the bra's, the ket's and the integrals' bars,
+/// `trans_rdm3_f3_adjoint`'s tile under `f`'s cap.
 ///
 /// ```
 /// use fb_ci::rdm::Parity;
@@ -2780,12 +2808,13 @@ pub fn uniform_pair_fold_scratch(f: &Functional, n_det: usize, parity: Parity) -
         .max(reversed_f3_adjoint_scratch(a)?))
 }
 
-/// One unordered pair I < J of the uniform reverse folded onto its roots
-/// and the integrals (the module's "The uniform perturber space"), its
-/// pairs' dm1 and dm2 bars already in their dm3's: (J, I)'s f3 bars
-/// `theirs.1` and `theirs.2` by [`reversed_f3_adjoint`] at `eri` and
-/// (I, J)'s transition `dm3` onto `mine` (dm3, f3ca, f3ac) and `onto.2`,
-/// (J, I)'s dm3 bar `theirs.0` reversed onto `mine`'s, then `mine` by
+/// Folds one unordered pair I < J of the uniform reverse onto its roots
+/// and the integrals (the module's "The uniform perturber space").
+///
+/// Its pairs' dm1 and dm2 bars already in their dm3's: (J, I)'s f3 bars
+/// `theirs.1` and `theirs.2` by [`reversed_f3_adjoint`] at `eri` and (I,
+/// J)'s transition `dm3` onto `mine` (dm3, f3ca, f3ac) and `onto.2`, (J,
+/// I)'s dm3 bar `theirs.0` reversed onto `mine`'s, then `mine` by
 /// `trans_rdm3_f3_adjoint` at `vectors` (c_I, c_J, of the swap `parity`)
 /// onto `onto.0`, `onto.1` and `onto.2`, (tu|vw)'s bar raw. `onto` is
 /// added to; `mine` and `theirs.0` are consumed, and `scratch` holds
@@ -2890,16 +2919,19 @@ pub fn uniform_pair_fold(
     add(gpu, &eri_one, eri_out)
 }
 
-/// The `(device, pinned)` doubles of scratch [`qd_adjoint_uniform_streamed`]
-/// takes over `roots` roots of `n_det` determinants at `parity`, the
-/// uniform walk's `walk` beside it (`pc_adjoint::uniform_adjoint_scratch`'s):
-/// its front, held through the walk, every ordered pair's f3s and their
-/// bars, h1eff's and h2e's among them (`n (n − 1) (2 n_act² + 2 n_act⁴ +
-/// 5 n_act⁶)`), every other root's h1eff and h2e bars, the pairs' share of
-/// ȳ and the integrals' bar they collect, then [`streamed_scratch`]'s at one
-/// seed, its walk's room the more of the walk's, the f3s' build and the
-/// pairs' fold; pinned, the more of the walk's, [`streamed_scratch`]'s and
-/// the model space's energies' read of h2e.
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`qd_adjoint_uniform_streamed`] takes over `roots` roots of `n_det`
+/// determinants at `parity`.
+///
+/// The uniform walk's `walk` is beside it
+/// (`pc_adjoint::uniform_adjoint_scratch`'s). They are its front, held
+/// through the walk, every ordered pair's f3s and their bars, h1eff's and
+/// h2e's among them (`n (n − 1) (2 n_act² + 2 n_act⁴ + 5 n_act⁶)`), every
+/// other root's h1eff and h2e bars, the pairs' share of ȳ and the
+/// integrals' bar they collect, then [`streamed_scratch`]'s at one seed,
+/// its walk's room the more of the walk's, the f3s' build and the pairs'
+/// fold; pinned, the more of the walk's, [`streamed_scratch`]'s and the
+/// model space's energies' read of h2e.
 ///
 /// ```
 /// use fb_ci::rdm::Parity;
@@ -2944,9 +2976,11 @@ pub fn uniform_streamed_scratch(
     ))
 }
 
-/// Every ordered pair's transition f3ca and f3ac over the roots `vectors`
-/// (root r at `[r n_det, (r + 1) n_det)`, of the swap `parity`) into
-/// `f3s`, pair after pair in [`QdBuilt::pairs`]' order without its
+/// Builds every ordered pair's transition f3ca and f3ac over the roots
+/// `vectors` into `f3s`.
+///
+/// Root r is at `[r n_det, (r + 1) n_det)`, of the swap `parity`; the
+/// pairs come pair after pair in [`QdBuilt::pairs`]' order without its
 /// diagonal, over `qd`'s (tu|vw), the energy step's arithmetic
 /// (`docs/nevpt2.md`, "The uniform perturber space"): (I, J), I < J, by
 /// `trans_rdm3_f3`, its dm1, dm2 and dm3 dropped, and (J, I) by the f3
@@ -3017,9 +3051,11 @@ pub fn uniform_f3s(
     Ok(())
 }
 
-/// The model-space Hamiltonian over the n × n `pairs`, n × n row-major:
-/// `h_rs = ½ (a_rs + a_sr)`, `a_rs = ⟨h1eff − ½ K, dm1⟩ + ½ ⟨(tu|vw),
-/// dm2⟩` over pair (r, s)'s entry, `K_ps = Σ_k (pk|ks)` and dm2
+/// Returns the model-space Hamiltonian over the n × n `pairs`, n × n
+/// row-major.
+///
+/// It is `h_rs = ½ (a_rs + a_sr)`, `a_rs = ⟨h1eff − ½ K, dm1⟩ + ½
+/// ⟨(tu|vw), dm2⟩` over pair (r, s)'s entry, `K_ps = Σ_k (pk|ks)` and dm2
 /// `make_dm123`'s ⟨E_pq E_rs⟩, on the host through the host end:
 /// ⟨c_r|H|c_s⟩ less the core energy every root shares, which the uniform
 /// solve's h less its mean diagonal drops (`pc`'s "The uniform solve"),
@@ -3085,9 +3121,11 @@ fn exchange(h2e: &[f64], a: usize) -> Vec<f64> {
         .collect()
 }
 
-/// PC's uniform couplings backwards at H̄ = W (`docs/nevpt2.md`, "The
-/// uniform perturber space"): the raw partial derivatives of `Σ_MN W̄_MN
-/// C_MN`, C the couplings
+/// Runs PC's uniform couplings backwards at H̄ = W (`docs/nevpt2.md`, "The
+/// uniform perturber space").
+///
+/// They are the raw partial derivatives of `Σ_MN W̄_MN C_MN`, C the
+/// couplings
 /// [`pc_effective_hamiltonian_uniform`](super::qd::pc_effective_hamiltonian_uniform)
 /// gives for `pairs` (n × n row-major over `blocks` on gpu0, every entry
 /// given, a transition entry's f3ca and f3ac its pair's) at h
@@ -3096,8 +3134,8 @@ fn exchange(h2e: &[f64], a: usize) -> Vec<f64> {
 /// onto every pair's `bars` (n², the shared fields' and the orbital
 /// energies' onto the first's) and onto Λ (`lambda`), then h̄ whole
 /// through each h_rs onto the first's h1e and h2e bars and pair (r, s)'s
-/// dm1 and dm2 bars. Every bar is added onto.
-/// It returns the forward's n² elements. `scratch` and `host` hold
+/// dm1 and dm2 bars. Every bar is added onto. It returns the forward's n²
+/// elements. `scratch` and `host` hold
 /// `pc_adjoint::uniform_adjoint_scratch`'s doubles, and `host` `n_act⁴`
 /// besides; `info` and `host_info` one `i32` each.
 ///
@@ -3243,22 +3281,23 @@ where
         .collect()
 }
 
-/// [`qd_adjoint_streamed`] under the uniform perturber space
-/// (`docs/nevpt2.md`, "The uniform perturber space"): after the streamed
-/// builders, every ordered pair's f3s by [`uniform_f3s`] in the scratch's
-/// front, then `walk` over the n × n [`QdBuilt::uniform_pairs`] and one
-/// [`EnergyBars`] a pair (root r's own at `(r, r)`, the shared fields' on
-/// `(0, 0)`'s, each transition pair's dm1, dm2, dm3, f3ca and f3ac zeroed
-/// in the front with empty shared fields), with the [`Streamed`] source
-/// and the [`StreamedBars`] target; its walk is
-/// [`pc_effective_hamiltonian_uniform_adjoint`], `info` and `host_info`
-/// captured. Then each unordered pair I < J folded: both orders' dm1 and
-/// dm2 bars into their dm3's by the traces' adjoint, (J, I)'s f3 bars by
-/// the f3 reversal's adjoint and its dm3 bar by the dm3 reversal onto
-/// (I, J)'s, and (I, J)'s by `trans_rdm3_f3_adjoint` onto ȳ_I, ȳ_J and
-/// (tu|vw)'s bar, which goes onto h2e's; then [`qd_adjoint_streamed`]'s
-/// builders backwards. The outputs and the result are
-/// [`qd_adjoint_streamed`]'s; `scratch` and the host end hold
+/// Runs [`qd_adjoint_streamed`] under the uniform perturber space
+/// (`docs/nevpt2.md`, "The uniform perturber space").
+///
+/// It runs, after the streamed builders, every ordered pair's f3s by
+/// [`uniform_f3s`] in the scratch's front, then `walk` over the n × n
+/// [`QdBuilt::uniform_pairs`] and one [`EnergyBars`] a pair (root r's own
+/// at `(r, r)`, the shared fields' on `(0, 0)`'s, each transition pair's
+/// dm1, dm2, dm3, f3ca and f3ac zeroed in the front with empty shared
+/// fields), with the [`Streamed`] source and the [`StreamedBars`] target;
+/// its walk is [`pc_effective_hamiltonian_uniform_adjoint`], `info` and
+/// `host_info` captured. Then each unordered pair I < J folded: both
+/// orders' dm1 and dm2 bars into their dm3's by the traces' adjoint, (J,
+/// I)'s f3 bars by the f3 reversal's adjoint and its dm3 bar by the dm3
+/// reversal onto (I, J)'s, and (I, J)'s by `trans_rdm3_f3_adjoint` onto
+/// ȳ_I, ȳ_J and (tu|vw)'s bar, which goes onto h2e's; then
+/// [`qd_adjoint_streamed`]'s builders backwards. The outputs and the
+/// result are [`qd_adjoint_streamed`]'s; `scratch` and the host end hold
 /// [`uniform_streamed_scratch`]'s doubles at the walk's.
 ///
 /// # Errors

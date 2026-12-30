@@ -1,10 +1,12 @@
-//! The NEVPT2 Hessian's parameter response and total tangent t_x, of one
-//! root and over a state average (`docs/nevpt2_hessian.md`, "The parameter
-//! response and the tangent"; `nevpt2.tex` eqs. `koo` and `tx`): the port of
+//! Builds the NEVPT2 Hessian's parameter response and total tangent t_x,
+//! of one root and over a state average.
+//!
+//! The pages are `docs/nevpt2_hessian.md`, "The parameter response and the
+//! tangent", and `nevpt2.tex` eqs. `koo` and `tx`. It is the port of
 //! `cpp-final:src/hessian/df_nevpt2_tangents.cpp` and its README's "The
 //! NEVPT2 parameter response and total tangent". Per run of coordinates,
-//! from [`fb_mcscf::derivative::Tenants::integrals`]' (h^x, τ^x, W^x) and the
-//! CP-CASSCF columns λ^x the caller solved, [`tangents`] writes
+//! from [`fb_mcscf::derivative::Tenants::integrals`]' (h^x, τ^x, W^x) and
+//! the CP-CASSCF columns λ^x the caller solved, [`tangents`] writes
 //!
 //! ```text
 //! ḣ^x = h^x + O(h, τ^x + κ^x)      Ḃ^x_Q = W^x_Q + O(B_Q, τ^x + κ^x)      ċ^x = c^x
@@ -144,32 +146,36 @@ use fb_mcscf::zvector::rotating_pairs;
 /// orbitals still canonical; a canonicalized CASSCF's sits at round-off.
 const CANONICAL: f64 = 1e-8;
 
-/// PC's reach, Eh: a core or virtual pair closer than this is left
-/// unrotated and taken by its off-diagonal f, never divided
-/// (`docs/nevpt2_hessian.md`, "A degenerate inactive pair"; `cpp-final`'s
-/// `kPcPairReach`). It sits between the two errors a pair can
+/// Sets PC's reach, Eh: a core or virtual pair closer than this is left
+/// unrotated and taken by its off-diagonal f, never divided.
+///
+/// See `docs/nevpt2_hessian.md`, "A degenerate inactive pair"; it is
+/// `cpp-final`'s `kPcPairReach`. It sits between the two errors a pair can
 /// carry: the division's rounding, C / gap² left by its cancelling 1/gap²
 /// parts, past it at most 3e-11 Eh/bohr² on `nh3_near_631g`'s family and
 /// about 6e-9 at the Cope study's C, 200 times that one's; and the pair's
-/// terms' O(gap) bias, under it at most 5e-5 of their part, under 0.1 of
-/// a bar there.
+/// terms' O(gap) bias, under it at most 5e-5 of their part, under 0.1 of a
+/// bar there.
 pub const REACH: f64 = 1e-4;
 
-/// The most orbitals one cluster of pairs under [`REACH`] is taken whole
-/// with (`docs/nevpt2_hessian.md`, "A degenerate inactive pair";
-/// `cpp-final`'s `kPcClusterLimit`): its m (m − 1) / 2 pairs take
-/// three products each and every two sharing an orbital one more, about
-/// m⁴ / 4, some 120 at six.
+/// Sets the most orbitals one cluster of pairs under [`REACH`] is taken
+/// whole with (`docs/nevpt2_hessian.md`, "A degenerate inactive pair";
+/// `cpp-final`'s `kPcClusterLimit`).
+///
+/// A cluster's m (m − 1) / 2 pairs take three products each and every two
+/// sharing an orbital one more, about m⁴ / 4, some 120 at six.
 pub const CLUSTER: usize = 6;
 
-/// The pairs `[p, q]`, q < p, indices into `eps`, one inactive block's
-/// orbital energies (the core's or the virtuals'), that PC's rule takes by
-/// their off-diagonal f, the closest first (the module's "The
-/// degenerate-pair rule"): every pair within a cluster, a run of orbitals
-/// that pairs closer than [`REACH`] chain together, those past the reach
-/// between its ends among them; within a cluster of more than [`CLUSTER`]
-/// orbitals only the pairs under the reach, each orbital in one at most.
-/// `cpp-final`'s `pc_taken_pairs`.
+/// Returns the pairs `[p, q]`, q < p, that PC's rule takes by their
+/// off-diagonal f, the closest first (the module's "The degenerate-pair
+/// rule").
+///
+/// `p` and `q` are indices into `eps`, one inactive block's orbital
+/// energies (the core's or the virtuals'). The pairs are every pair within
+/// a cluster, a run of orbitals that pairs closer than [`REACH`] chain
+/// together, those past the reach between its ends among them; within a
+/// cluster of more than [`CLUSTER`] orbitals only the pairs under the
+/// reach, each orbital in one at most. `cpp-final`'s `pc_taken_pairs`.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::hessian_tangents::taken_pairs;
@@ -256,16 +262,17 @@ pub struct Response {
     pub max_kappa_oo: f64,
 }
 
-/// κ_oo along one coordinate into `kappa` (`n_mo²`, column-major, κ_pq at
-/// `p + n_mo q`, antisymmetric), every element but the core–core and
-/// virtual–virtual pairs' left as it is: `value` is f's two inactive
-/// blocks at the point and `tangent` their change f^(x) along everything
-/// but κ_oo, each `(f_core, f_virt)` row-major as
-/// [`super::tangent::Outputs`] lays them out; `coordinate` names the
-/// coordinate, and `pc` takes PC's rule (the module's "The degenerate-pair
-/// rule"), recording its pairs, [`taken_pairs`]' of each block and those
-/// under the floor, onto `pairs`, their κ_oo left 0. Returns the largest
-/// |κ_oo| written.
+/// Writes κ_oo along one coordinate into `kappa`, every element but the
+/// core–core and virtual–virtual pairs' left as it is.
+///
+/// `kappa` is `n_mo²`, column-major, κ_pq at `p + n_mo q`, antisymmetric;
+/// `value` is f's two inactive blocks at the point and `tangent` their
+/// change f^(x) along everything but κ_oo, each `(f_core, f_virt)`
+/// row-major as [`super::tangent::Outputs`] lays them out; `coordinate`
+/// names the coordinate, and `pc` takes PC's rule (the module's "The
+/// degenerate-pair rule"), recording its pairs, [`taken_pairs`]' of each
+/// block and those under the floor, onto `pairs`, their κ_oo left 0.
+/// Returns the largest |κ_oo| written.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -379,14 +386,15 @@ pub fn kappa_oo(
     Ok(most)
 }
 
-/// The `(device, pinned)` doubles of scratch [`tangents`] takes over a CI
-/// vector of `n_det` determinants for a run of `count` coordinates: the
-/// transform's matrix and κ_oo's, `(1 + count) n_mo²`, the builders'
-/// tangent's value and its `count` directions,
-/// `(1 + count)` [`Functional::outputs_len`], beside
-/// [`Functional::tangent_scratch`]'s; and the host end, the most of the
-/// builders' tangent's, κ_oo's `count n_mo²` going up and f's blocks coming
-/// down.
+/// Returns the `(device, pinned)` doubles of scratch [`tangents`] takes
+/// over a CI vector of `n_det` determinants for a run of `count`
+/// coordinates.
+///
+/// They are the transform's matrix and κ_oo's, `(1 + count) n_mo²`, the
+/// builders' tangent's value and its `count` directions, `(1 + count)`
+/// [`Functional::outputs_len`], beside [`Functional::tangent_scratch`]'s;
+/// and the host end, the most of the builders' tangent's, κ_oo's `count
+/// n_mo²` going up and f's blocks coming down.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -445,15 +453,17 @@ fn one_index(
     )
 }
 
-/// The total tangent t_x of a run of `k` coordinates from `first` (the
-/// module's doc) into the caller's stacks, on `gpu`'s stream: `h_dot` and
-/// `kappa` `n_mo²` a coordinate (κ column-major, κ_pq at `p + n_mo q`),
-/// `b_dot` `n_aux n_mo²` in `b_mo`'s layout; ċ^x is `z_c` as it stands.
-/// The point is the builders' tangent's: `h_mo` (`Cᵀ h C`), `b_mo` (B over
-/// every orbital, `[p][q][Q]`) and the unit CI vector `vector` over
-/// `alpha` and `beta`, C's core and virtuals canonical. `(h_x, tau, w)` are
-/// the run's [`fb_mcscf::derivative::Tenants::integrals`], `n_mo²`, `n_mo²`
-/// and `n_aux n_mo²` a coordinate; `(z_o, z_c)` its CP-CASSCF columns, the
+/// Writes the total tangent t_x of a run of `k` coordinates from `first`
+/// (the module's doc) into the caller's stacks, on `gpu`'s stream.
+///
+/// The stacks are `h_dot` and `kappa` `n_mo²` a coordinate (κ
+/// column-major, κ_pq at `p + n_mo q`), `b_dot` `n_aux n_mo²` in `b_mo`'s
+/// layout; ċ^x is `z_c` as it stands. The point is the builders'
+/// tangent's: `h_mo` (`Cᵀ h C`), `b_mo` (B over every orbital,
+/// `[p][q][Q]`) and the unit CI vector `vector` over `alpha` and `beta`,
+/// C's core and virtuals canonical. `(h_x, tau, w)` are the run's
+/// [`fb_mcscf::derivative::Tenants::integrals`], `n_mo²`, `n_mo²` and
+/// `n_aux n_mo²` a coordinate; `(z_o, z_c)` its CP-CASSCF columns, the
 /// packed pairs ([`Pairs`]) and the determinants a coordinate. `pc` takes
 /// PC's degenerate-pair rule. `scratch` holds [`tangents_scratch`]'s
 /// device doubles and `host` its pinned ones; the call waits on the stream
@@ -746,12 +756,14 @@ fn root_gaps(energies: &[f64]) -> Status {
     Ok(())
 }
 
-/// Every pair of roots' rotation along one coordinate (the module's "Over
-/// a state average", step 2): at a pair of unequal weights the CP solve's
-/// Θ, the next of `cp` (the rotating pairs' in [`rotating_pairs`]' order),
-/// and at an equal pair Eq. `qd-theta`'s θ_sr = 𝓗_sr / (E_r − E_s), 𝓗_sr
-/// its element of `coupling`, the change of ⟨c_s|H|c_r⟩ along step 1,
-/// over every pair r < s in row order. `coordinate` names the coordinate.
+/// Returns every pair of roots' rotation along one coordinate (the
+/// module's "Over a state average", step 2).
+///
+/// It is at a pair of unequal weights the CP solve's Θ, the next of `cp`
+/// (the rotating pairs' in [`rotating_pairs`]' order), and at an equal
+/// pair Eq. `qd-theta`'s θ_sr = 𝓗_sr / (E_r − E_s), 𝓗_sr its element of
+/// `coupling`, the change of ⟨c_s|H|c_r⟩ along step 1, over every pair r <
+/// s in row order. `coordinate` names the coordinate.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::hessian_tangents::theta;
@@ -805,11 +817,13 @@ pub fn theta(
         .collect()
 }
 
-/// The `(device, pinned)` doubles of scratch [`qd_tangents`] takes over
-/// `roots` CI vectors of `n_det` determinants for a run of `count`
-/// coordinates: [`tangents_scratch`]'s transform and κ_oo matrices, a
-/// rotation matrix `roots²` a coordinate, [`qd_outputs_len`] for the QD
-/// builders' value and each direction, beside the more of
+/// Returns the `(device, pinned)` doubles of scratch [`qd_tangents`] takes
+/// over `roots` CI vectors of `n_det` determinants for a run of `count`
+/// coordinates.
+///
+/// They are [`tangents_scratch`]'s transform and κ_oo matrices, a rotation
+/// matrix `roots²` a coordinate, [`qd_outputs_len`] for the QD builders'
+/// value and each direction, beside the more of
 /// [`Functional::tangent_scratch`]'s and a transition γ and Γ with
 /// `fb_ci::rdm::trans_rdm12`'s scratch; and the host end, the most of the
 /// builders' tangent's, the uploads' and the reads'.
@@ -904,23 +918,24 @@ fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(())
 }
 
-/// The QD-NEVPT2 Hessian's parameter response and total tangent over a
-/// state average (the module's "Over a state average") of a run of `k`
-/// coordinates from `first`, on `gpu`'s stream: [`tangents`]' with the
-/// roots `vectors` (root r at `r n_det`, unit, orthonormal, eigenvectors
-/// of H at `energies`, their weights `weights`) in place of one, f^SA in
-/// place of f, and the rotations of the roots among themselves. `z_c` is
-/// the CP-SA-CASSCF columns' ξ, every root's off every root, `(k n + r)
-/// n_det` as [`qd_builders_tangent`] lays them out, and `cp` its Θ, the
-/// rotating pairs' a coordinate in [`rotating_pairs`]' order, and `w_dot`
-/// the weight slot, ẇ^x_r at `r + n j` ([`weight_tangents`]' over the
-/// run), which f^SA's tangent, and so κ_oo, takes as γ̇_SA += Σ_r ẇ_r γ_r
-/// (the module's "Dynamic weights"), `None` at fixed weights; `c_dot`
-/// takes ċ_r = ξ_r + Σ_s θ_sr c_s in `z_c`'s layout. C's core and
-/// virtuals are canonical in f^SA. `scratch` holds
-/// [`qd_tangents_scratch`]'s device doubles and `host` its pinned ones;
-/// the call waits on the stream for each read and each upload. At one root
-/// of weight 1 it is [`tangents`].
+/// Writes the QD-NEVPT2 Hessian's parameter response and total tangent
+/// over a state average (the module's "Over a state average") for a run of
+/// `k` coordinates from `first`, on `gpu`'s stream.
+///
+/// It is [`tangents`]' with the roots `vectors` (root r at `r n_det`,
+/// unit, orthonormal, eigenvectors of H at `energies`, their weights
+/// `weights`) in place of one, f^SA in place of f, and the rotations of
+/// the roots among themselves. `z_c` is the CP-SA-CASSCF columns' ξ, every
+/// root's off every root, `(k n + r) n_det` as [`qd_builders_tangent`]
+/// lays them out, and `cp` its Θ, the rotating pairs' a coordinate in
+/// [`rotating_pairs`]' order, and `w_dot` the weight slot, ẇ^x_r at `r + n
+/// j` ([`weight_tangents`]' over the run), which f^SA's tangent, and so
+/// κ_oo, takes as γ̇_SA += Σ_r ẇ_r γ_r (the module's "Dynamic weights"),
+/// `None` at fixed weights; `c_dot` takes ċ_r = ξ_r + Σ_s θ_sr c_s in
+/// `z_c`'s layout. C's core and virtuals are canonical in f^SA. `scratch`
+/// holds [`qd_tangents_scratch`]'s device doubles and `host` its pinned
+/// ones; the call waits on the stream for each read and each upload. At
+/// one root of weight 1 it is [`tangents`].
 ///
 /// # Errors
 /// `Numerical`, before anything is enqueued, for two roots under 1e-8 Eh
@@ -1205,10 +1220,11 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(out)
 }
 
-/// A converged dynamic weight under it is refused (`docs/nevpt2_hessian.md`,
-/// "Dynamic weights"), the CASSCF Hessian's floor: a CP column's CI rows
-/// for root r scale with w_r, so its error at a residual τ grows as
-/// τ / w_r.
+/// Sets the floor under which a converged dynamic weight is refused, the
+/// CASSCF Hessian's floor (`docs/nevpt2_hessian.md`, "Dynamic weights").
+///
+/// A CP column's CI rows for root r scale with w_r, so its error at a
+/// residual τ grows as τ / w_r.
 pub const WEIGHT_FLOOR: f64 = 1e-6;
 
 /// The converged dynamic weights at `energies` against [`WEIGHT_FLOOR`],
@@ -1227,10 +1243,11 @@ pub(super) fn weight_floor(weights: DynamicWeights, energies: &[f64]) -> Status 
     }
 }
 
-/// ẇ^x into `w_dot` (`R × P` at `r + R x`), the weights' slot of each
-/// coordinate's tangent t_x (the module's "Dynamic weights"): with W′ the
-/// weights' Jacobian at the roots' `energies` and `total` each root's total
-/// first derivative dE_s/dx = e_s^x + g_s·λ^x at `s + R x`,
+/// Writes the weights' slot ẇ^x of each coordinate's tangent t_x into
+/// `w_dot`, `R × P` at `r + R x` (the module's "Dynamic weights").
+///
+/// With W′ the weights' Jacobian at the roots' `energies` and `total` each
+/// root's total first derivative dE_s/dx = e_s^x + g_s·λ^x at `s + R x`,
 ///
 /// ```text
 /// ẇ^x_r = Σ_s W′_rs dE_s/dx

@@ -1,12 +1,14 @@
-//! Partially contracted NEVPT2 of one state, class by class: the port of
-//! the single-state half of `cpp-final:src/nevpt2/energy/pc.cpp`, its
-//! README the spec, `docs/nevpt2/nevpt2.tex`'s "The PC energy" the
-//! derivation. One class's energy, its cut and its amplitudes are
-//! [`class_energy`], over the scratch [`scratch`] sizes; the eight and
-//! their total are [`class_energies`], over [`class_energies_scratch`]'s.
-//! A state's inputs are SC's [`EnergyInputs`], its classes the crate's
-//! [`Class`] and its widths its [`Batch`]; Sijrs has no active index, so its PC
-//! energy is SC's, and [`class_energy`] of it is `sc::class_energy`'s.
+//! Computes the partially contracted NEVPT2 of one state, class by class.
+//!
+//! It is the port of the single-state half of
+//! `cpp-final:src/nevpt2/energy/pc.cpp`, its README the spec,
+//! `docs/nevpt2/nevpt2.tex`'s "The PC energy" the derivation. One class's
+//! energy, its cut and its amplitudes are [`class_energy`], over the
+//! scratch [`scratch`] sizes; the eight and their total are
+//! [`class_energies`], over [`class_energies_scratch`]'s. A state's inputs
+//! are SC's [`EnergyInputs`], its classes the crate's [`Class`] and its
+//! widths its [`Batch`]; Sijrs has no active index, so its PC energy is
+//! SC's, and [`class_energy`] of it is `sc::class_energy`'s.
 //!
 //! # The solve
 //!
@@ -354,15 +356,17 @@ pub(crate) fn regroup_scratch(class: Class, n: usize) -> Result<usize> {
     })
 }
 
-/// The `(device, pinned)` doubles of scratch [`class_energy`] takes for
-/// `class` over `counts` at `batch` ([`Batch::Budget`]'s least, a batch
-/// of one), `lwork` syevd's work at every order up to the class's basis
-/// size (`n_act³` for Sr and Si, `n_act` for Sijr and Srsi, `n_act²` for
-/// Srs and Sij, `2 n_act²` for Sir): `fb_core_gpu::device::syevd_lwork(1..=d, …)`.
-/// On gpu0: the class's intermediates, T and t1, then the largest of their
-/// builds' scratch, the solve's (S, K, V, X, K X, W and U, `d²` each, three
-/// `d` vectors, S₁, and the larger of the work and the regrouping's) and
-/// the walk's (its slabs, its `y` and their contraction); pinned, U or the
+/// Returns the `(device, pinned)` doubles of scratch [`class_energy`]
+/// takes for `class` over `counts` at `batch`.
+///
+/// [`Batch::Budget`]'s least is a batch of one, and `lwork` is syevd's
+/// work at every order up to the class's basis size (`n_act³` for Sr and
+/// Si, `n_act` for Sijr and Srsi, `n_act²` for Srs and Sij, `2 n_act²` for
+/// Sir): `fb_core_gpu::device::syevd_lwork(1..=d, …)`. On gpu0: the
+/// class's intermediates, T and t1, then the largest of their builds'
+/// scratch, the solve's (S, K, V, X, K X, W and U, `d²` each, three `d`
+/// vectors, S₁, and the larger of the work and the regrouping's) and the
+/// walk's (its slabs, its `y` and their contraction); pinned, U or the
 /// largest `y`. Beside them [`class_energy`] takes one `i32` on gpu0 and
 /// one pinned, the eigensolves' flag. Sijrs's is `sc::scratch`'s.
 ///
@@ -402,13 +406,14 @@ pub fn scratch(
     plan(class, counts, width, lwork, 0).map(|p| (p.device, p.pinned))
 }
 
-/// The `(device, pinned)` doubles of scratch [`class_energies`] takes
-/// over `counts` at `batch`: the most of the eight classes' [`scratch`],
-/// since each class takes the one scratch in turn, each with one bra's T,
-/// t1 and `y` beside it, which a QD diagonal walk takes for the coupling
-/// it sums inside the ket's walk
-/// ([`super::qd::pc_effective_hamiltonian`]); `lwork` syevd's work at
-/// every order up to the largest basis, `max(n_act³, 2 n_act²)`.
+/// Returns the `(device, pinned)` doubles of scratch [`class_energies`]
+/// takes over `counts` at `batch`.
+///
+/// They are the most of the eight classes' [`scratch`], since each class
+/// takes the one scratch in turn, each with one bra's T, t1 and `y` beside
+/// it, which a QD diagonal walk takes for the coupling it sums inside the
+/// ket's walk ([`super::qd::pc_effective_hamiltonian`]); `lwork` syevd's
+/// work at every order up to the largest basis, `max(n_act³, 2 n_act²)`.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -514,15 +519,17 @@ fn fit(
     })
 }
 
-/// `class`'s PC energy, cut and amplitudes for the state `inputs` over the
-/// MO blocks `blocks` on gpu0, its slabs `batch` of its batch axis at a
-/// time, each read back through the host end `host` (the module's "The
-/// walk"), S cut at `max(1e-13, 100 ε √d, floor)` of its largest
-/// eigenvalue (the module's "The cut"; 0 the round-off cut alone).
-/// `scratch` and `host` hold [`scratch`]'s doubles at syevd's work over
-/// the class's orders, which this queries on `gpu`; `info` and `host_info`
-/// one `i32` each, the eigensolves' flag. It synchronizes twice for the
-/// solve and once a slab. Sijrs is `sc::class_energy`'s, its energy alone.
+/// Returns the PC energy, cut and amplitudes of `class` for the state
+/// `inputs` over the MO blocks `blocks` on gpu0.
+///
+/// Its slabs are walked `batch` of its batch axis at a time, each read
+/// back through the host end `host` (the module's "The walk"), S cut at
+/// `max(1e-13, 100 ε √d, floor)` of its largest eigenvalue (the module's
+/// "The cut"; 0 the round-off cut alone). `scratch` and `host` hold
+/// [`scratch`]'s doubles at syevd's work over the class's orders, which
+/// this queries on `gpu`; `info` and `host_info` one `i32` each, the
+/// eigensolves' flag. It synchronizes twice for the solve and once a slab.
+/// Sijrs is `sc::class_energy`'s, its energy alone.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` or `host` under [`scratch`]'s, or a
@@ -767,11 +774,13 @@ where
     .map(|(energy, ..)| energy)
 }
 
-/// The eight classes of the state `inputs`, in [`Class::ALL`]'s order,
-/// and their total: [`class_energy`] of each in turn at `floor` over the
-/// one `scratch` and `host`, which hold [`class_energies_scratch`]'s
-/// doubles. A refused class is the call's error: a total without it is
-/// not PC-NEVPT2.
+/// Runs the eight classes of the state `inputs` in [`Class::ALL`]'s order
+/// and returns each one's energy and their total.
+///
+/// It runs [`class_energy`] of each in turn at `floor` over the one
+/// `scratch` and `host`, which hold [`class_energies_scratch`]'s doubles.
+/// A refused class is the call's error: a total without it is not
+/// PC-NEVPT2.
 ///
 /// # Errors
 /// [`class_energy`]'s, the first class's to fail.
@@ -2266,18 +2275,20 @@ fn uniform_plan(
     })
 }
 
-/// The `(device, pinned)` doubles of scratch
-/// [`super::qd::pc_effective_hamiltonian_uniform`] takes over `counts`
-/// and `roots` states at `batch` ([`Batch::Budget`]'s least, a batch of
-/// one), `lwork` syevd's work at every order up to `roots` times the
-/// largest basis, `roots · max(n_act³, 2 n_act²)`: the most of the eight
-/// classes', each taking the one scratch in turn. A class's is every
-/// root's T and t1 at up to `roots · d` kept modes, the stacked S, A and
-/// right-hand-side metric (`(roots d)²` each) and S₁, then the largest of
-/// one pair's intermediates and regrouping, the solve's (three
-/// `(roots d)²` matrices, three vectors and the work) and the walk's
-/// (its slabs, every root's `y` and their contraction); pinned, the
-/// larger of `roots d` and every root's `y`. Sijrs's is `sc::scratch`'s.
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`super::qd::pc_effective_hamiltonian_uniform`] takes over `counts` and
+/// `roots` states at `batch`.
+///
+/// [`Batch::Budget`]'s least is a batch of one, and `lwork` is syevd's
+/// work at every order up to `roots` times the largest basis, `roots ·
+/// max(n_act³, 2 n_act²)`: the most of the eight classes', each taking the
+/// one scratch in turn. A class's is every root's T and t1 at up to `roots
+/// · d` kept modes, the stacked S, A and right-hand-side metric (`(roots
+/// d)²` each) and S₁, then the largest of one pair's intermediates and
+/// regrouping, the solve's (three `(roots d)²` matrices, three vectors and
+/// the work) and the walk's (its slabs, every root's `y` and their
+/// contraction); pinned, the larger of `roots d` and every root's `y`.
+/// Sijrs's is `sc::scratch`'s.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;

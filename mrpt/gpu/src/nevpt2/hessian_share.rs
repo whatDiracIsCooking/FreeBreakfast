@@ -1,5 +1,7 @@
-//! E_ρ's share of the QD-NEVPT2 Hessian (`docs/nevpt2_hessian.md`, "The
-//! QD Hessian"): the port of the E_ρ step of
+//! Computes E_ρ's share of the QD-NEVPT2 Hessian
+//! (`docs/nevpt2_hessian.md`, "The QD Hessian").
+//!
+//! It is the port of the E_ρ step of
 //! `cpp-final:src/hessian/df_qd_nevpt2.cpp`'s `df_qd_sc_nevpt2` (its
 //! README's "The SC-QD-NEVPT2 Hessian", step 5, and x's layout).
 //!
@@ -98,9 +100,10 @@ pub fn mixture(rho: &[f64]) -> Status {
     Ok(())
 }
 
-/// The share at a coupling's ρ (the module's "A coupling's W^PQ"):
-/// Σ_s ρ_s `piece(e_s)` over the s with ρ_s ≠ 0, `piece` the share at the
-/// one-hot ρ = e_s, `n × n`, which [`share`] gives at that root's
+/// Returns the share at a coupling's ρ (the module's "A coupling's W^PQ").
+///
+/// It is Σ_s ρ_s `piece(e_s)` over the s with ρ_s ≠ 0, `piece` the share
+/// at the one-hot ρ = e_s, `n × n`, which [`share`] gives at that root's
 /// operator. A mixture's ρ is [`share`]'s alone.
 ///
 /// ```
@@ -148,10 +151,12 @@ pub fn coupling(
     Ok(got)
 }
 
-/// `theta`, a value a pair that rotates at `weights` ([`rotating_pairs`])
-/// a column after another, at every pair r < s in row order for its first
-/// `columns` columns, 0 at the pairs that do not rotate: the CP columns'
-/// Θ, or a right-hand side's, in x's layout.
+/// Spreads `theta` to every pair r < s in row order for its first
+/// `columns` columns, 0 at the pairs that do not rotate.
+///
+/// `theta` is a value a pair that rotates at `weights`
+/// ([`rotating_pairs`]) a column after another: the CP columns' Θ, or a
+/// right-hand side's, in x's layout.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::hessian_share::every_pair;
@@ -183,16 +188,18 @@ pub fn every_pair(weights: &[f64], theta: &[f64], columns: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The two response places of E_ρ's share (the module's doc) onto `into`,
-/// `n × n` at `a n + b` over x's `n` columns, which the caller has filled
-/// with E_ρ^xy, or zero: G_ρ^a · x^b + G_ρ^b · x^a, `rhs` the right-hand side at ρ
-/// (its weights ρ, its columns the coordinates', at least `n`), and
-/// x^a · H̃_ρ x^b, `relaxed` the operator at ρ's RDMs and Fock moved to
-/// `rho` ([`RelaxedHessian::at_weights`]), its coupled product over `k` columns at a time at
-/// [`Rotations::Every`], each column's rows scaled to the energy's. x is
-/// `(x_o, x_c, x_t)` in its layout (the module's doc), `count` packed
-/// pairs and `rows` CI rows a column; `v` and `y` are `k (count + rows)`
-/// doubles on gpu0 and `io` a host end of as many.
+/// Adds the two response places of E_ρ's share (the module's doc) onto
+/// `into`, `n × n` at `a n + b` over x's `n` columns.
+///
+/// The caller has filled `into` with E_ρ^xy, or zero. The two places are
+/// G_ρ^a · x^b + G_ρ^b · x^a, `rhs` the right-hand side at ρ (its weights
+/// ρ, its columns the coordinates', at least `n`), and x^a · H̃_ρ x^b,
+/// `relaxed` the operator at ρ's RDMs and Fock moved to `rho`
+/// ([`RelaxedHessian::at_weights`]), its coupled product over `k` columns
+/// at a time at [`Rotations::Every`], each column's rows scaled to the
+/// energy's. x is `(x_o, x_c, x_t)` in its layout (the module's doc),
+/// `count` packed pairs and `rows` CI rows a column; `v` and `y` are `k
+/// (count + rows)` doubles on gpu0 and `io` a host end of as many.
 ///
 /// # Errors
 /// [`mixture`]'s, before anything is enqueued; the product's, an

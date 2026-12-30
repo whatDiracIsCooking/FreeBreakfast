@@ -1,13 +1,14 @@
-//! The SC-NEVPT2 correlation energy as a function E(h, B, c) of the
-//! integrals in the MO basis of the orbitals and the CI vector
-//! (`docs/nevpt2_gradient.md`, "The functional E(h, B, c)"): the port of
-//! `cpp-final:src/nevpt2/gradient/builders.cppm`'s forward half and its
-//! README's "The functional" and "The frozen core". [`builders`] builds
-//! every array the class walks read from `(h, B, c)`, and [`sc_energy`]
-//! runs them through [`class_energies`]; [`sc_adjoint`] runs them
-//! backwards from a class walk's bars onto h̄, Λ, y and ε (the module's
-//! "The reverse pass"), and [`orbital_source`] carries h̄ and Λ onto the
-//! orbitals, X and A (the module's "The orbital source term").
+//! Computes the SC-NEVPT2 correlation energy as a function E(h, B, c) of
+//! the MO-basis integrals and the CI vector (`docs/nevpt2_gradient.md`,
+//! "The functional E(h, B, c)").
+//!
+//! It is the port of `cpp-final:src/nevpt2/gradient/builders.cppm`'s
+//! forward half and its README's "The functional" and "The frozen core".
+//! [`builders`] builds every array the class walks read from `(h, B, c)`,
+//! and [`sc_energy`] runs them through [`class_energies`]; [`sc_adjoint`]
+//! runs them backwards from a class walk's bars onto h̄, Λ, y and ε (the
+//! module's "The reverse pass"), and [`orbital_source`] carries h̄ and Λ
+//! onto the orbitals, X and A (the module's "The orbital source term").
 //!
 //! # The functional
 //!
@@ -174,22 +175,23 @@ use crate::integrals::{
 };
 use crate::intermediates::{einsum, einsum_scratch, quadratic, quadratic_scratch};
 
-/// The compiled default of the tile cap, `[nevpt2] tile_mib` unset: the
-/// most bytes of a tile a declared scratch holds, of determinants for
-/// `rdm3`, its adjoint or the transition one's (the energy step's `rdm3`
-/// and `trans_rdm3` among them, `state`'s), and of aux rows or
-/// orbital columns for an `n_aux n_mo²` tensor's batch, Λ's copy for its
-/// symmetrization, Λ on its way down to the orbital source term, and z^c's
-/// two products: the whole where it is under the cap, else the widest tile
-/// under it, never under one determinant's, row's or column's
-/// (`docs/nevpt2_gradient.md`, "What it holds"). A quarter of the class
-/// walk's bound, as the QD adjoint holds two tiles at once, the hand-off's
-/// and a root's own, and the cap sits several times in the step's packed
-/// peak: at L-RSB's CAS(12,12) the gradient and coupling then fit a 10 GiB
-/// card's 8000 MiB cap with rows of B resident (`docs/memory.md`, "Caps
-/// and margins"). A bound that suits many cards, not a tuning: a card's
-/// measured value is its run's key, and the `n_act⁶` arrays beside the
-/// tiles are held whole.
+/// Sets the compiled default of the tile cap, `[nevpt2] tile_mib` unset:
+/// the most bytes of a tile a declared scratch holds.
+///
+/// A tile is of determinants for `rdm3`, its adjoint or the transition
+/// one's (the energy step's `rdm3` and `trans_rdm3` among them,
+/// `state`'s), and of aux rows or orbital columns for an `n_aux n_mo²`
+/// tensor's batch, Λ's copy for its symmetrization, Λ on its way down to
+/// the orbital source term, and z^c's two products: the whole where it is
+/// under the cap, else the widest tile under it, never under one
+/// determinant's, row's or column's (`docs/nevpt2_gradient.md`, "What it
+/// holds"). A quarter of the class walk's bound, as the QD adjoint holds
+/// two tiles at once, the hand-off's and a root's own, and the cap sits
+/// several times in the step's packed peak: at L-RSB's CAS(12,12) the
+/// gradient and coupling then fit a 10 GiB card's 8000 MiB cap with rows
+/// of B resident (`docs/memory.md`, "Caps and margins"). A bound that
+/// suits many cards, not a tuning: a card's measured value is its run's
+/// key, and the `n_act⁶` arrays beside the tiles are held whole.
 pub const TILE_BYTES: usize = 1 << 28;
 
 /// `len(width)` at the widest tile of `n_det` determinants whose share,
@@ -1029,15 +1031,17 @@ macro_rules! cut {
 }
 pub(super) use cut;
 
-/// B in the MO basis over every orbital, `[p][q][Q]`, element `(Q, p, q)`
-/// at `Q + n_aux (q + n_mo p)`, the frozen core first, as [`builders`] and
-/// [`super::zc::adjoint_batched`] read it (`docs/nevpt2_gradient.md`,
-/// "What it holds"): whole on gpu0, or on the host alone, its pinned host
-/// end, which each reads a batch at a time, the builders a batch of
-/// orbital rows `[p0, p1)` (one run of the layout) and z^c a batch of aux
-/// rows (gathered on the host), each the widest under the tile's cap
-/// ([`Functional::tile_bytes`]), never under one row. A `Part` is the whole on
-/// gpu0, so a caller holding it passes it as it is.
+/// Holds B in the MO basis over every orbital, `[p][q][Q]`, as
+/// [`builders`] and [`super::zc::adjoint_batched`] read it
+/// (`docs/nevpt2_gradient.md`, "What it holds").
+///
+/// Element `(Q, p, q)` is at `Q + n_aux (q + n_mo p)`, the frozen core
+/// first. It is whole on gpu0, or on the host alone, its pinned host end,
+/// which each reads a batch at a time, the builders a batch of orbital
+/// rows `[p0, p1)` (one run of the layout) and z^c a batch of aux rows
+/// (gathered on the host), each the widest under the tile's cap
+/// ([`Functional::tile_bytes`]), never under one row. A `Part` is the
+/// whole on gpu0, so a caller holding it passes it as it is.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::BMo;
@@ -1076,11 +1080,13 @@ impl<'a> std::convert::From<Part<'a, f64>> for BMo<'a> {
     }
 }
 
-/// B's pinned host end, B over every orbital from its head, which the
-/// walk's fetches hand to their copies by value ([`BHost::Owned`]) and
-/// which is home again whenever a fetch returns, with B's two resident
-/// pieces on gpu0 beside it (`docs/nevpt2_gradient.md`, "What it holds").
-/// A bare host end converts with nothing resident.
+/// Holds B's pinned host end and B's two resident pieces on gpu0.
+///
+/// The host end is B over every orbital from its head, which the walk's
+/// fetches hand to their copies by value ([`BHost::Owned`]) and which is
+/// home again whenever a fetch returns, with B's two resident pieces on
+/// gpu0 beside it (`docs/nevpt2_gradient.md`, "What it holds"). A bare
+/// host end converts with nothing resident.
 ///
 /// ```
 /// use fb_core_gpu::budget::PinnedBuf;
@@ -1256,11 +1262,12 @@ impl LambdaAt<'_> {
     }
 }
 
-/// Λ as [`orbital_source`] reads it, `n_aux n_mo²` in B_MO's layout:
-/// whole where a [`BMo`] lies, or by its rows ([`LambdaRows`]'), the
+/// Holds Λ as [`orbital_source`] reads it, `n_aux n_mo²` in B_MO's layout.
+///
+/// It is whole where a [`BMo`] lies, or by its rows ([`LambdaRows`]'), the
 /// leading rows in the device pieces on gpu0 and the rest in the host's
-/// rows past them, the host the whole Λ's length. A [`BMo`] or a `Part`
-/// is one as it is.
+/// rows past them, the host the whole Λ's length. A [`BMo`] or a `Part` is
+/// one as it is.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{BMo, LambdaRead};
@@ -1307,10 +1314,12 @@ impl<'a> std::convert::From<Part<'a, f64>> for LambdaRead<'a> {
     }
 }
 
-/// Λ = ∂E/∂B over every orbital, `n_aux n_mo²` in B_MO's `[p][q][Q]`
-/// layout, where an adjoint writes it (`docs/nevpt2_gradient.md`, "What
-/// it holds"): whole on gpu0, a `&mut` of any device slice, or on the
-/// host, a `&mut [f64]`, which a writer adds onto a batch at a time
+/// Says where an adjoint writes Λ = ∂E/∂B over every orbital, `n_aux
+/// n_mo²` in B_MO's `[p][q][Q]` layout (`docs/nevpt2_gradient.md`, "What
+/// it holds").
+///
+/// It is whole on gpu0, a `&mut` of any device slice, or on the host, a
+/// `&mut [f64]`, which a writer adds onto a batch at a time
 /// ([`super::zc::adjoint_batched`]'s aux rows, [`sc_adjoint_rows`]'s and
 /// [`super::qd_adjoint::qd_adjoint_rows`]' orbital rows).
 ///
@@ -2153,19 +2162,21 @@ pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(())
 }
 
-/// Every array the class walks read, built from `h_mo` (`Cᵀ h C`,
-/// `n_mo²` row-major), `b_mo` (B over every orbital, [`BMo`], whole on
-/// gpu0 or on its host end) and the unit CI vector `vector` over `alpha`
-/// and `beta` in the full layout, of the swap `parity` its caller declares
-/// (`rdm3`'s, `fb_ci::rdm::Parity`), into `arrays` on `gpu`'s stream (the
-/// module's "The builders"), with `scratch` of
+/// Builds every array the class walks read from `h_mo`, `b_mo` and the
+/// unit CI vector `vector` into `arrays`, on `gpu`'s stream (the module's
+/// "The builders").
+///
+/// `h_mo` is `Cᵀ h C`, `n_mo²` row-major; `b_mo` is B over every orbital,
+/// [`BMo`], whole on gpu0 or on its host end; `vector` is over `alpha` and
+/// `beta` in the full layout, of the swap `parity` its caller declares
+/// (`rdm3`'s, `fb_ci::rdm::Parity`). It runs with `scratch` of
 /// [`Functional::builders_scratch`]'s doubles and a host end of its pinned
 /// ones. B on the host comes up a batch of orbital rows at a time through
 /// the host end into the front of `scratch` (the widest batch under the
-/// tile's cap, [`Functional::tile_bytes`], that both hold), each block's rows in the
-/// batch permuted out of it: the same copies as from B whole. It waits on
-/// the stream for ε, which it returns on the host with views of the
-/// arrays.
+/// tile's cap, [`Functional::tile_bytes`], that both hold), each block's
+/// rows in the batch permuted out of it: the same copies as from B whole.
+/// It waits on the stream for ε, which it returns on the host with views
+/// of the arrays.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a `scratch` or a
@@ -2219,17 +2230,19 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     )
 }
 
-/// [`builders`] with B_cv, B_vc and B_cc never on gpu0
-/// (`docs/nevpt2_gradient.md`, "What it holds"): `b_mo` is B over every
-/// orbital on the host, `[p][q][Q]` as [`BMo::Host`] holds it, and
-/// `arrays` holds [`Functional::streamed_lens`]' first count, the layout
-/// without the three. Every term the table adds over B_cv or B_cc is
-/// added a run of the whole core's rows at a time instead: the run's rows
-/// of B come up through the host end into the front of `scratch` (the
-/// widest run under the tile's cap, [`Functional::tile_bytes`], never under one
-/// row), B_cv's and B_cc's rows are permuted out of them, and each term
-/// adds the run's share, its sum over the core's rows split by the runs.
-/// ε_i's `ijl,jil->i` reads the run's rows of B_cc for both operands, B
+/// Runs [`builders`] with B_cv, B_vc and B_cc never on gpu0
+/// (`docs/nevpt2_gradient.md`, "What it holds").
+///
+/// `b_mo` is B over every orbital on the host, `[p][q][Q]` as
+/// [`BMo::Host`] holds it, and `arrays` holds
+/// [`Functional::streamed_lens`]' first count, the layout without the
+/// three. Every term the table adds over B_cv or B_cc is added a run of
+/// the whole core's rows at a time instead: the run's rows of B come up
+/// through the host end into the front of `scratch` (the widest run under
+/// the tile's cap, [`Functional::tile_bytes`], never under one row),
+/// B_cv's and B_cc's rows are permuted out of them, and each term adds the
+/// run's share, its sum over the core's rows split by the runs. ε_i's
+/// `ijl,jil->i` reads the run's rows of B_cc for both operands, B
 /// symmetric over its pair; d is the sum of B_cc's diagonal, `jl,j->l`.
 /// Every other array is [`builders`]', and [`Built::blocks`]' B_cv and
 /// B_vc are empty: a walk reads them streamed from B's host end
@@ -2697,12 +2710,14 @@ pub(super) fn symmetrize(
     Ok(())
 }
 
-/// The SC-NEVPT2 correlation energy E(h, B, c) and its adjoints (the
-/// module's "The reverse pass"): [`builders`] into `arrays`, then `walk`,
-/// the class walk backwards, over the [`Built`] arrays onto the bars it is
-/// handed (zeroed, the walk's frame, each [`EnergyBars`] field a run of
-/// `bars`) and onto Λ at the frame's corner (`(lambda, frozen)`), with the
-/// host end and the scratch; then the builders backwards into `bars`,
+/// Returns the SC-NEVPT2 correlation energy E(h, B, c) and adds its
+/// adjoints onto the caller's bars (the module's "The reverse pass").
+///
+/// It runs [`builders`] into `arrays`, then `walk`, the class walk
+/// backwards, over the [`Built`] arrays onto the bars it is handed
+/// (zeroed, the walk's frame, each [`EnergyBars`] field a run of `bars`)
+/// and onto Λ at the frame's corner (`(lambda, frozen)`), with the host
+/// end and the scratch; then the builders backwards into `bars`,
 /// [`Functional::arrays_len`] doubles in `arrays`' layout. It writes, each
 /// overwritten, `h_bar` = h̄ = ∂E/∂h_MO, `n_mo²` row-major, and `lambda` =
 /// Λ = ∂E/∂B, `n_aux n_mo²` in B_MO's layout, both symmetrized (each Λ_L
@@ -2821,19 +2836,21 @@ pub fn sc_adjoint<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     )
 }
 
-/// [`sc_adjoint`] with Λ on the host, never whole on gpu0
-/// (`docs/nevpt2_gradient.md`, "What it holds"): the walk adds onto the
-/// builders' block bars over the frame ([`LambdaTarget`](crate::integrals::LambdaTarget),
-/// a [`MoBlocks`] of them: B_aa's, B_va's and the walk's B_vc's whole,
-/// B_ca's and B_cv's rows past the frozen core), and so does h2e's
-/// adjoint; then every bar reaches `lambda`, `n_aux n_mo²` on the host in
-/// B_MO's layout, a run of its orbital rows at a time (zeroed on gpu0,
+/// Runs [`sc_adjoint`] with Λ on the host, never whole on gpu0
+/// (`docs/nevpt2_gradient.md`, "What it holds").
+///
+/// The walk adds onto the builders' block bars over the frame
+/// ([`LambdaTarget`](crate::integrals::LambdaTarget), a [`MoBlocks`] of
+/// them: B_aa's, B_va's and the walk's B_vc's whole, B_ca's and B_cv's
+/// rows past the frozen core), and so does h2e's adjoint; then every bar
+/// reaches `lambda`, `n_aux n_mo²` on the host in B_MO's layout, a run of
+/// its orbital rows at a time (zeroed on gpu0,
 /// [`mo_blocks_adjoint_rows`]'s, and down through the host end, the widest
-/// run under the tile's cap, [`Functional::tile_bytes`], that the scratch and the
-/// host end hold), and each Λ_L is symmetrized on the host, the same two
-/// halvings and one add as on gpu0. Everything else is [`sc_adjoint`]'s;
-/// each element of Λ takes the same terms in another order. `scratch` and
-/// the host end hold one row of Λ, `n_mo n_aux`, too.
+/// run under the tile's cap, [`Functional::tile_bytes`], that the scratch
+/// and the host end hold), and each Λ_L is symmetrized on the host, the
+/// same two halvings and one add as on gpu0. Everything else is
+/// [`sc_adjoint`]'s; each element of Λ takes the same terms in another
+/// order. `scratch` and the host end hold one row of Λ, `n_mo n_aux`, too.
 ///
 /// # Errors
 /// [`sc_adjoint`]'s, and `InvalidConfig` for a scratch or a host end under
@@ -2893,33 +2910,34 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     )
 }
 
-/// [`sc_adjoint_rows`] with B_cv, B_vc and B_cc never on gpu0
-/// (`docs/nevpt2_gradient.md`, "What it holds"): `b` is B's pinned host
-/// end, B over every orbital from its head in [`BMo::Host`]'s layout,
-/// which the walk's fetch hands to its copies by value ([`BHost::Owned`])
-/// and which is home again when this returns, with B's resident pieces
-/// beside it ([`BPieces`], a run in its corners store copied on gpu0), the arrays are
-/// [`builders_streamed`]' and the bars [`Functional::streamed_lens`]'
-/// second count. `stage` is four device slots and two pinned ends, each
-/// [`streamed_scratch`]'s doubles. The walk reads B_cv and B_vc from B's
-/// host end through the [`Streamed`] source it is handed, over B_aa, B_ca
-/// and B_va in the arrays, the first two slots and the first end; it adds
-/// onto the [`StreamedBars`] target it is handed, B_aa's, B_ca's and
-/// B_va's bars on gpu0 and B_cv's and B_vc's through the last two slots
-/// and the second end onto Λ's rows, flushed after the walk. `lambda` is
-/// Λ by its rows ([`LambdaRows`], or a `&mut [f64]`, all on the host; Λ
-/// whole on gpu0 is refused): every
+/// Runs [`sc_adjoint_rows`] with B_cv, B_vc and B_cc never on gpu0
+/// (`docs/nevpt2_gradient.md`, "What it holds").
+///
+/// `b` is B's pinned host end, B over every orbital from its head in
+/// [`BMo::Host`]'s layout, which the walk's fetch hands to its copies by
+/// value ([`BHost::Owned`]) and which is home again when this returns,
+/// with B's resident pieces beside it ([`BPieces`], a run in its corners
+/// store copied on gpu0), the arrays are [`builders_streamed`]' and the
+/// bars [`Functional::streamed_lens`]' second count. `stage` is four
+/// device slots and two pinned ends, each [`streamed_scratch`]'s doubles.
+/// The walk reads B_cv and B_vc from B's host end through the [`Streamed`]
+/// source it is handed, over B_aa, B_ca and B_va in the arrays, the first
+/// two slots and the first end; it adds onto the [`StreamedBars`] target
+/// it is handed, B_aa's, B_ca's and B_va's bars on gpu0 and B_cv's and
+/// B_vc's through the last two slots and the second end onto Λ's rows,
+/// flushed after the walk. `lambda` is Λ by its rows ([`LambdaRows`], or a
+/// `&mut [f64]`, all on the host; Λ whole on gpu0 is refused): every
 /// writer adds onto a device piece's rows on gpu0 and onto the host rows
 /// on the host, and Λ_L's symmetrization pairs them across
 /// ([`LambdaRows`]'s device rows' host columns down through the host end
 /// and up again), each element taking the same rounded adds in the same
-/// order wherever its row lies.
-/// The table's terms over B_cv and B_cc run backwards first, a run of the
-/// whole core's rows at a time as [`builders_streamed`] ran them forward,
-/// their bars on the run's B_cv and B_cc down and added onto Λ's rows;
-/// then everything is [`sc_adjoint_rows`]', B_cc's diagonal's bar added
-/// onto Λ's on the host. `scratch` and the host end hold
-/// [`Functional::streamed_scratch`]'s doubles and the walk's.
+/// order wherever its row lies. The table's terms over B_cv and B_cc run
+/// backwards first, a run of the whole core's rows at a time as
+/// [`builders_streamed`] ran them forward, their bars on the run's B_cv
+/// and B_cc down and added onto Λ's rows; then everything is
+/// [`sc_adjoint_rows`]', B_cc's diagonal's bar added onto Λ's on the host.
+/// `scratch` and the host end hold [`Functional::streamed_scratch`]'s
+/// doubles and the walk's.
 ///
 /// # Errors
 /// [`sc_adjoint_rows`]', the scratch and host end against
@@ -3570,28 +3588,29 @@ where
     Ok(got)
 }
 
-/// The orbital source term of a functional of (h, B) whose adjoints h̄ and
-/// Λ are symmetric (the module's "The orbital source term"): `x` = X =
-/// 2 Cᵀ D + 2 h h̄ and `a` = A = X − Xᵀ, each `n_mo²` column-major on
-/// gpu0, X_xy at `x + n_mo y`, so the functional moves by Σ θ_xy X_xy along
-/// C → C (1 + θ), as `fb_mcscf::gradient::MoAdjoint` takes it. `c` is the
-/// orbitals, `n_ao × n_mo` column-major on gpu0, every orbital the
-/// functional reads, a frozen core's included; `h_mo` is `Cᵀ h_AO C`,
-/// `h_bar` h̄ (`n_mo²`), on gpu0, and `lambda` Λ (`n_aux n_mo²` in B_MO's
-/// layout, a [`LambdaRead`]), as [`sc_adjoint`] leaves them. D is
-/// `EriManager::lambda`'s over Λ a batch of its orbital columns at a time
-/// (Λ_L's second index, the slowest of B_MO's layout, Λ_L symmetric, so a
-/// batch is one run of Λ's rows), each batch the slab over every orbital
-/// and the batch's, against C, into the batch's columns of D: Λ whole on
-/// gpu0 brought down through the host end a batch at a time; Λ by its
-/// rows cut at its pieces' ends, each device piece's batches handed to the
-/// manager as the slab's device part and the host rows' read where they
-/// lie; `scratch` and the host end
-/// hold [`Functional::source_scratch`]'s doubles, the batch the widest
-/// they and the tile's cap hold. The manager is the one B_MO
-/// was transformed from, made at a least holding
-/// `EriManager::lambda_least(dims, (n_mo, n_mo))`; it takes no lock: the
-/// manager's and the GPUs' come in `held`, as for `EriManager::lambda`.
+/// Builds the orbital source term of a functional of (h, B) whose adjoints
+/// h̄ and Λ are symmetric (the module's "The orbital source term").
+///
+/// It writes `x` = X = 2 Cᵀ D + 2 h h̄ and `a` = A = X − Xᵀ, each `n_mo²`
+/// column-major on gpu0, X_xy at `x + n_mo y`, so the functional moves by
+/// Σ θ_xy X_xy along C → C (1 + θ), as `fb_mcscf::gradient::MoAdjoint`
+/// takes it. `c` is the orbitals, `n_ao × n_mo` column-major on gpu0,
+/// every orbital the functional reads, a frozen core's included; `h_mo` is
+/// `Cᵀ h_AO C`, `h_bar` h̄ (`n_mo²`), on gpu0, and `lambda` Λ (`n_aux
+/// n_mo²` in B_MO's layout, a [`LambdaRead`]), as [`sc_adjoint`] leaves
+/// them. D is `EriManager::lambda`'s over Λ a batch of its orbital columns
+/// at a time (Λ_L's second index, the slowest of B_MO's layout, Λ_L
+/// symmetric, so a batch is one run of Λ's rows), each batch the slab over
+/// every orbital and the batch's, against C, into the batch's columns of
+/// D: Λ whole on gpu0 brought down through the host end a batch at a time;
+/// Λ by its rows cut at its pieces' ends, each device piece's batches
+/// handed to the manager as the slab's device part and the host rows' read
+/// where they lie; `scratch` and the host end hold
+/// [`Functional::source_scratch`]'s doubles, the batch the widest they and
+/// the tile's cap hold. The manager is the one B_MO was transformed from,
+/// made at a least holding `EriManager::lambda_least(dims, (n_mo, n_mo))`;
+/// it takes no lock: the manager's and the GPUs' come in `held`, as for
+/// `EriManager::lambda`.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a `scratch` under

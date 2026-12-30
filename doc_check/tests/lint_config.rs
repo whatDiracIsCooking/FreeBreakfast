@@ -352,7 +352,6 @@ const OPENINGS_NOT_CONVERTED: &[&str] = &[
     "integrals/host",
     "integrals/sys",
     "mcscf/gpu",
-    "mrpt/gpu",
     "steps",
 ];
 

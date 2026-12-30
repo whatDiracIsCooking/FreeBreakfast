@@ -1,9 +1,12 @@
-//! Strongly contracted NEVPT2 of one state, class by class, and the norms
-//! of a QD transition entry: the port of the class walks of
-//! `cpp-final:src/nevpt2/energy/energy.cpp`, its README the spec. A state's inputs are [`EnergyInputs`]; one class's
-//! norm, energy and amplitudes are [`class_energy`], over the scratch
-//! [`scratch`] sizes; the eight and their total are [`class_energies`],
-//! over [`class_energies_scratch`]'s.
+//! Computes the strongly contracted NEVPT2 of one state, class by class,
+//! and the norms of a QD transition entry.
+//!
+//! It is the port of the class walks of
+//! `cpp-final:src/nevpt2/energy/energy.cpp`, its README the spec. A
+//! state's inputs are [`EnergyInputs`]; one class's norm, energy and
+//! amplitudes are [`class_energy`], over the scratch [`scratch`] sizes;
+//! the eight and their total are [`class_energies`], over
+//! [`class_energies_scratch`]'s.
 //!
 //! # The walk
 //!
@@ -90,12 +93,14 @@ use crate::intermediates::{Intermediate, make, quadratic, quadratic_scratch};
 /// dropped, and a one-function class whose ⟨Y, Y⟩ is falls back to it.
 pub(super) const NUMERICAL_ZERO: f64 = 1e-14;
 
-/// One state's arrays the classes read, each dense row-major on gpu0 but
-/// the orbital energies, which the host finish reads: `n_act` active,
-/// `n_core` correlated core and `n_virt` virtual orbitals ([`Counts`]).
-/// The energy is a function of `(h, B, c)` through them: B through the
-/// slabs, the CI vector through the RDMs. Sr, Si and Sir read the
-/// `h1e_v_*`; Sr, Si, Sir, Srs and Sij dm3, and Sr and Si f3ca and f3ac.
+/// Holds one state's arrays the classes read, each dense row-major on gpu0
+/// but the orbital energies, which the host finish reads.
+///
+/// The state has `n_act` active, `n_core` correlated core and `n_virt`
+/// virtual orbitals ([`Counts`]). The energy is a function of `(h, B, c)`
+/// through them: B through the slabs, the CI vector through the RDMs. Sr,
+/// Si and Sir read the `h1e_v_*`; Sr, Si, Sir, Srs and Sij dm3, and Sr and
+/// Si f3ca and f3ac.
 #[derive(Clone, Copy)]
 pub struct EnergyInputs<'a> {
     /// The active `h1eff`, `n_act²`.
@@ -170,12 +175,13 @@ pub(super) struct Plan {
     pub(super) pinned: usize,
 }
 
-/// The `(device, pinned)` doubles of scratch [`class_energy`] takes for
-/// `class` over `counts` at `batch` ([`Batch::Budget`]'s least, a batch
-/// of one): the class's intermediates, then the larger of their builds'
-/// scratch and the walk's (its slabs, a batch's `h1e_v`, its tables and
-/// contractions); pinned, its tables and what the one-function test
-/// reads.
+/// Returns the `(device, pinned)` doubles of scratch [`class_energy`]
+/// takes for `class` over `counts` at `batch`.
+///
+/// [`Batch::Budget`]'s least is a batch of one. They are the class's
+/// intermediates, then the larger of their builds' scratch and the walk's
+/// (its slabs, a batch's `h1e_v`, its tables and contractions); pinned,
+/// its tables and what the one-function test reads.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -556,11 +562,12 @@ pub(super) fn fit(
     })
 }
 
-/// `class`'s norm, energy and amplitudes for the state `inputs` over the
-/// MO blocks `blocks` on gpu0, its slabs `batch` of its batch axis at a
-/// time, each read back through the host end `host` (the module's "The
-/// walk"). `scratch` and `host` hold [`scratch`]'s doubles. It
-/// synchronizes once a slab.
+/// Returns the norm, energy and amplitudes of `class` for the state
+/// `inputs` over the MO blocks `blocks` on gpu0 (the module's "The walk").
+///
+/// Its slabs are walked `batch` of its batch axis at a time, each read
+/// back through the host end `host` (the module's "The walk"). `scratch`
+/// and `host` hold [`scratch`]'s doubles. It synchronizes once a slab.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` or `host` under [`scratch`]'s, or a
@@ -646,11 +653,12 @@ pub fn class_energy_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     walk(gpu, class, counts, blocks, entry, batch, host, scratch).map(|(energy, _)| energy)
 }
 
-/// The transition entry `inputs`'s packed norm of each of `class`'s
-/// perturbers into `into`, its [`perturbers`] long, in
-/// [`ClassEnergy::amplitudes`]' order (the module's "A transition entry");
-/// none for Sijrs. Its scratch and host end are [`class_energy_into`]'s,
-/// and so are its errors.
+/// Writes the packed norm of each perturber of `class` for the transition
+/// entry `inputs` into `into` (the module's "A transition entry").
+///
+/// `into` is its [`perturbers`] long, in [`ClassEnergy::amplitudes`]'
+/// order (the module's "A transition entry"); none for Sijrs. Its scratch
+/// and host end are [`class_energy_into`]'s, and so are its errors.
 ///
 /// # Panics
 /// [`class_energy`]'s.

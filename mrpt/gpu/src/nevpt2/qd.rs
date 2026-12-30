@@ -1,8 +1,10 @@
-//! QD-NEVPT2's couplings over n states, SC's and PC's: the port of
-//! `cpp-final:src/nevpt2/energy/qd.cpp`'s `sc_effective_hamiltonian` and
-//! `pc_effective_hamiltonian`, `energy.cpp`'s `sc_couplings` and
-//! `pc.cpp`'s `pc_couplings`, the C++ README's "SC-QD-NEVPT2" and
-//! "PC-QD-NEVPT2" the spec, `docs/nevpt2.md`'s "QD-NEVPT2" the design.
+//! Computes QD-NEVPT2's couplings over n states, SC's and PC's.
+//!
+//! It is the port of `cpp-final:src/nevpt2/energy/qd.cpp`'s
+//! `sc_effective_hamiltonian` and `pc_effective_hamiltonian`,
+//! `energy.cpp`'s `sc_couplings` and `pc.cpp`'s `pc_couplings`, the C++
+//! README's "SC-QD-NEVPT2" and "PC-QD-NEVPT2" the spec, `docs/nevpt2.md`'s
+//! "QD-NEVPT2" the design.
 //!
 //! **SC's coupling** of class k, ⟨I|V|Ψ_J⁽¹⁾⟩, is
 //!
@@ -76,12 +78,14 @@ use super::sc::{
 use crate::class::{self, Batch, Class};
 use crate::integrals::{BlockSource, Counts};
 
-/// The couplings of `pairs`, n × n entries row-major over the MO blocks
-/// `blocks` on gpu0: `pairs[I n + J]` the inputs of bra I and ket J, its
-/// RDMs the transition ones (`⟨I|E_pq|J⟩`, the dm2 and dm3 in
-/// `make_dm123`'s order) and at I = J state I's own, or `None` where it is
-/// omitted. Every entry shares the first given one's integrals, `h1e_v_*`,
-/// δ and orbital energies.
+/// Returns the couplings of `pairs`, n × n entries row-major over the MO
+/// blocks `blocks` on gpu0.
+///
+/// `pairs[I n + J]` is the inputs of bra I and ket J, its RDMs the
+/// transition ones (`⟨I|E_pq|J⟩`, the dm2 and dm3 in `make_dm123`'s order)
+/// and at I = J state I's own, or `None` where it is omitted. Every entry
+/// shares the first given one's integrals, `h1e_v_*`, δ and orbital
+/// energies.
 ///
 /// Either every diagonal entry is given and `kets` is empty, or none is
 /// and `kets` holds the n states' own [`ClassEnergies`], a diagonal call's
@@ -169,14 +173,16 @@ pub fn sc_effective_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
     .map(|(elements, _)| elements)
 }
 
-/// [`sc_effective_hamiltonian`] and the smallest perturber denominator of
-/// its diagonal walks, `min |Δ_t + H_t / N_t|` over every given state's
+/// Returns [`sc_effective_hamiltonian`]'s couplings and the smallest
+/// perturber denominator of its diagonal walks.
+///
+/// The denominator is `min |Δ_t + H_t / N_t|` over every given state's
 /// kept perturbers, Sijrs's `|ε_a + ε_b − ε_i − ε_j|` among them
-/// (`docs/nevpt2_hessian.md`, "The QD Hessian", its "What divides, and each
-/// one's refusal": reported, never refused): each walk's minimum where its
-/// finish forms the amplitude `c_t = −1 / (Δ_t + H_t / N_t)`. Infinite
-/// with the diagonal omitted, whose transition entries form none, or no
-/// perturber kept; NaN where one is NaN.
+/// (`docs/nevpt2_hessian.md`, "The QD Hessian", its "What divides, and
+/// each one's refusal": reported, never refused): each walk's minimum
+/// where its finish forms the amplitude `c_t = −1 / (Δ_t + H_t / N_t)`.
+/// Infinite with the diagonal omitted, whose transition entries form none,
+/// or no perturber kept; NaN where one is NaN.
 ///
 /// # Errors
 /// [`sc_effective_hamiltonian`]'s.
@@ -213,10 +219,12 @@ pub fn sc_effective_hamiltonian_with_denominator<
     effective(gpu, counts, blocks, pairs, kets, batch, None, host, scratch)
 }
 
-/// [`sc_effective_hamiltonian_with_denominator`] over every entry, the
-/// diagonal given, with the kets and the transition norms in `span`, at
-/// least [`sc_effective_hamiltonian_host`]'s doubles: the elements' amplitudes
-/// are left empty, so nothing perturber-long is held on the heap.
+/// Runs [`sc_effective_hamiltonian_with_denominator`] over every entry,
+/// the diagonal given, with the kets and the transition norms in `span`.
+///
+/// `span` is at least [`sc_effective_hamiltonian_host`]'s doubles: the
+/// elements' amplitudes are left empty, so nothing perturber-long is held
+/// on the heap.
 ///
 /// # Errors
 /// [`sc_effective_hamiltonian`]'s, and `InvalidConfig`, before anything is
@@ -264,9 +272,11 @@ pub fn sc_effective_hamiltonian_with_denominator_into<
     )
 }
 
-/// The host doubles [`sc_effective_hamiltonian_with_denominator_into`]'s
-/// `span` takes over `counts` for `states` states, P their
-/// [`perturbers`] over every class: the kets,
+/// Returns the host doubles
+/// [`sc_effective_hamiltonian_with_denominator_into`]'s `span` takes over
+/// `counts` for `states` states.
+///
+/// With P their [`perturbers`] over every class, they are the kets,
 /// `states · P`, and one class's two transition norm runs.
 ///
 /// ```
@@ -427,11 +437,12 @@ pub(super) fn eight(classes: Vec<ClassEnergy>) -> Result<ClassEnergies> {
     Ok(ClassEnergies { classes, total })
 }
 
-/// PC's couplings of `pairs`, n × n entries row-major over the MO blocks
-/// `blocks` on gpu0, as [`sc_effective_hamiltonian`] takes them: either
-/// every diagonal entry is given and `kets` is empty, or none is and
-/// `kets` holds the n states' own [`pc::ClassEnergies`], a diagonal call's
-/// elements, whose U and amplitudes are the kets.
+/// Returns PC's couplings of `pairs`, n × n entries row-major over the MO
+/// blocks `blocks` on gpu0, as [`sc_effective_hamiltonian`] takes them.
+///
+/// Either every diagonal entry is given and `kets` is empty, or none is
+/// and `kets` holds the n states' own [`pc::ClassEnergies`], a diagonal
+/// call's elements, whose U and amplitudes are the kets.
 ///
 /// Each element is the entry's eight classes: at I = J state I's
 /// [`pc::class_energies`] at `floor`, U included and its amplitudes
@@ -532,14 +543,16 @@ where
     .map(|(elements, _)| elements)
 }
 
-/// [`pc_effective_hamiltonian`] and the smallest perturber denominator of
-/// its diagonal walks, `min |λ_k + Δ_t|` over every given state's tuples
+/// Returns [`pc_effective_hamiltonian`]'s couplings and the smallest
+/// perturber denominator of its diagonal walks.
+///
+/// The denominator is `min |λ_k + Δ_t|` over every given state's tuples
 /// and kept modes (PC's Δ_t + H_t / N_t in K's eigenbasis over S's kept
 /// range), Sijrs's SC's among them (`docs/nevpt2_hessian.md`, "The QD
 /// Hessian", its "What divides, and each one's refusal": reported, never
-/// refused): each walk's poles' nearest, which its finish forms beside
-/// the amplitudes. Infinite with the diagonal omitted, whose couplings
-/// form none, or no tuple; NaN where one is NaN.
+/// refused): each walk's poles' nearest, which its finish forms beside the
+/// amplitudes. Infinite with the diagonal omitted, whose couplings form
+/// none, or no tuple; NaN where one is NaN.
 ///
 /// # Errors
 /// [`pc_effective_hamiltonian`]'s.
@@ -588,10 +601,13 @@ where
     )
 }
 
-/// [`pc_effective_hamiltonian_with_denominator`] over every entry, the
-/// diagonal given, each class's U read into `span`, at least
-/// [`pc_effective_hamiltonian_host`]'s doubles, while the class walks:
-/// every element's U is left empty, so no basis is held on the heap.
+/// Runs [`pc_effective_hamiltonian_with_denominator`] over every entry,
+/// the diagonal given, each class's U read into `span` while the class
+/// walks.
+///
+/// `span` is at least [`pc_effective_hamiltonian_host`]'s doubles, while
+/// the class walks: every element's U is left empty, so no basis is held
+/// on the heap.
 ///
 /// # Errors
 /// [`pc_effective_hamiltonian`]'s, and `InvalidConfig`, before anything is
@@ -649,9 +665,11 @@ where
     )
 }
 
-/// The host doubles a PC walk's U takes over `counts`, one class's at a
-/// time, `d × m` with m ≤ d: the largest class basis squared, Sr's and
-/// Si's `n_act⁶`. It sizes the `span` of
+/// Returns the host doubles a PC walk's U takes over `counts`, one class's
+/// at a time, `d × m` with m ≤ d: the largest class basis squared, Sr's
+/// and Si's `n_act⁶`.
+///
+/// It sizes the `span` of
 /// [`pc_effective_hamiltonian_with_denominator_into`] and of
 /// [`pc_pt2_transition_density_into`](super::nac::pc_pt2_transition_density_into),
 /// which each hold one state's class at a time.
@@ -778,21 +796,22 @@ where
     Ok((out, nearest))
 }
 
-/// PC's uniform couplings of `pairs` ([`pc`]'s "The uniform solve"), n ×
-/// n entries row-major
-/// over the MO blocks `blocks` on gpu0 as [`pc_effective_hamiltonian`]
-/// takes them, every entry given, and the model-space Hamiltonian `h`,
-/// n × n row-major and symmetric (⟨c_r|H|c_s⟩ whole,
-/// [`active_hamiltonian`](super::qd_adjoint::active_hamiltonian)'s, which
-/// at the CASCI roots is their energies on its diagonal): per class with an active index one
-/// solve over every root's span, its metric and its A = K + S (h ⊗ 1)
-/// stacked from every pair, or with `block` one a ket over its own, the
-/// conventional theory, which [`pc_effective_hamiltonian`] is. Each
-/// element `(M, N)` is the eight classes' C_MN in h's frame, each its
-/// cut ket N's span's and its U and amplitudes empty, Sijrs's its SC
-/// energy on the diagonal; H_eff = h + ½ (C + Cᵀ). `scratch`, `host`,
-/// `info` and `host_info` hold [`pc::uniform_scratch`]'s doubles at
-/// `batch` and one `i32` each.
+/// Returns PC's uniform couplings of `pairs` and the model-space
+/// Hamiltonian `h` ([`pc`]'s "The uniform solve").
+///
+/// `pairs` is n × n entries row-major over the MO blocks `blocks` on gpu0
+/// as [`pc_effective_hamiltonian`] takes them, every entry given, and the
+/// model-space Hamiltonian `h`, n × n row-major and symmetric (⟨c_r|H|c_s⟩
+/// whole, [`active_hamiltonian`](super::qd_adjoint::active_hamiltonian)'s,
+/// which at the CASCI roots is their energies on its diagonal): per class
+/// with an active index one solve over every root's span, its metric and
+/// its A = K + S (h ⊗ 1) stacked from every pair, or with `block` one a
+/// ket over its own, the conventional theory, which
+/// [`pc_effective_hamiltonian`] is. Each element `(M, N)` is the eight
+/// classes' C_MN in h's frame, each its cut ket N's span's and its U and
+/// amplitudes empty, Sijrs's its SC energy on the diagonal; H_eff = h + ½
+/// (C + Cᵀ). `scratch`, `host`, `info` and `host_info` hold
+/// [`pc::uniform_scratch`]'s doubles at `batch` and one `i32` each.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for pairs not n × n for
@@ -974,13 +993,15 @@ fn omissions(who: &str, pairs: &[Option<EnergyInputs<'_>>], n: usize, kets: usiz
     Ok(own)
 }
 
-/// H_eff = E δ + ½ (C + Cᵀ) over the roots' CASSCF `energies` and the
-/// couplings' `totals` (`C_IJ` at `I n + J`, the elements' totals of
-/// [`sc_effective_hamiltonian`] or [`pc_effective_hamiltonian`]), and its
-/// eigenpairs on the host by [`jacobi`]: the eigenvalues ascending, and
-/// the eigenvectors column k at `k n`, each signed so its
-/// largest-magnitude component is positive, as
-/// [`state::QdResults`](super::state::QdResults)' are.
+/// Builds the effective Hamiltonian H_eff = E δ + ½ (C + Cᵀ) over the
+/// roots' CASSCF `energies` and the couplings' `totals`, and returns its
+/// eigenpairs, on the host by [`jacobi`].
+///
+/// `totals` is `C_IJ` at `I n + J`, the elements' totals of
+/// [`sc_effective_hamiltonian`] or [`pc_effective_hamiltonian`]. The
+/// eigenpairs are the eigenvalues ascending, and the eigenvectors column k
+/// at `k n`, each signed so its largest-magnitude component is positive,
+/// as [`state::QdResults`](super::state::QdResults)' are.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::qd::heff;

@@ -1,13 +1,15 @@
-//! Partially contracted NEVPT2's second order, class by class: the
-//! Hessian-vector product of a class energy, the tangent of
-//! [`super::pc_adjoint`]'s bars along a direction of the class walk's
-//! inputs, forward over the reverse pass. The port of
-//! `pc_class_energies_hvp`'s first half (`cpp-final:src/nevpt2/energy/reverse.cpp`;
-//! the energy README's "The PC Hessian-vector product"), for the Hessian
-//! (`docs/nevpt2_hessian.md`, "The Hessian-vector product"): the class
-//! solve's tangent and every class with a solve over it, Sijr, Srsi, Srs,
-//! Sij, Sir, Sr and Si (Sijrs, SC's, is [`super::sc_hvp`]'s). One class's
-//! product is [`class_energy_hvp_at`] at the adjoint's conditioning floor,
+//! Computes partially contracted NEVPT2's second order, class by class:
+//! the Hessian-vector product of a class energy.
+//!
+//! It is the tangent of [`super::pc_adjoint`]'s bars along a direction of
+//! the class walk's inputs, forward over the reverse pass. The port of
+//! `pc_class_energies_hvp`'s first half
+//! (`cpp-final:src/nevpt2/energy/reverse.cpp`; the energy README's "The PC
+//! Hessian-vector product"), for the Hessian (`docs/nevpt2_hessian.md`,
+//! "The Hessian-vector product"): the class solve's tangent and every
+//! class with a solve over it, Sijr, Srsi, Srs, Sij, Sir, Sr and Si
+//! (Sijrs, SC's, is [`super::sc_hvp`]'s). One class's product is
+//! [`class_energy_hvp_at`] at the adjoint's conditioning floor,
 //! [`class_energy_hvp`] at the round-off cut, over the scratch
 //! [`hvp_scratch`] sizes.
 //!
@@ -337,10 +339,12 @@ pub enum Rotation {
     In,
 }
 
-/// The `(device, pinned)` doubles of scratch [`class_energy_hvp`] takes
-/// for `class` over `counts` at `batch`, `lwork` as [`adjoint_scratch`]'s:
-/// the shifted inputs (every device field of [`EnergyInputs`] but δ at its
-/// whole length, and the five B blocks), one set of S, K and S₁
+/// Returns the `(device, pinned)` doubles of scratch [`class_energy_hvp`]
+/// takes for `class` over `counts` at `batch`, `lwork` as
+/// [`adjoint_scratch`]'s.
+///
+/// They are the shifted inputs (every device field of [`EnergyInputs`] but
+/// δ at its whole length, and the five B blocks), one set of S, K and S₁
 /// ([`matrices_len`]) and the product's d² algebra (the module's "On the
 /// device", 21 `d²` and one) beside the larger of [`adjoint_scratch`]'s
 /// and a build of S, K and S₁; pinned, [`adjoint_scratch`]'s or S, K and
@@ -369,8 +373,10 @@ pub fn hvp_scratch(
     couplings_hvp_scratch(class, counts, batch, lwork, 0)
 }
 
-/// [`hvp_scratch`] of a ket with `bras` bras ([`class_couplings_hvp_at`]):
-/// each bra's shifted entry beside the ket's (every device field of
+/// Returns [`hvp_scratch`]'s doubles for a ket with `bras` bras
+/// ([`class_couplings_hvp_at`]).
+///
+/// It is each bra's shifted entry beside the ket's (every device field of
 /// [`EnergyInputs`] but δ, no B), and the walks' scratch
 /// [`pc_effective_hamiltonian_adjoint_scratch`]'s at `bras + 1` states.
 ///
@@ -496,20 +502,24 @@ where
     )
 }
 
-/// The tangent of `class`'s bars at the state `inputs` over the MO blocks
-/// `blocks` on gpu0 along `direction`, its blocks' and its inputs'
-/// tangents (δ's unread), the module's two terms: the tangent of every bar
-/// [`class_energy_adjoint`](super::pc_adjoint::class_energy_adjoint)
-/// gives at `floor`, added onto `bars`, and of Λ's, added onto `lambda`
-/// (Λ's layout, the frozen orbitals before the correlated frame), the kept
+/// Builds the tangent of the bars of `class` at the state `inputs` over
+/// the MO blocks `blocks` on gpu0 along `direction`, the module's two
+/// terms.
+///
+/// `direction` is its blocks' and its inputs' tangents (δ's unread). The
+/// terms are the tangent of every bar
+/// [`class_energy_adjoint`](super::pc_adjoint::class_energy_adjoint) gives
+/// at `floor`, added onto `bars`, and of Λ's, added onto `lambda` (Λ's
+/// layout, the frozen orbitals before the correlated frame), the kept
 /// span's rotation as `rotation` says. `base` is the class's own walk at
-/// `inputs` at `floor` ([`class_energy_walk`](super::pc_adjoint::class_energy_walk) with no held set, its report
-/// on), and `base_matrices` the S, K and S₁ it kept. Its slabs are walked
-/// `batch` of the batch axis at a time; `scratch` and `host` hold
-/// [`hvp_scratch`]'s doubles, `info` and `host_info` one `i32` each. It
-/// synchronizes a few times a slab, seven walks and two builds a call, and
-/// four more walks where the kept span's rotation is taken. It is
-/// [`class_couplings_hvp_at`] with no bra at weight 1.
+/// `inputs` at `floor`
+/// ([`class_energy_walk`](super::pc_adjoint::class_energy_walk) with no
+/// held set, its report on), and `base_matrices` the S, K and S₁ it kept.
+/// Its slabs are walked `batch` of the batch axis at a time; `scratch` and
+/// `host` hold [`hvp_scratch`]'s doubles, `info` and `host_info` one `i32`
+/// each. It synchronizes a few times a slab, seven walks and two builds a
+/// call, and four more walks where the kept span's rotation is taken. It
+/// is [`class_couplings_hvp_at`] with no bra at weight 1.
 ///
 /// # Errors
 /// `Unsupported` for Sijrs (SC's, [`super::sc_hvp`]'s); `InvalidConfig`
@@ -593,14 +603,16 @@ where
     )
 }
 
-/// [`class_energy_hvp_at`] of the ket `inputs` at its weight `W̄_JJ` with
-/// its `bras` beside it, each the pair (J, I)'s transition entry and its
-/// `W̄_IJ`, as [`class_couplings_walk`](super::pc_adjoint::class_couplings_walk) takes them (the module's "PC-QD"):
-/// the tangent along `direction`, the blocks', the ket's and each bra's
-/// entry's tangents in `bras`' order, of every bar that walk gives at
-/// `floor` at the weights held, added onto `bars`, Λ's onto `lambda` and
-/// each bra's transition dm1, dm2 and dm3 bars' onto its set of
-/// `pair_bars`, laid as that walk lays them. `base` is that walk's own
+/// Runs [`class_energy_hvp_at`] of the ket `inputs` at its weight `W̄_JJ`
+/// with its `bras` beside it (the module's "PC-QD").
+///
+/// Each bra is the pair (J, I)'s transition entry and its `W̄_IJ`, as
+/// [`class_couplings_walk`](super::pc_adjoint::class_couplings_walk) takes
+/// them. It is the tangent along `direction`, the blocks', the ket's and
+/// each bra's entry's tangents in `bras`' order, of every bar that walk
+/// gives at `floor` at the weights held, added onto `bars`, Λ's onto
+/// `lambda` and each bra's transition dm1, dm2 and dm3 bars' onto its set
+/// of `pair_bars`, laid as that walk lays them. `base` is that walk's own
 /// walk at `inputs` and `bras` at `floor`, its report on, and the S, K and
 /// S₁ it kept with each bra's S^(J,I) and S₁^(J,I) after them
 /// ([`transition_matrices_len`] each), which every walk at the base inputs
@@ -1329,15 +1341,16 @@ where
     Ok(())
 }
 
-/// The `(device, pinned)` doubles of scratch [`uniform_class_hvp`] takes
-/// over `counts` and `roots` states at `batch`, `lwork` as
-/// [`uniform_adjoint_scratch`]'s: every pair's shifted inputs (the first
-/// pair's with the five B blocks, the others' without), the product's
-/// algebra on the device (seventeen `(roots d)²` and one, d the largest
-/// class's basis, nine of them the kept span's rotation's) and
-/// [`uniform_adjoint_scratch`]'s, which the fixed walks, the builds of
-/// the stack and the multipliers' tiles take in turn; pinned,
+/// Returns the `(device, pinned)` doubles of scratch [`uniform_class_hvp`]
+/// takes over `counts` and `roots` states at `batch`, `lwork` as
 /// [`uniform_adjoint_scratch`]'s.
+///
+/// They are every pair's shifted inputs (the first pair's with the five B
+/// blocks, the others' without), the product's algebra on the device
+/// (seventeen `(roots d)²` and one, d the largest class's basis, nine of
+/// them the kept span's rotation's) and [`uniform_adjoint_scratch`]'s,
+/// which the fixed walks, the builds of the stack and the multipliers'
+/// tiles take in turn; pinned, [`uniform_adjoint_scratch`]'s.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -1436,19 +1449,21 @@ fn lent(
     })
 }
 
-/// The tangent along `direction` (the blocks', every pair's and ḣ, each
-/// pair's in `pairs`' order) at the weights `w_bar` of every bar
-/// [`uniform_class_walk`](super::pc_adjoint::uniform_class_walk) gives at
-/// `floor` over the n × n `pairs`, h and W̄ (the module's "The uniform
-/// product"), added onto `bars`, Λ's onto `lambda` and h̄'s onto `h_bar`.
-/// `base` is that walk's own walk at these inputs and `floor`, its
-/// report on. A pair's shared fields (the integrals, the `h1e_v` and
-/// the orbital energies) are its entry's own, each moved along its own
-/// direction, so a caller gives every pair the same shared tangent.
-/// The kept span's rotation is taken as `rotation` says. `scratch` and
-/// `host` hold [`uniform_hvp_scratch`]'s doubles, `info` and `host_info`
-/// one `i32` each, and `pool` the rows and held sets it lends (the
-/// module's "What it holds"), every one back in it by the return.
+/// Builds the tangent along `direction` at the weights `w_bar` of every
+/// bar [`uniform_class_walk`](super::pc_adjoint::uniform_class_walk) gives
+/// (the module's "The uniform product").
+///
+/// `direction` is the blocks', every pair's and ḣ, each pair's in `pairs`'
+/// order; the walk is at `floor` over the n × n `pairs`, h and W̄. The
+/// tangent is added onto `bars`, Λ's onto `lambda` and h̄'s onto `h_bar`.
+/// `base` is that walk's own walk at these inputs and `floor`, its report
+/// on. A pair's shared fields (the integrals, the `h1e_v` and the orbital
+/// energies) are its entry's own, each moved along its own direction, so a
+/// caller gives every pair the same shared tangent. The kept span's
+/// rotation is taken as `rotation` says. `scratch` and `host` hold
+/// [`uniform_hvp_scratch`]'s doubles, `info` and `host_info` one `i32`
+/// each, and `pool` the rows and held sets it lends (the module's "What it
+/// holds"), every one back in it by the return.
 ///
 /// # Errors
 /// `Unsupported` for Sijrs (SC's, [`super::sc_hvp`]'s); `InvalidConfig`,

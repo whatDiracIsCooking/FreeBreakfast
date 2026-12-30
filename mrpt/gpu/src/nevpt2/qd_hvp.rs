@@ -1,10 +1,13 @@
-//! QD-NEVPT2's second order, SC-QD's and PC-QD's: the Hessian-vector product of the
-//! couplings' adjoint, the tangent of
+//! Computes QD-NEVPT2's second order, SC-QD's and PC-QD's: the
+//! Hessian-vector product of the couplings' adjoint.
+//!
+//! It is the tangent of
 //! [`sc_effective_hamiltonian_adjoint`](super::sc_adjoint::sc_effective_hamiltonian_adjoint)'s
 //! bars along directions of every pair's inputs, forward over that reverse
 //! pass at fixed multipliers. The port of `sc_effective_hamiltonian_hvp`
 //! (`cpp-final:src/nevpt2/energy/reverse.cpp`; the energy README's "The
-//! SC-QD Hessian-vector product"), for the QD Hessian (`docs/nevpt2_hessian.md`, "The Hessian-vector product"):
+//! SC-QD Hessian-vector product"), for the QD Hessian
+//! (`docs/nevpt2_hessian.md`, "The Hessian-vector product"):
 //! [`sc_effective_hamiltonian_hvp_partnered`], with each direction's
 //! [`QdEmptyReport`], and [`sc_effective_hamiltonian_hvp`], its no-partner
 //! call, over the scratch [`sc_effective_hamiltonian_hvp_scratch`] sizes.
@@ -267,12 +270,12 @@ use crate::integrals::{Counts, MoBlocks};
 
 const WHO: &str = "nevpt2::sc_effective_hamiltonian_hvp";
 
-/// The `(device, pinned)` doubles of scratch
-/// [`sc_effective_hamiltonian_hvp`] takes over `counts` at `batch`: one
-/// ordered pair's transition dm1, dm2 and dm3 bars' tangent, `n_act² +
-/// n_act⁴ + n_act⁶`, beside
-/// [`class_energies_hvp_scratch`]'s, whose shifted inputs and reverse
-/// every walk of the call takes in turn.
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`sc_effective_hamiltonian_hvp`] takes over `counts` at `batch`.
+///
+/// They are one ordered pair's transition dm1, dm2 and dm3 bars' tangent,
+/// `n_act² + n_act⁴ + n_act⁶`, beside [`class_energies_hvp_scratch`]'s,
+/// whose shifted inputs and reverse every walk of the call takes in turn.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -296,11 +299,13 @@ pub fn sc_effective_hamiltonian_hvp_scratch(
     Ok((transition_len(counts.act) + device, pinned))
 }
 
-/// The tangent of SC-QD-NEVPT2's couplings' bars along each of
-/// `directions` (the module's two terms): of every bar
+/// Builds the tangent of SC-QD-NEVPT2's couplings' bars along each of
+/// `directions` (the module's two terms).
+///
+/// It is the tangent of every bar
 /// [`sc_effective_hamiltonian_adjoint`](super::sc_adjoint::sc_effective_hamiltonian_adjoint)
-/// gives for `L = Σ_MN W_MN C_MN` at `w` (n × n row-major) over `pairs`
-/// (n × n row-major over the MO blocks `blocks` on gpu0, every entry given),
+/// gives for `L = Σ_MN W_MN C_MN` at `w` (n × n row-major) over `pairs` (n
+/// × n row-major over the MO blocks `blocks` on gpu0, every entry given),
 /// each added onto, as that reverse pass lays them. Direction u is its
 /// blocks' tangent and n² entries' tangents in `pairs`' layout (δ's
 /// unread, every entry's shared fields the same, a transition's f3ca and
@@ -313,8 +318,8 @@ pub fn sc_effective_hamiltonian_hvp_scratch(
 /// pair. `scratch` and `host` hold
 /// [`sc_effective_hamiltonian_hvp_scratch`]'s doubles. It returns the
 /// forward's n² elements, as
-/// [`sc_effective_hamiltonian`](super::qd::sc_effective_hamiltonian)
-/// gives them, from the base reads.
+/// [`sc_effective_hamiltonian`](super::qd::sc_effective_hamiltonian) gives
+/// them, from the base reads.
 ///
 /// Per direction it walks each finished class eight times a ket and eight
 /// times an ordered pair, and Sijrs seven, synchronizing a few times a
@@ -437,11 +442,13 @@ pub struct QdEmptyReport {
     pub coupling_defects: Vec<f64>,
 }
 
-/// [`sc_effective_hamiltonian_hvp`] with `partners` (the module's "Empty
-/// perturbers"): the same products, and per direction its
-/// [`QdEmptyReport`]. `partners` is none or one a direction, each of n²
-/// entries in `directions`' layout, direction u's partner the u-th, each
-/// pair scored on the tuples both populate.
+/// Runs [`sc_effective_hamiltonian_hvp`] with `partners` (the module's
+/// "Empty perturbers"): the same products, and per direction its
+/// [`QdEmptyReport`].
+///
+/// `partners` is none or one a direction, each of n² entries in
+/// `directions`' layout, direction u's partner the u-th, each pair scored
+/// on the tuples both populate.
 ///
 /// A partner costs, per direction, twelve shifted walks of each finished
 /// class per ket whose tables the direction populates an empty tuple on
@@ -533,12 +540,14 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
     )
 }
 
-/// [`sc_effective_hamiltonian_hvp_partnered`] with its rows, each a
-/// class's perturbers long, lent from `pool` and back in it by the return,
-/// as PC's walks hold theirs (`super::pc_adjoint`, "The held set's
-/// storage"): the same products and reports, the elements' amplitudes
-/// left empty. `pool` holds [`sc_effective_hamiltonian_hvp_pool`]'s slabs
-/// at `counts` and the states.
+/// Runs [`sc_effective_hamiltonian_hvp_partnered`] with its rows, each a
+/// class's perturbers long, lent from `pool` and back in it by the return.
+///
+/// The rows are held as PC's walks hold theirs (`super::pc_adjoint`, "The
+/// held set's storage"): the same products and reports, the elements'
+/// amplitudes left empty. `pool` holds
+/// [`sc_effective_hamiltonian_hvp_pool`]'s slabs at `counts` and the
+/// states.
 ///
 /// # Errors
 /// [`sc_effective_hamiltonian_hvp_partnered`]'s; `InvalidConfig` when no
@@ -620,17 +629,19 @@ pub fn sc_effective_hamiltonian_hvp_pooled<
     )
 }
 
-/// The rows [`sc_effective_hamiltonian_hvp_pooled`]'s walk holds at its
-/// most over the classes at once, a slab each: a ket's own reads (N, H,
-/// Δ), its amplitudes, τ and multipliers (P, Q, R) over the call; a
-/// direction's reads' derivatives, rays (T̄, η, N^uu, H^uu), partner scores
-/// (five) and two amplitude rows a ket, and three tangent rows an ordered
-/// pair; the base norms an ordered pair; and the most a ket, a pair or a
-/// class's tangent takes in turn, 24 (a ket's six rungs' reads, its two
-/// second tables and a partner's four). Per finished class
-/// `22 n + 4 n (n − 1) + 24` slabs of its perturbers at `states` n, and 18
-/// of the largest class's, a partner's rung reads, which take every class
-/// in turn. A step's `mem_budget` makes each through its `Budget`.
+/// Returns the rows [`sc_effective_hamiltonian_hvp_pooled`]'s walk holds
+/// at its most over the classes at once, a slab each.
+///
+/// They are a ket's own reads (N, H, Δ), its amplitudes, τ and multipliers
+/// (P, Q, R) over the call; a direction's reads' derivatives, rays (T̄, η,
+/// N^uu, H^uu), partner scores (five) and two amplitude rows a ket, and
+/// three tangent rows an ordered pair; the base norms an ordered pair; and
+/// the most a ket, a pair or a class's tangent takes in turn, 24 (a ket's
+/// six rungs' reads, its two second tables and a partner's four). Per
+/// finished class `22 n + 4 n (n − 1) + 24` slabs of its perturbers at
+/// `states` n, and 18 of the largest class's, a partner's rung reads,
+/// which take every class in turn. A step's `mem_budget` makes each
+/// through its `Budget`.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -1418,14 +1429,14 @@ where
     Ok((out, reports))
 }
 
-/// The `(device, pinned)` doubles of scratch
+/// Returns the `(device, pinned)` doubles of scratch
 /// [`pc_effective_hamiltonian_hvp`] takes over `counts` for `states`
-/// states at `batch`, `lwork` as
-/// [`couplings_hvp_scratch`]'s:
-/// every other state's pair's transition dm1, dm2 and dm3 bars' tangent,
-/// `(n − 1) (n_act² + n_act⁴ + n_act⁶)`, held across a ket's classes,
-/// beside the most of each class's product of a ket with its `n − 1` bras
-/// and Sijrs's ([`super::sc_hvp::hvp_scratch`]'s).
+/// states at `batch`, `lwork` as [`couplings_hvp_scratch`]'s.
+///
+/// They are every other state's pair's transition dm1, dm2 and dm3 bars'
+/// tangent, `(n − 1) (n_act² + n_act⁴ + n_act⁶)`, held across a ket's
+/// classes, beside the most of each class's product of a ket with its `n −
+/// 1` bras and Sijrs's ([`super::sc_hvp::hvp_scratch`]'s).
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -1461,20 +1472,22 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
     Ok((bras * transition_len(counts.act) + device, pinned))
 }
 
-/// The tangent of PC-QD-NEVPT2's couplings' bars along each of
-/// `directions` (the module's "PC-QD"): of every bar
+/// Builds the tangent of PC-QD-NEVPT2's couplings' bars along each of
+/// `directions` (the module's "PC-QD").
+///
+/// It is the tangent of every bar
 /// [`pc_effective_hamiltonian_adjoint`](super::pc_adjoint::pc_effective_hamiltonian_adjoint)
 /// gives for `L = Σ_MN W_MN C_MN` at `w` (n × n row-major, symmetric or
 /// not) over `pairs` (n × n row-major over the MO blocks `blocks` on gpu0,
 /// every entry given) at `floor`, each added onto, as that reverse pass
 /// lays them. Directions, `bars`, `lambdas` and `transition` are
-/// [`sc_effective_hamiltonian_hvp`]'s: direction u's bars are
-/// `bars[u n..(u + 1) n]` (the shared fields' onto the first's, state J's
-/// own RDMs' onto the J-th's), its Λ's `lambdas.0[u]`, and each ordered
-/// pair's transition dm1, dm2 and dm3 bars' tangent is handed to
-/// `transition(u, J, I, [dm1, dm2, dm3])` after ket J's classes, the pair
-/// (J, I)'s entry's, in row-major order, in `scratch` and queued on `gpu`'s
-/// stream, overwritten by the next ket.
+/// [`sc_effective_hamiltonian_hvp`]'s: direction u's bars are `bars[u
+/// n..(u + 1) n]` (the shared fields' onto the first's, state J's own
+/// RDMs' onto the J-th's), its Λ's `lambdas.0[u]`, and each ordered pair's
+/// transition dm1, dm2 and dm3 bars' tangent is handed to `transition(u,
+/// J, I, [dm1, dm2, dm3])` after ket J's classes, the pair (J, I)'s
+/// entry's, in row-major order, in `scratch` and queued on `gpu`'s stream,
+/// overwritten by the next ket.
 ///
 /// `bases` is each ket's base walks: per ket J and class in
 /// [`Class::ALL`]'s order, the [`Held`] that
@@ -1748,10 +1761,11 @@ where
     Ok(())
 }
 
-/// The `(device, pinned)` doubles of scratch
+/// Returns the `(device, pinned)` doubles of scratch
 /// [`pc_effective_hamiltonian_uniform_hvp`] takes over `counts` for
-/// `states` states at `batch`, `lwork` as [`uniform_hvp_scratch`]'s: the
-/// more of the classes' product's and Sijrs's
+/// `states` states at `batch`, `lwork` as [`uniform_hvp_scratch`]'s.
+///
+/// They are the more of the classes' product's and Sijrs's
 /// ([`super::sc_hvp::hvp_scratch`]'s); pinned, beside those, h2e's
 /// `n_act⁴` for the model space's Hamiltonian.
 ///
@@ -1781,16 +1795,18 @@ pub fn pc_effective_hamiltonian_uniform_hvp_scratch(
     Ok((device.max(sd), pinned.max(sp).max(counts.act.pow(4))))
 }
 
-/// The tangent of the uniform PC-QD-NEVPT2's couplings' bars along each
-/// of `directions` (`docs/nevpt2.md`, "The uniform perturber space";
-/// `docs/nevpt2_hessian.md`, "The QD Hessian"): of every bar
+/// Builds the tangent of the uniform PC-QD-NEVPT2's couplings' bars along
+/// each of `directions` (`docs/nevpt2.md`, "The uniform perturber space";
+/// `docs/nevpt2_hessian.md`, "The QD Hessian").
+///
+/// It is the tangent of every bar
 /// [`pc_effective_hamiltonian_uniform_adjoint`](super::qd_adjoint::pc_effective_hamiltonian_uniform_adjoint)
-/// gives for `L = Σ_MN W_MN C_MN` at `w` (n × n symmetric) over `pairs`
-/// (n × n row-major over the MO blocks `blocks` on gpu0, every entry
-/// given, a transition entry's f3ca and f3ac its pair's) at `floor`, each
-/// added onto as that reverse pass lays them. Direction u is its blocks'
-/// and every pair's entry's, in `pairs`' order, its bars
-/// `bars[u n²..(u + 1) n²]`, one set a pair, and its Λ's `lambdas.0[u]`.
+/// gives for `L = Σ_MN W_MN C_MN` at `w` (n × n symmetric) over `pairs` (n
+/// × n row-major over the MO blocks `blocks` on gpu0, every entry given, a
+/// transition entry's f3ca and f3ac its pair's) at `floor`, each added
+/// onto as that reverse pass lays them. Direction u is its blocks' and
+/// every pair's entry's, in `pairs`' order, its bars `bars[u n²..(u + 1)
+/// n²]`, one set a pair, and its Λ's `lambdas.0[u]`.
 ///
 /// It is the reverse pass's two parts differentiated. **The classes**:
 /// each with a solve by
@@ -1994,14 +2010,15 @@ where
 
 const UNIFORM_WHO: &str = "nevpt2::pc_effective_hamiltonian_uniform_hvp";
 
-/// The slabs, in doubles, of the [`HeldPool`]
+/// Returns the slabs, in doubles, of the [`HeldPool`]
 /// [`pc_effective_hamiltonian_uniform_hvp`] lends a class's rows and held
-/// sets from over `counts` at `roots` roots (`docs/nevpt2_hessian.md`,
-/// "What it holds"): two of every root's rows and five of the stack's
-/// `(roots d)²`, each the largest class's at `m = roots · d` kept modes,
-/// the classes' products running one at a time. A step's `mem_budget`
-/// makes each through its `Budget`; every call hands them back by its
-/// return, so one pool serves the calls in turn.
+/// sets from (`docs/nevpt2_hessian.md`, "What it holds").
+///
+/// Over `counts` at `roots` roots they are two of every root's rows and
+/// five of the stack's `(roots d)²`, each the largest class's at `m =
+/// roots · d` kept modes, the classes' products running one at a time. A
+/// step's `mem_budget` makes each through its `Budget`; every call hands
+/// them back by its return, so one pool serves the calls in turn.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -2119,10 +2136,11 @@ fn through_h<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     put(gpu, host, &mut first.h2e, bar.into_iter())
 }
 
-/// One direction's Schur lifts on every model state (the module's "PC-QD"),
-/// each class at its index in [`Class::ALL`]: Sijrs's, a class with no
-/// solve's and a ket with no null mode's [`Lift`] are no lift, and their
-/// overlaps 0.
+/// Holds one direction's Schur lifts on every model state (the module's
+/// "PC-QD"), each class at its index in [`Class::ALL`].
+///
+/// Sijrs's, a class with no solve's and a ket with no null mode's [`Lift`]
+/// are no lift, and their overlaps 0.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PcQdLifts {
     /// `[N][class]`: ket N's lift along its own path, [`Lift::lift`] per
@@ -2202,14 +2220,15 @@ impl PcQdLifts {
     }
 }
 
-/// The `(device, pinned)` doubles of scratch
+/// Returns the `(device, pinned)` doubles of scratch
 /// [`pc_effective_hamiltonian_lifts`] takes over `counts` for `states`
 /// roots of `dim` determinants, `lwork` syevd's work over the classes'
-/// orders: the path's second derivative's dm1, dm2 and dm3 and one more
-/// set, the generators' U and K u_N, four `n × n` coefficient blocks and
-/// a ket's two coefficient columns of `n`, then
-/// the larger of `trans_rdm3`'s one-determinant tile and the largest
-/// [`lift_scratch`].
+/// orders.
+///
+/// They are the path's second derivative's dm1, dm2 and dm3 and one more
+/// set, the generators' U and K u_N, four `n × n` coefficient blocks and a
+/// ket's two coefficient columns of `n`, then the larger of `trans_rdm3`'s
+/// one-determinant tile and the largest [`lift_scratch`].
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -2247,16 +2266,18 @@ pub fn pc_effective_hamiltonian_lifts_scratch(
     ))
 }
 
-/// Each direction's Schur lifts on every model state (the module's
-/// "PC-QD"): per direction, ket N and class with a solve,
+/// Returns each direction's Schur lifts on every model state (the module's
+/// "PC-QD").
+///
+/// They are, per direction, ket N and class with a solve,
 /// [`class_couplings_lift`] of N at its own entry of `pairs` (n × n
 /// row-major, as [`pc_effective_hamiltonian_hvp`]'s) along N's own path on
 /// the root set, its bras every other state's pairs (N, M), over `bases`,
 /// [`pc_effective_hamiltonian_hvp`]'s base walks, at `floor`. `roots` is
 /// the model states c_r, `dim × n` column-major and orthonormal, and
-/// direction u is its n² entries' tangents in `pairs`' layout (dm1, dm2 and
-/// dm3 alone read) and its raw ċ, laid as `roots`. `strings` are the CI's
-/// α and β strings. `scratch` and `host` hold
+/// direction u is its n² entries' tangents in `pairs`' layout (dm1, dm2
+/// and dm3 alone read) and its raw ċ, laid as `roots`. `strings` are the
+/// CI's α and β strings. `scratch` and `host` hold
 /// [`pc_effective_hamiltonian_lifts_scratch`]'s doubles at syevd's work
 /// over the classes' orders, `info` and `host_info` one `i32` each. It
 /// synchronizes at each read back.
@@ -2484,12 +2505,14 @@ where
 /// [`pc_effective_hamiltonian_lifts`]' name in its errors.
 const LIFT_WHO: &str = "nevpt2::pc_effective_hamiltonian_lifts";
 
-/// The `(device, pinned)` doubles of scratch
+/// Returns the `(device, pinned)` doubles of scratch
 /// [`pc_effective_hamiltonian_uniform_lifts`] takes over `counts` for
-/// `states` roots of `dim` determinants, `lwork` syevd's work over every
-/// order up to the stacks': every pair's second RDM derivative and one
-/// more set, the generators' U and K U, three `n × n` coefficient blocks,
-/// then the larger of `trans_rdm3`'s one-determinant tile and the largest
+/// `states` roots of `dim` determinants.
+///
+/// `lwork` is syevd's work over every order up to the stacks'. They are
+/// every pair's second RDM derivative and one more set, the generators' U
+/// and K U, three `n × n` coefficient blocks, then the larger of
+/// `trans_rdm3`'s one-determinant tile and the largest
 /// [`uniform_lift_scratch`].
 ///
 /// ```
@@ -2525,23 +2548,25 @@ pub fn pc_effective_hamiltonian_uniform_lifts_scratch(
     ))
 }
 
-/// Each direction's Schur lifts over the uniform space (the module's "PC-QD",
-/// "The uniform space"), each class at its index in [`Class::ALL`]: per
-/// direction and class with a solve, [`class_uniform_lift`] of the stacked
-/// metric at `pairs` (n × n row-major, bra M, ket N, as
+/// Returns each direction's Schur lifts over the uniform space (the
+/// module's "PC-QD", "The uniform space"), each class at its index in
+/// [`Class::ALL`].
+///
+/// They are, per direction and class with a solve, [`class_uniform_lift`]
+/// of the stacked metric at `pairs` (n × n row-major, bra M, ket N, as
 /// [`pc_effective_hamiltonian_uniform_hvp`]'s) at `floor`, along the root
-/// set's path c_r(t) = e^{tK} c_r. `roots` is the model states c_r, `dim × n`
-/// column-major and orthonormal, and direction u is its n² entries' tangents
-/// in `pairs`' layout (dm1, dm2 and dm3 alone read), each pair's Γ′, and its
-/// raw ċ, laid as `roots`; each pair's Γ″ is formed here. `strings` are the
-/// CI's α and β strings. Sijrs's, a class with no perturber's, and every
-/// class of a direction that moves the root set only at round-off (each
-/// |u_r|² at most `dim ε²` of the largest |ċ_r|²) are no lift. [`Lift::lift`]
-/// and [`Lift::step`] are along the direction as given, in its own units.
-/// `scratch` and `host` hold
+/// set's path c_r(t) = e^{tK} c_r. `roots` is the model states c_r, `dim ×
+/// n` column-major and orthonormal, and direction u is its n² entries'
+/// tangents in `pairs`' layout (dm1, dm2 and dm3 alone read), each pair's
+/// Γ′, and its raw ċ, laid as `roots`; each pair's Γ″ is formed here.
+/// `strings` are the CI's α and β strings. Sijrs's, a class with no
+/// perturber's, and every class of a direction that moves the root set
+/// only at round-off (each |u_r|² at most `dim ε²` of the largest |ċ_r|²)
+/// are no lift. [`Lift::lift`] and [`Lift::step`] are along the direction
+/// as given, in its own units. `scratch` and `host` hold
 /// [`pc_effective_hamiltonian_uniform_lifts_scratch`]'s doubles at syevd's
-/// work over every order up to the stacks', `info` and `host_info` one `i32`
-/// each. It synchronizes at each read back.
+/// work over every order up to the stacks', `info` and `host_info` one
+/// `i32` each. It synchronizes at each read back.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for `pairs` not n × n,

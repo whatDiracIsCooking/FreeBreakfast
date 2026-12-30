@@ -1,8 +1,9 @@
-//! The forward tangent of the functional E(h, B, c)'s builders
-//! (`docs/nevpt2_hessian.md`, "The parameter response and the tangent";
-//! the port of `cpp-final:src/nevpt2/gradient/tangent.cpp`'s
+//! Builds the forward tangent of the functional E(h, B, c)'s builders
+//! (`docs/nevpt2_hessian.md`, "The parameter response and the tangent").
+//!
+//! It is the port of `cpp-final:src/nevpt2/gradient/tangent.cpp`'s
 //! `builders_tangent` and its README's "The forward tangent of the
-//! builders"). [`builders_tangent`] builds every array the class walks read
+//! builders". [`builders_tangent`] builds every array the class walks read
 //! at a point `(h, B, c)`, as [`builders`] does, with f's two inactive
 //! blocks, and per direction `(ḣ, Ḃ, ċ)` the tangent of each: ḣ symmetric
 //! `n_mo²`, Ḃ in Λ's layout (B_MO's, symmetric in its orbital pair), ċ any
@@ -348,8 +349,10 @@ impl Functional {
     }
 }
 
-/// One set of [`builders_tangent`]'s outputs, the value's or a
-/// direction's: the builders' arrays as [`builders`] lays them out, viewed
+/// Holds one set of [`builders_tangent`]'s outputs, the value's or a
+/// direction's.
+///
+/// They are the builders' arrays as [`builders`] lays them out, viewed
 /// through [`Built`] (ε on the host), and f's two inactive blocks. A
 /// direction's [`Built::inputs`] hold the walk's inputs' tangents, or from
 /// [`builders_second`] their second tangents, its δ, a constant's, zero.
@@ -1225,18 +1228,20 @@ fn f_value(
     )
 }
 
-/// The value at `(h_mo, b_mo, vector)` and its tangent along each
-/// direction (the module's doc): `h_mo` (`Cᵀ h C`, `n_mo²` row-major),
-/// `b_mo` (B over every orbital, `[p][q][Q]`) and the unit CI vector
-/// `vector` over `alpha` and `beta` in the full layout, as [`builders`]
-/// takes them; directions stacked, direction k's ḣ at `h_dot + k n_mo²`,
-/// Ḃ at `b_dot + k n_aux n_mo²` in `b_mo`'s layout and ċ at
-/// `c_dot + k n_det`, as many as ḣ holds. The value goes into `value` and
-/// direction k's tangent into `tangents` at `k`
-/// [`Functional::outputs_len`], each in [`Outputs`]' layout, on `gpu`'s
-/// stream, with `scratch` of [`Functional::tangent_scratch`]'s doubles and
-/// a host end of its pinned ones. It waits on the stream for each ε and
-/// each ‖ċ‖, and returns the value's views and each direction's.
+/// Builds the builders' value at `(h_mo, b_mo, vector)` and its tangent
+/// along each direction (the module's doc).
+///
+/// The point is `h_mo` (`Cᵀ h C`, `n_mo²` row-major), `b_mo` (B over every
+/// orbital, `[p][q][Q]`) and the unit CI vector `vector` over `alpha` and
+/// `beta` in the full layout, as [`builders`] takes them; directions
+/// stacked, direction k's ḣ at `h_dot + k n_mo²`, Ḃ at `b_dot + k n_aux
+/// n_mo²` in `b_mo`'s layout and ċ at `c_dot + k n_det`, as many as ḣ
+/// holds. The value goes into `value` and direction k's tangent into
+/// `tangents` at `k` [`Functional::outputs_len`], each in [`Outputs`]'
+/// layout, on `gpu`'s stream, with `scratch` of
+/// [`Functional::tangent_scratch`]'s doubles and a host end of its pinned
+/// ones. It waits on the stream for each ε and each ‖ċ‖, and returns the
+/// value's views and each direction's.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a `scratch` or a
@@ -1424,15 +1429,17 @@ fn outputs<'a>(
     }
 }
 
-/// The second tangent of [`builders_tangent`]'s outputs along each of its
-/// lines (the module's "The second tangent along a line"): `value` and
-/// `tangents` that call's at `(h_mo, b_mo, vector)` along its directions,
-/// whose Ḃ and ċ `b_dot` and `c_dot` stack as it stacks them (ḣ enters
-/// through `tangents` alone). Direction k's second tangent goes into
-/// `seconds` at `k` [`Functional::outputs_len`], in [`Outputs`]' layout,
-/// on `gpu`'s stream, with `scratch` of [`Functional::tangent_scratch`]'s
-/// doubles and a host end of its pinned ones. It waits on the stream for
-/// each ε, and returns each direction's views.
+/// Builds the second tangent of [`builders_tangent`]'s outputs along each
+/// of its lines (the module's "The second tangent along a line").
+///
+/// `value` and `tangents` are that call's at `(h_mo, b_mo, vector)` along
+/// its directions, whose Ḃ and ċ `b_dot` and `c_dot` stack as it stacks
+/// them (ḣ enters through `tangents` alone). Direction k's second tangent
+/// goes into `seconds` at `k` [`Functional::outputs_len`], in [`Outputs`]'
+/// layout, on `gpu`'s stream, with `scratch` of
+/// [`Functional::tangent_scratch`]'s doubles and a host end of its pinned
+/// ones. It waits on the stream for each ε, and returns each direction's
+/// views.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a `scratch` or a
@@ -1558,11 +1565,12 @@ pub fn builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         .collect())
 }
 
-/// The doubles of one set of [`qd_builders_tangent`]'s outputs over
-/// `roots` roots, the value's or a direction's: [`qd_adjoint::arrays_len`]'s
-/// arrays (the shared ones, each root's own RDMs, each ordered pair's
-/// transition ones), then f^SA's core block, `n_core²`, and its virtual
-/// block, `n_virt²`.
+/// Returns the doubles of one set of [`qd_builders_tangent`]'s outputs
+/// over `roots` roots, the value's or a direction's.
+///
+/// They are [`qd_adjoint::arrays_len`]'s arrays (the shared ones, each
+/// root's own RDMs, each ordered pair's transition ones), then f^SA's core
+/// block, `n_core²`, and its virtual block, `n_virt²`.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -1667,19 +1675,21 @@ fn qd_outputs<'a>(
     }
 }
 
-/// [`builders_tangent`] over a state average (the module's "Over a state
-/// average"): the value of [`qd_adjoint::builders`] at `weights` over the
+/// Runs [`builders_tangent`] over a state average (the module's "Over a
+/// state average").
+///
+/// It gives the value of [`qd_adjoint::builders`] at `weights` over the
 /// unit CI vectors `vectors` (root r at `[r n_det, (r + 1) n_det)`), with
 /// f^SA's blocks, and its tangent along each direction, ḣ and Ḃ as
-/// [`builders_tangent`] stacks them, every root's ċ_r at
-/// `c_dot + (k n + r) n_det` (the vectors' layout a direction) and, with
-/// `w_dot`, the weights' tangent ẇ_r at `w_dot[k n + r]`; with none, the
-/// fixed-weight tangent. The value goes into `value` and direction k's
-/// tangent into `tangents` at `k` [`qd_outputs_len`], each in
-/// [`QdOutputs`]' layout, with `scratch` of
-/// [`Functional::tangent_scratch`]'s doubles at one root's `n_det` and a
-/// host end of its pinned ones. It waits on the stream for each ε and
-/// each ‖ċ_r‖, and returns the value's views and each direction's.
+/// [`builders_tangent`] stacks them, every root's ċ_r at `c_dot + (k n +
+/// r) n_det` (the vectors' layout a direction) and, with `w_dot`, the
+/// weights' tangent ẇ_r at `w_dot[k n + r]`; with none, the fixed-weight
+/// tangent. The value goes into `value` and direction k's tangent into
+/// `tangents` at `k` [`qd_outputs_len`], each in [`QdOutputs`]' layout,
+/// with `scratch` of [`Functional::tangent_scratch`]'s doubles at one
+/// root's `n_det` and a host end of its pinned ones. It waits on the
+/// stream for each ε and each ‖ċ_r‖, and returns the value's views and
+/// each direction's.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a `scratch` or a host
@@ -1756,11 +1766,13 @@ pub fn qd_builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64
     )
 }
 
-/// [`qd_builders_tangent`] under the uniform perturber space (the module's
-/// "The uniform perturber space"): its outputs, then every ordered pair's
-/// transition f3ca and f3ac, value and tangents, in [`QdOutputs::f3s`],
-/// each set of outputs [`qd_uniform_outputs_len`] doubles; direction k's
-/// at `k` of them in `tangents`.
+/// Runs [`qd_builders_tangent`] under the uniform perturber space (the
+/// module's "The uniform perturber space").
+///
+/// It gives its outputs, then every ordered pair's transition f3ca and
+/// f3ac, value and tangents, in [`QdOutputs::f3s`], each set of outputs
+/// [`qd_uniform_outputs_len`] doubles; direction k's at `k` of them in
+/// `tangents`.
 ///
 /// # Errors
 /// [`qd_builders_tangent`]'s, and `trans_rdm3_f3`'s and the f3 reversal's.
@@ -2128,12 +2140,13 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok((first, rest))
 }
 
-/// [`builders_second`] over a state average (the module's "Over a state
-/// average" and "The second tangent along a line"): `value` and
-/// `tangents` [`qd_builders_tangent`]'s at `weights` over the unit CI
-/// vectors `vectors` along its directions, whose Ḃ, every root's ċ_r and,
-/// with `w_dot`, ẇ, `b_dot`, `c_dot` and `w_dot` stack as it stacks them.
-/// Direction k's second tangent goes into `seconds` at `k`
+/// Runs [`builders_second`] over a state average (the module's "Over a
+/// state average" and "The second tangent along a line").
+///
+/// `value` and `tangents` are [`qd_builders_tangent`]'s at `weights` over
+/// the unit CI vectors `vectors` along its directions, whose Ḃ, every
+/// root's ċ_r and, with `w_dot`, ẇ, `b_dot`, `c_dot` and `w_dot` stack as
+/// it stacks them. Direction k's second tangent goes into `seconds` at `k`
 /// [`qd_outputs_len`], in [`QdOutputs`]' layout ([`QdOutputs::f3s`]
 /// `None`), with `scratch` of [`Functional::tangent_scratch`]'s doubles at
 /// one root's `n_det` and a host end of its pinned ones. It waits on the

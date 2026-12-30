@@ -1,5 +1,7 @@
-//! Strongly contracted NEVPT2 of one state run backwards, class by class:
-//! the port of `class_energies_adjoint`
+//! Runs the strongly contracted NEVPT2 of one state backwards, class by
+//! class.
+//!
+//! It is the port of `class_energies_adjoint`
 //! (`cpp-final:src/nevpt2/energy/reverse.cpp`; the energy README's "The SC
 //! reverse pass" and "The sweep"), for the gradient
 //! (`docs/nevpt2_gradient.md`, "The module and its edges"). The eight
@@ -11,11 +13,11 @@
 //! adjoint ([`slab_adjoint`]). SC-QD-NEVPT2's couplings backwards at H̄ =
 //! W are [`sc_effective_hamiltonian_adjoint`], over
 //! [`sc_effective_hamiltonian_adjoint_scratch`]'s: the same walks, a
-//! transition entry's norm walk among them, seeded by the couplings'
-//! bars. [`sc_effective_hamiltonian_adjoint_seeds`] is that walk at
-//! several W̄ at once: the kets, each class's intermediates, slabs
-//! and tables and Sijrs's slabs formed once, each seed's finish and bars
-//! its own, over [`sc_effective_hamiltonian_adjoint_seeds_scratch`]'s.
+//! transition entry's norm walk among them, seeded by the couplings' bars.
+//! [`sc_effective_hamiltonian_adjoint_seeds`] is that walk at several W̄
+//! at once: the kets, each class's intermediates, slabs and tables and
+//! Sijrs's slabs formed once, each seed's finish and bars its own, over
+//! [`sc_effective_hamiltonian_adjoint_seeds_scratch`]'s.
 //!
 //! # The einsum's adjoint
 //!
@@ -123,10 +125,12 @@ use crate::intermediates::{
     Intermediate, Op, Row, einsum, einsum_scratch, make, quadratic, quadratic_scratch, terms,
 };
 
-/// The bars on one state's [`EnergyInputs`], each the field's layout and
-/// length, every one **added onto**: the caller zeroes them, and a class's
-/// reverse adds its energy's raw partial derivatives at fixed everything
-/// else. δ, an identity, takes none.
+/// Holds the bars on one state's [`EnergyInputs`], each the field's layout
+/// and length, every one **added onto**.
+///
+/// The caller zeroes them, and a class's reverse adds its energy's raw
+/// partial derivatives at fixed everything else. δ, an identity, takes
+/// none.
 pub struct EnergyBars<'a> {
     /// On the active `h1eff`, `n_act²`.
     pub h1e: PartMut<'a, f64>,
@@ -154,14 +158,16 @@ pub struct EnergyBars<'a> {
     pub e_virt: &'a mut [f64],
 }
 
-/// The `(device, pinned)` doubles of scratch [`class_energy_adjoint`]
-/// takes for `class` over `counts` at `batch` ([`Batch::Budget`]'s least,
-/// a batch of one): the class's intermediates and their bars, then the
-/// larger of their builds' and their reverse's scratch (a slice-add's
-/// fdm2 bar among it), and the walk's (its slabs and their bars, Si's
-/// dense `h1e_v` and its bar, its tables and multipliers, its
-/// contractions and their adjoints); pinned, its tables and a seed's
-/// multipliers beside them, and what the one-function test reads.
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`class_energy_adjoint`] takes for `class` over `counts` at `batch`.
+///
+/// [`Batch::Budget`]'s least is a batch of one. They are the class's
+/// intermediates and their bars, then the larger of their builds' and
+/// their reverse's scratch (a slice-add's fdm2 bar among it), and the
+/// walk's (its slabs and their bars, Si's dense `h1e_v` and its bar, its
+/// tables and multipliers, its contractions and their adjoints); pinned,
+/// its tables and a seed's multipliers beside them, and what the
+/// one-function test reads.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -278,16 +284,17 @@ fn reverse_plan(class: Class, counts: &Counts, width: usize, seeds: usize) -> Re
     Ok(plan)
 }
 
-/// `class`'s norm, energy and amplitudes for the state `inputs` over the
-/// MO blocks `blocks` on gpu0, as [`class_energy`]
-/// gives them, and the class energy's raw partial derivatives added onto
-/// `bars` and onto Λ (the module's "The walk backwards"): `lambda` is the Λ
-/// target ([`LambdaTarget`]), Λ `[p][q][Q]` over every orbital and the
-/// frozen orbitals before the correlated frame `counts` counts, or the
-/// block bars. Its slabs are
-/// walked `batch` of the batch axis at a time, each read back through the
-/// host end `host`; `scratch` and `host` hold [`adjoint_scratch`]'s
-/// doubles. It synchronizes a few times a slab.
+/// Returns the norm, energy and amplitudes of `class` for the state
+/// `inputs`, and adds the class energy's raw partial derivatives onto
+/// `bars` and onto Λ (the module's "The walk backwards").
+///
+/// The first three are over the MO blocks `blocks` on gpu0, as
+/// [`class_energy`] gives them; `lambda` is the Λ target
+/// ([`LambdaTarget`]), Λ `[p][q][Q]` over every orbital and the frozen
+/// orbitals before the correlated frame `counts` counts, or the block
+/// bars. Its slabs are walked `batch` of the batch axis at a time, each
+/// read back through the host end `host`; `scratch` and `host` hold
+/// [`adjoint_scratch`]'s doubles. It synchronizes a few times a slab.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` or `host` under [`adjoint_scratch`]'s, or a contraction past the BLAS's
@@ -820,8 +827,10 @@ pub fn class_energies_adjoint_scratch(counts: &Counts, batch: Batch) -> Result<(
     })
 }
 
-/// The eight classes of the state `inputs` backwards, in [`Class::ALL`]'s
-/// order: [`class_energy_adjoint`] of each in turn over the one `scratch`
+/// Runs the eight classes of the state `inputs` backwards, in
+/// [`Class::ALL`]'s order.
+///
+/// It runs [`class_energy_adjoint`] of each in turn over the one `scratch`
 /// and `host`, which hold [`class_energies_adjoint_scratch`]'s doubles,
 /// the SC correlation energy's raw partial derivatives added onto `bars`
 /// and onto Λ; it returns the forward's
@@ -860,11 +869,13 @@ pub fn class_energies_adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     eight(classes)
 }
 
-/// The `(device, pinned)` doubles of scratch
-/// [`sc_effective_hamiltonian_adjoint`] takes over `counts` at `batch`:
-/// one ordered pair's transition dm1, dm2 and dm3 bars, `n_act² + n_act⁴ +
-/// n_act⁶`, beside the more of [`class_energies_adjoint_scratch`]'s and the
-/// kets' forward walks', [`class_energies_scratch`]'s.
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`sc_effective_hamiltonian_adjoint`] takes over `counts` at `batch`.
+///
+/// They are one ordered pair's transition dm1, dm2 and dm3 bars, `n_act² +
+/// n_act⁴ + n_act⁶`, beside the more of
+/// [`class_energies_adjoint_scratch`]'s and the kets' forward walks',
+/// [`class_energies_scratch`]'s.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -888,13 +899,14 @@ pub fn sc_effective_hamiltonian_adjoint_scratch(
     sc_effective_hamiltonian_adjoint_seeds_scratch(counts, batch, 1)
 }
 
-/// The `(device, pinned)` doubles of scratch
+/// Returns the `(device, pinned)` doubles of scratch
 /// [`sc_effective_hamiltonian_adjoint_seeds`] takes over `counts` at
-/// `batch` for `seeds` seeds: each seed's transition dm1, dm2 and dm3 bars,
-/// beside the more of the kets' forward walks' and the classes' reverse
-/// over every seed, each seed's intermediates' bars and Srsi's whole
-/// multipliers its own. At one seed it is
-/// [`sc_effective_hamiltonian_adjoint_scratch`]'s.
+/// `batch` for `seeds` seeds.
+///
+/// They are each seed's transition dm1, dm2 and dm3 bars, beside the more
+/// of the kets' forward walks' and the classes' reverse over every seed,
+/// each seed's intermediates' bars and Srsi's whole multipliers its own.
+/// At one seed it is [`sc_effective_hamiltonian_adjoint_scratch`]'s.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -937,12 +949,13 @@ pub(super) fn transition_len(n: usize) -> usize {
     n * n + n.pow(4) + n.pow(6)
 }
 
-/// The host doubles [`sc_effective_hamiltonian_adjoint_seeds`]' `perturbers`
-/// takes over `counts` for `states` states at `seeds` seeds, P their
-/// [`perturbers`] over every class: the kets, `states · P`; each seed's
-/// bars on them, `seeds · states · P`; a pair's two norm runs, `2 P`; and
-/// one class's seeds' bars on its norms. None at one state, which has no
-/// pair; past one, never under the forward's
+/// Returns the host doubles [`sc_effective_hamiltonian_adjoint_seeds`]'
+/// `perturbers` takes over `counts` for `states` states at `seeds` seeds.
+///
+/// With P their [`perturbers`] over every class, they are the kets,
+/// `states · P`; each seed's bars on them, `seeds · states · P`; a pair's
+/// two norm runs, `2 P`; and one class's seeds' bars on its norms. None at
+/// one state, which has no pair; past one, never under the forward's
 /// ([`sc_effective_hamiltonian_host`](super::qd::sc_effective_hamiltonian_host)),
 /// so one span serves both walks.
 ///
@@ -973,15 +986,17 @@ pub fn sc_effective_hamiltonian_adjoint_seeds_host(
     (states * (seeds + 1) + 2) * total + seeds * most
 }
 
-/// SC-QD-NEVPT2's couplings backwards at H̄ = W
-/// (`docs/nevpt2_gradient.md`, "The QD functional and its Lagrangian"):
-/// the raw partial derivatives of `L = Σ_MN W̄_MN C_MN`, `C` the couplings
+/// Runs SC-QD-NEVPT2's couplings backwards at H̄ = W
+/// (`docs/nevpt2_gradient.md`, "The QD functional and its Lagrangian").
+///
+/// They are the raw partial derivatives of `L = Σ_MN W̄_MN C_MN`, `C` the
+/// couplings
 /// [`sc_effective_hamiltonian`](super::qd::sc_effective_hamiltonian) gives
 /// for `pairs` (n × n row-major over the MO blocks `blocks` on gpu0, every
-/// entry given), and `w_bar` W̄, any n × n row-major, symmetric or not. The
-/// port of `sc_couplings_adjoint` (`cpp-final:src/nevpt2/energy/reverse.cpp`;
-/// the energy README's "The SC-QD reverse pass"), its n = 1, W̄ = 1
-/// [`class_energies_adjoint`].
+/// entry given), and `w_bar` W̄, any n × n row-major, symmetric or not.
+/// The port of `sc_couplings_adjoint`
+/// (`cpp-final:src/nevpt2/energy/reverse.cpp`; the energy README's "The
+/// SC-QD reverse pass"), its n = 1, W̄ = 1 [`class_energies_adjoint`].
 ///
 /// C_IJ = Σ_t T̄^t_IJ c^J_t, with T̄_IJ = ½ (T_IJ + T_JI) the mean of the
 /// two ordered pairs' packed norms and `c^J_t = −1 / D^J_t` ket J's
@@ -1143,21 +1158,23 @@ pub fn sc_effective_hamiltonian_adjoint<H: HostSliceMut<f64> + DerefMut<Target =
     )
 }
 
-/// [`sc_effective_hamiltonian_adjoint`] at several W̄ in one walk: seed
-/// `s`'s bars of `L_s = Σ_MN W̄^s_MN C_MN` added onto `bars[s]`, n sets
-/// each as the one-seed call's, and onto `lambdas[s]`, and each ordered
-/// pair's transition bars handed to `transition(s, bra, ket, [dm1, dm2,
-/// dm3])` for every seed in turn. The kets' forward walks, each class's
-/// intermediates, slabs and tables, PC's none, and Sijrs's slabs are
-/// formed once for every seed; each seed's finish, terms and
-/// intermediates backwards and its slab bars onto its Λ are its own, and
-/// a seed of tr W̄ = 0 takes no Sijrs bar. Each class's batch is the
-/// widest its room holds beside every seed's intermediates' bars
+/// Runs [`sc_effective_hamiltonian_adjoint`] at several W̄ in one walk.
+///
+/// Seed `s`'s bars of `L_s = Σ_MN W̄^s_MN C_MN` added onto `bars[s]`, n
+/// sets each as the one-seed call's, and onto `lambdas[s]`, and each
+/// ordered pair's transition bars handed to `transition(s, bra, ket, [dm1,
+/// dm2, dm3])` for every seed in turn. The kets' forward walks, each
+/// class's intermediates, slabs and tables, PC's none, and Sijrs's slabs
+/// are formed once for every seed; each seed's finish, terms and
+/// intermediates backwards and its slab bars onto its Λ are its own, and a
+/// seed of tr W̄ = 0 takes no Sijrs bar. Each class's batch is the widest
+/// its room holds beside every seed's intermediates' bars
 /// ([`sc_effective_hamiltonian_adjoint_seeds_scratch`]). The kets, each
 /// seed's bars on their denominators and the pairs' norms are held in
-/// `perturbers`, at least [`sc_effective_hamiltonian_adjoint_seeds_host`]'s
-/// doubles, so nothing perturber-long is on the heap. It returns the
-/// forward's n² elements once, as the one-seed call does.
+/// `perturbers`, at least
+/// [`sc_effective_hamiltonian_adjoint_seeds_host`]'s doubles, so nothing
+/// perturber-long is on the heap. It returns the forward's n² elements
+/// once, as the one-seed call does.
 ///
 /// # Errors
 /// [`sc_effective_hamiltonian_adjoint`]'s, and `InvalidConfig`, before

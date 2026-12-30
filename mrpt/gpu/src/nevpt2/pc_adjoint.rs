@@ -1,5 +1,7 @@
-//! Partially contracted NEVPT2 of one state run backwards, class by class:
-//! the port of `pc_class_energies_adjoint`
+//! Runs the partially contracted NEVPT2 of one state backwards, class by
+//! class.
+//!
+//! It is the port of `pc_class_energies_adjoint`
 //! (`cpp-final:src/nevpt2/energy/reverse.cpp`, "The PC reverse pass"; the
 //! energy README's "The PC reverse pass" and "The conditioning floor") at
 //! one state, for the gradient (`docs/nevpt2_gradient.md`, "The module and
@@ -13,10 +15,10 @@
 //! [`pc_effective_hamiltonian_adjoint_scratch`]'s: the same walk, each
 //! ket's with its bras beside it ("PC-QD" below).
 //! [`pc_effective_hamiltonian_adjoint_seeds`] is that walk at several W̄
-//! at once: each class's intermediates, solve, bras' T, slabs and
-//! `y` and the kept span's basis formed once, each seed's multipliers a
-//! sum of the batch's terms at its weights ("PC-QD" below) and its bars
-//! its own, over [`pc_effective_hamiltonian_adjoint_seeds_scratch`]'s.
+//! at once: each class's intermediates, solve, bras' T, slabs and `y` and
+//! the kept span's basis formed once, each seed's multipliers a sum of the
+//! batch's terms at its weights ("PC-QD" below) and its bars its own, over
+//! [`pc_effective_hamiltonian_adjoint_seeds_scratch`]'s.
 //!
 //! # The solve backwards
 //!
@@ -319,20 +321,22 @@ fn back_scratch(class: Class, n: usize) -> Result<usize> {
     })
 }
 
-/// The `(device, pinned)` doubles of scratch [`class_energy_adjoint`] takes
-/// for `class` over `counts` at `batch` ([`Batch::Budget`]'s least, a batch
-/// of one), `lwork` syevd's work at every order up to the class's basis
-/// size, `fb_core_gpu::device::syevd_lwork(1..=d, …)` as
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`class_energy_adjoint`] takes for `class` over `counts` at `batch`.
+///
+/// [`Batch::Budget`]'s least is a batch of one, and `lwork` is syevd's
+/// work at every order up to the class's basis size,
+/// `fb_core_gpu::device::syevd_lwork(1..=d, …)` as
 /// [`super::pc::scratch`]'s: the class's intermediates and their bars, T,
 /// U, T̄, M and M_Δ (`d²` each), t1 and t̄1, then the largest of the
 /// intermediates' builds, the solve's, the walk's (its slabs and their
 /// bars, Si's dense `h1e_v` and its bar, `y` and `ȳ`, the weights, the
-/// multipliers' terms, and their contractions) and the matrices' bars after
-/// it (four `d²`, S̄₁, then the larger of the kept span's rotation, the
-/// regrouping backwards and the intermediates' reverse); pinned, U or the
-/// largest batch's host copies, `y` and each bra's and the multipliers'
-/// terms read from them, `w`, Δ and a seed's weights. Sijrs's is
-/// [`sc_adjoint::adjoint_scratch`]'s.
+/// multipliers' terms, and their contractions) and the matrices' bars
+/// after it (four `d²`, S̄₁, then the larger of the kept span's rotation,
+/// the regrouping backwards and the intermediates' reverse); pinned, U or
+/// the largest batch's host copies, `y` and each bra's and the
+/// multipliers' terms read from them, `w`, Δ and a seed's weights. Sijrs's
+/// is [`sc_adjoint::adjoint_scratch`]'s.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -511,22 +515,23 @@ fn reverse_plan(
     Ok(plan)
 }
 
-/// `class`'s PC energy, cut and amplitudes for the state `inputs` over the
-/// MO blocks `blocks` on gpu0, as [`class_energy`](super::pc::class_energy)
-/// gives them at `floor`, and the class energy's raw partial derivatives
-/// added onto `bars` and onto Λ (the module's "The solve backwards"),
-/// the kept span's rotation among them where the cut drops a mode:
-/// `lambda` is the Λ target ([`LambdaTarget`]), Λ `[p][q][Q]` over every
-/// orbital and the frozen orbitals before the correlated frame `counts`
-/// counts, or the block bars. Its
-/// slabs are walked `batch` of the batch axis at a time, each read back
-/// through the host end `host`; `scratch` and `host` hold
-/// [`adjoint_scratch`]'s doubles at syevd's work over the class's orders,
-/// which this queries on `gpu`; `info` and `host_info` one `i32` each, the
-/// eigensolves' flag. It synchronizes a few times for the solve, a few
-/// times a slab and, where the cut drops a mode, a few times for the
-/// span's rotation. Sijrs is [`sc_adjoint::class_energy_adjoint`]'s, its
-/// energy alone.
+/// Returns the PC energy, cut and amplitudes of `class` for the state
+/// `inputs`, and adds the class energy's raw partial derivatives onto
+/// `bars` and onto Λ (the module's "The solve backwards").
+///
+/// The energy is over the MO blocks `blocks` on gpu0, as
+/// [`class_energy`](super::pc::class_energy) gives them at `floor`; the
+/// derivatives have the kept span's rotation among them where the cut
+/// drops a mode: `lambda` is the Λ target ([`LambdaTarget`]), Λ
+/// `[p][q][Q]` over every orbital and the frozen orbitals before the
+/// correlated frame `counts` counts, or the block bars. Its slabs are
+/// walked `batch` of the batch axis at a time, each read back through the
+/// host end `host`; `scratch` and `host` hold [`adjoint_scratch`]'s
+/// doubles at syevd's work over the class's orders, which this queries on
+/// `gpu`; `info` and `host_info` one `i32` each, the eigensolves' flag. It
+/// synchronizes a few times for the solve, a few times a slab and, where
+/// the cut drops a mode, a few times for the span's rotation. Sijrs is
+/// [`sc_adjoint::class_energy_adjoint`]'s, its energy alone.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` or `host` under [`adjoint_scratch`]'s, or
@@ -641,15 +646,17 @@ where
     Ok(own)
 }
 
-/// What a class's walk ran at and read (the module's "The fixed walk"):
-/// the held set a fixed walk takes in place of its own solve and
-/// multipliers. Rows are the whole extent's, each tuple's `m` modes in
-/// [`super::pc`]'s tuple order, `m` the kept count. Its four d²-sized
-/// fields, U, V, M and M_Δ, and its rows, y, Δ, ȳ and each bra's, are
-/// `B`'s: a `Vec` by default, or a [`HeldPool`]'s slabs, [`Pooled`] (the
-/// module's "The held set's storage"), either read as `[f64]`; a fixed
-/// walk also takes the four on the device, as [`Part`]s ([`HeldField`]),
-/// and its rows then a batch at a time from its caller.
+/// Records what a class's walk ran at and read (the module's "The fixed
+/// walk"): the held set a fixed walk takes in place of its own solve and
+/// multipliers.
+///
+/// Rows are the whole extent's, each tuple's `m` modes in [`super::pc`]'s
+/// tuple order, `m` the kept count. Its four d²-sized fields, U, V, M and
+/// M_Δ, and its rows, y, Δ, ȳ and each bra's, are `B`'s: a `Vec` by
+/// default, or a [`HeldPool`]'s slabs, [`Pooled`] (the module's "The held
+/// set's storage"), either read as `[f64]`; a fixed walk also takes the
+/// four on the device, as [`Part`]s ([`HeldField`]), and its rows then a
+/// batch at a time from its caller.
 #[derive(Clone, Debug)]
 pub struct Held<B = Vec<f64>> {
     /// U, `d × m` column-major. A fixed walk reports it empty: it ran at
@@ -782,11 +789,13 @@ impl<B: HeldField> Held<B> {
     }
 }
 
-/// The heap slabs a walk's report holds its d²-sized fields and its rows
-/// on (the module's "The held set's storage"): slabs a step's
-/// `mem_budget` made through its `Budget`, each lent whole to one field,
-/// the shortest free one that holds it, and back when the field drops.
-/// An own walk's report takes four slabs of `d²` and one a row field.
+/// Holds the heap slabs a walk's report keeps its d²-sized fields and its
+/// rows on (the module's "The held set's storage").
+///
+/// They are slabs a step's `mem_budget` made through its `Budget`, each
+/// lent whole to one field, the shortest free one that holds it, and back
+/// when the field drops. An own walk's report takes four slabs of `d²` and
+/// one a row field.
 ///
 /// ```
 /// use fb_core_gpu::budget::{Backing, Cap, Caps, Ledger};
@@ -894,10 +903,12 @@ impl Drop for Pooled {
     }
 }
 
-/// Where a held set's d²-sized fields, U, V, M and M_Δ, are read from
-/// (the module's "The held set's storage"): the host, a `Vec` or a
-/// [`Pooled`], put through the walk's host end, or the device, a [`Part`]
-/// of the caller's scratch, copied on the device.
+/// Says where a held set's d²-sized fields, U, V, M and M_Δ, are read from
+/// (the module's "The held set's storage").
+///
+/// It is the host, a `Vec` or a [`Pooled`], put through the walk's host
+/// end, or the device, a [`Part`] of the caller's scratch, copied on the
+/// device.
 pub trait HeldField {
     /// The doubles it holds.
     fn doubles(&self) -> usize;
@@ -1141,11 +1152,13 @@ pub fn matrices_len(class: Class, counts: &Counts) -> usize {
     2 * d * d + d * n1(class, counts.act)
 }
 
-/// The doubles of one bra's transition metrics a walk with bras keeps
-/// after the ket's [`matrices_len`]: S^(J,I), `d²` unsymmetrized, then
-/// S₁^(J,I), row-major `d × n1`; none for Sijrs. A walk at the base inputs
-/// reads them as it reads the ket's: a build's atomics differ by
-/// their rounding, which the solve amplifies by 1 / kept.
+/// Returns the doubles of one bra's transition metrics a walk with bras
+/// keeps after the ket's [`matrices_len`]: S^(J,I), `d²` unsymmetrized,
+/// then S₁^(J,I), row-major `d × n1`; none for Sijrs.
+///
+/// A walk at the base inputs reads them as it reads the ket's: a build's
+/// atomics differ by their rounding, which the solve amplifies by 1 /
+/// kept.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -1162,15 +1175,16 @@ pub fn transition_matrices_len(class: Class, counts: &Counts) -> usize {
     d * d + d * n1(class, counts.act)
 }
 
-/// [`class_energy_adjoint`] of `class` but Sijrs, through the walk the
-/// fixed walk shares (the module's "The fixed walk"). With `held` none it
-/// is [`class_energy_adjoint`]'s walk at its own solve, and its S, K and
-/// S₁ go into `keep`, [`matrices_len`] doubles, when given. With `held`,
-/// it is the fixed walk at the held set and, when given, the held
-/// matrices at the base inputs, else its own inputs' S, K and S₁. It
-/// returns the class's energy at the multipliers it ran at, and, with
-/// `report`, what it ran at and read, else an empty [`Held`]. Its scratch
-/// is [`adjoint_scratch`]'s.
+/// Runs [`class_energy_adjoint`] of `class` but Sijrs, through the walk
+/// the fixed walk shares (the module's "The fixed walk").
+///
+/// With `held` none it is [`class_energy_adjoint`]'s walk at its own
+/// solve, and its S, K and S₁ go into `keep`, [`matrices_len`] doubles,
+/// when given. With `held`, it is the fixed walk at the held set and, when
+/// given, the held matrices at the base inputs, else its own inputs' S, K
+/// and S₁. It returns the class's energy at the multipliers it ran at,
+/// and, with `report`, what it ran at and read, else an empty [`Held`].
+/// Its scratch is [`adjoint_scratch`]'s.
 ///
 /// # Errors
 /// [`class_energy_adjoint`]'s; `InvalidConfig` for Sijrs (SC's, with no
@@ -1227,9 +1241,11 @@ where
     .map(|(own, _, out)| (own, out))
 }
 
-/// [`class_energy_walk`] of the ket `inputs` at its weight `W̄_JJ` with
-/// its `bras` beside it, each the pair (J, I)'s transition entry and its
-/// `W̄_IJ` (the module's "PC-QD"): with `held` none it is the ket's walk of
+/// Runs [`class_energy_walk`] of the ket `inputs` at its weight `W̄_JJ`
+/// with its `bras` beside it, each the pair (J, I)'s transition entry and
+/// its `W̄_IJ` (the module's "PC-QD").
+///
+/// With `held` none it is the ket's walk of
 /// [`pc_effective_hamiltonian_adjoint`], its own solve's, and with `held`
 /// the fixed walk at the held set, each bra's `ȳ` on `y_{I←J}` the held
 /// [`Held::ys_bar`] (the bras' weights then unread). Either way each bra's
@@ -1238,13 +1254,13 @@ where
 /// held matrices of [`matrices_len`] and a [`transition_matrices_len`] a
 /// bra, the ket's and then each bra's in `bras`' order, as an own walk
 /// keeps them in a `keep` that long (a walk at the base inputs reads the
-/// base walk's), and else builds them, the bras' rows join Ū for the
-/// kept span's rotation, and each bra's transition dm1, dm2 and dm3 bars
-/// are added onto its set of `pair_bars`, `transition_len` doubles a bra
-/// laid dm1, dm2, dm3, the rest onto `bars` and Λ. It returns the ket's
-/// class energy, each bra's coupling `C_IJ` (an own walk's; zeros at a
-/// fixed one) and, with `report`, what it ran at and read, each bra's
-/// `y_{I←J}` and `ȳ` among it. With no bra it is [`class_energy_walk`].
+/// base walk's), and else builds them, the bras' rows join Ū for the kept
+/// span's rotation, and each bra's transition dm1, dm2 and dm3 bars are
+/// added onto its set of `pair_bars`, `transition_len` doubles a bra laid
+/// dm1, dm2, dm3, the rest onto `bars` and Λ. It returns the ket's class
+/// energy, each bra's coupling `C_IJ` (an own walk's; zeros at a fixed
+/// one) and, with `report`, what it ran at and read, each bra's `y_{I←J}`
+/// and `ȳ` among it. With no bra it is [`class_energy_walk`].
 /// [`pc_effective_hamiltonian_adjoint_scratch`]'s at the bras' count plus
 /// one holds its scratch.
 ///
@@ -1304,12 +1320,14 @@ where
     )
 }
 
-/// [`class_couplings_walk`] with its report on `pool`'s slabs (the
-/// module's "The held set's storage"): U, V, M, M_Δ and the rows, y, Δ,
-/// ȳ and the bras', each a [`Pooled`], back in the pool when it drops,
-/// λ, σ and the orbital-energy bars `Vec`s as [`class_couplings_walk`]'s. The same arithmetic, so its report is
-/// [`class_couplings_walk`]'s with `report` to the bit. `held` may be
-/// either storage's.
+/// Runs [`class_couplings_walk`] with its report on `pool`'s slabs (the
+/// module's "The held set's storage").
+///
+/// They are U, V, M, M_Δ and the rows, y, Δ, ȳ and the bras', each a
+/// [`Pooled`], back in the pool when it drops, λ, σ and the orbital-energy
+/// bars `Vec`s as [`class_couplings_walk`]'s. The same arithmetic, so its
+/// report is [`class_couplings_walk`]'s with `report` to the bit. `held`
+/// may be either storage's.
 ///
 /// # Errors
 /// [`class_couplings_walk`]'s; `InvalidConfig` when no free slab of
@@ -3448,11 +3466,13 @@ where
     )
 }
 
-/// The `(device, pinned)` doubles of scratch [`class_energies_adjoint`]
-/// takes over `counts` at `batch`: the most of the eight classes'
-/// [`adjoint_scratch`], since each class takes the one scratch in turn,
-/// `lwork` syevd's work at every order up to the largest basis,
-/// `max(n_act³, 2 n_act²)`, as [`super::pc::class_energies_scratch`]'s.
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`class_energies_adjoint`] takes over `counts` at `batch`.
+///
+/// They are the most of the eight classes' [`adjoint_scratch`], since each
+/// class takes the one scratch in turn, `lwork` syevd's work at every
+/// order up to the largest basis, `max(n_act³, 2 n_act²)`, as
+/// [`super::pc::class_energies_scratch`]'s.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -3478,14 +3498,16 @@ pub fn class_energies_adjoint_scratch(
     })
 }
 
-/// The eight classes of the state `inputs` backwards, in [`Class::ALL`]'s
-/// order: [`class_energy_adjoint`] of each in turn at `floor` over the one
-/// `scratch` and `host`, which hold [`class_energies_adjoint_scratch`]'s
-/// doubles, the PC correlation energy's raw partial derivatives added onto
-/// `bars` and onto Λ; it returns the forward's
-/// [`class_energies`](super::pc::class_energies), each class's energy, cut
-/// and dropped count. A refused class is the call's error, the energy's
-/// own.
+/// Runs the eight classes of the state `inputs` backwards, in
+/// [`Class::ALL`]'s order.
+///
+/// It runs [`class_energy_adjoint`] of each in turn at `floor` over the
+/// one `scratch` and `host`, which hold
+/// [`class_energies_adjoint_scratch`]'s doubles, the PC correlation
+/// energy's raw partial derivatives added onto `bars` and onto Λ; it
+/// returns the forward's [`class_energies`](super::pc::class_energies),
+/// each class's energy, cut and dropped count. A refused class is the
+/// call's error, the energy's own.
 ///
 /// # Errors
 /// [`class_energy_adjoint`]'s, the first class's to fail.
@@ -3541,14 +3563,16 @@ where
     Ok(ClassEnergies { classes, total })
 }
 
-/// The `(device, pinned)` doubles of scratch
+/// Returns the `(device, pinned)` doubles of scratch
 /// [`pc_effective_hamiltonian_adjoint`] takes over `counts` for `states`
-/// states at `batch`, `lwork` as [`class_energies_adjoint_scratch`]'s:
-/// every other state's pair's transition dm1, dm2 and dm3 bars, `(n − 1)
-/// (n_act² + n_act⁴ + n_act⁶)`, held across a ket's eight classes, beside
-/// the most of the classes' walks, each a ket's with its `n − 1` bras
-/// (their intermediates and bars, their T, t1 and bars, their `y` and `ȳ`
-/// a read). At one state it is [`class_energies_adjoint_scratch`]'s.
+/// states at `batch`, `lwork` as [`class_energies_adjoint_scratch`]'s.
+///
+/// They are every other state's pair's transition dm1, dm2 and dm3 bars,
+/// `(n − 1) (n_act² + n_act⁴ + n_act⁶)`, held across a ket's eight
+/// classes, beside the most of the classes' walks, each a ket's with its
+/// `n − 1` bras (their intermediates and bars, their T, t1 and bars, their
+/// `y` and `ȳ` a read). At one state it is
+/// [`class_energies_adjoint_scratch`]'s.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -3575,13 +3599,15 @@ pub fn pc_effective_hamiltonian_adjoint_scratch(
     pc_effective_hamiltonian_adjoint_seeds_scratch(counts, states, batch, lwork, 1)
 }
 
-/// The `(device, pinned)` doubles of scratch
+/// Returns the `(device, pinned)` doubles of scratch
 /// [`pc_effective_hamiltonian_adjoint_seeds`] takes over `counts` for
-/// `states` states at `batch` and `seeds` seeds, `lwork` as
-/// [`class_energies_adjoint_scratch`]'s: each seed's `n − 1` pairs'
-/// transition bars beside the most of the classes' walks, each seed's bars
-/// on the intermediates, T, t1, M and M_Δ, the ket's and its bras', its
-/// own. At one seed it is [`pc_effective_hamiltonian_adjoint_scratch`]'s.
+/// `states` states at `batch` and `seeds` seeds.
+///
+/// `lwork` is as [`class_energies_adjoint_scratch`]'s. They are each
+/// seed's `n − 1` pairs' transition bars beside the most of the classes'
+/// walks, each seed's bars on the intermediates, T, t1, M and M_Δ, the
+/// ket's and its bras', its own. At one seed it is
+/// [`pc_effective_hamiltonian_adjoint_scratch`]'s.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -3616,9 +3642,11 @@ pub fn pc_effective_hamiltonian_adjoint_seeds_scratch(
     Ok((seeds * bras * transition_len(counts.act) + device, pinned))
 }
 
-/// PC-QD-NEVPT2's couplings backwards at H̄ = W
-/// (`docs/nevpt2_gradient.md`, "The QD functional and its Lagrangian"):
-/// the raw partial derivatives of `L = Σ_MN W̄_MN C_MN`, `C` the couplings
+/// Runs PC-QD-NEVPT2's couplings backwards at H̄ = W
+/// (`docs/nevpt2_gradient.md`, "The QD functional and its Lagrangian").
+///
+/// They are the raw partial derivatives of `L = Σ_MN W̄_MN C_MN`, `C` the
+/// couplings
 /// [`pc_effective_hamiltonian`](super::qd::pc_effective_hamiltonian) gives
 /// for `pairs` (n × n row-major over the MO blocks `blocks` on gpu0, every
 /// entry given) at `floor`, and `w_bar` W̄, any n × n row-major, symmetric
@@ -3786,8 +3814,9 @@ where
     )
 }
 
-/// [`pc_effective_hamiltonian_adjoint`] at several W̄ in one walk:
-/// seed `s`'s bars of `L_s = Σ_MN W̄^s_MN C_MN` added onto `bars[s]`, n
+/// Runs [`pc_effective_hamiltonian_adjoint`] at several W̄ in one walk.
+///
+/// Seed `s`'s bars of `L_s = Σ_MN W̄^s_MN C_MN` added onto `bars[s]`, n
 /// sets each as the one-seed call's, and onto `lambdas[s]`, and each
 /// ordered pair's transition bars handed to `transition(s, J, I, [dm1,
 /// dm2, dm3])` for every seed in turn after ket J's classes. Each class's
@@ -4355,21 +4384,23 @@ fn uniform_adjoint_plan(
     })
 }
 
-/// The `(device, pinned)` doubles of scratch [`uniform_class_adjoint`]
-/// takes over `counts` and `roots` states at `batch` ([`Batch::Budget`]'s
-/// least, a batch of one), `lwork` syevd's work at every order up to
-/// `roots · max(n_act³, 2 n_act²)`: the most of the eight classes', each
-/// taking the one scratch in turn. A class's is every root's T, t1 and
-/// their bars at up to `roots · d` kept modes, the stacked S, A, B (`(roots
-/// d)²` each) and S₁, U, M and M_Δ (`(roots d)²` each), then the largest
-/// of one pair's intermediates and regrouping, the pencil's (three `(roots
-/// d)²`, three vectors and the work), the walk's (its slabs and their
-/// bars, every root's `y` and `ȳ`, every ket's multipliers and their
-/// contractions) and the bars after it (the bars on A, S and B, `(roots
-/// d)²` each, and on S₁, then the larger of the kept span's rotation and
-/// a pair's intermediates, their bars and their reverse); pinned, the
-/// larger of `(roots d)²` and a batch's host copies. Sijrs's is
-/// [`sc_adjoint::adjoint_scratch`]'s.
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`uniform_class_adjoint`] takes over `counts` and `roots` states at
+/// `batch`.
+///
+/// [`Batch::Budget`]'s least is a batch of one, and `lwork` is syevd's
+/// work at every order up to `roots · max(n_act³, 2 n_act²)`: the most of
+/// the eight classes', each taking the one scratch in turn. A class's is
+/// every root's T, t1 and their bars at up to `roots · d` kept modes, the
+/// stacked S, A, B (`(roots d)²` each) and S₁, U, M and M_Δ (`(roots d)²`
+/// each), then the largest of one pair's intermediates and regrouping, the
+/// pencil's (three `(roots d)²`, three vectors and the work), the walk's
+/// (its slabs and their bars, every root's `y` and `ȳ`, every ket's
+/// multipliers and their contractions) and the bars after it (the bars on
+/// A, S and B, `(roots d)²` each, and on S₁, then the larger of the kept
+/// span's rotation and a pair's intermediates, their bars and their
+/// reverse); pinned, the larger of `(roots d)²` and a batch's host copies.
+/// Sijrs's is [`sc_adjoint::adjoint_scratch`]'s.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -4406,19 +4437,22 @@ pub fn uniform_adjoint_scratch(
     })
 }
 
-/// The uniform couplings of `class` over the n × n `pairs` (`pairs[M n +
-/// N]` bra M, ket N) and the model-space Hamiltonian `h`, n × n symmetric,
-/// as [`super::qd::pc_effective_hamiltonian_uniform`]'s class gives them,
-/// and `⟨W̄, C⟩`'s raw partial derivatives added onto each pair's `bars`
-/// (the orbital energies' and the `h1e_v`'s onto the first's, as the
-/// solve reads them from it), onto Λ (`lambda`, [`LambdaTarget`]) and onto
-/// `h_bar`, symmetrized, at `w_bar` (n × n symmetric) on C (the module's
-/// "The uniform solve backwards"). Its slabs are walked `batch` of the
-/// batch axis at a time, each read back through the host end `host`;
-/// `scratch` and `host` hold [`uniform_adjoint_scratch`]'s doubles at
-/// syevd's work over every order up to `n d`, which this queries on
-/// `gpu`; `info` and `host_info` one `i32` each. Sijrs's is its SC
-/// energy's reverse at the weight `tr W̄`.
+/// Returns the uniform couplings of `class` over the n × n `pairs` and the
+/// model-space Hamiltonian `h`, with the raw partial derivatives of `⟨W̄,
+/// C⟩` (the module's "The uniform solve backwards").
+///
+/// `pairs[M n + N]` is bra M, ket N, and `h` is n × n symmetric; the
+/// couplings are as [`super::qd::pc_effective_hamiltonian_uniform`]'s
+/// class gives them, and `⟨W̄, C⟩`'s raw partial derivatives added onto
+/// each pair's `bars` (the orbital energies' and the `h1e_v`'s onto the
+/// first's, as the solve reads them from it), onto Λ (`lambda`,
+/// [`LambdaTarget`]) and onto `h_bar`, symmetrized, at `w_bar` (n × n
+/// symmetric) on C (the module's "The uniform solve backwards"). Its slabs
+/// are walked `batch` of the batch axis at a time, each read back through
+/// the host end `host`; `scratch` and `host` hold
+/// [`uniform_adjoint_scratch`]'s doubles at syevd's work over every order
+/// up to `n d`, which this queries on `gpu`; `info` and `host_info` one
+/// `i32` each. Sijrs's is its SC energy's reverse at the weight `tr W̄`.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` or `host` under the plan's, or a
@@ -4490,19 +4524,20 @@ where
     Ok(out)
 }
 
-/// [`uniform_class_adjoint`] of `class` but Sijrs through the walk the
-/// fixed walk shares (the module's "The fixed walk", over "The uniform
-/// solve backwards"). With `held` none it is that adjoint at its own
-/// solve; with `held`, the fixed walk at the held set: U, ω, S's V and σ,
-/// every root's ȳ, M, M_Δ, the orbital energies' bars and H̄′ the held
-/// set's, and the stack its own inputs'. It returns C at the
-/// multipliers it ran at, and, with `report`, what it ran at and read,
-/// else an empty [`Held`]. A uniform held set's U is `n d × m`
-/// column-major, ω its `lambda`, V and σ the stacked metric's (empty
-/// where the cut drops nothing), `y` and `y_bar` every root's rows, root
-/// by root and share by share over the whole extent's tuples, `delta`
-/// each tuple's Δ, and `h_frame` H̄′. Its scratch is
-/// [`uniform_adjoint_scratch`]'s.
+/// Runs [`uniform_class_adjoint`] of `class` but Sijrs through the walk
+/// the fixed walk shares (the module's "The fixed walk", over "The uniform
+/// solve backwards").
+///
+/// With `held` none it is that adjoint at its own solve; with `held`, the
+/// fixed walk at the held set: U, ω, S's V and σ, every root's ȳ, M, M_Δ,
+/// the orbital energies' bars and H̄′ the held set's, and the stack its
+/// own inputs'. It returns C at the multipliers it ran at, and, with
+/// `report`, what it ran at and read, else an empty [`Held`]. A uniform
+/// held set's U is `n d × m` column-major, ω its `lambda`, V and σ the
+/// stacked metric's (empty where the cut drops nothing), `y` and `y_bar`
+/// every root's rows, root by root and share by share over the whole
+/// extent's tuples, `delta` each tuple's Δ, and `h_frame` H̄′. Its scratch
+/// is [`uniform_adjoint_scratch`]'s.
 ///
 /// # Errors
 /// [`uniform_class_adjoint`]'s, but a fixed walk's poles, which it does

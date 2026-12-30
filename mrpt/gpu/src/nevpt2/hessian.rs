@@ -1,11 +1,13 @@
-//! The NEVPT2 Hessian's own parts, for the steps to assemble
+//! Builds the NEVPT2 Hessian's own parts, for the steps to assemble
 //! (`docs/nevpt2_hessian.md`, "The single-state assembly", "The QD
-//! Hessian"): the port of the
-//! crate half of `cpp-final:src/hessian/df_sc_nevpt2.cpp`'s assembly and its
-//! README's "The SC-NEVPT2 Hessian" ("E_corr + Φ: what the HVP leaves", "The κ_oo
+//! Hessian").
+//!
+//! They are the port of the crate half of
+//! `cpp-final:src/hessian/df_sc_nevpt2.cpp`'s assembly and its README's
+//! "The SC-NEVPT2 Hessian" ("E_corr + Φ: what the HVP leaves", "The κ_oo
 //! rows", "Coordinates, and the empty perturbers", "Mixing inactive
-//! pairs"). Each part is over any adjoint (h̄, Λ) and source term X, so the
-//! QD Lagrangian's serves as well; and of
+//! pairs"). Each part is over any adjoint (h̄, Λ) and source term X, so
+//! the QD Lagrangian's serves as well; and of
 //! `cpp-final:src/hessian/df_qd_eigenvector_response.cpp`'s closed forms,
 //! a QD state's term (ii).
 //!
@@ -356,10 +358,12 @@ impl Coordinates {
     }
 }
 
-/// `stack += chunk · Qᵀ[x0 .. x0 + count]`: a chunk of `count` Cartesian
-/// coordinates' columns of `rows` doubles each (from `x0`, column-major,
-/// as `hessian_tangents::tangents` writes them) into the k coordinates'
-/// stack, `rows × k` column-major (the module's "Coordinates"). `q_t` is
+/// Adds a chunk of `count` Cartesian coordinates' columns, times Qᵀ, into
+/// the k coordinates' stack (the module's "Coordinates").
+///
+/// `stack += chunk · Qᵀ[x0 .. x0 + count]`: the chunk's columns are `rows`
+/// doubles each (from `x0`, column-major, as `hessian_tangents::tangents`
+/// writes them) and the stack is `rows × k` column-major. `q_t` is
 /// [`Coordinates::rows`] on gpu0, Qᵀ an `n_x × k` column-major matrix. One
 /// gemm on `gpu`'s stream.
 ///
@@ -401,12 +405,14 @@ pub fn accumulate(
     )
 }
 
-/// The smallest t_mix = 1 / 2|κ_oo,pq| over every coordinate and every
-/// core–core and virtual–virtual pair, κ_oo = κ − κ_nr (the module's
-/// "Mixing inactive pairs"): `kappa` and `kappa_nr` k stacks of `n_mo²`
-/// column-major (κ_pq at `p + n_mo q`) on the host, `epsilon` the orbital
-/// energies over every orbital, the core the first `core` orbitals and the
-/// active the next `act`. Infinite where nothing mixes.
+/// Returns the smallest mixing step t_mix = 1 / 2|κ_oo,pq| over every
+/// coordinate and every core–core and virtual–virtual pair, κ_oo = κ −
+/// κ_nr (the module's "Mixing inactive pairs").
+///
+/// `kappa` and `kappa_nr` are k stacks of `n_mo²` column-major (κ_pq at
+/// `p + n_mo q`) on the host, `epsilon` the orbital energies over every
+/// orbital, the core the first `core` orbitals and the active the next
+/// `act`. Infinite where nothing mixes.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::hessian::mixing_step;
@@ -476,9 +482,11 @@ pub fn mixing_step(
     }
 }
 
-/// The pairs (i, j), i < j, of coordinates that both break the symmetry
-/// (the module's "Σ ⟨t_A, product(t_B)⟩ and the partnered pairs"): a
-/// coordinate breaks it when its report's population is past
+/// Returns the pairs (i, j), i < j, of coordinates that both break the
+/// symmetry (the module's "Σ ⟨t_A, product(t_B)⟩ and the partnered
+/// pairs").
+///
+/// A coordinate breaks it when its report's population is past
 /// [`POPULATED`] of the **largest** scale over every coordinate's report.
 ///
 /// ```
@@ -524,11 +532,13 @@ pub struct ProductTerms {
     pub reports: Vec<EmptyReport>,
 }
 
-/// The `(device, pinned, host work)` doubles [`sc_product_terms`] takes
-/// over `k` coordinates: every coordinate's product, a pair's two
-/// directions and two partners and its two products, and the pairing's
-/// `k × k`, beside [`sc_hessian_product_scratch`]'s over the more of k and
-/// four sets; the host end holding at least `k²`.
+/// Returns the `(device, pinned, host work)` doubles [`sc_product_terms`]
+/// takes over `k` coordinates.
+///
+/// They are every coordinate's product, a pair's two directions and two
+/// partners and its two products, and the pairing's `k × k`, beside
+/// [`sc_hessian_product_scratch`]'s over the more of k and four sets; the
+/// host end holding at least `k²`.
 ///
 /// # Errors
 /// [`sc_hessian_product_scratch`]'s.
@@ -543,12 +553,14 @@ pub fn sc_product_terms_scratch(
     Ok((terms_held(f, n_det, k) + device, pinned.max(k * k), work))
 }
 
-/// The device doubles one direction of the product's chunk adds to
+/// Returns the device doubles one direction of the product's chunk adds to
 /// [`sc_product_terms_scratch`]: its set of [`sc_hessian_product`]'s held
-/// head, its tangent and its projected u. [`sc_product_terms_scratch`]
-/// holds the more of k and four of them; a caller charging the product at
-/// a chunk of w directions takes the difference off, since the product
-/// takes its directions in chunks of the most its scratch holds.
+/// head, its tangent and its projected u.
+///
+/// [`sc_product_terms_scratch`] holds the more of k and four of them; a
+/// caller charging the product at a chunk of w directions takes the
+/// difference off, since the product takes its directions in chunks of the
+/// most its scratch holds.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;
@@ -578,14 +590,17 @@ fn terms_held(f: &Functional, n_det: usize, k: usize) -> usize {
     k * len + 4 * (m2 + bq + n_det) + 2 * len + k * k
 }
 
-/// Σ ⟨t_i, product(t_j)⟩ over the k coordinates' tangents (the module's
-/// "Σ ⟨t_A, product(t_B)⟩ and the partnered pairs"), SC's product at the
-/// point `(h_mo, b_mo, vector)` and the fixed multipliers `z` as
-/// [`sc_hessian_product`] takes them; `stacks` the coordinates' ḣ, Ḃ and
-/// ċ, `n_mo²`, `n_aux n_mo²` and `n_det` a coordinate, on gpu0. Each
-/// product is paired with every t_i by three gemvs; every pair of
-/// [`breaking_pairs`] is taken again as each other's partners. `scratch`,
-/// the host end and `work` hold [`sc_product_terms_scratch`]'s.
+/// Returns the pairings Σ ⟨t_i, product(t_j)⟩ over the k coordinates'
+/// tangents (the module's "Σ ⟨t_A, product(t_B)⟩ and the partnered
+/// pairs").
+///
+/// The product is SC's product at the point `(h_mo, b_mo, vector)` and the
+/// fixed multipliers `z` as [`sc_hessian_product`] takes them; `stacks`
+/// the coordinates' ḣ, Ḃ and ċ, `n_mo²`, `n_aux n_mo²` and `n_det` a
+/// coordinate, on gpu0. Each product is paired with every t_i by three
+/// gemvs; every pair of [`breaking_pairs`] is taken again as each other's
+/// partners. `scratch`, the host end and `work` hold
+/// [`sc_product_terms_scratch`]'s.
 ///
 /// # Errors
 /// `InvalidConfig` for a scratch under [`sc_product_terms_scratch`]'s held
@@ -850,11 +865,13 @@ pub fn rotation_scratch(f: &Functional, k: usize) -> (usize, usize) {
     (2 * m2 + 4 * k * m2 + f.counts.aux * m2 + k * k, k * k)
 }
 
-/// The rotation cross terms τκ and κκ and the κ_oo rows over the k
+/// Returns the rotation cross terms τκ and κκ and the κ_oo rows over the k
 /// coordinates (the module's "The rotation cross terms and the κ_oo
-/// rows"), at the adjoint `(h_bar, lambda)` (`n_mo²` and `n_aux n_mo²`,
-/// symmetric, in `sc_adjoint`'s layouts: E_corr's and Φ's summed, or the
-/// QD Lagrangian's) and the point `(h_mo, b_mo)`; `stacks` the
+/// rows").
+///
+/// They are taken at the adjoint `(h_bar, lambda)` (`n_mo²` and `n_aux
+/// n_mo²`, symmetric, in `sc_adjoint`'s layouts: E_corr's and Φ's summed,
+/// or the QD Lagrangian's) and the point `(h_mo, b_mo)`; `stacks` the
 /// coordinates' ḣ and Ḃ (the total tangent's, `n_mo²` and `n_aux n_mo²` a
 /// coordinate) and κ (the total) and κ_nr (`n_mo²` column-major each), on
 /// gpu0. Per coordinate five gemms and a strided-batched one, then three
@@ -1013,10 +1030,11 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     })
 }
 
-/// The orbitals each cluster of `pairs` joins, the pairs chained by a
-/// shared orbital, each ascending, the clusters in the order of their
-/// first pair; a lone pair is a cluster of two (the module's "A
-/// degenerate inactive pair").
+/// Returns the orbitals each cluster of `pairs` joins.
+///
+/// The pairs are chained by a shared orbital, each ascending, the clusters
+/// in the order of their first pair; a lone pair is a cluster of two (the
+/// module's "A degenerate inactive pair").
 ///
 /// ```
 /// use fb_mrpt::nevpt2::hessian::clusters;
@@ -1107,13 +1125,15 @@ pub struct DegenerateTerms {
     pub rotation_shift: f64,
 }
 
-/// The `(device, pinned)` doubles [`degenerate_terms`] takes beside
-/// [`pc_hessian_product`]'s scratch, over `n_det` determinants and `k`
-/// coordinates: U and the direction (`n_mo²` each), the turned point and
-/// the product turned back (`n_mo² + n_aux n_mo² + n_det`), a turn's work
+/// Returns the `(device, pinned)` doubles [`degenerate_terms`] takes
+/// beside [`pc_hessian_product`]'s scratch, over `n_det` determinants and
+/// `k` coordinates.
+///
+/// They are U and the direction (`n_mo²` each), the turned point and the
+/// product turned back (`n_mo² + n_aux n_mo² + n_det`), a turn's work
 /// (`n_aux n_mo²`, zeroed as Ḃ = 0), z = 0 and ċ = 0, one direction's
-/// product ([`product_len`]) and a column of `k`; the host end reads
-/// h̄'s change and the column and takes U and the direction up.
+/// product ([`product_len`]) and a column of `k`; the host end reads h̄'s
+/// change and the column and takes U and the direction up.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -1153,17 +1173,19 @@ fn identity(m: usize) -> Vec<f64> {
         .collect()
 }
 
-/// A degenerate inactive pair's own terms (the module's "A degenerate
-/// inactive pair") over the k coordinates: `pairs` [`degenerate_pairs`]',
-/// `phi` and `split` φ^P_i and d^P_i, `i + k P`, the coordinates' f^(i)_pq
-/// and split change; `energy` E_corr at the point `(h_mo, b_mo, vector)`,
-/// `stacks` the coordinates' ḣ, Ḃ and ċ (the total tangent's) that each
-/// π/4 reading is paired with. Each reading is one [`pc_hessian_product`]
-/// at z = 0 and one direction, at `batch`, the floor `floor` and `lwork`,
-/// in its scratch, host end, `work`, `pool` and `info`; `held` holds
-/// [`degenerate_scratch`]'s device doubles and the host end the more of
-/// its pinned ones and the product's. Three products a pair, one a group
-/// of disjoint partners, one a pair sharing an orbital with it.
+/// Returns a degenerate inactive pair's own terms (the module's "A
+/// degenerate inactive pair") over the k coordinates.
+///
+/// `pairs` is [`degenerate_pairs`]', `phi` and `split` φ^P_i and d^P_i,
+/// `i + k P`, the coordinates' f^(i)_pq and split change; `energy` E_corr
+/// at the point `(h_mo, b_mo, vector)`, `stacks` the coordinates' ḣ, Ḃ and
+/// ċ (the total tangent's) that each π/4 reading is paired with. Each
+/// reading is one [`pc_hessian_product`] at z = 0 and one direction, at
+/// `batch`, the floor `floor` and `lwork`, in its scratch, host end,
+/// `work`, `pool` and `info`; `held` holds [`degenerate_scratch`]'s device
+/// doubles and the host end the more of its pinned ones and the product's.
+/// Three products a pair, one a group of disjoint partners, one a pair
+/// sharing an orbital with it.
 ///
 /// **At a QD state** `qd` is the roots' weights and W (`n × n`,
 /// symmetric, term (i)'s), `vector` every root's CI vector, root after
@@ -1590,8 +1612,10 @@ pub struct EigenvectorResponse {
     pub largest: f64,
 }
 
-/// Term (ii) and dR_P of QD state `state` (the module's "Term (ii)"):
-/// `energies` H_eff's n eigenvalues, `eigenvectors` its R, column Q at
+/// Returns term (ii) and dR_P of QD state `state` (the module's "Term
+/// (ii)").
+///
+/// `energies` is H_eff's n eigenvalues, `eigenvectors` its R, column Q at
 /// `Q n`, signed as the couplings sign them, and `couplings` h_PQ for
 /// every pair P < Q in row order ((0, 1), (0, 2), …, (1, 2), …), `k` a
 /// pair, in the caller's coordinates. Every state's term is formed, for
@@ -1687,9 +1711,11 @@ pub fn eigenvector_response(
     })
 }
 
-/// H′, the dynamic weights' first-order terms of a QD state's Hessian
-/// (the module's "Dynamic weights"), added into `hessian` (`P × P` at
-/// `x + P y`): from each coordinate's weight slot `w_dot`, ẇ^x_r
+/// Adds H′, the dynamic weights' first-order terms of a QD state's Hessian
+/// (the module's "Dynamic weights"), into `hessian` (`P × P` at `x + P
+/// y`).
+///
+/// It is built from each coordinate's weight slot `w_dot`, ẇ^x_r
 /// ([`super::hessian_tangents::weight_tangents`]), the total derivative
 /// `moved` of each root's multiplier dot, D_x a_r = z·g_r^(x) + z·H_r·λ^x,
 /// and the weight derivative's tangent `n_dot`, Ṅ_r(t_y) = d p_r along t_y
@@ -1735,12 +1761,14 @@ pub fn dynamic_first((w_dot, moved, n_dot): (&[f64], &[f64], &[f64]), hessian: &
     }
 }
 
-/// H″, the dynamic weights' W″ term of a QD state's Hessian (the module's
-/// "Dynamic weights"), added into `hessian` (`P × P` at `x + P y`,
-/// symmetric): with W″ the weights' Hessian at the roots' `energies`,
-/// `b` each root's a_r + p_r (its multiplier dot z·g_r and the weight
-/// derivative p_r = ∂(E\[W\] + Φ^SA)/∂w_r) and `total` each root's total
-/// first derivative dE_s/dx at `s + R x`,
+/// Adds H″, the dynamic weights' W″ term of a QD state's Hessian (the
+/// module's "Dynamic weights"), into `hessian` (`P × P` at `x + P y`,
+/// symmetric).
+///
+/// With W″ the weights' Hessian at the roots' `energies`, `b` each root's
+/// a_r + p_r (its multiplier dot z·g_r and the weight derivative p_r =
+/// ∂(E\[W\] + Φ^SA)/∂w_r) and `total` each root's total first derivative
+/// dE_s/dx at `s + R x`,
 ///
 /// ```text
 /// H″_xy = Σ_rst W″_rst (a_r + p_r) dE_s/dx dE_t/dy

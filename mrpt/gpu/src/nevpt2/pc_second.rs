@@ -1,9 +1,11 @@
-//! Partially contracted NEVPT2's third order, class by class: the second
-//! derivative Ë of a class's bars along a line of the class walk's inputs,
-//! x(s) with x′(0) = ẋ and x″(0) = ẍ, forward over forward over the reverse
-//! pass of [`super::pc_adjoint`], one order past [`super::pc_hvp`], for the
-//! cubic (`docs/nevpt2_cubic.md`, "The second line tangent"). One class's is
-//! [`class_energy_second`], over
+//! Computes partially contracted NEVPT2's third order, class by class, for
+//! the cubic (`docs/nevpt2_cubic.md`, "The second line tangent").
+//!
+//! It is the second derivative Ë of a class's bars along a line of the
+//! class walk's inputs, x(s) with x′(0) = ẋ and x″(0) = ẍ, forward over
+//! forward over the reverse pass of [`super::pc_adjoint`], one order past
+//! [`super::pc_hvp`], for the cubic (`docs/nevpt2_cubic.md`, "The second
+//! line tangent"). One class's is [`class_energy_second`], over
 //! [`hvp_scratch`](super::pc_hvp::hvp_scratch)'s scratch, for every class
 //! with a solve (Sijr, Srsi, Srs, Sij, Sir, Sr and Si), at the caller's
 //! floor, the kept span's rotation at second order taken or held as the
@@ -230,9 +232,11 @@ use crate::class::{Batch, Class, shares, sizes, tuples};
 use crate::integrals::{Counts, MoBlocks};
 use fb_core_gpu::device::{OP_N, OP_T};
 
-/// The second derivative of `class`'s bars at the state `inputs` over the MO
-/// blocks `blocks` on gpu0 along the line whose first and second tangents
-/// are `line`'s (each its blocks' and its inputs' tangents, δ's unread), the
+/// Builds the second derivative of the bars of `class` at the state
+/// `inputs` over the MO blocks `blocks` on gpu0, along the line whose
+/// first and second tangents are `line`'s.
+///
+/// Each tangent is its blocks' and its inputs' (δ's unread). They are the
 /// module's three terms, the kept span's rotation as `rotation` says (the
 /// module's "The kept span"): Ë of every bar
 /// [`class_energy_adjoint`](super::pc_adjoint::class_energy_adjoint) gives
@@ -243,9 +247,9 @@ use fb_core_gpu::device::{OP_N, OP_T};
 /// held set, its report on), and its matrices the S, K and S₁ it kept. Its
 /// slabs are walked `batch` of the batch axis at a time; `scratch` and
 /// `host` hold [`hvp_scratch`]'s doubles, `info` and `host_info` one `i32`
-/// each. It synchronizes a few times a slab, nineteen walks and four builds
-/// a call, thirteen and two when ẍ is zero, and twelve more walks where the
-/// kept span's rotation is taken and the cut drops a mode. It is
+/// each. It synchronizes a few times a slab, nineteen walks and four
+/// builds a call, thirteen and two when ẍ is zero, and twelve more walks
+/// where the kept span's rotation is taken and the cut drops a mode. It is
 /// [`class_couplings_second`] with no bra at weight 1.
 ///
 /// [`hvp_scratch`]: super::pc_hvp::hvp_scratch
@@ -332,16 +336,18 @@ where
     )
 }
 
-/// [`class_energy_second`] of the ket `inputs` at its weight `W̄_JJ` with
-/// its `bras` beside it, each the pair (J, I)'s transition entry and its
-/// `W̄_IJ`, as [`class_couplings_walk`](super::pc_adjoint::class_couplings_walk)
-/// takes them (the module's "PC-QD"): Ë along `line`, each tangent the
-/// blocks', the ket's and each bra's entry's in `bras`' order, of every bar
-/// that walk gives at `floor` at the weights held, added onto `bars`, Λ's
-/// onto `lambda` and each bra's transition dm1, dm2 and dm3 bars' onto its
-/// set of `pair_bars`, laid as that walk lays them. `base` is that walk's
-/// own walk at `inputs` and `bras` at `floor`, its report on, and the S, K
-/// and S₁ it kept with each bra's S^(J,I) and S₁^(J,I) after them
+/// Runs [`class_energy_second`] of the ket `inputs` at its weight `W̄_JJ`
+/// with its `bras` beside it (the module's "PC-QD").
+///
+/// Each bra is the pair (J, I)'s transition entry and its `W̄_IJ`, as
+/// [`class_couplings_walk`](super::pc_adjoint::class_couplings_walk) takes
+/// them. It is Ë along `line`, each tangent the blocks', the ket's and
+/// each bra's entry's in `bras`' order, of every bar that walk gives at
+/// `floor` at the weights held, added onto `bars`, Λ's onto `lambda` and
+/// each bra's transition dm1, dm2 and dm3 bars' onto its set of
+/// `pair_bars`, laid as that walk lays them. `base` is that walk's own
+/// walk at `inputs` and `bras` at `floor`, its report on, and the S, K and
+/// S₁ it kept with each bra's S^(J,I) and S₁^(J,I) after them
 /// ([`transition_matrices_len`] each), which every walk at the base inputs
 /// reads. A bra's shared fields are its entry's own, each moved along its
 /// own tangents, so a caller gives every entry the same shared tangents.

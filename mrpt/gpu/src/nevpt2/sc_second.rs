@@ -1,10 +1,12 @@
-//! Strongly contracted NEVPT2's third order, class by class: the second
-//! derivative Ë of a class's bars along a line of the class walk's inputs,
-//! x(s) with x′(0) = ẋ and x″(0) = ẍ, forward over forward over the reverse
-//! pass of [`super::sc_adjoint`], one order past [`super::sc_hvp`], for the
-//! cubic (`docs/nevpt2_cubic.md`, "The second line tangent"). One class's is
-//! [`class_energy_second`], over [`second_scratch`]'s scratch, for every
-//! class.
+//! Computes strongly contracted NEVPT2's third order, class by class, for
+//! the cubic (`docs/nevpt2_cubic.md`, "The second line tangent").
+//!
+//! It is the second derivative Ë of a class's bars along a line of the
+//! class walk's inputs, x(s) with x′(0) = ẋ and x″(0) = ẍ, forward over
+//! forward over the reverse pass of [`super::sc_adjoint`], one order past
+//! [`super::sc_hvp`], for the cubic (`docs/nevpt2_cubic.md`, "The second
+//! line tangent"). One class's is [`class_energy_second`], over
+//! [`second_scratch`]'s scratch, for every class.
 //!
 //! # The three terms
 //!
@@ -121,13 +123,15 @@ use super::sc_hvp::{LINE, hvp_scratch, line_step, moved, shift, shifted_lens};
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, ExtBlock, MoBlocks, slab, slab_adjoint};
 
-/// The second derivative of `class`'s bars at the state `inputs` over the MO
-/// blocks `blocks` on gpu0 along the line whose first and second tangents
-/// are `line`'s (each its blocks' and its inputs' tangents, δ's unread), the
+/// Builds the second derivative of the bars of `class` at the state
+/// `inputs` over the MO blocks `blocks` on gpu0, along the line whose
+/// first and second tangents are `line`'s.
+///
+/// Each tangent is its blocks' and its inputs' (δ's unread). They are the
 /// module's three terms: Ë of every bar
-/// [`class_energy_adjoint`](super::sc_adjoint::class_energy_adjoint) gives,
-/// added onto `bars`, and of Λ's, added onto `lambda` (Λ's layout, the
-/// frozen orbitals before the correlated frame). Its slabs are walked
+/// [`class_energy_adjoint`](super::sc_adjoint::class_energy_adjoint)
+/// gives, added onto `bars`, and of Λ's, added onto `lambda` (Λ's layout,
+/// the frozen orbitals before the correlated frame). Its slabs are walked
 /// `batch` of the batch axis at a time; `scratch` and `host` hold
 /// [`second_scratch`]'s doubles for `class`. It returns the class's norm,
 /// energy and amplitudes at `inputs`, as the forward's, and each empty
@@ -690,12 +694,13 @@ pub(super) fn combine(
     Ok(())
 }
 
-/// The `(device, pinned)` doubles of scratch [`class_energy_second`]
-/// takes for `class` over `counts` at `batch`: [`hvp_scratch`]'s, but for
-/// Sijrs the shifted inputs beside the largest of its reverse's, its
-/// tangent along the orbital energies' and its curve's along them (the
-/// module's "Sijrs"), the last with both tangents' orbital energies beside
-/// the walk.
+/// Returns the `(device, pinned)` doubles of scratch
+/// [`class_energy_second`] takes for `class` over `counts` at `batch`.
+///
+/// They are [`hvp_scratch`]'s, but for Sijrs the shifted inputs beside the
+/// largest of its reverse's, its tangent along the orbital energies' and
+/// its curve's along them (the module's "Sijrs"), the last with both
+/// tangents' orbital energies beside the walk.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
