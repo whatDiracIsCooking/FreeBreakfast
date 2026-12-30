@@ -143,7 +143,7 @@ struct Rows {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the integrals, the roots and p, the directions, the CI, the scratch, the line's B and the host end"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::disallowed_macros,
@@ -163,17 +163,35 @@ pub fn qd_pairs_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (m, c) = (f.n_mo(), &f.counts);
     let (m2, a, ny) = (m * m, c.act, roots.len());
     let n = ny / n_det;
-    let work = room(f, (ny, n_det), sigma, scratch.len(), host)?;
+    let work = room(f, ny, n_det, sigma, scratch.len(), host)?;
     let pairs = Pairs::new(m, c.core, c.act)?;
     let k = h_dot.len() / m2;
     let per = pairs.count() + ny + p.len();
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
-    let (mut vectors, mut rest) = split_at_mut(scratch, n * n_det);
-    let (mut out, mut rest) = split_at_mut(&mut rest, n_det);
-    let (mut gamma, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut gamma2, mut rest) = split_at_mut(&mut rest, a.pow(4));
-    let (mut work, _) = split_at_mut(&mut rest, work);
+    let (vectors, mut rest) = split_at_mut(scratch, n * n_det);
+    let (out, mut rest) = split_at_mut(&mut rest, n_det);
+    let (gamma, mut rest) = split_at_mut(&mut rest, a * a);
+    let (gamma2, mut rest) = split_at_mut(&mut rest, a.pow(4));
+    let (work, _) = split_at_mut(&mut rest, work);
+    let mut tenants = Tenants {
+        vectors,
+        out,
+        gamma,
+        gamma2,
+        work,
+    };
     let coefficient = symmetric(p, n);
+    let frame = Frame {
+        f,
+        pairs: &pairs,
+        coefficient: &coefficient,
+        n_det,
+    };
+    let mut ci = Ci {
+        sigma,
+        alpha: sets.0,
+        beta: sets.1,
+    };
 
     let norm = |v: &[f64]| dot(v, v).sqrt();
     let (mut rows, mut koo) = (vec![0.0; k * per], vec![0.0; k * m2]);
@@ -210,14 +228,12 @@ pub fn qd_pairs_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             for ((to, v), d) in b_line.iter_mut().zip(b_mo).zip(bd) {
                 *to = v + o * s * d;
             }
-            let at = evaluate(
-                gpu,
-                (f, &pairs, (&coefficient, n_det)),
-                (&line(h_mo, hd, o), b_line, &line(roots, &u, o)),
-                (&mut *sigma, sets),
-                (&mut vectors, &mut out, &mut gamma, &mut gamma2, &mut work),
-                host,
-            )?;
+            let point = Point {
+                h: &line(h_mo, hd, o),
+                b: b_line,
+                roots: &line(roots, &u, o),
+            };
+            let at = evaluate(gpu, &frame, &point, &mut ci, &mut tenants, host)?;
             let scale = w / (60.0 * s);
             column
                 .iter_mut()
@@ -239,7 +255,8 @@ pub fn qd_pairs_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// `InvalidConfig` for a scratch or a host end under it.
 fn room<H: HostSliceMut<f64>>(
     f: &Functional,
-    (ny, n_det): (usize, usize),
+    ny: usize,
+    n_det: usize,
     sigma: &Sigma<'_>,
     len: usize,
     host: &Option<H>,
@@ -277,52 +294,90 @@ fn symmetric(p: &[f64], n: usize) -> Vec<f64> {
     coefficient
 }
 
-/// T's part of L_x at the MO integrals `(h, b)` and the roots `c_all`
-/// (the module's doc), on the host, with `coefficient` p symmetric over
-/// the roots of `n_det`; the RDMs and the sigmas on `gpu` in the buffers
-/// `(vectors, out, gamma, gamma2, work)`, `sigma` a spare whose integrals
-/// this rewrites.
+/// What every evaluation of one call reads.
+struct Frame<'a> {
+    f: &'a Functional,
+    pairs: &'a Pairs,
+    /// p symmetric over the roots, [`symmetric`]'s.
+    coefficient: &'a [f64],
+    n_det: usize,
+}
+
+/// The input T's part of L_x is taken at, on the host.
+struct Point<'a> {
+    /// h, `n_mo²` column-major.
+    h: &'a [f64],
+    /// B, `[p][q][Q]`.
+    b: &'a [f64],
+    /// Every root's of `n_det`, side by side.
+    roots: &'a [f64],
+}
+
+/// The spare sigma, whose integrals an evaluation rewrites, and its strings.
+struct Ci<'s, 'l, 'd, 't> {
+    sigma: &'s mut Sigma<'l>,
+    alpha: &'d DeviceStringSet<'t>,
+    beta: &'d DeviceStringSet<'t>,
+}
+
+/// An evaluation's tenants of the scratch, in order.
+struct Tenants<'r> {
+    /// The roots, side by side.
+    vectors: PartMut<'r, f64>,
+    /// A sigma's result.
+    out: PartMut<'r, f64>,
+    /// A pair's transition RDMs.
+    gamma: PartMut<'r, f64>,
+    gamma2: PartMut<'r, f64>,
+    /// The sigma's and the RDMs' work.
+    work: PartMut<'r, f64>,
+}
+
+/// The active space's Hamiltonian at a point.
+struct ActiveSide {
+    e_core: f64,
+    /// F^I_pv over v active, at `p + n_mo v`.
+    fi: Vec<f64>,
+    /// F^I's active block and the active ERIs, the sigma's integrals.
+    h_eff: Vec<f64>,
+    eri: Vec<f64>,
+}
+
+/// T's part of L_x at `point` (the module's doc), on the host.
+///
+/// The RDMs and the sigmas run on `gpu` in `tenants`.
 ///
 /// # Errors
 /// A sigma's, an RDM's, a copy's or a read's failure.
 ///
 /// # Panics
 /// If the host end is not home: an earlier read failed and took it.
-#[expect(
-    clippy::type_complexity,
-    reason = "the point, the CI and the buffers, as both callers carve them"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the Fock matrices, the RDMs and the sigmas at one input"
-)]
+fn evaluate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    frame: &Frame<'_>,
+    point: &Point<'_>,
+    ci: &mut Ci<'_, '_, '_, '_>,
+    tenants: &mut Tenants<'_>,
+    host: &mut Option<H>,
+) -> Result<Rows> {
+    let active = active_side(frame, point);
+    let (g1, g2) = pair_rdms(gpu, frame, point, ci, tenants, host)?;
+    let fock = fock_less_core(frame, point, &active, &g1, &g2);
+    let gr = root_gradients(gpu, frame, point, &active, ci, tenants, host)?;
+    Ok(rows_of(frame, point, &fock, &gr))
+}
+
+/// F^I over (p, v) for v active, E_core, and the sigma's integrals at
+/// `point`.
 #[expect(
     clippy::needless_range_loop,
     reason = "the Fock sums index B and the fitted vectors by one auxiliary index"
 )]
-#[expect(
-    clippy::disallowed_macros,
-    reason = "the Fock matrices and the rows are held on the host"
-)]
-fn evaluate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    (f, pairs, (coefficient, n_det)): (&Functional, &Pairs, (&[f64], usize)),
-    (h, b, c_all): (&[f64], &[f64], &[f64]),
-    (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet<'_>, &DeviceStringSet<'_>)),
-    (vectors, out, gamma, gamma2, work): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
-    host: &mut Option<H>,
-) -> Result<Rows> {
-    let (m, c) = (f.n_mo(), &f.counts);
-    let (m2, a, ny) = (m * m, c.act, c_all.len());
-    let n = ny / n_det;
-    let per = pairs.count() + ny + n * (n - 1) / 2;
-    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+#[expect(clippy::disallowed_macros, reason = "a⁴ ERIs on the host")]
+fn active_side(frame: &Frame<'_>, point: &Point<'_>) -> ActiveSide {
+    let (m, c) = (frame.f.n_mo(), &frame.f.counts);
+    let (m2, a) = (m * m, c.act);
+    let (h, b) = (point.h, point.b);
     let q = b.len() / m2;
     let bq = |l: usize, i: usize, j: usize| b[l + q * (j + m * i)];
     let (nc, act) = (c.core, |t: usize| c.core + t);
@@ -360,9 +415,32 @@ fn evaluate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             }
         }
     }
+    ActiveSide {
+        e_core,
+        fi,
+        h_eff,
+        eri,
+    }
+}
 
+/// γ_p and Γ_p from the pairs' transition RDMs on gpu0, the roots put in
+/// the scratch first.
+///
+/// # Errors
+/// An RDM's, a copy's or a read's failure.
+#[expect(clippy::disallowed_macros, reason = "the RDMs are summed on the host")]
+fn pair_rdms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    frame: &Frame<'_>,
+    point: &Point<'_>,
+    ci: &Ci<'_, '_, '_, '_>,
+    tenants: &mut Tenants<'_>,
+    host: &mut Option<H>,
+) -> Result<(Vec<f64>, Vec<f64>)> {
+    let (a, n_det, coefficient) = (frame.f.counts.act, frame.n_det, frame.coefficient);
+    let n = point.roots.len() / n_det;
     // Γ_p and γ_p from the pairs' transition RDMs on gpu0.
-    put(gpu, host, vectors, c_all.iter().copied())?;
+    put(gpu, host, &mut tenants.vectors, point.roots.iter().copied())?;
     let (mut g1, mut g2) = (vec![0.0; a * a], vec![0.0; a.pow(4)]);
     for r in 0..n {
         for s in r + 1..n {
@@ -372,23 +450,48 @@ fn evaluate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             }
             rdm::trans_rdm12(
                 gpu,
-                sets,
+                (ci.alpha, ci.beta),
                 CiLayout::Full,
-                &part(&*vectors, s * n_det, n_det),
-                &part(&*vectors, r * n_det, n_det),
-                gamma,
-                gamma2,
-                work,
+                &part(&tenants.vectors, s * n_det, n_det),
+                &part(&tenants.vectors, r * n_det, n_det),
+                &mut tenants.gamma,
+                &mut tenants.gamma2,
+                &mut tenants.work,
             )?;
             let (d1, d2) = (
-                read(gpu, host, &part(&*gamma, 0, a * a))?,
-                read(gpu, host, &part(&*gamma2, 0, a.pow(4)))?,
+                read(gpu, host, &part(&tenants.gamma, 0, a * a))?,
+                read(gpu, host, &part(&tenants.gamma2, 0, a.pow(4)))?,
             );
             g1.iter_mut().zip(&d1).for_each(|(o, x)| *o += pc * x);
             g2.iter_mut().zip(&d2).for_each(|(o, x)| *o += pc * x);
         }
     }
+    Ok((g1, g2))
+}
 
+/// F less its Γ = 0 part at the RDMs `(g1, g2)`: core columns 2 F^A[γ],
+/// active ones F_pt, `n_mo²` column-major.
+#[expect(
+    clippy::needless_range_loop,
+    reason = "the Fock sums index B and the fitted vectors by one auxiliary index"
+)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "the Fock matrix is held on the host"
+)]
+fn fock_less_core(
+    frame: &Frame<'_>,
+    point: &Point<'_>,
+    active: &ActiveSide,
+    g1: &[f64],
+    g2: &[f64],
+) -> Vec<f64> {
+    let (m, c) = (frame.f.n_mo(), &frame.f.counts);
+    let (m2, a) = (m * m, c.act);
+    let (b, fi) = (point.b, &active.fi);
+    let q = b.len() / m2;
+    let bq = |l: usize, i: usize, j: usize| b[l + q * (j + m * i)];
+    let (nc, act) = (c.core, |t: usize| c.core + t);
     // F less its Γ = 0 part: core columns 2 F^A[γ], active ones F_pt.
     let mut fock = vec![0.0; m2];
     let gb: Vec<f64> = (0..q)
@@ -437,38 +540,72 @@ fn evaluate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             fock[pp + m * act(t)] = v;
         }
     }
-    let g = |pp: usize, qq: usize| 2.0 * (fock[pp + m * qq] - fock[qq + m * pp]);
+    fock
+}
 
+/// g_r = Σ_s p_rs H c_s a root, H c_t over the spare sigma at `active`'s
+/// integrals.
+///
+/// # Errors
+/// A sigma's or a read's failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+fn root_gradients<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    frame: &Frame<'_>,
+    point: &Point<'_>,
+    active: &ActiveSide,
+    ci: &mut Ci<'_, '_, '_, '_>,
+    tenants: &mut Tenants<'_>,
+    host: &mut Option<H>,
+) -> Result<Vec<Vec<f64>>> {
+    let (n_det, coefficient) = (frame.n_det, frame.coefficient);
+    let n = point.roots.len() / n_det;
     // H c_t over the spare sigma.
     let end = fb_mcscf::home(host, "nevpt2 cubic QD pairs' share's");
-    *host = Some(turn_read!(sigma.set_integrals(
+    *host = Some(turn_read!(ci.sigma.set_integrals(
         gpu.stream(),
-        e_core,
-        &h_eff,
-        &eri,
+        active.e_core,
+        &active.h_eff,
+        &active.eri,
         end
     )?)?);
     let mut hc = Vec::new();
     for t in 0..n {
-        sigma.apply(
+        ci.sigma.apply(
             gpu,
-            sets.0,
-            sets.1,
+            ci.alpha,
+            ci.beta,
             CiLayout::Full,
-            &part(&*vectors, t * n_det, n_det),
-            out,
-            work,
+            &part(&tenants.vectors, t * n_det, n_det),
+            &mut tenants.out,
+            &mut tenants.work,
         )?;
-        hc.push(read(gpu, host, &part(&*out, 0, n_det))?);
+        hc.push(read(gpu, host, &part(&tenants.out, 0, n_det))?);
     }
-    let root = |t: usize| &c_all[t * n_det..(t + 1) * n_det];
-    let gr: Vec<Vec<f64>> = (0..n)
+    Ok((0..n)
         .map(|r| {
             (0..n_det)
                 .map(|i| (0..n).map(|s| coefficient[s + n * r] * hc[s][i]).sum())
                 .collect()
         })
-        .collect();
+        .collect())
+}
+
+/// The rows of T's part of L_x from G = 2 (F − Fᵀ) of `fock` and the
+/// roots' `gr`: G's entries, Q g_r a root, then a row a pair.
+#[expect(clippy::disallowed_macros, reason = "the rows are held on the host")]
+fn rows_of(frame: &Frame<'_>, point: &Point<'_>, fock: &[f64], gr: &[Vec<f64>]) -> Rows {
+    let (m, c) = (frame.f.n_mo(), &frame.f.counts);
+    let (m2, a, nc) = (m * m, c.act, c.core);
+    let (pairs, n_det, c_all) = (frame.pairs, frame.n_det, point.roots);
+    let ny = c_all.len();
+    let n = ny / n_det;
+    let per = pairs.count() + ny + n * (n - 1) / 2;
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    let g = |pp: usize, qq: usize| 2.0 * (fock[pp + m * qq] - fock[qq + m * pp]);
+    let root = |t: usize| &c_all[t * n_det..(t + 1) * n_det];
 
     let mut rows = vec![0.0; per];
     let mut koo = vec![0.0; m2];
@@ -502,7 +639,7 @@ fn evaluate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             pair += 1;
         }
     }
-    Ok(Rows { rows, koo })
+    Rows { rows, koo }
 }
 
 /// Returns T's part of L_x at the point itself (the module's doc), the
@@ -545,21 +682,37 @@ pub fn qd_pairs_gradient<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ) -> Result<QdPairsShare> {
     let (a, ny) = (f.counts.act, roots.len());
     let n = ny / n_det;
-    let work = room(f, (ny, n_det), sigma, scratch.len(), host)?;
+    let work = room(f, ny, n_det, sigma, scratch.len(), host)?;
     let pairs = Pairs::new(f.n_mo(), f.counts.core, a)?;
-    let (mut vectors, mut rest) = split_at_mut(scratch, n * n_det);
-    let (mut out, mut rest) = split_at_mut(&mut rest, n_det);
-    let (mut gamma, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut gamma2, mut rest) = split_at_mut(&mut rest, a.pow(4));
-    let (mut work, _) = split_at_mut(&mut rest, work);
-    let at = evaluate(
-        gpu,
-        (f, &pairs, (&symmetric(p, n), n_det)),
-        (h_mo, b_mo, roots),
-        (sigma, sets),
-        (&mut vectors, &mut out, &mut gamma, &mut gamma2, &mut work),
-        host,
-    )?;
+    let (vectors, mut rest) = split_at_mut(scratch, n * n_det);
+    let (out, mut rest) = split_at_mut(&mut rest, n_det);
+    let (gamma, mut rest) = split_at_mut(&mut rest, a * a);
+    let (gamma2, mut rest) = split_at_mut(&mut rest, a.pow(4));
+    let (work, _) = split_at_mut(&mut rest, work);
+    let mut tenants = Tenants {
+        vectors,
+        out,
+        gamma,
+        gamma2,
+        work,
+    };
+    let frame = Frame {
+        f,
+        pairs: &pairs,
+        coefficient: &symmetric(p, n),
+        n_det,
+    };
+    let point = Point {
+        h: h_mo,
+        b: b_mo,
+        roots,
+    };
+    let mut ci = Ci {
+        sigma,
+        alpha: sets.0,
+        beta: sets.1,
+    };
+    let at = evaluate(gpu, &frame, &point, &mut ci, &mut tenants, host)?;
     Ok(QdPairsShare {
         rows: at.rows,
         koo: at.koo,
