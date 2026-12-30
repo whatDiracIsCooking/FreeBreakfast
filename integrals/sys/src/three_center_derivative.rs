@@ -154,13 +154,18 @@ pub fn three_center_derivative_class<'s, H: HostSlice<i32>>(
     (n_ao, n_blk, rows): (usize, usize, Range<usize>),
     x: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Pending<'s, H>> {
-    check_cells(
-        &cells,
+    let extents = WindowExtents {
         n_cell,
-        (n_rec, n_aux_rec),
-        (la, lb, lp),
-        (n_ao, n_blk, &rows),
-    );
+        n_rec,
+        n_aux_rec,
+        la,
+        lb,
+        lp,
+        n_ao,
+        n_blk,
+        rows: &rows,
+    };
+    check_cells(&cells, &extents);
     let len = cells.len();
     let uploaded = stream.upload(&mut part_mut(cells_dev, 0, len), cells)?;
     let rec = records.as_ptr();
@@ -236,6 +241,31 @@ pub fn three_center_derivative_stack(
     Ok(bytes)
 }
 
+/// What a class's cells index, which [`check_cells`] holds each cell
+/// inside: the counts of the launch, the class's three momenta and the
+/// window.
+#[derive(Clone, Copy)]
+struct WindowExtents<'r> {
+    /// The cells.
+    n_cell: usize,
+    /// The bra records of the class.
+    n_rec: usize,
+    /// The aux records.
+    n_aux_rec: usize,
+    /// The bra shell's momentum.
+    la: i32,
+    /// The ket shell's.
+    lb: i32,
+    /// The aux shell's.
+    lp: i32,
+    /// The spherical AOs.
+    n_ao: usize,
+    /// The aux functions of the block.
+    n_blk: usize,
+    /// The window's rows among the AOs.
+    rows: &'r Range<usize>,
+}
+
 /// Asserts that each of the `n_cell` cells in `cells` (field-major) has its
 /// bra record range inside `[0, n_rec]`, its aux record range inside
 /// `[0, n_aux_rec]`, and its bra, ket and aux shells' spherical blocks
@@ -244,13 +274,18 @@ pub fn three_center_derivative_stack(
 /// momentum outside the table gives the block it gives: the launcher
 /// refuses that class before reading a cell.
 #[track_caller]
-fn check_cells(
-    cells: &impl HostSlice<i32>,
-    n_cell: usize,
-    (n_rec, n_aux_rec): (usize, usize),
-    (la, lb, lp): (i32, i32, i32),
-    (n_ao, n_blk, rows): (usize, usize, &Range<usize>),
-) {
+fn check_cells(cells: &impl HostSlice<i32>, extents: &WindowExtents<'_>) {
+    let WindowExtents {
+        n_cell,
+        n_rec,
+        n_aux_rec,
+        la,
+        lb,
+        lp,
+        n_ao,
+        n_blk,
+        rows,
+    } = *extents;
     // SAFETY: `len()` elements of host memory reached only through `cells`
     // (HostSlice's promise), borrowed shared here.
     let cells = unsafe { std::slice::from_raw_parts(cells.as_ptr(), cells.len()) };
