@@ -6,10 +6,10 @@
 use std::ops::Range;
 
 use contracts::debug_requires;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::chunk_ranges;
 use fb_core::{fits_i32, le};
-use fb_core_gpu::budget::{Layout, Lease, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{ForkStream, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -122,7 +122,6 @@ impl ProductSpans {
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
     /// is carved twice in one run.
-    #[expect(clippy::too_many_lines, reason = "the two batch loops and the sum")]
     #[debug_requires(le!(self.o, eps.len()), "an energy an occupied orbital")]
     pub fn run(
         self,
@@ -136,7 +135,7 @@ impl ProductSpans {
         let (n, o, n_atom, x) = (self.n, self.o, self.n_atom, 3 * self.n_atom);
         let vo = (n - o) * o;
         let o2 = o * o;
-        let [oo_i, vo_i, xi] = blas_dims([o2, vo, x])?;
+        let [oo_i, _, xi] = blas_dims([o2, vo, x])?;
         let mut e = scratch.device(GPU0, self.e);
         let mut h_e = scratch.pinned(GPU0, self.h_e);
         for i in 0..o {
@@ -147,108 +146,68 @@ impl ProductSpans {
         // Nothing rewrites E's host end, which stays carved to the
         // step-end sync.
         drop(held.gpu(GPU0).stream().upload(&mut e, h_e)?);
-        let mut d_u = scratch.device(GPU0, self.u);
-        let mut d_b = scratch.device(GPU0, self.b);
-        let [
-            mut oo_sa,
-            mut oo_sc,
-            mut oo_fc,
-            mut oo_gc,
-            mut oo_t,
-            mut oo_wc,
-        ] = self.oo.map(|s| scratch.device(GPU0, s));
-        let [mut p_acc, mut q_acc, mut r_acc] = self.products.map(|s| scratch.device(GPU0, s));
+        let d_u = scratch.device(GPU0, self.u);
+        let d_b = scratch.device(GPU0, self.b);
+        let [oo_sa, mut oo_sc, oo_fc, mut oo_gc, mut oo_t, oo_wc] =
+            self.oo.map(|s| scratch.device(GPU0, s));
+        let [p_acc, q_acc, mut r_acc] = self.products.map(|s| scratch.device(GPU0, s));
         let mut stage = self.stage.map(|s| Some(scratch.pinned(GPU0, s)));
+        let mut t = Closing {
+            side,
+            n,
+            o,
+            n_atom,
+            atoms: self.atoms,
+            s_po,
+            stationary,
+            d_u,
+            d_b,
+            oo_sa,
+            oo_fc,
+            oo_wc,
+            p_acc,
+            q_acc,
+        };
         for cols in chunk_ranges(0..n_atom, self.atoms) {
             let (c0, wc) = (3 * cols.start, 3 * cols.len());
             let [wci] = blas_dims([wc])?;
             let [h_u, h_s, h_f, h_g] = stage.each_mut().map(|s| s.take().expect("staged"));
             let (mut h_u, mut h_s, mut h_f, mut h_g) = (h_u, h_s, h_f, h_g);
             h_u[..wc * vo].copy_from_slice(&u[c0 * vo..(c0 + wc) * vo]);
-            pack_oo(s_po, (n, o), c0..c0 + wc, &mut h_s);
-            pack_oo(f_po, (n, o), c0..c0 + wc, &mut h_f);
-            pack_oo(g_po, (n, o), c0..c0 + wc, &mut h_g);
+            pack_oo(s_po, n, o, c0..c0 + wc, &mut h_s);
+            pack_oo(f_po, n, o, c0..c0 + wc, &mut h_f);
+            pack_oo(g_po, n, o, c0..c0 + wc, &mut h_g);
             let gpu = held.gpu(GPU0);
             side.fork_from(gpu.stream())?;
             let up = side.stream();
             let ups = up
-                .upload(&mut part_mut(&mut d_u, 0, wc * vo), h_u)?
+                .upload(&mut part_mut(&mut t.d_u, 0, wc * vo), h_u)?
                 .join(up.upload(&mut part_mut(&mut oo_sc, 0, wc * o2), h_s)?)?
-                .join(up.upload(&mut part_mut(&mut oo_fc, 0, wc * o2), h_f)?)?
+                .join(up.upload(&mut part_mut(&mut t.oo_fc, 0, wc * o2), h_f)?)?
                 .join(up.upload(&mut part_mut(&mut oo_gc, 0, wc * o2), h_g)?)?;
             side.record_join()?;
             side.join_into(gpu.stream())?;
             gpu.dgmm(LEFT, oo_i, wci, &oo_sc, oo_i, &e, &mut oo_t, oo_i)?;
             gpu.geam(
-                OP_N, OP_N, oo_i, wci, 1.0, &oo_gc, oo_i, 1.0, &oo_t, oo_i, &mut oo_wc, oo_i,
+                OP_N,
+                OP_N,
+                oo_i,
+                wci,
+                1.0,
+                &oo_gc,
+                oo_i,
+                1.0,
+                &oo_t,
+                oo_i,
+                &mut t.oo_wc,
+                oo_i,
             )?;
             let (((h_u, h_s), h_f), h_g) = turn_read!(ups)?;
-            let (mut h_b, mut h_sa) = (h_u, h_s);
-            for rows in chunk_ranges(0..n_atom, self.atoms) {
-                let (a0, wa) = (3 * rows.start, 3 * rows.len());
-                let [wai] = blas_dims([wa])?;
-                h_b[..wa * vo].copy_from_slice(&stationary[a0 * vo..(a0 + wa) * vo]);
-                pack_oo(s_po, (n, o), a0..a0 + wa, &mut h_sa);
-                let gpu = held.gpu(GPU0);
-                side.fork_from(gpu.stream())?;
-                let up = side.stream();
-                let ups = up
-                    .upload(&mut part_mut(&mut d_b, 0, wa * vo), h_b)?
-                    .join(up.upload(&mut part_mut(&mut oo_sa, 0, wa * o2), h_sa)?)?;
-                side.record_join()?;
-                side.join_into(gpu.stream())?;
-                let at = a0 + x * c0;
-                let block = (wc - 1) * x + wa;
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    wai,
-                    wci,
-                    vo_i,
-                    1.0,
-                    &d_b,
-                    vo_i,
-                    &d_u,
-                    vo_i,
-                    0.0,
-                    &mut part_mut(&mut p_acc, at, block),
-                    xi,
-                )?;
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    wai,
-                    wci,
-                    oo_i,
-                    1.0,
-                    &oo_sa,
-                    oo_i,
-                    &oo_fc,
-                    oo_i,
-                    1.0,
-                    &mut part_mut(&mut p_acc, at, block),
-                    xi,
-                )?;
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    wai,
-                    wci,
-                    oo_i,
-                    1.0,
-                    &oo_sa,
-                    oo_i,
-                    &oo_wc,
-                    oo_i,
-                    0.0,
-                    &mut part_mut(&mut q_acc, at, block),
-                    xi,
-                )?;
-                (h_b, h_sa) = turn_read!(ups)?;
-            }
+            let (h_b, h_sa) = t.rows(held, cols, h_u, h_s)?;
             stage = [Some(h_b), Some(h_sa), Some(h_f), Some(h_g)];
         }
         // H_resp = R + Rᵀ, R = −2 P + Q: exactly symmetric.
+        let (mut p_acc, q_acc) = (t.p_acc, t.q_acc);
         let gpu = held.gpu(GPU0);
         gpu.geam(
             OP_N, OP_N, xi, xi, -2.0, &p_acc, xi, 1.0, &q_acc, xi, &mut r_acc, xi,
@@ -263,10 +222,120 @@ impl ProductSpans {
     }
 }
 
-/// The occupied blocks of coordinates `range` of `stack` (each `n_ao ×
-/// n_occ`, its first `n_occ` rows the block), packed `n_occ × n_occ` side
-/// by side into the head of `into`.
-fn pack_oo(stack: &[f64], (n, o): (usize, usize), range: Range<usize>, into: &mut [f64]) {
+/// A run of the closing products between its column batches: the step's
+/// stream, the extents, the host stacks every row batch reads, and the
+/// device blocks a column batch leaves for its row batches.
+struct Closing<'a> {
+    side: &'a ForkStream,
+    /// The AOs, the occupied orbitals, the molecule's atoms and the atoms
+    /// a batch.
+    n: usize,
+    o: usize,
+    n_atom: usize,
+    atoms: usize,
+    s_po: &'a [f64],
+    stationary: &'a [f64],
+    /// The column batch's U, then a row batch's `B̃`.
+    d_u: DeviceScratch<'a, f64>,
+    d_b: DeviceScratch<'a, f64>,
+    /// A row batch's S_oo, then the column batch's F_oo and W.
+    oo_sa: DeviceScratch<'a, f64>,
+    oo_fc: DeviceScratch<'a, f64>,
+    oo_wc: DeviceScratch<'a, f64>,
+    /// P's and Q's accumulators.
+    p_acc: DeviceScratch<'a, f64>,
+    q_acc: DeviceScratch<'a, f64>,
+}
+
+impl Closing<'_> {
+    /// Each row batch against the column batch of atoms `cols`: its `B̃`
+    /// and S_oo staged through `h_b` and `h_sa` and uploaded, then P's and
+    /// Q's blocks; the staging, handed back.
+    ///
+    /// # Errors
+    /// `Unsupported` for an extent past the BLAS's `i32`; an enqueue's or
+    /// a read's failure.
+    fn rows<'p>(
+        &mut self,
+        held: &mut Held<'_>,
+        cols: Range<usize>,
+        mut h_b: PinnedScratch<'p, f64>,
+        mut h_sa: PinnedScratch<'p, f64>,
+    ) -> Result<(PinnedScratch<'p, f64>, PinnedScratch<'p, f64>)> {
+        let (n, o, x, side) = (self.n, self.o, 3 * self.n_atom, self.side);
+        let (vo, o2) = ((n - o) * o, o * o);
+        let (c0, wc) = (3 * cols.start, 3 * cols.len());
+        let [oo_i, vo_i, xi, wci] = blas_dims([o2, vo, x, wc])?;
+        for rows in chunk_ranges(0..self.n_atom, self.atoms) {
+            let (a0, wa) = (3 * rows.start, 3 * rows.len());
+            let [wai] = blas_dims([wa])?;
+            h_b[..wa * vo].copy_from_slice(&self.stationary[a0 * vo..(a0 + wa) * vo]);
+            pack_oo(self.s_po, n, o, a0..a0 + wa, &mut h_sa);
+            let gpu = held.gpu(GPU0);
+            side.fork_from(gpu.stream())?;
+            let up = side.stream();
+            let ups = up
+                .upload(&mut part_mut(&mut self.d_b, 0, wa * vo), h_b)?
+                .join(up.upload(&mut part_mut(&mut self.oo_sa, 0, wa * o2), h_sa)?)?;
+            side.record_join()?;
+            side.join_into(gpu.stream())?;
+            let at = a0 + x * c0;
+            let block = (wc - 1) * x + wa;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                wai,
+                wci,
+                vo_i,
+                1.0,
+                &self.d_b,
+                vo_i,
+                &self.d_u,
+                vo_i,
+                0.0,
+                &mut part_mut(&mut self.p_acc, at, block),
+                xi,
+            )?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                wai,
+                wci,
+                oo_i,
+                1.0,
+                &self.oo_sa,
+                oo_i,
+                &self.oo_fc,
+                oo_i,
+                1.0,
+                &mut part_mut(&mut self.p_acc, at, block),
+                xi,
+            )?;
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                wai,
+                wci,
+                oo_i,
+                1.0,
+                &self.oo_sa,
+                oo_i,
+                &self.oo_wc,
+                oo_i,
+                0.0,
+                &mut part_mut(&mut self.q_acc, at, block),
+                xi,
+            )?;
+            (h_b, h_sa) = turn_read!(ups)?;
+        }
+        Ok((h_b, h_sa))
+    }
+}
+
+/// The occupied blocks of coordinates `range` of `stack` (each `n` AOs ×
+/// `o` occupied orbitals, its first `o` rows the block), packed `o × o`
+/// side by side into the head of `into`.
+fn pack_oo(stack: &[f64], n: usize, o: usize, range: Range<usize>, into: &mut [f64]) {
     for (c, x) in range.enumerate() {
         for j in 0..o {
             let from = x * n * o + n * j;

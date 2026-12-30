@@ -79,8 +79,8 @@ pub(super) fn factor_guess<'p>(
 
 /// An open shell's spin densities of the first build: the guess's split
 /// evenly when the first pass is the guess's factor (`fresh`), or the
-/// carried orbitals' at `occ`, `(n_alpha, n_beta)`; nothing for a closed
-/// shell.
+/// carried orbitals' at `n_alpha` and `n_beta` occupied; nothing for a
+/// closed shell.
 ///
 /// # Errors
 /// An enqueue's failure.
@@ -89,7 +89,8 @@ pub(super) fn first_spin_densities(
     held: &mut Held<'_>,
     fresh: bool,
     n: usize,
-    occ: (usize, usize),
+    n_alpha: usize,
+    n_beta: usize,
 ) -> Status {
     #[expect(
         clippy::cast_possible_truncation,
@@ -108,7 +109,7 @@ pub(super) fn first_spin_densities(
         )?;
         gpu.stream().copy_device(&mut o.db, &o.da)
     } else {
-        spin_densities(gpu, n, occ, &*lp.c, o, &mut *lp.d)
+        spin_densities(gpu, n, (n_alpha, n_beta), &*lp.c, o, &mut *lp.d)
     }
 }
 

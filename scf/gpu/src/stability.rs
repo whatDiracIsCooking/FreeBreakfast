@@ -217,8 +217,7 @@ pub type Roots<'a> = (&'a mut [f64], &'a mut [f64]);
 /// matrix.
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "the check's system, orbitals, tenants, weights, options and results, in order"
+    reason = "the check's system, orbitals, tenants, weights, options and results, in order; its callers are outside this file group"
 )]
 pub fn check(
     held: &mut Held<'_>,
@@ -242,42 +241,12 @@ pub fn check(
         mut fock,
         solves: carvings,
     } = carved;
-    let (k, per, open) = (options.roots, 1 + usize::from(a > o), a > o);
+    let (k, per) = (options.roots, 1 + usize::from(a > o));
     let jk = &mut |held: &mut Held<'_>, d: (&[Density<'_>], bool), sums: &mut [JkSum<'_, '_>]| {
         manager.build_jk(dims, basis, held, d, sums)
     };
     let (c_o, c_v) = (part(c, 0, n * a), part(c, n * a, n * (n - a)));
-    // Each mode's diagonal and its floored inverse, uploaded once from a
-    // tenant nothing rewrites, so the `Pending` is dropped (the bytes
-    // stay carved to the step-end sync); and its start, the unit block
-    // ([`fb_orbital_opt::follow::davidson_start`]).
-    let mut solves = [None, None];
-    for (m, carving) in carvings.into_iter().enumerate() {
-        let Some(Carving {
-            mut constants,
-            mut h_constants,
-            vectors,
-            davidson,
-        }) = carving
-        else {
-            continue;
-        };
-        let vo = mode((n, a, o), m == 1).1;
-        let (gaps, inverse) = h_constants.split_at_mut(vo);
-        let (e, diagonal) = (&eps[..n], (&mut *gaps, &mut *inverse));
-        match (m, open) {
-            (1, _) => crate::external_gaps(e, (a, o), diagonal),
-            (_, true) => crate::open_gaps(e, (a, o), diagonal),
-            _ => crate::gaps(e, o, diagonal),
-        }
-        let start = fb_orbital_opt::follow::davidson_start(gaps, inverse, k);
-        drop(
-            held.gpu(GPU0)
-                .stream()
-                .upload(&mut constants, h_constants)?,
-        );
-        solves[m] = Some((vo, constants, start, vectors, davidson));
-    }
+    let mut solves = readied(held, carvings, n, a, o, eps, k)?;
 
     let mut passes = manager.passes();
     if let Some((fa, fb)) = &mut fock {
@@ -296,7 +265,13 @@ pub fn check(
         let Some((eigenvalues, residuals)) = roots else {
             continue;
         };
-        let Some((vo, constants, start, vectors, solver)) = &mut solves[mode((n, a, o), triplet).0]
+        let Some(Ready {
+            vo,
+            constants,
+            start,
+            vectors,
+            solver,
+        }) = &mut solves[mode((n, a, o), triplet).0]
         else {
             continue;
         };
@@ -354,4 +329,72 @@ pub fn check(
         passes = manager.passes();
     }
     Ok(records)
+}
+
+/// One mode's solve made ready for its Davidson: its order, its diagonal
+/// and floored inverse on the device, the start, the Ritz vectors' tenant
+/// and the solver.
+struct Ready<'l> {
+    vo: usize,
+    constants: DeviceScratch<'l, f64>,
+    /// [`fb_orbital_opt::follow::davidson_start`]'s unit block and scale.
+    start: (Vec<usize>, Option<f64>),
+    vectors: DeviceScratch<'l, f64>,
+    solver: Eigensolver<'l>,
+}
+
+/// Each mode's diagonal and its start, at `n` orbitals of which `a` alpha
+/// and `o` beta occupied, the orbital energies `eps` and `k` roots.
+///
+/// The diagonal and its floored inverse are uploaded once from a tenant
+/// nothing rewrites, so the `Pending` is dropped (the bytes stay carved to
+/// the step-end sync); the start is the unit block
+/// ([`fb_orbital_opt::follow::davidson_start`]).
+///
+/// # Errors
+/// The upload's enqueue's failure.
+fn readied<'l>(
+    held: &mut Held<'_>,
+    carvings: [Option<Carving<'l>>; 2],
+    n: usize,
+    a: usize,
+    o: usize,
+    eps: &[f64],
+    k: usize,
+) -> Result<[Option<Ready<'l>>; 2]> {
+    let open = a > o;
+    let mut solves = [None, None];
+    for (m, carving) in carvings.into_iter().enumerate() {
+        let Some(Carving {
+            mut constants,
+            mut h_constants,
+            vectors,
+            davidson,
+        }) = carving
+        else {
+            continue;
+        };
+        let vo = mode((n, a, o), m == 1).1;
+        let (gaps, inverse) = h_constants.split_at_mut(vo);
+        let (e, diagonal) = (&eps[..n], (&mut *gaps, &mut *inverse));
+        match (m, open) {
+            (1, _) => crate::external_gaps(e, (a, o), diagonal),
+            (_, true) => crate::open_gaps(e, (a, o), diagonal),
+            _ => crate::gaps(e, o, diagonal),
+        }
+        let start = fb_orbital_opt::follow::davidson_start(gaps, inverse, k);
+        drop(
+            held.gpu(GPU0)
+                .stream()
+                .upload(&mut constants, h_constants)?,
+        );
+        solves[m] = Some(Ready {
+            vo,
+            constants,
+            start,
+            vectors,
+            solver: davidson,
+        });
+    }
+    Ok(solves)
 }
