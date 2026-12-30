@@ -46,8 +46,8 @@ use fb_core_gpu::device::{
 
 use super::super::sc_adjoint::EnergyBars;
 use super::adjoint::{BMo, BPieces, Functional, LambdaAt, LambdaMo, WalkOnto, other_target};
-use super::body::{Out, Seeded, adjoint_at, adjoint_in, adjoint_in_seeds};
-use super::forward::QdBuilt;
+use super::body::{Out, Rooms, Seeded, Targets, adjoint_at, adjoint_in, adjoint_in_seeds};
+use super::forward::{Inputs, QdBuilt};
 #[cfg(doc)]
 use super::sizes::streamed_scratch;
 use crate::integrals::{LambdaRows, MoBlocks, Streamed, StreamedBars};
@@ -158,7 +158,7 @@ pub type Handoff<'h> = dyn FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status + '
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "builders', the walk, the bars and the three adjoints"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn qd_adjoint<'b, H, T>(
@@ -189,23 +189,35 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
     let len = lambda.len();
-    adjoint_at(
+    let at = Inputs {
         gpu,
         f,
         weights,
-        integrals,
+        h_mo: integrals.0,
         strings,
-        (vectors, parity),
+        vectors,
+        parity,
+    };
+    adjoint_at(
+        &at,
+        integrals.1.into(),
         |qd, bars, onto, handoff, host, scratch| match onto {
             WalkOnto::Whole(lambda, frozen) => {
                 walk(qd, bars, (lambda, frozen), handoff, host, scratch)
             }
             WalkOnto::Bars(_) | WalkOnto::Streamed(_) => Err(other_target()),
         },
-        buffers,
-        (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), y),
-        host,
-        scratch,
+        Rooms {
+            arrays: buffers.0,
+            bars: buffers.1,
+            scratch,
+            host,
+        },
+        Targets {
+            h_bar,
+            lambda: LambdaAt::Device(part_mut(lambda, 0, len)),
+            y,
+        },
     )
 }
 
@@ -231,7 +243,7 @@ where
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "builders', the walk, the bars and the three adjoints"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn qd_adjoint_rows<'b, H, T>(
@@ -261,21 +273,33 @@ pub fn qd_adjoint_rows<'b, H, T>(
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
-    adjoint_at(
+    let at = Inputs {
         gpu,
         f,
         weights,
-        integrals,
+        h_mo: integrals.0,
         strings,
-        (vectors, parity),
+        vectors,
+        parity,
+    };
+    adjoint_at(
+        &at,
+        integrals.1.into(),
         |qd, bars, onto, handoff, host, scratch| match onto {
             WalkOnto::Bars(blocks) => walk(qd, bars, blocks, handoff, host, scratch),
             WalkOnto::Whole(..) | WalkOnto::Streamed(_) => Err(other_target()),
         },
-        buffers,
-        (h_bar, LambdaAt::Rows(lambda.into()), y),
-        host,
-        scratch,
+        Rooms {
+            arrays: buffers.0,
+            bars: buffers.1,
+            scratch,
+            host,
+        },
+        Targets {
+            h_bar,
+            lambda: LambdaAt::Rows(lambda.into()),
+            y,
+        },
     )
 }
 
@@ -307,7 +331,7 @@ where
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "builders', the walk, the bars and the seeds' outputs"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn qd_adjoint_seeds<'b, H, T: Clone>(
@@ -391,7 +415,7 @@ where
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "builders', the walk, the bars and the seeds' outputs"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn qd_adjoint_rows_seeds<'b, H, T: Clone>(
@@ -457,7 +481,8 @@ where
 
 /// Each seed's [`QdAdjoint`] of [`adjoint_in_seeds`]' answer, the walk's
 /// result and ε_SA the same in each.
-fn each_seed<T: Clone>((walked, epsilon, each): Seeded<T>) -> Vec<QdAdjoint<T>> {
+fn each_seed<T: Clone>(got: Seeded<T>) -> Vec<QdAdjoint<T>> {
+    let (walked, epsilon, each) = got;
     each.into_iter()
         .map(|(gamma_bar, weight_bars)| QdAdjoint {
             walked: walked.clone(),
@@ -510,7 +535,7 @@ fn each_seed<T: Clone>((walked, epsilon, each): Seeded<T>) -> Vec<QdAdjoint<T>> 
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "builders', the walk, the bars, the three adjoints and the stage"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn qd_adjoint_streamed<'r, 'b, H, T>(
@@ -542,24 +567,36 @@ pub fn qd_adjoint_streamed<'r, 'b, H, T>(
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]> + 'r,
 {
-    adjoint_in(
+    let at = Inputs {
         gpu,
         f,
         weights,
-        (h_mo, None),
+        h_mo,
         strings,
-        (vectors, parity),
+        vectors,
+        parity,
+    };
+    adjoint_in(
+        &at,
+        None,
         |qd, source, bars, onto, handoff, host, scratch| match (onto, source) {
             (WalkOnto::Streamed(target), Some(source)) => {
                 walk(qd, source, bars, target, handoff, host, scratch)
             }
             _ => Err(other_target()),
         },
-        buffers,
-        (h_bar, lambda.at(), y),
-        host,
+        Rooms {
+            arrays: buffers.0,
+            bars: buffers.1,
+            scratch,
+            host,
+        },
+        Targets {
+            h_bar,
+            lambda: lambda.at(),
+            y,
+        },
         Some((stage.0, stage.1, b.into())),
-        scratch,
         None,
     )
 }
@@ -602,7 +639,7 @@ where
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "builders', the walk, the bars, the seeds' outputs and the stage"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn qd_adjoint_streamed_seeds<'r, 'b, H, T: Clone, L: LambdaMo>(

@@ -133,7 +133,8 @@ fn build_forward(
     s: &Shape,
     build: &'static Build,
     runs: &mut [PartMut<'_, f64>],
-    (h_mo, per_electron): (Part<'_, f64>, f64),
+    h_mo: Part<'_, f64>,
+    per_electron: f64,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let m = s.m();
@@ -218,7 +219,7 @@ fn build_forward(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the shared builders' arguments and the weights"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -232,17 +233,16 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdBuilt<'a>> {
-    build(
+    let at = Inputs {
         gpu,
-        (f, false),
+        f,
         weights,
-        (h_mo, b_mo.into()),
+        h_mo,
         strings,
-        (vectors, parity),
-        arrays,
-        host,
-        scratch,
-    )
+        vectors,
+        parity,
+    };
+    build(&at, false, b_mo.into(), arrays, host, scratch)
 }
 
 /// Runs [`builders`] with B_cv, B_vc and B_cc never on gpu0
@@ -272,7 +272,7 @@ pub fn builders<'a, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the shared builders' arguments and the weights"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -286,43 +286,220 @@ pub fn builders_streamed<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdBuilt<'a>> {
-    build(
+    let at = Inputs {
         gpu,
-        (f, true),
+        f,
         weights,
-        (h_mo, BMo::Host(b_mo)),
+        h_mo,
         strings,
-        (vectors, parity),
-        arrays,
-        host,
-        scratch,
-    )
+        vectors,
+        parity,
+    };
+    build(&at, true, BMo::Host(b_mo), arrays, host, scratch)
+}
+
+/// What a QD build and its reverse read of the problem: the functional,
+/// the weights, h and the roots' vectors.
+pub(super) struct Inputs<'r, 'd, V> {
+    pub(super) gpu: &'r GpuResources,
+    pub(super) f: &'r Functional,
+    pub(super) weights: &'r [f64],
+    /// `Cᵀ h C`, `n_mo²` row-major.
+    pub(super) h_mo: Part<'r, f64>,
+    pub(super) strings: (&'r DeviceStringSet<'d>, &'r DeviceStringSet<'d>),
+    /// The roots' unit CI vectors, root r at `[r n_det, (r + 1) n_det)`.
+    pub(super) vectors: &'r V,
+    /// The roots' swap parity.
+    pub(super) parity: Parity,
+}
+
+impl<V: DeviceSlice<f64>> Inputs<'_, '_, V> {
+    /// The determinants a root's vector holds.
+    pub(super) fn n_det(&self) -> usize {
+        self.strings.0.strings().len() * self.strings.1.strings().len()
+    }
+
+    /// Root `r`'s vector.
+    fn vector(&self, r: usize) -> Part<'_, f64> {
+        let n_det = self.n_det();
+        part(self.vectors, r * n_det, n_det)
+    }
+
+    /// The traces' factor, one over the electrons.
+    fn per_electron(&self) -> f64 {
+        1.0 / self.f.electrons as f64
+    }
+
+    /// Each root's own RDMs into `rest`, a root's block after another:
+    /// dm3 and its two f3s by `rdm3` over `eri`, then dm1 and dm2 by the
+    /// traces.
+    fn own_rdms(
+        &self,
+        a: usize,
+        eri: Part<'_, f64>,
+        delta: Part<'_, f64>,
+        rest: &mut impl DeviceSliceMut<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let Inputs { gpu, f, parity, .. } = *self;
+        let (n, n_det) = (self.weights.len(), self.n_det());
+        let (n2, n6) = (a * a, a.pow(6));
+        let own = own_len(a);
+        let own_scope = scope!("own rdms");
+        for r in 0..n {
+            let mut block = part_mut(rest, r * own, own);
+            let (mut dm12, mut rdms) = split_at_mut(&mut block, n2 + a.pow(4));
+            let (mut dm3, mut f3) = split_at_mut(&mut rdms, n6);
+            let (mut f3ca, mut f3ac) = split_at_mut(&mut f3, n6);
+            rdm3(
+                gpu,
+                self.strings,
+                (&self.vector(r), parity),
+                &eri,
+                &mut dm3,
+                &mut f3ca,
+                &mut f3ac,
+                &mut tile_of(f.tile_bytes, scratch, n_det, |w| {
+                    rdm3_scratch_len(a, n_det, w, parity)
+                }),
+            )?;
+            traces(
+                gpu,
+                (a, self.per_electron()),
+                delta,
+                part(&dm3, 0, n6),
+                &mut dm12,
+                scratch,
+            )?;
+        }
+        own_scope.end([gpu.stream()])
+    }
+
+    /// Each ordered pair's transition RDMs into `rest`, after the roots'
+    /// own: a pair (J, I) with J > I its (I, J)'s dm3 reversed where the
+    /// scratch holds the reversal's a⁶, else built; the traces of either.
+    fn transition_rdms(
+        &self,
+        a: usize,
+        delta: Part<'_, f64>,
+        rest: &mut impl DeviceSliceMut<f64>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let Inputs { gpu, f, parity, .. } = *self;
+        let (n, n_det) = (self.weights.len(), self.n_det());
+        let (n2, n6) = (a * a, a.pow(6));
+        let own = own_len(a);
+        let pairs_scope = scope!("transition rdms");
+        let pair = transition_len(a);
+        for (k, (bra, ket)) in off_diagonal(n).enumerate() {
+            let (before, mut from_k) = split_at_mut(rest, n * own + k * pair);
+            let mut block = part_mut(&mut from_k, 0, pair);
+            let (mut dm12, mut dm3) = split_at_mut(&mut block, n2 + a.pow(4));
+            if bra > ket && scratch.len() >= n6 {
+                let mirror = n * own + (ket * (n - 1) + bra - 1) * pair + n2 + a.pow(4);
+                let from = part(&before, mirror, n6);
+                let mut tmp = part_mut(scratch, 0, n6);
+                let mut dm3 = part_mut(&mut dm3, 0, n6);
+                reversed(gpu, a, &from, &mut tmp, &mut dm3)?;
+            } else {
+                let (mut dm1, mut dm2) = split_at_mut(&mut dm12, n2);
+                trans_rdm3(
+                    gpu,
+                    self.strings,
+                    (&self.vector(bra), &self.vector(ket)),
+                    (parity, parity),
+                    (&mut dm1, &mut dm2, &mut dm3),
+                    &mut tile_of(f.tile_bytes, scratch, n_det, |w| {
+                        rdm3_scratch_len(a, n_det, w, parity)
+                    }),
+                )?;
+            }
+            traces(
+                gpu,
+                (a, self.per_electron()),
+                delta,
+                part(&dm3, 0, n6),
+                &mut dm12,
+                scratch,
+            )?;
+        }
+        pairs_scope.end([gpu.stream()])
+    }
+
+    /// γ_SA into `shared`'s dm1 from the roots' own in `rest`, and g and ε
+    /// built again over it; streamed (`b_host`), ε's terms over B_cc and
+    /// B_cv again, by the core's runs.
+    fn state_average<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        s: &Shape,
+        b_host: Option<&[f64]>,
+        shared: &mut impl DeviceSliceMut<f64>,
+        rest: &impl DeviceSlice<f64>,
+        host: &mut Option<H>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let Inputs {
+            gpu, weights, h_mo, ..
+        } = *self;
+        let a = s.a;
+        let (n2, own) = (a * a, own_len(a));
+        let per_electron = self.per_electron();
+        let lens = s.lens();
+        let shared_len: usize = lens.iter().sum();
+        cut(
+            part_mut(shared, 0, shared_len),
+            &lens,
+            Vec::new(),
+            |runs: &mut [PartMut<'_, f64>]| -> Status {
+                let square = Block::whole(&[a, a]);
+                {
+                    let gamma = &mut runs[Field::Dm1 as usize];
+                    gpu.stream().zero(gamma)?;
+                    for (r, &w) in weights.iter().enumerate() {
+                        let dm1 = part(rest, r * own, n2);
+                        permute(gpu, w, (&dm1, &square), 1.0, (gamma, &square))?;
+                    }
+                }
+                for build in BUILDS
+                    .iter()
+                    .filter(|b| matches!(b.out, Field::G | Field::EpsC | Field::EpsV))
+                {
+                    build_forward(gpu, s, build, runs, h_mo, per_electron, scratch)?;
+                }
+                // Streamed, ε's terms over B_cc and B_cv again, by the
+                // core's runs.
+                if let Some(b) = b_host {
+                    let eps = [Field::EpsC, Field::EpsV];
+                    runs_forward(gpu, s, (b, Some(&eps[..])), runs, host, scratch)?;
+                }
+                Ok(())
+            },
+        )
+    }
 }
 
 /// [`builders`]' and [`builders_streamed`]' body, the streamed layout
 /// with `streamed`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the shared builders' arguments and the weights"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the shared arrays, the roots' RDMs, the pairs', γ_SA and ε, in order"
-)]
 #[track_caller]
 pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    (f, streamed): (&Functional, bool),
-    weights: &[f64],
-    (h_mo, b_mo): (Part<'_, f64>, BMo<'_>),
-    strings: (&DeviceStringSet, &DeviceStringSet),
-    (vectors, parity): (&impl DeviceSlice<f64>, Parity),
+    at: &Inputs<'_, '_, impl DeviceSlice<f64>>,
+    streamed: bool,
+    b_mo: BMo<'_>,
     arrays: &'a mut impl DeviceSliceMut<f64>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdBuilt<'a>> {
+    let Inputs {
+        gpu,
+        f,
+        weights,
+        h_mo,
+        strings,
+        vectors,
+        parity,
+    } = *at;
     let n = weights.len();
-    let n_det = strings.0.strings().len() * strings.1.strings().len();
+    let n_det = at.n_det();
     let (len, _) = match streamed {
         true => streamed_lens(f, n),
         false => arrays_len(f, n),
@@ -349,11 +526,7 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         false => Shape::of(f),
     };
     let a = s.a;
-    let (n2, n6) = (a * a, a.pow(6));
     let shared_len: usize = s.lens().iter().sum();
-    let own = own_len(a);
-    let per_electron = 1.0 / f.electrons as f64;
-    let vector = |r: usize| part(vectors, r * n_det, n_det);
     {
         let (mut shared, mut rest) = split_at_mut(arrays, shared_len);
         // The shared arrays with no state's RDMs: each root's own are
@@ -381,105 +554,10 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             };
             let (eri, delta) = (get(Field::Eri), get(Field::DeltaA));
             shared_scope.end([gpu.stream()])?;
-            // Each root's own RDMs.
-            let own_scope = scope!("own rdms");
-            for r in 0..n {
-                let mut block = part_mut(&mut rest, r * own, own);
-                let (mut dm12, mut rdms) = split_at_mut(&mut block, n2 + a.pow(4));
-                let (mut dm3, mut f3) = split_at_mut(&mut rdms, n6);
-                let (mut f3ca, mut f3ac) = split_at_mut(&mut f3, n6);
-                rdm3(
-                    gpu,
-                    strings,
-                    (&vector(r), parity),
-                    &eri,
-                    &mut dm3,
-                    &mut f3ca,
-                    &mut f3ac,
-                    &mut tile_of(f.tile_bytes, scratch, n_det, |w| {
-                        rdm3_scratch_len(a, n_det, w, parity)
-                    }),
-                )?;
-                traces(
-                    gpu,
-                    (a, per_electron),
-                    delta,
-                    part(&dm3, 0, n6),
-                    &mut dm12,
-                    scratch,
-                )?;
-            }
-            own_scope.end([gpu.stream()])?;
-            // Each ordered pair's transition RDMs: a pair (J, I) with
-            // J > I its (I, J)'s dm3 reversed where the scratch holds the
-            // reversal's a⁶, else built; the traces of either.
-            let pairs_scope = scope!("transition rdms");
-            let pair = transition_len(a);
-            for (k, (bra, ket)) in off_diagonal(n).enumerate() {
-                let (before, mut from_k) = split_at_mut(&mut rest, n * own + k * pair);
-                let mut block = part_mut(&mut from_k, 0, pair);
-                let (mut dm12, mut dm3) = split_at_mut(&mut block, n2 + a.pow(4));
-                if bra > ket && scratch.len() >= n6 {
-                    let mirror = n * own + (ket * (n - 1) + bra - 1) * pair + n2 + a.pow(4);
-                    let from = part(&before, mirror, n6);
-                    let mut tmp = part_mut(scratch, 0, n6);
-                    let mut dm3 = part_mut(&mut dm3, 0, n6);
-                    reversed(gpu, a, &from, &mut tmp, &mut dm3)?;
-                } else {
-                    let (mut dm1, mut dm2) = split_at_mut(&mut dm12, n2);
-                    trans_rdm3(
-                        gpu,
-                        strings,
-                        (&vector(bra), &vector(ket)),
-                        (parity, parity),
-                        (&mut dm1, &mut dm2, &mut dm3),
-                        &mut tile_of(f.tile_bytes, scratch, n_det, |w| {
-                            rdm3_scratch_len(a, n_det, w, parity)
-                        }),
-                    )?;
-                }
-                traces(
-                    gpu,
-                    (a, per_electron),
-                    delta,
-                    part(&dm3, 0, n6),
-                    &mut dm12,
-                    scratch,
-                )?;
-            }
-            pairs_scope.end([gpu.stream()])?;
+            at.own_rdms(a, eri, delta, &mut rest, scratch)?;
+            at.transition_rdms(a, delta, &mut rest, scratch)?;
         }
-        // γ_SA in the shared dm1, and g and ε built again over it.
-        let lens = s.lens();
-        cut(
-            part_mut(&mut shared, 0, shared_len),
-            &lens,
-            Vec::new(),
-            |runs: &mut [PartMut<'_, f64>]| -> Status {
-                let square = Block::whole(&[a, a]);
-                {
-                    let gamma = &mut runs[Field::Dm1 as usize];
-                    gpu.stream().zero(gamma)?;
-                    for (r, &w) in weights.iter().enumerate() {
-                        let dm1 = part(&rest, r * own, n2);
-                        permute(gpu, w, (&dm1, &square), 1.0, (gamma, &square))?;
-                    }
-                }
-                for build in BUILDS
-                    .iter()
-                    .filter(|b| matches!(b.out, Field::G | Field::EpsC | Field::EpsV))
-                {
-                    build_forward(gpu, &s, build, runs, (h_mo, per_electron), scratch)?;
-                }
-                // Streamed, ε's terms over B_cc and B_cv again, by the
-                // core's runs.
-                if let Some(b) = b_host {
-                    let eps = [Field::EpsC, Field::EpsV];
-                    runs_forward(gpu, &s, (b, Some(&eps[..])), runs, host, scratch)?;
-                }
-                Ok(())
-            },
-        )?;
+        at.state_average(&s, b_host, &mut shared, &rest, host, scratch)?;
     }
 
     // ε_SA down to the host.

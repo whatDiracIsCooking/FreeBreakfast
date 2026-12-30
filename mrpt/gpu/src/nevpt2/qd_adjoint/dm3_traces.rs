@@ -53,7 +53,7 @@ pub(in crate::nevpt2) fn traces(
 /// += ∂⟨dm2_bar, dm2⟩/∂dm3`, each over the forward's operand.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the sizes, δ, the two operands and the three bars"
+    reason = "its callers are outside this file group"
 )]
 pub(in crate::nevpt2) fn traces_adjoint(
     gpu: &GpuResources,

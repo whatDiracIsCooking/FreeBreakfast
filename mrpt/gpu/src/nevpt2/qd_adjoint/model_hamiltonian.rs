@@ -118,7 +118,7 @@ fn exchange(h2e: &[f64], a: usize) -> Vec<f64> {
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "pc_effective_hamiltonian_adjoint's but the hand-off"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn pc_effective_hamiltonian_uniform_adjoint<H, I>(
