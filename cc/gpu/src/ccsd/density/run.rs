@@ -21,21 +21,23 @@ use crate::ccsd::iteration::{Cut, h_mo, home};
 /// gpu0, where D lands.
 const GPU0: usize = 0;
 
-/// The unrelaxed densities at the converged amplitudes `t1`, `t2` and
-/// multipliers `l1`, `l2` over the MO store's blocks `store`: h in the
-/// orbitals on gpu0 from the core Hamiltonian `core_h` and the orbitals
-/// `c_mo`, each `n_mo × n_mo` column-major there, into `work.h`; on every
-/// GPU the amplitudes and the multipliers up and the dress phase's
-/// batches, `B̃_vv` gathered on the host; the ladder's part of Γ̃3 by
-/// virtual row block; the densities by aux batch, D from gpu0 into `d`
-/// and Γ3 into `g3`; `F^g` into `fg` and the energy by aux batch, their
-/// shares added on the host in batch order. Each family's tasks are
-/// dealt `p mod n`, each slice of a result one task's, so the result is
-/// the same on any GPU count. `gpus` and `rings` are every GPU's guard and
-/// ring stream, gpu0 first, `on` their tenants ([`OnGpu::carve`]) and
-/// `zero` gpu0's ([`Gpu0::carve`]), of one [`layout_of`](super::layout_of)
-/// layout at `cut` and `p`. The electronic energy of the densities,
-/// `Σ h D + ½ Σ Γ3 · B`.
+/// Forms the unrelaxed densities at the converged amplitudes and multipliers
+/// over every GPU, and returns their electronic energy.
+///
+/// The densities are at the converged amplitudes `t1`, `t2` and multipliers
+/// `l1`, `l2` over the MO store's blocks `store`: h in the orbitals on gpu0
+/// from the core Hamiltonian `core_h` and the orbitals `c_mo`, each `n_mo ×
+/// n_mo` column-major there, into `work.h`; on every GPU the amplitudes and
+/// the multipliers up and the dress phase's batches, `B̃_vv` gathered on the
+/// host; the ladder's part of Γ̃3 by virtual row block; the densities by aux
+/// batch, D from gpu0 into `d` and Γ3 into `g3`; `F^g` into `fg` and the
+/// energy by aux batch, their shares added on the host in batch order. Each
+/// family's tasks are dealt `p mod n`, each slice of a result one task's, so
+/// the result is the same on any GPU count. `gpus` and `rings` are every
+/// GPU's guard and ring stream, gpu0 first, `on` their tenants
+/// ([`OnGpu::carve`]) and `zero` gpu0's ([`Gpu0::carve`]), of one
+/// [`layout_of`](super::layout_of) layout at `cut` and `p`. The electronic
+/// energy of the densities, `Σ h D + ½ Σ Γ3 · B`.
 ///
 /// **The host waits** are the phases' own, each on one ring buffer's
 /// copy, and the uploads' and h's, each one read of joined copies after
@@ -215,11 +217,14 @@ pub fn densities(
     Ok(p.density.gather_fock(fock, fg))
 }
 
-/// From `F^g` (`n_mo × n_mo`) and the orbital energies `eps` on the host:
-/// the Z-vector's right-hand side's three-index part ℓ³ into `rhs`
-/// (`v × (f + o)`), the frozen-active block x into `x` (`o × f`), and the
-/// largest elements of `F^g − F^gᵀ` on the active-occupied and the
-/// virtual-virtual blocks, zero at the converged Λ.
+/// Forms the three-index part of the Z-vector's right-hand side and the
+/// frozen-active block from the generalized Fock matrix, on the host.
+///
+/// From `F^g` (`n_mo × n_mo`) and the orbital energies `eps` on the host: the
+/// Z-vector's right-hand side's three-index part ℓ³ into `rhs` (`v × (f +
+/// o)`), the frozen-active block x into `x` (`o × f`), and the largest
+/// elements of `F^g − F^gᵀ` on the active-occupied and the virtual-virtual
+/// blocks, zero at the converged Λ.
 #[must_use]
 pub fn finish(
     cut: &Cut,

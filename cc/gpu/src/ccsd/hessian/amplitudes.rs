@@ -1,10 +1,11 @@
-//! The first-order amplitudes' solve, `A t^x = −ξ^x` for a batch of
-//! columns (`docs/ccsd_hessian.md`, "The first-order quantities", "What it
-//! holds"): A is EOM's right sigma ([`Sigma`], `docs/eom_ccsd.md`, "The
-//! right sigma") at the converged amplitudes, started once by the caller
-//! for every batch, and each column in turn is the amplitudes' Jacobi step
-//! with Ω replaced by `A t^x + ξ^x`, with `fb-recipes`' DIIS ring on gpu0
-//! over `[t2^x, t1^x]` ([`solve`]).
+//! The first-order amplitudes' solve, `A t^x = −ξ^x` for a batch of columns
+//! (`docs/ccsd_hessian.md`, "The first-order quantities", "What it holds").
+//!
+//! A is EOM's right sigma ([`Sigma`], `docs/eom_ccsd.md`, "The right sigma")
+//! at the converged amplitudes, started once by the caller for every batch,
+//! and each column in turn is the amplitudes' Jacobi step with Ω replaced by
+//! `A t^x + ξ^x`, with `fb-recipes`' DIIS ring on gpu0 over `[t2^x, t1^x]`
+//! ([`solve`]).
 //!
 //! **A column's turn**, on gpu0 but the sigma: the residual `r = A t^x +
 //! ξ^x`, at the first turn `t^x = 0` and `r = ξ^x`, with no sigma, so the
@@ -135,10 +136,12 @@ struct Device {
     singular: Span<i32>,
 }
 
-/// The solve's scratch: the sigma's tenants ([`Tenants`], its `device`
-/// and `pinned` layouts holding gpu0's whole), this solve's on gpu0 after
-/// them, and their pinned ends: a column's, the update's and the ring's
-/// flag.
+/// The scratch of the first-order amplitudes' solve, as one layout over the
+/// sigma's tenants and its own.
+///
+/// It holds the sigma's tenants ([`Tenants`], its `device` and `pinned`
+/// layouts holding gpu0's whole), this solve's on gpu0 after them, and their
+/// pinned ends: a column's, the update's and the ring's flag.
 pub struct Layout {
     /// The sigma's tenants, this solve's after them.
     pub tenants: Tenants,
@@ -212,13 +215,15 @@ pub struct Solver<'l> {
     space: usize,
 }
 
-/// The solve at `ctx`, the converged amplitudes': each column of `xi`,
-/// `[ξ2, ξ1]` in the amplitudes' `[t2, t1]` layout, ξ2 with the pair
-/// symmetry, solved in turn into the same column of `t`, by `sigma`,
-/// started at `ctx` ([`Sigma::start`]), and `solver`, of one [`layout`]
-/// at `ctx`'s cut and phases. `held` holds every GPU and `rings` their
-/// ring streams, gpu0 first. One start serves every call, and the
-/// columns' [`Sigma::xi`] between them.
+/// Solves each column of `xi` in turn into the same column of `t`, at the
+/// converged amplitudes' context `ctx`.
+///
+/// The solve at `ctx`, the converged amplitudes': each column of `xi`, `[ξ2,
+/// ξ1]` in the amplitudes' `[t2, t1]` layout, ξ2 with the pair symmetry,
+/// solved in turn into the same column of `t`, by `sigma`, started at `ctx`
+/// ([`Sigma::start`]), and `solver`, of one [`layout`] at `ctx`'s cut and
+/// phases. `held` holds every GPU and `rings` their ring streams, gpu0 first.
+/// One start serves every call, and the columns' [`Sigma::xi`] between them.
 ///
 /// # Errors
 /// A phase's, a copy's or a DIIS step's failure; `MaxIterationsExceeded`

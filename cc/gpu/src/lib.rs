@@ -35,10 +35,6 @@
 //! and denominators, and its `Gpu::einsum` and `Gpu::add_permuted`
 //! (`experimental/ccsd/src/gpu.rs`), are `fb-recipes`' now.
 
-#![expect(
-    clippy::too_long_first_doc_paragraph,
-    reason = "style milestone: not yet converted"
-)]
 
 
 #[rustfmt::skip]
@@ -53,9 +49,11 @@ pub use launch::dress;
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_cc_kernels.so` this process loaded is the one
-/// these bindings describe, [`fb_kernel_abi::check_library`] over its
-/// [`fb_cc_abi_version`] and [`fb_cc_backend`]: call it once, before the
-/// first launch. Needs no device.
+/// these bindings describe.
+///
+/// It is [`fb_kernel_abi::check_library`] over its [`fb_cc_abi_version`]
+/// and [`fb_cc_backend`]: call it once, before the first launch. Needs no
+/// device.
 ///
 /// # Errors
 ///

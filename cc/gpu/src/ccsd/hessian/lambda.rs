@@ -1,11 +1,14 @@
-//! The Λ residual's tangent in its integrals at fixed t and λ
-//! (`docs/ccsd_hessian.md`, "The first-order quantities"), the whole g's:
-//! g2's, one GPU's share of every term but the ladder's ([`run_share`]),
-//! and g1's, the density phase's Λ1 over the first-order dressed rows
-//! beside B̃'s ([`DensityPhase::run_lambda_x_share`], gathered by
-//! [`DensityPhase::gather_lambda`] as g1's). And g2's tangent in t2 at
-//! fixed integrals and λ ([`run_t2_share`]), the same walk with `t2ˣ` in
-//! each t2 slot.
+//! The tangents of the Λ residual: in its integrals at fixed t and λ, and in
+//! t2 at fixed integrals and λ (`docs/ccsd_hessian.md`, "The first-order
+//! quantities").
+//!
+//! The tangent in the integrals is the whole g's: g2's, one GPU's share of
+//! every term but the ladder's ([`run_share`]), and g1's, the density phase's
+//! Λ1 over the first-order dressed rows beside B̃'s
+//! ([`DensityPhase::run_lambda_x_share`], gathered by
+//! [`DensityPhase::gather_lambda`] as g1's). And g2's tangent in t2 at fixed
+//! integrals and λ ([`run_t2_share`]), the same walk with `t2ˣ` in each t2
+//! slot.
 //!
 //! **ζˣ = L_tt tˣ**, the Λ residual's tangent in t at fixed λ, the
 //! quadratic term's vector, is g's tangent along `[t1ˣ, t2ˣ]`
@@ -47,10 +50,11 @@ use fb_recipes::einsum::{Block, permute};
 
 use crate::ccsd::lambda::{Along, LambdaPhase, Partners};
 
-/// Enqueue one GPU's share of g2's tangent on `gpu`'s stream, `phase`
-/// dealt as for [`LambdaPhase::run_share`], whose `share`, `ring`,
-/// `staging`, `scratch` and `out` these are: each task writes its rows K
-/// of `out`'s `Ŝ^Λˣ`, and the caller downloads and
+/// Enqueues one GPU's share of g2's tangent on `gpu`'s stream.
+///
+/// `phase` is dealt as for [`LambdaPhase::run_share`], whose `share`, `ring`,
+/// `staging`, `scratch` and `out` these are: each task writes its rows K of
+/// `out`'s `Ŝ^Λˣ`, and the caller downloads and
 /// [`gather`](LambdaPhase::gather)s them, or places them on gpu0 by
 /// [`gather_rest`](LambdaPhase::gather_rest), as for g.
 ///
@@ -163,13 +167,14 @@ pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     )
 }
 
-/// Enqueue one GPU's share of g2's tangent in t2 at fixed integrals, t1
-/// and λ on `gpu`'s stream, `phase` the plain one dealt as for
-/// [`LambdaPhase::run_share`], whose `share`, `ring`, `staging`,
-/// `scratch` and `out` these are: each task writes its rows K of `out`'s
-/// `Ŝ^Λˣ`, gathered as g's. The rows are affine in t2, so their tangent
-/// is every term holding t2 or u at `t2ˣ` and `uˣ = 2 t2ˣ − t2ˣᵀ`, the
-/// adjoints F̄, X̄, Ȳ and W̄ among them:
+/// Enqueues one GPU's share of g2's tangent in t2 at fixed integrals, t1 and
+/// λ on `gpu`'s stream.
+///
+/// `phase` is the plain one dealt as for [`LambdaPhase::run_share`], whose
+/// `share`, `ring`, `staging`, `scratch` and `out` these are: each task
+/// writes its rows K of `out`'s `Ŝ^Λˣ`, gathered as g's. The rows are affine
+/// in t2, so their tangent is every term holding t2 or u at `t2ˣ` and `uˣ = 2
+/// t2ˣ − t2ˣᵀ`, the adjoints F̄, X̄, Ȳ and W̄ among them:
 ///
 /// ```text
 /// Xˣ = −½ Σ_ld t^x_li^ad (kd|lc)       Yˣ = ½ Σ_ld u^x_il^ad L_ldkc       Wˣ = Σ_cd t^x_ij^cd (kc|ld)
@@ -237,14 +242,15 @@ pub fn run_t2_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     )
 }
 
-/// Enqueue one GPU's share of ζˣ's g2 rows on `gpu`'s stream, g2's
-/// tangent along `[t1ˣ, t2ˣ]` at fixed λ, `phase` the
-/// [`tangent`](LambdaPhase::tangent)'s dealt as for
-/// [`LambdaPhase::run_share`]: [`run_share`]'s rows at the first-order
-/// blocks into `out`, [`run_t2_share`]'s on the same phase and scratch
-/// into `rows`, then each task's rows K of `rows` added into `out`'s.
-/// Every row of `out`'s `Ŝ^Λˣ` this share writes is the sum's, gathered
-/// as g's; nothing else of `out` is written.
+/// Enqueues one GPU's share of ζˣ's g2 rows on `gpu`'s stream, g2's tangent
+/// along `[t1ˣ, t2ˣ]` at fixed λ.
+///
+/// `phase` is the [`tangent`](LambdaPhase::tangent)'s dealt as for
+/// [`LambdaPhase::run_share`]: [`run_share`]'s rows at the first-order blocks
+/// into `out`, [`run_t2_share`]'s on the same phase and scratch into `rows`,
+/// then each task's rows K of `rows` added into `out`'s. Every row of `out`'s
+/// `Ŝ^Λˣ` this share writes is the sum's, gathered as g's; nothing else of
+/// `out` is written.
 ///
 /// Along t1ˣ the first-order blocks are `[B̃, x(t1ˣ)]` on `B̃_oo`, `B̃_vo`
 /// and `B̃_vv` with `F̃ˣ` the commutator's, and the undressed `(ia|jb)ˣ`

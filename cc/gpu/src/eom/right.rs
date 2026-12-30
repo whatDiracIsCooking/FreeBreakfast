@@ -1,13 +1,15 @@
-//! The right phase of an EOM-CCSD right sigma (`docs/eom_ccsd.md`, "The
-//! right sigma", "The phases"): every term of `σ = A R` but the ladder's,
-//! a task a block of active occupied orbitals as the amplitudes' residual
-//! phase deals them ([`RightPhase`]); the host's gather of the tasks' rows
-//! ([`RightPhase::gather`]), or on gpu0 ([`RightPhase::gather_rest`]); and
-//! on gpu0 Φᴿ ([`RightPhase::phi`]) and the sum with the ladder's slices,
-//! σ2 exactly symmetric ([`RightPhase::sum`]). Its R1 family, with the
-//! undressed ov block first order and R2 absent, is the DF-CCSD Hessian's
-//! ξ ([`omega`](crate::ccsd::hessian::omega)). Written from the safe
-//! wrappers alone: the contraction and the permute-add.
+//! The right phase of an EOM-CCSD right sigma (`docs/eom_ccsd.md`, "The right
+//! sigma", "The phases").
+//!
+//! It holds every term of `σ = A R` but the ladder's, a task a block of
+//! active occupied orbitals as the amplitudes' residual phase deals them
+//! ([`RightPhase`]); the host's gather of the tasks' rows
+//! ([`RightPhase::gather`]), or on gpu0 ([`RightPhase::gather_rest`]); and on
+//! gpu0 Φᴿ ([`RightPhase::phi`]) and the sum with the ladder's slices, σ2
+//! exactly symmetric ([`RightPhase::sum`]). Its R1 family, with the undressed
+//! ov block first order and R2 absent, is the DF-CCSD Hessian's ξ
+//! ([`omega`](crate::ccsd::hessian::omega)). Written from the safe wrappers
+//! alone: the contraction and the permute-add.
 
 #![forbid(unsafe_code)]
 
@@ -29,10 +31,11 @@ use crate::ccsd::residual::scratch;
 #[cfg(doc)]
 use crate::ccsd::residual::ResidualPhase;
 
-/// The right phase of an EOM-CCSD right sigma on one GPU, cut from the
-/// device bytes its caller grants beside the resident tensors: the
-/// occupied block width, and how many virtual rows of `B̃_vv` and of
-/// `B̃ˣ_vv` it holds at once.
+/// The right phase of an EOM-CCSD right sigma on one GPU, cut from the device
+/// bytes its caller grants beside the resident tensors.
+///
+/// The cut is the occupied block width, and how many virtual rows of `B̃_vv`
+/// and of `B̃ˣ_vv` it holds at once.
 ///
 /// σ is linear in R, so each term of `docs/eom_ccsd.md`, "The right
 /// sigma", is two families: R2's at the dressed blocks, the residual

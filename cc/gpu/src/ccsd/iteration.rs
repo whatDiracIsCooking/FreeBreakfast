@@ -1,11 +1,11 @@
-//! The closed-shell DF-CCSD iteration (`docs/ccsd.md`, "The phases", a
-//! turn): the dress phase at the turn's `t1` on every GPU, F̃ and `F′ = F̃
+//! The closed-shell DF-CCSD iteration (`docs/ccsd.md`, "The phases", a turn).
+//!
+//! A turn is the dress phase at the turn's `t1` on every GPU, F̃ and `F′ = F̃
 //! ∓ Φ` on the host, the ladder and residual phases on every GPU, their
 //! slices summed on gpu0 by index, and there the Jacobi update, DIIS over
-//! `[t2, t1]`, `u`, the energy and Φ; the amplitudes then up to every
-//! other GPU at the next turn's start. The start is the dress phase at
-//! `t1 = 0` and the MP2 amplitudes on every GPU, their energy and Φ on
-//! gpu0 ([`iterate`]).
+//! `[t2, t1]`, `u`, the energy and Φ; the amplitudes then up to every other
+//! GPU at the next turn's start. The start is the dress phase at `t1 = 0` and
+//! the MP2 amplitudes on every GPU, their energy and Φ on gpu0 ([`iterate`]).
 //!
 //! Its cut and layout are beside it: [`Cut`], the dimensions, and
 //! [`Phases`], the three phases cut from one grant; [`tenants`], the one
@@ -75,12 +75,13 @@ pub struct Converged {
     pub update_norm: f64,
 }
 
-/// The iteration at `ctx` into `t1` and `t2`: the start, then turns until
-/// `|ΔE|` and `‖Δt‖` are under `options`' tolerances. `gpus` and `rings`
-/// are every GPU's guard and ring stream, gpu0 first, `on` their tenants
-/// ([`carve`]) and `zero` gpu0's update's ([`carve_gpu0`]), all of one
-/// [`tenants`] layout at `ctx`'s cut and phases and `options.diis_space`;
-/// `work` the turn's host buffers ([`Work::budget`]).
+/// Runs the iteration at `ctx` into `t1` and `t2`: the start, then turns
+/// until `|ΔE|` and `‖Δt‖` are under `options`' tolerances.
+///
+/// `gpus` and `rings` are every GPU's guard and ring stream, gpu0 first, `on`
+/// their tenants ([`carve`]) and `zero` gpu0's update's ([`carve_gpu0`]), all
+/// of one [`tenants`] layout at `ctx`'s cut and phases and
+/// `options.diis_space`; `work` the turn's host buffers ([`Work::budget`]).
 ///
 /// # Errors
 /// A phase's, a copy's or the update's failure; `Numerical` at

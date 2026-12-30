@@ -70,16 +70,16 @@ pub struct Converged {
     pub update_norm: f64,
 }
 
-/// The iteration at `ctx` into `l1` and `l2`: the start at the converged
-/// amplitudes `t1` and `t2`, then turns until the update's largest
-/// element is under `options.tolerance`. `gpus` and `rings` are every
-/// GPU's guard and ring stream, gpu0 first, `on` their tenants
-/// ([`gpu_of`](super::gpu_of)) and `zero` gpu0's
-/// ([`gpu0_of`](super::gpu0_of)), all of one
-/// [`layout_of`](super::layout_of) layout at `ctx`'s cut and phases and
-/// `options.diis_space`; `work` the turn's host buffers; `core_h` and
-/// `c_mo` the core Hamiltonian and the orbitals on gpu0, each `n_mo ×
-/// n_mo` column-major, for h in the orbitals.
+/// Runs the iteration at `ctx` into `l1` and `l2`: the start at the converged
+/// amplitudes `t1` and `t2`, then turns until the update's largest element is
+/// under `options.tolerance`.
+///
+/// `gpus` and `rings` are every GPU's guard and ring stream, gpu0 first, `on`
+/// their tenants ([`gpu_of`](super::gpu_of)) and `zero` gpu0's
+/// ([`gpu0_of`](super::gpu0_of)), all of one [`layout_of`](super::layout_of)
+/// layout at `ctx`'s cut and phases and `options.diis_space`; `work` the
+/// turn's host buffers; `core_h` and `c_mo` the core Hamiltonian and the
+/// orbitals on gpu0, each `n_mo × n_mo` column-major, for h in the orbitals.
 ///
 /// # Errors
 /// A phase's, a copy's or the update's failure; `MaxIterationsExceeded`

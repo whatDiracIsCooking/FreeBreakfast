@@ -78,10 +78,12 @@ impl Phases {
     }
 }
 
-/// The step's scratch, one layout for `mem_budget`'s declaration and the
-/// body's carving: on every GPU the resident tensors, the phases' one
-/// scratch and their pinned ends, `device_common` and `pinned_common`
-/// bytes; then on gpu0 alone `H C`, h and h's host end.
+/// The step's scratch as one layout, which `mem_budget`'s declaration and the
+/// body's carving both read.
+///
+/// It holds on every GPU the resident tensors, the phases' one scratch and
+/// their pinned ends, `device_common` and `pinned_common` bytes; then on gpu0
+/// alone `H C`, h and h's host end.
 pub struct Tenants {
     /// Every device span, gpu0's beside the grant last.
     pub device: Layout,
@@ -198,10 +200,12 @@ impl<'l> Gpu0<'l> {
     }
 }
 
-/// The phases' host buffers, on the heap, charged by `mem_budget`: the
-/// dress phase's four slabs and its batches' shares, of which the density
-/// phase reads `B̃_vv`; the ladder's part of Γ̃3_vv; the generalized Fock
-/// matrix's shares; and h in the orbitals.
+/// The host buffers of the step's phases, held on the heap and charged by
+/// `mem_budget`.
+///
+/// They are the dress phase's four slabs and its batches' shares, of which
+/// the density phase reads `B̃_vv`; the ladder's part of Γ̃3_vv; the
+/// generalized Fock matrix's shares; and h in the orbitals.
 pub struct Work {
     /// `B̃_oo`'s slab.
     pub oo: HeapBuf<f64>,
