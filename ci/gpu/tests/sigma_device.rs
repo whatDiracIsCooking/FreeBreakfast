@@ -12,6 +12,7 @@
 //! `conv_tol` 1e-13), and 1e-10 on its 1-RDM, which is the vector's own and
 //! so roundoff alone.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

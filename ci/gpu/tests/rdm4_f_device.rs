@@ -31,6 +31,7 @@
 //! case asserts it above 1e-4, two orders under that and eight past the
 //! bar.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

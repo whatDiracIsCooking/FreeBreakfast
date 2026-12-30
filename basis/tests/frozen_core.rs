@@ -7,6 +7,8 @@
 //! command), so a frozen-core reference from PySCF freezes the orbitals
 //! this tree does.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
+
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element, core_orbital_count};
 use fb_core::types::Double3;

@@ -5,6 +5,7 @@
 //! against the one-GPU run; and, with no device, how the phase is cut from
 //! its grant and how a deal covers the blocks.
 
+#![expect(clippy::unwrap_used, clippy::float_cmp, reason = "a test binary")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

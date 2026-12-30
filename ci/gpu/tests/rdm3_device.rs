@@ -60,6 +60,7 @@
 //! in the same order, held at 1e-13 of the largest element (`rdm3`'s
 //! tiled bar), which an operation-for-operation build meets at zero.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

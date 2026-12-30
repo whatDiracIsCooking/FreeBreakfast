@@ -24,6 +24,7 @@
 //! sign, factor or index on any term moves an element by the term's size,
 //! `1e-1` and more on these numbers, against bars near `1e-13`.
 
+#![expect(clippy::unwrap_used, clippy::print_stdout, reason = "a test binary")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

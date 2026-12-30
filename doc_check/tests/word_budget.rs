@@ -9,6 +9,11 @@
 //! same count under a UTF-8 locale (`LC_ALL=C.UTF-8 wc -w`; the C locale
 //! drops a lone dash or arrow). Tier 3: it reads files and nothing else.
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::let_underscore_must_use,
+    reason = "a test binary"
+)]
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{files_under, workspace_root};

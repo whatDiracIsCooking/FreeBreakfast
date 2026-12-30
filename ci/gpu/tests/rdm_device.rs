@@ -18,6 +18,7 @@
 //! element, the vectors being the stored ones, so the only difference is
 //! PySCF's own summation, roundoff alone.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

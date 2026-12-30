@@ -20,6 +20,11 @@
 //! at info in the sink, and a check that held leaves nothing for the next
 //! panic: the `values` children, which catch each panic and go on.
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::let_underscore_must_use,
+    reason = "a test binary"
+)]
 #![forbid(unsafe_code)]
 #![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 

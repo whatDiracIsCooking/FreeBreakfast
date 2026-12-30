@@ -26,6 +26,7 @@
 //! Every member's `.rs` is read, and the two at the workspace's top that the
 //! `build.rs` files include. Tier 3: it reads files and nothing else.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{

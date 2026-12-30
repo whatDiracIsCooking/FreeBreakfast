@@ -21,6 +21,7 @@
 //! a Hessian product's, a spectrum spread over many decades, or to every
 //! pass's, a concave surface.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,

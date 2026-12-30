@@ -21,6 +21,12 @@
 //! holds it, so nothing of the bar is the fixture's.
 
 #![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::use_debug,
+    reason = "a test binary"
+)]
+#![expect(
     clippy::disallowed_macros,
     reason = "a test builds its amplitudes on the plain heap: the harness allocates, not a step's body"
 )]

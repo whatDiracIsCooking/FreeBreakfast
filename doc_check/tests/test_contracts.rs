@@ -8,6 +8,7 @@
 //!
 //! Tier 3: it calls two host functions and links nothing.
 
+#![expect(clippy::let_underscore_must_use, reason = "a test binary")]
 #![forbid(unsafe_code)]
 #![cfg(debug_assertions)]
 

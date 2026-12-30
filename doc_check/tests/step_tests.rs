@@ -43,6 +43,7 @@
 //! (it counts as the SCF's) are misread. Tier 3: it reads files and
 //! nothing else.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeMap, BTreeSet};

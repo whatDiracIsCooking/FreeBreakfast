@@ -9,6 +9,11 @@
 //! sets them, as the weekly does for its large count. A failure names
 //! both and the command that runs the property alone.
 
+#![expect(
+    clippy::print_stderr,
+    clippy::let_underscore_must_use,
+    reason = "a test binary"
+)]
 #![cfg(debug_assertions)]
 
 use std::cell::RefCell;

@@ -8,6 +8,12 @@
 //! the recipes library's headers. Tier 3: it reads files and runs the
 //! script, which needs python3 and nothing else.
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::let_underscore_must_use,
+    reason = "a test binary"
+)]
+
 use std::path::Path;
 use std::process::Command;
 

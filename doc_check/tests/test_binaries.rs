@@ -14,6 +14,11 @@
 //! one that is gone, so the list is edited in the PR that adds or drops
 //! one. Tier 3: it reads directory listings and nothing else.
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::let_underscore_must_use,
+    reason = "a test binary"
+)]
 #![forbid(unsafe_code)]
 
 use std::path::Path;

@@ -2,6 +2,8 @@
 //! sizes it and `restricted` lay out in their caller's `mem_budget`, and
 //! the symmetric layout refused over a space of several blocks.
 
+#![expect(clippy::let_underscore_must_use, reason = "a test binary")]
+
 use fb_ci::sigma::{Layout, SigmaSpans};
 use fb_ci::strings::{Space, StringSet};
 use fb_core::error_handling::ErrorKind;

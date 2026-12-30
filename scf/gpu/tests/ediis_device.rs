@@ -18,6 +18,7 @@
 //! alone, the passes' reassociated sums over B's rows, `√N ε` of energies
 //! of order 1 Eh, about 1e-15; 1e-10 is the issue's bar, orders above it.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,

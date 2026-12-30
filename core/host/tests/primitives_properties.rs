@@ -5,6 +5,7 @@
 //! sets them, as the weekly does for its large count. A failure names
 //! both and the command that runs the property alone.
 
+#![expect(clippy::print_stderr, clippy::float_cmp, reason = "a test binary")]
 #![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 
 use fb_core::dense::{matmul, solve};

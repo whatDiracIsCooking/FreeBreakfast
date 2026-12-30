@@ -6,6 +6,7 @@
 //! first-order dress along a singles vector against the dressing's
 //! central difference and the host's dense commutator.
 
+#![expect(clippy::unwrap_used, clippy::print_stderr, reason = "a test binary")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

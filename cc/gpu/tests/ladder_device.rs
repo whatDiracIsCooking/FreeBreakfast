@@ -13,6 +13,7 @@
 //! placement; and, with no device, a grant a byte under the least refused
 //! and a deal covering every element once.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

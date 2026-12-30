@@ -13,6 +13,14 @@
 //! alone, which makes every context and no clique.
 
 #![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::float_cmp,
+    clippy::let_underscore_must_use,
+    reason = "a test binary"
+)]
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's device lists, outside any step's body"
 )]

@@ -8,6 +8,8 @@
 //! ending. The C++ partition case is under `FBF_SKIP_IF_FAST_TESTS()`; six
 //! child processes here take milliseconds, so it always runs.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
+
 use std::os::unix::process::ExitStatusExt;
 use std::process::Command;
 

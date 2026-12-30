@@ -29,6 +29,7 @@
 //!   penalty's gap of 2λ, ~1e-20, so 1e-8 leaves room for the roundoff of
 //!   a few hundred terms of order one alone.
 
+#![expect(clippy::unwrap_used, clippy::print_stdout, reason = "a test binary")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

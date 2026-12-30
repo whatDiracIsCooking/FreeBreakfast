@@ -7,6 +7,7 @@
 //! the brute-force count of the determinants meeting every limit.
 //! Integers throughout, so every comparison is exact.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,

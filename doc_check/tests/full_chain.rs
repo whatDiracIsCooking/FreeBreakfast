@@ -46,6 +46,7 @@
 //! planted reason of `a_planted_missing_directory_reason_is_refused`):
 //! the case gets a directory and loads, or names its real reason.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;

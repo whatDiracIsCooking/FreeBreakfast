@@ -10,6 +10,8 @@
 //! are written in the C++'s `{:.15e}` form, so the text is the C++ writer's
 //! for the same orbitals.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
+
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::{BasisSet, Primitive, ShellStamp};
 use fb_core::error_handling::ErrorKind;

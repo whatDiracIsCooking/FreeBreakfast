@@ -2,6 +2,7 @@
 //! binary: one process and one link (`docs/testing.md`, "Running on a
 //! card: the process model").
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
