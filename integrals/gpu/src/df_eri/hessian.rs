@@ -80,10 +80,12 @@ pub struct HessianInto<'a> {
 /// The pairs of sides [`HessianInto::cross`] takes in one pass at most.
 const MAX_PAIRS: usize = 2;
 
-/// One side of the Hessian's cross terms ([`HessianInto::cross`]), a store
-/// and its one Coulomb pair (`EriManager::hessian`'s step 3), each side of
-/// one shape `n_aux × n_occ × k`. The cross terms take no scale: their
-/// exchange is the closed-shell one's.
+/// Holds one side of the cross terms of the Hessian
+/// ([`HessianInto::cross`]): a store and its one Coulomb pair.
+///
+/// It is `EriManager::hessian`'s step 3, each side of one shape `n_aux ×
+/// n_occ × k`. The cross terms take no scale: their exchange is the
+/// closed-shell one's.
 #[derive(Clone, Copy)]
 pub struct CrossSide<'a> {
     /// S, fitted, `M⁻¹` times its unfitted slab, laid out as a [`Store`]'s.
@@ -114,21 +116,23 @@ impl<'a> CrossSide<'a> {
     }
 }
 
-/// The cross terms' exchange over the occupied pairs of localized orbitals,
-/// a batch's rows past a fitted pair norm dropped (`docs/hessian.md`,
-/// "The passes", item 2). Exchange's Gram matrix `−2 Σ_ij r^xᵀ_ij r^y_ij`
-/// is invariant under an orthogonal U of the occupied orbitals, as are
-/// Coulomb's t, which reads only `d = 2 Σ_i c_ii` and `D = 2 C Cᵀ`; what
-/// turns is the factors, `C U`, the caller's, and the store's two indices,
-/// `S′_ab = Σ_ij U_ia S_ij U_jb`, formed here a batch at a time from the
-/// store at C. Each batch of columns b keeps the rows a that have
-/// `‖L⁻¹ (ab|P)‖ = ‖Lᵀ S′_ab‖ ≥ τ` for some b of the batch, b's own rows
-/// always, gathered into a contiguous block: the factor's columns and the
-/// rotated store's rows packed by the same list, a held U read through
-/// it. So the rows dropped are a subset of the pairs under τ, and Y, Z,
-/// `X L`, `M^x c`, the trsm and the Gram product scale with the gathered
-/// rows. The orbitals' order is the caller's; sorted along the molecule,
-/// a batch's rows fall in few runs, and a held U is read a run at a time.
+/// Selects the exchange of the cross terms over the occupied pairs of
+/// localized orbitals, where a batch drops its rows past a fitted pair norm
+/// (`docs/hessian.md`, "The passes", item 2).
+///
+/// Exchange's Gram matrix `−2 Σ_ij r^xᵀ_ij r^y_ij` is invariant under an
+/// orthogonal U of the occupied orbitals, as are Coulomb's t, which reads
+/// only `d = 2 Σ_i c_ii` and `D = 2 C Cᵀ`; what turns is the factors, `C U`,
+/// the caller's, and the store's two indices, `S′_ab = Σ_ij U_ia S_ij U_jb`,
+/// formed here a batch at a time from the store at C. Each batch of columns
+/// b keeps the rows a that have `‖L⁻¹ (ab|P)‖ = ‖Lᵀ S′_ab‖ ≥ τ` for some b
+/// of the batch, b's own rows always, gathered into a contiguous block: the
+/// factor's columns and the rotated store's rows packed by the same list, a
+/// held U read through it. So the rows dropped are a subset of the pairs
+/// under τ, and Y, Z, `X L`, `M^x c`, the trsm and the Gram product scale
+/// with the gathered rows. The orbitals' order is the caller's; sorted along
+/// the molecule, a batch's rows fall in few runs, and a held U is read a run
+/// at a time.
 pub struct Localized<'a> {
     /// U, `n_occ × n_occ` column-major on the host, orthogonal.
     pub rotation: &'a [f64],

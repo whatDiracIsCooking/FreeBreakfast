@@ -50,10 +50,12 @@ pub enum FirstDerivatives<'a> {
     Built(&'a Molecule),
 }
 
-/// The buffers [`EriManager::rhf_cubic_e1`] works in on gpu0, carved by
-/// its caller: a block of V's products, `3 n_atom 3 s 3 n_atom`; a run's
-/// h^z, `3 s n_ao²`; `h^z L`, `n_ao n_occ 3 n_atom`; and its products,
-/// `(3 n_atom)²`, at runs of `s` atoms.
+/// Holds the buffers [`EriManager::rhf_cubic_e1`] works in on gpu0, carved
+/// by its caller.
+///
+/// They are a block of V's products, `3 n_atom 3 s 3 n_atom`; a run's h^z,
+/// `3 s n_ao²`; `h^z L`, `n_ao n_occ 3 n_atom`; and its products, `(3
+/// n_atom)²`, at runs of `s` atoms.
 pub struct CubicE1Buffers<'a, 'b> {
     /// A block of V's products.
     pub products: &'a mut DeviceScratch<'b, f64>,

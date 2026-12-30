@@ -18,9 +18,11 @@ use super::manager::GpuState;
 use super::rotation::rotate;
 use super::{Density, EriDims, for_each_pair};
 
-/// Every pair column of B in order: `f(column, row m, column n, weight)`,
-/// `(m, n)` its spherical AOs, the weight 1 on a diagonal pair and 2 on any
-/// other. What a pass's gather tables and weights are written from, and
+/// Calls `f(column, row m, column n, weight)` for every pair column of B in
+/// order.
+///
+/// `(m, n)` are its spherical AOs, the weight 1 on a diagonal pair and 2 on
+/// any other. What a pass's gather tables and weights are written from, and
 /// what reads B's columns as the AO pairs they hold
 /// ([`EriManager::b`](super::EriManager::b)): `γ_Q = Σ w B_{Q,col} D_mn`.
 /// `d` and `basis` are the ones the manager was built for.
