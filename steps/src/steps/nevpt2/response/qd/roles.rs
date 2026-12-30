@@ -109,6 +109,19 @@ pub(in crate::steps::nevpt2) struct Solve<'s, 'p, 't> {
     pub(in crate::steps::nevpt2) dynamic: Option<&'s Dynamic<'s>>,
 }
 
+impl<'p, 't> Solve<'_, 'p, 't> {
+    /// This solve with its Hessian reborrowed, for a solve before the last.
+    pub(in crate::steps::nevpt2) fn reborrow(&mut self) -> Solve<'_, 'p, 't> {
+        Solve {
+            relaxed: &mut *self.relaxed,
+            diagonal: self.diagonal,
+            tolerance: self.tolerance,
+            start: self.start,
+            dynamic: self.dynamic,
+        }
+    }
+}
+
 /// Where the Lagrangian writes Λ: on gpu0, another step's pair loop's; on
 /// the host, a host Λ's; or by its rows, the step's `Output`'s seed's
 /// (`Tenants::qd_lagrangian_rows`).
