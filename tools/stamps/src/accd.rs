@@ -40,11 +40,6 @@
 //! | `main`, its `argparse` refusals | `main`, `run` and `Options::parse`, each refusal `InvalidConfig` |
 
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "style milestone: casts not yet converted"
-)]
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -321,7 +316,7 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("error: {error}");
             // The codes are 1 to 8.
-            ExitCode::from(error.kind.exit_code() as u8)
+            ExitCode::from(u8::try_from(error.kind.exit_code()).unwrap_or(1))
         }
     }
 }

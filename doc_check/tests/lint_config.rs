@@ -237,8 +237,6 @@ const UNCONVERTED_CASTS: &[&str] = &[
     "orbital_opt/gpu/src/lib.rs",
     "steps/src/lib.rs",
     "steps/src/main.rs",
-    "tools/stamps/src/accd.rs",
-    "tools/stamps/src/main.rs",
 ];
 
 /// Whether `source` suppresses a cast lint over a whole crate or module
