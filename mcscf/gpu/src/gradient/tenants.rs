@@ -42,6 +42,7 @@ use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, ResidentScratch};
 
 #[cfg(doc)]
 use super::Spans;
+use super::assemble::{Eri, Inputs, Outputs};
 #[cfg(doc)]
 use super::build;
 use super::root_pairs::Combination;
@@ -205,7 +206,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's pass, the solution, the mix, its multipliers and where each piece goes"
+        reason = "the manager's pass, the solution, the mix, its multipliers and where each piece goes; its callers are outside this file group"
     )]
     #[track_caller]
     pub fn lagrangian(
@@ -223,21 +224,39 @@ impl Tenants<'_> {
         (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         into: GradientInto<'_>,
     ) -> Status {
-        self.functional(
+        let inputs = Inputs {
+            c,
+            n_mo,
+            n_core,
+            n_act,
+            alpha: sets.0,
+            beta: sets.1,
+            roots,
+            weights,
+            mix,
+            combination: Combination::None,
+            z_o,
+            z_c,
+            theta,
+            inactive,
+            ppaa,
+            papa,
+            extra: None,
+        };
+        let eri = Eri {
             manager,
-            (dims, bases),
-            held,
-            (c, n_mo),
-            (n_core, n_act),
-            (sets, roots, weights),
-            (mix, Combination::None),
-            (z_o, z_c, theta),
-            (inactive, ppaa, papa),
-            None,
-            (store, partner),
-            (d, w),
-            into,
-        )
+            dims,
+            basis: bases.0,
+            aux: bases.1,
+        };
+        let into = Outputs {
+            store,
+            partner,
+            d,
+            w,
+            gradient: into,
+        };
+        self.functional(eri, held, &inputs, into)
     }
 
     /// [`Self::lagrangian`]'s call for the numerator h_IJ of the coupling
@@ -311,7 +330,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's pass, the solution, the pair, its multipliers and where each piece goes"
+        reason = "the manager's pass, the solution, the pair, its multipliers and where each piece goes; its callers are outside this file group"
     )]
     #[track_caller]
     pub fn coupling(
@@ -330,21 +349,39 @@ impl Tenants<'_> {
         into: GradientInto<'_>,
     ) -> Status {
         zero_sum(u, weights.len())?;
-        self.functional(
+        let inputs = Inputs {
+            c,
+            n_mo,
+            n_core,
+            n_act,
+            alpha: sets.0,
+            beta: sets.1,
+            roots,
+            weights,
+            mix: u,
+            combination: Combination::One(bra, ket),
+            z_o,
+            z_c,
+            theta,
+            inactive,
+            ppaa,
+            papa,
+            extra: None,
+        };
+        let eri = Eri {
             manager,
-            (dims, bases),
-            held,
-            (c, n_mo),
-            (n_core, n_act),
-            (sets, roots, weights),
-            (u, Combination::One(bra, ket)),
-            (z_o, z_c, theta),
-            (inactive, ppaa, papa),
-            None,
-            (store, partner),
-            (d, w),
-            into,
-        )
+            dims,
+            basis: bases.0,
+            aux: bases.1,
+        };
+        let into = Outputs {
+            store,
+            partner,
+            d,
+            w,
+            gradient: into,
+        };
+        self.functional(eri, held, &inputs, into)
     }
 
     /// [`Self::coupling`] at a symmetric combination of pairs, the
@@ -418,7 +455,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's pass, the solution, the pairs, their multipliers and where each piece goes"
+        reason = "the manager's pass, the solution, the pairs, their multipliers and where each piece goes; its callers are outside this file group"
     )]
     #[track_caller]
     pub fn combination(
@@ -437,20 +474,38 @@ impl Tenants<'_> {
         into: GradientInto<'_>,
     ) -> Status {
         zero_sum(u, weights.len())?;
-        self.functional(
+        let inputs = Inputs {
+            c,
+            n_mo,
+            n_core,
+            n_act,
+            alpha: sets.0,
+            beta: sets.1,
+            roots,
+            weights,
+            mix: u,
+            combination: Combination::Matrix(pairs),
+            z_o,
+            z_c,
+            theta,
+            inactive,
+            ppaa,
+            papa,
+            extra: None,
+        };
+        let eri = Eri {
             manager,
-            (dims, bases),
-            held,
-            (c, n_mo),
-            (n_core, n_act),
-            (sets, roots, weights),
-            (u, Combination::Matrix(pairs)),
-            (z_o, z_c, theta),
-            (inactive, ppaa, papa),
-            None,
-            (store, partner),
-            (d, w),
-            into,
-        )
+            dims,
+            basis: bases.0,
+            aux: bases.1,
+        };
+        let into = Outputs {
+            store,
+            partner,
+            d,
+            w,
+            gradient: into,
+        };
+        self.functional(eri, held, &inputs, into)
     }
 }
