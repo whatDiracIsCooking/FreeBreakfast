@@ -9,12 +9,13 @@
 //!
 //! A unit sees what the integrals kernel library's emitted units see:
 //! FelizJueves's `include/` (`felizjueves/runtime.h`, at `FJ_WAVEFRONT`
-//! from the build's `WWR_WARP_SIZE`), `integrals/kernels/shared/`
-//! (`eval_boys.h`), `device_headers/`, WarpWraps' sources and its
-//! generated C ABI headers.
+//! from the build's `WWR_WARP_SIZE`), the emitted
+//! `integrals/kernels/shared/` (`eval_boys.h`) of the generation cache
+//! entry `devtools/emit-kernels.py` prints, `device_headers/`, WarpWraps'
+//! sources and its generated C ABI headers.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// `KEY:TYPE=value` from CMakeCache.txt.
 fn cache(text: &str, key: &str) -> Option<String> {
@@ -22,6 +23,30 @@ fn cache(text: &str, key: &str) -> Option<String> {
         let (k, v) = line.split_once('=')?;
         (k.split(':').next()? == key).then(|| v.to_owned())
     })
+}
+
+/// The generation cache entry `devtools/emit-kernels.py` prints
+/// (docs/build.md, "Build and test"), which holds the emitted headers: a
+/// hit in seconds, a miss in minutes of FelizJueves.
+fn emitted_entry(root: &Path) -> PathBuf {
+    let driver = root.join("devtools/emit-kernels.py");
+    println!("cargo:rerun-if-changed={}", driver.display());
+    for keyed in ["tools/emit", "deps/FelizJueves/src"] {
+        println!("cargo:rerun-if-changed={}", root.join(keyed).display());
+    }
+    let run = Command::new("python3")
+        .arg(&driver)
+        .stderr(Stdio::inherit())
+        .output()
+        .unwrap_or_else(|e| panic!("could not run python3 {}: {e}", driver.display()));
+    assert!(run.status.success(), "{} failed", driver.display());
+    let entry = PathBuf::from(String::from_utf8(run.stdout).unwrap().trim());
+    assert!(
+        entry.join("integrals/kernels/shared/eval_boys.h").exists(),
+        "{}: no eval_boys.h in the entry",
+        entry.display()
+    );
+    entry
 }
 
 fn main() {
@@ -74,6 +99,7 @@ fn main() {
     let warp = cache(&text, "WWR_WARP_SIZE").unwrap_or_else(|| "32".into());
 
     let wwr = root.join("deps/WarpWraps/src");
+    let emitted = emitted_entry(&root);
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
     let lib = out.join("libfb_derivative_pass_share.so");
     let common = [
@@ -81,7 +107,7 @@ fn main() {
         format!("-I{}", root.join("device_headers").display()),
         format!("-DFJ_WAVEFRONT={warp}"),
         format!("-I{}", root.join("deps/FelizJueves/include").display()),
-        format!("-I{}", root.join("integrals/kernels/shared").display()),
+        format!("-I{}", emitted.join("integrals/kernels/shared").display()),
         format!("-I{}", wwr.display()),
         format!("-I{}", wwr.join("capi/gen").display()),
         "-O3".into(),

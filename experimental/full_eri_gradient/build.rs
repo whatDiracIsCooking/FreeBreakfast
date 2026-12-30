@@ -5,14 +5,16 @@
 //! - `kernels/xsxeri_*.cu` and `xsxeri_launch.cu` are compiled with the
 //!   flags the CMake project gives the integrals kernel library, cargo's
 //!   NUM_JOBS compilers at once, and linked into `libfb_xsxeri.so` with
-//!   WarpWraps' runtime_api C ABI library, which this crate links.
+//!   WarpWraps' runtime_api C ABI library, which this crate links. Their
+//!   `eval_boys.h` is the emitted one, in the `integrals/kernels/shared/`
+//!   of the generation cache entry `devtools/emit-kernels.py` prints.
 //! - A dependency's rpath link-arg reaches its own targets alone, so the
 //!   tests carry one to WarpWraps' C ABI directory, to each
 //!   `<build>/<module>/kernels` and to `libfb_xsxeri.so`'s directory.
 
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 
 /// `KEY:TYPE=value` from CMakeCache.txt.
 fn cache(text: &str, key: &str) -> Option<String> {
@@ -26,6 +28,30 @@ fn cache(text: &str, key: &str) -> Option<String> {
 fn finish((mut child, source): (Child, &Path)) {
     let status = child.wait().expect("could not wait for nvcc");
     assert!(status.success(), "compiling {} failed", source.display());
+}
+
+/// The generation cache entry `devtools/emit-kernels.py` prints
+/// (docs/build.md, "Build and test"), which holds the emitted headers: a
+/// hit in seconds, a miss in minutes of FelizJueves.
+fn emitted_entry(root: &Path) -> PathBuf {
+    let driver = root.join("devtools/emit-kernels.py");
+    println!("cargo:rerun-if-changed={}", driver.display());
+    for keyed in ["tools/emit", "deps/FelizJueves/src"] {
+        println!("cargo:rerun-if-changed={}", root.join(keyed).display());
+    }
+    let run = Command::new("python3")
+        .arg(&driver)
+        .stderr(Stdio::inherit())
+        .output()
+        .unwrap_or_else(|e| panic!("could not run python3 {}: {e}", driver.display()));
+    assert!(run.status.success(), "{} failed", driver.display());
+    let entry = PathBuf::from(String::from_utf8(run.stdout).unwrap().trim());
+    assert!(
+        entry.join("integrals/kernels/shared/eval_boys.h").exists(),
+        "{}: no eval_boys.h in the entry",
+        entry.display()
+    );
+    entry
 }
 
 fn main() {
@@ -87,13 +113,14 @@ fn main() {
     sources.push(manifest.join("xsxeri_launch.cu"));
 
     let wwr = root.join("deps/WarpWraps/src");
+    let emitted = emitted_entry(&root);
     let flags: Vec<String> = vec![
         "-DFJ_WAVEFRONT=32".into(),
         "-DWWR_WARP_SIZE=32".into(),
         format!("-I{}", manifest.display()),
         format!("-I{}", kernels.display()),
         format!("-I{}", root.join("integrals/kernels").display()),
-        format!("-I{}", root.join("integrals/kernels/shared").display()),
+        format!("-I{}", emitted.join("integrals/kernels/shared").display()),
         format!("-I{}", root.join("device_headers").display()),
         format!("-I{}", root.join("deps/FelizJueves/include").display()),
         format!("-I{}", wwr.join("capi/gen").display()),

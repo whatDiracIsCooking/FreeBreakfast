@@ -35,7 +35,10 @@ All the numbers come from one NVIDIA H100 80GB HBM3 (CUDA 13.0, driver
   entry (`kernels/launch.h`). The entry takes the arguments
   `fb_three_center_gradient_class` takes, and launches one thread per cell
   with four warps to a block, as the workspace's launcher does. `build.rs`
-  compiles each unit on its own thread with the kernel libraries' flags.
+  compiles each unit on its own thread with the kernel libraries' flags,
+  and takes the emitted `eval_boys.h` from the generation cache entry
+  `devtools/emit-kernels.py` prints, which it runs under `python3` (3.12 or
+  later; `docs/build.md`, "Build and test").
 - **`src/bin/share.rs`** builds gly5's pass inputs:
   - the cc-pVDZ records, formed on the device by `mmd_records`;
   - the pairs that the build's screen keeps at `schwarz_threshold`'s
