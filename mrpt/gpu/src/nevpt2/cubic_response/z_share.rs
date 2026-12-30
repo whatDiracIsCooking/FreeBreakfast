@@ -132,13 +132,9 @@ pub fn z_share_scratch(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the operators, the spare sigma, the point's λ, the coordinates and the scratch"
+    reason = "its callers are outside this file group"
 )]
-#[expect(clippy::too_many_lines, reason = "the two parts, step by step")]
-#[expect(
-    clippy::disallowed_macros,
-    reason = "b^A, Ĝ_Z and a one-body table are held on the host, O(n_mo²) a coordinate"
-)]
+#[expect(clippy::disallowed_macros, reason = "b^A is held on the host")]
 #[track_caller]
 pub fn z_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     held: &mut Held<'_>,
@@ -170,44 +166,133 @@ pub fn z_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             scratch.len()
         )));
     }
-    let (columns, rest) = split_at_mut(scratch, k * size);
-    let (mut columns, mut rest) = (columns, rest);
-    let (mut y_i, mut rest) = split_at_mut(&mut rest, k * size);
-    let (mut y_t, mut rest) = split_at_mut(&mut rest, k * size);
-    let (mut x_o, mut rest) = split_at_mut(&mut rest, count);
-    let (mut y_o, mut rest) = split_at_mut(&mut rest, count);
-    let (mut x_c, mut rest) = split_at_mut(&mut rest, l);
-    let (mut y_c, mut rest) = split_at_mut(&mut rest, l);
-    let (mut v_d, mut rest) = split_at_mut(&mut rest, l);
-    let (mut v_b, mut rest) = split_at_mut(&mut rest, 2 * l);
-    let (mut v_bo, mut rest) = split_at_mut(&mut rest, 2 * l);
-    let (mut v_db, mut rest) = split_at_mut(&mut rest, l);
-    let (mut gamma, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut work, _) = split_at_mut(&mut rest, work);
+    let (columns, mut rest) = split_at_mut(scratch, k * size);
+    let (y_i, mut rest) = split_at_mut(&mut rest, k * size);
+    let (y_t, mut rest) = split_at_mut(&mut rest, k * size);
+    let (x_o, mut rest) = split_at_mut(&mut rest, count);
+    let (y_o, mut rest) = split_at_mut(&mut rest, count);
+    let (x_c, mut rest) = split_at_mut(&mut rest, l);
+    let (y_c, mut rest) = split_at_mut(&mut rest, l);
+    let (v_d, mut rest) = split_at_mut(&mut rest, l);
+    let (v_b, mut rest) = split_at_mut(&mut rest, 2 * l);
+    let (v_bo, mut rest) = split_at_mut(&mut rest, 2 * l);
+    let (v_db, mut rest) = split_at_mut(&mut rest, l);
+    let (gamma, mut rest) = split_at_mut(&mut rest, a * a);
+    let (work, _) = split_at_mut(&mut rest, work);
+    let tenants = Tenants {
+        columns,
+        y_i,
+        y_t,
+        x_o,
+        y_o,
+        x_c,
+        y_c,
+        v_d,
+        v_b,
+        v_bo,
+        v_db,
+        gamma,
+        work,
+    };
+    let orbitals = Orbitals {
+        m,
+        nc,
+        a,
+        pairs: &pairs,
+    };
+    let coordinates = Coordinates {
+        h,
+        tau,
+        w,
+        kappa,
+        c_dot,
+    };
+    let mut run = Run {
+        held,
+        relaxed,
+        sigma,
+        alpha: sets.0,
+        beta: sets.1,
+        roots: c,
+        tenants,
+        host,
+        who: "nevpt2 cubic Z share's",
+    };
+    let k_z = orbitals.unpacked(z_o);
 
-    // The packed parameters of an antisymmetric `n_mo²` matrix, and back.
-    let packed = |x: &[f64]| {
-        let mut out = vec![0.0; count];
+    // The joint part: I^A λ and 𝒯(·, x^A, λ).
+    let joint = run.joint(third, &coordinates, size, |x| {
+        orbitals
+            .packed(&kappa[x * m2..(x + 1) * m2])
+            .into_iter()
+            .chain(c_dot[x * l..(x + 1) * l].iter().copied())
+    })?;
+    let point = point(&mut run, &orbitals, k_z, z_o, z_c)?;
+    let mut tables = run.diagonal(a)?;
+
+    // The frame part, a coordinate at a time.
+    let mut frame = vec![0.0; k * size];
+    for x in 0..k {
+        let out = &mut frame[x * size..(x + 1) * size];
+        frame_column(
+            &mut run,
+            &orbitals,
+            &coordinates,
+            x,
+            &point,
+            &mut tables,
+            out,
+        )?;
+    }
+    Ok(ZShare { joint, frame })
+}
+
+/// The orbital spaces and their packed pairs.
+pub(super) struct Orbitals<'a> {
+    pub(super) m: usize,
+    pub(super) nc: usize,
+    pub(super) a: usize,
+    pub(super) pairs: &'a Pairs,
+}
+
+#[expect(
+    clippy::disallowed_macros,
+    reason = "n_mo² matrices are held on the host"
+)]
+impl Orbitals<'_> {
+    /// The packed parameters of an antisymmetric `n_mo²` matrix.
+    pub(super) fn packed(&self, x: &[f64]) -> Vec<f64> {
+        let m = self.m;
+        let mut out = vec![0.0; self.pairs.count()];
         for q in 0..m {
             for p in q + 1..m {
-                if let Some(at) = pairs.position(p, q) {
+                if let Some(at) = self.pairs.position(p, q) {
                     out[at] = x[p + m * q];
                 }
             }
         }
         out
-    };
-    let mut k_z = vec![0.0; m2];
-    for q in 0..m {
-        for p in q + 1..m {
-            if let Some(at) = pairs.position(p, q) {
-                k_z[p + m * q] = z_o[at];
-                k_z[q + m * p] = -z_o[at];
+    }
+
+    /// The antisymmetric `n_mo²` matrix of packed parameters.
+    pub(super) fn unpacked(&self, x: &[f64]) -> Vec<f64> {
+        let m = self.m;
+        let mut out = vec![0.0; m * m];
+        for q in 0..m {
+            for p in q + 1..m {
+                if let Some(at) = self.pairs.position(p, q) {
+                    out[p + m * q] = x[at];
+                    out[q + m * p] = -x[at];
+                }
             }
         }
+        out
     }
-    let product = |x: &[f64], y: &[f64]| {
-        let mut out = vec![0.0; m2];
+
+    /// The matrix product x y, `n_mo²` column-major.
+    fn product(&self, x: &[f64], y: &[f64]) -> Vec<f64> {
+        let m = self.m;
+        let mut out = vec![0.0; m * m];
         for j in 0..m {
             for r in 0..m {
                 let yrj = y[r + m * j];
@@ -219,195 +304,382 @@ pub fn z_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             }
         }
         out
-    };
-    let commutator = |x: &[f64], y: &[f64]| {
-        let (xy, yx) = (product(x, y), product(y, x));
+    }
+
+    /// The commutator [x, y].
+    pub(super) fn commutator(&self, x: &[f64], y: &[f64]) -> Vec<f64> {
+        let (xy, yx) = (self.product(x, y), self.product(y, x));
         xy.iter().zip(&yx).map(|(u, v)| u - v).collect::<Vec<f64>>()
-    };
-
-    // The joint part: I^A λ and 𝒯(·, x^A, λ).
-    for x in 0..k {
-        let column = packed(&kappa[x * m2..(x + 1) * m2])
-            .into_iter()
-            .chain(c_dot[x * l..(x + 1) * l].iter().copied());
-        put(
-            held.gpu(0),
-            host,
-            &mut part_mut(&mut columns, x * size, size),
-            column,
-        )?;
-    }
-    third.apply_integrals(held, k, (h, tau, w), &mut y_i)?;
-    third.apply(held, k, &part(&columns, 0, k * size), &mut y_t)?;
-    let mut joint = vec![0.0; k * size];
-    for x in 0..k {
-        let i = read(held.gpu(0), host, &part(&y_i, x * size, size))?;
-        let t = read(held.gpu(0), host, &part(&y_t, x * size, size))?;
-        for (o, (i, t)) in joint[x * size..(x + 1) * size]
-            .iter_mut()
-            .zip(i.iter().zip(&t))
-        {
-            *o = i + t;
-        }
     }
 
-    // Ĝ_Z: the operator at λ, its active–active block from its CI rows.
-    let coupled = |held: &mut Held<'_>,
-                   relaxed: &mut RelaxedHessian<'_, '_>,
-                   host: &mut Option<H>,
-                   (x_o, x_c, y_o, y_c): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
-                   (orbital, ci): (&[f64], &[f64])|
-     -> Result<(Vec<f64>, Vec<f64>)> {
-        put(held.gpu(0), host, x_o, orbital.iter().copied())?;
-        put(held.gpu(0), host, x_c, ci.iter().copied())?;
-        relaxed.apply_coupled(
-            held,
-            1,
-            (&part(x_o, 0, count), &part(x_c, 0, l), &[]),
-            (y_o, y_c, &mut []),
-        )?;
-        Ok((
-            read(held.gpu(0), host, &part(y_o, 0, count))?,
-            read(held.gpu(0), host, &part(y_c, 0, l))?,
-        ))
-    };
-    let (g_o, g_c) = coupled(
-        held,
-        relaxed,
-        host,
-        (&mut x_o, &mut x_c, &mut y_o, &mut y_c),
-        (z_o, z_c),
-    )?;
-    rdm::trans_rdm1(
-        held.gpu(0),
-        sets,
-        CiLayout::Full,
-        &part(&y_c, 0, l),
-        &c,
-        &mut gamma,
-        &mut work,
-    )?;
-    let gamma = read(held.gpu(0), host, &part(&gamma, 0, a * a))?;
-    let root = read(held.gpu(0), host, &c)?;
-    let mut g_z = vec![0.0; m2];
-    for q in 0..m {
-        for p in q + 1..m {
-            if let Some(at) = pairs.position(p, q) {
-                g_z[p + m * q] = g_o[at];
-                g_z[q + m * p] = -g_o[at];
-            }
-        }
-    }
-    for t in 0..a {
-        for u in 0..a {
-            g_z[nc + t + m * (nc + u)] = 2.0 * (gamma[t * a + u] - gamma[u * a + t]);
-        }
-    }
-
-    // D̂ c, over the spare sigma, its integrals one-body alone.
-    let (zero, mut one) = (vec![0.0; a.pow(4)], vec![0.0; a * a]);
-    let one_body = |held: &mut Held<'_>,
-                    sigma: &mut Sigma<'_>,
-                    host: &mut Option<H>,
-                    h_eff: &[f64]|
-     -> Result<()> {
-        let end = fb_mcscf::home(host, "nevpt2 cubic Z share's");
-        *host = Some(turn_read!(sigma.set_integrals(
-            held.gpu(0).stream(),
-            0.0,
-            h_eff,
-            &zero,
-            end
-        )?)?);
-        Ok(())
-    };
-    for t in 0..a {
-        one[t * a + t] = t as f64;
-    }
-    let diagonal = one.clone();
-    one_body(held, sigma, host, &diagonal)?;
-    sigma.apply(
-        held.gpu(0),
-        sets.0,
-        sets.1,
-        CiLayout::Full,
-        &c,
-        &mut v_d,
-        &mut work,
-    )?;
-
-    // The frame part, a coordinate at a time.
-    let mut frame = vec![0.0; k * size];
-    for x in 0..k {
-        let kx = &kappa[x * m2..(x + 1) * m2];
+    /// A coordinate's κ, its pairs' entries halved.
+    pub(super) fn halved(&self, kx: &[f64]) -> Vec<f64> {
+        let m = self.m;
         let mut half = kx.to_vec();
         for q in 0..m {
             for p in q + 1..m {
-                if pairs.position(p, q).is_some() {
+                if self.pairs.position(p, q).is_some() {
                     half[p + m * q] *= 0.5;
                     half[q + m * p] *= 0.5;
                 }
             }
         }
-        let rows = packed(&commutator(&g_z, &half));
-        let turned = commutator(&half, &k_z);
-        // w = [D̂, B̂] c over X's active–active block.
+        half
+    }
+}
+
+/// The coordinates a share runs over: their integrals on gpu0, their κ
+/// and CI tangents on the host.
+pub(super) struct Coordinates<'a> {
+    pub(super) h: &'a Part<'a, f64>,
+    pub(super) tau: &'a Part<'a, f64>,
+    pub(super) w: &'a Part<'a, f64>,
+    pub(super) kappa: &'a [f64],
+    pub(super) c_dot: &'a [f64],
+}
+
+/// A share's tenants of its scratch, in order.
+pub(super) struct Tenants<'r> {
+    /// The coordinates' columns, then I^A λ and 𝒯(·, x^A, λ).
+    pub(super) columns: PartMut<'r, f64>,
+    pub(super) y_i: PartMut<'r, f64>,
+    pub(super) y_t: PartMut<'r, f64>,
+    /// A coupled product's columns and covectors.
+    pub(super) x_o: PartMut<'r, f64>,
+    pub(super) y_o: PartMut<'r, f64>,
+    pub(super) x_c: PartMut<'r, f64>,
+    pub(super) y_c: PartMut<'r, f64>,
+    /// D̂ c, (c, D̂ c), B̂ of both, and D̂ B̂ c.
+    pub(super) v_d: PartMut<'r, f64>,
+    pub(super) v_b: PartMut<'r, f64>,
+    pub(super) v_bo: PartMut<'r, f64>,
+    pub(super) v_db: PartMut<'r, f64>,
+    /// A transition γ, and the sigma's and the RDM's work.
+    pub(super) gamma: PartMut<'r, f64>,
+    pub(super) work: PartMut<'r, f64>,
+}
+
+/// The one-body tables the frame part sets the spare sigma to.
+pub(super) struct Tables {
+    /// The zero two-body integrals.
+    zero: Vec<f64>,
+    /// B̂'s table, a coordinate's.
+    one: Vec<f64>,
+    /// D̂'s table.
+    diagonal: Vec<f64>,
+}
+
+/// The device side of a share: the operators, the roots, the scratch and
+/// the host end.
+pub(super) struct Run<'a, 'h, 'p, 'q, 'l, H> {
+    pub(super) held: &'a mut Held<'h>,
+    pub(super) relaxed: &'a mut RelaxedHessian<'p, 'q>,
+    /// The spare sigma, whose integrals a share rewrites, and its strings.
+    pub(super) sigma: &'a mut Sigma<'l>,
+    pub(super) alpha: &'a DeviceStringSet<'a>,
+    pub(super) beta: &'a DeviceStringSet<'a>,
+    /// The roots on gpu0, side by side.
+    pub(super) roots: Part<'a, f64>,
+    pub(super) tenants: Tenants<'a>,
+    pub(super) host: &'a mut Option<H>,
+    /// Whose host end a refusal names.
+    pub(super) who: &'static str,
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Run<'_, '_, '_, '_, '_, H> {
+    /// I^A λ + 𝒯(·, x^A, λ) over the coordinates, each one's `column` of
+    /// `size` put first.
+    ///
+    /// # Errors
+    /// An operator's, a copy's or a read's failure.
+    #[expect(clippy::disallowed_macros, reason = "b^A is held on the host")]
+    #[track_caller]
+    pub(super) fn joint<I: Iterator<Item = f64>>(
+        &mut self,
+        third: &mut ThirdDerivative<'_, '_>,
+        coordinates: &Coordinates<'_>,
+        size: usize,
+        column: impl Fn(usize) -> I,
+    ) -> Result<Vec<f64>> {
+        let tenants = &mut self.tenants;
+        let k = tenants.columns.len() / size;
+        for x in 0..k {
+            put(
+                self.held.gpu(0),
+                self.host,
+                &mut part_mut(&mut tenants.columns, x * size, size),
+                column(x),
+            )?;
+        }
+        let integrals = (coordinates.h, coordinates.tau, coordinates.w);
+        third.apply_integrals(self.held, k, integrals, &mut tenants.y_i)?;
+        third.apply(
+            self.held,
+            k,
+            &part(&tenants.columns, 0, k * size),
+            &mut tenants.y_t,
+        )?;
+        let mut joint = vec![0.0; k * size];
+        for x in 0..k {
+            let i = read(
+                self.held.gpu(0),
+                self.host,
+                &part(&tenants.y_i, x * size, size),
+            )?;
+            let t = read(
+                self.held.gpu(0),
+                self.host,
+                &part(&tenants.y_t, x * size, size),
+            )?;
+            for (o, (i, t)) in joint[x * size..(x + 1) * size]
+                .iter_mut()
+                .zip(i.iter().zip(&t))
+            {
+                *o = i + t;
+            }
+        }
+        Ok(joint)
+    }
+
+    /// Sets the spare sigma's integrals to the one-body `h_eff` alone.
+    ///
+    /// # Errors
+    /// The copy's failure.
+    ///
+    /// # Panics
+    /// If the host end is not home: an earlier read failed and took it.
+    #[track_caller]
+    fn one_body(&mut self, h_eff: &[f64], zero: &[f64]) -> Result<()> {
+        let end = fb_mcscf::home(self.host, self.who);
+        *self.host = Some(turn_read!(self.sigma.set_integrals(
+            self.held.gpu(0).stream(),
+            0.0,
+            h_eff,
+            zero,
+            end
+        )?)?);
+        Ok(())
+    }
+
+    /// D̂ c over the spare sigma, its integrals one-body alone, and the
+    /// tables at `a` active orbitals.
+    ///
+    /// # Errors
+    /// A sigma's or a copy's failure.
+    ///
+    /// # Panics
+    /// If the host end is not home: an earlier read failed and took it.
+    #[expect(clippy::disallowed_macros, reason = "a one-body table on the host")]
+    #[track_caller]
+    pub(super) fn diagonal(&mut self, a: usize) -> Result<Tables> {
+        let (zero, mut one) = (vec![0.0; a.pow(4)], vec![0.0; a * a]);
+        for t in 0..a {
+            one[t * a + t] = t as f64;
+        }
+        let diagonal = one.clone();
+        self.one_body(&diagonal, &zero)?;
+        self.sigma.apply(
+            self.held.gpu(0),
+            self.alpha,
+            self.beta,
+            CiLayout::Full,
+            &self.roots,
+            &mut self.tenants.v_d,
+            &mut self.tenants.work,
+        )?;
+        Ok(Tables {
+            zero,
+            one,
+            diagonal,
+        })
+    }
+
+    /// [D̂, B̂] c on the host, B̂ over the active–active block of `turned`.
+    ///
+    /// # Errors
+    /// A sigma's, a copy's or a read's failure.
+    ///
+    /// # Panics
+    /// If the host end is not home: an earlier read failed and took it.
+    #[track_caller]
+    pub(super) fn moved(
+        &mut self,
+        orbitals: &Orbitals<'_>,
+        turned: &[f64],
+        tables: &mut Tables,
+    ) -> Result<Vec<f64>> {
+        let (m, nc, a) = (orbitals.m, orbitals.nc, orbitals.a);
+        let l = self.roots.len();
         for t in 0..a {
             for u in 0..a {
-                one[t * a + u] = match t == u {
+                tables.one[t * a + u] = match t == u {
                     true => 0.0,
                     false => turned[nc + t + m * (nc + u)] / (t as f64 - u as f64),
                 };
             }
         }
-        let stream = held.gpu(0).stream();
-        stream.copy_device(&mut part_mut(&mut v_b, 0, l), &c)?;
-        stream.copy_device(&mut part_mut(&mut v_b, l, l), &part(&v_d, 0, l))?;
-        one_body(held, sigma, host, &one)?;
-        sigma.apply(
-            held.gpu(0),
-            sets.0,
-            sets.1,
+        let stream = self.held.gpu(0).stream();
+        stream.copy_device(&mut part_mut(&mut self.tenants.v_b, 0, l), &self.roots)?;
+        stream.copy_device(
+            &mut part_mut(&mut self.tenants.v_b, l, l),
+            &part(&self.tenants.v_d, 0, l),
+        )?;
+        self.one_body(&tables.one, &tables.zero)?;
+        self.sigma.apply(
+            self.held.gpu(0),
+            self.alpha,
+            self.beta,
             CiLayout::Full,
-            &part(&v_b, 0, 2 * l),
-            &mut v_bo,
-            &mut work,
+            &part(&self.tenants.v_b, 0, 2 * l),
+            &mut self.tenants.v_bo,
+            &mut self.tenants.work,
         )?;
-        one_body(held, sigma, host, &diagonal)?;
-        sigma.apply(
-            held.gpu(0),
-            sets.0,
-            sets.1,
+        self.one_body(&tables.diagonal, &tables.zero)?;
+        self.sigma.apply(
+            self.held.gpu(0),
+            self.alpha,
+            self.beta,
             CiLayout::Full,
-            &part(&v_bo, 0, l),
-            &mut v_db,
-            &mut work,
+            &part(&self.tenants.v_bo, 0, l),
+            &mut self.tenants.v_db,
+            &mut self.tenants.work,
         )?;
-        let db = read(held.gpu(0), host, &part(&v_db, 0, l))?;
-        let bd = read(held.gpu(0), host, &part(&v_bo, l, l))?;
-        let direction: Vec<f64> = db.iter().zip(&bd).map(|(u, v)| u - v).collect();
-        let (p_o, p_c) = coupled(
-            held,
-            relaxed,
-            host,
-            (&mut x_o, &mut x_c, &mut y_o, &mut y_c),
-            (&packed(&turned), &direction),
-        )?;
-        let out = &mut frame[x * size..(x + 1) * size];
-        for (o, (r, p)) in out[..count].iter_mut().zip(rows.iter().zip(&p_o)) {
-            *o = r + p;
-        }
-        let turn: f64 = (c_dot[x * l..(x + 1) * l].iter().zip(&g_c))
-            .map(|(u, g)| 2.0 * u * g)
-            .sum();
-        for (o, (p, r)) in out[count..].iter_mut().zip(p_c.iter().zip(&root)) {
-            *o = 2.0 * p - turn * r;
+        let db = read(self.held.gpu(0), self.host, &part(&self.tenants.v_db, 0, l))?;
+        let bd = read(self.held.gpu(0), self.host, &part(&self.tenants.v_bo, l, l))?;
+        Ok(db.iter().zip(&bd).map(|(u, v)| u - v).collect())
+    }
+}
+
+/// The point's λ side on the host.
+struct Point {
+    /// K(Z), `n_mo²`.
+    k_z: Vec<f64>,
+    /// Ĝ_Z, `n_mo²`, and its CI rows.
+    g_z: Vec<f64>,
+    g_c: Vec<f64>,
+    /// The root.
+    root: Vec<f64>,
+}
+
+/// E″_cas(·, (`orbital`, `ci`)) as its orbital and CI covectors on the
+/// host.
+///
+/// # Errors
+/// The operator's, a copy's or a read's failure.
+#[track_caller]
+fn coupled<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    run: &mut Run<'_, '_, '_, '_, '_, H>,
+    orbital: &[f64],
+    ci: &[f64],
+) -> Result<(Vec<f64>, Vec<f64>)> {
+    let tenants = &mut run.tenants;
+    let (count, l) = (tenants.x_o.len(), tenants.x_c.len());
+    put(
+        run.held.gpu(0),
+        run.host,
+        &mut tenants.x_o,
+        orbital.iter().copied(),
+    )?;
+    put(
+        run.held.gpu(0),
+        run.host,
+        &mut tenants.x_c,
+        ci.iter().copied(),
+    )?;
+    run.relaxed.apply_coupled(
+        run.held,
+        1,
+        (
+            &part(&tenants.x_o, 0, count),
+            &part(&tenants.x_c, 0, l),
+            &[],
+        ),
+        (&mut tenants.y_o, &mut tenants.y_c, &mut []),
+    )?;
+    Ok((
+        read(run.held.gpu(0), run.host, &part(&tenants.y_o, 0, count))?,
+        read(run.held.gpu(0), run.host, &part(&tenants.y_c, 0, l))?,
+    ))
+}
+
+/// Ĝ_Z: the operator at λ = (`z_o`, `z_c`), its active–active block from
+/// its CI rows, beside `k_z` and the root.
+///
+/// # Errors
+/// The operator's, an RDM's, a copy's or a read's failure.
+#[track_caller]
+fn point<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    run: &mut Run<'_, '_, '_, '_, '_, H>,
+    orbitals: &Orbitals<'_>,
+    k_z: Vec<f64>,
+    z_o: &[f64],
+    z_c: &[f64],
+) -> Result<Point> {
+    let (m, nc, a) = (orbitals.m, orbitals.nc, orbitals.a);
+    let l = run.roots.len();
+    let (g_o, g_c) = coupled(run, z_o, z_c)?;
+    rdm::trans_rdm1(
+        run.held.gpu(0),
+        (run.alpha, run.beta),
+        CiLayout::Full,
+        &part(&run.tenants.y_c, 0, l),
+        &run.roots,
+        &mut run.tenants.gamma,
+        &mut run.tenants.work,
+    )?;
+    let gamma = read(
+        run.held.gpu(0),
+        run.host,
+        &part(&run.tenants.gamma, 0, a * a),
+    )?;
+    let root = read(run.held.gpu(0), run.host, &run.roots)?;
+    let mut g_z = orbitals.unpacked(&g_o);
+    for t in 0..a {
+        for u in 0..a {
+            g_z[nc + t + m * (nc + u)] = 2.0 * (gamma[t * a + u] - gamma[u * a + t]);
         }
     }
-    Ok(ZShare { joint, frame })
+    Ok(Point {
+        k_z,
+        g_z,
+        g_c,
+        root,
+    })
+}
+
+/// Coordinate `x`'s column of the frame part into `out`.
+///
+/// # Errors
+/// An operator's, a sigma's, a copy's or a read's failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[track_caller]
+fn frame_column<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    run: &mut Run<'_, '_, '_, '_, '_, H>,
+    orbitals: &Orbitals<'_>,
+    coordinates: &Coordinates<'_>,
+    x: usize,
+    point: &Point,
+    tables: &mut Tables,
+    out: &mut [f64],
+) -> Result<()> {
+    let (m2, l) = (orbitals.m * orbitals.m, run.roots.len());
+    let count = orbitals.pairs.count();
+    let half = orbitals.halved(&coordinates.kappa[x * m2..(x + 1) * m2]);
+    let rows = orbitals.packed(&orbitals.commutator(&point.g_z, &half));
+    let turned = orbitals.commutator(&half, &point.k_z);
+    // w = [D̂, B̂] c over X's active–active block.
+    let direction = run.moved(orbitals, &turned, tables)?;
+    let (p_o, p_c) = coupled(run, &orbitals.packed(&turned), &direction)?;
+    for (o, (r, p)) in out[..count].iter_mut().zip(rows.iter().zip(&p_o)) {
+        *o = r + p;
+    }
+    let turn: f64 = (coordinates.c_dot[x * l..(x + 1) * l].iter().zip(&point.g_c))
+        .map(|(u, g)| 2.0 * u * g)
+        .sum();
+    for (o, (p, r)) in out[count..].iter_mut().zip(p_c.iter().zip(&point.root)) {
+        *o = 2.0 * p - turn * r;
+    }
+    Ok(())
 }
