@@ -1,8 +1,10 @@
-//! The CASSCF gradient's densities and its one derivative-integral pass:
-//! the state-specific half of `cpp-final:src/mcscf/gradient`, in the store
-//! form of `docs/casscf_gradient.md` ("The gradient", "The store and the
-//! pairs") in place of the C++ tree's own Γ and W. At converged orbitals C
-//! and one functional
+//! Builds the CASSCF gradient's densities and runs its one
+//! derivative-integral pass.
+//!
+//! It is the state-specific half of `cpp-final:src/mcscf/gradient`, in the
+//! store form of `docs/casscf_gradient.md` ("The gradient", "The store and
+//! the pairs") in place of the C++ tree's own Γ and W. At converged orbitals
+//! C and one functional
 //!
 //! ```text
 //! E_ω(γ, Γ) = ω E_cc + E_act(γ, Γ),      dE/dR = Σ D dh − Σ W dS + Σ Γ_P,mn d(mn|P)/dR
@@ -141,15 +143,17 @@ const MIX_SUM_TOLERANCE: f64 = 1e-12;
 /// least.
 const CHUNK_BYTES: usize = 1 << 26;
 
-/// The `(device, pinned)` bytes of the ERI buffer [`build`]'s manager calls
-/// take at their least batches, at `n_occ = n_core + n_act` occupied
-/// orbitals over `n_gpus` GPUs: the largest of the transform's into
-/// `n_occ × n_occ` ([`EriManager::transform_least`]), the fitted Coulomb
-/// vector's, the fit's chunk of one column of the store and its partner
-/// (`2 n_aux` doubles) and pass two's over the store and two pairs
-/// ([`EriManager::three_center_least`], none for a basis past the
-/// derivative kernels, which [`fits`] refuses). What the `eri` step makes
-/// the buffer at for a plan with the gradient.
+/// Returns the `(device, pinned)` bytes of the ERI buffer that the manager
+/// calls of [`build`] need at their least batches, at `n_occ = n_core +
+/// n_act` occupied orbitals over `n_gpus` GPUs.
+///
+/// It is the largest of the transform's into `n_occ × n_occ`
+/// ([`EriManager::transform_least`]), the fitted Coulomb vector's, the fit's
+/// chunk of one column of the store and its partner (`2 n_aux` doubles) and
+/// pass two's over the store and two pairs
+/// ([`EriManager::three_center_least`], none for a basis past the derivative
+/// kernels, which [`fits`] refuses). What the `eri` step makes the buffer at
+/// for a plan with the gradient.
 #[must_use]
 pub fn least(dims: &EriDims, aux: &BasisSet, n_occ: usize, n_gpus: usize) -> (usize, usize) {
     least_of(dims, aux, (n_occ, n_occ), PAIRS, n_gpus)
@@ -282,13 +286,14 @@ fn jk_fits(dims: &EriDims, n_occ: usize, mem_per_gpu: Option<u64>) -> Status {
     }
 }
 
-/// [`lagrangian_fits`] for [`Tenants::with_adjoint`], over
-/// [`adjoint_least`]'s calls, and the host's: `k` adjoints' widened stores
-/// and their one partner ([`Tenants::with_adjoints`]), `(k + 1) n_aux
-/// n_mo²` doubles, against the host cap `host_cap` in bytes, the value the
-/// plan resolved `[resources] host_cap_mib` to. The least is one adjoint's
-/// at any k: the fit and the pass take the stores one at a time where the
-/// ERI buffer holds no more.
+/// Runs [`lagrangian_fits`] for [`Tenants::with_adjoint`], over the calls of
+/// [`adjoint_least`], with the host's memory checked against `host_cap` too.
+///
+/// The host holds `k` adjoints' widened stores and their one partner
+/// ([`Tenants::with_adjoints`]), `(k + 1) n_aux n_mo²` doubles, against the
+/// host cap `host_cap` in bytes, the value the plan resolved `[resources]
+/// host_cap_mib` to. The least is one adjoint's at any k: the fit and the
+/// pass take the stores one at a time where the ERI buffer holds no more.
 ///
 /// ```
 /// use fb_integrals::df_eri::EriDims;
@@ -374,11 +379,13 @@ fn fits_of(
     }
 }
 
-/// [`build`]'s tenants of the caller's step scratch: on every GPU the
-/// manager's (the fit's, then pass two's) at the start of the regions, as
-/// [`EriManager::gradient_stores`] takes them, and on gpu0 past them D_c,
-/// D_a, an `n_ao × n_mo` product, sym(F) and γ on the device, and γ's host
-/// end and the three fitted vectors pinned.
+/// Holds the layout of the tenants [`build`] lays in the caller's step
+/// scratch.
+///
+/// On every GPU the manager's (the fit's, then pass two's) at the start of
+/// the regions, as [`EriManager::gradient_stores`] takes them, and on gpu0
+/// past them D_c, D_a, an `n_ao × n_mo` product, sym(F) and γ on the device,
+/// and γ's host end and the three fitted vectors pinned.
 pub struct Spans {
     /// `(n_ao, n_mo, n_act, n_aux)`, which [`build`] holds its call to.
     shape: (usize, usize, usize, usize),
@@ -693,11 +700,12 @@ pub struct Tenants<'a> {
     k: usize,
 }
 
-/// A caller's extra MO adjoint, the raw partial derivatives of a
+/// Holds a caller's extra MO adjoint, the raw partial derivatives of a
 /// functional `E_x(h, B)` at fixed C (`docs/nevpt2_gradient.md`,
-/// "Conventions", "The derivative pass"), on the host but Λ's leading
-/// rows: [`Tenants::with_adjoint`] adds its terms to the Lagrangian's D, W
-/// and store.
+/// "Conventions", "The derivative pass").
+///
+/// It is on the host but Λ's leading rows: [`Tenants::with_adjoint`] adds
+/// its terms to the Lagrangian's D, W and store.
 pub struct MoAdjoint<'a> {
     /// h̄ = ∂E_x/∂h_MO, `n_mo × n_mo` column-major, symmetric.
     pub h_bar: &'a [f64],
@@ -735,14 +743,16 @@ impl MoAdjoint<'_> {
     }
 }
 
-/// D and W on gpu0, then the store, its partner, the pairs and one
-/// [`EriManager::gradient_stores`] pass into `into` (the module's table),
-/// for the functional `E_ω(γ, Γ)` at the orbitals `c`, `n_ao × n_mo` on
-/// gpu0: columns `[0, n_core)` the core, then `n_act` active, then the
-/// virtuals. γ (`γ_tu` at `t + n_act u`) and Γ (`Γ_tuvw` at
-/// `t + n_act (u + n_act (v + n_act w))`) are on the host, in `make_rdm12`'s
-/// spin-summed convention; `fock` is the functional's generalized Fock at
-/// C, `n_mo × n_mo` on gpu0, column q for orbital q, at the same ω
+/// Builds D and W on gpu0, then the store, its partner and the pairs, and
+/// runs one [`EriManager::gradient_stores`] pass into `into` (the module's
+/// table).
+///
+/// The pass is for the functional `E_ω(γ, Γ)` at the orbitals `c`, `n_ao ×
+/// n_mo` on gpu0: columns `[0, n_core)` the core, then `n_act` active, then
+/// the virtuals. γ (`γ_tu` at `t + n_act u`) and Γ (`Γ_tuvw` at `t + n_act
+/// (u + n_act (v + n_act w))`) are on the host, in `make_rdm12`'s
+/// spin-summed convention; `fock` is the functional's generalized Fock at C,
+/// `n_mo × n_mo` on gpu0, column q for orbital q, at the same ω
 /// ([`crate::fock::build`]'s at ω = 1).
 ///
 /// `store` and `partner` are the host's `n_aux × n_occ × n_occ`: on return
@@ -934,8 +944,10 @@ pub fn build(
     )
 }
 
-/// The store and its partner alone, as [`build`] forms them before its
-/// pass: T over the occupied pairs ([`EriManager::transform`] of C_occ by
+/// Builds the store and its partner alone, as [`build`] forms them before
+/// its pass.
+///
+/// They are T over the occupied pairs ([`EriManager::transform`] of C_occ by
 /// C_occ) into `partner` and the unfitted store S⁰ (the module's "The
 /// store") into `store`, both the host's `n_aux × n_occ × n_occ`, for the
 /// functional `E_ω(γ, Γ)` at the occupied orbitals `c_occ`, `n_ao × n_occ`

@@ -1,7 +1,9 @@
-//! The DF third derivative at an MO adjoint, k = 3 of the NEVPT2 cubic
-//! (`docs/nevpt2_cubic.md`, "The correlation energy's third derivative"),
-//! over the SCF's `EriManager` and no kernel of its own. For a fixed
-//! symmetric MO adjoint (h̄, Λ), [`MoAdjoint`]'s shapes,
+//! Computes the DF third derivative at an MO adjoint, k = 3 of the NEVPT2
+//! cubic (`docs/nevpt2_cubic.md`, "The correlation energy's third
+//! derivative"), over the SCF's `EriManager`.
+//!
+//! It has no kernel of its own. For a fixed symmetric MO adjoint (h̄, Λ),
+//! [`MoAdjoint`]'s shapes,
 //!
 //! ```text
 //! Φ_xyz = Σ_pq h̄_pq h^xyz_pq + Σ_Q,pq Λ_Q,pq B^xyz_Q,pq
@@ -45,9 +47,6 @@
 //! | 2 ⟨τ^x, Σ_Q Λ_Q τ^y U^z_Q + h̄ τ^y h1^z⟩ | splits | a Gram matrix a z |
 //! | 2 ⟨τ^x, Σ_Q Λ^z_Q U^y_Q⟩ + (x ↔ y) + 2 ⟨τ^x, Σ_Q Λ^z_Q τ^y B_Q⟩ | splits | Gram matrices a z |
 //! | (5/2) ⟨τ^z, Xs τ^x τ^y⟩, (5/2) ⟨μ^z, Gs μ^x μ^y⟩ | orderings | a Gram matrix an x; against the μ stack an (x, y) |
-//!
-//! The tensor is `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`,
-//! `x = 3 A + k`, hartree/bohr³, symmetric in (x, y, z) to rounding.
 //!
 //! **What it holds**, on gpu0: B, Λ and two more `n_aux n_mo²` blocks,
 //! every coordinate's W^x (the walk's one run of every atom), the μ stack
@@ -98,12 +97,14 @@ struct Shape {
     atoms: usize,
 }
 
-/// [`Tenants::build`]'s tenants of the caller's step scratch: on every GPU
-/// first the Hessian pass's resident scratch ([`EriManager::hessian_scratch`]
-/// at no Coulomb pair), then the cubic pass's ([`EriManager::cubic_scratch`]
-/// at one); on gpu0 then the walk's records
-/// ([`EriManager::transform_derivative_scratch`]) and past them its own
-/// (the module's "What it holds").
+/// Holds the layout of the tenants [`Tenants::build`] lays in the caller's
+/// step scratch.
+///
+/// On every GPU first the Hessian pass's resident scratch
+/// ([`EriManager::hessian_scratch`] at no Coulomb pair), then the cubic
+/// pass's ([`EriManager::cubic_scratch`] at one); on gpu0 then the walk's
+/// records ([`EriManager::transform_derivative_scratch`]) and past them its
+/// own (the module's "What it holds").
 pub struct Spans {
     shape: Shape,
     /// The `(device, pinned)` bytes before the cubic pass's tenants and
@@ -596,6 +597,9 @@ impl Tenants<'_> {
     /// n_aux²` (`fb_integrals_host`'s `metric_derivative_into`); `ao` are
     /// S^x and h^x over every coordinate, `3 n_atom n_ao²` each, coordinate
     /// x the block at x (`hessian_shell`'s first derivatives).
+    ///
+    /// The tensor is `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`,
+    /// `x = 3 A + k`, hartree/bohr³, symmetric in (x, y, z) to rounding.
     ///
     /// The manager is the SCF's, made at a least holding [`Spans::least`]'s; its
     /// passes are over every GPU with the GPU guards and the manager's in

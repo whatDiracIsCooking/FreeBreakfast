@@ -1,9 +1,10 @@
-//! The spec of a restricted active space (`docs/rasscf.md`, "The space",
-//! "The refusals"): the active orbitals split, in their order, into RAS1
-//! `[0, n1)`, RAS2 `[n1, n1 + n2)` and RAS3 `[n1 + n2, n_cas)`, and the
-//! determinants kept to those with at least `min_holes` and at most
-//! `max_holes` holes in RAS1 and at most `max_electrons` electrons in RAS3,
-//! α and β together.
+//! Holds the spec of a restricted active space (`docs/rasscf.md`, "The
+//! space", "The refusals").
+//!
+//! It is the active orbitals split, in their order, into RAS1 `[0, n1)`,
+//! RAS2 `[n1, n1 + n2)` and RAS3 `[n1 + n2, n_cas)`, and the determinants
+//! kept to those with at least `min_holes` and at most `max_holes` holes in
+//! RAS1 and at most `max_electrons` electrons in RAS3, α and β together.
 //!
 //! The spec is plain integers and the checks on them. It hands
 //! [`Pairs::with_subspaces`](crate::orbital_pairs::Pairs::with_subspaces)

@@ -1,11 +1,12 @@
-//! What dynamic weights add to a state average's Z-vector, on gpu0
-//! (`docs/casscf_gradient.md`, "Dynamic weights"). With the weights
-//! w_r(E) of [`crate::dynamic_weights`] the orbitals' stationarity
-//! `Σ_r w_r g_r = 0` moves with the energies too, and a functional with
-//! orbital gradient b (root I's g_I) takes the multipliers
+//! Solves for what dynamic weights add to a state average's Z-vector, on
+//! gpu0 (`docs/casscf_gradient.md`, "Dynamic weights").
+//!
+//! With the weights w_r(E) of [`crate::dynamic_weights`] the orbitals'
+//! stationarity `Σ_r w_r g_r = 0` moves with the energies too, and a
+//! functional with orbital gradient b (root I's g_I) takes the multipliers
 //! `z = −(H̃ + G W′ᵀ Gᵀ)⁻¹ b`, `G = [g_r]` the roots' orbital gradients as
-//! columns, H̃ the CI-relaxed Hessian at the converged weights. By
-//! Woodbury, with Y_r = H̃⁻¹ g_r and the `R × R` M = GᵀY,
+//! columns, H̃ the CI-relaxed Hessian at the converged weights. By Woodbury,
+//! with Y_r = H̃⁻¹ g_r and the `R × R` M = GᵀY,
 //!
 //! ```text
 //! (1 + M W′ᵀ) a = −Yᵀ b        u = W′ᵀ a        v = e_I + u

@@ -1,9 +1,11 @@
-//! The packed order of a CASSCF's or a RASSCF's non-redundant orbital
-//! pairs, the order the orbital gradient, the Hessian's products and the
+//! Holds the packed order of a CASSCF's or a RASSCF's non-redundant orbital
+//! pairs, and the two maps between it and the full `nmo × nmo` column-major
+//! matrix on the device.
+//!
+//! The order is the one the orbital gradient, the Hessian's products and the
 //! optimiser's step share (the packed order of
 //! `cpp-final:src/response/README.md`, extended to active subspaces in
-//! `docs/rasscf.md`, "The pairs"), and the two maps between it and the full
-//! `nmo × nmo` column-major matrix on the device. The port of
+//! `docs/rasscf.md`, "The pairs"). The port of
 //! `cpp-final:src/response/orbital_pairs`.
 //!
 //! The orbitals are the core `[0, ncore)`, the active orbitals

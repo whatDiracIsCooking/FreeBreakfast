@@ -43,10 +43,11 @@ use crate::{OP_N, OP_T, RIGHT, as_i32};
 /// computed as written, to a few ε.
 const SINC_SERIES: f64 = 1e-8;
 
-/// The device scratch [`exp`] takes at `n`, in elements: `−κ²` and then V,
-/// two `n × n` products, Θ² and the two diagonals, and `syevd`'s work
-/// buffer at `n`, which `lwork` gives (a guard's `syevd_lwork` in a body,
-/// the budget's in `mem_budget`).
+/// Returns the device scratch [`exp`] takes at `n`, in elements.
+///
+/// It holds `−κ²` and then V, two `n × n` products, Θ² and the two
+/// diagonals, and `syevd`'s work buffer at `n`, which `lwork` gives (a
+/// guard's `syevd_lwork` in a body, the budget's in `mem_budget`).
 ///
 /// # Errors
 /// `lwork`'s refusal.

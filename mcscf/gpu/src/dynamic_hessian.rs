@@ -1,9 +1,11 @@
-//! What dynamic weights add to a root's Hessian past the fixed-weight
-//! machinery at the mix v = e_I + u (`docs/casscf_hessian.md`, "Dynamic
-//! weights"): host arithmetic on `R`-sized arrays and `R × P` stacks, R
-//! roots and P perturbations (the 3 n_atom coordinates, then any field
-//! components), from per-root scalars the fixed-weight pieces give at
-//! one-hot weights. Nothing here touches a GPU.
+//! Computes what dynamic weights add to a root's Hessian past the
+//! fixed-weight machinery at the mix v = e_I + u (`docs/casscf_hessian.md`,
+//! "Dynamic weights").
+//!
+//! It is host arithmetic on `R`-sized arrays and `R × P` stacks, R roots and
+//! P perturbations (the 3 n_atom coordinates, then any field components),
+//! from per-root scalars the fixed-weight pieces give at one-hot weights.
+//! Nothing here touches a GPU.
 //!
 //! With W′ and W″ the weights' Jacobian and Hessian
 //! ([`DynamicWeights::jacobian`], [`DynamicWeights::hessian`]) at the
