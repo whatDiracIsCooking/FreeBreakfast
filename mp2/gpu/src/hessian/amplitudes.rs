@@ -15,7 +15,7 @@ use fb_core_gpu::device::{LEFT, LOWER, NON_UNIT, OP_N, OP_T, blas_extent, part, 
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{
-    CoulombPair, EriDims, EriManager, ResidentScratch, RunDensity, ThreeCenterInto,
+    Bases, CoulombPair, EriDims, EriManager, ResidentScratch, RunDensity, ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
@@ -686,7 +686,7 @@ fn pass_two(
     let terms = &mut out.term[..k * x_all];
     cx.eri.manager.three_center(
         cx.eri.dims,
-        (cx.eri.basis, cx.aux),
+        Bases::new(cx.eri.basis, cx.aux),
         held,
         pass_scratch,
         RunDensity {

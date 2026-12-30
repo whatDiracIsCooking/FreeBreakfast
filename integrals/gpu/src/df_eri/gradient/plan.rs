@@ -23,9 +23,19 @@ use crate::records::{BraRecords, class_of};
 
 /// The orbital basis and the aux basis of a pass.
 #[derive(Clone, Copy)]
-pub(in crate::df_eri) struct Bases<'a> {
-    pub(in crate::df_eri) basis: &'a BasisSet,
-    pub(in crate::df_eri) aux: &'a BasisSet,
+pub struct Bases<'a> {
+    /// The orbital basis.
+    pub basis: &'a BasisSet,
+    /// The aux basis that fits it.
+    pub aux: &'a BasisSet,
+}
+
+impl<'a> Bases<'a> {
+    /// `basis` fitted by `aux`.
+    #[must_use]
+    pub const fn new(basis: &'a BasisSet, aux: &'a BasisSet) -> Self {
+        Self { basis, aux }
+    }
 }
 
 impl<'a> From<(&'a BasisSet, &'a BasisSet)> for Bases<'a> {

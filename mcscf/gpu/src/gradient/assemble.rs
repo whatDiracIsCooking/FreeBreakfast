@@ -9,7 +9,8 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, PartMut, part, part
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{
-    CoulombPair, EriDims, EriManager, FitOf, GradientInto, RunDensity, Store, ThreeCenterInto,
+    Bases, CoulombPair, EriDims, EriManager, FitOf, GradientInto, RunDensity, Store,
+    ThreeCenterInto,
 };
 
 use super::root_pairs::Combination;
@@ -332,7 +333,7 @@ impl<'a> Tenants<'a> {
         let coulomb = pairs.map(|(pair, _)| pair);
         eri.manager.three_center(
             eri.dims,
-            (eri.basis, eri.aux),
+            Bases::new(eri.basis, eri.aux),
             held,
             pass,
             RunDensity {

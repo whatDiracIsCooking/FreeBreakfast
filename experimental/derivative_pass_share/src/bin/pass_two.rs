@@ -58,7 +58,7 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::scope;
 use fb_derivative_pass_share::{Aux, Bra, CELL_FIELDS, aux_records, bra_records, cells, seed};
 use fb_integrals::df_eri::{
-    Columns, CoulombPair, EriDims, EriManager, ResidentScratch, RunDensity, Store,
+    Bases, Columns, CoulombPair, EriDims, EriManager, ResidentScratch, RunDensity, Store,
 };
 use fb_integrals_sys::three_center_gradient_class;
 
@@ -420,7 +420,7 @@ impl Step<Run> for PassS {
                 .collect();
             eri.manager.three_center_run(
                 &s.dims,
-                (&s.basis, &s.aux),
+                Bases::new(&s.basis, &s.aux),
                 held,
                 &mut ResidentScratch::new(scratch, (0, 0)),
                 &run,

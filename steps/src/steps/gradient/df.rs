@@ -328,7 +328,7 @@ impl Step<MainBus> for DfGradient<Scf> {
         let occupied = store.as_ref().map(|s| s.oo()).filter(|oo| !oo.is_empty());
         manager.gradient(
             &dims.eri,
-            (&shared.basis, aux),
+            fb_integrals::df_eri::Bases::new(&shared.basis, aux),
             held,
             scratch,
             GradientAt {

@@ -48,7 +48,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_derivative_pass_share::{Aux, Bra, CELL_FIELDS, aux_records, bra_records};
-use fb_integrals::df_eri::{Columns, EriDims, EriManager, ResidentScratch, RunDensity, Store};
+use fb_integrals::df_eri::{
+    Bases, Columns, EriDims, EriManager, ResidentScratch, RunDensity, Store,
+};
 use fb_integrals_sys::{FB_THREE_CENTER_GRADIENT_CELL_TARGET, three_center_gradient_class};
 
 /// `[eri] ring`'s and `schwarz_threshold`'s defaults.
@@ -608,7 +610,7 @@ impl Step<Run> for ScreenS {
             let start = Instant::now();
             eri.manager.three_center_run(
                 &s.dims,
-                (&s.basis, &s.aux),
+                Bases::new(&s.basis, &s.aux),
                 held,
                 &mut run_scratch,
                 &run,
