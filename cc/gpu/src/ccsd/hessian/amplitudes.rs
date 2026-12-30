@@ -364,10 +364,20 @@ impl Solver<'_> {
     }
 }
 
-/// Solves each column of `xi` in turn into the same column of `t`.
+/// A batch of columns, each `[ξ2, ξ1]` in the amplitudes' `[t2, t1]`
+/// layout, ξ2 with the pair symmetry.
+#[derive(Debug)]
+pub struct Batch<'a> {
+    /// The right-hand sides ξ^x, a column after the other.
+    pub xi: &'a [f64],
+    /// The solutions t^x, each in its ξ^x's place.
+    pub t: &'a mut [f64],
+}
+
+/// Solves each column of `batch.xi` in turn into the same column of
+/// `batch.t`.
 ///
-/// `ctx` is the converged amplitudes'. A column is `[ξ2, ξ1]` in the
-/// amplitudes' `[t2, t1]` layout, ξ2 with the pair symmetry, and is solved by
+/// `ctx` is the converged amplitudes'. A column is solved by
 /// `sigma`, started at `ctx` ([`Sigma::start`]), and `solver`, of one
 /// [`layout`] at `ctx`'s cut and phases. `held` holds every GPU and `rings`
 /// their ring streams, gpu0 first. One start serves every call, and the
@@ -379,17 +389,19 @@ impl Solver<'_> {
 /// last update's largest element.
 #[debug_requires(!rings.is_empty(), "the solve runs on a device")]
 #[debug_requires(
-    eq!(xi.len(), t.len()) && eq!(xi.len() % ctx.cut.column(), 0),
+    eq!(batch.xi.len(), batch.t.len()) && eq!(batch.xi.len() % ctx.cut.column(), 0),
     "ξ and t are whole columns of o² v² + o v, as many of each"
 )]
 pub fn solve(
     ctx: &Context<'_>,
     held: &mut Held<'_>,
     rings: &[&ForkStream],
-    (sigma, solver): (&mut Sigma<'_, '_>, &mut Solver<'_>),
-    (xi, t): (&[f64], &mut [f64]),
+    sigma: &mut Sigma<'_, '_>,
+    solver: &mut Solver<'_>,
+    batch: Batch<'_>,
     options: &Options,
 ) -> Result<Converged> {
+    let Batch { xi, t } = batch;
     let column = ctx.cut.column();
     let jacobi = solver.start(ctx, held)?;
     let mut found = Converged {

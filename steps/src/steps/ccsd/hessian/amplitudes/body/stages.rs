@@ -6,6 +6,7 @@
 use fb_basis::BasisSet;
 use fb_cc::ccsd::hessian::amplitudes::{self, Options};
 use fb_cc::ccsd::hessian::store;
+use fb_cc::ccsd::{Gpus, Vector};
 use fb_cc::eom::solve::{Context, Sigma};
 use fb_core::error_handling::Status;
 use fb_core_gpu::device::{ForkStream, Part, part};
@@ -98,13 +99,25 @@ impl Run<'_, '_> {
     pub(super) fn start(&mut self, held: &mut Held<'_>) -> Status {
         let of = self.of;
         store::start(
-            (&self.ctx.cut, &self.z.densities),
-            (&mut held.all_gpus(), self.rings),
+            &self.ctx.cut,
+            &self.z.densities,
+            Gpus {
+                guards: &mut held.all_gpus(),
+                rings: self.rings,
+            },
             &mut self.device.on_store,
             self.host.densities,
-            self.ctx.store,
-            (of.ccsd.t1(), of.ccsd.t2()),
-            (of.lambda.l1(), of.lambda.l2()),
+            store::Start {
+                store: self.ctx.store,
+                t: Vector {
+                    singles: of.ccsd.t1(),
+                    doubles: of.ccsd.t2(),
+                },
+                l: Vector {
+                    singles: of.lambda.l1(),
+                    doubles: of.lambda.l2(),
+                },
+            },
         )
     }
 
@@ -211,8 +224,12 @@ impl Run<'_, '_> {
             self.ctx,
             held,
             self.rings,
-            (&mut self.sigma, &mut device.solver),
-            (host.xi, &mut host.t_x[x * column..][..column]),
+            &mut self.sigma,
+            &mut device.solver,
+            amplitudes::Batch {
+                xi: host.xi,
+                t: &mut host.t_x[x * column..][..column],
+            },
             &Options {
                 first: x,
                 ..self.options

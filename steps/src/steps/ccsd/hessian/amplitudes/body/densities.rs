@@ -3,6 +3,7 @@
 //! the batches the quadratic term.
 
 use fb_cc::ccsd::hessian::store;
+use fb_cc::ccsd::{Gpus, Vector};
 use fb_core::error_handling::Status;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
@@ -45,14 +46,30 @@ impl Run<'_, '_> {
         let (t2x, t1x) = host.t_x[x * column..][..column].split_at(cut.l2());
         let [oo, vo, vv] = &*host.first;
         store::coordinate(
-            (cut, &self.z.densities),
-            (&mut held.all_gpus(), self.rings),
+            cut,
+            &self.z.densities,
+            Gpus {
+                guards: &mut held.all_gpus(),
+                rings: self.rings,
+            },
             &mut device.on_store,
             host.densities,
-            (self.ctx.store, [oo, vo, vv]),
-            (of.ccsd.t1(), (t1x, t2x)),
-            (of.density.x(), of.relaxed.z()),
-            (host.d_x, host.g3_x, host.g3_beta),
+            store::Coordinate {
+                store: self.ctx.store,
+                first: [oo, vo, vv],
+                t1: of.ccsd.t1(),
+                t_x: Vector {
+                    singles: t1x,
+                    doubles: t2x,
+                },
+                x: of.density.x(),
+                z: of.relaxed.z(),
+            },
+            store::Densities {
+                d_x: host.d_x,
+                g3_x: host.g3_x,
+                g3_rel: host.g3_beta,
+            },
         )?;
         drop(stage);
         Ok(())

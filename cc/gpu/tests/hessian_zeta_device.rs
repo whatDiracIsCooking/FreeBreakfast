@@ -54,7 +54,7 @@ use fb_cc::ccsd::hessian::store;
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::residual::{Operands, ResidualPhase};
-use fb_cc::ccsd::{Pinned, Share, Vv};
+use fb_cc::ccsd::{self, Pinned, Share, Vector, Vv};
 use fb_cc::eom::solve::{Context, Phases, Sigma, Tenants, Work, tenants, zeta};
 use fb_core::dense::matmul;
 use fb_core::error_handling::{Error, Result, Status};
@@ -536,13 +536,25 @@ impl Step<Run> for Zeta {
         let mut sigma = Sigma::new(&ctx, (gpus, zero), work);
         sigma.start(held, &rings)?;
         store::start(
-            (&c, densities),
-            (&mut held.all_gpus(), &rings),
+            &c,
+            densities,
+            ccsd::Gpus {
+                guards: &mut held.all_gpus(),
+                rings: &rings,
+            },
             &mut on_store,
             store_work,
-            blocks,
-            (&case.t1, &case.t2),
-            (&case.l1, &case.l2),
+            store::Start {
+                store: blocks,
+                t: Vector {
+                    singles: &case.t1,
+                    doubles: &case.t2,
+                },
+                l: Vector {
+                    singles: &case.l1,
+                    doubles: &case.l2,
+                },
+            },
         )?;
         for (d, got) in (shared.directions.iter()).zip(columns.chunks_exact_mut(c.column())) {
             sigma.zeta(
