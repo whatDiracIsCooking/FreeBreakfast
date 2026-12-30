@@ -66,7 +66,7 @@ mod run;
 mod solve;
 
 pub use layout::{ResponseSpans, ResponseTenants};
-pub use products::ProductSpans;
+pub use products::{ProductSpans, ProductStacks};
 pub use run::{Options, run};
 pub use solve::ResponseHeap;
 

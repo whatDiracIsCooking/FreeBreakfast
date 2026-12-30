@@ -157,7 +157,7 @@ use fb_integrals_host::df_metric_hessian::{metric_first_into, metric_first_len};
 use fb_integrals_host::pool::HostPool;
 use fb_recipes::pcg::FlexibleCounts;
 use fb_scf::hessian_response::{
-    DIPOLE, FirstDerivatives, ProductSpans, ResponseHeap, ResponseSpans, columns,
+    DIPOLE, FirstDerivatives, ProductSpans, ProductStacks, ResponseHeap, ResponseSpans, columns,
 };
 use fb_scf::{
     Columns, Cphf, Dims, Fit, Operators, OrbitalHessian, Orbitals, Product, Stop, stability,
@@ -1209,7 +1209,8 @@ struct Producer;
 /// The closing products' layout at the case's setup.
 fn product_spans(s: &Shared, r: &Setup) -> ProductSpans {
     let n_atom = s.molecule.atoms().len();
-    ProductSpans::new((s.dims.n_ao, s.nocc), (n_atom, r.atoms))
+    let (n, o) = (s.dims.n_ao, s.nocc);
+    ProductSpans::new(Dims { n, o }, n_atom, r.atoms)
 }
 
 impl Step<Run> for Producer {
@@ -1252,13 +1253,14 @@ impl Step<Run> for Producer {
             .find(|g| g.gpu() == 0)
             .and_then(|g| g.streams().first())
             .expect("the probe's stream on gpu0");
-        product_spans(s, &r).run(
-            (held, side, scratch),
-            &s.eps,
-            (&stacks.s_po, &stacks.f_po, &stacks.g_po),
-            (&stacks.u, &stacks.stationary),
-            out,
-        )
+        let stacks = ProductStacks {
+            s_po: &stacks.s_po,
+            f_po: &stacks.f_po,
+            g_po: &stacks.g_po,
+            u: &stacks.u,
+            stationary: &stacks.stationary,
+        };
+        product_spans(s, &r).run(held, side, scratch, &s.eps, stacks, out)
     }
     fn load(
         _: &mut Self::Output,
