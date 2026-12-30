@@ -847,7 +847,7 @@ GPUs onto one of them.
   `fb_integrals::df_eri::EriManager::active_space`,
   `fb_integrals::df_eri::EriManager::first_order_store`,
   `fb_integrals::df_eri::hessian::cross::cross_columns` and
-  `fb_integrals::df_eri::hessian::gather::gather`). A ring of one is one type,
+  `fb_integrals::df_eri::hessian::gather::rotate`). A ring of one is one type,
   `fb_core_gpu::device::Ring`: its host end home or held by the
   `Pending` of the copy that last used it, `Ring::upload` and
   `Ring::download` its copies, each forked from the GPU's stream (an

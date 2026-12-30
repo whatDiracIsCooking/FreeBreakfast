@@ -16,7 +16,7 @@ use fb_integrals_sys::transpose_squares;
 #[cfg(doc)]
 use super::Localized;
 use super::cross_layout::{CrossLayout, copies, cross_batches, cross_layout};
-use super::gather::gather;
+use super::gather::{Gathered, Rotated, Run, Scratch, gather};
 use super::resident::OnGpu;
 use super::{CrossSide, MAX_PAIRS};
 #[cfg(doc)]
@@ -405,26 +405,42 @@ fn cross_columns(
         )]
         let (runs, ob) = match localized {
             Some((_, tau)) => {
-                let (runs, ob) = gather(
-                    gpu,
-                    ring,
-                    (pinned, &l.p, l.h_pairs, l.h_x),
-                    (sides[0].slab, tau),
-                    (&mut cf, &mut r, &mut x),
-                    (&rot, l_fac),
-                    (q, o, columns),
-                    js,
-                )?;
+                let from = Rotated {
+                    store: sides[0].slab,
+                    tau,
+                    rot: &rot,
+                    l_fac,
+                    q,
+                    o,
+                    columns,
+                };
+                let mut scratch = Scratch {
+                    pinned: &mut *pinned,
+                    lp: &l.p,
+                    h_pairs: l.h_pairs,
+                    h_x: l.h_x,
+                    cf: &mut cf,
+                    r: &mut r,
+                    x: &mut x,
+                };
+                let Gathered { runs, count } = gather(gpu, ring, &from, &mut scratch, js)?;
                 let into = gathered.as_mut().expect("a localized run is over one side");
-                for &(g, a, len) in &runs {
+                for run in &runs {
                     gpu.stream().copy_device(
-                        &mut part_mut(into, n * g, n * len),
-                        &part(&factors[0].0, n * a, n * len),
+                        &mut part_mut(into, n * run.at, n * run.len),
+                        &part(&factors[0].0, n * run.row, n * run.len),
                     )?;
                 }
-                (runs, ob)
+                (runs, count)
             }
-            None => (vec![(0, 0, o)], o),
+            None => (
+                vec![Run {
+                    at: 0,
+                    row: 0,
+                    len: o,
+                }],
+                o,
+            ),
         };
         pairs += ob * jb;
         // A coordinate's block of a side: n_aux × ob jb, column (i, j0 +
@@ -614,9 +630,13 @@ fn cross_columns(
                         )?;
                         // The swapped half: −Σ_m U[m](P, i) R_mp, a run of
                         // rows at a time when U is held, else at once.
-                        let whole = [(0, 0, ob)];
-                        let reads: &[(usize, usize, usize)] = if held { &runs } else { &whole };
-                        for &(g, row, len) in reads {
+                        let whole = [Run {
+                            at: 0,
+                            row: 0,
+                            len: ob,
+                        }];
+                        let reads: &[Run] = if held { &runs } else { &whole };
+                        for &Run { at: g, row, len } in reads {
                             let us = nb * (uo * m0 + row);
                             let vg = va + nb * g;
                             gpu.gemm(
