@@ -15,7 +15,8 @@ use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::turn_read;
 
 use super::cut::{Gpu0, OnGpu, Phases, Work};
-use crate::ccsd::dress::Dressed;
+use crate::ccsd::Share;
+use crate::ccsd::dress::{Dressed, Ends, Undressed};
 use crate::ccsd::iteration::{Cut, h_mo, home};
 
 /// gpu0, where D lands.
@@ -149,15 +150,19 @@ impl Devices<'_, '_, '_, '_> {
             let lam = gpu.stream().upload(&mut on.lam, h)?;
             let mut s = part_mut(&mut on.phases, 0, p.dress.device_len());
             let back = (p.dress).run_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
+                Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring,
+                },
                 home(&mut on.h_dress)?,
-                store,
-                t.t1,
+                Undressed { store, t1: t.t1 },
                 &mut s,
-                &dressed,
-                None,
+                Ends {
+                    host: &dressed,
+                    vv: None,
+                },
             )?;
             on.h_dress = Some(back);
             let (h_amps, h_lam) = turn_read!(amps.join(lam)?)?;

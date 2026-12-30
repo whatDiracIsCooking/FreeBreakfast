@@ -16,8 +16,9 @@
 
 use std::sync::Mutex;
 
-use fb_cc::ccsd::dress::{DressPhase, Dressed};
+use fb_cc::ccsd::dress::{self, DressPhase, Dressed, Undressed};
 use fb_cc::ccsd::hessian::dress::FirstOrderDress;
+use fb_cc::ccsd::{OrbitalCounts, Share};
 use fb_core::testing::Seeded;
 use fb_core_gpu::device::{ForkStream, GpuResources, part_mut};
 use fb_core_gpu::flow::fan_out;
@@ -25,6 +26,13 @@ use fb_core_gpu::testing::ledger;
 
 /// Frozen, active occupied and virtual orbitals, and aux rows.
 const ORBITALS: (usize, usize, usize) = (1, 3, 7);
+
+/// [`ORBITALS`] as the dress phase takes them.
+const COUNTS: OrbitalCounts = OrbitalCounts {
+    n_frz: ORBITALS.0,
+    n_act: ORBITALS.1,
+    n_vir: ORBITALS.2,
+};
 const N_AUX: usize = 23;
 const N: usize = ORBITALS.0 + ORBITALS.1 + ORBITALS.2;
 
@@ -165,7 +173,7 @@ fn run(grant: usize, n_gpus: usize, kind: Kind<'_>, on_device: bool) -> Ends {
             let dress = FirstOrderDress::new(N_AUX, ORBITALS, grant).unwrap();
             (*dress.phase(), Some(dress))
         }
-        _ => (DressPhase::new(N_AUX, ORBITALS, grant).unwrap(), None),
+        _ => (DressPhase::new(N_AUX, COUNTS, grant).unwrap(), None),
     };
     let writes_ov = matches!(kind, Kind::Dress(..) | Kind::Hessian(_, Some(_), _, _));
     let devices = vec![0; n_gpus];
@@ -219,28 +227,33 @@ fn run(grant: usize, n_gpus: usize, kind: Kind<'_>, on_device: bool) -> Ends {
             };
             let vv = d.as_mut().map(|d| part_mut(d, 0, lens[3]));
             let share = (k, n_gpus);
+            let of = Share {
+                k,
+                n_gpus,
+                gpu: &held,
+                ring: &ring,
+            };
             match kind {
                 Kind::Dress(store, t1) => phase.run_share(
-                    share,
-                    &held,
-                    &ring,
+                    of,
                     staging,
-                    blocks(store),
-                    t1,
+                    Undressed {
+                        store: blocks(store),
+                        t1,
+                    },
                     &mut scratch,
-                    out,
-                    vv,
+                    dress::Ends { host: out, vv },
                 )?,
                 Kind::Eom(store, t1, r1) => phase.run_first_order_share(
-                    share,
-                    &held,
-                    &ring,
+                    of,
                     staging,
-                    blocks(store),
-                    (t1, r1),
+                    Undressed {
+                        store: blocks(store),
+                        t1,
+                    },
+                    r1,
                     &mut scratch,
-                    out,
-                    vv,
+                    dress::Ends { host: out, vv },
                 )?,
                 Kind::Hessian(store, first, t1, t1_x) => hessian.unwrap().run_share(
                     share,
@@ -280,7 +293,7 @@ fn run(grant: usize, n_gpus: usize, kind: Kind<'_>, on_device: bool) -> Ends {
 /// F̃ at `t1` over `store`, at the orbital energies `eps`: the dress
 /// phase's, widest on one GPU.
 fn fock(store: &[Vec<f64>; 3], t1: &[f64], eps: &[f64]) -> Vec<f64> {
-    let phase = DressPhase::new(N_AUX, ORBITALS, usize::MAX).unwrap();
+    let phase = DressPhase::new(N_AUX, COUNTS, usize::MAX).unwrap();
     let ends = run(usize::MAX, 1, Kind::Dress(store, t1), false);
     let mut out = vec![f64::NAN; N * N];
     phase.fock(eps, t1, &ends.shares, &mut out);
@@ -456,7 +469,7 @@ fn at_no_first_order_store_the_dress_is_eoms() {
         "ov was written"
     );
 
-    let phase = DressPhase::new(N_AUX, ORBITALS, usize::MAX).unwrap();
+    let phase = DressPhase::new(N_AUX, COUNTS, usize::MAX).unwrap();
     let mut want = vec![f64::NAN; N * N];
     phase.first_order_fock(
         &fock(&p.store, &p.t1, &p.eps),

@@ -15,7 +15,8 @@
 
 use std::sync::Mutex;
 
-use fb_cc::ccsd::dress::{DressPhase, Dressed};
+use fb_cc::ccsd::dress::{DressPhase, Dressed, Ends, Undressed};
+use fb_cc::ccsd::{OrbitalCounts, Share};
 use fb_core::dense::matmul;
 use fb_core::primitives::max_abs;
 use fb_core::testing::{Seeded, max_abs_diff};
@@ -25,6 +26,13 @@ use fb_core_gpu::testing::ledger;
 
 /// Frozen, active occupied and virtual orbitals, and aux rows.
 const ORBITALS: (usize, usize, usize) = (1, 3, 7);
+
+/// [`ORBITALS`] as the dress phase takes them.
+const COUNTS: OrbitalCounts = OrbitalCounts {
+    n_frz: ORBITALS.0,
+    n_act: ORBITALS.1,
+    n_vir: ORBITALS.2,
+};
 const N_AUX: usize = 23;
 
 /// The seeded problem: every row's dense symmetric `B_Q`, `n_mo × n_mo`
@@ -191,7 +199,7 @@ fn run_into(
     (t1, along): (&[f64], Option<&[f64]>),
     on_device: bool,
 ) -> ([Vec<f64>; 4], Vec<f64>, usize) {
-    let phase = DressPhase::new(N_AUX, ORBITALS, grant).unwrap();
+    let phase = DressPhase::new(N_AUX, COUNTS, grant).unwrap();
     let devices = vec![0; n_gpus];
     let ledger = ledger(&devices).unwrap();
     let budget = ledger.budget("test");
@@ -251,26 +259,29 @@ fn run_into(
             let vv = d.as_mut().map(|d| part_mut(d, 0, len));
             match along {
                 None => phase.run_share(
-                    (k, n_gpus),
-                    &held,
-                    &ring,
+                    Share {
+                        k,
+                        n_gpus,
+                        gpu: &held,
+                        ring: &ring,
+                    },
                     staging,
-                    store,
-                    t1,
+                    Undressed { store, t1 },
                     &mut scratch,
-                    out,
-                    vv,
+                    Ends { host: out, vv },
                 )?,
                 Some(r1) => phase.run_first_order_share(
-                    (k, n_gpus),
-                    &held,
-                    &ring,
+                    Share {
+                        k,
+                        n_gpus,
+                        gpu: &held,
+                        ring: &ring,
+                    },
                     staging,
-                    store,
-                    (t1, r1),
+                    Undressed { store, t1 },
+                    r1,
                     &mut scratch,
-                    out,
-                    vv,
+                    Ends { host: out, vv },
                 )?,
             };
             match (d, down) {
@@ -395,7 +406,7 @@ fn t1_zero_gives_the_stores_blocks_exactly() {
 #[ignore = "tier 4: needs a GPU"]
 fn the_narrowest_batch_on_two_gpus_is_the_widest_one_gpu_run() {
     let p = problem();
-    let least = DressPhase::least_bytes(N_AUX, ORBITALS);
+    let least = DressPhase::least_bytes(N_AUX, COUNTS);
     let (wide, wide_fock, _) = run(usize::MAX, 1, &p, &p.t1);
     let (narrow, narrow_fock, width) = run(least, 2, &p, &p.t1);
     let (_, one_gpu_fock, _) = run(least, 1, &p, &p.t1);
@@ -427,7 +438,7 @@ fn the_narrowest_batch_on_two_gpus_is_the_widest_one_gpu_run() {
 #[ignore = "tier 4: needs a GPU"]
 fn b_vv_on_the_device_is_the_host_slab() {
     let p = problem();
-    for grant in [usize::MAX, DressPhase::least_bytes(N_AUX, ORBITALS)] {
+    for grant in [usize::MAX, DressPhase::least_bytes(N_AUX, COUNTS)] {
         let (host, host_fock, _) = run(grant, 1, &p, &p.t1);
         let (device, device_fock, width) = run_into(grant, 1, &p, (&p.t1, None), true);
         for (name, (a, b)) in ["oo", "vo", "ov", "vv"]
@@ -515,7 +526,7 @@ fn singles(r1: &[f64]) -> Vec<f64> {
 fn the_first_order_dress_matches_the_hosts_commutator() {
     let p = problem();
     let r1 = singles_vector();
-    let least = DressPhase::least_bytes(N_AUX, ORBITALS);
+    let least = DressPhase::least_bytes(N_AUX, COUNTS);
     for (grant, n_gpus, on_device) in [(least, 2, false), (usize::MAX, 1, true)] {
         let (got, fock, width) = run_into(grant, n_gpus, &p, (&p.t1, Some(&r1)), on_device);
         eprintln!("batches of {width} on {n_gpus} GPU(s), B̃ˣ_vv on the device: {on_device}");

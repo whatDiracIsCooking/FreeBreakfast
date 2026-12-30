@@ -35,6 +35,7 @@
 mod common;
 
 use common::{case, dims, dress, flat, misses, probes, store};
+use fb_cc::ccsd::OrbitalCounts;
 use fb_cc::ccsd::dress::DressPhase;
 use fb_core_gpu::device::{ForkStream, GpuResources};
 use fb_core_gpu::testing::ledger;
@@ -55,7 +56,12 @@ fn the_first_order_dress_matches_the_dense_scripts() {
     let t1 = flat(&case["arrays"]["t1"]["values"]);
     let (r1, _) = probes(o, v);
 
-    let phase = DressPhase::new(q, (f, o, v), usize::MAX).unwrap();
+    let orbitals = OrbitalCounts {
+        n_frz: f,
+        n_act: o,
+        n_vir: v,
+    };
+    let phase = DressPhase::new(q, orbitals, usize::MAX).unwrap();
     let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);

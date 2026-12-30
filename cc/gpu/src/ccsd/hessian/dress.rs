@@ -18,6 +18,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, PartMut,
 };
 
+use crate::ccsd::OrbitalCounts;
 use crate::ccsd::dress::{DressPhase, Dressed};
 
 /// Holds the dress phase as it is cut for the first-order dress at a
@@ -34,13 +35,19 @@ use crate::ccsd::dress::{DressPhase, Dressed};
 /// task's, so the slabs and the shares do not depend on the GPU count.
 ///
 /// ```
+/// use fb_cc::ccsd::OrbitalCounts;
 /// use fb_cc::ccsd::dress::DressPhase;
 /// use fb_cc::ccsd::hessian::dress::FirstOrderDress;
 ///
 /// // 116 aux functions; one frozen, 4 active occupied and 19 virtual orbitals.
 /// let (q, orbitals) = (116, (1, 4, 19));
 /// let least = FirstOrderDress::least_bytes(q, orbitals);
-/// assert_eq!(least - DressPhase::least_bytes(q, orbitals), 8 * 24 * 24);
+/// let counts = OrbitalCounts {
+///     n_frz: 1,
+///     n_act: 4,
+///     n_vir: 19,
+/// };
+/// assert_eq!(least - DressPhase::least_bytes(q, counts), 8 * 24 * 24);
 /// let dress = FirstOrderDress::new(q, orbitals, least).unwrap();
 /// assert_eq!((dress.phase().width(), 8 * dress.phase().device_len()), (1, least));
 /// // A byte under it is refused, naming the bytes.
@@ -55,6 +62,12 @@ impl FirstOrderDress {
     /// [`DressPhase::least_bytes`] and one `n_mo²` more.
     #[must_use]
     pub fn least_bytes(n_aux: usize, orbitals: (usize, usize, usize)) -> usize {
+        let (n_frz, n_act, n_vir) = orbitals;
+        let orbitals = OrbitalCounts {
+            n_frz,
+            n_act,
+            n_vir,
+        };
         DressPhase::least(n_aux, orbitals, 3)
     }
 
@@ -66,6 +79,12 @@ impl FirstOrderDress {
     /// for a grant under [`least_bytes`](FirstOrderDress::least_bytes),
     /// naming both bytes.
     pub fn new(n_aux: usize, orbitals: (usize, usize, usize), device_bytes: usize) -> Result<Self> {
+        let (n_frz, n_act, n_vir) = orbitals;
+        let orbitals = OrbitalCounts {
+            n_frz,
+            n_act,
+            n_vir,
+        };
         DressPhase::cut(n_aux, orbitals, device_bytes, 3).map(FirstOrderDress)
     }
 
@@ -106,7 +125,7 @@ impl FirstOrderDress {
         "each store's blocks are n_aux rows of the occupied triangle, the vir-occ block and the virtual triangle"
     )]
     #[debug_requires(
-        eq!(t1.len(), self.0.orbitals().1 * self.0.orbitals().2)
+        eq!(t1.len(), self.0.orbitals().n_act * self.0.orbitals().n_vir)
             && t1_x.is_none_or(|t1_x| t1_x.len() == t1.len()),
         "t1 and t1_x are n_act × n_vir"
     )]
@@ -161,7 +180,7 @@ impl FirstOrderDress {
     #[debug_requires(
         eq!(fock.len(), self.0.n_mo() * self.0.n_mo())
             && eq!(h_x.len(), fock.len())
-            && eq!(t1.len(), self.0.orbitals().1 * self.0.orbitals().2)
+            && eq!(t1.len(), self.0.orbitals().n_act * self.0.orbitals().n_vir)
             && eq!(shares.len(), self.0.host_lens()[4])
             && eq!(out.len(), fock.len()),
         "F̃ and h_x n_mo × n_mo, t1 n_act × n_vir, every batch's share and F̃^(x) n_mo × n_mo"
@@ -178,7 +197,12 @@ impl FirstOrderDress {
         shares: &[f64],
         out: &mut [f64],
     ) {
-        let (n, (f, o, v)) = (self.0.n_mo(), self.0.orbitals());
+        let OrbitalCounts {
+            n_frz: f,
+            n_act: o,
+            n_vir: v,
+        } = self.0.orbitals();
+        let n = self.0.n_mo();
         let n_occ = f + o;
         // 𝒯(h_x) = (1 − t) h_x (1 + t) in place: h_x (1 + t) adds into
         // the active occupied columns from the virtual ones, then (1 − t)

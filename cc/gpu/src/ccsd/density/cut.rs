@@ -9,6 +9,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
 
 use super::DensityPhase;
+use crate::ccsd::OrbitalCounts;
 use crate::ccsd::dress::DressPhase;
 use crate::ccsd::iteration::Cut;
 
@@ -46,8 +47,15 @@ impl Phases {
     #[must_use]
     pub fn least(cut: &Cut) -> u64 {
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
-        let phases =
-            DressPhase::least_bytes(q, (f, o, v)).max(DensityPhase::least_bytes(q, f, o, v));
+        let phases = DressPhase::least_bytes(
+            q,
+            OrbitalCounts {
+                n_frz: f,
+                n_act: o,
+                n_vir: v,
+            },
+        )
+        .max(DensityPhase::least_bytes(q, f, o, v));
         Self::resident_bytes(cut).saturating_add(phases as u64)
     }
 
@@ -72,7 +80,15 @@ impl Phases {
         let grant = usize::try_from(grant).unwrap_or(usize::MAX);
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
         Ok(Self {
-            dress: DressPhase::new(q, (f, o, v), grant)?,
+            dress: DressPhase::new(
+                q,
+                OrbitalCounts {
+                    n_frz: f,
+                    n_act: o,
+                    n_vir: v,
+                },
+                grant,
+            )?,
             density: DensityPhase::new(q, f, o, v, grant)?,
         })
     }

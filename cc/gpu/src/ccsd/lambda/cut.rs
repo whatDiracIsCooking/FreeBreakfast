@@ -9,6 +9,7 @@ use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Layout, Lease, PinnedS
 use fb_recipes::diis::DiisRing;
 
 use super::LambdaPhase;
+use crate::ccsd::OrbitalCounts;
 use crate::ccsd::density::DensityPhase;
 use crate::ccsd::dress::DressPhase;
 use crate::ccsd::iteration::Cut;
@@ -94,11 +95,18 @@ fn resident_bytes(cut: &Cut) -> u64 {
 #[must_use]
 pub fn least(cut: &Cut) -> u64 {
     let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
-    let phases = (DressPhase::least_bytes(q, (f, o, v)))
-        .max(LadderPhase::least_bytes(q, o, v))
-        .max(ResidualPhase::bytes(q, o, v, 1, 1))
-        .max(LambdaPhase::bytes(q, o, v, 1, 1))
-        .max(DensityPhase::least_bytes(q, f, o, v));
+    let phases = (DressPhase::least_bytes(
+        q,
+        OrbitalCounts {
+            n_frz: f,
+            n_act: o,
+            n_vir: v,
+        },
+    ))
+    .max(LadderPhase::least_bytes(q, o, v))
+    .max(ResidualPhase::bytes(q, o, v, 1, 1))
+    .max(LambdaPhase::bytes(q, o, v, 1, 1))
+    .max(DensityPhase::least_bytes(q, f, o, v));
     resident_bytes(cut).saturating_add(phases as u64)
 }
 
@@ -124,7 +132,15 @@ pub fn phases(cut: &Cut, limit: u64) -> Result<Phases> {
     let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
     let lambda = LambdaPhase::resident_len(o, v).saturating_mul(size_of::<f64>());
     Ok(Phases {
-        dress: DressPhase::new(q, (f, o, v), grant)?,
+        dress: DressPhase::new(
+            q,
+            OrbitalCounts {
+                n_frz: f,
+                n_act: o,
+                n_vir: v,
+            },
+            grant,
+        )?,
         ladder: LadderPhase::new(q, o, v, grant)?,
         residual: ResidualPhase::new(q, o, v, grant)?,
         lambda: LambdaPhase::new(q, o, v, grant.saturating_add(lambda))?,

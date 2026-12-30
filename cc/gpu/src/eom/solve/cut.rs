@@ -20,6 +20,7 @@ use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
 
 use super::GPU0;
+use crate::ccsd::OrbitalCounts;
 use crate::ccsd::dress::DressPhase;
 use crate::ccsd::hessian::dress::FirstOrderDress;
 use crate::ccsd::iteration::Cut;
@@ -86,7 +87,16 @@ impl Phases {
             FirstOrderDress::new(q, (f, o, v), bytes)
         };
         let held = grant.checked_sub(Self::held_bytes(cut)).and_then(|rest| {
-            let dress = DressPhase::new(q, (f, o, v), rest).ok()?;
+            let dress = DressPhase::new(
+                q,
+                OrbitalCounts {
+                    n_frz: f,
+                    n_act: o,
+                    n_vir: v,
+                },
+                rest,
+            )
+            .ok()?;
             Some(Self {
                 dress,
                 ladder: LadderPhase::in_place(2 * q, o, v, rest).ok()?,
@@ -98,7 +108,16 @@ impl Phases {
         if let Some(held) = held {
             return Ok(held);
         }
-        let phases = DressPhase::new(q, (f, o, v), grant).and_then(|dress| {
+        let phases = DressPhase::new(
+            q,
+            OrbitalCounts {
+                n_frz: f,
+                n_act: o,
+                n_vir: v,
+            },
+            grant,
+        )
+        .and_then(|dress| {
             Ok(Self {
                 dress,
                 ladder: LadderPhase::new(2 * q, o, v, grant)?,

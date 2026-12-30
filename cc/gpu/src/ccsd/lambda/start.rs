@@ -13,7 +13,8 @@ use fb_core_gpu::turn_read;
 
 use super::cut::{Gpu0, OnGpu, Work, phi_len};
 use super::turn::{Context, GPU0};
-use crate::ccsd::dress::Dressed;
+use crate::ccsd::Share;
+use crate::ccsd::dress::{Dressed, Ends, Undressed};
 use crate::ccsd::iteration::{fill_fock, h_mo, home, up_at};
 
 impl Context<'_> {
@@ -75,10 +76,21 @@ impl Context<'_> {
         fan_out(items, |((gpu, ring), on)| {
             let mut s = part_mut(&mut on.phases, 0, p.dress.device_len());
             let staging = home(&mut on.h_dress)?;
-            let share = (gpu.gpu(), n);
-            let back = (p.dress).run_share(
-                share, gpu, ring, staging, self.store, t1, &mut s, &dressed, None,
-            )?;
+            let share = Share {
+                k: gpu.gpu(),
+                n_gpus: n,
+                gpu,
+                ring,
+            };
+            let from = Undressed {
+                store: self.store,
+                t1,
+            };
+            let to = Ends {
+                host: &dressed,
+                vv: None,
+            };
+            let back = (p.dress).run_share(share, staging, from, &mut s, to)?;
             on.h_dress = Some(back);
             Ok(())
         })?;

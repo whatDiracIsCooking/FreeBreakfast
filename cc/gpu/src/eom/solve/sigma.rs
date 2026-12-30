@@ -18,7 +18,8 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::cut::{Gpu0, OnGpu, Phases, Work};
 use super::{Context, GPU0};
-use crate::ccsd::dress::Dressed;
+use crate::ccsd;
+use crate::ccsd::dress::{Dressed, Ends, Undressed};
 use crate::ccsd::hessian::omega;
 use crate::ccsd::iteration::{
     Cut, UP_F_OO, UP_F_OV, UP_F_VO, UP_F_VV, UP_OO, UP_OV, UP_VO, b_vv, fill_fock, home, up_at,
@@ -163,15 +164,16 @@ impl<'a, 'l> Sigma<'a, 'l> {
             let len = on.vv.len();
             let vv = in_place.then(|| part_mut(&mut on.vv, 0, len));
             let back = (p.dress).run_share(
-                (gpu.gpu(), n),
-                gpu,
-                its,
+                ccsd::Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring: its,
+                },
                 staging,
-                store,
-                t1,
+                Undressed { store, t1 },
                 &mut s,
-                &dressed,
-                vv,
+                Ends { host: &dressed, vv },
             )?;
             on.h_dress = Some(back);
             Ok(())
@@ -470,15 +472,20 @@ impl<'a, 'l> Sigma<'a, 'l> {
             let len = on.vv_x.len();
             let vv_x = in_place.then(|| part_mut(&mut on.vv_x, 0, len));
             let back = (p.dress).run_first_order_share(
-                (gpu.gpu(), n),
-                gpu,
-                its,
+                ccsd::Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring: its,
+                },
                 staging,
-                store,
-                (t1, r1),
+                Undressed { store, t1 },
+                r1,
                 &mut s,
-                &dressed,
-                vv_x,
+                Ends {
+                    host: &dressed,
+                    vv: vv_x,
+                },
             )?;
             on.h_dress = Some(back);
             Ok(())
