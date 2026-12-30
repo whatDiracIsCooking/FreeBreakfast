@@ -1119,7 +1119,7 @@ def test_publish_pages_keeps_the_branch_one_commit_with_both_reports(
     timing = {f"{metrics.TIMING_DIR}/index.html": "t1\n"}
     keep = (metrics.BADGE_FILE, metrics.COVERAGE_DIR)
     metrics.publish_pages(timing, keep, "badges: timing", repo)
-    # The next night: coverage first, which keeps timing/, then timing.
+    # The next of each: coverage first, which keeps timing/, then timing.
     metrics.publish_badge(record, repo, pages={"index.html": "cov2\n"})
     files = {f"{metrics.TIMING_DIR}/index.html": "t2\n"}
     sha = metrics.publish_pages(files, keep, "badges: timing", repo)

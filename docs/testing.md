@@ -394,8 +394,8 @@ list".
 | Run | Tiers | Runs |
 |---|---|---|
 | **PR** (CI's `lint` and `link-free`; `test.py push`) | 1, 2, 3 in full (CI); 4 for the affected crates (push) | CI: `cargo test` of every link-free crate in debug, so every contract is on, and `cargo clippy --all-targets -D warnings` and `cargo doc` with `RUSTDOCFLAGS=-D warnings` over every member, the ones that link included. The push gate: every test of the affected crates that link a library, on the pusher's card ("Selecting GPU tiers in cargo", below). |
-| **Nightly** | 4 in full; coverage; performance | Every GPU case. Line coverage merged over tiers 1 to 4 ("Coverage", below). A release build, so the timings it records are real ("Performance", below). |
-| **Weekly** | sanitizers, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, doc-tests included ("Sanitizers", below). Miri over tier 3, the crates that fit its budget ("Sanitizers", below). ASan and LSan over tier 4 on the pinned nightly toolchain ("Sanitizers", below). The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
+| **Nightly** | 4 in full; performance | Every GPU case. A release build, so the timings it records are real ("Performance", below). |
+| **Weekly** | sanitizers, coverage, fuzz, mutants, 5 | compute-sanitizer `memcheck` over tier 4, doc-tests included ("Sanitizers", below). Line coverage merged over tiers 1 to 4 ("Coverage", below). Miri over tier 3, the crates that fit its budget ("Sanitizers", below). ASan and LSan over tier 4 on the pinned nightly toolchain ("Sanitizers", below). The fuzzers and property tests with their large case counts. `cargo-mutants` over tier 3. Tier 5 on a multi-GPU VM. |
 
 The PR row is what the gates run today. The nightly runs the PR row with
 every crate's tier 4 and the slow cases ("Slow cases", below), in debug on
@@ -403,7 +403,7 @@ the nightly's card (#1459; "The nightly", below); its release
 build and timings are the finished shape. Of the weekly row,
 `devtools/test.py weekly` (#2291) runs the heavy cases ("Heavy cases",
 below) and the memcheck, ASan (#2296) and Miri
-legs today ("Sanitizers", below) and the mutant round over tier 3 (#2298; "The mutant round",
+legs today ("Sanitizers", below), the coverage leg ("Coverage", below) and the mutant round over tier 3 (#2298; "The mutant round",
 below); the rest of the row is the finished shape. Rules that go with the
 table:
 
@@ -425,7 +425,7 @@ table:
   wants every contract on, so it builds debug, and the per-case bar ("Slow
   cases", below) guards its budget, so the slow-case times are debug's:
   the record the nightly's cargo half writes, which, like every nightly
-  leg today (its coverage run too), passes no `--release`. The step
+  leg today, passes no `--release`. The step
   timings want the code that ships, so they are to be a release run
   ("Performance", below), not built yet. The same case in both profiles
   answers two different questions.
@@ -504,7 +504,8 @@ being minutes. A `DIR` that is no directory is exit 2.
 | tier 4 (every test of the affected crates that link, on a card) | | ✓ | |
 | fast pytest, the `numeric` group (numpy) synced, so its cases run | | | ✓ `test` |
 | the pytest cases that need the `tools` group (PySCF) | | | the nightly (`test.py nightly`, whose virtualenv carries the group); CI skips them |
-| slow pytest, the slow cargo cases, coverage | | | the nightly (`test.py nightly` on this box); `ci.yml`'s `slow` runs the slow pytest tier by hand alone (`workflow_dispatch`), the fallback for a night the box is down |
+| slow pytest, the slow cargo cases | | | the nightly (`test.py nightly` on this box); `ci.yml`'s `slow` runs the slow pytest tier by hand alone (`workflow_dispatch`), the fallback for a night the box is down |
+| coverage and its floors | | | the weekly (`test.py weekly` on this box) |
 | the kernel libraries compile for the other backend (`devtools/cross-backend-check.sh`) | | | the nightly (`test.py nightly` on this box) |
 
 | Gate | When | Runs | Budget |
@@ -1059,37 +1060,28 @@ three for the HIP leg over the weekend.
    ([`style.md`](style.md), "Naming"), its verdict the `kernel-tidy=`
    field. A finding fails the night; exit 2, and a tree that did not
    compile, is a skip with its reason.
-6. **Run the coverage leg** ("Coverage", under "Redundancy"), once the
-   cargo half has passed: `test.py coverage`'s run over every crate,
-   every case unskipped as in the cargo half, its
-   tier 4 under the same card lock, its table held to the committed
-   floors (`devtools/coverage_floor.toml`) and appended to `metrics` as a
-   `coverage` record. Its failure, a number under 95 %, or a record not
-   written, fails the night, and each number under 95 % is a line of the
-   night's issue; a number under its floor, the crate's high-water mark,
-   is a warning in the log and on the summary line, and fails nothing.
-7. **Record the run** (see "Metrics"), pass or fail, and print the
+6. **Record the run** (see "Metrics"), pass or fail, and print the
    record's peaks and the slow-case check's lists ("Slow cases") to the
    log. A case or a binary on them fails the night, the record written
    first.
-8. **File the night's issue** ("Failures open an issue" below): a failure
+7. **File the night's issue** ("Failures open an issue" below): a failure
    opens or comments on it, a pass closes it.
+
+**The night runs no coverage.** The coverage run is a second build and a
+second whole tier 4, instrumented and with every slow case, hours a night
+has not got; it is a leg of the weekly ("The weekly run"), its one
+recorded home, and the night's summary line says `coverage=weekly`.
 
 It logs to `<primary>/.slow-tier-reports/nightly-<stamp>-<rev>-default.log`,
 with pytest's report, and the logs of the legs run beside the cargo half
 while they run, in `<log>.results/`, and appends
-`test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  cross-backend=HIP:pass  kernel-tidy=pass  coverage=NN.N%  coverage-floor=pass  coverage-metrics=…  metrics=…`
+`test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  cross-backend=HIP:pass  kernel-tidy=pass  coverage=weekly  metrics=…`
 to `summary.log`, with `issue=…` after it when the night filed one.
 A night still running, or killed partway, has its log, with each case
 that ran, and no line on `summary.log` ("Reading a gate's run"); what
 reads a finished night reads that line.
-`coverage=none` is a night whose coverage leg wrote no report, or did not
-run after a failed cargo half; `coverage-floor=FAIL(N)` is one with N
-numbers under 95 % (or no floor), each named in the log as `UNDER`, and
-` warn(M)` after `pass` or `FAIL(N)` (`coverage-floor=pass warn(5)`) is M
-numbers 0.1 % or more under their floors, their high-water marks, each
-named in the log as a `WARNING`; a night with warnings alone passes and
-files nothing (`nightly_stale.py` and doctor read it as a PASS). `cargo=`
+`coverage=weekly` is every whole CUDA night's: the number is the weekly's
+("Coverage"). `cargo=`
 is the cargo half's passed, failed and ignored over both its `cargo test`
 runs (libtest counts a slow case as passed either way; the `slow cases run`
 lines say it ran). `cargo-skipped=` is how many tier-4 cases did not run,
@@ -1114,8 +1106,7 @@ carries `ref=REF`, so it is never mistaken for the timer's night.
 Steps 3 to 5 start together (#7653): the cargo half in the night's own
 thread, and beside it, in one thread of their own, pytest and then the
 cross-backend compile, which need no card. Run in turn, the card idled
-for the whole pytest phase. Coverage (step 6) waits for both sides: it
-takes the card after the cargo half, and every core.
+for the whole pytest phase.
 
 - **The card is the cargo half's.** Its tier 4 takes the card's lock
   as ever; neither leg beside it takes one, since no pytest case and
@@ -1156,14 +1147,15 @@ takes the card after the cargo half, and every core.
 ### A reduced run
 
 `devtools/test.py nightly --only PHASE[,PHASE…]` runs some of the night's
-phases and nothing else, by hand: `--only coverage,timing` refreshes the
-README's two badges, the coverage leg's and the timing page's, without the
+phases and nothing else, by hand: `--only timing` refreshes the
+README's timing badge without the
 hours of the rest. The phases are `pytest` (step 3), `cargo` (step 4),
-`cross-backend` (step 5), `coverage` (step 6) and `timing` (the timing
+`cross-backend` (step 5) and `timing` (the timing
 page, "Metrics"), run as the night runs them (`pytest` and
 `cross-backend` beside `cargo`, the rest in its order) whatever order
 they are named in; the HIP leg takes `cargo` alone, and any other phase on it is refused,
-exit 2. An unknown phase is argparse's error, exit 2.
+exit 2. An unknown phase is argparse's error, exit 2, and so is
+`coverage`, which is no phase of the night: the error names the weekly.
 
 - **The outer half is the night's.** Steps 1 and 2 run as ever: the fetch,
   `origin/main` (or `--rev`) checked out clean in `NIGHTLY_WORKTREE`, and
@@ -1171,14 +1163,11 @@ exit 2. An unknown phase is argparse's error, exit 2.
   badge shows is `origin/main`'s. A checkout whose `test.py` predates
   `--only` refuses it, exit 2. Each phase takes the card's lock as the
   night's does.
-- **A selected phase is the night's phase**, unchanged: `coverage` is step
-  6 whole, its `coverage` record appended to `metrics`, its floors held,
-  its badge and report pushed and `docs.yml` dispatched; `timing` renders
+- **A selected phase is the night's phase**, unchanged: `timing` renders
   the page from this host's records already on `metrics`, since a reduced
-  run adds none, and publishes it as the night's last step does. Coverage
-  run without `cargo` does not wait on the cargo half.
-- **It is no night.** Step 7 (the `nightly` record, and so the slow-case
-  check, which reads it) and step 8 (the issue) are a whole night's alone,
+  run adds none, and publishes it as the night's last step does.
+- **It is no night.** Step 6 (the `nightly` record, and so the slow-case
+  check, which reads it) and step 7 (the issue) are a whole night's alone,
   and no selection runs them: a record of some phases would read as a
   night in the series, the slow-case check and the timing page, and a
   reduced pass would close the issue a whole failed night opened. It files,
@@ -1197,7 +1186,7 @@ exit 2. An unknown phase is argparse's error, exit 2.
 `devtools/test.py nightly --preset hip`, fired by
 `devtools/systemd/free-breakfast-nightly-hip@.timer` at 02:30 local time on
 the nights the CUDA leg does not run, on a box with a HIP card. It is the
-CUDA leg's steps 1, 2, 4, 7 and 8, with step 4's tier 4 alone:
+CUDA leg's steps 1, 2, 4, 6 and 7, with step 4's tier 4 alone:
 
 - **Its own checkout**, `NIGHTLY_WORKTREE` with `-hip` after it, made and
   reset as step 1's: a leg run by hand, or one past its night, may overlap
@@ -1209,11 +1198,11 @@ CUDA leg's steps 1, 2, 4, 7 and 8, with step 4's tier 4 alone:
   counts per crate and the cases that did not run printed as the CUDA leg's.
   It skips no case.
 - **Not run on it:** pytest, tiers 1 to 3, the cross-backend compile (the
-  CUDA leg's step 5 compiles HIP), coverage and the timing page. None needs
+  CUDA leg's step 5 compiles HIP) and the timing page. None needs
   the HIP card, and each has its one home on the CUDA leg.
 - **Its log** is `nightly-<stamp>-<rev>-hip.log`, and its summary line the
   CUDA leg's with `preset=hip`, less the fields of what it does not run
-  (`pytest…=`, `cross-backend=`, `coverage…=`). Its record is a `nightly`
+  (`pytest…=`, `cross-backend=`, `coverage=`). Its record is a `nightly`
   record with `preset` `hip` and `backend` `hip`; the slow-case check runs
   over it, since the push gate's budget holds on both cards.
 - **A failed HIP leg files** as a failed CUDA night does ("Failures open an
@@ -1382,9 +1371,9 @@ systemctl --user list-timers "$unit.timer"
 - **A first run by hand**, to see it work before it runs unattended:
   `systemctl --user start "$unit.service"`, then
   `journalctl --user -u "$unit.service" -f`. That is a whole night. To
-  see one phase work, or refresh the badges, run a reduced run inside the
+  see one phase work, or refresh the timing badge, run a reduced run inside the
   combined devcontainer instead, `devtools/test.py nightly --only
-  coverage,timing` ("A reduced run"): no record, no issue, and the timer's
+  timing` ("A reduced run"): no record, no issue, and the timer's
   next night is still the one the staleness check reads.
 - **It fires at 02:30** local time (`OnCalendar`) on Monday, Wednesday,
   Friday and Sunday, the HIP leg at 02:30 on Tuesday, Thursday and Saturday.
@@ -1446,8 +1435,8 @@ store answered whole. The branch shares no history with `main`, never appears in
 and is never merged. It is written through its own worktree by `test.py`,
 never by hand. Records go into one file per month, `runs/YYYY-MM.jsonl`
 (the month the run started), so no single file grows without bound. The
-night's coverage table goes beside them, in `coverage/YYYY-MM.jsonl`, and
-the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
+weekly's coverage table goes beside them, in `coverage/YYYY-MM.jsonl`, and
+its kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
 ("Coverage" and "The mutant round", under "Redundancy").
 
 - **The worktree** is `METRICS_WORKTREE` in `devtools/config.sh`, under
@@ -1782,7 +1771,7 @@ cargo test runs, tier 3 and tier 4, whatever the caller's shell exported,
 and say so on a `slow cases skipped` line beside each one's counts. Unset,
 a case runs in full, so what runs the slow cases is any `cargo test` without
 the switch: `cargo test -p <crate>` by hand, the nightly's cargo half
-("What runs when") and `test.py coverage` ("Coverage"), each of which
+("What runs when") and `test.py coverage` ("Coverage"; the weekly's leg, or by hand), each of which
 clears it and says so on a `slow cases run` line. It is the C++ rule's case, past about 1.5 s
 outside its family's representative, and it carries the reason in the
 case. A case reads the switch through a function named `fast_tests`, and
@@ -2263,8 +2252,10 @@ under every gate, as a slow case does, and in any `cargo test` that does
 not set the switch: the nightly's cargo half clears it, whatever the
 caller's shell exported, and says `heavy cases skipped` on its `slow cases
 run` line. What runs it is the weekly's heavy leg ("The weekly run"),
-`test.py coverage` ("Coverage"), each of which sets the switch and says
-`heavy cases run`, and `FREE_BREAKFAST_HEAVY_TESTS=1 cargo test` by hand.
+`test.py coverage` ("Coverage"; the weekly's coverage leg, or by hand), each of which sets the switch and says
+`heavy cases run`, and `FREE_BREAKFAST_HEAVY_TESTS=1 cargo test` by hand:
+no night runs a heavy case, and a week runs each twice, timed in the
+heavy leg and instrumented in the coverage leg.
 
 **The bar is 300 s**, the push gate's whole budget ("Gates"): a device
 case that a nightly record times over it on the 3080, outside its
@@ -2412,7 +2403,7 @@ A test earns its place by catching a defect no other test catches. The rules:
   budget stay device-free.
 - **Coverage is measured, and it is a bar.** Line coverage from
   `cargo-llvm-cov`, merged over every tier, per crate, is recorded each
-  night ("Coverage", below), and held to 95 % at least, with a
+  week ("Coverage", below), and held to 95 % at least, with a
   committed floor per crate, its high-water mark, that only goes up
   (#2301) and warns when a number falls under it (#4147). A percentage alone buys tests that reach lines without
   checking them; the guard against that hollow coverage is the mutant
@@ -2498,8 +2489,10 @@ mutant rounds"). The round's per-crate wall time is on the weekly's log.
 
 ### Coverage
 
-**Today (#2295):** `devtools/test.py coverage`, which the nightly runs after
-its cargo half.
+**Today (#2295):** `devtools/test.py coverage`, which the weekly runs as
+its coverage leg ("The weekly run") and no night does (#7674): the run is
+a second build and a second whole tier 4, instrumented, more hours than a
+night has beside its own tier 4.
 
 - **The number** is line coverage from `cargo-llvm-cov`, merged over tiers 1
   to 3 and tier 4 on CUDA, over every workspace member's `src/`, overall and
@@ -2523,40 +2516,38 @@ its cargo half.
   % over every crate, [a record](measured/testing.md), "Coverage"). A line a
   slow case alone reaches is tested every CUDA night, so it counts; adding
   fast cases to the push gate to reach it would spend the budget the trims
-  bought back. It costs the night an hour more
-  ([a record](measured/testing.md), "Coverage"). Both build in
+  bought back. Both build in
   `target/coverage-<backend>`, the instrumented builds' own, so neither
   gate's cache is touched. `--no-fail-fast` runs every binary to its end, so
   a failing case still leaves every crate measured; it fails the run. One
   `cargo llvm-cov report` then merges the two runs' profiles into one LCOV
   report, `<log>.coverage/llvm-cov.lcov`, beside the run's log
   (`coverage-<stamp>-<rev>-<preset>.log` under `SLOW_TIER_REPORTS`, or the
-  night's), and the run rewrites it, with the lines below left out, as
+  week's), and the run rewrites it, with the lines below left out, as
   `<log>.coverage/coverage.lcov`, which the table is read from.
-- **The README's badge** is the last night's total (or a reduced run's,
-  `nightly --only coverage`, "A reduced run"), and links to the
-  night's report on the Pages site, at
+- **The README's badge** is the last week's total, and links to the
+  week's report on the Pages site, at
   `https://whatdiraciscooking.github.io/FreeBreakfast/coverage/`. Once its
-  record is written, the nightly renders the report from `coverage.lcov`
+  record is written, the weekly's leg renders the report from `coverage.lcov`
   (`metrics.py`'s `coverage_pages`, into `<log>.coverage/html/`): an
   index per crate, lowest first (a bar against the crate's floor, red
   when short of it, covered over lines, the percentage and the floor)
-  under the night's commit and date and the total as a ring, a page per
+  under the run's commit and date and the total as a ring, a page per
   crate listing its files the same way, and a page per file with each
   counted line marked hit or missed and its count. Every page is dark by
   default, with a toggle to light that the browser remembers. It is read from the same report as the table, so its
   numbers are the record's, and a crate whose files sum to anything else
-  is refused. The nightly then force-pushes `publish_badge`: one
+  is refused. The leg then force-pushes `publish_badge`: one
   parentless commit holding `coverage.json`, a shields.io endpoint badge
   (the percentage, coloured green from 95%, yellow from 80%, else red),
   and the report under `coverage/`, to the orphan branch `badges` on
   `origin`, which shields.io reads through raw.githubusercontent.com. Each
-  night's replaces the last, so the branch stays one commit. Last, it
+  week's replaces the last, so the branch stays one commit. Last, it
   dispatches `.github/workflows/docs.yml` (`gh workflow run`), which
   copies the branch's `coverage/` into the site's `/coverage/` and links
   it from the API index; the runner builds nothing of it. All of it is
   cosmetic: a page that cannot be rendered (the badge goes without it), a
-  push or a dispatch that fails is a log line, and the night goes on. A
+  push or a dispatch that fails is a log line, and the week goes on. A
   by-hand `test.py coverage` publishes nothing.
 - **What it prints:** each test binary's counts, every case that did not
   run with its reason (as tier 4 lists them), the lines the line
@@ -2627,26 +2618,32 @@ its cargo half.
   so a lint still reads the check as the macro's
   (`vendor/contracts/README.md`). A contract's own condition is in no
   line's count.
-- **The record:** the night's table is one JSON line on the `metrics`
+- **The record:** the week's table is one JSON line on the `metrics`
   branch, in `coverage/YYYY-MM.jsonl`, through the same worktree and lock
-  as the runs' ("Metrics", below). The night's summary line carries
-  `coverage=NN.N%`, `coverage-floor=` and the record's
-  `coverage-metrics=` commit.
+  as the runs' ("Metrics", below), written whenever the run left a
+  report, a failing case or a number under 95 % in it or not. The week's
+  summary line carries `coverage=NN.N%`, `coverage-floor=` and the
+  record's `coverage-metrics=` commit: `coverage=none` is a leg whose run
+  wrote no report (one that could not run, or that its deadline cut),
+  which records and publishes nothing; `coverage-floor=FAIL(N)` is N
+  numbers under 95 % (or with no floor), and ` warn(M)` after `pass` or
+  `FAIL(N)` is M numbers 0.1 % or more under their floors; a week with
+  warnings alone passes and files nothing.
 - **The floor (#2301):** `devtools/coverage_floor.toml` holds each
   crate's line-coverage floor and the total's, a percentage with one
   decimal: its high-water mark. The run's table is held to it (#4147): a
   crate or the total under 95 % (`LEAST_FLOOR`, below), a measured crate
-  with no floor, or a floor with no crate fails the run (the nightly's
-  leg, so the night, and its issue lists each, as `UNDER` lines of the
+  with no floor, or a floor with no crate fails the run (the weekly's
+  leg, so the week, and its issue lists each, as `UNDER` lines of the
   log); a crate or the total 0.1 % or more under its floor and not under
   95 % is a warning, a `WARNING` line of the log and the ` warn(N)` of
   the summary line's `coverage-floor=`, which fails nothing and files
   nothing; and every floor the run is 0.1 % or more above is printed as
-  a `raise` line, failing nothing. A night that failed only on its
-  floors stayed red until a PR raised the tests or lowered the floors, so
-  a red night carried no signal; a warning keeps a fall visible without
-  it. The mark is the committed floor, never the night before: a
-  night-to-night comparison misses a slow drift and fires on a night a
+  a `raise` line, failing nothing. A run that fails only on its
+  floors stays red until a PR raises the tests or lowers the floors, so
+  its red carries no signal; a warning keeps a fall visible without
+  it. The mark is the committed floor, never the run before: a
+  run-to-run comparison misses a slow drift and fires on a run a
   few cases skipped. The comparisons are exact: under 95 % is covered ×
   1000 under 950 × lines, and under the mark is covered × 1000 at or
   under (the floor's tenths − 1) × lines. A by-hand `--crate` run is held to none. The push gate does not run
@@ -2657,7 +2654,7 @@ its cargo half.
     the floors were set from: [a record](measured/testing.md), "Coverage".
   - **Only up:** a PR that raises a crate's number raises its floor in the
     same PR, to the number its `test.py coverage` run prints (the review
-    holds that; the nightly's `raise` lines say what a floor can rise to).
+    holds that; the weekly's `raise` lines say what a floor can rise to).
     A floor lowered needs a `reason` on its entry, new with that change:
     `tests/pytest/test_coverage_floor.py` compares the file with its last
     version (the branch's base on `origin/main`, or on main the version
@@ -2667,20 +2664,20 @@ its cargo half.
     no last version (a shallow clone) skips it, saying so.
   - **Every member, nothing else:** the same test fails a workspace
     member with no entry, or an entry no member has, at the PR; the
-    nightly fails them too. A new crate's PR adds its floor, from its
+    weekly fails them too. A new crate's PR adds its floor, from its
     own `test.py coverage` run.
   - **95 % at least (#2308):** no floor, a crate's or the total's, may be
     under 95.0 (`devtools/test.py`'s `LEAST_FLOOR`). Reading the file
     refuses one under it, so CI's `test` job
     (`tests/pytest/test_coverage_floor.py`) fails it at the PR and the
-    nightly's floor check fails the night; a new crate's entry is born
-    at 95 or more. It is also the only number a night fails under: a
-    crate or the total measured under 95.0 fails the night whatever its
+    weekly's floor check fails the week; a new crate's entry is born
+    at 95 or more. It is also the only number a week fails under: a
+    crate or the total measured under 95.0 fails the week whatever its
     floor. A crate with no line to count (`fb-device-check`,
     whose library target is empty: its checks are its tests) is held to
     no number, so its entry is `exempt`, a non-empty reason and nothing
     else, in place of a floor below the least; the total cannot be. The
-    nightly fails an exempt crate the moment it has a line, naming it,
+    weekly fails an exempt crate the moment it has a line, naming it,
     so the exemption cannot outlive its reason. Going exempt, or from
     exempt to a floor, is no lowering. The ratchet reads a last version
     from before the least as it was.
@@ -3253,7 +3250,19 @@ the card lock is the gates', so the two runs take the card in turn.
    `fb-steps`' planted leak step (`leak_device.rs`), which forgets a
    buffer of each kind to fail the steps' own leak check. A leak in the
    tree's own code is a finding, never a suppression.
-7. **The property leg**, with no card: each property test file
+7. **The coverage leg**, the card's last turn: `test.py coverage`'s run
+   over every crate ("Coverage", under "Redundancy"), every case
+   unskipped and the heavy ones with them, its tier 4 under the card's
+   lock, its table held to the committed floors
+   (`devtools/coverage_floor.toml`) and appended to `metrics` as a
+   `coverage` record, its report and badge pushed. Its failure, a number
+   under 95 %, or a record not written, fails the week, and each number
+   under 95 % is a case of the week's issue; a number under its floor, the
+   crate's high-water mark, is a warning in the log and on the summary
+   line, and fails nothing. It is the last of the card's legs and before
+   the three that need none, so the card is free for the gates once it
+   ends.
+8. **The property leg**, with no card: each property test file
    (`PROPERTY_TESTS`, every file on the runner, "Fuzzing" above) by
    `cargo test --no-fail-fast` in a debug build, so the contracts that are
    their oracle are on, at `PROPTEST_CASES=100000` from the runner's
@@ -3261,7 +3270,7 @@ the card lock is the gates', so the two runs take the card in turn.
    links, so its file runs against the memcheck leg's `build-cuda` and
    `target/cuda`, though its properties need no device. Each failing
    property is named and fails the leg.
-8. **The Miri leg**, with the card free again: `cargo +$FB_RUST_NIGHTLY miri
+9. **The Miri leg**, with the card free again: `cargo +$FB_RUST_NIGHTLY miri
    test` (the toolchain the image names, else `docker/Dockerfile.base`'s
    `ARG RUST_NIGHTLY`) over the libraries', binaries' and `tests/` targets'
    test binaries of every link-free crate with a root that does not forbid
@@ -3293,7 +3302,7 @@ the card lock is the gates', so the two runs take the card in turn.
    (a case that re-runs its own binary as a child, which Miri cannot spawn,
    or one that reaches wwr), the doc-tests, each case of a crate left out,
    and each case of a crate that links that its selections do not reach.
-9. **The mutant round**, with the card free again: `cargo mutants` over
+10. **The mutant round**, with the card free again: `cargo mutants` over
    every link-free crate, each crate's kill matrix a `metrics` record
    ("The mutant round", under "Redundancy" below). A surviving mutant is
    measured, not failed; the leg fails when a crate's unmutated tree
@@ -3302,20 +3311,25 @@ the card lock is the gates', so the two runs take the card in turn.
    `no mutants` line and no record, never a failure to record. Past the
    leg's deadline the crate under way is recorded as far as it got
    (`partial`), and the crates after it are named as not run, none started.
-10. **The week's issue**, as the nightly's ("Failures open an issue",
+11. **The week's issue**, as the nightly's ("Failures open an issue",
    above), labelled `nightly` and titled `Weekly fails on origin/main`: a
    failure opens or comments on it, the next green week closes it. Each
    heavy case that failed or did not run, each
-   binary with memcheck errors or lost coverage, each ASan or LSan report, each failing
+   binary with memcheck errors or lost coverage, each ASan or LSan report, each
+   coverage number under 95 %, each failing
    property, each Miri finding, and what each leg past its deadline was
    still running, is a failing case in its body.
 
 **Each leg has a deadline** (#3912), `WEEKLY_DEADLINES`: the heavy leg 2 h,
-memcheck 3 h, ASan 1.5 h, the properties 1 h, Miri 30 min and the mutant round 7 h, about three
-times each leg's measured time ([a record](measured/testing.md), "The
+memcheck 2 h, ASan 1 h, coverage 7 h, the properties 30 min, Miri 30 min and the mutant round 6 h, 1.8
+times each leg's measured time or more ([a record](measured/testing.md), "The
 weekly's legs") with room for a cold build (the heavy leg's is a bound on its list, which
-grows only inside it), 15 h together, so a hung leg is
-named. A deadline is the leg's commands' own
+grows only inside it), 19 h together, so a hung leg is
+named. The coverage leg's 7 h is the most the week has for it, 1.26 times
+the 20,000 s its run is reckoned at from the nightly's case times
+([a record](measured/testing.md), "The weekly's legs"): four of its hours
+are the week's own deadline raised from 15 h, and three came off the
+memcheck leg, the ASan leg, the property leg and the mutant round. A deadline is the leg's commands' own
 seconds, its builds, self-checks, runs and listings summed; a wait on the
 card lock is no command and is not counted, so a week that waits out the
 night's run is not charged for it. Each command runs in a process group of
@@ -3338,19 +3352,21 @@ half's ("The nightly", above): the weekly shares only the outer half,
 `test.py nightly`'s fetch and checkout, and runs no pytest and no cargo test
 under `case_runner.py`, so its legs' deadlines are its counterpart.
 
-**The week has a deadline of its own**, `WEEK_DEADLINE`, 15 h of wall time
+**The week has a deadline of its own**, `WEEK_DEADLINE`, 19 h of wall time
 from the inner half's start, a wait on the card counted. The legs'
 deadlines do not bound the week: the wait is in none of them, and Sunday's
 CUDA night holds the card when the week starts. The week's does, an hour
-inside the service's 16-hour `TimeoutStartSec`, which is the room the
+inside the service's 20-hour `TimeoutStartSec`, which is the room the
 checkout before it and the summary line, the record and the issue after it
-take; the backstop itself would stop the unit with nothing written. Each
+take; the backstop itself would stop the unit with nothing written, and
+from the timer's Sunday 06:00 it ends at 02:00 on Monday, before that
+morning's 02:30 CUDA night starts. Each
 leg is held to the nearer of its own deadline and the week's. Past the
 week's, a command is killed and named as at a leg's (`past the week's
-deadline of 54000 s`), a leg waiting for the card is cut in its wait, the
+deadline of 68400 s`), a leg waiting for the card is cut in its wait, the
 only wait with an end, and each leg after it is not started; every such leg
 fails with status 124, is on the summary line's `deadline=` and in the
-issue with what it was doing, and the summary line, the mutant records
+issue with what it was doing, and the summary line, the coverage and mutant records
 already written and the issue are the week's as of any other.
 
 **A week that has not run is caught** (#3912: the timer was never
@@ -3375,9 +3391,9 @@ the ASan leg follows the week's card. It
 logs to `<primary>/.slow-tier-reports/weekly-<stamp>-<rev>-default.log` and
 appends `test.py weekly PASS  rev=…  preset=default  mode=weekly  stamp=…  heavy=P/F/I  heavy-failed=N
 memcheck=P/F/I  memcheck-errors=N  memcheck-lost=N  unwrapped=N  asan=P/F/I  asan-findings=N
-asan-unrun=N  props=P/F/I  miri=P/F/I  miri-findings=N
+asan-unrun=N  coverage=NN.N%  coverage-floor=pass  coverage-metrics=…  props=P/F/I  miri=P/F/I  miri-findings=N
 miri-unrun=N  mutants=C/M/T/U  metrics=…`
-to `summary.log`, `mutants=` the round's caught, missed, timed-out and
+to `summary.log`, the `coverage…=` fields the coverage leg's ("Coverage"), `mutants=` the round's caught, missed, timed-out and
 unviable mutants over every crate and `metrics=` its last record's commit;
 `deadline=<leg>,…`, before `metrics=`, names each leg its deadline or the
 week's cut or kept from starting, and is left out when there is none.
@@ -3396,9 +3412,10 @@ whole, and `MEMCHECK_LEFT_OUT` and `MEMCHECK_SKIPS` are empty; the whole leg
 takes some 29 minutes on the card. The doc-tests cost seconds: they touch no
 device ([`documentation.md`](documentation.md), "Code: rustdoc"), so
 memcheck sees no CUDA call in them, and the run is the proof that a doc-test
-which ever does is wrapped. The week is then about four hours: inside the
-service's 16-hour `TimeoutStartSec` and done long before Monday's 02:30 CUDA
-night, with the card held for some 35 minutes of it.
+which ever does is wrapped. The week is then about four hours and the
+coverage leg's run: inside the
+service's 20-hour `TimeoutStartSec` and done before Monday's 02:30 CUDA
+night.
 
 **ASan takes all of tier 4.** ASan instruments the host code at compile time
 and costs about twice a plain run; it does not instrument kernels, so it

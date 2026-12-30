@@ -141,9 +141,9 @@ def test_a_thread_that_cannot_be_pinned_says_so_and_runs_on(
     [
         (["nightly"], True),
         (["nightly", "--only", "cargo,pytest"], True),
-        (["nightly", "--only", "cargo,cross-backend,coverage"], True),
+        (["nightly", "--only", "cargo,cross-backend,timing"], True),
         (["nightly", "--only", "pytest,cross-backend"], False),
-        (["nightly", "--only", "cargo,coverage"], False),
+        (["nightly", "--only", "cargo,timing"], False),
         (["nightly", "--preset", "hip"], False),
     ],
 )
@@ -325,11 +325,6 @@ def _beside_night(
         beside_ends()
         return 0, "  cross-backend=HIP:pass  kernel-tidy=pass", dict(_CROSS_CASE)
 
-    def coverage(*a):
-        kept["order"].append("coverage")
-        kept["coverage_thread"] = threading.current_thread().name
-        return 0, "  coverage=96.0%", []
-
     def file_issue(title, night, body, log, tag, *, passed) -> str:
         kept.update(summary=night["summary"], passed=passed)
         if not passed:
@@ -347,7 +342,6 @@ def _beside_night(
     monkeypatch.setattr(gates, "python_half", python_half)
     monkeypatch.setattr(gates, "nightly_cargo", cargo)
     monkeypatch.setattr(gates, "nightly_cross_backend", cross)
-    monkeypatch.setattr(gates, "nightly_coverage", coverage)
     monkeypatch.setattr(gates, "file_issue", file_issue)
     monkeypatch.setattr(gates, "nightly_issue_body", issue_body)
     report = tmp_path / "reports"
@@ -368,13 +362,12 @@ def _beside_night(
 def _as_promised(order: list[str]) -> bool:
     """What the night promises of a whole night's order, and no more:
     within the legs beside, pytest ends before the cross-backend compile
-    starts; coverage comes last, after both sides have ended. Between the
-    cargo half and the legs beside it, nothing."""
-    return (
-        order.index("pytest ends") < order.index("cross-backend")
-        and order[-1] == "coverage"
-        and {"cargo ends", "beside ends"} <= set(order[:-1])
-    )
+    starts, and both sides end. Between the cargo half and the legs beside
+    it, nothing."""
+    return order.index("pytest ends") < order.index("cross-backend") and {
+        "cargo ends",
+        "beside ends",
+    } <= set(order)
 
 
 def test_pytest_and_the_cargo_half_overlap(
@@ -383,10 +376,9 @@ def test_pytest_and_the_cargo_half_overlap(
     rc, kept = _beside_night(tmp_path, monkeypatch, ends)
     assert rc == 0
     # Each started before the other ended, in threads apart; the cross-backend
-    # compile follows pytest on its thread, and coverage, which takes the
-    # card, waits for both sides.
+    # compile follows pytest on its thread.
     assert kept["overlapped"]
-    assert kept["cargo_thread"] == "MainThread" == kept["coverage_thread"]
+    assert kept["cargo_thread"] == "MainThread"
     assert kept["pytest_thread"] == kept["cross_thread"] != "MainThread"
     assert kept["pytest_thread"].startswith("nightly-beside")
     assert kept["ended_as_forced"] and _as_promised(kept["order"])
@@ -398,7 +390,7 @@ def test_the_two_sides_take_cores_apart_and_split_the_jobs(
     _, kept = _beside_night(tmp_path, monkeypatch, ends)
     cargo, beside = set(range(4)), set(range(4, 8))
     # The cargo half's thread is pinned for the half and given back every
-    # core after it, for coverage; the legs' thread keeps its own.
+    # core after it; the legs' thread keeps its own.
     assert kept["pins"] == {
         "MainThread": [cargo, cargo | beside],
         kept["pytest_thread"]: [beside],
@@ -451,7 +443,7 @@ def test_each_legs_result_reaches_the_summary_and_the_record_as_before(
     # The fields in the night's order, whatever order the legs ended in.
     assert line.endswith(
         "  cargo=1/0/0  cargo-skipped=0  cross-backend=HIP:pass  kernel-tidy=pass"
-        "  coverage=96.0%  metrics=111111111111"
+        "  coverage=weekly  metrics=111111111111"
     )
     night = stale.parse(line)
     assert night is not None and night.timer
@@ -527,7 +519,7 @@ def test_a_leg_beside_that_raises_is_the_nights_error(
     rc, kept = _beside_night(tmp_path, monkeypatch, ends, pytest_raises=True)
     assert rc is None and kept["raised"] == "the pytest leg broke"
     assert kept["ended_as_forced"]
-    assert "cargo ends" in kept["order"] and "coverage" not in kept["order"]
+    assert "cargo ends" in kept["order"]
     assert "--- nightly: pytest.log, run beside the cargo half ---" in kept["text"]
     assert not (tmp_path / "reports" / "summary.log").exists()
     # The night's thread has its cores back.

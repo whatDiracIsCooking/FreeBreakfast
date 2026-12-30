@@ -27,7 +27,7 @@ its callers. append_mutants writes a crate's kill
 matrix from the mutant round (devtools/mutants.py) to mutants/YYYY-MM.jsonl
 on the same branch, through the same worktree and lock, and
 append_coverage a coverage run's per-crate table (test.py coverage, which
-the nightly runs) to coverage/YYYY-MM.jsonl.
+the weekly runs) to coverage/YYYY-MM.jsonl.
 
 Standard library only, like test.py: it runs under a bare python3.
 """

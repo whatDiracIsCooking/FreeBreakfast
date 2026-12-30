@@ -77,7 +77,7 @@ def test_dry_run_names_the_runner_the_self_check_and_what_is_left_out(
     assert "--features planted-asan --test planted_overflow / planted_leak" in out
     assert "RUSTFLAGS=-Zsanitizer=address -C target-feature=+fma" in out
     assert "ASAN_OPTIONS=protect_shadow_gap=0" in out
-    assert "4. properties: cargo test, debug, no card, PROPTEST_CASES=100000" in out
+    assert "5. properties: cargo test, debug, no card, PROPTEST_CASES=100000" in out
     assert "fb-core-gpu --test budget_properties" in out
 
 
@@ -1167,6 +1167,8 @@ def _week(
     gh = _FakeGh()
     heavy = gates.HeavyLeg(0, [1, 0, 0], [], [])
     monkeypatch.setattr(gates, "weekly_heavy", lambda *a: heavy)
+    cov = gates.CoverageLeg(0, "  coverage=96.0%", [])
+    monkeypatch.setattr(gates, "weekly_coverage", lambda *a: cov)
     monkeypatch.setattr(ni, "gh_runner", lambda cwd: gh)
     monkeypatch.setattr(gates, "load_nightly_issue", lambda: ni)
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
@@ -1524,11 +1526,9 @@ def test_the_dry_run_names_each_legs_deadline(
     assert gates.main(["weekly", "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "each leg under its deadline" in out
-    assert (
-        "memcheck 10800 s, asan 5400 s, properties 3600 s, miri 1800 s, mutants 25200 s"
-        in out
-    )
-    assert "the week under its own, 54000 s from its start" in out
+    assert "memcheck 7200 s, asan 3600 s, coverage 25200 s, properties 1800 s" in out
+    assert "miri 1800 s, mutants 21600 s" in out
+    assert "the week under its own, 68400 s from its start" in out
 
 
 def test_a_daemon_holding_the_pipe_does_not_hold_the_command(tmp_path: Path) -> None:
@@ -1563,7 +1563,7 @@ def test_a_command_past_the_weeks_deadline_is_killed_and_the_week_named(
     assert rc == gates.DEADLINE_RC
     assert deadline.running == "x tests/x.rs: a::stuck"
     said = (
-        "weekly: miri: past the week's deadline of 54000 s, killed;"
+        "weekly: miri: past the week's deadline of 68400 s, killed;"
         " still running x tests/x.rs: a::stuck"
     )
     assert said in capsys.readouterr().err and said in log.read_text()
@@ -1612,7 +1612,7 @@ def test_a_week_that_waits_out_its_deadline_on_the_card_still_writes_its_summary
     # One summary line, every leg on it with nothing run, and the issue.
     assert summary.count("test.py weekly FAIL(rc=124)") == 1
     assert "memcheck=0/0/0" in summary and "mutants=0/0/0/0" in summary
-    assert "deadline=memcheck,asan,properties,miri,mutants" in summary
+    assert "deadline=memcheck,asan,coverage,properties,miri,mutants" in summary
     assert "issue=opened#77" in summary
     body = gh.bodies[-1]
     assert (

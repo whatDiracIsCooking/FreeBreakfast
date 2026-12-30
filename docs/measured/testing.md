@@ -354,6 +354,18 @@ The week, as the page summed it: memcheck's 29 minutes beside the ASan
 leg's five, the property leg's two, the Miri leg's eight (#3922) and the
 mutant round's three hours and twenty, about four hours.
 
+The coverage leg (#7674, 2026-12-30): not timed as a leg when it joined
+the week. Its run was the nightly's until then: 4,693 s of tests at
+08839468f ("Coverage", above: tier 4 4,521 s, tiers 1 to 3 172 s, the RTX
+3080, four build jobs), and by the nightly records of 2026-12-28 (the same
+card) a second unskipped tier 4, instrumented, is reckoned at 20,000 s or
+more, the figure the move was decided on. The leg's 7 h deadline is 1.26
+times that. The deadlines it was made from: the week's own 15 h to 19 h
+and the unit's backstop 16 h to 20 h, memcheck 3 h to 2 h (4.1 times its
+1,749 s), ASan 1.5 h to 1 h (12 times its 300 s), the properties 1 h to 30
+min (15 times their two minutes) and the mutant round 7 h to 6 h (1.8
+times its three hours and twenty).
+
 ASan over tier 4: on the 3080 (2026-12-03) the leg ran every tier-4 crate,
 `fb-steps` included, in about 300 s (402 cases, the slow ones returning at
 once; 290 s and 301 s in two runs), after its two self-checks;

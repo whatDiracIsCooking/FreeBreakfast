@@ -154,9 +154,6 @@ def _night(
         lambda *a: (0, "  cross-backend=HIP:pass", {"status": "pass"}),
     )
     monkeypatch.setattr(
-        gates, "nightly_coverage", lambda *a: (0, "  coverage=none", [])
-    )
-    monkeypatch.setattr(
         gates,
         "Peaks",
         lambda *a: SimpleNamespace(rss=lambda: None, device=lambda: None),

@@ -1,5 +1,5 @@
 """The coverage floors (docs/testing.md, "Coverage"): devtools/coverage_floor.toml
-read and checked, a run's table held to it, the nightly failing and filing
+read and checked, a run's table held to it, the weekly failing and filing
 a number under the least (95) and warning of one under its floor,
 its high-water mark, and a floor lowered without a stated reason
 refused against the file's last version, and no floor under the least, a
@@ -292,7 +292,7 @@ def test_a_number_at_its_mark_neither_warns_nor_fails() -> None:
     assert (under, warn, raise_) == ([], [], [])
 
 
-# --- the nightly --------------------------------------------------------------------
+# --- the weekly, and the night's slow cases ---------------------------------------
 
 
 class _Metrics:
@@ -325,20 +325,158 @@ class _Metrics:
         return "b" * 40
 
 
-def _night(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    crates: dict,
-    floor_text: str,
-    slow: int = 0,
+def _cfg(tmp_path: Path) -> dict[str, str]:
+    return {
+        "GPU_HIP_PRESETS": "hip",
+        "BUILD_JOBS": "8",
+        "SLOW_TIER_REPORTS": str(tmp_path / "reports"),
+        "METRICS_HOST": "",
+        "PRIMARY_ROOT": str(tmp_path),
+        "METRICS_WORKTREE": "m",
+    }
+
+
+def _args(tmp_path: Path, title: str) -> SimpleNamespace:
+    return SimpleNamespace(
+        preset="default",
+        jobs="8",
+        report=str(tmp_path / "reports"),
+        rev="origin/main",
+        issue_title=title,
+        only=None,
+    )
+
+
+def _week(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, crates: dict, floor_text: str
 ) -> tuple[int, dict]:
-    """nightly_run with the suites and the record stood in for, the
-    coverage run returning `crates`, held to `floor_text`, and the
-    slow-case check naming `slow` cases. Its exit status and the issue it
-    filed: whether the night passed, and the failures its body lists."""
+    """weekly_run with every other leg and the record stood in for, the
+    coverage leg's run returning `crates`, held to `floor_text`. Its exit
+    status and the issue it filed: whether the week passed, and the
+    failures and the cases its body lists."""
     floors = tmp_path / "coverage_floor.toml"
     floors.write_text(floor_text)
     run = gates.CoverageRun(0, ["fb-a"], crates, [], None)
+    filed: dict = {}
+
+    def file_issue(title, week, body, log, tag, *, passed) -> str:
+        filed["passed"] = passed
+        filed["summary"] = week["summary"]
+        body()
+        return "issue=#1" if not passed else ""
+
+    def failure_body(week, failed, cases, excerpt) -> str:
+        filed["failed"] = list(failed)
+        filed["cases"] = [c["name"] for c in cases if c["binary"] == "coverage"]
+        return ""
+
+    monkeypatch.setattr(gates, "COVERAGE_FLOOR", floors)
+    monkeypatch.setattr(gates, "coverage_run", lambda *a: run)
+    monkeypatch.setattr(gates, "tree_rev", lambda: ("abc123", ""))
+    monkeypatch.setattr(gates, "load_metrics", _Metrics)
+    monkeypatch.setattr(gates, "_git", lambda *a: "0" * 40)
+    zero = [0, 0, 0]
+    for name, got in {
+        "weekly_heavy": gates.HeavyLeg(0, zero, [], []),
+        "weekly_memcheck": gates.WeeklyLeg(0, zero, [], [], []),
+        "weekly_asan": gates.AsanLeg(0, zero, [], []),
+        "weekly_props": gates.PropsLeg(0, zero, []),
+        "weekly_miri": gates.MiriLeg(0, zero, [], []),
+        "weekly_mutants": gates.MutantsLeg(0, [0, 0, 0, 0], [], None),
+    }.items():
+        monkeypatch.setattr(gates, name, lambda *a, got=got: got)
+    monkeypatch.setattr(gates, "file_issue", file_issue)
+    # The issue's body, and the badge's Pages trigger, which must not reach
+    # the real repository.
+    monkeypatch.setattr(
+        gates,
+        "load_nightly_issue",
+        lambda: SimpleNamespace(
+            gh_runner=lambda cwd: lambda args, stdin: "",
+            IssueError=Exception,
+            failure_body=failure_body,
+            excerpt=lambda text: "",
+        ),
+    )
+    args = _args(tmp_path, "Weekly fails on origin/main")
+    return gates.weekly_run(args, _cfg(tmp_path)), filed
+
+
+def test_a_record_under_the_least_fails_the_week_and_files_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    rc, filed = _week(
+        monkeypatch,
+        tmp_path,
+        {
+            "fb-a": {"count": 1000, "covered": 949},
+            "fb-b": {"count": 1000, "covered": 1000},
+        },
+        _floors(95.0, fb_a=95.4, fb_b=100.0),
+    )
+    assert rc == 1 and filed["passed"] is False
+    assert filed["failed"] == ["coverage (rc=1)"]
+    assert filed["cases"] == [
+        "floor: fb-a 94.9% (949/1000) is under 95.0%, the least (its mark 95.4%)"
+    ]
+    assert "coverage-floor=FAIL(1)  " in filed["summary"]
+    assert "test.py weekly FAIL(rc=1)" in filed["summary"]
+    assert "UNDER fb-a 94.9% (949/1000) is under 95.0%, the least" in (
+        capsys.readouterr().err
+    )
+
+
+def test_todays_week_passes_warning_of_each_number_under_its_mark(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    """The week at `_today`'s numbers passes,
+    files nothing, and names the five as warnings, none as UNDER."""
+    crates, text = _today()
+    rc, filed = _week(monkeypatch, tmp_path, crates, text)
+    assert rc == 0 and filed["passed"] is True
+    assert filed["failed"] == [] and filed["cases"] == []
+    assert "test.py weekly PASS " in filed["summary"]
+    assert "coverage-floor=pass warn(5)  " in filed["summary"]
+    out = capsys.readouterr()
+    assert "UNDER" not in out.err and "UNDER" not in out.out
+    for name in ("total", "fb-core-gpu", "fb-mcscf", "fb-recipes", "fb-steps"):
+        assert f"WARNING {name} " in out.out
+    assert "fb-other" not in out.out.split("coverage floor:")[1]
+
+
+def test_a_record_at_its_floors_passes_the_week(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
+) -> None:
+    rc, filed = _week(
+        monkeypatch,
+        tmp_path,
+        {"fb-a": {"count": 1000, "covered": 954}},
+        _floors(95.0, fb_a=95.4),
+    )
+    assert rc == 0 and filed["passed"] is True
+    assert "coverage-floor=pass" in filed["summary"]
+    # The total sits above its floor: printed, failing nothing.
+    assert "raise total 95.4% (954/1000): its floor 95.0% can rise to 95.4%" in (
+        capsys.readouterr().out
+    )
+
+
+def test_an_unreadable_floor_file_fails_the_week(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rc, filed = _week(
+        monkeypatch, tmp_path, {"fb-a": {"count": 10, "covered": 10}}, "[total]\n"
+    )
+    assert rc == 1 and filed["failed"] == ["coverage (rc=1)"]
+    assert len(filed["cases"]) == 1 and filed["cases"][0].startswith("floor: ")
+
+
+def test_a_slow_case_fails_the_night_and_is_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A gate-set case over the bar, or a binary over its budget, fails the
+    night, the record written first: nightly_run with the suites and the
+    record stood in for and the slow-case check naming two cases."""
     filed: dict = {}
 
     def file_issue(title, night, body, log, tag, *, passed) -> str:
@@ -351,8 +489,6 @@ def _night(
         filed["failed"] = list(failed)
         return ""
 
-    monkeypatch.setattr(gates, "COVERAGE_FLOOR", floors)
-    monkeypatch.setattr(gates, "coverage_run", lambda *a: run)
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc123", ""))
     monkeypatch.setattr(gates, "load_metrics", _Metrics)
     monkeypatch.setattr(gates, "_git", lambda *a: "0" * 40)
@@ -375,127 +511,20 @@ def _night(
     )
     monkeypatch.setattr(gates, "run_cases", lambda *a: [])
     monkeypatch.setattr(gates, "report_peaks", lambda *a: None)
-    monkeypatch.setattr(gates, "slow_report", lambda *a: slow)
+    monkeypatch.setattr(gates, "slow_report", lambda *a: 2)
     monkeypatch.setattr(gates, "file_issue", file_issue)
     monkeypatch.setattr(gates, "nightly_issue_body", issue_body)
     # The timing page, which reads the real records and pushes (its own
     # cases are test_timing.py's).
     monkeypatch.setattr(gates, "nightly_timing", lambda *a: None)
-    # The badge's Pages trigger, which must not reach the real repository.
-    monkeypatch.setattr(
-        gates,
-        "load_nightly_issue",
-        lambda: SimpleNamespace(
-            gh_runner=lambda cwd: lambda args, stdin: "", IssueError=Exception
-        ),
-    )
-    args = SimpleNamespace(
-        preset="default",
-        jobs="8",
-        report=str(tmp_path / "reports"),
-        rev="origin/main",
-        issue_title="Nightly fails on origin/main",
-        only=None,
-    )
-    cfg = {
-        "GPU_HIP_PRESETS": "hip",
-        "BUILD_JOBS": "8",
-        "SLOW_TIER_REPORTS": str(tmp_path / "reports"),
-        "METRICS_HOST": "",
-        "PRIMARY_ROOT": str(tmp_path),
-        "METRICS_WORKTREE": "m",
-    }
-    return gates.nightly_run(args, cfg), filed
-
-
-def test_a_record_under_the_least_fails_the_night_and_files_it(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
-) -> None:
-    rc, filed = _night(
-        monkeypatch,
-        tmp_path,
-        {
-            "fb-a": {"count": 1000, "covered": 949},
-            "fb-b": {"count": 1000, "covered": 1000},
-        },
-        _floors(95.0, fb_a=95.4, fb_b=100.0),
-    )
-    assert rc == 1 and filed["passed"] is False
-    assert filed["failed"] == [
-        "coverage (rc=1)",
-        "coverage floor: fb-a 94.9% (949/1000) is under 95.0%, the least"
-        " (its mark 95.4%)",
-    ]
-    assert "coverage-floor=FAIL(1)  " in filed["summary"]
-    assert "test.py nightly FAIL(rc=1)" in filed["summary"]
-    assert "UNDER fb-a 94.9% (949/1000) is under 95.0%, the least" in (
-        capsys.readouterr().err
-    )
-
-
-def test_todays_night_passes_warning_of_each_number_under_its_mark(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
-) -> None:
-    """The night at `_today`'s numbers passes,
-    files nothing, and names the five as warnings, none as UNDER."""
-    crates, text = _today()
-    rc, filed = _night(monkeypatch, tmp_path, crates, text)
-    assert rc == 0 and filed["passed"] is True
-    assert filed["failed"] == []
-    assert "test.py nightly PASS " in filed["summary"]
-    assert "coverage-floor=pass warn(5)  " in filed["summary"]
-    out = capsys.readouterr()
-    assert "UNDER" not in out.err and "UNDER" not in out.out
-    for name in ("total", "fb-core-gpu", "fb-mcscf", "fb-recipes", "fb-steps"):
-        assert f"WARNING {name} " in out.out
-    assert "fb-other" not in out.out.split("coverage floor:")[1]
-
-
-def test_a_record_at_its_floors_passes_the_night(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture
-) -> None:
-    rc, filed = _night(
-        monkeypatch,
-        tmp_path,
-        {"fb-a": {"count": 1000, "covered": 954}},
-        _floors(95.0, fb_a=95.4),
-    )
-    assert rc == 0 and filed["passed"] is True
-    assert "coverage-floor=pass" in filed["summary"]
-    # The total sits above its floor: printed, failing nothing.
-    assert "raise total 95.4% (954/1000): its floor 95.0% can rise to 95.4%" in (
-        capsys.readouterr().out
-    )
-
-
-def test_a_slow_case_fails_the_night_and_is_named(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """A gate-set case over the bar, or a binary over its budget, fails the
-    night, the record written first."""
-    rc, filed = _night(
-        monkeypatch,
-        tmp_path,
-        {"fb-a": {"count": 1000, "covered": 954}},
-        _floors(95.0, fb_a=95.4),
-        slow=2,
-    )
+    args = _args(tmp_path, "Nightly fails on origin/main")
+    rc = gates.nightly_run(args, _cfg(tmp_path))
     assert rc == 1 and filed["passed"] is False
     assert filed["failed"] == [
         "slow cases: 2 gate-set case(s) over the bar or binary(ies) over the budget"
     ]
     assert "test.py nightly FAIL(rc=1)" in filed["summary"]
     assert "metrics=aaaaaaaaaaaa" in filed["summary"]
-
-
-def test_an_unreadable_floor_file_fails_the_night(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    rc, filed = _night(
-        monkeypatch, tmp_path, {"fb-a": {"count": 10, "covered": 10}}, "[total]\n"
-    )
-    assert rc == 1
-    assert any(f.startswith("coverage floor: ") for f in filed["failed"])
 
 
 # --- the ratchet ------------------------------------------------------------------
@@ -508,7 +537,7 @@ def test_an_unreadable_floor_file_fails_the_night(
         (_floors(96.0, fb_a=96.0), _floors(96.1, fb_a=99.0), []),
         (_floors(96.0, fb_a=96.0), _floors(96.0, fb_a=96.0, fb_b=95.0), []),
         (_floors(96.0, fb_a=96.0, fb_b=95.0), _floors(96.0, fb_a=96.0), []),
-        # Made or unmade exempt: no lowering (the nightly fails an exempt
+        # Made or unmade exempt: no lowering (the weekly fails an exempt
         # crate with a line).
         (_floors(96.0, fb_a=96.0), _floors(96.0, fb_a="no line"), []),
         (_floors(96.0, fb_a="no line"), _floors(96.0, fb_a=95.0), []),

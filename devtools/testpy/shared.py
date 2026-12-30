@@ -472,7 +472,7 @@ def _git_env() -> dict[str, str]:
 
 # Each git call of the nightly's and the weekly's outer half (the fetch,
 # the checkout, the submodules' update) has a deadline: a fetch that
-# hangs on the network would otherwise hold the run to the service's 16 h
+# hangs on the network would otherwise hold the run to its service's
 # TimeoutStartSec with nothing named. Past it the call's process group is
 # killed, and the run fails at its checkout, filing its issue.
 GIT_DEADLINE = 1800.0
@@ -508,17 +508,20 @@ def _git(cwd: Path, *args: str) -> str:
 
 # Each weekly leg's deadline: the seconds its commands may run, summed over
 # the leg, its builds included; a wait on the card lock is no command and
-# is not counted. About three times each leg's measured time ("The weekly
-# run": memcheck 29 min, ASan 5, the properties 2, Miri 8 over the crates
-# that hold unsafe, the mutant round 3 h 20), room for a cold build;
-# together 13 h.
+# is not counted. Each of the sanitizer legs and the round keeps 1.8 times
+# its measured time or more ("The weekly run": memcheck 29 min, ASan 5, the
+# properties 2, Miri 8 over the crates that hold unsafe, the mutant round
+# 3 h 20), room for a cold build; the coverage leg's is 1.26 times the
+# 20,000 s its run is reckoned at from the nightly's case times, the most
+# the week has for it; together 19 h.
 WEEKLY_DEADLINES: dict[str, float] = {
     "heavy": 2 * 3600.0,
-    "memcheck": 3 * 3600.0,
-    "asan": 1.5 * 3600.0,
-    "properties": 3600.0,
+    "memcheck": 2 * 3600.0,
+    "asan": 3600.0,
+    "coverage": 7 * 3600.0,
+    "properties": 1800.0,
     "miri": 1800.0,
-    "mutants": 7 * 3600.0,
+    "mutants": 6 * 3600.0,
 }
 
 
@@ -526,10 +529,11 @@ WEEKLY_DEADLINES: dict[str, float] = {
 # start by which its last command has ended, a wait on the card lock
 # counted. The legs' deadlines bound their commands and not the wait
 # (hours, when the nightly holds the card), so their sum does not bound
-# the week; this does, an hour inside the service's 16 h TimeoutStartSec
+# the week; this does, an hour inside the service's 20 h TimeoutStartSec
 # for the checkout before it and the summary line, the record and the
-# issue after it. The backstop kills the week unread.
-WEEK_DEADLINE = 15 * 3600.0
+# issue after it. The backstop kills the week unread, and ends before
+# Monday's night starts.
+WEEK_DEADLINE = 19 * 3600.0
 
 
 class LegCut(Exception):
