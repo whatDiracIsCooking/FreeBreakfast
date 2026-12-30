@@ -9,9 +9,9 @@ use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::ccsd::options::CcsdTable;
 
-/// `[ccsd_hessian_amplitudes]`: the DF-CCSD Hessian's first-order amplitudes,
-/// the `ccsd_hessian_amplitudes` step's options
-/// ([`CcsdHessianAmplitudesStep`](crate::CcsdHessianAmplitudesStep)).
+/// The `[ccsd_hessian_amplitudes]` table configures the DF-CCSD Hessian's
+/// first-order amplitudes, the options of
+/// [`CcsdHessianAmplitudesStep`](crate::CcsdHessianAmplitudesStep).
 ///
 /// Every key is at its default when absent (`docs/ccsd_hessian.md`,
 /// "Config"). Its grant is `[ccsd] mem_per_gpu` and its ring `[ccsd]

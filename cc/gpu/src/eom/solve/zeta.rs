@@ -1,5 +1,5 @@
-//! ζˣ = L_tt tˣ over every GPU on a started sigma ([`Sigma::zeta`]), the Λ
-//! residual's tangent in t at fixed λ (`docs/ccsd_hessian.md`, "The
+//! Forms the Λ residual's tangent in t at fixed λ, ζˣ = L_tt tˣ, over every
+//! GPU on a started sigma ([`Sigma::zeta`]; `docs/ccsd_hessian.md`, "The
 //! first-order quantities").
 //!
 //! It is summed as [`hessian::lambda`](crate::ccsd::hessian::lambda)'s module
@@ -209,7 +209,7 @@ pub struct OnGpu<'l> {
     h_land: Option<PinnedScratch<'l, f64>>,
 }
 
-/// The host buffers of ζ, held on the heap and charged by a caller's budget.
+/// Holds ζ's host buffers, on the heap and charged by a caller's budget.
 ///
 /// They are the exchanged `B̃ˣ_vv` and `B̃_vv`, the ladder's part's tangent,
 /// g1's shares, Λ2's ladder slices, g2's rows and the ladder's term gathered,

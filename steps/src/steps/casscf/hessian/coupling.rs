@@ -47,11 +47,11 @@ use crate::steps::hessian::df::{DfHessian, DfHessianOutput};
 use crate::steps::nevpt2::hessian::eigenvector::Nevpt2EigenvectorResponseStep;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 
-/// What a reader asks of `df_hessian` beside a QD `[nevpt2]`: with `true` its
-/// parts at every pair's W^PQ beside the state's, which h^AB_PQ reads
-/// (`docs/nevpt2_hessian.md`, "The QD Hessian").
+/// Says what a reader asks of `df_hessian` beside a QD `[nevpt2]`.
 ///
-/// Folded by union; absent, the step is as without a reader.
+/// With `true` its parts at every pair's W^PQ beside the state's, which
+/// h^AB_PQ reads (`docs/nevpt2_hessian.md`, "The QD Hessian"). Folded by
+/// union; absent, the step is as without a reader.
 ///
 /// ```
 /// use fb_core_gpu::flow::Request;

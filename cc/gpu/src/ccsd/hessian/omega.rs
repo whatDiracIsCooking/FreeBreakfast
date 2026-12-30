@@ -1,5 +1,5 @@
-//! ξ, the tangent of the amplitudes' residual Ω in its integrals at fixed t
-//! (`docs/ccsd_hessian.md`, "The first-order quantities").
+//! Holds the tangent of the amplitudes' residual Ω in its integrals at fixed
+//! t, ξ (`docs/ccsd_hessian.md`, "The first-order quantities").
 //!
 //! It is the right-hand side of the first-order amplitudes' equation `A t^x =
 //! −ξ^x`, one GPU's share of every term but the ladder's ([`run_share`]).

@@ -30,8 +30,8 @@ use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths};
 #[derive(Clone, Copy)]
 pub struct Mp2PairsStep;
 
-/// B in the (active occupied, virtual) block on the host heap, `B_Q,ia =
-/// (C_occᵀ B_Q C_vir)_ia` at `Q + n_aux (a + n_vir i)`.
+/// Holds B in the (active occupied, virtual) block on the host heap, `B_Q,ia
+/// = (C_occᵀ B_Q C_vir)_ia` at `Q + n_aux (a + n_vir i)`.
 ///
 /// Each occupied orbital's `n_aux × n_vir` matrix is one contiguous run, so a
 /// block of occupied orbitals is one slice. With it, `(ia|jb) = Σ_Q B_Q,ia

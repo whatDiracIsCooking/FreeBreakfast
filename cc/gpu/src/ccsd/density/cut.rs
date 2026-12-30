@@ -78,10 +78,10 @@ impl Phases {
     }
 }
 
-/// The step's scratch as one layout, which `mem_budget`'s declaration and the
-/// body's carving both read.
+/// Holds the layout of the step's scratch, one for `mem_budget`'s declaration
+/// and the body's carving.
 ///
-/// It holds on every GPU the resident tensors, the phases' one scratch and
+/// It covers on every GPU the resident tensors, the phases' one scratch and
 /// their pinned ends, `device_common` and `pinned_common` bytes; then on gpu0
 /// alone `H C`, h and h's host end.
 pub struct Tenants {
@@ -200,7 +200,7 @@ impl<'l> Gpu0<'l> {
     }
 }
 
-/// The host buffers of the step's phases, held on the heap and charged by
+/// Holds the host buffers of the step's phases, on the heap and charged by
 /// `mem_budget`.
 ///
 /// They are the dress phase's four slabs and its batches' shares, of which

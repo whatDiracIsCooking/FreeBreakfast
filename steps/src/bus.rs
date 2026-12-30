@@ -79,8 +79,8 @@ use crate::steps::scf::ScfOutput;
 use crate::steps::scf::localization::{LocalizationOutput, LocalizationStep};
 use crate::steps::scf::stability::StabilityOutput;
 
-/// The config file: one table per step, plus the run's molecule, basis and
-/// resources.
+/// Holds the config file: one table per step, plus the run's molecule, basis
+/// and resources.
 ///
 /// The tables present are the request, and the plan is their closure over
 /// `Reads` ([`plan`](crate::plan); `docs/step.md`, "The four rules"); there
@@ -381,8 +381,8 @@ fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
     BasisStamp::new(element_shells, "")
 }
 
-/// The `Options` of a step that has no options of its own: its table's `load`
-/// and `write` alone (`docs/step_files.md`, "Config").
+/// Holds the `Options` of a step that has no options of its own: its `load`
+/// and `write` alone.
 ///
 /// Its table is named as the step is (`[overlap]`, `[core_hamiltonian]`,
 /// `[orthogonalizer]`, `[metric]`, `[one_electron_gradient]`,
@@ -390,11 +390,10 @@ fn accd(orbital: &BasisStamp, molecule: &Molecule) -> BasisStamp {
 /// `[df_cubic]`, `[cubic_response]`, `[casscf_cubic_response]`,
 /// `[casscf_cubic_roots]`, `[mp2_pairs]`, `[mp2_density]`,
 /// `[mp2_lagrangian]`, `[mo_store]`, `[mp2_hessian_amplitudes]`,
-/// `[mp2_hessian_response]`): its `load` and `write` alone
-/// (`docs/step_files.md`, "Config"). None is required. In a run with a method
-/// it only tunes, and a table whose step the plan does not hold is refused at
-/// its line, `InvalidConfig` ([`plan`](crate::plan)); in a run with none it
-/// is a request.
+/// `[mp2_hessian_response]`; `docs/step_files.md`, "Config"). None is
+/// required. In a run with a method it only tunes, and a table whose step the
+/// plan does not hold is refused at its line, `InvalidConfig`
+/// ([`plan`](crate::plan)); in a run with none it is a request.
 ///
 /// ```
 /// use std::path::Path;

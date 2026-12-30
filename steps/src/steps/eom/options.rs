@@ -13,9 +13,9 @@ use crate::steps::ccsd::CcsdStep;
 use crate::steps::ccsd::cut::Cut;
 use crate::steps::eri::EriStep;
 
-/// `[eom]`: the singlet excitation energies of closed-shell DF-CCSD by
-/// EOM-EE-CCSD, the run's method, above `[ccsd]` (`docs/eom_ccsd.md`,
-/// "Config").
+/// The `[eom]` table requests the singlet excitation energies of closed-shell
+/// DF-CCSD by EOM-EE-CCSD, the run's method, above `[ccsd]`
+/// (`docs/eom_ccsd.md`, "Config").
 ///
 /// The plan holds `ccsd` by closure, `[ccsd]` written or not, and a `[ccsd]`
 /// beside it tunes. Every key but `roots` at its default when absent. Setup

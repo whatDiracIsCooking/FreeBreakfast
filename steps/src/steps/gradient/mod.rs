@@ -36,12 +36,15 @@ use crate::steps::read_record;
 
 use sum::{Gradient, GradientHook};
 
-/// `[gradient]`: the analytic nuclear gradient of the run's method.
+/// The `[gradient]` table requests the analytic nuclear gradient of the run's
+/// method.
 ///
-/// Every key is at its default when absent (`docs/gradient.md`, "Config"). Setup refuses an open
-/// shell under a method of [`Gradient<M>`], `Unsupported` at the line of `[molecule]`'s spin, in
-/// the one shape of `docs/derivatives.md`, "The refusal": those gradients are the closed shell's.
-/// An unknown key is refused as parsing refuses one, naming it and its line.
+/// Every key is at its default when absent (`docs/gradient.md`, "Config").
+/// Setup refuses an open shell under a method of [`Gradient<M>`],
+/// `Unsupported` at the line of `[molecule]`'s spin, in the one shape of
+/// `docs/derivatives.md`, "The refusal": those gradients are the closed
+/// shell's. An unknown key is refused as parsing refuses one, naming it and
+/// its line.
 ///
 /// ```
 /// use std::path::Path;
@@ -262,11 +265,11 @@ pub(in crate::steps) fn require_fields<S: Entry>(
     }
 }
 
-/// What a sum step requests of the pass it reads, `df_gradient`'s and `df_hessian`'s
-/// [`Step::Request`](fb_core_gpu::flow::Step::Request).
+/// Says what a sum step requests of the pass it reads, `df_gradient`'s and
+/// `df_hessian`'s [`Step::Request`](fb_core_gpu::flow::Step::Request).
 ///
-/// The request is its kept parts by name, folded by union, each false where no reader asks
-/// (`docs/step.md`, "Demands and requests").
+/// The request is its kept parts by name, folded by union, each false where
+/// no reader asks (`docs/step.md`, "Demands and requests").
 ///
 /// ```
 /// use fb_core_gpu::flow::Request;

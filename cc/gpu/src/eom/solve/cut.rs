@@ -26,7 +26,7 @@ use crate::ccsd::iteration::Cut;
 use crate::ccsd::ladder::LadderPhase;
 use crate::eom::right::RightPhase;
 
-/// A sigma's three phases, cut from one grant, the same on every GPU.
+/// Holds a sigma's three phases, cut from one grant, the same on every GPU.
 ///
 /// They are the dress phase, which the first-order dress shares; the ladder,
 /// cut for the rows of `B̃ˣ_vv` and `B̃_vv` together; and the right phase;
@@ -166,10 +166,10 @@ fn resident(cut: &Cut, l: &mut Layout) -> [Span<f64>; 7] {
     ]
 }
 
-/// A sigma's scratch as one layout, which a caller's budget and its lease's
-/// carving both read ([`Tenants::carve`], [`Tenants::carve_gpu0`]).
+/// Holds the layout of a sigma's scratch, one for a caller's budget and its
+/// lease's carving ([`Tenants::carve`], [`Tenants::carve_gpu0`]).
 ///
-/// It holds on every GPU the resident set, `B̃_vv` and `B̃ˣ_vv` where
+/// It covers on every GPU the resident set, `B̃_vv` and `B̃ˣ_vv` where
 /// [held](Phases::held), then the phases' one scratch, `device_common` and
 /// `pinned_common` bytes; then on gpu0 alone the other GPUs' results on their
 /// way to their places, then σ2's transpose in the sum, and Φᴿ (or Φˣ).
@@ -266,7 +266,7 @@ pub fn tenants(cut: &Cut, p: &Phases) -> Tenants {
     }
 }
 
-/// The host buffers of a sigma, held on the heap and charged by a caller's
+/// Holds a sigma's host buffers, on the heap and charged by a caller's
 /// budget.
 ///
 /// They are the dress phase's slabs and shares at t and F̃, their first-order

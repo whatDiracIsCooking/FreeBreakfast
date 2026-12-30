@@ -14,8 +14,9 @@ use crate::steps::gradient::sum::Gradient;
 use crate::steps::nac::Nac;
 use crate::steps::nevpt2::Nevpt2Step;
 
-/// `[nevpt2_response]`: its `load`, `write`, `write_lambda`, `symmetry_gate`
-/// and `start`, the step's other options being `[nevpt2]`'s and `[casscf]`'s.
+/// The `[nevpt2_response]` table holds the step's `load`, `write`,
+/// `write_lambda`, `symmetry_gate` and `start`, its other options being
+/// `[nevpt2]`'s and `[casscf]`'s.
 ///
 /// Where the config asks for `[gradient]` beside `[nevpt2]`, setup refuses,
 /// each `InvalidConfig` naming its key (`docs/nevpt2_gradient.md`, "Config"):

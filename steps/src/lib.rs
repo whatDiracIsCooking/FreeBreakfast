@@ -205,16 +205,16 @@ pub use steps::scf::stability::options::{StabilityKind, StabilityTable};
 pub use steps::scf::stability::{StabilityCheck, StabilityOutput, StabilityStep};
 pub use steps::scf::{ScfOutput, ScfStep};
 
-/// Plans the DAG `bus`'s config asks for: the steps its tables request,
-/// closed over `Reads` through the registry of steps (`docs/step.md`,
-/// "Planning is one pass").
+/// Plans the DAG `bus`'s config asks for.
 ///
-/// The closure takes every required read of a planned step, and each optional
-/// read a planned step's options request (`hessian_response`'s MO store,
-/// `[scf.response] mo_store_product`, the default, or
-/// `explicit_orbital_hessian`), in the step list's order. Each step is added
-/// once its load passes setup's refusals. In a run with a method, a tuning
-/// table plans nothing: the plan is the same with or without one.
+/// It is the steps its tables request closed over `Reads` through the
+/// registry of steps (`docs/step.md`, "Planning is one pass"): every required
+/// read of a planned step, and each optional read a planned step's options
+/// request (`hessian_response`'s MO store, `[scf.response] mo_store_product`,
+/// the default, or `explicit_orbital_hessian`), in the step list's order.
+/// Each step is added once its load passes setup's refusals. In a run with a
+/// method, a tuning table plans nothing: the plan is the same with or without
+/// one.
 ///
 /// Refused, `InvalidConfig`, at the table's line: the requests'
 /// refusals, a property the run's method does not implement, a flat
@@ -506,13 +506,12 @@ impl Run {
     }
 }
 
-/// Runs `config`: setup on `backing`, budget mode and, unless the budget is
-/// dry, execute mode.
+/// Runs `config` on `backing`.
 ///
-/// The run of `config`: setup on `backing`, budget mode, and, unless the
-/// budget is dry ([`Backing::Dry`] or [`Backing::DryOnCards`]), execute mode,
-/// over the run's one executor of `[resources] host_task_threads` workers and
-/// one per GPU of the run, made here and nowhere else in the layer
+/// The run is setup, budget mode, and, unless the budget is dry
+/// ([`Backing::Dry`] or [`Backing::DryOnCards`]), execute mode, over the
+/// run's one executor of `[resources] host_task_threads` workers and one per
+/// GPU of the run, made here and nowhere else in the layer
 /// (`docs/programming_model.md`, "CPU workers"). Before execute mode it makes
 /// [`Config::output`], when set, and writes the record's first part into it:
 /// `budget.txt` and the copies of the config and the xyz file

@@ -45,17 +45,20 @@ const BESIDE: [&str; 7] = [
     "rasci", "casci", "casscf", "gradient", "nac", "hessian", "nevpt2",
 ];
 
-/// The RASSCF (`[rasscf]`), the run's method, over a restricted active space.
+/// Runs the RASSCF (`[rasscf]`), the run's method, over a restricted active
+/// space.
 ///
-/// It is [`CasscfStep`](super::CasscfStep)'s body, its stages, its scratch and its files, over the
-/// restricted space of `[rasscf] ras`, `min_holes`, `max_holes` and `max_electrons`
-/// ([`fb_mcscf::ras::Spec`]): the strings of each spin by class and the CI vectors over the space's
-/// blocks in the full layout, the pairs with the active–active ones across the subspaces
-/// (`docs/rasscf.md`, "The space", "The pairs", "The loop"), state-specific or state-averaged at
-/// fixed weights or dynamic ones (`docs/rasscf.md`, "Dynamic weights"). Its energies are the DF
-/// RASSCF reference's, PySCF's `mcscf.CASSCF` over a masked `fci.direct_spin1` at the SCF's density
-/// fit (`docs/rasscf.md`, "The bars"). `[eri] mode = "conventional"` is refused, as `[casscf]`
-/// refuses it.
+/// The step is [`CasscfStep`](super::CasscfStep)'s body, its stages, its
+/// scratch and its files, over the restricted space of `[rasscf] ras`,
+/// `min_holes`, `max_holes` and `max_electrons` ([`fb_mcscf::ras::Spec`]):
+/// the strings of each spin by class and the CI vectors over the space's
+/// blocks in the full layout, the pairs with the active–active ones across
+/// the subspaces (`docs/rasscf.md`, "The space", "The pairs", "The loop"),
+/// state-specific or state-averaged at fixed weights or dynamic ones
+/// (`docs/rasscf.md`, "Dynamic weights"). Its energies are the DF RASSCF
+/// reference's, PySCF's `mcscf.CASSCF` over a masked `fci.direct_spin1` at
+/// the SCF's density fit (`docs/rasscf.md`, "The bars"). `[eri] mode =
+/// "conventional"` is refused, as `[casscf]` refuses it.
 ///
 /// | Exploit | Answer |
 /// |---|---|
@@ -180,13 +183,15 @@ impl Entry for RasscfStep {
     }
 }
 
-/// `[rasscf]`: the RASSCF from the SCF's orbitals, RHF or ROHF, a restricted active space named by
-/// index ([`RasscfStep`]), the run's method.
+/// The `[rasscf]` table configures the RASSCF from the SCF's orbitals, RHF or
+/// ROHF, a restricted active space named by index ([`RasscfStep`]), the run's
+/// method.
 ///
-/// `[rasci]`'s keys and `[casscf]`'s `weights`, `dynamic_weights_beta`, `conv_tol`,
-/// `conv_tol_grad`, `max_cycle` and `start` (`docs/rasscf.md`, "Config"): `ras` and `nelecas` are
-/// required, and each limit exactly when its subspace is not empty; every other key has
-/// `[casscf]`'s default. A key out of range is `InvalidConfig` at setup, naming it.
+/// `[rasci]`'s keys and `[casscf]`'s `weights`, `dynamic_weights_beta`,
+/// `conv_tol`, `conv_tol_grad`, `max_cycle` and `start` (`docs/rasscf.md`,
+/// "Config"): `ras` and `nelecas` are required, and each limit exactly when
+/// its subspace is not empty; every other key has `[casscf]`'s default. A key
+/// out of range is `InvalidConfig` at setup, naming it.
 ///
 /// ```
 /// use std::path::Path;

@@ -66,13 +66,12 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
 #[derive(Clone, Copy)]
 pub struct DfCubic<M>(pub PhantomData<M>);
 
-/// The SCF's three groups' fit parts on the host, or the CASSCF's group k =
-/// 3, and the run's width.
+/// Holds the fit parts of the SCF's three groups on the host, or the CASSCF's
+/// group k = 3, and the run's width.
 ///
-/// The SCF's three groups' fit parts on the host, each `[coulomb, exchange]`,
-/// or the CASSCF's group k = 3, each `(3 n_atom)³` at `(x 3 n_atom + y) 3
-/// n_atom + z`, hartree/bohr³, symmetric under every permutation of its
-/// indices; and the run's width. A method's fields are empty under the other.
+/// The SCF's are each `[coulomb, exchange]`, and every group is `(3 n_atom)³`
+/// at `(x 3 n_atom + y) 3 n_atom + z`, hartree/bohr³, symmetric under every
+/// permutation of its indices. A method's fields are empty under the other.
 pub struct DfCubicOutput {
     pub(crate) e3: [HeapBuf<f64>; 2],
     pub(crate) e2: [HeapBuf<f64>; 2],

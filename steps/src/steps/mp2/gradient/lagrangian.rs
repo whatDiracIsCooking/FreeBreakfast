@@ -32,7 +32,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
 #[derive(Clone, Copy)]
 pub struct Mp2LagrangianStep;
 
-/// The Z-vector's right-hand side and what it is formed from
+/// Holds the Z-vector's right-hand side and what it is formed from
 /// (`docs/mp2_gradient.md`, "The Lagrangian").
 ///
 /// With Λ° and Λᵛ, Γ against AO B with its virtual and its occupied index

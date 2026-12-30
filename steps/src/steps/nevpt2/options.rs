@@ -19,29 +19,29 @@ use crate::steps::densities::{Nevpt2, Scf};
 use crate::steps::eri::EriStep;
 use crate::steps::nac::Nac;
 
-/// `[nevpt2]`: the state-specific strongly (SC) or partially (PC) contracted
-/// NEVPT2 of every root of a `[casscf]` or a `[casci]`, over the SCF's fitted
-/// ERI (`docs/nevpt2.md`, "Config").
+/// The `[nevpt2]` table configures the state-specific strongly (SC) or
+/// partially (PC) contracted NEVPT2 of every root of a `[casscf]` or a
+/// `[casci]`, over the SCF's fitted ERI.
 ///
-/// Every key is at its default when absent; every root has the molecule's
-/// spin, so the energy, `[gradient]` and `[nac]` beside it take an open
-/// shell. Setup refuses, each before anything is allocated and before any SCF
-/// runs: `[eri] mode = "conventional"`, `Unsupported` naming that key;
-/// `[nac]` beside it over a `[casci]` or without `quasi_degenerate`, at
-/// `[nac]`'s line naming both (the coupling is between QD states of a
-/// `[casscf]`); both `[casscf]` and `[casci]`, or neither, naming the two
-/// tables; `[casci] load = true`, whose files hold no CI vectors;
-/// `quasi_degenerate = true` beside `[casci]`, naming both, or over fewer
-/// than two `[casscf]` roots; `perturbers = "uniform"` with `contraction =
-/// "sc"` or without `quasi_degenerate`, `InvalidConfig` naming both keys; a
-/// `frozen_core` past the reference's core, `true` resolving past it among
-/// them (a 1s active), `InvalidConfig` naming `[nevpt2] frozen_core`; and,
-/// `[cubic]` beside it, the cubic's refusals as the config is read
-/// (`docs/nevpt2_cubic.md`, "Config"), and past them `Unsupported`; and, as
-/// parsing refuses them, an unknown `contraction`, an unknown `perturbers`, a
-/// `tile_mib` of zero and an unknown key, each naming it and its line.
-/// `[hessian]` beside it is [`HessianTable`](crate::HessianTable)'s to
-/// refuse.
+/// Every key is at its default when absent (`docs/nevpt2.md`, "Config");
+/// every root has the molecule's spin, so the energy, `[gradient]` and
+/// `[nac]` beside it take an open shell. Setup refuses, each before anything
+/// is allocated and before any SCF runs: `[eri] mode = "conventional"`,
+/// `Unsupported` naming that key; `[nac]` beside it over a `[casci]` or
+/// without `quasi_degenerate`, at `[nac]`'s line naming both (the coupling is
+/// between QD states of a `[casscf]`); both `[casscf]` and `[casci]`, or
+/// neither, naming the two tables; `[casci] load = true`, whose files hold no
+/// CI vectors; `quasi_degenerate = true` beside `[casci]`, naming both, or
+/// over fewer than two `[casscf]` roots; `perturbers = "uniform"` with
+/// `contraction = "sc"` or without `quasi_degenerate`, `InvalidConfig` naming
+/// both keys; a `frozen_core` past the reference's core, `true` resolving
+/// past it among them (a 1s active), `InvalidConfig` naming `[nevpt2]
+/// frozen_core`; and, `[cubic]` beside it, the cubic's refusals as the config
+/// is read (`docs/nevpt2_cubic.md`, "Config"), and past them `Unsupported`;
+/// and, as parsing refuses them, an unknown `contraction`, an unknown
+/// `perturbers`, a `tile_mib` of zero and an unknown key, each naming it and
+/// its line. `[hessian]` beside it is [`HessianTable`](crate::HessianTable)'s
+/// to refuse.
 ///
 /// ```
 /// use std::path::Path;

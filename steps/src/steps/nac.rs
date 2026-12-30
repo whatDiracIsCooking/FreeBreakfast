@@ -34,12 +34,12 @@ use crate::steps::nevpt2::nac::Nevpt2NacRecord;
 #[derive(Clone, Copy)]
 pub struct Nac<M>(pub PhantomData<M>);
 
-/// The coupling on the host, `n_atom × 3` at `3 A + k`, bohr⁻¹ (hartree/bohr
-/// under `[nac] mult_ediff`).
+/// Holds the coupling on the host, `n_atom × 3` at `3 A + k`, bohr⁻¹
+/// (hartree/bohr under `[nac] mult_ediff`).
 ///
-/// It holds the total by the options, its numerator and its CSF term apart,
-/// each `3 n_atom`, and the method's record, filled by its impl, the other
-/// none.
+/// Its fields are the total by the options, its numerator and its CSF term
+/// apart, each `3 n_atom`, and the method's record, filled by its impl, the
+/// other none.
 pub struct NacOutput {
     pub(crate) total: HeapBuf<f64>,
     pub(crate) numerator: HeapBuf<f64>,
@@ -84,9 +84,9 @@ impl NacOutput {
     }
 }
 
-/// `[nac]`: the coupling between two roots of a `[casscf]` state average, at
-/// fixed weights or dynamic ones (`docs/casscf_gradient.md`, "Dynamic
-/// weights").
+/// The `[nac]` table requests the coupling between two roots of a `[casscf]`
+/// state average, at fixed weights or dynamic ones
+/// (`docs/casscf_gradient.md`, "Dynamic weights").
 ///
 /// Its keys are PySCF's `nac.sacasscf` options of the same names
 /// (`docs/casscf_gradient.md`, "Config"), the table of every [`Nac<M>`].

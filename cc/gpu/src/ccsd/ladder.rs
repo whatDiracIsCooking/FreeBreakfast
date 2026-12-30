@@ -1,5 +1,4 @@
-//! The ladder phase of the CCSD residual, dealt by virtual block pair over
-//! every GPU.
+//! Holds the ladder phase of the CCSD residual.
 //!
 //! It is the particle-particle term `Ω^lad_ij^ab = Σ_cd x_ij^cd (ac|bd)~`
 //! over the dressed virtual-virtual block, dealt by virtual block pair over

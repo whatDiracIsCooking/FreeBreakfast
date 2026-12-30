@@ -1,4 +1,4 @@
-//! The first-order densities (`docs/ccsd_hessian.md`, "The first-order
+//! Holds the first-order densities (`docs/ccsd_hessian.md`, "The first-order
 //! quantities", "The Hessian").
 //!
 //! They are the unrelaxed D and Γ3's two families at first order, returned

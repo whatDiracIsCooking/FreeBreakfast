@@ -41,13 +41,12 @@ pub use options::KeepReference;
 use options::{CasciStart, RDM1, RECORD, record, report, set_record};
 pub use rasci::RasciStep;
 
-/// The CASCI (`[casci]`), the run's method, after the SCF, RHF or ROHF.
+/// Runs the CASCI (`[casci]`), the run's method, after the SCF, RHF or ROHF.
 ///
-/// It is `casci`, after the SCF, RHF or ROHF, an all-GPU step that reaches
-/// the other GPUs through the
-/// [`EriManager`](fb_integrals::df_eri::EriManager) alone, under its lock and
-/// every GPU's. At the SCF's orbitals, or with `[casci] start = "input"` a
-/// `[casscf]` run's written `casscf_orbitals.npy`
+/// The step is `casci`, an all-GPU one that reaches the other GPUs through
+/// the [`EriManager`](fb_integrals::df_eri::EriManager) alone, under its lock
+/// and every GPU's. At the SCF's orbitals, or with `[casci] start = "input"`
+/// a `[casscf]` run's written `casscf_orbitals.npy`
 /// ([`CasciStart`](options::CasciStart)), put in the active space's order
 /// (`[casci] ncas`, `nelecas` and `active`, PySCF's `sort_mo`, 0-based):
 ///

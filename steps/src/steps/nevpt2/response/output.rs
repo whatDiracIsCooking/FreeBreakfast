@@ -26,13 +26,15 @@ use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::options::{Contraction, Perturbers};
 use crate::steps::selection::Space;
 
-/// The NEVPT2 Lagrangian's answer, of a one-root CASSCF's state or of each QD state of a state
-/// average (`[gradient] roots`, in the list's order).
+/// Holds the NEVPT2 Lagrangian's answer, of a one-root CASSCF's state or of
+/// each QD state of a state average (`[gradient] roots`, in the list's
+/// order).
 ///
-/// It holds the multipliers and z^c, the extra MO adjoint (h̄, Λ, X) for the derivative pass, the
-/// diagnostics, and of a QD state the mix, ζ's pairs and Θ the pass takes beside them. Each
-/// per-state field holds one entry a state side by side, the k-th state's at `k` times one's
-/// length, and each accessor that takes `k` reads the k-th state's.
+/// Its fields are the multipliers and z^c, the extra MO adjoint (h̄, Λ, X)
+/// for the derivative pass, the diagnostics, and of a QD state the mix, ζ's
+/// pairs and Θ the pass takes beside them. Each per-state field holds one
+/// entry a state side by side, the k-th state's at `k` times one's length,
+/// and each accessor that takes `k` reads the k-th state's.
 pub struct Nevpt2ResponseOutput {
     pub(super) contraction: Contraction,
     /// `[nevpt2] perturbers`: a QD state's Lagrangian is the uniform

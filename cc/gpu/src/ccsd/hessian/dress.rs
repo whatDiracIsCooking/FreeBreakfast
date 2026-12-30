@@ -1,5 +1,5 @@
-//! The Hessian's first-order dress (`docs/ccsd_hessian.md`, "The first-order
-//! quantities"), with the first-order dressed Fock matrix beside it.
+//! Holds the Hessian's first-order dress (`docs/ccsd_hessian.md`, "The
+//! first-order quantities").
 //!
 //! It is the dressing's total derivative along a first-order store `B^x` on
 //! every block and a first-order singles vector `t1^x`, either or both,
@@ -20,7 +20,8 @@ use fb_core_gpu::device::{
 
 use crate::ccsd::dress::{DressPhase, Dressed};
 
-/// The dress phase cut for the first-order dress at a first-order store.
+/// Holds the dress phase as it is cut for the first-order dress at a
+/// first-order store.
 ///
 /// Its batches also hold the first-order store's rows, undressed and then
 /// dressed, so its least and its bytes are a stack of `n_mo²` a row over the

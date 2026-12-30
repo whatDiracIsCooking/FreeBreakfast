@@ -17,7 +17,7 @@ use super::GPU0;
 use super::cut::{Cut, Phases, Tenants, scalars_len};
 use crate::ccsd::Vv;
 
-/// The host buffers of a turn, held on the heap and charged by `mem_budget`.
+/// Holds a turn's host buffers, on the heap and charged by `mem_budget`.
 ///
 /// They are the dress phase's four slabs and its batches' shares, F̃, and the
 /// ladder's slices of every GPU but gpu0, on their way to gpu0's sum.

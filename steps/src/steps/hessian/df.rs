@@ -50,17 +50,21 @@ const THREE_CENTER: &str = "three_center_hessian.npy";
 /// The two cross terms' files, Coulomb's then exchange's.
 const CROSS: [&str; 2] = ["coulomb_cross_hessian.npy", "exchange_cross_hessian.npy"];
 
-/// The `df_hessian` step of method `M`, one blanket impl over its [`HessianSides`].
+/// The `df_hessian` step of method `M` is one blanket impl over its
+/// [`HessianSides`].
 ///
-/// It is the explicit pass and the cross terms of the Hessian's two-electron explicit part
-/// (`docs/hessian.md`, "The equations", "The passes", items 1 and 2), on every GPU under the
-/// [`EriManager`]'s lock. M¹ is gathered on the host pool from `hessian_shell`'s store by aux shell
-/// pair into pinned scratch (bitwise the matrix [`metric_derivative_into`] builds) and uploaded to
-/// gpu0 for the cross terms; the hook then hands the pairs, the store and the sides to
-/// [`EriManager::hessian`]. Under `[hessian] terms` the pass is split into its Coulomb and exchange
-/// parts. The ERI buffer holds the cross terms' batch of occupied columns: the `eri` step makes the
-/// manager at the most columns `[eri] mem_per_gpu` holds. The pass and the cross terms span every
-/// GPU of the run (`docs/hessian.md`, "Every GPU").
+/// It runs the explicit pass and the cross terms of the Hessian's
+/// two-electron explicit part (`docs/hessian.md`, "The equations", "The
+/// passes", items 1 and 2), on every GPU under the [`EriManager`]'s lock. M¹
+/// is gathered on the host pool from `hessian_shell`'s store by aux shell
+/// pair into pinned scratch (bitwise the matrix [`metric_derivative_into`]
+/// builds) and uploaded to gpu0 for the cross terms; the hook then hands the
+/// pairs, the store and the sides to [`EriManager::hessian`]. Under
+/// `[hessian] terms` the pass is split into its Coulomb and exchange parts.
+/// The ERI buffer holds the cross terms' batch of occupied columns: the `eri`
+/// step makes the manager at the most columns `[eri] mem_per_gpu` holds. The
+/// pass and the cross terms span every GPU of the run (`docs/hessian.md`,
+/// "Every GPU").
 ///
 /// The store always holds M¹ where this step runs: `hessian_shell` drops
 /// its second derivatives and then S's, T's and V's first past the host
@@ -72,15 +76,15 @@ const CROSS: [&str; 2] = ["coulomb_cross_hessian.npy", "exchange_cross_hessian.n
 #[derive(Clone, Copy)]
 pub struct DfHessian<M>(pub PhantomData<M>);
 
-/// The explicit pass's terms on the host, each `3 n_atom × 3 n_atom`, and the CASSCF's fields past
-/// them.
+/// Holds the explicit pass's terms on the host, each `3 n_atom × 3 n_atom`.
 ///
-/// The terms are the three-center term `Σ Γ d²(mn|P)` over `Γᴶ + Γᴷ`, or over `Γᴶ` with exchange's
-/// apart under `[hessian] terms`; and the cross terms, Coulomb's `g^xᵀ M⁻¹ g^y` and exchange's `−2
-/// Σ_ij R^xᵀ_ij M⁻¹ R^y_ij`. `DfHessian<Casscf>` fills the CASSCF's fields past them, each empty
-/// under the others: E_xy's pieces, W_PQ, D and W, the stacks, the field's connection, beside a QD
-/// `[nevpt2]` ζ's shares and the coupling pairs', the gradient's store and partner
-/// (`casscf::hessian` says each).
+/// The terms are the three-center term `Σ Γ d²(mn|P)` over `Γᴶ + Γᴷ`, or over
+/// `Γᴶ` with exchange's apart under `[hessian] terms`; and the cross terms,
+/// Coulomb's `g^xᵀ M⁻¹ g^y` and exchange's `−2 Σ_ij R^xᵀ_ij M⁻¹ R^y_ij`.
+/// `DfHessian<Casscf>` fills the CASSCF's fields past them, each empty under
+/// the others: E_xy's pieces, W_PQ, D and W, the stacks, the field's
+/// connection, beside a QD `[nevpt2]` ζ's shares and the coupling pairs', the
+/// gradient's store and partner (`casscf::hessian` says each).
 pub struct DfHessianOutput {
     pub(crate) three_center: HeapBuf<f64>,
     pub(crate) exchange: Option<HeapBuf<f64>>,

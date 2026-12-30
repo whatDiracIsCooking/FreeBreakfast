@@ -7,7 +7,7 @@ use fb_core_gpu::budget::HeapBuf;
 
 use crate::steps::casscf::hessian::sum::CasscfHessianRecord;
 
-/// The Hessian on the host and what the run found of it.
+/// Holds the Hessian on the host and what the run found of it.
 ///
 /// Beside it are its terms under `[hessian] terms`, its checks, the CPHF's
 /// record, the frequencies and the method's hook's fields, each where the

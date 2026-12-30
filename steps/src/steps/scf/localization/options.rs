@@ -9,8 +9,8 @@ use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::scf::localization::LocalizationStep;
 
-/// `[scf.localization]`: Pipek-Mezey localization of the SCF's occupied
-/// orbitals.
+/// The `[scf.localization]` table requests Pipek-Mezey localization of the
+/// SCF's occupied orbitals.
 ///
 /// It is over Mulliken populations or, as intrinsic bond orbitals, over the
 /// intrinsic atomic orbitals', every key at its default when absent.

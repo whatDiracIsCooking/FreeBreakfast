@@ -49,7 +49,7 @@ const MAX_SWEEPS: usize = 100;
 #[derive(Clone, Copy)]
 pub struct CcsdResponseStep;
 
-/// The DF-CCSD gradient's relaxation and the densities it contracts
+/// Holds the DF-CCSD gradient's relaxation and the densities it contracts
 /// (`docs/ccsd_gradient.md`, "The Z-vector", "The relaxed densities and W").
 ///
 /// The orbitals are frozen (c), active occupied (j) and virtual (a), `n_occ =

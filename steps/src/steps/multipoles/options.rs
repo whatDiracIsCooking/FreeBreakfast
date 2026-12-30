@@ -10,8 +10,8 @@ use crate::registry::{Entry, Table};
 use crate::steps::densities::Scf;
 use crate::steps::multipoles::Multipoles;
 
-/// `[multipoles]`: the multipole moments of the run's method's density
-/// through `max_order` about a fixed `origin`
+/// The `[multipoles]` table requests the multipole moments of the run's
+/// method's density through `max_order` about a fixed `origin`
 /// ([`Multipoles`](crate::Multipoles)).
 ///
 /// Every key is at its default when absent. It requests the moments of the

@@ -46,7 +46,7 @@ const R2_FILE: &str = "eom_r2.npy";
 #[derive(Clone, Copy)]
 pub struct EomStep;
 
-/// The lowest singlet roots of EOM-EE-CCSD (`docs/eom_ccsd.md`, "The
+/// Holds the lowest singlet roots of EOM-EE-CCSD (`docs/eom_ccsd.md`, "The
 /// eigenproblem").
 ///
 /// They solve `A R_k = ω_k R_k`, A the Jacobian of the CCSD residuals at the

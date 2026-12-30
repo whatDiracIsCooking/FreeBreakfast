@@ -50,11 +50,13 @@ use super::{Terms, check_record};
 #[derive(Clone, Copy)]
 pub struct DfGradient<M>(pub PhantomData<M>);
 
-/// The fitted half of the gradient on the host, with the method's store beside it.
+/// Holds the fitted half of the gradient on the host, with the method's store
+/// beside it.
 ///
-/// The half is the three-center term `Σ Γ d(mn|P)/dR`, `n_atom × 3`, and the metric's weight W_PQ,
-/// `n_aux × n_aux` column-major, fused or, under `[gradient] terms`, Coulomb's with exchange's
-/// apart; and the method's store, its partner and its fitted Coulomb vectors, each where the method
+/// The half is the three-center term `Σ Γ d(mn|P)/dR`, `n_atom × 3`, and the
+/// metric's weight W_PQ, `n_aux × n_aux` column-major, fused or, under
+/// `[gradient] terms`, Coulomb's with exchange's apart; and the method's
+/// store, its partner and its fitted Coulomb vectors, each where the method
 /// has one:
 ///
 /// - the SCF's store is the fitted occupied pairs, `n_aux × n_occ²`, pair

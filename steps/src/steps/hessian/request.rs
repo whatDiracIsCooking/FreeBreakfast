@@ -6,7 +6,7 @@
 /// reader requests a tighter one.
 pub(crate) const TOLERANCE: f64 = 1e-6;
 
-/// What `hessian_response`'s readers request of it, its
+/// Says what `hessian_response`'s readers request of it, its
 /// [`Step::Request`](fb_core_gpu::flow::Step::Request).
 ///
 /// The request is parts of its `Output` kept, folded by union, and a ceiling
