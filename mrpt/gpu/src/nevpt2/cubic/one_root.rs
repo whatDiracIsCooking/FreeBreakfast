@@ -145,11 +145,11 @@ pub struct Tenants<'a> {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the two sides' arguments, each once, then k = 3 and the sums"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the sides' stacks, spelled out as they take them"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn one_root<P, H, G>(
