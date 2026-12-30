@@ -48,17 +48,16 @@ const BESIDE: [&str; 7] = [
 /// Runs the RASSCF (`[rasscf]`), the run's method, over a restricted active
 /// space.
 ///
-/// The step is [`CasscfStep`](super::CasscfStep)'s body, its stages, its
-/// scratch and its files, over the restricted space of `[rasscf] ras`,
-/// `min_holes`, `max_holes` and `max_electrons` ([`fb_mcscf::ras::Spec`]):
-/// the strings of each spin by class and the CI vectors over the space's
-/// blocks in the full layout, the pairs with the active–active ones across
-/// the subspaces (`docs/rasscf.md`, "The space", "The pairs", "The loop"),
-/// state-specific or state-averaged at fixed weights or dynamic ones
-/// (`docs/rasscf.md`, "Dynamic weights"). Its energies are the DF RASSCF
-/// reference's, PySCF's `mcscf.CASSCF` over a masked `fci.direct_spin1` at
-/// the SCF's density fit (`docs/rasscf.md`, "The bars"). `[eri] mode =
-/// "conventional"` is refused, as `[casscf]` refuses it.
+/// The step is [`CasscfStep`](super::CasscfStep)'s body, its stages, its scratch
+/// and its files, over the restricted space of `[rasscf] ras`, `min_holes`,
+/// `max_holes` and `max_electrons` ([`fb_mcscf::ras::Spec`]): the strings of each
+/// spin by class and the CI vectors over the space's blocks in the full layout,
+/// the pairs with the active–active ones across the subspaces (`docs/rasscf.md`,
+/// "The space", "The pairs", "The loop"), state-specific or state-averaged at
+/// fixed weights or dynamic ones (`docs/rasscf.md`, "Dynamic weights"). Its
+/// energies are the DF RASSCF reference's, PySCF's `mcscf.CASSCF` over a masked
+/// `fci.direct_spin1` at the SCF's density fit (`docs/rasscf.md`, "The bars").
+/// `[eri] mode = "conventional"` is refused, as `[casscf]` refuses it.
 ///
 /// | Exploit | Answer |
 /// |---|---|
