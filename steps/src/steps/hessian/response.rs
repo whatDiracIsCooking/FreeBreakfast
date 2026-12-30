@@ -12,7 +12,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, LockId, widest};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_scf::hessian_response::ProductSpans;
+use fb_scf::hessian_response::{ProductSpans, ProductStacks};
 
 use super::eri_limit;
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -65,7 +65,7 @@ fn atom_batch((n, o, n_atom): (usize, usize, usize), limit: u64) -> Option<usize
         .filter(|&s| fits_i32(x.checked_mul(x)) && fits_i32((3 * s).checked_mul(n * o)))
         .collect();
     widest(&admissible, (limit, limit), |s| {
-        let spans = ProductSpans::new((n, o), (n_atom, s));
+        let spans = ProductSpans::new(fb_scf::Dims { n, o }, n_atom, s);
         (spans.device_bytes(), spans.pinned_bytes())
     })
 }
@@ -108,7 +108,7 @@ impl Step<MainBus> for ResponseHessianStep {
                 Self::NAME
             ))
         })?;
-        let spans = ProductSpans::new((n, o), (dims.n_atom, atoms));
+        let spans = ProductSpans::new(fb_scf::Dims { n, o }, dims.n_atom, atoms);
         budget.scratch(GPU0, Kind::Device, spans.device_bytes());
         budget.scratch(GPU0, Kind::Pinned, spans.pinned_bytes());
         budget.locks([LockId::Gpu(GPU0)]);
@@ -134,11 +134,20 @@ impl Step<MainBus> for ResponseHessianStep {
         let side = side(streams, Self::NAME)?;
         let dims = &shared.dims;
         let response = view.read(HessianResponseStep);
-        ProductSpans::new((dims.n_ao, dims.n_beta), (dims.n_atom, out.atoms)).run(
-            (held, side, scratch),
+        let (n, o) = (dims.n_ao, dims.n_beta);
+        let stacks = ProductStacks {
+            s_po: &response.s_po,
+            f_po: &response.f_po,
+            g_po: &response.g_po,
+            u: response.u(),
+            stationary: &response.stationary,
+        };
+        ProductSpans::new(fb_scf::Dims { n, o }, dims.n_atom, out.atoms).run(
+            held,
+            side,
+            scratch,
             view.read(ScfStep).epsilon(),
-            (&response.s_po, &response.f_po, &response.g_po),
-            (response.u(), &response.stationary),
+            stacks,
             &mut out.response,
         )
     }
@@ -222,7 +231,8 @@ mod tests {
         let budget = scf.bus().ledger().budget(name);
         let out = ResponseHessianStep::mem_budget(shared, &budget).unwrap();
         let dims = &shared.dims;
-        let spans = ProductSpans::new((dims.n_ao, dims.n_beta), (dims.n_atom, out.atoms));
+        let (n, o) = (dims.n_ao, dims.n_beta);
+        let spans = ProductSpans::new(fb_scf::Dims { n, o }, dims.n_atom, out.atoms);
         assert!(spans.device_bytes() > 0 && spans.pinned_bytes() > 0);
         let mp2 = plan("mp2").edges();
         assert!(

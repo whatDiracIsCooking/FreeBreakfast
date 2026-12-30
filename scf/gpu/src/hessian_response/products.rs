@@ -14,7 +14,7 @@ use fb_core_gpu::device::{ForkStream, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 
-use crate::{GPU0, LEFT, OP_N, OP_T, blas_dims};
+use crate::{Dims, GPU0, LEFT, OP_N, OP_T, blas_dims};
 
 /// The closing products' scratch on gpu0 for column and row batches of
 /// `atoms` atoms, `w = 3 atoms` coordinates.
@@ -46,11 +46,26 @@ pub struct ProductSpans {
     stage: [Span<f64>; 4],
 }
 
+/// The response part's stacks on the host heap that [`ProductSpans::run`]
+/// reads ([`ResponseHeap`](super::ResponseHeap)'s layouts).
+#[derive(Clone, Copy)]
+pub struct ProductStacks<'a> {
+    /// S_po, `n_ao n_occ` a coordinate.
+    pub s_po: &'a [f64],
+    /// F_po, in S_po's layout.
+    pub f_po: &'a [f64],
+    /// G_po, in S_po's layout.
+    pub g_po: &'a [f64],
+    /// U, `n_vir n_occ` a coordinate.
+    pub u: &'a [f64],
+    /// `B̃`, in U's layout.
+    pub stationary: &'a [f64],
+}
+
 impl ProductSpans {
-    /// The layout at `n` AOs and `o` occupied orbitals, over `n_atom`
-    /// atoms in batches of `atoms`.
+    /// The layout at `dims`, over `n_atom` atoms in batches of `atoms`.
     #[debug_requires(
-        le!(1, o) && le!(o + 1, n) && le!(1, atoms) && le!(atoms, n_atom),
+        le!(1, dims.o) && le!(dims.o + 1, dims.n) && le!(1, atoms) && le!(atoms, n_atom),
         "an occupied and a virtual orbital, and a batch of the molecule's atoms"
     )]
     #[debug_requires(
@@ -58,11 +73,12 @@ impl ProductSpans {
         "the products fit a 32-bit index"
     )]
     #[debug_requires(
-        fits_i32!((3 * atoms).checked_mul(n * o)),
+        fits_i32!((3 * atoms).checked_mul(dims.n * dims.o)),
         "a batch's blocks fit a 32-bit index"
     )]
     #[must_use]
-    pub fn new((n, o): (usize, usize), (n_atom, atoms): (usize, usize)) -> Self {
+    pub fn new(dims: Dims, n_atom: usize, atoms: usize) -> Self {
+        let Dims { n, o } = dims;
         let (vo, oo, w, x) = ((n - o) * o, o * o, 3 * atoms, 3 * n_atom);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let (e, h_e) = (device.span(oo), pinned.span(oo));
@@ -106,11 +122,8 @@ impl ProductSpans {
     /// from the orbital energies `eps`, a column batch then each row batch
     /// against it, then `H_resp = R + Rᵀ` with `R = −2 P + Q`, symmetric by
     /// construction, into `response`, `3 n_atom × 3 n_atom`, element `(x,
-    /// y)` at `x 3 n_atom + y` (`docs/hessian.md`, "The equations"). The
-    /// stacks are the response part's on the host heap
-    /// ([`ResponseHeap`](super::ResponseHeap)'s layouts): S_po, F_po and
-    /// G_po, `n_ao n_occ` a coordinate, and U and `B̃`, `n_vir n_occ` a
-    /// coordinate. Its copies run on `side`, the step's stream on gpu0,
+    /// y)` at `x 3 n_atom + y` (`docs/hessian.md`, "The equations"). Its
+    /// copies run on `side`, the step's stream on gpu0,
     /// forked from gpu0's behind the work they follow and joined back
     /// ahead of the work that reads them; each batch's host round trip is
     /// a turn (`turn_read!`). The caller holds gpu0's lock.
@@ -125,12 +138,20 @@ impl ProductSpans {
     #[debug_requires(le!(self.o, eps.len()), "an energy an occupied orbital")]
     pub fn run(
         self,
-        (held, side, scratch): (&mut Held<'_>, &ForkStream, &Lease<'_>),
+        held: &mut Held<'_>,
+        side: &ForkStream,
+        scratch: &Lease<'_>,
         eps: &[f64],
-        (s_po, f_po, g_po): (&[f64], &[f64], &[f64]),
-        (u, stationary): (&[f64], &[f64]),
+        stacks: ProductStacks<'_>,
         response: &mut [f64],
     ) -> Status {
+        let ProductStacks {
+            s_po,
+            f_po,
+            g_po,
+            u,
+            stationary,
+        } = stacks;
         let _products = scope!(info, "products");
         let (n, o, n_atom, x) = (self.n, self.o, self.n_atom, 3 * self.n_atom);
         let vo = (n - o) * o;
