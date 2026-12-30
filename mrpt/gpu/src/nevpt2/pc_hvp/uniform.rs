@@ -56,25 +56,23 @@ use fb_core_gpu::device::{
     part_mut, split_at_mut,
 };
 
-use super::super::pc::{Poles, dispatch, frame, relative_cut, stack};
+use super::super::pc::{Poles, dispatch, frame, stack};
 use super::super::pc_adjoint::{Held, HeldPool, uniform_walk};
 use super::super::sc::EnergyInputs;
 use super::super::sc_adjoint::EnergyBars;
-use super::super::sc_hvp::{
-    LINE, STEP_DIVISOR, line_step, metric_step, moved, shift, shifted_lens,
-};
+use super::super::sc_hvp::{LINE, moved, shift};
 use super::algebra::{add, norm, put, with_read};
-use super::energy::{ENTRY, Rotation, laid};
-use super::frame_turn::FrameTurn;
+use super::energy::{Rotation, laid};
 use super::multipliers::{Pair, each_tuple, pair_closed};
 use super::span::{FAR, span_bar_dot, span_turn};
 #[cfg(doc)]
 use super::uniform_slabs::uniform_hvp_scratch;
-use super::uniform_slabs::{Unheld, lend, shifted_pairs_len, uniform_algebra_len};
+use super::uniform_slabs::{Unheld, lend};
+mod given;
 mod lends;
 use lends::Lends;
 
-use crate::class::{Batch, Class, n1, shares, sizes, tuples};
+use crate::class::{Batch, Class, n1};
 use crate::integrals::{Counts, MoBlocks};
 
 /// Builds the tangent along `direction` at the weights `w_bar` of every
@@ -185,106 +183,50 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
     let (dot_blocks, dot_pairs, h_dot) = direction;
-    let roots = pairs.len().isqrt();
-    let what = format!("nevpt2 PC {class:?} uniform Hessian-vector product");
-    if class == Class::Sijrs {
-        return Err(Error::unsupported(format!(
-            "{what}: Sijrs has no solve, and its product is SC's (sc_hvp)"
-        )));
-    }
-    let turn = FrameTurn::new(&what, h, h_dot, w_bar, roots)?;
-    let (d, extent) = sizes(class, counts);
-    let big = roots * d;
-    let total = tuples(class, counts, extent);
-    let sh = shares(class);
-    let m = base.lambda.len();
-    if total == 0 {
-        return Ok(());
-    }
-    if m == 0 || m > big {
-        return Err(Error::config(format!(
-            "{what}: its base walk keeps {m} modes of {big}"
-        )));
-    }
-    let rows_len = roots * sh * total * m;
-    let fields = [
-        ("U", base.u.len(), big * m),
-        ("y", base.y.len(), rows_len),
-        ("ȳ", base.y_bar.len(), rows_len),
-        ("Δ", base.delta.len(), total),
-        ("M", base.m.len(), m * m),
-        ("M_Δ", base.m_delta.len(), m * m),
-        ("H̄′", base.h_frame.len(), roots * roots),
-        (
-            "σ",
-            base.sigma.len(),
-            if m < big { big } else { base.sigma.len() },
-        ),
-    ];
-    if let Some((field, got, want)) = fields.iter().find(|(_, got, want)| got != want) {
-        return Err(Error::config(format!(
-            "{what}: its base walk reports {got} doubles of {field}, not {want}: it was walked \
-             without its report"
-        )));
-    }
-    if m < big {
-        let top = base.sigma[big - 1];
-        let below = |cut: f64| base.sigma.iter().take_while(|&&e| e <= cut * top).count();
-        let dropped = below(relative_cut(big, floor));
-        if dropped != big - m {
-            return Err(Error::config(format!(
-                "{what}: its base walk keeps {m} of {big} modes, and the cut at the floor \
-                 {floor:e} keeps {}: it was walked at another floor",
-                big - dropped
-            )));
-        }
-        let round_off = below(relative_cut(big, 0.0));
-        if roots > 1 && dropped > round_off && rotation == Rotation::Out {
-            return Err(Error::config(format!(
-                "{what}: Rotation::Out where the floor {floor:e} drops {} modes above the \
-                 round-off cut, where the product misses without the kept span's rotation \
-                 (Rotation::In)",
-                dropped - round_off
-            )));
-        }
-    }
-    let lens = shifted_lens(counts);
-    let mut entry_lens = lens;
-    entry_lens[ENTRY..].fill(0);
-    let (ket_len, entry_len) = (lens.iter().sum::<usize>(), entry_lens.iter().sum::<usize>());
-    let shifted_len = shifted_pairs_len(counts, roots);
-    let alg_len = uniform_algebra_len(big);
+    let given = Given {
+        gpu,
+        class,
+        counts,
+        blocks,
+        pairs,
+        h,
+        w_bar,
+        dot_blocks,
+        dot_pairs,
+        h_dot,
+        floor,
+        rotation,
+        base,
+        pool,
+        what: format!("nevpt2 PC {class:?} uniform Hessian-vector product"),
+    };
     let host_len = host.as_ref().map_or(0, HostSlice::len);
-    if scratch.len() < shifted_len + alg_len || host_len < (big * big).max(8) {
-        return Err(Error::config(format!(
-            "{what}: its scratch is {} doubles and its host end {host_len}, under the {} and {} \
-             it takes before the walks'",
-            scratch.len(),
-            shifted_len + alg_len,
-            (big * big).max(8)
-        )));
-    }
+    let Some((n, turn)) = given.extents(host_len, scratch.len())? else {
+        return Ok(());
+    };
+    let Extents {
+        roots,
+        big,
+        total,
+        sh,
+        m,
+        rows_len,
+        lens,
+        entry_lens,
+        ket_len,
+        entry_len,
+        shifted_len,
+        alg_len,
+        host_len,
+    } = n;
+    let what = &given.what;
     let alongs: Vec<[((&MoBlocks<_>, &EnergyInputs<'_>), f64); 1]> = dot_pairs
         .iter()
         .map(|&x| [((dot_blocks, x), 1.0)])
         .collect();
     let (mut held, mut rest) = split_at_mut(scratch, shifted_len);
     let (mut alg, mut work) = split_at_mut(&mut rest, alg_len);
-    let mut step = None;
-    let mut metric = None;
-    for (&at, &dot) in pairs.iter().zip(dot_pairs) {
-        let s = line_step(gpu, (blocks, at), (dot_blocks, dot), false, host, &mut work)?;
-        let sm = metric_step(gpu, (blocks, at), (dot_blocks, dot), host, &mut work)?;
-        let least = |a: Option<f64>, b: Option<f64>| match (a, b) {
-            (Some(a), Some(b)) => Some(f64::min(a, b)),
-            (a, b) => a.or(b),
-        };
-        step = least(step, s);
-        metric = least(metric, sm);
-    }
-    // h at fixed multipliers enters the bars linearly and S h′ is affine
-    // in h, so a direction along ḣ alone is exact at any step.
-    let (s, s_m) = (step.unwrap_or(1.0 / STEP_DIVISOR), metric.unwrap_or(1.0));
+    let (s, s_m) = given.steps(host, &mut work)?;
     let (e, e_dot, cb, cb_dot) = (&turn.e, &turn.e_dot, &turn.cb, &turn.cb_dot);
 
     let (bigi, mi) = (dispatch(class, big)?, dispatch(class, m)?);
@@ -318,7 +260,7 @@ where
     // S h′ makes A of degree three along a line that moves h.
     let mut y_dot = lend(pool, "ẏ", rows_len)?;
     let lends = Lends {
-        pool,
+        pool: given.pool,
         counts,
         base,
         roots,
@@ -885,4 +827,48 @@ where
         info,
     )?;
     Ok(())
+}
+
+/// The pairs, their weights, the direction and the base walk, as
+/// [`uniform_class_hvp`] takes them, and the name its refusals open with.
+struct Given<'a, X, Y, B> {
+    gpu: &'a GpuResources,
+    class: Class,
+    counts: &'a Counts,
+    blocks: &'a MoBlocks<X>,
+    pairs: &'a [&'a EnergyInputs<'a>],
+    h: &'a [f64],
+    w_bar: &'a [f64],
+    dot_blocks: &'a MoBlocks<Y>,
+    dot_pairs: &'a [&'a EnergyInputs<'a>],
+    h_dot: &'a [f64],
+    floor: f64,
+    rotation: Rotation,
+    base: &'a Held<B>,
+    pool: &'a HeldPool,
+    what: String,
+}
+
+/// The stack's sizes at the base walk's kept span and the lengths of the
+/// scratch's tenants.
+#[derive(Clone, Copy)]
+struct Extents {
+    /// The roots, the stack's dimension, the tuples, the class's shares,
+    /// the kept modes and every root's rows.
+    roots: usize,
+    big: usize,
+    total: usize,
+    sh: usize,
+    m: usize,
+    rows_len: usize,
+    /// The shifted inputs' lengths, the first pair's whole and another's
+    /// entry.
+    lens: [usize; 15],
+    entry_lens: [usize; 15],
+    ket_len: usize,
+    entry_len: usize,
+    shifted_len: usize,
+    /// The algebra's slots and the host end.
+    alg_len: usize,
+    host_len: usize,
 }
