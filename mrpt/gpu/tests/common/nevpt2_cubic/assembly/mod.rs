@@ -2,7 +2,8 @@
 //! which `nevpt2_cubic_assembly_device` checks and the one-root body's
 //! cases compare against: the parts each probe produces ([`cas_probe`],
 //! [`n_probe`], [`z_probe`], [`zc_probe`], one plan each at the point),
-//! summed by `cubic::accumulate`, and the stacks the one-root body takes.
+//! by name ([`assembly_parts`]) or all summed by `cubic::accumulate`
+//! ([`assembly`]), and the stacks the one-root body takes.
 
 pub(crate) mod cas_probe;
 pub(crate) mod n_probe;
@@ -16,7 +17,6 @@ use fb_ci::strings::StringSet;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::nevpt2::cubic::{accumulate, cas_parts};
 
-use self::{z_probe as multiplier_z, zc_probe as multiplier_zc};
 use crate::common;
 
 /// The parts' names, in [`Assembly::parts`]' order.
@@ -64,36 +64,41 @@ pub(crate) fn projected(t: &[f64], proj: &[f64], n: usize) -> Vec<f64> {
     out
 }
 
-/// The parts at `p` and their sum (`nevpt2_cubic_assembly_device`'s "The
-/// parts").
-///
-/// # Panics
-/// If a probe's plan fails or a committed array is missing or misshapen.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the parts read once each and summed under one bar that every part widens"
-)]
-pub(crate) fn assembly(p: &Point) -> Assembly {
-    let tag = match p.contraction {
+/// `p`'s contraction as the committed arrays' names spell it.
+fn scheme(p: &Point) -> &'static str {
+    match p.contraction {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
-    };
-    let w = &p.water;
-    let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
-    let pairs = Pairs::new(m, nc, a).expect("the pairs");
-    let (n, count, dim) = (p.coordinates(), pairs.count(), p.root.len());
-    let (n3, size) = (n.pow(3), count + dim);
+    }
+}
 
-    let k3 = |set: &str| {
-        let (shape, v) = read(&format!("{set}_{tag}.npy"));
-        assert_eq!(shape, [5, n, n, n], "{set}_{tag}.npy's shape");
-        (v[..n3].to_vec(), v[n3..2 * n3].to_vec())
-    };
-    let (e3, e3_bar) = k3("k3_relaxed");
-    let (skeleton, skeleton_bar) = k3("k3_adjoint");
+/// The committed k = 3 array `set` at `p`'s contraction: its values and
+/// their bar.
+fn k3(p: &Point, set: &str) -> (Vec<f64>, Vec<f64>) {
+    let (n, tag) = (p.coordinates(), scheme(p));
+    let n3 = n.pow(3);
+    let (shape, v) = read(&format!("{set}_{tag}.npy"));
+    assert_eq!(shape, [5, n, n, n], "{set}_{tag}.npy's shape");
+    (v[..n3].to_vec(), v[n3..2 * n3].to_vec())
+}
 
-    let cas = cas_probe::probe_at(p).parts;
+/// The plane's projector at `p`, `n × n`: column x is `total::in_plane`
+/// of the unit Cartesian x.
+fn plane_projector(p: &Point) -> Vec<f64> {
+    let n = p.coordinates();
+    let mut proj = vec![0.0; n * n];
+    for x in 0..n {
+        let mut e = vec![0.0; n];
+        e[x] = 1.0;
+        for (y, v) in total::in_plane(p, &e).into_iter().enumerate() {
+            proj[y * n + x] = v;
+        }
+    }
+    proj
+}
 
+/// `n_probe`'s plan at `p`: `skeleton_second`, `rotation` and `product`.
+fn n_probe_parts(p: &Point) -> [Vec<f64>; 3] {
     let extra = n_probe::Extra {
         contraction: p.contraction,
         h_mo: p.h_mo.clone(),
@@ -102,7 +107,7 @@ pub(crate) fn assembly(p: &Point) -> Assembly {
         zc: p.multipliers.zc.clone(),
         stacks: n_probe::stacks(p),
     };
-    let water = p.water_at(&vec![0.0; n], p.water.c.clone());
+    let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
     let plan = water::run_on(water, point::BASES, n_probe::Probe, extra);
     let got = plan
         .output(n_probe::Probe)
@@ -110,81 +115,139 @@ pub(crate) fn assembly(p: &Point) -> Assembly {
         .lock()
         .expect("unpoisoned")
         .take();
-    let n_parts = got.expect("the n_parts probe ran").parts;
+    got.expect("the n_parts probe ran").parts
+}
 
-    let sets = (
-        StringSet::new(a, w.electrons.0).expect("the α strings"),
-        StringSet::new(a, w.electrons.1).expect("the β strings"),
-    );
+/// `z_probe`'s parts at `p`, each from its own plan and only if asked for:
+/// `koo_rows`, off the plan at λ^C, and `multiplier_z`, the plan at λ̃^C.
+fn z_parts(p: &Point, koo_rows: bool, multiplier_z: bool) -> [Option<Vec<f64>>; 2] {
+    let tag = scheme(p);
+    let w = &p.water;
+    let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
+    let pairs = Pairs::new(m, nc, a).expect("the pairs");
+    let (n, count, dim) = (p.coordinates(), pairs.count(), p.root.len());
+    let size = count + dim;
     let (nr, oo) = split(&p.tangents.kappa, &pairs, m);
-    let half: Vec<f64> = (oo.iter().zip(&nr)).map(|(o, r)| o + 0.5 * r).collect();
-    let turn = cas_parts::frame_multipliers(
-        &pairs,
-        (m, nc, a),
-        &half,
-        &p.multipliers.z_o,
-        (&p.root, &[1.0], (&sets.0, &sets.1)),
-    );
     let (_, zx) = read(&format!("responses_zx_{tag}.npy"));
     let lambda = &zx[..n * size];
-    let tilde: Vec<f64> = (lambda.iter().zip(turn)).map(|(l, t)| l + t).collect();
-    let at_lambda = multiplier_z::probe_at(p, lambda);
-    let at_tilde = multiplier_z::probe_at(p, &tilde);
 
-    let (shape, shares) = read(&format!("b_shares_{tag}.npy"));
-    let n_param = shape[1];
-    assert_eq!(shape, [3, n_param, n], "b_shares_{tag}.npy's shape");
-    let (mut cas_z, mut gamma) = (vec![0.0; n * count], vec![0.0; n * count]);
-    for c in 0..n {
-        for q in 0..m {
-            for pp in q + 1..m {
-                if let Some(at) = pairs.position(pp, q) {
-                    cas_z[c * count + at] =
-                        shares[(n_param + at) * n + c] + shares[(2 * n_param + at) * n + c];
-                    gamma[c * count + at] = at_lambda.hats[c][pp + m * q];
+    let koo = koo_rows.then(|| {
+        let at_lambda = z_probe::probe_at(p, lambda);
+        let (shape, shares) = read(&format!("b_shares_{tag}.npy"));
+        let n_param = shape[1];
+        assert_eq!(shape, [3, n_param, n], "b_shares_{tag}.npy's shape");
+        let (mut cas_z, mut gamma) = (vec![0.0; n * count], vec![0.0; n * count]);
+        for c in 0..n {
+            for q in 0..m {
+                for pp in q + 1..m {
+                    if let Some(at) = pairs.position(pp, q) {
+                        cas_z[c * count + at] =
+                            shares[(n_param + at) * n + c] + shares[(2 * n_param + at) * n + c];
+                        gamma[c * count + at] = at_lambda.hats[c][pp + m * q];
+                    }
                 }
             }
         }
+        cas_parts::rows(&pairs, m, &p.multipliers.x, (&nr, &oo), (&cas_z, &gamma))
+    });
+    let at_tilde = multiplier_z.then(|| {
+        let sets = (
+            StringSet::new(a, w.electrons.0).expect("the α strings"),
+            StringSet::new(a, w.electrons.1).expect("the β strings"),
+        );
+        let half: Vec<f64> = (oo.iter().zip(&nr)).map(|(o, r)| o + 0.5 * r).collect();
+        let turn = cas_parts::frame_multipliers(
+            &pairs,
+            (m, nc, a),
+            &half,
+            &p.multipliers.z_o,
+            (&p.root, &[1.0], (&sets.0, &sets.1)),
+        );
+        let tilde: Vec<f64> = (lambda.iter().zip(turn)).map(|(l, t)| l + t).collect();
+        z_probe::probe_at(p, &tilde).a
+    });
+    [koo, at_tilde]
+}
+
+/// The parts named in `wanted` at `p`, in its order, each as
+/// [`assembly`] sums it (`nevpt2_cubic_assembly_device`'s "The parts",
+/// "The coordinates under SC"). Only the plans those parts come from run:
+/// `cas_probe`'s for `cas` or `z_terms`, `n_probe`'s for
+/// `skeleton_second`, `rotation` or `product`, `z_probe`'s at λ^C for
+/// `koo_rows` and at λ̃^C for `multiplier_z`, `zc_probe`'s for
+/// `multiplier_zc`; `e3` and `skeleton` are committed.
+///
+/// # Panics
+/// If a name is none of [`PARTS`], a probe's plan fails or a committed
+/// array is missing or misshapen.
+pub(crate) fn assembly_parts(p: &Point, wanted: &[&str]) -> Vec<Vec<f64>> {
+    let at = |name: &str| {
+        (PARTS.iter().position(|part| *part == name))
+            .unwrap_or_else(|| panic!("{name} is no part of the assembly"))
+    };
+    let mut asked = [false; PARTS.len()];
+    for name in wanted {
+        asked[at(name)] = true;
     }
-    let koo = cas_parts::rows(&pairs, m, &p.multipliers.x, (&nr, &oo), (&cas_z, &gamma));
+    let wants = |name: &str| asked[at(name)];
+    let mut parts: [Option<Vec<f64>>; PARTS.len()] = Default::default();
 
-    let (_, zcx) = read(&format!("zcx_{tag}.npy"));
-    let zc = multiplier_zc::probe_at(p, &zcx).a;
+    if wants("e3") {
+        parts[at("e3")] = Some(k3(p, "k3_relaxed").0);
+    }
+    if wants("skeleton") {
+        parts[at("skeleton")] = Some(k3(p, "k3_adjoint").0);
+    }
+    if wants("cas") || wants("z_terms") {
+        let [cas, z_terms] = cas_probe::probe_at(p).parts;
+        parts[at("cas")] = Some(cas);
+        parts[at("z_terms")] = Some(z_terms);
+    }
+    if ["skeleton_second", "rotation", "product"]
+        .into_iter()
+        .any(wants)
+    {
+        let [skeleton_second, rotation, product] = n_probe_parts(p);
+        parts[at("skeleton_second")] = Some(skeleton_second);
+        parts[at("rotation")] = Some(rotation);
+        parts[at("product")] = Some(product);
+    }
+    let [koo, at_tilde] = z_parts(p, wants("koo_rows"), wants("multiplier_z"));
+    parts[at("koo_rows")] = koo;
+    parts[at("multiplier_z")] = at_tilde;
+    if wants("multiplier_zc") {
+        let (_, zcx) = read(&format!("zcx_{}.npy", scheme(p)));
+        parts[at("multiplier_zc")] = Some(zc_probe::probe_at(p, &zcx).a);
+    }
 
-    let [cas, z_terms] = cas;
-    let [skeleton_second, rotation, product] = n_parts;
-    let mut parts = vec![
-        e3,
-        skeleton,
-        cas,
-        z_terms,
-        skeleton_second,
-        rotation,
-        product,
-        koo,
-        at_tilde.a,
-        zc,
-    ];
-    let mut bars = [e3_bar, skeleton_bar];
     if p.contraction == Contraction::Sc {
-        let mut proj = vec![0.0; n * n];
-        for x in 0..n {
-            let mut e = vec![0.0; n];
-            e[x] = 1.0;
-            for (y, v) in total::in_plane(p, &e).into_iter().enumerate() {
-                proj[y * n + x] = v;
-            }
-        }
+        let (n, proj) = (p.coordinates(), plane_projector(p));
         for (part, name) in parts.iter_mut().zip(PARTS) {
             if !["skeleton_second", "rotation", "product"].contains(&name) {
-                *part = projected(part, &proj, n);
+                *part = part.take().map(|t| projected(&t, &proj, n));
             }
         }
+    }
+    (wanted.iter())
+        .map(|name| parts[at(name)].clone().expect("its plan ran"))
+        .collect()
+}
+
+/// The parts at `p` and their sum (`nevpt2_cubic_assembly_device`'s "The
+/// parts").
+///
+/// # Panics
+/// If a probe's plan fails or a committed array is missing or misshapen.
+pub(crate) fn assembly(p: &Point) -> Assembly {
+    let n = p.coordinates();
+    let parts = assembly_parts(p, &PARTS);
+    let mut bars = [k3(p, "k3_relaxed").1, k3(p, "k3_adjoint").1];
+    if p.contraction == Contraction::Sc {
         // A bar through |P| on every index bounds the projected array's.
-        let abs: Vec<f64> = proj.iter().map(|x| x.abs()).collect();
+        let abs: Vec<f64> = (plane_projector(p).iter()).map(|x| x.abs()).collect();
         bars = bars.map(|b| projected(&b, &abs, n));
     }
-    let mut total = vec![0.0; n3];
+    let mut total = vec![0.0; n.pow(3)];
     let refs: Vec<&[f64]> = parts.iter().map(Vec::as_slice).collect();
     let (asymmetry, sum_rule) = accumulate(&refs, &mut total, n);
     Assembly {
