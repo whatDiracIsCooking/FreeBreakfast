@@ -237,10 +237,6 @@ impl Share<'_> {
         reason = "the manager's passes, the walk and the CI, the three parts' tenants, the \
                   integrals, the fit, the point, the active space, the columns and the accumulator"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "a coordinate's direction, transition and stacks, then the group's pass"
-    )]
     #[track_caller]
     pub fn lxxl(
         &mut self,
@@ -271,21 +267,234 @@ impl Share<'_> {
             count,
             dim,
             roots: nr,
+            ..
+        } = self.shape;
+        let lr = dim * nr;
+        let size = count + lr + nr * (nr - 1) / 2;
+        let pairs = Pairs::new(m, nc, a)?;
+        let from = Operands {
+            manager,
+            dims,
+            bases,
+            sets,
+            s_x,
+            h_x,
+            charges,
+            fit,
+            point,
+            active,
+        };
+        for z in run {
+            let column = &columns[z * size..][..size];
+            if column.iter().all(|&v| v == 0.0) {
+                continue;
+            }
+            self.directions(column, &mut along.h_vectors[..2 * lr]);
+            self.transitions(along, &from, held, walk, sigma)?;
+            self.rotated_focks(along, &from, held, walk, &pairs, column)?;
+            self.pass(along, &from, held, explicit, connection)?;
+            k2::split(z, &along.h_exy[..], into);
+        }
+        Ok(())
+    }
+
+    /// C S ± dc into `vectors`' two halves, dc the direction `column`'s CI
+    /// rows and Θ give.
+    fn directions(&self, column: &[f64], vectors: &mut [f64]) {
+        let super::Shape {
+            count,
+            dim,
+            roots: nr,
+            ..
+        } = self.shape;
+        let lr = dim * nr;
+        let (c, cs) = (&self.h_roots[..lr], &self.h_dc[..lr]);
+        // dc_r = ξ_r − Σ_s c_s (c_s · ξ_r) + Σ_s Θ_sr c_s, then C S ± dc.
+        let (plus, minus) = vectors.split_at_mut(lr);
+        plus.copy_from_slice(&column[count..count + lr]);
+        for r in 0..nr {
+            for s in 0..nr {
+                let c_s = &c[s * dim..][..dim];
+                let d_r = &mut plus[r * dim..][..dim];
+                let dot: f64 = c_s.iter().zip(&*d_r).map(|(x, y)| x * y).sum();
+                for (to, x) in d_r.iter_mut().zip(c_s) {
+                    *to -= dot * x;
+                }
+            }
+        }
+        let every = (0..nr).flat_map(|low| (low + 1..nr).map(move |high| (low, high)));
+        for ((low, high), value) in every.zip(&column[count + lr..]) {
+            for i in 0..dim {
+                plus[low * dim + i] += value * c[high * dim + i];
+                plus[high * dim + i] -= value * c[low * dim + i];
+            }
+        }
+        for ((p, q), x) in plus.iter_mut().zip(minus.iter_mut()).zip(cs) {
+            (*p, *q) = (x + *p, x - *p);
+        }
+    }
+
+    /// The transition RDMs between the two directions and their F^\[x\],
+    /// and both negated beside them.
+    fn transitions(
+        &self,
+        along: &mut Tenants<'_>,
+        from: &Operands<'_>,
+        held: &mut Held<'_>,
+        walk: &mut derivative::Tenants<'_>,
+        sigma: &mut Sigma<'_>,
+    ) -> Status {
+        let super::Shape {
+            m,
+            a,
+            dim,
+            roots: nr,
             n_atom,
             ..
         } = self.shape;
-        let (m2, a2, lr) = (m * m, a * a, dim * nr);
-        let (ga, stride) = (a2 + a.pow(4), 3 * n_atom * m2);
-        let size = count + lr + nr * (nr - 1) / 2;
-        let most = along.shape.atoms;
-        let pairs = Pairs::new(m, nc, a)?;
+        let (a2, lr) = (a * a, dim * nr);
+        let (ga, stride) = (a2 + a.pow(4), 3 * n_atom * m * m);
         let Tenants {
-            run: group,
             terms,
+            h_vectors,
+            h_transition,
+            h_fock,
+            ..
+        } = along;
+        let (plus, minus) = h_vectors[..2 * lr].split_at(lr);
+        let Focks {
+            transition: f_t,
+            negated: f_neg,
+            ..
+        } = focks(&mut h_fock[..4 * stride], stride);
+        let (t, t_neg) = h_transition[..2 * ga].split_at_mut(ga);
+        let (gamma, gamma2) = t.split_at_mut(a2);
+        terms.transition(
+            from.manager,
+            (from.dims, from.bases),
+            held,
+            (&mut *walk, &mut *sigma, from.sets),
+            (from.s_x, from.h_x),
+            from.fit.1,
+            from.point,
+            (from.point.c, Some(from.active)),
+            (&self.weights[..], plus, minus),
+            Transition {
+                gamma,
+                gamma2,
+                fock: &mut *f_t,
+            },
+        )?;
+        for (to, from) in t_neg.iter_mut().zip(&*t) {
+            *to = -from;
+        }
+        for (to, from) in f_neg.iter_mut().zip(&*f_t) {
+            *to = -from;
+        }
+        Ok(())
+    }
+
+    /// K_z from `column`'s pairs on gpu0, then F^\[x\] along it at each
+    /// sign's RDMs.
+    fn rotated_focks(
+        &mut self,
+        along: &mut Tenants<'_>,
+        from: &Operands<'_>,
+        held: &mut Held<'_>,
+        walk: &mut derivative::Tenants<'_>,
+        pairs: &Pairs,
+        column: &[f64],
+    ) -> Status {
+        let super::Shape {
+            m,
+            a,
+            count,
+            n_atom,
+            ..
+        } = self.shape;
+        let (m2, a2) = (m * m, a * a);
+        let (ga, stride) = (a2 + a.pow(4), 3 * n_atom * m2);
+        let most = along.shape.atoms;
+        let Tenants {
             packed,
             kappa,
             h_io,
-            h_vectors,
+            h_fock,
+            ..
+        } = along;
+        let Operands {
+            manager,
+            dims,
+            bases,
+            h_x,
+            fit,
+            point,
+            ..
+        } = *from;
+        let Focks {
+            plus: f_plus,
+            minus: f_minus,
+            ..
+        } = focks(&mut h_fock[..4 * stride], stride);
+        // K_z, then F^[x] along it at each sign's RDMs.
+        let mut io = home(h_io, "copies'");
+        io[..count].copy_from_slice(&column[..count]);
+        io = turn_read!(
+            held.gpu(GPU0)
+                .stream()
+                .upload(&mut part_mut(&mut *packed, 0, count), io)?
+        )?;
+        *h_io = Some(io);
+        pairs.unpack(held.gpu(GPU0), &*packed, &mut *kappa)?;
+        let k_z = part(&*kappa, 0, m2);
+        for (k, fock) in [&mut *f_plus, &mut *f_minus].into_iter().enumerate() {
+            let mut io = home(h_io, "RDMs' upload");
+            io[..ga].copy_from_slice(&self.h_rdms[k * ga..][..ga]);
+            io = turn_read!(
+                held.gpu(GPU0)
+                    .stream()
+                    .upload(&mut part_mut(&mut self.rdms, 0, ga), io)?
+            )?;
+            *h_io = Some(io);
+            let at = Point {
+                rdms: (part(&self.rdms, 0, a2), part(&self.rdms, a2, ga - a2)),
+                ..*point
+            };
+            for start in (0..n_atom).step_by(most) {
+                let end = (start + most).min(n_atom);
+                let n2 = dims.n_ao * dims.n_ao;
+                walk.fock_rotated(
+                    manager,
+                    (dims, bases),
+                    held,
+                    start..end,
+                    &h_x[3 * start * n2..3 * end * n2],
+                    fit.1,
+                    &at,
+                    k_z,
+                    &mut fock[3 * start * m2..3 * end * m2],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The group's pass at the two signs' densities and stacks, into the
+    /// host's `3 n_atom × 3 n_atom`.
+    fn pass(
+        &self,
+        along: &mut Tenants<'_>,
+        from: &Operands<'_>,
+        held: &mut Held<'_>,
+        explicit: &mut hessian_explicit::Tenants<'_>,
+        connection: &mut exy::Tenants<'_>,
+    ) -> Status {
+        let super::Shape { m, a, n_atom, .. } = self.shape;
+        let (m2, a2) = (m * m, a * a);
+        let (ga, stride) = (a2 + a.pow(4), 3 * n_atom * m2);
+        let Tenants {
+            run: group,
+            kappa,
             h_transition,
             h_fock,
             h_store,
@@ -293,135 +502,94 @@ impl Share<'_> {
             h_exy,
             ..
         } = along;
-        let (c, cs) = (&self.h_roots[..lr], &self.h_dc[..lr]);
-        for z in run {
-            let column = &columns[z * size..][..size];
-            if column.iter().all(|&v| v == 0.0) {
-                continue;
-            }
-            // dc_r = ξ_r − Σ_s c_s (c_s · ξ_r) + Σ_s Θ_sr c_s, then C S ± dc.
-            let (plus, minus) = h_vectors[..2 * lr].split_at_mut(lr);
-            plus.copy_from_slice(&column[count..count + lr]);
-            for r in 0..nr {
-                for s in 0..nr {
-                    let c_s = &c[s * dim..][..dim];
-                    let d_r = &mut plus[r * dim..][..dim];
-                    let dot: f64 = c_s.iter().zip(&*d_r).map(|(x, y)| x * y).sum();
-                    for (to, x) in d_r.iter_mut().zip(c_s) {
-                        *to -= dot * x;
-                    }
-                }
-            }
-            let every = (0..nr).flat_map(|low| (low + 1..nr).map(move |high| (low, high)));
-            for ((low, high), value) in every.zip(&column[count + lr..]) {
-                for i in 0..dim {
-                    plus[low * dim + i] += value * c[high * dim + i];
-                    plus[high * dim + i] -= value * c[low * dim + i];
-                }
-            }
-            for ((p, q), x) in plus.iter_mut().zip(minus.iter_mut()).zip(cs) {
-                (*p, *q) = (x + *p, x - *p);
-            }
-            let (f_plus, rest) = h_fock[..4 * stride].split_at_mut(stride);
-            let (f_minus, rest) = rest.split_at_mut(stride);
-            let (f_t, f_neg) = rest.split_at_mut(stride);
-            let (t, t_neg) = h_transition[..2 * ga].split_at_mut(ga);
-            let (gamma, gamma2) = t.split_at_mut(a2);
-            terms.transition(
-                manager,
-                (dims, bases),
-                held,
-                (&mut *walk, &mut *sigma, sets),
-                (s_x, h_x),
-                fit.1,
-                point,
-                (point.c, Some(active)),
-                (&self.weights[..], &*plus, &*minus),
-                Transition {
-                    gamma,
-                    gamma2,
-                    fock: &mut *f_t,
-                },
-            )?;
-            for (to, from) in t_neg.iter_mut().zip(&*t) {
-                *to = -from;
-            }
-            for (to, from) in f_neg.iter_mut().zip(&*f_t) {
-                *to = -from;
-            }
-            // K_z, then F^[x] along it at each sign's RDMs.
-            let mut io = home(h_io, "copies'");
-            io[..count].copy_from_slice(&column[..count]);
-            io = turn_read!(
-                held.gpu(GPU0)
-                    .stream()
-                    .upload(&mut part_mut(&mut *packed, 0, count), io)?
-            )?;
-            *h_io = Some(io);
-            pairs.unpack(held.gpu(GPU0), &*packed, &mut *kappa)?;
-            let k_z = part(&*kappa, 0, m2);
-            for (k, fock) in [&mut *f_plus, &mut *f_minus].into_iter().enumerate() {
-                let mut io = home(h_io, "RDMs' upload");
-                io[..ga].copy_from_slice(&self.h_rdms[k * ga..][..ga]);
-                io = turn_read!(
-                    held.gpu(GPU0)
-                        .stream()
-                        .upload(&mut part_mut(&mut self.rdms, 0, ga), io)?
-                )?;
-                *h_io = Some(io);
-                let at = Point {
-                    rdms: (part(&self.rdms, 0, a2), part(&self.rdms, a2, ga - a2)),
-                    ..*point
-                };
-                for start in (0..n_atom).step_by(most) {
-                    let end = (start + most).min(n_atom);
-                    let n2 = dims.n_ao * dims.n_ao;
-                    walk.fock_rotated(
-                        manager,
-                        (dims, bases),
-                        held,
-                        start..end,
-                        &h_x[3 * start * n2..3 * end * n2],
-                        fit.1,
-                        &at,
-                        k_z,
-                        &mut fock[3 * start * m2..3 * end * m2],
-                    )?;
-                }
-            }
-            let sign = |k: usize| {
-                (
-                    &self.h_rdms[k * ga..][..a2],
-                    &self.h_rdms[k * ga + a2..][..ga - a2],
-                )
-            };
-            let (t, t_neg) = h_transition[..2 * ga].split_at(ga);
-            let values = [
-                Weighted {
-                    density: FirstOrder::rotation(point.c, k_z, sign(0), t.split_at(a2)),
-                    fock: (&*f_plus, &*f_t),
-                    weights: (0.5, 0.5),
-                },
-                Weighted {
-                    density: FirstOrder::rotation(point.c, k_z, sign(1), t_neg.split_at(a2)),
-                    fock: (&*f_minus, &*f_neg),
-                    weights: (-0.5, -0.5),
-                },
-            ];
-            let exy = &mut h_exy[..];
-            group.build(
-                manager,
-                (dims, bases),
-                held,
-                (&mut *explicit, &mut *connection),
-                (point.h, s_x, charges),
-                fit,
-                (&mut h_store[..], &mut h_partner[..]),
-                &values,
-                exy,
-            )?;
-            k2::split(z, exy, into);
-        }
-        Ok(())
+        let Operands {
+            manager,
+            dims,
+            bases,
+            s_x,
+            charges,
+            fit,
+            point,
+            ..
+        } = *from;
+        let Focks {
+            plus: f_plus,
+            minus: f_minus,
+            transition: f_t,
+            negated: f_neg,
+        } = focks(&mut h_fock[..4 * stride], stride);
+        let k_z = part(&*kappa, 0, m2);
+        let sign = |k: usize| {
+            (
+                &self.h_rdms[k * ga..][..a2],
+                &self.h_rdms[k * ga + a2..][..ga - a2],
+            )
+        };
+        let (t, t_neg) = h_transition[..2 * ga].split_at(ga);
+        let values = [
+            Weighted {
+                density: FirstOrder::rotation(point.c, k_z, sign(0), t.split_at(a2)),
+                fock: (&*f_plus, &*f_t),
+                weights: (0.5, 0.5),
+            },
+            Weighted {
+                density: FirstOrder::rotation(point.c, k_z, sign(1), t_neg.split_at(a2)),
+                fock: (&*f_minus, &*f_neg),
+                weights: (-0.5, -0.5),
+            },
+        ];
+        let exy = &mut h_exy[..];
+        group.build(
+            manager,
+            (dims, bases),
+            held,
+            (&mut *explicit, &mut *connection),
+            (point.h, s_x, charges),
+            fit,
+            (&mut h_store[..], &mut h_partner[..]),
+            &values,
+            exy,
+        )
+    }
+}
+
+/// What [`Share::lxxl`]'s stages read of its caller, as it names them.
+#[derive(Clone, Copy)]
+struct Operands<'a> {
+    manager: &'a EriManager,
+    dims: &'a EriDims,
+    /// The orbital basis and the fit's, as the passes take them.
+    bases: (&'a BasisSet, &'a BasisSet),
+    /// The CI's two string sets, as the walk takes them.
+    sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    s_x: &'a [f64],
+    h_x: &'a [f64],
+    charges: &'a [PointCharge],
+    /// The fit's metric and M¹ on gpu0.
+    fit: (Part<'a, f64>, Part<'a, f64>),
+    point: &'a Point<'a>,
+    /// `(e_core, integrals)` at C.
+    active: (f64, &'a ActiveSpaceInto<'a>),
+}
+
+/// A coordinate's four F^\[x\] stacks on the host: at the plus and the
+/// minus sign's RDMs, at the transition's and that one negated.
+struct Focks<'a> {
+    plus: &'a mut [f64],
+    minus: &'a mut [f64],
+    transition: &'a mut [f64],
+    negated: &'a mut [f64],
+}
+
+/// `h_fock` cut into its four stacks of `stride` doubles.
+fn focks(h_fock: &mut [f64], stride: usize) -> Focks<'_> {
+    let (plus, rest) = h_fock.split_at_mut(stride);
+    let (minus, rest) = rest.split_at_mut(stride);
+    let (transition, negated) = rest.split_at_mut(stride);
+    Focks {
+        plus,
+        minus,
+        transition,
+        negated,
     }
 }
