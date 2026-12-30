@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import ModuleType
 from typing import NamedTuple
@@ -23,6 +24,14 @@ from .cargo import (
 from .case_runner import (
     Peaks,
 )
+from .cores import (
+    NightCores,
+    capped,
+    pin,
+    pytest_workers,
+    say_split,
+    split_cores,
+)
 from .coverage import (
     COVERAGE_FLOOR,
     coverage_floor_report,
@@ -31,6 +40,9 @@ from .coverage import (
     coverage_run,
     coverage_summary,
     members_dirs,
+)
+from .cross_backend import (
+    nightly_cross_backend,
 )
 from .pr import (
     run_cases,
@@ -47,11 +59,9 @@ from .shared import (
     NightlyError,
     _git,
     backend_of_preset,
-    lib,
     load_metrics,
     load_nightly_issue,
     report_dir_of,
-    run_captured,
     say,
     tree_rev,
     utc_now,
@@ -376,97 +386,6 @@ def nightly_cargo(
     return CargoNight(rc=rc, counts=counts, cases=cases, skips=skips, stats=stats)
 
 
-CROSS_BACKEND = REPO_ROOT / "devtools" / "cross-backend-check.sh"
-
-
-def nightly_cross_backend(
-    tag: str, backend: str, jobs: str, log: Path
-) -> tuple[int, str, dict]:
-    """The night's cross-backend compile: devtools/cross-backend-check.sh
-    for the backend the night's card is not, the one portability hole a
-    single-backend run cannot see (CLAUDE.md). Its status for the night (1
-    when the other backend does not compile, 0 when it does or could not
-    run), its summary-line field (`cross-backend=HIP:pass`, `:FAIL` or
-    `:skip`) and its record case. Exit 2, the check could not run, is a
-    skip named with its reason, never a pass. On the CUDA night the HIP
-    tree it leaves is then read by nightly_kernel_tidy, whose status and
-    field join these."""
-    other = "HIP" if backend.upper() == "CUDA" else "CUDA"
-    cmd = [str(CROSS_BACKEND), "-j", jobs]
-    say(f"{tag}: cross-backend: compiling the kernel libraries for {other}", log=log)
-    began = time.monotonic()
-    rc, lines = run_captured(cmd, dict(os.environ, CROSS_CHECK_BACKEND=other), log)
-    seconds = round(time.monotonic() - began, 1)
-    if rc == 0:
-        status, rc_night = "pass", 0
-        say(f"{tag}: cross-backend {other}: pass ({seconds} s)", log=log)
-    elif rc == 2:
-        status, rc_night = "skip", 0
-        why = next(
-            (x for x in reversed(lines) if x.startswith("cross-backend-check:")),
-            "no reason printed",
-        )
-        say(f"{tag}: cross-backend {other}: SKIPPED, could not run: {why}", log=log)
-    else:
-        status, rc_night = "fail", 1
-        say(f"{tag}: cross-backend {other}: FAILED (rc={rc}); its tail:", log=log)
-        for line in lines[-20:]:
-            say(f"{tag}:   {line}", log=log)
-    case = {
-        "name": f"devtools/cross-backend-check.sh::{other}",
-        "binary": "devtools/cross-backend-check.sh",
-        "status": status,
-        "seconds": seconds if status != "skip" else None,
-    }
-    field = f"  cross-backend={other}:{'FAIL' if status == 'fail' else status}"
-    if other == "HIP":
-        tidy_rc, tidy_field = nightly_kernel_tidy(
-            tag, jobs, log, compiled=status == "pass"
-        )
-        rc_night, field = rc_night or tidy_rc, field + tidy_field
-    return rc_night, field, case
-
-
-KERNEL_TIDY = REPO_ROOT / "devtools" / "kernel-tidy.sh"
-
-
-def nightly_kernel_tidy(
-    tag: str, jobs: str, log: Path, *, compiled: bool
-) -> tuple[int, str]:
-    """The night's naming check of the hand-written kernel sources
-    (docs/style.md, "Naming"): devtools/kernel-tidy.sh over the HIP tree the
-    cross-backend compile configured, CROSS_CHECK_BUILD_DIR, when it
-    `compiled`. Its status for the night (1 on a finding, 0 when there is
-    none or it could not run) and its summary-line field (`kernel-tidy=pass`,
-    `:FAIL` or `:skip`). Exit 2, and a tree that did not compile, is a skip
-    named with its reason, never a pass."""
-    if not compiled:
-        why = "the cross-backend compile did not pass, so its tree is not read"
-        say(f"{tag}: kernel-tidy: SKIPPED, could not run: {why}", log=log)
-        return 0, "  kernel-tidy=skip"
-    tree = REPO_ROOT / lib('printf %s "$CROSS_CHECK_BUILD_DIR"').stdout
-    say(f"{tag}: kernel-tidy: the hand-written kernels' names, from {tree}", log=log)
-    began = time.monotonic()
-    rc, lines = run_captured(
-        [str(KERNEL_TIDY), "--build-dir", str(tree), "-j", jobs], None, log
-    )
-    seconds = round(time.monotonic() - began, 1)
-    if rc == 0:
-        say(f"{tag}: kernel-tidy: pass ({seconds} s)", log=log)
-        return 0, "  kernel-tidy=pass"
-    if rc == 2:
-        why = next(
-            (x for x in reversed(lines) if x.startswith("kernel-tidy:")),
-            "no reason printed",
-        )
-        say(f"{tag}: kernel-tidy: SKIPPED, could not run: {why}", log=log)
-        return 0, "  kernel-tidy=skip"
-    say(f"{tag}: kernel-tidy: FAILED (rc={rc}); its tail:", log=log)
-    for line in lines[-20:]:
-        say(f"{tag}:   {line}", log=log)
-    return 1, "  kernel-tidy=FAIL"
-
-
 def nightly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
     """What `nightly --dry-run` prints: the night's phases, in nightly_run's
     order, and what each runs; under --only, the selected phases alone and
@@ -516,7 +435,9 @@ def night_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f"preset={preset}  card={backend}",
         "every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)",
         "1. pytest: the whole suite, slow included, each case under its timeout"
-        f" and the phase under its {PYTEST_DEADLINE:g} s deadline",
+        f" and the phase under its {PYTEST_DEADLINE:g} s deadline; beside the"
+        " cargo half, which starts with it, on cores apart from that half's,"
+        " to a log of its own appended to the night's",
         "2. cargo half: tiers 1 to 3 (cargo test over the"
         " link-free crates, cargo doc over every member), then tier 4 of every"
         f" crate (the tests under the {backend} card lock); slow cases"
@@ -529,7 +450,9 @@ def night_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         f" {'HIP' if backend.upper() == 'CUDA' else 'CUDA'}, the kernel libraries"
         " compiled for the backend the card is not; exit 2 (could not run) a"
         " named skip; then devtools/kernel-tidy.sh, the hand-written kernels'"
-        " names by clang-tidy from that HIP tree's compile commands",
+        " names by clang-tidy from that HIP tree's compile commands; after"
+        " pytest, on its cores and beside the cargo half as it is, to a log"
+        " of its own",
         "4. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's tier 4"
         f" under the {backend} card lock, every case unskipped, merged; the"
         " per-crate table held to devtools/coverage_floor.toml and appended to metrics"
@@ -580,11 +503,12 @@ class NightLeg(NamedTuple):
 
 
 def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
-    """The inner half, in the nightly checkout: pytest, then the cargo half
-    (its tier 4 under the card), the other backend's compile
-    (nightly_cross_backend), the coverage run (nightly_coverage), then the
-    record and the issue. Under --only, the selected phases alone,
-    then the summary line, marked reduced (run_fields)."""
+    """The inner half, in the nightly checkout: the cargo half (its tier 4
+    under the card) with pytest and then the other backend's compile
+    (nightly_cross_backend) beside it (legs_beside), the coverage run
+    (nightly_coverage), then the record and the issue. Under --only, the
+    selected phases alone, then the summary line, marked reduced
+    (run_fields)."""
     tag = "nightly"
     preset = args.preset or "default"
     backend = backend_of_preset(preset, cfg)
@@ -606,8 +530,9 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     metrics = load_metrics()
     started = utc_now()
 
-    # 1. Everything, unskipped: pytest, then the cargo half, whose tier 4
-    # takes the card by itself.
+    # 1. Everything, unskipped: the cargo half, whose tier 4 takes the card
+    # by itself, and beside it pytest and the cross-backend compile, which
+    # need none.
     if night.runs("pytest") or night.runs("cargo"):
         say(f"{tag}: every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)", log=log)
     if args.only is not None:
@@ -618,11 +543,8 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         )
     os.environ.pop("FREE_BREAKFAST_FAST_TESTS", None)
     night.results.mkdir(parents=True, exist_ok=True)
-    pytest = leg_pytest(night, metrics)
     peaks = Peaks(backend, night.results / "rss.jsonl", metrics)
-    cargo, cargo_leg = leg_cargo(night, peaks)
-    cross = leg_cross_backend(night)
-    coverage = leg_coverage(night, cargo.rc)
+    cargo, (pytest, cargo_leg, cross, coverage) = night_legs(night, metrics, peaks)
     legs = [pytest, cargo_leg, cross, coverage]
     rc = next((leg.rc for leg in legs if leg.rc), 0)
     failed = [line for leg in legs for line in leg.failed]
@@ -696,10 +618,14 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     return rc
 
 
-def leg_pytest(night: Night, metrics: ModuleType) -> NightLeg:
-    """The night's pytest leg: the whole suite (python_half), its fields
-    and failures (pytest_report) and its cases; on the HIP leg, the line
-    saying what that leg leaves to the CUDA one, and nothing run."""
+def night_legs(
+    night: Night, metrics: ModuleType, peaks: Peaks
+) -> tuple[CargoNight, tuple[NightLeg, NightLeg, NightLeg, NightLeg]]:
+    """The night's legs run: the cargo half in this thread, pytest and then
+    the cross-backend compile beside it in one of their own (legs_beside),
+    the two sides on cores apart (night_cores), then coverage, the card
+    the cargo half's and then its. The cargo half's own record, and the
+    legs in the summary's order: pytest, cargo, cross-backend, coverage."""
     tag, log = "nightly", night.log
     if night.backend == "hip":
         # The HIP leg: tier 4 alone. Everything else needs no HIP card and
@@ -710,12 +636,82 @@ def leg_pytest(night: Night, metrics: ModuleType) -> NightLeg:
             " CUDA leg's",
             log=log,
         )
+    cores = night_cores(night)
+    mine = os.sched_getaffinity(0)
+    beside_logs = [night.results / "pytest.log", night.results / "cross-backend.log"]
+    try:
+        with ThreadPoolExecutor(1, thread_name_prefix="nightly-beside") as pool:
+            beside = pool.submit(legs_beside, night, metrics, cores, beside_logs)
+            if cores is not None:
+                pin(cores.cargo, log)
+            cargo, cargo_leg = leg_cargo(night, peaks, cores)
+            pytest, cross = beside.result()
+    finally:
+        # The legs are over, or the night is dying of an error of its own:
+        # either way what the legs beside wrote joins the night's log.
+        if cores is not None:
+            pin(mine, log)
+        for path in beside_logs:
+            append_log(log, path)
+    coverage = leg_coverage(night, cargo.rc)
+    return cargo, (pytest, cargo_leg, cross, coverage)
+
+
+def night_cores(night: Night) -> NightCores | None:
+    """The night's cores split between the cargo half and the legs beside
+    it (split_cores), said in the log with each side's job count (say_split);
+    None, and nothing pinned, where the night runs one side alone (the HIP
+    leg, a reduced run of one side's phases) or has one core."""
+    one_side = not night.runs("cargo") or not (
+        night.runs("pytest") or night.runs("cross-backend")
+    )
+    if night.backend == "hip" or one_side:
+        return None
+    cores = split_cores(os.sched_getaffinity(0))
+    if cores is not None:
+        say_split(cores, night.jobs, night.cfg, night.log)
+    return cores
+
+
+def legs_beside(
+    night: Night, metrics: ModuleType, cores: NightCores | None, logs: list[Path]
+) -> tuple[NightLeg, NightLeg]:
+    """The legs that need no card, in a thread of their own while the cargo
+    half runs: pytest, then the cross-backend compile, each to a log of its
+    own (`logs`; the one log's byte offsets cannot interleave), the thread
+    and so every process of theirs pinned to `cores.beside`."""
+    pytest_log, cross_log = logs
+    if cores is not None:
+        pin(cores.beside, pytest_log)
+    pytest = leg_pytest(night, metrics, pytest_log, cores)
+    return pytest, leg_cross_backend(night, cross_log, cores)
+
+
+def append_log(log: Path, beside: Path) -> None:
+    """A beside leg's log, whole, onto the end of the night's, under a line
+    naming it; nothing of a leg that did not run."""
+    if not beside.is_file():
+        return
+    with log.open("ab") as out:
+        out.write(
+            f"--- nightly: {beside.name}, run beside the cargo half ---\n".encode()
+        )
+        text = beside.read_bytes()
+        out.write(text if text.endswith(b"\n") or not text else text + b"\n")
+
+
+def leg_pytest(
+    night: Night, metrics: ModuleType, log: Path, cores: NightCores | None = None
+) -> NightLeg:
+    """The night's pytest leg, to `log`: the whole suite (python_half), its
+    fields and failures (pytest_report) and its cases; beside the cargo
+    half (`cores`), with pytest_workers' count. Nothing on the HIP leg."""
+    tag = "nightly"
+    if night.backend == "hip" or not night.runs("pytest"):
         return NightLeg()
-    if not night.runs("pytest"):
-        return NightLeg()
-    mark = log.stat().st_size if log.is_file() else 0
-    rc = python_half(tag, night.cfg, log, night.results / "pytest.xml")
-    lines = pytest_lines(log, mark)
+    cfg = dict(night.cfg, JOBS=pytest_workers(night.cfg, cores))
+    rc = python_half(tag, cfg, log, night.results / "pytest.xml")
+    lines = pytest_lines(log)
     field, failed = pytest_report(tag, lines, log)
     cases = run_cases(metrics, night.results) or lines.cases()
     if rc:
@@ -728,11 +724,13 @@ def leg_pytest(night: Night, metrics: ModuleType) -> NightLeg:
     return NightLeg(rc, field, tuple(failed), tuple(cases))
 
 
-def leg_cargo(night: Night, peaks: Peaks) -> tuple[CargoNight, NightLeg]:
+def leg_cargo(
+    night: Night, peaks: Peaks, cores: NightCores | None = None
+) -> tuple[CargoNight, NightLeg]:
     """The night's cargo leg: nightly_cargo, without its link-free half on
-    the HIP leg, and what its log says it left unfinished
-    (cargo_unfinished_report). The half's own record, for cargo_summary and
-    the record's `build` and `tier4`, and the leg."""
+    the HIP leg, its jobs held to its side's `cores`, and what its log says
+    it left unfinished (cargo_unfinished_report). The half's own record,
+    for cargo_summary and the record's `build` and `tier4`, and the leg."""
     tag, log = "nightly", night.log
     if not night.runs("cargo"):
         cargo = CargoNight(rc=0, counts=Counts(), cases=[], skips=[], stats={})
@@ -742,7 +740,7 @@ def leg_cargo(night: Night, peaks: Peaks) -> tuple[CargoNight, NightLeg]:
         tag,
         night.cfg,
         night.preset,
-        night.jobs,
+        night.jobs if cores is None else capped(night.jobs, len(cores.cargo)),
         log,
         peaks,
         link_free=night.backend != "hip",
@@ -753,14 +751,15 @@ def leg_cargo(night: Night, peaks: Peaks) -> tuple[CargoNight, NightLeg]:
     return cargo, NightLeg(cargo.rc, field, tuple(failed), tuple(cargo.cases))
 
 
-def leg_cross_backend(night: Night) -> NightLeg:
-    """The night's cross-backend leg (nightly_cross_backend), the CUDA
-    leg's alone."""
+def leg_cross_backend(
+    night: Night, log: Path, cores: NightCores | None = None
+) -> NightLeg:
+    """The night's cross-backend leg (nightly_cross_backend), to `log`, the
+    CUDA leg's alone, its jobs held to its side's `cores`."""
     if night.backend == "hip" or not night.runs("cross-backend"):
         return NightLeg()
-    rc, field, case = nightly_cross_backend(
-        "nightly", night.backend, night.jobs, night.log
-    )
+    jobs = night.jobs if cores is None else capped(night.jobs, len(cores.beside))
+    rc, field, case = nightly_cross_backend("nightly", night.backend, jobs, log)
     return NightLeg(rc, field, (field.strip(),) if rc else (), (case,))
 
 
