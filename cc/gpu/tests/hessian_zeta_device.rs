@@ -436,7 +436,7 @@ struct Formed {
 /// The sigma's tenants, then ζ's and the store's on every GPU after them.
 fn laid(c: &Cut, f: &Formed) -> (Tenants, zeta::Tenants, store::Tenants) {
     let mut t = tenants(c, &f.phases);
-    let z = zeta::Tenants::new(c, &f.zeta, (&mut t.device, &mut t.pinned));
+    let z = zeta::Tenants::new(c, &f.zeta, &mut t.device, &mut t.pinned);
     let s = store::layout(c, &f.densities, &mut t.device, &mut t.pinned);
     (t, z, s)
 }
@@ -560,11 +560,21 @@ impl Step<Run> for Zeta {
             sigma.zeta(
                 held,
                 &rings,
-                (zeta, &mut on, zeta_work),
-                (&store_work.vv, &store_work.lad),
-                &case.h,
-                (&case.l1, &case.l2),
-                d,
+                zeta::Own {
+                    p: zeta,
+                    on: &mut on,
+                    work: zeta_work,
+                },
+                zeta::Along {
+                    vv: &store_work.vv,
+                    lad: &store_work.lad,
+                    h: &case.h,
+                    l: Vector {
+                        singles: &case.l1,
+                        doubles: &case.l2,
+                    },
+                    t_x: d,
+                },
                 got,
             )?;
         }
