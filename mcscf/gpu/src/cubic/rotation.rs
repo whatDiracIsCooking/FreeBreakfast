@@ -1,7 +1,8 @@
-//! Eq. elim's terms (`docs/casscf_cubic.md`, "Root rotations"): root I's
-//! eigenvalue of the equal-weight block's matrix ℍ to third order, from
-//! the first-order eigenvectors φ^x_Is. The two sums over the six
-//! orderings ([`sums`]), on the host,
+//! Computes the terms of eq. elim (`docs/casscf_cubic.md`, "Root
+//! rotations"): root I's eigenvalue of the equal-weight block's matrix ℍ to
+//! third order, from the first-order eigenvectors φ^x_Is.
+//!
+//! The two sums over the six orderings ([`sums`]), on the host,
 //!
 //! ```text
 //! block:      Σ_perm Σ_{s,s′≠I} φ^x_Is ℍ^y_ss′ φ^z_Is′
@@ -63,10 +64,11 @@ use crate::third_derivative::{self, Rotations};
 use crate::zvector::rotating_pairs;
 use crate::{exy, hessian_explicit, home};
 
-/// The two sums (the module's equations) added into `(block, diagonal)`
-/// for root I `root` of `weights`, from ℍ^x (`coupling`) and φ^x (`phi`)
-/// in [`Block`](crate::root_rotation::Block)'s layouts. With no eliminated pair holding
-/// I both are left as they are.
+/// Adds the two sums (the module's equations) into `(block, diagonal)` for
+/// root I `root` of `weights`, from ℍ^x (`coupling`) and φ^x (`phi`) in
+/// [`Block`](crate::root_rotation::Block)'s layouts.
+///
+/// With no eliminated pair holding I both are left as they are.
 ///
 /// ```
 /// use fb_mcscf::cubic::rotation::sums;
@@ -162,21 +164,20 @@ struct Shape {
     atoms: usize,
 }
 
-/// [`second`]'s and [`coupling`]'s scratch on gpu0, the next tenants of
-/// the caller's
-/// layouts: the rotated explicit pass's
-/// ([`hessian_explicit::Spans::with_rotation`], first, where its
-/// manager's records go), the walk's ([`derivative::Spans`], runs of
-/// `most` atoms), the connection's with its rotation ([`exy::Spans`]),
-/// [`k2::Spans`], z_c's ([`sa_terms::Spans::with_z`]), [`k1::Spans`]
-/// and its operator's ([`third_derivative::Spans`]) and [`k0::Spans`],
-/// their columns at [`Rotations::Every`]; then on the device K = 0
-/// (`n_mo²`), ϑ and λ (`3 n_atom` columns each); pinned the columns'
-/// upload, ϑ, γ_T, Γ_T,
-/// F^\[x\]_T and the zero stack along K (`3 n_atom n_mo²` each), the
-/// explicit pass's store and partner (`n_aux n_occ n_mo` each), e^xy
-/// (`(3 n_atom)²`) and the products (`(3 n_atom)³`). A caller's own
-/// tenants go past [`Self::bytes`].
+/// Holds the layout of the scratch of [`second`] and [`coupling`] on gpu0,
+/// the next tenants of the caller's layouts.
+///
+/// In order: the rotated explicit pass's
+/// ([`hessian_explicit::Spans::with_rotation`], first, where its manager's
+/// records go), the walk's ([`derivative::Spans`], runs of `most` atoms),
+/// the connection's with its rotation ([`exy::Spans`]), [`k2::Spans`], z_c's
+/// ([`sa_terms::Spans::with_z`]), [`k1::Spans`] and its operator's
+/// ([`third_derivative::Spans`]) and [`k0::Spans`], their columns at
+/// [`Rotations::Every`]; then on the device K = 0 (`n_mo²`), ϑ and λ (`3
+/// n_atom` columns each); pinned the columns' upload, ϑ, γ_T, Γ_T, F^\[x\]_T
+/// and the zero stack along K (`3 n_atom n_mo²` each), the explicit pass's
+/// store and partner (`n_aux n_occ n_mo` each), e^xy (`(3 n_atom)²`) and the
+/// products (`(3 n_atom)³`). A caller's own tenants go past [`Self::bytes`].
 pub struct Spans {
     shape: Shape,
     bytes: (usize, usize),
@@ -437,9 +438,10 @@ pub struct Inputs<'a> {
     pub phi: &'a [f64],
 }
 
-/// The second-order term (the module's) added into `into`, the
-/// `(3 n_atom)³` accumulator at `(x 3 n_atom + y) 3 n_atom + z`. On gpu0
-/// under the manager's lock and every GPU's, `sigma` and `sets` the
+/// Adds the second-order term (the module's) into `into`, the `(3 n_atom)³`
+/// accumulator at `(x 3 n_atom + y) 3 n_atom + z`.
+///
+/// On gpu0 under the manager's lock and every GPU's, `sigma` and `sets` the
 /// roots' CI tables. The manager is made at a least holding
 /// [`df_cubic::k2_least`](crate::df_cubic::k2_least)'s calls and
 /// [`EriManager::transform_least`] and
@@ -645,10 +647,13 @@ pub fn second(
     )
 }
 
-/// ℍ^xy_Is (the module's) written into `into`, `n_roots (3 n_atom)²` at
-/// `(s 3 n_atom + x) 3 n_atom + y`, at each root s whose pair with I is
-/// eliminated at the average's `weights` ([`rotating_pairs`]' rule), the
-/// other rows left as they are. As [`second`] runs, on its tenants.
+/// Writes ℍ^xy_Is (the module's) into `into` at each root s whose pair with
+/// I is eliminated.
+///
+/// `into` is `n_roots (3 n_atom)²` at `(s 3 n_atom + x) 3 n_atom + y`. The
+/// pairs are eliminated at the average's `weights` ([`rotating_pairs`]'
+/// rule), and the other rows are left as they are. As [`second`] runs, on
+/// its tenants.
 ///
 /// # Errors
 /// As [`second`]'s.

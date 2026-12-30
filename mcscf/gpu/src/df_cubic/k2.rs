@@ -83,13 +83,15 @@ const MOVED: usize = 12;
 /// along K_z and at T̄_z.
 const STACKS: usize = 3 + 2 * STENCIL.len();
 
-/// The `(device, pinned)` bytes of the ERI buffer [`k2`]'s manager calls
-/// take at their least, at `(n_mo, n_core, n_act)` orbitals over `n_gpus`
-/// GPUs: the derivative walk's ([`derivative::least`]), z_c's
-/// ([`sa_terms::least`]), the connection's ([`exy::least`]), the
-/// rotated explicit pass's ([`hessian_explicit::rotated_least`]) and the
-/// active space at a displaced C ([`EriManager::active_space_least`]).
-/// What the `eri` step makes the buffer at for a plan that calls it.
+/// Returns the `(device, pinned)` bytes of the ERI buffer that the manager
+/// calls of [`k2`] need at the least, at `(n_mo, n_core, n_act)` orbitals
+/// over `n_gpus` GPUs.
+///
+/// They are the derivative walk's ([`derivative::least`]), z_c's
+/// ([`sa_terms::least`]), the connection's ([`exy::least`]), the rotated
+/// explicit pass's ([`hessian_explicit::rotated_least`]) and the active
+/// space at a displaced C ([`EriManager::active_space_least`]). What the
+/// `eri` step makes the buffer at for a plan that calls it.
 ///
 /// ```
 /// use fb_integrals::df_eri::EriDims;
@@ -140,25 +142,27 @@ struct Shape {
     rotations: Rotations,
 }
 
-/// [`k2`]'s scratch on gpu0, the first tenants of the step's lease
-/// ([`Self::averaged`]'s past a caller's): the rotated explicit pass's ([`hessian_explicit::Spans::with_rotation`],
-/// first, where its manager's records go), the walk's with its rotation
-/// ([`derivative::Spans`], runs of `most` atoms), the connection's with
-/// its rotation ([`exy::Spans`]), [`cubic::k2::Spans`] and z_c's
-/// ([`sa_terms::Spans::with_z`], at root I's one-hot weights); then on
-/// the device λ^z's pairs, K (`n_mo²`), S^z (`n_ao²`), S^z C and τ^z
-/// (`n_mo²`); pinned the copies' host end, γ_T, Γ_T, the two F^\[x\]
-/// stacks (`3 n_atom n_mo²` each), the explicit pass's store and partner
-/// (`n_aux n_occ n_mo` each), e^xy (`(3 n_atom)²`) and λ^z's column at
-/// root I's one-hot layout. At a state average ([`Self::averaged`]), the
-/// average's z_c with its active space at a caller's orbitals
-/// ([`sa_terms::Spans::with_orbitals`], `2 n_roots` vectors), its K, γ_T,
-/// Γ_T and two stacks again; and the second-order values' (the module's):
-/// on the device K_z, the product's generator (`n_mo²` each), the
-/// displaced orbital sets (`12 n_ao n_mo`) and ḡ + T̄_λ; pinned the roots,
-/// the two directions and the vectors (`9 dim n_roots + 2 n_roots²`),
-/// ḡ + T̄_λ's upload end, T̄_z, T̄_λ and ½ g_st, and 19 stacks. A caller's
-/// own tenants go past [`Self::bytes`].
+/// Holds the layout of the scratch of [`k2`] on gpu0, the first tenants of
+/// the step's lease ([`Self::averaged`]'s go past a caller's).
+///
+/// In order: the rotated explicit pass's
+/// ([`hessian_explicit::Spans::with_rotation`], first, where its manager's
+/// records go), the walk's with its rotation ([`derivative::Spans`], runs of
+/// `most` atoms), the connection's with its rotation ([`exy::Spans`]),
+/// [`cubic::k2::Spans`] and z_c's ([`sa_terms::Spans::with_z`], at root I's
+/// one-hot weights); then on the device λ^z's pairs, K (`n_mo²`), S^z
+/// (`n_ao²`), S^z C and τ^z (`n_mo²`); pinned the copies' host end, γ_T,
+/// Γ_T, the two F^\[x\] stacks (`3 n_atom n_mo²` each), the explicit pass's
+/// store and partner (`n_aux n_occ n_mo` each), e^xy (`(3 n_atom)²`) and
+/// λ^z's column at root I's one-hot layout. At a state average
+/// ([`Self::averaged`]), the average's z_c with its active space at a
+/// caller's orbitals ([`sa_terms::Spans::with_orbitals`], `2 n_roots`
+/// vectors), its K, γ_T, Γ_T and two stacks again; and the second-order
+/// values' (the module's): on the device K_z, the product's generator
+/// (`n_mo²` each), the displaced orbital sets (`12 n_ao n_mo`) and ḡ + T̄_λ;
+/// pinned the roots, the two directions and the vectors (`9 dim n_roots + 2
+/// n_roots²`), ḡ + T̄_λ's upload end, T̄_z, T̄_λ and ½ g_st, and 19 stacks.
+/// A caller's own tenants go past [`Self::bytes`].
 pub struct K2Spans {
     shape: Shape,
     bytes: (usize, usize),
@@ -581,12 +585,13 @@ pub struct K2Average<'a> {
     pub zx: &'a [f64],
 }
 
-/// The group k = 2 (the module's) of the coordinates `run`, added into
-/// `into`, the `(3 n_atom)³` accumulator at `(x 3 n_atom + y) 3 n_atom +
-/// z`: runs that cover every coordinate once give the group. On gpu0 under
-/// the manager's lock and every GPU's, `sigma` and `sets` the roots' CI
-/// tables. The manager is made at a least holding [`k2_least`]. The spans
-/// are [`K2Spans::new`]'s.
+/// Adds the group k = 2 (the module's) of the coordinates `run` into `into`,
+/// the `(3 n_atom)³` accumulator at `(x 3 n_atom + y) 3 n_atom + z`.
+///
+/// Runs that cover every coordinate once give the group. On gpu0 under the
+/// manager's lock and every GPU's, `sigma` and `sets` the roots' CI tables.
+/// The manager is made at a least holding [`k2_least`]. The spans are
+/// [`K2Spans::new`]'s.
 ///
 /// # Errors
 /// The passes' (`Unsupported` for a basis past the derivative kernels,
@@ -726,13 +731,15 @@ pub fn k2_averaged(
     )
 }
 
-/// [`k2_averaged`]'s z terms alone, at the caller's z and z^x over
-/// [`K2Spans::averaged`]'s spans at any number of roots, one root of
-/// weight 1 included: the values 𝔡_{z^z} (`G^xy·z^z`) and, at a nonzero z,
-/// the second-order ones (`(A^xy z)·λ^z` with z's connection share
-/// 𝔡_z ∘ τ^z), no root I's ∂_λ 𝔡_I·λ^z or 𝔡_I ∘ τ^z. An all-zero z or
-/// coordinate's z^z adds nothing and runs no pass, so a caller takes z's
-/// terms and z^x's apart.
+/// Computes the z terms of [`k2_averaged`] alone, at the caller's z and z^x
+/// over [`K2Spans::averaged`]'s spans at any number of roots, one root of
+/// weight 1 included.
+///
+/// They are the values 𝔡_{z^z} (`G^xy·z^z`) and, at a nonzero z, the
+/// second-order ones (`(A^xy z)·λ^z` with z's connection share 𝔡_z ∘ τ^z),
+/// no root I's ∂_λ 𝔡_I·λ^z or 𝔡_I ∘ τ^z. An all-zero z or coordinate's z^z
+/// adds nothing and runs no pass, so a caller takes z's terms and z^x's
+/// apart.
 ///
 /// # Errors
 /// As [`k2_averaged`]'s.
@@ -806,12 +813,13 @@ pub fn k2_z(
     )
 }
 
-/// [`k2_z`]'s second-order stencil alone at its weights' magnitudes,
-/// |w_k| / h, each coordinate's block in magnitude: Σ_k |w_k / h| |V_k|
-/// elementwise to O(h), the stencil's summands, which cancel to
-/// [`k2_z`]'s share at about h⁻¹ times it. A caller's rounding bound on
-/// [`k2_z`] reads it (`docs/nevpt2_cubic.md`, "The bars"); at a zero z
-/// there is no stencil and it adds nothing.
+/// Computes the second-order stencil of [`k2_z`] alone at the magnitudes of
+/// its weights, |w_k| / h, each coordinate's block in magnitude.
+///
+/// It is Σ_k |w_k / h| |V_k| elementwise to O(h), the stencil's summands,
+/// which cancel to [`k2_z`]'s share at about h⁻¹ times it. A caller's
+/// rounding bound on [`k2_z`] reads it (`docs/nevpt2_cubic.md`, "The bars");
+/// at a zero z there is no stencil and it adds nothing.
 ///
 /// # Errors
 /// As [`k2_averaged`]'s.

@@ -71,10 +71,12 @@ struct Shape {
     own: usize,
 }
 
-/// [`Tenants::products`]' tenants of the caller's step scratch on gpu0:
-/// a run's h^z and τ^z (`3 own n_mo²` each), its B^z (`3 own n_aux
-/// n_mo²`), its covectors (`3 own` columns) and one column b; pinned, the
-/// covectors' read and b's upload.
+/// Holds the layout of the tenants [`Tenants::products`] lays in the
+/// caller's step scratch on gpu0.
+///
+/// On the device: a run's h^z and τ^z (`3 own n_mo²` each), its B^z (`3 own
+/// n_aux n_mo²`), its covectors (`3 own` columns) and one column b; pinned,
+/// the covectors' read and b's upload.
 pub struct Spans {
     shape: Shape,
     h: Span<f64>,

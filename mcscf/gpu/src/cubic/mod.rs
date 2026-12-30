@@ -1,8 +1,9 @@
-//! The CASSCF cubic force constants' passes, the third derivative of the
-//! CASSCF energy along the nuclear coordinates (`docs/casscf_cubic.md`,
-//! "The equations"): each tensor `(3 n_atom)³` in hartree/bohr³ at
-//! `(x 3 n_atom + y) 3 n_atom + z`, `x = 3 A + k`, the DF-RHF cubic's
-//! layout.
+//! Holds the passes of the CASSCF cubic force constants, the third
+//! derivative of the CASSCF energy along the nuclear coordinates
+//! (`docs/casscf_cubic.md`, "The equations").
+//!
+//! Each tensor is `(3 n_atom)³` in hartree/bohr³ at `(x 3 n_atom + y) 3
+//! n_atom + z`, `x = 3 A + k`, the DF-RHF cubic's layout.
 //!
 //! - [`densities`]: the first-order densities 𝔡^z k = 2 runs at, each a
 //!   generator on base RDMs plus transition RDMs.
