@@ -12,8 +12,8 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 
-use super::assembly::assemble;
-use super::device::{fock_carry, host, pair_symmetrized, read};
+use super::assembly::{Focks, Orbitals, assemble};
+use super::device::{Carry, fock_carry, host, pair_symmetrized, read};
 use super::{GPU0, Point, Rotation, Tenants};
 #[cfg(doc)]
 use super::{Spans, Stacks, least};
@@ -215,7 +215,7 @@ impl Tenants<'_> {
             *h_b = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
             let aa = part(into, q * a * nc, q * a2);
             let aa = if rotated {
-                pair_symmetrized(gpu, (q, a), &aa, pair)?;
+                pair_symmetrized(gpu, q, a, &aa, pair)?;
                 part(pair, 0, q * a2)
             } else {
                 aa
@@ -241,7 +241,18 @@ impl Tenants<'_> {
                 (part(&c, 0, n * nc), None, nc),
                 m1,
                 atoms.len(),
-                fock_carry((c, n, m, first), fi, (square, half), 1.0),
+                fock_carry(
+                    Carry {
+                        c,
+                        n,
+                        m,
+                        first,
+                        square: &mut *square,
+                        half: &mut *half,
+                    },
+                    fi,
+                    1.0,
+                ),
             )?;
         }
         let block = q * m * a;
@@ -252,7 +263,18 @@ impl Tenants<'_> {
             records,
             atoms.clone(),
             ((c_act, Some(part(right, 0, n * a)), a), m1, atoms.len()),
-            fock_carry((c, n, m, first), fa, (square, half), 0.0),
+            fock_carry(
+                Carry {
+                    c,
+                    n,
+                    m,
+                    first,
+                    square: &mut *square,
+                    half: &mut *half,
+                },
+                fa,
+                0.0,
+            ),
             ((c, m), (c_act, a)),
             part(&*b, 0, block),
             &mut part_mut(slab, 0, w * block),
@@ -378,7 +400,18 @@ impl Tenants<'_> {
                     ),
                     m1,
                     atoms.len(),
-                    fock_carry((c, n, m, first), gc, (square, half), beta),
+                    fock_carry(
+                        Carry {
+                            c,
+                            n,
+                            m,
+                            first,
+                            square: &mut *square,
+                            half: &mut *half,
+                        },
+                        gc,
+                        beta,
+                    ),
                 )?;
             }
             let gpu = held.gpu(GPU0);
@@ -421,7 +454,7 @@ impl Tenants<'_> {
                     let bx = part(&blocks, local * block, block);
                     let bx_aa = part(&bx, q * a * nc, q * a2);
                     let mut al_x = part_mut(&mut *al, x * m * a, m * a);
-                    pair_symmetrized(gpu, (q, a), &bx_aa, &mut *pair)?;
+                    pair_symmetrized(gpu, q, a, &bx_aa, &mut *pair)?;
                     gpu.gemm(
                         OP_N, OP_N, qi, a2i, a2i, 1.0, &*pair, qi, &gamma2, a2i, 0.0, &mut *yx, qi,
                     )?;
@@ -463,21 +496,22 @@ impl Tenants<'_> {
         let (d_fil, d_fal, d_al) = (host(e_fil), host(e_fal), host(e_al));
         let (k, g1) = (host(e_k), host(e_gamma));
         let (g1, f_x) = (&g1[..a2], &mut h_work[..m2]);
+        let orbitals = Orbitals { m, nc, a };
         for x in 0..w {
             let (sq, ma) = (x * m2..(x + 1) * m2, x * m * a..(x + 1) * m * a);
-            assemble(
-                (m, nc, a),
-                g1,
-                (&d_fi[sq.clone()], &d_fa[sq.clone()], &d_ax[ma.clone()]),
-                f_x,
-            );
+            let from = Focks {
+                fi: &d_fi[sq.clone()],
+                fa: &d_fa[sq.clone()],
+                act: &d_ax[ma.clone()],
+            };
+            assemble(orbitals, g1, from, f_x);
             let out = &mut fock_rotated[sq.clone()];
-            assemble(
-                (m, nc, a),
-                g1,
-                (&d_fil[sq.clone()], &d_fal[sq], &d_al[ma]),
-                out,
-            );
+            let from = Focks {
+                fi: &d_fil[sq.clone()],
+                fa: &d_fal[sq],
+                act: &d_al[ma],
+            };
+            assemble(orbitals, g1, from, out);
             for qq in 0..m {
                 for p in 0..m {
                     out[p + m * qq] += (0..m).map(|r| f_x[p + m * r] * k[qq + m * r]).sum::<f64>();

@@ -5,23 +5,46 @@
 use std::ops::Range;
 
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::PinnedScratch;
+use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::turn_read;
 
 use crate::{OP_N, OP_T, as_i32};
 
+/// What a derivative J/K's carry reads past its output.
+///
+/// C (`n_ao × n_mo`), the walk's first atom, and the carry's scratch: an
+/// `n_ao²` block and a congruence's half.
+pub(super) struct Carry<'r, 't> {
+    /// C on gpu0.
+    pub(super) c: Part<'r, f64>,
+    /// n_ao.
+    pub(super) n: usize,
+    /// n_mo.
+    pub(super) m: usize,
+    /// The first atom of the walk the blocks are numbered from.
+    pub(super) first: usize,
+    /// `J − ½ K` of one coordinate, `n_ao²`.
+    pub(super) square: &'r mut DeviceScratch<'t, f64>,
+    /// The congruence's half, `n_ao × n_mo`.
+    pub(super) half: &'r mut DeviceScratch<'t, f64>,
+}
+
 /// The carry of a derivative J/K: each coordinate's `Cᵀ (J − ½ K) C` into
 /// its block of `into`, added to it at `beta` 1.
 pub(super) fn fock_carry<'r>(
-    (c, n, m, first): (Part<'r, f64>, usize, usize, usize),
+    carry: Carry<'r, '_>,
     into: &'r mut impl DeviceSliceMut<f64>,
-    (square, half): (
-        &'r mut impl DeviceSliceMut<f64>,
-        &'r mut impl DeviceSliceMut<f64>,
-    ),
     beta: f64,
 ) -> impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status + 'r {
+    let Carry {
+        c,
+        n,
+        m,
+        first,
+        square,
+        half,
+    } = carry;
     let (n2, m2) = (n * n, m * m);
     move |gpu, run, j, k| {
         let ni = as_i32(n)?;
@@ -76,7 +99,8 @@ pub(super) fn read(
 /// transpose added, a column v at a time.
 pub(super) fn pair_symmetrized(
     gpu: &GpuResources,
-    (q, a): (usize, usize),
+    q: usize,
+    a: usize,
     from: &impl DeviceSlice<f64>,
     into: &mut impl DeviceSliceMut<f64>,
 ) -> Status {

@@ -15,7 +15,9 @@ use fb_core::error_handling::Status;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{DeviceSlice, GpuResources};
 
-use super::assembly::{Rows, assemble, respond};
+use super::assembly::{
+    Focks, Operator, Orbitals, Perturbed, Reference, Rows, SigmaTenants, assemble, respond,
+};
 use super::device::{host, read};
 use super::{Point, Stacks, Tenants};
 use crate::orbital_pairs::Pairs;
@@ -100,6 +102,9 @@ impl Tenants<'_> {
         let pairs = Pairs::new(m, nc, a)?;
         let count = pairs.count();
         let n_theta = rotating_pairs(point.weights).filter(|&p| p).count();
+        let orbitals = Orbitals { m, nc, a };
+        let (alpha, beta) = sets;
+        let mut operator = Operator { sigma, alpha, beta };
         let Tenants {
             products,
             sigma_scratch,
@@ -117,24 +122,39 @@ impl Tenants<'_> {
         let (zero, rest) = h_work.split_at_mut(m2.max(a4));
         let h_eff = &mut rest[..a2];
         zero.fill(0.0);
+        let reference = Reference {
+            point,
+            roots,
+            pairs: &pairs,
+            orbitals,
+        };
+        let mut tenants = SigmaTenants {
+            products,
+            sigma_scratch,
+            h_io,
+            h_products,
+            h_eff,
+        };
         for x in 0..h1.len() / m2 {
             let h_f = &h1[x * m2..(x + 1) * m2];
             let fock = &mut out.fock[x * m2..(x + 1) * m2];
-            assemble(
-                (m, nc, a),
-                &g1[..a2],
-                (h_f, &zero[..m2], &zero[..m * a]),
-                fock,
-            );
+            let from = Focks {
+                fi: h_f,
+                fa: &zero[..m2],
+                act: &zero[..m * a],
+            };
+            assemble(orbitals, &g1[..a2], from, fock);
             respond(
                 gpu,
-                (&mut *sigma, sets),
-                (&mut *products, &mut *sigma_scratch),
-                (&mut *h_io, &mut *h_products),
-                (point, roots),
-                (&pairs, (m, nc, a)),
-                (fock, h_f, h_f, &zero[..a4]),
-                h_eff,
+                &mut operator,
+                &mut tenants,
+                &reference,
+                &Perturbed {
+                    f_t: fock,
+                    h_t: h_f,
+                    fi_t: h_f,
+                    eri_t: &zero[..a4],
+                },
                 Rows {
                     orbital: &mut out.rhs_orbital[x * count..(x + 1) * count],
                     ci: &mut out.rhs_ci[x * dim * nr..(x + 1) * dim * nr],
