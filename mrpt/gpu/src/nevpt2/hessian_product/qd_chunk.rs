@@ -400,6 +400,7 @@ pub(super) struct QdChunk<'r, 's, H> {
 
 impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> QdChunk<'_, '_, H> {
     /// The roots' overlaps, refused where two are not orthonormal.
+    #[track_caller]
     pub(super) fn orthonormal(&mut self) -> Result<Vec<f64>> {
         let (vectors, who) = (self.at.vector, self.at.who);
         qd_orthonormal(
@@ -413,6 +414,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> QdChunk<'_, '_, H> {
     }
 
     /// Each direction's generators' image u of its raw ċ, into its tenant.
+    #[track_caller]
     pub(super) fn generators(&mut self) -> Status {
         let vectors = self.at.vector;
         qd_generators(
@@ -429,6 +431,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> QdChunk<'_, '_, H> {
     /// (`partners`' ḣ and Ḃ, their generators `u`) into `value` and
     /// `tangents`, handed to the walk with their directions, one a
     /// direction in order; none where no direction is partnered.
+    #[track_caller]
     fn partner_tangents<'t>(
         &mut self,
         partners: Directions<'_>,
@@ -459,6 +462,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> QdChunk<'_, '_, H> {
     /// E\[W\]'s adjoint and its tangent along (ḣ, Ḃ, u) onto `fields`, the
     /// second walk along direction k given partner k of `partners`;
     /// returns [`qd_adjoint()`]'s result, each direction's report and ṗ.
+    #[track_caller]
     fn adjoint<W, V, T, R>(
         &mut self,
         fields: &mut Fields<'_, '_>,
