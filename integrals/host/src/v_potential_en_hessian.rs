@@ -827,8 +827,10 @@ pub(crate) const fn pair_len(natom: usize, nsph_a: usize, nsph_b: usize) -> usiz
 /// bra's and the ket's together. A primitive pair is skipped by the
 /// contracted form's bound, its block's largest value taken as one.
 pub(crate) fn potential_en_pair(
-    (a, va): (&GradientShell, &SolidHarmonics),
-    (b, vb): (&GradientShell, &SolidHarmonics),
+    a: &GradientShell,
+    va: &SolidHarmonics,
+    b: &GradientShell,
+    vb: &SolidHarmonics,
     charges: &[PointCharge],
     scratch: &mut PairScratch,
     out: &mut [f64],
@@ -911,14 +913,15 @@ pub(crate) fn potential_en_pair(
             }
         }
     }
-    to_spherical_blocks(cart, (va, vb), out);
+    to_spherical_blocks(cart, va, vb, out);
 }
 
 /// Each `ncart_a × ncart_b` block of `cart` carried to the solid harmonics,
 /// `U_a X U_bᵀ`, into the same block of `out`, `nsph_a × nsph_b`.
 pub(crate) fn to_spherical_blocks(
     cart: &[f64],
-    (va, vb): (&SolidHarmonics, &SolidHarmonics),
+    va: &SolidHarmonics,
+    vb: &SolidHarmonics,
     out: &mut [f64],
 ) {
     let (ncb, nsa, nsb) = (vb.ncart(), va.nsph(), vb.nsph());
