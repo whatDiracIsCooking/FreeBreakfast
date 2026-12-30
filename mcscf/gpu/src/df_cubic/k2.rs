@@ -1,14 +1,14 @@
 //! `casscf_cubic_response`'s group k = 2 (`docs/casscf_cubic.md`, "A
 //! state average's root", "Steps"): `Σ_(xy|z) e^xy[𝔡^z]`, each coordinate
-//! z of a run the caller chooses [`cubic::k2`]'s E_xy at a run of values,
+//! z of a run the caller chooses [`cubic::k2`](crate::cubic::k2)'s E_xy at a run of values,
 //!
 //! | Value | Density | Weights | F^\[x\] stacks |
 //! |---|---|---|---|
-//! | ∂_λ 𝔡_I·λ^z | [`FirstOrder::rotation`] at K = λ^z's pairs on root I's RDMs, the transition RDMs of λ^z's CI part and Θ at root I's one-hot weights | (1, 1) | along K by [`derivative::Tenants::fock_rotated`], at the transition by [`sa_terms::Tenants::z_c`], both at root I's point |
-//! | 𝔡_{z^z}, a state average's | [`FirstOrder::rotation`] at K = z^z's pairs on the average's RDMs, the transition of z^z's CI part and Θ at the average's weights | (1, 1) | as the first, at the average's point |
-//! | 𝔡_I ∘ τ^z, τ^z = −½ S^z | [`FirstOrder::transformed`] on root I's RDMs | (1, 0) | none: explicit-only |
+//! | ∂_λ 𝔡_I·λ^z | [`FirstOrder::rotation`](crate::cubic::densities::FirstOrder::rotation) at K = λ^z's pairs on root I's RDMs, the transition RDMs of λ^z's CI part and Θ at root I's one-hot weights | (1, 1) | along K by [`derivative::Tenants::fock_rotated`], at the transition by [`sa_terms::Tenants::z_c`], both at root I's point |
+//! | 𝔡_{z^z}, a state average's | [`FirstOrder::rotation`](crate::cubic::densities::FirstOrder::rotation) at K = z^z's pairs on the average's RDMs, the transition of z^z's CI part and Θ at the average's weights | (1, 1) | as the first, at the average's point |
+//! | 𝔡_I ∘ τ^z, τ^z = −½ S^z | [`FirstOrder::transformed`](crate::cubic::densities::FirstOrder::transformed) on root I's RDMs | (1, 0) | none: explicit-only |
 //!
-//! then [`cubic::k2::split`] into the group's `(3 n_atom)³` accumulator.
+//! then [`cubic::k2::split`](crate::cubic::k2::split) into the group's `(3 n_atom)³` accumulator.
 //! State-specific, the run is the first and third values. The second value
 //! is the moved term `2⟨F[I^(xy)], τ^z⟩` of eq. exyz, which counts here,
 //! not in k = 3 (the page's decisions). F^\[x\] along λ^z is recomputed a
@@ -16,7 +16,7 @@
 //! F^\[x\] at the base only.
 //!
 //! **At a nonzero z**, a state average's run adds ∂_λ 𝔡_z·λ^z and
-//! 𝔡_z ∘ τ^z, the values of [`cubic::densities`]' second-order table at
+//! 𝔡_z ∘ τ^z, the values of [`cubic::densities`](crate::cubic::densities)' second-order table at
 //! K_λ = λ^z's pairs and K_z = z's, ḡ the average's RDMs, T̄_λ and T̄_z the
 //! transitions of λ^z's and z's CI rows and Θ at the average's weights:
 //!
@@ -47,28 +47,27 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Status;
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::device::{Part, part, part_mut};
+use fb_core_gpu::device::{Part, part};
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::v_potential_en::PointCharge;
-use fb_recipes::congruence;
 
-use crate::cubic::densities::{FirstOrder, STENCIL};
-use crate::cubic::k2::Weighted;
-use crate::cubic::{self};
+use crate::cubic::densities::STENCIL;
 use crate::derivative::{self, Point};
 use crate::orbital_pairs::Pairs;
-use crate::sa_terms::{self, Transition};
-use crate::third_derivative::Rotations;
-use crate::{OP_N, OP_T, exy, hessian_explicit, home};
+use crate::{exy, hessian_explicit, sa_terms};
 
 mod second;
 mod spans;
+mod stages;
 
-use second::{Coordinate, Passes, at_weights, direction, fock_along, rotate, second_order};
+use second::{Passes, fock_along};
 use spans::Shape;
 pub use spans::{K2Spans, K2Tenants};
+use stages::{
+    Filled, Fixed, GroupPass, Parts, average_transition, connection_generator, generator,
+    group_pass, own_transition, second_arrays, values, z_part,
+};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
@@ -228,12 +227,20 @@ pub fn k2(
     into: &mut [f64],
 ) -> Status {
     body(
-        manager,
-        dims,
-        held,
-        (tenants, sigma, sets),
-        input,
-        (None, true, false),
+        Entry {
+            manager,
+            dims,
+            held,
+            tenants,
+            sigma,
+            sets,
+            input,
+        },
+        &Terms {
+            average: None,
+            own: true,
+            magnitude: false,
+        },
         run,
         into,
     )
@@ -305,12 +312,20 @@ pub fn k2_averaged(
     into: &mut [f64],
 ) -> Status {
     body(
-        manager,
-        dims,
-        held,
-        (tenants, sigma, sets),
-        input,
-        (Some(*average), true, false),
+        Entry {
+            manager,
+            dims,
+            held,
+            tenants,
+            sigma,
+            sets,
+            input,
+        },
+        &Terms {
+            average: Some(*average),
+            own: true,
+            magnitude: false,
+        },
         run,
         into,
     )
@@ -387,12 +402,20 @@ pub fn k2_z(
     into: &mut [f64],
 ) -> Status {
     body(
-        manager,
-        dims,
-        held,
-        (tenants, sigma, sets),
-        input,
-        (Some(*average), false, false),
+        Entry {
+            manager,
+            dims,
+            held,
+            tenants,
+            sigma,
+            sets,
+            input,
+        },
+        &Terms {
+            average: Some(*average),
+            own: false,
+            magnitude: false,
+        },
         run,
         into,
     )
@@ -467,74 +490,72 @@ pub fn k2_z_magnitude(
     into: &mut [f64],
 ) -> Status {
     body(
-        manager,
-        dims,
-        held,
-        (tenants, sigma, sets),
-        input,
-        (Some(*average), false, true),
+        Entry {
+            manager,
+            dims,
+            held,
+            tenants,
+            sigma,
+            sets,
+            input,
+        },
+        &Terms {
+            average: Some(*average),
+            own: false,
+            magnitude: true,
+        },
         run,
         into,
     )
 }
 
-/// [`k2`]'s, [`k2_averaged`]'s, [`k2_z`]'s and [`k2_z_magnitude`]'s body,
-/// `average` the latter three's, root I's own values with `own`, the
-/// stencil's magnitudes alone with `magnitude`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the manager, the guards, the tenants and the CI, the inputs, the run and the accumulator"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "a coordinate's values, then the group's pass"
-)]
+/// What the four entries hand [`body`]: the manager and its guards, the
+/// tenants, the CI tables and the inputs.
+struct Entry<'p, 'h, 't, 's, 'd, 'i> {
+    manager: &'p EriManager,
+    dims: &'p EriDims,
+    held: &'p mut Held<'h>,
+    tenants: &'p mut K2Tenants<'t>,
+    sigma: &'p mut Sigma<'s>,
+    sets: (&'p DeviceStringSet<'d>, &'p DeviceStringSet<'d>),
+    input: &'p K2Inputs<'i>,
+}
+
+/// Which values [`body`] runs: `average` [`k2_averaged`]'s, [`k2_z`]'s and
+/// [`k2_z_magnitude`]'s, root I's own values with `own`, the stencil's
+/// magnitudes alone with `magnitude`.
+struct Terms<'a> {
+    average: Option<K2Average<'a>>,
+    own: bool,
+    magnitude: bool,
+}
+
+/// [`k2`]'s, [`k2_averaged`]'s, [`k2_z`]'s and [`k2_z_magnitude`]'s body:
+/// z's part once, then each coordinate's stages in order and the group's
+/// pass over its values.
 #[track_caller]
 fn body(
-    manager: &EriManager,
-    dims: &EriDims,
-    held: &mut Held<'_>,
-    (tenants, sigma, sets): (
-        &mut K2Tenants<'_>,
-        &mut Sigma<'_>,
-        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
-    ),
-    input: &K2Inputs<'_>,
-    (average, own, magnitude): (Option<K2Average<'_>>, bool, bool),
+    entry: Entry<'_, '_, '_, '_, '_, '_>,
+    terms: &Terms<'_>,
     run: Range<usize>,
     into: &mut [f64],
 ) -> Status {
-    let K2Inputs {
-        basis: bases,
-        charges,
-        point,
-        active,
-        rdms,
-        fit,
-        first: (s_x, h_x),
-        lambda,
-    } = *input;
-    let tenants_shape = tenants.shape;
-    let Shape {
-        n,
-        m,
-        nc,
-        a,
-        count,
-        dim,
-        roots,
-        size,
-        atoms,
-        most,
-        rotations,
-        ..
-    } = tenants_shape;
+    let Entry {
+        manager,
+        dims,
+        held,
+        tenants,
+        sigma,
+        sets,
+        input,
+    } = entry;
+    let shape = tenants.shape;
     let K2Tenants {
         explicit,
         walk,
         connection,
         group,
-        terms,
+        terms: z_c,
         packed,
         kappa,
         overlap,
@@ -552,318 +573,122 @@ fn body(
         average: averaged,
         ..
     } = tenants;
-    let (n2, m2) = (n * n, m * m);
-    let pairs = Pairs::new(m, nc, a)?;
-    let layout = average.map_or(point.weights, |average| average.point.weights);
-    let head = count + dim * roots;
-    let (nm, lr, r2) = (n * m, dim * roots, roots * roots);
-    // z's part of the second-order values, the same at every coordinate:
-    // the roots, z's direction, c ± ½ A_z c, and K_z.
-    let second = match (average, averaged.as_mut()) {
-        (Some(average), Some(at)) if average.z.iter().any(|&v| v != 0.0) => {
-            let gpu = held.gpu(GPU0);
-            let ci = home(&mut at.h_ci, "roots' read");
-            let mut ci = turn_read!(gpu.stream().download(ci, &average.point.roots)?)?;
-            {
-                let (c, rest) = ci.split_at_mut(lr);
-                let (_, rest) = rest.split_at_mut(lr + r2);
-                let (d_z, rest) = rest.split_at_mut(lr);
-                let (theta_z, rest) = rest.split_at_mut(r2);
-                let (plus, rest) = rest.split_at_mut(lr);
-                direction(&average.z[count..], c, layout, rotations, d_z, theta_z);
-                plus.copy_from_slice(d_z);
-                rotate(c, theta_z, plus);
-                let minus = &mut rest[..lr];
-                for ((p, q), c) in plus.iter_mut().zip(minus.iter_mut()).zip(&*c) {
-                    (*p, *q) = (c + 0.5 * *p, c - 0.5 * *p);
-                }
-            }
-            let mut io = home(h_io, "copies'");
-            io[..count].copy_from_slice(&average.z[..count]);
-            io = turn_read!(
-                gpu.stream()
-                    .upload(&mut part_mut(&mut *packed, 0, count), io)?
-            )?;
-            *h_io = Some(io);
-            pairs.unpack(gpu, &*packed, &mut at.kappa_z)?;
-            at.h_ci = Some(ci);
-            true
-        }
-        _ => false,
+    let fixed = Fixed {
+        shape,
+        pairs: Pairs::new(shape.m, shape.nc, shape.a)?,
+        layout: terms
+            .average
+            .map_or(input.point.weights, |average| average.point.weights),
+        input,
+        average: terms.average,
+        own: terms.own,
+        magnitude: terms.magnitude,
     };
+    let mut passes = Passes {
+        manager,
+        dims,
+        bases: input.basis,
+        held,
+        walk,
+        sigma,
+        sets,
+        s_x: input.first.0,
+        h_x: input.first.1,
+        m1: input.fit.1,
+    };
+    let mut filled = Filled {
+        terms: z_c,
+        packed,
+        kappa,
+        overlap,
+        half,
+        tau,
+        h_io,
+        h_gamma,
+        h_gamma2,
+        h_fock_t,
+        h_fock_k,
+        h_column,
+        averaged: averaged.as_mut(),
+    };
+    let mut pass = GroupPass {
+        group,
+        explicit,
+        connection,
+        h_store,
+        h_partner,
+        h_exy,
+    };
+    let second = z_part(&mut *passes.held, &fixed, &mut filled)?;
     for z in run {
-        let column = &lambda[z * size..(z + 1) * size];
-        if own {
-            // λ^z at root I's one-hot layout: Θ at the pairs holding I, zero
-            // where the average's layout has none, and the rest dropped.
-            h_column[..head].copy_from_slice(&column[..head]);
-            let mut from = column[head..].iter();
-            let mut to = h_column[head..].iter_mut();
-            for (kept, one_hot) in rotations
-                .pairs(layout)
-                .zip(Rotations::Unequal.pairs(point.weights))
-            {
-                let theta = if kept { from.next().copied() } else { None };
-                if one_hot && let Some(slot) = to.next() {
-                    *slot = theta.unwrap_or(0.0);
-                }
-            }
-            // λ^z's transition at root I and F^[x]_T at it.
-            terms.z_c(
-                manager,
-                (dims, bases),
-                held,
-                (&mut *walk, &mut *sigma, sets),
-                (s_x, h_x),
-                fit.1,
-                point,
-                active,
-                &h_column[..],
-                Transition {
-                    gamma: &mut h_gamma[..],
-                    gamma2: &mut h_gamma2[..],
-                    fock: &mut h_fock_t[..],
-                },
-            )?;
-        }
-        // K = λ^z's pairs unpacked, and S^z up.
-        let mut io = home(h_io, "copies'");
-        io[..count].copy_from_slice(&column[..count]);
-        io = turn_read!(
-            held.gpu(GPU0)
-                .stream()
-                .upload(&mut part_mut(&mut *packed, 0, count), io)?
-        )?;
-        pairs.unpack(held.gpu(GPU0), &*packed, &mut *kappa)?;
-        io[..n2].copy_from_slice(&s_x[z * n2..(z + 1) * n2]);
-        io = turn_read!(
-            held.gpu(GPU0)
-                .stream()
-                .upload(&mut part_mut(&mut *overlap, 0, n2), io)?
-        )?;
-        *h_io = Some(io);
-        // τ^z = −½ Cᵀ S^z C.
-        congruence(
-            held.gpu(GPU0),
-            (m, n, n, m),
-            (OP_T, &point.c),
-            &part(&*overlap, 0, n2),
-            (OP_N, &point.c),
-            (-0.5, 0.0),
-            &mut part_mut(&mut *half, 0, n * m),
-            &mut part_mut(&mut *tau, 0, m2),
-        )?;
-        // F^[x] along K, a run of atoms at a time.
-        let kappa_z = part(&*kappa, 0, m2);
-        if own {
-            fock_along(
-                &mut Passes {
-                    manager,
-                    dims,
-                    bases,
-                    held: &mut *held,
-                    walk: &mut *walk,
-                    sigma: &mut *sigma,
-                    sets,
-                    s_x,
-                    h_x,
-                    m1: fit.1,
-                },
-                atoms,
-                most,
-                point,
-                kappa_z,
-                &mut h_fock_k[..],
-            )?;
-        }
-        // 𝔡_{z^z}: z^z's transition at the average and F^[x] at it and
-        // along z^z's K, at the average's point; without the root's own
-        // term, none at a zero z^z.
-        let first = average.filter(|average| {
-            own || average.zx[z * size..(z + 1) * size]
-                .iter()
-                .any(|&v| v != 0.0)
-        });
-        if let (Some(average), Some(at)) = (first, averaged.as_mut()) {
-            let column = &average.zx[z * size..(z + 1) * size];
-            at.terms.z_c(
-                manager,
-                (dims, bases),
-                held,
-                (&mut *walk, &mut *sigma, sets),
-                (s_x, h_x),
-                fit.1,
-                average.point,
-                active,
-                &at_weights(column, head, layout, rotations),
-                Transition {
-                    gamma: &mut at.h_gamma[..],
-                    gamma2: &mut at.h_gamma2[..],
-                    fock: &mut at.h_fock_t[..],
-                },
-            )?;
-            let mut io = home(h_io, "copies'");
-            io[..count].copy_from_slice(&column[..count]);
-            io = turn_read!(
-                held.gpu(GPU0)
-                    .stream()
-                    .upload(&mut part_mut(&mut *packed, 0, count), io)?
-            )?;
-            *h_io = Some(io);
-            pairs.unpack(held.gpu(GPU0), &*packed, &mut at.kappa)?;
-            fock_along(
-                &mut Passes {
-                    manager,
-                    dims,
-                    bases,
-                    held: &mut *held,
-                    walk: &mut *walk,
-                    sigma: &mut *sigma,
-                    sets,
-                    s_x,
-                    h_x,
-                    m1: fit.1,
-                },
-                atoms,
-                most,
-                average.point,
-                part(&at.kappa, 0, m2),
-                &mut at.h_fock_k[..],
-            )?;
-        }
-        // The second-order values' F^[x] stacks, RDMs and orbitals.
-        let mut h = 0.0;
-        if second && let (Some(average), Some(at)) = (average, averaged.as_mut()) {
-            let mut io = home(h_io, "τ's read");
-            io = turn_read!(held.gpu(GPU0).stream().download(io, &part(&*tau, 0, m2))?)?;
-            let norm = |x: &[f64]| x.iter().map(|v| v * v).sum::<f64>().sqrt();
-            let scale = std::f64::consts::SQRT_2 * norm(&column[..count]) + norm(&io[..m2]);
-            *h_io = Some(io);
-            h = if scale > 0.0 { STEP / scale } else { 0.0 };
-            second_order(
-                &mut Passes {
-                    manager,
-                    dims,
-                    bases,
-                    held: &mut *held,
-                    walk: &mut *walk,
-                    sigma: &mut *sigma,
-                    sets,
-                    s_x,
-                    h_x,
-                    m1: fit.1,
-                },
-                tenants_shape,
-                at,
-                input,
-                &average,
-                &Coordinate {
-                    column,
-                    kappa_lambda: kappa_z,
-                    tau: part(&*tau, 0, m2),
-                    h,
-                },
-            )?;
-        }
-        let rotation = Weighted {
-            density: FirstOrder::rotation(point.c, kappa_z, rdms, (&h_gamma[..], &h_gamma2[..])),
-            fock: (&h_fock_k[..], &h_fock_t[..]),
-            weights: (1.0, 1.0),
-        };
-        let moved = Weighted {
-            density: FirstOrder::transformed(point.c, part(&*tau, 0, m2), rdms),
-            fock: (&[], &[]),
-            weights: (1.0, 0.0),
-        };
-        let mut values = [moved; 5 + MOVED];
-        values[0] = rotation;
-        let mut len = if own { 2 } else { 0 };
-        let mut stencil = None;
-        if let (Some(average), Some(at)) = (average, averaged.as_ref()) {
-            if first.is_some() {
-                values[len] = Weighted {
-                    density: FirstOrder::rotation(
-                        average.point.c,
-                        part(&at.kappa, 0, m2),
-                        average.rdms,
-                        (&at.h_gamma[..], &at.h_gamma2[..]),
-                    ),
-                    fock: (&at.h_fock_k[..], &at.h_fock_t[..]),
-                    weights: (1.0, 1.0),
-                };
-                len += 1;
-            }
-            if second {
-                let ga = a * a + a.pow(4);
-                let rdm = |k: usize| {
-                    (
-                        &at.h_rdms[k * ga..][..a * a],
-                        &at.h_rdms[k * ga + a * a..][..ga - a * a],
-                    )
-                };
-                let stack = |k: usize| &at.h_stacks[k * 3 * atoms * m2..][..3 * atoms * m2];
-                let base = at.h_base.as_ref().expect("the CI side's base is home");
-                let (t_z, half) = (rdm(0), rdm(2));
-                let c = average.point.c;
-                let k_z = part(&at.kappa_z, 0, m2);
-                values[len] = Weighted {
-                    density: FirstOrder::rotation(c, k_z, (&base[..a * a], &base[a * a..ga]), half),
-                    fock: (stack(0), stack(2)),
-                    weights: (1.0, 1.0),
-                };
-                values[len + 1] = Weighted {
-                    density: FirstOrder::rotation(c, part(&at.product, 0, m2), average.rdms, half),
-                    fock: (stack(1), stack(2)),
-                    weights: (1.0, 1.0),
-                };
-                len += 2;
-                stencil = Some(len);
-                if h > 0.0 {
-                    let mut side = STENCIL.len();
-                    for (k, &(_, we, wc)) in STENCIL.iter().enumerate() {
-                        let (we, wc) = match magnitude {
-                            true => (we.abs(), wc.abs()),
-                            false => (we, wc),
-                        };
-                        let at_k = |j: usize| part(&at.moved, j * nm, nm);
-                        values[len] = Weighted {
-                            density: FirstOrder::rotation(at_k(k), k_z, average.rdms, t_z),
-                            fock: (stack(3 + k), stack(3 + STENCIL.len() + k)),
-                            weights: (0.0, wc / h),
-                        };
-                        len += 1;
-                        if we != 0.0 {
-                            values[len] = Weighted {
-                                density: FirstOrder::rotation(at_k(side), k_z, average.rdms, t_z),
-                                fock: (&[], &[]),
-                                weights: (we / h, 0.0),
-                            };
-                            side += 1;
-                            len += 1;
-                        }
-                    }
-                }
-            }
-        }
-        let start = if magnitude { stencil.unwrap_or(len) } else { 0 };
-        if len == start {
-            continue;
-        }
-        group.build(
-            manager,
-            (dims, bases),
-            held,
-            (&mut *explicit, &mut *connection),
-            (point.h, s_x, charges),
-            fit,
-            (&mut h_store[..], &mut h_partner[..]),
-            &values[start..len],
-            &mut h_exy[..],
-        )?;
-        if magnitude {
-            h_exy.iter_mut().for_each(|v| *v = v.abs());
-        }
-        cubic::k2::split(z, h_exy, into);
+        coordinate(&mut passes, &fixed, &mut filled, &mut pass, second, z, into)?;
     }
     Ok(())
+}
+
+/// Coordinate `z`'s stages in order and the group's pass over its values
+/// into `into`, the second-order values with `second`.
+#[track_caller]
+fn coordinate(
+    passes: &mut Passes<'_, '_, '_, '_, '_>,
+    fixed: &Fixed<'_>,
+    filled: &mut Filled<'_, '_>,
+    pass: &mut GroupPass<'_, '_>,
+    second: bool,
+    z: usize,
+    into: &mut [f64],
+) -> Status {
+    let Shape {
+        m,
+        size,
+        atoms,
+        most,
+        ..
+    } = fixed.shape;
+    let column = &fixed.input.lambda[z * size..(z + 1) * size];
+    if fixed.own {
+        own_transition(passes, fixed, filled, column)?;
+    }
+    generator(&mut *passes.held, fixed, filled, z, column)?;
+    connection_generator(&mut *passes.held, fixed, filled)?;
+    // F^[x] along K, a run of atoms at a time.
+    if fixed.own {
+        fock_along(
+            passes,
+            atoms,
+            most,
+            fixed.input.point,
+            part(&*filled.kappa, 0, m * m),
+            &mut filled.h_fock_k[..],
+        )?;
+    }
+    // 𝔡_{z^z}: without the root's own term, none at a zero z^z.
+    let first = fixed.average.filter(|average| {
+        fixed.own
+            || average.zx[z * size..(z + 1) * size]
+                .iter()
+                .any(|&v| v != 0.0)
+    });
+    if let Some(average) = first {
+        let column = &average.zx[z * size..(z + 1) * size];
+        average_transition(passes, fixed, filled, &average, column)?;
+    }
+    let h = match second {
+        true => second_arrays(passes, fixed, filled, column)?,
+        false => 0.0,
+    };
+    let parts = Parts {
+        first: first.is_some(),
+        second,
+        h,
+    };
+    let run = values(fixed, filled, &parts);
+    let start = match fixed.magnitude {
+        true => run.stencil.unwrap_or(run.len),
+        false => 0,
+    };
+    if run.len == start {
+        return Ok(());
+    }
+    group_pass(passes, fixed, pass, &run.values[start..run.len], z, into)
 }
