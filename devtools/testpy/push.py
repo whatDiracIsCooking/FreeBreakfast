@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .cargo import (
     CargoError,
+    Counts,
 )
 from .selection import (
     DiffError,
@@ -40,6 +41,7 @@ from .slow_cases import (
     push_baseline,
 )
 from .tier4 import (
+    Tier4Options,
     cargo_tier4,
 )
 
@@ -67,7 +69,7 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     rc = 0
     preset = None
     stats: dict = {}
-    counts = [0, 0, 0]
+    counts = Counts()
     started = utc_now()
     log = None
     if fires:
@@ -82,19 +84,14 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         commit, why = store_commit(args)
         if why:
             say(f"push: tier 4: the store is not read: {why}")
-        rc = cargo_tier4(
-            "push",
-            cfg,
-            preset,
-            files,
-            jobs,
-            log,
-            counts=counts,
-            stats=stats,
+        options = Tier4Options(
+            stats=True,
             store_commit=commit,
             baseline=push_baseline(cfg, preset, "push"),
             added=range_additions(dict(os.environ)),
         )
+        result = cargo_tier4("push", cfg, preset, files, jobs, log, options)
+        rc, counts, stats = result.rc, result.counts, result.stats
         if rc == 0 and "tier4" in stats:
             record_push(cfg, preset, started, stats, log)
     rev, _ = tree_rev()
@@ -237,7 +234,7 @@ def gate_status(
     files: list[str] | None,
     rc: int,
     stats: dict,
-    counts: list[int],
+    counts: Counts,
 ) -> tuple[str, str] | None:
     """The push gate's `tier4` status on `commit`, (state, description):
     `success` when tier 4 ran and passed or the push selected no crate
@@ -373,7 +370,7 @@ def post_gate_status(
     files: list[str] | None,
     rc: int,
     stats: dict,
-    counts: list[int],
+    counts: Counts,
     log: Path | None,
 ) -> None:
     """The push gate's `tier4` status (gate_status) posted on the pushed

@@ -51,11 +51,13 @@ from .shared import (
     run_captured,
     say,
     tree_rev,
+    utc_now,
 )
 from .slow_cases import (
     slow_report,
 )
 from .tier4 import (
+    Tier4Options,
     cargo_tier4,
 )
 from .timing_page import (
@@ -304,7 +306,7 @@ class CargoNight(NamedTuple):
     cases: list[dict]
     # The tier-4 cases reported ignored, as cargo_skips names them.
     skips: list[str]
-    # Tier 4's `build` and `tier4` for the record (cargo_tier4's `stats`),
+    # Tier 4's `build` and `tier4` for the record (cargo_tier4's result's `stats`),
     # each absent where tier 4 did not get that far.
     stats: dict
 
@@ -349,20 +351,11 @@ def nightly_cargo(
             tag, jobs, log, fast=False, counts=counts, cases=cases, peaks=peaks
         )
     if rc == 0:
-        rc = cargo_tier4(
-            tag,
-            cfg,
-            preset,
-            None,
-            jobs,
-            log,
-            fast=False,
-            counts=counts,
-            cases=cases,
-            skips=skips,
-            peaks=peaks,
-            stats=stats,
-        )
+        options = Tier4Options(fast=False, cases=True, peaks=peaks, stats=True)
+        tier4 = cargo_tier4(tag, cfg, preset, None, jobs, log, options)
+        rc, skips, stats = tier4.rc, tier4.skips, tier4.stats
+        counts = [c + t for c, t in zip(counts, tier4.counts, strict=True)]
+        cases += tier4.cases
     else:
         say(f"{tag}: tier 4 not run -- tiers 1 to 3 failed", log=log)
     return CargoNight(rc, counts, cases, skips, stats)
@@ -563,7 +556,7 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     results = log.with_suffix(".results")
     say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
     metrics = load_metrics()
-    started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    started = utc_now()
 
     # 1. Everything, unskipped: pytest, then the cargo half, whose tier 4
     # takes the card by itself.
@@ -669,7 +662,7 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
             kind="nightly",
             host=metrics.host_name(cfg["METRICS_HOST"]),
             started=started,
-            finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            finished=utc_now(),
             commit=_git(REPO_ROOT, "rev-parse", "HEAD"),
             backend=backend,
             preset=preset,
@@ -776,7 +769,7 @@ def nightly_coverage(
     if cargo_rc:
         say(f"{tag}: coverage not run -- the cargo half failed", log=log)
         return 0, "  coverage=none", []
-    started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    started = utc_now()
     run = coverage_run(tag, cfg, preset, None, jobs, log)
     field = coverage_summary(run)
     if not run.crates:
@@ -792,7 +785,7 @@ def nightly_coverage(
             backend=backend_of_preset(preset, cfg),
             preset=preset,
             started=started,
-            finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            finished=utc_now(),
         )
         root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
         sha, where = metrics.append_coverage(

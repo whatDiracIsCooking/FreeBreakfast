@@ -5,10 +5,10 @@ tree.
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import os
 import time
 from pathlib import Path
+from types import ModuleType
 
 from .selection import (
     DiffError,
@@ -19,6 +19,7 @@ from .selection import (
 from .shared import (
     REPO_ROOT,
     auto_preset,
+    load_sibling,
     report_dir_of,
     say,
     tree_rev,
@@ -36,11 +37,7 @@ def nightly_warning(cfg: dict[str, str], tag: str) -> None:
     checkout's, where the nightly and the weekly write it, from any
     worktree."""
     try:
-        spec = importlib.util.spec_from_file_location(
-            "fbf_nightly_stale", REPO_ROOT / "devtools" / "nightly_stale.py"
-        )
-        stale = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(stale)
+        stale = load_sibling("nightly_stale")
         primary = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
         reports = primary / cfg["SLOW_TIER_REPORTS"]
         verdicts = [
@@ -64,7 +61,7 @@ def nightly_warning(cfg: dict[str, str], tag: str) -> None:
             say(f"{tag}: WARNING {gate}: {text}", err=True)
 
 
-def run_cases(metrics, results: Path) -> list[dict]:
+def run_cases(metrics: ModuleType, results: Path) -> list[dict]:
     """Every case pytest's JUnit report names. A report that is absent was
     not written (pytest did not run, or crashed), and adds nothing."""
     if (results / "pytest.xml").is_file():
@@ -99,7 +96,7 @@ def cmd_pr(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     rc = 0
     if fires:
         # --all, or a diff git cannot read: every crate's tier 4.
-        rc = cargo_tier4(tag, cfg, preset, None if args.all else files, jobs, log)
+        rc = cargo_tier4(tag, cfg, preset, None if args.all else files, jobs, log).rc
 
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = f"test.py pr {verdict}  rev={rev}  preset={preset}  stamp={stamp}"

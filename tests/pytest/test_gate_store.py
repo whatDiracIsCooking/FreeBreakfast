@@ -224,17 +224,16 @@ def _gate(
     monkeypatch.setattr(gates, "device_probe", lambda _build: (devices, seen))
     calls = Path(os.environ["FAKE_CARGO_LOG"])
     calls.write_text("")
-    stats: dict = {}
-    rc = gates.cargo_tier4(
+    result = gates.cargo_tier4(
         "push",
         {"GPU_HIP_PRESETS": "hip"},
         "hip",
         ["core/wwr/src/lib.rs"],
         "4",
         tmp_path / "t4.log",
-        stats=stats,
-        store_commit=_SHA,
+        gates.Tier4Options(stats=True, store_commit=_SHA),
     )
+    rc, stats = result.rc, result.stats
     runs = [c for c in calls.read_text().splitlines() if c.startswith("test")]
     return rc, runs, stats
 

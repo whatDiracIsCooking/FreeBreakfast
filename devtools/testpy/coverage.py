@@ -38,6 +38,7 @@ from .shared import (
     tree_rev_header,
 )
 from .tier4 import (
+    Tier4Calls,
     build_library,
     cargo_skips,
     tier4_tests,
@@ -421,9 +422,8 @@ def coverage_run(
     run = Tier4Run(0, [], [], "tier 4 not run", 0, 0.0)
     if linking:
         selected = [a for c in linking for a in ("-p", c)]
-        run = tier4_tests(
-            tag, cfg, backend, [*test, *selected], [*test, *selected], env, log
-        )
+        calls = Tier4Calls(env, [*test, *selected], [*test, *selected])
+        run = tier4_tests(tag, cfg, backend, calls, log)
         rows, totals = cargo_counts(run.lines)
         for row in rows:
             say(f"{tag}:   {row}", log=log)

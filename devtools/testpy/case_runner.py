@@ -9,8 +9,10 @@ import re
 import subprocess
 import sys
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import ModuleType
 
 from .shared import (
     REPO_ROOT,
@@ -55,7 +57,7 @@ class Peaks:
     tests hold their card whole, and a card no run holds shows what else
     uses it."""
 
-    def __init__(self, backend: str, rss_log: Path, metrics) -> None:
+    def __init__(self, backend: str, rss_log: Path, metrics: ModuleType) -> None:
         self.backend = backend
         self.rss_log = rss_log
         self.metrics = metrics
@@ -99,7 +101,7 @@ class Peaks:
             seen["peak_mib"] = max(seen["peak_mib"], card["used_mib"])
 
     @contextmanager
-    def sampling(self):
+    def sampling(self) -> Iterator[None]:
         """Sample the cards from entry to exit, from a thread."""
         stop = threading.Event()
 

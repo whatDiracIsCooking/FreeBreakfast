@@ -257,10 +257,11 @@ def _push(
     monkeypatch.setattr(gates, "changed_files", lambda _env: ["scf/gpu/src/diis.rs"])
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
 
-    def tier4(tag, cfg, preset, files, jobs, log, stats=None, **_k):
+    def tier4(tag, cfg, preset, files, jobs, log, options):
+        stats = {}
         if ran:
             stats.update(given if given is not None else _stats(tmp / "t4"))
-        return rc
+        return gates.Tier4Result(rc, stats=stats)
 
     given = stats
 
