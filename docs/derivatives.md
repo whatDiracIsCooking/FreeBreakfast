@@ -204,6 +204,14 @@ They are `fb_integrals::df_eri`'s, beside the manager that takes them; the ownin
 | `CoulombPair` | `(d, D)`: a fitted vector against an AO density, `Γᴶ += d ⊗ vec D` | `three_center`, `gradient_stores`, `hessian` |
 | `Store` | S, its left and right factors and its scale: a three-index store, fitted, or unfitted where `gradient_stores` fits it in place | `three_center`, `gradient_stores`, `hessian`, `cubic` |
 | `CrossSide` | A fitted store with its two factors and its one Coulomb pair: a side of the Hessian's cross terms | `hessian` |
+| `Bases` | The orbital basis and the aux basis of a pass | every derivative pass |
+| `GradientAt`, `StoresAt` | What a gradient pass is taken at: its densities and the host's store of its fitted pairs; its Coulomb pairs, the unfitted store and the store's partner | `gradient`; `gradient_stores` |
+| `RunDensity` | A store beside its Coulomb pairs, its slab a `SplitSlab`: one density of a shared pass | `three_center`, `three_center_run` |
+| `FitOf` | The stores and the partner of a fit, each part on gpu0 and part on the host | `fit` |
+| `GradientInto`, `ThreeCenterInto`, `HessianInto`, `CubicInto` | Where a pass leaves its terms on the host: the caller's slices, which it only writes | `gradient` and `gradient_stores`; `three_center`; `hessian`; `cubic` |
+| `Columns` | A caller's store's left and right columns | `three_center_fits`, `three_center_least`, `cubic_first_order_least` |
+| `PassSize` | What a pass is sized at: its densities and the depth of its ring | `gradient_fits`, `jk_densities`, `jk_least`, `active_space_least` |
+| `Past` | The bytes at the start of a scratch's regions that are another tenant's | the `*_scratch` functions, `ResidentScratch::new` |
 
 - **Factors or stores, never both.** Each call takes one form, so a pass
   walks the derivative integrals once. A method with a non-separable

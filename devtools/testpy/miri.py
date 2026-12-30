@@ -14,6 +14,7 @@ from .cargo import (
     Counts,
     cargo_counts,
     cargo_env,
+    cargo_lines_by_binary,
     cargo_query,
     link_free_crates,
     rust_nightly,
@@ -35,7 +36,6 @@ from .shared import (
     say,
 )
 from .tier4 import (
-    cargo_lines_by_binary,
     cargo_listed,
     cargo_skips,
 )

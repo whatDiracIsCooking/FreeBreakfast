@@ -560,19 +560,29 @@ def cmd_link_free() -> int:
     return rc
 
 
+def cargo_lines_by_binary(lines: list[str]) -> list[tuple[str, str]]:
+    """Each line of a cargo test run or listing beside the test binary it
+    falls under, named as cargo_binary names it; a binary's own `Running`
+    line is kept, under itself."""
+    out = []
+    name = "?"
+    for line in lines:
+        if m := CARGO_RUNNING.match(line):
+            name = cargo_binary(m)
+        out.append((name, line))
+    return out
+
+
 TEST_FAILED = re.compile(r"^test (.+?) \.\.\. FAILED$")
 
 
 def cargo_failed(lines: list[str]) -> list[str]:
     """Every case cargo test reported FAILED, as `<binary>: <case>`."""
-    failed = []
-    name = "?"
-    for line in lines:
-        if m := CARGO_RUNNING.match(line):
-            name = cargo_binary(m)
-        elif m := TEST_FAILED.match(line):
-            failed.append(f"{name}: {m.group(1)}")
-    return failed
+    return [
+        f"{name}: {m.group(1)}"
+        for name, line in cargo_lines_by_binary(lines)
+        if (m := TEST_FAILED.match(line))
+    ]
 
 
 def rust_nightly() -> str | None:
