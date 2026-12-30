@@ -257,14 +257,13 @@ pub struct Tenants<'a> {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "groups' and the Z terms': the manager's, the tenants and the operator, the point, the multipliers, the stacks and the parts"
+    reason = "its callers are outside this file group"
 )]
-#[expect(clippy::type_complexity, reason = "the host stacks, spelled out once")]
-#[track_caller]
 #[expect(
-    clippy::too_many_lines,
-    reason = "four parts over one walk of the coordinates, whose operator rows they share"
+    clippy::type_complexity,
+    reason = "its callers are outside this file group"
 )]
+#[track_caller]
 pub fn casscf(
     manager: &EriManager,
     dims: &EriDims,
@@ -279,144 +278,248 @@ pub fn casscf(
     (lambdas, kappa, shares, x_n): (&[f64], (&[f64], &[f64]), &[f64], &[f64]),
     into: [&mut [f64]; 4],
 ) -> Status {
-    let Tenants {
-        k2,
-        k10,
-        sigma,
-        explicit,
-        walk,
-        op: op_tenants,
-        connection,
-        terms,
-        multiplier,
-        coupled,
-        host,
-        shape,
-    } = tenants;
-    let (m, nc, a) = shape.orbitals;
+    let (m, nc, a) = tenants.shape.orbitals;
     let pairs = Pairs::new(m, nc, a)?;
-    let (n, m2, size) = (shape.n, m * m, z.len());
-    let (count, dim) = (pairs.count(), size - pairs.count());
-    let [cas, z_terms, koo, mz] = into;
-
-    #[expect(
-        clippy::disallowed_macros,
-        reason = "the null z^x groups takes, λ^x's shape"
-    )]
-    let zero = vec![0.0; input.lambda.len()];
-    cas_parts::groups(
+    let (size, count) = (z.len(), pairs.count());
+    let line = Line {
         manager,
         dims,
-        held,
-        (&mut *k2, &mut *k10, &mut *sigma, sets),
+        sets,
         input,
-        (z, &zero),
-        [cas, z_terms],
-    )?;
-
-    // The root on the host, for the frame multipliers.
-    let roots = part(&input.point.roots, 0, dim);
-    let end = home(host, "the root's");
-    let end = turn_read!(held.gpu(GPU0).stream().download(end, &roots)?)?;
-    let root = end[..dim].to_vec();
-    *host = Some(end);
-
-    // W^A's operator rows at λ^A, the coupled product's orbital rows.
-    #[expect(
-        clippy::disallowed_macros,
-        reason = "a packed-pairs column a coordinate"
-    )]
-    let mut gamma = vec![0.0; n * count];
-    for (lambda, rows) in lambdas.chunks(size).zip(gamma.chunks_mut(count)) {
-        let [x_o, x_c, y_o, y_c] = &mut *coupled;
-        let mut end = home(host, "the operator's");
-        end[..size].copy_from_slice(lambda);
-        let stream = held.gpu(GPU0).stream();
-        let end = turn_read!(stream.upload(&mut part_mut(x_o, 0, count), end)?)?;
-        let mut end = end;
-        end[..dim].copy_from_slice(&lambda[count..]);
-        let end = turn_read!(stream.upload(&mut part_mut(x_c, 0, dim), end)?)?;
-        *host = Some(end);
-        relaxed.apply_coupled(
-            held,
-            1,
-            (&part(x_o, 0, count), &part(x_c, 0, dim), &[]),
-            (
-                &mut part_mut(y_o, 0, count),
-                &mut part_mut(y_c, 0, dim),
-                &mut [],
-            ),
-        )?;
-        let end = home(host, "the operator's");
-        let end = turn_read!(
-            held.gpu(GPU0)
-                .stream()
-                .download(end, &part(y_o, 0, count))?
-        )?;
-        rows.copy_from_slice(&end[..count]);
-        *host = Some(end);
-    }
-    let rows = cas_parts::rows(&pairs, m, x_n, kappa, (shares, &gamma));
+        columns,
+        z,
+        lambdas,
+        kappa_nr: kappa.0,
+        kappa_oo: kappa.1,
+        pairs,
+        orbitals: (m, nc, a),
+        n: tenants.shape.n,
+        size,
+        count,
+        dim: size - count,
+    };
+    let [cas, z_terms, koo, mz] = into;
+    line.z_groups(held, tenants, [cas, z_terms])?;
+    let root = line.host_root(held, tenants)?;
+    let gamma = line.operator_rows(held, tenants, relaxed)?;
+    let rows = cas_parts::rows(&line.pairs, m, x_n, kappa, (shares, &gamma));
     koo.iter_mut().zip(rows).for_each(|(k, r)| *k += r);
+    line.multiplier_term(held, tenants, &root, mz)
+}
 
-    // The multiplier term at λ̃^C, a coordinate's frame turn at a time.
-    let point = input.point;
-    let bases = (dims, input.basis);
-    let (s_x, h_x) = input.first;
-    #[expect(clippy::disallowed_macros, reason = "one coordinate's n² block")]
-    let mut block = vec![0.0; n * n];
-    multiplier_z(
-        0..n,
-        &mut block,
-        |c, block| {
-            let half: Vec<f64> = (kappa.1[c * m2..][..m2].iter())
-                .zip(&kappa.0[c * m2..][..m2])
-                .map(|(o, r)| o + 0.5 * r)
-                .collect();
-            let mut tilde = cas_parts::frame_multipliers(
-                &pairs,
-                (m, nc, a),
-                &half,
-                &z[..count],
-                (&root, &ONE, (&shape.sets.0, &shape.sets.1)),
-            );
-            tilde
-                .iter_mut()
-                .zip(&lambdas[c * size..][..size])
-                .for_each(|(t, l)| *t += l);
-            let mut end = home(host, "the multiplier's");
-            end[..size].copy_from_slice(&tilde);
+/// What every stage of [`casscf`] reads: the manager's, the point and the
+/// operator's strings, the stacks the stages share and the extents.
+struct Line<'a> {
+    manager: &'a EriManager,
+    dims: &'a EriDims,
+    sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    input: &'a K2Inputs<'a>,
+    columns: &'a Columns<'a>,
+    z: &'a [f64],
+    lambdas: &'a [f64],
+    kappa_nr: &'a [f64],
+    kappa_oo: &'a [f64],
+    pairs: Pairs,
+    /// `(n_mo, n_core, n_act)`.
+    orbitals: (usize, usize, usize),
+    /// The coordinates.
+    n: usize,
+    /// z's length, a column of `lambdas`.
+    size: usize,
+    /// The packed pairs.
+    count: usize,
+    /// The root's determinants.
+    dim: usize,
+}
+
+impl Line<'_> {
+    /// Adds `cas` and `z_terms` onto `into` by [`cas_parts::groups`].
+    #[track_caller]
+    fn z_groups(
+        &self,
+        held: &mut Held<'_>,
+        tenants: &mut Tenants<'_>,
+        into: [&mut [f64]; 2],
+    ) -> Status {
+        let Tenants { k2, k10, sigma, .. } = tenants;
+        #[expect(
+            clippy::disallowed_macros,
+            reason = "the null z^x groups takes, λ^x's shape"
+        )]
+        let zero = vec![0.0; self.input.lambda.len()];
+        cas_parts::groups(
+            self.manager,
+            self.dims,
+            held,
+            (&mut *k2, &mut *k10, &mut *sigma, self.sets),
+            self.input,
+            (self.z, &zero),
+            into,
+        )
+    }
+
+    /// Reads the root onto the host, for the frame multipliers.
+    #[track_caller]
+    fn host_root(&self, held: &mut Held<'_>, tenants: &mut Tenants<'_>) -> Result<Vec<f64>> {
+        let (host, dim) = (&mut tenants.host, self.dim);
+        let roots = part(&self.input.point.roots, 0, dim);
+        let end = home(host, "the root's");
+        let end = turn_read!(held.gpu(GPU0).stream().download(end, &roots)?)?;
+        let root = end[..dim].to_vec();
+        *host = Some(end);
+        Ok(root)
+    }
+
+    /// Computes W^A's operator rows at λ^A, the coupled product's orbital
+    /// rows, a packed-pairs column a coordinate.
+    #[track_caller]
+    fn operator_rows(
+        &self,
+        held: &mut Held<'_>,
+        tenants: &mut Tenants<'_>,
+        relaxed: &mut RelaxedHessian<'_, '_>,
+    ) -> Result<Vec<f64>> {
+        let Tenants { coupled, host, .. } = tenants;
+        let (n, size, count, dim) = (self.n, self.size, self.count, self.dim);
+        #[expect(
+            clippy::disallowed_macros,
+            reason = "a packed-pairs column a coordinate"
+        )]
+        let mut gamma = vec![0.0; n * count];
+        for (lambda, rows) in self.lambdas.chunks(size).zip(gamma.chunks_mut(count)) {
+            let [x_o, x_c, y_o, y_c] = &mut *coupled;
+            let mut end = home(host, "the operator's");
+            end[..size].copy_from_slice(lambda);
+            let stream = held.gpu(GPU0).stream();
+            let end = turn_read!(stream.upload(&mut part_mut(x_o, 0, count), end)?)?;
+            let mut end = end;
+            end[..dim].copy_from_slice(&lambda[count..]);
+            let end = turn_read!(stream.upload(&mut part_mut(x_c, 0, dim), end)?)?;
+            *host = Some(end);
+            relaxed.apply_coupled(
+                held,
+                1,
+                (&part(x_o, 0, count), &part(x_c, 0, dim), &[]),
+                (
+                    &mut part_mut(y_o, 0, count),
+                    &mut part_mut(y_c, 0, dim),
+                    &mut [],
+                ),
+            )?;
+            let end = home(host, "the operator's");
             let end = turn_read!(
                 held.gpu(GPU0)
                     .stream()
-                    .upload(&mut part_mut(&mut *multiplier, 0, size), end)?
+                    .download(end, &part(y_o, 0, count))?
             )?;
+            rows.copy_from_slice(&end[..count]);
             *host = Some(end);
-            let mut op = ThirdDerivative::new(
-                manager,
-                (dims, input.basis.0),
-                held,
-                (point.c, point.h),
-                sets,
-                (part(&point.roots, 0, dim), &ONE),
-                part(&*multiplier, 0, size),
-                &mut *op_tenants,
-            )?;
-            terms.z_terms(
-                manager,
-                bases,
-                held,
-                (&mut *walk, &mut *sigma, sets),
-                (&mut *connection, &mut *explicit),
-                &mut op,
-                (s_x, h_x, input.charges),
-                input.fit,
-                point,
-                input.active,
-                (columns, &tilde),
-                block,
-            )
-        },
-        mz,
-    )
+        }
+        Ok(gamma)
+    }
+
+    /// Adds the multiplier term at λ̃^C onto `mz`, a coordinate's frame turn
+    /// at a time, `root` the root on the host.
+    #[track_caller]
+    fn multiplier_term(
+        &self,
+        held: &mut Held<'_>,
+        tenants: &mut Tenants<'_>,
+        root: &[f64],
+        mz: &mut [f64],
+    ) -> Status {
+        let n = self.n;
+        #[expect(clippy::disallowed_macros, reason = "one coordinate's n² block")]
+        let mut block = vec![0.0; n * n];
+        multiplier_z(
+            0..n,
+            &mut block,
+            |c, block| {
+                let tilde = self.lambda_tilde(c, &tenants.shape, root);
+                self.z_block(held, tenants, &tilde, block)
+            },
+            mz,
+        )
+    }
+
+    /// Computes λ̃^C at coordinate `c` on the host: λ^C and the frame
+    /// multipliers at κ_oo^C + ½ κ_nr^C.
+    fn lambda_tilde(&self, c: usize, shape: &Shape, root: &[f64]) -> Vec<f64> {
+        let (m, _, _) = self.orbitals;
+        let (m2, size) = (m * m, self.size);
+        let half: Vec<f64> = (self.kappa_oo[c * m2..][..m2].iter())
+            .zip(&self.kappa_nr[c * m2..][..m2])
+            .map(|(o, r)| o + 0.5 * r)
+            .collect();
+        let mut tilde = cas_parts::frame_multipliers(
+            &self.pairs,
+            self.orbitals,
+            &half,
+            &self.z[..self.count],
+            (root, &ONE, (&shape.sets.0, &shape.sets.1)),
+        );
+        tilde
+            .iter_mut()
+            .zip(&self.lambdas[c * size..][..size])
+            .for_each(|(t, l)| *t += l);
+        tilde
+    }
+
+    /// Writes the Z terms at one λ̃^C, `tilde`, into `block`: the upload of
+    /// λ̃^C, the operator there and [`sa_terms::Tenants::z_terms`].
+    #[track_caller]
+    fn z_block(
+        &self,
+        held: &mut Held<'_>,
+        tenants: &mut Tenants<'_>,
+        tilde: &[f64],
+        block: &mut [f64],
+    ) -> Status {
+        let Tenants {
+            sigma,
+            explicit,
+            walk,
+            op: op_tenants,
+            connection,
+            terms,
+            multiplier,
+            host,
+            ..
+        } = tenants;
+        let (input, size, dim) = (self.input, self.size, self.dim);
+        let point = input.point;
+        let (s_x, h_x) = input.first;
+        let mut end = home(host, "the multiplier's");
+        end[..size].copy_from_slice(tilde);
+        let end = turn_read!(
+            held.gpu(GPU0)
+                .stream()
+                .upload(&mut part_mut(&mut *multiplier, 0, size), end)?
+        )?;
+        *host = Some(end);
+        let mut op = ThirdDerivative::new(
+            self.manager,
+            (self.dims, input.basis.0),
+            held,
+            (point.c, point.h),
+            self.sets,
+            (part(&point.roots, 0, dim), &ONE),
+            part(&*multiplier, 0, size),
+            &mut *op_tenants,
+        )?;
+        terms.z_terms(
+            self.manager,
+            (self.dims, input.basis),
+            held,
+            (&mut *walk, &mut *sigma, self.sets),
+            (&mut *connection, &mut *explicit),
+            &mut op,
+            (s_x, h_x, input.charges),
+            input.fit,
+            point,
+            input.active,
+            (self.columns, tilde),
+            block,
+        )
+    }
 }
