@@ -36,6 +36,7 @@ from .case_runner import (
     case_runner_env,
 )
 from .gate_store import (
+    RunIdentity,
     cached_rows,
     crate_rows,
     gate_context,
@@ -366,17 +367,8 @@ def cargo_tier4(
         result.rc = 1
         return result
     if answers.keys and answers.store is not None:
-        store_run(
-            tag,
-            cfg,
-            backend,
-            options.fast,
-            answers.store,
-            options.store_commit,
-            crates,
-            run,
-            log,
-        )
+        identity = RunIdentity(backend, options.fast, options.store_commit)
+        store_run(tag, cfg, identity, answers.store, crates, run, log)
     return result
 
 
@@ -432,7 +424,7 @@ def store_answers(
     if options.store_commit:
         try:
             store = gate_store()
-            context = gate_context(cfg, backend, options.fast)
+            context = gate_context(cfg, backend, fast=options.fast)
             keys = gate_keys(crates, options.store_commit, context)
         except (
             CargoError,

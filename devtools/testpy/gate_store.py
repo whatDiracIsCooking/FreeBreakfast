@@ -11,6 +11,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from .cargo import (
     CargoError,
@@ -124,7 +125,7 @@ def gate_keys(
     return keys
 
 
-def gate_context(cfg: dict[str, str], backend: str, fast: bool) -> dict:
+def gate_context(cfg: dict[str, str], backend: str, *, fast: bool) -> dict:
     """What, beside the tree, a tier 4 pass depends on: the backend, the
     card's name and driver and the toolchain (the record's, metrics.probe),
     rustc's version, and FREE_BREAKFAST_FAST_TESTS. Raises ValueError when
@@ -236,20 +237,29 @@ def crate_rows(lines: list[str], crates: list[str]) -> list[str]:
     return rows
 
 
+class RunIdentity(NamedTuple):
+    """What names a tier 4 run in the store, beside its crates."""
+
+    # The run's backend, as gate_context takes it.
+    backend: str
+    # Whether FREE_BREAKFAST_FAST_TESTS was set, as gate_context takes it.
+    fast: bool
+    # The commit whose inputs key the run's crates (gate_keys).
+    commit: str
+
+
 def store_run(
     tag: str,
     cfg: dict[str, str],
-    backend: str,
-    fast: bool,
+    identity: RunIdentity,
     store: Path,
-    commit: str,
     crates: list[str],
     run: Tier4Run,
     log: Path,
 ) -> None:
     """A passed tier 4 run's crates written to the store (store_passes),
-    each with `commit`, the date and its counts, under its key as the run
-    left the build (the toolchain read once the CMake project is
+    each with `identity`'s commit, the date and its counts, under its key
+    as the run left the build (the toolchain read once the CMake project is
     configured, which a first build does after the lookup); nothing when
     wwr saw no device, whose pass proves nothing of a card, or when a test
     binary's crate cannot be told. Never in the gate's way: a store that
@@ -261,6 +271,7 @@ def store_run(
     if counts is None:
         say(f"{tag}: tier 4: not stored: a test binary's crate is unknown", log=log)
         return
+    commit = identity.commit
     date = utc_now()
     entries = {
         c: {
@@ -273,7 +284,8 @@ def store_run(
         for c in crates
     }
     try:
-        keys = gate_keys(crates, commit, gate_context(cfg, backend, fast))
+        context = gate_context(cfg, identity.backend, fast=identity.fast)
+        keys = gate_keys(crates, commit, context)
         store_passes(store, keys, entries)
     except (
         CargoError,
