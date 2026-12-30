@@ -223,7 +223,7 @@ impl Generator {
     }
 
     /// G^AB_st = Ξ^A_s·Ξ^B_t = ċ^A_s·ċ^B_t − Σ_u D^A_us D^B_ut.
-    fn g(&self, (a, b): (usize, usize), s: usize, t: usize) -> f64 {
+    fn g(&self, a: usize, b: usize, s: usize, t: usize) -> f64 {
         let nr = self.n * self.r;
         let q = self.q[(a * self.r + s) + nr * (b * self.r + t)];
         q - (0..self.r)
@@ -233,7 +233,7 @@ impl Generator {
 
     /// ⟨Y, 𝒦^A 𝒦^B C⟩ (the module's), from E = CᵀY (`e`, R × R) and
     /// V = ċᵀY (`v`, nR × R).
-    fn second(&self, (a, b): (usize, usize), e: &[f64], v: &[f64]) -> f64 {
+    fn second(&self, a: usize, b: usize, e: &[f64], v: &[f64]) -> f64 {
         let (r, nr) = (self.r, self.n * self.r);
         let mut sum = 0.0;
         for s in 0..r {
@@ -241,7 +241,7 @@ impl Generator {
                 let tt = (0..r)
                     .map(|u| self.theta(a, s, u) * self.theta(b, u, t))
                     .sum::<f64>();
-                sum += e[s + r * t] * (tt - self.g((a, b), s, t));
+                sum += e[s + r * t] * (tt - self.g(a, b, s, t));
                 // (Ξ^AᵀY)_st = ċ^A_s·y_t − Σ_u D^A_us E_ut.
                 let xi_y = v[(a * r + s) + nr * t]
                     - (0..r).map(|u| self.d(a, u, s) * e[u + r * t]).sum::<f64>();
@@ -259,8 +259,11 @@ impl Generator {
     fn weight_tangent(
         &self,
         b: usize,
-        (weights, w_dot): (&[f64], &[f64]),
-        (e, v, c_y_dot): (&[f64], &[f64], &[f64]),
+        weights: &[f64],
+        w_dot: &[f64],
+        e: &[f64],
+        v: &[f64],
+        c_y_dot: &[f64],
     ) -> Vec<f64> {
         let (r, nr) = (self.r, self.n * self.r);
         (0..r)
@@ -279,16 +282,18 @@ impl Generator {
     }
 }
 
-/// `C = alpha Aᵀ B` on gpu0, A `k × m` and B `k × n` column-major, C `m ×
-/// n`, each extent checked against the BLAS's 32-bit dispatch.
+/// `C = Aᵀ B` on gpu0, A `k × m` and B `k × n` column-major, C `m × n`,
+/// each extent checked against the BLAS's 32-bit dispatch.
 ///
 /// # Errors
 /// `InvalidConfig` for an extent past it; the gemm's failure.
 fn gram(
     gpu: &GpuResources,
-    (m, n, k): (usize, usize, usize),
-    (a, b): (&Part<'_, f64>, &Part<'_, f64>),
-    alpha: f64,
+    m: usize,
+    n: usize,
+    k: usize,
+    a: &Part<'_, f64>,
+    b: &Part<'_, f64>,
     c: &mut PartMut<'_, f64>,
 ) -> Status {
     let blas = |extent: usize| {
@@ -300,7 +305,465 @@ fn gram(
         })
     };
     let (mi, ni, ki) = (blas(m)?, blas(n)?, blas(k)?);
-    gpu.gemm(OP_T, OP_N, mi, ni, ki, alpha, a, ki, b, ki, 0.0, c, mi)
+    gpu.gemm(OP_T, OP_N, mi, ni, ki, 1.0, a, ki, b, ki, 0.0, c, mi)
+}
+
+/// The four accumulators [`functional`] adds onto, each `(3 n_atom)³`.
+struct Parts<'e> {
+    skeleton: &'e mut [f64],
+    rotation: &'e mut [f64],
+    product: &'e mut [f64],
+    multiplier_zc: &'e mut [f64],
+}
+
+/// The product's lines: its reports under SC, the closure that writes a
+/// line, and the chunk's device and host ends.
+struct Lines<'e, 't, P, G> {
+    empty: &'e [EmptyReport],
+    product: P,
+    chunk: &'e mut DeviceScratch<'t, f64>,
+    host: &'e mut Option<G>,
+}
+
+/// The CI Grams' places on gpu0, [`grams_len`]'s in its order: Cᵀċ (and
+/// Cᵀẏ after it), ċᵀċ, ċᵀY, CᵀY and D_sym.
+struct Grams<'g> {
+    d: PartMut<'g, f64>,
+    q: PartMut<'g, f64>,
+    v: PartMut<'g, f64>,
+    e: PartMut<'g, f64>,
+    sym: PartMut<'g, f64>,
+}
+
+/// What [`Line::generator`] leaves: the roots' generator, the generator
+/// tangents u a coordinate after another, and the Grams' places Φ^SA's
+/// parts write.
+struct Generated<'g> {
+    generator: Generator,
+    u: Part<'g, f64>,
+    d: PartMut<'g, f64>,
+    v: PartMut<'g, f64>,
+    e: PartMut<'g, f64>,
+}
+
+/// Φ^SA's tenants: its adjoint (h̄, Λ, y, 𝒲), the product's Λ̇ and ẏ along
+/// every t_B, and the zero κ.
+struct PhiTenants<'e, 't> {
+    h_bar: &'e mut DeviceScratch<'t, f64>,
+    lambda: &'e mut DeviceScratch<'t, f64>,
+    y: &'e mut DeviceScratch<'t, f64>,
+    w_act: &'e mut DeviceScratch<'t, f64>,
+    lambda_dot: &'e mut DeviceScratch<'t, f64>,
+    y_dot: &'e mut DeviceScratch<'t, f64>,
+    kappa: &'e mut DeviceScratch<'t, f64>,
+}
+
+/// One call of [`functional`]: what its stages read, and the ends they
+/// write through.
+///
+/// Read: the build's arguments as [`skeleton_second`] takes them (`cs`,
+/// `fit` and `ao` its second to fourth pairs), the point at the state
+/// average's `weights` with the roots' `strings`, N's adjoint, the
+/// first-order adjoints, the tangents a stack each (`kappa_total` the total
+/// κ, `w_dot` the weight slot), z^c, and the extents: `n` coordinates, `r`
+/// roots of `l` determinants, `ny = r l`, `m2 = n_mo²` and `bq = n_aux
+/// n_mo²`.
+/// Written through: the GPUs, the sigma, the pinned host end, the heap
+/// work, the parts' device scratch, and the skeleton's tenants and pieces.
+struct Line<'a, 'h, 's, 't, H> {
+    f: &'a Functional,
+    manager: &'a EriManager,
+    eri: (&'a EriDims, (&'a BasisSet, &'a BasisSet)),
+    cs: (Part<'a, f64>, Part<'a, f64>),
+    fit: (Part<'a, f64>, Part<'a, f64>),
+    ao: ((&'a [f64], &'a [f64]), &'a [PointCharge]),
+    point: (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
+    weights: &'a [f64],
+    strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    adjoint: (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
+    first_order: (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
+    h_dot: Part<'a, f64>,
+    b_dot: Part<'a, f64>,
+    c_dot: Part<'a, f64>,
+    kappa_total: Part<'a, f64>,
+    kappa_nr: Part<'a, f64>,
+    w_dot: Option<&'a [f64]>,
+    zc: Part<'a, f64>,
+    n: usize,
+    r: usize,
+    l: usize,
+    m2: usize,
+    bq: usize,
+    ny: usize,
+    held: &'a mut Held<'h>,
+    sigma: &'a mut Sigma<'s>,
+    host: &'a mut Option<H>,
+    work: &'a mut [f64],
+    scratch: &'a mut DeviceScratch<'t, f64>,
+    build: &'a mut adjoint_xy::Tenants<'t>,
+    pieces: Skeleton<'a>,
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Line<'_, '_, '_, '_, H> {
+    /// N's parts: N‴ along the raw lines, k = 2 at 𝔞^C, eq. rot3 over the
+    /// roots; returns the product's raw asymmetry.
+    #[track_caller]
+    fn n_terms<P, G>(
+        &mut self,
+        lines: Lines<'_, '_, P, G>,
+        raw: &mut [f64],
+        parts: &mut Parts<'_>,
+    ) -> Result<f64>
+    where
+        P: FnMut(
+            &GpuResources,
+            (&mut Sigma<'_>, &mut [f64]),
+            (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+            &mut PartMut<'_, f64>,
+            &mut [f64],
+        ) -> Status,
+        G: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    {
+        let Lines {
+            empty,
+            mut product,
+            chunk,
+            host: chunk_host,
+        } = lines;
+        let asymmetry = {
+            let gpu = self.held.gpu(GPU0);
+            product_terms(
+                gpu,
+                self.f,
+                (self.h_dot, self.b_dot, self.c_dot, self.w_dot),
+                empty,
+                |line, out, p_ddot| {
+                    product(gpu, (&mut *self.sigma, &mut *self.work), line, out, p_ddot)
+                },
+                (&mut *chunk, chunk_host),
+                (raw, &mut *parts.product),
+            )?
+        };
+        skeleton_second(
+            &mut *self.build,
+            self.f,
+            self.manager,
+            self.eri,
+            &mut *self.held,
+            self.cs,
+            self.fit,
+            self.ao,
+            (self.point.0, self.point.1),
+            (self.adjoint.0, self.adjoint.1),
+            0..self.n,
+            (self.first_order.0, self.first_order.1),
+            self.kappa_total,
+            (&mut *self.host, &mut *self.scratch),
+            Skeleton {
+                phi: &mut *self.pieces.phi,
+                density: &mut *self.pieces.density,
+                weight: &mut *self.pieces.weight,
+                w: &mut *self.pieces.w,
+            },
+            &mut *parts.skeleton,
+        )?;
+        let terms = rotation_terms(
+            self.held.gpu(GPU0),
+            self.f,
+            self.r,
+            self.point,
+            self.adjoint,
+            self.first_order,
+            (self.h_dot, self.b_dot, self.c_dot, self.kappa_total),
+            (&mut *self.host, &mut *self.scratch),
+        )?;
+        (parts.rotation.iter_mut())
+            .zip(&terms)
+            .for_each(|(o, v)| *o += v);
+        Ok(asymmetry)
+    }
+
+    /// The roots' generator: D = Cᵀċ and ċᵀċ, then u = ċ − C D_sym into `u`.
+    #[track_caller]
+    fn generator<'g>(
+        &mut self,
+        grams: Grams<'g>,
+        u: &'g mut DeviceScratch<'_, f64>,
+    ) -> Result<Generated<'g>> {
+        let (n, r, l, ny) = (self.n, self.r, self.l, self.ny);
+        let nr = n * r;
+        let Grams {
+            d: mut d_dev,
+            q: mut q_dev,
+            v,
+            e,
+            sym: mut sym_dev,
+        } = grams;
+        let generator = {
+            let gpu = self.held.gpu(GPU0);
+            gram(gpu, r, nr, l, &self.point.2, &self.c_dot, &mut d_dev)?;
+            gram(gpu, nr, nr, l, &self.c_dot, &self.c_dot, &mut q_dev)?;
+            Generator {
+                n,
+                r,
+                d: read(gpu, self.host, &d_dev)?,
+                q: read(gpu, self.host, &q_dev)?,
+            }
+        };
+        {
+            let gpu = self.held.gpu(GPU0);
+            let sym = (0..nr).flat_map(|col| {
+                let (a, t) = (col / r, col % r);
+                let g = &generator;
+                (0..r).map(move |s| 0.5 * (g.d(a, s, t) + g.d(a, t, s)))
+            });
+            let len = sym_dev.len();
+            put(gpu, self.host, &mut part_mut(&mut sym_dev, 0, len), sym)?;
+            gpu.stream()
+                .copy_device(&mut part_mut(u, 0, n * ny), &self.c_dot)?;
+            let blas = |extent: usize| {
+                i32::try_from(extent).map_err(|_| {
+                    Error::config(format!(
+                        "nevpt2 cubic QD functional: an extent of {extent} is past the BLAS's \
+                         32-bit dispatch"
+                    ))
+                })
+            };
+            let (li, ri, nri) = (blas(l)?, blas(r)?, blas(nr)?);
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                li,
+                nri,
+                ri,
+                -1.0,
+                &self.point.2,
+                li,
+                &part(&sym_dev, 0, r * nr),
+                ri,
+                1.0,
+                &mut part_mut(u, 0, n * ny),
+                li,
+            )?;
+        }
+        Ok(Generated {
+            generator,
+            u: part(&*u, 0, n * ny),
+            d: d_dev,
+            v,
+            e,
+        })
+    }
+
+    /// `multiplier_zc`, one C at a time, added onto `into`: Φ^SA's parts at
+    /// z^c,C, then the skeleton at the Φ adjoint they leave, with no κ.
+    #[track_caller]
+    fn multiplier_zc(
+        &mut self,
+        generated: &mut Generated<'_>,
+        phi: &mut PhiTenants<'_, '_>,
+        into: &mut [f64],
+    ) -> Status {
+        let (n, m2) = (self.n, self.m2);
+        let stream = self.held.gpu(GPU0).stream();
+        stream.zero(&mut part_mut(&mut *phi.kappa, 0, m2))?;
+        let (ml, mb) = (phi.h_bar.len(), phi.lambda.len());
+        let zc = self.zc;
+        #[expect(
+            clippy::disallowed_macros,
+            reason = "a coordinate's n² block on the host"
+        )]
+        let mut block = vec![0.0; n * n];
+        for c in 0..n {
+            let z = part(&zc, c * m2, m2);
+            multiplier_z(
+                c..c + 1,
+                &mut block,
+                |_, b| self.phi_block(generated, phi, z, b),
+                &mut *into,
+            )?;
+            let phi_adjoint = (part(&*phi.h_bar, 0, ml), part(&*phi.lambda, 0, mb));
+            skeleton_second(
+                &mut *self.build,
+                self.f,
+                self.manager,
+                self.eri,
+                &mut *self.held,
+                self.cs,
+                self.fit,
+                self.ao,
+                (self.point.0, self.point.1),
+                phi_adjoint,
+                c..c + 1,
+                phi_adjoint,
+                part(&*phi.kappa, 0, m2),
+                (&mut *self.host, &mut *self.scratch),
+                Skeleton {
+                    phi: &mut *self.pieces.phi,
+                    density: &mut *self.pieces.density,
+                    weight: &mut *self.pieces.weight,
+                    w: &mut *self.pieces.w,
+                },
+                &mut *into,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Φ^SA's Hessian parts at one `z` (the module's), `b`'s n² block at
+    /// `A n + B`.
+    #[track_caller]
+    fn phi_block(
+        &mut self,
+        generated: &mut Generated<'_>,
+        phi: &mut PhiTenants<'_, '_>,
+        z: Part<'_, f64>,
+        b: &mut [f64],
+    ) -> Status {
+        let n = self.n;
+        let cross = self.phi_terms(phi, generated.u, z)?;
+        let (paired, paired_c) = self.paired_grams(phi, generated.u)?;
+        let (e, v) = self.y_grams(generated, phi)?;
+        let generator = &generated.generator;
+        for a in 0..n {
+            for bb in 0..n {
+                let at = a + n * bb;
+                let second =
+                    0.5 * (generator.second(a, bb, &e, &v) + generator.second(bb, a, &e, &v));
+                b[a * n + bb] =
+                    paired[at] + paired_c[at] + second + cross.tau[at] + cross.kappa[at];
+            }
+        }
+        self.slot_row(generated, phi, &e, &v, b)
+    }
+
+    /// Φ^SA's adjoint at `z` by [`zc::adjoint`], its τκ and κκ by
+    /// [`hessian::rotation_terms`], which it returns, and the product's Λ̇
+    /// and ẏ along every t_B by [`qd_phi_tangent`], `u` the generator
+    /// tangents.
+    #[track_caller]
+    fn phi_terms(
+        &mut self,
+        phi: &mut PhiTenants<'_, '_>,
+        u: Part<'_, f64>,
+        z: Part<'_, f64>,
+    ) -> Result<hessian::RotationTerms> {
+        let (ml, mb, yl) = (phi.h_bar.len(), phi.lambda.len(), phi.y.len());
+        let gpu = self.held.gpu(GPU0);
+        let stream = gpu.stream();
+        stream.zero(&mut part_mut(&mut *phi.h_bar, 0, ml))?;
+        stream.zero(&mut part_mut(&mut *phi.lambda, 0, mb))?;
+        stream.zero(&mut part_mut(&mut *phi.y, 0, yl))?;
+        zc::adjoint(
+            gpu,
+            self.f,
+            (self.point.0, self.point.1),
+            (&mut *self.sigma, self.strings),
+            (self.weights, self.point.2),
+            z,
+            (
+                &mut *phi.h_bar,
+                &mut *phi.lambda,
+                &mut *phi.y,
+                &mut *phi.w_act,
+            ),
+            (&mut *self.host, &mut *self.work),
+            &mut *self.scratch,
+        )?;
+        let cross = hessian::rotation_terms(
+            gpu,
+            self.f,
+            (self.point.0, self.point.1),
+            (part(&*phi.h_bar, 0, ml), part(&*phi.lambda, 0, mb)),
+            (self.h_dot, self.b_dot, self.kappa_total, self.kappa_nr),
+            &mut *self.host,
+            &mut *self.scratch,
+        )?;
+        let (ll, dl) = (phi.lambda_dot.len(), phi.y_dot.len());
+        stream.zero(&mut part_mut(&mut *phi.lambda_dot, 0, ll))?;
+        stream.zero(&mut part_mut(&mut *phi.y_dot, 0, dl))?;
+        qd_phi_tangent(
+            gpu,
+            self.f,
+            (self.point.0, self.point.1),
+            (&mut *self.sigma, self.strings),
+            (self.weights, self.point.2),
+            z,
+            (self.b_dot, u, self.w_dot),
+            (&mut *phi.lambda_dot, &mut *phi.y_dot),
+            (&mut *self.host, &mut *self.work),
+            &mut *self.scratch,
+        )?;
+        Ok(cross)
+    }
+
+    /// Ḃ_A·Λ̇_B and u_A·ẏ_B, each column-major at A + n B.
+    #[track_caller]
+    fn paired_grams(
+        &mut self,
+        phi: &PhiTenants<'_, '_>,
+        u: Part<'_, f64>,
+    ) -> Result<(Vec<f64>, Vec<f64>)> {
+        let (n, bq, ny) = (self.n, self.bq, self.ny);
+        let gpu = self.held.gpu(GPU0);
+        let (mut pair, _) = split_at_mut(&mut *self.scratch, n * n);
+        let lambda_dot = part(&*phi.lambda_dot, 0, n * bq);
+        gram(gpu, n, n, bq, &self.b_dot, &lambda_dot, &mut pair)?;
+        let paired = read(gpu, self.host, &pair)?;
+        let y_dot = part(&*phi.y_dot, 0, n * ny);
+        gram(gpu, n, n, ny, &u, &y_dot, &mut pair)?;
+        let paired_c = read(gpu, self.host, &pair)?;
+        Ok((paired, paired_c))
+    }
+
+    /// The path's second order's Grams, CᵀY and ċᵀY, read to the host.
+    #[track_caller]
+    fn y_grams(
+        &mut self,
+        generated: &mut Generated<'_>,
+        phi: &PhiTenants<'_, '_>,
+    ) -> Result<(Vec<f64>, Vec<f64>)> {
+        let (r, l, ny) = (self.r, self.l, self.ny);
+        let nr = self.n * r;
+        let gpu = self.held.gpu(GPU0);
+        let y_at = part(&*phi.y, 0, ny);
+        gram(gpu, r, r, l, &self.point.2, &y_at, &mut generated.e)?;
+        gram(gpu, nr, r, l, &self.c_dot, &y_at, &mut generated.v)?;
+        Ok((
+            read(gpu, self.host, &generated.e)?,
+            read(gpu, self.host, &generated.v)?,
+        ))
+    }
+
+    /// ẇ_A·ṗ^Φ_B, the weight slot's row, added onto `b` from CᵀY (`e`) and
+    /// ċᵀY (`v`); nothing at fixed weights.
+    #[track_caller]
+    fn slot_row(
+        &mut self,
+        generated: &mut Generated<'_>,
+        phi: &PhiTenants<'_, '_>,
+        e: &[f64],
+        v: &[f64],
+        b: &mut [f64],
+    ) -> Status {
+        let (n, r, l, ny) = (self.n, self.r, self.l, self.ny);
+        let nr = n * r;
+        if let Some(slot) = self.w_dot {
+            let gpu = self.held.gpu(GPU0);
+            let y_dot = part(&*phi.y_dot, 0, n * ny);
+            gram(gpu, r, nr, l, &self.point.2, &y_dot, &mut generated.d)?;
+            let c_y_dot = read(gpu, self.host, &generated.d)?;
+            let of = |x: usize| &slot[x * r..(x + 1) * r];
+            for bb in 0..n {
+                let p_dot =
+                    (generated.generator).weight_tangent(bb, self.weights, of(bb), e, v, &c_y_dot);
+                for a in 0..n {
+                    b[a * n + bb] += of(a).iter().zip(&p_dot).map(|(w, p)| w * p).sum::<f64>();
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// N's parts and `multiplier_zc` (the module's) added onto `into`'s
@@ -374,19 +837,11 @@ fn gram(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the build's arguments, then the point, the adjoints, the stacks, z^c and the ends, each once"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the stacks and the parts, spelled out once"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "N's three parts, then Φ^SA's parts a coordinate at a time, in order"
-)]
-#[expect(
-    clippy::disallowed_macros,
-    reason = "the Grams and a coordinate's n² block on the host"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn functional<P, H, G>(
@@ -418,7 +873,7 @@ pub fn functional<P, H, G>(
         Option<&[f64]>,
     ),
     zc: Part<'_, f64>,
-    (empty, mut product): (&[EmptyReport], P),
+    (empty, product): (&[EmptyReport], P),
     (host, chunk_host, work): (&mut Option<H>, &mut Option<G>, &mut [f64]),
     pieces: Skeleton<'_>,
     raw: &mut [f64],
@@ -440,259 +895,82 @@ where
     let (r, ny) = (weights.len(), point.2.len());
     let l = ny / r;
     let (sigma, strings) = root;
-    let (skeleton, rotation, products, zc_into) = into;
     let Tenants {
         skeleton: build_tenants,
         scratch,
         chunk,
-        phi,
-        product: tangents_out,
+        phi: [h_bar, lambda, y, w_act],
+        product: [lambda_dot, y_dot],
         kappa,
         u,
         grams,
     } = tenants;
-    let (h_dot, b_dot, c_dot, kappa_total, kappa_nr, w_dot) = stacks;
-
-    // N's parts: N‴ along the raw lines, k = 2 at 𝔞^C, eq. rot3 over the
-    // roots.
-    let asymmetry = {
-        let gpu = held.gpu(GPU0);
-        product_terms(
-            gpu,
-            f,
-            (h_dot, b_dot, c_dot, w_dot),
-            empty,
-            |line, out, p_ddot| product(gpu, (&mut *sigma, &mut *work), line, out, p_ddot),
-            (&mut *chunk, chunk_host),
-            (raw, products),
-        )?
-    };
     let (cs, fit, ao) = build;
-    skeleton_second(
-        build_tenants,
+    let (h_dot, b_dot, c_dot, kappa_total, kappa_nr, w_dot) = stacks;
+    let mut line = Line {
         f,
         manager,
         eri,
-        held,
         cs,
         fit,
         ao,
-        (point.0, point.1),
-        (adjoint.0, adjoint.1),
-        0..n,
-        (first_order.0, first_order.1),
-        kappa_total,
-        (&mut *host, &mut *scratch),
-        Skeleton {
-            phi: &mut *pieces.phi,
-            density: &mut *pieces.density,
-            weight: &mut *pieces.weight,
-            w: &mut *pieces.w,
-        },
-        skeleton,
-    )?;
-    let terms = rotation_terms(
-        held.gpu(GPU0),
-        f,
-        r,
         point,
+        weights,
+        strings,
         adjoint,
         first_order,
-        (h_dot, b_dot, c_dot, kappa_total),
-        (&mut *host, &mut *scratch),
-    )?;
-    rotation.iter_mut().zip(&terms).for_each(|(o, v)| *o += v);
-
-    // The roots' generator: D = Cᵀċ and ċᵀċ, then u = ċ − C D_sym.
-    let nr = n * r;
-    let (mut d_dev, mut rest) = split_at_mut(grams, r * nr);
-    let (mut q_dev, mut rest) = split_at_mut(&mut rest, nr * nr);
-    let (mut v_dev, mut rest) = split_at_mut(&mut rest, nr * r);
-    let (mut e_dev, mut sym_dev) = split_at_mut(&mut rest, r * r);
-    let generator = {
-        let gpu = held.gpu(GPU0);
-        gram(gpu, (r, nr, l), (&point.2, &c_dot), 1.0, &mut d_dev)?;
-        gram(gpu, (nr, nr, l), (&c_dot, &c_dot), 1.0, &mut q_dev)?;
-        Generator {
-            n,
-            r,
-            d: read(gpu, host, &d_dev)?,
-            q: read(gpu, host, &q_dev)?,
-        }
+        h_dot,
+        b_dot,
+        c_dot,
+        kappa_total,
+        kappa_nr,
+        w_dot,
+        zc,
+        n,
+        r,
+        l,
+        m2,
+        bq,
+        ny,
+        held,
+        sigma,
+        host,
+        work,
+        scratch,
+        build: build_tenants,
+        pieces,
     };
-    {
-        let gpu = held.gpu(GPU0);
-        let sym = (0..nr).flat_map(|col| {
-            let (a, t) = (col / r, col % r);
-            let g = &generator;
-            (0..r).map(move |s| 0.5 * (g.d(a, s, t) + g.d(a, t, s)))
-        });
-        let len = sym_dev.len();
-        put(gpu, host, &mut part_mut(&mut sym_dev, 0, len), sym)?;
-        gpu.stream()
-            .copy_device(&mut part_mut(u, 0, n * ny), &c_dot)?;
-        let blas = |extent: usize| {
-            i32::try_from(extent).map_err(|_| {
-                Error::config(format!(
-                    "nevpt2 cubic QD functional: an extent of {extent} is past the BLAS's 32-bit \
-                     dispatch"
-                ))
-            })
-        };
-        let (li, ri, nri) = (blas(l)?, blas(r)?, blas(nr)?);
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            li,
-            nri,
-            ri,
-            -1.0,
-            &point.2,
-            li,
-            &part(&sym_dev, 0, r * nr),
-            ri,
-            1.0,
-            &mut part_mut(u, 0, n * ny),
-            li,
-        )?;
-    }
-    let u_stack = part(&*u, 0, n * ny);
+    let mut parts = Parts {
+        skeleton: into.0,
+        rotation: into.1,
+        product: into.2,
+        multiplier_zc: into.3,
+    };
+    let lines = Lines {
+        empty,
+        product,
+        chunk,
+        host: chunk_host,
+    };
+    let asymmetry = line.n_terms(lines, raw, &mut parts)?;
 
-    // multiplier_zc, one C at a time: Φ^SA's parts at z^c,C, then the
-    // skeleton at the Φ adjoint they leave, with no κ.
-    held.gpu(GPU0).stream().zero(&mut part_mut(kappa, 0, m2))?;
-    let [h_bar, lambda, y, w_act] = phi;
-    let [lambda_dot, y_dot] = tangents_out;
-    let (ml, mb, yl) = (h_bar.len(), lambda.len(), y.len());
-    let mut block = vec![0.0; n * n];
-    for c in 0..n {
-        let z = part(&zc, c * m2, m2);
-        multiplier_z(
-            c..c + 1,
-            &mut block,
-            |_, b| {
-                let gpu = held.gpu(GPU0);
-                let stream = gpu.stream();
-                stream.zero(&mut part_mut(&mut *h_bar, 0, ml))?;
-                stream.zero(&mut part_mut(&mut *lambda, 0, mb))?;
-                stream.zero(&mut part_mut(&mut *y, 0, yl))?;
-                zc::adjoint(
-                    gpu,
-                    f,
-                    (point.0, point.1),
-                    (&mut *sigma, strings),
-                    (weights, point.2),
-                    z,
-                    (&mut *h_bar, &mut *lambda, &mut *y, &mut *w_act),
-                    (&mut *host, &mut *work),
-                    &mut *scratch,
-                )?;
-                let cross = hessian::rotation_terms(
-                    gpu,
-                    f,
-                    (point.0, point.1),
-                    (part(&*h_bar, 0, ml), part(&*lambda, 0, mb)),
-                    (h_dot, b_dot, kappa_total, kappa_nr),
-                    &mut *host,
-                    &mut *scratch,
-                )?;
-                let (ll, dl) = (lambda_dot.len(), y_dot.len());
-                stream.zero(&mut part_mut(&mut *lambda_dot, 0, ll))?;
-                stream.zero(&mut part_mut(&mut *y_dot, 0, dl))?;
-                qd_phi_tangent(
-                    gpu,
-                    f,
-                    (point.0, point.1),
-                    (&mut *sigma, strings),
-                    (weights, point.2),
-                    z,
-                    (b_dot, u_stack, w_dot),
-                    (&mut *lambda_dot, &mut *y_dot),
-                    (&mut *host, &mut *work),
-                    &mut *scratch,
-                )?;
-                // Ḃ_A·Λ̇_B + u_A·ẏ_B, column-major at A + n B.
-                let (mut pair, _) = split_at_mut(&mut *scratch, n * n);
-                gram(
-                    gpu,
-                    (n, n, bq),
-                    (&b_dot, &part(&*lambda_dot, 0, n * bq)),
-                    1.0,
-                    &mut pair,
-                )?;
-                let paired = read(gpu, host, &pair)?;
-                gram(
-                    gpu,
-                    (n, n, ny),
-                    (&u_stack, &part(&*y_dot, 0, n * ny)),
-                    1.0,
-                    &mut pair,
-                )?;
-                let paired_c = read(gpu, host, &pair)?;
-                // The path's second order, from CᵀY and ċᵀY.
-                let y_at = part(&*y, 0, ny);
-                gram(gpu, (r, r, l), (&point.2, &y_at), 1.0, &mut e_dev)?;
-                gram(gpu, (nr, r, l), (&c_dot, &y_at), 1.0, &mut v_dev)?;
-                let (e, v) = (read(gpu, host, &e_dev)?, read(gpu, host, &v_dev)?);
-                for a in 0..n {
-                    for bb in 0..n {
-                        let at = a + n * bb;
-                        let second = 0.5
-                            * (generator.second((a, bb), &e, &v)
-                                + generator.second((bb, a), &e, &v));
-                        b[a * n + bb] =
-                            paired[at] + paired_c[at] + second + cross.tau[at] + cross.kappa[at];
-                    }
-                }
-                // ẇ_A·ṗ^Φ_B, the weight slot's row.
-                if let Some(slot) = w_dot {
-                    gram(
-                        gpu,
-                        (r, nr, l),
-                        (&point.2, &part(&*y_dot, 0, n * ny)),
-                        1.0,
-                        &mut d_dev,
-                    )?;
-                    let c_y_dot = read(gpu, host, &d_dev)?;
-                    let of = |x: usize| &slot[x * r..(x + 1) * r];
-                    for bb in 0..n {
-                        let p_dot =
-                            generator.weight_tangent(bb, (weights, of(bb)), (&e, &v, &c_y_dot));
-                        for a in 0..n {
-                            b[a * n + bb] +=
-                                of(a).iter().zip(&p_dot).map(|(w, p)| w * p).sum::<f64>();
-                        }
-                    }
-                }
-                Ok(())
-            },
-            &mut *zc_into,
-        )?;
-        let phi_adjoint = (part(&*h_bar, 0, ml), part(&*lambda, 0, mb));
-        skeleton_second(
-            build_tenants,
-            f,
-            manager,
-            eri,
-            held,
-            cs,
-            fit,
-            ao,
-            (point.0, point.1),
-            phi_adjoint,
-            c..c + 1,
-            phi_adjoint,
-            part(&*kappa, 0, m2),
-            (&mut *host, &mut *scratch),
-            Skeleton {
-                phi: &mut *pieces.phi,
-                density: &mut *pieces.density,
-                weight: &mut *pieces.weight,
-                w: &mut *pieces.w,
-            },
-            &mut *zc_into,
-        )?;
-    }
+    let nr = n * r;
+    let (d, mut rest) = split_at_mut(grams, r * nr);
+    let (q, mut rest) = split_at_mut(&mut rest, nr * nr);
+    let (v, mut rest) = split_at_mut(&mut rest, nr * r);
+    let (e, sym) = split_at_mut(&mut rest, r * r);
+    let mut generated = line.generator(Grams { d, q, v, e, sym }, u)?;
+
+    let mut phi = PhiTenants {
+        h_bar,
+        lambda,
+        y,
+        w_act,
+        lambda_dot,
+        y_dot,
+        kappa,
+    };
+    line.multiplier_zc(&mut generated, &mut phi, parts.multiplier_zc)?;
     Ok(asymmetry)
 }
 
@@ -710,7 +988,7 @@ mod tests {
         let g = Generator { n: 2, r: 1, d, q };
         let (cy, v) = (0.7, [0.5, -0.1]);
         let uu = 0.4 - 0.3 * -0.2;
-        assert!((g.second((0, 1), &[cy], &v) + cy * uu).abs() < 1e-15);
+        assert!((g.second(0, 1, &[cy], &v) + cy * uu).abs() < 1e-15);
     }
 
     /// ṗ^Φ of a one-body form: y_r = 2 w_r M c_r along (M + t N, c_r + t
@@ -742,8 +1020,11 @@ mod tests {
         };
         let got = g.weight_tangent(
             0,
-            (&weights, &w_dot),
-            (&gram(c, y), &gram(c_dot, y), &gram(c, y_dot)),
+            &weights,
+            &w_dot,
+            &gram(c, y),
+            &gram(c_dot, y),
+            &gram(c, y_dot),
         );
         for r in 0..2 {
             let want = dot(c[r], of(k, c[r])) + 2.0 * dot(c_dot[r], of(m, c[r]));
@@ -764,6 +1045,6 @@ mod tests {
         // ċᵀY = Dᵀ CᵀY for ċ in the roots' span.
         let v = [theta * e[1], -theta * e[0], theta * e[3], -theta * e[2]];
         let want = -theta * theta * (e[0] + e[3]);
-        assert!((g.second((0, 0), &e, &v) - want).abs() < 1e-15);
+        assert!((g.second(0, 0, &e, &v) - want).abs() < 1e-15);
     }
 }
