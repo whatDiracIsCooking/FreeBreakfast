@@ -24,7 +24,7 @@ use super::contract::{BlockRows, BlockScratch, Coulomb, Factor, RunAtoms, Terms,
 use super::fit::{BlockFactors, Fitted, Pass, fit_block};
 use super::plan::{DerivativeLayout, Widths, derivative_layout, run_fits};
 use crate::df_eri::fragments::broadcast;
-use crate::df_eri::gradient::{GpuRecords, ResidentScratch};
+use crate::df_eri::gradient::{Bases, GpuRecords, ResidentScratch};
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::{EriDims, EriManager, GPU0};
 
@@ -104,7 +104,7 @@ impl EriManager {
         "the caller declared the manager's lock"
     )]
     #[debug_requires(
-        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.0.natoms() as usize),
+        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.basis.natoms() as usize),
         "the atoms are a run of at least one of the molecule's"
     )]
     #[debug_requires(
@@ -120,7 +120,7 @@ impl EriManager {
     pub fn jk_derivative_first_order(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         atoms: Range<usize>,
@@ -130,7 +130,7 @@ impl EriManager {
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
-        let (basis, aux) = bases;
+        let Bases { basis, aux } = bases;
         let (lefts, right, k) = factors;
         let (n, q) = (d.n_ao, d.n_aux);
         let (n2, nk) = (n * n, n * k);

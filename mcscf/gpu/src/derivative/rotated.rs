@@ -10,7 +10,7 @@ use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager};
 
 use super::assembly::{Focks, Orbitals, assemble};
 use super::device::{Carry, Extents, Walk, fock_carry, host, pair_symmetrized, read};
@@ -361,7 +361,7 @@ impl Tenants<'_> {
         let block = q * m * a;
         manager.jk_derivative_and_transform(
             dims,
-            bases,
+            Bases::new(bases.0, bases.1),
             held,
             records,
             atoms.clone(),
@@ -547,7 +547,7 @@ impl Tenants<'_> {
             let beta = if i == 0 { 0.0 } else { 1.0 };
             manager.jk_derivative(
                 dims,
-                bases,
+                Bases::new(bases.0, bases.1),
                 held,
                 records,
                 atoms.clone(),

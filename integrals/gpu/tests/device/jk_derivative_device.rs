@@ -506,7 +506,7 @@ impl Step<Run> for Probe {
         for atoms in calls {
             eri.manager.jk_derivative(
                 &s.dims,
-                (&s.basis, &s.aux),
+                Bases::new(&s.basis, &s.aux),
                 held,
                 &mut records,
                 atoms,

@@ -40,7 +40,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
 /// The bar of one walk against a call a density, relative to each stack's
@@ -283,7 +283,7 @@ impl Step<Run> for Probe {
         let start = Instant::now();
         eri.manager.jk_derivative_densities(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             held,
             &mut records,
             0..n_atom,
@@ -300,7 +300,7 @@ impl Step<Run> for Probe {
         for (i, &(l, r)) in densities.iter().enumerate() {
             eri.manager.jk_derivative(
                 &s.dims,
-                (&s.basis, &s.aux),
+                Bases::new(&s.basis, &s.aux),
                 held,
                 &mut records,
                 0..n_atom,

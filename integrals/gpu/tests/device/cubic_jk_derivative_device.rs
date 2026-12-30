@@ -320,7 +320,7 @@ impl Step<Run> for Probe {
                 let mut records = ResidentScratch::new(scratch, (0, 0));
                 eri.manager.jk_derivative_first_order(
                     &s.dims,
-                    (&s.basis, &s.aux),
+                    Bases::new(&s.basis, &s.aux),
                     held,
                     &mut records,
                     0..n_atom,

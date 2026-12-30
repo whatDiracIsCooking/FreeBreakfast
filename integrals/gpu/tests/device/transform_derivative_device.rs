@@ -71,7 +71,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
 /// A reference's case.
@@ -443,7 +443,7 @@ impl Step<Run> for Probe {
                 out.h_b = Some(held.gpu(0).stream().upload(b, host)?.sync()?);
                 m.jk_derivative_and_transform(
                     &s.dims,
-                    bases,
+                    Bases::new(bases.0, bases.1),
                     held,
                     &mut resident,
                     atoms.clone(),

@@ -20,7 +20,7 @@ use super::blocks::{
     BlockSizes, CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block,
     kept_pairs, walk_records,
 };
-use crate::df_eri::gradient::ResidentScratch;
+use crate::df_eri::gradient::{Bases, ResidentScratch};
 use crate::df_eri::layout::Regions;
 use crate::df_eri::{EriDims, EriManager, GPU0};
 use crate::stride;
@@ -264,15 +264,15 @@ impl EriManager {
     #[debug_requires(
         eq!(
             into.len() * factors.1.len() * walk_store(dims, factors.1.len()),
-            3 * bases.0.natoms() as usize * factors.0.len() * stores.len()
+            3 * bases.basis.natoms() as usize * factors.0.len() * stores.len()
         ),
         "the term is n_c × n_s a coordinate"
     )]
     #[debug_requires(
         le!(Self::reached(dims, || {
-            Self::three_center_walk_least(dims, bases.1, factors.1.len() / dims.n_ao)
+            Self::three_center_walk_least(dims, bases.aux, factors.1.len() / dims.n_ao)
         }).0, self.least.0) && le!(Self::reached(dims, || {
-            Self::three_center_walk_least(dims, bases.1, factors.1.len() / dims.n_ao)
+            Self::three_center_walk_least(dims, bases.aux, factors.1.len() / dims.n_ao)
         }).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
@@ -280,7 +280,7 @@ impl EriManager {
     pub fn three_center_walk(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         factors: (Part<'_, f64>, Part<'_, f64>),
@@ -289,7 +289,7 @@ impl EriManager {
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
-        let (basis, aux) = bases;
+        let Bases { basis, aux } = bases;
         let (lefts, right) = factors;
         let (n, q) = (d.n_ao, d.n_aux);
         let k = right.len() / n;
