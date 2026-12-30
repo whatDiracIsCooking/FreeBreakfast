@@ -62,7 +62,7 @@ struct Sizes {
 /// [`HeldPool`](super::HeldPool)'s slabs).
 #[expect(
     clippy::too_many_arguments,
-    reason = "uniform_class_walk's, and the rows' hook"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::too_many_lines,
