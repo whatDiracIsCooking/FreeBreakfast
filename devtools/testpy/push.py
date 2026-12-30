@@ -9,10 +9,10 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 from .cargo import (
     CargoError,
-    Counts,
 )
 from .selection import (
     DiffError,
@@ -42,8 +42,22 @@ from .slow_cases import (
 )
 from .tier4 import (
     Tier4Options,
+    Tier4Result,
     cargo_tier4,
 )
+
+
+class PushRun(NamedTuple):
+    """What the push gate's tier 4 stage leaves the stages after it."""
+
+    # The preset tier 4 ran under, or None where the push ran none.
+    preset: str | None
+    # When the gate started, as a record's `started`.
+    started: str
+    # The tier 4 log, or None where the push ran none.
+    log: Path | None
+    # cargo_tier4's result, or a passed one of no run.
+    result: Tier4Result
 
 
 def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
@@ -52,51 +66,74 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     except DiffError as e:
         say(f"push: {e}", err=True)
         return 2
+    fires = pushed_range(files, listed=args.dry_run)
+    if args.dry_run:
+        return 0
+    run = PushRun(preset=None, started=utc_now(), log=None, result=Tier4Result(0))
+    if fires:
+        run = push_tier4(args, cfg, files)
+        if run.result.rc == 0 and "tier4" in run.result.stats:
+            record_push(cfg, run.preset, run.started, run.result.stats, run.log)
+    result_line(run, fires=fires)
+    post_gate_status(cfg, run.preset, run.started, files, run.result, run.log)
+    return run.result.rc
+
+
+def pushed_range(files: list[str] | None, *, listed: bool) -> bool:
+    """The gate's first line: the pushed range's size, whether tier 4 fires
+    on it, which is returned, and the workspace path that says so; `listed`
+    (a dry run) adds each file and the crates tier 4 would select."""
     fires = tier4_fires(files)
     what = "the whole history" if files is None else f"{len(files)} changed file(s)"
     say(f"push: {what} -> tier 4: {'yes' if fires else 'no'} ({cargo_why(files)})")
-    if args.dry_run:
-        for f in files or []:
-            say(f"push:   {f}")
-        if fires:
-            try:
-                crates = tier4_crates(files)
-            except (CargoError, OSError, ValueError, KeyError) as e:
-                say(f"push: tier 4: cannot read the workspace graph: {e}")
-            else:
-                say(f"push: tier 4 crate(s): {' '.join(crates) or 'none'}")
-        return 0
-    rc = 0
-    preset = None
-    stats: dict = {}
-    counts = Counts()
-    started = utc_now()
-    log = None
+    if not listed:
+        return fires
+    for f in files or []:
+        say(f"push:   {f}")
     if fires:
-        preset = args.preset or cfg["CMAKE_PRESET"]
-        if preset == "auto":
-            preset = auto_preset()
-        report = report_dir_of(cfg["SLOW_TIER_REPORTS"])
-        stamp = time.strftime("%Y%m%d-%H%M%S")
-        log = report / f"push-{stamp}-{tree_rev()[0]}-tier4.log"
-        jobs = args.jobs or cfg["BUILD_JOBS"]
-        started = utc_now()
-        commit, why = store_commit(args)
-        if why:
-            say(f"push: tier 4: the store is not read: {why}")
-        options = Tier4Options(
-            stats=True,
-            store_commit=commit,
-            baseline=push_baseline(cfg, preset, "push"),
-            added=range_additions(dict(os.environ)),
-        )
-        result = cargo_tier4("push", cfg, preset, files, jobs, log, options)
-        rc, counts, stats = result.rc, result.counts, result.stats
-        if rc == 0 and "tier4" in stats:
-            record_push(cfg, preset, started, stats, log)
+        try:
+            crates = tier4_crates(files)
+        except (CargoError, OSError, ValueError, KeyError) as e:
+            say(f"push: tier 4: cannot read the workspace graph: {e}")
+        else:
+            say(f"push: tier 4 crate(s): {' '.join(crates) or 'none'}")
+    return fires
+
+
+def push_tier4(
+    args: argparse.Namespace, cfg: dict[str, str], files: list[str] | None
+) -> PushRun:
+    """The gate's tier 4 run over `files`: on the gate's preset, into its
+    log, answered by the store where store_commit names a commit, and
+    judged against the last nightly's slow cases (push_baseline)."""
+    preset = args.preset or cfg["CMAKE_PRESET"]
+    if preset == "auto":
+        preset = auto_preset()
+    report = report_dir_of(cfg["SLOW_TIER_REPORTS"])
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    log = report / f"push-{stamp}-{tree_rev()[0]}-tier4.log"
+    jobs = args.jobs or cfg["BUILD_JOBS"]
+    started = utc_now()
+    commit, why = store_commit(args)
+    if why:
+        say(f"push: tier 4: the store is not read: {why}")
+    options = Tier4Options(
+        stats=True,
+        store_commit=commit,
+        baseline=push_baseline(cfg, preset, "push"),
+        added=range_additions(dict(os.environ)),
+    )
+    result = cargo_tier4("push", cfg, preset, files, jobs, log, options)
+    return PushRun(preset=preset, started=started, log=log, result=result)
+
+
+def result_line(run: PushRun, *, fires: bool) -> None:
+    """The gate's result line: PASS or FAIL, the tree's revision, what ran,
+    the preset and the crates the store answered."""
+    rc, stats = run.result.rc, run.result.stats
     rev, _ = tree_rev()
     fields = f"rev={rev}  ran={'tier4' if fires else 'none'}"
-    fields += f"  preset={preset}" if preset else ""
+    fields += f"  preset={run.preset}" if run.preset else ""
     if stats.get("cached"):
         fields += "  cached=" + ",".join(
             f"{c}@{e['commit'][:7]}" for c, e in stats["cached"].items()
@@ -109,8 +146,6 @@ def cmd_push(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         )
     else:
         say(f"test.py push PASS  {fields}")
-    post_gate_status(cfg, preset, started, files, rc, stats, counts, log)
-    return rc
 
 
 def store_commit(args: argparse.Namespace) -> tuple[str | None, str]:
@@ -233,9 +268,7 @@ def gate_status(
     commit: str,
     started: str,
     files: list[str] | None,
-    rc: int,
-    stats: dict,
-    counts: Counts,
+    result: Tier4Result,
 ) -> tuple[str, str] | None:
     """The push gate's `tier4` status on `commit`, (state, description):
     `success` when tier 4 ran and passed or the push selected no crate
@@ -243,11 +276,14 @@ def gate_status(
     None when tier 4 skipped itself whole (no cargo, no cmake), which
     proves nothing. A run's description is push_record's fields (the card,
     the preset, the crates, the run's seconds and the cases that did not
-    run) with tier 4's passed, failed and ignored `counts`, cut to
-    STATUS_LENGTH. The crates the store answered (`stats`' `cached`) are
-    named `cached from <sha>`, with their stored counts."""
+    run) with tier 4's passed, failed and ignored counts, cut to
+    STATUS_LENGTH; the exit status, the counts and the `stats` are
+    `result`'s, cargo_tier4's or a passed one of no run. The crates the
+    store answered (`stats`' `cached`) are named `cached from <sha>`, with
+    their stored counts."""
     if not tier4_fires(files):
         return "success", f"tier 4 not run: {cargo_why(files)}"
+    rc, stats = result.rc, result.stats
     state = "success" if rc == 0 else "failure"
     cached = stats.get("cached", {})
     shas = sorted({e["commit"][:12] for e in cached.values()})
@@ -276,11 +312,11 @@ def gate_status(
     run = record["tier4"]
     crates = run["crates"]
     which = " ".join(crates) if len(crates) <= 3 else f"{len(crates)} crates"
-    passed, failed, ignored = counts
+    counts = result.counts
     text = (
         f"{record['gpu']['name'] or record['backend']} {record['preset']}:"
-        f" {which}: {passed} passed, {failed} failed, {ignored} ignored,"
-        f" {run['seconds']:.0f}s run"
+        f" {which}: {counts.passed} passed, {counts.failed} failed,"
+        f" {counts.ignored} ignored, {run['seconds']:.0f}s run"
     )
     slow = stats.get("slow") or {}
     if slow.get("cases"):
@@ -369,9 +405,7 @@ def post_gate_status(
     preset: str | None,
     started: str,
     files: list[str] | None,
-    rc: int,
-    stats: dict,
-    counts: Counts,
+    result: Tier4Result,
     log: Path | None,
 ) -> None:
     """The push gate's `tier4` status (gate_status) posted on the pushed
@@ -389,7 +423,7 @@ def post_gate_status(
         if commit is None:
             say("push: status: not posted (run by hand, not by git push)", log=log)
             return
-        status = gate_status(cfg, preset, commit, started, files, rc, stats, counts)
+        status = gate_status(cfg, preset, commit, started, files, result)
         if status is None:
             say("push: status: not posted (tier 4 skipped itself)", log=log)
             return

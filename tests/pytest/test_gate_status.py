@@ -88,9 +88,7 @@ def _status(files, rc=0, stats=None, counts=(21, 0, 1)):
         _SHA,
         "2026-12-11T10:00:00Z",
         files,
-        rc,
-        stats or {},
-        list(counts),
+        gates.Tier4Result(rc, gates.Counts(*counts), stats=stats or {}),
     )
 
 

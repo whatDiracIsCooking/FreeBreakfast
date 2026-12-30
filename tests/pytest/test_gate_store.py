@@ -206,7 +206,7 @@ def fake_cargo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(gates, "toolchain_unavailable", lambda: None)
     monkeypatch.setattr(gates, "Card", harness._HeldCard)
     monkeypatch.setattr(gates, "gate_store", lambda: tmp_path / "store")
-    monkeypatch.setattr(gates, "gate_context", lambda *_a: _CONTEXT)
+    monkeypatch.setattr(gates, "gate_context", lambda *_a, **_k: _CONTEXT)
     monkeypatch.setattr(
         gates, "gate_keys", lambda crates, *_a: {c: f"key-{c}" for c in crates}
     )
@@ -287,7 +287,7 @@ def test_a_pass_is_stored_under_its_key_as_the_build_left_it(
     toolchain the key reads changes under the run: the pass is stored
     under the key read after it, which the next run looks up."""
     reads = iter(range(10))
-    monkeypatch.setattr(gates, "gate_context", lambda *_a: {"read": next(reads)})
+    monkeypatch.setattr(gates, "gate_context", lambda *_a, **_k: {"read": next(reads)})
     monkeypatch.setattr(
         gates,
         "gate_keys",
@@ -370,7 +370,7 @@ def test_a_store_that_cannot_be_read_runs_the_tests(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    def no_card(*_a):
+    def no_card(*_a, **_k):
         raise ValueError("the vendor tool cannot name the card")
 
     monkeypatch.setattr(gates, "gate_context", no_card)
@@ -414,7 +414,7 @@ def test_the_nightly_and_pr_never_read_the_store() -> None:
     """Only push passes store_commit to cargo_tier4."""
     text = "".join(p.read_text() for p in (_ROOT / "devtools/testpy").glob("*.py"))
     assert text.count("store_commit=") == 1
-    push = text.split("def cmd_push(")[1].split("\ndef ")[0]
+    push = text.split("def push_tier4(")[1].split("\ndef ")[0]
     assert "store_commit=commit" in push
 
 
@@ -425,7 +425,7 @@ def test_a_cached_push_posts_success_naming_the_commit(
     entry = {"crate": "fb-scf", "commit": _SHA, "date": "2026-12-11T00:00:00Z"}
     stats = {"cached": {"fb-scf": entry | {"passed": 21, "ignored": 1}}}
     status = gates.gate_status(
-        {}, "hip", _SHA, "", ["scf/gpu/src/lib.rs"], 0, stats, [0, 0, 0]
+        {}, "hip", _SHA, "", ["scf/gpu/src/lib.rs"], gates.Tier4Result(0, stats=stats)
     )
     assert status == (
         "success",

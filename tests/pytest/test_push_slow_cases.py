@@ -223,8 +223,8 @@ def test_the_status_counts_the_slow_cases_and_the_binaries(
         "slow": {"cases": ["a", "b"], "binaries": [_BIN]},
     }
     state, text = gates.gate_status(
-        cfg, "hip", "f" * 40, "2026-12-23T10:00:00Z", ["mcscf/gpu/src/lib.rs"], 1,
-        stats, [10, 0, 0],
+        cfg, "hip", "f" * 40, "2026-12-23T10:00:00Z", ["mcscf/gpu/src/lib.rs"],
+        gates.Tier4Result(1, gates.Counts(10, 0, 0), stats=stats),
     )  # fmt: skip
     assert state == "failure"
     assert text == (
