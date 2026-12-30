@@ -67,6 +67,14 @@ pub(super) struct Frame {
     pub(super) traces: bool,
 }
 
+/// One direction's product: ḣ̄, Λ̇ and ẏ, every root's where there are
+/// several.
+pub(super) struct Slot<'r, 'a> {
+    pub(super) h: &'r mut PartMut<'a, f64>,
+    pub(super) lambda: &'r mut PartMut<'a, f64>,
+    pub(super) y: &'r mut PartMut<'a, f64>,
+}
+
 /// One table term's adjoint: the term, its operands, the slot `k` whose bar
 /// it adds onto, δ and the scale.
 #[derive(Clone, Copy)]

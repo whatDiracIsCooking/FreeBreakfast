@@ -19,6 +19,8 @@
 //!   "The CI slot", "What it holds".
 //! - `back`: the stages of a sweep's reverse pass the bodies share.
 //! - `qd_body`: [`qd_adjoint_tangent`] and its scratch. "The QD body".
+//! - `qd_sweep`: one direction's QD sweep, and the structs the QD sweeps
+//!   share.
 //! - `qd_uniform_body`: [`qd_uniform_adjoint_tangent`] and its scratch.
 //!   "The QD body", the uniform pairs.
 //! - `uniform_fold`: [`uniform_pair_fold_tangent`].
@@ -43,6 +45,7 @@ mod qd_chunk;
 mod qd_pc;
 mod qd_pc_uniform;
 mod qd_sc;
+mod qd_sweep;
 mod qd_uniform_body;
 mod sc;
 mod source;
