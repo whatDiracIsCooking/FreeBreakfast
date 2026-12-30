@@ -28,7 +28,7 @@ const RING: usize = 2;
 /// for a plan with the gradient.
 #[must_use]
 pub fn least(dims: &EriDims, aux: &BasisSet, n_occ: usize, n_gpus: usize) -> (usize, usize) {
-    least_of(dims, aux, (n_occ, n_occ), PAIRS, n_gpus)
+    least_of(dims, aux, n_occ, n_occ, PAIRS, n_gpus)
 }
 
 /// [`least`] for [`Tenants::lagrangian`]: the transform into and pass two over
@@ -41,7 +41,7 @@ pub fn lagrangian_least(
     (n_occ, n_mo): (usize, usize),
     n_gpus: usize,
 ) -> (usize, usize) {
-    let calls = least_of(dims, aux, (n_occ, n_mo), LAGRANGIAN_PAIRS, n_gpus);
+    let calls = least_of(dims, aux, n_occ, n_mo, LAGRANGIAN_PAIRS, n_gpus);
     let jk = EriManager::jk_least(dims, (Some(n_occ), 1), (2, RING));
     (calls.0.max(jk.0), calls.1.max(jk.1))
 }
@@ -56,7 +56,7 @@ pub fn adjoint_least(
     (n_occ, n_mo): (usize, usize),
     n_gpus: usize,
 ) -> (usize, usize) {
-    let calls = least_of(dims, aux, (n_mo, n_mo), LAGRANGIAN_PAIRS, n_gpus);
+    let calls = least_of(dims, aux, n_mo, n_mo, LAGRANGIAN_PAIRS, n_gpus);
     let jk = EriManager::jk_least(dims, (Some(n_occ), 1), (2, RING));
     (calls.0.max(jk.0), calls.1.max(jk.1))
 }
@@ -66,7 +66,8 @@ pub fn adjoint_least(
 fn least_of(
     dims: &EriDims,
     aux: &BasisSet,
-    (n_occ, k): (usize, usize),
+    n_occ: usize,
+    k: usize,
     pairs: usize,
     n_gpus: usize,
 ) -> (usize, usize) {
@@ -120,7 +121,7 @@ pub fn fits(
     n_gpus: usize,
     mem_per_gpu: Option<u64>,
 ) -> Status {
-    fits_of(dims, aux, (n_occ, n_occ), PAIRS, (n_gpus, mem_per_gpu))
+    fits_of(dims, aux, n_occ, n_occ, PAIRS, n_gpus, mem_per_gpu)
 }
 
 /// [`fits`] for [`Tenants::lagrangian`], over [`lagrangian_least`]'s calls.
@@ -138,9 +139,11 @@ pub fn lagrangian_fits(
     fits_of(
         dims,
         aux,
-        (n_occ, n_mo),
+        n_occ,
+        n_mo,
         LAGRANGIAN_PAIRS,
-        (n_gpus, mem_per_gpu),
+        n_gpus,
+        mem_per_gpu,
     )?;
     jk_fits(dims, n_occ, mem_per_gpu)
 }
@@ -204,13 +207,7 @@ pub fn adjoint_fits(
     (mem_per_gpu, host_cap): (Option<u64>, u64),
     k: usize,
 ) -> Status {
-    fits_of(
-        dims,
-        aux,
-        (n_mo, n_mo),
-        LAGRANGIAN_PAIRS,
-        (n_gpus, mem_per_gpu),
-    )?;
+    fits_of(dims, aux, n_mo, n_mo, LAGRANGIAN_PAIRS, n_gpus, mem_per_gpu)?;
     jk_fits(dims, n_occ, mem_per_gpu)?;
     let store = (k.checked_add(1))
         .and_then(|blocks| blocks.checked_mul(dims.n_aux))
@@ -233,9 +230,11 @@ pub fn adjoint_fits(
 fn fits_of(
     dims: &EriDims,
     aux: &BasisSet,
-    (n_occ, k): (usize, usize),
+    n_occ: usize,
+    k: usize,
     pairs: usize,
-    (n_gpus, mem_per_gpu): (usize, Option<u64>),
+    n_gpus: usize,
+    mem_per_gpu: Option<u64>,
 ) -> Status {
     EriManager::derivatives_reach(dims)?;
     EriManager::transform_fits(dims, (k, n_occ), mem_per_gpu)?;
