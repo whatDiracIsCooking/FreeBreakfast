@@ -338,13 +338,14 @@ pub(in crate::nevpt2) fn runs_forward<H: HostSliceMut<f64> + DerefMut<Target = [
 #[track_caller]
 pub(super) fn runs_backward<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
-    s: &Shape,
-    (b, built): (&[f64], &Built<'_>),
+    b: &[f64],
+    built: &Built<'_>,
     bars: &mut [PartMut<'_, f64>],
     lambda: &mut LambdaRows<'_>,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let s = &built.shape;
     let (m, q, cw, v, a) = (s.m(), s.q, s.cw, s.v, s.a);
     let (v0, _) = s.space(Space::Virt);
     run_tenants!(s, scratch; staged, cv, cc, col, cv_bar, cc_bar, work);
