@@ -6,26 +6,26 @@ use std::sync::PoisonError;
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, le, lt};
-use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
+use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, LockId, ManagerId, PinnedBuf, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
+    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_recipes::Parity;
 
 use super::blocks::{
     BlockSizes, CELL_FIELDS, Sizing, WalkBlock, atom_blocks, block_sizes, bra_work,
-    derivative_block, kept_on, kept_pairs, walk_blocks,
+    derivative_block, kept_on, kept_pairs, walk_blocks, walk_records,
 };
 use super::contract::{BlockRows, BlockScratch, Coulomb, Factor, RunAtoms, Terms, contract_block};
 use super::fit::{BlockFactors, Fitted, Pass, fit_block};
-use super::plan::{Widths, derivative_layout, run_fits};
+use super::plan::{DerivativeLayout, Widths, derivative_layout, run_fits};
 use crate::df_eri::fragments::broadcast;
-use crate::df_eri::gradient::{Carved, GpuRecords, ResidentScratch, records};
-use crate::df_eri::layout::scratch_layout_past;
+use crate::df_eri::gradient::{GpuRecords, ResidentScratch};
+use crate::df_eri::manager::GpuState;
 use crate::df_eri::{EriDims, EriManager, GPU0};
 
 impl EriManager {
@@ -97,9 +97,8 @@ impl EriManager {
     /// the manager's lock. If another kind of call carved `scratch`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the call, step for step")]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -144,7 +143,6 @@ impl EriManager {
         let n_gpus = gpus.len();
         self.b.fill(&mut state)?;
         let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
-        let b: &[f64] = &host;
         let shares: Vec<(Range<usize>, usize)> = (0..n_gpus)
             .map(|g| (self.b.share(g, n_gpus), self.b.resident[g]))
             .collect();
@@ -153,130 +151,294 @@ impl EriManager {
         }
 
         // The records, as the derivative J/K forms them.
-        let (lease, past, carved) = scratch.parts("jk_derivative_first_order", |c| {
-            matches!(c, Carved::Transform(_))
-        });
-        if matches!(carved, Carved::Nothing) {
-            let at = scratch_layout_past(d, past);
-            let (bra, (aux_dev, aux_rec, aux_sph)) =
-                records(d, bases, self.threshold, gpus[GPU0], lease, at)?;
-            *carved = Carved::Transform(Box::new(GpuRecords {
-                bra,
-                aux_dev,
-                aux_rec,
-                aux_sph,
-            }));
-        }
-        let Carved::Transform(recs) = carved else {
-            unreachable!("the scratch holds the records")
-        };
-        let GpuRecords {
-            bra,
-            aux_dev,
-            aux_rec,
-            aux_sph,
-        } = &**recs;
-        let kept = kept_pairs(d, basis, bra);
+        let recs = walk_records(
+            "jk_derivative_first_order",
+            d,
+            basis,
+            aux,
+            self.threshold,
+            gpus[GPU0],
+            scratch,
+        )?;
+        let kept = kept_pairs(d, basis, &recs.bra);
         let bra_recs = bra_work(&kept);
 
-        // The widths: the widest block of left factors at a run of one
-        // atom, the widest run beside it, then the widest batch beside both.
         let sizes = BlockSizes::from(block_sizes(aux, &Sizing::Kept(&kept, &bra_recs)));
-        let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-        let at = |rows: usize, s: usize, mb: usize| Widths {
-            rows,
-            atoms: s,
-            cols: k,
-            dens: 1,
-            lefts: Some(mb),
+        let most = Most {
+            lefts: m,
+            atoms: most.min(atoms.len()),
+            rows: self.jk_width.max(1),
         };
-        let fits =
-            |rows: usize, s: usize, mb: usize| run_fits(d, at(rows, s, mb), sizes, room.0, room.1);
-        if !fits(1, 1, 1) {
-            return Err(Error::unsupported(
-                "[eri] mem_per_gpu: no first-order derivative J/K run of one atom at one left \
-                 factor fits the ERI buffer; raise it, and make the manager with \
-                 EriManager::jk_derivative_least at R's columns (EriManager::jk_derivative_fits \
-                 asks the same of a plan)",
-            ));
-        }
-        let mb = widest_in(1, m, |mb| fits(1, 1, mb)).unwrap_or(1);
-        let per_run = widest_in(1, most.min(atoms.len()), |s| fits(1, s, mb)).unwrap_or(1);
-        let rows = widest_in(1, self.jk_width.max(1), |r| fits(r, per_run, mb)).unwrap_or(1);
-        let l = derivative_layout(d, at(rows, per_run, mb), sizes);
-        let stack = 3 * per_run * n2;
-
-        let buf0 = &mut state[GPU0].buf;
-        let mut tenant = |at: usize, len: usize| buf0.tenant(&l.r.span::<f64>(at, len));
-        let mut dm = tenant(l.dm[0], n2);
-        let mut dv = tenant(l.dv[0], q);
-        let mut cf = tenant(l.cf[0], q * nk);
-        let mut jh = tenant(l.jh, stack);
-        let mut v = tenant(l.ko, mb * 3 * per_run * nk);
-        let mut jp = tenant(l.jp, stack);
-        let mut x = tenant(l.x, 3 * n2 * sizes.nb);
-        let mut scratch = BlockScratch {
-            e: tenant(l.e, n2 * sizes.nb),
-            zb: tenant(l.zb, sizes.nb * nk),
-            zv: tenant(l.zv, sizes.nb * nk),
-            za: tenant(l.za, sizes.nb * nk),
-            cfb: tenant(l.cfb, sizes.nb * nk),
-            fm: tenant(l.fm, sizes.nb * nk),
-        };
-        let mut cells_dev = buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.cells));
+        let (buf, pinned) = (state[GPU0].buf.len(), state[GPU0].pinned.len());
+        let w = widest(d, k, &most, sizes, buf, pinned)?;
+        let l = derivative_layout(d, w, sizes);
+        let mut rooms = Rooms::carve(&mut state[GPU0].buf, &l, d, w, sizes);
         let (ni, ki) = (blas_extent("n", n)?, blas_extent("k", k)?);
-
-        // The fit: D = 2 R Rᵀ on gpu0, to the others through the host; d and
-        // R's fitted pairs over every GPU's share of B's rows.
-        gpus[GPU0].gemm(
-            OP_N, OP_T, ni, ni, ki, 2.0, &right, ni, &right, ni, 0.0, &mut dm, ni,
-        )?;
-        if n_gpus > 1 {
-            state[GPU0].ring[0].fork_from(gpus[GPU0].stream())?;
-            let to_dm = l.r.span(l.dm[0], n2);
-            broadcast(&mut state, &part(&dm, 0, n2), &to_dm, &l.p.span(l.h_x, n2))?;
-        }
-        fit_block(
-            &mut gpus,
-            &mut state,
-            &Pass {
+        let blocks = atom_blocks(aux);
+        let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
+        let call = FirstOrder {
+            pass: Pass {
                 l: &l,
                 d,
                 basis,
-                b,
-                rows,
+                b: &host,
+                rows: w.rows,
                 shares: &shares,
                 l_fac: &self.l[GPU0],
-                per_run,
+                per_run: w.atoms,
             },
+            aux,
+            lefts,
+            right,
+            recs,
+            kept: &kept,
+            bra_recs: &bra_recs,
+            sizes,
+            blocks: &blocks,
+            orbital: &orbital,
+            m,
+            mb: w.lefts.unwrap_or(1),
+            k,
+            n,
+            q,
+            n2,
+            nk,
+            ni,
+            ki,
+        };
+        call.fit(&mut gpus, &mut state, &mut rooms)?;
+        let gpu: &GpuResources = &*gpus[GPU0];
+        call.fold_right(gpu, &mut rooms)?;
+        let st = &mut state[GPU0];
+        let mut first = atoms.start;
+        while first < atoms.end {
+            let run = first..(first + w.atoms).min(atoms.end);
+            first = run.end;
+            call.run(gpu, st, run, &mut rooms, &mut carry)?;
+        }
+        drop(host);
+        Ok(())
+    }
+}
+
+/// The most a first-order call's widths may be: its left factors, the
+/// atoms a run, and the rows of B a batch.
+struct Most {
+    lefts: usize,
+    atoms: usize,
+    rows: usize,
+}
+
+/// The call's widths at R's `k` columns: the widest block of left factors
+/// at a run of one atom, the widest run beside it, then the widest batch
+/// beside both, each at most `most`'s, in an ERI buffer of `buf` bytes and
+/// a pinned staging of `pinned`; `Unsupported` when no run of one atom at
+/// one left factor fits.
+fn widest(
+    d: &EriDims,
+    k: usize,
+    most: &Most,
+    sizes: BlockSizes,
+    buf: usize,
+    pinned: usize,
+) -> Result<Widths> {
+    let at = |rows: usize, s: usize, mb: usize| Widths {
+        rows,
+        atoms: s,
+        cols: k,
+        dens: 1,
+        lefts: Some(mb),
+    };
+    let fits = |w: Widths| run_fits(d, w, sizes, buf, pinned);
+    if !fits(at(1, 1, 1)) {
+        return Err(Error::unsupported(
+            "[eri] mem_per_gpu: no first-order derivative J/K run of one atom at one left \
+             factor fits the ERI buffer; raise it, and make the manager with \
+             EriManager::jk_derivative_least at R's columns (EriManager::jk_derivative_fits \
+             asks the same of a plan)",
+        ));
+    }
+    let mb = widest_in(1, most.lefts, |mb| fits(at(1, 1, mb))).unwrap_or(1);
+    let per_run = widest_in(1, most.atoms, |s| fits(at(1, s, mb))).unwrap_or(1);
+    let rows = widest_in(1, most.rows, |r| fits(at(r, per_run, mb))).unwrap_or(1);
+    Ok(at(rows, per_run, mb))
+}
+
+/// gpu0's tenants of the call's regions, the layout's of the same names:
+/// `v` is K's output region, a block of left factors' `K R`, then V.
+struct Rooms {
+    dm: DeviceTenant<f64>,
+    dv: DeviceTenant<f64>,
+    cf: DeviceTenant<f64>,
+    jh: DeviceTenant<f64>,
+    v: DeviceTenant<f64>,
+    jp: DeviceTenant<f64>,
+    x: DeviceTenant<f64>,
+    scratch: BlockScratch,
+    cells_dev: DeviceTenant<i32>,
+}
+
+impl Rooms {
+    /// The tenants of `l`'s regions in `buf`, gpu0's ERI buffer, at the
+    /// widths `w` and the block sizes `sizes` the layout was made at.
+    fn carve(
+        buf: &mut DeviceBuf<u8>,
+        l: &DerivativeLayout,
+        d: &EriDims,
+        w: Widths,
+        sizes: BlockSizes,
+    ) -> Self {
+        let (n, q, nb) = (d.n_ao, d.n_aux, sizes.nb);
+        let (n2, nk) = (n * n, n * w.cols);
+        let stack = 3 * w.atoms * n2;
+        let mb = w.lefts.unwrap_or(1);
+        let mut tenant = |at: usize, len: usize| buf.tenant(&l.r.span::<f64>(at, len));
+        let dm = tenant(l.dm[0], n2);
+        let dv = tenant(l.dv[0], q);
+        let cf = tenant(l.cf[0], q * nk);
+        let jh = tenant(l.jh, stack);
+        let v = tenant(l.ko, mb * 3 * w.atoms * nk);
+        let jp = tenant(l.jp, stack);
+        let x = tenant(l.x, 3 * n2 * nb);
+        let scratch = BlockScratch {
+            e: tenant(l.e, n2 * nb),
+            zb: tenant(l.zb, nb * nk),
+            zv: tenant(l.zv, nb * nk),
+            za: tenant(l.za, nb * nk),
+            cfb: tenant(l.cfb, nb * nk),
+            fm: tenant(l.fm, nb * nk),
+        };
+        let cells_dev = buf.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.cells));
+        Self {
+            dm,
+            dv,
+            cf,
+            jh,
+            v,
+            jp,
+            x,
+            scratch,
+            cells_dev,
+        }
+    }
+}
+
+/// One run of atoms: its atoms and their count, a left factor's `K R`
+/// (then its V) over the run's coordinates, the run's orbital rows, the
+/// kept pairs with a shell on them, and its walk over the aux atoms'
+/// blocks.
+struct Run {
+    run: Range<usize>,
+    s: usize,
+    slab: usize,
+    rows: Range<usize>,
+    run_kept: Vec<Vec<[i32; 4]>>,
+    walk: Vec<WalkBlock>,
+}
+
+/// One block of left factors in one run: its first and its count.
+struct Lefts<'a> {
+    at: &'a Run,
+    y0: usize,
+    yb: usize,
+}
+
+/// What every stage of one first-order call reads: the pass over B's rows
+/// with the layout, the factors, the records and the kept pairs, the
+/// atoms' blocks, and the extents.
+struct FirstOrder<'a> {
+    pass: Pass<'a>,
+    aux: &'a BasisSet,
+    /// The left factors side by side, `n_ao × k m`.
+    lefts: Part<'a, f64>,
+    /// R, `n_ao × k`.
+    right: Part<'a, f64>,
+    recs: &'a GpuRecords<'a>,
+    kept: &'a [Vec<[i32; 4]>],
+    bra_recs: &'a [usize],
+    sizes: BlockSizes,
+    /// Each atom's aux shells and functions.
+    blocks: &'a [(Range<usize>, Range<usize>)],
+    /// Each atom's orbital functions.
+    orbital: &'a [Range<usize>],
+    /// The left factors.
+    m: usize,
+    /// The left factors a block.
+    mb: usize,
+    k: usize,
+    n: usize,
+    q: usize,
+    n2: usize,
+    nk: usize,
+    ni: i32,
+    ki: i32,
+}
+
+impl FirstOrder<'_> {
+    /// The fit: `D = 2 R Rᵀ` on gpu0, to the others through the host; d
+    /// and R's fitted pairs over every GPU's share of B's rows.
+    fn fit(
+        &self,
+        gpus: &mut [&mut GpuResources],
+        state: &mut [GpuState],
+        rooms: &mut Rooms,
+    ) -> Status {
+        let (n2, ni, ki, l) = (self.n2, self.ni, self.ki, self.pass.l);
+        let right = &self.right;
+        gpus[GPU0].gemm(
+            OP_N,
+            OP_T,
+            ni,
+            ni,
+            ki,
+            2.0,
+            right,
+            ni,
+            right,
+            ni,
+            0.0,
+            &mut rooms.dm,
+            ni,
+        )?;
+        if gpus.len() > 1 {
+            state[GPU0].ring[0].fork_from(gpus[GPU0].stream())?;
+            let to_dm = l.r.span(l.dm[0], n2);
+            broadcast(state, &part(&rooms.dm, 0, n2), &to_dm, &l.p.span(l.h_x, n2))?;
+        }
+        fit_block(
+            gpus,
+            state,
+            &self.pass,
             &BlockFactors {
-                left: right,
+                left: self.right,
                 right: None,
-                kb: k,
+                kb: self.k,
             },
             Fitted {
-                dm: &mut dm,
-                dv: &mut dv,
-                cf: &mut cf,
+                dm: &mut rooms.dm,
+                dv: &mut rooms.dv,
+                cf: &mut rooms.cf,
                 i: 0,
                 gamma: true,
             },
-        )?;
+        )
+    }
 
-        let blocks = atom_blocks(aux);
-        let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
-        let nb_max = sizes.nb;
-        let gpu: &GpuResources = &*gpus[GPU0];
-        // R folded into the fitted pairs, `c_R R`: `n_aux × k k` at
-        // `P + n_aux (i + k j)`, c's first `n_aux k²` elements, as c over
-        // `(P, i)` rows is `n_aux k × n_ao` and its product with R the
-        // first k columns at the same leading dimension. A block of rows at
-        // a time through E's room, each block's product written over its
-        // own rows once it is formed: no later block reads them.
+    /// R folded into the fitted pairs, `c_R R`: `n_aux × k k` at
+    /// `P + n_aux (i + k j)`, c's first `n_aux k²` elements, as c over
+    /// `(P, i)` rows is `n_aux k × n_ao` and its product with R the first k
+    /// columns at the same leading dimension.
+    ///
+    /// A block of rows at a time through E's room, each block's product
+    /// written over its own rows once it is formed: no later block reads
+    /// them.
+    fn fold_right(&self, gpu: &GpuResources, rooms: &mut Rooms) -> Status {
+        let (n, q, k, nk) = (self.n, self.q, self.k, self.nk);
+        let (ni, ki) = (self.ni, self.ki);
         let qk = q * k;
         let qki = blas_extent("qk", qk)?;
-        for r0 in (0..qk).step_by(n * sizes.nb) {
-            let r = (n * sizes.nb).min(qk - r0);
+        for r0 in (0..qk).step_by(n * self.sizes.nb) {
+            let r = (n * self.sizes.nb).min(qk - r0);
             let ri = blas_extent("r", r)?;
             gpu.gemm(
                 OP_N,
@@ -285,135 +447,209 @@ impl EriManager {
                 ki,
                 ni,
                 1.0,
-                &part(&cf, r0, q * nk - r0),
+                &part(&rooms.cf, r0, q * nk - r0),
                 qki,
-                &right,
+                &self.right,
                 ni,
                 0.0,
-                &mut scratch.e,
+                &mut rooms.scratch.e,
                 ri,
             )?;
             gpu.stream().copy_2d(
-                &mut part_mut(&mut cf, r0, q * nk - r0),
+                &mut part_mut(&mut rooms.cf, r0, q * nk - r0),
                 qki,
-                &scratch.e,
+                &rooms.scratch.e,
                 ri,
                 ri,
                 ki,
             )?;
         }
-        let st = &mut state[GPU0];
-        let (ring, pinned) = (&st.ring[0], &mut st.pinned);
-        let mut first = atoms.start;
-        while first < atoms.end {
-            let run = first..(first + per_run).min(atoms.end);
-            let s = run.len();
-            // A left factor's K R, then its V: a run's coordinates' n_ao × k.
-            let slab = 3 * s * nk;
-            let rows = orbital[run.start].start..orbital[run.end - 1].end;
-            let run_kept = kept_on(&kept, &rows);
-            let outside = BlockSizes {
-                nb: nb_max * n / rows.len().max(1),
-                ..sizes
-            };
-            let walk = walk_blocks(aux, &blocks, &run, &run_kept, &bra_recs, outside);
-            gpu.stream().zero(&mut jh)?;
-            for cut in chunk_ranges(0..m, mb) {
-                let (y0, yb) = (cut.start, cut.len());
-                gpu.stream().zero(&mut part_mut(&mut v, 0, yb * slab))?;
-                for WalkBlock { own, shells, funcs } in &walk {
-                    let whole = own.is_some();
-                    let (bk, br, r0, n_row) = if whole {
-                        (&kept, 0..n, 0, n)
-                    } else {
-                        (&run_kept, rows.clone(), rows.start, rows.len())
-                    };
-                    derivative_block(
-                        gpu,
-                        ring,
-                        (d, aux, bk, &bra_recs),
-                        (bra, aux_dev, aux_rec, aux_sph),
-                        (shells, funcs, br, !whole),
-                        (pinned, &l.p, l.h_cells),
-                        &mut cells_dev,
-                        &mut x,
-                    )?;
+        Ok(())
+    }
 
-                    for y in 0..yb {
-                        // T^x d with the first left factor of the run.
-                        let coulomb = y0 == 0 && y == 0;
-                        contract_block(
-                            gpu,
-                            &RunAtoms {
-                                d,
-                                orbital: &orbital,
-                                run: &run,
-                                nb_max,
-                            },
-                            &BlockRows {
-                                own: *own,
-                                funcs,
-                                r0,
-                                n_row,
-                            },
-                            &Factor {
-                                x: &x,
-                                cf: &cf,
-                                c: part(&lefts, nk * (y0 + y), nk),
-                                o: k,
-                                nr: k,
-                            },
-                            &mut scratch,
-                            &mut Terms {
-                                kh: part_mut(&mut v, y * slab, slab),
-                                coulomb: coulomb.then(|| Coulomb {
-                                    dv: part(&dv, 0, q),
-                                    jh: part_mut(&mut jh, 0, stack),
-                                }),
-                                fit: None,
-                            },
-                        )?;
-                    }
-                }
-                // T^x d = jh + jhᵀ, once a run, into J's room.
-                if y0 == 0 {
-                    for xl in 0..3 * s {
-                        let jx = part(&jh, xl * n2, n2);
-                        fb_recipes::symmetrize(
-                            gpu,
-                            n,
-                            (1.0, Parity::Symmetric),
-                            &jx,
-                            &mut part_mut(&mut jp, xl * n2, n2),
-                        )?;
-                    }
-                }
-                // V_y = (T^x d) L_y − K_y R, over K_y R where it lies.
-                for y in 0..yb {
-                    let ly = part(&lefts, nk * (y0 + y), nk);
-                    for xl in 0..3 * s {
-                        gpu.gemm(
-                            OP_N,
-                            OP_N,
-                            ni,
-                            ki,
-                            ni,
-                            1.0,
-                            &part(&jp, xl * n2, n2),
-                            ni,
-                            &ly,
-                            ni,
-                            -1.0,
-                            &mut part_mut(&mut v, nk * (xl + 3 * s * y), nk),
-                            ni,
-                        )?;
-                    }
-                }
-                carry(gpu, run.clone(), y0..y0 + yb, part(&v, 0, 3 * s * yb * nk))?;
+    /// One run of atoms, a block of left factors at a time: each block's
+    /// `K R` over the aux atoms' blocks, the run's `T^x d` in the first,
+    /// then V and the carry.
+    fn run(
+        &self,
+        gpu: &GpuResources,
+        st: &mut GpuState,
+        run: Range<usize>,
+        rooms: &mut Rooms,
+        carry: &mut impl FnMut(&GpuResources, Range<usize>, Range<usize>, Part<'_, f64>) -> Status,
+    ) -> Status {
+        let (n, nk) = (self.n, self.nk);
+        let (ring, pinned) = (&st.ring[0], &mut st.pinned);
+        let s = run.len();
+        let rows = self.orbital[run.start].start..self.orbital[run.end - 1].end;
+        let run_kept = kept_on(self.kept, &rows);
+        let outside = BlockSizes {
+            nb: self.sizes.nb * n / rows.len().max(1),
+            ..self.sizes
+        };
+        let walk = walk_blocks(
+            self.aux,
+            self.blocks,
+            &run,
+            &run_kept,
+            self.bra_recs,
+            outside,
+        );
+        // A left factor's K R, then its V: a run's coordinates' n_ao × k.
+        let at = Run {
+            s,
+            slab: 3 * s * nk,
+            rows,
+            run_kept,
+            walk,
+            run,
+        };
+        gpu.stream().zero(&mut rooms.jh)?;
+        for cut in chunk_ranges(0..self.m, self.mb) {
+            let lefts = Lefts {
+                at: &at,
+                y0: cut.start,
+                yb: cut.len(),
+            };
+            let (y0, yb) = (lefts.y0, lefts.yb);
+            gpu.stream()
+                .zero(&mut part_mut(&mut rooms.v, 0, yb * at.slab))?;
+            self.exchange_terms(gpu, ring, pinned, &lefts, rooms)?;
+            // T^x d = jh + jhᵀ, once a run, into J's room.
+            if y0 == 0 {
+                self.coulomb(gpu, &at, rooms)?;
             }
-            first = run.end;
+            self.v_terms(gpu, &lefts, rooms)?;
+            carry(
+                gpu,
+                at.run.clone(),
+                y0..y0 + yb,
+                part(&rooms.v, 0, 3 * s * yb * nk),
+            )?;
         }
-        drop(host);
+        Ok(())
+    }
+
+    /// A block of left factors' `K_y R` over every aux block of the run's
+    /// walk, each block's X built once and contracted with every left
+    /// factor of the block; `T^x d`'s half with the first left factor of
+    /// the run.
+    fn exchange_terms(
+        &self,
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        pinned: &mut PinnedBuf<u8>,
+        lefts: &Lefts<'_>,
+        rooms: &mut Rooms,
+    ) -> Status {
+        let (n, q, k, nk) = (self.n, self.q, self.k, self.nk);
+        let (l, recs, at) = (self.pass.l, self.recs, lefts.at);
+        let stack = 3 * self.pass.per_run * self.n2;
+        let run = RunAtoms {
+            d: self.pass.d,
+            orbital: self.orbital,
+            run: &at.run,
+            nb_max: self.sizes.nb,
+        };
+        for WalkBlock { own, shells, funcs } in &at.walk {
+            let whole = own.is_some();
+            let (bk, br, r0, n_row) = if whole {
+                (self.kept, 0..n, 0, n)
+            } else {
+                (
+                    &at.run_kept[..],
+                    at.rows.clone(),
+                    at.rows.start,
+                    at.rows.len(),
+                )
+            };
+            derivative_block(
+                gpu,
+                ring,
+                (self.pass.d, self.aux, bk, self.bra_recs),
+                (&recs.bra, &recs.aux_dev, &recs.aux_rec, &recs.aux_sph),
+                (shells, funcs, br, !whole),
+                (pinned, &l.p, l.h_cells),
+                &mut rooms.cells_dev,
+                &mut rooms.x,
+            )?;
+            let rows = BlockRows {
+                own: *own,
+                funcs,
+                r0,
+                n_row,
+            };
+            for y in 0..lefts.yb {
+                // T^x d with the first left factor of the run.
+                let coulomb = lefts.y0 == 0 && y == 0;
+                contract_block(
+                    gpu,
+                    &run,
+                    &rows,
+                    &Factor {
+                        x: &rooms.x,
+                        cf: &rooms.cf,
+                        c: part(&self.lefts, nk * (lefts.y0 + y), nk),
+                        o: k,
+                        nr: k,
+                    },
+                    &mut rooms.scratch,
+                    &mut Terms {
+                        kh: part_mut(&mut rooms.v, y * at.slab, at.slab),
+                        coulomb: coulomb.then(|| Coulomb {
+                            dv: part(&rooms.dv, 0, q),
+                            jh: part_mut(&mut rooms.jh, 0, stack),
+                        }),
+                        fit: None,
+                    },
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// `T^x d = jh + jhᵀ` for each of the run's coordinates, into J's
+    /// room.
+    fn coulomb(&self, gpu: &GpuResources, at: &Run, rooms: &mut Rooms) -> Status {
+        let (n, n2) = (self.n, self.n2);
+        for xl in 0..3 * at.s {
+            let jx = part(&rooms.jh, xl * n2, n2);
+            fb_recipes::symmetrize(
+                gpu,
+                n,
+                (1.0, Parity::Symmetric),
+                &jx,
+                &mut part_mut(&mut rooms.jp, xl * n2, n2),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// `V_y = (T^x d) L_y − K_y R` for each left factor of the block and
+    /// each of the run's coordinates, over `K_y R` where it lies.
+    fn v_terms(&self, gpu: &GpuResources, lefts: &Lefts<'_>, rooms: &mut Rooms) -> Status {
+        let (n2, nk, ni, ki) = (self.n2, self.nk, self.ni, self.ki);
+        let s = lefts.at.s;
+        for y in 0..lefts.yb {
+            let ly = part(&self.lefts, nk * (lefts.y0 + y), nk);
+            for xl in 0..3 * s {
+                gpu.gemm(
+                    OP_N,
+                    OP_N,
+                    ni,
+                    ki,
+                    ni,
+                    1.0,
+                    &part(&rooms.jp, xl * n2, n2),
+                    ni,
+                    &ly,
+                    ni,
+                    -1.0,
+                    &mut part_mut(&mut rooms.v, nk * (xl + 3 * s * y), nk),
+                    ni,
+                )?;
+            }
+        }
         Ok(())
     }
 }
