@@ -312,6 +312,184 @@ class CoverageRun(NamedTuple):
     report: Path | None
 
 
+class CoveragePlan(NamedTuple):
+    """What a coverage run covers and leaves out."""
+
+    # Each member's directory, to its name (members_dirs).
+    members: dict[str, str]
+    # The link-free crates tiers 1 to 3 test, and the crates tier 4 does.
+    free: list[str]
+    linking: list[str]
+    # The exclusions file's file patterns, and its line patterns.
+    patterns: list[str]
+    line_patterns: list[str]
+
+
+def coverage_plan(tag: str, only: list[str] | None) -> CoveragePlan | None:
+    """The run's crates, each in its tier (of `only`'s, those in each), and
+    the exclusions file's patterns; None, with the reason said, where they
+    cannot be read, `only` names no member, or tier 4 cannot be built."""
+    try:
+        excludes = coverage_excludes()
+        line_excludes = coverage_excludes(kind="exclude_line")
+        free = link_free_crates()
+        members = members_dirs()
+        linking = sorted(set(members.values()) - set(free))
+    except (CargoError, ValueError, KeyError) as e:
+        say(f"{tag}: coverage: {e}", err=True)
+        return None
+    if only:
+        if unknown := sorted(set(only) - set(members.values())):
+            say(f"{tag}: coverage: no workspace member is named {unknown}", err=True)
+            return None
+        free = sorted(set(free) & set(only))
+        linking = sorted(set(linking) & set(only))
+    if linking and (why := toolchain_unavailable()):
+        say(f"{tag}: {why} -- tier 4 cannot be built", err=True)
+        return None
+    return CoveragePlan(
+        members=members,
+        free=free,
+        linking=linking,
+        patterns=[e["pattern"] for e in excludes],
+        line_patterns=[e["pattern"] for e in line_excludes],
+    )
+
+
+def coverage_instrument(
+    tag: str, backend: str, env: dict[str, str], *, tier4: bool, jobs: str, log: Path
+) -> tuple[int, dict[str, str]]:
+    """`env` set for an instrumented run in continuous mode (coverage_env),
+    the last run's profiles cleaned, and, for `tier4`, the library built:
+    0 and that environment, or the run's exit status where a step failed,
+    said."""
+    rc, lines = run_captured(["cargo", "llvm-cov", "show-env"], env, log)
+    try:
+        if rc:
+            raise ValueError(f"cargo llvm-cov show-env exited {rc}")
+        env = env | coverage_env(lines)
+    except ValueError as e:
+        say(f"{tag}: coverage: {e}", err=True, log=log)
+        return 2, env
+    say(
+        f"{tag}:   continuous mode: LLVM_PROFILE_FILE={env['LLVM_PROFILE_FILE']},"
+        f" {CONTINUOUS_RUSTFLAGS}",
+        log=log,
+    )
+    # The last run's profiles go, and the workspace's instrumented
+    # artifacts with them; the dependencies' stay built.
+    rc, _ = run_captured(["cargo", "llvm-cov", "clean", "--workspace"], env, log)
+    if rc:
+        say(f"{tag}: coverage: cargo llvm-cov clean exited {rc}", err=True, log=log)
+        return 1, env
+    if tier4 and build_library(tag, backend, jobs, log):
+        return 1, env
+    return 0, env
+
+
+def coverage_tests(
+    tag: str,
+    cfg: dict[str, str],
+    backend: str,
+    plan: CoveragePlan,
+    env: dict[str, str],
+    jobs: str,
+    log: Path,
+) -> tuple[int, list[str]]:
+    """The two instrumented test runs, tiers 1 to 3 and then tier 4 on the
+    card, each with its counts said: the run's exit status, 1 where a test
+    run failed, and every case that did not run, with its reason, said."""
+    jflag = ["-j", jobs] if jobs else []
+    test = ["cargo", *COVERAGE_TEST, *jflag]
+    rc13, skipped = 0, []
+    if plan.free:
+        start = time.monotonic()
+        rc13, lines = run_captured(
+            [*test, *(a for c in plan.free for a in ("-p", c))], env, log
+        )
+        rows, totals = cargo_counts(lines)
+        for row in rows:
+            say(f"{tag}:   {row}", log=log)
+        say(
+            f"{tag}:   tiers 1 to 3: {totals.passed} passed, {totals.failed} failed,"
+            f" {totals.ignored} ignored ({time.monotonic() - start:.0f}s)",
+            log=log,
+        )
+        skipped = [f"tiers 1-3 {s}" for s in cargo_skips(lines)]
+    run = Tier4Run(0, [], [], "tier 4 not run", 0, 0.0)
+    if plan.linking:
+        selected = [a for c in plan.linking for a in ("-p", c)]
+        calls = Tier4Calls(env, [*test, *selected], [*test, *selected])
+        run = tier4_tests(tag, cfg, backend, calls, log)
+        rows, totals = cargo_counts(run.lines)
+        for row in rows:
+            say(f"{tag}:   {row}", log=log)
+        say(
+            f"{tag}:   tier 4: {totals.passed} passed, {totals.failed} failed,"
+            f" {totals.ignored} ignored ({run.seconds:.0f}s)",
+            log=log,
+        )
+        skipped += [f"tier 4 {s}" for s in run.ignored]
+    say(
+        f"{tag}: coverage skipped {len(skipped)} case(s) ({run.seen}):"
+        if skipped
+        else f"{tag}: coverage skipped: none",
+        log=log,
+    )
+    for s in skipped:
+        say(f"{tag}:   skipped {s}", log=log)
+    rc = 1 if (rc13 or run.rc or run.listed) else 0
+    if rc:
+        say(
+            f"{tag}: coverage: a test run failed (tiers 1-3 exited {rc13},"
+            f" tier 4 {run.rc}); the report is still written",
+            err=True,
+            log=log,
+        )
+    return rc, skipped
+
+
+def coverage_export(
+    tag: str, plan: CoveragePlan, env: dict[str, str], out: Path, log: Path
+) -> tuple[dict[str, dict[str, int]], Path] | None:
+    """The runs' profiles merged into one LCOV report in `out`, its lines
+    left out (lcov_filter), and the per-crate table said and written: the
+    table and the filtered report's path, or None, said, where `cargo
+    llvm-cov report` wrote none."""
+    raw = out / "llvm-cov.lcov"
+    report = [
+        *("cargo", "llvm-cov", "report", "--lcov", "--output-path", str(raw)),
+        *("--ignore-filename-regex", coverage_regex(REPO_ROOT, plan.patterns)),
+    ]
+    rrc, _ = run_captured(report, env, log)
+    if rrc or not raw.is_file():
+        say(f"{tag}: coverage: cargo llvm-cov report exited {rrc}", err=True, log=log)
+        return None
+    text, dropped = lcov_filter(raw.read_text(), plan.line_patterns)
+    lcov = out / "coverage.lcov"
+    lcov.write_text(text)
+    crates, stray = coverage_table(
+        lcov_files(text), REPO_ROOT, plan.members, plan.patterns
+    )
+    for path in stray:
+        say(f"{tag}: coverage: {path} is in no member, and not excluded", log=log)
+    left, _ = coverage_table(
+        {p: (n, 0) for p, n in dropped.items()}, REPO_ROOT, plan.members, plan.patterns
+    )
+    say(
+        f"{tag}: coverage: lines the line exclusions left out:"
+        f" {sum(r['count'] for r in left.values())}"
+        + "".join(f", {c} {r['count']}" for c, r in left.items() if r["count"]),
+        log=log,
+    )
+    say(f"{tag}: line coverage, merged over tiers 1 to 4 -> {lcov}", log=log)
+    table = coverage_rows(crates)
+    for row in table:
+        say(f"{tag}:   {row}", log=log)
+    (out / "table.txt").write_text("\n".join(table) + "\n")
+    return crates, lcov
+
+
 def coverage_run(
     tag: str,
     cfg: dict[str, str],
@@ -341,26 +519,10 @@ def coverage_run(
     if shutil.which("cargo-llvm-cov") is None:
         say(f"{tag}: cargo-llvm-cov not found -- it lives in the container", err=True)
         return fail
-    try:
-        excludes = coverage_excludes()
-        line_excludes = coverage_excludes(kind="exclude_line")
-        free = link_free_crates()
-        members = members_dirs()
-        linking = sorted(set(members.values()) - set(free))
-    except (CargoError, ValueError, KeyError) as e:
-        say(f"{tag}: coverage: {e}", err=True)
+    plan = coverage_plan(tag, only)
+    if plan is None:
         return fail
-    if only:
-        if unknown := sorted(set(only) - set(members.values())):
-            say(f"{tag}: coverage: no workspace member is named {unknown}", err=True)
-            return fail
-        free = sorted(set(free) & set(only))
-        linking = sorted(set(linking) & set(only))
-    if linking and (why := toolchain_unavailable()):
-        say(f"{tag}: {why} -- tier 4 cannot be built", err=True)
-        return fail
-    patterns = [e["pattern"] for e in excludes]
-    line_patterns = [e["pattern"] for e in line_excludes]
+    free, linking = plan.free, plan.linking
     build = REPO_ROOT / f"build-{backend}"
     # Every case, the slow ones included (docs/testing.md, "Coverage"):
     # the push-budget trims put device cases behind fast_tests(), and a
@@ -370,7 +532,6 @@ def coverage_run(
         CARGO_TARGET_DIR=str(coverage_target(backend)),
         FB_RUST_BUILD_DIR=str(build),
     )
-    jflag = ["-j", jobs] if jobs else []
     out = log.with_suffix(".coverage")
     out.mkdir(parents=True, exist_ok=True)
     say(
@@ -382,102 +543,16 @@ def coverage_run(
         say(f"{tag}:   tiers 1 to 3: {' '.join(free) or 'not run'}", log=log)
     say(f"{tag}:   tier 4: {' '.join(linking) or 'not run'}", log=log)
     say(f"{tag}:   {slow_line(fast=False)}", log=log)
-    rc, lines = run_captured(["cargo", "llvm-cov", "show-env"], env, log)
-    try:
-        if rc:
-            raise ValueError(f"cargo llvm-cov show-env exited {rc}")
-        env |= coverage_env(lines)
-    except ValueError as e:
-        say(f"{tag}: coverage: {e}", err=True, log=log)
-        return fail
-    say(
-        f"{tag}:   continuous mode: LLVM_PROFILE_FILE={env['LLVM_PROFILE_FILE']},"
-        f" {CONTINUOUS_RUSTFLAGS}",
-        log=log,
+    rc, env = coverage_instrument(
+        tag, backend, env, tier4=bool(linking), jobs=jobs, log=log
     )
-    # The last run's profiles go, and the workspace's instrumented
-    # artifacts with them; the dependencies' stay built.
-    rc, _ = run_captured(["cargo", "llvm-cov", "clean", "--workspace"], env, log)
     if rc:
-        say(f"{tag}: coverage: cargo llvm-cov clean exited {rc}", err=True, log=log)
-        return fail._replace(rc=1)
-    if linking and build_library(tag, backend, jobs, log):
-        return fail._replace(rc=1)
-    test = ["cargo", *COVERAGE_TEST, *jflag]
-    rc13, skipped = 0, []
-    if free:
-        start = time.monotonic()
-        rc13, lines = run_captured(
-            [*test, *(a for c in free for a in ("-p", c))], env, log
-        )
-        rows, totals = cargo_counts(lines)
-        for row in rows:
-            say(f"{tag}:   {row}", log=log)
-        say(
-            f"{tag}:   tiers 1 to 3: {totals[0]} passed, {totals[1]} failed,"
-            f" {totals[2]} ignored ({time.monotonic() - start:.0f}s)",
-            log=log,
-        )
-        skipped = [f"tiers 1-3 {s}" for s in cargo_skips(lines)]
-    run = Tier4Run(0, [], [], "tier 4 not run", 0, 0.0)
-    if linking:
-        selected = [a for c in linking for a in ("-p", c)]
-        calls = Tier4Calls(env, [*test, *selected], [*test, *selected])
-        run = tier4_tests(tag, cfg, backend, calls, log)
-        rows, totals = cargo_counts(run.lines)
-        for row in rows:
-            say(f"{tag}:   {row}", log=log)
-        say(
-            f"{tag}:   tier 4: {totals[0]} passed, {totals[1]} failed,"
-            f" {totals[2]} ignored ({run.seconds:.0f}s)",
-            log=log,
-        )
-        skipped += [f"tier 4 {s}" for s in run.ignored]
-    say(
-        f"{tag}: coverage skipped {len(skipped)} case(s) ({run.seen}):"
-        if skipped
-        else f"{tag}: coverage skipped: none",
-        log=log,
-    )
-    for s in skipped:
-        say(f"{tag}:   skipped {s}", log=log)
-    rc = 1 if (rc13 or run.rc or run.listed) else 0
-    if rc:
-        say(
-            f"{tag}: coverage: a test run failed (tiers 1-3 exited {rc13},"
-            f" tier 4 {run.rc}); the report is still written",
-            err=True,
-            log=log,
-        )
-    raw = out / "llvm-cov.lcov"
-    report = [
-        *("cargo", "llvm-cov", "report", "--lcov", "--output-path", str(raw)),
-        *("--ignore-filename-regex", coverage_regex(REPO_ROOT, patterns)),
-    ]
-    rrc, _ = run_captured(report, env, log)
-    if rrc or not raw.is_file():
-        say(f"{tag}: coverage: cargo llvm-cov report exited {rrc}", err=True, log=log)
+        return fail._replace(rc=rc)
+    rc, skipped = coverage_tests(tag, cfg, backend, plan, env, jobs, log)
+    exported = coverage_export(tag, plan, env, out, log)
+    if exported is None:
         return CoverageRun(1, linking, {}, skipped, None)
-    text, dropped = lcov_filter(raw.read_text(), line_patterns)
-    lcov = out / "coverage.lcov"
-    lcov.write_text(text)
-    crates, stray = coverage_table(lcov_files(text), REPO_ROOT, members, patterns)
-    for path in stray:
-        say(f"{tag}: coverage: {path} is in no member, and not excluded", log=log)
-    left, _ = coverage_table(
-        {p: (n, 0) for p, n in dropped.items()}, REPO_ROOT, members, patterns
-    )
-    say(
-        f"{tag}: coverage: lines the line exclusions left out:"
-        f" {sum(r['count'] for r in left.values())}"
-        + "".join(f", {c} {r['count']}" for c, r in left.items() if r["count"]),
-        log=log,
-    )
-    say(f"{tag}: line coverage, merged over tiers 1 to 4 -> {lcov}", log=log)
-    table = coverage_rows(crates)
-    for row in table:
-        say(f"{tag}:   {row}", log=log)
-    (out / "table.txt").write_text("\n".join(table) + "\n")
+    crates, lcov = exported
     return CoverageRun(rc, linking, crates, skipped, lcov)
 
 
@@ -549,7 +624,9 @@ def nonempty_text(where: str, entry: dict, key: str) -> None:
         raise ValueError(f"{where}: an empty {key}")
 
 
-def floor_entry(where: str, entry: object, least: float, exempt: bool = True) -> dict:
+def floor_entry(
+    where: str, entry: object, least: float, *, exempt: bool = True
+) -> dict:
     """One floor entry, checked: a `floor` from `least` to 100 with at most
     one decimal and an optional non-empty `reason`; or, where `exempt` is
     allowed, a non-empty `exempt` saying why the crate has no floor and
