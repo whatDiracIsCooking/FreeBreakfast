@@ -1135,9 +1135,9 @@ _LINKING = {
         # A file in no crate and no rule, or no diff at all: everything.
         (["Cargo.lock"], _LINKING),
         (["capi_dir.rs"], _LINKING),
-        # The lint configuration is every crate's: tier 4's clippy then
-        # lints every one that links.
-        (["clippy.toml"], _LINKING),
+        # The lint configuration changes no test binary: cargo-lint, CI's,
+        # is its gate (test_push_selection.py has the lock and the data).
+        (["clippy.toml"], set()),
         (["Cargo.toml"], _LINKING),
         (None, _LINKING),
         # No workspace path.

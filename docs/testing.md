@@ -2286,8 +2286,8 @@ decision is written down here:
   code is a module of its neighbour: a boundary none of these crosses
   buys no selection, and costs a manifest, an edge and a name. A module
   declaration lives in a `.rs`, so adding a file touches no build file.
-  Adding a dependency touches one `Cargo.toml`. A `Cargo.lock` change
-  affects everything, which is honest. The tree is that workspace, its
+  Adding a dependency touches one `Cargo.toml`, and moves in `Cargo.lock`
+  the packages the rule below reads. The tree is that workspace, its
   directories mirroring the C++ tree's `cpp-final:src/` ([`crates.md`](crates.md), "What is
   here").
 - **No umbrella crate.** No prelude, no crate that re-exports the tree. `core`
@@ -2316,6 +2316,36 @@ decision is written down here:
   to the crate that wraps them. Those rules are the one hand-written part of
   the graph, kept in `devtools/test.py` until determinator replaces it, and
   the graph test above checks them against the workspace's layout.
+- **A file outside every crate that only some crates read is given to
+  them from the tree, never by a list.** Three such files select less than
+  every crate (`devtools/testpy/selection.py`):
+  - `tests/data/` selects the members whose sources reach it: a `.rs` or
+    `.toml` under the member that spells a path which resolves, through
+    `..` from the member's directory, the file's or the member's own
+    `tests/data/`, to the workspace root or into its `tests/data/`, or
+    that names a `tests/data` path the member holds no file of. A member
+    is selected alone where every such spelling is test-only (under its
+    `tests/`, `benches/` or `examples/`, a doc example, a `#[cfg(test)]`
+    module); one in its library selects its reverse dependents too, which
+    read the data through it. The whole directory selects alike, since a
+    test builds a file's name as often as it spells it. A second reading
+    of the tree, by file name, fails a member that names a shared file it
+    is not selected by (`tests/pytest/test_push_selection.py`).
+  - `Cargo.lock` selects the members whose resolved tree, `cargo tree -e
+    normal,dev,build`'s as `cargo metadata` gives it, holds a package the
+    change moved: an entry of the new lock the old one does not hold as it
+    is, the old one read at the range's base. A package of every member's
+    tree still selects every member, and so does a change that cannot be
+    told package by package: the lock's own `version`, a lock with no base
+    to compare, a package the checkout's graph does not hold. The store's
+    key holds, per crate, the entries of its tree in place of the file.
+  - `clippy.toml` changes no test binary, so it selects no crate that
+    links: its gate is CI's `cargo-lint`, and `fb-doc-check`, whose tests
+    read its lists, is the one member it selects.
+
+  The workspace `Cargo.toml`, `.cargo/`, the CMake project, the shared
+  build scripts and `device_headers/`, `data/` and `vendor/contracts/`
+  select every crate.
 - **Representatives are the fallback, not the gate.** Where selection cannot
   place a change (a tool, a shared fixture, the kernel libraries' CMake
   project), the run is every crate's representatives, as today. Selection runs more, never

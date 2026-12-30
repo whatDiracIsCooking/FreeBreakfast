@@ -65,26 +65,61 @@ def _commit(root: Path, files: dict[str, str]) -> str:
     return _git(root, "rev-parse", "HEAD")
 
 
+# The scratch workspace's lock: `leaf` is under fb-mp2 alone.
+_LOCK = """version = 4
+
+[[package]]
+name = "fb-doc-check"
+version = "0.1.0"
+
+[[package]]
+name = "fb-mp2"
+version = "0.1.0"
+dependencies = ["leaf"]
+
+[[package]]
+name = "fb-recipes"
+version = "0.1.0"
+
+[[package]]
+name = "fb-scf"
+version = "0.1.0"
+dependencies = ["fb-recipes"]
+
+[[package]]
+name = "leaf"
+version = "1.0.0"
+checksum = "aa"
+"""
+
+
 def _meta(root: Path) -> dict:
-    """fb-scf depends on fb-recipes, whose kernels are recipes/kernels/;
-    fb-mp2 depends on neither; fb-doc-check reads docs/."""
+    """fb-scf depends on fb-recipes, whose kernels are recipes/kernels/,
+    and its tests read the shared tests/data/; fb-mp2 depends on neither,
+    and on the registry's `leaf`; fb-doc-check reads docs/."""
     members = {
         "fb-recipes": ("recipes/gpu", []),
         "fb-scf": ("scf/gpu", ["fb-recipes"]),
-        "fb-mp2": ("mp2/gpu", []),
+        "fb-mp2": ("mp2/gpu", ["leaf"]),
         "fb-doc-check": ("doc_check", []),
     }
+    packages = members | {"leaf": ("vendor/leaf", [])}
     return {
         "packages": [
-            {"name": n, "id": n, "manifest_path": f"{root}/{d}/Cargo.toml"}
-            for n, (d, _) in members.items()
+            {
+                "name": n,
+                "id": n,
+                "version": "1.0.0" if n == "leaf" else "0.1.0",
+                "manifest_path": f"{root}/{d}/Cargo.toml",
+            }
+            for n, (d, _) in packages.items()
         ],
         "workspace_members": list(members),
         "workspace_root": str(root),
         "resolve": {
             "nodes": [
                 {"id": n, "deps": [{"pkg": p} for p in deps]}
-                for n, (_, deps) in members.items()
+                for n, (_, deps) in packages.items()
             ]
         },
     }
@@ -99,10 +134,13 @@ def scratch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         root,
         {
             "Cargo.toml": "[workspace]\n",
-            "Cargo.lock": "version = 4\n",
+            "Cargo.lock": _LOCK,
+            "clippy.toml": "too-many-lines-threshold = 100\n",
+            "tests/data/h2o.xyz": "3\n",
             "recipes/gpu/src/lib.rs": "// recipes\n",
             "recipes/kernels/k.cu": "// kernel\n",
             "scf/gpu/src/lib.rs": "// scf\n",
+            "scf/gpu/tests/t.rs": 'let d = m.join("../../tests/data");\n',
             "mp2/gpu/src/lib.rs": "// mp2\n",
             "doc_check/src/lib.rs": "// docs\n",
             "docs/testing.md": "# Testing\n",
@@ -124,8 +162,10 @@ def _keys(root: Path, commit: str, context: dict = _CONTEXT) -> dict[str, str]:
         ("recipes/kernels/k.cu", {"fb-scf"}),  # the kernels fb-recipes links
         ("scf/gpu/src/lib.rs", {"fb-scf"}),
         ("mp2/gpu/src/lib.rs", {"fb-mp2"}),  # unrelated to fb-scf
-        ("Cargo.lock", {"fb-scf", "fb-mp2"}),
+        ("Cargo.lock", {"fb-scf", "fb-mp2"}),  # no lock: the whole file's
         ("Cargo.toml", {"fb-scf", "fb-mp2"}),
+        ("clippy.toml", set()),  # no test binary's; cargo-lint's
+        ("tests/data/h2o.xyz", {"fb-scf"}),  # fb-scf's tests read it
         ("docs/testing.md", set()),  # fb-doc-check's alone
         ("tests/pytest/test_x.py", set()),  # no workspace path
     ],
@@ -135,6 +175,32 @@ def test_the_key_moves_with_the_closure_and_holds_for_an_unrelated_crate(
 ) -> None:
     before = _keys(scratch, _commit(scratch, {}))
     after = _keys(scratch, _commit(scratch, {edit: "// edited\n"}))
+    assert {c for c in before if before[c] != after[c]} == moves
+
+
+@pytest.mark.parametrize(
+    "old, new, moves",
+    [
+        # A package of fb-mp2's tree alone: another checksum, another version.
+        ('checksum = "aa"', 'checksum = "bb"', {"fb-mp2"}),
+        # A member's entry: its own key, and its dependent's.
+        (
+            'name = "fb-recipes"\nversion = "0.1.0"',
+            'name = "fb-recipes"\nversion = "0.1.0"\ndependencies = ["fb-scf"]',
+            {"fb-scf"},
+        ),
+        # Outside the packages: every member's.
+        ("version = 4", "version = 5", {"fb-scf", "fb-mp2"}),
+        # A package the checkout's graph does not hold: the whole file's.
+        ('name = "leaf"', 'name = "twig"', {"fb-scf", "fb-mp2"}),
+    ],
+)
+def test_a_lock_change_moves_the_keys_of_the_crates_it_reaches(
+    scratch: Path, old: str, new: str, moves: set[str]
+) -> None:
+    assert old in _LOCK
+    before = _keys(scratch, _commit(scratch, {}))
+    after = _keys(scratch, _commit(scratch, {"Cargo.lock": _LOCK.replace(old, new)}))
     assert {c for c in before if before[c] != after[c]} == moves
 
 
