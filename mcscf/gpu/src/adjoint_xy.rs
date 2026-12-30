@@ -78,13 +78,14 @@ use fb_core_gpu::device::{
     DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{EriDims, EriManager, HessianInto, ResidentScratch, Store};
+use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
 use fb_recipes::Parity;
 
-use crate::gradient::{MoAdjoint, whole};
+use crate::gradient::MoAdjoint;
 use crate::hessian_explicit::atom_functions;
-use crate::{OP_N, OP_T, RIGHT, as_i32, as_i64, home};
+use crate::{OP_N, OP_T, RIGHT, as_i32, home};
+
+mod stages;
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
@@ -440,6 +441,43 @@ impl Metric<'_> {
     }
 }
 
+/// Holds the extents one `build` works at: `n_ao`, `n_mo`, `n_aux`, the atoms, a run's atoms at
+/// most, their products and the ones BLAS takes.
+#[derive(Clone, Copy)]
+struct Extents {
+    n: usize,
+    m: usize,
+    q: usize,
+    atoms: usize,
+    most: usize,
+    n2: usize,
+    mm: usize,
+    qmm: usize,
+    nx: usize,
+    ni: i32,
+    mi: i32,
+    qi: i32,
+    nxi: i32,
+    mmi: i32,
+    qmi: i32,
+}
+
+/// Holds what every stage of one `build` reads: the manager and its bases, the orbitals, the
+/// integrals, the fit, the caller's adjoint and the extents.
+#[derive(Clone, Copy)]
+struct Call<'c> {
+    manager: &'c EriManager,
+    dims: &'c EriDims,
+    bases: (&'c BasisSet, &'c BasisSet),
+    c: Part<'c, f64>,
+    h: Part<'c, f64>,
+    metric: Part<'c, f64>,
+    m1: Part<'c, f64>,
+    ao: (&'c [f64], &'c [f64]),
+    adjoint: &'c MoAdjoint<'c>,
+    at: Extents,
+}
+
 impl Tenants<'_> {
     /// Φ's pieces into `into` (the module's table) at the orbitals `c`,
     /// `n_ao × n_mo` on gpu0, and the caller's `adjoint`, on the host:
@@ -514,9 +552,8 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's passes, the orbitals, the integrals, the fit, the adjoint and where each piece goes"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the call, term by term")]
     #[track_caller]
     pub fn build(
         &mut self,
@@ -528,7 +565,7 @@ impl Tenants<'_> {
         (metric, m1): (Part<'_, f64>, Part<'_, f64>),
         ao: (&[f64], &[f64]),
         adjoint: &MoAdjoint<'_>,
-        into: Skeleton<'_>,
+        mut into: Skeleton<'_>,
     ) -> Status {
         EriManager::derivatives_reach(dims)?;
         let Shape {
@@ -540,236 +577,64 @@ impl Tenants<'_> {
             ..
         } = self.shape;
         let (n2, mm, qmm, nx) = (n * n, m * m, q * m * m, 3 * atoms);
-        let Tenants {
-            b,
-            lambda,
-            y,
-            slab,
-            tau,
-            stack,
-            m1t,
-            factor,
-            tile,
-            flag,
-            g,
-            sq_a,
-            sq_b,
-            h_mo,
-            x_sym,
-            h_bar,
-            work,
-            half,
-            ao: ao_dev,
-            d_ao,
-            w_ao,
-            products,
-            h_io,
-            pass,
-            records,
-            ..
-        } = self;
-        let (mut b, mut lambda, mut y, mut slab) = (whole(b), whole(lambda), whole(y), whole(slab));
-        let (mut tau, mut stack, mut m1t) = (whole(tau), whole(stack), whole(m1t));
-        let (mut factor, mut tile) = (whole(factor), whole(tile));
-        let (mut g, mut sq_a, mut sq_b) = (whole(g), whole(sq_a), whole(sq_b));
-        let (mut h_mo, mut x_sym, mut h_bar, mut work) =
-            (whole(h_mo), whole(x_sym), whole(h_bar), whole(work));
-        let (mut half, mut ao_dev, mut d_ao, mut w_ao) =
-            (whole(half), whole(ao_dev), whole(d_ao), whole(w_ao));
-        let mut products = whole(products);
         // The extents the BLAS takes, each within the contracts' i32.
         let (ni, mi, qi, nxi) = (as_i32(n)?, as_i32(m)?, as_i32(q)?, as_i32(nx)?);
         let (mmi, qmi) = (as_i32(mm)?, as_i32(q * m)?);
         let functions = atom_functions(bases.1);
-        let mut io = home(h_io, "copies'");
+        let mut io = home(&mut self.h_io, "copies'");
+        let at = Extents {
+            n,
+            m,
+            q,
+            atoms,
+            most,
+            n2,
+            mm,
+            qmm,
+            nx,
+            ni,
+            mi,
+            qi,
+            nxi,
+            mmi,
+            qmi,
+        };
+        let call = &Call {
+            manager,
+            dims,
+            bases,
+            c,
+            h,
+            metric,
+            m1,
+            ao,
+            adjoint,
+            at,
+        };
 
         // 1. On gpu0: h̄, Λ and sym(X) up; h_MO; the metric's factor and M¹
         //    transposed; then every coordinate's τ^x = −½ Cᵀ S^x C and
         //    h̄ h1^x, h1^x = Cᵀ h^x C, into the two stacks.
         {
             let gpu = held.gpu(GPU0);
-            io[..mm].copy_from_slice(adjoint.h_bar);
-            io = turn_read!(gpu.stream().upload(&mut h_bar, io)?)?;
-            io[..qmm].copy_from_slice(adjoint.lambda.1);
-            io = turn_read!(gpu.stream().upload(&mut lambda, io)?)?;
-            io[..mm].copy_from_slice(adjoint.x);
-            io = turn_read!(gpu.stream().upload(&mut work, io)?)?;
-            fb_recipes::symmetrize(gpu, m, (0.5, Parity::Symmetric), &work, &mut x_sym)?;
-            fb_recipes::congruence(
-                gpu,
-                (m, n, n, m),
-                (OP_T, &c),
-                &h,
-                (OP_N, &c),
-                (1.0, 0.0),
-                &mut half,
-                &mut h_mo,
-            )?;
-            gpu.stream().copy_device(&mut factor, &metric)?;
-            // The manager factored this metric at its build and refused one
-            // not positive definite: the flag is not read.
-            fb_recipes::cholesky(gpu, q, &mut factor, &mut tile, flag)?;
-            fb_recipes::transpose(gpu, (q, q, 3), &m1, &mut m1t)?;
-            for x in 0..nx {
-                io[..n2].copy_from_slice(&ao.0[x * n2..(x + 1) * n2]);
-                io = turn_read!(gpu.stream().upload(&mut ao_dev, io)?)?;
-                fb_recipes::congruence(
-                    gpu,
-                    (m, n, n, m),
-                    (OP_T, &c),
-                    &part(&ao_dev, 0, n2),
-                    (OP_N, &c),
-                    (-0.5, 0.0),
-                    &mut half,
-                    &mut part_mut(&mut tau, x * mm, mm),
-                )?;
-                io[..n2].copy_from_slice(&ao.1[x * n2..(x + 1) * n2]);
-                io = turn_read!(gpu.stream().upload(&mut ao_dev, io)?)?;
-                fb_recipes::congruence(
-                    gpu,
-                    (m, n, n, m),
-                    (OP_T, &c),
-                    &part(&ao_dev, 0, n2),
-                    (OP_N, &c),
-                    (1.0, 0.0),
-                    &mut half,
-                    &mut work,
-                )?;
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    mi,
-                    mi,
-                    mi,
-                    1.0,
-                    &h_bar,
-                    mi,
-                    &work,
-                    mi,
-                    0.0,
-                    &mut part_mut(&mut stack, x * mm, mm),
-                    mi,
-                )?;
-            }
+            io = self.adjoint_up(gpu, call, io)?;
         }
 
         // 2. B over every MO pair, `(Q, p, r)` at `Q + n_aux (p + n_mo r)`,
         //    up to gpu0; then sym(G), G = Λ Bᵀ over the pairs.
         manager.transform(dims, bases.0, held, (c, m), (c, m), (None, &mut io[..qmm]))?;
-        let metric_of = Metric {
-            factor: part(&factor, 0, q * q),
-            m1t: part(&m1t, 0, 3 * q * q),
-            functions: &functions,
-            q,
-        };
         {
             let gpu = held.gpu(GPU0);
-            io = turn_read!(gpu.stream().upload(&mut b, io)?)?;
-            gpu.gemm(
-                OP_N, OP_T, qi, qi, mmi, 1.0, &lambda, qi, &b, qi, 0.0, &mut sq_a, qi,
-            )?;
-            fb_recipes::symmetrize(gpu, q, (0.5, Parity::Symmetric), &sq_a, &mut g)?;
+            io = self.symmetric_g(gpu, call, io)?;
 
             // 3. ⟨sym(G) μ^x, μ^y⟩: μ^x = −½ L⁻¹ M^x L⁻ᵀ a coordinate at a
             //    time, M^x = Ŝ + Ŝᵀ from M¹ᵀ's columns on the atom.
-            gpu.stream().zero(&mut products)?;
-            for (atom, f) in functions.iter().enumerate() {
-                if f.is_empty() {
-                    continue;
-                }
-                for k in 0..3 {
-                    let x = 3 * atom + k;
-                    gpu.stream().zero(&mut sq_a)?;
-                    gpu.stream().copy_device(
-                        &mut part_mut(&mut sq_a, q * f.start, q * f.len()),
-                        &part(&metric_of.m1t, k * q * q + q * f.start, q * f.len()),
-                    )?;
-                    fb_recipes::symmetrize(gpu, q, (1.0, Parity::Symmetric), &sq_a, &mut sq_b)?;
-                    fb_recipes::trsm(
-                        gpu,
-                        LEFT,
-                        LOWER,
-                        OP_N,
-                        NON_UNIT,
-                        qi,
-                        qi,
-                        -0.5,
-                        &metric_of.factor,
-                        qi,
-                        &mut sq_b,
-                        qi,
-                    )?;
-                    fb_recipes::trsm(
-                        gpu,
-                        RIGHT,
-                        LOWER,
-                        OP_T,
-                        NON_UNIT,
-                        qi,
-                        qi,
-                        1.0,
-                        &metric_of.factor,
-                        qi,
-                        &mut sq_b,
-                        qi,
-                    )?;
-                    gpu.gemm(
-                        OP_N, OP_N, qi, qi, qi, 1.0, &g, qi, &sq_b, qi, 0.0, &mut sq_a, qi,
-                    )?;
-                    metric_of.against_mu(
-                        gpu,
-                        &mut sq_a,
-                        &mut sq_b,
-                        &mut part_mut(&mut products, (4 * nx + x) * nx, nx),
-                    )?;
-                }
-            }
+            self.metric_gram(gpu, call, &functions)?;
         }
 
         // 4. The walk: each run's W^y, then N^y += Σ_Q Λ_Q W^y_Q and the
         //    column y of ⟨μ^x, H^y⟩, H^y = Λ W^yᵀ.
-        manager.transform_derivative(
-            dims,
-            bases,
-            held,
-            records,
-            0..atoms,
-            (c, m),
-            (c, m),
-            m1,
-            (&mut slab, most),
-            |gpu, run, w| {
-                for j in 0..3 * run.len() {
-                    let at = 3 * run.start + j;
-                    let w_y = part(&w, j * qmm, qmm);
-                    gpu.gemm(
-                        OP_T,
-                        OP_N,
-                        mi,
-                        mi,
-                        qmi,
-                        1.0,
-                        &lambda,
-                        qmi,
-                        &w_y,
-                        qmi,
-                        1.0,
-                        &mut part_mut(&mut stack, at * mm, mm),
-                        mi,
-                    )?;
-                    gpu.gemm(
-                        OP_N, OP_T, qi, qi, mmi, 1.0, &lambda, qi, &w_y, qi, 0.0, &mut sq_a, qi,
-                    )?;
-                    metric_of.against_mu(
-                        gpu,
-                        &mut sq_a,
-                        &mut sq_b,
-                        &mut part_mut(&mut products, (nx + at) * nx, nx),
-                    )?;
-                }
-                Ok(())
-            },
-        )?;
+        self.walk_runs(call, held, &functions)?;
 
         // 5. ⟨τ^x, N^y⟩; then V^y = Σ_Q Λ_Q τ^y B_Q + h̄ τ^y h_MO into the
         //    stack (`τ^y B_Q` at `Q + n_aux (r + n_mo q)`, a strided-batched
@@ -777,141 +642,22 @@ impl Tenants<'_> {
         //    ⟨τ^x, sym(X) τ^y⟩.
         {
             let gpu = held.gpu(GPU0);
-            let gram = |gpu: &GpuResources,
-                        stack: &PartMut<'_, f64>,
-                        products: &mut PartMut<'_, f64>,
-                        at: usize|
-             -> Status {
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    nxi,
-                    nxi,
-                    mmi,
-                    1.0,
-                    &tau,
-                    mmi,
-                    stack,
-                    mmi,
-                    0.0,
-                    &mut part_mut(products, at * nx * nx, nx * nx),
-                    nxi,
-                )
-            };
-            gram(gpu, &stack, &mut products, 0)?;
-            for at in 0..nx {
-                let tau_y = part(&tau, at * mm, mm);
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_T,
-                    qi,
-                    mi,
-                    mi,
-                    1.0,
-                    &b,
-                    qi,
-                    as_i64(q * m)?,
-                    &tau_y,
-                    mi,
-                    0,
-                    0.0,
-                    &mut y,
-                    qi,
-                    as_i64(q * m)?,
-                    mi,
-                )?;
-                let mut v_y = part_mut(&mut stack, at * mm, mm);
-                gpu.gemm(
-                    OP_T, OP_N, mi, mi, qmi, 1.0, &lambda, qmi, &y, qmi, 0.0, &mut v_y, mi,
-                )?;
-                gpu.gemm(
-                    OP_N, OP_N, mi, mi, mi, 1.0, &tau_y, mi, &h_mo, mi, 0.0, &mut work, mi,
-                )?;
-                gpu.gemm(
-                    OP_N, OP_N, mi, mi, mi, 1.0, &h_bar, mi, &work, mi, 1.0, &mut v_y, mi,
-                )?;
-            }
-            gram(gpu, &stack, &mut products, 2)?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                mi,
-                as_i32(m * nx)?,
-                mi,
-                1.0,
-                &x_sym,
-                mi,
-                &tau,
-                mi,
-                0.0,
-                &mut stack,
-                mi,
-            )?;
-            gram(gpu, &stack, &mut products, 3)?;
+            self.tau_grams(gpu, call)?;
 
             // 6. The AO forms: C h̄ Cᵀ, −½ C sym(X) Cᵀ and
             //    −½ L⁻ᵀ sym(G) L⁻¹, down.
-            for (from, alpha, to) in [(&h_bar, 1.0, &mut d_ao), (&x_sym, -0.5, &mut w_ao)] {
-                gpu.gemm(
-                    OP_N, OP_N, ni, mi, mi, alpha, &c, ni, from, mi, 0.0, &mut half, ni,
-                )?;
-                gpu.gemm(OP_N, OP_T, ni, ni, mi, 1.0, &half, ni, &c, ni, 0.0, to, ni)?;
-            }
-            io = turn_read!(gpu.stream().download(io, &d_ao)?)?;
-            into.density.copy_from_slice(&io[..n2]);
-            io = turn_read!(gpu.stream().download(io, &w_ao)?)?;
-            into.weight.copy_from_slice(&io[..n2]);
-            gpu.stream().copy_device(&mut sq_a, &g)?;
-            fb_recipes::trsm(
-                gpu, LEFT, LOWER, OP_T, NON_UNIT, qi, qi, -0.5, &factor, qi, &mut sq_a, qi,
-            )?;
-            fb_recipes::trsm(
-                gpu, RIGHT, LOWER, OP_N, NON_UNIT, qi, qi, 1.0, &factor, qi, &mut sq_a, qi,
-            )?;
-            io = turn_read!(gpu.stream().download(io, &sq_a)?)?;
-            into.w.copy_from_slice(&io[..q * q]);
+            io = self.ao_forms(gpu, call, &mut into, io)?;
 
             // 7. The explicit pass's store, L⁻ᵀ Λ, down.
-            gpu.stream().copy_device(&mut y, &lambda)?;
-            fb_recipes::trsm(
-                gpu, LEFT, LOWER, OP_T, NON_UNIT, qi, mmi, 1.0, &factor, qi, &mut y, qi,
-            )?;
-            io = turn_read!(gpu.stream().download(io, &y)?)?;
+            io = self.store_down(gpu, call, io)?;
         }
 
         // 8. ⟨Λ, t^xy⟩: Γ = 2 s Σ_ip S_P,ip C_mi C_np at s = ½.
-        manager.hessian(
-            dims,
-            bases,
-            held,
-            pass,
-            &[],
-            Store::new(&io[..qmm], c, c, 0.5),
-            HessianInto {
-                three_center: &mut *into.phi,
-                exchange: None,
-                gradient: None,
-                cross: None,
-                localized: None,
-            },
-        )?;
+        self.explicit_pass(call, held, &mut into, &io)?;
 
         // 9. The Gram matrices down, each at `x + 3 n_atom y`, onto Φ.
         let gpu = held.gpu(GPU0);
-        io = turn_read!(gpu.stream().download(io, &products)?)?;
-        let block = |k: usize, x: usize, y: usize| io[(k * nx + y) * nx + x];
-        for x in 0..nx {
-            for y in 0..nx {
-                into.phi[x * nx + y] += block(4, x, y)
-                    + 3.0 * block(3, x, y)
-                    + block(1, x, y)
-                    + block(1, y, x)
-                    + 2.0 * (block(0, x, y) + block(0, y, x))
-                    + block(2, x, y)
-                    + block(2, y, x);
-            }
-        }
-        *h_io = Some(io);
+        self.grams_down(gpu, call, &mut into, io)?;
         Ok(())
     }
 }
