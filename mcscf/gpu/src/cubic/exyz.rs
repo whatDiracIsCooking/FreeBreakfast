@@ -456,12 +456,26 @@ fn turned(
     )
 }
 
+/// A stack [`congruence`] turns: `count` blocks, each `q` rows a pair of
+/// the `m` orbitals.
+#[derive(Clone, Copy)]
+struct Blocks {
+    q: usize,
+    m: usize,
+    count: usize,
+}
+
 /// `to = Xᵀ from X` on each of `blocks` blocks `(Q, p, r)` at `Q + q (p
 /// + n_mo r)`, `q n_mo²` each, through `work`, one block.
 fn congruence(
     gpu: &GpuResources,
-    (q, m, blocks): (usize, usize, usize),
-    (x, from): (&Part<'_, f64>, &Part<'_, f64>),
+    Blocks {
+        q,
+        m,
+        count: blocks,
+    }: Blocks,
+    x: &Part<'_, f64>,
+    from: &Part<'_, f64>,
     work: &mut PartMut<'_, f64>,
     to: &mut PartMut<'_, f64>,
 ) -> Status {
