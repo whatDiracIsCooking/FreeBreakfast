@@ -8,60 +8,41 @@
 //! taken again. Both PC-QD products' pairing with the stacks
 //! ([`pairing`]) and their terms ([`terms`]) are here too.
 
-use fb_ci::sigma::Sigma;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::PinnedScratch;
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, OP_N, OP_T, Part, blas_extent, part, part_mut,
-};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, OP_N, OP_T, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::hessian_product::{product_len, qd_pc_uniform_hessian_product};
 use fb_mrpt::nevpt2::pc::ClassEnergies;
-use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::pc_lift::Lift;
 
 use super::pc_qd::lift_refusal;
-use super::product::Pc;
+use super::product::{At, Pc, Run, Wz};
 use super::qd_pairs::QdCarve;
 use super::qd_product::QdTerms;
 use super::tenants::{BATCH, down};
 use crate::steps::GPU0;
 
-/// Σ ⟨t_i, product(t_j)⟩ of a uniform PC-QD state, `pc.state`: every
-/// coordinate's [`qd_pc_uniform_hessian_product`] at `pc`'s floor, the
-/// point `(h_mo, b_mo)`, the roots `vectors` at `weights`, W and z^c `z`,
-/// along the `stacks` (ḣ, Ḃ, every root's ċ and, at dynamic weights, the
-/// weight slot ẇ), into `carve`'s products and paired with the stacks
-/// ([`pairing`]); then every coordinate and class whose t\* on the stacked
-/// metric is under `LIFT_BOUND` refused in one error. `end`, `h_work`,
-/// `pool` (`qd_pc_uniform_hessian_product_pool`'s slabs) and `work` its host end, host work,
-/// the walks' slabs and device scratch. Each ket's kept is read at its
+/// Σ ⟨t_i, product(t_j)⟩ of a uniform PC-QD state, `pc.state`.
+///
+/// Every coordinate's [`qd_pc_uniform_hessian_product`] at `pc`'s floor,
+/// `at`'s point and roots, and `wz`, along `at`'s stacks, into `carve`'s
+/// products and paired with the stacks ([`pairing`]); then every
+/// coordinate and class whose t\* on the stacked metric is under
+/// `LIFT_BOUND` refused in one error. `run`'s slabs are
+/// `qd_pc_uniform_hessian_product_pool`'s. Each ket's kept is read at its
 /// diagonal element; the lift step reported is the stack's, one entry.
 ///
 /// # Errors
 /// [`qd_pc_uniform_hessian_product`]'s, [`pairing`]'s, and
 /// [`lift_refusal`]'s `Numerical`, naming the QD state.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the product's, the stacks in place of the directions, and the pairing's"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the product's operands, as it takes them"
-)]
 pub(super) fn qd_pc_uniform_product<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
-    (f, pc): (&Functional, Pc),
-    point_mo: (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (weights, vectors): (&[f64], Part<'_, f64>),
-    (w, z): (&[f64], Part<'_, f64>),
-    (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    (carve, pool): (&mut QdCarve<'_>, &HeldPool),
-    (end, h_work): (&mut Option<PinnedScratch<'_, f64>>, &mut [f64]),
-    work: &mut D,
+    at: &At<'_>,
+    pc: Pc,
+    wz: Wz<'_>,
+    carve: &mut QdCarve<'_>,
+    run: Run<'_, '_, '_, D>,
 ) -> Result<QdTerms> {
     let QdCarve {
         products,
@@ -71,20 +52,22 @@ pub(super) fn qd_pc_uniform_product<D: DeviceSliceMut<f64>>(
         h_hvp,
         ..
     } = carve;
+    let (f, vectors) = (at.f, at.vectors);
+    let (h_dot, b_dot, c_dot) = at.stacks;
     let (m2, rd) = (f.n_mo() * f.n_mo(), vectors.len());
     let k = h_dot.len() / m2;
     let got = qd_pc_uniform_hessian_product(
         held.gpu(GPU0),
         f,
-        point_mo,
-        (sigma, strings),
-        (weights, vectors),
-        (w, z),
+        at.point_mo,
+        (run.sigma, at.strings),
+        (at.weights, vectors),
+        (wz.w, wz.z),
         (BATCH, pc.floor, pc.lwork),
-        (h_dot, b_dot, c_dot, w_dot),
+        (h_dot, b_dot, c_dot, wz.w_dot),
         &mut part_mut(&mut *products, 0, k * product_len(f, rd)),
-        (end, host_info, h_work, pool),
-        work,
+        (run.end, host_info, run.h_work, run.pool),
+        run.work,
         &mut *info,
     )?;
     let stacked: Vec<[_; 1]> = got.lifts.iter().map(|l| [*l]).collect();
@@ -94,27 +77,29 @@ pub(super) fn qd_pc_uniform_product<D: DeviceSliceMut<f64>>(
             e.message, pc.state
         ))
     })?;
-    let stacks = (h_dot, b_dot, c_dot);
-    let hvp = pairing(held, (&*products, &mut *paired), stacks, (f, rd), h_hvp)?;
+    let hvp = pairing(held, at, rd, &*products, &mut *paired, h_hvp)?;
     let lift_step = Vec::from([least_steps(got.lifts.iter())]);
-    Ok(terms(&got.adjoint.walked, w, (hvp, lift_step, got.p_dot)).0)
+    Ok(terms(&got.adjoint.walked, wz.w, hvp, lift_step, got.p_dot).0)
 }
 
-/// The pairing Σ ⟨t_i, product(t_j)⟩ (the step's doc, stage 4): the
-/// coordinates' `stacks` (ḣ, Ḃ and every root's ċ, `rd` doubles a
-/// coordinate's) against their `products`' fields by three gemms into
-/// `paired`, read into `h_hvp`'s `k²`.
+/// The pairing Σ ⟨t_i, product(t_j)⟩ (the step's doc, stage 4).
+///
+/// `at`'s stacks (ḣ, Ḃ and every root's ċ, `rd` doubles a coordinate's)
+/// against their `products`' fields by three gemms into `paired`, read
+/// into `h_hvp`'s `k²`.
 ///
 /// # Errors
 /// `Unsupported` for an extent past the BLAS's 32-bit dispatch; a gemm's
 /// or a read's failure.
 pub(super) fn pairing(
     held: &mut Held<'_>,
-    (products, paired): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
-    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    (f, rd): (&Functional, usize),
+    at: &At<'_>,
+    rd: usize,
+    products: &impl DeviceSlice<f64>,
+    paired: &mut impl DeviceSliceMut<f64>,
     h_hvp: &mut Option<PinnedScratch<'_, f64>>,
 ) -> Result<Vec<f64>> {
+    let (f, stacks) = (at.f, at.stacks);
     let m2 = f.n_mo() * f.n_mo();
     let bq = f.counts.aux * m2;
     let k = stacks.0.len() / m2;
@@ -154,13 +139,17 @@ pub(super) fn least_steps<'l>(
     })
 }
 
-/// A PC-QD state's terms from its product's `walked` elements at `w`
-/// (each ket's kept, read at its diagonal element), the pairing `hvp`, the
-/// `lift_step` reported and ṗ; beside them E_corr\[W\] = Σ W_rs H_eff,rs.
+/// A PC-QD state's terms from its product's `walked` elements at `w`.
+///
+/// Each ket's kept is read at its diagonal element; `hvp` is the pairing,
+/// `lift_step` the one reported and `p_dot` ṗ. Beside the terms,
+/// E_corr\[W\] = Σ W_rs H_eff,rs.
 pub(super) fn terms(
     walked: &[ClassEnergies],
     w: &[f64],
-    (hvp, lift_step, p_dot): (Vec<f64>, Vec<[Option<f64>; 8]>, Vec<f64>),
+    hvp: Vec<f64>,
+    lift_step: Vec<[Option<f64>; 8]>,
+    p_dot: Vec<f64>,
 ) -> (QdTerms, f64) {
     let n = w.len().isqrt();
     let kept: Vec<[f64; 8]> = (0..n)

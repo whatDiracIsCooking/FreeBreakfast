@@ -4,67 +4,46 @@
 //! [`super::pc_qd`] in a module of its own, which would pass the
 //! product's length cap with it.
 
-use std::ops::DerefMut;
-
-use fb_ci::sigma::Sigma;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::PinnedScratch;
-use fb_core_gpu::device::{DeviceSliceMut, HostSliceMut, Part};
+use fb_core_gpu::device::DeviceSliceMut;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
-use fb_mrpt::nevpt2::adjoint::Functional;
-use fb_mrpt::nevpt2::hessian::{Coordinates, degenerate_pairs, degenerate_terms};
-use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
-use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
+use fb_mrpt::nevpt2::hessian::{degenerate_pairs, degenerate_terms};
 
-use super::product::Pc;
+use super::product::{At, DegenerateTenants, Pc, Run, Wz};
 use super::tenants::BATCH;
 use crate::steps::GPU0;
 
-/// The pairs PC's rule recorded, `records` along the Cartesians, their
-/// part in the coordinates `q` (`k × k` column-major) and the largest
-/// rotation shift, by [`degenerate_terms`] at the point `(h_mo, b_mo,
-/// vector)`, z = 0 and `pc`'s floor, `energy` E_corr there; a QD state's
-/// with `qd` its weights, W and the coordinates' weight slot ẇ (`None`
-/// at fixed weights), `vector` every root's and `stacks`' ċ every
-/// root's. `None` where no pair is recorded, the path not entered.
-/// `scratch` holds [`degenerate_scratch`]'s device doubles, `info` the
-/// solver's flag; `end`, `host_info`, `h_work`, `pool` and `work` the
-/// product's host end, its flag's, host work, base walks' slabs and
-/// device scratch.
+/// What the degenerate pairs give a product's terms.
+pub(super) struct DegeneratePart {
+    /// The pairs PC's rule recorded.
+    pub(super) pairs: Vec<[usize; 2]>,
+    /// Their part in the coordinates, `k × k` column-major.
+    pub(super) part: Vec<f64>,
+    /// The largest shift of E_corr in a turned basis.
+    pub(super) rotation_shift: f64,
+}
+
+/// The [`DegeneratePart`] of the pairs PC's rule recorded along the
+/// Cartesians (`at`'s records).
 ///
-/// [`degenerate_scratch`]: fb_mrpt::nevpt2::hessian::degenerate_scratch
+/// By [`degenerate_terms`] at `at`'s point, z = 0 and `pc`'s floor,
+/// `energy` E_corr there; a QD state's with `wz` its W and the
+/// coordinates' weight slot (its z^c is not read), `at`'s vectors and ċ
+/// every root's. `None` where no pair is recorded, the path not entered.
 ///
 /// # Errors
 /// [`degenerate_pairs`]' and [`degenerate_terms`]'.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "degenerate_terms', with the records and the coordinates"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the product's operands, as it takes them"
-)]
 pub(super) fn degenerate<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
-    (f, pc): (&Functional, Pc),
-    point_mo: (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (vector, qd, energy): (Part<'_, f64>, Option<(&[f64], &[f64], Option<&[f64]>)>, f64),
-    (stacks, (records, q)): (
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-        (&[Degenerate], &Coordinates),
-    ),
-    (scratch, info): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<i32>),
-    (end, host_info, h_work, pool): (
-        &mut Option<PinnedScratch<'_, f64>>,
-        &mut Option<impl HostSliceMut<i32> + DerefMut<Target = [i32]>>,
-        &mut [f64],
-        &HeldPool,
-    ),
-    work: &mut D,
-) -> Result<Option<(Vec<[usize; 2]>, Vec<f64>, f64)>> {
+    at: &At<'_>,
+    pc: Pc,
+    wz: Option<Wz<'_>>,
+    energy: f64,
+    tenants: DegenerateTenants<'_, '_>,
+    run: Run<'_, '_, '_, D>,
+) -> Result<Option<DegeneratePart>> {
+    let (records, q) = (at.records, at.q);
     let pairs = degenerate_pairs(records)?;
     if pairs.is_empty() {
         return Ok(None);
@@ -85,19 +64,24 @@ pub(super) fn degenerate<D: DeviceSliceMut<f64>>(
             split[at * k + i] += q_ix * d.split;
         }
     }
+    let qd = wz.map(|wz| (at.weights, wz.w, wz.w_dot));
     let got = degenerate_terms(
         held.gpu(GPU0),
-        f,
-        point_mo,
-        (sigma, strings),
-        (vector, qd),
+        at.f,
+        at.point_mo,
+        (run.sigma, at.strings),
+        (at.vectors, qd),
         (BATCH, pc.floor, pc.lwork),
         (&pairs, &phi, &split, energy),
-        stacks,
-        scratch,
-        (end, host_info, h_work, pool),
-        work,
-        info,
+        at.stacks,
+        tenants.scratch,
+        (run.end, tenants.host_info, run.h_work, run.pool),
+        run.work,
+        tenants.info,
     )?;
-    Ok(Some((pairs, got.part, got.rotation_shift)))
+    Ok(Some(DegeneratePart {
+        pairs,
+        part: got.part,
+        rotation_shift: got.rotation_shift,
+    }))
 }

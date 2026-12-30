@@ -10,24 +10,17 @@
 //! ([`degenerate`], `docs/nevpt2_hessian.md`, "A degenerate inactive
 //! pair").
 
-use fb_ci::sigma::Sigma;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
-use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_mrpt::class::Class;
-use fb_mrpt::nevpt2::adjoint::Functional;
-use fb_mrpt::nevpt2::hessian::Coordinates;
 use fb_mrpt::nevpt2::hessian_product::{product_len, qd_pc_hessian_product};
-use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
-use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::pc_lift::Lift;
 
 use super::LIFT_BOUND;
 use super::degenerate::degenerate;
 use super::pc_uniform::{least_steps, pairing, qd_pc_uniform_product, terms};
-use super::product::Pc;
+use super::product::{At, DegenerateTenants, Pc, Run, Wz};
 use super::qd_pairs::QdCarve;
 use super::qd_product::{QdTerms, qd_product};
 use super::tenants::BATCH;
@@ -37,149 +30,93 @@ use crate::steps::GPU0;
 /// blocks, Eq. `qd-pcfail`'s, which a refused chunk is taken again for.
 const BLOCKS: &str = "Eq. qd-pcfail";
 
-/// A QD state's product (the step's doc, stage 4): SC's [`qd_product`]
-/// where `pc` is none, else [`qd_pc_product`] and then the terms of the
-/// degenerate pairs PC's rule recorded, `records` along the Cartesians,
-/// in the coordinates `q` ([`degenerate`] at W, every root's vector and
-/// ċ, and the weight slot), over `carve`'s tenants, carved once and run
-/// again at each W, and `pool`'s slabs, its arguments the two's; the
-/// stacks' fourth entry the coordinates' weight slot ẇ, `None` at fixed
-/// weights.
+/// A QD state's product (the step's doc, stage 4) at `at` and `wz`, W^P
+/// or a pair's W^PQ with its z^c and the weight slot.
+///
+/// SC's [`qd_product`] where `at.pc` is none, else [`qd_pc_product`] and
+/// then the terms of the degenerate pairs PC's rule recorded
+/// ([`degenerate`] at W, every root's vector and ċ, and the weight slot),
+/// over `carve`'s tenants, carved once and run again at each W, and
+/// `run`'s slabs.
 ///
 /// # Errors
 /// [`qd_product`]'s, [`qd_pc_product`]'s or [`degenerate`]'s.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "qd_product's, with PC's floor and its spans"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the product's operands, as it takes them"
-)]
 pub(super) fn qd_state<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
-    (f, pc, (records, q)): (&Functional, Option<Pc>, (&[Degenerate], &Coordinates)),
-    point_mo: (Part<'_, f64>, Part<'_, f64>),
-    sigma: (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    roots: (&[f64], Part<'_, f64>),
-    wz: (&[f64], Part<'_, f64>),
-    (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    (carve, pool): (&mut QdCarve<'_>, &HeldPool),
-    ends: (&mut Option<PinnedScratch<'_, f64>>, &mut [f64]),
-    work: &mut D,
+    at: &At<'_>,
+    wz: Wz<'_>,
+    carve: &mut QdCarve<'_>,
+    run: Run<'_, '_, '_, D>,
 ) -> Result<QdTerms> {
-    let Some(pc) = pc else {
-        let stacks = (h_dot, b_dot, c_dot, w_dot);
-        let tenants = (carve, pool);
+    let mut run = run;
+    let Some(pc) = at.pc else {
+        let (h_dot, b_dot, c_dot) = at.stacks;
         return qd_product(
-            held, f, point_mo, sigma, roots, wz, stacks, tenants, ends, work,
+            held,
+            at.f,
+            at.point_mo,
+            (run.sigma, at.strings),
+            (at.weights, at.vectors),
+            (wz.w, wz.z),
+            (h_dot, b_dot, c_dot, wz.w_dot),
+            (carve, run.pool),
+            (run.end, run.h_work),
+            run.work,
         );
     };
     if pc.uniform {
-        if let Some((p, q)) = records.first().map(|r| (r.p, r.q)) {
+        if let Some((p, q)) = at.records.first().map(|r| (r.p, r.q)) {
             return Err(Error::unsupported(format!(
                 "nevpt2_hessian_response: the uniform PC-QD Hessian at a degenerate inactive pair \
                  ({p}, {q}) is not built (implemented by: [nevpt2] perturbers = \
                  \"state_specific\")"
             )));
         }
-        let ends = (&mut *ends.0, &mut *ends.1);
-        return qd_pc_uniform_product(
-            held,
-            (f, pc),
-            point_mo,
-            sigma,
-            roots,
-            wz,
-            (h_dot, b_dot, c_dot, w_dot),
-            (carve, pool),
-            ends,
-            work,
-        );
+        return qd_pc_uniform_product(held, at, pc, wz, carve, run);
     }
-    let stacks = (h_dot, b_dot, c_dot);
-    let (sigma, strings) = sigma;
-    let (end, h_work) = ends;
-    let (mut terms, energy) = qd_pc_product(
-        held,
-        (f, pc),
-        point_mo,
-        (&mut *sigma, strings),
-        roots,
-        wz,
-        (stacks.0, stacks.1, stacks.2, w_dot),
-        (&mut *carve, pool),
-        (&mut *end, &mut *h_work),
-        &mut *work,
-    )?;
-    let QdCarve {
-        info,
-        h_info: host_info,
-        degenerate: scratch,
-        ..
-    } = carve;
-    if let Some(got) = degenerate(
-        held,
-        (f, pc),
-        point_mo,
-        (sigma, strings),
-        (roots.1, Some((roots.0, wz.0, w_dot)), energy),
-        (stacks, (records, q)),
-        (scratch, info),
-        (end, host_info, h_work, pool),
-        work,
-    )? {
+    let (mut terms, energy) = qd_pc_product(held, at, pc, wz, &mut *carve, run.again())?;
+    let tenants = DegenerateTenants {
+        scratch: &mut carve.degenerate,
+        info: &mut carve.info,
+        host_info: &mut carve.h_info,
+    };
+    if let Some(got) = degenerate(held, at, pc, Some(wz), energy, tenants, run)? {
         (
             terms.degenerate_pairs,
             terms.degenerate,
             terms.rotation_shift,
-        ) = (Some(got.0), got.1, got.2);
+        ) = (Some(got.pairs), got.part, got.rotation_shift);
     }
     Ok(terms)
 }
 
-/// Σ ⟨t_i, product(t_j)⟩ of a PC-QD state (the step's doc, stage 4):
-/// every coordinate's [`qd_pc_hessian_product`] at `pc`'s floor, the
-/// point `(h_mo, b_mo)`, the roots `vectors` at `weights`, W and z^c `z`,
-/// into `products`, paired with the coordinates' `stacks` (ḣ, Ḃ and
-/// every root's ċ) by three gemms into `paired`, read into `h_hvp`; each
-/// ket's kept and smallest t* over the coordinates beside it. The
-/// stacks' fourth entry is the coordinates' weight slot ẇ (`k × n` at
-/// `j n + r`, `None` at fixed weights), each direction's its
-/// coordinate's, answered by ṗ; a partner is the Schur lift's alone and
-/// takes none. A chunk the
+/// Σ ⟨t_i, product(t_j)⟩ of a PC-QD state (the step's doc, stage 4).
+///
+/// Every coordinate's [`qd_pc_hessian_product`] at `pc`'s floor, `at`'s
+/// point and roots, and `wz`'s W and z^c, into `carve`'s products, paired
+/// with `at`'s stacks (ḣ, Ḃ and every root's ċ) by three gemms and read
+/// ([`pairing`]); each ket's kept and smallest t* over the coordinates
+/// beside it. Each direction's weight slot is its coordinate's, answered
+/// by ṗ; a partner is the Schur lift's alone and takes none. A chunk the
 /// product refuses for a block (`docs/nevpt2_hessian.md`, "PC") is taken
 /// again a direction at a time, then each pair of the coordinates refused
 /// alone with one as the other's partner, every refused block named in
-/// one error. The tenants are `carve`'s, each host end home again after;
-/// `end`, `h_work`, `pool` and `work` its host end, host work, the base
-/// walks' slabs and device scratch. Beside the terms, E_corr\[W\] = Σ
-/// W_rs H_eff,rs at the point, the degenerate pairs' canonical energy.
+/// one error. Each of `carve`'s host ends is home again after. Beside the
+/// terms, E_corr\[W\] = Σ W_rs H_eff,rs at the point, the degenerate
+/// pairs' canonical energy.
 ///
 /// # Errors
 /// `Unsupported` for an extent past the BLAS's 32-bit dispatch;
 /// [`qd_pc_hessian_product`]'s, but a direction's refused blocks, which
 /// are collected: `Numerical` naming every refused pair of coordinates
 /// with its blocks; [`lift_refusal`]'s; a gemm's or a read's failure.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "qd_pc_hessian_product's, the stacks in place of the directions, and the pairing's"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the product's operands, as it takes them"
-)]
 fn qd_pc_product<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
-    (f, pc): (&Functional, Pc),
-    point_mo: (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (weights, vectors): (&[f64], Part<'_, f64>),
-    (w, z): (&[f64], Part<'_, f64>),
-    (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
-    (carve, pool): (&mut QdCarve<'_>, &HeldPool),
-    (end, h_work): (&mut Option<PinnedScratch<'_, f64>>, &mut [f64]),
-    work: &mut D,
+    at: &At<'_>,
+    pc: Pc,
+    wz: Wz<'_>,
+    carve: &mut QdCarve<'_>,
+    run: Run<'_, '_, '_, D>,
 ) -> Result<(QdTerms, f64)> {
     let QdCarve {
         products,
@@ -189,7 +126,9 @@ fn qd_pc_product<D: DeviceSliceMut<f64>>(
         h_hvp,
         ..
     } = carve;
-    let stacks = (h_dot, b_dot, c_dot);
+    let (f, stacks) = (at.f, at.stacks);
+    let (weights, vectors) = (at.weights, at.vectors);
+    let (w, w_dot) = (wz.w, wz.w_dot);
     let (m2, rd, n) = (f.n_mo() * f.n_mo(), vectors.len(), weights.len());
     let bq = f.counts.aux * m2;
     let k = stacks.0.len() / m2;
@@ -205,30 +144,28 @@ fn qd_pc_product<D: DeviceSliceMut<f64>>(
     let slot = |i: Option<usize>| w_dot.map(|w| i.map_or(w, |i| &w[i * n..(i + 1) * n]));
     let none = part(&stacks.0, 0, 0);
     // The product along `d` with the partners `p` into the products from
-    // `at`, `count` directions.
-    let mut call = |(d, d_w): (
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-        Option<&[f64]>,
-    ),
+    // `from`, `count` directions.
+    let mut call = |d: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+                    d_w: Option<&[f64]>,
                     p: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-                    (at, count): (usize, usize)| {
+                    (from, count): (usize, usize)| {
         qd_pc_hessian_product(
             held.gpu(GPU0),
             f,
-            point_mo,
-            (&mut *sigma, strings),
+            at.point_mo,
+            (&mut *run.sigma, at.strings),
             (weights, vectors),
-            (w, z),
+            (w, wz.z),
             (BATCH, pc.floor, pc.lwork),
             (d.0, d.1, d.2, d_w),
             p,
-            &mut part_mut(&mut *products, at, count * len),
-            (&mut *end, &mut *host_info, &mut *h_work, pool),
-            &mut *work,
+            &mut part_mut(&mut *products, from, count * len),
+            (&mut *run.end, &mut *host_info, &mut *run.h_work, run.pool),
+            &mut *run.work,
             &mut *info,
         )
     };
-    let got = match call((stacks, slot(None)), (none, none, none), (0, k)) {
+    let got = match call(stacks, slot(None), (none, none, none), (0, k)) {
         Ok(got) => got,
         Err(e) if e.kind == ErrorKind::Numerical && e.message.contains(BLOCKS) => {
             // Each direction alone, then each pair of the refused as each
@@ -236,7 +173,7 @@ fn qd_pc_product<D: DeviceSliceMut<f64>>(
             let mut refused = Vec::new();
             let mut named = Vec::new();
             for i in 0..k {
-                match call((one(i), slot(Some(i))), (none, none, none), (k, 1)) {
+                match call(one(i), slot(Some(i)), (none, none, none), (k, 1)) {
                     Ok(_) => {}
                     Err(e) if e.kind == ErrorKind::Numerical && e.message.contains(BLOCKS) => {
                         refused.push(i);
@@ -247,7 +184,7 @@ fn qd_pc_product<D: DeviceSliceMut<f64>>(
             }
             for (a, &i) in refused.iter().enumerate() {
                 for &j in &refused[a + 1..] {
-                    match call((one(i), slot(Some(i))), one(j), (k, 1)) {
+                    match call(one(i), slot(Some(i)), one(j), (k, 1)) {
                         Ok(_) => {}
                         Err(e) if e.kind == ErrorKind::Numerical && e.message.contains(BLOCKS) => {
                             named.push(((i, j), e.message));
@@ -274,11 +211,11 @@ fn qd_pc_product<D: DeviceSliceMut<f64>>(
     };
     let per_ket: Vec<Vec<[Lift; 8]>> = (got.lifts.iter()).map(|l| l.lifts.clone()).collect();
     lift_refusal(&per_ket, pc.keyed, true)?;
-    let hvp = pairing(held, (&*products, &mut *paired), stacks, (f, rd), h_hvp)?;
+    let hvp = pairing(held, at, rd, &*products, &mut *paired, h_hvp)?;
     let lift_step: Vec<[Option<f64>; 8]> = (0..n)
         .map(|ket| least_steps(per_ket.iter().map(|d| &d[ket])))
         .collect();
-    Ok(terms(&got.adjoint.walked, w, (hvp, lift_step, got.p_dot)))
+    Ok(terms(&got.adjoint.walked, w, hvp, lift_step, got.p_dot))
 }
 
 /// The PC Hessian's refusal of a Schur lift within [`LIFT_BOUND`]

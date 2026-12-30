@@ -272,7 +272,7 @@ pub(super) fn layout(
         }),
     };
     let limit = shared.options::<EriStep>().mem_per_gpu;
-    let directions = directions(f, &sigma, (x, pc, quasi.then_some(r)), limit)?;
+    let directions = directions(f, &sigma, x, pc, quasi.then_some(r), limit)?;
     let product_at = |w: usize| match pc {
         Some(pc) if pc.uniform => {
             qd_pc_uniform_hessian_product_scratch(f, &sigma, r, w, (BATCH, pc.lwork))

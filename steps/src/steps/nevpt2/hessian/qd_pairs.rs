@@ -10,22 +10,18 @@
 //! its ṗ and corrections kept ([`super::pairs_dw`]).
 
 use fb_ci::sigma::Sigma;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part};
 use fb_core_gpu::flow::Held;
 use fb_mcscf::gradient::MoAdjoint;
-use fb_mrpt::nevpt2::adjoint::Functional;
-use fb_mrpt::nevpt2::hessian::Coordinates;
-use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 
 use super::coordinates::to_cartesian;
 use super::eigenvector::Nevpt2EigenvectorResponseOutput;
 use super::pairs_dw::Keep;
 use super::pc_qd::qd_state;
-use super::product::Pc;
+use super::product::{At, Run, Wz};
 use super::qd_product::QdTerms;
 use super::tenants::{PcTenants, copy_up};
 use super::terms::{rotation, rows};
@@ -66,61 +62,6 @@ impl<'l> QdCarve<'l> {
             degenerate: lease.device(GPU0, t.degenerate),
         }
     }
-}
-
-/// What a pair's product and rotation rows are taken at, beside W^PQ and
-/// its kept quantities: the functional, PC's floor (none under SC), PC's
-/// degenerate records and the coordinates, whether they are keyed (the
-/// rows brought back to Cartesians), the point `(h_mo, b_mo)`, the
-/// strings, the roots at their weights, and the coordinates' stacks, (ḣ,
-/// Ḃ, ċ) the product's and (ḣ, Ḃ, κ, κ_nr) the rotation's.
-pub(super) struct At<'a> {
-    pub(super) f: &'a Functional,
-    pub(super) pc: Option<Pc>,
-    pub(super) q: (&'a [Degenerate], &'a Coordinates, bool),
-    pub(super) point_mo: (Part<'a, f64>, Part<'a, f64>),
-    pub(super) strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
-    pub(super) roots: (&'a [f64], Part<'a, f64>),
-    #[expect(
-        clippy::type_complexity,
-        reason = "the product's stacks and the rotation's"
-    )]
-    pub(super) stacks: (
-        (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
-        (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
-    ),
-}
-
-/// The QD product ([`qd_state`]) at `at` and `(w, z^c, ẇ)`, W^P or a
-/// pair's W^PQ and z^c the state's or the pair's, ẇ the coordinates'
-/// weight slot (`None` at fixed weights), over `carve`'s
-/// tenants and `pool`'s slabs; `end`, `h_work` and `work` the step's host
-/// end, host work and device scratch.
-///
-/// # Errors
-/// [`qd_state`]'s.
-pub(super) fn product<D: DeviceSliceMut<f64>>(
-    held: &mut Held<'_>,
-    at: &At<'_>,
-    sigma: &mut Sigma<'_>,
-    (w, z, w_dot): (&[f64], Part<'_, f64>, Option<&[f64]>),
-    tenants: (&mut QdCarve<'_>, &HeldPool),
-    (end, h_work, work): (&mut Option<PinnedScratch<'_, f64>>, &mut [f64], &mut D),
-) -> Result<QdTerms> {
-    let (records, q, _) = at.q;
-    let ((h_dot, b_dot, c_dot), _) = at.stacks;
-    qd_state(
-        held,
-        (at.f, at.pc, (records, q)),
-        at.point_mo,
-        (sigma, at.strings),
-        at.roots,
-        (w, z),
-        (h_dot, b_dot, c_dot, w_dot),
-        tenants,
-        (end, h_work),
-        work,
-    )
 }
 
 /// What one pair's product and rotation rows are taken at: its W, its
@@ -169,8 +110,8 @@ pub(super) fn each_pair<'h, D: DeviceSliceMut<f64>>(
 ) -> Status {
     let (mut bufs, mut tenants, mut ios, mut ends) = (bufs, tenants, ios, ends);
     let (_, vectors) = ev.spectrum();
-    let r = at.roots.0.len();
-    let (_, q, keyed) = at.q;
+    let r = at.weights.len();
+    let (q, keyed) = (at.q, at.keyed);
     let slot = dynamic.as_ref().and_then(|keep| keep.slot(q));
     let at_pairs = (0..r).flat_map(|p| (p + 1..r).map(move |q| (p, q)));
     for ((pair_at, (p, q_root)), into) in at_pairs
@@ -213,7 +154,7 @@ pub(super) fn each_pair<'h, D: DeviceSliceMut<f64>>(
 /// Cartesians); the product's terms handed back.
 ///
 /// # Errors
-/// [`product`]'s and [`rotation`]'s.
+/// [`qd_state`]'s and [`rotation`]'s.
 ///
 /// # Panics
 /// If the copies' host end is not home: an earlier copy failed and took
@@ -242,15 +183,25 @@ fn one<'h, D: DeviceSliceMut<f64>>(
     (w, z_core, adjoint, slot): Of<'_>,
     (into, x): (&mut [f64], usize),
 ) -> Result<QdTerms> {
-    let (_, q, keyed) = at.q;
-    let ((h_dot, _, _), rotating) = at.stacks;
+    let (q, keyed) = (at.q, at.keyed);
+    let ((h_dot, _, _), rotating) = (at.stacks, at.rotating);
     let m2 = at.f.n_mo() * at.f.n_mo();
     let k = h_dot.len() / m2.max(1);
     let host = io.take().expect("the copies' host end is home");
     **io = Some(copy_up(held, host, z_core, &mut **zc)?);
-    let wz = (w, part(&**zc, 0, m2), slot);
-    let ends = (&mut **end, &mut **h_work, &mut **work);
-    let terms = product(held, at, &mut *sigma, wz, (&mut **carve, pool), ends)?;
+    let wz = Wz {
+        w,
+        z: part(&**zc, 0, m2),
+        w_dot: slot,
+    };
+    let run = Run {
+        sigma: &mut *sigma,
+        pool,
+        end,
+        h_work,
+        work: &mut **work,
+    };
+    let terms = qd_state(held, at, wz, carve, run)?;
     let turned = rotation(
         held,
         at.f,
