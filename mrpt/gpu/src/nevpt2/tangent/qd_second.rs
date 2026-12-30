@@ -261,6 +261,6 @@ pub fn qd_builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(epsilons
         .into_iter()
         .enumerate()
-        .map(|(k, epsilon)| qd_outputs(&s, f, (seconds, k * len, n, false), epsilon))
+        .map(|(k, epsilon)| qd_outputs(&s, f, seconds, k * len, n, false, epsilon))
         .collect())
 }
