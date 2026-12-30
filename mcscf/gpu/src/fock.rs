@@ -50,10 +50,11 @@ use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -150,7 +151,7 @@ pub fn scratch_len(n_ao: usize, n_mo: usize, n_act: usize) -> usize {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the manager's pass, the orbitals, the integrals, the RDMs and their scratch"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn build<H>(
@@ -229,9 +230,8 @@ where
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the manager's pass, the orbitals, the integrals, the RDMs and their scratch"
+    reason = "its callers are outside this file group"
 )]
-#[expect(clippy::too_many_lines, reason = "the call, quantity by quantity")]
 #[track_caller]
 pub fn build_with_subspaces<H>(
     manager: &EriManager,
@@ -255,7 +255,15 @@ where
     let (mut paaa, mut rest) = split_at_mut(&mut rest, m * a * a * a);
     let mut e = part_mut(&mut rest, 0, 2);
     // The extents the BLAS takes, each within the contracts' i32.
-    let (ni, mi, ai, ci) = (as_i32(n)?, as_i32(m)?, as_i32(a)?, as_i32(n_core)?);
+    let x = Extents {
+        m,
+        a,
+        n_core,
+        ni: as_i32(n)?,
+        mi: as_i32(m)?,
+        ai: as_i32(a)?,
+        ci: as_i32(n_core)?,
+    };
 
     // G of the core, 2 J[P_c] − K[P_c]: the pass's J − K/2 of D = 2 P_c.
     if n_core > 0 {
@@ -271,29 +279,77 @@ where
             }],
         )?;
     }
-    let gpu = held.gpu(0);
+    let gpu = &*held.gpu(0);
+    inactive(gpu, &x, &h, &c, &g, &mut t, &mut into.inactive)?;
+    active(gpu, &x, integrals, &gamma, &mut into.active)?;
+    let rdms = Rdms {
+        gamma: &gamma,
+        gamma2: &gamma2,
+    };
+    generalized(gpu, &x, integrals, &rdms, &mut paaa, into)?;
 
-    // F^I = Cᵀ (h C + G C).
-    gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, &h, ni, &c, ni, 0.0, &mut t, ni)?;
-    if n_core > 0 {
-        gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, &g, ni, &c, ni, 1.0, &mut t, ni)?;
-    }
-    gpu.gemm(
-        OP_T,
-        OP_N,
-        mi,
-        mi,
-        ni,
-        1.0,
-        &c,
-        ni,
-        &t,
-        ni,
-        0.0,
-        &mut into.inactive,
-        mi,
+    // g = 2 (F − Fᵀ) over the packed pairs, through G's place.
+    let mut block = part_mut(&mut g, 0, m2);
+    fb_recipes::symmetrize(
+        gpu,
+        m,
+        (2.0, Parity::Antisymmetric),
+        &into.generalized,
+        &mut block,
     )?;
+    pairs.pack(gpu, &block, &mut into.gradient)?;
 
+    energy_sums(gpu, a, integrals, &rdms, &mut e)?;
+    let host = turn_read!(gpu.stream().download(host, &e)?)?;
+    Ok((e_core + host[0] + 0.5 * host[1], host))
+}
+
+/// [`build_with_subspaces`]' extents, and those the BLAS takes of them.
+struct Extents {
+    m: usize,
+    a: usize,
+    n_core: usize,
+    ni: i32,
+    mi: i32,
+    ai: i32,
+    ci: i32,
+}
+
+/// The weighted RDMs: γ, `n_act²`, and Γ, `n_act⁴`.
+struct Rdms<'a> {
+    gamma: &'a Part<'a, f64>,
+    gamma2: &'a Part<'a, f64>,
+}
+
+/// `F^I = Cᵀ (h C + G C)` into `into`, through `t`; `g` holds the core's G,
+/// read when there is a core.
+fn inactive(
+    gpu: &GpuResources,
+    x: &Extents,
+    h: &Part<'_, f64>,
+    c: &Part<'_, f64>,
+    g: &PartMut<'_, f64>,
+    t: &mut PartMut<'_, f64>,
+    into: &mut PartMut<'_, f64>,
+) -> Status {
+    let (ni, mi) = (x.ni, x.mi);
+    // F^I = Cᵀ (h C + G C).
+    gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, h, ni, c, ni, 0.0, t, ni)?;
+    if x.n_core > 0 {
+        gpu.gemm(OP_N, OP_N, ni, mi, ni, 1.0, g, ni, c, ni, 1.0, t, ni)?;
+    }
+    gpu.gemm(OP_T, OP_N, mi, mi, ni, 1.0, c, ni, &*t, ni, 0.0, into, mi)
+}
+
+/// `F^A` into `into`: ppaa and papa against γ.
+fn active(
+    gpu: &GpuResources,
+    x: &Extents,
+    integrals: &ActiveSpaceInto<'_>,
+    gamma: &Part<'_, f64>,
+    into: &mut PartMut<'_, f64>,
+) -> Status {
+    let (m2, a) = (x.m * x.m, x.a);
     // F^A: ppaa and papa as m² × a² matrices, column t + a u block (t, u),
     // against γ as the vector of the same pairs.
     let (rows, cols) = (as_i32(m2)?, as_i32(a * a)?);
@@ -304,9 +360,9 @@ where
         1.0,
         &integrals.ppaa,
         rows,
-        &gamma,
+        gamma,
         0.0,
-        &mut into.active,
+        into,
     )?;
     gpu.gemv(
         OP_N,
@@ -315,11 +371,25 @@ where
         -0.5,
         &integrals.papa,
         rows,
-        &gamma,
+        gamma,
         1.0,
-        &mut into.active,
-    )?;
+        into,
+    )
+}
 
+/// The generalized Fock F into `into`, column by column of q's space, from
+/// its F^I and F^A; `paaa` takes the gathered (pu|vw).
+fn generalized(
+    gpu: &GpuResources,
+    x: &Extents,
+    integrals: &ActiveSpaceInto<'_>,
+    rdms: &Rdms<'_>,
+    paaa: &mut PartMut<'_, f64>,
+    into: &mut Matrices<'_>,
+) -> Status {
+    let (m, a, n_core) = (x.m, x.a, x.n_core);
+    let (mi, ai, ci) = (x.mi, x.ai, x.ci);
+    let m2 = m * m;
     // F, column by column of q's space.
     gpu.stream().zero(&mut into.generalized)?;
     if n_core > 0 {
@@ -338,59 +408,55 @@ where
             mi,
         )?;
     }
-    {
-        let at = m * n_core;
-        let mut f_act = part_mut(&mut into.generalized, at, m * a);
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            mi,
-            ai,
-            ai,
-            1.0,
-            &part(&into.inactive, at, m * a),
-            mi,
-            &gamma,
-            ai,
-            0.0,
-            &mut f_act,
-            mi,
-        )?;
-        // (pu|vw): rows [0, m) of ppaa's columns n_core + u of each block
-        // (v, w), m a contiguous doubles at a stride of m².
-        let from = part(&integrals.ppaa, at, integrals.ppaa.len() - at);
-        let (gather, blocks) = (as_i32(m * a)?, as_i32(a * a)?);
-        gpu.stream()
-            .copy_2d(&mut paaa, gather, &from, as_i32(m2)?, gather, blocks)?;
-        // F_pt += Σ_k paaa_pk Γ_tk, k = u + a (v + a w).
-        gpu.gemm(
-            OP_N,
-            OP_T,
-            mi,
-            ai,
-            as_i32(a * a * a)?,
-            1.0,
-            &paaa,
-            mi,
-            &gamma2,
-            ai,
-            1.0,
-            &mut f_act,
-            mi,
-        )?;
-    }
-
-    // g = 2 (F − Fᵀ) over the packed pairs, through G's place.
-    let mut block = part_mut(&mut g, 0, m2);
-    fb_recipes::symmetrize(
-        gpu,
-        m,
-        (2.0, Parity::Antisymmetric),
-        &into.generalized,
-        &mut block,
+    let at = m * n_core;
+    let mut f_act = part_mut(&mut into.generalized, at, m * a);
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        mi,
+        ai,
+        ai,
+        1.0,
+        &part(&into.inactive, at, m * a),
+        mi,
+        rdms.gamma,
+        ai,
+        0.0,
+        &mut f_act,
+        mi,
     )?;
-    pairs.pack(gpu, &block, &mut into.gradient)?;
+    // (pu|vw): rows [0, m) of ppaa's columns n_core + u of each block
+    // (v, w), m a contiguous doubles at a stride of m².
+    let from = part(&integrals.ppaa, at, integrals.ppaa.len() - at);
+    let (gather, blocks) = (as_i32(m * a)?, as_i32(a * a)?);
+    gpu.stream()
+        .copy_2d(paaa, gather, &from, as_i32(m2)?, gather, blocks)?;
+    // F_pt += Σ_k paaa_pk Γ_tk, k = u + a (v + a w).
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        mi,
+        ai,
+        as_i32(a * a * a)?,
+        1.0,
+        &*paaa,
+        mi,
+        rdms.gamma2,
+        ai,
+        1.0,
+        &mut f_act,
+        mi,
+    )
+}
 
+/// The energy's two sums into `e`: h_eff · γ, then (tu|vw) · Γ.
+fn energy_sums(
+    gpu: &GpuResources,
+    a: usize,
+    integrals: &ActiveSpaceInto<'_>,
+    rdms: &Rdms<'_>,
+    e: &mut PartMut<'_, f64>,
+) -> Status {
     // The energy's two sums, h_eff · γ and (tu|vw) · Γ, and the one read.
     let (aa, a4) = (as_i32(a * a)?, as_i32(a * a * a * a)?);
     gpu.gemv(
@@ -400,9 +466,9 @@ where
         1.0,
         &integrals.h_eff,
         aa,
-        &gamma,
+        rdms.gamma,
         0.0,
-        &mut part_mut(&mut e, 0, 1),
+        &mut part_mut(e, 0, 1),
     )?;
     gpu.gemv(
         OP_T,
@@ -411,10 +477,8 @@ where
         1.0,
         &integrals.eri,
         a4,
-        &gamma2,
+        rdms.gamma2,
         0.0,
-        &mut part_mut(&mut e, 1, 1),
-    )?;
-    let host = turn_read!(gpu.stream().download(host, &e)?)?;
-    Ok((e_core + host[0] + 0.5 * host[1], host))
+        &mut part_mut(e, 1, 1),
+    )
 }
