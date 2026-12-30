@@ -1302,7 +1302,7 @@ def test_no_manifest_and_no_gate_but_the_weekly_turns_the_feature_on() -> None:
     manifests = [_ROOT / m / "Cargo.toml" for m in members["members"]]
     users = [p for p in manifests if gates.PLANTED_FEATURE in p.read_text()]
     assert users == [_ROOT / "recipes" / "gpu" / "Cargo.toml"]
-    source = (_ROOT / "devtools" / "test.py").read_text()
+    source = "".join(p.read_text() for p in (_ROOT / "devtools/testpy").glob("*.py"))
     # One for each leg's self-check, memcheck's, ASan's and Miri's.
     assert source.count('"--features"') == 3
 
@@ -1468,7 +1468,7 @@ def test_the_deadline_counts_the_commands_not_the_wait_between(tmp_path: Path) -
 
 
 def test_outside_a_leg_a_command_runs_unbounded() -> None:
-    assert gates._LEG is None
+    assert gates.testpy.shared._LEG is None
     rc, lines = gates.run_captured(
         [sys.executable, "-c", "print('a'); print('b')"], None, Path(os.devnull)
     )
@@ -1591,7 +1591,7 @@ def _held_card() -> object:
 
 
 def test_outside_a_leg_the_cards_wait_has_no_end() -> None:
-    assert gates._LEG is None
+    assert gates.testpy.shared._LEG is None
     gates.leg_wait("its wait for the cuda card")  # nothing raised
 
 

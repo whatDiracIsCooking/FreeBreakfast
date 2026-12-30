@@ -229,7 +229,8 @@ fn device_links(file: &str, cmake: &str, requires_no_undefined: bool) -> Vec<Str
 )]
 fn the_path_rules_match_the_layout() {
     let root = workspace_root();
-    let test_py = std::fs::read_to_string(root.join("devtools/test.py")).expect("devtools/test.py");
+    let test_py =
+        std::fs::read_to_string(root.join("devtools/testpy/selection.py")).expect("selection.py");
     let rules = parse_rules(&test_py);
     assert_eq!(
         rules.len(),

@@ -1,0 +1,54 @@
+"""The gates behind devtools/test.py, a module per job (docs/testing.md,
+"Gates").
+
+devtools/test.py is the entry point and holds the usage; it loads this
+package by path. `MODULES` is every module, each after the ones it imports.
+"""
+
+from __future__ import annotations
+
+from . import (
+    asan,
+    cargo,
+    case_runner,
+    cli,
+    coverage,
+    gate_store,
+    libtest,
+    memcheck,
+    miri,
+    nightly,
+    pr,
+    props,
+    push,
+    pytest_half,
+    selection,
+    shared,
+    slow_cases,
+    tier4,
+    timing_page,
+    weekly,
+)
+
+MODULES = (
+    libtest,
+    shared,
+    case_runner,
+    cargo,
+    selection,
+    pytest_half,
+    gate_store,
+    slow_cases,
+    tier4,
+    push,
+    pr,
+    coverage,
+    timing_page,
+    nightly,
+    memcheck,
+    asan,
+    props,
+    miri,
+    weekly,
+    cli,
+)
