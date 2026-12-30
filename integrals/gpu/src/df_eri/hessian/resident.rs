@@ -8,7 +8,7 @@ use fb_core_gpu::device::GpuResources;
 use super::{MAX_DENSITIES, System};
 #[cfg(doc)]
 use crate::df_eri::gradient::ResidentScratch;
-use crate::df_eri::gradient::{CoulombPair, Kernel, records};
+use crate::df_eri::gradient::{Bases, CoulombPair, GpuRecords, Kernel, records};
 use crate::df_eri::layout::{ScratchLayout, scratch_layout_past};
 use crate::df_eri::{EriDims, EriManager};
 use crate::records::BraRecords;
@@ -122,8 +122,12 @@ impl<'s> OnGpu<'s> {
         } = *carve;
         let g = gpu.gpu();
         let sl = hessian_scratch(d, basis.natoms() as usize, pairs, past);
-        let (bra, (aux_dev, aux_rec, aux_sph)) =
-            records(d, (basis, aux), threshold, gpu, scratch, sl.base)?;
+        let GpuRecords {
+            bra,
+            aux_dev,
+            aux_rec,
+            aux_sph,
+        } = records(d, Bases { basis, aux }, threshold, gpu, scratch, sl.base)?;
         Ok(OnGpu {
             pairs,
             bra,

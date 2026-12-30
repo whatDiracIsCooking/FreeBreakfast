@@ -1,13 +1,12 @@
 //! Holds one GPU's part of a pass: its records, its tenants of the
 //! caller's scratch, and its copies of gpu0's inputs.
 
-use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, DeviceTenant, Lease, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part};
 
 use super::plan::{Bases, GradientLayout, gradient_scratch, store_scratch};
-use super::{CoulombPair, ExchangeFactor};
+use super::{CoulombPair, ExchangeFactor, GpuRecords};
 #[cfg(doc)]
 use crate::df_eri::EriManager;
 use crate::df_eri::builder::upload_aux;
@@ -43,11 +42,14 @@ impl<'s> OnGpu<'s> {
         gpu: &GpuResources,
         scratch: &'s Lease<'_>,
     ) -> Result<Self> {
-        let Bases { basis, aux } = bases;
         let g = gpu.gpu();
-        let sl = gradient_scratch(d, basis.natoms() as usize);
-        let (bra, (aux_dev, aux_rec, aux_sph)) =
-            records(d, (basis, aux), threshold, gpu, scratch, sl.base)?;
+        let sl = gradient_scratch(d, bases.basis.natoms() as usize);
+        let GpuRecords {
+            bra,
+            aux_dev,
+            aux_rec,
+            aux_sph,
+        } = records(d, bases, threshold, gpu, scratch, sl.base)?;
         let mut on = OnGpu {
             bra,
             aux_dev,
@@ -94,11 +96,14 @@ impl<'s> StoreOnGpu<'s> {
         past: (usize, usize),
         pairs: usize,
     ) -> Result<Self> {
-        let Bases { basis, aux } = bases;
         let g = gpu.gpu();
-        let sl = store_scratch(d, basis.natoms() as usize, pairs, past);
-        let (bra, (aux_dev, aux_rec, aux_sph)) =
-            records(d, (basis, aux), threshold, gpu, scratch, sl.base)?;
+        let sl = store_scratch(d, bases.basis.natoms() as usize, pairs, past);
+        let GpuRecords {
+            bra,
+            aux_dev,
+            aux_rec,
+            aux_sph,
+        } = records(d, bases, threshold, gpu, scratch, sl.base)?;
         Ok(StoreOnGpu {
             bra,
             aux_dev,
@@ -144,21 +149,16 @@ impl<'s> StoreOnGpu<'s> {
 }
 
 /// GPU `gpu`'s bra and aux records, formed again on its stream in `base`'s
-/// spans of the caller's `scratch`, the screen at `threshold` with them:
-/// the bra records, then the aux records with each aux shell's record
-/// prefix and first function.
-#[expect(
-    clippy::type_complexity,
-    reason = "its callers are outside this file group"
-)]
+/// spans of the caller's `scratch`, the screen at `threshold` with them.
 pub(in crate::df_eri) fn records<'s>(
     d: &EriDims,
-    (basis, aux): (&BasisSet, &BasisSet),
+    bases: Bases<'_>,
     threshold: f64,
     gpu: &GpuResources,
     scratch: &'s Lease<'_>,
     base: ScratchLayout,
-) -> Result<(BraRecords<'s>, (DeviceScratch<'s, f64>, Vec<i32>, Vec<i32>))> {
+) -> Result<GpuRecords<'s>> {
+    let Bases { basis, aux } = bases;
     let g = gpu.gpu();
     let (aux_dev, aux_rec, aux_sph, _) = upload_aux(
         d,
@@ -177,7 +177,12 @@ pub(in crate::df_eri) fn records<'s>(
         g,
         base.records,
     )?;
-    Ok((bra, (aux_dev, aux_rec, aux_sph)))
+    Ok(GpuRecords {
+        bra,
+        aux_dev,
+        aux_rec,
+        aux_sph,
+    })
 }
 
 /// The densities a gradient pass reads on one GPU: D and each exchange

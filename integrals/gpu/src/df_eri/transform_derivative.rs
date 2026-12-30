@@ -24,7 +24,7 @@ use fb_core_gpu::scope;
 
 use self::fit::fit;
 pub(super) use self::walk::{metric, solve, w_block};
-use super::gradient::{Carved, GpuRecords, ResidentScratch, records};
+use super::gradient::{Bases, Carved, GpuRecords, ResidentScratch, records};
 use super::jk_derivative::{
     CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_on, kept_pairs,
 };
@@ -707,15 +707,12 @@ impl EriManager {
         });
         if matches!(carved, Carved::Nothing) {
             let at = scratch_layout_past(sys.dims, past);
-            let bases = (sys.basis, sys.aux);
-            let (bra, (aux_dev, aux_rec, aux_sph)) =
-                records(sys.dims, bases, self.threshold, gpu0, lease, at)?;
-            *carved = Carved::Transform(Box::new(GpuRecords {
-                bra,
-                aux_dev,
-                aux_rec,
-                aux_sph,
-            }));
+            let bases = Bases {
+                basis: sys.basis,
+                aux: sys.aux,
+            };
+            let formed = records(sys.dims, bases, self.threshold, gpu0, lease, at)?;
+            *carved = Carved::Transform(Box::new(formed));
         }
         let Carved::Transform(recs) = carved else {
             unreachable!("the scratch holds the transform's records")

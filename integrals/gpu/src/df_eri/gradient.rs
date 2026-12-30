@@ -182,7 +182,9 @@ pub(super) enum Carved<'s> {
     Transform(Box<GpuRecords<'s>>),
 }
 
-/// A GPU's bra and aux records, as [`records`] forms them.
+/// A GPU's bra and aux records, as [`records`] forms them: the bra
+/// records, then the aux records with each aux shell's record prefix and
+/// first function.
 pub(super) struct GpuRecords<'s> {
     pub(super) bra: BraRecords<'s>,
     pub(super) aux_dev: DeviceScratch<'s, f64>,
