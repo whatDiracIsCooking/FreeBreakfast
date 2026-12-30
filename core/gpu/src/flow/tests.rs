@@ -5,6 +5,8 @@
 //! so one graph serves every case. The allocation record is installed, so
 //! the wrapper watches every body and measures each execute.
 
+#![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
+
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

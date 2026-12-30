@@ -97,6 +97,12 @@ pub fn unpack_lower_batch(
     // m is at most packed's length when d is positive, so the cast is exact
     // whenever the kernel runs.
     let [s_r, s_p, s_q] = strides.map(|s| i64::try_from(s).unwrap_or(i64::MAX));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "unpack_lower_batch's contract on d"
+    )]
+    let (count, order) = (i64::try_from(m).unwrap_or(i64::MAX), d as i32);
     // SAFETY: packed is the m triangles of d (d + 1) / 2 doubles every read
     // indexes and every store lands in out's block, inside out (the
     // contracts, d an i32, so its cast is exact); out has no other user
@@ -106,8 +112,8 @@ pub fn unpack_lower_batch(
     let launch = || unsafe {
         fb_unpack_lower(
             stream.raw(),
-            m as i64,
-            d as i32,
+            count,
+            order,
             packed.as_ptr(),
             s_r,
             s_p,

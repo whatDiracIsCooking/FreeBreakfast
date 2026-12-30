@@ -8,6 +8,8 @@
 //! 4, 3, 2, 6 and 1 MiB, and no lock: the holders of one lock overlap in
 //! scratch, so a lock the five took would order every pair.
 
+#![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
+
 use super::*;
 use fb_core::error_handling::{ErrorKind, Status};
 

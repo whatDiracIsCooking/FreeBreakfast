@@ -33,7 +33,8 @@ unsafe impl Sync for RawBuf {}
 
 impl RawBuf {
     fn host_layout(bytes: usize) -> std::alloc::Layout {
-        std::alloc::Layout::from_size_align(bytes, ALIGN as usize).expect("a valid layout")
+        let align = usize::try_from(ALIGN).unwrap_or(usize::MAX);
+        std::alloc::Layout::from_size_align(bytes, align).expect("a valid layout")
     }
 
     /// `bytes` of `mem`, aborting at the caller's line if the runtime or
