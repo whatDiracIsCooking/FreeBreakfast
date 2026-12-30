@@ -25,7 +25,8 @@ use super::plan::{CutOptions, Plan, Space, Stores, copy_lens, square};
 use super::second_pass::{Kernel, PassGpu, Records, Terms, three_center};
 use super::tenants::{Inputs, OnGpu, copies_of, copy_out, inputs};
 use super::{
-    CoulombPair, ExchangeFactor, GradientAt, GradientInto, ResidentScratch, Store, stores_of,
+    CoulombPair, ExchangeFactor, GradientAt, GradientInto, ResidentScratch, Store, StoresAt,
+    stores_of,
 };
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
@@ -321,7 +322,8 @@ impl EriManager {
     /// [`Self::gradient`]'s twin over a caller's unfitted store
     /// (`docs/mp2_gradient.md`, "The store"): the fit ([`Self::fit`]), the
     /// metric's weight, then pass two ([`Self::three_center`]), the
-    /// sequence a caller would otherwise write by hand. `store`'s slab is
+    /// sequence a caller would otherwise write by hand. Of `at`
+    /// ([`StoresAt`]), `store`'s slab is
     /// the unfitted store S⁰, `n_aux × m` column-major on the host, left
     /// fitted, `S = L⁻ᵀ S⁰`, and its factors and scale are as
     /// [`Self::three_center`] takes them ([`Store`]); `partner` is S⁰'s
@@ -375,16 +377,12 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
     )]
     #[debug_requires(
-        coulomb.iter().all(|((d, density), e)| {
+        at.coulomb.iter().all(|((d, density), e)| {
             d.len() == dims.n_aux
                 && density.len() == dims.n_ao * dims.n_ao
                 && e.len() == dims.n_aux
@@ -392,13 +390,13 @@ impl EriManager {
         "each pair is n_aux against n_ao × n_ao, beside its density's n_aux"
     )]
     #[debug_requires(
-        [store.left.len(), store.right.len()].iter().all(|len| {
+        [at.store.left.len(), at.store.right.len()].iter().all(|len| {
             len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
         }),
         "each factor is whole columns of n_ao rows, one to n_ao of them"
     )]
     #[debug_requires(
-        eq!(store.slab.len() % dims.n_aux, 0) && eq!(partner.len(), store.slab.len()),
+        eq!(at.store.slab.len() % dims.n_aux, 0) && eq!(at.partner.len(), at.store.slab.len()),
         "the store is whole columns of n_aux rows, and the partner has its shape"
     )]
     #[debug_requires(
@@ -415,8 +413,8 @@ impl EriManager {
     )]
     #[debug_requires(
         le!(
-            dims.n_aux * store.left.len() * store.right.len() * into.three_center.len(),
-            store.slab.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize
+            dims.n_aux * at.store.left.len() * at.store.right.len() * into.three_center.len(),
+            at.store.slab.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize
         ),
         "the store holds n_aux × n_occ × k a density"
     )]
@@ -436,14 +434,17 @@ impl EriManager {
         bases: (&BasisSet, &BasisSet),
         held: &mut Held<'_>,
         scratch: &Lease<'_>,
-        coulomb: &[(CoulombPair<'_>, &[f64])],
-        store: Store<'_, &mut [f64]>,
-        partner: &[f64],
+        at: StoresAt<'_>,
         into: GradientInto<'_>,
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
         let q = d.n_aux;
+        let StoresAt {
+            coulomb,
+            store,
+            partner,
+        } = at;
         let Store {
             slab,
             left,
