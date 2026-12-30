@@ -52,7 +52,7 @@ use fb_basis::molecule::Molecule;
 use fb_basis::{BasisSet, BasisStamp};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::lower_index;
-use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, PartMut, blas_extent, part_mut,
 };
@@ -199,9 +199,11 @@ pub fn iao_layout(
     }
 }
 
-/// The eigensolve's scratch, `r × r` at most `m`.
+/// The eigensolver and its scratch, `r × r` at most `m`.
 // Not `fb_recipes::symmetric`: its solves run at two orders, their flags read once after the last.
-struct Eigen<'l> {
+struct Eigen<'l, 'g> {
+    gpu: &'g GpuResources,
+    inverse_sqrt: InverseSqrt<'g>,
     vectors: DeviceScratch<'l, f64>,
     values: DeviceScratch<'l, f64>,
     scaled: DeviceScratch<'l, f64>,
@@ -210,17 +212,23 @@ struct Eigen<'l> {
     info: DeviceScratch<'l, i32>,
 }
 
-impl Eigen<'_> {
+/// The columns [`Eigen::lowdin`] orthonormalizes, and their scratch, each
+/// `n × r`.
+struct Columns<'a, X, SX, O> {
+    /// The columns, orthonormalized in place.
+    x: &'a mut X,
+    /// `S x`.
+    sx: &'a mut SX,
+    /// The product before it is copied back.
+    out: &'a mut O,
+}
+
+impl Eigen<'_, '_> {
     /// `root = M^-1/2` of the `r × r` symmetric `M` in `vectors`, its
     /// eigenvalues at or under the floor dropped; the solver's flag into
     /// `info[solve]`.
-    fn inverse_root(
-        &mut self,
-        gpu: &GpuResources,
-        inverse_sqrt: InverseSqrt<'_>,
-        r: usize,
-        solve: usize,
-    ) -> Status {
+    fn inverse_root(&mut self, r: usize, solve: usize) -> Status {
+        let gpu = self.gpu;
         let ri = blas_extent("r", r)?;
         let (mut vectors, mut values) = (
             part_mut(&mut self.vectors, 0, r * r),
@@ -228,7 +236,7 @@ impl Eigen<'_> {
         );
         let mut info = part_mut(&mut self.info, solve, 1);
         gpu.syevd(r, &mut vectors, &mut values, &mut self.work, &mut info)?;
-        inverse_sqrt(gpu, &mut values)?;
+        (self.inverse_sqrt)(gpu, &mut values)?;
         let mut scaled = part_mut(&mut self.scaled, 0, r * r);
         gpu.dgmm(RIGHT, ri, ri, &vectors, ri, &values, &mut scaled, ri)?;
         let mut root = part_mut(&mut self.root, 0, r * r);
@@ -237,30 +245,67 @@ impl Eigen<'_> {
         )
     }
 
-    /// `x ← x (xᵀ S x)^-1/2`, Löwdin's, over the `n × r` `x`, `sx` and
-    /// `out` `n × r` scratch.
-    #[expect(clippy::too_many_arguments, reason = "the operands and their scratch")]
+    /// `x ← x (xᵀ S x)^-1/2`, Löwdin's, over the `n × r` columns.
     fn lowdin(
         &mut self,
-        (gpu, inverse_sqrt): (&GpuResources, InverseSqrt<'_>),
-        (n, r): (usize, usize),
+        n: usize,
+        r: usize,
         s: &impl DeviceSlice<f64>,
-        x: &mut impl DeviceSliceMut<f64>,
-        sx: &mut impl DeviceSliceMut<f64>,
-        out: &mut impl DeviceSliceMut<f64>,
+        columns: Columns<
+            '_,
+            impl DeviceSliceMut<f64>,
+            impl DeviceSliceMut<f64>,
+            impl DeviceSliceMut<f64>,
+        >,
         solve: usize,
     ) -> Status {
+        let gpu = self.gpu;
+        let Columns { x, sx, out } = columns;
         let (ni, ri) = (blas_extent("n", n)?, blas_extent("r", r)?);
         let mut m = part_mut(&mut self.vectors, 0, r * r);
         let (x_t, x_n) = ((OP_T, &*x), (OP_N, &*x));
         congruence(gpu, (r, n, n, r), x_t, s, x_n, (1.0, 0.0), sx, &mut m)?;
-        self.inverse_root(gpu, inverse_sqrt, r, solve)?;
+        self.inverse_root(r, solve)?;
         let root = part_mut(&mut self.root, 0, r * r);
         gpu.gemm(
             OP_N, OP_N, ni, ri, ri, 1.0, &*x, ni, &root, ri, 0.0, out, ni,
         )?;
         gpu.stream().copy_device(x, &*out)
     }
+}
+
+/// The construction's extents: the AOs `n`, MINAO's functions `m` and the
+/// occupied columns `k`, and each as the BLAS takes it.
+#[derive(Clone, Copy)]
+struct Extents {
+    n: usize,
+    m: usize,
+    k: usize,
+    ni: i32,
+    mi: i32,
+    ki: i32,
+}
+
+/// The construction's device tenants, [`IaoSpans`]' carved from the lease.
+struct Tenants<'l, 'g> {
+    s12: DeviceScratch<'l, f64>,
+    s2: DeviceScratch<'l, f64>,
+    /// `R = S2^-1/2`, `m × m`.
+    r2: DeviceScratch<'l, f64>,
+    p12: DeviceScratch<'l, f64>,
+    wide: DeviceScratch<'l, f64>,
+    xm: DeviceScratch<'l, f64>,
+    e: DeviceScratch<'l, f64>,
+    tilde: DeviceScratch<'l, f64>,
+    sc: DeviceScratch<'l, f64>,
+    narrow: DeviceScratch<'l, f64>,
+    f: DeviceScratch<'l, f64>,
+    o: DeviceScratch<'l, f64>,
+    of: DeviceScratch<'l, f64>,
+    a: DeviceScratch<'l, f64>,
+    iao: DeviceScratch<'l, f64>,
+    c_iao: DeviceScratch<'l, f64>,
+    eigen: Eigen<'l, 'g>,
 }
 
 /// The IAOs of the `k` occupied columns `c` (`n × k`), `n × m`, and
@@ -274,8 +319,10 @@ impl Eigen<'_> {
 /// # Errors
 /// An enqueue's or a copy's failure; `Numerical` for a MINAO function of
 /// no norm, or an eigensolve that did not converge.
-#[expect(clippy::too_many_arguments, reason = "the construction's operands")]
-#[expect(clippy::too_many_lines, reason = "one construction, gemm by gemm")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "its callers are outside this file group"
+)]
 pub fn intrinsic_atomic_orbitals<'l>(
     (gpu, inverse_sqrt): (&GpuResources, InverseSqrt<'_>),
     pool: &HostPool,
@@ -292,13 +339,85 @@ pub fn intrinsic_atomic_orbitals<'l>(
         blas_extent("m", m)?,
         blas_extent("k", k)?,
     );
+    let dims = Extents {
+        n,
+        m,
+        k,
+        ni,
+        mi,
+        ki,
+    };
     let dev = |span| scratch.device(GPU0, span);
 
-    // S12 and S2, MINAO's functions normalized, from the overlap of the
-    // two bases side by side: S12's (μ, r) is the triangle's (n + r, μ).
     let mut triangle = scratch.pinned(GPU0, spans.h_triangle);
+    let (mut h_s12, mut h_s2) = (
+        scratch.pinned(GPU0, spans.h_s12),
+        scratch.pinned(GPU0, spans.h_s2),
+    );
+    minimal_overlaps(pool, minimal, dims, &mut triangle, &mut h_s12, &mut h_s2)?;
+    let mut on = Tenants {
+        s12: dev(spans.s12),
+        s2: dev(spans.s2),
+        r2: dev(spans.r2),
+        p12: dev(spans.p12),
+        wide: dev(spans.wide),
+        xm: dev(spans.x),
+        e: dev(spans.e),
+        tilde: dev(spans.tilde),
+        sc: dev(spans.sc),
+        narrow: dev(spans.narrow),
+        f: dev(spans.f),
+        o: dev(spans.o),
+        of: dev(spans.of),
+        a: dev(spans.a),
+        iao: dev(spans.iao),
+        c_iao: dev(spans.c_iao),
+        eigen: Eigen {
+            gpu,
+            inverse_sqrt,
+            vectors: dev(spans.vectors),
+            values: dev(spans.values),
+            scaled: dev(spans.scaled),
+            root: dev(spans.root),
+            work: dev(spans.work),
+            info: scratch.device(GPU0, spans.info),
+        },
+    };
+    // Each `Pending` is dropped: its pinned end is a tenant of the lease,
+    // carved until the lease drops after the wrapper's step-end sync.
+    drop(gpu.stream().upload(&mut on.s12, h_s12)?);
+    drop(gpu.stream().upload(&mut on.s2, h_s2)?);
+
+    // R = S2^-1/2.
+    gpu.stream().copy_device(&mut on.eigen.vectors, &on.s2)?;
+    on.eigen.inverse_root(m, 0)?;
+    gpu.stream().copy_device(&mut on.r2, &on.eigen.root)?;
+
+    projection(gpu, dims, x, &mut on)?;
+    depolarized(gpu, dims, s, x, c, &mut on)?;
+    polarized(gpu, dims, s, c, &mut on)?;
+    orthonormalized(gpu, dims, s, &mut on)?;
+    solver_flags(gpu, scratch.pinned(GPU0, spans.h_info), &on.eigen.info)?;
+    Ok((on.iao, on.c_iao))
+}
+
+/// `S12` and `S2` into `h_s12` and `h_s2`, MINAO's functions normalized,
+/// from the overlap of the two bases side by side in `triangle`: `S12`'s
+/// `(μ, r)` is the triangle's `(n + r, μ)`.
+///
+/// # Errors
+/// `Numerical` for a MINAO function of no norm.
+fn minimal_overlaps(
+    pool: &HostPool,
+    minimal: &Minimal,
+    dims: Extents,
+    triangle: &mut [f64],
+    h_s12: &mut [f64],
+    h_s2: &mut [f64],
+) -> Status {
+    let Extents { n, m, .. } = dims;
     pool.install(|| {
-        fb_integrals_host::s_overlap::overlap_into(&minimal.union, &mut triangle);
+        fb_integrals_host::s_overlap::overlap_into(&minimal.union, triangle);
     });
     let norm = |r: usize| triangle[lower_index(n + r, n + r)];
     if let Some(r) = (0..m).find(|&r| norm(r).is_nan() || norm(r) <= 0.0) {
@@ -307,10 +426,6 @@ pub fn intrinsic_atomic_orbitals<'l>(
             norm(r)
         )));
     }
-    let (mut h_s12, mut h_s2) = (
-        scratch.pinned(GPU0, spans.h_s12),
-        scratch.pinned(GPU0, spans.h_s2),
-    );
     for r in 0..m {
         let d = norm(r).sqrt().recip();
         for mu in 0..n {
@@ -321,46 +436,70 @@ pub fn intrinsic_atomic_orbitals<'l>(
             h_s2[q + m * r] = triangle[lower_index(n + hi, n + lo)] * d * norm(q).sqrt().recip();
         }
     }
-    let (mut s12, mut s2) = (dev(spans.s12), dev(spans.s2));
-    // Each `Pending` is dropped: its pinned end is a tenant of the lease,
-    // carved until the lease drops after the wrapper's step-end sync.
-    drop(gpu.stream().upload(&mut s12, h_s12)?);
-    drop(gpu.stream().upload(&mut s2, h_s2)?);
+    Ok(())
+}
 
-    let mut eigen = Eigen {
-        vectors: dev(spans.vectors),
-        values: dev(spans.values),
-        scaled: dev(spans.scaled),
-        root: dev(spans.root),
-        work: dev(spans.work),
-        info: scratch.device(GPU0, spans.info),
-    };
-    // R = S2^-1/2.
-    let mut r2 = dev(spans.r2);
-    gpu.stream().copy_device(&mut eigen.vectors, &s2)?;
-    eigen.inverse_root(gpu, inverse_sqrt, m, 0)?;
-    gpu.stream().copy_device(&mut r2, &eigen.root)?;
+/// `P12 = X (X S12)` into `on.p12`.
+fn projection(
+    gpu: &GpuResources,
+    dims: Extents,
+    x: &impl DeviceSlice<f64>,
+    on: &mut Tenants<'_, '_>,
+) -> Status {
+    let Extents { ni, mi, .. } = dims;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        ni,
+        mi,
+        ni,
+        1.0,
+        x,
+        ni,
+        &on.s12,
+        ni,
+        0.0,
+        &mut on.wide,
+        ni,
+    )?;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        ni,
+        mi,
+        ni,
+        1.0,
+        x,
+        ni,
+        &on.wide,
+        ni,
+        0.0,
+        &mut on.p12,
+        ni,
+    )
+}
 
-    // P12 = X (X S12).
-    let (mut p12, mut wide) = (dev(spans.p12), dev(spans.wide));
+/// `C~ = orth(X X S12 R R S12ᵀ C)` into `on.tilde`, the second
+/// eigensolve's.
+fn depolarized(
+    gpu: &GpuResources,
+    dims: Extents,
+    s: &impl DeviceSlice<f64>,
+    x: &impl DeviceSlice<f64>,
+    c: &impl DeviceSlice<f64>,
+    on: &mut Tenants<'_, '_>,
+) -> Status {
+    let Extents {
+        n, k, ni, mi, ki, ..
+    } = dims;
     gpu.gemm(
-        OP_N, OP_N, ni, mi, ni, 1.0, x, ni, &s12, ni, 0.0, &mut wide, ni,
+        OP_T, OP_N, mi, ki, ni, 1.0, &on.s12, ni, c, ni, 0.0, &mut on.e, mi,
     )?;
     gpu.gemm(
-        OP_N, OP_N, ni, mi, ni, 1.0, x, ni, &wide, ni, 0.0, &mut p12, ni,
-    )?;
-
-    // C~ = orth(X X S12 R R S12ᵀ C).
-    let (mut xm, mut e) = (dev(spans.x), dev(spans.e));
-    let (mut tilde, mut sc, mut narrow) = (dev(spans.tilde), dev(spans.sc), dev(spans.narrow));
-    gpu.gemm(
-        OP_T, OP_N, mi, ki, ni, 1.0, &s12, ni, c, ni, 0.0, &mut e, mi,
+        OP_N, OP_N, mi, ki, mi, 1.0, &on.r2, mi, &on.e, mi, 0.0, &mut on.xm, mi,
     )?;
     gpu.gemm(
-        OP_N, OP_N, mi, ki, mi, 1.0, &r2, mi, &e, mi, 0.0, &mut xm, mi,
-    )?;
-    gpu.gemm(
-        OP_N, OP_N, mi, ki, mi, 1.0, &r2, mi, &xm, mi, 0.0, &mut e, mi,
+        OP_N, OP_N, mi, ki, mi, 1.0, &on.r2, mi, &on.xm, mi, 0.0, &mut on.e, mi,
     )?;
     gpu.gemm(
         OP_N,
@@ -369,79 +508,126 @@ pub fn intrinsic_atomic_orbitals<'l>(
         ki,
         mi,
         1.0,
-        &s12,
+        &on.s12,
         ni,
-        &e,
+        &on.e,
         mi,
         0.0,
-        &mut narrow,
+        &mut on.narrow,
         ni,
     )?;
     gpu.gemm(
-        OP_N, OP_N, ni, ki, ni, 1.0, x, ni, &narrow, ni, 0.0, &mut sc, ni,
+        OP_N, OP_N, ni, ki, ni, 1.0, x, ni, &on.narrow, ni, 0.0, &mut on.sc, ni,
     )?;
     gpu.gemm(
-        OP_N, OP_N, ni, ki, ni, 1.0, x, ni, &sc, ni, 0.0, &mut tilde, ni,
+        OP_N,
+        OP_N,
+        ni,
+        ki,
+        ni,
+        1.0,
+        x,
+        ni,
+        &on.sc,
+        ni,
+        0.0,
+        &mut on.tilde,
+        ni,
     )?;
-    eigen.lowdin(
-        (gpu, inverse_sqrt),
-        (n, k),
-        s,
-        &mut tilde,
-        &mut sc,
-        &mut narrow,
-        1,
-    )?;
+    let columns = Columns {
+        x: &mut on.tilde,
+        sx: &mut on.sc,
+        out: &mut on.narrow,
+    };
+    on.eigen.lowdin(n, k, s, columns, 1)
+}
 
-    // A = P12 − C E − C~ F + 2 C O F.
-    let (mut f, mut o, mut of) = (dev(spans.f), dev(spans.o), dev(spans.of));
-    gpu.gemm(OP_N, OP_N, ni, ki, ni, 1.0, s, ni, c, ni, 0.0, &mut sc, ni)?;
+/// `A = P12 − C E − C~ F + 2 C O F` into `on.a`, `S C` left in `on.sc`.
+fn polarized(
+    gpu: &GpuResources,
+    dims: Extents,
+    s: &impl DeviceSlice<f64>,
+    c: &impl DeviceSlice<f64>,
+    on: &mut Tenants<'_, '_>,
+) -> Status {
+    let Extents { ni, mi, ki, .. } = dims;
     gpu.gemm(
-        OP_T, OP_N, ki, mi, ni, 1.0, c, ni, &s12, ni, 0.0, &mut e, ki,
+        OP_N, OP_N, ni, ki, ni, 1.0, s, ni, c, ni, 0.0, &mut on.sc, ni,
     )?;
     gpu.gemm(
-        OP_T, OP_N, ki, mi, ni, 1.0, &tilde, ni, &s12, ni, 0.0, &mut f, ki,
+        OP_T, OP_N, ki, mi, ni, 1.0, c, ni, &on.s12, ni, 0.0, &mut on.e, ki,
     )?;
     gpu.gemm(
-        OP_T, OP_N, ki, ki, ni, 1.0, &sc, ni, &tilde, ni, 0.0, &mut o, ki,
+        OP_T, OP_N, ki, mi, ni, 1.0, &on.tilde, ni, &on.s12, ni, 0.0, &mut on.f, ki,
     )?;
     gpu.gemm(
-        OP_N, OP_N, ki, mi, ki, 1.0, &o, ki, &f, ki, 0.0, &mut of, ki,
+        OP_T, OP_N, ki, ki, ni, 1.0, &on.sc, ni, &on.tilde, ni, 0.0, &mut on.o, ki,
     )?;
-    let mut a = dev(spans.a);
-    gpu.stream().copy_device(&mut a, &p12)?;
-    gpu.gemm(OP_N, OP_N, ni, mi, ki, -1.0, c, ni, &e, ki, 1.0, &mut a, ni)?;
     gpu.gemm(
-        OP_N, OP_N, ni, mi, ki, -1.0, &tilde, ni, &f, ki, 1.0, &mut a, ni,
+        OP_N, OP_N, ki, mi, ki, 1.0, &on.o, ki, &on.f, ki, 0.0, &mut on.of, ki,
     )?;
-    gpu.gemm(OP_N, OP_N, ni, mi, ki, 2.0, c, ni, &of, ki, 1.0, &mut a, ni)?;
+    gpu.stream().copy_device(&mut on.a, &on.p12)?;
+    gpu.gemm(
+        OP_N, OP_N, ni, mi, ki, -1.0, c, ni, &on.e, ki, 1.0, &mut on.a, ni,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, ni, mi, ki, -1.0, &on.tilde, ni, &on.f, ki, 1.0, &mut on.a, ni,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, ni, mi, ki, 2.0, c, ni, &on.of, ki, 1.0, &mut on.a, ni,
+    )
+}
 
-    // The IAOs, A orthonormalized under S, and C_IAO = IAOᵀ (S C), S C
-    // still in sc.
-    let mut iao = dev(spans.iao);
-    eigen.lowdin(
-        (gpu, inverse_sqrt),
-        (n, m),
-        s,
-        &mut a,
-        &mut wide,
-        &mut iao,
-        2,
-    )?;
-    let mut c_iao = dev(spans.c_iao);
+/// The IAOs, A orthonormalized under S, into `on.iao`, the third
+/// eigensolve's, and `C_IAO = IAOᵀ (S C)` into `on.c_iao`, `S C` still in
+/// `on.sc`.
+fn orthonormalized(
+    gpu: &GpuResources,
+    dims: Extents,
+    s: &impl DeviceSlice<f64>,
+    on: &mut Tenants<'_, '_>,
+) -> Status {
+    let Extents {
+        n, m, ni, mi, ki, ..
+    } = dims;
+    let columns = Columns {
+        x: &mut on.a,
+        sx: &mut on.wide,
+        out: &mut on.iao,
+    };
+    on.eigen.lowdin(n, m, s, columns, 2)?;
     gpu.gemm(
-        OP_T, OP_N, mi, ki, ni, 1.0, &iao, ni, &sc, ni, 0.0, &mut c_iao, mi,
-    )?;
+        OP_T,
+        OP_N,
+        mi,
+        ki,
+        ni,
+        1.0,
+        &on.iao,
+        ni,
+        &on.sc,
+        ni,
+        0.0,
+        &mut on.c_iao,
+        mi,
+    )
+}
 
-    // The three solvers' flags, after the last enqueue.
-    let read = gpu
-        .stream()
-        .download(scratch.pinned(GPU0, spans.h_info), &eigen.info)?;
+/// The three solvers' flags, read into `h_info` after the last enqueue.
+///
+/// # Errors
+/// A copy's failure; `Numerical` for an eigensolve that did not converge.
+fn solver_flags(
+    gpu: &GpuResources,
+    h_info: PinnedScratch<'_, i32>,
+    info: &DeviceScratch<'_, i32>,
+) -> Status {
+    let read = gpu.stream().download(h_info, info)?;
     let flags = solver_flag!(read)?;
     if let Some(flag) = flags.iter().find(|&&f| f != 0) {
         return Err(Error::numerical(format!(
             "localization: an IAO eigensolve's info = {flag}"
         )));
     }
-    Ok((iao, c_iao))
+    Ok(())
 }

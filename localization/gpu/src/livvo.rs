@@ -56,7 +56,7 @@ use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
-use fb_core_gpu::budget::{Layout, Lease, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, blas_extent, part, part_mut};
 use fb_localization_sys::FB_PM_MAX_OCCUPIED;
 use fb_recipes::congruence;
@@ -196,10 +196,6 @@ pub fn livvo_layout(
     into.valence_character.len() + block.m == block.n,
     "localize_virtuals: a t_val for every virtual"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the projector, its two eigensolves and the sort, over tenants each stage overwrites"
-)]
 pub fn localize_virtuals<S, I, D>(
     gpu: &GpuResources,
     basis: &BasisSet,
@@ -230,83 +226,47 @@ where
         blas_extent("k", k)?,
     );
     let (vi, ri) = (blas_extent("v", v)?, blas_extent("r", r)?);
-    let dev = |span| scratch.device(GPU0, span);
-    let (mut p, mut values, mut work) = (dev(spans.vectors), dev(spans.values), dev(spans.work));
-    let mut info = scratch.device(GPU0, spans.info);
-
-    // P = C_IAO C_IAOᵀ, and its eigenvectors over it: U_0 its first v.
-    gpu.gemm(
-        OP_N, OP_T, mi, mi, ki, 1.0, c_iao, mi, c_iao, mi, 0.0, &mut p, mi,
-    )?;
-    let flag = &mut part_mut(&mut info, 0, 1);
-    gpu.syevd(m, &mut p, &mut values, &mut work, flag)?;
-    let u0 = part(&p, 0, m * v);
-    let mut vvo = dev(spans.v);
-    gpu.gemm(
-        OP_N, OP_N, ni, vi, mi, 1.0, iao, ni, &u0, mi, 0.0, &mut vvo, ni,
-    )?;
-
-    // G = Yᵀ diag(ε_vir) Y, Y = C_virᵀ (S V), and W over it.
-    let (mut sv, mut y, mut ye) = (dev(spans.sv), dev(spans.y), dev(spans.ye));
-    let (mut g, mut eps) = (dev(spans.g), dev(spans.eps));
-    let c_vir = part(block.c, n * k, n * r);
-    congruence(
-        gpu,
-        (r, n, n, v),
-        (OP_T, &c_vir),
-        block.s,
-        (OP_N, &vvo),
-        (1.0, 0.0),
-        &mut sv,
-        &mut y,
-    )?;
-    let eps_vir = part(block.epsilon, k, r);
-    gpu.dgmm(LEFT, ri, vi, &y, ri, &eps_vir, &mut ye, ri)?;
-    gpu.gemm(
-        OP_T, OP_N, vi, vi, ri, 1.0, &y, ri, &ye, ri, 0.0, &mut g, vi,
-    )?;
-    gpu.syevd(
+    let dims = Extents {
+        n,
+        k,
+        m,
         v,
-        &mut g,
-        &mut eps,
-        &mut work,
-        &mut part_mut(&mut info, 1, 1),
-    )?;
-
-    // [V'; V'_IAO] = [V; U_0] W, ld n + m, and V'_IAO = U_0 W alone for
-    // the populations' launches.
-    let (mut c, mut v_iao) = (dev(spans.c), dev(spans.c_iao));
-    let (rows, ldc) = (n + m, ni + mi);
-    gpu.gemm(
-        OP_N, OP_N, ni, vi, vi, 1.0, &vvo, ni, &g, vi, 0.0, &mut c, ldc,
-    )?;
-    let mut low = part_mut(&mut c, n, rows * v - n);
-    gpu.gemm(
-        OP_N, OP_N, mi, vi, vi, 1.0, &u0, mi, &g, vi, 0.0, &mut low, ldc,
-    )?;
-    gpu.gemm(
-        OP_N, OP_N, mi, vi, vi, 1.0, &u0, mi, &g, vi, 0.0, &mut v_iao, mi,
-    )?;
-    // The flags, and Y beside them for t_val.
-    let on = gpu.stream();
-    let (flags, h_y) = (
-        on.download(scratch.pinned(GPU0, spans.h_info), &info)?,
-        on.download(scratch.pinned(GPU0, spans.h_y), &y)?,
+        r,
+        ni,
+        mi,
+        ki,
+        vi,
+        ri,
+    };
+    let dev = |span| scratch.device(GPU0, span);
+    let mut on = Virtuals {
+        p: dev(spans.vectors),
+        values: dev(spans.values),
+        work: dev(spans.work),
+        info: scratch.device(GPU0, spans.info),
+        vvo: dev(spans.v),
+        sv: dev(spans.sv),
+        y: dev(spans.y),
+        ye: dev(spans.ye),
+        g: dev(spans.g),
+        eps: dev(spans.eps),
+        c: dev(spans.c),
+        v_iao: dev(spans.c_iao),
+    };
+    valence_virtuals(gpu, dims, iao, c_iao, &mut on)?;
+    fock_rotation(gpu, dims, block, &mut on)?;
+    stacked(gpu, dims, &mut on)?;
+    let (h_info, h_y) = (
+        scratch.pinned(GPU0, spans.h_info),
+        scratch.pinned(GPU0, spans.h_y),
     );
-    let (flags, h_y) = solver_flag!(flags.join(h_y)?)?;
-    if let Some(flag) = flags.iter().find(|&&f| f != 0) {
-        return Err(Error::numerical(format!(
-            "localization: a VVO eigensolve's info = {flag}"
-        )));
-    }
-    for (a, t) in into.valence_character.iter_mut().enumerate() {
-        *t = (0..v).map(|l| h_y[a + r * l].powi(2)).sum();
-    }
+    valence_character(gpu, dims, &on, h_info, h_y, into.valence_character)?;
 
     let options = crate::Options {
         exponent: 4,
         ..*block.options
     };
+    let rows = n + m;
     let mut h_c = scratch.pinned(GPU0, spans.h_c);
     let info = localize_over(
         gpu,
@@ -316,21 +276,224 @@ where
         &Block {
             options: &options,
             s: block.s,
-            c: &c,
-            epsilon: &eps,
+            c: &on.c,
+            epsilon: &on.eps,
             n: rows,
             m: v,
         },
-        Some((&v_iao, &minimal.basis)),
+        Some((&on.v_iao, &minimal.basis)),
         &mut h_c,
         Some(&mut into.energies[..]),
     )?;
-    // Each sorted column's L into the host copy, its L_IAO into the
-    // populations, MINAO function by function.
     let n_atom = basis.natoms() as usize;
-    into.populations.fill(0.0);
-    for (j, column) in h_c.chunks_exact(rows).enumerate() {
-        into.c_host[n * j..n * (j + 1)].copy_from_slice(&column[..n]);
+    sorted_populations(dims, n_atom, minimal, &h_c, into.c_host, into.populations);
+    Ok(info)
+}
+
+/// The LIVVOs' extents: the AOs `n`, the occupied columns `k`, MINAO's
+/// functions `m`, the valence virtuals `v = m − k` and the canonical ones
+/// `r = n − k`, and each as the BLAS takes it.
+#[derive(Clone, Copy)]
+struct Extents {
+    n: usize,
+    k: usize,
+    m: usize,
+    v: usize,
+    r: usize,
+    ni: i32,
+    mi: i32,
+    ki: i32,
+    vi: i32,
+    ri: i32,
+}
+
+/// The VVOs' device tenants, [`LivvoSpans`]' carved from the lease.
+struct Virtuals<'l> {
+    /// P, then its eigenvectors, `m × m`.
+    p: DeviceScratch<'l, f64>,
+    values: DeviceScratch<'l, f64>,
+    work: DeviceScratch<'l, f64>,
+    info: DeviceScratch<'l, i32>,
+    /// The VVOs, `n × v`.
+    vvo: DeviceScratch<'l, f64>,
+    sv: DeviceScratch<'l, f64>,
+    y: DeviceScratch<'l, f64>,
+    ye: DeviceScratch<'l, f64>,
+    /// G, then W, `v × v`.
+    g: DeviceScratch<'l, f64>,
+    eps: DeviceScratch<'l, f64>,
+    /// `[V'; V'_IAO]`, `(n + m) × v`.
+    c: DeviceScratch<'l, f64>,
+    /// `V'_IAO`, `m × v`.
+    v_iao: DeviceScratch<'l, f64>,
+}
+
+/// `P = C_IAO C_IAOᵀ` and its eigenvectors over it, `U_0` its first `v`,
+/// and the VVOs `V = IAO U_0` into `on.vvo`.
+fn valence_virtuals<D: DeviceSlice<f64>>(
+    gpu: &GpuResources,
+    dims: Extents,
+    iao: &D,
+    c_iao: &D,
+    on: &mut Virtuals<'_>,
+) -> Status {
+    let Extents {
+        m,
+        v,
+        ni,
+        mi,
+        ki,
+        vi,
+        ..
+    } = dims;
+    gpu.gemm(
+        OP_N, OP_T, mi, mi, ki, 1.0, c_iao, mi, c_iao, mi, 0.0, &mut on.p, mi,
+    )?;
+    let flag = &mut part_mut(&mut on.info, 0, 1);
+    gpu.syevd(m, &mut on.p, &mut on.values, &mut on.work, flag)?;
+    let u0 = part(&on.p, 0, m * v);
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        ni,
+        vi,
+        mi,
+        1.0,
+        iao,
+        ni,
+        &u0,
+        mi,
+        0.0,
+        &mut on.vvo,
+        ni,
+    )
+}
+
+/// `G = Yᵀ diag(ε_vir) Y`, `Y = C_virᵀ (S V)`, and its eigenvectors W over
+/// it in `on.g`, their eigenvalues in `on.eps`.
+fn fock_rotation<S, I>(
+    gpu: &GpuResources,
+    dims: Extents,
+    block: &Block<'_, S, I>,
+    on: &mut Virtuals<'_>,
+) -> Status
+where
+    S: DeviceSlice<f64>,
+    I: DeviceSlice<f64>,
+{
+    let Extents {
+        n, k, v, r, vi, ri, ..
+    } = dims;
+    let c_vir = part(block.c, n * k, n * r);
+    congruence(
+        gpu,
+        (r, n, n, v),
+        (OP_T, &c_vir),
+        block.s,
+        (OP_N, &on.vvo),
+        (1.0, 0.0),
+        &mut on.sv,
+        &mut on.y,
+    )?;
+    let eps_vir = part(block.epsilon, k, r);
+    gpu.dgmm(LEFT, ri, vi, &on.y, ri, &eps_vir, &mut on.ye, ri)?;
+    gpu.gemm(
+        OP_T, OP_N, vi, vi, ri, 1.0, &on.y, ri, &on.ye, ri, 0.0, &mut on.g, vi,
+    )?;
+    gpu.syevd(
+        v,
+        &mut on.g,
+        &mut on.eps,
+        &mut on.work,
+        &mut part_mut(&mut on.info, 1, 1),
+    )
+}
+
+/// `[V'; V'_IAO] = [V; U_0] W` into `on.c` at leading dimension `n + m`,
+/// and `V'_IAO = U_0 W` alone into `on.v_iao`, for the populations'
+/// launches.
+fn stacked(gpu: &GpuResources, dims: Extents, on: &mut Virtuals<'_>) -> Status {
+    let Extents {
+        n,
+        m,
+        v,
+        ni,
+        mi,
+        vi,
+        ..
+    } = dims;
+    let u0 = part(&on.p, 0, m * v);
+    let (rows, ldc) = (n + m, ni + mi);
+    gpu.gemm(
+        OP_N, OP_N, ni, vi, vi, 1.0, &on.vvo, ni, &on.g, vi, 0.0, &mut on.c, ldc,
+    )?;
+    let mut low = part_mut(&mut on.c, n, rows * v - n);
+    gpu.gemm(
+        OP_N, OP_N, mi, vi, vi, 1.0, &u0, mi, &on.g, vi, 0.0, &mut low, ldc,
+    )?;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        mi,
+        vi,
+        vi,
+        1.0,
+        &u0,
+        mi,
+        &on.g,
+        vi,
+        0.0,
+        &mut on.v_iao,
+        mi,
+    )
+}
+
+/// The two eigensolves' flags, and each canonical virtual's `t_val` from
+/// Y read beside them, into `t_val`.
+///
+/// # Errors
+/// A copy's failure; `Numerical` for an eigensolve that did not converge.
+fn valence_character(
+    gpu: &GpuResources,
+    dims: Extents,
+    on: &Virtuals<'_>,
+    h_info: PinnedScratch<'_, i32>,
+    h_y: PinnedScratch<'_, f64>,
+    t_val: &mut [f64],
+) -> Status {
+    let Extents { v, r, .. } = dims;
+    let stream = gpu.stream();
+    let (flags, h_y) = (
+        stream.download(h_info, &on.info)?,
+        stream.download(h_y, &on.y)?,
+    );
+    let (flags, h_y) = solver_flag!(flags.join(h_y)?)?;
+    if let Some(flag) = flags.iter().find(|&&f| f != 0) {
+        return Err(Error::numerical(format!(
+            "localization: a VVO eigensolve's info = {flag}"
+        )));
+    }
+    for (a, t) in t_val.iter_mut().enumerate() {
+        *t = (0..v).map(|l| h_y[a + r * l].powi(2)).sum();
+    }
+    Ok(())
+}
+
+/// Each sorted column of `h_c`, `[L; L_IAO]`: its L into `c_host`, its
+/// `L_IAO` into `populations` by atom and angular momentum, MINAO function
+/// by function.
+fn sorted_populations(
+    dims: Extents,
+    n_atom: usize,
+    minimal: &Minimal,
+    h_c: &[f64],
+    c_host: &mut [f64],
+    populations: &mut [f64],
+) {
+    let Extents { n, m, .. } = dims;
+    populations.fill(0.0);
+    for (j, column) in h_c.chunks_exact(n + m).enumerate() {
+        c_host[n * j..n * (j + 1)].copy_from_slice(&column[..n]);
         for (a, atom) in (0u32..).take(n_atom).enumerate() {
             let first = minimal.basis.atom_shell_offset(atom);
             for shell in first..first + minimal.basis.atom_shell_count(atom) {
@@ -339,11 +502,10 @@ where
                 let l = minimal.basis.shells()[shell as usize].angular_momentum() as usize;
                 let r0 = n + minimal.basis.ao_offset_sphe(shell) as usize;
                 let q: f64 = column[r0..=(r0 + 2 * l)].iter().map(|x| x * x).sum();
-                into.populations[l + MOMENTA * (a + n_atom * j)] += q;
+                populations[l + MOMENTA * (a + n_atom * j)] += q;
             }
         }
     }
-    Ok(info)
 }
 
 #[cfg(test)]

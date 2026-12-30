@@ -93,22 +93,29 @@ where
     Ok((Schedule { dev, n_occ }, uploaded))
 }
 
+/// The atoms' AO offsets at both ends, as [`pm_populations`] takes them.
+pub struct Offsets<'a, H, D> {
+    /// The offsets on the host, one more than the atoms.
+    pub host: H,
+    /// The device slice whose head they are uploaded into.
+    pub dev: &'a mut D,
+}
+
 /// The symmetrized Mulliken populations `Q^A_ij` of the `n_occ` columns of
 /// `c` (leading dimension `ld`) and `w = S C` into `pops`, atom-fastest
 /// ([`fb_pm_populations`]), on `stream`.
 ///
 /// Atom `A` owns the AOs from
-/// `offsets[A]` up to `offsets[A + 1]`: `offsets` is checked here, then
-/// uploaded into the head of `offsets_dev` just before the launch; the
+/// `offsets.host[A]` up to `offsets.host[A + 1]`: they are checked here, then
+/// uploaded into the head of `offsets.dev` just before the launch; the
 /// upload's [`Pending`] holds it until its wait.
 ///
 /// # Errors
 /// The upload's failure, or the launch's.
 ///
 /// # Panics
-/// If `offsets` decrease or pass `ld`, naming the entry, before anything
+/// If the offsets decrease or pass `ld`, naming the entry, before anything
 /// is enqueued.
-#[expect(clippy::too_many_arguments, reason = "the kernel's arguments")]
 #[requires(
     le!(1, n_occ) && le!(n_occ, FB_PM_MAX_OCCUPIED as usize),
     "pm_populations: n_occ is within 1..=FB_PM_MAX_OCCUPIED"
@@ -119,17 +126,17 @@ where
 )]
 #[requires(le!(ld * n_occ, c.len()), "pm_populations: c holds ld × n_occ")]
 #[requires(le!(ld * n_occ, w.len()), "pm_populations: w holds ld × n_occ")]
-#[requires(le!(2, offsets.len()), "pm_populations: the offsets bound an atom")]
+#[requires(le!(2, offsets.host.len()), "pm_populations: the offsets bound an atom")]
 #[requires(
-    le!(offsets.len(), offsets_dev.len()),
+    le!(offsets.host.len(), offsets.dev.len()),
     "pm_populations: offsets_dev holds the offsets"
 )]
 #[requires(
-    fits_i32!(offsets.len().checked_mul(n_occ * n_occ)),
+    fits_i32!(offsets.host.len().checked_mul(n_occ * n_occ)),
     "pm_populations: n_atoms × n_occ² fits an i32"
 )]
 #[requires(
-    le!((offsets.len() - 1) * n_occ * n_occ, pops.len()),
+    le!((offsets.host.len() - 1) * n_occ * n_occ, pops.len()),
     "pm_populations: pops holds n_atoms × n_occ²"
 )]
 #[track_caller]
@@ -143,13 +150,16 @@ pub fn pm_populations<'s, H>(
     ld: usize,
     c: &impl DeviceSlice<f64>,
     w: &impl DeviceSlice<f64>,
-    offsets: H,
-    offsets_dev: &mut impl DeviceSliceMut<i32>,
+    offsets: Offsets<'_, H, impl DeviceSliceMut<i32>>,
     pops: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Pending<'s, H>>
 where
     H: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let Offsets {
+        host: offsets,
+        dev: offsets_dev,
+    } = offsets;
     let mut below = 0;
     for (a, &o) in offsets.iter().enumerate() {
         assert!(
@@ -202,7 +212,21 @@ pub struct Angles<'a, C, S, P> {
     pub partner: &'a mut P,
 }
 
-/// One Pipek-Mezey sweep on `stream`, its result left in `pops` and `u`.
+/// The tensors one sweep rotates, each beside its pong: [`pm_sweep`]
+/// leaves its result in `pops` and `u`.
+pub struct Carried<'a, Q, QP, U, UP> {
+    /// The populations, `n_atoms × n_occ²`.
+    pub pops: &'a mut Q,
+    /// Their pong, as long.
+    pub pops_pong: &'a mut QP,
+    /// The rotation U, `n_occ²`.
+    pub u: &'a mut U,
+    /// Its pong, as long.
+    pub u_pong: &'a mut UP,
+}
+
+/// One Pipek-Mezey sweep on `stream`, its result left in `carried`'s `pops`
+/// and `u`.
 ///
 /// Each of the schedule's rounds is the
 /// round's angles ([`fb_pm_pair_angles`], a pair that gains no more than
@@ -213,20 +237,19 @@ pub struct Angles<'a, C, S, P> {
 ///
 /// # Errors
 /// A launch's failure, or a copy's.
-#[expect(clippy::too_many_arguments, reason = "the kernels' arguments")]
 #[requires(le!(1, n_atoms), "pm_sweep: one atom or more")]
 #[requires(
     fits_i32!(n_atoms.checked_mul(schedule.n_occ * schedule.n_occ)),
     "pm_sweep: n_atoms × n_occ² fits an i32"
 )]
 #[requires(
-    le!(n_atoms * schedule.n_occ * schedule.n_occ, pops.len())
-        && le!(n_atoms * schedule.n_occ * schedule.n_occ, pops_pong.len()),
+    le!(n_atoms * schedule.n_occ * schedule.n_occ, carried.pops.len())
+        && le!(n_atoms * schedule.n_occ * schedule.n_occ, carried.pops_pong.len()),
     "pm_sweep: pops and its pong hold n_atoms × n_occ²"
 )]
 #[requires(
-    le!(schedule.n_occ * schedule.n_occ, u.len())
-        && le!(schedule.n_occ * schedule.n_occ, u_pong.len()),
+    le!(schedule.n_occ * schedule.n_occ, carried.u.len())
+        && le!(schedule.n_occ * schedule.n_occ, carried.u_pong.len()),
     "pm_sweep: u and its pong hold n_occ²"
 )]
 #[requires(
@@ -245,8 +268,13 @@ pub fn pm_sweep<D: DeviceSliceMut<i32>>(
     n_atoms: usize,
     schedule: &Schedule<D>,
     gain_threshold: f64,
-    (pops, pops_pong): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    (u, u_pong): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    carried: Carried<
+        '_,
+        impl DeviceSliceMut<f64>,
+        impl DeviceSliceMut<f64>,
+        impl DeviceSliceMut<f64>,
+        impl DeviceSliceMut<f64>,
+    >,
     angles: Angles<
         '_,
         impl DeviceSliceMut<f64>,
@@ -254,6 +282,12 @@ pub fn pm_sweep<D: DeviceSliceMut<i32>>(
         impl DeviceSliceMut<i32>,
     >,
 ) -> Status {
+    let Carried {
+        pops,
+        pops_pong,
+        u,
+        u_pong,
+    } = carried;
     let n_occ = schedule.n_occ;
     let m = padded(n_occ);
     #[expect(
