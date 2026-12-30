@@ -69,13 +69,14 @@ mod common;
 
 use common::{case, dims, dress, flat, fock_blocks, misses, probes, store, turn_blocks, whole};
 use fb_cc::ccsd::dress::DressPhase;
+use fb_cc::ccsd::hessian::lambda::{Blocks, Doubles};
 use fb_cc::ccsd::residual::{Operands, ResidualPhase};
 use fb_cc::ccsd::{OrbitalCounts, Share, Vv};
-use fb_cc::eom::right::RightPhase;
+use fb_cc::eom::right::{AlongR2, RightPhase, Sources};
 use fb_core::primitives::max_abs;
 use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Budget, Ledger};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, part, part_mut};
 use fb_core_gpu::testing::{download, ledger, upload};
 
 /// `n_aux`, `n_act`, `n_vir`: three occupied orbitals, so a block of two
@@ -283,16 +284,38 @@ fn right(
             [Vv::Host(&x.blocks[2]), Vv::Host(&r.blocks[2])]
         };
         let staging = (phase.run_share(
-            (k, n),
-            gpu,
-            &ring,
+            Share {
+                k,
+                n_gpus: n,
+                gpu,
+                ring: &ring,
+            },
             staging,
-            slabs,
-            (&t2, &u, &r2),
-            (&g, &oo, &ov, &vo),
-            (&oox, &vox),
-            (&f_ov, &fp_oo, &fp_vv),
-            (&fx_ov, &fx_vo, &fpx_oo, &fpx_vv),
+            &Sources {
+                vv: slabs,
+                t: Doubles {
+                    t2: whole(&t2),
+                    u: whole(&u),
+                },
+                g: whole(&g),
+                blocks: Blocks {
+                    oo: whole(&oo),
+                    ov: whole(&ov),
+                    vo: whole(&vo),
+                },
+                oo_x: whole(&oox),
+                vo_x: whole(&vox),
+                fx_ov: whole(&fx_ov),
+                fx_vo: whole(&fx_vo),
+                fpx_oo: whole(&fpx_oo),
+                fpx_vv: whole(&fpx_vv),
+            },
+            AlongR2 {
+                r2: whole(&r2),
+                f_ov: whole(&f_ov),
+                fp_oo: whole(&fp_oo),
+                fp_vv: whole(&fp_vv),
+            },
             &mut scratch,
             &mut out,
         ))
@@ -437,6 +460,61 @@ fn every_placement_matches_the_widest_run() {
     }
 }
 
+/// Φᴿ's `(vv, oo)` blocks at `(ia|jb)` and R2 on `held`, down, of a phase
+/// cut whole: its widths are the active and the virtual counts.
+fn phi_r(
+    phase: &RightPhase,
+    budget: &Budget<'_>,
+    held: &GpuResources,
+    d_g: &impl DeviceSlice<f64>,
+    d_r2: &impl DeviceSlice<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> (Vec<f64>, Vec<f64>) {
+    let (o, v) = (phase.width(), phase.vir_width());
+    let stream = held.stream();
+    let (mut d_phi_vv, mut d_phi_oo) = (
+        budget.device::<f64>(0, v * v),
+        budget.device::<f64>(0, o * o),
+    );
+    (phase.phi(held, d_g, d_r2, &mut d_phi_vv, &mut d_phi_oo, scratch)).unwrap();
+    (
+        download(budget, 0, stream, &d_phi_vv).unwrap(),
+        download(budget, 0, stream, &d_phi_oo).unwrap(),
+    )
+}
+
+/// The phase in one share on `held` and `ring` from buffers of NaN bytes,
+/// then σ on the card over a zero ladder, down.
+fn sigma_of(
+    phase: &RightPhase,
+    budget: &Budget<'_>,
+    held: &GpuResources,
+    ring: &ForkStream,
+    from: &Sources<'_>,
+    along: AlongR2<'_>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Vec<f64> {
+    let (stream, len2) = (held.stream(), along.r2.len());
+    let mut out = budget.device::<f64>(0, phase.out_len());
+    stream.fill(&mut out, 0xFF).unwrap();
+    stream.fill(scratch, 0xFF).unwrap();
+    let staging = budget.pinned::<f64>(0, phase.staging_len());
+    let share = Share {
+        k: 0,
+        n_gpus: 1,
+        gpu: held,
+        ring,
+    };
+    let staging = (phase.run_share(share, staging, from, along, scratch, &mut out)).unwrap();
+    drop(staging);
+    let mut sigma = budget.device::<f64>(0, phase.out_len());
+    stream.fill(&mut sigma, 0xFF).unwrap();
+    stream.zero(&mut part_mut(&mut sigma, 0, len2)).unwrap();
+    let mut swap = budget.device::<f64>(0, len2);
+    phase.sum(held, &out, &mut swap, &mut sigma).unwrap();
+    download(budget, 0, stream, &sigma).unwrap()
+}
+
 /// The bar, relative.
 const BAR: f64 = 1e-10;
 
@@ -492,53 +570,43 @@ fn the_right_phase_matches_the_dense_scripts() {
     let phase = RightPhase::new(q, o, v, usize::MAX).unwrap();
     assert!(phase.width() == o && phase.vir_width() == v);
     let mut scratch = budget.device::<f64>(0, phase.device_len());
-    let (mut d_phi_vv, mut d_phi_oo) = (
-        budget.device::<f64>(0, v * v),
-        budget.device::<f64>(0, o * o),
-    );
-    (phase.phi(
-        &held,
-        &d_g,
-        &d_r2,
-        &mut d_phi_vv,
-        &mut d_phi_oo,
-        &mut scratch,
-    ))
-    .unwrap();
-    let (phi_r_vv, phi_r_oo) = (
-        download(&budget, 0, stream, &d_phi_vv).unwrap(),
-        download(&budget, 0, stream, &d_phi_oo).unwrap(),
-    );
+    let (phi_r_vv, phi_r_oo) = phi_r(&phase, &budget, &held, &d_g, &d_r2, &mut scratch);
     let [fx_ov, fx_vo, fpx_oo, fpx_vv] = fock_blocks((f, o, v), &fock_x, &phi_r_oo, &phi_r_vv);
     let (d_fx_ov, d_fx_vo, d_fpx_oo, d_fpx_vv) = (up(&fx_ov), up(&fx_vo), up(&fpx_oo), up(&fpx_vv));
 
     // The phase in one share, then σ on the card over a zero ladder.
-    let mut out = budget.device::<f64>(0, phase.out_len());
-    stream.fill(&mut out, 0xFF).unwrap();
-    stream.fill(&mut scratch, 0xFF).unwrap();
-    let staging = budget.pinned::<f64>(0, phase.staging_len());
-    let staging = (phase.run_share(
-        (0, 1),
+    let sigma = sigma_of(
+        &phase,
+        &budget,
         &held,
         &ring,
-        staging,
-        [Vv::Host(&at_t[3]), Vv::Host(&along[3])],
-        (&d_t2, &d_u, &d_r2),
-        (&d_g, &d_oo, &d_ov, &d_vo),
-        (&d_oox, &d_vox),
-        (&d_f_ov, &d_fp_oo, &d_fp_vv),
-        (&d_fx_ov, &d_fx_vo, &d_fpx_oo, &d_fpx_vv),
+        &Sources {
+            vv: [Vv::Host(&at_t[3]), Vv::Host(&along[3])],
+            t: Doubles {
+                t2: whole(&d_t2),
+                u: whole(&d_u),
+            },
+            g: whole(&d_g),
+            blocks: Blocks {
+                oo: whole(&d_oo),
+                ov: whole(&d_ov),
+                vo: whole(&d_vo),
+            },
+            oo_x: whole(&d_oox),
+            vo_x: whole(&d_vox),
+            fx_ov: whole(&d_fx_ov),
+            fx_vo: whole(&d_fx_vo),
+            fpx_oo: whole(&d_fpx_oo),
+            fpx_vv: whole(&d_fpx_vv),
+        },
+        AlongR2 {
+            r2: whole(&d_r2),
+            f_ov: whole(&d_f_ov),
+            fp_oo: whole(&d_fp_oo),
+            fp_vv: whole(&d_fp_vv),
+        },
         &mut scratch,
-        &mut out,
-    ))
-    .unwrap();
-    drop(staging);
-    let mut sigma = budget.device::<f64>(0, phase.out_len());
-    stream.fill(&mut sigma, 0xFF).unwrap();
-    stream.zero(&mut part_mut(&mut sigma, 0, t2.len())).unwrap();
-    let mut swap = budget.device::<f64>(0, t2.len());
-    phase.sum(&held, &out, &mut swap, &mut sigma).unwrap();
-    let sigma = download(&budget, 0, stream, &sigma).unwrap();
+    );
     let (rest, sigma1) = sigma.split_at(t2.len());
 
     let right = &case["arrays"]["at_probes"]["right"];

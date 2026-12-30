@@ -49,7 +49,7 @@ use fb_cc::ccsd::hessian::omega;
 use fb_cc::ccsd::ladder::{LadderPhase, RightDoubles};
 use fb_cc::ccsd::residual::{Operands, ResidualPhase};
 use fb_cc::ccsd::{Pinned, Share, Vv};
-use fb_cc::eom::right::RightPhase;
+use fb_cc::eom::right::{AlongR2, RightPhase, Sources};
 use fb_core::primitives::max_abs;
 use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Budget, Ledger};
@@ -301,7 +301,6 @@ fn sigma(
         } else {
             [Vv::Host(b_vv), Vv::Host(x_vv)]
         };
-        let fock_x = (&d_fx_ov, &d_fx_vo, &d_fpx_oo, &d_fpx_vv);
         // R2 and the Fock blocks at t, which only σ reads.
         let r2 = up(match run {
             Run::Xi => t2,
@@ -345,16 +344,38 @@ fn sigma(
                 &mut out,
             ),
             Run::Sigma(_) => phase.run_share(
-                (k, n),
-                gpu,
-                &ring,
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring: &ring,
+                },
                 staging,
-                slabs,
-                (&d_t2, &d_u, &r2),
-                (&d_g, &oo, &ov, &vo),
-                (&oox, &vox),
-                (&fock[0], &fock[1], &fock[2]),
-                fock_x,
+                &Sources {
+                    vv: slabs,
+                    t: Doubles {
+                        t2: whole(&d_t2),
+                        u: whole(&d_u),
+                    },
+                    g: whole(&d_g),
+                    blocks: Blocks {
+                        oo: whole(&oo),
+                        ov: whole(&ov),
+                        vo: whole(&vo),
+                    },
+                    oo_x: whole(&oox),
+                    vo_x: whole(&vox),
+                    fx_ov: whole(&d_fx_ov),
+                    fx_vo: whole(&d_fx_vo),
+                    fpx_oo: whole(&d_fpx_oo),
+                    fpx_vv: whole(&d_fpx_vv),
+                },
+                AlongR2 {
+                    r2: whole(&r2),
+                    f_ov: whole(&fock[0]),
+                    fp_oo: whole(&fock[1]),
+                    fp_vv: whole(&fock[2]),
+                },
                 &mut scratch,
                 &mut out,
             ),

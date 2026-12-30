@@ -27,7 +27,7 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSlice, Part};
 
 use crate::ccsd::hessian::lambda::{Blocks, Doubles};
 use crate::ccsd::{Share, Vv};
-use crate::eom::right::{Along, RightPhase};
+use crate::eom::right::{Along, RightPhase, Sources};
 
 /// What a share of ξ reads, each device operand on the share's GPU in
 /// [`RightPhase::run_share`]'s layouts.
@@ -111,16 +111,17 @@ pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         ov_x: from.blocks_x.ov,
         g_x: from.g_x,
     };
-    phase.run(
-        ((share.k, share.n_gpus), share.gpu, share.ring),
-        staging,
-        from.vv,
-        (&from.t.t2, &from.t.u),
-        (&from.g, &from.blocks.oo, &from.blocks.ov, &from.blocks.vo),
-        (&from.blocks_x.oo, &from.blocks_x.vo),
-        along,
-        (&from.f_ov, &from.f_vo, &from.fp_oo, &from.fp_vv),
-        scratch,
-        out,
-    )
+    let at = Sources {
+        vv: from.vv,
+        t: from.t,
+        g: from.g,
+        blocks: from.blocks,
+        oo_x: from.blocks_x.oo,
+        vo_x: from.blocks_x.vo,
+        fx_ov: from.f_ov,
+        fx_vo: from.f_vo,
+        fpx_oo: from.fp_oo,
+        fpx_vv: from.fp_vv,
+    };
+    phase.run(share, staging, &at, along, scratch, out)
 }
