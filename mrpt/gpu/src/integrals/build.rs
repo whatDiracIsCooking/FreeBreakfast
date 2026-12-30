@@ -31,7 +31,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
-use super::{BlockSource, Counts, ExtBlock, IDENTITY, Mo, MoBlocks, Run, from, tiles};
+use super::{Batch, BlockSource, Counts, ExtBlock, IDENTITY, Mo, MoBlocks, Run, from, tiles};
 #[cfg(doc)]
 use super::{HostBlock, Streamed};
 
@@ -140,12 +140,20 @@ pub fn mo_blocks(
 
     // The active orbitals against every one: T[t][p][Q].
     let len = q * na * m;
-    transform_up(
+    let eri = Eri {
         manager,
-        (dims, basis),
+        dims,
+        basis,
+    };
+    let orbitals = |at: usize, count: usize| Orbitals {
+        c: part(&c, n * at, n * count),
+        count,
+    };
+    transform_up(
+        eri,
         held,
-        (part(&c, n * nc, n * na), na),
-        (part(&c, 0, n * m), m),
+        orbitals(nc, na),
+        orbitals(0, m),
         host,
         &mut part_mut(scratch, 0, len),
     )?;
@@ -176,15 +184,8 @@ pub fn mo_blocks(
         return done.map(|_| ());
     }
     if nc > 0 && nv > 0 {
-        transform_up(
-            manager,
-            (dims, basis),
-            held,
-            (part(&c, 0, n * nc), nc),
-            (part(&c, n * (nc + na), n * nv), nv),
-            host,
-            &mut out.cv,
-        )?;
+        let (left, right) = (orbitals(0, nc), orbitals(nc + na, nv));
+        transform_up(eri, held, left, right, host, &mut out.cv)?;
         let gpu = held.gpu(GPU0);
         let from = Block::whole(&[nc, nv, q]).permuted(&[1, 0, 2]);
         permute(
@@ -198,19 +199,43 @@ pub fn mo_blocks(
     Ok(())
 }
 
+/// The manager's B and what its transform reads beside the orbitals.
+#[derive(Clone, Copy)]
+struct Eri<'a> {
+    /// The manager.
+    manager: &'a EriManager,
+    /// Its dimensions.
+    dims: &'a EriDims,
+    /// The orbital basis.
+    basis: &'a BasisSet,
+}
+
+/// One side of a transform: a run of C's columns on gpu0 and their count.
+struct Orbitals<'a> {
+    /// The columns, `n_ao` doubles each.
+    c: Part<'a, f64>,
+    /// How many.
+    count: usize,
+}
+
 /// `EriManager::transform` of `left` against `right` into the host end,
 /// then up into `to`, its whole length, waited on so the host end comes
 /// home.
 #[track_caller]
 fn transform_up(
-    manager: &EriManager,
-    (dims, basis): (&EriDims, &BasisSet),
+    eri: Eri<'_>,
     held: &mut Held<'_>,
-    left: (Part<'_, f64>, usize),
-    right: (Part<'_, f64>, usize),
+    left: Orbitals<'_>,
+    right: Orbitals<'_>,
     host: &mut Option<PinnedScratch<'_, f64>>,
     to: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Eri {
+        manager,
+        dims,
+        basis,
+    } = eri;
+    let (left, right) = ((left.c, left.count), (right.c, right.count));
     let mut end = fb_mcscf::home(host, "transform's");
     let len = to.len();
     manager.transform(dims, basis, held, left, right, (None, &mut end[..len]))?;
@@ -243,8 +268,13 @@ pub fn h2e(
     out: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let operands = ([Mo::Aa, Mo::Aa], [0, 2, 1, 3]);
-    build(gpu, counts, blocks, operands, 0..counts.act, out, scratch)
+    let batch = Batch {
+        x: Mo::Aa,
+        y: Mo::Aa,
+        axes: [0, 2, 1, 3],
+        range: 0..counts.act,
+    };
+    build(gpu, counts, blocks, batch, out, scratch)
 }
 
 /// Builds the slab of `block` over `range` of its [`ExtBlock::batch_axis`]
@@ -291,29 +321,28 @@ pub fn slab(
 ) -> Status {
     // A row a build, so a walk's rows count the slabs it formed.
     let _slab = scope!(trace, "slab");
-    build(
-        gpu,
-        counts,
-        blocks,
-        (block.pair(), block.axes()),
+    let [x, y] = block.pair();
+    let batch = Batch {
+        x,
+        y,
+        axes: block.axes(),
         range,
-        out,
-        scratch,
-    )
+    };
+    build(gpu, counts, blocks, batch, out, scratch)
 }
 
-/// The one gemm and the permute of [`slab`] and [`h2e`], over X and Y
-/// and the axes, `x` in `range`.
+/// The one gemm and the permute of [`slab`] and [`h2e`], over `batch`'s X
+/// and Y and its axes, `x` in its range.
 #[track_caller]
 fn build(
     gpu: &GpuResources,
     counts: &Counts,
     blocks: &impl BlockSource,
-    ([x, y], axes): ([Mo; 2], [usize; 4]),
-    range: Range<usize>,
+    batch: Batch,
     out: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Batch { x, y, axes, range } = batch;
     let q = counts.aux;
     let [_, ny] = x.extents(counts);
     let [nz, nw] = y.extents(counts);
@@ -350,7 +379,7 @@ fn build(
             part_mut(scratch, 0, len)
         };
         let ld = k.max(1);
-        for (xr, zr) in tiles(blocks, counts, (x, y), &range, nz) {
+        for (xr, zr) in tiles(blocks, counts, x, y, &range, nz) {
             let tm = dispatch("n_z n_w", zr.len() * nw)?;
             let tn = dispatch("n_b n_y", xr.len() * ny)?;
             let at = (xr.start - range.start) * ny * cols + zr.start * nw;

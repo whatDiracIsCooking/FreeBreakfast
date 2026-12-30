@@ -250,13 +250,27 @@ fn lambda_len(c: &Counts, frozen: usize) -> usize {
 /// The identity's axes: `C` is the slab.
 const IDENTITY: [usize; 4] = [0, 1, 2, 3];
 
+/// The product one build or one adjoint is over: `C = X_b Yᵀ` and the
+/// slab's axes of it.
+struct Batch {
+    /// X, batched over its first orbital.
+    x: Mo,
+    /// Y.
+    y: Mo,
+    /// Slab axis `k` is `C`'s axis `axes[k]`.
+    axes: [usize; 4],
+    /// X's rows of its first orbital.
+    range: Range<usize>,
+}
+
 /// Every run of X's rows in `range` and tile of Y's `n_z` rows that one
 /// [`BlockSource::operands`] call takes, the runs outer: one pair where
 /// both are resident or their staging holds them whole.
 fn tiles(
     blocks: &impl BlockSource,
     counts: &Counts,
-    (x, y): (Mo, Mo),
+    x: Mo,
+    y: Mo,
     range: &Range<usize>,
     nz: usize,
 ) -> Vec<(Range<usize>, Range<usize>)> {
