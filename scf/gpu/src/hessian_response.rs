@@ -56,7 +56,7 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_recipes::congruence_strided;
 
-use crate::{GPU0, OP_N, OP_T, RIGHT, System};
+use crate::{GPU0, OP_N, OP_T, RIGHT, System, blas_dims};
 
 mod layout;
 mod products;
@@ -164,7 +164,8 @@ pub use fb_integrals::df_eri::FirstDerivatives;
 /// GPU's.
 ///
 /// # Errors
-/// The manager's, an enqueue's or a read's failure.
+/// `Unsupported` for an extent past the BLAS's `i32`;
+/// the manager's, an enqueue's or a read's failure.
 ///
 /// # Panics
 /// If a staging slot is empty: a caller's earlier phase kept its block.
@@ -202,7 +203,7 @@ pub fn mo_stacks<'s>(
 ) -> Status {
     let n = dims.n_ao;
     let (n2, no) = (n * n, n * o);
-    let ni = n as i32;
+    let [ni] = blas_dims([n])?;
     let c_o = part(&c, 0, no);
     let charges = match derivatives {
         FirstDerivatives::Built(molecule) => Some(point_charges(molecule)),
@@ -407,7 +408,8 @@ pub fn mo_stacks<'s>(
 /// manager's lock and every GPU's.
 ///
 /// # Errors
-/// The manager's, an enqueue's or a read's failure.
+/// `Unsupported` for an extent past the BLAS's `i32`;
+/// the manager's, an enqueue's or a read's failure.
 ///
 /// # Panics
 /// If a staging slot is empty: a caller's earlier phase kept its block.
@@ -446,7 +448,8 @@ pub fn right_hand_sides(
     let (v, no) = (n - o, n * o);
     let (nob, len) = (s_po.len(), s_po.len() / no);
     let vob = len * v * o;
-    let (ni, oi, vi, li) = (n as i32, o as i32, v as i32, len as i32);
+    let [ni, oi, vi, li] = blas_dims([n, o, v, len])?;
+    let no_stride = i64::from(ni) * i64::from(oi);
     let c_o = &orbitals.0;
     let [h_a, h_b, h_c] = stage.each_mut().map(|s| s.take().expect("staged"));
     let (mut h_a, mut h_b) = (h_a, h_b);
@@ -471,11 +474,11 @@ pub fn right_hand_sides(
         0,
         &*s_mo,
         ni,
-        no as i64,
+        no_stride,
         0.0,
         &mut system.left,
         ni,
-        no as i64,
+        no_stride,
         li,
     )?;
     if let Some((oo, vo)) = mo_blocks {

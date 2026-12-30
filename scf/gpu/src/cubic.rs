@@ -329,7 +329,10 @@ pub fn response_widths(
     (n_atom, n_occ): (usize, usize),
     limit: u64,
 ) -> (usize, usize, usize) {
-    let bytes = |w| (response_bytes(dims, aux, (n_atom, n_occ), w) as usize, 0);
+    let bytes = |w| {
+        let device = response_bytes(dims, aux, (n_atom, n_occ), w);
+        (usize::try_from(device).unwrap_or(usize::MAX), 0)
+    };
     let fit = |s, b| extents_fit(dims, (n_atom, n_occ), s, b);
     let atoms: Vec<usize> = (1..=n_atom).filter(|&s| fit(s, 1)).collect();
     let Some(s) = widest(&atoms, (limit, limit), |s| bytes((s, 1, 1))) else {

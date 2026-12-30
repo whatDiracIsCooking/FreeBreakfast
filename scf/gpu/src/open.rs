@@ -55,7 +55,7 @@ use fb_core_gpu::device::{
 
 use fb_recipes::congruence;
 
-use crate::{OP_N, OP_T};
+use crate::{OP_N, OP_T, blas_dims};
 
 /// The C++ `kOpenBlockBetaWeight`: the open-open block of the Roothaan
 /// matrix the loop iterates on is `Fo = (1 - w) Fa + w Fb` at this `w`,
@@ -198,7 +198,11 @@ pub(crate) fn spin_fock(
     o: &mut Open<'_>,
     energy: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: the layout refused an n² past i32.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "layout's refusal of an n² past the i32"
+    )]
     let (ni, n2i) = (n as i32, (n * n) as i32);
     gpu.geam(OP_N, OP_N, ni, ni, 1.0, h, ni, 1.0, ga, ni, &mut o.fa, ni)?;
     match pass {
@@ -239,7 +243,11 @@ pub(crate) fn roothaan_fock<'a, M: DeviceSliceMut<f64> + 'a, S: DeviceSlice<f64>
     r: RoothaanScratch<'a, M>,
     f: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: the layout refused an n² past i32.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "layout's refusal of an n² past the i32"
+    )]
     let ni = n as i32;
     let w = OPEN_BLOCK_BETA_WEIGHT;
     let RoothaanScratch {
@@ -316,7 +324,11 @@ pub(crate) fn pyscf_fock(
     (t1, t2): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: the layout refused an n² past i32.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "layout's refusal of an n² past the i32"
+    )]
     let ni = n as i32;
     let eighth = 0.5 * (0.5 - (1.0 - OPEN_BLOCK_BETA_WEIGHT));
     // (Fa - Fb)/8, its Po, Poᵀ of that: G; G + Gᵀ, then F + it. Not
@@ -338,7 +350,8 @@ pub(crate) fn pyscf_fock(
 /// shell's density from orbitals by.
 ///
 /// # Errors
-/// An enqueue's failure.
+/// `Unsupported` for an extent past the BLAS's `i32`;
+/// an enqueue's failure.
 pub fn spin_densities(
     gpu: &GpuResources,
     n: usize,
@@ -347,9 +360,7 @@ pub fn spin_densities(
     o: &mut Open<'_>,
     d: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: the layout refused an n² past i32, and n_beta < n_alpha
-    // <= n.
-    let (ni, na, nb) = (n as i32, n_alpha as i32, n_beta as i32);
+    let [ni, na, nb] = blas_dims([n, n_alpha, n_beta])?;
     gpu.gemm(
         OP_N, OP_T, ni, ni, na, 1.0, c, ni, c, ni, 0.0, &mut o.da, ni,
     )?;
@@ -383,8 +394,7 @@ pub(crate) fn canonical_open(
     epsilon: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let m = n_alpha - n_beta;
-    // In range: the layout refused an n² past i32, and m <= n.
-    let (ni, mi) = (n as i32, m as i32);
+    let [ni, mi] = blas_dims([n, m])?;
     gpu.stream()
         .copy_device(&mut o.c_open, &part(&*c, n * n_beta, n * m))?;
     congruence(

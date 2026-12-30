@@ -16,7 +16,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{Density, JkSum};
 
-use crate::{GPU0, LEFT, OP_N, OP_T};
+use crate::{GPU0, LEFT, OP_N, OP_T, blas_dims};
 use fb_orbital_opt::DENOMINATOR_FLOOR;
 
 /// The closed-shell orbital Hessian M at orbitals C, on gpu0: for a block
@@ -161,6 +161,7 @@ impl<'a> OrbitalHessian<'a> {
     /// ([`OrbitalHessian::open`], [`OrbitalHessian::external`]).
     ///
     /// # Errors
+    /// `Unsupported` for an extent past the BLAS's `i32`;
     /// `jk`'s or an enqueue's failure.
     #[debug_requires(
         le!(1, m) && le!(self.densities(m), sums.len())
@@ -192,8 +193,7 @@ impl<'a> OrbitalHessian<'a> {
         let (n, o) = (self.n, self.o);
         let (v, no) = (n - o, n * o);
         let vo = v * o;
-        // In range: the caller's layout held each block of m columns to i32.
-        let (ni, oi, vi, vo_i, mi) = (n as i32, o as i32, v as i32, vo as i32, m as i32);
+        let [ni, oi, vi, vo_i, mi] = blas_dims([n, o, v, vo, m])?;
         held.gpu(GPU0).gemm(
             OP_N,
             OP_N,
@@ -386,7 +386,8 @@ impl HessianTenants<'_> {
     /// preconditioner's tail the inverse.
     ///
     /// # Errors
-    /// An enqueue's failure.
+    /// `Unsupported` for an extent past the BLAS's `i32`;
+    /// an enqueue's failure.
     #[debug_requires(
         le!(self.dims.0, epsilon.len()) && le!(self.dims.0, ones.len()),
         "ε holds every orbital and the ones every row"
@@ -398,8 +399,7 @@ impl HessianTenants<'_> {
     ) -> Status {
         let (n, o) = self.dims;
         let v = n - o;
-        // In range: the layout refused an n² past i32.
-        let (vi, oi) = (v as i32, o as i32);
+        let [vi, oi, voi] = blas_dims([v, o, v * o])?;
         let (e_o, e_v) = (part(epsilon, 0, o), part(epsilon, o, v));
         let (ones_o, ones_v) = (part(ones, 0, o), part(ones, 0, v));
         let vo = v * o;
@@ -414,7 +414,7 @@ impl HessianTenants<'_> {
         gpu.stream()
             .copy_device(root, &part(&self.diagonal, 0, vo))?;
         fb_recipes::inverse_sqrt(gpu, root, DENOMINATOR_FLOOR)?;
-        let (root, voi) = (part(&self.left, 0, vo), vo as i32);
+        let root = part(&self.left, 0, vo);
         gpu.dgmm(
             LEFT,
             voi,

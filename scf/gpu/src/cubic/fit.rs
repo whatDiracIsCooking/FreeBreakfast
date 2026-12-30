@@ -30,7 +30,10 @@ pub fn fit_width(
                 && fits_i32(w.checked_mul(w))
         })
         .collect();
-    let bytes = |w| (fit_bytes(dims, aux, (n_atom, n_occ), n_gpus, w) as usize, 0);
+    let bytes = |w| {
+        let device = fit_bytes(dims, aux, (n_atom, n_occ), n_gpus, w);
+        (usize::try_from(device).unwrap_or(usize::MAX), 0)
+    };
     widest(&admissible, (limit, limit), bytes).unwrap_or(0)
 }
 

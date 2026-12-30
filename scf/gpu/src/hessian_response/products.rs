@@ -14,7 +14,7 @@ use fb_core_gpu::device::{ForkStream, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 
-use crate::{GPU0, LEFT, OP_N, OP_T};
+use crate::{GPU0, LEFT, OP_N, OP_T, blas_dims};
 
 /// The closing products' scratch on gpu0 for column and row batches of
 /// `atoms` atoms, `w = 3 atoms` coordinates.
@@ -116,7 +116,8 @@ impl ProductSpans {
     /// a turn (`turn_read!`). The caller holds gpu0's lock.
     ///
     /// # Errors
-    /// An enqueue's or a read's failure.
+    /// `Unsupported` for an extent past the BLAS's `i32`;
+    /// an enqueue's or a read's failure.
     ///
     /// # Panics
     /// If a span meets a tenant already carved from `scratch`: the layout
@@ -135,8 +136,7 @@ impl ProductSpans {
         let (n, o, n_atom, x) = (self.n, self.o, self.n_atom, 3 * self.n_atom);
         let vo = (n - o) * o;
         let o2 = o * o;
-        // In range: the layout's contracts held its extents to i32.
-        let (oo_i, vo_i, xi) = (o2 as i32, vo as i32, x as i32);
+        let [oo_i, vo_i, xi] = blas_dims([o2, vo, x])?;
         let mut e = scratch.device(GPU0, self.e);
         let mut h_e = scratch.pinned(GPU0, self.h_e);
         for i in 0..o {
@@ -161,7 +161,7 @@ impl ProductSpans {
         let mut stage = self.stage.map(|s| Some(scratch.pinned(GPU0, s)));
         for cols in chunk_ranges(0..n_atom, self.atoms) {
             let (c0, wc) = (3 * cols.start, 3 * cols.len());
-            let wci = wc as i32;
+            let [wci] = blas_dims([wc])?;
             let [h_u, h_s, h_f, h_g] = stage.each_mut().map(|s| s.take().expect("staged"));
             let (mut h_u, mut h_s, mut h_f, mut h_g) = (h_u, h_s, h_f, h_g);
             h_u[..wc * vo].copy_from_slice(&u[c0 * vo..(c0 + wc) * vo]);
@@ -186,7 +186,7 @@ impl ProductSpans {
             let (mut h_b, mut h_sa) = (h_u, h_s);
             for rows in chunk_ranges(0..n_atom, self.atoms) {
                 let (a0, wa) = (3 * rows.start, 3 * rows.len());
-                let wai = wa as i32;
+                let [wai] = blas_dims([wa])?;
                 h_b[..wa * vo].copy_from_slice(&stationary[a0 * vo..(a0 + wa) * vo]);
                 pack_oo(s_po, (n, o), a0..a0 + wa, &mut h_sa);
                 let gpu = held.gpu(GPU0);

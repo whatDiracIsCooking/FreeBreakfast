@@ -14,7 +14,7 @@ use crate::open::{
     Pass, RoothaanScratch, canonical_open, pyscf_fock, roothaan_fock, spin_densities, spin_fock,
 };
 use crate::roothaan::{Roothaan, closed_density, roothaan};
-use crate::{LEFT, OP_N, OP_T, RIGHT};
+use crate::{LEFT, OP_N, OP_T, RIGHT, blas_dims};
 
 /// What the host decided for one turn.
 #[derive(Clone, Copy)]
@@ -60,8 +60,7 @@ impl Tenants<'_> {
         floor: f64,
     ) -> Status {
         let first = n - rank;
-        // In range: rank ≤ n, and n² fits an i32.
-        let (ni, ri) = (n as i32, rank as i32);
+        let [ni, ri] = blas_dims([n, rank])?;
         // (w/2)^(1/2) as (w/2) (w/2)^(-1/2), over the kept tail, in F's
         // and t2's heads, then into ε's head; Y = U_tail diag of it,
         // into C's first `rank` columns.
@@ -114,9 +113,12 @@ impl Tenants<'_> {
             ..
         } = self;
         let (s, h, x, d) = (*s, *h, *x, &**d);
-        // In range: the layout refused an n² past i32.
-        let (ni, n2) = (n as i32, n * n);
-        let n2i = n2 as i32;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "layout's refusal of an n² past the i32"
+        )]
+        let (ni, n2i) = (n as i32, (n * n) as i32);
         if let Some(o) = open.as_mut() {
             spin_fock(
                 gpu,
@@ -313,7 +315,12 @@ impl Tenants<'_> {
         }?;
         // Each orbital's sign by the recipes' convention, not syevd's,
         // which follows round-off from run to run; D, formed above, has
-        // no sign to take. In range: n² fits an i32.
+        // no sign to take.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "layout's refusal of an n² past the i32"
+        )]
         let ni = n as i32;
         fb_recipes::orient_columns(gpu, ni, ni, &mut *self.c, ni)
     }
