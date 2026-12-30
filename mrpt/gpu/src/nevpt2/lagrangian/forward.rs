@@ -22,8 +22,10 @@ use crate::nevpt2::qd_adjoint::{self, QdBuilt};
 
 /// Where a QD build's inputs lie, [`Forward::at`]'s.
 pub(super) fn inputs_at(
-    (h_mo, b_mo): (Part<'_, f64>, BMo<'_>),
-    strings: (&DeviceStringSet, &DeviceStringSet),
+    h_mo: Part<'_, f64>,
+    b_mo: BMo<'_>,
+    alpha: &DeviceStringSet,
+    beta: &DeviceStringSet,
     roots: Part<'_, f64>,
 ) -> [(usize, usize); 5] {
     let b = match b_mo {
@@ -33,8 +35,8 @@ pub(super) fn inputs_at(
     [
         (h_mo.as_ptr().addr(), h_mo.len()),
         (b, b_mo.len()),
-        (std::ptr::from_ref(strings.0).addr(), 0),
-        (std::ptr::from_ref(strings.1).addr(), 0),
+        (std::ptr::from_ref(alpha).addr(), 0),
+        (std::ptr::from_ref(beta).addr(), 0),
         (roots.as_ptr().addr(), roots.len()),
     ]
 }
@@ -103,7 +105,7 @@ impl<'a> Tenants<'a> {
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
     ) -> Result<T> {
-        let at = inputs_at((h_mo, b_mo.into()), strings, roots);
+        let at = inputs_at(h_mo, b_mo.into(), strings.0, strings.1, roots);
         let held = (self.forward.as_ref())
             .filter(|was| was.held && was.at == at && was.weights == weights)
             .map(|was| was.epsilon.clone());
@@ -190,7 +192,13 @@ impl<'a> Tenants<'a> {
         };
         let b: BPieces<'_, '_, _> = b.into();
         let b_len = self.f.counts.aux * self.f.n_mo() * self.f.n_mo();
-        let at = inputs_at((h_mo, BMo::Host(lent(b.end, b_len)?)), strings, roots);
+        let at = inputs_at(
+            h_mo,
+            BMo::Host(lent(b.end, b_len)?),
+            strings.0,
+            strings.1,
+            roots,
+        );
         let held = (self.forward.as_ref())
             .filter(|was| was.held && was.at == at && was.weights == weights)
             .map(|was| was.epsilon.clone());
