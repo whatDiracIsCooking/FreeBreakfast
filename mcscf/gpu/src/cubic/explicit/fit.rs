@@ -276,7 +276,7 @@ impl<'a> Tenants<'a> {
         let (mut slab, mut term, mut cx) = (whole(slab), whole(term), whole(cx));
         at.manager.transform_derivative(
             at.dims,
-            at.bases,
+            Bases::new(at.bases.0, at.bases.1),
             held,
             records,
             0..atoms,

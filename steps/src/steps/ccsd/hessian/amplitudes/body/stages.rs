@@ -12,7 +12,7 @@ use fb_core::error_handling::Status;
 use fb_core_gpu::device::{ForkStream, Part, part};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{Bases, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, potential_en_derivative_into,
@@ -140,7 +140,7 @@ impl Run<'_, '_> {
         let stage = scope!("first-order blocks");
         self.eri.transform_derivative(
             &shared.dims.eri,
-            (&shared.basis, self.aux),
+            Bases::new(&shared.basis, self.aux),
             held,
             &mut device.records,
             atoms.clone(),
@@ -264,7 +264,7 @@ impl Run<'_, '_> {
         let stage = scope!("first-order rows");
         self.eri.transform_derivative_response(
             &shared.dims.eri,
-            (&shared.basis, self.aux),
+            Bases::new(&shared.basis, self.aux),
             held,
             &mut device.records,
             batch.atoms.clone(),

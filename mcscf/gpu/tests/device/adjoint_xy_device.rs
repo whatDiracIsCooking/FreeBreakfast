@@ -64,7 +64,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -763,7 +763,7 @@ impl Step<Run> for WorkS {
             let mut records = ResidentScratch::new(lease, past);
             manager.transform_derivative(
                 &s.dims,
-                (&s.basis, &s.aux),
+                Bases::new(&s.basis, &s.aux),
                 held,
                 &mut records,
                 0..atoms,

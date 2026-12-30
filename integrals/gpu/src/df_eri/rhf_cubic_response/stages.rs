@@ -19,6 +19,7 @@ use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use super::{Call, Device, GPU0, Sizes, Tenants, z_block};
 #[cfg(doc)]
 use crate::df_eri::EriManager;
+use crate::df_eri::gradient::Bases;
 
 /// One of E0's MO products: `alpha` and its outer, middle and right
 /// factors.
@@ -438,7 +439,7 @@ impl Call<'_> {
         };
         self.eri.transform_derivative(
             self.dims,
-            (self.basis, self.aux),
+            Bases::new(self.basis, self.aux),
             held,
             &mut t.records,
             run.clone(),

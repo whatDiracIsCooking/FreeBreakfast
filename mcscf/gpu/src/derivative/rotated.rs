@@ -626,7 +626,7 @@ impl Tenants<'_> {
         let c_act_rot = part(c_rot, n * nc, n * a);
         manager.transform_derivative(
             dims,
-            bases,
+            Bases::new(bases.0, bases.1),
             held,
             records,
             atoms.clone(),

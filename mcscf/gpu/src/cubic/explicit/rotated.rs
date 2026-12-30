@@ -686,7 +686,7 @@ impl<'a> Tenants<'a> {
         ] {
             at.manager.transform_derivative(
                 at.dims,
-                at.bases,
+                Bases::new(at.bases.0, at.bases.1),
                 held,
                 records,
                 0..atoms,
