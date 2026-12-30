@@ -220,28 +220,36 @@ where
     walk.eigen(class, "metric", &sigma, info)
 }
 
+/// What [`span_bar`] reads of a walk.
+///
+/// The `basis` and σ [`span_basis`] gave, the class's `U` (`d × m`
+/// column-major, `m` kept), `T̄` (row-major `d × m`), `t̄1` (row-major
+/// `n1 × m`) and M (`m × m`), and `extra`, the bras' share of Ū (`d × m`
+/// column-major, the module's "PC-QD"), when given.
+#[derive(Clone, Copy)]
+pub(super) struct BasisSpan<'a> {
+    pub(super) u: Part<'a, f64>,
+    pub(super) m: usize,
+    pub(super) t_bar: Part<'a, f64>,
+    pub(super) t1_bar: Part<'a, f64>,
+    pub(super) mgg: Part<'a, f64>,
+    pub(super) extra: Option<Part<'a, f64>>,
+    pub(super) basis: Part<'a, f64>,
+    pub(super) sigma: &'a [f64],
+}
+
 /// The kept span's rotation (the module's "The kept span's rotation"): Y
-/// added onto `s_bar`, the bar on the symmetrized S, column-major `d × d`,
-/// for the class whose basis [`span_basis`] gave (`basis` and σ), its `U`
-/// (`d × m` column-major, `m` kept), `T̄` (row-major `d × m`), `t̄1`
-/// (row-major `n1 × m`) and M (`m × m`), and `extra`, the bras' share of
-/// Ū (`d × m` column-major, the module's "PC-QD"), when given; `region`
-/// holds three `d²`. It reads the coefficients back and puts Ψ up.
+/// of `class`'s span `of`, added onto `s_bar`, the bar on the symmetrized
+/// S, column-major `d × d`; `region` holds three `d²`. It reads the
+/// coefficients back and puts Ψ up.
 ///
 /// # Errors
 /// A gemm's or a copy's failure.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the class, its eigenbasis, the walk's bars, the bras' and the tenants"
-)]
 #[track_caller]
 pub(super) fn span_bar<H, I>(
     walk: &mut Walk<'_, '_, H, I>,
     class: Class,
-    (u, m): (Part<'_, f64>, usize),
-    (t_bar, t1_bar, mgg): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    extra: Option<Part<'_, f64>>,
-    (basis, sigma): (Part<'_, f64>, &[f64]),
+    of: BasisSpan<'_>,
     s_bar: &mut impl DeviceSliceMut<f64>,
     region: &mut impl DeviceSliceMut<f64>,
 ) -> Status
@@ -249,6 +257,16 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let BasisSpan {
+        u,
+        m,
+        t_bar,
+        t1_bar,
+        mgg,
+        extra,
+        basis,
+        sigma,
+    } = of;
     let gpu = walk.gpu;
     let n1 = n1(class, walk.counts.act);
     let d = sizes(class, walk.counts).0;

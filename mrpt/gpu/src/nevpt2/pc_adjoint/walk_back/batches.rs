@@ -477,12 +477,15 @@ impl<BL: BlockSource, B: HeldField> Batches<'_, '_, '_, BL, B> {
             end = turn_read!(on.download(end, &part(y, 0, sh * rows))?)?;
             // Δ in its place in the end, read there by the report,
             // `batched` and the multipliers' upload.
-            deltas(
-                (inputs.e_core, inputs.e_virt),
+            let of = BatchOf {
+                counts: self.counts,
+                ec: inputs.e_core,
+                ev: inputs.e_virt,
                 class,
-                (b0, b1),
-                &mut end[delta_at..delta_at + count],
-            );
+                b0,
+                b1,
+            };
+            deltas(&of, &mut end[delta_at..delta_at + count]);
         }
         Ok(end)
     }

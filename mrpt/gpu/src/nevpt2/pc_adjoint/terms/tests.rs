@@ -186,6 +186,14 @@ fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
             );
             let (mut g, mut gb) = (vec![0.0; rows], vec![0.0; nbra * rows]);
             let (mut p, mut q, mut w) = (vec![0.0; rows], vec![0.0; nbra * rows], vec![0.0; rows]);
+            let of = super::BatchOf {
+                counts: &counts,
+                ec: &ec,
+                ev: &ev,
+                class: Class::Srsi,
+                b0,
+                b1,
+            };
             Terms {
                 g: &mut g,
                 gb: &mut gb,
@@ -197,20 +205,9 @@ fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
                 core_bar: &mut core_bar,
                 virt_bar: &mut virt_bar,
             }
-            .walk(
-                &super::BatchOf {
-                    counts: &counts,
-                    ec: &ec,
-                    ev: &ev,
-                    class: Class::Srsi,
-                    b0,
-                    b1,
-                },
-                y,
-                &lambda,
-            );
+            .walk(&of, y, &lambda);
             let mut delta = vec![0.0; count];
-            deltas((&ec, &ev), Class::Srsi, (b0, b1), &mut delta);
+            deltas(&of, &mut delta);
             let mut a_terms = budget.device::<f64>(0, terms * rows);
             let mut y_terms = budget.device::<f64>(0, terms * rows);
             let mut w_d = budget.device::<f64>(0, rows);

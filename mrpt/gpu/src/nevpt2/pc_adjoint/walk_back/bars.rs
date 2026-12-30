@@ -11,7 +11,7 @@ use fb_core_gpu::device::{
 use super::super::held::{Held, HeldField};
 use super::super::matrices::{Basis, MetricBack, dyall_back, matrix_bars, metric_back};
 use super::super::one_class::Ket;
-use super::super::span::{HeldSpan, span_at, span_bar};
+use super::super::span::{BasisSpan, HeldSpan, span_at, span_bar};
 use crate::class::{Class, n1, sizes};
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
@@ -285,16 +285,17 @@ where
             gpu.geam(OP_N, OP_N, di, di, 1.0, &*s_bar, di, 1.0, &*sym, di, z, di)?;
             gpu.stream().copy_device(s_bar, &*z)?;
         } else if self.spans {
-            span_bar(
-                walk,
-                class,
-                (u, m),
-                (t_bar, t1_bar, mgg),
-                u_bar,
-                (self.basis, self.sigma),
-                s_bar,
-                work,
-            )?;
+            let of = BasisSpan {
+                u,
+                m,
+                t_bar,
+                t1_bar,
+                mgg,
+                extra: u_bar,
+                basis: self.basis,
+                sigma: self.sigma,
+            };
+            span_bar(walk, class, of, s_bar, work)?;
         }
         Ok(())
     }

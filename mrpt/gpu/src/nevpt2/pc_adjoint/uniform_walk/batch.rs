@@ -12,7 +12,7 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::held::{Held, HeldField};
 use super::super::plan::swapped;
-use super::super::terms::{Pair, each_tuple, up};
+use super::super::terms::{BatchOf, Pair, each_tuple, up};
 use super::super::uniform::UniformRows;
 use super::Sizes;
 use crate::class::{Class, one_body, slab_dims, tuples, walked, y_dims};
@@ -528,8 +528,16 @@ impl<S: BlockSource, B: HeldField> Batches<'_, S, B> {
             sh,
             ..
         } = self.sizes;
-        let (counts, energies) = (self.counts, self.energies());
+        let (counts, (ec, ev)) = (self.counts, self.energies());
         let (b0, b1, count, rows) = (span.b0, span.b1, span.count, span.rows);
+        let of_batch = BatchOf {
+            counts,
+            ec,
+            ev,
+            class,
+            b0,
+            b1,
+        };
         let all = roots * sh * rows;
         let (yh, rest) = end.split_at_mut(all);
         self.overlaps(span, yh, tally);
@@ -544,15 +552,9 @@ impl<S: BlockSource, B: HeldField> Batches<'_, S, B> {
         let yh = &*yh;
         let t0 = tuples(class, counts, b0);
         if self.report {
-            each_tuple(
-                counts,
-                energies,
-                class,
-                (b0, b1),
-                &mut |t, _, delta, _, _| {
-                    tally.rep_delta[t0 + t] = delta;
-                },
-            );
+            each_tuple(&of_batch, &mut |t, _, delta, _, _| {
+                tally.rep_delta[t0 + t] = delta;
+            });
         }
         match (self.held, rows_of) {
             (None, _) => {
@@ -579,7 +581,7 @@ impl<S: BlockSource, B: HeldField> Batches<'_, S, B> {
                     |t: usize, pair: Pair, delta: f64, virt: &[usize], core: &[usize]| {
                         of.tuple(t, pair, delta, virt, core);
                     };
-                each_tuple(counts, energies, class, (b0, b1), &mut tuple);
+                each_tuple(&of_batch, &mut tuple);
             }
             (Some(_), Some(rows_of)) => rows_of(t0..t0 + count, yh, yb),
             (Some(held), None) => {
