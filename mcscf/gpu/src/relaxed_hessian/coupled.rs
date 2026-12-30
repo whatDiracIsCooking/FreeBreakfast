@@ -26,14 +26,16 @@ use contracts::debug_requires;
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, pack, unpack};
 use fb_ci::solver::penalize;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, le};
+use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_recipes::{LinearOperator, axpy};
 
 use super::integrals::Integrals;
+use super::product::Work;
 use super::{GPU0, RelaxedHessian, Responding};
 #[cfg(doc)]
 use crate::hessian::Hessian;
@@ -41,7 +43,7 @@ use crate::third_derivative::Rotations;
 use crate::zvector::rotating_pairs;
 use crate::{OP_N, OP_T, as_i32, as_i64};
 
-impl RelaxedHessian<'_, '_> {
+impl<'t> RelaxedHessian<'_, 't> {
     /// The unreduced operator on k columns of (x_o, x_c, Θ), solving
     /// nothing (the module's "The coupled product"): x_o over the packed
     /// pairs, `count` a column, in `x_o`; x_c the CI part off the roots in
@@ -122,10 +124,6 @@ impl RelaxedHessian<'_, '_> {
             && eq!(y_theta.len(), theta.len()),
         "theta and y_theta hold a rotation a pair of slots a column"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the three blocks of rows, step by step"
-    )]
     pub fn apply_coupled_with(
         &mut self,
         held: &mut Held<'_>,
@@ -134,20 +132,32 @@ impl RelaxedHessian<'_, '_> {
         (x_o, x_c, theta): (&Part<'_, f64>, &Part<'_, f64>, &[f64]),
         (y_o, y_c, y_theta): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>, &mut [f64]),
     ) -> Status {
-        let s = self.t.shape;
-        let (m, a, l, r) = (s.n_mo, s.n_act, s.length, s.roots);
-        let (a2, a4) = (a * a, a.pow(4));
         let count = self.pairs.count();
-        let (vectors, rk) = (r * k, r * r * k);
-        // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (li, ri, vi) = (as_i32(l)?, as_i32(r)?, as_i32(vectors)?);
-        let (weights, at, energies) = (self.weights, self.at, self.energies);
-        let rotations = || {
-            (0..r)
-                .flat_map(move |low| (low + 1..r).map(move |high| (low, high)))
-                .zip(slots.pairs(weights))
-                .filter_map(|(pair, rotates)| rotates.then_some(pair))
-        };
+        self.orbital_rows(held, k, x_o, y_o)?;
+        self.shifted_image(held, k, x_c)?;
+        self.rotate(held, k, slots, theta)?;
+        self.squares(held, k)?;
+        let host = self.derivatives_onto(held, k)?;
+        self.ci_and_rotation_rows(held, k, slots, theta.len(), y_c, y_theta)?;
+        let host = self.coupled_adjoints(held, k, host)?;
+
+        // H_oc X up, and onto H's products.
+        let gpu = held.gpu(GPU0);
+        let mut to = part_mut(&mut self.t.added, 0, count * k);
+        self.t.h_columns = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
+        axpy(gpu, 1.0, &to, &mut part_mut(y_o, 0, count * k))
+    }
+
+    /// Reads x_o's `k` columns back to the columns' host end and takes H's product of them into
+    /// `y_o`, or zeroes `y_o` when every one is zero.
+    fn orbital_rows(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+        x_o: &Part<'_, f64>,
+        y_o: &mut PartMut<'_, f64>,
+    ) -> Status {
+        let count = self.pairs.count();
         let columns: Vec<usize> = (0..k).collect();
         // x_o on the host, for H′ below; a block whose orbital rows are all
         // zero takes no J/K call, H x_o being zero (the block solve's w and
@@ -168,41 +178,23 @@ impl RelaxedHessian<'_, '_> {
                 .stream()
                 .zero(&mut part_mut(y_o, 0, count * k))?;
         }
+        Ok(())
+    }
+
+    /// Takes x_c's `k` columns to the layout in δ's place, X, and `(H₀ − E_r) X` into b's, Y.
+    fn shifted_image(&mut self, held: &mut Held<'_>, k: usize, x_c: &Part<'_, f64>) -> Status {
+        let s = self.t.shape;
+        let (l, r) = (s.length, s.roots);
+        let vectors = r * k;
+        let energies = self.energies;
         let (alpha, beta) = self.sets;
         let (sigma, layout) = (self.sigma, s.layout);
         let Responding {
-            c,
             b,
             delta,
-            plus_minus,
-            rdms,
-            projection,
-            dots,
-            added,
             sigma_scratch,
-            rdm_scratch,
-            h_integrals,
-            h_io,
-            h_columns,
-            h_work,
             ..
         } = &mut *self.t;
-        let [fi, ppaa, papa] = h_integrals.as_ref().expect("the host ends are home");
-        let ints = Integrals {
-            orbitals: (s.n_mo, s.n_core, s.n_act),
-            fi,
-            ppaa,
-            papa,
-        };
-        let (kappa, rest) = h_work.split_at_mut(m * m);
-        let (adjoint, rest) = rest.split_at_mut(m * m);
-        let (h1, rest) = rest.split_at_mut(a2);
-        let (eri1, rest) = rest.split_at_mut(a4);
-        let (xs, rest) = rest.split_at_mut(a4);
-        let (sym, rest) = rest.split_at_mut(a4);
-        let (norms, rest) = rest.split_at_mut(k);
-        let (_, read) = rest.split_at_mut(k);
-
         // X = x_c in the layout, through δ's place, and Y = (H₀ − E_r) X
         // through b's.
         let gpu = held.gpu(GPU0);
@@ -230,6 +222,29 @@ impl RelaxedHessian<'_, '_> {
         if s.penalized {
             penalize(gpu, sigma, (alpha, beta), layout, &xc, &mut y)?;
         }
+        Ok(())
+    }
+
+    /// Adds Θ's part along the roots to X and its exact image to Y.
+    fn rotate(&mut self, held: &mut Held<'_>, k: usize, slots: Rotations, theta: &[f64]) -> Status {
+        let s = self.t.shape;
+        let (l, r) = (s.length, s.roots);
+        let (vectors, rk) = (r * k, r * r * k);
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (li, ri, vi) = (as_i32(l)?, as_i32(r)?, as_i32(vectors)?);
+        let (weights, energies) = (self.weights, self.energies);
+        let rotations = || rotating(slots, weights, r);
+        let Responding {
+            c,
+            b,
+            delta,
+            projection,
+            h_io,
+            ..
+        } = &mut *self.t;
+        let gpu = held.gpu(GPU0);
+        let mut xc = part_mut(delta, 0, l * vectors);
+        let mut y = part_mut(b, 0, l * vectors);
         // Θ's part along the roots, X_r += Σ_s Θ_sr c_s, and its exact
         // image Y_r += Σ_s (E_s − E_r) Θ_sr c_s: one gemm of C by the k
         // rotations each. Taking (H₀ − E_r) c_s as (E_s − E_r) c_s leaves
@@ -263,6 +278,17 @@ impl RelaxedHessian<'_, '_> {
                 )?;
             }
         }
+        Ok(())
+    }
+
+    /// Takes each column's ‖X‖² into the dots, past the overlaps' place.
+    fn squares(&mut self, held: &mut Held<'_>, k: usize) -> Status {
+        let s = self.t.shape;
+        let (l, r) = (s.length, s.roots);
+        let (vectors, rk) = (r * k, r * r * k);
+        let Responding { delta, dots, .. } = &mut *self.t;
+        let gpu = held.gpu(GPU0);
+        let xc = part_mut(delta, 0, l * vectors);
         // Each column's ‖X‖², past the overlaps' place.
         gpu.gemm_strided_batched(
             OP_T,
@@ -283,9 +309,50 @@ impl RelaxedHessian<'_, '_> {
             1,
             as_i32(k)?,
         )?;
+        Ok(())
+    }
 
+    /// Adds `H′(x_o) c` a column onto Y, from the columns read back.
+    ///
+    /// It returns the columns' host end, the columns in it.
+    fn derivatives_onto(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+    ) -> Result<PinnedScratch<'t, f64>> {
+        let s = self.t.shape;
+        let (m, l, r) = (s.n_mo, s.length, s.roots);
+        let count = self.pairs.count();
+        let (alpha, beta) = self.sets;
+        let layout = s.layout;
+        let Responding {
+            c,
+            b,
+            plus_minus,
+            sigma_scratch,
+            h_integrals,
+            h_io,
+            h_columns,
+            h_work,
+            ..
+        } = &mut *self.t;
+        let [fi, ppaa, papa] = h_integrals.as_ref().expect("the host ends are home");
+        let ints = Integrals {
+            orbitals: (s.n_mo, s.n_core, s.n_act),
+            fi,
+            ppaa,
+            papa,
+        };
+        let Work {
+            kappa,
+            h1,
+            eri1,
+            xs,
+            ..
+        } = Work::carve_coupled(h_work, &s, k);
+        let mut y = part_mut(b, 0, l * r * k);
         // Then H′(x_o) c a column onto Y, x_o read back above.
-        let mut host = h_columns.take().expect("the host end is home");
+        let host = h_columns.take().expect("the host end is home");
         for j in 0..k {
             let column = &host[j * count..][..count];
             if column.iter().all(|v| *v == 0.0) {
@@ -316,7 +383,38 @@ impl RelaxedHessian<'_, '_> {
                 &mut part_mut(&mut y, j * l * r, l * r),
             )?;
         }
+        Ok(host)
+    }
 
+    /// Reads the overlaps `Cᵀ Y` and the columns' norms back, then takes Y off the roots into
+    /// `y_c` and the rotation rows into `y_theta`.
+    fn ci_and_rotation_rows(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+        slots: Rotations,
+        thetas: usize,
+        y_c: &mut PartMut<'_, f64>,
+        y_theta: &mut [f64],
+    ) -> Status {
+        let s = self.t.shape;
+        let (l, r) = (s.length, s.roots);
+        let (vectors, rk) = (r * k, r * r * k);
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (li, ri, vi) = (as_i32(l)?, as_i32(r)?, as_i32(vectors)?);
+        let (weights, at) = (self.weights, self.at);
+        let layout = s.layout;
+        let rotations = || rotating(slots, weights, r);
+        let Responding {
+            c,
+            b,
+            dots,
+            h_io,
+            h_work,
+            ..
+        } = &mut *self.t;
+        let Work { norms, read, .. } = Work::carve_coupled(h_work, &s, k);
+        let mut y = part_mut(b, 0, l * vectors);
         // The overlaps C^T Y and the norms: one read. Then Y off the roots,
         // a root of weight 0's rows zero, and y_c in the full layout.
         let gpu = held.gpu(GPU0);
@@ -368,14 +466,62 @@ impl RelaxedHessian<'_, '_> {
                 .stream()
                 .copy_device(&mut part_mut(y_c, 0, full), &part(&y, 0, full))?,
         }
-        let per = theta.len() / k.max(1);
+        let per = thetas / k.max(1);
         for j in 0..k {
             let o = |s: usize, of: usize| overlap[s + r * (of + r * j)];
             for ((low, high), to) in rotations().zip(&mut y_theta[j * per..][..per]) {
                 *to = 0.5 * (o(high, low) + o(low, high));
             }
         }
+        Ok(())
+    }
 
+    /// Takes H_oc X a column into the columns' host end `host`: γ_T and Γ_T from c ± X / ‖X‖, then
+    /// the adjoint, scaled back by ‖X‖.
+    ///
+    /// It returns `host`, the packed products in it.
+    fn coupled_adjoints(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+        mut host: PinnedScratch<'t, f64>,
+    ) -> Result<PinnedScratch<'t, f64>> {
+        let s = self.t.shape;
+        let (m, a, l, r) = (s.n_mo, s.n_act, s.length, s.roots);
+        let (a2, a4) = (a * a, a.pow(4));
+        let count = self.pairs.count();
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (li, ri) = (as_i32(l)?, as_i32(r)?);
+        let at = self.at;
+        let (alpha, beta) = self.sets;
+        let layout = s.layout;
+        let Responding {
+            c,
+            delta,
+            plus_minus,
+            rdms,
+            rdm_scratch,
+            h_integrals,
+            h_io,
+            h_work,
+            ..
+        } = &mut *self.t;
+        let [fi, ppaa, papa] = h_integrals.as_ref().expect("the host ends are home");
+        let ints = Integrals {
+            orbitals: (s.n_mo, s.n_core, s.n_act),
+            fi,
+            ppaa,
+            papa,
+        };
+        let Work {
+            adjoint,
+            h1,
+            eri1,
+            sym,
+            norms,
+            ..
+        } = Work::carve_coupled(h_work, &s, k);
+        let xc = part_mut(delta, 0, l * r * k);
         // H_oc X a column: γ_T and Γ_T from c ± X / ‖X‖, then the adjoint,
         // scaled back by ‖X‖.
         for j in 0..k {
@@ -433,11 +579,18 @@ impl RelaxedHessian<'_, '_> {
                 }
             }
         }
-
-        // H_oc X up, and onto H's products.
-        let gpu = held.gpu(GPU0);
-        let mut to = part_mut(added, 0, count * k);
-        *h_columns = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
-        axpy(gpu, 1.0, &to, &mut part_mut(y_o, 0, count * k))
+        Ok(host)
     }
+}
+
+/// The pairs r < s of `r` roots that `slots` names at `weights`, in pair order.
+fn rotating(
+    slots: Rotations,
+    weights: &[f64],
+    r: usize,
+) -> impl Iterator<Item = (usize, usize)> + '_ {
+    (0..r)
+        .flat_map(move |low| (low + 1..r).map(move |high| (low, high)))
+        .zip(slots.pairs(weights))
+        .filter_map(|(pair, rotates)| rotates.then_some(pair))
 }

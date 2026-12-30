@@ -68,19 +68,19 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
 }
 
 /// The host work's pieces a product over `k` columns takes, [`work_len`]'s in order.
-struct Work<'w> {
-    kappa: &'w mut [f64],
-    adjoint: &'w mut [f64],
-    h1: &'w mut [f64],
-    eri1: &'w mut [f64],
-    xs: &'w mut [f64],
-    sym: &'w mut [f64],
+pub(super) struct Work<'w> {
+    pub(super) kappa: &'w mut [f64],
+    pub(super) adjoint: &'w mut [f64],
+    pub(super) h1: &'w mut [f64],
+    pub(super) eri1: &'w mut [f64],
+    pub(super) xs: &'w mut [f64],
+    pub(super) sym: &'w mut [f64],
     /// Each column's norm.
-    norms: &'w mut [f64],
+    pub(super) norms: &'w mut [f64],
     /// The solve's residuals, `R k`.
     residuals: &'w mut [f64],
     /// The dots read back.
-    read: &'w mut [f64],
+    pub(super) read: &'w mut [f64],
     /// Each column's first norm since [`RelaxedHessian::relax`].
     first: &'w mut [f64],
 }
@@ -110,6 +110,33 @@ impl<'w> Work<'w> {
             residuals,
             read,
             first,
+        }
+    }
+
+    /// The pieces the coupled product takes of `h_work`: the norms' place, `k` left free, then the
+    /// dots to the end, with no residuals and no first norms.
+    pub(super) fn carve_coupled(h_work: &'w mut [f64], s: &Shape, k: usize) -> Self {
+        let (m, a) = (s.n_mo, s.n_act);
+        let (a2, a4) = (a * a, a.pow(4));
+        let (kappa, rest) = h_work.split_at_mut(m * m);
+        let (adjoint, rest) = rest.split_at_mut(m * m);
+        let (h1, rest) = rest.split_at_mut(a2);
+        let (eri1, rest) = rest.split_at_mut(a4);
+        let (xs, rest) = rest.split_at_mut(a4);
+        let (sym, rest) = rest.split_at_mut(a4);
+        let (norms, rest) = rest.split_at_mut(k);
+        let (_, read) = rest.split_at_mut(k);
+        Work {
+            kappa,
+            adjoint,
+            h1,
+            eri1,
+            xs,
+            sym,
+            norms,
+            residuals: &mut [],
+            read,
+            first: &mut [],
         }
     }
 }
