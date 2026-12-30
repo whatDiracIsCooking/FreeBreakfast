@@ -25,7 +25,7 @@ use super::GPU0;
 use super::walk::{HessianStacks, Targets, Which};
 use crate::derivative::{self, Point};
 use crate::hessian_response::{DIPOLE, Device, connection, integrals};
-use crate::{OP_N, OP_T};
+use crate::{OP_N, OP_T, as_i32};
 
 /// The field's tenants (`docs/casscf_hessian.md`, "The dipole
 /// derivative"): on gpu0 the dipole
@@ -239,7 +239,7 @@ impl Field<'_> {
             gpu.stream().upload(&mut part_mut(r, 0, 2 * n2), h_sd)?
         )?);
         // In range: as `integrals`'.
-        let (ni, mi) = (n as i32, m as i32);
+        let (ni, mi) = (as_i32(n)?, as_i32(m)?);
         let (sd, mut t) = split_at_mut(r, 2 * n2);
         let (s, d, nm) = (part(&sd, 0, n2), part(&sd, n2, n2), n * m);
         // T = S C, P = D T, T = S P, then γ = Cᵀ T over P's place.

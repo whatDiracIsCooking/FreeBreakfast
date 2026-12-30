@@ -55,7 +55,7 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::Parity;
 
 use crate::gradient::whole;
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, as_i64, home};
 
 /// The GPU everything past the manager's transform runs on.
 const GPU0: usize = 0;
@@ -448,7 +448,7 @@ fn occupied_rows(
     let (mm, woo) = (m * m, width * o * o);
     let n3 = r.len() / woo;
     // The extents the BLAS takes, within the caller's contracts' i32.
-    let (wi, mi, oi, n3i) = (width as i32, m as i32, o as i32, n3 as i32);
+    let (wi, mi, oi, n3i) = (as_i32(width)?, as_i32(m)?, as_i32(o)?, as_i32(n3)?);
     for j in 0..o {
         let (at, to) = (q0 + q * m * j, width * o * j);
         for (b, tau, beta) in terms {
@@ -460,15 +460,15 @@ fn occupied_rows(
                 mi,
                 1.0,
                 &part(*b, at, b.len() - at),
-                q as i32,
+                as_i32(q)?,
                 0,
                 *tau,
                 mi,
-                mm as i64,
+                as_i64(mm)?,
                 *beta,
                 &mut part_mut(r, to, n3 * woo - to),
                 wi,
-                woo as i64,
+                as_i64(woo)?,
                 n3i,
             )?;
         }
@@ -744,8 +744,8 @@ impl Tenants<'_> {
         let (mut h_tau, mut products) = (whole(h_tau), whole(products));
         let (mut d_ao, mut w_ao) = (whole(d_ao), whole(w_ao));
         // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, mi, oi, qi) = (n as i32, m as i32, o as i32, q as i32);
-        let (n3i, mmi, ooi) = (n3 as i32, mm as i32, oo as i32);
+        let (ni, mi, oi, qi) = (as_i32(n)?, as_i32(m)?, as_i32(o)?, as_i32(q)?);
+        let (n3i, mmi, ooi) = (as_i32(n3)?, as_i32(mm)?, as_i32(oo)?);
         let c_occ = part(&c, 0, n * o);
         let mut io = home(h_io, "copies'");
 
@@ -1239,7 +1239,7 @@ impl Tenants<'_> {
         for q0 in (0..q).step_by(chunk) {
             let width = chunk.min(q - q0);
             let woo = width * oo;
-            let (wi, wooi) = (width as i32, woo as i32);
+            let (wi, wooi) = (as_i32(width)?, as_i32(woo)?);
             occupied_rows(
                 gpu,
                 (shape, q0, width),
@@ -1255,14 +1255,14 @@ impl Tenants<'_> {
                 1.0,
                 &part(&r, 0, n3 * woo),
                 wi,
-                woo as i64,
+                as_i64(woo)?,
                 &gamma_occ,
                 ooi,
                 0,
                 0.0,
                 &mut part_mut(&mut r_gamma, 0, n3 * woo),
                 wi,
-                woo as i64,
+                as_i64(woo)?,
                 n3i,
             )?;
             if let Some((b_rot, tau_rot)) = &dual {

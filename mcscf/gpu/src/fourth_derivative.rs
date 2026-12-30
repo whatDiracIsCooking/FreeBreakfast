@@ -79,7 +79,7 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 use crate::exy::occupied_rdms;
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::Rotations;
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, home};
 
 /// The GPU everything past the manager's transform runs on.
 const GPU0: usize = 0;
@@ -304,7 +304,7 @@ impl<'a, 't> FourthDerivative<'a, 't> {
         io = turn_read!(gpu.stream().upload(gamma_occ, io)?)?;
 
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (mi, oi, qi) = (m as i32, o as i32, q as i32);
+        let (mi, oi, qi) = (as_i32(m)?, as_i32(o)?, as_i32(q)?);
         let qooi = qi * oi * oi;
         // L a_j over a_j's occupied columns, `(Q, p, j)` at
         // `Q + n_aux (p + n_mo j)`.
@@ -688,7 +688,7 @@ impl<'a, 't> ParameterDerivative<'a, 't> {
         let count = self.pairs.count();
         let slots = self.rotations.slots(self.weights);
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (mi, oi, li, ri) = (m as i32, o as i32, l as i32, r as i32);
+        let (mi, oi, li, ri) = (as_i32(m)?, as_i32(o)?, as_i32(l)?, as_i32(r)?);
         let ParameterTenants {
             fourth,
             h_mo,

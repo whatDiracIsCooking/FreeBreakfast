@@ -24,6 +24,7 @@ use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, OP_N, OP_T, Part, part, part_mut};
 use fb_core_gpu::turn_read;
 
+use crate::as_i32;
 use crate::ras::Spec;
 
 /// The GPU the dipoles run on: the privileged one.
@@ -261,7 +262,7 @@ impl Tenants<'_> {
         // ⟨J|I⟩, and γ^JI a pair.
         let bras = part(&self.vectors, 0, rows * dim);
         let kets = part(&self.vectors, rows * dim, columns * dim);
-        let (d, nj, ni) = (dim as i32, rows as i32, columns as i32);
+        let (d, nj, ni) = (as_i32(dim)?, as_i32(rows)?, as_i32(columns)?);
         let mut into = part_mut(&mut self.results, 0, overlaps);
         gpu.gemm(
             OP_T, OP_N, nj, ni, d, 1.0, &bras, d, &kets, d, 0.0, &mut into, nj,
@@ -282,7 +283,7 @@ impl Tenants<'_> {
         }
 
         // r over the core and active orbitals.
-        let (n_i, m_i) = (n as i32, m as i32);
+        let (n_i, m_i) = (as_i32(n)?, as_i32(m)?);
         for k in 0..3 {
             let rk = part(&r, k * n * n, n * n);
             let half = &mut self.half;

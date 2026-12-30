@@ -58,7 +58,7 @@ use crate::cubic::k1;
 use crate::derivative;
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::{self, Rotations};
-use crate::{OP_N, home};
+use crate::{OP_N, as_i32, home};
 
 /// What a layout is for: the packed pairs, a CI vector's length in the
 /// full layout, the roots, the columns and the atoms.
@@ -302,7 +302,7 @@ impl Tenants<'_> {
                     .upload(&mut part_mut(&mut *v_device, 0, nr * nr), vectors)?
             )?;
             *h_v = Some(io);
-            let (di, ri) = (dim as i32, nr as i32);
+            let (di, ri) = (as_i32(dim)?, as_i32(nr)?);
             gpu.gemm(
                 OP_N,
                 OP_N,

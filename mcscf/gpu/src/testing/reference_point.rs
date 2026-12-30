@@ -103,7 +103,7 @@ impl Golden {
             .primitive_normalized()
             .place(&molecule)
             .unwrap();
-        let size = |key: &str| doc[key].as_u64().expect("a size") as usize;
+        let size = |key: &str| usize::try_from(doc[key].as_u64().expect("a size")).expect("a size");
         let (n, n_core, n_act, electrons) =
             (size("nao"), size("ncore"), size("ncas"), size("nelecas"));
         let pyscf =

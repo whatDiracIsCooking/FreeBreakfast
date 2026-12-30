@@ -67,7 +67,7 @@ use crate::derivative;
 use crate::df_hessian::FirstDerivatives;
 use crate::exy::occupied_rdms;
 use crate::gradient::{self, whole};
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, home};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
@@ -708,7 +708,7 @@ fn body(
         most,
     } = spans.shape;
     let (o, n3, nn, mm) = (nc + a, 3 * atoms, n * n, m * m);
-    let (ni, mi, nci, ai) = (n as i32, m as i32, nc as i32, a as i32);
+    let (ni, mi, nci, ai) = (as_i32(n)?, as_i32(m)?, as_i32(nc)?, as_i32(a)?);
     let dev = |span| scratch.device(GPU0, span);
     let pin = |span| scratch.pinned(GPU0, span);
     let (mut m1, mut d_core, mut d_act) = (dev(spans.m1), dev(spans.d_core), dev(spans.d_act));
@@ -1119,8 +1119,8 @@ fn generalized(
         &mut PartMut<'_, f64>,
     )>,
 ) -> Status {
-    let (qi, mi, oi, o2) = (q as i32, m as i32, o as i32, (o * o) as i32);
-    let (qo, qm) = ((q * o) as i32, (q * m) as i32);
+    let (qi, mi, oi, o2) = (as_i32(q)?, as_i32(m)?, as_i32(o)?, as_i32(o * o)?);
+    let (qo, qm) = (as_i32(q * o)?, as_i32(q * m)?);
     let occupied = |gpu: &GpuResources, from: &Part<'_, f64>, into: &mut PartMut<'_, f64>| {
         for t in 0..o {
             gpu.stream().copy_device(

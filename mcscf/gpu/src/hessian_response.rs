@@ -17,7 +17,7 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::r_moment::moment_into;
 use fb_recipes::congruence;
 
-use crate::{OP_N, OP_T};
+use crate::{OP_N, OP_T, as_i32};
 
 const GPU0: usize = 0;
 /// The dipole's components, the field's three.
@@ -175,7 +175,7 @@ pub fn connection<'l>(
     )?);
     // In range: the derivative's stacks hold 3 n_mo² in an i32
     // (the step's budget), and n_ao is n_mo.
-    let (ni, mi) = (n as i32, m as i32);
+    let (ni, mi) = (as_i32(n)?, as_i32(m)?);
     for k in 0..DIPOLE {
         let mut t = part_mut(product, 0, n * m);
         // Not `fb_recipes::congruence`: (C X) Cᵀ, the other association.

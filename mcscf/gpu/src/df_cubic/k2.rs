@@ -63,7 +63,7 @@ use crate::orbital_pairs::Pairs;
 use crate::sa_terms::{self, Transition};
 use crate::third_derivative::Rotations;
 use crate::zvector::rotating_pairs;
-use crate::{OP_N, OP_T, exy, hessian_explicit, home};
+use crate::{OP_N, OP_T, as_i32, exy, hessian_explicit, home};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
@@ -1332,7 +1332,7 @@ fn second_order(
     } = shape;
     let (nm, m2, a2, lr, r2) = (n * m, m * m, a * a, dim * roots, roots * roots);
     let (ga, stride) = (a2 + a.pow(4), 3 * atoms * m2);
-    let (ni, mi) = (n as i32, m as i32);
+    let (ni, mi) = (as_i32(n)?, as_i32(m)?);
     let K2Inputs {
         first: (s_x, h_x),
         fit,

@@ -58,7 +58,7 @@ use fb_recipes::Parity;
 use std::ops::DerefMut;
 
 use crate::orbital_pairs::Pairs;
-use crate::{OP_N, OP_T};
+use crate::{OP_N, OP_T, as_i32};
 
 /// What [`build`] leaves on gpu0, each column-major over C's `n_mo`
 /// orbitals (the module's table).
@@ -248,7 +248,7 @@ where
     let (mut paaa, mut rest) = split_at_mut(&mut rest, m * a * a * a);
     let mut e = part_mut(&mut rest, 0, 2);
     // The extents the BLAS takes, each within the contracts' i32.
-    let (ni, mi, ai, ci) = (n as i32, m as i32, a as i32, n_core as i32);
+    let (ni, mi, ai, ci) = (as_i32(n)?, as_i32(m)?, as_i32(a)?, as_i32(n_core)?);
 
     // G of the core, 2 J[P_c] − K[P_c]: the pass's J − K/2 of D = 2 P_c.
     if n_core > 0 {
@@ -289,7 +289,7 @@ where
 
     // F^A: ppaa and papa as m² × a² matrices, column t + a u block (t, u),
     // against γ as the vector of the same pairs.
-    let (rows, cols) = ((m2) as i32, ai * ai);
+    let (rows, cols) = (as_i32(m2)?, ai * ai);
     gpu.gemv(
         OP_N,
         rows,
@@ -352,9 +352,9 @@ where
         // (pu|vw): rows [0, m) of ppaa's columns n_core + u of each block
         // (v, w), m a contiguous doubles at a stride of m².
         let from = part(&integrals.ppaa, at, integrals.ppaa.len() - at);
-        let (gather, blocks) = ((m * a) as i32, ai * ai);
+        let (gather, blocks) = (as_i32(m * a)?, ai * ai);
         gpu.stream()
-            .copy_2d(&mut paaa, gather, &from, m2 as i32, gather, blocks)?;
+            .copy_2d(&mut paaa, gather, &from, as_i32(m2)?, gather, blocks)?;
         // F_pt += Σ_k paaa_pk Γ_tk, k = u + a (v + a w).
         gpu.gemm(
             OP_N,

@@ -70,7 +70,7 @@ use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::root_rotation::GAP_FLOOR as ROOT_GAP_FLOOR;
 use crate::zvector::{BlockSpans, BlockTenants, Lambda, rotating_pairs};
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, home};
 
 /// The combination's tenants live on gpu0.
 const GPU0: usize = 0;
@@ -143,7 +143,7 @@ pub fn transition_gradient(
         return Ok(());
     }
     // In range: n_mo² is an i32 by the contract, and the block within it.
-    let (rows, cols, mi) = ((n_mo - n_core) as i32, n_core as i32, n_mo as i32);
+    let (rows, cols, mi) = (as_i32(n_mo - n_core)?, as_i32(n_core)?, as_i32(n_mo)?);
     gpu.geam(
         OP_N,
         OP_N,
@@ -241,7 +241,7 @@ fn add_pair(
     // γ is row-major, so read column-major it is γᵀ: γᵀ − γ by one geam.
     // In range: n_act ≤ n_ao, whose square is an i32 by the callers'
     // contracts.
-    let (ni, ai) = (n as i32, a as i32);
+    let (ni, ai) = (as_i32(n)?, as_i32(a)?);
     fb_recipes::symmetrize(
         gpu,
         a,
@@ -494,9 +494,9 @@ pub fn density_gradient(
     ];
     // In range: every extent is within n_mo, whose square is an i32 by the
     // contract.
-    let mi = n_mo as i32;
+    let mi = as_i32(n_mo)?;
     for (row, col, rows, cols, at) in blocks.into_iter().filter(|b| b.2 * b.3 > 0) {
-        let (ri, ci, len) = (rows as i32, cols as i32, rows * cols);
+        let (ri, ci, len) = (as_i32(rows)?, as_i32(cols)?, rows * cols);
         let lower = row + n_mo * col;
         let upper = col + n_mo * row;
         let mut diff = part_mut(scratch, 0, len);
@@ -592,7 +592,7 @@ pub fn motion_matrix(
     let n_roots = t.len().isqrt();
     let dim = roots.len() / n_roots;
     // In range: n_mo ≤ n_ao, whose square is an i32 by the contract.
-    let (ni, mi) = (n as i32, m as i32);
+    let (ni, mi) = (as_i32(n)?, as_i32(m)?);
     let mut beta = 0.0;
     if let Some(d) = d_x {
         let mut half = part_mut(scratch, 0, n * m);

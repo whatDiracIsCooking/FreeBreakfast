@@ -31,6 +31,7 @@ use fb_core_gpu::turn_read;
 use std::ops::DerefMut;
 
 use crate::OP_N;
+use crate::as_i32;
 
 /// The device scratch [`canonicalize`] takes at `n_ao` AOs over `n_mo`
 /// orbitals of which `n_core` core and `n_act` active, in elements: the
@@ -115,7 +116,7 @@ where
     let n_occ = n_core + a;
     let k = n_core.max(m - n_occ);
     // In range: the contract's n_mo² and n_ao n_mo.
-    let (ni, mi, ai) = (n as i32, m as i32, a as i32);
+    let (ni, mi, ai) = (as_i32(n)?, as_i32(m)?, as_i32(a)?);
     let diagonal = mi + 1;
     let (mut w, mut rest) = split_at_mut(scratch, m);
     let (mut vectors, mut rest) = split_at_mut(&mut rest, k * k);
@@ -139,7 +140,7 @@ where
         if size == 0 {
             continue;
         }
-        let si = size as i32;
+        let si = as_i32(size)?;
         let extent = (size - 1) * m + size;
         let block = part(fock, begin * (m + 1), extent);
         on.copy_2d(&mut vectors, si, &block, mi, si, si)?;

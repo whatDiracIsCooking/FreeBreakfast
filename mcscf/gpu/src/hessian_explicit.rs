@@ -64,7 +64,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 
 use crate::gradient::{self, whole};
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, home};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
@@ -736,8 +736,14 @@ impl Tenants<'_> {
         let (mut slab, mut metric_term) = (whole(slab), whole(metric_term));
         let (mut blocks, mut gram) = (whole(blocks), whole(gram));
         // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, qi, ai, a2i, ci, oi) =
-            (n as i32, q as i32, a as i32, a2 as i32, nc as i32, o as i32);
+        let (ni, qi, ai, a2i, ci, oi) = (
+            as_i32(n)?,
+            as_i32(q)?,
+            as_i32(a)?,
+            as_i32(a2)?,
+            as_i32(nc)?,
+            as_i32(o)?,
+        );
         let c_core = part(&c, 0, n * nc.max(1));
         let c_act_orbitals = part(&c, n * nc, n * a);
         let c_occ = part(&c, 0, n * o);
@@ -1191,8 +1197,14 @@ impl Tenants<'_> {
         let (mut c_x, mut x_blocks) = (whole(c_x), whole(x_blocks));
         let (mut d_base, mut right_base) = (whole(d_base), whole(right_base));
         // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, mi, qi, ai, ci, oi) =
-            (n as i32, m as i32, q as i32, a as i32, nc as i32, o as i32);
+        let (ni, mi, qi, ai, ci, oi) = (
+            as_i32(n)?,
+            as_i32(m)?,
+            as_i32(q)?,
+            as_i32(a)?,
+            as_i32(nc)?,
+            as_i32(o)?,
+        );
         let c_core = part(&c, 0, n * nc.max(1));
         let c_act_orbitals = part(&c, n * nc, n * a);
         let c_occ = part(&c, 0, n * o);
@@ -1714,7 +1726,7 @@ impl Tenants<'_> {
                     up[to..to + q].copy_from_slice(&partner[from..from + q]);
                 }
             }
-            up = fitted(gpu, &factor, &mut c_act, up, (qi, (a * a) as i32))?;
+            up = fitted(gpu, &factor, &mut c_act, up, (qi, as_i32(a * a)?))?;
             up[..blk].fill(0.0);
             for tt in 0..a {
                 for u in 0..a {
@@ -1731,7 +1743,7 @@ impl Tenants<'_> {
                     }
                 }
             }
-            *h_act = Some(fitted(gpu, &factor, &mut c_x, up, (qi, (a * a) as i32))?);
+            *h_act = Some(fitted(gpu, &factor, &mut c_x, up, (qi, as_i32(a * a)?))?);
         }
         *h_kappa = Some(k);
 
@@ -1842,7 +1854,7 @@ fn r_gauge(
     let q = dims.n_aux;
     let (a2, atoms) = (a * a, bases.0.natoms() as usize);
     let blk = q * a2;
-    let (qi, a2i) = (q as i32, a2 as i32);
+    let (qi, a2i) = (as_i32(q)?, as_i32(a2)?);
     let functions = atom_functions(bases.1);
     manager.transform_derivative(
         dims,
@@ -1866,7 +1878,7 @@ fn r_gauge(
                 if pa.is_empty() {
                     continue;
                 }
-                let qai = pa.len() as i32;
+                let qai = as_i32(pa.len())?;
                 for k in 0..3 {
                     let at = (3 * (atom - run.start) + k) * blk;
                     let m1k = part(&m1, k * q * q + pa.start, q * q - pa.start);
@@ -1909,7 +1921,7 @@ fn r_gauge(
                 OP_N,
                 NON_UNIT,
                 qi,
-                cols as i32,
+                as_i32(cols)?,
                 1.0,
                 &factor,
                 qi,
@@ -1920,7 +1932,7 @@ fn r_gauge(
                 OP_N,
                 OP_N,
                 qi,
-                cols as i32,
+                as_i32(cols)?,
                 1.0,
                 &derivative,
                 qi,
@@ -1946,10 +1958,10 @@ fn gram_of(
     (q, a2, n3, most): (usize, usize, usize, usize),
 ) -> Status {
     let blk = q * a2;
-    let (qi, a2i, blki, n3i) = (q as i32, a2 as i32, blk as i32, n3 as i32);
+    let (qi, a2i, blki, n3i) = (as_i32(q)?, as_i32(a2)?, as_i32(blk)?, as_i32(n3)?);
     for y0 in (0..n3).step_by(3 * most) {
         let width = (3 * most).min(n3 - y0);
-        let wi = width as i32;
+        let wi = as_i32(width)?;
         gpu.gemm_strided_batched(
             OP_N,
             OP_T,

@@ -41,7 +41,7 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::{self, Rotations, ThirdDerivative};
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, home};
 
 /// The GPU the operator runs on.
 const GPU0: usize = 0;
@@ -321,7 +321,7 @@ impl Tenants<'_> {
             ..
         } = self;
         // Within the operator's and `Spans::new`'s contracts' i32.
-        let (ni, si) = (n as i32, size as i32);
+        let (ni, si) = (as_i32(n)?, as_i32(size)?);
         let mut io = home(h_dots, "dots'");
         for k in columns {
             let first = if upper { k } else { 0 };
@@ -348,7 +348,7 @@ impl Tenants<'_> {
                 OP_T,
                 OP_N,
                 ni,
-                count as i32,
+                as_i32(count)?,
                 si,
                 1.0,
                 &lambda,

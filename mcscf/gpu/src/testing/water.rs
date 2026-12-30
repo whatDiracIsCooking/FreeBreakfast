@@ -159,7 +159,7 @@ impl Water {
                 }
             })
             .collect();
-        let size = |key: &str| doc[key].as_u64().expect("a size") as usize;
+        let size = |key: &str| usize::try_from(doc[key].as_u64().expect("a size")).expect("a size");
         let npy = |file: &str| {
             fb_io::npy::read_npy(&super::data_dir().join(file))
                 .expect("a committed array")
@@ -445,6 +445,10 @@ where
 pub fn host_b_mo(dims: &EriDims, basis: &BasisSet, b: &[f64], c: &[f64], m: usize) -> Vec<f64> {
     let (n, q, n_col) = (dims.n_ao, dims.n_aux, dims.n_col);
     let mut pair = vec![(0, 0); n_col];
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "test code: an AO index is not negative"
+    )]
     pair_columns(dims, basis, |col, mu, nu, _| {
         pair[col] = (mu as usize, nu as usize)
     });

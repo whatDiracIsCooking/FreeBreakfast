@@ -62,7 +62,7 @@ use fb_recipes::pcg::{Pcg, Solver};
 
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::zvector::{self, Lambda, rotating_pairs};
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, home};
 
 /// The GPU the solve runs on: the privileged one.
 const GPU0: usize = 0;
@@ -285,7 +285,7 @@ impl Tenants<'_> {
         let rows = r * l;
         let order = n + rows;
         // `Pcg::new`'s contracts held `order k` within an i32.
-        let (ni, ci, ri, li) = (order as i32, n as i32, rows as i32, l as i32);
+        let (ni, ci, ri, li) = (as_i32(order)?, as_i32(n)?, as_i32(rows)?, as_i32(l)?);
         let roots = part(roots, 0, rows);
         let rows_scale = weights.iter().fold(1.0_f64, |s, w| s.min(2.0 * w));
 
@@ -354,7 +354,7 @@ impl Tenants<'_> {
                 let ka = active.len();
                 active.iter().for_each(|&c| products[c] += 1);
                 // `ka` is at most the layout's k.
-                let ki = ka as i32;
+                let ki = as_i32(ka)?;
                 // The active columns' x_o and x_c out of the gathered
                 // ones, x_c off the roots.
                 let gpu = held.gpu(GPU0);
@@ -475,7 +475,7 @@ fn project(
     overlap: &mut DeviceScratch<'_, f64>,
 ) -> Status {
     // `Pcg::new`'s contracts held `v l`, at most `R L k`, within an i32.
-    let (li, ri, vi) = (l as i32, r as i32, v as i32);
+    let (li, ri, vi) = (as_i32(l)?, as_i32(r)?, as_i32(v)?);
     let mut o = part_mut(overlap, 0, r * v);
     gpu.gemm(OP_T, OP_N, ri, vi, li, 1.0, c, li, &*x, li, 0.0, &mut o, ri)?;
     gpu.gemm(OP_N, OP_N, li, vi, ri, -1.0, c, li, &o, ri, 1.0, x, li)

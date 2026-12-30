@@ -153,7 +153,7 @@ use crate::hessian::Hessian;
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::Rotations;
 use crate::zvector::rotating_pairs;
-use crate::{OP_N, OP_T};
+use crate::{OP_N, OP_T, as_i32, as_i64};
 use fb_core::primitives::lower_index;
 
 /// The GPU the response runs on: the privileged one.
@@ -830,7 +830,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         let s = self.t.shape;
         let (m, a, l, r) = (s.n_mo, s.n_act, s.length, s.roots);
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (li, ri) = (l as i32, r as i32);
+        let (li, ri) = (as_i32(l)?, as_i32(r)?);
         let Responding {
             c,
             delta,
@@ -939,7 +939,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         let (m, a, l, r) = (s.n_mo, s.n_act, s.length, s.roots);
         let vectors = r * k;
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (li, ri, vi) = (l as i32, r as i32, vectors as i32);
+        let (li, ri, vi) = (as_i32(l)?, as_i32(r)?, as_i32(vectors)?);
         let (alpha, beta) = self.sets;
         let (sigma, layout) = (self.sigma, s.layout);
         let (at, energies) = (self.at, self.energies);
@@ -1161,7 +1161,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         let count = self.pairs.count();
         let (vectors, rk) = (r * k, r * r * k);
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (li, ri, vi) = (l as i32, r as i32, vectors as i32);
+        let (li, ri, vi) = (as_i32(l)?, as_i32(r)?, as_i32(vectors)?);
         let (weights, at, energies) = (self.weights, self.at, self.energies);
         let rotations = || {
             (0..r)
@@ -1295,15 +1295,15 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             1.0,
             &xc,
             li * ri,
-            (l * r) as i64,
+            as_i64(l * r)?,
             &xc,
             li * ri,
-            (l * r) as i64,
+            as_i64(l * r)?,
             0.0,
             &mut part_mut(dots, rk, k),
             1,
             1,
-            k as i32,
+            as_i32(k)?,
         )?;
 
         // Then H′(x_o) c a column onto Y, x_o read back above.
@@ -1484,7 +1484,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
         let count = self.pairs.count();
         let vectors = r * k;
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (li, ri) = (l as i32, r as i32);
+        let (li, ri) = (as_i32(l)?, as_i32(r)?);
         let (alpha, beta) = self.sets;
         let (sigma, layout) = (self.sigma, s.layout);
         let (tolerance, bound, relaxed) = (self.tolerance, self.bound, self.relaxed);
@@ -1575,7 +1575,7 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
         // roots and that norm: one read.
         {
             let gpu = held.gpu(GPU0);
-            let nb = vectors as i32;
+            let nb = as_i32(vectors)?;
             let o = r * vectors;
             let mut overlaps = part_mut(dots, 0, o);
             gpu.gemm(
@@ -1621,10 +1621,10 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                     1.0,
                     &every,
                     li,
-                    l as i64,
+                    as_i64(l)?,
                     &every,
                     li,
-                    l as i64,
+                    as_i64(l)?,
                     0.0,
                     &mut part_mut(dots, at, vectors),
                     1,
@@ -1962,7 +1962,7 @@ impl Solve<'_> {
         let n = vectors.len();
         // The extents the BLAS takes, each within `RelaxedHessian::new`'s
         // contracts' i32.
-        let li = l as i32;
+        let li = as_i32(l)?;
         let gpu = held.gpu(GPU0);
         for (at, &(j, root, scale)) in vectors.iter().enumerate() {
             let from = part(b, (j * r + root) * l, l);
@@ -2065,7 +2065,7 @@ fn shifted(
 ) -> Status {
     // The extents the BLAS takes, each within `RelaxedHessian::new`'s
     // contracts' i32.
-    let (li, ri, ni) = (l as i32, r as i32, n as i32);
+    let (li, ri, ni) = (as_i32(l)?, as_i32(r)?, as_i32(n)?);
     // E_r inside the sigma's constant, a vector at a time.
     for i in 0..n {
         sigma.apply_shifted(
@@ -2116,7 +2116,7 @@ fn off_roots(
 ) -> Status {
     // The extents the BLAS takes, each within `RelaxedHessian::new`'s
     // contracts' i32.
-    let (li, ri, ni) = (l as i32, r as i32, n as i32);
+    let (li, ri, ni) = (as_i32(l)?, as_i32(r)?, as_i32(n)?);
     gpu.gemm(
         OP_T, OP_N, ri, ni, li, 1.0, c, li, &*v, li, 0.0, projection, ri,
     )?;

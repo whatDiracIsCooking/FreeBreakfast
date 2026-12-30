@@ -49,7 +49,7 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 use crate::cubic::densities::FirstOrder;
 use crate::exy::{self, Connection};
 use crate::hessian_explicit::{self, Pieces};
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, home};
 
 /// The GPU the AO densities are formed on.
 const GPU0: usize = 0;
@@ -442,7 +442,7 @@ impl Tenants<'_> {
             gpu.stream()
                 .upload(&mut part_mut(&mut self.d, 0, 2 * o2), io)?
         )?;
-        let (ni, oi, mi) = (n as i32, o as i32, m as i32);
+        let (ni, oi, mi) = (as_i32(n)?, as_i32(o)?, as_i32(m)?);
         let c = density.orbitals;
         let generator = part(&density.generator, 0, m * o);
         let d = part(&self.d, 0, o2);

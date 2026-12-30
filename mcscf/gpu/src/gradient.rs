@@ -121,7 +121,7 @@ use fb_recipes::{Parity, symmetrize};
 use crate::orbital_pairs::Pairs;
 use crate::root_rotation::GAP_FLOOR;
 use crate::zvector::rotating_pairs;
-use crate::{OP_N, OP_T};
+use crate::{OP_N, OP_T, as_i32, as_i64};
 
 /// The GPU the densities are formed on: the privileged one.
 const GPU0: usize = 0;
@@ -823,7 +823,7 @@ pub fn build(
     let mut h_gamma = scratch.pinned(GPU0, spans.h_gamma);
     let mut vectors = scratch.pinned(GPU0, spans.h_vectors);
     // The extents the BLAS takes, each within the contracts' i32.
-    let (ni, mi, ai, ci) = (n as i32, m as i32, a as i32, n_core as i32);
+    let (ni, mi, ai, ci) = (as_i32(n)?, as_i32(m)?, as_i32(a)?, as_i32(n_core)?);
     let c_act = part(&c, n * n_core, n * a);
 
     {
@@ -1762,7 +1762,7 @@ impl Tenants<'_> {
         degenerate_pairs(weights, energies)?;
         let gpu = held.gpu(GPU0);
         // M_ij = c_i·ȳ_j, n_roots × n_roots, within Θ's tenant.
-        let (ri, li) = (n_roots as i32, self.roots.2 as i32);
+        let (ri, li) = (as_i32(n_roots)?, as_i32(self.roots.2)?);
         let mut overlaps = part_mut(&mut self.theta, 0, n_roots * n_roots);
         gpu.gemm(
             OP_T,
@@ -2041,8 +2041,8 @@ impl Tenants<'_> {
         let mut wide = whole(wide);
         let mut chunk = whole(chunk);
         // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, mi, ai, ci, oi) = (n as i32, m as i32, a as i32, nc as i32, o as i32);
-        let (li, ri) = (dim as i32, n_roots as i32);
+        let (ni, mi, ai, ci, oi) = (as_i32(n)?, as_i32(m)?, as_i32(a)?, as_i32(nc)?, as_i32(o)?);
+        let (li, ri) = (as_i32(dim)?, as_i32(n_roots)?);
         let c_act = part(&c, n * nc, n * a);
         let c_occ = part(&c, 0, n * o);
 
@@ -2240,8 +2240,8 @@ impl Tenants<'_> {
         let fock_scope = scope!(debug, "fock");
         stage_fock(&mut io, (m, nc, a), kappa, (gbar, g2bar), (gl, g2l));
         io = turn_read!(gpu.stream().upload(&mut fock_in, io)?)?;
-        let (mm, aa) = ((m * m) as i32, (a * a) as i32);
-        let (ma2, a3) = ((m * a * a) as i32, a.pow(3) as i32);
+        let (mm, aa) = (as_i32(m * m)?, as_i32(a * a)?);
+        let (ma2, a3) = (as_i32(m * a * a)?, as_i32(a.pow(3))?);
         let (k_at, g1_at) = (m * m, m * m + 2 * m * a);
         let (g23_at, gammas_at) = (g1_at + 2 * a.pow(4), g1_at + 3 * a.pow(4));
         let kappa_device = part(&fock_in, 0, m * m);
@@ -2964,8 +2964,8 @@ fn widened_on_device<'e>(
     let (row, square) = (q * o, q * o * o);
     let cols = rows_under(chunk.len(), row, m);
     let r = t_dev.as_ref().map_or(0, DeviceSlice::len) / (q * rows).max(1);
-    let (qi, oi, mi, ri) = (q as i32, o as i32, m as i32, r as i32);
-    let (row_i, row_l, ld) = (row as i32, row as i64, (q * rows) as i32);
+    let (qi, oi, mi, ri) = (as_i32(q)?, as_i32(o)?, as_i32(m)?, as_i32(r)?);
+    let (row_i, row_l, ld) = (as_i32(row)?, as_i64(row)?, as_i32(q * rows)?);
     let stream = gpu.stream();
     let on = r.min(o);
     // The occupied block's S⁰ terms of `from` into the store: its host
@@ -2984,8 +2984,8 @@ fn widened_on_device<'e>(
                 OP_N,
                 OP_N,
                 row_i,
-                on as i32,
-                on as i32,
+                as_i32(on)?,
+                as_i32(on)?,
                 1.0,
                 &part(wide, 0, row * on),
                 row_i,
@@ -3036,7 +3036,7 @@ fn widened_on_device<'e>(
             1.0,
             t_dev,
             ld,
-            q as i64,
+            as_i64(q)?,
             &part(kappa_occ, 0, kappa_occ.len()),
             mi,
             0,
@@ -3060,11 +3060,11 @@ fn widened_on_device<'e>(
             OP_N,
             qi,
             oi,
-            np as i32,
+            as_i32(np)?,
             1.0,
             &up,
             row_i,
-            q as i64,
+            as_i64(q)?,
             &part(kappa_occ, p0, kappa_occ.len() - p0),
             mi,
             0,
@@ -3134,19 +3134,19 @@ fn widened_on_device<'e>(
             OP_N,
             OP_T,
             qi,
-            np as i32,
+            as_i32(np)?,
             oi,
             1.0,
             &part(wide, 0, square),
             row_i,
-            q as i64,
+            as_i64(q)?,
             &part(kappa_occ, p0, kappa_occ.len() - p0),
             mi,
             0,
             0.0,
             &mut v,
             qi,
-            (q * np) as i64,
+            as_i64(q * np)?,
             oi,
         )?;
         end = turn_read!(stream.download(end, &v)?)?;
@@ -3235,7 +3235,7 @@ fn lambda_on_device<'e>(
         gpu.stream().zero(store_dev)?;
         return Ok(end);
     };
-    let (on, row_i) = (store_dev.len(), row as i32);
+    let (on, row_i) = (store_dev.len(), as_i32(row)?);
     let mut at = 0;
     for piece in pieces.iter().flatten() {
         let len = on.saturating_sub(at).min(piece.len());
@@ -3245,7 +3245,7 @@ fn lambda_on_device<'e>(
                 OP_N,
                 OP_N,
                 row_i,
-                (len / row) as i32,
+                as_i32(len / row)?,
                 -0.5,
                 &rows,
                 row_i,

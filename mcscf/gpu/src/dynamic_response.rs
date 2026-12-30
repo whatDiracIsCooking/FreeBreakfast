@@ -48,7 +48,7 @@ use fb_core_gpu::turn_read;
 use crate::dynamic_weights::DynamicWeights;
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::zvector::{self, Solved};
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, home};
 
 /// The GPU the solves and the dots run on: the privileged one.
 const GPU0: usize = 0;
@@ -199,7 +199,7 @@ impl Tenants<'_> {
     ) -> Result<Vec<f64>> {
         let (n, r) = (self.count, self.roots);
         // `Spans::new`'s contract held count (R + 1) within an i32.
-        let (ni, ri) = (n as i32, r as i32);
+        let (ni, ri) = (as_i32(n)?, as_i32(r)?);
         let gpu = held.gpu(GPU0);
         let z = part(z_o, 0, n * r);
         let mut minus_m = part_mut(&mut self.dots, 0, r * r);
@@ -343,7 +343,7 @@ impl Tenants<'_> {
         let block = roots.1.len() / r;
         // `Spans::new`'s contract held count (R + 1), and this one B R,
         // within an i32.
-        let (ni, ri, bi) = (n as i32, r as i32, block as i32);
+        let (ni, ri, bi) = (as_i32(n)?, as_i32(r)?, as_i32(block)?);
         let gpu = held.gpu(GPU0);
         let mut host = home(&mut self.h_dots, "dots");
         host[..r].copy_from_slice(v);

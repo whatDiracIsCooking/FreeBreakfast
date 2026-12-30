@@ -78,7 +78,7 @@ use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum, ResidentScratch}
 use crate::fock::Matrices;
 use crate::orbital_pairs::Pairs;
 use crate::zvector::rotating_pairs;
-use crate::{OP_N, OP_T};
+use crate::{OP_N, OP_T, as_i32, as_i64};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
@@ -507,8 +507,9 @@ fn fock_carry<'r>(
     ),
     beta: f64,
 ) -> impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status + 'r {
-    let (ni, n2, m2) = (n as i32, n * n, m * m);
+    let (n2, m2) = (n * n, m * m);
     move |gpu, run, j, k| {
+        let ni = as_i32(n)?;
         for local in 0..3 * run.len() {
             let x = 3 * (run.start - first) + local;
             gpu.geam(
@@ -564,7 +565,7 @@ fn pair_symmetrized(
     from: &impl DeviceSlice<f64>,
     into: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let (qi, ai) = (q as i32, a as i32);
+    let (qi, ai) = (as_i32(q)?, as_i32(a)?);
     for v in 0..a {
         gpu.geam(
             OP_N,
@@ -981,8 +982,8 @@ impl Tenants<'_> {
         let pairs = Pairs::new(m, nc, a)?;
         let count = pairs.count();
         let n_theta = rotating_pairs(point.weights).filter(|&p| p).count();
-        let (ni, mi, ai, qi) = (n as i32, m as i32, a as i32, q as i32);
-        let (a2i, qai, wmi) = (a2 as i32, (q * a) as i32, (w * m2) as i32);
+        let (ni, mi, ai, qi) = (as_i32(n)?, as_i32(m)?, as_i32(a)?, as_i32(q)?);
+        let (a2i, qai, wmi) = (as_i32(a2)?, as_i32(q * a)?, as_i32(w * m2)?);
         let c = point.c;
         let c_act = part(&c, n * nc, n * a);
         let (gamma, gamma2) = point.rdms;
@@ -1175,7 +1176,7 @@ impl Tenants<'_> {
                         OP_N,
                         OP_N,
                         ni,
-                        nc as i32,
+                        as_i32(nc)?,
                         mi,
                         2.0,
                         &c,
@@ -1287,8 +1288,8 @@ impl Tenants<'_> {
         //    G1 and G2 the symmetrized Γ's columns, from the host.
         let stage = scope!("assembly");
         let (a3, ma) = (a.pow(3), m * a);
-        let (a3i, ma2i, wi) = (a3 as i32, (m * a2) as i32, w as i32);
-        let (square_stride, act_stride) = ((m2 as i64), (ma as i64));
+        let (a3i, ma2i, wi) = (as_i32(a3)?, as_i32(m * a2)?, as_i32(w)?);
+        let (square_stride, act_stride) = (as_i64(m2)?, as_i64(ma)?);
         {
             let gpu = held.gpu(GPU0);
             read(gpu, &mut h_zero[1], &gamma2, a4)?;
@@ -1388,7 +1389,7 @@ impl Tenants<'_> {
                 part(&ppaa, m * nc, ppaa.len() - m * nc),
                 part(&ppaa, nc, ppaa.len() - nc),
             );
-            let pair_stride = (m2 * a) as i64;
+            let pair_stride = as_i64(m2 * a)?;
             for x in 0..w {
                 let tau_act = part(&*tau, x * m2 + m * nc, ma);
                 let mut act_x = part_mut(act, x * ma, ma);
@@ -1422,7 +1423,7 @@ impl Tenants<'_> {
                         1.0,
                         &mut block,
                         ai,
-                        a2 as i64,
+                        as_i64(a2)?,
                         ai,
                     )?;
                     gpu.gemm_strided_batched(
@@ -1441,7 +1442,7 @@ impl Tenants<'_> {
                         1.0,
                         &mut block,
                         ai,
-                        a2 as i64,
+                        as_i64(a2)?,
                         ai,
                     )?;
                 }
@@ -1734,8 +1735,8 @@ impl Tenants<'_> {
         let (n, m, nc, a, q) = (sh.n, sh.m, sh.nc, sh.a, sh.q);
         let (m2, a2, n2) = (m * m, a * a, n * n);
         let w = 3 * atoms.len();
-        let (ni, mi, ai, qi) = (n as i32, m as i32, a as i32, q as i32);
-        let (a2i, qai, wmi) = (a2 as i32, (q * a) as i32, (w * m2) as i32);
+        let (ni, mi, ai, qi) = (as_i32(n)?, as_i32(m)?, as_i32(a)?, as_i32(q)?);
+        let (a2i, qai, wmi) = (as_i32(a2)?, as_i32(q * a)?, as_i32(w * m2)?);
         let c = point.c;
         let c_act = part(&c, n * nc, n * a);
         let (gamma, gamma2) = point.rdms;
@@ -1913,8 +1914,23 @@ impl Tenants<'_> {
             let stride = i64::from(mi * mi);
             for (from, into) in [(&*fi, &mut *fil), (&*fa, &mut *fal)] {
                 gpu.gemm_strided_batched(
-                    OP_N, OP_N, mi, mi, mi, 1.0, from, mi, stride, &kappa, mi, 0, 0.0, into, mi,
-                    stride, w as i32,
+                    OP_N,
+                    OP_N,
+                    mi,
+                    mi,
+                    mi,
+                    1.0,
+                    from,
+                    mi,
+                    stride,
+                    &kappa,
+                    mi,
+                    0,
+                    0.0,
+                    into,
+                    mi,
+                    stride,
+                    as_i32(w)?,
                 )?;
             }
         }
@@ -1940,7 +1956,7 @@ impl Tenants<'_> {
                 part(&c, n * columns, n * k),
                 part(c_rot, n * columns, n * k),
             );
-            let (nk, ki, active) = (n * k, k as i32, columns == nc);
+            let (nk, ki, active) = (n * k, as_i32(k)?, columns == nc);
             let (mut lefts, mut rights) = split_at_mut(&mut *factor, 2 * nk);
             {
                 let gpu = held.gpu(GPU0);

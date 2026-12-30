@@ -83,7 +83,7 @@ use fb_recipes::Parity;
 
 use crate::gradient::{MoAdjoint, whole};
 use crate::hessian_explicit::atom_functions;
-use crate::{OP_N, OP_T, RIGHT, home};
+use crate::{OP_N, OP_T, RIGHT, as_i32, as_i64, home};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
@@ -382,7 +382,7 @@ impl Metric<'_> {
         column: &mut PartMut<'_, f64>,
     ) -> Status {
         let q = self.q;
-        let qi = q as i32;
+        let qi = as_i32(q)?;
         fb_recipes::trsm(
             gpu,
             LEFT,
@@ -421,11 +421,11 @@ impl Metric<'_> {
             let rows = q * f.len();
             gpu.gemv(
                 OP_T,
-                rows as i32,
+                as_i32(rows)?,
                 3,
                 1.0,
                 &part(&self.m1t, q * f.start, 2 * q * q + rows),
-                (q * q) as i32,
+                as_i32(q * q)?,
                 &part(sym, q * f.start, rows),
                 0.0,
                 &mut part_mut(column, 3 * atom, 3),
@@ -573,8 +573,8 @@ impl Tenants<'_> {
             (whole(half), whole(ao_dev), whole(d_ao), whole(w_ao));
         let mut products = whole(products);
         // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, mi, qi, nxi) = (n as i32, m as i32, q as i32, nx as i32);
-        let (mmi, qmi) = (mm as i32, (q * m) as i32);
+        let (ni, mi, qi, nxi) = (as_i32(n)?, as_i32(m)?, as_i32(q)?, as_i32(nx)?);
+        let (mmi, qmi) = (as_i32(mm)?, as_i32(q * m)?);
         let functions = atom_functions(bases.1);
         let mut io = home(h_io, "copies'");
 
@@ -805,14 +805,14 @@ impl Tenants<'_> {
                     1.0,
                     &b,
                     qi,
-                    (q * m) as i64,
+                    as_i64(q * m)?,
                     &tau_y,
                     mi,
                     0,
                     0.0,
                     &mut y,
                     qi,
-                    (q * m) as i64,
+                    as_i64(q * m)?,
                     mi,
                 )?;
                 let mut v_y = part_mut(&mut stack, at * mm, mm);

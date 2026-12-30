@@ -52,12 +52,6 @@
 
 #![forbid(unsafe_code)]
 #![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    reason = "style milestone: casts not yet converted"
-)]
-#![expect(
     clippy::too_long_first_doc_paragraph,
     reason = "style milestone: not yet converted"
 )]
@@ -97,7 +91,23 @@ pub mod transport;
 pub mod zeta_terms;
 pub mod zvector;
 
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{OP_N, OP_T, PartMut, RIGHT, split_at_mut};
+
+/// `x` as a BLAS dimension or increment.
+pub(crate) fn as_i32(x: usize) -> Result<i32> {
+    i32::try_from(x).map_err(|_| Error::unsupported(format!("an extent of {x} is past BLAS's i32")))
+}
+
+/// A BLAS extent `x` back as a length.
+pub(crate) fn as_usize(x: i32) -> Result<usize> {
+    usize::try_from(x).map_err(|_| Error::unsupported(format!("an extent of {x} is negative")))
+}
+
+/// `x` as a batched call's stride.
+pub(crate) fn as_i64(x: usize) -> Result<i64> {
+    i64::try_from(x).map_err(|_| Error::unsupported(format!("a stride of {x} is past BLAS's i64")))
+}
 
 /// Take a host end home: a tenants' host end is `None` once a read has
 /// failed, which took it with it.

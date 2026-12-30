@@ -91,7 +91,7 @@ use fb_integrals_host::v_potential_en_cubic::potential_en_cubic_into;
 
 use crate::gradient::{self, whole};
 use crate::hessian_explicit::atom_functions;
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, as_i64, home};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
@@ -602,9 +602,9 @@ fn gauge(
     e: Extents,
 ) -> Status {
     let Extents { q, o2, blk, .. } = e;
-    let (qi, o2i) = (q as i32, o2 as i32);
+    let (qi, o2i) = (as_i32(q)?, as_i32(o2)?);
     let s = run.len();
-    let cols = (3 * s * o2) as i32;
+    let cols = as_i32(3 * s * o2)?;
     let mut t = part_mut(term, 0, 3 * s * blk);
     gpu.stream().zero(&mut t)?;
     for atom in run.clone() {
@@ -612,7 +612,7 @@ fn gauge(
         if pa.is_empty() {
             continue;
         }
-        let qai = pa.len() as i32;
+        let qai = as_i32(pa.len())?;
         for k in 0..3 {
             let at = (3 * (atom - run.start) + k) * blk;
             let m1k = part(m1, k * q * q + pa.start, q * q - pa.start);
@@ -672,8 +672,8 @@ fn gram_add(
     e: Extents,
 ) -> Status {
     let Extents { q, o2, blk, n3 } = e;
-    let (qi, o2i, n3i) = (q as i32, o2 as i32, n3 as i32);
-    let blkl = blk as i64;
+    let (qi, o2i, n3i) = (as_i32(q)?, as_i32(o2)?, as_i32(n3)?);
+    let blkl = as_i64(blk)?;
     for k in 0..3 {
         let m1k = part(m1, k * q * q, q * q);
         gpu.gemm_strided_batched(
@@ -686,7 +686,7 @@ fn gram_add(
             if pa.is_empty() {
                 continue;
             }
-            let (off, kk) = (o2 * pa.start, (o2 * pa.len()) as i32);
+            let (off, kk) = (o2 * pa.start, as_i32(o2 * pa.len())?);
             let len = n3 * blk - off;
             let mut gz = part_mut(gram, (3 * atom + k) * n3 * n3, n3 * n3);
             for (left, right) in [(st, &*mc), (&*ms, ct)] {
@@ -698,9 +698,9 @@ fn gram_add(
                     kk,
                     -1.0,
                     &part(left, off, len),
-                    blk as i32,
+                    as_i32(blk)?,
                     &part(right, off, len),
-                    blk as i32,
+                    as_i32(blk)?,
                     1.0,
                     &mut gz,
                     n3i,
@@ -814,8 +814,8 @@ impl Tenants<'_> {
         let (nc, o, n3) = (n_core, n_core + a, 3 * atoms);
         let e = Extents::new(q, o, n3);
         let (o2, n33, blk) = (e.o2, n3.pow(3), e.blk);
-        let (qi, o2i, n3i) = (q as i32, o2 as i32, n3 as i32);
-        let (blkl, q2l) = (blk as i64, (q * q) as i64);
+        let (qi, o2i, n3i) = (as_i32(q)?, as_i32(o2)?, as_i32(n3)?);
+        let (blkl, q2l) = (as_i64(blk)?, as_i64(q * q)?);
         let Tenants {
             factor,
             tile,
@@ -1067,10 +1067,16 @@ impl Tenants<'_> {
         let (nc, o, n3) = (n_core, n_core + a, 3 * atoms);
         let e = Extents::new(q, o, n3);
         let (o2, n33, blk) = (e.o2, n3.pow(3), e.blk);
-        let (ni, mi, qi, ai, ci, oi) =
-            (n as i32, m as i32, q as i32, a as i32, nc as i32, o as i32);
-        let (o2i, n3i) = (o2 as i32, n3 as i32);
-        let (blkl, q2l) = (blk as i64, (q * q) as i64);
+        let (ni, mi, qi, ai, ci, oi) = (
+            as_i32(n)?,
+            as_i32(m)?,
+            as_i32(q)?,
+            as_i32(a)?,
+            as_i32(nc)?,
+            as_i32(o)?,
+        );
+        let (o2i, n3i) = (as_i32(o2)?, as_i32(n3)?);
+        let (blkl, q2l) = (as_i64(blk)?, as_i64(q * q)?);
         let rdms = (gamma, gamma2, 1.0);
         let Tenants {
             factor,
