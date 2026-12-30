@@ -30,7 +30,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::scope;
 
-use super::sijrs_second_at_trace;
+use super::{Scratch, TraceLine, sijrs_second_at_trace};
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::{Held, HeldField, matrices_len, transition_matrices_len};
@@ -323,13 +323,21 @@ where
     sijrs_second_at_trace(
         gpu,
         counts,
-        (blocks, &pairs[0]),
-        ((first.0, &first.1[0]), (second.0, &second.1[0])),
-        (batch, trace),
+        &TraceLine {
+            blocks,
+            inputs: &pairs[0],
+            first: (first.0, &first.1[0]),
+            second: (second.0, &second.1[0]),
+            batch,
+            trace,
+        },
         &mut bars[0],
-        (lambda, frozen),
-        host,
-        &mut work,
+        Scratch {
+            lambda,
+            frozen,
+            host,
+            work: &mut work,
+        },
     )?;
     Ok(())
 }

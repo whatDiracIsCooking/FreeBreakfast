@@ -58,7 +58,9 @@
 use std::ops::DerefMut;
 
 use fb_core::error_handling::Result;
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, split_at_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, PartMut, split_at_mut,
+};
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
@@ -77,45 +79,80 @@ pub use self::sc::{
     QdSecondEmpty, sc_effective_hamiltonian_second, sc_effective_hamiltonian_second_scratch,
 };
 
-/// Sijrs's second line tangent along `line` at weight `trace`, which reads
-/// no RDM: [`class_energy_second`]'s bars onto a Λ and orbital energies of
-/// its own in `work`, then taken at the trace onto `shared`'s and
-/// `lambda`; none where the class has no perturber.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "class_energy_second's, the trace and the shared set in its bars' place"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the line's two tangents, as class_energy_second takes them"
-)]
+/// What a pass of the line takes beside its bars: Λ with its frozen count,
+/// the pinned host end and the device scratch.
+struct Scratch<'a, 's, L, H> {
+    /// Λ's bars, in Λ's layout.
+    lambda: &'a mut L,
+    /// The frozen orbitals before the correlated frame.
+    frozen: usize,
+    /// The pinned host end.
+    host: &'a mut Option<H>,
+    /// The device scratch the passes take in turn.
+    work: &'a mut PartMut<'s, f64>,
+}
+
+impl<'s, L, H> Scratch<'_, 's, L, H> {
+    /// Lends the four to one stage, to be taken again after it.
+    fn lend(&mut self) -> Scratch<'_, 's, L, H> {
+        Scratch {
+            lambda: &mut *self.lambda,
+            frozen: self.frozen,
+            host: &mut *self.host,
+            work: &mut *self.work,
+        }
+    }
+}
+
+/// Sijrs's line: the point, its first and second tangents, the batch and
+/// the weight tr W.
+struct TraceLine<'a, B, D> {
+    /// The point's MO blocks.
+    blocks: &'a MoBlocks<B>,
+    /// The point's inputs, the first entry's.
+    inputs: &'a EnergyInputs<'a>,
+    /// The first tangent, as [`class_energy_second`] takes it.
+    first: (&'a MoBlocks<D>, &'a EnergyInputs<'a>),
+    /// The second tangent, as the first.
+    second: (&'a MoBlocks<D>, &'a EnergyInputs<'a>),
+    /// The batch every walk takes.
+    batch: Batch,
+    /// tr W.
+    trace: f64,
+}
+
+/// Sijrs's second line tangent along `line` at its weight, which reads no
+/// RDM: [`class_energy_second`]'s bars onto a Λ and orbital energies of its
+/// own in `scratch`'s device end, then taken at the trace onto `shared`'s
+/// and `scratch`'s Λ; none where the class has no perturber.
 #[expect(
     clippy::disallowed_macros,
     reason = "the orbital energies' bars at tr W, a double an orbital"
 )]
 #[track_caller]
-fn sijrs_second_at_trace<D, H>(
+fn sijrs_second_at_trace<B, D, L, H>(
     gpu: &GpuResources,
     counts: &Counts,
-    (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
-    line: (
-        (&MoBlocks<D>, &EnergyInputs<'_>),
-        (&MoBlocks<D>, &EnergyInputs<'_>),
-    ),
-    (batch, trace): (Batch, f64),
+    line: &TraceLine<'_, B, D>,
     shared: &mut EnergyBars<'_>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
-    host: &mut Option<H>,
-    work: &mut impl DeviceSliceMut<f64>,
+    scratch: Scratch<'_, '_, L, H>,
 ) -> Result<ClassEnergy>
 where
+    B: DeviceSlice<f64>,
     D: DeviceSlice<f64>,
+    L: DeviceSliceMut<f64>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
     if !walked(Class::Sijrs, counts) {
         return Ok(ClassEnergy::none());
     }
     let _sijrs = scope!("sijrs");
+    let Scratch {
+        lambda,
+        frozen,
+        host,
+        work,
+    } = scratch;
     let (mut own_lambda, mut rest) = split_at_mut(work, lambda.len());
     gpu.stream().zero(&mut own_lambda)?;
     let (mut e_core, mut e_virt) = (vec![0.0; counts.core], vec![0.0; counts.virt]);
@@ -137,10 +174,10 @@ where
         gpu,
         Class::Sijrs,
         counts,
-        blocks,
-        inputs,
-        line,
-        batch,
+        line.blocks,
+        line.inputs,
+        (line.first, line.second),
+        line.batch,
         &mut on,
         (&mut own_lambda, frozen),
         host,
@@ -149,16 +186,16 @@ where
     let whole = Block::whole(&[lambda.len()]);
     permute(
         gpu,
-        trace,
+        line.trace,
         (&own_lambda, &whole),
         1.0,
         (&mut *lambda, &whole),
     )?;
     for (to, v) in shared.e_core.iter_mut().zip(&e_core) {
-        *to += trace * v;
+        *to += line.trace * v;
     }
     for (to, v) in shared.e_virt.iter_mut().zip(&e_virt) {
-        *to += trace * v;
+        *to += line.trace * v;
     }
     Ok(sijrs)
 }

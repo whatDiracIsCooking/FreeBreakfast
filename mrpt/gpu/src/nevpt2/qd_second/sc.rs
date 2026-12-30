@@ -37,25 +37,22 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, split_at_mut,
 };
-use fb_core_gpu::scope;
 
-use super::jets::{amplitudes, finish};
-use super::sijrs_second_at_trace;
+use super::jets::amplitudes;
+use super::{Scratch, TraceLine, sijrs_second_at_trace};
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
-use crate::nevpt2::qd::{eight, states};
-use crate::nevpt2::qd_adjoint::off_diagonal;
-use crate::nevpt2::qd_hvp::{ZERO, pair_rungs_into, with_pair};
-use crate::nevpt2::sc::{ClassEnergies, ClassEnergy, EnergyInputs, perturbers, walked};
-use crate::nevpt2::sc_adjoint::{
-    EnergyBars, Report, Seed, fixed, joined, reverse_into, transition_len,
-};
-use crate::nevpt2::sc_hvp::{
-    LINE, class_energies_hvp_scratch, line_step, moved, shift, shifted_lens,
-};
-use crate::nevpt2::sc_second::{Jet, Stencil, combine, guarded, lin, second_scratch, walk};
+use crate::nevpt2::qd::states;
+use crate::nevpt2::sc::{ClassEnergies, EnergyInputs, perturbers, walked};
+use crate::nevpt2::sc_adjoint::{EnergyBars, transition_len};
+use crate::nevpt2::sc_hvp::{class_energies_hvp_scratch, shifted_lens};
+use crate::nevpt2::sc_second::{Jet, second_scratch};
+
+mod stages;
+
+use self::stages::{SecondLine, Tenants};
 
 const WHO: &str = "nevpt2::sc_effective_hamiltonian_second";
 
@@ -193,21 +190,11 @@ pub struct QdSecondEmpty {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "sc_effective_hamiltonian_hvp's, the line in the directions' place"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the base reads, the kets' jets, the pairs, the kets' tangents and Sijrs, in order"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the line's two tangents, each as sc_effective_hamiltonian_hvp's direction"
-)]
-#[expect(
-    clippy::disallowed_methods,
-    clippy::disallowed_macros,
-    reason = "the call's few n- and class-long lists of reads, jets and multipliers, a double a \
-              perturber, as the reverse's own finish"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn sc_effective_hamiltonian_second<
@@ -245,9 +232,7 @@ pub fn sc_effective_hamiltonian_second<
             bars.len()
         )));
     }
-    let act = counts.act;
-    let (n2, n4) = (act * act, act.pow(4));
-    let pair_len = transition_len(act);
+    let pair_len = transition_len(counts.act);
     if scratch.len() < pair_len + lambda.len() {
         return Err(Error::config(format!(
             "{WHO}: the scratch is {} doubles, under one pair's {pair_len} transition bars and \
@@ -258,161 +243,47 @@ pub fn sc_effective_hamiltonian_second<
     }
     let (mut pair_bars, mut work) = split_at_mut(scratch, pair_len);
     let lens = shifted_lens(counts);
-    let at = |i: usize, j: usize| i * n + j;
     let finished: Vec<Class> = Class::ALL
         .iter()
         .copied()
         .filter(|&c| c != Class::Sijrs && walked(c, counts))
         .collect();
     let sizes: Vec<usize> = finished.iter().map(|&c| perturbers(c, counts)).collect();
-    let copy = |r: &Report| Report {
-        norm: r.norm.clone(),
-        h: r.h.clone(),
-        delta: r.delta.clone(),
-        eta: r.eta,
+    let run = SecondLine {
+        gpu,
+        counts,
+        blocks,
+        pairs,
+        w,
+        batch,
+        first,
+        second,
+        n,
+        finished: &finished,
+        sizes: &sizes,
+        lens: &lens,
     };
-    let zero = |base: &Report| Report {
-        norm: vec![0.0; base.norm.len()],
-        h: vec![0.0; base.norm.len()],
-        delta: vec![0.0; base.norm.len()],
-        eta: base.eta.map(|_| (0.0, 0.0)),
+    let mut tenants = Tenants {
+        bars,
+        pair_bars: &mut pair_bars,
+        scratch: Scratch {
+            lambda,
+            frozen,
+            host,
+            work: &mut work,
+        },
     };
 
     // The base reads: each ket's own tables and each ordered pair's norms,
     // at zero multipliers.
-    let mut own: Vec<Vec<Report>> = Vec::with_capacity(n);
-    for j in 0..n {
-        let _ket = scope!("ket reads");
-        let (head, rest) = bars.split_at_mut(1);
-        let mut on = joined(&mut head[0], j.checked_sub(1).map(|r| &mut rest[r]));
-        let mut reads = Vec::with_capacity(finished.len());
-        for &class in &finished {
-            reads.push(fixed(
-                gpu,
-                class,
-                counts,
-                blocks,
-                &pairs[at(j, j)],
-                batch,
-                ZERO,
-                &mut on,
-                (&mut *lambda, frozen),
-                host,
-                &mut work,
-            )?);
-        }
-        own.push(reads);
-    }
-    // Each ordered pair's T and its tangent and second tangent, per class.
-    let mut norms: Vec<[Vec<Vec<f64>>; 3]> = (0..n * n).map(|_| Default::default()).collect();
-    for (bra, ket) in off_diagonal(n) {
-        let _pair = scope!("pair reads");
-        let got = with_pair(&mut bars[0], &mut pair_bars, act, |on| {
-            let mut out = Vec::with_capacity(finished.len());
-            for (&class, &count) in finished.iter().zip(&sizes) {
-                let mut t = vec![0.0; count];
-                reverse_into(
-                    gpu,
-                    class,
-                    counts,
-                    blocks,
-                    (&pairs[at(bra, ket)], &mut t),
-                    batch,
-                    Seed::Transition(&[]),
-                    on,
-                    (&mut *lambda, frozen),
-                    host,
-                    &mut work,
-                )?;
-                out.push(t);
-            }
-            Ok(out)
-        })?;
-        norms[at(bra, ket)] = [
-            got,
-            sizes.iter().map(|&c| vec![0.0; c]).collect(),
-            sizes.iter().map(|&c| vec![0.0; c]).collect(),
-        ];
-    }
-    // τ's jet of ket j's class x: W_jj N + Σ_{i≠j} W_ij T̄_ij over the
-    // orders `k` of its tables given so far.
-    let tau = |j: usize, x: usize, jets: &[Report; 3], norms: &[[Vec<Vec<f64>>; 3]]| {
-        (0..sizes[x])
-            .map(|t| {
-                std::array::from_fn::<f64, 3, _>(|k| {
-                    let mut v = w[at(j, j)] * jets[k].norm[t];
-                    for i in (0..n).filter(|&i| i != j) {
-                        v += w[at(i, j)]
-                            * 0.5
-                            * (norms[at(i, j)][k][x][t] + norms[at(j, i)][k][x][t]);
-                    }
-                    v
-                })
-            })
-            .collect::<Vec<Jet>>()
-    };
-
+    let own = run.ket_reads(&mut tenants)?;
+    let mut norms = run.pair_reads(&mut tenants)?;
     // Each ket's shifted own passes at its base multipliers: Ḟ and ∂²F along
     // ẋ by the even stencil, ∂_ẍ F along ẍ by the odd one; its c's jet.
-    let mut jets: Vec<Vec<[Report; 3]>> = Vec::with_capacity(n);
-    let mut steps = Vec::with_capacity(n);
-    for j in 0..n {
-        let _ket = scope!("ket shifted");
-        let point = (blocks, &pairs[at(j, j)]);
-        let (along1, along2) = (
-            (first.0, &first.1[at(j, j)]),
-            (second.0, &second.1[at(j, j)]),
-        );
-        let s1 = line_step(gpu, point, along1, false, host, &mut work)?;
-        let s2 = line_step(gpu, point, along2, false, host, &mut work)?;
-        let (head, rest) = bars.split_at_mut(1);
-        let mut on = joined(&mut head[0], j.checked_sub(1).map(|r| &mut rest[r]));
-        let mut ket = Vec::with_capacity(finished.len());
-        for (x, &class) in finished.iter().enumerate() {
-            let base = &own[j][x];
-            let mut ket_jets = [copy(base), zero(base), zero(base)];
-            let m = finish(&ket_jets, &tau(j, x, &ket_jets, &norms), w[at(j, j)])[0].clone();
-            let [_, dot, ddot] = &mut ket_jets;
-            if let Some(s) = s1 {
-                let reads = walk(
-                    gpu,
-                    class,
-                    counts,
-                    point,
-                    along1,
-                    (batch, s, Stencil::Even),
-                    &m,
-                    &mut on,
-                    (&mut *lambda, frozen),
-                    host,
-                    &mut work,
-                )?;
-                combine(class, base, &reads, s, Stencil::Odd, dot)?;
-                combine(class, base, &reads, s, Stencil::Even, ddot)?;
-            }
-            if let Some(s) = s2 {
-                let reads = walk(
-                    gpu,
-                    class,
-                    counts,
-                    point,
-                    along2,
-                    (batch, s, Stencil::Odd),
-                    &m,
-                    &mut on,
-                    (&mut *lambda, frozen),
-                    host,
-                    &mut work,
-                )?;
-                combine(class, base, &reads, s, Stencil::Odd, ddot)?;
-            }
-            ket.push(ket_jets);
-        }
-        jets.push(ket);
-        steps.push(s1);
-    }
+    let kets = run.ket_shifted(&own, &norms, &mut tenants)?;
     // Each ket's amplitudes' jet, per class.
-    let c: Vec<Vec<Vec<Jet>>> = jets
+    let c: Vec<Vec<Vec<Jet>>> = kets
+        .jets
         .iter()
         .map(|ket| ket.iter().map(amplitudes).collect())
         .collect();
@@ -420,284 +291,34 @@ pub fn sc_effective_hamiltonian_second<
     // Each ordered pair: along ẋ at 2Ḃ, which reads Ṫ and ∂²T; along ẋ at B
     // by the even stencil; along ẍ at B, which reads ∂_ẍ T; its base pass
     // at B̈ and the centre times B; its transition bars handed over.
-    for (bra, ket) in off_diagonal(n) {
-        let _pair = scope!("pair second");
-        let entry = &pairs[at(bra, ket)];
-        let (along1, along2) = (
-            (first.0, &first.1[at(bra, ket)]),
-            (second.0, &second.1[at(bra, ket)]),
-        );
-        let s1 = line_step(gpu, (blocks, entry), along1, false, host, &mut work)?;
-        let s2 = line_step(gpu, (blocks, entry), along2, false, host, &mut work)?;
-        gpu.stream().zero(&mut pair_bars)?;
-        let (base_t, rest) = norms[at(bra, ket)].split_at_mut(1);
-        let (t_dot, t_ddot) = rest.split_at_mut(1);
-        with_pair(&mut bars[0], &mut pair_bars, act, |on| {
-            for (x, (&class, &count)) in finished.iter().zip(&sizes).enumerate() {
-                // B's jet, ½ (W_{bra ket} c^ket + W_{ket bra} c^bra).
-                let b: Vec<Jet> = (0..count)
-                    .map(|t| {
-                        lin(
-                            c[ket][x][t],
-                            0.5 * w[at(bra, ket)],
-                            c[bra][x][t],
-                            0.5 * w[at(ket, bra)],
-                        )
-                    })
-                    .collect();
-                let order = |k: usize| -> Vec<f64> { b.iter().map(|j| j[k]).collect() };
-                let (mut read, mut scaled) = (vec![0.0; count], vec![0.0; count]);
-                let mut centre = 0.0;
-                if let Some(s) = s1 {
-                    let twice: Vec<f64> = b.iter().map(|j| 2.0 * j[1]).collect();
-                    pair_rungs_into(
-                        gpu,
-                        (class, counts, batch, &lens),
-                        (blocks, entry),
-                        (along1, s),
-                        &twice,
-                        (
-                            &mut t_dot[0][x][..],
-                            Some((&base_t[0][x][..], &mut t_ddot[0][x][..])),
-                        ),
-                        (&mut read, &mut scaled),
-                        on,
-                        (&mut *lambda, frozen),
-                        host,
-                        &mut work,
-                    )?;
-                    pair_even(
-                        gpu,
-                        (class, counts, batch, &lens),
-                        (blocks, entry),
-                        (along1, s),
-                        (&order(0), &mut scaled),
-                        on,
-                        (&mut *lambda, frozen),
-                        host,
-                        &mut work,
-                    )?;
-                    centre = Stencil::centre(s);
-                }
-                if let Some(s) = s2 {
-                    pair_rungs_into(
-                        gpu,
-                        (class, counts, batch, &lens),
-                        (blocks, entry),
-                        (along2, s),
-                        &order(0),
-                        (&mut t_ddot[0][x][..], None),
-                        (&mut read, &mut scaled),
-                        on,
-                        (&mut *lambda, frozen),
-                        host,
-                        &mut work,
-                    )?;
-                }
-                let seed: Vec<f64> = b.iter().map(|j| j[2] + centre * j[0]).collect();
-                reverse_into(
-                    gpu,
-                    class,
-                    counts,
-                    blocks,
-                    (entry, &mut []),
-                    batch,
-                    Seed::Transition(&seed),
-                    on,
-                    (&mut *lambda, frozen),
-                    host,
-                    &mut work,
-                )?;
-            }
-            Ok(())
-        })?;
-        transition(
-            bra,
-            ket,
-            [
-                part(&pair_bars, 0, n2),
-                part(&pair_bars, n2, n4),
-                part(&pair_bars, n2 + n4, pair_len - n2 - n4),
-            ],
-        )?;
-    }
+    run.pair_second(&c, &mut norms, &mut transition, &mut tenants)?;
 
     // Each ket's passes along ẋ at 2ṁ and its base pass at m̈ and the
     // centre times m.
-    for j in 0..n {
-        let _ket = scope!("ket second");
-        let point = (blocks, &pairs[at(j, j)]);
-        let along1 = (first.0, &first.1[at(j, j)]);
-        let (head, rest) = bars.split_at_mut(1);
-        let mut on = joined(&mut head[0], j.checked_sub(1).map(|r| &mut rest[r]));
-        for (x, &class) in finished.iter().enumerate() {
-            let m = finish(&jets[j][x], &tau(j, x, &jets[j][x], &norms), w[at(j, j)]);
-            let mut seed = m[2].clone();
-            if let Some(s) = steps[j] {
-                walk(
-                    gpu,
-                    class,
-                    counts,
-                    point,
-                    along1,
-                    (batch, s, Stencil::Odd),
-                    &m[1].scaled(2.0),
-                    &mut on,
-                    (&mut *lambda, frozen),
-                    host,
-                    &mut work,
-                )?;
-                seed.add(&m[0], Stencil::centre(s));
-            }
-            fixed(
-                gpu,
-                class,
-                counts,
-                blocks,
-                &pairs[at(j, j)],
-                batch,
-                Seed::Fixed {
-                    p: &seed.p,
-                    q: &seed.q,
-                    r: &seed.r,
-                    eta: seed.eta,
-                    one: None,
-                },
-                &mut on,
-                (&mut *lambda, frozen),
-                host,
-                &mut work,
-            )?;
-        }
-    }
+    run.ket_second(&kets, &norms, &mut tenants)?;
 
     // Sijrs, which reads no RDM, at tr W.
-    let trace: f64 = (0..n).map(|j| w[at(j, j)]).sum();
+    let trace: f64 = (0..n).map(|j| w[j * n + j]).sum();
     let sijrs = sijrs_second_at_trace(
         gpu,
         counts,
-        (blocks, &pairs[0]),
-        ((first.0, &first.1[0]), (second.0, &second.1[0])),
-        (batch, trace),
-        &mut bars[0],
-        (&mut *lambda, frozen),
-        host,
-        &mut work,
+        &TraceLine {
+            blocks,
+            inputs: &pairs[0],
+            first: (first.0, &first.1[0]),
+            second: (second.0, &second.1[0]),
+            batch,
+            trace,
+        },
+        &mut tenants.bars[0],
+        tenants.scratch.lend(),
     )?;
 
     // The empty perturbers' report.
-    let mut report = QdSecondEmpty {
-        kets: vec![Vec::new(); n],
-        couplings: Vec::new(),
-    };
-    for j in 0..n {
-        for (x, &class) in finished.iter().enumerate() {
-            let [base, _, ddot] = &jets[j][x];
-            for t in (0..sizes[x]).filter(|&t| guarded(base, t)) {
-                report.kets[j].push((class, t, ddot.norm[t]));
-                for i in (0..n).filter(|&i| i != j && !guarded(&jets[i][x][0], t)) {
-                    let t_bar = 0.5 * (norms[at(i, j)][1][x][t] + norms[at(j, i)][1][x][t]);
-                    report.couplings.push((i, j, class, t, t_bar));
-                }
-            }
-        }
-    }
+    let report = run.empty(&kets.jets, &norms);
 
     // The elements, from the base reads: the diagonal's Σ N c, the
     // couplings' Σ T̄ c of their ket.
-    let mut out = Vec::with_capacity(n * n);
-    for i in 0..n {
-        for j in 0..n {
-            let mut classes = Vec::with_capacity(Class::ALL.len());
-            for &class in &Class::ALL {
-                if class == Class::Sijrs {
-                    classes.push(if i == j {
-                        sijrs.clone()
-                    } else {
-                        ClassEnergy::none()
-                    });
-                    continue;
-                }
-                let Some(x) = finished.iter().position(|&f| f == class) else {
-                    classes.push(ClassEnergy::none());
-                    continue;
-                };
-                let cs = c[j][x].iter().map(|jet| jet[0]);
-                let t: Vec<f64> = if i == j {
-                    own[j][x].norm.clone()
-                } else {
-                    (norms[at(i, j)][0][x].iter())
-                        .zip(&norms[at(j, i)][0][x])
-                        .map(|(a, b)| 0.5 * (a + b))
-                        .collect()
-                };
-                classes.push(ClassEnergy {
-                    norm: t.iter().sum(),
-                    energy: t.iter().zip(cs.clone()).map(|(t, c)| t * c).sum(),
-                    amplitudes: if i == j { cs.collect() } else { Vec::new() },
-                });
-            }
-            out.push(eight(classes)?);
-        }
-    }
+    let out = run.elements(&own, &norms, &c, &sijrs)?;
     Ok((out, report))
-}
-
-/// One ordered pair's six shifted norm passes of `class` along `along` at
-/// the step `s`, each seeded with `bar` at its rung's even-stencil weight
-/// (the module's "The three terms"), over the pair's `entry` at `blocks`,
-/// its seed scaled into `scaled` (at least `bar`'s length); the stencil's
-/// centre is the caller's.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the walk, the pair, the line, the seed and the reverse's"
-)]
-#[track_caller]
-fn pair_even<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    (class, counts, batch, lens): (Class, &Counts, Batch, &[usize; 15]),
-    (blocks, entry): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
-    (along, s): ((&MoBlocks<D>, &EnergyInputs<'_>), f64),
-    (bar, scaled): (&[f64], &mut [f64]),
-    on: &mut EnergyBars<'_>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
-    host: &mut Option<H>,
-    work: &mut PartMut<'_, f64>,
-) -> Status {
-    let (mut held, mut rest) = split_at_mut(work, lens.iter().sum());
-    let line = [(along, 1.0)];
-    for (k, weight) in LINE {
-        for sign in [1.0, -1.0] {
-            let t = sign * k * s;
-            let coefficient = Stencil::Even.coefficient(sign, k, weight, s);
-            for (to, b) in scaled.iter_mut().zip(bar) {
-                *to = coefficient * b;
-            }
-            let e_core = moved(entry.e_core, &line, t, |d| d.e_core);
-            let e_virt = moved(entry.e_virt, &line, t, |d| d.e_virt);
-            let (at_inputs, at_blocks) = shift(
-                gpu,
-                lens,
-                (blocks, entry),
-                &line,
-                t,
-                &mut held,
-                (&e_core, &e_virt),
-            )?;
-            reverse_into(
-                gpu,
-                class,
-                counts,
-                &at_blocks,
-                (&at_inputs, &mut []),
-                batch,
-                Seed::Transition(&scaled[..bar.len()]),
-                on,
-                (&mut *lambda, frozen),
-                host,
-                &mut rest,
-            )?;
-        }
-    }
-    Ok(())
 }
