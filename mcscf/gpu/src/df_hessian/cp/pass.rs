@@ -10,7 +10,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
 
-use super::super::sa::FIELD_TERMS;
+use super::super::sa::{FIELD_TERMS, OperatorAt, OperatorTerms};
 use super::super::{GPU0, Sa, g_lambda};
 use super::{CpInputs, CpOutput, CpTenants, Mode};
 #[cfg(doc)]
@@ -297,21 +297,33 @@ pub(crate) fn cp_pass(
                 first(sa.first_derivatives());
             }
             sa.operator_terms(
-                manager,
-                (dims, (basis, aux)),
-                (pool, origin, n_atom),
-                held,
-                (&z.z_o, &z.z_c, z.theta),
-                (
+                &OperatorAt {
+                    manager,
+                    dims,
+                    basis,
+                    aux,
+                    pool,
+                    origin,
+                    n_atom,
+                    z_o: z.z_o,
+                    z_c: z.z_c,
+                    theta: z.theta,
                     c,
                     h,
-                    strings,
-                    part(&vectors, 0, dim * r),
-                    (one_hot, Rotations::Every),
-                ),
-                (&lambda, out.columns),
-                &rhs,
-                (lxl, third, &mut []),
+                    sets: strings,
+                    roots: part(&vectors, 0, dim * r),
+                    weights: one_hot,
+                    rotations: Rotations::Every,
+                    lambda: &lambda,
+                    k: out.columns,
+                    rhs: &rhs,
+                },
+                held,
+                OperatorTerms {
+                    lxl,
+                    third,
+                    lxf: &mut [],
+                },
                 None,
             )?;
         } else if let (Some(cubic), Some(sa), false) = (cubic.as_mut(), sa.as_mut(), solving) {
@@ -439,21 +451,33 @@ pub(crate) fn cp_pass(
                     first(sa.first_derivatives());
                 }
                 sa.operator_terms(
-                    manager,
-                    (dims, (basis, aux)),
-                    (pool, origin, n_atom),
-                    held,
-                    (&z.z_o, &z.z_c, z.theta),
-                    (
+                    &OperatorAt {
+                        manager,
+                        dims,
+                        basis,
+                        aux,
+                        pool,
+                        origin,
+                        n_atom,
+                        z_o: z.z_o,
+                        z_c: z.z_c,
+                        theta: z.theta,
                         c,
                         h,
-                        strings,
-                        part(&vectors, 0, dim * r),
-                        (weights, Rotations::Unequal),
-                    ),
-                    (&lambda, out.columns),
-                    &rhs,
-                    (&mut [], &mut [], &mut []),
+                        sets: strings,
+                        roots: part(&vectors, 0, dim * r),
+                        weights,
+                        rotations: Rotations::Unequal,
+                        lambda: &lambda,
+                        k: out.columns,
+                        rhs: &rhs,
+                    },
+                    held,
+                    OperatorTerms {
+                        lxl: &mut [],
+                        third: &mut [],
+                        lxf: &mut [],
+                    },
                     Some(&mut cubic.b),
                 )?;
             }
@@ -656,21 +680,29 @@ pub(crate) fn cp_pass(
         first(sa.first_derivatives());
     }
     sa.operator_terms(
-        manager,
-        (dims, (basis, aux)),
-        (pool, origin, n_atom),
-        held,
-        (&z.z_o, &z.z_c, z.theta),
-        (
+        &OperatorAt {
+            manager,
+            dims,
+            basis,
+            aux,
+            pool,
+            origin,
+            n_atom,
+            z_o: z.z_o,
+            z_c: z.z_c,
+            theta: z.theta,
             c,
             h,
-            strings,
-            part(&vectors, 0, dim * r),
-            (weights, Rotations::Unequal),
-        ),
-        (&columns, out.columns),
-        &rhs,
-        (lxl, third, lxf),
+            sets: strings,
+            roots: part(&vectors, 0, dim * r),
+            weights,
+            rotations: Rotations::Unequal,
+            lambda: &columns,
+            k: out.columns,
+            rhs: &rhs,
+        },
+        held,
+        OperatorTerms { lxl, third, lxf },
         None,
     )?;
     // The eliminated pairs' term ("Root rotations"), root I's read out,

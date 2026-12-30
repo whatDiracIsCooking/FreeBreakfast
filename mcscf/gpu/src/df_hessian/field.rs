@@ -15,7 +15,7 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::{triangle_len, unpack_lower};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{GpuResources, Part, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals_host::pool::HostPool;
@@ -58,6 +58,40 @@ pub struct Field<'a> {
     h_w: Option<PinnedScratch<'a, f64>>,
     h_sd: Option<PinnedScratch<'a, f64>>,
     h_g: Option<PinnedScratch<'a, f64>>,
+}
+
+/// Where the field's integrals and connection are taken: the orbital
+/// basis and the orbitals, with every coordinate's S^x.
+pub struct FieldAt<'a> {
+    /// The orbital basis, whose dipole integrals and overlap are taken.
+    pub basis: &'a BasisSet,
+    /// The host pool the integrals run on.
+    pub pool: &'a HostPool,
+    /// The origin the dipole integrals are taken about, bohr.
+    pub origin: [f64; 3],
+    /// The atoms.
+    pub n_atom: usize,
+    /// Every coordinate's S^x, `3 n_atom n_ao²`.
+    pub s_x: &'a [f64],
+    /// The orbitals on gpu0, `n_ao × n_mo`.
+    pub c: Part<'a, f64>,
+    /// `n_ao`.
+    pub n: usize,
+    /// `n_mo`.
+    pub m: usize,
+}
+
+/// The derivative's walk a field call runs on: its tenants, the sigma, the
+/// strings and each run's point.
+pub struct FieldWalk<'w, 'l, 'p> {
+    /// The walk's tenants.
+    pub run: &'w mut derivative::Tenants<'l>,
+    /// The derivative's sigma.
+    pub sigma: &'w mut Sigma<'l>,
+    /// The strings on gpu0, α then β.
+    pub sets: (&'w DeviceStringSet<'w>, &'w DeviceStringSet<'w>),
+    /// Each run and its point.
+    pub runs: &'w [(Which, &'w Point<'p>)],
 }
 
 impl FieldSpans {
@@ -112,47 +146,37 @@ impl Field<'_> {
     /// weights, for the CP right-hand sides, and [`Which::Root`] one-hot
     /// on root I, F^\[F\] and the root's own stacks; with dynamic weights
     /// [`Which::OneHot`] on every root): h^F
-    /// ([`integrals`]) at the orbitals `c`, `n_ao × n_mo`, then
-    /// [`derivative::Tenants::field`] at each run's point on `run`'s
-    /// tenants and `sigma` over `sets`, with dynamic weights each root's
+    /// ([`integrals`]) at `at`'s orbitals, then
+    /// [`derivative::Tenants::field`] at each run's point on `walk`'s
+    /// tenants, with dynamic weights each root's
     /// one-hot run ([`Which::OneHot`]) handed to `fold` with its columns as
     /// it ends, as the coordinates' runs are; of one root then [`connection`] at
-    /// the field call's F^\[F\] against every coordinate's S^x of `s_x`,
-    /// into the stacks' field connection. h^F's dipole integrals are the
-    /// orbital basis `basis`'s about `origin` on the host pool `pool`;
-    /// `n_atom` the atoms. Its scope `field`.
+    /// the field call's F^\[F\] against every coordinate's S^x, into the
+    /// stacks' field connection. Its scope `field`.
     ///
     /// # Errors
     /// An enqueue's, a product's or a read's failure.
     ///
     /// # Panics
     /// If a host end is not home: an earlier call failed partway.
-    #[expect(
-        clippy::type_complexity,
-        reason = "the walk's tenants, the sigma, the strings and the runs"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the walk's targets and tenants, S^x, the orbitals and the fold"
-    )]
     pub fn stacks(
         &mut self,
-        (basis, pool, origin, n_atom): (&BasisSet, &HostPool, [f64; 3], usize),
+        at: &FieldAt<'_>,
         held: &mut Held<'_>,
         targets: &mut Targets<'_>,
-        (run, sigma, sets, runs): (
-            &mut derivative::Tenants<'_>,
-            &mut Sigma<'_>,
-            (&DeviceStringSet, &DeviceStringSet),
-            &[(Which, &Point<'_>)],
-        ),
-        s_x: &[f64],
-        (c, n, m): (&impl DeviceSlice<f64>, usize, usize),
+        walk: FieldWalk<'_, '_, '_>,
         fold: impl Fn(&mut HessianStacks<'_>, usize, &Range<usize>),
     ) -> Status {
         let _field = scope!(info, "field");
-        let (m2, n3) = (m * m, 3 * n_atom);
-        let h_field = self.integrals((basis, pool, origin), held, (c, n, m))?;
+        let FieldWalk {
+            run,
+            sigma,
+            sets,
+            runs,
+        } = walk;
+        let (c, n, m) = (&at.c, at.n, at.m);
+        let (m2, n3) = (m * m, 3 * at.n_atom);
+        let h_field = self.integrals(at, held)?;
         let columns = n3..n3 + DIPOLE;
         for (which, point) in runs {
             run.field(
@@ -175,152 +199,62 @@ impl Field<'_> {
             &mut self.device,
             (&mut self.h_f, &mut self.h_w),
             (c, n, m),
-            (&out.fock[n3 * m2..], s_x),
+            (&out.fock[n3 * m2..], at.s_x),
             out.field_connection,
         )
     }
 
     /// h^F = Cᵀ r_c C of the three components on the host, `n_mo²` each
-    /// ([`integrals`]), at the orbitals `c`, `n_ao × n_mo`, the dipole
-    /// integrals `basis`'s about `origin` on `pool`, and on gpu0 in the
-    /// tenants', which [`Self::relaxed`] reads.
+    /// ([`integrals`]), at `at`'s orbitals, basis, origin and pool, and
+    /// on gpu0 in the tenants', which [`Self::relaxed`] reads.
     ///
     /// # Errors
     /// An enqueue's, a product's or the read's failure.
     ///
     /// # Panics
     /// If a host end is not home: an earlier call failed partway.
-    pub fn integrals(
-        &mut self,
-        at: (&BasisSet, &HostPool, [f64; 3]),
-        held: &mut Held<'_>,
-        (c, n, m): (&impl DeviceSlice<f64>, usize, usize),
-    ) -> Result<&[f64]> {
+    pub fn integrals(&mut self, at: &FieldAt<'_>, held: &mut Held<'_>) -> Result<&[f64]> {
         let homes = (&mut self.h_r, &mut self.h_h);
-        integrals(at, held, &mut self.device, homes, (c, n, m))?;
+        let (c, n, m) = (&at.c, at.n, at.m);
+        let dipole = (at.basis, at.pool, at.origin);
+        integrals(dipole, held, &mut self.device, homes, (c, n, m))?;
         Ok(&self.h_h.as_deref().unwrap_or_default()[..DIPOLE * m * m])
     }
 
     /// A state average's field connection into `field_connection`, `3
-    /// n_atom × 3`, from the Lagrangian's relaxed D^AO `d` the passes
-    /// leave, `n_ao²`: S of `basis` on the host pool `pool`,
-    /// γ = Cᵀ S D S C and F^\[F\] = h^F γ on gpu0 at the orbitals `c`,
-    /// `n_ao × n_mo` (no S⁻¹ shortcut, C may be narrower than the AO
-    /// basis), read to the host, then [`connection`] against every
-    /// coordinate's S^x of `s_x`. h^F is [`Self::stacks`]' on gpu0. Its
-    /// scope `field`.
+    /// n_atom × 3`, from the Lagrangian's relaxed D^AO `d_ao` the passes
+    /// leave, `n_ao²`: S of `at`'s basis on its host pool,
+    /// γ = Cᵀ S D S C and F^\[F\] = h^F γ on gpu0 at its orbitals (no S⁻¹
+    /// shortcut, C may be narrower than the AO basis), read to the host,
+    /// then [`connection`] against every coordinate's S^x. h^F is
+    /// [`Self::stacks`]' on gpu0. Its scope `field`.
     ///
     /// # Errors
     /// An enqueue's, a product's or a read's failure.
     ///
     /// # Panics
     /// If a host end is not home: an earlier call failed partway.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the congruences of one Lagrangian through the same two slots, then their contraction"
-    )]
     pub fn relaxed(
         &mut self,
-        (basis, pool): (&BasisSet, &HostPool),
+        at: &FieldAt<'_>,
         held: &mut Held<'_>,
-        (d_ao, field_connection): (&[f64], &mut [f64]),
-        s_x: &[f64],
-        (c, n, m): (&impl DeviceSlice<f64>, usize, usize),
+        d_ao: &[f64],
+        field_connection: &mut [f64],
     ) -> Status {
         let _field = scope!(info, "field");
+        let (c, n, m) = (&at.c, at.n, at.m);
         let (n2, m2) = (n * n, m * m);
-        let [r, product, h] = &mut self.device;
+        let [r, ..] = &mut self.device;
         let mut h_sd = self.h_sd.take().expect("S and D's host end is home");
         let (s, d) = h_sd.split_at_mut(n2);
-        pool.install(|| overlap_into(basis, &mut s[..triangle_len(n)]));
+        (at.pool).install(|| overlap_into(at.basis, &mut s[..triangle_len(n)]));
         unpack_lower(n, s);
         d[..n2].copy_from_slice(&d_ao[..n2]);
         let gpu = held.gpu(GPU0);
         self.h_sd = Some(turn_read!(
             gpu.stream().upload(&mut part_mut(r, 0, 2 * n2), h_sd)?
         )?);
-        // In range: as `integrals`'.
-        let (ni, mi) = (as_i32(n)?, as_i32(m)?);
-        let (sd, mut t) = split_at_mut(r, 2 * n2);
-        let (s, d, nm) = (part(&sd, 0, n2), part(&sd, n2, n2), n * m);
-        // T = S C, P = D T, T = S P, then γ = Cᵀ T over P's place.
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
-            mi,
-            ni,
-            1.0,
-            &s,
-            ni,
-            c,
-            ni,
-            0.0,
-            &mut part_mut(&mut t, 0, nm),
-            ni,
-        )?;
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
-            mi,
-            ni,
-            1.0,
-            &d,
-            ni,
-            &part(&t, 0, nm),
-            ni,
-            0.0,
-            &mut part_mut(product, 0, nm),
-            ni,
-        )?;
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
-            mi,
-            ni,
-            1.0,
-            &s,
-            ni,
-            &part(product, 0, nm),
-            ni,
-            0.0,
-            &mut part_mut(&mut t, 0, nm),
-            ni,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            mi,
-            mi,
-            ni,
-            1.0,
-            c,
-            ni,
-            &part(&t, 0, nm),
-            ni,
-            0.0,
-            &mut part_mut(product, 0, m2),
-            mi,
-        )?;
-        for k in 0..DIPOLE {
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                mi,
-                mi,
-                mi,
-                1.0,
-                &part(h, k * m2, m2),
-                mi,
-                &part(product, 0, m2),
-                mi,
-                0.0,
-                &mut part_mut(&mut self.f, k * m2, m2),
-                mi,
-            )?;
-        }
+        relaxed_fock(gpu, &mut self.device, &mut self.f, c, n, m)?;
         let home = self.h_g.take().expect("F^[F]'s host end is home");
         let read = gpu
             .stream()
@@ -331,12 +265,114 @@ impl Field<'_> {
             &mut self.device,
             (&mut self.h_f, &mut self.h_w),
             (c, n, m),
-            (&h_g[..DIPOLE * m2], s_x),
+            (&h_g[..DIPOLE * m2], at.s_x),
             field_connection,
         )?;
         self.h_g = Some(h_g);
         Ok(())
     }
+}
+
+/// F^\[F\] = h^F γ into `f`, `n_mo²` a component, at the relaxed
+/// γ = Cᵀ S D S C.
+///
+/// S and D are side by side at the head of `device`'s first tenant, `2
+/// n_ao²`, h^F in its third; γ is taken at the orbitals `c`, `n_ao = n` by
+/// `n_mo = m`, by four products on `gpu` through the first tenant's rest
+/// and the second, where it is left.
+fn relaxed_fock(
+    gpu: &GpuResources,
+    device: &mut Device<'_>,
+    f: &mut DeviceScratch<'_, f64>,
+    c: &Part<'_, f64>,
+    n: usize,
+    m: usize,
+) -> Status {
+    let [r, product, h] = device;
+    let (n2, m2) = (n * n, m * m);
+    // In range: as `integrals`'.
+    let (ni, mi) = (as_i32(n)?, as_i32(m)?);
+    let (sd, mut t) = split_at_mut(r, 2 * n2);
+    let (s, d, nm) = (part(&sd, 0, n2), part(&sd, n2, n2), n * m);
+    // T = S C, P = D T, T = S P, then γ = Cᵀ T over P's place.
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        ni,
+        mi,
+        ni,
+        1.0,
+        &s,
+        ni,
+        c,
+        ni,
+        0.0,
+        &mut part_mut(&mut t, 0, nm),
+        ni,
+    )?;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        ni,
+        mi,
+        ni,
+        1.0,
+        &d,
+        ni,
+        &part(&t, 0, nm),
+        ni,
+        0.0,
+        &mut part_mut(product, 0, nm),
+        ni,
+    )?;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        ni,
+        mi,
+        ni,
+        1.0,
+        &s,
+        ni,
+        &part(product, 0, nm),
+        ni,
+        0.0,
+        &mut part_mut(&mut t, 0, nm),
+        ni,
+    )?;
+    gpu.gemm(
+        OP_T,
+        OP_N,
+        mi,
+        mi,
+        ni,
+        1.0,
+        c,
+        ni,
+        &part(&t, 0, nm),
+        ni,
+        0.0,
+        &mut part_mut(product, 0, m2),
+        mi,
+    )?;
+    for k in 0..DIPOLE {
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            mi,
+            mi,
+            1.0,
+            &part(h, k * m2, m2),
+            mi,
+            &part(product, 0, m2),
+            mi,
+            0.0,
+            &mut part_mut(f, k * m2, m2),
+            mi,
+        )?;
+    }
+    Ok(())
 }
 
 /// Returns the columns of a stack of `n_atom` atoms: a coordinate each, then

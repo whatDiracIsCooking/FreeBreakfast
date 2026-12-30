@@ -14,6 +14,8 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::point_charges;
 
+use super::super::field::{FieldAt, FieldWalk};
+use super::super::root::{PassInputs, PointsScratch, RootAt, RootWalk, SetsAt};
 use super::super::{
     GPU0, HessianStacks, Targets, Which, combine, fold_run, matrices, mix_rdms, stack_columns,
 };
@@ -188,18 +190,32 @@ impl BodyTenants<'_> {
             Some((points, rest)) => (points, Some(rest)),
             None => (&mut no_points, None),
         };
+        let root_at = RootAt {
+            manager,
+            dims: eri,
+            basis,
+            aux,
+            nc,
+            a,
+            count,
+            e_core,
+            active: &into,
+            sets,
+        };
         if let Some(rt) = &mut rt {
-            h_energy = rt.points(
-                manager,
-                (eri, basis),
-                held,
-                (h, c, (nc, a), count),
-                (e_core, &into),
-                (sets, &roots),
-                (input.one_hot, mix),
-                (&mut *rdm_scratch, &mut *fock_scratch, h_energy),
-                sets_t,
-            )?;
+            let from = SetsAt {
+                h,
+                c,
+                roots: &roots,
+                one_hot: input.one_hot,
+                mix,
+            };
+            let through = PointsScratch {
+                rdm: &mut *rdm_scratch,
+                fock: &mut *fock_scratch,
+                h_energy,
+            };
+            h_energy = rt.points(&root_at, held, &from, through, sets_t)?;
         }
         *energy_home = Some(h_energy);
         // The root's γ and Γ on the host: one root's, root I's, or with
@@ -326,9 +342,23 @@ impl BodyTenants<'_> {
         // The field's columns and of one root its connection (`field`'s),
         // with dynamic weights each root's folded as its run ends.
         let fold = |out: &mut HessianStacks<'_>, s, x: &_| fold_run(out, s, x, weights, folds);
-        let on = (&mut *run, &mut *sigma, sets, &runs[..]);
-        let at = (basis, pool, input.origin, n_atom);
-        field.stacks(at, held, &mut targets, on, h_sx, (&c, n, m), fold)?;
+        let on = FieldWalk {
+            run: &mut *run,
+            sigma: &mut *sigma,
+            sets,
+            runs: &runs[..],
+        };
+        let site = FieldAt {
+            basis,
+            pool,
+            origin: input.origin,
+            n_atom,
+            s_x: h_sx,
+            c,
+            n,
+            m,
+        };
+        field.stacks(&site, held, &mut targets, on, fold)?;
         if wide[0] {
             spread(stacks.rhs_theta, nx, weights);
         }
@@ -401,42 +431,47 @@ impl BodyTenants<'_> {
             return Ok(());
         };
         rt.passes(
-            manager,
-            (eri, (basis, aux)),
+            &root_at,
             held,
-            (&mut *run, &mut *sigma, sets),
-            (h_sx, &h_hx[..], fit),
-            &point,
-            (e_core, &into),
-            ((z_o, z_c, theta), (count, dim, r), (nc, a)),
-            (h_gamma, h_gamma2, fock_x),
-            (&mut *explicit, &mut *connection),
-            (
-                Connection {
-                    second,
-                    fock: fock_term,
-                    twice,
-                    density: &mut *density,
-                    weight,
-                },
-                Pieces {
-                    three_center,
-                    cross_coulomb,
-                    cross_exchange,
-                    cross_active,
-                    w: w_pq,
-                },
-            ),
+            RootWalk {
+                run: &mut *run,
+                sigma: &mut *sigma,
+                explicit: &mut *explicit,
+                connection: &mut *connection,
+            },
+            &PassInputs {
+                h_sx,
+                h_hx: &h_hx[..],
+                metric: fit.0,
+                m1: fit.1,
+                point: &point,
+                z_o,
+                z_c,
+                theta,
+                dim,
+                roots: r,
+                h_gamma,
+                h_gamma2,
+                fock_x,
+            },
+            Connection {
+                second,
+                fock: fock_term,
+                twice,
+                density: &mut *density,
+                weight,
+            },
+            Pieces {
+                three_center,
+                cross_coulomb,
+                cross_exchange,
+                cross_active,
+                w: w_pq,
+            },
         )?;
         // A state average's field connection, at the passes' relaxed D.
         let d = &*density;
-        field.relaxed(
-            (basis, pool),
-            held,
-            (d, stacks.field_connection),
-            h_sx,
-            (&c, n, m),
-        )?;
+        field.relaxed(&site, held, d, stacks.field_connection)?;
         let Some((zeta, ZetaOut { skeleton, mixed })) = zeta else {
             return Ok(());
         };

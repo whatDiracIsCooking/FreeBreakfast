@@ -11,8 +11,8 @@ use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
@@ -198,15 +198,106 @@ pub fn matrices<'p>(
     }
 }
 
+/// The point a state average's root's sets and passes are taken at: the
+/// fit, the spaces, the strings and the active-space integrals.
+pub struct RootAt<'a, 'i> {
+    /// The fitted manager.
+    pub manager: &'a EriManager,
+    /// The fit's dimensions.
+    pub dims: &'a EriDims,
+    /// The orbital basis.
+    pub basis: &'a BasisSet,
+    /// The aux basis.
+    pub aux: &'a BasisSet,
+    /// The core orbitals.
+    pub nc: usize,
+    /// The active orbitals.
+    pub a: usize,
+    /// The packed pairs.
+    pub count: usize,
+    /// The core energy the active-space call gave.
+    pub e_core: f64,
+    /// The active-space integrals on gpu0.
+    pub active: &'a ActiveSpaceInto<'i>,
+    /// The strings on gpu0, α then β.
+    pub sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+}
+
+/// What a root's sets are taken from ([`Root::points`]): h, C and the
+/// roots on gpu0, and the weights that name the sets.
+pub struct SetsAt<'a> {
+    /// h, `n_ao²`.
+    pub h: Part<'a, f64>,
+    /// C, `n_ao × n_mo`.
+    pub c: Part<'a, f64>,
+    /// The roots, `dim × n_roots`.
+    pub roots: &'a Part<'a, f64>,
+    /// Root I's one-hot weights, or a mixture.
+    pub one_hot: &'a [f64],
+    /// With dynamic weights the mix v.
+    pub mix: Option<&'a [f64]>,
+}
+
+/// The scratch a set's RDMs and Fock matrices are built through, with the
+/// energy's host end, which [`Root::points`] gives back.
+pub struct PointsScratch<'s, 'l, 'h> {
+    /// The RDMs' scratch.
+    pub rdm: &'s mut DeviceScratch<'l, f64>,
+    /// The Fock's scratch.
+    pub fock: &'s mut DeviceScratch<'l, f64>,
+    /// The energy's two sums' host end.
+    pub h_energy: PinnedScratch<'h, f64>,
+}
+
+/// The tenants a root's passes run on ([`Root::passes`]).
+pub struct RootWalk<'w, 'l> {
+    /// The derivative's walk's.
+    pub run: &'w mut derivative::Tenants<'l>,
+    /// The derivative's sigma.
+    pub sigma: &'w mut Sigma<'l>,
+    /// The explicit pass's.
+    pub explicit: &'w mut hessian_explicit::Tenants<'l>,
+    /// The connection's.
+    pub connection: &'w mut exy::Tenants<'l>,
+}
+
+/// What a root's passes read past [`RootAt`]: the first derivatives, the
+/// average's point, `casscf_response`'s z and root I's densities.
+pub struct PassInputs<'a, 'p> {
+    /// Every coordinate's S^x.
+    pub h_sx: &'a [f64],
+    /// Every coordinate's h^x.
+    pub h_hx: &'a [f64],
+    /// The metric on gpu0, `n_aux²`.
+    pub metric: Part<'a, f64>,
+    /// M¹ on gpu0, `3 n_aux²`.
+    pub m1: Part<'a, f64>,
+    /// The average's point.
+    pub point: &'a Point<'p>,
+    /// z_o on gpu0.
+    pub z_o: &'a DeviceBuf<f64>,
+    /// z_c on gpu0.
+    pub z_c: &'a DeviceBuf<f64>,
+    /// Every pair's Θ, on the host.
+    pub theta: &'a [f64],
+    /// The determinants a root.
+    pub dim: usize,
+    /// The roots.
+    pub roots: usize,
+    /// Root I's γ on the host.
+    pub h_gamma: &'a [f64],
+    /// Root I's Γ on the host.
+    pub h_gamma2: &'a [f64],
+    /// Root I's F^\[x\], every coordinate's.
+    pub fock_x: &'a [f64],
+}
+
 impl Root<'_> {
     /// Each set's weights into `h_weights` and its γ, Γ and Fock matrices
-    /// into `points` (the module doc's): root I's one-hot weights `one_hot`
-    /// at fixed weights, with dynamic weights (a mix `mix`) each root's
-    /// one-hot ones, every root's g_r read to `h_gradients`; over
-    /// the `roots` of the strings `sets` and the active-space integrals
-    /// `into` at C `c` and h `h`, `(nc, a)` the core and active orbitals
-    /// and `count` the packed pairs, through `rdm_scratch` and
-    /// `fock_scratch`. Gives `h_energy` back.
+    /// into `points` (the module doc's): root I's one-hot weights at fixed
+    /// weights, with dynamic weights (a mix) each root's one-hot ones,
+    /// every root's g_r read to `h_gradients`; over `from`'s roots, C and
+    /// h at `at`, through `scratch`, whose `h_energy` it gives back.
     ///
     /// # Errors
     /// [`rdm::rdm12`]'s, [`fock::build`]'s, a copy's and the read's.
@@ -214,26 +305,38 @@ impl Root<'_> {
     /// # Panics
     /// If an earlier call's read failed, which took the gradients' host
     /// end with it.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the manager, the point's pieces, the weights, the scratch and where the sets go"
-    )]
     pub fn points<'h>(
         &mut self,
-        manager: &EriManager,
-        (dims, basis): (&EriDims, &BasisSet),
+        at: &RootAt<'_, '_>,
         held: &mut Held<'_>,
-        (h, c, (nc, a), count): (Part<'_, f64>, Part<'_, f64>, (usize, usize), usize),
-        (e_core, into): (f64, &ActiveSpaceInto<'_>),
-        (sets, roots): ((&DeviceStringSet<'_>, &DeviceStringSet<'_>), &Part<'_, f64>),
-        (one_hot, mix): (&[f64], Option<&[f64]>),
-        (rdm_scratch, fock_scratch, mut h_energy): (
-            &mut DeviceScratch<'_, f64>,
-            &mut DeviceScratch<'_, f64>,
-            PinnedScratch<'h, f64>,
-        ),
+        from: &SetsAt<'_>,
+        scratch: PointsScratch<'_, '_, 'h>,
         points: &mut [PointRdms<'_>],
     ) -> Result<PinnedScratch<'h, f64>> {
+        let RootAt {
+            manager,
+            dims,
+            basis,
+            nc,
+            a,
+            count,
+            e_core,
+            active: into,
+            sets,
+            ..
+        } = *at;
+        let SetsAt {
+            h,
+            c,
+            roots,
+            one_hot,
+            mix,
+        } = *from;
+        let PointsScratch {
+            rdm: rdm_scratch,
+            fock: fock_scratch,
+            mut h_energy,
+        } = scratch;
         let (r, m) = (one_hot.len(), dims.n_ao);
         let weights = &mut self.h_weights[..];
         weights.fill(0.0);
@@ -288,58 +391,58 @@ impl Root<'_> {
 
     /// The root's passes after the walk into `into` (the module doc's):
     /// z from `casscf_response`'s z_o and z_c on gpu0 and every pair's Θ
-    /// on the host, `(count, dim, roots)` its parts' shape, `(nc, a)` the
-    /// core and active orbitals, in the operator's layout; `z_c` over
-    /// `run` and `sigma` at the average's `point`; the base `(γ_I + γ_T,
-    /// Γ_I + Γ_T)` from root I's `gamma` and F^\[x\]_I + F^\[x\]_T from its
-    /// `fock_x`; [`exy::Tenants::build`] there into `into`'s connection;
-    /// then `z_o` with that base, the explicit pieces into `into`'s and
-    /// z_o's connection pieces added to the connection's. `(h_sx, h_hx)`
-    /// are every coordinate's, `fit` the metric and M¹ on gpu0.
+    /// on the host, in the operator's layout; `z_c` over `walk`'s run and
+    /// sigma at the average's point; the base `(γ_I + γ_T, Γ_I + Γ_T)`
+    /// from root I's γ and Γ and F^\[x\]_I + F^\[x\]_T from its F^\[x\];
+    /// [`exy::Tenants::build`] there into `into`; then `z_o` with that
+    /// base, the explicit pieces into `into_explicit` and z_o's
+    /// connection pieces added to the connection's.
     ///
     /// # Errors
     /// The parts' and a read's.
     ///
     /// # Panics
     /// If an earlier call failed partway, spending the tenants.
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::type_complexity,
-        reason = "the manager's passes, the walk, the integrals, the point, z, the root's densities, the two parts and where the pieces go"
-    )]
-    #[expect(clippy::too_many_lines, reason = "z, then the three calls")]
     pub fn passes(
         &mut self,
-        manager: &EriManager,
-        (dims, (basis, aux)): (&EriDims, (&BasisSet, &BasisSet)),
+        at: &RootAt<'_, '_>,
         held: &mut Held<'_>,
-        (run, sigma, sets): (
-            &mut derivative::Tenants<'_>,
-            &mut Sigma<'_>,
-            (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
-        ),
-        (h_sx, h_hx, fit): (&[f64], &[f64], (Part<'_, f64>, Part<'_, f64>)),
-        point: &Point<'_>,
-        active: (f64, &ActiveSpaceInto<'_>),
-        ((z_o, z_c, theta), (count, dim, r), (nc, a)): (
-            (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>, &[f64]),
-            (usize, usize, usize),
-            (usize, usize),
-        ),
-        (h_gamma, h_gamma2, fock_x): (&[f64], &[f64], &[f64]),
-        (explicit, connection): (&mut hessian_explicit::Tenants<'_>, &mut exy::Tenants<'_>),
-        (into, into_explicit): (Connection<'_>, Pieces<'_>),
+        mut walk: RootWalk<'_, '_>,
+        from: &PassInputs<'_, '_>,
+        mut into: Connection<'_>,
+        into_explicit: Pieces<'_>,
     ) -> Status {
-        let (c, h, m) = (point.c, point.h, dims.n_ao);
+        self.operator_z(at, held, from)?;
+        let explicit_scope = scope!(info, "explicit");
+        let mut terms_t = self.terms.take().expect("the z part's tenants are home");
+        self.transition(at, held, &mut walk, from, &mut terms_t)?;
+        self.base(from);
+        self.connection(at, held, &mut *walk.connection, from, &mut into)?;
+        self.orbital(at, held, &mut walk, from, &mut terms_t, into_explicit)?;
+        drop(explicit_scope);
+        self.join(into);
+        self.terms = Some(terms_t);
+        Ok(())
+    }
+
+    /// z in the operator's layout on the host: z_o and z_c read from gpu0,
+    /// then Θ where its pair rotates at the point's weights.
+    fn operator_z(
+        &mut self,
+        at: &RootAt<'_, '_>,
+        held: &mut Held<'_>,
+        from: &PassInputs<'_, '_>,
+    ) -> Status {
+        let (count, dim, r) = (at.count, from.dim, from.roots);
         let on = held.gpu(GPU0).stream();
         let reads = on
             .download(
                 self.h_z_o.take().expect("z_o's read is home"),
-                &part(z_o, 0, count),
+                &part(from.z_o, 0, count),
             )?
             .join(on.download(
                 self.h_z_c.take().expect("z_c's read is home"),
-                &part(z_c, 0, dim * r),
+                &part(from.z_c, 0, dim * r),
             )?)?;
         let (h_z_o, h_z_c) = turn_read!(reads)?;
         let z = &mut self.h_z[..];
@@ -348,54 +451,83 @@ impl Root<'_> {
         (self.h_z_o, self.h_z_c) = (Some(h_z_o), Some(h_z_c));
         // Θ_sr for each pair r < s, kept where it rotates at the weights.
         let mut slot = count + dim * r;
-        for (value, rotates) in theta.iter().zip(rotating_pairs(point.weights)) {
+        for (value, rotates) in from.theta.iter().zip(rotating_pairs(from.point.weights)) {
             if rotates {
                 z[slot] = *value;
                 slot += 1;
             }
         }
-        let explicit_scope = scope!(info, "explicit");
-        let mut terms_t = self.terms.take().expect("the z part's tenants are home");
+        Ok(())
+    }
+
+    /// z_c's transition densities γ_T and Γ_T and F^\[x\]_T, by
+    /// [`sa_terms::Tenants::z_c`] at the average's point. Its scope `z_c`.
+    fn transition(
+        &mut self,
+        at: &RootAt<'_, '_>,
+        held: &mut Held<'_>,
+        walk: &mut RootWalk<'_, '_>,
+        from: &PassInputs<'_, '_>,
+        terms_t: &mut sa_terms::Tenants<'_>,
+    ) -> Status {
         let [g_t, g2_t, f_t] = &mut self.h_transition;
-        let stage = scope!(info, "z_c");
+        let _stage = scope!(info, "z_c");
         terms_t.z_c(
-            manager,
-            (dims, (basis, aux)),
+            at.manager,
+            (at.dims, (at.basis, at.aux)),
             held,
-            (&mut *run, &mut *sigma, sets),
-            (h_sx, h_hx),
-            fit.1,
-            point,
-            active,
+            (&mut *walk.run, &mut *walk.sigma, at.sets),
+            (from.h_sx, from.h_hx),
+            from.m1,
+            from.point,
+            (at.e_core, at.active),
             &self.h_z,
             Transition {
                 gamma: g_t,
                 gamma2: g2_t,
                 fock: f_t,
             },
-        )?;
-        drop(stage);
-        // The base (γ_I + γ_T, Γ_I + Γ_T) and its F^[x]_I + F^[x]_T.
+        )
+    }
+
+    /// The base (γ_I + γ_T, Γ_I + Γ_T) and its F^\[x\]_I + F^\[x\]_T, the
+    /// last over F^\[x\]_T's place.
+    fn base(&mut self, from: &PassInputs<'_, '_>) {
+        let [g_t, g2_t, f_t] = &mut self.h_transition;
         let [base, base2] = &mut self.h_base;
-        for (to, (x, y)) in base.iter_mut().zip(h_gamma.iter().zip(g_t.iter())) {
+        for (to, (x, y)) in base.iter_mut().zip(from.h_gamma.iter().zip(g_t.iter())) {
             *to = x + y;
         }
-        for (to, (x, y)) in base2.iter_mut().zip(h_gamma2.iter().zip(g2_t.iter())) {
+        for (to, (x, y)) in base2.iter_mut().zip(from.h_gamma2.iter().zip(g2_t.iter())) {
             *to = x + y;
         }
-        for (t, x) in f_t.iter_mut().zip(fock_x.iter()) {
+        for (t, x) in f_t.iter_mut().zip(from.fock_x.iter()) {
             *t += x;
         }
-        let connection_scope = scope!(info, "connection");
+    }
+
+    /// The connection at the base and its F^\[x\] into `into`, by
+    /// [`exy::Tenants::build`]. Its scope `connection`.
+    fn connection(
+        &mut self,
+        at: &RootAt<'_, '_>,
+        held: &mut Held<'_>,
+        connection: &mut exy::Tenants<'_>,
+        from: &PassInputs<'_, '_>,
+        into: &mut Connection<'_>,
+    ) -> Status {
+        let (c, h, m) = (from.point.c, from.point.h, at.dims.n_ao);
+        let [base, base2] = &self.h_base;
+        let _connection_scope = scope!(info, "connection");
         connection.build(
-            manager,
-            (dims, basis),
+            at.manager,
+            (at.dims, at.basis),
             held,
             (c, m),
-            (nc, a),
+            (at.nc, at.a),
             (&base[..], &base2[..], 1.0),
             h,
-            (h_sx, f_t),
+            (from.h_sx, &self.h_transition[2][..]),
             Connection {
                 second: &mut *into.second,
                 fock: &mut *into.fock,
@@ -403,18 +535,32 @@ impl Root<'_> {
                 density: &mut *into.density,
                 weight: &mut *into.weight,
             },
-        )?;
-        drop(connection_scope);
+        )
+    }
+
+    /// z_o's pass with the base, by [`sa_terms::Tenants::z_o`]: the
+    /// explicit pieces into `into_explicit`, its connection pieces into
+    /// the tenants'. Its scope `z_o`.
+    fn orbital(
+        &mut self,
+        at: &RootAt<'_, '_>,
+        held: &mut Held<'_>,
+        walk: &mut RootWalk<'_, '_>,
+        from: &PassInputs<'_, '_>,
+        terms_t: &mut sa_terms::Tenants<'_>,
+        into_explicit: Pieces<'_>,
+    ) -> Status {
+        let [base, base2] = &self.h_base;
         let [p_second, p_fock, p_twice, p_density, p_weight] = &mut self.h_pieces;
-        let stage = scope!(info, "z_o");
+        let _stage = scope!(info, "z_o");
         terms_t.z_o(
-            manager,
-            (dims, (basis, aux)),
+            at.manager,
+            (at.dims, (at.basis, at.aux)),
             held,
-            (&mut *run, &mut *connection, &mut *explicit),
-            (h_sx, h_hx),
-            fit,
-            point,
+            (&mut *walk.run, &mut *walk.connection, &mut *walk.explicit),
+            (from.h_sx, from.h_hx),
+            (from.metric, from.m1),
+            from.point,
             &self.h_z,
             Some((&base[..], &base2[..])),
             (
@@ -427,10 +573,12 @@ impl Root<'_> {
                 },
                 into_explicit,
             ),
-        )?;
-        drop(stage);
-        drop(explicit_scope);
-        // z_o's connection pieces join the connection's.
+        )
+    }
+
+    /// z_o's connection pieces join the connection's in `into`.
+    fn join(&self, into: Connection<'_>) {
+        let [p_second, p_fock, p_twice, p_density, p_weight] = &self.h_pieces;
         for (to, from) in [
             (into.second, &**p_second),
             (into.fock, &**p_fock),
@@ -440,7 +588,5 @@ impl Root<'_> {
         ] {
             to.iter_mut().zip(from).for_each(|(x, y)| *x += y);
         }
-        self.terms = Some(terms_t);
-        Ok(())
     }
 }

@@ -44,11 +44,13 @@ pub use cp::{
 };
 pub(crate) use cp::{Cubic, Mode, cp_pass};
 pub use dynamic::{combine, fold_run, mix_rdms};
-pub use field::{Field, FieldSpans, stack_columns};
+pub use field::{Field, FieldAt, FieldSpans, FieldWalk, stack_columns};
 pub use mix::{DYNAMIC_TERMS, Mix, MixSpans};
 pub use path::{path_hessian, root_path};
-pub use root::{PointRdms, Root, RootSpans, matrices};
-pub use sa::{FIELD_TERMS, Sa, SaSpans};
+pub use root::{
+    PassInputs, PointRdms, PointsScratch, Root, RootAt, RootSpans, RootWalk, SetsAt, matrices,
+};
+pub use sa::{FIELD_TERMS, OperatorAt, OperatorTerms, Sa, SaSpans};
 pub use total::{dipole_derivative, total};
 pub use walk::{HessianStacks, Targets, Which};
 pub use woodbury::{Woodbury, WoodburySpans, g_lambda};
