@@ -183,10 +183,6 @@ impl Table for ScfTable {
     /// `follow_instability` at an open shell or beside `[eri] mode =
     /// "conventional"`, `Unsupported` naming the key and, for the spin,
     /// `[molecule]`'s line.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "a list of refusals, one a key, in the order the user is told of them"
-    )]
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         // The MO store's blocks are in the writing run's orbitals, whose
         // signs another SCF need not share: a reader that multiplies them
@@ -203,6 +199,15 @@ impl Table for ScfTable {
             return Ok(());
         }
         let at = config.tables.at(ScfStep::TABLE).unwrap_or_default();
+        self.excluded(config, dims, at)?;
+        self.out_of_range(at)
+    }
+}
+
+impl ScfTable {
+    /// Refuse, `Unsupported`, what `follow_instability` and the algorithm
+    /// exclude: an open shell, the conventional ERI, the fp32 copy.
+    fn excluded(&self, config: &Config, dims: &Dims, at: &str) -> Result<()> {
         if self.follow_instability && dims.n_alpha != dims.n_beta {
             return Err(Error::unsupported(format!(
                 "{}: [molecule] multiplicity = {}: [scf] follow_instability follows the closed \
@@ -243,6 +248,11 @@ impl Table for ScfTable {
                  fp64, and \"diis+{name}\" ends the fp32 passes at its switch"
             )));
         }
+        Ok(())
+    }
+
+    /// Refuse, `InvalidConfig` naming the key, a value out of its range.
+    fn out_of_range(&self, at: &str) -> Result<()> {
         if !(self.switch_below > 0.0 && self.switch_below.is_finite()) {
             return Err(Error::config(format!(
                 "{at}: [scf] switch_below = {}, which is not a positive number",
