@@ -8,9 +8,7 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::lower_index;
 use fb_core::{eq, le};
-use fb_core_gpu::budget::{
-    Budget, Claim, DeviceBuf, HeapResident, Kind, Lease, LockId, ManagerId, Rank, Resident,
-};
+use fb_core_gpu::budget::{Budget, Claim, DeviceBuf, HeapResident, Lease, LockId, ManagerId};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 use fb_core_gpu::launch::unpack_lower;
@@ -20,13 +18,15 @@ use fb_integrals_sys::{FB_CONVENTIONAL_MAX_MOMENTUM, G_PASSES, Pass, X_PASSES, p
 use super::build::{GpuBuild, GpuSlab, PASSES, build_scratch, gpu_build};
 use super::pack::combine;
 use super::pass::{Element, Homes, PassLayout, pass, pass_layout};
-use super::rows::{GpuRows, cut_batches, largest_block, rectangle, runs_by_area, shell_rows};
+use super::rows::{GpuRows, largest_block, shell_rows};
 use crate::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, GpuState, JkSum};
 use crate::records::spherical_factors;
 
+mod allocate;
 mod sizing;
 
-use sizing::{buffer_bytes, element_bytes, widest_product, widest_rectangle};
+use allocate::{gpu_states, row_claims, slab_homes};
+use sizing::{buffer_bytes, element_bytes, gpu_rows, widest_product, widest_rectangle};
 
 /// A slab the manager holds (`docs/conventional_eri.md`, "The tensors",
 /// "What a plan holds"), each a symmetric `n_pp × n_pp` matrix over the
@@ -111,7 +111,7 @@ impl Home {
 ///   never written there: each GPU's are the first of its run, one range
 ///   of the slab a GPU, and the budget charges and touches the slab
 ///   outside them alone, on any GPU count ([`Budget::heap_resident`],
-///   [`Resident::Direct`]).
+///   [`Resident::Direct`](fb_core_gpu::budget::Resident::Direct)).
 /// - **Each GPU's run of rows**, contiguous whole shell row blocks, the
 ///   runs cut so each GPU's share of the triangle's elements is as near
 ///   equal as whole shells allow, a run cut into row batches. Each GPU
@@ -314,10 +314,6 @@ impl ConventionalManager {
         "the screen's threshold is a finite number at least 0"
     )]
     #[debug_requires(le!(1, products.1), "a product of a sum at least")]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the manager's claims in the order the budget takes them, each sized by the counts before"
-    )]
     pub fn new(
         dims: &EriDims,
         basis: &BasisSet,
@@ -366,102 +362,19 @@ impl ConventionalManager {
             }
             None => 0,
         };
-        let n_gpus = budget.gpus();
-        let rows: Vec<GpuRows> = runs_by_area(&cuts, n_gpus)
-            .into_iter()
-            .map(|run| {
-                // INVARIANT: `most` is at least the largest block's
-                // rectangle, so every block fits a batch.
-                let batches = cut_batches(&cuts, run, most).expect("a block fits a batch");
-                let mut held = 0;
-                let resident = (batches.iter())
-                    .take_while(|b| {
-                        held += rectangle(b);
-                        held <= room
-                    })
-                    .count();
-                GpuRows { batches, resident }
-            })
-            .collect();
+        let rows = gpu_rows(&cuts, budget.gpus(), most, room);
         let sl = build_scratch(d, most, depth);
-        // Each GPU claims the resident rows of its run, from the run's
-        // first packed element, each unit the packed elements of its rows
-        // in every slab's home: within a limit units of no device bytes,
-        // a row each of the rows the limit holds; with the key unset its remainder in its
-        // shell row blocks, in order, a block's bytes what it grows its
-        // batch's rectangle by in every slab on the device, both precisions
-        // with the fp32 copy. Within a limit a unit is a row, so the table
-        // counts the placed rows. With the slabs whole the host holds every
-        // row, and a unit makes none resident there.
-        let home = |packed: usize| if whole { 0 } else { packed };
-        let claims: Vec<Claim> = match mem_per_gpu {
-            Some(_) => (rows.iter().enumerate())
-                .map(|(gpu, r)| {
-                    let at = lower_index(r.run().start, 0);
-                    let rows = r.resident_rows();
-                    budget.claim(
-                        gpu,
-                        Rank::EriRows,
-                        at,
-                        rows.map(|m| (0, home(m + 1))).collect(),
-                    )
-                })
-                .collect(),
-            None => (rows.iter().enumerate())
-                .map(|(gpu, r)| {
-                    let units = (r.blocks(&cuts).into_iter())
-                        .map(|(b, grows)| {
-                            let packed = lower_index(b.end, 0) - lower_index(b.start, 0);
-                            (element * grows * held.len(), home(packed))
-                        })
-                        .collect();
-                    budget.claim(gpu, Rank::EriRows, lower_index(r.run().start, 0), units)
-                })
-                .collect(),
-        };
-        let mut gpus = Vec::new();
-        for gpu in 0..n_gpus {
-            budget.scratch(gpu, Kind::Device, sl.device.bytes());
-            budget.scratch(gpu, Kind::Pinned, sl.pinned.bytes());
-            gpus.push(GpuState {
-                buf: budget.device(gpu, buf_bytes),
-                pinned: budget.pinned(gpu, pinned_bytes),
-                resident: budget.device(gpu, 0),
-                resident32: budget.device(gpu, 0),
-                ring: Vec::new(),
-            });
-        }
-        // Each slab's home on the host heap, outside the ranges the claims
-        // make resident, and its fp32 copy's beside it alike.
-        let len = lower_index(n_pp, 0);
-        let slabs: Vec<Home> = (held.iter())
-            .map(|&slab| {
-                // Each GPU's resident rows in both precisions are one
-                // allocation, cut where the f64 rows end.
-                let (resident, resident32) = (rows.iter().enumerate())
-                    .map(|(gpu, r)| {
-                        let n = r.resident_len();
-                        if fp32 {
-                            budget
-                                .device::<u8>(gpu, element * n)
-                                .split_at::<f64, f32>(size_of::<f64>() * n)
-                        } else {
-                            (budget.device::<f64>(gpu, n), budget.device::<f32>(gpu, 0))
-                        }
-                    })
-                    .unzip();
-                let host = budget.heap_resident::<f64>(len, Resident::Direct);
-                let host32 = fp32.then(|| budget.heap_resident::<f32>(len, Resident::Direct));
-                Home {
-                    slab,
-                    host: RwLock::new(host),
-                    resident: Mutex::new(resident),
-                    host32: host32.map(RwLock::new),
-                    resident32: Mutex::new(resident32),
-                    dropped: [(0, 0.0); PASSES],
-                }
-            })
-            .collect();
+        let claims = row_claims(
+            budget,
+            &rows,
+            &cuts,
+            mem_per_gpu,
+            whole,
+            element,
+            held.len(),
+        );
+        let gpus = gpu_states(budget, &sl, buf_bytes, pinned_bytes);
+        let slabs = slab_homes(budget, held, &rows, n_pp, element, fp32);
         Ok(Self {
             n_ao: d.n_ao,
             n_pp,
@@ -912,6 +825,8 @@ impl ConventionalManager {
         budget: &Budget<'_>,
     ) -> Vec<T> {
         use fb_core_gpu::device::Stream;
+
+        use super::rows::rectangle;
         let mut whole = host.read().unwrap().to_vec();
         let resident = resident.lock().unwrap();
         for (g, (r, res)) in self.rows.iter().zip(resident.iter()).enumerate() {
