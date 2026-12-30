@@ -66,6 +66,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_mcscf::{casci, ras};
 use fb_recipes::einsum::{Block, permute};
 
+use super::classes::Level;
 use super::sigma_it::basis;
 use super::{
     CLASSES, Canonical, FockBlock, Inputs, Options, Refilling, Shift, Solution, Space,
@@ -148,6 +149,43 @@ pub struct Spans {
     host_gamma: Span<f64>,
 }
 
+/// What the tenants are laid out for ([`Spans::sized`]).
+#[derive(Clone, Copy)]
+pub(super) struct Sizes {
+    /// A CI vector's length.
+    pub(super) dim: usize,
+    /// The roots.
+    pub(super) roots: usize,
+    /// The RDMs' tiles' width, clamped to `[1, rows]`.
+    pub(super) width: usize,
+    /// A RAS reference's spec and its extended space's dimension
+    /// ([`Spans::restricted`]).
+    pub(super) ras: Option<(ras::Spec, usize)>,
+    /// The least doubles of the work region and of the host end: what the
+    /// multistate couplings take beside the state's own.
+    pub(super) work: usize,
+    pub(super) host: usize,
+}
+
+impl Sizes {
+    /// The sizes with no least work region or host end.
+    pub(super) fn of(
+        dim: usize,
+        roots: usize,
+        width: usize,
+        ras: Option<(ras::Spec, usize)>,
+    ) -> Self {
+        Self {
+            dim,
+            roots,
+            width,
+            ras,
+            work: 0,
+            host: 0,
+        }
+    }
+}
+
 impl Spans {
     /// The tenants after what `device` and `pinned` already hold, for
     /// `roots` roots of CI vectors of `dim` determinants (the full layout),
@@ -177,10 +215,8 @@ impl Spans {
             device,
             pinned,
             space,
-            (dim, roots, width),
-            None,
+            Sizes::of(dim, roots, width, None),
             lwork,
-            (0, 0),
         )
     }
 
@@ -207,22 +243,11 @@ impl Spans {
         lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Self> {
         let [dim, extended] = restricted_dimensions(spec)?;
-        let at = (dim, roots, width);
-        Self::sized(
-            device,
-            pinned,
-            space,
-            at,
-            Some((*spec, extended)),
-            lwork,
-            (0, 0),
-        )
+        let at = Sizes::of(dim, roots, width, Some((*spec, extended)));
+        Self::sized(device, pinned, space, at, lwork)
     }
 
-    /// [`Spans::new`]'s tenants, over a RAS reference's spec and extended
-    /// space with `ras` ([`Spans::restricted`]), the work region at least
-    /// `least.0` doubles and the host end at least `least.1`: what the
-    /// multistate couplings take beside them.
+    /// [`Spans::new`]'s tenants at `at`.
     ///
     /// # Errors
     /// [`Spans::new`]'s.
@@ -230,11 +255,16 @@ impl Spans {
         device: &mut Layout,
         pinned: &mut Layout,
         space: Space,
-        (dim, roots, width): (usize, usize, usize),
-        ras: Option<(ras::Spec, usize)>,
+        at: Sizes,
         mut lwork: impl FnMut(usize) -> Result<usize>,
-        least: (usize, usize),
     ) -> Result<Self> {
+        let Sizes {
+            dim,
+            roots,
+            width,
+            ras,
+            ..
+        } = at;
         let (m, q, a) = (space.n_mo(), space.counts.aux, space.counts.act);
         let largest = CLASSES.iter().map(|&k| basis(k, a)).max().unwrap_or(1);
         let (solve_device, solve_pinned) =
@@ -253,7 +283,7 @@ impl Spans {
             .max(m * m * q)
             .max(rdm3_scratch_len(a, rows, width, Parity::None))
             .max(rdm4_f_scratch_len(a, rows, width, Parity::None))
-            .max(least.0);
+            .max(at.work);
         let lens = space.counts.lens();
         Ok(Self {
             space,
@@ -273,7 +303,7 @@ impl Spans {
                     .max(m * a.max(1))
                     .max(m * m)
                     .max(a.pow(4))
-                    .max(least.1),
+                    .max(at.host),
             ),
             host_info: pinned.span(2),
             host_gamma: pinned.span(a * a),
@@ -392,16 +422,21 @@ impl Tenants<'_> {
     ) -> Status {
         let dim = self.spans.dim;
         let mut body = self.spans.body(self.scratch);
-        let hb = (&reference.h, &reference.b);
         let once = scope!(info, "integrals");
-        body.inactive(gpu, hb)?;
+        body.inactive(gpu, reference)?;
         drop(once);
         for (k, out) in results.iter_mut().enumerate() {
             let root = scope!(info, "root");
             let vector = part(&reference.vectors, k * dim, dim);
-            let state = (&vector, reference.parity, reference.energies[k]);
+            let state = One {
+                vector: &vector,
+                parity: reference.parity,
+                energy: reference.energies[k],
+                sets,
+                density: None,
+            };
             *out = body
-                .state(gpu, hb, state, sets, None, (shift, ipea), options)
+                .state(gpu, reference, &state, Level { shift, ipea }, options)
                 .map(|(r, ..)| r)
                 .map_err(|e: Error| e.with_context(format!("caspt2 root {k}")))?;
             drop(root);
@@ -463,31 +498,43 @@ pub(super) struct Body<'a> {
     gamma: Option<PinnedScratch<'a, f64>>,
 }
 
-/// One state of a body: its CI vector, its parity and its reference
-/// energy.
-type One<'v, V> = (&'v V, Parity, f64);
+/// One state of a body.
+pub(super) struct One<'v, 's, V> {
+    /// Its CI vector.
+    pub(super) vector: &'v V,
+    pub(super) parity: Parity,
+    /// Its reference energy, hartree.
+    pub(super) energy: f64,
+    /// The string sets its vector is over, α then β.
+    pub(super) sets: (&'v DeviceStringSet<'s>, &'v DeviceStringSet<'s>),
+    /// The active density its frame's Fock is of; its own γ with none.
+    pub(super) density: Option<&'v [f64]>,
+}
 
-impl Body<'_> {
-    /// F^I, the Fock at γ = 0, once a body over `(h, B)`.
+/// B's extents as the BLAS takes them: `n_mo`, `n_aux` and their product.
+struct Extents {
+    m: i32,
+    q: i32,
+    mq: i32,
+}
+
+impl<'a> Body<'a> {
+    /// F^I, the Fock at γ = 0, once a body over `reference`'s `(h, B)`.
     ///
     /// # Errors
     /// An enqueue's or the read's failure.
     ///
     /// # Panics
     /// If an earlier read failed, which took a host end with it.
-    pub(super) fn inactive(
-        &mut self,
-        gpu: &GpuResources,
-        (h, b): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-    ) -> Status {
+    pub(super) fn inactive(&mut self, gpu: &GpuResources, reference: &Reference<'_>) -> Status {
         let a = self.space.counts.act;
         let mut zero = fb_mcscf::home(&mut self.gamma, "dm1's");
         zero.fill(0.0);
         let up = fock(
             gpu,
             &self.space,
-            h,
-            b,
+            &reference.h,
+            &reference.b,
             &zero[..a * a],
             fb_mcscf::home(&mut self.host, "caspt2 state's"),
             &mut self.inactive,
@@ -498,10 +545,10 @@ impl Body<'_> {
         Ok(())
     }
 
-    /// The Fock of the active density `density` over `(h, B)` into f, the
-    /// core and the virtuals canonical over it ([`canonicalize`], C the
-    /// identity, so it leaves R), its canonical f kept and its energies
-    /// and f_tu returned.
+    /// The Fock of the active density `density` over `reference`'s
+    /// `(h, B)` into f, the core and the virtuals canonical over it
+    /// ([`canonicalize`], C the identity, so it leaves R), its canonical f
+    /// kept and its energies and f_tu returned.
     ///
     /// # Errors
     /// An enqueue's or a read's failure, and the canonicalization's.
@@ -511,15 +558,15 @@ impl Body<'_> {
     pub(super) fn frame(
         &mut self,
         gpu: &GpuResources,
-        (h, b): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        reference: &Reference<'_>,
         density: &[f64],
     ) -> Result<Canonical> {
         let m = self.space.n_mo();
         let up = fock(
             gpu,
             &self.space,
-            h,
-            b,
+            &reference.h,
+            &reference.b,
             density,
             fb_mcscf::home(&mut self.host, "caspt2 state's"),
             &mut self.f,
@@ -544,53 +591,77 @@ impl Body<'_> {
         Ok(fock_c)
     }
 
-    /// One state's stages 1 to 5 (the module's): `state`'s vector over
-    /// `sets` and its RDMs, its frame from the Fock of `density`, or of
-    /// its own γ with none, F̂′'s over a RAS reference, its E0 over that
-    /// Fock at its own γ, and its solve; its [`Results`], the total its energy plus E2, with the
-    /// solve and the frame's energies. The frame stays in the body for
-    /// [`Body::couplings`].
+    /// One state's stages 1 to 5 (the module's): `state`'s RDMs, its
+    /// frame from the Fock of its density over `reference`'s `(h, B)`,
+    /// F̂′'s over a RAS reference, its E0 over that Fock at its own γ, and
+    /// its solve at `level`; its [`Results`], the total its energy plus
+    /// E2, with the solve and the frame's energies. The frame stays in the
+    /// body for [`Body::couplings`].
     ///
     /// # Errors
     /// [`Tenants::roots`]' for one root, without its context.
     ///
     /// # Panics
     /// If an earlier read failed, which took a host end with it.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the integrals, the state, its sets, its density and the solve's settings"
-    )]
-    #[expect(clippy::too_many_lines, reason = "the module's stages, in order")]
     pub(super) fn state(
         &mut self,
         gpu: &GpuResources,
-        hb: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (vector, parity, energy): One<'_, impl DeviceSlice<f64>>,
-        sets: (&DeviceStringSet, &DeviceStringSet),
-        density: Option<&[f64]>,
-        (shift, ipea): (Shift, f64),
+        reference: &Reference<'_>,
+        state: &One<'_, '_, impl DeviceSlice<f64>>,
+        level: Level,
         options: &Options,
     ) -> Result<(Results, Solution, Canonical)> {
         let space = self.space;
-        let (m, q, a) = (space.n_mo(), space.counts.aux, space.counts.act);
-        let (nc, nf, v) = (space.n_core(), space.frozen, space.counts.virt);
-        let b = hb.1;
+        let (m, q) = (space.n_mo(), space.counts.aux);
         // The active electrons and the molecule's S(S+1), the sets'.
-        let (na, nb) = (sets.0.n_electrons(), sets.1.n_electrons());
+        let (na, nb) = (state.sets.0.n_electrons(), state.sets.1.n_electrons());
         let electrons = na + nb;
         let two_s = na.abs_diff(nb) as f64;
         let target = two_s / 2.0 * (two_s / 2.0 + 1.0);
-        let (mi, qi, mq) = (
-            blas_extent("caspt2 state: n_mo", m)?,
-            blas_extent("caspt2 state: n_aux", q)?,
-            blas_extent("caspt2 state: n_mo n_aux", m * q)?,
-        );
+        let extents = Extents {
+            m: blas_extent("caspt2 state: n_mo", m)?,
+            q: blas_extent("caspt2 state: n_aux", q)?,
+            mq: blas_extent("caspt2 state: n_mo n_aux", m * q)?,
+        };
+        let g = self.densities(gpu, state, electrons, target)?;
+        let (fock_c, e0) = self.own_frame(gpu, reference, state.density, g)?;
+        self.mo_blocks(gpu, &reference.b, &extents)?;
+        self.contracted(gpu, state)?;
+        let solved = self.solved(gpu, &fock_c, e0, level, options)?;
+        let mut classes = [0.0; 8];
+        for (to, s) in classes.iter_mut().zip(&solved.classes) {
+            *to = s.contribution;
+        }
+        let results = Results {
+            e0,
+            classes,
+            e_shift: solved.e_shift,
+            e2: solved.e2,
+            total: state.energy + solved.e2,
+            weight: 1.0 / (1.0 + solved.norm),
+            iterations: solved.iterations,
+            residual: solved.residual,
+            least_denominator: solved.least_denominator,
+        };
+        Ok((results, solved, fock_c))
+    }
 
-        // 1: the state's RDMs, its spin from dm2, dm1 down.
+    /// Stage 1: `state`'s RDMs, its spin from dm2 against `target`, the
+    /// molecule's S(S+1) at `electrons` active electrons, and dm1 down,
+    /// which it returns.
+    fn densities(
+        &mut self,
+        gpu: &GpuResources,
+        state: &One<'_, '_, impl DeviceSlice<f64>>,
+        electrons: usize,
+        target: f64,
+    ) -> Result<PinnedScratch<'a, f64>> {
+        let a = self.space.counts.act;
+        let (vector, parity) = (state.vector, state.parity);
         let stage = scope!(info, "rdms");
         trans_rdm3(
             gpu,
-            sets,
+            state.sets,
             (vector, vector),
             (parity, parity),
             (&mut self.dm1, &mut self.dm2, &mut self.dm3),
@@ -613,10 +684,23 @@ impl Body<'_> {
             .download(fb_mcscf::home(&mut self.gamma, "dm1's"), &self.dm1)?;
         let g = turn_read!(down)?;
         stage.end([gpu.stream()])?;
+        Ok(g)
+    }
 
-        // 2: its frame's Fock, canonical, E0 and Rᵀ F^I R.
+    /// Stage 2: the frame of the Fock of `density`, or of the state's own
+    /// γ `g` with none, canonical, its E0 at `g`, and Rᵀ F^I R; `g` goes
+    /// home.
+    fn own_frame(
+        &mut self,
+        gpu: &GpuResources,
+        reference: &Reference<'_>,
+        density: Option<&[f64]>,
+        g: PinnedScratch<'a, f64>,
+    ) -> Result<(Canonical, f64)> {
+        let space = self.space;
+        let (m, a) = (space.n_mo(), space.counts.act);
         let stage = scope!(info, "fock");
-        let mut fock_c = self.frame(gpu, hb, density.unwrap_or(&g[..a * a]))?;
+        let mut fock_c = self.frame(gpu, reference, density.unwrap_or(&g[..a * a]))?;
         if let Some(spec) = &self.ras {
             block_diagonal(gpu, &space, spec, &mut self.canonical, &mut fock_c)?;
         }
@@ -634,8 +718,20 @@ impl Body<'_> {
             &mut self.rotated_inactive,
         )?;
         stage.end([gpu.stream()])?;
+        Ok((fock_c, e0))
+    }
 
-        // 3: B'_Q = Rᵀ B_Q R, then its blocks.
+    /// Stage 3: B'_Q = Rᵀ B_Q R of `b`, then its blocks.
+    fn mo_blocks(
+        &mut self,
+        gpu: &GpuResources,
+        b: &impl DeviceSlice<f64>,
+        extents: &Extents,
+    ) -> Status {
+        let space = self.space;
+        let (m, q, a) = (space.n_mo(), space.counts.aux, space.counts.act);
+        let (nc, nf, v) = (space.n_core(), space.frozen, space.counts.virt);
+        let (mi, qi, mq) = (extents.m, extents.q, extents.mq);
         let stage = scope!(info, "mo blocks");
         gpu.gemm(
             OP_N,
@@ -688,12 +784,19 @@ impl Body<'_> {
             let into = Block::whole(&[x.1, y.1, q]);
             permute(gpu, 1.0, (&rows, &from), 0.0, (to, &into))?;
         }
-        stage.end([gpu.stream()])?;
+        stage.end([gpu.stream()])
+    }
 
-        // 4: dm4f over the canonical f_tu.
+    /// Stage 4: `state`'s dm4f over the canonical f_tu.
+    fn contracted(
+        &mut self,
+        gpu: &GpuResources,
+        state: &One<'_, '_, impl DeviceSlice<f64>>,
+    ) -> Status {
+        let a = self.space.counts.act;
         let stage = scope!(info, "rdms");
         let into = Block::whole(&[a, a]);
-        let from = space.block(FockBlock::Active);
+        let from = self.space.block(FockBlock::Active);
         permute(
             gpu,
             1.0,
@@ -703,19 +806,29 @@ impl Body<'_> {
         )?;
         rdm4_f(
             gpu,
-            sets,
-            (vector, parity),
+            state.sets,
+            (state.vector, state.parity),
             &self.f_act,
             &mut self.dm4f,
             &mut self.work,
         )?;
-        stage.end([gpu.stream()])?;
+        stage.end([gpu.stream()])
+    }
 
-        // 5: the classes and the coupled solve.
+    /// Stage 5: the classes and the coupled solve at `level` over the
+    /// frame the body holds, its energies `fock_c` and its E0 `e0`.
+    fn solved(
+        &mut self,
+        gpu: &GpuResources,
+        fock_c: &Canonical,
+        e0: f64,
+        level: Level,
+        options: &Options,
+    ) -> Result<Solution> {
         let stage = scope!(info, "solve");
         let [aa, ca, va, cv, vc] = &self.blocks;
         let inputs = Inputs {
-            space,
+            space: self.space,
             blocks: MoBlocks {
                 aa: part(aa, 0, aa.len()),
                 ca: part(ca, 0, ca.len()),
@@ -724,7 +837,7 @@ impl Body<'_> {
                 vc: part(vc, 0, vc.len()),
             },
             fock: part(&self.canonical, 0, self.canonical.len()),
-            canonical: &fock_c,
+            canonical: fock_c,
             inactive: part(&self.rotated_inactive, 0, self.rotated_inactive.len()),
             e0,
             dm1: part(&self.dm1, 0, self.dm1.len()),
@@ -737,7 +850,7 @@ impl Body<'_> {
         let solved = solve(
             gpu,
             &inputs,
-            (shift, ipea),
+            (level.shift, level.ipea),
             options,
             &mut self.host,
             &mut self.host_info,
@@ -745,36 +858,23 @@ impl Body<'_> {
             &mut self.info,
         )?;
         stage.end([gpu.stream()])?;
-        let mut classes = [0.0; 8];
-        for (to, s) in classes.iter_mut().zip(&solved.classes) {
-            *to = s.contribution;
-        }
-        let results = Results {
-            e0,
-            classes,
-            e_shift: solved.e_shift,
-            e2: solved.e2,
-            total: energy + solved.e2,
-            weight: 1.0 / (1.0 + solved.norm),
-            iterations: solved.iterations,
-            residual: solved.residual,
-            least_denominator: solved.least_denominator,
-        };
-        Ok((results, solved, fock_c))
+        Ok(solved)
     }
 
     /// C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ by [`super::couplings`] over the frame the body
     /// holds, the last [`Body::state`]'s, whose energies are `canonical`
-    /// and whose solve is `solution`: `vectors` the bra Ĩ then the ket J̃.
+    /// and whose solve is `solution`: `bra` Ĩ's vector over the sets of
+    /// the ket J̃, that state.
     ///
     /// # Errors
     /// [`super::couplings`]'.
     pub(super) fn couplings(
         &mut self,
         gpu: &GpuResources,
-        (canonical, solution): (&Canonical, &Solution),
-        sets: ((&DeviceStringSet, &DeviceStringSet), Parity),
-        vectors: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        canonical: &Canonical,
+        solution: &Solution,
+        bra: &impl DeviceSlice<f64>,
+        ket: &One<'_, '_, impl DeviceSlice<f64>>,
     ) -> Result<[f64; 8]> {
         let [aa, ca, va, cv, vc] = &self.blocks;
         let frame = Inputs {
@@ -800,8 +900,8 @@ impl Body<'_> {
         super::couplings(
             gpu,
             &frame,
-            sets,
-            vectors,
+            (ket.sets, ket.parity),
+            (bra, ket.vector),
             solution,
             &mut self.host,
             &mut self.host_info,
@@ -809,9 +909,7 @@ impl Body<'_> {
             &mut self.info,
         )
     }
-}
 
-impl<'a> Body<'a> {
     /// The work region and the host end, which the multistate path's own
     /// steps borrow between states.
     pub(super) fn ends(
