@@ -502,4 +502,5 @@ fn shells_from_block(block: &Value) -> Result<Vec<ShellStamp>> {
 }
 
 #[cfg(test)]
+#[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 mod tests;

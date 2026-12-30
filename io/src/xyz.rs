@@ -63,7 +63,9 @@ pub fn parse_xyz(text: &str, charge: i32, multiplicity: i32) -> Result<Molecule>
             ))
         })?;
 
-    let mut atoms = Vec::with_capacity(declared as usize);
+    #[expect(clippy::cast_sign_loss, reason = "the count read is at least 1")]
+    let count = declared as usize;
+    let mut atoms = Vec::with_capacity(count);
     for (i, line) in lines.iter().enumerate().skip(2) {
         let mut fields = line.split_whitespace();
         let Some(symbol) = fields.next() else {
@@ -98,7 +100,7 @@ pub fn parse_xyz(text: &str, charge: i32, multiplicity: i32) -> Result<Molecule>
         });
     }
 
-    if atoms.len() != declared as usize {
+    if atoms.len() != count {
         return Err(Error::io(format!(
             "XYZ declares {declared} atoms but {} were found",
             atoms.len()

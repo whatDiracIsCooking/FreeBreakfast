@@ -132,6 +132,7 @@ pub fn write<W: Write + ?Sized>(
         let first = basis.atom_shell_offset(a) as usize;
         for shell in &basis.shells()[first..first + basis.atom_shell_count(a) as usize] {
             let l = shell.angular_momentum();
+            #[expect(clippy::cast_sign_loss, reason = "Shell::new refuses a negative l")]
             let letter = char::from(b"spdfg"[l as usize]);
             writeln!(out, " {letter} {} 1.00", shell.nprimitives()).map_err(io)?;
             for p in shell.primitives() {
@@ -199,6 +200,7 @@ fn component(l: i32, k: usize) -> usize {
     if l <= 1 {
         return k;
     }
+    #[expect(clippy::cast_sign_loss, reason = "Shell::new refuses a negative l")]
     let l = l as usize;
     let q = k.div_ceil(2);
     if k % 2 == 1 { l + q } else { l - q }
