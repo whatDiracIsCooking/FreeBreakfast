@@ -149,7 +149,7 @@ pub struct Dims {
 
 impl Dims {
     /// Count the dimensions of `molecule`, `basis`, `aux` and the
-    /// occupations `(n_alpha, n_beta)` ([`MoleculeTable::occupations`]),
+    /// occupations `n_alpha` and `n_beta` ([`MoleculeTable::occupations`]),
     /// building no array ([`EriDims::count`]) but the one-electron Hessian
     /// store's offset tables, `n_shell²` each, which its lengths are read
     /// from and which are dropped here.
@@ -158,7 +158,8 @@ impl Dims {
         molecule: &Molecule,
         basis: &BasisSet,
         aux: Option<&BasisSet>,
-        (n_alpha, n_beta): (usize, usize),
+        n_alpha: usize,
+        n_beta: usize,
     ) -> Self {
         let eri = EriDims::count(basis, aux);
         let layout = HessianLayout::new(basis, &point_charges(molecule), POTENTIAL_PAIR_BOUND);
@@ -372,7 +373,7 @@ impl MainBus {
         fb_core_gpu::device::single_thread_host_blas();
         let spin = &config.molecule;
         let molecule = fb_io::xyz::read_xyz(&spin.xyz, spin.charge, spin.multiplicity)?;
-        let occupations = spin.occupations(molecule.electron_count())?;
+        let (n_alpha, n_beta) = spin.occupations(molecule.electron_count())?;
         let orbital = fb_io::basis::resolve_basis(&config.basis.name)?;
         let basis = orbital.primitive_normalized().place(&molecule)?;
         // The density-fitted mode's alone; `[eri]`'s check refuses an
@@ -389,7 +390,7 @@ impl MainBus {
             }
             _ => None,
         };
-        let dims = Dims::count(&molecule, &basis, aux.as_ref(), occupations);
+        let dims = Dims::count(&molecule, &basis, aux.as_ref(), n_alpha, n_beta);
         for row in STEPS.iter().rev() {
             (row.check)(&config, &dims)?;
         }

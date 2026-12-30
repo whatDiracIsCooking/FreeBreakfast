@@ -70,7 +70,7 @@ integrals/host tests 0 0 0 6
 integrals/sys code 0 8 0 50
 integrals/sys tests 2 0 0 5
 localization/gpu code 0 2 0 13
-mcscf/gpu code 22 72 7 738
+mcscf/gpu code 25 73 7 747
 mcscf/gpu tests 80 2 1 112
 mp2/gpu code 0 9 1 37
 mp2/gpu tests 1 0 0 1
@@ -83,7 +83,7 @@ recipes/gpu tests 5 1 0 11
 scf/gpu code 0 9 0 100
 scf/gpu tests 2 0 0 7
 stamps tests 1 0 0 0
-steps code 28 9 17 323
+steps code 24 8 17 316
 steps tests 26 0 0 71
 ";
 
