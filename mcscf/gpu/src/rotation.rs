@@ -84,7 +84,7 @@ pub fn scratch_len(n: usize, lwork: impl FnOnce(usize) -> Result<usize>) -> Resu
 #[debug_requires(le!(1, host_info.len()), "host_info holds the flag")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the rotation's operands, each its own"
+    reason = "its callers are outside this file group"
 )]
 pub fn exp<'g, H, I>(
     gpu: &'g GpuResources,
