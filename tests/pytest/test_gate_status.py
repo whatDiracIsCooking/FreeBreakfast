@@ -334,7 +334,7 @@ def test_pr_posts_nothing() -> None:
     [caller] = [
         name
         for name, fn in inspect.getmembers(gates, inspect.isfunction)
-        if fn.__module__ == gates.__name__
+        if fn.__module__.startswith("testpy.")
         and "post_gate_status(" in inspect.getsource(fn)
         and name != "post_gate_status"
     ]

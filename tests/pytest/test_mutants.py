@@ -417,7 +417,7 @@ def test_past_the_legs_deadline_the_crate_under_way_is_partial_and_the_rest_name
         out.parent.mkdir(parents=True, exist_ok=True)
         out.rmdir()
         made.rename(out)
-        leg = gates._LEG
+        leg = gates.testpy.shared._LEG
         leg.spent = leg.seconds
         leg.running = "`cargo mutants -p fb-core`, its last line: MISSED x"
         return gates.DEADLINE_RC
