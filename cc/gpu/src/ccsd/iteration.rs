@@ -27,7 +27,9 @@
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::device::{ForkStream, GpuResources, OP_N, OP_T, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{
+    ForkStream, GpuResources, OP_N, OP_T, blas_extent, part, part_mut, split_at_mut,
+};
 use fb_core_gpu::flow::{Scope, fan_out};
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::diis::{Diis, Spins};
@@ -345,8 +347,7 @@ impl Context<'_> {
     ) -> Result<(f64, f64)> {
         let (c, p) = (&self.cut, &self.phases);
         let (o, v, l2, column) = (c.o, c.v, c.l2(), c.column());
-        // In range: the cut holds the column to i32.
-        let ci = column as i32;
+        let ci = blas_extent("column", column)?;
         let _update = scope!("update");
         let gpu = &*gpus[GPU0];
         let on = &mut on[GPU0];

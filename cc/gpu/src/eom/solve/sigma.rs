@@ -8,7 +8,7 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, OP_N, OP_T, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, OP_N, OP_T, blas_extent, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::{scope, turn_read};
@@ -164,8 +164,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
             // (ia|jb) = B_ovᵀ B_ov, symmetric, laid out [i, a, j, b] in the
             // result's head, then permuted to [i, j, a, b].
             let (o, v) = (c.o, c.v);
-            // In range: the cut holds o v and n_aux to i32.
-            let (ovi, qi) = ((o * v) as i32, c.q as i32);
+            let (ovi, qi) = (blas_extent("o v", o * v)?, blas_extent("n_aux", c.q)?);
             let b_ov = part(&on.up, at[7].0, at[7].1);
             let mut s = part_mut(&mut on.out, 0, l2);
             gpu.gemm(
@@ -598,8 +597,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
             // (ia|jb)ˣ = Bˣ_ovᵀ B_ov + B_ovᵀ Bˣ_ov, symmetric, laid out as
             // the start's (ia|jb), then permuted to [i, j, a, b].
             let (o, v) = (c.o, c.v);
-            // In range: the cut holds o v and n_aux to i32.
-            let (ovi, qi) = ((o * v) as i32, c.q as i32);
+            let (ovi, qi) = (blas_extent("o v", o * v)?, blas_extent("n_aux", c.q)?);
             let b_ov = part(&on.up, at[7].0, at[7].1);
             let x_ov = part(&on.up_x, at[7].0, at[7].1);
             let mut s = part_mut(&mut on.out, 0, l2);

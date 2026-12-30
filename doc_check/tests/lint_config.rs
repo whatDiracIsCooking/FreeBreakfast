@@ -230,7 +230,6 @@ const CAST_LINTS: [&str; 3] = [
 /// under one `#![expect]` of the [`CAST_LINTS`] that fire in it. It may
 /// only shrink.
 const UNCONVERTED_CASTS: &[&str] = &[
-    "cc/gpu/src/lib.rs",
     "core/gpu/src/lib.rs",
     "steps/src/lib.rs",
     "steps/src/main.rs",

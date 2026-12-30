@@ -3,7 +3,7 @@
 //! batch of rows by its blocks ([`dress`]).
 
 use contracts::requires;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Error, Status};
 use fb_core::{fits_i32, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
@@ -54,6 +54,17 @@ pub fn dress(
     bt: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let (f, o, v) = orbitals;
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "dress's contract on the orbital counts"
+    )]
+    let (fi, oi, vi) = (f as i32, o as i32, v as i32);
+    let past = |_| Error::unsupported("dress: an extent is past the kernel's 64-bit one");
+    let (rows, ld_t) = (
+        i64::try_from(m).map_err(past)?,
+        i64::try_from(t.1).map_err(past)?,
+    );
     let _current = ScopedDevice::new(gpu.physical());
     let bt = write_address(bt);
     // SAFETY: `b` and `bt` hold m n² doubles and `t` its n_vir rows of
@@ -65,12 +76,12 @@ pub fn dress(
     let launch = || unsafe {
         fb_cc_dress(
             gpu.stream().raw(),
-            m as i64,
-            f as i32,
-            o as i32,
-            v as i32,
+            rows,
+            fi,
+            oi,
+            vi,
             t.0.as_ptr(),
-            t.1 as i64,
+            ld_t,
             b.as_ptr(),
             bt,
         )
