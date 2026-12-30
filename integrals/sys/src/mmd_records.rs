@@ -194,7 +194,7 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
     f64_fields: &mut impl DeviceSliceMut<f64>,
     i32_fields: &mut impl DeviceSliceMut<i32>,
 ) -> Result<Pending<'s, H>> {
-    check_tables(&tables, (n_shell, n_prim), (n_pairs, n_rec));
+    check_tables(&tables, n_shell, n_prim, n_pairs, n_rec);
     let len = tables.len();
     let uploaded = stream.upload(&mut part_mut(tables_dev, 0, len), tables)?;
     let int = tables_dev.as_ptr();
@@ -378,8 +378,10 @@ pub fn record_bound(
 #[track_caller]
 fn check_tables(
     tables: &impl HostSlice<i32>,
-    (n_shell, n_prim): (usize, usize),
-    (n_pairs, n_rec): (usize, usize),
+    n_shell: usize,
+    n_prim: usize,
+    n_pairs: usize,
+    n_rec: usize,
 ) {
     // SAFETY: `len()` elements of host memory reached only through `tables`
     // (HostSlice's promise), borrowed shared here.
