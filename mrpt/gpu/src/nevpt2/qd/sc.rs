@@ -107,7 +107,10 @@ use crate::nevpt2::sc::{
     }),
     "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
 )]
-#[expect(clippy::too_many_arguments, reason = "class_energies' and the kets")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "its callers are outside this file group"
+)]
 #[track_caller]
 pub fn sc_effective_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -154,7 +157,10 @@ pub fn sc_effective_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
     }),
     "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
 )]
-#[expect(clippy::too_many_arguments, reason = "class_energies' and the kets")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "its callers are outside this file group"
+)]
 #[track_caller]
 pub fn sc_effective_hamiltonian_with_denominator<
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -168,7 +174,15 @@ pub fn sc_effective_hamiltonian_with_denominator<
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(Vec<Option<ClassEnergies>>, f64)> {
-    effective(gpu, counts, blocks, pairs, kets, batch, None, host, scratch)
+    let shared = Shared {
+        gpu,
+        counts,
+        blocks,
+        batch,
+        host,
+        scratch,
+    };
+    effective(shared, pairs, kets, None)
 }
 
 /// Runs [`sc_effective_hamiltonian_with_denominator`] over every entry,
@@ -197,7 +211,10 @@ pub fn sc_effective_hamiltonian_with_denominator<
     }),
     "every given entry's orbital energies are n_core and n_virt long and its RDMs n_act², n_act⁴, n_act⁶"
 )]
-#[expect(clippy::too_many_arguments, reason = "class_energies' and the span")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "its callers are outside this file group"
+)]
 #[track_caller]
 pub fn sc_effective_hamiltonian_with_denominator_into<
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -211,17 +228,15 @@ pub fn sc_effective_hamiltonian_with_denominator_into<
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(Vec<Option<ClassEnergies>>, f64)> {
-    effective(
+    let shared = Shared {
         gpu,
         counts,
         blocks,
-        pairs,
-        &[],
         batch,
-        Some(span),
         host,
         scratch,
-    )
+    };
+    effective(shared, pairs, &[], Some(span))
 }
 
 /// Returns the host doubles
@@ -247,29 +262,44 @@ pub fn sc_effective_hamiltonian_host(counts: &Counts, states: usize) -> usize {
     states * total + 2 * most
 }
 
+/// What every walk of one call shares: the counts, the MO blocks, the batch
+/// and the host and device scratch its walks run in.
+struct Shared<'c, B, H, S> {
+    gpu: &'c GpuResources,
+    counts: &'c Counts,
+    blocks: &'c B,
+    batch: Batch,
+    host: &'c mut Option<H>,
+    scratch: &'c mut S,
+}
+
 /// [`sc_effective_hamiltonian_with_denominator`]'s body, the kets and the
 /// norms in `span` when it is given ([`sc_effective_hamiltonian_with_denominator_into`]).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "class_energies' and the kets, or the span"
-)]
 #[expect(
     clippy::disallowed_macros,
     reason = "n² elements of eight classes' sums, the call's answer: a few hundred bytes; and \
               without a span one class's two norm runs, a double a perturber"
 )]
 #[track_caller]
-fn effective<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    counts: &Counts,
-    blocks: &impl BlockSource,
+fn effective<B, H, S>(
+    shared: Shared<'_, B, H, S>,
     pairs: &[Option<EnergyInputs<'_>>],
     kets: &[ClassEnergies],
-    batch: Batch,
     span: Option<&mut [f64]>,
-    host: &mut Option<H>,
-    scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<(Vec<Option<ClassEnergies>>, f64)> {
+) -> Result<(Vec<Option<ClassEnergies>>, f64)>
+where
+    B: BlockSource,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    S: DeviceSliceMut<f64>,
+{
+    let Shared {
+        gpu,
+        counts,
+        blocks,
+        batch,
+        host,
+        scratch,
+    } = shared;
     let who = "nevpt2::sc_effective_hamiltonian";
     let n = states(who, pairs)?;
     let own = omissions(who, pairs, n, kets.len())?;
@@ -344,10 +374,13 @@ fn effective<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 let (n_ij, n_ji) = (&mut n_ij[..per[k]], &mut n_ji[..per[k]]);
                 transition_norms(gpu, class, counts, blocks, ij, batch, n_ij, host, scratch)?;
                 transition_norms(gpu, class, counts, blocks, ji, batch, n_ji, host, scratch)?;
-                let mean = (&*n_ij, &*n_ji);
+                let mean = Mean {
+                    ij: &*n_ij,
+                    ji: &*n_ji,
+                };
                 // C_IJ reads ket J's amplitudes, C_JI ket I's.
-                at_ij.push(coupling(class, mean, ket(j, k).unwrap_or_default(), j)?);
-                at_ji.push(coupling(class, mean, ket(i, k).unwrap_or_default(), i)?);
+                at_ij.push(coupling(class, &mean, ket(j, k).unwrap_or_default(), j)?);
+                at_ji.push(coupling(class, &mean, ket(i, k).unwrap_or_default(), i)?);
             }
             out[i * n + j] = Some(eight(at_ij)?);
             out[j * n + i] = Some(eight(at_ji)?);
@@ -356,15 +389,18 @@ fn effective<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok((out, nearest))
 }
 
+/// One class's norms of the two ordered pairs, (I, J)'s and (J, I)'s, a
+/// perturber each, whose mean is T̄.
+struct Mean<'a> {
+    ij: &'a [f64],
+    ji: &'a [f64],
+}
+
 /// A transition element of `class`: the norm `Σ_t T̄_t` and the coupling
 /// `Σ_t T̄_t c_t` over the ket amplitudes `ket` of state `state`, T̄ the
-/// mean of the two ordered pairs' norms `(ij, ji)`; Sijrs's is zero.
-fn coupling(
-    class: Class,
-    (ij, ji): (&[f64], &[f64]),
-    ket: &[f64],
-    state: usize,
-) -> Result<ClassEnergy> {
+/// mean of the two ordered pairs' norms `of`; Sijrs's is zero.
+fn coupling(class: Class, of: &Mean<'_>, ket: &[f64], state: usize) -> Result<ClassEnergy> {
+    let Mean { ij, ji } = *of;
     if class != Class::Sijrs && ij.len() != ket.len() {
         return Err(Error::config(format!(
             "nevpt2::sc_effective_hamiltonian: state {state}'s {class:?} ket has {} amplitudes, \
