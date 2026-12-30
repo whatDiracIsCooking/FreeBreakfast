@@ -21,7 +21,7 @@ use fb_mp2::hessian::orbital_response;
 
 use super::cut::{layout, manager};
 use super::host::{carry, first_order, partner, rotate, transform};
-use super::rows::{self, Constants, Coordinate};
+use super::rows::{self, Constants, Coordinate, Row, Scratch};
 use super::{CcsdHessianAmplitudesOutput, CcsdHessianAmplitudesStep};
 use crate::bus::MainBus;
 use crate::steps::ccsd::CcsdStep;
@@ -172,6 +172,10 @@ pub(super) fn compute(
     let charges = point_charges(&shared.molecule);
     let c_device = part(scf.c_device(), 0, n2);
     let constants = Constants {
+        eri: &dims.eri,
+        pool: shared.host_pool(),
+        n_occ,
+        n,
         bases: (&shared.basis, aux),
         metric_first: shell.metric_first(),
         charges: &charges,
@@ -343,25 +347,28 @@ pub(super) fn compute(
             };
             rows::coordinate(
                 eri,
-                (&dims.eri, shared.host_pool()),
                 held,
-                (&mut fit, &mut pass),
                 &constants,
-                (n_occ, n, q),
-                (
+                Scratch {
+                    fit: &mut fit,
+                    pass: &mut pass,
+                    squares: [h_x, a, b],
+                },
+                Coordinate {
                     u,
-                    Coordinate {
-                        d_x,
-                        g3_x,
-                        g3_beta,
-                        stores,
-                        partner: b_partner,
-                        three_center,
-                        w,
-                    },
-                ),
-                (row, [&mut y[x * n2..][..n2], &mut k[x * n2..][..n2]]),
-                [h_x, a, b],
+                    d_x,
+                    g3_x,
+                    g3_beta,
+                    stores,
+                    partner: b_partner,
+                    three_center,
+                    w,
+                },
+                Row {
+                    row,
+                    y: &mut y[x * n2..][..n2],
+                    k_x: &mut k[x * n2..][..n2],
+                },
             )?;
         }
     }
@@ -388,6 +395,6 @@ pub(super) fn compute(
         }
     }
     drop(stage);
-    rows::part(coords, k_a, quadratic, (field, field_rows));
+    rows::part(coords, k_a, quadratic, field, field_rows);
     Ok(())
 }
