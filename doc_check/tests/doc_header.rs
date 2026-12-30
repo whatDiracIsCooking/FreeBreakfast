@@ -90,7 +90,6 @@ mrpt/gpu/src/nevpt2/pc_hvp.rs 293
 mrpt/gpu/src/nevpt2/pc_lift.rs 89
 mrpt/gpu/src/nevpt2/pc_second.rs 205
 mrpt/gpu/src/nevpt2/qd.rs 63
-mrpt/gpu/src/nevpt2/qd_adjoint.rs 107
 mrpt/gpu/src/nevpt2/qd_hvp.rs 228
 mrpt/gpu/src/nevpt2/qd_second.rs 101
 mrpt/gpu/src/nevpt2/sc.rs 72
