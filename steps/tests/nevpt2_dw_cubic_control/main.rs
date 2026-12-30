@@ -3,6 +3,13 @@
 //! chains beside another slow case pass a binary's nightly deadline on the
 //! slower card (`docs/testing.md`, "Running on a card: the process model").
 
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
+
 #[path = "../common/mod.rs"]
 mod common;
 
