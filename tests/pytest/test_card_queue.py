@@ -140,9 +140,16 @@ def test_a_waiter_that_died_is_skipped(tmp_path: Path) -> None:
         _queued(tmp_path, 1)
         dead.send_signal(signal.SIGKILL)
         dead.wait(timeout=30)
-        assert len(_tickets(tmp_path)) == 1, "a killed waiter leaves its file"
+        (stale,) = _tickets(tmp_path)  # a killed waiter leaves its file
         live = _bash("with_gpu_card cuda echo ran", env)
-        _queued(tmp_path, 2)
+        # The live waiter removes the dead one's ticket as it first looks, so
+        # the two are not both there for long enough to count: wait for the
+        # live one's own, which stays while the holder holds, then for the
+        # dead one's to go.
+        _until("the live ticket", lambda: any(t != stale for t in _tickets(tmp_path)))
+        _until("the dead ticket's removal", lambda: stale not in _tickets(tmp_path))
+        assert len(_tickets(tmp_path)) == 1
+        assert live.poll() is None, "took the card while the holder held it"
     finally:
         holder.stdin.close()
     out, err = live.communicate(timeout=60)
