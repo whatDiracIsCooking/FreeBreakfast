@@ -17,7 +17,7 @@ use crate::nevpt2::qd_hvp::multipliers::{
     Dotted, Fixed, amplitudes_dot_into, derivative_into, guarded,
 };
 use crate::nevpt2::qd_hvp::sc::QdEmptyReport;
-use crate::nevpt2::qd_hvp::walk_parts::{pair_rungs_into, sijrs_at_trace, with_pair};
+use crate::nevpt2::qd_hvp::walk_parts::{SijrsLine, pair_rungs_into, sijrs_at_trace, with_pair};
 use crate::nevpt2::sc::{ClassEnergy, EnergyInputs};
 use crate::nevpt2::sc_adjoint::{
     EnergyBars, Report, Seed, fixed_into, joined, reverse_into, transition_len,
@@ -711,14 +711,23 @@ impl<S: DeviceSlice<f64>, R: Lender + Copy, D: DeviceSlice<f64>> Direction<'_, S
         let wk = self.walk;
         let pt = wk.point;
         let trace: f64 = (0..wk.n).map(|j| pt.w[wk.at(j, j)]).sum();
+        let line = SijrsLine::new(
+            pt.counts,
+            pt.blocks,
+            self.blocks,
+            pt.batch,
+            pt.frozen,
+            trace,
+        );
         sijrs_at_trace(
             pt.gpu,
-            pt.counts,
-            (pt.blocks, &pt.pairs[0]),
-            (self.blocks, &self.entries[0]),
-            (pt.batch, trace),
+            &line,
+            Dotted {
+                at: &pt.pairs[0],
+                dot: &self.entries[0],
+            },
             &mut joined(&mut onto.set[0], None),
-            (&mut *onto.lambda, pt.frozen),
+            &mut *onto.lambda,
             tenants.host,
             &mut tenants.work,
         )
