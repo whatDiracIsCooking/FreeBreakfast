@@ -112,6 +112,7 @@ pub mod items;
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// `source` with every comment and every string and character literal
 /// blanked to spaces, newlines kept.
@@ -589,6 +590,74 @@ pub fn workspace_sources() -> Vec<(String, String)> {
             (name, text)
         })
         .collect()
+}
+
+/// One source with its stripped forms, each blanked on first use and
+/// held: a binary whose cases all scan the workspace strips a file once.
+pub struct Source {
+    path: String,
+    text: String,
+    code: OnceLock<String>,
+    uncommented: OnceLock<String>,
+}
+
+impl Source {
+    /// The source `text` at `path`, nothing stripped yet.
+    #[must_use]
+    pub fn new(path: &str, text: &str) -> Self {
+        Self {
+            path: path.to_owned(),
+            text: text.to_owned(),
+            code: OnceLock::new(),
+            uncommented: OnceLock::new(),
+        }
+    }
+
+    /// Its path, from the workspace root for a file of the workspace.
+    #[must_use]
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Its text as read.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// [`code_only`] of its text.
+    #[must_use]
+    pub fn code(&self) -> &str {
+        self.code.get_or_init(|| code_only(&self.text))
+    }
+
+    /// [`without_comments`] of its text.
+    #[must_use]
+    pub fn uncommented(&self) -> &str {
+        self.uncommented
+            .get_or_init(|| without_comments(&self.text))
+    }
+}
+
+/// [`workspace_sources`], read once in the process, each as a [`Source`].
+///
+/// # Panics
+///
+/// As [`workspace_sources`] does.
+#[must_use]
+pub fn stripped_sources() -> &'static [Source] {
+    static SOURCES: OnceLock<Vec<Source>> = OnceLock::new();
+    SOURCES.get_or_init(|| {
+        workspace_sources()
+            .into_iter()
+            .map(|(path, text)| Source {
+                path,
+                text,
+                code: OnceLock::new(),
+                uncommented: OnceLock::new(),
+            })
+            .collect()
+    })
 }
 
 /// A document split by area (`docs/rules.md`, "The areas"): its index,

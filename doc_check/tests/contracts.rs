@@ -82,8 +82,8 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{
-    attributes, closing, code_only, fn_items, is_ident, is_test_path, line_of, string_literals,
-    test_modules, words, workspace_sources,
+    Source, attributes, closing, fn_items, is_ident, is_test_path, line_of, string_literals,
+    stripped_sources, test_modules, words,
 };
 
 /// The phrase every hand-written restatement used, matched
@@ -121,9 +121,10 @@ fn normal(text: &str) -> String {
 
 /// The restatements in one file: a doc line with the old phrase, and an
 /// item whose doc comment holds one of its own contracts' messages.
-fn restated(path: &str, source: &str) -> Vec<String> {
+fn restated(file: &Source) -> Vec<String> {
+    let (path, source) = (file.path(), file.text());
     let lines: Vec<&str> = source.lines().collect();
-    let blanked = code_only(source);
+    let blanked = file.code();
     let code: Vec<&str> = blanked.lines().collect();
     // Where each line starts in `blanked`.
     let starts: Vec<usize> = std::iter::once(0)
@@ -153,7 +154,7 @@ fn restated(path: &str, source: &str) -> Vec<String> {
             // One attribute, to its closing bracket, which may be lines on.
             let start = i;
             let open = starts[i] + code[i].find('[').unwrap_or(0);
-            i = closing(&blanked, open + 1).map_or(lines.len(), |close| line_of(&blanked, close));
+            i = closing(blanked, open + 1).map_or(lines.len(), |close| line_of(blanked, close));
             let attr = lines[start..i].join("\n");
             let name: String = after
                 .bytes()
@@ -191,9 +192,10 @@ fn restated(path: &str, source: &str) -> Vec<String> {
 
 /// The `debug_assert!`s in one file with no `// INVARIANT:` comment
 /// directly above them.
-fn unmarked(path: &str, source: &str) -> Vec<String> {
+fn unmarked(file: &Source) -> Vec<String> {
+    let (path, source) = (file.path(), file.text());
     let lines: Vec<&str> = source.lines().collect();
-    let code = code_only(source);
+    let code = file.code();
     let mut failures = Vec::new();
     for (n, line) in code.lines().enumerate() {
         let b = line.as_bytes();
@@ -435,14 +437,15 @@ fn leading_let<'a>(rest: &'a str, params: &[&str]) -> Option<(&'a str, usize)> {
     clippy::too_many_lines,
     reason = "one scan of a body's opening run, whose every arm advances the same position"
 )]
-fn leading_preconditions(path: &str, source: &str) -> Vec<Leading> {
+fn leading_preconditions(file: &Source) -> Vec<Leading> {
+    let path = file.path();
     if is_test_path(path) {
         return Vec::new();
     }
-    let code = code_only(source);
+    let code = file.code();
     let b = code.as_bytes();
-    let skipped = test_modules(&code);
-    let fns = functions(&code, &skipped);
+    let skipped = test_modules(code);
+    let fns = functions(code, &skipped);
     let mut scanned: Vec<usize> = Vec::new();
     for (k, f) in fns.iter().enumerate() {
         if !f.public {
@@ -507,7 +510,7 @@ fn leading_preconditions(path: &str, source: &str) -> Vec<Leading> {
                     break;
                 };
                 let cond = &code[i + 2..brace];
-                let shut = closing(&code, brace + 1).unwrap_or(b.len());
+                let shut = closing(code, brace + 1).unwrap_or(b.len());
                 let tail = code[shut + 1..end].trim_start();
                 let guard = !cond.trim_start().starts_with("let ")
                     && only_a_panic(&code[brace + 1..shut])
@@ -535,7 +538,7 @@ fn leading_preconditions(path: &str, source: &str) -> Vec<Leading> {
             let Some(p) = code[bang..end].find(['(', '[', '{']).map(|j| bang + j) else {
                 break;
             };
-            let q = closing(&code, p + 1).unwrap_or(b.len());
+            let q = closing(code, p + 1).unwrap_or(b.len());
             let n_cond = if mac == "assert" { 1 } else { 2 };
             let inside = &code[p + 1..q];
             let cond = top_level_args(inside, inside)
@@ -643,17 +646,17 @@ fn contract_args(code: &str) -> Vec<(usize, usize)> {
 }
 
 /// The value checks of one file outside every contract attribute.
-fn misplaced_value_checks(path: &str, source: &str) -> Vec<String> {
-    let code = code_only(source);
-    let contracts = contract_args(&code);
-    value_checks(&code)
+fn misplaced_value_checks(file: &Source) -> Vec<String> {
+    let (path, code) = (file.path(), file.code());
+    let contracts = contract_args(code);
+    value_checks(code)
         .into_iter()
         .filter(|&(s, e)| !contracts.iter().any(|&(cs, ce)| cs <= s && e <= ce))
         .map(|(s, e)| {
             format!(
                 "{path}:{}: {} outside a contract attribute; a false check stores its values \
                  for this thread's next panic, so it is written only in a contract's condition",
-                line_of(&code, s),
+                line_of(code, s),
                 &code[s..e]
             )
         })
@@ -702,20 +705,20 @@ fn and_terms(code: &str, from: usize, to: usize) -> Vec<(usize, usize)> {
 
 /// The value checks of one file's contracts that are not a whole `&&` term
 /// of their condition: negated, under `||`, in a closure, an operand.
-fn buried_value_checks(path: &str, source: &str) -> Vec<String> {
-    let code = code_only(source);
-    let checks = value_checks(&code);
+fn buried_value_checks(file: &Source) -> Vec<String> {
+    let (path, code) = (file.path(), file.code());
+    let checks = value_checks(code);
     let mut failures = Vec::new();
-    for (from, to) in contract_args(&code) {
+    for (from, to) in contract_args(code) {
         let inside = &code[from..to];
         for (s, e) in top_level_args(inside, inside) {
             let (s, e) = (from + s, from + e);
             // A nested term may be a parenthesised chain of its own.
-            let mut terms = and_terms(&code, s, e);
+            let mut terms = and_terms(code, s, e);
             let mut k = 0;
             while k < terms.len() {
                 let (ts, te) = terms[k];
-                let inner = and_terms(&code, ts, te);
+                let inner = and_terms(code, ts, te);
                 if inner.len() > 1 {
                     terms.extend(inner);
                 }
@@ -727,7 +730,7 @@ fn buried_value_checks(path: &str, source: &str) -> Vec<String> {
                         "{path}:{}: {} is not a whole && term of its condition; negated, under \
                          ||, in a closure or as an operand, a false check can leave its values \
                          for this thread's next panic",
-                        line_of(&code, cs),
+                        line_of(code, cs),
                         &code[cs..ce]
                     ));
                 }
@@ -762,12 +765,12 @@ fn leaf(code: &str, start: usize, end: usize) -> String {
 
 /// Every attribute of one file whose path ends in one of `names`, as a
 /// failure saying `why`.
-fn attributes_named(path: &str, source: &str, names: &[&str], why: &str) -> Vec<String> {
-    let code = code_only(source);
-    attributes(&code)
+fn attributes_named(file: &Source, names: &[&str], why: &str) -> Vec<String> {
+    let (path, code) = (file.path(), file.code());
+    attributes(code)
         .iter()
         .filter_map(|a| {
-            let name = leaf(&code, a.start, a.end);
+            let name = leaf(code, a.start, a.end);
             names
                 .contains(&name.as_str())
                 .then(|| format!("{path}:{}: #[{name}]: {why}", a.line))
@@ -785,16 +788,16 @@ const ALWAYS_ON_WHY: &str = "a postcondition or an invariant is debug-only; a bo
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn no_contract_is_test_only() {
-    let sources = workspace_sources();
-    let probe = sources.iter().find(|(p, _)| p == PROBE);
+    let sources = stripped_sources();
+    let probe = sources.iter().find(|f| f.path() == PROBE);
     assert!(
-        probe.is_some_and(|(p, s)| !attributes_named(p, s, &TEST_ONLY, "").is_empty()),
+        probe.is_some_and(|f| !attributes_named(f, &TEST_ONLY, "").is_empty()),
         "{PROBE} no longer holds the experiment's #[test_ensures]; drop PROBE"
     );
     let failures: Vec<String> = sources
         .iter()
-        .filter(|(p, _)| p != PROBE)
-        .flat_map(|(p, s)| attributes_named(p, s, &TEST_ONLY, TEST_ONLY_WHY))
+        .filter(|f| f.path() != PROBE)
+        .flat_map(|f| attributes_named(f, &TEST_ONLY, TEST_ONLY_WHY))
         .collect();
     assert!(
         failures.is_empty(),
@@ -807,9 +810,9 @@ fn no_contract_is_test_only() {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn no_postcondition_or_invariant_is_always_on() {
-    let failures: Vec<String> = workspace_sources()
+    let failures: Vec<String> = stripped_sources()
         .iter()
-        .flat_map(|(p, s)| attributes_named(p, s, &ALWAYS_ON_PROMISES, ALWAYS_ON_WHY))
+        .flat_map(|f| attributes_named(f, &ALWAYS_ON_PROMISES, ALWAYS_ON_WHY))
         .collect();
     assert!(
         failures.is_empty(),
@@ -830,13 +833,13 @@ fn a_test_only_or_always_on_promise_is_found_by_its_path() {
         "#[debug_invariant(self.n > 0)]\nimpl T {}\n",
         "// #[ensures(x)]\nconst S: &str = \"#[test_invariant(x)]\";\n",
     );
-    let test_only = attributes_named("a.rs", src, &TEST_ONLY, "");
+    let test_only = attributes_named(&Source::new("a.rs", src), &TEST_ONLY, "");
     assert_eq!(test_only.len(), 2, "{test_only:#?}");
     assert!(
         test_only[1].starts_with("a.rs:3: #[test_requires]"),
         "{test_only:#?}"
     );
-    let always = attributes_named("a.rs", src, &ALWAYS_ON_PROMISES, "");
+    let always = attributes_named(&Source::new("a.rs", src), &ALWAYS_ON_PROMISES, "");
     assert_eq!(always.len(), 2, "{always:#?}");
     assert!(always[1].starts_with("a.rs:7: #[invariant]"), "{always:#?}");
 }
@@ -844,9 +847,9 @@ fn a_test_only_or_always_on_promise_is_found_by_its_path() {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn a_value_check_is_only_in_a_contract() {
-    let failures: Vec<String> = workspace_sources()
+    let failures: Vec<String> = stripped_sources()
         .iter()
-        .flat_map(|(p, s)| misplaced_value_checks(p, s))
+        .flat_map(misplaced_value_checks)
         .collect();
     assert!(
         failures.is_empty(),
@@ -870,7 +873,7 @@ fn a_value_check_outside_a_contract_is_found() {
         "}\n",
         "macro_rules! le { ($a:expr) => {}; }\n",
     );
-    let f = misplaced_value_checks("a.rs", src);
+    let f = misplaced_value_checks(&Source::new("a.rs", src));
     assert_eq!(f.len(), 3, "{f:#?}");
     assert!(
         f[0].starts_with("a.rs:4: le!(count, data.len()) outside"),
@@ -883,17 +886,11 @@ fn a_value_check_outside_a_contract_is_found() {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn a_value_check_is_a_whole_term_of_its_condition() {
-    let sources = workspace_sources();
+    let sources = stripped_sources();
     // `core/host/tests/panic_hook.rs` trips one of each, so the scan sees some.
-    let seen: usize = sources
-        .iter()
-        .map(|(_, s)| value_checks(&code_only(s)).len())
-        .sum();
+    let seen: usize = sources.iter().map(|f| value_checks(f.code()).len()).sum();
     assert!(seen >= 4, "only {seen} value checks found");
-    let failures: Vec<String> = sources
-        .iter()
-        .flat_map(|(p, s)| buried_value_checks(p, s))
-        .collect();
+    let failures: Vec<String> = sources.iter().flat_map(buried_value_checks).collect();
     assert!(
         failures.is_empty(),
         "{} value check(s) not a whole && term:\n{}",
@@ -916,7 +913,7 @@ fn a_negated_or_buried_value_check_is_found() {
         "#[invariant(lt!(a, b) == c, \"an operand\")]\n",
         "fn f() {}\n",
     );
-    let f = buried_value_checks("a.rs", src);
+    let f = buried_value_checks(&Source::new("a.rs", src));
     let lines: Vec<&str> = f.iter().map(|m| m.split(':').nth(1).unwrap()).collect();
     assert_eq!(lines, ["5", "6", "7", "8", "9"], "{f:#?}");
     assert!(
@@ -928,9 +925,9 @@ fn a_negated_or_buried_value_check_is_found() {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn a_leading_precondition_is_a_requires() {
-    let found: Vec<Leading> = workspace_sources()
+    let found: Vec<Leading> = stripped_sources()
         .iter()
-        .flat_map(|(p, s)| leading_preconditions(p, s))
+        .flat_map(leading_preconditions)
         .collect();
     let failures = leading_failures(&found, KEPT);
     assert!(
@@ -976,7 +973,7 @@ fn a_leading_precondition_is_judged_by_its_place_and_its_names() {
         "pub const fn k(n: usize) { assert!(n > 0, \"const\"); }\n",
         "#[cfg(test)]\nmod tests {\n    pub fn t(n: usize) { assert!(n > 0, \"n\"); }\n}\n",
     );
-    let found = leading_preconditions("a/src/lib.rs", src);
+    let found = leading_preconditions(&Source::new("a/src/lib.rs", src));
     let got: Vec<(String, usize)> = found.iter().map(|l| (l.key.clone(), l.line)).collect();
     let key = |f: &str| format!("a/src/lib.rs:{f}");
     let want = [
@@ -990,8 +987,11 @@ fn a_leading_precondition_is_judged_by_its_place_and_its_names() {
         (key("e"), 19),
     ];
     assert_eq!(got, want);
-    assert!(leading_preconditions("a/tests/t.rs", src).is_empty());
-    assert!(leading_preconditions("a/src/x.rs", &format!("#![cfg(test)]\n{src}")).is_empty());
+    assert!(leading_preconditions(&Source::new("a/tests/t.rs", src)).is_empty());
+    assert!(
+        leading_preconditions(&Source::new("a/src/x.rs", &format!("#![cfg(test)]\n{src}")))
+            .is_empty()
+    );
 }
 
 #[test]
@@ -1011,7 +1011,7 @@ fn a_public_function_is_followed_into_the_private_body_it_calls() {
         "fn unused(n: usize) { assert!(n > 0); }\n",
         "pub fn d(n: usize) { let x = local + n; assert!(x > 0); }\n",
     );
-    let found = leading_preconditions("a/src/lib.rs", src);
+    let found = leading_preconditions(&Source::new("a/src/lib.rs", src));
     let got: Vec<(String, usize)> = found.iter().map(|l| (l.key.clone(), l.line)).collect();
     // `body` once, though two public functions call it; past the `let … else`
     // the run has ended; `helper` is called after a statement, `unused` by
@@ -1038,7 +1038,10 @@ fn each_shape_of_leading_precondition_fails() {
         ),
     ];
     for (shape, src) in shapes {
-        let f = leading_failures(&leading_preconditions("a/src/lib.rs", src), &[]);
+        let f = leading_failures(
+            &leading_preconditions(&Source::new("a/src/lib.rs", src)),
+            &[],
+        );
         assert_eq!(f.len(), 1, "{shape}: {f:#?}");
         assert_eq!(
             f[0], "a/src/lib.rs:1: f opens with a check on its arguments; write it as #[requires]",
@@ -1050,7 +1053,7 @@ fn each_shape_of_leading_precondition_fails() {
 #[test]
 fn a_kept_entry_silences_its_site_and_fails_without_one() {
     let src = "pub fn f(n: usize) { assert_eq!(n, 1); }\n";
-    let found = leading_preconditions("a/src/lib.rs", src);
+    let found = leading_preconditions(&Source::new("a/src/lib.rs", src));
     let kept = [("a/src/lib.rs:f", "a reason")];
     assert_eq!(leading_failures(&found, &kept), Vec::<String>::new());
     let stale = [
@@ -1066,9 +1069,9 @@ fn a_kept_entry_silences_its_site_and_fails_without_one() {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn no_doc_comment_restates_a_contract() {
-    let sources = workspace_sources();
+    let sources = stripped_sources();
     assert!(sources.len() > 50, "only {} sources found", sources.len());
-    let failures: Vec<String> = sources.iter().flat_map(|(p, s)| restated(p, s)).collect();
+    let failures: Vec<String> = sources.iter().flat_map(restated).collect();
     assert!(
         failures.is_empty(),
         "{} restated contract(s):\n{}",
@@ -1080,10 +1083,7 @@ fn no_doc_comment_restates_a_contract() {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn every_debug_assert_is_a_marked_invariant() {
-    let failures: Vec<String> = workspace_sources()
-        .iter()
-        .flat_map(|(p, s)| unmarked(p, s))
-        .collect();
+    let failures: Vec<String> = stripped_sources().iter().flat_map(unmarked).collect();
     assert!(
         failures.is_empty(),
         "{} debug_assert(s) not marked as invariants:\n{}",
@@ -1095,12 +1095,12 @@ fn every_debug_assert_is_a_marked_invariant() {
 #[test]
 fn a_restatement_is_found_by_its_phrase_or_its_message() {
     let phrase = format!("/// Requires, {RESTATED}s: n is at least 1.\nfn f() {{}}\n");
-    assert_eq!(restated("a.rs", &phrase).len(), 1);
+    assert_eq!(restated(&Source::new("a.rs", &phrase)).len(), 1);
 
     let message = "/// Lay out a matrix of\n/// at least one row.\n#[must_use]\n\
                    #[debug_requires(\n    n > 0,\n    \"a matrix of at least one row\"\n)]\n\
                    pub fn f(n: usize) {}\n";
-    let f = restated("a.rs", message);
+    let f = restated(&Source::new("a.rs", message));
     assert_eq!(f.len(), 1, "{f:#?}");
     assert!(f[0].starts_with("a.rs:8:"), "{f:#?}");
 
@@ -1108,13 +1108,13 @@ fn a_restatement_is_found_by_its_phrase_or_its_message() {
     let commented = "/// Needs one row.\n#[debug_requires(m > 0, \"one column\")]\n\
                      // RELEASE: the launcher refuses it.\n#[debug_requires(n > 0, \"one row\")]\n\
                      pub fn f(m: usize, n: usize) {}\n";
-    assert_eq!(restated("a.rs", commented).len(), 1);
+    assert_eq!(restated(&Source::new("a.rs", commented)).len(), 1);
 
     // Another item's message, and a contract with no doc, are not restated.
     let clean = "/// A matrix of at least one row.\nfn g() {}\n\n/// Other.\n\
                  #[debug_requires(n > 0, \"a matrix of at least one row\")]\nfn f(n: usize) {}\n\
                  #[debug_requires(n > 0, \"other\")]\nfn h(n: usize) {}\n";
-    assert_eq!(restated("a.rs", clean), Vec::<String>::new());
+    assert_eq!(restated(&Source::new("a.rs", clean)), Vec::<String>::new());
 }
 
 #[test]
@@ -1124,7 +1124,7 @@ fn a_restated_postcondition_is_found() {
     let ensures = "/// Stage the records; the runs tile\n/// the records.\n\
                    #[debug_ensures(\n    tiles(&ret, old(records.len())),\n    \
                    \"the runs tile the records\"\n)]\npub fn stage(records: &[u32]) -> Runs {}\n";
-    let f = restated("a.rs", ensures);
+    let f = restated(&Source::new("a.rs", ensures));
     assert_eq!(f.len(), 1, "{f:#?}");
     assert!(f[0].starts_with("a.rs:7:"), "{f:#?}");
     assert!(f[0].contains("the runs tile the records"), "{f:#?}");
@@ -1132,26 +1132,29 @@ fn a_restated_postcondition_is_found() {
     let invariant = "/// Every tenant is inside the charge.\n\
                      #[debug_invariant(self.inside(), \"every tenant is inside the charge\")]\n\
                      impl Ledger {}\n";
-    assert_eq!(restated("a.rs", invariant).len(), 1);
+    assert_eq!(restated(&Source::new("a.rs", invariant)).len(), 1);
 
     let clean = "/// Stage the records.\n\
                  #[debug_ensures(tiles(&ret), \"the runs tile the records\")]\n\
                  pub fn stage(records: &[u32]) -> Runs {}\n";
-    assert_eq!(restated("a.rs", clean), Vec::<String>::new());
+    assert_eq!(restated(&Source::new("a.rs", clean)), Vec::<String>::new());
 }
 
 #[test]
 fn a_debug_assert_needs_the_marker_directly_above() {
     let marked = "fn f() {\n    // INVARIANT: ranks only grow.\n    // More.\n    debug_assert!(a < b);\n}\n";
-    assert_eq!(unmarked("a.rs", marked), Vec::<String>::new());
+    assert_eq!(unmarked(&Source::new("a.rs", marked)), Vec::<String>::new());
     let bare = "fn f() {\n    debug_assert_eq!(a, b);\n    debug_assert_ne !(a, b);\n}\n";
-    assert_eq!(unmarked("a.rs", bare).len(), 2);
+    assert_eq!(unmarked(&Source::new("a.rs", bare)).len(), 2);
     let gap = "// INVARIANT: too far.\nlet x = 1;\ndebug_assert!(x == 1);\n";
-    assert_eq!(unmarked("a.rs", gap).len(), 1);
+    assert_eq!(unmarked(&Source::new("a.rs", gap)).len(), 1);
     // In a comment, a string, or as a cfg name, it is no call.
     let not_calls =
         "// debug_assert!(x)\nlet s = \"debug_assert!(x)\";\n#[cfg(debug_assertions)]\nfn f() {}\n";
-    assert_eq!(unmarked("a.rs", not_calls), Vec::<String>::new());
+    assert_eq!(
+        unmarked(&Source::new("a.rs", not_calls)),
+        Vec::<String>::new()
+    );
 }
 
 /// The body of each item under a `#[contract_trait]` in `code`
@@ -1188,15 +1191,15 @@ fn contract_trait_items(code: &str, attrs: &[fb_doc_check::Attr]) -> Vec<(usize,
 /// Each method of a `#[contract_trait]` trait in one file that carries a
 /// contract and a default body, and each `#[track_caller]` in an `impl`
 /// under the attribute, as a failure.
-fn trait_contract_failures(path: &str, source: &str) -> Vec<String> {
-    let code = code_only(source);
-    let attrs = attributes(&code);
-    let fns = fn_items(&code);
+fn trait_contract_failures(file: &Source) -> Vec<String> {
+    let (path, code) = (file.path(), file.code());
+    let attrs = attributes(code);
+    let fns = fn_items(code);
     let mut out = Vec::new();
-    for (open, close, is_trait) in contract_trait_items(&code, &attrs) {
+    for (open, close, is_trait) in contract_trait_items(code, &attrs) {
         let inside = attrs.iter().filter(|c| c.start > open && c.end < close);
         for c in inside {
-            let name = leaf(&code, c.start, c.end);
+            let name = leaf(code, c.start, c.end);
             let next = fns.iter().find(|f| f.at > c.end && f.at < close);
             if is_trait && CONTRACTS.contains(&name.as_str()) {
                 if let Some(f) = next.filter(|f| f.body.is_some()) {
@@ -1204,7 +1207,7 @@ fn trait_contract_failures(path: &str, source: &str) -> Vec<String> {
                         "{path}:{}: fn {}: a #[contract_trait] trait's contract is on a \
                          provided method, which an impl without the attribute overrides \
                          unchecked; make it required",
-                        line_of(&code, f.at),
+                        line_of(code, f.at),
                         f.name
                     ));
                 }
@@ -1225,9 +1228,9 @@ fn trait_contract_failures(path: &str, source: &str) -> Vec<String> {
 #[test]
 #[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
 fn every_trait_contract_reaches_its_implementors() {
-    let failures: Vec<String> = workspace_sources()
+    let failures: Vec<String> = stripped_sources()
         .iter()
-        .flat_map(|(p, s)| trait_contract_failures(p, s))
+        .flat_map(trait_contract_failures)
         .collect();
     assert!(
         failures.is_empty(),
@@ -1251,7 +1254,7 @@ fn a_provided_trait_contract_or_a_tracked_impl_is_found() {
         "impl D for C {\n    #[track_caller]\n    fn k(&self) {}\n}\n",
         "// #[contract_trait]\nconst S: &str = \"#[contract_trait] trait E { fn x() {} }\";\n",
     );
-    let found = trait_contract_failures("a.rs", src);
+    let found = trait_contract_failures(&Source::new("a.rs", src));
     assert_eq!(found.len(), 2, "{found:#?}");
     assert!(
         found[0].starts_with("a.rs:7: fn g: a #[contract_trait] trait's"),
