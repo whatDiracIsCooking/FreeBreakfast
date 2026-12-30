@@ -434,11 +434,13 @@ struct QdLine<'a> {
     moved: f64,
 }
 
-/// One ordered pair's transition bars `got` (dm1, dm2, dm3) of `n` roots
-/// into its run of `store`, the pairs in [`off_diagonal`]'s order.
+/// The ordered pair (`bra`, `ket`)'s transition bars `got` (dm1, dm2, dm3)
+/// of `n` roots into its run of `store`, the pairs in [`off_diagonal`]'s order.
 fn keep_transition(
     gpu: &GpuResources,
-    (n, bra, ket): (usize, usize, usize),
+    n: usize,
+    bra: usize,
+    ket: usize,
     got: [Part<'_, f64>; 3],
     store: &mut PartMut<'_, f64>,
 ) -> Status {
@@ -515,12 +517,14 @@ fn keep_sets(
     Ok(lens)
 }
 
-/// The walk's bars `sets` seeded with Σ_k c_k E_k over the stores
-/// [`keep_sets`] wrote, their scales and orbital energies' bars, a store of
-/// zero scale skipped.
+/// The walk's bars `sets` seeded with Σ_k c_k E_k over the `stores`
+/// [`keep_sets`] wrote, their `scales` c_k and orbital energies' bars
+/// `hosts`, a store of zero scale skipped.
 fn seed_sets(
     gpu: &GpuResources,
-    (stores, scales, hosts): ([&PartMut<'_, f64>; 3], [f64; 3], [&EnergyHost; 3]),
+    stores: [&PartMut<'_, f64>; 3],
+    scales: [f64; 3],
+    hosts: [&EnergyHost; 3],
     sets: &mut [EnergyBars<'_>],
 ) -> Status {
     let mut at = 0;
@@ -572,7 +576,8 @@ fn seed_sets(
 fn moved_onto(
     gpu: &GpuResources,
     at: f64,
-    (from, along): (&Part<'_, f64>, &Part<'_, f64>),
+    from: &Part<'_, f64>,
+    along: &Part<'_, f64>,
     to: &mut PartMut<'_, f64>,
 ) -> Status {
     let whole = Block::whole(&[from.len()]);
