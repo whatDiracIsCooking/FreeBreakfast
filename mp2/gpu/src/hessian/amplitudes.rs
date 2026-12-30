@@ -27,6 +27,7 @@ use super::{
 };
 use crate::ResponsePhase;
 use crate::lagrangian::Integrals;
+use crate::relaxation::Counts;
 
 /// gpu0, where the fit runs.
 const GPU0: usize = 0;
@@ -470,7 +471,7 @@ fn rotation(
     let [s_stack, f_stack, g_stack] = inp.stacks;
     let mut staged = zero.h_u.take().expect("U's host end is home");
     orbital_response(
-        (n, o, nf),
+        Counts { n, o, frozen: nf },
         x,
         inp.u,
         s_stack,

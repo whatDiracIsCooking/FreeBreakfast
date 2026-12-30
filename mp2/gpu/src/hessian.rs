@@ -22,6 +22,7 @@ use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::{scope, turn_read};
 
 use crate::lagrangian::Integrals;
+use crate::relaxation::Counts;
 use crate::{Perturbed, Pinned, ResponsePhase, Share, Sources};
 
 mod amplitudes;
@@ -45,15 +46,16 @@ pub fn shares_len(phase: &ResponsePhase, n_pert: usize) -> usize {
 /// U^x over every orbital pair into `u`, `n × n` column-major.
 ///
 /// From `hessian_response`'s stacks at coordinate `x` (the module's `docs/mp2_hessian.md`, "The
-/// first-order response"): `n_occ` occupied orbitals, `nf` of them frozen.
+/// first-order response"): `at.o` occupied orbitals, `at.frozen` of them frozen.
 pub fn orbital_response(
-    (n, o, nf): (usize, usize, usize),
+    at: Counts,
     x: usize,
     cphf: &[f64],
     s: &[f64],
     frozen_active: &[f64],
     u: &mut [f64],
 ) {
+    let Counts { n, o, frozen: nf } = at;
     let v = n - o;
     let s = &s[n * n * x..][..n * n];
     let at = |p: usize, q: usize| p + n * q;
