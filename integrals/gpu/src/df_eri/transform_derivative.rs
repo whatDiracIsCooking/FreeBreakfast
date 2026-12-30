@@ -18,7 +18,7 @@ use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, LockId, ManagerId, rows_under, widest_in};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part, PartMut,
-    part, part_mut,
+    blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
@@ -32,6 +32,7 @@ use super::jk_derivative::{
 use super::layout::{Regions, scratch_layout_past};
 use super::manager::GpuState;
 use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0};
+use crate::stride;
 
 /// The ERI buffer and its staging during a fitted derivative transform, at
 /// aux batches of `rows` rows of B, between blocks of `n_left` and
@@ -239,8 +240,13 @@ impl EriManager {
             )));
         }
         let room = match mem_per_gpu {
-            Some(limit) => (limit as usize, least.1),
-            None => ((DEFAULT_MEM_PER_GPU as usize).max(least.0), least.1),
+            Some(limit) => (usize::try_from(limit).unwrap_or(usize::MAX), least.1),
+            None => (
+                usize::try_from(DEFAULT_MEM_PER_GPU)
+                    .unwrap_or(usize::MAX)
+                    .max(least.0),
+                least.1,
+            ),
         };
         match batch_rows(dims, blocks, sizes, 1, room) {
             Some(_) => Ok(()),
@@ -774,7 +780,12 @@ fn fit(
 ) -> Status {
     let (d, rows) = (reads.0, reads.3);
     let (n, q) = (d.n_ao, d.n_aux);
-    let (ni, qi, li, ri) = (n as i32, q as i32, n_left as i32, n_right as i32);
+    let (ni, qi, li, ri) = (
+        blas_extent("n", n)?,
+        blas_extent("q", q)?,
+        blas_extent("n_left", n_left)?,
+        blas_extent("n_right", n_right)?,
+    );
     let (blocks, lr) = ((n_left, n_right), n_left * n_right);
     let blk = q * lr;
     let several = gpus.len() > 1;
@@ -821,7 +832,7 @@ fn fit(
             (r, [weights, tables, staging, squares]),
             (p, [h_tables, h_packed]),
             |gpu, p0, r, sq| {
-                let ri_rows = r as i32;
+                let ri_rows = blas_extent("r", r)?;
                 if n_right < n_left {
                     // The narrower block first, as the orbital-block
                     // transform takes it: X_Q = B_Q C_right, n × n_right
@@ -922,7 +933,18 @@ fn fit(
         }
     }
     fb_recipes::trsm(
-        gpus[GPU0], LEFT, LOWER, OP_T, NON_UNIT, qi, lr as i32, 1.0, l_fac, qi, cf, qi,
+        gpus[GPU0],
+        LEFT,
+        LOWER,
+        OP_T,
+        NON_UNIT,
+        qi,
+        blas_extent("lr", lr)?,
+        1.0,
+        l_fac,
+        qi,
+        cf,
+        qi,
     )
 }
 
@@ -941,7 +963,7 @@ pub(super) fn metric(
     slab: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let blk = cf.len();
-    let (qi, lri) = (q as i32, (blk / q) as i32);
+    let (qi, lri) = (blas_extent("q", q)?, blas_extent("blk / q", blk / q)?);
     gpu.stream().zero(slab)?;
     for a in run.clone() {
         let pa = &aux_atoms[a].1;
@@ -949,7 +971,7 @@ pub(super) fn metric(
         if qa == 0 {
             continue;
         }
-        let qai = qa as i32;
+        let qai = blas_extent("qa", qa)?;
         for k in 0..3 {
             let at = (3 * (a - run.start) + k) * blk;
             let m1k = part(m1, k * q * q + pa.start, q * q - pa.start);
@@ -997,7 +1019,7 @@ pub(super) fn solve(
     l_fac: &DeviceBuf<f64>,
     slab: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let qi = q as i32;
+    let qi = blas_extent("q", q)?;
     fb_recipes::trsm(
         gpu,
         LEFT,
@@ -1005,7 +1027,7 @@ pub(super) fn solve(
         OP_N,
         NON_UNIT,
         qi,
-        (slab.len() / q) as i32,
+        blas_extent("slab.len() / q", slab.len() / q)?,
         1.0,
         l_fac,
         qi,
@@ -1092,13 +1114,13 @@ fn w_rows(
 ) -> Status {
     let (m0, w) = (rows.start, rows.len());
     let (ni, qi, nbi, ldi, li, ri, wi) = (
-        n as i32,
-        q as i32,
-        nb as i32,
-        ld as i32,
-        n_left as i32,
-        n_right as i32,
-        w as i32,
+        blas_extent("n", n)?,
+        blas_extent("q", q)?,
+        blas_extent("nb", nb)?,
+        blas_extent("ld", ld)?,
+        blas_extent("n_left", n_left)?,
+        blas_extent("n_right", n_right)?,
+        blas_extent("w", w)?,
     );
     let (lm, rm) = (
         part(left, m0, n * n_left - m0),
@@ -1226,7 +1248,7 @@ fn w_rows(
         alpha,
         &part(g, 0, nb * n * n_left),
         ldg,
-        at_p as i64,
+        stride("at_p", at_p)?,
         right,
         ni,
         0,

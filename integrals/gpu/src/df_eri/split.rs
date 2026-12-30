@@ -102,6 +102,11 @@ pub(super) fn histogram(values: impl Iterator<Item = usize>) -> Vec<(usize, usiz
 
 #[cfg(test)]
 mod tests {
+    #![expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "test sizes are literals"
+    )]
     use super::*;
 
     /// Every cell's sub-cells tile it, as many as `count` says; a launch's

@@ -17,7 +17,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part,
-    Ring, part, part_mut, split_at_mut,
+    Ring, blas_extent, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_integrals_sys::{FB_THREE_CENTER_HESSIAN_MAX_DENSITIES, transpose_squares};
@@ -34,6 +34,7 @@ use super::layout::{Regions, ScratchLayout, scratch_layout_past, share};
 use super::manager::GpuState;
 use super::{EriDims, EriManager, GPU0};
 use crate::records::BraRecords;
+use crate::stride;
 
 /// The densities one `ssd2eri3` launch takes at most, the launcher's cap.
 const MAX_DENSITIES: usize = FB_THREE_CENTER_HESSIAN_MAX_DENSITIES as usize;
@@ -1143,7 +1144,7 @@ fn cross_terms(
         st.ring[0].fork_from(gpu.stream())?;
     }
     let (hl, tl) = (n3 * n3, n3 * q);
-    let (n3i, qi) = (n3 as i32, q as i32);
+    let (n3i, qi) = (blas_extent("n3", n3)?, blas_extent("q", q)?);
     let OnGpu {
         gram, t, h_gram, ..
     } = &mut ons[GPU0];
@@ -1350,7 +1351,11 @@ fn cross_columns(
     let mut gram = buf.tenant(&l.r.span::<f64>(l.gram, n3 * n3));
     let mut rot = buf.tenant(&l.r.span::<f64>(l.rot, o * o));
     let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
-    let (ni, qi, n3i) = (n as i32, q as i32, n3 as i32);
+    let (ni, qi, n3i) = (
+        blas_extent("n", n)?,
+        blas_extent("q", q)?,
+        blas_extent("n3", n3)?,
+    );
     for t in ts.iter_mut().flatten() {
         gpu.stream().zero(t)?;
     }
@@ -1378,7 +1383,7 @@ fn cross_columns(
         let batch = fb_core_gpu::scope!("batch");
         let stage = fb_core_gpu::scope!(trace, "columns up");
         let (j0, jb) = (js.start, js.len());
-        let jbi = jb as i32;
+        let jbi = blas_extent("jb", jb)?;
         // Each side's columns up, a column at a time, behind the GPU's
         // work so far (the last batch's reads of them), and on the first
         // batch the pairs' fitted vectors; localized, the rotated columns
@@ -1439,7 +1444,7 @@ fn cross_columns(
         pairs += ob * jb;
         // A coordinate's block of a side: n_aux × ob jb, column (i, j0 +
         // jl) at g + ob jl, the batch's gathered row g of i.
-        let (obi, qoj) = (ob as i32, q * ob * jb);
+        let (obi, qoj) = (blas_extent("ob", ob)?, q * ob * jb);
         gpu.stream()
             .zero(&mut part_mut(&mut r, 0, n_sides * n3 * qoj))?;
         stage.end([gpu.stream()])?;
@@ -1450,7 +1455,8 @@ fn cross_columns(
             if nb == 0 {
                 continue;
             }
-            let (p0, nbi) = (funcs.start, nb as i32);
+            let (p0, nbi) = (funcs.start, blas_extent("nb", nb)?);
+            let nb_64 = stride("nb", nb)?;
             let stage = fb_core_gpu::scope!(trace, "X");
             derivative_block(
                 gpu,
@@ -1472,7 +1478,7 @@ fn cross_columns(
                 &mut part_mut(&mut x, 0, 3 * n2 * nb),
             )?;
             stage.end([gpu.stream()])?;
-            let nni = (nb * n) as i32;
+            let nni = blas_extent("nb * n", nb * n)?;
             gpu.stream()
                 .zero(&mut part_mut(&mut v, 0, n_sides * n3 * nb * ob * jb))?;
             for kx in 0..3 {
@@ -1490,14 +1496,14 @@ fn cross_columns(
                             1.0,
                             &xk,
                             nni,
-                            nb as i64,
+                            nb_64,
                             &side.coulomb.1,
                             ni,
-                            n as i64,
+                            stride("n", n)?,
                             0.0,
                             &mut w,
                             nbi,
-                            nb as i64,
+                            nb_64,
                             ni,
                         )?;
                         let t = ts[s / 2]
@@ -1511,7 +1517,7 @@ fn cross_columns(
                                 gpu.gemv(
                                     OP_N,
                                     nbi,
-                                    ma.len() as i32,
+                                    blas_extent("ma.len()", ma.len())?,
                                     -1.0,
                                     &part(&w, nb * ma.start, nb * ma.len()),
                                     nbi,
@@ -1564,23 +1570,24 @@ fn cross_columns(
                     if !held || at == 0 {
                         let stage = fb_core_gpu::scope!(trace, "X L");
                         let (lu, cols) = if held { (lf, o) } else { (lr, ob) };
+                        let cols_i = blas_extent("cols", cols)?;
                         gpu.gemm_strided_batched(
                             OP_N,
                             OP_N,
                             nbi,
-                            cols as i32,
+                            cols_i,
                             ni,
                             1.0,
                             &xk,
                             nni,
-                            nb as i64,
+                            nb_64,
                             &part(&lu, 0, n * cols),
                             ni,
                             0,
                             0.0,
                             &mut part_mut(&mut u, u0, n * nb * cols),
                             nbi,
-                            (nb * cols) as i64,
+                            stride("nb * cols", nb * cols)?,
                             ni,
                         )?;
                         stage.end([gpu.stream()])?;
@@ -1600,12 +1607,13 @@ fn cross_columns(
                         let (m0, wa) = (ma.start, ma.len());
                         let va = nb * ob * jb * (s * n3 + 3 * a + kx);
                         // −Y_ip: −Σ_m L_mi W[m](P, p), a batch over p.
+                        let wa_i = blas_extent("wa", wa)?;
                         gpu.gemm_strided_batched(
                             OP_N,
                             OP_N,
                             nbi,
                             obi,
-                            wa as i32,
+                            wa_i,
                             -1.0,
                             &part(&w, nb * m0, nb * (n * jb - m0)),
                             nbi,
@@ -1616,7 +1624,7 @@ fn cross_columns(
                             0.0,
                             &mut part_mut(&mut v, va, nb * ob * jb),
                             nbi,
-                            (nb * ob) as i64,
+                            stride("nb * ob", nb * ob)?,
                             jbi,
                         )?;
                         // The swapped half: −Σ_m U[m](P, i) R_mp, a run of
@@ -1629,12 +1637,12 @@ fn cross_columns(
                             gpu.gemm(
                                 OP_N,
                                 OP_N,
-                                (nb * len) as i32,
+                                blas_extent("nb * len", nb * len)?,
                                 jbi,
-                                wa as i32,
+                                wa_i,
                                 -1.0,
                                 &part(&ub, us, nb * uo * n - us),
-                                nbi * uo as i32,
+                                nbi * blas_extent("uo", uo)?,
                                 &part(&cj, m0, n * jb - m0),
                                 ni,
                                 1.0,
@@ -1657,27 +1665,28 @@ fn cross_columns(
                 &part(&v, 0, nb * cols),
                 nbi,
                 nbi,
-                cols as i32,
+                blas_extent("cols", cols)?,
             )?;
             for s in 0..n_sides {
                 let own = s * n3 * qoj + 3 * block_atom * qoj + p0;
+                let n_atom_i = blas_extent("n_atom", n_atom)?;
                 gpu.gemm_strided_batched(
                     OP_N,
                     OP_N,
                     nbi,
                     1,
-                    n_atom as i32,
+                    n_atom_i,
                     -0.5,
                     &part(&v, nb * ob * jb * s * n3, nb * ob * jb * n3),
-                    (3 * nb * ob * jb) as i32,
-                    nb as i64,
+                    blas_extent("3 * nb * ob * jb", 3 * nb * ob * jb)?,
+                    nb_64,
                     &part(&twos, 0, n_atom),
-                    n_atom as i32,
+                    n_atom_i,
                     0,
                     0.0,
                     &mut part_mut(&mut r, own, n_sides * n3 * qoj - own),
                     qi,
-                    q as i64,
+                    stride("q", q)?,
                     3 * obi * jbi,
                 )?;
             }
@@ -1686,12 +1695,12 @@ fn cross_columns(
         // − M^x S and on the first batch − M^x d: M¹[k]'s rows on A against
         // the columns, and their transpose against the columns' rows on A.
         let stage = fb_core_gpu::scope!(trace, "M^x");
-        let (qoji, owide) = (qoj as i32, obi * jbi);
+        let (qoji, owide) = (blas_extent("qoj", qoj)?, obi * jbi);
         for (a, (_, pa)) in blocks.iter().enumerate() {
             if pa.is_empty() {
                 continue;
             }
-            let qai = pa.len() as i32;
+            let qai = blas_extent("pa.len()", pa.len())?;
             for kx in 0..3 {
                 let m1k = part(&m1, kx * q * q + pa.start, q * q - pa.start);
                 for s in 0..n_sides {
@@ -1782,7 +1791,7 @@ fn cross_columns(
             OP_N,
             non_unit,
             qi,
-            n_sides as i32 * n3i * owide,
+            blas_extent("n_sides", n_sides)? * n3i * owide,
             1.0,
             l_fac,
             qi,
@@ -1876,7 +1885,12 @@ fn gather(
 ) -> Result<(Vec<(usize, usize, usize)>, usize)> {
     let (j0, jb) = (js.start, js.len());
     let whole = q * o * jb;
-    let (qi, oi, jbi, qoi) = (q as i32, o as i32, jb as i32, (q * o) as i32);
+    let (qi, oi, jbi, qoi) = (
+        blas_extent("q", q)?,
+        blas_extent("o", o)?,
+        blas_extent("jb", jb)?,
+        blas_extent("q * o", q * o)?,
+    );
     // Ŝ = S U[:, js], a run of store columns at a time through cf.
     for cut in chunk_ranges(0..o, columns) {
         let (c0, nc) = (cut.start, cut.len());
@@ -1889,7 +1903,7 @@ fn gather(
             OP_N,
             qoi,
             jbi,
-            nc as i32,
+            blas_extent("nc", nc)?,
             1.0,
             &part(&*cf, 0, q * o * nc),
             qoi,
@@ -1912,14 +1926,14 @@ fn gather(
             1.0,
             &hat,
             qi,
-            (q * o) as i64,
+            stride("q * o", q * o)?,
             rot,
             oi,
             0,
             0.0,
             &mut part_mut(&mut turned, 0, whole),
             qi,
-            (q * o) as i64,
+            stride("q * o", q * o)?,
             jbi,
         )?;
     }
@@ -1941,7 +1955,7 @@ fn gather(
         gpu.gemm(
             OP_T,
             OP_N,
-            pn as i32,
+            blas_extent("pn", pn)?,
             oi * jbi,
             qi,
             1.0,
@@ -1957,6 +1971,7 @@ fn gather(
     {
         let (mut first, rest) = split_at_mut(&mut *r, 2 * whole);
         let norms = part(&rest, 0, whole);
+        let q_64 = stride("q", q)?;
         gpu.gemm_strided_batched(
             OP_T,
             OP_N,
@@ -1966,10 +1981,10 @@ fn gather(
             1.0,
             &norms,
             qi,
-            q as i64,
+            q_64,
             &norms,
             qi,
-            q as i64,
+            q_64,
             0.0,
             &mut part_mut(&mut first, 0, o * jb),
             1,
@@ -1998,7 +2013,7 @@ fn gather(
         ob += 1;
     }
     // cf packed from S′ a run at a time.
-    let obi = (q * ob) as i32;
+    let obi = blas_extent("q * ob", q * ob)?;
     for &(g, a, len) in &runs {
         let turned = part(&*r, whole + q * a, whole - q * a);
         gpu.stream().copy_2d(
@@ -2006,7 +2021,7 @@ fn gather(
             obi,
             &turned,
             qoi,
-            (q * len) as i32,
+            blas_extent("q * len", q * len)?,
             jbi,
         )?;
     }
@@ -2666,7 +2681,7 @@ impl EriManager {
             // the cross terms, [2 C^z | 0], beside the partner's 2 c^z_U.
             {
                 let gpu = held.gpu(GPU0);
-                let (ni, oi) = (n as i32, o as i32);
+                let (ni, oi) = (blas_extent("n", n)?, blas_extent("o", o)?);
                 let mut d_zs = part_mut(&mut d_z, n * n * slot, n * n);
                 for (first, second, beta) in [(&cz, &c_o, 0.0), (&c_o, &cz, 1.0)] {
                     gpu.gemm(
@@ -2830,8 +2845,8 @@ impl EriManager {
         }
         // t = M^z c: M¹[k]'s rows on the atom against c, and their
         // transpose against c's rows on the atom.
-        let (qi, oo) = (q as i32, (o * o) as i32);
-        let (qa, k) = (pa.len() as i32, z % 3);
+        let (qi, oo) = (blas_extent("q", q)?, blas_extent("o * o", o * o)?);
+        let (qa, k) = (blas_extent("pa.len()", pa.len())?, z % 3);
         let m1k = part(&m1, k * q * q, q * q);
         gpu.gemm(
             OP_T,

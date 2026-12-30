@@ -77,7 +77,7 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -86,6 +86,7 @@ use fb_integrals_host::df_metric_hessian::{metric_first_gather, metric_second_in
 use fb_integrals_host::pool::HostPool;
 
 use super::{CubicInto, EriDims, EriManager, ResidentScratch, Store};
+use crate::stride;
 
 /// gpu0, where the run's own buffers live.
 const GPU0: usize = 0;
@@ -273,12 +274,12 @@ fn first_orders<'s>(
     }
     let h = turn_read!(gpu.stream().upload(&mut part_mut(uo, 0, no * k), h)?)?;
     // In range: the caller held `n_ao n_occ w` to an i32.
-    let ni = n as i32;
+    let ni = blas_extent("n", n)?;
     gpu.gemm(
         OP_N,
         OP_N,
         ni,
-        (o * k) as i32,
+        blas_extent("o * k", o * k)?,
         ni,
         1.0,
         &c_all,
@@ -344,9 +345,16 @@ fn row_dots(
     let q = yt_c.len() / (oo * kc);
     let blk = q * oo;
     // In range: the caller held `n_aux n_occ²` and `w²` to an i32.
-    let (qi, ooi, wi, blk_i) = (q as i32, oo as i32, w as i32, blk as i32);
+    let (qi, ooi, wi, blk_i) = (
+        blas_extent("q", q)?,
+        blas_extent("oo", oo)?,
+        blas_extent("w", w)?,
+        blas_extent("blk", blk)?,
+    );
     let at = |k: usize, r: &Range<usize>| (k - 1) * blk + oo * r.len();
     for axis in 0..3 {
+        let blk_64 = stride("blk", blk)?;
+        let kc_i = blas_extent("kc", kc)?;
         gpu.gemm_strided_batched(
             OP_N,
             OP_T,
@@ -356,15 +364,15 @@ fn row_dots(
             1.0,
             &yt_c,
             ooi,
-            blk as i64,
+            blk_64,
             &part(&m1, axis * q * q, q * q),
             qi,
             0,
             0.0,
             zt,
             ooi,
-            blk as i64,
-            kc as i32,
+            blk_64,
+            kc_i,
         )?;
         for (atom, r) in rows.iter().enumerate() {
             let mut into = part_mut(dots, (3 * atom + axis) * w * w, w * w);
@@ -375,9 +383,9 @@ fn row_dots(
             gpu.gemm(
                 OP_T,
                 OP_N,
-                ky as i32,
-                kc as i32,
-                (oo * r.len()) as i32,
+                blas_extent("ky", ky)?,
+                kc_i,
+                blas_extent("oo * r.len()", oo * r.len())?,
                 1.0,
                 &part(&yt_y, oo * r.start, at(ky, r)),
                 blk_i,
@@ -456,7 +464,7 @@ impl EriManager {
         let w = spans.width;
         let c_o = part(&c_all, 0, no);
         // In range: the caller held every extent to an i32.
-        let (qi, ooi) = (q as i32, oo as i32);
+        let (qi, ooi) = (blas_extent("q", q)?, blas_extent("oo", oo)?);
 
         let t = spans;
         let mut m1 = scratch.device(GPU0, t.m1);
@@ -540,7 +548,7 @@ impl EriManager {
         // at a time, b from a on: each run's two scopes, accumulated.
         let mut h_scratch = ResidentScratch::new(scratch, (0, 0));
         let mut t_scratch = ResidentScratch::new(scratch, t.past[0]);
-        let aux_rows: Vec<Range<usize>> = (0..n_atom as u32)
+        let aux_rows: Vec<Range<usize>> = (0..u32::try_from(n_atom).unwrap_or(u32::MAX))
             .map(|atom| {
                 let first = aux.atom_shell_offset(atom);
                 let end = first + aux.atom_shell_count(atom);

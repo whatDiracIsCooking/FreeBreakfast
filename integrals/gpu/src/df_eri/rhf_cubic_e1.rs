@@ -21,7 +21,7 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::{OP_N, OP_T, Part, part, part_mut};
+use fb_core_gpu::device::{OP_N, OP_T, Part, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals_host::hessian_store::HessianLayout;
@@ -111,7 +111,12 @@ impl EriManager {
         let (n, o, x) = (dims.n_ao, n_occ, 3 * n_atom);
         let no = n * o;
         // In range: the caller held every extent to an i32.
-        let (ni, oi, xi, noi) = (n as i32, o as i32, x as i32, no as i32);
+        let (ni, oi, xi, noi) = (
+            blas_extent("n", n)?,
+            blas_extent("o", o)?,
+            blas_extent("x", x)?,
+            blas_extent("no", no)?,
+        );
         let runs = || {
             (0..n_atom)
                 .step_by(atoms)
@@ -134,7 +139,7 @@ impl EriManager {
                     OP_T,
                     OP_N,
                     xi,
-                    cols as i32,
+                    blas_extent("cols", cols)?,
                     noi,
                     4.0,
                     &part(&lall, 0, no * x),

@@ -12,12 +12,13 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, LockId, ManagerId, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, OP_N, OP_T, Part, PartMut, Ring, part, part_mut, split_at_mut,
+    DeviceSlice, OP_N, OP_T, Part, PartMut, Ring, blas_extent, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 
 use super::layout::Regions;
 use super::{Density, EriDims, EriManager, GPU0, JkSum};
+use crate::stride;
 use fb_core::primitives::triangle_len;
 
 /// What [`EriManager::active_space`] leaves on gpu0 beside E_core, each
@@ -316,7 +317,13 @@ impl EriManager {
             part(&c, 0, n * n_mo),
         );
         // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, mi, ai, ci, qi) = (n as i32, n_mo as i32, a as i32, n_core as i32, q as i32);
+        let (ni, mi, ai, ci, qi) = (
+            blas_extent("n", n)?,
+            blas_extent("n_mo", n_mo)?,
+            blas_extent("a", a)?,
+            blas_extent("n_core", n_core)?,
+            blas_extent("q", q)?,
+        );
 
         // G of the core, F = h + G, and h_eff = C_actᵀ F C_act.
         if n_core > 0 {
@@ -450,14 +457,14 @@ impl EriManager {
                 1.0,
                 &*l,
                 qi,
-                lu as i64,
+                stride("lu", lu)?,
                 &part(&*l, lu * v, lu),
                 qi,
                 0,
                 0.0,
                 &mut part_mut(&mut into.papa, block * a * v, block * a),
                 mi,
-                block as i64,
+                stride("block", block)?,
                 ai,
             )?;
         }

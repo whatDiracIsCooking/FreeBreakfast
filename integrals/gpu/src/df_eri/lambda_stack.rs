@@ -18,7 +18,7 @@ use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Part, part, part_mut,
+    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_integrals_sys::{gather_tables, packed_gather};
@@ -386,13 +386,21 @@ fn gpu_lambda_stack(
     // n_ao m n_r and n_ao n_l, and so each of these, to an i32, and a
     // batch's rows are cut to hold their squares, half-transforms and
     // slab rows in one.
-    let (ni, li, ci, mi) = (n as i32, n_l as i32, cols as i32, m as i32);
+    let (ni, li, ci, mi) = (
+        blas_extent("n", n)?,
+        blas_extent("n_l", n_l)?,
+        blas_extent("cols", cols)?,
+        blas_extent("m", m)?,
+    );
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, its rows of the
     // slab up, then the two gemms into Λ.
     for cut in chunk_ranges(share.start..share.end, rows_max) {
         let (p0, rows) = (cut.start, cut.len());
-        let (r, rr) = (rows as i32, (rows * n_r) as i32);
+        let (r, rr) = (
+            blas_extent("rows", rows)?,
+            blas_extent("rows * n_r", rows * n_r)?,
+        );
         let here = (share.start + on_card).saturating_sub(p0).min(rows);
         if here > 0 {
             packed_gather(

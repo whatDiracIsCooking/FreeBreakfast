@@ -19,8 +19,8 @@ use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId, PinnedTenant, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, OP_N, OP_T, Part, Pending, Stream, part,
-    part_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, OP_N, OP_T, Part, Pending, Stream,
+    blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
@@ -504,7 +504,11 @@ fn permute(
     to: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let a = part(slab, at, ld * (n_r - 1) + rows);
-    let (ri, r, ldi) = (n_r as i32, rows as i32, ld as i32);
+    let (ri, r, ldi) = (
+        blas_extent("n_r", n_r)?,
+        blas_extent("rows", rows)?,
+        blas_extent("ld", ld)?,
+    );
     gpu.geam(OP_T, OP_T, ri, r, 1.0, &a, ldi, 0.0, &a, ldi, to, ri)
 }
 
@@ -593,13 +597,17 @@ fn gpu_lambda(
     // The extents the BLAS takes: `lambda`'s contracts hold n_ao², and so
     // each of these, to an i32, and a batch's rows are cut to hold their
     // squares, so n_ao times them too, in one.
-    let (ni, li, ri) = (n as i32, n_l as i32, n_r as i32);
+    let (ni, li, ri) = (
+        blas_extent("n", n)?,
+        blas_extent("n_l", n_l)?,
+        blas_extent("n_r", n_r)?,
+    );
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, its rows of the
     // slab staged up or permuted on the card, then the two gemms into Λ.
     for cut in chunk_ranges(share.start..share.end, rows_max) {
         let (p0, rows) = (cut.start, cut.len());
-        let r = rows as i32;
+        let r = blas_extent("rows", rows)?;
         let here = (share.start + on_card).saturating_sub(p0).min(rows);
         if here > 0 {
             packed_gather(

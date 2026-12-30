@@ -17,14 +17,15 @@ use fb_core::primitives::{chunk_ranges, lower_index, triangle_len, unpack_lower}
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId, Plain, widest_in};
 use fb_core_gpu::device::{
-    Blas, DeviceSlice, ForkStream, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, UPPER, part,
-    part_mut,
+    Blas, DeviceSlice, ForkStream, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, UPPER,
+    blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 
 use super::layout::Regions;
 use super::manager::GpuState;
 use super::{EriManager, Fragment, GPU0, broadcast, reduce};
+use crate::stride;
 
 /// What a product's columns are: a rotation `U`, `n_vir × n_occ`, whose
 /// density is `D_U = 2 (C_v U C_oᵀ + C_o Uᵀ C_vᵀ)`, its two-electron
@@ -634,8 +635,9 @@ fn gpu_product<T: Precision>(
     match gap {
         Some(gap) => {
             let left = LEFT;
-            let vo_i = n_vo as i32;
-            gpu.dgmm(left, vo_i, kc as i32, &x64, vo_i, gap, &mut vo_frag, vo_i)?;
+            let vo_i = blas_extent("n_vo", n_vo)?;
+            let kc_i = blas_extent("kc", kc)?;
+            gpu.dgmm(left, vo_i, kc_i, &x64, vo_i, gap, &mut vo_frag, vo_i)?;
         }
         None => stream.zero(&mut vo_frag)?,
     }
@@ -648,10 +650,16 @@ fn gpu_product<T: Precision>(
     let x = T::columns(x64, &cols32);
     let c = T::of;
     // In range: the callers' contracts hold each block and the columns to i32.
-    let (oi, vi, vo_i, o2_i, ki) = (o as i32, v as i32, n_vo as i32, o2 as i32, kc as i32);
+    let (oi, vi, vo_i, o2_i, ki) = (
+        blas_extent("o", o)?,
+        blas_extent("v", v)?,
+        blas_extent("n_vo", n_vo)?,
+        blas_extent("o2", o2)?,
+        blas_extent("kc", kc)?,
+    );
     for cut in chunk_ranges(rows.start..rows.end, rows_max) {
         let (q0, nr) = (cut.start, cut.len());
-        let ri = nr as i32;
+        let ri = blas_extent("nr", nr)?;
         // INVARIANT: each host end is joined home before the next aux
         // batch takes it.
         let mut hosq = h_osq.take().expect("the host end is home");
@@ -714,6 +722,7 @@ fn gpu_product<T: Precision>(
                 // column's Y_c O_Q.
                 let mut v_q = part_mut(&mut d_vsq, r * v2, v2);
                 T::square(gpu, (vi, oi * ki), &mut v_q, &x, &mut y)?;
+                let n_vo_64 = stride("n_vo", n_vo)?;
                 gpu.gemm_strided_batched(
                     OP_N,
                     OP_N,
@@ -723,14 +732,14 @@ fn gpu_product<T: Precision>(
                     c(-1.0),
                     &y,
                     vi,
-                    n_vo as i64,
+                    n_vo_64,
                     &o_q,
                     oi,
                     0,
                     c(1.0),
                     T::sums(&mut vo_frag, &mut sum32),
                     vi,
-                    n_vo as i64,
+                    n_vo_64,
                     ki,
                 )?;
                 // −(aj|Q) Uᵀ (bi|Q): P = Uᵀ W_Q for every column, rows
@@ -762,11 +771,11 @@ fn gpu_product<T: Precision>(
                     0,
                     &pp,
                     oi * ki,
-                    o as i64,
+                    stride("o", o)?,
                     c(1.0),
                     T::sums(&mut vo_frag, &mut sum32),
                     vi,
-                    n_vo as i64,
+                    n_vo_64,
                     ki,
                 )?;
             }
@@ -823,6 +832,7 @@ fn gpu_product<T: Precision>(
                 let (w_q, o_q) = (part(&w, r * n_vo, n_vo), part(&osq, r * o2, o2));
                 // −(pk|Q) T (li|Q): P_c = T_c O_Q, then W_Q P and O_Q P
                 // over every column at once.
+                let o2_64 = stride("o2", o2)?;
                 gpu.gemm_strided_batched(
                     OP_N,
                     OP_N,
@@ -832,14 +842,14 @@ fn gpu_product<T: Precision>(
                     c(1.0),
                     &x,
                     oi,
-                    o2 as i64,
+                    o2_64,
                     &o_q,
                     oi,
                     0,
                     c(0.0),
                     &mut pp,
                     oi,
-                    o2 as i64,
+                    o2_64,
                     ki,
                 )?;
                 gpu.gemm(

@@ -35,7 +35,7 @@ use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, PinnedTenant, Plain};
 use fb_core_gpu::device::{
     Blas, DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, LEFT, OP_N, OP_T, Part, PartMut,
-    UPPER, part, part_mut,
+    UPPER, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::fan_out;
 
@@ -481,8 +481,12 @@ fn apply<T: Element>(
     beta: T,
 ) -> Status {
     let (start, end) = (b.start, b.end);
-    let (s, w, e) = (start as i32, b.len() as i32, end as i32);
-    let (n_pp, k) = (l.n_pp as i32, l.k as i32);
+    let (s, w, e) = (
+        blas_extent("start", start)?,
+        blas_extent("b.len()", b.len())?,
+        blas_extent("end", end)?,
+    );
+    let (n_pp, k) = (blas_extent("l.n_pp", l.n_pp)?, blas_extent("l.k", l.k)?);
     let upper = UPPER;
     let one = T::ONE;
     // The square's `beta`: onto what `L x` wrote, when there is an `L`.

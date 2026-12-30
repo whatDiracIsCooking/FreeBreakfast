@@ -9,7 +9,7 @@
 //! dimensions.
 
 use fb_basis::{BasisSet, SolidHarmonics};
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::Stream;
 use fb_integrals_sys::{
@@ -134,6 +134,15 @@ fn upload_shells<'a>(
     Ok(shells)
 }
 
+/// The count `n` as the tables' `i32`, its error naming `what` and `n`.
+///
+/// # Errors
+/// `Unsupported` past `i32::MAX`: the launches read 32-bit tables.
+fn table_extent(what: &str, n: usize) -> Result<i32> {
+    i32::try_from(n)
+        .map_err(|_| Error::unsupported(format!("{what} of {n} are past the launches' i32 tables")))
+}
+
 /// Each class's records tables, written in `tables`, and every pair's
 /// record prefix and diagonal flag, in one walk over the pairs. Returns
 /// each class's first pair.
@@ -156,10 +165,15 @@ fn pair_tables(
     for (c, t) in tables.iter_mut().enumerate() {
         let mut p = 0i32;
         t[0] = 0;
-        for (s, shell) in basis.shells().iter().enumerate() {
-            p += shell.nprimitives() as i32;
+        for (s, (id, shell)) in (0u32..).zip(basis.shells()).enumerate() {
+            #[expect(
+                clippy::cast_possible_wrap,
+                reason = "BraRecords::form's checks: the primitives and the Cartesian functions are each an i32"
+            )]
+            let (n_prim, offset) = (shell.nprimitives() as i32, basis.ao_offset_cart(id) as i32);
+            p += n_prim;
             t[s + 1] = p;
-            t[ao_offset_at(n_shell) + s] = basis.ao_offset_cart(s as u32) as i32;
+            t[ao_offset_at(n_shell) + s] = offset;
             if c == 0 {
                 let l = shell.angular_momentum().unsigned_abs() as usize;
                 t[rank_at(n_shell) + s] = rank_of_l[l];
@@ -183,11 +197,20 @@ fn pair_tables(
         let t = &mut tables[c];
         let base = rec_begin_at(n_shell);
         t[base + k] = records[c];
-        records[c] += (basis.shells()[bra as usize].nprimitives()
-            * basis.shells()[ket as usize].nprimitives()) as i32;
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "BraRecords::form's checks: a class's records and the shells are each an i32"
+        )]
+        let (n_rec, bra_id, ket_id) = (
+            (basis.shells()[bra as usize].nprimitives()
+                * basis.shells()[ket as usize].nprimitives()) as i32,
+            bra as i32,
+            ket as i32,
+        );
+        records[c] += n_rec;
         t[base + k + 1] = records[c];
-        t[bra_at(n_shell, n) + k] = bra as i32;
-        t[ket_at(n_shell, n) + k] = ket as i32;
+        t[bra_at(n_shell, n) + k] = bra_id;
+        t[ket_at(n_shell, n) + k] = ket_id;
         prefix[first_pair[c] + c + k + 1] = records[c];
         diagonal[first_pair[c] + k] = i32::from(bra == ket);
         filled[c] += 1;
@@ -215,6 +238,14 @@ impl<'a> BraRecords<'a> {
         g: usize,
         sl: RecordsLayout,
     ) -> Result<BraRecords<'a>> {
+        // What the tables hold as an i32: a shell's index, a function's
+        // offset, and a prefix of the primitives or of a class's records.
+        table_extent("shells", n_shell.max(basis.nshells() as usize))?;
+        table_extent("primitives", n_prim)?;
+        table_extent("functions", basis.nao_cart().max(basis.nao_sphe()) as usize)?;
+        for class in classes {
+            table_extent("a pair class's records", class.n_rec)?;
+        }
         let shells = (scratch.device(g, sl.shells), scratch.pinned(g, sl.h_shells));
         let shells = upload_shells(basis, (n_shell, n_prim), s0, shells)?;
         let mut prefix = scratch.pinned(g, sl.h_prefix);
@@ -322,6 +353,10 @@ impl<'a> BraRecords<'a> {
                 let base = self.first_pair[c] + c;
                 let factor = spherical_factor(&classes[c]);
                 for k in 0..classes[c].n_pair {
+                    #[expect(
+                        clippy::cast_sign_loss,
+                        reason = "a pair's records in the class's bounds, whose bounds check refuses a negative offset"
+                    )]
                     let (r0, r1) = (
                         self.prefix[base + k] as usize,
                         self.prefix[base + k + 1] as usize,
