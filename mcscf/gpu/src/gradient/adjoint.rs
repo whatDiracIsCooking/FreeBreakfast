@@ -35,7 +35,7 @@ use super::Spans;
 use super::adjoint_fits;
 #[cfg(doc)]
 use super::adjoint_least;
-use super::assemble::pairs_of;
+use super::assemble::{Eri, Inputs, Outputs, PairTenants, Slot, pairs_of};
 use super::root_pairs::Combination;
 use super::state_specific::add_coulomb_weight;
 use super::{LAGRANGIAN_PAIRS, Tenants};
@@ -183,7 +183,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's pass, the solution, the functional, its multipliers, the extra adjoint and where each piece goes"
+        reason = "the manager's pass, the solution, the functional, its multipliers, the extra adjoint and where each piece goes; its callers are outside this file group"
     )]
     #[track_caller]
     #[expect(
@@ -206,21 +206,39 @@ impl Tenants<'_> {
         (d, w): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
         into: GradientInto<'_>,
     ) -> Status {
-        self.functional(
+        let inputs = Inputs {
+            c,
+            n_mo,
+            n_core,
+            n_act,
+            alpha: sets.0,
+            beta: sets.1,
+            roots,
+            weights,
+            mix,
+            combination: pairs.map_or(Combination::None, Combination::Matrix),
+            z_o,
+            z_c,
+            theta,
+            inactive,
+            ppaa,
+            papa,
+            extra: Some(extra),
+        };
+        let eri = Eri {
             manager,
-            (dims, bases),
-            held,
-            (c, n_mo),
-            (n_core, n_act),
-            (sets, roots, weights),
-            (mix, pairs.map_or(Combination::None, Combination::Matrix)),
-            (z_o, z_c, theta),
-            (inactive, ppaa, papa),
-            Some(extra),
-            (store, partner),
-            (d, w),
-            into,
-        )
+            dims,
+            basis: bases.0,
+            aux: bases.1,
+        };
+        let into = Outputs {
+            store,
+            partner,
+            d,
+            w,
+            gradient: into,
+        };
+        self.functional(eri, held, &inputs, into)
     }
 
     /// [`Self::with_adjoint`] of each of `adjoints` (`(mix, pairs)`, `(z_o,
@@ -311,11 +329,11 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's pass, the solution, the adjoints and where each piece goes"
+        reason = "the manager's pass, the solution, the adjoints and where each piece goes; its callers are outside this file group"
     )]
     #[expect(
         clippy::type_complexity,
-        reason = "each adjoint's with_adjoint arguments, as it takes them"
+        reason = "each adjoint's with_adjoint arguments, as it takes them; its callers are outside this file group"
     )]
     #[track_caller]
     pub fn with_adjoints(
@@ -359,31 +377,88 @@ impl Tenants<'_> {
             );
         }
         EriManager::derivatives_reach(dims)?;
-        let (n2, q, k) = (dims.n_ao * dims.n_ao, dims.n_aux, adjoints.len());
+        let (n2, k) = (dims.n_ao * dims.n_ao, adjoints.len());
         let (len, len_dev) = (
             store.len() / k,
             partner_dev.as_ref().map_or(0, DeviceSlice::len),
         );
-        for (j, ((mix, pairs), multipliers, extra)) in adjoints.iter().enumerate() {
-            let functional = (*mix, pairs.map_or(Combination::None, Combination::Matrix));
-            let slab_dev = store_dev
-                .as_mut()
-                .map(|s| part_mut(s, j * len_dev, len_dev));
-            self.assemble(
-                manager,
-                (dims, bases.0),
-                held,
-                ((c, n_mo), (n_core, n_act)),
-                (solution, functional, *multipliers, fock, Some(*extra)),
-                (
-                    (slab_dev, &mut store[j * len..(j + 1) * len]),
-                    (partner_dev.as_mut(), &mut *partner),
-                    j == 0,
-                ),
-                (&mut part_mut(d, j * n2, n2), &mut part_mut(w, j * n2, n2)),
+        let eri = Eri {
+            manager,
+            dims,
+            basis: bases.0,
+            aux: bases.1,
+        };
+        let ((alpha, beta), roots, weights) = solution;
+        let (inactive, ppaa, papa) = fock;
+        for (j, ((mix, pairs), (z_o, z_c, theta), extra)) in adjoints.iter().enumerate() {
+            let inputs = Inputs {
+                c,
+                n_mo,
+                n_core,
+                n_act,
+                alpha,
+                beta,
+                roots,
+                weights,
+                mix,
+                combination: pairs.map_or(Combination::None, Combination::Matrix),
+                z_o: *z_o,
+                z_c: *z_c,
+                theta,
+                inactive,
+                ppaa,
+                papa,
+                extra: Some(*extra),
+            };
+            let slot = Slot {
+                store_device: store_dev
+                    .as_mut()
+                    .map(|s| part_mut(s, j * len_dev, len_dev)),
+                store: &mut store[j * len..(j + 1) * len],
+                partner_device: partner_dev.as_mut(),
+                partner: &mut *partner,
+                transform: j == 0,
+                d: &mut part_mut(d, j * n2, n2),
+                w: &mut part_mut(w, j * n2, n2),
                 j,
-            )?;
+            };
+            self.assemble(eri, held, &inputs, slot)?;
         }
+        let parts = Parts {
+            store_device: store_dev,
+            store,
+            partner_device: partner_dev,
+            partner,
+        };
+        self.fit_and_pass(eri, held, c, k, parts, into)
+    }
+
+    /// The one fit and the one pass of `k` adjoints assembled in the
+    /// tenants: their stores in `parts`, one after the other, fitted
+    /// against the shared partner with each W_PQ, then the pass of the k
+    /// densities into `into`.
+    fn fit_and_pass(
+        &mut self,
+        eri: Eri<'_>,
+        held: &mut Held<'_>,
+        c: Part<'_, f64>,
+        k: usize,
+        parts: Parts<'_, '_>,
+        into: GradientInto<'_>,
+    ) -> Status {
+        let Eri { manager, dims, .. } = eri;
+        let bases = (eri.basis, eri.aux);
+        let Parts {
+            store_device: mut store_dev,
+            store,
+            partner_device: partner_dev,
+            partner,
+        } = parts;
+        let (n2, q) = (dims.n_ao * dims.n_ao, dims.n_aux);
+        let (len, len_dev) = (
+            store.len() / k,
+            partner_dev.as_ref().map_or(0, DeviceSlice::len),
+        );
         let Tenants {
             d_core,
             d_act,
@@ -412,9 +487,14 @@ impl Tenants<'_> {
             (partner_dev.as_ref().map(|p| part(p, 0, p.len())), partner),
             w_pq,
         )?;
-        let tenants = (&*d_core, &*d_act, &*d_response, &*d_average);
+        let tenants = PairTenants {
+            d_core: &*d_core,
+            d_act: &*d_act,
+            d_response: &*d_response,
+            d_average: &*d_average,
+        };
         let pairs: Vec<_> = (0..k)
-            .map(|j| pairs_of((n2, q), tenants, j, h_work))
+            .map(|j| pairs_of(n2, q, &tenants, j, h_work))
             .collect();
         for (w_j, p) in w_pq.chunks_exact_mut(q * q).zip(&pairs) {
             add_coulomb_weight(w_j, q, &p.map(|((d, _), e)| (d, e)));
@@ -430,4 +510,13 @@ impl Tenants<'_> {
             .collect();
         manager.three_center_run(dims, bases, held, run, &stores, three_center)
     }
+}
+
+/// The stores of a pass of several adjoints and their partner, each in
+/// [`Tenants::with_adjoints`]' two parts, an empty device part `None`.
+struct Parts<'s, 'b> {
+    store_device: Option<PartMut<'b, f64>>,
+    store: &'s mut [f64],
+    partner_device: Option<PartMut<'b, f64>>,
+    partner: &'s mut [f64],
 }
