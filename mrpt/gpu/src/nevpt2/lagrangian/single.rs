@@ -49,7 +49,9 @@ use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Lambda;
 
 use super::gate::{Over, Source, refuse};
-use super::{Adjoints, GPU0, Lagrangian, Tenants, log_zvector, not_streamed, on_the_host};
+use super::{
+    Adjoints, GPU0, Lagrangian, Response, Solved, Tenants, log_zvector, not_streamed, on_the_host,
+};
 use crate::integrals::{Streamed, StreamedBars};
 use crate::nevpt2::adjoint::{
     BMo, BPieces, BRead, Built, LambdaAt, LambdaMo, WalkOnto, orbital_source, other_target,
@@ -80,6 +82,16 @@ struct Root<'s> {
     strings: (&'s DeviceStringSet<'s>, &'s DeviceStringSet<'s>),
     vector: Part<'s, f64>,
     parity: Parity,
+}
+
+/// What the single-state Lagrangian is taken at: the GPUs' hold, the
+/// manager's call, the point, B over every orbital and the root.
+struct Given<'g, 'h, 'p, 'r, 'b, 'a> {
+    held: &'g mut Held<'h>,
+    call: Call<'p>,
+    at: At<'p>,
+    b: BRead<'r, 'b, PinnedScratch<'a, f64>>,
+    root: Root<'p>,
 }
 
 impl<'a> Tenants<'a> {
@@ -192,20 +204,48 @@ impl<'a> Tenants<'a> {
     ) -> Result<Lagrangian> {
         let len = lambda.len();
         self.single(
-            manager,
-            (dims, basis),
-            held,
-            (c, h_ao, h_mo, BRead::Lent(b_mo.into())),
-            (strings, (vector, parity)),
+            Given {
+                held,
+                call: Call {
+                    manager,
+                    dims,
+                    basis,
+                },
+                at: At { c, h_ao, h_mo },
+                b: BRead::Lent(b_mo.into()),
+                root: Root {
+                    strings,
+                    vector,
+                    parity,
+                },
+            },
             |gpu, built, _, bars, onto, host, scratch| match onto {
                 WalkOnto::Whole(lambda, frozen) => {
                     walk(gpu, built, bars, (lambda, frozen), host, scratch)
                 }
                 WalkOnto::Bars(_) | WalkOnto::Streamed(_) => Err(other_target()),
             },
-            (relaxed, gradient, diagonal, tolerance),
-            (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
-            (inactive, z_o, z_c),
+            Response {
+                relaxed,
+                diagonal,
+                tolerance,
+                dynamic: None,
+                start: None,
+                extra: None,
+            },
+            gradient,
+            Adjoints {
+                h_bar,
+                lambda: LambdaAt::Device(part_mut(lambda, 0, len)),
+                x,
+            },
+            Solved {
+                inactive,
+                z_o,
+                z_c,
+                theta: &mut [],
+                zeta: &mut [],
+            },
         )
     }
 
@@ -310,44 +350,56 @@ impl<'a> Tenants<'a> {
             return Err(not_streamed());
         }
         self.single(
-            manager,
-            (dims, basis),
-            held,
-            (c, h_ao, h_mo, BRead::Owned(b.into())),
-            (strings, (vector, parity)),
+            Given {
+                held,
+                call: Call {
+                    manager,
+                    dims,
+                    basis,
+                },
+                at: At { c, h_ao, h_mo },
+                b: BRead::Owned(b.into()),
+                root: Root {
+                    strings,
+                    vector,
+                    parity,
+                },
+            },
             |gpu, built, source, bars, onto, host, scratch| match (onto, source) {
                 (WalkOnto::Streamed(target), Some(source)) => {
                     walk(gpu, built, source, bars, target, host, scratch)
                 }
                 _ => Err(other_target()),
             },
-            (relaxed, gradient, diagonal, tolerance),
-            (h_bar, lambda.at(), x),
-            (inactive, z_o, z_c),
+            Response {
+                relaxed,
+                diagonal,
+                tolerance,
+                dynamic: None,
+                start: None,
+                extra: None,
+            },
+            gradient,
+            Adjoints {
+                h_bar,
+                lambda: lambda.at(),
+                x,
+            },
+            Solved {
+                inactive,
+                z_o,
+                z_c,
+                theta: &mut [],
+                zeta: &mut [],
+            },
         )
     }
 
     /// [`Self::lagrangian`]'s and [`Self::lagrangian_rows`]' body.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the manager's call, the point, the walk, the solve and the sums"
-    )]
     #[track_caller]
-    fn single(
+    fn single<H: DeviceSliceMut<f64>, X: DeviceSliceMut<f64>>(
         &mut self,
-        manager: &EriManager,
-        (dims, basis): (&EriDims, &BasisSet),
-        held: &mut Held<'_>,
-        (c, h_ao, h_mo, mut b): (
-            Part<'_, f64>,
-            Part<'_, f64>,
-            Part<'_, f64>,
-            BRead<'_, '_, PinnedScratch<'a, f64>>,
-        ),
-        (strings, (vector, parity)): (
-            (&DeviceStringSet, &DeviceStringSet),
-            (Part<'_, f64>, Parity),
-        ),
+        given: Given<'_, '_, '_, '_, '_, 'a>,
         walk: impl FnOnce(
             &GpuResources,
             &Built<'_>,
@@ -357,34 +409,26 @@ impl<'a> Tenants<'a> {
             &mut Option<PinnedScratch<'a, f64>>,
             &mut PartMut<'_, f64>,
         ) -> Result<ClassEnergies>,
-        (relaxed, gradient, diagonal, tolerance): (
-            &mut RelaxedHessian<'_, '_>,
-            &[f64],
-            &[f64],
-            f64,
-        ),
-        (h_bar, lambda, x): (
-            &mut impl DeviceSliceMut<f64>,
-            LambdaAt<'_>,
-            &mut impl DeviceSliceMut<f64>,
-        ),
-        (inactive, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
+        response: Response<'_, '_, '_, '_>,
+        gradient: &[f64],
+        mut sums: Adjoints<'_, '_, H, X>,
+        solved: Solved<'_>,
     ) -> Result<Lagrangian> {
+        let Given {
+            held,
+            call,
+            at,
+            mut b,
+            root,
+        } = given;
+        let (manager, dims, basis) = (call.manager, call.dims, call.basis);
+        let (c, h_mo, vector) = (at.c, at.h_mo, root.vector);
+        let (relaxed, diagonal, tolerance) =
+            (response.relaxed, response.diagonal, response.tolerance);
+        let (inactive, z_o, z_c) = (solved.inactive, solved.z_o, solved.z_c);
         let f = self.f;
         let (m, nc) = (f.n_mo(), f.frozen + f.counts.core);
         let (mm, dim, count) = (m * m, self.dim, self.count);
-        let call = Call {
-            manager,
-            dims,
-            basis,
-        };
-        let at = At { c, h_ao, h_mo };
-        let root = Root {
-            strings,
-            vector,
-            parity,
-        };
-        let mut sums = Adjoints { h_bar, lambda, x };
 
         // 1. E_corr backwards: h̄, Λ and y, its builders over the arrays.
         self.forward = None;
