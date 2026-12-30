@@ -75,7 +75,7 @@ use fb_core_gpu::budget::{Backing, Budget, DeviceBuf, Kind, Layout, Lease, Pinne
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, fan_out};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
-use fb_mp2::{PairPhase, sum};
+use fb_mp2::{PairPhase, Share, Sources, sum};
 use serde_json::Value;
 
 /// The bar against PySCF, hartree.
@@ -245,13 +245,18 @@ impl Step<Run> for Probe {
             // The staging comes home, its last copy waited for by the
             // phase.
             phase.run_share(
-                (k, count),
-                gpu,
-                ring,
+                Share {
+                    k,
+                    n_gpus: count,
+                    gpu,
+                    ring,
+                },
                 scratch.pinned(k, t.staging),
-                b_ia,
-                &part(&eps, 0, a),
-                &part(&eps, a, v),
+                &Sources {
+                    b_ia,
+                    eps_occ: part(&eps, 0, a),
+                    eps_vir: part(&eps, a, v),
+                },
                 &mut scratch.device(k, t.scratch),
                 &mut on_device,
             )?;

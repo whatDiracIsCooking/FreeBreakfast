@@ -658,9 +658,11 @@ fn the_starts_energy_is_the_pair_phases() {
             &held,
             &ring,
             staging,
-            &x.ov,
-            &eps_occ,
-            &eps_vir,
+            &fb_mp2::Sources {
+                b_ia: &x.ov,
+                eps_occ: part(&eps_occ, 0, eps_occ.len()),
+                eps_vir: part(&eps_vir, 0, eps_vir.len()),
+            },
             &mut scratch,
             &mut pairs,
         )

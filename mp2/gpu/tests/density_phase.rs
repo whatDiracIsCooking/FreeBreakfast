@@ -17,10 +17,10 @@ use std::sync::{Mutex, MutexGuard};
 use fb_core::primitives::max_abs;
 use fb_core::testing::{Seeded, assert_within, fast_tests};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
-use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::device::{ForkStream, GpuResources, part};
 use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::testing::{download, ledger, upload};
-use fb_mp2::{DensityPhase, PairPhase, sum};
+use fb_mp2::{DensityPhase, PairPhase, Sources, sum};
 
 /// 480 auxiliary functions, 7 active occupied orbitals and 130 virtuals:
 /// an odd occupied count, so a block of two leaves a ragged last block; a
@@ -356,9 +356,11 @@ fn gamma_and_the_densities_match_the_hosts_resident_streamed_and_ragged() {
                 held,
                 ring,
                 staging,
-                &b_ia,
-                d_occ,
-                d_vir,
+                &Sources {
+                    b_ia: &b_ia,
+                    eps_occ: part(d_occ, 0, o),
+                    eps_vir: part(d_vir, 0, v),
+                },
                 &mut scratch,
                 &mut pairs,
             )

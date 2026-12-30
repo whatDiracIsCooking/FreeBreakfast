@@ -14,7 +14,7 @@ use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
-use fb_mp2::PairPhase;
+use fb_mp2::{PairPhase, Share, Sources};
 
 use super::gradient::Mp2DensityStep;
 use super::{Energy, Mp2PairsStep, PAIRS_FILE, RECORD, orbitals, orbitals_of};
@@ -274,13 +274,18 @@ impl Step<MainBus> for Mp2Step {
             let mut on_device = scratch.device(k, t.pairs);
             // The staging comes home, its last copy waited for by the phase.
             phase.run_share(
-                (k, n),
-                gpu,
-                ring,
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring,
+                },
                 scratch.pinned(k, t.staging),
-                b_ia,
-                &part(&eps, 0, o),
-                &part(&eps, o, v),
+                &Sources {
+                    b_ia,
+                    eps_occ: part(&eps, 0, o),
+                    eps_vir: part(&eps, o, v),
+                },
                 &mut scratch.device(k, t.scratch),
                 &mut on_device,
             )?;

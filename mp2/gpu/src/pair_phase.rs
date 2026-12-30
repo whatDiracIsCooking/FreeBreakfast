@@ -10,12 +10,43 @@ use contracts::{debug_requires, requires};
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, OP_N, OP_T, Ring, part,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, OP_N, OP_T, Part, Ring, part,
     part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 
 use crate::{BlockPair, pair_energies};
+
+/// One GPU's share of a phase's block pairs, blocks or tasks, and where it
+/// is enqueued.
+///
+/// A phase dealt over `n_gpus` GPUs gives GPU `k` those whose index in the
+/// walk's order is `k mod n_gpus`; one GPU's run is the share `k = 0` of
+/// `n_gpus = 1`.
+#[derive(Clone, Copy)]
+pub struct Share<'a> {
+    /// The GPU's index among those the phase is dealt over.
+    pub k: usize,
+    /// How many GPUs the phase is dealt over.
+    pub n_gpus: usize,
+    /// The GPU the share is enqueued on.
+    pub gpu: &'a GpuResources,
+    /// The stream the pinned buffers' copies run on.
+    pub ring: &'a ForkStream,
+}
+
+/// What a phase's share reads: `B_ia` on the host and the active orbitals'
+/// energies on the share's GPU.
+#[derive(Clone, Copy)]
+pub struct Sources<'a> {
+    /// `B_ia`, `n_aux × n_occ × n_vir`: `B_Q,ia` at
+    /// `Q + n_aux (a + n_vir i)`.
+    pub b_ia: &'a [f64],
+    /// The active occupied orbitals' energies.
+    pub eps_occ: Part<'a, f64>,
+    /// The virtual orbitals' energies.
+    pub eps_vir: Part<'a, f64>,
+}
 
 /// The pair phase of a closed-shell DF-MP2 energy on one GPU, cut from the
 /// device bytes its caller grants: the occupied block width and which of
@@ -216,36 +247,26 @@ impl PairPhase {
     ///
     /// # Errors
     /// [`run_share`](PairPhase::run_share)'s.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     pub fn run<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
         gpu: &GpuResources,
         ring: &ForkStream,
         staging: H,
-        b_ia: &[f64],
-        eps_occ: &impl DeviceSlice<f64>,
-        eps_vir: &impl DeviceSlice<f64>,
+        from: &Sources<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         pairs: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
-        self.run_share(
-            (0, 1),
+        let share = Share {
+            k: 0,
+            n_gpus: 1,
             gpu,
             ring,
-            staging,
-            b_ia,
-            eps_occ,
-            eps_vir,
-            scratch,
-            pairs,
-        )
+        };
+        self.run_share(share, staging, from, scratch, pairs)
     }
 
-    /// Enqueue one GPU's share of the phase on `gpu`'s stream: `share` is
-    /// `(k, n)`, GPU `k` of the `n` the phase is dealt over, and its block
+    /// Enqueue one GPU's share of the phase on its GPU's stream: `share` is
+    /// GPU `k` of the `n` the phase is dealt over, and its block
     /// pairs are those whose index in the walk's order is `k mod n`. Each
     /// one's gemm and its pair energies go into `pairs`,
     /// `n_occ × n_occ × 2`: `e_os(i, j)` at `i + n_occ j` and `e_ss(i, j)`
@@ -256,23 +277,23 @@ impl PairPhase {
     /// Nothing comes down: the caller downloads each GPU's `pairs`,
     /// [`gather`](PairPhase::gather)s them and [`sum`]s the result.
     ///
-    /// Every argument but `b_ia` is this GPU's own: its orbital energies,
+    /// Every argument but `from.b_ia` is this GPU's own: its orbital energies,
     /// its scratch, its staging and its `pairs`. The shares are
     /// independent, so one may be enqueued beside another, each from its
     /// GPU's thread. Resident, a share takes the blocks of `B_ia` up to
     /// its last block pair's I, whole if that is the last row; streamed, it uploads block I once a row it has a block pair
     /// in, and block J once an off-diagonal block pair.
     ///
-    /// `b_ia` is `n_aux × n_occ × n_vir`, each occupied orbital's
+    /// `from.b_ia` is `n_aux × n_occ × n_vir`, each occupied orbital's
     /// `n_aux × n_vir` matrix contiguous: `B_Q,ia` at
-    /// `Q + n_aux (a + n_vir i)`. `eps_occ` and `eps_vir` are the active
-    /// orbitals' energies on the device. `scratch` is
+    /// `Q + n_aux (a + n_vir i)`. `from.eps_occ` and `from.eps_vir` are the
+    /// active orbitals' energies on the device. `scratch` is
     /// [`device_len`](PairPhase::device_len) doubles and `staging`
     /// [`staging_len`](PairPhase::staging_len); neither's contents on
     /// entry are read.
     ///
-    /// `staging` is a ring of one buffer on `ring`, a stream of its own:
-    /// each block of `b_ia` is copied into it and uploaded on `ring`,
+    /// `staging` is a ring of one buffer on `share.ring`, a stream of its own:
+    /// each block of `B_ia` is copied into it and uploaded on that stream,
     /// forked from the GPU's stream behind the gemm that last read the
     /// block's device end and joined back into it before the next. A
     /// resident block's device end is written once and read only after,
@@ -288,13 +309,13 @@ impl PairPhase {
     /// An enqueue's failure, or a fault a wait on the staging's copy
     /// surfaces; the staging is then leaked, since a copy of it may still
     /// run.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(b_ia.len(), self.n_aux * self.n_occ * self.n_vir),
+        eq!(from.b_ia.len(), self.n_aux * self.n_occ * self.n_vir),
         "B_ia is n_aux × n_occ × n_vir"
     )]
     #[debug_requires(
-        eq!(eps_occ.len(), self.n_occ) && eq!(eps_vir.len(), self.n_vir),
+        eq!(from.eps_occ.len(), self.n_occ) && eq!(from.eps_vir.len(), self.n_vir),
         "an energy an active orbital"
     )]
     #[debug_requires(
@@ -303,24 +324,17 @@ impl PairPhase {
             && le!(2 * self.n_occ * self.n_occ, pairs.len()),
         "the scratch, the staging and the pair energies hold what the phase declared"
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
+        share: Share<'_>,
         staging: H,
-        b_ia: &[f64],
-        eps_occ: &impl DeviceSlice<f64>,
-        eps_vir: &impl DeviceSlice<f64>,
+        from: &Sources<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         pairs: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
         let (q, o, v, w) = (self.n_aux, self.n_occ, self.n_vir, self.width);
-        let (k, n_gpus) = share;
+        let (k, n_gpus, gpu, ring) = (share.k, share.n_gpus, share.gpu, share.ring);
+        let (b_ia, eps_occ, eps_vir) = (from.b_ia, &from.eps_occ, &from.eps_vir);
         let mine = move |p: usize| p % n_gpus == k;
         if w == 0 {
             if o > 0 {
