@@ -44,6 +44,19 @@ struct Tenants<'r> {
     work: PartMut<'r, f64>,
 }
 
+/// A class's basis size and the modes a cut keeps of it.
+#[derive(Clone, Copy)]
+pub(super) struct Modes {
+    pub(super) d: usize,
+    pub(super) m: usize,
+}
+
+/// Where a transition entry's T and t1 are laid.
+pub(super) struct Sides<'s, 'r> {
+    pub(super) t: &'s mut PartMut<'r, f64>,
+    pub(super) t1: &'s mut PartMut<'r, f64>,
+}
+
 /// What a cut keeps of a metric's eigenvalues.
 struct Kept {
     /// The modes dropped, a prefix of the ascending eigenvalues.
@@ -515,11 +528,13 @@ where
         &mut self,
         class: Class,
         get: &impl Fn(Intermediate) -> Part<'m, f64>,
-        (d, m): (usize, usize),
+        modes: Modes,
         u_ket: &[f64],
-        (t, t1): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+        sides: Sides<'_, '_>,
         region: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
+        let Modes { d, m } = modes;
+        let Sides { t, t1 } = sides;
         let gpu = self.gpu;
         let n1 = n1(class, self.counts.act);
         let (di, mi) = (dispatch(class, d)?, dispatch(class, m)?);

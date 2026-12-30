@@ -14,6 +14,7 @@ use super::super::sc::{EnergyInputs, without_overlap};
 use super::energy::Amplitudes;
 use super::finish::{couple, finish_over};
 use super::poles::Poles;
+use super::solve::{Modes, Sides};
 use super::{ClassEnergy, h1e_v_dims, matrices, transition_matrices};
 use crate::class::{
     Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
@@ -407,8 +408,18 @@ where
             )?),
             Some(ket) => {
                 let m = ket.u.len() / d;
-                let sides = (&mut spans.t, &mut spans.t1);
-                self.transition(class, &get, (d, m), &ket.u, sides, &mut spans.region)?;
+                let sides = Sides {
+                    t: &mut spans.t,
+                    t1: &mut spans.t1,
+                };
+                self.transition(
+                    class,
+                    &get,
+                    Modes { d, m },
+                    &ket.u,
+                    sides,
+                    &mut spans.region,
+                )?;
                 Ket::Of(ket, m)
             }
         })
@@ -472,8 +483,11 @@ where
             host: &mut *self.host,
             host_info: &mut *self.host_info,
         };
-        let sides = (&mut spans.bt, &mut spans.bt1);
-        of_bra.transition(class, &get, (d, m), u, sides, &mut spans.region)
+        let sides = Sides {
+            t: &mut spans.bt,
+            t1: &mut spans.bt1,
+        };
+        of_bra.transition(class, &get, Modes { d, m }, u, sides, &mut spans.region)
     }
 
     /// Walks the class's batches once and returns the pass's bra's coupling, 0 with none.
