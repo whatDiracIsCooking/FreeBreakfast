@@ -711,17 +711,23 @@ fn pencils_add(
     } = &mut *tables.tenants;
     let exy = &mut h_exy[..n3 * n3];
     slotted.pencils(
-        manager,
-        (dims, bases.0),
         held,
-        (point.c, point.h),
-        tables.sets,
-        (point.roots, point.weights, Rotations::Every),
-        (
-            (part(&*theta, 0, size), 0..1),
-            part(&*lambda_d, 0, n3 * size),
-        ),
-        false,
+        k0::Pencils {
+            manager,
+            dims,
+            basis: bases.0,
+            c: point.c,
+            h: point.h,
+            alpha: tables.sets.0,
+            beta: tables.sets.1,
+            roots: point.roots,
+            weights: point.weights,
+            rotations: Rotations::Every,
+            slot: part(&*theta, 0, size),
+            columns: 0..1,
+            lambda: part(&*lambda_d, 0, n3 * size),
+            upper: false,
+        },
         |_, dots| exy.iter_mut().zip(dots).for_each(|(e, t)| *e += t),
     )
 }

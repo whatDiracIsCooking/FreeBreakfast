@@ -148,7 +148,7 @@ impl<'a> FirstOrder<'a> {
     /// As `rotated`'s and `build`'s.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's passes, the spaces, the fit, the store and where each piece goes"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     pub fn explicit(
@@ -355,13 +355,19 @@ pub fn ci_rows(
     let (b, minus_q) = minus.split_at_mut(roots.len());
     for r in 0..count {
         let c = &roots[r * dim..][..dim];
-        apply(roots, lambda, c, &mut a[r * dim..][..dim]);
-        apply(roots, z, c, &mut b[r * dim..][..dim]);
+        apply(roots, lambda.0, lambda.1, c, &mut a[r * dim..][..dim]);
+        apply(roots, z.0, z.1, c, &mut b[r * dim..][..dim]);
     }
     for r in 0..count {
         let at = r * dim..(r + 1) * dim;
-        apply(roots, lambda, &b[at.clone()], &mut plus_q[at.clone()]);
-        apply(roots, z, &a[at.clone()], &mut minus_q[at.clone()]);
+        apply(
+            roots,
+            lambda.0,
+            lambda.1,
+            &b[at.clone()],
+            &mut plus_q[at.clone()],
+        );
+        apply(roots, z.0, z.1, &a[at.clone()], &mut minus_q[at.clone()]);
         for i in at {
             let (c, q) = (roots[i], 0.5 * (plus_q[i] + minus_q[i]));
             (plus_q[i], minus_q[i]) = (c + q, c - q);
@@ -372,7 +378,7 @@ pub fn ci_rows(
 
 /// `A v` into `into` for the direction `(d, Θ)` over `roots` ([`ci_rows`]'s
 /// A).
-fn apply(roots: &[f64], (d, theta): (&[f64], &[f64]), v: &[f64], into: &mut [f64]) {
+fn apply(roots: &[f64], d: &[f64], theta: &[f64], v: &[f64], into: &mut [f64]) {
     let dim = v.len();
     let count = roots.len() / dim;
     let dot = |x: &[f64]| x.iter().zip(v).map(|(x, y)| x * y).sum::<f64>();
