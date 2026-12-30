@@ -1498,7 +1498,7 @@ fn a_launchs_split_covers_each_task_once() {
     }
     let pair = |t: usize| (raw[t] as usize, raw[n_raw + t] as usize);
     let mut sub = SubPairs::new();
-    plan_split((&table, &table), true, (0..n_raw).map(pair), &mut sub);
+    plan_split(&table, &table, true, (0..n_raw).map(pair), &mut sub);
     let (mx, my) = sub.rows();
     let n_sub = sub.tasks((0..n_raw).map(pair));
     assert!(n_sub > n_raw, "the 400-record pair is cut");
@@ -1508,7 +1508,7 @@ fn a_launchs_split_covers_each_task_once() {
         "{mx}, {my} sub-pairs of {n}"
     );
     let mut out = vec![0i32; PAIR * (mx + my) + (2 + ROLE) * n_sub];
-    write_split((&table, &table), &sub, (&raw, n_raw), 0..n_raw, &mut out);
+    write_split(&table, &table, &sub, &raw, n_raw, 0..n_raw, &mut out);
     let rec = |base: usize, m: usize, k: usize| (out[base + k], out[base + m + k]);
     let work: usize = whole
         .iter()
