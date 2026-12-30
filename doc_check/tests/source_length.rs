@@ -56,7 +56,6 @@ mcscf/gpu/src/adjoint_xyz.rs 1276
 mcscf/gpu/src/hessian.rs 1213
 mcscf/gpu/src/nac.rs 1118
 mcscf/gpu/src/testing/water.rs 1630
-mcscf/gpu/src/zvector.rs 1732
 mcscf/gpu/tests/device/casscf_dw_plan.rs 3633
 mcscf/gpu/tests/device/df_cubic_k3_sa_harness_device.rs 1553
 mcscf/gpu/tests/device/gradient_device.rs 2001
