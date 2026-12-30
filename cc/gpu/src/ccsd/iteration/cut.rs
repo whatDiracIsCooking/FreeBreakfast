@@ -26,9 +26,9 @@ pub struct Cut {
     pub v: usize,
 }
 
-/// The residual phase's occupied block the default grant holds, `B̃_vv`
-/// resident, or every active occupied orbital where there are fewer (`[ccsd]
-/// mem_per_gpu`, [`Cut::wide`]).
+/// Sets the occupied block of the residual phase that the default grant
+/// holds, `B̃_vv` resident, or every active occupied orbital where there are
+/// fewer (`[ccsd] mem_per_gpu`, [`Cut::wide`]).
 ///
 /// Blocks of one orbital were 58 % of tetracene's iteration, every orbital in
 /// one block 33 % (`docs/measured/ccsd.md`, "Measured"); eight is a few tasks
@@ -36,8 +36,8 @@ pub struct Cut {
 /// resident set that grows as `o² v²`.
 pub const RESIDUAL_BLOCK: usize = 8;
 
-/// The density phase's aux batch the default grant holds, or every aux row
-/// where there are fewer ([`Cut::density_grant`]).
+/// Sets the aux batch of the density phase that the default grant holds, or
+/// every aux row where there are fewer ([`Cut::density_grant`]).
 ///
 /// A batch's contractions read the `o² v²` intermediates once whatever its
 /// rows, two flops a row for each eight bytes read: a batch of one row is
@@ -46,8 +46,8 @@ pub const RESIDUAL_BLOCK: usize = 8;
 /// scratch.
 pub const DENSITY_BATCH: usize = 128;
 
-/// The three phases, cut from one grant, the same on every GPU, and whether
-/// `B̃_vv` is held on every GPU beside them through the turn.
+/// Holds the three phases, cut from one grant, the same on every GPU, and
+/// whether `B̃_vv` is held on every GPU beside them through the turn.
 ///
 /// Where it is held, the dress phase writes it there and the ladder and
 /// residual phases read it in place (`docs/ccsd.md`, "The phases").
@@ -245,10 +245,10 @@ impl Cut {
     }
 }
 
-/// The step's scratch as one layout, which `mem_budget`'s declaration and the
-/// body's carving both read.
+/// Holds the layout of the step's scratch, one for `mem_budget`'s declaration
+/// and the body's carving.
 ///
-/// It holds on every GPU first, the resident tensors then the phases' one
+/// It covers on every GPU first, the resident tensors then the phases' one
 /// scratch, `device_common` and `pinned_common` bytes; then on gpu0 alone,
 /// beside the grant, the update's.
 pub struct Tenants {

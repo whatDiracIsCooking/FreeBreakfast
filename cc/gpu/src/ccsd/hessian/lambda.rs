@@ -1,10 +1,9 @@
-//! The tangents of the Λ residual: in its integrals at fixed t and λ, and in
-//! t2 at fixed integrals and λ (`docs/ccsd_hessian.md`, "The first-order
-//! quantities").
+//! Holds the tangents of the Λ residual (`docs/ccsd_hessian.md`, "The
+//! first-order quantities").
 //!
-//! The tangent in the integrals is the whole g's: g2's, one GPU's share of
-//! every term but the ladder's ([`run_share`]), and g1's, the density phase's
-//! Λ1 over the first-order dressed rows beside B̃'s
+//! The tangent in its integrals at fixed t and λ is the whole g's: g2's, one
+//! GPU's share of every term but the ladder's ([`run_share`]), and g1's, the
+//! density phase's Λ1 over the first-order dressed rows beside B̃'s
 //! ([`DensityPhase::run_lambda_x_share`], gathered by
 //! [`DensityPhase::gather_lambda`] as g1's). And g2's tangent in t2 at fixed
 //! integrals and λ ([`run_t2_share`]), the same walk with `t2ˣ` in each t2

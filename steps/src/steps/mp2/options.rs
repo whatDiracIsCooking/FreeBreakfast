@@ -15,8 +15,8 @@ use crate::steps::eri::EriStep;
 use crate::steps::mp2::Mp2Step;
 use crate::steps::mp2::gradient::Mp2ResponseStep;
 
-/// `[mp2]`: the closed-shell DF-MP2 correlation energy at the converged
-/// DF-RHF, over the SCF's own fitted ERI.
+/// The `[mp2]` table configures the closed-shell DF-MP2 correlation energy at
+/// the converged DF-RHF, over the SCF's own fitted ERI.
 ///
 /// Every key is at its default when absent (`docs/mp2.md`, "Config"). There
 /// is no aux basis of its own: the steps read the `eri` step's manager. Setup
@@ -226,8 +226,8 @@ impl Table for Mp2Table {
     }
 }
 
-/// `[mp2_response]`: the DF-MP2 gradient's Z-vector, the `mp2_response`
-/// step's options ([`Mp2ResponseStep`](crate::Mp2ResponseStep)).
+/// The `[mp2_response]` table configures the DF-MP2 gradient's Z-vector, the
+/// options of [`Mp2ResponseStep`](crate::Mp2ResponseStep).
 ///
 /// Every key is at its default when absent (`docs/mp2_gradient.md`,
 /// "Config"). A tolerance that is not a positive finite number is refused by

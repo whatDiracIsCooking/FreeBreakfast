@@ -53,13 +53,12 @@ use spans::Laying;
 #[derive(Clone, Copy)]
 pub struct CasscfCubicRootsStep;
 
-/// Each root's D_xyz E_s at z = 0 on the host, with each root's scalars and
-/// the atoms the walks took.
+/// Holds each root's third derivative D_xyz E_s at z = 0 on the host.
 ///
-/// Each root's D_xyz E_s at z = 0 on the host, `(3 n_atom)³` a root at `(x 3
-/// n_atom + y) 3 n_atom + z` past root s's `s (3 n_atom)³`, hartree/bohr³,
-/// each root's scalars eq. dw's products read, and the atoms a run of the
-/// `df_hessian` body's walk and of the response's walks took.
+/// It is `(3 n_atom)³` a root at `(x 3 n_atom + y) 3 n_atom + z` past root
+/// s's `s (3 n_atom)³`, hartree/bohr³. Beside it are each root's scalars eq.
+/// dw's products read, and the atoms a run of the `df_hessian` body's walk
+/// and of the response's walks took.
 pub struct CasscfCubicRootsOutput {
     de_xyz: HeapBuf<f64>,
     de_x: HeapBuf<f64>,

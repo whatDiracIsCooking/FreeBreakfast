@@ -155,8 +155,8 @@ fn rows_cap(m: usize) -> usize {
     m
 }
 
-/// The rows of Λ `nevpt2_response`'s two claims ask for, for the crate's own
-/// tests alone (feature `test-support`).
+/// Sets the rows of Λ that `nevpt2_response`'s two claims ask for, for the
+/// crate's own tests alone (feature `test-support`).
 ///
 /// The values are `usize::MAX`, the default, every row; 0 none, Λ all on the
 /// host; the core rows alone, the [`Rank::LambdaCore`] claim's. Without the

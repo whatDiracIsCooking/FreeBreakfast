@@ -26,7 +26,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// The step's file (the parent module's "Its files").
 const FILE: &str = "nevpt2_cubic_skeleton.npy";
 
-/// The `nevpt2_cubic_skeleton` step: on gpu0 under the manager's lock and
+/// The `nevpt2_cubic_skeleton` step runs on gpu0 under the manager's lock and
 /// every GPU's, at the CASSCF's C.
 ///
 /// It is [`fb_mcscf::adjoint_xyz::Tenants::build`] at `nevpt2_response`'s

@@ -1,9 +1,9 @@
-//! The DF-CCSD Hessian's response part from its stacks, on the host
+//! Forms the DF-CCSD Hessian's response part from its stacks, on the host
 //! (`docs/ccsd_hessian.md`, "The Hessian", the response part).
 //!
-//! It forms each perturbation's products of `n_mo²` matrices and every
-//! element's terms, traces of two of them ([`part`]), on the host. The
-//! `fb-steps` step `ccsd_hessian_response` forms the stacks and calls it.
+//! The part is each perturbation's products of `n_mo²` matrices and every
+//! element's terms, traces of two of them ([`part`]). The `fb-steps` step
+//! `ccsd_hessian_response` forms the stacks and calls it.
 
 use contracts::debug_requires;
 use fb_core::{eq, le};

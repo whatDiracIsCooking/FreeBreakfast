@@ -43,7 +43,8 @@ use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu};
 pub mod options;
 mod say;
 
-/// The `eri` step: all-GPU, reading the metric, with [`Eri`] as its `Output`.
+/// The `eri` step runs on every GPU, reads the metric and has [`Eri`] as its
+/// `Output`.
 ///
 /// Its `mem_budget` reads `[eri]`'s keys, which setup has checked
 /// ([`EriTable`](crate::EriTable)), allocates all of the manager `[eri] mode`
@@ -67,7 +68,7 @@ mod say;
 #[derive(Clone, Copy)]
 pub struct EriStep;
 
-/// The `eri` step's `Output`: the manager `[eri] mode` asks for.
+/// Holds the manager `[eri] mode` asks for, the `eri` step's `Output`.
 ///
 /// The SCF's J/K calls go through [`Eri::build_jk`], one call in either mode;
 /// a step that needs the fitted tensor's derivatives reads [`Eri::fitted`],

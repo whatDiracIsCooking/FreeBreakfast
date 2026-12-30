@@ -34,8 +34,8 @@ const PAIRS: [&str; 4] = [
     "nevpt2_hessian_couplings.npy",
 ];
 
-/// What a reader asks of `nevpt2_hessian_response` (`docs/nevpt2_cubic.md`,
-/// "Steps").
+/// Says what a reader asks of `nevpt2_hessian_response`
+/// (`docs/nevpt2_cubic.md`, "Steps").
 ///
 /// With `kept_tangents` the coordinates' tangent stacks and Q kept on the
 /// host heap ([`Nevpt2HessianResponseOutput::kept`]), which the NEVPT2

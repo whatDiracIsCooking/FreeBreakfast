@@ -1,5 +1,5 @@
-//! EOM-CCSD's one-particle transition densities (`docs/eom_ccsd.md`, "The
-//! transition densities").
+//! Forms EOM-CCSD's one-particle transition densities (`docs/eom_ccsd.md`,
+//! "The transition densities").
 //!
 //! They are `D^{0k}` from a right vector with the ground state's λ, and its
 //! r0, and `D^{k0}` from a left vector, each over every orbital and

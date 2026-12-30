@@ -31,14 +31,16 @@ pub mod options;
 mod record;
 use record::{RECORD, Record, check_record, kinds, record, set_record};
 
-/// The SCF solution's stability check (`[scf.stability]`): `stability`, after the SCF, on gpu0
-/// under the [`EriManager`]'s lock and every GPU's.
+/// The `stability` step checks the SCF solution's stability
+/// (`[scf.stability]`) after the SCF, on gpu0 under the [`EriManager`]'s lock
+/// and every GPU's.
 ///
-/// The lowest `[scf.stability] roots` eigenvalues of the real singlet orbital Hessian `A + B` at
-/// the converged orbitals (RHF → RHF, `kind = "singlet"`, the default),
-/// [`fb_scf::OrbitalHessian`]'s M, the CPHF's operator, of the real triplet one `M_T` (RHF → UHF,
-/// `kind = "triplet"`), its triplet mode, whose G has no Coulomb term, or of each in turn
-/// (`"both"`, the singlet's first):
+/// The lowest `[scf.stability] roots` eigenvalues of the real singlet orbital
+/// Hessian `A + B` at the converged orbitals (RHF → RHF, `kind = "singlet"`,
+/// the default), [`fb_scf::OrbitalHessian`]'s M, the CPHF's operator, of the
+/// real triplet one `M_T` (RHF → UHF, `kind = "triplet"`), its triplet mode,
+/// whose G has no Coulomb term, or of each in turn (`"both"`, the singlet's
+/// first):
 ///
 /// ```text
 /// (M U)_ai   = (ε_a − ε_i) U_ai + [C_vᵀ (J − ½ K)(D_U) C_o]_ai,  D_U = 2 (C_v U C_oᵀ + C_o Uᵀ C_vᵀ)

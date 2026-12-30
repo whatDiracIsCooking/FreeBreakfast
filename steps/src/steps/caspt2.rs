@@ -43,12 +43,13 @@ use options::Multistate;
 use record::{RECORD, record, report, set_record};
 use tenants::{Body, Over, layout, space};
 
-/// The state-specific CASPT2 (`[caspt2]`), the run's method over a
-/// `[casscf]`, a `[casci]`, a `[rasscf]` or a `[rasci]` (`docs/caspt2.md`,
-/// "The four references"), RASPT2 over a RAS reference.
+/// Runs the state-specific CASPT2 (`[caspt2]`), the run's method over one of
+/// four references (`docs/caspt2.md`, "The four references"), RASPT2 over a
+/// RAS reference.
 ///
-/// It is `caspt2`, an all-GPU step that reaches the other GPUs through the
-/// [`EriManager`] alone, under its lock and every GPU's, the rest on gpu0
+/// The reference is a `[casscf]`, a `[casci]`, a `[rasscf]` or a `[rasci]`.
+/// The step is `caspt2`, an all-GPU one that reaches the other GPUs through
+/// the [`EriManager`] alone, under its lock and every GPU's, the rest on gpu0
 /// (`docs/caspt2.md`, "Where it runs and what it holds"). It builds the
 /// reference's `(h, B)` in its orbitals once, `Cᵀ h C` by two gemms and B by
 /// one [`EriManager::transform`] of C by C, and hands them with the CI

@@ -22,7 +22,7 @@ use crate::steps::{Entry, GPU0};
 
 use super::eri_limit;
 
-/// The response part of the closed-shell DF-RHF Hessian, H_resp
+/// Forms the response part of the closed-shell DF-RHF Hessian, H_resp
 /// (`docs/hessian.md`, "The equations").
 ///
 /// The step is `response_hessian`, on gpu0 under its lock, after

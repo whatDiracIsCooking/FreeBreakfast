@@ -15,8 +15,8 @@ use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::hessian_response::HessianResponseStep;
 
-/// `[scf.response]`: the CPHF of the closed-shell DF-RHF Hessian's response
-/// ([`HessianResponseStep`](crate::HessianResponseStep)).
+/// The `[scf.response]` table configures the CPHF of the closed-shell DF-RHF
+/// Hessian's response ([`HessianResponseStep`](crate::HessianResponseStep)).
 ///
 /// Every key is at its default when absent (`docs/hessian.md`, "Config"). The
 /// response is bound to the SCF's solution, so its table is dotted under

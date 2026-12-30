@@ -57,8 +57,8 @@ mod scf;
 
 use record::{ORDERS, RECORD, label, record, set_record};
 
-/// The `multipoles` step of method `M`, one impl a method (`[multipoles]`):
-/// after the method's density, on the host.
+/// The `multipoles` step of method `M` (`[multipoles]`), one impl a method,
+/// runs after the method's density, on the host.
 ///
 /// For each order k from 1 to `[multipoles] max_order` and each Cartesian
 /// power `e` of it, in [`components`]`(k)`'s lexicographic order (x, y, z;
