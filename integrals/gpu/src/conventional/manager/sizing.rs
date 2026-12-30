@@ -2,14 +2,15 @@
 //! ERI's manager.
 //!
 //! The plan's widest product, the bytes of the buffer at a rectangle, the
-//! widest rectangle a limit holds, and a slab's element in the precisions
-//! it is kept in.
+//! widest rectangle a limit holds, a slab's element in the precisions it
+//! is kept in, and each GPU's rows at that rectangle.
 
 use fb_core::primitives::lower_index;
 use fb_core_gpu::budget::widest_in;
 
 use super::super::build::build_layout;
 use super::super::pass::pass_layout;
+use super::super::rows::{GpuRows, cut_batches, rectangle, runs_by_area};
 use crate::df_eri::{EriDims, PASS_STAGING_BYTES};
 
 /// The widest product a plan asks for, as it sizes the ERI buffer:
@@ -82,4 +83,26 @@ pub(super) fn widest_rectangle(
 /// copy.
 pub(super) fn element_bytes(fp32: bool) -> usize {
     size_of::<f64>() + if fp32 { size_of::<f32>() } else { 0 }
+}
+
+/// Each GPU's rows: its run of `cuts`' shell row blocks among `n_gpus`,
+/// cut into batches at rectangles of `most`, the leading batches whose
+/// rectangles `room` elements hold resident.
+pub(super) fn gpu_rows(cuts: &[usize], n_gpus: usize, most: usize, room: usize) -> Vec<GpuRows> {
+    runs_by_area(cuts, n_gpus)
+        .into_iter()
+        .map(|run| {
+            // INVARIANT: `most` is at least the largest block's
+            // rectangle, so every block fits a batch.
+            let batches = cut_batches(cuts, run, most).expect("a block fits a batch");
+            let mut held = 0;
+            let resident = (batches.iter())
+                .take_while(|b| {
+                    held += rectangle(b);
+                    held <= room
+                })
+                .count();
+            GpuRows { batches, resident }
+        })
+        .collect()
 }

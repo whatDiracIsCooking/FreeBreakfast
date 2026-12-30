@@ -63,7 +63,7 @@ core/host code 0 0 0 2
 core/host tests 0 0 0 1
 core/kernel_abi code 0 0 0 2
 doc_check tests 5 0 1 1
-integrals/gpu code 2 23 11 262
+integrals/gpu code 1 23 11 262
 integrals/gpu tests 18 1 1 46
 integrals/host code 0 0 0 28
 integrals/host tests 0 0 0 6
