@@ -26,7 +26,8 @@ use fb_core_gpu::flow::GpuStreams;
 use fb_integrals_sys::{FB_THREE_CENTER_PACKED_CELL_TARGET, three_center_spherical_class};
 
 use super::layout::{
-    Batch, Regions, build_slot, jk_layout, ring_layout, scratch_layout, stack_rank, staging_layout,
+    Batch, Regions, RingLayout, build_slot, jk_layout, ring_layout, scratch_layout, stack_rank,
+    staging_layout,
 };
 use super::manager::{GpuState, sized};
 use super::pass::pair_columns;
@@ -380,54 +381,42 @@ type Staging<'l> = (
     Option<(DeviceScratch<'l, f32>, PinnedScratch<'l, f32>)>,
 );
 
-/// The pair batches `mine` through the ring, a buffer per stream of
-/// `streams`, into `rows` (each row's slice of this GPU's columns,
-/// from column `first_col`): per batch its cells and kernels
-/// ([`launch`]), its fit and its placing ([`fit`]), the rows `placed`
-/// into their columns of the GPU's resident rows and the rest into the
-/// ring buffer's `staging`, transposed, then the staging's download,
-/// landed in B's rows a contiguous run per row when its buffer comes
-/// round again or after the last batch. With the fp32 copy (`rows32` and
-/// each staging's cast), the streamed rows' cast is downloaded behind
-/// them and landed in the copy's rows, and the resident rows are cast
-/// once, after the last batch.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one ring's life: its staging, its launches and its last cast share the buffers and streams"
-)]
-fn ring<'l>(
-    records: &Records<'_>,
-    card: &mut Card<'_>,
-    streams: &[ForkStream],
-    width: usize,
-    staging: Vec<Staging<'l>>,
-    mine: &[Batch],
-    rows: Rows<'_>,
-) -> Result<()> {
-    let (gpu, l, st) = (card.gpu, &*card.l, &mut *card.st);
-    let Rows {
-        mut rows,
-        mut rows32,
-        first_col,
-        placed,
-    } = rows;
-    let (d, depth) = (records.d, streams.len());
-    let (q, n_col) = (d.n_aux, d.n_col);
-    // The ring at this width, each launch's sub-cells in runs of as many as
-    // the buffers the manager was given hold (`docs/gpu_layer.md`, "Deep
-    // contractions").
-    let room = (st.buf.len(), st.pinned.len());
-    let ring = ring_layout(d, width, depth, build_slot(d, (width, depth), TARGET, room));
-    // Each ring buffer's staging on the device, and the fp32 copy's host
-    // end.
-    let (mut staged, mut h_casts): (Vec<_>, Vec<_>) = staging
+/// A ring buffer's turn in flight: its batch, the streamed rows' download,
+/// the fp32 copy's behind it, and each momentum's last upload of cells.
+struct Flight<'s, 'l> {
+    batch: Batch,
+    down: Option<Pending<'s, PinnedTenant<f64>, false>>,
+    down32: Option<Pending<'s, PinnedScratch<'l, f32>, false>>,
+    cells: Vec<Pending<'s, PinnedTenant<i32>>>,
+}
+
+/// A ring buffer's pinned ends when home: the streamed rows' and the fp32
+/// copy's.
+struct Home<'l> {
+    wide: Option<PinnedTenant<f64>>,
+    cast: Option<PinnedScratch<'l, f32>>,
+}
+
+/// A ring's tenants and homes: each buffer's staging on the device, its
+/// cells and tensor in the ERI buffer, and its pinned ends.
+struct Ends<'l> {
+    staged: Vec<(DeviceScratch<'l, f64>, Option<DeviceScratch<'l, f32>>)>,
+    buffers: Vec<(DeviceTenant<i32>, DeviceTenant<f64>)>,
+    homes: Vec<Home<'l>>,
+}
+
+/// The tenants and homes of the ring `ring` in `st`'s buffers, each ring
+/// buffer's staging on the device and the fp32 copy's host end from
+/// `staging`.
+fn ring_tenants<'l>(st: &mut GpuState, ring: &RingLayout, staging: Vec<Staging<'l>>) -> Ends<'l> {
+    let (staged, mut h_casts): (Vec<_>, Vec<_>) = staging
         .into_iter()
         .map(|(wide, cast)| match cast {
             Some((dev, h)) => ((wide, Some(dev)), Some(h)),
             None => ((wide, None), None),
         })
         .unzip();
-    let mut buffer_dev: Vec<_> = ring
+    let buffers = ring
         .buffers
         .iter()
         .map(|s| {
@@ -439,77 +428,250 @@ fn ring<'l>(
             )
         })
         .collect();
-    type Flight<'s, 'l> = (
-        Batch,
-        Option<Pending<'s, PinnedTenant<f64>, false>>,
-        Option<Pending<'s, PinnedScratch<'l, f32>, false>>,
-        Vec<Pending<'s, PinnedTenant<i32>>>,
-    );
-    type Home<'l> = (Option<PinnedTenant<f64>>, Option<PinnedScratch<'l, f32>>);
-    let mut homes: Vec<Home<'l>> = ring
+    let homes = ring
         .buffers
         .iter()
         .zip(h_casts.iter_mut())
         .map(|(s, h32)| {
             let len = ring.p.0[s.h_batch] / size_of::<f64>();
-            (
-                Some(st.pinned.tenant(&ring.p.span::<f64>(s.h_batch, len))),
-                h32.take(),
-            )
+            Home {
+                wide: Some(st.pinned.tenant(&ring.p.span::<f64>(s.h_batch, len))),
+                cast: h32.take(),
+            }
         })
         .collect();
+    Ends {
+        staged,
+        buffers,
+        homes,
+    }
+}
+
+/// A ring buffer's flight landed in `rows`, B's rows and the fp32 copy's:
+/// each streamed row, those not placed, a contiguous run of the batch's
+/// columns into its place, and the buffer's pinned ends home again.
+fn land<'l>(
+    d: &EriDims,
+    flight: Flight<'_, 'l>,
+    home: &mut Home<'l>,
+    rows: &mut Rows<'_>,
+) -> Result<()> {
+    let Flight {
+        batch,
+        down,
+        down32,
+        cells,
+    } = flight;
     // The rows the host holds, and the fp32 copy's: those not placed,
     // before them and after.
-    let streamed = q - placed.len();
-    let (before, after) = (placed.start, placed.end);
-    let land = |flight: Flight<'_, 'l>,
-                home: &mut Home<'l>,
-                rows: &mut [&mut [f64]],
-                rows32: Option<&mut Vec<&mut [f32]>>|
-     -> Result<()> {
-        let (batch, down, down32, cells) = flight;
-        // The host waits on the buffer's download and its cells' uploads,
-        // joined, its stream alone; then on the fp32 copy's download,
-        // enqueued after them on that stream. With every row resident
-        // there is no download, and it waits on the cells alone.
-        let mut cells = cells.into_iter();
-        let fitted = match (down, cells.next()) {
-            (Some(down), first) => {
-                let (fitted, _) =
-                    ring_wait!(down.join_all(first.into_iter().chain(cells).collect())?)?;
-                Some(fitted)
-            }
-            (None, Some(first)) => {
-                drop(ring_wait!(first.join_all(cells.collect())?)?);
-                None
-            }
-            (None, None) => None,
-        };
-        let cols = batch.cols(d);
-        let at = batch.first_col - first_col;
-        // Each streamed row, row-major in the staging in B's order: one
-        // contiguous run of the batch's columns into its place.
-        if let Some(fitted) = fitted {
-            let (head, tail) = rows.split_at_mut(after);
+    let (before, after) = (rows.placed.start, rows.placed.end);
+    // The host waits on the buffer's download and its cells' uploads,
+    // joined, its stream alone; then on the fp32 copy's download,
+    // enqueued after them on that stream. With every row resident
+    // there is no download, and it waits on the cells alone.
+    let mut cells = cells.into_iter();
+    let fitted = match (down, cells.next()) {
+        (Some(down), first) => {
+            let (fitted, _) = ring_wait!(down.join_all(first.into_iter().chain(cells).collect())?)?;
+            Some(fitted)
+        }
+        (None, Some(first)) => {
+            drop(ring_wait!(first.join_all(cells.collect())?)?);
+            None
+        }
+        (None, None) => None,
+    };
+    let cols = batch.cols(d);
+    let at = batch.first_col - rows.first_col;
+    // Each streamed row, row-major in the staging in B's order: one
+    // contiguous run of the batch's columns into its place.
+    if let Some(fitted) = fitted {
+        let (head, tail) = rows.rows.split_at_mut(after);
+        let streamed = head[..before].iter_mut().chain(tail);
+        for (row, from) in streamed.zip(fitted.chunks(cols)) {
+            row[at..at + cols].copy_from_slice(from);
+        }
+        home.wide = Some(fitted);
+    }
+    if let Some(down32) = down32 {
+        let fitted32 = ring_wait!(down32)?;
+        if let Some(rows32) = rows.rows32.as_mut() {
+            let (head, tail) = rows32.split_at_mut(after);
             let streamed = head[..before].iter_mut().chain(tail);
-            for (row, from) in streamed.zip(fitted.chunks(cols)) {
+            for (row, from) in streamed.zip(fitted32.chunks(cols)) {
                 row[at..at + cols].copy_from_slice(from);
             }
-            home.0 = Some(fitted);
         }
-        if let Some(down32) = down32 {
-            let fitted32 = ring_wait!(down32)?;
-            if let Some(rows32) = rows32 {
-                let (head, tail) = rows32.split_at_mut(after);
-                let streamed = head[..before].iter_mut().chain(tail);
-                for (row, from) in streamed.zip(fitted32.chunks(cols)) {
-                    row[at..at + cols].copy_from_slice(from);
-                }
-            }
-            home.1 = Some(fitted32);
+        home.cast = Some(fitted32);
+    }
+    Ok(())
+}
+
+/// What a ring's turns share: the records, the GPU and the factor's home
+/// `l`, the ring's streams and layout, each buffer's cells and tensor and
+/// its staging, the manager's pinned staging and resident rows, and the
+/// rows `placed` among them.
+struct Turns<'a, 's, 'l> {
+    records: &'a Records<'a>,
+    gpu: &'a GpuResources,
+    l: &'a DeviceBuf<f64>,
+    streams: &'s [ForkStream],
+    ring: &'a RingLayout,
+    buffers: Vec<(DeviceTenant<i32>, DeviceTenant<f64>)>,
+    staged: Vec<(DeviceScratch<'l, f64>, Option<DeviceScratch<'l, f32>>)>,
+    pinned: &'a mut PinnedBuf<u8>,
+    resident: &'a mut DeviceBuf<f64>,
+    placed: Range<usize>,
+}
+
+impl<'s, 'l> Turns<'_, 's, 'l> {
+    /// One batch's turn on ring buffer `s`: its cells and kernels
+    /// ([`launch`]), its fit and its placing ([`fit`]), then the streamed
+    /// rows' download from the staging into the buffer's `home`, and the
+    /// fp32 copy's behind it.
+    fn enqueue(&mut self, home: &mut Home<'l>, s: usize, batch: &Batch) -> Result<Flight<'s, 'l>> {
+        let (d, streams) = (self.records.d, self.streams);
+        let (q, n_col) = (d.n_aux, d.n_col);
+        let fork = &streams[s];
+        let stream = fork.stream();
+        let cols = batch.cols(d);
+        let (cells, tensor) = &mut self.buffers[s];
+        let h_cells = HostCells {
+            regions: &self.ring.p,
+            at: &self.ring.buffers[s].h_cells[..],
+        };
+        let (wide, narrow) = &mut self.staged[s];
+        // A dependent's negative control alone (feature
+        // `test-support`) drops the event before the fit and enqueues
+        // the fit ahead of the batch's kernels: the fit's closing fork
+        // holds them behind it on the ring buffer's stream, so it
+        // reads the tensor before they write it, on every run.
+        #[cfg(feature = "test-support")]
+        let dropped = super::DROP_THE_FIT_EVENT.load(std::sync::atomic::Ordering::SeqCst);
+        #[cfg(not(feature = "test-support"))]
+        let dropped = false;
+        // The resident rows span every column of B: the batch's place
+        // among them is its own column.
+        if dropped {
+            let place = Place {
+                resident: &mut *self.resident,
+                placed: self.placed.clone(),
+                at: batch.first_col,
+                n_col,
+            };
+            let staging = Staged {
+                wide: &mut *wide,
+                narrow: narrow.as_mut(),
+            };
+            let fitted = BatchTensor {
+                tensor: &mut *tensor,
+                q,
+                cols,
+            };
+            fit(self.gpu, self.l, fork, fitted, place, staging, false)?;
         }
-        Ok(())
-    };
+        let uploads = launch(
+            self.records,
+            batch,
+            stream,
+            &mut *self.pinned,
+            h_cells,
+            cells,
+            tensor,
+        )?;
+        if !dropped {
+            let place = Place {
+                resident: &mut *self.resident,
+                placed: self.placed.clone(),
+                at: batch.first_col,
+                n_col,
+            };
+            let staging = Staged {
+                wide: &mut *wide,
+                narrow: narrow.as_mut(),
+            };
+            let fitted = BatchTensor {
+                tensor: &mut *tensor,
+                q,
+                cols,
+            };
+            fit(self.gpu, self.l, fork, fitted, place, staging, true)?;
+        }
+        // The streamed rows' download, and the fp32 copy's behind it on
+        // the same stream; none with every row resident.
+        let len = (q - self.placed.len()) * cols;
+        let (down, down32) = if len > 0 {
+            let h = (home.wide.take()).expect("the ring buffer's pinned end is home");
+            let down = stream.download(h, &part(wide, 0, len))?;
+            let down32 = match (home.cast.take(), narrow.as_ref()) {
+                (Some(h), Some(narrow)) => Some(stream.download(h, &part(narrow, 0, len))?),
+                _ => None,
+            };
+            (Some(down), down32)
+        } else {
+            (None, None)
+        };
+        Ok(Flight {
+            batch: *batch,
+            down,
+            down32,
+            cells: uploads,
+        })
+    }
+}
+
+/// The fp32 copy's resident rows, `len` elements: one cast of B's on the
+/// GPU's stream behind the last batch's placing, in launches of at most
+/// `u32::MAX` elements. On several GPUs the rows' other columns are cast
+/// too, as they lie, and the fill (`Slab::fill`) writes both precisions'
+/// over them, after the build's last wait on the GPU's stream, on the
+/// factor's flag.
+fn cast_resident(gpu: &GpuResources, st: &mut GpuState, len: usize) -> Result<()> {
+    let step = u32::MAX as usize;
+    for cut in chunk_ranges(0..len, step) {
+        let (at, n) = (cut.start, cut.len());
+        fb_recipes::cast(
+            gpu,
+            &part(&st.resident, at, n),
+            &mut part_mut(&mut st.resident32, at, n),
+        )?;
+    }
+    Ok(())
+}
+
+/// The pair batches `mine` through the ring, a buffer per stream of
+/// `streams`, into `rows` (each row's slice of this GPU's columns,
+/// from column `first_col`): per batch its turn ([`Turns::enqueue`]), the
+/// rows `placed` into their columns of the GPU's resident rows and the
+/// rest into the ring buffer's `staging`, transposed, then the staging's
+/// download, landed in B's rows a contiguous run per row when its buffer
+/// comes round again or after the last batch ([`land`]). With the fp32
+/// copy (`rows32` and each staging's cast), the streamed rows' cast is
+/// downloaded behind them and landed in the copy's rows, and the resident
+/// rows are cast once, after the last batch ([`cast_resident`]).
+fn ring(
+    records: &Records<'_>,
+    card: &mut Card<'_>,
+    streams: &[ForkStream],
+    width: usize,
+    staging: Vec<Staging<'_>>,
+    mine: &[Batch],
+    mut rows: Rows<'_>,
+) -> Result<()> {
+    let (gpu, l, st) = (card.gpu, &*card.l, &mut *card.st);
+    let (d, depth) = (records.d, streams.len());
+    // The ring at this width, each launch's sub-cells in runs of as many as
+    // the buffers the manager was given hold (`docs/gpu_layer.md`, "Deep
+    // contractions").
+    let room = (st.buf.len(), st.pinned.len());
+    let ring = ring_layout(d, width, depth, build_slot(d, (width, depth), TARGET, room));
+    // Each ring buffer's staging on the device, and the fp32 copy's host
+    // end.
+    let Ends {
+        staged,
+        buffers,
+        mut homes,
+    } = ring_tenants(st, &ring, staging);
     // Largest kernel stack first: the batches by their class's
     // (la + lb, la), descending, and each batch's momenta from the highest,
     // so the first launch on each ring stream is the largest it makes, and
@@ -518,116 +680,28 @@ fn ring<'l>(
     // its own, so the order moves no element of B.
     let mut order: Vec<&Batch> = mine.iter().collect();
     order.sort_by_key(|b| std::cmp::Reverse(stack_rank(&d.classes[b.class])));
-    let resident = &mut st.resident;
+    let mut turns = Turns {
+        records,
+        gpu,
+        l,
+        streams,
+        ring: &ring,
+        buffers,
+        staged,
+        pinned: &mut st.pinned,
+        resident: &mut st.resident,
+        placed: rows.placed.clone(),
+    };
     rotate(
         depth,
         order,
         &mut homes,
-        |homes, s, batch| {
-            let fork = &streams[s];
-            let stream = fork.stream();
-            let cols = batch.cols(d);
-            let (cells, tensor) = &mut buffer_dev[s];
-            let h_cells = HostCells {
-                regions: &ring.p,
-                at: &ring.buffers[s].h_cells[..],
-            };
-            let (wide, narrow) = &mut staged[s];
-            // A dependent's negative control alone (feature
-            // `test-support`) drops the event before the fit and enqueues
-            // the fit ahead of the batch's kernels: the fit's closing fork
-            // holds them behind it on the ring buffer's stream, so it
-            // reads the tensor before they write it, on every run.
-            #[cfg(feature = "test-support")]
-            let dropped = super::DROP_THE_FIT_EVENT.load(std::sync::atomic::Ordering::SeqCst);
-            #[cfg(not(feature = "test-support"))]
-            let dropped = false;
-            // The resident rows span every column of B: the batch's place
-            // among them is its own column.
-            if dropped {
-                let place = Place {
-                    resident: &mut *resident,
-                    placed: placed.clone(),
-                    at: batch.first_col,
-                    n_col,
-                };
-                let staging = Staged {
-                    wide: &mut *wide,
-                    narrow: narrow.as_mut(),
-                };
-                let fitted = BatchTensor {
-                    tensor: &mut *tensor,
-                    q,
-                    cols,
-                };
-                fit(gpu, l, fork, fitted, place, staging, false)?;
-            }
-            let uploads = launch(
-                records,
-                batch,
-                stream,
-                &mut st.pinned,
-                h_cells,
-                cells,
-                tensor,
-            )?;
-            if !dropped {
-                let place = Place {
-                    resident: &mut *resident,
-                    placed: placed.clone(),
-                    at: batch.first_col,
-                    n_col,
-                };
-                let staging = Staged {
-                    wide: &mut *wide,
-                    narrow: narrow.as_mut(),
-                };
-                let fitted = BatchTensor {
-                    tensor: &mut *tensor,
-                    q,
-                    cols,
-                };
-                fit(gpu, l, fork, fitted, place, staging, true)?;
-            }
-            // The streamed rows' download, and the fp32 copy's behind it on
-            // the same stream; none with every row resident.
-            let len = streamed * cols;
-            let (h_batch, h_cast) = &mut homes[s];
-            let (down, down32) = if len > 0 {
-                let h = h_batch
-                    .take()
-                    .expect("the ring buffer's pinned end is home");
-                let down = stream.download(h, &part(wide, 0, len))?;
-                let down32 = match (h_cast.take(), narrow.as_ref()) {
-                    (Some(h), Some(narrow)) => Some(stream.download(h, &part(narrow, 0, len))?),
-                    _ => None,
-                };
-                (Some(down), down32)
-            } else {
-                (None, None)
-            };
-            Ok((*batch, down, down32, uploads))
-        },
-        |homes, s, flight| land(flight, &mut homes[s], &mut rows, rows32.as_mut()),
+        |homes, s, batch| turns.enqueue(&mut homes[s], s, batch),
+        |homes, s, flight| land(d, flight, &mut homes[s], &mut rows),
     )?;
-    drop((homes, buffer_dev, staged));
-    // The fp32 copy's resident rows: one cast of B's on the GPU's stream
-    // behind the last batch's placing, in launches of at most `u32::MAX`
-    // elements. On several GPUs the rows' other columns are cast too, as
-    // they lie, and the fill (`Slab::fill`) writes both precisions'
-    // over them, after the build's last wait on the GPU's stream, on the
-    // factor's flag.
-    if rows32.is_some() && !placed.is_empty() {
-        let len = placed.len() * n_col;
-        let step = u32::MAX as usize;
-        for cut in chunk_ranges(0..len, step) {
-            let (at, n) = (cut.start, cut.len());
-            fb_recipes::cast(
-                gpu,
-                &part(&st.resident, at, n),
-                &mut part_mut(&mut st.resident32, at, n),
-            )?;
-        }
+    drop((homes, turns));
+    if rows.rows32.is_some() && !rows.placed.is_empty() {
+        cast_resident(gpu, st, rows.placed.len() * d.n_col)?;
     }
     Ok(())
 }
