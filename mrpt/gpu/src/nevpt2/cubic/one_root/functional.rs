@@ -1,5 +1,7 @@
-//! The one-root body's N and Φ side (`docs/nevpt2_cubic.md`, "One root,
-//! assembled"): N's parts by [`n_parts`] (`skeleton_second` at 𝔞^C,
+//! Computes the one-root body's N and Φ side (`docs/nevpt2_cubic.md`, "One
+//! root, assembled").
+//!
+//! Its parts are N's parts by [`n_parts`] (`skeleton_second` at 𝔞^C,
 //! `rotation`, `product`) and `multiplier_zc`, Σ_(AB|C) ⟨z^c,C, D_AB f⟩:
 //! [`multiplier_z`] over [`phi_parts`] at each z^c,C, then
 //! [`skeleton_second`] at the Φ adjoint it leaves, with no κ, its own
@@ -39,10 +41,12 @@ use fb_mcscf::adjoint_xy::{self, Skeleton};
 /// The GPU the parts run on, the build's.
 const GPU0: usize = 0;
 
-/// [`functional`]'s tenants of the caller's step scratch: `adjoint_xy`'s
-/// from the region's start, as it lays them, and on gpu0 past the
-/// caller's layout the parts' scratch, the product's chunk, Φ's adjoint
-/// (h̄, Λ, y, 𝒲), the product's Λ̇ and ẏ along every t_B and a zero κ.
+/// Holds [`functional`]'s tenants of the caller's step scratch.
+///
+/// They are `adjoint_xy`'s from the region's start, as it lays them, and
+/// on gpu0 past the caller's layout the parts' scratch, the product's
+/// chunk, Φ's adjoint (h̄, Λ, y, 𝒲), the product's Λ̇ and ẏ along every
+/// t_B and a zero κ.
 pub struct Spans {
     skeleton: adjoint_xy::Spans,
     scratch: Span<f64>,

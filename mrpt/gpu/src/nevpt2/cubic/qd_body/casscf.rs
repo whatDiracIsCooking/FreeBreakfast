@@ -1,25 +1,27 @@
-//! A QD state's body's CASSCF side at a fixed symmetric W (`docs/nevpt2_cubic.md`,
-//! "A QD state", "The κ_oo rows at third order", "One root, assembled"),
-//! in one layout, the QD sibling of
-//! [`one_root::casscf`](super::super::one_root::casscf): E_ρ's k = 2, 1
-//! and 0 at ρ = diag W by [`mixture`], every pair's rotation a parameter;
-//! `z_terms` by [`cas_parts::groups`] at the point's weights; `koo_rows`
-//! by [`cas_parts::rows`] (eq. wsh's W^A over the state average's
-//! operator rows at λ^A and ζ^A's ∇_K T, each pair's transition gradient
-//! by [`fock::build`] and [`nac::transition_gradient`] at its folded
-//! RDMs); `multiplier_z` by [`multiplier_z`] over
+//! Computes a QD state's body's CASSCF side at a fixed symmetric W, in one
+//! layout (`docs/nevpt2_cubic.md`, "A QD state", "The κ_oo rows at third
+//! order", "One root, assembled").
+//!
+//! It is the QD sibling of
+//! [`one_root::casscf`](super::super::one_root::casscf). Its parts are
+//! E_ρ's k = 2, 1 and 0 at ρ = diag W by [`mixture`], every pair's
+//! rotation a parameter; `z_terms` by [`cas_parts::groups`] at the point's
+//! weights; `koo_rows` by [`cas_parts::rows`] (eq. wsh's W^A over the
+//! state average's operator rows at λ^A and ζ^A's ∇_K T, each pair's
+//! transition gradient by [`fock::build`] and [`nac::transition_gradient`]
+//! at its folded RDMs); `multiplier_z` by [`multiplier_z`] over
 //! [`sa_terms::Tenants::z_terms`] at λ̃^C = λ^C +
 //! [`cas_parts::frame_multipliers`] at κ_oo^C + ½ κ_nr^C +
-//! [`cas_parts::chart_multipliers`], every
-//! root's CI rows and Θ at the rotating pairs, along the CP columns with every
-//! pair's θ^A where a pair is equal ([`Rotations::Every`], Θ zero there);
-//! and `zeta_hessian`, ζ's Hessian
-//! shares in the multiplier term, D_AB (ζ^C·T) by [`multiplier_z`]
+//! [`cas_parts::chart_multipliers`], every root's CI rows and Θ at the
+//! rotating pairs, along the CP columns with every pair's θ^A where a pair
+//! is equal ([`Rotations::Every`], Θ zero there); and `zeta_hessian`, ζ's
+//! Hessian shares in the multiplier term, D_AB (ζ^C·T) by [`multiplier_z`]
 //! over [`zeta_terms`]' three shares, at ζ^C + [`cas_parts::zeta_shifts`]
-//! at the Lagrangian's (Z, {z_r}), ζ itself unturned. Each `(3 n_atom)³` over
-//! the caller's coordinates, unsummed; and [`zeta_third`], ζ's third
+//! at the Lagrangian's (Z, {z_r}), ζ itself unturned. Each `(3 n_atom)³`
+//! over the caller's coordinates, unsummed; and [`zeta_third`], ζ's third
 //! share, T's moved term and k = 2, 1 and 0 at the Lagrangian's ζ. E_ρ's
-//! k = 3 and T's, less their moved terms, are the skeleton step's, at the Lagrangian's relaxed density.
+//! k = 3 and T's, less their moved terms, are the skeleton step's, at the
+//! Lagrangian's relaxed density.
 //!
 //! **ζ's shares a pair at a time.** T is linear in ζ, so D_AB (ζ^C·T) =
 //! Σ_p ζ^C_p D_AB T_p, T_p the pair p's ⟨c_s|H|c_r⟩: [`zeta_terms`]' runs
@@ -65,20 +67,21 @@ use fb_mcscf::{derivative, exy, fock, hessian_explicit, nac, sa_terms};
 /// The GPU the parts run on, the build's.
 const GPU0: usize = 0;
 
-/// [`casscf`]'s tenants of the caller's step scratch, all past what the
-/// caller's layouts hold: [`ResponseSpans::mixture`]'s, then
-/// [`cas_parts::spans`]' at the weights, a sigma, the Z terms' (the
-/// explicit pass's, the walk's, the operator's, the connection's and
-/// [`sa_terms::Spans::with_terms`]', and where a pair is equal its
-/// [`Rotations::Every`] twin's), and on gpu0 a multiplier at every pair, the
-/// coupled product's columns and rows, and their pinned host end; then
-/// ζ's ([`zeta_terms::Spans`]' and [`xx::Spans`]' over the coordinates'
-/// columns), the CP columns at every pair's rotation and ζ's folded RDMs
-/// on gpu0, and pinned the polarized halves and the pieces; then on gpu0 a
-/// pair's transition Fock matrices, [`fock::build`]'s scratch and its
-/// transition gradient; then [`zeta_third`]'s, [`third::Spans`]',
-/// [`xyz::Spans`]', [`xxl::Spans`]', [`xx_r::Spans`]' and [`k0::Spans`]'
-/// over the coordinates' columns.
+/// Holds [`casscf`]'s tenants of the caller's step scratch, all past what
+/// the caller's layouts hold.
+///
+/// They are [`ResponseSpans::mixture`]'s, then [`cas_parts::spans`]' at
+/// the weights, a sigma, the Z terms' (the explicit pass's, the walk's,
+/// the operator's, the connection's and [`sa_terms::Spans::with_terms`]',
+/// and where a pair is equal its [`Rotations::Every`] twin's), and on gpu0
+/// a multiplier at every pair, the coupled product's columns and rows, and
+/// their pinned host end; then ζ's ([`zeta_terms::Spans`]' and
+/// [`xx::Spans`]' over the coordinates' columns), the CP columns at every
+/// pair's rotation and ζ's folded RDMs on gpu0, and pinned the polarized
+/// halves and the pieces; then on gpu0 a pair's transition Fock matrices,
+/// [`fock::build`]'s scratch and its transition gradient; then
+/// [`zeta_third`]'s, [`third::Spans`]', [`xyz::Spans`]', [`xxl::Spans`]',
+/// [`xx_r::Spans`]' and [`k0::Spans`]' over the coordinates' columns.
 pub struct Spans {
     mix: ResponseSpans,
     k2: K2Spans,
@@ -1010,16 +1013,18 @@ pub(in crate::nevpt2::cubic) fn casscf_turned(
     )
 }
 
-/// ζ's third share, T = Σ ζ_sr ⟨c_s|H|c_r⟩'s third path derivative less
-/// what `df_cubic`'s k = 3 at the Lagrangian's relaxed density takes of it
-/// (the skeleton step's, as E_ρ's), its moved term here, added onto `into`, `(3 n_atom)³` at `(A n + B) n + C`:
-/// [`third::Tenants::lower`] after [`zeta_terms::Tenants::lxy`] at `zeta`,
-/// the Lagrangian's, a value a pair r < s in ζ's layout and zero at a
-/// rotating pair, along the CP columns at every pair's rotation,
-/// `average.lambda`. ζ is not turned: T's κ_oo rows are `koo_rows`' through
-/// the Lagrangian's X_N. It runs on `tenants` as [`casscf`] leaves them, at
-/// `average` and `sets` as [`casscf`] takes them, and at a ζ of zeros it
-/// runs nothing.
+/// Adds ζ's third share onto `into`.
+///
+/// It is T = Σ ζ_sr ⟨c_s|H|c_r⟩'s third path derivative less what
+/// `df_cubic`'s k = 3 at the Lagrangian's relaxed density takes of it (the
+/// skeleton step's, as E_ρ's), its moved term here, added onto `into`, `(3
+/// n_atom)³` at `(A n + B) n + C`: [`third::Tenants::lower`] after
+/// [`zeta_terms::Tenants::lxy`] at `zeta`, the Lagrangian's, a value a
+/// pair r < s in ζ's layout and zero at a rotating pair, along the CP
+/// columns at every pair's rotation, `average.lambda`. ζ is not turned:
+/// T's κ_oo rows are `koo_rows`' through the Lagrangian's X_N. It runs on
+/// `tenants` as [`casscf`] leaves them, at `average` and `sets` as
+/// [`casscf`] takes them, and at a ζ of zeros it runs nothing.
 ///
 /// # Errors
 /// [`zeta_terms::Tenants::lxy`]'s and [`third::Tenants::lower`]'s.

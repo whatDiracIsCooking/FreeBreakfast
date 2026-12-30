@@ -1,8 +1,10 @@
-//! The one-root body's CASSCF side (`docs/nevpt2_cubic.md`, "One root,
-//! assembled", "The κ_oo rows at third order"), in one layout: `cas` and
-//! `z_terms` by [`cas_parts::groups`], `koo_rows` by [`cas_parts::rows`]
-//! (eq. wsh's W^A, the operator's orbital rows at λ^A), and
-//! `multiplier_z` by [`multiplier_z`] over
+//! Computes the one-root body's CASSCF side, in one layout
+//! (`docs/nevpt2_cubic.md`, "One root, assembled", "The κ_oo rows at third
+//! order").
+//!
+//! Its parts are `cas` and `z_terms` by [`cas_parts::groups`], `koo_rows`
+//! by [`cas_parts::rows`] (eq. wsh's W^A, the operator's orbital rows at
+//! λ^A), and `multiplier_z` by [`multiplier_z`] over
 //! [`sa_terms::Tenants::z_terms`] at λ̃^C = λ^C +
 //! [`cas_parts::frame_multipliers`] at κ_oo^C + ½ κ_nr^C. Each `(3
 //! n_atom)³` over the caller's coordinates, unsummed.
@@ -39,12 +41,13 @@ const GPU0: usize = 0;
 /// The one root's weight.
 const ONE: [f64; 1] = [1.0];
 
-/// [`casscf`]'s tenants of the caller's step scratch, all past what the
-/// caller's layouts hold: [`cas_parts::spans`]' K2 and K10 spans, a sigma,
-/// the Z terms' (the explicit pass's, the walk's, the operator's, the
-/// connection's and [`sa_terms::Spans::with_terms`]'), and on gpu0 a
-/// multiplier, the coupled product's column and rows, and their pinned
-/// host end.
+/// Holds [`casscf`]'s tenants of the caller's step scratch, all past what
+/// the caller's layouts hold.
+///
+/// They are [`cas_parts::spans`]' K2 and K10 spans, a sigma, the Z terms'
+/// (the explicit pass's, the walk's, the operator's, the connection's and
+/// [`sa_terms::Spans::with_terms`]'), and on gpu0 a multiplier, the
+/// coupled product's column and rows, and their pinned host end.
 pub struct Spans {
     k2: K2Spans,
     k10: K10Spans,

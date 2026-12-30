@@ -1,9 +1,11 @@
-//! Eq. dw3 (`docs/nevpt2_cubic.md`, "Dynamic weights"): what dynamic
-//! weights add to the cubic past the fixed-weight pieces at the converged
-//! weights, the W′ term's mix v and the Hessian's
-//! [`crate::nevpt2::hessian::dynamic_first`] at each first-order multiplier
-//! z^C (eq. dw3's ẇ^A z^C·D_B g_r), on the host: the rank-`nroots`
-//! products
+//! Computes what dynamic weights add to the cubic past the fixed-weight
+//! pieces at the converged weights, Eq. dw3 (`docs/nevpt2_cubic.md`,
+//! "Dynamic weights").
+//!
+//! The terms are the W′ term's mix v and the Hessian's
+//! [`crate::nevpt2::hessian::dynamic_first`] at each first-order
+//! multiplier z^C (eq. dw3's ẇ^A z^C·D_B g_r), on the host: the
+//! rank-`nroots` products
 //!
 //! ```text
 //! Σ_(AB|C) Σ_r [ ẇ^C_r D_AB a_r + b_r Σ_st W″_rst D_AB E_s D_C E_t − μ^C_r ẅ^AB_r ]

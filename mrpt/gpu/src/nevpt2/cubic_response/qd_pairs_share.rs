@@ -1,7 +1,9 @@
-//! The pairs' share of b^A at a QD state (`docs/nevpt2_cubic.md`, "The 2n+1
-//! form", eq. bx, "A QD state"): D_A of the pairs' part of L[W^P]_x, T =
-//! Σ_{r<s} p_sr ⟨c_s|H|c_r⟩ with p_sr = 2 (w_r − w_s) Θ_sr + ζ_sr held,
-//! over a run of coordinates, in the fixture's own frame.
+//! Computes the pairs' share of b^A at a QD state (`docs/nevpt2_cubic.md`,
+//! "The 2n+1 form", eq. bx, "A QD state").
+//!
+//! It is D_A of the pairs' part of L[W^P]_x, T = Σ_{r<s} p_sr ⟨c_s|H|c_r⟩
+//! with p_sr = 2 (w_r − w_s) Θ_sr + ζ_sr held, over a run of coordinates,
+//! in the fixture's own frame.
 //!
 //! **T's part of L_x** at MO integrals (h, B) and roots c is a function of
 //! them alone: with Γ_p = Σ_{r<s} p_sr Γ^(sr), Γ^(sr) the pair's
@@ -75,11 +77,11 @@ const STENCIL: [(f64, f64); 6] = [
     (3.0, 1.0),
 ];
 
-/// The `(device, host)` doubles [`qd_pairs_share`] takes at `n_act` active
-/// orbitals over `roots` roots of the strings `sizing` was laid out for:
-/// the roots, a sigma's output, γ and Γ, and the larger of a sigma's and a
-/// transition RDM's scratch; the host end the larger of the roots, Γ and a
-/// sigma's table.
+/// Returns the `(device, host)` doubles [`qd_pairs_share`] takes at
+/// `n_act` active orbitals over `roots` roots of the strings `sizing` was
+/// laid out for.
+///
+/// They are [`rho_share_scratch`](super::rho_share::rho_share_scratch)'s.
 #[must_use]
 pub fn qd_pairs_share_scratch(sizing: &SigmaSpans, n_act: usize, roots: usize) -> (usize, usize) {
     let l = sizing.dim(CiLayout::Full);
@@ -98,14 +100,16 @@ struct Rows {
     koo: Vec<f64>,
 }
 
-/// b^A's pairs' share at a QD state (the module's doc) at the MO
-/// integrals `(h_mo, b_mo)` (`n_mo²` column-major, B `[p][q][Q]`) and the
-/// orthonormal `roots`, every root's of `n_det` side by side, with the
-/// pairs' coefficients `p` (a value a pair r < s, s inner), along the k
-/// coordinates' MO tangents `(h_dot, b_dot, c_dot)`, ċ raw, every root's;
-/// all on the host. `sigma` is a spare over `sets`, whose integrals this
-/// rewrites; `scratch` and the host end hold [`qd_pairs_share_scratch`]'s, and
-/// `b_line` each stencil point's B, one after another.
+/// Returns b^A's pairs' share at a QD state (the module's doc).
+///
+/// It is taken at the MO integrals `(h_mo, b_mo)` (`n_mo²` column-major, B
+/// `[p][q][Q]`) and the orthonormal `roots`, every root's of `n_det` side
+/// by side, with the pairs' coefficients `p` (a value a pair r < s, s
+/// inner), along the k coordinates' MO tangents `(h_dot, b_dot, c_dot)`, ċ
+/// raw, every root's; all on the host. `sigma` is a spare over `sets`,
+/// whose integrals this rewrites; `scratch` and the host end hold
+/// [`qd_pairs_share_scratch`]'s, and `b_line` each stencil point's B, one
+/// after another.
 ///
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under
@@ -499,12 +503,14 @@ fn evaluate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(Rows { rows, koo })
 }
 
-/// T's part of L_x at the point itself (the module's doc), the value its
-/// derivative [`qd_pairs_share`] differentiates: ∇ Σ_{r<s} p_sr
-/// ⟨c_s|H|c_r⟩ over the rows at the MO integrals `(h_mo, b_mo)` and the
-/// orthonormal `roots`, every root's of `n_det` side by side, `p` a value
-/// a pair; one column in [`QdPairsShare`]'s layout, on the host. `sigma`,
-/// `scratch` and the host end as [`qd_pairs_share`]'s.
+/// Returns T's part of L_x at the point itself (the module's doc), the
+/// value its derivative [`qd_pairs_share`] differentiates.
+///
+/// It is ∇ Σ_{r<s} p_sr ⟨c_s|H|c_r⟩ over the rows at the MO integrals
+/// `(h_mo, b_mo)` and the orthonormal `roots`, every root's of `n_det`
+/// side by side, `p` a value a pair; one column in [`QdPairsShare`]'s
+/// layout, on the host. `sigma`, `scratch` and the host end as
+/// [`qd_pairs_share`]'s.
 ///
 /// # Errors
 /// [`qd_pairs_share`]'s.

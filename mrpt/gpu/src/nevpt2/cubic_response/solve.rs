@@ -1,8 +1,9 @@
-//! The multiplier responses at one root (`docs/nevpt2_cubic.md`, "The
-//! 2n+1 form", eqs. zcx and zx), in the transposed block-triangular order:
-//! z^c,A first, by [`super::zc_response`] over b^A's κ_oo rows, then
-//! (Z, z)^A, 3 n_atom columns on the operator the Hessian's CP solve
-//! inverts,
+//! Solves the multiplier responses at one root (`docs/nevpt2_cubic.md`,
+//! "The 2n+1 form", eqs. zcx and zx).
+//!
+//! They are solved in the transposed block-triangular order: z^c,A first,
+//! by [`super::zc_response`] over b^A's κ_oo rows, then (Z, z)^A, 3 n_atom
+//! columns on the operator the Hessian's CP solve inverts,
 //!
 //! ```text
 //! A_casᵀ (Z, z)^A = −(b^A_cas + f_xᵀ z^c,A)
@@ -56,8 +57,10 @@ pub struct Responses {
     pub residuals: Vec<f64>,
 }
 
-/// The `(device, host, work)` doubles [`solve`] takes past the block
-/// solve's own: z^c,A's column, Φ's adjoint and X, and
+/// Returns the `(device, host, work)` doubles [`solve`] takes past the
+/// block solve's own.
+///
+/// They are z^c,A's column, Φ's adjoint and X, and
 /// [`zc::adjoint_scratch`]'s at one root over the strings `sizing` was
 /// laid out for; on the host its end and its work, the end at least a
 /// column of X or of the root.
@@ -85,14 +88,16 @@ fn lens(f: &Functional, (l, work, staging): (usize, usize, usize)) -> (usize, us
     )
 }
 
-/// z^c,A and (Z, z)^A (the module's) over the coordinates of `b`, b^A at
-/// the point ([`super::source::source`]), with `epsilon` and `pc` as
-/// [`zc_response`] takes them: Φ's adjoint at the point's `h_mo`, `b_mo`
-/// and unit `root` (gpu0, [`zc::adjoint`]'s layouts) through `sigma`, a
-/// spare sigma over `strings` whose integrals this rewrites; then
-/// `block`'s solve on `relaxed`, H̃ at the root of weight 1, `diagonal`
-/// H's over the pairs, every column to `tolerance`. `scratch`, the host
-/// end and `work` hold [`solve_scratch`]'s.
+/// Solves the responses z^c,A and (Z, z)^A (the module's) over the
+/// coordinates of `b`, b^A at the point ([`super::source::source`]).
+///
+/// `epsilon` and `pc` are as [`zc_response`] takes them. It runs Φ's
+/// adjoint at the point's `h_mo`, `b_mo` and unit `root` (gpu0,
+/// [`zc::adjoint`]'s layouts) through `sigma`, a spare sigma over
+/// `strings` whose integrals this rewrites; then `block`'s solve on
+/// `relaxed`, H̃ at the root of weight 1, `diagonal` H's over the pairs,
+/// every column to `tolerance`. `scratch`, the host end and `work` hold
+/// [`solve_scratch`]'s.
 ///
 /// # Errors
 /// [`zc_response`]'s refusal of a degenerate pair, before any device

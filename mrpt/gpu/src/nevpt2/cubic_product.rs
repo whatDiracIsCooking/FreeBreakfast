@@ -1,11 +1,14 @@
-//! The second line tangent of the gradient's adjoint, forward over forward
-//! over the reverse pass (`docs/nevpt2_cubic.md`, "The second line
-//! tangent"): along a line I + s d of the functional's inputs, the second
-//! derivative at s = 0 of E_corr + Φ's adjoint at fixed multipliers z^c and
-//! of the orbital source term, one order past [`super::hessian_product`],
-//! for the cubic's N‴ by polarization. [`sc_cubic_product`] is SC's, over
-//! [`sc_cubic_product_scratch`]'s scratch, and [`pc_cubic_product`] PC's,
-//! over [`pc_cubic_product_scratch`]'s and [`pc_cubic_product_pool`]'s;
+//! Computes the second line tangent of the gradient's adjoint, forward
+//! over forward over the reverse pass (`docs/nevpt2_cubic.md`, "The second
+//! line tangent").
+//!
+//! It is, along a line I + s d of the functional's inputs, the second
+//! derivative at s = 0 of E_corr + Φ's adjoint at fixed multipliers z^c
+//! and of the orbital source term, one order past
+//! [`super::hessian_product`], for the cubic's N‴ by polarization.
+//! [`sc_cubic_product`] is SC's, over [`sc_cubic_product_scratch`]'s
+//! scratch, and [`pc_cubic_product`] PC's, over
+//! [`pc_cubic_product_scratch`]'s and [`pc_cubic_product_pool`]'s;
 //! [`qd_sc_cubic_product`] and [`qd_pc_cubic_product`] a QD state's.
 //!
 //! # The line on the bars
@@ -322,12 +325,14 @@ fn line_scratch(
     Ok((held_len(f, n_det) + device, pinned, zc.2.max(phi.2)))
 }
 
-/// The `(device, pinned, host work)` doubles of scratch [`sc_cubic_product`]
-/// takes at `f`'s shape over the sigma `sigma` lays out, the walks at
-/// `batch`: the held head beside the most of [`adjoint_tangent`]'s at SC's
+/// Returns the `(device, pinned, host work)` doubles of scratch
+/// [`sc_cubic_product`] takes at `f`'s shape over the sigma `sigma` lays
+/// out, the walks at `batch`.
+///
+/// They are the held head beside the most of [`adjoint_tangent`]'s at SC's
 /// walks, [`builders_tangent`]'s, every class's [`second_scratch`],
-/// [`sc_adjoint`]'s, [`zc::adjoint`]'s and [`phi_tangent`]'s, which take the
-/// rest in turn; the host end the most of theirs, and the host work
+/// [`sc_adjoint`]'s, [`zc::adjoint`]'s and [`phi_tangent`]'s, which take
+/// the rest in turn; the host end the most of theirs, and the host work
 /// [`zc::adjoint`]'s.
 ///
 /// ```
@@ -366,13 +371,16 @@ pub fn sc_cubic_product_scratch(
     line_scratch(f, sigma, (ad.max(hd), ap.max(hp)), second)
 }
 
-/// SC-NEVPT2's second line tangent of E_corr + Φ's adjoint in (h, B, c) at
-/// the point `(h_mo, b_mo, vector)` and the fixed multipliers `z` along
-/// one `line` (ḣ, Ḃ, ċ), ċ raw (the module's "On the sphere"), one root of
-/// weight 1, all-electron, the class walks SC's at `batch`: the second
-/// derivative at 0 of [`sc_hessian_product`](super::hessian_product::sc_hessian_product)'s adjoint and source term at
-/// the inputs moved by s along the line, and so of its product along the
-/// line at them.
+/// Returns SC-NEVPT2's second line tangent of E_corr + Φ's adjoint in (h,
+/// B, c) at the point `(h_mo, b_mo, vector)` and the fixed multipliers `z`
+/// along one `line`.
+///
+/// The line is (ḣ, Ḃ, ċ), ċ raw (the module's "On the sphere"), one root
+/// of weight 1, all-electron, the class walks SC's at `batch`. It is the
+/// second derivative at 0 of
+/// [`sc_hessian_product`](super::hessian_product::sc_hessian_product)'s
+/// adjoint and source term at the inputs moved by s along the line, and so
+/// of its product along the line at them.
 ///
 /// `vector` is the unit root over `strings` in the sigma's full layout,
 /// `sigma` the caller's over the same strings (its integrals are left
@@ -536,14 +544,16 @@ pub struct PcCubicProduct {
 /// [`pc_cubic_product`]'s name in its errors.
 const PC_WHO: &str = "nevpt2::pc_cubic_product";
 
-/// The `(device, pinned, host work)` doubles of scratch [`pc_cubic_product`]
-/// takes at `f`'s shape over the sigma `sigma` lays out, the walks at
-/// `batch` and `lwork` syevd's work, as
+/// Returns the `(device, pinned, host work)` doubles of scratch
+/// [`pc_cubic_product`] takes at `f`'s shape over the sigma `sigma` lays
+/// out.
+///
+/// The walks are at `batch` and `lwork` is syevd's work, as
 /// [`pc_hessian_product_scratch`](super::hessian_product::pc_hessian_product_scratch)
-/// takes them: the base walks' S, K and S₁ (one store, every class with a
-/// solve) before [`sc_cubic_product_scratch`]'s with PC's walks in SC's
-/// places, Sijrs's second tangent [`second_scratch`]'s. The caller adds
-/// one `i32` on the device and one pinned.
+/// takes them. They are the base walks' S, K and S₁ (one store, every
+/// class with a solve) before [`sc_cubic_product_scratch`]'s with PC's
+/// walks in SC's places, Sijrs's second tangent [`second_scratch`]'s. The
+/// caller adds one `i32` on the device and one pinned.
 ///
 /// ```
 /// use fb_ci::sigma::SigmaSpans;
@@ -579,12 +589,13 @@ pub fn pc_cubic_product_scratch(
     Ok((store_len(&f.counts, 1) + device, pinned, work))
 }
 
-/// The slabs, in doubles, of the [`HeldPool`] [`pc_cubic_product`] holds
-/// its base walks' reports on over `counts`:
-/// [`pc_hessian_product_pool`]'s at one root, and a second of its last,
-/// the rows a class's second tangent carries ([`pc_second`]'s "On the
-/// device, and what it holds") two of. A step's `mem_budget` makes each
-/// through its `Budget`; every call hands them back by its return.
+/// Returns the slabs, in doubles, of the [`HeldPool`] [`pc_cubic_product`]
+/// holds its base walks' reports on over `counts`.
+///
+/// They are [`pc_hessian_product_pool`]'s at one root, and a second of its
+/// last, the rows a class's second tangent carries ([`pc_second`]'s "On
+/// the device, and what it holds") two of. A step's `mem_budget` makes
+/// each through its `Budget`; every call hands them back by its return.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::cubic_product::pc_cubic_product_pool;
@@ -602,13 +613,16 @@ pub fn pc_cubic_product_pool(counts: &Counts) -> impl Iterator<Item = usize> {
     pc_hessian_product_pool(counts, 1).chain(rows)
 }
 
-/// PC-NEVPT2's second line tangent of E_corr + Φ's adjoint, as
+/// Returns PC-NEVPT2's second line tangent of E_corr + Φ's adjoint, as
 /// [`sc_cubic_product`]'s with PC's walks in SC's places (the module's
-/// "PC"), at the conditioning floor `floor` (`[hessian] pc_floor`):
-/// `vector`, `sigma`, the line and `product` are as there. It returns PC's class energies, Φ and the line's
-/// lifts. The host end and `work` hold [`pc_cubic_product_scratch`]'s, and
-/// so does `scratch`; `info` and `host_info` one `i32` each, and `pool`
-/// [`pc_cubic_product_pool`]'s slabs, every one back in it by the return.
+/// "PC").
+///
+/// It runs at the conditioning floor `floor` (`[hessian] pc_floor`):
+/// `vector`, `sigma`, the line and `product` are as there. It returns PC's
+/// class energies, Φ and the line's lifts. The host end and `work` hold
+/// [`pc_cubic_product_scratch`]'s, and so does `scratch`; `info` and
+/// `host_info` one `i32` each, and `pool` [`pc_cubic_product_pool`]'s
+/// slabs, every one back in it by the return.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a scratch under the
@@ -1502,13 +1516,14 @@ fn qd_line_scratch(
     ))
 }
 
-/// The `(device, pinned, host work)` doubles of scratch
+/// Returns the `(device, pinned, host work)` doubles of scratch
 /// [`qd_sc_cubic_product`] takes at `f`'s shape over `roots` roots, the
-/// sigma `sigma` lays out and the walks' `batch`: its held head beside the
-/// more of [`qd_adjoint_tangent_scratch`]'s at SC's pair walks, the bars'
-/// second tangent's
-/// ([`sc_effective_hamiltonian_second_scratch`]), the builders' second
-/// tangent's ([`Functional::tangent_scratch`]), a seeded pass's and
+/// sigma `sigma` lays out and the walks' `batch`.
+///
+/// They are its held head beside the more of
+/// [`qd_adjoint_tangent_scratch`]'s at SC's pair walks, the bars' second
+/// tangent's ([`sc_effective_hamiltonian_second_scratch`]), the builders'
+/// second tangent's ([`Functional::tangent_scratch`]), a seeded pass's and
 /// Φ^SA's at the roots ([`zc::adjoint_scratch`]), which take the rest in
 /// turn; the host end the more of theirs, and the host work Φ^SA's.
 ///
@@ -1549,11 +1564,13 @@ pub fn qd_sc_cubic_product_scratch(
     qd_line_scratch(f, sigma, roots, (ad.max(hd), ap.max(hp)), second)
 }
 
-/// SC-QD-NEVPT2's second line tangent of E\[W\] + Φ^SA's adjoint at the
-/// fixed multipliers `z`, along the straight line (ḣ, Ḃ, {ċ_r}, ẇ) of the
-/// raw inputs at the point `(h_mo, b_mo, vectors)` and the weights
-/// `weights`, any symmetric `w` (trace 0 included), all-electron, the pair
-/// walks SC's at `batch` (the module's "A QD state").
+/// Returns SC-QD-NEVPT2's second line tangent of E\[W\] + Φ^SA's adjoint
+/// at the fixed multipliers `z`.
+///
+/// It is taken along the straight line (ḣ, Ḃ, {ċ_r}, ẇ) of the raw inputs
+/// at the point `(h_mo, b_mo, vectors)` and the weights `weights`, any
+/// symmetric `w` (trace 0 included), all-electron, the pair walks SC's at
+/// `batch` (the module's "A QD state").
 ///
 /// `vectors` are the roots over `strings` in the sigma's full layout,
 /// stacked root r at `r n_det`, orthonormal; `sigma` the caller's over the
@@ -1757,12 +1774,14 @@ pub struct QdPcCubicProduct {
 /// [`qd_pc_cubic_product`]'s name in its errors.
 const QD_PC_WHO: &str = "nevpt2::qd_pc_cubic_product";
 
-/// The `(device, pinned, host work)` doubles of scratch
-/// [`qd_pc_cubic_product`] takes at `f`'s shape over `roots` roots, the
-/// sigma `sigma` lays out, the walks' `batch` and `lwork` syevd's work at
-/// every order up to the largest basis, as
+/// Returns the `(device, pinned, host work)` doubles of scratch
+/// [`qd_pc_cubic_product`] takes at `f`'s shape over `roots` roots and the
+/// sigma `sigma` lays out.
+///
+/// The walks are at `batch` and `lwork` is syevd's work at every order up
+/// to the largest basis, as
 /// [`qd_pc_hessian_product_scratch`](super::hessian_product::qd_pc_hessian_product_scratch)
-/// takes them: every root's base walks' S, K and S₁ and its bras'
+/// takes them. They are every root's base walks' S, K and S₁ and its bras'
 /// transition metrics (one store, ket after ket) before
 /// [`qd_sc_cubic_product_scratch`]'s with PC's pair walks and lifts in
 /// SC's places, the bars' second tangent
@@ -1808,10 +1827,12 @@ pub fn qd_pc_cubic_product_scratch(
     Ok((roots * store_len(c, roots) + device, pinned, work))
 }
 
-/// The slabs, in doubles, of the [`HeldPool`] [`qd_pc_cubic_product`]
-/// holds its base walks' reports on over `counts` at `roots` roots:
-/// [`pc_hessian_product_pool`]'s at the roots, and a second of its last,
-/// the rows a class's second tangent carries two of, as
+/// Returns the slabs, in doubles, of the [`HeldPool`]
+/// [`qd_pc_cubic_product`] holds its base walks' reports on over `counts`
+/// at `roots` roots.
+///
+/// They are [`pc_hessian_product_pool`]'s at the roots, and a second of
+/// its last, the rows a class's second tangent carries two of, as
 /// [`pc_cubic_product_pool`]'s at one root.
 ///
 /// ```
@@ -1831,16 +1852,17 @@ pub fn qd_pc_cubic_product_pool(counts: &Counts, roots: usize) -> impl Iterator<
     pc_hessian_product_pool(counts, roots).chain(rows)
 }
 
-/// PC-QD-NEVPT2's second line tangent of E\[W\] + Φ^SA's adjoint, as
-/// [`qd_sc_cubic_product`]'s with PC's pair walks in SC's places (the
-/// module's "PC-QD"), every pair at the conditioning floor `floor`
-/// (`[hessian] pc_floor`): the point, W, z, the line and `product` are as
-/// there. It returns [`qd_adjoint()`](super::qd_adjoint::qd_adjoint)'s
-/// result over PC's elements, Φ^SA, p̈ and the line's lifts. The host end
-/// and `work` hold [`qd_pc_cubic_product_scratch`]'s, and so does `scratch`;
-/// `info` and `host_info` one `i32` each, and `pool`
-/// [`qd_pc_cubic_product_pool`]'s slabs at the roots, every one back in it
-/// by the return.
+/// Returns PC-QD-NEVPT2's second line tangent of E\[W\] + Φ^SA's adjoint,
+/// as [`qd_sc_cubic_product`]'s with PC's pair walks in SC's places (the
+/// module's "PC-QD").
+///
+/// Every pair is at the conditioning floor `floor` (`[hessian] pc_floor`):
+/// the point, W, z, the line and `product` are as there. It returns
+/// [`qd_adjoint()`](super::qd_adjoint::qd_adjoint)'s result over PC's
+/// elements, Φ^SA, p̈ and the line's lifts. The host end and `work` hold
+/// [`qd_pc_cubic_product_scratch`]'s, and so does `scratch`; `info` and
+/// `host_info` one `i32` each, and `pool` [`qd_pc_cubic_product_pool`]'s
+/// slabs at the roots, every one back in it by the return.
 ///
 /// # Errors
 /// `InvalidConfig`, before anything is enqueued, for a scratch under the

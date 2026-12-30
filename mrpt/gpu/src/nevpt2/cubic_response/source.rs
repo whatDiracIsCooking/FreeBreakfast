@@ -1,7 +1,8 @@
-//! b^A at one root (`docs/nevpt2_cubic.md`, "The 2n+1 form", eq. bx), the
-//! multiplier response's right-hand side: D_A L_x at the gradient's
-//! multipliers over a run of coordinates, in the gradient's own frame, as
-//! the sum of L's shares.
+//! Builds b^A at one root (`docs/nevpt2_cubic.md`, "The 2n+1 form", eq.
+//! bx), the multiplier response's right-hand side.
+//!
+//! It is D_A L_x at the gradient's multipliers over a run of coordinates,
+//! in the gradient's own frame, as the sum of L's shares.
 //!
 //! - **N's**, [`super::n_share`]: the (κ_nr, c) rows and the κ_oo rows.
 //! - **Z·g's**, [`super::z_share`]: its joint part and its frame part on

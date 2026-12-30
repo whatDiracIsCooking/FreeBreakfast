@@ -1,5 +1,7 @@
-//! z^c,A at one root (`docs/nevpt2_cubic.md`, "The 2n+1 form", eq. zcx):
-//! the first-order response of the inactive multipliers along each
+//! Computes the response z^c,A at one root (`docs/nevpt2_cubic.md`, "The
+//! 2n+1 form", eq. zcx).
+//!
+//! It is the first-order response of the inactive multipliers along each
 //! coordinate's path, b^A's κ_oo rows over the gaps, and the cubic's
 //! degenerate-pair refusal ("Where there is no cubic", "A degenerate
 //! inactive pair").
@@ -17,11 +19,13 @@ use super::super::adjoint::Functional;
 use super::super::hessian_tangents::{Degenerate, REACH};
 use super::super::zc::{GAP_FLOOR, ZERO_SOURCE};
 
-/// z^c,A into `z` (a coordinate's `n_mo²` after another, column-major,
-/// symmetric, zero off the core–core and virtual–virtual pairs) from
-/// `koo`, b^A's κ_oo rows in [`super::n_share::NShare`]'s `koo` layout,
-/// and `epsilon`, the orbital energies at the point; returns the largest
-/// |z^c,A| written.
+/// Writes the response z^c,A into `z` from `koo`, b^A's κ_oo rows in
+/// [`super::n_share::NShare`]'s `koo` layout, and `epsilon`, the orbital
+/// energies at the point.
+///
+/// `z` is a coordinate's `n_mo²` after another, column-major, symmetric,
+/// zero off the core–core and virtual–virtual pairs. It returns the
+/// largest |z^c,A| written.
 ///
 /// A pair under PC's reach ([`REACH`]) when `pc` is given, or under SC's
 /// floor (1e-6 Eh) when it is `None`, is not divided: its z^c,A is 0 when

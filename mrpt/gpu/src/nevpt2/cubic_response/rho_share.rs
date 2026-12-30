@@ -1,8 +1,10 @@
-//! E_ρ's share of b^A at a QD state (`docs/nevpt2_cubic.md`, "The 2n+1
-//! form", eq. bx, "A QD state"): D_A of E_ρ = Σ_r ρ_r E_r's part of
-//! L[W^P]_x, whole, since E_ρ is not stationary at a state average, over a
-//! run of coordinates, in the fixture's own frame. ρ is the caller's, of
-//! either sign (diag W^P for a state, diag W^PQ for a coupling).
+//! Computes E_ρ's share of b^A at a QD state (`docs/nevpt2_cubic.md`, "The
+//! 2n+1 form", eq. bx, "A QD state").
+//!
+//! It is D_A of E_ρ = Σ_r ρ_r E_r's part of L[W^P]_x, whole, since E_ρ is
+//! not stationary at a state average, over a run of coordinates, in the
+//! fixture's own frame. ρ is the caller's, of either sign (diag W^P for a
+//! state, diag W^PQ for a coupling).
 //!
 //! **E_ρ's part of L_x** at MO integrals (h, B) and roots c is a function
 //! of them alone: with γ_ρ, Γ_ρ = Σ_r ρ_r (γ_r, Γ_r) the roots' RDMs at ρ
@@ -79,11 +81,13 @@ const STENCIL: [(f64, f64); 6] = [
     (3.0, 1.0),
 ];
 
-/// The `(device, host)` doubles [`rho_share`] takes at `n_act` active
-/// orbitals over `roots` roots of the strings `sizing` was laid out for:
-/// the roots, a sigma's output, γ and Γ, and the larger of a sigma's and a
-/// transition RDM's scratch; the host end the larger of the roots, Γ and a
-/// sigma's table.
+/// Returns the `(device, host)` doubles [`rho_share`] takes at `n_act`
+/// active orbitals over `roots` roots of the strings `sizing` was laid out
+/// for.
+///
+/// They are the roots, a sigma's output, γ and Γ, and the larger of a
+/// sigma's and a transition RDM's scratch; the host end the larger of the
+/// roots, Γ and a sigma's table.
 #[must_use]
 pub fn rho_share_scratch(sizing: &SigmaSpans, n_act: usize, roots: usize) -> (usize, usize) {
     let l = sizing.dim(CiLayout::Full);
@@ -102,14 +106,16 @@ struct Rows {
     koo: Vec<f64>,
 }
 
-/// b^A's E_ρ share at a QD state (the module's doc) at the MO
-/// integrals `(h_mo, b_mo)` (`n_mo²` column-major, B `[p][q][Q]`) and the
-/// orthonormal `roots`, every root's of `n_det` side by side, at the
-/// weights `rho`, a value a root of either sign, along the k
-/// coordinates' MO tangents `(h_dot, b_dot, c_dot)`, ċ raw, every root's;
-/// all on the host. `sigma` is a spare over `sets`, whose integrals this
-/// rewrites; `scratch` and the host end hold [`rho_share_scratch`]'s, and
-/// `b_line` each stencil point's B, one after another.
+/// Returns b^A's E_ρ share at a QD state (the module's doc).
+///
+/// It is taken at the MO integrals `(h_mo, b_mo)` (`n_mo²` column-major, B
+/// `[p][q][Q]`) and the orthonormal `roots`, every root's of `n_det` side
+/// by side, at the weights `rho`, a value a root of either sign, along the
+/// k coordinates' MO tangents `(h_dot, b_dot, c_dot)`, ċ raw, every
+/// root's; all on the host. `sigma` is a spare over `sets`, whose
+/// integrals this rewrites; `scratch` and the host end hold
+/// [`rho_share_scratch`]'s, and `b_line` each stencil point's B, one after
+/// another.
 ///
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under

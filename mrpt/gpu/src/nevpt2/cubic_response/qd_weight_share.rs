@@ -1,9 +1,11 @@
-//! b^A's E_ρ and weights' shares at a QD state at dynamic weights
-//! (`docs/nevpt2_cubic.md`, "Dynamic weights"): D_A of the rows of
-//! E_ρ + Σ_r (z·g_r) w_r − μ·w(E) that move with E_ρ, ω and w(E), over a
-//! run of coordinates, in the fixture's own frame, μ and z = (Z, {z_r}, Θ)
-//! held. With b = −μ, q_s = Σ_r b_r W′_rs, ẇ^A = W′ D_A E and ∂_x the row
-//! of an orbital or a root's generator at the point,
+//! Computes b^A's E_ρ and weights' shares at a QD state at dynamic weights
+//! (`docs/nevpt2_cubic.md`, "Dynamic weights").
+//!
+//! They are D_A of the rows of E_ρ + Σ_r (z·g_r) w_r − μ·w(E) that move
+//! with E_ρ, ω and w(E), over a run of coordinates, in the fixture's own
+//! frame, μ and z = (Z, {z_r}, Θ) held. With b = −μ, q_s = Σ_r b_r W′_rs,
+//! ẇ^A = W′ D_A E and ∂_x the row of an orbital or a root's generator at
+//! the point,
 //!
 //! ```text
 //! Σ_s (ρ_s + q_s) D_A g_s + Σ_s q̇^A_s g_s + Σ_r ẇ^A_r ∂_x(z·g_r),
@@ -57,14 +59,16 @@ pub struct Moving<'a> {
     pub gradients: &'a [f64],
 }
 
-/// The shares (the module's doc), in [`QdRhoShare`]'s layout, at the MO
-/// integrals `(h_mo, b_mo)` and the orthonormal `roots` as [`rho_share`]
-/// takes them: `rho` the state's ρ, `each` root's [`rho_share`] at ρ = e_r
-/// over the k coordinates, `m` the weights' and `(z_o, z_c, theta)` the
-/// held multipliers, Z over [`Pairs`]' packed order, z every root's full
-/// layout and Θ every pair r < s, s inner; `sigma`, `sets`, `scratch`,
-/// `b_line` and the host end as [`rho_share`] takes them, and `b_dot`
-/// [B, K(Z)], B's size.
+/// Returns the shares (the module's doc), in [`QdRhoShare`]'s layout, at
+/// the MO integrals `(h_mo, b_mo)` and the orthonormal `roots` as
+/// [`rho_share`] takes them.
+///
+/// `rho` is the state's ρ, `each` root's [`rho_share`] at ρ = e_r over the
+/// k coordinates, `m` the weights' and `(z_o, z_c, theta)` the held
+/// multipliers, Z over [`Pairs`]' packed order, z every root's full layout
+/// and Θ every pair r < s, s inner; `sigma`, `sets`, `scratch`, `b_line`
+/// and the host end as [`rho_share`] takes them, and `b_dot` [B, K(Z)],
+/// B's size.
 ///
 /// # Errors
 /// [`rho_share`]'s; [`Pairs::new`]'s.

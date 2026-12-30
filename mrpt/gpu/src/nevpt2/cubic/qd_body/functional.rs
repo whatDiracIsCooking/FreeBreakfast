@@ -1,8 +1,10 @@
-//! The QD body's E^corr\[W\] + Φ^SA side at a fixed symmetric W, at fixed
-//! weights or along a weight slot
-//! (`docs/nevpt2_cubic.md`, "A QD state", "One root, assembled"), the QD
-//! sibling of [`one_root::functional`](super::super::one_root::functional):
-//! N's parts, `skeleton_second` at the QD first-order adjoints 𝔞^C,
+//! Computes the QD body's E^corr\[W\] + Φ^SA side at a fixed symmetric W,
+//! at fixed weights or along a weight slot (`docs/nevpt2_cubic.md`, "A QD
+//! state", "One root, assembled").
+//!
+//! It is the QD sibling of
+//! [`one_root::functional`](super::super::one_root::functional). Its parts
+//! are N's parts, `skeleton_second` at the QD first-order adjoints 𝔞^C,
 //! `rotation` (eq. rot3 over the roots) and `product` (N‴ through the QD
 //! product), and `multiplier_zc`, Σ_(AB|C) ⟨z^c,C, D_AB f^SA⟩: Φ^SA's
 //! Hessian parts at each z^c,C, then [`skeleton_second`] at the Φ adjoint
@@ -85,11 +87,12 @@ fn grams_len(n: usize, roots: usize) -> usize {
     2 * roots * nr + nr * nr + nr * roots + roots * roots
 }
 
-/// [`functional`]'s tenants of the caller's step scratch: `adjoint_xy`'s
-/// from the region's start, as it lays them, and on gpu0 past the
-/// caller's layout the parts' scratch, the product's chunk, Φ^SA's
-/// adjoint (h̄, Λ, y, 𝒲), the product's Λ̇ and ẏ along every t_B, a zero
-/// κ, the generator tangents u and the CI Grams.
+/// Holds [`functional`]'s tenants of the caller's step scratch.
+///
+/// They are `adjoint_xy`'s from the region's start, as it lays them, and
+/// on gpu0 past the caller's layout the parts' scratch, the product's
+/// chunk, Φ^SA's adjoint (h̄, Λ, y, 𝒲), the product's Λ̇ and ẏ along every
+/// t_B, a zero κ, the generator tangents u and the CI Grams.
 pub struct Spans {
     skeleton: adjoint_xy::Spans,
     scratch: Span<f64>,

@@ -1,8 +1,9 @@
-//! Eq. rot3 (`docs/nevpt2_cubic.md`, "The correlation energy's third
-//! derivative"): the rotation terms R_ABC over n coordinates, t's parts
-//! with κ and no second- or third-derivative integral, at N's adjoint
-//! a = (h̄, Λ) and at each coordinate's first-order adjoint 𝔞^C, and the
-//! CI vectors' jets at y and ẏ^C.
+//! Computes the rotation terms R_ABC over n coordinates, Eq. rot3
+//! (`docs/nevpt2_cubic.md`, "The correlation energy's third derivative").
+//!
+//! They are t's parts with κ and no second- or third-derivative integral,
+//! at N's adjoint a = (h̄, Λ) and at each coordinate's first-order adjoint
+//! 𝔞^C, and the CI vectors' jets at y and ẏ^C.
 //!
 //! # The orbital lines
 //!
@@ -72,11 +73,13 @@ fn ci_grams_len(k: usize, roots: usize) -> usize {
     2 * roots * roots + 3 * kr * roots + 2 * kr * kr
 }
 
-/// The `(device, pinned)` doubles [`rotation_terms`] takes over `k`
-/// coordinates of `roots` roots: J, M and Λ κᵀ (`n_aux n_mo²` each, J and
-/// M with their `n_mo²` h parts), X_a(M) and a work `n_mo²`, a stack of
-/// `k n_mo²`, a Gram matrix of k², and the CI line's Grams
-/// (`2 R² + 3 k R² + 2 k² R²`), which the host end reads.
+/// Returns the `(device, pinned)` doubles [`rotation_terms`] takes over
+/// `k` coordinates of `roots` roots.
+///
+/// They are J, M and Λ κᵀ (`n_aux n_mo²` each, J and M with their `n_mo²`
+/// h parts), X_a(M) and a work `n_mo²`, a stack of `k n_mo²`, a Gram
+/// matrix of k², and the CI line's Grams (`2 R² + 3 k R² + 2 k² R²`),
+/// which the host end reads.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
@@ -97,17 +100,18 @@ pub fn rotation_scratch(f: &Functional, k: usize, roots: usize) -> (usize, usize
     )
 }
 
-/// Eq. rot3's R_ABC over the k coordinates (the module's sums), `k³` at
-/// `(A k + B) k + C`, symmetric by its sum over the orderings. At the
-/// point `(h_mo, b_mo, c)`, `c` the `roots` orthonormal CI vectors one
-/// after another; N's adjoint `(h̄, Λ, y)`; the first-order adjoints
+/// Returns Eq. rot3's R_ABC over the k coordinates (the module's sums),
+/// `k³` at `(A k + B) k + C`, symmetric by its sum over the orderings.
+///
+/// At the point `(h_mo, b_mo, c)`, `c` the `roots` orthonormal CI vectors
+/// one after another; N's adjoint `(h̄, Λ, y)`; the first-order adjoints
 /// 𝔞^C's `(h̄, Λ, ẏ)` stacked a coordinate each; and the tangents' stacks
 /// `(ḣ, Ḃ, ċ, κ)`, t_A's total (`n_mo²`, `n_aux n_mo²`, `roots n_det` and
 /// κ = κ_nr + κ_oo's `n_mo²` column-major, a coordinate each). Every h and
-/// B is in `sc_adjoint`'s layouts and symmetric, each κ antisymmetric;
-/// all on gpu0. Per coordinate a few gemms of `n_aux n_mo³` a coordinate
-/// and two Gram matrices down through the host end, then the CI line's
-/// Grams. `scratch` and the host end hold [`rotation_scratch`]'s.
+/// B is in `sc_adjoint`'s layouts and symmetric, each κ antisymmetric; all
+/// on gpu0. Per coordinate a few gemms of `n_aux n_mo³` a coordinate and
+/// two Gram matrices down through the host end, then the CI line's Grams.
+/// `scratch` and the host end hold [`rotation_scratch`]'s.
 ///
 /// # Errors
 /// `InvalidConfig` for a scratch or a host end under [`rotation_scratch`]'s,
