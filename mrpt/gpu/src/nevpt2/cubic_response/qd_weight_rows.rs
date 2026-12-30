@@ -72,7 +72,7 @@ pub fn qd_weight_rows_scratch(sizing: &SigmaSpans, n_act: usize, roots: usize) -
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "rho_share's, the product's ṗ and the multipliers"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::disallowed_macros,
