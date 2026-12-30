@@ -1,5 +1,5 @@
 //! The last stages of `ccsd_hessian_amplitudes`' loop over [`Run`]: a
-//! coordinate's first-order densities with its row and stacks, and after
+//! coordinate's first-order densities, then its row and stacks, and after
 //! the batches the quadratic term.
 
 use fb_cc::ccsd::hessian::store;
@@ -13,24 +13,21 @@ use super::stages::{Run, response_of};
 use super::state::{Batch, Sizes};
 
 impl Run<'_, '_> {
-    /// Stage 5: β^x of the batch's coordinate `c_at` on the host; the
-    /// coordinate's densities at t^x and X = β^x on every GPU; its row and
-    /// stacks.
+    /// Stage 5: β^x of the batch's coordinate `c_at` on the host and the
+    /// coordinate's densities at t^x and X = β^x on every GPU.
     ///
     /// # Errors
-    /// The densities' or the row's failure.
+    /// The densities' failure.
     pub(super) fn densities(&mut self, held: &mut Held<'_>, batch: &Batch, c_at: usize) -> Status {
         let Sizes {
             n,
             q,
             n_occ,
             column,
-            n2,
             blk,
-            coords,
             ..
         } = self.sizes;
-        let (shared, of, cut) = (self.shared, self.of, &self.ctx.cut);
+        let (of, cut) = (self.of, &self.ctx.cut);
         let (device, host) = (&mut self.device, &mut self.host);
         let x = batch.x0 + c_at;
         let stage = scope!("first-order densities");
@@ -58,6 +55,26 @@ impl Run<'_, '_> {
             (host.d_x, host.g3_x, host.g3_beta),
         )?;
         drop(stage);
+        Ok(())
+    }
+
+    /// Stage 5's rest: the row and the stacks of the batch's coordinate
+    /// `c_at` from its densities and its U^x, as [`densities`](Self::densities)
+    /// leaves them, and its field term.
+    ///
+    /// # Errors
+    /// The row's failure.
+    pub(super) fn row(&mut self, held: &mut Held<'_>, batch: &Batch, c_at: usize) -> Status {
+        let Sizes {
+            n,
+            n_occ,
+            n2,
+            coords,
+            ..
+        } = self.sizes;
+        let (shared, of) = (self.shared, self.of);
+        let (device, host) = (&mut self.device, &mut self.host);
+        let x = batch.x0 + c_at;
         // Kᵃ_(x, F_c) = Σ D^(x) μ_c, the field's only derivative
         // integral.
         if !batch.is_field {
