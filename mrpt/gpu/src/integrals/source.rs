@@ -42,7 +42,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::{scope, turn_read};
 
-use super::{Counts, Mo, MoBlocks};
+use super::{Counts, Mo, MoBlocks, Run};
 #[cfg(doc)]
 use super::{LambdaTarget, StreamedBars, h2e, h2e_adjoint, slab, slab_adjoint};
 
@@ -74,8 +74,8 @@ pub trait BlockSource {
     /// staging holds it whole, else the widest run its staging holds.
     fn run(&self, counts: &Counts, m: Mo) -> usize;
 
-    /// `f` of the rows `x.1` of block `x.0` and the rows `y.1` of block
-    /// `y.0` on gpu0, each `[x][y][Q]` over its rows: views of the blocks
+    /// `f` of the run `x` of one block and the run `y` of another on
+    /// gpu0, each `[x][y][Q]` over its rows: views of the blocks
     /// where they are resident, else of the staging they were uploaded
     /// into on `gpu`'s stream.
     ///
@@ -85,8 +85,8 @@ pub trait BlockSource {
         &self,
         gpu: &GpuResources,
         counts: &Counts,
-        x: (Mo, Range<usize>),
-        y: (Mo, Range<usize>),
+        x: Run,
+        y: Run,
         f: impl FnOnce(Part<'_, f64>, Part<'_, f64>) -> Result<R>,
     ) -> Result<R>;
 }
@@ -104,15 +104,15 @@ impl<D: DeviceSlice<f64>> BlockSource for MoBlocks<D> {
         &self,
         _: &GpuResources,
         counts: &Counts,
-        (x, xr): (Mo, Range<usize>),
-        (y, yr): (Mo, Range<usize>),
+        x: Run,
+        y: Run,
         f: impl FnOnce(Part<'_, f64>, Part<'_, f64>) -> Result<R>,
     ) -> Result<R> {
         let rows = |m: Mo, r: Range<usize>| {
             let line = m.extents(counts)[1] * counts.aux;
             part(self.get(m), r.start * line, r.len() * line)
         };
-        f(rows(x, xr), rows(y, yr))
+        f(rows(x.block, x.rows), rows(y.block, y.rows))
     }
 }
 
@@ -288,7 +288,8 @@ where
         &mut self,
         gpu: &GpuResources,
         counts: &Counts,
-        (m, b): (Mo, HostBlock),
+        m: Mo,
+        b: HostBlock,
         r: &Range<usize>,
         k: usize,
     ) -> Result<(usize, usize)> {
@@ -414,22 +415,22 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> BlockSource for Streamed<'
         &self,
         gpu: &GpuResources,
         counts: &Counts,
-        (x, xr): (Mo, Range<usize>),
-        (y, yr): (Mo, Range<usize>),
+        x: Run,
+        y: Run,
         f: impl FnOnce(Part<'_, f64>, Part<'_, f64>) -> Result<R>,
     ) -> Result<R> {
         let mut stage = self.stage.borrow_mut();
         let line = |m: Mo| m.extents(counts)[1] * counts.aux;
         // Each a slot and an offset, or resident.
         let mut at = [None, None];
-        for (k, (m, r)) in [(x, &xr), (y, &yr)].into_iter().enumerate() {
-            if let Some(b) = self.on_host(m) {
+        for (k, run) in [&x, &y].into_iter().enumerate() {
+            if let Some(b) = self.on_host(run.block) {
                 // Y's upload goes into the slot X is not read from.
                 let slot = match at[0] {
                     Some((j, _)) if k == 1 => 1 - j,
                     _ => k,
                 };
-                at[k] = Some(stage.fetch(gpu, counts, (m, b), r, slot)?);
+                at[k] = Some(stage.fetch(gpu, counts, run.block, b, &run.rows, slot)?);
             }
         }
         let view = |k: usize, m: Mo, r: &Range<usize>| -> Part<'_, f64> {
@@ -441,6 +442,6 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> BlockSource for Streamed<'
                 (None, _) => part(&self.resident[2], r.start * line(m), len),
             }
         };
-        f(view(0, x, &xr), view(1, y, &yr))
+        f(view(0, x.block, &x.rows), view(1, y.block, &y.rows))
     }
 }

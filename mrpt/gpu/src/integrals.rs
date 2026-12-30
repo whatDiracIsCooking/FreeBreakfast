@@ -187,6 +187,8 @@ impl<T> MoBlocks<T> {
 /// The block names [`LambdaTarget`]'s methods take, public in a private
 /// module so the trait is the module's own to implement.
 mod seat {
+    use std::ops::Range;
+
     /// One of the MO blocks, as a slab's operand names it.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Mo {
@@ -201,8 +203,18 @@ mod seat {
         /// B_vc.
         Vc,
     }
+
+    /// A run of one block's rows of its first orbital, the operand a gemm
+    /// reads.
+    #[derive(Clone, Debug)]
+    pub struct Run {
+        /// The block.
+        pub block: Mo,
+        /// Its rows of the first orbital of its pair.
+        pub rows: Range<usize>,
+    }
 }
-use seat::Mo;
+use seat::{Mo, Run};
 
 impl Mo {
     /// Its orbital pair's extents, `[n_x, n_y]`.
