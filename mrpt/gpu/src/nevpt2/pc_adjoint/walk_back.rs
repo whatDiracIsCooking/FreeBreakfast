@@ -40,22 +40,24 @@
 //! λ + Δ. Sijrs is SC's ([`crate::nevpt2::sc_adjoint`]'s reverse, its
 //! energy alone returned).
 
+mod checks;
+
 use std::ops::DerefMut;
 
 use fb_ci::srsi;
-use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::widest;
+use fb_core::error_handling::Result;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
-    part, part_mut, split_at_mut, syevd_lwork,
+    part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
+use self::checks::{batch_plan, refuse_held, refuse_walk};
 use super::held::{Held, HeldField, Report, Rows, matrices_len, transition_matrices_len};
 use super::matrices::{dyall_back, matrix_bars, metric_back, rebuilt};
 use super::one_class::{Ket, build, none};
-use super::plan::{reverse_plan, swapped};
+use super::plan::swapped;
 use super::span::{span_at, span_bar, span_basis, span_len};
 use super::terms::{Terms, deltas, up};
 use crate::class::{
@@ -121,80 +123,26 @@ where
     let inputs = ket.inputs;
     let nbra = ket.bras.len();
     let k = ket.weights.len();
-    if k == 0
-        || bars.len() != k
-        || lambdas.len() != k
-        || ket.bras.iter().any(|b| b.weights.len() != k)
-        || (k > 1 && (fixed.is_some() || report))
-        || (batched.is_some() && fixed.is_none())
-    {
-        return Err(Error::config(format!(
-            "nevpt2 PC {class:?} reverse: {k} seeds take as many bar sets, Λ targets and weights \
-             a bra, and are given {} and {}; a fixed or reported walk is one seed's, and rows a \
-             batch at a time a fixed walk's",
-            bars.len(),
-            lambdas.len()
-        )));
-    }
+    refuse_walk(
+        class,
+        ket,
+        bars.len(),
+        lambdas.len(),
+        fixed.is_some(),
+        report,
+        batched.is_some(),
+    )?;
     let (n, nc) = (counts.act, counts.core);
     let (d, extent) = sizes(class, counts);
     if tuples(class, counts, extent) == 0 {
         return Ok((none(), vec![vec![0.0; nbra]; k], Held::empty()));
     }
     if let Some((h, mats)) = &fixed {
-        let given = batched.is_some();
-        h.fits(
-            class,
-            counts,
-            mats.as_ref().map(DeviceSlice::len),
-            (nbra, given),
-        )?;
-        let rows = tuples(class, counts, extent) * h.lambda.len();
-        if nbra > 0 && !given && h.ys_bar.host().len() != nbra * rows {
-            return Err(Error::config(format!(
-                "nevpt2 PC {class:?} fixed walk: the bras' ȳ is {} doubles, not {nbra} bras' {rows}",
-                h.ys_bar.host().len()
-            )));
-        }
+        let mats = mats.as_ref().map(DeviceSlice::len);
+        refuse_held(class, counts, h, mats, nbra, batched.is_some())?;
     }
-    let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
     let host_len = host.as_ref().map_or(0, HostSlice::len);
-    // The widest batch whose plan fits the scratch and the host end.
-    let width = match batch {
-        Batch::Width(w) => w,
-        Batch::Budget => {
-            let least = reverse_plan(class, counts, 1, lwork, nbra, k)?;
-            let widths: Vec<usize> = (1..=extent.max(1)).collect();
-            let bytes = |x: usize| x.saturating_mul(size_of::<f64>());
-            let room = (bytes(scratch.len()) as u64, bytes(host_len) as u64);
-            widest(&widths, room, |w| {
-                reverse_plan(class, counts, w, lwork, nbra, k)
-                    .map_or((usize::MAX, usize::MAX), |p| {
-                        (bytes(p.device), bytes(p.pinned))
-                    })
-            })
-            .ok_or_else(|| {
-                Error::config(format!(
-                    "nevpt2 PC {class:?} reverse: a batch of one row takes {} doubles of scratch \
-                     and {} of its host end, and the budget holds {} and {host_len}",
-                    least.device,
-                    least.pinned,
-                    scratch.len()
-                ))
-            })?
-        }
-    };
-    let plan = reverse_plan(class, counts, width, lwork, nbra, k)?;
-    if scratch.len() < plan.device || host_len < plan.pinned {
-        return Err(Error::config(format!(
-            "nevpt2 PC {class:?} reverse: its scratch is {} doubles and its host end {}, under \
-             the {} and {} it takes",
-            scratch.len(),
-            host_len,
-            plan.device,
-            plan.pinned
-        )));
-    }
+    let plan = batch_plan(gpu, class, counts, ket, batch, scratch.len(), host_len)?;
     let step = plan.step;
     let n1 = n1(class, n);
     let di = dispatch(class, d)?;
