@@ -46,6 +46,8 @@ use std::f64::consts::PI;
 use fb_basis::{Primitive, Shell, SolidHarmonics};
 use fb_core::primitives::{double_factorial_odd, factorial};
 
+use crate::{index, int};
+
 /// The constant s function `1`, the second factor of a single function's
 /// distribution.
 const UNIT: [Primitive; 1] = [Primitive {
@@ -70,17 +72,17 @@ pub(crate) fn radial(k: usize, i: usize, j: usize, p: f64, q: f64) -> f64 {
     for a in 0..=i {
         for b in 0..=j {
             let (da, db) = (i - a, j - b);
-            sum += (factorial(i as i32) / factorial(da as i32))
-                * (factorial(j as i32) / factorial(db as i32))
+            sum += (factorial(int(i)) / factorial(int(da)))
+                * (factorial(int(j)) / factorial(int(db)))
                 * rising(da + db)
-                * p.powi(-1 - a as i32)
-                * q.powi(-1 - b as i32)
+                * p.powi(-1 - int(a))
+                * q.powi(-1 - int(b))
                 * sum_pq.powf(-s - (da + db) as f64);
         }
     }
     // 2π² Γ(K+½), Γ(K+½) = (2K−1)!! √π / 2^K.
-    let constant = 2.0 * PI.powf(2.5) * double_factorial_odd(2 * k as i32 - 1)
-        / (2.0_f64.powi(k as i32) * (2 * k + 1) as f64);
+    let constant = 2.0 * PI.powf(2.5) * double_factorial_odd(2 * int(k) - 1)
+        / (2.0_f64.powi(int(k)) * (2 * k + 1) as f64);
     constant * sum
 }
 
@@ -112,13 +114,13 @@ struct Class {
 /// exactly.
 fn gaunt(l: [usize; 2]) -> Vec<Vec<f64>> {
     let (ha, hb) = (
-        SolidHarmonics::new(l[0] as i32),
-        SolidHarmonics::new(l[1] as i32),
+        SolidHarmonics::new(int(l[0])),
+        SolidHarmonics::new(int(l[1])),
     );
     let nab = ha.nsph() * hb.nsph();
     let mut out = vec![Vec::new(); l[0] + l[1] + 1];
     for k in (l[0].abs_diff(l[1])..=l[0] + l[1]).step_by(2) {
-        let hk = SolidHarmonics::new(k as i32);
+        let hk = SolidHarmonics::new(int(k));
         let mut a = vec![0.0; nab * hk.nsph()];
         if l[1] == 0 {
             for m in 0..hk.nsph() {
@@ -145,10 +147,10 @@ fn gaunt(l: [usize; 2]) -> Vec<Vec<f64>> {
                                     sum += ta.c
                                         * tb.c
                                         * tk.c
-                                        * (double_factorial_odd(x as i32 - 1)
-                                            * double_factorial_odd(y as i32 - 1)
-                                            * double_factorial_odd(z as i32 - 1)
-                                            / double_factorial_odd(degree as i32 + 1));
+                                        * (double_factorial_odd(int(x) - 1)
+                                            * double_factorial_odd(int(y) - 1)
+                                            * double_factorial_odd(int(z) - 1)
+                                            / double_factorial_odd(int(degree) + 1));
                                 }
                             }
                         }
@@ -320,8 +322,8 @@ fn shell_pairs<'a>(
     for (a, sa) in shells.iter().enumerate() {
         for (b, sb) in shells[..=a].iter().enumerate() {
             out.push([
-                (sa.angular_momentum() as usize, sa.primitives(), first[a]),
-                (sb.angular_momentum() as usize, sb.primitives(), first[b]),
+                (index(sa.angular_momentum()), sa.primitives(), first[a]),
+                (index(sb.angular_momentum()), sb.primitives(), first[b]),
             ]);
         }
     }
@@ -335,7 +337,7 @@ fn singles<'a>(shells: &'a [Shell], first: &[usize]) -> Vec<[(usize, &'a [Primit
         .zip(first)
         .map(|(s, &f)| {
             [
-                (s.angular_momentum() as usize, s.primitives(), f),
+                (index(s.angular_momentum()), s.primitives(), f),
                 (0, &UNIT[..], 0),
             ]
         })
@@ -435,4 +437,5 @@ pub(crate) fn two_center(aux: &[Shell]) -> Vec<f64> {
 }
 
 #[cfg(test)]
+#[expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 mod tests;

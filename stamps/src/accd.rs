@@ -89,6 +89,7 @@ use fb_core::primitives::double_factorial_odd;
 use fb_core::types::Double3;
 
 use crate::atomic_scf::svd::{jacobi_eigen, jacobi_svd};
+use crate::index;
 use crate::one_center::{three_center, two_center};
 
 /// The default `primitive_candidate_threshold`, the `*-acCD-6-6` sets' first
@@ -361,7 +362,7 @@ fn contraction(
     let mut margin = f64::INFINITY;
     for (l, exponents) in pivots {
         let (l, k) = (*l, exponents.len());
-        let width = (2 * l as usize) + 1;
+        let width = (2 * index(l)) + 1;
         let aux = pivot_shells(l, exponents);
         let naux = k * width;
         let v = first_component_metric(&aux);

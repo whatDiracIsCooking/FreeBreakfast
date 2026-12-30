@@ -35,6 +35,7 @@ use fb_basis::Shell;
 use fb_core::primitives::{factorial, symmetrize};
 
 use crate::one_center::radial;
+use crate::{index, int};
 
 /// One pair of momenta's contracted products: the distinct exponent sums
 /// of their primitive products, ascending, and each product's terms over
@@ -123,7 +124,7 @@ fn exchange_weight(l: usize, l2: usize, k: usize) -> f64 {
         return 0.0;
     }
     let g = big_j / 2;
-    let f = |n: usize| factorial(n as i32);
+    let f = |n: usize| factorial(int(n));
     let ratio = f(g) / (f(g - l) * f(g - l2) * f(g - k));
     let three_j = f(big_j - (2 * l)) * f(big_j - (2 * l2)) * f(big_j - (2 * k)) / f(big_j + 1)
         * ratio
@@ -145,12 +146,12 @@ impl TwoElectron {
     /// The operator of `shells`, grouped by momentum in their order: shell
     /// `a` of the l block is the a-th shell of momentum l.
     pub(super) fn new(shells: &[Shell]) -> Self {
-        let lmax = shells.iter().map(Shell::angular_momentum).fold(0, i32::max) as usize;
+        let lmax = index(shells.iter().map(Shell::angular_momentum).fold(0, i32::max));
         let by_l: Vec<Vec<&Shell>> = (0..=lmax)
             .map(|l| {
                 shells
                     .iter()
-                    .filter(|s| s.angular_momentum() as usize == l)
+                    .filter(|s| index(s.angular_momentum()) == l)
                     .collect()
             })
             .collect();
@@ -286,7 +287,7 @@ mod tests {
                 shells
                     .iter()
                     .zip(&first)
-                    .filter(|(s, _)| s.angular_momentum() as usize == l)
+                    .filter(|(s, _)| index(s.angular_momentum()) == l)
                     .map(|(_, &f)| f)
                     .collect()
             })

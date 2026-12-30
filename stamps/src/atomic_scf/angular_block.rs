@@ -7,6 +7,7 @@ use super::eigen::jacobi_eigen;
 use super::gemm::{gemm_nn, gemm_tn};
 use super::integrals::AtomicIntegrals;
 use crate::aufbau::{AUFBAU_ORDER, subshell_occupation};
+use crate::index;
 
 /// Linear dependence within one l block, `kLinearDependence`: canonical
 /// orthogonalization drops the overlap eigenvectors below this, relative to
@@ -44,7 +45,7 @@ impl AngularBlock {
     /// The m-averaged block of the full spherical `nao × nao` matrix:
     /// `average`. Sums over m in the C++ order, then one division.
     pub(super) fn average(&self, full: &[f64], nao: usize) -> Vec<f64> {
-        let degen = (2 * self.l + 1) as usize;
+        let degen = index(2 * self.l + 1);
         let n = self.n;
         let mut out = vec![0.0; n * n];
         for j in 0..n {
@@ -100,7 +101,7 @@ pub(super) fn angular_blocks(
     let mut blocks: Vec<AngularBlock> = (0..=lmax).map(|_| AngularBlock::default()).collect();
     let mut ao = 0;
     for shell in shells {
-        blocks[shell.angular_momentum() as usize].ao_first.push(ao);
+        blocks[index(shell.angular_momentum())].ao_first.push(ao);
         ao += shell.function_count_sphe() as usize;
     }
 
@@ -127,7 +128,7 @@ pub(super) fn angular_blocks(
 
     // The k-th subshell of momentum l on the k-th orbital of the l block.
     for (k, &occupation) in subshell_occupation(z).iter().enumerate() {
-        let l = AUFBAU_ORDER[k].l as usize;
+        let l = index(AUFBAU_ORDER[k].l);
         if l >= blocks.len() || blocks[l].occupation.len() >= blocks[l].m {
             return Err(Error::config(format!(
                 "atomic_scf: Z={z} occupies more l={l} subshells than the basis has independent \
@@ -144,7 +145,7 @@ pub(super) fn angular_blocks(
 pub(super) fn angular_density(blocks: &[AngularBlock], nao: usize) -> Vec<f64> {
     let mut density = vec![0.0; nao * nao];
     for block in blocks {
-        let degen = (2 * block.l + 1) as usize;
+        let degen = index(2 * block.l + 1);
         for j in 0..block.n {
             for i in 0..block.n {
                 for mm in 0..degen {
