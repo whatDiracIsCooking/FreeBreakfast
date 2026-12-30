@@ -214,23 +214,52 @@ impl<'a> Tenants<'a> {
         start: Option<(&[f64], &[f64], &[f64])>,
     ) -> Result<QdLagrangian<T>> {
         let len = lambda.len();
-        self.qd_body(
+        let point = Point {
             manager,
-            (dims, basis),
-            held,
-            (c, h_ao, h_mo, BRead::Lent(b_mo.into())),
-            (strings, (roots, parity)),
-            (weights, energies, w),
+            dims,
+            basis,
+            c,
+            h_ao,
+            h_mo,
+            strings,
+            roots,
+            weights,
+            energies,
+        };
+        self.qd_body(
+            QdGiven {
+                held,
+                point,
+                b: BRead::Lent(b_mo.into()),
+                w,
+            },
+            parity,
             |gpu, built, _, bars, onto, handoff, host, scratch| match onto {
                 WalkOnto::Whole(lambda, frozen) => {
                     walk(gpu, built, bars, (lambda, frozen), handoff, host, scratch)
                 }
                 WalkOnto::Bars(_) | WalkOnto::Streamed(_) => Err(other_target()),
             },
-            (relaxed, diagonal, tolerance),
-            (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
-            (inactive, z_o, z_c, theta, zeta),
-            (None, extra, start),
+            Response {
+                relaxed,
+                diagonal,
+                tolerance,
+                dynamic: None,
+                start,
+                extra,
+            },
+            Adjoints {
+                h_bar,
+                lambda: LambdaAt::Device(part_mut(lambda, 0, len)),
+                x,
+            },
+            Solved {
+                inactive,
+                z_o,
+                z_c,
+                theta,
+                zeta,
+            },
         )
     }
 
@@ -345,23 +374,52 @@ impl<'a> Tenants<'a> {
         start: Option<(&[f64], &[f64], &[f64])>,
     ) -> Result<QdLagrangian<T>> {
         let len = lambda.len();
-        self.qd_body(
+        let point = Point {
             manager,
-            (dims, basis),
-            held,
-            (c, h_ao, h_mo, BRead::Lent(b_mo.into())),
-            (strings, (roots, parity)),
-            (weights, energies, w),
+            dims,
+            basis,
+            c,
+            h_ao,
+            h_mo,
+            strings,
+            roots,
+            weights,
+            energies,
+        };
+        self.qd_body(
+            QdGiven {
+                held,
+                point,
+                b: BRead::Lent(b_mo.into()),
+                w,
+            },
+            parity,
             |gpu, built, _, bars, onto, handoff, host, scratch| match onto {
                 WalkOnto::Whole(lambda, frozen) => {
                     walk(gpu, built, bars, (lambda, frozen), handoff, host, scratch)
                 }
                 WalkOnto::Bars(_) | WalkOnto::Streamed(_) => Err(other_target()),
             },
-            (relaxed, diagonal, tolerance),
-            (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
-            (inactive, z_o, z_c, theta, zeta),
-            (Some(dynamic), extra, start),
+            Response {
+                relaxed,
+                diagonal,
+                tolerance,
+                dynamic: Some(dynamic),
+                start,
+                extra,
+            },
+            Adjoints {
+                h_bar,
+                lambda: LambdaAt::Device(part_mut(lambda, 0, len)),
+                x,
+            },
+            Solved {
+                inactive,
+                z_o,
+                z_c,
+                theta,
+                zeta,
+            },
         )
     }
 
@@ -487,23 +545,52 @@ impl<'a> Tenants<'a> {
         if self.stage.is_none() {
             return Err(not_streamed());
         }
-        self.qd_body(
+        let point = Point {
             manager,
-            (dims, basis),
-            held,
-            (c, h_ao, h_mo, BRead::Owned(b.into())),
-            (strings, (roots, parity)),
-            (weights, energies, w),
+            dims,
+            basis,
+            c,
+            h_ao,
+            h_mo,
+            strings,
+            roots,
+            weights,
+            energies,
+        };
+        self.qd_body(
+            QdGiven {
+                held,
+                point,
+                b: BRead::Owned(b.into()),
+                w,
+            },
+            parity,
             |gpu, built, source, bars, onto, handoff, host, scratch| match (onto, source) {
                 (WalkOnto::Streamed(target), Some(source)) => {
                     walk(gpu, built, source, bars, target, handoff, host, scratch)
                 }
                 _ => Err(other_target()),
             },
-            (relaxed, diagonal, tolerance),
-            (h_bar, lambda.at(), x),
-            (inactive, z_o, z_c, theta, zeta),
-            (dynamic, extra, start),
+            Response {
+                relaxed,
+                diagonal,
+                tolerance,
+                dynamic,
+                start,
+                extra,
+            },
+            Adjoints {
+                h_bar,
+                lambda: lambda.at(),
+                x,
+            },
+            Solved {
+                inactive,
+                z_o,
+                z_c,
+                theta,
+                zeta,
+            },
         )
     }
 

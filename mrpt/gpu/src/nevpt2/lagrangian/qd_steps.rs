@@ -26,9 +26,7 @@
 //!
 //! With W′ = 0 every step is the fixed weights'.
 
-use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{
@@ -37,17 +35,14 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::gradient::split_pairs;
 use fb_mcscf::home;
-use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::forward::inputs_at;
 use super::w_checks::{check_w, uniform_pairs};
 use super::{
-    Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, States, Tenants,
-    on_the_host,
+    Adjoints, GPU0, QdGiven, QdLagrangian, Response, Seed, Solved, States, Tenants, on_the_host,
 };
 use crate::integrals::Streamed;
 use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo, WalkOnto, other_target};
@@ -60,33 +55,13 @@ use stages::{Rows, WeightTerms};
 
 impl<'a> Tenants<'a> {
     /// [`Self::qd_lagrangian`]'s and [`Self::qd_lagrangian_dynamic`]'s
-    /// body, the dynamic weights' steps with `dynamic`: E\[W\] backwards at
-    /// one seed, then its rest.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the manager's call, the point, W, the walk, the solve, the outputs and the weights"
-    )]
-    #[expect(
-        clippy::type_complexity,
-        reason = "the walk's closure, its arguments spelled out once"
-    )]
+    /// body, the dynamic weights' steps with `response`'s `dynamic`: E\[W\]
+    /// backwards at one seed, then its rest.
     #[track_caller]
-    pub(super) fn qd_body<T>(
+    pub(super) fn qd_body<T, H: DeviceSliceMut<f64>, X: DeviceSliceMut<f64>>(
         &mut self,
-        manager: &EriManager,
-        (dims, basis): (&EriDims, &BasisSet),
-        held: &mut Held<'_>,
-        (c, h_ao, h_mo, mut b): (
-            Part<'_, f64>,
-            Part<'_, f64>,
-            Part<'_, f64>,
-            BRead<'_, '_, PinnedScratch<'a, f64>>,
-        ),
-        (strings, (roots, parity)): (
-            (&DeviceStringSet, &DeviceStringSet),
-            (Part<'_, f64>, Parity),
-        ),
-        (weights, energies, w): (&[f64], &[f64], &[f64]),
+        given: QdGiven<'_, '_, '_, '_, '_, 'a>,
+        parity: Parity,
         walk: impl FnOnce(
             &GpuResources,
             &QdBuilt<'_>,
@@ -97,33 +72,33 @@ impl<'a> Tenants<'a> {
             &mut Option<PinnedScratch<'a, f64>>,
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
-        solve: (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-        (h_bar, mut lambda, x): (
-            &mut impl DeviceSliceMut<f64>,
-            LambdaAt<'_>,
-            &mut impl DeviceSliceMut<f64>,
-        ),
-        into: (&mut [f64], &mut [f64], &mut [f64], &mut [f64], &mut [f64]),
-        (dynamic, extra, start): (
-            Option<&Dynamic<'_>>,
-            Option<(&[f64], f64)>,
-            Option<(&[f64], &[f64], &[f64])>,
-        ),
+        response: Response<'_, '_, '_, '_>,
+        mut sums: Adjoints<'_, '_, H, X>,
+        solved: Solved<'_>,
     ) -> Result<QdLagrangian<T>> {
+        let QdGiven {
+            held,
+            point,
+            mut b,
+            w,
+        } = given;
+        let weights = point.weights;
+        let (dynamic, start) = (response.dynamic, response.start);
         self.refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
         let omega = check_w(w, weights)?;
-        let len = h_bar.len();
-        let mut outs = [(part_mut(h_bar, 0, len), lambda.reborrow())];
+        let len = sums.h_bar.len();
+        let mut outs = [(part_mut(&mut *sums.h_bar, 0, len), sums.lambda.reborrow())];
+        let states = States {
+            strings: point.strings,
+            roots: point.roots,
+            parity,
+            weights,
+        };
         let (walked, epsilon, mut each) = self.backwards(
             held,
-            h_mo,
+            point.h_mo,
             b.reborrow(),
-            &States {
-                strings,
-                roots,
-                parity,
-                weights,
-            },
+            &states,
             |gpu, built, source, sets, ontos, handoff, host, scratch| {
                 let onto = ontos.into_iter().next().ok_or_else(other_target)?;
                 let bars = sets.first_mut().ok_or_else(other_target)?;
@@ -140,45 +115,14 @@ impl<'a> Tenants<'a> {
             gamma_bar,
             weight_bars,
         };
-        let (relaxed, diagonal, tolerance) = solve;
-        let (inactive, z_o, z_c, theta, zeta) = into;
-        let point = Point {
-            manager,
-            dims,
-            basis,
-            c,
-            h_ao,
-            h_mo,
-            strings,
-            roots,
-            weights,
-            energies,
+        let seed = Seed {
+            at: 0,
+            backwards,
+            omega,
+            uniform: false,
         };
-        self.rest(
-            QdGiven { held, point, b, w },
-            Seed {
-                at: 0,
-                backwards,
-                omega,
-                uniform: false,
-            },
-            Response {
-                relaxed,
-                diagonal,
-                tolerance,
-                dynamic,
-                start,
-                extra,
-            },
-            Adjoints { h_bar, lambda, x },
-            Solved {
-                inactive,
-                z_o,
-                z_c,
-                theta,
-                zeta,
-            },
-        )
+        let given = QdGiven { held, point, b, w };
+        self.rest(given, seed, response, sums, solved)
     }
 
     /// Step 2, E\[W\] backwards over `outs.len()` seeds, one walk: h̄, Λ,
