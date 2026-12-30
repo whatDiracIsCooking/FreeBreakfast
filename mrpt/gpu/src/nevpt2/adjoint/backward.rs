@@ -77,7 +77,7 @@ where
     // bars are whole, and d's takes their share before its own term runs.
     if let (Some(b), LambdaAt::Rows(lambda)) = (b_host, &mut lambda) {
         let _runs = scope!("core runs backwards");
-        runs_backward(gpu, &s, (b, built), &mut runs[..], lambda, host, scratch)?;
+        runs_backward(gpu, b, built, &mut runs[..], lambda, host, scratch)?;
     }
     pass.table(skip, runs, h_bar, scratch)?;
 
