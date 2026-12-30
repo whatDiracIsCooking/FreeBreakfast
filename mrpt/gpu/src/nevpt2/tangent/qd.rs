@@ -14,8 +14,8 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::Outputs;
 use super::first::{
-    dm3_tangent, epsilon_down, f_tangent, f_value, integrals_tangent, own_tangent, pair_tangent,
-    table_tangent,
+    Ci, Dual, Point, Rdms, dm3_tangent, epsilon_down, f_tangent, f_value, integrals_tangent,
+    own_tangent, pair_tangent, table_tangent,
 };
 use super::scratch::{Spare, check};
 use super::terms::vv_out;
@@ -348,6 +348,13 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (own, pair) = (own_len(a), transition_len(a));
     let per_electron = 1.0 / f.electrons as f64;
     let sets = (alpha, beta);
+    let ci = Ci {
+        alpha,
+        beta,
+        act: a,
+        n_det32,
+        tile_bytes: f.tile_bytes,
+    };
     let none = (Parity::None, Parity::None);
     let c = |r: usize| part(vectors, r * n_det, n_det);
     // (I, J)'s place among the ordered pairs, I < J: (J, I)'s mirror.
@@ -358,12 +365,13 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (more, mut rest) = split_at_mut(&mut rest, 3 * a6);
     let (junk, mut rest) = split_at_mut(&mut rest, a2 + a4);
     let (moved, mut rest) = split_at_mut(&mut rest, n_det);
-    let (norm, mut work) = split_at_mut(&mut rest, 1);
+    let (norm, work) = split_at_mut(&mut rest, 1);
     let mut spare = Spare {
         more,
         junk,
         moved,
         norm,
+        work,
     };
     vv_out(gpu, &s, &b_mo, &mut vv)?;
 
@@ -381,12 +389,12 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             (vectors, Parity::None),
             &mut arrays,
             host,
-            &mut work,
+            &mut spare.work,
         )?
         .epsilon()
         .to_vec();
         let shared = part_mut(&mut arrays, 0, total);
-        f_value(gpu, &s, &h_mo, (&shared, &vv), &mut f_out, &mut work)?;
+        f_value(gpu, &s, &h_mo, &shared, &vv, &mut f_out, &mut spare.work)?;
         if uniform {
             let (_, mut f3s) = split_at_mut(&mut f_out, f_len);
             let run = |field| {
@@ -406,7 +414,14 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         part(&before, 2 * at * a6, a6),
                         part(&before, (2 * at + 1) * a6, a6),
                     );
-                    reversed_f3(gpu, a, (eri, delta), from, (&mut ca, &mut ac), &mut work)?;
+                    reversed_f3(
+                        gpu,
+                        a,
+                        (eri, delta),
+                        from,
+                        (&mut ca, &mut ac),
+                        &mut spare.work,
+                    )?;
                 } else {
                     let (mut j1, mut j2) = split_at_mut(&mut spare.junk, a2);
                     let mut e1 = part_mut(&mut spare.more, 0, a6);
@@ -418,7 +433,7 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         &eri,
                         (&mut j1, &mut j2, &mut e1),
                         (&mut ca, &mut ac),
-                        &mut tile_of(f.tile_bytes, &mut work, n_det, |w| {
+                        &mut tile_of(f.tile_bytes, &mut spare.work, n_det, |w| {
                             rdm3_scratch_len(a, n_det, w, Parity::None)
                         }),
                     )?;
@@ -441,6 +456,12 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             let (at, l) = s.run(field);
             part(&values, at, l)
         };
+        let point = Point {
+            s: &s,
+            f,
+            get: &get,
+            vv: &vv,
+        };
         let hd = part(&h_dot, k * m2, m2);
         let bd = part(&b_dot, k * bq, bq);
         let cd = |r: usize| part(&c_dot, (k * n + r) * n_det, n_det);
@@ -458,7 +479,7 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             dm1, d, g, h1e, sr, si_w, sir_w, eps_c, eps_v, si, sir,
         ];
 
-        integrals_tangent(gpu, &s, get(F::Aa), &bd, &mut runs, &mut work)?;
+        integrals_tangent(gpu, &s, get(F::Aa), &bd, &mut runs, &mut spare.work)?;
         let eri_t = &runs[F::Eri as usize];
         let eri_t = part(eri_t, 0, eri_t.len());
         // Each root's own RDMs, dm2 and dm1 dm3's traces.
@@ -469,13 +490,22 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             let (mut f3ca, mut f3ac) = split_at_mut(&mut rest, a6);
             own_tangent(
                 gpu,
-                (sets, a, n_det32),
-                (c(r), cd(r)),
-                (get(F::Eri), eri_t),
-                [&mut dm3, &mut f3ca, &mut f3ac],
+                ci,
+                Dual {
+                    value: c(r),
+                    dot: cd(r),
+                },
+                Dual {
+                    value: get(F::Eri),
+                    dot: eri_t,
+                },
+                Rdms {
+                    dm3: &mut dm3,
+                    f3ca: &mut f3ca,
+                    f3ac: &mut f3ac,
+                },
                 &mut spare,
                 host,
-                (&mut work, f.tile_bytes),
             )?;
             traces(
                 gpu,
@@ -483,7 +513,7 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 get(F::DeltaA),
                 part(&dm3, 0, a6),
                 &mut dm12,
-                &mut work,
+                &mut spare.work,
             )?;
         }
         // Each ordered pair's transition RDMs: a pair (J, I) with J > I
@@ -519,7 +549,7 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         part(&rdms, from_at, a6),
                         dot,
                         (&mut ca, &mut ac),
-                        &mut work,
+                        &mut spare.work,
                     )?;
                 }
             } else if uniform {
@@ -527,24 +557,40 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 let (mut ca, mut ac) = split_at_mut(&mut from_p, a6);
                 pair_tangent(
                     gpu,
-                    (sets, a),
-                    (c(bra), cd(bra)),
-                    (c(ket), cd(ket)),
-                    (get(F::Eri), eri_t),
-                    &mut dm3,
-                    (&mut ca, &mut ac),
+                    ci,
+                    Dual {
+                        value: c(bra),
+                        dot: cd(bra),
+                    },
+                    Dual {
+                        value: c(ket),
+                        dot: cd(ket),
+                    },
+                    Dual {
+                        value: get(F::Eri),
+                        dot: eri_t,
+                    },
+                    Rdms {
+                        dm3: &mut dm3,
+                        f3ca: &mut ca,
+                        f3ac: &mut ac,
+                    },
                     &mut spare,
-                    (&mut work, f.tile_bytes),
                 )?;
             } else {
                 dm3_tangent(
                     gpu,
-                    (sets, a),
-                    (c(bra), cd(bra)),
-                    (c(ket), cd(ket)),
+                    ci,
+                    Dual {
+                        value: c(bra),
+                        dot: cd(bra),
+                    },
+                    Dual {
+                        value: c(ket),
+                        dot: cd(ket),
+                    },
                     &mut dm3,
                     &mut spare,
-                    (&mut work, f.tile_bytes),
                 )?;
             }
             traces(
@@ -553,7 +599,7 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 get(F::DeltaA),
                 part(&dm3, 0, a6),
                 &mut dm12,
-                &mut work,
+                &mut spare.work,
             )?;
         }
         // The shared RDMs: zero, as the value's, and γ̇_SA in dm1.
@@ -574,17 +620,9 @@ fn qd_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 }
             }
         }
-        table_tangent(gpu, (&s, f), &get, &hd, (&mut runs, false), &mut work)?;
+        table_tangent(gpu, point, &hd, &mut runs, false, &mut spare.work)?;
         vv_out(gpu, &s, &bd, &mut vv_dot)?;
-        f_tangent(
-            gpu,
-            &s,
-            &hd,
-            (&get, &vv),
-            (&runs, &vv_dot),
-            &mut f_t,
-            &mut work,
-        )?;
+        f_tangent(gpu, point, &hd, &runs, &vv_dot, &mut f_t, &mut spare.work)?;
         epsilons.push(epsilon_down(gpu, &s, &runs, host)?);
     }
 

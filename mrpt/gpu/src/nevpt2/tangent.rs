@@ -161,7 +161,8 @@ use fb_core_gpu::device::{
 };
 
 use self::first::{
-    epsilon_down, f_tangent, f_value, integrals_tangent, own_tangent, table_tangent,
+    Ci, Dual, Point, Rdms, epsilon_down, f_tangent, f_value, integrals_tangent, own_tangent,
+    table_tangent,
 };
 use self::scratch::{Spare, check, held_len, work_len};
 use self::terms::vv_out;
@@ -328,6 +329,13 @@ pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
     let count = h_dot.len() / m2;
     let (total, len) = (f.arrays_len(), f.outputs_len());
     let sets = (alpha, beta);
+    let ci = Ci {
+        alpha,
+        beta,
+        act: a,
+        n_det32,
+        tile_bytes: f.tile_bytes,
+    };
     let vector = part(vector, 0, n_det);
 
     let (mut vv, mut rest) = split_at_mut(scratch, q * v * v);
@@ -335,12 +343,13 @@ pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
     let (more, mut rest) = split_at_mut(&mut rest, 3 * a6);
     let (junk, mut rest) = split_at_mut(&mut rest, a * a + a.pow(4));
     let (moved, mut rest) = split_at_mut(&mut rest, n_det);
-    let (norm, mut work) = split_at_mut(&mut rest, 1);
+    let (norm, work) = split_at_mut(&mut rest, 1);
     let mut spare = Spare {
         more,
         junk,
         moved,
         norm,
+        work,
     };
     vv_out(gpu, &s, &b_mo, &mut vv)?;
 
@@ -356,10 +365,10 @@ pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
             (&vector, Parity::None),
             &mut arrays,
             host,
-            &mut work,
+            &mut spare.work,
         )?
         .epsilon;
-        f_value(gpu, &s, &h_mo, (&arrays, &vv), &mut f_out, &mut work)?;
+        f_value(gpu, &s, &h_mo, &arrays, &vv, &mut f_out, &mut spare.work)?;
         epsilon
     };
 
@@ -374,6 +383,12 @@ pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
         let get = |field: Field| {
             let (at, l) = s.run(field);
             part(&values, at, l)
+        };
+        let point = Point {
+            s: &s,
+            f,
+            get: &get,
+            vv: &vv,
         };
         let hd = part(&h_dot, k * m2, m2);
         let bd = part(&b_dot, k * bq, bq);
@@ -390,7 +405,7 @@ pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
             dm1, d, g, h1e, sr, si_w, sir_w, eps_c, eps_v, si, sir,
         ];
 
-        integrals_tangent(gpu, &s, get(F::Aa), &bd, &mut runs, &mut work)?;
+        integrals_tangent(gpu, &s, get(F::Aa), &bd, &mut runs, &mut spare.work)?;
         {
             let (front, back) = runs.split_at_mut(F::Dm3 as usize);
             let [dm3_t, f3ca_t, f3ac_t, ..] = back else {
@@ -401,36 +416,37 @@ pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
             let eri_t = &front[F::Eri as usize];
             own_tangent(
                 gpu,
-                (sets, a, n_det32),
-                (vector, cd),
-                (get(F::Eri), part(eri_t, 0, eri_t.len())),
-                [dm3_t, f3ca_t, f3ac_t],
+                ci,
+                Dual {
+                    value: vector,
+                    dot: cd,
+                },
+                Dual {
+                    value: get(F::Eri),
+                    dot: part(eri_t, 0, eri_t.len()),
+                },
+                Rdms {
+                    dm3: dm3_t,
+                    f3ca: f3ca_t,
+                    f3ac: f3ac_t,
+                },
                 &mut spare,
                 host,
-                (&mut work, f.tile_bytes),
             )?;
         }
-        table_tangent(gpu, (&s, f), &get, &hd, (&mut runs, true), &mut work)?;
+        table_tangent(gpu, point, &hd, &mut runs, true, &mut spare.work)?;
         vv_out(gpu, &s, &bd, &mut vv_dot)?;
-        f_tangent(
-            gpu,
-            &s,
-            &hd,
-            (&get, &vv),
-            (&runs, &vv_dot),
-            &mut f_t,
-            &mut work,
-        )?;
+        f_tangent(gpu, point, &hd, &runs, &vv_dot, &mut f_t, &mut spare.work)?;
         epsilons.push(epsilon_down(gpu, &s, &runs, host)?);
     }
 
     let value: &'v _ = value;
     let tangents: &'t _ = tangents;
-    let first = outputs(&s, f, (value, 0), epsilon);
+    let first = outputs(&s, f, value, 0, epsilon);
     let rest = epsilons
         .into_iter()
         .enumerate()
-        .map(|(k, epsilon)| outputs(&s, f, (tangents, k * len), epsilon))
+        .map(|(k, epsilon)| outputs(&s, f, tangents, k * len, epsilon))
         .collect();
     Ok((first, rest))
 }
@@ -440,7 +456,8 @@ pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
 fn outputs<'a>(
     s: &Shape,
     f: &Functional,
-    (of, at): (&'a impl DeviceSlice<f64>, usize),
+    of: &'a impl DeviceSlice<f64>,
+    at: usize,
     epsilon: Vec<f64>,
 ) -> Outputs<'a> {
     let total = f.arrays_len();

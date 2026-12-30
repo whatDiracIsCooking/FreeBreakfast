@@ -13,9 +13,9 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use super::first::{correlated_columns, epsilon_down};
+use super::first::{Ci, Dual, Point, Rdms, correlated_columns, epsilon_down};
 use super::scratch::{Spare, check};
-use super::terms::{F_BLOCKS, H2E, Op, axpby, op_dims, term_into, vv_out};
+use super::terms::{F_BLOCKS, H2E, Op, Term, axpby, op_dims, term_into, vv_out};
 use super::{Outputs, outputs};
 use crate::nevpt2::adjoint::{BUILDS, Field as F, Field, Functional, Shape, cut, split, tile_of};
 
@@ -28,40 +28,41 @@ pub(super) fn linear(field: Field) -> bool {
     )
 }
 
-/// `out += scale · spec`'s second tangent along a line (the module's "The
-/// second tangent along a line"): one call per operand `seconds` holds,
-/// that operand's second tangent in its place, and one per pair of
-/// operands at their `firsts`, at twice the scale, the others the
-/// `values`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a term's string, kind, operands at three orders, identity and scale, the output and the scratch"
-)]
-pub(super) fn term_second(
+/// Names a term's operands at three orders.
+struct Orders<'a, 'p> {
+    /// Each operand's value and extents.
+    values: &'a [(Part<'p, f64>, &'a [usize])],
+    /// Each operand's first tangent.
+    firsts: &'a [Part<'p, f64>],
+    /// Each operand's second tangent, where it has one.
+    seconds: &'a [Option<Part<'p, f64>>],
+}
+
+/// Adds `term`'s second tangent along a line onto `out` (the module's "The
+/// second tangent along a line").
+///
+/// One call per operand `seconds` holds, that operand's second tangent in
+/// its place, and one per pair of operands at their `firsts`, at twice the
+/// scale, the others the `values`.
+fn term_second(
     gpu: &GpuResources,
-    kind: (&str, bool),
-    values: &[(Part<'_, f64>, &[usize])],
-    (firsts, seconds): (&[Part<'_, f64>], &[Option<Part<'_, f64>>]),
-    delta: Option<Part<'_, f64>>,
-    scale: f64,
-    (out, out_dims): (&mut PartMut<'_, f64>, &[usize]),
+    term: Term<'_, '_>,
+    orders: &Orders<'_, '_>,
+    out: &mut PartMut<'_, f64>,
+    out_dims: &[usize],
     scratch: &mut PartMut<'_, f64>,
 ) -> Status {
+    let Orders {
+        values,
+        firsts,
+        seconds,
+    } = *orders;
     let n = values.len();
     for (k, second) in seconds.iter().enumerate() {
         if let Some(second) = *second {
             let mut operands = values.to_vec();
             operands[k].0 = second;
-            term_into(
-                gpu,
-                kind,
-                &operands,
-                None,
-                delta,
-                scale,
-                (out, out_dims),
-                scratch,
-            )?;
+            term_into(gpu, term, &operands, None, out, out_dims, scratch)?;
         }
     }
     for i in 0..n {
@@ -71,12 +72,14 @@ pub(super) fn term_second(
             operands[k].0 = firsts[k];
             term_into(
                 gpu,
-                kind,
+                Term {
+                    scale: 2.0 * term.scale,
+                    ..term
+                },
                 &operands,
                 None,
-                delta,
-                2.0 * scale,
-                (out, out_dims),
+                out,
+                out_dims,
                 scratch,
             )?;
         }
@@ -104,12 +107,16 @@ pub(super) fn integrals_second(
         let dims = s.dims(F::Aa);
         term_into(
             gpu,
-            (H2E, false),
+            Term {
+                spec: H2E,
+                batched: false,
+                delta: None,
+                scale: 2.0,
+            },
             &[(aa_dot, dims.s()), (aa_dot, dims.s())],
             None,
-            None,
-            2.0,
-            (out, &[s.a; 4]),
+            out,
+            &[s.a; 4],
             work,
         )?;
     }
@@ -125,24 +132,32 @@ pub(super) fn integrals_second(
 }
 
 /// One state's own dm3, f3ca and f3ac second tangents into `out` at its
-/// vector `c` along `cd` (the module's "The second tangent along a
-/// line"): `rdm3` at ċ over the value's `eri`, twice; `trans_rdm3_f3` at
-/// (ċ, c) and (c, ċ) over its tangent `eri_t`, twice, their dm3 dropped;
-/// `rdm3` at c over its second tangent `eri_s`, f3 kept.
+/// vector `c` along its direction (the module's "The second tangent along
+/// a line"): `rdm3` at ċ over the value's `eri`, twice; `trans_rdm3_f3` at
+/// (ċ, c) and (c, ċ) over its tangent, twice, their dm3 dropped; `rdm3` at
+/// c over its second tangent `eri_s`, f3 kept.
 pub(super) fn own_second(
     gpu: &GpuResources,
-    (sets, a): ((&DeviceStringSet, &DeviceStringSet), usize),
-    (c, cd): (Part<'_, f64>, Part<'_, f64>),
-    (eri, eri_t, eri_s): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    [dm3_s, f3ca_s, f3ac_s]: [&mut PartMut<'_, f64>; 3],
+    ci: Ci<'_>,
+    c: Dual<'_>,
+    eri: Dual<'_>,
+    eri_s: Part<'_, f64>,
+    out: Rdms<'_, '_, '_>,
     spare: &mut Spare<'_>,
-    (work, cap): (&mut PartMut<'_, f64>, usize),
 ) -> Status {
+    let (sets, a) = (ci.sets(), ci.act);
+    let (c, cd) = (c.value, c.dot);
+    let (eri, eri_t) = (eri.value, eri.dot);
+    let Rdms {
+        dm3: dm3_s,
+        f3ca: f3ca_s,
+        f3ac: f3ac_s,
+    } = out;
     let a6 = a.pow(6);
     let (mut e1, mut rest) = split_at_mut(&mut spare.more, a6);
     let (mut e2, mut e3) = split_at_mut(&mut rest, a6);
     let (mut j1, mut j2) = split_at_mut(&mut spare.junk, a * a);
-    let mut tile = tile_of(cap, work, c.len(), |w| {
+    let mut tile = tile_of(ci.tile_bytes, &mut spare.work, c.len(), |w| {
         rdm3_scratch_len(a, c.len(), w, Parity::None)
     });
     rdm3(
@@ -187,18 +202,19 @@ pub(super) fn own_second(
 }
 
 /// The table's second tangents into `runs`, each term by
-/// [`term_second`] over the value's arrays `get`, the first tangents
+/// [`term_second`] over the point's arrays, the first tangents
 /// `along` and the second ones in `runs`, every output started from zero,
 /// the traces too when `traces`; then the walk's columns of the whole
 /// core's `h1e_v_si` and `h1e_v_sir`.
 pub(super) fn table_second<'p>(
     gpu: &GpuResources,
-    (s, f): (&Shape, &Functional),
-    get: &dyn Fn(Field) -> Part<'p, f64>,
+    point: Point<'_, 'p, '_>,
     along: &dyn Fn(Field) -> Part<'p, f64>,
-    (runs, traces): (&mut [PartMut<'_, f64>], bool),
+    runs: &mut [PartMut<'_, f64>],
+    traces: bool,
     work: &mut PartMut<'_, f64>,
 ) -> Status {
+    let (s, f, get) = (point.s, point.f, point.get);
     let per_electron = 1.0 / f.electrons as f64;
     for build in BUILDS
         .iter()
@@ -231,12 +247,19 @@ pub(super) fn table_second<'p>(
             };
             term_second(
                 gpu,
-                (t.spec, t.batched),
-                &values,
-                (&firsts, &seconds),
-                delta,
-                scale,
-                (out, out_dims.s()),
+                Term {
+                    spec: t.spec,
+                    batched: t.batched,
+                    delta,
+                    scale,
+                },
+                &Orders {
+                    values: &values,
+                    firsts: &firsts,
+                    seconds: &seconds,
+                },
+                out,
+                out_dims.s(),
                 work,
             )?;
         }
@@ -245,18 +268,19 @@ pub(super) fn table_second<'p>(
 }
 
 /// f's blocks' second tangents into `f_s`, `(f_core, f_virt)` back to
-/// back: each term by [`term_second`] over the value's arrays `get` with
-/// B_vv `vv`, the first tangents `along` with B_vv's `vv_dot`, and the
+/// back: each term by [`term_second`] over the point's arrays with its
+/// B_vv, the first tangents `along` with B_vv's `vv_dot`, and the
 /// second ones in `runs`, B_vv's zero.
 pub(super) fn f_second<'p>(
     gpu: &GpuResources,
-    s: &Shape,
-    (get, vv): (&dyn Fn(Field) -> Part<'p, f64>, &PartMut<'_, f64>),
-    (along, vv_dot): (&dyn Fn(Field) -> Part<'p, f64>, &PartMut<'_, f64>),
+    point: Point<'_, 'p, '_>,
+    along: &dyn Fn(Field) -> Part<'p, f64>,
+    vv_dot: &PartMut<'_, f64>,
     runs: &[PartMut<'_, f64>],
     f_s: &mut PartMut<'_, f64>,
     work: &mut PartMut<'_, f64>,
 ) -> Status {
+    let (s, get, vv) = (point.s, point.get, point.vv);
     let (mut fc, mut fv) = split_at_mut(f_s, s.cw * s.cw);
     let mut fv = part_mut(&mut fv, 0, s.v * s.v);
     for ((space, terms), out) in F_BLOCKS.into_iter().zip([&mut fc, &mut fv]) {
@@ -297,17 +321,49 @@ pub(super) fn f_second<'p>(
                 .collect();
             term_second(
                 gpu,
-                (t.spec, false),
-                &values,
-                (&firsts, &seconds),
-                None,
-                t.scale,
-                (out, &[n, n]),
+                Term {
+                    spec: t.spec,
+                    batched: false,
+                    delta: None,
+                    scale: t.scale,
+                },
+                &Orders {
+                    values: &values,
+                    firsts: &firsts,
+                    seconds: &seconds,
+                },
+                out,
+                &[n, n],
                 work,
             )?;
         }
     }
     Ok(())
+}
+
+/// The state's own dm3, f3ca and f3ac second tangents into their runs of
+/// `runs` by [`own_second`], (tu|vw)'s second tangent read from its run.
+fn own_runs_second(
+    gpu: &GpuResources,
+    ci: Ci<'_>,
+    c: Dual<'_>,
+    eri: Dual<'_>,
+    runs: &mut [PartMut<'_, f64>],
+    spare: &mut Spare<'_>,
+) -> Status {
+    let (front, back) = runs.split_at_mut(F::Dm3 as usize);
+    let [dm3_s, f3ca_s, f3ac_s, ..] = back else {
+        return Err(Error::config(
+            "nevpt2 builders' second tangent: the RDMs' runs are not laid out",
+        ));
+    };
+    let eri_s = &front[F::Eri as usize];
+    let out = Rdms {
+        dm3: dm3_s,
+        f3ca: f3ca_s,
+        f3ac: f3ac_s,
+    };
+    own_second(gpu, ci, c, eri, part(eri_s, 0, eri_s.len()), out, spare)
 }
 
 /// Builds the second tangent of [`builders_tangent`]'s outputs along each
@@ -345,7 +401,7 @@ pub(super) fn f_second<'p>(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the point, the directions, the value and its tangents, and the output"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -363,10 +419,16 @@ pub fn builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let s = Shape::of(f);
     let (m, q, a, v) = (s.m(), s.q, s.a, s.v);
     let n_det = vector.len();
-    check(f, n_det, scratch.len(), host)?;
+    let n_det32 = check(f, n_det, scratch.len(), host)?;
     let (bq, a6) = (m * m * q, a.pow(6));
     let (total, len) = (f.arrays_len(), f.outputs_len());
-    let sets = (alpha, beta);
+    let ci = Ci {
+        alpha,
+        beta,
+        act: a,
+        n_det32,
+        tile_bytes: f.tile_bytes,
+    };
     let vector = part(vector, 0, n_det);
 
     let (mut vv, mut rest) = split_at_mut(scratch, q * v * v);
@@ -374,15 +436,22 @@ pub fn builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (more, mut rest) = split_at_mut(&mut rest, 3 * a6);
     let (junk, mut rest) = split_at_mut(&mut rest, a * a + a.pow(4));
     let (moved, mut rest) = split_at_mut(&mut rest, n_det);
-    let (norm, mut work) = split_at_mut(&mut rest, 1);
+    let (norm, work) = split_at_mut(&mut rest, 1);
     let mut spare = Spare {
         more,
         junk,
         moved,
         norm,
+        work,
     };
     vv_out(gpu, &s, &b_mo, &mut vv)?;
     let get = |field: Field| value.built.get(field);
+    let point = Point {
+        s: &s,
+        f,
+        get: &get,
+        vv: &vv,
+    };
 
     #[expect(
         clippy::disallowed_methods,
@@ -405,35 +474,26 @@ pub fn builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             dm1, d, g, h1e, sr, si_w, sir_w, eps_c, eps_v, si, sir,
         ];
 
-        integrals_second(gpu, &s, along(F::Aa), &mut runs, &mut work)?;
-        {
-            let (front, back) = runs.split_at_mut(F::Dm3 as usize);
-            let [dm3_s, f3ca_s, f3ac_s, ..] = back else {
-                return Err(Error::config(
-                    "nevpt2 builders' second tangent: the RDMs' runs are not laid out",
-                ));
-            };
-            let eri_s = &front[F::Eri as usize];
-            own_second(
-                gpu,
-                (sets, a),
-                (vector, cd),
-                (get(F::Eri), along(F::Eri), part(eri_s, 0, eri_s.len())),
-                [dm3_s, f3ca_s, f3ac_s],
-                &mut spare,
-                (&mut work, f.tile_bytes),
-            )?;
-        }
-        table_second(gpu, (&s, f), &get, &along, (&mut runs, true), &mut work)?;
+        integrals_second(gpu, &s, along(F::Aa), &mut runs, &mut spare.work)?;
+        let c = Dual {
+            value: vector,
+            dot: cd,
+        };
+        let eri = Dual {
+            value: get(F::Eri),
+            dot: along(F::Eri),
+        };
+        own_runs_second(gpu, ci, c, eri, &mut runs, &mut spare)?;
+        table_second(gpu, point, &along, &mut runs, true, &mut spare.work)?;
         vv_out(gpu, &s, &bd, &mut vv_dot)?;
         f_second(
             gpu,
-            &s,
-            (&get, &vv),
-            (&along, &vv_dot),
+            point,
+            &along,
+            &vv_dot,
             &runs,
             &mut f_s,
-            &mut work,
+            &mut spare.work,
         )?;
         epsilons.push(epsilon_down(gpu, &s, &runs, host)?);
     }
@@ -442,6 +502,6 @@ pub fn builders_second<'s, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     Ok(epsilons
         .into_iter()
         .enumerate()
-        .map(|(k, epsilon)| outputs(&s, f, (seconds, k * len), epsilon))
+        .map(|(k, epsilon)| outputs(&s, f, seconds, k * len, epsilon))
         .collect())
 }
