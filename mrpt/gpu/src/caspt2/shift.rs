@@ -2,9 +2,11 @@
 
 use fb_core::error_handling::{Error, Result};
 
-/// The shift of a run, `[caspt2]`'s `shift` or `imaginary_shift`
+/// Names the shift of a run, `[caspt2]`'s `shift` or `imaginary_shift`
 /// (`docs/caspt2.md`, "The shifts"; `docs/caspt2/caspt2.tex`, "The
-/// shifts"): it moves each diagonal denominator D = λ_k + Δ_t of a class's
+/// shifts").
+///
+/// It moves each diagonal denominator D = λ_k + Δ_t of a class's
 /// eigenbasis to D + σ(D), and the reported E2 is the unshifted Hylleraas
 /// functional at the shifted amplitudes,
 ///

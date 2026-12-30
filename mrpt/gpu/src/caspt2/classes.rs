@@ -1,7 +1,9 @@
-//! The eight classes (`docs/caspt2.md`, "The classes"): each one's metric
-//! S and Fock block A ([`class_block`]), its uncoupled energy and
-//! amplitudes ([`class_energy`]), and the paired classes' ± coordinates
-//! ([`paired`]), over a state's [`Inputs`].
+//! Computes the eight CASPT2 classes (`docs/caspt2.md`, "The classes").
+//!
+//! The module builds each one's metric S and Fock block A
+//! ([`class_block`]), its uncoupled energy and amplitudes
+//! ([`class_energy`]), and the paired classes' ± coordinates ([`paired`]),
+//! over a state's [`Inputs`].
 //!
 //! **S, b and the walk are PC-NEVPT2's** (`nevpt2::pc`, "The solve"): the
 //! metric's intermediates by `crate::intermediates::make`, its regrouping,
@@ -457,11 +459,12 @@ fn plan(class: Class, c: &Counts, width: usize, lwork: usize) -> Result<Plan> {
     })
 }
 
-/// The `(device, pinned)` doubles of scratch [`class_energy`] takes for
-/// `class` over `counts` at `batch` ([`Batch::Budget`]'s least, a batch
-/// of one), `lwork` syevd's work at every order up to the class's basis
-/// (`n_act` for Sijr and Srsi, `n_act²` for Srs and Sij, `n_act³` for Sr
-/// and Si, `2 n_act²` for Sir):
+/// Returns the `(device, pinned)` doubles of scratch [`class_energy`]
+/// takes for `class` over `counts` at `batch`.
+///
+/// [`Batch::Budget`]'s least is a batch of one, and `lwork` is syevd's
+/// work at every order up to the class's basis (`n_act` for Sijr and Srsi,
+/// `n_act²` for Srs and Sij, `n_act³` for Sr and Si, `2 n_act²` for Sir):
 /// `fb_core_gpu::device::syevd_lwork(1..=d, …)`. On gpu0: the front (the
 /// zeros, δ, f_tu, d1′, d2′, d3′, the one-body rows), the metric's
 /// intermediates, S, A and T, then the largest of their build, PC's solve,
@@ -905,11 +908,13 @@ fn regroup(
     )
 }
 
-/// S and A of `class` for the state `inputs` (the module's "A"), each
-/// row-major `d × d` into the head of `s` and `a`, A unsymmetrized, on
-/// `gpu`'s stream over `scratch` ([`block_scratch`]'s doubles); δ goes up
-/// through `host`, at least `n_act²` doubles. Sijrs, and a class with no
-/// active orbital, has no block: nothing is written.
+/// Builds the metric S and the Fock block A of `class` for the state
+/// `inputs` (the module's "A").
+///
+/// Each is row-major `d × d` into the head of `s` and `a`, A
+/// unsymmetrized, on `gpu`'s stream over `scratch` ([`block_scratch`]'s
+/// doubles); δ goes up through `host`, at least `n_act²` doubles. Sijrs,
+/// and a class with no active orbital, has no block: nothing is written.
 ///
 /// # Errors
 /// `InvalidConfig` for Sr or Si over inputs that hold no dm4f, or for
@@ -974,21 +979,22 @@ where
     )
 }
 
-/// `class`'s uncoupled energy, cut and amplitudes for the state `inputs`
-/// on gpu0 (the module's "The denominators"): S and A built
-/// ([`class_block`]'s), PC's solve with A in K's place, then the
-/// right-hand side walked over the external slabs of [`Inputs::blocks`]
-/// and the one-body rows, `batch` of the class's batch axis at a time,
-/// each read back through `host` and finished as PC's finish,
-/// `E = −c Σ_tk y_tk² / (λ_k + Δ_t)` (Sijr's and Srsi's
-/// `2 y_t² − y_t y_t′`). PC's [`ClassEnergy`] with K read as A: U is A's
-/// eigenbasis over S's kept range, `d × m` column-major, and
-/// `g_tk = y_tk / (λ_k + Δ_t)` the amplitudes over U's columns, the
-/// tuples in PC's order, the first-order amplitudes −g. Sijrs's is SC's
-/// energy over the canonical orbital energies alone, its U and amplitudes
-/// empty. `scratch` and `host` hold [`class_scratch`]'s doubles at
-/// syevd's work over the class's orders, which this queries on `gpu`;
-/// `info` and `host_info` one `i32` each, the eigensolves' flag.
+/// Returns the uncoupled energy, cut and amplitudes of `class` for the
+/// state `inputs` on gpu0 (the module's "The denominators").
+///
+/// The steps: S and A built ([`class_block`]'s), PC's solve with A in K's
+/// place, then the right-hand side walked over the external slabs of
+/// [`Inputs::blocks`] and the one-body rows, `batch` of the class's batch
+/// axis at a time, each read back through `host` and finished as PC's
+/// finish, `E = −c Σ_tk y_tk² / (λ_k + Δ_t)` (Sijr's and Srsi's `2 y_t² −
+/// y_t y_t′`). PC's [`ClassEnergy`] with K read as A: U is A's eigenbasis
+/// over S's kept range, `d × m` column-major, and `g_tk = y_tk / (λ_k +
+/// Δ_t)` the amplitudes over U's columns, the tuples in PC's order, the
+/// first-order amplitudes −g. Sijrs's is SC's energy over the canonical
+/// orbital energies alone, its U and amplitudes empty. `scratch` and
+/// `host` hold [`class_scratch`]'s doubles at syevd's work over the
+/// class's orders, which this queries on `gpu`; `info` and `host_info` one
+/// `i32` each, the eigensolves' flag.
 ///
 /// # Errors
 /// `InvalidConfig` for Sr or Si over inputs that hold no dm4f, for
@@ -1041,17 +1047,19 @@ where
     .map(|(energy, _)| energy)
 }
 
-/// [`class_energy`] at `shift` ([`Shift`]): the energy
-/// E_shift and the amplitudes at the shifted denominators, every pole
-/// and intruder judged there, and beside them the corrected E2, the
-/// unshifted Hylleraas value at those amplitudes. Sijrs's denominators
-/// are its `ε_r + ε_s − ε_i − ε_j`; at a shift, its slabs are read back
-/// one core orbital at a time and finished on the host. With
-/// [`Shift::None`] both are [`class_energy`]'s energy, bitwise. `ipea`,
-/// ε, adds the IPEA term to A before the solve (`super::ipea`, Sir's
-/// through the solve's K), the denominators λ_k + Δ_t A's eigenvalues
-/// there; at 0 nothing is added, and the run is the unshifted one,
-/// bitwise.
+/// Runs [`class_energy`] at `shift` ([`Shift`]) and returns the corrected
+/// E2 beside the shifted energy.
+///
+/// It returns the energy E_shift and the amplitudes at the shifted
+/// denominators, every pole and intruder judged there, and beside them the
+/// corrected E2, the unshifted Hylleraas value at those amplitudes.
+/// Sijrs's denominators are its `ε_r + ε_s − ε_i − ε_j`; at a shift, its
+/// slabs are read back one core orbital at a time and finished on the
+/// host. With [`Shift::None`] both are [`class_energy`]'s energy, bitwise.
+/// `ipea`, ε, adds the IPEA term to A before the solve (`super::ipea`,
+/// Sir's through the solve's K), the denominators λ_k + Δ_t A's
+/// eigenvalues there; at 0 nothing is added, and the run is the unshifted
+/// one, bitwise.
 ///
 /// # Errors
 /// [`class_energy`]'s.
@@ -1644,15 +1652,17 @@ pub(crate) fn tuple_delta(class: Class, (ec, ev): (&[f64], &[f64]), t: usize) ->
     }
 }
 
-/// `class`'s ± coordinates for the state `inputs` (the module's "The ±
-/// coordinates"), beside PC's [`ClassEnergy`] from the one walk, unshifted:
-/// [`class_energy`]'s answer, bitwise, and [`Paired`]. Srs's and Sij's
-/// U_± solve S_± and A_± over the walk's scratch, PC's solve with each in
-/// S's and A's place; Sijr's and Srsi's are PC's U over `√(1, 3)`, λ
-/// PC's; Sijrs's slabs are read back one core orbital at a time, as the
-/// shifted Sijrs is. The tenants are [`class_energy`]'s. At `ipea` ε the
-/// walk is [`shifted_class_energy`]'s at that IPEA, unshifted, and the ±
-/// blocks solve its A: each then carries ½ ε s_P on S_±'s diagonal
+/// Returns the ± coordinates of `class` for the state `inputs` (the
+/// module's "The ± coordinates").
+///
+/// They come beside PC's [`ClassEnergy`] from the one walk, unshifted:
+/// [`class_energy`]'s answer, bitwise, and [`Paired`]. Srs's and Sij's U_±
+/// solve S_± and A_± over the walk's scratch, PC's solve with each in S's
+/// and A's place; Sijr's and Srsi's are PC's U over `√(1, 3)`, λ PC's;
+/// Sijrs's slabs are read back one core orbital at a time, as the shifted
+/// Sijrs is. The tenants are [`class_energy`]'s. At `ipea` ε the walk is
+/// [`shifted_class_energy`]'s at that IPEA, unshifted, and the ± blocks
+/// solve its A: each then carries ½ ε s_P on S_±'s diagonal
 /// (`super::ipea`).
 ///
 /// # Errors

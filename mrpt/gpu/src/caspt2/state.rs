@@ -1,8 +1,10 @@
-//! The state-specific CASPT2 of every root of a reference on gpu0
-//! (`docs/caspt2.md`, "The state-specific result"): the body of
-//! `[caspt2]`, which wires the module's Fock, its canonicalization, the
-//! classes and the coupled solve with `fb-ci`'s RDMs root by root. Over the
-//! reference's `(h, B)` in its orbitals and its CI vectors:
+//! Runs the state-specific CASPT2 of every root of a reference on gpu0
+//! (`docs/caspt2.md`, "The state-specific result").
+//!
+//! It is the body of `[caspt2]`, which wires the module's Fock, its
+//! canonicalization, the classes and the coupled solve with `fb-ci`'s RDMs
+//! root by root. Over the reference's `(h, B)` in its orbitals and its CI
+//! vectors:
 //!
 //! Once, F^I = [`super::fock`] at γ = 0, over the whole core. Then per
 //! root r:

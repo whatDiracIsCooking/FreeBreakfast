@@ -1,7 +1,9 @@
-//! The strongly contracted classes' RDM-only intermediates, the port of
-//! `cpp-final:src/nevpt2/energy/energy.cpp`'s `make_*` ([`make`],
-//! [`Intermediate`]), and the einsum they and the classes' slab
-//! contractions are written in (`einsum`, `quadratic`).
+//! Builds the strongly contracted classes' RDM-only intermediates, and
+//! holds the einsum they are written in.
+//!
+//! The module is the port of `cpp-final:src/nevpt2/energy/energy.cpp`'s
+//! `make_*` ([`make`], [`Intermediate`]), and the einsum they and the
+//! classes' slab contractions are written in (`einsum`, `quadratic`).
 //!
 //! # The intermediates
 //!
@@ -492,10 +494,12 @@ fn rows_scratch(rows: &[Row], n_act: usize) -> Result<usize> {
     })
 }
 
-/// The intermediate `which` of the state `inputs`, `n_act` its active
-/// orbitals, into `out` on `gpu`'s stream: `out` zeroed, then each row of
-/// its table summed in by `einsum`. `built` holds the intermediates it
-/// reads (the module's table), each by name. Enqueue-only.
+/// Builds the intermediate `which` of the state `inputs`, `n_act` its
+/// active orbitals, into `out` on `gpu`'s stream.
+///
+/// `out` is zeroed, then each row of its table summed in by `einsum`.
+/// `built` holds the intermediates it reads (the module's table), each by
+/// name. Enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` under [`Intermediate::scratch`]'s, or an
@@ -519,13 +523,15 @@ pub fn make(
     build(gpu, which, n_act, (inputs, None), built, None, out, scratch)
 }
 
-/// The intermediate `which` of the pair `inputs` and `overlap` = ⟨I|J⟩,
-/// `inputs` the pair's transition RDMs (bra I) and `n_act` its active
-/// orbitals, into `out` on `gpu`'s stream: [`make`]'s rows, a row of δ
-/// alone at `overlap` times its scale and A3's first `A3_TRANSITION`
-/// (the module's "A transition"). `built` holds the intermediates
-/// it reads (the module's table), each of the same pair, by name. A Dyall
-/// block is then K^(I,J) = ⟨I|μ† [H_act, ν]|J⟩. Enqueue-only.
+/// Builds the intermediate `which` of the pair `inputs` and `overlap` =
+/// ⟨I|J⟩ into `out`, on `gpu`'s stream (the module's "A transition").
+///
+/// `inputs` is the pair's transition RDMs (bra I) and `n_act` its active
+/// orbitals. The rows are [`make`]'s rows, a row of δ alone at `overlap`
+/// times its scale and A3's first `A3_TRANSITION` (the module's "A
+/// transition"). `built` holds the intermediates it reads (the module's
+/// table), each of the same pair, by name. A Dyall block is then K^(I,J) =
+/// ⟨I|μ† [H_act, ν]|J⟩. Enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` under [`Intermediate::scratch`]'s, an
@@ -596,14 +602,16 @@ pub fn transition_derivative_scratch(chain: &[Intermediate], n_act: usize) -> Re
     })
 }
 
-/// The tangent of [`make_transition`] over `chain`, its intermediates in
-/// the order they are built (each after those it reads), along `along`, a
-/// direction of the pair's `inputs`: `made` holds their values laid one
-/// after another, [`make_transition`]'s, and `out` takes their tangents
-/// in the same layout. `along`'s `h1e`, `h2e`, RDMs, f3ca and f3ac are
-/// read; ⟨I|J⟩ is held, so a row of δ alone has none. Each row is
-/// multilinear in what it reads, so the tangent is exact: the row once a
-/// read operand, that operand along the direction. `scratch` holds
+/// Builds the tangent of [`make_transition`] over `chain` along `along`, a
+/// direction of the pair's `inputs`.
+///
+/// `chain` is its intermediates in the order they are built (each after
+/// those it reads); `made` holds their values laid one after another,
+/// [`make_transition`]'s, and `out` takes their tangents in the same
+/// layout. `along`'s `h1e`, `h2e`, RDMs, f3ca and f3ac are read; ⟨I|J⟩ is
+/// held, so a row of δ alone has none. Each row is multilinear in what it
+/// reads, so the tangent is exact: the row once a read operand, that
+/// operand along the direction. `scratch` holds
 /// [`transition_derivative_scratch`]'s doubles. Enqueue-only.
 ///
 /// # Errors
@@ -662,14 +670,16 @@ pub fn make_transition_tangent(
     Ok(())
 }
 
-/// The reverse of [`make_transition`] over `chain`, its intermediates in
-/// the order they are built, the last first: each row of each one's table
-/// over a transition against its bar in `made_bar`, onto `bars`' `h1e`,
-/// `h2e`, RDMs, f3ca and f3ac and the bars of the intermediates it reads.
-/// `made` holds their values, [`make_transition`]'s, and `made_bar` their
-/// bars, both laid one after another; `made_bar`'s are spent. ⟨I|J⟩ takes
-/// no bar, nor a row of δ alone. `scratch` holds
-/// [`transition_derivative_scratch`]'s doubles. Enqueue-only.
+/// Runs the reverse of [`make_transition`] over `chain`, its intermediates
+/// in the order they are built, the last first.
+///
+/// It runs each row of each one's table over a transition against its bar
+/// in `made_bar`, onto `bars`' `h1e`, `h2e`, RDMs, f3ca and f3ac and the
+/// bars of the intermediates it reads. `made` holds their values,
+/// [`make_transition`]'s, and `made_bar` their bars, both laid one after
+/// another; `made_bar`'s are spent. ⟨I|J⟩ takes no bar, nor a row of δ
+/// alone. `scratch` holds [`transition_derivative_scratch`]'s doubles.
+/// Enqueue-only.
 ///
 /// # Errors
 /// [`transition_derivative_scratch`]'s, or `scratch` under it, as
@@ -1028,16 +1038,17 @@ pub(crate) const F3AC_REVERSED: &[Row] = &[
     ("ipjt,srqiuj->pqrstu", &[H2e, Dm3], -1.0),
 ];
 
-/// The pair (J, I)'s f3ca and f3ac, as `fb_ci::rdm::trans_rdm3_f3` gives
-/// them, from (I, J)'s dm3, f3ca and f3ac over `n_act` active orbitals and
-/// the integrals `eri` they were built with, into `to`, on `gpu`'s stream:
-/// no pass over the determinants. For real vectors (J, I)'s f3ca is
-/// `Σ (ki|uj) ⟨I|E_ik E_jt E_sr E_qp|J⟩`; swapping `E_ik E_jt` makes the
-/// operator f3ac's, and moving it past `E_sr E_qp` leaves commutators of
-/// one excitation fewer, each `eri` contracted with (I, J)'s dm3: the
-/// rows of `F3CA_REVERSED` and, f3ac's from f3ca, `F3AC_REVERSED`.
-/// `delta` is the `n_act²` identity; `scratch` holds
-/// [`reversed_f3_scratch`]'s doubles. Enqueue-only.
+/// Builds the pair (J, I)'s f3ca and f3ac from (I, J)'s dm3, f3ca and f3ac
+/// into `to`, on `gpu`'s stream, with no pass over the determinants.
+///
+/// They are as `fb_ci::rdm::trans_rdm3_f3` gives them, over `n_act` active
+/// orbitals and the integrals `eri` the pair's were built with. For real
+/// vectors (J, I)'s f3ca is `Σ (ki|uj) ⟨I|E_ik E_jt E_sr E_qp|J⟩`;
+/// swapping `E_ik E_jt` makes the operator f3ac's, and moving it past
+/// `E_sr E_qp` leaves commutators of one excitation fewer, each `eri`
+/// contracted with (I, J)'s dm3: the rows of `F3CA_REVERSED` and, f3ac's
+/// from f3ca, `F3AC_REVERSED`. `delta` is the `n_act²` identity; `scratch`
+/// holds [`reversed_f3_scratch`]'s doubles. Enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` under its need; a zero's, a permute's or

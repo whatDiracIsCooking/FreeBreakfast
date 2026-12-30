@@ -1,7 +1,8 @@
-//! The couplings through f_ta (`docs/caspt2.md`, "The couplings"): the
-//! action of H0's active–virtual Fock block between two classes whose
-//! tuples differ by one virtual particle, each way, in the classes'
-//! orthonormal bases ([`sigma_ta`]).
+//! Holds the couplings through f_ta (`docs/caspt2.md`, "The couplings").
+//!
+//! They are the action of H0's active–virtual Fock block between two
+//! classes whose tuples differ by one virtual particle, each way, in the
+//! classes' orthonormal bases ([`sigma_ta`]).
 //!
 //! **The reduction** (`caspt2.tex`, "The couplings"). Of F̂_ta =
 //! Σ_ya f_ya (E_ya + E_ay), only E_ya maps the upper class (one virtual
@@ -302,10 +303,11 @@ fn delta_len(pair: TaPair, c: &Counts) -> usize {
     }
 }
 
-/// The device doubles of scratch [`sigma_ta`] takes for `pair` over
-/// `space`, the bases keeping `(m_lower, m_upper)` modes: the upper
-/// class's raw amplitudes, the lower's two or three times, Sr–Srs's δ
-/// factor, and the most a contraction takes.
+/// Returns the device doubles of scratch [`sigma_ta`] takes for `pair`
+/// over `space`, the bases keeping `(m_lower, m_upper)` modes.
+///
+/// They are the upper class's raw amplitudes, the lower's two or three
+/// times, Sr–Srs's δ factor, and the most a contraction takes.
 ///
 /// ```
 /// use fb_mrpt::caspt2::Space;
@@ -374,15 +376,17 @@ pub fn sigma_ta_scratch(
         + most.div_ceil(size_of::<f64>()))
 }
 
-/// The coupling of `pair` through f_ta `toward` one class (the module's
-/// page), added into `sigma`: from the other class's amplitudes `y`
-/// (tuples × its modes, PC's per-tuple order) over its basis, onto the
-/// target's tuples × modes, `σ += U_Pᵀ C^PQ U_Q y`. `metric` is the lower
-/// class's S, `d × d` row-major ([`super::classes::class_block`]'s), a
-/// paired one's (Sij's, Sijr's) its per-tuple S, which σ weighs over the
-/// exchange partner itself; `lower` and `upper` each class's basis U,
-/// `d × m` column-major, and its `m` (Sijrs's the 1 × 1 identity). On `gpu`'s stream over `scratch`
-/// ([`sigma_ta_scratch`]'s doubles), enqueue-only.
+/// Adds the coupling of `pair` through f_ta `toward` one class into
+/// `sigma` (the module's page).
+///
+/// It goes from the other class's amplitudes `y` (tuples × its modes, PC's
+/// per-tuple order) over its basis, onto the target's tuples × modes,
+/// `σ += U_Pᵀ C^PQ U_Q y`. `metric` is the lower class's S, `d × d`
+/// row-major ([`super::classes::class_block`]'s), a paired one's (Sij's,
+/// Sijr's) its per-tuple S, which σ weighs over the exchange partner
+/// itself; `lower` and `upper` each class's basis U, `d × m` column-major,
+/// and its `m` (Sijrs's the 1 × 1 identity). On `gpu`'s stream over
+/// `scratch` ([`sigma_ta_scratch`]'s doubles), enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` under [`sigma_ta_scratch`]'s, before

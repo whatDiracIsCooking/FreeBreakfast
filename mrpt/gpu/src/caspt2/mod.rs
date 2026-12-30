@@ -1,7 +1,9 @@
-//! The fully internally contracted DF-CASPT2 energy over a CASSCF's or a
-//! CASCI's orbitals and roots, density fitted over the SCF's `EriManager`
-//! and its aux set, on gpu0 (`docs/caspt2.md`), `docs/caspt2/caspt2.tex`
-//! its derivation. No `cpp-final` module is ported.
+//! Computes the fully internally contracted DF-CASPT2 energy over the
+//! orbitals and roots of a CASSCF or a CASCI.
+//!
+//! It is density fitted over the SCF's `EriManager` and its aux set, on
+//! gpu0 (`docs/caspt2.md`), `docs/caspt2/caspt2.tex` its derivation. No
+//! `cpp-final` module is ported.
 //!
 //! - **The Fock** ([`fock`]): the generalized Fock of a state's γ or of an
 //!   average's Σ_I w_I γ_I from `(h, B, γ)` in the MO basis, the core and
@@ -203,11 +205,13 @@ pub enum FockBlock {
     CoreVirtual,
 }
 
-/// The device doubles of scratch [`fock`] takes at a batch of `width` of
-/// f's rows (at least one): the Coulomb density (`n_aux`), the density
-/// over the occupied rows (`n_occ n_mo`) and the batch's `Y`
-/// (`width n_occ n_aux`), `n_occ` the whole core and the active
-/// orbitals. The pinned doubles are [`fock_host_len`]'s.
+/// Returns the device doubles of scratch [`fock`] takes at a batch of
+/// `width` of f's rows (at least one).
+///
+/// They are the Coulomb density (`n_aux`), the density over the occupied
+/// rows (`n_occ n_mo`) and the batch's `Y` (`width n_occ n_aux`), `n_occ`
+/// the whole core and the active orbitals. The pinned doubles are
+/// [`fock_host_len`]'s.
 ///
 /// ```
 /// use fb_mrpt::caspt2::{Space, fock_scratch};
@@ -229,13 +233,15 @@ pub fn fock_host_len(space: &Space) -> usize {
     (space.n_core() + space.counts.act) * space.n_mo()
 }
 
-/// The generalized Fock f of the active density `gamma` (`n_act²`, a
-/// state's γ or an average's, host) from `h` (`n_mo²`) and `b` (B,
-/// `[p][q][Q]` over every orbital) into `f` (`n_mo²`), on `gpu`'s stream
-/// (the module's "The Fock"): the exchange in batches of f's rows, the
-/// widest `scratch` holds ([`fock_scratch`]). The density goes up from
-/// `host` ([`fock_host_len`]'s doubles), whose upload's [`Pending`] is
-/// returned holding it; the rest is enqueue-only.
+/// Builds the generalized Fock f of the active density `gamma` from `h`
+/// and `b` into `f`, on `gpu`'s stream (the module's "The Fock").
+///
+/// `gamma` is `n_act²`, a state's γ or an average's, on the host; `h` is
+/// `n_mo²`, `b` is B, `[p][q][Q]` over every orbital, and `f` is `n_mo²`.
+/// The exchange runs in batches of f's rows, the widest `scratch` holds
+/// ([`fock_scratch`]). The density goes up from `host`
+/// ([`fock_host_len`]'s doubles), whose upload's [`Pending`] is returned
+/// holding it; the rest is enqueue-only.
 ///
 /// # Errors
 /// An enqueue's failure.
@@ -419,13 +425,14 @@ pub fn canonicalize_scratch(
     Ok(canonical::scratch_len(n_ao, dims, lwork)?.max(space.n_mo().pow(2)))
 }
 
-/// The core and the virtual orbitals made canonical over `fock`, f in the
-/// orbitals of `c` (`n_ao × n_mo` column-major), on `gpu`'s stream:
-/// [`canonical::canonicalize`] over the whole core leaves C R in `c` and R
-/// in `r`, and `out` (`n_mo²`) becomes `Rᵀ f R`, its core and virtual
-/// blocks diagonal. f_tu then comes down into `host` (at least
-/// `n_mo max(1, n_act)` doubles), and the energies and f_tu are returned,
-/// with `host` and `host_info` read.
+/// Makes the core and the virtual orbitals canonical over `fock`, f in the
+/// orbitals of `c`, on `gpu`'s stream.
+///
+/// `c` is `n_ao × n_mo` column-major: [`canonical::canonicalize`] over the
+/// whole core leaves C R in `c` and R in `r`, and `out` (`n_mo²`) becomes
+/// `Rᵀ f R`, its core and virtual blocks diagonal. f_tu then comes down
+/// into `host` (at least `n_mo max(1, n_act)` doubles), and the energies
+/// and f_tu are returned, with `host` and `host_info` read.
 ///
 /// # Errors
 /// An enqueue's or a read's failure; `canonicalize`'s `Numerical` for a
@@ -567,11 +574,12 @@ pub enum Refilling {
     Keep,
 }
 
-/// One state's arrays the classes read, each dense row-major on gpu0 but
-/// the canonical energies, which the host reads: the energy is a
-/// function of `(h, B, c)` through them, B through the MO blocks and the
-/// Fock, the CI vector through the RDMs (`docs/caspt2.md`, "What a
-/// gradient will read").
+/// Holds one state's arrays the classes read, each dense row-major on gpu0
+/// but the canonical energies, which the host reads.
+///
+/// The energy is a function of `(h, B, c)` through them, B through the MO
+/// blocks and the Fock, the CI vector through the RDMs (`docs/caspt2.md`,
+/// "What a gradient will read").
 #[derive(Clone, Copy)]
 pub struct Inputs<'a> {
     /// The orbital spaces.

@@ -1,11 +1,13 @@
-//! NEVPT2's two-electron integrals over density fitting, the port of
-//! `cpp-final:src/nevpt2/density_fitting`: the five MO blocks of the
-//! fitted B the classes read ([`mo_blocks`]), the active `h2e[t, u, v, w]
-//! = (tv|uw)` ([`h2e`]), and the ten external four-index blocks built
-//! **slab by slab** ([`slab`]), each over a batch of its batch axis, so no
-//! whole external block need exist on the device; and their adjoints onto
-//! Λ = ∂E/∂B for the gradient ([`h2e_adjoint`], [`slab_adjoint`],
-//! [`mo_blocks_adjoint`]; the module's "The adjoints").
+//! Builds NEVPT2's two-electron integrals over density fitting, the port
+//! of `cpp-final:src/nevpt2/density_fitting`.
+//!
+//! They are the five MO blocks of the fitted B the classes read
+//! ([`mo_blocks`]), the active `h2e[t, u, v, w] = (tv|uw)` ([`h2e`]), and
+//! the ten external four-index blocks built **slab by slab** ([`slab`]),
+//! each over a batch of its batch axis, so no whole external block need
+//! exist on the device; and their adjoints onto Λ = ∂E/∂B for the gradient
+//! ([`h2e_adjoint`], [`slab_adjoint`], [`mo_blocks_adjoint`]; the module's
+//! "The adjoints").
 //!
 //! `(pq|rs) = Σ_Q B_Q,pq B_Q,rs`, the metric already folded into B.
 //! **No `(Q|vv)` block**: no class has two virtuals in one charge
@@ -251,9 +253,11 @@ impl<T> MoBlocks<T> {
     }
 }
 
-/// Where [`slab`], [`slab_adjoint`], [`h2e`] and [`h2e_adjoint`], and the
-/// class walks that call them, read the MO blocks (the module's "The
-/// block source"): **resident**, a [`MoBlocks`] of device slices whole on
+/// Says where [`slab`], [`slab_adjoint`], [`h2e`] and [`h2e_adjoint`], and
+/// the class walks that call them, read the MO blocks (the module's "The
+/// block source").
+///
+/// A source is **resident**, a [`MoBlocks`] of device slices whole on
 /// gpu0, or **streamed**, a [`Streamed`], B_cv and B_vc on the host. Its
 /// methods take the block names [`LambdaTarget`]'s do, so the trait is the
 /// module's own to implement.
@@ -319,11 +323,13 @@ impl<D: DeviceSlice<f64>> BlockSource for MoBlocks<D> {
     }
 }
 
-/// A block on the host, `[x][y][Q]` at strides: element `(Q, x, y)` at
-/// `at + x strides[0] + y strides[1] + Q` of the doubles a [`Streamed`]'s
-/// [`BHost`] holds. The energy's B_cv is `[n_virt n_aux, n_aux]` from 0
-/// on, and its B_vc the same doubles at `[n_aux, n_virt n_aux]`; B over
-/// every orbital holds both at its corners at `[n_mo n_aux, n_aux]`.
+/// Locates a block on the host, `[x][y][Q]` at strides: element `(Q, x,
+/// y)` at `at + x strides[0] + y strides[1] + Q` of the doubles a
+/// [`Streamed`]'s [`BHost`] holds.
+///
+/// The energy's B_cv is `[n_virt n_aux, n_aux]` from 0 on, and its B_vc
+/// the same doubles at `[n_aux, n_virt n_aux]`; B over every orbital holds
+/// both at its corners at `[n_mo n_aux, n_aux]`.
 #[derive(Clone, Copy, Debug)]
 pub struct HostBlock {
     /// Element `(0, 0, 0)`'s offset.
@@ -347,8 +353,10 @@ pub enum BHost<'a, H> {
     Owned(&'a mut Option<H>),
 }
 
-/// The MO blocks with B_cv and B_vc on the host (the module's "The block
-/// source"): B_aa, B_ca and B_va whole on gpu0, and B_cv's and B_vc's rows
+/// Carries the MO blocks with B_cv and B_vc on the host (the module's "The
+/// block source").
+///
+/// It holds B_aa, B_ca and B_va whole on gpu0, and B_cv's and B_vc's rows
 /// uploaded a run at a time into two device slots through a pinned host
 /// end, each slot [`streamed_scratch`]'s doubles and the end as long. A
 /// slot that holds its block whole takes it whole, once, and keeps it. A
@@ -373,12 +381,14 @@ struct Stage<'a, H> {
     corners: Option<Part<'a, f64>>,
 }
 
-/// The doubles of each of a [`Streamed`]'s two device slots and of its
-/// pinned host end, and of a [`StreamedBars`]' the same at one seed (at
-/// k seeds each bar slot is a k-th of one, [`Streamed::runs_within`]'s
-/// cap), under the tile cap of `cap` bytes: B_cv whole where its bytes
-/// are under half the cap, so the two slots are one tile's, else the most
-/// aux rows under that half, never under one row of B_cv's or B_vc's.
+/// Returns the doubles of each of a [`Streamed`]'s two device slots and of
+/// its pinned host end.
+///
+/// A [`StreamedBars`]' are the same at one seed (at k seeds each bar slot
+/// is a k-th of one, [`Streamed::runs_within`]'s cap), under the tile cap
+/// of `cap` bytes: B_cv whole where its bytes are under half the cap, so
+/// the two slots are one tile's, else the most aux rows under that half,
+/// never under one row of B_cv's or B_vc's.
 ///
 /// ```
 /// use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
@@ -662,20 +672,23 @@ mod seat {
 }
 use seat::Mo;
 
-/// Where an adjoint adds its bars ([`h2e_adjoint`], [`slab_adjoint`], and
-/// the class walks backwards that call them; the module's "The
-/// adjoints"): **the whole Λ**, `(Λ, frozen)`, Λ `[p][q][Q]` over every
-/// orbital and the frozen orbitals before the correlated frame, each bar
-/// at its block's corner; or **the block bars**, a [`MoBlocks`] of device
-/// bars each its block's `[x][y][Q]` layout over the frame and
-/// [`Counts::lens`]' length, B_vc's its own, which [`mo_blocks_adjoint`]
-/// or [`mo_blocks_adjoint_rows`] then adds onto Λ; or **the streamed
-/// bars**, a [`StreamedBars`], B_cv's and B_vc's a run of rows at a time
-/// flushed onto Λ's rows ([`LambdaRows`]). A `&mut` of any is one too, so a walk lends
-/// its target on. Each element gets the same products in the same order
-/// every way, but for B_vc's as X, which the whole Λ adds at B_cv's corner
-/// in turn with B_cv's, and for a streamed slot that moves, whose flushes
-/// regroup the adds a walk makes onto an element.
+/// Says where an adjoint adds its bars: the whole Λ, the block bars or the
+/// streamed bars (the module's "The adjoints").
+///
+/// The adjoints are [`h2e_adjoint`], [`slab_adjoint`], and the class walks
+/// backwards that call them. A target is **the whole Λ**, `(Λ, frozen)`, Λ
+/// `[p][q][Q]` over every orbital and the frozen orbitals before the
+/// correlated frame, each bar at its block's corner; or **the block
+/// bars**, a [`MoBlocks`] of device bars each its block's `[x][y][Q]`
+/// layout over the frame and [`Counts::lens`]' length, B_vc's its own,
+/// which [`mo_blocks_adjoint`] or [`mo_blocks_adjoint_rows`] then adds
+/// onto Λ; or **the streamed bars**, a [`StreamedBars`], B_cv's and B_vc's
+/// a run of rows at a time flushed onto Λ's rows ([`LambdaRows`]). A
+/// `&mut` of any is one too, so a walk lends its target on. Each element
+/// gets the same products in the same order every way, but for B_vc's as
+/// X, which the whole Λ adds at B_cv's corner in turn with B_cv's, and for
+/// a streamed slot that moves, whose flushes regroup the adds a walk makes
+/// onto an element.
 ///
 /// ```
 /// use fb_core_gpu::budget::DeviceBuf;
@@ -778,14 +791,16 @@ impl<T: LambdaTarget> LambdaTarget for &mut T {
     }
 }
 
-/// Λ over every orbital by its orbital rows, `p` of `[p][q][Q]`, a row
-/// `n_mo n_aux` doubles and a run of rows contiguous in Λ
-/// (`docs/nevpt2_gradient.md`, "What it holds"): its leading rows on gpu0
-/// in up to two device pieces, rows `[0, k1)` and then `[k1, k1 + k2)`,
-/// and the rest on the host, in `host`'s rows from `k1 + k2` on. `host`
-/// is the whole Λ's length and offsets, its device rows' doubles never
-/// read or written, as a `Resident::Direct` buffer's. With no device
-/// piece it is the all-host Λ, a `&mut [f64]`'s.
+/// Holds Λ over every orbital by its orbital rows, some on gpu0 and the
+/// others on the host.
+///
+/// A row is `p` of `[p][q][Q]`, a row `n_mo n_aux` doubles and a run of
+/// rows contiguous in Λ (`docs/nevpt2_gradient.md`, "What it holds"): its
+/// leading rows on gpu0 in up to two device pieces, rows `[0, k1)` and
+/// then `[k1, k1 + k2)`, and the rest on the host, in `host`'s rows from
+/// `k1 + k2` on. `host` is the whole Λ's length and offsets, its device
+/// rows' doubles never read or written, as a `Resident::Direct` buffer's.
+/// With no device piece it is the all-host Λ, a `&mut [f64]`'s.
 ///
 /// ```
 /// use fb_mrpt::integrals::LambdaRows;
@@ -992,20 +1007,21 @@ pub(crate) fn meet(a: &Range<usize>, b: &Range<usize>) -> Range<usize> {
     start..a.end.min(b.end).max(start)
 }
 
-/// The walk's bars with B_cv's and B_vc's a run of their rows at a time
-/// (the module's "The adjoints"), a [`LambdaTarget`]: B_aa's, B_ca's and
-/// B_va's bars whole on gpu0, as a [`MoBlocks`] target holds them, and
-/// B_cv's and B_vc's each in a device slot over a run of the block's own
-/// first-orbital rows: every row where the slot holds the block, else as
-/// many as it holds from the first row a run opens. A run outside the
-/// slot's rows flushes the slot onto Λ's rows ([`LambdaRows`]: its
-/// device rows on gpu0, its host rows down through the host end), B_vc's
-/// onto B_cv's corner with its pair swapped back, and moves it there,
-/// zeroed; a run
-/// wider than the slot is refused. The flush adds, so a run returning to
-/// rows already flushed adds onto them again. [`Self::flush`] drains both
-/// slots, the owner's call after the walk; the resident bars stay the
-/// owner's to add onto Λ ([`mo_blocks_adjoint_rows`]).
+/// Carries the walk's bars with B_cv's and B_vc's a run of their rows at a
+/// time (the module's "The adjoints"), a [`LambdaTarget`].
+///
+/// It holds B_aa's, B_ca's and B_va's bars whole on gpu0, as a
+/// [`MoBlocks`] target holds them, and B_cv's and B_vc's each in a device
+/// slot over a run of the block's own first-orbital rows: every row where
+/// the slot holds the block, else as many as it holds from the first row a
+/// run opens. A run outside the slot's rows flushes the slot onto Λ's rows
+/// ([`LambdaRows`]: its device rows on gpu0, its host rows down through
+/// the host end), B_vc's onto B_cv's corner with its pair swapped back,
+/// and moves it there, zeroed; a run wider than the slot is refused. The
+/// flush adds, so a run returning to rows already flushed adds onto them
+/// again. [`Self::flush`] drains both slots, the owner's call after the
+/// walk; the resident bars stay the owner's to add onto Λ
+/// ([`mo_blocks_adjoint_rows`]).
 ///
 /// The source's runs fit a bar slot: each slot is [`streamed_scratch`]'s
 /// doubles at one seed, a k-th of them at k seeds, and the rows a
@@ -1416,21 +1432,24 @@ pub fn h2e_scratch(n_act: usize) -> usize {
     n_act.pow(4)
 }
 
-/// The `(device, host)` doubles of scratch [`mo_blocks`] takes beside the
-/// blocks: on gpu0 the active orbitals' transform against every orbital,
-/// `n_aux n_act (n_core + n_act + n_virt)`, which the active blocks are
-/// permuted out of; pinned, the larger of its and the core × virtual
-/// transform's slab, which `EriManager::transform` leaves on the host.
+/// Returns the `(device, host)` doubles of scratch [`mo_blocks`] takes
+/// beside the blocks.
+///
+/// On gpu0 the active orbitals' transform against every orbital, `n_aux
+/// n_act (n_core + n_act + n_virt)`, which the active blocks are permuted
+/// out of; pinned, the larger of its and the core × virtual transform's
+/// slab, which `EriManager::transform` leaves on the host.
 #[must_use]
 pub fn mo_blocks_scratch(counts: &Counts) -> (usize, usize) {
     let all = counts.aux * counts.act * (counts.core + counts.act + counts.virt);
     (all, all.max(counts.lens().cv))
 }
 
-/// The `(device, pinned)` bytes of the ERI buffer [`mo_blocks`]'s two
-/// transforms take at aux batches of one row: the larger of each of
-/// `EriManager::transform_least`'s, what the caller's plan hands
-/// `EriManager::new` as its `least`.
+/// Returns the `(device, pinned)` bytes of the ERI buffer [`mo_blocks`]'s
+/// two transforms take at aux batches of one row.
+///
+/// They are the larger of each of `EriManager::transform_least`'s, what
+/// the caller's plan hands `EriManager::new` as its `least`.
 #[must_use]
 pub fn mo_blocks_least(dims: &EriDims, counts: &Counts) -> (usize, usize) {
     let all = counts.core + counts.act + counts.virt;
@@ -1439,12 +1458,14 @@ pub fn mo_blocks_least(dims: &EriDims, counts: &Counts) -> (usize, usize) {
     (a.0.max(b.0), a.1.max(b.1))
 }
 
-/// The five MO blocks of the manager's B over the orbitals `c`, into
-/// `out` on gpu0: two `EriManager::transform`s, the active orbitals
-/// against every orbital and the core against the virtuals, each left in
-/// the host end `host` and uploaded, the first into `scratch`, out of
-/// which B_aa, B_ca and B_va are permuted, the second into B_cv, which is
-/// permuted into B_vc.
+/// Builds the five MO blocks of the manager's B over the orbitals `c` into
+/// `out`, on gpu0.
+///
+/// It runs two `EriManager::transform`s, the active orbitals against every
+/// orbital and the core against the virtuals, each left in the host end
+/// `host` and uploaded, the first into `scratch`, out of which B_aa, B_ca
+/// and B_va are permuted, the second into B_cv, which is permuted into
+/// B_vc.
 ///
 /// **B_cv and B_vc empty in `out`** leave B_cv on the host end alone,
 /// its first [`Counts::lens`]' `cv` doubles, `[i][a][Q]`, for a
@@ -1586,10 +1607,11 @@ fn transform_up(
     Ok(())
 }
 
-/// The active `h2e[t, u, v, w] = (tv|uw)`, physicist, `n_act⁴` doubles
-/// row-major, into the head of `out` on `gpu`'s stream: one gemm over
-/// B_aa × B_aa into `scratch`, [`h2e_scratch`]'s doubles, and a permute.
-/// Enqueue-only.
+/// Builds the active integrals `h2e[t, u, v, w] = (tv|uw)`, physicist,
+/// `n_act⁴` doubles row-major, into the head of `out` on `gpu`'s stream.
+///
+/// It is one gemm over B_aa × B_aa into `scratch`, [`h2e_scratch`]'s
+/// doubles, and a permute. Enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
@@ -1613,13 +1635,14 @@ pub fn h2e(
     build(gpu, counts, blocks, operands, 0..counts.act, out, scratch)
 }
 
-/// `block` over `range` of its [`ExtBlock::batch_axis`], into the head
-/// of `out` on `gpu`'s stream: `C[x, y, z, w] = Σ_Q X_Q,xy Y_Q,zw` over
-/// `x` in `range`, one gemm into `scratch` ([`ExtBlock::scratch`]'s
-/// doubles at `range.len()`), then a permute into the slab, its
-/// [`ExtBlock::shape`] with the batch axis `range.len()` long, row-major
-/// (none for Sijrs, which the gemm writes). An empty slab enqueues
-/// nothing. Enqueue-only.
+/// Builds the slab of `block` over `range` of its [`ExtBlock::batch_axis`]
+/// into the head of `out`, on `gpu`'s stream.
+///
+/// The slab is `C[x, y, z, w] = Σ_Q X_Q,xy Y_Q,zw` over `x` in `range`,
+/// one gemm into `scratch` ([`ExtBlock::scratch`]'s doubles at
+/// `range.len()`), then a permute into the slab, its [`ExtBlock::shape`]
+/// with the batch axis `range.len()` long, row-major (none for Sijrs,
+/// which the gemm writes). An empty slab enqueues nothing. Enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
@@ -1747,13 +1770,15 @@ fn build(
     permute(gpu, 1.0, (&part(scratch, 0, len), &from), 0.0, (out, &to))
 }
 
-/// Λ += the adjoint of [`h2e`] at `blocks`' B_aa for the bar `bar` on
-/// `h2e`, `n_act⁴` row-major, on `gpu`'s stream: the bar permuted back
-/// into `scratch` ([`h2e_scratch`]'s doubles), and two gemms onto B_aa's
-/// corner of Λ (the module's "The adjoints"), or onto B_aa's bar:
-/// `lambda` is the [`LambdaTarget`], the whole Λ and the frozen orbitals
-/// before the correlated frame `counts` counts, so the frame's Λ lands at
-/// the whole one's corner, or the block bars. Enqueue-only.
+/// Adds onto Λ the adjoint of [`h2e`] at `blocks`' B_aa for the bar `bar`
+/// on `h2e`, `n_act⁴` row-major, on `gpu`'s stream.
+///
+/// It is the bar permuted back into `scratch` ([`h2e_scratch`]'s doubles),
+/// and two gemms onto B_aa's corner of Λ (the module's "The adjoints"), or
+/// onto B_aa's bar: `lambda` is the [`LambdaTarget`], the whole Λ and the
+/// frozen orbitals before the correlated frame `counts` counts, so the
+/// frame's Λ lands at the whole one's corner, or the block bars.
+/// Enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
@@ -1791,15 +1816,16 @@ pub fn h2e_adjoint(
     )
 }
 
-/// Λ += the adjoint of [`slab`] at `blocks`' B for the bar `bar` on
-/// `block` over `range` of its batch axis, the slab's layout, on `gpu`'s
-/// stream: the bar permuted back into `scratch` ([`ExtBlock::scratch`]'s
-/// doubles at `range.len()`; none for Sijrs), and two gemms onto X's and
-/// Y's corners of Λ, both terms of the quadratic slab (the module's "The
-/// adjoints"), or onto their bars: `lambda` is the [`LambdaTarget`], the
-/// whole Λ and the frozen orbitals before the correlated frame `counts`
-/// counts, or the block bars. An empty slab or `n_aux = 0` adds nothing.
-/// Enqueue-only.
+/// Adds onto Λ the adjoint of [`slab`] at `blocks`' B for the bar `bar` on
+/// `block` over `range` of its batch axis, on `gpu`'s stream.
+///
+/// The bar is in the slab's layout. It is the bar permuted back into
+/// `scratch` ([`ExtBlock::scratch`]'s doubles at `range.len()`; none for
+/// Sijrs), and two gemms onto X's and Y's corners of Λ, both terms of the
+/// quadratic slab (the module's "The adjoints"), or onto their bars:
+/// `lambda` is the [`LambdaTarget`], the whole Λ and the frozen orbitals
+/// before the correlated frame `counts` counts, or the block bars. An
+/// empty slab or `n_aux = 0` adds nothing. Enqueue-only.
 ///
 /// # Errors
 /// `InvalidConfig` past the BLAS's 32-bit dispatch (the module's
@@ -2041,15 +2067,17 @@ fn from(slice: &mut impl DeviceSliceMut<f64>, offset: usize) -> PartMut<'_, f64>
     part_mut(slice, offset, len - offset)
 }
 
-/// Λ += the adjoint of the blocks' maps from B (the module's "The
-/// adjoints"), on `gpu`'s stream: `bars` the five blocks' bars, each its
-/// block's layout or empty, B_vc's onto B_cv's corner with its pair
-/// swapped back; `cc` B_cc's bar `[i][j][Q]` over the whole core, the
-/// frozen one's first, onto Λ's core–core corner; and `vv_diagonal` the
-/// bar on B_vv's diagonal, `[a][Q]`, onto Λ's. `lambda` is Λ and the
-/// frozen orbitals before the correlated frame `counts` counts, so the
-/// five blocks land at the frame's corners. An empty bar adds nothing.
-/// Enqueue-only. It is [`mo_blocks_adjoint_rows`] over every row.
+/// Adds onto Λ the adjoint of the blocks' maps from B (the module's "The
+/// adjoints"), on `gpu`'s stream.
+///
+/// `bars` is the five blocks' bars, each its block's layout or empty,
+/// B_vc's onto B_cv's corner with its pair swapped back; `cc` B_cc's bar
+/// `[i][j][Q]` over the whole core, the frozen one's first, onto Λ's
+/// core–core corner; and `vv_diagonal` the bar on B_vv's diagonal,
+/// `[a][Q]`, onto Λ's. `lambda` is Λ and the frozen orbitals before the
+/// correlated frame `counts` counts, so the five blocks land at the
+/// frame's corners. An empty bar adds nothing. Enqueue-only. It is
+/// [`mo_blocks_adjoint_rows`] over every row.
 ///
 /// # Errors
 /// A permute's failure.
@@ -2092,13 +2120,14 @@ pub fn mo_blocks_adjoint(
     )
 }
 
-/// [`mo_blocks_adjoint`] over the run `run` of Λ's rows alone: what of
-/// the bars falls in Λ's rows `p` in `run`, absolute over every orbital,
-/// added onto `rows`, those rows of Λ, `[p − run.start][q][Q]` over every
-/// `q`. So Λ is formed a run of rows at a time, from the block bars a
-/// walk added onto ([`LambdaTarget`]), and runs that tile every row add
-/// each element what the whole call adds. An empty run adds nothing.
-/// Enqueue-only.
+/// Runs [`mo_blocks_adjoint`] over the run `run` of Λ's rows alone.
+///
+/// It is what of the bars falls in Λ's rows `p` in `run`, absolute over
+/// every orbital, added onto `rows`, those rows of Λ, `[p −
+/// run.start][q][Q]` over every `q`. So Λ is formed a run of rows at a
+/// time, from the block bars a walk added onto ([`LambdaTarget`]), and
+/// runs that tile every row add each element what the whole call adds. An
+/// empty run adds nothing. Enqueue-only.
 ///
 /// # Errors
 /// A permute's failure.

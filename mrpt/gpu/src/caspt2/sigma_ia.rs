@@ -1,8 +1,9 @@
-//! The couplings through f_ia (`docs/caspt2.md`, "The couplings through
-//! f_ia"; `docs/caspt2/caspt2.tex`, "The couplings through f_ia"):
-//! Si–Sijr, Sr–Srsi and Sir–Sijrs, each pair's H0 block acting on one
-//! class's amplitudes into the other's σ, either way ([`sigma`]), over the
-//! scratch [`sigma_scratch`] sizes.
+//! Holds the couplings through f_ia (`docs/caspt2.md`, "The couplings
+//! through f_ia"; `docs/caspt2/caspt2.tex`, "The couplings through f_ia").
+//!
+//! They are Si–Sijr, Sr–Srsi and Sir–Sijrs, each pair's H0 block acting on
+//! one class's amplitudes into the other's σ, either way ([`sigma`]), over
+//! the scratch [`sigma_scratch`] sizes.
 //!
 //! **The amplitudes** of a class are `ClassEnergy`'s layout
 //! (`super::classes`): its tuples in PC's order, then `m` over U's
@@ -309,12 +310,14 @@ fn refuse(from: Class, to: Class) -> Result<(Class, bool)> {
     })
 }
 
-/// `σ_to += C^(to, from) y_from` for the state `inputs`, C the pair's H0
-/// block through f_ia (the module's), on `gpu`'s stream: `from` is a
-/// class, its U (`d × m` column-major, none for Sijrs) and its amplitudes,
-/// `to` a class, its U and its σ, each in the module's layout, over
-/// `scratch` ([`sigma_scratch`]'s doubles, or the same at the modes the
-/// two U hold). Enqueue-only; a class with no function or no mode adds
+/// Adds the coupling through f_ia of the pair's H0 block C, `C^(to, from)
+/// y_from`, onto `σ_to` for the state `inputs` (the module's), on `gpu`'s
+/// stream.
+///
+/// `from` is a class, its U (`d × m` column-major, none for Sijrs) and its
+/// amplitudes, `to` a class, its U and its σ, each in the module's layout,
+/// over `scratch` ([`sigma_scratch`]'s doubles, or the same at the modes
+/// the two U hold). Enqueue-only; a class with no function or no mode adds
 /// nothing.
 ///
 /// # Errors

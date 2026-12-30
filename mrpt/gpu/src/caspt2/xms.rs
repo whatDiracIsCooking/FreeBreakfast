@@ -79,12 +79,15 @@ pub fn model_dm1_len(roots: usize, n_act: usize) -> usize {
     triangle_len(roots) * n_act * n_act
 }
 
-/// Every γ^IJ of the `roots` vectors of `vectors`, each `rows` long in
-/// `layout` side by side, on `gpu`'s stream: `trans_rdm1` for each pair
-/// I ≤ J into `dm1` ([`model_dm1_len`]'s doubles), in `scratch`
+/// Builds every transition density γ^IJ of the `roots` vectors of
+/// `vectors`, each `rows` long in `layout` side by side, on `gpu`'s
+/// stream.
+///
+/// It runs `trans_rdm1` for each pair I ≤ J into `dm1`
+/// ([`model_dm1_len`]'s doubles), in `scratch`
 /// (`fb_ci::rdm::scratch_len`'s), read back through `host`
-/// ([`model_dm1_len`]'s). Returned on the host row-major
-/// `[I][J][t][u]`, `n² n_act²`, γ^JI = γ^IJᵀ, with `host` read.
+/// ([`model_dm1_len`]'s). Returned on the host row-major `[I][J][t][u]`,
+/// `n² n_act²`, γ^JI = γ^IJᵀ, with `host` read.
 ///
 /// # Errors
 /// A launch's, a gemv's, an enqueue's or the read's failure.
@@ -188,10 +191,11 @@ pub fn model_fock(canonical: &Canonical, dm1: &[f64], roots: usize) -> Vec<f64> 
         .collect()
 }
 
-/// The eigenvalues of the `roots × roots` symmetric `model_fock` ascending
-/// and U, row-major `U[J n + I]` = U_JI, by Jacobi on the host: U's
-/// columns are the eigenvectors in the eigenvalues' order, each signed so
-/// its largest-magnitude component is positive. Two eigenvalues within
+/// Returns the eigenvalues of the `roots × roots` symmetric `model_fock`
+/// ascending and U, row-major `U[J n + I]` = U_JI, by Jacobi on the host.
+///
+/// U's columns are the eigenvectors in the eigenvalues' order, each signed
+/// so its largest-magnitude component is positive. Two eigenvalues within
 /// 100 ε n of the largest in magnitude are refused, never rotated
 /// arbitrarily.
 ///
@@ -253,11 +257,13 @@ pub fn rotation(model_fock: &[f64], roots: usize) -> Result<(Vec<f64>, Vec<f64>)
     Ok((values, u))
 }
 
-/// The rotated roots |Ĩ⟩ = Σ_J |J⟩ U_JI into `rotated` from the `roots`
-/// vectors of `vectors`, each `rows` long side by side in any one layout,
-/// on `gpu`'s stream by one gemm: `u` ([`rotation`]'s) goes up through
-/// `host` (at least `roots²` doubles) into `u_dev`, and the upload's
-/// [`Pending`] is returned holding it; the rest is enqueue-only.
+/// Writes the rotated roots |Ĩ⟩ = Σ_J |J⟩ U_JI into `rotated` from the
+/// `roots` vectors of `vectors`, on `gpu`'s stream by one gemm.
+///
+/// Each vector is `rows` long, side by side in any one layout; `u`
+/// ([`rotation`]'s) goes up through `host` (at least `roots²` doubles)
+/// into `u_dev`, and the upload's [`Pending`] is returned holding it; the
+/// rest is enqueue-only.
 ///
 /// # Errors
 /// An enqueue's or the gemm's failure.
@@ -299,15 +305,17 @@ where
     Ok(up)
 }
 
-/// The `(device, pinned)` doubles of scratch [`couplings`] takes over
-/// `space` and `n_det` rows of `trans_rdm3`'s at `parity`, a vector's
-/// determinants or over a RAS space its extended space's, `lwork` syevd's
-/// work at every order up to the largest class basis: the pair's dm1,
-/// dm2 and dm3, the zeros and δ the entries' unread fields point at, Sr's,
-/// Si's and Sir's one-body rows in their fronts, and the most of
-/// `trans_rdm3`'s at a tile of one, the rows' contraction and PC's walks
-/// (`nevpt2::pc::class_energies_scratch` at [`Batch::Budget`]); pinned,
-/// δ and PC's. Nothing at no active orbital.
+/// Returns the `(device, pinned)` doubles of scratch [`couplings`] takes
+/// over `space` and `n_det` rows of `trans_rdm3`'s at `parity`.
+///
+/// `n_det` is a vector's determinants or over a RAS space its extended
+/// space's, and `lwork` syevd's work at every order up to the largest
+/// class basis. On the device: the pair's dm1, dm2 and dm3, the zeros and
+/// δ the entries' unread fields point at, Sr's, Si's and Sir's one-body
+/// rows in their fronts, and the most of `trans_rdm3`'s at a tile of one,
+/// the rows' contraction and PC's walks
+/// (`nevpt2::pc::class_energies_scratch` at [`Batch::Budget`]); pinned, δ
+/// and PC's. Nothing at no active orbital.
 ///
 /// ```
 /// use fb_ci::rdm::Parity;
@@ -352,12 +360,13 @@ fn unread(c: &Counts) -> usize {
     zeros_len(c).max(c.act.pow(6))
 }
 
-/// The coupling C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ of the rotated pair `vectors` (Ĩ then
-/// J̃, each `n_α n_β` in the full layout over `sets`, or over a RAS
-/// space, whose tables `sets`' α copy carries, the space's in block
-/// order, of `trans_rdm3`'s
-/// `parity`) against J̃'s solve `solution` ([`solve`](super::solve())'s),
-/// class by class in [`CLASSES`]' order, over `frame`, the one J̃ was
+/// Returns the coupling C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ of the rotated pair `vectors`
+/// against J̃'s solve `solution`, class by class in [`CLASSES`]' order.
+///
+/// `vectors` is Ĩ then J̃, each `n_α n_β` in the full layout over `sets`,
+/// or over a RAS space, whose tables `sets`' α copy carries, the space's
+/// in block order, of `trans_rdm3`'s `parity`; `solution` is
+/// [`solve`](super::solve())'s. It runs over `frame`, the one J̃ was
 /// solved in: its MO blocks, F^I and canonical energies, its RDMs, Fock
 /// and E0 not read (the module's "The couplings"). `scratch` and `host`
 /// hold [`couplings_scratch`]'s doubles at syevd's work over the classes'
@@ -578,11 +587,13 @@ pub struct EffectiveHamiltonian {
     pub original: Vec<f64>,
 }
 
-/// H_eff of the rotated states and its eigenpairs on the host, from
-/// `reference` R = ⟨I|H|J⟩ over the input roots (diag(E) over CASSCF or
-/// CASCI roots), [`rotation`]'s `u` and `couplings` C, `n²` row-major:
-/// C_IJ off the diagonal ([`couplings`]' sums) and each rotated state's
-/// [`Solution::e2`] on it. The eigensolve is `nevpt2::qd::heff`'s.
+/// Builds the effective Hamiltonian H_eff of the rotated states and
+/// returns it with its eigenpairs, on the host.
+///
+/// It is built from `reference` R = ⟨I|H|J⟩ over the input roots (diag(E)
+/// over CASSCF or CASCI roots), [`rotation`]'s `u` and `couplings` C, `n²`
+/// row-major: C_IJ off the diagonal ([`couplings`]' sums) and each rotated
+/// state's [`Solution::e2`] on it. The eigensolve is `nevpt2::qd::heff`'s.
 ///
 /// ```
 /// use fb_mrpt::caspt2::effective_hamiltonian;

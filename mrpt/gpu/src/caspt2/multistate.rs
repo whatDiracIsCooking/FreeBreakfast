@@ -1,8 +1,10 @@
-//! XMS, XDW and RMS of a reference's roots together on gpu0
-//! (`docs/caspt2.md`, "The multistate forms"): the body of `[caspt2]
-//! multistate`, [`super::state`]'s stages run once a rotated state
-//! over XMS's model space and [`super::xdw`]'s weights. Over the
-//! reference's `(h, B)` in its orbitals, its CI vectors and the weights:
+//! Runs XMS, XDW and RMS over a reference's roots together on gpu0
+//! (`docs/caspt2.md`, "The multistate forms").
+//!
+//! It is the body of `[caspt2] multistate`, [`super::state`]'s stages run
+//! once a rotated state over XMS's model space and [`super::xdw`]'s
+//! weights. Over the reference's `(h, B)` in its orbitals, its CI vectors
+//! and the weights:
 //!
 //! 1. F^I once; the roots' γ^IJ ([`super::model_dm1`]), the Fock of
 //!    their average at the reference's weights ([`super::average_dm1`]),
