@@ -15,7 +15,7 @@ use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::orbital_pairs::Pairs;
 
-use super::coordinates::{At, Cartesian, coordinates, stacks, to_cartesian};
+use super::coordinates::{At, Cartesian, Scratch, Stacks, coordinates, stacks, to_cartesian};
 use super::dynamic::Weights;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 use super::files::Nevpt2HessianResponseOutput;
@@ -196,32 +196,29 @@ pub(super) fn compute(
         theta: cp_t,
         w_dot: dynamic.as_ref().map(|d| &d.w_dot[..]),
     };
-    let mut found = stacks(
-        (manager, shared, aux),
-        held,
-        &mut walk,
-        &At {
-            f: &f,
-            pc: t.pc.is_some(),
-            point_mo,
-            strings,
-            vector,
-            qd: quasi.then_some((weights, casscf.energies())),
-        },
-        &cartesian,
-        (part(&q_t, 0, x * k), &pairs),
-        (run.each_mut(), chunk.each_mut()),
-        [
-            &mut h_dot,
-            &mut b_dot,
-            &mut kappa,
-            &mut kappa_nr,
-            &mut c_dot,
-            &mut lambda_q,
-        ],
-        &mut end,
-        &mut work,
-    )?;
+    let at = At {
+        manager,
+        shared,
+        aux,
+        pairs: &pairs,
+        f: &f,
+        pc: t.pc.is_some(),
+        point_mo,
+        strings,
+        vector,
+        qd: quasi.then_some((weights, casscf.energies())),
+    };
+    let tangent_scratch = Scratch::of(run.each_mut(), chunk.each_mut(), &mut end, &mut work);
+    let to_stacks = Stacks {
+        q_t: part(&q_t, 0, x * k),
+        h_dot: &mut h_dot,
+        b_dot: &mut b_dot,
+        kappa: &mut kappa,
+        kappa_nr: &mut kappa_nr,
+        c_dot: &mut c_dot,
+        lambda_q: &mut lambda_q,
+    };
+    let mut found = stacks(held, &mut walk, &at, &cartesian, tangent_scratch, to_stacks)?;
     let records = std::mem::take(&mut found.degenerate);
     let stacks = [&h_dot, &b_dot, &c_dot, &kappa, &kappa_nr];
     keep(held, &mut io, stacks, out, q_rows.rows())?;
