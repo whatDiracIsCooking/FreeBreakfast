@@ -31,6 +31,51 @@ use crate::{
 /// The most orbitals a string's `u64` spans, and so a sigma.
 pub(crate) const MAX_ORBITALS: usize = 64;
 
+/// What a sigma or a solver launch runs over: the orbitals, the two
+/// spins' device string sets and the layout of its vectors.
+#[derive(Clone, Copy)]
+pub(crate) struct Sector<'a> {
+    /// The orbitals the strings span.
+    pub(crate) n: usize,
+    /// The α strings' device copy, which carries a restricted space's tables.
+    pub(crate) alpha: &'a DeviceStringSet<'a>,
+    /// The β strings' device copy.
+    pub(crate) beta: &'a DeviceStringSet<'a>,
+    /// Whether the vectors are in the symmetric layout, the triangle's.
+    pub(crate) symmetric: bool,
+}
+
+/// Which of the α copy's two spaces a launch over a restricted space is
+/// over, 0 the space and 1 the extended space.
+#[derive(Clone, Copy)]
+pub(crate) struct Spaces {
+    /// The space of the rows the launch writes.
+    pub(crate) rows: usize,
+    /// The space of the vector the launch reads.
+    pub(crate) read: usize,
+}
+
+/// The rows `[begin, begin + count)` a gather fills.
+#[derive(Clone, Copy)]
+pub(crate) struct Rows {
+    /// The first row.
+    pub(crate) begin: usize,
+    /// How many rows.
+    pub(crate) count: usize,
+}
+
+/// A string block: strings `[first, first + count)` of one spin against
+/// every string of the other.
+#[derive(Clone, Copy)]
+pub(crate) struct Block {
+    /// Whether the block's strings are the β set's, else the α's.
+    pub(crate) beta_major: bool,
+    /// The block's first string.
+    pub(crate) first: usize,
+    /// The block's strings.
+    pub(crate) count: usize,
+}
+
 /// The rows of a vector over `alpha` and `beta`: every determinant, or with
 /// `symmetric` the triangle's `m (m + 1) / 2` of `alpha`'s `m` strings.
 pub(crate) fn rows(symmetric: bool, alpha: &DeviceStringSet, beta: &DeviceStringSet) -> usize {
@@ -58,15 +103,14 @@ pub(crate) fn rows_over(
     }
 }
 
-/// The tables of a launch whose rows are over space `rows` of `alpha`'s
-/// and whose vector is over space `read`, or a null pointer's for the
-/// plain layout.
+/// The tables of a launch over `space` of `alpha`'s, or a null pointer's
+/// for the plain layout.
 fn tables(
     alpha: &DeviceStringSet,
     beta: &DeviceStringSet,
-    space: Option<(usize, usize)>,
+    space: Option<Spaces>,
 ) -> Option<fb_ci_space> {
-    space.and_then(|(rows, read)| alpha.space(beta, rows, read))
+    space.and_then(|s| alpha.space(beta, s.rows, s.read))
 }
 
 /// A set's links a string: its lists' words over its strings.
@@ -89,41 +133,43 @@ pub(crate) fn string_count(set: &DeviceStringSet) -> i32 {
     set.strings().len() as i32
 }
 
-/// `D` of rows `[row_begin, row_begin + rows)` of the rows' space, from
-/// `c` over the read space (`space`, the module's; `None` both the plain
-/// layout), packed over the orbital pairs and added into `d`,
-/// `rows × triangle_len(n)` at leading dimension `rows` (`fb_ci_gather_d`).
-/// Enqueue-only.
+/// `D` of `rows` of the rows' space, from `c` over the read space
+/// (`space`, the module's; `None` both the plain layout), packed over the
+/// orbital pairs and added into `d`, `rows.count × triangle_len(n)` at
+/// leading dimension `rows.count` (`fb_ci_gather_d`). Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (a symmetric layout over two sets
 /// of different counts or over a space, rows past the vector's); a fault
 /// inside the kernel surfaces at the next sync.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(le!(1, of.n) && le!(of.n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    fits_i32!(row_begin.checked_add(row_count)),
+    fits_i32!(rows.begin.checked_add(rows.count)),
     "the rows' end fits a 32-bit index"
 )]
 #[requires(
-    le!(rows_over(symmetric, alpha, beta, space.map(|s| s.1)), c.len()),
+    le!(rows_over(of.symmetric, of.alpha, of.beta, space.map(|s| s.read)), c.len()),
     "c holds the vector"
 )]
-#[requires(le!(row_count * triangle_len(n), d.len()), "d holds the rows' D")]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[requires(le!(rows.count * triangle_len(of.n), d.len()), "d holds the rows' D")]
 #[track_caller]
 pub(crate) fn gather_d(
     gpu: &GpuResources,
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    symmetric: bool,
-    space: Option<(usize, usize)>,
-    (row_begin, row_count): (usize, usize),
+    of: Sector<'_>,
+    space: Option<Spaces>,
+    rows: Rows,
     scale_off_diagonal: bool,
     c: &impl DeviceSlice<f64>,
     d: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let d = write_address(d);
+    let Sector {
+        n,
+        alpha,
+        beta,
+        symmetric,
+    } = of;
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     let tables = tables(alpha, beta, space);
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
@@ -132,7 +178,7 @@ pub(crate) fn gather_d(
         clippy::cast_possible_wrap,
         reason = "gather_d's contracts"
     )]
-    let (n, row_begin, row_count) = (n as i32, row_begin as i32, row_count as i32);
+    let (n, row_begin, row_count) = (n as i32, rows.begin as i32, rows.count as i32);
     // SAFETY: `c` holds the vector's rows over the two sets' counts, or
     // over the read space's dimension, and `d` the rows' D (the
     // contracts); each table holds its count's lists, and the kernel skips
@@ -173,28 +219,29 @@ pub(crate) fn gather_d(
 /// The launch's failure, or its refusal (a symmetric layout over two sets
 /// of different counts or over a space); a fault inside the kernel
 /// surfaces at the next sync.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(le!(1, of.n) && le!(of.n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    fits_i32!(rows_over(symmetric, alpha, beta, space.map(|s| s.0))),
+    fits_i32!(rows_over(of.symmetric, of.alpha, of.beta, space.map(|s| s.rows))),
     "the rows fit a 32-bit index"
 )]
 #[requires(
-    le!(rows_over(symmetric, alpha, beta, space.map(|s| s.0)), c.len())
-        && le!(rows_over(symmetric, alpha, beta, space.map(|s| s.0)), sigma.len()),
+    le!(rows_over(of.symmetric, of.alpha, of.beta, space.map(|s| s.rows)), c.len())
+        && le!(rows_over(of.symmetric, of.alpha, of.beta, space.map(|s| s.rows)), sigma.len()),
     "c and sigma hold the vector"
 )]
 #[requires(
-    le!(rows_over(symmetric, alpha, beta, space.map(|s| s.1)) * (triangle_len(n) + 1), g.len()),
+    le!(
+        rows_over(of.symmetric, of.alpha, of.beta, space.map(|s| s.read))
+            * (triangle_len(of.n) + 1),
+        g.len()
+    ),
     "g holds every row's G"
 )]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn sigma_from_g(
     gpu: &GpuResources,
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    symmetric: bool,
-    space: Option<(usize, usize)>,
+    of: Sector<'_>,
+    space: Option<Spaces>,
     e_core: f64,
     c: &impl DeviceSlice<f64>,
     g: &impl DeviceSlice<f64>,
@@ -202,6 +249,12 @@ pub(crate) fn sigma_from_g(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let sigma = write_address(sigma);
+    let Sector {
+        n,
+        alpha,
+        beta,
+        symmetric,
+    } = of;
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     let tables = tables(alpha, beta, space);
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
@@ -237,51 +290,50 @@ pub(crate) fn sigma_from_g(
     launch_status("fb_ci_sigma_from_g", launch)
 }
 
-/// The rows of a string block of `count` strings of the β set with
-/// `beta_major`, else of the α, against every string of the other.
-pub(crate) fn block_rows(
-    alpha: &DeviceStringSet,
-    beta: &DeviceStringSet,
-    beta_major: bool,
-    count: usize,
-) -> usize {
-    let minor = if beta_major { alpha } else { beta };
-    count * minor.strings().len()
+/// The rows of the string block `block` over `alpha` and `beta`: its
+/// strings against every string of the other spin.
+fn block_rows(alpha: &DeviceStringSet, beta: &DeviceStringSet, block: Block) -> usize {
+    let minor = if block.beta_major { alpha } else { beta };
+    block.count * minor.strings().len()
 }
 
-/// `D` of rows `[row_begin, row_begin + rows)` of the string block
-/// `(first, count)` (the module's), from `c` over the plain layout, packed
-/// over the orbital pairs and added into `d`, `rows × triangle_len(n)` at leading
-/// dimension `rows` (`fb_ci_gather_d_strings`). In the symmetric layout a
-/// block row is a determinant of the unpacked vector and D is unscaled.
-/// Enqueue-only.
+/// `D` of `rows` of the string block `block` (the module's), from `c`
+/// over the plain layout, packed over the orbital pairs and added into
+/// `d`, `rows.count × triangle_len(n)` at leading dimension `rows.count`
+/// (`fb_ci_gather_d_strings`). In the symmetric layout a block row is a
+/// determinant of the unpacked vector and D is unscaled. Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (a block past its spin's strings,
 /// rows past the block's, a symmetric layout over two sets of different
 /// counts or by β blocks); a fault inside the kernel surfaces at the next
 /// sync.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(le!(1, of.n) && le!(of.n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    fits_i32!(first.checked_add(count)) && fits_i32!(row_begin.checked_add(row_count)),
+    fits_i32!(block.first.checked_add(block.count))
+        && fits_i32!(rows.begin.checked_add(rows.count)),
     "the block's and the rows' ends fit a 32-bit index"
 )]
-#[requires(le!(rows(symmetric, alpha, beta), c.len()), "c holds the vector")]
-#[requires(le!(row_count * triangle_len(n), d.len()), "d holds the rows' D")]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[requires(le!(self::rows(of.symmetric, of.alpha, of.beta), c.len()), "c holds the vector")]
+#[requires(le!(rows.count * triangle_len(of.n), d.len()), "d holds the rows' D")]
 #[track_caller]
 pub(crate) fn gather_d_strings(
     gpu: &GpuResources,
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    (symmetric, beta_major): (bool, bool),
-    (first, count): (usize, usize),
-    (row_begin, row_count): (usize, usize),
+    of: Sector<'_>,
+    block: Block,
+    rows: Rows,
     c: &impl DeviceSlice<f64>,
     d: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let d = write_address(d);
+    let Sector {
+        n,
+        alpha,
+        beta,
+        symmetric,
+    } = of;
+    let beta_major = block.beta_major;
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     #[expect(
         clippy::cast_possible_truncation,
@@ -290,10 +342,10 @@ pub(crate) fn gather_d_strings(
     )]
     let (n, first, count, row_begin, row_count) = (
         n as i32,
-        first as i32,
-        count as i32,
-        row_begin as i32,
-        row_count as i32,
+        block.first as i32,
+        block.count as i32,
+        rows.begin as i32,
+        rows.count as i32,
     );
     // SAFETY: `c` holds the vector's rows over the two sets' counts and
     // `d` the rows' D (the contracts); the kernel refuses a block or rows
@@ -324,36 +376,35 @@ pub(crate) fn gather_d_strings(
     launch_status("fb_ci_gather_d_strings", launch)
 }
 
-/// Add to `sigma` what the G of the string block `(first, count)` (the
-/// module's) serves, `g` its rows `× (triangle_len(n) + 1)` at leading dimension
-/// its rows (`fb_ci_sigma_from_g_strings`): `sigma` zero before the first
+/// Add to `sigma` what the G of the string block `block` (the module's)
+/// serves, `g` its rows `× (triangle_len(n) + 1)` at leading dimension its
+/// rows (`fb_ci_sigma_from_g_strings`): `sigma` zero before the first
 /// block, σ of `c` once every block of the layout's passes has added.
 /// Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (as [`gather_d_strings`]'s); a fault
 /// inside the kernel surfaces at the next sync.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(le!(1, of.n) && le!(of.n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    fits_i32!(first.checked_add(count)) && fits_i32!(rows(symmetric, alpha, beta)),
+    fits_i32!(block.first.checked_add(block.count))
+        && fits_i32!(rows(of.symmetric, of.alpha, of.beta)),
     "the block's end and the rows fit a 32-bit index"
 )]
 #[requires(
-    le!(rows(symmetric, alpha, beta), c.len()) && le!(rows(symmetric, alpha, beta), sigma.len()),
+    le!(rows(of.symmetric, of.alpha, of.beta), c.len())
+        && le!(rows(of.symmetric, of.alpha, of.beta), sigma.len()),
     "c and sigma hold the vector"
 )]
 #[requires(
-    le!(block_rows(alpha, beta, beta_major, count) * (triangle_len(n) + 1), g.len()),
+    le!(block_rows(of.alpha, of.beta, block) * (triangle_len(of.n) + 1), g.len()),
     "g holds the block's G"
 )]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn sigma_from_g_strings(
     gpu: &GpuResources,
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    (symmetric, beta_major): (bool, bool),
-    (first, count): (usize, usize),
+    of: Sector<'_>,
+    block: Block,
     e_core: f64,
     c: &impl DeviceSlice<f64>,
     g: &impl DeviceSlice<f64>,
@@ -361,13 +412,20 @@ pub(crate) fn sigma_from_g_strings(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let sigma = write_address(sigma);
+    let Sector {
+        n,
+        alpha,
+        beta,
+        symmetric,
+    } = of;
+    let beta_major = block.beta_major;
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,
         reason = "sigma_from_g_strings's contracts"
     )]
-    let (n, first, count) = (n as i32, first as i32, count as i32);
+    let (n, first, count) = (n as i32, block.first as i32, block.count as i32);
     // SAFETY: `c` and `sigma` hold the vector's rows over the two sets'
     // counts and `g` the block's rows of G (the contracts); the kernel
     // refuses a block past its spin's strings, so a G row it reads, the
@@ -398,24 +456,27 @@ pub(crate) fn sigma_from_g_strings(
     launch_status("fb_ci_sigma_from_g_strings", launch)
 }
 
-/// diag(H) of every determinant over `alpha` and `beta`, or of the
-/// space's (`space`, 0 alone), into `diagonal`, from `terms`, `n + 2 n²`
-/// doubles (`fb_ci_diagonal`). Enqueue-only.
+/// diag(H) of every determinant over `of`'s sets, or of the space's
+/// (`space`, 0 alone), into `diagonal`, from `terms`, `n + 2 n²` doubles
+/// (`fb_ci_diagonal`): the full layout's, `of.symmetric` not read.
+/// Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure; a fault inside the kernel surfaces at the next
 /// sync.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
-#[requires(le!(n + 2 * n * n, terms.len()), "terms holds h_ii, (ii|jj) and (ij|ji)")]
+#[requires(le!(1, of.n) && le!(of.n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    le!(rows_over(false, alpha, beta, space), diagonal.len()),
+    le!(of.n + 2 * of.n * of.n, terms.len()),
+    "terms holds h_ii, (ii|jj) and (ij|ji)"
+)]
+#[requires(
+    le!(rows_over(false, of.alpha, of.beta, space), diagonal.len()),
     "diagonal holds every determinant"
 )]
 #[track_caller]
 pub(crate) fn diagonal(
     gpu: &GpuResources,
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    of: Sector<'_>,
     space: Option<usize>,
     e_core: f64,
     terms: &impl DeviceSlice<f64>,
@@ -423,8 +484,9 @@ pub(crate) fn diagonal(
 ) -> Status {
     let _current = ScopedDevice::new(gpu.physical());
     let diagonal = write_address(diagonal);
+    let Sector { n, alpha, beta, .. } = of;
     let (strings_a, strings_b) = (alpha.strings(), beta.strings());
-    let tables = tables(alpha, beta, space.map(|k| (k, k)));
+    let tables = tables(alpha, beta, space.map(|k| Spaces { rows: k, read: k }));
     let at = tables.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
     #[expect(
         clippy::cast_possible_truncation,

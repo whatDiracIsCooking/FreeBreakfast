@@ -369,15 +369,34 @@ fn scratch_doubles(n: usize, rows: usize) -> usize {
     rows * (triangle_len(n) + 1) + chunk(n, rows) * triangle_len(n)
 }
 
+/// One pass of string blocks over a product's rows.
+#[derive(Clone, Copy)]
+struct Pass {
+    /// Whether the pass's blocks are of β strings, else of α.
+    beta_major: bool,
+    /// The strings of the blocks' spin.
+    major: usize,
+    /// The strings of the other spin.
+    minor: usize,
+}
+
 /// The string-block passes of a product in `layout` over sets of `shape`,
-/// each `(beta_major, major, minor)`, its blocks' spin's strings and the
-/// other's: the full layout's α blocks then β blocks, the symmetric one's
-/// blocks of its one set.
-fn passes(shape: [(usize, usize); 2], layout: Layout) -> ([(bool, usize, usize); 2], usize) {
+/// and how many of the two there are: the full layout's α blocks then β
+/// blocks, the symmetric one's blocks of its one set.
+fn passes(shape: [(usize, usize); 2], layout: Layout) -> ([Pass; 2], usize) {
     let [(m_a, _), (m_b, _)] = shape;
-    let alpha = (false, m_a, m_b);
+    let alpha = Pass {
+        beta_major: false,
+        major: m_a,
+        minor: m_b,
+    };
+    let beta = Pass {
+        beta_major: true,
+        major: m_b,
+        minor: m_a,
+    };
     match layout {
-        Layout::Full => ([alpha, (true, m_b, m_a)], 2),
+        Layout::Full => ([alpha, beta], 2),
         Layout::Symmetric => ([alpha; 2], 1),
     }
 }
@@ -389,15 +408,23 @@ fn block_doubles(n: usize, shape: [(usize, usize); 2], layout: Layout, strings: 
     let (passes, count) = passes(shape, layout);
     passes[..count]
         .iter()
-        .map(|&(_, major, minor)| scratch_doubles(n, strings.clamp(1, major) * minor))
+        .map(|pass| scratch_doubles(n, strings.clamp(1, pass.major) * pass.minor))
         .fold(0, usize::max)
 }
 
 /// The most strings, at most `major`, whose block of `minor` rows a string
 /// has its G and D within `len` doubles; 0 when not one string's does.
-fn block_width(n: usize, (major, minor): (usize, usize), len: usize) -> usize {
+fn block_width(n: usize, major: usize, minor: usize, len: usize) -> usize {
     // scratch_doubles grows with the rows.
     widest_in(0, major, |w| scratch_doubles(n, w * minor) <= len).unwrap_or(0)
+}
+
+/// The two sets' device copies and the layout a product runs over.
+#[derive(Clone, Copy)]
+struct Sets<'a> {
+    alpha: &'a DeviceStringSet<'a>,
+    beta: &'a DeviceStringSet<'a>,
+    layout: Layout,
 }
 
 /// σ = Hc, diag(H) and the 1-RDM on one GPU, over two string sets'
@@ -449,9 +476,19 @@ impl Sigma<'_> {
     }
 
     /// Which of the α copy's spaces a launch's rows and read vector are
-    /// over, `(rows, read)`, or `None` for the plain layout.
-    pub(crate) fn over(&self, rows: usize, read: usize) -> Option<(usize, usize)> {
-        self.space.map(|_| (rows, read))
+    /// over, or `None` for the plain layout.
+    pub(crate) fn over(&self, rows: usize, read: usize) -> Option<launch::Spaces> {
+        self.space.map(|_| launch::Spaces { rows, read })
+    }
+
+    /// What a launch over `sets` runs over.
+    fn sector<'a>(&self, sets: Sets<'a>) -> launch::Sector<'a> {
+        launch::Sector {
+            n: self.n,
+            alpha: sets.alpha,
+            beta: sets.beta,
+            symmetric: sets.layout == Layout::Symmetric,
+        }
     }
 
     /// Enqueue on `stream` the upload of an H over these strings, written
@@ -565,7 +602,12 @@ impl Sigma<'_> {
         y: &mut impl DeviceSliceMut<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        self.shifted_by(gpu, (alpha, beta), layout, (x, y), scratch, |_| 0.0)
+        let sets = Sets {
+            alpha,
+            beta,
+            layout,
+        };
+        self.shifted_by(gpu, sets, x, y, scratch, |_| 0.0)
     }
 
     /// [`Sigma::apply`] less a constant a vector, `Y_j = (H − shifts[j])
@@ -621,7 +663,12 @@ impl Sigma<'_> {
         scratch: &mut impl DeviceSliceMut<f64>,
         shifts: &[f64],
     ) -> Status {
-        self.shifted_by(gpu, (alpha, beta), layout, (x, y), scratch, |j| shifts[j])
+        let sets = Sets {
+            alpha,
+            beta,
+            layout,
+        };
+        self.shifted_by(gpu, sets, x, y, scratch, |j| shifts[j])
     }
 
     /// [`Sigma::apply`]'s and [`Sigma::apply_shifted`]'s body, vector j
@@ -629,19 +676,19 @@ impl Sigma<'_> {
     fn shifted_by(
         &self,
         gpu: &GpuResources,
-        (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-        layout: Layout,
-        (x, y): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
+        sets: Sets<'_>,
+        x: &impl DeviceSlice<f64>,
+        y: &mut impl DeviceSliceMut<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
         shift: impl Fn(usize) -> f64,
     ) -> Status {
-        let symmetric = layout == Layout::Symmetric;
+        let of = self.sector(sets);
         let (n, p) = (self.n, triangle_len(self.n));
         // The vector's rows, and G's and D's: the extended space's over a
         // restricted one, else the same.
-        let [rows, extended] = rows(self.shape, self.space, layout);
+        let [rows, extended] = rows(self.shape, self.space, sets.layout);
         if scratch.len() < scratch_doubles(n, extended) {
-            return self.blocked(gpu, (alpha, beta), layout, (x, y), scratch, shift);
+            return self.blocked(gpu, sets, x, y, scratch, shift);
         }
         let chunk = chunk(n, extended);
         let contraction = part(&self.table, 0, p * (p + 1));
@@ -659,17 +706,8 @@ impl Sigma<'_> {
                 let count = chunk.min(extended - begin);
                 let mut dc = part_mut(&mut d, 0, count * p);
                 gpu.stream().zero(&mut dc)?;
-                launch::gather_d(
-                    gpu,
-                    n,
-                    (alpha, beta),
-                    symmetric,
-                    self.over(1, 0),
-                    (begin, count),
-                    false,
-                    &xj,
-                    &mut dc,
-                )?;
+                let filled = launch::Rows { begin, count };
+                launch::gather_d(gpu, of, self.over(1, 0), filled, false, &xj, &mut dc)?;
                 // G's rows [begin, begin + count) of every column, at
                 // leading dimension `extended`.
                 let mut gc = part_mut(&mut g, begin, extended * p + count);
@@ -695,17 +733,8 @@ impl Sigma<'_> {
                     ldg,
                 )?;
             }
-            launch::sigma_from_g(
-                gpu,
-                n,
-                (alpha, beta),
-                symmetric,
-                self.over(0, 1),
-                self.e_core - shift(j),
-                &xj,
-                &g,
-                &mut yj,
-            )?;
+            let e_core = self.e_core - shift(j);
+            launch::sigma_from_g(gpu, of, self.over(0, 1), e_core, &xj, &g, &mut yj)?;
         }
         Ok(())
     }
@@ -716,12 +745,13 @@ impl Sigma<'_> {
     fn blocked(
         &self,
         gpu: &GpuResources,
-        (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-        layout: Layout,
-        (x, y): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
+        sets: Sets<'_>,
+        x: &impl DeviceSlice<f64>,
+        y: &mut impl DeviceSliceMut<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
         shift: impl Fn(usize) -> f64,
     ) -> Status {
+        let layout = sets.layout;
         if self.space.is_some() {
             return Err(Error::unsupported(format!(
                 "ci sigma: a restricted space's G is not blocked, and {} doubles of scratch \
@@ -730,14 +760,14 @@ impl Sigma<'_> {
                 self.scratch_len(layout)
             )));
         }
-        let symmetric = layout == Layout::Symmetric;
+        let of = self.sector(sets);
         let (n, p) = (self.n, triangle_len(self.n));
         let rows = self.dim(layout);
         let (passes, count) = passes(self.shape, layout);
         let passes = &passes[..count];
         let mut widths = [0; 2];
-        for (width, &(_, major, minor)) in widths.iter_mut().zip(passes) {
-            *width = block_width(n, (major, minor), scratch.len());
+        for (width, pass) in widths.iter_mut().zip(passes) {
+            *width = block_width(n, pass.major, pass.minor, scratch.len());
             if *width == 0 {
                 return Err(Error::unsupported(format!(
                     "ci sigma: {} doubles of scratch are under one string's block, {}",
@@ -757,26 +787,23 @@ impl Sigma<'_> {
             let xj = part(x, j * rows, rows);
             let mut yj = part_mut(y, j * rows, rows);
             gpu.stream().zero(&mut yj)?;
-            for (&(beta_major, major, minor), &width) in passes.iter().zip(&widths) {
-                for first in (0..major).step_by(width) {
-                    let strings = width.min(major - first);
-                    let block = strings * minor;
+            for (pass, &width) in passes.iter().zip(&widths) {
+                for first in (0..pass.major).step_by(width) {
+                    let strings = width.min(pass.major - first);
+                    let block = strings * pass.minor;
+                    let string_block = launch::Block {
+                        beta_major: pass.beta_major,
+                        first,
+                        count: strings,
+                    };
                     let chunk = chunk(n, block);
                     let (mut g, mut d) = split_at_mut(scratch, block * (p + 1));
                     for begin in (0..block).step_by(chunk) {
                         let count = chunk.min(block - begin);
                         let mut dc = part_mut(&mut d, 0, count * p);
                         gpu.stream().zero(&mut dc)?;
-                        launch::gather_d_strings(
-                            gpu,
-                            n,
-                            (alpha, beta),
-                            (symmetric, beta_major),
-                            (first, strings),
-                            (begin, count),
-                            &xj,
-                            &mut dc,
-                        )?;
+                        let filled = launch::Rows { begin, count };
+                        launch::gather_d_strings(gpu, of, string_block, filled, &xj, &mut dc)?;
                         // The block's G rows [begin, begin + count) of every
                         // column, at leading dimension `block`.
                         let mut gc = part_mut(&mut g, begin, block * p + count);
@@ -802,17 +829,8 @@ impl Sigma<'_> {
                             ldg,
                         )?;
                     }
-                    launch::sigma_from_g_strings(
-                        gpu,
-                        n,
-                        (alpha, beta),
-                        (symmetric, beta_major),
-                        (first, strings),
-                        self.e_core - shift(j),
-                        &xj,
-                        &g,
-                        &mut yj,
-                    )?;
+                    let e_core = self.e_core - shift(j);
+                    launch::sigma_from_g_strings(gpu, of, string_block, e_core, &xj, &g, &mut yj)?;
                 }
             }
         }
@@ -846,16 +864,13 @@ impl Sigma<'_> {
     ) -> Status {
         let p = triangle_len(self.n);
         let terms = part(&self.table, p * (p + 1), self.n * (1 + 2 * self.n));
-        let over = self.over(0, 0).map(|(rows, _)| rows);
-        launch::diagonal(
-            gpu,
-            self.n,
-            (alpha, beta),
-            over,
-            self.e_core,
-            &terms,
-            diagonal,
-        )
+        let of = self.sector(Sets {
+            alpha,
+            beta,
+            layout: Layout::Full,
+        });
+        let over = self.over(0, 0).map(|space| space.rows);
+        launch::diagonal(gpu, of, over, self.e_core, &terms, diagonal)
     }
 
     /// The spin-summed 1-RDM `γ_tu = ⟨c|E_tu|c⟩` of the one vector `c`, of
@@ -908,7 +923,11 @@ impl Sigma<'_> {
         gamma: &mut impl DeviceSliceMut<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        let symmetric = layout == Layout::Symmetric;
+        let of = self.sector(Sets {
+            alpha,
+            beta,
+            layout,
+        });
         let (n, p) = (self.n, triangle_len(self.n));
         let [rows, extended] = rows(self.shape, self.space, layout);
         // A chunk of D as wide as the scratch holds, which whole is
@@ -928,17 +947,8 @@ impl Sigma<'_> {
             let count = chunk.min(rows - begin);
             let mut dc = part_mut(&mut d, 0, count * p);
             gpu.stream().zero(&mut dc)?;
-            launch::gather_d(
-                gpu,
-                n,
-                (alpha, beta),
-                symmetric,
-                self.over(0, 0),
-                (begin, count),
-                true,
-                c,
-                &mut dc,
-            )?;
+            let filled = launch::Rows { begin, count };
+            launch::gather_d(gpu, of, self.over(0, 0), filled, true, c, &mut dc)?;
             let beta_sum = if begin == 0 { 0.0 } else { 1.0 };
             #[expect(
                 clippy::cast_possible_truncation,
