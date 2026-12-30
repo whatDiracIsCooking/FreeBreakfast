@@ -1,4 +1,5 @@
-//! Lists `hessian_response`'s files, the step's registry entry.
+//! Lists `hessian_response`'s files and writes its report line, the bodies
+//! of the step's registry entry.
 //!
 //! **Its files** (`docs/step_files.md`, "Files"), off by default, written
 //! at the step's end when it writes, each under a temporary name then
@@ -55,18 +56,15 @@
 //! `tolerance` and `max_iterations` only bound the solve; the cubic's
 //! request adds its two files beside the rest.
 
-use fb_core_gpu::flow::Step;
 use fb_scf::hessian_response::columns;
 use serde_json::json;
 
 use super::record::{MOMENTS, RECORD, Record};
-use super::{DIPOLE, HessianResponseOutput, HessianResponseStep, kept, options};
+use super::{DIPOLE, HessianResponseOutput, HessianResponseStep, kept};
 use crate::bus::{Config, Dims, Shared};
 use crate::files::{File, HostArray, read_back};
-use crate::steps::Entry;
 #[cfg(doc)]
 use crate::steps::hessian::ResponseRequest;
-use crate::steps::mo_store::{self, MoStoreStep};
 
 /// `hessian_response.json` and the arrays' files, each in C order as the
 /// `Output` holds it (the module doc's "Its files"): the seven of every
@@ -74,56 +72,49 @@ use crate::steps::mo_store::{self, MoStoreStep};
 /// readers' request keeps the stacks; and S^x and `F^[x]` whole, kept
 /// where it asks the first-order Fock matrix, S^x's file the first of the
 /// stacks' where those are kept instead.
-impl Entry for HessianResponseStep {
-    type Options = options::HessianResponseTable;
-    const TABLE: &'static str = "scf.response";
-    fn files(config: &Config, dims: &Dims) -> Vec<File<HessianResponseOutput>> {
-        let mut files = Vec::from([record_file()]);
-        files.extend(
-            named_shapes(config, dims)
-                .into_iter()
-                .zip(host_arrays())
-                .map(|((name, shape), (a, kept))| {
-                    let file = File::host(name, shape, true, a);
-                    match kept {
-                        Some(held) => file.kept(held),
-                        None => file,
-                    }
-                }),
-        );
-        files
-    }
+pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<HessianResponseOutput>> {
+    let mut files = Vec::from([record_file()]);
+    files.extend(
+        named_shapes(config, dims)
+            .into_iter()
+            .zip(host_arrays())
+            .map(|((name, shape), (a, kept))| {
+                let file = File::host(name, shape, true, a);
+                match kept {
+                    Some(held) => file.kept(held),
+                    None => file,
+                }
+            }),
+    );
+    files
+}
 
-    /// The MO store where its options ask for it ([`mo_store::wanted`]).
-    fn requests(shared: &Shared) -> Vec<&'static str> {
-        let wanted = mo_store::wanted(&shared.config);
-        Vec::from_iter(wanted.then_some(MoStoreStep::NAME))
-    }
-
-    fn lines(out: &HessianResponseOutput, shared: &Shared) -> Vec<String> {
-        let largest = out.residuals.iter().fold(0.0_f64, |m, r| m.max(*r));
-        Vec::from([format!(
-            "hessian_response: {} coordinates in batches of {} atoms, CPHF in blocks of {} \
-             coordinates at most {} sweeps a block ({} fp32), largest residual {largest:.2e}, {} \
-             J/K calls{}{}",
-            3 * shared.dims.n_atom,
-            out.atoms,
-            out.block,
-            out.sweeps,
-            out.fp32_sweeps,
-            out.passes,
-            if out.store.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    ", {} products over an explicit orbital Hessian of {} bytes",
-                    out.products,
-                    8 * out.store.len()
-                )
-            },
-            kept::line(shared, out.inner_outer)
-        )])
-    }
+/// The step's report line: the batches, the CPHF's blocks and sweeps, the
+/// largest residual, the J/K calls, and what the triangle and the kept
+/// exchange add.
+pub(super) fn lines(out: &HessianResponseOutput, shared: &Shared) -> Vec<String> {
+    let largest = out.residuals.iter().fold(0.0_f64, |m, r| m.max(*r));
+    Vec::from([format!(
+        "hessian_response: {} coordinates in batches of {} atoms, CPHF in blocks of {} \
+         coordinates at most {} sweeps a block ({} fp32), largest residual {largest:.2e}, {} \
+         J/K calls{}{}",
+        3 * shared.dims.n_atom,
+        out.atoms,
+        out.block,
+        out.sweeps,
+        out.fp32_sweeps,
+        out.passes,
+        if out.store.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ", {} products over an explicit orbital Hessian of {} bytes",
+                out.products,
+                8 * out.store.len()
+            )
+        },
+        kept::line(shared, out.inner_outer)
+    )])
 }
 
 /// The step's `Output`, as the list's accessors name it.
