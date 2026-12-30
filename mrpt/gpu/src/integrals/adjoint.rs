@@ -204,7 +204,7 @@ fn reverse(
 
     // Over each run of X's rows and tile of Y's (Y's whole where it is
     // resident): C̄'s block there, at C̄'s leading dimension, from `at`.
-    for (xr, zr) in tiles(blocks, counts, (x, y), &range, nz) {
+    for (xr, zr) in tiles(blocks, counts, x, y, &range, nz) {
         let at = (xr.start - range.start) * run + zr.start * nw;
         let tx = dispatch("n_b", xr.len())?;
         let txy = dispatch("n_b n_y", xr.len() * ny)?;
