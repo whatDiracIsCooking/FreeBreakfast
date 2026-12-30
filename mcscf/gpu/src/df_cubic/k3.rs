@@ -8,8 +8,8 @@
 //! ```
 //!
 //! into one `(3 n_atom)³` accumulator at `(x 3 n_atom + y) 3 n_atom + z`,
-//! hartree/bohr³. ⟨I^(xyz), 𝔡⟩ is [`explicit::build`] over the gradient's
-//! store, its Coulomb pairs and W_PQ, and [`explicit::Tenants::fit`], the
+//! hartree/bohr³. ⟨I^(xyz), 𝔡⟩ is [`explicit::build`](crate::cubic::explicit::build) over the gradient's
+//! store, its Coulomb pairs and W_PQ, and [`explicit::Tenants::fit`](crate::cubic::explicit::Tenants::fit), the
 //! store along the fit; the rest is [`exyz::Tenants::build`](crate::cubic::exyz::Tenants::build)'s five
 //! pieces. What it reads of `df_hessian`'s body ([`crate::df_hessian::BodyOut`])
 //! is the store and its partner, W_PQ, D and F\[I^(x)\]
@@ -35,11 +35,11 @@
 //! "A state average's root") is the module's sum at the base `𝔡_b = (γ_I +
 //! γ_T, Γ_I + Γ_T, ω)`, z_c's transition RDMs added, plus z_o's share, the
 //! same sum's derivative along C → C (1 + ε K) at the average's RDMs:
-//! [`explicit::Tenants::rotated`] and [`exyz::Tenants::rotated`](crate::cubic::exyz::Tenants::rotated). Nothing
+//! [`explicit::Tenants::rotated`](crate::cubic::explicit::Tenants::rotated) and [`exyz::Tenants::rotated`](crate::cubic::exyz::Tenants::rotated). Nothing
 //! of `df_hessian`'s body is read there but F\[I^(x)\]: at a state
 //! average's root its store is not written, and its W_PQ, D and W carry
 //! z_o's share. So the base's store, its partner and W_PQ are formed again
-//! at C ([`gradient::store`], [`EriManager::fit`] and the pairs' weight)
+//! at C ([`gradient::store`](crate::gradient::store), [`EriManager::fit`] and the pairs' weight)
 //! and D is `ω D_c + D_a`; F at the average is formed as at the base, with
 //! its derivative along K, L′_Q = Kᵀ L_Q + L_Q K and h′ = Kᵀ h_MO + h_MO K:
 //!
@@ -53,25 +53,21 @@ use fb_basis::molecule::Molecule;
 use fb_core::error_handling::Status;
 use fb_core::{eq, fits_i32};
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, Part};
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
 use fb_integrals_host::pool::HostPool;
 
-use crate::cubic::explicit;
-use crate::cubic::exyz::Connection;
 use crate::df_hessian::FirstDerivatives;
-use crate::exy::occupied_rdms;
-use crate::gradient::{self, whole};
-use crate::{OP_N, OP_T, as_i32, derivative, home};
+use crate::{as_i32, derivative};
 
 mod fock;
 mod spans;
+mod stages;
 
-use fock::generalized;
 pub use spans::K3Spans;
 use spans::{AverageSpans, Shape};
+use stages::{Base, Carved, Narrow, Rest, Run};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
@@ -253,12 +249,17 @@ pub fn k3(
     into: &mut [f64],
 ) -> Status {
     body(
-        manager,
-        dims,
-        held,
-        (spans, scratch),
-        (pool, first),
-        (input, None),
+        Entry {
+            manager,
+            dims,
+            held,
+            spans,
+            scratch,
+            pool,
+            first,
+            input,
+            average: None,
+        },
         coordinates,
         into,
     )
@@ -333,12 +334,17 @@ pub fn k3_averaged(
     into: &mut [f64],
 ) -> Status {
     body(
-        manager,
-        dims,
-        held,
-        (spans, scratch),
-        (pool, first),
-        (input, Some(average)),
+        Entry {
+            manager,
+            dims,
+            held,
+            spans,
+            scratch,
+            pool,
+            first,
+            input,
+            average: Some(average),
+        },
         coordinates,
         into,
     )
@@ -396,421 +402,104 @@ impl<'s, 'z> Averaged<'s, 'z> {
     }
 }
 
-/// [`k3`] and, with `average`, [`k3_averaged`].
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the manager, the guards, the lease and its spans, the host's derivatives, \
-              the inputs and the accumulator"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the inputs, then the passes in order"
-)]
+/// What the two entries hand [`body`]: the manager and its guards, the
+/// lease and its spans, the host's derivatives, the inputs and z's share.
+struct Entry<'p, 'h, 's, 'i, 'z> {
+    manager: &'p EriManager,
+    dims: &'p EriDims,
+    held: &'p mut Held<'h>,
+    spans: K3Spans,
+    scratch: &'s Lease<'s>,
+    pool: &'p HostPool,
+    first: &'p dyn FirstDerivatives,
+    input: &'p K3Inputs<'i>,
+    average: Option<&'z K3Average<'z>>,
+}
+
+/// [`k3`] and, with z's share, [`k3_averaged`]: the tenants carved, then
+/// the stages 0 to 9 in order.
 #[track_caller]
 fn body(
-    manager: &EriManager,
-    dims: &EriDims,
-    held: &mut Held<'_>,
-    (spans, scratch): (K3Spans, &Lease<'_>),
-    (pool, first): (&HostPool, &dyn FirstDerivatives),
-    (input, average): (&K3Inputs<'_>, Option<&K3Average<'_>>),
+    entry: Entry<'_, '_, '_, '_, '_>,
     coordinates: impl Iterator<Item = usize> + Clone,
     into: &mut [f64],
 ) -> Status {
+    let Entry {
+        manager,
+        dims,
+        held,
+        spans,
+        scratch,
+        pool,
+        first,
+        input,
+        average,
+    } = entry;
     EriManager::cubic_reach(dims)?;
     EriManager::derivatives_reach(dims)?;
-    let K3Inputs {
-        basis: bases,
-        molecule,
-        h_c: (h, c),
-        metric,
-        rdms: (gamma_i, gamma2_i, omega),
-        store: (store_i, partner_i),
-        w_pq: w_pq_i,
-        densities,
-        fock_x: fock_x_i,
-    } = *input;
-    let Shape {
-        n,
-        m,
-        nc,
-        a,
-        q,
-        atoms,
-        most,
-    } = spans.shape;
-    let (o, n3, nn, mm) = (nc + a, 3 * atoms, n * n, m * m);
-    let (ni, mi, nci, ai) = (as_i32(n)?, as_i32(m)?, as_i32(nc)?, as_i32(a)?);
-    let dev = |span| scratch.device(GPU0, span);
-    let pin = |span| scratch.pinned(GPU0, span);
-    let (mut m1, mut d_core, mut d_act) = (dev(spans.m1), dev(spans.d_core), dev(spans.d_act));
-    let (mut gamma_d, mut half, mut fock) = (dev(spans.gamma), dev(spans.half), dev(spans.fock));
-    let (mut h_mo, mut d_occ, mut gamma_occ) =
-        (dev(spans.h_mo), dev(spans.d_occ), dev(spans.gamma_occ));
-    let (mut l_occ, mut g) = (dev(spans.l_occ), dev(spans.g));
-    let (mut factor, mut h_x, mut tau, mut w_x) = (
-        dev(spans.factor),
-        dev(spans.h_x),
-        dev(spans.tau),
-        dev(spans.w_x),
-    );
-    let (mut h_m1, mut h_sx) = (pin(spans.h_m1), pin(spans.h_sx));
-    let (mut h_hx, mut h_vx) = (pin(spans.h_hx), pin(spans.h_vx));
-    let (mut h_vectors, mut io, mut h_factor) =
-        (pin(spans.h_vectors), pin(spans.h_io), pin(spans.h_factor));
-    let (mut h_d_occ, mut h_gamma_occ) = (Some(pin(spans.h_d_occ)), Some(pin(spans.h_gamma_occ)));
-    let mut h_raw = pin(spans.h_raw);
-    let (mut term, mut pieces) = (pin(spans.h_term), pin(spans.h_pieces));
-    let (basis, _) = bases;
-    let mut cubic = ResidentScratch::new(scratch, spans.cubic_past);
-    let mut pass = ResidentScratch::new(scratch, spans.pass_past);
-    let mut records = ResidentScratch::new(scratch, spans.records_past);
-    let mut explicit_t = spans.explicit.carve(scratch);
-    let mut connection = spans.connection.carve(scratch);
+    let shape = spans.shape;
+    let Shape { n, m, nc, a, .. } = shape;
+    let narrow = Narrow {
+        ni: as_i32(n)?,
+        mi: as_i32(m)?,
+        nci: as_i32(nc)?,
+        ai: as_i32(a)?,
+    };
+    let (mut carved, rest) = Carved::carve(spans, scratch);
+    let Rest {
+        mut h_m1,
+        io,
+        h_factor,
+        walk,
+        average: average_spans,
+    } = rest;
     let (mut average, mut base) = match average {
         Some(z) => {
-            let s = spans
-                .average
-                .expect("the spans were laid out by K3Spans::averaged");
+            let s = average_spans.expect("the spans were laid out by K3Spans::averaged");
             let (t, base) = Averaged::carve(s, scratch, z);
             (Some(t), Some(base))
         }
         None => (None, None),
     };
+    let mut run = Run {
+        manager,
+        dims,
+        held,
+        pool,
+        first,
+        input,
+        shape,
+        narrow,
+    };
 
     // 0. At a state average's root the base: root I's RDMs and z_c's
     //    transition RDMs, and F[I^(x)] at their sum.
-    if let (Some(t), Some([rdms, fx])) = (average.as_ref(), base.as_mut()) {
-        let (g, g2) = rdms.split_at_mut(a * a);
-        for ((to, x), y) in g.iter_mut().zip(gamma_i).zip(t.z.transition.0) {
-            *to = x + y;
-        }
-        for ((to, x), y) in g2.iter_mut().zip(gamma2_i).zip(t.z.transition.1) {
-            *to = x + y;
-        }
-        let sum = fx.iter_mut().zip(fock_x_i);
-        for ((to, x), y) in sum.zip(t.z.fock_x_transition) {
-            *to = x + y;
-        }
+    if let (Some(t), Some(sums)) = (average.as_ref(), base.as_mut()) {
+        stages::base_sums(input, a, t.z, sums);
     }
-    let (gamma, gamma2, fock_x): (&[f64], &[f64], &[f64]) = match base.as_ref() {
-        Some([rdms, fx]) => {
-            let (g, g2) = rdms.split_at(a * a);
-            (g, &g2[..a.pow(4)], &fx[..])
-        }
-        None => (gamma_i, gamma2_i, fock_x_i),
-    };
+    let base = Base::of(input, base.as_ref(), a);
 
     // 1. On the host, M¹ and every coordinate's S^x.
-    pool.install(|| first.metric_and_overlap(&mut h_m1, &mut h_sx));
+    pool.install(|| first.metric_and_overlap(&mut h_m1, &mut carved.h_sx));
 
-    // 2. On gpu0, M¹ up; D_c, D_a, and at a state average's root D = ω
-    //    D_c + D_a read back.
-    {
-        let gpu = held.gpu(GPU0);
-        turn_read!(gpu.stream().upload(&mut whole(&mut m1), h_m1)?)?;
-        let c_core = part(&c, 0, n * nc);
-        let c_act = part(&c, n * nc, n * a);
-        let mut dc = whole(&mut d_core);
-        if nc == 0 {
-            gpu.stream().zero(&mut dc)?;
-        } else {
-            gpu.gemm(
-                OP_N, OP_T, ni, ni, nci, 2.0, &c_core, ni, &c_core, ni, 0.0, &mut dc, ni,
-            )?;
-        }
-        io[..a * a].copy_from_slice(gamma);
-        turn_read!(gpu.stream().upload(&mut whole(&mut gamma_d), io)?)?;
-        let mut na = part_mut(&mut half, 0, n * a);
-        gpu.gemm(
-            OP_N, OP_N, ni, ai, ai, 1.0, &c_act, ni, &gamma_d, ai, 0.0, &mut na, ni,
-        )?;
-        gpu.gemm(
-            OP_N,
-            OP_T,
-            ni,
-            ni,
-            ai,
-            1.0,
-            &part(&na, 0, n * a),
-            ni,
-            &c_act,
-            ni,
-            0.0,
-            &mut whole(&mut d_act),
-            ni,
-        )?;
-        if let Some(t) = average.as_mut() {
-            gpu.geam(
-                OP_N,
-                OP_N,
-                ni,
-                ni,
-                omega,
-                &d_core,
-                ni,
-                1.0,
-                &d_act,
-                ni,
-                &mut whole(&mut t.d_sum),
-                ni,
-            )?;
-            let home = home(&mut t.h_density, "density's");
-            t.h_density = Some(turn_read!(gpu.stream().download(home, &t.d_sum)?)?);
-        }
-    }
-
-    // 3. The pairs' fitted vectors, d_c, d_a and v = ω d_c + d_a.
-    let (dc, da) = (part(&d_core, 0, nn), part(&d_act, 0, nn));
-    {
-        let (d_c, rest) = h_vectors.split_at_mut(q);
-        let (d_a, v) = rest.split_at_mut(q);
-        manager.coulomb_vector(dims, basis, held, dc, d_c)?;
-        manager.coulomb_vector(dims, basis, held, da, d_a)?;
-        for ((v, c), d) in v.iter_mut().zip(d_c.iter()).zip(d_a.iter()) {
-            *v = omega * c + d;
-        }
-    }
-    let (d_c, d_a, v) = (&h_vectors[..q], &h_vectors[q..2 * q], &h_vectors[2 * q..]);
-    let coulomb: [CoulombPair<'_>; PAIRS] = [(v, dc), (d_c, da)];
-
-    // 4. At a state average's root the base's store, its partner and W_PQ
-    //    formed again: S⁰ and B over (C_occ, C_occ), the fit, and the
-    //    pairs' weight.
-    let c_occ = part(&c, 0, n * o);
+    stages::densities(
+        &mut run,
+        &mut carved,
+        average.as_mut(),
+        h_m1,
+        io,
+        base.gamma,
+    )?;
+    stages::fitted_vectors(&mut run, &mut carved)?;
     if let Some(t) = average.as_mut() {
-        gradient::store(
-            manager,
-            (dims, basis),
-            held,
-            c_occ,
-            (nc, a),
-            (gamma, gamma2, omega),
-            (&mut t.h_store, &mut t.h_partner),
-        )?;
-        manager.fit(
-            dims,
-            held,
-            &mut t.fit,
-            usize::MAX,
-            (None, &mut t.h_store),
-            (None, &t.h_partner),
-            &mut t.h_w,
-        )?;
-        gradient::add_coulomb_weight(&mut t.h_w, q, &[(v, d_c), (d_c, d_a)]);
+        stages::base_store(&mut run, &carved, t, &base)?;
     }
-    let (store, partner, w_pq, density): (&[f64], &[f64], &[f64], &[f64]) = match average.as_ref() {
-        Some(t) => (
-            &t.h_store,
-            &t.h_partner,
-            &t.h_w,
-            &t.h_density.as_ref().expect("D is home")[..nn],
-        ),
-        None => (store_i, partner_i, w_pq_i, &densities[..nn]),
-    };
-
-    // 5. ⟨I^(xyz), 𝔡⟩ at fixed fits, then the store along the fit.
-    explicit::build(
-        manager,
-        (dims, bases, molecule),
-        (held, pool),
-        &mut cubic,
-        (Store::new(store, c_occ, c_occ, -1.0), &coulomb),
-        (density, w_pq, omega),
-        (into, &mut term),
-    )?;
-    let m1 = part(&m1, 0, 3 * q * q);
-    explicit_t.fit(
-        manager,
-        (dims, bases),
-        (held, pool),
-        (&mut pass, &mut records),
-        (c_occ, nc),
-        (dc, da),
-        (gamma, gamma2, omega),
-        (metric, m1),
-        partner,
-        into,
-    )?;
-
-    // 6. L over (C, C), and h^(z) and W^z a run of atoms at a time.
-    manager.transform(dims, basis, held, (c, m), (c, m), (None, &mut h_factor))?;
-    turn_read!(
-        held.gpu(GPU0)
-            .stream()
-            .upload(&mut whole(&mut factor), h_factor)?
-    )?;
-    let mut walk = spans.derivative.carve(scratch);
-    for start in (0..atoms).step_by(most) {
-        let run = start..(start + most).min(atoms);
-        let (x0, w) = (3 * run.start, 3 * run.len());
-        let (hx, vx) = (&mut h_hx[..w * nn], &mut h_vx[..w * nn]);
-        pool.install(|| first.core(&run, hx, vx));
-        walk.integrals(
-            manager,
-            (dims, bases),
-            held,
-            run,
-            (&h_sx[x0 * nn..(x0 + w) * nn], &h_hx[..w * nn]),
-            m1,
-            c,
-            (
-                &mut part_mut(&mut h_x, x0 * mm, w * mm),
-                &mut part_mut(&mut tau, 0, w * mm),
-                &mut part_mut(&mut w_x, x0 * q * mm, w * q * mm),
-            ),
-        )?;
-    }
-    let l = part(&factor, 0, q * mm);
-
-    // 7. F at the density, and at a state average's root F and F′ at the
-    //    average, from L and h_MO = Cᵀ h C (the module's).
-    {
-        let gpu = held.gpu(GPU0);
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
-            mi,
-            ni,
-            1.0,
-            &h,
-            ni,
-            &c,
-            ni,
-            0.0,
-            &mut whole(&mut half),
-            ni,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            mi,
-            mi,
-            ni,
-            1.0,
-            &c,
-            ni,
-            &half,
-            ni,
-            0.0,
-            &mut whole(&mut h_mo),
-            mi,
-        )?;
-        let at_average = average.as_ref().map(|t| (t.z.rdms, 1.0, true));
-        let at_density = ((gamma, gamma2), omega, false);
-        for (rdms, omega, averaged) in std::iter::once(at_density).chain(at_average) {
-            let (mut d, mut g_h) = (
-                home(&mut h_d_occ, "occupied D's"),
-                home(&mut h_gamma_occ, "occupied Γ's"),
-            );
-            occupied_rdms(
-                (nc, a),
-                (rdms.0, rdms.1, omega),
-                (&mut d, &mut g_h, &mut h_raw),
-            );
-            h_d_occ = Some(turn_read!(gpu.stream().upload(&mut whole(&mut d_occ), d)?)?);
-            h_gamma_occ = Some(turn_read!(
-                gpu.stream().upload(&mut whole(&mut gamma_occ), g_h)?
-            )?);
-            let read = fock::Read {
-                factor: l,
-                h_mo: part(&h_mo, 0, mm),
-                d_occ: part(&d_occ, 0, o * o),
-                gamma_occ: part(&gamma_occ, 0, o.pow(4)),
-            };
-            let work = fock::Work {
-                l_occ: &mut whole(&mut l_occ),
-                g: &mut whole(&mut g),
-            };
-            let extents = fock::Extents { q, m, o };
-            match average.as_mut().filter(|_| averaged) {
-                Some(t) => generalized(
-                    gpu,
-                    extents,
-                    read,
-                    work,
-                    &mut whole(&mut t.fock),
-                    Some(fock::Along {
-                        kappa: t.z.kappa,
-                        y: &mut whole(&mut t.y),
-                        g_k: &mut whole(&mut t.g_k),
-                        work: &mut whole(&mut t.work),
-                        work_k: &mut whole(&mut t.work_k),
-                        fock_k: &mut whole(&mut t.fock_k),
-                    }),
-                )?,
-                None => generalized(gpu, extents, read, work, &mut whole(&mut fock), None)?,
-            }
-        }
-    }
-
-    // 8. Eq. exyz's connection pieces, each added.
-    let n33 = n3.pow(3);
-    let add = |into: &mut [f64], pieces: &[f64]| {
-        for piece in pieces.chunks_exact(n33) {
-            for (t, p) in into.iter_mut().zip(piece) {
-                *t += p;
-            }
-        }
-    };
-    fn pieces_of(pieces: &mut [f64], n33: usize) -> Connection<'_> {
-        let mut parts = pieces.chunks_exact_mut(n33);
-        let mut piece = || parts.next().unwrap_or_default();
-        Connection {
-            third: piece(),
-            fock_first: piece(),
-            twice_first: piece(),
-            twice_second: piece(),
-            thrice: piece(),
-        }
-    }
-    let integrals = (l, h, part(&h_x, 0, n3 * mm), part(&w_x, 0, n3 * q * mm));
-    connection.build(
-        basis,
-        held,
-        (c, part(&fock, 0, mm)),
-        (gamma, gamma2, omega),
-        (&h_sx, fock_x),
-        integrals,
-        coordinates.clone(),
-        pieces_of(&mut pieces, n33),
-    )?;
-    add(into, &pieces);
-
-    // 9. At a state average's root z_o's share: the explicit pass and the
-    //    fit along K, and the connection pieces along K, each added.
+    stages::explicit_pass(&mut run, &mut carved, average.as_ref(), &base, into)?;
+    stages::integrals_walk(&mut run, &mut carved, h_factor, walk, scratch)?;
+    stages::fock_matrices(&mut run, &mut carved, average.as_mut(), &base)?;
+    stages::connection_pieces(&mut run, &mut carved, &base, coordinates.clone(), into)?;
     let Some(mut t) = average else {
         return Ok(());
     };
-    let z = t.z;
-    {
-        let (rotated_pass, rotated_fit) = t.h_rotated.split_at_mut(n33);
-        explicit_t.rotated(
-            manager,
-            (dims, bases, molecule),
-            (held, pool),
-            (&mut t.rotated, &mut t.fit, &mut pass, &mut records),
-            (c, m),
-            nc,
-            z.rdms,
-            (metric, m1),
-            z.kappa,
-            (rotated_pass, rotated_fit),
-        )?;
-    }
-    add(into, &t.h_rotated);
-    connection.rotated(
-        basis,
-        held,
-        (c, z.kappa),
-        (part(&t.fock, 0, mm), part(&t.fock_k, 0, mm)),
-        (z.rdms.0, z.rdms.1, 1.0),
-        (&h_sx, z.fock_x.0, z.fock_x.1),
-        integrals,
-        coordinates,
-        pieces_of(&mut pieces, n33),
-    )?;
-    add(into, &pieces);
-    Ok(())
+    stages::rotated_share(&mut run, &mut carved, &mut t, coordinates, into)
 }
