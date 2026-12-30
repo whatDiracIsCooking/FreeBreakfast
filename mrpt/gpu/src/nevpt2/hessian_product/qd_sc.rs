@@ -65,18 +65,16 @@ use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part_mut, split_at_mut,
-};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part};
 
 use super::phi::phi_held;
 #[cfg(doc)]
 use super::qd_body::qd_adjoint_tangent;
 use super::qd_body::qd_adjoint_tangent_scratch;
-use super::qd_chunk::{QdAlong, QdDirections, QdFields, QdRoom, QdSets, qd_chunk};
+use super::qd_chunk::{QdAlong, QdDirections, QdProduct, QdRoom, QdSets, qd_chunk};
 #[cfg(doc)]
 use super::sc::sc_hessian_product;
-use super::sc::{Directions, Ends, Fields, Lens, Point, Walks, product_len};
+use super::sc::{Directions, Ends, Lens, Point, Walks, product_len};
 use crate::class::Batch;
 use crate::integrals::Counts;
 use crate::nevpt2::adjoint::Functional;
@@ -354,12 +352,6 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let room = scratch.len();
     let width = qd_sc_width(&point, sigma, batch, &directions, &partners, per, room)?;
 
-    let (mut ht, mut rest) = split_at_mut(product, count * m2);
-    let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
-    let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
-    let (mut xt, mut rest) = split_at_mut(&mut rest, count * m2);
-    let (mut at, mut raw) = split_at_mut(&mut rest, count * m2);
-    let raws = !raw.is_empty();
     let walks = ScQdWalks {
         gpu,
         counts: f.counts,
@@ -387,17 +379,10 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 },
                 partners: partners.run(k, width, per),
             },
-            QdFields {
-                fields: Fields {
-                    h: &mut part_mut(&mut ht, k * m2, width * m2),
-                    lambda: &mut part_mut(&mut lt, k * bq, width * bq),
-                    y: &mut part_mut(&mut yt, k * ny, width * ny),
-                    x: &mut part_mut(&mut xt, k * m2, width * m2),
-                    a: &mut part_mut(&mut at, k * m2, width * m2),
-                },
-                raw: raws
-                    .then(|| part_mut(&mut raw, k * ny, width * ny))
-                    .as_mut(),
+            QdProduct {
+                product: &mut *product,
+                count,
+                k,
             },
             Ends {
                 host: &mut *host,

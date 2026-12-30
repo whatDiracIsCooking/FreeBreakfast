@@ -39,7 +39,7 @@ use super::phi::phi_held;
 #[cfg(doc)]
 use super::qd_body::qd_adjoint_tangent;
 use super::qd_body::qd_adjoint_tangent_scratch;
-use super::qd_chunk::{QdAlong, QdDirections, QdFields, QdRoom, QdSets, qd_chunk};
+use super::qd_chunk::{QdAlong, QdDirections, QdProduct, QdRoom, QdSets, qd_chunk};
 #[cfg(doc)]
 use super::qd_sc::QdScHessianProduct;
 #[cfg(doc)]
@@ -47,7 +47,7 @@ use super::qd_sc::qd_sc_hessian_product;
 #[cfg(doc)]
 use super::qd_sc::qd_sc_hessian_product_scratch;
 use super::qd_sc::{qd_product_fixed, qd_product_set};
-use super::sc::{Directions, Ends, Fields, Lens, Point, Walks, product_len};
+use super::sc::{Directions, Ends, Lens, Point, Walks, product_len};
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::adjoint::Functional;
@@ -664,12 +664,6 @@ where
         info: part_mut(info, 0, 1),
         host_info,
     });
-    let (mut ht, mut rest) = split_at_mut(product, count * m2);
-    let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
-    let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
-    let (mut xt, mut rest) = split_at_mut(&mut rest, count * m2);
-    let (mut at, mut raw) = split_at_mut(&mut rest, count * m2);
-    let raws = !raw.is_empty();
     let per = Lens {
         h: m2,
         b: bq,
@@ -706,17 +700,10 @@ where
                 },
                 partners: partners.run(k, width, per),
             },
-            QdFields {
-                fields: Fields {
-                    h: &mut part_mut(&mut ht, k * m2, width * m2),
-                    lambda: &mut part_mut(&mut lt, k * bq, width * bq),
-                    y: &mut part_mut(&mut yt, k * ny, width * ny),
-                    x: &mut part_mut(&mut xt, k * m2, width * m2),
-                    a: &mut part_mut(&mut at, k * m2, width * m2),
-                },
-                raw: raws
-                    .then(|| part_mut(&mut raw, k * ny, width * ny))
-                    .as_mut(),
+            QdProduct {
+                product: &mut *product,
+                count,
+                k,
             },
             Ends {
                 host: &mut *host,
