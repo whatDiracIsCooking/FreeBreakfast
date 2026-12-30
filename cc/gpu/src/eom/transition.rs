@@ -77,6 +77,23 @@ pub struct TransitionPhase {
     n_vir: usize,
 }
 
+/// A run of orbitals: rows or columns of an `n_mo × n_mo` matrix.
+#[derive(Clone, Copy)]
+struct Orbitals {
+    /// The first orbital.
+    first: usize,
+    /// How many.
+    count: usize,
+}
+
+/// λ1 as [`fbar`](TransitionPhase::fbar) takes it.
+struct Singles<'a, 'p> {
+    /// λ1, `o × v`.
+    l1: &'a Part<'p, f64>,
+    /// Whether F̄'s ai block is wanted beside its kc block.
+    ai: bool,
+}
+
 /// A contraction: its spec, its two operands' blocks and its target's, as
 /// [`contract`] takes them.
 type Spec = (&'static str, Block, Block, Block);
@@ -172,16 +189,36 @@ impl TransitionPhase {
         self.n_frz + self.n_act
     }
 
-    /// The `n_mo × n_mo` block of rows `r0..r0 + r` and columns
-    /// `c0..c0 + c`.
-    fn square(&self, (r0, r): (usize, usize), (c0, c): (usize, usize)) -> Block {
+    /// The active occupied orbitals.
+    fn act(&self) -> Orbitals {
+        Orbitals {
+            first: self.n_frz,
+            count: self.n_act,
+        }
+    }
+
+    /// The virtuals.
+    fn vir(&self) -> Orbitals {
+        Orbitals {
+            first: self.n_occ(),
+            count: self.n_vir,
+        }
+    }
+
+    /// The `n_mo × n_mo` block of the rows `rows` and the columns `columns`.
+    fn square(&self, rows: Orbitals, columns: Orbitals) -> Block {
         let n = self.n_mo();
-        Block::of(&[n, n], &[r0, c0], &[r, c])
+        Block::of(
+            &[n, n],
+            &[rows.first, columns.first],
+            &[rows.count, columns.count],
+        )
     }
 
     fn specs(&self) -> Specs {
         let (n, no, o, v) = (self.n_mo(), self.n_occ(), self.n_act, self.n_vir);
-        let (act, vir, all) = ((self.n_frz, o), (no, v), (0, n));
+        let (act, vir) = (self.act(), self.vir());
+        let all = Orbitals { first: 0, count: n };
         let s = |r, c| self.square(r, c);
         let (ov, oovv, one) = (
             Block::whole(&[o, v]),
@@ -409,15 +446,16 @@ impl TransitionPhase {
         // F̄(λ; t2), the ground state's D̃ but its 2 O.
         let (l1, l2, t2) = (part(l1, 0, ov), part(l2, 0, ov * ov), part(t2, 0, ov * ov));
         gpu.stream().zero(&mut fb)?;
-        self.fbar(gpu, (Some(&l1), true), Some(&l2), &t2, &mut fb, &mut cs)?;
+        let lam = |ai| Some(Singles { l1: &l1, ai });
+        self.fbar(gpu, lam(true), Some(&l2), &t2, &mut fb, &mut cs)?;
         // r0 F̄ + F̄₂(λ; R2) + [F̄, xᵀ] + 2 R1 + s 2 O.
         gpu.stream().zero(&mut x)?;
         c!(1.0, sp.scale, &fb, &*r0, 1.0, &mut x);
         let r2 = part(r2, 0, ov * ov);
-        self.fbar(gpu, (Some(&l1), false), Some(&l2), &r2, &mut x, &mut cs)?;
+        self.fbar(gpu, lam(false), Some(&l2), &r2, &mut x, &mut cs)?;
         c!(1.0, sp.right_by, &fb, r1, 1.0, &mut x);
         c!(-1.0, sp.left_by, r1, &fb, 1.0, &mut x);
-        let (act, vir) = ((self.n_frz, self.n_act), (no, self.n_vir));
+        let (act, vir) = (self.act(), self.vir());
         let ov_block = Block::whole(&[self.n_act, self.n_vir]);
         permute(
             gpu,
@@ -430,7 +468,8 @@ impl TransitionPhase {
         // F̄(c, 0; t2), its ai and kc blocks.
         c!(2.0, sp.c, &l2, r1, 0.0, &mut cv);
         let cv = part(&cv, 0, ov);
-        self.fbar(gpu, (Some(&cv), true), None, &t2, &mut x, &mut cs)?;
+        let from_c = Singles { l1: &cv, ai: true };
+        self.fbar(gpu, Some(from_c), None, &t2, &mut x, &mut cs)?;
         self.undress(gpu, t1, &x, &mut w, d, &mut cs)?;
         up.home()
     }
@@ -468,24 +507,25 @@ impl TransitionPhase {
         let (_, mut cs) = split_at_mut(&mut rest, ov + 1 + self.n_occ());
         let (l1, l2, t2) = (part(l1, 0, ov), part(l2, 0, ov * ov), part(t2, 0, ov * ov));
         gpu.stream().zero(&mut x)?;
-        self.fbar(gpu, (Some(&l1), true), Some(&l2), &t2, &mut x, &mut cs)?;
+        let lam = Singles { l1: &l1, ai: true };
+        self.fbar(gpu, Some(lam), Some(&l2), &t2, &mut x, &mut cs)?;
         self.undress(gpu, t1, &x, &mut w, d, &mut cs)
     }
 
     /// `F̄(λ; τ)`'s blocks added into `out`, `n_mo × n_mo`: with `singles`
-    /// λ1 and whether its ai block is wanted, the ai and kc blocks; with
-    /// `doubles` λ2, the bc and kj blocks.
+    /// λ1, the kc block and, where wanted, the ai block; with `doubles`
+    /// λ2, the bc and kj blocks.
     fn fbar(
         &self,
         gpu: &GpuResources,
-        singles: (Option<&Part<'_, f64>>, bool),
+        singles: Option<Singles<'_, '_>>,
         doubles: Option<&Part<'_, f64>>,
         tau: &Part<'_, f64>,
         out: &mut PartMut<'_, f64>,
         cs: &mut PartMut<'_, f64>,
     ) -> Status {
         let sp = self.specs();
-        let (act, vir) = ((self.n_frz, self.n_act), (self.n_occ(), self.n_vir));
+        let (act, vir) = (self.act(), self.vir());
         let run = |alpha: f64,
                    spec: Spec,
                    a: &Part<'_, f64>,
@@ -494,7 +534,7 @@ impl TransitionPhase {
             let (s, ba, bb, bo) = spec;
             contract(gpu, alpha, s, (a, &ba), (tau, &bb), 1.0, (out, &bo), cs)
         };
-        if let (Some(l1), ai) = singles {
+        if let Some(Singles { l1, ai }) = singles {
             if ai {
                 let ov = Block::whole(&[self.n_act, self.n_vir]).permuted(&[1, 0]);
                 permute(
