@@ -17,7 +17,7 @@ use fb_integrals_sys::{
     three_center_gradient_stack, three_center_hessian_class, three_center_hessian_stack,
 };
 
-use super::plan::{Plan, aux_funcs};
+use super::plan::{Bases, Plan, aux_funcs};
 use super::{GRADIENT_CELL_FIELDS, SplitSlab, Store};
 #[cfg(doc)]
 use crate::df_eri::EriManager;
@@ -147,7 +147,7 @@ pub(in crate::df_eri) fn three_center(
         "a device part is read on gpu0 alone"
     );
     for (s, ls) in p.batches[run.clone()].iter().zip(&p.launches[run]) {
-        let rows_of = aux_funcs(p.bases.1, s);
+        let rows_of = aux_funcs(p.bases.aux, s);
         let batch = Batch {
             shells: s,
             launches: ls,
@@ -477,7 +477,7 @@ impl<'a> Pass<'a, '_> {
         uploads: &mut CellUploads<'a>,
     ) -> Result<Scope> {
         let (gpu, ring, n_dens) = (self.gpu, self.ring, self.n_dens);
-        let len = self.kernel.len(self.p.bases.0.natoms() as usize);
+        let len = self.kernel.len(self.p.bases.basis.natoms() as usize);
         let stage = scope!(trace, "gamma");
         // With no pair Γᴶ is zero and its term adds nothing: no gemm
         // and no launch.
@@ -528,7 +528,7 @@ impl<'a> Pass<'a, '_> {
         uploads: &mut CellUploads<'a>,
     ) -> Result<Scope> {
         let (gpu, n_dens) = (self.gpu, self.n_dens);
-        let len = self.kernel.len(self.p.bases.0.natoms() as usize);
+        let len = self.kernel.len(self.p.bases.basis.natoms() as usize);
         let stage = scope!(trace, "gamma");
         for i in 0..n_dens {
             self.exchange_terms(rooms, batch, i, 0.0, self.stores_of(i))?;
@@ -553,7 +553,7 @@ impl<'a> Pass<'a, '_> {
         uploads: &mut CellUploads<'a>,
     ) -> Result<Scope> {
         let gpu = self.gpu;
-        let len = self.kernel.len(self.p.bases.0.natoms() as usize);
+        let len = self.kernel.len(self.p.bases.basis.natoms() as usize);
         let stage = scope!(trace, "gamma");
         self.exchange_terms(rooms, batch, 0, 0.0, 0..self.stores.len())?;
         let beta = if self.stores.is_empty() { 0.0 } else { 1.0 };
@@ -588,7 +588,7 @@ impl<'a> Pass<'a, '_> {
         acc: &mut PartMut<'_, f64>,
     ) -> Result<Option<Pending<'a, PinnedTenant<i32>>>> {
         let (p, kernel, ring, n_dens) = (self.p, self.kernel, self.ring, self.n_dens);
-        let (d, (basis, aux), gl) = (p.d, p.bases, &p.gl);
+        let (d, Bases { basis, aux }, gl) = (p.d, p.bases, &p.gl);
         let (shells, rows) = (batch.shells, batch.rows);
         let gamma = part(&rooms.squares, 0, n_dens * rows * d.n_ao * d.n_ao);
         let aux_fields = AuxFields {

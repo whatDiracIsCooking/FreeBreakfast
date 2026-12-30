@@ -16,7 +16,8 @@ use super::cross::{CrossInput, Rotation, cross_terms};
 use super::resident::{Carve, OnGpu};
 use super::{HessianInto, MAX_DENSITIES, MAX_PAIRS, System};
 use crate::df_eri::gradient::{
-    Carved, CoulombPair, Kernel, Plan, ResidentScratch, Store, copies_of, copy_parts, three_center,
+    Bases, Carved, Columns, CoulombPair, CutOptions, Kernel, OneStore, Plan, ResidentScratch,
+    Space, Store, Stores, copies_of, copy_parts, three_center,
 };
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
@@ -254,7 +255,10 @@ impl EriManager {
             right,
             scale,
         } = store;
-        let shape = (left.len() / d.n_ao, right.len() / d.n_ao);
+        let shape = Columns {
+            left: left.len() / d.n_ao,
+            right: right.len() / d.n_ao,
+        };
         let n_atom = bases.0.natoms() as usize;
         let (hl, gl) = (Kernel::Hessian.len(n_atom), Kernel::Gradient.len(n_atom));
         let mut state = self
@@ -278,14 +282,13 @@ impl EriManager {
         fan_out(work, |(gpu, on)| on.prepare(gpu, coulomb, d.n_aux))?;
         stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
         let st0 = &state[GPU0];
-        let Some(p) = self.plan(
-            d,
-            bases,
-            &ons[GPU0].bra,
-            (shape, coulomb.len(), n_gpus),
-            (st0.buf.len(), st0.pinned.len()),
-            into.exchange.is_some(),
-        ) else {
+        let one = OneStore {
+            shape,
+            pairs: coulomb.len(),
+            n_gpus,
+        };
+        let (bra0, split) = (&ons[GPU0].bra, into.exchange.is_some());
+        let Some(p) = self.plan(d, bases.into(), bra0, one, Space::of(st0), split) else {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no Hessian batch of one aux shell fits the ERI buffer; \
                  raise it",
@@ -505,10 +508,14 @@ impl EriManager {
             .map(|(s, _)| (s.left.len() / d.n_ao, s.right.len() / d.n_ao))
             .collect();
         let st0 = &state[GPU0];
-        let room = (st0.buf.len(), st0.pinned.len());
+        let room = Space::of(st0);
         let most = rest.len().min(MAX_DENSITIES);
+        let options = CutOptions {
+            split,
+            past_jk: false,
+        };
         (1..=most).rev().find_map(|dens| {
-            let copies = if n_gpus > 1 {
+            let copies: Vec<usize> = if n_gpus > 1 {
                 (rest[..dens].iter())
                     .flat_map(|(s, _)| {
                         std::iter::repeat_n(n2, pairs).chain([s.left.len(), s.right.len()])
@@ -517,14 +524,13 @@ impl EriManager {
             } else {
                 Vec::new()
             };
-            self.cut(
-                d,
-                (basis, aux),
-                bra,
-                (&shapes[..dens], copies, n_gpus, dens),
-                room,
-                (split, false),
-            )
+            let stores = Stores {
+                shapes: &shapes[..dens],
+                copies: &copies,
+                n_gpus,
+                dens,
+            };
+            self.cut(d, Bases { basis, aux }, bra, stores, room, options)
         })
     }
 }
