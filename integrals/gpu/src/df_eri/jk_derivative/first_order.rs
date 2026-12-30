@@ -20,9 +20,9 @@ use super::blocks::{
     BlockSizes, CELL_FIELDS, Sizing, WalkBlock, atom_blocks, block_sizes, bra_work,
     derivative_block, kept_on, kept_pairs, walk_blocks,
 };
-use super::contract::contract_block;
-use super::fit::fit_block;
-use super::plan::{derivative_layout, run_fits};
+use super::contract::{BlockRows, BlockScratch, Coulomb, Factor, RunAtoms, Terms, contract_block};
+use super::fit::{BlockFactors, Fitted, Pass, fit_block};
+use super::plan::{Widths, derivative_layout, run_fits};
 use crate::df_eri::fragments::broadcast;
 use crate::df_eri::gradient::{Carved, GpuRecords, ResidentScratch, records};
 use crate::df_eri::layout::scratch_layout_past;
@@ -181,11 +181,17 @@ impl EriManager {
 
         // The widths: the widest block of left factors at a run of one
         // atom, the widest run beside it, then the widest batch beside both.
-        let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
+        let sizes = BlockSizes::from(block_sizes(aux, &Sizing::Kept(&kept, &bra_recs)));
         let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-        let fits = |rows: usize, s: usize, mb: usize| {
-            run_fits(d, (k, Some(mb), sizes), room, (rows, s, 1))
+        let at = |rows: usize, s: usize, mb: usize| Widths {
+            rows,
+            atoms: s,
+            cols: k,
+            dens: 1,
+            lefts: Some(mb),
         };
+        let fits =
+            |rows: usize, s: usize, mb: usize| run_fits(d, at(rows, s, mb), sizes, room.0, room.1);
         if !fits(1, 1, 1) {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no first-order derivative J/K run of one atom at one left \
@@ -197,12 +203,7 @@ impl EriManager {
         let mb = widest_in(1, m, |mb| fits(1, 1, mb)).unwrap_or(1);
         let per_run = widest_in(1, most.min(atoms.len()), |s| fits(1, s, mb)).unwrap_or(1);
         let rows = widest_in(1, self.jk_width.max(1), |r| fits(r, per_run, mb)).unwrap_or(1);
-        let l = derivative_layout(
-            d,
-            (rows, per_run, k, sizes.0, Some(mb)),
-            1,
-            (sizes.1, sizes.2),
-        );
+        let l = derivative_layout(d, at(rows, per_run, mb), sizes);
         let stack = 3 * per_run * n2;
 
         let buf0 = &mut state[GPU0].buf;
@@ -213,14 +214,16 @@ impl EriManager {
         let mut jh = tenant(l.jh, stack);
         let mut v = tenant(l.ko, mb * 3 * per_run * nk);
         let mut jp = tenant(l.jp, stack);
-        let mut x = tenant(l.x, 3 * n2 * sizes.0);
-        let mut e = tenant(l.e, n2 * sizes.0);
-        let mut zb = tenant(l.zb, sizes.0 * nk);
-        let mut zv = tenant(l.zv, sizes.0 * nk);
-        let mut za = tenant(l.za, sizes.0 * nk);
-        let mut cfb = tenant(l.cfb, sizes.0 * nk);
-        let mut fm = tenant(l.fm, sizes.0 * nk);
-        let mut cells_dev = buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
+        let mut x = tenant(l.x, 3 * n2 * sizes.nb);
+        let mut scratch = BlockScratch {
+            e: tenant(l.e, n2 * sizes.nb),
+            zb: tenant(l.zb, sizes.nb * nk),
+            zv: tenant(l.zv, sizes.nb * nk),
+            za: tenant(l.za, sizes.nb * nk),
+            cfb: tenant(l.cfb, sizes.nb * nk),
+            fm: tenant(l.fm, sizes.nb * nk),
+        };
+        let mut cells_dev = buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.cells));
         let (ni, ki) = (blas_extent("n", n)?, blas_extent("k", k)?);
 
         // The fit: D = 2 R Rᵀ on gpu0, to the others through the host; d and
@@ -236,16 +239,33 @@ impl EriManager {
         fit_block(
             &mut gpus,
             &mut state,
-            (&l, (d, basis, b, rows), &shares),
-            &self.l[GPU0],
-            (right, None, k),
-            (true, per_run, 0),
-            [&mut dm, &mut dv, &mut cf],
+            &Pass {
+                l: &l,
+                d,
+                basis,
+                b,
+                rows,
+                shares: &shares,
+                l_fac: &self.l[GPU0],
+                per_run,
+            },
+            &BlockFactors {
+                left: right,
+                right: None,
+                kb: k,
+            },
+            Fitted {
+                dm: &mut dm,
+                dv: &mut dv,
+                cf: &mut cf,
+                i: 0,
+                gamma: true,
+            },
         )?;
 
         let blocks = atom_blocks(aux);
         let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
-        let (nb_max, cells_max, h_max) = sizes;
+        let nb_max = sizes.nb;
         let gpu: &GpuResources = &*gpus[GPU0];
         // R folded into the fitted pairs, `c_R R`: `n_aux × k k` at
         // `P + n_aux (i + k j)`, c's first `n_aux k²` elements, as c over
@@ -255,8 +275,8 @@ impl EriManager {
         // own rows once it is formed: no later block reads them.
         let qk = q * k;
         let qki = blas_extent("qk", qk)?;
-        for r0 in (0..qk).step_by(n * sizes.0) {
-            let r = (n * sizes.0).min(qk - r0);
+        for r0 in (0..qk).step_by(n * sizes.nb) {
+            let r = (n * sizes.nb).min(qk - r0);
             let ri = blas_extent("r", r)?;
             gpu.gemm(
                 OP_N,
@@ -270,11 +290,17 @@ impl EriManager {
                 &right,
                 ni,
                 0.0,
-                &mut e,
+                &mut scratch.e,
                 ri,
             )?;
-            gpu.stream()
-                .copy_2d(&mut part_mut(&mut cf, r0, q * nk - r0), qki, &e, ri, ri, ki)?;
+            gpu.stream().copy_2d(
+                &mut part_mut(&mut cf, r0, q * nk - r0),
+                qki,
+                &scratch.e,
+                ri,
+                ri,
+                ki,
+            )?;
         }
         let st = &mut state[GPU0];
         let (ring, pinned) = (&st.ring[0], &mut st.pinned);
@@ -288,8 +314,7 @@ impl EriManager {
             let run_kept = kept_on(&kept, &rows);
             let outside = BlockSizes {
                 nb: nb_max * n / rows.len().max(1),
-                cells: cells_max,
-                h_cells: h_max,
+                ..sizes
             };
             let walk = walk_blocks(aux, &blocks, &run, &run_kept, &bra_recs, outside);
             gpu.stream().zero(&mut jh)?;
@@ -319,13 +344,34 @@ impl EriManager {
                         let coulomb = y0 == 0 && y == 0;
                         contract_block(
                             gpu,
-                            (d, &orbital, &run, nb_max),
-                            (*own, funcs, (r0, n_row)),
-                            (&x, &cf, part(&lefts, nk * (y0 + y), nk), (k, k)),
-                            [&mut e, &mut zb, &mut zv, &mut za, &mut cfb, &mut fm],
-                            &mut part_mut(&mut v, y * slab, slab),
-                            coulomb.then(|| (part(&dv, 0, q), part_mut(&mut jh, 0, stack))),
-                            None,
+                            &RunAtoms {
+                                d,
+                                orbital: &orbital,
+                                run: &run,
+                                nb_max,
+                            },
+                            &BlockRows {
+                                own: *own,
+                                funcs,
+                                r0,
+                                n_row,
+                            },
+                            &Factor {
+                                x: &x,
+                                cf: &cf,
+                                c: part(&lefts, nk * (y0 + y), nk),
+                                o: k,
+                                nr: k,
+                            },
+                            &mut scratch,
+                            &mut Terms {
+                                kh: part_mut(&mut v, y * slab, slab),
+                                coulomb: coulomb.then(|| Coulomb {
+                                    dv: part(&dv, 0, q),
+                                    jh: part_mut(&mut jh, 0, stack),
+                                }),
+                                fit: None,
+                            },
                         )?;
                     }
                 }

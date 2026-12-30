@@ -4,7 +4,7 @@
 
 use fb_basis::BasisSet;
 
-use super::blocks::{CELL_FIELDS, Sizing, block_sizes};
+use super::blocks::{BlockSizes, CELL_FIELDS, Sizing, block_sizes};
 use crate::df_eri::layout::Regions;
 use crate::df_eri::{DEFAULT_MEM_PER_GPU, EriDims, EriManager};
 
@@ -61,21 +61,39 @@ pub(super) struct DerivativeLayout {
     pub(super) h_x: usize,
 }
 
-/// The layout at `rows` rows of B a batch and `atoms` atoms a run, with
-/// factors of `cols` columns in all and, for the first-order call,
-/// `lefts` left factors a block (`None` for the derivative J/K), `dens`
-/// densities a group ([`EriManager::jk_derivative_densities`], 1 for every
-/// other call), the largest aux atom `nb` functions, the largest launch
-/// `cells` cells and a block's cells `h_cells` bytes. Each density of a
-/// group has its own D, d and c, a region each, in turn; G and the four
-/// AO stacks hold the group's side by side, a density's `3 s` columns or
-/// slabs after the last's.
-pub(super) fn derivative_layout(
-    d: &EriDims,
-    (rows, atoms, cols, nb, lefts): (usize, usize, usize, usize, Option<usize>),
-    dens: usize,
-    (cells, h_cells): (usize, usize),
-) -> DerivativeLayout {
+/// The widths a derivative J/K is laid out at.
+#[derive(Clone, Copy)]
+pub(super) struct Widths {
+    /// The rows of B a batch.
+    pub(super) rows: usize,
+    /// The atoms a run.
+    pub(super) atoms: usize,
+    /// A block's columns of the factors in all.
+    pub(super) cols: usize,
+    /// The densities a group ([`EriManager::jk_derivative_densities`]), 1
+    /// for every other call.
+    pub(super) dens: usize,
+    /// The left factors a block of the first-order call, `None` for the
+    /// derivative J/K.
+    pub(super) lefts: Option<usize>,
+}
+
+/// The layout at the widths `w`, the largest aux atom `sizes.nb`
+/// functions, the largest launch `sizes.cells` cells and a block's cells
+/// `sizes.h_cells` bytes.
+///
+/// Each density of a group has its own D, d and c, a region each, in
+/// turn; G and the four AO stacks hold the group's side by side, a
+/// density's `3 s` columns or slabs after the last's.
+pub(super) fn derivative_layout(d: &EriDims, w: Widths, sizes: BlockSizes) -> DerivativeLayout {
+    let Widths {
+        rows,
+        atoms,
+        cols,
+        dens,
+        lefts,
+    } = w;
+    let BlockSizes { nb, cells, h_cells } = sizes;
     let (n, n2, n_col, q) = (d.n_ao, d.n_ao * d.n_ao, d.n_col, d.n_aux);
     let (no, stack) = (n * cols, 3 * atoms * n2 * dens);
     // K's right side's width, K's half and its output: n_ao and a stack
@@ -119,7 +137,7 @@ pub(super) fn derivative_layout(
         h_tables: p.add::<i32>(2 * n_col),
         h_packed: p.add::<f64>(rows * n_col),
         h_cells: p.add::<u8>(h_cells),
-        h_x: p.add::<f64>(crossing(d, (atoms, cols, dens))),
+        h_x: p.add::<f64>(crossing(d, atoms, cols, dens)),
         r,
         p,
     }
@@ -129,40 +147,46 @@ pub(super) fn derivative_layout(
 /// of `atoms` atoms, factors of `cols` columns and groups of `dens`
 /// densities: D, a factor or a run's G whole, and every partial sum a
 /// piece of it at a time, so at least `n_aux` (one column of c).
-pub(super) fn crossing(d: &EriDims, (atoms, cols, dens): (usize, usize, usize)) -> usize {
+pub(super) fn crossing(d: &EriDims, atoms: usize, cols: usize, dens: usize) -> usize {
     let (n, q) = (d.n_ao, d.n_aux);
     (n * n).max(n * cols).max(q).max(3 * atoms * q * dens)
 }
 
-/// The regions of the fitted derivative transform's c between blocks of
-/// `(n_left, n_right)` orbitals when it rides a derivative J/K
-/// ([`EriManager::jk_derivative_and_transform`]): `l`'s regions through c,
-/// the run's D, d and c, then the transform's c, over what the run's own
-/// tenants past c are carved from once its metric term is done.
-pub(super) fn rider_regions(
-    l: &DerivativeLayout,
-    d: &EriDims,
-    (n_left, n_right): (usize, usize),
-) -> (Regions, usize) {
+/// The regions of the fitted derivative transform's c when it rides a
+/// derivative J/K ([`EriManager::jk_derivative_and_transform`]), with c's
+/// region.
+///
+/// `pairs` is the pairs of its two blocks' orbitals, `n_left n_right`.
+/// They are `l`'s regions through c, the run's D, d and c, then the
+/// transform's c, over what the run's own tenants past c are carved from
+/// once its metric term is done.
+pub(super) fn rider_regions(l: &DerivativeLayout, d: &EriDims, pairs: usize) -> (Regions, usize) {
     let mut r = Regions(l.r.0[..=l.cf[l.cf.len() - 1]].to_vec());
-    let at = r.add::<f64>(d.n_aux * n_left * n_right);
+    let at = r.add::<f64>(d.n_aux * pairs);
     (r, at)
 }
 
-/// Whether a derivative J/K at `rows` rows a batch, `atoms` atoms a run
-/// and `dens` densities a group, factors of `cols` columns and `lefts`
-/// left factors a block (as [`derivative_layout`] takes them), fits an ERI
-/// buffer of `buf` bytes and a pinned staging of `pinned`, and every BLAS
-/// and kernel extent is an i32.
+/// Whether a derivative J/K at the widths `w` and the block sizes `sizes`
+/// (as [`derivative_layout`] takes them) fits an ERI buffer of `buf` bytes
+/// and a pinned staging of `pinned`, and every BLAS and kernel extent is
+/// an i32.
 pub(super) fn run_fits(
     d: &EriDims,
-    (cols, lefts, sizes): (usize, Option<usize>, (usize, usize, usize)),
-    (buf, pinned): (usize, usize),
-    (rows, atoms, dens): (usize, usize, usize),
+    w: Widths,
+    sizes: BlockSizes,
+    buf: usize,
+    pinned: usize,
 ) -> bool {
-    let (nb, cells, h_cells) = sizes;
+    let Widths {
+        rows,
+        atoms,
+        cols,
+        dens,
+        lefts,
+    } = w;
+    let nb = sizes.nb;
     let (n2, max) = (d.n_ao * d.n_ao, i32::MAX as usize);
-    let l = derivative_layout(d, (rows, atoms, cols, nb, lefts), dens, (cells, h_cells));
+    let l = derivative_layout(d, w, sizes);
     // K's output: a group's stacks, or a run's K R a left factor.
     let ko = lefts.map_or(3 * atoms * n2 * dens, |m| 3 * atoms * d.n_ao * cols * m);
     let extents = [
@@ -226,13 +250,15 @@ impl EriManager {
         atoms: usize,
         densities: usize,
     ) -> (usize, usize) {
-        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
-        let l = derivative_layout(
-            dims,
-            (1, atoms, cols, nb, None),
-            densities,
-            (cells, h_cells),
-        );
+        let sizes = BlockSizes::from(block_sizes(aux, &Sizing::Plan(dims)));
+        let w = Widths {
+            rows: 1,
+            atoms,
+            cols,
+            dens: densities,
+            lefts: None,
+        };
+        let l = derivative_layout(dims, w, sizes);
         (l.r.bytes(), l.p.bytes())
     }
 
@@ -258,9 +284,16 @@ impl EriManager {
         device as u64 <= mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU)
             && run_fits(
                 dims,
-                (cols, None, block_sizes(aux, &Sizing::Plan(dims))),
-                (device, pinned),
-                (1, 1, 1),
+                Widths {
+                    rows: 1,
+                    atoms: 1,
+                    cols,
+                    dens: 1,
+                    lefts: None,
+                },
+                BlockSizes::from(block_sizes(aux, &Sizing::Plan(dims))),
+                device,
+                pinned,
             )
     }
 
@@ -296,9 +329,16 @@ impl EriManager {
         cols: usize,
         blocks: (usize, usize),
     ) -> (usize, usize) {
-        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
-        let l = derivative_layout(dims, (1, 1, cols, nb, None), 1, (cells, h_cells));
-        let (r, _) = rider_regions(&l, dims, blocks);
+        let sizes = BlockSizes::from(block_sizes(aux, &Sizing::Plan(dims)));
+        let w = Widths {
+            rows: 1,
+            atoms: 1,
+            cols,
+            dens: 1,
+            lefts: None,
+        };
+        let l = derivative_layout(dims, w, sizes);
+        let (r, _) = rider_regions(&l, dims, blocks.0 * blocks.1);
         (l.r.bytes().max(r.bytes()), l.p.bytes())
     }
 }
