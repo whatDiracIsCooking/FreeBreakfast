@@ -26,14 +26,14 @@ use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{Part, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
 
 use super::GPU0;
-use super::field::{Field, FieldSpans};
+use super::field::{Field, FieldAt, FieldSpans};
 use crate::derivative::{self, Point};
 use crate::hessian_response::{Columns, DIPOLE};
 use crate::relaxed_hessian::RelaxedHessian;
@@ -233,6 +233,67 @@ impl SaSpans {
     }
 }
 
+/// What the operator's terms are taken at ([`Sa::operator_terms`]): the
+/// fit, the field's site, `casscf_response`'s z, the point and Λ.
+pub struct OperatorAt<'a> {
+    /// The fitted manager.
+    pub manager: &'a EriManager,
+    /// The fit's dimensions.
+    pub dims: &'a EriDims,
+    /// The orbital basis.
+    pub basis: &'a BasisSet,
+    /// The aux basis.
+    pub aux: &'a BasisSet,
+    /// The host pool h^F's integrals run on.
+    pub pool: &'a HostPool,
+    /// The dipole's origin, bohr.
+    pub origin: [f64; 3],
+    /// The atoms.
+    pub n_atom: usize,
+    /// z_o on gpu0.
+    pub z_o: Part<'a, f64>,
+    /// z_c on gpu0.
+    pub z_c: Part<'a, f64>,
+    /// Every pair's Θ, on the host.
+    pub theta: &'a [f64],
+    /// C on gpu0, `n_ao × n_mo`.
+    pub c: Part<'a, f64>,
+    /// h on gpu0, `n_ao²`.
+    pub h: Part<'a, f64>,
+    /// The strings on gpu0, α then β.
+    pub sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    /// The roots on gpu0, `dim × n_roots`.
+    pub roots: Part<'a, f64>,
+    /// The weights the operator is taken at.
+    pub weights: &'a [f64],
+    /// The pairs Θ is laid at, Λ's.
+    pub rotations: Rotations,
+    /// Λ's columns.
+    pub lambda: &'a Columns<'a>,
+    /// The columns a batch.
+    pub k: usize,
+    /// Root I's one-hot stacks.
+    pub rhs: &'a Rhs<'a>,
+}
+
+/// Where the operator's terms go ([`Sa::operator_terms`]).
+pub struct OperatorTerms<'a> {
+    /// L_xλ Λ, `(x, y)` at `x n_x + y`.
+    pub lxl: &'a mut [f64],
+    /// Λᵀ T(·, Λ, z), `(x, y)` at `x n_x + y`.
+    pub third: &'a mut [f64],
+    /// λ^xᵀ L_λF, `(x, c)` at `3 x + c`.
+    pub lxf: &'a mut [f64],
+}
+
+/// The block of columns the operator is applied to: its two device ends
+/// and the host end's home.
+struct Block<'b, 'a> {
+    v: &'b mut DeviceScratch<'a, f64>,
+    y: &'b mut DeviceScratch<'a, f64>,
+    h_io: &'b mut Option<PinnedScratch<'a, f64>>,
+}
+
 impl Sa<'_> {
     /// Root I's Λᵀ ∇²E_I Λ into `into` (`(x, y)` at `x 3 n_atom + y`):
     /// `relaxed`, H at root I's RDMs and Fock and H̃ at the average's
@@ -340,130 +401,72 @@ impl Sa<'_> {
         Ok(())
     }
 
-    /// The operator's two terms (the module doc's) into `lxl` and `third`
-    /// (`(x, y)` at `x n_x + y` each, x over the `3 n_atom` coordinates and
-    /// y over Λ's `n_x` columns, the field's three last), and λ^xᵀ L_λF
-    /// into `lxf` (`(x, c)` at `3 x + c`): S^x, h^x and M¹ as the step
-    /// filled them ([`Sa::first_derivatives`]), z from `casscf_response`'s
-    /// z_o and z_c on gpu0 and every pair's Θ in the operator's layout,
-    /// [`ThirdDerivative::with_rotations`] there at the `point`'s C, h,
-    /// sets and roots at `weights`, Θ at `rotations`' pairs (Λ's), Λᵀ T(·, Λ, z) by
-    /// [`ThirdDerivative::apply`] in batches of `k` columns, then L_xλ by
-    /// [`sa_terms::Tenants::lxl`] over the same operator with `rhs`, root
-    /// I's one-hot stacks (their coordinates' columns), and L_xλ Λ; then
-    /// h^F at C on gpu0, its dipole integrals `basis`'s about `origin` on
-    /// `pool`, and [`sa_terms::Tenants::lxf`] over the same operator with
-    /// `rhs`' field columns, then λ^x · L_λF; `n_atom` the atoms. With
+    /// The operator's two terms (the module doc's) into `into`'s `lxl` and
+    /// `third` (x over the `3 n_atom` coordinates and y over Λ's `n_x`
+    /// columns, the field's three last), and λ^xᵀ L_λF into its `lxf`:
+    /// S^x, h^x and M¹ as the step filled them
+    /// ([`Sa::first_derivatives`]), z from `casscf_response`'s z_o and z_c
+    /// on gpu0 and every pair's Θ in the operator's layout,
+    /// [`ThirdDerivative::with_rotations`] there at `at`'s C, h, sets and
+    /// roots at its weights, Θ at its rotations' pairs (Λ's), Λᵀ T(·, Λ, z)
+    /// by [`ThirdDerivative::apply`] in batches of `k` columns, then L_xλ
+    /// by [`sa_terms::Tenants::lxl`] over the same operator with `rhs`,
+    /// root I's one-hot stacks (their coordinates' columns), and L_xλ Λ;
+    /// then h^F at C on gpu0, its dipole integrals the basis's about the
+    /// origin on the pool, and [`sa_terms::Tenants::lxf`] over the same
+    /// operator with `rhs`' field columns, then λ^x · L_λF. With
     /// `covectors` the two terms' covectors before their pairing,
     /// `T(·, λ^y, z)` at column y and L_xλ at column x, the energy's rows,
     /// are added to its three stacks (as [`Sa::root_hessian`]'s) in place
-    /// of `lxl`, `third` and `lxf`, which are not written, and no field
-    /// term is taken.
+    /// of `into`'s three, which are not written, and no field term is
+    /// taken.
     ///
     /// # Errors
     /// The parts' and a read's.
     ///
     /// # Panics
     /// If an earlier call failed partway, which took a host end with it.
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::type_complexity,
-        reason = "the manager's passes, the point, z, Λ, the stacks and the two terms"
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the integrals, z, then the two terms"
-    )]
     pub fn operator_terms(
         &mut self,
-        manager: &EriManager,
-        (dims, (basis, aux)): (&EriDims, (&BasisSet, &BasisSet)),
-        (pool, origin, n_atom): (&HostPool, [f64; 3], usize),
+        at: &OperatorAt<'_>,
         held: &mut Held<'_>,
-        (z_o, z_c, theta): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>, &[f64]),
-        (c, h, sets, roots, (weights, rotations)): (
-            Part<'_, f64>,
-            Part<'_, f64>,
-            (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
-            Part<'_, f64>,
-            (&[f64], Rotations),
-        ),
-        (lambda, k): (&Columns<'_>, usize),
-        rhs: &Rhs<'_>,
-        (lxl, third, lxf): (&mut [f64], &mut [f64], &mut [f64]),
+        into: OperatorTerms<'_>,
         mut covectors: Option<&mut [&mut [f64]; 3]>,
     ) -> Status {
+        let OperatorAt {
+            manager,
+            dims,
+            basis,
+            aux,
+            c,
+            lambda,
+            rhs,
+            ..
+        } = *at;
+        let OperatorTerms { lxl, third, lxf } = into;
         let (o, size) = (lambda.count, lambda.size());
         let nx = lambda.orbital.len() / o;
-        let n3 = 3 * n_atom;
-        let integrals = scope!(info, "integrals");
-        let h_m1 = self.h_m1.take().expect("M¹'s host end is home");
-        // z in the operator's layout: z_o, z_c, then Θ where it rotates.
-        let on = held.gpu(GPU0).stream();
-        let reads = on
-            .download(
-                self.h_z_o.take().expect("z_o's read is home"),
-                &part(z_o, 0, o),
-            )?
-            .join(on.download(
-                self.h_z_c.take().expect("z_c's read is home"),
-                &part(z_c, 0, lambda.rows),
-            )?)?;
-        let (h_z_o, h_z_c) = turn_read!(reads)?;
-        let mut z = self.h_z.take().expect("z's host end is home");
-        z[..o].copy_from_slice(&h_z_o[..o]);
-        z[o..o + lambda.rows].copy_from_slice(&h_z_c[..lambda.rows]);
-        let mut slot = o + lambda.rows;
-        for (value, rotates) in theta.iter().zip(rotations.pairs(weights)) {
-            if rotates {
-                z[slot] = *value;
-                slot += 1;
-            }
-        }
-        drop(on.upload(&mut self.m1, h_m1)?);
-        self.h_z = Some(turn_read!(on.upload(&mut self.z, z)?)?);
-        drop(integrals);
+        let n3 = 3 * at.n_atom;
+        self.operator_z(at, held)?;
 
         let terms = scope!(info, "third");
         let mut op = ThirdDerivative::with_rotations(
             manager,
             (dims, basis),
             held,
-            (c, h),
-            sets,
-            (roots, weights),
+            (c, at.h),
+            at.sets,
+            (at.roots, at.weights),
             part(&self.z, 0, size),
             &mut self.op,
-            rotations,
+            at.rotations,
         )?;
-        for first in (0..nx).step_by(k) {
-            let kk = k.min(nx - first);
-            let mut io = self.h_io.take().expect("the block's host end is home");
-            for (j, x) in (first..first + kk).enumerate() {
-                lambda.pack(x, &mut io[j * size..(j + 1) * size]);
-            }
-            let on = held.gpu(GPU0).stream();
-            io = turn_read!(on.upload(&mut part_mut(&mut self.v, 0, kk * size), io)?)?;
-            op.apply(
-                held,
-                kk,
-                &part(&self.v, 0, kk * size),
-                &mut part_mut(&mut self.y, 0, kk * size),
-            )?;
-            let on = held.gpu(GPU0).stream();
-            io = turn_read!(on.download(io, &part(&self.y, 0, kk * size))?)?;
-            for (j, y) in (first..first + kk).enumerate() {
-                let column = &io[j * size..(j + 1) * size];
-                if let Some(to) = covectors.as_deref_mut() {
-                    add_covector(to, y, column, lambda);
-                    continue;
-                }
-                for x in 0..n3 {
-                    third[x * nx + y] = lambda.dot(x, column);
-                }
-            }
-            self.h_io = Some(io);
-        }
+        let block = Block {
+            v: &mut self.v,
+            y: &mut self.y,
+            h_io: &mut self.h_io,
+        };
+        third_term(&mut op, held, at, block, third, covectors.as_deref_mut())?;
         drop(terms);
 
         let _lxl = scope!(info, "lxl");
@@ -511,16 +514,56 @@ impl Sa<'_> {
         let Some(rhs) = field_rhs else {
             return Ok(());
         };
-        let (n, m) = (dims.n_ao, dims.n_ao);
-        let h_f = self
-            .field
-            .integrals((basis, pool, origin), held, (&c, n, m))?;
+        let site = FieldAt {
+            basis,
+            pool: at.pool,
+            origin: at.origin,
+            n_atom: at.n_atom,
+            s_x: &self.h_sx[..],
+            c,
+            n: dims.n_ao,
+            m: dims.n_ao,
+        };
+        let h_f = self.field.integrals(&site, held)?;
         let into = &mut self.h_lxf[..DIPOLE * size];
         self.terms.lxf(held, &mut op, h_f, Some(&rhs), into)?;
         for (at, e) in lxf.iter_mut().enumerate() {
             let (x, c) = (at / DIPOLE, at % DIPOLE);
             *e = lambda.dot(x, &self.h_lxf[c * size..(c + 1) * size]);
         }
+        Ok(())
+    }
+
+    /// z in the operator's layout on gpu0, z_o, z_c, then Θ where it
+    /// rotates, and M¹ beside it. Its scope `integrals`.
+    fn operator_z(&mut self, at: &OperatorAt<'_>, held: &mut Held<'_>) -> Status {
+        let (o, rows) = (at.lambda.count, at.lambda.rows);
+        let _integrals = scope!(info, "integrals");
+        let h_m1 = self.h_m1.take().expect("M¹'s host end is home");
+        // z in the operator's layout: z_o, z_c, then Θ where it rotates.
+        let on = held.gpu(GPU0).stream();
+        let reads = on
+            .download(
+                self.h_z_o.take().expect("z_o's read is home"),
+                &part(&at.z_o, 0, o),
+            )?
+            .join(on.download(
+                self.h_z_c.take().expect("z_c's read is home"),
+                &part(&at.z_c, 0, rows),
+            )?)?;
+        let (h_z_o, h_z_c) = turn_read!(reads)?;
+        let mut z = self.h_z.take().expect("z's host end is home");
+        z[..o].copy_from_slice(&h_z_o[..o]);
+        z[o..o + rows].copy_from_slice(&h_z_c[..rows]);
+        let mut slot = o + rows;
+        for (value, rotates) in at.theta.iter().zip(at.rotations.pairs(at.weights)) {
+            if rotates {
+                z[slot] = *value;
+                slot += 1;
+            }
+        }
+        drop(on.upload(&mut self.m1, h_m1)?);
+        self.h_z = Some(turn_read!(on.upload(&mut self.z, z)?)?);
         Ok(())
     }
 
@@ -648,6 +691,51 @@ impl Sa<'_> {
             *e = (field_terms.chunks_exact(f2)).map(|term| term[at]).sum();
         }
     }
+}
+
+/// Λᵀ T(·, Λ, z) into `third` by `op` over Λ in batches of `at.k` columns
+/// through `block`, or with `covectors` each column's `T(·, λ^y, z)` added
+/// at column y of its stacks.
+fn third_term(
+    op: &mut ThirdDerivative<'_, '_>,
+    held: &mut Held<'_>,
+    at: &OperatorAt<'_>,
+    block: Block<'_, '_>,
+    third: &mut [f64],
+    mut covectors: Option<&mut [&mut [f64]; 3]>,
+) -> Status {
+    let (lambda, k) = (at.lambda, at.k);
+    let size = lambda.size();
+    let (nx, n3) = (lambda.orbital.len() / lambda.count, 3 * at.n_atom);
+    for first in (0..nx).step_by(k) {
+        let kk = k.min(nx - first);
+        let mut io = block.h_io.take().expect("the block's host end is home");
+        for (j, x) in (first..first + kk).enumerate() {
+            lambda.pack(x, &mut io[j * size..(j + 1) * size]);
+        }
+        let on = held.gpu(GPU0).stream();
+        io = turn_read!(on.upload(&mut part_mut(block.v, 0, kk * size), io)?)?;
+        op.apply(
+            held,
+            kk,
+            &part(&*block.v, 0, kk * size),
+            &mut part_mut(block.y, 0, kk * size),
+        )?;
+        let on = held.gpu(GPU0).stream();
+        io = turn_read!(on.download(io, &part(&*block.y, 0, kk * size))?)?;
+        for (j, y) in (first..first + kk).enumerate() {
+            let column = &io[j * size..(j + 1) * size];
+            if let Some(to) = covectors.as_deref_mut() {
+                add_covector(to, y, column, lambda);
+                continue;
+            }
+            for x in 0..n3 {
+                third[x * nx + y] = lambda.dot(x, column);
+            }
+        }
+        *block.h_io = Some(io);
+    }
+    Ok(())
 }
 
 /// The covector `column`, in the operator's layout of `lambda`'s parts,
