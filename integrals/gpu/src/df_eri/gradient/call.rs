@@ -21,7 +21,7 @@ use fb_core_gpu::scope;
 use fb_integrals_sys::{GatherTables, gather_tables, packed_gather};
 
 use super::fit::{Columns, fit, trace_of};
-use super::plan::{Bases, Plan, copy_lens, square};
+use super::plan::{CutOptions, Plan, Space, Stores, copy_lens, square};
 use super::second_pass::{Kernel, three_center};
 use super::tenants::{Inputs, OnGpu, copies_of, copy_out, inputs};
 use super::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch, Store, stores_of};
@@ -230,22 +230,22 @@ impl EriManager {
         // The records on every GPU, and the accumulators zeroed.
         let threshold = self.threshold;
         let mut ons = fan_out(gpus.iter_mut().collect(), |gpu: &mut &mut GpuResources| {
-            let bases = Bases {
-                basis: bases.0,
-                aux: bases.1,
-            };
-            OnGpu::form(d, bases, threshold, gpu, scratch)
+            OnGpu::form(d, bases.into(), threshold, gpu, scratch)
         })?;
         let ks: Vec<usize> = exchange.iter().map(|f| f.1).collect();
         let st0 = &state[GPU0];
-        let Some(p) = self.cut(
-            d,
-            bases,
-            &ons[GPU0].bra,
-            (&square(&ks), copy_lens(d.n_ao, &ks, n_gpus), n_gpus, 1),
-            (st0.buf.len(), st0.pinned.len()),
-            (into.exchange.is_some(), true),
-        ) else {
+        let stores = Stores {
+            shapes: &square(&ks),
+            copies: &copy_lens(d.n_ao, &ks, n_gpus),
+            n_gpus,
+            dens: 1,
+        };
+        let options = CutOptions {
+            split: into.exchange.is_some(),
+            past_jk: true,
+        };
+        let (bra0, room) = (&ons[GPU0].bra, Space::of(st0));
+        let Some(p) = self.cut(d, bases.into(), bra0, stores, room, options) else {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no gradient batch of one aux shell fits the ERI buffer; \
                  raise it",
@@ -680,7 +680,7 @@ fn pass_one(
     // records.
     ring.fork_from(gpu.stream())?;
     let mut h_t = pinned.tenant(&gl.p.span::<i32>(gl.h_tables, 2 * n_col));
-    pair_columns(d, p.bases.0, |c, m, nn, _| {
+    pair_columns(d, p.bases.basis, |c, m, nn, _| {
         h_t[c] = m;
         h_t[n_col + c] = nn;
     });

@@ -6,6 +6,7 @@ use std::ops::Range;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::budget::{Span, widest_in};
+use fb_core_gpu::device::DeviceSlice;
 use fb_integrals_sys::{
     FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM, FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM,
 };
@@ -15,7 +16,7 @@ use super::{GRADIENT_CELL_FIELDS, MAX_DENSITIES};
 use crate::df_eri::layout::{
     Regions, ScratchLayout, jk_layout, ring_layout, scratch_layout, scratch_layout_past, share,
 };
-use crate::df_eri::manager::{batch_widths, sized};
+use crate::df_eri::manager::{GpuState, batch_widths, sized};
 use crate::df_eri::split::{histogram, sub_cells};
 use crate::df_eri::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, for_each_pair};
 use crate::records::{BraRecords, class_of};
@@ -25,6 +26,12 @@ use crate::records::{BraRecords, class_of};
 pub(in crate::df_eri) struct Bases<'a> {
     pub(in crate::df_eri) basis: &'a BasisSet,
     pub(in crate::df_eri) aux: &'a BasisSet,
+}
+
+impl<'a> From<(&'a BasisSet, &'a BasisSet)> for Bases<'a> {
+    fn from((basis, aux): (&'a BasisSet, &'a BasisSet)) -> Self {
+        Self { basis, aux }
+    }
 }
 
 /// A count for each of a pass's two kinds of aux batch: the batches'
@@ -52,28 +59,57 @@ struct Row {
 
 /// The stores a pass's batches hold rows of.
 #[derive(Clone, Copy)]
-pub(super) struct Stores<'a> {
+pub(in crate::df_eri) struct Stores<'a> {
     /// Each store's left and right columns, a factor's `(k, k)`.
-    pub(super) shapes: &'a [(usize, usize)],
+    pub(in crate::df_eri) shapes: &'a [(usize, usize)],
     /// The lengths a GPU past gpu0 holds copies of, none on one GPU.
-    pub(super) copies: &'a [usize],
-    pub(super) n_gpus: usize,
+    pub(in crate::df_eri) copies: &'a [usize],
+    pub(in crate::df_eri) n_gpus: usize,
     /// The densities a launch takes, each its own Γ.
-    pub(super) dens: usize,
+    pub(in crate::df_eri) dens: usize,
 }
 
 /// Bytes of one GPU's ERI buffer and of its pinned staging.
 #[derive(Clone, Copy)]
-pub(super) struct Space {
-    pub(super) buffer: usize,
-    pub(super) pinned: usize,
+pub(in crate::df_eri) struct Space {
+    pub(in crate::df_eri) buffer: usize,
+    pub(in crate::df_eri) pinned: usize,
+}
+
+impl Space {
+    /// The whole of `st`'s ERI buffer and of its staging.
+    pub(in crate::df_eri) fn of(st: &GpuState) -> Self {
+        Self {
+            buffer: st.buf.len(),
+            pinned: st.pinned.len(),
+        }
+    }
 }
 
 /// A caller's store's left and right columns, `n_occ` and `k`.
 #[derive(Clone, Copy)]
-pub(super) struct Columns {
-    pub(super) left: usize,
-    pub(super) right: usize,
+pub(in crate::df_eri) struct Columns {
+    pub(in crate::df_eri) left: usize,
+    pub(in crate::df_eri) right: usize,
+}
+
+/// The one store of the Hessian's or the cubic's explicit pass.
+#[derive(Clone, Copy)]
+pub(in crate::df_eri) struct OneStore {
+    pub(in crate::df_eri) shape: Columns,
+    /// Its Coulomb pairs.
+    pub(in crate::df_eri) pairs: usize,
+    pub(in crate::df_eri) n_gpus: usize,
+}
+
+/// How a cut lays its terms and its batches.
+#[derive(Clone, Copy)]
+pub(in crate::df_eri) struct CutOptions {
+    /// Whether Coulomb's and exchange's terms go apart.
+    pub(in crate::df_eri) split: bool,
+    /// Whether the batches that stream no row of B take a width of
+    /// their own, past [`EriManager::jk_width`].
+    pub(in crate::df_eri) past_jk: bool,
 }
 
 /// The pass's resident scratch on gpu0, in the caller's lease: the
@@ -278,7 +314,7 @@ fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
 /// from gpu0's records.
 pub(in crate::df_eri) struct Plan<'p> {
     pub(in crate::df_eri) d: &'p EriDims,
-    pub(in crate::df_eri) bases: (&'p BasisSet, &'p BasisSet),
+    pub(in crate::df_eri) bases: Bases<'p>,
     pub(in crate::df_eri) gl: GradientLayout,
     /// The aux batch width of the second pass, in rows of B, and the aux
     /// batches, whole aux shells, and each batch's launches.
@@ -622,69 +658,65 @@ impl EriManager {
         })
     }
 
-    /// The cut of the Hessian's explicit pass on `n_gpus` GPUs, from
-    /// gpu0's records `bra`, over a store of `shape` left and right
-    /// columns and `pairs` Coulomb pairs, as [`Self::three_center`]'s:
-    /// each class's kept pairs, the aux batch width (the widest whose
-    /// batch fits the ERI buffer and pinned staging of `room` bytes, never
+    /// The cut of the Hessian's explicit pass, from gpu0's records `bra`,
+    /// over `store`, as [`Self::three_center`]'s: each class's kept pairs,
+    /// the aux batch width (the widest whose batch fits `room`, never
     /// past [`Self::jk_width`]), the batches, their launches and the
     /// layout; `None` when no batch of one aux shell fits. `split` puts
     /// Coulomb's and exchange's terms apart.
     pub(in crate::df_eri) fn plan<'p>(
         &self,
         d: &'p EriDims,
-        bases: (&'p BasisSet, &'p BasisSet),
+        bases: Bases<'p>,
         bra: &BraRecords<'_>,
-        (shape, pairs, n_gpus): ((usize, usize), usize, usize),
-        room: (usize, usize),
+        store: OneStore,
+        room: Space,
         split: bool,
     ) -> Option<Plan<'p>> {
-        let columns = Columns {
-            left: shape.0,
-            right: shape.1,
+        let OneStore {
+            shape,
+            pairs,
+            n_gpus,
+        } = store;
+        let stores = Stores {
+            shapes: &[(shape.left, shape.right)],
+            copies: &store_copy_lens(d.n_ao, shape, pairs, n_gpus),
+            n_gpus,
+            dens: 1,
         };
-        let copies = store_copy_lens(d.n_ao, columns, pairs, n_gpus);
-        self.cut(
-            d,
-            bases,
-            bra,
-            (&[shape], copies, n_gpus, 1),
-            room,
-            (split, false),
-        )
+        let options = CutOptions {
+            split,
+            past_jk: false,
+        };
+        self.cut(d, bases, bra, stores, room, options)
     }
 
-    /// [`Self::plan`] over stores of `shapes` left and right columns, a
-    /// factor's `(k, k)`, with `copies` the lengths a GPU past gpu0 holds
-    /// copies of; and with `past_jk` the batches that stream no row of B
-    /// at a width of their own, past [`Self::jk_width`]
-    /// ([`Self::gradient_batch_width`]).
+    /// [`Self::plan`] over `stores`, several or of exchange factors; and
+    /// with `options.past_jk` the batches that stream no row of B at a
+    /// width of their own ([`Self::gradient_batch_width`]).
     pub(in crate::df_eri) fn cut<'p>(
         &self,
         d: &'p EriDims,
-        bases: (&'p BasisSet, &'p BasisSet),
+        bases: Bases<'p>,
         bra: &BraRecords<'_>,
-        (shapes, copies, n_gpus, dens): (&[(usize, usize)], Vec<usize>, usize, usize),
-        room: (usize, usize),
-        (split, past_jk): (bool, bool),
+        stores: Stores<'_>,
+        room: Space,
+        options: CutOptions,
     ) -> Option<Plan<'p>> {
-        let (basis, aux) = bases;
+        let Bases { basis, aux } = bases;
+        let Stores {
+            shapes,
+            copies,
+            dens,
+            ..
+        } = stores;
+        let CutOptions { split, past_jk } = options;
         let kept = kept_with_atoms(d, basis, bra);
         let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
-        let stores = Stores {
-            shapes,
-            copies: &copies,
-            n_gpus,
-            dens,
-        };
-        let space = Space {
-            buffer: room.0,
-            pinned: room.1,
-        };
         let Widths {
             staged,
             wide: width,
-        } = self.gradient_batch_width(d, aux, &n_kept, stores, space, past_jk)?;
+        } = self.gradient_batch_width(d, aux, &n_kept, stores, room, past_jk)?;
         let batches = aux_batches(aux, width);
         let (rows_max, rows_wide) = (
             batch_rows(aux, staged).max(1),
@@ -718,11 +750,11 @@ impl EriManager {
                 kmax,
                 dens,
             };
-            gradient_layout(d, rows, row, cells, &copies)
+            gradient_layout(d, rows, row, cells, copies)
         };
         let slot = widest_in(cells_max, most, |cells| {
             let l = layout(cells);
-            l.r.bytes() <= room.0 && l.p.bytes() <= room.1
+            l.r.bytes() <= room.buffer && l.p.bytes() <= room.pinned
         })
         .unwrap_or(cells_max);
         let gl = layout(slot);

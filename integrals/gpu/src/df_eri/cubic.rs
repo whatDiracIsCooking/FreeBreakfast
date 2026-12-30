@@ -20,8 +20,8 @@ use fb_integrals_sys::{
 };
 
 use super::gradient::{
-    Carved, CoulombPair, Kernel, Plan, ResidentScratch, Store, copies_of, copy_parts, records,
-    three_center,
+    Carved, Columns, CoulombPair, Kernel, OneStore, Plan, ResidentScratch, Space, Store, copies_of,
+    copy_parts, records, three_center,
 };
 use super::layout::{ScratchLayout, scratch_layout_past, share};
 use super::manager::GpuState;
@@ -356,7 +356,10 @@ impl EriManager {
             right,
             scale,
         } = store;
-        let shape = (left.len() / d.n_ao, right.len() / d.n_ao);
+        let shape = Columns {
+            left: left.len() / d.n_ao,
+            right: right.len() / d.n_ao,
+        };
         let n_atom = bases.0.natoms() as usize;
         let (tl, hl) = (Kernel::Cubic.len(n_atom), Kernel::Hessian.len(n_atom));
         let mut state = self
@@ -388,14 +391,13 @@ impl EriManager {
         fan_out(work, |(gpu, on)| on.prepare(gpu, coulomb, d.n_aux))?;
         stage.end(gpus.iter().map(|gpu| gpu.stream()))?;
         let st0 = &state[GPU0];
-        let Some(p) = self.plan(
-            d,
-            bases,
-            &ons[GPU0].bra,
-            (shape, coulomb.len(), n_gpus),
-            (st0.buf.len(), st0.pinned.len()),
-            into.exchange.is_some(),
-        ) else {
+        let one = OneStore {
+            shape,
+            pairs: coulomb.len(),
+            n_gpus,
+        };
+        let (bra0, split) = (&ons[GPU0].bra, into.exchange.is_some());
+        let Some(p) = self.plan(d, bases.into(), bra0, one, Space::of(st0), split) else {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no cubic batch of one aux shell fits the ERI buffer; raise it",
             ));
