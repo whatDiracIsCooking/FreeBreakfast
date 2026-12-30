@@ -5,7 +5,7 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSliceMut, HostSliceMut, OP_N, OP_T, Part, RIGHT, part, part_mut, split_at_mut,
+    DeviceSliceMut, HostSliceMut, OP_N, OP_T, Part, PartMut, RIGHT, part, part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
 use fb_recipes::{Parity, congruence, symmetrize, transpose};
@@ -18,6 +18,76 @@ use super::{
 };
 use crate::class::{Class, n1};
 use crate::intermediates::{Intermediate, einsum};
+
+/// A solve's tenants of its region, in order.
+struct Tenants<'r> {
+    /// S and K symmetrized, `d²` each.
+    s_sym: PartMut<'r, f64>,
+    k_sym: PartMut<'r, f64>,
+    /// S as regrouped, then its eigenvectors V.
+    v: PartMut<'r, f64>,
+    /// The regrouping's temporary, then X.
+    x: PartMut<'r, f64>,
+    /// K X, and a transpose's target before it.
+    kx: PartMut<'r, f64>,
+    /// K as regrouped, then K′ and its eigenvectors W.
+    w: PartMut<'r, f64>,
+    /// U, at [`u_at`]`(d)`.
+    u: PartMut<'r, f64>,
+    /// σ, λ and a diagonal scale, `d` each.
+    sigma: PartMut<'r, f64>,
+    lambda: PartMut<'r, f64>,
+    inv: PartMut<'r, f64>,
+    /// S₁, row-major `d × n1`.
+    s1: PartMut<'r, f64>,
+    /// The eigensolves' work and the regrouping's scratch.
+    work: PartMut<'r, f64>,
+}
+
+/// What a cut keeps of a metric's eigenvalues.
+struct Kept {
+    /// The modes dropped, a prefix of the ascending eigenvalues.
+    dropped: usize,
+    /// What the reported eigenvalues are over: the largest, 1 at the scaled cut.
+    norm: f64,
+}
+
+/// Returns what `cut` keeps of `sigma`, a metric's `d` eigenvalues ascending.
+///
+/// `None` is a metric of exactly zero.
+///
+/// # Errors
+/// `Numerical` naming the class for a metric with no positive eigenvalue,
+/// or a cut that drops every mode.
+fn cut_of(class: Class, d: usize, cut: Cut<'_>, sigma: &[f64]) -> Result<Option<Kept>> {
+    let s_max = sigma[d - 1];
+    if s_max == 0.0 {
+        // S is exactly zero only where the class has no function by
+        // its particle count (Srs over one active electron), its
+        // scaled form also where no function passes 1e-10, and its
+        // projected one where none is kept: an empty kept range, no
+        // mode and no U.
+        return Ok(None);
+    }
+    if s_max.is_nan() || s_max < 0.0 {
+        return Err(Error::numerical(format!(
+            "nevpt2 PC {class:?}: its metric has no positive eigenvalue (the largest is \
+             {s_max:e})"
+        )));
+    }
+    // The scaled cut's eigenvalues are its own, not over the largest.
+    let (threshold, norm) = match cut {
+        Cut::Relative(floor) | Cut::Projected(floor, _) => (relative_cut(d, floor) * s_max, s_max),
+        Cut::Scaled(_) => (THRSHS, 1.0),
+    };
+    let dropped = sigma.iter().take_while(|&&e| e <= threshold).count();
+    if dropped == d {
+        return Err(Error::numerical(format!(
+            "nevpt2 PC {class:?}: its cut at {threshold:e} drops every mode of its metric"
+        )));
+    }
+    Ok(Some(Kept { dropped, norm }))
+}
 
 impl<H, I> Walk<'_, '_, H, I>
 where
@@ -82,13 +152,9 @@ where
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the class, its matrices, its cut, K's diagonal and its tenants"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one metric solve in place: every step overwrites the matrix the step before left"
-    )]
     pub(crate) fn solve_class_dressed<'m>(
         &mut self,
         class: Class,
@@ -101,52 +167,128 @@ where
         host_u: bool,
         info: &mut impl DeviceSliceMut<i32>,
     ) -> Result<Solved> {
-        let gpu = self.gpu;
-        let n = self.counts.act;
-        let n1 = n1(class, n);
-        let dispatch = |x: usize| dispatch(class, x);
-        let di = dispatch(d)?;
+        let n1 = n1(class, self.counts.act);
+        dispatch(class, d)?;
         let d2 = d * d;
-        let (mut s_sym, mut rest) = split_at_mut(region, d2);
-        let (mut k_sym, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut v, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut x, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut kx, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut w, mut rest) = split_at_mut(&mut rest, d2);
+        let (s_sym, mut rest) = split_at_mut(region, d2);
+        let (k_sym, mut rest) = split_at_mut(&mut rest, d2);
+        let (v, mut rest) = split_at_mut(&mut rest, d2);
+        let (x, mut rest) = split_at_mut(&mut rest, d2);
+        let (kx, mut rest) = split_at_mut(&mut rest, d2);
+        let (w, mut rest) = split_at_mut(&mut rest, d2);
         // U at `u_at(d)`, past the six d² matrices above.
-        let (mut u, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut sigma, mut rest) = split_at_mut(&mut rest, d);
-        let (mut lambda, mut rest) = split_at_mut(&mut rest, d);
-        let (mut inv, mut rest) = split_at_mut(&mut rest, d);
-        let (mut s1, mut work) = split_at_mut(&mut rest, d * n1);
+        let (u, mut rest) = split_at_mut(&mut rest, d2);
+        let (sigma, mut rest) = split_at_mut(&mut rest, d);
+        let (lambda, mut rest) = split_at_mut(&mut rest, d);
+        let (inv, mut rest) = split_at_mut(&mut rest, d);
+        let (s1, work) = split_at_mut(&mut rest, d * n1);
+        let mut at = Tenants {
+            s_sym,
+            k_sym,
+            v,
+            x,
+            kx,
+            w,
+            u,
+            sigma,
+            lambda,
+            inv,
+            s1,
+            work,
+        };
 
         // S and K row-major d × d into v and w, S₁ into s1.
         self.regroup(
             class,
             get,
             true,
-            (&mut v, &mut w, &mut s1),
-            &mut x,
-            &mut work,
+            (&mut at.v, &mut at.w, &mut at.s1),
+            &mut at.x,
+            &mut at.work,
         )?;
+        self.symmetrized(class, d, k_diagonal, &mut at)?;
+        let scale = self.scale(class, d, cut, &mut at)?;
+        let sigma = self.metric(class, d, scale.as_deref(), &mut at, info)?;
+        let Some(kept) = cut_of(class, d, cut, &sigma)? else {
+            return Ok(Solved {
+                lambda: Vec::new(),
+                dropped: d,
+                cut: 0.0,
+                kept: 0.0,
+                u: Vec::new(),
+            });
+        };
+        let (dropped, m) = (kept.dropped, d - kept.dropped);
+        self.kept_basis(class, d, &kept, &sigma, scale.as_deref(), &mut at)?;
+        self.dyall(class, d, m, &mut at, info)?;
+        self.sides(class, d, m, &mut at, t, t1)?;
+        let lambda = part(&at.lambda, 0, m);
+        let lambda = self.eigen(class, "Dyall block over the kept metric", &lambda, info)?;
+        let u = if host_u {
+            self.read(&part(&at.u, 0, d * m), <[f64]>::to_vec)?
+        } else {
+            Vec::new()
+        };
+        Ok(Solved {
+            lambda,
+            dropped,
+            cut: if dropped > 0 {
+                sigma[dropped - 1] / kept.norm
+            } else {
+                0.0
+            },
+            kept: sigma[dropped] / kept.norm,
+            u,
+        })
+    }
 
+    /// Symmetrizes S and K from `v` and `w` into `s_sym` and `k_sym`, K's diagonal dressed.
+    #[track_caller]
+    fn symmetrized(
+        &mut self,
+        class: Class,
+        d: usize,
+        k_diagonal: Option<&[f64]>,
+        at: &mut Tenants<'_>,
+    ) -> Status {
+        let gpu = self.gpu;
+        let dispatch = |x: usize| dispatch(class, x);
+        let di = dispatch(d)?;
         // S and K symmetrized: ½ (A + Aᵀ), which row-major is its
         // column-major self.
-        symmetrize(gpu, d, (0.5, Parity::Symmetric), &v, &mut s_sym)?;
-        symmetrize(gpu, d, (0.5, Parity::Symmetric), &w, &mut k_sym)?;
+        symmetrize(gpu, d, (0.5, Parity::Symmetric), &at.v, &mut at.s_sym)?;
+        symmetrize(gpu, d, (0.5, Parity::Symmetric), &at.w, &mut at.k_sym)?;
         if let Some(diagonal) = k_diagonal {
             // K += diag(δ): δ up into λ's slot, which K′'s eigensolve
             // writes later, and K's diagonal, stride d + 1, through kx,
             // which K X writes later.
-            let mut delta = part_mut(&mut lambda, 0, d);
+            let mut delta = part_mut(&mut at.lambda, 0, d);
             self.put(&mut delta, diagonal.iter().copied())?;
             let stride = dispatch(d + 1)?;
             gpu.geam(
-                OP_N, OP_N, 1, di, 1.0, &k_sym, stride, 1.0, &delta, 1, &mut kx, 1,
+                OP_N, OP_N, 1, di, 1.0, &at.k_sym, stride, 1.0, &delta, 1, &mut at.kx, 1,
             )?;
-            gpu.stream().copy_2d(&mut k_sym, stride, &kx, 1, 1, di)?;
+            gpu.stream()
+                .copy_2d(&mut at.k_sym, stride, &at.kx, 1, 1, di)?;
         }
+        Ok(())
+    }
 
+    /// Returns what `cut` scales S by: nothing at the relative cut, a projected one's marks.
+    ///
+    /// At the scaled cut it is D^−½ over the functions that pass 1e-10 and 0
+    /// elsewhere, from `s_sym`'s diagonal read through `inv`.
+    #[track_caller]
+    fn scale(
+        &mut self,
+        class: Class,
+        d: usize,
+        cut: Cut<'_>,
+        at: &mut Tenants<'_>,
+    ) -> Result<Option<Vec<f64>>> {
+        let gpu = self.gpu;
+        let dispatch = |x: usize| dispatch(class, x);
+        let di = dispatch(d)?;
         // At the scaled cut, D^−½ over the functions that pass 1e-10 and
         // 0 elsewhere, from S's diagonal (stride d + 1) read through inv;
         // at a projected one, its marks.
@@ -155,9 +297,9 @@ where
             Cut::Projected(_, keep) => Some(keep.to_vec()),
             Cut::Scaled(multiplicity) => {
                 let stride = dispatch(d + 1)?;
-                let mut diagonal = part_mut(&mut inv, 0, d);
+                let mut diagonal = part_mut(&mut at.inv, 0, d);
                 gpu.stream()
-                    .copy_2d(&mut diagonal, 1, &s_sym, stride, 1, di)?;
+                    .copy_2d(&mut diagonal, 1, &at.s_sym, stride, 1, di)?;
                 let diagonal = self.read(&diagonal, <[f64]>::to_vec)?;
                 Some(
                     diagonal
@@ -171,117 +313,131 @@ where
                 )
             }
         };
+        Ok(scale)
+    }
 
+    /// Returns σ, the eigenvalues of S or of S scaled by `scale`, ascending, V left in `v`.
+    #[track_caller]
+    fn metric(
+        &mut self,
+        class: Class,
+        d: usize,
+        scale: Option<&[f64]>,
+        at: &mut Tenants<'_>,
+        info: &mut impl DeviceSliceMut<i32>,
+    ) -> Result<Vec<f64>> {
+        let gpu = self.gpu;
+        let di = dispatch(class, d)?;
         // S, or D^−½ S D^−½, into v: S D^−½ into x, its transpose into kx,
         // and that times D^−½ into v.
         if let Some(scale) = &scale {
-            let mut by = part_mut(&mut inv, 0, d);
+            let mut by = part_mut(&mut at.inv, 0, d);
             self.put(&mut by, scale.iter().copied())?;
-            gpu.dgmm(RIGHT, di, di, &s_sym, di, &by, &mut x, di)?;
-            transpose(gpu, (d, d, 1), &x, &mut kx)?;
-            gpu.dgmm(RIGHT, di, di, &kx, di, &by, &mut v, di)?;
+            gpu.dgmm(RIGHT, di, di, &at.s_sym, di, &by, &mut at.x, di)?;
+            transpose(gpu, (d, d, 1), &at.x, &mut at.kx)?;
+            gpu.dgmm(RIGHT, di, di, &at.kx, di, &by, &mut at.v, di)?;
         } else {
-            gpu.stream().copy_device(&mut v, &s_sym)?;
+            gpu.stream().copy_device(&mut at.v, &at.s_sym)?;
         }
         // = V diag(σ) Vᵀ, σ ascending, so the dropped modes are a prefix.
-        self.eigensolve(class, d, &mut v, &mut sigma, &mut work, info)?;
-        let sigma = self.eigen(class, "metric", &sigma, info)?;
-        let s_max = sigma[d - 1];
-        if s_max == 0.0 {
-            // S is exactly zero only where the class has no function by
-            // its particle count (Srs over one active electron), its
-            // scaled form also where no function passes 1e-10, and its
-            // projected one where none is kept: an empty kept range, no
-            // mode and no U.
-            return Ok(Solved {
-                lambda: Vec::new(),
-                dropped: d,
-                cut: 0.0,
-                kept: 0.0,
-                u: Vec::new(),
-            });
-        }
-        if s_max.is_nan() || s_max < 0.0 {
-            return Err(Error::numerical(format!(
-                "nevpt2 PC {class:?}: its metric has no positive eigenvalue (the largest is \
-                 {s_max:e})"
-            )));
-        }
-        // The scaled cut's eigenvalues are its own, not over the largest.
-        let (threshold, norm) = match cut {
-            Cut::Relative(floor) | Cut::Projected(floor, _) => {
-                (relative_cut(d, floor) * s_max, s_max)
-            }
-            Cut::Scaled(_) => (THRSHS, 1.0),
-        };
-        let dropped = sigma.iter().take_while(|&&e| e <= threshold).count();
-        let m = d - dropped;
-        if m == 0 {
-            return Err(Error::numerical(format!(
-                "nevpt2 PC {class:?}: its cut at {threshold:e} drops every mode of its metric"
-            )));
-        }
-        let mi = dispatch(m)?;
+        self.eigensolve(class, d, &mut at.v, &mut at.sigma, &mut at.work, info)?;
+        self.eigen(class, "metric", &at.sigma, info)
+    }
 
+    /// Lays X, the kept eigenvectors over their σ^½, into `x`, times D^−½ at a scaled cut.
+    #[track_caller]
+    fn kept_basis(
+        &mut self,
+        class: Class,
+        d: usize,
+        cut: &Kept,
+        sigma: &[f64],
+        scale: Option<&[f64]>,
+        at: &mut Tenants<'_>,
+    ) -> Status {
+        let gpu = self.gpu;
+        let (dropped, m) = (cut.dropped, d - cut.dropped);
+        let di = dispatch(class, d)?;
+        let mi = dispatch(class, m)?;
         // X = V_kept diag(σ_kept^−½), d × m column-major: V's last m
         // columns. Not `Eigensolver::inverse_root`: its cut and its
         // σ^−½ are the host's, from the eigenvalues already read.
         let kept = &sigma[dropped..];
-        let mut inv_kept = part_mut(&mut inv, 0, m);
+        let mut inv_kept = part_mut(&mut at.inv, 0, m);
         self.put(&mut inv_kept, kept.iter().map(|e| 1.0 / e.sqrt()))?;
-        let v_kept = part(&v, dropped * d, d * m);
-        gpu.dgmm(RIGHT, di, mi, &v_kept, di, &inv_kept, &mut x, di)?;
+        let v_kept = part(&at.v, dropped * d, d * m);
+        gpu.dgmm(RIGHT, di, mi, &v_kept, di, &inv_kept, &mut at.x, di)?;
         if let Some(scale) = &scale {
             // X = D^−½ X: Xᵀ into kx, times D^−½ into w, back into x.
-            let mut by = part_mut(&mut inv, 0, d);
+            let mut by = part_mut(&mut at.inv, 0, d);
             self.put(&mut by, scale.iter().copied())?;
-            transpose(gpu, (d, m, 1), &x, &mut kx)?;
-            gpu.dgmm(RIGHT, mi, di, &kx, mi, &by, &mut w, mi)?;
-            transpose(gpu, (m, d, 1), &w, &mut x)?;
+            transpose(gpu, (d, m, 1), &at.x, &mut at.kx)?;
+            gpu.dgmm(RIGHT, mi, di, &at.kx, mi, &by, &mut at.w, mi)?;
+            transpose(gpu, (m, d, 1), &at.w, &mut at.x)?;
         }
+        Ok(())
+    }
 
+    /// Forms K′ = Xᵀ K X, `m × m`, in `w` and solves it in place, λ ascending in `lambda`.
+    #[track_caller]
+    fn dyall(
+        &mut self,
+        class: Class,
+        d: usize,
+        m: usize,
+        at: &mut Tenants<'_>,
+        info: &mut impl DeviceSliceMut<i32>,
+    ) -> Status {
+        let gpu = self.gpu;
         // K′ = Xᵀ K X, m × m, then K′ = W diag(λ) Wᵀ in place.
-        let mut w = part_mut(&mut w, 0, m * m);
+        let mut w = part_mut(&mut at.w, 0, m * m);
         congruence(
             gpu,
             (m, d, d, m),
-            (OP_T, &x),
-            &k_sym,
-            (OP_N, &x),
+            (OP_T, &at.x),
+            &at.k_sym,
+            (OP_N, &at.x),
             (1.0, 0.0),
-            &mut kx,
+            &mut at.kx,
             &mut w,
         )?;
-        let mut lambda = part_mut(&mut lambda, 0, m);
-        self.eigensolve(class, m, &mut w, &mut lambda, &mut work, info)?;
+        let mut lambda = part_mut(&mut at.lambda, 0, m);
+        self.eigensolve(class, m, &mut w, &mut lambda, &mut at.work, info)
+    }
 
+    /// Forms U = X W in `u`, then T = S U into `t` and t1 = S₁ᵀ U into `t1`.
+    #[track_caller]
+    fn sides(
+        &self,
+        class: Class,
+        d: usize,
+        m: usize,
+        at: &mut Tenants<'_>,
+        t: &mut impl DeviceSliceMut<f64>,
+        t1: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let gpu = self.gpu;
+        let n1 = n1(class, self.counts.act);
+        let dispatch = |x: usize| dispatch(class, x);
+        let (di, mi) = (dispatch(d)?, dispatch(m)?);
+        let w = part(&at.w, 0, m * m);
         // U = X W, d × m column-major; T = S U, laid row-major d × m: the
         // column-major m × d Uᵀ S; t1 = S₁ᵀ U, laid row-major n1 × m: the
         // column-major m × n1 Uᵀ S₁, S₁ row-major d × n1 the column-major
         // n1 × d S₁ᵀ.
-        gpu.gemm(OP_N, OP_N, di, mi, mi, 1.0, &x, di, &w, mi, 0.0, &mut u, di)?;
-        gpu.gemm(OP_T, OP_N, mi, di, di, 1.0, &u, di, &s_sym, di, 0.0, t, mi)?;
+        gpu.gemm(
+            OP_N, OP_N, di, mi, mi, 1.0, &at.x, di, &w, mi, 0.0, &mut at.u, di,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, mi, di, di, 1.0, &at.u, di, &at.s_sym, di, 0.0, t, mi,
+        )?;
         if n1 > 0 {
             let n1i = dispatch(n1)?;
-            gpu.gemm(OP_T, OP_T, mi, n1i, di, 1.0, &u, di, &s1, n1i, 0.0, t1, mi)?;
+            gpu.gemm(
+                OP_T, OP_T, mi, n1i, di, 1.0, &at.u, di, &at.s1, n1i, 0.0, t1, mi,
+            )?;
         }
-        let lambda = self.eigen(class, "Dyall block over the kept metric", &lambda, info)?;
-        let u = if host_u {
-            self.read(&part(&u, 0, d * m), <[f64]>::to_vec)?
-        } else {
-            Vec::new()
-        };
-        Ok(Solved {
-            lambda,
-            dropped,
-            cut: if dropped > 0 {
-                sigma[dropped - 1] / norm
-            } else {
-                0.0
-            },
-            kept: sigma[dropped] / norm,
-            u,
-        })
+        Ok(())
     }
 
     /// The class's S, row-major `d × d`, into `s`, its K into `k` when

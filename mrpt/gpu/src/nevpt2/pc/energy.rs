@@ -42,7 +42,7 @@ use fb_core_gpu::device::{
 
 use super::super::sc::{self, EnergyInputs};
 use super::plan::{fit, plan};
-use super::walk::Walk;
+use super::walk::{Entry, Walk};
 use super::{ClassEnergies, ClassEnergy};
 #[cfg(doc)]
 use super::{class_energies_scratch, scratch};
@@ -175,16 +175,14 @@ where
         host,
         host_info,
     };
-    let (energy, nearest, _) = walk.class(
-        class,
-        blocks,
-        step,
+    let entry = Entry {
         floor,
-        (None, None),
-        (&[], Amplitudes::Held),
-        scratch,
-        info,
-    )?;
+        ket: None,
+        span: None,
+        bras: &[],
+        amplitudes: Amplitudes::Held,
+    };
+    let (energy, nearest, _) = walk.class(class, blocks, step, entry, scratch, info)?;
     Ok((energy, nearest))
 }
 
@@ -290,18 +288,15 @@ where
         host,
         host_info,
     };
-    let none = (&[][..], Amplitudes::Dropped);
-    walk.class(
-        class,
-        blocks,
-        step,
-        0.0,
-        (Some(ket), None),
-        none,
-        scratch,
-        info,
-    )
-    .map(|(energy, ..)| energy)
+    let entry = Entry {
+        floor: 0.0,
+        ket: Some(ket),
+        span: None,
+        bras: &[],
+        amplitudes: Amplitudes::Dropped,
+    };
+    walk.class(class, blocks, step, entry, scratch, info)
+        .map(|(energy, ..)| energy)
 }
 
 /// Runs the eight classes of the state `inputs` in [`Class::ALL`]'s order
@@ -421,16 +416,14 @@ where
             } else {
                 Amplitudes::Dropped
             };
-            walk.class(
-                class,
-                blocks,
-                step,
+            let entry = Entry {
                 floor,
-                (None, span.as_deref_mut()),
-                (bras, kept),
-                scratch,
-                info,
-            )?
+                ket: None,
+                span: span.as_deref_mut(),
+                bras,
+                amplitudes: kept,
+            };
+            walk.class(class, blocks, step, entry, scratch, info)?
         };
         nearest = sc::nearer(nearest, at);
         for (to, c) in coupled.iter_mut().zip(couplings) {
@@ -507,8 +500,14 @@ where
         host,
         host_info,
     };
-    let to = (&[][..], Amplitudes::Each(each));
-    walk.class(class, blocks, step, floor, (None, span), to, scratch, info)
+    let entry = Entry {
+        floor,
+        ket: None,
+        span,
+        bras: &[],
+        amplitudes: Amplitudes::Each(each),
+    };
+    walk.class(class, blocks, step, entry, scratch, info)
         .map(|(energy, ..)| energy)
 }
 
