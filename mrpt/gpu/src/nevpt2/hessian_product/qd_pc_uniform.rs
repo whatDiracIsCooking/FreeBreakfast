@@ -104,17 +104,20 @@ fn qd_pc_uniform_product_work(
 }
 
 /// The uniform QD product's held head that no set takes: the builders'
-/// value, Ē, Ė, the base adjoint, the moved ẏ, 𝒲 and four n × n overlaps.
+/// value, Ē, Ė, the base adjoint, the moved ẏ, 𝒲 and four n × n overlaps,
+/// and the most unused doubles `sc`'s "The even carve" leaves after the two
+/// runs of directions and before the work.
 fn qd_uniform_product_fixed(f: &Functional, roots: usize, n_det: usize) -> usize {
     let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
     let bars = qd_adjoint::arrays_len(f, roots).1;
-    qd_uniform_outputs_len(f, roots)
+    let tenants = qd_uniform_outputs_len(f, roots)
         + 2 * bars
         + m * m
         + q * m * m
         + 2 * roots * n_det
         + a * a
-        + 4 * roots * roots
+        + 4 * roots * roots;
+    tenants + 2 + tenants % 2
 }
 
 /// One direction's share of the uniform QD product's held head: its
@@ -785,9 +788,13 @@ fn qd_uniform_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
     };
     let dims = (blas("n", n)?, blas("n_det", n_det)?);
 
+    // `sc`'s "The even carve": one unused double after an odd run of
+    // directions, and the work at an even offset.
     let (outputs, bars_len) = (qd_uniform_outputs_len(f, n), qd_adjoint::arrays_len(f, n).1);
+    let room = scratch.len();
     let (mut value, mut rest) = split_at_mut(scratch, outputs);
     let (mut tangents, mut rest) = split_at_mut(&mut rest, count * outputs);
+    let (_, mut rest) = split_at_mut(&mut rest, count * outputs % 2);
     let (mut bars, mut rest) = split_at_mut(&mut rest, bars_len);
     let (mut bar_dot, mut rest) = split_at_mut(&mut rest, bars_len);
     let (mut h_bar, mut rest) = split_at_mut(&mut rest, m2);
@@ -795,8 +802,11 @@ fn qd_uniform_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
     let (mut y, mut rest) = split_at_mut(&mut rest, ny);
     let (mut moved, mut rest) = split_at_mut(&mut rest, ny);
     let (mut u, mut rest) = split_at_mut(&mut rest, count * ny);
+    let (_, mut rest) = split_at_mut(&mut rest, count * ny % 2);
     let (mut w_act, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut gram, mut work_d) = split_at_mut(&mut rest, 4 * n * n);
+    let (mut gram, mut rest) = split_at_mut(&mut rest, 4 * n * n);
+    let odd = (room - rest.len()) % 2;
+    let (_, mut work_d) = split_at_mut(&mut rest, odd);
 
     let s = qd_orthonormal(gpu, &vectors, dims, &mut gram, host, QD_PC_UNIFORM_WHO)?;
     qd_generators(

@@ -186,17 +186,19 @@ fn qd_product_work(
 
 /// The QD product's held head that no set takes: the builders' value and
 /// the partners', Ē, Ė, the base adjoint, the moved ẏ, 𝒲 and four n × n
-/// overlaps.
+/// overlaps, and the most unused doubles `sc`'s "The even carve" leaves
+/// after the four runs of sets and before the work.
 pub(super) fn qd_product_fixed(f: &Functional, roots: usize, n_det: usize) -> usize {
     let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
     let bars = qd_adjoint::arrays_len(f, roots).1;
-    2 * qd_outputs_len(f, roots)
+    let tenants = 2 * qd_outputs_len(f, roots)
         + 2 * bars
         + m * m
         + q * m * m
         + 2 * roots * n_det
         + a * a
-        + 4 * roots * roots
+        + 4 * roots * roots;
+    tenants + 4 + tenants % 2
 }
 
 /// One set's share of the QD product's held head: its tangent and its u.
