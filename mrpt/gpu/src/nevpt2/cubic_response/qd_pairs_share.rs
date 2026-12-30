@@ -281,7 +281,7 @@ fn room<H: HostSliceMut<f64>>(
 /// The pairs' coefficients `p` (a value a pair r < s, s inner) as an
 /// `n × n` symmetric with a zero diagonal.
 #[expect(clippy::disallowed_macros, reason = "n² coefficients on the host")]
-fn symmetric(p: &[f64], n: usize) -> Vec<f64> {
+pub(super) fn symmetric(p: &[f64], n: usize) -> Vec<f64> {
     let mut coefficient = vec![0.0; n * n];
     let mut at = 0;
     for r in 0..n {
@@ -645,45 +645,48 @@ pub(super) fn rows_of(frame: &Frame<'_>, point: &Point<'_>, fock: &[f64], gr: &[
 /// Returns T's part of L_x at the point itself (the module's doc), the
 /// value its derivative [`qd_pairs_share`] differentiates.
 ///
-/// It is ∇ Σ_{r<s} p_sr ⟨c_s|H|c_r⟩ over the rows at the MO integrals
-/// `(h_mo, b_mo)` and the orthonormal `roots`, every root's of `n_det`
-/// side by side, `p` a value a pair; one column in [`QdPairsShare`]'s
-/// layout, on the host. `sigma`, `scratch` and the host end as
+/// It is ∇ Σ_{r<s} p_sr ⟨c_s|H|c_r⟩ over the rows at `point`, the MO
+/// integrals and the orthonormal roots on the host, `frame.coefficient`
+/// p over the roots ([`symmetric`]'s); one column in [`QdPairsShare`]'s
+/// layout, on the host. `ci`'s sigma, `scratch` and the host end as
 /// [`qd_pairs_share`]'s.
 ///
 /// # Errors
-/// [`qd_pairs_share`]'s.
+/// [`qd_pairs_share`]'s but [`Pairs::new`]'s, the frame holding the pairs.
 ///
 /// # Panics
 /// If the host end is not home: an earlier read failed and took it.
-#[debug_requires(eq!(f.frozen, 0), "all-electron")]
+#[debug_requires(eq!(frame.f.frozen, 0), "all-electron")]
 #[debug_requires(
-    eq!(h_mo.len(), f.n_mo() * f.n_mo()) && eq!(b_mo.len(), f.counts.aux * h_mo.len()),
+    eq!(point.h.len(), frame.f.n_mo() * frame.f.n_mo())
+        && eq!(point.b.len(), frame.f.counts.aux * point.h.len()),
     "h is n_mo² and B n_aux n_mo²"
 )]
 #[debug_requires(
-    eq!(roots.len() % n_det, 0)
-        && eq!(2 * p.len(), (roots.len() / n_det) * (roots.len() / n_det - 1)),
+    eq!(point.roots.len() % frame.n_det, 0)
+        && eq!(
+            frame.coefficient.len(),
+            (point.roots.len() / frame.n_det) * (point.roots.len() / frame.n_det)
+        ),
     "a coefficient a pair of the roots"
 )]
 #[debug_requires(
-    le!(f.counts.core + f.counts.act, f.n_mo()) && eq!(f.counts.act, sets.0.n_orbitals()),
+    le!(frame.f.counts.core + frame.f.counts.act, frame.f.n_mo())
+        && eq!(frame.f.counts.act, ci.alpha.n_orbitals()),
     "the strings over the active orbitals"
 )]
 #[track_caller]
-pub fn qd_pairs_gradient<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn qd_pairs_gradient<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
-    f: &Functional,
-    (h_mo, b_mo): (&[f64], &[f64]),
-    ((roots, n_det), p): ((&[f64], usize), &[f64]),
-    (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet<'_>, &DeviceStringSet<'_>)),
+    frame: &Frame<'_>,
+    point: &Point<'_>,
+    ci: &mut Ci<'_, '_, '_, '_>,
     scratch: &mut PartMut<'_, f64>,
     host: &mut Option<H>,
 ) -> Result<QdPairsShare> {
-    let (a, ny) = (f.counts.act, roots.len());
+    let (a, ny, n_det) = (frame.f.counts.act, point.roots.len(), frame.n_det);
     let n = ny / n_det;
-    let work = room(f, ny, n_det, sigma, scratch.len(), host)?;
-    let pairs = Pairs::new(f.n_mo(), f.counts.core, a)?;
+    let work = room(frame.f, ny, n_det, ci.sigma, scratch.len(), host)?;
     let (vectors, mut rest) = split_at_mut(scratch, n * n_det);
     let (out, mut rest) = split_at_mut(&mut rest, n_det);
     let (gamma, mut rest) = split_at_mut(&mut rest, a * a);
@@ -696,23 +699,7 @@ pub fn qd_pairs_gradient<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         gamma2,
         work,
     };
-    let frame = Frame {
-        f,
-        pairs: &pairs,
-        coefficient: &symmetric(p, n),
-        n_det,
-    };
-    let point = Point {
-        h: h_mo,
-        b: b_mo,
-        roots,
-    };
-    let mut ci = Ci {
-        sigma,
-        alpha: sets.0,
-        beta: sets.1,
-    };
-    let at = evaluate(gpu, &frame, &point, &mut ci, &mut tenants, host)?;
+    let at = evaluate(gpu, frame, point, ci, &mut tenants, host)?;
     Ok(QdPairsShare {
         rows: at.rows,
         koo: at.koo,
