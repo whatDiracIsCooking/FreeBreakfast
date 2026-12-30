@@ -7,21 +7,23 @@ use std::sync::{Mutex, PoisonError};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::{chunk_ranges, triangle_len};
 use fb_core::{eq, le, lt};
-use fb_core_gpu::budget::{Lease, LockId, ManagerId, PinnedScratch};
+use fb_core_gpu::budget::{
+    DeviceBuf, DeviceScratch, DeviceTenant, Lease, LockId, ManagerId, PinnedScratch, PinnedTenant,
+};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
+    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Part, Pending, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
-use fb_integrals_sys::{gather_tables, packed_gather};
+use fb_integrals_sys::{GatherTables, gather_tables, packed_gather};
 
-use super::fit::{fit, trace_of};
+use super::fit::{Columns, fit, trace_of};
 use super::plan::{Plan, copy_lens, square};
 use super::second_pass::{Kernel, three_center};
-use super::tenants::{OnGpu, copies_of, copy_out, inputs};
+use super::tenants::{Inputs, OnGpu, copies_of, copy_out, inputs};
 use super::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch, Store, stores_of};
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
@@ -166,9 +168,8 @@ impl EriManager {
     /// the manager's lock.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the pass, step for step")]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -253,17 +254,7 @@ impl EriManager {
         copy_out(&mut state, gpus[GPU0], &p.gl, coulomb, exchange)?;
 
         let store = Mutex::new(&mut *pairs);
-        let mut u: Vec<PinnedScratch<'_, f64>> = if let Some(oo) = occupied {
-            // From the MO store: u the occupied block's trace, twice, on
-            // the host, and A read by the fit from the block.
-            let mut u: Vec<PinnedScratch<'_, f64>> = (ons.iter_mut())
-                .map(|on| on.h_d.take().expect("u's host end is home"))
-                .collect();
-            if let Some(first) = u.first_mut() {
-                trace_of(oo, exchange[0].1, first);
-            }
-            u
-        } else {
+        if occupied.is_none() {
             // Pass one, every GPU over its share of B's rows, the J/K
             // call's, whose first rows are its resident ones; the rest
             // are in the host copy. A into `pairs`.
@@ -280,39 +271,17 @@ impl EriManager {
                 let g = gpu.gpu();
                 let copies = copies_of(g, st, &p.gl);
                 let mine = inputs(&copies, coulomb, exchange);
-                pass_one(
-                    &p,
-                    (b, share.clone(), on_card(g)),
-                    gpu,
-                    st,
-                    on,
-                    mine,
-                    &store,
-                )
+                let rows = Rows {
+                    b,
+                    share: share.clone(),
+                    on_card: on_card(g),
+                };
+                pass_one(&p, &rows, gpu, st, on, &mine, &store)
             })?;
             stage.end(gpus.iter().map(|g| g.stream()))?;
             drop(host);
-            // u summed over the GPUs on the host, each GPU's rows its
-            // own and the rest zero.
-            let mut u: Vec<PinnedScratch<'_, f64>> = (ons.iter_mut())
-                .map(|on| on.h_d.take().expect("u's host end is home"))
-                .collect();
-            if let Some((sum, rest)) = u.split_first_mut() {
-                for other in rest.iter() {
-                    sum.iter_mut().zip(other.iter()).for_each(|(s, x)| *s += x);
-                }
-            }
-            u
-        };
-        // u handed to every GPU.
-        if let Some((sum, rest)) = u.split_first_mut() {
-            for other in rest.iter_mut() {
-                other.copy_from_slice(sum);
-            }
         }
-        for (on, u) in ons.iter_mut().zip(u) {
-            on.h_d = Some(u);
-        }
+        hand_u(&mut ons, occupied, exchange);
 
         // The fit, every GPU over its share of the packed occupied pairs,
         // each pair i ≤ j of a factor once.
@@ -324,7 +293,12 @@ impl EriManager {
             .collect();
         fan_out(work, |(((gpu, st), on), l)| {
             let mine = share(packed, gpu.gpu(), n_gpus);
-            fit(&p, exchange, gpu, st, l, on, (mine, occupied, &store))
+            let columns = Columns {
+                mine,
+                occupied,
+                pairs: &store,
+            };
+            fit(&p, exchange, gpu, st, l, on, &columns)
         })?;
         stage.end(gpus.iter().map(|g| g.stream()))?;
 
@@ -339,45 +313,11 @@ impl EriManager {
             let run = share(p.batches.len(), g, n_gpus);
             let copies = copies_of(g, st, &p.gl);
             let mine = inputs(&copies, coulomb, exchange);
-            pass_two(&p, run, gpu, st, on, mine, pairs)
+            pass_two(&p, run, gpu, st, on, &mine, pairs)
         })?;
         stage.end(gpus.iter().map(|g| g.stream()))?;
 
-        // The sums over the GPUs in GPU order, on the host; Wᴶ from d.
-        let (gj, gk) = (0..3 * n_atom, 3 * n_atom..6 * n_atom);
-        let mut ons = ons.into_iter();
-        let mut on0 = ons.next().expect("at least one GPU");
-        let (mut h_wk, h_d, mut h_g) = (
-            on0.h_wk.take().expect("Wᴷ's host end is home"),
-            on0.h_d.take().expect("d's host end is home"),
-            on0.h_g.take().expect("the accumulators' host end is home"),
-        );
-        for mut on in ons {
-            let (wk, g) = (
-                on.h_wk.take().expect("Wᴷ's host end is home"),
-                on.h_g.take().expect("the accumulators' host end is home"),
-            );
-            h_wk.iter_mut().zip(wk.iter()).for_each(|(s, x)| *s += x);
-            h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
-        }
-        let GradientInto {
-            three_center,
-            w,
-            exchange: apart,
-        } = into;
-        three_center.copy_from_slice(&h_g[gj]);
-        for (col, out) in w.chunks_mut(q).enumerate() {
-            for (row, v) in out.iter_mut().enumerate() {
-                *v = -0.5 * h_d[row] * h_d[col];
-            }
-        }
-        match apart {
-            Some((g_k, w_k)) => {
-                g_k.copy_from_slice(&h_g[gk]);
-                w_k.copy_from_slice(&h_wk);
-            }
-            None => w.iter_mut().zip(h_wk.iter()).for_each(|(v, x)| *v += x),
-        }
+        land(ons, q, n_atom, into);
         Ok(())
     }
 
@@ -440,7 +380,7 @@ impl EriManager {
     /// the manager's lock.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
+        reason = "its callers are outside this file group"
     )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
@@ -573,21 +513,137 @@ impl EriManager {
     }
 }
 
-/// Pass one on one GPU, over its `share` of B's rows, the first `on_card`
-/// of them resident on it and the rest read from `b`, the host copy:
-/// batches of `p.rows_max` rows, or of `p.rows_wide` where the whole share
-/// is resident, each gathered into squares, its resident
-/// rows where they lie and the rest up first, then u into `on.fitted` at
-/// its rows and each factor's A, down into `pairs` at its rows;
-/// `on.fitted` down into `on.h_d` at the end.
-#[expect(clippy::too_many_lines, reason = "the pass, step for step")]
+/// u on every GPU's host end, whole.
+///
+/// From the MO store's occupied block `occupied` of the one factor it is
+/// the block's trace, twice, on the host, and A is read by the fit from
+/// the block; from pass one it is the sum over the GPUs, each GPU's rows
+/// its own and the rest zero.
+fn hand_u(ons: &mut [OnGpu<'_>], occupied: Option<&[f64]>, exchange: &[ExchangeFactor<'_>]) {
+    let mut u: Vec<PinnedScratch<'_, f64>> = (ons.iter_mut())
+        .map(|on| on.h_d.take().expect("u's host end is home"))
+        .collect();
+    if let Some(oo) = occupied {
+        if let Some(first) = u.first_mut() {
+            trace_of(oo, exchange[0].1, first);
+        }
+    } else if let Some((sum, rest)) = u.split_first_mut() {
+        for other in rest.iter() {
+            sum.iter_mut().zip(other.iter()).for_each(|(s, x)| *s += x);
+        }
+    }
+    // u handed to every GPU.
+    if let Some((sum, rest)) = u.split_first_mut() {
+        for other in rest.iter_mut() {
+            other.copy_from_slice(sum);
+        }
+    }
+    for (on, u) in ons.iter_mut().zip(u) {
+        on.h_d = Some(u);
+    }
+}
+
+/// The sums over the GPUs in GPU order, on the host, into `into`: the
+/// accumulators' terms, `n_atom × 3` each, `Wᴷ`, and `Wᴶ` from d, `q` long.
+fn land(ons: Vec<OnGpu<'_>>, q: usize, n_atom: usize, into: GradientInto<'_>) {
+    let (gj, gk) = (0..3 * n_atom, 3 * n_atom..6 * n_atom);
+    let mut ons = ons.into_iter();
+    let mut on0 = ons.next().expect("at least one GPU");
+    let (mut h_wk, h_d, mut h_g) = (
+        on0.h_wk.take().expect("Wᴷ's host end is home"),
+        on0.h_d.take().expect("d's host end is home"),
+        on0.h_g.take().expect("the accumulators' host end is home"),
+    );
+    for mut on in ons {
+        let (wk, g) = (
+            on.h_wk.take().expect("Wᴷ's host end is home"),
+            on.h_g.take().expect("the accumulators' host end is home"),
+        );
+        h_wk.iter_mut().zip(wk.iter()).for_each(|(s, x)| *s += x);
+        h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
+    }
+    let GradientInto {
+        three_center,
+        w,
+        exchange: apart,
+    } = into;
+    three_center.copy_from_slice(&h_g[gj]);
+    for (col, out) in w.chunks_mut(q).enumerate() {
+        for (row, v) in out.iter_mut().enumerate() {
+            *v = -0.5 * h_d[row] * h_d[col];
+        }
+    }
+    match apart {
+        Some((g_k, w_k)) => {
+            g_k.copy_from_slice(&h_g[gk]);
+            w_k.copy_from_slice(&h_wk);
+        }
+        None => w.iter_mut().zip(h_wk.iter()).for_each(|(v, x)| *v += x),
+    }
+}
+
+/// B's rows one GPU's pass one reads: the host copy `b`, the GPU's `share`
+/// of the rows, and how many of the share's first are resident on it.
+struct Rows<'a> {
+    b: &'a [f64],
+    share: Range<usize>,
+    on_card: usize,
+}
+
+/// Pass one's tenants of one GPU's ERI buffer and of its staging.
+struct OneRooms {
+    /// The gather's weights, as the build left them.
+    weights: DeviceTenant<f64>,
+    /// A batch's packed rows that came up from the host copy.
+    staging: DeviceTenant<f64>,
+    /// A batch's squares `B_Q`.
+    squares: DeviceTenant<f64>,
+    /// X, a factor's `B_Q C`.
+    xy: DeviceTenant<f64>,
+    /// A, every factor's occupied pairs of the batch.
+    ab: DeviceTenant<f64>,
+    /// The packed rows' and A's host ends, home between batches.
+    h_packed: Option<PinnedTenant<f64>>,
+    h_ab: Option<PinnedTenant<f64>>,
+}
+
+/// One batch of pass one: its first row of B, its rows, and their count
+/// as a BLAS extent.
+struct Cut {
+    p0: usize,
+    rows: usize,
+    r: i32,
+}
+
+/// What pass one's batches read on one GPU: the plan, the GPU and its ring
+/// stream, B's rows, the gather's tables, the densities and the store A
+/// goes down into.
+struct PassOne<'a, 'm> {
+    p: &'a Plan<'a>,
+    gpu: &'a GpuResources,
+    ring: &'a ForkStream,
+    rows: &'a Rows<'a>,
+    resident: &'a DeviceBuf<f64>,
+    gather: &'a GatherTables<'a, DeviceTenant<i32>>,
+    mine: &'a Inputs<'a>,
+    pairs: &'a Mutex<&'m mut [f64]>,
+}
+
+/// Pass one on one GPU, over its share of B's rows.
+///
+/// The first `rows.on_card` of the share are resident on it and the rest
+/// read from `rows.b`, the host copy: batches of `p.rows_max` rows, or of
+/// `p.rows_wide` where the whole share is resident, each gathered into
+/// squares, its resident rows where they lie and the rest up first, then u
+/// into `on.fitted` at its rows and each factor's A, down into `pairs` at
+/// its rows; `on.fitted` down into `on.h_d` at the end.
 fn pass_one(
     p: &Plan<'_>,
-    (b, share, on_card): (&[f64], Range<usize>, usize),
+    rows: &Rows<'_>,
     gpu: &GpuResources,
     st: &mut GpuState,
     on: &mut OnGpu<'_>,
-    (coulomb, exchange): (Part<'_, f64>, Vec<ExchangeFactor<'_>>),
+    mine: &Inputs<'_>,
     pairs: &Mutex<&mut [f64]>,
 ) -> Status {
     let (d, gl, all_pairs) = (p.d, &p.gl, p.all_pairs);
@@ -596,15 +652,23 @@ fn pass_one(
     // A share that streams no row needs no staging: its batches are the
     // second pass's, as wide.
     let (staged, wide) = (p.rows_max, p.rows_wide);
-    let rows_max = if on_card >= share.len() { wide } else { staged };
+    let rows_max = if rows.on_card >= rows.share.len() {
+        wide
+    } else {
+        staged
+    };
     let ring: &ForkStream = &st.ring[0];
     let up = ring.stream();
     let (buf, pinned, resident) = (&mut st.buf, &mut st.pinned, &st.resident);
-    let weights = buf.tenant(&gl.r.span::<f64>(gl.weights, n_col));
-    let mut staging = buf.tenant(&gl.r.span::<f64>(gl.staging, staged * n_col));
-    let mut squares = buf.tenant(&gl.r.span::<f64>(gl.squares, (wide * n2).max(q)));
-    let mut xy = buf.tenant(&gl.r.span::<f64>(gl.xy, wide * n * p.kmax));
-    let mut ab = buf.tenant(&gl.r.span::<f64>(gl.ab, wide * all_pairs));
+    let mut rooms = OneRooms {
+        weights: buf.tenant(&gl.r.span::<f64>(gl.weights, n_col)),
+        staging: buf.tenant(&gl.r.span::<f64>(gl.staging, staged * n_col)),
+        squares: buf.tenant(&gl.r.span::<f64>(gl.squares, (wide * n2).max(q))),
+        xy: buf.tenant(&gl.r.span::<f64>(gl.xy, wide * n * p.kmax)),
+        ab: buf.tenant(&gl.r.span::<f64>(gl.ab, wide * all_pairs)),
+        h_packed: None,
+        h_ab: None,
+    };
     let t_dev = buf.tenant(&gl.r.span::<i32>(gl.tables, 2 * n_col));
 
     // The gather tables, checked and uploaded once on the ring stream,
@@ -618,37 +682,79 @@ fn pass_one(
     });
     let (gather, tables_up) = gather_tables(up, (n, n_col), h_t, t_dev)?;
     drop(ring_wait!(tables_up)?);
-    let mut h_packed = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_packed, (staged * n_col).max(q))));
-    let mut h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, wide * all_pairs)));
+    rooms.h_packed = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_packed, (staged * n_col).max(q))));
+    rooms.h_ab = Some(pinned.tenant(&gl.p.span::<f64>(gl.h_ab, wide * all_pairs)));
+    let one = PassOne {
+        p,
+        gpu,
+        ring,
+        rows,
+        resident,
+        gather: &gather,
+        mine,
+        pairs,
+    };
 
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, then u and
     // every factor's A, A down into `pairs`.
-    for cut in chunk_ranges(share.clone(), rows_max) {
-        let (p0, rows) = (cut.start, cut.len());
-        let r = blas_extent("rows", rows)?;
+    for cut in chunk_ranges(rows.share.clone(), rows_max) {
+        let cut = Cut {
+            p0: cut.start,
+            rows: cut.len(),
+            r: blas_extent("rows", cut.len())?,
+        };
+        let packed_up = one.gather_rows(&mut rooms, &cut)?;
+        one.u_rows(&rooms, &mut on.fitted, &cut)?;
+        one.pair_blocks(&mut rooms, &cut)?;
+        one.download(&mut rooms, &cut, packed_up)?;
+    }
+    drop(gather);
+    // This GPU's rows of u down, the rest zero as formed.
+    ring.fork_from(gpu.stream())?;
+    let h_d = on.h_d.take().expect("u's host end is home");
+    on.h_d = Some(ring_wait!(up.download(h_d, &on.fitted)?)?);
+    ring.record_join()?;
+    ring.join_into(gpu.stream())
+}
+
+impl<'a> PassOne<'a, '_> {
+    /// The stage `rows`: the batch's packed rows spread into squares, its
+    /// resident rows where they lie and the rest up from the host copy
+    /// first, whose upload is returned in flight.
+    fn gather_rows(
+        &self,
+        rooms: &mut OneRooms,
+        cut: &Cut,
+    ) -> Result<Option<Pending<'a, PinnedTenant<f64>>>> {
+        let (gpu, ring, share, b) = (self.gpu, self.ring, &self.rows.share, self.rows.b);
+        let (n2, n_col) = (self.p.d.n_ao * self.p.d.n_ao, self.p.d.n_col);
+        let (p0, rows) = (cut.p0, cut.rows);
+        let up = ring.stream();
         let stage = scope!(trace, "rows");
-        let here = (share.start + on_card).saturating_sub(p0).min(rows);
+        let here = (share.start + self.rows.on_card)
+            .saturating_sub(p0)
+            .min(rows);
         if here > 0 {
             packed_gather(
-                &gather,
+                self.gather,
                 here,
-                &weights,
-                &part(resident, n_col * (p0 - share.start), n_col * here),
-                &mut part_mut(&mut squares, 0, here * n2),
+                &rooms.weights,
+                &part(self.resident, n_col * (p0 - share.start), n_col * here),
+                &mut part_mut(&mut rooms.squares, 0, here * n2),
             )?;
         }
         let (first, len) = (p0 + here, (rows - here) * n_col);
         let packed_up = if len > 0 {
-            let mut packed = h_packed.take().expect("the packed rows' host end is home");
+            let mut packed = (rooms.h_packed.take()).expect("the packed rows' host end is home");
             packed[..len].copy_from_slice(&b[n_col * first..][..len]);
-            let packed_up = up.upload(&mut part_mut(&mut staging, 0, len), packed)?;
+            let packed_up = up.upload(&mut part_mut(&mut rooms.staging, 0, len), packed)?;
             packed_gather(
-                &gather,
+                self.gather,
                 rows - here,
-                &weights,
-                &part(&staging, 0, len),
-                &mut part_mut(&mut squares, here * n2, (rows - here) * n2),
+                &rooms.weights,
+                &part(&rooms.staging, 0, len),
+                &mut part_mut(&mut rooms.squares, here * n2, (rows - here) * n2),
             )?;
             Some(packed_up)
         } else {
@@ -657,23 +763,38 @@ fn pass_one(
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
         stage.end([gpu.stream(), up])?;
+        Ok(packed_up)
+    }
+
+    /// The stage `gemv`: `u_Q = B_Q · D` into the batch's rows of `fitted`.
+    fn u_rows(&self, rooms: &OneRooms, fitted: &mut DeviceScratch<'_, f64>, cut: &Cut) -> Status {
+        let (gpu, n2) = (self.gpu, self.p.d.n_ao * self.p.d.n_ao);
         let stage = scope!(trace, "gemv");
-        let sq = part(&squares, 0, rows * n2);
-        let (ni, n2i) = (blas_extent("n", n)?, blas_extent("n2", n2)?);
+        let sq = part(&rooms.squares, 0, cut.rows * n2);
+        let n2i = blas_extent("n2", n2)?;
         gpu.gemv(
             OP_T,
             n2i,
-            r,
+            cut.r,
             1.0,
             &sq,
             n2i,
-            &coulomb,
+            &self.mine.coulomb,
             0.0,
-            &mut part_mut(&mut on.fitted, p0, rows),
+            &mut part_mut(fitted, cut.p0, cut.rows),
         )?;
-        stage.end([gpu.stream()])?;
+        stage.end([gpu.stream()])
+    }
+
+    /// The stage `gemms`: per factor `X_Q = B_Q C` and `A_Q = Cᵀ X_Q`, A
+    /// at the factor's place in the batch's occupied pairs.
+    fn pair_blocks(&self, rooms: &mut OneRooms, cut: &Cut) -> Status {
+        let (gpu, n) = (self.gpu, self.p.d.n_ao);
+        let (rows, r) = (cut.rows, cut.r);
         let stage = scope!(trace, "gemms");
-        for (&(c, k, _), &at) in exchange.iter().zip(&p.at_pair) {
+        let sq = part(&rooms.squares, 0, rows * n * n);
+        let (ni, n2i) = (blas_extent("n", n)?, blas_extent("n2", n * n)?);
+        for (&(c, k, _), &at) in self.mine.exchange.iter().zip(&self.p.at_pair) {
             let ki = blas_extent("k", k)?;
             // X_Q = B_Q C, n × k per Q.
             gpu.gemm_strided_batched(
@@ -690,7 +811,7 @@ fn pass_one(
                 ni,
                 0,
                 0.0,
-                &mut part_mut(&mut xy, 0, rows * n * k),
+                &mut part_mut(&mut rooms.xy, 0, rows * n * k),
                 ni,
                 i64::from(ni) * i64::from(ki),
                 r,
@@ -703,36 +824,50 @@ fn pass_one(
                 ki,
                 ni,
                 1.0,
-                &part(&xy, 0, rows * n * k),
+                &part(&rooms.xy, 0, rows * n * k),
                 blas_extent("n * k", n * k)?,
                 i64::from(ni),
                 &c,
                 ni,
                 0,
                 0.0,
-                &mut part_mut(&mut ab, rows * at, rows * k * k),
+                &mut part_mut(&mut rooms.ab, rows * at, rows * k * k),
                 r,
                 i64::from(r) * i64::from(ki),
                 ki,
             )?;
         }
-        stage.end([gpu.stream()])?;
+        stage.end([gpu.stream()])
+    }
+
+    /// The stage `download`: A down on the ring stream behind the compute
+    /// and into the store at the batch's rows, the batch's upload
+    /// `packed_up` waited for with it.
+    fn download(
+        &self,
+        rooms: &mut OneRooms,
+        cut: &Cut,
+        packed_up: Option<Pending<'a, PinnedTenant<f64>>>,
+    ) -> Status {
+        let (p, gpu, ring) = (self.p, self.gpu, self.ring);
+        let (q, p0, rows) = (p.d.n_aux, cut.p0, cut.rows);
+        let up = ring.stream();
         // A down on the ring stream behind the compute; the next batch's
         // upload and gather after it too, so the room is free.
         let stage = scope!(trace, "download");
         ring.fork_from(gpu.stream())?;
-        let a_host = h_ab.take().expect("the occupied pairs' host end is home");
-        let a_down = up.download(a_host, &part(&ab, 0, rows * all_pairs))?;
+        let a_host = (rooms.h_ab.take()).expect("the occupied pairs' host end is home");
+        let a_down = up.download(a_host, &part(&rooms.ab, 0, rows * p.all_pairs))?;
         let a_host = match packed_up {
             Some(packed_up) => {
                 let (a_host, packed) = ring_wait!(a_down.join(packed_up)?)?;
-                h_packed = Some(packed);
+                rooms.h_packed = Some(packed);
                 a_host
             }
             None => ring_wait!(a_down)?,
         };
         {
-            let mut pairs = pairs.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut pairs = self.pairs.lock().unwrap_or_else(PoisonError::into_inner);
             for (&(l, k), &at) in p.shapes.iter().zip(&p.at_pair) {
                 for col in 0..l * k {
                     let from = &a_host[rows * (at + col)..][..rows];
@@ -740,16 +875,9 @@ fn pass_one(
                 }
             }
         }
-        h_ab = Some(a_host);
-        stage.end([up])?;
+        rooms.h_ab = Some(a_host);
+        stage.end([up])
     }
-    drop(gather);
-    // This GPU's rows of u down, the rest zero as formed.
-    ring.fork_from(gpu.stream())?;
-    let h_d = on.h_d.take().expect("u's host end is home");
-    on.h_d = Some(ring_wait!(up.download(h_d, &on.fitted)?)?);
-    ring.record_join()?;
-    ring.join_into(gpu.stream())
 }
 
 /// Pass two on one GPU, over its `run` of the aux batches: the gradient's
@@ -761,7 +889,7 @@ fn pass_two(
     gpu: &GpuResources,
     st: &mut GpuState,
     on: &mut OnGpu<'_>,
-    inputs: (Part<'_, f64>, Vec<ExchangeFactor<'_>>),
+    inputs: &Inputs<'_>,
     pairs: &[f64],
 ) -> Status {
     let OnGpu {
@@ -783,8 +911,8 @@ fn pass_two(
         st,
         (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
         (
-            &[(part(&*fitted, 0, p.d.n_aux), inputs.0)],
-            &stores_of(&inputs.1, pairs, (p.d.n_aux, &p.at_pair)),
+            &[(part(&*fitted, 0, p.d.n_aux), inputs.coulomb)],
+            &stores_of(&inputs.exchange, pairs, p.d.n_aux, &p.at_pair),
         ),
         (Kernel::Gradient, g),
     )?;

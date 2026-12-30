@@ -103,17 +103,19 @@ impl<'a, S> Store<'a, S> {
     }
 }
 
+/// A store's slab in two parts, `(device, host)`: its leading rows of the
+/// outer orbital on gpu0, and the rest on the host
+/// ([`EriManager::three_center_run`]).
+type SplitSlab<'a> = (Option<Part<'a, f64>>, &'a [f64]);
+
 /// Each exchange factor's store: the factor on both sides, `k × k`, its
 /// slab its fitted occupied pairs' run of `pairs` at its column `at`.
-#[expect(
-    clippy::type_complexity,
-    reason = "a store of two parts, as the pass takes it"
-)]
 fn stores_of<'a>(
     exchange: &[ExchangeFactor<'a>],
     pairs: &'a [f64],
-    (q, at_pair): (usize, &[usize]),
-) -> Vec<Store<'a, (Option<Part<'a, f64>>, &'a [f64])>> {
+    q: usize,
+    at_pair: &[usize],
+) -> Vec<Store<'a, SplitSlab<'a>>> {
     (exchange.iter().zip(at_pair))
         .map(|(&(c, k, scale), &at)| Store {
             slab: (None, &pairs[q * at..][..q * k * k]),

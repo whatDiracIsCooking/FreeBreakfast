@@ -110,7 +110,7 @@ impl EriManager {
     /// the manager's lock. If another kind of call carved `scratch`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
+        reason = "its callers are outside this file group"
     )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
@@ -138,10 +138,6 @@ impl EriManager {
         "each part of the store is a store a weight, of its part of the partner's shape"
     )]
     #[track_caller]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "every store's columns and sums go through one set of tenants, in GPU order"
-    )]
     pub fn fit(
         &self,
         dims: &EriDims,
@@ -153,7 +149,7 @@ impl EriManager {
         w: &mut [f64],
     ) -> Status {
         let q = dims.n_aux;
-        let (m, n_stores) = (partner.len() / q, w.len() / (q * q));
+        let n_stores = w.len() / (q * q);
         let mut store_dev = store_dev.filter(|part| part.len() > 0);
         let partner_dev = partner_dev.filter(|part| part.len() > 0);
         let mut state = self
@@ -192,32 +188,19 @@ impl EriManager {
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
         let stage = scope!("fit");
-        // Each GPU's host columns of every store, and of the partner.
-        let mut cols: Vec<(Vec<&mut [f64]>, &[f64])> =
-            (0..n_gpus).map(|_| (Vec::new(), &partner[..0])).collect();
-        let mut rest = store;
-        for _ in 0..n_stores {
-            for (g, (mine, _)) in cols.iter_mut().enumerate() {
-                let len = q * share(m, g, n_gpus).len();
-                let (here, after) = std::mem::take(&mut rest).split_at_mut(len);
-                mine.push(here);
-                rest = after;
-            }
-        }
-        for (g, (_, of)) in cols.iter_mut().enumerate() {
-            *of = &partner[q * share(m, g, n_gpus).start..][..q * share(m, g, n_gpus).len()];
-        }
+        let mut cols = host_columns(store, partner, q, n_stores, n_gpus);
         // The device columns, gpu0's alone.
-        let device = match (store_dev, partner_dev) {
-            (Some(a), Some(b)) => Some((a, b)),
-            _ => None,
-        };
+        if let (Some(stores), Some(partner), Some(first)) =
+            (store_dev, partner_dev, cols.first_mut())
+        {
+            first.device = Some(DeviceColumns { stores, partner });
+        }
         // Every GPU's tenants, carved by the first fit.
         let (lease, past, carved) = scratch.parts("fit", |c| matches!(c, Carved::Fit(_)));
         if matches!(carved, Carved::Nothing) {
             *carved = Carved::Fit(
                 (0..n_gpus)
-                    .map(|g| FitOnGpu::carve(q, g, (lease, past)))
+                    .map(|g| FitOnGpu::carve(q, g, lease, past))
                     .collect(),
             );
         }
@@ -228,47 +211,113 @@ impl EriManager {
             .zip(self.l.iter())
             .zip(ons.iter_mut())
             .zip(cols)
-            .zip(std::iter::once(device).chain(std::iter::repeat_with(|| None)))
             .collect();
-        let others = fan_out(work, |(((((gpu, st), l), on), cols), device)| {
-            fit_store((q, width), gpu, st, l, on, cols, device)
+        let others = fan_out(work, |((((gpu, st), l), on), cols)| {
+            fit_store(q, width, gpu, st, l, on, cols)
         })?;
         stage.end(gpus.iter().map(|g| g.stream()))?;
-        // Each store's X summed over the GPUs in GPU order, then W = ½ (X
-        // + Xᵀ): the first's in the scratch's host ends, the others' in
-        // the staging's.
-        for (z, w) in w.chunks_mut(q * q).enumerate() {
-            let mut tenants: Vec<PinnedTenant<f64>> = match z {
-                0 => Vec::new(),
-                _ => (state.iter_mut().zip(&others))
-                    .map(|(st, others)| st.pinned.tenant(&others[z - 1]))
-                    .collect(),
-            };
-            let (x, rest): (&mut [f64], Vec<&[f64]>) = match tenants.split_first_mut() {
-                None => {
-                    let (on0, ons) = ons.split_first_mut().expect("at least one GPU");
-                    let x = on0
-                        .h_weight
-                        .as_mut()
-                        .expect("the weight's host end is home");
-                    let rest = (ons.iter())
-                        .map(|on| &on.h_weight.as_ref().expect("the weight's host end is home")[..])
-                        .collect();
-                    (&mut x[..], rest)
-                }
-                Some((x0, xs)) => (&mut x0[..], xs.iter().map(|x| &x[..]).collect()),
-            };
-            for other in rest {
-                x.iter_mut().zip(other).for_each(|(s, v)| *s += v);
-            }
-            for (col, out) in w.chunks_mut(q).enumerate() {
-                for (row, v) in out.iter_mut().enumerate() {
-                    *v = 0.5 * (x[row + q * col] + x[col + q * row]);
-                }
-            }
-        }
+        sum_weights(&mut state, ons, &others, q, w);
         Ok(())
     }
+}
+
+/// One GPU's columns of a fit over a caller's stores: its share of every
+/// store's host columns and of the partner's, and on gpu0 the device
+/// columns.
+struct FitColumns<'a> {
+    stores: Vec<&'a mut [f64]>,
+    partner: &'a [f64],
+    device: Option<DeviceColumns<'a>>,
+}
+
+/// The device columns of a fit, on gpu0: every store's, one store after
+/// the other, and the partner's.
+struct DeviceColumns<'a> {
+    stores: PartMut<'a, f64>,
+    partner: Part<'a, f64>,
+}
+
+/// Each GPU's host columns of every one of `n_stores` stores in `store`,
+/// and of `partner`, `q` rows each, shared out as B's rows are.
+fn host_columns<'a>(
+    store: &'a mut [f64],
+    partner: &'a [f64],
+    q: usize,
+    n_stores: usize,
+    n_gpus: usize,
+) -> Vec<FitColumns<'a>> {
+    let m = partner.len() / q;
+    let mut cols: Vec<FitColumns<'a>> = (0..n_gpus)
+        .map(|_| FitColumns {
+            stores: Vec::new(),
+            partner: &partner[..0],
+            device: None,
+        })
+        .collect();
+    let mut rest = store;
+    for _ in 0..n_stores {
+        for (g, mine) in cols.iter_mut().enumerate() {
+            let len = q * share(m, g, n_gpus).len();
+            let (here, after) = std::mem::take(&mut rest).split_at_mut(len);
+            mine.stores.push(here);
+            rest = after;
+        }
+    }
+    for (g, mine) in cols.iter_mut().enumerate() {
+        mine.partner = &partner[q * share(m, g, n_gpus).start..][..q * share(m, g, n_gpus).len()];
+    }
+    cols
+}
+
+/// Each store's weight into its `q × q` of `w`: its X summed over the GPUs
+/// in GPU order, then `W = ½ (X + Xᵀ)`. The first store's X is in the
+/// scratch's host ends `ons`, the others' in the staging's spans `others`.
+fn sum_weights(
+    state: &mut [GpuState],
+    ons: &mut [FitOnGpu<'_>],
+    others: &[Vec<Span<f64>>],
+    q: usize,
+    w: &mut [f64],
+) {
+    for (z, w) in w.chunks_mut(q * q).enumerate() {
+        let mut tenants: Vec<PinnedTenant<f64>> = match z {
+            0 => Vec::new(),
+            _ => (state.iter_mut().zip(others))
+                .map(|(st, others)| st.pinned.tenant(&others[z - 1]))
+                .collect(),
+        };
+        let (x, rest): (&mut [f64], Vec<&[f64]>) = match tenants.split_first_mut() {
+            None => {
+                let (on0, ons) = ons.split_first_mut().expect("at least one GPU");
+                let x = on0
+                    .h_weight
+                    .as_mut()
+                    .expect("the weight's host end is home");
+                let rest = (ons.iter())
+                    .map(|on| &on.h_weight.as_ref().expect("the weight's host end is home")[..])
+                    .collect();
+                (&mut x[..], rest)
+            }
+            Some((x0, xs)) => (&mut x0[..], xs.iter().map(|x| &x[..]).collect()),
+        };
+        for other in rest {
+            x.iter_mut().zip(other).for_each(|(s, v)| *s += v);
+        }
+        for (col, out) in w.chunks_mut(q).enumerate() {
+            for (row, v) in out.iter_mut().enumerate() {
+                *v = 0.5 * (x[row + q * col] + x[col + q * row]);
+            }
+        }
+    }
+}
+
+/// Where one GPU's fit of the exchange factors reads its columns of A:
+/// its share `mine` of the factors' packed pairs, the MO store's occupied
+/// block where the caller has it, and the store of the fitted pairs.
+pub(super) struct Columns<'a, 'm> {
+    pub(super) mine: Range<usize>,
+    pub(super) occupied: Option<&'a [f64]>,
+    pub(super) pairs: &'a Mutex<&'m mut [f64]>,
 }
 
 /// The fit on one GPU: `d = L⁻ᵀ u` from u in `on.h_d`, then over its share
@@ -290,8 +339,9 @@ pub(super) fn fit(
     st: &mut GpuState,
     l: &DeviceBuf<f64>,
     on: &mut OnGpu<'_>,
-    (mine, occupied, pairs): (Range<usize>, Option<&[f64]>, &Mutex<&mut [f64]>),
+    columns: &Columns<'_, '_>,
 ) -> Status {
+    let (mine, occupied, pairs) = (&columns.mine, columns.occupied, columns.pairs);
     let (d, gl) = (p.d, &p.gl);
     let (n2, q, n_col) = (d.n_ao * d.n_ao, d.n_aux, d.n_col);
     let ring: &ForkStream = &st.ring[0];
@@ -328,6 +378,13 @@ pub(super) fn fit(
     on.h_d = Some(ring_wait!(u_up)?);
     stage.end([gpu.stream()])?;
     let chunk = (sq_len / q).min((p.rows_max * n_col).max(q) / q).max(1);
+    let fit_on = FitOn {
+        gpu,
+        ring,
+        l,
+        q,
+        chunk,
+    };
     let mut base = 0;
     for (&(_, k, scale), &at) in exchange.iter().zip(&p.at_pair) {
         // The diagonal pairs at the factor's weight, then the pairs i < j
@@ -359,15 +416,12 @@ pub(super) fn fit(
                         }
                     }
                 };
-                fit_chunks(
-                    gpu,
-                    ring,
-                    l,
-                    (q, chunk),
-                    (hi - lo, copy),
-                    ((&mut squares, &mut h_packed), None),
-                    (alpha, &mut [part_mut(&mut on.wk, 0, q * q)]),
-                )?;
+                let room = Room {
+                    device: &mut squares,
+                    staging: &mut h_packed,
+                };
+                let weights = &mut [part_mut(&mut on.wk, 0, q * q)];
+                fit_chunks(&fit_on, hi - lo, copy, room, None, alpha, weights)?;
             }
             base += count;
         }
@@ -425,7 +479,28 @@ pub(super) fn trace_of(oo: &[f64], k: usize, u: &mut [f64]) {
 }
 
 /// A column chunk's room in the ERI buffer and its staging on the host.
-type Room<'r> = (&'r mut DeviceTenant<f64>, &'r mut Option<PinnedTenant<f64>>);
+struct Room<'r> {
+    device: &'r mut DeviceTenant<f64>,
+    staging: &'r mut Option<PinnedTenant<f64>>,
+}
+
+/// The partner of a fit's chunks: its columns on the host, and the room
+/// its chunk is solved in.
+struct Partner<'r> {
+    from: &'r [f64],
+    room: Room<'r>,
+}
+
+/// What a fit's chunks run on, on one GPU: the GPU and its ring stream,
+/// the metric's factor L, a column's `q` rows and the most columns of a
+/// chunk.
+struct FitOn<'a> {
+    gpu: &'a GpuResources,
+    ring: &'a ForkStream,
+    l: &'a DeviceBuf<f64>,
+    q: usize,
+    chunk: usize,
+}
 
 /// The chunk loop the two fits share, on one GPU: `cols` columns of `q`
 /// rows of each of `weights.len()` stores, with `L⁻ᵀ` applied in place,
@@ -442,14 +517,19 @@ type Room<'r> = (&'r mut DeviceTenant<f64>, &'r mut Option<PinnedTenant<f64>>);
 /// `trsm`, `product`, `download`), a partner's copy and solve inside the
 /// first store's two.
 fn fit_chunks(
-    gpu: &GpuResources,
-    ring: &ForkStream,
-    l: &DeviceBuf<f64>,
-    (q, chunk): (usize, usize),
-    (cols, mut copy): (usize, impl FnMut(usize, Range<usize>, &mut [f64], bool)),
-    ((room, staging), mut partner): (Room<'_>, Option<(&[f64], Room<'_>)>),
-    (alpha, weights): (f64, &mut [PartMut<'_, f64>]),
+    on: &FitOn<'_>,
+    cols: usize,
+    mut copy: impl FnMut(usize, Range<usize>, &mut [f64], bool),
+    room: Room<'_>,
+    mut partner: Option<Partner<'_>>,
+    alpha: f64,
+    weights: &mut [PartMut<'_, f64>],
 ) -> Status {
+    let (gpu, ring, l, q, chunk) = (on.gpu, on.ring, on.l, on.q, on.chunk);
+    let Room {
+        device: room,
+        staging,
+    } = room;
     let up = ring.stream();
     let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
     let qi = blas_extent("q", q)?;
@@ -465,11 +545,13 @@ fn fit_chunks(
             ring.fork_from(gpu.stream())?;
             let chunk_up = up.upload(&mut part_mut(room, 0, len), staged)?;
             if z == 0
-                && let Some((from, (room, staging))) = partner.as_mut()
+                && let Some(partner) = partner.as_mut()
             {
-                let mut staged = staging.take().expect("the partner's host end is home");
-                staged[..len].copy_from_slice(&from[q * c0..][..len]);
-                partner_up = Some(up.upload(&mut part_mut(&mut **room, 0, len), staged)?);
+                let mut staged =
+                    (partner.room.staging.take()).expect("the partner's host end is home");
+                staged[..len].copy_from_slice(&partner.from[q * c0..][..len]);
+                partner_up =
+                    Some(up.upload(&mut part_mut(&mut *partner.room.device, 0, len), staged)?);
             }
             ring.record_join()?;
             ring.join_into(gpu.stream())?;
@@ -480,9 +562,9 @@ fn fit_chunks(
                 gpu, left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut cs, qi,
             )?;
             if z == 0
-                && let Some((_, (room, _))) = partner.as_mut()
+                && let Some(partner) = partner.as_mut()
             {
-                let mut ps = part_mut(&mut **room, 0, len);
+                let mut ps = part_mut(&mut *partner.room.device, 0, len);
                 fb_recipes::trsm(
                     gpu, left, lower, OP_T, non_unit, qi, ci, 1.0, l, qi, &mut ps, qi,
                 )?;
@@ -491,7 +573,7 @@ fn fit_chunks(
             let stage = scope!(trace, "product");
             let cs = part(room, 0, len);
             match partner.as_ref() {
-                Some((_, (room, _))) => gpu.gemm(
+                Some(partner) => gpu.gemm(
                     OP_N,
                     OP_T,
                     qi,
@@ -500,7 +582,7 @@ fn fit_chunks(
                     alpha,
                     &cs,
                     qi,
-                    &part(&**room, 0, len),
+                    &part(&*partner.room.device, 0, len),
                     qi,
                     1.0,
                     weight,
@@ -516,10 +598,8 @@ fn fit_chunks(
             let mut staged = ring_wait!(down)?;
             copy(z, c0..c0 + count, &mut staged[..len], true);
             *staging = Some(staged);
-            if let (Some(partner_up), Some((_, (_, staging)))) =
-                (partner_up.take(), partner.as_mut())
-            {
-                **staging = Some(ring_wait!(partner_up)?);
+            if let (Some(partner_up), Some(partner)) = (partner_up.take(), partner.as_mut()) {
+                *partner.room.staging = Some(ring_wait!(partner_up)?);
             }
             stage.end([up])?;
         }
@@ -575,7 +655,7 @@ pub(in crate::df_eri) struct FitOnGpu<'s> {
 
 impl<'s> FitOnGpu<'s> {
     /// GPU `g`'s tenants in `scratch`'s regions of `g` past `past`.
-    fn carve(q: usize, g: usize, (scratch, past): (&'s Lease<'_>, (usize, usize))) -> Self {
+    fn carve(q: usize, g: usize, scratch: &'s Lease<'_>, past: (usize, usize)) -> Self {
         let sl = fit_scratch(q, past);
         FitOnGpu {
             weight: scratch.device(g, sl.weight),
@@ -594,14 +674,19 @@ impl<'s> FitOnGpu<'s> {
 /// `device` is the stores' and the partner's device columns, fitted first
 /// ([`fit_device`]).
 fn fit_store(
-    (q, width): (usize, usize),
+    q: usize,
+    width: usize,
     gpu: &GpuResources,
     st: &mut GpuState,
     l: &DeviceBuf<f64>,
     on: &mut FitOnGpu<'_>,
-    (mut stores, partner): (Vec<&mut [f64]>, &[f64]),
-    device: Option<(PartMut<'_, f64>, Part<'_, f64>)>,
+    cols: FitColumns<'_>,
 ) -> Result<Vec<Span<f64>>> {
+    let FitColumns {
+        mut stores,
+        partner,
+        device,
+    } = cols;
     let n_stores = stores.len();
     gpu.stream().zero(&mut on.weight)?;
     // The widest chunk whose two rooms and the other stores' weights the
@@ -637,21 +722,28 @@ fn fit_store(
     let mut weights: Vec<PartMut<'_, f64>> = std::iter::once(part_mut(&mut on.weight, 0, q * q))
         .chain(others_dev.iter_mut().map(|w| part_mut(w, 0, q * q)))
         .collect();
-    if let Some((mut a, b)) = device {
-        fit_device(gpu, l, (q, chunk), (&mut a, b), &mut b_dev, &mut weights)?;
-    }
-    fit_chunks(
+    let fit_on = FitOn {
         gpu,
         ring,
         l,
-        (q, chunk),
-        (m, copy),
-        (
-            (&mut a_dev, &mut h_a),
-            Some((partner, (&mut b_dev, &mut h_b))),
-        ),
-        (1.0, &mut weights),
-    )?;
+        q,
+        chunk,
+    };
+    if let Some(device) = device {
+        fit_device(&fit_on, device, &mut b_dev, &mut weights)?;
+    }
+    let room = Room {
+        device: &mut a_dev,
+        staging: &mut h_a,
+    };
+    let partner = Partner {
+        from: partner,
+        room: Room {
+            device: &mut b_dev,
+            staging: &mut h_b,
+        },
+    };
+    fit_chunks(&fit_on, m, copy, room, Some(partner), 1.0, &mut weights)?;
     drop(weights);
     // The sums down on the ring stream behind every chunk.
     let stage = scope!(trace, "weight");
@@ -674,20 +766,24 @@ fn fit_store(
 /// column (`experimental/derivative_pass_share/`, `fit`).
 const DEVICE_CHUNK: usize = 16384;
 
-/// The fit of the stores' device columns `a`, each store's after the
-/// other, against the partner's same columns `b`, on gpu0's stream: at
+/// The fit of the stores' device columns, `device.stores`, each store's
+/// after the other, against the partner's same columns, on gpu0's stream: at
 /// most `chunk` columns at a time, the partner's chunk copied into its
 /// `room` and solved there, each store's solved in place, and
 /// `weights[z] += (L⁻ᵀ a_z)(L⁻ᵀ b)ᵀ` by one gemm a chunk; its stages
 /// `trsm` and `product`.
 fn fit_device(
-    gpu: &GpuResources,
-    l: &DeviceBuf<f64>,
-    (q, chunk): (usize, usize),
-    (a, b): (&mut PartMut<'_, f64>, Part<'_, f64>),
+    on: &FitOn<'_>,
+    device: DeviceColumns<'_>,
     room: &mut DeviceTenant<f64>,
     weights: &mut [PartMut<'_, f64>],
 ) -> Status {
+    let (gpu, l, q, chunk) = (on.gpu, on.l, on.q, on.chunk);
+    let DeviceColumns {
+        stores: mut a,
+        partner: b,
+    } = device;
+    let a = &mut a;
     let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
     let (qi, cols) = (blas_extent("q", q)?, b.len() / q);
     let chunk = chunk.min(DEVICE_CHUNK);
