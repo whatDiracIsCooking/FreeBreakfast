@@ -152,7 +152,7 @@ use fb_core_gpu::device::{DeviceSlice, ForkStream, OP_N, OP_T, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum, KeptExchange};
+use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum, KeptExchange, PassSize};
 use fb_integrals_host::df_metric_hessian::{metric_first_into, metric_first_len};
 use fb_integrals_host::pool::HostPool;
 use fb_recipes::pcg::FlexibleCounts;
@@ -391,7 +391,11 @@ fn least(s: &Shared) -> (usize, usize) {
     let mut calls = vec![EriManager::jk_derivative_least(&s.dims, &s.aux, o, r.atoms)];
     if r.fitted() {
         let k = 3 * r.atoms + columns(r.highest);
-        calls.push(EriManager::jk_least(&s.dims, (Some(o), 1), (k, RING)));
+        calls.push(EriManager::jk_least(
+            &s.dims,
+            (Some(o), 1),
+            PassSize::new(k, RING),
+        ));
     }
     if r.products != Products::Fitted {
         calls.push(EriManager::mo_store_least(&s.dims, (o, v)));
@@ -402,7 +406,11 @@ fn least(s: &Shared) -> (usize, usize) {
     }
     if r.stability {
         // The check's passes, one density a column at one root.
-        calls.push(EriManager::jk_least(&s.dims, (Some(o), 1), (1, RING)));
+        calls.push(EriManager::jk_least(
+            &s.dims,
+            (Some(o), 1),
+            PassSize::new(1, RING),
+        ));
     }
     if r.inner_outer {
         calls.push(EriManager::kept_exchange_least(s.dims.n_aux, (o, v)));

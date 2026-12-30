@@ -3,7 +3,7 @@
 //! `Shared`. The layout they size is `fb_mcscf::df_hessian::cp_layout`.
 
 use fb_core_gpu::budget::Layout;
-use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
+use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, PassSize};
 use fb_mcscf::df_hessian::cp_layout;
 
 use super::stack_columns;
@@ -60,5 +60,5 @@ pub(crate) fn block_pass_least(
     ring: usize,
 ) -> (usize, usize) {
     let n_occ = space.n_core + space.n_act;
-    EriManager::jk_least(&dims.eri, (Some(n_occ), 1), (2 * k, ring))
+    EriManager::jk_least(&dims.eri, (Some(n_occ), 1), PassSize::new(2 * k, ring))
 }

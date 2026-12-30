@@ -41,7 +41,8 @@ use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_integrals::df_eri::EriManager;
 use fb_steps::{
     Config, CoreHamiltonianStep, CubicResponseStep, EriStep, GuessStep, HessianResponseStep,
-    HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, ScfStep,
+    HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, PassSize,
+    ScfStep,
 };
 use serde_json::Value;
 
@@ -112,7 +113,7 @@ fn least_calls(plan: &Plan<MainBus>) -> u64 {
     [
         EriStep::least_mem_per_gpu(dims, 2) as usize,
         EriManager::jk_derivative_least(&dims.eri, aux, o, 1).0,
-        EriManager::jk_least(&dims.eri, (Some(o), 1), (6, 2)).0,
+        EriManager::jk_least(&dims.eri, (Some(o), 1), PassSize::new(6, 2)).0,
         EriManager::transform_derivative_least(&dims.eri, aux, (o, o)).0,
         EriManager::transform_least(&dims.eri, (o, o)).0,
         EriManager::lambda_stack_least(&dims.eri, (o, 3 * o), 1).0,

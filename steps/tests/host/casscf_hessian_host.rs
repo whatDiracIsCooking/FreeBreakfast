@@ -48,7 +48,7 @@ use fb_integrals::df_eri::EriManager;
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfResponseStep, CasscfStep, Config, CoreHamiltonianStep,
     DfHessian, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep, OrthogonalizerStep,
-    OverlapStep, ScfStep, plan,
+    OverlapStep, PassSize, ScfStep, plan,
 };
 
 use crate::common;
@@ -321,7 +321,11 @@ fn the_cp_batchs_block_pass_is_within_the_limit() {
     let shared = plan.bus().shared();
     let n_occ = 33 + 6;
     let ring = shared.config.options::<EriStep>().ring;
-    let pass = EriManager::jk_least(&shared.dims.eri, (Some(n_occ), 1), (2 * columns, ring));
+    let pass = EriManager::jk_least(
+        &shared.dims.eri,
+        (Some(n_occ), 1),
+        PassSize::new(2 * columns, ring),
+    );
     println!("at the plan's least, {least} bytes, CP batches of {columns}, their pass {pass:?}");
     assert_eq!(columns, 69);
     assert!(pass.0 as u64 <= least, "the pass's {} bytes", pass.0);

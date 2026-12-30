@@ -72,7 +72,7 @@ use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, PassSize};
 
 use crate::orbital_pairs::Pairs;
 use crate::{as_i32, fock, hessian};
@@ -95,7 +95,7 @@ const RING: usize = 2;
 /// two.
 ///
 /// ```
-/// use fb_integrals::df_eri::{EriDims, EriManager};
+/// use fb_integrals::df_eri::{EriDims, EriManager, PassSize};
 /// use fb_mcscf::zeta_terms::xx::least;
 ///
 /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
@@ -105,13 +105,13 @@ const RING: usize = 2;
 /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
 /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
 /// let dims = EriDims::count(&basis, Some(&aux));
-/// let product = EriManager::jk_least(&dims, (Some(5), 1), (2, 2));
+/// let product = EriManager::jk_least(&dims, (Some(5), 1), PassSize::new(2, 2));
 /// assert!(least(&dims, (1, 4)).0 >= product.0);
 /// ```
 #[must_use]
 pub fn least(dims: &EriDims, (n_core, n_act): (usize, usize)) -> (usize, usize) {
-    let product = EriManager::jk_least(dims, (Some(n_core + n_act), 1), (2, RING));
-    let core = EriManager::jk_least(dims, (Some(n_core), 1), (1, RING));
+    let product = EriManager::jk_least(dims, (Some(n_core + n_act), 1), PassSize::new(2, RING));
+    let core = EriManager::jk_least(dims, (Some(n_core), 1), PassSize::new(1, RING));
     (product.0.max(core.0), product.1.max(core.1))
 }
 

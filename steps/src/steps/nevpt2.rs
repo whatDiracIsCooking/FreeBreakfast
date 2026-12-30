@@ -23,7 +23,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_mrpt::integrals::{Counts, mo_blocks_least};
 use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::state::{QdResults, Reference, Results};
@@ -211,7 +211,7 @@ impl Step<MainBus> for Nevpt2Step {
             };
             let calls = [
                 EriManager::active_space_least(d, (n, a), eri.ring),
-                EriManager::jk_least(d, (Some(nc + a), 1), (2, eri.ring)),
+                EriManager::jk_least(d, (Some(nc + a), 1), PassSize::new(2, eri.ring)),
                 mo_blocks_least(d, &counts),
             ];
             let (device, pinned) =

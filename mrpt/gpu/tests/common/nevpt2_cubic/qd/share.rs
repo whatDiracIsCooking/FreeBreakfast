@@ -48,7 +48,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::ActiveSpaceInto;
+use fb_integrals::df_eri::{ActiveSpaceInto, PassSize};
 use fb_integrals_host::df_hessian::whole_terms;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
@@ -308,7 +308,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
             fb_integrals::df_eri::EriManager::jk_least(
                 d,
                 (Some(w.n_core + w.n_act), 1),
-                (2 * nx, 2),
+                PassSize::new(2 * nx, 2),
             ),
             sa_terms::least(d, &s.aux, w.n_mo),
         ];

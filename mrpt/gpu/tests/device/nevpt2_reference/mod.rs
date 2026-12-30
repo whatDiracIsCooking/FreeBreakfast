@@ -51,7 +51,7 @@ use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{Bases, EriDims, EriManager};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, PassSize};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::{casci, solve};
 use fb_mrpt::integrals::{Counts, mo_blocks_least};
@@ -557,7 +557,7 @@ impl Step<Run> for Nevpt2S {
         let (n, nc, a) = (d.n_ao, y.n_core, y.n_act);
         let mut calls = vec![
             EriManager::active_space_least(d, (n, a), RING),
-            EriManager::jk_least(d, (Some(nc + a), 1), (2, RING)),
+            EriManager::jk_least(d, (Some(nc + a), 1), PassSize::new(2, RING)),
         ];
         for v in &s.ask.variants {
             let counts = Counts {

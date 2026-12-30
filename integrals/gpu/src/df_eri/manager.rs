@@ -517,7 +517,7 @@ impl EriManager {
     pub fn jk_least(
         dims: &EriDims,
         (factor, each): (Option<usize>, usize),
-        (densities, ring): (usize, usize),
+        PassSize { densities, ring }: PassSize,
     ) -> (usize, usize) {
         let shape = PassShape::uniform(dims.n_ao, factor, densities, each);
         let l = jk_layout(dims, &shape, 1, ring, false);
@@ -933,7 +933,7 @@ mod tests {
             let alone =
                 EriManager::jk_densities(d, (Some(5), 1), PassSize::new(1, 2), mem, (0, 0), 1);
             for k in [1, alone + 1, 4 * alone] {
-                let later = EriManager::jk_least(d, (Some(5), 1), (k, 2));
+                let later = EriManager::jk_least(d, (Some(5), 1), PassSize::new(k, 2));
                 let most =
                     EriManager::jk_densities(d, (Some(5), 1), PassSize::new(1, 2), mem, later, 1);
                 assert!(most >= k, "mem_per_gpu {mem:?}: {k} densities, {most} held");

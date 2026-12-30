@@ -26,7 +26,7 @@ use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_mcscf::hessian::Hessian;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
@@ -80,7 +80,11 @@ impl Step<MainBus> for CasscfResponseStep {
         };
         let (eri, d) = (shared.options::<EriStep>(), &shared.dims.eri);
         let integrals = EriManager::active_space_least(d, (d.n_ao, space.n_act), eri.ring);
-        let pass = EriManager::jk_least(d, (Some(space.n_core + space.n_act), 1), (2, eri.ring));
+        let pass = EriManager::jk_least(
+            d,
+            (Some(space.n_core + space.n_act), 1),
+            PassSize::new(2, eri.ring),
+        );
         on.bytes(EriStep, integrals.0.max(pass.0), integrals.1.max(pass.1));
     }
 

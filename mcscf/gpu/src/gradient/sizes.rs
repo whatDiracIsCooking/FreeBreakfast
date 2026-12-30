@@ -3,7 +3,7 @@
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
-use fb_integrals::df_eri::{Columns, EriDims, EriManager};
+use fb_integrals::df_eri::{Columns, EriDims, EriManager, PassSize};
 
 #[cfg(doc)]
 use super::Tenants;
@@ -42,7 +42,7 @@ pub fn lagrangian_least(
     n_gpus: usize,
 ) -> (usize, usize) {
     let calls = least_of(dims, aux, n_occ, n_mo, LAGRANGIAN_PAIRS, n_gpus);
-    let jk = EriManager::jk_least(dims, (Some(n_occ), 1), (2, RING));
+    let jk = EriManager::jk_least(dims, (Some(n_occ), 1), PassSize::new(2, RING));
     (calls.0.max(jk.0), calls.1.max(jk.1))
 }
 
@@ -57,7 +57,7 @@ pub fn adjoint_least(
     n_gpus: usize,
 ) -> (usize, usize) {
     let calls = least_of(dims, aux, n_mo, n_mo, LAGRANGIAN_PAIRS, n_gpus);
-    let jk = EriManager::jk_least(dims, (Some(n_occ), 1), (2, RING));
+    let jk = EriManager::jk_least(dims, (Some(n_occ), 1), PassSize::new(2, RING));
     (calls.0.max(jk.0), calls.1.max(jk.1))
 }
 
@@ -151,7 +151,7 @@ pub fn lagrangian_fits(
 /// The refusal of the Lagrangian's J/K call of two shared densities at
 /// `n_occ`, at a ring of two.
 fn jk_fits(dims: &EriDims, n_occ: usize, mem_per_gpu: Option<u64>) -> Status {
-    let jk = EriManager::jk_least(dims, (Some(n_occ), 1), (2, RING)).0;
+    let jk = EriManager::jk_least(dims, (Some(n_occ), 1), PassSize::new(2, RING)).0;
     match mem_per_gpu {
         Some(limit) if limit < jk as u64 => Err(Error::unsupported(format!(
             "[eri] mem_per_gpu = {limit}: the CASSCF Lagrangian's J/K call of its two response \

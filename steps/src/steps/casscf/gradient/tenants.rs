@@ -10,7 +10,7 @@ use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span};
-use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager, PassSize};
 use fb_mcscf::hessian::{self, host_len};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
@@ -349,7 +349,7 @@ pub(super) fn df_least(shared: &Shared, gpus: usize) -> Option<(usize, usize)> {
     };
     let calls = [
         EriManager::active_space_least(d, (d.n_ao, space.n_act), eri.ring),
-        EriManager::jk_least(d, (Some(o), 1), (2, eri.ring)),
+        EriManager::jk_least(d, (Some(o), 1), PassSize::new(2, eri.ring)),
         pass,
     ];
     Some((calls.into_iter()).fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1))))

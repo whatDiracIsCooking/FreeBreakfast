@@ -132,7 +132,7 @@ use fb_mrpt::nevpt2::{
 use super::{Ask, EriS, RING, Reference, Run, Shared, Variant, casscf, lock_eri_and_every_gpu};
 use crate::common::nevpt2_water::{self as water, BATCH, Contraction, TOLERANCE};
 use crate::common::point_lagrangian::{self, Passed};
-use crate::common::{Carved, Tables};
+use crate::common::{Carved, PassSize, Tables};
 
 /// One variant's nuclear gradient and what its Lagrangian reports.
 #[derive(Clone, Debug)]
@@ -1250,7 +1250,7 @@ fn least(s: &Shared, gpus: usize) -> (usize, usize) {
     let (n, o, a) = (d.n_ao, y.n_core + y.n_act, y.n_act);
     let calls = [
         EriManager::active_space_least(d, (n, a), RING),
-        EriManager::jk_least(d, (Some(o), 1), (2, RING)),
+        EriManager::jk_least(d, (Some(o), 1), PassSize::new(2, RING)),
         EriManager::transform_least(d, (n, n)),
         EriManager::lambda_least(d, (n, n)),
         gradient::adjoint_least(d, &s.aux, (o, n), gpus),

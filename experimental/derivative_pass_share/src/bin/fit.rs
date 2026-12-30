@@ -59,7 +59,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::scope;
 use fb_derivative_pass_share::seed;
-use fb_integrals::df_eri::{Bases, Columns, EriDims, EriManager, FitOf, ResidentScratch};
+use fb_integrals::df_eri::{Bases, Columns, EriDims, EriManager, FitOf, PassSize, ResidentScratch};
 
 /// The adjoints whose stores share the partner.
 const STORES: usize = 3;
@@ -285,7 +285,7 @@ fn pass_least(s: &Shared) -> (usize, usize) {
             LAGRANGIAN_PAIRS,
             1,
         ),
-        EriManager::jk_least(d, (Some(N_OCC), 1), (2, RING)),
+        EriManager::jk_least(d, (Some(N_OCC), 1), PassSize::new(2, RING)),
     ];
     calls
         .into_iter()

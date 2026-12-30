@@ -9,7 +9,7 @@ use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Step, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_mcscf::solve::Options;
 use fb_mcscf::{casci, ras};
 
@@ -42,7 +42,7 @@ pub(super) fn demands<S: Step<MainBus, Reads = CasscfReads>>(
         );
         let integrals = EriManager::active_space_least(d, (n, space.n_act), eri.ring);
         let occupied = Some(space.n_core + space.n_act);
-        let pass = EriManager::jk_least(d, (occupied, 1), (2, eri.ring));
+        let pass = EriManager::jk_least(d, (occupied, 1), PassSize::new(2, eri.ring));
         on.bytes(EriStep, integrals.0.max(pass.0), integrals.1.max(pass.1));
     }
 }
