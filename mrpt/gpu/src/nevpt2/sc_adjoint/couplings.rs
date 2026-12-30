@@ -858,19 +858,15 @@ impl<'w, 'a, B: BlockSource> Couplings<'w, 'a, B> {
                     a: &a[self.of(s * self.n + j, c)],
                 })
                 .collect();
-            let got = reverse_seeds(
-                self.gpu,
-                class,
-                self.counts,
-                self.blocks,
-                &self.pairs[self.at(j, j)],
-                self.batch,
-                &seeds,
-                &mut on,
-                &mut *onto.lambdas,
-                &mut *onto.host,
-                &mut onto.work,
-            )?;
+            let back = Back {
+                gpu: self.gpu,
+                counts: self.counts,
+                blocks: self.blocks,
+                inputs: &self.pairs[self.at(j, j)],
+                host: &mut *onto.host,
+            };
+            let (batch, lambdas) = (self.batch, &mut *onto.lambdas);
+            let got = reverse_seeds(back, class, batch, &seeds, &mut on, lambdas, &mut onto.work)?;
             classes.extend(got.into_iter().next());
         }
         Ok(classes)
@@ -896,17 +892,21 @@ impl<'w, 'a, B: BlockSource> Couplings<'w, 'a, B> {
             .iter_mut()
             .map(|set| joined(&mut set[0], None))
             .collect();
+        let back = Back {
+            gpu: self.gpu,
+            counts: self.counts,
+            blocks: self.blocks,
+            inputs: &self.pairs[0],
+            host: &mut *onto.host,
+        };
+        let (batch, lambdas) = (self.batch, &mut *onto.lambdas);
         let e = reverse_seeds(
-            self.gpu,
+            back,
             Class::Sijrs,
-            self.counts,
-            self.blocks,
-            &self.pairs[0],
-            self.batch,
+            batch,
             &seeds,
             &mut on,
-            &mut *onto.lambdas,
-            &mut *onto.host,
+            lambdas,
             &mut onto.work,
         )?
         .swap_remove(0);
