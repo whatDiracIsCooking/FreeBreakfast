@@ -260,12 +260,22 @@ def cargo_binary_seconds(lines: list[str]) -> list[tuple[str, float]]:
     return sorted(times, key=lambda t: -t[1])
 
 
-def slow_line(*, fast: bool) -> str:
+def slow_line(*, fast: bool, heavy: bool = False) -> str:
     """The line beside each cargo test run's counts that says whether its
-    slow cases ran (libtest counts a returned one as passed)."""
+    slow cases ran (libtest counts a returned one as passed), and, where
+    they did, whether its heavy ones did (`heavy`, heavy_env's run;
+    docs/testing.md, "Heavy cases"): a fast run returns both."""
     if fast:
         return "slow cases skipped (FREE_BREAKFAST_FAST_TESTS=1)"
-    return "slow cases run (no FREE_BREAKFAST_FAST_TESTS)"
+    if heavy:
+        return (
+            "slow cases run (no FREE_BREAKFAST_FAST_TESTS), heavy cases run"
+            " (FREE_BREAKFAST_HEAVY_TESTS=1)"
+        )
+    return (
+        "slow cases run (no FREE_BREAKFAST_FAST_TESTS), heavy cases skipped"
+        " (no FREE_BREAKFAST_HEAVY_TESTS)"
+    )
 
 
 class CargoHalf(NamedTuple):
@@ -341,6 +351,8 @@ def cargo_half(
         env = cargo_env() | extra
         if not fast:
             env.pop("FREE_BREAKFAST_FAST_TESTS", None)
+        # The heavy cases are the weekly's, whatever the shell exported.
+        env.pop("FREE_BREAKFAST_HEAVY_TESTS", None)
         returncode, lines = run_captured(
             cmd, env, log, f"--- {name}: {' '.join(cmd)} ---"
         )

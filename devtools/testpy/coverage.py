@@ -29,7 +29,7 @@ from .shared import (
     _git,
     auto_preset,
     backend_of_preset,
-    full_env,
+    heavy_env,
     load_metrics,
     report_dir_of,
     run_captured,
@@ -504,8 +504,10 @@ def coverage_run(
     tier (a tier none is in does not run), the gates' commands
     instrumented under `cargo llvm-cov show-env`'s environment set for
     continuous mode (coverage_env), so a child that aborts still counts,
-    in debug, without FREE_BREAKFAST_FAST_TESTS (full_env), so the slow
-    cases run as the nightly's cargo half runs them, built in
+    in debug, without FREE_BREAKFAST_FAST_TESTS and with
+    FREE_BREAKFAST_HEAVY_TESTS (heavy_env), so the slow cases run as the
+    nightly's cargo half runs them and the heavy ones as the weekly's heavy
+    leg does, built in
     coverage_target; the two runs' profiles merged
     by one `cargo llvm-cov report` into one LCOV report beside `log`
     (`<log>.coverage/llvm-cov.lcov`), the exclusions file's files left
@@ -526,9 +528,10 @@ def coverage_run(
     build = REPO_ROOT / f"build-{backend}"
     # Every case, the slow ones included (docs/testing.md, "Coverage"):
     # the push-budget trims put device cases behind fast_tests(), and a
-    # line only they reach is still tested, by the nightly.
+    # line only they reach is still tested, by the nightly; and the heavy
+    # ones ("Heavy cases"), by the weekly.
     env = dict(
-        full_env(),
+        heavy_env(),
         CARGO_TARGET_DIR=str(coverage_target(backend)),
         FB_RUST_BUILD_DIR=str(build),
     )
@@ -542,7 +545,7 @@ def coverage_run(
     if only:
         say(f"{tag}:   tiers 1 to 3: {' '.join(free) or 'not run'}", log=log)
     say(f"{tag}:   tier 4: {' '.join(linking) or 'not run'}", log=log)
-    say(f"{tag}:   {slow_line(fast=False)}", log=log)
+    say(f"{tag}:   {slow_line(fast=False, heavy=True)}", log=log)
     rc, env = coverage_instrument(
         tag, backend, env, tier4=bool(linking), jobs=jobs, log=log
     )

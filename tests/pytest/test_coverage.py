@@ -400,6 +400,8 @@ def test_the_run_instruments_both_tiers_and_merges_one_report(
     for _c, env, _h in ran:
         assert env["CARGO_TARGET_DIR"] == str(tmp_path / "tree/target/coverage-cuda")
         assert "FREE_BREAKFAST_FAST_TESTS" not in env
+        # And the heavy ones, which only the weekly's heavy leg runs else.
+        assert env["FREE_BREAKFAST_HEAVY_TESTS"] == "1"
     # The one merged report, the list given to llvm-cov.
     assert report[:4] == ["cargo", "llvm-cov", "report", "--lcov"]
     regex = report[report.index("--ignore-filename-regex") + 1]
@@ -417,6 +419,7 @@ def test_the_run_instruments_both_tiers_and_merges_one_report(
     }
     out = capsys.readouterr().out
     assert "slow cases run (no FREE_BREAKFAST_FAST_TESTS)" in out
+    assert "heavy cases run (FREE_BREAKFAST_HEAVY_TESTS=1)" in out
     # Every case that did not run, with its reason; then the table.
     assert "coverage skipped 1 case(s)" in out
     assert "skipped tiers 1-3 fb_core unittests src/lib.rs: b -- why not" in out

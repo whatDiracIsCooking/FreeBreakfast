@@ -251,6 +251,23 @@ def slow_verdict(
     return len(failing)
 
 
+# A case named in docs/testing.md's "Heavy cases" list: a function name in
+# backticks (its file's path never is one).
+HEAVY_NAME = re.compile(r"`([a-z_][a-z0-9_]*)`")
+
+
+def heavy_case_list(testing_md: str) -> list[str]:
+    """docs/testing.md's "Heavy cases" list, each case's function name in
+    the list's order: the cases that run only under
+    FREE_BREAKFAST_HEAVY_TESTS, which the weekly's heavy leg selects by
+    name. An item is a file's line, as the "Slow cases" list's."""
+    section = testing_md.split("\n## Heavy cases\n", 1)[1].split("\n## ", 1)[0]
+    names: list[str] = []
+    for item in section.split("\n- ")[1:]:
+        names += HEAVY_NAME.findall(item.split("\n\n", 1)[0])
+    return list(dict.fromkeys(names))
+
+
 # A Rust function's name, as a case's libtest path ends with it.
 RUST_FN = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
 

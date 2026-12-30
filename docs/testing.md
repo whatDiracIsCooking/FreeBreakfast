@@ -401,7 +401,8 @@ The PR row is what the gates run today. The nightly runs the PR row with
 every crate's tier 4 and the slow cases ("Slow cases", below), in debug on
 the nightly's card (#1459; "The nightly", below); its release
 build and timings are the finished shape. Of the weekly row,
-`devtools/test.py weekly` (#2291) runs the memcheck, ASan (#2296) and Miri
+`devtools/test.py weekly` (#2291) runs the heavy cases ("Heavy cases",
+below) and the memcheck, ASan (#2296) and Miri
 legs today ("Sanitizers", below) and the mutant round over tier 3 (#2298; "The mutant round",
 below); the rest of the row is the finished shape. Rules that go with the
 table:
@@ -2511,8 +2512,10 @@ its cargo half.
   that links on the card, under its lock, with one test thread and the
   device cases included (`--include-ignored`, one run). In debug, with
   `FREE_BREAKFAST_FAST_TESTS` cleared whatever the caller's shell exported,
-  so the slow cases run as the nightly's cargo half runs them, and a `slow
-  cases run` line says so (#4451). The number is what the tree's tests
+  so the slow cases run as the nightly's cargo half runs them, and
+  `FREE_BREAKFAST_HEAVY_TESTS` set, so the heavy ones ("Heavy cases") run as
+  the weekly's heavy leg runs them; a `slow cases run, heavy cases run`
+  line says so (#4451). The number is what the tree's tests
   reach, the gate's and the night's together, not what one PR's gate runs:
   the push gate's budget ("Slow cases") puts a case past about 1.5 s behind
   `fast_tests()`, and the trims that held it there moved some 110 device
@@ -3158,16 +3161,27 @@ checkout is `WEEKLY_WORKTREE` (`devtools/config.sh`), not the
 nightly's, so a week that overlaps a night never resets the tree under it;
 the card lock is the gates', so the two runs take the card in turn.
 
-1. **Build** the CMake project (`build-cuda`) and the test binaries,
+1. **The heavy leg**, the card taken first. The cases "Heavy cases" lists
+   and no other, selected by name (libtest filters) over the test binaries
+   of every tier-4 crate, built before the card is taken as the memcheck
+   leg builds them, with `FREE_BREAKFAST_HEAVY_TESTS=1` and
+   `FREE_BREAKFAST_FAST_TESTS` cleared, one test thread, `--no-fail-fast`,
+   each binary under `devtools/case_runner.py`, which times its cases. Each
+   listed case is a `heavy <seconds>s <binary>: <case>` line on the log. A
+   listed case that failed, or that no test binary ran, is named and fails
+   the leg, and so does a card with no device: a case that did not run is
+   never a pass. A name is a filter, so a case whose path holds a listed
+   name runs beside it and is counted.
+2. **Build** the CMake project (`build-cuda`) and the test binaries,
    before the card is taken.
-2. **The self-check, under the card lock.** `fb-recipes`'
+3. **The self-check, under the card lock.** `fb-recipes`'
    `tests/planted_oob.rs` casts 64 floats into an allocation one double
    short. Only its `planted-oob` feature builds it, and no gate passes
    that feature, so no gate selects it. It runs under the same runner as
    the leg, and the leg is refused unless memcheck counts errors, the case
    itself passes, and the run exits non-zero: the proof that the runner
    wraps the binary and that `--error-exitcode=1` is not ignored.
-3. **The memcheck leg**: the test binaries (libraries', binaries' and
+4. **The memcheck leg**: the test binaries (libraries', binaries' and
    `tests/` targets') of every tier-4 crate, `fb-steps` included, under
    `CARGO_TARGET_<triple>_RUNNER` set to `compute-sanitizer --tool memcheck
    --error-exitcode=1 --require-cuda-init=no --print-limit 100
@@ -3199,11 +3213,11 @@ the card lock is the gates', so the two runs take the card in turn.
    `--print-limit` says), and fails on any with a `memcheck FAILED: lost
    coverage: <binary>: N launch(es) memcheck did not track` line: lost
    coverage is no pass, and no error in the tree's code either.
-4. **Every tier-4 case it did not wrap is listed**, with why: the
+5. **Every tier-4 case it did not wrap is listed**, with why: the
    `tier5_` cases (one card), and each case of a crate in
    `MEMCHECK_LEFT_OUT` or filtered by `MEMCHECK_SKIPS`, both empty
    today.
-5. **The ASan leg**, the card taken again in turn. The CMake project is
+6. **The ASan leg**, the card taken again in turn. The CMake project is
    built by the `cuda-asan` preset into `build-cuda-asan`, its own
    directory: `FREE_BREAKFAST_ASAN=ON`, which `CMakeLists.txt` mirrors
    onto wwr's `WWR_ENABLE_ASAN` (set there and nowhere else, as the
@@ -3239,7 +3253,7 @@ the card lock is the gates', so the two runs take the card in turn.
    `fb-steps`' planted leak step (`leak_device.rs`), which forgets a
    buffer of each kind to fail the steps' own leak check. A leak in the
    tree's own code is a finding, never a suppression.
-6. **The property leg**, with no card: each property test file
+7. **The property leg**, with no card: each property test file
    (`PROPERTY_TESTS`, every file on the runner, "Fuzzing" above) by
    `cargo test --no-fail-fast` in a debug build, so the contracts that are
    their oracle are on, at `PROPTEST_CASES=100000` from the runner's
@@ -3247,7 +3261,7 @@ the card lock is the gates', so the two runs take the card in turn.
    links, so its file runs against the memcheck leg's `build-cuda` and
    `target/cuda`, though its properties need no device. Each failing
    property is named and fails the leg.
-7. **The Miri leg**, with the card free again: `cargo +$FB_RUST_NIGHTLY miri
+8. **The Miri leg**, with the card free again: `cargo +$FB_RUST_NIGHTLY miri
    test` (the toolchain the image names, else `docker/Dockerfile.base`'s
    `ARG RUST_NIGHTLY`) over the libraries', binaries' and `tests/` targets'
    test binaries of every link-free crate with a root that does not forbid
@@ -3279,7 +3293,7 @@ the card lock is the gates', so the two runs take the card in turn.
    (a case that re-runs its own binary as a child, which Miri cannot spawn,
    or one that reaches wwr), the doc-tests, each case of a crate left out,
    and each case of a crate that links that its selections do not reach.
-8. **The mutant round**, with the card free again: `cargo mutants` over
+9. **The mutant round**, with the card free again: `cargo mutants` over
    every link-free crate, each crate's kill matrix a `metrics` record
    ("The mutant round", under "Redundancy" below). A surviving mutant is
    measured, not failed; the leg fails when a crate's unmutated tree
@@ -3288,17 +3302,19 @@ the card lock is the gates', so the two runs take the card in turn.
    `no mutants` line and no record, never a failure to record. Past the
    leg's deadline the crate under way is recorded as far as it got
    (`partial`), and the crates after it are named as not run, none started.
-9. **The week's issue**, as the nightly's ("Failures open an issue",
+10. **The week's issue**, as the nightly's ("Failures open an issue",
    above), labelled `nightly` and titled `Weekly fails on origin/main`: a
    failure opens or comments on it, the next green week closes it. Each
+   heavy case that failed or did not run, each
    binary with memcheck errors or lost coverage, each ASan or LSan report, each failing
    property, each Miri finding, and what each leg past its deadline was
    still running, is a failing case in its body.
 
-**Each leg has a deadline** (#3912), `WEEKLY_DEADLINES`: memcheck 3 h, ASan
-1.5 h, the properties 1 h, Miri 30 min and the mutant round 7 h, about three
+**Each leg has a deadline** (#3912), `WEEKLY_DEADLINES`: the heavy leg 2 h,
+memcheck 3 h, ASan 1.5 h, the properties 1 h, Miri 30 min and the mutant round 7 h, about three
 times each leg's measured time ([a record](measured/testing.md), "The
-weekly's legs") with room for a cold build, 13 h together, so a hung leg is
+weekly's legs") with room for a cold build (the heavy leg's is a bound on its list, which
+grows only inside it), 15 h together, so a hung leg is
 named. A deadline is the leg's commands' own
 seconds, its builds, self-checks, runs and listings summed; a wait on the
 card lock is no command and is not counted, so a week that waits out the
@@ -3357,7 +3373,7 @@ warning of its own, naming the service file that holds the commands.
 It is CUDA only (`--preset default`, the 3080): HIP has no memcheck, and
 the ASan leg follows the week's card. It
 logs to `<primary>/.slow-tier-reports/weekly-<stamp>-<rev>-default.log` and
-appends `test.py weekly PASS  rev=…  preset=default  mode=weekly  stamp=…
+appends `test.py weekly PASS  rev=…  preset=default  mode=weekly  stamp=…  heavy=P/F/I  heavy-failed=N
 memcheck=P/F/I  memcheck-errors=N  memcheck-lost=N  unwrapped=N  asan=P/F/I  asan-findings=N
 asan-unrun=N  props=P/F/I  miri=P/F/I  miri-findings=N
 miri-unrun=N  mutants=C/M/T/U  metrics=…`
@@ -3365,7 +3381,8 @@ to `summary.log`, `mutants=` the round's caught, missed, timed-out and
 unviable mutants over every crate and `metrics=` its last record's commit;
 `deadline=<leg>,…`, before `metrics=`, names each leg its deadline or the
 week's cut or kept from starting, and is left out when there is none.
-Memcheck and ASan write no `metrics` record: a time under either is no timing. `--dry-run` prints
+Memcheck and ASan write no `metrics` record: a time under either is no timing.
+Nor does the heavy leg: its cases' times are its log's. `--dry-run` prints
 the plan. Installing the timer is the nightly's recipe ("Installing the
 timer (host only)", above) with `weekly` for `nightly`; the service file
 has the commands.

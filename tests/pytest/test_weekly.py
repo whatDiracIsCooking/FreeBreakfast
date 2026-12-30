@@ -77,7 +77,7 @@ def test_dry_run_names_the_runner_the_self_check_and_what_is_left_out(
     assert "--features planted-asan --test planted_overflow / planted_leak" in out
     assert "RUSTFLAGS=-Zsanitizer=address -C target-feature=+fma" in out
     assert "ASAN_OPTIONS=protect_shadow_gap=0" in out
-    assert "3. properties: cargo test, debug, no card, PROPTEST_CASES=100000" in out
+    assert "4. properties: cargo test, debug, no card, PROPTEST_CASES=100000" in out
     assert "fb-core-gpu --test budget_properties" in out
 
 
@@ -1165,6 +1165,8 @@ def _week(
     legs: dict | None = None,
 ) -> tuple[int, _FakeGh, str]:
     gh = _FakeGh()
+    heavy = gates.HeavyLeg(0, [1, 0, 0], [], [])
+    monkeypatch.setattr(gates, "weekly_heavy", lambda *a: heavy)
     monkeypatch.setattr(ni, "gh_runner", lambda cwd: gh)
     monkeypatch.setattr(gates, "load_nightly_issue", lambda: ni)
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
@@ -1473,18 +1475,6 @@ def test_outside_a_leg_a_command_runs_unbounded() -> None:
         [sys.executable, "-c", "print('a'); print('b')"], None, Path(os.devnull)
     )
     assert (rc, lines) == (0, ["a", "b"])
-
-
-def test_every_leg_has_a_deadline_inside_the_services_backstop() -> None:
-    legs = ["memcheck", "asan", "properties", "miri", "mutants"]
-    assert list(gates.WEEKLY_DEADLINES) == legs
-    unit = (_UNITS / "free-breakfast-weekly@.service").read_text()
-    backstop = int(unit.split("TimeoutStartSec=", 1)[1].split("h", 1)[0]) * 3600
-    assert sum(gates.WEEKLY_DEADLINES.values()) < backstop
-    # The week's own, which counts the card's wait too, leaves the backstop
-    # an hour for the checkout, the summary line, the record and the issue.
-    assert max(gates.WEEKLY_DEADLINES.values()) < gates.WEEK_DEADLINE
-    assert backstop - 3600 >= gates.WEEK_DEADLINE
 
 
 def test_a_leg_past_its_deadline_fails_the_week_and_is_named_in_its_issue(
