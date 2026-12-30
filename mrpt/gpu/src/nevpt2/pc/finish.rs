@@ -1,5 +1,7 @@
 //! Finishes a batch on the host: its energy, amplitudes and poles from `y`, and a bra's coupling.
 
+use std::ops::Range;
+
 use fb_core::primitives::max_abs;
 
 use super::super::sc::EnergyInputs;
@@ -77,10 +79,9 @@ pub(crate) fn finish_over(
 /// shifts"): the energy, the amplitudes, the bra's coupling and `poles`
 /// read `D + σ(D)`, and `c σ(D) g_tk²` (Sijr's and Srsi's
 /// `σ(D) (2 g_tk² − g_tk g_t′k)`) is added into the shift's sum.
-#[expect(clippy::too_many_arguments, reason = "finish_over's, and the shift")]
 #[expect(
-    clippy::too_many_lines,
-    reason = "one loop nest over a class's tuples and modes, whose sums accumulate together"
+    clippy::too_many_arguments,
+    reason = "its callers are outside this file group"
 )]
 pub(crate) fn finish_shifted(
     counts: &Counts,
@@ -90,47 +91,79 @@ pub(crate) fn finish_shifted(
     y: &[f64],
     lambda: &[f64],
     energy: &mut f64,
-    mut g: Option<&mut dyn FnMut(usize, usize, f64)>,
-    mut bra: Option<(&[f64], &mut f64)>,
-    mut shift: Option<(&dyn Fn(f64) -> f64, &mut f64)>,
+    g: Option<&mut dyn FnMut(usize, usize, f64)>,
+    bra: Option<(&[f64], &mut f64)>,
+    shift: Option<(&dyn Fn(f64) -> f64, &mut f64)>,
     poles: &mut Poles,
 ) {
-    let (nc, nv, m) = (counts.core, counts.virt, lambda.len());
-    let row = |t: usize| &y[t * m..(t + 1) * m];
-    let mut add = |t: usize, partner: Option<usize>, c: f64, delta: f64| {
+    let mut sums = Sums {
+        y,
+        lambda,
+        energy,
+        g,
+        bra,
+        shift,
+        poles,
+    };
+    walk_tuples(counts, ec, ev, class, b0..b1, |t, partner, c, delta| {
+        sums.add(t, partner, c, delta);
+    });
+}
+
+/// What a batch's finish reads and sums into.
+struct Sums<'s, 'g> {
+    /// The batch's `y` rows, `lambda.len()` a tuple.
+    y: &'s [f64],
+    lambda: &'s [f64],
+    energy: &'s mut f64,
+    /// What takes each amplitude, `(t, k, g_tk)`.
+    g: Option<&'g mut (dyn FnMut(usize, usize, f64) + 'g)>,
+    /// A bra's `y` rows and its coupling's sum.
+    bra: Option<(&'s [f64], &'s mut f64)>,
+    /// A shift `σ(D)` and its sum.
+    shift: Option<(&'s (dyn Fn(f64) -> f64 + 's), &'s mut f64)>,
+    poles: &'s mut Poles,
+}
+
+impl Sums<'_, '_> {
+    /// Adds the modes of tuple `t` at `c` and Δ `delta`, `partner` its exchange partner's row.
+    fn add(&mut self, t: usize, partner: Option<usize>, c: f64, delta: f64) {
+        let (y, lambda) = (self.y, self.lambda);
+        let m = lambda.len();
+        let row = |t: usize| &y[t * m..(t + 1) * m];
         let own = row(t);
         let partner = partner.map(row);
         let scale = max_abs(own).max(partner.map_or(0.0, max_abs));
         let mut coupled = 0.0;
         for (k, (&yk, &l)) in own.iter().zip(lambda).enumerate() {
-            if !poles.live(yk, partner.map(|p| p[k]), scale) {
-                if let Some(g) = g.as_deref_mut() {
+            if !self.poles.live(yk, partner.map(|p| p[k]), scale) {
+                if let Some(g) = self.g.as_deref_mut() {
                     g(t, k, 0.0);
                 }
                 continue;
             }
             let mut den = l + delta;
-            let sigma = shift.as_ref().map(|(sigma, _)| sigma(den));
+            let sigma = self.shift.as_ref().map(|(sigma, _)| sigma(den));
             if let Some(sigma) = sigma {
                 den += sigma;
             }
-            *energy -= match partner {
+            *self.energy -= match partner {
                 Some(p) => (2.0 * yk * yk - yk * p[k]) / den,
                 None => c * yk * yk / den,
             };
             let gk = yk / den;
-            if let (Some(sigma), Some((_, sum))) = (sigma, shift.as_mut()) {
+            if let (Some(sigma), Some((_, sum))) = (sigma, self.shift.as_mut()) {
                 **sum += sigma
                     * match partner {
                         Some(p) => 2.0 * gk * gk - gk * p[k] / den,
                         None => c * gk * gk,
                     };
             }
-            if let Some(g) = g.as_deref_mut() {
+            if let Some(g) = self.g.as_deref_mut() {
                 g(t, k, gk);
             }
-            poles.add(den, gk);
-            if let Some((yb, _)) = &bra {
+            self.poles.add(den, gk);
+            if let Some((yb, _)) = &self.bra {
                 coupled -= yb[t * m + k]
                     * match partner {
                         Some(p) => 2.0 * gk - p[k] / den,
@@ -138,10 +171,26 @@ pub(crate) fn finish_shifted(
                     };
             }
         }
-        if let Some((_, sum)) = bra.as_mut() {
+        if let Some((_, sum)) = self.bra.as_mut() {
             **sum += coupled;
         }
-    };
+    }
+}
+
+/// Walks the tuples of the batch `rows` in the class's order.
+///
+/// Each is handed as its row in the batch's `y`, its exchange partner's
+/// row where the class pairs, its `c` and its Δ.
+fn walk_tuples(
+    counts: &Counts,
+    ec: &[f64],
+    ev: &[f64],
+    class: Class,
+    rows: Range<usize>,
+    mut add: impl FnMut(usize, Option<usize>, f64, f64),
+) {
+    let (nc, nv) = (counts.core, counts.virt);
+    let (b0, b1) = (rows.start, rows.end);
     match class {
         Class::Sijr => {
             let at = |r: usize, j: usize, i: usize| (r * nc + j) * nc + i;
