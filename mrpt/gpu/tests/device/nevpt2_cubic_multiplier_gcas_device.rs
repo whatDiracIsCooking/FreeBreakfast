@@ -7,7 +7,16 @@
 //!   directions (`nevpt2_cubic_straight_device`'s; under SC in the
 //!   molecule's plane, so no κ has an a′–a″ part), the Richardson value
 //!   of `multiplier::multiplier_term`'s g_cas share at the multiplier
-//!   set's step, and its bar.
+//!   set's step, and its bar, both committed
+//!   (`nevpt2_cubic_multiplier_gcas_device_fd.json`, the generator below;
+//!   `docs/testing.md`, "Finite-difference references are generated, not
+//!   recomputed"): each pair's mixed second difference of g at h, 2h and
+//!   4h, h = 2⁻⁹ bohr, R = (4 D(h) − D(2h)) / 3 and its bar
+//!   |R(h) − R(2h)| + 1.5 σ / h², the truncation left and R's rounding
+//!   (`multiplier::Term::richardson`).
+//! - **The guard** ([`at_the_point`]): g at the point itself, one plan,
+//!   against the reference's copy: the root's energy, the share ⟨λ, g⟩ and
+//!   |λ|², the term being linear in λ, each within its bar.
 //! - **The Hessian's Z terms** at the same (Z, z), in one plan at the
 //!   point (a one-root `water::Sa` started there, the explicit pass's
 //!   tenants at the region's start, as `nevpt2_sc_nh3_rows_device`'s rest
@@ -36,13 +45,15 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
+use common::fd;
 use common::nevpt2_cubic::multiplier::{self, bilinear, commutator, inner};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_reference_point::{self as reference_point, GAUGE};
 use common::nevpt2_water::{
-    self as water, Cas, Contraction, EriS, Multipliers, Run, SA_POINT_TOL_GRAD, Sa, Shared,
+    self as water, Cas, EriS, Multipliers, Run, SA_POINT_TOL_GRAD, Sa, Shared,
 };
 use common::pass::{download, download_part, upload};
 use fb_ci::rdm;
@@ -60,9 +71,28 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::third_derivative::{self, Rotations, ThirdDerivative};
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
 
-use super::nevpt2_cubic_multiplier_device::step;
+use super::nevpt2_cubic_multiplier_device::{SCHEMES, step};
 use crate::common;
-use crate::common::nevpt2_cubic::straight::{PAIRS, directions};
+use crate::common::nevpt2_cubic::straight::{PAIRS, SEEDS, directions};
+
+const TEST: &str = "nevpt2_cubic_multiplier_gcas_device";
+/// The term's share this file holds: g_cas's.
+const SHARE: usize = 0;
+/// What a share's reference was taken at: the multiplier set's step under
+/// both contractions, no random Γ, and the straight set's seeds, their
+/// first and last ([`PAIRS`] span the three).
+pub(crate) const TAKEN: fd::Taken = fd::Taken {
+    h: 1.0 / 512.0,
+    seed: 0,
+    directions: [SEEDS[0], SEEDS[2]],
+};
+/// The guard's bar, of the energy (hartree), and of each multiplier row's
+/// unit through the share and through |λ|²: the point re-solved to |g|
+/// 1e-11 moves its orbitals, root and multipliers by about 1e-10 of their
+/// size (`nevpt2_cubic_multiplier_device`'s `BARS`), each row of g by that
+/// of f's scale plus its rounding (`multiplier::Constraint::rounding`,
+/// under 1e-11), an order under the bar.
+pub(crate) const GUARD: f64 = 1e-9;
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];
@@ -431,6 +461,85 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     }
 }
 
+/// The guard's values at `p` for `share` of the term, and their bars (the
+/// module's "The guard"): the root's energy within [`GUARD`], ⟨λ, g⟩
+/// within it times |λ|'s sum and |λ|² within it times |λ|², each factor at
+/// least one, λ the share's multipliers ((Z, z), or z^c).
+pub(crate) fn at_the_point(p: &Point, share: usize) -> (Vec<f64>, Vec<f64>) {
+    let l = &p.multipliers;
+    let own = Multipliers {
+        z_o: &l.z_o,
+        z_c: &l.z_c,
+        zc: &l.zc,
+    };
+    let here = (
+        vec![0.0; p.coordinates()],
+        vec![0.0; p.h_mo.len()],
+        vec![0.0; p.root.len()],
+    );
+    let g = &multiplier::constraints_at(p, &[here])[0];
+    let rows: Vec<f64> = match share {
+        0 => l.z_o.iter().chain(&l.z_c).copied().collect(),
+        _ => l.zc.clone(),
+    };
+    let (sum, square) =
+        (rows.iter()).fold((0.0_f64, 0.0_f64), |(s, q), x| (s + x.abs(), q + x * x));
+    println!(
+        "{:?} share {share} at the point: E {}, ⟨λ, g⟩ {:e}, |λ|² {square:e}, |λ|'s sum \
+         {sum:e}; g's rounding a row {:e}",
+        p.contraction,
+        g.energy,
+        g.shares(&own)[share],
+        g.rounding
+    );
+    (
+        vec![g.energy, g.shares(&own)[share], square],
+        vec![GUARD, GUARD * sum.max(1.0), GUARD * square.max(1.0)],
+    )
+}
+
+/// The generator's cases for `share` of the term, by the scheme's tag:
+/// along each of [`PAIRS`] the point's own term's R(h) and its bar
+/// (`multiplier::Term::richardson`), and the guard's values.
+pub(crate) fn own_terms(share: usize) -> BTreeMap<String, fd::Case> {
+    let mut cases = BTreeMap::new();
+    for (contraction, tag) in SCHEMES {
+        let p = Point::build(contraction);
+        let h = step(contraction);
+        assert_eq!(h, TAKEN.h, "{tag}: the multiplier set's step");
+        let l = &p.multipliers;
+        let own = Multipliers {
+            z_o: &l.z_o,
+            z_c: &l.z_c,
+            zc: &l.zc,
+        };
+        let dirs = directions(p);
+        let mut difference = Vec::new();
+        for (i, j) in PAIRS {
+            let start = std::time::Instant::now();
+            let t = multiplier::multiplier_term(p, (&dirs[i], &dirs[j]), &own, h);
+            let (value, bar) = t.richardson(share);
+            println!(
+                "{tag} ({i}, {j}) share {share}: R {value:.12e} ± {bar:.2e}, the ladder {:?}, its \
+                 ratio {:.3}, rounding over h² {:.2e}, {:.1} s",
+                t.ladder[share],
+                t.ratio(share).0,
+                t.rounding[share],
+                start.elapsed().as_secs_f64()
+            );
+            difference.push(vec![value, bar]);
+        }
+        cases.insert(
+            tag.to_owned(),
+            fd::Case {
+                value: at_the_point(p, share).0,
+                difference,
+            },
+        );
+    }
+    cases
+}
+
 /// The probe's plan at the point `p`.
 fn z_terms_at(p: &Point) -> Got {
     let (r, l) = (&p.responses, &p.multipliers);
@@ -454,9 +563,13 @@ fn the_g_cas_share_is_the_hessians_z_terms_plus_the_koo_product_sc_and_pc() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    for contraction in [Contraction::Sc, Contraction::Pc] {
+    for (contraction, tag) in SCHEMES {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
+        let reference = fd::read(TEST, &TAKEN, tag);
+        let (at, bars) = at_the_point(p, SHARE);
+        let moved = fd::guard_each(TEST, &reference, &at, &bars);
+        println!("{contraction:?}: the guard moved {moved:.2e}");
         let got = z_terms_at(p);
         let w = &p.water;
         let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
@@ -473,12 +586,6 @@ fn the_g_cas_share_is_the_hessians_z_terms_plus_the_koo_product_sc_and_pc() {
             (overlap - 1.0).abs() < 1e-8,
             "{contraction:?}: the plan's root is not the point's, overlap {overlap}"
         );
-        let l = &p.multipliers;
-        let own = Multipliers {
-            z_o: &l.z_o,
-            z_c: &l.z_c,
-            zc: &l.zc,
-        };
         // κ_nr, then κ_oo.
         let split = |kappa: &[f64]| -> (Vec<f64>, Vec<f64>) {
             let (mut nr, mut oo) = (kappa.to_vec(), kappa.to_vec());
@@ -494,11 +601,10 @@ fn the_g_cas_share_is_the_hessians_z_terms_plus_the_koo_product_sc_and_pc() {
             (nr, oo)
         };
         let dirs = directions(p);
-        let h = step(contraction);
         let mut rows = Vec::new();
-        for (i, j) in PAIRS {
+        for ((i, j), term) in PAIRS.into_iter().zip(&reference.difference) {
             let (da, db) = (&dirs[i], &dirs[j]);
-            let (value, bar) = multiplier::multiplier_term(p, (da, db), &own, h).richardson(0);
+            let (value, bar) = (term[0], term[1]);
             let [l_ab, z_lx, z_third] = got.z.each_ref().map(|z| bilinear(z, (da, db)));
             let (pa, qa) = split(&p.along(da).kappa);
             let (pb, qb) = split(&p.along(db).kappa);
@@ -538,4 +644,16 @@ fn the_g_cas_share_is_the_hessians_z_terms_plus_the_koo_product_sc_and_pc() {
             );
         }
     }
+}
+
+/// The generator: each contraction's term along the pairs, its g_cas
+/// share's value and bar, and the guard's values.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    fd::write(TEST, &TAKEN, &own_terms(SHARE));
 }

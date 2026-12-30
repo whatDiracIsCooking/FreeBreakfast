@@ -1,0 +1,45 @@
+{
+  "cases": {
+    "cation": {
+      "difference": [
+        [
+          -1.1789785439586529
+        ]
+      ],
+      "value": [
+        -0.0015624567501885305
+      ]
+    },
+    "default": {
+      "difference": [
+        [
+          -2.8680112483988234
+        ]
+      ],
+      "value": [
+        -0.01327093212504294
+      ]
+    },
+    "raised": {
+      "difference": [
+        [
+          -1.479028631396854
+        ]
+      ],
+      "value": [
+        -0.013270846076482691
+      ]
+    }
+  },
+  "directions": [
+    4879,
+    4880
+  ],
+  "h": 0.000025,
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mrpt --test device -- --include-ignored --exact nevpt2_qd_uniform_hvp_device::writes_the_difference_references --test-threads=1",
+    "revision": "b97ec5d222b2-dirty"
+  },
+  "seed": 4881
+}

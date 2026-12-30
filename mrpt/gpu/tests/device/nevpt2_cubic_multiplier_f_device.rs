@@ -8,7 +8,10 @@
 //!   `nevpt2_cubic_multiplier_gcas_device` (the straight set's directions,
 //!   under SC in the molecule's plane), the Richardson value of
 //!   `multiplier::multiplier_term`'s f share at the multiplier set's step,
-//!   and its bar.
+//!   and its bar, both committed
+//!   (`nevpt2_cubic_multiplier_f_device_fd.json`, the generator below, as
+//!   that file's), with its guard: g at the point itself against the
+//!   reference's copy (that file's `at_the_point`).
 //! - **The Φ parts**, each the Hessian's at z^c less the same at z^c = 0,
 //!   so Φ's alone, every part linear in z^c:
 //!   - the product, `sc_hessian_product` or `pc_hessian_product` along the
@@ -45,14 +48,11 @@
 
 use std::sync::Mutex;
 
-use common::nevpt2_cubic::multiplier;
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::straight::{PAIRS, directions};
-use common::nevpt2_water::{
-    self as water, BATCH, Cas, Contraction, EriS, Multipliers, Run, Shared,
-};
+use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
 use common::pass::{download, upload};
-use common::reference_point;
+use common::{fd, reference_point};
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
@@ -76,10 +76,14 @@ use fb_mrpt::nevpt2::hessian_product::{
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::zc;
 
-use super::nevpt2_cubic_multiplier_device::step;
+use super::nevpt2_cubic_multiplier_device::SCHEMES;
+use super::nevpt2_cubic_multiplier_gcas_device::{TAKEN, at_the_point, own_terms};
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
 
+const TEST: &str = "nevpt2_cubic_multiplier_f_device";
+/// The term's share this file holds: f's.
+const SHARE: usize = 1;
 /// The host pool's threads.
 const THREADS: usize = 8;
 /// The directions the parts are taken along, the straight set's.
@@ -612,9 +616,13 @@ fn the_f_share_is_the_hessians_phi_parts_sc_and_pc() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    for contraction in [Contraction::Sc, Contraction::Pc] {
+    for (contraction, tag) in SCHEMES {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
+        let reference = fd::read(TEST, &TAKEN, tag);
+        let (at, bars) = at_the_point(p, SHARE);
+        let moved = fd::guard_each(TEST, &reference, &at, &bars);
+        println!("{contraction:?}: the guard moved {moved:.2e}");
         let dirs = directions(p);
         let rest = run(p, &dirs, Part::Rest, None);
         let apart = run(p, &dirs, Part::Skeleton, rest.adjoint.clone());
@@ -622,18 +630,10 @@ fn the_f_share_is_the_hessians_phi_parts_sc_and_pc() {
             "{contraction:?}: the point and the Φ parts, {:.1} s",
             start.elapsed().as_secs_f64()
         );
-        let l = &p.multipliers;
-        let own = Multipliers {
-            z_o: &l.z_o,
-            z_c: &l.z_c,
-            zc: &l.zc,
-        };
         let r = rest.rotation.as_ref().expect("the rest ran");
-        let h = step(contraction);
         let mut rows = Vec::new();
-        for (i, j) in PAIRS {
-            let (value, bar) =
-                multiplier::multiplier_term(p, (&dirs[i], &dirs[j]), &own, h).richardson(1);
+        for ((i, j), term) in PAIRS.into_iter().zip(&reference.difference) {
+            let (value, bar) = (term[0], term[1]);
             let product = rest.products[0][i * K + j] - rest.products[1][i * K + j];
             let skeleton = bilinear(&rest.skeleton, (&dirs[i], &dirs[j]));
             let alone = bilinear(&apart.skeleton, (&dirs[i], &dirs[j]));
@@ -676,4 +676,16 @@ fn the_f_share_is_the_hessians_phi_parts_sc_and_pc() {
             );
         }
     }
+}
+
+/// The generator: each contraction's term along the pairs, its f share's
+/// value and bar, and the guard's values.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    fd::write(TEST, &TAKEN, &own_terms(SHARE));
 }

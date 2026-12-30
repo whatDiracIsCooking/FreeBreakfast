@@ -1,0 +1,49 @@
+{
+  "cases": {
+    "pc": {
+      "difference": [
+        [
+          -0.06958463004457437,
+          6.715162888362248e-7
+        ],
+        [
+          -0.07204041635621063,
+          3.8827248306322283e-7
+        ]
+      ],
+      "value": [
+        -76.07782489318689,
+        6.129334008562209e-14,
+        0.03567399306096739
+      ]
+    },
+    "sc": {
+      "difference": [
+        [
+          -0.14153075282542638,
+          2.133868754577004e-6
+        ],
+        [
+          -0.09531806042204527,
+          5.170200469270341e-7
+        ]
+      ],
+      "value": [
+        -76.07782489318711,
+        5.780852473882345e-14,
+        0.03504498088774206
+      ]
+    }
+  },
+  "directions": [
+    52270,
+    52272
+  ],
+  "h": 0.001953125,
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mrpt --test device -- --include-ignored --exact nevpt2_cubic_multiplier_gcas_device::writes_the_difference_references --test-threads=1",
+    "revision": "b97ec5d222b2-dirty"
+  },
+  "seed": 0
+}
