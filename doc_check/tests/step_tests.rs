@@ -253,6 +253,12 @@ const STAYS: &[(&str, &str)] = &[
          start from it (`fb_steps`' files), no method crate's",
     ),
     (
+        "qd_nevpt2_roots_sum_device",
+        "its subject is `gradient`'s own sum over `[gradient] roots`, a state's total after \
+         another's, and its files (`fb_steps`' gradient step), no method crate's; decapentaene \
+         a heavy case beside the water",
+    ),
+    (
         "qd_nevpt2_nac_device",
         "its subject past the slow every-pair run is `nevpt2_response`'s own fold, h_PQ's \
          Z-vector over its right-hand side and d^CAS + d^PT2's (the step's `nac::solve`), which \
