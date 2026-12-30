@@ -1,3 +1,10 @@
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
+
 use super::*;
 use crate::moments_tests::monomial_gram;
 

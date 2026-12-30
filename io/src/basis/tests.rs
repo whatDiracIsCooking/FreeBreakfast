@@ -6,6 +6,8 @@
 //! every `data/basis/*.json` and `data/aux_basis/*.json` in its table. Unit
 //! tests, so the tables stay private.
 
+#![expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
+
 use std::path::PathBuf;
 
 use fb_basis::molecule::Molecule;

@@ -437,5 +437,4 @@ pub(crate) fn two_center(aux: &[Shell]) -> Vec<f64> {
 }
 
 #[cfg(test)]
-#[expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 mod tests;

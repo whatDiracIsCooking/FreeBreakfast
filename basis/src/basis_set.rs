@@ -249,5 +249,4 @@ pub fn spherical_transform_matrix(basis: &BasisSet, u: &mut [f64]) {
 /// after it, and the acceptance check on a basis through f. The abort cases are
 /// `tests/basis_abort.rs`.
 #[cfg(test)]
-#[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 mod tests;

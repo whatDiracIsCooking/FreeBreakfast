@@ -353,5 +353,4 @@ fn separation(a: &Atom, b: &Atom) -> [f64; 3] {
 /// `cpp-final:test/gtest/molecule_gpu.cpp` that need no device here, each named
 /// after its C++ case. The abort case is `tests/molecule_abort.rs`.
 #[cfg(test)]
-#[expect(clippy::cast_possible_wrap, reason = "test sizes are literals")]
 mod tests;

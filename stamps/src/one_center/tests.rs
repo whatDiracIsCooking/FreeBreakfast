@@ -2,6 +2,8 @@
 //! `one_center_integrals.json`): C in cc-pVTZ and Fe in cc-pVDZ with an
 //! even-tempered aux set through l = 10.
 
+#![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
+
 use std::f64::consts::PI;
 
 use fb_basis::{Primitive, Shell};
