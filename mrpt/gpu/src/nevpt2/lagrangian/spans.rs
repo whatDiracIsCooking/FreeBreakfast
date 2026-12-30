@@ -73,6 +73,26 @@ pub struct Spans {
     stage: Option<(Span<f64>, [Span<f64>; 2])>,
 }
 
+/// Which tenants [`Spans::layout`] lays: the string sets and the parity
+/// the roots declare, the manager's dimensions, the roots, the walk's
+/// `(device, pinned)` doubles, the seeds, and the layout's four switches.
+struct Kind<'s> {
+    strings: (&'s StringSet, &'s StringSet),
+    parity: Parity,
+    dims: &'s EriDims,
+    roots: usize,
+    walk: (usize, usize),
+    /// The QD tenants.
+    qd: bool,
+    /// The streamed builders' arrays and the walk's stage.
+    streamed: bool,
+    seeds: usize,
+    /// The gate's own tenants.
+    gate: bool,
+    /// The coupled solve's, with `qd`.
+    coupled: bool,
+}
+
 impl Spans {
     /// The single-state Lagrangian's tenants after what `device` and
     /// `pinned` already hold, for the functional `f` over the strings
@@ -107,16 +127,19 @@ impl Spans {
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
     ) -> Result<Self> {
-        Self::layout(
-            device,
-            pinned,
-            f,
-            (strings, Parity::None),
-            (dims, roots),
+        let kind = Kind {
+            strings,
+            parity: Parity::None,
+            dims,
+            roots,
             walk,
-            (roots > 1, false, 1, true),
-            false,
-        )
+            qd: roots > 1,
+            streamed: false,
+            seeds: 1,
+            gate: true,
+            coupled: false,
+        };
+        Self::layout(device, pinned, f, kind)
     }
 
     /// The QD Lagrangian's tenants ([`Tenants::qd_lagrangian`]) over
@@ -142,16 +165,19 @@ impl Spans {
         walk: (usize, usize),
         coupled: bool,
     ) -> Result<Self> {
-        Self::layout(
-            device,
-            pinned,
-            f,
-            (strings, Parity::None),
-            (dims, roots),
+        let kind = Kind {
+            strings,
+            parity: Parity::None,
+            dims,
+            roots,
             walk,
-            (true, false, 1, true),
+            qd: true,
+            streamed: false,
+            seeds: 1,
+            gate: true,
             coupled,
-        )
+        };
+        Self::layout(device, pinned, f, kind)
     }
 
     /// The tenants of the streamed forms, [`Tenants::lagrangian_rows`]',
@@ -194,36 +220,42 @@ impl Spans {
         (seeds, gate): (usize, bool),
         coupled: bool,
     ) -> Result<Self> {
-        Self::layout(
-            device,
-            pinned,
-            f,
-            (strings, parity),
-            (dims, roots),
+        let kind = Kind {
+            strings,
+            parity,
+            dims,
+            roots,
             walk,
-            (roots > 1, true, seeds, gate),
+            qd: roots > 1,
+            streamed: true,
+            seeds,
+            gate,
             coupled,
-        )
+        };
+        Self::layout(device, pinned, f, kind)
     }
 
     /// [`Self::new`]'s, [`Self::qd`]'s and [`Self::streamed`]'s layout, the
     /// QD tenants with `qd`, the streamed builders' with `streamed` at the
     /// roots' declared `parity`, a set of bars and a ȳ a seed of `seeds`,
     /// the gate's with `gate`, the coupled solve's with `coupled` and `qd`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "new's, the four switches and the solve"
-    )]
     fn layout(
         device: &mut Layout,
         pinned: &mut Layout,
         f: &Functional,
-        ((alpha, beta), parity): ((&StringSet, &StringSet), Parity),
-        (dims, roots): (&EriDims, usize),
-        walk: (usize, usize),
-        (qd, streamed, seeds, gate): (bool, bool, usize, bool),
-        coupled: bool,
+        kind: Kind<'_>,
     ) -> Result<Self> {
+        let Kind {
+            strings: (alpha, beta),
+            dims,
+            roots,
+            walk,
+            qd,
+            streamed,
+            seeds,
+            gate,
+            ..
+        } = kind;
         let n_ao = dims.n_ao;
         let (m, act) = (f.n_mo(), f.counts.act);
         let dim = alpha.count() * beta.count();
@@ -232,7 +264,7 @@ impl Spans {
         let (sd, sp) = f.source_scratch(n_ao);
         let (zd, zp, zw) = zc::adjoint_batched_scratch(f, roots, &sigma);
         let ((ad, ap), (mut len, mut bars_len)) = match streamed {
-            true => (f.streamed_scratch(dim, parity)?, f.streamed_lens()),
+            true => (f.streamed_scratch(dim, kind.parity)?, f.streamed_lens()),
             false => (f.adjoint_scratch(dim)?, (f.arrays_len(), f.arrays_len())),
         };
         let (mut ad, mut ap) = (ad, ap);
@@ -244,7 +276,7 @@ impl Spans {
             let ((qa, qb), (qd_d, qd_p)) = match streamed {
                 true => (
                     qd_adjoint::streamed_lens(f, roots),
-                    qd_adjoint::streamed_scratch(f, roots, seeds, (dim, parity), walk)?,
+                    qd_adjoint::streamed_scratch(f, roots, seeds, (dim, kind.parity), walk)?,
                 ),
                 false => (
                     qd_adjoint::arrays_len(f, roots),
@@ -283,7 +315,7 @@ impl Spans {
             users: [ad, walk.0, sd, zd, gd],
             sigma,
             block: BlockSpans::new(device, pinned, (count, roots, dim), 1),
-            coupled: (coupled && qd).then(|| {
+            coupled: (kind.coupled && qd).then(|| {
                 (
                     coupled::Spans::new(device, pinned, (count, roots, dim), 1),
                     device.span(dim),
