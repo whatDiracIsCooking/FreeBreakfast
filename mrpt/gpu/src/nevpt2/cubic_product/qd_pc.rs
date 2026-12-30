@@ -133,9 +133,9 @@ pub fn qd_pc_cubic_product_scratch(
     let (ad, ap) = pc_effective_hamiltonian_adjoint_scratch(c, roots, batch, lwork)?;
     let (hd, hp) = pc_effective_hamiltonian_hvp_scratch(c, roots, batch, lwork)?;
     let (ld, lp) = pc_effective_hamiltonian_lifts_scratch(c, n_det, roots, lwork)?;
-    let second = pc_effective_hamiltonian_second_scratch(c, roots, batch, lwork, 0)?;
-    let walks = (ad.max(hd).max(ld), ap.max(hp).max(lp));
-    let (device, pinned, work) = qd_line_scratch(f, sigma, roots, walks, second)?;
+    let (sd, sp) = pc_effective_hamiltonian_second_scratch(c, roots, batch, lwork, 0)?;
+    let (wd, wp) = (ad.max(hd).max(ld), ap.max(hp).max(lp));
+    let (device, pinned, work) = qd_line_scratch(f, sigma, roots, wd, wp, sd, sp)?;
     Ok((roots * store_len(c, roots) + device, pinned, work))
 }
 
