@@ -20,7 +20,8 @@ use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::super::w_checks::check_w;
 use super::super::{
-    Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, Tenants, not_streamed,
+    Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, States, Tenants,
+    not_streamed,
 };
 use crate::integrals::{Streamed, StreamedBars};
 use crate::nevpt2::adjoint::{BPieces, BRead, LambdaAt, LambdaMo, WalkOnto, other_target};
@@ -113,9 +114,14 @@ impl<'a> Tenants<'a> {
         }
         let got = self.backwards(
             held,
-            (h_mo, BRead::Owned(b.into())),
-            (strings, (roots, parity)),
-            weights,
+            h_mo,
+            BRead::Owned(b.into()),
+            &States {
+                strings,
+                roots,
+                parity,
+                weights,
+            },
             |gpu, built, source, sets, ontos, handoff, host, scratch| {
                 let source = source.ok_or_else(other_target)?;
                 let mut targets = Vec::new();
