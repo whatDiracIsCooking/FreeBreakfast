@@ -20,6 +20,7 @@ use fb_core_gpu::device::{
 };
 
 use crate::mmd_records::{RECORD_F64_FIELDS, class_view};
+use crate::three_center_gradient::{CellExtents, check_cells};
 use crate::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM,
     FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, FB_THREE_CENTER_GRADIENT_CELL_FIELDS,
@@ -150,14 +151,18 @@ pub fn three_center_hessian_class<'s, H: HostSlice<i32>>(
     gamma: &impl DeviceSlice<f64>,
     h: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Pending<'s, H>> {
-    check_cells(
-        KERNEL,
-        &cells,
+    let extents = CellExtents {
         n_cell,
-        (n_rec, n_aux_rec),
-        (la, lb, lp),
-        (n_ao, n_aux, n_atom),
-    );
+        n_rec,
+        n_aux_rec,
+        la,
+        lb,
+        lp,
+        n_ao,
+        n_aux,
+        n_atom,
+    };
+    check_cells(KERNEL, &cells, &extents);
     let len = cells.len();
     let uploaded = stream.upload(&mut part_mut(cells_dev, 0, len), cells)?;
     let rec = records.as_ptr();
@@ -239,68 +244,4 @@ pub fn three_center_hessian_stack(
         query,
     )?;
     Ok(bytes)
-}
-
-/// Asserts that each of the `n_cell` cells in `cells` (field-major) has its
-/// bra record range inside `[0, n_rec]`, its aux record range inside
-/// `[0, n_aux_rec]`, its bra, ket and aux shells' spherical blocks inside
-/// `n_ao`, `n_ao` and `n_aux`, and its three atoms inside `[0, n_atom)`:
-/// what `kernel`, which each message names, indexes by. A momentum outside
-/// the table gives the block it gives: the launcher refuses that class
-/// before reading a cell. The third derivative's cells are these
-/// ([`three_center_cubic_class`](crate::three_center_cubic_class)).
-#[track_caller]
-pub(crate) fn check_cells(
-    kernel: &str,
-    cells: &impl HostSlice<i32>,
-    n_cell: usize,
-    (n_rec, n_aux_rec): (usize, usize),
-    (la, lb, lp): (i32, i32, i32),
-    (n_ao, n_aux, n_atom): (usize, usize, usize),
-) {
-    // SAFETY: `len()` elements of host memory reached only through `cells`
-    // (HostSlice's promise), borrowed shared here.
-    let cells = unsafe { std::slice::from_raw_parts(cells.as_ptr(), cells.len()) };
-    let field = |f: usize, k: usize| i64::from(cells[f * n_cell + k]);
-    #[expect(
-        clippy::cast_possible_wrap,
-        reason = "each end is a count the launch's contracts hold inside an i32"
-    )]
-    let inside = |lo: i64, hi: i64, end: usize| 0 <= lo && lo <= hi && hi <= end as i64;
-    let width = |l: i32| 2 * i64::from(l) + 1;
-    #[expect(
-        clippy::cast_possible_wrap,
-        reason = "the launch's contracts: n_atom is a positive i32"
-    )]
-    let atoms = n_atom as i64;
-    for k in 0..n_cell {
-        let (b0, b1, p0, p1) = (field(0, k), field(1, k), field(2, k), field(3, k));
-        assert!(
-            inside(b0, b1, n_rec),
-            "{kernel}: cell {k}'s bra records [{b0}, {b1}) are not inside [0, {n_rec})"
-        );
-        assert!(
-            inside(p0, p1, n_aux_rec),
-            "{kernel}: cell {k}'s aux records [{p0}, {p1}) are not inside [0, {n_aux_rec})"
-        );
-        for (f, which, l, end) in [
-            (4, "bra", la, n_ao),
-            (5, "ket", lb, n_ao),
-            (6, "aux", lp, n_aux),
-        ] {
-            let off = field(f, k);
-            assert!(
-                inside(off, off + width(l), end),
-                "{kernel}: cell {k}'s {which} block [{off}, {}) is not inside [0, {end})",
-                off + width(l)
-            );
-        }
-        for (f, which) in [(7, "bra"), (8, "ket"), (9, "aux")] {
-            let atom = field(f, k);
-            assert!(
-                0 <= atom && atom < atoms,
-                "{kernel}: cell {k}'s {which} atom {atom} is not inside [0, {n_atom})"
-            );
-        }
-    }
 }

@@ -17,7 +17,7 @@ use fb_core_gpu::device::{
 };
 
 use crate::mmd_records::{RECORD_F64_FIELDS, class_view};
-use crate::three_center_hessian::check_cells;
+use crate::three_center_gradient::{CellExtents, check_cells};
 use crate::{
     FB_THREE_CENTER_AUX_FIELDS, FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM,
     FB_THREE_CENTER_CUBIC_MAX_MOMENTUM, FB_THREE_CENTER_GRADIENT_CELL_FIELDS,
@@ -139,14 +139,18 @@ pub fn three_center_cubic_class<'s, H: HostSlice<i32>>(
     gamma: &impl DeviceSlice<f64>,
     t: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Pending<'s, H>> {
-    check_cells(
-        KERNEL,
-        &cells,
+    let extents = CellExtents {
         n_cell,
-        (n_rec, n_aux_rec),
-        (la, lb, lp),
-        (n_ao, n_aux, n_atom),
-    );
+        n_rec,
+        n_aux_rec,
+        la,
+        lb,
+        lp,
+        n_ao,
+        n_aux,
+        n_atom,
+    };
+    check_cells(KERNEL, &cells, &extents);
     let len = cells.len();
     let uploaded = stream.upload(&mut part_mut(cells_dev, 0, len), cells)?;
     let rec = records.as_ptr();
