@@ -107,11 +107,20 @@ pub(super) struct QdSets<'r> {
     pub(super) partners: Directions<'r>,
 }
 
+/// Where a QD chunk's fields are: the product over `count` directions,
+/// field after field (every ḣ̄, Λ̇, ẏ, Ẋ and Ȧ, then every raw ẏ or none),
+/// and `k`, the chunk's first direction.
+pub(super) struct QdProduct<'r, P> {
+    pub(super) product: &'r mut P,
+    pub(super) count: usize,
+    pub(super) k: usize,
+}
+
 /// A QD chunk's fields of the product and the raw ẏ, where the caller
 /// holds it.
-pub(super) struct QdFields<'r, 'a> {
-    pub(super) fields: Fields<'r, 'a>,
-    pub(super) raw: Option<&'r mut PartMut<'a, f64>>,
+struct QdFields<'r, 'a> {
+    fields: Fields<'r, 'a>,
+    raw: Option<&'r mut PartMut<'a, f64>>,
 }
 
 /// What a pair walk writes: a root's bars each, Λ at its frozen offset,
@@ -144,14 +153,56 @@ pub(super) struct QdChunked<T, R> {
 }
 
 /// One chunk of a QD product's directions, each with its partner where
-/// `sets.partners` is not empty, into the chunk's fields of the product
-/// and the raw ẏ where the caller holds it, the pair walk backwards and
-/// its second order `walks`.
+/// `sets.partners` is not empty, into the chunk's fields of `product` and
+/// the raw ẏ where it holds it, the pair walk backwards and its second
+/// order `walks`.
 ///
 /// The second is given, beside the value's and the direction's
 /// [`QdBuilt`], the partner's; `at.who` names the product in its errors.
 #[track_caller]
-pub(super) fn qd_chunk<H, S, W, V, T, R>(
+pub(super) fn qd_chunk<H, S, P, W, V, T, R>(
+    gpu: &GpuResources,
+    at: Point<'_>,
+    sigma: &mut Sigma<'_>,
+    sets: QdSets<'_>,
+    product: QdProduct<'_, P>,
+    ends: Ends<'_, H, S>,
+    walks: Walks<W, V>,
+) -> Result<QdChunked<T, R>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    S: DeviceSliceMut<f64>,
+    P: DeviceSliceMut<f64>,
+    W: FnOnce(&QdBuilt<'_>, QdRoom<'_, '_, '_, '_, '_, H>) -> Result<T>,
+    V: FnMut(QdAlong<'_, '_>, QdRoom<'_, '_, '_, '_, '_, H>) -> Result<R>,
+{
+    let (m, q) = (at.f.n_mo(), at.f.counts.aux);
+    let (m2, bq, ny) = (m * m, q * m * m, at.vector.len());
+    let QdProduct { product, count, k } = product;
+    let w = sets.directions.set.h.len() / m2;
+    let (mut ht, mut rest) = split_at_mut(product, count * m2);
+    let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
+    let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
+    let (mut xt, mut rest) = split_at_mut(&mut rest, count * m2);
+    let (mut at_dot, mut raw) = split_at_mut(&mut rest, count * m2);
+    let mut raw = (!raw.is_empty()).then(|| part_mut(&mut raw, k * ny, w * ny));
+    let fields = QdFields {
+        fields: Fields {
+            h: &mut part_mut(&mut ht, k * m2, w * m2),
+            lambda: &mut part_mut(&mut lt, k * bq, w * bq),
+            y: &mut part_mut(&mut yt, k * ny, w * ny),
+            x: &mut part_mut(&mut xt, k * m2, w * m2),
+            a: &mut part_mut(&mut at_dot, k * m2, w * m2),
+        },
+        raw: raw.as_mut(),
+    };
+    qd_chunk_fields(gpu, at, sigma, sets, fields, ends, walks)
+}
+
+/// [`qd_chunk`] at the chunk's fields `product`: the extents, the carve
+/// of the scratch and the stages in order.
+#[track_caller]
+fn qd_chunk_fields<H, S, W, V, T, R>(
     gpu: &GpuResources,
     at: Point<'_>,
     sigma: &mut Sigma<'_>,
