@@ -30,14 +30,8 @@ impl EriManager {
         n_occ: usize,
         columns: usize,
     ) -> (usize, usize) {
-        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
-        let n_atom = aux.natoms() as usize;
-        let l = cross_layout(
-            dims,
-            (n_occ, n_atom, columns, nb),
-            (cells, h_cells),
-            (1, 1, false),
-        );
+        let at = Sides::planned(dims, aux, n_occ, 1, 1);
+        let l = cross_layout(dims, &at, columns, false);
         (l.r.bytes(), l.p.bytes())
     }
 
@@ -70,14 +64,8 @@ impl EriManager {
         n_occ: usize,
         columns: usize,
     ) -> (usize, usize) {
-        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
-        let n_atom = aux.natoms() as usize;
-        let l = cross_layout(
-            dims,
-            (n_occ, n_atom, columns, nb),
-            (cells, h_cells),
-            (2 * MAX_PAIRS, MAX_PAIRS, false),
-        );
+        let at = Sides::planned(dims, aux, n_occ, 2 * MAX_PAIRS, MAX_PAIRS);
+        let l = cross_layout(dims, &at, columns, false);
         (l.r.bytes(), l.p.bytes())
     }
 
@@ -109,14 +97,8 @@ impl EriManager {
         n_occ: usize,
         columns: usize,
     ) -> (usize, usize) {
-        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
-        let n_atom = aux.natoms() as usize;
-        let l = cross_layout(
-            dims,
-            (n_occ, n_atom, columns, nb),
-            (cells, h_cells),
-            (1, 1, true),
-        );
+        let at = Sides::planned(dims, aux, n_occ, 1, 1);
+        let l = cross_layout(dims, &at, columns, true);
         (l.r.bytes(), l.p.bytes())
     }
 }
@@ -183,14 +165,65 @@ pub(super) struct SecondPair {
     pub(super) rc: [usize; 2],
 }
 
-/// [`CrossLayout`] at `sides` sides of `pairs` pairs (two pairs are four
-/// sides; one pair one side when the partner is the store, else two).
-pub(super) fn cross_layout(
-    d: &EriDims,
-    (n_occ, n_atom, columns, nb): (usize, usize, usize, usize),
-    (cells, h_cells): (usize, usize),
-    (sides, pairs, held): (usize, usize, bool),
-) -> CrossLayout {
+/// What the cross terms' layout is cut for, whatever a batch's width: the
+/// store's left columns, the molecule's atoms, the aux atoms' block sizes
+/// ([`block_sizes`]) and the sides.
+#[derive(Clone, Copy)]
+pub(super) struct Sides {
+    /// The store's left columns.
+    pub(super) n_occ: usize,
+    pub(super) n_atom: usize,
+    /// The largest aux atom's functions.
+    pub(super) nb: usize,
+    /// The largest launch's cells.
+    pub(super) cells: usize,
+    /// A block's cells, in bytes.
+    pub(super) h_cells: usize,
+    /// The sides: one for a pair whose partner is its store, else two a
+    /// pair.
+    pub(super) sides: usize,
+    /// The pairs of sides, one or two.
+    pub(super) pairs: usize,
+}
+
+impl Sides {
+    /// The cut a plan asks its least at: `sides` sides of `pairs` pairs at
+    /// `n_occ` left columns, the atoms of `aux` and every shell pair of
+    /// `dims` kept.
+    fn planned(dims: &EriDims, aux: &BasisSet, n_occ: usize, sides: usize, pairs: usize) -> Self {
+        let (nb, cells, h_cells) = block_sizes(aux, &Sizing::Plan(dims));
+        Self {
+            n_occ,
+            n_atom: aux.natoms() as usize,
+            nb,
+            cells,
+            h_cells,
+            sides,
+            pairs,
+        }
+    }
+}
+
+/// The bytes of an ERI buffer and of its pinned staging.
+#[derive(Clone, Copy)]
+pub(super) struct Room {
+    pub(super) device: usize,
+    pub(super) pinned: usize,
+}
+
+/// [`CrossLayout`] at `at`'s sides and `columns` store columns a batch, U
+/// held over the walks or not (two pairs are four sides; one pair one side
+/// when the partner is the store, else two).
+pub(super) fn cross_layout(d: &EriDims, at: &Sides, columns: usize, held: bool) -> CrossLayout {
+    let Sides {
+        n_occ,
+        n_atom,
+        nb,
+        cells,
+        h_cells,
+        sides,
+        pairs,
+    } = *at;
     let (n, q, n3) = (d.n_ao, d.n_aux, 3 * n_atom);
     let (mut r, mut p) = (Regions::default(), Regions::default());
     let mut layout = CrossLayout {
@@ -233,28 +266,28 @@ pub(super) fn cross_layout(
 }
 
 /// The store columns a batch of the cross terms in an ERI buffer of
-/// `room` `(device, pinned)` bytes, at `n_occ` left and `k` right columns
-/// over `n_atom` atoms and `sizes` ([`block_sizes`]), `sides` sides of
-/// `pairs` pairs, on
-/// `n_gpus` GPUs, and whether U is held over the walks: the widest that
-/// fits, evened over the walks it gives, the walks at least one a GPU (at
-/// most k), U held when that costs no walk; `None` when no column fits,
-/// or a BLAS or kernel extent of one passes an i32.
+/// `room`, at `at`'s sides and `k` right columns, on `n_gpus` GPUs, and
+/// whether U is held over the walks: the widest that fits, evened over
+/// the walks it gives, the walks at least one a GPU (at most k), U held
+/// when that costs no walk; `None` when no column fits, or a BLAS or
+/// kernel extent of one passes an i32.
 pub(super) fn cross_batches(
     d: &EriDims,
-    (n_occ, k, n_atom, sizes): (usize, usize, usize, (usize, usize, usize)),
-    room: (usize, usize),
-    (sides, pairs, n_gpus): (usize, usize, usize),
+    at: &Sides,
+    k: usize,
+    n_gpus: usize,
+    room: Room,
 ) -> Option<(usize, bool)> {
-    let (nb, cells, h_cells) = sizes;
+    let Sides {
+        n_occ,
+        n_atom,
+        nb,
+        sides,
+        ..
+    } = *at;
     let (q, max) = (d.n_aux, i32::MAX as usize);
     let fits = |columns: usize, held: bool| {
-        let l = cross_layout(
-            d,
-            (n_occ, n_atom, columns, nb),
-            (cells, h_cells),
-            (sides, pairs, held),
-        );
+        let l = cross_layout(d, at, columns, held);
         [
             3 * q * n_occ * columns,
             sides * 3 * n_atom * n_occ * columns,
@@ -262,8 +295,8 @@ pub(super) fn cross_batches(
         ]
         .iter()
         .all(|&e| e <= max)
-            && l.r.bytes() <= room.0
-            && l.p.bytes() <= room.1
+            && l.r.bytes() <= room.device
+            && l.p.bytes() <= room.pinned
     };
     let walks = |held: bool| {
         let at = |columns| fits(columns, held);
