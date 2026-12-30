@@ -6,26 +6,42 @@
 
 use std::ops::{Deref, DerefMut};
 
-use fb_core::error_handling::{Error, Result};
+use contracts::debug_requires;
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::widest_in;
 use fb_core_gpu::device::{
-    DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, Ring, part_mut,
-    split_at_mut,
+    DeviceSliceMut, HostSlice, HostSliceMut, Part, Ring, part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 use fb_recipes::identity;
 
 use super::DensityPhase;
+use super::batches::Task;
 use super::lists::{BLOCKS, BT, Commutator, G, H, IN, SLOTS, XM, Z};
-use super::ops::{At, Op, download, exec, scratch_len, slot};
+use super::ops::{At, Op, Pinned, Run, Share, download, exec, scratch_len, slot};
 
 /// Slot `s`'s twin, its tangent, is slot `s + TWIN`; the contractions'
 /// scratch is slot `2 TWIN`.
 const TWIN: usize = SLOTS;
 
+/// The contractions' scratch slot, behind the slots and their twins.
+const CS: usize = 2 * SLOTS;
+
 /// `t1^x` and `t2^x`, the inputs after `t1`, `t2`, `λ1` and `λ2`.
 const T1X: At = At::In(4);
 const T2X: At = At::In(5);
+
+/// What a share of the tangent reads: the MO store's three blocks, the
+/// ladder's part `lad` and its first-order part `lad_x` on the host, the
+/// dressed core Hamiltonian `h` where the share is g1's tangent's, and
+/// `t1`, `t2`, `λ1`, `λ2`, `t1^x` and `t2^x` on the device.
+pub(crate) struct TangentSources<'a> {
+    pub(crate) store: [&'a [f64]; 3],
+    pub(crate) lad: &'a [f64],
+    pub(crate) lad_x: &'a [f64],
+    pub(crate) h: Option<&'a [f64]>,
+    pub(crate) inputs: [Part<'a, f64>; 6],
+}
 
 /// Which slots' twins may hold a nonzero tangent; a slot not marked has a
 /// twin of zeros.
@@ -228,20 +244,16 @@ impl DensityPhase {
     }
 
     /// One GPU's share of the tangent: as [`densities`](DensityPhase::densities)
-    /// without `h`, over `inputs` `t1`, `t2`, `λ1`, `λ2`, `t1^x` and `t2^x`,
+    /// without `h`, over `from`'s `t1`, `t2`, `λ1`, `λ2`, `t1^x` and `t2^x`,
     /// each batch's ladder rows from `lad` and its first-order ones from
     /// `lad_x`, D's tangent into `d` and each batch's rows of Γ3's into
     /// its task. The twins are zeroed once, first.
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[debug_requires(from.h.is_none(), "Γ3's tangent takes no h")]
     pub(crate) fn tangent_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        buffers: (S, L),
-        store: [&[f64]; 3],
-        lad: (&[f64], &[f64]),
-        inputs: [Part<'_, f64>; 6],
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
+        from: TangentSources<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         d: Option<&mut [f64]>,
         tasks: &mut [&mut [f64]],
@@ -250,29 +262,17 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        self.twins(
-            share, gpu, ring, buffers, store, lad, None, inputs, scratch, d, tasks,
-        )
+        self.twins(share, pinned, from, scratch, d, tasks)
     }
 
-    /// [`tangent_share`](DensityPhase::tangent_share)'s body, and with `h`
-    /// g1's tangent's: each batch's share of it into its task, as
+    /// [`tangent_share`](DensityPhase::tangent_share)'s body, and with
+    /// `from.h` g1's tangent's: each batch's share of it into its task, as
     /// [`densities`](DensityPhase::densities)' with `h`, `d` none.
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the slots and their twins are cut in one order, and every batch's list names them all"
-    )]
     pub(super) fn twins<S, L>(
         &self,
-        (k, n_gpus): (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        (staging, landing): (S, L),
-        store: [&[f64]; 3],
-        (lad, lad_x): (&[f64], &[f64]),
-        h: Option<&[f64]>,
-        inputs: [Part<'_, f64>; 6],
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
+        from: TangentSources<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         d: Option<&mut [f64]>,
         tasks: &mut [&mut [f64]],
@@ -281,12 +281,19 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
+        let Share {
+            k,
+            n_gpus,
+            gpu,
+            ring,
+        } = share;
+        let Pinned { staging, landing } = pinned;
         if tasks.is_empty() && d.is_none() {
             return Ok((staging, landing));
         }
-        let (n, v, q) = (self.n_mo(), self.n_vir, self.n_aux);
+        let n = self.n_mo();
         let lens = self.tangent_slots(self.batch);
-        let len = match h {
+        let len = match from.h {
             Some(_) => self.lambda_tangent_len(self.batch),
             None => self.tangent_len(self.batch),
         };
@@ -318,79 +325,39 @@ impl DensityPhase {
             cs,
         ]
         .map(Some);
-        let cs = 2 * SLOTS;
-        let [setup, d_ops, _] = match h {
+        let [setup, d_ops, _] = match from.h {
             Some(_) => self.lambda_lists(self.batch)?,
             None => self.tangent_lists(self.batch)?,
         };
         let mut staging = Ring::Home(staging);
         let mut landing = Ring::<L, false>::Home(landing);
-        let stage = scope!(trace, "intermediates");
-        for s in TWIN..2 * TWIN {
-            gpu.stream().zero(slot(&mut slots, s)?)?;
-        }
-        identity(gpu, n, &mut part_mut(slot(&mut slots, XM)?, 0, n * n))?;
-        exec(gpu, &setup, &mut slots, &inputs, cs)?;
-        if d.is_some() && h.is_none() {
-            exec(gpu, &d_ops, &mut slots, &inputs, cs)?;
-        }
-        stage.end([gpu.stream()])?;
+        let mut run = Run {
+            gpu,
+            ring,
+            slots: &mut slots,
+            inputs: &from.inputs,
+        };
+        let d_ops = (d.is_some() && from.h.is_none()).then_some(&d_ops[..]);
+        self.twin_intermediates(&mut run, &setup, d_ops)?;
         if let Some(d) = d {
             let stage = scope!(trace, "download");
-            landing = download(gpu, ring, landing, slots[H + TWIN].as_ref(), n * n, None)?;
+            let twin = run.slots[H + TWIN].as_ref();
+            landing = download(gpu, ring, landing, twin, n * n, None)?;
             landing = Ring::Home(landing.land(d)?);
             drop(stage);
         }
         let mine = self.batches().enumerate().filter(|(p, _)| p % n_gpus == k);
         for (at, (p, (q0, nr))) in mine.enumerate() {
-            let stage = scope!(trace, "rows");
-            let mut host = staging.home()?;
-            for r in 0..nr {
-                self.unpack(store, q0 + r, &mut host[r * n * n..][..n * n]);
-            }
-            let rows = |host: &mut [f64], from: &[f64]| {
-                for (r, row) in host.chunks_exact_mut(v * v).enumerate() {
-                    for (ac, x) in row.iter_mut().enumerate() {
-                        *x = from[q0 + r + q * ac];
-                    }
-                }
-            };
-            rows(&mut host[nr * n * n..][..nr * v * v], lad);
-            let len = nr * (n * n + v * v);
-            let dst = &mut part_mut(slot(&mut slots, IN)?, 0, len);
-            staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
-            let mut host = staging.home()?;
-            rows(&mut host[..nr * v * v], lad_x);
-            let dst = &mut part_mut(slot(&mut slots, IN + TWIN)?, 0, nr * v * v);
-            staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
-            stage.end([gpu.stream()])?;
-            let stage = scope!(trace, "tangent");
-            let result = if let Some(h) = h {
-                // The blocks' and the commutator's tangents into Z's twin;
-                // on the first batch, h's term's after them from h in IN,
-                // once the batch's ops have read its rows.
-                let [_, ops, one] = self.lambda_lists(nr)?;
-                exec(gpu, &ops, &mut slots, &inputs, cs)?;
-                if p == 0 {
-                    let mut host = staging.home()?;
-                    host[..n * n].copy_from_slice(h);
-                    let dst = &mut part_mut(slot(&mut slots, IN)?, 0, n * n);
-                    staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
-                    exec(gpu, &one, &mut slots, &inputs, cs)?;
-                }
-                Z + TWIN
-            } else {
-                let [_, _, ops] = self.tangent_lists(nr)?;
-                exec(gpu, &ops, &mut slots, &inputs, cs)?;
-                G + TWIN
-            };
-            stage.end([gpu.stream()])?;
+            let task = Task { p, q0, nr };
+            staging = self.upload_twin_rows(&mut run, staging, &from, task)?;
+            let result;
+            (staging, result) = self.twin_batch(&mut run, staging, task, from.h)?;
             let len = tasks[at].len();
             landing = download(
                 gpu,
                 ring,
                 landing,
-                slots[result].as_ref(),
+                run.slots[result].as_ref(),
                 len,
                 at.checked_sub(1).map(|p| &mut *tasks[p]),
             )?;
@@ -401,6 +368,113 @@ impl DensityPhase {
             None => landing.home()?,
         };
         Ok((staging, landing))
+    }
+
+    /// The twins zeroed, then the intermediates and their tangents from
+    /// the unit matrix in `XM`, by `setup`, and D and its tangent after
+    /// them by `d_ops` where given.
+    fn twin_intermediates(
+        &self,
+        run: &mut Run<'_, '_, '_>,
+        setup: &[Op],
+        d_ops: Option<&[Op]>,
+    ) -> Status {
+        let (gpu, n) = (run.gpu, self.n_mo());
+        let stage = scope!(trace, "intermediates");
+        for s in TWIN..2 * TWIN {
+            gpu.stream().zero(slot(run.slots, s)?)?;
+        }
+        identity(gpu, n, &mut part_mut(slot(run.slots, XM)?, 0, n * n))?;
+        exec(gpu, setup, run.slots, run.inputs, CS)?;
+        if let Some(d_ops) = d_ops {
+            exec(gpu, d_ops, run.slots, run.inputs, CS)?;
+        }
+        stage.end([gpu.stream()])?;
+        Ok(())
+    }
+
+    /// Uploads a batch's rows of the MO store, unpacked, and its rows of the
+    /// ladder's part behind them, into `IN`, then its rows of the ladder's
+    /// first-order part into `IN`'s twin.
+    ///
+    /// It waits for the staging's last copy before each fill of the host
+    /// end and hands the ring back with the second upload pending.
+    fn upload_twin_rows<'s, S>(
+        &self,
+        run: &mut Run<'_, 's, '_>,
+        staging: Ring<'s, S>,
+        from: &TangentSources<'_>,
+        task: Task,
+    ) -> Result<Ring<'s, S>>
+    where
+        S: HostSlice<f64> + DerefMut<Target = [f64]>,
+    {
+        let (gpu, ring) = (run.gpu, run.ring);
+        let (n, v, q) = (self.n_mo(), self.n_vir, self.n_aux);
+        let Task { q0, nr, .. } = task;
+        let stage = scope!(trace, "rows");
+        let mut host = staging.home()?;
+        for r in 0..nr {
+            self.unpack(from.store, q0 + r, &mut host[r * n * n..][..n * n]);
+        }
+        let rows = |host: &mut [f64], from: &[f64]| {
+            for (r, row) in host.chunks_exact_mut(v * v).enumerate() {
+                for (ac, x) in row.iter_mut().enumerate() {
+                    *x = from[q0 + r + q * ac];
+                }
+            }
+        };
+        rows(&mut host[nr * n * n..][..nr * v * v], from.lad);
+        let len = nr * (n * n + v * v);
+        let dst = &mut part_mut(slot(run.slots, IN)?, 0, len);
+        let staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
+        let mut host = staging.home()?;
+        rows(&mut host[..nr * v * v], from.lad_x);
+        let dst = &mut part_mut(slot(run.slots, IN + TWIN)?, 0, nr * v * v);
+        let staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
+        stage.end([gpu.stream()])?;
+        Ok(staging)
+    }
+
+    /// Enqueues a batch's tangent and names the slot it is left in: its
+    /// rows of Γ3's in `G`'s twin, or with `h` its share of g1's in `Z`'s.
+    ///
+    /// With `h`, on the first batch, it waits for the staging's last copy,
+    /// stages `h` and hands the ring back with that upload pending.
+    fn twin_batch<'s, S>(
+        &self,
+        run: &mut Run<'_, 's, '_>,
+        mut staging: Ring<'s, S>,
+        task: Task,
+        h: Option<&[f64]>,
+    ) -> Result<(Ring<'s, S>, usize)>
+    where
+        S: HostSlice<f64> + DerefMut<Target = [f64]>,
+    {
+        let (gpu, ring, n) = (run.gpu, run.ring, self.n_mo());
+        let Task { p, nr, .. } = task;
+        let stage = scope!(trace, "tangent");
+        let result = if let Some(h) = h {
+            // The blocks' and the commutator's tangents into Z's twin;
+            // on the first batch, h's term's after them from h in IN,
+            // once the batch's ops have read its rows.
+            let [_, ops, one] = self.lambda_lists(nr)?;
+            exec(gpu, &ops, run.slots, run.inputs, CS)?;
+            if p == 0 {
+                let mut host = staging.home()?;
+                host[..n * n].copy_from_slice(h);
+                let dst = &mut part_mut(slot(run.slots, IN)?, 0, n * n);
+                staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
+                exec(gpu, &one, run.slots, run.inputs, CS)?;
+            }
+            Z + TWIN
+        } else {
+            let [_, _, ops] = self.tangent_lists(nr)?;
+            exec(gpu, &ops, run.slots, run.inputs, CS)?;
+            G + TWIN
+        };
+        stage.end([gpu.stream()])?;
+        Ok((staging, result))
     }
 }
 

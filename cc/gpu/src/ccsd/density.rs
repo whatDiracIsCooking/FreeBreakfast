@@ -31,7 +31,9 @@ use fb_core::primitives::{chunk_ranges, lower_index, triangle_len};
 use fb_core::{fits_i32, lt};
 use fb_core_gpu::budget::widest_in;
 use ops::Span;
+pub(crate) use ops::{Pinned, Share};
 pub use run::{densities, finish};
+pub(crate) use tangent::TangentSources;
 
 /// The closed-shell DF-CCSD gradient's density phase, cut from the device
 /// bytes its caller grants: the ladder family's virtual block width and

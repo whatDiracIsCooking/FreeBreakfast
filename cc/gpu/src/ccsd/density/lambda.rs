@@ -18,6 +18,7 @@ use fb_core_gpu::device::{
 use super::DensityPhase;
 use super::batches::{Batch, FirstOrder, Sources};
 use super::ops::{Pinned, Share};
+use super::tangent::TangentSources;
 
 impl DensityPhase {
     /// The host ends of Λ1's shares, dealt over `n` GPUs: element `k` is
@@ -334,15 +335,23 @@ impl DensityPhase {
             part(t1x, 0, t1x.len()),
             part(t2x, 0, t2x.len()),
         ];
-        self.twins(
-            share,
+        let share = Share {
+            k: share.0,
+            n_gpus: share.1,
             gpu,
             ring,
-            (staging, landing),
+        };
+        let from = TangentSources {
             store,
-            lad,
-            Some(h),
+            lad: lad.0,
+            lad_x: lad.1,
+            h: Some(h),
             inputs,
+        };
+        self.twins(
+            share,
+            Pinned { staging, landing },
+            from,
             scratch,
             None,
             tasks,

@@ -848,6 +848,8 @@ GPUs onto one of them.
   `fb_cc::ccsd::density::DensityPhase::lambda_batch`,
   `fb_cc::ccsd::density::DensityPhase::tangent_batch`,
   `fb_cc::ccsd::density::DensityPhase::twins`,
+  `fb_cc::ccsd::density::DensityPhase::upload_twin_rows`,
+  `fb_cc::ccsd::density::DensityPhase::twin_batch`,
   `fb_cc::ccsd::density::DensityPhase::run_fock_share`,
   `fb_cc::ccsd::density::download`,
   `fb_integrals::df_eri::EriManager::active_space`,

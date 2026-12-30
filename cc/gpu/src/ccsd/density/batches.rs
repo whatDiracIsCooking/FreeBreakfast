@@ -61,10 +61,10 @@ pub(super) struct Sources<'a> {
 /// A batch of a share: its place in the family's order, its first aux row
 /// and its row count.
 #[derive(Clone, Copy)]
-struct Task {
-    p: usize,
-    q0: usize,
-    nr: usize,
+pub(super) struct Task {
+    pub(super) p: usize,
+    pub(super) q0: usize,
+    pub(super) nr: usize,
 }
 
 impl DensityPhase {
