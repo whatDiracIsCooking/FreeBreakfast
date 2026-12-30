@@ -10,7 +10,7 @@ use fb_core_gpu::device::{
 };
 
 use super::super::held::{Held, HeldField, Report, Rows, matrices_len, transition_matrices_len};
-use super::super::one_class::build;
+use super::super::one_class::{Order, build};
 use super::bars::{After, Scratch, SeedBars};
 use super::batches::{Batches, Carried, Seeds};
 use super::bras::BrasT;
@@ -213,7 +213,11 @@ impl<'a, BL: BlockSource, B: HeldField> Phases<'a, '_, '_, BL, B> {
             gpu,
             n,
             ket.inputs,
-            (built, lens, false),
+            Order {
+                built,
+                lens,
+                transition: false,
+            },
             &mut c.made,
             region,
         )?;
