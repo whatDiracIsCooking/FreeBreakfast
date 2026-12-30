@@ -1,11 +1,12 @@
-//! ζ's skeleton third share ∂³T/∂R∂R∂R at fixed parameters, the group
-//! k = 3 of T's third path derivative (`docs/nevpt2_cubic.md`, "A QD
-//! state": ζ's term T is its full third path derivative), on gpu0. T is
-//! energy-like and affine in the RDMs at a fixed core whose share drops,
-//! so ∂³T/∂R³ is eq. exyz (`docs/casscf_cubic.md`, "The state-specific
-//! cubic") whole at T's density 𝔡_T = (γ^ζ, Γ^ζ, ω = 0), the folded
-//! transition RDMs [`Tenants::polarized`](super::Tenants::polarized)
-//! leaves:
+//! Computes ζ's skeleton third share ∂³T/∂R∂R∂R at fixed parameters, the
+//! group k = 3 of T's third path derivative (`docs/nevpt2_cubic.md`, "A QD
+//! state"), on gpu0.
+//!
+//! ζ's term T is its full third path derivative. T is energy-like and affine
+//! in the RDMs at a fixed core whose share drops, so ∂³T/∂R³ is eq. exyz
+//! (`docs/casscf_cubic.md`, "The state-specific cubic") whole at T's density
+//! 𝔡_T = (γ^ζ, Γ^ζ, ω = 0), the folded transition RDMs
+//! [`Tenants::polarized`](super::Tenants::polarized) leaves:
 //!
 //! | Part | Built |
 //! |---|---|

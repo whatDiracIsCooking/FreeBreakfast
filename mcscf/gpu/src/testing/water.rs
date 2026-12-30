@@ -1,8 +1,9 @@
-//! The NEVPT2 Lagrangian's test point, shared by its tests:
-//! `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT,
-//! CAS(4,4), 3 core and 17 virtual orbitals, at its converged one-root
-//! CASSCF's orbitals with the correlated core (orbitals 1 and 2) and the
-//! virtuals each mixed by a fixed random rotation ([`MIXED_SEEDS`], as
+//! Builds the NEVPT2 Lagrangian's test point, shared by its tests.
+//!
+//! It is `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4), 3
+//! core and 17 virtual orbitals, at its converged one-root CASSCF's orbitals
+//! with the correlated core (orbitals 1 and 2) and the virtuals each mixed
+//! by a fixed random rotation ([`MIXED_SEEDS`], as
 //! `nevpt2_adjoint_device.rs`'s). The mixings are redundant rotations, so
 //! the CASSCF stays converged, but SC and PC are not invariant to them, so
 //! z^c and A's inactive blocks are not zero there. [`Cas::run`] then
@@ -627,12 +628,14 @@ pub struct Cas {
     layouts: Option<(Tables, CiSolver, Response, SigmaSpans)>,
 }
 
-/// The point [`Cas::run`] hands the test: on gpu0 the canonical orbitals C
-/// (`n_ao × n_mo`), h and B over every orbital (`[p][q]` and
-/// `[p][q][Q]`) and the AO core Hamiltonian, the root, unit, and its strings; the root's energy (E_core
-/// included), the CASSCF's orbital gradient and H's diagonal over the
-/// packed pairs on the host; H̃ at the root's RDMs; a spare sigma over the
-/// strings, the test's own; the integrals on the host; and the staging.
+/// Holds the point [`Cas::run`] hands the test.
+///
+/// It has on gpu0 the canonical orbitals C (`n_ao × n_mo`), h and B over
+/// every orbital (`[p][q]` and `[p][q][Q]`) and the AO core Hamiltonian, the
+/// root, unit, and its strings; the root's energy (E_core included), the
+/// CASSCF's orbital gradient and H's diagonal over the packed pairs on the
+/// host; H̃ at the root's RDMs; a spare sigma over the strings, the test's
+/// own; the integrals on the host; and the staging.
 pub struct Point<'p, 'a, 't> {
     /// The canonical C, the water's own canonicalized at this run's root:
     /// at a C already canonical, its core and virtual columns' signs are
@@ -983,16 +986,17 @@ impl Cas {
     }
 }
 
-/// The state-averaged water: at
-/// `casscf_fock.json`'s geometry, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4),
-/// all-electron, a state average over `weights` converged in the test by
-/// `fb_mcscf::solve` to ‖g‖ < 1e-8, the roots `fb_ci`'s solver's, from
-/// the committed point [`SA_POINTS`] names for the weights, or
-/// from [`Water`]'s mixed orbitals ([`Sa::full_solve`]); then the core
-/// and the virtuals canonicalized over f^SA = F^I + F^A(γ_SA) by `fb_mcscf::canonical`, explicitly, as
-/// the inactive multipliers need; then h, B, the active space,
-/// the Fock at γ_SA, its gradient, H and H̃ at the weights there, handed
-/// to the test's closure as an [`SaPoint`].
+/// Sets up the state-averaged water.
+///
+/// It is taken at `casscf_fock.json`'s geometry, cc-pVDZ / cc-pVDZ-JKFIT,
+/// CAS(4,4), all-electron, a state average over `weights` converged in the
+/// test by `fb_mcscf::solve` to ‖g‖ < 1e-8, the roots `fb_ci`'s solver's,
+/// from the committed point [`SA_POINTS`] names for the weights, or from
+/// [`Water`]'s mixed orbitals ([`Sa::full_solve`]); then the core and the
+/// virtuals canonicalized over f^SA = F^I + F^A(γ_SA) by
+/// `fb_mcscf::canonical`, explicitly, as the inactive multipliers need; then
+/// h, B, the active space, the Fock at γ_SA, its gradient, H and H̃ at the
+/// weights there, handed to the test's closure as an [`SaPoint`].
 pub struct Sa {
     weights: Vec<f64>,
     /// The SA solve's gradient tolerance, [`SA_CONV_TOL_GRAD`] unless
@@ -1036,13 +1040,14 @@ pub struct Sa {
     layouts: Option<(Tables, crate::solve::Spans, Response, SigmaSpans)>,
 }
 
-/// The state-averaged point [`Sa::run`] hands the test: on gpu0 the
-/// canonical C, h and B over every orbital, the AO core Hamiltonian and
-/// the roots side by side, with their strings; on the host the weights,
-/// the roots' energies (E_core included), γ_SA (`n_act²`), f^SA (`n_mo²`,
-/// column-major), the SA gradient and H's diagonal over the packed pairs,
-/// and C, h and B, and the solve's C; H̃ at the weights; a spare sigma,
-/// the staging and the active space's scratch.
+/// Holds the state-averaged point [`Sa::run`] hands the test.
+///
+/// It has on gpu0 the canonical C, h and B over every orbital, the AO core
+/// Hamiltonian and the roots side by side, with their strings; on the host
+/// the weights, the roots' energies (E_core included), γ_SA (`n_act²`), f^SA
+/// (`n_mo²`, column-major), the SA gradient and H's diagonal over the packed
+/// pairs, and C, h and B, and the solve's C; H̃ at the weights; a spare
+/// sigma, the staging and the active space's scratch.
 pub struct SaPoint<'p, 'a, 't> {
     /// The canonical C, `n_ao × n_mo`.
     pub c: Part<'p, f64>,
@@ -1095,10 +1100,11 @@ pub struct SaPoint<'p, 'a, 't> {
     pub rdms: (Part<'p, f64>, Part<'p, f64>),
 }
 
-/// The SA solve's gradient tolerance, and its macro iterations. SA3 from
-/// the one-root orbitals is at |g| 1.5e-7 after the default 50; the point
-/// is taken at 1e-8: the Lagrangian's multipliers are solved for whatever
-/// g_SA is, and its residual enters a gradient only as g_SA · Z.
+/// Sets the gradient tolerance of the SA solve, and its macro iterations.
+///
+/// SA3 from the one-root orbitals is at |g| 1.5e-7 after the default 50; the
+/// point is taken at 1e-8: the Lagrangian's multipliers are solved for
+/// whatever g_SA is, and its residual enters a gradient only as g_SA · Z.
 ///
 /// The bar against the solve's floor: the SA solve converges
 /// linearly here, every step at TRAH's micro-iteration cap, |g| falling
@@ -1119,14 +1125,16 @@ pub struct SaPoint<'p, 'a, 't> {
 pub const SA_CONV_TOL_GRAD: f64 = 1e-8;
 const SA_MAX_CYCLE: usize = 200;
 
-/// The SA solve's committed starts: each point's file stem under
-/// `tests/data/`, its weights and its dynamic weights' β (Eh⁻¹, 0 for
-/// fixed weights). `<stem>_c.npy` is the solve's C before the
-/// canonicalization (`n_ao × n_mo`), `<stem>_ci.npy` its roots (`dim ×
-/// roots`), each solved from [`Water`]'s mixed orbitals to
-/// [`SA_POINT_TOL_GRAD`] by `sa_points_device.rs`'s generator, under
-/// [`fd`]'s guard. The solve is still run from them, to its own
-/// tolerance, so a stale file shows in its iterations or fails its assert.
+/// Lists the SA solve's committed starts: each point's file stem under
+/// `tests/data/`, its weights and its dynamic weights' β (Eh⁻¹, 0 for fixed
+/// weights).
+///
+/// `<stem>_c.npy` is the solve's C before the canonicalization (`n_ao ×
+/// n_mo`), `<stem>_ci.npy` its roots (`dim × roots`), each solved from
+/// [`Water`]'s mixed orbitals to [`SA_POINT_TOL_GRAD`] by
+/// `sa_points_device.rs`'s generator, under [`fd`]'s guard. The solve is
+/// still run from them, to its own tolerance, so a stale file shows in its
+/// iterations or fails its assert.
 pub const SA_POINTS: [(&str, &[f64], f64); 4] = [
     ("sa_water_sa2", &[0.5, 0.5], 0.0),
     ("sa_water_sa3", &[1.0 / 3.0; 3], 0.0),

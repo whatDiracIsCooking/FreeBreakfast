@@ -1,10 +1,12 @@
-//! ζ's xx share Λᵀ (∂²T/∂λ∂λ) Λ over a caller's k columns, its three
-//! blocks and their sum, on gpu0: the port of `cpp-final:src/hessian/df_qd_zeta.cpp`'s
-//! `lxx` (its README, "The zeta term", 2; `docs/nevpt2_hessian.md`, "The Z
-//! terms"). The columns are in the operator's layout at
+//! Computes ζ's xx share Λᵀ (∂²T/∂λ∂λ) Λ over a caller's k columns, its
+//! three blocks and their sum, on gpu0.
+//!
+//! It is the port of `cpp-final:src/hessian/df_qd_zeta.cpp`'s `lxx` (its
+//! README, "The zeta term", 2; `docs/nevpt2_hessian.md`, "The Z terms"). The
+//! columns are in the operator's layout at
 //! [`Rotations::Every`](crate::third_derivative::Rotations::Every): column u
-//! is κ_u over the packed pairs, d_r over each root's determinants, and
-//! Θ_sr for every r < s. With K_u the root set's generator (Eq. qd-K),
+//! is κ_u over the packed pairs, d_r over each root's determinants, and Θ_sr
+//! for every r < s. With K_u the root set's generator (Eq. qd-K),
 //!
 //! ```text
 //! X_u = K_u C = D_u + C A_u     D_u the d_r off every root, (A_u)_sr = Θ_sr = −(A_u)_rs
@@ -87,12 +89,14 @@ const GPU0: usize = 0;
 /// manager takes, so the least holds either.
 const RING: usize = 2;
 
-/// The `(device, pinned)` bytes of the ERI buffer [`Tenants::blocks`]'
-/// manager calls take at their least at `(n_core, n_act)` orbitals: the
-/// larger of [`Hessian`]'s product, a pass of two shared densities at
-/// `n_occ = n_core + n_act` ([`EriManager::jk_least`]), and
-/// [`fock::build`]'s core pass of one density at `n_core`, each at a ring
-/// of two.
+/// Returns the `(device, pinned)` bytes of the ERI buffer that the manager
+/// calls of [`Tenants::blocks`] need at the least, at `(n_core, n_act)`
+/// orbitals.
+///
+/// It is the larger of [`Hessian`]'s product, a pass of two shared densities
+/// at `n_occ = n_core + n_act` ([`EriManager::jk_least`]), and
+/// [`fock::build`]'s core pass of one density at `n_core`, each at a ring of
+/// two.
 ///
 /// ```
 /// use fb_integrals::df_eri::{EriDims, EriManager};
