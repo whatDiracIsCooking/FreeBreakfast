@@ -19,13 +19,14 @@ use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::{scope, turn_read};
 
 use super::GPU0;
-use super::sigma::Sigma;
+use super::cut::OnGpu as SigmaOnGpu;
+use super::sigma::{FirstOrder, Sigma, UP_F_OO, UP_F_OV, UP_F_VV, UP_OO, UP_OV, UP_VO};
 use crate::ccsd::Vv;
 use crate::ccsd::density::DensityPhase;
 use crate::ccsd::hessian::lambda;
 use crate::ccsd::iteration::{Cut, fill_fock, home, up_at};
 use crate::ccsd::ladder::LadderPhase;
-use crate::ccsd::lambda::LambdaPhase;
+use crate::ccsd::lambda::{LambdaPhase, Share};
 use crate::ccsd::residual::ResidualPhase;
 
 /// ζ's three phases, cut from one grant, the same on every GPU: g2's
@@ -259,6 +260,33 @@ impl Work {
     }
 }
 
+/// ζ's cut, every GPU's tenants at it, gpu0 first, and its host buffers.
+struct Own<'a, 'l> {
+    p: &'a Phases,
+    on: &'a mut [OnGpu<'l>],
+    work: &'a mut Work,
+}
+
+/// What a GPU's rows of ζ read beside its tenants.
+struct Rows<'a> {
+    cut: Cut,
+    p: &'a Phases,
+    /// `F̃ˣ`'s blocks with no Φ, `B̃ˣ_oo` and `B̃ˣ_vo`.
+    first: FirstOrder<'a>,
+    /// Zeros in F̃'s place, `n_mo × n_mo`.
+    zeros: &'a [f64],
+    /// Φᴿ on the host.
+    phi_r: &'a [f64],
+    /// `B̃_vv`'s host slab.
+    vv: &'a [f64],
+    /// `B̃ˣ_vv`'s host slab.
+    vv_x: &'a [f64],
+    /// `B̃_vv` with its virtual indices exchanged.
+    slab: &'a [f64],
+    /// `B̃ˣ_vv` with its virtual indices exchanged.
+    slab_x: &'a [f64],
+}
+
 impl Sigma<'_, '_> {
     /// ζˣ = L_tt tˣ into `zeta` on the host, `[ζ2, ζ1]` in the
     /// amplitudes' `[t2, t1]` layout, after [`start`](Sigma::start), at
@@ -308,9 +336,8 @@ impl Sigma<'_, '_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the GPUs, ζ's cut and buffers, and the point's inputs"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "ζ's five stages, in order")]
     pub fn zeta(
         &mut self,
         held: &mut Held<'_>,
@@ -322,14 +349,36 @@ impl Sigma<'_, '_> {
         t_x: &[f64],
         zeta: &mut [f64],
     ) -> Status {
-        let (c, sp, n) = (self.cut, self.p, self.n);
-        let (len2, column, ov, at) = (c.l2(), c.column(), c.o * c.v, up_at(&c));
-        let (t2x, t1x) = t_x.split_at(len2);
-        let t1 = self.t1;
-        // On every GPU t2ˣ in R2's place, λ and the singles up, uˣ, and
-        // the zero (ia|jb)ˣ.
+        let c = self.cut;
+        let t1x = &t_x[c.l2()..];
+        let mut own = Own { p, on, work };
         let stage = scope!("up");
         let residual = ResidualPhase::new(c.q, c.o, c.v, usize::MAX)?;
+        self.tangent_up(held, own.on, &residual, l1, l2, t_x)?;
+        stage.end(held.all_gpus().iter().map(|gpu| gpu.stream()))?;
+        self.phi_at_tangent(held)?;
+        // The first-order dress along t1ˣ, its slabs on the host.
+        self.dress_along(held, rings, t1x, false)?;
+        self.rows(held, rings, &mut own, vv)?;
+        self.singles(held, rings, &mut own, lad, h)?;
+        self.gathered(&mut own, &residual, zeta)
+    }
+
+    /// On every GPU t2ˣ in R2's place, λ and the singles up, uˣ, and the
+    /// zero `(ia|jb)ˣ`: [`zeta`](Sigma::zeta)'s first stage.
+    fn tangent_up(
+        &mut self,
+        held: &mut Held<'_>,
+        on: &mut [OnGpu<'_>],
+        residual: &ResidualPhase,
+        l1: &[f64],
+        l2: &[f64],
+        t_x: &[f64],
+    ) -> Status {
+        let c = self.cut;
+        let (len2, column, ov) = (c.l2(), c.column(), c.o * c.v);
+        let (t2x, t1x) = t_x.split_at(len2);
+        let t1 = self.t1;
         let items: Vec<_> = (held.all_gpus().into_iter())
             .zip(self.gpus.iter_mut())
             .zip(on.iter_mut())
@@ -352,25 +401,36 @@ impl Sigma<'_, '_> {
             (s.h_amps, s.h_out, s.h_up) = (Some(h_amps), Some(h_out), Some(h_up));
             Ok(())
         })?;
-        stage.end(held.all_gpus().iter().map(|gpu| gpu.stream()))?;
-        // On gpu0 Φᴿ, down.
+        Ok(())
+    }
+
+    /// On gpu0 Φᴿ at t2ˣ, down: [`zeta`](Sigma::zeta)'s second stage.
+    fn phi_at_tangent(&mut self, held: &mut Held<'_>) -> Status {
+        let (c, sp) = (self.cut, self.p);
         let stage = scope!("phi");
+        let gpu = held.gpu(GPU0);
+        let (s, zero) = (&mut self.gpus[GPU0], &mut self.zero);
         {
-            let gpu = held.gpu(GPU0);
-            let (s, zero) = (&mut self.gpus[GPU0], &mut self.zero);
-            {
-                let (mut vv, mut oo) = split_at_mut(&mut zero.phi, c.v * c.v);
-                let mut scratch = part_mut(&mut s.phases, 0, sp.right.device_len());
-                sp.right
-                    .phi(gpu, &s.g, &s.r2, &mut vv, &mut oo, &mut scratch)?;
-            }
-            let down = gpu.stream().download(home(&mut zero.h_phi)?, &zero.phi)?;
-            zero.h_phi = Some(turn_read!(down)?);
-            stage.end([gpu.stream()])?;
+            let (mut vv, mut oo) = split_at_mut(&mut zero.phi, c.v * c.v);
+            let mut scratch = part_mut(&mut s.phases, 0, sp.right.device_len());
+            sp.right
+                .phi(gpu, &s.g, &s.r2, &mut vv, &mut oo, &mut scratch)?;
         }
-        // The first-order dress along t1ˣ, its slabs on the host.
-        self.dress_along(held, rings, t1x, false)?;
-        // On every GPU g2's rows, Λ2's ladder and the ladder part's tangent.
+        let down = gpu.stream().download(home(&mut zero.h_phi)?, &zero.phi)?;
+        zero.h_phi = Some(turn_read!(down)?);
+        stage.end([gpu.stream()])
+    }
+
+    /// On every GPU g2's rows, Λ2's ladder and the ladder part's tangent,
+    /// over `vv`, `B̃_vv` on the host: [`zeta`](Sigma::zeta)'s fourth stage.
+    fn rows(
+        &mut self,
+        held: &mut Held<'_>,
+        rings: &[&ForkStream],
+        own: &mut Own<'_, '_>,
+        vv: &[f64],
+    ) -> Status {
+        let (c, n, p) = (self.cut, self.n, own.p);
         let stage = scope!("rows");
         let Work {
             slab_x,
@@ -379,7 +439,7 @@ impl Sigma<'_, '_> {
             slices,
             zeros,
             ..
-        } = &mut *work;
+        } = &mut *own.work;
         zeros.fill(0.0);
         let (vv_x, oo_x, vo_x, fock_x) = (
             &self.work.vv_x[..],
@@ -392,94 +452,64 @@ impl Sigma<'_, '_> {
         let (slab_x, slab, zeros): (&[f64], &[f64], &[f64]) = (slab_x, slab, zeros);
         let phi_r = (self.zero.h_phi.as_deref())
             .ok_or_else(|| Error::config("the eom sigma's Φᴿ is held by a copy"))?;
+        let rows = Rows {
+            cut: c,
+            p,
+            first: FirstOrder {
+                fock_x,
+                phi: &zeros[..c.v * c.v + c.o * c.o],
+                oo_x,
+                vo_x,
+            },
+            zeros,
+            phi_r,
+            vv,
+            vv_x,
+            slab,
+            slab_x,
+        };
         let dealt = p.ladder.deal(n, slices);
         let parts = p.density.deal_ladder(n, lad_x);
         let items: Vec<_> = (held.all_gpus().into_iter())
             .zip(rings)
             .zip(self.gpus.iter_mut())
-            .zip(on.iter_mut())
+            .zip(own.on.iter_mut())
             .zip(dealt)
             .zip(parts)
             .collect();
-        fan_out(items, |(((((gpu, its), s), z), mut tasks), mut parts)| {
-            let (k, ring) = (gpu.gpu(), *its);
-            // F̃ˣ's blocks, B̃ˣ_oo and B̃ˣ_vo up, Bˣ_ov zero; Φᴿ's blocks
-            // alone apart.
-            let mut up = home(&mut s.h_up_x)?;
-            up.fill(0.0);
-            fill_fock(&c, fock_x, &zeros[..c.v * c.v + c.o * c.o], &mut up);
-            up[at[4].0..][..at[4].1].copy_from_slice(oo_x);
-            up[at[5].0..][..at[5].1].copy_from_slice(vo_x);
-            let up = gpu.stream().upload(&mut s.up_x, up)?;
-            let mut alone = home(&mut s.h_up)?;
-            fill_fock(&c, zeros, phi_r, &mut alone);
-            let alone = gpu.stream().upload(&mut z.phi_x, alone)?;
-            let block = |i: usize| part(&s.up, at[i].0, at[i].1);
-            let block_x = |i: usize| part(&s.up_x, at[i].0, at[i].1);
-            let phi_x = |i: usize| part(&z.phi_x, at[i].0, at[i].1);
-            let (l2, l1) = (part(&z.lam, 0, len2), part(&z.lam, len2, ov));
-            let g_x = part(&z.zero, 0, len2);
-            let mut scratch = part_mut(&mut z.phases, 0, p.lambda.device_len());
-            let staging = lambda::run_zeta_share(
-                &p.lambda,
-                (k, n),
+        fan_out(items, |(((((gpu, its), s), z), tasks), parts)| {
+            let share = Share {
+                k: gpu.gpu(),
+                n_gpus: n,
                 gpu,
-                ring,
-                home(&mut z.h_stage)?,
-                [vv, vv_x],
-                (&s.t2, &s.u),
-                (&s.r2, &z.u_x),
-                (&l1, &l2),
-                (&s.g, &block(4), &block(7), &block(5)),
-                (&g_x, &block_x(4), &block_x(7), &block_x(5)),
-                (&block_x(0), &block_x(2), &block_x(3)),
-                (&phi_x(2), &phi_x(3)),
-                &mut scratch,
-                &mut z.rows,
-                &mut s.out,
-            )?;
-            let mut scratch = part_mut(&mut z.phases, 0, p.ladder.device_len());
-            let (staging, landing) = p.ladder.run_mixed_share(
-                (k, n),
-                gpu,
-                ring,
-                staging,
-                home(&mut z.h_land)?,
-                [Vv::Host(slab_x), Vv::Host(slab)],
-                &l2,
-                &mut scratch,
-                &mut tasks,
-            )?;
-            let mut scratch = part_mut(&mut z.phases, 0, p.density.device_len());
-            let (staging, landing) = p.density.run_ladder_x_share(
-                (k, n),
-                gpu,
-                ring,
-                staging,
-                landing,
-                vv_x,
-                Some((vv, part(&s.r2, 0, len2))),
-                &s.t2,
-                &l2,
-                &mut scratch,
-                &mut parts,
-            )?;
-            (z.h_stage, z.h_land) = (Some(staging), Some(landing));
-            let down = gpu.stream().download(home(&mut s.h_out)?, &s.out)?;
-            let ((h_out, h_up_x), h_up) = turn_read!(down.join(up)?.join(alone)?)?;
-            (s.h_out, s.h_up_x, s.h_up) = (Some(h_out), Some(h_up_x), Some(h_up));
-            Ok(())
+                ring: its,
+            };
+            rows.on(&share, s, z, tasks, parts)
         })?;
-        stage.end(held.all_gpus().iter().map(|gpu| gpu.stream()))?;
-        // On every GPU g1's tangent in t, at the gathered ladder parts.
+        stage.end(held.all_gpus().iter().map(|gpu| gpu.stream()))
+    }
+
+    /// On every GPU g1's tangent in t, at the gathered ladder parts, `lad`
+    /// the ladder's part at t and λ and `h` the core Hamiltonian in the
+    /// orbitals: [`zeta`](Sigma::zeta)'s fifth stage.
+    fn singles(
+        &mut self,
+        held: &mut Held<'_>,
+        rings: &[&ForkStream],
+        own: &mut Own<'_, '_>,
+        lad: &[f64],
+        h: &[f64],
+    ) -> Status {
+        let (c, n, p) = (self.cut, self.n, own.p);
+        let (len2, ov) = (c.l2(), c.o * c.v);
         let stage = scope!("singles");
-        let Work { lad_x, g1, .. } = &mut *work;
+        let Work { lad_x, g1, .. } = &mut *own.work;
         let (lad_x, store): (&[f64], _) = (lad_x, self.store);
         let tasks = p.density.deal_lambda(n, g1);
         let items: Vec<_> = (held.all_gpus().into_iter())
             .zip(rings)
             .zip(self.gpus.iter_mut())
-            .zip(on.iter_mut())
+            .zip(own.on.iter_mut())
             .zip(tasks)
             .collect();
         fan_out(items, |((((gpu, its), s), z), mut tasks)| {
@@ -504,15 +534,25 @@ impl Sigma<'_, '_> {
             (z.h_stage, z.h_land) = (Some(staging), Some(landing));
             Ok(())
         })?;
-        stage.end(held.all_gpus().iter().map(|gpu| gpu.stream()))?;
-        // On the host, every share placed by task, then ζ.
+        stage.end(held.all_gpus().iter().map(|gpu| gpu.stream()))
+    }
+
+    /// On the host every share placed by task, then ζ into `zeta`:
+    /// [`zeta`](Sigma::zeta)'s last stage.
+    fn gathered(
+        &self,
+        own: &mut Own<'_, '_>,
+        residual: &ResidualPhase,
+        zeta: &mut [f64],
+    ) -> Status {
+        let (p, len2, column) = (own.p, self.cut.l2(), self.cut.column());
         let Work {
             g1,
             slices,
             rows,
             ladder,
             ..
-        } = &mut *work;
+        } = &mut *own.work;
         let shares: Option<Vec<&[f64]>> = (self.gpus.iter())
             .map(|s| s.h_out.as_deref().map(|h| &h[..column]))
             .collect();
@@ -523,6 +563,87 @@ impl Sigma<'_, '_> {
         p.ladder.gather(slices, ladder);
         residual.omega(ladder, rows, zeta);
         p.density.gather_lambda(g1, &mut zeta[len2..]);
+        Ok(())
+    }
+}
+
+impl Rows<'_> {
+    /// One GPU's rows of ζ: `F̃ˣ`'s blocks, `B̃ˣ_oo` and `B̃ˣ_vo` up, `Bˣ_ov`
+    /// zero, and Φᴿ's blocks alone apart; g2's rows, Λ2's mixed ladder into
+    /// `tasks` and the ladder part's tangent into `parts`; the rows down.
+    fn on(
+        &self,
+        share: &Share<'_>,
+        s: &mut SigmaOnGpu<'_>,
+        z: &mut OnGpu<'_>,
+        mut tasks: Vec<&mut [f64]>,
+        mut parts: Vec<&mut [f64]>,
+    ) -> Status {
+        let (c, p, gpu, ring) = (&self.cut, self.p, share.gpu, share.ring);
+        let (k, n) = (share.k, share.n_gpus);
+        let (len2, ov, at) = (c.l2(), c.o * c.v, up_at(c));
+        let (vv, vv_x) = (self.vv, self.vv_x);
+        let mut up = home(&mut s.h_up_x)?;
+        up.fill(0.0);
+        self.first.fill(c, &mut up);
+        let up = gpu.stream().upload(&mut s.up_x, up)?;
+        let mut alone = home(&mut s.h_up)?;
+        fill_fock(c, self.zeros, self.phi_r, &mut alone);
+        let alone = gpu.stream().upload(&mut z.phi_x, alone)?;
+        let block = |i: usize| part(&s.up, at[i].0, at[i].1);
+        let block_x = |i: usize| part(&s.up_x, at[i].0, at[i].1);
+        let phi_x = |i: usize| part(&z.phi_x, at[i].0, at[i].1);
+        let (l2, l1) = (part(&z.lam, 0, len2), part(&z.lam, len2, ov));
+        let g_x = part(&z.zero, 0, len2);
+        let mut scratch = part_mut(&mut z.phases, 0, p.lambda.device_len());
+        let staging = lambda::run_zeta_share(
+            &p.lambda,
+            (k, n),
+            gpu,
+            ring,
+            home(&mut z.h_stage)?,
+            [vv, vv_x],
+            (&s.t2, &s.u),
+            (&s.r2, &z.u_x),
+            (&l1, &l2),
+            (&s.g, &block(UP_OO), &block(UP_OV), &block(UP_VO)),
+            (&g_x, &block_x(UP_OO), &block_x(UP_OV), &block_x(UP_VO)),
+            (&block_x(UP_F_OV), &block_x(UP_F_OO), &block_x(UP_F_VV)),
+            (&phi_x(UP_F_OO), &phi_x(UP_F_VV)),
+            &mut scratch,
+            &mut z.rows,
+            &mut s.out,
+        )?;
+        let mut scratch = part_mut(&mut z.phases, 0, p.ladder.device_len());
+        let (staging, landing) = p.ladder.run_mixed_share(
+            (k, n),
+            gpu,
+            ring,
+            staging,
+            home(&mut z.h_land)?,
+            [Vv::Host(self.slab_x), Vv::Host(self.slab)],
+            &l2,
+            &mut scratch,
+            &mut tasks,
+        )?;
+        let mut scratch = part_mut(&mut z.phases, 0, p.density.device_len());
+        let (staging, landing) = p.density.run_ladder_x_share(
+            (k, n),
+            gpu,
+            ring,
+            staging,
+            landing,
+            vv_x,
+            Some((vv, part(&s.r2, 0, len2))),
+            &s.t2,
+            &l2,
+            &mut scratch,
+            &mut parts,
+        )?;
+        (z.h_stage, z.h_land) = (Some(staging), Some(landing));
+        let down = gpu.stream().download(home(&mut s.h_out)?, &s.out)?;
+        let ((h_out, h_up_x), h_up) = turn_read!(down.join(up)?.join(alone)?)?;
+        (s.h_out, s.h_up_x, s.h_up) = (Some(h_out), Some(h_up_x), Some(h_up));
         Ok(())
     }
 }
