@@ -101,6 +101,76 @@ pub enum Product<'a> {
     MoStore((&'a [f64], &'a [f64], &'a [f64])),
 }
 
+/// A closed shell's extents.
+#[derive(Clone, Copy, Debug)]
+pub struct Dims {
+    /// The AOs, and the orbitals.
+    pub n: usize,
+    /// The occupied orbitals, C's first columns.
+    pub o: usize,
+}
+
+/// The fit a product's J/K call reads.
+#[derive(Clone, Copy)]
+pub struct Fit<'a> {
+    /// The fit's manager.
+    pub manager: &'a EriManager,
+    /// The ERI's dimensions.
+    pub dims: &'a EriDims,
+    /// The orbital basis.
+    pub basis: &'a BasisSet,
+}
+
+/// The orbitals a product reads, on gpu0, and its J/K weights.
+#[derive(Clone, Copy)]
+pub struct Orbitals<'a> {
+    /// C's first `n_occ` columns.
+    pub c_o: Part<'a, f64>,
+    /// C's last `n_vir` columns.
+    pub c_v: Part<'a, f64>,
+    /// The J/K weights of a pass of `k` densities
+    /// ([`OrbitalHessian::weights`], `2 k²`).
+    pub weights: &'a [f64],
+}
+
+/// A solve's columns, each `n_vir n_occ` long with `U_ai` at `a + n_vir i`
+/// and one after another.
+pub struct Columns<'a, B, X> {
+    /// The right-hand sides.
+    pub b: &'a B,
+    /// U, solved from zero.
+    pub x: &'a mut X,
+    /// The true residuals `‖M x − b‖`, one a column.
+    pub residuals: &'a mut [f64],
+}
+
+/// A solve's stop, and the step its errors name.
+#[derive(Clone, Copy, Debug)]
+pub struct Stop<'a> {
+    /// The step.
+    pub step: &'a str,
+    /// The absolute bound on each column's recurrence residual norm.
+    pub tolerance: f64,
+    /// The most sweeps.
+    pub max_iterations: usize,
+    /// Whether the early sweeps' products are fp32 (the run keeps B's fp32
+    /// copy, `[eri] fp32_copy`).
+    pub fp32: bool,
+}
+
+/// Both operators' data of [`System::solve_inner_outer`].
+#[derive(Clone, Copy)]
+pub struct Operators<'a> {
+    /// The MO store's blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)`, as
+    /// [`Product::MoStore`] holds them: the exact operator's.
+    pub store: (&'a [f64], &'a [f64], &'a [f64]),
+    /// The kept pairs, the inner operator's.
+    pub kept: &'a KeptExchange,
+    /// Each GPU's blocks of the kept exchange
+    /// ([`EriManager::kept_exchange_blocks`]).
+    pub blocks: &'a [Part<'a, f32>],
+}
+
 /// The widths [`Cphf::layout`] sizes its tenants at.
 struct Widths {
     /// The columns of the left factors and of the half-transformed block.
@@ -117,19 +187,20 @@ impl Cphf {
     /// gpu0's device scratch and `2 n_vir o` of its pinned, then
     /// [`Pcg::new`]'s at order `n_vir o` and `k` columns.
     #[requires(
-        fits_i32!(n.checked_mul(n)) && fits_i32!(n.checked_mul(o).and_then(|no| no.checked_mul(k))),
+        fits_i32!(dims.n.checked_mul(dims.n))
+            && fits_i32!(dims.n.checked_mul(dims.o).and_then(|no| no.checked_mul(k))),
         "a sum, and a block of k columns' left factors, fit a 32-bit index"
     )]
     #[debug_requires(
-        le!(1, o) && le!(o + 1, n) && le!(1, k),
+        le!(1, dims.o) && le!(dims.o + 1, dims.n) && le!(1, k),
         "an occupied and a virtual orbital, and a column"
     )]
-    pub fn new(device: &mut Layout, pinned: &mut Layout, (n, o): (usize, usize), k: usize) -> Self {
+    pub fn new(device: &mut Layout, pinned: &mut Layout, dims: Dims, k: usize) -> Self {
         Self::layout(
             device,
             pinned,
-            n,
-            o,
+            dims.n,
+            dims.o,
             Widths {
                 k,
                 sums: k,
@@ -150,20 +221,23 @@ impl Cphf {
     /// [`Product::Fitted`] of more than one column, and no
     /// [`System::two_electron`] of more than one density.
     #[requires(
-        fits_i32!(n.checked_mul(n)) && fits_i32!(n.checked_mul(o).and_then(|no| no.checked_mul(k))),
+        fits_i32!(dims.n.checked_mul(dims.n))
+            && fits_i32!(dims.n.checked_mul(dims.o).and_then(|no| no.checked_mul(k))),
         "a sum, and a block of k columns' left factors, fit a 32-bit index"
     )]
     #[debug_requires(
-        le!(1, o) && le!(o + 1, n) && le!(1, k) && le!(1, block),
+        le!(1, dims.o) && le!(dims.o + 1, dims.n) && le!(1, k) && le!(1, block),
         "an occupied and a virtual orbital, and a column"
     )]
     pub fn for_store(
         device: &mut Layout,
         pinned: &mut Layout,
-        (n, o): (usize, usize),
-        (k, block): (usize, usize),
+        dims: Dims,
+        k: usize,
+        block: usize,
     ) -> Self {
-        Self::layout(device, pinned, n, o, Widths { k, sums: 1, block })
+        let (sums, Dims { n, o }) = (1, dims);
+        Self::layout(device, pinned, n, o, Widths { k, sums, block })
     }
 
     /// These tenants and [`Pcg::flexible`]'s, for
@@ -236,58 +310,34 @@ impl Cphf {
 }
 
 impl System<'_> {
-    /// U from zero for the columns of `b` into `x`, one a `residuals`,
-    /// each `n_vir n_occ` long with `U_ai` at `a + n_vir i` and one after
-    /// another, at most the layout's `k`: `M U = B` by [`Solver::solve`],
-    /// whose page is the recurrence, its stop (`tolerance`, an absolute
-    /// bound on each column's recurrence residual norm, within
-    /// `max_iterations` sweeps), the true residuals `‖M x − b‖` it leaves
-    /// in `residuals` and the sweeps and fp32 sweeps it returns. Each
-    /// sweep's product, and the true residuals', is
-    /// [`OrbitalHessian::apply`] over one [`EriManager::build_jk`] of
-    /// `manager` at the ERI's dimensions `dims` and the orbital basis
-    /// `basis`, its fp32 pass asked in the solver's early sweeps when
-    /// `stop`'s flag allows it (the run keeps B's fp32 copy, `[eri]
-    /// fp32_copy`); the preconditioner is the diagonal's inverse.
+    /// U from zero for `columns`, at most the layout's `k`: `M U = B` by
+    /// [`Solver::solve`], whose page is the recurrence, its stop (`stop`'s
+    /// tolerance within its sweeps), the true residuals it leaves and the
+    /// sweeps and fp32 sweeps it returns. Each sweep's product, and the
+    /// true residuals', is [`OrbitalHessian::apply`] over one
+    /// [`EriManager::build_jk`] of `fit` at `orbitals`, its fp32 pass
+    /// asked in the solver's early sweeps when `stop.fp32` allows it; the
+    /// preconditioner is the diagonal's inverse.
     ///
-    /// `c_o` and `c_v` are C's first `n_occ` and last `n_vir` columns on
-    /// gpu0, and `weights` the J/K weights of a pass of `k` densities
-    /// ([`OrbitalHessian::weights`], `2 k²`). The caller holds the
-    /// manager's lock and every GPU's, as any reader of `build_jk`.
+    /// The caller holds the manager's lock and every GPU's, as any reader
+    /// of `build_jk`.
     ///
     /// # Errors
-    /// [`Solver::solve`]'s, naming `step`: `MaxIterationsExceeded`, and
+    /// [`Solver::solve`]'s, naming `stop.step`: `MaxIterationsExceeded`, and
     /// `Divergence` for a direction with `p·Mp ≤ 0`, an unstable
     /// reference; or the manager's, an enqueue's or a read's failure.
     ///
     /// # Panics
     /// If an earlier solve's read failed ([`Solver::solve`]).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the system, its right-hand sides, its stop and its result"
-    )]
     pub fn solve(
         &mut self,
         held: &mut Held<'_>,
-        step: &str,
-        (manager, dims, basis): (&EriManager, &EriDims, &BasisSet),
-        orbitals: (Part<'_, f64>, Part<'_, f64>, &[f64]),
-        (b, x): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
-        stop: (f64, usize, bool),
-        residuals: &mut [f64],
+        fit: Fit<'_>,
+        orbitals: Orbitals<'_>,
+        columns: Columns<'_, impl DeviceSlice<f64>, impl DeviceSliceMut<f64>>,
+        stop: Stop<'_>,
     ) -> Result<(usize, usize)> {
-        let system = (manager, dims, basis);
-        let fitted = Product::Fitted;
-        self.solve_with(
-            held,
-            step,
-            system,
-            orbitals,
-            (b, x),
-            stop,
-            residuals,
-            fitted,
-        )
+        self.solve_with(held, fit, orbitals, columns, stop, Product::Fitted)
     }
 
     /// [`System::solve`], each product as `product` says: the fitted
@@ -303,21 +353,23 @@ impl System<'_> {
     ///
     /// # Panics
     /// [`System::solve`]'s.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the system, its right-hand sides, its stop and its result"
-    )]
     pub fn solve_with(
         &mut self,
         held: &mut Held<'_>,
-        step: &str,
-        (manager, dims, basis): (&EriManager, &EriDims, &BasisSet),
-        (c_o, c_v, weights): (Part<'_, f64>, Part<'_, f64>, &[f64]),
-        (b, x): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
-        stop: (f64, usize, bool),
-        residuals: &mut [f64],
+        fit: Fit<'_>,
+        orbitals: Orbitals<'_>,
+        columns: Columns<'_, impl DeviceSlice<f64>, impl DeviceSliceMut<f64>>,
+        stop: Stop<'_>,
         product: Product<'_>,
     ) -> Result<(usize, usize)> {
+        let Fit {
+            manager,
+            dims,
+            basis,
+        } = fit;
+        let Orbitals { c_o, c_v, weights } = orbitals;
+        let Columns { b, x, residuals } = columns;
+        let (step, stop) = (stop.step, (stop.tolerance, stop.max_iterations, stop.fp32));
         let System {
             n,
             o,
@@ -393,48 +445,49 @@ impl System<'_> {
         self.products
     }
 
-    /// U from zero for the columns of `b` into `x`, as [`System::solve`],
-    /// by the inner-outer recurrence (the module's "The inner-outer
-    /// solve"): [`Solver::solve_flexible`] with the exact operator the MO
-    /// store's product, [`EriManager::mo_rotation_product`] over `store`'s
-    /// blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)` at `n_aux` aux functions,
-    /// every one fp64, and the inner [`EriManager::kept_exchange_product`]
-    /// over the caller's `kept` pairs and each GPU's `blocks`, which the
-    /// caller built by [`EriManager::kept_exchange_blocks`] from the same
-    /// store and its localization, its two-electron part `f32` (the
-    /// inner's products are counted as fp32). Both levels take the
-    /// diagonal's floored inverse; the inner solves each column to 1e-2 of
-    /// its outer residual's norm (the inner-outer prototype's), at most
-    /// `max_iterations` sweeps a call, and the outer to `tolerance`, within
-    /// `max_iterations` sweeps. The true residuals `‖M x − b‖` by the exact
-    /// product land in `residuals`, one a column, and both levels' sweeps
-    /// and product-columns by precision are returned. The system needs
-    /// [`Cphf::flexible`]'s layout; the caller holds the manager's lock and
-    /// every GPU's.
+    /// U from zero for `columns`, as [`System::solve`], by the inner-outer
+    /// recurrence (the module's "The inner-outer solve"):
+    /// [`Solver::solve_flexible`] with the exact operator the MO store's
+    /// product, [`EriManager::mo_rotation_product`] over `operators.store`
+    /// at `fit`'s aux functions, every one fp64, and the inner
+    /// [`EriManager::kept_exchange_product`] over the caller's kept pairs
+    /// and each GPU's blocks, which the caller built by
+    /// [`EriManager::kept_exchange_blocks`] from the same store and its
+    /// localization, its two-electron part `f32` (the inner's products are
+    /// counted as fp32). Both levels take the diagonal's floored inverse;
+    /// the inner solves each column to 1e-2 of its outer residual's norm
+    /// (the inner-outer prototype's), at most `stop.max_iterations` sweeps
+    /// a call, and the outer to `stop.tolerance`, within as many sweeps;
+    /// `stop.fp32` and `fit`'s basis are not read. The true residuals by
+    /// the exact product land in `columns.residuals`, and both levels'
+    /// sweeps and product-columns by precision are returned. The system
+    /// needs [`Cphf::flexible`]'s layout; the caller holds the manager's
+    /// lock and every GPU's.
     ///
     /// # Errors
-    /// [`Solver::solve_flexible`]'s, naming `step`: `MaxIterationsExceeded`
+    /// [`Solver::solve_flexible`]'s, naming `stop.step`: `MaxIterationsExceeded`
     /// of either level, and `Divergence` for a direction with `p·Mp ≤ 0`;
     /// or the manager's, an enqueue's or a read's failure.
     ///
     /// # Panics
     /// If an earlier solve's read failed ([`Solver::solve_flexible`]), or
     /// the layout was not [`Cphf::flexible`]'s.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the system, both operators' data, its right-hand sides, its stop and its result"
-    )]
     pub fn solve_inner_outer(
         &mut self,
         held: &mut Held<'_>,
-        step: &str,
-        (manager, n_aux): (&EriManager, usize),
-        store: (&[f64], &[f64], &[f64]),
-        (kept, blocks): (&KeptExchange, &[Part<'_, f32>]),
-        (b, x): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
-        (tolerance, max_iterations): (f64, usize),
-        residuals: &mut [f64],
+        fit: Fit<'_>,
+        operators: Operators<'_>,
+        columns: Columns<'_, impl DeviceSlice<f64>, impl DeviceSliceMut<f64>>,
+        stop: Stop<'_>,
     ) -> Result<FlexibleCounts> {
+        let (manager, n_aux) = (fit.manager, fit.dims.n_aux);
+        let Operators {
+            store,
+            kept,
+            blocks,
+        } = operators;
+        let Columns { b, x, residuals } = columns;
+        let (step, tolerance, max_iterations) = (stop.step, stop.tolerance, stop.max_iterations);
         let System {
             n,
             o,
@@ -503,10 +556,16 @@ impl System<'_> {
     pub fn two_electron(
         &mut self,
         held: &mut Held<'_>,
-        (manager, dims, basis): (&EriManager, &EriDims, &BasisSet),
-        (c_o, c_v, weights): (Part<'_, f64>, Part<'_, f64>, &[f64]),
+        fit: Fit<'_>,
+        orbitals: Orbitals<'_>,
         m: usize,
     ) -> Status {
+        let Fit {
+            manager,
+            dims,
+            basis,
+        } = fit;
+        let Orbitals { c_o, c_v, weights } = orbitals;
         let vo = (self.n - self.o) * self.o;
         let gap = part(&self.diagonal, 0, vo);
         OrbitalHessian::new((self.n, self.o), (c_o, c_v), gap, weights).two_electron(

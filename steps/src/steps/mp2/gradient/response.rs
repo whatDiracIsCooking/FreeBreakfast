@@ -258,12 +258,27 @@ impl Step<MainBus> for Mp2ResponseStep {
         let fp32 = shared.options::<EriStep>().fp32_copy;
         (out.sweeps, out.fp32_sweeps) = body.system.solve(
             held,
-            Self::NAME,
-            (manager, &dims.eri, &shared.basis),
-            (c_o, c_v, &weights[..]),
-            (&body.ends.l, &mut body.ends.z),
-            (tolerance, MAX_SWEEPS, fp32),
-            std::slice::from_mut(&mut out.residual),
+            fb_scf::Fit {
+                manager,
+                dims: &dims.eri,
+                basis: &shared.basis,
+            },
+            fb_scf::Orbitals {
+                c_o,
+                c_v,
+                weights: &weights,
+            },
+            fb_scf::Columns {
+                b: &body.ends.l,
+                x: &mut body.ends.z,
+                residuals: std::slice::from_mut(&mut out.residual),
+            },
+            fb_scf::Stop {
+                step: Self::NAME,
+                tolerance,
+                max_iterations: MAX_SWEEPS,
+                fp32,
+            },
         )?;
         stage.end([held.gpu(GPU0).stream()])?;
         // z's block's J/K call, P_AO and W, read once at the end.

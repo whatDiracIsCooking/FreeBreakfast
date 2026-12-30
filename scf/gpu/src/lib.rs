@@ -277,7 +277,7 @@ mod roothaan;
 pub mod stability;
 mod turn;
 
-pub use cphf::{Cphf, Product, System};
+pub use cphf::{Columns, Cphf, Dims, Fit, Operators, Orbitals, Product, Stop, System};
 pub use cubic::density::energy_weighted_density;
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};

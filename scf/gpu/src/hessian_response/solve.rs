@@ -20,7 +20,7 @@ use fb_recipes::congruence_strided;
 use super::{
     Batch, BatchStacks, Blocks, DIPOLE, Guards, ResponseTenants, Staging, columns, right_hand_sides,
 };
-use crate::{GPU0, OP_N, OP_T, Product, blas_dims};
+use crate::{Columns, Fit, GPU0, OP_N, OP_T, Operators, Orbitals, Product, Stop, blas_dims};
 
 /// The host stacks [`ResponseTenants::solve`] reads and fills, the
 /// caller's heap, each over every coordinate `x = 3 A + k`, the slowest
@@ -102,6 +102,26 @@ struct Inputs<'a> {
     three: i32,
     /// `n_ao` times [`DIPOLE`] as the BLAS's.
     n_three: i32,
+}
+
+impl<'a> Inputs<'a> {
+    /// The fit a product's J/K call reads.
+    fn fit(&self) -> Fit<'a> {
+        Fit {
+            manager: self.manager,
+            dims: self.dims,
+            basis: self.basis,
+        }
+    }
+
+    /// The orbitals a product reads, and its weights.
+    fn orbitals(&self) -> Orbitals<'a> {
+        Orbitals {
+            c_o: self.c_o,
+            c_v: self.c_v,
+            weights: self.weights,
+        }
+    }
 }
 
 /// One batch's coordinates `x0..x0 + len` in [`ResponseTenants::solve`],
@@ -472,9 +492,7 @@ impl ResponseTenants<'_> {
         // when the plan keeps the stacks.
         let k = if keep { k.min(len + DIPOLE) } else { len };
         self.response_left_factors(held.gpu(GPU0), on, at, k > len)?;
-        let orbitals = (on.c_o, on.c_v, on.weights);
-        self.cphf
-            .two_electron(held, (on.manager, on.dims, on.basis), orbitals, k)?;
+        self.cphf.two_electron(held, on.fit(), on.orbitals(), k)?;
         let gpu = held.gpu(GPU0);
         self.sums_to_mo(gpu, on, 0, len, at.nli)?;
         let stack = len * n2;
@@ -769,24 +787,33 @@ impl ResponseTenants<'_> {
         residuals: &mut [f64],
     ) -> Result<(usize, usize)> {
         let vo = (self.n - self.o) * self.o;
-        let (step, stop) = (on.step, on.stop);
+        let (tolerance, max_iterations, fp32) = on.stop;
+        let (step, stop) = (
+            on.step,
+            Stop {
+                step: on.step,
+                tolerance,
+                max_iterations,
+                fp32,
+            },
+        );
         let (b, mut u) = (part(&self.b, 0, k * vo), part_mut(&mut self.u, 0, k * vo));
+        let columns = Columns {
+            b: &b,
+            x: &mut u,
+            residuals,
+        };
         match (&self.inner, on.product) {
             (Some((kept, blocks)), Product::MoStore(store)) => {
                 let blocks: Vec<_> = blocks.iter().map(|b| part(b, 0, b.len())).collect();
-                let (tolerance, max_iterations, _) = stop;
+                let operators = Operators {
+                    store,
+                    kept,
+                    blocks: &blocks,
+                };
                 let counts = self
                     .cphf
-                    .solve_inner_outer(
-                        held,
-                        step,
-                        (on.manager, on.dims.n_aux),
-                        store,
-                        (kept, &blocks),
-                        (&b, &mut u),
-                        (tolerance, max_iterations),
-                        residuals,
-                    )
+                    .solve_inner_outer(held, on.fit(), operators, columns, stop)
                     .map_err(unstable_reference)?;
                 let f = &mut self.flexible;
                 f.sweeps = f.sweeps.max(counts.sweeps);
@@ -802,16 +829,7 @@ impl ResponseTenants<'_> {
             ))),
             (None, product) => self
                 .cphf
-                .solve_with(
-                    held,
-                    step,
-                    (on.manager, on.dims, on.basis),
-                    (on.c_o, on.c_v, on.weights),
-                    (&b, &mut u),
-                    stop,
-                    residuals,
-                    product,
-                )
+                .solve_with(held, on.fit(), on.orbitals(), columns, stop, product)
                 .map_err(unstable_reference),
         }
     }

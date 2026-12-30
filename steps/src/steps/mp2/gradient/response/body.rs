@@ -8,7 +8,7 @@ use fb_core_gpu::device::{DeviceSlice, OP_N, Part};
 use fb_core_gpu::flow::{Held, Step};
 use fb_integrals::df_eri::EriManager;
 use fb_mp2::{relaxed_densities, x_without_z};
-use fb_scf::{Cphf, System};
+use fb_scf::{Cphf, Dims, Fit, System};
 
 use super::Mp2ResponseStep;
 use crate::bus::Shared;
@@ -73,7 +73,7 @@ pub(super) fn response_tenants(n: usize, o: usize) -> ResponseTenants {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let vo = (n - o) * o;
     ResponseTenants {
-        cphf: Cphf::new(&mut device, &mut pinned, (n, o), 1),
+        cphf: Cphf::new(&mut device, &mut pinned, Dims { n, o }, 1),
         ends: DeviceEnds {
             l: device.span(vo),
             z: device.span(vo),
@@ -267,8 +267,13 @@ impl<'l> Body<'l> {
             dn,
         )?;
         let (c, weights) = (orbitals.c, orbitals.weights);
-        let eri = (manager, &dims.eri, &shared.basis);
-        system.two_electron(held, eri, (c_o, c_v, weights), 1)?;
+        let eri = Fit {
+            manager,
+            dims: &dims.eri,
+            basis: &shared.basis,
+        };
+        let jk = fb_scf::Orbitals { c_o, c_v, weights };
+        system.two_electron(held, eri, jk, 1)?;
         let gpu = held.gpu(GPU0);
         relaxed_densities(
             gpu,

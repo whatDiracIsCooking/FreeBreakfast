@@ -43,7 +43,7 @@ pub(super) fn tenants(cut: &Cut) -> Tenants {
     let (vo, fo, n2) = (cut.v * o, cut.f * cut.o, n * n);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     Tenants {
-        cphf: Cphf::new(&mut device, &mut pinned, (n, o), 1),
+        cphf: Cphf::new(&mut device, &mut pinned, fb_scf::Dims { n, o }, 1),
         l: device.span(vo),
         z: device.span(vo),
         x: device.span(fo),

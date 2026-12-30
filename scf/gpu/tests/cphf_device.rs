@@ -159,7 +159,9 @@ use fb_recipes::pcg::FlexibleCounts;
 use fb_scf::hessian_response::{
     DIPOLE, FirstDerivatives, ProductSpans, ResponseHeap, ResponseSpans, columns,
 };
-use fb_scf::{Cphf, OrbitalHessian, Product, stability};
+use fb_scf::{
+    Columns, Cphf, Dims, Fit, Operators, OrbitalHessian, Orbitals, Product, Stop, stability,
+};
 use inner_outer::{InnerOuter, Outer};
 
 #[path = "cphf_device/inner_outer.rs"]
@@ -436,7 +438,7 @@ struct Probe;
 /// The probe's layouts: the system's at `k` columns, then b's staging.
 fn layouts((n, o): (usize, usize), k: usize) -> (Layout, Layout, Cphf, Span<f64>) {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let cphf = Cphf::new(&mut device, &mut pinned, (n, o), k);
+    let cphf = Cphf::new(&mut device, &mut pinned, Dims { n, o }, k);
     let staged = pinned.span((n - o) * o * k);
     (device, pinned, cphf, staged)
 }
@@ -448,6 +450,17 @@ fn right_hand_side(len: usize) -> Vec<f64> {
         .collect();
     let norm = b.iter().map(|e| e * e).sum::<f64>().sqrt();
     b.iter().map(|e| e / norm).collect()
+}
+
+/// The committed orbitals' closed-shell density `2 C_o C_oᵀ`, `n × n`.
+fn committed_density(s: &Shared) -> Vec<f64> {
+    let (n, o) = (s.dims.n_ao, s.nocc);
+    (0..n * n)
+        .map(|at| {
+            let (a, b) = (at % n, at / n);
+            2.0 * (0..o).map(|i| s.c[a + n * i] * s.c[b + n * i]).sum::<f64>()
+        })
+        .collect()
 }
 
 /// `max |F C − S C ε|`, `F = H + G`, all `n × n` column-major.
@@ -514,12 +527,7 @@ impl Step<Run> for Probe {
         out.gaps = (s.eps[o] - s.eps[o - 1], s.eps[n - 1] - s.eps[0]);
 
         // The guard: G of the committed orbitals' density, one pass.
-        let density: Vec<f64> = (0..n * n)
-            .map(|at| {
-                let (a, b) = (at % n, at / n);
-                2.0 * (0..o).map(|i| s.c[a + n * i] * s.c[b + n * i]).sum::<f64>()
-            })
-            .collect();
+        let density = committed_density(s);
         let mut staging = out.staging.take().expect("the staging is home");
         staging[..n * n].copy_from_slice(&s.c);
         staging = (held.gpu(0).stream()).upload(&mut out.c, staging)?.sync()?;
@@ -547,6 +555,16 @@ impl Step<Run> for Probe {
         let mut system = cphf.carve(scratch, gpu, &s.eps)?;
         let mut weights = vec![0.0; 2 * k * k];
         OrbitalHessian::weights(&mut weights, k);
+        let fit = Fit {
+            manager,
+            dims: &s.dims,
+            basis: &s.basis,
+        };
+        let orbitals = Orbitals {
+            c_o,
+            c_v,
+            weights: &weights,
+        };
         if let (Some((f, x)), Some((x_dev, c_g))) = (&s.frozen, &mut out.frozen) {
             // ℓ's two-electron part, `−2 C_virᵀ G(D^x) C_occ`, added to
             // ℓ³: the left factor `C_frz x` against C_occ, one J/K call of
@@ -564,7 +582,7 @@ impl Step<Run> for Probe {
             gpu.gemm(
                 OP_N, OP_N, dn, d_a, d_f, 1.0, &c_f, dn, &*x_dev, d_f, 0.0, &mut left, dn,
             )?;
-            system.two_electron(held, (manager, &s.dims, &s.basis), (c_o, c_v, &weights), 1)?;
+            system.two_electron(held, fit, orbitals, 1)?;
             let gpu = held.gpu(0);
             gpu.gemm(
                 OP_N,
@@ -588,12 +606,19 @@ impl Step<Run> for Probe {
         let passes = manager.passes();
         (out.sweeps, _) = system.solve(
             held,
-            Self::NAME,
-            (manager, &s.dims, &s.basis),
-            (c_o, c_v, &weights),
-            (&out.b, &mut part_mut(&mut out.x, 0, v * o * k)),
-            (TOL, MAX_ITERATIONS, false),
-            &mut out.residuals,
+            fit,
+            orbitals,
+            Columns {
+                b: &out.b,
+                x: &mut part_mut(&mut out.x, 0, v * o * k),
+                residuals: &mut out.residuals,
+            },
+            Stop {
+                step: Self::NAME,
+                tolerance: TOL,
+                max_iterations: MAX_ITERATIONS,
+                fp32: false,
+            },
         )?;
         out.passes = manager.passes() - passes;
         staging = (held.gpu(0).stream()).download(staging, &out.x)?.sync()?;

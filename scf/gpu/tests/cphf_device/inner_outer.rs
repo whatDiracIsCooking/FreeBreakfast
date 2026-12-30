@@ -33,7 +33,7 @@ pub(super) struct InnerOuter;
 /// flexible solve's tenants: device, pinned and the system.
 fn inner_outer_layout((n, o): (usize, usize), x: usize) -> (Layout, Layout, Cphf) {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let cphf = Cphf::for_store(&mut device, &mut pinned, (n, o), (1, x)).flexible(&mut device);
+    let cphf = Cphf::for_store(&mut device, &mut pinned, Dims { n, o }, 1, x).flexible(&mut device);
     (device, pinned, cphf)
 }
 
@@ -138,13 +138,27 @@ impl Step<Run> for InnerOuter {
             let mut residuals = vec![f64::NAN; x];
             let counts = system.solve_inner_outer(
                 held,
-                Self::NAME,
-                (manager, q),
-                store,
-                (&kept, &blocks),
-                (&out.b, &mut out.x),
-                (r.tolerance, MAX_ITERATIONS),
-                &mut residuals,
+                Fit {
+                    manager,
+                    dims: &s.dims,
+                    basis: &s.basis,
+                },
+                Operators {
+                    store,
+                    kept: &kept,
+                    blocks: &blocks,
+                },
+                Columns {
+                    b: &out.b,
+                    x: &mut out.x,
+                    residuals: &mut residuals,
+                },
+                Stop {
+                    step: Self::NAME,
+                    tolerance: r.tolerance,
+                    max_iterations: MAX_ITERATIONS,
+                    fp32: false,
+                },
             )?;
             staging = held.gpu(0).stream().download(staging, &out.x)?.sync()?;
             out.solves.push(InnerSolve {

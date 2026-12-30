@@ -17,7 +17,7 @@ use fb_integrals_host::r_moment::components;
 use fb_recipes::pcg::FlexibleCounts;
 
 use super::columns;
-use crate::{Cphf, GPU0, System};
+use crate::{Cphf, Dims, GPU0, System};
 
 /// The response part's tenants of the step's scratch on gpu0, for batches
 /// of `atoms` atoms and CPHF blocks of `block` coordinates.
@@ -130,9 +130,9 @@ impl ResponseSpans {
         let stage = std::array::from_fn(|_| pinned.span((w.max(nc) * n2).max(v * o * k)));
         let stage_mo = pinned.span((n * o * w).max(v * o * k));
         let cphf = if fitted {
-            Cphf::new(&mut device, &mut pinned, (n, o), k)
+            Cphf::new(&mut device, &mut pinned, Dims { n, o }, k)
         } else {
-            Cphf::for_store(&mut device, &mut pinned, (n, o), (w + m, k))
+            Cphf::for_store(&mut device, &mut pinned, Dims { n, o }, w + m, k)
         };
         Self {
             device,
