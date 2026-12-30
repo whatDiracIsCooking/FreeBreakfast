@@ -28,7 +28,10 @@ fn link_kernel_lib(module: &str) {
     }
     let capi = capi_dir();
     // capi_dir() is <build>/deps/WarpWraps/src/capi.
-    let build = capi.ancestors().nth(4).unwrap();
+    let build = capi
+        .ancestors()
+        .nth(4)
+        .expect("capi_dir() is four directories below the build directory");
     let dir = build.join(module).join("kernels");
     let lib = dir.join(format!("libfb_{module}_kernels.so"));
     assert!(

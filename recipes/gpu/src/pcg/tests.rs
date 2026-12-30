@@ -10,6 +10,7 @@
 //! Cholesky reference is backward stable, so its own error is at most
 //! `n ε κ ‖x‖`. Each column is held within `TOL / λ_min` plus those two.
 
+#![expect(clippy::float_cmp, reason = "a test module")]
 #![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,

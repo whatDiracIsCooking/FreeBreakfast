@@ -64,6 +64,10 @@ pub(crate) struct AtomicIntegrals {
 /// one does not matter: the integrals are translation invariant).
 ///
 /// `InvalidConfig` if `shells` is empty or its centers differ.
+#[expect(
+    clippy::float_cmp,
+    reason = "one atom's shells carry the same stored center, bit for bit"
+)]
 pub(crate) fn atomic_integrals(z: i32, shells: &[Shell]) -> Result<AtomicIntegrals> {
     let Some(front) = shells.first() else {
         return Err(Error::config("atomic_integrals: the atom has no shells"));

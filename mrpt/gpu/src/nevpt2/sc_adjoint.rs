@@ -2387,6 +2387,10 @@ pub(super) enum Seed<'s> {
 /// dm1's trace, two active electrons for Srs and two active holes for Sij
 /// ([`super::sc`], "The walk"). No other class reads it.
 #[track_caller]
+#[expect(
+    clippy::float_cmp,
+    reason = "a rounded count is a whole number, compared exactly"
+)]
 pub(super) fn takes_one_function<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,

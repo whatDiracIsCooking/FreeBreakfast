@@ -2683,6 +2683,10 @@ impl<'a> Tenants<'a> {
         reason = "the manager's call, the point, the walk, the solve and the sums"
     )]
     #[track_caller]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the contract asks the literal weight 1.0 of a single root"
+    )]
     pub fn lagrangian<'b>(
         &mut self,
         manager: &EriManager,
@@ -2791,6 +2795,10 @@ impl<'a> Tenants<'a> {
         reason = "the manager's call, the point, the walk, the solve and the sums"
     )]
     #[track_caller]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the contract asks the literal weight 1.0 of a single root"
+    )]
     pub fn lagrangian_rows<'r, 'b>(
         &mut self,
         manager: &EriManager,
@@ -3388,6 +3396,10 @@ impl Gate<'_> {
         reason = "the manager's call, the point, the Lagrangian, A, the multipliers and the room"
     )]
     #[expect(clippy::too_many_lines, reason = "the gate, term by term")]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the literal 1.0 is the unscaled core, which skips the product"
+    )]
     fn residues(
         &mut self,
         manager: &EriManager,
@@ -3621,6 +3633,10 @@ impl Gate<'_> {
         clippy::too_many_arguments,
         reason = "the manager's call, the point, the Lagrangian, the output and the room"
     )]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the literal 1.0 is the unscaled core, which skips the product"
+    )]
     fn rho_gradient(
         &mut self,
         manager: &EriManager,
@@ -3816,6 +3832,10 @@ fn is_state(w: &[f64], n: usize) -> bool {
 
 /// The uniform Lagrangian's W ([`check_w`]'s ω): a state's, trace 1 and
 /// W² = W within [`W_SYMMETRY`], or a coupling's, trace 0.
+#[expect(
+    clippy::float_cmp,
+    reason = "check_w returns the literal 1.0 for a trace it took as a state's"
+)]
 fn uniform_w(w: &[f64], weights: &[f64]) -> Result<f64> {
     let omega = check_w(w, weights)?;
     if omega == 1.0 && !is_state(w, weights.len()) {
@@ -3878,6 +3898,7 @@ fn refuse(worst: &[f64; 6]) -> Result<[f64; 6]> {
 }
 
 #[cfg(test)]
+#[expect(clippy::float_cmp, reason = "a test module")]
 mod tests {
     use super::check_w;
     use fb_core::error_handling::ErrorKind;

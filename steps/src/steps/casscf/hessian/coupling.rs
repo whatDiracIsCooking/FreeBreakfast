@@ -305,6 +305,7 @@ fn parts_of(out: &DfHessianOutput) -> [&[f64]; PASSED] {
 ///
 /// # Errors
 /// [`hessian_share::coupling`]'s refusal of ρ.
+#[expect(clippy::float_cmp, reason = "a one-hot weight is the literal 1.0")]
 fn rebuild(
     hot: &[HeapBuf<f64>],
     (rho, w): (&[f64], &[f64]),

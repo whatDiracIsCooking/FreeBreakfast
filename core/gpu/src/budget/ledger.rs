@@ -601,6 +601,10 @@ impl Ledger {
         clippy::too_many_lines,
         reason = "the grants in rank order over the same totals: each stage starts from what the last one left"
     )]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "its panics are a broken plan's, a step unnamed or packed past its pool, and no outcome of a run"
+    )]
     pub fn finish(&self, names: &[&'static str], preds: &[Vec<usize>]) -> Status {
         let mut reach = pack::closure(preds);
         // A lock's holders, a manager's or a GPU's, never run at once: the
@@ -735,6 +739,10 @@ impl Ledger {
                 let raw = self.take(self.mem(claim.gpu, Kind::Device), bytes);
                 DeviceBuf::new(Some(raw), bytes)
             });
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "a claim's cell is set once: one already granted keeps its grant"
+            )]
             let _ = cell.set(Grant {
                 units: claim.granted,
                 buf,

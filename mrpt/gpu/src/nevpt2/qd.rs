@@ -842,6 +842,10 @@ where
     reason = "pc_effective_hamiltonian's, h and the block switch for the kets"
 )]
 #[track_caller]
+#[expect(
+    clippy::float_cmp,
+    reason = "an h that is not symmetric to the bit is refused"
+)]
 pub fn pc_effective_hamiltonian_uniform<H, I>(
     gpu: &GpuResources,
     counts: &Counts,

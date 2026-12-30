@@ -191,6 +191,7 @@ impl<'s, 'l> ERho<'s, 'l> {
     /// ([`mixture`](fb_mrpt::nevpt2::hessian_share::mixture)) or, at a
     /// coupling, of trace other than 0 ([`coupling`]); an enqueue's, a
     /// copy's, a read's, the Fock's, H's or the product's failure.
+    #[expect(clippy::float_cmp, reason = "a one-hot weight is the literal 1.0")]
     pub(super) fn places(
         &mut self,
         (manager, shared): (&EriManager, &Shared),

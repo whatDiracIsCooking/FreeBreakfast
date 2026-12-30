@@ -214,6 +214,7 @@ const BUILTIN_AUX: [(&str, &str); 17] = [
 /// Parse the BSE JSON document `text` into a geometry-free [`BasisStamp`],
 /// unnamed: `parse_basis`.
 ///
+/// # Errors
 /// JSON that does not parse is an [`ErrorKind::Io`] error; a document that
 /// parses but cannot be read as a spherical basis is
 /// [`ErrorKind::InvalidConfig`] (the module doc has both lists).
@@ -264,8 +265,11 @@ pub fn parse_basis(text: &str) -> Result<BasisStamp> {
 }
 
 /// Read the BSE JSON file at `path` through [`parse_basis`], unnamed:
-/// `read_basis`. A file that cannot be read is an [`ErrorKind::Io`] error
-/// naming it.
+/// `read_basis`.
+///
+/// # Errors
+/// A file that cannot be read is an [`ErrorKind::Io`] error naming it;
+/// [`parse_basis`]'s otherwise.
 pub fn read_basis(path: &Path) -> Result<BasisStamp> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| Error::io(format!("cannot open '{}': {e}", path.display())))?;
@@ -291,9 +295,12 @@ pub fn is_builtin_basis(spec: &str) -> bool {
 /// as `./sto-3g`. A compiled-in set comes back named with its canonical
 /// spelling, whatever spelling asked; a file comes back unnamed, whatever its
 /// document calls itself, since only the compiled-in bytes are known to be
-/// the set a name promises. A spec that is neither is [`read_basis`]'s
-/// [`ErrorKind::Io`] error, its origin kept, with the compiled-in names
-/// appended, since a misspelt name is the likelier mistake.
+/// the set a name promises.
+///
+/// # Errors
+/// A spec that is neither is [`read_basis`]'s [`ErrorKind::Io`] error, its
+/// origin kept, with the compiled-in names appended, since a misspelt name
+/// is the likelier mistake; a file's document, [`parse_basis`]'s.
 pub fn resolve_basis(spec: &str) -> Result<BasisStamp> {
     resolve_from(&BUILTIN, spec)
 }
@@ -335,6 +342,9 @@ pub fn is_builtin_aux_basis(spec: &str) -> bool {
 /// assert_eq!(stamp.name(), "cc-pVDZ-JKFIT");
 /// assert!(stamp.shells_for(8).is_some());
 /// ```
+///
+/// # Errors
+/// [`resolve_basis`]'s, with the aux bases' names appended.
 pub fn resolve_aux_basis(spec: &str) -> Result<BasisStamp> {
     resolve_from(&BUILTIN_AUX, spec)
 }

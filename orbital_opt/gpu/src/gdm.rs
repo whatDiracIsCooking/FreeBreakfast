@@ -501,6 +501,9 @@ pub(crate) fn transport(
 /// `ε_a − ε_i` by two rank-one gemms against the ones of `constants`' head, then `1 / 4(ε_a − ε_i)`
 /// as the square of the recipes' inverse square root, 0 at a pair at or under
 /// [`DENOMINATOR_FLOOR`], through `product`, as long.
+///
+/// # Errors
+/// `Unsupported` for `v × o` past the BLAS's i32, and an enqueue's failure.
 pub fn preconditioner(
     gpu: &GpuResources,
     (v, o): (usize, usize),

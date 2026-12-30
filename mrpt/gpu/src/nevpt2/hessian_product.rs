@@ -4307,6 +4307,10 @@ fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
     clippy::too_many_lines,
     reason = "the refusals, the carve and the walk over the directions, which name the same slots"
 )]
+#[expect(
+    clippy::float_cmp,
+    reason = "the contract asks the exact symmetry its caller builds, element copied to element"
+)]
 pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -5405,6 +5409,10 @@ where
     reason = "the sizes, then each chunk's walk backwards, its lifts and its second order"
 )]
 #[track_caller]
+#[expect(
+    clippy::float_cmp,
+    reason = "the contract asks the exact symmetry its caller builds, element copied to element"
+)]
 pub fn qd_pc_hessian_product<H, I>(
     gpu: &GpuResources,
     f: &Functional,
@@ -6117,6 +6125,10 @@ fn uniform_through_h<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     reason = "the sizes, then each chunk's walk backwards, its lifts and its second order"
 )]
 #[track_caller]
+#[expect(
+    clippy::float_cmp,
+    reason = "the contract asks the exact symmetry its caller builds, element copied to element"
+)]
 pub fn qd_pc_uniform_hessian_product<H, I>(
     gpu: &GpuResources,
     f: &Functional,

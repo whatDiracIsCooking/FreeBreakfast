@@ -101,6 +101,10 @@ fn budget_body<B: Bus, S: Step<B>>(bus: &B, folded: Option<&Folded>) -> Status {
 /// # Panics
 /// If the step was not budgeted, which [`Plan::execute`]'s check of an
 /// accepted budget rules out.
+#[expect(
+    clippy::panic_in_result_fn,
+    reason = "a step run unbudgeted is a broken plan, which Plan::execute rules out, and no outcome of a run"
+)]
 fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     let slot = S::slot(bus);
     let streams = locked(&slot.streams);
@@ -118,6 +122,10 @@ fn run_body<B: Bus, S: Step<B>>(bus: &B) -> Result<Ran> {
     let hold = match crate::flow::controls::hold(streams, held.taken()) {
         Ok(hold) => hold,
         Err(e) => {
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the hold's error is the one returned; a failed release adds nothing to it"
+            )]
             let _ = release(streams, held);
             return Err(e);
         }

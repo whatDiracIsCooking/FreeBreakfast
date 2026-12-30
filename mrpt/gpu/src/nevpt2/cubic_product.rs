@@ -1645,6 +1645,10 @@ pub fn qd_sc_cubic_product_scratch(
     reason = "the line's four entries, as qd_sc_hessian_product's directions"
 )]
 #[track_caller]
+#[expect(
+    clippy::float_cmp,
+    reason = "the contract asks the exact symmetry its caller builds, element copied to element"
+)]
 pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -1936,6 +1940,10 @@ pub fn qd_pc_cubic_product_pool(counts: &Counts, roots: usize) -> impl Iterator<
     reason = "the three pair walks' closures: the walk backwards, the lifts and its second order, and the bars' second tangent"
 )]
 #[track_caller]
+#[expect(
+    clippy::float_cmp,
+    reason = "the contract asks the exact symmetry its caller builds, element copied to element"
+)]
 pub fn qd_pc_cubic_product<H, I>(
     gpu: &GpuResources,
     f: &Functional,

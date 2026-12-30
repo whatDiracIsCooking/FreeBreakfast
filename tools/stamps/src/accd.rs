@@ -229,6 +229,7 @@ fn element_shells(shells: &[ShellStamp]) -> Vec<BseShell> {
 
 /// The acCD set of every element of `orbital` at `options`, as a document
 /// named `options.name`.
+#[expect(clippy::print_stdout, reason = "the binary's own report on stdout")]
 fn document(orbital: &BasisStamp, options: &Options) -> Result<Document> {
     let source = if orbital.name().is_empty() {
         options.orbital.clone()
@@ -294,6 +295,7 @@ fn document(orbital: &BasisStamp, options: &Options) -> Result<Document> {
     })
 }
 
+#[expect(clippy::print_stdout, reason = "the binary's own report on stdout")]
 fn run(args: &[String]) -> Status {
     let options = Options::parse(args.get(1..).unwrap_or_default())?;
     let orbital = resolve_basis(&options.orbital)?;
@@ -307,6 +309,10 @@ fn run(args: &[String]) -> Status {
     Ok(())
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "the binary's entry point reports its error on stderr"
+)]
 fn main() -> ExitCode {
     // The panic hook, and the info lines the cap writes.
     fb_core::log::init();

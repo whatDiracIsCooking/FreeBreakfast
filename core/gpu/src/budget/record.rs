@@ -191,8 +191,16 @@ impl AllocationRecord {
         }
         // `try_with`: neither cell has a destructor, so neither is ever
         // gone, but nothing here may panic.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "the allocator may not panic: a cell that is gone records nothing"
+        )]
         let _ = WATCHED.try_with(|watched| {
             if watched.get() {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the allocator may not panic: a cell that is gone records nothing"
+                )]
                 let _ = LARGEST.try_with(|largest| largest.set(largest.get().max(size)));
             }
         });

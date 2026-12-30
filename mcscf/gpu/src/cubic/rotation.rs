@@ -479,6 +479,10 @@ pub struct Inputs<'a> {
 )]
 #[expect(clippy::too_many_lines, reason = "the columns, then the three pieces")]
 #[track_caller]
+#[expect(
+    clippy::float_cmp,
+    reason = "the contract asks the literal weight 1.0 of the one-hot root"
+)]
 pub fn second(
     manager: &EriManager,
     dims: &EriDims,
@@ -689,6 +693,10 @@ pub fn second(
     reason = "the columns, then the three pieces a pair"
 )]
 #[track_caller]
+#[expect(
+    clippy::float_cmp,
+    reason = "the contract asks the literal weight 1.0 of the one-hot root"
+)]
 pub fn coupling(
     manager: &EriManager,
     dims: &EriDims,

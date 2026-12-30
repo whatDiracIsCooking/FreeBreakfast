@@ -1476,6 +1476,10 @@ impl Tenants<'_> {
         reason = "the manager's pass, the solution, the functional, its multipliers, the extra adjoint and where each piece goes"
     )]
     #[track_caller]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the contract asks the exact symmetry its caller builds, element copied to element"
+    )]
     pub fn with_adjoint(
         &mut self,
         manager: &EriManager,

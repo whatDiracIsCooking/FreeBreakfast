@@ -117,7 +117,10 @@ fn add_solid_harmonic(l: i32, m: i32, powers: &[[i32; 3]], column: &mut [f64]) {
                     * binomial(l - t, ma + t)
                     * binomial(t, u)
                     * binomial(ma, two_v);
-                let row = powers.iter().position(|&p| p == [lx, ly, lz]).unwrap();
+                let row = powers
+                    .iter()
+                    .position(|&p| p == [lx, ly, lz])
+                    .expect("the powers hold every non-negative triple that sums to l");
                 column[row] += prefactor * term;
             }
         }

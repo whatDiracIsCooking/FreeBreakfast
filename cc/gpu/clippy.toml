@@ -3,6 +3,14 @@ too-many-lines-threshold = 100
 too-many-arguments-threshold = 7
 type-complexity-threshold = 250
 
+# What the non-test lints leave to test code (docs/style.md, "What non-test
+# code never does"): a test unwraps, prints and panics. Every clippy.toml
+# states the four keys (doc_check's lint_config.rs).
+allow-unwrap-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+allow-panic-in-tests = true
+
 # fb-cc's own clippy.toml, which clippy reads in place of
 # clippy.toml for this package: fb-steps' list (steps/clippy.toml),
 # entry for entry, since its code (the CCSD phases) runs inside a

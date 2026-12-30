@@ -48,10 +48,22 @@
 //!   exactly the members of [`OPENINGS_NOT_CONVERTED`], a list that only
 //!   shrinks; a generated `bindings` module's is the other
 //!   ([`GENERATED_BINDINGS`]).
+//! - **Non-test code does not unwrap, print, compare floats unsaid or
+//!   panic where it returns a `Result`** (`docs/style.md`, "What non-test
+//!   code never does"): the workspace denies [`NON_TEST_LINTS`], every
+//!   `clippy.toml` sets the four keys of [`TEST_KEYS`] that leave test
+//!   code its unwraps, prints and panics, and outside test code nothing
+//!   suppresses one of the lints over a whole crate or module but the test
+//!   support of [`TEST_SUPPORT`].
 //!
 //! Tier 3: it reads files and nothing else. That a banned call fails
 //! clippy is clippy's; this holds the lists and the lint levels.
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::let_underscore_must_use,
+    reason = "a test binary"
+)]
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;
@@ -231,16 +243,16 @@ const CAST_LINTS: [&str; 3] = [
 /// only shrink.
 const UNCONVERTED_CASTS: &[&str] = &[];
 
-/// Whether `source` suppresses a cast lint over a whole crate or module
+/// Whether `source` suppresses one of `lints` over a whole crate or module
 /// outside its test modules: by an inner attribute, or by one on a `mod`.
-fn suppresses_casts_widely(source: &str) -> bool {
+fn suppresses_widely(source: &str, lints: &[&str]) -> bool {
     let code = code_only(source);
     let tests = test_modules(&code);
     let attrs = attributes(&code);
     attrs.iter().enumerate().any(|(k, a)| {
         if !words(&code[a.start..a.end])
             .iter()
-            .any(|(_, w)| CAST_LINTS.contains(w))
+            .any(|(_, w)| lints.contains(w))
             || tests.iter().any(|&(s, e)| s <= a.start && a.start < e)
         {
             return false;
@@ -264,7 +276,7 @@ fn suppresses_casts_widely(source: &str) -> bool {
 fn cast_failures(files: &[(String, String)], listed: &[&str]) -> Vec<String> {
     let wide: BTreeSet<&str> = files
         .iter()
-        .filter(|(path, text)| !is_test_path(path) && suppresses_casts_widely(text))
+        .filter(|(path, text)| !is_test_path(path) && suppresses_widely(text, &CAST_LINTS))
         .map(|(path, _)| path.as_str())
         .collect();
     let listed: BTreeSet<&str> = listed.iter().copied().collect();
@@ -323,6 +335,135 @@ fn an_unlisted_crate_roots_cast_expect_is_found() {
     assert_eq!(
         named,
         ["a/src/lib.rs", "b/src/lib.rs", "c/src/lib.rs"],
+        "{failures:#?}"
+    );
+}
+
+/// The clippy lints that hold non-test code: no `unwrap`, no print, no
+/// `dbg!`, no `Debug` in a format string, no float `==`, no panic in a
+/// function that returns a `Result`, an `# Errors` section on a public
+/// one, no must-use value dropped by `let _`, and no placeholder.
+const NON_TEST_LINTS: [&str; 11] = [
+    "unwrap_used",
+    "print_stdout",
+    "print_stderr",
+    "dbg_macro",
+    "use_debug",
+    "float_cmp",
+    "panic_in_result_fn",
+    "missing_errors_doc",
+    "let_underscore_must_use",
+    "todo",
+    "unimplemented",
+];
+
+/// The `clippy.toml` keys that leave a `#[test]` and a `#[cfg(test)]`
+/// module their unwraps, prints, `dbg!`s and panics.
+const TEST_KEYS: [&str; 4] = [
+    "allow-unwrap-in-tests",
+    "allow-print-in-tests",
+    "allow-dbg-in-tests",
+    "allow-panic-in-tests",
+];
+
+/// The files outside test code that suppress [`NON_TEST_LINTS`] over a
+/// module, in path order: test support a feature gates into a test build.
+const TEST_SUPPORT: &[&str] = &["mcscf/gpu/src/testing/mod.rs"];
+
+/// The [`TEST_KEYS`] that `config` does not set to `true`.
+fn test_keys_missing(config: &toml::Table) -> Vec<&'static str> {
+    TEST_KEYS
+        .into_iter()
+        .filter(|key| config.get(*key).and_then(toml::Value::as_bool) != Some(true))
+        .collect()
+}
+
+/// Each file of `files` (a path from the root and its text) outside test
+/// code and `listed` that suppresses one of [`NON_TEST_LINTS`] over a
+/// crate or module, and each of `listed` that does not.
+fn non_test_failures(files: &[(String, String)], listed: &[&str]) -> Vec<String> {
+    let wide: BTreeSet<&str> = files
+        .iter()
+        .filter(|(path, text)| !is_test_path(path) && suppresses_widely(text, &NON_TEST_LINTS))
+        .map(|(path, _)| path.as_str())
+        .collect();
+    let listed: BTreeSet<&str> = listed.iter().copied().collect();
+    let unlisted = wide.difference(&listed).map(|p| {
+        format!("{p} suppresses a non-test lint over a crate or module: fix its sites instead")
+    });
+    let done = listed
+        .difference(&wide)
+        .map(|p| format!("{p} suppresses no non-test lint widely: drop it from TEST_SUPPORT"));
+    unlisted.chain(done).collect()
+}
+
+/// The workspace denies the non-test lints, every `clippy.toml` sets the
+/// four `-in-tests` keys, and only test code and the listed test support
+/// suppress a lint widely.
+#[test]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
+fn the_non_test_lints_are_denied_and_test_code_alone_is_left_out() {
+    let manifest = toml_at("Cargo.toml");
+    for lint in NON_TEST_LINTS {
+        let level = manifest["workspace"]["lints"]["clippy"].get(lint);
+        let level = level.and_then(toml::Value::as_str);
+        assert_eq!(level, Some("deny"), "the workspace's clippy::{lint}");
+    }
+    let files = clippy_tomls();
+    assert!(files.len() > STEP_CRATES.len(), "clippy.tomls: {files:?}");
+    for file in files {
+        let missing = test_keys_missing(&toml_at(&file));
+        assert!(
+            missing.is_empty(),
+            "{file} does not set {missing:?} to true"
+        );
+    }
+    assert!(TEST_SUPPORT.is_sorted(), "in path order");
+    let failures = non_test_failures(&workspace_sources(), TEST_SUPPORT);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The negative control: a `clippy.toml` that lacks a key, or sets one to
+/// `false`, is found, and so are an unlisted module's `#[expect]` and a
+/// listed file without one; a test's file and a statement's are not.
+#[test]
+fn a_clippy_toml_without_a_test_key_and_an_unlisted_expect_are_found() {
+    let all = "allow-unwrap-in-tests = true\nallow-print-in-tests = true\n\
+               allow-dbg-in-tests = true\nallow-panic-in-tests = true\n";
+    let parsed = |text: &str| {
+        text.parse::<toml::Table>()
+            .expect("the planted TOML parses")
+    };
+    let none = test_keys_missing(&parsed(all));
+    assert!(none.is_empty(), "all four set: {none:?}");
+    for key in TEST_KEYS {
+        let without: String = all
+            .lines()
+            .filter(|l| !l.starts_with(key))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(test_keys_missing(&parsed(&without)), [key], "left out");
+        let off = all.replace(&format!("{key} = true"), &format!("{key} = false"));
+        assert_eq!(test_keys_missing(&parsed(&off)), [key], "set to false");
+    }
+    let expect = r#"[expect(clippy::unwrap_used, reason = "r")]"#;
+    let file = |path: &str, text: String| (path.to_owned(), text);
+    let files = [
+        file("a/src/lib.rs", format!("//! A.\n#!{expect}\nfn f() {{}}\n")),
+        file("b/src/lib.rs", format!("#{expect}\npub mod testing;\n")),
+        file("c/src/testing.rs", "fn f() {}\n".to_owned()),
+        file("d/src/testing.rs", format!("#!{expect}\n")),
+        file("e/src/lib.rs", format!("#{expect}\nfn f() {{}}\n")),
+        file("e/tests/host.rs", format!("#!{expect}\n")),
+    ];
+    let failures = non_test_failures(&files, &["c/src/testing.rs", "d/src/testing.rs"]);
+    let named: Vec<&str> = failures
+        .iter()
+        .filter_map(|f| f.split(' ').next())
+        .collect();
+    assert_eq!(
+        named,
+        ["a/src/lib.rs", "b/src/lib.rs", "c/src/testing.rs"],
         "{failures:#?}"
     );
 }

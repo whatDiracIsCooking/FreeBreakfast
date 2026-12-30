@@ -226,6 +226,10 @@ impl<'a> Loop<'a> {
         clippy::too_many_lines,
         reason = "the loop's state is this function's locals, which every turn's branch reads and writes"
     )]
+    #[expect(
+        clippy::float_cmp,
+        reason = "whether the lowest trial is the last one, the same stored number"
+    )]
     pub fn run<F>(
         self,
         held: &mut Held<'_>,

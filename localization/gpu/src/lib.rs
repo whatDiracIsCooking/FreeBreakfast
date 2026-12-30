@@ -263,6 +263,9 @@ where
 /// [`localize_block`] over the populations of `over`'s `C_IAO` (`m_min ×
 /// m`, a function per function of its basis, orthonormal) where it is
 /// given, the IBOs, and over Mulliken's in `basis` where it is not.
+///
+/// # Errors
+/// [`localize_block`]'s.
 #[expect(clippy::too_many_arguments, reason = "localize_block's, and the IAOs")]
 #[requires(le!(block.n * block.m, c_host.len()), "localize_over: c_host holds n × m")]
 #[requires(le!(block.n * block.m, block.c.len()), "localize_over: c holds n × m")]

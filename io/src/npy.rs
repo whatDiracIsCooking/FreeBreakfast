@@ -74,6 +74,7 @@ pub struct NpyArray {
 /// dimensions, the empty shape (a NumPy scalar) counting one:
 /// `element_count`.
 ///
+/// # Errors
 /// An overflowing product is an [`ErrorKind::InvalidConfig`] error: such a
 /// shape cannot describe a real in-memory array.
 pub fn element_count(shape: &[usize]) -> Result<usize> {
@@ -210,6 +211,7 @@ fn header_fields(header: &[u8]) -> Result<(bool, Vec<usize>, usize)> {
 
 /// Parse a `.npy` document from its bytes: `parse_npy`.
 ///
+/// # Errors
 /// Every refusal is an [`ErrorKind::Io`] error but an overflowing shape's,
 /// [`ErrorKind::InvalidConfig`]; the module doc lists them.
 pub fn parse_npy(npy_bytes: &[u8]) -> Result<NpyArray> {
@@ -242,8 +244,11 @@ pub fn parse_npy(npy_bytes: &[u8]) -> Result<NpyArray> {
     Ok(NpyArray { shape, data })
 }
 
-/// Read the `.npy` file at `path` through [`parse_npy`]: `read_npy`. A file
-/// that cannot be read is an [`ErrorKind::Io`] error naming it.
+/// Read the `.npy` file at `path` through [`parse_npy`]: `read_npy`.
+///
+/// # Errors
+/// A file that cannot be read is an [`ErrorKind::Io`] error naming it;
+/// [`parse_npy`]'s otherwise.
 pub fn read_npy(path: &Path) -> Result<NpyArray> {
     let bytes = std::fs::read(path)
         .map_err(|e| Error::io(format!("cannot open '{}': {e}", path.display())))?;
@@ -256,6 +261,7 @@ pub fn read_npy(path: &Path) -> Result<NpyArray> {
 /// [`read_npy`] can still refuse for its length. For a check before the
 /// data is wanted, as a planner makes one.
 ///
+/// # Errors
 /// The header's refusals are [`parse_npy`]'s, of the same kinds; every one,
 /// and a file that cannot be read, names `path`.
 pub fn read_npy_shape(path: &Path) -> Result<Vec<usize>> {
@@ -291,6 +297,7 @@ pub fn read_npy_shape(path: &Path) -> Result<Vec<usize>> {
 /// streamed through a small stack buffer, a C-order one placed element by
 /// element at its column-major offset.
 ///
+/// # Errors
 /// The header's refusals are [`parse_npy`]'s, of the same kinds, and a
 /// file whose shape is not `shape`, or whose payload is shorter than it,
 /// is refused too: each names `path`, a shape refused as
@@ -304,8 +311,10 @@ pub fn read_npy_into(path: &Path, shape: &[usize], out: &mut [f64]) -> Status {
 ///
 /// A C-order payload is copied as it is, a Fortran-order one placed element
 /// by element at its row-major offset. The pair of [`write_npy_c`], for
-/// an array whose home is row-major (B's slab, `b.npy`). The same
-/// refusals.
+/// an array whose home is row-major (B's slab, `b.npy`).
+///
+/// # Errors
+/// [`read_npy_into`]'s.
 pub fn read_npy_c_into(path: &Path, shape: &[usize], out: &mut [f64]) -> Status {
     read_into(path, shape, out, false)
 }
@@ -320,6 +329,7 @@ pub fn read_npy_c_into(path: &Path, shape: &[usize], out: &mut [f64]) -> Status 
 /// and the upper ones skipped, so no square copy is held. For a load into
 /// the buffer the build fills (`docs/step_files.md`, "Loading").
 ///
+/// # Errors
 /// [`read_npy_into`]'s refusals, of the same kinds, against the shape
 /// `[n, n]`; an `out` that is not `n (n + 1) / 2` long is
 /// [`ErrorKind::InvalidConfig`].
@@ -512,6 +522,7 @@ fn layouts_differ(shape: &[usize]) -> bool {
 /// multiple of 64 bytes. [`npy_to_bytes`] is this followed by
 /// the payload, so a writer that streams the payload emits the same file.
 ///
+/// # Errors
 /// An overflowing element count, or a header past the 16-bit length field,
 /// is an [`ErrorKind::InvalidConfig`] error.
 pub fn npy_header(shape: &[usize]) -> Result<Vec<u8>> {
@@ -547,6 +558,7 @@ fn header_of(shape: &[usize], fortran: bool) -> Result<Vec<u8>> {
 
 /// Serialize `array` to `.npy` bytes: `npy_to_bytes`.
 ///
+/// # Errors
 /// A shape whose element count disagrees with `data.len()`, or overflows,
 /// is an [`ErrorKind::InvalidConfig`] error naming the shape.
 pub fn npy_to_bytes(array: &NpyArray) -> Result<Vec<u8>> {
@@ -582,8 +594,12 @@ fn checked_header(shape: &[usize], len: usize, fortran: bool) -> Result<Vec<u8>>
 /// written through a buffer under a temporary name beside `path`,
 /// `<name>.tmp`, then renamed over `path`, so `path` never names a
 /// half-written file; there is no fsync (`docs/step_files.md`,
-/// "Writing"). A file that cannot be written is an [`ErrorKind::Io`]
-/// error naming it, and leaves `path` as it was.
+/// "Writing").
+///
+/// # Errors
+/// A shape that disagrees with the data or overflows is
+/// [`ErrorKind::InvalidConfig`]. A file that cannot be written is an
+/// [`ErrorKind::Io`] error naming it, and leaves `path` as it was.
 pub fn write_npy(path: &Path, shape: &[usize], data: &[f64]) -> Status {
     write_payload(path, shape, data, layouts_differ(shape))
 }
@@ -594,7 +610,10 @@ pub fn write_npy(path: &Path, shape: &[usize], data: &[f64]) -> Status {
 ///
 /// For an array whose home is row-major (B's slab,
 /// `b.npy`), written as it is with no reordering; [`read_npy_c_into`]
-/// reads it back. The same refusals, and the same temporary name.
+/// reads it back, and the temporary name is the same.
+///
+/// # Errors
+/// [`write_npy`]'s.
 pub fn write_npy_c(path: &Path, shape: &[usize], data: &[f64]) -> Status {
     write_payload(path, shape, data, false)
 }

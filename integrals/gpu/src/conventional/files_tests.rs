@@ -26,6 +26,8 @@
 //!   two GPUs the fragments' host sum is the reduce's, not asked to be
 //!   bitwise (`docs/conventional_eri.md`, "The pass"), so it is held to
 //!   1e-14 of the largest element, a few roundings of each element's sum.
+
+#![expect(clippy::let_underscore_must_use, reason = "a test module")]
 #![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 #![expect(
     clippy::disallowed_methods,

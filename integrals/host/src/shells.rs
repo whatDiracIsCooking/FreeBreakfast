@@ -212,6 +212,10 @@ pub(crate) struct Center {
 
 /// The shells of `data` grouped into [`Center`]s, in order, of a basis of
 /// `n` spherical functions.
+#[expect(
+    clippy::float_cmp,
+    reason = "one atom's shells carry the same stored center, bit for bit"
+)]
 pub(crate) fn centers(data: &[ShellData], n: usize) -> Vec<Center> {
     let mut out: Vec<Center> = Vec::new();
     for (index, shell) in data.iter().enumerate() {

@@ -169,6 +169,24 @@ cast_sign_loss = "deny"
 # not yet converted carries a crate-root #![expect], and
 # doc_check/tests/lint_config.rs holds the list of them, which only shrinks.
 too_long_first_doc_paragraph = "deny"
+# What non-test code never does (docs/style.md, "What non-test code never
+# does"): an unwrap states why it cannot fail, as an expect; a library
+# prints nothing; a float is not compared with `==` unsaid; a function that
+# returns a Result does not panic, and its doc says which errors it returns;
+# no must-use value is dropped unsaid; no value is printed by its Debug
+# form; and no placeholder is left. clippy.toml's four -in-tests keys leave
+# test code its unwraps, prints and panics.
+unwrap_used = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+dbg_macro = "deny"
+use_debug = "deny"
+float_cmp = "deny"
+panic_in_result_fn = "deny"
+missing_errors_doc = "deny"
+let_underscore_must_use = "deny"
+todo = "deny"
+unimplemented = "deny"
 
 # A release build aborts on a panic; dev and test unwind, which
 # #[should_panic] needs (docs/diagnostics.md, "Panics and profiles"). Cargo

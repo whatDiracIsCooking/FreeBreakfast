@@ -5,6 +5,11 @@
 //! so one graph serves every case. The allocation record is installed, so
 //! the wrapper watches every body and measures each execute.
 
+#![expect(
+    clippy::float_cmp,
+    clippy::panic_in_result_fn,
+    reason = "a test module"
+)]
 #![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 
 use std::panic::AssertUnwindSafe;

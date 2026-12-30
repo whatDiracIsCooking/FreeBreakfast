@@ -41,6 +41,7 @@ pub fn debug_ensures_probe() -> u32 {
 }
 
 #[cfg(all(test, debug_assertions))]
+#[expect(clippy::let_underscore_must_use, reason = "a test module")]
 mod tests {
     use super::{debug_ensures_probe, test_ensures_probe};
 

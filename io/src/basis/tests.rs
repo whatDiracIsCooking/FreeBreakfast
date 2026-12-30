@@ -6,6 +6,7 @@
 //! every `data/basis/*.json` and `data/aux_basis/*.json` in its table. Unit
 //! tests, so the tables stay private.
 
+#![expect(clippy::let_underscore_must_use, reason = "a test module")]
 #![expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 
 use std::path::PathBuf;

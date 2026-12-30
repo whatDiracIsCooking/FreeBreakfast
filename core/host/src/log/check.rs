@@ -47,6 +47,10 @@ pub fn failed(operands: &[(&str, &dyn Debug)]) -> bool {
         .collect::<Vec<_>>()
         .join(", ");
     // A thread being torn down has no slot left; its panic loses the values.
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "a thread being torn down has no slot left: its panic loses the values"
+    )]
     let _ = FAILED.try_with(|f| f.replace(Some(values)));
     false
 }

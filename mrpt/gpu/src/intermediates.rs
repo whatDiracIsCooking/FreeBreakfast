@@ -149,6 +149,10 @@ impl Drop for Lowerings {
     fn drop(&mut self) {
         // `try_*`: neither a thread's teardown nor a lowering's borrow,
         // when a panic unwinds through it, may turn a drop into a panic.
+        #[expect(
+            clippy::let_underscore_must_use,
+            reason = "a drop may not panic: a cell gone or borrowed keeps what it holds"
+        )]
         let _ = LOWERED.try_with(|kept| {
             kept.try_borrow_mut()
                 .map(|mut kept| std::mem::take(&mut *kept))

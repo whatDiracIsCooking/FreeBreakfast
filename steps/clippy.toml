@@ -3,6 +3,14 @@ too-many-lines-threshold = 100
 too-many-arguments-threshold = 7
 type-complexity-threshold = 250
 
+# What the non-test lints leave to test code (docs/style.md, "What non-test
+# code never does"): a test unwraps, prints and panics. Every clippy.toml
+# states the four keys (doc_check's lint_config.rs).
+allow-unwrap-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+allow-panic-in-tests = true
+
 # fb-steps' own clippy.toml, which clippy reads in place of clippy.toml
 # for this package: clippy.toml's whole list (doc_check's
 # lint_config.rs keeps this a superset of it), and the plain heap's growers

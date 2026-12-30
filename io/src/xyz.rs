@@ -34,6 +34,7 @@ use fb_core::types::Double3;
 /// `multiplicity`, its positions converted from Angstrom to bohr:
 /// `parse_xyz`.
 ///
+/// # Errors
 /// Every refusal is an [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io)
 /// error (the module doc lists them), so a [`Molecule`], which aborts on no
 /// atoms, is built only from a count of at least one that the atom lines
@@ -110,8 +111,12 @@ pub fn parse_xyz(text: &str, charge: i32, multiplicity: i32) -> Result<Molecule>
 }
 
 /// Read the XYZ file at `path` into a [`Molecule`] through [`parse_xyz`]:
-/// `read_xyz`. A file that cannot be read is an
-/// [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io) error naming it.
+/// `read_xyz`.
+///
+/// # Errors
+/// A file that cannot be read is an
+/// [`ErrorKind::Io`](fb_core::error_handling::ErrorKind::Io) error naming
+/// it; [`parse_xyz`]'s otherwise.
 pub fn read_xyz(path: &Path, charge: i32, multiplicity: i32) -> Result<Molecule> {
     let text = std::fs::read_to_string(path)
         .map_err(|e| Error::io(format!("cannot open '{}': {e}", path.display())))?;

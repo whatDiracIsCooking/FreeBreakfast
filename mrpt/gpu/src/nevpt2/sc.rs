@@ -658,7 +658,10 @@ pub fn class_energy_into<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ///
 /// `into` is its [`perturbers`] long, in [`ClassEnergy::amplitudes`]'
 /// order (the module's "A transition entry"); none for Sijrs. Its scratch
-/// and host end are [`class_energy_into`]'s, and so are its errors.
+/// and host end are [`class_energy_into`]'s.
+///
+/// # Errors
+/// [`class_energy_into`]'s.
 ///
 /// # Panics
 /// [`class_energy`]'s.
@@ -1196,6 +1199,10 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
     /// and ⟨Y, Y⟩ two gemm dots into `scratch`, Srs's Y permuted there
     /// first.
     #[track_caller]
+    #[expect(
+        clippy::float_cmp,
+        reason = "a rounded count is a whole number, compared exactly"
+    )]
     fn eta(
         &mut self,
         class: Class,

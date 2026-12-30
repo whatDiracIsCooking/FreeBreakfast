@@ -1240,6 +1240,10 @@ impl Tenants<'_> {
         reason = "the active space, then each sign's RDMs, Fock and walk"
     )]
     #[track_caller]
+    #[expect(
+        clippy::panic_in_result_fn,
+        reason = "spans laid out without the orbitals are a caller's bug, and no outcome of the pass"
+    )]
     pub fn transition(
         &mut self,
         manager: &EriManager,

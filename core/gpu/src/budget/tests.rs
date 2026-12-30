@@ -8,6 +8,11 @@
 //! 4, 3, 2, 6 and 1 MiB, and no lock: the holders of one lock overlap in
 //! scratch, so a lock the five took would order every pair.
 
+#![expect(
+    clippy::float_cmp,
+    clippy::let_underscore_must_use,
+    reason = "a test module"
+)]
 #![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 
 use super::*;

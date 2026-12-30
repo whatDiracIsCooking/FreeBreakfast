@@ -488,6 +488,12 @@ pub fn holds_unsafe(source: &str) -> bool {
         .any(|word| word == "unsafe")
 }
 
+/// The text of the file at `path`; a file that cannot be read fails the
+/// test that asked, naming it.
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
 /// The workspace root: the repository's, where the workspace manifest is.
 #[must_use]
 pub fn workspace_root() -> PathBuf {
@@ -507,9 +513,9 @@ pub fn workspace_root() -> PathBuf {
 pub fn workspace_members() -> Vec<PathBuf> {
     let root = workspace_root();
     let manifest: toml::Table = std::fs::read_to_string(root.join("Cargo.toml"))
-        .unwrap()
+        .unwrap_or_else(|e| panic!("Cargo.toml: {e}"))
         .parse()
-        .unwrap();
+        .unwrap_or_else(|e| panic!("Cargo.toml: {e}"));
     let members: Vec<PathBuf> = manifest
         .get("workspace")
         .and_then(|w| w.get("members"))
@@ -578,7 +584,7 @@ pub fn workspace_sources() -> Vec<(String, String)> {
     files
         .into_iter()
         .map(|f| {
-            let text = std::fs::read_to_string(&f).unwrap();
+            let text = read(&f);
             let name = f.strip_prefix(&root).unwrap_or(&f).display().to_string();
             (name, text)
         })
@@ -600,7 +606,7 @@ pub fn split_doc(name: &str) -> Vec<(String, String)> {
     std::iter::once(root.join(format!("docs/{name}.md")))
         .chain(areas)
         .map(|f| {
-            let text = std::fs::read_to_string(&f).unwrap();
+            let text = read(&f);
             let path = f.strip_prefix(&root).unwrap_or(&f).display().to_string();
             (path, text)
         })
@@ -631,7 +637,9 @@ pub fn files_under(path: &Path, extensions: &[&str], out: &mut BTreeSet<PathBuf>
         return;
     };
     for e in entries {
-        let p = e.unwrap().path();
+        let p = e
+            .unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+            .path();
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let skipped = name == "target" || name.starts_with("build-") || name.starts_with('.');
         if !p.is_dir() || !skipped {

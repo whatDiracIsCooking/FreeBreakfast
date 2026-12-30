@@ -467,7 +467,7 @@ pub(crate) mod tests {
     //! - each canonical virtual's `t_val` at `2e-10`, and each LIVVO's
     //!   populations by angular momentum at the populations' bar and its
     //!   bond reading exactly (`livvo_extras_match`).
-
+    #![expect(clippy::panic_in_result_fn, reason = "a test module")]
     #![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
     #![expect(
         clippy::disallowed_methods,

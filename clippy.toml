@@ -5,6 +5,14 @@ too-many-lines-threshold = 100
 too-many-arguments-threshold = 7
 type-complexity-threshold = 250
 
+# What the non-test lints leave to test code (docs/style.md, "What non-test
+# code never does"): a test unwraps, prints and panics. Every clippy.toml
+# states the four keys (doc_check's lint_config.rs).
+allow-unwrap-in-tests = true
+allow-print-in-tests = true
+allow-dbg-in-tests = true
+allow-panic-in-tests = true
+
 # Spawning belongs to rustflow's executor and to an all-GPU step's fan-out:
 # core/gpu/src/flow/fan_out.rs is the module with the allow (docs/programming_model.md, "Capabilities are enforced by
 # lints"). rustflow's executor spawns its own workers, out of clippy's sight;

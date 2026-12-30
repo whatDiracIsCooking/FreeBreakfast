@@ -55,6 +55,10 @@ fn beside(cut: &Cut, (q, n): (usize, usize), s: usize) -> u64 {
 /// 64-byte boundary.
 fn densities_bytes(cut: &Cut, p: &store::Phases) -> u64 {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
+    #[expect(
+        clippy::let_underscore_must_use,
+        reason = "only the layouts' byte counts are wanted, not the spans"
+    )]
     let _ = store::layout(cut, p, (&mut device, &mut pinned));
     (device.bytes() as u64).next_multiple_of(64)
 }

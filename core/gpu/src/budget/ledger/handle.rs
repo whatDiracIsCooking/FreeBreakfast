@@ -340,6 +340,10 @@ impl Budget<'_> {
             } else {
                 HeapBuf(Box::default())
             };
+            #[expect(
+                clippy::let_underscore_must_use,
+                reason = "the cell is set once: one already filled keeps its buffer"
+            )]
             let _ = cell.set(Filled {
                 buf,
                 ranges: ranges.to_vec(),

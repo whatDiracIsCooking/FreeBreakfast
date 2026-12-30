@@ -949,6 +949,10 @@ fn end_capture(stream: &Stream) -> Result<wwr_sys::wwr_graph> {
     match ended {
         Err(e) => {
             if !graph.is_null() {
+                #[expect(
+                    clippy::let_underscore_must_use,
+                    reason = "the failed end is the error returned; a failed destroy adds nothing to it"
+                )]
                 // SAFETY: the graph the failed end wrote, destroyed once.
                 let _ = runtime_status("wwr_graph_destroy", || unsafe {
                     wwr_sys::wwr_graph_destroy(graph)
