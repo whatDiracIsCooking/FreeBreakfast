@@ -30,6 +30,8 @@ use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
+mod body;
+
 /// The response part's terms' names, as [`Mp2HessianResponseOutput::terms`] orders them.
 const RESPONSE_TERMS: [&str; 8] = [
     "first_order_y",
@@ -290,52 +292,7 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         _streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
-        let shared = view.shared();
-        let dims = &shared.dims;
-        let Some((nf, a, v)) = orbitals(&shared.config, dims) else {
-            return Err(Error::config(format!(
-                "the {} step runs with [mp2]",
-                Self::NAME
-            )));
-        };
-        let aux = aux_basis::<Self>(shared)?;
-        let scf = view.read(ScfStep);
-        let overlap = view.read(OverlapStep);
-        let shell = view.read(HessianShellStep);
-        let response = view.read(HessianResponseStep);
-        let density = view.read(Mp2DensityStep);
-        let relaxed = view.read(Mp2ResponseStep);
-        let amplitudes = view.read(Mp2HessianAmplitudesStep);
-        let manager = view.read(EriStep);
-        let manager = manager.fitted()?;
-        hessian::response_part(
-            manager,
-            (&dims.eri, &shared.basis, aux),
-            shared.host_pool(),
-            held,
-            scratch,
-            ((nf, a, v), out.atoms),
-            &hessian::ResponseInputs {
-                eps: scf.epsilon(),
-                c_device: scf.c_device(),
-                d_device: scf.d_device(),
-                s: overlap.s(),
-                metric_first: shell.metric_first(),
-                u: response.u(),
-                frozen_active: response.frozen_active(),
-                stacks: response.stacks(),
-                field: response.field(),
-                gamma: density.gamma(),
-                p_mo: relaxed.p_mo(),
-                w_ao: relaxed.w_ao(),
-                g_ao: relaxed.g_ao(),
-                p_ij: amplitudes.p_ij(),
-                p_ab: amplitudes.p_ab(),
-                y: amplitudes.y(),
-                rotated: amplitudes.rotated(),
-            },
-            &mut out.b,
-        )?;
+        body::compute(out, view, held, scratch)?;
         sum(out);
         Ok(())
     }
