@@ -15,13 +15,16 @@
 //!   symmetry zeros stay zero (`nevpt2_uniform_hvp_device.rs`'s raised
 //!   floor's lines at one root).
 //! - **(c) ⟨a, H a⟩ against the second difference of the class energy**
-//!   along a, the five-point stencil at `STEP`, within 1e-6 of ⟨a, H a⟩'s
-//!   largest term: the stencil's truncation `h⁴ f⁽⁶⁾ / 90` and its
-//!   rounding `~ 16 ε |f| / (3 h²)` are both under it at that step
-//!   (`nevpt2_uniform_hvp_device.rs`'s analysis at its raised floor, at
-//!   the same point and terms of the same size); the run prints the miss
-//!   at 2h beside it and asserts the dropped
-//!   counts constant over the stencil.
+//!   along a, the five-point stencil at `STEP`, committed
+//!   (`nevpt2_pc_hvp_turning_device_fd.json`, the generator below;
+//!   `docs/testing.md`, "Finite-difference references are generated, not
+//!   recomputed"), within 1e-6 of ⟨a, H a⟩'s largest term: the stencil's
+//!   truncation `h⁴ f⁽⁶⁾ / 90` and its rounding `~ 16 ε |f| / (3 h²)` are
+//!   both under it at that step (`nevpt2_uniform_hvp_device.rs`'s analysis
+//!   at its raised floor, at the same point and terms of the same size);
+//!   the generator writes nothing unless the dropped counts are constant
+//!   over the stencil. The guard is the class energy at the undisplaced
+//!   point against the reference's copy.
 //!
 //! The difference is of `pc::class_energies`, the function the product
 //! differentiates. The uniform walk at one root is not a reference here:
@@ -34,6 +37,8 @@
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
+
+use std::collections::BTreeMap;
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
@@ -59,6 +64,17 @@ const FLOOR: f64 = 2e-3;
 /// The second difference's step (`nevpt2_uniform_hvp_device.rs`'s
 /// `RAISED_STEP`).
 const STEP: f64 = 2e-4;
+const TEST: &str = "nevpt2_pc_hvp_turning_device";
+/// What the reference was taken at: the step, no random Γ, and the two
+/// lines' seeds.
+const TAKEN: fd::Taken = fd::Taken {
+    h: STEP,
+    seed: 0,
+    directions: [SEED, SEED + 1],
+};
+/// The guard: the class energy at the undisplaced point
+/// (`nevpt2_pc_hvp_walk_device.rs`'s bar, its raised floor this one).
+const GUARD: f64 = 1e-12;
 /// ⟨a, H b⟩ against ⟨b, H a⟩, of the largest term on either side.
 const SYMMETRY: f64 = 1e-10;
 /// ⟨a, H a⟩ against the second difference, of its largest term.
@@ -272,30 +288,12 @@ fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_
         OnCard::new(&budget, gpu.stream(), &c, &a),
         OnCard::new(&budget, gpu.stream(), &c, &b),
     );
-    // The line's five points at a step, at h and 2h.
-    let stencil = |step: f64| -> Vec<ClassEnergies> {
-        [-2.0, -1.0, 0.0, 1.0, 2.0]
-            .iter()
-            .map(|&k| forward(&budget, &gpu, &c, &at.moved(&a, k * step)))
-            .collect()
-    };
-    let (narrow, wide) = (stencil(STEP), stencil(2.0 * STEP));
+    let base = forward(&budget, &gpu, &c, &at);
     for class in SOLVED {
         let k = Class::ALL.iter().position(|&x| x == class).unwrap();
-        let dropped = narrow[2].classes[k].dropped;
-        assert!(
-            narrow
-                .iter()
-                .chain(&wide)
-                .all(|e| e.classes[k].dropped == dropped),
-            "{class:?}: a point of the stencil drops other than the base's {dropped} modes"
-        );
-        let second = |v: &[ClassEnergies], h: f64| {
-            let f: Vec<f64> = v.iter().map(|e| e.classes[k].energy).collect();
-            // Over (12 h) h, not SECOND_5's 12 h²: kept for its rounding.
-            (-f[0] + 16.0 * f[1] - 30.0 * f[2] + 16.0 * f[3] - f[4]) / (12.0 * h * h)
-        };
-        let (diff, diff_wide) = (second(&narrow, STEP), second(&wide, 2.0 * STEP));
+        let reference = fd::read(TEST, &TAKEN, &format!("{class:?}"));
+        fd::guard(TEST, &reference, &[base.classes[k].energy], GUARD);
+        let diff = reference.difference[0][0];
         let (held, mats) = base_walk(&budget, &gpu, (&c, class), (&card, &at));
         let run = |on: &OnCard, d: &Point| {
             product(
@@ -316,7 +314,7 @@ fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_
         );
         let scale = max_abs(&ab).max(max_abs(&ba));
         let skew = (ab_sum - ba_sum).abs();
-        let (off, off_wide) = ((aa_sum - diff).abs(), (aa_sum - diff_wide).abs());
+        let off = (aa_sum - diff).abs();
         let d = held.sigma.len();
         let nd = d - held.lambda.len();
         let margins = if nd > 0 {
@@ -332,10 +330,9 @@ fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_
         eprintln!(
             "{class:?}: ⟨a, H b⟩ {ab_sum:.12e}, ⟨b, H a⟩ {ba_sum:.12e}, skew {:.1e} of the \
              largest term {scale:.1e}; ⟨a, H a⟩ {aa_sum:.12e}, second difference {diff:.12e}, \
-             off {:.1e} (at 2h {:.1e}) of the largest term {:.1e}; {} of {d} kept{margins}",
+             off {:.1e} of the largest term {:.1e}; {} of {d} kept{margins}",
             skew / scale,
             off / max_abs(&aa),
-            off_wide / max_abs(&aa),
             max_abs(&aa),
             held.lambda.len(),
         );
@@ -351,4 +348,52 @@ fn the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_
             max_abs(&aa)
         );
     }
+}
+
+/// The generator: every solved class's second difference of the class
+/// energy along the first line, and the energy at the point.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (c, at) = load(CASE);
+    let at = root_0(&at);
+    let a = line(SEED, &at);
+    // The line's five points.
+    let stencil: Vec<ClassEnergies> = [-2.0, -1.0, 0.0, 1.0, 2.0]
+        .iter()
+        .map(|&k| forward(&budget, &gpu, &c, &at.moved(&a, k * STEP)))
+        .collect();
+    let mut cases = BTreeMap::new();
+    for class in SOLVED {
+        let k = Class::ALL.iter().position(|&x| x == class).unwrap();
+        let dropped = stencil[2].classes[k].dropped;
+        assert!(
+            stencil.iter().all(|e| e.classes[k].dropped == dropped),
+            "{class:?}: a point of the stencil drops other than the base's {dropped} modes"
+        );
+        let f: Vec<f64> = stencil.iter().map(|e| e.classes[k].energy).collect();
+        let h = STEP;
+        // Over (12 h) h, not SECOND_5's 12 h²: kept for its rounding.
+        let second = (-f[0] + 16.0 * f[1] - 30.0 * f[2] + 16.0 * f[3] - f[4]) / (12.0 * h * h);
+        println!(
+            "{class:?}: E {:e}, second difference {second:.12e}, {dropped} dropped",
+            f[2]
+        );
+        cases.insert(
+            format!("{class:?}"),
+            fd::Case {
+                value: vec![f[2]],
+                difference: vec![vec![second]],
+            },
+        );
+    }
+    fd::write(TEST, &TAKEN, &cases);
 }

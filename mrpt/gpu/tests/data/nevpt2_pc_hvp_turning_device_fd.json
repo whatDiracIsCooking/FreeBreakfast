@@ -1,0 +1,85 @@
+{
+  "cases": {
+    "Si": {
+      "difference": [
+        [
+          -1.8611073125832907
+        ]
+      ],
+      "value": [
+        -0.0025821363101472096
+      ]
+    },
+    "Sij": {
+      "difference": [
+        [
+          0.003311798162142987
+        ]
+      ],
+      "value": [
+        -0.0008204028995068807
+      ]
+    },
+    "Sijr": {
+      "difference": [
+        [
+          -0.0030597815925020805
+        ]
+      ],
+      "value": [
+        -0.0018842094234348965
+      ]
+    },
+    "Sir": {
+      "difference": [
+        [
+          -2.7307262719346417
+        ]
+      ],
+      "value": [
+        -0.008510453047092807
+      ]
+    },
+    "Sr": {
+      "difference": [
+        [
+          -2.3540548394954506
+        ]
+      ],
+      "value": [
+        -0.0027128161437751748
+      ]
+    },
+    "Srs": {
+      "difference": [
+        [
+          -0.0005007181240544288
+        ]
+      ],
+      "value": [
+        -0.000663968781058082
+      ]
+    },
+    "Srsi": {
+      "difference": [
+        [
+          -0.003646101954248084
+        ]
+      ],
+      "value": [
+        -0.0016270432586092314
+      ]
+    }
+  },
+  "directions": [
+    5172,
+    5173
+  ],
+  "h": 0.0002,
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mrpt --test device -- --include-ignored --exact nevpt2_pc_hvp_turning_device::writes_the_difference_references --test-threads=1",
+    "revision": "b97ec5d222b2-dirty"
+  },
+  "seed": 0
+}

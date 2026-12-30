@@ -37,21 +37,29 @@
 //!   relative to the largest term). Φ^SA's share is a polynomial of
 //!   degree three along the line, so the stencil is exact on it; E\[W\]'s
 //!   is the stencil's truncation `h⁴ A⁽⁵⁾ / 30` and rounding `~ ε |G| / h`
-//!   at `STEP`, the uniform E\[W\] test's step, and the run prints each
-//!   miss at 2h beside it. Every class's dropped count is the point's at
-//!   every stencil point (asserted).
+//!   at `STEP`, the uniform E\[W\] test's step. The differences are
+//!   committed (`nevpt2_qd_pc_uniform_hessian_product_device_fd.json`, the
+//!   generator below; `docs/testing.md`, "Finite-difference references are
+//!   generated, not recomputed"), written only where every class's dropped
+//!   count is the point's at every stencil point; the curvature is taken
+//!   at the point each run. The guard is G_a(0), each direction's, against
+//!   the reference's copy, within `GUARD` of the largest past the kept
+//!   modes' amplification, the symmetry's.
 //! - **The lifts**: one a direction, every class's t* reported (printed),
 //!   Sijrs's no lift, and nothing refused.
 //!
-//! The difference is taken in the case, one evaluation a stencil point on
-//! a STO-3G cation, seconds: nothing is displaced but the functional's
-//! parameters.
+//! The directions' own construction differences h's off-diagonal each
+//! run, four evaluations of the model space's h a seeded direction on a
+//! STO-3G cation: nothing is displaced but the functional's parameters,
+//! and no check compares against it.
 
 #![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
+
+use std::collections::BTreeMap;
 
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
@@ -101,6 +109,20 @@ const DIFFERENCE: f64 = 1e-7;
 /// The pairing's asymmetry from rounding, of its largest element, past
 /// the kept modes' amplification.
 const SYMMETRIC: f64 = 1e-12;
+const TEST: &str = "nevpt2_qd_pc_uniform_hessian_product_device";
+/// What the reference was taken at: the step, the point's seed, and z's
+/// seed and the first seeded direction's.
+const TAKEN: fd::Taken = fd::Taken {
+    h: STEP,
+    seed: SEED,
+    directions: [DIRECTIONS, DIRECTIONS + 30],
+};
+/// The reference's one case.
+const KEY: &str = "gradient";
+/// The guard: G_a(0) against the stored one, of the largest, past the
+/// kept modes' amplification (`nevpt2_pc_qd_hvp_device.rs`'s bar for the
+/// functional at the point).
+const GUARD: f64 = 1e-12;
 /// The seeded directions combined into the three taken.
 const SEEDED: usize = 6;
 
@@ -331,15 +353,35 @@ fn dot(x: &[f64], y: &[f64]) -> f64 {
 /// Slow: `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` is its fast representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the point, its directions, the product, the gradient along each and the checks, in order"
-)]
 fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
+    symmetric_and_the_difference_of_its_gradient(None);
+}
+
+/// The generator: the five-point difference of each G_a along each b, and
+/// G_a at the point.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let mut cases = BTreeMap::new();
+    symmetric_and_the_difference_of_its_gradient(Some(&mut cases));
+    fd::write(TEST, &TAKEN, &cases);
+}
+
+/// The module's checks; with `write`, the differences taken and left in
+/// it, without it, read from the committed reference and guarded.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the point, its directions, the product, the gradient along each and the checks, in order"
+)]
+fn symmetric_and_the_difference_of_its_gradient(write: Option<&mut BTreeMap<String, fd::Case>>) {
     fb_ci::check_library().unwrap();
     let books = ledger();
     let budget = books.budget("test");
@@ -728,10 +770,16 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
     let (point_elements, at_point) = gradient(&mut sigma, &h, &b, &c, &weights).unwrap();
     let point_dropped = dropped(&point_elements);
     let y0 = &at_point.2;
-    for (j, [hb, bb, cb, wb]) in combined.iter().enumerate() {
-        let along: Vec<Gradient> = [-2.0, -1.0, 1.0, 2.0, -4.0, 4.0]
-            .iter()
-            .map(|&s| {
+    let paired = |[ha, ba, ca, wa]: &[Vec<f64>; 4], s: &Gradient| -> f64 {
+        dot(ha, &s.0) + dot(ba, &s.1) + dot(ca, &s.2) + dot(wa, &s.3)
+    };
+    let here: Vec<f64> = combined.iter().map(|a| paired(a, &at_point)).collect();
+    // The five-point difference of G_a along b, at [b][a].
+    let differences: Vec<Vec<f64>> = if let Some(cases) = write {
+        let mut taken = Vec::new();
+        for (j, [hb, bb, cb, wb]) in combined.iter().enumerate() {
+            let mut along: Vec<Gradient> = Vec::new();
+            for s in [-2.0, -1.0, 1.0, 2.0] {
                 let t = s * STEP;
                 let (e, g) = gradient(
                     &mut sigma,
@@ -746,25 +794,39 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
                     point_dropped,
                     "direction {j}: the point at {t:e} drops other modes than the point"
                 );
-                g
-            })
-            .collect();
-        for (i, [ha, ba, ca, wa]) in combined.iter().enumerate() {
-            let g = |s: &Gradient| -> f64 {
-                dot(ha, &s.0) + dot(ba, &s.1) + dot(ca, &s.2) + dot(wa, &s.3)
+                along.push(g);
+            }
+            // `along`'s points at -2, -1, 1 and 2 steps.
+            let at = |k: i32| match k {
+                -2 => 0,
+                -1 => 1,
+                1 => 2,
+                _ => 3,
             };
-            // `along`'s points at -2, -1, 1 and 2 steps of `h`.
-            let five = |h: f64, [m2, m1, p1, p2]: [usize; 4]| {
-                FIRST_5.accumulate(h, |k| {
-                    [g(&along[match k {
-                        -2 => m2,
-                        -1 => m1,
-                        1 => p1,
-                        _ => p2,
-                    }])]
-                })[0]
-            };
-            let (fine, coarse) = (five(STEP, [0, 1, 2, 3]), five(2.0 * STEP, [4, 0, 3, 5]));
+            taken.push(
+                combined
+                    .iter()
+                    .map(|a| FIRST_5.accumulate(STEP, |k| [paired(a, &along[at(k)])])[0])
+                    .collect(),
+            );
+        }
+        cases.insert(
+            KEY.to_owned(),
+            fd::Case {
+                value: here,
+                difference: taken.clone(),
+            },
+        );
+        taken
+    } else {
+        let reference = fd::read(TEST, &TAKEN, KEY);
+        let bar = (GUARD + f64::EPSILON / kept) * max_abs(&here);
+        let moved_by = fd::guard(TEST, &reference, &here, bar);
+        println!("G_a(0): {here:?}; the guard moved {moved_by:.2e} of the bar {bar:.2e}");
+        reference.difference
+    };
+    for (j, [_, _, cb, _]) in combined.iter().enumerate() {
+        for (i, [_, _, ca, _]) in combined.iter().enumerate() {
             // ½ Σ_r ⟨{K_a, K_b} c_r, ȳ_r⟩, with ċ ⊥ every root.
             let curvature: f64 = (0..n)
                 .flat_map(|r| (0..n).map(move |s| (r, s)))
@@ -774,14 +836,13 @@ fn the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient() {
                     -0.5 * mix * dot(root(&c, s, n_det), root(y0, r, n_det))
                 })
                 .sum();
-            let (want, coarse) = (fine + curvature, coarse + curvature);
+            let want = differences[j][i] + curvature;
             let miss = (pairing[i][j] - want).abs();
             println!(
                 "⟨{i}, H {j}⟩ = {:.12e}: the difference {want:.12e} (curvature {curvature:.3e}), \
-                 off by {miss:.3e} ({:.3e} of the largest), at 2h by {:.3e}",
+                 off by {miss:.3e} ({:.3e} of the largest)",
                 pairing[i][j],
-                miss / top,
-                (pairing[i][j] - coarse).abs()
+                miss / top
             );
             assert!(
                 miss <= DIFFERENCE * top,

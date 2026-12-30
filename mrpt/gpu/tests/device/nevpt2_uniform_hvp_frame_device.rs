@@ -15,14 +15,18 @@
 //!   side's terms.
 //! - **(c) ⟨a, H a⟩ against the second difference of ⟨W̄, C⟩** along a
 //!   (`pc_effective_hamiltonian_uniform`'s class), the five-point stencil
-//!   at `STEP`, within 1e-6 of ⟨a, H a⟩'s largest term. Its truncation
+//!   at `STEP`, committed (`nevpt2_uniform_hvp_frame_device_fd.json`, the
+//!   generator below; `docs/testing.md`, "Finite-difference references are
+//!   generated, not recomputed"), within 1e-6 of ⟨a, H a⟩'s largest term.
+//!   Its truncation
 //!   `h⁴ f⁽⁶⁾ / 90` takes a factor `|ḣ| / g` for each order the frame's
 //!   turn carries, g h′'s smallest eigenvalue gap, which the run prints
 //!   (1.9e-2 hartree here): at `STEP` and the unit ḣ, `(h / g)⁴ ~ 1e-8`
 //!   of the terms; its rounding `~ 16 ε |f| / (3 h²)` is under the bar
 //!   at `STEP`, as at the diagonal h (`nevpt2_uniform_hvp_device.rs`).
-//!   The run prints the miss at 2h beside it and asserts the kept counts
-//!   constant over the stencil.
+//!   The generator writes nothing unless the kept counts are constant
+//!   over the stencil. The guard is ⟨W̄, C⟩ at the undisplaced point
+//!   against the reference's copy.
 //! - **The refusal**: two of h′'s eigenvalues equal and ḣ turning the
 //!   frame between them is `InvalidConfig` naming the pair.
 
@@ -30,6 +34,8 @@
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
+
+use std::collections::BTreeMap;
 
 use fb_core::dense::jacobi;
 use fb_core::error_handling::{ErrorKind, Status};
@@ -59,6 +65,18 @@ const SEED: u64 = 5137;
 /// direction's scale: `nevpt2_uniform_adjoint_device.rs`'s.
 const POINT_SEED: u64 = 4872;
 const MIXING: f64 = 1e-2;
+const TEST: &str = "nevpt2_uniform_hvp_frame_device";
+/// What the reference was taken at: the step, the point's seed (h's and
+/// W̄'s), and the two directions' seeds.
+const TAKEN: fd::Taken = fd::Taken {
+    h: STEP,
+    seed: POINT_SEED,
+    directions: [SEED, SEED + 1],
+};
+/// The guard: ⟨W̄, C⟩ at the undisplaced point
+/// (`nevpt2_pc_hvp_walk_device.rs`'s bar for a class energy at this
+/// raised floor).
+const GUARD: f64 = 1e-12;
 /// ⟨a, H b⟩ against ⟨b, H a⟩, of the largest term on either side.
 const SYMMETRY: f64 = 1e-10;
 /// ⟨a, H a⟩ against the second difference, of its largest term.
@@ -351,6 +369,14 @@ fn paired(got: &(Bars, Vec<f64>), (a, ah): (&Point, &[f64])) -> Vec<f64> {
     t
 }
 
+/// ⟨W̄, C⟩ of class `k`: Σ_I w_I E_I over the roots' class energies `got`.
+fn contracted(got: &[ClassEnergies], w: &[f64], k: usize) -> f64 {
+    got.iter()
+        .zip(w)
+        .map(|(e, w)| w * e.classes[k].energy)
+        .sum()
+}
+
 /// Slow: `along_one_direction_the_uniform_product_is_the_second_difference` is
 /// its fast representative.
 #[test]
@@ -369,40 +395,14 @@ fn at_a_turning_frame_every_classs_uniform_product_is_symmetric_and_the_second_d
     let (h, w) = (model_h(n), model_w(n));
     let gap = smallest_gap(&h, n);
     let ((a, ah), (b, bh)) = (direction(SEED, &at), direction(SEED + 1, &at));
-    let stencil = |step: f64| -> Vec<Vec<ClassEnergies>> {
-        [-2.0, -1.0, 0.0, 1.0, 2.0]
-            .iter()
-            .map(|&k| {
-                let t = k * step;
-                let h: Vec<f64> = h.iter().zip(&ah).map(|(x, y)| x + t * y).collect();
-                forward(&budget, &gpu, &c, &at.moved(&a, t), &h)
-            })
-            .collect()
-    };
-    let (narrow, wide) = (stencil(STEP), stencil(2.0 * STEP));
+    let base = forward(&budget, &gpu, &c, &at, &h);
     for class in ACTIVE {
         let k = Class::ALL.iter().position(|&x| x == class).unwrap();
+        let reference = fd::read(TEST, &TAKEN, &format!("{class:?}"));
+        fd::guard(TEST, &reference, &[contracted(&base, &w, k)], GUARD);
+        let diff = reference.difference[0][0];
         let held = base_walk(&budget, &gpu, (&c, class), &at, (&h, &w));
         let big = held.sigma.len().max(held.lambda.len());
-        let kept = narrow[2][0].classes[k].dropped;
-        for got in narrow.iter().chain(&wide) {
-            assert!(
-                got.iter().all(|e| e.classes[k].dropped == kept),
-                "{class:?}: a point of the stencil drops other than the base's {kept} modes"
-            );
-        }
-        let value = |got: &[ClassEnergies]| -> f64 {
-            got.iter()
-                .zip(&w)
-                .map(|(e, w)| w * e.classes[k].energy)
-                .sum()
-        };
-        let second = |v: &[Vec<ClassEnergies>], h: f64| {
-            let f: Vec<f64> = v.iter().map(|g| value(g)).collect();
-            // Over (12 h) h, not `SECOND_5`'s 12 h²: kept for its rounding.
-            (-f[0] + 16.0 * f[1] - 30.0 * f[2] + 16.0 * f[3] - f[4]) / (12.0 * h * h)
-        };
-        let (diff, diff_wide) = (second(&narrow, STEP), second(&wide, 2.0 * STEP));
         let run = |d: &Point, dh: &[f64]| {
             let (status, bars, h_bar) =
                 product(&budget, &gpu, (&c, class), &at, (&h, &w), (d, dh), &held);
@@ -422,15 +422,14 @@ fn at_a_turning_frame_every_classs_uniform_product_is_symmetric_and_the_second_d
         );
         let scale = max_abs(&ab).max(max_abs(&ba));
         let skew = (ab_sum - ba_sum).abs();
-        let (off, off_wide) = ((aa_sum - diff).abs(), (aa_sum - diff_wide).abs());
+        let off = (aa_sum - diff).abs();
         eprintln!(
             "{class:?} at the floor {FLOOR:e}, h′'s smallest gap {gap:.3e}: ⟨a, H b⟩ \
              {ab_sum:.12e}, ⟨b, H a⟩ {ba_sum:.12e}, skew {:.1e} of the largest term \
-             {scale:.1e}; ⟨a, H a⟩ {aa_sum:.12e}, second difference {diff:.12e}, off {:.1e} (at \
-             2h {:.1e}) of the largest term {:.1e} at the step {STEP:e}; {} of {big} kept",
+             {scale:.1e}; ⟨a, H a⟩ {aa_sum:.12e}, second difference {diff:.12e}, off {:.1e} of \
+             the largest term {:.1e} at the step {STEP:e}; {} of {big} kept",
             skew / scale,
             off / max_abs(&aa),
-            off_wide / max_abs(&aa),
             max_abs(&aa),
             held.lambda.len(),
         );
@@ -478,4 +477,59 @@ fn a_degenerate_pair_the_frame_turns_between_is_refused() {
         err.to_string().contains("eigenvalues 0 and 1"),
         "{err} does not name the pair"
     );
+}
+
+/// The generator: every active class's second difference of ⟨W̄, C⟩ along
+/// the first direction, and ⟨W̄, C⟩ at the point.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let (c, at) = load(CASE);
+    let n = at.n;
+    let (h, w) = (model_h(n), model_w(n));
+    let (a, ah) = direction(SEED, &at);
+    // The line's five points.
+    let stencil: Vec<Vec<ClassEnergies>> = [-2.0, -1.0, 0.0, 1.0, 2.0]
+        .iter()
+        .map(|&k| {
+            let t = k * STEP;
+            let h: Vec<f64> = h.iter().zip(&ah).map(|(x, y)| x + t * y).collect();
+            forward(&budget, &gpu, &c, &at.moved(&a, t), &h)
+        })
+        .collect();
+    let mut cases = BTreeMap::new();
+    for class in ACTIVE {
+        let k = Class::ALL.iter().position(|&x| x == class).unwrap();
+        let kept = stencil[2][0].classes[k].dropped;
+        for got in &stencil {
+            assert!(
+                got.iter().all(|e| e.classes[k].dropped == kept),
+                "{class:?}: a point of the stencil drops other than the base's {kept} modes"
+            );
+        }
+        let f: Vec<f64> = stencil.iter().map(|g| contracted(g, &w, k)).collect();
+        let h = STEP;
+        // Over (12 h) h, not `SECOND_5`'s 12 h²: kept for its rounding.
+        let second = (-f[0] + 16.0 * f[1] - 30.0 * f[2] + 16.0 * f[3] - f[4]) / (12.0 * h * h);
+        println!(
+            "{class:?}: ⟨W̄, C⟩ {:e}, second difference {second:.12e}, {kept} dropped",
+            f[2]
+        );
+        cases.insert(
+            format!("{class:?}"),
+            fd::Case {
+                value: vec![f[2]],
+                difference: vec![vec![second]],
+            },
+        );
+    }
+    fd::write(TEST, &TAKEN, &cases);
 }

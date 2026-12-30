@@ -14,10 +14,14 @@
 //! - **(c) ⟨a, H a⟩ against the second difference of E\[W\]** along a, E
 //!   `pc_effective_hamiltonian_uniform`'s total at h whole (h =
 //!   `active_hamiltonian`'s at each point of the line), the five-point
-//!   stencil at `STEP`, within 1e-6 of ⟨a, H a⟩'s largest term: the
-//!   stencil's truncation `h⁴ f⁽⁶⁾ / 90` and its rounding `~ 16 ε |f| / (3
-//!   h²)` are both under it there (`STEP`'s note); the run prints the miss at 2h beside it and
-//!   asserts each class's dropped count constant over the stencil.
+//!   stencil at `STEP`, committed (`nevpt2_qd_uniform_hvp_device_fd.json`,
+//!   the generator below; `docs/testing.md`, "Finite-difference references
+//!   are generated, not recomputed"), within 1e-6 of ⟨a, H a⟩'s largest
+//!   term: the stencil's truncation `h⁴ f⁽⁶⁾ / 90` and its rounding
+//!   `~ 16 ε |f| / (3 h²)` are both under it there (`STEP`'s note); the
+//!   generator writes nothing unless each class's dropped count is
+//!   constant over the stencil. The guard is E\[W\] at the undisplaced
+//!   point against the reference's copy.
 //!
 //! Both at `[hessian] pc_floor`'s default, 1e-10, with every pair's dm1,
 //! dm2 and dm3 held (a random RDM direction lifts the cut's null modes
@@ -28,8 +32,8 @@
 //! The gate runs the second difference along a alone, at
 //! `h8_sto3g_sa3_polished` and the default floor
 //! (`along_one_direction_the_uniform_product_is_the_second_difference`);
-//! the symmetry, the stencil at 2h, the cation and the moved RDMs are the
-//! nightly's (`docs/testing.md`, "Slow cases").
+//! the symmetry, the cation and the moved RDMs are the nightly's
+//! (`docs/testing.md`, "Slow cases").
 //!
 //! **A direction's ḣ is diagonal.** The product takes h's off-diagonal
 //! as zero (it takes no turning frame's tangent), so each direction's integrals
@@ -41,6 +45,8 @@
     clippy::disallowed_macros,
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
+
+use std::collections::BTreeMap;
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
@@ -86,6 +92,33 @@ const STEP: f64 = 2.5e-5;
 const RAISED_STEP: f64 = 2e-4;
 /// ⟨a, H a⟩ against the second difference, of its largest term.
 const DIFFERENCE: f64 = 1e-6;
+const TEST: &str = "nevpt2_qd_uniform_hvp_device";
+/// What the reference was taken at: [`STEP`] ([`RAISED_STEP`] at the
+/// raised floor), W's seed, and the two directions' seeds.
+const TAKEN: fd::Taken = fd::Taken {
+    h: STEP,
+    seed: SEED + 2,
+    directions: [SEED, SEED + 1],
+};
+/// The guard: E\[W\] at the undisplaced point
+/// (`nevpt2_pc_qd_hvp_device.rs`'s bar for the functional at the point).
+const GUARD: f64 = 1e-12;
+
+/// A reference's case: its key, the golden, the floor and the RDMs' share,
+/// and the stencil's step.
+type Case = (&'static str, &'static str, (f64, f64), f64);
+/// The default floor at the closed-shell point, at the cation, and the
+/// raised floor with the RDMs moved.
+const CASES: [Case; 3] = [
+    ("default", CASE, (FLOOR, 0.0), STEP),
+    ("cation", CATION, (FLOOR, 0.0), STEP),
+    ("raised", CASE, (RAISED, 1.0), RAISED_STEP),
+];
+
+/// E\[W\]: Σ_I w_I E_I over the roots' totals `got`.
+fn e_w(got: &[ClassEnergies], w: &[f64]) -> f64 {
+    got.iter().zip(w).map(|(e, w)| w * e.total).sum()
+}
 
 /// W, seeded and symmetric.
 fn model_w(n: usize) -> Vec<f64> {
@@ -441,15 +474,10 @@ fn product(
     bars
 }
 
-/// The module's two (c) checks at `case`, `floor`, the RDMs' share `rdms`
-/// and the stencil's `step`; with `symmetric` false, the second
-/// difference alone, along a alone and at `step` alone.
-fn symmetric_and_the_second_difference(
-    case: &str,
-    (floor, rdms): (f64, f64),
-    step: f64,
-    symmetric: bool,
-) {
+/// The module's two (c) checks at the case `(key, case, (floor, rdms),
+/// step)`; with `symmetric` false, the second difference alone, along a
+/// alone.
+fn symmetric_and_the_second_difference(&(key, case, (floor, rdms), step): &Case, symmetric: bool) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -473,36 +501,10 @@ fn symmetric_and_the_second_difference(
     let got = product(&budget, &gpu, (&c, floor), &at, &w, (&bases, &h_bar), dirs);
     let aa = terms(&got[0], &a);
     let sum = |t: &[f64]| t.iter().sum::<f64>();
-    let stencil = |step: f64| -> Vec<Vec<ClassEnergies>> {
-        [-2.0, -1.0, 0.0, 1.0, 2.0]
-            .iter()
-            .map(|&k| forward(&budget, &gpu, (&c, floor), &at.moved(&a, k * step)))
-            .collect()
-    };
-    let narrow = stencil(step);
-    let wide = if symmetric {
-        stencil(2.0 * step)
-    } else {
-        Vec::new()
-    };
-    for k in 0..Class::ALL.len() {
-        let kept = narrow[2][0].classes[k].dropped;
-        for got in narrow.iter().chain(&wide) {
-            assert!(
-                got.iter().all(|e| e.classes[k].dropped == kept),
-                "{:?}: a point of the stencil drops other than the base's {kept} modes",
-                Class::ALL[k]
-            );
-        }
-    }
-    let value =
-        |got: &[ClassEnergies]| -> f64 { got.iter().zip(&w).map(|(e, w)| w * e.total).sum() };
-    // Stays: over (12 h) h, not `SECOND_5.accumulate`'s 12 h², other last bits.
-    let second = |v: &[Vec<ClassEnergies>], h: f64| {
-        let f: Vec<f64> = v.iter().map(|g| value(g)).collect();
-        (-f[0] + 16.0 * f[1] - 30.0 * f[2] + 16.0 * f[3] - f[4]) / (12.0 * h * h)
-    };
-    let diff = second(&narrow, step);
+    let reference = fd::read(TEST, &TAKEN, key);
+    let base = forward(&budget, &gpu, (&c, floor), &at);
+    fd::guard(TEST, &reference, &[e_w(&base, &w)], GUARD);
+    let diff = reference.difference[0][0];
     let miss = (sum(&aa) - diff).abs();
     eprintln!(
         "{case} at the floor {floor:e}, RDMs' share {rdms}: h's largest off-diagonal {off:.1e}; \
@@ -516,14 +518,12 @@ fn symmetric_and_the_second_difference(
         let (ab, ba) = (terms(&got[1], &a), terms(&got[0], &b));
         let scale = max_abs(&ab).max(max_abs(&ba));
         let skew = (sum(&ab) - sum(&ba)).abs();
-        let miss_wide = (sum(&aa) - second(&wide, 2.0 * step)).abs();
         eprintln!(
             "{case}: ⟨a, H b⟩ {:.12e}, ⟨b, H a⟩ {:.12e}, skew {:.1e} of the largest term \
-             {scale:.1e}; the second difference at 2h off {:.1e}",
+             {scale:.1e}",
             sum(&ab),
             sum(&ba),
             skew / scale,
-            miss_wide / max_abs(&aa),
         );
         assert!(
             skew <= SYMMETRY * scale,
@@ -543,11 +543,10 @@ fn symmetric_and_the_second_difference(
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn along_one_direction_the_uniform_product_is_the_second_difference() {
-    symmetric_and_the_second_difference(CASE, (FLOOR, 0.0), STEP, false);
+    symmetric_and_the_second_difference(&CASES[0], false);
 }
 
-/// Slow (`docs/testing.md`, "Slow cases"): two directions' products and
-/// the stencil at 2h;
+/// Slow (`docs/testing.md`, "Slow cases"): two directions' products;
 /// `along_one_direction_the_uniform_product_is_the_second_difference` is
 /// its family's representative.
 #[test]
@@ -556,7 +555,7 @@ fn the_uniform_product_is_symmetric_and_the_second_difference() {
     if fb_core::testing::fast_tests() {
         return;
     }
-    symmetric_and_the_second_difference(CASE, (FLOOR, 0.0), STEP, true);
+    symmetric_and_the_second_difference(&CASES[0], true);
 }
 
 /// Slow (`docs/testing.md`, "Slow cases"): a product's second difference;
@@ -568,7 +567,7 @@ fn at_the_cation_the_uniform_product_is_symmetric_and_the_second_difference() {
     if fb_core::testing::fast_tests() {
         return;
     }
-    symmetric_and_the_second_difference(CATION, (FLOOR, 0.0), STEP, true);
+    symmetric_and_the_second_difference(&CASES[1], true);
 }
 
 /// Slow (`docs/testing.md`, "Slow cases"): a product's second difference;
@@ -580,5 +579,57 @@ fn the_uniform_product_moving_the_rdms_is_symmetric_and_the_second_difference() 
     if fb_core::testing::fast_tests() {
         return;
     }
-    symmetric_and_the_second_difference(CASE, (RAISED, 1.0), RAISED_STEP, true);
+    symmetric_and_the_second_difference(&CASES[2], true);
+}
+
+/// The generator: each of [`CASES`]' second difference of E\[W\] along
+/// its first direction, and E\[W\] at the point.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let mut cases = BTreeMap::new();
+    for (key, case, (floor, rdms), step) in CASES {
+        let ledger = ledger();
+        let budget = ledger.budget("test");
+        let gpu = GpuResources::new(0, 0);
+        let gpu = gpu.lock().unwrap();
+        let (c, at) = load(case);
+        let w = model_w(at.n);
+        let a = direction(SEED, &at, c.act, rdms);
+        // The line's five points.
+        let stencil: Vec<Vec<ClassEnergies>> = [-2.0, -1.0, 0.0, 1.0, 2.0]
+            .iter()
+            .map(|&k| forward(&budget, &gpu, (&c, floor), &at.moved(&a, k * step)))
+            .collect();
+        for k in 0..Class::ALL.len() {
+            let kept = stencil[2][0].classes[k].dropped;
+            for got in &stencil {
+                assert!(
+                    got.iter().all(|e| e.classes[k].dropped == kept),
+                    "{key} {:?}: a point of the stencil drops other than the base's {kept} modes",
+                    Class::ALL[k]
+                );
+            }
+        }
+        let f: Vec<f64> = stencil.iter().map(|g| e_w(g, &w)).collect();
+        let h = step;
+        // Stays: over (12 h) h, not `SECOND_5.accumulate`'s 12 h², other last bits.
+        let second = (-f[0] + 16.0 * f[1] - 30.0 * f[2] + 16.0 * f[3] - f[4]) / (12.0 * h * h);
+        println!(
+            "{key}: E[W] {:e}, second difference {second:.12e} at the step {step:e}",
+            f[2]
+        );
+        cases.insert(
+            key.to_owned(),
+            fd::Case {
+                value: vec![f[2]],
+                difference: vec![vec![second]],
+            },
+        );
+    }
+    fd::write(TEST, &TAKEN, &cases);
 }
