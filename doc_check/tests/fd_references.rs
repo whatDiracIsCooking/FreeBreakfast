@@ -518,7 +518,7 @@ const EXEMPT: &[(&str, &str, &str)] = &[
     (
         "mrpt/gpu/tests/device/nevpt2_qd_uniform_tangent_device.rs",
         "the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint",
-        "the uniform E[W]'s adjoint at eight points of two seeded lines of (h, B, c) on the \
+        "the uniform E[W]'s adjoint at four points of each of two seeded lines of (h, B, c) on the \
          STO-3G cation SA-3, and h's off-diagonal at four points of seven lines, seconds; a \
          parameter difference at one point, nothing displaced (#4883)",
     ),
