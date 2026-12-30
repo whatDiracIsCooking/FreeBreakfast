@@ -50,7 +50,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{EriDims, EriManager, Past, ResidentScratch};
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
 };
@@ -367,7 +367,7 @@ pub fn mo_stacks(
         dims,
         fb_integrals::df_eri::Bases::new(sources.basis, sources.aux),
         held,
-        &mut ResidentScratch::new(sources.scratch, (0, 0)),
+        &mut ResidentScratch::new(sources.scratch, Past::NONE),
         0..sources.n_atom,
         (c_o, None, o),
         sources.m1,

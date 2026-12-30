@@ -11,7 +11,7 @@ use super::{CoulombPair, ExchangeFactor, GpuRecords};
 use crate::df_eri::EriManager;
 use crate::df_eri::builder::upload_aux;
 use crate::df_eri::fragments::broadcast;
-use crate::df_eri::layout::ScratchLayout;
+use crate::df_eri::layout::{Past, ScratchLayout};
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::{EriDims, GPU0};
 use crate::records::BraRecords;
@@ -93,7 +93,7 @@ impl<'s> StoreOnGpu<'s> {
         threshold: f64,
         gpu: &GpuResources,
         scratch: &'s Lease<'_>,
-        past: (usize, usize),
+        past: Past,
         pairs: usize,
     ) -> Result<Self> {
         let g = gpu.gpu();

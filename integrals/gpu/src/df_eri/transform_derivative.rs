@@ -196,7 +196,7 @@ impl EriManager {
     /// ```
     #[must_use]
     pub fn transform_derivative_scratch(dims: &EriDims, past: (usize, usize)) -> (usize, usize) {
-        let s = scratch_layout_past(dims, past);
+        let s = scratch_layout_past(dims, past.into());
         (s.device.bytes(), s.pinned.bytes())
     }
 

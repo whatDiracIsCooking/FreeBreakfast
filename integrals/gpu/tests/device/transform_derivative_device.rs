@@ -71,7 +71,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Bases, EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, Past, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
 /// A reference's case.
@@ -416,7 +416,7 @@ impl Step<Run> for Probe {
         metric_derivative_into(&s.aux, &mut h_m1);
         out.h_m1 = Some(gpu.stream().upload(&mut out.m1, h_m1)?.sync()?);
         let eri = view.read(EriS);
-        let mut resident = ResidentScratch::new(scratch, (0, 0));
+        let mut resident = ResidentScratch::new(scratch, Past::NONE);
         for atoms in &s.calls {
             let (bx, h_slab, runs) = (&mut out.bx, &mut out.h_slab, &mut out.runs);
             let mut carry = |gpu: &GpuResources, atoms: Range<usize>, blocks: Part<'_, f64>| {

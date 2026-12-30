@@ -79,7 +79,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Bases, Columns, CrossSide, CubicFitSpans, EriDims, EriManager, FitOf, HessianInto,
+    Bases, Columns, CrossSide, CubicFitSpans, EriDims, EriManager, FitOf, HessianInto, Past,
     ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_hessian::{
@@ -496,8 +496,8 @@ impl Step<Run> for Probe {
         let x = 3 * s.basis.natoms() as usize;
         let eri = &view.read(EriS).manager;
         let [h_end, _] = pasts(s);
-        let mut h_scratch = ResidentScratch::new(scratch, (0, 0));
-        let mut f_scratch = ResidentScratch::new(scratch, h_end);
+        let mut h_scratch = ResidentScratch::new(scratch, Past::NONE);
+        let mut f_scratch = ResidentScratch::new(scratch, h_end.into());
 
         // The pairs fitted at the orbitals, Wᴷ = Σ c cᵀ and Wᴶ = −½ d dᵀ.
         up(held.gpu(0), &mut out.c_dev, &s.orbitals)?;
@@ -639,7 +639,7 @@ impl Step<Run> for Fit {
         // The gradient pass's pairs and weights at C_o, and M¹'s store.
         up(held.gpu(0), &mut out.c_dev, &call.orbitals)?;
         up(held.gpu(0), &mut out.d_dev, &density(&call.orbitals, n, o))?;
-        let mut f_scratch = ResidentScratch::new(scratch, spans(s).bytes());
+        let mut f_scratch = ResidentScratch::new(scratch, spans(s).bytes().into());
         let cp = part(&out.c_dev.0, 0, n * o);
         let (c, wk) = pairs(eri, dims, &s.basis, held, &mut f_scratch, cp)?;
         let d = coulomb_vector(&c, q);

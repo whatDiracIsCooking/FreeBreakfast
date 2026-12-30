@@ -53,7 +53,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Bases, EriDims, EriManager, GradientAt, GradientInto, ResidentScratch};
+use fb_integrals::df_eri::{
+    Bases, EriDims, EriManager, GradientAt, GradientInto, Past, ResidentScratch,
+};
 
 /// The bar against the gradient pass, relative to the largest half.
 const GRADIENT_BAR: f64 = 1e-10;
@@ -317,7 +319,7 @@ impl Step<Run> for Probe {
             }
             Job::FirstOrder => {
                 let (v, h_v, blocks) = (&mut out.v, &mut out.h_v, &mut out.blocks);
-                let mut records = ResidentScratch::new(scratch, (0, 0));
+                let mut records = ResidentScratch::new(scratch, Past::NONE);
                 eri.manager.jk_derivative_first_order(
                     &s.dims,
                     Bases::new(&s.basis, &s.aux),

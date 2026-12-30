@@ -30,7 +30,7 @@ use super::{
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::pass::pair_columns;
-use crate::df_eri::{EriDims, EriManager, GPU0};
+use crate::df_eri::{EriDims, EriManager, GPU0, Past};
 
 impl EriManager {
     /// The gradient's three-center term and the metric's weight at a
@@ -461,7 +461,7 @@ impl EriManager {
 
         // The fit, a call a density over its own columns and the last's
         // with the store's tail: S = L⁻ᵀ S⁰ in place, and each Wᴷ.
-        let mut fit = ResidentScratch::new(scratch, (0, 0));
+        let mut fit = ResidentScratch::new(scratch, Past::NONE);
         let mut rest: (&mut [f64], &[f64]) = (&mut *slab, partner);
         for (k, w) in w.chunks_mut(q * q).enumerate() {
             let len = if k + 1 == n_dens { rest.0.len() } else { per };
@@ -496,7 +496,7 @@ impl EriManager {
             d,
             bases,
             held,
-            &mut ResidentScratch::new(scratch, Self::fit_scratch(d, (0, 0))),
+            &mut ResidentScratch::new(scratch, Self::fit_scratch(d, (0, 0)).into()),
             RunDensity {
                 coulomb: &pairs,
                 store: Store::new(&slab[..per * n_dens], left, right, scale),

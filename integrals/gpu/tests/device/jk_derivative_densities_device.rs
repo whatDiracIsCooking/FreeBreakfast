@@ -40,7 +40,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Bases, EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, Past, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
 /// The bar of one walk against a call a density, relative to each stack's
@@ -258,7 +258,7 @@ impl Step<Run> for Probe {
                 )
             })
             .collect();
-        let mut records = ResidentScratch::new(scratch, (0, 0));
+        let mut records = ResidentScratch::new(scratch, Past::NONE);
         let h_stack = &mut out.h_stack;
         // Into `into`, density i's coordinate x at `n_ao² (x + 3 n_atom i)`.
         let mut keep = |gpu: &fb_core_gpu::device::GpuResources,

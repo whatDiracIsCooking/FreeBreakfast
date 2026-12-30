@@ -23,7 +23,7 @@ use fb_core_gpu::scope;
 use super::plan::Plan;
 use super::tenants::OnGpu;
 use super::{Carved, ExchangeFactor, FitOf, ResidentScratch};
-use crate::df_eri::layout::share;
+use crate::df_eri::layout::{Past, share};
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::{EriDims, EriManager};
 
@@ -40,7 +40,7 @@ impl EriManager {
     /// carves past these bytes ([`Self::three_center_scratch`]).
     #[must_use]
     pub fn fit_scratch(dims: &EriDims, past: (usize, usize)) -> (usize, usize) {
-        let s = fit_scratch(dims.n_aux, past);
+        let s = fit_scratch(dims.n_aux, past.into());
         (s.device.bytes(), s.pinned.bytes())
     }
 
@@ -611,11 +611,14 @@ pub(super) struct FitScratch {
     h_weight: Span<f64>,
 }
 
-pub(super) fn fit_scratch(q: usize, past: (usize, usize)) -> FitScratch {
+pub(super) fn fit_scratch(q: usize, past: Past) -> FitScratch {
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     // Another tenant's bytes first: the weight opens at the boundary past
     // them, and none moves nothing.
-    let _ = (device.span::<u8>(past.0), pinned.span::<u8>(past.1));
+    let _ = (
+        device.span::<u8>(past.device),
+        pinned.span::<u8>(past.pinned),
+    );
     let (weight, h_weight) = (device.span(q * q), pinned.span(q * q));
     FitScratch {
         device,
@@ -650,7 +653,7 @@ pub(in crate::df_eri) struct FitOnGpu<'s> {
 
 impl<'s> FitOnGpu<'s> {
     /// GPU `g`'s tenants in `scratch`'s regions of `g` past `past`.
-    fn carve(q: usize, g: usize, scratch: &'s Lease<'_>, past: (usize, usize)) -> Self {
+    fn carve(q: usize, g: usize, scratch: &'s Lease<'_>, past: Past) -> Self {
         let sl = fit_scratch(q, past);
         FitOnGpu {
             weight: scratch.device(g, sl.weight),

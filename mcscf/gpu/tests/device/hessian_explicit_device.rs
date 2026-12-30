@@ -629,7 +629,7 @@ impl<const K: usize> Step<Run> for Probe<K> {
                 &s.dims,
                 Bases::new(&s.basis, &s.aux),
                 held,
-                &mut ResidentScratch::new(lease, out.rhf_past),
+                &mut ResidentScratch::new(lease, out.rhf_past.into()),
                 &[pair],
                 Store::new(&pairs[..], c_core, c_core, -1.0),
                 HessianInto {

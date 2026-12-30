@@ -9,7 +9,7 @@ use super::{MAX_DENSITIES, System};
 #[cfg(doc)]
 use crate::df_eri::gradient::ResidentScratch;
 use crate::df_eri::gradient::{Bases, CoulombPair, GpuRecords, Kernel, records};
-use crate::df_eri::layout::{ScratchLayout, scratch_layout_past};
+use crate::df_eri::layout::{Past, ScratchLayout, scratch_layout_past};
 use crate::df_eri::{EriDims, EriManager};
 use crate::records::BraRecords;
 
@@ -38,7 +38,7 @@ pub(super) fn hessian_scratch(
     d: &EriDims,
     n_atom: usize,
     pairs: usize,
-    past: (usize, usize),
+    past: Past,
 ) -> HessianScratch {
     let mut base = scratch_layout_past(d, past);
     let q = d.n_aux;
@@ -102,9 +102,8 @@ pub(super) struct Carve<'a, 's> {
     pub(super) threshold: f64,
     /// The caller's lease, whose regions hold the tenants.
     pub(super) lease: &'s Lease<'s>,
-    /// The `(device, pinned)` bytes at the regions' start that are another
-    /// tenant's.
-    pub(super) past: (usize, usize),
+    /// The bytes at the regions' start that are another tenant's.
+    pub(super) past: Past,
     /// The Coulomb pairs a density takes.
     pub(super) pairs: usize,
 }
@@ -208,7 +207,7 @@ impl EriManager {
         pairs: usize,
         past: (usize, usize),
     ) -> (usize, usize) {
-        let s = hessian_scratch(dims, n_atom, pairs, past);
+        let s = hessian_scratch(dims, n_atom, pairs, past.into());
         (s.base.device.bytes(), s.base.pinned.bytes())
     }
 }

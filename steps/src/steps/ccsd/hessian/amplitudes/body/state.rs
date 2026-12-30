@@ -170,9 +170,9 @@ pub(super) fn carve<'l>(
     let h_slab = Some(scratch.pinned(GPU0, at.h_slab));
     let h_m1 = scratch.pinned(GPU0, at.h_m1);
     let h_h = scratch.pinned(GPU0, at.h_h);
-    let records = ResidentScratch::new(scratch, past);
-    let fit = ResidentScratch::new(scratch, records_end);
-    let pass = ResidentScratch::new(scratch, fit_end);
+    let records = ResidentScratch::new(scratch, past.into());
+    let fit = ResidentScratch::new(scratch, records_end.into());
+    let pass = ResidentScratch::new(scratch, fit_end.into());
     Carved {
         on,
         zero,

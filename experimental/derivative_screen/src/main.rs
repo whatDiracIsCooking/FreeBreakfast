@@ -49,7 +49,7 @@ use fb_core_gpu::flow::{
 };
 use fb_derivative_pass_share::{Aux, Bra, CELL_FIELDS, aux_records, bra_records};
 use fb_integrals::df_eri::{
-    Bases, Columns, EriDims, EriManager, ResidentScratch, RunDensity, Store,
+    Bases, Columns, EriDims, EriManager, Past, ResidentScratch, RunDensity, Store,
 };
 use fb_integrals_sys::{FB_THREE_CENTER_GRADIENT_CELL_TARGET, three_center_gradient_class};
 
@@ -595,7 +595,7 @@ impl Step<Run> for ScreenS {
 
         // Today's pass over a store that is Γ itself.
         let zeros = vec![0.0; q];
-        let mut run_scratch = ResidentScratch::new(scratch, (0, 0));
+        let mut run_scratch = ResidentScratch::new(scratch, Past::NONE);
         let eri = view.read(EriS);
         let (one, zero) = (part(&out.one, 0, n * n), part(&out.zero, 0, n * n));
         let mut today = |held: &mut Held<'_>, gamma: &[f64]| -> Result<(Vec<f64>, f64)> {

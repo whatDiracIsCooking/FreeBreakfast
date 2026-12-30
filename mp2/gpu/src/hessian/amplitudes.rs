@@ -15,7 +15,7 @@ use fb_core_gpu::device::{LEFT, LOWER, NON_UNIT, OP_N, OP_T, blas_extent, part, 
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{
-    Bases, CoulombPair, EriDims, EriManager, ResidentScratch, RunDensity, ThreeCenterInto,
+    Bases, CoulombPair, EriDims, EriManager, Past, ResidentScratch, RunDensity, ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
@@ -176,8 +176,8 @@ pub fn amplitudes_part(
     };
     let s = sizing.atoms;
     let (mut t, staged) = carve(&cx, scratch, &sizing, held.all_gpus().len());
-    let mut pass_scratch = ResidentScratch::new(scratch, (0, 0));
-    let mut transform_scratch = ResidentScratch::new(scratch, t.pass_past);
+    let mut pass_scratch = ResidentScratch::new(scratch, Past::NONE);
+    let mut transform_scratch = ResidentScratch::new(scratch, t.pass_past.into());
     let aux_rows = constants(&cx, held, staged, &mut t, out)?;
 
     let batches = n_atom.div_ceil(s);

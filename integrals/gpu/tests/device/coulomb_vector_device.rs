@@ -76,7 +76,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Bases, Columns, EriDims, EriManager, FitOf, GradientAt, GradientInto, ResidentScratch,
+    Bases, Columns, EriDims, EriManager, FitOf, GradientAt, GradientInto, Past, ResidentScratch,
     RunDensity, Store, ThreeCenterInto, pair_columns,
 };
 
@@ -984,7 +984,7 @@ impl Step<Run> for FitStep {
         scratch: &Lease<'_>,
     ) -> Status {
         let manager = &view.read(EriS).manager;
-        let mut fit = ResidentScratch::new(scratch, (0, 0));
+        let mut fit = ResidentScratch::new(scratch, Past::NONE);
         fit_into(out, manager, view.shared(), held, &mut fit)
     }
     fn load(
@@ -1050,7 +1050,7 @@ impl Step<Run> for ThreeCenterStep {
     ) -> Status {
         let fitted = &view.read(FitStep).store;
         let manager = &view.read(EriS).manager;
-        let mut pass = ResidentScratch::new(scratch, (0, 0));
+        let mut pass = ResidentScratch::new(scratch, Past::NONE);
         three_center_into(out, fitted, manager, view.shared(), held, &mut pass)
     }
     fn load(
@@ -1120,8 +1120,8 @@ impl Step<Run> for BothStep {
         let manager = &view.read(EriS).manager;
         let past = EriManager::fit_scratch(&s.dims, (0, 0));
         let (mut fit, mut pass) = (
-            ResidentScratch::new(scratch, (0, 0)),
-            ResidentScratch::new(scratch, past),
+            ResidentScratch::new(scratch, Past::NONE),
+            ResidentScratch::new(scratch, past.into()),
         );
         let raw = out.store.clone();
         fit_into(out, manager, s, held, &mut fit)?;

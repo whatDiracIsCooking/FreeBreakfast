@@ -72,7 +72,7 @@ impl EriManager {
         pairs: usize,
         past: (usize, usize),
     ) -> (usize, usize) {
-        let s = store_scratch(dims, n_atom, pairs, past);
+        let s = store_scratch(dims, n_atom, pairs, past.into());
         (s.base.device.bytes(), s.base.pinned.bytes())
     }
 

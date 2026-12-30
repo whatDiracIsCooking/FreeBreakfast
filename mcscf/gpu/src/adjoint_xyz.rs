@@ -63,7 +63,7 @@ use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 #[cfg(doc)]
 use fb_integrals::df_eri::sum_splits;
-use fb_integrals::df_eri::{Columns, EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{Columns, EriDims, EriManager, Past, ResidentScratch};
 
 #[cfg(doc)]
 use crate::gradient::MoAdjoint;
@@ -336,9 +336,9 @@ impl Spans {
             split: dev(self.split),
             perm: dev(self.perm),
             h_io: Some(scratch.pinned(GPU0, self.h_io)),
-            hessian: ResidentScratch::new(scratch, (0, 0)),
-            cubic: ResidentScratch::new(scratch, self.cubic_past),
-            records: ResidentScratch::new(scratch, self.records_past),
+            hessian: ResidentScratch::new(scratch, Past::NONE),
+            cubic: ResidentScratch::new(scratch, self.cubic_past.into()),
+            records: ResidentScratch::new(scratch, self.records_past.into()),
         }
     }
 }

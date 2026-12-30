@@ -36,7 +36,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Bases, Columns, EriDims, EriManager, HessianInto, ResidentScratch, Store,
+    Bases, Columns, EriDims, EriManager, HessianInto, Past, ResidentScratch, Store,
 };
 
 /// The seed of the stores.
@@ -319,7 +319,7 @@ impl Step<Run> for Probe {
         let n = dims.n_ao;
         let slice = (3 * s.basis.natoms() as usize).pow(2);
         let eri = &view.read(EriS).manager;
-        let mut h_scratch = ResidentScratch::new(scratch, (0, 0));
+        let mut h_scratch = ResidentScratch::new(scratch, Past::NONE);
         let factors: Vec<f64> = s.stores.iter().flat_map(|x| x.factors.clone()).collect();
         let densities: Vec<f64> = (s.stores.iter())
             .flat_map(|x| x.densities.concat())

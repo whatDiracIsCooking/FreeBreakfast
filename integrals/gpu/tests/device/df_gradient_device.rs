@@ -36,7 +36,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Bases, Columns, Density, EriDims, EriManager, FitOf, GradientAt, GradientInto, JkSum,
+    Bases, Columns, Density, EriDims, EriManager, FitOf, GradientAt, GradientInto, JkSum, Past,
     ResidentScratch, RunDensity, Store, StoresAt, ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_gradient::metric_gradient;
@@ -1218,7 +1218,7 @@ impl<const ONE: bool> Step<Run> for FitProbe<ONE> {
         view.read(EriS).manager.fit(
             &s.dims,
             held,
-            &mut ResidentScratch::new(scratch, (0, 0)),
+            &mut ResidentScratch::new(scratch, Past::NONE),
             if ONE { 1 } else { usize::MAX },
             FitOf::host(&mut out.store, &partner),
             &mut out.w,
@@ -1316,7 +1316,7 @@ impl Step<Run> for FitParts {
         let (q, n) = (s.dims.n_aux, s.dims.n_ao);
         let m = fit_columns(n);
         let (stores, partner) = (two_stores(q, m), store_and_partner(q, m).1);
-        let mut fit = ResidentScratch::new(scratch, (0, 0));
+        let mut fit = ResidentScratch::new(scratch, Past::NONE);
         for rows in FIT_PARTS {
             // The device parts: each store's leading columns, store after
             // store, and the partner's.
@@ -1738,7 +1738,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
             &s.dims,
             Bases::new(&s.basis, &s.aux),
             held,
-            &mut ResidentScratch::new(scratch, (0, 0)),
+            &mut ResidentScratch::new(scratch, Past::NONE),
             RunDensity {
                 coulomb: pairs,
                 store: Store::new(slab, left, right, -1.0),
@@ -2019,7 +2019,7 @@ impl Step<Run> for DensityProbe {
         let stores = seeded(q, o * n * DENSITIES, 11);
         let (left, right) = (part(&out.r, 0, n * o), part(&out.r, 0, n * n));
         let manager = &view.read(EriS).manager;
-        let mut pass = ResidentScratch::new(scratch, (0, 0));
+        let mut pass = ResidentScratch::new(scratch, Past::NONE);
         manager.three_center(
             &s.dims,
             Bases::new(&s.basis, &s.aux),
@@ -2227,7 +2227,7 @@ impl Step<Run> for NoPairProbe {
                 .into_iter()
                 .zip(out.batch.iter_mut().zip(&mut out.split))
         {
-            let mut pass = ResidentScratch::new(scratch, past);
+            let mut pass = ResidentScratch::new(scratch, past.into());
             manager.three_center(
                 &s.dims,
                 Bases::new(&s.basis, &s.aux),
@@ -2476,7 +2476,7 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
         // gradient's Wᴶ; then pass two over the densities' slabs.
         let per = q * o * n;
         let dens = stores_densities(PAIRS);
-        let mut fit = ResidentScratch::new(scratch, (0, 0));
+        let mut fit = ResidentScratch::new(scratch, Past::NONE);
         let g_k = if let Some((g_k, w_k)) = apart {
             manager.fit(
                 &s.dims,
@@ -2512,7 +2512,7 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
             &s.dims,
             Bases::new(bases.0, bases.1),
             held,
-            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(&s.dims, (0, 0))),
+            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(&s.dims, (0, 0)).into()),
             RunDensity {
                 coulomb: &pairs,
                 store: Store::new(&out.store[..per * dens], left, right, -1.0),

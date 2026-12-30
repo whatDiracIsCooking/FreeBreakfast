@@ -56,7 +56,8 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Bases, Columns, EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+    Bases, Columns, EriDims, EriManager, FitOf, Past, ResidentScratch, RunDensity, Store,
+    ThreeCenterInto,
 };
 
 /// The seed of the inputs.
@@ -394,7 +395,7 @@ impl Step<Run> for Probe {
                     .collect()
             })
             .collect();
-        let mut fit = ResidentScratch::new(scratch, (0, 0));
+        let mut fit = ResidentScratch::new(scratch, Past::NONE);
         let per = q * N_OCC * n;
 
         if let Some(slabs) = out.slabs.as_mut() {
@@ -413,7 +414,7 @@ impl Step<Run> for Probe {
             let dev = &slabs.0;
             // A run at each device part, its leading `m` rows p on gpu0, in
             // one scratch at the run's pairs.
-            let mut all = ResidentScratch::new(scratch, at[1]);
+            let mut all = ResidentScratch::new(scratch, at[1].into());
             for m in cuts(n) {
                 let row = q * N_OCC;
                 let run: Vec<_> = (0..TWO)
@@ -439,7 +440,7 @@ impl Step<Run> for Probe {
         alone.stores.clone_from(&x.stores);
         alone.w = vec![0.0; ADJOINTS * q * q];
         alone.three_center = vec![0.0; ADJOINTS * len];
-        let mut one = ResidentScratch::new(scratch, at[0]);
+        let mut one = ResidentScratch::new(scratch, at[0].into());
         for (z, ((slab, w), term)) in (alone.stores.chunks_exact_mut(per))
             .zip(alone.w.chunks_exact_mut(q * q))
             .zip(alone.three_center.chunks_exact_mut(len))
@@ -476,7 +477,7 @@ impl Step<Run> for Probe {
                 coulomb: &p[..],
             })
             .collect();
-        let mut all = ResidentScratch::new(scratch, at[1]);
+        let mut all = ResidentScratch::new(scratch, at[1].into());
         eri.three_center_run(dims, b, held, &mut all, &run, &mut shared.three_center)
     }
     fn load(

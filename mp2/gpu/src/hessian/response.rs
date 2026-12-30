@@ -391,7 +391,7 @@ fn gamma_store(
     manager.fit(
         eri,
         held,
-        &mut ResidentScratch::new(scratch, cx.records),
+        &mut ResidentScratch::new(scratch, cx.records.into()),
         usize::MAX,
         FitOf::host(&mut out.c_gamma[..], &out.zeros[..]),
         &mut out.omega[..],
@@ -465,7 +465,7 @@ fn jk_at_p(
         cx.eri.dims,
         Bases::new(cx.eri.basis, cx.aux),
         held,
-        &mut ResidentScratch::new(scratch, cx.fit),
+        &mut ResidentScratch::new(scratch, cx.fit.into()),
         0..cx.x_all / 3,
         (c, Some(part(&*r, 0, n2)), n),
         part(&*m1, 0, 3 * q * q),

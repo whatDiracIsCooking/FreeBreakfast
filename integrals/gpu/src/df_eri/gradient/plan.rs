@@ -14,8 +14,8 @@ use fb_integrals_sys::{
 use super::second_pass::Kernel;
 use super::{GRADIENT_CELL_FIELDS, MAX_DENSITIES};
 use crate::df_eri::layout::{
-    PassSize, Regions, ScratchLayout, jk_layout, ring_layout, scratch_layout, scratch_layout_past,
-    share,
+    PassSize, Past, Regions, ScratchLayout, jk_layout, ring_layout, scratch_layout,
+    scratch_layout_past, share,
 };
 use crate::df_eri::manager::{GpuState, batch_widths, sized};
 use crate::df_eri::split::{histogram, sub_cells};
@@ -468,12 +468,7 @@ pub(super) struct StoreScratch {
     pub(super) h_g: Span<f64>,
 }
 
-pub(super) fn store_scratch(
-    d: &EriDims,
-    n_atom: usize,
-    pairs: usize,
-    past: (usize, usize),
-) -> StoreScratch {
+pub(super) fn store_scratch(d: &EriDims, n_atom: usize, pairs: usize, past: Past) -> StoreScratch {
     let mut base = scratch_layout_past(d, past);
     let (len, acc) = (pairs * d.n_aux, 6 * n_atom * MAX_DENSITIES);
     let (d_, g) = (base.device.span(len), base.device.span(acc));

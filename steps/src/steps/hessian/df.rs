@@ -25,7 +25,7 @@ use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{Bases, EriManager, HessianInto, Localized, ResidentScratch};
+use fb_integrals::df_eri::{Bases, EriManager, HessianInto, Localized, Past, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 
 use super::{cross_columns, eri_limit};
@@ -320,7 +320,7 @@ where
                 &dims.eri,
                 Bases::new(&shared.basis, aux),
                 held,
-                &mut ResidentScratch::new(scratch, (0, 0)),
+                &mut ResidentScratch::new(scratch, Past::NONE),
                 coulomb,
                 store,
                 HessianInto {

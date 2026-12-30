@@ -603,7 +603,7 @@ impl Step<Run> for Probe {
         let mut carved = Carved {
             hessian: hessian.carve(scratch),
             explicit: spans.carve(scratch),
-            scratches: out.pasts.map(|past| ResidentScratch::new(scratch, past)),
+            scratches: out.pasts.map(|p| ResidentScratch::new(scratch, p.into())),
         };
         match s.job {
             Job::Seeded => {

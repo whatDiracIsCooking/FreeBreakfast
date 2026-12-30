@@ -1146,7 +1146,7 @@ impl Step<Run> for PiecesS {
             mut fit_scratch,
             mut run,
             mut records,
-        ] = out.pasts.map(|past| ResidentScratch::new(lease, past));
+        ] = out.pasts.map(|p| ResidentScratch::new(lease, p.into()));
         let (metric, m1) = (part(&eri.metric, 0, q * q), part(&eri.m1, 0, 3 * q * q));
         let [d_core, d_act] = densities(&s.c, n, (nc, a), &got.base.0);
         let mut staging = out.staging.take().expect("the staging is home");
