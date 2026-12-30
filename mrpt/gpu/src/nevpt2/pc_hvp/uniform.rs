@@ -189,7 +189,7 @@ where
             "{what}: Sijrs has no solve, and its product is SC's (sc_hvp)"
         )));
     }
-    let turn = FrameTurn::new(&what, (h, h_dot, w_bar), roots)?;
+    let turn = FrameTurn::new(&what, h, h_dot, w_bar, roots)?;
     let (d, extent) = sizes(class, counts);
     let big = roots * d;
     let total = tuples(class, counts, extent);

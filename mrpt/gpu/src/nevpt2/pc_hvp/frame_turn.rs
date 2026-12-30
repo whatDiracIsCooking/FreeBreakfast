@@ -50,7 +50,9 @@ impl FrameTurn {
     )]
     pub(super) fn new(
         what: &str,
-        (h, h_dot, w_bar): (&[f64], &[f64], &[f64]),
+        h: &[f64],
+        h_dot: &[f64],
+        w_bar: &[f64],
         n: usize,
     ) -> Result<Self> {
         let (_, e, v) = frame(h, n);
