@@ -14,7 +14,7 @@ use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager};
 
 #[cfg(doc)]
 use super::least;
@@ -114,7 +114,7 @@ impl Tenants<'_> {
         let most = atoms.len();
         manager.transform_derivative(
             dims,
-            bases,
+            Bases::new(bases.0, bases.1),
             held,
             &mut self.records,
             atoms,

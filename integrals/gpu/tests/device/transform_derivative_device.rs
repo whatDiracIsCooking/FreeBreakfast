@@ -461,7 +461,7 @@ impl Step<Run> for Probe {
             } else if s.response {
                 m.transform_derivative_response(
                     &s.dims,
-                    bases,
+                    Bases::new(bases.0, bases.1),
                     held,
                     &mut resident,
                     atoms.clone(),
@@ -474,7 +474,7 @@ impl Step<Run> for Probe {
             } else {
                 m.transform_derivative(
                     &s.dims,
-                    bases,
+                    Bases::new(bases.0, bases.1),
                     held,
                     &mut resident,
                     atoms.clone(),

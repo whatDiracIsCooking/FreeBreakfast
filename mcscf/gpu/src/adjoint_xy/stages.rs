@@ -264,7 +264,7 @@ impl<'a> Tenants<'a> {
         };
         manager.transform_derivative(
             dims,
-            bases,
+            Bases::new(bases.0, bases.1),
             held,
             records,
             0..atoms,

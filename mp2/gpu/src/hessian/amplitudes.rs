@@ -435,7 +435,7 @@ fn first_order_b(
     } = zero;
     cx.eri.manager.transform_derivative(
         cx.eri.dims,
-        (cx.eri.basis, cx.aux),
+        Bases::new(cx.eri.basis, cx.aux),
         held,
         transform_scratch,
         atoms.clone(),

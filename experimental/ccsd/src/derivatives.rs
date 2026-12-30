@@ -567,7 +567,7 @@ impl Step<Run> for TransformStep {
         let len = bx.len();
         manager.transform_derivative(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             0..n_atom,

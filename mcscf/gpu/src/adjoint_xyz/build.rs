@@ -14,7 +14,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager};
 use fb_integrals_host::df_metric_cubic::metric_cubic_into;
 use fb_integrals_host::s_overlap_cubic::overlap_cubic_into;
 use fb_integrals_host::t_kinetic_cubic::kinetic_cubic_into;
@@ -530,7 +530,7 @@ impl<'a> Tenants<'a> {
         let records = &mut self.records;
         manager.transform_derivative(
             dims,
-            bases,
+            Bases::new(bases.0, bases.1),
             held,
             records,
             0..atoms,

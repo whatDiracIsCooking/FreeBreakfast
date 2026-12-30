@@ -417,11 +417,11 @@ impl EriManager {
     )]
     #[requires(eq!(m1.len(), 3 * dims.n_aux * dims.n_aux), "M¹ is 3 n_aux²")]
     #[requires(
-        le!(1, most) && le!(most, bases.0.natoms() as usize),
+        le!(1, most) && le!(most, bases.basis.natoms() as usize),
         "a run is at least one atom and at most every atom"
     )]
     #[debug_requires(
-        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.0.natoms() as usize),
+        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.basis.natoms() as usize),
         "the atoms are a run of at least one of the molecule's"
     )]
     #[requires(
@@ -441,9 +441,9 @@ impl EriManager {
     )]
     #[debug_requires(
         le!(Self::reached(dims, || {
-            Self::transform_derivative_least(dims, bases.1, (n_left, n_right))
+            Self::transform_derivative_least(dims, bases.aux, (n_left, n_right))
         }).0, self.least.0) && le!(Self::reached(dims, || {
-            Self::transform_derivative_least(dims, bases.1, (n_left, n_right))
+            Self::transform_derivative_least(dims, bases.aux, (n_left, n_right))
         }).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
@@ -451,7 +451,7 @@ impl EriManager {
     pub fn transform_derivative(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         atoms: Range<usize>,
@@ -463,8 +463,8 @@ impl EriManager {
     ) -> Status {
         let sys = System {
             dims,
-            basis: bases.0,
-            aux: bases.1,
+            basis: bases.basis,
+            aux: bases.aux,
         };
         let call = Call {
             atoms,
@@ -514,11 +514,11 @@ impl EriManager {
     )]
     #[requires(eq!(m1.len(), 3 * dims.n_aux * dims.n_aux), "M¹ is 3 n_aux²")]
     #[requires(
-        le!(1, most) && le!(most, bases.0.natoms() as usize),
+        le!(1, most) && le!(most, bases.basis.natoms() as usize),
         "a run is at least one atom and at most every atom"
     )]
     #[debug_requires(
-        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.0.natoms() as usize),
+        lt!(atoms.start, atoms.end) && le!(atoms.end, bases.basis.natoms() as usize),
         "the atoms are a run of at least one of the molecule's"
     )]
     #[requires(
@@ -538,9 +538,9 @@ impl EriManager {
     )]
     #[debug_requires(
         le!(Self::reached(dims, || {
-            Self::transform_derivative_least(dims, bases.1, (n_left, n_right))
+            Self::transform_derivative_least(dims, bases.aux, (n_left, n_right))
         }).0, self.least.0) && le!(Self::reached(dims, || {
-            Self::transform_derivative_least(dims, bases.1, (n_left, n_right))
+            Self::transform_derivative_least(dims, bases.aux, (n_left, n_right))
         }).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
@@ -548,7 +548,7 @@ impl EriManager {
     pub fn transform_derivative_response(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         atoms: Range<usize>,
@@ -560,8 +560,8 @@ impl EriManager {
     ) -> Status {
         let sys = System {
             dims,
-            basis: bases.0,
-            aux: bases.1,
+            basis: bases.basis,
+            aux: bases.aux,
         };
         let call = Call {
             atoms,

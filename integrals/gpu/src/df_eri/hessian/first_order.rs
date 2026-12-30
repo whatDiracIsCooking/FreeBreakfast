@@ -539,7 +539,7 @@ impl EriManager {
         // 1. The run's derivative blocks.
         self.transform_derivative(
             d,
-            (bases.basis, bases.aux),
+            bases,
             held,
             t_scratch,
             atoms.clone(),

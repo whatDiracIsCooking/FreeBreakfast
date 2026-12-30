@@ -15,7 +15,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{GpuResources, LEFT, LOWER, NON_UNIT, Part, PartMut, part, part_mut};
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::ResidentScratch;
+use fb_integrals::df_eri::{Bases, ResidentScratch};
 
 use super::{Passes, atom_functions};
 use crate::{OP_N, OP_T, as_i32};
@@ -95,7 +95,7 @@ pub(super) fn r_gauge(
     let functions = atom_functions(bases.1);
     manager.transform_derivative(
         dims,
-        bases,
+        Bases::new(bases.0, bases.1),
         held,
         records,
         0..atoms,
