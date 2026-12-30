@@ -18,13 +18,14 @@
 //!   `multiplier_zc` projected on every index, as the assembly projects
 //!   its own: its skeleton's A and B are the integrals' nuclear
 //!   Cartesians) against
-//!   `common::nevpt2_cubic::assembly::assembly`'s `skeleton_second`,
-//!   `rotation`, `product` and `multiplier_zc`, the same terms in another
+//!   `common::nevpt2_cubic::assembly::assembly_parts`' `skeleton_second`,
+//!   `rotation`, `product` and `multiplier_zc` (`n_probe`'s plan and
+//!   `zc_probe`'s, the plans those four come from), the same terms in another
 //!   order, within [`SAME`] of each part's largest, under PC plus ε / kept
 //!   of it (the reference's least kept eigenvalue, the kept span's
 //!   repeatability across plans).
 //!
-//! Slow (`docs/testing.md`, "Slow cases"): the assembly's plans and this.
+//! Slow (`docs/testing.md`, "Slow cases"): the assembly's two plans and this.
 
 #![expect(
     clippy::disallowed_macros,
@@ -33,7 +34,7 @@
 
 use std::sync::Mutex;
 
-use common::nevpt2_cubic::assembly::{PARTS, assembly, inputs, projected};
+use common::nevpt2_cubic::assembly::{assembly_parts, inputs, projected};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::total::{self, Reference};
@@ -514,7 +515,11 @@ fn the_functional_side_is_the_assemblys_parts_sc_and_pc() {
     for (contraction, tag) in [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")] {
         let start = std::time::Instant::now();
         let p = Point::build(contraction);
-        let want = assembly(p);
+        let want = assembly_parts(p, &NAMES);
+        println!(
+            "{contraction:?}: the assembly, {:.1} s",
+            start.elapsed().as_secs_f64()
+        );
         let (_, zcx) = read(&format!("zcx_{tag}.npy"));
         let (stacks, zcs) = inputs(p, &zcx);
         let extra = Extra {
@@ -544,15 +549,13 @@ fn the_functional_side_is_the_assemblys_parts_sc_and_pc() {
                 proj[y * n + x] = v;
             }
         }
-        for (mine, name) in got.iter().zip(NAMES) {
+        for ((mine, name), theirs) in got.iter().zip(NAMES).zip(&want) {
             // Under SC the skeletons' integral indices are the nuclear
             // Cartesians: projected on every index, as the assembly's.
             let mine = match (contraction, name) {
                 (Contraction::Sc, "multiplier_zc") => projected(mine, &proj, n),
                 _ => mine.clone(),
             };
-            let at = PARTS.iter().position(|&x| x == name).expect("a part");
-            let theirs = &want.parts[at];
             let largest = theirs.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
             let off = (mine.iter().zip(theirs)).fold(0.0_f64, |l, (u, v)| l.max((u - v).abs()));
             let kept = least_kept.map_or(0.0, |k| f64::EPSILON / k * largest);

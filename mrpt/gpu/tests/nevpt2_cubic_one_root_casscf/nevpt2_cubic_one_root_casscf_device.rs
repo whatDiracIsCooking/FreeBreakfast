@@ -4,7 +4,8 @@
 //!
 //! **The reordering identity**: the four parts, `cas`, `z_terms`,
 //! `koo_rows` and `multiplier_z`, against
-//! `common::nevpt2_cubic::assembly`'s, each probed from its own plan, within
+//! `common::nevpt2_cubic::assembly::assembly_parts`' (`cas_probe`'s plan
+//! and `z_probe`'s two, the plans those four come from), within
 //! 1e-10 of the part's largest element, under PC plus ε / kept of it: the
 //! same terms in another order through the device's reductions, and the
 //! kept span's repeatability across plans. Its inputs are the assembly's:
@@ -28,7 +29,7 @@
 //! (`df_cubic::k2_z_magnitude`), all from the same plan, at the largest;
 //! under SC through |P| on every index.
 //!
-//! Slow: the assembly's plans and this one.
+//! Slow: the assembly's three plans and this one.
 
 #![expect(
     clippy::disallowed_macros,
@@ -38,7 +39,7 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use common::nevpt2_cubic::assembly::{PARTS, assembly, in_plane_stack, projected, split};
+use common::nevpt2_cubic::assembly::{assembly_parts, in_plane_stack, projected, split};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::total::{self, Reference};
@@ -463,7 +464,7 @@ fn the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc() {
         let reduction = (n_ao * n_ao * n_aux) as f64;
         let largest_summand = summands.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         let z_bar = 2.0 * reduction * f64::EPSILON / 2.0 * largest_summand;
-        let want = assembly(p);
+        let want = assembly_parts(p, &NAMES);
         println!(
             "{contraction:?}: the assembly, {:.1} s",
             start.elapsed().as_secs_f64()
@@ -474,12 +475,7 @@ fn the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc() {
                 (Reference::read(contraction).least_kept).map_or(0.0, |k| f64::EPSILON / k)
             }
         };
-        for (name, part) in NAMES.iter().zip(&got.parts) {
-            let at = PARTS
-                .iter()
-                .position(|p| p == name)
-                .expect("an assembly part");
-            let reference = &want.parts[at];
+        for ((name, part), reference) in NAMES.iter().zip(&got.parts).zip(&want) {
             let largest = reference.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
             let miss = (part.iter().zip(reference)).fold(0.0_f64, |l, (u, v)| l.max((u - v).abs()));
             let bar = match *name {
