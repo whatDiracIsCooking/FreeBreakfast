@@ -1177,6 +1177,15 @@ weekly run or to a hand check:
   runner stops that clock while it waits, and once it has the lock gives it
   at least the child's timeout and two minutes, so the child's is the one
   that fires.
+- **The wait is recorded apart from the work.** Eight workers' reruns
+  queue on the one lock, so a case's seconds with its wait in them count
+  the turns ahead of it again, and the cases sum to several times the
+  phase's wall time. The runner times each rerun's wait and its child
+  apart; `tests/pytest/conftest.py` takes its hook, which puts a case's
+  wait on its report as the `rerun_wait` property. The record's case has
+  it as `wait`, and its `seconds` are the rest ("Metrics"); the case's
+  finished line in the log says `waited <seconds>s` after its seconds.
+  A reader of `seconds` reads the work.
 - **One thread a pool in the workers.** Every pytest process runs with
   each of the runner's pools at one, however it is launched (CI's job,
   the nightly, a by-hand `-n 8`, no xdist): `pyproject.toml`'s addopts
@@ -1448,14 +1457,15 @@ the weekly's kill matrices in `mutants/YYYY-MM.jsonl`, each its own schema
   `cargo-timing.html`, the newest. Neither flag changes a fingerprint, so
   the test run that follows builds nothing.
 
-A record, schema version 4 (#3721; schema 3, #3611, has no
+A record, schema version 5 (#7651; schema 4, #3721, has no case's
+`wait`, a rerun's wait in its case's `seconds`; schema 3, #3611, has no
 `tier4.cached`, and a push the store answered whole left no record; schema
 2, #2293, has no `tier4`, a `null` `build` and no `push` kind; schema 1
 also has no `peak_rss` or `peak_device` and no cargo case's time):
 
 | Field | Meaning |
 | --- | --- |
-| `schema` | `4` |
+| `schema` | `5` |
 | `kind` | `nightly` or `push`. The series also holds the C++ tree's `weekly` (its clean-build night) and `manual` (`test.py pr --record`) records |
 | `started`, `finished` | UTC, ISO 8601 |
 | `host` | the machine (`METRICS_HOST`, else its board from DMI); comparisons only ever use one host's records |
@@ -1465,7 +1475,7 @@ also has no `peak_rss` or `peak_device` and no cargo case's time):
 | `toolchain` | `clang`, `cmake`, and `nvcc` or `hipcc`: versions, the compilers' read from `build-<backend>`'s own configure |
 | `build` | tier 4's build: `mode` (`clean` when cargo reported no unit fresh, else `incremental`; a push's is incremental, and so is the nightly's, whose checkout keeps its build directories warm), `wrapper` (the `RUSTC_WRAPPER` the crates compiled through, `sccache`, or `null` for none: a cached compile's seconds are not an uncached one's), `cmake_seconds` (the CMake project's build), `cargo_seconds` (`cargo test --no-run`), `compiled` and `fresh` (packages, from cargo's compiler-artifact messages), `crates` (each compiled crate's seconds, the sum of its units' durations in `--timings`' report; `{}` when nothing compiled, `null` when the report could not be read); `null` where tier 4 did not build. Schema 2's is `null`; the C++ tree's records carried its build here: `mode`, `launcher`, `jobs`, `seconds`, and a clean build's per-file `files` |
 | `tier4` | tier 4's test run: `crates` (the crates it ran), `path` (the first path that selected them, as the gate's line names it; `null` for every crate's, the nightly's), `seconds` (the test run's, under the card lock, the budget's clock), `binaries` (each test binary that printed libtest's result line: `binary` as `cases` names it, `package`, a doc-test's its crate, `cases` it ran, passed or failed, and `seconds`, libtest's `finished in`), `skipped` (every case that did not run, `<binary>: <case> -- <reason>` as the gate printed it), `cached` (each crate the push gate's store answered instead of a run, "Gates": `crate`, and the `commit`, `date`, `passed` and `ignored` of the stored pass; empty when the store answered none, and always the nightly's); `null` where tier 4's tests did not run and the store answered no crate |
-| `cases` | per test case (a push record's is empty): `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`, or the nightly's other-backend compile's `devtools/cross-backend-check.sh`, named `devtools/cross-backend-check.sh::<backend>`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
+| `cases` | per test case (a push record's is empty): `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`, or the nightly's other-backend compile's `devtools/cross-backend-check.sh`, named `devtools/cross-backend-check.sh::<backend>`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time; a pytest case's is its own, less `wait`), `wait` (on a pytest case that ran a generator rerun alone: the seconds its reruns queued for their lock, "The generator reruns"). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
 | `peak_rss` | the largest peak resident set of any cargo test process, with what it spawned and reaped: `mib`, and `binary`, the test binary (its executable's name less cargo's hash, or `doc-tests`); `null` when the runner measured none |
 | `peak_device` | per card of the backend, by vendor index: `index`, `name`, `peak_mib` (the most memory in use on the card in any sample while tier 4's tests ran), `total_mib`; `null` when no sample read a card |
 | `result` | `pass` or `fail` |

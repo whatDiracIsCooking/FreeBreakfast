@@ -9,6 +9,9 @@ path and patches `gates.run_captured` means the name wherever the gates read
 it, so the patch is made on the entry and on each module that holds the name,
 and undone with it. devtools/metrics.py and devtools/metricspy/ are the same
 pair.
+
+And rerun.py's hook, which puts a generator rerun's wait for its lock on
+the case's report (docs/testing.md, "The generator reruns").
 """
 
 from __future__ import annotations
@@ -18,6 +21,7 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
+from rerun import pytest_runtest_call  # noqa: F401 -- the hook, registered here
 
 _DEVTOOLS = Path(__file__).resolve().parents[2] / "devtools"
 # Each entry's file, with the attribute that holds its package.

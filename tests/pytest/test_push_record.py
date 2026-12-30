@@ -135,7 +135,7 @@ def test_a_canned_gate_log_makes_the_documented_push_record(
     sha = "0123456789abcdef0123456789abcdef01234567"
     record = gates.push_record(_CFG, "default", sha, "2026-12-11T10:00:00Z", stats)
     assert list(record) == list(metrics.FIELDS)
-    assert record["schema"] == metrics.SCHEMA == 4
+    assert record["schema"] == metrics.SCHEMA == 5
     assert (record["kind"], record["commit"], record["host"]) == ("push", sha, "box")
     assert (record["backend"], record["preset"], record["result"]) == (
         "cuda",
@@ -352,7 +352,7 @@ def test_a_push_the_store_answered_whole_leaves_a_record_of_its_cached_crates(
     head = _git(repo, "rev-parse", "HEAD")
     [record] = _records(repo)
     assert list(record) == list(metrics.FIELDS)
-    assert (record["schema"], record["kind"], record["commit"]) == (4, "push", head)
+    assert (record["schema"], record["kind"], record["commit"]) == (5, "push", head)
     assert record["build"] is None
     assert record["tier4"] == {
         "crates": [],
