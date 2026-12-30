@@ -30,7 +30,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::stencil::FIRST_5;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_T, Part, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_T, Part, PartMut, part, part_mut,
     split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
@@ -229,10 +229,6 @@ pub fn qd_phi_tangent_scratch(
     reason = "zc::adjoint's, the directions and the product"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the roots' tangents and the weights' term in one walk, over the same slots"
-)]
 pub fn qd_phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -266,13 +262,112 @@ pub fn qd_phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (b_dot, c_dot, w_dot) = directions;
     let (lambda_t, y_t) = product;
     let count = b_dot.len() / bq;
-    let n = weights.len();
-    let rate = |k: usize| w_dot.map_or(&[][..], |w| &w[k * n..(k + 1) * n]);
-    // How far the line moves each weight: max_r |ẇ_r| / w_r, so every
-    // stencil point's weights stay an average (ẇ sums to 0).
-    let moved =
-        |k: usize| -> Result<f64> {
-            rate(k).iter().zip(weights).try_fold(0.0_f64, |most, (&d, &w)| match d {
+
+    let (b_s, mut rest) = split_at_mut(scratch, bq);
+    let (c_s, mut rest) = split_at_mut(&mut rest, n_det);
+    let (lambda_s, mut rest) = split_at_mut(&mut rest, bq);
+    let (y_s, mut rest) = split_at_mut(&mut rest, n_det);
+    let (h_s, mut rest) = split_at_mut(&mut rest, m * m);
+    let (w_s, mut rest) = split_at_mut(&mut rest, a * a);
+    let (dot, work_d) = split_at_mut(&mut rest, 1);
+    let mut line = Stencil {
+        gpu,
+        f,
+        h_mo,
+        b_mo,
+        sigma,
+        strings,
+        weights,
+        vector,
+        z,
+        b_dot,
+        c_dot,
+        w_dot,
+        host,
+        work,
+        b_s,
+        c_s,
+        lambda_s,
+        y_s,
+        h_s,
+        w_s,
+        dot,
+        work_d,
+    };
+    let steps = line.steps(bqi, ni)?;
+
+    #[expect(clippy::disallowed_macros, reason = "𝒲̇, n_act² a direction")]
+    let mut w_dot_act = vec![0.0; count * a * a];
+    for (k, step) in steps.into_iter().enumerate() {
+        let Some(s) = step else { continue };
+        let mut onto = Onto {
+            w: &mut w_dot_act[k * a * a..(k + 1) * a * a],
+            lambda: &mut part_mut(lambda_t, k * bq, bq),
+            y: &mut part_mut(y_t, k * n_det, n_det),
+        };
+        for &(o, weight) in FIRST_5.points() {
+            line.point(k, s, f64::from(o), f64::from(weight), &mut onto)?;
+        }
+    }
+    Ok(w_dot_act)
+}
+
+/// Direction k's share of what the stencil adds onto: its 𝒲̇, Λ̇ and ẏ.
+struct Onto<'r, 'a> {
+    w: &'r mut [f64],
+    lambda: &'r mut PartMut<'a, f64>,
+    y: &'r mut PartMut<'a, f64>,
+}
+
+/// What the stencil reads, [`zc::adjoint`]'s rooms and the tenants of the
+/// held head.
+struct Stencil<'r, 'g, 's, H> {
+    gpu: &'r GpuResources,
+    f: &'r Functional,
+    h_mo: Part<'r, f64>,
+    b_mo: Part<'r, f64>,
+    sigma: &'r mut Sigma<'g>,
+    strings: (&'r DeviceStringSet<'r>, &'r DeviceStringSet<'r>),
+    weights: &'r [f64],
+    vector: Part<'r, f64>,
+    z: Part<'r, f64>,
+    /// Every direction's Ḃ.
+    b_dot: Part<'r, f64>,
+    /// Every direction's u, raw.
+    c_dot: Part<'r, f64>,
+    /// Every direction's ẇ, none at fixed weights.
+    w_dot: Option<&'r [f64]>,
+    host: &'r mut Option<H>,
+    work: &'r mut [f64],
+    /// The shifted B.
+    b_s: PartMut<'s, f64>,
+    /// The shifted c.
+    c_s: PartMut<'s, f64>,
+    /// Λ^Φ at the shifted point.
+    lambda_s: PartMut<'s, f64>,
+    /// y^c there.
+    y_s: PartMut<'s, f64>,
+    /// h̄^Φ there, dropped.
+    h_s: PartMut<'s, f64>,
+    /// 𝒲 there.
+    w_s: PartMut<'s, f64>,
+    /// A dot's result.
+    dot: PartMut<'s, f64>,
+    /// [`zc::adjoint`]'s scratch.
+    work_d: PartMut<'s, f64>,
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Stencil<'_, '_, '_, H> {
+    /// Direction k's ẇ, empty at fixed weights.
+    fn rate(&self, k: usize) -> &[f64] {
+        let n = self.weights.len();
+        self.w_dot.map_or(&[][..], |w| &w[k * n..(k + 1) * n])
+    }
+
+    /// How far the line moves each weight: max_r |ẇ_r| / w_r, so every
+    /// stencil point's weights stay an average (ẇ sums to 0).
+    fn moved(&self, k: usize) -> Result<f64> {
+        (self.rate(k).iter().zip(self.weights)).try_fold(0.0_f64, |most, (&d, &w)| match d {
             0.0 => Ok(most),
             _ if w > 0.0 => Ok(most.max(d.abs() / w)),
             _ => Err(Error::config(format!(
@@ -280,77 +375,90 @@ pub fn qd_phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                  the line would take negative"
             ))),
         })
-        };
-
-    let (mut b_s, mut rest) = split_at_mut(scratch, bq);
-    let (mut c_s, mut rest) = split_at_mut(&mut rest, n_det);
-    let (mut lambda_s, mut rest) = split_at_mut(&mut rest, bq);
-    let (mut y_s, mut rest) = split_at_mut(&mut rest, n_det);
-    let (mut h_s, mut rest) = split_at_mut(&mut rest, m * m);
-    let (mut w_s, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut dot, mut work_d) = split_at_mut(&mut rest, 1);
-    // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
-    let mut norm = |v: &Part<'_, f64>, n: i32| -> Result<f64> {
-        gpu.gemv(OP_T, n, 1, 1.0, v, n, v, 0.0, &mut dot)?;
-        Ok(read(gpu, host, &dot)?[0].sqrt())
-    };
-    let (b_norm, c_norm) = (norm(&b_mo, bqi)?, norm(&vector, ni)?);
-    #[expect(clippy::disallowed_methods, reason = "a step a direction")]
-    let mut steps = Vec::with_capacity(count);
-    for k in 0..count {
-        let r = (norm(&part(&b_dot, k * bq, bq), bqi)? / b_norm)
-            .max(norm(&part(&c_dot, k * n_det, n_det), ni)? / c_norm)
-            .max(moved(k)?);
-        steps.push((r > 0.0).then(|| (1.0 / (8.0 * r)).log2().round().exp2()));
     }
 
-    let (whole_b, whole_c) = (Block::whole(&[bq]), Block::whole(&[n_det]));
-    #[expect(clippy::disallowed_macros, reason = "𝒲̇, n_act² a direction")]
-    let mut w_dot_act = vec![0.0; count * a * a];
-    for (k, step) in steps.into_iter().enumerate() {
-        let Some(s) = step else { continue };
-        let (bd, cd) = (part(&b_dot, k * bq, bq), part(&c_dot, k * n_det, n_det));
-        let mut lambda_k = part_mut(lambda_t, k * bq, bq);
-        let mut y_k = part_mut(y_t, k * n_det, n_det);
-        for &(o, weight) in FIRST_5.points() {
-            let (o, weight) = (f64::from(o), f64::from(weight));
-            let at: Vec<f64> = match rate(k) {
-                [] => weights.to_vec(),
-                wd => weights.iter().zip(wd).map(|(w, d)| w + o * s * d).collect(),
-            };
-            let stream = gpu.stream();
-            stream.copy_device(&mut b_s, &b_mo)?;
-            permute(gpu, o * s, (&bd, &whole_b), 1.0, (&mut b_s, &whole_b))?;
-            stream.copy_device(&mut c_s, &vector)?;
-            permute(gpu, o * s, (&cd, &whole_c), 1.0, (&mut c_s, &whole_c))?;
-            stream.zero(&mut lambda_s)?;
-            stream.zero(&mut y_s)?;
-            stream.zero(&mut h_s)?;
-            zc::adjoint(
-                gpu,
-                f,
-                (h_mo, part(&b_s, 0, bq)),
-                (&mut *sigma, strings),
-                (&at, part(&c_s, 0, n_det)),
-                z,
-                (&mut h_s, &mut lambda_s, &mut y_s, &mut w_s),
-                (&mut *host, &mut *work),
-                &mut work_d,
-            )?;
-            let scale = weight / (f64::from(FIRST_5.denominator()) * s);
-            let w_at = read(gpu, host, &w_s)?;
-            for (d, w) in w_dot_act[k * a * a..(k + 1) * a * a].iter_mut().zip(w_at) {
-                *d += scale * w;
-            }
-            permute(
-                gpu,
-                scale,
-                (&lambda_s, &whole_b),
-                1.0,
-                (&mut lambda_k, &whole_b),
-            )?;
-            permute(gpu, scale, (&y_s, &whole_c), 1.0, (&mut y_k, &whole_c))?;
+    /// ‖v‖ over `n` doubles, by a gemv and a read.
+    fn norm(&mut self, v: &Part<'_, f64>, n: i32) -> Result<f64> {
+        // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
+        (self.gpu).gemv(OP_T, n, 1, 1.0, v, n, v, 0.0, &mut self.dot)?;
+        Ok(read(self.gpu, self.host, &self.dot)?[0].sqrt())
+    }
+
+    /// Each direction's step: the power of two nearest an eighth of the
+    /// least of ‖B‖ / ‖Ḃ‖, ‖c‖ / ‖u‖ and the weights' reach, none for a
+    /// direction that moves nothing.
+    fn steps(&mut self, bqi: i32, ni: i32) -> Result<Vec<Option<f64>>> {
+        let (b_mo, vector, b_dot, c_dot) = (self.b_mo, self.vector, self.b_dot, self.c_dot);
+        let (bq, n_det) = (b_mo.len(), vector.len());
+        let (b_norm, c_norm) = (self.norm(&b_mo, bqi)?, self.norm(&vector, ni)?);
+        let count = b_dot.len() / bq;
+        #[expect(clippy::disallowed_methods, reason = "a step a direction")]
+        let mut steps = Vec::with_capacity(count);
+        for k in 0..count {
+            let r = (self.norm(&part(&b_dot, k * bq, bq), bqi)? / b_norm)
+                .max(self.norm(&part(&c_dot, k * n_det, n_det), ni)? / c_norm)
+                .max(self.moved(k)?);
+            steps.push((r > 0.0).then(|| (1.0 / (8.0 * r)).log2().round().exp2()));
         }
+        Ok(steps)
     }
-    Ok(w_dot_act)
+
+    /// One stencil point of direction k at the step `s`: [`zc::adjoint`]
+    /// at the point `o s` along the line, its 𝒲, Λ^Φ and y^c onto `onto`
+    /// at the point's `weight`.
+    fn point(&mut self, k: usize, s: f64, o: f64, weight: f64, onto: &mut Onto<'_, '_>) -> Status {
+        let (gpu, bq, n_det) = (self.gpu, self.b_mo.len(), self.vector.len());
+        let (b_dot, c_dot) = (self.b_dot, self.c_dot);
+        let (bd, cd) = (part(&b_dot, k * bq, bq), part(&c_dot, k * n_det, n_det));
+        let (whole_b, whole_c) = (Block::whole(&[bq]), Block::whole(&[n_det]));
+        let at: Vec<f64> = match self.rate(k) {
+            [] => self.weights.to_vec(),
+            wd => (self.weights.iter().zip(wd))
+                .map(|(w, d)| w + o * s * d)
+                .collect(),
+        };
+        let stream = gpu.stream();
+        stream.copy_device(&mut self.b_s, &self.b_mo)?;
+        permute(gpu, o * s, (&bd, &whole_b), 1.0, (&mut self.b_s, &whole_b))?;
+        stream.copy_device(&mut self.c_s, &self.vector)?;
+        permute(gpu, o * s, (&cd, &whole_c), 1.0, (&mut self.c_s, &whole_c))?;
+        stream.zero(&mut self.lambda_s)?;
+        stream.zero(&mut self.y_s)?;
+        stream.zero(&mut self.h_s)?;
+        zc::adjoint(
+            gpu,
+            self.f,
+            (self.h_mo, part(&self.b_s, 0, bq)),
+            (&mut *self.sigma, self.strings),
+            (&at, part(&self.c_s, 0, n_det)),
+            self.z,
+            (
+                &mut self.h_s,
+                &mut self.lambda_s,
+                &mut self.y_s,
+                &mut self.w_s,
+            ),
+            (&mut *self.host, &mut *self.work),
+            &mut self.work_d,
+        )?;
+        let scale = weight / (f64::from(FIRST_5.denominator()) * s);
+        let w_at = read(gpu, self.host, &self.w_s)?;
+        for (d, w) in onto.w.iter_mut().zip(w_at) {
+            *d += scale * w;
+        }
+        permute(
+            gpu,
+            scale,
+            (&self.lambda_s, &whole_b),
+            1.0,
+            (&mut *onto.lambda, &whole_b),
+        )?;
+        permute(
+            gpu,
+            scale,
+            (&self.y_s, &whole_c),
+            1.0,
+            (&mut *onto.y, &whole_c),
+        )
+    }
 }
