@@ -78,7 +78,7 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, split_at_mut,
 };
@@ -120,26 +120,18 @@ use sijrs::{sijrs_plan, sijrs_second};
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
 #[debug_requires(
-    shaped(blocks, inputs, line.0) && shaped(blocks, inputs, line.1),
+    shaped(blocks, inputs, line.0.0, line.0.1) && shaped(blocks, inputs, line.1.0, line.1.1),
     "each tangent's fields and blocks are their inputs' lengths"
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "class_energy_hvp's, the line in the direction's place"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the line's two tangents, each as class_energy_hvp's direction"
-)]
-#[expect(
-    clippy::disallowed_macros,
-    reason = "the reads and the multipliers, a double a perturber, as the reverse's own finish"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one line's stencil: the base point's reads serve every shifted pass after it"
-)]
 pub fn class_energy_second<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     class: Class,
@@ -178,18 +170,32 @@ pub fn class_energy_second<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<
             line_step(gpu, (blocks, inputs), second, sijrs, host, &mut work)?,
         )
     };
+    let curve = Curve {
+        first: Along {
+            blocks: first.0,
+            inputs: first.1,
+        },
+        second: Along {
+            blocks: second.0,
+            inputs: second.1,
+        },
+        s1,
+        s2,
+    };
+    let mut pass = Pass {
+        gpu,
+        class,
+        counts,
+        blocks,
+        inputs,
+        batch,
+        bars,
+        lambda,
+        frozen,
+        host,
+    };
     if sijrs {
-        let energy = sijrs_second(
-            gpu,
-            counts,
-            (blocks, inputs),
-            line,
-            (batch, s1, s2),
-            bars,
-            (lambda, frozen),
-            host,
-            scratch,
-        )?;
+        let energy = sijrs_second(&mut pass, &curve, scratch)?;
         return Ok((energy, Vec::new()));
     }
 
@@ -201,99 +207,156 @@ pub fn class_energy_second<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<
         eta: (0.0, 0.0),
         one: None,
     };
-    let base = {
+    let base = pass.fixed(none, scratch)?;
+    let at = multipliers(&base, &unread(&base), &unread(&base));
+    let tangents = pass.reads(&curve, &base, &at[0], scratch)?;
+    pass.at_tangents(&curve, &base, &at[0], &tangents, scratch)?;
+    let empty = (0..base.norm.len())
+        .filter(|&t| guarded(&base, t))
+        .map(|t| (t, tangents.ddot.norm[t]))
+        .collect();
+    Ok((energy(&base), empty))
+}
+
+/// A tangent of the line: its MO blocks and its inputs.
+struct Along<'r, 'a, D> {
+    blocks: &'r MoBlocks<D>,
+    inputs: &'r EnergyInputs<'a>,
+}
+
+/// The line's first and second tangents, ẋ and ẍ, and each one's step,
+/// none for a tangent that moves nothing the class reads.
+struct Curve<'r, 'a, D> {
+    first: Along<'r, 'a, D>,
+    second: Along<'r, 'a, D>,
+    s1: Option<f64>,
+    s2: Option<f64>,
+}
+
+/// What every reverse pass of one line shares: the class and the point it
+/// is taken at, the batch, and the bars, Λ and host end it adds onto and
+/// reads through.
+struct Pass<'r, 'a, 'b, B, L, H> {
+    gpu: &'r GpuResources,
+    class: Class,
+    counts: &'r Counts,
+    blocks: &'r MoBlocks<B>,
+    inputs: &'r EnergyInputs<'a>,
+    batch: Batch,
+    bars: &'r mut EnergyBars<'b>,
+    lambda: &'r mut L,
+    frozen: usize,
+    host: &'r mut Option<H>,
+}
+
+/// The reads' first and second tangents along the curve, Ḟ and F̈, and the
+/// even stencil's coefficient on the base pass (zero with no step along
+/// ẋ).
+struct Tangents {
+    dot: Report,
+    ddot: Report,
+    centre: f64,
+}
+
+impl<B, L, H> Pass<'_, '_, '_, B, L, H>
+where
+    B: DeviceSlice<f64>,
+    L: DeviceSliceMut<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    /// One reverse pass at the point under `seed`, in `scratch` past the
+    /// shifted inputs' room; its finish's reads.
+    #[track_caller]
+    fn fixed(&mut self, seed: Seed<'_>, scratch: &mut impl DeviceSliceMut<f64>) -> Result<Report> {
+        let shifted_len: usize = shifted_lens(self.counts).iter().sum();
         let (_, mut work) = split_at_mut(scratch, shifted_len);
         fixed(
-            gpu,
-            class,
-            counts,
-            blocks,
-            inputs,
-            batch,
-            none,
-            bars,
-            (&mut *lambda, frozen),
-            host,
+            self.gpu,
+            self.class,
+            self.counts,
+            self.blocks,
+            self.inputs,
+            self.batch,
+            seed,
+            self.bars,
+            (&mut *self.lambda, self.frozen),
+            self.host,
             &mut work,
-        )?
-    };
-    let count = base.norm.len();
-    let zero = || Report {
-        norm: vec![0.0; count],
-        h: vec![0.0; count],
-        delta: vec![0.0; count],
-        eta: base.eta.map(|_| (0.0, 0.0)),
-    };
-    let at = multipliers(&base, &zero(), &zero());
-
-    // Along ẋ at m by the even stencil, which gives Ḟ and ∂²F too; along ẍ
-    // at m by the odd one, which gives ∂_ẍ F.
-    let (mut dot, mut ddot) = (zero(), zero());
-    let mut centre = 0.0;
-    if let Some(s) = s1 {
-        let reads = walk(
-            gpu,
-            class,
-            counts,
-            (blocks, inputs),
-            first,
-            (batch, s, Stencil::Even),
-            &at[0],
-            bars,
-            (&mut *lambda, frozen),
-            host,
-            scratch,
-        )?;
-        combine(class, &base, &reads, s, Stencil::Odd, &mut dot)?;
-        combine(class, &base, &reads, s, Stencil::Even, &mut ddot)?;
-        centre = Stencil::centre(s);
-    }
-    if let Some(s) = s2 {
-        let reads = walk(
-            gpu,
-            class,
-            counts,
-            (blocks, inputs),
-            second,
-            (batch, s, Stencil::Odd),
-            &at[0],
-            bars,
-            (&mut *lambda, frozen),
-            host,
-            scratch,
-        )?;
-        combine(class, &base, &reads, s, Stencil::Odd, &mut ddot)?;
+        )
     }
 
-    // The multipliers' tangent and second tangent along the curve.
-    let jet = multipliers(&base, &dot, &ddot);
-    if let Some(s) = s1 {
-        let twice = jet[1].scaled(2.0);
+    /// [`walk`] along `along` at the step `s` under `stencil` times `m`.
+    #[track_caller]
+    fn walk<D: DeviceSlice<f64>>(
+        &mut self,
+        along: &Along<'_, '_, D>,
+        s: f64,
+        stencil: Stencil,
+        m: &Multipliers,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<Vec<Report>> {
         walk(
-            gpu,
-            class,
-            counts,
-            (blocks, inputs),
-            first,
-            (batch, s, Stencil::Odd),
-            &twice,
-            bars,
-            (&mut *lambda, frozen),
-            host,
+            self.gpu,
+            self.class,
+            self.counts,
+            (self.blocks, self.inputs),
+            (along.blocks, along.inputs),
+            (self.batch, s, stencil),
+            m,
+            self.bars,
+            (&mut *self.lambda, self.frozen),
+            self.host,
             scratch,
-        )?;
+        )
     }
-    let mut seed = jet[2].clone();
-    seed.add(&at[0], centre);
-    {
-        let (_, mut work) = split_at_mut(scratch, shifted_len);
-        fixed(
-            gpu,
-            class,
-            counts,
-            blocks,
-            inputs,
-            batch,
+
+    /// The passes at the multipliers `m` of the base point's reads `base`:
+    /// along ẋ by the even stencil, which gives Ḟ and ∂²F too; along ẍ by
+    /// the odd one, which gives ∂_ẍ F.
+    #[track_caller]
+    fn reads<D: DeviceSlice<f64>>(
+        &mut self,
+        curve: &Curve<'_, '_, D>,
+        base: &Report,
+        m: &Multipliers,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<Tangents> {
+        let class = self.class;
+        let (mut dot, mut ddot) = (unread(base), unread(base));
+        let mut centre = 0.0;
+        if let Some(s) = curve.s1 {
+            let reads = self.walk(&curve.first, s, Stencil::Even, m, scratch)?;
+            combine(class, base, &reads, s, Stencil::Odd, &mut dot)?;
+            combine(class, base, &reads, s, Stencil::Even, &mut ddot)?;
+            centre = Stencil::centre(s);
+        }
+        if let Some(s) = curve.s2 {
+            let reads = self.walk(&curve.second, s, Stencil::Odd, m, scratch)?;
+            combine(class, base, &reads, s, Stencil::Odd, &mut ddot)?;
+        }
+        Ok(Tangents { dot, ddot, centre })
+    }
+
+    /// The passes at the multipliers' tangent and second tangent along the
+    /// curve: along ẋ at 2ṁ by the odd stencil, then the base point's at
+    /// m̈ with the even stencil's centre of `m` folded in.
+    #[track_caller]
+    fn at_tangents<D: DeviceSlice<f64>>(
+        &mut self,
+        curve: &Curve<'_, '_, D>,
+        base: &Report,
+        m: &Multipliers,
+        tangents: &Tangents,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let jet = multipliers(base, &tangents.dot, &tangents.ddot);
+        if let Some(s) = curve.s1 {
+            let twice = jet[1].scaled(2.0);
+            self.walk(&curve.first, s, Stencil::Odd, &twice, scratch)?;
+        }
+        let mut seed = jet[2].clone();
+        seed.add(m, tangents.centre);
+        self.fixed(
             Seed::Fixed {
                 p: &seed.p,
                 q: &seed.q,
@@ -301,25 +364,35 @@ pub fn class_energy_second<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<
                 eta: seed.eta,
                 one: None,
             },
-            bars,
-            (&mut *lambda, frozen),
-            host,
-            &mut work,
+            scratch,
         )?;
+        Ok(())
     }
-    let empty = (0..count)
-        .filter(|&t| guarded(&base, t))
-        .map(|t| (t, ddot.norm[t]))
-        .collect();
-    Ok((energy(&base), empty))
 }
 
-/// Whether `along`'s fields and blocks are each `inputs`' and `blocks'`
-/// length.
+/// Reads of zero at `base`'s count of perturbers, as one function where
+/// `base` is.
+#[expect(
+    clippy::disallowed_macros,
+    reason = "the reads, three doubles a perturber, as the reverse's own finish"
+)]
+fn unread(base: &Report) -> Report {
+    let count = base.norm.len();
+    Report {
+        norm: vec![0.0; count],
+        h: vec![0.0; count],
+        delta: vec![0.0; count],
+        eta: base.eta.map(|_| (0.0, 0.0)),
+    }
+}
+
+/// Whether the tangent's fields and blocks are each `inputs`' and
+/// `blocks'` length.
 fn shaped(
     blocks: &MoBlocks<impl DeviceSlice<f64>>,
     inputs: &EnergyInputs<'_>,
-    (dot_blocks, dot): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
+    dot_blocks: &MoBlocks<impl DeviceSlice<f64>>,
+    dot: &EnergyInputs<'_>,
 ) -> bool {
     dot.e_core.len() == inputs.e_core.len()
         && dot.e_virt.len() == inputs.e_virt.len()
@@ -524,7 +597,7 @@ fn energy(base: &Report) -> ClassEnergy {
 /// + then −.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the reverse's, the line and the multipliers"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::disallowed_macros,
