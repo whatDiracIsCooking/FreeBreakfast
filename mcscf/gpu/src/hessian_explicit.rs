@@ -572,10 +572,11 @@ struct Passes<'p, 'h> {
     held: &'p mut Held<'h>,
 }
 
-/// The orbitals on gpu0: C's core (one column at the least), active and
-/// occupied columns, and the counts of core and active.
+/// The orbitals on gpu0: C whole, its core (one column at the least),
+/// active and occupied columns, and the counts of core and active.
 #[derive(Clone, Copy)]
 struct Orbitals<'c> {
+    c: Part<'c, f64>,
     core: Part<'c, f64>,
     act: Part<'c, f64>,
     occ: Part<'c, f64>,

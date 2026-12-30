@@ -166,6 +166,7 @@ impl<'a> Tenants<'a> {
             ci: as_i32(nc)?,
         };
         let orbitals = Orbitals {
+            c,
             core: part(&c, 0, n * nc.max(1)),
             act: part(&c, n * nc, n * a),
             occ: part(&c, 0, n * (nc + a)),
