@@ -70,7 +70,9 @@ pub(in crate::nevpt2) fn runs(
 /// product's ẏ and Δ̇ (`dots`, [`rows_len`]'s layout) when it is a rung's.
 pub(super) struct Scaled<'r> {
     pub(super) c: f64,
-    pub(super) bars: (&'r [f64], &'r [f64]),
+    /// The base walk's ȳ of the ket's rows and of each bra's.
+    pub(super) y_bar: &'r [f64],
+    pub(super) ys_bar: &'r [f64],
     pub(super) m: usize,
     pub(super) count: usize,
     pub(super) dots: Option<&'r mut [f64]>,
@@ -79,7 +81,7 @@ pub(super) struct Scaled<'r> {
 impl<H> Rows<H> for Scaled<'_> {
     fn bars(&mut self, ts: Range<usize>, y_bar: &mut [f64], ys_bar: &mut [f64]) {
         let rows = self.count * self.m;
-        for (from, to) in [(self.bars.0, y_bar), (self.bars.1, ys_bar)] {
+        for (from, to) in [(self.y_bar, y_bar), (self.ys_bar, ys_bar)] {
             if from.is_empty() {
                 to.fill(0.0);
                 continue;
@@ -116,15 +118,22 @@ impl<H> Rows<H> for Scaled<'_> {
 /// The kept span's probe walk's rows (the module's "The kept span's
 /// rotation"): its `ȳ` zero; of what it reads, the rows' leak `Vᵀ b` (`d`
 /// a row), the span's share of ẏ, `Θ′ᵀ V_nᵀ b`, added onto `dots` (the
-/// ket's rows, then each bra's from `.1`) on the host, and `Σ_rows (Vᵀ b)
-/// ȳᵀ` onto `vu_bar` on the device, d rows at a time through `tile`, the
-/// base walk's `bars` read by batch slice. `dims` is `(d, m, count, nd)`.
+/// ket's rows, then each bra's from `theirs`) on the host, and `Σ_rows (Vᵀ
+/// b) ȳᵀ` onto `vu_bar` on the device, d rows at a time through `tile`,
+/// the base walk's `y_bar` and `ys_bar` read by batch slice.
 pub(super) struct Probe<'r, V, T> {
     pub(super) class: Class,
-    pub(super) dims: (usize, usize, usize, usize),
+    /// The class's dimension, the kept modes, the tuples and the dropped
+    /// modes.
+    pub(super) d: usize,
+    pub(super) m: usize,
+    pub(super) count: usize,
+    pub(super) nd: usize,
     pub(super) theta_u: &'r [f64],
-    pub(super) dots: (&'r mut [f64], usize),
-    pub(super) bars: (&'r [f64], &'r [f64]),
+    pub(super) dots: &'r mut [f64],
+    pub(super) theirs: usize,
+    pub(super) y_bar: &'r [f64],
+    pub(super) ys_bar: &'r [f64],
     pub(super) vu_bar: &'r mut V,
     pub(super) tile: &'r mut T,
 }
@@ -141,9 +150,9 @@ where
     }
 
     fn read(&mut self, ts: Range<usize>, y: &[f64], ys: &[f64], _: &[f64]) {
-        let (d, m, count, nd) = self.dims;
+        let (d, m, count, nd) = (self.d, self.m, self.count, self.nd);
         let nb = ts.len();
-        let (dots, theirs) = (&mut *self.dots.0, self.dots.1);
+        let (dots, theirs) = (&mut *self.dots, self.theirs);
         for (leak, from) in [(y, 0), (ys, theirs)] {
             for (r, row) in leak.chunks(d).enumerate() {
                 let at = from + ((r / nb) * count + ts.start + r % nb) * m;
@@ -163,10 +172,10 @@ where
         ts: Range<usize>,
         (y, ys): (Part<'_, f64>, Part<'_, f64>),
     ) -> Status {
-        let (d, m, count, _) = self.dims;
+        let (d, m, count) = (self.d, self.m, self.count);
         let nb = ts.len();
         let (di, mi) = (dispatch(self.class, d)?, dispatch(self.class, m)?);
-        for (leak, bar) in [(y, self.bars.0), (ys, self.bars.1)] {
+        for (leak, bar) in [(y, self.y_bar), (ys, self.ys_bar)] {
             let rows = DeviceSlice::len(&leak) / d;
             for r0 in (0..rows).step_by(d) {
                 let r1 = (r0 + d).min(rows);
