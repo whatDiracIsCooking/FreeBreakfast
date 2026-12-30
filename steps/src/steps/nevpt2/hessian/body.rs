@@ -20,7 +20,8 @@ use super::dynamic::Weights;
 use super::eigenvector::Nevpt2EigenvectorResponseStep;
 use super::files::Nevpt2HessianResponseOutput;
 use super::pairs_dw::Keep;
-use super::product::{Product, product};
+use super::pc_qd::qd_state;
+use super::product::{self, Product, product};
 use super::qd_pairs::{self, QdCarve};
 use super::qd_product::{report, w_of};
 use super::response::Nevpt2HessianResponseStep;
@@ -243,42 +244,42 @@ pub(super) fn compute(
     let ev = view.read_optional(Nevpt2EigenvectorResponseStep);
     let kappas = (part(&kappa, 0, k * m2), part(&kappa_nr, 0, k * m2));
     let rotating = (stacks.0, stacks.1, kappas.0, kappas.1);
-    let (q, roots) = ((&records[..], &q_rows, keyed), (weights, vector));
-    let (pc, stacks_at) = (t.pc, (stacks, rotating));
-    let at = qd_pairs::At {
+    let at = product::At {
         f: &f,
-        pc,
-        q,
+        pc: t.pc,
+        records: &records[..],
+        q: &q_rows,
+        keyed,
         point_mo,
         strings,
-        roots,
-        stacks: stacks_at,
+        weights,
+        vectors: vector,
+        stacks,
+        rotating,
     };
+    let run = product::Run {
+        sigma: &mut sigma,
+        pool: &out.pool,
+        end: &mut end,
+        h_work: &mut h_work[..],
+        work: &mut work,
+    };
+    let z_c = part(&zc, 0, m2);
     let (product, mut qd_carve) = match qd_pair.take() {
         // W = R_P R_Pᵀ of the state's H_eff eigenvector, term (ii)'s.
         Some(pair) => {
             let w = w_of(&lagrangian, ev.as_deref())?;
             let mut carve = QdCarve::carve(t.pc_tenants, pair, scratch);
             let slot = dynamic.as_ref().and_then(|d| d.slot(q_rows.rows()));
-            let wz = (&w[..], part(&zc, 0, m2), slot.as_deref());
-            let ends = (&mut end, &mut h_work[..], &mut work);
-            let terms =
-                qd_pairs::product(held, &at, &mut sigma, wz, (&mut carve, &out.pool), ends)?;
+            let wz = product::Wz {
+                w: &w[..],
+                z: z_c,
+                w_dot: slot.as_deref(),
+            };
+            let terms = qd_state(held, &at, wz, &mut carve, run)?;
             (Product::Qd(terms), Some(carve))
         }
-        None => (
-            product(
-                (t.pc, t.pc_tenants, scratch, &out.pool),
-                held,
-                &f,
-                point_mo,
-                (&mut sigma, strings),
-                (vector, part(&zc, 0, m2)),
-                (stacks, (&records, &q_rows)),
-                (&mut end, &mut h_work[..], &mut work),
-            )?,
-            None,
-        ),
+        None => (product(held, &at, t.pc_tenants, scratch, z_c, run)?, None),
     };
     drop(stage);
     let stage = scope!(info, "rotation terms");

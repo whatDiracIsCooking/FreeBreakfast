@@ -4,28 +4,27 @@
 //! coordinate's [`pc_hessian_product`] at the run's floor, paired with the
 //! coordinates' stacks by three gemms, what PC reports of it, and the
 //! terms of the degenerate pairs PC's rule recorded
-//! ([`super::degenerate`]).
+//! ([`super::degenerate`]). The operands the products share are its child
+//! module's ([`operands`]).
 
-use std::ops::DerefMut;
+mod operands;
 
-use fb_ci::sigma::{Sigma, SigmaSpans};
-use fb_ci::strings::DeviceStringSet;
+use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::{Lease, PinnedScratch, widest};
+use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, widest};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSliceMut, OP_N, OP_T, Part, blas_extent, part, part_mut,
+    DeviceSlice, DeviceSliceMut, OP_N, OP_T, Part, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_mrpt::nevpt2::adjoint::Functional;
-use fb_mrpt::nevpt2::hessian::{Coordinates, ProductTerms, sc_product_terms};
+use fb_mrpt::nevpt2::hessian::{ProductTerms, sc_product_terms};
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,
     qd_pc_uniform_hessian_product_scratch, qd_sc_hessian_product_scratch,
     sc_hessian_product_scratch,
 };
-use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
-use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::pc_lift::Lift;
+pub(super) use operands::{At, DegenerateTenants, Run, Wz};
 
 use super::degenerate::degenerate;
 use super::pc_qd::lift_refusal;
@@ -87,7 +86,9 @@ const fn least_directions(pc: Option<Pc>, qd: bool) -> usize {
 pub(super) fn directions(
     f: &Functional,
     sigma: &SigmaSpans,
-    (k, pc, qd): (usize, Option<Pc>, Option<usize>),
+    k: usize,
+    pc: Option<Pc>,
+    qd: Option<usize>,
     limit: Option<u64>,
 ) -> Result<usize> {
     let bytes = |w: usize| {
@@ -167,79 +168,59 @@ impl Product<'_> {
     }
 }
 
-/// The product of the step's doc, stage 4, at the point `(h_mo, b_mo, vector)` and
-/// `nevpt2_response`'s z^c `z`, over the coordinates' `stacks`: SC's [`sc_product_terms`]
-/// where `pc` is none, else [`pc_terms`] at it in the tenants `t` of `lease` and `pool`'s
-/// slabs, then the terms of PC's degenerate pairs, `records` along the Cartesians, in the
-/// coordinates `q`. `end`, `h_work` and `work` are the layout's host end, host work and
-/// device scratch.
+/// The product of the step's doc, stage 4, at `at` and `nevpt2_response`'s z^c `z`.
+///
+/// SC's [`sc_product_terms`] where `at.pc` is none, else [`pc_terms`] at
+/// it in the tenants `t` of `lease` and `run`'s slabs, then the terms of
+/// PC's degenerate pairs.
 ///
 /// # Errors
 /// [`sc_product_terms`]' (`Numerical` naming every refused pair), then
 /// SC's conditioning refusal ([`rounding`]), or
 /// [`pc_terms`]'; [`degenerate_pairs`]' and [`degenerate_terms`]'.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the product's operands, as the two contractions take them"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the product's operands, as it takes them"
-)]
+///
+/// [`degenerate_pairs`]: fb_mrpt::nevpt2::hessian::degenerate_pairs
+/// [`degenerate_terms`]: fb_mrpt::nevpt2::hessian::degenerate_terms
 pub(super) fn product<'l, D: DeviceSliceMut<f64>>(
-    (pc, t, lease, pool): (Option<Pc>, PcTenants, &'l Lease<'l>, &HeldPool),
     held: &mut Held<'_>,
-    f: &Functional,
-    point_mo: (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (vector, z): (Part<'_, f64>, Part<'_, f64>),
-    (stacks, (records, q)): (
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-        (&[Degenerate], &Coordinates),
-    ),
-    (end, h_work, work): (&mut Option<PinnedScratch<'_, f64>>, &mut [f64], &mut D),
+    at: &At<'_>,
+    t: PcTenants,
+    lease: &'l Lease<'l>,
+    z: Part<'_, f64>,
+    run: Run<'_, '_, '_, D>,
 ) -> Result<Product<'l>> {
-    let Some(pc) = pc else {
+    let mut run = run;
+    let Some(pc) = at.pc else {
         let terms = sc_product_terms(
             held.gpu(GPU0),
-            f,
-            point_mo,
-            (sigma, strings),
-            (vector, z, BATCH),
-            stacks,
-            (end, h_work),
-            work,
+            at.f,
+            at.point_mo,
+            (run.sigma, at.strings),
+            (at.vectors, z, BATCH),
+            at.stacks,
+            (run.end, run.h_work),
+            run.work,
         )?;
         rounding(terms.reports.iter().map(std::slice::from_ref))?;
         return Ok(Product::Sc(terms));
     };
-    let [mut products, mut paired] = t.products.map(|s| lease.device(GPU0, s));
-    let mut info = lease.device(GPU0, t.info);
-    let mut host_info = Some(lease.pinned(GPU0, t.h_info));
-    let mut terms = pc_terms(
-        held,
-        (f, pc),
-        point_mo,
-        (&mut *sigma, strings),
-        (vector, z),
-        stacks,
-        (&mut products, &mut paired),
-        (&mut *end, &mut host_info, &mut *h_work),
-        (&mut *work, &mut info, pool),
-        lease.pinned(GPU0, t.h_hvp),
-    )?;
-    if let Some(got) = degenerate(
-        held,
-        (f, pc),
-        point_mo,
-        (sigma, strings),
-        (vector, None, terms.energy),
-        (stacks, (records, q)),
-        (&mut lease.device(GPU0, t.degenerate), &mut info),
-        (end, &mut host_info, h_work, pool),
-        work,
-    )? {
-        (terms.pairs, terms.degenerate, terms.rotation_shift) = got;
+    let [products, paired] = t.products.map(|s| lease.device(GPU0, s));
+    let mut carve = PcCarve {
+        products,
+        paired,
+        info: lease.device(GPU0, t.info),
+        host_info: Some(lease.pinned(GPU0, t.h_info)),
+    };
+    let h_hvp = lease.pinned(GPU0, t.h_hvp);
+    let mut terms = pc_terms(held, at, pc, z, &mut carve, h_hvp, run.again())?;
+    let tenants = DegenerateTenants {
+        scratch: &mut lease.device(GPU0, t.degenerate),
+        info: &mut carve.info,
+        host_info: &mut carve.host_info,
+    };
+    if let Some(got) = degenerate(held, at, pc, None, terms.energy, tenants, run)? {
+        (terms.pairs, terms.degenerate, terms.rotation_shift) =
+            (got.pairs, got.part, got.rotation_shift);
     }
     Ok(Product::Pc(terms))
 }
@@ -261,40 +242,44 @@ pub(super) struct PcTerms<'l> {
     pub(super) rotation_shift: f64,
 }
 
-/// [`PcTerms`] over the k coordinates' tangents `stacks` (ḣ, Ḃ and ċ,
-/// `n_mo²`, `n_aux n_mo²` and `n_det` a coordinate, on gpu0): PC's
-/// product at the point `(h_mo, b_mo, vector)`, the fixed multipliers
-/// `z` and `pc`'s floor into `products` (every coordinate's,
-/// [`product_len`] each, field by field), then `paired` = Ḣᵀ ḣ̄ + Ḃᵀ Λ̇ +
-/// Ċᵀ ẏ by three gemms, read into `h_hvp`. `scratch`, the host end,
-/// `info`, `host_info` and `work` hold the step's layout's, `pool` its
-/// base walks' reports.
+/// One root's PC product's tenants, carved: every coordinate's products
+/// and their pairing, the solver's flag and its host end.
+struct PcCarve<'l> {
+    products: DeviceScratch<'l, f64>,
+    paired: DeviceScratch<'l, f64>,
+    info: DeviceScratch<'l, i32>,
+    host_info: Option<PinnedScratch<'l, i32>>,
+}
+
+/// [`PcTerms`] over `at`'s k coordinates' stacks (ḣ, Ḃ and ċ, `n_mo²`,
+/// `n_aux n_mo²` and `n_det` a coordinate, on gpu0).
+///
+/// PC's product at the point, the fixed multipliers `z` and `pc`'s floor
+/// into `carve`'s products (every coordinate's, [`product_len`] each,
+/// field by field), then its paired = Ḣᵀ ḣ̄ + Ḃᵀ Λ̇ + Ċᵀ ẏ by three gemms,
+/// read into `h_hvp`.
 ///
 /// # Errors
 /// `Unsupported` for an extent past the BLAS's 32-bit dispatch;
 /// [`pc_hessian_product`]'s, as they stand (a pole among them, its kind
 /// and message unchanged); [`lift_refusal`]'s; a gemm's or a read's
 /// failure.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "pc_hessian_product's, the stacks in place of the directions"
-)]
-fn pc_terms<'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
+fn pc_terms<'l, D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
-    (f, pc): (&Functional, Pc),
-    point_mo: (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (vector, z): (Part<'_, f64>, Part<'_, f64>),
-    stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    (products, paired): (&mut E, &mut E),
-    (end, host_info, work): (
-        &mut Option<PinnedScratch<'_, f64>>,
-        &mut Option<impl HostSliceMut<i32> + DerefMut<Target = [i32]>>,
-        &mut [f64],
-    ),
-    (scratch, info, pool): (&mut D, &mut impl DeviceSliceMut<i32>, &HeldPool),
+    at: &At<'_>,
+    pc: Pc,
+    z: Part<'_, f64>,
+    carve: &mut PcCarve<'l>,
     h_hvp: PinnedScratch<'l, f64>,
+    run: Run<'_, '_, '_, D>,
 ) -> Result<PcTerms<'l>> {
+    let PcCarve {
+        products,
+        paired,
+        info,
+        host_info,
+    } = carve;
+    let (f, vector, stacks) = (at.f, at.vectors, at.stacks);
     let (m2, n_det) = (f.n_mo() * f.n_mo(), vector.len());
     let bq = f.counts.aux * m2;
     let k = stacks.0.len() / m2;
@@ -302,15 +287,15 @@ fn pc_terms<'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
     let got = pc_hessian_product(
         held.gpu(GPU0),
         f,
-        point_mo,
-        (sigma, strings),
+        at.point_mo,
+        (run.sigma, at.strings),
         vector,
         z,
         (BATCH, pc.floor, pc.lwork),
         stacks,
         &mut part_mut(products, 0, len),
-        (end, host_info, work, pool),
-        scratch,
+        (run.end, host_info, run.h_work, run.pool),
+        run.work,
         info,
     )?;
     let blas = |what: &str, extent: usize| {
