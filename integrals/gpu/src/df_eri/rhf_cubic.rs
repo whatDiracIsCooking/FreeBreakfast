@@ -156,9 +156,9 @@ impl CubicFitSpans {
     pub fn new(dims: &EriDims, (n_atom, n_occ): (usize, usize), width: usize, gpu: usize) -> Self {
         let (n, o, q, x, w) = (dims.n_ao, n_occ, dims.n_aux, 3 * n_atom, width);
         let (blk, wb) = (q * o * o, second(x, w));
-        let h = EriManager::hessian_scratch(dims, n_atom, 2, (0, 0));
-        let t = EriManager::transform_derivative_scratch(dims, h);
-        let end = EriManager::cubic_scratch(dims, n_atom, 1, t);
+        let h = EriManager::hessian_scratch(dims, n_atom, 2, Past::NONE);
+        let t = EriManager::transform_derivative_scratch(dims, h.into());
+        let end = EriManager::cubic_scratch(dims, n_atom, 1, t.into());
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(end.0);
         let _: Span<u8> = pinned.span(end.1);

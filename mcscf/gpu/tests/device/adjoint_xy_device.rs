@@ -561,7 +561,7 @@ impl Step<Run> for WorkS {
             adjoint_xy::fits(&s.dims, &s.aux, m, budget.gpus(), None)?;
             let spans = adjoint_xy::Spans::new(&s.dims, atoms, m, atoms);
             let past = spans.gpu0();
-            let records = EriManager::transform_derivative_scratch(&s.dims, past);
+            let records = EriManager::transform_derivative_scratch(&s.dims, past.into());
             let (mut device, mut pinned) = (Layout::new(), Layout::new());
             let _: Span<u8> = device.span(records.0);
             let _: Span<u8> = pinned.span(records.1);

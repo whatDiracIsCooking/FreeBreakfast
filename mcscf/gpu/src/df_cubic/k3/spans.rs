@@ -138,15 +138,15 @@ impl Resident {
     /// The passes' ends past `start`, the rotated pass and the fit laid
     /// only with `average`.
     fn past(dims: &EriDims, n_atom: usize, start: (usize, usize), average: bool) -> Self {
-        let cubic = EriManager::cubic_scratch(dims, n_atom, PAIRS, start);
+        let cubic = EriManager::cubic_scratch(dims, n_atom, PAIRS, start.into());
         let (rotated, fit) = if average {
-            let rotated = EriManager::cubic_scratch(dims, n_atom, ROTATED_PAIRS, cubic);
+            let rotated = EriManager::cubic_scratch(dims, n_atom, ROTATED_PAIRS, cubic.into());
             (rotated, EriManager::fit_scratch(dims, rotated.into()))
         } else {
             (cubic, cubic)
         };
-        let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, fit);
-        let records = EriManager::transform_derivative_scratch(dims, pass);
+        let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, fit.into());
+        let records = EriManager::transform_derivative_scratch(dims, pass.into());
         Self {
             cubic,
             rotated,

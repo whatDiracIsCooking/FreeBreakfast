@@ -178,7 +178,7 @@ impl CubicResponseSpans {
         let (n, o, q, x) = (dims.n_ao, n_occ, dims.n_aux, 3 * n_atom);
         let (w, oo) = (3 * s, o * o);
         let records = EriManager::gradient_scratch(dims, n_atom);
-        let past = EriManager::transform_derivative_scratch(dims, records);
+        let past = EriManager::transform_derivative_scratch(dims, records.into());
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(past.0);
         let _: Span<u8> = pinned.span(past.1);

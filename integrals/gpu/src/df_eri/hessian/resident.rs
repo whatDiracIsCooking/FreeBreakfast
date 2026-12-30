@@ -185,8 +185,8 @@ impl EriManager {
     /// `n_atom` atoms and `pairs` Coulomb pairs: what the caller's
     /// `mem_budget` declares on every GPU of the run, and hands
     /// [`Self::hessian`] a [`ResidentScratch`] of at the same `past`, the
-    /// `(device, pinned)` bytes at the start of the region that are
-    /// another tenant's (`(0, 0)` with none; a step that fits too lays
+    /// bytes at the start of the region that are another tenant's
+    /// ([`Past::NONE`] with none; a step that fits too lays
     /// [`Self::fit_scratch`]'s first), as [`Self::three_center_scratch`]
     /// takes it. The first pass carves it and every later one reuses it.
     /// It holds the bra and aux records
@@ -205,9 +205,9 @@ impl EriManager {
         dims: &EriDims,
         n_atom: usize,
         pairs: usize,
-        past: (usize, usize),
+        past: Past,
     ) -> (usize, usize) {
-        let s = hessian_scratch(dims, n_atom, pairs, past.into());
+        let s = hessian_scratch(dims, n_atom, pairs, past);
         (s.base.device.bytes(), s.base.pinned.bytes())
     }
 }

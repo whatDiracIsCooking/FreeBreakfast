@@ -275,7 +275,7 @@ impl Spans {
         let w = 3 * atoms;
         let dim = sigma.dim(CiLayout::Full);
         let past = (device.bytes(), pinned.bytes());
-        let records = EriManager::transform_derivative_scratch(dims, past);
+        let records = EriManager::transform_derivative_scratch(dims, past.into());
         let _: Span<u8> = device.span(records.0 - past.0);
         let _: Span<u8> = pinned.span(records.1 - past.1);
         let down = [

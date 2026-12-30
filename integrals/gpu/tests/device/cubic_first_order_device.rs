@@ -428,9 +428,9 @@ struct Probe;
 /// the fitted derivative transform's past that.
 fn pasts(s: &Shared) -> [(usize, usize); 3] {
     let n_atom = s.basis.natoms() as usize;
-    let h = EriManager::hessian_scratch(&s.dims, n_atom, 2, (0, 0));
+    let h = EriManager::hessian_scratch(&s.dims, n_atom, 2, Past::NONE);
     let f = EriManager::fit_scratch(&s.dims, h.into());
-    let t = EriManager::transform_derivative_scratch(&s.dims, f);
+    let t = EriManager::transform_derivative_scratch(&s.dims, f.into());
     [h, f, t]
 }
 

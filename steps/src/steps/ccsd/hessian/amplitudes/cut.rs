@@ -94,7 +94,7 @@ pub(super) fn layout(
 /// and pass two's at no Coulomb pair on every GPU. Each call's `past`,
 /// then the end every GPU declares.
 pub(super) fn manager(eri: &EriDims, n_atom: usize, past: (usize, usize)) -> [(usize, usize); 3] {
-    let records = EriManager::transform_derivative_scratch(eri, past);
+    let records = EriManager::transform_derivative_scratch(eri, past.into());
     let fit = EriManager::fit_scratch(eri, records.into());
     [
         records,

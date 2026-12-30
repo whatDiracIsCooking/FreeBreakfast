@@ -450,7 +450,7 @@ struct Probe;
 /// The Hessian's scratch at one pair, the fit's past it.
 fn pasts(s: &Shared) -> [(usize, usize); 2] {
     let n_atom = s.basis.natoms() as usize;
-    let h = EriManager::hessian_scratch(&s.dims, n_atom, 1, (0, 0));
+    let h = EriManager::hessian_scratch(&s.dims, n_atom, 1, Past::NONE);
     [h, EriManager::fit_scratch(&s.dims, h.into())]
 }
 

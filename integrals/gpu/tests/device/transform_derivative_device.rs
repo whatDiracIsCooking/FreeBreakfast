@@ -369,7 +369,7 @@ impl Step<Run> for Probe {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let (nl, nr) = s.blocks;
         let n_atom = s.basis.natoms() as usize;
-        let (device, pinned) = EriManager::transform_derivative_scratch(&s.dims, (0, 0));
+        let (device, pinned) = EriManager::transform_derivative_scratch(&s.dims, Past::NONE);
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);
         lock_eri_and_every_gpu(budget);

@@ -363,7 +363,7 @@ impl Step<Run> for PassStep {
         if s.hessian {
             // The explicit pass's tenants past pass two's, which stay
             // carved in the lease.
-            bytes = EriManager::hessian_scratch(&s.dims, n_atom, 1, bytes);
+            bytes = EriManager::hessian_scratch(&s.dims, n_atom, 1, bytes.into());
         }
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, bytes.0);
@@ -525,7 +525,7 @@ impl Step<Run> for TransformStep {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> FbResult<TransformOutput> {
         let (q, n_atom) = (s.dims.n_aux, s.basis.natoms() as usize);
         let n_mo = s.c.len() / s.dims.n_ao;
-        let (device, pinned) = EriManager::transform_derivative_scratch(&s.dims, (0, 0));
+        let (device, pinned) = EriManager::transform_derivative_scratch(&s.dims, Past::NONE);
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);
         lock_eri_and_every_gpu(budget);
