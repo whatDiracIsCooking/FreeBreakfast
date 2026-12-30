@@ -77,7 +77,7 @@ pub fn line_len(f: &Functional, n_det: usize, n: usize) -> usize {
 /// `w_dot`, `roots` a coordinate. A line's Σ_r ẇ_r is 0 as each
 /// coordinate's is; where t_a and t_b nearly cancel, the sum's round-off is
 /// not small beside the line's ẇ, and the largest entry takes it.
-fn weight_line(w_dot: &[f64], roots: usize, (a, b, sign): (usize, usize, f64)) -> Vec<f64> {
+fn weight_line(w_dot: &[f64], roots: usize, a: usize, b: usize, sign: f64) -> Vec<f64> {
     let of = |x: usize| &w_dot[x * roots..(x + 1) * roots];
     if a == b {
         return of(a).to_vec();
@@ -170,11 +170,7 @@ fn refusal(empty: &[EmptyReport]) -> Status {
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the stacks with their weight slot, as qd_sc_cubic_product's line"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the chunk's lines, products and pairing, in order"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn product_terms<P, H>(
@@ -198,7 +194,6 @@ where
     let m2 = f.n_mo() * f.n_mo();
     let n = stacks.0.len() / m2;
     let (bq, n_det) = (f.counts.aux * m2, stacks.2.len() / n);
-    let plen = product_len(f, n_det);
     let per = line_len(f, n_det, n);
     let held = host.as_ref().map_or(0, HostSlice::len);
     let all = lines(n);
@@ -210,27 +205,137 @@ where
             scratch.len()
         )));
     }
-    let blas =
-        |what: &str, extent: usize| blas_extent(what, extent).map_err(|e| e.with_context(WHO));
-    let (ni, pi) = (blas("n", n)?, blas("a product", plen)?);
+    let x = Extents::new(f, n, n_det, width)?;
     let fields = [
-        (&stacks.0, 0, blas("n_mo²", m2)?),
-        (&stacks.1, m2, blas("n_aux n_mo²", bq)?),
-        (&stacks.2, m2 + bq, blas("n_det", n_det)?),
+        (stacks.0, 0, x.m2i),
+        (stacks.1, m2, x.bqi),
+        (stacks.2, m2 + bq, x.di),
     ];
-    let row = m2 + bq + n_det;
-    // The chunk's tenants: the lines field by field, the products, the
-    // pairing and the coefficients.
-    let (at_products, at_paired, at_coefficients) =
-        (width * row, width * (row + plen), width * (row + plen + n));
     let w_dot = stacks.3;
     let roots = w_dot.map_or(0, |d| d.len() / n);
+    let layout = Layout {
+        gpu,
+        x,
+        fields,
+        w_dot,
+        roots,
+    };
     #[expect(clippy::disallowed_macros, reason = "p̈, a number a root and line")]
     let mut p_ddot = vec![0.0; width * roots];
     raw.fill(0.0);
     for chunk in all.chunks(width) {
-        let w = chunk.len();
-        let wj = blas("a chunk", w)?;
+        let wj = blas_extent("a chunk", chunk.len()).map_err(|e| e.with_context(WHO))?;
+        layout.coefficients(chunk, scratch, host)?;
+        layout.form_lines(chunk.len(), wj, scratch)?;
+        layout.products(chunk, scratch, &mut product, &mut p_ddot)?;
+        layout.pair(chunk.len(), wj, scratch)?;
+        layout.scatter(chunk, scratch, host, &p_ddot, raw)?;
+    }
+    Ok(add_symmetrized(n, raw, into))
+}
+
+/// The extents and the chunk's offsets [`product_terms`]' stages take,
+/// each extent within the BLAS's 32-bit dispatch.
+#[derive(Clone, Copy)]
+struct Extents {
+    /// The coordinates.
+    n: usize,
+    /// `n_mo²`.
+    m2: usize,
+    /// `n_aux n_mo²`.
+    bq: usize,
+    /// The determinants.
+    n_det: usize,
+    /// A product's doubles, [`product_len`].
+    plen: usize,
+    /// The coordinates.
+    ni: i32,
+    /// A product's doubles.
+    pi: i32,
+    /// `n_mo²`.
+    m2i: i32,
+    /// `n_aux n_mo²`.
+    bqi: i32,
+    /// The determinants.
+    di: i32,
+    /// Where the chunk's products start, past its lines field by field.
+    at_products: usize,
+    /// Where the chunk's pairing starts.
+    at_paired: usize,
+    /// Where the chunk's coefficients start.
+    at_coefficients: usize,
+}
+
+impl Extents {
+    /// The extents at `f`'s shape over `n` coordinates of `n_det`
+    /// determinants, and the offsets of a chunk of `width` lines.
+    ///
+    /// # Errors
+    /// `Unsupported` naming the first extent past the BLAS's 32-bit
+    /// dispatch.
+    fn new(f: &Functional, n: usize, n_det: usize, width: usize) -> Result<Self> {
+        let m2 = f.n_mo() * f.n_mo();
+        let bq = f.counts.aux * m2;
+        let plen = product_len(f, n_det);
+        let blas =
+            |what: &str, extent: usize| blas_extent(what, extent).map_err(|e| e.with_context(WHO));
+        let (ni, pi) = (blas("n", n)?, blas("a product", plen)?);
+        let (m2i, bqi, di) = (
+            blas("n_mo²", m2)?,
+            blas("n_aux n_mo²", bq)?,
+            blas("n_det", n_det)?,
+        );
+        let row = m2 + bq + n_det;
+        // The chunk's tenants: the lines field by field, the products, the
+        // pairing and the coefficients.
+        let (at_products, at_paired, at_coefficients) =
+            (width * row, width * (row + plen), width * (row + plen + n));
+        Ok(Self {
+            n,
+            m2,
+            bq,
+            n_det,
+            plen,
+            ni,
+            pi,
+            m2i,
+            bqi,
+            di,
+            at_products,
+            at_paired,
+            at_coefficients,
+        })
+    }
+}
+
+/// What [`product_terms`]' stages read: the chunk's layout in the scratch,
+/// the stacks field by field and the weight slot.
+struct Layout<'a> {
+    gpu: &'a GpuResources,
+    x: Extents,
+    /// ḣ, Ḃ and ċ's stacks, each with its offset in a product and its
+    /// rows a coordinate.
+    fields: [(Part<'a, f64>, usize, i32); 3],
+    /// The weight slot's ẇ, a number a root and coordinate.
+    w_dot: Option<&'a [f64]>,
+    /// The slot's roots, 0 with no slot.
+    roots: usize,
+}
+
+impl Layout<'_> {
+    /// The chunk's coefficients over the coordinates, a line a column,
+    /// filled on the host end and uploaded to their run of `scratch`.
+    #[track_caller]
+    fn coefficients<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        chunk: &[(usize, usize, f64)],
+        scratch: &mut impl DeviceSliceMut<f64>,
+        host: &mut Option<H>,
+    ) -> Status {
+        let Extents {
+            n, at_coefficients, ..
+        } = self.x;
+        let (gpu, w) = (self.gpu, chunk.len());
         let mut end = home(host, "product terms'");
         let coefficients = &mut end[..n * w];
         coefficients.fill(0.0);
@@ -245,6 +350,21 @@ where
                 .upload(&mut part_mut(scratch, at_coefficients, n * w), end)?
         )?;
         *host = Some(end);
+        Ok(())
+    }
+
+    /// The chunk's `w` lines, each field the stacks times the
+    /// coefficients, at the front of `scratch`.
+    #[track_caller]
+    fn form_lines(&self, w: usize, wj: i32, scratch: &mut impl DeviceSliceMut<f64>) -> Status {
+        let Extents {
+            n,
+            ni,
+            at_products,
+            at_coefficients,
+            ..
+        } = self.x;
+        let (gpu, fields) = (self.gpu, self.fields);
         // Each field of the lines: the stacks times the coefficients.
         let mut at = 0;
         let (mut front, back) = split_at_mut(scratch, at_products);
@@ -259,7 +379,7 @@ where
                 wj,
                 ni,
                 1.0,
-                stack,
+                &stack,
                 rows,
                 &coefficients,
                 ni,
@@ -269,24 +389,68 @@ where
             )?;
             at += len;
         }
-        {
-            // The lines and the products, disjoint runs of the scratch.
-            let (lines, mut products) = split_at_mut(scratch, at_products);
-            for (j, &label) in chunk.iter().enumerate() {
-                let slot = w_dot.map(|d| weight_line(d, roots, label));
-                let line = (
-                    part(&lines, j * m2, m2),
-                    part(&lines, w * m2 + j * bq, bq),
-                    part(&lines, w * (m2 + bq) + j * n_det, n_det),
-                    slot.as_deref(),
-                );
-                product(
-                    line,
-                    &mut part_mut(&mut products, j * plen, plen),
-                    &mut p_ddot[j * roots..(j + 1) * roots],
-                )?;
-            }
+        Ok(())
+    }
+
+    /// The caller's `product` along each line of the chunk, its g″ into
+    /// the chunk's products and its p̈ into `p_ddot`.
+    #[track_caller]
+    fn products<P>(
+        &self,
+        chunk: &[(usize, usize, f64)],
+        scratch: &mut impl DeviceSliceMut<f64>,
+        product: &mut P,
+        p_ddot: &mut [f64],
+    ) -> Status
+    where
+        P: FnMut(
+            (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
+            &mut PartMut<'_, f64>,
+            &mut [f64],
+        ) -> Status,
+    {
+        let Extents {
+            m2,
+            bq,
+            n_det,
+            plen,
+            at_products,
+            ..
+        } = self.x;
+        let (w, w_dot, roots) = (chunk.len(), self.w_dot, self.roots);
+        // The lines and the products, disjoint runs of the scratch.
+        let (lines, mut products) = split_at_mut(scratch, at_products);
+        for (j, &(a, b, sign)) in chunk.iter().enumerate() {
+            let slot = w_dot.map(|d| weight_line(d, roots, a, b, sign));
+            let line = (
+                part(&lines, j * m2, m2),
+                part(&lines, w * m2 + j * bq, bq),
+                part(&lines, w * (m2 + bq) + j * n_det, n_det),
+                slot.as_deref(),
+            );
+            product(
+                line,
+                &mut part_mut(&mut products, j * plen, plen),
+                &mut p_ddot[j * roots..(j + 1) * roots],
+            )?;
         }
+        Ok(())
+    }
+
+    /// The chunk's pairing, `w × n`: each field of the products against
+    /// the stacks.
+    #[track_caller]
+    fn pair(&self, w: usize, wj: i32, scratch: &mut impl DeviceSliceMut<f64>) -> Status {
+        let Extents {
+            n,
+            plen,
+            ni,
+            pi,
+            at_products,
+            at_paired,
+            ..
+        } = self.x;
+        let (gpu, fields) = (self.gpu, self.fields);
         // The pairing, w × n: each field of the products against the stacks.
         let (front, mut back) = split_at_mut(scratch, at_paired);
         let mut paired = part_mut(&mut back, 0, w * n);
@@ -303,13 +467,29 @@ where
                 1.0,
                 &products,
                 pi,
-                stack,
+                &stack,
                 rows,
                 beta,
                 &mut paired,
                 wj,
             )?;
         }
+        Ok(())
+    }
+
+    /// The chunk's pairing read down through the host end and added onto
+    /// `raw` at each line's triples, with p̈·ẇ_C under a weight slot.
+    #[track_caller]
+    fn scatter<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        chunk: &[(usize, usize, f64)],
+        scratch: &mut impl DeviceSliceMut<f64>,
+        host: &mut Option<H>,
+        p_ddot: &[f64],
+        raw: &mut [f64],
+    ) -> Status {
+        let Extents { n, at_paired, .. } = self.x;
+        let (gpu, w, w_dot, roots) = (self.gpu, chunk.len(), self.w_dot, self.roots);
         let end = home(host, "product terms'");
         let end = turn_read!(
             gpu.stream()
@@ -331,7 +511,13 @@ where
             }
         }
         *host = Some(end);
+        Ok(())
     }
+}
+
+/// Adds the raw tensor `raw`, `n³`, onto `into` symmetrized over the six
+/// orders, and returns its largest |T_ABC − T_ACB|.
+fn add_symmetrized(n: usize, raw: &[f64], into: &mut [f64]) -> f64 {
     let mut asymmetry = 0.0_f64;
     for a in 0..n {
         for b in 0..n {
@@ -342,7 +528,7 @@ where
             }
         }
     }
-    Ok(asymmetry)
+    asymmetry
 }
 
 #[cfg(test)]
@@ -394,12 +580,12 @@ mod tests {
     #[test]
     fn a_nearly_cancelled_lines_weight_tangent_still_sums_to_zero() {
         let w_dot = [0.3, -0.1, -0.2, 0.3 + 1e-9, -0.1 + 3e-10, -0.2 - 1.3e-9];
-        let line = weight_line(&w_dot, 3, (0, 1, -1.0));
+        let line = weight_line(&w_dot, 3, 0, 1, -1.0);
         assert!(line.iter().sum::<f64>().abs() <= 1e-15 * 1e-9, "{line:?}");
         for (got, want) in line.iter().zip([-1e-9, -3e-10, 1.3e-9]) {
             assert!((got - want).abs() < 1e-16, "{got:e}");
         }
-        assert_eq!(weight_line(&w_dot, 3, (1, 1, 0.0)), w_dot[3..]);
+        assert_eq!(weight_line(&w_dot, 3, 1, 1, 0.0), w_dot[3..]);
     }
 
     /// The lines: each t_A, then each pair's two signs, n² in all.
