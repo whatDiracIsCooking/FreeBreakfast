@@ -321,25 +321,67 @@ pub struct Connection<'a> {
     pub thrice: &'a mut [f64],
 }
 
+/// The orbitals [`to_ao`] turns a matrix at: C, `n × m`, on gpu0.
+#[derive(Clone, Copy)]
+struct Orbitals<'a> {
+    n: i32,
+    m: i32,
+    c: Part<'a, f64>,
+}
+
+/// The S stack on gpu0: S^x of `n3` coordinates, `m × m` each.
+#[derive(Clone, Copy)]
+struct Overlaps<'a> {
+    m: usize,
+    n3: usize,
+    s: Part<'a, f64>,
+}
+
+/// What [`pair_connection`] reads on gpu0: C, `n × m`, the S stack and
+/// the symmetric `m × m` Φ.
+struct Pair<'a> {
+    n: usize,
+    c: Part<'a, f64>,
+    overlaps: Overlaps<'a>,
+    phi: Part<'a, f64>,
+}
+
+/// The tenants [`pair_connection`] works through.
+struct PairScratch<'s, 'a> {
+    half: &'s mut PartMut<'a, f64>,
+    weight: &'s mut PartMut<'a, f64>,
+    products: &'s mut PartMut<'a, f64>,
+    gram: &'s mut PartMut<'a, f64>,
+}
+
+/// [`turned`]'s extents: `q` aux functions, `m` orbitals and `o` of them
+/// occupied.
+#[derive(Clone, Copy)]
+struct Columns {
+    q: i32,
+    m: i32,
+    o: i32,
+}
+
 /// `out = C x Cᵀ` for the `m × m` x at C, `n × m`, through `half`.
 // Not `fb_recipes::congruence`: it takes `C A` first, the recipe `A Cᵀ`.
 fn to_ao(
     gpu: &GpuResources,
-    (n, m): (i32, i32),
-    (c, x): (&Part<'_, f64>, &Part<'_, f64>),
+    Orbitals { n, m, c }: Orbitals<'_>,
+    x: &Part<'_, f64>,
     half: &mut PartMut<'_, f64>,
     out: &mut PartMut<'_, f64>,
 ) -> Status {
-    gpu.gemm(OP_N, OP_N, n, m, m, 1.0, c, n, x, m, 0.0, half, n)?;
-    gpu.gemm(OP_N, OP_T, n, n, m, 1.0, half, n, c, n, 0.0, out, n)
+    gpu.gemm(OP_N, OP_N, n, m, m, 1.0, &c, n, x, m, 0.0, half, n)?;
+    gpu.gemm(OP_N, OP_T, n, n, m, 1.0, half, n, &c, n, 0.0, out, n)
 }
 
 /// `gram(y, z) = ⟨L S^y, S^z⟩ = tr(L S^y S^z)` at `y + n3 z` for the
 /// `m × m` L, through `products` (`L S^y` of every y).
 fn products_gram(
     gpu: &GpuResources,
-    (m, n3): (usize, usize),
-    (l, s): (&Part<'_, f64>, &Part<'_, f64>),
+    Overlaps { m, n3, s }: Overlaps<'_>,
+    l: &Part<'_, f64>,
     products: &mut PartMut<'_, f64>,
     gram: &mut PartMut<'_, f64>,
 ) -> Status {
@@ -353,7 +395,7 @@ fn products_gram(
         1.0,
         l,
         mi,
-        s,
+        &s,
         mi,
         0.0,
         products,
@@ -368,7 +410,7 @@ fn products_gram(
         1.0,
         &part(products, 0, products.len()),
         mm,
-        s,
+        &s,
         mm,
         0.0,
         gram,
@@ -377,27 +419,36 @@ fn products_gram(
 }
 
 /// `out[x + n3 y] = ⟨τ^xy, Φ⟩ = −½ ⟨S^xy, C Φ Cᵀ⟩ + ¾ tr(Φ S^x S^y)` for
-/// the symmetric `m × m` Φ at C, `n × m`, and the S stack `s`, through
+/// the symmetric `m × m` Φ at C, `n × m`, and the S stack, through
 /// `scratch` and the host end `io`, which it gives back.
 fn pair_connection<'h>(
     gpu: &GpuResources,
     basis: &BasisSet,
-    (n, m, n3): (usize, usize, usize),
-    (c, s, phi): (&Part<'_, f64>, &Part<'_, f64>, &Part<'_, f64>),
-    (half, weight, products, gram): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
+    Pair {
+        n,
+        c,
+        overlaps,
+        phi,
+    }: Pair<'_>,
+    PairScratch {
+        half,
+        weight,
+        products,
+        gram,
+    }: PairScratch<'_, '_>,
     mut io: PinnedScratch<'h, f64>,
     out: &mut [f64],
 ) -> Result<PinnedScratch<'h, f64>> {
     let nn = n * n;
-    to_ao(gpu, (as_i32(n)?, as_i32(m)?), (c, phi), half, weight)?;
+    let at = Orbitals {
+        n: as_i32(n)?,
+        m: as_i32(overlaps.m)?,
+        c,
+    };
+    to_ao(gpu, at, &phi, half, weight)?;
     io = turn_read!(gpu.stream().download(io, &part(weight, 0, nn))?)?;
     let v = overlap_hessian(basis, &io[..nn]);
-    products_gram(gpu, (m, n3), (phi, s), products, gram)?;
+    products_gram(gpu, overlaps, &phi, products, gram)?;
     io = turn_read!(gpu.stream().download(io, &part(gram, 0, gram.len()))?)?;
     for (o, (g, v)) in out.iter_mut().zip(io.iter().zip(&v)) {
         *o = 0.75 * g - 0.5 * v;
@@ -405,9 +456,6 @@ fn pair_connection<'h>(
     Ok(io)
 }
 
-/// `t` summed over its splits in place, `t[x, y, z] ← t[y, z, x] + t[x,
-/// z, y] + t[x, y, z]`, t symmetric in its first two indices: each orbit
-/// of (x, y, z) under the permutations is read and then written whole.
 /// The entries of `t`, `n3³` at `(x n3 + y) n3 + z`, with an index
 /// outside `set` set to zero.
 fn outside_zeroed(t: &mut [f64], n3: usize, set: impl Iterator<Item = usize> + Clone) {
@@ -420,6 +468,9 @@ fn outside_zeroed(t: &mut [f64], n3: usize, set: impl Iterator<Item = usize> + C
     }
 }
 
+/// `t` summed over its splits in place, `t[x, y, z] ← t[y, z, x] + t[x,
+/// z, y] + t[x, y, z]`, t symmetric in its first two indices: each orbit
+/// of (x, y, z) under the permutations is read and then written whole.
 fn splits(t: &mut [f64], n3: usize) {
     let at = |x: usize, y: usize, z: usize| (x * n3 + y) * n3 + z;
     for x in 0..n3 {
@@ -446,8 +497,9 @@ fn splits(t: &mut [f64], n3: usize) {
 /// `τ = −½ S` at the `n_mo²` S^y `s`: one strided-batched gemm over p.
 fn turned(
     gpu: &GpuResources,
-    (q, m, o): (i32, i32, i32),
-    (x, s): (&Part<'_, f64>, &Part<'_, f64>),
+    Columns { q, m, o }: Columns,
+    x: &Part<'_, f64>,
+    s: &Part<'_, f64>,
     y: &mut PartMut<'_, f64>,
 ) -> Status {
     let (qm, qo) = (i64::from(q) * i64::from(m), i64::from(q) * i64::from(o));
