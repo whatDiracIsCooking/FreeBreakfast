@@ -11,6 +11,7 @@ use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 use super::super::dynamic::Weighted;
 use super::super::edge::Edge;
 use super::super::keep::keep;
+use super::super::nac::Pairing;
 use super::super::qd::State;
 use super::super::qd::roles::{Solve, Walk};
 use super::super::walks::Elements;
@@ -179,35 +180,45 @@ impl<'p, 'l> Qd<'p, 'l> {
         out: &mut Nevpt2ResponseOutput,
         held: &mut Held<'_>,
         g: &Given<'_, 'l>,
-        here: &Here<'_>,
+        here: &Here<'p>,
         b: BPieces<'_, '_, PinnedScratch<'l, f64>>,
     ) -> Status {
-        let (shared, c) = (g.view.shared(), &mut self.carved);
+        let c = &mut self.carved;
         if let (Some(spans), Some(staged)) = (self.coupling.take(), self.end.take()) {
-            nac::solve(
-                out,
-                (&mut c.lagrange, (spans, g.scratch)),
-                (g.manager, (&shared.dims.eri, &shared.basis)),
-                held,
-                (
-                    (g.c, g.h),
-                    (here.h_mo, b),
-                    here.roots,
-                    (g.weights, g.energies),
-                ),
-                (g.space, (here.e_core, here.into)),
-                (self.floor, g.f, self.mult_ediff, &mut self.dynamic),
-                (&self.spectrum, self.solves_state, self.walked.take()),
-                (
-                    &mut c.relaxed,
-                    here.diagonal,
-                    g.tolerance,
-                    self.carried.as_ref().map(start::Start::coupling),
-                ),
-                (&mut c.h_bar, &mut c.x),
-                (&mut c.h_zo[..], &mut c.h_zc[..], staged),
-                (&mut c.host_info, &mut c.info, &mut c.perturbers[..]),
-            )?;
+            let walk = Walk {
+                pc: self.floor,
+                counts: &g.f.counts,
+                uniform: g.uniform,
+                host_info: &mut c.host_info,
+                info: &mut c.info,
+                perturbers: &mut c.perturbers[..],
+            };
+            let solve = Solve {
+                relaxed: &mut c.relaxed,
+                diagonal: here.diagonal,
+                tolerance: g.tolerance,
+                start: self.carried.as_ref().map(start::Start::coupling),
+                dynamic: None,
+            };
+            let own = Pairing {
+                spans,
+                scratch: g.scratch,
+                space: g.space,
+                e_core: (here.e_core, here.into),
+                f: g.f,
+                mult_ediff: self.mult_ediff,
+                dynamic: &mut self.dynamic,
+                spectrum: &self.spectrum,
+                solves_state: self.solves_state,
+                walked: self.walked.take(),
+                h_bar: &mut c.h_bar,
+                x: &mut c.x,
+                z_o: &mut c.h_zo[..],
+                z_c: &mut c.h_zc[..],
+                end: staged,
+            };
+            let at = here.reference(g, b.into());
+            nac::solve(out, &mut c.lagrange, held, at, walk, solve, own)?;
         }
         Ok(())
     }
