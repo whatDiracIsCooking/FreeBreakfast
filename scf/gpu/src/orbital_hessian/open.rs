@@ -13,7 +13,7 @@ use fb_integrals::df_eri::{Density, JkSum};
 use fb_recipes::congruence;
 
 use super::{Diagonal, OrbitalHessian};
-use crate::{GPU0, OP_N, OP_T, blas_dims};
+use crate::{GPU0, OP_N, OP_T, Occupations, blas_dims};
 
 /// `of` from element `at` on: a block of a column-major matrix whose
 /// first element is `at`, as far as `of` goes.
@@ -21,7 +21,48 @@ fn tail<'b>(of: &'b Part<'_, f64>, at: usize) -> Part<'b, f64> {
     part(of, at, of.len() - at)
 }
 
+/// C's blocks an open shell's operator reads, on gpu0.
+#[derive(Clone, Copy)]
+pub struct OpenOrbitals<'a> {
+    /// C's first `n_alpha` columns.
+    pub c_o: Part<'a, f64>,
+    /// C's last `n − n_alpha` columns.
+    pub c_v: Part<'a, f64>,
+    /// C's last `n − n_beta` columns.
+    pub c_sv: Part<'a, f64>,
+}
+
+/// The matrices [`OrbitalHessian::spin_fock`] writes, `n²` each on gpu0.
+pub struct SpinFock<'a, 't> {
+    /// `F^α` in the MO basis.
+    pub fa: &'a mut DeviceScratch<'t, f64>,
+    /// `F^β` in the MO basis.
+    pub fb: &'a mut DeviceScratch<'t, f64>,
+    /// The caller's scratch, δ's.
+    pub delta: &'a mut DeviceScratch<'t, f64>,
+    /// The caller's scratch.
+    pub t: &'a mut DeviceScratch<'t, f64>,
+}
+
+/// A closed shell's occupations at `n` orbitals, `o` of them occupied.
+fn closed(n: usize, o: usize) -> Occupations {
+    Occupations {
+        n,
+        alpha: o,
+        beta: o,
+    }
+}
+
 impl<'a> OrbitalHessian<'a> {
+    /// The operator's occupations at `beta` beta electrons.
+    fn occupations(&self, beta: usize) -> Occupations {
+        Occupations {
+            n: self.n,
+            alpha: self.o,
+            beta,
+        }
+    }
+
     /// ROHF's orbital Hessian `M_RO` at orbitals C, `n` AOs, its first
     /// `n_beta` columns doubly occupied (`C_c`), the next `n_alpha −
     /// n_beta` singly (`C_s`) and the rest virtual (`C_v`): the UHF
@@ -58,34 +99,34 @@ impl<'a> OrbitalHessian<'a> {
     /// and beta's in turn, into as many sums at
     /// [`OrbitalHessian::open_weights`]; the left factors and the `G C_o`
     /// blocks [`OrbitalHessian::apply`] is lent are `n n_alpha` a density.
-    /// `c_o`, `c_v` and `c_sv` are C's first `n_alpha`, last `n − n_alpha`
-    /// and last `n − n_beta` columns, `fock` `(F^α, F^β)` in the MO basis,
-    /// all on gpu0; `weights` a pass's of `w` densities.
+    /// `fa` and `fb` are `F^α` and `F^β` in the MO basis, on gpu0;
+    /// `weights` a pass's of `w` densities.
     #[debug_requires(
-        le!(1, n_beta) && le!(n_beta + 1, n_alpha) && le!(n_alpha + 1, n)
-            && le!(n * n_alpha, c_o.len())
-            && le!(n * (n - n_alpha), c_v.len())
-            && le!(n * (n - n_beta), c_sv.len())
-            && le!(n * n, fock.0.len())
-            && le!(n * n, fock.1.len()),
+        le!(1, occ.beta) && le!(occ.beta + 1, occ.alpha) && le!(occ.alpha + 1, occ.n)
+            && le!(occ.n * occ.alpha, c.c_o.len())
+            && le!(occ.n * (occ.n - occ.alpha), c.c_v.len())
+            && le!(occ.n * (occ.n - occ.beta), c.c_sv.len())
+            && le!(occ.n * occ.n, fa.len())
+            && le!(occ.n * occ.n, fb.len()),
         "a doubly and a singly occupied and a virtual orbital, and C's blocks and F hold them"
     )]
     #[must_use]
     pub fn open(
-        (n, n_alpha, n_beta): (usize, usize, usize),
-        (c_o, c_v, c_sv): (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
-        fock: (Part<'a, f64>, Part<'a, f64>),
+        occ: Occupations,
+        c: OpenOrbitals<'a>,
+        fa: Part<'a, f64>,
+        fb: Part<'a, f64>,
         weights: &'a [f64],
     ) -> Self {
         OrbitalHessian {
-            n,
-            o: n_alpha,
-            c_o,
-            c_v,
+            n: occ.n,
+            o: occ.alpha,
+            c_o: c.c_o,
+            c_v: c.c_v,
             diagonal: Diagonal::Open {
-                beta: n_beta,
-                c_sv,
-                fock,
+                beta: occ.beta,
+                c_sv: c.c_sv,
+                fock: (fa, fb),
                 external: false,
             },
             weights,
@@ -106,53 +147,56 @@ impl<'a> OrbitalHessian<'a> {
     /// as UHF's, whose double `stability.uhf_internal` diagonalizes (its
     /// `rohf_external` is not implemented). Its rotations are `n_vir
     /// n_alpha + (n − n_beta) n_beta`, the closed-shell count of each spin
-    /// (`rotations((n, n_alpha, n_alpha)) + rotations((n, n_beta,
-    /// n_beta))`); a rotation is `x^α`, `n_vir × n_alpha` column-major, then
+    /// ([`OrbitalHessian::rotations`] at `n_alpha` of both spins, plus at
+    /// `n_beta` of both); a rotation is `x^α`, `n_vir × n_alpha` column-major, then
     /// `x^β`, `(n − n_beta) × n_beta`. Its densities, weights, spin Fock
     /// matrices and arguments are the open mode's.
     #[debug_requires(
-        le!(1, n_beta) && le!(n_beta + 1, n_alpha) && le!(n_alpha + 1, n)
-            && le!(n * n_alpha, c.0.len())
-            && le!(n * (n - n_alpha), c.1.len())
-            && le!(n * (n - n_beta), c.2.len())
-            && le!(n * n, fock.0.len())
-            && le!(n * n, fock.1.len()),
+        le!(1, occ.beta) && le!(occ.beta + 1, occ.alpha) && le!(occ.alpha + 1, occ.n)
+            && le!(occ.n * occ.alpha, c.c_o.len())
+            && le!(occ.n * (occ.n - occ.alpha), c.c_v.len())
+            && le!(occ.n * (occ.n - occ.beta), c.c_sv.len())
+            && le!(occ.n * occ.n, fa.len())
+            && le!(occ.n * occ.n, fb.len()),
         "a doubly and a singly occupied and a virtual orbital, and C's blocks and F hold them"
     )]
     #[must_use]
     pub fn external(
-        (n, n_alpha, n_beta): (usize, usize, usize),
-        c: (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
-        fock: (Part<'a, f64>, Part<'a, f64>),
+        occ: Occupations,
+        c: OpenOrbitals<'a>,
+        fa: Part<'a, f64>,
+        fb: Part<'a, f64>,
         weights: &'a [f64],
     ) -> Self {
         OrbitalHessian {
             diagonal: Diagonal::Open {
-                beta: n_beta,
-                c_sv: c.2,
-                fock,
+                beta: occ.beta,
+                c_sv: c.c_sv,
+                fock: (fa, fb),
                 external: true,
             },
-            ..Self::open((n, n_alpha, n_beta), c, fock, weights)
+            ..Self::open(occ, c, fa, fb, weights)
         }
     }
 
-    /// The rotations of the Hessian at `n` orbitals, `n_alpha` alpha and
-    /// `n_beta` beta electrons: `n_vir n_occ` for a closed shell, and for
+    /// The rotations of the Hessian at `occ`: `n_vir n_occ` for a closed shell, and for
     /// an open one ([`OrbitalHessian::open`]) closed → open, closed →
     /// virtual and open → virtual.
     ///
     /// ```
-    /// use fb_scf::OrbitalHessian;
+    /// use fb_scf::{Occupations, OrbitalHessian};
     ///
-    /// assert_eq!(OrbitalHessian::rotations((24, 5, 5)), 19 * 5);
+    /// let (n, alpha) = (24, 5);
+    /// let closed = Occupations { n, alpha, beta: 5 };
+    /// assert_eq!(OrbitalHessian::rotations(closed), 19 * 5);
     /// // The water cation: 4 doubly occupied, 1 singly, 19 virtual.
-    /// assert_eq!(OrbitalHessian::rotations((24, 5, 4)), 4 * 1 + 4 * 19 + 1 * 19);
+    /// let cation = Occupations { n, alpha, beta: 4 };
+    /// assert_eq!(OrbitalHessian::rotations(cation), 4 * 1 + 4 * 19 + 1 * 19);
     /// ```
-    #[debug_requires(le!(n_beta, n_alpha) && le!(n_alpha, n), "the occupations fit")]
+    #[debug_requires(le!(occ.beta, occ.alpha) && le!(occ.alpha, occ.n), "the occupations fit")]
     #[must_use]
-    pub fn rotations((n, n_alpha, n_beta): (usize, usize, usize)) -> usize {
-        (n - n_beta) * n_beta + (n - n_alpha) * (n_alpha - n_beta)
+    pub fn rotations(occ: Occupations) -> usize {
+        (occ.n - occ.beta) * occ.beta + (occ.n - occ.alpha) * (occ.alpha - occ.beta)
     }
 
     /// The open mode's J/K weights of a pass of `w` densities, alpha's and
@@ -182,43 +226,44 @@ impl<'a> OrbitalHessian<'a> {
         }
     }
 
-    /// The spin Fock matrices `F^α` and `F^β` in the MO basis into `fa`
-    /// and `fb`, `n²` each, the blocks [`OrbitalHessian::open`] reads
+    /// The spin Fock matrices `F^α` and `F^β` in the MO basis into
+    /// `into.fa` and `into.fb`, the blocks [`OrbitalHessian::open`] reads
     /// exact, from C and the loop's Roothaan matrix `roothaan` (PySCF's,
     /// `fb_scf`'s crate doc), all on gpu0: that matrix is `F_c = (F^α +
     /// F^β)/2` but on its closed–open block, `F^β`'s, and its open–virtual
     /// one, `F^α`'s, so with `δ = (F^α − F^β)/2 = −½ K(C_s C_sᵀ)`, one J/K
-    /// call by `jk` into `delta`,
+    /// call by `jk` into `into.delta`,
     ///
     /// ```text
     /// F^α = Cᵀ (F_R + δ) C, its closed–open blocks plus δ's again,
     /// F^β = Cᵀ (F_R − δ) C, its open–virtual blocks less δ's again;
     /// ```
     ///
-    /// each other block of either is off, and unread. `delta` and `t`,
-    /// `n²` each, are the caller's scratch.
+    /// each other block of either is off, and unread.
     ///
     /// # Errors
     /// `Unsupported` for an extent past the BLAS's `i32`;
     /// `jk`'s or an enqueue's failure.
     #[debug_requires(
-        le!(1, n_beta) && le!(n_beta + 1, n_alpha) && le!(n_alpha + 1, n)
-            && le!(n * n, c.len()) && le!(n * n, roothaan.len())
-            && le!(n * n, fa.len()) && le!(n * n, fb.len())
-            && le!(n * n, delta.len()) && le!(n * n, t.len()),
+        le!(1, occ.beta) && le!(occ.beta + 1, occ.alpha) && le!(occ.alpha + 1, occ.n)
+            && le!(occ.n * occ.n, c.len()) && le!(occ.n * occ.n, roothaan.len())
+            && le!(occ.n * occ.n, into.fa.len()) && le!(occ.n * occ.n, into.fb.len())
+            && le!(occ.n * occ.n, into.delta.len()) && le!(occ.n * occ.n, into.t.len()),
         "the occupations fit, and every matrix holds n²"
     )]
     pub fn spin_fock<F>(
         held: &mut Held<'_>,
         jk: &mut F,
-        (n, n_alpha, n_beta): (usize, usize, usize),
-        (c, roothaan): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (fa, fb): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
-        (delta, t): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+        occ: Occupations,
+        c: &impl DeviceSlice<f64>,
+        roothaan: &impl DeviceSlice<f64>,
+        into: SpinFock<'_, '_>,
     ) -> Status
     where
         F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
     {
+        let (n, n_alpha, n_beta) = (occ.n, occ.alpha, occ.beta);
+        let SpinFock { fa, fb, delta, t } = into;
         let (s, v, n2) = (n_alpha - n_beta, n - n_alpha, n * n);
         let c_s = part(c, n * n_beta, n * s);
         // D = 2 C_s C_sᵀ as a left factor against itself, so δ is K's −¼.
@@ -273,8 +318,8 @@ impl<'a> OrbitalHessian<'a> {
                 beta,
                 external: true,
                 ..
-            } => Self::rotations((self.n, self.o, self.o)) + Self::rotations((self.n, beta, beta)),
-            Diagonal::Open { beta, .. } => Self::rotations((self.n, self.o, beta)),
+            } => Self::rotations(closed(self.n, self.o)) + Self::rotations(closed(self.n, beta)),
+            Diagonal::Open { beta, .. } => Self::rotations(self.occupations(beta)),
         }
     }
 

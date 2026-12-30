@@ -4,19 +4,49 @@
 //! `stability.rs` is at its length's ceiling.
 
 use fb_core::error_handling::{Error, Status};
+use fb_scf::Occupations;
+use fb_scf::stability::{self, Kinds};
 use serde::Deserialize;
 use serde_json::json;
 
 use super::options::StabilityKind;
-use super::{StabilityOutput, StabilityStep};
-use crate::bus::Shared;
+use super::{StabilityCheck, StabilityOutput, StabilityStep};
+use crate::bus::{Dims, Shared};
 
 /// Which checks `kind` makes: the singlet's, the triplet's.
-pub(super) fn kinds(kind: StabilityKind) -> (bool, bool) {
-    match kind {
+pub(super) fn kinds(kind: StabilityKind) -> Kinds<bool> {
+    let (singlet, triplet) = match kind {
         StabilityKind::Singlet => (true, false),
         StabilityKind::Triplet => (false, true),
         StabilityKind::Both => (true, true),
+    };
+    Kinds { singlet, triplet }
+}
+
+/// The run's occupations.
+pub(super) fn occupations(dims: &Dims) -> Occupations {
+    Occupations {
+        n: dims.n_ao,
+        alpha: dims.n_alpha,
+        beta: dims.n_beta,
+    }
+}
+
+/// Each check's eigenvalues and residuals, as [`stability::check`] fills
+/// them.
+pub(super) fn roots<'a>(
+    singlet: Option<&'a mut StabilityCheck>,
+    triplet: Option<&'a mut StabilityCheck>,
+) -> Kinds<Option<stability::Roots<'a>>> {
+    let of = |check: Option<&'a mut StabilityCheck>| {
+        check.map(|c| stability::Roots {
+            eigenvalues: &mut c.eigenvalues,
+            residuals: &mut c.residuals,
+        })
+    };
+    Kinds {
+        singlet: of(singlet),
+        triplet: of(triplet),
     }
 }
 
@@ -61,7 +91,7 @@ fn refused(why: &str) -> Error {
 pub(super) fn check_record(record: &Record, shared: &Shared) -> Status {
     let options = shared.options::<StabilityStep>();
     let (kind, roots) = (options.kind, options.roots);
-    let (singlet, triplet) = kinds(kind);
+    let Kinds { singlet, triplet } = kinds(kind);
     if record.kind != kind
         || record.singlet.is_some() != singlet
         || record.triplet.is_some() != triplet

@@ -97,7 +97,9 @@ impl Table for StabilityTable {
         }
         let at = config.tables.at(StabilityStep::TABLE).unwrap_or_default();
         let (n, a, b) = (dims.n_ao, dims.n_alpha.min(dims.n_ao), dims.n_beta);
-        let rotations = |(a, b)| fb_scf::OrbitalHessian::rotations((n, a, b));
+        let rotations = |(alpha, beta)| {
+            fb_scf::OrbitalHessian::rotations(fb_scf::Occupations { n, alpha, beta })
+        };
         // ROHF's are the fewer, so a check of both is held to them.
         let rotations = if a > b && self.kind == StabilityKind::Triplet {
             rotations((a, a)) + rotations((b, b))

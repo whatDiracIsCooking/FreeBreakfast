@@ -19,7 +19,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::EriManager;
-use fb_scf::stability::{self, layout, mode};
+use fb_scf::stability::{self, Kinds, Reference, layout, mode};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -29,7 +29,7 @@ use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu, read_record};
 
 pub(crate) mod options;
 mod record;
-use record::{RECORD, Record, check_record, kinds, record, set_record};
+use record::{RECORD, Record, check_record, kinds, occupations, record, roots, set_record};
 
 /// The `stability` step checks the SCF solution's stability
 /// (`[scf.stability]`) after the SCF, on gpu0 under the [`EriManager`]'s lock
@@ -270,7 +270,8 @@ impl Step<MainBus> for StabilityStep {
                 Self::NAME
             )));
         }
-        let (k, vo) = (options.roots, mode((n, a, o), kinds(options.kind).1).1);
+        let occ = occupations(dims);
+        let (k, vo) = (options.roots, mode(occ, kinds(options.kind).triplet).1);
         let w = width(shared, budget.gpus(), k);
         if w == 0 {
             return Err(Error::unsupported(format!(
@@ -290,7 +291,7 @@ impl Step<MainBus> for StabilityStep {
                 Self::NAME
             )));
         }
-        let tenants = layout((n, a, o), kinds(options.kind), k, w, |s| {
+        let tenants = layout(occ, kinds(options.kind), k, w, |s| {
             shared.syevd_lwork(budget, s)
         })?;
         budget.scratch(GPU0, Kind::Device, tenants.device.bytes());
@@ -305,7 +306,7 @@ impl Step<MainBus> for StabilityStep {
                 passes: 0,
             })
         };
-        let (singlet, triplet) = kinds(options.kind);
+        let Kinds { singlet, triplet } = kinds(options.kind);
         Ok(StabilityOutput {
             singlet: check(singlet),
             triplet: check(triplet),
@@ -334,17 +335,13 @@ impl Step<MainBus> for StabilityStep {
         let shared = view.shared();
         let options = shared.options::<Self>();
         let dims = &shared.dims;
-        let (n, a, o) = (dims.n_ao, dims.n_alpha, dims.n_beta);
+        let occ = occupations(dims);
         let scf = view.read(ScfStep);
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
-        let carved = layout(
-            (n, a, o),
-            kinds(options.kind),
-            options.roots,
-            out.width,
-            |s| held.gpu(GPU0).syevd_lwork(s),
-        )?
+        let carved = layout(occ, kinds(options.kind), options.roots, out.width, |s| {
+            held.gpu(GPU0).syevd_lwork(s)
+        })?
         .carve(scratch);
         let StabilityOutput {
             singlet,
@@ -354,9 +351,17 @@ impl Step<MainBus> for StabilityStep {
         } = out;
         let records = stability::check(
             held,
-            (manager, &dims.eri, &shared.basis),
-            (n, a, o),
-            (scf.epsilon(), scf.c_device(), scf.fock()),
+            fb_scf::Fit {
+                manager,
+                dims: &dims.eri,
+                basis: &shared.basis,
+            },
+            Reference {
+                occ,
+                eps: scf.epsilon(),
+                c: scf.c_device(),
+                roothaan: scf.fock(),
+            },
             carved,
             weights,
             &stability::Options {
@@ -364,7 +369,7 @@ impl Step<MainBus> for StabilityStep {
                 tolerance: options.tolerance,
                 max_iterations: options.max_iterations,
             },
-            (roots(singlet.as_mut()), roots(triplet.as_mut())),
+            roots(singlet.as_mut(), triplet.as_mut()),
         )?;
         for (check, (iterations, passes)) in [singlet, triplet].into_iter().zip(records) {
             if let Some(check) = check {
@@ -436,11 +441,6 @@ fn line(name: &str, check: &StabilityCheck) -> String {
         check.passes,
         if check.stable() { "stable" } else { "unstable" }
     )
-}
-
-/// A check's eigenvalues and residuals, as [`stability::check`] fills them.
-fn roots(check: Option<&mut StabilityCheck>) -> Option<stability::Roots<'_>> {
-    check.map(|c| (&mut c.eigenvalues[..], &mut c.residuals[..]))
 }
 
 /// `stability.json` (the module doc's "Its file").

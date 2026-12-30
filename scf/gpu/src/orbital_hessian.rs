@@ -16,6 +16,7 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{Density, JkSum};
 use fb_orbital_opt::DENOMINATOR_FLOOR;
+pub use open::{OpenOrbitals, SpinFock};
 
 use crate::{GPU0, LEFT, OP_N, OP_T, blas_dims};
 

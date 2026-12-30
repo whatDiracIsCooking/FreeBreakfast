@@ -160,8 +160,9 @@ use fb_scf::hessian_response::{
     Bases, DIPOLE, FirstDerivatives, Guards, ProductSpans, ProductStacks, ResponseHeap,
     ResponseSpans, RunStacks, SolveInputs, StackInputs, columns,
 };
+use fb_scf::stability::{self, Kinds, Reference, Roots};
 use fb_scf::{
-    Columns, Cphf, Dims, Fit, Operators, OrbitalHessian, Orbitals, Product, Stop, stability,
+    Columns, Cphf, Dims, Fit, Occupations, Operators, OrbitalHessian, Orbitals, Product, Stop,
 };
 use inner_outer::{InnerOuter, Outer};
 
@@ -1332,6 +1333,15 @@ const STABILITY: stability::Options = stability::Options {
     max_iterations: 100,
 };
 
+/// The case's closed shell's occupations.
+fn closed_shell(s: &Shared) -> Occupations {
+    Occupations {
+        n: s.dims.n_ao,
+        alpha: s.nocc,
+        beta: s.nocc,
+    }
+}
+
 /// The check's layout on the case's closed shell, one root and a pass of
 /// one density; `lwork` syevd's work at a subspace past 64, which water's
 /// 24 never asks.
@@ -1339,8 +1349,11 @@ fn stability_layout(
     s: &Shared,
     lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<stability::Layout> {
-    let (n, o) = (s.dims.n_ao, s.nocc);
-    stability::layout((n, o, o), (true, false), STABILITY.roots, 1, lwork)
+    let kinds = Kinds {
+        singlet: true,
+        triplet: false,
+    };
+    stability::layout(closed_shell(s), kinds, STABILITY.roots, 1, lwork)
 }
 
 impl Step<Run> for Stable {
@@ -1381,20 +1394,29 @@ impl Step<Run> for Stable {
         scratch: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
-        let (n, o) = (s.dims.n_ao, s.nocc);
         let manager = &view.read(EriS).manager;
         let c = &view.read(Responder).c;
         let carved = stability_layout(s, |k| held.gpu(0).syevd_lwork(k))?.carve(scratch);
-        stability::check(
-            held,
-            (manager, &s.dims, &s.basis),
-            (n, o, o),
-            (&s.eps, c, None::<&DeviceBuf<f64>>),
-            carved,
-            &mut out.weights,
-            &STABILITY,
-            (Some((&mut out.eigenvalue, &mut out.residual)), None),
-        )?;
+        let fit = Fit {
+            manager,
+            dims: &s.dims,
+            basis: &s.basis,
+        };
+        let at = Reference {
+            occ: closed_shell(s),
+            eps: &s.eps,
+            c,
+            roothaan: None::<&DeviceBuf<f64>>,
+        };
+        let singlet = Some(Roots {
+            eigenvalues: &mut out.eigenvalue,
+            residuals: &mut out.residual,
+        });
+        let roots = Kinds {
+            singlet,
+            triplet: None,
+        };
+        stability::check(held, fit, at, carved, &mut out.weights, &STABILITY, roots)?;
         Ok(())
     }
     fn load(
