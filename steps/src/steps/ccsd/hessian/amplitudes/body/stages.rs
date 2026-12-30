@@ -19,6 +19,7 @@ use fb_integrals_host::one_electron_derivative::{
 };
 use fb_integrals_host::v_potential_en::PointCharge;
 use fb_mp2::hessian::orbital_response;
+use fb_mp2::relaxation::Counts;
 
 use super::super::cut::Sizing;
 use super::super::host::{carry, first_order, partner, rotate, transform};
@@ -60,7 +61,12 @@ pub(super) fn response_of(of: &Readers<'_>, sizes: &Sizes, x: usize, u: &mut [f6
         u.copy_from_slice(&u_field[c_f * n2..][..n2]);
     } else {
         let (u_all, frozen_active) = (of.response.u(), of.response.frozen_active());
-        orbital_response((n, n_occ, f), x, u_all, s_stack, frozen_active, u);
+        let at = Counts {
+            n,
+            o: n_occ,
+            frozen: f,
+        };
+        orbital_response(at, x, u_all, s_stack, frozen_active, u);
     }
 }
 

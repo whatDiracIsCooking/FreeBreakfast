@@ -17,6 +17,7 @@ use fb_integrals_host::one_electron_derivative::{
 };
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mp2::hessian::orbital_response;
+use fb_mp2::relaxation::Counts;
 use fb_recipes::congruence;
 
 use super::super::CcsdHessianResponseOutput;
@@ -359,7 +360,11 @@ impl Run<'_, '_> {
         }
         for x in 0..coords {
             orbital_response(
-                (n, n_occ, nf),
+                Counts {
+                    n,
+                    o: n_occ,
+                    frozen: nf,
+                },
                 x,
                 response.u(),
                 s_stack,

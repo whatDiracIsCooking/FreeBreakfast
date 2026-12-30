@@ -21,6 +21,7 @@ use fb_recipes::congruence;
 
 use super::{FirstOrder, GEMM, dot, dot_rows, fock_block, orbital_response};
 use crate::lagrangian::Integrals;
+use crate::relaxation::Counts;
 
 /// gpu0, where the products run.
 const GPU0: usize = 0;
@@ -508,7 +509,7 @@ fn product(
     let mut staged = h_u.take().expect("U's host end is home");
     let (f_x, g_x) = if x < x_all {
         orbital_response(
-            (n, o, nf),
+            Counts { n, o, frozen: nf },
             x,
             inp.u,
             s_stack,
