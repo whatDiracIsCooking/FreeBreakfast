@@ -1,12 +1,14 @@
-//! The density-fitting Coulomb metric's derivatives as the Hessian reads
-//! them, computed on the host: its second derivative contracted with a
-//! matrix, `Σ_PQ W_PQ ∂²(P|Q)/∂R_Ak ∂R_Bl` ([`metric_hessian`]), or with
-//! each of a run of matrices in one walk over the pairs
-//! ([`metric_second_into`]), and its
+//! Computes the derivatives of the density-fitting Coulomb metric that the
+//! Hessian reads, on the host.
+//!
+//! They are its second derivative contracted with a matrix, `Σ_PQ W_PQ
+//! ∂²(P|Q)/∂R_Ak ∂R_Bl` ([`metric_hessian`]), or with each of a run of
+//! matrices in one walk over the pairs ([`metric_second_into`]), and its
 //! first derivative uncontracted, `M¹[k][P][Q] = ∂(P|Q)/∂A_k` with `A` the
 //! center of `P` ([`metric_derivative_into`]), from which the Hessian's
 //! cross terms form every `M^x c` and `M^x d`; and that store contracted
-//! with a matrix, the gradient's `Σ W d(P|Q)/dR` ([`metric_first_contract`]).
+//! with a matrix, the gradient's `Σ W d(P|Q)/dR`
+//! ([`metric_first_contract`]).
 //!
 //! **The integral** is [`metric_gradient`]'s, one order up: McMurchie-
 //! Davidson with one function per electron, directly in the solid
@@ -53,14 +55,16 @@ use crate::hermite::HermiteCoulomb;
 use crate::hessian_store::dot_block;
 use crate::shells::{harmonic_sum, l_max};
 
-/// `Σ_PQ W_PQ ∂²(P|Q)/∂R_Ak ∂R_Bl` over the placed aux basis `aux`,
-/// `3 n_atom × 3 n_atom` at `(3 A + k) 3 n_atom + 3 B + l`, for the
-/// spherical `w`, `naux_sphe × naux_sphe` column-major: the metric's second
-/// derivative by every pair of atoms' positions, contracted with
-/// `(W + Wᵀ) / 2`. Each shell pair reads its own two blocks of `w`, so no
-/// symmetrized copy of a matrix this size is made. The result is symmetric,
-/// and each row sums to zero, to rounding. The coefficients are used as
-/// `aux` holds them; place it `primitive_normalized()`, as
+/// Returns the second derivative of the Coulomb metric of `aux` by every
+/// pair of atoms' positions, contracted with the symmetric part of `w`.
+///
+/// It is `Σ_PQ W_PQ ∂²(P|Q)/∂R_Ak ∂R_Bl` over the placed aux basis `aux`, `3
+/// n_atom × 3 n_atom` at `(3 A + k) 3 n_atom + 3 B + l`, for the spherical
+/// `w`, `naux_sphe × naux_sphe` column-major, contracted with `(W + Wᵀ) /
+/// 2`. Each shell pair reads its own two blocks of `w`, so no symmetrized
+/// copy of a matrix this size is made. The result is symmetric, and each row
+/// sums to zero, to rounding. The coefficients are used as `aux` holds them;
+/// place it `primitive_normalized()`, as
 /// [`metric`](crate::df_metric::metric)'s.
 ///
 /// ```
@@ -100,14 +104,15 @@ pub fn metric_hessian(aux: &BasisSet, w: &[f64]) -> Vec<f64> {
     h
 }
 
-/// [`metric_hessian`] for a run of weights at once, written into `out`,
-/// every value of it: `w` is the run's `W^z` one after another, each
-/// `naux_sphe × naux_sphe` column-major, and `out` their Hessians in the
-/// same order, each `3 n_atom × 3 n_atom` at `(3 A + k) 3 n_atom + 3 B + l`.
-/// One walk over the shell pairs serves the whole run: a pair sums its
-/// primitives' Hermite integrals once and meets each `W^z` in turn. Each
-/// Hessian is bitwise [`metric_hessian`] at its own weight, which calls
-/// this with a run of one.
+/// Writes [`metric_hessian`] for each of a run of weights into `out`.
+///
+/// Every value of `out` is written: `w` is the run's `W^z` one after
+/// another, each `naux_sphe × naux_sphe` column-major, and `out` their
+/// Hessians in the same order, each `3 n_atom × 3 n_atom` at `(3 A + k) 3
+/// n_atom + 3 B + l`. One walk over the shell pairs serves the whole run: a
+/// pair sums its primitives' Hermite integrals once and meets each `W^z` in
+/// turn. Each Hessian is bitwise [`metric_hessian`] at its own weight, which
+/// calls this with a run of one.
 ///
 /// ```
 /// use fb_integrals_host::df_metric_hessian::{metric_hessian, metric_second_into};
@@ -236,14 +241,16 @@ fn second_len(aux: &BasisSet, w_len: usize) -> Option<usize> {
     w_len.checked_div(nn)?.checked_mul(n3.checked_mul(n3)?)
 }
 
-/// `M¹`, the metric's first derivative uncontracted, written into the
-/// caller's `out`, every value of it: `∂(P|Q)/∂A_k` with `A` the center
-/// of `P` and `Q`'s held still, at `k n² + P + n Q` for `n = naux_sphe`,
-/// three `n × n` column-major matrices, x, y and z, over the aux basis's
-/// solid harmonics. A pair on one atom is the bra's derivative alone, not
-/// zero. Each `M¹[k]` is antisymmetric, since the metric depends on the
-/// difference of the centers alone. So a step writes it into its pinned
-/// staging and allocates nothing of its size.
+/// Writes the first derivative of the metric, uncontracted, into `out`:
+/// three matrices, one per Cartesian direction.
+///
+/// It is `M¹`, every value of `out` written: `∂(P|Q)/∂A_k` with `A` the
+/// center of `P` and `Q`'s held still, at `k n² + P + n Q` for `n =
+/// naux_sphe`, three `n × n` column-major matrices, x, y and z, over the aux
+/// basis's solid harmonics. A pair on one atom is the bra's derivative
+/// alone, not zero. Each `M¹[k]` is antisymmetric, since the metric depends
+/// on the difference of the centers alone. So a step writes it into its
+/// pinned staging and allocates nothing of its size.
 ///
 /// The derivative by atom `X` of `(P|Q)` is `[P on X] M¹[k][P][Q] +
 /// [Q on X] M¹[k][Q][P]`, which is how [`metric_gradient`] contracts it.
@@ -399,14 +406,16 @@ pub fn metric_first_len(aux: &BasisSet) -> usize {
         .sum()
 }
 
-/// [`metric_derivative_into`]'s `M¹` **by shell pair**, the store
-/// `hessian_shell` builds beside the SCF (`docs/hessian.md`, "The
-/// one-electron store"), written into `out`, every value of it,
-/// [`metric_first_len`] long: for each shell `b` in order, each shell
-/// `a >= b`, `M¹[k]`'s `(a, b)` block for x, y, z, `nsph_a × nsph_b` at
-/// `ia nsph_b + ib`. The rest of `M¹` is the negated mirror, so the store
-/// is about half the matrices; [`metric_first_gather`] lays it out as
-/// them, bitwise [`metric_derivative_into`]'s, each block being the same
+/// Writes the first derivative of the metric by shell pair into `out`, the
+/// store `hessian_shell` builds beside the SCF (`docs/hessian.md`, "The
+/// one-electron store").
+///
+/// It is [`metric_derivative_into`]'s `M¹` **by shell pair**, every value of
+/// `out` written, [`metric_first_len`] long: for each shell `b` in order,
+/// each shell `a >= b`, `M¹[k]`'s `(a, b)` block for x, y, z, `nsph_a ×
+/// nsph_b` at `ia nsph_b + ib`. The rest of `M¹` is the negated mirror, so
+/// the store is about half the matrices; [`metric_first_gather`] lays it out
+/// as them, bitwise [`metric_derivative_into`]'s, each block being the same
 /// arithmetic. One rayon task per shell `b`.
 ///
 /// ```
@@ -461,10 +470,12 @@ pub fn metric_first_into(aux: &BasisSet, out: &mut [f64]) {
     );
 }
 
-/// The store [`metric_first_into`] wrote, `store`, laid out as
-/// [`metric_derivative_into`]'s `M¹` into `out`, every value of it,
-/// `3 naux_sphe²`: each block where that function writes it, the rows
-/// above each shell's the negated mirror. Bitwise that function's result.
+/// Lays the store that [`metric_first_into`] wrote, `store`, out as the
+/// three matrices of [`metric_derivative_into`] in `out`.
+///
+/// Every value of `out` is written, `3 naux_sphe²`: each block where that
+/// function writes it, the rows above each shell's the negated mirror.
+/// Bitwise that function's result.
 #[debug_requires(eq!(store.len(), metric_first_len(aux)), "store is metric_first_into's")]
 #[debug_requires(
     eq!(
@@ -508,15 +519,18 @@ pub fn metric_first_gather(aux: &BasisSet, store: &[f64], out: &mut [f64]) {
     });
 }
 
-/// `Σ_PQ W_PQ ∂(P|Q)/∂R_Ak` from the store [`metric_first_into`] wrote,
-/// `store`, `n_atom × 3` at `3 A + k`, for the spherical `w`,
-/// `naux_sphe × naux_sphe` column-major, `(W + Wᵀ) / 2` alone reaching
-/// it: [`metric_gradient`]'s result from the store, to the rounding of
-/// the sums taken in another order. Each pair of shells on two atoms
-/// `a > b` dots its blocks with the same block of W, twice for both
-/// orders, onto `a`'s atom and, negated, onto `b`'s; a pair on one atom
-/// adds nothing. Its driver, one task per atom folded in the atoms'
-/// order, is the contracted form's: bitwise the same on any thread count.
+/// Returns [`metric_gradient`] at `w` from the store that
+/// [`metric_first_into`] wrote, to the rounding of sums taken in another
+/// order.
+///
+/// It is `Σ_PQ W_PQ ∂(P|Q)/∂R_Ak` from the store [`metric_first_into`]
+/// wrote, `store`, `n_atom × 3` at `3 A + k`, for the spherical `w`,
+/// `naux_sphe × naux_sphe` column-major, `(W + Wᵀ) / 2` alone reaching it.
+/// Each pair of shells on two atoms `a > b` dots its blocks with the same
+/// block of W, twice for both orders, onto `a`'s atom and, negated, onto
+/// `b`'s; a pair on one atom adds nothing. Its driver, one task per atom
+/// folded in the atoms' order, is the contracted form's: bitwise the same on
+/// any thread count.
 ///
 /// ```
 /// use fb_integrals_host::df_metric_gradient::metric_gradient;

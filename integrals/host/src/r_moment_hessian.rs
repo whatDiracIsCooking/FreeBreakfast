@@ -1,11 +1,12 @@
-//! The moment integrals' second nuclear derivative contracted with a
-//! matrix, `Σ_μν M_μν ∂²M^e_μν/∂R_Ak ∂R_Bl`, `M^e = <μ| (r − O)^e |ν>`
-//! about a fixed origin O for every Cartesian power `e` of one order, the
-//! dipole's, quadrupole's or octupole's ([`r_moment`](crate::r_moment)),
-//! computed on the host. A port of `experimental/one_electron_hessians`'
-//! `moments_hessian`, onto the crate's shells and drivers and
-//! [`r_moment`](crate::r_moment)'s one-axis moments, as
-//! [`r_moment_gradient`](crate::r_moment_gradient) is of its gradient.
+//! Computes the second nuclear derivative of the moment integrals contracted
+//! with a matrix, on the host.
+//!
+//! It is `Σ_μν M_μν ∂²M^e_μν/∂R_Ak ∂R_Bl`, `M^e = <μ| (r − O)^e |ν>` about a
+//! fixed origin O for every Cartesian power `e` of one order, the dipole's,
+//! quadrupole's or octupole's ([`r_moment`](crate::r_moment)). A port of
+//! `experimental/one_electron_hessians`' `moments_hessian`, onto the crate's
+//! shells and drivers and [`r_moment`](crate::r_moment)'s one-axis moments,
+//! as [`r_moment_gradient`](crate::r_moment_gradient) is of its gradient.
 //!
 //! **No consumer, by decision.** A second nuclear derivative of a moment
 //! becomes a property only through second-order response, the electrical
@@ -51,13 +52,16 @@ const TERMS: usize = 21;
 /// ket and ket.
 const KINDS: usize = 6;
 
-/// `Σ_μν M_μν ∂²M^e_μν/∂R_Ak ∂R_Bl` over `basis`, `M^e = <μ| (r − O)^e
-/// |ν>` about `origin` (bohr) for each power `e` of
+/// Returns the second derivative of the moment integrals of `order` about
+/// `origin` (bohr) by every pair of atoms' positions, contracted with `m`.
+///
+/// It is `Σ_μν M_μν ∂²M^e_μν/∂R_Ak ∂R_Bl` over `basis`, `M^e = <μ| (r −
+/// O)^e |ν>` about `origin` (bohr) for each power `e` of
 /// [`components`]`(order)`, for the spherical `m`, `nao_sphe × nao_sphe`
 /// column-major: `3 n_atom × 3 n_atom × n_c`, coordinates `3 A + k` and `3
 /// B + l` by component c at `((3 A + k) 3 n_atom + 3 B + l) n_c + c`. The
-/// result is symmetric in the two coordinates, exactly. The coefficients
-/// are used as `basis` holds them; place it `primitive_normalized()`, as
+/// result is symmetric in the two coordinates, exactly. The coefficients are
+/// used as `basis` holds them; place it `primitive_normalized()`, as
 /// [`moment_into`](crate::r_moment::moment_into)'s.
 ///
 /// ```

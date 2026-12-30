@@ -29,14 +29,15 @@ use crate::shells::obara_saika;
 use crate::t_kinetic::kinetic_axis;
 use crate::v_potential_en_hessian::to_spherical_blocks;
 
-/// `Σ_μν M_μν ∂²T_μν/∂R_Ak ∂R_Bl` over `basis`, `3 n_atom × 3 n_atom` at
-/// `(3 A + k) 3 n_atom + 3 B + l`, for the spherical `m`,
-/// `nao_sphe × nao_sphe` column-major: the kinetic energy's second
-/// derivative by every pair of atoms' positions, contracted with
-/// `(M + Mᵀ) / 2`. The result is symmetric, exactly, and each row sums to
-/// zero, to rounding. The coefficients are used as `basis` holds them;
-/// place it `primitive_normalized()`, as
-/// [`kinetic`](crate::t_kinetic::kinetic)'s.
+/// Returns the second derivative of the kinetic energy by every pair of
+/// atoms' positions, contracted with the symmetric part of `m`.
+///
+/// It is `Σ_μν M_μν ∂²T_μν/∂R_Ak ∂R_Bl` over `basis`, `3 n_atom × 3 n_atom`
+/// at `(3 A + k) 3 n_atom + 3 B + l`, for the spherical `m`, `nao_sphe ×
+/// nao_sphe` column-major, contracted with `(M + Mᵀ) / 2`. The result is
+/// symmetric, exactly, and each row sums to zero, to rounding. The
+/// coefficients are used as `basis` holds them; place it
+/// `primitive_normalized()`, as [`kinetic`](crate::t_kinetic::kinetic)'s.
 ///
 /// ```
 /// use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;

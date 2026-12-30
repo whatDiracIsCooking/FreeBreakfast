@@ -1,7 +1,8 @@
-//! The DF gradient's host terms and their sum, which every DF gradient
-//! step forms the same way from its own densities and its pass
-//! (`docs/gradient.md`, "Steps"; `docs/step.md`, "The step's side
-//! and the method crate's": a helper is written once):
+//! Holds the host terms of the DF gradient and their sum, which every DF
+//! gradient step forms the same way from its own densities and its pass.
+//!
+//! The sum is the one of `docs/gradient.md`, "Steps", written once here as a
+//! helper (`docs/step.md`, "The step's side and the method crate's"):
 //!
 //! ```text
 //! dE/dR = Σ D dT + Σ D dV − Σ W dS + (three-center + Σ W_PQ d(P|Q)/dR) + dV_nn
@@ -44,11 +45,14 @@ pub const TERMS: [&str; 6] = [
     "nuclear_repulsion",
 ];
 
-/// `[Σ D dT, Σ D dV, −Σ W dS, dV_nn]` over `basis` on `molecule`, each
-/// `n_atom × 3` at `3 A + k`, for the spherical `d` and `w`, `nao_sphe ×
-/// nao_sphe` column-major: [`TERMS`]' kinetic, potential, overlap and
-/// nuclear repulsion, the overlap's negated. The integrals' rayon tasks
-/// run in the pool this is called in.
+/// Returns the kinetic, potential, overlap and nuclear-repulsion terms of
+/// the gradient over `basis` on `molecule`, contracted with `d` and `w`.
+///
+/// They are `[Σ D dT, Σ D dV, −Σ W dS, dV_nn]` over `basis` on `molecule`,
+/// each `n_atom × 3` at `3 A + k`, for the spherical `d` and `w`, `nao_sphe
+/// × nao_sphe` column-major: [`TERMS`]' kinetic, potential, overlap and
+/// nuclear repulsion, the overlap's negated. The integrals' rayon tasks run
+/// in the pool this is called in.
 ///
 /// ```
 /// use fb_integrals_host::df_gradient::one_electron_terms;
@@ -84,11 +88,13 @@ pub fn one_electron_terms(
     one_electron_sweep(basis, molecule, &[(d, w)]).swap_remove(0)
 }
 
-/// [`one_electron_terms`] at each `(D, W)` of `densities`, in their order:
-/// one sweep of the shell pairs an integral, the kinetic's and the
-/// potential's over every D and the overlap's over every W, each pair's
-/// derivative integrals built once and contracted with all of them. Each
-/// pair's terms are bitwise [`one_electron_terms`]' at it alone.
+/// Returns [`one_electron_terms`] for each `(D, W)` of `densities`, in their
+/// order, from one sweep of the shell pairs per integral.
+///
+/// The sweeps are the kinetic's and the potential's over every D and the
+/// overlap's over every W, each pair's derivative integrals built once and
+/// contracted with all of them. Each pair's terms are bitwise
+/// [`one_electron_terms`]' at it alone.
 ///
 /// ```
 /// use fb_integrals_host::df_gradient::{one_electron_sweep, one_electron_terms};
@@ -138,14 +144,17 @@ pub fn one_electron_sweep(
         .collect()
 }
 
-/// `three_center + Σ W_PQ d(P|Q)/dR` over the placed `aux`, `n_atom × 3`
-/// at `3 A + k`, for the spherical `w`, `naux_sphe × naux_sphe`
-/// column-major: one W's two-electron term, the Coulomb's or the
-/// exchange's. The metric's part is
-/// [`metric_first_contract`] of `metric_first` where the caller holds M¹
+/// Returns the two-electron term of the gradient at one W: `three_center`
+/// plus the derivative of the metric contracted with `w`.
+///
+/// It is `three_center + Σ W_PQ d(P|Q)/dR` over the placed `aux`, `n_atom ×
+/// 3` at `3 A + k`, for the spherical `w`, `naux_sphe × naux_sphe`
+/// column-major: one W's two-electron term, the Coulomb's or the exchange's.
+/// The metric's part is [`metric_first_contract`] of `metric_first` where
+/// the caller holds M¹
 /// ([`metric_first_into`](crate::df_metric_hessian::metric_first_into)'s
-/// store), else [`metric_gradient`]; its rayon tasks run in the pool this
-/// is called in.
+/// store), else [`metric_gradient`]; its rayon tasks run in the pool this is
+/// called in.
 ///
 /// ```
 /// use fb_integrals_host::df_gradient::two_electron_term;
@@ -185,8 +194,11 @@ pub fn two_electron_term(
     term
 }
 
-/// `total = Σ_t terms[t]`, in the order `terms` holds them, a `None` term
-/// zero; and, where `table` is given, each term into its row of
+/// Sums `terms` into `total` in the order given and, where `table` is given,
+/// copies each term into its row of the table.
+///
+/// That is `total = Σ_t terms[t]`, in the order `terms` holds them, a `None`
+/// term zero; and, where `table` is given, each term into its row of
 /// `total.len()`, `table[t · len + i]`, a `None` term's row zeroed. Each
 /// term arrives signed as it adds.
 ///

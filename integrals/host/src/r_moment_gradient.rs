@@ -1,9 +1,11 @@
-//! The moment integrals' nuclear derivative contracted with a matrix,
-//! `Σ_μν M_μν ∂M^e_μν/∂R_Ak`, `M^e = <μ| (r − O)^e |ν>` about a fixed
+//! Computes the nuclear derivative of the moment integrals contracted with a
+//! matrix, on the host.
+//!
+//! It is `Σ_μν M_μν ∂M^e_μν/∂R_Ak`, `M^e = <μ| (r − O)^e |ν>` about a fixed
 //! origin O for every Cartesian power `e` of one order, the dipole's,
-//! quadrupole's or octupole's ([`r_moment`](crate::r_moment)), computed on
-//! the host. At order 1 and M the SCF's density it is the IR intensities'
-//! explicit part (`docs/hessian.md`, "Intensities"). A port of
+//! quadrupole's or octupole's ([`r_moment`](crate::r_moment)). At order 1
+//! and M the SCF's density it is the IR intensities' explicit part
+//! (`docs/hessian.md`, "Intensities"). A port of
 //! `experimental/one_electron_gradients`' `moments_gradient`, onto the
 //! crate's shells and drivers and [`r_moment`](crate::r_moment)'s one-axis
 //! moments.
@@ -33,12 +35,15 @@ use crate::shells::obara_saika;
 /// The most components an order has, the octupole's ten.
 const MAX_COMPONENTS: usize = (MAX_ORDER + 1) * (MAX_ORDER + 2) / 2;
 
-/// `Σ_μν M_μν ∂M^e_μν/∂R_Ak` over `basis`, `M^e = <μ| (r − O)^e |ν>`
-/// about `origin` (bohr) for each power `e` of
-/// [`components`]`(order)`, for the spherical `m`, `nao_sphe × nao_sphe`
-/// column-major: `3 n_atom × n_c`, derivative coordinate `3 A + k` by
-/// component c at `(3 A + k) n_c + c`. The coefficients are used as
-/// `basis` holds them; place it `primitive_normalized()`, as
+/// Returns the derivative of the moment integrals of `order` about `origin`
+/// (bohr) by every atom's position, contracted with `m`.
+///
+/// It is `Σ_μν M_μν ∂M^e_μν/∂R_Ak` over `basis`, `M^e = <μ| (r − O)^e |ν>`
+/// about `origin` (bohr) for each power `e` of [`components`]`(order)`, for
+/// the spherical `m`, `nao_sphe × nao_sphe` column-major: `3 n_atom × n_c`,
+/// derivative coordinate `3 A + k` by component c at `(3 A + k) n_c + c`.
+/// The coefficients are used as `basis` holds them; place it
+/// `primitive_normalized()`, as
 /// [`moment_into`](crate::r_moment::moment_into)'s.
 ///
 /// ```

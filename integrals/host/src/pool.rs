@@ -7,11 +7,12 @@
 
 use std::thread::JoinHandle;
 
-/// The pool the host integrals run on: `threads` rayon threads, made once
-/// and named `host-integrals-<i>`. Every call of a host integral made
-/// inside [`HostPool::install`] runs its tasks on them, never on rayon's
-/// global pool, which is never built. Dropping the pool joins its threads,
-/// so none outlives it.
+/// Holds the pool the host integrals run on: `threads` rayon threads, made
+/// once and named `host-integrals-<i>`.
+///
+/// Every call of a host integral made inside [`HostPool::install`] runs its
+/// tasks on them, never on rayon's global pool, which is never built.
+/// Dropping the pool joins its threads, so none outlives it.
 ///
 /// `fb-steps` makes one in setup, of `[resources] host_compute_threads` threads,
 /// and the bus owns it.

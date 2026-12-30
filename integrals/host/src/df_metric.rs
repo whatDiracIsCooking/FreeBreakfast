@@ -258,10 +258,11 @@ fn near_block(
     harmonic_sum(va, vb, sign * TWO_PI_POW_5_2, |t, u| top[t * d + u], out);
 }
 
-/// The lower triangle of the Coulomb metric `M[P][Q] = (P|Q)` of the
-/// aux basis `aux` over its spherical layout, packed:
-/// `n (n + 1) / 2` values for `n = nao_sphe`, `(P, Q)`, `Q <= P`, at
-/// [`lower_index`]`(P, Q)`. `M` is symmetric, so the upper triangle is
+/// Returns the lower triangle of the Coulomb metric `M[P][Q] = (P|Q)` of the
+/// aux basis `aux` over its spherical layout, packed.
+///
+/// It holds `n (n + 1) / 2` values for `n = nao_sphe`, `(P, Q)`, `Q <= P`,
+/// at [`lower_index`]`(P, Q)`. `M` is symmetric, so the upper triangle is
 /// never computed and never stored.
 ///
 /// Each shell block is formed directly in the solid harmonics (the
@@ -343,9 +344,11 @@ pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
     );
 }
 
-/// [`metric`] by the textbook route, kept to check and time it against:
-/// every Cartesian integral `(a|b)` of a shell pair through the full
-/// Hermite expansion, then `Uaᵀ (a|b) Ub`, with no far field. The same
+/// Returns [`metric`] by the textbook route, kept to check and time it
+/// against.
+///
+/// The route is every Cartesian integral `(a|b)` of a shell pair through the
+/// full Hermite expansion, then `Uaᵀ (a|b) Ub`, with no far field. The same
 /// packed triangle to rounding. One rayon task per shell.
 #[must_use]
 pub fn metric_via_cartesian(aux: &BasisSet) -> Vec<f64> {

@@ -350,7 +350,6 @@ const OPENING_LINT: &str = "clippy::too_long_first_doc_paragraph";
 const OPENINGS_NOT_CONVERTED: &[&str] = &[
     "cc/gpu",
     "integrals/gpu",
-    "integrals/host",
     "integrals/sys",
     "mcscf/gpu",
     "mrpt/gpu",

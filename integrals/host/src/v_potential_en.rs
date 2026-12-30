@@ -1,7 +1,8 @@
-//! The spherical AO nuclear-attraction matrix
-//! `V[μ][ν] = -sum_C Z_C <μ| 1 / |r - C| |ν>` of a basis in the field of
-//! point nuclei, computed on the host: plain Rust on rayon's threads, no
-//! device and no kernel library.
+//! Computes the spherical AO nuclear-attraction matrix `V[μ][ν] = -sum_C Z_C
+//! <μ| 1 / |r - C| |ν>` of a basis in the field of point nuclei.
+//!
+//! It runs on the host: plain Rust on rayon's threads, no device and no
+//! kernel library.
 //!
 //! **The integral.** McMurchie-Davidson (Helgaker, "Molecular
 //! Electronic-Structure Theory", 9.9). Two primitive Cartesian Gaussians of
@@ -404,11 +405,13 @@ fn shell_pair(
     }
 }
 
-/// The lower triangle of the nuclear attraction
-/// `V[μ][ν] = -sum_C Z_C <μ| 1 / |r - C| |ν>` of `basis` in the field of
-/// `charges` over its spherical layout, packed: `n (n + 1) / 2` values for
-/// `n = nao_sphe`, `(μ, ν)`, `ν <= μ`, at [`lower_index`]`(μ, ν)`. `V` is
-/// symmetric, so the upper triangle is never computed and never stored.
+/// Returns the lower triangle of the nuclear attraction `V[μ][ν] = -sum_C
+/// Z_C <μ| 1 / |r - C| |ν>` of `basis` in the field of `charges`, packed
+/// over its spherical layout.
+///
+/// It holds `n (n + 1) / 2` values for `n = nao_sphe`, `(μ, ν)`, `ν <= μ`,
+/// at [`lower_index`]`(μ, ν)`. `V` is symmetric, so the upper triangle is
+/// never computed and never stored.
 ///
 /// Every nucleus is summed into one Hermite table per distinct primitive
 /// pair of a pair of centers (the module's "Every nucleus in one table" and
@@ -590,8 +593,10 @@ fn cartesian_block(
     block
 }
 
-/// [`potential_en`] by the textbook route, kept to check and time it
-/// against: every Cartesian `<a|V|b>` of a shell pair by Obara-Saika per
+/// Returns [`potential_en`] by the textbook route, kept to check and time it
+/// against.
+///
+/// The route is every Cartesian `<a|V|b>` of a shell pair by Obara-Saika per
 /// nucleus and the horizontal recurrence, then `Uaᵀ <a|V|b> Ub`, with no
 /// pair screened. The same packed triangle to rounding. One rayon task per
 /// shell.

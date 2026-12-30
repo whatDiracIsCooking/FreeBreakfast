@@ -1,9 +1,11 @@
-//! The first derivatives of S, T and V **as matrices**, for a run of atoms,
-//! computed on the host: `∂S_μν/∂R_Ak`, `∂T_μν/∂R_Ak` and `∂V_μν/∂R_Ak`
-//! for every coordinate `3 A + k` of the run, each a spherical `n × n`
-//! matrix written into a caller's slice, which the Hessian's response part
-//! reads for the CPHF's right-hand sides, S^x and h^x = T^x + V^x
-//! (`docs/hessian.md`, "The passes").
+//! Computes the first derivatives of S, T and V **as matrices**, for a run
+//! of atoms, on the host.
+//!
+//! They are `∂S_μν/∂R_Ak`, `∂T_μν/∂R_Ak` and `∂V_μν/∂R_Ak` for every
+//! coordinate `3 A + k` of the run, each a spherical `n × n` matrix written
+//! into a caller's slice, which the Hessian's response part reads for the
+//! CPHF's right-hand sides, S^x and h^x = T^x + V^x (`docs/hessian.md`, "The
+//! passes").
 //!
 //! **The gradients' pair maths, uncontracted.** Each shell pair's primitives
 //! are [`overlap_gradient`]'s, [`kinetic_gradient`]'s and
@@ -49,15 +51,16 @@ use crate::shells::{l_max, norm2, obara_saika, sub};
 use crate::t_kinetic::kinetic_axis;
 use crate::v_potential_en::PointCharge;
 
-/// The derivatives of the overlap by the coordinates of the atoms `atoms`
-/// of `basis`, `∂S_μν/∂R_Ak`, written into `out`, every value of it: three
-/// spherical `nao_sphe × nao_sphe` column-major matrices per atom of the
-/// run, coordinate `3 (A - atoms.start) + k` at that times `nao_sphe²`
-/// (the module's "The layout and the threads"). Each matrix is symmetric,
-/// and zero outside atom `A`'s rows and columns. A step writes it into its
-/// pinned staging, so nothing of its size is allocated. The coefficients
-/// are used as `basis` holds them; place it `primitive_normalized()`, as
-/// [`overlap`](crate::s_overlap::overlap)'s.
+/// Writes the derivatives of the overlap by the coordinates of the atoms
+/// `atoms` of `basis`, `∂S_μν/∂R_Ak`, into `out`.
+///
+/// Every value of `out` is written: three spherical `nao_sphe × nao_sphe`
+/// column-major matrices per atom of the run, coordinate `3 (A -
+/// atoms.start) + k` at that times `nao_sphe²` (the module's "The layout and
+/// the threads"). Each matrix is symmetric, and zero outside atom `A`'s rows
+/// and columns. A step writes it into its pinned staging, so nothing of its
+/// size is allocated. The coefficients are used as `basis` holds them; place
+/// it `primitive_normalized()`, as [`overlap`](crate::s_overlap::overlap)'s.
 ///
 /// ```
 /// use fb_integrals_host::one_electron_derivative::overlap_derivative_into;
@@ -140,12 +143,14 @@ pub(crate) fn overlap_pair(
     }
 }
 
-/// The derivatives of the kinetic energy by the coordinates of the atoms
-/// `atoms` of `basis`, `∂T_μν/∂R_Ak`, written into `out` in
-/// [`overlap_derivative_into`]'s layout, every value of it. Each matrix is
-/// symmetric, and zero outside atom `A`'s rows and columns. The
-/// coefficients are used as `basis` holds them; place it
-/// `primitive_normalized()`, as [`kinetic`](crate::t_kinetic::kinetic)'s.
+/// Writes the derivatives of the kinetic energy by the coordinates of the
+/// atoms `atoms` of `basis`, `∂T_μν/∂R_Ak`, into `out` in the layout of
+/// [`overlap_derivative_into`].
+///
+/// Every value of `out` is written. Each matrix is symmetric, and zero
+/// outside atom `A`'s rows and columns. The coefficients are used as `basis`
+/// holds them; place it `primitive_normalized()`, as
+/// [`kinetic`](crate::t_kinetic::kinetic)'s.
 ///
 /// ```
 /// use fb_integrals_host::one_electron_derivative::kinetic_derivative_into;
@@ -261,14 +266,15 @@ impl Scratch {
     }
 }
 
-/// The derivatives of the nuclear attraction by the coordinates of the
-/// atoms `atoms` of `basis`, `∂V_μν/∂R_Ak` with `V` over the nuclei
-/// `charges`, one per atom of `basis` in its order: the bra's, the ket's
-/// and the nucleus's motion together, written into `out` in
-/// [`overlap_derivative_into`]'s layout, every value of it. Each matrix is
-/// symmetric and, the operator moving with atom `A`, dense. The
-/// coefficients are used as `basis` holds them; place it
-/// `primitive_normalized()`, as
+/// Writes the derivatives of the nuclear attraction by the coordinates of
+/// the atoms `atoms` of `basis`, `∂V_μν/∂R_Ak`, into `out` in the layout of
+/// [`overlap_derivative_into`].
+///
+/// Every value of `out` is written. `V` is over the nuclei `charges`, one
+/// per atom of `basis` in its order: the bra's, the ket's and the nucleus's
+/// motion together. Each matrix is symmetric and, the operator moving with
+/// atom `A`, dense. The coefficients are used as `basis` holds them; place
+/// it `primitive_normalized()`, as
 /// [`potential_en`](crate::v_potential_en::potential_en)'s.
 ///
 /// ```
