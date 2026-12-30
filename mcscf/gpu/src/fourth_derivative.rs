@@ -68,20 +68,22 @@
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::rdm;
-use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
+use self::parameters::Extents;
 use crate::exy::occupied_rdms;
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::Rotations;
 use crate::{OP_N, OP_T, as_i32, as_i64, home};
+
+mod parameters;
 
 /// The GPU everything past the manager's transform runs on.
 const GPU0: usize = 0;
@@ -678,233 +680,38 @@ impl<'a, 't> ParameterDerivative<'a, 't> {
         columns.iter().all(|v| v.len() == self.size()),
         "each column is one column of the parameters"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the columns, their jets, the sixteen densities and the partitions"
-    )]
     pub fn value(&mut self, held: &mut Held<'_>, columns: [&Part<'_, f64>; 4]) -> Result<f64> {
         let s = self.t.fourth.shape;
+        let (m, o) = (s.m, s.o());
         let Roots { l, r } = self.t.roots;
-        let (m, o, a) = (s.m, s.o(), s.a);
-        let (a2, a4, m2, lr) = (a * a, a.pow(4), m * m, l * r);
-        let count = self.pairs.count();
-        let slots = self.rotations.slots(self.weights);
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (mi, oi, li, ri) = (as_i32(m)?, as_i32(o)?, as_i32(l)?, as_i32(r)?);
-        let ParameterTenants {
-            fourth,
-            h_mo,
-            x,
-            jets,
-            d,
-            theta,
-            ctv,
-            dtv,
-            g1,
-            g2,
-            work,
-            z1,
-            w1,
-            d_occ,
-            e1,
-            h_io,
-            h_acc,
-            ..
-        } = &mut *self.t;
-        let mut io = home(h_io, "parameters' fourth derivative's");
+        let e = Extents {
+            mi: as_i32(m)?,
+            oi: as_i32(o)?,
+            li: as_i32(l)?,
+            ri: as_i32(r)?,
+        };
+        let mut io = home(&mut self.t.h_io, "parameters' fourth derivative's");
         {
             let gpu: &GpuResources = held.gpu(GPU0);
-            let (roots, ci_jets) = jets.split_at_mut(1);
-            let roots = &roots[0];
-
-            // 1. Each column's K, its d off every root and its Θ.
-            for (i, v) in columns.iter().enumerate() {
-                self.pairs
-                    .unpack(gpu, &part(*v, 0, count), &mut x[1 << i])?;
-                gpu.stream().copy_device(&mut d[i], &part(*v, count, lr))?;
-                gpu.gemm(
-                    OP_T, OP_N, ri, ri, li, 1.0, roots, li, &d[i], li, 0.0, ctv, ri,
-                )?;
-                gpu.gemm(
-                    OP_N, OP_N, li, ri, ri, -1.0, roots, li, &*ctv, ri, 1.0, &mut d[i], li,
-                )?;
-                if slots == 0 {
-                    gpu.stream().zero(&mut theta[i])?;
-                } else {
-                    io = turn_read!(gpu.stream().download(io, &part(*v, count + lr, slots))?)?;
-                    let square = slots;
-                    io[square..square + r * r].fill(0.0);
-                    let mut at = 0;
-                    for ((low, high), rotates) in (0..r)
-                        .flat_map(|low| (low + 1..r).map(move |high| (low, high)))
-                        .zip(self.rotations.pairs(self.weights))
-                    {
-                        if rotates {
-                            io[square + high + r * low] = io[at];
-                            io[square + low + r * high] = -io[at];
-                            at += 1;
-                        }
-                    }
-                    io.copy_within(square..square + r * r, 0);
-                    io = turn_read!(gpu.stream().upload(&mut theta[i], io)?)?;
-                }
-            }
-
-            // 2. The jets past one column, by the subsets' size:
-            //    X^S = (1/|S|) Σ_i K_i X^(S∖i), c^S likewise by A_i.
-            for size in 2..=4_u32 {
-                for set in (1..SUBSETS).filter(|set| set.count_ones() == size) {
-                    let alpha = 1.0 / f64::from(size);
-                    let (lower, upper) = x.split_at_mut(set);
-                    let mut beta = 0.0;
-                    for i in (0..4).filter(|i| set >> i & 1 == 1) {
-                        gpu.gemm(
-                            OP_N,
-                            OP_N,
-                            mi,
-                            mi,
-                            mi,
-                            alpha,
-                            &lower[1 << i],
-                            mi,
-                            &lower[set ^ (1 << i)],
-                            mi,
-                            beta,
-                            &mut upper[0],
-                            mi,
-                        )?;
-                        beta = 1.0;
-                    }
-                }
-            }
-            for size in 1..=4_u32 {
-                for set in (1..SUBSETS).filter(|set| set.count_ones() == size) {
-                    let alpha = 1.0 / f64::from(size);
-                    let (lower, upper) = ci_jets.split_at_mut(set - 1);
-                    let out = &mut upper[0];
-                    gpu.stream().zero(out)?;
-                    for i in (0..4).filter(|i| set >> i & 1 == 1) {
-                        let from = set ^ (1 << i);
-                        let v = if from == 0 { roots } else { &lower[from - 1] };
-                        // A_i V = d_i (Cᵀ V) + C (Θ_i Cᵀ V − d_iᵀ V).
-                        gpu.gemm(OP_T, OP_N, ri, ri, li, 1.0, roots, li, v, li, 0.0, ctv, ri)?;
-                        gpu.gemm(OP_T, OP_N, ri, ri, li, 1.0, &d[i], li, v, li, 0.0, dtv, ri)?;
-                        gpu.gemm(
-                            OP_N, OP_N, ri, ri, ri, 1.0, &theta[i], ri, &*ctv, ri, -1.0, dtv, ri,
-                        )?;
-                        gpu.gemm(
-                            OP_N, OP_N, li, ri, ri, alpha, &d[i], li, &*ctv, ri, 1.0, out, li,
-                        )?;
-                        gpu.gemm(
-                            OP_N, OP_N, li, ri, ri, alpha, roots, li, &*dtv, ri, 1.0, out, li,
-                        )?;
-                    }
-                }
-            }
-            gpu.stream().zero(e1)?;
+            io = self.columns_in(gpu, &e, columns, io)?;
+            self.jets(gpu, &e)?;
+            gpu.stream().zero(&mut self.t.e1)?;
         }
 
         // 3. Each set Q of columns on the CI vectors: its density, then
         //    the partitions of the rest on the orbitals.
-        let factorial = [24.0, 6.0, 2.0, 1.0, 1.0];
         let mut total = 0.0;
-        let mut blocks = [([0; 4], 0); MOST_PARTITIONS];
         for q in 0..SUBSETS {
-            let gpu: &GpuResources = held.gpu(GPU0);
-            h_acc[..a2 + a4].fill(0.0);
-            let mut omega = 0.0;
-            let mut bra = q;
-            loop {
-                let ket = q ^ bra;
-                if bra <= ket {
-                    let pair = if bra == ket { 1.0 } else { 2.0 };
-                    let (x_b, x_k) = (&jets[bra], &jets[ket]);
-                    gpu.gemm(OP_T, OP_N, ri, ri, li, 1.0, x_b, li, x_k, li, 0.0, ctv, ri)?;
-                    io = turn_read!(gpu.stream().download(io, &*ctv)?)?;
-                    for (root, w) in self.weights.iter().enumerate() {
-                        omega += pair * w * io[root * (r + 1)];
-                    }
-                    for (root, &w) in self.weights.iter().enumerate() {
-                        if w == 0.0 {
-                            continue;
-                        }
-                        let (b, k) = (part(x_b, root * l, l), part(x_k, root * l, l));
-                        rdm::trans_rdm12(gpu, self.sets, CiLayout::Full, &b, &k, g1, g2, work)?;
-                        let factor = pair * w;
-                        io = turn_read!(gpu.stream().download(io, &*g1)?)?;
-                        (h_acc[..a2].iter_mut())
-                            .zip(&io[..a2])
-                            .for_each(|(s, v)| *s += factor * v);
-                        io = turn_read!(gpu.stream().download(io, &*g2)?)?;
-                        (h_acc[a2..a2 + a4].iter_mut())
-                            .zip(&io[..a4])
-                            .for_each(|(s, v)| *s += factor * v);
-                    }
-                }
-                if bra == 0 {
-                    break;
-                }
-                bra = (bra - 1) & q;
-            }
-            let (gamma, gamma2) = h_acc[..a2 + a4].split_at(a2);
-            // D over the occupied orbitals, for the one-electron part.
-            {
-                let mut fio = home(&mut fourth.h_io, "fourth derivative's");
-                {
-                    let (d_host, rest) = fio.split_at_mut(o * o);
-                    occupied_rdms(
-                        (s.nc, a),
-                        (gamma, gamma2, omega),
-                        (d_host, &mut rest[..o.pow(4)], &mut fourth.h_raw),
-                    );
-                }
-                fio = turn_read!(gpu.stream().upload(d_occ, fio)?)?;
-                fourth.h_io = Some(fio);
-            }
-            let rest = (SUBSETS - 1) ^ q;
-            let n = partitions(rest, &mut blocks);
-            for &(sets, k) in &blocks[..n] {
-                // The blocks' jets, the identity past them.
-                let at = |i: usize| part(&x[if i < k { sets[i] } else { 0 }], 0, m2);
-                let (p0, p1, p2, p3) = (at(0), at(1), at(2), at(3));
-                total += FourthDerivative { t: &mut *fourth }.value(
-                    held,
-                    (gamma, gamma2, omega),
-                    [&p0, &p1, &p2, &p3],
-                )? / factorial[k];
-                if k <= 2 {
-                    // 2 ⟨M₀ᵀ h M₁, D⟩ over the occupied columns, over (2 − k)!.
-                    let gpu: &GpuResources = held.gpu(GPU0);
-                    let scale = 2.0 / factorial[k + 2];
-                    let (left, right) = (part(&p0, 0, m * o), part(&p1, 0, m * o));
-                    gpu.gemm(
-                        OP_N, OP_N, mi, oi, mi, 1.0, &*h_mo, mi, &right, mi, 0.0, z1, mi,
-                    )?;
-                    gpu.gemm(
-                        OP_T, OP_N, oi, oi, mi, 1.0, &left, mi, &*z1, mi, 0.0, w1, oi,
-                    )?;
-                    gpu.gemm(
-                        OP_T,
-                        OP_N,
-                        1,
-                        1,
-                        as_i32(o * o)?,
-                        scale,
-                        &*w1,
-                        as_i32(o * o)?,
-                        &*d_occ,
-                        as_i32(o * o)?,
-                        1.0,
-                        e1,
-                        1,
-                    )?;
-                }
-            }
+            let (omega, back) = self.density(held.gpu(GPU0), &e, q, io)?;
+            io = back;
+            self.occupied_density(held.gpu(GPU0), omega)?;
+            self.partitions_of(held, &e, q, omega, &mut total)?;
         }
         let gpu: &GpuResources = held.gpu(GPU0);
-        io = turn_read!(gpu.stream().download(io, &*e1)?)?;
+        io = turn_read!(gpu.stream().download(io, &self.t.e1)?)?;
         total += io[0];
-        *h_io = Some(io);
+        self.t.h_io = Some(io);
         Ok(total)
     }
 }
