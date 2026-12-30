@@ -10,7 +10,8 @@
 //! representative takes x₀ and x₁ from the lean set from
 //! `common::qd_water::carried`, in its shape (SC, `[gradient] root = 1`,
 //! the gate and `response_tolerance` at their defaults), and runs x₁ from
-//! the full set; the water's full case is the nightly's.
+//! the full set; the waters' full cases, the Cs one's SA(2) and the C1
+//! one's SA(3) at unequal weights, are the nightly's.
 //!
 //! **The bars, by analysis, one run.**
 //! - **The write's files**: every `nevpt2_response` file of the config
@@ -233,22 +234,22 @@ fn a_step_without_lambda_carries_as_a_full_write_water() {
     });
 }
 
-/// Decapentaene's SA(2)-CAS(10,10) over its π orbitals, its first C
-/// moved, `step.toml`'s own: [`carries_without_lambda`]. A slow case, the
-/// nightly's (`docs/testing.md`, "Slow cases"), the shared water's its
+/// C1 water's SA(3)-CAS(4,4) at unequal weights, both O-H bonds
+/// stretched, its first H moved: [`carries_without_lambda`]. No symmetry
+/// cancels a term of its coupling. A slow case, the nightly's
+/// (`docs/testing.md`, "Slow cases"), the shared water's its
 /// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn a_step_without_lambda_carries_as_a_full_write_decapentaene() {
+fn a_step_without_lambda_carries_as_a_full_write_skew_water() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
     carries_without_lambda(&Case {
-        name: "decapentaene",
-        xyz: common::geometry("decapentaene.xyz"),
-        line: 2,
-        casscf: "ncas = 10\nnelecas = 10\nactive = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47]\n\
-                 nroots = 2\n",
+        name: "skew_water",
+        xyz: Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_skew.xyz"),
+        line: 3,
+        casscf: "ncas = 4\nnelecas = 4\nnroots = 3\nweights = [0.5, 0.3, 0.2]\n",
     });
 }

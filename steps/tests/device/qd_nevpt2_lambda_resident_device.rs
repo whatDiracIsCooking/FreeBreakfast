@@ -9,8 +9,9 @@
 //! a first run's (`prep`), so all are at the same orbitals, whose phases
 //! two CASSCFs of one process may pick apart. The whole run writes its
 //! `nevpt2_response` files, and a load of them (`[nevpt2_response] load =
-//! true`) gives the step again. Decapentaene's is x₁'s carried step from
-//! x₀'s files; water's, one cold point with no core run. The gate's
+//! true`) gives the step again. The carried water's and decapentaene's
+//! are x₁'s carried step from x₀'s files, the core's run beside it;
+//! water's, one cold point with no core run. The gate's
 //! representative takes its runs but the load from
 //! `common::qd_water::resident`, which
 //! `qd_nevpt2_gamma_stores_resident_device.rs`' and
@@ -305,15 +306,38 @@ fn lambda_resident_gives_the_host_steps_water() {
     });
 }
 
+/// The water's C1 point and SA(3)-CAS(4,4), x₁'s carried step from x₀'s
+/// files, its first H moved, and the run of its 3 core rows alone:
+/// [`resident`]. A slow case, the nightly's (`docs/testing.md`, "Slow
+/// cases"), the shared water's its representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn lambda_resident_gives_the_host_steps_carried_water() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    resident(&Case {
+        name: "carried_water",
+        xyz: Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_skew.xyz"),
+        line: 3,
+        casscf: "ncas = 4\nnelecas = 4\nnroots = 3\nweights = [0.5, 0.3, 0.2]\n",
+        core: 3,
+        carried: true,
+    });
+}
+
 /// Decapentaene's SA(2)-CAS(10,10) over its π orbitals, x₁'s carried step,
-/// its first C moved: [`resident`]. A slow case, the nightly's
-/// (`docs/testing.md`, "Slow cases"), the shared water's its
-/// representative.
+/// its first C moved: [`resident`]. A heavy case (`docs/testing.md`,
+/// "Heavy cases"): the carried water holds its bars each night, but in one
+/// run of rows. Only here is a seed's Λ past the tile cap
+/// (`fb_mrpt::nevpt2::adjoint::TILE_BYTES`, 256 MiB, 171 of its 200 rows
+/// of 976 aux functions), so the step forms Λ, and the all-host run's
+/// orbital source reads it, in more than one run.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lambda_resident_gives_the_host_steps_decapentaene() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
         return;
     }
     resident(&Case {

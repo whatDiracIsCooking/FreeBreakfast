@@ -18,15 +18,23 @@
 //! - On `fb-mcscf`'s carried `h8_ring_sto3g_sa3` (SC) at `roots = [0, 2]`,
 //!   three adjoints a pass, the SCF and the CASSCF loaded from its run
 //!   directory: within [`BAR`], 1e-12.
-//! - On decapentaene (`tests/data/decapentaene.xyz`, SA(2)-CAS(10,10) over
-//!   its π orbitals in cc-pVDZ / cc-pVDZ-JKFIT, PC) at `roots = [0, 1]`,
-//!   both plans loading one converged SCF and CASSCF of the case's own, in
-//!   a test binary, its allocation record armed: within [`DECAPENTAENE`],
-//!   1e-10. The rest of each plan's chain is recomputed, and its device
-//!   reductions are not ordered, so two identical plans in one process
-//!   already differ by 2.2e-11 of the gradient's largest element, as two
-//!   processes do (2.3e-11); the bar sits about 4.5 times over that floor. A slow case, the nightly's
+//! - On C1 water (`examples/water_skew.xyz`, SA(3)-CAS(4,4) at weights
+//!   (0.5, 0.3, 0.2) in cc-pVDZ / cc-pVDZ-JKFIT, PC) at `roots = [0, 1]`,
+//!   both plans loading one converged SCF and CASSCF of the case's own:
+//!   within [`WATER`], 1e-10. The rounding is of the pass's terms, not of
+//!   their total: √N·ε at N = n_aux n_mo² under 1e5, times the
+//!   two-electron term's 4 hartree/bohr on the oxygen
+//!   (`mcscf/gpu/tests/data/casscf_gradient.json`) over a gradient of
+//!   0.1, is about 3e-12 of the largest element, past [`BAR`] and over a
+//!   decade under this bar. A slow case, the nightly's
 //!   (`docs/testing.md`, "Slow cases"), the ring its representative.
+//!
+//! The step's part of the pass splits the stores at the rows its claim
+//! is granted and nowhere else, which
+//! `qd_nevpt2_gamma_stores_resident_device.rs` cuts on water; the pass's
+//! batches past a launch and its parts are `fb-mcscf`'s
+//! `gradient_adjoints_device.rs`' and, at decapentaene's size,
+//! `fb-integrals`' `three_center_run_device.rs`'.
 
 use std::path::Path;
 use std::sync::atomic::Ordering;
@@ -40,9 +48,9 @@ use crate::common;
 /// Each state's gradient and the coupling against the pass an adjoint's,
 /// of the largest element, on the ring (the module's "The bar").
 const BAR: f64 = 1e-12;
-/// [`BAR`]'s on decapentaene, over its recomputed chain's floor (the
-/// module's "The bar").
-const DECAPENTAENE: f64 = 1e-10;
+/// [`BAR`]'s on water, whose terms cancel to a fortieth (the module's
+/// "The bar").
+const WATER: f64 = 1e-10;
 
 /// `config` run in this process and its files written, the pass shared
 /// or, where `apart`, one an adjoint.
@@ -117,29 +125,31 @@ fn h8_rings_shared_pass_is_a_pass_an_adjoint() {
     shares(first, config("load = true\n"), &shared, &apart, BAR);
 }
 
-/// Decapentaene at `roots = [0, 1]` beside the coupling, shared against a
-/// pass an adjoint (the module's doc).
+/// C1 water's SA(3)-CAS(4,4) at unequal weights, PC at `roots = [0, 1]`
+/// beside the coupling, shared against a pass an adjoint (the module's
+/// doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-// FULL CHAIN: one converged SA(2)-CASSCF of the case's own, which both plans load.
-fn decapentaenes_shared_pass_is_a_pass_an_adjoint() {
+// FULL CHAIN: one converged SA(3)-CASSCF of the case's own, which both plans load.
+fn skew_waters_shared_pass_is_a_pass_an_adjoint() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
     let (converged, shared, apart) = (
-        common::fresh_output("qd_nevpt2_shared_pass_decapentaene_converged"),
-        common::fresh_output("qd_nevpt2_shared_pass_decapentaene_shared"),
-        common::fresh_output("qd_nevpt2_shared_pass_decapentaene_apart"),
+        common::fresh_output("qd_nevpt2_shared_pass_skew_water_converged"),
+        common::fresh_output("qd_nevpt2_shared_pass_skew_water_shared"),
+        common::fresh_output("qd_nevpt2_shared_pass_skew_water_apart"),
     );
-    let xyz = common::geometry("decapentaene.xyz").display().to_string();
+    let xyz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_skew.xyz");
+    let xyz = xyz.display().to_string();
     // `scf` in the SCF's and the CASSCF's tables, `tables` past them.
     let config = |scf: &str, tables: &str| {
         common::chain_with(
             &xyz,
             &format!(
-                "[scf]\n{scf}[casscf]\nncas = 10\nnelecas = 10\n\
-                 active = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47]\nnroots = 2\n{scf}{tables}"
+                "[scf]\n{scf}[casscf]\nncas = 4\nnelecas = 4\nnroots = 3\n\
+                 weights = [0.5, 0.3, 0.2]\n{scf}{tables}"
             ),
         )
     };
@@ -159,5 +169,5 @@ fn decapentaenes_shared_pass_is_a_pass_an_adjoint() {
     first.input = Some(converged);
     first.output = Some(shared.clone());
     let second = config("load = true\n", &tables("load = true\n"));
-    shares(first, second, &shared, &apart, DECAPENTAENE);
+    shares(first, second, &shared, &apart, WATER);
 }
