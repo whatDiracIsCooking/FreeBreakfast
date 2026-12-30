@@ -275,8 +275,8 @@ impl ConventionalManager {
         fp32: bool,
     ) -> u64 {
         let cuts = shell_rows(basis);
-        let widest = widest_product(products);
-        buffer_bytes(dims, widest, largest_block(&cuts), ring, fp32).0 as u64
+        let widest = widest_product(products.0, products.1, fp32);
+        buffer_bytes(dims, widest, largest_block(&cuts), ring).0 as u64
     }
 
     /// The manager of `basis`, `dims` its counts, holding [`Slab::G`] and,
@@ -354,9 +354,9 @@ impl ConventionalManager {
         };
         // An element's bytes, in both precisions with the fp32 copy.
         let element = element_bytes(fp32);
-        let widest = widest_product(products);
-        let most = widest_rectangle(d, (widest, fp32), largest_block(&cuts), depth, limit);
-        let (buf_bytes, pinned_bytes) = buffer_bytes(d, widest, most, depth, fp32);
+        let widest = widest_product(products.0, products.1, fp32);
+        let most = widest_rectangle(d, widest, largest_block(&cuts), depth, limit);
+        let (buf_bytes, pinned_bytes) = buffer_bytes(d, widest, most, depth);
         // Each slab's resident rectangles' room: what the limit less the
         // buffer holds, split evenly between the slabs; none within a
         // limit with the key unset, whose rows are the remainder's.
