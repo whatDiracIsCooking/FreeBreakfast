@@ -22,6 +22,7 @@ pub(in crate::steps) mod prelude;
 mod qd;
 mod qd_record;
 mod scratch;
+mod stages;
 mod start;
 pub(in crate::steps) mod tenants;
 mod uniform;
@@ -34,19 +35,15 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_core_gpu::scope;
 use fb_mrpt::intermediates::Lowerings;
-use fb_mrpt::nevpt2::adjoint::Built;
-use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 use files::{files, report};
-use keep::keep;
 pub(crate) use nac::{solves_state, states as coupling_states};
 pub use options::{Nevpt2ResponseStart, Nevpt2ResponseTable};
 pub use output::Nevpt2ResponseOutput;
-use prelude::{Point, prelude};
+use prelude::prelude;
 pub(in crate::steps::nevpt2) use qd::{derivative_state, multipliers, spectrum};
+use stages::{Given, Spans, lagrangian};
 use tenants::{functional, layout};
-use walks::walk_back as walk;
 
 use super::Nevpt2Step;
 use super::options::Contraction;
@@ -55,9 +52,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self as step_files, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
-use crate::steps::densities::Nevpt2;
 use crate::steps::eri::EriStep;
-use crate::steps::nac::Nac;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
@@ -171,7 +166,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         output::budget(shared, budget, (&space, &sets), (contraction, dynamic))
     }
 
-    /// The class doc's stages; its scopes `point` and `lagrangian`.
+    /// The class doc's stages, the Lagrangian's `stages::lagrangian`'s; its
+    /// scopes `point` and `lagrangian`.
     ///
     /// # Errors
     /// An enqueue's, a copy's or a read's failure, the manager calls', the
@@ -181,7 +177,6 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     /// or the last and the edge, under 1e-8 Eh), z^c's (`Numerical` for a
     /// near-degenerate inactive pair), the Z-vector's past its tolerance
     /// and the gate's, when on, `Numerical` naming the block past 1e-8.
-    #[expect(clippy::too_many_lines, reason = "its stages share one lease")]
     fn compute(
         out: &mut Nevpt2ResponseOutput,
         view: &View<'_, MainBus, Self>,
@@ -211,161 +206,30 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let (weights, energies) = (casscf.weights(), casscf.energies());
         let vectors = part(casscf.vectors(), 0, weights.len() * dim);
         let tolerance = shared.options::<CasscfStep>().response_tolerance;
-        let dev = |span| scratch.device(GPU0, span);
+        let (at_point, spans) = Spans::split(t, carried, pc.then_some(u));
+        let given = Given {
+            view,
+            scratch,
+            manager,
+            f: &f,
+            sets: &sets,
+            pc,
+            uniform: !out.perturbers.is_state_specific(),
+            space: (nc, a),
+            c,
+            h,
+            vectors,
+            weights,
+            energies,
+            tolerance,
+        };
         prelude(
             (manager, (&dims.eri, &shared.basis)),
             held,
-            (t.prelude, scratch),
+            (at_point, scratch),
             ((h, c, m), (nc, a), shared.e_nuc),
             (&sets, (energies, weights, vectors), tolerance),
-            |held, point| {
-                let Point {
-                    mut roots,
-                    e_core,
-                    sigma,
-                    into,
-                    integrals,
-                    mut relaxed,
-                    gradient,
-                    diagonal,
-                    h_b,
-                    active_space,
-                    ..
-                } = point;
-                // B on its host end (`layout`'s), its pieces filled from it, to every reader.
-                let (h_mo, mut end) = (integrals.0, Some(h_b));
-                let mut b = b_mo::fill(held, &f, &mut end, &mut b_pieces)?;
-                let solve = scope!(info, "lagrangian");
-                let mut lagrange = t.lagrangian.carve_lent(scratch, active_space);
-                let mut info = scratch.device(GPU0, t.walk_info);
-                let mut host_info = Some(scratch.pinned(GPU0, t.h_walk_info));
-                // SC's kets and norms, or PC's U, one class's at a time.
-                let perturbers = if pc { u } else { t.h_perturbers };
-                let (mut perturbers, mut dropped) = (scratch.pinned(GPU0, perturbers), [0; 8]);
-                let counts = f.counts;
-                let uniform = !out.perturbers.is_state_specific();
-                let walked_as = (&counts, uniform); // a QD state's, the uniform space's or its own
-                // A Hessian's or a cubic's run refuses PC's thin kept classes.
-                let hessian = order(&shared.config).is_some();
-                roots.1.1 = prelude::parity(shared, &sets);
-                let [mut h_bar, _, mut x] = t.adjoint.map(dev); // Λ the `Output`'s
-                let (mut h_zo, mut h_zc) =
-                    (scratch.pinned(GPU0, t.h_zo), scratch.pinned(GPU0, t.h_zc));
-                let last = out.report.len() - 1;
-                if let Some(states) = out.qd.as_ref().map(|q| q.states.clone()) {
-                    let mult_ediff = shared.options::<Nac<Nevpt2>>().mult_ediff;
-                    let solves_state = solves_state(&shared.config);
-                    let mut dynamic =
-                        (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, into))));
-                    let mut edge = t.edge.map(|s| s.carve(scratch));
-                    let floor = pc.then(|| crate::HessianTable::floor(&shared.config));
-                    // The QD point once, the states' and the coupling's.
-                    let spectrum = spectrum(
-                        &mut lagrange,
-                        held,
-                        ((h_mo, b.reborrow()), roots, (weights, energies)),
-                        (floor, &counts, uniform.then_some(&f)),
-                        (&mut host_info, &mut info, &mut perturbers[..]),
-                    )?;
-                    lagrange.hold_forward(); // h, B and the roots stay put until `roots.keep`
-                    // `start = "input"`: the last step's columns here, its ρ H̃'s.
-                    let vectors_here = (c, vectors, weights);
-                    let carried =
-                        start::carry(view, held, (carried, scratch), vectors_here, &spectrum.2)?;
-                    if let Some(rho) = carried.as_ref().map(|s| s.rho) {
-                        relaxed = relaxed.probed(rho);
-                    }
-                    let column = |j: usize| carried.as_ref().map(|s| s.column(j));
-                    let mut coupling = t.coupling;
-                    let mut end = (coupling.as_mut().and_then(|s| s.end.take()))
-                        .or(t.end)
-                        .map(|span| scratch.pinned(GPU0, span));
-                    let mut walked = None;
-                    // Each state on the same tenants, the last's walk beside h_PQ's seed
-                    // (the uniform space's walks a seed alone).
-                    for (at, &k) in states.iter().enumerate().filter(|_| solves_state) {
-                        let pq = out.coupling.is_some() && at == last && !uniform;
-                        walked = qd::solve(
-                            out,
-                            &mut lagrange,
-                            (manager, (&dims.eri, &shared.basis)),
-                            held,
-                            ((c, h), (h_mo, b.reborrow()), roots, (weights, energies)),
-                            (floor, walked_as, ((at, k, pq), mult_ediff), &mut dynamic),
-                            &spectrum,
-                            (edge.as_mut(), sigma),
-                            (&mut relaxed, diagonal, tolerance, column(at)),
-                            (&mut h_bar, &mut x),
-                            (&mut h_zo[..], &mut h_zc[..]),
-                            (&mut host_info, &mut info, &mut perturbers[..]),
-                        )?;
-                        // Kept into the `Output` before the next solve takes the same ends.
-                        if at < last || out.coupling.is_some() {
-                            let ends = (h_zo, h_zc, end.take().expect("an end"));
-                            let kept = keep((out, at), false, held, [&h_bar, &x], ends)?;
-                            (h_zo, h_zc, end) = (kept.0, kept.1, Some(kept.2));
-                        }
-                    }
-                    if let (Some(spans), Some(staged)) = (coupling, end.take()) {
-                        nac::solve(
-                            out,
-                            (&mut lagrange, (spans, scratch)),
-                            (manager, (&dims.eri, &shared.basis)),
-                            held,
-                            ((c, h), (h_mo, b.reborrow()), roots, (weights, energies)),
-                            ((nc, a), (e_core, into)),
-                            (floor, &f, mult_ediff, &mut dynamic),
-                            (&spectrum, solves_state, walked.take()),
-                            (
-                                &mut relaxed,
-                                diagonal,
-                                tolerance,
-                                carried.as_ref().map(start::Start::coupling),
-                            ),
-                            (&mut h_bar, &mut x),
-                            (&mut h_zo[..], &mut h_zc[..], staged),
-                            (&mut host_info, &mut info, &mut perturbers[..]),
-                        )?;
-                    }
-                    // B's host end, read for the last time, stages the roots' solves.
-                    if let (Some((roots, _)), Some(kept)) = (&dynamic, out.kept.as_mut()) {
-                        *b.end = Some(roots.keep(held, b.end.take().expect("B is home"), kept)?);
-                    }
-                } else {
-                    let got = lagrange.lagrangian_rows(
-                        manager,
-                        (&dims.eri, &shared.basis),
-                        held,
-                        (c, h, h_mo, b.reborrow()),
-                        (roots.0, (part(&vectors, 0, dim), roots.1.1)),
-                        |gpu,
-                         built: &Built<'_>,
-                         source,
-                         bars: &mut EnergyBars<'_>,
-                         lambda,
-                         host,
-                         scratch| {
-                            walk(
-                                (pc, crate::HessianTable::floor(&shared.config), hessian),
-                                (gpu, &counts, (built, source), bars),
-                                (lambda, host, scratch),
-                                (&mut host_info, &mut info),
-                                &mut dropped,
-                            )
-                        },
-                        (&mut relaxed, gradient, diagonal, tolerance),
-                        (&mut h_bar, out.lambda[0].rows(), &mut x),
-                        (&mut out.zc[..], &mut h_zo[..], &mut h_zc[..]),
-                    )?;
-                    files::set(out, &got, energies[0], dropped);
-                }
-                out.rho = relaxed.rho();
-                let (coupling, h_b) = (out.coupling.is_some(), b.end.take().expect("B is home"));
-                keep((out, last), coupling, held, [&h_bar, &x], (h_zo, h_zc, h_b))?;
-                drop(solve);
-                out.b_mo = std::mem::take(&mut b_pieces);
-                Ok(())
-            },
+            |held, point| lagrangian(out, held, &given, spans, point, &mut b_pieces),
         )?;
         report(out).iter().for_each(|line| log::info!("{line}"));
         Ok(())
