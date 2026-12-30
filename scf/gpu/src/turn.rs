@@ -11,7 +11,7 @@ use fb_recipes::diis::{DiisTurn, Spins};
 
 use crate::driver::Tenants;
 use crate::open::{
-    OpenBlock, Pass, PassSums, PyscfFock, RoothaanScratch, canonical_open, pyscf_fock,
+    Occupations, OpenBlock, Pass, PassSums, PyscfFock, RoothaanScratch, canonical_open, pyscf_fock,
     roothaan_fock, spin_densities, spin_fock,
 };
 use crate::roothaan::{Roothaan, closed_density, roothaan};
@@ -27,6 +27,17 @@ pub(crate) struct Turn {
     pub(crate) pass: Pass,
     /// The DIIS step's column, held pairs and scale.
     pub(crate) diis: DiisTurn,
+}
+
+impl Turn {
+    /// The turn's occupations.
+    fn occupations(&self) -> Occupations {
+        Occupations {
+            n: self.n,
+            alpha: self.n_alpha,
+            beta: self.n_beta,
+        }
+    }
 }
 
 impl Tenants<'_> {
@@ -261,7 +272,7 @@ impl Tenants<'_> {
         stage.end([gpu.stream()])?;
         let stage = scope!("density");
         match open.as_mut() {
-            Some(o) => spin_densities(gpu, n, (t.n_alpha, t.n_beta), &*c, o, d),
+            Some(o) => spin_densities(gpu, t.occupations(), &*c, o, d),
             None => closed_density(gpu, n, t.n_beta, &*c, d),
         }?;
         stage.end([gpu.stream()])
@@ -305,8 +316,7 @@ impl Tenants<'_> {
         )?;
         match self.open.as_mut() {
             Some(o) => {
-                let occ = (t.n_alpha, t.n_beta);
-                spin_densities(gpu, n, occ, &*self.c, o, &mut *self.d)?;
+                spin_densities(gpu, t.occupations(), &*self.c, o, &mut *self.d)?;
                 // Fc of this build is still in J's tenant.
                 canonical_open(
                     gpu,

@@ -104,8 +104,12 @@ pub(super) fn orbitals_density(
     match l.open {
         Some(spans) => {
             let mut o = Open::carve(gpu, scratch, spans, n)?;
-            let occ = (dims.n_alpha, dims.n_beta);
-            spin_densities(gpu, n, occ, &c, &mut o, &mut out.d)
+            let occ = fb_scf::Occupations {
+                n,
+                alpha: dims.n_alpha,
+                beta: dims.n_beta,
+            };
+            spin_densities(gpu, occ, &c, &mut o, &mut out.d)
         }
         None => closed_density(gpu, n, dims.n_beta, &c, &mut out.d),
     }

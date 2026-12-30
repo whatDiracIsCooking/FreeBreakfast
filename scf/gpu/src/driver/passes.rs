@@ -14,7 +14,7 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{Density, JkSum};
 
 use super::Tenants;
-use crate::open::{Pass, spin_densities};
+use crate::open::{Occupations, Pass, spin_densities};
 use crate::turn::Turn;
 use crate::{GPU0, OP_N};
 
@@ -109,7 +109,12 @@ pub(super) fn first_spin_densities(
         )?;
         gpu.stream().copy_device(&mut o.db, &o.da)
     } else {
-        spin_densities(gpu, n, (n_alpha, n_beta), &*lp.c, o, &mut *lp.d)
+        let occ = Occupations {
+            n,
+            alpha: n_alpha,
+            beta: n_beta,
+        };
+        spin_densities(gpu, occ, &*lp.c, o, &mut *lp.d)
     }
 }
 
