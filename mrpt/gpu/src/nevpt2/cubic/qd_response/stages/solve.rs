@@ -12,7 +12,7 @@ use fb_mcscf::third_derivative::{self, Rotations, ThirdDerivative};
 use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
 
 use super::super::dynamic::{ShareEnds, ShareInputs};
-use super::super::parts::{Inputs as PartInputs, Tenants as PartTenants, parts};
+use super::super::parts::{CallTenants, Inputs as PartInputs, Tenants as PartTenants, parts};
 use super::super::{GPU0, equal_rotations, expand, project};
 use super::{
     Adjoint, BodySpans, Carried, Ends, Extents, Integrals, Line, Out, Product, ShareSpans, Solved,
@@ -373,7 +373,7 @@ impl<'l> Line<'_, 'l, '_> {
     /// asymmetry.
     pub(in super::super) fn parts(
         &self,
-        ends: Ends<'_, '_, 'l, '_, '_>,
+        mut ends: Ends<'_, '_, 'l, '_, '_>,
         io: PinnedScratch<'l, f64>,
         carried: Carried<'l>,
         solved: &Solved<'_>,
@@ -384,28 +384,14 @@ impl<'l> Line<'_, 'l, '_> {
         let Extents { q, m2, x, .. } = self.e;
         let (_, _, vectors) = i.average;
         let ([_, _, _, kappa, kappa_nr], _, _) = i.kept;
-        let Ends {
-            held,
-            relaxed,
-            mut end,
-            work,
-            mut pc,
-            host_work,
-            host,
-        } = ends;
         let Carried {
             integrals,
             adjoint,
             kept,
         } = carried;
-        let Adjoint {
-            mut sigma,
-            zc,
-            adjoint,
-        } = adjoint;
+        let Adjoint { sigma, zc, adjoint } = adjoint;
         let asymmetry = parts(
-            held,
-            (i, &self.pairs),
+            self,
             &PartInputs {
                 fit: (i.metric, part(&integrals.m1, 0, 3 * q * q)),
                 first: (&integrals.s_x[..], &integrals.h_x[..]),
@@ -420,26 +406,24 @@ impl<'l> Line<'_, 'l, '_> {
                 turned: &solved.turned,
                 mu: &solved.mu,
             },
-            (
-                PartTenants {
-                    stacks: kept.stacks,
-                    first: kept.first,
-                    adjoint,
-                    roots: spans.roots,
+            PartTenants {
+                stacks: kept.stacks,
+                first: kept.first,
+                adjoint,
+                roots: spans.roots,
+                io,
+                call: CallTenants {
+                    sigma,
                     line: scratch.device(GPU0, spans.line),
                     h_line: Some(scratch.pinned(GPU0, spans.h_line)),
                     h_chunk: Some(scratch.pinned(GPU0, spans.h_chunk)),
-                    work,
+                    body: spans.body,
                 },
-                spans.body,
-                scratch,
-            ),
-            (relaxed, &mut sigma),
-            (io, &mut end, host_work),
-            pc.as_mut(),
+            },
+            &mut ends,
             into.each_mut().map(|p| &mut **p),
-            host,
         )?;
+        let host = &mut *ends.host;
         for part in into {
             project(part, &host.p, x, &mut host.next);
         }
