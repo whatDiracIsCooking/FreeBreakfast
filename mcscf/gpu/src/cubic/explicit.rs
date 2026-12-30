@@ -96,16 +96,17 @@ use crate::{OP_N, OP_T, as_i32, as_i64, home};
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
 
-/// `⟨I^(xyz), d⟩` into `into` (the module's sum), at `density` D
-/// (column-major), the fit's metric weight `w`, ω, and the gradient's
-/// `store` and `coulomb` pairs, which [`EriManager::cubic`] takes as
-/// [`EriManager::hessian`] does. `term` is the host's work for one term.
-/// `scratch` holds the
-/// pass's tenants: the step's regions on every GPU hold
-/// [`EriManager::cubic_scratch`]'s bytes at `coulomb`'s count, past the
-/// scratch's own `past`. The manager is the SCF's, its passes over every
-/// GPU with the GPU guards and the manager's in `held`; `bases` are the
-/// orbital and aux sets it was built for, on `molecule`'s atoms.
+/// Writes `⟨I^(xyz), d⟩` (the module's sum) into `into`, at `density` D, the
+/// metric weight `w` and ω.
+///
+/// `density` is column-major, `w` is the fit's metric weight, and the
+/// gradient's `store` and `coulomb` pairs are what [`EriManager::cubic`]
+/// takes as [`EriManager::hessian`] does. `term` is the host's work for one
+/// term. `scratch` holds the pass's tenants: the step's regions on every GPU
+/// hold [`EriManager::cubic_scratch`]'s bytes at `coulomb`'s count, past the
+/// scratch's own `past`. The manager is the SCF's, its passes over every GPU
+/// with the GPU guards and the manager's in `held`; `bases` are the orbital
+/// and aux sets it was built for, on `molecule`'s atoms.
 ///
 /// # Errors
 /// [`EriManager::cubic`]'s, `Unsupported` among them for a basis past the

@@ -1,7 +1,8 @@
-//! Eq. dw's scalar products (`docs/casscf_cubic.md`, "Dynamic weights"):
-//! the part of a dynamically weighted root's cubic that is not linear in a
-//! root's densities, host arithmetic on per-root scalars. Nothing here
-//! touches a GPU.
+//! Computes the scalar products of eq. dw (`docs/casscf_cubic.md`, "Dynamic
+//! weights"), the part of a dynamically weighted root's cubic that is not
+//! linear in a root's densities.
+//!
+//! It is host arithmetic on per-root scalars. Nothing here touches a GPU.
 //!
 //! With the weights' derivatives along the path w_r^x, w_r^xy and w_r^xyz
 //! ([`DynamicWeights::jet`]'s, from W′, W″ and W‴),

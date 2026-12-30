@@ -76,15 +76,16 @@ const PAIRS: usize = 2;
 /// The rotated explicit pass's Coulomb pairs.
 const ROTATED_PAIRS: usize = 4;
 
-/// The `(device, pinned)` bytes of the ERI buffer [`k3`]'s and
-/// [`k3_averaged`]'s manager calls take at their least, at `(n_mo, n_core,
-/// n_act)` orbitals over `n_gpus` GPUs: the third-derivative pass's and
-/// the fit's Hessian pass over a store of `n_occ × n_occ` and two pairs,
-/// and the rotated pass's over `n_occ × n_mo` and four
-/// ([`EriManager::three_center_least`]), the fit's derivative transform
-/// over `(n_occ, n_occ)` and the integrals' over `(n_mo, n_mo)`
-/// ([`EriManager::transform_derivative_least`]), L's transform and the
-/// store's over `(n_occ, n_occ)`, the Coulomb vectors, and
+/// Returns the `(device, pinned)` bytes of the ERI buffer that the manager
+/// calls of [`k3`] and [`k3_averaged`] need at the least, at `(n_mo, n_core,
+/// n_act)` orbitals over `n_gpus` GPUs.
+///
+/// They are the third-derivative pass's and the fit's Hessian pass over a
+/// store of `n_occ × n_occ` and two pairs, and the rotated pass's over
+/// `n_occ × n_mo` and four ([`EriManager::three_center_least`]), the fit's
+/// derivative transform over `(n_occ, n_occ)` and the integrals' over
+/// `(n_mo, n_mo)` ([`EriManager::transform_derivative_least`]), L's
+/// transform and the store's over `(n_occ, n_occ)`, the Coulomb vectors, and
 /// [`super::k3_average`]'s walk and z_c ([`derivative::least`],
 /// [`crate::sa_terms::least`]); its active space and Fock matrices are at
 /// the ring the CASSCF's own least holds. What the `eri` step makes the
@@ -140,20 +141,21 @@ struct Shape {
     most: usize,
 }
 
-/// [`k3`]'s scratch on gpu0, one layout for `mem_budget`'s declaration
-/// and the body's carving: first the resident scratch of the manager's
-/// passes, the third-derivative pass's ([`EriManager::cubic_scratch`] at
-/// two pairs), the fit's Hessian pass's ([`EriManager::hessian_scratch`])
-/// and its derivative transform's records, then [`explicit::Spans`]',
-/// [`exyz::Spans`]' and [`derivative::Spans`]' (a run of `most` atoms,
-/// its records first); then with `n_occ = n_core + n_act` on the device
-/// M¹, D_c, D_a, γ, an `n_ao × n_mo` product, F, h_MO, D and Γ over the
-/// occupied orbitals (`n_occ²`, `n_occ⁴`), L's occupied block and G
-/// (`n_aux n_occ²` each), L (`n_aux n_mo²`), h^(z) and W^z of every
-/// coordinate and a run's τ^x; pinned M¹'s and S^x's host ends, a run's h^x
-/// and V^x, the three fitted vectors, γ's end, the occupied D, Γ and its
-/// unsymmetrized work, L's, the explicit pass's work and the five pieces,
-/// `(3 n_atom)³` each.
+/// Holds the layout of the scratch of [`k3`] on gpu0, one layout for
+/// `mem_budget`'s declaration and the body's carving.
+///
+/// In order: first the resident scratch of the manager's passes, the
+/// third-derivative pass's ([`EriManager::cubic_scratch`] at two pairs), the
+/// fit's Hessian pass's ([`EriManager::hessian_scratch`]) and its derivative
+/// transform's records, then [`explicit::Spans`]', [`exyz::Spans`]' and
+/// [`derivative::Spans`]' (a run of `most` atoms, its records first); then
+/// with `n_occ = n_core + n_act` on the device M¹, D_c, D_a, γ, an `n_ao ×
+/// n_mo` product, F, h_MO, D and Γ over the occupied orbitals (`n_occ²`,
+/// `n_occ⁴`), L's occupied block and G (`n_aux n_occ²` each), L (`n_aux
+/// n_mo²`), h^(z) and W^z of every coordinate and a run's τ^x; pinned M¹'s
+/// and S^x's host ends, a run's h^x and V^x, the three fitted vectors, γ's
+/// end, the occupied D, Γ and its unsymmetrized work, L's, the explicit
+/// pass's work and the five pieces, `(3 n_atom)³` each.
 ///
 /// [`Self::averaged`]'s adds [`k3_averaged`]'s: the rotated pass's
 /// resident scratch at four pairs and the fit's
@@ -452,12 +454,13 @@ pub struct K3Average<'a> {
     pub fock_x: (&'a [f64], &'a [f64]),
 }
 
-/// The group k = 3 (the module's) into `into`, which it overwrites, on
-/// gpu0 under the manager's lock and every GPU's, its scratch `spans`
-/// carved from `scratch`, `first`'s M¹, S^x and h^x built on `pool`. The
-/// manager is the SCF's, made at a least holding [`k3_least`].
-/// The group is whole on the entries whose three indices are all in
-/// `coordinates`, the connection pieces
+/// Writes the group k = 3 (the module's) into `into`, which it overwrites,
+/// on gpu0 under the manager's lock and every GPU's.
+///
+/// Its scratch `spans` is carved from `scratch`, and `first`'s M¹, S^x and
+/// h^x are built on `pool`. The manager is the SCF's, made at a least
+/// holding [`k3_least`]. The group is whole on the entries whose three
+/// indices are all in `coordinates`, the connection pieces
 /// ([`exyz::Tenants::build`]) left out of every other entry: every
 /// coordinate gives the whole tensor.
 ///
@@ -533,10 +536,11 @@ pub fn k3(
     )
 }
 
-/// The group k = 3 at a state average's root (the module's "At a state
-/// average's root") into `into`, which it overwrites, as [`k3`] and over
-/// its spans laid out by [`K3Spans::averaged`]: `input`'s density root
-/// I's, `average` z's share.
+/// Writes the group k = 3 at a state average's root (the module's "At a
+/// state average's root") into `into`, which it overwrites.
+///
+/// It runs as [`k3`] and over its spans laid out by [`K3Spans::averaged`]:
+/// `input`'s density root I's, `average` z's share.
 ///
 /// # Errors
 /// As [`k3`]'s.

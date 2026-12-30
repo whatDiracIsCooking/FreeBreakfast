@@ -1,7 +1,9 @@
-//! The cubic's group k = 2 (`docs/casscf_cubic.md`, "A state average's
-//! root"): `Σ_(xy|z) e^xy[𝔡^z]`, the Hessian's E_xy functional at the
-//! first-order densities of [`crate::cubic::densities`], each coordinate
-//! z's a run of [`Weighted`] values,
+//! Computes the cubic's group k = 2 (`docs/casscf_cubic.md`, "A state
+//! average's root").
+//!
+//! It is `Σ_(xy|z) e^xy[𝔡^z]`, the Hessian's E_xy functional at the
+//! first-order densities of [`crate::cubic::densities`], each coordinate z's
+//! a run of [`Weighted`] values,
 //!
 //! ```text
 //! e^xy[run] = Σ_v ( w_v ⟨I^(xy), 𝔡_v⟩ + u_v C^xy[𝔡_v] )
@@ -157,12 +159,13 @@ impl Spans {
     }
 }
 
-/// One density's connection terms C^xy into `into`: `exy`'s
-/// [`rotated`](exy::Tenants::rotated) at the density's orbitals, (M, base)
-/// at ω = 1 and `fock`'s first stack, then its
+/// Writes one density's connection terms C^xy into `into`.
+///
+/// They are `exy`'s [`rotated`](exy::Tenants::rotated) at the density's
+/// orbitals, (M, base) at ω = 1 and `fock`'s first stack, then its
 /// [`build`](exy::Tenants::build) at the transition, ω = 0, and `fock`'s
-/// second into `spare`, added to `into`. `h` is the AO core Hamiltonian
-/// and `s_x` every coordinate's AO S^x, as `exy` takes them.
+/// second into `spare`, added to `into`. `h` is the AO core Hamiltonian and
+/// `s_x` every coordinate's AO S^x, as `exy` takes them.
 ///
 /// # Errors
 /// `exy`'s.

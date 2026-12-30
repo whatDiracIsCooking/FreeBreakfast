@@ -61,16 +61,18 @@ struct Shape {
     roots: usize,
 }
 
-/// [`k3_average`]'s scratch on gpu0, laid out past what the step's
-/// layouts hold: a lease hands its bytes out once, so the step lays it
-/// and [`super::K3Spans::averaged`] one past the other in the same two
-/// layouts and declares what they hold. On gpu0: the derivative's
-/// walk, with its rotation, and `sa_terms`' z tenants, a sigma's tables,
-/// the active space's integrals and scratch, M¹, root I's and the
-/// average's γ and Γ, the average's Fock matrices, [`fock::scratch_len`]'s
-/// and [`rdm::scratch_len`]'s and z's pairs; pinned, M¹, every
-/// coordinate's S^x and h^x, the active space's slab, a run's stacks, K
-/// and the reads' end. Nothing on another GPU.
+/// Holds the layout of the scratch of [`k3_average`] on gpu0, laid out past
+/// what the step's layouts hold.
+///
+/// A lease hands its bytes out once, so the step lays it and
+/// [`super::K3Spans::averaged`] one past the other in the same two layouts
+/// and declares what they hold. On gpu0: the derivative's walk, with its
+/// rotation, and `sa_terms`' z tenants, a sigma's tables, the active space's
+/// integrals and scratch, M¹, root I's and the average's γ and Γ, the
+/// average's Fock matrices, [`fock::scratch_len`]'s and
+/// [`rdm::scratch_len`]'s and z's pairs; pinned, M¹, every coordinate's S^x
+/// and h^x, the active space's slab, a run's stacks, K and the reads' end.
+/// Nothing on another GPU.
 ///
 /// [`fock::scratch_len`]: crate::fock::scratch_len
 pub struct K3AverageSpans {
@@ -236,10 +238,12 @@ pub struct K3AverageInto<'a> {
     pub kappa: PartMut<'a, f64>,
 }
 
-/// z's share into `into` (the module's), on gpu0 under the manager's lock
-/// and every GPU's, its scratch `spans` carved from `scratch`, `first`'s
-/// M¹, S^x and h^x built on `pool`. The manager is the SCF's, made at a
-/// least holding [`super::k3_least`].
+/// Computes z's share (the module's) into `into`, on gpu0 under the
+/// manager's lock and every GPU's.
+///
+/// Its scratch `spans` is carved from `scratch`, and `first`'s M¹, S^x and
+/// h^x are built on `pool`. The manager is the SCF's, made at a least
+/// holding [`super::k3_least`].
 ///
 /// # Errors
 /// `Unsupported` for a basis past the derivative kernels
