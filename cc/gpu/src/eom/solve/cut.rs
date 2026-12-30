@@ -79,12 +79,27 @@ impl Phases {
         // ξ's dress within the dress phase's scratch, or its least where
         // that is more, inside the grant.
         let xi = |dress: &DressPhase, grant: usize| {
-            let least = FirstOrderDress::least_bytes(q, (f, o, v));
+            let least = FirstOrderDress::least_bytes(
+                q,
+                OrbitalCounts {
+                    n_frz: f,
+                    n_act: o,
+                    n_vir: v,
+                },
+            );
             let bytes = (size_of::<f64>() * dress.device_len()).max(least);
             if bytes > grant {
                 return Err(Error::config("ξ's first-order dress is past the grant"));
             }
-            FirstOrderDress::new(q, (f, o, v), bytes)
+            FirstOrderDress::new(
+                q,
+                OrbitalCounts {
+                    n_frz: f,
+                    n_act: o,
+                    n_vir: v,
+                },
+                bytes,
+            )
         };
         let held = grant.checked_sub(Self::held_bytes(cut)).and_then(|rest| {
             let dress = DressPhase::new(
@@ -139,9 +154,16 @@ impl Phases {
     /// the largest of its phases' leasts, ξ's dress's for the dress's.
     pub fn least(cut: &Cut) -> u64 {
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
-        let phases = (FirstOrderDress::least_bytes(q, (f, o, v)))
-            .max(LadderPhase::least_bytes(2 * q, o, v))
-            .max(RightPhase::bytes(q, o, v, 1, 1));
+        let phases = (FirstOrderDress::least_bytes(
+            q,
+            OrbitalCounts {
+                n_frz: f,
+                n_act: o,
+                n_vir: v,
+            },
+        ))
+        .max(LadderPhase::least_bytes(2 * q, o, v))
+        .max(RightPhase::bytes(q, o, v, 1, 1));
         Self::resident_bytes(cut).saturating_add(phases as u64)
     }
 
@@ -467,9 +489,16 @@ mod tests {
         // The in-place ladder's least, a width of one: the tile and the
         // slice and its mirror (`LadderPhase::in_place`).
         let ladder = size_of::<f64>() * (v * v + 2 * o * o);
-        let phases = (FirstOrderDress::least_bytes(q, (f, o, v)))
-            .max(ladder)
-            .max(RightPhase::bytes(q, o, v, 1, 0));
+        let phases = (FirstOrderDress::least_bytes(
+            q,
+            OrbitalCounts {
+                n_frz: f,
+                n_act: o,
+                n_vir: v,
+            },
+        ))
+        .max(ladder)
+        .max(RightPhase::bytes(q, o, v, 1, 0));
         let first = Phases::resident_bytes(&cut) + (Phases::held_bytes(&cut) + phases) as u64;
         assert!(Phases::least(&cut) < first);
         for (limit, held) in [(u64::MAX, true), (first, true), (first - 1, false)] {

@@ -348,8 +348,8 @@ fn omega_at(case: &Case, (b_x, h_x): (&[Vec<f64>; 3], &[f64]), s: f64) -> Vec<f6
     };
     let fock = shifted_fock(case, at_s, h_x, s);
     let mut dressed_fock = vec![f64::NAN; n * n];
-    let tilde = FirstOrderDress::new(q, (f, o, v), usize::MAX).unwrap();
-    tilde.fock(&fock, &fock, (&case.t1, None), shares, &mut dressed_fock);
+    let tilde = FirstOrderDress::new(q, orbitals, usize::MAX).unwrap();
+    tilde.fock(&fock, &fock, &case.t1, None, shares, &mut dressed_fock);
 
     let (u, g, [f_ov, fp_oo, fp_vv]) =
         common::turn_blocks((f, o, v, q), &case.t2, ov, &dressed_fock);

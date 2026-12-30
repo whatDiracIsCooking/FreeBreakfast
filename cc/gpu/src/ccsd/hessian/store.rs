@@ -41,10 +41,10 @@ use fb_core_gpu::turn_read;
 use crate::ccsd::density::{DensityPhase, LadderSources, LadderTerm, Sources};
 use crate::ccsd::dress::{Dressed, Ends, Undressed};
 use crate::ccsd::hessian::density::Tangent;
-use crate::ccsd::hessian::dress::FirstOrderDress;
+use crate::ccsd::hessian::dress::{Direction, FirstOrderDress};
 use crate::ccsd::iteration::{Cut, home};
 use crate::ccsd::relaxation::separable;
-use crate::ccsd::{Pinned, Share};
+use crate::ccsd::{OrbitalCounts, Pinned, Share};
 
 /// gpu0, where D^(x) lands.
 const GPU0: usize = 0;
@@ -96,9 +96,16 @@ impl Phases {
     #[must_use]
     pub fn least(cut: &Cut) -> u64 {
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
-        let phases = (FirstOrderDress::least_bytes(q, (f, o, v)))
-            .max(DensityPhase::least_bytes(q, f, o, v))
-            .max(Tangent::least_bytes(q, f, o, v));
+        let phases = (FirstOrderDress::least_bytes(
+            q,
+            OrbitalCounts {
+                n_frz: f,
+                n_act: o,
+                n_vir: v,
+            },
+        ))
+        .max(DensityPhase::least_bytes(q, f, o, v))
+        .max(Tangent::least_bytes(q, f, o, v));
         let (_, resident) = resident(cut, &mut Layout::new());
         resident.saturating_add(phases as u64)
     }
@@ -115,7 +122,15 @@ impl Phases {
         let grant = usize::try_from(grant).unwrap_or(usize::MAX);
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
         Ok(Self {
-            dress: FirstOrderDress::new(q, (f, o, v), grant)?,
+            dress: FirstOrderDress::new(
+                q,
+                OrbitalCounts {
+                    n_frz: f,
+                    n_act: o,
+                    n_vir: v,
+                },
+                grant,
+            )?,
             density: DensityPhase::new(q, f, o, v, grant)?,
             tangent: Tangent::new(q, f, o, v, grant)?,
         })
@@ -394,15 +409,23 @@ impl Devices<'_, '_, '_, '_> {
             let up = gpu.stream().upload(&mut on.amps_x, h)?;
             let mut s = part_mut(&mut on.phases, 0, p.dress.phase().device_len());
             let back = p.dress.run_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
+                Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring,
+                },
                 home(&mut on.h_dress)?,
-                (store, None),
-                (t1, Some(t1x)),
+                Undressed { store, t1 },
+                Direction {
+                    store: None,
+                    t1: Some(t1x),
+                },
                 &mut s,
-                &dressed,
-                None,
+                Ends {
+                    host: &dressed,
+                    vv: None,
+                },
             )?;
             on.h_dress = Some(back);
             on.h_amps = Some(turn_read!(up)?);
@@ -532,15 +555,23 @@ impl Devices<'_, '_, '_, '_> {
         fan_out(items, |((gpu, ring), on)| {
             let mut s = part_mut(&mut on.phases, 0, p.dress.phase().device_len());
             let back = p.dress.run_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
+                Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring,
+                },
                 home(&mut on.h_dress)?,
-                (store, Some(first)),
-                (t1, None),
+                Undressed { store, t1 },
+                Direction {
+                    store: Some(first),
+                    t1: None,
+                },
                 &mut s,
-                &dressed,
-                None,
+                Ends {
+                    host: &dressed,
+                    vv: None,
+                },
             )?;
             on.h_dress = Some(back);
             Ok(())
