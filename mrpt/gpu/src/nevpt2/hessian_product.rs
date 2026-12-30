@@ -27,7 +27,8 @@
 //! - `phi`: [`phi_tangent`] and [`qd_phi_tangent`]. "Φ's share".
 //! - `source`: [`source_tangent`]. "X and A".
 //! - `sc`: [`sc_hessian_product`], its scratch and [`product_len`]. "The
-//!   product on the sphere", "Partners", "Batched from the budget".
+//!   product on the sphere", "Partners", "Batched from the budget", "The
+//!   even carve".
 //! - `qd_sc`: [`qd_sc_hessian_product`] and its scratch. "The QD product".
 //! - `qd_chunk`: a QD product's chunk of directions and the root set's
 //!   terms, which the three QD products share.

@@ -169,11 +169,16 @@ pub(super) fn qd_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
     };
     let dims = (blas("n", n)?, blas("n_det", n_det)?);
 
+    // `sc`'s "The even carve": one unused double after an odd run of sets,
+    // and the work at an even offset.
     let (outputs, bars_len) = (qd_outputs_len(f, n), qd_adjoint::arrays_len(f, n).1);
+    let room = scratch.len();
     let (mut value, mut rest) = split_at_mut(scratch, outputs);
     let (mut p_value, mut rest) = split_at_mut(&mut rest, outputs);
     let (mut tangents, mut rest) = split_at_mut(&mut rest, count * outputs);
+    let (_, mut rest) = split_at_mut(&mut rest, count * outputs % 2);
     let (mut p_tangents, mut rest) = split_at_mut(&mut rest, n_p * outputs);
+    let (_, mut rest) = split_at_mut(&mut rest, n_p * outputs % 2);
     let (mut bars, mut rest) = split_at_mut(&mut rest, bars_len);
     let (mut bar_dot, mut rest) = split_at_mut(&mut rest, bars_len);
     let (mut h_bar, mut rest) = split_at_mut(&mut rest, m2);
@@ -181,9 +186,13 @@ pub(super) fn qd_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
     let (mut y, mut rest) = split_at_mut(&mut rest, ny);
     let (mut moved, mut rest) = split_at_mut(&mut rest, ny);
     let (mut u, mut rest) = split_at_mut(&mut rest, count * ny);
+    let (_, mut rest) = split_at_mut(&mut rest, count * ny % 2);
     let (mut p_u, mut rest) = split_at_mut(&mut rest, n_p * ny);
+    let (_, mut rest) = split_at_mut(&mut rest, n_p * ny % 2);
     let (mut w_act, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut gram, mut work_d) = split_at_mut(&mut rest, 4 * n * n);
+    let (mut gram, mut rest) = split_at_mut(&mut rest, 4 * n * n);
+    let odd = (room - rest.len()) % 2;
+    let (_, mut work_d) = split_at_mut(&mut rest, odd);
 
     let s = qd_orthonormal(gpu, &vectors, dims, &mut gram, host, who)?;
     // The partners' u alike.

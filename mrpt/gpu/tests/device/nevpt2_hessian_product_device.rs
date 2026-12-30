@@ -64,7 +64,7 @@
 //!   scratch of `sc_hessian_product_scratch`'s at one, and one double under
 //!   that refused, so the chunks were of one) within 1e-13 of each field's
 //!   largest element of the whole run's; with each direction's partner the
-//!   next direction, no perturber empty, the whole run's bit for bit and
+//!   next direction, no perturber empty, the whole run's within that bar and
 //!   every partner's defect 0; and one partner for three directions
 //!   refused, naming the partners.
 //! - **The walk populates no empty perturber** along either direction:
@@ -843,9 +843,9 @@ fn writes_the_difference_references() {
 const ENERGY_H: f64 = 0.000_976_562_5;
 /// The product in chunks of one direction, and with partners and no empty
 /// perturber, against the whole run, of each field's largest element: the
-/// same operations in the same order but for the base point's adjoint and
-/// Φ, rebuilt each chunk by the same calls, and the RDM adjoints' atomic
-/// sums, so equal to rounding of a regrouped sum at worst.
+/// same operations in the same order over operands at the same offsets
+/// modulo two doubles (`hessian_product::sc`'s "The even carve"), the base
+/// point's adjoint and Φ rebuilt each chunk, so the rounding of two calls.
 const CHUNKED: f64 = 1e-13;
 /// The product's symmetry, relative to the pairings' term scale.
 const SYMMETRIC: f64 = 1e-9;
@@ -1357,9 +1357,9 @@ fn the_product_on_the_sphere_is_the_rayleigh_functionals_hessian() {
     }
     // In chunks of one direction, the whole run's within 1e-13 of
     // each field's largest element; with partners and no empty perturber,
-    // the same within that bar (the RDM adjoints add by atomics, so two
-    // calls agree to roundoff, not bit for bit), each partner's
-    // defect 0; one partner for three directions refused.
+    // the same within that bar (the scratch's carve keeps every tenant's
+    // parity at any count of sets, so two calls differ by rounding), each
+    // partner's defect 0; one partner for three directions refused.
     let fields = [
         ("h̄", SPHERE_K * m2),
         ("Λ", SPHERE_K * qm2),

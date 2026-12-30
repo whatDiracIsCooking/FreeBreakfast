@@ -30,7 +30,9 @@
 //! its ċ is projected off c the same way, its [`builders_tangent`] is
 //! built once beside the directions', and the walk along direction k takes
 //! partner k. Where no perturber is empty a partner changes nothing, bit
-//! for bit: the walk reads its tables only past the population floor.
+//! for bit: the walk reads its tables only past the population floor, and
+//! the partners' sets move no later tenant of the scratch off its parity
+//! (the module's "The even carve").
 //!
 //! # Batched from the budget
 //!
@@ -39,8 +41,22 @@
 //! is one set of the head's per-direction share, a partnered one two. Each
 //! chunk runs the whole product over its directions, the base point's
 //! adjoint again, so a chunk's directions see the same arithmetic as in
-//! one pass, and the class energies, Φ and the reports are the first
-//! chunk's and every chunk's in order.
+//! one pass whatever the chunk's width (the module's "The even carve"),
+//! and the class energies, Φ and the reports are the first chunk's and
+//! every chunk's in order.
+//!
+//! # The even carve
+//!
+//! A device operation may group a sum by its operand's address modulo 16
+//! bytes, and the SC classes' conditioning lifts that regrouping from the
+//! last bit to ρ_t (`docs/nevpt2_hessian.md`, "SC"). So no tenant's offset from
+//! the scratch's start may depend on how many sets a chunk holds: each
+//! run of sets in the held head (the tangents, the partners', the u and
+//! the partners') is followed by one unused double where its length is
+//! odd, and the work past the head starts at an even offset. With that a
+//! chunk of any width, partnered or not, hands every operation operands at
+//! the offsets, modulo two doubles, of one pass over all the directions.
+//! `product_fixed` counts the unused doubles at their most.
 
 use std::ops::DerefMut;
 
@@ -114,7 +130,8 @@ pub struct ScHessianProduct {
 /// A direction one set and a partnered direction two (its partner's
 /// tangent beside its own): the held head (the builders' value twice, Ē
 /// and one direction's Ė, the base adjoint, 𝒲 and a dot, and a set's
-/// tangent and projected u each) beside the more of
+/// tangent and projected u each, and the unused doubles of the module's
+/// "The even carve") beside the more of
 /// [`Functional::adjoint_tangent_scratch`]'s at SC's walks and
 /// [`phi_tangent_scratch`]'s, which take the rest in turn; the host end
 /// the more of theirs; and the host work [`zc::adjoint`]'s. A smaller
@@ -173,11 +190,18 @@ fn product_work(
 }
 
 /// The held head's part no set takes: the builders' value and the
-/// partners' (the same arrays), Ē, Ė, the base adjoint, 𝒲 and a dot.
+/// partners' (the same arrays), Ē, Ė, the base adjoint, 𝒲 and a dot, and
+/// the most unused doubles the module's "The even carve" leaves.
 pub(super) fn product_fixed(f: &Functional, n_det: usize) -> usize {
     let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
-    2 * f.outputs_len() + 2 * f.arrays_len() + m * m + q * m * m + n_det + a * a + 1
+    let tenants = 2 * f.outputs_len() + 2 * f.arrays_len() + m * m + q * m * m + n_det + a * a + 1;
+    tenants + SET_RUNS + tenants % 2
 }
+
+/// The runs of sets in the held head, each followed by one unused double
+/// where its length is odd: the tangents, the partners', the u and the
+/// partners'.
+const SET_RUNS: usize = 4;
 
 /// One set's share of the held head: its tangent and its projected u.
 pub(super) fn product_set(f: &Functional, n_det: usize) -> usize {
@@ -597,20 +621,28 @@ where
         scratch,
     } = ends;
 
-    let (outputs, arrays) = (at.f.outputs_len(), at.f.arrays_len());
+    // The module's "The even carve": one unused double after an odd run of
+    // sets, and the work at an even offset.
+    let (outputs, arrays, room) = (at.f.outputs_len(), at.f.arrays_len(), scratch.len());
     let (value, mut rest) = split_at_mut(scratch, outputs);
     let (mut p_value, mut rest) = split_at_mut(&mut rest, outputs);
     let (tangents, mut rest) = split_at_mut(&mut rest, n.count * outputs);
+    let (_, mut rest) = split_at_mut(&mut rest, n.count * outputs % 2);
     let (mut p_tangents, mut rest) = split_at_mut(&mut rest, n.n_p * outputs);
+    let (_, mut rest) = split_at_mut(&mut rest, n.n_p * outputs % 2);
     let (bars, mut rest) = split_at_mut(&mut rest, arrays);
     let (bar_dot, mut rest) = split_at_mut(&mut rest, arrays);
     let (h_bar, mut rest) = split_at_mut(&mut rest, n.m2);
     let (lambda, mut rest) = split_at_mut(&mut rest, n.bq);
     let (y, mut rest) = split_at_mut(&mut rest, n.n_det);
     let (u, mut rest) = split_at_mut(&mut rest, n.count * n.n_det);
+    let (_, mut rest) = split_at_mut(&mut rest, n.count * n.n_det % 2);
     let (p_u, mut rest) = split_at_mut(&mut rest, n.n_p * n.n_det);
+    let (_, mut rest) = split_at_mut(&mut rest, n.n_p * n.n_det % 2);
     let (w_act, mut rest) = split_at_mut(&mut rest, n.a * n.a);
-    let (dot, work_d) = split_at_mut(&mut rest, 1);
+    let (dot, mut rest) = split_at_mut(&mut rest, 1);
+    let odd = (room - rest.len()) % 2;
+    let (_, work_d) = split_at_mut(&mut rest, odd);
     let mut c = Chunk {
         gpu,
         at,
