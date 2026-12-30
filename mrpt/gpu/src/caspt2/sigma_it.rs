@@ -233,19 +233,19 @@ fn reads_q(pair: &Pair) -> bool {
         .any(|t| t.1 == Src::Q)
 }
 
-/// The pair `(p, q)` of [`PAIRS`] (its index) and whether it was
-/// asked for the other way, `(q, p)`.
+/// The pair `(p, q)` of [`PAIRS`] (its index) that `first` and `second`
+/// are, and whether it was asked for the other way, `(q, p)`.
 ///
 /// # Errors
 /// `InvalidConfig` naming the classes for a pair f_it does not couple.
-fn find(pair: (Class, Class)) -> Result<(usize, bool)> {
+fn find(first: Class, second: Class) -> Result<(usize, bool)> {
     PAIRS
         .iter()
         .enumerate()
         .find_map(|(k, &(p, q))| {
-            if (p, q) == pair {
+            if (p, q) == (first, second) {
                 Some((k, false))
-            } else if (q, p) == pair {
+            } else if (q, p) == (first, second) {
                 Some((k, true))
             } else {
                 None
@@ -253,8 +253,7 @@ fn find(pair: (Class, Class)) -> Result<(usize, bool)> {
         })
         .ok_or_else(|| {
             Error::config(format!(
-                "caspt2 sigma_it: f_it does not couple {:?} and {:?}",
-                pair.0, pair.1
+                "caspt2 sigma_it: f_it does not couple {first:?} and {second:?}"
             ))
         })
 }
@@ -349,7 +348,7 @@ fn g_len(p: Class, q: Class, n: usize) -> usize {
 /// # Errors
 /// `InvalidConfig` naming the classes for a pair f_it does not couple.
 pub fn factor_len(pair: (Class, Class), counts: &Counts) -> Result<usize> {
-    let (k, _) = find(pair)?;
+    let (k, _) = find(pair.0, pair.1)?;
     let (p, q) = PAIRS[k];
     Ok(TABLE[k].factors.len() * g_len(p, q, counts.act))
 }
@@ -371,9 +370,11 @@ fn term_scratch(pair: &Pair, factor: &Factor, term: &Term, n: usize) -> Result<u
 }
 
 /// The contraction of f_it against `W` (`reverse`: against `y_P`) of a
-/// coupling, at `m_p` modes of P: its spec and its three blocks.
+/// coupling of the pair `p`, `q`, at `m_p` modes of P: its spec and its
+/// three blocks.
 fn coupling_blocks(
-    (p, q): (Class, Class),
+    p: Class,
+    q: Class,
     c: &Counts,
     spec: &str,
     m_p: usize,
@@ -412,7 +413,7 @@ fn coupling_blocks(
 /// `InvalidConfig` naming the classes for a pair f_it does not couple, or
 /// for a contraction past the BLAS's 32-bit dispatch.
 pub fn scratch(pair: (Class, Class), counts: &Counts) -> Result<usize> {
-    let (k, _) = find(pair)?;
+    let (k, _) = find(pair.0, pair.1)?;
     let (p, q) = PAIRS[k];
     let table = &TABLE[k];
     let n = counts.act;
@@ -431,7 +432,7 @@ pub fn scratch(pair: (Class, Class), counts: &Counts) -> Result<usize> {
     let mut most = 0;
     for coupling in table.couplings {
         for reverse in [false, true] {
-            let (spec, [a, out]) = coupling_blocks((p, q), counts, coupling.2, m_p, reverse);
+            let (spec, [a, out]) = coupling_blocks(p, q, counts, coupling.2, m_p, reverse);
             let bytes = contract_bytes(&spec, &fock, &a, &out)?;
             most = most.max(bytes.div_ceil(size_of::<f64>()));
         }
@@ -487,7 +488,7 @@ pub fn factor<H>(
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
-    let (k, swapped) = find(pair)?;
+    let (k, swapped) = find(pair.0, pair.1)?;
     let (m_p, m_q) = if swapped { (kept.1, kept.0) } else { kept };
     let (p, q) = PAIRS[k];
     let table = &TABLE[k];
@@ -521,19 +522,21 @@ where
     if q_len > 0 {
         on.zero(&mut qq)?;
         let to = Block::whole(&[n; 4]);
+        let from = Operands {
+            inputs,
+            delta: &delta,
+            q: None,
+        };
         for term in Q {
-            add(
-                gpu,
-                inputs,
-                (&delta, None),
-                term,
-                "uxyz",
-                (&mut qq, &to),
-                &mut work,
-            )?;
+            add(gpu, &from, term, "uxyz", &mut qq, &to, &mut work)?;
         }
     }
     let qq = part(&qq, 0, q_len);
+    let from = Operands {
+        inputs,
+        delta: &delta,
+        q: Some(qq),
+    };
     let extent = |x: usize| blas_extent("caspt2 sigma_it: a factor's extent", x);
     let (mi_q, mi_p, ni) = (extent(m_q)?, extent(m_p)?, extent(n)?);
     let (di_p, di_q, rows) = (extent(d_p)?, extent(d_q)?, extent(d_p * n)?);
@@ -543,15 +546,7 @@ where
         for (slot, piece) in factor.pieces.iter().enumerate() {
             let to = piece_block(table, n, slot);
             for term in *piece {
-                add(
-                    gpu,
-                    inputs,
-                    (&delta, Some(qq)),
-                    term,
-                    factor.out,
-                    (&mut gg, &to),
-                    &mut work,
-                )?;
+                add(gpu, &from, term, factor.out, &mut gg, &to, &mut work)?;
             }
         }
         // X[r, m] = Σ_S G[r, S] U_Q[S, m] over r = (R, w): column-major
@@ -586,18 +581,28 @@ where
     Ok(())
 }
 
-/// One term into `to`: `α δ ⊗ src` by a contraction, or `α src` by a
-/// permute, `src` the state's RDM or Q.
+/// What a term reads: the state's RDMs, δ, and Q once it is built.
+struct Operands<'a, 'i, D> {
+    inputs: &'a Inputs<'i>,
+    /// δ, `n_act²`.
+    delta: &'a D,
+    /// Q, `n_act⁴`; none while Q itself is built.
+    q: Option<Part<'a, f64>>,
+}
+
+/// One term into `to` over `block`: `α δ ⊗ src` by a contraction, or
+/// `α src` by a permute, `src` the state's RDM or Q.
 #[track_caller]
 fn add(
     gpu: &GpuResources,
-    inputs: &Inputs<'_>,
-    (delta, q): (&impl DeviceSlice<f64>, Option<Part<'_, f64>>),
+    from: &Operands<'_, '_, impl DeviceSlice<f64>>,
     term: &Term,
     out: &str,
-    to: (&mut impl DeviceSliceMut<f64>, &Block),
+    to: &mut impl DeviceSliceMut<f64>,
+    block: &Block,
     work: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let (inputs, q) = (from.inputs, from.q);
     let n = inputs.space.counts.act;
     let Term(alpha, src, letters, delta_letters) = *term;
     let (dims, rank) = cube(n, src_rank(src));
@@ -610,18 +615,18 @@ fn add(
     };
     if delta_letters.is_empty() {
         let axes: Vec<usize> = out.chars().map(|l| letters.find(l).unwrap_or(0)).collect();
-        let from = Block::whole(dims).permuted(&axes);
-        return permute(gpu, alpha, (&data, &from), 1.0, to);
+        let whole = Block::whole(dims).permuted(&axes);
+        return permute(gpu, alpha, (&data, &whole), 1.0, (to, block));
     }
     let spec = format!("{delta_letters},{letters}->{out}");
     contract(
         gpu,
         alpha,
         &spec,
-        (delta, &Block::whole(&[n, n])),
+        (from.delta, &Block::whole(&[n, n])),
         (&data, &Block::whole(dims)),
         1.0,
-        to,
+        (to, block),
         work,
     )
 }
@@ -677,7 +682,7 @@ pub fn sigma(
     sigma: &mut impl DeviceSliceMut<f64>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let (k, reverse) = find(pair)?;
+    let (k, reverse) = find(pair.0, pair.1)?;
     let (p, q) = PAIRS[k];
     let table = &TABLE[k];
     let c = inputs.space.counts;
@@ -706,7 +711,7 @@ pub fn sigma(
         if reverse {
             on_zero(gpu, &mut w)?;
             for coupling in terms {
-                let (spec, [y, v]) = coupling_blocks((p, q), &c, coupling.2, m_p, true);
+                let (spec, [y, v]) = coupling_blocks(p, q, &c, coupling.2, m_p, true);
                 contract(
                     gpu,
                     coupling.1,
@@ -728,7 +733,7 @@ pub fn sigma(
                 OP_T, OP_N, kw, ti, mi_q, 1.0, &h, mi_q, y_from, mi_q, 0.0, &mut w, kw,
             )?;
             for coupling in terms {
-                let (spec, [wb, s]) = coupling_blocks((p, q), &c, coupling.2, m_p, false);
+                let (spec, [wb, s]) = coupling_blocks(p, q, &c, coupling.2, m_p, false);
                 contract(
                     gpu,
                     coupling.1,
