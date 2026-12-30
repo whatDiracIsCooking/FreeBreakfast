@@ -448,7 +448,7 @@ pub fn right_hand_sides(
     let (v, no) = (n - o, n * o);
     let (nob, len) = (s_po.len(), s_po.len() / no);
     let vob = len * v * o;
-    let [ni, oi, vi, li] = blas_dims([n, o, v, len])?;
+    let [ni, oi, vi, li, oli] = blas_dims([n, o, v, len, o * len])?;
     let no_stride = i64::from(ni) * i64::from(oi);
     let c_o = &orbitals.0;
     let [h_a, h_b, h_c] = stage.each_mut().map(|s| s.take().expect("staged"));
@@ -490,7 +490,7 @@ pub fn right_hand_sides(
             OP_N,
             OP_N,
             oi,
-            oi * li,
+            oli,
             1.0,
             &part(s_mo, 0, nob),
             ni,
@@ -510,24 +510,13 @@ pub fn right_hand_sides(
         )?;
         let gpu = held.gpu(GPU0);
         gpu.geam(
-            OP_N,
-            OP_N,
-            oi,
-            oi * li,
-            1.0,
-            &g_oo,
-            oi,
-            0.0,
-            &g_oo,
-            oi,
-            g_mo,
-            ni,
+            OP_N, OP_N, oi, oli, 1.0, &g_oo, oi, 0.0, &g_oo, oi, g_mo, ni,
         )?;
         gpu.geam(
             OP_N,
             OP_N,
             vi,
-            oi * li,
+            oli,
             1.0,
             &g_vo,
             vi,
@@ -559,19 +548,7 @@ pub fn right_hand_sides(
             )?;
         }
         gpu.gemm(
-            OP_T,
-            OP_N,
-            ni,
-            oi * li,
-            ni,
-            1.0,
-            &c,
-            ni,
-            &*half,
-            ni,
-            0.0,
-            g_mo,
-            ni,
+            OP_T, OP_N, ni, oli, ni, 1.0, &c, ni, &*half, ni, 0.0, g_mo, ni,
         )?;
     }
     let gpu = held.gpu(GPU0);
@@ -582,7 +559,7 @@ pub fn right_hand_sides(
         OP_N,
         OP_N,
         vi,
-        oi * li,
+        oli,
         -1.0,
         &part(f_mo, o, nob - o),
         ni,
@@ -595,7 +572,7 @@ pub fn right_hand_sides(
     gpu.dgmm(
         RIGHT,
         vi,
-        oi * li,
+        oli,
         &part(s_mo, o, nob - o),
         ni,
         &part(&eps_o, 0, o * len),
@@ -606,7 +583,7 @@ pub fn right_hand_sides(
         OP_N,
         OP_N,
         vi,
-        oi * li,
+        oli,
         1.0,
         &part(&*half, 0, vob),
         vi,

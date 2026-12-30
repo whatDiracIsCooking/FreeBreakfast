@@ -1935,6 +1935,7 @@ fn reverse(
     for (xr, zr) in tiles(blocks, counts, (x, y), &range, nz) {
         let at = (xr.start - range.start) * run + zr.start * nw;
         let tx = dispatch("n_b", xr.len())?;
+        let txy = dispatch("n_b n_y", xr.len() * ny)?;
         let tk = dispatch("n_z n_w", zr.len() * nw)?;
         let tz = dispatch("n_z", zr.len())?;
         let c_t = part(&c_bar, at, c_bar.len() - at);
@@ -1999,7 +2000,7 @@ fn reverse(
                 OP_T,
                 q32,
                 nw32,
-                tx * ny32,
+                txy,
                 1.0,
                 &x_b,
                 q32,
