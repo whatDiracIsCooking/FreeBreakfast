@@ -154,10 +154,11 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    split_at_mut,
 };
 
 use self::first::{
@@ -256,6 +257,37 @@ pub struct Outputs<'a> {
     pub f_virt: Part<'a, f64>,
 }
 
+/// The state's own dm3, f3ca and f3ac tangents into their runs of `runs`
+/// by [`own_tangent`], over the value's `eri` and (tu|vw)'s tangent read
+/// from its run.
+fn own_runs_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    ci: Ci<'_>,
+    c: Dual<'_>,
+    eri: Part<'_, f64>,
+    runs: &mut [PartMut<'_, f64>],
+    spare: &mut Spare<'_>,
+    host: &mut Option<H>,
+) -> Status {
+    let (front, back) = runs.split_at_mut(F::Dm3 as usize);
+    let [dm3_t, f3ca_t, f3ac_t, ..] = back else {
+        return Err(Error::config(
+            "nevpt2 builders' tangent: the RDMs' runs are not laid out",
+        ));
+    };
+    let eri_t = &front[F::Eri as usize];
+    let eri = Dual {
+        value: eri,
+        dot: part(eri_t, 0, eri_t.len()),
+    };
+    let out = Rdms {
+        dm3: dm3_t,
+        f3ca: f3ca_t,
+        f3ac: f3ac_t,
+    };
+    own_tangent(gpu, ci, c, eri, out, spare, host)
+}
+
 /// Builds the builders' value at `(h_mo, b_mo, vector)` and its tangent
 /// along each direction (the module's doc).
 ///
@@ -300,13 +332,9 @@ pub struct Outputs<'a> {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "builders' arguments, the directions and the two outputs"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the value once, then each direction's tangent from the value's own tenants"
-)]
 pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -406,34 +434,11 @@ pub fn builders_tangent<'v, 't, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>
         ];
 
         integrals_tangent(gpu, &s, get(F::Aa), &bd, &mut runs, &mut spare.work)?;
-        {
-            let (front, back) = runs.split_at_mut(F::Dm3 as usize);
-            let [dm3_t, f3ca_t, f3ac_t, ..] = back else {
-                return Err(Error::config(
-                    "nevpt2 builders' tangent: the RDMs' runs are not laid out",
-                ));
-            };
-            let eri_t = &front[F::Eri as usize];
-            own_tangent(
-                gpu,
-                ci,
-                Dual {
-                    value: vector,
-                    dot: cd,
-                },
-                Dual {
-                    value: get(F::Eri),
-                    dot: part(eri_t, 0, eri_t.len()),
-                },
-                Rdms {
-                    dm3: dm3_t,
-                    f3ca: f3ca_t,
-                    f3ac: f3ac_t,
-                },
-                &mut spare,
-                host,
-            )?;
-        }
+        let c = Dual {
+            value: vector,
+            dot: cd,
+        };
+        own_runs_tangent(gpu, ci, c, get(F::Eri), &mut runs, &mut spare, host)?;
         table_tangent(gpu, point, &hd, &mut runs, true, &mut spare.work)?;
         vv_out(gpu, &s, &bd, &mut vv_dot)?;
         f_tangent(gpu, point, &hd, &runs, &vv_dot, &mut f_t, &mut spare.work)?;
