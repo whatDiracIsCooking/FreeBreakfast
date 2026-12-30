@@ -2,11 +2,14 @@
 //! turns and their host decisions ([`Loop::run`]), and a load's rebuild in
 //! place of them ([`Loop::load`]).
 
+mod decisions;
+mod passes;
+
 use std::cell::Cell;
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{GpuResources, Part, PartMut, Pending, part, part_mut};
+use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease};
+use fb_core_gpu::device::{GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{Density, JkSum};
@@ -15,28 +18,20 @@ use fb_orbital_opt::gdm::{
     Algorithm, Decision, GdmHost, GdmTenants, MAX_BACKTRACKS, MAX_ROTATION, Minimiser, rise_bar,
     shortened,
 };
-use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, TrahSpans, updated};
+use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, TrahSpans};
 use fb_recipes::diis::{Diis, DiisRing, EnergyRing};
 
+use self::decisions::{MAX_FOLLOW_ROTATION, not_converged, radius_after};
+use self::passes::{
+    counted, factor_guess, first_spin_densities, jk_pass, publish, read_loaded, read_turn,
+};
 use crate::diis::drop_the_guess;
 use crate::layout::{HostEnds, ScfLayout};
 use crate::open::{Open, Pass, spin_densities};
 use crate::orbital_hessian::{HessianSpans, OrbitalHessian};
 use crate::roothaan::closed_density;
 use crate::turn::Turn;
-use crate::{Accelerator, GPU0, OP_N, Options};
-
-/// The guess's factor keeps the eigenvalues of D above this fraction of
-/// the largest: the C++ floor. The SAD density's
-/// eigenvalues are its atoms' natural occupations, of order 1e-2 and up,
-/// and round-off, under 1e-14 of the largest; the floor parts the two by
-/// orders on either side, so the dropped eigenvalues are round-off and the
-/// first pass's D is the guess's to round-off. Bounded however: at most
-/// `n_ao` of them, each at most 1e-12 of the largest (2 for a closed-shell
-/// atom), so at most `2e-12 n_ao` of the trace in all, 1.5e-9 at gly10,
-/// a change in the first build's F and never in the converged energy,
-/// which is the guess's fixed point to the loop's tolerance.
-const GUESS_FLOOR: f64 = 1e-12;
+use crate::{Accelerator, GPU0, Options};
 
 /// Where a run of the loop starts.
 #[derive(Clone, Copy)]
@@ -980,343 +975,4 @@ pub(crate) struct Tenants<'a> {
     pub(crate) open: Option<Open<'a>>,
     /// With GDM, its tenants.
     pub(crate) gdm: Option<GdmTenants<'a>>,
-}
-
-/// The guess's factor (the crate doc's "K from a factor"): gpu0's
-/// eigensolve of the `guess`, its eigenvalues and flag read on the host
-/// through `h_w` and `h_info`, which decide the rank, and the factor into
-/// C. The rank, and `h_info` handed back.
-///
-/// # Errors
-/// An enqueue's or the read's failure; `Numerical` for a failed
-/// eigensolve or a guess with no positive eigenvalue.
-fn factor_guess<'p>(
-    lp: &mut Tenants<'_>,
-    held: &mut Held<'_>,
-    guess: &DeviceBuf<f64>,
-    h_w: PinnedScratch<'_, f64>,
-    h_info: PinnedScratch<'p, i32>,
-    n: usize,
-) -> Result<(usize, PinnedScratch<'p, i32>)> {
-    let gpu = held.gpu(GPU0);
-    lp.guess_eigen(gpu, n, guess)?;
-    let on = gpu.stream();
-    let (read_w, read_info) = (
-        on.download(h_w, &*lp.epsilon)?,
-        on.download(h_info, &lp.info)?,
-    );
-    let (h_w, h_info) = turn_read!(read_w.join(read_info)?)?;
-    if h_info[0] != 0 {
-        return Err(Error::numerical(format!(
-            "scf: the guess's syevd: info = {}",
-            h_info[0]
-        )));
-    }
-    // Ascending, so the kept eigenvalues are the last `rank`.
-    let floor = GUESS_FLOOR * h_w.last().copied().unwrap_or(0.0).max(0.0);
-    let rank = h_w.iter().filter(|&&w| w > floor).count();
-    if rank == 0 {
-        return Err(Error::numerical(
-            "scf: the guess density has no positive eigenvalue",
-        ));
-    }
-    let dropped: f64 = h_w[..n - rank].iter().map(|w| w.abs()).sum();
-    log::info!(
-        "scf: the guess's factor: rank {rank} of {n}, the dropped eigenvalues' |w| \
-         summing to {dropped:.1e}"
-    );
-    lp.guess_factor(held.gpu(GPU0), n, rank, floor)?;
-    Ok((rank, h_info))
-}
-
-/// An open shell's spin densities of the first build: the guess's split
-/// evenly when the first pass is the guess's factor (`fresh`), or the
-/// carried orbitals' at `occ`, `(n_alpha, n_beta)`; nothing for a closed
-/// shell.
-///
-/// # Errors
-/// An enqueue's failure.
-fn first_spin_densities(
-    lp: &mut Tenants<'_>,
-    held: &mut Held<'_>,
-    fresh: bool,
-    n: usize,
-    occ: (usize, usize),
-) -> Status {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_possible_wrap,
-        reason = "layout's refusal of an n² past the i32"
-    )]
-    let ni = n as i32;
-    let gpu = held.gpu(GPU0);
-    let Some(o) = lp.open.as_mut() else {
-        return Ok(());
-    };
-    if fresh {
-        // The guess's D, copied into the carried density.
-        gpu.geam(
-            OP_N, OP_N, ni, ni, 0.5, &*lp.d, ni, 0.0, &*lp.d, ni, &mut o.da, ni,
-        )?;
-        gpu.stream().copy_device(&mut o.db, &o.da)
-    } else {
-        spin_densities(gpu, n, occ, &*lp.c, o, &mut *lp.d)
-    }
-}
-
-/// A turn's J/K call by the manager, into gpu0's J and K tenants the
-/// two-electron part of each Fock matrix, each formed on every GPU before
-/// the fragments cross, so one matrix is reduced a Fock matrix: a closed
-/// shell's `J - K/2` of C's first `cols` columns into J's tenant; an open
-/// shell's `Fa - H` into J's tenant and `Fb - H` into K's, but after
-/// [`Pass::Spinless`], whose two are one, in J's alone ([`Pass`] has
-/// each), at `(n, n_alpha, n_beta)`. An fp32 pass with `fp32` ("Mixed
-/// precision"). The pass is `jk`'s, the caller's manager.
-///
-/// # Errors
-/// The manager's failure.
-fn jk_pass<F>(
-    jk: &mut F,
-    held: &mut Held<'_>,
-    lp: &mut Tenants<'_>,
-    (n, n_alpha, n_beta): (usize, usize, usize),
-    (pass, cols, fp32): (Pass, usize, bool),
-) -> Status
-where
-    F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status,
-{
-    let n2 = n * n;
-    let open = n_alpha > n_beta;
-    // Each sum's weights on each density's J and K: an open shell's spin
-    // Fock matrices, each density a factor of `D = 2 C Cᵀ` and so twice
-    // its spin's.
-    let weights: &[(&[f64], &[f64])] = match pass {
-        _ if !open => &[(&[1.0], &[-0.5])],
-        Pass::Spinless => &[(&[1.0], &[-0.5])],
-        Pass::Alpha => &[(&[0.5], &[-0.5]), (&[0.5], &[0.0])],
-        Pass::Both => &[(&[0.5, 0.5], &[-0.5, 0.0]), (&[0.5, 0.5], &[0.0, -0.5])],
-    };
-    let densities = if open && pass == Pass::Both { 2 } else { 1 };
-    let c = &*lp.c;
-    // An open shell's two factors, its alpha's and its beta's, or one.
-    let first = if densities == 2 { n_alpha } else { cols };
-    let d = [
-        Density::Occupied(part(c, 0, n * first), first),
-        Density::Occupied(part(c, 0, n * n_beta), n_beta),
-    ];
-    let into = [part_mut(&mut lp.j, 0, n2), part_mut(&mut lp.k, 0, n2)];
-    let mut sums: Vec<JkSum<'_, '_>> = weights
-        .iter()
-        .zip(into)
-        .map(|(&(j, k), into)| JkSum { j, k, into })
-        .collect();
-    let d = &d[..densities];
-    jk(held, (d, fp32), &mut sums)
-}
-
-/// The turn's read, after its last enqueue: gpu0's E and `‖e‖²`, the
-/// DIIS solve's flag and the eigensolve's into the pinned tenants `h`, in
-/// that order, the three copies joined: one wait. The tenants, handed
-/// back.
-///
-/// # Errors
-/// An enqueue's or the read's failure; `Numerical` for a failed
-/// eigensolve at `iteration`.
-fn read_turn<'p>(
-    held: &mut Held<'_>,
-    lp: &Tenants<'_>,
-    h: (
-        PinnedScratch<'p, f64>,
-        PinnedScratch<'p, i32>,
-        PinnedScratch<'p, i32>,
-    ),
-    iteration: usize,
-) -> Result<(
-    PinnedScratch<'p, f64>,
-    PinnedScratch<'p, i32>,
-    PinnedScratch<'p, i32>,
-)> {
-    let (h_scalars, h_singular, h_info) = h;
-    let on = held.gpu(GPU0).stream();
-    let (read_scalars, read_singular, read_info) = (
-        on.download(h_scalars, &lp.scalars)?,
-        on.download(h_singular, &lp.diis.singular)?,
-        on.download(h_info, &lp.info)?,
-    );
-    let ((h_scalars, h_singular), h_info) =
-        turn_read!(read_scalars.join(read_singular)?.join(read_info)?)?;
-    if h_info[0] != 0 {
-        return Err(Error::numerical(format!(
-            "scf: syevd at iteration {iteration}: info = {}",
-            h_info[0]
-        )));
-    }
-    Ok((h_scalars, h_singular, h_info))
-}
-
-/// The converged turn's last work ([`Tenants::publish`]), then its read on
-/// the host, after the step's last enqueue: the solver flags with the
-/// orbitals they vouch for, every copy joined, one wait, into the pinned
-/// tenants `published`, C's, ε's and D's and the open block's flag's; C,
-/// ε and D into `hosts`, in that order.
-///
-/// # Errors
-/// An enqueue's or the read's failure; `Numerical` for a failed
-/// eigensolve.
-fn publish(
-    held: &mut Held<'_>,
-    lp: &mut Tenants<'_>,
-    turn: &Turn,
-    scratch: &Lease<'_>,
-    published: ([Span<f64>; 3], Span<i32>),
-    h_info: PinnedScratch<'_, i32>,
-    hosts: [&mut [f64]; 3],
-) -> Status {
-    let gpu = held.gpu(GPU0);
-    lp.publish(gpu, turn)?;
-    let r0 = &*lp;
-    let ([c, epsilon, d], open_info) = published;
-    let on = gpu.stream();
-    let (h_c, h_epsilon, h_d) = (
-        on.download(scratch.pinned(GPU0, c), &*r0.c)?,
-        on.download(scratch.pinned(GPU0, epsilon), &*r0.epsilon)?,
-        on.download(scratch.pinned(GPU0, d), &*r0.d)?,
-    );
-    let read_info = on.download(h_info, &r0.info)?;
-    let read_open = match r0.open.as_ref() {
-        Some(o) => Some(on.download(scratch.pinned(GPU0, open_info), &o.info)?),
-        None => None,
-    };
-    // The solver's flag, with the orbitals it vouches for, read
-    // on the host after the step's last enqueue. Every copy
-    // joined: one wait.
-    let read = read_info.join(h_c)?.join(h_epsilon)?.join(h_d)?;
-    let ((((h_info, h_c), h_epsilon), h_d), h_open) = match read_open {
-        Some(r) => {
-            let (read, open) = solver_flag!(read.join(r)?)?;
-            (read, Some(open))
-        }
-        None => (solver_flag!(read)?, None),
-    };
-    if h_info[0] != 0 {
-        return Err(Error::numerical(format!(
-            "scf: the converged F's syevd: info = {}",
-            h_info[0]
-        )));
-    }
-    if let Some(h_open) = h_open.filter(|h| h[0] != 0) {
-        return Err(Error::numerical(format!(
-            "scf: the open block's syevd: info = {}",
-            h_open[0]
-        )));
-    }
-    let [c, epsilon, d] = hosts;
-    c.copy_from_slice(&h_c);
-    epsilon.copy_from_slice(&h_epsilon);
-    d.copy_from_slice(&h_d);
-    Ok(())
-}
-
-/// A load's one wait, after the step's last enqueue: its copies' joined
-/// `Pending` synced; the host ends.
-///
-/// # Errors
-/// The sync's failure.
-fn read_loaded<H>(read: Pending<'_, H, false>) -> Result<H> {
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a loaded SCF reads its rebuilt D on the host after the step's last enqueue (docs/gpu_layer.md, \"The runtime\")"
-    )]
-    let host = read.sync();
-    host
-}
-
-/// A follow's largest rotation, radians: the line search doubles a step
-/// that lowered the energy while it stays at or under it. At π/2 along x
-/// the occupied orbital it moves is the virtual one, and past it the
-/// rotation turns back.
-const MAX_FOLLOW_ROTATION: f64 = std::f64::consts::FRAC_PI_2;
-
-/// TRAH's trust radius after an accepted trial `step` from `radius`
-/// whose energy changed by `change`: [`updated`] by the ratio to the
-/// model's `4 q` (the energy's model is `E_ref + 4 q(κ)`), unless the
-/// model's change is within `noise`, the pass's rounding of the energy
-/// ([`rise_bar`]), where the radius stays. There the actual change is
-/// that rounding and the ratio says nothing of the model: read anyway, a
-/// ratio of −0.000 took water's radius in cc-pVDZ from 1 to 6.5e-9 at
-/// `|e|` 5e-9, and the next step was the radius's (as the
-/// CASSCF's was).
-fn radius_after(radius: f64, step: &Scaled, change: f64, noise: f64) -> f64 {
-    let model = 4.0 * step.predicted;
-    if model.abs() > noise {
-        updated(radius, step, change / model)
-    } else {
-        radius
-    }
-}
-
-/// `jk`, each call counted into `passes`.
-fn counted<'c, F>(
-    mut jk: F,
-    passes: &'c Cell<usize>,
-) -> impl FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status + 'c
-where
-    F: FnMut(&mut Held<'_>, (&[Density<'_>], bool), &mut [JkSum<'_, '_>]) -> Status + 'c,
-{
-    move |held, d, sums| {
-        passes.set(passes.get() + 1);
-        jk(held, d, sums)
-    }
-}
-
-/// The loop's failure at `[scf] max_iterations`: its last `change` in
-/// the energy and residual `norm`, against the tolerances.
-fn not_converged(options: &Options, iteration: usize, change: f64, norm: f64) -> Error {
-    Error::max_iterations_exceeded(format!(
-        "scf: not converged in {iteration} iterations (|dE| = {:.3e} against \
-         {:.1e}, |e| = {norm:.3e} against {:.1e})",
-        change.abs(),
-        options.energy_tolerance,
-        options.commutator_tolerance
-    ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The check of `docs/rules/core.md`'s TRAH row's radius: a
-    /// trial whose model change is within the energy's rounding leaves
-    /// the radius, whatever its actual change; past it the ratio moves
-    /// the radius as [`updated`] does. Water's numbers from a traced
-    /// run: at E −76 in 24 AOs the rounding is 4.1e-13.
-    #[test]
-    fn a_trial_within_the_energys_rounding_leaves_the_radius() {
-        let noise = rise_bar(24, -76.026_751_140_543);
-        let tiny = Scaled {
-            t: 1.0,
-            length: 9.288e-9,
-            predicted: -1.914e-16 / 4.0,
-        };
-        for change in [0.0, 7.105e-14, -1.137e-13] {
-            assert_eq!(radius_after(1.0, &tiny, change, noise), 1.0, "{change}");
-        }
-        let large = Scaled {
-            t: 1.0,
-            length: 1e-3,
-            predicted: -1e-6 / 4.0,
-        };
-        assert_eq!(
-            radius_after(0.5, &large, 1e-7, noise),
-            updated(0.5, &large, -0.1)
-        );
-        assert_eq!(
-            radius_after(0.5, &large, -1e-6, noise),
-            updated(0.5, &large, 1.0)
-        );
-        assert!(
-            radius_after(0.5, &large, 1e-7, noise) < 0.5,
-            "a poor ratio shrinks it"
-        );
-    }
 }
