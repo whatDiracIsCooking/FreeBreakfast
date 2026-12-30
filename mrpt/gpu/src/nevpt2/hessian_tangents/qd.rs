@@ -58,8 +58,8 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, Part, blas_extent, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, Part, PartMut, blas_extent,
+    part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 use fb_mcscf::orbital_pairs::Pairs;
@@ -217,19 +217,74 @@ pub fn qd_tangents_scratch(
     ))
 }
 
-/// `c_dot` += every coordinate's rotation (`theta`, every pair of the `n`
+/// The roots of the state average.
+struct Roots<'a, V> {
+    /// Each root's weight in the average.
+    weights: &'a [f64],
+    /// Each root's energy, Eh.
+    energies: &'a [f64],
+    /// The α strings the determinants are over.
+    alpha: &'a DeviceStringSet<'a>,
+    /// The β strings.
+    beta: &'a DeviceStringSet<'a>,
+    /// The CI vectors, root r at `r n_det`.
+    vectors: &'a V,
+    /// How many roots there are.
+    n: usize,
+    /// The determinants of one root.
+    n_det: usize,
+}
+
+/// The run's tangent so far, as the QD builders' tangent reads it.
+struct Along<'a> {
+    /// ḣ^x after step 1.
+    h_dot: Part<'a, f64>,
+    /// Ḃ^x after step 1.
+    b_dot: Part<'a, f64>,
+    /// ċ^x after step 1.
+    c_dot: Part<'a, f64>,
+}
+
+/// The active Hamiltonian's change along one coordinate.
+struct Active {
+    /// ḣ1e, `n_act²`.
+    h1e: Vec<f64>,
+    /// (tu|vw)˙, `n_act⁴`.
+    eri: Vec<f64>,
+}
+
+/// The scratch as [`qd_tangents`] carves it, and the host end.
+struct Tenants<'a, H> {
+    /// The transform's matrix, `n_mo²`.
+    t: PartMut<'a, f64>,
+    /// κ_oo, `n_mo²` a coordinate.
+    koo: PartMut<'a, f64>,
+    /// The roots' rotation matrix, `n²` a coordinate.
+    rot: PartMut<'a, f64>,
+    /// The QD builders' value.
+    value: PartMut<'a, f64>,
+    /// The QD builders' directions, one a coordinate.
+    along: PartMut<'a, f64>,
+    /// What is left: the builders' scratch, then a transition γ and Γ's.
+    work: PartMut<'a, f64>,
+    /// The host end.
+    host: &'a mut Option<H>,
+}
+
+/// `c_dot` += every coordinate's rotation (`theta`, every pair of the
 /// roots a coordinate, as [`QdResponse::theta`]): ċ_r += θ_sr c_s and
-/// ċ_s −= θ_sr c_r, one gemm a coordinate over the roots `vectors`
+/// ċ_s −= θ_sr c_r, one gemm a coordinate over the roots' vectors
 /// (`n_det` each, `n_det` the BLAS's extent) by the `n × n` matrix up in
 /// `rot`.
 fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
-    (n, n_det): (usize, usize),
+    roots: &Roots<'_, impl DeviceSlice<f64>>,
     theta: &[f64],
-    vectors: &impl DeviceSlice<f64>,
-    (rot, c_dot): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    rot: &mut impl DeviceSliceMut<f64>,
+    c_dot: &mut impl DeviceSliceMut<f64>,
     host: &mut Option<H>,
 ) -> Status {
+    let (n, n_det, vectors) = (roots.n, roots.n_det, roots.vectors);
     let (n2, pairs) = (n * n, n * n.saturating_sub(1) / 2);
     let k = theta.len() / pairs.max(1);
     if pairs == 0 || theta.iter().all(|t| *t == 0.0) {
@@ -352,15 +407,8 @@ fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 #[debug_requires(le!(1, f.counts.act), "an active space")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the point, the roots, the run's integrals and columns, and the four stacks"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the checks, then the three steps in order"
-)]
-#[expect(
     clippy::type_complexity,
-    reason = "λ^x's three parts and the weight slot, as the builders' tangent takes the slot"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -384,7 +432,7 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ) -> Result<QdResponse> {
     root_gaps(energies)?;
     let (m, q, a, n) = (f.n_mo(), f.counts.aux, f.counts.act, weights.len());
-    let (m2, qm2, a2, a4) = (m * m, q * m * m, a * a, a.pow(4));
+    let (m2, qm2) = (m * m, q * m * m);
     let k = h_x.len() / m2;
     let n_det = vectors.len() / n;
     let (device, pinned) = qd_tangents_scratch(f, n_det, n, k)?;
@@ -396,6 +444,89 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             scratch.len()
         )));
     }
+    let sizes = qd_extents(m, q, n, n_det)?;
+    let pairs = Pairs::new(m, f.counts.core, f.counts.act)?;
+    let len = qd_outputs_len(f, n);
+    let transform = Transform {
+        gpu,
+        sizes,
+        h_mo: &h_mo,
+        b_mo: &b_mo,
+    };
+    let roots = Roots {
+        weights,
+        energies,
+        alpha,
+        beta,
+        vectors,
+        n,
+        n_det,
+    };
+    let n_pairs = n * (n - 1) / 2;
+    let n_rot = cp.len() / k.max(1);
+    let rotates: Vec<bool> = rotating_pairs(weights).collect();
+
+    let (t, mut rest) = split_at_mut(scratch, m2);
+    let (koo, mut rest) = split_at_mut(&mut rest, k * m2);
+    let (rot, mut rest) = split_at_mut(&mut rest, k * n * n);
+    let (value, mut rest) = split_at_mut(&mut rest, len);
+    let (along, work) = split_at_mut(&mut rest, k * len);
+    let mut tenants = Tenants {
+        t,
+        koo,
+        rot,
+        value,
+        along,
+        work,
+        host,
+    };
+    let mut stacks = Stacks {
+        h_dot,
+        b_dot,
+        kappa,
+    };
+
+    // Step 1: κ_nr's transform, and ċ = ξ + the CP solve's rotations.
+    let run = Run {
+        h_x: &h_x,
+        tau: &tau,
+        w: &w,
+        z_o: &z_o,
+    };
+    transform.nonredundant(&pairs, &run, &mut stacks, &mut tenants.t)?;
+    gpu.stream()
+        .copy_device(&mut part_mut(&mut *c_dot, 0, z_c.len()), &z_c)?;
+    let solved = solved_rotations(cp, &rotates, k, n_rot);
+    let (rot, host) = (&mut tenants.rot, &mut *tenants.host);
+    rotate(gpu, &roots, &solved, rot, &mut *c_dot, host)?;
+
+    let along = Along {
+        h_dot: part(&*stacks.h_dot, 0, k * m2),
+        b_dot: part(&*stacks.b_dot, 0, k * qm2),
+        c_dot: part(&*c_dot, 0, z_c.len()),
+    };
+    let (fock, hamiltonian) = builders_reads(&transform, f, &roots, along, w_dot, &mut tenants)?;
+
+    // Step 2: the equal pairs' transition γ and Γ, PySCF's rdm12
+    // convention, then 𝓗 = Σ ḣ1e γ + ½ Σ (tu|vw)˙ Γ (both integrals
+    // symmetric, so their layout and the RDMs' row-major one dot flat), θ
+    // every pair's, and the equal pairs' onto ċ.
+    let transition = transition_rdms(gpu, a, &roots, &rotates, &mut tenants)?;
+    let mut out = every_theta(&roots, cp, n_rot, &hamiltonian, &transition, first, a * a)?;
+    let equal = equal_pairs(&out.theta, &rotates, n_pairs);
+    let (rot, host) = (&mut tenants.rot, &mut *tenants.host);
+    rotate(gpu, &roots, &equal, rot, &mut *c_dot, host)?;
+
+    // Step 3: κ_oo at f^SA, taken before step 2's θ, which f^SA does not
+    // see; its transform, and κ the total.
+    out.inactive = transform.inactive_up(f, &fock, first, pc, &mut tenants.koo, tenants.host)?;
+    transform.inactive_onto(fock.along.len(), &tenants.koo, &mut stacks, &mut tenants.t)?;
+    Ok(out)
+}
+
+/// `n_mo` and `n_aux` as the BLAS's extents; `Unsupported` for `n_aux
+/// n_mo` or the `n` roots' `n_det` determinants past 32 bits.
+fn qd_extents(m: usize, q: usize, n: usize, n_det: usize) -> Result<Sizes> {
     let extents = i32::try_from(q * m)
         .ok()
         .zip(i32::try_from(m).ok())
@@ -407,41 +538,14 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
              determinants, are past the BLAS's 32-bit extents"
         )));
     };
-    let pairs = Pairs::new(m, f.counts.core, f.counts.act)?;
-    let len = qd_outputs_len(f, n);
-    let sizes = Sizes { m, q, mi, qi };
-    let transform = Transform {
-        gpu,
-        sizes,
-        h_mo: &h_mo,
-        b_mo: &b_mo,
-    };
-    let n_pairs = n * (n - 1) / 2;
-    let n_rot = cp.len() / k.max(1);
-    let rotates: Vec<bool> = rotating_pairs(weights).collect();
+    Ok(Sizes { m, q, mi, qi })
+}
 
-    let (mut t, mut rest) = split_at_mut(scratch, m2);
-    let (mut koo, mut rest) = split_at_mut(&mut rest, k * m2);
-    let (mut rot, mut rest) = split_at_mut(&mut rest, k * n * n);
-    let (mut value, mut rest) = split_at_mut(&mut rest, len);
-    let (mut along, mut work) = split_at_mut(&mut rest, k * len);
-
-    // Step 1: κ_nr's transform, and ċ = ξ + the CP solve's rotations.
-    let run = Run {
-        h_x: &h_x,
-        tau: &tau,
-        w: &w,
-        z_o: &z_o,
-    };
-    let mut stacks = Stacks {
-        h_dot,
-        b_dot,
-        kappa,
-    };
-    transform.nonredundant(&pairs, &run, &mut stacks, &mut t)?;
-    gpu.stream()
-        .copy_device(&mut part_mut(&mut *c_dot, 0, z_c.len()), &z_c)?;
-    let solved: Vec<f64> = (0..k)
+/// The CP solve's Θ over every pair of roots, a coordinate after another
+/// of the `k`: `cp`'s next at a rotating pair (`n_rot` a coordinate), 0 at
+/// an equal one.
+fn solved_rotations(cp: &[f64], rotates: &[bool], k: usize, n_rot: usize) -> Vec<f64> {
+    (0..k)
         .flat_map(|j| {
             let mut column = cp[j * n_rot..(j + 1) * n_rot].iter();
             rotates.iter().map(move |r| {
@@ -452,75 +556,86 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 }
             })
         })
-        .collect();
-    rotate(
-        gpu,
-        (n, n_det),
-        &solved,
-        vectors,
-        (&mut rot, &mut *c_dot),
-        host,
-    )?;
+        .collect()
+}
 
+/// Returns f^SA's blocks and the active Hamiltonian's change, h1e's and
+/// (tu|vw)'s, read back from the QD builders at the point and along
+/// `along`.
+#[track_caller]
+fn builders_reads<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    transform: &Transform<'_, '_>,
+    f: &Functional,
+    roots: &Roots<'_, impl DeviceSlice<f64>>,
+    along: Along<'_>,
+    w_dot: Option<&[f64]>,
+    tenants: &mut Tenants<'_, H>,
+) -> Result<(Fock, Vec<Active>)> {
+    let gpu = transform.gpu;
     // The QD builders at the point and along that: f^SA's blocks, and the
     // active Hamiltonian's change, h1e's and (tu|vw)'s.
-    let (fock, hamiltonian) = {
-        let (at, dirs) = qd_builders_tangent(
-            gpu,
-            f,
-            weights,
-            (h_mo, b_mo),
-            (alpha, beta),
-            vectors,
-            (
-                part(&*stacks.h_dot, 0, k * m2),
-                part(&*stacks.b_dot, 0, k * qm2),
-                part(&*c_dot, 0, z_c.len()),
-            ),
-            w_dot,
-            (&mut value, &mut along),
-            host,
-            &mut work,
-        )?;
-        let core = read(gpu, host, &at.shared.f_core)?;
-        let virt = read(gpu, host, &at.shared.f_virt)?;
-        let value = Blocks { core, virt };
-        let mut along_f = Vec::new();
-        let mut hamiltonian = Vec::new();
-        for d in &dirs {
-            let core = read(gpu, host, &d.shared.f_core)?;
-            let virt = read(gpu, host, &d.shared.f_virt)?;
-            along_f.push(Blocks { core, virt });
-            let built = &d.shared.built;
-            hamiltonian.push((
-                read(gpu, host, &built.get(Field::H1e))?,
-                read(gpu, host, &built.get(Field::Eri))?,
-            ));
-        }
-        let fock = Fock {
-            value,
-            along: along_f,
-        };
-        (fock, hamiltonian)
+    let (at, dirs) = qd_builders_tangent(
+        gpu,
+        f,
+        roots.weights,
+        (*transform.h_mo, *transform.b_mo),
+        (roots.alpha, roots.beta),
+        roots.vectors,
+        (along.h_dot, along.b_dot, along.c_dot),
+        w_dot,
+        (&mut tenants.value, &mut tenants.along),
+        tenants.host,
+        &mut tenants.work,
+    )?;
+    let host = &mut *tenants.host;
+    let core = read(gpu, host, &at.shared.f_core)?;
+    let virt = read(gpu, host, &at.shared.f_virt)?;
+    let value = Blocks { core, virt };
+    let mut along_f = Vec::new();
+    let mut hamiltonian = Vec::new();
+    for d in &dirs {
+        let core = read(gpu, host, &d.shared.f_core)?;
+        let virt = read(gpu, host, &d.shared.f_virt)?;
+        along_f.push(Blocks { core, virt });
+        let built = &d.shared.built;
+        let h1e = read(gpu, host, &built.get(Field::H1e))?;
+        let eri = read(gpu, host, &built.get(Field::Eri))?;
+        hamiltonian.push(Active { h1e, eri });
+    }
+    let fock = Fock {
+        value,
+        along: along_f,
     };
+    Ok((fock, hamiltonian))
+}
 
-    // Step 2: the equal pairs' transition γ and Γ, PySCF's rdm12
-    // convention, then 𝓗 = Σ ḣ1e γ + ½ Σ (tu|vw)˙ Γ (both integrals
-    // symmetric, so their layout and the RDMs' row-major one dot flat), θ
-    // every pair's, and the equal pairs' onto ċ.
+/// Returns each pair of roots' transition γ then Γ over the `a` active
+/// orbitals, read back, a pair r < s after another in row order; `None`
+/// at a rotating pair.
+#[track_caller]
+fn transition_rdms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    a: usize,
+    roots: &Roots<'_, impl DeviceSlice<f64>>,
+    rotates: &[bool],
+    tenants: &mut Tenants<'_, H>,
+) -> Result<Vec<Option<Vec<f64>>>> {
+    let (a2, a4) = (a * a, a.pow(4));
+    let (n, n_det, vectors) = (roots.n, roots.n_det, roots.vectors);
+    let work = &mut tenants.work;
     let at = || (0..n).flat_map(|r| (r + 1..n).map(move |s| (r, s)));
     let mut transition = Vec::new();
-    for ((r, s), rotating) in at().zip(&rotates) {
+    for ((r, s), rotating) in at().zip(rotates) {
         if *rotating {
             transition.push(None);
             continue;
         }
         {
-            let (mut gamma, mut rest) = split_at_mut(&mut work, a2);
+            let (mut gamma, mut rest) = split_at_mut(work, a2);
             let (mut gamma2, mut rdm_work) = split_at_mut(&mut rest, a4);
             fb_ci::rdm::trans_rdm12(
                 gpu,
-                (alpha, beta),
+                (roots.alpha, roots.beta),
                 CiLayout::Full,
                 &part(vectors, s * n_det, n_det),
                 &part(vectors, r * n_det, n_det),
@@ -529,10 +644,26 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 &mut rdm_work,
             )?;
         }
-        transition.push(Some(read(gpu, host, &part(&work, 0, a2 + a4))?));
+        transition.push(Some(read(gpu, tenants.host, &part(&*work, 0, a2 + a4))?));
     }
+    Ok(transition)
+}
+
+/// Returns every pair's θ a coordinate, from `first`, and the largest
+/// |θ|: [`theta`] over the solve's `cp` (`n_rot` a coordinate) and 𝓗, the
+/// coordinate's `hamiltonian` against each pair's `transition` RDMs, γ
+/// its first `a2` doubles.
+fn every_theta(
+    roots: &Roots<'_, impl DeviceSlice<f64>>,
+    cp: &[f64],
+    n_rot: usize,
+    hamiltonian: &[Active],
+    transition: &[Option<Vec<f64>>],
+    first: usize,
+    a2: usize,
+) -> Result<QdResponse> {
     let mut out = QdResponse::default();
-    for (j, (h1e, eri)) in hamiltonian.iter().enumerate() {
+    for (j, Active { h1e, eri }) in hamiltonian.iter().enumerate() {
         let coupling: Vec<f64> = transition
             .iter()
             .map(|rdms| {
@@ -544,31 +675,22 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             })
             .collect();
         let every = theta(
-            (weights, energies),
+            (roots.weights, roots.energies),
             (&cp[j * n_rot..(j + 1) * n_rot], &coupling),
             first + j,
         )?;
         out.max_theta = every.iter().fold(out.max_theta, |l, x| l.max(x.abs()));
         out.theta.extend(every);
     }
-    let equal: Vec<f64> = out
-        .theta
+    Ok(out)
+}
+
+/// `theta` with the rotating pairs' entries zeroed: Eq. `qd-theta`'s
+/// rotations alone, `n_pairs` a coordinate.
+fn equal_pairs(theta: &[f64], rotates: &[bool], n_pairs: usize) -> Vec<f64> {
+    theta
         .iter()
         .enumerate()
         .map(|(e, x)| if rotates[e % n_pairs.max(1)] { 0.0 } else { *x })
-        .collect();
-    rotate(
-        gpu,
-        (n, n_det),
-        &equal,
-        vectors,
-        (&mut rot, &mut *c_dot),
-        host,
-    )?;
-
-    // Step 3: κ_oo at f^SA, taken before step 2's θ, which f^SA does not
-    // see; its transform, and κ the total.
-    out.inactive = transform.inactive_up(f, &fock, first, pc, &mut koo, host)?;
-    transform.inactive_onto(fock.along.len(), &koo, &mut stacks, &mut t)?;
-    Ok(out)
+        .collect()
 }
