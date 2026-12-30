@@ -243,7 +243,7 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "pc_effective_hamiltonian_adjoint's, the base walks and the directions"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn pc_effective_hamiltonian_hvp<B, D, H, I>(
@@ -722,7 +722,7 @@ pub fn pc_effective_hamiltonian_lifts_scratch(
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the point, its base walks, the roots, the directions and the tenants"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::disallowed_macros,
