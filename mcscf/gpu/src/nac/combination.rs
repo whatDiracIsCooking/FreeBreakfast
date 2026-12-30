@@ -7,8 +7,8 @@ use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
@@ -74,17 +74,13 @@ impl Tenants<'_> {
     #[debug_requires(eq!(motion.len(), self.shape.0 * self.shape.0), "the matrix is n_ao²")]
     #[expect(
         clippy::too_many_arguments,
-        reason = "fock::build's point, the roots, T and D^X and the matrix"
+        reason = "its callers are outside this file group"
     )]
     #[expect(
         clippy::type_complexity,
         reason = "the roots over their strings beside their energies, spelled out once"
     )]
     #[track_caller]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one right-hand side assembled in place, its pair part first and its response added"
-    )]
     pub fn combination_rhs(
         &mut self,
         manager: &EriManager,
@@ -100,7 +96,6 @@ impl Tenants<'_> {
         (t, d_x): (&[f64], Option<Part<'_, f64>>),
         motion: &mut impl DeviceSliceMut<f64>,
     ) -> Result<Vec<f64>> {
-        let (n_roots, dim) = self.roots;
         let (n_ao, count) = (self.shape.0, self.count);
         let (m, a) = (n_mo, n_act);
         #[expect(
@@ -109,95 +104,32 @@ impl Tenants<'_> {
         )]
         let mut pairs = vec![0.0; t.len()];
         pair_coefficients(t, energies, &mut pairs)?;
+        let point = Point {
+            manager,
+            dims,
+            basis,
+            h,
+            c,
+            n_mo: m,
+            n_core,
+            n_act: a,
+            e_core,
+            integrals,
+        };
 
         // Σ P_rs g^(rs) into the first packed vector.
-        let [gamma, gamma2, one, one2] = &mut self.rdms;
-        let [g, rhs, diff] = &mut self.packed;
         let gpu = held.gpu(GPU0);
         if pairs.iter().all(|&p| p == 0.0) {
-            gpu.stream().zero(&mut part_mut(g, 0, count))?;
+            gpu.stream()
+                .zero(&mut part_mut(&mut self.packed[0], 0, count))?;
         } else {
-            gpu.stream().zero(&mut part_mut(gamma, 0, a * a))?;
-            gpu.stream().zero(&mut part_mut(gamma2, 0, a.pow(4)))?;
-            let (square, quartic) = (Block::whole(&[a * a]), Block::whole(&[a.pow(4)]));
-            for low in 0..n_roots {
-                for high in low + 1..n_roots {
-                    let p = pairs[low + n_roots * high];
-                    if p == 0.0 {
-                        continue;
-                    }
-                    rdm::trans_rdm12(
-                        gpu,
-                        sets,
-                        CiLayout::Full,
-                        &part(&roots, low * dim, dim),
-                        &part(&roots, high * dim, dim),
-                        &mut part_mut(one, 0, a * a),
-                        &mut part_mut(one2, 0, a.pow(4)),
-                        &mut self.rdm_scratch,
-                    )?;
-                    // P is symmetric and so are the transition RDMs: the
-                    // pair and its transpose, 2 P_MN.
-                    permute(
-                        gpu,
-                        2.0 * p,
-                        (&part(one, 0, a * a), &square),
-                        1.0,
-                        (&mut part_mut(gamma, 0, a * a), &square),
-                    )?;
-                    permute(
-                        gpu,
-                        2.0 * p,
-                        (&part(one2, 0, a.pow(4)), &quartic),
-                        1.0,
-                        (&mut part_mut(gamma2, 0, a.pow(4)), &quartic),
-                    )?;
-                }
-            }
-            let [inactive, active, generalized, gradient] = &mut self.matrices;
-            let mut matrices = Matrices {
-                inactive: part_mut(inactive, 0, m * m),
-                active: part_mut(active, 0, m * m),
-                generalized: part_mut(generalized, 0, m * m),
-                gradient: part_mut(gradient, 0, count),
-            };
-            let end = home(&mut self.end, "nac combination's");
-            let (_, end) = fock::build(
-                manager,
-                (dims, basis),
-                held,
-                (h, c, m),
-                (n_core, a),
-                (e_core, integrals),
-                (part(gamma, 0, a * a), part(gamma2, 0, a.pow(4))),
-                (&mut self.fock_scratch, end),
-                &mut matrices,
-            )?;
-            self.end = Some(end);
-            transition_gradient(
-                held.gpu(GPU0),
-                (m, n_core),
-                &part(&matrices.inactive, 0, m * m),
-                &part(&matrices.gradient, 0, count),
-                &mut part_mut(g, 0, count),
-            )?;
+            self.fold(gpu, &Roots { sets, roots }, &pairs, a)?;
+            self.fold_gradient(held, &point)?;
         }
 
         // The right-hand side: D^X's response added, or the fold's alone.
         let gpu = held.gpu(GPU0);
-        match &d_x {
-            Some(d) => density_gradient(
-                gpu,
-                (m, n_core, a),
-                d,
-                &part(g, 0, count),
-                diff,
-                &mut part_mut(rhs, 0, count),
-            )?,
-            None => gpu
-                .stream()
-                .copy_device(&mut part_mut(rhs, 0, count), &part(g, 0, count))?,
-        }
+        self.response(gpu, &point, d_x)?;
 
         motion_matrix(
             gpu,
@@ -364,5 +296,152 @@ impl Tenants<'_> {
             residual,
             products: products[0],
         })
+    }
+}
+
+/// [`fock::build`]'s point as [`Tenants::combination_rhs`] takes it: the manager and its bases,
+/// the core Hamiltonian, the orbitals and their spaces, and the active space's integrals.
+struct Point<'p> {
+    manager: &'p EriManager,
+    dims: &'p EriDims,
+    basis: &'p BasisSet,
+    h: Part<'p, f64>,
+    c: Part<'p, f64>,
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+    e_core: f64,
+    integrals: &'p ActiveSpaceInto<'p>,
+}
+
+/// The roots side by side in the full layout, over their string sets.
+struct Roots<'r> {
+    sets: (&'r DeviceStringSet<'r>, &'r DeviceStringSet<'r>),
+    roots: Part<'r, f64>,
+}
+
+impl Tenants<'_> {
+    /// Folds the pairs' symmetrized transition RDMs at P `pairs` into the first γ and Γ.
+    ///
+    /// It is `Σ_{M<N} 2 P_MN (γ^(MN), Γ^(MN))` over `a` active orbitals, a pair of zero P
+    /// skipped.
+    fn fold(&mut self, gpu: &GpuResources, of: &Roots<'_>, pairs: &[f64], a: usize) -> Status {
+        let &Roots { sets, roots } = of;
+        let (n_roots, dim) = self.roots;
+        let [gamma, gamma2, one, one2] = &mut self.rdms;
+        gpu.stream().zero(&mut part_mut(gamma, 0, a * a))?;
+        gpu.stream().zero(&mut part_mut(gamma2, 0, a.pow(4)))?;
+        let (square, quartic) = (Block::whole(&[a * a]), Block::whole(&[a.pow(4)]));
+        for low in 0..n_roots {
+            for high in low + 1..n_roots {
+                let p = pairs[low + n_roots * high];
+                if p == 0.0 {
+                    continue;
+                }
+                rdm::trans_rdm12(
+                    gpu,
+                    sets,
+                    CiLayout::Full,
+                    &part(&roots, low * dim, dim),
+                    &part(&roots, high * dim, dim),
+                    &mut part_mut(one, 0, a * a),
+                    &mut part_mut(one2, 0, a.pow(4)),
+                    &mut self.rdm_scratch,
+                )?;
+                // P is symmetric and so are the transition RDMs: the
+                // pair and its transpose, 2 P_MN.
+                permute(
+                    gpu,
+                    2.0 * p,
+                    (&part(one, 0, a * a), &square),
+                    1.0,
+                    (&mut part_mut(gamma, 0, a * a), &square),
+                )?;
+                permute(
+                    gpu,
+                    2.0 * p,
+                    (&part(one2, 0, a.pow(4)), &quartic),
+                    1.0,
+                    (&mut part_mut(gamma2, 0, a.pow(4)), &quartic),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Writes Σ P_rs g^(rs) into the first packed vector: [`fock::build`] at the fold's γ and
+    /// Γ, then [`transition_gradient`] of its g and F^I.
+    #[track_caller]
+    fn fold_gradient(&mut self, held: &mut Held<'_>, point: &Point<'_>) -> Status {
+        let &Point {
+            manager,
+            dims,
+            basis,
+            h,
+            c,
+            n_mo: m,
+            n_core,
+            n_act: a,
+            e_core,
+            integrals,
+        } = point;
+        let count = self.count;
+        let [gamma, gamma2, _, _] = &mut self.rdms;
+        let [g, _, _] = &mut self.packed;
+        let [inactive, active, generalized, gradient] = &mut self.matrices;
+        let mut matrices = Matrices {
+            inactive: part_mut(inactive, 0, m * m),
+            active: part_mut(active, 0, m * m),
+            generalized: part_mut(generalized, 0, m * m),
+            gradient: part_mut(gradient, 0, count),
+        };
+        let end = home(&mut self.end, "nac combination's");
+        let (_, end) = fock::build(
+            manager,
+            (dims, basis),
+            held,
+            (h, c, m),
+            (n_core, a),
+            (e_core, integrals),
+            (part(gamma, 0, a * a), part(gamma2, 0, a.pow(4))),
+            (&mut self.fock_scratch, end),
+            &mut matrices,
+        )?;
+        self.end = Some(end);
+        transition_gradient(
+            held.gpu(GPU0),
+            (m, n_core),
+            &part(&matrices.inactive, 0, m * m),
+            &part(&matrices.gradient, 0, count),
+            &mut part_mut(g, 0, count),
+        )?;
+        Ok(())
+    }
+
+    /// Writes the right-hand side from the first packed vector: D^X's response added by
+    /// [`density_gradient`], or the fold's alone.
+    fn response(
+        &mut self,
+        gpu: &GpuResources,
+        point: &Point<'_>,
+        d_x: Option<Part<'_, f64>>,
+    ) -> Status {
+        let (m, n_core, a) = (point.n_mo, point.n_core, point.n_act);
+        let count = self.count;
+        let [g, rhs, diff] = &mut self.packed;
+        match &d_x {
+            Some(d) => density_gradient(
+                gpu,
+                (m, n_core, a),
+                d,
+                &part(g, 0, count),
+                diff,
+                &mut part_mut(rhs, 0, count),
+            )?,
+            None => gpu
+                .stream()
+                .copy_device(&mut part_mut(rhs, 0, count), &part(g, 0, count))?,
+        }
+        Ok(())
     }
 }
