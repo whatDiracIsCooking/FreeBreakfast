@@ -111,7 +111,7 @@ use crate::nevpt2::sc::{EnergyInputs, nearer};
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "pc::class_energies' and the kets"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn pc_effective_hamiltonian<H, I>(
@@ -169,7 +169,7 @@ where
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "pc::class_energies' and the kets"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn pc_effective_hamiltonian_with_denominator<H, I>(
@@ -189,10 +189,18 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let tenants = (host, host_info, scratch, info);
-    pc_effective(
-        gpu, counts, blocks, pairs, kets, batch, floor, None, tenants,
-    )
+    let shared = Shared {
+        gpu,
+        counts,
+        blocks,
+        batch,
+        floor,
+        host,
+        host_info,
+        scratch,
+        info,
+    };
+    pc_effective(shared, pairs, kets, None)
 }
 
 /// Runs [`pc_effective_hamiltonian_with_denominator`] over every entry,
@@ -225,7 +233,7 @@ where
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "pc::class_energies' and the span"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn pc_effective_hamiltonian_with_denominator_into<H, I>(
@@ -245,18 +253,18 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let tenants = (host, host_info, scratch, info);
-    pc_effective(
+    let shared = Shared {
         gpu,
         counts,
         blocks,
-        pairs,
-        &[],
         batch,
         floor,
-        Some(span),
-        tenants,
-    )
+        host,
+        host_info,
+        scratch,
+        info,
+    };
+    pc_effective(shared, pairs, &[], Some(span))
 }
 
 /// Returns the host doubles a PC walk's U takes over `counts`, one class's
@@ -280,30 +288,47 @@ pub fn pc_effective_hamiltonian_host(counts: &Counts) -> usize {
     Class::ALL.iter().map(d).max().unwrap_or(0).pow(2)
 }
 
-/// [`pc_effective_hamiltonian_with_denominator`]'s body, each class's U in
-/// `span` when it is given ([`pc_effective_hamiltonian_with_denominator_into`]).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "pc::class_energies' and the kets, or the span"
-)]
-#[track_caller]
-fn pc_effective<H, I, S, F>(
-    gpu: &GpuResources,
-    counts: &Counts,
-    blocks: &impl BlockSource,
-    pairs: &[Option<EnergyInputs<'_>>],
-    kets: &[pc::ClassEnergies],
+/// What every walk of one call shares: the counts, the MO blocks, the
+/// batch, the floor and the host and device scratch its walks run in.
+struct Shared<'c, B, H, I, S, F> {
+    gpu: &'c GpuResources,
+    counts: &'c Counts,
+    blocks: &'c B,
     batch: Batch,
     floor: f64,
+    host: &'c mut Option<H>,
+    host_info: &'c mut Option<I>,
+    scratch: &'c mut S,
+    info: &'c mut F,
+}
+
+/// [`pc_effective_hamiltonian_with_denominator`]'s body, each class's U in
+/// `span` when it is given ([`pc_effective_hamiltonian_with_denominator_into`]).
+#[track_caller]
+fn pc_effective<B, H, I, S, F>(
+    shared: Shared<'_, B, H, I, S, F>,
+    pairs: &[Option<EnergyInputs<'_>>],
+    kets: &[pc::ClassEnergies],
     mut span: Option<&mut [f64]>,
-    (host, host_info, scratch, info): (&mut Option<H>, &mut Option<I>, &mut S, &mut F),
 ) -> Result<(Vec<Option<pc::ClassEnergies>>, f64)>
 where
+    B: BlockSource,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
     S: DeviceSliceMut<f64>,
     F: DeviceSliceMut<i32>,
 {
+    let Shared {
+        gpu,
+        counts,
+        blocks,
+        batch,
+        floor,
+        host,
+        host_info,
+        scratch,
+        info,
+    } = shared;
     let who = "nevpt2::pc_effective_hamiltonian";
     let n = states(who, pairs)?;
     let own = omissions(who, pairs, n, kets.len())?;
@@ -433,7 +458,7 @@ where
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "pc_effective_hamiltonian's, h and the block switch for the kets"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 #[expect(
