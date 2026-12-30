@@ -1,7 +1,9 @@
-//! ζ's group k = 1 of T's third path derivative (`docs/nevpt2_cubic.md`,
-//! "A QD state": ζ's term T is its full third path derivative), on gpu0:
-//! x^Aᵀ ∂_C(∂²T/∂λ∂λ) x^B, [`xx`](super::xx)'s three blocks at the derivative
-//! integrals Ĩ^C of every coordinate C, the connection folded in.
+//! Computes ζ's group k = 1 of T's third path derivative, on gpu0
+//! (`docs/nevpt2_cubic.md`, "A QD state": ζ's term T is its full third path
+//! derivative).
+//!
+//! It is x^Aᵀ ∂_C(∂²T/∂λ∂λ) x^B, [`xx`](super::xx)'s three blocks at the
+//! derivative integrals Ĩ^C of every coordinate C, the connection folded in.
 //!
 //! **In 𝒵's eigenbasis.** With 𝒵 = V Λ Vᵀ the roots c′ = C V are
 //! orthonormal and T = ½ Σ_k λ_k ⟨c′_k|H|c′_k⟩, an average over c′ at the

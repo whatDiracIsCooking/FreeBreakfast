@@ -39,10 +39,11 @@ use super::water::{Shared, Water};
 /// root's over its determinants.
 pub const GAUGE: [u64; 2] = [40_310, 40_311];
 
-/// A carried golden's case: its document, the basis's name, the CASSCF
-/// energy it records and that energy's bar (its `tolerances.analytic`),
-/// and its coordinates' rows over the `3 n_atom` Cartesians, with their
-/// labels and irreps.
+/// Holds a carried golden's case.
+///
+/// That is its document, the basis's name, the CASSCF energy it records and
+/// that energy's bar (its `tolerances.analytic`), and its coordinates' rows
+/// over the `3 n_atom` Cartesians, with their labels and irreps.
 pub struct Golden {
     /// The case.
     pub name: String,

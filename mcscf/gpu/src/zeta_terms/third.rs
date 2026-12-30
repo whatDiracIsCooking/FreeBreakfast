@@ -1,9 +1,11 @@
-//! ζ's third share of eq. `cubic` along the path columns x^A, T's full
-//! third path derivative (`docs/nevpt2_cubic.md`, "A QD state": ζ's term
-//! T is its full third path derivative), and the covector
-//! (∂²T/∂λ∂λ)·x^A that b^A reads as ζ's Hessian share, on gpu0. The share
-//! is the sum of its four groups, each a sibling's, each dropping the core
-//! energy; this module adds and places them:
+//! Computes ζ's third share of eq. `cubic` along the path columns x^A, and
+//! the covector (∂²T/∂λ∂λ)·x^A that b^A reads as ζ's Hessian share, on gpu0.
+//!
+//! The third share is T's full third path derivative
+//! (`docs/nevpt2_cubic.md`, "A QD state": ζ's term T is its full third path
+//! derivative), and the covector is ζ's Hessian share. The share is the sum
+//! of its four groups, each a sibling's, each dropping the core energy; this
+//! module adds and places them:
 //!
 //! | k | Group | Built | Placed |
 //! |---|---|---|---|

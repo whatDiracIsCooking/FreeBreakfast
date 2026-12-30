@@ -1,10 +1,11 @@
-//! The finite-difference references (`docs/testing.md`, "Finite-difference
-//! references are generated, not recomputed"): each test file's directional
-//! differences, taken once by its generator case and committed under
-//! `tests/data/`, with the command that writes them, the card and the
-//! revision, and a guard value the checks hold the tree to, so a change to
-//! the code the differences were taken from fails the check naming the
-//! command.
+//! Holds the finite-difference references (`docs/testing.md`,
+//! "Finite-difference references are generated, not recomputed").
+//!
+//! They are each test file's directional differences, taken once by its
+//! generator case and committed under `tests/data/`, with the command that
+//! writes them, the card and the revision, and a guard value the checks hold
+//! the tree to, so a change to the code the differences were taken from
+//! fails the check naming the command.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -35,11 +36,13 @@ pub fn writing() -> bool {
     on
 }
 
-/// The command that writes `test`'s references: its generator case,
-/// `writes_the_difference_references` of the module `test` of the device
-/// binary, alone, under the `fd` profile (release's code, its debug
-/// contracts on) and [`WRITE`]. `package` is the caller's own, the crate
-/// its device binary is built in (its `CARGO_PKG_NAME`).
+/// Returns the command that writes `test`'s references.
+///
+/// It runs its generator case, `writes_the_difference_references` of the
+/// module `test` of the device binary, alone, under the `fd` profile
+/// (release's code, its debug contracts on) and [`WRITE`]. `package` is the
+/// caller's own, the crate its device binary is built in (its
+/// `CARGO_PKG_NAME`).
 pub fn command(package: &str, test: &str) -> String {
     format!(
         "{WRITE}=1 cargo test --profile fd --locked -p {package} --test device -- \
@@ -173,11 +176,12 @@ pub fn guard_each(package: &str, test: &str, reference: &Case, got: &[f64], bars
     moved_by
 }
 
-/// Each input's share x_i ∂f/∂x_i of the contracted first tangent
-/// f(x) = ⟨w, Ė(x; ẋ)⟩, the bars E's gradient, from their second tangents
-/// `plus` and `minus` along the straight lines ẋ + w and ẋ − w: ∂f/∂x is
-/// ∇³E[ẋ, w, ·], and ∇³E is symmetric, so it is a quarter of their
-/// difference.
+/// Returns each input's share x_i ∂f/∂x_i of the contracted first tangent
+/// f(x) = ⟨w, Ė(x; ẋ)⟩, the bars E's gradient.
+///
+/// The shares are taken from their second tangents `plus` and `minus` along
+/// the straight lines ẋ + w and ẋ − w: ∂f/∂x is ∇³E[ẋ, w, ·], and ∇³E is
+/// symmetric, so it is a quarter of their difference.
 #[debug_requires(
     eq!(x.len(), plus.len()) && eq!(x.len(), minus.len()),
     "a tangent an input"
@@ -273,10 +277,11 @@ impl Stale {
     }
 }
 
-/// Writes `test`'s reference file under `data` ([`path`]): `cases` by key,
-/// taken at `taken`, with
-/// the command, the card (GPU 0 as the runtime names it, the card the
-/// run used: `fb_core_gpu::device::name`) and the revision.
+/// Writes `test`'s reference file under `data` ([`path`]).
+///
+/// It holds `cases` by key, taken at `taken`, with the command, the card
+/// (GPU 0 as the runtime names it, the card the run used:
+/// `fb_core_gpu::device::name`) and the revision.
 ///
 /// # Panics
 /// If GPU 0's name cannot be read or the file cannot be written.
