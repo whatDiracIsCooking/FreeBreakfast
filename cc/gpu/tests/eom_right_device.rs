@@ -67,10 +67,10 @@
 #![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 mod common;
 
-use common::{case, dims, dress, flat, fock_blocks, misses, probes, store, turn_blocks};
+use common::{case, dims, dress, flat, fock_blocks, misses, probes, store, turn_blocks, whole};
 use fb_cc::ccsd::dress::DressPhase;
-use fb_cc::ccsd::residual::ResidualPhase;
-use fb_cc::ccsd::{OrbitalCounts, Vv};
+use fb_cc::ccsd::residual::{Operands, ResidualPhase};
+use fb_cc::ccsd::{OrbitalCounts, Share, Vv};
 use fb_cc::eom::right::RightPhase;
 use fb_core::primitives::max_abs;
 use fb_core::testing::Seeded;
@@ -221,14 +221,26 @@ fn residual(budget: &Budget<'_>, gpu: &GpuResources, ring: &ForkStream, x: &AtT)
     stream.fill(&mut out, 0xFF).unwrap();
     let staging = budget.pinned::<f64>(0, phase.staging_len());
     let staging = (phase.run_share(
-        (0, 1),
-        gpu,
-        ring,
+        Share {
+            k: 0,
+            n_gpus: 1,
+            gpu,
+            ring,
+        },
         staging,
         Vv::Host(&x.blocks[2]),
-        (&t2, &u),
-        (&g, &oo, &ov, &vo),
-        (&f_ov, &f_vo, &fp_oo, &fp_vv),
+        &Operands {
+            t2: whole(&t2),
+            u: whole(&u),
+            g: whole(&g),
+            oo: whole(&oo),
+            ov: whole(&ov),
+            vo: whole(&vo),
+            f_ov: whole(&f_ov),
+            f_vo: whole(&f_vo),
+            fp_oo: whole(&fp_oo),
+            fp_vv: whole(&fp_vv),
+        },
         &mut scratch,
         &mut out,
     ))

@@ -8,36 +8,36 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Part, PartMut, Ring, part,
-    part_mut, split_at_mut,
+    DeviceSliceMut, GpuResources, HostSlice, Part, PartMut, Ring, part, part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, contract, permute};
 
 use super::{Orbitals, ResidualPhase, Spec};
-use crate::ccsd::Vv;
+use crate::ccsd::{Share, Vv};
 
-/// The operands a task reads, each the caller's on this GPU, whole.
-struct Operands<'a> {
+/// The operands a task reads, each the caller's on this GPU, whole, in the
+/// layouts [`run_share`](ResidualPhase::run_share) states.
+pub struct Operands<'a> {
     /// `t2`.
-    t2: Part<'a, f64>,
+    pub t2: Part<'a, f64>,
     /// `u = 2 t2 − t2ᵀ`.
-    u: Part<'a, f64>,
+    pub u: Part<'a, f64>,
     /// The undressed `(ia|jb)`.
-    g: Part<'a, f64>,
+    pub g: Part<'a, f64>,
     /// `B̃_oo`.
-    oo: Part<'a, f64>,
+    pub oo: Part<'a, f64>,
     /// `B_ov`.
-    ov: Part<'a, f64>,
+    pub ov: Part<'a, f64>,
     /// `B̃_vo`.
-    vo: Part<'a, f64>,
+    pub vo: Part<'a, f64>,
     /// `F̃_ov`.
-    f_ov: Part<'a, f64>,
+    pub f_ov: Part<'a, f64>,
     /// `F̃_vo`.
-    f_vo: Part<'a, f64>,
+    pub f_vo: Part<'a, f64>,
     /// `F′_oo`.
-    fp_oo: Part<'a, f64>,
+    pub fp_oo: Part<'a, f64>,
     /// `F′_vv`.
-    fp_vv: Part<'a, f64>,
+    pub fp_vv: Part<'a, f64>,
 }
 
 /// What a task writes: its intermediates' slots of the scratch, the
@@ -62,32 +62,32 @@ struct Slots<'a> {
 }
 
 impl ResidualPhase {
-    /// Enqueue one GPU's share of the phase on `gpu`'s stream: `share` is
-    /// `(k, n)`, GPU `k` of the `n` the phase is dealt over, and its tasks
-    /// are those whose index, I ascending, is `k mod n`. Each writes its
-    /// rows I of `out`: Ŝ's, `out[(i, j, a, b)]` at
+    /// Enqueue `share` of the phase on its GPU's stream: its tasks are those
+    /// whose index, I ascending, is `share.k mod share.n_gpus`.
+    ///
+    /// Each writes its rows I of `out`: Ŝ's, `out[(i, j, a, b)]` at
     /// `b + v (a + v (j + o i))`, then the singles' residual's,
     /// `Ω_i^a` at `o² v² + a + v i`. Nothing else of `out` is written, and
     /// nothing comes down: the caller downloads each GPU's `out` and
     /// [`gather`](ResidualPhase::gather)s them.
     ///
-    /// The operands, each on this GPU, in `docs/ccsd.md`'s layouts
+    /// The operands `at`, each on this GPU, in `docs/ccsd.md`'s layouts
     /// ("Conventions", "The phases"):
     ///
-    /// - `amplitudes`: `t2` and `u = 2 t2 − t2ᵀ` (the virtual pair
-    ///   exchanged), `o × o × v × v`, `t2[i, j, a, b] = t_ij^ab`.
-    /// - `integrals`: the undressed `(ia|jb)`, `o × o × v × v` with
+    /// - `t2` and `u = 2 t2 − t2ᵀ` (the virtual pair exchanged),
+    ///   `o × o × v × v`, `t2[i, j, a, b] = t_ij^ab`.
+    /// - The undressed `(ia|jb)`, `o × o × v × v` with
     ///   `(ia|jb)` at `[i, j, a, b]`; then the slabs `B̃_oo`, `B̃_Q,ki` at
     ///   `Q + n_aux (k + o i)`; `B_ov`, `B_Q,ia` at `Q + n_aux (a + v i)`;
     ///   and `B̃_vo`, `B̃_Q,ai` at `Q + n_aux (a + v i)`.
-    /// - `fock`: `F̃_ov` (`o × v`), `F̃_vo` (`v × o`), `F′_oo = F̃_oo + Φ_oo`
+    /// - `F̃_ov` (`o × v`), `F̃_vo` (`v × o`), `F′_oo = F̃_oo + Φ_oo`
     ///   (`o × o`, `[k, j]`) and `F′_vv = F̃_vv − Φ_vv` (`v × v`, `[b, c]`),
     ///   row-major.
     ///
     /// `vv` is `B̃_vv` ([`Vv`]), `B̃_Q,ac` at `Q + n_aux (c + v a)`: on the
     /// device for a phase cut [`in_place`](ResidualPhase::in_place), read
     /// where it is; otherwise its host slab, which the share uploads into
-    /// `scratch` through `staging` on `ring`,
+    /// `scratch` through `staging` on the share's ring,
     /// forked from the GPU's stream behind what last read the rows and
     /// joined back into it before the next contraction; the host waits on
     /// one copy before it rewrites the staging, and on the last before it
@@ -100,7 +100,7 @@ impl ResidualPhase {
     /// A contraction's, a permute's or an upload's failure, or a fault a
     /// wait on the staging's copy surfaces; the staging is then leaked,
     /// since a copy of it may still run.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
         eq!(vv.len(), self.n_vir * self.n_vir * self.n_aux)
             && eq!(vv.on_device(), self.vir_width == 0),
@@ -112,47 +112,22 @@ impl ResidualPhase {
             && le!(self.out_len(), out.len()),
         "the scratch, the staging and the result hold what the phase declared"
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the phase's operands and buffers"
-    )]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
+        share: Share<'_>,
         staging: H,
         vv: Vv<'_>,
-        amplitudes: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        integrals: (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-        ),
-        fock: (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-        ),
+        at: &Operands<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
         let (v, run) = (self.n_vir, self.n_vir * self.n_aux);
-        let (k, n_gpus) = share;
-        let at = Operands {
-            t2: part(amplitudes.0, 0, amplitudes.0.len()),
-            u: part(amplitudes.1, 0, amplitudes.1.len()),
-            g: part(integrals.0, 0, integrals.0.len()),
-            oo: part(integrals.1, 0, integrals.1.len()),
-            ov: part(integrals.2, 0, integrals.2.len()),
-            vo: part(integrals.3, 0, integrals.3.len()),
-            f_ov: part(fock.0, 0, fock.0.len()),
-            f_vo: part(fock.1, 0, fock.1.len()),
-            fp_oo: part(fock.2, 0, fock.2.len()),
-            fp_vv: part(fock.3, 0, fock.3.len()),
-        };
+        let Share {
+            k,
+            n_gpus,
+            gpu,
+            ring,
+        } = share;
         let [lz, lt, lw, lx, ly, lvv, _] = self.parts();
         let (z, mut rest) = split_at_mut(scratch, lz);
         let (tk, mut rest) = split_at_mut(&mut rest, lt);
@@ -188,7 +163,7 @@ impl ResidualPhase {
                 count: nv,
             };
             let specs = self.task_specs(block, all);
-            self.singles(gpu, block, &specs, &at, &mut slots)?;
+            self.singles(gpu, block, &specs, at, &mut slots)?;
             for a0 in (0..v).step_by(nv) {
                 let na = nv.min(v - a0);
                 if !self.resident() {
@@ -212,10 +187,10 @@ impl ResidualPhase {
                     count: na,
                 };
                 let specs = self.task_specs(block, virtuals);
-                self.virtual_block(gpu, &rows, &specs, &at, &mut slots)?;
+                self.virtual_block(gpu, &rows, &specs, at, &mut slots)?;
             }
-            self.x_and_y(gpu, block.count, &specs, &at, &mut slots)?;
-            self.doubles(gpu, &specs, &at, &mut slots)?;
+            self.x_and_y(gpu, block.count, &specs, at, &mut slots)?;
+            self.doubles(gpu, &specs, at, &mut slots)?;
         }
         staging.home()
     }

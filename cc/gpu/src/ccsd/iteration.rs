@@ -30,8 +30,8 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{
-    ForkStream, GpuResources, OP_N, OP_T, PartMut, Pending, blas_extent, part, part_mut,
-    split_at_mut,
+    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, PartMut, Pending, blas_extent, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::{Scope, fan_out};
 use fb_core_gpu::{scope, turn_read};
@@ -46,6 +46,7 @@ pub use buffers::{Gpu0, OnGpu, Work, carve, carve_gpu0, energy_and_phi, fill_foc
 pub(crate) use buffers::{UP_F_OO, UP_F_OV, UP_F_VO, UP_F_VV, UP_OO, UP_OV, UP_VO, b_vv, h_mo};
 pub use cut::{Cut, DENSITY_BATCH, Phases, RESIDUAL_BLOCK, Tenants, tenants};
 
+use crate::ccsd::residual::Operands;
 use crate::ccsd::{self, Carved, Gpus, Pinned, Vector};
 
 /// gpu0, where the update runs.
@@ -304,18 +305,27 @@ impl Share<'_> {
         let b_vv = b_vv(p.held, &on.vv, self.vv);
         let stage = scope!("residual");
         let block = |i: usize| part(&on.up, at[i].0, at[i].1);
-        let staging = (p.residual).run_share(
-            (k, n),
+        let share = ccsd::Share {
+            k,
+            n_gpus: n,
             gpu,
             ring,
-            home(&mut on.h_residual)?,
-            b_vv,
-            (&x, &on.u),
-            (&on.g, &block(4), &block(7), &block(5)),
-            (&block(0), &block(1), &block(2), &block(3)),
-            &mut on.phases,
-            &mut on.out,
-        )?;
+        };
+        let at = Operands {
+            t2: x,
+            u: part(&on.u, 0, on.u.len()),
+            g: part(&on.g, 0, on.g.len()),
+            oo: block(UP_OO),
+            ov: block(UP_OV),
+            vo: block(UP_VO),
+            f_ov: block(UP_F_OV),
+            f_vo: block(UP_F_VO),
+            fp_oo: block(UP_F_OO),
+            fp_vv: block(UP_F_VV),
+        };
+        let staging = home(&mut on.h_residual)?;
+        let staging =
+            (p.residual).run_share(share, staging, b_vv, &at, &mut on.phases, &mut on.out)?;
         on.h_residual = Some(staging);
         stage.end([gpu.stream(), ring.stream()])
     }

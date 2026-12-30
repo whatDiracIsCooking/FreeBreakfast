@@ -56,7 +56,7 @@ use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::hessian::dress::FirstOrderDress;
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
-use fb_cc::ccsd::residual::ResidualPhase;
+use fb_cc::ccsd::residual::{Operands, ResidualPhase};
 use fb_cc::ccsd::{OrbitalCounts, Pinned, Share, Vv};
 use fb_cc::eom::solve::{Context, Phases, Sigma, Tenants, Work, tenants};
 use fb_core::error_handling::{Error, Result, Status};
@@ -287,6 +287,17 @@ fn largest(a: &[f64], b: &[f64]) -> f64 {
     max_abs_diff(a, b)
 }
 
+/// The store's three blocks at `B + s Bˣ`.
+fn shifted_store(case: &Case, b_x: &[Vec<f64>; 3], s: f64) -> Vec<Vec<f64>> {
+    (0..3)
+        .map(|k| {
+            (case.store[k].iter().zip(&b_x[k]))
+                .map(|(b, x)| b + s * x)
+                .collect()
+        })
+        .collect()
+}
+
 /// F = h + G at the store `at_s`, `B + s Bˣ`, and `h + s hˣ`: h the
 /// store's, `diag(ε) − G(B)`; `n_mo × n_mo` row-major.
 fn shifted_fock(case: &Case, at_s: [&[f64]; 3], h_x: &[f64], s: f64) -> Vec<f64> {
@@ -323,13 +334,7 @@ fn omega_at(case: &Case, (b_x, h_x): (&[Vec<f64>; 3], &[f64]), s: f64) -> Vec<f6
     let gpu = guard.lock().unwrap();
     let (ring, stream) = (ForkStream::new(0), gpu.stream());
     let up = |y: &[f64]| upload(&budget, 0, stream, y).unwrap();
-    let store: Vec<Vec<f64>> = (0..3)
-        .map(|k| {
-            (case.store[k].iter().zip(&b_x[k]))
-                .map(|(b, x)| b + s * x)
-                .collect()
-        })
-        .collect();
+    let store = shifted_store(case, b_x, s);
     let at_s = [&store[0][..], &store[1][..], &store[2][..]];
     let orbitals = OrbitalCounts {
         n_frz: f,
@@ -364,14 +369,26 @@ fn omega_at(case: &Case, (b_x, h_x): (&[Vec<f64>; 3], &[f64]), s: f64) -> Vec<f6
     let staging = budget.pinned::<f64>(0, residual.staging_len());
     drop(
         (residual.run_share(
-            (0, 1),
-            &gpu,
-            &ring,
+            Share {
+                k: 0,
+                n_gpus: 1,
+                gpu: &gpu,
+                ring: &ring,
+            },
             staging,
             Vv::Host(vv),
-            (&d_t2, &d_u),
-            (&d_g, &d_oo, &d_ov, &d_vo),
-            (&d_f_ov, &d_f_vo, &d_fp_oo, &d_fp_vv),
+            &Operands {
+                t2: common::whole(&d_t2),
+                u: common::whole(&d_u),
+                g: common::whole(&d_g),
+                oo: common::whole(&d_oo),
+                ov: common::whole(&d_ov),
+                vo: common::whole(&d_vo),
+                f_ov: common::whole(&d_f_ov),
+                f_vo: common::whole(&d_f_vo),
+                fp_oo: common::whole(&d_fp_oo),
+                fp_vv: common::whole(&d_fp_vv),
+            },
             &mut scratch,
             &mut out,
         ))
