@@ -9,7 +9,7 @@ use fb_core_gpu::device::{
 };
 
 use super::super::held::{Held, HeldField};
-use super::super::matrices::{dyall_back, matrix_bars, metric_back};
+use super::super::matrices::{Basis, MetricBack, dyall_back, matrix_bars, metric_back};
 use super::super::one_class::Ket;
 use super::super::span::{span_at, span_bar};
 use crate::class::{Class, n1, sizes};
@@ -267,7 +267,15 @@ where
         };
         gpu.gemm(OP_N, OP_N, di, mi, mi, 1.0, &u, di, &mgg, mi, 0.0, z, di)?;
         gpu.gemm(OP_N, OP_T, di, di, mi, 1.0, &*z, di, &u, di, 0.0, k_bar, di)?;
-        matrix_bars(gpu, class, (u, d, m, n1), (t_bar, t1_bar), s_bar, s1_bar)?;
+        matrix_bars(
+            gpu,
+            class,
+            Basis { u, d, m, n1 },
+            t_bar,
+            t1_bar,
+            s_bar,
+            s1_bar,
+        )?;
         gpu.gemm(
             OP_N, OP_N, di, mi, mi, 1.0, &u, di, &mgg_delta, mi, 0.0, z, di,
         )?;
@@ -313,26 +321,21 @@ where
             work,
         } = carve;
         fb_recipes::symmetrize(gpu, d, (0.5, fb_recipes::Parity::Symmetric), &*k_bar, sym)?;
-        dyall_back(
-            gpu,
-            class,
-            n,
-            part(&*sym, 0, d * d),
-            (built, lens),
-            made_bar,
-        )?;
+        let k_sym = part(&*sym, 0, d * d);
+        dyall_back(gpu, class, n, k_sym, built, lens, made_bar)?;
         fb_recipes::symmetrize(gpu, d, (0.5, fb_recipes::Parity::Symmetric), &*s_bar, sym)?;
-        metric_back(
+        let back = MetricBack {
             gpu,
             class,
             n,
             inputs,
-            (part(&*sym, 0, d * d), part(&*s1_bar, 0, d * n1)),
-            (built, made, lens),
-            made_bar,
-            bars,
-            (z, work),
-        )?;
+            sym: part(&*sym, 0, d * d),
+            s1_bar: part(&*s1_bar, 0, d * n1),
+            built,
+            made,
+            lens,
+        };
+        metric_back(&back, made_bar, bars, z, work)?;
         builds_adjoint(gpu, n, inputs, built, made, lens, made_bar, bars, work)
     }
 
@@ -368,7 +371,15 @@ where
         for (b, bra) in self.ket.bras.iter().enumerate() {
             let tb_bar = part(&of.b_t_bar, b * d * d, d * m);
             let t1b_bar = part(&of.b_t1_bar, b * d * n1, n1 * m);
-            matrix_bars(gpu, class, (u, d, m, n1), (tb_bar, t1b_bar), s_bar, s1_bar)?;
+            matrix_bars(
+                gpu,
+                class,
+                Basis { u, d, m, n1 },
+                tb_bar,
+                t1b_bar,
+                s_bar,
+                s1_bar,
+            )?;
             let tmade = part(&self.b_made, b * tmade_len, tmade_len);
             let sb = s * nbra + b;
             let mut tmade_bar = part_mut(b_made_bar, sb * tmade_len, tmade_len);
@@ -390,17 +401,18 @@ where
                 e_core: &mut *bars.e_core,
                 e_virt: &mut *bars.e_virt,
             };
-            metric_back(
+            let back = MetricBack {
                 gpu,
                 class,
                 n,
-                bra.inputs,
-                (part(&*s_bar, 0, d * d), part(&*s1_bar, 0, d * n1)),
-                (tbuilt, tmade, tlens),
-                &mut tmade_bar,
-                &mut of_pair,
-                (&mut *z, &mut *work),
-            )?;
+                inputs: bra.inputs,
+                sym: part(&*s_bar, 0, d * d),
+                s1_bar: part(&*s1_bar, 0, d * n1),
+                built: tbuilt,
+                made: tmade,
+                lens: tlens,
+            };
+            metric_back(&back, &mut tmade_bar, &mut of_pair, &mut *z, &mut *work)?;
             builds_adjoint(
                 gpu,
                 n,

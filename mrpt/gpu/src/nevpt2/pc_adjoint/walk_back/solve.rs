@@ -9,7 +9,7 @@ use fb_core_gpu::device::{
 };
 
 use super::super::held::{Held, HeldField, Report};
-use super::super::matrices::rebuilt;
+use super::super::matrices::{Rebuilt, rebuilt};
 use crate::class::Class;
 use crate::intermediates::Intermediate;
 use crate::nevpt2::pc::{Solved, Walk, dispatch, u_at};
@@ -140,14 +140,12 @@ impl<'m, G: Fn(Intermediate) -> Part<'m, f64>> FixedT<'_, G> {
         let (s, s1) = if let Some(x) = self.mats {
             (part(x, 0, d2), part(x, 2 * d2, d * n1))
         } else {
-            rebuilt(
-                walk,
-                class,
-                get,
-                (&mut s_own, &mut k_own, &mut s1_own),
-                (&mut raw_s, &mut raw_k),
-                &mut work,
-            )?;
+            let into = Rebuilt {
+                s: &mut s_own,
+                k: &mut k_own,
+                s1: &mut s1_own,
+            };
+            rebuilt(walk, class, get, into, &mut raw_s, &mut raw_k, &mut work)?;
             (part(&s_own, 0, d2), part(&s1_own, 0, d * n1))
         };
         let mut t = part_mut(t, 0, d * m);

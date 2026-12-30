@@ -28,7 +28,7 @@ use fb_core_gpu::device::{
 };
 
 use super::held::{Held, HeldField};
-use super::matrices::rebuilt;
+use super::matrices::{Rebuilt, rebuilt};
 use crate::class::{Class, n1, sizes};
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
@@ -77,14 +77,12 @@ where
     let (s, k, s1) = if let Some(x) = mats {
         (part(x, 0, d2), part(x, d2, d2), part(x, 2 * d2, d * n1))
     } else {
-        rebuilt(
-            walk,
-            class,
-            get,
-            (&mut s_own, &mut k_own, &mut s1_own),
-            (&mut *z, &mut *kb),
-            &mut work,
-        )?;
+        let into = Rebuilt {
+            s: &mut s_own,
+            k: &mut k_own,
+            s1: &mut s1_own,
+        };
+        rebuilt(walk, class, get, into, &mut *z, &mut *kb, &mut work)?;
         (
             part(&s_own, 0, d2),
             part(&k_own, 0, d2),
