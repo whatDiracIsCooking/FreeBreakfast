@@ -60,7 +60,8 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 
 use self::lifts::{Lengths, LiftTenants, Lifts, lift_extents};
-use super::walk_parts::{in_dispatch, sijrs_at_trace};
+use super::multipliers::Dotted;
+use super::walk_parts::{SijrsLine, in_dispatch, sijrs_at_trace};
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::{Held, HeldField, matrices_len, transition_matrices_len};
@@ -331,14 +332,16 @@ where
             point.ket(&along, j, &mut onto, &mut tenants, &mut transition)?;
         }
         if walked(Class::Sijrs, counts) {
+            let line = SijrsLine::new(counts, blocks, dot_blocks, batch, frozen, trace);
             sijrs_at_trace(
                 gpu,
-                counts,
-                (blocks, &pairs[0]),
-                (dot_blocks, &dot_entries[0]),
-                (batch, trace),
+                &line,
+                Dotted {
+                    at: &pairs[0],
+                    dot: &dot_entries[0],
+                },
                 &mut joined(&mut onto.set[0], None),
-                (&mut *onto.lambda, frozen),
+                &mut *onto.lambda,
                 tenants.host,
                 &mut tenants.work,
             )?;

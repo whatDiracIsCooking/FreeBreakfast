@@ -42,8 +42,9 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
+use super::multipliers::Dotted;
 use super::pc::NO_LIFT;
-use super::walk_parts::{in_dispatch, sijrs_at_trace};
+use super::walk_parts::{SijrsLine, in_dispatch, sijrs_at_trace};
 use crate::class;
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
@@ -287,14 +288,16 @@ where
             .map_err(|e| e.with_context(UNIFORM_WHO))?;
         }
         if walked(Class::Sijrs, counts) {
+            let line = SijrsLine::new(counts, blocks, dot_blocks, batch, frozen, trace);
             sijrs_at_trace(
                 gpu,
-                counts,
-                (blocks, &pairs[0]),
-                (dot_blocks, &dot_entries[0]),
-                (batch, trace),
+                &line,
+                Dotted {
+                    at: &pairs[0],
+                    dot: &dot_entries[0],
+                },
                 &mut joined(&mut set[0], None),
-                (&mut *lambda, frozen),
+                &mut *lambda,
                 host,
                 &mut work,
             )?;

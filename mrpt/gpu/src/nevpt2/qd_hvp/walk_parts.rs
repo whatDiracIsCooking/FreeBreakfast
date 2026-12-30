@@ -9,6 +9,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::scope;
 
+use super::multipliers::Dotted;
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::sc::{ClassEnergy, EnergyInputs};
@@ -142,32 +143,70 @@ pub(in crate::nevpt2) fn pair_rungs_into<
     Ok(())
 }
 
-/// Sijrs's share of a pair walk's product along `along`, its blocks' and
-/// the first entry's tangents (the module's "The walk"): Sijrs reads no
+/// What [`sijrs_at_trace`] reads beside the first entry: the point's
+/// blocks, their tangents along the direction and the weight.
+pub(super) struct SijrsLine<'a, S, D> {
+    counts: &'a Counts,
+    blocks: &'a MoBlocks<S>,
+    dot_blocks: &'a MoBlocks<D>,
+    batch: Batch,
+    frozen: usize,
+    trace: f64,
+}
+
+impl<'a, S, D> SijrsLine<'a, S, D> {
+    /// The line through `blocks` along `dot_blocks` at the weight `trace`,
+    /// tr W.
+    pub(super) fn new(
+        counts: &'a Counts,
+        blocks: &'a MoBlocks<S>,
+        dot_blocks: &'a MoBlocks<D>,
+        batch: Batch,
+        frozen: usize,
+        trace: f64,
+    ) -> Self {
+        Self {
+            counts,
+            blocks,
+            dot_blocks,
+            batch,
+            frozen,
+            trace,
+        }
+    }
+}
+
+/// Sijrs's share of a pair walk's product along `line`, its blocks' and
+/// the first `entry`'s tangents (the module's "The walk"): Sijrs reads no
 /// RDM, so its bars are the one-state product's at weight `trace`, tr W,
 /// onto `on` and Λ. Along Ḃ at fixed ε by the shifted passes, exact by
 /// degree; along ε̇ analytically, at `trace` ε̇. `work` holds
 /// [`crate::nevpt2::sc_hvp::hvp_scratch`]'s for Sijrs. It returns Sijrs's energy at
-/// `inputs`, as the forward's.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the point, the line, the weight and the reverse's"
-)]
+/// the point's entry, as the forward's.
 #[track_caller]
 pub(super) fn sijrs_at_trace<
+    S: DeviceSlice<f64>,
     D: DeviceSlice<f64>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 >(
     gpu: &GpuResources,
-    counts: &Counts,
-    (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
-    along: (&MoBlocks<D>, &EnergyInputs<'_>),
-    (batch, trace): (Batch, f64),
+    line: &SijrsLine<'_, S, D>,
+    entry: Dotted<&EnergyInputs<'_>>,
     on: &mut EnergyBars<'_>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
+    lambda: &mut impl DeviceSliceMut<f64>,
     host: &mut Option<H>,
     work: &mut PartMut<'_, f64>,
 ) -> Result<ClassEnergy> {
+    let &SijrsLine {
+        counts,
+        blocks,
+        dot_blocks,
+        batch,
+        frozen,
+        trace,
+    } = line;
+    let Dotted { at: inputs, dot } = entry;
+    let along = (dot_blocks, dot);
     let _sijrs = scope!("sijrs");
     let lens = shifted_lens(counts);
     if let Some(s) = line_step(gpu, (blocks, inputs), along, true, host, work)? {
