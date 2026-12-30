@@ -91,7 +91,7 @@ pub(super) fn solve<'a: 'r, 'r, 'l>(
     held: &mut Held<'_>,
     mut reference: Reference<'_, 'r, 'r, 'a>,
     mut walk: Walk<'_, 'l>,
-    solve: Solve<'_, '_, '_>,
+    mut solve: Solve<'_, '_, '_>,
     of: State<'_, '_, 'l>,
 ) -> Result<Option<QdAdjoint<()>>> {
     let (at, k, dynamic) = (of.at, of.k, of.dynamic);
@@ -105,18 +105,8 @@ pub(super) fn solve<'a: 'r, 'r, 'l>(
     let gaps = of.edge.map(refused).transpose()?;
     let (w, heff_gap) = state(eigenvalues, eigenvectors, k)?;
     if let Some((roots, space)) = dynamic.as_mut() {
-        roots.solve(
-            (reference.manager, (reference.dims, reference.basis)),
-            held,
-            (
-                (reference.c, reference.h),
-                (ci.strings, &ci.vectors),
-                *space,
-            ),
-            solve.relaxed,
-            (solve.diagonal, solve.tolerance),
-            &mut out.residuals,
-        )?;
+        let to = solve.reborrow();
+        roots.solve(held, &reference, *space, to, &mut out.residuals)?;
     }
     let dynamic = dynamic.as_ref().map(|(roots, _)| roots.dynamic(energies));
     let n = weights.len();

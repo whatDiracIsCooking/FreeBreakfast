@@ -39,13 +39,40 @@ impl Carved<'_> {
             let _solve = scope!(info, "the roots' Z-vectors");
             let r = g.reads.casscf.weights().len();
             let mut residuals: Vec<f64> = (0..r).map(|_| 0.0).collect();
-            let space = ((g.nc, g.a), (at.e_core, at.into));
+            let b_at = match g.uniform {
+                true => BRead::from(&mut self.b_end),
+                false => BRead::from(at.integrals.1),
+            };
             roots.solve(
-                (g.reads.manager, (&shared.dims.eri, &shared.basis)),
                 held,
-                ((g.c, g.reads.h), (at.strings, &g.vectors), space),
-                relaxed,
-                (at.diagonal, g.tolerance),
+                &Reference {
+                    manager: g.reads.manager,
+                    dims: &shared.dims.eri,
+                    basis: &shared.basis,
+                    c: g.c,
+                    h: g.reads.h,
+                    h_mo: at.integrals.0,
+                    b: b_at,
+                    ci: Ci {
+                        strings: at.strings,
+                        vectors: g.vectors,
+                        parity: Parity::None,
+                    },
+                    weights: g.reads.casscf.weights(),
+                    energies: g.reads.casscf.energies(),
+                },
+                crate::steps::nevpt2::response::dynamic::Active {
+                    n_core: g.nc,
+                    n_act: g.a,
+                    integrals: (at.e_core, at.into),
+                },
+                Solve {
+                    relaxed,
+                    diagonal: at.diagonal,
+                    tolerance: g.tolerance,
+                    start: None,
+                    dynamic: None,
+                },
                 &mut residuals,
             )?;
             let worst = residuals.iter().fold(0.0_f64, |m, v| m.max(*v));

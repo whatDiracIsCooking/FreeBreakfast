@@ -11,23 +11,21 @@
 //! it (folded, h_PQ's transposed solve carries theirs); in a
 //! module of its own beside the step, and what the step keeps, [`kept`].
 
-use fb_basis::BasisSet;
 use fb_ci::rdm;
 use fb_ci::sigma::Layout as CiLayout;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Dynamic;
 
 pub(super) mod kept;
 
+use super::qd::roles::{Reference, Solve};
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
@@ -121,21 +119,30 @@ pub(in crate::steps::nevpt2) struct Roots<'a> {
     theta: PinnedScratch<'a, f64>,
 }
 
+/// The point's active space as the roots' Fock builds take it.
+#[derive(Clone, Copy)]
+pub(in crate::steps::nevpt2) struct Active<'i> {
+    /// The core and the active orbitals' counts.
+    pub(in crate::steps::nevpt2) n_core: usize,
+    pub(in crate::steps::nevpt2) n_act: usize,
+    /// E_core and the manager's active-space integrals.
+    pub(in crate::steps::nevpt2) integrals: (f64, &'i ActiveSpaceInto<'i>),
+}
+
 /// A QD state's dynamic weights as `qd::solve` takes them: the carved
-/// [`Roots`], and the point's space (core, active) and active-space
-/// integrals (E_core and the manager's `ActiveSpaceInto`).
-pub(super) type Weighted<'a, 'i> = (Roots<'a>, ((usize, usize), (f64, &'i ActiveSpaceInto<'i>)));
+/// [`Roots`], and the point's active space.
+pub(super) type Weighted<'a, 'i> = (Roots<'a>, Active<'i>);
 
 impl Roots<'_> {
     /// G, then every root's Z-vector: root r's g_r at its own RDMs over
-    /// `strings` from `vectors`, every root's full layout side by side
-    /// (`rdm12` at e_r, then [`fock::build`] at the CASSCF's `c` and the
-    /// core Hamiltonian `h`, both on gpu0, over `space`'s core and active
-    /// orbitals and its active-space integrals), then
-    /// [`dynamic_response::Tenants::solve`] on `relaxed` at G, which probes
-    /// H̃ first, H's diagonal over the pairs `diagonal`, each to
-    /// `tolerance`; each solve's true residual into `residuals`, in the
-    /// roots' order.
+    /// the reference `at`'s strings from its roots' vectors, every root's
+    /// full layout side by side (`rdm12` at e_r, then [`fock::build`] at
+    /// the CASSCF's orbitals and the core Hamiltonian, both on gpu0, over
+    /// `space`'s core and active orbitals and its active-space integrals),
+    /// then [`dynamic_response::Tenants::solve`] on `to`'s H̃ at G, which
+    /// probes H̃ first, H's diagonal over the pairs `to`'s, each to its
+    /// tolerance; each solve's true residual into `residuals`, in the
+    /// roots' order. Of `to` its start and its roots' term are not read.
     ///
     /// # Errors
     /// `rdm12`'s, [`fock::build`]'s, a copy's enqueue failure, and
@@ -145,24 +152,18 @@ impl Roots<'_> {
     /// # Panics
     /// If an earlier call failed partway, which took the energy's host end
     /// with it.
-    #[expect(
-        clippy::type_complexity,
-        reason = "its callers are outside this file group"
-    )]
     pub(in crate::steps::nevpt2) fn solve(
         &mut self,
-        (manager, (dims, basis)): (&EriManager, (&EriDims, &BasisSet)),
         held: &mut Held<'_>,
-        ((c, h), (strings, vectors), space): (
-            (Part<'_, f64>, Part<'_, f64>),
-            ((&DeviceStringSet, &DeviceStringSet), &Part<'_, f64>),
-            ((usize, usize), (f64, &ActiveSpaceInto<'_>)),
-        ),
-        relaxed: &mut RelaxedHessian<'_, '_>,
-        (diagonal, tolerance): (&[f64], f64),
+        at: &Reference<'_, '_, '_, '_>,
+        space: Active<'_>,
+        to: Solve<'_, '_, '_>,
         residuals: &mut [f64],
     ) -> Status {
-        let ((n_core, a), integrals) = space;
+        let (manager, dims, basis) = (at.manager, at.dims, at.basis);
+        let ((c, h), (strings, vectors)) = ((at.c, at.h), (at.ci.strings, &at.ci.vectors));
+        let (relaxed, diagonal, tolerance) = (to.relaxed, to.diagonal, to.tolerance);
+        let ((n_core, a), integrals) = ((space.n_core, space.n_act), space.integrals);
         let (roots, n) = (residuals.len(), dims.n_ao);
         let count = self.gradients.len() / roots;
         let [inactive, active, generalized, gradient] = &mut self.matrices;
