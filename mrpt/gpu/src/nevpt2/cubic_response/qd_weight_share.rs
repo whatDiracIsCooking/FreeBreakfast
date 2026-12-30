@@ -91,7 +91,7 @@ pub struct Moving<'a> {
 #[debug_requires(eq!(b_dot.len(), b_mo.len()), "[B, K(Z)] is B's size")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "rho_share's, the shares, the weights' and the multipliers"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::disallowed_macros,
