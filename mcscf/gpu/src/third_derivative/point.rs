@@ -8,10 +8,10 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
 use super::terms::{
-    add, fock_add, h_add, occupied_block, pair_transform, right_transform, set_hamiltonian,
+    Fold, add, fock_add, h_add, occupied_block, pair_transform, right_transform, set_hamiltonian,
     symmetric_block,
 };
-use super::{GPU0, Tenants, ThirdDerivative};
+use super::{Device, GPU0, Tenants, ThirdDerivative};
 use crate::{OP_N, RIGHT, as_i32, home};
 
 impl ThirdDerivative<'_, '_> {
@@ -31,17 +31,36 @@ impl ThirdDerivative<'_, '_> {
             h_ham,
             ..
         } = &mut *self.t;
-        tenants!(
-            device,
-            [
-                one, two_w, roots_t, _half, h_mo, l_mo, p0, gamma0, gamma_z, d0, d_z, k_z, h_k_z,
-                _d_zp, _theta_z, rot_z, l_k_z, p_k_z, y0, y_b, m1, m_z, c1, c_z, _ky, _xm, _hky,
-                _hx, _m_n, _m_y, _t1, _t2, _t3, _t4, _lky, _lx, _pky, _ps, _yc, _ya, _gamma_y,
-                _gamma_a, ints, _d_y, _d_a, _dyp, _rot_y, _rot_yz, _c_y, _c_n, w1, _w2, _v_dy,
-                _v_dz, _g_d, _ov, _ctv, _dtv, _ctm, _theta_y, _x_theta, _g1, _g2, work, wx, hw,
-                _minus,
-            ]
-        );
+        let Device {
+            one,
+            two_w,
+            roots: roots_t,
+            h_mo,
+            l: l_mo,
+            p0,
+            gamma0,
+            gamma_z,
+            d0,
+            d_z,
+            k_z,
+            h_k_z,
+            rot_z,
+            l_k_z,
+            p_k_z,
+            y0,
+            y_b,
+            m1,
+            m_z,
+            c1,
+            c_z,
+            ints,
+            w1,
+            work,
+            wx,
+            hw,
+            ..
+        } = device;
+        let mut fold = Fold { ints, ham: h_ham };
         let (l_at, h_at) = if shifted {
             (&*wx, &*hw)
         } else {
@@ -58,7 +77,7 @@ impl ThirdDerivative<'_, '_> {
         // 2. H, for the base sigma.
         io = turn_read!(gpu.stream().download(io, h_at)?)?;
         occupied_block(&io[..m * m], m, o, h_oo);
-        io = set_hamiltonian(gpu, &s, h_oo, &[(&*p0, &*p0)], ints, h_ham, io, sigma0)?;
+        io = set_hamiltonian(gpu, &s, h_oo, &[(&*p0, &*p0)], &mut fold, io, sigma0)?;
 
         // 3. h K_z, L K_z and P(K_z).
         gpu.gemm(
@@ -101,8 +120,7 @@ impl ThirdDerivative<'_, '_> {
             &s,
             h_oo,
             &[(&*p_k_z, &*p0), (&*p0, &*p_k_z)],
-            ints,
-            h_ham,
+            &mut fold,
             io,
             sigma_z,
         )?;

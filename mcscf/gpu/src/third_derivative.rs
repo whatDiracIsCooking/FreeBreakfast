@@ -96,17 +96,10 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::congruence;
 
-use self::terms::{densities, unpack};
+use self::terms::{Average, Occupied, Overlaps, RdmScratch, Unpacked, densities, unpack};
 use crate::orbital_pairs::Pairs;
 use crate::zvector::rotating_pairs;
-use crate::{OP_N, OP_T, home};
-
-/// Every device tenant, by [`DEVICE`]'s name, as mutable borrows.
-macro_rules! tenants {
-    ($t:expr, [$($name:ident),* $(,)?]) => {
-        let [$($name),*] = $t.each_mut();
-    };
-}
+use crate::{OP_N, OP_T, as_i32, home};
 
 mod columns;
 mod integral_derivative;
@@ -170,6 +163,45 @@ impl Shape {
     fn o(&self) -> usize {
         self.nc + self.a
     }
+
+    /// The extents the BLAS takes, each within [`ThirdDerivative::new`]'s
+    /// contracts' i32.
+    fn extents(&self) -> Result<Extents> {
+        let (m, o, q) = (as_i32(self.m)?, as_i32(self.o())?, as_i32(self.q)?);
+        let (l, r) = (as_i32(self.l)?, as_i32(self.r)?);
+        Ok(Extents {
+            m,
+            o,
+            q,
+            l,
+            r,
+            oo: as_i32(self.o() * self.o())?,
+        })
+    }
+}
+
+/// A [`Shape`]'s `n_mo`, `n_occ`, `n_aux`, L, R and `n_occ²` as the BLAS
+/// takes them.
+#[derive(Clone, Copy)]
+struct Extents {
+    m: i32,
+    o: i32,
+    q: i32,
+    l: i32,
+    r: i32,
+    oo: i32,
+}
+
+/// A column's layout: the shape, the orbital pairs, and the Θ slots the
+/// operator's [`Rotations`] makes parameters at the weights.
+#[derive(Clone, Copy)]
+struct Column<'w> {
+    shape: Shape,
+    pairs: Pairs,
+    slots: Rotations,
+    weights: &'w [f64],
+    /// Θ's slots.
+    rotations: usize,
 }
 
 /// The operator's tenants of the caller's step scratch, all on gpu0 (the
@@ -189,20 +221,38 @@ pub struct Spans {
     h_ham: Span<f64>,
 }
 
-/// The device tenants, by name, and their lengths' kinds: `m²`, `q m o`
-/// (L X), `q o²` (a pair tensor or a Y), `o⁴`, `o²`, `L R` (a block of
-/// roots), `R²`, and the odd ones; `wx` is a coordinate's W̃
-/// ([`ThirdDerivative::apply_integrals`]), or L ± W̃ with `hw` h ± h̃ and
-/// `minus` the lower covector ([`ThirdDerivative::apply_integrals_along`]).
-const DEVICE: [&str; 67] = [
+/// The device tenants by name, as [`DEVICE`] and as [`Device`]'s fields.
+macro_rules! device {
+    ($($name:ident),* $(,)?) => {
+        /// The device tenants, by name, and their lengths' kinds: `m²`, `q m o`
+        /// (L X), `q o²` (a pair tensor or a Y), `o⁴`, `o²`, `L R` (a block of
+        /// roots), `R²`, and the odd ones; `wx` is a coordinate's W̃
+        /// ([`ThirdDerivative::apply_integrals`]), or L ± W̃ with `hw` h ± h̃ and
+        /// `minus` the lower covector ([`ThirdDerivative::apply_integrals_along`]).
+        const DEVICE: [&str; 67] = [$(stringify!($name)),*];
+
+        /// One value a device tenant, each under its name in [`DEVICE`].
+        struct Device<T> {
+            $($name: T),*
+        }
+
+        impl<T> Device<T> {
+            /// `values`, in [`DEVICE`]'s order, each under its name.
+            fn named(values: [T; DEVICE.len()]) -> Self {
+                let [$($name),*] = values;
+                Self { $($name),* }
+            }
+        }
+    };
+}
+
+device![
     // At the point and along z.
-    "one", "two_w", "roots", "half", "h_mo", "l", "p0", "gamma0", "gamma_z", "d0", "d_z", "k_z",
-    "h_k_z", "d_zp", "theta_z", "rot_z", "l_k_z", "p_k_z", "y0", "y_b", "m1", "m_z", "c1", "c_z",
-    // One column's.
-    "ky", "xm", "hky", "hx", "m_n", "m_y", "t1", "t2", "t3", "t4", "lky", "lx", "pky", "ps", "yc",
-    "ya", "gamma_y", "gamma_a", "ints", "d_y", "d_a", "dyp", "rot_y", "rot_yz", "c_y", "c_n", "w1",
-    "w2", "v_dy", "v_dz", "g_d", "ov", "ctv", "dtv", "ctm", "theta_y", "x_theta", "g1", "g2",
-    "work", "wx", "hw", "minus",
+    one, two_w, roots, half, h_mo, l, p0, gamma0, gamma_z, d0, d_z, k_z, h_k_z, d_zp, theta_z,
+    rot_z, l_k_z, p_k_z, y0, y_b, m1, m_z, c1, c_z, // One column's.
+    ky, xm, hky, hx, m_n, m_y, t1, t2, t3, t4, lky, lx, pky, ps, yc, ya, gamma_y, gamma_a, ints,
+    d_y, d_a, dyp, rot_y, rot_yz, c_y, c_n, w1, w2, v_dy, v_dz, g_d, ov, ctv, dtv, ctm, theta_y,
+    x_theta, g1, g2, work, wx, hw, minus,
 ];
 
 /// Each of [`DEVICE`]'s lengths at `s`, `sigma` the scratch a sigma's
@@ -317,7 +367,7 @@ impl Spans {
                 s1.carve(scratch, GPU0),
                 s2.carve(scratch, GPU0),
             ],
-            device: self.device.map(|span| scratch.device(GPU0, span)),
+            device: Device::named(self.device.map(|span| scratch.device(GPU0, span))),
             h_io: Some(scratch.pinned(GPU0, self.h_io)),
             h_acc: scratch.pinned(GPU0, self.h_acc),
             h_raw: scratch.pinned(GPU0, self.h_raw),
@@ -332,7 +382,7 @@ pub struct Tenants<'a> {
     shape: Shape,
     /// H at the point, H′ along z, and the column's.
     sigmas: [Sigma<'a>; 3],
-    device: [DeviceScratch<'a, f64>; DEVICE.len()],
+    device: Device<DeviceScratch<'a, f64>>,
     /// The end every copy takes and gives back.
     h_io: Option<PinnedScratch<'a, f64>>,
     h_acc: PinnedScratch<'a, f64>,
@@ -404,7 +454,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's transform, the point, the CI's sets and roots, z and the tenants"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     pub fn new(
@@ -480,11 +530,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's transform, the point, the CI's sets and roots, z and the tenants"
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the point's quantities, step by step"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     pub fn with_rotations(
@@ -502,7 +548,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         let pairs = Pairs::new(s.m, s.nc, s.a)?;
         let slots = rotations;
         let rotations = slots.slots(weights);
-        let (n, m, q, r) = (s.n, s.m, s.q, s.r);
+        let (m, q) = (s.m, s.q);
         let mut io = home(&mut t.h_io, "operator's");
 
         // 1. L, `(Q, p, r)` at `Q + n_aux (p + n_mo r)`, up to gpu0.
@@ -515,89 +561,6 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             (None, &mut io[..q * m * m]),
         )?;
         let gpu: &GpuResources = held.gpu(GPU0);
-        let Tenants {
-            device,
-            h_acc,
-            h_raw,
-            ..
-        } = &mut *t;
-        tenants!(
-            device,
-            [
-                one, two_w, roots_t, half, h_mo, l_mo, _p0, gamma0, gamma_z, d0, d_z, k_z, _h_k_z,
-                d_zp, theta_z, rot_z, _l_k_z, _p_k_z, _y0, _y_b, _m1, _m_z, _c1, _c_z, _ky, _xm,
-                _hky, _hx, _m_n, _m_y, _t1, _t2, _t3, _t4, _lky, _lx, _pky, _ps, _yc, _ya,
-                _gamma_y, _gamma_a, _ints, _d_y, _d_a, _dyp, _rot_y, _rot_yz, _c_y, _c_n, _w1, _w2,
-                _v_dy, _v_dz, _g_d, ov, ctv, dtv, _ctm, _theta_y, _x_theta, g1, g2, work, _wx, _hw,
-                _minus,
-            ]
-        );
-        let sets = (alpha, beta);
-        io = turn_read!(gpu.stream().upload(l_mo, io)?)?;
-
-        // 2. The roots, 2 w and 1; h in the MO basis.
-        gpu.stream().copy_device(roots_t, &roots)?;
-        io[..r]
-            .iter_mut()
-            .zip(weights)
-            .for_each(|(x, w)| *x = 2.0 * w);
-        io = turn_read!(gpu.stream().upload(two_w, io)?)?;
-        io[0] = 1.0;
-        io = turn_read!(gpu.stream().upload(one, io)?)?;
-        congruence(
-            gpu,
-            (m, n, n, m),
-            (OP_T, &c),
-            &h,
-            (OP_N, &c),
-            (1.0, 0.0),
-            half,
-            h_mo,
-        )?;
-
-        // 3. z: κ_z, d_z off the roots, Θ_z and A_z c.
-        io = unpack(
-            gpu,
-            &s,
-            (&pairs, slots, weights),
-            &*roots_t,
-            &z,
-            (&mut *k_z, &mut *d_zp, &mut *theta_z, &mut *rot_z),
-            (&mut *ov, &mut *ctv, &mut *dtv),
-            io,
-        )?;
-
-        // 4. The averaged densities, half the symmetric transition RDMs of
-        //    c with itself, and A_z c's.
-        let dev = (&mut *g1, &mut *g2, &mut *work, &mut *ov);
-        let host = (&mut **h_acc, &mut **h_raw);
-        io = densities(
-            gpu,
-            sets,
-            &s,
-            weights,
-            &[(&*roots_t, &*roots_t)],
-            0.5,
-            dev,
-            host,
-            io,
-            (&mut *d0, &mut *gamma0),
-        )?;
-        let dev = (&mut *g1, &mut *g2, &mut *work, &mut *ov);
-        let host = (&mut **h_acc, &mut **h_raw);
-        io = densities(
-            gpu,
-            sets,
-            &s,
-            weights,
-            &[(&*roots_t, &*rot_z)],
-            1.0,
-            dev,
-            host,
-            io,
-            (&mut *d_z, &mut *gamma_z),
-        )?;
-        t.h_io = Some(io);
         let mut op = ThirdDerivative {
             t,
             pairs,
@@ -606,9 +569,163 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
             slots,
             rotations,
         };
+        io = turn_read!(gpu.stream().upload(&mut op.t.device.l, io)?)?;
+        // 2. The roots, 2 w and 1; h in the MO basis.
+        io = op.roots_and_h(gpu, &c, &h, &roots, io)?;
+        // 3. z: κ_z, d_z off the roots, Θ_z and A_z c.
+        io = op.along(gpu, &z, io)?;
+        // 4. The averaged densities, half the symmetric transition RDMs of
+        //    c with itself, and A_z c's.
+        io = op.averaged_densities(gpu, io)?;
+        op.t.h_io = Some(io);
         // 5. What the integrals move, at the point's.
         op.integrals(held, false)?;
         Ok(op)
+    }
+
+    /// The roots, 2 w and 1 up to gpu0, and h in the MO basis at `c`.
+    fn roots_and_h<'h>(
+        &mut self,
+        gpu: &GpuResources,
+        c: &Part<'_, f64>,
+        h: &Part<'_, f64>,
+        roots: &Part<'_, f64>,
+        mut io: PinnedScratch<'h, f64>,
+    ) -> Result<PinnedScratch<'h, f64>> {
+        let s = self.t.shape;
+        let (n, m, r) = (s.n, s.m, s.r);
+        let Device {
+            one,
+            two_w,
+            roots: roots_t,
+            half,
+            h_mo,
+            ..
+        } = &mut self.t.device;
+        gpu.stream().copy_device(roots_t, roots)?;
+        io[..r]
+            .iter_mut()
+            .zip(self.weights)
+            .for_each(|(x, w)| *x = 2.0 * w);
+        io = turn_read!(gpu.stream().upload(two_w, io)?)?;
+        io[0] = 1.0;
+        io = turn_read!(gpu.stream().upload(one, io)?)?;
+        congruence(
+            gpu,
+            (m, n, n, m),
+            (OP_T, c),
+            h,
+            (OP_N, c),
+            (1.0, 0.0),
+            half,
+            h_mo,
+        )?;
+        Ok(io)
+    }
+
+    /// z's parts: κ_z, d_z off the roots, Θ_z and A_z c.
+    fn along<'h>(
+        &mut self,
+        gpu: &GpuResources,
+        z: &Part<'_, f64>,
+        io: PinnedScratch<'h, f64>,
+    ) -> Result<PinnedScratch<'h, f64>> {
+        let column = self.column();
+        let Device {
+            roots,
+            k_z,
+            d_zp,
+            theta_z,
+            rot_z,
+            ov,
+            ctv,
+            dtv,
+            ..
+        } = &mut self.t.device;
+        let into = Unpacked {
+            kappa: k_z,
+            d: d_zp,
+            theta: theta_z,
+            rotated: rot_z,
+        };
+        unpack(
+            gpu,
+            &column,
+            &*roots,
+            z,
+            into,
+            Overlaps { ov, ctv, dtv },
+            io,
+        )
+    }
+
+    /// The occupied D and Γ at the point, of c with itself, and along z,
+    /// of c with A_z c.
+    fn averaged_densities<'h>(
+        &mut self,
+        gpu: &GpuResources,
+        mut io: PinnedScratch<'h, f64>,
+    ) -> Result<PinnedScratch<'h, f64>> {
+        let average = self.average();
+        let Tenants {
+            device,
+            h_acc,
+            h_raw,
+            ..
+        } = &mut *self.t;
+        let Device {
+            roots,
+            gamma0,
+            gamma_z,
+            d0,
+            d_z,
+            rot_z,
+            ov,
+            g1,
+            g2,
+            work,
+            ..
+        } = device;
+        let mut scratch = RdmScratch {
+            g1,
+            g2,
+            work,
+            dots: ov,
+            acc: h_acc,
+            raw: h_raw,
+        };
+        let at_point = Occupied {
+            d: d0,
+            gamma: gamma0,
+        };
+        let vectors = [(&*roots, &*roots)];
+        io = densities(gpu, &average, &vectors, 0.5, &mut scratch, io, at_point)?;
+        let along = Occupied {
+            d: d_z,
+            gamma: gamma_z,
+        };
+        let vectors = [(&*roots, &*rot_z)];
+        densities(gpu, &average, &vectors, 1.0, &mut scratch, io, along)
+    }
+
+    /// A column's layout at the operator's pairs, weights and rotations.
+    fn column(&self) -> Column<'a> {
+        Column {
+            shape: self.t.shape,
+            pairs: self.pairs,
+            slots: self.slots,
+            weights: self.weights,
+            rotations: self.rotations,
+        }
+    }
+
+    /// The average the densities are taken over.
+    fn average(&self) -> Average<'a> {
+        Average {
+            sets: self.sets,
+            shape: self.t.shape,
+            weights: self.weights,
+        }
     }
 
     /// The average's weights the operator was made at.
