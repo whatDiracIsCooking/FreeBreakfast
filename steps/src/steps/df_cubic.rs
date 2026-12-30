@@ -146,7 +146,7 @@ impl DfCubic<Scf> {
     /// };
     /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
     /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
-    /// let dims = fb_steps::Dims::count(&molecule, &basis, Some(&aux), (5, 5));
+    /// let dims = fb_steps::Dims::count(&molecule, &basis, Some(&aux), 5, 5);
     /// let one = DfCubic::<Scf>::mem_per_gpu(&dims, &aux, 1, 1);
     /// assert!(one < DfCubic::<Scf>::mem_per_gpu(&dims, &aux, 1, 2));
     /// ```
