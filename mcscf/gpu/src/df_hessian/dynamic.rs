@@ -104,12 +104,14 @@ fn fold(
     }
 }
 
-/// Root `s`'s run over the columns `x` folded into `out` (the module
-/// doc's fold: the average's right-hand sides Σ_s w_s of the roots' at
-/// `weights`, F^\[x\] and root I's own Σ_s v_s, and z·G_s^x against the
-/// Lagrangian's z), from its slot (0 where the walk takes the roots one at
-/// a time), where `folds` holds the mix v and that z's orbital, CI and Θ
-/// parts on the host; nothing at fixed weights, where it holds none.
+/// Folds root `s`'s run over the columns `x` into `out`.
+///
+/// The module doc's fold (the average's right-hand sides Σ_s w_s of the
+/// roots' at `weights`, F^\[x\] and root I's own Σ_s v_s, and z·G_s^x
+/// against the Lagrangian's z), from its slot (0 where the walk takes the
+/// roots one at a time), where `folds` holds the mix v and that z's orbital,
+/// CI and Θ parts on the host; nothing at fixed weights, where it holds
+/// none.
 pub fn fold_run(
     out: &mut HessianStacks<'_>,
     s: usize,
@@ -123,13 +125,16 @@ pub fn fold_run(
     }
 }
 
-/// E_s^(x) + V_nn^x, and past the coordinates the field's E_s^(F), after
-/// every root's run and [`fold_run`], V_nn^x `molecule`'s nuclear
-/// repulsion's gradient over the coordinates, and the average's orbital rows' W′ term
-/// Σ_rs W′_rs E_s^(x) g_r at the dynamic weights `dw` and the roots'
-/// `energies` of the `r` roots over every column, the field's Σ_rs W′_rs E_s^(F) g_r among
-/// them, from every root's orbital gradient `g` (`count` a root), into
-/// `out`; with no `dw`, the control with the corrections off, no W′ term.
+/// Combines the roots' folded runs into `out`.
+///
+/// It writes E_s^(x) + V_nn^x, and past the coordinates the field's E_s^(F),
+/// after every root's run and [`fold_run`], V_nn^x `molecule`'s nuclear
+/// repulsion's gradient over the coordinates, and the average's orbital
+/// rows' W′ term Σ_rs W′_rs E_s^(x) g_r at the dynamic weights `dw` and the
+/// roots' `energies` of the `r` roots over every column, the field's Σ_rs
+/// W′_rs E_s^(F) g_r among them, from every root's orbital gradient `g`
+/// (`count` a root), into `out`; with no `dw`, the control with the
+/// corrections off, no W′ term.
 pub fn combine(
     out: &mut HessianStacks<'_>,
     (molecule, dw): (&Molecule, Option<DynamicWeights>),
@@ -162,10 +167,12 @@ pub fn combine(
     }
 }
 
-/// With dynamic weights the mix's γ and Γ into `into`, through the
-/// staging `h_rdms`, Σ_s v_s of the
-/// roots' in `points` at the mix `v`, read root by root: [`fb_ci::rdm::rdm12`]
-/// takes an average's weights alone, and v's may be negative.
+/// Writes the mix's γ and Γ into `into` through the staging `h_rdms`, with
+/// dynamic weights.
+///
+/// They are Σ_s v_s of the roots' in `points` at the mix `v`, read root by
+/// root: [`fb_ci::rdm::rdm12`] takes an average's weights alone, and v's may
+/// be negative.
 ///
 /// # Errors
 /// A read's.

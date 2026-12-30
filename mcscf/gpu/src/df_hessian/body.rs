@@ -39,18 +39,19 @@ use crate::root_rotation;
 use crate::zeta_terms::{self, Polarized};
 use crate::zvector::rotating_pairs;
 
-/// The body's scratch on gpu0, one layout for `mem_budget`'s declaration
-/// and the body's carving: [`hessian_explicit::Spans`]' first (its fit's
-/// and pass's resident scratch at the start of each kind, as on every
-/// other GPU), then [`exy::Spans`]' and [`derivative::Spans`]' (each with
-/// its manager's records first), then the active-space integrals, γ and
-/// Γ, the four Fock matrices, the Fock's and the RDMs' scratch, M¹, both
-/// strings, the derivative's sigma and the active-space call's scratch;
-/// pinned, the strings' staging, the half-transform's slab, the energy's
-/// two sums, the host ends of γ, Γ and M¹, S^x of every coordinate, a
-/// run's h^x and V^x, which h^x sums, and with dynamic weights z's orbital
-/// and CI parts, which each root's fold reads; the field's
-/// ([`FieldSpans`]).
+/// Holds the layout of the body's scratch on gpu0, one layout for
+/// `mem_budget`'s declaration and the body's carving.
+///
+/// In order: [`hessian_explicit::Spans`]' first (its fit's and pass's
+/// resident scratch at the start of each kind, as on every other GPU), then
+/// [`exy::Spans`]' and [`derivative::Spans`]' (each with its manager's
+/// records first), then the active-space integrals, γ and Γ, the four Fock
+/// matrices, the Fock's and the RDMs' scratch, M¹, both strings, the
+/// derivative's sigma and the active-space call's scratch; pinned, the
+/// strings' staging, the half-transform's slab, the energy's two sums, the
+/// host ends of γ, Γ and M¹, S^x of every coordinate, a run's h^x and V^x,
+/// which h^x sums, and with dynamic weights z's orbital and CI parts, which
+/// each root's fold reads; the field's ([`FieldSpans`]).
 pub struct BodySpans {
     device: Layout,
     pinned: Layout,
@@ -99,11 +100,12 @@ struct ZetaSpans {
     pieces: Span<f64>,
 }
 
-/// Where ζ's shares go ([`body_with_zeta`]), on the host:
-/// [`zeta_terms::Tenants::lxy`]'s ∂²T/∂R∂R, `3 n_atom × 3 n_atom`, and
-/// [`zeta_terms::Tenants::lxl`]'s ∂²T/∂R∂λ, a column of `count + dim
-/// n_roots + n_roots (n_roots − 1) / 2` a coordinate, each in its
-/// function's convention.
+/// Holds where ζ's shares go ([`body_with_zeta`]), on the host.
+///
+/// They are [`zeta_terms::Tenants::lxy`]'s ∂²T/∂R∂R, `3 n_atom × 3 n_atom`,
+/// and [`zeta_terms::Tenants::lxl`]'s ∂²T/∂R∂λ, a column of `count + dim
+/// n_roots + n_roots (n_roots − 1) / 2` a coordinate, each in its function's
+/// convention.
 pub struct ZetaOut<'a> {
     /// ∂²T/∂R∂R at `x · 3 n_atom + y`, hartree/bohr².
     pub skeleton: &'a mut [f64],
@@ -292,9 +294,11 @@ impl BodySpans {
     }
 }
 
-/// The host's first derivatives the body reads, which the caller takes
-/// from its store or builds: M¹ and every coordinate's S^x, and a run of
-/// atoms' h^x = T^x + V^x. Each is called inside the body's host pool.
+/// Gives the body the host's first derivatives it reads, which the caller
+/// takes from its store or builds.
+///
+/// They are M¹ and every coordinate's S^x, and a run of atoms' h^x = T^x +
+/// V^x. Each is called inside the body's host pool.
 pub trait FirstDerivatives: Sync {
     /// M¹ into `m1`, `3 n_aux²`, and every coordinate's S^x into `s_x`,
     /// `3 n_atom n_ao²`.
@@ -377,21 +381,23 @@ pub struct BodyOut<'a> {
     pub store: (&'a mut [f64], &'a mut [f64]),
 }
 
-/// The CASSCF's `df_hessian`'s body on gpu0 under the manager's lock and every
-/// GPU's, its scratch `spans` carved from `scratch` (`docs/casscf_hessian.md`,
-/// "The state-specific Hessian", "The state-averaged Hessian"): refuses
-/// a state average whose eliminated pairs' gaps close
-/// ([`root_rotation::gaps`]) before any device work; then the active
-/// space, the RDMs and Fock matrices at the weights (at a state average
-/// root I's one-hot set or the caller's mixture `input.one_hot`, with dynamic weights every root's), the host's
-/// γ and Γ of the root, `first`'s M¹ and S^x (and at a state average
-/// every coordinate's h^x); the derivative's walk over runs of `most`
-/// atoms, one root's, or the average's and root I's one-hot, or with
-/// dynamic weights each root's folded as it ends ([`fold_run`]); the
-/// field's columns; with dynamic weights their combination
-/// ([`combine`]); then of one root the explicit pass and the connection,
-/// and of a state average's root z's passes ([`super::Root::passes`]) and
-/// the field's connection at the relaxed D ([`super::Field::relaxed`]).
+/// Runs the body of the CASSCF's `df_hessian` step, on gpu0 under the
+/// manager's lock and every GPU's (`docs/casscf_hessian.md`, "The
+/// state-specific Hessian", "The state-averaged Hessian").
+///
+/// Its scratch `spans` is carved from `scratch`. It refuses a state average
+/// whose eliminated pairs' gaps close ([`root_rotation::gaps`]) before any
+/// device work; then the active space, the RDMs and Fock matrices at the
+/// weights (at a state average root I's one-hot set or the caller's mixture
+/// `input.one_hot`, with dynamic weights every root's), the host's γ and Γ
+/// of the root, `first`'s M¹ and S^x (and at a state average every
+/// coordinate's h^x); the derivative's walk over runs of `most` atoms, one
+/// root's, or the average's and root I's one-hot, or with dynamic weights
+/// each root's folded as it ends ([`fold_run`]); the field's columns; with
+/// dynamic weights their combination ([`combine`]); then of one root the
+/// explicit pass and the connection, and of a state average's root z's
+/// passes ([`super::Root::passes`]) and the field's connection at the
+/// relaxed D ([`super::Field::relaxed`]).
 ///
 /// # Errors
 /// [`root_rotation::gaps`]', the calls' failures.
@@ -415,16 +421,18 @@ pub fn body(
     )
 }
 
-/// [`body`], and at a state average's root ζ's skeleton and mixed shares
-/// of a QD Lagrangian's T = Σ_{r<s} ζ_sr ⟨c_s|H|c_r⟩ (`docs/nevpt2_hessian.md`,
-/// "The Z terms") from the same pass: after z's passes and the field's
-/// connection, [`zeta_terms::Tenants::lxy`] then [`zeta_terms::Tenants::lxl`]
-/// at the average's point over the body's own active space, walk, strings
-/// and explicit and connection tenants, into `zeta`'s [`ZetaOut`]. ζ is a
-/// value a pair r < s ([`zeta_terms`]' layout); `spans` laid out by
+/// Runs [`body`] and, at a state average's root, the skeleton and mixed
+/// shares of ζ in a QD Lagrangian's T = Σ_{r<s} ζ_sr ⟨c_s|H|c_r⟩ from the
+/// same pass (`docs/nevpt2_hessian.md`, "The Z terms").
+///
+/// The shares are taken after z's passes and the field's connection,
+/// [`zeta_terms::Tenants::lxy`] then [`zeta_terms::Tenants::lxl`] at the
+/// average's point over the body's own active space, walk, strings and
+/// explicit and connection tenants, into `zeta`'s [`ZetaOut`]. ζ is a value
+/// a pair r < s ([`zeta_terms`]' layout); `spans` laid out by
 /// [`BodySpans::with_zeta`]. With `zeta` none it is [`body`], every output
-/// the same; the body's other outputs do not see ζ. One
-/// [`BodySpans::carve`] and one `BodyTenants::run`.
+/// the same; the body's other outputs do not see ζ. One [`BodySpans::carve`]
+/// and one `BodyTenants::run`.
 ///
 /// # Errors
 /// [`body`]'s, and the shares'.
