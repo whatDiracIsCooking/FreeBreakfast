@@ -206,16 +206,15 @@ def _hooked(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _push(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, rc: int, files=None) -> int:
     """The push gate over one Rust file with tier 4 stood in for: it
-    returns `rc` and fills `stats` and `counts` as a run would."""
+    returns `rc`, `stats` and `counts` as a run would."""
     files = files or ["scf/gpu/src/diis.rs"]
     monkeypatch.setattr(gates, "changed_files", lambda _env: files)
     monkeypatch.setattr(gates, "tree_rev", lambda: ("abc1234", ""))
     monkeypatch.setattr(gates, "record_push", lambda *_a: None)
 
-    def tier4(tag, cfg, preset, f, jobs, log, counts=None, stats=None, **_k):
-        stats.update(_stats())
-        counts[:] = [21, 0, 1] if rc == 0 else [20, 1, 1]
-        return rc
+    def tier4(tag, cfg, preset, f, jobs, log, options):
+        counts = gates.Counts(21, 0, 1) if rc == 0 else gates.Counts(20, 1, 1)
+        return gates.Tier4Result(rc, counts, stats=_stats())
 
     monkeypatch.setattr(gates, "cargo_tier4", tier4)
     cfg = dict(_CFG, SLOW_TIER_REPORTS=str(tmp_path / "reports"))

@@ -19,8 +19,11 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
+from types import ModuleType
+from typing import Any
 
 from .libtest import (
     CARGO_RESULT,
@@ -92,7 +95,7 @@ def read_config(env: dict[str, str] | None = None) -> dict[str, str]:
 
 
 def lib(
-    script: str, *args: str, capture: bool = True, **kw
+    script: str, *args: str, capture: bool = True, **kw: Any
 ) -> subprocess.CompletedProcess[str]:
     """Run a bash snippet after sourcing lib.sh: the shell tools' own
     functions, so test.py keeps no second copy of them. `args` are the
@@ -326,25 +329,25 @@ def utc_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def load_metrics():
-    """devtools/metrics.py, by path: under `python3 -I` the script's own
-    directory is not on sys.path."""
+def load_sibling(name: str) -> ModuleType:
+    """devtools/<name>.py as the module `fbf_<name>`, by path: under
+    `python3 -I` the script's own directory is not on sys.path."""
     spec = importlib.util.spec_from_file_location(
-        "fbf_metrics", REPO_ROOT / "devtools" / "metrics.py"
+        f"fbf_{name}", REPO_ROOT / "devtools" / f"{name}.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
-def load_nightly_issue():
-    """devtools/nightly_issue.py, by path, as load_metrics."""
-    spec = importlib.util.spec_from_file_location(
-        "fbf_nightly_issue", REPO_ROOT / "devtools" / "nightly_issue.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def load_metrics() -> ModuleType:
+    """devtools/metrics.py (load_sibling)."""
+    return load_sibling("metrics")
+
+
+def load_nightly_issue() -> ModuleType:
+    """devtools/nightly_issue.py (load_sibling)."""
+    return load_sibling("nightly_issue")
 
 
 class NightlyError(Exception):
@@ -460,7 +463,9 @@ _LEG: LegDeadline | None = None
 
 
 @contextmanager
-def leg_deadline(leg: str, seconds: float | None = None, until: float | None = None):
+def leg_deadline(
+    leg: str, seconds: float | None = None, until: float | None = None
+) -> Iterator[LegDeadline]:
     """The weekly leg `leg` under its deadline (WEEKLY_DEADLINES, or
     `seconds`) and the week's (`until`): every run_captured, run_logged,
     cargo_listing and build_library call inside is held to what is left of

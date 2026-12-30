@@ -5,11 +5,11 @@
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import shutil
 import time
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from typing import NamedTuple
 
 from . import shared
@@ -74,24 +74,21 @@ from .shared import (
     leg_deadline,
     load_metrics,
     load_nightly_issue,
+    load_sibling,
     report_dir_of,
     run_logged,
     say,
     tree_rev,
+    utc_now,
 )
 from .tier4 import (
     TIER5_PREFIX,
 )
 
 
-def load_mutants():
-    """devtools/mutants.py, by path, as load_metrics."""
-    spec = importlib.util.spec_from_file_location(
-        "fbf_mutants", REPO_ROOT / "devtools" / "mutants.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def load_mutants() -> ModuleType:
+    """devtools/mutants.py (load_sibling)."""
+    return load_sibling("mutants")
 
 
 class MutantsLeg(NamedTuple):
@@ -152,7 +149,7 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
             rc = rc or DEADLINE_RC
             break
         start = time.monotonic()
-        started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        started = utc_now()
         # The round's command run here, not by mutants.run_crate, so it
         # is held to the leg's deadline (run_logged).
         (base / crate).mkdir(parents=True, exist_ok=True)
@@ -169,7 +166,7 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
                 commit=commit,
                 host=host,
                 started=started,
-                finished=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                finished=utc_now(),
             )
             sha, _ = metrics.append_mutants(
                 record, REPO_ROOT, root / cfg["METRICS_WORKTREE"]
@@ -284,7 +281,9 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     killed: list[LegDeadline] = []
     week_end = time.monotonic() + WEEK_DEADLINE
 
-    def under_deadline(name: str, none: NamedTuple, run: Callable[[], NamedTuple]):
+    def under_deadline(
+        name: str, none: NamedTuple, run: Callable[[], NamedTuple]
+    ) -> NamedTuple:
         """One leg under its deadline (WEEKLY_DEADLINES) and the week's
         (WEEK_DEADLINE): a leg either cut fails with DEADLINE_RC, whatever
         the leg made of its last command, and what was running is named

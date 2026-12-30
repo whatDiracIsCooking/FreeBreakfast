@@ -428,6 +428,14 @@ def cargo_cases(lines: list[str]) -> list[dict]:
     return cases
 
 
+class Counts(NamedTuple):
+    """A cargo test run's cases by outcome."""
+
+    passed: int = 0
+    failed: int = 0
+    ignored: int = 0
+
+
 class Tier4Run(NamedTuple):
     """What tier4_tests brings back."""
 

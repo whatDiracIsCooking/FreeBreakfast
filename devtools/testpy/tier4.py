@@ -13,12 +13,15 @@ import sys
 import time
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from .cargo import (
     CARGO_RECORD_FLAG,
     PLAIN,
     CargoError,
+    Counts,
     Tier4Run,
     cargo_binaries,
     cargo_binary_seconds,
@@ -185,6 +188,67 @@ def cargo_listed(lines: list[str], reason: str) -> list[str]:
     return listed
 
 
+@dataclass(frozen=True)
+class Tier4Options:
+    """How cargo_tier4 runs, beyond what it runs and where."""
+
+    # FREE_BREAKFAST_FAST_TESTS set, as cargo_half's `fast`.
+    fast: bool = True
+    # Whether each case is recorded (cargo_cases), for the result's `cases`.
+    cases: bool = False
+    # The runner the test run is under, and the cards' sampler.
+    peaks: Peaks | None = None
+    # Whether the build and the test run are kept, for the result's `stats`.
+    stats: bool = False
+    # The commit whose inputs key the push gate's store of passes.
+    store_commit: str | None = None
+    # The last nightly record, or None when there is none; False, no
+    # slow-case check.
+    baseline: dict | bool | None = False
+    # The pushed range's range_additions.
+    added: tuple[frozenset[str], frozenset[str]] | None = None
+
+
+@dataclass
+class Tier4Result:
+    """What cargo_tier4 brings back, each field as far as the run got."""
+
+    # The exit status.
+    rc: int
+    # The test run's cases by outcome.
+    counts: Counts = field(default_factory=Counts)
+    # Every case the test run reported, as cargo_cases records it.
+    cases: list[dict] = field(default_factory=list)
+    # Every case the test run reported ignored (cargo_skips).
+    skips: list[str] = field(default_factory=list)
+    # A record's `build`, `tier4`, `cached` and `slow`.
+    stats: dict = field(default_factory=dict)
+
+
+class Tier4Calls(NamedTuple):
+    """Tier 4's cargo calls and their environment."""
+
+    # The environment of each.
+    env: dict[str, str]
+    # The test run, its crates named, no `--` yet.
+    test: list[str]
+    # The call whose `-- --list` names the tier-5 cases.
+    listing: list[str]
+    # The test binaries' build, where they are built before the card is taken.
+    build: list[str] | None = None
+
+
+class Tier4Store(NamedTuple):
+    """What the push gate's store of passes answers for a run's crates."""
+
+    # The store, or None where it is not read.
+    store: Path | None
+    # Each crate's key at the commit.
+    keys: dict[str, str]
+    # Each crate the store answered, mapped to its entry.
+    cached: dict[str, dict]
+
+
 def cargo_tier4(
     tag: str,
     cfg: dict[str, str],
@@ -192,16 +256,8 @@ def cargo_tier4(
     files: list[str] | None,
     jobs: str,
     log: Path,
-    fast: bool = True,
-    counts: list[int] | None = None,
-    cases: list[dict] | None = None,
-    skips: list[str] | None = None,
-    peaks: Peaks | None = None,
-    stats: dict | None = None,
-    store_commit: str | None = None,
-    baseline: dict | bool = False,
-    added: tuple[frozenset[str], frozenset[str]] | None = None,
-) -> int:
+    options: Tier4Options | None = None,
+) -> Tier4Result:
     """Tier 4, the push gate (docs/testing.md, "What runs when"):
     every test of the affected crates (affected_crates) that link the
     library, device cases included, in debug, one test thread, on the card
@@ -221,29 +277,113 @@ def cargo_tier4(
     devices; with one it is skipped by name and listed in that list.
     Skips, exit 0, where cargo is absent, or cmake: the libraries cannot
     be built.
-    `fast`, `counts` and `cases` as cargo_half's; with `skips`, every
-    case the test run reported ignored is appended to it (cargo_skips);
-    with `peaks`, the test run is under its runner, as cargo_half's, and
-    the cards are sampled while it runs (tier4_tests). With `stats`, both
-    cargo test calls are recorded (CARGO_RECORD_FLAG), the build passes
-    `--timings`, and `stats` gets a record's `build` once the build passed
-    (build_facts) and its `tier4` once the test run ran (metrics.TIER4_FIELDS:
-    the crates, the first path that selected them (fired_paths; null for a
-    whole-workspace run), the run's seconds, each binary's (cargo_binaries)
-    and the cases that did not run), for the nightly's record and the push
+    `options` (Tier4Options; the defaults with none): `fast` as
+    cargo_half's; with `cases`, each case is recorded and the result
+    carries them (cargo_cases); with `peaks`, the test run is under its
+    runner, as cargo_half's, and the cards are sampled while it runs
+    (tier4_tests). With `stats`, both cargo test calls are recorded
+    (CARGO_RECORD_FLAG), the build passes `--timings`, and the result's
+    `stats` holds a record's `build` once the build passed (build_facts)
+    and its `tier4` once the test run ran (tier4_facts; each binary's
+    seconds are cargo_binaries'), for the nightly's record and the push
     gate's (push_record).
     With `store_commit`, the push gate's store of passes (docs/testing.md,
     "Gates") answers for each crate whose key at that commit (gate_keys)
     holds a pass, and tier 4 runs the rest; each crate of a run that
-    passed with a device seen is stored. `stats` then gets `cached`, each
+    passed with a device seen is stored. `stats` then holds `cached`, each
     crate the store answered mapped to its entry.
     With `baseline` (the last nightly record, or None when there is none;
     False, the default, for no check), the push gate's slow-case check
     (slow_judge, slow_verdict): the run is timed case by case, and a pass
     that a judged case fails is a failure, exit 1, and stores nothing.
     Only a case `added` (the pushed range's range_additions) adds can fail
-    it; with no `added`, none can."""
+    it; with no `added`, none can.
+    The result (Tier4Result) is the exit status, the test run's counts,
+    and every case it reported ignored (cargo_skips), each as far as the
+    run got."""
+    options = options or Tier4Options()
     backend = backend_of_preset(preset, cfg)
+    if (rc := tier4_unavailable(tag)) is not None:
+        return Tier4Result(rc)
+    rc, crates = tier4_selected(tag, files)
+    if not crates:
+        return Tier4Result(rc)
+    answers = store_answers(tag, cfg, backend, crates, options, log)
+    cached = answers.cached
+    stats: dict = {"cached": cached} if options.stats and cached else {}
+    crates = [c for c in crates if c not in cached]
+    if not crates:
+        say(f"{tag}: tier 4: every crate answered from the store -- no test run")
+        if options.stats:
+            stats["tier4"] = tier4_facts(files, [], 0.0, [], [], cached)
+        return Tier4Result(0, stats=stats)
+    say(f"{tag}: tier 4 on the {backend} card: {len(crates)} crate(s), log -> {log}")
+    say(f"{tag}:   {' '.join(crates)}")
+    start = time.monotonic()
+    if rc := build_library(tag, backend, jobs, log):
+        return Tier4Result(rc, stats=stats)
+    cmake_seconds = time.monotonic() - start
+    recorded = options.cases or options.stats or bool(answers.keys)
+    calls = tier4_calls(tag, cfg, backend, jobs, crates, options, recorded=recorded)
+    built, build_seconds, built_lines = build_binaries(tag, calls, log)
+    if built != 0:
+        return Tier4Result(built, stats=stats)
+    if options.stats:
+        stats["build"] = build_facts(
+            cmake_seconds, build_seconds, calls.env["RUSTC_WRAPPER"], built_lines
+        )
+    judge = (
+        None
+        if options.baseline is False
+        else slow_judge(options.baseline or None, calls.listing, options.added)
+    )
+    run = tier4_tests(tag, cfg, backend, calls, log, options.peaks, judge)
+    lines = run.lines
+    counts = say_counts(tag, lines, crates, log, fast=options.fast)
+    cases = cargo_cases(lines) if options.cases else []
+    result = Tier4Result(run.rc, counts, cases, stats=stats)
+    if run.listed:
+        say(f"{tag}: tier 4 FAILED: listing the tier-5 cases", err=True)
+        result.rc = run.listed
+        return result
+    result.skips = run.ignored
+    if options.stats:
+        stats["tier4"] = tier4_facts(
+            files,
+            crates,
+            round(run.seconds, 1),
+            cargo_binaries(lines),
+            run.ignored,
+            cached,
+        )
+    say_skips(tag, run, log)
+    if run.rc != 0:
+        say_failure(tag, run, log, recorded=recorded)
+        return result
+    say_passed(tag, run, build_seconds, log, fast=options.fast)
+    judged = options.baseline is not False
+    if judged and slow_verdict(tag, run, lines, log, stats if options.stats else None):
+        result.rc = 1
+        return result
+    if answers.keys and answers.store is not None:
+        store_run(
+            tag,
+            cfg,
+            backend,
+            options.fast,
+            answers.store,
+            options.store_commit,
+            crates,
+            run,
+            log,
+        )
+    return result
+
+
+def tier4_unavailable(tag: str) -> int | None:
+    """The exit status tier 4 ends with before it selects a crate, said, or
+    None: 2 under FB_RUST_DOC_ONLY=1, a skip, 0, where cargo is absent, or
+    cmake."""
     if os.environ.get("FB_RUST_DOC_ONLY") == "1":
         say(
             f"{tag}: tier 4 refused: FB_RUST_DOC_ONLY=1 is set, under which no"
@@ -259,20 +399,41 @@ def cargo_tier4(
         say(f"{tag}: {why}")
         say(f"{tag}: skipping tier 4 of the cargo half (no library to link)")
         return 0
+    return None
+
+
+def tier4_selected(tag: str, files: list[str] | None) -> tuple[int, list[str]]:
+    """The crates tier 4 runs for `files` (tier4_crates), after 0; none
+    after 1 where the workspace graph cannot be read, and after 0 where no
+    affected crate links, each said."""
     try:
         crates = tier4_crates(files)
     except (CargoError, ValueError, KeyError) as e:
         say(f"{tag}: tier 4: cannot read the workspace graph: {e}", err=True)
-        return 1
+        return 1, []
     if not crates:
         say(f"{tag}: tier 4: no affected crate links the library -- nothing to run")
-        return 0
+    return 0, crates
+
+
+def store_answers(
+    tag: str,
+    cfg: dict[str, str],
+    backend: str,
+    crates: list[str],
+    options: Tier4Options,
+    log: Path,
+) -> Tier4Store:
+    """The push gate's store of passes read for `crates` at
+    `options.store_commit`, each crate it answers said; nothing answered
+    with no commit, or where the store cannot be read, which is said."""
     keys: dict[str, str] = {}
     store = None
-    if store_commit:
+    if options.store_commit:
         try:
             store = gate_store()
-            keys = gate_keys(crates, store_commit, gate_context(cfg, backend, fast))
+            context = gate_context(cfg, backend, options.fast)
+            keys = gate_keys(crates, options.store_commit, context)
         except (
             CargoError,
             OSError,
@@ -292,32 +453,47 @@ def cargo_tier4(
             f" passed, {entry['ignored']} ignored)",
             log=log,
         )
-    if stats is not None and cached:
-        stats["cached"] = cached
-    crates = [c for c in crates if c not in cached]
-    if not crates:
-        say(f"{tag}: tier 4: every crate answered from the store -- no test run")
-        if stats is not None:
-            fired = fired_paths(files)
-            stats["tier4"] = {
-                "crates": [],
-                "path": fired[0] if fired else None,
-                "seconds": 0.0,
-                "binaries": [],
-                "skipped": [],
-                "cached": cached_rows(cached),
-            }
-        return 0
-    say(f"{tag}: tier 4 on the {backend} card: {len(crates)} crate(s), log -> {log}")
-    say(f"{tag}:   {' '.join(crates)}")
-    build = REPO_ROOT / f"build-{backend}"
-    start = time.monotonic()
-    if rc := build_library(tag, backend, jobs, log):
-        return rc
-    cmake_seconds = time.monotonic() - start
+    return Tier4Store(store, keys, cached)
+
+
+def tier4_facts(
+    files: list[str] | None,
+    crates: list[str],
+    seconds: float,
+    binaries: list[dict],
+    skipped: list[str],
+    cached: dict[str, dict],
+) -> dict:
+    """A record's `tier4` (metrics.TIER4_FIELDS): the crates run, the first
+    path that selected them (fired_paths; null for a whole-workspace run),
+    the run's seconds, each binary's, the cases that did not run and the
+    crates the store answered."""
+    fired = fired_paths(files)
+    return {
+        "crates": crates,
+        "path": fired[0] if fired else None,
+        "seconds": seconds,
+        "binaries": binaries,
+        "skipped": skipped,
+        "cached": cached_rows(cached),
+    }
+
+
+def tier4_calls(
+    tag: str,
+    cfg: dict[str, str],
+    backend: str,
+    jobs: str,
+    crates: list[str],
+    options: Tier4Options,
+    *,
+    recorded: bool,
+) -> Tier4Calls:
+    """Tier 4's cargo calls over `crates`, built in target/<backend> against
+    build-<backend>; `recorded`, with CARGO_RECORD_FLAG."""
     env = dict(
-        fast_env() if fast else full_env(),
-        FB_RUST_BUILD_DIR=str(build),
+        fast_env() if options.fast else full_env(),
+        FB_RUST_BUILD_DIR=str(REPO_ROOT / f"build-{backend}"),
         RUSTC_WRAPPER=rustc_wrapper(tag, cfg),
         **PLAIN,
     )
@@ -328,17 +504,30 @@ def cargo_tier4(
     selected = [a for c in crates for a in ("-p", c)]
     jflag = ["-j", jobs] if jobs else []
     jflag += ["--target-dir", f"target/{backend}"]
-    # The test binaries, built (`--no-run`, the run's own flags) before the
-    # card is taken, so the run's seconds are the run's: the budget is the
-    # run's, and the build's time is printed beside it. Their clippy and
-    # rustdoc are CI's (cmd_cargo_lint, cargo_half).
-    recorded = cases is not None or stats is not None or keys
     record = [CARGO_RECORD_FLAG] if recorded else []
-    timings = ["--timings"] if stats is not None else []
-    build = cargo_cmd("test", *jflag, *record, *timings, "--no-run", *selected)
+    timings = ["--timings"] if options.stats else []
+    # --no-fail-fast: cargo stops at the first failing test binary without
+    # it, and every crate after it goes unrun and uncounted.
+    return Tier4Calls(
+        env=env,
+        test=cargo_cmd("test", *jflag, "--no-fail-fast", *record, *selected),
+        listing=cargo_cmd("test", *jflag, *selected),
+        build=cargo_cmd("test", *jflag, *record, *timings, "--no-run", *selected),
+    )
+
+
+def build_binaries(
+    tag: str, calls: Tier4Calls, log: Path
+) -> tuple[int, float, list[str]]:
+    """The test binaries, built (`--no-run`, the run's own flags) before the
+    card is taken, so the run's seconds are the run's: the budget is the
+    run's, and the build's time is printed beside it. Their clippy and
+    rustdoc are CI's (cmd_cargo_lint, cargo_half). The build's exit status,
+    a failure said, its seconds and its lines."""
+    build = calls.build
     start = time.monotonic()
     built, built_lines = run_captured(
-        build, env, log, f"--- tier 4 build: {' '.join(build)} ---"
+        build, calls.env, log, f"--- tier 4 build: {' '.join(build)} ---"
     )
     if built != 0:
         tool = "cargo test --no-run"
@@ -346,29 +535,17 @@ def cargo_tier4(
         say(f"{tag}: tier 4 FAILED: {tool} exited {built}", err=True)
         for line in built_lines[-25:]:
             say(f"{tag}:   {line}", err=True)
-        return built
+        return built, 0.0, built_lines
     build_seconds = time.monotonic() - start
     say(f"{tag}:   tier 4 build: ok ({build_seconds:.0f}s)", log=log)
-    if stats is not None:
-        stats["build"] = build_facts(
-            cmake_seconds, build_seconds, env["RUSTC_WRAPPER"], built_lines
-        )
-    # --no-fail-fast: cargo stops at the first failing test binary without
-    # it, and every crate after it goes unrun and uncounted.
-    run = tier4_tests(
-        tag,
-        cfg,
-        backend,
-        cargo_cmd("test", *jflag, "--no-fail-fast", *record, *selected),
-        cargo_cmd("test", *jflag, *selected),
-        env,
-        log,
-        peaks,
-        None
-        if baseline is False
-        else slow_judge(baseline or None, cargo_cmd("test", *jflag, *selected), added),
-    )
-    lines, ignored_cases, seen = run.lines, run.ignored, run.seen
+    return 0, build_seconds, built_lines
+
+
+def say_counts(
+    tag: str, lines: list[str], crates: list[str], log: Path, *, fast: bool
+) -> Counts:
+    """A test run's counts said, each binary's and each crate's row and the
+    total, which is returned."""
     rows, totals = cargo_counts(lines)
     for row in [*rows, *crate_rows(lines, crates)]:
         say(f"{tag}:   {row}", log=log)
@@ -378,60 +555,52 @@ def cargo_tier4(
         f"{tag}:   tier 4: {passed} passed, {failed} failed, {ignored} ignored",
         log=log,
     )
-    if counts is not None:
-        counts[:] = [c + t for c, t in zip(counts, totals, strict=True)]
-    if cases is not None:
-        cases += cargo_cases(lines)
-    if run.listed:
-        say(f"{tag}: tier 4 FAILED: listing the tier-5 cases", err=True)
-        return run.listed
-    if skips is not None:
-        skips += ignored_cases
-    if stats is not None:
-        fired = fired_paths(files)
-        stats["tier4"] = {
-            "crates": crates,
-            "path": fired[0] if fired else None,
-            "seconds": round(run.seconds, 1),
-            "binaries": cargo_binaries(lines),
-            "skipped": ignored_cases,
-            "cached": cached_rows(stats.get("cached", {})),
-        }
-    if ignored_cases:
-        say(f"{tag}: tier 4 skipped {len(ignored_cases)} case(s) ({seen}):", log=log)
-        for s in ignored_cases:
+    return Counts(passed, failed, ignored)
+
+
+def say_skips(tag: str, run: Tier4Run, log: Path) -> None:
+    """Every case of `run` that did not run, in one list with its reason."""
+    if run.ignored:
+        say(f"{tag}: tier 4 skipped {len(run.ignored)} case(s) ({run.seen}):", log=log)
+        for s in run.ignored:
             say(f"{tag}:   skipped {s}", log=log)
     else:
         say(f"{tag}: tier 4 skipped: none", log=log)
-    if run.rc != 0:
-        say(f"{tag}: tier 4 FAILED: cargo test exited {run.rc}", err=True, log=log)
-        # Every failed case by name: past --no-fail-fast, the later crates'
-        # output follows a failure, so the tail need not carry it.
-        failures = (
-            [c["name"] for c in cargo_cases(lines) if c["status"] == "fail"]
-            if recorded
-            else cargo_failed(lines)
-        )
-        for name in failures:
-            say(f"{tag}:   failed {name}", err=True, log=log)
-        # A binary whose cases all passed and that left holding device
-        # bytes has no failed case: its leak lines are its failure.
-        for leak in cargo_leaks(lines):
-            say(f"{tag}:   leak {leak}", err=True, log=log)
-        for line in lines[-25:]:
-            say(f"{tag}:   {line}", err=True)
-        return run.rc
+
+
+def say_failure(tag: str, run: Tier4Run, log: Path, *, recorded: bool) -> None:
+    """A failed test run said: its exit status, every failed case by name,
+    every leak, and its last lines."""
+    lines = run.lines
+    say(f"{tag}: tier 4 FAILED: cargo test exited {run.rc}", err=True, log=log)
+    # Every failed case by name: past --no-fail-fast, the later crates'
+    # output follows a failure, so the tail need not carry it.
+    failures = (
+        [c["name"] for c in cargo_cases(lines) if c["status"] == "fail"]
+        if recorded
+        else cargo_failed(lines)
+    )
+    for name in failures:
+        say(f"{tag}:   failed {name}", err=True, log=log)
+    # A binary whose cases all passed and that left holding device
+    # bytes has no failed case: its leak lines are its failure.
+    for leak in cargo_leaks(lines):
+        say(f"{tag}:   leak {leak}", err=True, log=log)
+    for line in lines[-25:]:
+        say(f"{tag}:   {line}", err=True)
+
+
+def say_passed(
+    tag: str, run: Tier4Run, build_seconds: float, log: Path, *, fast: bool
+) -> None:
+    """A passed test run said, with its seconds and the build's, and with
+    `fast` the budget's warning where it ran past it."""
     say(
         f"{tag}:   tier 4: ok ({run.seconds:.0f}s run, {build_seconds:.0f}s build)",
         log=log,
     )
     if fast and run.seconds > TIER4_BUDGET:
-        budget_warning(tag, run.seconds, lines, log)
-    if baseline is not False and slow_verdict(tag, run, lines, log, stats):
-        return 1
-    if keys and store is not None:
-        store_run(tag, cfg, backend, fast, store, store_commit, crates, run, log)
-    return 0
+        budget_warning(tag, run.seconds, run.lines, log)
 
 
 def rustc_wrapper(tag: str, cfg: dict[str, str]) -> str:
@@ -463,18 +632,16 @@ def tier4_tests(
     tag: str,
     cfg: dict[str, str],
     backend: str,
-    test: list[str],
-    listing: list[str],
-    env: dict[str, str],
+    calls: Tier4Calls,
     log: Path,
     peaks: Peaks | None = None,
     judge: Callable[[list[str]], list[dict]] | None = None,
 ) -> Tier4Run:
-    """Tier 4's test run, the gates' and the coverage run's: `test` (a cargo
-    test command with its crates, no `--` yet) with one test thread on the
+    """Tier 4's test run, the gates' and the coverage run's: `calls.test` (a
+    cargo test command with its crates, no `--` yet) with one test thread on the
     `backend` card, held whole, device cases included when wwr sees a
     device there and tier-5 cases skipped by name when it sees one; then,
-    with one, those tier-5 cases named by `listing -- --list` (a second
+    with one, those tier-5 cases named by `calls.listing -- --list` (a second
     build-free call), since libtest does not name what --skip filtered
     out. Every line to `log`, the test run's as it comes (run_captured).
     With `peaks`, the test run is under its runner, each card's memory is
@@ -486,8 +653,9 @@ def tier4_tests(
     selects its binary) runs again alone, still holding the card
     (retime), its time `again` in the run's `retimed`; one that is not
     the push's `own` is carried there unre-timed, `again` None."""
+    env, listing = calls.env, calls.listing
     build = Path(env["FB_RUST_BUILD_DIR"])
-    cmd = [*test, "--", "--test-threads=1"]
+    cmd = [*calls.test, "--", "--test-threads=1"]
     runner = peaks.runner() if peaks else case_runner_env() if judge else {}
     retimed: list[dict] = []
     with Card(backend, cfg):

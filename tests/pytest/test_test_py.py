@@ -21,6 +21,8 @@ import pytest
 
 _ROOT = Path(__file__).resolve().parents[2]
 _TEST_PY = _ROOT / "devtools" / "test.py"
+# The configuration tier 4 is called with: the HIP card's preset.
+_HIP = {"GPU_HIP_PRESETS": "hip"}
 _spec = importlib.util.spec_from_file_location("devtools_test_py", _TEST_PY)
 gates = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gates)
@@ -490,7 +492,9 @@ def test_pr_runs_tier4_alone(
     monkeypatch.setattr(gates, "cargo_half", other)
     monkeypatch.setattr(gates, "python_half", other)
     monkeypatch.setattr(
-        gates, "cargo_tier4", lambda tag, cfg, preset, f, *a, **k: ran.append(f) or 0
+        gates,
+        "cargo_tier4",
+        lambda tag, cfg, preset, f, *a: ran.append(f) or gates.Tier4Result(0),
     )
     args = gates.parse(["pr", "--preset", "default", *flags])
     cfg = {"SLOW_TIER_REPORTS": str(tmp_path / "r"), "BUILD_JOBS": "4"}
@@ -709,7 +713,9 @@ def _push(
     monkeypatch.setattr(
         gates,
         "cargo_tier4",
-        lambda tag, cfg, preset, f, jobs, log, **_k: calls.append((preset, f)) or rc,
+        lambda tag, cfg, preset, f, jobs, log, _options: (
+            calls.append((preset, f)) or gates.Tier4Result(rc)
+        ),
     )
     status = gates.cmd_push(
         gates.parse(["push"]),
@@ -855,9 +861,7 @@ def test_tier4_skips_without_cargo(
     monkeypatch.setattr(
         gates.shutil, "which", lambda n, *a, **k: None if n == "cargo" else real(n)
     )
-    rc = gates.cargo_tier4(
-        "push", {"GPU_HIP_PRESETS": "hip"}, "hip", None, "4", tmp_path / "l"
-    )
+    rc = gates.cargo_tier4("push", _HIP, "hip", None, "4", tmp_path / "l").rc
     assert rc == 0
     assert "skipping tier 4" in capsys.readouterr().out
 
@@ -1221,7 +1225,7 @@ def _tier4(
     cfg = {"GPU_HIP_PRESETS": "hip", **(cfg or {})}
     rc = gates.cargo_tier4(
         "push", cfg, "hip", ["core/wwr/src/lib.rs"], "4", tmp_path / "t4.log"
-    )
+    ).rc
     assert _HeldCard.backend == "hip"
     return rc, list(Path(os.environ["FAKE_CARGO_LOG"]).read_text().splitlines())
 
@@ -1451,17 +1455,17 @@ def test_tier4_with_stats_records_its_build_and_run(
         ' {"name": "wwr-sys", "duration": 0.5}\n];\nconst CONCURRENCY_DATA = [];\n'
     )
     monkeypatch.setenv("FAKE_CARGO_TIMING", str(report))
-    stats: dict = {}
     files = ["README.md", "core/wwr/src/lib.rs"]
-    rc = gates.cargo_tier4(
+    result = gates.cargo_tier4(
         "push",
         {"GPU_HIP_PRESETS": "hip"},
         "hip",
         files,
         "4",
         tmp_path / "s.log",
-        stats=stats,
+        gates.Tier4Options(stats=True),
     )
+    rc, stats = result.rc, result.stats
     assert rc == 0
     calls = fake_cargo.read_text().splitlines()
     flag = "--target-dir target/hip --message-format=json-render-diagnostics"
@@ -1543,7 +1547,7 @@ def _tier4_untaken(
         ["core/wwr/src/lib.rs"],
         "4",
         tmp_path / "t4.log",
-    )
+    ).rc
     return rc, Path(os.environ["FAKE_CARGO_LOG"]).read_text().splitlines()
 
 
@@ -1560,9 +1564,7 @@ def test_tier4_refuses_under_the_doc_only_switch(
     monkeypatch.setattr(gates, "toolchain_unavailable", lambda: None)
     monkeypatch.setattr(gates, "Card", _HeldCard)
     _HeldCard.backend = None
-    rc = gates.cargo_tier4(
-        "push", {"GPU_HIP_PRESETS": "hip"}, "hip", None, "4", tmp_path / "t4.log"
-    )
+    rc = gates.cargo_tier4("push", _HIP, "hip", None, "4", tmp_path / "t4.log").rc
     assert rc == 2
     assert not fake_cargo.exists()
     assert _HeldCard.backend is None
@@ -1655,9 +1657,7 @@ def test_tier4_runs_nothing_for_a_link_free_diff(
 ) -> None:
     monkeypatch.setattr(gates, "toolchain_unavailable", lambda: None)
     monkeypatch.setattr(gates, "affected_crates", lambda *_a: {"fb-core"})
-    rc = gates.cargo_tier4(
-        "push", {"GPU_HIP_PRESETS": "hip"}, "hip", [], "4", tmp_path / "l"
-    )
+    rc = gates.cargo_tier4("push", _HIP, "hip", [], "4", tmp_path / "l").rc
     assert rc == 0
     assert "no affected crate links the library" in capsys.readouterr().out
     calls = fake_cargo.read_text().splitlines()
@@ -1670,9 +1670,7 @@ def test_tier4_skips_without_cmake(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     monkeypatch.setattr(gates, "toolchain_unavailable", lambda: "cmake not found")
-    rc = gates.cargo_tier4(
-        "push", {"GPU_HIP_PRESETS": "hip"}, "hip", None, "4", tmp_path / "l"
-    )
+    rc = gates.cargo_tier4("push", _HIP, "hip", None, "4", tmp_path / "l").rc
     assert rc == 0
     assert "skipping tier 4" in capsys.readouterr().out
 
@@ -2423,7 +2421,9 @@ def test_tier_4_writes_its_test_run_to_the_log_as_it_goes(
     cmd = [sys.executable, "-c", _TWO_LINES, str(gate)]
     env = dict(os.environ, FB_RUST_BUILD_DIR=str(tmp_path))
     thread, got = _in_thread(
-        lambda: gates.tier4_tests("nightly", {}, "cuda", cmd, cmd, env, log)
+        lambda: gates.tier4_tests(
+            "nightly", {}, "cuda", gates.Tier4Calls(env, cmd, cmd), log
+        )
     )
     assert _logged(log, "test first ... ok\n")
     assert thread.is_alive() and "\ntest second" not in log.read_text()
