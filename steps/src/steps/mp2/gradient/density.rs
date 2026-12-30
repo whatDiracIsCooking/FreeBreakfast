@@ -15,7 +15,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
-use fb_mp2::DensityPhase;
+use fb_mp2::{DensityPhase, Pinned, Share, Sources};
 
 use super::{orbitals_of, slab_len};
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -279,15 +279,25 @@ impl Step<MainBus> for Mp2DensityStep {
             let mut on_device = scratch.device(k, t.pairs);
             // Both pinned buffers come home, their last copies waited for
             // by the phase.
-            phase.run_share(
-                (k, n),
+            let share = Share {
+                k,
+                n_gpus: n,
                 gpu,
                 ring,
-                scratch.pinned(k, t.staging),
-                scratch.pinned(k, t.landing),
-                b_ia,
-                &part(&eps, 0, o),
-                &part(&eps, o, v),
+            };
+            let pinned = Pinned {
+                staging: scratch.pinned(k, t.staging),
+                landing: scratch.pinned(k, t.landing),
+            };
+            let (eps_occ, eps_vir) = (part(&eps, 0, o), part(&eps, o, v));
+            phase.run_share(
+                share,
+                pinned,
+                &Sources {
+                    b_ia,
+                    eps_occ,
+                    eps_vir,
+                },
                 &mut scratch.device(k, t.scratch),
                 &mut on_device,
                 &mut blocks,
