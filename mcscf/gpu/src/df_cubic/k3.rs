@@ -713,37 +713,34 @@ fn body(
             h_gamma_occ = Some(turn_read!(
                 gpu.stream().upload(&mut whole(&mut gamma_occ), g_h)?
             )?);
-            let density = (part(&d_occ, 0, o * o), part(&gamma_occ, 0, o.pow(4)));
-            let at = (l, part(&h_mo, 0, mm));
-            let work = (&mut whole(&mut l_occ), &mut whole(&mut g));
+            let read = fock::Read {
+                factor: l,
+                h_mo: part(&h_mo, 0, mm),
+                d_occ: part(&d_occ, 0, o * o),
+                gamma_occ: part(&gamma_occ, 0, o.pow(4)),
+            };
+            let work = fock::Work {
+                l_occ: &mut whole(&mut l_occ),
+                g: &mut whole(&mut g),
+            };
+            let extents = fock::Extents { q, m, o };
             match average.as_mut().filter(|_| averaged) {
                 Some(t) => generalized(
                     gpu,
-                    (q, m, o),
-                    at,
-                    density,
+                    extents,
+                    read,
                     work,
                     &mut whole(&mut t.fock),
-                    Some((
-                        t.z.kappa,
-                        [
-                            &mut whole(&mut t.y),
-                            &mut whole(&mut t.g_k),
-                            &mut whole(&mut t.work),
-                            &mut whole(&mut t.work_k),
-                        ],
-                        &mut whole(&mut t.fock_k),
-                    )),
+                    Some(fock::Along {
+                        kappa: t.z.kappa,
+                        y: &mut whole(&mut t.y),
+                        g_k: &mut whole(&mut t.g_k),
+                        work: &mut whole(&mut t.work),
+                        work_k: &mut whole(&mut t.work_k),
+                        fock_k: &mut whole(&mut t.fock_k),
+                    }),
                 )?,
-                None => generalized(
-                    gpu,
-                    (q, m, o),
-                    at,
-                    density,
-                    work,
-                    &mut whole(&mut fock),
-                    None,
-                )?,
+                None => generalized(gpu, extents, read, work, &mut whole(&mut fock), None)?,
             }
         }
     }
