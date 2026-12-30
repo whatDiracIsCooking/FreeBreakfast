@@ -175,17 +175,25 @@ fn derived(
     }
 }
 
+/// One side of a primitive pair, as [`expand`] takes it.
+#[derive(Clone, Copy)]
+struct Side {
+    /// The primitive's exponent.
+    exponent: f64,
+    /// The shell's center.
+    at: [f64; 3],
+    /// The highest power the side's functions hold.
+    top: usize,
+}
+
 /// A primitive pair's three axes' Hermite expansions into `e`, three
 /// powers up on each side, and each axis's expansion under each kind into
 /// `kinds`, at `((q plane + i w + j) KINDS + kind) side + t` for the bra's
-/// powers `i <= top_a` and the ket's `j <= top_b`; returns `(side, w,
-/// plane)`. `pc` is the pair's center.
-fn expand(
-    (e, kinds): (&mut [f64], &mut [f64]),
-    (ea, at_a, top_a): (f64, [f64; 3], usize),
-    (eb, at_b, top_b): (f64, [f64; 3], usize),
-    pc: [f64; 3],
-) -> (usize, usize, usize) {
+/// powers `i <= a.top` and the ket's `j <= b.top`; returns that layout.
+/// `pc` is the pair's center.
+fn expand<'a>(e: &mut [f64], kinds: &'a mut [f64], a: Side, b: Side, pc: [f64; 3]) -> Factors<'a> {
+    let (ea, at_a, top_a) = (a.exponent, a.at, a.top);
+    let (eb, at_b, top_b) = (b.exponent, b.at, b.top);
     let p = ea + eb;
     let (la, lb) = (top_a + 3, top_b + 3);
     let (d, db) = (la + lb + 1, lb + 1);
@@ -217,7 +225,12 @@ fn expand(
             }
         }
     }
-    (side, w, plane)
+    Factors {
+        kinds,
+        side,
+        w,
+        plane,
+    }
 }
 
 /// Returns the third derivative of the nuclear attraction by every three of
@@ -365,18 +378,17 @@ pub fn potential_en_cubic_into(
                     }
                     let pc = [0, 1, 2].map(|k| (ea * at_a[k] + eb * at_b[k]) / p);
                     let kab = (-ea * eb / p * ab2).exp();
-                    let (side, w, plane) = expand(
-                        (&mut scratch.e, &mut scratch.kinds),
-                        (ea, at_a, a.l),
-                        (eb, at_b, b.l),
-                        pc,
-                    );
-                    let factors = Factors {
-                        kinds: &scratch.kinds,
-                        side,
-                        w,
-                        plane,
+                    let side_a = Side {
+                        exponent: ea,
+                        at: at_a,
+                        top: a.l,
                     };
+                    let side_b = Side {
+                        exponent: eb,
+                        at: at_b,
+                        top: b.l,
+                    };
+                    let factors = expand(&mut scratch.e, &mut scratch.kinds, side_a, side_b, pc);
                     let x = &mut scratch.x[..TERMS * cube];
                     x.fill(0.0);
                     term_cubes(&all, factors, ext, Pair { va, vb, block }, cw, x);
