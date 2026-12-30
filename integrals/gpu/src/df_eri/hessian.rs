@@ -4,9 +4,11 @@
 //! Gram matrices of `L⁻¹ R^x` (`docs/hessian.md`, "The passes", items 1
 //! and 2).
 
+use fb_basis::BasisSet;
 use fb_core_gpu::device::Part;
 use fb_integrals_sys::FB_THREE_CENTER_HESSIAN_MAX_DENSITIES;
 
+use super::EriDims;
 #[cfg(doc)]
 use super::EriManager;
 use super::gradient::CoulombPair;
@@ -61,6 +63,15 @@ pub struct HessianInto<'a> {
     /// ones dropped ([`Localized`]): given with `cross` whose store is
     /// its own partner at `k = n_occ` and whose factors are `C U`.
     pub localized: Option<Localized<'a>>,
+}
+
+/// The system every pass of the Hessian reads: the manager's dimensions and
+/// the orbital and aux basis sets they count.
+#[derive(Clone, Copy)]
+struct System<'a> {
+    d: &'a EriDims,
+    basis: &'a BasisSet,
+    aux: &'a BasisSet,
 }
 
 /// The pairs of sides [`HessianInto::cross`] takes in one pass at most.
