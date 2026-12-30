@@ -356,7 +356,7 @@ impl Build<'_> {
         let mut host = turn_read!(held.gpu(0).stream().download(host, &pieces)?)?;
         let (got, rest) = host.split_at_mut(len);
         let count = pairs.count();
-        diagonal_of(pairs, (m, nc, a), got, &mut rest[..count]);
+        diagonal_of(pairs, m, nc, a, got, &mut rest[..count]);
         host.copy_within(len..len + count, 0);
         Ok(host)
     }
