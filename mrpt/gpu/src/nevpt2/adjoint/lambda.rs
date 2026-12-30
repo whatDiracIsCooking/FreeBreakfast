@@ -375,7 +375,7 @@ pub(super) fn onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 }
 
 /// B_cc's diagonal's bar `bar`, `[i][Q]` over the whole core's rows,
-/// added onto Λ's `(i, i)` (`(m, q)`, `n_mo × n_mo × n_aux`): onto a
+/// added onto Λ's `(i, i)` (`m`, `q`: `n_mo × n_mo × n_aux`): onto a
 /// device piece's rows by a permute on `gpu`'s stream, one rounded add an
 /// element as the host's; onto the host's rows down through the host end.
 ///
@@ -384,7 +384,8 @@ pub(super) fn onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// failure.
 pub(super) fn diagonal_onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
-    (m, q): (usize, usize),
+    m: usize,
+    q: usize,
     bar: &Part<'_, f64>,
     lambda: &mut LambdaRows<'_>,
     host: &mut Option<H>,
@@ -435,7 +436,7 @@ pub(super) fn diagonal_onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 }
 
 /// Each Λ_L of Λ by its rows symmetrized, `(Λ_L + Λ_Lᵀ) / 2` over its
-/// orbital pair (`docs/nevpt2_gradient.md`, "What it holds"), `(m, q)`
+/// orbital pair (`docs/nevpt2_gradient.md`, "What it holds"), `m` and `q`
 /// `n_mo × n_mo × n_aux`: each pair the same two halvings and one add as
 /// [`symmetrize`]'s wherever its two elements lie, so the same doubles at
 /// every split, exactly symmetric. The pairs of two device rows on gpu0,
@@ -454,7 +455,8 @@ pub(super) fn diagonal_onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 pub(super) fn symmetrize_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     lambda: &mut LambdaRows<'_>,
-    (m, q): (usize, usize),
+    m: usize,
+    q: usize,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
     cap: usize,
