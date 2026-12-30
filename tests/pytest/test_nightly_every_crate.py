@@ -131,7 +131,7 @@ def test_a_failing_crates_binary_leaves_the_later_crates_run(
     assert "--no-fail-fast" in run.split()
     # Five passed (one beside the planted failure, two in each later
     # crate), the one failure.
-    assert night.counts == [5, 1, 0]
+    assert night.counts == (5, 1, 0)
     status = {c["name"]: c["status"] for c in night.cases}
     assert status["fb-mcscf tests/device/main.rs::fb_mcscf_device::planted"] == "fail"
     for crate in CRATES[1:]:

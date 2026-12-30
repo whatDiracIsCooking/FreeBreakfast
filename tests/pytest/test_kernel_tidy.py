@@ -319,7 +319,7 @@ def _night(
     monkeypatch.setattr(gates, "run_captured", run_captured)
     monkeypatch.setenv("CROSS_CHECK_BUILD_DIR", "build-cross-check")
     log = tmp_path / "n.log"
-    result = gates.nightly_kernel_tidy("nightly", compiled, "6", log)
+    result = gates.nightly_kernel_tidy("nightly", "6", log, compiled=compiled)
     return result, ran, log.read_text()
 
 

@@ -444,7 +444,7 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     def body() -> str:
         return weekly_body(tag, week, legs, log)
 
-    field = file_issue(args.issue_title, rc == 0, week, body, log, tag)
+    field = file_issue(args.issue_title, week, body, log, tag, passed=rc == 0)
     if field == "issue=FAILED" and rc == 0:
         rc = 1
         summary = summary.replace(" PASS ", f" FAIL(rc={rc}) ", 1)

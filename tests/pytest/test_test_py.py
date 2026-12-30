@@ -1811,7 +1811,7 @@ def test_nightly_cargo_runs_the_slow_cases_in_both_tiers(
     night = gates.nightly_cargo("nightly", {"GPU_HIP_PRESETS": "hip"}, "hip", "4", log)
     assert night.rc == 0
     # Tier 3's 5 passed and 1 ignored, then tier 4's 3 passed.
-    assert night.counts == [8, 0, 1]
+    assert night.counts == (8, 0, 1)
     assert night.skips == []
     assert Path(f"{fake_cargo}.fast").read_text() == "unset\nunset\n"
     calls = fake_cargo.read_text().splitlines()
@@ -1955,8 +1955,8 @@ def test_the_nightly_logs_each_cards_memory_as_tier_4_takes_it(
 
     log = tmp_path / "n.log"
     peaks = gates.Peaks("hip", tmp_path / "rss.jsonl", Metrics)
-    cfg = {"GPU_HIP_PRESETS": "hip"}
-    assert gates.nightly_cargo("nightly", cfg, "hip", "4", log, peaks, False).rc == 0
+    night = ("nightly", {"GPU_HIP_PRESETS": "hip"}, "hip", "4", log, peaks)
+    assert gates.nightly_cargo(*night, link_free=False).rc == 0
     lines = log.read_text().splitlines()
     first = (
         "nightly:   card 0 (RTX 3080) at tier 4's start:"
@@ -2158,7 +2158,7 @@ def test_nightly_cargo_names_the_tier4_cases_that_did_not_run(
 def test_a_night_with_every_tier4_case_run_says_none_skipped(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    night = gates.CargoNight(0, [7, 0, 1], [], [], {})
+    night = gates.CargoNight(0, gates.Counts(7, 0, 1), [], [], {})
     assert gates.cargo_summary(night, "nightly", tmp_path / "n.log") == (
         "  cargo=7/0/1  cargo-skipped=0"
     )

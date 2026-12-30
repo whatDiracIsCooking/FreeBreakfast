@@ -128,7 +128,7 @@ def _night(
     body, the record and the log."""
     kept: dict = {}
 
-    def file_issue(title, passed, night, body, log, tag) -> str:
+    def file_issue(title, night, body, log, tag, *, passed) -> str:
         kept["summary"] = night["summary"]
         kept["body"] = body()
         return "issue=#2976" if not passed else ""
@@ -144,7 +144,7 @@ def _night(
     monkeypatch.setattr(
         gates,
         "nightly_cargo",
-        cargo or (lambda *a: SimpleNamespace(rc=0, cases=[], stats={})),
+        cargo or (lambda *a, **k: SimpleNamespace(rc=0, cases=[], stats={})),
     )
     monkeypatch.setattr(gates, "cargo_summary", lambda *a: "  cargo=1/0/0")
     monkeypatch.setattr(
