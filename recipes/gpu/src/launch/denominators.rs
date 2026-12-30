@@ -12,7 +12,9 @@ use fb_core_gpu::device::{
 use crate::{fb_recipes_divide_t1, fb_recipes_divide_t2};
 
 /// The singles divided in place by their denominators, on `gpu`'s stream:
-/// the library's [`fb_recipes_divide_t1`], one thread an amplitude. With `n_occ`
+/// the library's [`fb_recipes_divide_t1`], one thread an amplitude.
+///
+/// With `n_occ`
 /// active occupied energies `eps_occ` and `n_vir` virtual ones `eps_vir`,
 /// over `t1`, `n_occ × n_vir` row-major,
 ///
@@ -67,7 +69,9 @@ pub fn divide_t1(
 }
 
 /// The doubles divided in place by their denominators, on `gpu`'s stream:
-/// the library's [`fb_recipes_divide_t2`], one thread an amplitude. With the
+/// the library's [`fb_recipes_divide_t2`], one thread an amplitude.
+///
+/// With the
 /// energies as [`divide_t1`]'s, over `t2`, `n_occ × n_occ × n_vir × n_vir`
 /// row-major,
 ///
