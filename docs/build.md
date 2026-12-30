@@ -301,9 +301,9 @@ from `cargo tree`, so a new link-free crate is gated without being named),
 then `RUSTDOCFLAGS='-D warnings' cargo doc --workspace --no-deps` over
 every member, in `target/link-free`. One feature set serves: no member
 links a library only through a default feature. CI's `lint` job runs
-`devtools/test.py cargo-lint`, `cargo fmt --check` and clippy with
-warnings denied over every member; a commit touching the workspace
-mirrors its `cargo fmt --check`. The clippy and the rustdoc reach the
+`devtools/test.py cargo-lint`, `cargo +<pin> fmt --all --check` and clippy
+with warnings denied over every member; a commit touching the workspace
+mirrors its format check, and `devtools/format.sh` fixes a drift. The clippy and the rustdoc reach the
 crates that link with no CMake build: they run under `FB_RUST_DOC_ONLY=1`,
 under which every build script that links emits no link line
 (`capi_dir.rs`), and neither a check build nor rustdoc links. Tier 4 is
@@ -318,10 +318,19 @@ Every gate builds with the image's pinned stable toolchain (`RUST_VERSION`),
 and every workflow's `toolchain:` is that version: a bump moves both.
 The same toolchain carries `cargo llvm-cov` and `cargo mutants` for the
 coverage run and the mutants round. The image also carries the pinned
-nightly toolchain, `$FB_RUST_NIGHTLY`, for the two things stable cannot do:
-`cargo +$FB_RUST_NIGHTLY miri test` and `-Zsanitizer=address`. It is never
-the default, and no gate uses it ([`docker/README.md`](../docker/README.md),
-"Rust").
+nightly toolchain, `$FB_RUST_NIGHTLY`, for the three things stable cannot
+do: `cargo +$FB_RUST_NIGHTLY miri test`, `-Zsanitizer=address`, and the
+format. `rustfmt.toml`'s import options are unstable
+([`style.md`](style.md), "What is enforced in Rust, and where"), so `<pin>`
+above is that toolchain, read by `devtools/test.py`, `devtools/format.sh`
+and CI's `lint` from the one line that names it, `docker/Dockerfile.base`'s
+`ARG RUST_NIGHTLY`, and never from the environment: the format is the
+checkout's. It is never the default, and the format check is the one gate on
+it ([`docker/README.md`](../docker/README.md), "Rust"). An image built
+before the toolchain carried `rustfmt` fails the commit hook with `rustfmt
+is not installed for the pinned toolchain <pin>` and the command that mends
+it, `rustup toolchain install <pin> --profile minimal --component rustfmt`;
+`devtools/devcontainer.sh rebuild` on the host makes it lasting.
 
 Tier 4 runs rustc through sccache: `RUSTC_WRAPPER` in
 `devtools/config.sh` is `sccache` by default, over the image's

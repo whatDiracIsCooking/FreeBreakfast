@@ -153,17 +153,21 @@ repos:
   # Rust's format, a mirror of CI's `cargo-lint` -- docs/testing.md "Gates".
   # For a commit touching a Rust source or a cargo file of the workspace (the
   # prototypes under experimental/ are their own packages, outside it),
-  # `cargo fmt --check` over the workspace (not the staged files: cargo
-  # formats crates, not files). Checks, never rewrites, like `format`. Skips,
-  # with a line, where cargo is absent: the toolchain is the container's.
+  # `cargo +<pin> fmt --all --check` over the workspace (not the staged
+  # files: cargo formats crates, not files), <pin> the pinned nightly
+  # toolchain test.py reads from docker/Dockerfile.base's ARG RUST_NIGHTLY:
+  # rustfmt.toml's import options are unstable. Checks, never rewrites, like
+  # `format`; devtools/format.sh fixes, on the same pin. Skips, with a line,
+  # where cargo is absent: the toolchain is the container's. Fails, naming
+  # the rustup command, where the pinned toolchain has no rustfmt.
   # Clippy is not mirrored: it builds, which is minutes, not seconds.
   - repo: local
     hooks:
       - id: cargo-fmt
-        name: cargo fmt --check (commits touching Rust)
+        name: cargo fmt --check on the pinned nightly (commits touching Rust)
         entry: devtools/test.py cargo-lint --fmt-only
         language: script
-        files: '(\.rs$|(^|/)Cargo\.(toml|lock)$|(^|/)clippy\.toml$|^\.cargo/)'
+        files: '(\.rs$|(^|/)Cargo\.(toml|lock)$|(^|/)clippy\.toml$|^\.cargo/|^rustfmt\.toml$)'
         exclude: '^experimental/'
         pass_filenames: false
 

@@ -231,13 +231,17 @@ should measure the compiler that builds the release.
 
 Beside it sits **the pinned nightly toolchain**, `RUST_NIGHTLY` (a dated
 `nightly-YYYY-MM-DD`, named in the container by `FB_RUST_NIGHTLY`), with
-`miri` and `rust-src`. It exists for the two things stable cannot do: Miri,
-and `-Zsanitizer=address` for the weekly ASan leg. It is never the default
-and no gate uses it: `cargo +$FB_RUST_NIGHTLY miri test`. Call it "the
+`miri`, `rust-src` and `rustfmt`. It exists for the three things stable
+cannot do: Miri, `-Zsanitizer=address` for the weekly ASan leg, and
+`rustfmt.toml`'s unstable import options. It is never the default, and the
+format check is the one gate on it: `cargo +$FB_RUST_NIGHTLY miri test`,
+and `devtools/test.py cargo-lint --fmt-only`, which reads the date from
+`Dockerfile.base`. Call it "the
 pinned nightly toolchain", never bare "nightly": `devtools/test.py nightly`
 is a test run, on stable. Move the date on purpose, to one that ships every
-component (rustup fails the build if one is missing), and check both
-consumers still run on it.
+component (rustup fails the build if one is missing), check the sanitizers
+still run on it, and reformat with `devtools/format.sh`: a rustfmt of
+another date may lay a file out differently.
 
 Miri's sysroot is built in the image at `MIRI_SYSROOT=/opt/rust/miri-sysroot`.
 `cargo miri` would otherwise build one into `~/.cache/miri` at first use, in

@@ -60,6 +60,8 @@ half's table.
 | No `unimplemented!` is left | [`style.md`](../style.md), "What non-test code never does" | lint `unimplemented` |
 | Every `clippy.toml` sets the four `-in-tests` keys, and outside test code nothing suppresses a non-test lint over a crate or module but the listed test support | [`style.md`](../style.md), "What non-test code never does" | `doc_check/tests/lint_config.rs::the_non_test_lints_are_denied_and_test_code_alone_is_left_out`; `doc_check/tests/lint_config.rs::a_clippy_toml_without_a_test_key_and_an_unlisted_expect_are_found` |
 | An item no other crate can reach is `pub(crate)`, never `pub` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `unreachable_pub` |
+| A file's imports are three groups, std, external crates, the crate's own, and one `use` per module | [`style.md`](../style.md), "What is enforced in Rust, and where" | `rustfmt.toml`; `tests/pytest/test_test_py.py::test_the_format_check_runs_on_the_weeklys_pinned_nightly` |
+| The format check, the commit hook's mirror, `devtools/format.sh` and CI's `lint` run rustfmt on one pinned nightly toolchain, the weekly's sanitizers' | [`style.md`](../style.md), "What is enforced in Rust, and where" | `tests/pytest/test_test_py.py::test_the_format_check_runs_on_the_weeklys_pinned_nightly`; `tests/pytest/test_test_py.py::test_a_toolchain_without_rustfmt_fails_the_format_check_and_names_the_fix` |
 
 ## Kernel sources
 

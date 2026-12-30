@@ -180,12 +180,16 @@ link-free: CI's `link-free` job, tiers 1 to 3: `cargo test` in debug over
   and logs to target/link-free.log. Needs no card. Reads no config.sh.
   Skips, exit 0, where cargo is absent, but fails under CI (CI set).
 
-cargo-lint: CI's lint job: `cargo fmt --check`, and `cargo clippy
+cargo-lint: CI's lint job: `cargo +<pin> fmt --all --check`, and `cargo clippy
   --workspace --all-targets -D warnings` over every member, the ones that
   link included, under FB_RUST_DOC_ONLY=1: a check build links nothing, so
   it needs no CMake build and no toolchain but cargo's. Reads no
   config.sh. Its clippy passes --locked, as the gates' cargo calls do. --fmt-only:
-  `cargo fmt --check` alone, the commit hook's seconds-long mirror.
+  the format check alone, the commit hook's seconds-long mirror. <pin> is
+  the pinned nightly toolchain, docker/Dockerfile.base's ARG RUST_NIGHTLY
+  (the weekly's sanitizers' too): rustfmt.toml's import options are
+  unstable, so the stable `cargo fmt` is no gate. Fails, naming the rustup
+  command, where that toolchain has no rustfmt.
 
 push, pr and link-free run with FREE_BREAKFAST_FAST_TESTS=1, so every slow
 cargo case returns at once; nightly is the unskipped run. Every setting is read from
@@ -2380,9 +2384,41 @@ def build_library(
     return 0
 
 
+FMT_NO_PIN = "docker/Dockerfile.base names no ARG RUST_NIGHTLY, the format's toolchain"
+
+
+def fmt_check_cmd() -> list[str] | None:
+    """`cargo +<pin> fmt --all --check`, or None where the tree names no
+    pin. rustfmt.toml's import options are unstable, which only a nightly
+    rustfmt reads, so the pin is the checkout's own (pinned_nightly), never
+    the environment's: the format is the tree's, and a container built
+    before a date moved must fail on the missing toolchain, not pass on the
+    old one."""
+    pin = pinned_nightly()
+    return ["cargo", f"+{pin}", "fmt", "--all", "--check"] if pin else None
+
+
+def rustfmt_unavailable(fmt: list[str]) -> str | None:
+    """Why the pinned toolchain cannot format here, with the command that
+    mends it, or None. An image built before the pin carried rustfmt has
+    the toolchain and not the component."""
+    pin = fmt[1].removeprefix("+")
+    proc = subprocess.run(
+        [*fmt[:3], "--version"], capture_output=True, text=True, check=False
+    )
+    if proc.returncode == 0:
+        return None
+    return (
+        f"rustfmt is not installed for the pinned toolchain {pin}: run `rustup"
+        f" toolchain install {pin} --profile minimal --component rustfmt` (the"
+        " image carries it once rebuilt: `devtools/devcontainer.sh rebuild` on"
+        " the host)"
+    )
+
+
 def cmd_cargo_lint(fmt_only: bool = False) -> int:
-    """CI's Rust lint: `cargo fmt --check` over the workspace, and `cargo
-    clippy --workspace --all-targets -D warnings` over every member, the
+    """CI's Rust lint: `cargo +<pin> fmt --all --check` (fmt_check_cmd), and
+    `cargo clippy --workspace --all-targets -D warnings` over every member, the
     ones that link included, under FB_RUST_DOC_ONLY=1: every build script
     that links reads it and links nothing (capi_dir.rs), and a check build
     never links, so no CMake build is needed. `fmt_only`: the format check
@@ -2390,18 +2426,23 @@ def cmd_cargo_lint(fmt_only: bool = False) -> int:
     if shutil.which("cargo") is None:
         say("cargo-lint: cargo not found -- skipped (the toolchain is the container's)")
         return 0
-    fmt = ["cargo", "fmt", "--all", "--check"]
+    fmt = fmt_check_cmd()
+    if fmt is None:
+        say(f"cargo-lint: {FMT_NO_PIN}", err=True)
+        return 1
+    say(f"--- {' '.join(fmt)} ---")
+    if why := rustfmt_unavailable(fmt):
+        say(f"cargo-lint: {why}", err=True)
+        return 1
+    rc = subprocess.run(fmt, cwd=REPO_ROOT, env=cargo_env(), check=False).returncode
     if fmt_only:
-        say(f"--- {' '.join(fmt)} ---")
-        proc = subprocess.run(fmt, cwd=REPO_ROOT, env=cargo_env(), check=False)
-        return proc.returncode
+        return rc
     clippy = cargo_cmd("clippy", "--workspace", "--all-targets", "--", "-D", "warnings")
-    rc = 0
-    for cmd, extra in ((fmt, {}), (clippy, {"FB_RUST_DOC_ONLY": "1"})):
-        say(f"--- {' '.join(cmd)} ---")
-        proc = subprocess.run(cmd, cwd=REPO_ROOT, env=cargo_env() | extra, check=False)
-        rc = rc or proc.returncode
-    return rc
+    say(f"--- {' '.join(clippy)} ---")
+    proc = subprocess.run(
+        clippy, cwd=REPO_ROOT, env=cargo_env() | {"FB_RUST_DOC_ONLY": "1"}, check=False
+    )
+    return rc or proc.returncode
 
 
 # The link-free command's log: beside its target directory, not in
@@ -5027,11 +5068,15 @@ class MiriLeg(NamedTuple):
 
 
 def rust_nightly() -> str | None:
-    """The pinned nightly toolchain Miri runs on: FB_RUST_NIGHTLY, which
-    the image sets, else docker/Dockerfile.base's ARG RUST_NIGHTLY, the
-    one place it is written down (as doctor.sh reads it)."""
-    if name := os.environ.get("FB_RUST_NIGHTLY"):
-        return name
+    """The pinned nightly toolchain Miri and ASan run on: FB_RUST_NIGHTLY,
+    which the image sets, else the checkout's pin (as doctor.sh reads it)."""
+    return os.environ.get("FB_RUST_NIGHTLY") or pinned_nightly()
+
+
+def pinned_nightly() -> str | None:
+    """docker/Dockerfile.base's ARG RUST_NIGHTLY: the one place the pinned
+    nightly toolchain is written down, for the weekly's sanitizers and the
+    format check alike."""
     try:
         text = (REPO_ROOT / "docker" / "Dockerfile.base").read_text()
     except OSError:

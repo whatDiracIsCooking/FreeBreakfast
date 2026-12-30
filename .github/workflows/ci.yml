@@ -179,7 +179,7 @@ jobs:
             --emitted "${{ steps.emitted.outputs.entry }}" \
             $(git ls-files '*.cu' '*.cuh' '*.h' ':!:deps/WarpWraps/**' \
               ':!:experimental/**')
-      # The workspace's format and lint: cargo fmt --check, and clippy -D
+      # The workspace's format and lint: cargo +<pin> fmt --check, and clippy -D
       # warnings over every member, the ones that link included, under
       # FB_RUST_DOC_ONLY=1 (devtools/test.py cargo-lint sets it), so it needs
       # no CMake step: the only gate of the workspace lints, the push gate's
@@ -189,7 +189,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.99.1"
-          components: rustfmt, clippy
+          components: clippy
+      # The format check's toolchain: rustfmt.toml's import options are
+      # unstable, so rustfmt is the pinned nightly's, docker/Dockerfile.base's
+      # RUST_NIGHTLY, read from there as devtools/test.py reads it. Installing
+      # a second toolchain leaves the default, 1.99.1, as it is.
+      - name: the pinned nightly's rustfmt
+        run: |
+          pin=$(sed -n 's/^ARG RUST_NIGHTLY=//p' docker/Dockerfile.base)
+          rustup toolchain install "$pin" --profile minimal --component rustfmt
+          cargo "+$pin" fmt --version
       - name: cargo-lint
         run: devtools/test.py cargo-lint
 

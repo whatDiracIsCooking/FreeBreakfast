@@ -442,10 +442,11 @@ table:
   nights when that card is up. Production numbers come from the
   CUDA run, since a bare HIP run has no stall watchdog.
 - **Format and lint are CI's `lint` job's, as for the kernel sources and
-  Python.** `devtools/test.py cargo-lint` (`cargo fmt --check`, and
-  `clippy` with warnings denied) runs there beside clang-format,
-  cmake-lint and ruff, and the commit hook mirrors the seconds-long ones
-  (`cargo fmt --check` among them, not clippy; "Gates", below). It builds
+  Python.** `devtools/test.py cargo-lint` (`cargo +<pin> fmt --check` on
+  the pinned nightly toolchain, and `clippy` with warnings denied) runs
+  there beside clang-format, cmake-lint and ruff, and the commit hook
+  mirrors the seconds-long ones (the format check among them, not clippy;
+  "Gates", below). It builds
   no native library, and needs none: its clippy runs over every member
   under `FB_RUST_DOC_ONLY=1`, under which no build script links
   (`capi_dir.rs`), and a check build never links ("Gates", below).
@@ -493,7 +494,7 @@ being minutes. A `DIR` that is no directory is exit 2.
 | Check | commit hook | push gate (`test.py push`) | CI (`ci.yml`) |
 | --- | --- | --- | --- |
 | ruff check, shellcheck, the format check (ruff format, clang-format), cmake-lint, int-types, shared-mem, ceil-div | mirror | | ✓ `lint` |
-| `cargo fmt --check` | mirror (`cargo-lint --fmt-only`) | | ✓ `lint` (`cargo-lint`) |
+| `cargo +<pin> fmt --check`, on the pinned nightly toolchain | mirror (`cargo-lint --fmt-only`) | | ✓ `lint` (`cargo-lint`) |
 | clippy over every member, the crates that link included (`FB_RUST_DOC_ONLY=1`) | | | ✓ `lint` (`cargo-lint`) |
 | whitespace, end of file, YAML, TOML, merge markers, large files (pre-commit's own hooks) | mirror | | ✓ `lint` (each hook over every tracked file) |
 | the emitted kernels are the committed manifest's (`devtools/emit-kernels.py --verify`) | | | ✓ `lint` |
@@ -701,7 +702,10 @@ and the tests run. `--no-cache`, or `FB_GATE_CACHE=0` under `git push`,
 reads none. The store is this box's: a pass on another machine answers
 nothing here.
 
-CI's `lint` job runs `devtools/test.py cargo-lint`: `cargo fmt --check`,
+CI's `lint` job runs `devtools/test.py cargo-lint`: `cargo +<pin> fmt
+--all --check`, `<pin>` being `docker/Dockerfile.base`'s `RUST_NIGHTLY`,
+whose `rustfmt` the job installs (`rustfmt.toml`'s import options are
+unstable, so the stable `cargo fmt` is no gate),
 and `cargo clippy --workspace --all-targets -D warnings` over every member
 under `FB_RUST_DOC_ONLY=1`, the crates that link included: a check build
 never links, and under the switch no build script needs the CMake build,

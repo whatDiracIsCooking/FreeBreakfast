@@ -25,7 +25,7 @@ is how the code reads.
 
 | Rule | Tool | Config | Runs at |
 | --- | --- | --- | --- |
-| Layout | `cargo fmt --check` | [`rustfmt.toml`](../rustfmt.toml) | commit hook, CI `lint` |
+| Layout, and the order and grouping of imports | `cargo +<pin> fmt --all --check` on the pinned nightly toolchain (`devtools/test.py cargo-lint`) | [`rustfmt.toml`](../rustfmt.toml) | commit hook, CI `lint` |
 | clippy's default groups, every warning an error | `cargo clippy -D warnings` over every member (`devtools/test.py cargo-lint`) | [`clippy.toml`](../clippy.toml), and a method crate's own beside its manifest | CI `lint` |
 | `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc`, `allow_attributes`, `allow_attributes_without_reason`, `too_many_lines`, `cast_possible_truncation`, `cast_possible_wrap`, `cast_sign_loss`, `too_long_first_doc_paragraph`, `unwrap_used`, `print_stdout`, `print_stderr`, `dbg_macro`, `use_debug`, `float_cmp`, `panic_in_result_fn`, `missing_errors_doc`, `let_underscore_must_use`, `todo`, `unimplemented` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
 | The lints whose fix is mechanical ([the list](#lints-whose-fix-is-mechanical)) | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
@@ -39,12 +39,39 @@ is how the code reads.
 | The clippy bans are configured, each crate's list a superset of the workspace's; no crate suppresses the cast lints but those not yet converted; every `clippy.toml` sets the four `-in-tests` keys, and only test code suppresses a non-test lint widely | `doc_check/tests/lint_config.rs` | [`clippy.toml`](../clippy.toml) | CI `link-free` |
 | A file's `//!` header is at most 60 lines, and the members not yet under `too_long_first_doc_paragraph` are listed | `doc_check/tests/doc_header.rs`, `doc_check/tests/lint_config.rs` | the scans' own lists | CI `link-free` |
 
-`cargo fmt --check` is checked, never applied, as the other formatters are
-([What is enforced, and where](#what-is-enforced-and-where), below); `cargo
-fmt --all` fixes a drift. [`rustfmt.toml`](../rustfmt.toml) states the
-format and holds stable options only: a line is at most 100 columns, and
-`style_edition` is the workspace's edition. The rules below are review's: no tool holds one
-yet, and each example is the tree's own.
+The format is checked, never applied, as the other formatters are
+([What is enforced, and where](#what-is-enforced-and-where), below);
+`devtools/format.sh` fixes a drift. [`rustfmt.toml`](../rustfmt.toml) states
+it: a line is at most 100 columns, and `style_edition` is the workspace's
+edition.
+
+**Imports are three groups, and a module is named once.** A file's `use`
+items come in the order std, external crates (the workspace's other members
+among them), then the crate's own (`crate`, `self`, `super`), a blank line
+between two groups, and every name taken from one module is one `use`:
+
+```rust
+use std::collections::BTreeMap;
+
+use fb_core::error_handling::{Error, Result};
+
+use crate::molecule::{Molecule, nuclear_charge};
+use crate::{BasisSet, ShellStamp};
+```
+
+rustfmt's `group_imports` and `imports_granularity` hold it, and both are
+unstable options, which a stable rustfmt skips with a warning. So the format
+is one nightly rustfmt's: the check and the fix run `cargo +<pin> fmt --all`,
+`<pin>` being the pinned nightly toolchain the weekly's sanitizers run on,
+`docker/Dockerfile.base`'s `RUST_NIGHTLY`, and a stable `cargo fmt --check`
+is no gate. An option joins `rustfmt.toml` only if its reformat is
+idempotent and changes no line outside `use` items and doc-comment code
+blocks; `wrap_comments`, `normalize_comments` and
+`format_code_in_doc_comments` are not adopted. The submodules under `deps/`
+are ignored: their format is their repositories'.
+
+The rules below are review's: no tool holds one yet, and each example is
+the tree's own.
 
 ### Comments say why
 

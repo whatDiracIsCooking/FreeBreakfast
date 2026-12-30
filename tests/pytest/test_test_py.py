@@ -1602,7 +1602,9 @@ def test_cargo_lint_lints_every_member_under_the_doc_only_switch(
     calls = fake_cargo.read_text().splitlines()
     assert "clippy --locked --workspace --all-targets -- -D warnings" in calls
     assert [(c, e.get("FB_RUST_DOC_ONLY")) for c, e in seen] == [
-        ("fmt", None),
+        # The format's toolchain, asked for its rustfmt and then run.
+        (f"+{gates.pinned_nightly()}", None),
+        (f"+{gates.pinned_nightly()}", None),
         ("clippy", "1"),
     ]
 
@@ -1685,9 +1687,91 @@ def test_every_cargo_call_of_the_gates_is_locked(
     assert gates.cmd_cargo_lint() == 0
     assert gates.cmd_cargo_lint(fmt_only=True) == 0
     assert _link_free(monkeypatch, tmp_path) == 0
-    calls = [c.split() for c in fake_cargo.read_text().splitlines()]
+    # The format check alone names a toolchain, `+<pin>`, before `fmt`.
+    calls = [
+        c.split()[c.startswith("+") :] for c in fake_cargo.read_text().splitlines()
+    ]
     assert {c[0] for c in calls} == {"metadata", "tree", "clippy", "test", "doc", "fmt"}
     assert [c for c in calls if c[0] != "fmt" and c[1] != "--locked"] == []
+
+
+_RUSTUP_PIN = "sed -n 's/^ARG RUST_NIGHTLY=//p' docker/Dockerfile.base"
+
+
+def test_the_format_check_runs_on_the_weeklys_pinned_nightly(
+    fake_cargo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """rustfmt.toml's import options are unstable, so the format is a
+    nightly rustfmt's, and one toolchain's: cargo-lint's format command, the
+    commit hook's (which is that command), format.sh's fix and CI's install
+    all read docker/Dockerfile.base's ARG RUST_NIGHTLY, the constant the
+    weekly's sanitizers run on, and none writes a date of its own."""
+    monkeypatch.delenv("FB_RUST_NIGHTLY", raising=False)
+    pin = gates.rust_nightly()
+    assert pin
+    assert pin.startswith("nightly-")
+    check = ["cargo", f"+{pin}", "fmt", "--all", "--check"]
+    assert gates.fmt_check_cmd() == check
+    # The format is the checkout's: an image built before the date moved
+    # does not answer with its own.
+    monkeypatch.setenv("FB_RUST_NIGHTLY", "nightly-2000-01-01")
+    assert gates.fmt_check_cmd() == check
+    assert gates.cmd_cargo_lint(fmt_only=True) == 0
+    assert fake_cargo.read_text().splitlines() == [
+        f"+{pin} fmt --version",
+        f"+{pin} fmt --all --check",
+    ]
+    entries = dict(_hooks())
+    assert "entry: devtools/test.py cargo-lint --fmt-only" in entries["cargo-fmt"]
+    fix = (_ROOT / "devtools" / "format.sh").read_text()
+    assert f"RUST_PIN=$({_RUSTUP_PIN})" in fix
+    assert '    cargo "+$RUST_PIN" fmt --all\n' in fix
+    lint = _ci_job("lint").split("\n  link-free:\n")[0]
+    assert f"pin=$({_RUSTUP_PIN})" in lint
+    assert (
+        '  rustup toolchain install "$pin" --profile minimal --component rustfmt\n'
+        in lint
+    )
+    # The stable toolchain's rustfmt is no gate, so CI does not install it.
+    assert "components: clippy\n" in lint
+    image = (_ROOT / "docker" / "Dockerfile.base").read_text()
+    assert "--profile minimal --component miri,rust-src,rustfmt" in image
+    for name in (
+        "devtools/test.py",
+        "devtools/format.sh",
+        ".pre-commit-config.yaml",
+        ".github/workflows/ci.yml",
+        "rustfmt.toml",
+    ):
+        assert pin not in (_ROOT / name).read_text(), name
+    rustfmt = (_ROOT / "rustfmt.toml").read_text()
+    assert '\ngroup_imports = "StdExternalCrate"\n' in rustfmt
+    assert '\nimports_granularity = "Module"\n' in rustfmt
+    # wwr-sys is a path dependency, which `cargo fmt --all` follows.
+    assert '\nignore = ["deps"]\n' in rustfmt
+
+
+def test_a_toolchain_without_rustfmt_fails_the_format_check_and_names_the_fix(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An image built before the pinned nightly carried rustfmt has the
+    toolchain and not the component: the hook fails there, it does not
+    skip, and its line is the rustup command."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    cargo = bindir / "cargo"
+    cargo.write_text(
+        "#!/bin/sh\necho 'error: cargo-fmt is not installed' >&2\nexit 1\n"
+    )
+    cargo.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}{os.pathsep}{os.environ['PATH']}")
+    pin = gates.pinned_nightly()
+    assert gates.cmd_cargo_lint(fmt_only=True) == 1
+    said = capsys.readouterr()
+    assert (
+        f"cargo-lint: rustfmt is not installed for the pinned toolchain {pin}: run"
+        f" `rustup toolchain install {pin} --profile minimal --component rustfmt`"
+    ) in said.out + said.err
 
 
 def test_a_stale_lock_fails_the_cargo_half_and_says_so(
