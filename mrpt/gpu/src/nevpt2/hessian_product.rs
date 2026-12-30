@@ -17,6 +17,7 @@
 //!
 //! - `body`: [`adjoint_tangent`] and its scratch. "Forward over reverse",
 //!   "The CI slot", "What it holds".
+//! - `back`: the stages of a sweep's reverse pass the bodies share.
 //! - `qd_body`: [`qd_adjoint_tangent`] and its scratch. "The QD body".
 //! - `qd_uniform_body`: [`qd_uniform_adjoint_tangent`] and its scratch.
 //!   "The QD body", the uniform pairs.
@@ -33,6 +34,7 @@
 //! - `qd_pc_uniform`: [`qd_pc_uniform_hessian_product`], its scratch and
 //!   its pool. "Uniform PC-QD".
 
+mod back;
 mod body;
 mod pc;
 mod phi;

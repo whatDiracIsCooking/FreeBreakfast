@@ -58,9 +58,10 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
+use super::back::{Arrays, Frame, Line, RdmBars, RdmOnto, integrals_back, polarized, table_back};
 #[cfg(doc)]
 use super::body::adjoint_tangent;
-use super::body::{Spares, integrals_back, polarized, spares_len, table_back};
+use super::body::{Spares, spares_len};
 use crate::nevpt2::adjoint::{Built, Field, Field as F, Functional, Shape, read, tile_of, whole};
 use crate::nevpt2::qd_adjoint::{
     self, Handoff, QdAdjoint, QdBuilt, off_diagonal, own_len, qd_adjoint, traces_adjoint,
@@ -766,6 +767,51 @@ pub(super) fn qd_sweep<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     )
 }
 
+/// ṗ_r = ⟨γ̄̇_SA, γ_r⟩ + ⟨γ̄_SA, γ̇_r⟩ a root, E[W]'s weight row: γ̄̇_SA read
+/// from `gamma_bar_dot` and each γ̇_r from `dot`'s diagonal pair.
+fn weight_row<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    host: &mut Option<H>,
+    gamma_bar_dot: &Part<'_, f64>,
+    dot: &QdBuilt<'_>,
+    gamma_bar: &[f64],
+    gammas: &[Vec<f64>],
+) -> Result<Vec<f64>> {
+    let n = gammas.len();
+    let gamma_bar_dot = read(gpu, host, gamma_bar_dot)?;
+    let dot_pairs = dot.pairs();
+    (0..n)
+        .map(|r| {
+            let gamma_dot = read(gpu, host, &dot_pairs[r * n + r].dm1)?;
+            let along = |p: &[f64], q: &[f64]| -> f64 { p.iter().zip(q).map(|(p, q)| p * q).sum() };
+            Ok(along(&gamma_bar_dot, &gammas[r]) + along(gamma_bar, &gamma_dot))
+        })
+        .collect()
+}
+
+/// A root's dm1 bar's tangent: `weight` γ̄_SA's tangent `gamma` onto
+/// `dm1_b`, and the weight slot's one-slot term, `rate` γ̄_SA at Ē's bar,
+/// where the weight moves.
+fn own_dm1_bar(
+    gpu: &GpuResources,
+    a: usize,
+    weight: f64,
+    rate: Option<f64>,
+    gamma: &Part<'_, f64>,
+    fixed: &Built<'_>,
+    dm1_b: &mut PartMut<'_, f64>,
+) -> Status {
+    let square = Block::whole(&[a, a]);
+    permute(gpu, weight, (gamma, &square), 1.0, (&mut *dm1_b, &square))?;
+    // The weight slot's one-slot term: ẇ_r γ̄_SA at Ē's bar.
+    if let Some(rate) = rate.filter(|&w| w != 0.0) {
+        let bar = fixed.get(F::Dm1);
+        let gamma = part(&bar, 0, a * a);
+        permute(gpu, rate, (&gamma, &square), 1.0, (dm1_b, &square))?;
+    }
+    Ok(())
+}
+
 /// A QD sweep's rest once its pairs are folded (the module's "The QD
 /// body"): the frame and the table but the traces backwards over the
 /// shared bars `shared`, ṗ, each root's own RDM step over `owns` and the
@@ -805,51 +851,39 @@ pub(super) fn qd_roots_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let own = own_len(a);
     let c = |r: usize| part(vectors, r * n_det, n_det);
     let u = |r: usize| part(&cd, r * n_det, n_det);
-    let xs = (&x.built, &dot.built, fixed);
+    let xs = Arrays {
+        f,
+        x: &x.built,
+        dot: &dot.built,
+        fixed,
+    };
     let x_pairs = x.pairs();
     let delta = x.built.get(F::DeltaA);
-    let Spares {
-        zero_dm3,
-        y: [y0, y1],
-        eri: [eri0, eri1],
-        moved,
-    } = spares;
     // 1. to 3. The frame and the table but the traces backwards, and
     // B_cc's diagonal: γ̄_SA's tangent collects in the shared dm1 bar.
-    table_back(gpu, f, xs, shared, (e_core, e_virt), false, h_k, host, work)?;
+    let frame = Frame {
+        e_core,
+        e_virt,
+        traces: false,
+    };
+    table_back(gpu, xs, shared, frame, h_k, host, work)?;
 
     // ṗ_r = ⟨γ̄̇_SA, γ_r⟩ + ⟨γ̄_SA, γ̇_r⟩, E[W]'s weight row.
-    let gamma_bar_dot = read(gpu, host, &part(&shared[Field::Dm1 as usize], 0, a2))?;
-    let dot_pairs = dot.pairs();
-    let p_dot = (0..n)
-        .map(|r| {
-            let gamma_dot = read(gpu, host, &dot_pairs[r * n + r].dm1)?;
-            let along = |p: &[f64], q: &[f64]| -> f64 { p.iter().zip(q).map(|(p, q)| p * q).sum() };
-            Ok(along(&gamma_bar_dot, &gammas[r]) + along(gamma_bar, &gamma_dot))
-        })
-        .collect::<Result<Vec<f64>>>()?;
+    let gamma_bar_dot = part(&shared[Field::Dm1 as usize], 0, a2);
+    let p_dot = weight_row(gpu, host, &gamma_bar_dot, dot, gamma_bar, gammas)?;
 
     // 4. Each root's own: w_r γ̄_SA's tangent onto its dm1 bar, the
     // traces backwards, its RDMs' Ė onto ẏ_r and (tu|vw)'s bar; then
     // (tu|vw)'s tangent at Ē's f3 bars, dm3's zero, and Ē's bra/ket
     // share at c_r ± s ċ_r by polarization.
-    let square = Block::whole(&[a, a]);
     let len = |w| rdm3_adjoint_scratch_len(a, n_det, w, Parity::None, true);
     for (r, chunk) in owns.chunks_mut(10).enumerate() {
         let [dm1_b, dm2_b, dm3_b, f3ca_b, f3ac_b, ..] =
             <&mut [PartMut<'_, f64>; 10]>::try_from(chunk)
                 .map_err(|_| Error::config(format!("{QD_WHO}: a root's bars are not laid out")))?;
-        {
-            let gamma = &shared[Field::Dm1 as usize];
-            let gamma = part(gamma, 0, a2);
-            permute(gpu, weights[r], (&gamma, &square), 1.0, (dm1_b, &square))?;
-        }
-        // The weight slot's one-slot term: ẇ_r γ̄_SA at Ē's bar.
-        if let Some(rate) = w_dot.map(|w| w[r]).filter(|&w| w != 0.0) {
-            let bar = fixed.get(F::Dm1);
-            let gamma = part(&bar, 0, a2);
-            permute(gpu, rate, (&gamma, &square), 1.0, (dm1_b, &square))?;
-        }
+        let gamma = part(&shared[Field::Dm1 as usize], 0, a2);
+        let rate = w_dot.map(|w| w[r]);
+        own_dm1_bar(gpu, a, weights[r], rate, &gamma, fixed, dm1_b)?;
         let at = &x_pairs[r * n + r];
         traces_adjoint(
             gpu,
@@ -862,6 +896,12 @@ pub(super) fn qd_roots_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             work,
         )?;
         let mut y_r = part_mut(y_k, r * n_det, n_det);
+        let Spares {
+            zero_dm3,
+            y: [y0, _],
+            eri: [eri0, _],
+            ..
+        } = &mut *spares;
         rdm3_adjoint(
             gpu,
             strings,
@@ -889,21 +929,27 @@ pub(super) fn qd_roots_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             &mut tile_of(f.tile_bytes, work, n_det, len),
         )?;
         add_onto(gpu, &*y0, &mut y_r)?;
-        if let Some(step) = steps[r] {
-            polarized(
-                gpu,
-                strings,
-                (&c(r), u(r), step),
-                (&x.built.get(F::Eri), &fixed_at(0), fixed_f3()),
-                ([&mut *y0, &mut *y1], [&mut *eri0, &mut *eri1], &mut *moved),
-                (&mut y_r, &mut shared[Field::Eri as usize]),
-                (work, f.tile_bytes),
-            )?;
-        }
+        let line = Line {
+            strings,
+            vector: &c(r),
+            c_dot: u(r),
+            step: steps[r],
+        };
+        let bars = RdmBars {
+            eri: x.built.get(F::Eri),
+            dm3: fixed_at(0),
+            f3ca: fixed_at(1),
+            f3ac: fixed_at(2),
+        };
+        let onto = RdmOnto {
+            y: &mut y_r,
+            eri: &mut shared[Field::Eri as usize],
+        };
+        polarized(gpu, &line, &bars, spares, onto, work, f.tile_bytes)?;
     }
 
     // 5. and 6. (tu|vw)'s bar onto h2e's, the integrals backwards, and
     // the symmetrization.
-    integrals_back(gpu, f, xs, shared, (h_k, lambda_k), work)?;
+    integrals_back(gpu, xs, shared, h_k, lambda_k, work)?;
     Ok(p_dot)
 }
