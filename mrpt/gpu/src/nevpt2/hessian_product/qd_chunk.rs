@@ -116,11 +116,42 @@ pub(super) struct QdProduct<'r, P> {
     pub(super) k: usize,
 }
 
-/// A QD chunk's fields of the product and the raw ẏ, where the caller
+impl<P: DeviceSliceMut<f64>> QdProduct<'_, P> {
+    /// Hands `run` the fields of the chunk of `w` directions at the point
+    /// `at`, and its raw ẏ where the product holds it.
+    pub(super) fn chunk<O>(
+        self,
+        at: &Point<'_>,
+        w: usize,
+        run: impl FnOnce(QdFields<'_, '_>) -> O,
+    ) -> O {
+        let (m, q) = (at.f.n_mo(), at.f.counts.aux);
+        let (m2, bq, ny) = (m * m, q * m * m, at.vector.len());
+        let QdProduct { product, count, k } = self;
+        let (mut ht, mut rest) = split_at_mut(product, count * m2);
+        let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
+        let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
+        let (mut xt, mut rest) = split_at_mut(&mut rest, count * m2);
+        let (mut at_dot, mut raw) = split_at_mut(&mut rest, count * m2);
+        let mut raw = (!raw.is_empty()).then(|| part_mut(&mut raw, k * ny, w * ny));
+        run(QdFields {
+            fields: Fields {
+                h: &mut part_mut(&mut ht, k * m2, w * m2),
+                lambda: &mut part_mut(&mut lt, k * bq, w * bq),
+                y: &mut part_mut(&mut yt, k * ny, w * ny),
+                x: &mut part_mut(&mut xt, k * m2, w * m2),
+                a: &mut part_mut(&mut at_dot, k * m2, w * m2),
+            },
+            raw: raw.as_mut(),
+        })
+    }
+}
+
+/// A QD chunk's fields of the product and the raw ẏ, where the product
 /// holds it.
-struct QdFields<'r, 'a> {
-    fields: Fields<'r, 'a>,
-    raw: Option<&'r mut PartMut<'a, f64>>,
+pub(super) struct QdFields<'r, 'a> {
+    pub(super) fields: Fields<'r, 'a>,
+    pub(super) raw: Option<&'r mut PartMut<'a, f64>>,
 }
 
 /// What a pair walk writes: a root's bars each, Λ at its frozen offset,
@@ -176,27 +207,10 @@ where
     W: FnOnce(&QdBuilt<'_>, QdRoom<'_, '_, '_, '_, '_, H>) -> Result<T>,
     V: FnMut(QdAlong<'_, '_>, QdRoom<'_, '_, '_, '_, '_, H>) -> Result<R>,
 {
-    let (m, q) = (at.f.n_mo(), at.f.counts.aux);
-    let (m2, bq, ny) = (m * m, q * m * m, at.vector.len());
-    let QdProduct { product, count, k } = product;
-    let w = sets.directions.set.h.len() / m2;
-    let (mut ht, mut rest) = split_at_mut(product, count * m2);
-    let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
-    let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
-    let (mut xt, mut rest) = split_at_mut(&mut rest, count * m2);
-    let (mut at_dot, mut raw) = split_at_mut(&mut rest, count * m2);
-    let mut raw = (!raw.is_empty()).then(|| part_mut(&mut raw, k * ny, w * ny));
-    let fields = QdFields {
-        fields: Fields {
-            h: &mut part_mut(&mut ht, k * m2, w * m2),
-            lambda: &mut part_mut(&mut lt, k * bq, w * bq),
-            y: &mut part_mut(&mut yt, k * ny, w * ny),
-            x: &mut part_mut(&mut xt, k * m2, w * m2),
-            a: &mut part_mut(&mut at_dot, k * m2, w * m2),
-        },
-        raw: raw.as_mut(),
-    };
-    qd_chunk_fields(gpu, at, sigma, sets, fields, ends, walks)
+    let w = sets.directions.set.h.len() / (at.f.n_mo() * at.f.n_mo());
+    product.chunk(&at, w, |fields: QdFields<'_, '_>| {
+        qd_chunk_fields(gpu, at, sigma, sets, fields, ends, walks)
+    })
 }
 
 /// [`qd_chunk`] at the chunk's fields `product`: the extents, the carve

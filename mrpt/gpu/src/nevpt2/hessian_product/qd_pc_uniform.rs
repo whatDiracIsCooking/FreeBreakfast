@@ -38,7 +38,7 @@ use fb_recipes::einsum::{Block, permute};
 use super::phi::phi_held;
 #[cfg(doc)]
 use super::qd_chunk::qd_chunk;
-use super::qd_chunk::{QdChunk, QdChunked, QdDirections, QdSizes};
+use super::qd_chunk::{QdChunk, QdChunked, QdDirections, QdFields, QdProduct, QdSizes};
 #[cfg(doc)]
 use super::qd_pc::qd_pc_hessian_product;
 #[cfg(doc)]
@@ -227,123 +227,224 @@ pub fn qd_pc_uniform_hessian_product_pool(
     hvp.chain(bases)
 }
 
-/// What the uniform walks hold between the walk backwards and the
-/// directions': the first chunk's base walks, a class each in
+/// What the uniform walks read, and hold between the walk backwards and
+/// the directions': the first chunk's base walks, a class each in
 /// [`Class::ALL`]'s order, on the pool's slabs, the h̄ the last walk
 /// backwards laid, and the solver's flag.
-struct UniformWalks<'s, I> {
+struct UniformWalks<'r, 's, I> {
+    gpu: &'r GpuResources,
+    counts: Counts,
+    strings: (&'r DeviceStringSet<'r>, &'r DeviceStringSet<'r>),
+    /// The roots, stacked.
+    vectors: Part<'r, f64>,
+    /// H̄ = W.
+    w: &'r [f64],
+    batch: Batch,
+    floor: f64,
+    pool: &'r HeldPool,
+    /// Every direction's raw ċ.
+    raw: Part<'r, f64>,
+    /// The direction the next second walk runs along, of all of them.
+    next: usize,
     bases: Vec<Held<Pooled>>,
     h_bar: Vec<f64>,
     info: PartMut<'s, i32>,
     host_info: &'s mut Option<I>,
 }
 
-/// The uniform couplings backwards at H̄ = `w` over `pairs` (n × n, as
-/// [`qd_adjoint::pc_effective_hamiltonian_uniform_adjoint`] takes them)
-/// at `floor` onto `bars` and Λ: each class by
-/// `pc_adjoint::uniform_class_walk` at h = diag of
-/// [`qd_adjoint::active_hamiltonian`]'s, the h
-/// [`pc_effective_hamiltonian_uniform_hvp`] takes, its report on `pool`'s
-/// slabs, then h̄ through h. It returns the n² elements, the base walks
-/// (none with `held` given) and the h̄ the classes laid. With `held` an earlier
-/// call's base walks, each class is the fixed walk at them, so every
-/// chunk of directions reads one set of matrices (`docs/nevpt2_hessian.md`,
-/// "PC").
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the uniform walk's, the held walks and PC's ends"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the elements, the pooled base walks and h̄"
-)]
-#[expect(
-    clippy::disallowed_macros,
-    reason = "h, h̄ and the n² elements of eight classes on the host"
-)]
-#[track_caller]
-fn uniform_walk_back<H, I>(
-    gpu: &GpuResources,
-    counts: &Counts,
-    (qd, pairs): (&QdBuilt<'_>, &[EnergyInputs<'_>]),
-    (w, batch, floor): (&[f64], Batch, f64),
-    bars: &mut [EnergyBars<'_>],
-    (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-    (host, host_info): (&mut Option<H>, &mut Option<I>),
-    (held, pool, scratch, info): (
-        &[Held<Pooled>],
-        &HeldPool,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, i32>,
-    ),
-) -> Result<(Vec<pc::ClassEnergies>, Vec<Held<Pooled>>, Vec<f64>)>
-where
-    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
-    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
-{
-    let nn = pairs.len();
-    let n = nn.isqrt();
-    let fill = held.is_empty();
-    if n == 0 || n * n != nn || w.len() != nn || bars.len() != nn {
-        return Err(Error::config(format!(
-            "{QD_PC_UNIFORM_WHO}: {nn} pairs take n × n of them, a W and a bar set each; given \
-             W of {} and {} bar sets",
-            w.len(),
-            bars.len()
-        )));
-    }
-    if !fill && held.len() != Class::ALL.len() {
-        return Err(Error::config(format!(
-            "{QD_PC_UNIFORM_WHO}: {} held walks for {} classes",
-            held.len(),
-            Class::ALL.len()
-        )));
-    }
-    let whole = active_hamiltonian(gpu, pairs, host)?;
-    let h: Vec<f64> = (0..nn)
-        .map(|at| if at % (n + 1) == 0 { whole[at] } else { 0.0 })
-        .collect();
-    let refs: Vec<&EnergyInputs<'_>> = pairs.iter().collect();
-    let blocks = qd.blocks();
-    let mut h_bar = vec![0.0; nn];
-    let mut columns = Vec::new();
-    let mut bases = Vec::new();
-    for (x, &class) in Class::ALL.iter().enumerate() {
-        // Sijrs has no solve to hold.
-        let at = (class != Class::Sijrs && !fill).then(|| &held[x]);
-        let (column, base) = uniform_walk(
-            gpu,
-            class,
-            counts,
-            &blocks,
-            &refs,
-            (&h, w),
-            (batch, floor),
-            (at, None),
-            fill.then_some(pool),
+impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> UniformWalks<'_, '_, I> {
+    /// The uniform couplings backwards at H̄ = W over `pairs` (n × n, as
+    /// [`qd_adjoint::pc_effective_hamiltonian_uniform_adjoint`] takes
+    /// them) at the floor onto the room's bars and Λ; returns the n²
+    /// elements.
+    ///
+    /// Each class is `pc_adjoint::uniform_class_walk`'s at h = diag of
+    /// [`qd_adjoint::active_hamiltonian`]'s, the h
+    /// [`pc_effective_hamiltonian_uniform_hvp`] takes, then h̄ goes
+    /// through h. The first chunk's walk is the base walk, its report on
+    /// the pool's slabs, and is kept; every later chunk's is the fixed
+    /// walk at it, so every chunk of directions reads one set of matrices
+    /// (`docs/nevpt2_hessian.md`, "PC"). The h̄ the classes laid is kept
+    /// for the second order.
+    #[expect(
+        clippy::disallowed_macros,
+        reason = "h, h̄ and the n² elements of eight classes on the host"
+    )]
+    #[track_caller]
+    fn back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        qd: &QdBuilt<'_>,
+        pairs: &[EnergyInputs<'_>],
+        room: UniformRoom<'_, '_, '_, '_, H>,
+    ) -> Result<Vec<pc::ClassEnergies>> {
+        let UniformRoom {
             bars,
-            &mut h_bar,
-            (&mut *lambda, frozen),
-            (&mut *host, &mut *host_info),
-            &mut *scratch,
-            &mut *info,
-        )?;
-        columns.push(column);
-        if fill {
-            bases.push(base);
+            lambda: (lambda, frozen),
+            host,
+            scratch,
+        } = room;
+        let (nn, w) = (pairs.len(), self.w);
+        let n = nn.isqrt();
+        let fill = self.bases.is_empty();
+        if n == 0 || n * n != nn || w.len() != nn || bars.len() != nn {
+            return Err(Error::config(format!(
+                "{QD_PC_UNIFORM_WHO}: {nn} pairs take n × n of them, a W and a bar set each; \
+                 given W of {} and {} bar sets",
+                w.len(),
+                bars.len()
+            )));
         }
+        if !fill && self.bases.len() != Class::ALL.len() {
+            return Err(Error::config(format!(
+                "{QD_PC_UNIFORM_WHO}: {} held walks for {} classes",
+                self.bases.len(),
+                Class::ALL.len()
+            )));
+        }
+        let whole = active_hamiltonian(self.gpu, pairs, host)?;
+        let h: Vec<f64> = (0..nn)
+            .map(|at| if at % (n + 1) == 0 { whole[at] } else { 0.0 })
+            .collect();
+        let refs: Vec<&EnergyInputs<'_>> = pairs.iter().collect();
+        let blocks = qd.blocks();
+        let mut h_bar = vec![0.0; nn];
+        let mut columns = Vec::new();
+        let mut bases = Vec::new();
+        for (x, &class) in Class::ALL.iter().enumerate() {
+            // Sijrs has no solve to hold.
+            let at = (class != Class::Sijrs && !fill).then(|| &self.bases[x]);
+            let (column, base) = uniform_walk(
+                self.gpu,
+                class,
+                &self.counts,
+                &blocks,
+                &refs,
+                (&h, w),
+                (self.batch, self.floor),
+                (at, None),
+                fill.then_some(self.pool),
+                bars,
+                &mut h_bar,
+                (&mut *lambda, frozen),
+                (&mut *host, &mut *self.host_info),
+                &mut *scratch,
+                &mut self.info,
+            )?;
+            columns.push(column);
+            if fill {
+                bases.push(base);
+            }
+        }
+        uniform_through_h(self.gpu, pairs, &h_bar, bars, host)?;
+        let elements = (0..nn)
+            .map(|at| {
+                let classes: Vec<pc::ClassEnergy> =
+                    columns.iter().map(|of| of[at].clone()).collect();
+                let total = classes.iter().map(|c| c.energy).sum();
+                let classes = <[pc::ClassEnergy; 8]>::try_from(classes).map_err(|_| {
+                    Error::config(format!("{QD_PC_UNIFORM_WHO}: not eight classes"))
+                })?;
+                Ok(pc::ClassEnergies { classes, total })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        // The first chunk's base walks are kept; every later chunk's are
+        // the fixed walks at them.
+        if fill {
+            self.bases = bases;
+        }
+        self.h_bar = h_bar;
+        Ok(elements)
     }
-    uniform_through_h(gpu, pairs, &h_bar, bars, host)?;
-    let elements = (0..nn)
-        .map(|at| {
-            let classes: Vec<pc::ClassEnergy> = columns.iter().map(|of| of[at].clone()).collect();
-            let total = classes.iter().map(|c| c.energy).sum();
-            let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
-                .map_err(|_| Error::config(format!("{QD_PC_UNIFORM_WHO}: not eight classes")))?;
-            Ok(pc::ClassEnergies { classes, total })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok((elements, bases, h_bar))
+
+    /// The Schur lift of the stacked metric, then the uniform walk's
+    /// second order over the base walks, along the next direction; returns
+    /// the direction's lifts.
+    fn second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        along: &UniformAlong<'_, '_>,
+        room: UniformRoom<'_, '_, '_, '_, H>,
+    ) -> Result<[Lift; 8]> {
+        let UniformRoom {
+            bars,
+            lambda: (lambda, frozen),
+            host,
+            scratch,
+        } = room;
+        let at = self.next;
+        self.next += 1;
+        let (raw, ny) = (self.raw, self.vectors.len());
+        // The Schur lift of the stacked metric, before the walk: no bra
+        // overlaps a ket's null modes, so no block is refused here.
+        let lift = pc_effective_hamiltonian_uniform_lifts(
+            self.gpu,
+            (&self.counts, self.strings),
+            along.x_pairs,
+            self.floor,
+            self.vectors,
+            &[(along.dot_pairs, part(&raw, at * ny, ny))],
+            (&mut *host, &mut *self.host_info),
+            (&mut *scratch, &mut self.info),
+        )?
+        .pop()
+        .ok_or_else(|| {
+            Error::config(format!("{QD_PC_UNIFORM_WHO}: the lifts gave no direction"))
+        })?;
+        pc_effective_hamiltonian_uniform_hvp(
+            self.gpu,
+            &self.counts,
+            &along.x.blocks(),
+            along.x_pairs,
+            self.w,
+            (self.batch, self.floor),
+            (&self.bases, &self.h_bar, self.pool),
+            &[(&along.dot.blocks(), along.dot_pairs)],
+            bars,
+            (std::slice::from_mut(lambda), frozen),
+            (&mut *host, &mut *self.host_info),
+            (&mut *scratch, &mut self.info),
+        )?;
+        Ok(lift)
+    }
+}
+
+/// The directions one chunk of [`qd_pc_uniform_hessian_product`] takes in
+/// `room` doubles of scratch at the point `at`, of `count`.
+///
+/// # Errors
+/// `InvalidConfig` for a room under one direction's; the walks' scratch's.
+fn uniform_width(
+    at: &Point<'_>,
+    sigma: &Sigma<'_>,
+    batch: Batch,
+    lwork: usize,
+    count: usize,
+    room: usize,
+) -> Result<usize> {
+    let (f, n) = (at.f, at.weights.len());
+    let n_det = at.vector.len() / n.max(1);
+    let layout = fb_ci::sigma::Layout::Full;
+    let zc = zc::lens(
+        f,
+        n,
+        (
+            sigma.dim(layout),
+            sigma.scratch_len(layout),
+            sigma.staging_len(),
+        ),
+    );
+    let (need, _) = qd_pc_uniform_product_work(f, n, n_det, (batch, lwork), zc)?;
+    let (fixed, per) = (
+        qd_uniform_product_fixed(f, n, n_det),
+        qd_uniform_product_set(f, n, n_det),
+    );
+    let width = (room.saturating_sub(fixed + need) / per).min(count);
+    if (count > 0 && width == 0) || room < fixed + need {
+        return Err(Error::config(format!(
+            "{QD_PC_UNIFORM_WHO}: the scratch is {room} doubles, under the {} one direction takes",
+            fixed + need + per
+        )));
+    }
+    Ok(width)
 }
 
 /// `h_bar` (n × n) through h_rs = ½ (a_rs + a_sr), a_rs = ⟨h1e − ½ K,
@@ -525,10 +626,6 @@ fn uniform_through_h<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     clippy::type_complexity,
     reason = "the directions with their weight slot, as qd_uniform_adjoint_tangent takes them"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the sizes, then each chunk's walk backwards, its lifts and its second order"
-)]
 #[track_caller]
 #[expect(
     clippy::float_cmp,
@@ -556,43 +653,8 @@ where
     let directions = Directions::from((h_dot, b_dot, c_dot));
     let (m, q, n) = (f.n_mo(), f.counts.aux, weights.len());
     let ny = vectors.len();
-    let n_det = ny / n.max(1);
     let (m2, bq) = (m * m, q * m * m);
     let count = directions.h.len() / m2;
-    let layout = fb_ci::sigma::Layout::Full;
-    let zc = zc::lens(
-        f,
-        n,
-        (
-            sigma.dim(layout),
-            sigma.scratch_len(layout),
-            sigma.staging_len(),
-        ),
-    );
-    let (need, _) = qd_pc_uniform_product_work(f, n, n_det, (batch, lwork), zc)?;
-    let (fixed, per) = (
-        qd_uniform_product_fixed(f, n, n_det),
-        qd_uniform_product_set(f, n, n_det),
-    );
-    let width = (scratch.len().saturating_sub(fixed + need) / per).min(count);
-    if (count > 0 && width == 0) || scratch.len() < fixed + need {
-        return Err(Error::config(format!(
-            "{QD_PC_UNIFORM_WHO}: the scratch is {} doubles, under the {} one direction takes",
-            scratch.len(),
-            fixed + need + per
-        )));
-    }
-
-    let walks = RefCell::new(UniformWalks {
-        bases: Vec::new(),
-        h_bar: Vec::new(),
-        info: part_mut(info, 0, 1),
-        host_info,
-    });
-    let (mut ht, mut rest) = split_at_mut(product, count * m2);
-    let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
-    let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
-    let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
     let per = Lens {
         h: m2,
         b: bq,
@@ -608,16 +670,33 @@ where
         z,
         who: QD_PC_UNIFORM_WHO,
     };
+    let width = uniform_width(&point, sigma, batch, lwork, count, scratch.len())?;
+
+    let walks = RefCell::new(UniformWalks {
+        gpu,
+        counts: f.counts,
+        strings,
+        vectors,
+        w,
+        batch,
+        floor,
+        pool,
+        raw: directions.c,
+        next: 0,
+        bases: Vec::new(),
+        h_bar: Vec::new(),
+        info: part_mut(info, 0, 1),
+        host_info,
+    });
     #[expect(clippy::disallowed_methods, reason = "a direction's lifts")]
     let mut lifts = Vec::with_capacity(count);
     #[expect(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
     let mut p_dot = Vec::with_capacity(count * n);
     let mut first = None;
-    let counts = f.counts;
     let mut k = 0;
     loop {
         let width = width.min(count - k);
-        let mut next = k;
+        walks.borrow_mut().next = k;
         let chunked = qd_uniform_chunk(
             gpu,
             point,
@@ -626,12 +705,10 @@ where
                 set: directions.run(k, width, per),
                 w_dot: w_dot.map(|w| &w[k * n..(k + width) * n]),
             },
-            Fields {
-                h: &mut part_mut(&mut ht, k * m2, width * m2),
-                lambda: &mut part_mut(&mut lt, k * bq, width * bq),
-                y: &mut part_mut(&mut yt, k * ny, width * ny),
-                x: &mut part_mut(&mut xt, k * m2, width * m2),
-                a: &mut part_mut(&mut at, k * m2, width * m2),
+            QdProduct {
+                product: &mut *product,
+                count,
+                k,
             },
             Ends {
                 host: &mut *host,
@@ -642,92 +719,10 @@ where
                 back: |qd: &QdBuilt<'_>,
                        pairs: &[EnergyInputs<'_>],
                        room: UniformRoom<'_, '_, '_, '_, H>| {
-                    let UniformRoom {
-                        bars,
-                        lambda,
-                        host,
-                        scratch,
-                    } = room;
-                    let mut held = walks.borrow_mut();
-                    let UniformWalks {
-                        bases,
-                        h_bar,
-                        info,
-                        host_info,
-                    } = &mut *held;
-                    // The first chunk's base walks are kept; every later
-                    // chunk's are the fixed walks at them.
-                    let (elements, walked, laid) = uniform_walk_back(
-                        gpu,
-                        &counts,
-                        (qd, pairs),
-                        (w, batch, floor),
-                        bars,
-                        lambda,
-                        (host, &mut **host_info),
-                        (&*bases, pool, scratch, info),
-                    )?;
-                    if bases.is_empty() {
-                        *bases = walked;
-                    }
-                    *h_bar = laid;
-                    Ok(elements)
+                    walks.borrow_mut().back(qd, pairs, room)
                 },
                 second: |along: UniformAlong<'_, '_>, room: UniformRoom<'_, '_, '_, '_, H>| {
-                    let UniformAlong {
-                        x,
-                        x_pairs,
-                        dot,
-                        dot_pairs,
-                    } = along;
-                    let UniformRoom {
-                        bars,
-                        lambda: (lambda, frozen),
-                        host,
-                        scratch,
-                    } = room;
-                    let at = next;
-                    next += 1;
-                    let mut held = walks.borrow_mut();
-                    let UniformWalks {
-                        bases,
-                        h_bar,
-                        info,
-                        host_info,
-                    } = &mut *held;
-                    // The Schur lift of the stacked metric, before the
-                    // walk: no bra overlaps a ket's null modes, so no block
-                    // is refused here.
-                    let raw = part(&directions.c, at * ny, ny);
-                    let lift = pc_effective_hamiltonian_uniform_lifts(
-                        gpu,
-                        (&counts, strings),
-                        x_pairs,
-                        floor,
-                        vectors,
-                        &[(dot_pairs, raw)],
-                        (&mut *host, &mut **host_info),
-                        (&mut *scratch, &mut *info),
-                    )?
-                    .pop()
-                    .ok_or_else(|| {
-                        Error::config(format!("{QD_PC_UNIFORM_WHO}: the lifts gave no direction"))
-                    })?;
-                    pc_effective_hamiltonian_uniform_hvp(
-                        gpu,
-                        &counts,
-                        &x.blocks(),
-                        x_pairs,
-                        w,
-                        (batch, floor),
-                        (bases, h_bar, pool),
-                        &[(&dot.blocks(), dot_pairs)],
-                        bars,
-                        (std::slice::from_mut(lambda), frozen),
-                        (&mut *host, &mut **host_info),
-                        (&mut *scratch, &mut *info),
-                    )?;
-                    Ok(lift)
+                    walks.borrow_mut().second(&along, room)
                 },
             },
         )?;
@@ -772,7 +767,32 @@ struct UniformAlong<'r, 'a> {
 /// `walks`: [`qd_chunk`] over [`qd_uniform_adjoint_tangent`] and no
 /// partners.
 #[track_caller]
-fn qd_uniform_chunk<H, S, W, V, T, R>(
+fn qd_uniform_chunk<H, S, P, W, V, T, R>(
+    gpu: &GpuResources,
+    at: Point<'_>,
+    sigma: &mut Sigma<'_>,
+    directions: QdDirections<'_>,
+    product: QdProduct<'_, P>,
+    ends: Ends<'_, H, S>,
+    walks: Walks<W, V>,
+) -> Result<QdChunked<T, R>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    S: DeviceSliceMut<f64>,
+    P: DeviceSliceMut<f64>,
+    W: FnOnce(&QdBuilt<'_>, &[EnergyInputs<'_>], UniformRoom<'_, '_, '_, '_, H>) -> Result<T>,
+    V: FnMut(UniformAlong<'_, '_>, UniformRoom<'_, '_, '_, '_, H>) -> Result<R>,
+{
+    let w = directions.set.h.len() / (at.f.n_mo() * at.f.n_mo());
+    product.chunk(&at, w, |fields: QdFields<'_, '_>| {
+        uniform_chunk_fields(gpu, at, sigma, directions, fields.fields, ends, walks)
+    })
+}
+
+/// [`qd_uniform_chunk`] at the chunk's fields `fields`: the extents, the
+/// carve of the scratch and the stages in order.
+#[track_caller]
+fn uniform_chunk_fields<H, S, W, V, T, R>(
     gpu: &GpuResources,
     at: Point<'_>,
     sigma: &mut Sigma<'_>,
