@@ -99,6 +99,54 @@ impl Scratch {
             table: HermiteCoulomb::new(2 * l + 1),
         }
     }
+
+    /// Sums each matrix's bra and ket cubes along each axis into its last
+    /// three, cubes of `cube` values.
+    fn sum_sides(&mut self, cube: usize) {
+        // The bra's and the ket's cubes summed along each axis,
+        // for each nucleus's own motion.
+        for x in self.x.chunks_exact_mut(self.cubes) {
+            let (sides, both) = x.split_at_mut(6 * cube);
+            let (bra, ket) = sides.split_at(3 * cube);
+            for ((b, x), y) in both[..3 * cube].iter_mut().zip(bra).zip(ket) {
+                *b = x + y;
+            }
+        }
+    }
+
+    /// Adds each nucleus's own motion of a primitive pair into the
+    /// gradients `g`, `len` apart, and leaves `Σ_C −Z_C R_tuv` in `sum`.
+    fn add_nuclei(
+        &mut self,
+        ext: Extents,
+        product: Product,
+        charges: &[PointCharge],
+        g: &mut [f64],
+        len: usize,
+    ) {
+        let Extents { lr, dr, cube, .. } = ext;
+        let Product { p, pc, pref } = product;
+        let sum = &mut self.sum[..cube];
+        sum.fill(0.0);
+        for (c, charge) in charges.iter().enumerate() {
+            let rpc = sub(pc, charge.position);
+            self.table.fill(lr, p, rpc);
+            let r = self.table.cube();
+            let z = -charge.charge;
+            for_order(lr, dr, |at, len| {
+                for (s, rv) in sum[at..at + len].iter_mut().zip(&r[at..at + len]) {
+                    *s = z.mul_add(*rv, *s);
+                }
+            });
+            let cubes = self.x.chunks_exact(self.cubes);
+            for (x, g) in cubes.zip(g.chunks_exact_mut(len)) {
+                for k in 0..3 {
+                    let both = &x[(6 + k) * cube..(7 + k) * cube];
+                    g[3 * c + k] -= pref * z * dot(lr, dr, both, r);
+                }
+            }
+        }
+    }
 }
 
 /// Returns the derivative of the nuclear attraction by every atom's
@@ -152,10 +200,6 @@ pub fn potential_en_gradient(basis: &BasisSet, charges: &[PointCharge], m: &[f64
 /// pairs: a primitive pair's Hermite expansions and each nucleus's `R_tuv`
 /// are built once and met by every matrix's cubes, each matrix's sum taken
 /// in the order its own sweep takes it.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one loop nest over the shell pairs, whose innermost sums read every level's factors"
-)]
 pub(crate) fn potential_en_gradients(
     basis: &BasisSet,
     charges: &[PointCharge],
@@ -181,7 +225,6 @@ pub(crate) fn potential_en_gradients(
             {
                 cartesian_block(m, n, (a, va), (b, vb), block);
             }
-            let ncb = vb.ncart();
             // E one power up on each side; R to la + lb + 1.
             let (la, lb) = (a.l + 1, b.l + 1);
             let (d, db) = (la + lb + 1, lb + 1);
@@ -189,6 +232,14 @@ pub(crate) fn potential_en_gradients(
             let lr = a.l + b.l + 1;
             let dr = lr + 1;
             let cube = dr * dr * dr;
+            let ext = Extents {
+                stride,
+                db,
+                d,
+                lr,
+                dr,
+                cube,
+            };
             // Both orders of a pair of two shells.
             let weight = if a.row0 == b.row0 { 1.0 } else { 2.0 };
             let ab2 = norm2(sub(a.center, b.center));
@@ -207,99 +258,20 @@ pub(crate) fn potential_en_gradients(
                             &mut scratch.e[k * stride..(k + 1) * stride],
                         );
                     }
-                    let e = &scratch.e;
-                    let ex = |k: usize, i: usize, j: usize, t: usize| {
-                        e[k * stride + (i * db + j) * d + t]
+                    let prim = Primitive {
+                        ea,
+                        eb,
+                        e: &scratch.e,
                     };
                     let blocks = scratch.block.chunks_exact(scratch.ncart2);
                     let cubes = scratch.x.chunks_exact_mut(scratch.cubes);
                     for (block, x) in blocks.zip(cubes) {
-                        let x = &mut x[..6 * cube];
-                        x.fill(0.0);
-                        for (ma, pa) in va.powers().iter().enumerate() {
-                            for (mb, pb) in vb.powers().iter().enumerate() {
-                                let mv = block[ma * ncb + mb];
-                                if mv == 0.0 {
-                                    continue;
-                                }
-                                let top = [0, 1, 2].map(|q| pa[q] + pb[q]);
-                                // f[kind][q][t]: E plain, by the bra's
-                                // center, by the ket's, `t` to one past the
-                                // plain top.
-                                let mut f = [[[0.0; T_LEN]; 3]; 3];
-                                let [plain, bra, ket] = &mut f;
-                                for q in 0..3 {
-                                    let runs =
-                                        plain[q].iter_mut().zip(&mut bra[q]).zip(&mut ket[q]);
-                                    for (t, ((plain, bra), ket)) in
-                                        runs.enumerate().take(top[q] + 2)
-                                    {
-                                        *plain = ex(q, pa[q], pb[q], t);
-                                        *bra = by_center(ea, pa[q], |i| ex(q, i, pb[q], t));
-                                        *ket = by_center(eb, pb[q], |j| ex(q, pa[q], j, t));
-                                    }
-                                }
-                                for side in 0..2 {
-                                    for k in 0..3 {
-                                        let pick = |q: usize| {
-                                            if q == k { &f[side + 1][q] } else { &f[0][q] }
-                                        };
-                                        let reach =
-                                            |q: usize| if q == k { top[q] + 1 } else { top[q] };
-                                        let (fx, fy, fz) = (pick(0), pick(1), pick(2));
-                                        let out = &mut x[(3 * side + k) * cube..][..cube];
-                                        for (t, &ft) in fx.iter().enumerate().take(reach(0) + 1) {
-                                            if ft == 0.0 {
-                                                continue;
-                                            }
-                                            for (u, &fu) in fy.iter().enumerate().take(reach(1) + 1)
-                                            {
-                                                let w = mv * ft * fu;
-                                                if w == 0.0 {
-                                                    continue;
-                                                }
-                                                let row =
-                                                    &mut out[(t * dr + u) * dr..][..=reach(2)];
-                                                for (o, &fv) in row.iter_mut().zip(fz) {
-                                                    *o = w.mul_add(fv, *o);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        side_cubes(ext, prim, va, vb, block, x);
                     }
-                    // The bra's and the ket's cubes summed along each axis,
-                    // for each nucleus's own motion.
-                    for x in scratch.x.chunks_exact_mut(scratch.cubes) {
-                        let (sides, both) = x.split_at_mut(6 * cube);
-                        let (bra, ket) = sides.split_at(3 * cube);
-                        for ((b, x), y) in both[..3 * cube].iter_mut().zip(bra).zip(ket) {
-                            *b = x + y;
-                        }
-                    }
+                    scratch.sum_sides(cube);
                     let pref = 2.0 * PI / p * kab * ca * cb * weight;
-                    let sum = &mut scratch.sum[..cube];
-                    sum.fill(0.0);
-                    for (c, charge) in charges.iter().enumerate() {
-                        let rpc = sub(pc, charge.position);
-                        scratch.table.fill(lr, p, rpc);
-                        let r = scratch.table.cube();
-                        let z = -charge.charge;
-                        for_order(lr, dr, |at, len| {
-                            for (s, rv) in sum[at..at + len].iter_mut().zip(&r[at..at + len]) {
-                                *s = z.mul_add(*rv, *s);
-                            }
-                        });
-                        let cubes = scratch.x.chunks_exact(scratch.cubes);
-                        for (x, g) in cubes.zip(g.chunks_exact_mut(len)) {
-                            for k in 0..3 {
-                                let both = &x[(6 + k) * cube..(7 + k) * cube];
-                                g[3 * c + k] -= pref * z * dot(lr, dr, both, r);
-                            }
-                        }
-                    }
+                    scratch.add_nuclei(ext, Product { p, pc, pref }, charges, g, len);
+                    let sum = &scratch.sum[..cube];
                     let cubes = scratch.x.chunks_exact(scratch.cubes);
                     for (x, g) in cubes.zip(g.chunks_exact_mut(len)) {
                         for k in 0..3 {
@@ -319,6 +291,117 @@ pub(crate) fn potential_en_gradients(
         },
     );
     out
+}
+
+/// A shell pair's extents.
+#[derive(Clone, Copy)]
+struct Extents {
+    /// One axis's Hermite expansions' length.
+    stride: usize,
+    /// The expansions' stride over the ket's power.
+    db: usize,
+    /// The expansions' stride over `t`.
+    d: usize,
+    /// The order `R_tuv` reaches, `l_a + l_b + 1`.
+    lr: usize,
+    /// A cube's side, `lr + 1`.
+    dr: usize,
+    /// A cube's length, `dr³`.
+    cube: usize,
+}
+
+/// A primitive pair: its exponents and the three axes' Hermite expansions.
+#[derive(Clone, Copy)]
+struct Primitive<'a> {
+    /// The bra's exponent.
+    ea: f64,
+    /// The ket's exponent.
+    eb: f64,
+    /// The expansions, one power up on each side.
+    e: &'a [f64],
+}
+
+/// A primitive pair's Gaussian product.
+#[derive(Clone, Copy)]
+struct Product {
+    /// The exponents' sum.
+    p: f64,
+    /// The product's center.
+    pc: [f64; 3],
+    /// `2π / p` times the pair's overlap factor, coefficients and weight.
+    pref: f64,
+}
+
+/// Fills one matrix's six cubes `x`, the bra's derivative along each axis
+/// and then the ket's, from its Cartesian block `block` of the pair.
+fn side_cubes(
+    ext: Extents,
+    prim: Primitive,
+    va: &SolidHarmonics,
+    vb: &SolidHarmonics,
+    block: &[f64],
+    x: &mut [f64],
+) {
+    let Extents {
+        stride,
+        db,
+        d,
+        dr,
+        cube,
+        ..
+    } = ext;
+    let Primitive { ea, eb, e } = prim;
+    let ncb = vb.ncart();
+    let ex = |k: usize, i: usize, j: usize, t: usize| e[k * stride + (i * db + j) * d + t];
+    let x = &mut x[..6 * cube];
+    x.fill(0.0);
+    for (ma, pa) in va.powers().iter().enumerate() {
+        for (mb, pb) in vb.powers().iter().enumerate() {
+            let mv = block[ma * ncb + mb];
+            if mv == 0.0 {
+                continue;
+            }
+            let top = [0, 1, 2].map(|q| pa[q] + pb[q]);
+            // f[kind][q][t]: E plain, by the bra's
+            // center, by the ket's, `t` to one past the
+            // plain top.
+            let mut f = [[[0.0; T_LEN]; 3]; 3];
+            let [plain, bra, ket] = &mut f;
+            for q in 0..3 {
+                let runs = plain[q].iter_mut().zip(&mut bra[q]).zip(&mut ket[q]);
+                for (t, ((plain, bra), ket)) in runs.enumerate().take(top[q] + 2) {
+                    *plain = ex(q, pa[q], pb[q], t);
+                    *bra = by_center(ea, pa[q], |i| ex(q, i, pb[q], t));
+                    *ket = by_center(eb, pb[q], |j| ex(q, pa[q], j, t));
+                }
+            }
+            for side in 0..2 {
+                for k in 0..3 {
+                    let pick = |q: usize| {
+                        if q == k { &f[side + 1][q] } else { &f[0][q] }
+                    };
+                    let reach = |q: usize| if q == k { top[q] + 1 } else { top[q] };
+                    let (fx, fy, fz) = (pick(0), pick(1), pick(2));
+                    let out = &mut x[(3 * side + k) * cube..][..cube];
+                    for (t, &ft) in fx.iter().enumerate().take(reach(0) + 1) {
+                        if ft == 0.0 {
+                            continue;
+                        }
+                        for (u, &fu) in fy.iter().enumerate().take(reach(1) + 1) {
+                            let w = mv * ft * fu;
+                            if w == 0.0 {
+                                continue;
+                            }
+                            let row = &mut out[(t * dr + u) * dr..][..=reach(2)];
+                            for (o, &fv) in row.iter_mut().zip(fz) {
+                                *o = w.mul_add(fv, *o);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// `f(at, len)` for each run `t, u` of a cube of side `dr` at order `lr`
