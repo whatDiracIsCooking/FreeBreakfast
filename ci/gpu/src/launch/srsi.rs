@@ -71,6 +71,18 @@ pub fn finish(
     let _current = ScopedDevice::new(gpu.physical());
     let partials_bytes = partials.len() * size_of::<f64>();
     let (partials, out) = (write_address(partials), write_address(out));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "finish's contracts"
+    )]
+    let (nb, m, nv, nc, b0) = (
+        (b1 - b0) as i32,
+        lambda.len() as i32,
+        nv as i32,
+        nc as i32,
+        b0 as i32,
+    );
     // SAFETY: `y` holds the batch's 2 (b1 − b0) nv nc m doubles, `ev` and
     // `ec` the orbitals' energies, λ its m, `partials` the workspace
     // query's doubles and `out` one row of fields (the contracts), and the kernel
@@ -81,11 +93,11 @@ pub fn finish(
     let launch = || unsafe {
         fb_ci_srsi_finish(
             gpu.stream().raw(),
-            (b1 - b0) as i32,
-            nv as i32,
-            nc as i32,
-            lambda.len() as i32,
-            b0 as i32,
+            nb,
+            nv,
+            nc,
+            m,
+            b0,
             y.as_ptr(),
             lambda.as_ptr(),
             ev.as_ptr(),
@@ -150,6 +162,19 @@ pub fn terms(
     let (a_terms, y_terms) = (write_address(a_terms), write_address(y_terms));
     let (w, delta) = (write_address(w), write_address(delta));
     let (dots, sums) = (write_address(dots), write_address(sums));
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "terms' contracts"
+    )]
+    let (nb, m, nv, nc, b0, nbra) = (
+        (b1 - b0) as i32,
+        lambda.len() as i32,
+        nv as i32,
+        nc as i32,
+        b0 as i32,
+        nbra as i32,
+    );
     // SAFETY: each slice holds the doubles its counts give (the
     // contracts), and the kernels read and write no index past them: y
     // the batch's two rows of every tuple, ys each bra's, the terms the
@@ -161,12 +186,12 @@ pub fn terms(
     let launch = || unsafe {
         fb_ci_srsi_terms(
             gpu.stream().raw(),
-            (b1 - b0) as i32,
-            nv as i32,
-            nc as i32,
-            lambda.len() as i32,
-            b0 as i32,
-            nbra as i32,
+            nb,
+            nv,
+            nc,
+            m,
+            b0,
+            nbra,
             y.as_ptr(),
             ys.as_ptr(),
             lambda.as_ptr(),
