@@ -78,6 +78,7 @@ use super::qd_chunk::{QdAlong, QdDirections, QdFields, QdRoom, QdSets, qd_chunk}
 use super::sc::sc_hessian_product;
 use super::sc::{Directions, Ends, Fields, Lens, Point, Walks, product_len};
 use crate::class::Batch;
+use crate::integrals::Counts;
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::pc_adjoint::{HeldPool, Report as Lender};
 #[cfg(doc)]
@@ -311,10 +312,6 @@ pub(super) fn qd_product_set(f: &Functional, roots: usize, n_det: usize) -> usiz
 )]
 #[track_caller]
 #[expect(
-    clippy::too_many_lines,
-    reason = "the refusals, the carve and the walk over the directions, which name the same slots"
-)]
-#[expect(
     clippy::float_cmp,
     reason = "the contract asks the exact symmetry its caller builds, element copied to element"
 )]
@@ -337,49 +334,8 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let partners = Directions::from(partners);
     let (m, q, n) = (f.n_mo(), f.counts.aux, weights.len());
     let ny = vectors.len();
-    let n_det = ny / n.max(1);
     let (m2, bq) = (m * m, q * m * m);
     let count = directions.h.len() / m2;
-    let partnered = !(partners.h.is_empty() && partners.b.is_empty() && partners.c.is_empty());
-    if partnered && partners.lens() != directions.lens() {
-        return Err(Error::config(format!(
-            "{QD_SC_WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and \
-             {} of ċ for {count} directions",
-            partners.h.len(),
-            partners.b.len(),
-            partners.c.len()
-        )));
-    }
-    let layout = fb_ci::sigma::Layout::Full;
-    let zc = zc::lens(
-        f,
-        n,
-        (
-            sigma.dim(layout),
-            sigma.scratch_len(layout),
-            sigma.staging_len(),
-        ),
-    );
-    let (need, _) = qd_product_work(f, n, n_det, batch, zc)?;
-    let (fixed, per) = (
-        qd_product_fixed(f, n, n_det),
-        (1 + usize::from(partnered)) * qd_product_set(f, n, n_det),
-    );
-    let width = (scratch.len().saturating_sub(fixed + need) / per).min(count);
-    if (count > 0 && width == 0) || scratch.len() < fixed + need {
-        return Err(Error::config(format!(
-            "{QD_SC_WHO}: the scratch is {} doubles, under the {} one direction takes",
-            scratch.len(),
-            fixed + need + per
-        )));
-    }
-
-    let (mut ht, mut rest) = split_at_mut(product, count * m2);
-    let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
-    let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
-    let (mut xt, mut rest) = split_at_mut(&mut rest, count * m2);
-    let (mut at, mut raw) = split_at_mut(&mut rest, count * m2);
-    let raws = !raw.is_empty();
     let per = Lens {
         h: m2,
         b: bq,
@@ -395,6 +351,23 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         z,
         who: QD_SC_WHO,
     };
+    let room = scratch.len();
+    let width = qd_sc_width(&point, sigma, batch, &directions, &partners, per, room)?;
+
+    let (mut ht, mut rest) = split_at_mut(product, count * m2);
+    let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
+    let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
+    let (mut xt, mut rest) = split_at_mut(&mut rest, count * m2);
+    let (mut at, mut raw) = split_at_mut(&mut rest, count * m2);
+    let raws = !raw.is_empty();
+    let walks = ScQdWalks {
+        gpu,
+        counts: f.counts,
+        roots: n,
+        w,
+        batch,
+        pool,
+    };
     #[expect(clippy::disallowed_methods, reason = "a report a direction")]
     let mut reports = Vec::with_capacity(count);
     #[expect(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
@@ -403,7 +376,6 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let mut k = 0;
     loop {
         let width = width.min(count - k);
-        let counts = f.counts;
         let chunked = qd_chunk(
             gpu,
             point,
@@ -433,71 +405,9 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 scratch: &mut *scratch,
             },
             Walks {
-                back: |qd: &QdBuilt<'_>, room: QdRoom<'_, '_, '_, '_, '_, H>| {
-                    let QdRoom {
-                        bars,
-                        mut lambda,
-                        transition,
-                        host,
-                        scratch,
-                    } = room;
-                    let len = sc_effective_hamiltonian_adjoint_seeds_host(&counts, n, 1);
-                    let mut perturbers = Lender::lend(&pool, "the base adjoint's perturbers", len)?;
-                    sc_effective_hamiltonian_adjoint_seeds(
-                        gpu,
-                        &counts,
-                        &qd.blocks(),
-                        &qd.pairs(),
-                        &[w],
-                        batch,
-                        &mut [bars],
-                        std::slice::from_mut(&mut lambda),
-                        |_, bra, ket, rdms| transition(bra, ket, rdms),
-                        &mut perturbers,
-                        host,
-                        scratch,
-                    )
-                },
+                back: |qd: &QdBuilt<'_>, room: QdRoom<'_, '_, '_, '_, '_, H>| walks.back(qd, room),
                 second: |along: QdAlong<'_, '_>, room: QdRoom<'_, '_, '_, '_, '_, H>| {
-                    let QdAlong { x, dot, partner } = along;
-                    let QdRoom {
-                        bars,
-                        lambda: (lambda, frozen),
-                        transition,
-                        host,
-                        scratch,
-                    } = room;
-                    let (blocks, pairs) = (dot.blocks(), dot.pairs());
-                    let partner = partner.map(|p| (p.blocks(), p.pairs()));
-                    let one;
-                    let list: &[_] = match &partner {
-                        Some((blocks, pairs)) => {
-                            one = [(blocks, &pairs[..])];
-                            &one
-                        }
-                        None => &[],
-                    };
-                    sc_effective_hamiltonian_hvp_pooled(
-                        gpu,
-                        &counts,
-                        &x.blocks(),
-                        &x.pairs(),
-                        w,
-                        batch,
-                        &[(&blocks, &pairs[..])],
-                        list,
-                        bars,
-                        (std::slice::from_mut(lambda), frozen),
-                        |_, bra, ket, got| transition(bra, ket, got),
-                        host,
-                        scratch,
-                        pool,
-                    )
-                    .and_then(|(_, reports)| {
-                        reports.into_iter().next().ok_or_else(|| {
-                            Error::config(format!("{QD_SC_WHO}: the walk reported no direction"))
-                        })
-                    })
+                    walks.second(&along, room)
                 },
             },
         )?;
@@ -517,4 +427,152 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         reports,
         p_dot,
     })
+}
+
+/// The directions one chunk of [`qd_sc_hessian_product`] takes in `room`
+/// doubles of scratch at the point `at`, `per` one direction's doubles of
+/// each field.
+///
+/// # Errors
+/// `InvalidConfig` for partners neither none nor one a direction, or a
+/// room under one direction's; the walks' scratch's.
+fn qd_sc_width(
+    at: &Point<'_>,
+    sigma: &Sigma<'_>,
+    batch: Batch,
+    directions: &Directions<'_>,
+    partners: &Directions<'_>,
+    per: Lens,
+    room: usize,
+) -> Result<usize> {
+    let (f, n) = (at.f, at.weights.len());
+    let n_det = per.c / n.max(1);
+    let count = directions.h.len() / per.h;
+    let partnered = !(partners.h.is_empty() && partners.b.is_empty() && partners.c.is_empty());
+    if partnered && partners.lens() != directions.lens() {
+        return Err(Error::config(format!(
+            "{QD_SC_WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and \
+             {} of ċ for {count} directions",
+            partners.h.len(),
+            partners.b.len(),
+            partners.c.len()
+        )));
+    }
+    let layout = fb_ci::sigma::Layout::Full;
+    let zc = zc::lens(
+        f,
+        n,
+        (
+            sigma.dim(layout),
+            sigma.scratch_len(layout),
+            sigma.staging_len(),
+        ),
+    );
+    let (need, _) = qd_product_work(f, n, n_det, batch, zc)?;
+    let (fixed, set) = (
+        qd_product_fixed(f, n, n_det),
+        (1 + usize::from(partnered)) * qd_product_set(f, n, n_det),
+    );
+    let width = (room.saturating_sub(fixed + need) / set).min(count);
+    if (count > 0 && width == 0) || room < fixed + need {
+        return Err(Error::config(format!(
+            "{QD_SC_WHO}: the scratch is {room} doubles, under the {} one direction takes",
+            fixed + need + set
+        )));
+    }
+    Ok(width)
+}
+
+/// What SC-QD's pair walks read: the guard, the counts, the roots, H̄ = W,
+/// the batch and the pool their rows and perturbers are lent from.
+#[derive(Clone, Copy)]
+struct ScQdWalks<'r> {
+    gpu: &'r GpuResources,
+    counts: Counts,
+    roots: usize,
+    w: &'r [f64],
+    batch: Batch,
+    pool: &'r HeldPool,
+}
+
+impl ScQdWalks<'_> {
+    /// SC's pair walk backwards at the value `qd`, its perturbers lent
+    /// from the pool; returns the n² elements.
+    fn back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        qd: &QdBuilt<'_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<Vec<ClassEnergies>> {
+        let QdRoom {
+            bars,
+            mut lambda,
+            transition,
+            host,
+            scratch,
+        } = room;
+        let len = sc_effective_hamiltonian_adjoint_seeds_host(&self.counts, self.roots, 1);
+        let mut perturbers = Lender::lend(&self.pool, "the base adjoint's perturbers", len)?;
+        sc_effective_hamiltonian_adjoint_seeds(
+            self.gpu,
+            &self.counts,
+            &qd.blocks(),
+            &qd.pairs(),
+            &[self.w],
+            self.batch,
+            &mut [bars],
+            std::slice::from_mut(&mut lambda),
+            |_, bra, ket, rdms| transition(bra, ket, rdms),
+            &mut perturbers,
+            host,
+            scratch,
+        )
+    }
+
+    /// SC's pair walk's second order along one direction, with its partner
+    /// where there is one; returns the walk's report of its empty
+    /// perturbers.
+    fn second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        along: &QdAlong<'_, '_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<QdEmptyReport> {
+        let QdRoom {
+            bars,
+            lambda: (lambda, frozen),
+            transition,
+            host,
+            scratch,
+        } = room;
+        let (blocks, pairs) = (along.dot.blocks(), along.dot.pairs());
+        let partner = along.partner.map(|p| (p.blocks(), p.pairs()));
+        let one;
+        let list: &[_] = match &partner {
+            Some((blocks, pairs)) => {
+                one = [(blocks, &pairs[..])];
+                &one
+            }
+            None => &[],
+        };
+        sc_effective_hamiltonian_hvp_pooled(
+            self.gpu,
+            &self.counts,
+            &along.x.blocks(),
+            &along.x.pairs(),
+            self.w,
+            self.batch,
+            &[(&blocks, &pairs[..])],
+            list,
+            bars,
+            (std::slice::from_mut(lambda), frozen),
+            |_, bra, ket, got| transition(bra, ket, got),
+            host,
+            scratch,
+            self.pool,
+        )
+        .and_then(|(_, reports)| {
+            reports.into_iter().next().ok_or_else(|| {
+                Error::config(format!("{QD_SC_WHO}: the walk reported no direction"))
+            })
+        })
+    }
 }
