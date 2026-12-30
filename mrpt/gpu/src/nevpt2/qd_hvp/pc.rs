@@ -54,8 +54,8 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
@@ -245,10 +245,6 @@ pub fn pc_effective_hamiltonian_hvp_scratch(
     clippy::too_many_arguments,
     reason = "pc_effective_hamiltonian_adjoint's, the base walks and the directions"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the checks, then per direction each ket's classes and its row's hand-off, and Sijrs"
-)]
 #[track_caller]
 pub fn pc_effective_hamiltonian_hvp<B, D, H, I>(
     gpu: &GpuResources,
@@ -273,7 +269,6 @@ where
 {
     let given: Vec<Option<EnergyInputs<'_>>> = pairs.iter().copied().map(Some).collect();
     let n = states(PC_WHO, &given)?;
-    let m = directions.len();
     let mats: Vec<usize> = Class::ALL
         .iter()
         .map(|&c| {
@@ -285,42 +280,26 @@ where
         })
         .collect();
     let per_ket: usize = mats.iter().sum();
-    if w.len() != n * n
-        || m == 0
-        || bars.len() != m * n
-        || lambdas.len() != m
-        || directions.iter().any(|(_, d)| d.len() != n * n)
-        || bases.len() != n * Class::ALL.len()
-        || store.len() != n * per_ket
-    {
-        return Err(Error::config(format!(
-            "{PC_WHO}: {n} states take W of {} and, per direction, {} entries, {n} bar sets and \
-             one Λ, at least one direction, {} base walks and a store of {}; given W of {}, {m} \
-             directions, {} bar sets, {} Λs, {} base walks and a store of {}",
-            n * n,
-            n * n,
-            n * Class::ALL.len(),
-            n * per_ket,
-            w.len(),
-            bars.len(),
-            lambdas.len(),
-            bases.len(),
-            store.len()
-        )));
-    }
+    let point = Product {
+        gpu,
+        counts,
+        blocks,
+        pairs,
+        w,
+        batch,
+        floor,
+        bases,
+        store,
+        frozen,
+        n,
+        mats,
+        per_ket,
+    };
+    point.extents(directions, bars.len(), lambdas.len())?;
     // A ket kept below 1e-10 has no second derivative: refused before
     // anything is enqueued.
-    for j in 0..n {
-        for (x, &class) in Class::ALL.iter().enumerate() {
-            if class != Class::Sijrs && walked(class, counts) {
-                kept_refusal(class, &bases[j * Class::ALL.len() + x], Some(j))
-                    .map_err(|e| e.with_context(PC_WHO))?;
-            }
-        }
-    }
-    let act = counts.act;
-    let (n2, n4) = (act * act, act.pow(4));
-    let plen = transition_len(act);
+    kept_refusals(PC_WHO, n, counts, bases)?;
+    let plen = transition_len(counts.act);
     let held = (n - 1) * plen;
     if scratch.len() < held {
         return Err(Error::config(format!(
@@ -329,65 +308,27 @@ where
             n - 1
         )));
     }
-    let (mut pair_bars, mut work) = split_at_mut(scratch, held);
-    let at = |i: usize, j: usize| i * n + j;
-    let of_state = |j: usize| move |e: Error| e.with_context(format!("{PC_WHO}: state {j}"));
-    let trace: f64 = (0..n).map(|j| w[at(j, j)]).sum();
+    let (pair_bars, work) = split_at_mut(scratch, held);
+    let mut tenants = Tenants {
+        host,
+        host_info,
+        pair_bars,
+        work,
+        info,
+    };
+    let trace: f64 = (0..n).map(|j| w[j * n + j]).sum();
     for (u, &(dot_blocks, dot_entries)) in directions.iter().enumerate() {
-        let set = &mut bars[u * n..(u + 1) * n];
-        let lambda = &mut lambdas[u];
+        let along = Along {
+            u,
+            blocks: dot_blocks,
+            entries: dot_entries,
+        };
+        let mut onto = Onto {
+            set: &mut bars[u * n..(u + 1) * n],
+            lambda: &mut lambdas[u],
+        };
         for j in 0..n {
-            let _ket = scope!("ket product");
-            gpu.stream().zero(&mut pair_bars)?;
-            let others: Vec<usize> = (0..n).filter(|&i| i != j).collect();
-            // C_IJ reads the pair (J, I) and ket J.
-            let bras: Vec<(&EnergyInputs<'_>, f64)> = others
-                .iter()
-                .map(|&i| (&pairs[at(j, i)], w[at(i, j)]))
-                .collect();
-            let dot_bras: Vec<&EnergyInputs<'_>> =
-                others.iter().map(|&i| &dot_entries[at(j, i)]).collect();
-            let (first, rest) = set.split_at_mut(1);
-            let mut on = joined(&mut first[0], j.checked_sub(1).map(|r| &mut rest[r]));
-            let mut offset = j * per_ket;
-            for (x, &class) in Class::ALL.iter().enumerate() {
-                let len = mats[x];
-                if class == Class::Sijrs || !walked(class, counts) {
-                    offset += len;
-                    continue;
-                }
-                class_couplings_hvp_at(
-                    gpu,
-                    class,
-                    counts,
-                    blocks,
-                    ((&pairs[at(j, j)], w[at(j, j)]), &bras),
-                    (dot_blocks, &dot_entries[at(j, j)], &dot_bras),
-                    (batch, floor, Rotation::In),
-                    (&bases[j * Class::ALL.len() + x], part(&store, offset, len)),
-                    &mut on,
-                    &mut pair_bars,
-                    (&mut *lambda, frozen),
-                    (&mut *host, &mut *host_info),
-                    &mut work,
-                    &mut *info,
-                )
-                .map_err(of_state(j))?;
-                offset += len;
-            }
-            for (b, &i) in others.iter().enumerate() {
-                let base = b * plen;
-                transition(
-                    u,
-                    j,
-                    i,
-                    [
-                        part(&pair_bars, base, n2),
-                        part(&pair_bars, base + n2, n4),
-                        part(&pair_bars, base + n2 + n4, plen - n2 - n4),
-                    ],
-                )?;
-            }
+            point.ket(&along, j, &mut onto, &mut tenants, &mut transition)?;
         }
         if walked(Class::Sijrs, counts) {
             sijrs_at_trace(
@@ -396,11 +337,227 @@ where
                 (blocks, &pairs[0]),
                 (dot_blocks, &dot_entries[0]),
                 (batch, trace),
-                &mut joined(&mut set[0], None),
-                (&mut *lambda, frozen),
-                host,
-                &mut work,
+                &mut joined(&mut onto.set[0], None),
+                (&mut *onto.lambda, frozen),
+                tenants.host,
+                &mut tenants.work,
             )?;
+        }
+    }
+    Ok(())
+}
+
+/// What every ket of [`pc_effective_hamiltonian_hvp`] reads: the point, W,
+/// the base walks with their store, and the store's layout.
+struct Product<'a, S, B> {
+    /// The guard.
+    gpu: &'a GpuResources,
+    /// The spaces.
+    counts: &'a Counts,
+    /// The point's MO blocks.
+    blocks: &'a MoBlocks<S>,
+    /// The point's entries, n × n row-major.
+    pairs: &'a [EnergyInputs<'a>],
+    /// W, n × n row-major.
+    w: &'a [f64],
+    /// The classes' batch.
+    batch: Batch,
+    /// The metric's floor.
+    floor: f64,
+    /// Each ket's base walks, eight a ket.
+    bases: &'a [Held<B>],
+    /// The matrices the base walks kept, ket after ket.
+    store: Part<'a, f64>,
+    /// The frozen core's count, Λ's.
+    frozen: usize,
+    /// The states.
+    n: usize,
+    /// Each class's doubles of `store` in a ket, in [`Class::ALL`]'s order.
+    mats: Vec<usize>,
+    /// A ket's doubles of `store`.
+    per_ket: usize,
+}
+
+/// One direction of [`pc_effective_hamiltonian_hvp`]: its index, blocks and
+/// entries.
+struct Along<'a, D> {
+    /// The direction's index.
+    u: usize,
+    /// Its MO blocks.
+    blocks: &'a MoBlocks<D>,
+    /// Its entries, n × n row-major.
+    entries: &'a [EnergyInputs<'a>],
+}
+
+/// What one direction's product is added onto: its n bar sets and its Λ.
+struct Onto<'a, 'b, L> {
+    /// The direction's bar sets, a state each.
+    set: &'a mut [EnergyBars<'b>],
+    /// The direction's Λ.
+    lambda: &'a mut L,
+}
+
+/// The host ends and the carved scratch of [`pc_effective_hamiltonian_hvp`].
+struct Tenants<'a, 's, H, I, N> {
+    /// The doubles' host end.
+    host: &'a mut Option<H>,
+    /// The solver's status' host end.
+    host_info: &'a mut Option<I>,
+    /// A ket's n − 1 pairs' transition bars' tangent.
+    pair_bars: PartMut<'s, f64>,
+    /// The classes' and Sijrs's scratch.
+    work: PartMut<'s, f64>,
+    /// The solver's status.
+    info: &'a mut N,
+}
+
+impl<S: DeviceSlice<f64>, B: HeldField> Product<'_, S, B> {
+    /// Refuses a W, a set of directions, of bars, of Λs, of base walks or a
+    /// store that is not the states'.
+    fn extents<D>(
+        &self,
+        directions: &[(&MoBlocks<D>, &[EnergyInputs<'_>])],
+        bars: usize,
+        lambdas: usize,
+    ) -> Status {
+        let (n, m) = (self.n, directions.len());
+        if self.w.len() != n * n
+            || m == 0
+            || bars != m * n
+            || lambdas != m
+            || directions.iter().any(|(_, d)| d.len() != n * n)
+            || self.bases.len() != n * Class::ALL.len()
+            || self.store.len() != n * self.per_ket
+        {
+            return Err(Error::config(format!(
+                "{PC_WHO}: {n} states take W of {} and, per direction, {} entries, {n} bar sets \
+                 and one Λ, at least one direction, {} base walks and a store of {}; given W of \
+                 {}, {m} directions, {} bar sets, {} Λs, {} base walks and a store of {}",
+                n * n,
+                n * n,
+                n * Class::ALL.len(),
+                n * self.per_ket,
+                self.w.len(),
+                bars,
+                lambdas,
+                self.bases.len(),
+                self.store.len()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Adds ket `j`'s product along `along` onto `onto`: each class with a
+    /// solve, its bras beside it, then its row's hand-off.
+    #[track_caller]
+    fn ket<D, L, H, I, N>(
+        &self,
+        along: &Along<'_, D>,
+        j: usize,
+        onto: &mut Onto<'_, '_, L>,
+        tenants: &mut Tenants<'_, '_, H, I, N>,
+        transition: &mut impl FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status,
+    ) -> Status
+    where
+        D: DeviceSlice<f64>,
+        L: DeviceSliceMut<f64>,
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+        N: DeviceSliceMut<i32>,
+    {
+        let Self {
+            gpu,
+            counts,
+            pairs,
+            w,
+            n,
+            ..
+        } = *self;
+        let at = |i: usize, j: usize| i * n + j;
+        let _ket = scope!("ket product");
+        gpu.stream().zero(&mut tenants.pair_bars)?;
+        let others: Vec<usize> = (0..n).filter(|&i| i != j).collect();
+        // C_IJ reads the pair (J, I) and ket J.
+        let bras: Vec<(&EnergyInputs<'_>, f64)> = others
+            .iter()
+            .map(|&i| (&pairs[at(j, i)], w[at(i, j)]))
+            .collect();
+        let dot_bras: Vec<&EnergyInputs<'_>> =
+            others.iter().map(|&i| &along.entries[at(j, i)]).collect();
+        let (first, rest) = onto.set.split_at_mut(1);
+        let mut on = joined(&mut first[0], j.checked_sub(1).map(|r| &mut rest[r]));
+        let mut offset = j * self.per_ket;
+        for (x, &class) in Class::ALL.iter().enumerate() {
+            let len = self.mats[x];
+            if class == Class::Sijrs || !walked(class, counts) {
+                offset += len;
+                continue;
+            }
+            class_couplings_hvp_at(
+                gpu,
+                class,
+                counts,
+                self.blocks,
+                ((&pairs[at(j, j)], w[at(j, j)]), &bras),
+                (along.blocks, &along.entries[at(j, j)], &dot_bras),
+                (self.batch, self.floor, Rotation::In),
+                (
+                    &self.bases[j * Class::ALL.len() + x],
+                    part(&self.store, offset, len),
+                ),
+                &mut on,
+                &mut tenants.pair_bars,
+                (&mut *onto.lambda, self.frozen),
+                (&mut *tenants.host, &mut *tenants.host_info),
+                &mut tenants.work,
+                &mut *tenants.info,
+            )
+            .map_err(|e| e.with_context(format!("{PC_WHO}: state {j}")))?;
+            offset += len;
+        }
+        self.hand_off(along.u, j, &others, &tenants.pair_bars, transition)
+    }
+
+    /// Hands ket `j`'s row of pairs' transition bars' tangent to
+    /// `transition`, its bras `others` in the states' order.
+    fn hand_off(
+        &self,
+        u: usize,
+        j: usize,
+        others: &[usize],
+        pair_bars: &PartMut<'_, f64>,
+        transition: &mut impl FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status,
+    ) -> Status {
+        let act = self.counts.act;
+        let (n2, n4) = (act * act, act.pow(4));
+        let plen = transition_len(act);
+        for (b, &i) in others.iter().enumerate() {
+            let base = b * plen;
+            transition(
+                u,
+                j,
+                i,
+                [
+                    part(pair_bars, base, n2),
+                    part(pair_bars, base + n2, n4),
+                    part(pair_bars, base + n2 + n4, plen - n2 - n4),
+                ],
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// Refuses, as `who`, the first of the `n` kets kept below
+/// [`KEPT`](crate::nevpt2::pc_lift::KEPT) in a class with a solve, by its base
+/// walk in `bases`.
+fn kept_refusals<B>(who: &str, n: usize, counts: &Counts, bases: &[Held<B>]) -> Status {
+    for j in 0..n {
+        for (x, &class) in Class::ALL.iter().enumerate() {
+            if class != Class::Sijrs && walked(class, counts) {
+                kept_refusal(class, &bases[j * Class::ALL.len() + x], Some(j))
+                    .map_err(|e| e.with_context(who))?;
+            }
         }
     }
     Ok(())
