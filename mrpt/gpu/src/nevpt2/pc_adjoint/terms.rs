@@ -68,18 +68,32 @@ pub(super) enum Pair {
     Exchange,
 }
 
+/// The batch a [`Terms::walk`] reads.
+///
+/// `class`'s tuples of the batch `[b0, b1)` over `counts`, and the
+/// orbital energies `ec` and `ev`.
+#[derive(Clone, Copy)]
+pub(super) struct BatchOf<'a> {
+    pub(super) counts: &'a Counts,
+    pub(super) ec: &'a [f64],
+    pub(super) ev: &'a [f64],
+    pub(super) class: Class,
+    pub(super) b0: usize,
+    pub(super) b1: usize,
+}
+
 impl Terms<'_> {
-    /// The read `y` of the batch `[b0, b1)` over the modes `λ`, its tuples
-    /// in [`crate::nevpt2::pc`]'s order.
-    pub(super) fn walk(
-        &mut self,
-        counts: &Counts,
-        (ec, ev): (&[f64], &[f64]),
-        class: Class,
-        (b0, b1): (usize, usize),
-        y: &[f64],
-        lambda: &[f64],
-    ) {
+    /// The read `y` of the batch `of` over the modes `λ`, its tuples in
+    /// [`crate::nevpt2::pc`]'s order.
+    pub(super) fn walk(&mut self, of: &BatchOf<'_>, y: &[f64], lambda: &[f64]) {
+        let BatchOf {
+            counts,
+            ec,
+            ev,
+            class,
+            b0,
+            b1,
+        } = *of;
         let (nc, nv, m) = (counts.core, counts.virt, lambda.len());
         let rows = self.g.len();
         // A tuple's modes a loop each: the ket's own terms, then each

@@ -197,7 +197,18 @@ fn srsi_finish_and_terms_on_the_device_are_the_host_loops() {
                 core_bar: &mut core_bar,
                 virt_bar: &mut virt_bar,
             }
-            .walk(&counts, (&ec, &ev), Class::Srsi, (b0, b1), y, &lambda);
+            .walk(
+                &super::BatchOf {
+                    counts: &counts,
+                    ec: &ec,
+                    ev: &ev,
+                    class: Class::Srsi,
+                    b0,
+                    b1,
+                },
+                y,
+                &lambda,
+            );
             let mut delta = vec![0.0; count];
             deltas((&ec, &ev), Class::Srsi, (b0, b1), &mut delta);
             let mut a_terms = budget.device::<f64>(0, terms * rows);
