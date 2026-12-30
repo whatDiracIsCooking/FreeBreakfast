@@ -34,25 +34,35 @@ use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
 use crate::nevpt2::pc::{Walk, dispatch};
 
+/// What [`span_at`] reads of a fixed walk.
+///
+/// The class and its intermediates `get`, [`span_bar`]'s `U` of `m` kept
+/// modes, `T̄`, `t̄1`, M and the bras' share `extra`, and the held set
+/// with the held S, K and S₁ `mats`, when given.
+pub(super) struct HeldSpan<'a, B, G> {
+    pub(super) class: Class,
+    pub(super) get: &'a G,
+    pub(super) u: Part<'a, f64>,
+    pub(super) m: usize,
+    pub(super) t_bar: Part<'a, f64>,
+    pub(super) t1_bar: Part<'a, f64>,
+    pub(super) mgg: Part<'a, f64>,
+    pub(super) extra: Option<Part<'a, f64>>,
+    pub(super) held: &'a Held<B>,
+    pub(super) mats: Option<&'a Part<'a, f64>>,
+}
+
 /// The fixed walk's span bar Y (the module's "The fixed walk"): the kept
 /// span's rotation at the held V and σ, `span_bar`'s with no eigensolve,
-/// over the held S, K and S₁ `mats` or the class's own, into `y` (`d²`),
+/// over `of`'s held S, K and S₁ or the class's own, into `y` (`d²`),
 /// `z` and `kb` two `d²` temporaries, `region` the rest.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "span_bar's, the held set and the tenants"
-)]
 #[track_caller]
 pub(super) fn span_at<'m, B, H, I>(
     walk: &mut Walk<'_, '_, H, I>,
-    class: Class,
-    get: &impl Fn(Intermediate) -> Part<'m, f64>,
-    (u, m): (Part<'_, f64>, usize),
-    (t_bar, t1_bar, mgg): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    extra: Option<Part<'_, f64>>,
-    (h, mats): (&Held<B>, Option<&Part<'_, f64>>),
+    of: HeldSpan<'_, B, impl Fn(Intermediate) -> Part<'m, f64>>,
     y: &mut impl DeviceSliceMut<f64>,
-    (z, kb): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    z: &mut impl DeviceSliceMut<f64>,
+    kb: &mut impl DeviceSliceMut<f64>,
     region: &mut impl DeviceSliceMut<f64>,
 ) -> Status
 where
@@ -60,6 +70,18 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let HeldSpan {
+        class,
+        get,
+        u,
+        m,
+        t_bar,
+        t1_bar,
+        mgg,
+        extra,
+        held: h,
+        mats,
+    } = of;
     let gpu = walk.gpu;
     let n1 = n1(class, walk.counts.act);
     let d = sizes(class, walk.counts).0;
@@ -262,19 +284,24 @@ where
         )?;
     }
     gpu.gemm(OP_N, OP_N, di, mi, di, 1.0, &k, di, &u, di, 0.0, &mut c, di)?;
-    span_rotation(
-        walk,
-        class,
-        (u, mgg),
-        (v, sigma),
-        (&mut a, &mut b, &mut c),
-        s_bar,
-    )
+    let of = Rotation { u, mgg, v, sigma };
+    span_rotation(walk, class, of, &mut a, &mut b, &mut c, s_bar)
+}
+
+/// The basis [`span_rotation`] rotates.
+///
+/// `S = V diag(σ) Vᵀ` (`v` `d × d` column-major, σ ascending), its `U`
+/// (`d × m` column-major) and M (`m × m`).
+#[derive(Clone, Copy)]
+pub(super) struct Rotation<'a> {
+    pub(super) u: Part<'a, f64>,
+    pub(super) mgg: Part<'a, f64>,
+    pub(super) v: Part<'a, f64>,
+    pub(super) sigma: &'a [f64],
 }
 
 /// The kept span's rotation (the module's "The kept span's rotation") of
-/// a basis of `d = σ.len()`, S = V diag(σ) Vᵀ (`v` `d × d` column-major,
-/// σ ascending), its `U` (`d × m` column-major) and M (`m × m`): `b`
+/// the basis `of`, `d = σ.len()`: `b`
 /// holds Ū's part at fixed M (`d × m`) and `c` K U (`d × m`) on entry,
 /// and Ū's `K U (M + Mᵀ)` joins them; Y is added onto `s_bar`
 /// (column-major `d × d`). `a`, `b` and `c` hold `d²` each and are spent.
@@ -286,19 +313,17 @@ where
 pub(super) fn span_rotation<H, I>(
     walk: &mut Walk<'_, '_, H, I>,
     class: Class,
-    (u, mgg): (Part<'_, f64>, Part<'_, f64>),
-    (v, sigma): (Part<'_, f64>, &[f64]),
-    (a, b, c): (
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-    ),
+    of: Rotation<'_>,
+    a: &mut impl DeviceSliceMut<f64>,
+    b: &mut impl DeviceSliceMut<f64>,
+    c: &mut impl DeviceSliceMut<f64>,
     s_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let Rotation { u, mgg, v, sigma } = of;
     let gpu = walk.gpu;
     let d = sigma.len();
     let m = mgg.len().isqrt();

@@ -11,7 +11,7 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::held::{Held, HeldField, Report};
 use super::super::matrices::{MetricBack, dyall_back, metric_back};
-use super::super::span::span_rotation;
+use super::super::span::{Rotation, span_rotation};
 use super::{Sizes, Stack};
 use crate::intermediates::make_transition_adjoint;
 use crate::nevpt2::pc::{Walk, dispatch, make_pair, matrices};
@@ -197,12 +197,19 @@ impl<B: HeldField> After<'_, B> {
             gpu.gemm(
                 OP_T, OP_N, bigi, mi, bigi, 0.5, &st.a_all, bigi, &u, bigi, 1.0, &mut ku, bigi,
             )?;
+            let rotation = Rotation {
+                u,
+                mgg,
+                v: part(&vs, 0, big * big),
+                sigma: &sigma,
+            };
             span_rotation(
                 walk,
                 class,
-                (u, mgg),
-                (part(&vs, 0, big * big), &sigma),
-                (&mut x, &mut ub, &mut ku),
+                rotation,
+                &mut x,
+                &mut ub,
+                &mut ku,
                 &mut bars.b_bar,
             )?;
         }

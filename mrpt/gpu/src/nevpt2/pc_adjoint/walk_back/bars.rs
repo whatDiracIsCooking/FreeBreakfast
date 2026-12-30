@@ -11,7 +11,7 @@ use fb_core_gpu::device::{
 use super::super::held::{Held, HeldField};
 use super::super::matrices::{Basis, MetricBack, dyall_back, matrix_bars, metric_back};
 use super::super::one_class::Ket;
-use super::super::span::{span_at, span_bar};
+use super::super::span::{HeldSpan, span_at, span_bar};
 use crate::class::{Class, n1, sizes};
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
@@ -249,18 +249,19 @@ where
         // and K̄ are free.
         let held_span = match self.held {
             Some(h) if self.dropped > 0 => {
-                span_at(
-                    walk,
+                let at = HeldSpan {
                     class,
-                    self.get,
-                    (u, m),
-                    (t_bar, t1_bar, mgg),
-                    u_bar,
-                    (h, self.mats),
-                    sym,
-                    (&mut *z, &mut *k_bar),
-                    work,
-                )?;
+                    get: self.get,
+                    u,
+                    m,
+                    t_bar,
+                    t1_bar,
+                    mgg,
+                    extra: u_bar,
+                    held: h,
+                    mats: self.mats,
+                };
+                span_at(walk, at, sym, &mut *z, &mut *k_bar, work)?;
                 true
             }
             _ => false,
