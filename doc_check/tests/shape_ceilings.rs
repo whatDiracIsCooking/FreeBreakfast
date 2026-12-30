@@ -73,9 +73,9 @@ localization/gpu code 3 3 0 15
 localization/sys code 0 2 0 2
 mcscf/gpu code 54 86 15 938
 mcscf/gpu tests 80 2 1 112
-mp2/gpu code 0 9 1 37
+mp2/gpu code 6 15 1 62
 mp2/gpu tests 1 0 0 1
-mrpt/gpu code 108 247 84 1344
+mrpt/gpu code 105 241 81 1298
 mrpt/gpu tests 184 35 29 583
 orbital_opt/gpu code 2 1 0 22
 orbital_opt/gpu tests 1 0 0 0

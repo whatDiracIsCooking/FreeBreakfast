@@ -64,7 +64,9 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use super::back::{Arrays, Frame, Line, RdmBars, RdmOnto, integrals_back, polarized, table_back};
+use super::back::{
+    Arrays, Frame, Line, RdmBars, RdmOnto, Slot, integrals_back, polarized, table_back,
+};
 #[cfg(doc)]
 use crate::integrals::h2e_adjoint;
 use crate::nevpt2::adjoint::{
@@ -88,13 +90,6 @@ pub(super) struct Spares<'a> {
     pub(super) y: [PartMut<'a, f64>; 2],
     pub(super) eri: [PartMut<'a, f64>; 2],
     pub(super) moved: PartMut<'a, f64>,
-}
-
-/// One direction's product: ḣ̄, Λ̇ and ẏ.
-struct Slot<'r, 'a> {
-    h: &'r mut PartMut<'a, f64>,
-    lambda: &'r mut PartMut<'a, f64>,
-    y: &'r mut PartMut<'a, f64>,
 }
 
 /// A sweep's room: Ė's bars, the held spares, the host end and the work.
