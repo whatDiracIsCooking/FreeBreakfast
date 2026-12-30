@@ -28,12 +28,25 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::triangle_len;
 use fb_core::{fits_i32, le, lt};
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, part,
-};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part};
 
-use crate::ccsd::density::{DensityPhase, TangentSources};
+use crate::ccsd::density::{DensityPhase, Sources, TangentSources};
 use crate::ccsd::{Pinned, Share};
+
+/// What a share of the tangent in t reads: the density phase's sources
+/// and the direction `t^x`.
+#[derive(Clone, Copy)]
+pub struct AlongT<'a> {
+    /// The MO store, the ladder's part, the amplitudes and the multipliers,
+    /// as [`DensityPhase::run_share`] takes them.
+    pub from: Sources<'a>,
+    /// The ladder's first-order part, in the ladder's part's layout.
+    pub lad_x: &'a [f64],
+    /// `t1^x`, in `t1`'s layout.
+    pub t1x: Part<'a, f64>,
+    /// `t2^x`, in `t2`'s layout, with the pair symmetry.
+    pub t2x: Part<'a, f64>,
+}
 
 /// The density phase's tangent in t at fixed B and λ, cut from the device
 /// bytes its caller grants: the aux batch.
@@ -157,45 +170,44 @@ impl Tangent {
         self.phase.deal_batches(n, g3)
     }
 
-    /// Enqueue one GPU's share of the tangent on `gpu`'s stream and bring
-    /// its rows of Γ3^(x) down, and D^(x) where asked, as
+    /// Enqueue one GPU's share of the tangent on the share's stream and
+    /// bring its rows of Γ3^(x) down, and D^(x) where asked, as
     /// [`DensityPhase::run_share`] brings down Γ3 and D: its `share`,
-    /// `ring`, `store`, `lad`, amplitudes, multipliers, `d` and `tasks`
-    /// (cut by [`deal_batches`](Tangent::deal_batches)) are these, and the
-    /// result its at fixed B, `lad` and λ differentiated along `t1^x` and
-    /// `t2^x`, `t1`'s and `t2`'s layouts, `t2^x` with the pair symmetry.
-    /// `lad_x` is the ladder's first-order part in `lad`'s layout, added to
-    /// Γ̃3^(x)'s virtual block before the undressing. The scratch, the
-    /// staging and the landing are [`device_len`](Tangent::device_len),
+    /// `along.from`, `d` and `tasks` (cut by
+    /// [`deal_batches`](Tangent::deal_batches)) are these, and the result
+    /// its at fixed B, `lad` and λ differentiated along `along.t1x` and
+    /// `along.t2x`. `along.lad_x` is added to Γ̃3^(x)'s virtual block
+    /// before the undressing. The scratch, the staging and the landing are [`device_len`](Tangent::device_len),
     /// [`staging_len`](Tangent::staging_len) and
     /// [`landing_len`](Tangent::landing_len) doubles, none's contents read,
     /// both pinned buffers handed back, staging first.
     ///
     /// # Errors
     /// [`DensityPhase::run_share`]'s.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
         {
             let [q, f, o, v] = self.phase.extents();
             let no = f + o;
-            store[0].len() == q * triangle_len(no)
-                && store[1].len() == q * v * no
-                && store[2].len() == q * triangle_len(v)
+            along.from.store[0].len() == q * triangle_len(no)
+                && along.from.store[1].len() == q * v * no
+                && along.from.store[2].len() == q * triangle_len(v)
         },
         "the MO store's three blocks, every occupied orbital's"
     )]
     #[debug_requires(
         {
             let [q, _, _, v] = self.phase.extents();
-            lad.len() == q * v * v && lad_x.len() == lad.len()
+            along.from.lad.len() == q * v * v && along.lad_x.len() == along.from.lad.len()
         },
         "lad and lad_x are n_vir × n_vir × n_aux"
     )]
     #[debug_requires(
         {
             let [_, _, o, v] = self.phase.extents();
-            t1.len() == o * v && l1.len() == t1.len() && t1x.len() == t1.len()
-                && t2.len() == o * o * v * v && l2.len() == t2.len() && t2x.len() == t2.len()
+            let Sources { t1, t2, l1, l2, .. } = along.from;
+            t1.len() == o * v && l1.len() == t1.len() && along.t1x.len() == t1.len()
+                && t2.len() == o * o * v * v && l2.len() == t2.len() && along.t2x.len() == t2.len()
         },
         "t1, λ1 and t1^x are n_act × n_vir, t2, λ2 and t2^x n_act × n_act × n_vir × n_vir"
     )]
@@ -208,26 +220,15 @@ impl Tangent {
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), HostSlice::len(&staging))
-            && le!(self.landing_len(), HostSlice::len(&landing)),
+            && le!(self.staging_len(), HostSlice::len(&pinned.staging))
+            && le!(self.landing_len(), HostSlice::len(&pinned.landing)),
         "the scratch, the staging and the landing hold what the phase declared"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: S,
-        landing: L,
-        store: [&[f64]; 3],
-        (lad, lad_x): (&[f64], &[f64]),
-        (t1, t2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (l1, l2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (t1x, t2x): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
+        along: AlongT<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         d: Option<&mut [f64]>,
         tasks: &mut [&mut [f64]],
@@ -236,28 +237,22 @@ impl Tangent {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let inputs = [
-            part(t1, 0, t1.len()),
-            part(t2, 0, t2.len()),
-            part(l1, 0, l1.len()),
-            part(l2, 0, l2.len()),
-            part(t1x, 0, t1x.len()),
-            part(t2x, 0, t2x.len()),
-        ];
-        let share = Share {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
-        };
+        let Sources {
+            store,
+            lad,
+            t1,
+            t2,
+            l1,
+            l2,
+        } = along.from;
         let from = TangentSources {
             store,
             lad,
-            lad_x,
+            lad_x: along.lad_x,
             h: None,
-            inputs,
+            inputs: [t1, t2, l1, l2, along.t1x, along.t2x],
         };
         self.phase
-            .tangent_share(share, Pinned { staging, landing }, from, scratch, d, tasks)
+            .tangent_share(share, pinned, from, scratch, d, tasks)
     }
 }
