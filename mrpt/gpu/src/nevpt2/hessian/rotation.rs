@@ -71,6 +71,164 @@ pub fn rotation_scratch(f: &Functional, k: usize) -> (usize, usize) {
     (2 * m2 + 4 * k * m2 + f.counts.aux * m2 + k * k, k * k)
 }
 
+/// The lengths [`rotation_terms`] reads its stacks by and the extents it
+/// hands the BLAS.
+struct Extents {
+    m2: usize,
+    bq: usize,
+    mi: i32,
+    qi: i32,
+    qmi: i32,
+    m2i: i32,
+    ki: i32,
+    stride: i64,
+}
+
+/// The point and the adjoint [`rotation_terms`] is taken at.
+struct Point<'a> {
+    h_mo: Part<'a, f64>,
+    b_mo: Part<'a, f64>,
+    h_bar: Part<'a, f64>,
+    lambda: Part<'a, f64>,
+}
+
+/// The coordinates' stacks: ḣ, Ḃ, κ and κ_nr.
+struct Stacks<'a> {
+    t_h: Part<'a, f64>,
+    t_b: Part<'a, f64>,
+    kappa: Part<'a, f64>,
+    kappa_nr: Part<'a, f64>,
+}
+
+/// The scratch a coordinate's stage writes: the stacks of X(t), Y and V,
+/// the `n_mo²` work and κ Λ.
+struct Tenants<'a, 'b> {
+    x_t: &'a mut PartMut<'b, f64>,
+    y: &'a mut PartMut<'b, f64>,
+    v: &'a mut PartMut<'b, f64>,
+    work: &'a mut PartMut<'b, f64>,
+    kl: &'a mut PartMut<'b, f64>,
+}
+
+/// Narrows the extents of `k` coordinates over `m` orbitals and `q`
+/// auxiliary functions, one past the BLAS's 32-bit dispatch refused
+/// `InvalidConfig`.
+fn rotation_extents(m: usize, q: usize, k: usize) -> Result<Extents> {
+    let (m2, bq) = (m * m, q * m * m);
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 rotation terms: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (mi, qi, qmi, m2i, ki) = (
+        blas("n_mo", m)?,
+        blas("n_aux", q)?,
+        blas("n_aux n_mo", q * m)?,
+        blas("n_mo²", m2)?,
+        blas("k", k)?,
+    );
+    let stride = i64::from(qmi);
+    Ok(Extents {
+        m2,
+        bq,
+        mi,
+        qi,
+        qmi,
+        m2i,
+        ki,
+        stride,
+    })
+}
+
+/// Forms X(M) = 2 (M_h h̄ + Σ_Q M_Q Λ_Q) into `out`, M_B read as the
+/// `(n_aux n_mo) × n_mo` matrix of rows (Q, r) by its symmetry in the pair.
+#[track_caller]
+fn x_of(
+    gpu: &GpuResources,
+    e: &Extents,
+    at: &Point<'_>,
+    m_h: &Part<'_, f64>,
+    m_b: &Part<'_, f64>,
+    out: &mut PartMut<'_, f64>,
+) -> Status {
+    let (mi, qmi) = (e.mi, e.qmi);
+    gpu.gemm(
+        OP_N, OP_N, mi, mi, mi, 2.0, m_h, mi, &at.h_bar, mi, 0.0, out, mi,
+    )?;
+    gpu.gemm(
+        OP_T, OP_N, mi, mi, qmi, 2.0, m_b, qmi, &at.lambda, qmi, 1.0, out, mi,
+    )
+}
+
+/// Forms coordinate `i`'s X(t_i), Y_i and V_i into their stacks.
+#[track_caller]
+fn coordinate_stacks(
+    gpu: &GpuResources,
+    e: &Extents,
+    at: &Point<'_>,
+    stacks: &Stacks<'_>,
+    x_n: &Part<'_, f64>,
+    i: usize,
+    to: Tenants<'_, '_>,
+) -> Status {
+    let &Extents {
+        m2,
+        bq,
+        mi,
+        qi,
+        qmi,
+        stride,
+        ..
+    } = e;
+    let (h_mo, b_mo, h_bar, lambda) = (&at.h_mo, &at.b_mo, &at.h_bar, &at.lambda);
+    let Tenants {
+        x_t,
+        y,
+        v,
+        work,
+        kl,
+    } = to;
+    let ki_ = part(&stacks.kappa, i * m2, m2);
+    let nr = part(&stacks.kappa_nr, i * m2, m2);
+    x_of(
+        gpu,
+        e,
+        at,
+        &part(&stacks.t_h, i * m2, m2),
+        &part(&stacks.t_b, i * bq, bq),
+        &mut part_mut(x_t, i * m2, m2),
+    )?;
+    // Y_i = κᵀ X_N + 2 h κ h̄ + 2 Σ_Q B_Q κ Λ_Q, (Λ_Q κᵀ) per slab as
+    // Λ's [Q, q] slab times κᵀ.
+    let mut yi = part_mut(y, i * m2, m2);
+    gpu.gemm(
+        OP_T, OP_N, mi, mi, mi, 1.0, &ki_, mi, x_n, mi, 0.0, &mut yi, mi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, mi, mi, mi, 1.0, h_mo, mi, &ki_, mi, 0.0, work, mi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, mi, mi, mi, 2.0, &*work, mi, h_bar, mi, 1.0, &mut yi, mi,
+    )?;
+    gpu.gemm_strided_batched(
+        OP_N, OP_T, qi, mi, mi, 1.0, lambda, qi, stride, &ki_, mi, 0, 0.0, kl, qi, stride, mi,
+    )?;
+    gpu.gemm(
+        OP_T, OP_N, mi, mi, qmi, 2.0, b_mo, qmi, &*kl, qmi, 1.0, &mut yi, mi,
+    )?;
+    // V_i = X_N κ_nr − κ_nr X_N.
+    let mut vi = part_mut(v, i * m2, m2);
+    gpu.gemm(
+        OP_N, OP_N, mi, mi, mi, 1.0, x_n, mi, &nr, mi, 0.0, &mut vi, mi,
+    )?;
+    gpu.gemm(
+        OP_N, OP_N, mi, mi, mi, -1.0, &nr, mi, x_n, mi, 1.0, &mut vi, mi,
+    )
+}
+
 /// Returns the rotation cross terms τκ and κκ and the κ_oo rows over the k
 /// coordinates (the module's "The rotation cross terms and the κ_oo
 /// rows").
@@ -106,10 +264,6 @@ pub fn rotation_scratch(f: &Functional, k: usize) -> (usize, usize) {
         && eq!(stacks.3.len(), stacks.0.len()),
     "the stacks are whole coordinates"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "X_N, the per-coordinate stacks, and the three Gram matrices, in order"
-)]
 #[track_caller]
 pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
@@ -121,7 +275,7 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<RotationTerms> {
     let (m, q) = (f.n_mo(), f.counts.aux);
-    let (m2, bq) = (m * m, q * m * m);
+    let m2 = m * m;
     let k = stacks.0.len() / m2;
     let (need, pinned) = rotation_scratch(f, k);
     let room = host.as_ref().map_or(0, HostSlice::len);
@@ -132,24 +286,22 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             scratch.len()
         )));
     }
-    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
-    let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::config(format!(
-                "nevpt2 rotation terms: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
-    };
-    let (mi, qi, qmi, m2i, ki) = (
-        blas("n_mo", m)?,
-        blas("n_aux", q)?,
-        blas("n_aux n_mo", q * m)?,
-        blas("n_mo²", m2)?,
-        blas("k", k)?,
-    );
-    let stride = i64::from(qmi);
+    let e = rotation_extents(m, q, k)?;
+    let Extents { bq, m2i, ki, .. } = e;
     let (h_bar, lambda) = adjoint;
     let (t_h, t_b, kappa, kappa_nr) = stacks;
+    let at = Point {
+        h_mo,
+        b_mo,
+        h_bar,
+        lambda,
+    };
+    let stacks = Stacks {
+        t_h,
+        t_b,
+        kappa,
+        kappa_nr,
+    };
 
     let (mut x_n, mut rest) = split_at_mut(scratch, m2);
     let (mut x_t, mut rest) = split_at_mut(&mut rest, k * m2);
@@ -159,54 +311,21 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut work, mut rest) = split_at_mut(&mut rest, m2);
     let (mut kl, mut gram_out) = split_at_mut(&mut rest, bq);
 
-    // X(M) = 2 (M_h h̄ + Σ_Q M_Q Λ_Q), M_B read as the (n_aux n_mo) × n_mo
-    // matrix of rows (Q, r) by its symmetry in the pair.
-    let x_of = |m_h: &Part<'_, f64>, m_b: &Part<'_, f64>, out: &mut PartMut<'_, f64>| -> Status {
-        gpu.gemm(
-            OP_N, OP_N, mi, mi, mi, 2.0, m_h, mi, &h_bar, mi, 0.0, out, mi,
-        )?;
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, qmi, 2.0, m_b, qmi, &lambda, qmi, 1.0, out, mi,
-        )
-    };
-    x_of(&h_mo, &b_mo, &mut x_n)?;
+    x_of(gpu, &e, &at, &at.h_mo, &at.b_mo, &mut x_n)?;
     let x_n = part(&x_n, 0, m2);
     for i in 0..k {
-        let ki_ = part(&kappa, i * m2, m2);
-        let nr = part(&kappa_nr, i * m2, m2);
-        x_of(
-            &part(&t_h, i * m2, m2),
-            &part(&t_b, i * bq, bq),
-            &mut part_mut(&mut x_t, i * m2, m2),
-        )?;
-        // Y_i = κᵀ X_N + 2 h κ h̄ + 2 Σ_Q B_Q κ Λ_Q, (Λ_Q κᵀ) per slab as
-        // Λ's [Q, q] slab times κᵀ.
-        let mut yi = part_mut(&mut y, i * m2, m2);
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, mi, 1.0, &ki_, mi, &x_n, mi, 0.0, &mut yi, mi,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, mi, mi, mi, 1.0, &h_mo, mi, &ki_, mi, 0.0, &mut work, mi,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, mi, mi, mi, 2.0, &work, mi, &h_bar, mi, 1.0, &mut yi, mi,
-        )?;
-        gpu.gemm_strided_batched(
-            OP_N, OP_T, qi, mi, mi, 1.0, &lambda, qi, stride, &ki_, mi, 0, 0.0, &mut kl, qi,
-            stride, mi,
-        )?;
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, qmi, 2.0, &b_mo, qmi, &kl, qmi, 1.0, &mut yi, mi,
-        )?;
-        // V_i = X_N κ_nr − κ_nr X_N.
-        let mut vi = part_mut(&mut v, i * m2, m2);
-        gpu.gemm(
-            OP_N, OP_N, mi, mi, mi, 1.0, &x_n, mi, &nr, mi, 0.0, &mut vi, mi,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, mi, mi, mi, -1.0, &nr, mi, &x_n, mi, 1.0, &mut vi, mi,
-        )?;
+        let to = Tenants {
+            x_t: &mut x_t,
+            y: &mut y,
+            v: &mut v,
+            work: &mut work,
+            kl: &mut kl,
+        };
+        coordinate_stacks(gpu, &e, &at, &stacks, &x_n, i, to)?;
     }
+    let Stacks {
+        kappa, kappa_nr, ..
+    } = stacks;
     // X(I^i) = X(t_i) − Y_i, and κ_oo = κ − κ_nr.
     let flat = Block::whole(&[k * m2]);
     permute(gpu, -1.0, (&y, &flat), 1.0, (&mut x_t, &flat))?;
