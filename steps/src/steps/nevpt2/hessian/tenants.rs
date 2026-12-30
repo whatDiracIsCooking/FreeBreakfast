@@ -206,33 +206,31 @@ pub(super) fn layout(
     let _: Span<u8> = device.span(explicit.gpu0().0);
     let _: Span<u8> = pinned.span(explicit.gpu0().1);
     let mut measured = Measured::default();
-    let strings = measured.of(Composite::Strings, (&mut device, &mut pinned), |d, p| {
+    let strings = measured.of(Composite::Strings, &mut device, &mut pinned, |d, p| {
         StringSpans::new(d, p, sets, true)
     });
-    let sigma = measured.of(Composite::Sigma, (&mut device, &mut pinned), |d, _| {
+    let sigma = measured.of(Composite::Sigma, &mut device, &mut pinned, |d, _| {
         SigmaSpans::new(d, &sets.0, &sets.1)
     })?;
     let integrals = [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(|l| device.span(l));
-    let active_space = measured.of(
-        Composite::ActiveSpace,
-        (&mut device, &mut pinned),
-        |d, _| EriManager::active_space_scratch(d, &dims.eri, (m, a)),
-    );
+    let active_space = measured.of(Composite::ActiveSpace, &mut device, &mut pinned, |d, _| {
+        EriManager::active_space_scratch(d, &dims.eri, (m, a))
+    });
     let rdms = [a * a, a.pow(4), rdm::scratch_len(a, dim)].map(|l| device.span(l));
     let matrices = [m * m, m * m, m * m, count].map(|l| device.span(l));
     let fock = device.span(fock::scratch_len(n, m, a));
     let point = [n * m, m * m, q * m * m].map(|l| device.span(l));
-    let walk = measured.of(Composite::Walk, (&mut device, &mut pinned), |d, p| {
+    let walk = measured.of(Composite::Walk, &mut device, &mut pinned, |d, p| {
         derivative::Spans::new((&mut *d, &mut *p), &dims.eri, &sigma, orbitals, (1, s))
             .with_rotation((d, p))
     });
-    let op = measured.of(Composite::Op, (&mut device, &mut pinned), |d, p| {
+    let op = measured.of(Composite::Op, &mut device, &mut pinned, |d, p| {
         third_derivative::Spans::new((d, p), &dims.eri, (&sets.0, &sets.1), orbitals, r)
     })?;
-    let connection = measured.of(Composite::Connection, (&mut device, &mut pinned), |d, p| {
+    let connection = measured.of(Composite::Connection, &mut device, &mut pinned, |d, p| {
         exy::Spans::new((&mut *d, p), &dims.eri, n_atom, orbitals, 1).with_rotation(d)
     });
-    let terms = measured.of(Composite::Terms, (&mut device, &mut pinned), |d, p| {
+    let terms = measured.of(Composite::Terms, &mut device, &mut pinned, |d, p| {
         let sets = (dim, &weights[..]);
         sa_terms::Spans::with_rotations(
             (&mut *d, &mut *p),
@@ -320,7 +318,7 @@ pub(super) fn layout(
     measured.work = [tangents, product, rotation, next];
     let qd = match quasi {
         true => Some(
-            measured.of(Composite::Qd, (&mut device, &mut pinned), |d, p| {
+            measured.of(Composite::Qd, &mut device, &mut pinned, |d, p| {
                 let (dims, sigma, k) = (&dims.eri, &sigma, x);
                 let shape = qd::Shape {
                     dims,
