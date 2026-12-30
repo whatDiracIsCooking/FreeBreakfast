@@ -98,40 +98,6 @@ pub fn tangents_scratch(f: &Functional, n_det: usize, count: usize) -> Result<(u
     ))
 }
 
-/// One-index transform by `t` (`n_mo²`, column-major) onto `h_out` and
-/// `b_out`: `tᵀ h + h t`, and per Q `B_Q t + tᵀ B_Q`.
-fn one_index(
-    gpu: &GpuResources,
-    (m, q): (i32, i32),
-    (h_mo, b_mo): (&Part<'_, f64>, &Part<'_, f64>),
-    t: &impl DeviceSlice<f64>,
-    (h_out, b_out): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-) -> Status {
-    let qm = q * m;
-    gpu.gemm(OP_T, OP_N, m, m, m, 1.0, t, m, h_mo, m, 1.0, h_out, m)?;
-    gpu.gemm(OP_N, OP_N, m, m, m, 1.0, h_mo, m, t, m, 1.0, h_out, m)?;
-    gpu.gemm(OP_N, OP_N, qm, m, m, 1.0, b_mo, qm, t, m, 1.0, b_out, qm)?;
-    gpu.gemm_strided_batched(
-        OP_N,
-        OP_N,
-        q,
-        m,
-        m,
-        1.0,
-        b_mo,
-        q,
-        i64::from(qm),
-        t,
-        m,
-        0,
-        1.0,
-        b_out,
-        q,
-        i64::from(qm),
-        m,
-    )
-}
-
 /// Writes the total tangent t_x of a run of `k` coordinates from `first`
 /// (the module's doc) into the caller's stacks, on `gpu`'s stream.
 ///
@@ -182,7 +148,7 @@ fn one_index(
 #[debug_requires(le!(1, f.counts.act), "an active space")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the point, the run's integrals and columns, and the three stacks"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -226,8 +192,13 @@ pub fn tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     };
     let pairs = Pairs::new(m, f.counts.core, f.counts.act)?;
     let len = f.outputs_len();
-    let point = (&h_mo, &b_mo);
-    let sizes = ((m, q), (mi, qi));
+    let sizes = Sizes { m, q, mi, qi };
+    let transform = Transform {
+        gpu,
+        sizes,
+        h_mo: &h_mo,
+        b_mo: &b_mo,
+    };
 
     let (mut t, mut rest) = split_at_mut(scratch, m2);
     let (mut koo, mut rest) = split_at_mut(&mut rest, k * m2);
@@ -235,18 +206,21 @@ pub fn tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut along, mut work) = split_at_mut(&mut rest, k * len);
 
     // Everything but κ_oo: h^x and W^x, and their transform by τ^x + κ_nr^x.
-    nonredundant(
-        gpu,
-        &pairs,
-        sizes,
-        point,
-        (&h_x, &tau, &w, &z_o),
-        (&mut *h_dot, &mut *b_dot, &mut *kappa),
-        &mut t,
-    )?;
+    let run = Run {
+        h_x: &h_x,
+        tau: &tau,
+        w: &w,
+        z_o: &z_o,
+    };
+    let mut stacks = Stacks {
+        h_dot,
+        b_dot,
+        kappa,
+    };
+    transform.nonredundant(&pairs, &run, &mut stacks, &mut t)?;
 
     // f's inactive blocks at the point and their change along that.
-    let (value_f, along_f) = {
+    let fock = {
         let (at, dirs) = builders_tangent(
             gpu,
             f,
@@ -254,152 +228,258 @@ pub fn tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             (alpha, beta),
             vector,
             (
-                part(&*h_dot, 0, k * m2),
-                part(&*b_dot, 0, k * qm2),
+                part(&*stacks.h_dot, 0, k * m2),
+                part(&*stacks.b_dot, 0, k * qm2),
                 part(&z_c, 0, k * n_det),
             ),
             (&mut value, &mut along),
             host,
             &mut work,
         )?;
-        let value_f = (read(gpu, host, &at.f_core)?, read(gpu, host, &at.f_virt)?);
-        let along_f = dirs
+        let core = read(gpu, host, &at.f_core)?;
+        let virt = read(gpu, host, &at.f_virt)?;
+        let along = dirs
             .iter()
-            .map(|d| Ok((read(gpu, host, &d.f_core)?, read(gpu, host, &d.f_virt)?)))
+            .map(|d| {
+                let core = read(gpu, host, &d.f_core)?;
+                let virt = read(gpu, host, &d.f_virt)?;
+                Ok(Blocks { core, virt })
+            })
             .collect::<Result<Vec<_>>>()?;
-        (value_f, along_f)
+        Fock {
+            value: Blocks { core, virt },
+            along,
+        }
     };
 
-    inactive(
-        gpu,
-        f,
-        point,
-        sizes,
-        (&value_f, &along_f),
-        (first, pc),
-        (h_dot, b_dot, kappa),
-        (&mut t, &mut koo),
-        host,
-    )
+    let out = transform.inactive_up(f, &fock, first, pc, &mut koo, host)?;
+    transform.inactive_onto(fock.along.len(), &koo, &mut stacks, &mut t)?;
+    Ok(out)
 }
 
-/// `(n_mo, n_aux)` and the same as the BLAS's extents.
-type Sizes = ((usize, usize), (i32, i32));
+/// `n_mo` and `n_aux`, and the same as the BLAS's extents.
+#[derive(Clone, Copy)]
+struct Sizes {
+    /// `n_mo`.
+    m: usize,
+    /// `n_aux`.
+    q: usize,
+    /// `n_mo` as the BLAS takes it.
+    mi: i32,
+    /// `n_aux` as the BLAS takes it.
+    qi: i32,
+}
 
 /// f's core and virtual blocks, row-major, as [`kappa_oo`] reads them.
-type Blocks = (Vec<f64>, Vec<f64>);
-
-/// Step 1's orbital half over a run of coordinates, `h_x.len() / n_mo²` of
-/// them: κ_nr^x unpacked from `z_o` into `kappa`, and ḣ^x = h^x +
-/// O(h, τ^x + κ_nr^x) and Ḃ^x = W^x + O(B, τ^x + κ_nr^x) into `h_dot` and
-/// `b_dot`, through `t`, `n_mo²`.
-fn nonredundant(
-    gpu: &GpuResources,
-    pairs: &Pairs,
-    ((m, q), (mi, qi)): Sizes,
-    point: (&Part<'_, f64>, &Part<'_, f64>),
-    (h_x, tau, w, z_o): (
-        &Part<'_, f64>,
-        &Part<'_, f64>,
-        &Part<'_, f64>,
-        &Part<'_, f64>,
-    ),
-    (h_dot, b_dot, kappa): (
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-    ),
-    t: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let (m2, qm2) = (m * m, q * m * m);
-    let count = pairs.count();
-    for j in 0..h_x.len() / m2 {
-        let mut kappa_j = part_mut(&mut *kappa, j * m2, m2);
-        pairs.unpack(gpu, &part(z_o, j * count, count), &mut kappa_j)?;
-        let tau_j = part(tau, j * m2, m2);
-        gpu.geam(
-            OP_N, OP_N, mi, mi, 1.0, &tau_j, mi, 1.0, &kappa_j, mi, t, mi,
-        )?;
-        let (mut h_j, mut b_j) = (
-            part_mut(&mut *h_dot, j * m2, m2),
-            part_mut(&mut *b_dot, j * qm2, qm2),
-        );
-        gpu.stream().copy_device(&mut h_j, &part(h_x, j * m2, m2))?;
-        gpu.stream().copy_device(&mut b_j, &part(w, j * qm2, qm2))?;
-        one_index(gpu, (mi, qi), point, &*t, (&mut h_j, &mut b_j))?;
-    }
-    Ok(())
+struct Blocks {
+    /// The core–core block.
+    core: Vec<f64>,
+    /// The virtual–virtual block.
+    virt: Vec<f64>,
 }
 
-/// Step 3 over a run of coordinates, one a direction of `along_f`: κ_oo by
-/// [`kappa_oo`] from f's blocks `value_f` at the point and their changes
-/// `along_f`, up in one copy into `koo` (`n_mo²` a coordinate), its
-/// transform onto `h_dot` and `b_dot`, and `kappa` the total, through `t`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the point, f's blocks, the rule, the three stacks and the two scratches"
-)]
-#[track_caller]
-fn inactive<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    f: &Functional,
-    point: (&Part<'_, f64>, &Part<'_, f64>),
-    ((m, q), (mi, qi)): Sizes,
-    (value_f, along_f): (&Blocks, &[Blocks]),
-    (first, pc): (usize, bool),
-    (h_dot, b_dot, kappa): (
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-    ),
-    (t, koo): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    host: &mut Option<H>,
-) -> Result<Response> {
-    let (m2, qm2) = (m * m, q * m * m);
-    let k = along_f.len();
-    // κ_oo a coordinate under the rule, up in one copy.
-    let mut out = Response::default();
-    let mut end = fb_mcscf::home(host, "nevpt2 tangents'");
-    end[..k * m2].fill(0.0);
-    for (j, (core, virt)) in along_f.iter().enumerate() {
-        let most = kappa_oo(
-            f,
-            (&value_f.0, &value_f.1),
-            (core, virt),
-            (first + j, pc),
-            &mut end[j * m2..(j + 1) * m2],
-            &mut out.degenerate,
-        )?;
-        out.max_kappa_oo = out.max_kappa_oo.max(most);
-    }
-    *host = Some(turn_read!(
-        gpu.stream().upload(&mut part_mut(koo, 0, k * m2), end)?
-    )?);
+/// f's inactive blocks at the point and their change along each
+/// coordinate of a run.
+struct Fock {
+    /// The blocks at the point, whose diagonals are ε.
+    value: Blocks,
+    /// The blocks' change, a coordinate after another.
+    along: Vec<Blocks>,
+}
 
-    // κ_oo's transform onto ḣ and Ḃ, and κ the total.
-    for j in 0..k {
-        let koo_j = part(&*koo, j * m2, m2);
-        let (mut h_j, mut b_j) = (
-            part_mut(&mut *h_dot, j * m2, m2),
-            part_mut(&mut *b_dot, j * qm2, qm2),
-        );
-        one_index(gpu, (mi, qi), point, &koo_j, (&mut h_j, &mut b_j))?;
-        let mut kappa_j = part_mut(&mut *kappa, j * m2, m2);
-        gpu.stream().copy_device(t, &kappa_j)?;
-        gpu.geam(
+/// The run's derivative integrals and its packed orbital columns.
+struct Run<'a, 'p> {
+    /// h^x, `n_mo²` a coordinate.
+    h_x: &'a Part<'p, f64>,
+    /// τ^x, `n_mo²` a coordinate.
+    tau: &'a Part<'p, f64>,
+    /// W^x, `n_aux n_mo²` a coordinate.
+    w: &'a Part<'p, f64>,
+    /// z_o, the packed pairs a coordinate.
+    z_o: &'a Part<'p, f64>,
+}
+
+/// The run's stacks the tangent is written into.
+struct Stacks<'a, Hd, Bd, K> {
+    /// ḣ^x, `n_mo²` a coordinate.
+    h_dot: &'a mut Hd,
+    /// Ḃ^x, `n_aux n_mo²` a coordinate.
+    b_dot: &'a mut Bd,
+    /// κ^x, `n_mo²` a coordinate.
+    kappa: &'a mut K,
+}
+
+/// The one-index transform at the point, on `gpu`'s stream.
+#[derive(Clone, Copy)]
+struct Transform<'a, 'p> {
+    /// The guard whose stream every call is enqueued on.
+    gpu: &'a GpuResources,
+    /// The point's extents.
+    sizes: Sizes,
+    /// `Cᵀ h C`.
+    h_mo: &'a Part<'p, f64>,
+    /// B over every orbital, `[p][q][Q]`.
+    b_mo: &'a Part<'p, f64>,
+}
+
+impl Transform<'_, '_> {
+    /// One-index transform by `t` (`n_mo²`, column-major) onto `h_out` and
+    /// `b_out`: `tᵀ h + h t`, and per Q `B_Q t + tᵀ B_Q`.
+    fn one_index(
+        &self,
+        t: &impl DeviceSlice<f64>,
+        h_out: &mut impl DeviceSliceMut<f64>,
+        b_out: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let Self {
+            gpu, h_mo, b_mo, ..
+        } = *self;
+        let (m, q) = (self.sizes.mi, self.sizes.qi);
+        let qm = q * m;
+        gpu.gemm(OP_T, OP_N, m, m, m, 1.0, t, m, h_mo, m, 1.0, h_out, m)?;
+        gpu.gemm(OP_N, OP_N, m, m, m, 1.0, h_mo, m, t, m, 1.0, h_out, m)?;
+        gpu.gemm(OP_N, OP_N, qm, m, m, 1.0, b_mo, qm, t, m, 1.0, b_out, qm)?;
+        gpu.gemm_strided_batched(
             OP_N,
             OP_N,
-            mi,
-            mi,
+            q,
+            m,
+            m,
             1.0,
-            &*t,
-            mi,
+            b_mo,
+            q,
+            i64::from(qm),
+            t,
+            m,
+            0,
             1.0,
-            &koo_j,
-            mi,
-            &mut kappa_j,
-            mi,
-        )?;
+            b_out,
+            q,
+            i64::from(qm),
+            m,
+        )
     }
-    Ok(out)
+
+    /// Step 1's orbital half over a run of coordinates, `h_x.len() / n_mo²`
+    /// of them: κ_nr^x unpacked from `z_o` into `kappa`, and ḣ^x = h^x +
+    /// O(h, τ^x + κ_nr^x) and Ḃ^x = W^x + O(B, τ^x + κ_nr^x) into `h_dot`
+    /// and `b_dot`, through `t`, `n_mo²`.
+    fn nonredundant(
+        &self,
+        pairs: &Pairs,
+        run: &Run<'_, '_>,
+        stacks: &mut Stacks<
+            '_,
+            impl DeviceSliceMut<f64>,
+            impl DeviceSliceMut<f64>,
+            impl DeviceSliceMut<f64>,
+        >,
+        t: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let gpu = self.gpu;
+        let Sizes { m, q, mi, .. } = self.sizes;
+        let Run { h_x, tau, w, z_o } = *run;
+        let (m2, qm2) = (m * m, q * m * m);
+        let count = pairs.count();
+        for j in 0..h_x.len() / m2 {
+            let mut kappa_j = part_mut(&mut *stacks.kappa, j * m2, m2);
+            pairs.unpack(gpu, &part(z_o, j * count, count), &mut kappa_j)?;
+            let tau_j = part(tau, j * m2, m2);
+            gpu.geam(
+                OP_N, OP_N, mi, mi, 1.0, &tau_j, mi, 1.0, &kappa_j, mi, t, mi,
+            )?;
+            let (mut h_j, mut b_j) = (
+                part_mut(&mut *stacks.h_dot, j * m2, m2),
+                part_mut(&mut *stacks.b_dot, j * qm2, qm2),
+            );
+            gpu.stream().copy_device(&mut h_j, &part(h_x, j * m2, m2))?;
+            gpu.stream().copy_device(&mut b_j, &part(w, j * qm2, qm2))?;
+            self.one_index(&*t, &mut h_j, &mut b_j)?;
+        }
+        Ok(())
+    }
+
+    /// Step 3's κ_oo over a run of coordinates from `first`, one a
+    /// direction of `fock`: [`kappa_oo`] from f's blocks at the point and
+    /// their changes under the rule `pc`, up in one copy into `koo`
+    /// (`n_mo²` a coordinate).
+    #[track_caller]
+    fn inactive_up<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &self,
+        f: &Functional,
+        fock: &Fock,
+        first: usize,
+        pc: bool,
+        koo: &mut impl DeviceSliceMut<f64>,
+        host: &mut Option<H>,
+    ) -> Result<Response> {
+        let m2 = self.sizes.m * self.sizes.m;
+        let k = fock.along.len();
+        // κ_oo a coordinate under the rule, up in one copy.
+        let mut out = Response::default();
+        let mut end = fb_mcscf::home(host, "nevpt2 tangents'");
+        end[..k * m2].fill(0.0);
+        for (j, Blocks { core, virt }) in fock.along.iter().enumerate() {
+            let most = kappa_oo(
+                f,
+                (&fock.value.core, &fock.value.virt),
+                (core, virt),
+                (first + j, pc),
+                &mut end[j * m2..(j + 1) * m2],
+                &mut out.degenerate,
+            )?;
+            out.max_kappa_oo = out.max_kappa_oo.max(most);
+        }
+        *host = Some(turn_read!(
+            self.gpu
+                .stream()
+                .upload(&mut part_mut(koo, 0, k * m2), end)?
+        )?);
+        Ok(out)
+    }
+
+    /// Step 3's transform over a run of `k` coordinates: κ_oo's, up in
+    /// `koo`, onto `h_dot` and `b_dot`, and `kappa` the total, through `t`.
+    fn inactive_onto(
+        &self,
+        k: usize,
+        koo: &impl DeviceSlice<f64>,
+        stacks: &mut Stacks<
+            '_,
+            impl DeviceSliceMut<f64>,
+            impl DeviceSliceMut<f64>,
+            impl DeviceSliceMut<f64>,
+        >,
+        t: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let gpu = self.gpu;
+        let Sizes { m, q, mi, .. } = self.sizes;
+        let (m2, qm2) = (m * m, q * m * m);
+        // κ_oo's transform onto ḣ and Ḃ, and κ the total.
+        for j in 0..k {
+            let koo_j = part(koo, j * m2, m2);
+            let (mut h_j, mut b_j) = (
+                part_mut(&mut *stacks.h_dot, j * m2, m2),
+                part_mut(&mut *stacks.b_dot, j * qm2, qm2),
+            );
+            self.one_index(&koo_j, &mut h_j, &mut b_j)?;
+            let mut kappa_j = part_mut(&mut *stacks.kappa, j * m2, m2);
+            gpu.stream().copy_device(t, &kappa_j)?;
+            gpu.geam(
+                OP_N,
+                OP_N,
+                mi,
+                mi,
+                1.0,
+                &*t,
+                mi,
+                1.0,
+                &koo_j,
+                mi,
+                &mut kappa_j,
+                mi,
+            )?;
+        }
+        Ok(())
+    }
 }

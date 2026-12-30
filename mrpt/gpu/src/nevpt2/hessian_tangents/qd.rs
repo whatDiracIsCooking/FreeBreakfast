@@ -73,7 +73,7 @@ use super::koo::Response;
 use super::koo::kappa_oo;
 #[cfg(doc)]
 use super::weights::weight_tangents;
-use super::{inactive, nonredundant};
+use super::{Blocks, Fock, Run, Sizes, Stacks, Transform};
 #[cfg(doc)]
 use super::{tangents, tangents_scratch};
 
@@ -409,8 +409,13 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     };
     let pairs = Pairs::new(m, f.counts.core, f.counts.act)?;
     let len = qd_outputs_len(f, n);
-    let point = (&h_mo, &b_mo);
-    let sizes = ((m, q), (mi, qi));
+    let sizes = Sizes { m, q, mi, qi };
+    let transform = Transform {
+        gpu,
+        sizes,
+        h_mo: &h_mo,
+        b_mo: &b_mo,
+    };
     let n_pairs = n * (n - 1) / 2;
     let n_rot = cp.len() / k.max(1);
     let rotates: Vec<bool> = rotating_pairs(weights).collect();
@@ -422,15 +427,18 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut along, mut work) = split_at_mut(&mut rest, k * len);
 
     // Step 1: κ_nr's transform, and ċ = ξ + the CP solve's rotations.
-    nonredundant(
-        gpu,
-        &pairs,
-        sizes,
-        point,
-        (&h_x, &tau, &w, &z_o),
-        (&mut *h_dot, &mut *b_dot, &mut *kappa),
-        &mut t,
-    )?;
+    let run = Run {
+        h_x: &h_x,
+        tau: &tau,
+        w: &w,
+        z_o: &z_o,
+    };
+    let mut stacks = Stacks {
+        h_dot,
+        b_dot,
+        kappa,
+    };
+    transform.nonredundant(&pairs, &run, &mut stacks, &mut t)?;
     gpu.stream()
         .copy_device(&mut part_mut(&mut *c_dot, 0, z_c.len()), &z_c)?;
     let solved: Vec<f64> = (0..k)
@@ -456,7 +464,7 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
     // The QD builders at the point and along that: f^SA's blocks, and the
     // active Hamiltonian's change, h1e's and (tu|vw)'s.
-    let (value_f, along_f, hamiltonian) = {
+    let (fock, hamiltonian) = {
         let (at, dirs) = qd_builders_tangent(
             gpu,
             f,
@@ -465,8 +473,8 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             (alpha, beta),
             vectors,
             (
-                part(&*h_dot, 0, k * m2),
-                part(&*b_dot, 0, k * qm2),
+                part(&*stacks.h_dot, 0, k * m2),
+                part(&*stacks.b_dot, 0, k * qm2),
                 part(&*c_dot, 0, z_c.len()),
             ),
             w_dot,
@@ -474,24 +482,26 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             host,
             &mut work,
         )?;
-        let value_f = (
-            read(gpu, host, &at.shared.f_core)?,
-            read(gpu, host, &at.shared.f_virt)?,
-        );
+        let core = read(gpu, host, &at.shared.f_core)?;
+        let virt = read(gpu, host, &at.shared.f_virt)?;
+        let value = Blocks { core, virt };
         let mut along_f = Vec::new();
         let mut hamiltonian = Vec::new();
         for d in &dirs {
-            along_f.push((
-                read(gpu, host, &d.shared.f_core)?,
-                read(gpu, host, &d.shared.f_virt)?,
-            ));
+            let core = read(gpu, host, &d.shared.f_core)?;
+            let virt = read(gpu, host, &d.shared.f_virt)?;
+            along_f.push(Blocks { core, virt });
             let built = &d.shared.built;
             hamiltonian.push((
                 read(gpu, host, &built.get(Field::H1e))?,
                 read(gpu, host, &built.get(Field::Eri))?,
             ));
         }
-        (value_f, along_f, hamiltonian)
+        let fock = Fock {
+            value,
+            along: along_f,
+        };
+        (fock, hamiltonian)
     };
 
     // Step 2: the equal pairs' transition γ and Γ, PySCF's rdm12
@@ -558,16 +568,7 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
     // Step 3: κ_oo at f^SA, taken before step 2's θ, which f^SA does not
     // see; its transform, and κ the total.
-    out.inactive = inactive(
-        gpu,
-        f,
-        point,
-        sizes,
-        (&value_f, &along_f),
-        (first, pc),
-        (h_dot, b_dot, kappa),
-        (&mut t, &mut koo),
-        host,
-    )?;
+    out.inactive = transform.inactive_up(f, &fock, first, pc, &mut koo, host)?;
+    transform.inactive_onto(fock.along.len(), &koo, &mut stacks, &mut t)?;
     Ok(out)
 }
