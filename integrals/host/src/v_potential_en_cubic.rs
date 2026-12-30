@@ -1,7 +1,9 @@
-//! The nuclear attraction's third nuclear derivative contracted with a
-//! matrix, `Σ_μν M_μν ∂³V_μν/∂R_Ak ∂R_Bl ∂R_Cm` with
-//! `V_μν = -Σ_C Z_C <μ| 1/|r - C| |ν>`, computed on the host: plain Rust
-//! on rayon's threads, no device and no kernel library.
+//! Computes the third nuclear derivative of the nuclear attraction
+//! contracted with a matrix.
+//!
+//! It is `Σ_μν M_μν ∂³V_μν/∂R_Ak ∂R_Bl ∂R_Cm` with `V_μν = -Σ_C Z_C <μ|
+//! 1/|r - C| |ν>`, computed on the host: plain Rust on rayon's threads, no
+//! device and no kernel library.
 //!
 //! **The integral** is [`potential_en_hessian`]'s, one order up:
 //! McMurchie-Davidson, a Cartesian primitive pair the Hermite expansion
@@ -218,16 +220,17 @@ fn expand(
     (side, w, plane)
 }
 
-/// `Σ_μν M_μν ∂³V_μν/∂R_Ak ∂R_Bl ∂R_Cm` over `basis` and the nuclei
-/// `charges`, one per atom of `basis` in its order, `(3 n_atom)³` at
-/// `((3 A + k) 3 n_atom + 3 B + l) 3 n_atom + 3 C + m`, for the spherical
-/// `m`, `nao_sphe × nao_sphe` column-major: the nuclear attraction's third
-/// derivative by every three of the atoms' coordinates, the bra's, the
-/// ket's and the nucleus's motion together, contracted with
-/// `(M + Mᵀ) / 2`. The result is symmetric under every permutation of its
-/// three indices, exactly, and sums to zero over the atoms on each index,
-/// to rounding. The coefficients are used as `basis` holds them; place it
-/// `primitive_normalized()`, as
+/// Returns the third derivative of the nuclear attraction by every three of
+/// the atoms' coordinates, contracted with the symmetric part of `m`.
+///
+/// It is `Σ_μν M_μν ∂³V_μν/∂R_Ak ∂R_Bl ∂R_Cm` over `basis` and the nuclei
+/// `charges`, one per atom of `basis` in its order, `(3 n_atom)³` at `((3
+/// A + k) 3 n_atom + 3 B + l) 3 n_atom + 3 C + m`, for the spherical `m`,
+/// `nao_sphe × nao_sphe` column-major, the bra's, the ket's and the
+/// nucleus's motion together, contracted with `(M + Mᵀ) / 2`. The result is
+/// symmetric under every permutation of its three indices, exactly, and sums
+/// to zero over the atoms on each index, to rounding. The coefficients are
+/// used as `basis` holds them; place it `primitive_normalized()`, as
 /// [`potential_en`](crate::v_potential_en::potential_en)'s.
 ///
 /// ```

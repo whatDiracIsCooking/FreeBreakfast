@@ -1,5 +1,7 @@
-//! The nuclear attraction's nuclear derivative contracted with a matrix,
-//! `Σ_μν M_μν ∂V_μν/∂R_Ak` with `V_μν = -Σ_C Z_C <μ| 1/|r - C| |ν>`,
+//! Computes the nuclear derivative of the nuclear attraction contracted with
+//! a matrix.
+//!
+//! It is `Σ_μν M_μν ∂V_μν/∂R_Ak` with `V_μν = -Σ_C Z_C <μ| 1/|r - C| |ν>`,
 //! computed on the host: plain Rust on rayon's threads, no device and no
 //! kernel library.
 //!
@@ -99,10 +101,12 @@ impl Scratch {
     }
 }
 
-/// `Σ_μν M_μν ∂V_μν/∂R_Ak` over `basis` and the nuclei `charges`, one per
-/// atom of `basis` in its order, `n_atom × 3` at `3 A + k`, for the
-/// spherical `m`, `nao_sphe × nao_sphe` column-major: the nuclear
-/// attraction's derivative by every atom's position, the bra's, the ket's
+/// Returns the derivative of the nuclear attraction by every atom's
+/// position, contracted with the symmetric part of `m`.
+///
+/// It is `Σ_μν M_μν ∂V_μν/∂R_Ak` over `basis` and the nuclei `charges`, one
+/// per atom of `basis` in its order, `n_atom × 3` at `3 A + k`, for the
+/// spherical `m`, `nao_sphe × nao_sphe` column-major, the bra's, the ket's
 /// and the nucleus's motion together, contracted with `(M + Mᵀ) / 2`. The
 /// coefficients are used as `basis` holds them; place it
 /// `primitive_normalized()`, as

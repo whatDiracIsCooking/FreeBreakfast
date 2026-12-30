@@ -1,12 +1,13 @@
-//! The one-electron second derivatives **uncontracted, by shell pair**,
-//! and the first beside them: `∂²S`, `∂²T` and `∂²V` held as each shell
-//! pair's spherical blocks in a caller's slices, laid out by a [`HessianLayout`], and contracted with a
-//! matrix after, a dot of each block with the same block of M
-//! (`docs/hessian.md`, "The one-electron store"). They depend on the basis
-//! and the geometry alone, so a step builds them before the SCF ends; the
-//! contracted forms, [`overlap_hessian`], [`kinetic_hessian`] and
-//! [`potential_en_hessian`], are what the store's contractions are held
-//! to.
+//! Holds the one-electron second derivatives **uncontracted, by shell
+//! pair**, and the first beside them.
+//!
+//! They are `∂²S`, `∂²T` and `∂²V` held as each shell pair's spherical
+//! blocks in a caller's slices, laid out by a [`HessianLayout`], and
+//! contracted with a matrix after, a dot of each block with the same block
+//! of M (`docs/hessian.md`, "The one-electron store"). They depend on the
+//! basis and the geometry alone, so a step builds them before the SCF ends;
+//! the contracted forms, [`overlap_hessian`], [`kinetic_hessian`] and
+//! [`potential_en_hessian`], are what the store's contractions are held to.
 //!
 //! **The layout.** The shell pairs are walked as the gradients' driver
 //! walks them: atom by atom, each of an atom's shells `a` against the
@@ -121,11 +122,12 @@ use crate::v_potential_en_hessian::{
     PairScratch, TERMS, add_nucleus, pair_len, potential_en_pair, terms, to_spherical_blocks,
 };
 
-/// The threshold on a V pair's bound a run drops it under, 1e-14: the
-/// Hessian's bar on its terms, 1e-7 (`docs/hessian.md`, "The bars"), over
-/// the `4 max |D|` a dropped bound reaches it through (`|D| <= 2`), over
-/// the at most 10⁶ pairs dropped at the molecules a host holds, a tenth
-/// of it. The gradient's bars are no tighter.
+/// A run drops a V pair whose bound is under this threshold, 1e-14.
+///
+/// It is the Hessian's bar on its terms, 1e-7 (`docs/hessian.md`, "The
+/// bars"), over the `4 max |D|` a dropped bound reaches it through (`|D| <=
+/// 2`), over the at most 10⁶ pairs dropped at the molecules a host holds, a
+/// tenth of it. The gradient's bars are no tighter.
 pub const POTENTIAL_PAIR_BOUND: f64 = 1e-14;
 
 /// No block: a pair the layout does not hold.

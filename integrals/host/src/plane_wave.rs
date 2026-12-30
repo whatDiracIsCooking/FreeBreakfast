@@ -1,9 +1,10 @@
-//! The plane-wave integrals `<μ| exp(i s·r) |ν>` of the spherical AO
-//! basis for a run of scattering vectors `s`, computed on the host: the one
-//! new integral behind electron and X-ray scattering, whose contraction
-//! with a density is the form factor. No consumer yet; the scattering
-//! signal's assembly (the orientation average, the MO transform, the pair
-//! term) is its caller's.
+//! Computes the plane-wave integrals `<μ| exp(i s·r) |ν>` of the spherical
+//! AO basis for a run of scattering vectors `s`, on the host.
+//!
+//! They are the one new integral behind electron and X-ray scattering, whose
+//! contraction with a density is the form factor. No consumer yet; the
+//! scattering signal's assembly (the orientation average, the MO transform,
+//! the pair term) is its caller's.
 //!
 //! **Two real matrices.** The basis is real and the operator a function of
 //! `r` alone, so `<μ| cos(s·r) |ν>` and `<μ| sin(s·r) |ν>`, the real and
@@ -234,8 +235,10 @@ impl Scratch {
     }
 }
 
-/// The plane-wave integrals of `basis` at each of `s_points` (bohr⁻¹, the
-/// lab frame), `<μ| cos(s·r) |ν>` and `<μ| sin(s·r) |ν>`, two packed lower
+/// Returns the plane-wave integrals of `basis` at each of `s_points`
+/// (bohr⁻¹, the lab frame).
+///
+/// They are `<μ| cos(s·r) |ν>` and `<μ| sin(s·r) |ν>`, two packed lower
 /// triangles per `s` in the module's layout: `2 n_s n (n + 1) / 2` values,
 /// `n = nao_sphe`. A fresh vector: [`plane_wave_into`] into a `Vec` of its
 /// own, for a caller with no buffer to hand, a test or a reference.
@@ -340,11 +343,13 @@ pub fn plane_wave_into(basis: &BasisSet, s_points: &[[f64; 3]], out: &mut [f64])
     );
 }
 
-/// [`plane_wave`] by another route, kept to check it against: the shells'
-/// textbook driver, each axis's integrals by Obara-Saika's recurrence with
-/// the plane wave's `i s / 2p` (the module's "The integral"), each shell
-/// pair's Cartesian block then carried to the solid harmonics, no pair
-/// screened. The same layout and the same values to rounding.
+/// Returns [`plane_wave`] by another route, kept to check it against.
+///
+/// The route is the shells' textbook driver, each axis's integrals by
+/// Obara-Saika's recurrence with the plane wave's `i s / 2p` (the module's
+/// "The integral"), each shell pair's Cartesian block then carried to the
+/// solid harmonics, no pair screened. The same layout and the same values to
+/// rounding.
 #[must_use]
 pub fn plane_wave_via_cartesian(basis: &BasisSet, s_points: &[[f64; 3]]) -> Vec<f64> {
     let views = SolidHarmonics::through(basis);

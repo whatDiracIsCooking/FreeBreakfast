@@ -160,10 +160,12 @@ fn block(
     harmonic_sum(va, vb, sign, |t, u| top[t * d + u], out);
 }
 
-/// The lower triangle of the kinetic energy `T[μ][ν] = <μ| -∇²/2 |ν>` of
-/// `basis` over its spherical layout, packed: `n (n + 1) / 2` values for
-/// `n = nao_sphe`, `(μ, ν)`, `ν <= μ`, at [`lower_index`]`(μ, ν)`. `T` is
-/// symmetric, so the upper triangle is never computed and never stored.
+/// Returns the lower triangle of the kinetic energy `T[μ][ν] = <μ|
+/// -∇²/2 |ν>` of `basis` over its spherical layout, packed.
+///
+/// It holds `n (n + 1) / 2` values for `n = nao_sphe`, `(μ, ν)`, `ν <= μ`,
+/// at [`lower_index`]`(μ, ν)`. `T` is symmetric, so the upper triangle is
+/// never computed and never stored.
 ///
 /// Each shell block is formed directly in the solid harmonics (the
 /// module's "Directly spherical"); a negligible pair is left zero. The
@@ -259,10 +261,12 @@ fn cartesian_block(a: &Shell, va: &SolidHarmonics, b: &Shell, vb: &SolidHarmonic
     block
 }
 
-/// [`kinetic`] by the textbook route, kept to check and time it against:
-/// every Cartesian `<a|T|b>` of a shell pair by Obara-Saika per axis, then
-/// `Uaᵀ <a|T|b> Ub`, with no pair screened. The same packed triangle to
-/// rounding. One rayon task per shell.
+/// Returns [`kinetic`] by the textbook route, kept to check and time it
+/// against.
+///
+/// The route is every Cartesian `<a|T|b>` of a shell pair by Obara-Saika per
+/// axis, then `Uaᵀ <a|T|b> Ub`, with no pair screened. The same packed
+/// triangle to rounding. One rayon task per shell.
 #[must_use]
 pub fn kinetic_via_cartesian(basis: &BasisSet) -> Vec<f64> {
     let views = SolidHarmonics::through(basis);

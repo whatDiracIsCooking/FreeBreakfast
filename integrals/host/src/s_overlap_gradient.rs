@@ -44,11 +44,14 @@ use crate::gradients::{
 };
 use crate::shells::obara_saika;
 
-/// `Σ_μν M_μν ∂S_μν/∂R_Ak` over `basis`, `n_atom × 3` at `3 A + k`, for
-/// the spherical `m`, `nao_sphe × nao_sphe` column-major: the overlap's
-/// derivative by every atom's position, contracted with `(M + Mᵀ) / 2`.
-/// The coefficients are used as `basis` holds them; place it
-/// `primitive_normalized()`, as [`overlap`](crate::s_overlap::overlap)'s.
+/// Returns the derivative of the overlap by every atom's position,
+/// contracted with the symmetric part of `m`.
+///
+/// It is `Σ_μν M_μν ∂S_μν/∂R_Ak` over `basis`, `n_atom × 3` at `3 A + k`,
+/// for the spherical `m`, `nao_sphe × nao_sphe` column-major, contracted
+/// with `(M + Mᵀ) / 2`. The coefficients are used as `basis` holds them;
+/// place it `primitive_normalized()`, as
+/// [`overlap`](crate::s_overlap::overlap)'s.
 ///
 /// ```
 /// use fb_integrals_host::s_overlap_gradient::overlap_gradient;
@@ -124,17 +127,18 @@ pub(crate) fn overlap_gradients(basis: &BasisSet, ms: &[&[f64]]) -> Vec<Vec<f64>
     out
 }
 
-/// `G[a][A, k] = Σ_{m on A} Σ_n a_mn ⟨∂m/∂A_k | n⟩` over `basis`,
+/// Returns the derivative of the overlap taken on the centre of the bra
+/// function alone, contracted with `a`, where the bra is the row index.
+///
+/// It is `G[a][A, k] = Σ_{m on A} Σ_n a_mn ⟨∂m/∂A_k | n⟩` over `basis`,
 /// `n_atom × 3` at `3 A + k`, for the spherical `a`, `nao_sphe × nao_sphe`
-/// column-major (`a_mn` at `m + n · nao_sphe`), not symmetric in general:
-/// the overlap's derivative taken on the bra function's centre alone, the
-/// bra the row index `m`. It is PySCF's `-int1e_ipovlp` (`mf_grad.get_ovlp`)
-/// contracted over its first AO index with `a`'s rows,
-/// `Σ_{m on A} Σ_n s1[k, m, n] a[m, n]`. The ket's half is `G[aᵀ]`, and
-/// `G[a] + G[aᵀ]` is [`overlap_gradient`] at `a`; the coupling's CSF term
-/// is `½ G[Dᵀ − D]`, so the transpose flips its sign. `G[a]` is not
-/// translationally invariant: its atoms' rows need not sum to zero. The
-/// coefficients are used as `basis` holds them; place it
+/// column-major (`a_mn` at `m + n · nao_sphe`), not symmetric in general. It
+/// is PySCF's `-int1e_ipovlp` (`mf_grad.get_ovlp`) contracted over its first
+/// AO index with `a`'s rows, `Σ_{m on A} Σ_n s1[k, m, n] a[m, n]`. The ket's
+/// half is `G[aᵀ]`, and `G[a] + G[aᵀ]` is [`overlap_gradient`] at `a`; the
+/// coupling's CSF term is `½ G[Dᵀ − D]`, so the transpose flips its sign.
+/// `G[a]` is not translationally invariant: its atoms' rows need not sum to
+/// zero. The coefficients are used as `basis` holds them; place it
 /// `primitive_normalized()`, as [`overlap_gradient`]'s.
 ///
 /// ```
