@@ -30,7 +30,6 @@ CAP = 1000
 # repository root and the file's length then as its ceiling. It may only
 # shrink.
 CEILINGS: dict[str, int] = {
-    "devtools/metrics.py": 2136,
     "tests/pytest/test_metrics.py": 1229,
     "tests/pytest/test_test_py.py": 2433,
     "tests/pytest/test_weekly.py": 1638,
