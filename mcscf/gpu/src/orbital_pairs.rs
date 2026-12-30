@@ -51,6 +51,7 @@ use fb_core::le;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
 
 use crate::OP_T;
+use crate::as_i32;
 
 /// The spaces of a CASSCF's or a RASSCF's orbitals, and the packed order
 /// of their non-redundant pairs (the module's doc).
@@ -228,9 +229,9 @@ impl Pairs {
         full: &impl DeviceSlice<f64>,
         packed: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        let n = self.nmo as i32;
+        let n = as_i32(self.nmo)?;
         for b in self.blocks().into_iter().filter(|b| b.rows * b.cols > 0) {
-            let (rows, cols) = (b.rows as i32, b.cols as i32);
+            let (rows, cols) = (as_i32(b.rows)?, as_i32(b.cols)?);
             let from = b.row + self.nmo * b.col;
             let lower = part(full, from, full.len() - from);
             let mut to = part_mut(packed, b.at, b.rows * b.cols);
@@ -257,11 +258,11 @@ impl Pairs {
         packed: &impl DeviceSlice<f64>,
         kappa: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
-        let n = self.nmo as i32;
+        let n = as_i32(self.nmo)?;
         let mut square = part_mut(kappa, 0, self.nmo * self.nmo);
         gpu.stream().zero(&mut square)?;
         for b in self.blocks().into_iter().filter(|b| b.rows * b.cols > 0) {
-            let (rows, cols) = (b.rows as i32, b.cols as i32);
+            let (rows, cols) = (as_i32(b.rows)?, as_i32(b.cols)?);
             let x = part(packed, b.at, b.rows * b.cols);
             // κ_pq = x_pq: rows [row, row + rows) of columns [col, col + cols).
             let at = b.row + self.nmo * b.col;

@@ -135,7 +135,7 @@ use fb_recipes::{Parity, axpby, congruence, symmetrize};
 use crate::exy::occupied_rdms;
 use crate::orbital_pairs::Pairs;
 use crate::zvector::rotating_pairs;
-use crate::{OP_N, OP_T, RIGHT, home};
+use crate::{OP_N, OP_T, RIGHT, as_i32, home};
 
 /// Which pairs of roots carry a rotation Θ_sr among a column's parameters
 /// (the module's "The parameters"): the caller's choice, never inferred
@@ -676,7 +676,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         };
         let mut io = home(h_io, "operator's");
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (mi, oi, qi, li, ri) = (m as i32, o as i32, q as i32, l as i32, r as i32);
+        let (mi, oi, qi, li, ri) = (as_i32(m)?, as_i32(o)?, as_i32(q)?, as_i32(l)?, as_i32(r)?);
 
         // 1. P_0, L's occupied pairs, `(Q, i, j)` at `Q + n_aux (i + n_occ j)`.
         gpu.stream()
@@ -840,7 +840,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         let full = CiLayout::Full;
         let mut io = home(h_io, "operator's");
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (mi, oi, qi, li, ri) = (m as i32, o as i32, q as i32, l as i32, r as i32);
+        let (mi, oi, qi, li, ri) = (as_i32(m)?, as_i32(o)?, as_i32(q)?, as_i32(l)?, as_i32(r)?);
         let ooi = oi * oi;
         let lo = part(l_at, 0, q * m * o);
         let mm = |alpha: f64,
@@ -1196,7 +1196,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         let full = CiLayout::Full;
         let mut io = home(h_io, "operator's");
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (mi, oi, qi, li, ri) = (m as i32, o as i32, q as i32, l as i32, r as i32);
+        let (mi, oi, qi, li, ri) = (as_i32(m)?, as_i32(o)?, as_i32(q)?, as_i32(l)?, as_i32(r)?);
         let (ooi, qmi) = (oi * oi, qi * mi);
         let lo = part(&*l_mo, 0, q * m * o);
         let mm = |alpha: f64,
@@ -1386,7 +1386,7 @@ impl<'a, 't> ThirdDerivative<'a, 't> {
         let (m2, qm2) = (m * m, q * m * m);
         let size = self.size();
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (mi, qi) = (m as i32, q as i32);
+        let (mi, qi) = (as_i32(m)?, as_i32(q)?);
         let qmi = qi * mi;
         for col in 0..k {
             for upper in [true, false] {
@@ -1508,7 +1508,7 @@ fn add(
     one: &impl DeviceSlice<f64>,
     y: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let n = y.len() as i32;
+    let n = as_i32(y.len())?;
     gpu.gemm(OP_N, OP_N, n, 1, 1, alpha, x, n, one, 1, 1.0, y, n)
 }
 
@@ -1540,7 +1540,7 @@ fn right_transform(
     x: &impl DeviceSlice<f64>,
     lx: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let (mi, oi, qi) = (s.m as i32, s.o() as i32, s.q as i32);
+    let (mi, oi, qi) = (as_i32(s.m)?, as_i32(s.o())?, as_i32(s.q)?);
     gpu.gemm(
         OP_N,
         OP_N,
@@ -1569,7 +1569,7 @@ fn pair_transform(
     lx: &impl DeviceSlice<f64>,
     p: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let (mi, oi, qi) = (s.m as i32, s.o() as i32, s.q as i32);
+    let (mi, oi, qi) = (as_i32(s.m)?, as_i32(s.o())?, as_i32(s.q)?);
     gpu.stream().copy_2d(p, qi * oi, lx, qi * mi, qi * oi, oi)?;
     gpu.gemm_strided_batched(
         OP_N,
@@ -1602,7 +1602,7 @@ fn fock_add(
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let (m, o, q) = (s.m, s.o(), s.q);
-    let (mi, oi, qi) = (m as i32, o as i32, q as i32);
+    let (mi, oi, qi) = (as_i32(m)?, as_i32(o)?, as_i32(q)?);
     for r in 0..o {
         gpu.gemm(
             OP_T,
@@ -1631,7 +1631,7 @@ fn h_add(
     d: &impl DeviceSlice<f64>,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let (mi, oi) = (s.m as i32, s.o() as i32);
+    let (mi, oi) = (as_i32(s.m)?, as_i32(s.o())?);
     gpu.gemm(OP_N, OP_N, mi, oi, oi, 2.0, h, mi, d, oi, 1.0, out, mi)
 }
 
@@ -1646,7 +1646,7 @@ fn rotate(
     (ctv, dtv): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let (li, ri) = (s.l as i32, s.r as i32);
+    let (li, ri) = (as_i32(s.l)?, as_i32(s.r)?);
     gpu.gemm(OP_T, OP_N, ri, ri, li, 1.0, roots, li, v, li, 0.0, ctv, ri)?;
     gpu.gemm(OP_T, OP_N, ri, ri, li, 1.0, d, li, v, li, 0.0, dtv, ri)?;
     gpu.gemm(
@@ -1684,7 +1684,7 @@ fn unpack<'h>(
     mut io: PinnedScratch<'h, f64>,
 ) -> Result<PinnedScratch<'h, f64>> {
     let (l, r, count) = (s.l, s.r, pairs.count());
-    let (li, ri) = (l as i32, r as i32);
+    let (li, ri) = (as_i32(l)?, as_i32(r)?);
     pairs.unpack(gpu, &part(v, 0, count), kappa)?;
     gpu.stream().copy_device(d, &part(v, count, l * r))?;
     gpu.gemm(OP_T, OP_N, ri, ri, li, 1.0, roots, li, &*d, li, 0.0, ov, ri)?;
@@ -1754,7 +1754,7 @@ fn densities<'h>(
     (d, gamma): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
 ) -> Result<PinnedScratch<'h, f64>> {
     let (a, o, l, r) = (s.a, s.o(), s.l, s.r);
-    let (li, ri) = (l as i32, r as i32);
+    let (li, ri) = (as_i32(l)?, as_i32(r)?);
     let (a2, a4) = (a * a, a.pow(4));
     acc[..a2 + a4].fill(0.0);
     let mut n0 = 0.0;
@@ -1817,7 +1817,7 @@ fn set_hamiltonian<'h>(
     sigma: &mut Sigma<'_>,
 ) -> Result<PinnedScratch<'h, f64>> {
     let (nc, a, o, q) = (s.nc, s.a, s.o(), s.q);
-    let (ooi, qi) = ((o * o) as i32, q as i32);
+    let (ooi, qi) = (as_i32(o * o)?, as_i32(q)?);
     for (i, (p1, p2)) in products.iter().enumerate() {
         let beta = if i == 0 { 0.0 } else { 1.0 };
         gpu.gemm(
@@ -1864,7 +1864,7 @@ fn pull_ci(
     (ctm, ctv): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (g_d, x_theta): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
 ) -> Status {
-    let (li, ri) = (s.l as i32, s.r as i32);
+    let (li, ri) = (as_i32(s.l)?, as_i32(s.r)?);
     for (i, (m, v)) in pulls.iter().enumerate() {
         let beta = if i == 0 { 0.0 } else { 1.0 };
         gpu.gemm(OP_T, OP_N, ri, ri, li, 1.0, roots, li, *m, li, 0.0, ctm, ri)?;

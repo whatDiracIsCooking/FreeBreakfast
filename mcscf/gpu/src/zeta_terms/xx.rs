@@ -79,7 +79,7 @@ use crate::fock::{self, Matrices};
 use crate::hessian::{self, Hessian};
 use crate::nac;
 use crate::orbital_pairs::Pairs;
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, home};
 
 /// The GPU the share runs on past the manager's passes.
 const GPU0: usize = 0;
@@ -425,7 +425,13 @@ impl Tenants<'_> {
         let theta = nr * (nr - 1) / 2;
         // The extents the BLAS takes, each within a 32-bit index: the
         // sigma's and the operator's own contracts hold dim and n_mo.
-        let (di, ri, nki, ki, ci) = (dim as i32, nr as i32, nk as i32, k as i32, count as i32);
+        let (di, ri, nki, ki, ci) = (
+            as_i32(dim)?,
+            as_i32(nr)?,
+            as_i32(nk)?,
+            as_i32(k)?,
+            as_i32(count)?,
+        );
         let Tenants {
             kappa,
             products,

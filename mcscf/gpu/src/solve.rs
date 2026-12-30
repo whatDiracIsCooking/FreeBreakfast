@@ -117,7 +117,7 @@ use crate::fock::{self, Matrices};
 use crate::hessian::{self, Hessian};
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::{RelaxedHessian, Responding, Response, ResponseCounts};
-use crate::{OP_N, home};
+use crate::{OP_N, as_i32, home};
 use crate::{casci, ras, rotation};
 
 /// The GPU the loop runs on: the privileged one.
@@ -1459,7 +1459,7 @@ impl<'t> Tenants<'t> {
         let _scope = scope!("rotation");
         let gpu = held.gpu(GPU0);
         // In range: `Pairs::new`'s n_mo² and C's contract.
-        let (ni, mi) = (n as i32, m as i32);
+        let (ni, mi) = (as_i32(n)?, as_i32(m)?);
         let Tenants {
             trah,
             c_accepted,
@@ -1587,7 +1587,7 @@ impl Tenants<'_> {
         let m = s.n_mo;
         let gpu = held.gpu(GPU0);
         // In range: `Pairs::new`'s n_mo².
-        let mi = m as i32;
+        let mi = as_i32(m)?;
         let Tenants {
             fock_matrices,
             kappa: fock,

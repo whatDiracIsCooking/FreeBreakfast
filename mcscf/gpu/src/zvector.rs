@@ -240,7 +240,7 @@ use fb_recipes::pcg::{Pcg, Solver};
 use crate::dynamic_response::woodbury;
 use crate::dynamic_weights::DynamicWeights;
 use crate::relaxed_hessian::RelaxedHessian;
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, as_i64, home};
 
 /// The GPU the solve runs on: the privileged one.
 const GPU0: usize = 0;
@@ -493,7 +493,7 @@ impl Tenants<'_> {
         } = self;
         let (n, r) = (*count, *roots);
         // `Pcg::new`'s contract held `count` within an i32.
-        let ni = n as i32;
+        let ni = as_i32(n)?;
         let mut residual = [0.0];
 
         // −b, and the preconditioner from the host's diagonal.
@@ -1174,7 +1174,7 @@ impl BlockTenants<'_> {
         let p = rotating_pairs(weights).filter(|&q| q).count();
         let columns = into.products.len();
         // `Pcg::new`'s contracts held count k and R L k within an i32.
-        let (ni, li, ri) = (n as i32, l as i32, r as i32);
+        let (ni, li, ri) = (as_i32(n)?, as_i32(l)?, as_i32(r)?);
 
         let pk = p * k;
         let (zero_theta, rest) = h_work.split_at_mut(pk);
@@ -1252,7 +1252,7 @@ impl BlockTenants<'_> {
         for first in (0..columns).step_by(k) {
             let kb = k.min(columns - first);
             let (nk, lk, pb) = (n * kb, l * kb, p * kb);
-            let kbi = kb as i32;
+            let kbi = as_i32(kb)?;
             into.products[first..first + kb].fill(0);
             for pass in 0..=passes {
                 let started = pass == 0 && start.is_some();
@@ -1653,14 +1653,14 @@ impl BlockTenants<'_> {
                         OP_N,
                         1,
                         1,
-                        len as i32,
+                        as_i32(len)?,
                         1.0,
                         &every,
-                        len as i32,
-                        len as i64,
+                        as_i32(len)?,
+                        as_i64(len)?,
                         &every,
-                        len as i32,
-                        len as i64,
+                        as_i32(len)?,
+                        as_i64(len)?,
                         0.0,
                         &mut part_mut(dots, at * kb, kb),
                         1,

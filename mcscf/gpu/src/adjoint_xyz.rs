@@ -84,7 +84,7 @@ use fb_recipes::Parity;
 
 use crate::gradient::{MoAdjoint, whole};
 use crate::hessian_explicit::atom_functions;
-use crate::{OP_N, OP_T, RIGHT, home};
+use crate::{OP_N, OP_T, RIGHT, as_i32, as_i64, home};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
@@ -409,7 +409,7 @@ fn to_ao(
     half: &mut PartMut<'_, f64>,
     out: &mut PartMut<'_, f64>,
 ) -> Status {
-    let (ni, mi) = (n as i32, m as i32);
+    let (ni, mi) = (as_i32(n)?, as_i32(m)?);
     gpu.gemm(OP_N, OP_N, ni, mi, mi, 1.0, c, ni, a, mi, 0.0, half, ni)?;
     gpu.gemm(OP_N, OP_T, ni, ni, mi, 1.0, half, ni, c, ni, 0.0, out, ni)
 }
@@ -425,7 +425,7 @@ fn left_times(
     (alpha, beta): (f64, f64),
     out: &mut PartMut<'_, f64>,
 ) -> Status {
-    let (qi, mi, qm) = (q as i32, m as i32, (q * m) as i64);
+    let (qi, mi, qm) = (as_i32(q)?, as_i32(m)?, as_i64(q * m)?);
     gpu.gemm_strided_batched(
         OP_N, OP_T, qi, mi, mi, alpha, x, qi, qm, t, mi, 0, beta, out, qi, qm, mi,
     )
@@ -440,7 +440,7 @@ fn pair_sum(
     (alpha, beta): (f64, f64),
     out: &mut PartMut<'_, f64>,
 ) -> Status {
-    let (mi, qmi) = (m as i32, (q * m) as i32);
+    let (mi, qmi) = (as_i32(m)?, as_i32(q * m)?);
     gpu.gemm(
         OP_T, OP_N, mi, mi, qmi, alpha, a, qmi, x, qmi, beta, out, mi,
     )
@@ -454,7 +454,7 @@ fn between_factor(
     alpha: f64,
     a: &mut PartMut<'_, f64>,
 ) -> Status {
-    let qi = q as i32;
+    let qi = as_i32(q)?;
     fb_recipes::trsm(
         gpu, LEFT, LOWER, OP_T, NON_UNIT, qi, qi, alpha, factor, qi, a, qi,
     )?;
@@ -728,8 +728,8 @@ impl Tenants<'_> {
         let (mut half, mut ao_dev) = (whole(half), whole(ao_dev));
         let (mut split, mut perm) = (whole(split), whole(perm));
         // The extents the BLAS takes, each within the contracts' i32.
-        let (mi, qi, nxi) = (m as i32, q as i32, nx as i32);
-        let (mmi, q2i) = (mm as i32, q2 as i32);
+        let (mi, qi, nxi) = (as_i32(m)?, as_i32(q)?, as_i32(nx)?);
+        let (mmi, q2i) = (as_i32(mm)?, as_i32(q2)?);
         let functions = atom_functions(bases.1);
         let HostWork {
             stores,

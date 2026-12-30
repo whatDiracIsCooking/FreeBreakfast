@@ -78,7 +78,7 @@ use fb_recipes::Parity;
 
 use crate::exy::occupied_rdms;
 use crate::gradient::whole;
-use crate::{OP_N, OP_T, home};
+use crate::{OP_N, OP_T, as_i32, as_usize, home};
 
 /// The GPU the pieces run on.
 const GPU0: usize = 0;
@@ -396,7 +396,7 @@ fn pair_connection<'h>(
     mut io: PinnedScratch<'h, f64>,
     out: &mut [f64],
 ) -> Result<PinnedScratch<'h, f64>> {
-    let nn = (n * n) as usize;
+    let nn = as_usize(n)?.pow(2);
     to_ao(gpu, (n, m), (c, phi), half, weight)?;
     io = turn_read!(gpu.stream().download(io, &part(weight, 0, nn))?)?;
     let v = overlap_hessian(basis, &io[..nn]);
@@ -468,7 +468,7 @@ fn congruence(
     work: &mut PartMut<'_, f64>,
     to: &mut PartMut<'_, f64>,
 ) -> Status {
-    let (qm, len) = (q * m, (q * m * m) as usize);
+    let (qm, len) = (q * m, as_usize(q)? * as_usize(m)?.pow(2));
     for b in 0..blocks {
         let block = part(from, b * len, len);
         gpu.gemm(OP_N, OP_N, qm, m, m, 1.0, &block, qm, x, m, 0.0, work, qm)?;
@@ -633,9 +633,9 @@ impl Tenants<'_> {
             (whole(b_oo), whole(g_fit), whole(w_oo), whole(g_w));
         let (mut zs, mut zw, mut lt, mut wt) = (whole(zs), whole(zw), whole(lt), whole(wt));
         // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, mi, n3i) = (n as i32, m as i32, n3 as i32);
-        let (oi, qi, ooi) = (o as i32, q as i32, oo as i32);
-        let (qoi, qmi, moi, mmi) = (qi * oi, qi * mi, mi * oi, mm as i32);
+        let (ni, mi, n3i) = (as_i32(n)?, as_i32(m)?, as_i32(n3)?);
+        let (oi, qi, ooi) = (as_i32(o)?, as_i32(q)?, as_i32(oo)?);
+        let (qoi, qmi, moi, mmi) = (qi * oi, qi * mi, mi * oi, as_i32(mm)?);
         let gpu = held.gpu(GPU0);
         let mut io = home(h_io, "copies'");
         let at = |x: usize, y: usize, z: usize| (x * n3 + y) * n3 + z;
@@ -1039,7 +1039,7 @@ impl Tenants<'_> {
         let Shape { n, m, q, atoms, .. } = self.shape;
         let (n3, mm) = (3 * atoms, m * m);
         let n33 = n3.pow(3);
-        let (ni, mi, qi) = (n as i32, m as i32, q as i32);
+        let (ni, mi, qi) = (as_i32(n)?, as_i32(m)?, as_i32(q)?);
         let mut rotation = self
             .rotation
             .take()

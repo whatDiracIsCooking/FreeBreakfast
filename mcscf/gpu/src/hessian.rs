@@ -106,7 +106,7 @@ use std::slice;
 
 use crate::fock::Matrices;
 use crate::orbital_pairs::Pairs;
-use crate::{OP_N, OP_T};
+use crate::{OP_N, OP_T, as_i32, as_i64};
 
 /// The device store [`Hessian::new`] takes, in doubles, at `n_ao` AOs,
 /// `n_mo` orbitals, `n_core` core and `n_act` active ones: what the
@@ -413,7 +413,7 @@ impl<'a> Hessian<'a> {
         let (m2, a2) = (m * m, a * a);
         let (mut own, mut scratch) = split_at_mut(store, m2 * (1 + a2));
         // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, mi, ai) = (n as i32, m as i32, a as i32);
+        let (ni, mi, ai) = (as_i32(n)?, as_i32(m)?, as_i32(a)?);
         let (mut y, mut rest) = split_at_mut(&mut scratch, n * m);
         let (mut pieces, mut sums) = split_at_mut(&mut rest, pieces_len(m, nc, a));
         let mut big = part_mut(&mut sums, 0, a2 * a2);
@@ -452,7 +452,7 @@ impl<'a> Hessian<'a> {
                     &s,
                     ai,
                     &mut part_mut(&mut big, at, len),
-                    (a2) as i32,
+                    as_i32(a2)?,
                 )?;
             }
         }
@@ -473,22 +473,22 @@ impl<'a> Hessian<'a> {
                     ai * ai,
                     1.0,
                     integral,
-                    (m2) as i32,
-                    m as i64,
+                    as_i32(m2)?,
+                    as_i64(m)?,
                     &rdm,
                     ai * ai,
                     0,
                     beta,
                     &mut block,
                     mi,
-                    (m * a) as i64,
+                    as_i64(m * a)?,
                     mi,
                 )?;
             }
         }
 
         // The pieces: the diagonals at a stride of n_mo + 1, γ and Γ.
-        let diagonal = (m + 1) as i32;
+        let diagonal = as_i32(m + 1)?;
         for (i, matrix) in [&h_mo, &fock.inactive, &fock.active, &fock.generalized]
             .into_iter()
             .enumerate()
@@ -579,10 +579,10 @@ impl<'a> Hessian<'a> {
                         1.0,
                         &c,
                         ni,
-                        n as i64,
+                        as_i64(n)?,
                         &y,
                         ni,
-                        n as i64,
+                        as_i64(n)?,
                         0.0,
                         &mut part_mut(&mut pieces, at + m * (first + j), m),
                         1,
@@ -605,7 +605,7 @@ impl<'a> Hessian<'a> {
             let block = part(&fock.inactive, at, m2 - at);
             let mut into = part_mut(&mut sums, 0, 2 * a2);
             gpu.stream().copy_2d(&mut into, ai, &block, mi, ai, ai)?;
-            let stride = (m * (1 + a)) as i32;
+            let stride = as_i32(m * (1 + a))?;
             for t in 0..a {
                 let at = nc + t + m * a * nc + m2 * a * t;
                 let from = part(&h_act, at, h_act.len() - at);
@@ -925,7 +925,12 @@ impl<'p> Point<'p> {
         let (no, nr, m2) = (nc + a, m - nc, m * m);
         // The extents the BLAS takes, each within `new`'s contracts' i32.
         let (ni, mi, ci, ai, oi, ri) = (
-            n as i32, m as i32, nc as i32, a as i32, no as i32, nr as i32,
+            as_i32(n)?,
+            as_i32(m)?,
+            as_i32(nc)?,
+            as_i32(a)?,
+            as_i32(no)?,
+            as_i32(nr)?,
         );
         let (c, gamma, h_mo, h_act) = (self.c, self.gamma, self.h_mo, self.h_act);
         let (f_i, f_a, f) = (self.f_i, self.f_a, self.f);
@@ -997,7 +1002,7 @@ impl<'p> Point<'p> {
             }
         }
         // H_act vec(κ[:, act]) on the active columns.
-        let (ma, mai) = (m * a, (m * a) as i32);
+        let (ma, mai) = (m * a, as_i32(m * a)?);
         gpu.gemv(
             OP_N,
             mai,
@@ -1060,7 +1065,7 @@ impl<'p> Point<'p> {
         let (n, m, nc, a) = (self.n_ao, self.n_mo, self.n_core, self.n_act);
         let (nr, m2) = (m - nc, m * m);
         // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (ni, mi, ci, ai, ri) = (n as i32, m as i32, nc as i32, a as i32, nr as i32);
+        let (ni, mi, ci, ai, ri) = (as_i32(n)?, as_i32(m)?, as_i32(nc)?, as_i32(a)?, as_i32(nr)?);
         let (c, gamma) = (self.c, self.gamma);
         if nc > 0 {
             // γ C_actᵀ G₃ C on the active rows, through T's place.

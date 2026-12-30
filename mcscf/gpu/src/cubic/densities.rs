@@ -53,6 +53,7 @@ use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
 use crate::OP_N;
+use crate::as_i32;
 use crate::hessian_explicit::{self, Pieces};
 
 /// The second-order parts' points (the module's), each `(k, explicit
@@ -237,7 +238,7 @@ pub fn displace(
 ) -> Status {
     let m = generator.len().isqrt();
     let n = orbitals.len() / m;
-    let (ni, mi) = (n as i32, m as i32);
+    let (ni, mi) = (as_i32(n)?, as_i32(m)?);
     gpu.stream().copy_device(into, &orbitals)?;
     gpu.gemm(
         OP_N, OP_N, ni, mi, mi, s, &orbitals, ni, &generator, mi, 1.0, into, ni,
@@ -264,7 +265,7 @@ pub fn product(
     (kappa_lambda, kappa_z): (Part<'_, f64>, Part<'_, f64>),
     into: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let m = kappa_lambda.len().isqrt() as i32;
+    let m = as_i32(kappa_lambda.len().isqrt())?;
     gpu.stream().copy_device(into, &kappa_z)?;
     gpu.gemm(
         OP_N,

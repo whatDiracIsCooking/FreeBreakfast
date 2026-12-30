@@ -35,7 +35,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use std::ops::DerefMut;
 
-use crate::{OP_N, OP_T, RIGHT};
+use crate::{OP_N, OP_T, RIGHT, as_i32};
 
 /// The θ² under which `sin θ / θ` is its series `1 − θ²/6 + θ⁴/120`, whose
 /// first dropped term, `θ⁶ / 5040`, is then under 2e-28, and which holds
@@ -98,7 +98,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let ni = n as i32;
+    let ni = as_i32(n)?;
     let n2 = n * n;
     let (mut v, mut rest) = split_at_mut(scratch, n2);
     let (mut w1, mut rest) = split_at_mut(&mut rest, n2);
