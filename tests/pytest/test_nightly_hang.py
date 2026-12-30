@@ -62,13 +62,14 @@ def test_hangs():
     Path(__file__).with_name("child.pid").write_text(str(child.pid))
     child.wait()
 """
-# The same, its hang killing its own pytest from outside a second in: a
+# The same, its hang killing its own pytest from outside 0.3 s in (its
+# started line is flushed before the case, and its killer, begins): a
 # SIGKILL from another process, as the unit's backstop or a hand would.
 KILLER = """
 
 def test_hangs_and_is_killed():
     import os
-    subprocess.Popen(["sh", "-c", f"sleep 1; kill -9 {os.getpid()}"])
+    subprocess.Popen(["sh", "-c", f"sleep 0.3; kill -9 {os.getpid()}"])
     time.sleep(600)
 """
 HANG = "test_plant.py::test_hangs"
@@ -194,7 +195,8 @@ def _status(record: dict) -> dict[str, str]:
 def test_each_case_has_its_started_and_finished_line(tmp_path: Path) -> None:
     """The plugin's lines, read back: every case started and finished, the
     hang's outcome `timeout`, nothing left in flight."""
-    suite = _plant(tmp_path / "suite", timeout=2)
+    # A second: the hang is its child's fork, hundredths into its case.
+    suite = _plant(tmp_path / "suite", timeout=1)
     log = tmp_path / "log"
     env = dict(os.environ, PYTHONPATH=str(gates.PYTEST_PLUGINS))
     gates.run_phase(
@@ -225,7 +227,7 @@ def test_each_case_has_its_started_and_finished_line(tmp_path: Path) -> None:
         HANG: "timeout",
     }
     assert lines.unfinished == []
-    assert 2.0 <= lines.finished[HANG][1] < 30
+    assert 1.0 <= lines.finished[HANG][1] < 30
     os.kill(int((suite / "child.pid").read_text()), signal.SIGKILL)
 
 
@@ -235,7 +237,7 @@ def test_a_hung_case_fails_at_its_timeout_and_is_named(
     """The hang fails at its own timeout, an
     ordinary failure in the record, and is named on the summary line and
     in the issue's body; its child process goes with it."""
-    suite = _plant(tmp_path / "suite", timeout=2)
+    suite = _plant(tmp_path / "suite", timeout=1)
     rc, kept = _night(monkeypatch, tmp_path, suite, jobs="2")
     assert rc == 1
     assert "test.py nightly FAIL(rc=1)" in kept["summary"]
@@ -253,21 +255,23 @@ def test_a_phase_past_its_deadline_names_the_cases_in_flight(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A hang ended by the phase's deadline: the case's own timeout is a
-    minute, the phase's three seconds. The phase is killed, its process
+    minute, the phase's two seconds. The phase is killed, its process
     group with it, and the night still writes its summary line, its record
     (from the lines, since pytest wrote no report) and its issue, naming
     the case from its started line."""
     suite = _plant(tmp_path / "suite", timeout=60)
-    monkeypatch.setattr(gates, "PYTEST_DEADLINE", 3.0)
+    # Two seconds: pytest and its two workers are up and the hang started
+    # under a second in, the rest the margin.
+    monkeypatch.setattr(gates, "PYTEST_DEADLINE", 2.0)
     began = time.monotonic()
     rc, kept = _night(monkeypatch, tmp_path, suite, jobs="2")
     assert time.monotonic() - began < 40
     assert rc == gates.DEADLINE_RC
     assert f"pytest-unfinished={HANG}" in kept["summary"]
     assert "metrics=aaaaaaaaaaaa" in kept["summary"]
-    assert "past its deadline of 3 s, killed" in kept["log"]
+    assert "past its deadline of 2 s, killed" in kept["log"]
     assert f"pytest: {HANG} started and never finished" in kept["body"]
-    assert "killed at its 3 s deadline" in kept["body"]
+    assert "killed at its 2 s deadline" in kept["body"]
     status = _status(kept["record"])
     assert status[HANG] == "fail"
     assert status["test_plant.py::test_ok"] == "pass"
@@ -383,11 +387,11 @@ def _runner(
     threads: int,
     log: Path,
     share: str | None = None,
-    deadline: float = 2.0,
+    deadline: float = 1.0,
 ) -> subprocess.CompletedProcess:
-    """case_runner.py over `exe`, its deadline two seconds; with `share`,
-    as the nightly runs it for the crate `fb-plant`, that share of the
-    deadline named."""
+    """case_runner.py over `exe`, its deadline a second (the stand-in has
+    printed its lines and hung some hundredths in); with `share`, as the
+    nightly runs it for the crate `fb-plant`, that share named."""
     env = dict(os.environ, FB_CASE_RUNNER_LOG=str(log))
     env.pop("FB_CASE_RUNNER_SHARE", None)
     if share is not None:
@@ -484,7 +488,7 @@ def test_a_hung_cargo_case_is_named_by_the_night(
     assert rc == 101
     assert "cargo-unfinished=plant::tests::hangs" in kept["summary"]
     assert (
-        "cargo: plant::tests::hangs still running at its binary's 2 s deadline"
+        "cargo: plant::tests::hangs still running at its binary's 1 s deadline"
         in (kept["body"])
     )
     assert _status(kept["record"])["? src/lib.rs::tests::hangs"] == "fail"
@@ -512,7 +516,7 @@ def _cargo_night(
     tmp_path: Path,
     exe: Path,
     share: str | None,
-    deadline: float = 2.0,
+    deadline: float = 1.0,
 ) -> tuple[int, dict, list[str]]:
     """A night whose cargo half is the runner over `exe`, as the leg with
     `share` of `deadline` runs it: its status, what it wrote, and the
@@ -562,9 +566,9 @@ def test_a_binary_near_its_deadline_is_a_warning_of_the_night(
 def test_a_binary_under_the_share_or_with_none_named_is_no_warning(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, share: str | None
 ) -> None:
-    """The same binary under its leg's share, and with no share named (a
-    run by hand, the push gate's), leaves no line and no field."""
-    exe = _ends_after(tmp_path, 1.0)
+    """A binary under its leg's share (0.1 s of 18 s), and with no share
+    named (a run by hand, the push gate's), leaves no line and no field."""
+    exe = _ends_after(tmp_path, 0.1)
     rc, kept, out = _cargo_night(monkeypatch, tmp_path, exe, share, 20.0)
     assert rc == 0
     assert not [x for x in out if x.startswith("case_runner.py:")]

@@ -1423,14 +1423,14 @@ def test_a_hung_memcheck_case_is_killed_at_the_legs_deadline_and_named(
     pid_file = tmp_path / "child.pid"
     monkeypatch.setenv("FAKE_HANG", str(pid_file))
     log = tmp_path / "w.log"
-    with gates.leg_deadline("memcheck", 3.0) as deadline:
+    with gates.leg_deadline("memcheck", 1.0) as deadline:  # hangs 0.04 s in
         got = gates.weekly_memcheck("weekly", _CFG, "default", "4", log)
     assert got.rc == gates.DEADLINE_RC
     assert deadline.running == "fb_core_gpu unittests src/lib.rs: device::tests::hangs"
     # Killed with its process group, the case's own child among it.
     assert _gone(int(pid_file.read_text()))
     said = (
-        "weekly: memcheck: past its deadline of 3 s, killed; still running"
+        "weekly: memcheck: past its deadline of 1 s, killed; still running"
         " fb_core_gpu unittests src/lib.rs: device::tests::hangs"
     )
     assert said in capsys.readouterr().err
@@ -1458,13 +1458,13 @@ def _gone(pid: int) -> bool:
 
 def test_the_deadline_counts_the_commands_not_the_wait_between(tmp_path: Path) -> None:
     log = tmp_path / "w.log"
-    quick = [sys.executable, "-c", "import time; time.sleep(0.3)"]
-    with gates.leg_deadline("properties", 2.0) as deadline:
+    quick = [sys.executable, "-c", "import time; time.sleep(0.1)"]
+    with gates.leg_deadline("properties", 1.0) as deadline:
         assert gates.run_captured(quick, None, log)[0] == 0
-        time.sleep(2.0)  # the card lock's wait: no command, not counted
+        time.sleep(1.0)  # the card lock's wait: no command, not counted
         assert gates.run_captured(quick, None, log)[0] == 0
     assert deadline.running is None
-    assert 0.6 <= deadline.spent < 2.0
+    assert 0.2 <= deadline.spent < 1.0  # two starts' margin is 0.8 s
 
 
 def test_outside_a_leg_a_command_runs_unbounded() -> None:
@@ -1502,13 +1502,13 @@ def test_a_leg_past_its_deadline_fails_the_week_and_is_named_in_its_issue(
         # The leg makes what it will of the kill: the week fails it at 124.
         return gates.MiriLeg(1 if rc else 0, [0, 0, 0], [], [])
 
-    monkeypatch.setitem(gates.WEEKLY_DEADLINES, "miri", 2.0)
+    monkeypatch.setitem(gates.WEEKLY_DEADLINES, "miri", 1.0)  # named 0.05 s in
     leg = gates.WeeklyLeg(0, [3, 0, 0], [], [], [])
     rc, gh, summary = _week(monkeypatch, tmp_path, leg, legs={"weekly_miri": miri})
     assert rc == gates.DEADLINE_RC
     assert "test.py weekly FAIL(rc=124)" in summary and "deadline=miri" in summary
     body = gh.bodies[-1]
-    assert "miri (rc=124: past its deadline of 2 s, still running" in body
+    assert "miri (rc=124: past its deadline of 1 s, still running" in body
     assert "still running at its deadline: x tests/x.rs: a::stuck" in body
 
 

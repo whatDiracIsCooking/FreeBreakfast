@@ -379,8 +379,9 @@ def test_post_later_detaches_and_returns_at_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake_gh: Path
 ) -> None:
     """The child holds none of the hook's output open, so a reader of it
-    (pre-commit) sees its end while the child still waits: here two 422s
-    a 3 s poll apart, which the parent's run does not wait out."""
+    (pre-commit) sees its end while the child still waits: here two 422s,
+    a 1 s poll after each, which the parent's run does not wait out. The
+    poll is set where wait_and_post reads it, the package's push module."""
     monkeypatch.setenv("FAKE_GH_MODE", "missing")
     log = tmp_path / "status.log"
     test_py = str(_ROOT / "devtools" / "test.py")
@@ -390,7 +391,7 @@ def test_post_later_detaches_and_returns_at_once(
             f"spec = importlib.util.spec_from_file_location('g', {test_py!r})",
             "g = importlib.util.module_from_spec(spec)",
             "spec.loader.exec_module(g)",
-            "g.STATUS_POLL = 3.0",
+            "g.testpy.push.STATUS_POLL = 1.0",
             f"g.post_later({_SHA!r}, 'success', 'x', pathlib.Path({str(log)!r}))",
             "print('parent done')",
         ]
@@ -403,7 +404,10 @@ def test_post_later_detaches_and_returns_at_once(
         timeout=60,
         check=True,
     )
-    assert time.monotonic() - begin < 3.0
+    # The child sleeps its two polls, 2 s, whatever else it does; a parent
+    # that waited it out took as long, and one that did not took its own
+    # start-up (a few tenths), the rest of the 2 s its margin.
+    assert time.monotonic() - begin < 2.0
     assert proc.stdout == "parent done\n"
     # The child posts on its own clock; wait on the log it writes.
     deadline = time.monotonic() + 30
