@@ -10,6 +10,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::scope;
 
+use super::back::{Back, Seeded};
 use super::bars::EnergyBars;
 #[cfg(doc)]
 use super::classes::{adjoint_scratch, class_energies_adjoint_scratch};
@@ -750,19 +751,20 @@ impl<'w, 'a, B: BlockSource> Couplings<'w, 'a, B> {
                         // `run`, `reverse_seeds`' body, to write
                         // the norms into the span.
                         let into = &mut norms[self.of(0, c)];
-                        run(
-                            self.gpu,
-                            class,
-                            self.counts,
-                            self.blocks,
-                            (&self.pairs[self.at(bra, ket)], into, Default::default()),
-                            self.batch,
-                            &seeds,
-                            &mut on,
-                            &mut *lambdas,
-                            &mut *host,
-                            &mut *work,
-                        )?;
+                        let back = Back {
+                            gpu: self.gpu,
+                            counts: self.counts,
+                            blocks: self.blocks,
+                            inputs: &self.pairs[self.at(bra, ket)],
+                            host: &mut *host,
+                        };
+                        let seeded = Seeded {
+                            seeds: &seeds,
+                            amplitudes: into,
+                            read: Default::default(),
+                        };
+                        let (batch, lambdas) = (self.batch, &mut *lambdas);
+                        run(back, class, batch, seeded, &mut on, lambdas, &mut *work)?;
                     }
                 }
                 for (s, dms) in runs.chunks(3).enumerate() {
