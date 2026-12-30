@@ -4,9 +4,10 @@
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, OP_N, Part};
+use fb_core_gpu::device::{DeviceSlice, OP_N, Part, part, part_mut};
 use fb_core_gpu::flow::{Held, Step};
 use fb_integrals::df_eri::EriManager;
+use fb_mp2::relaxation::{self, Densities, Projections, Sources, Unrelaxed, Work};
 use fb_mp2::{relaxed_densities, x_without_z};
 use fb_scf::{Cphf, Dims, Fit, System};
 
@@ -156,10 +157,15 @@ pub(super) fn host_ends<'l>(
     let mut h_x_mo = scratch.pinned(GPU0, up.x_mo);
     let mut h_c_eps = scratch.pinned(GPU0, up.c_eps);
     x_without_z(
-        (n, o, frozen),
-        (c, eps),
-        (p_occupied, p_ab),
-        (y_oo, y_ov, y_vv),
+        relaxation::Counts { n, o, frozen },
+        c,
+        eps,
+        Unrelaxed { p_occupied, p_ab },
+        Projections {
+            oo: y_oo,
+            ov: y_ov,
+            vv: y_vv,
+        },
         &mut h_x_mo,
         &mut h_c_eps,
     );
@@ -278,17 +284,26 @@ impl<'l> Body<'l> {
         relaxed_densities(
             gpu,
             Mp2ResponseStep::NAME,
-            (n, o),
-            c,
-            (&system.left, &system.sums[0]),
-            (&ends.x_mo, &ends.c_eps, &ends.g_ao),
-            (&mut ends.p_ao, &mut ends.w_ao),
-            (
-                &mut ends.half,
-                &mut system.half,
-                &mut ends.g_oo,
-                &mut ends.c_g,
-            ),
+            n,
+            o,
+            &Sources {
+                c: part(c, 0, n * n),
+                left: part(&system.left, 0, n * o),
+                g_z: part(&system.sums[0], 0, n * n),
+                x_mo: part(&ends.x_mo, 0, n * n),
+                c_eps: part(&ends.c_eps, 0, n * o),
+                g_ao: part(&ends.g_ao, 0, n * n),
+            },
+            &mut Densities {
+                p_ao: part_mut(&mut ends.p_ao, 0, n * n),
+                w_ao: part_mut(&mut ends.w_ao, 0, n * n),
+            },
+            &mut Work {
+                half: part_mut(&mut ends.half, 0, n * n),
+                g_half: part_mut(&mut system.half, 0, n * o),
+                g_oo: part_mut(&mut ends.g_oo, 0, o * o),
+                c_g: part_mut(&mut ends.c_g, 0, n * o),
+            },
         )
     }
 

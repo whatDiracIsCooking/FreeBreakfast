@@ -136,6 +136,7 @@ use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriManager, JkSum};
 use fb_integrals_host::df_gradient::{
     one_electron_terms, sum as df_gradient_sum, two_electron_term,
 };
+use fb_mp2::relaxation::{self, Counts, Densities, Projections, Unrelaxed, Work};
 use fb_mp2::{
     DensityPhase, DfGradient, Lagrangian, PairPhase, Pinned, Share, Sources, relaxed_densities,
     relaxed_mo, sum, x_without_z,
@@ -547,10 +548,18 @@ impl Step<Run> for Probe {
         // X⁰ on the host, then z's left factor and its block's J/K call,
         // then P_AO and W on gpu0.
         x_without_z(
-            (n, o, frozen),
-            (&s.c, &s.eps),
-            (&out.lagrangian[1], &out.p_ab),
-            (&out.lagrangian[4], &out.lagrangian[5], &out.lagrangian[6]),
+            Counts { n, o, frozen },
+            &s.c,
+            &s.eps,
+            Unrelaxed {
+                p_occupied: &out.lagrangian[1],
+                p_ab: &out.p_ab,
+            },
+            Projections {
+                oo: &out.lagrangian[4],
+                ov: &out.lagrangian[5],
+                vv: &out.lagrangian[6],
+            },
             &mut out.x_mo,
             &mut out.c_eps,
         );
@@ -606,12 +615,26 @@ impl Step<Run> for Probe {
         relaxed_densities(
             held.gpu(GPU0),
             Self::NAME,
-            (n, o),
-            &out.c,
-            (&out.left, &out.g_z),
-            (&out.x_mo_device, &out.c_eps_device, &out.g_ao_device),
-            (&mut out.p_ao_device, &mut out.w_ao_device),
-            (half, g_half, g_oo, c_g),
+            n,
+            o,
+            &relaxation::Sources {
+                c: part(&out.c, 0, n * n),
+                left: part(&out.left, 0, n * o),
+                g_z: part(&out.g_z, 0, n * n),
+                x_mo: part(&out.x_mo_device, 0, n * n),
+                c_eps: part(&out.c_eps_device, 0, n * o),
+                g_ao: part(&out.g_ao_device, 0, n * n),
+            },
+            &mut Densities {
+                p_ao: part_mut(&mut out.p_ao_device, 0, n * n),
+                w_ao: part_mut(&mut out.w_ao_device, 0, n * n),
+            },
+            &mut Work {
+                half: part_mut(half, 0, n * n),
+                g_half: part_mut(g_half, 0, n * o),
+                g_oo: part_mut(g_oo, 0, o * o),
+                c_g: part_mut(c_g, 0, n * o),
+            },
         )?;
         for (from, to) in [
             (&out.p_ao_device, &mut out.p_ao),
@@ -657,7 +680,11 @@ impl Step<Run> for Probe {
                     .sync()?,
             );
             let mut p_mo = vec![0.0; n * n];
-            relaxed_mo((n, o), (out.p_occupied(), &out.p_ab), &s.own.z, &mut p_mo);
+            let p0 = Unrelaxed {
+                p_occupied: out.p_occupied(),
+                p_ab: &out.p_ab,
+            };
+            relaxed_mo(n, o, p0, &s.own.z, &mut p_mo);
             let [store, partner, d_vec, d_rel_vec] = &mut out.stores;
             gradient_tenants(s).run(
                 held,
