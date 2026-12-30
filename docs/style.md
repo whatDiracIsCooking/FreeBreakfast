@@ -310,8 +310,13 @@ denied rather than reviewed.** [`Cargo.toml`](../Cargo.toml)'s
 | `single_match_else` | a `match` on one pattern and a wildcard is an `if let … else` |
 | `str_to_string` | a `&str` becomes a `String` by `.to_owned()` |
 | `unnecessary_struct_initialization` | a value is passed on, not rebuilt from its own fields |
+| `unreachable_pub` | a `pub` no other crate can reach is `pub(crate)`, so `pub` marks API and nothing else |
 | `unused_qualifications` | a name already in scope is written without its path |
 | `use_self` | an `impl` names its own type `Self` |
+
+`unreachable_pub` is judged in every build: an item some build's features
+re-export stays `pub`. A generated `bindings` file is not edited, so its
+`mod` line carries the `#[expect]` where a declaration is not re-exported.
 
 ### Considered and not adopted
 

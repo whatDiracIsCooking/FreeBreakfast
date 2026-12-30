@@ -45,6 +45,10 @@
     reason = "the generated file re-exports the whole shared launch vocabulary, of which \
               the runtime's launches use a part"
 )]
+#[expect(
+    unreachable_pub,
+    reason = "the generator writes every declaration `pub`, for the crates that re-export theirs"
+)]
 #[rustfmt::skip]
 mod bindings;
 pub mod budget;
