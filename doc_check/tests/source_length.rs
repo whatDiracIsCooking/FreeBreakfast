@@ -97,7 +97,6 @@ mrpt/gpu/src/nevpt2/adjoint.rs 3745
 mrpt/gpu/src/nevpt2/cubic/qd_body/casscf.rs 1160
 mrpt/gpu/src/nevpt2/cubic_product.rs 2766
 mrpt/gpu/src/nevpt2/hessian.rs 1827
-mrpt/gpu/src/nevpt2/hessian_product.rs 7073
 mrpt/gpu/src/nevpt2/hessian_tangents.rs 1299
 mrpt/gpu/src/nevpt2/lagrangian.rs 3898
 mrpt/gpu/src/nevpt2/nac.rs 1656
