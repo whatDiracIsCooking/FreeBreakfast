@@ -312,10 +312,6 @@ pub fn potential_en_cubic(basis: &BasisSet, charges: &[PointCharge], m: &[f64]) 
     eq!(Some(out.len()), (3 * basis.natoms() as usize).checked_pow(3)),
     "out is (3 n_atom)³"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one loop nest over the shell pairs, whose innermost sums read every level's factors"
-)]
 pub fn potential_en_cubic_into(
     basis: &BasisSet,
     charges: &[PointCharge],
@@ -354,6 +350,7 @@ pub fn potential_en_cubic_into(
             let lr = a.l + b.l + 3;
             let dr = lr + 1;
             let cube = dr * dr * dr;
+            let ext = Extents { lr, dr, cube };
             let out = &mut g[b.atom * natom * TERMS..][..natom * TERMS];
             for &(ea, c_a) in &a.primitives {
                 for &(eb, c_b) in &b.primitives {
@@ -374,67 +371,24 @@ pub fn potential_en_cubic_into(
                         (eb, at_b, b.l),
                         pc,
                     );
-                    let kinds = &scratch.kinds;
+                    let factors = Factors {
+                        kinds: &scratch.kinds,
+                        side,
+                        w,
+                        plane,
+                    };
                     let x = &mut scratch.x[..TERMS * cube];
                     x.fill(0.0);
-                    for (ma, pa) in va.powers().iter().enumerate() {
-                        for (mb, pb) in vb.powers().iter().enumerate() {
-                            let mv = cw * block[ma * ncb + mb];
-                            if mv == 0.0 {
-                                continue;
-                            }
-                            for (term, to) in all.iter().zip(x.chunks_exact_mut(cube)) {
-                                // One axis's factor, to the last t it reaches.
-                                let line = |q: usize| {
-                                    let kind = term.kinds[q];
-                                    let at =
-                                        ((q * plane + pa[q] * w + pb[q]) * KINDS + kind) * side;
-                                    let (d_a, d_b) = KIND[kind];
-                                    &kinds[at..=at + pa[q] + pb[q] + d_a + d_b]
-                                };
-                                let (fx, fy, fz) = (line(0), line(1), line(2));
-                                for (t, &ft) in fx.iter().enumerate() {
-                                    if ft == 0.0 {
-                                        continue;
-                                    }
-                                    for (u, &fu) in fy.iter().enumerate() {
-                                        let wv = mv * ft * fu;
-                                        if wv == 0.0 {
-                                            continue;
-                                        }
-                                        let row = &mut to[(t * dr + u) * dr..][..fz.len()];
-                                        for (o, &fv) in row.iter_mut().zip(fz) {
-                                            *o = wv.mul_add(fv, *o);
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    term_cubes(&all, factors, ext, Pair { va, vb, block }, cw, x);
                     let x = &scratch.x[..TERMS * cube];
-                    for (charge, mine) in charges.iter().zip(out.as_chunks_mut::<TERMS>().0) {
-                        let r = sub(pc, charge.position);
-                        if is_far(p * norm2(r), lr) {
-                            scratch.table.fill_far(lr, 0.5 * (PI / p).sqrt(), r);
-                        } else {
-                            scratch.table.fill(lr, p, r);
-                        }
-                        let r = scratch.table.cube();
-                        let pref = -charge.charge * 2.0 * PI / p * kab;
-                        for (o, xs) in mine.iter_mut().zip(x.chunks_exact(cube)) {
-                            // Order lr and below: past it r is another fill's.
-                            let mut dot = 0.0;
-                            for t in 0..=lr {
-                                for u in 0..=lr - t {
-                                    let at = (t * dr + u) * dr;
-                                    for v in at..=at + lr - t - u {
-                                        dot = xs[v].mul_add(r[v], dot);
-                                    }
-                                }
-                            }
-                            *o = pref.mul_add(dot, *o);
-                        }
-                    }
+                    add_charges(
+                        charges,
+                        ext,
+                        Product { p, pc, kab },
+                        &mut scratch.table,
+                        x,
+                        out,
+                    );
                 }
             }
         },
@@ -449,7 +403,144 @@ pub fn potential_en_cubic_into(
             }
         },
     );
-    // Mirror the entries in order to every order of their indices.
+    mirror_orders(c, n3);
+}
+
+/// A shell pair's cubes' extents.
+#[derive(Clone, Copy)]
+struct Extents {
+    /// The order `R_tuv` reaches, `l_a + l_b + 3`.
+    lr: usize,
+    /// A cube's side, `lr + 1`.
+    dr: usize,
+    /// A cube's length, `dr³`.
+    cube: usize,
+}
+
+/// A primitive pair's axis factors by kind, as `expand` lays them out.
+#[derive(Clone, Copy)]
+struct Factors<'a> {
+    /// The factors.
+    kinds: &'a [f64],
+    /// One line's length over `t`.
+    side: usize,
+    /// The stride over the bra's power.
+    w: usize,
+    /// One axis's lines.
+    plane: usize,
+}
+
+/// A shell pair's harmonics and M's Cartesian block of it.
+#[derive(Clone, Copy)]
+struct Pair<'a> {
+    /// The bra's harmonics.
+    va: &'a SolidHarmonics,
+    /// The ket's harmonics.
+    vb: &'a SolidHarmonics,
+    /// M's block, `ncart_a × ncart_b`.
+    block: &'a [f64],
+}
+
+/// A primitive pair's Gaussian product.
+#[derive(Clone, Copy)]
+struct Product {
+    /// The exponents' sum.
+    p: f64,
+    /// The product's center.
+    pc: [f64; 3],
+    /// The pair's overlap factor, `exp(−μ |A − B|²)`.
+    kab: f64,
+}
+
+/// Adds a primitive pair's weighted Hermite coefficients of every term
+/// into the terms' cubes `x`.
+///
+/// `cw` is the pair's weight times its coefficients.
+fn term_cubes(all: &[Term], factors: Factors, ext: Extents, pair: Pair, cw: f64, x: &mut [f64]) {
+    let Factors {
+        kinds,
+        side,
+        w,
+        plane,
+    } = factors;
+    let Extents { dr, cube, .. } = ext;
+    let Pair { va, vb, block } = pair;
+    let ncb = vb.ncart();
+    for (ma, pa) in va.powers().iter().enumerate() {
+        for (mb, pb) in vb.powers().iter().enumerate() {
+            let mv = cw * block[ma * ncb + mb];
+            if mv == 0.0 {
+                continue;
+            }
+            for (term, to) in all.iter().zip(x.chunks_exact_mut(cube)) {
+                // One axis's factor, to the last t it reaches.
+                let line = |q: usize| {
+                    let kind = term.kinds[q];
+                    let at = ((q * plane + pa[q] * w + pb[q]) * KINDS + kind) * side;
+                    let (d_a, d_b) = KIND[kind];
+                    &kinds[at..=at + pa[q] + pb[q] + d_a + d_b]
+                };
+                let (fx, fy, fz) = (line(0), line(1), line(2));
+                for (t, &ft) in fx.iter().enumerate() {
+                    if ft == 0.0 {
+                        continue;
+                    }
+                    for (u, &fu) in fy.iter().enumerate() {
+                        let wv = mv * ft * fu;
+                        if wv == 0.0 {
+                            continue;
+                        }
+                        let row = &mut to[(t * dr + u) * dr..][..fz.len()];
+                        for (o, &fv) in row.iter_mut().zip(fz) {
+                            *o = wv.mul_add(fv, *o);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Adds each nucleus's dot of the terms' cubes `x` with its `R_tuv` into
+/// its terms of `out`.
+fn add_charges(
+    charges: &[PointCharge],
+    ext: Extents,
+    product: Product,
+    table: &mut HermiteCoulomb,
+    x: &[f64],
+    out: &mut [f64],
+) {
+    let Extents { lr, dr, cube } = ext;
+    let Product { p, pc, kab } = product;
+    for (charge, mine) in charges.iter().zip(out.as_chunks_mut::<TERMS>().0) {
+        let r = sub(pc, charge.position);
+        if is_far(p * norm2(r), lr) {
+            table.fill_far(lr, 0.5 * (PI / p).sqrt(), r);
+        } else {
+            table.fill(lr, p, r);
+        }
+        let r = table.cube();
+        let pref = -charge.charge * 2.0 * PI / p * kab;
+        for (o, xs) in mine.iter_mut().zip(x.chunks_exact(cube)) {
+            // Order lr and below: past it r is another fill's.
+            let mut dot = 0.0;
+            for t in 0..=lr {
+                for u in 0..=lr - t {
+                    let at = (t * dr + u) * dr;
+                    for v in at..=at + lr - t - u {
+                        dot = xs[v].mul_add(r[v], dot);
+                    }
+                }
+            }
+            *o = pref.mul_add(dot, *o);
+        }
+    }
+}
+
+/// Mirrors the entries of `c`, `n3³`, whose indices are in order to every
+/// order of their indices.
+fn mirror_orders(c: &mut [f64], n3: usize) {
     for x in 0..n3 {
         for y in x..n3 {
             for z in y..n3 {
