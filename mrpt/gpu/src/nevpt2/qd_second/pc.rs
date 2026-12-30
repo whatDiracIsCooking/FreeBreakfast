@@ -26,7 +26,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, split_at_mut,
 };
 use fb_core_gpu::scope;
 
@@ -166,15 +166,11 @@ pub fn pc_effective_hamiltonian_second_scratch(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "pc_effective_hamiltonian_hvp's, the line in the directions' place"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the line's two tangents, each as pc_effective_hamiltonian_hvp's direction"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the checks, then each ket's classes and its row's hand-off, and Sijrs"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn pc_effective_hamiltonian_second<B, D, H, I>(
@@ -215,43 +211,27 @@ where
         })
         .collect();
     let per_ket: usize = mats.iter().sum();
-    if w.len() != n * n
-        || bars.len() != n
-        || first.1.len() != n * n
-        || second.1.len() != n * n
-        || bases.len() != n * Class::ALL.len()
-        || store.len() != n * per_ket
-    {
-        return Err(Error::config(format!(
-            "{PC_WHO}: {n} states take W of {} and, per tangent, {} entries, {n} bar sets, {} \
-             base walks and a store of {}; given W of {}, tangents of {} and {} entries, {} bar \
-             sets, {} base walks and a store of {}",
-            n * n,
-            n * n,
-            n * Class::ALL.len(),
-            n * per_ket,
-            w.len(),
-            first.1.len(),
-            second.1.len(),
-            bars.len(),
-            bases.len(),
-            store.len()
-        )));
-    }
+    let rows = Rows {
+        gpu,
+        counts,
+        blocks,
+        pairs,
+        w,
+        batch,
+        floor,
+        bases,
+        store: &store,
+        first,
+        second,
+        n,
+        mats: &mats,
+        per_ket,
+    };
+    rows.lengths(bars.len())?;
     // A ket kept below 1e-10 has no second derivative: refused before
     // anything is enqueued.
-    for j in 0..n {
-        for (x, &class) in Class::ALL.iter().enumerate() {
-            if class != Class::Sijrs && walked(class, counts) {
-                kept_refusal(class, &bases[j * Class::ALL.len() + x], Some(j))
-                    .map_err(|e| e.with_context(PC_WHO))?;
-            }
-        }
-    }
-    let act = counts.act;
-    let (n2, n4) = (act * act, act.pow(4));
-    let plen = transition_len(act);
-    let held = (n - 1) * plen;
+    rows.kept()?;
+    let held = (n - 1) * transition_len(counts.act);
     if scratch.len() < held + lambda.len() {
         return Err(Error::config(format!(
             "{PC_WHO}: the scratch is {} doubles, under the {} pairs' {held} transition bars and \
@@ -262,11 +242,193 @@ where
         )));
     }
     let (mut pair_bars, mut work) = split_at_mut(scratch, held);
-    let at = |i: usize, j: usize| i * n + j;
-    let of_state = |j: usize| move |e: Error| e.with_context(format!("{PC_WHO}: state {j}"));
+    let mut tenants = Tenants {
+        bars,
+        pair_bars: &mut pair_bars,
+        scratch: Scratch {
+            lambda,
+            frozen,
+            host,
+            work: &mut work,
+        },
+        host_info,
+        info,
+    };
     for j in 0..n {
+        rows.ket_row(j, &mut transition, &mut tenants)?;
+    }
+    let trace: f64 = (0..n).map(|j| w[j * n + j]).sum();
+    sijrs_second_at_trace(
+        gpu,
+        counts,
+        &TraceLine {
+            blocks,
+            inputs: &pairs[0],
+            first: (first.0, &first.1[0]),
+            second: (second.0, &second.1[0]),
+            batch,
+            trace,
+        },
+        &mut tenants.bars[0],
+        tenants.scratch.lend(),
+    )?;
+    Ok(())
+}
+
+/// What each ket's row of [`pc_effective_hamiltonian_second`] reads: the
+/// point, W, the floor, the base walks with their store and the line's two
+/// tangents.
+struct Rows<'a, B, D, F> {
+    /// The guard of gpu0.
+    gpu: &'a GpuResources,
+    /// The orbital counts.
+    counts: &'a Counts,
+    /// The point's MO blocks.
+    blocks: &'a MoBlocks<B>,
+    /// The point's n² entries, row-major.
+    pairs: &'a [EnergyInputs<'a>],
+    /// W, n × n row-major.
+    w: &'a [f64],
+    /// The batch every walk takes.
+    batch: Batch,
+    /// The floor every pair is cut at.
+    floor: f64,
+    /// Per ket and class in [`Class::ALL`]'s order, its base walk.
+    bases: &'a [Held<F>],
+    /// The matrices the base walks kept, ket after ket and class after
+    /// class.
+    store: &'a Part<'a, f64>,
+    /// The first tangent: its blocks and its n² entries.
+    first: (&'a MoBlocks<D>, &'a [EnergyInputs<'a>]),
+    /// The second tangent, as the first.
+    second: (&'a MoBlocks<D>, &'a [EnergyInputs<'a>]),
+    /// The states' count.
+    n: usize,
+    /// Per class, the length of its matrices with the n − 1 bras' after
+    /// them.
+    mats: &'a [usize],
+    /// A ket's matrices' length, the classes' summed.
+    per_ket: usize,
+}
+
+/// What a ket's row writes on: the n bar sets, its n − 1 bras' transition
+/// bars, the passes' scratch and the solver's status.
+struct Tenants<'a, 'b, 's, L, H, I, N> {
+    /// The n bar sets, the shared fields' on the first.
+    bars: &'a mut [EnergyBars<'b>],
+    /// A ket's n − 1 bras' transition dm1, dm2 and dm3 bars.
+    pair_bars: &'a mut PartMut<'s, f64>,
+    /// What each pass takes beside its bars.
+    scratch: Scratch<'a, 's, L, H>,
+    /// The pinned host end of the solver's status.
+    host_info: &'a mut Option<I>,
+    /// The solver's status on the device.
+    info: &'a mut N,
+}
+
+impl<B: DeviceSlice<f64>, D: DeviceSlice<f64>, F: HeldField> Rows<'_, B, D, F> {
+    /// Checks W, the tangents, the bar sets, the base walks and the store
+    /// against the states' count.
+    fn lengths(&self, bar_sets: usize) -> Status {
+        let Self {
+            w,
+            bases,
+            store,
+            first,
+            second,
+            n,
+            per_ket,
+            ..
+        } = *self;
+        if w.len() != n * n
+            || bar_sets != n
+            || first.1.len() != n * n
+            || second.1.len() != n * n
+            || bases.len() != n * Class::ALL.len()
+            || store.len() != n * per_ket
+        {
+            return Err(Error::config(format!(
+                "{PC_WHO}: {n} states take W of {} and, per tangent, {} entries, {n} bar sets, {} \
+             base walks and a store of {}; given W of {}, tangents of {} and {} entries, {} bar \
+             sets, {} base walks and a store of {}",
+                n * n,
+                n * n,
+                n * Class::ALL.len(),
+                n * per_ket,
+                w.len(),
+                first.1.len(),
+                second.1.len(),
+                bar_sets,
+                bases.len(),
+                store.len()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Refuses a ket kept below [`KEPT`](crate::nevpt2::pc_lift::KEPT) in a
+    /// class with a solve, naming its state.
+    fn kept(&self) -> Status {
+        let Self {
+            counts, bases, n, ..
+        } = *self;
+        for j in 0..n {
+            for (x, &class) in Class::ALL.iter().enumerate() {
+                if class != Class::Sijrs && walked(class, counts) {
+                    kept_refusal(class, &bases[j * Class::ALL.len() + x], Some(j))
+                        .map_err(|e| e.with_context(PC_WHO))?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Walks ket `j`'s classes with a solve, J with its bras beside it, and
+    /// hands its row's transition bars to `transition`.
+    #[track_caller]
+    fn ket_row<L, H, I, N>(
+        &self,
+        j: usize,
+        transition: &mut impl FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status,
+        t: &mut Tenants<'_, '_, '_, L, H, I, N>,
+    ) -> Status
+    where
+        L: DeviceSliceMut<f64>,
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+        N: DeviceSliceMut<i32>,
+    {
+        let Self {
+            gpu,
+            counts,
+            blocks,
+            pairs,
+            w,
+            batch,
+            floor,
+            bases,
+            store,
+            first,
+            second,
+            n,
+            mats,
+            per_ket,
+        } = *self;
+        let (bars, pair_bars) = (&mut *t.bars, &mut *t.pair_bars);
+        let (host_info, info) = (&mut *t.host_info, &mut *t.info);
+        let Scratch {
+            lambda,
+            frozen,
+            host,
+            work,
+        } = t.scratch.lend();
+        let act = counts.act;
+        let (n2, n4) = (act * act, act.pow(4));
+        let plen = transition_len(act);
+        let at = |i: usize, j: usize| i * n + j;
+        let of_state = |j: usize| move |e: Error| e.with_context(format!("{PC_WHO}: state {j}"));
         let _ket = scope!("ket second");
-        gpu.stream().zero(&mut pair_bars)?;
+        gpu.stream().zero(pair_bars)?;
         let others: Vec<usize> = (0..n).filter(|&i| i != j).collect();
         // C_IJ reads the pair (J, I) and ket J.
         let bras: Vec<(&EnergyInputs<'_>, f64)> = others
@@ -295,12 +457,12 @@ where
                     (second.0, &second.1[at(j, j)], &a_bras),
                 ),
                 (batch, floor, Rotation::In),
-                (&bases[j * Class::ALL.len() + x], part(&store, offset, len)),
+                (&bases[j * Class::ALL.len() + x], part(store, offset, len)),
                 &mut on,
-                &mut pair_bars,
+                &mut *pair_bars,
                 (&mut *lambda, frozen),
                 (&mut *host, &mut *host_info),
-                &mut work,
+                &mut *work,
                 &mut *info,
             )
             .map_err(of_state(j))?;
@@ -312,32 +474,12 @@ where
                 j,
                 i,
                 [
-                    part(&pair_bars, base, n2),
-                    part(&pair_bars, base + n2, n4),
-                    part(&pair_bars, base + n2 + n4, plen - n2 - n4),
+                    part(&*pair_bars, base, n2),
+                    part(&*pair_bars, base + n2, n4),
+                    part(&*pair_bars, base + n2 + n4, plen - n2 - n4),
                 ],
             )?;
         }
+        Ok(())
     }
-    let trace: f64 = (0..n).map(|j| w[at(j, j)]).sum();
-    sijrs_second_at_trace(
-        gpu,
-        counts,
-        &TraceLine {
-            blocks,
-            inputs: &pairs[0],
-            first: (first.0, &first.1[0]),
-            second: (second.0, &second.1[0]),
-            batch,
-            trace,
-        },
-        &mut bars[0],
-        Scratch {
-            lambda,
-            frozen,
-            host,
-            work: &mut work,
-        },
-    )?;
-    Ok(())
 }
