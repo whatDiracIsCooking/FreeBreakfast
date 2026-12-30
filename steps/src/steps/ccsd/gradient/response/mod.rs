@@ -212,7 +212,11 @@ impl Step<MainBus> for CcsdResponseStep {
         let (scf, density) = (view.read(ScfStep), view.read(CcsdDensityStep));
         let manager = view.read(EriStep);
         let manager = manager.fitted()?;
-        let eri = (manager, &dims.eri, &shared.basis);
+        let eri = fb_scf::Fit {
+            manager,
+            dims: &dims.eri,
+            basis: &shared.basis,
+        };
         let (c, eps) = (scf.c(), scf.epsilon());
         let c_device = scf.c_device();
         let (c_o, c_v) = (part(c_device, 0, n * o), part(c_device, n * o, n * v));
@@ -270,7 +274,11 @@ impl Step<MainBus> for CcsdResponseStep {
         };
         let mut weights = [0.0; 2];
         OrbitalHessian::weights(&mut weights, 1);
-        let orbitals = (c_o, c_v, &weights[..]);
+        let orbitals = fb_scf::Orbitals {
+            c_o,
+            c_v,
+            weights: &weights,
+        };
         // G(D^x) and ℓ's two-electron part, `−2 C_virᵀ G(D^x) C_occ`.
         let stage = scope!("frozen");
         if f > 0 {
@@ -289,12 +297,19 @@ impl Step<MainBus> for CcsdResponseStep {
         let fp32 = shared.options::<EriStep>().fp32_copy;
         (out.sweeps, out.fp32_sweeps) = system.solve(
             held,
-            Self::NAME,
             eri,
             orbitals,
-            (&l, &mut z),
-            (tolerance, MAX_SWEEPS, fp32),
-            std::slice::from_mut(&mut out.residual),
+            fb_scf::Columns {
+                b: &l,
+                x: &mut z,
+                residuals: std::slice::from_mut(&mut out.residual),
+            },
+            fb_scf::Stop {
+                step: Self::NAME,
+                tolerance,
+                max_iterations: MAX_SWEEPS,
+                fp32,
+            },
         )?;
         stage.end([held.gpu(GPU0).stream()])?;
         // z's block's J/K call, D_rel,AO and W, read once at the end.

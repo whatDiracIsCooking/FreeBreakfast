@@ -58,7 +58,7 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
 use fb_recipes::congruence_strided;
 
-use crate::{GPU0, OP_N, OP_T, RIGHT, System, blas_dims};
+use crate::{Fit, GPU0, OP_N, OP_T, Orbitals, RIGHT, System, blas_dims};
 
 mod layout;
 mod products;
@@ -830,8 +830,17 @@ fn g_from_fit(
     } = e;
     let no = n * o;
     let system = &mut *blocks.system;
-    let orbitals = (batch.c_o, batch.c_v, batch.weights);
-    system.two_electron(held, (manager, dims, batch.basis), orbitals, len)?;
+    let orbitals = Orbitals {
+        c_o: batch.c_o,
+        c_v: batch.c_v,
+        weights: batch.weights,
+    };
+    let fit = Fit {
+        manager,
+        dims,
+        basis: batch.basis,
+    };
+    system.two_electron(held, fit, orbitals, len)?;
     let gpu = held.gpu(GPU0);
     let (half, sums) = (&mut system.half, &system.sums);
     for (c_i, sum) in sums.iter().take(len).enumerate() {
