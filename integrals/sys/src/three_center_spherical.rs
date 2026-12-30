@@ -35,7 +35,7 @@ const KERNEL: &str = "fb_three_center_spherical_class";
 /// Launches class `(la, lb, lp)` of the fully spherical packed `(μν|Q)` into
 /// `eri3` on `stream`.
 ///
-/// `cells` uploaded into the head of `cells_dev`, then one
+/// `cells` are uploaded into the head of `cells_dev`, then one
 /// [`fb_three_center_spherical_class`] launch. The upload's [`Pending`]
 /// comes back, holding `cells` until its wait.
 ///
