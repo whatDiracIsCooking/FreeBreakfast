@@ -58,6 +58,7 @@ use fb_core_gpu::turn_read;
 use fb_mcscf::orbital_pairs::Pairs;
 
 use super::super::adjoint::{Functional, put, read};
+use super::qd_pairs_share::{ActiveSide, Ci, Frame, Point, Rows, Tenants, active_side, rows_of};
 
 /// What [`rho_share`] returns, each a coordinate's column after
 /// another.
@@ -102,12 +103,6 @@ pub fn rho_share_scratch(sizing: &SigmaSpans, n_act: usize, roots: usize) -> (us
     )
 }
 
-/// E_ρ's part of L_x at one input (the module's doc), and G's κ_oo entries.
-struct Rows {
-    rows: Vec<f64>,
-    koo: Vec<f64>,
-}
-
 /// Returns b^A's E_ρ share at a QD state (the module's doc).
 ///
 /// It is taken at the MO integrals `(h_mo, b_mo)` (`n_mo²` column-major, B
@@ -149,19 +144,11 @@ struct Rows {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the integrals, the roots and ρ, the directions, the CI, the scratch, the line's B and the host end"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::disallowed_macros,
     reason = "b^A and the Fock matrices are held on the host"
-)]
-#[expect(
-    clippy::needless_range_loop,
-    reason = "the Fock sums index B and the fitted vectors by one auxiliary index"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the Fock matrices, the RDMs and the sigmas at a point, then the stencil"
 )]
 #[track_caller]
 pub fn rho_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -177,208 +164,38 @@ pub fn rho_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (m, c) = (f.n_mo(), &f.counts);
     let (m2, a, ny) = (m * m, c.act, roots.len());
     let n = ny / n_det;
-    let work = sigma
-        .scratch_len(CiLayout::Full)
-        .max(rdm::scratch_len(a, n_det));
-    let need = (n + 1) * n_det + a * a + a.pow(4) + work;
-    let host_need = sigma.staging_len().max(ny).max(a.pow(4));
-    let room = host.as_ref().map_or(0, HostSlice::len);
-    if scratch.len() < need || room < host_need {
-        return Err(Error::config(format!(
-            "nevpt2 cubic QD E_ρ share: the scratch holds {} doubles and the host end {room}, \
-             under the {need} and {host_need} it takes",
-            scratch.len()
-        )));
-    }
+    let work = rho_room(f, ny, n_det, sigma, scratch.len(), host)?;
     let pairs = Pairs::new(m, c.core, c.act)?;
     let k = h_dot.len() / m2;
     let n_pairs = n * n.saturating_sub(1) / 2;
     let per = pairs.count() + ny + n_pairs;
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
-    let (vectors, rest) = split_at_mut(scratch, n * n_det);
-    let (mut vectors, mut rest) = (vectors, rest);
-    let (mut out, mut rest) = split_at_mut(&mut rest, n_det);
-    let (mut gamma, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut gamma2, mut rest) = split_at_mut(&mut rest, a.pow(4));
-    let (mut work, _) = split_at_mut(&mut rest, work);
-    let trace: f64 = rho.iter().sum();
-
-    // E_ρ's part of L_x at (h, B, c).
-    let mut evaluate = |h: &[f64], b: &[f64], c_all: &[f64]| -> Result<Rows> {
-        let q = b.len() / m2;
-        let bq = |l: usize, i: usize, j: usize| b[l + q * (j + m * i)];
-        let (nc, act) = (c.core, |t: usize| c.core + t);
-        // F^I over (p, v) for v active and the core's diagonal, E_core.
-        let core_diag: Vec<f64> = (0..q)
-            .map(|l| (0..nc).map(|i| bq(l, i, i)).sum::<f64>())
-            .collect();
-        let inactive = |pp: usize, qq: usize| {
-            let mut v = h[pp + m * qq];
-            for l in 0..q {
-                v += 2.0 * bq(l, pp, qq) * core_diag[l];
-                for i in 0..nc {
-                    v -= bq(l, pp, i) * bq(l, i, qq);
-                }
-            }
-            v
-        };
-        let e_core: f64 = (0..nc).map(|i| h[i + m * i] + inactive(i, i)).sum();
-        let fi: Vec<f64> = (0..a)
-            .flat_map(|v| (0..m).map(move |pp| (pp, v)))
-            .map(|(pp, v)| inactive(pp, act(v)))
-            .collect(); // F^I_pv at pp + m v
-        let h_eff: Vec<f64> = (0..a * a)
-            .map(|at| fi[act(at % a) + m * (at / a)])
-            .collect();
-        let mut eri = vec![0.0; a.pow(4)];
-        for t in 0..a {
-            for u in 0..a {
-                for v in 0..a {
-                    for w in 0..a {
-                        eri[((t * a + u) * a + v) * a + w] = (0..q)
-                            .map(|l| bq(l, act(t), act(u)) * bq(l, act(v), act(w)))
-                            .sum();
-                    }
-                }
-            }
-        }
-
-        // γ_ρ and Γ_ρ from each root's RDMs on gpu0.
-        put(gpu, host, &mut vectors, c_all.iter().copied())?;
-        let (mut g1, mut g2) = (vec![0.0; a * a], vec![0.0; a.pow(4)]);
-        for (r, &w) in rho.iter().enumerate() {
-            if w == 0.0 {
-                continue;
-            }
-            let root = part(&vectors, r * n_det, n_det);
-            rdm::trans_rdm12(
-                gpu,
-                sets,
-                CiLayout::Full,
-                &root,
-                &root,
-                &mut gamma,
-                &mut gamma2,
-                &mut work,
-            )?;
-            let (d1, d2) = (
-                read(gpu, host, &part(&gamma, 0, a * a))?,
-                read(gpu, host, &part(&gamma2, 0, a.pow(4)))?,
-            );
-            g1.iter_mut().zip(&d1).for_each(|(o, x)| *o += w * x);
-            g2.iter_mut().zip(&d2).for_each(|(o, x)| *o += w * x);
-        }
-
-        // F: core columns 2 (tr ρ F^I + F^A[γ]), active ones F_pt.
-        let mut fock = vec![0.0; m2];
-        let gb: Vec<f64> = (0..q)
-            .map(|l| {
-                (0..a * a)
-                    .map(|at| g1[at] * bq(l, act(at / a), act(at % a)))
-                    .sum()
-            })
-            .collect();
-        for i in 0..nc {
-            for pp in 0..m {
-                let mut v = 0.0;
-                for l in 0..q {
-                    v += bq(l, pp, i) * gb[l];
-                    for t in 0..a {
-                        for u in 0..a {
-                            v -= 0.5 * g1[t * a + u] * bq(l, pp, act(t)) * bq(l, i, act(u));
-                        }
-                    }
-                }
-                fock[pp + m * i] = 2.0 * (trace * inactive(pp, i) + v);
-            }
-        }
-        // Γ̃^L_tu = Σ_vw B^L_vw Γ_tuvw.
-        let mut gt = vec![0.0; q * a * a];
-        for l in 0..q {
-            for t in 0..a {
-                for u in 0..a {
-                    gt[l + q * (u + a * t)] = (0..a * a)
-                        .map(|vw| {
-                            g2[((t * a + u) * a + vw / a) * a + vw % a]
-                                * bq(l, act(vw / a), act(vw % a))
-                        })
-                        .sum();
-                }
-            }
-        }
-        for t in 0..a {
-            for pp in 0..m {
-                let mut v: f64 = (0..a).map(|u| fi[pp + m * u] * g1[u * a + t]).sum();
-                for u in 0..a {
-                    for l in 0..q {
-                        v += bq(l, pp, act(u)) * gt[l + q * (u + a * t)];
-                    }
-                }
-                fock[pp + m * act(t)] = v;
-            }
-        }
-        let g = |pp: usize, qq: usize| 2.0 * (fock[pp + m * qq] - fock[qq + m * pp]);
-
-        // H c_t over the spare sigma.
-        let end = fb_mcscf::home(host, "nevpt2 cubic QD E_ρ share's");
-        *host = Some(turn_read!(sigma.set_integrals(
-            gpu.stream(),
-            e_core,
-            &h_eff,
-            &eri,
-            end
-        )?)?);
-        let mut hc = Vec::new();
-        for t in 0..n {
-            sigma.apply(
-                gpu,
-                sets.0,
-                sets.1,
-                CiLayout::Full,
-                &part(&vectors, t * n_det, n_det),
-                &mut out,
-                &mut work,
-            )?;
-            hc.push(read(gpu, host, &part(&out, 0, n_det))?);
-        }
-        let root = |t: usize| &c_all[t * n_det..(t + 1) * n_det];
-        let gr: Vec<Vec<f64>> = (0..n)
-            .map(|r| (0..n_det).map(|i| 2.0 * rho[r] * hc[r][i]).collect())
-            .collect();
-
-        let mut rows = vec![0.0; per];
-        let mut koo = vec![0.0; m2];
-        let space = |x: usize| usize::from(x >= nc) + usize::from(x >= nc + a);
-        for qq in 0..m {
-            for pp in qq + 1..m {
-                if let Some(at) = pairs.position(pp, qq) {
-                    rows[at] = g(pp, qq);
-                } else if space(pp) == space(qq) && space(pp) != 1 {
-                    koo[pp + m * qq] = g(pp, qq);
-                    koo[qq + m * pp] = g(qq, pp);
-                }
-            }
-        }
-        let at = pairs.count();
-        for (r, g_r) in gr.iter().enumerate() {
-            let mut projected = g_r.clone();
-            for t in 0..n {
-                let along = dot(root(t), g_r);
-                projected
-                    .iter_mut()
-                    .zip(root(t))
-                    .for_each(|(o, c)| *o -= along * c);
-            }
-            rows[at + r * n_det..at + (r + 1) * n_det].copy_from_slice(&projected);
-        }
-        let mut pair = at + ny;
-        for r in 0..n {
-            for s in r + 1..n {
-                rows[pair] = dot(root(s), &gr[r]) - dot(root(r), &gr[s]);
-                pair += 1;
-            }
-        }
-        Ok(Rows { rows, koo })
+    let (vectors, mut rest) = split_at_mut(scratch, n * n_det);
+    let (out, mut rest) = split_at_mut(&mut rest, n_det);
+    let (gamma, mut rest) = split_at_mut(&mut rest, a * a);
+    let (gamma2, mut rest) = split_at_mut(&mut rest, a.pow(4));
+    let (work, _) = split_at_mut(&mut rest, work);
+    let mut tenants = Tenants {
+        vectors,
+        out,
+        gamma,
+        gamma2,
+        work,
+    };
+    let weighted = Weighted {
+        frame: Frame {
+            f,
+            pairs: &pairs,
+            coefficient: &[],
+            n_det,
+        },
+        rho,
+        trace: rho.iter().sum(),
+    };
+    let mut ci = Ci {
+        sigma,
+        alpha: sets.0,
+        beta: sets.1,
     };
 
     let norm = |v: &[f64]| dot(v, v).sqrt();
@@ -416,7 +233,12 @@ pub fn rho_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             for ((to, v), d) in b_line.iter_mut().zip(b_mo).zip(bd) {
                 *to = v + o * s * d;
             }
-            let at = evaluate(&line(h_mo, hd, o), b_line, &line(roots, &u, o))?;
+            let point = Point {
+                h: &line(h_mo, hd, o),
+                b: b_line,
+                roots: &line(roots, &u, o),
+            };
+            let at = rho_rows(gpu, &weighted, &point, &mut ci, &mut tenants, host)?;
             let scale = w / (60.0 * s);
             column
                 .iter_mut()
@@ -428,6 +250,248 @@ pub fn rho_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         }
     }
     Ok(QdRhoShare { rows, koo })
+}
+
+/// The sigma's and RDMs' work [`rho_share`] takes over `ny` roots' doubles
+/// of `n_det`, past its check of the scratch's `len` and the host end
+/// against [`rho_share_scratch`]'s.
+///
+/// # Errors
+/// `InvalidConfig` for a scratch or a host end under it.
+fn rho_room<H: HostSliceMut<f64>>(
+    f: &Functional,
+    ny: usize,
+    n_det: usize,
+    sigma: &Sigma<'_>,
+    len: usize,
+    host: &Option<H>,
+) -> Result<usize> {
+    let a = f.counts.act;
+    let n = ny / n_det;
+    let work = sigma
+        .scratch_len(CiLayout::Full)
+        .max(rdm::scratch_len(a, n_det));
+    let need = (n + 1) * n_det + a * a + a.pow(4) + work;
+    let host_need = sigma.staging_len().max(ny).max(a.pow(4));
+    let room = host.as_ref().map_or(0, HostSlice::len);
+    if len < need || room < host_need {
+        return Err(Error::config(format!(
+            "nevpt2 cubic QD E_ρ share: the scratch holds {len} doubles and the host end {room}, \
+             under the {need} and {host_need} it takes"
+        )));
+    }
+    Ok(work)
+}
+
+/// What every evaluation of one call reads: the pairs' share's frame, its
+/// coefficients empty, and the weights.
+struct Weighted<'a> {
+    frame: Frame<'a>,
+    /// ρ, a value a root.
+    rho: &'a [f64],
+    /// tr ρ.
+    trace: f64,
+}
+
+/// E_ρ's part of L_x at `point` (the module's doc), on the host.
+///
+/// The RDMs and the sigmas run on `gpu` in `tenants`.
+///
+/// # Errors
+/// A sigma's, an RDM's, a copy's or a read's failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+fn rho_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    weighted: &Weighted<'_>,
+    point: &Point<'_>,
+    ci: &mut Ci<'_, '_, '_, '_>,
+    tenants: &mut Tenants<'_>,
+    host: &mut Option<H>,
+) -> Result<Rows> {
+    let active = active_side(&weighted.frame, point);
+    let (g1, g2) = rho_rdms(gpu, weighted, point, ci, tenants, host)?;
+    let fock = rho_fock(weighted, point, &active, &g1, &g2);
+    let gr = rho_gradients(gpu, weighted, point, &active, ci, tenants, host)?;
+    Ok(rows_of(&weighted.frame, point, &fock, &gr))
+}
+
+/// γ_ρ and Γ_ρ from each root's RDMs on gpu0, the roots put in the scratch
+/// first.
+///
+/// # Errors
+/// An RDM's, a copy's or a read's failure.
+#[expect(clippy::disallowed_macros, reason = "the RDMs are summed on the host")]
+fn rho_rdms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    weighted: &Weighted<'_>,
+    point: &Point<'_>,
+    ci: &Ci<'_, '_, '_, '_>,
+    tenants: &mut Tenants<'_>,
+    host: &mut Option<H>,
+) -> Result<(Vec<f64>, Vec<f64>)> {
+    let (a, n_det) = (weighted.frame.f.counts.act, weighted.frame.n_det);
+    // γ_ρ and Γ_ρ from each root's RDMs on gpu0.
+    put(gpu, host, &mut tenants.vectors, point.roots.iter().copied())?;
+    let (mut g1, mut g2) = (vec![0.0; a * a], vec![0.0; a.pow(4)]);
+    for (r, &w) in weighted.rho.iter().enumerate() {
+        if w == 0.0 {
+            continue;
+        }
+        let root = part(&tenants.vectors, r * n_det, n_det);
+        rdm::trans_rdm12(
+            gpu,
+            (ci.alpha, ci.beta),
+            CiLayout::Full,
+            &root,
+            &root,
+            &mut tenants.gamma,
+            &mut tenants.gamma2,
+            &mut tenants.work,
+        )?;
+        let (d1, d2) = (
+            read(gpu, host, &part(&tenants.gamma, 0, a * a))?,
+            read(gpu, host, &part(&tenants.gamma2, 0, a.pow(4)))?,
+        );
+        g1.iter_mut().zip(&d1).for_each(|(o, x)| *o += w * x);
+        g2.iter_mut().zip(&d2).for_each(|(o, x)| *o += w * x);
+    }
+    Ok((g1, g2))
+}
+
+/// F at the RDMs `(g1, g2)`: core columns 2 (tr ρ F^I + F^A\[γ\]), active
+/// ones F_pt, `n_mo²` column-major.
+#[expect(
+    clippy::needless_range_loop,
+    reason = "the Fock sums index B and the fitted vectors by one auxiliary index"
+)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "the Fock matrix is held on the host"
+)]
+fn rho_fock(
+    weighted: &Weighted<'_>,
+    point: &Point<'_>,
+    active: &ActiveSide,
+    g1: &[f64],
+    g2: &[f64],
+) -> Vec<f64> {
+    let (m, c) = (weighted.frame.f.n_mo(), &weighted.frame.f.counts);
+    let (m2, a) = (m * m, c.act);
+    let (h, b, fi) = (point.h, point.b, &active.fi);
+    let q = b.len() / m2;
+    let bq = |l: usize, i: usize, j: usize| b[l + q * (j + m * i)];
+    let (nc, act) = (c.core, |t: usize| c.core + t);
+    // F^I's core columns, from the core's diagonal.
+    let core_diag: Vec<f64> = (0..q)
+        .map(|l| (0..nc).map(|i| bq(l, i, i)).sum::<f64>())
+        .collect();
+    let inactive = |pp: usize, qq: usize| {
+        let mut v = h[pp + m * qq];
+        for l in 0..q {
+            v += 2.0 * bq(l, pp, qq) * core_diag[l];
+            for i in 0..nc {
+                v -= bq(l, pp, i) * bq(l, i, qq);
+            }
+        }
+        v
+    };
+    // F: core columns 2 (tr ρ F^I + F^A[γ]), active ones F_pt.
+    let mut fock = vec![0.0; m2];
+    let gb: Vec<f64> = (0..q)
+        .map(|l| {
+            (0..a * a)
+                .map(|at| g1[at] * bq(l, act(at / a), act(at % a)))
+                .sum()
+        })
+        .collect();
+    for i in 0..nc {
+        for pp in 0..m {
+            let mut v = 0.0;
+            for l in 0..q {
+                v += bq(l, pp, i) * gb[l];
+                for t in 0..a {
+                    for u in 0..a {
+                        v -= 0.5 * g1[t * a + u] * bq(l, pp, act(t)) * bq(l, i, act(u));
+                    }
+                }
+            }
+            fock[pp + m * i] = 2.0 * (weighted.trace * inactive(pp, i) + v);
+        }
+    }
+    // Γ̃^L_tu = Σ_vw B^L_vw Γ_tuvw.
+    let mut gt = vec![0.0; q * a * a];
+    for l in 0..q {
+        for t in 0..a {
+            for u in 0..a {
+                gt[l + q * (u + a * t)] = (0..a * a)
+                    .map(|vw| {
+                        g2[((t * a + u) * a + vw / a) * a + vw % a]
+                            * bq(l, act(vw / a), act(vw % a))
+                    })
+                    .sum();
+            }
+        }
+    }
+    for t in 0..a {
+        for pp in 0..m {
+            let mut v: f64 = (0..a).map(|u| fi[pp + m * u] * g1[u * a + t]).sum();
+            for u in 0..a {
+                for l in 0..q {
+                    v += bq(l, pp, act(u)) * gt[l + q * (u + a * t)];
+                }
+            }
+            fock[pp + m * act(t)] = v;
+        }
+    }
+    fock
+}
+
+/// g_r = 2 ρ_r H c_r a root, H c_t over the spare sigma at `active`'s
+/// integrals.
+///
+/// # Errors
+/// A sigma's or a read's failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+fn rho_gradients<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    weighted: &Weighted<'_>,
+    point: &Point<'_>,
+    active: &ActiveSide,
+    ci: &mut Ci<'_, '_, '_, '_>,
+    tenants: &mut Tenants<'_>,
+    host: &mut Option<H>,
+) -> Result<Vec<Vec<f64>>> {
+    let (n_det, rho) = (weighted.frame.n_det, weighted.rho);
+    let n = point.roots.len() / n_det;
+    // H c_t over the spare sigma.
+    let end = fb_mcscf::home(host, "nevpt2 cubic QD E_ρ share's");
+    *host = Some(turn_read!(ci.sigma.set_integrals(
+        gpu.stream(),
+        active.e_core,
+        &active.h_eff,
+        &active.eri,
+        end
+    )?)?);
+    let mut hc = Vec::new();
+    for t in 0..n {
+        ci.sigma.apply(
+            gpu,
+            ci.alpha,
+            ci.beta,
+            CiLayout::Full,
+            &part(&tenants.vectors, t * n_det, n_det),
+            &mut tenants.out,
+            &mut tenants.work,
+        )?;
+        hc.push(read(gpu, host, &part(&tenants.out, 0, n_det))?);
+    }
+    Ok((0..n)
+        .map(|r| (0..n_det).map(|i| 2.0 * rho[r] * hc[r][i]).collect())
+        .collect())
 }
 
 #[cfg(test)]
