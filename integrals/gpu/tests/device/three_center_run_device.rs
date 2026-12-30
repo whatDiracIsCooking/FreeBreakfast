@@ -323,12 +323,12 @@ fn up(
 /// The probe's three scratches, at their starts: the fit's, then one
 /// adjoint's pass at its pairs, then the shared pass at every adjoint's.
 fn scratches(dims: &EriDims, n_atom: usize) -> [(usize, usize); 3] {
-    let fit = EriManager::fit_scratch(dims, (0, 0));
-    let one = EriManager::three_center_scratch(dims, n_atom, PAIRS, fit);
+    let fit = EriManager::fit_scratch(dims, Past::NONE);
+    let one = EriManager::three_center_scratch(dims, n_atom, PAIRS, fit.into());
     [
         fit,
         one,
-        EriManager::three_center_scratch(dims, n_atom, ADJOINTS * PAIRS, one),
+        EriManager::three_center_scratch(dims, n_atom, ADJOINTS * PAIRS, one.into()),
     ]
 }
 

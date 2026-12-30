@@ -358,8 +358,8 @@ impl Step<Run> for PassStep {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> FbResult<PassOutput> {
         let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
-        let fit = EriManager::fit_scratch(&s.dims, (0, 0));
-        let mut bytes = EriManager::three_center_scratch(&s.dims, n_atom, 1, fit);
+        let fit = EriManager::fit_scratch(&s.dims, Past::NONE);
+        let mut bytes = EriManager::three_center_scratch(&s.dims, n_atom, 1, fit.into());
         if s.hessian {
             // The explicit pass's tenants past pass two's, which stay
             // carved in the lease.
@@ -404,7 +404,7 @@ impl Step<Run> for PassStep {
         let manager = &view.read(EriStep).manager;
 
         // Each store fitted, L⁻ᵀ Γ3, with its weight W[Γ3, B].
-        let fit = EriManager::fit_scratch(&s.dims, (0, 0));
+        let fit = EriManager::fit_scratch(&s.dims, Past::NONE);
         let mut fitted: Vec<f64> = Vec::with_capacity(s.stores.len() * s.partner.len());
         {
             let mut fit_scratch = ResidentScratch::new(scratch, Past::NONE);
@@ -445,7 +445,7 @@ impl Step<Run> for PassStep {
         if s.hessian {
             // The explicit pass at the same store, scale and zero pair.
             let n_atom = s.basis.natoms() as usize;
-            let past = EriManager::three_center_scratch(&s.dims, n_atom, 1, fit);
+            let past = EriManager::three_center_scratch(&s.dims, n_atom, 1, fit.into());
             let mut resident = ResidentScratch::new(scratch, past.into());
             for (k, explicit) in out.explicit.iter_mut().enumerate() {
                 let store = &fitted[k * s.partner.len()..][..s.partner.len()];

@@ -763,7 +763,7 @@ pub fn response_tenants(eri: &EriDims, n_atom: usize, s: usize) -> ResponseTenan
     let (n, q) = (eri.n_ao, eri.n_aux);
     let n2 = n * n;
     let records = EriManager::gradient_scratch(eri, n_atom);
-    let fit = EriManager::fit_scratch(eri, records);
+    let fit = EriManager::fit_scratch(eri, records.into());
     let jk = EriManager::transform_derivative_scratch(eri, fit);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
     let _: Span<u8> = device.span(jk.0);

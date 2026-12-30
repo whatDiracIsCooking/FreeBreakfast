@@ -330,7 +330,7 @@ impl Spans {
         let (m, nc, a) = (n_mo, n_core, n_act);
         let o = nc + a;
         let (blk, n3) = (q * a * a, 3 * n_atom);
-        let hessian_past = EriManager::fit_scratch(dims, past);
+        let hessian_past = EriManager::fit_scratch(dims, past.into());
         let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, hessian_past);
         let records = EriManager::transform_derivative_scratch(dims, pass);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());

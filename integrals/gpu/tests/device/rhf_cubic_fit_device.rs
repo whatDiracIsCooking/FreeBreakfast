@@ -451,7 +451,7 @@ struct Probe;
 fn pasts(s: &Shared) -> [(usize, usize); 2] {
     let n_atom = s.basis.natoms() as usize;
     let h = EriManager::hessian_scratch(&s.dims, n_atom, 1, (0, 0));
-    [h, EriManager::fit_scratch(&s.dims, h)]
+    [h, EriManager::fit_scratch(&s.dims, h.into())]
 }
 
 impl Step<Run> for Probe {
@@ -609,7 +609,7 @@ impl Step<Run> for Fit {
     /// The call's spans, then the pairs' fit past them.
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<FitOutput> {
         let n = s.dims.n_ao;
-        let end = EriManager::fit_scratch(&s.dims, spans(s).bytes());
+        let end = EriManager::fit_scratch(&s.dims, spans(s).bytes().into());
         budget.scratch(0, Kind::Device, end.0);
         budget.scratch(0, Kind::Pinned, end.1);
         lock_eri_and_gpu0(budget);

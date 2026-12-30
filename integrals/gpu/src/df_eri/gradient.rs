@@ -404,12 +404,12 @@ mod tests {
 
         let n_atom = aux.natoms() as usize;
         let hf = EriManager::gradient_scratch(d, n_atom);
-        let one = EriManager::three_center_scratch(d, n_atom, 1, (0, 0));
-        let two = EriManager::three_center_scratch(d, n_atom, 2, (0, 0));
+        let one = EriManager::three_center_scratch(d, n_atom, 1, Past::NONE);
+        let two = EriManager::three_center_scratch(d, n_atom, 2, Past::NONE);
         // Past the fit's scratch, a step's region of both: the fit's
         // bytes to their 64-byte boundary, then the pass's as they are.
-        let fit = EriManager::fit_scratch(d, (0, 0));
-        let both = EriManager::three_center_scratch(d, n_atom, 2, fit);
+        let fit = EriManager::fit_scratch(d, Past::NONE);
+        let both = EriManager::three_center_scratch(d, n_atom, 2, fit.into());
         assert_eq!(fit, (8 * q * q, 8 * q * q));
         assert_eq!(
             both,

@@ -429,7 +429,7 @@ struct Probe;
 fn pasts(s: &Shared) -> [(usize, usize); 3] {
     let n_atom = s.basis.natoms() as usize;
     let h = EriManager::hessian_scratch(&s.dims, n_atom, 2, (0, 0));
-    let f = EriManager::fit_scratch(&s.dims, h);
+    let f = EriManager::fit_scratch(&s.dims, h.into());
     let t = EriManager::transform_derivative_scratch(&s.dims, f);
     [h, f, t]
 }

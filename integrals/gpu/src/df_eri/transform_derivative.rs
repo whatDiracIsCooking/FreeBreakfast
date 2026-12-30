@@ -176,7 +176,7 @@ impl EriManager {
     /// it; the other GPUs read their ERI buffers alone.
     ///
     /// ```
-    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    /// use fb_integrals::df_eri::{EriDims, EriManager, Past};
     ///
     /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
     /// let place = |stamp: fb_basis::BasisStamp| {
@@ -190,7 +190,7 @@ impl EriManager {
     /// let gradient = EriManager::gradient_scratch(&dims, 1);
     /// assert!(alone.0 < gradient.0 && alone.1 < gradient.1);
     /// // Past the fit's bytes, a step's region of both.
-    /// let fit = EriManager::fit_scratch(&dims, (0, 0));
+    /// let fit = EriManager::fit_scratch(&dims, Past::NONE);
     /// let both = EriManager::transform_derivative_scratch(&dims, fit);
     /// assert!(both.0 >= fit.0 + alone.0 && both.0 < fit.0 + alone.0 + 64);
     /// ```

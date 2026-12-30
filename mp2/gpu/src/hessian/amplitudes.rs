@@ -863,7 +863,7 @@ pub fn tenants(
 ) -> Tenants {
     let (n, q) = (eri.n_ao, eri.n_aux);
     let qav = q * a * v;
-    let pass = EriManager::three_center_scratch(eri, n_atom, 1, (0, 0));
+    let pass = EriManager::three_center_scratch(eri, n_atom, 1, Past::NONE);
     let transform = EriManager::transform_derivative_scratch(eri, pass);
     let ahead = if gpu == GPU0 { transform } else { pass };
     let (mut device, mut pinned) = (Layout::new(), Layout::new());

@@ -95,11 +95,11 @@ pub(super) fn layout(
 /// then the end every GPU declares.
 pub(super) fn manager(eri: &EriDims, n_atom: usize, past: (usize, usize)) -> [(usize, usize); 3] {
     let records = EriManager::transform_derivative_scratch(eri, past);
-    let fit = EriManager::fit_scratch(eri, records);
+    let fit = EriManager::fit_scratch(eri, records.into());
     [
         records,
         fit,
-        EriManager::three_center_scratch(eri, n_atom, 0, fit),
+        EriManager::three_center_scratch(eri, n_atom, 0, fit.into()),
     ]
 }
 
