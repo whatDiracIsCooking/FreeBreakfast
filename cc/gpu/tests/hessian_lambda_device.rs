@@ -71,7 +71,7 @@
 mod common;
 
 use common::{turn_blocks, whole};
-use fb_cc::ccsd::density::DensityPhase;
+use fb_cc::ccsd::density::{DensityPhase, FirstOrder, Sources};
 use fb_cc::ccsd::hessian::lambda;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::lambda::{LambdaPhase, Operands};
@@ -858,35 +858,46 @@ fn g1_run(
         landing.fill(f64::NAN);
         let ends = match first {
             None => phase.run_lambda_share(
-                (k, n),
-                gpu,
-                &ring,
-                staging,
-                landing,
-                store,
-                lad,
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring: &ring,
+                },
+                Pinned { staging, landing },
+                Sources {
+                    store,
+                    lad,
+                    t1: whole(&t1),
+                    t2: whole(&t2),
+                    l1: whole(&l1),
+                    l2: whole(&l2),
+                },
                 h,
-                &t1,
-                &t2,
-                &l1,
-                &l2,
                 &mut scratch,
                 tasks,
             ),
             Some((rows_x, lad_x, h_x)) => phase.run_lambda_x_share(
-                (k, n),
-                gpu,
-                &ring,
-                staging,
-                landing,
-                store,
-                (lad, lad_x),
-                rows_x,
-                h_x,
-                &t1,
-                &t2,
-                &l1,
-                &l2,
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring: &ring,
+                },
+                Pinned { staging, landing },
+                Sources {
+                    store,
+                    lad,
+                    t1: whole(&t1),
+                    t2: whole(&t2),
+                    l1: whole(&l1),
+                    l2: whole(&l2),
+                },
+                FirstOrder {
+                    rows: rows_x,
+                    lad_x,
+                    h_x,
+                },
                 &mut scratch,
                 tasks,
             ),

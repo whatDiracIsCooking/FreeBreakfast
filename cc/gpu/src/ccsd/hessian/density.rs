@@ -32,7 +32,8 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, part,
 };
 
-use crate::ccsd::density::{DensityPhase, Pinned, Share, TangentSources};
+use crate::ccsd::density::{DensityPhase, TangentSources};
+use crate::ccsd::{Pinned, Share};
 
 /// The density phase's tangent in t at fixed B and λ, cut from the device
 /// bytes its caller grants: the aux batch.

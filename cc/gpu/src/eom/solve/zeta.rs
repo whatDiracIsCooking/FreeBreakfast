@@ -14,14 +14,14 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
     Budget, DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span, widest_in,
 };
-use fb_core_gpu::device::{ForkStream, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::{scope, turn_read};
 
 use super::GPU0;
 use super::cut::OnGpu as SigmaOnGpu;
 use super::sigma::{FirstOrder, Sigma};
-use crate::ccsd::density::DensityPhase;
+use crate::ccsd::density::{DensityPhase, LadderSources, LadderTerm, Sources, TangentInT};
 use crate::ccsd::hessian::lambda;
 use crate::ccsd::iteration::{
     Cut, UP_F_OO, UP_F_OV, UP_F_VV, UP_OO, UP_OV, UP_VO, fill_fock, home, up_at,
@@ -519,17 +519,30 @@ impl Sigma<'_, '_> {
             let (l2, l1) = (part(&z.lam, 0, len2), part(&z.lam, len2, ov));
             let mut scratch = part_mut(&mut z.phases, 0, p.density.lambda_t_len());
             let (staging, landing) = p.density.run_lambda_t_share(
-                (gpu.gpu(), n),
-                gpu,
-                its,
-                home(&mut z.h_stage)?,
-                home(&mut z.h_land)?,
-                store,
-                (lad, lad_x),
-                h,
-                (&t1, &s.t2),
-                (&l1, &l2),
-                (&t1x, &s.r2),
+                Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring: its,
+                },
+                Pinned {
+                    staging: home(&mut z.h_stage)?,
+                    landing: home(&mut z.h_land)?,
+                },
+                Sources {
+                    store,
+                    lad,
+                    t1,
+                    t2: part(&s.t2, 0, s.t2.len()),
+                    l1,
+                    l2,
+                },
+                TangentInT {
+                    h,
+                    lad_x,
+                    t1x,
+                    t2x: part(&s.r2, 0, s.r2.len()),
+                },
                 &mut scratch,
                 &mut tasks,
             )?;
@@ -635,15 +648,22 @@ impl Rows<'_> {
         )?;
         let mut scratch = part_mut(&mut z.phases, 0, p.density.device_len());
         let (staging, landing) = p.density.run_ladder_x_share(
-            (k, n),
-            gpu,
-            ring,
-            staging,
-            landing,
-            vv_x,
-            Some((vv, part(&s.r2, 0, len2))),
-            &s.t2,
-            &l2,
+            Share {
+                k,
+                n_gpus: n,
+                gpu,
+                ring,
+            },
+            Pinned { staging, landing },
+            LadderSources {
+                b_vv: vv_x,
+                t2: part(&s.t2, 0, s.t2.len()),
+                l2,
+            },
+            Some(LadderTerm {
+                b_vv: vv,
+                t2: part(&s.r2, 0, len2),
+            }),
             &mut scratch,
             &mut parts,
         )?;

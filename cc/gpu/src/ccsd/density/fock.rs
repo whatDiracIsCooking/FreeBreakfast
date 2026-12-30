@@ -9,14 +9,27 @@ use std::ops::{Deref, DerefMut};
 use contracts::debug_requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, le, lt};
-use fb_core_gpu::device::{
-    DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Ring, part_mut, split_at_mut,
-};
+use fb_core_gpu::device::{DeviceSliceMut, HostSlice, HostSliceMut, Ring, part_mut, split_at_mut};
 use fb_core_gpu::scope;
 use fb_recipes::einsum::Block;
 
 use super::DensityPhase;
 use super::ops::{At, Op, download, exec, scratch_len, slot};
+use crate::ccsd::{Pinned, Share};
+
+/// What a share of the generalized Fock matrix contracts, on the host.
+#[derive(Clone, Copy)]
+pub struct FockSources<'a> {
+    /// The MO store's blocks as [`run_share`](DensityPhase::run_share)
+    /// reads them.
+    pub store: [&'a [f64]; 3],
+    /// Any h, `n_mo × n_mo` row-major.
+    pub h: &'a [f64],
+    /// Any D, `n_mo × n_mo` row-major.
+    pub d: &'a [f64],
+    /// Any Γ3, in [`deal_batches`](DensityPhase::deal_batches)'s layout.
+    pub g3: &'a [f64],
+}
 
 impl DensityPhase {
     /// A batch of `nr` rows' list, slot 0 its rows of B then of Γ3, then on
@@ -65,49 +78,37 @@ impl DensityPhase {
         Self::deal_by(n, shares, self.batches().map(|_| len))
     }
 
-    /// Enqueue one GPU's share of the generalized Fock matrix on `gpu`'s
-    /// stream and bring its shares down: `share` and `tasks` as
-    /// [`run_share`](DensityPhase::run_share)'s, cut by
-    /// [`deal_fock`](DensityPhase::deal_fock). Each task's host end gets
+    /// Enqueue `share` of the generalized Fock matrix on its GPU's stream
+    /// and bring its shares down.
+    ///
+    /// `share` and `tasks` are as [`run_share`](DensityPhase::run_share)'s,
+    /// cut by [`deal_fock`](DensityPhase::deal_fock). Each task's host end gets
     /// its batch's `½ Σ_Q Σ_pq Γ3_Q,pq B_Q,pq` then
     /// `Σ_Q Σ_r B_Q,pr Γ3_Q,qr`, `n_mo × n_mo` row-major; the first batch's
     /// with `Σ h D` and `h D`.
     ///
-    /// `store` is the MO store's blocks as [`run_share`](DensityPhase::run_share)
-    /// reads them; `h`, `d` and `g3` are any `n_mo × n_mo` h and D, and any
-    /// Γ3 in [`deal_batches`](DensityPhase::deal_batches)'s layout, on the
-    /// host. The buffers are as [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
+    /// The buffers are as [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
     ///
     /// # Errors
     /// As [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(h.len(), self.n_mo() * self.n_mo())
-            && eq!(d.len(), h.len())
-            && eq!(g3.len(), self.n_aux * h.len()),
+        eq!(from.h.len(), self.n_mo() * self.n_mo())
+            && eq!(from.d.len(), from.h.len())
+            && eq!(from.g3.len(), self.n_aux * from.h.len()),
         "h and D are n_mo × n_mo, Γ3 n_aux × n_mo × n_mo"
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), HostSlice::len(&staging))
-            && le!(self.landing_len(), HostSlice::len(&landing)),
+            && le!(self.staging_len(), HostSlice::len(&pinned.staging))
+            && le!(self.landing_len(), HostSlice::len(&pinned.landing)),
         "the scratch, the staging and the landing hold what the phase declared"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_fock_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: S,
-        landing: L,
-        store: [&[f64]; 3],
-        h: &[f64],
-        d: &[f64],
-        g3: &[f64],
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
+        from: FockSources<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
     ) -> Result<(S, L)>
@@ -115,7 +116,14 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let (k, n_gpus) = share;
+        let Share {
+            k,
+            n_gpus,
+            gpu,
+            ring,
+        } = share;
+        let Pinned { staging, landing } = pinned;
+        let FockSources { store, h, d, g3 } = from;
         if tasks.is_empty() {
             return Ok((staging, landing));
         }

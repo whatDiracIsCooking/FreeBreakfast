@@ -60,7 +60,7 @@ use std::sync::Arc;
 use common::{
     case, dims, dress, flat, h_mo, left_probes, misses, probes, store, turn_blocks, whole,
 };
-use fb_cc::ccsd::density::DensityPhase;
+use fb_cc::ccsd::density::{DensityPhase, LadderSources, Sources};
 use fb_cc::ccsd::dress::DressPhase;
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
@@ -203,14 +203,18 @@ fn the_left_sigma_matches_the_dense_scripts() {
     let (staging, landing) = {
         let mut dealt = density.deal_ladder(1, &mut lad);
         (density.run_ladder_share(
-            (0, 1),
-            &held,
-            &ring,
-            staging,
-            landing,
-            &at_t[3],
-            &d_t2,
-            &d_l2,
+            Share {
+                k: 0,
+                n_gpus: 1,
+                gpu: &held,
+                ring: &ring,
+            },
+            Pinned { staging, landing },
+            LadderSources {
+                b_vv: &at_t[3],
+                t2: whole(&d_t2),
+                l2: whole(&d_l2),
+            },
             &mut scratch,
             &mut dealt[0],
         ))
@@ -220,18 +224,22 @@ fn the_left_sigma_matches_the_dense_scripts() {
     {
         let mut dealt = density.deal_lambda(1, &mut shares);
         let ends = (density.run_lambda_share(
-            (0, 1),
-            &held,
-            &ring,
-            staging,
-            landing,
-            store,
-            &lad,
+            Share {
+                k: 0,
+                n_gpus: 1,
+                gpu: &held,
+                ring: &ring,
+            },
+            Pinned { staging, landing },
+            Sources {
+                store,
+                lad: &lad,
+                t1: whole(&d_t1),
+                t2: whole(&d_t2),
+                l1: whole(&d_l1),
+                l2: whole(&d_l2),
+            },
             &h,
-            &d_t1,
-            &d_t2,
-            &d_l1,
-            &d_l2,
             &mut scratch,
             &mut dealt[0],
         ))

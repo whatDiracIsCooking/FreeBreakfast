@@ -44,13 +44,14 @@
     reason = "a test builds its inputs on the plain heap and reads its result back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use fb_cc::ccsd::density::DensityPhase;
+use fb_cc::ccsd::density::{DensityPhase, LadderSources, LadderTerm, Sources};
 use fb_cc::ccsd::hessian::density::Tangent;
 use fb_cc::ccsd::relaxation::separable;
+use fb_cc::ccsd::{Pinned, Share};
 use fb_core::testing::fd::extrapolated;
 use fb_core::testing::{Seeded, relative_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Ledger};
-use fb_core_gpu::device::{ForkStream, GpuResources, Stream, part};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Stream, part};
 use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::testing::ledger;
 
@@ -277,17 +278,21 @@ fn run(
             let ring = ForkStream::new(0);
             let ends = match phase {
                 Ok(p) => p.run_share(
-                    (k, gpus),
-                    held,
-                    &ring,
-                    staging,
-                    landing,
-                    store,
-                    lad,
-                    &up[0],
-                    &up[1],
-                    &up[2],
-                    &up[3],
+                    Share {
+                        k,
+                        n_gpus: gpus,
+                        gpu: held,
+                        ring: &ring,
+                    },
+                    Pinned { staging, landing },
+                    Sources {
+                        store,
+                        lad,
+                        t1: part(&up[0], 0, up[0].len()),
+                        t2: part(&up[1], 0, up[1].len()),
+                        l1: part(&up[2], 0, up[2].len()),
+                        l2: part(&up[3], 0, up[3].len()),
+                    },
                     &mut scratch,
                     d,
                     &mut tasks,
@@ -375,27 +380,38 @@ fn ladder(
             let ring = ForkStream::new(0);
             let ends = match x {
                 None => phase.run_ladder_share(
-                    (k, gpus),
-                    held,
-                    &ring,
-                    staging,
-                    landing,
-                    b_vv,
-                    &up[0],
-                    &up[1],
+                    Share {
+                        k,
+                        n_gpus: gpus,
+                        gpu: held,
+                        ring: &ring,
+                    },
+                    Pinned { staging, landing },
+                    LadderSources {
+                        b_vv,
+                        t2: part(&up[0], 0, up[0].len()),
+                        l2: part(&up[1], 0, up[1].len()),
+                    },
                     &mut scratch,
                     &mut tasks,
                 )?,
                 Some(tangent) => phase.run_ladder_x_share(
-                    (k, gpus),
-                    held,
-                    &ring,
-                    staging,
-                    landing,
-                    b_vv,
-                    tangent.map(|(b, t2x)| (b, part(&up[2], 0, t2x.len()))),
-                    &up[0],
-                    &up[1],
+                    Share {
+                        k,
+                        n_gpus: gpus,
+                        gpu: held,
+                        ring: &ring,
+                    },
+                    Pinned { staging, landing },
+                    LadderSources {
+                        b_vv,
+                        t2: part(&up[0], 0, up[0].len()),
+                        l2: part(&up[1], 0, up[1].len()),
+                    },
+                    tangent.map(|(b, t2x)| LadderTerm {
+                        b_vv: b,
+                        t2: part(&up[2], 0, t2x.len()),
+                    }),
                     &mut scratch,
                     &mut tasks,
                 )?,

@@ -43,6 +43,7 @@ use fb_recipes::diis::Diis;
 
 use super::Operands;
 use super::cut::{Gpu0, OnGpu, Phases, Work};
+use crate::ccsd::density::{LadderSources, Sources};
 use crate::ccsd::iteration::{
     Cut, UP_F_OO, UP_F_OV, UP_F_VV, UP_OO, UP_OV, UP_VO, everywhere, home, up_at,
 };
@@ -391,18 +392,17 @@ impl Context<'_> {
         let len2 = self.cut.l2();
         let (t2, l2d) = (part(&on.amps, 0, len2), part(&on.lam, 0, len2));
         let stage = scope!("density");
-        let (staging, landing) = (p.density).run_ladder_share(
-            (gpu.gpu(), share.n_gpus),
-            gpu,
-            ring,
+        let pinned = Pinned {
             staging,
-            home(&mut on.h_land)?,
-            vv,
-            &t2,
-            &l2d,
-            &mut on.phases,
-            rows,
-        )?;
+            landing: home(&mut on.h_land)?,
+        };
+        let from = LadderSources {
+            b_vv: vv,
+            t2,
+            l2: l2d,
+        };
+        let (staging, landing) =
+            (p.density).run_ladder_share(*share, pinned, from, &mut on.phases, rows)?;
         (on.h_stage, on.h_land) = (Some(staging), Some(landing));
         stage.end([gpu.stream(), ring.stream()])
     }
@@ -431,22 +431,26 @@ impl Context<'_> {
             let stage = scope!("lambda1");
             let (t2, t1) = (part(&on.amps, 0, len2), part(&on.amps, len2, ov));
             let (l2d, l1d) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
-            let (staging, landing) = (p.density).run_lambda_share(
-                (k, n),
+            let share = Share {
+                k,
+                n_gpus: n,
                 gpu,
                 ring,
-                home(&mut on.h_stage)?,
-                home(&mut on.h_land)?,
-                self.store,
+            };
+            let pinned = Pinned {
+                staging: home(&mut on.h_stage)?,
+                landing: home(&mut on.h_land)?,
+            };
+            let from = Sources {
+                store: self.store,
                 lad,
-                h,
-                &t1,
-                &t2,
-                &l1d,
-                &l2d,
-                &mut on.phases,
-                &mut tasks,
-            )?;
+                t1,
+                t2,
+                l1: l1d,
+                l2: l2d,
+            };
+            let (staging, landing) =
+                (p.density).run_lambda_share(share, pinned, from, h, &mut on.phases, &mut tasks)?;
             (on.h_stage, on.h_land) = (Some(staging), Some(landing));
             stage.end([gpu.stream(), ring.stream()])
         })?;

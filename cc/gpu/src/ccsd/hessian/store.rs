@@ -38,13 +38,13 @@ use fb_core_gpu::device::{ForkStream, GpuResources, part, part_mut};
 use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::turn_read;
 
-use crate::ccsd::Share;
-use crate::ccsd::density::DensityPhase;
+use crate::ccsd::density::{DensityPhase, LadderSources, LadderTerm, Sources};
 use crate::ccsd::dress::{Dressed, Ends, Undressed};
 use crate::ccsd::hessian::density::Tangent;
 use crate::ccsd::hessian::dress::FirstOrderDress;
 use crate::ccsd::iteration::{Cut, home};
 use crate::ccsd::relaxation::separable;
+use crate::ccsd::{Pinned, Share};
 
 /// gpu0, where D^(x) lands.
 const GPU0: usize = 0;
@@ -331,14 +331,21 @@ pub fn start(
         .collect();
     fan_out(items, |(((gpu, ring), on), mut rows)| {
         let (staging, landing) = (p.density).run_ladder_share(
-            (gpu.gpu(), n),
-            gpu,
-            ring,
-            home(&mut on.h_stage)?,
-            home(&mut on.h_land)?,
-            b_vv,
-            &part(&on.amps, 0, len2),
-            &part(&on.lam, 0, len2),
+            Share {
+                k: gpu.gpu(),
+                n_gpus: n,
+                gpu,
+                ring,
+            },
+            Pinned {
+                staging: home(&mut on.h_stage)?,
+                landing: home(&mut on.h_land)?,
+            },
+            LadderSources {
+                b_vv,
+                t2: part(&on.amps, 0, len2),
+                l2: part(&on.lam, 0, len2),
+            },
             &mut on.phases,
             &mut rows,
         )?;
@@ -423,15 +430,25 @@ impl Devices<'_, '_, '_, '_> {
             .collect();
         fan_out(items, |(((gpu, ring), on), mut rows)| {
             let (staging, landing) = (p.density).run_ladder_x_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
-                home(&mut on.h_stage)?,
-                home(&mut on.h_land)?,
-                b_vv_x,
-                Some((b_vv, part(&on.amps_x, 0, len2))),
-                &part(&on.amps, 0, len2),
-                &part(&on.lam, 0, len2),
+                Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring,
+                },
+                Pinned {
+                    staging: home(&mut on.h_stage)?,
+                    landing: home(&mut on.h_land)?,
+                },
+                LadderSources {
+                    b_vv: b_vv_x,
+                    t2: part(&on.amps, 0, len2),
+                    l2: part(&on.lam, 0, len2),
+                },
+                Some(LadderTerm {
+                    b_vv,
+                    t2: part(&on.amps_x, 0, len2),
+                }),
                 &mut on.phases,
                 &mut rows,
             )?;
@@ -543,15 +560,22 @@ impl Devices<'_, '_, '_, '_> {
             .collect();
         fan_out(items, |(((gpu, ring), on), mut rows)| {
             let (staging, landing) = (p.density).run_ladder_x_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
-                home(&mut on.h_stage)?,
-                home(&mut on.h_land)?,
-                b_vv_x,
+                Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring,
+                },
+                Pinned {
+                    staging: home(&mut on.h_stage)?,
+                    landing: home(&mut on.h_land)?,
+                },
+                LadderSources {
+                    b_vv: b_vv_x,
+                    t2: part(&on.amps, 0, len2),
+                    l2: part(&on.lam, 0, len2),
+                },
                 None,
-                &part(&on.amps, 0, len2),
-                &part(&on.lam, 0, len2),
                 &mut on.phases,
                 &mut rows,
             )?;
@@ -583,17 +607,24 @@ impl Devices<'_, '_, '_, '_> {
             let (t2, t1) = (part(&on.amps, 0, len2), part(&on.amps, len2, ov));
             let (l2, l1) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
             let (staging, landing) = (p.density).run_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
-                home(&mut on.h_stage)?,
-                home(&mut on.h_land)?,
-                first,
-                lad_x,
-                &t1,
-                &t2,
-                &l1,
-                &l2,
+                Share {
+                    k: gpu.gpu(),
+                    n_gpus: n,
+                    gpu,
+                    ring,
+                },
+                Pinned {
+                    staging: home(&mut on.h_stage)?,
+                    landing: home(&mut on.h_land)?,
+                },
+                Sources {
+                    store: first,
+                    lad: lad_x,
+                    t1,
+                    t2,
+                    l1,
+                    l2,
+                },
                 &mut on.phases,
                 None,
                 &mut tasks,

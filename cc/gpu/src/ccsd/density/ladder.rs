@@ -11,21 +11,33 @@ use contracts::debug_requires;
 use fb_core::error_handling::Result;
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, Ring,
-    part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, Ring, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 use fb_recipes::einsum::Block;
 
 use super::DensityPhase;
-use super::ops::{At, L2, Op, Pinned, Share, Span, T2, download, exec, scratch_len, slot};
+use super::ops::{At, L2, Op, Span, T2, download, exec, scratch_len, slot};
+use crate::ccsd::{Pinned, Share};
 
-/// One term of the ladder's share: a host `B̃_vv` and the device `t2` its M
-/// contracts.
+/// One term of the ladder's share: a `B̃_vv` and the `t2` its M contracts.
 #[derive(Clone, Copy)]
-struct Term<'a> {
-    b_vv: &'a [f64],
-    t2: Part<'a, f64>,
+pub struct LadderTerm<'a> {
+    /// `B̃_vv` on the host, `B̃_Q,ac` at `Q + n_aux (c + n_vir a)`.
+    pub b_vv: &'a [f64],
+    /// `t2` on the device, `n_act × n_act × n_vir × n_vir` row-major.
+    pub t2: Part<'a, f64>,
+}
+
+/// What a share of the ladder's part reads: its term and λ2.
+#[derive(Clone, Copy)]
+pub struct LadderSources<'a> {
+    /// `B̃_vv` on the host, `B̃_Q,ac` at `Q + n_aux (c + n_vir a)`.
+    pub b_vv: &'a [f64],
+    /// `t2` on the device, `n_act × n_act × n_vir × n_vir` row-major.
+    pub t2: Part<'a, f64>,
+    /// λ2 on the device, in `t2`'s layout.
+    pub l2: Part<'a, f64>,
 }
 
 impl DensityPhase {
@@ -94,21 +106,21 @@ impl DensityPhase {
         Self::deal_by(n, lad, self.row_blocks().map(|block| block.count * run))
     }
 
-    /// Enqueue one GPU's share of the ladder's part on `gpu`'s stream and
-    /// bring its rows down: `share` is `(k, n)`, GPU `k` of `n`, its tasks
-    /// the row blocks `p ≡ k (mod n)`, and `tasks` their host ends as
+    /// Enqueue `share` of the ladder's part on its GPU's stream and bring its
+    /// rows down.
+    ///
+    /// Its tasks are the row blocks `p ≡ share.k (mod share.n_gpus)`, and
+    /// `tasks` their host ends as
     /// [`deal_ladder`](DensityPhase::deal_ladder) cut them. A share with no
     /// task does nothing.
     ///
-    /// `b_vv` is `B̃_vv` on the host in its layout, `B̃_Q,ac` at
-    /// `Q + n_aux (c + n_vir a)` ([`LadderPhase::run_share`]'s); `t2` and
-    /// `l2` are `t2` and λ2 on the device, `n_act × n_act × n_vir × n_vir`
-    /// row-major. `scratch` is [`device_len`](DensityPhase::device_len)
-    /// doubles, `staging` and `landing`
+    /// `from.b_vv` is in [`LadderPhase::run_share`]'s layout.
+    /// `scratch` is [`device_len`](DensityPhase::device_len)
+    /// doubles, `pinned`'s staging and landing
     /// [`staging_len`](DensityPhase::staging_len) and
     /// [`landing_len`](DensityPhase::landing_len); none's contents are
     /// read, and both pinned buffers are handed back, staging first. The
-    /// rings are [`LadderPhase::run_share`]'s, on `ring`.
+    /// rings are [`LadderPhase::run_share`]'s, on the share's ring.
     ///
     /// [`LadderPhase::run_share`]: crate::ccsd::ladder::LadderPhase::run_share
     ///
@@ -116,36 +128,27 @@ impl DensityPhase {
     /// An enqueue's failure, or a fault a wait on a pinned buffer's copy
     /// surfaces; the buffer is then leaked, since a copy of it may still
     /// run.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(b_vv.len(), self.n_aux * self.n_vir * self.n_vir),
+        eq!(from.b_vv.len(), self.n_aux * self.n_vir * self.n_vir),
         "B_vv is n_aux × n_vir × n_vir"
     )]
     #[debug_requires(
-        eq!(t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
-            && eq!(l2.len(), t2.len()),
+        eq!(from.t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
+            && eq!(from.l2.len(), from.t2.len()),
         "t2 and λ2 are n_act × n_act × n_vir × n_vir"
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), HostSlice::len(&staging))
-            && le!(self.landing_len(), HostSlice::len(&landing)),
+            && le!(self.staging_len(), HostSlice::len(&pinned.staging))
+            && le!(self.landing_len(), HostSlice::len(&pinned.landing)),
         "the scratch, the staging and the landing hold what the phase declared"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_ladder_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: S,
-        landing: L,
-        b_vv: &[f64],
-        t2: &impl DeviceSlice<f64>,
-        l2: &impl DeviceSlice<f64>,
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
+        from: LadderSources<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
     ) -> Result<(S, L)>
@@ -153,25 +156,11 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let terms = [Term {
-            b_vv,
-            t2: part(t2, 0, t2.len()),
+        let terms = [LadderTerm {
+            b_vv: from.b_vv,
+            t2: from.t2,
         }];
-        let l2 = part(l2, 0, l2.len());
-        let share = Share {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
-        };
-        self.ladder_terms(
-            share,
-            Pinned { staging, landing },
-            &terms,
-            l2,
-            scratch,
-            tasks,
-        )
+        self.ladder_terms(share, pinned, &terms, from.l2, scratch, tasks)
     }
 
     /// Enqueue one GPU's share of the ladder's first-order part on `gpu`'s
@@ -182,55 +171,46 @@ impl DensityPhase {
     /// Γ̃3^(x)_Q,ac = 2 Σ_bd M^(x)_abcd B̃_Q,bd + 2 Σ_bd M_abcd B̃^(x)_Q,bd        M^(x)_abcd = Σ_ij λ_ij^ab t^x_ij^cd
     /// ```
     ///
-    /// `b_vv_x` is the first-order `B̃^(x)_vv` and `tangent` the first
-    /// term's `B̃_vv` and `t2^x` on the device, both in
+    /// `from.b_vv` is the first-order `B̃^(x)_vv` and `tangent` the first
+    /// term's `B̃_vv` and `t2^x`, both in
     /// [`run_ladder_share`](DensityPhase::run_ladder_share)'s layouts, the
     /// rest its. With `tangent` none the part is the second term alone, M
     /// against a first-order vv block at `t2^x = 0`. A row block's terms
     /// add in order, the first's blocks B ascending, then the second's,
     /// each block streamed through the staging; with `tangent` none the
     /// run is [`run_ladder_share`](DensityPhase::run_ladder_share)'s at
-    /// `b_vv_x`.
+    /// `B̃^(x)_vv`.
     ///
     /// # Errors
     /// [`run_ladder_share`](DensityPhase::run_ladder_share)'s.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(b_vv_x.len(), self.n_aux * self.n_vir * self.n_vir),
+        eq!(from.b_vv.len(), self.n_aux * self.n_vir * self.n_vir),
         "B̃^(x)_vv is n_aux × n_vir × n_vir"
     )]
     #[debug_requires(
-        tangent.is_none_or(|(b_vv, t2x)| {
-            b_vv.len() == self.n_aux * self.n_vir * self.n_vir && t2x.len() == t2.len()
+        tangent.is_none_or(|x| {
+            x.b_vv.len() == self.n_aux * self.n_vir * self.n_vir && x.t2.len() == from.t2.len()
         }),
         "B̃_vv is n_aux × n_vir × n_vir and t2^x t2's length"
     )]
     #[debug_requires(
-        eq!(t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
-            && eq!(l2.len(), t2.len()),
+        eq!(from.t2.len(), self.n_act * self.n_act * self.n_vir * self.n_vir)
+            && eq!(from.l2.len(), from.t2.len()),
         "t2 and λ2 are n_act × n_act × n_vir × n_vir"
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), HostSlice::len(&staging))
-            && le!(self.landing_len(), HostSlice::len(&landing)),
+            && le!(self.staging_len(), HostSlice::len(&pinned.staging))
+            && le!(self.landing_len(), HostSlice::len(&pinned.landing)),
         "the scratch, the staging and the landing hold what the phase declared"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_ladder_x_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: S,
-        landing: L,
-        b_vv_x: &[f64],
-        tangent: Option<(&[f64], Part<'_, f64>)>,
-        t2: &impl DeviceSlice<f64>,
-        l2: &impl DeviceSlice<f64>,
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
+        from: LadderSources<'_>,
+        tangent: Option<LadderTerm<'_>>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
     ) -> Result<(S, L)>
@@ -238,24 +218,16 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let second = Term {
-            b_vv: b_vv_x,
-            t2: part(t2, 0, t2.len()),
-        };
-        let l2 = part(l2, 0, l2.len());
-        let buffers = Pinned { staging, landing };
-        let share = Share {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
+        let second = LadderTerm {
+            b_vv: from.b_vv,
+            t2: from.t2,
         };
         match tangent {
-            Some((b_vv, t2)) => {
-                let terms = [Term { b_vv, t2 }, second];
-                self.ladder_terms(share, buffers, &terms, l2, scratch, tasks)
+            Some(first) => {
+                let terms = [first, second];
+                self.ladder_terms(share, pinned, &terms, from.l2, scratch, tasks)
             }
-            None => self.ladder_terms(share, buffers, &[second], l2, scratch, tasks),
+            None => self.ladder_terms(share, pinned, &[second], from.l2, scratch, tasks),
         }
     }
 
@@ -267,7 +239,7 @@ impl DensityPhase {
         &self,
         share: Share<'_>,
         pinned: Pinned<S, L>,
-        terms: &[Term<'_>],
+        terms: &[LadderTerm<'_>],
         l2: Part<'_, f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
@@ -303,7 +275,7 @@ impl DensityPhase {
             .enumerate()
             .filter(|(p, _)| p % n_gpus == k);
         for (at, (_, rows)) in mine.enumerate() {
-            for (term, &Term { b_vv, t2 }) in terms.iter().enumerate() {
+            for (term, &LadderTerm { b_vv, t2 }) in terms.iter().enumerate() {
                 let inputs = [part(&t2, 0, 0), t2, part(&l2, 0, 0), l2];
                 for cols in self.row_blocks() {
                     let (b0, wb) = (cols.first, cols.count);
