@@ -13,7 +13,9 @@ use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part};
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
 
-use super::plan::{Plan, batch_layout, store_copy_lens, store_scratch};
+use super::plan::{
+    Bases, Columns, Plan, Stores, Widths, batch_layout, store_copy_lens, store_scratch,
+};
 use super::second_pass::{Kernel, three_center};
 use super::tenants::{StoreOnGpu, copies_of, copy_parts};
 use super::{Carved, CoulombPair, MAX_DENSITIES, ResidentScratch, SplitSlab, Store};
@@ -118,8 +120,18 @@ impl EriManager {
         n_gpus: usize,
     ) -> (usize, usize) {
         let kept: Vec<usize> = dims.classes.iter().map(|c| c.n_pair).collect();
-        let copies = store_copy_lens(dims.n_ao, (n_occ, k), pairs, n_gpus);
-        let l = batch_layout(dims, aux, &kept, (&[(n_occ, k)], &copies, 1), (1, 1));
+        let shape = Columns {
+            left: n_occ,
+            right: k,
+        };
+        let copies = store_copy_lens(dims.n_ao, shape, pairs, n_gpus);
+        let stores = Stores {
+            shapes: &[(n_occ, k)],
+            copies: &copies,
+            n_gpus,
+            dens: 1,
+        };
+        let l = batch_layout(dims, aux, &kept, stores, Widths { staged: 1, wide: 1 });
         (l.r.bytes(), l.p.bytes())
     }
 
@@ -346,7 +358,11 @@ impl EriManager {
             let most = (n_dens - done).min(MAX_DENSITIES);
             let Some(p) = (1..=most).rev().find_map(|dens| {
                 let shapes = [shape; MAX_DENSITIES];
-                let copies = store_copy_lens(d.n_ao, shape, coulomb.len(), n_gpus);
+                let columns = Columns {
+                    left: shape.0,
+                    right: shape.1,
+                };
+                let copies = store_copy_lens(d.n_ao, columns, coulomb.len(), n_gpus);
                 self.cut(
                     d,
                     bases,
@@ -616,7 +632,8 @@ fn store_tenants<'c, 's>(
         *carved = Carved::Store(fan_out(
             gpus.iter_mut().collect(),
             |gpu: &mut &mut GpuResources| {
-                StoreOnGpu::carve(d, (basis, aux), threshold, gpu, lease, past, pairs)
+                let bases = Bases { basis, aux };
+                StoreOnGpu::carve(d, bases, threshold, gpu, lease, past, pairs)
             },
         )?);
     }

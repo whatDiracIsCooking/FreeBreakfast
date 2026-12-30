@@ -21,7 +21,7 @@ use fb_core_gpu::scope;
 use fb_integrals_sys::{GatherTables, gather_tables, packed_gather};
 
 use super::fit::{Columns, fit, trace_of};
-use super::plan::{Plan, copy_lens, square};
+use super::plan::{Bases, Plan, copy_lens, square};
 use super::second_pass::{Kernel, three_center};
 use super::tenants::{Inputs, OnGpu, copies_of, copy_out, inputs};
 use super::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch, Store, stores_of};
@@ -230,6 +230,10 @@ impl EriManager {
         // The records on every GPU, and the accumulators zeroed.
         let threshold = self.threshold;
         let mut ons = fan_out(gpus.iter_mut().collect(), |gpu: &mut &mut GpuResources| {
+            let bases = Bases {
+                basis: bases.0,
+                aux: bases.1,
+            };
             OnGpu::form(d, bases, threshold, gpu, scratch)
         })?;
         let ks: Vec<usize> = exchange.iter().map(|f| f.1).collect();

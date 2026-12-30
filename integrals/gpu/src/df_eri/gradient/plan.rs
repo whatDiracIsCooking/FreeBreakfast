@@ -20,6 +20,62 @@ use crate::df_eri::split::{histogram, sub_cells};
 use crate::df_eri::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, for_each_pair};
 use crate::records::{BraRecords, class_of};
 
+/// The orbital basis and the aux basis of a pass.
+#[derive(Clone, Copy)]
+pub(in crate::df_eri) struct Bases<'a> {
+    pub(in crate::df_eri) basis: &'a BasisSet,
+    pub(in crate::df_eri) aux: &'a BasisSet,
+}
+
+/// A count for each of a pass's two kinds of aux batch: the batches'
+/// widths in rows of B, or the most rows of a batch at those widths.
+#[derive(Clone, Copy)]
+pub(super) struct Widths {
+    /// Of a batch that streams rows of B from its host copy, the rows its
+    /// packed staging holds.
+    pub(super) staged: usize,
+    /// Of a batch that streams none, never fewer.
+    pub(super) wide: usize,
+}
+
+/// What a row of a batch takes of the ERI buffer past its staging.
+#[derive(Clone, Copy)]
+struct Row {
+    /// Its elements over every store, a factor's `k²` occupied pairs or
+    /// a caller's store's `n_occ k`.
+    pairs: usize,
+    /// The widest left factor's columns: Y is a row's `n_ao` by them.
+    kmax: usize,
+    /// The densities a batch's Γ holds.
+    dens: usize,
+}
+
+/// The stores a pass's batches hold rows of.
+#[derive(Clone, Copy)]
+pub(super) struct Stores<'a> {
+    /// Each store's left and right columns, a factor's `(k, k)`.
+    pub(super) shapes: &'a [(usize, usize)],
+    /// The lengths a GPU past gpu0 holds copies of, none on one GPU.
+    pub(super) copies: &'a [usize],
+    pub(super) n_gpus: usize,
+    /// The densities a launch takes, each its own Γ.
+    pub(super) dens: usize,
+}
+
+/// Bytes of one GPU's ERI buffer and of its pinned staging.
+#[derive(Clone, Copy)]
+pub(super) struct Space {
+    pub(super) buffer: usize,
+    pub(super) pinned: usize,
+}
+
+/// A caller's store's left and right columns, `n_occ` and `k`.
+#[derive(Clone, Copy)]
+pub(super) struct Columns {
+    pub(super) left: usize,
+    pub(super) right: usize,
+}
+
 /// The pass's resident scratch on gpu0, in the caller's lease: the
 /// records the build's scratch holds (`scratch_layout`), then the fit's
 /// whole-aux arrays and the accumulators, each with its host end.
@@ -170,22 +226,21 @@ pub(in crate::df_eri) struct GradientLayout {
     pub(super) h_copy: Option<usize>,
 }
 
-/// The layout at `staged` rows of B's packed staging and batches of
-/// `rows` rows, `staged` at most `rows`, with `pairs` elements a row over
-/// every store (a factor's `k²` occupied pairs, a caller's store's
-/// `n_occ k`), the widest left factor `k` (Y is a row's `n_ao` by its
-/// store's left columns), a launch's `cells` cells; with `copies` the
-/// lengths of each density and factor on a GPU past gpu0, empty on one
-/// GPU. A row of a batch takes `n_ao² + n_ao k + pairs` doubles of the
-/// buffer and `pairs` of its staging, and a staged row `n_col` more of
-/// each.
+/// The layout at `rows.staged` rows of B's packed staging and batches of
+/// `rows.wide` rows, never fewer, each row taking `row` of the buffer, a
+/// launch's `cells` cells; with `copies` the lengths of each density and
+/// factor on a GPU past gpu0, empty on one GPU. A row of a batch takes
+/// `n_ao² + n_ao k + pairs` doubles of the buffer and `pairs` of its
+/// staging, and a staged row `n_col` more of each.
 fn gradient_layout(
     d: &EriDims,
-    (staged, rows): (usize, usize),
-    (pairs, k, dens): (usize, usize, usize),
+    rows: Widths,
+    row: Row,
     cells: usize,
     copies: &[usize],
 ) -> GradientLayout {
+    let (staged, rows) = (rows.staged, rows.wide);
+    let (pairs, k, dens) = (row.pairs, row.kmax, row.dens);
     let (n2, n_col, q) = (d.n_ao * d.n_ao, d.n_col, d.n_aux);
     let (mut r, mut p) = (Regions::default(), Regions::default());
     GradientLayout {
@@ -269,42 +324,49 @@ pub(super) fn batch_rows(aux: &BasisSet, w: usize) -> usize {
         .unwrap_or(0)
 }
 
-/// Whether a gradient pass's batches at a width of `w` rows, the staging
-/// for B's rows at a width of `staged`, fit an ERI buffer of `buf` bytes
-/// and a pinned staging of `pinned`, with `kept` the kept pairs of each
-/// class, stores of `shapes` left and right columns, `copies` the
-/// lengths a GPU past gpu0 holds copies of and `dens` the densities a
-/// launch takes, each its own Γ.
+/// Whether a gradient pass's batches at a width of `widths.wide` rows,
+/// the staging for B's rows at a width of `widths.staged`, fit `room`,
+/// with `kept` the kept pairs of each class, over `stores`.
 fn batch_fits(
     d: &EriDims,
     aux: &BasisSet,
     kept: &[usize],
-    stores: (&[(usize, usize)], &[usize], usize),
-    (buf, pinned): (usize, usize),
-    (staged, w): (usize, usize),
+    stores: Stores<'_>,
+    room: Space,
+    widths: Widths,
 ) -> bool {
-    let l = batch_layout(d, aux, kept, stores, (staged, w));
-    l.r.bytes() <= buf && l.p.bytes() <= pinned
+    let l = batch_layout(d, aux, kept, stores, widths);
+    l.r.bytes() <= room.buffer && l.p.bytes() <= room.pinned
 }
 
-/// The layout of a pass's batches at a width of `w` rows and a staging
-/// for B's rows at a width of `staged`, as [`batch_fits`] asks of it.
+/// The layout of a pass's batches at a width of `widths.wide` rows and a
+/// staging for B's rows at a width of `widths.staged`, as [`batch_fits`]
+/// asks of it.
 pub(super) fn batch_layout(
     d: &EriDims,
     aux: &BasisSet,
     kept: &[usize],
-    (shapes, copies, dens): (&[(usize, usize)], &[usize], usize),
-    (staged, w): (usize, usize),
+    stores: Stores<'_>,
+    widths: Widths,
 ) -> GradientLayout {
+    let Stores {
+        shapes,
+        copies,
+        dens,
+        ..
+    } = stores;
     let pairs: usize = shapes.iter().map(|(l, k)| l * k).sum();
     let kmax = shapes.iter().map(|s| s.0).max().unwrap_or(0);
-    let cells = (aux_batches(aux, w).iter())
+    let cells = (aux_batches(aux, widths.wide).iter())
         .flat_map(|b| launches(aux, kept, b))
         .map(|l| l.2)
         .max()
         .unwrap_or(0);
-    let rows = (batch_rows(aux, staged), batch_rows(aux, w));
-    gradient_layout(d, rows, (pairs, kmax, dens), cells, copies)
+    let rows = Widths {
+        staged: batch_rows(aux, widths.staged),
+        wide: batch_rows(aux, widths.wide),
+    };
+    gradient_layout(d, rows, Row { pairs, kmax, dens }, cells, copies)
 }
 
 /// The lengths a GPU past gpu0 holds copies of on `n_gpus` GPUs, D's
@@ -330,13 +392,13 @@ pub(super) fn square(ks: &[usize]) -> Vec<(usize, usize)> {
 /// GPU.
 pub(super) fn store_copy_lens(
     n_ao: usize,
-    (n_occ, k): (usize, usize),
+    shape: Columns,
     pairs: usize,
     n_gpus: usize,
 ) -> Vec<usize> {
     if n_gpus > 1 {
         (std::iter::repeat_n(n_ao * n_ao, pairs))
-            .chain([n_ao * n_occ, n_ao * k])
+            .chain([n_ao * shape.left, n_ao * shape.right])
             .collect()
     } else {
         Vec::new()
@@ -372,6 +434,38 @@ pub(super) fn store_scratch(
         h_d,
         h_g,
     }
+}
+
+/// Each class's kept pairs, from gpu0's records `bra`: record range,
+/// spherical offsets, atoms. Every GPU screens every pair alike.
+fn kept_with_atoms(d: &EriDims, basis: &BasisSet, bra: &BraRecords<'_>) -> Vec<Vec<[i32; 6]>> {
+    let atom_of = shell_atoms(basis);
+    let mut kept: Vec<Vec<[i32; 6]>> = d.classes.iter().map(|_| Vec::new()).collect();
+    let mut filled_c: Vec<usize> = d.classes.iter().map(|_| 0).collect();
+    for_each_pair(basis, |la, lb, bra_s, ket_s| {
+        let c = class_of(&d.classes, la, lb);
+        let (k, first) = (filled_c[c], bra.first_pair[c]);
+        filled_c[c] += 1;
+        if bra.kept[first + k] {
+            #[expect(
+                clippy::cast_possible_wrap,
+                reason = "BraRecords::form's check: an AO's offset is below the basis's functions, an i32"
+            )]
+            let (off_a, off_b) = (
+                basis.ao_offset_sphe(bra_s) as i32,
+                basis.ao_offset_sphe(ket_s) as i32,
+            );
+            kept[c].push([
+                bra.prefix[first + c + k],
+                bra.prefix[first + c + k + 1],
+                off_a,
+                off_b,
+                atom_of[bra_s as usize],
+                atom_of[ket_s as usize],
+            ]);
+        }
+    });
+    kept
 }
 
 impl EriManager {
@@ -470,22 +564,23 @@ impl EriManager {
             jk_layout(d, &sized(d, densities), jk_width, ring, false),
         );
         let kept: Vec<usize> = d.classes.iter().map(|c| c.n_pair).collect();
-        batch_fits(
-            d,
-            aux,
-            &kept,
-            (&square(ks), &copy_lens(d.n_ao, ks, n_gpus), 1),
-            (
-                pair.r.bytes().max(jk.r.bytes()),
-                pair.p.bytes().max(jk.p.bytes()),
-            ),
-            (1, 1),
-        )
+        let stores = Stores {
+            shapes: &square(ks),
+            copies: &copy_lens(d.n_ao, ks, n_gpus),
+            n_gpus,
+            dens: 1,
+        };
+        let room = Space {
+            buffer: pair.r.bytes().max(jk.r.bytes()),
+            pinned: pair.p.bytes().max(jk.p.bytes()),
+        };
+        let one = Widths { staged: 1, wide: 1 };
+        batch_fits(d, aux, &kept, stores, room, one)
     }
 
-    /// The aux batch widths of a three-center pass on `n_gpus` GPUs, in
-    /// rows of B, `(staged, width)`; `None` when no batch of one aux shell
-    /// fits.
+    /// The aux batch widths of a three-center pass on `stores.n_gpus`
+    /// GPUs, in rows of B; `None` when no batch of one aux shell fits
+    /// `room`.
     ///
     /// - `staged`, the width of a batch that streams rows of B: the widest
     ///   whose batch, every row of it staged, fits the ERI buffer and its
@@ -493,7 +588,7 @@ impl EriManager {
     ///   The cap is the staging's: a J/K call's width is the widest whose
     ///   packed rows one pinned buffer of `PASS_STAGING_BYTES` holds, and a
     ///   batch's streamed rows go up through as many bytes.
-    /// - `width`, the width of a batch that streams none (pass two's,
+    /// - `wide`, the width of a batch that streams none (pass two's,
     ///   which reads no B, and pass one's on a GPU whose whole share is
     ///   resident): with `past_jk`, the widest at or past `staged` that
     ///   fits beside the staging of `staged` rows, never past a GPU's
@@ -503,25 +598,28 @@ impl EriManager {
         d: &EriDims,
         aux: &BasisSet,
         kept: &[usize],
-        (shapes, copies, n_gpus, dens): (&[(usize, usize)], &[usize], usize, usize),
-        (buf, pinned): (usize, usize),
+        stores: Stores<'_>,
+        room: Space,
         past_jk: bool,
-    ) -> Option<(usize, usize)> {
-        let fits = |w| batch_fits(d, aux, kept, (shapes, copies, dens), (buf, pinned), w);
-        let index = i32::MAX as usize / (d.n_ao * d.n_ao * dens).max(1);
-        let staged = widest_in(1, self.jk_width.min(index).max(1), |w| fits((w, w))).unwrap_or(1);
-        if !fits((staged, staged)) {
+    ) -> Option<Widths> {
+        let fits = |staged, wide| batch_fits(d, aux, kept, stores, room, Widths { staged, wide });
+        let index = i32::MAX as usize / (d.n_ao * d.n_ao * stores.dens).max(1);
+        let staged = widest_in(1, self.jk_width.min(index).max(1), |w| fits(w, w)).unwrap_or(1);
+        if !fits(staged, staged) {
             return None;
         }
         if !past_jk {
-            return Some((staged, staged));
+            return Some(Widths {
+                staged,
+                wide: staged,
+            });
         }
-        let longest = share(d.n_aux, 0, n_gpus.max(1)).len();
+        let longest = share(d.n_aux, 0, stores.n_gpus.max(1)).len();
         let most = longest.min(index).max(staged);
-        Some((
+        Some(Widths {
             staged,
-            widest_in(staged, most, |w| fits((staged, w))).unwrap_or(staged),
-        ))
+            wide: widest_in(staged, most, |w| fits(staged, w)).unwrap_or(staged),
+        })
     }
 
     /// The cut of the Hessian's explicit pass on `n_gpus` GPUs, from
@@ -541,7 +639,11 @@ impl EriManager {
         room: (usize, usize),
         split: bool,
     ) -> Option<Plan<'p>> {
-        let copies = store_copy_lens(d.n_ao, shape, pairs, n_gpus);
+        let columns = Columns {
+            left: shape.0,
+            right: shape.1,
+        };
+        let copies = store_copy_lens(d.n_ao, columns, pairs, n_gpus);
         self.cut(
             d,
             bases,
@@ -567,38 +669,22 @@ impl EriManager {
         (split, past_jk): (bool, bool),
     ) -> Option<Plan<'p>> {
         let (basis, aux) = bases;
-        // Each class's kept pairs, from gpu0's records: record range,
-        // spherical offsets, atoms. Every GPU screens every pair alike.
-        let atom_of = shell_atoms(basis);
-        let mut kept: Vec<Vec<[i32; 6]>> = d.classes.iter().map(|_| Vec::new()).collect();
-        let mut filled_c: Vec<usize> = d.classes.iter().map(|_| 0).collect();
-        for_each_pair(basis, |la, lb, bra_s, ket_s| {
-            let c = class_of(&d.classes, la, lb);
-            let (k, first) = (filled_c[c], bra.first_pair[c]);
-            filled_c[c] += 1;
-            if bra.kept[first + k] {
-                #[expect(
-                    clippy::cast_possible_wrap,
-                    reason = "BraRecords::form's check: an AO's offset is below the basis's functions, an i32"
-                )]
-                let (off_a, off_b) = (
-                    basis.ao_offset_sphe(bra_s) as i32,
-                    basis.ao_offset_sphe(ket_s) as i32,
-                );
-                kept[c].push([
-                    bra.prefix[first + c + k],
-                    bra.prefix[first + c + k + 1],
-                    off_a,
-                    off_b,
-                    atom_of[bra_s as usize],
-                    atom_of[ket_s as usize],
-                ]);
-            }
-        });
-
+        let kept = kept_with_atoms(d, basis, bra);
         let n_kept: Vec<usize> = kept.iter().map(Vec::len).collect();
-        let stores = (shapes, &copies[..], n_gpus, dens);
-        let (staged, width) = self.gradient_batch_width(d, aux, &n_kept, stores, room, past_jk)?;
+        let stores = Stores {
+            shapes,
+            copies: &copies,
+            n_gpus,
+            dens,
+        };
+        let space = Space {
+            buffer: room.0,
+            pinned: room.1,
+        };
+        let Widths {
+            staged,
+            wide: width,
+        } = self.gradient_batch_width(d, aux, &n_kept, stores, space, past_jk)?;
         let batches = aux_batches(aux, width);
         let (rows_max, rows_wide) = (
             batch_rows(aux, staged).max(1),
@@ -623,13 +709,16 @@ impl EriManager {
             .max()
             .unwrap_or(0);
         let layout = |cells| {
-            gradient_layout(
-                d,
-                (rows_max, rows_wide),
-                (all_pairs, kmax, dens),
-                cells,
-                &copies,
-            )
+            let rows = Widths {
+                staged: rows_max,
+                wide: rows_wide,
+            };
+            let row = Row {
+                pairs: all_pairs,
+                kmax,
+                dens,
+            };
+            gradient_layout(d, rows, row, cells, &copies)
         };
         let slot = widest_in(cells_max, most, |cells| {
             let l = layout(cells);

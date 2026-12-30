@@ -6,7 +6,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, DeviceTenant, Lease, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part};
 
-use super::plan::{GradientLayout, gradient_scratch, store_scratch};
+use super::plan::{Bases, GradientLayout, gradient_scratch, store_scratch};
 use super::{CoulombPair, ExchangeFactor};
 #[cfg(doc)]
 use crate::df_eri::EriManager;
@@ -38,11 +38,12 @@ impl<'s> OnGpu<'s> {
     /// regions of `g`, its accumulators zeroed.
     pub(super) fn form(
         d: &EriDims,
-        (basis, aux): (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         threshold: f64,
         gpu: &GpuResources,
         scratch: &'s Lease<'_>,
     ) -> Result<Self> {
+        let Bases { basis, aux } = bases;
         let g = gpu.gpu();
         let sl = gradient_scratch(d, basis.natoms() as usize);
         let (bra, (aux_dev, aux_rec, aux_sph)) =
@@ -86,13 +87,14 @@ impl<'s> StoreOnGpu<'s> {
     /// regions of `g` past `past`, at `pairs` Coulomb pairs.
     pub(super) fn carve(
         d: &EriDims,
-        (basis, aux): (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         threshold: f64,
         gpu: &GpuResources,
         scratch: &'s Lease<'_>,
         past: (usize, usize),
         pairs: usize,
     ) -> Result<Self> {
+        let Bases { basis, aux } = bases;
         let g = gpu.gpu();
         let sl = store_scratch(d, basis.natoms() as usize, pairs, past);
         let (bra, (aux_dev, aux_rec, aux_sph)) =
