@@ -3,7 +3,7 @@
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::{DeviceSlice, PartMut, part, part_mut};
+use fb_core_gpu::device::{PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_recipes::pcg::Solver;
@@ -20,7 +20,7 @@ const PROBE_BAR: f64 = 1e-8;
 /// The probe's seed: s is the same on every run.
 const PROBE_SEED: u64 = 978;
 /// The probe column's stop: its residual at or under this over `√n`, n
-/// the pairs, of its unit s (the module's "The block solve", 2.). From
+/// the pairs, of its unit s (`block`'s "The block solve", 2.). From
 /// zero, PCG's residual is orthogonal to the space its iterate lies in,
 /// so `u_kᵀ H̃ u_k = −u_kᵀ s` and ρ_k is a Rayleigh quotient of H̃ at
 /// every iterate, at least λ_min(H̃). It comes down to λ_min only once
@@ -61,15 +61,25 @@ fn probe(into: &mut [f64]) {
     }
 }
 
-/// The probe column (the module's "The block solve", 2.), the one check
+/// Holds the probe column's tenants: −s's place, the preconditioner, u's
+/// place, s on the host over the pairs, and the reads' host end.
+pub(super) struct Column<'t, 'a> {
+    pub(super) minus: PartMut<'t, f64>,
+    pub(super) inverse: &'t DeviceScratch<'a, f64>,
+    pub(super) u: PartMut<'t, f64>,
+    pub(super) s: &'t mut [f64],
+    pub(super) h_io: &'t mut Option<PinnedScratch<'a, f64>>,
+}
+
+/// The probe column (`block`'s "The block solve", 2.), the one check
 /// of H̃'s curvature both solves run: H̃ u = −s for [`probe`]'s s over
-/// the `s.len()` pairs, by `solver` on `relaxed` from zero, preconditioned
-/// by `inverse`, to the looser of [`PROBE_RESIDUAL`] over `√n` and
-/// `tolerance`, each product's CI response at [`PROBE_RESPONSE`] or
-/// H̃'s own stop if looser, −s in `minus` and u in `u`, the reads through `h_io`;
-/// ρ = −u·s / u·u back, over `diagonal` H's over the pairs, its
-/// products said at debug and ρ left on `relaxed`; with ρ already there,
-/// that ρ back and no product.
+/// `column`'s `s.len()` pairs, by `solver` on `relaxed` from zero,
+/// preconditioned by its `inverse`, to the looser of [`PROBE_RESIDUAL`]
+/// over `√n` and `tolerance`, each product's CI response at
+/// [`PROBE_RESPONSE`] or H̃'s own stop if looser, −s in its `minus` and u in
+/// its `u`, the reads through its `h_io`; ρ = −u·s / u·u back, over
+/// `diagonal` H's over the pairs, its products said at debug and ρ left on
+/// `relaxed`; with ρ already there, that ρ back and no product.
 ///
 /// # Errors
 /// `Divergence` for a singular or saddle H̃: ρ at or under 1e-8 of max
@@ -78,20 +88,24 @@ fn probe(into: &mut [f64]) {
 /// enqueue's or a read's failure.
 ///
 /// # Panics
-/// If an earlier read through `h_io` failed, which took the host end
-/// with it.
+/// If an earlier read through `column`'s `h_io` failed, which took the
+/// host end with it.
 pub(super) fn probe_column(
     solver: &mut Solver<'_>,
     held: &mut Held<'_>,
     relaxed: &mut RelaxedHessian<'_, '_>,
-    (minus, inverse, u): (
-        &mut PartMut<'_, f64>,
-        &impl DeviceSlice<f64>,
-        &mut PartMut<'_, f64>,
-    ),
-    (diagonal, tolerance): (&[f64], f64),
-    (s, h_io): (&mut [f64], &mut Option<PinnedScratch<'_, f64>>),
+    column: Column<'_, '_>,
+    diagonal: &[f64],
+    tolerance: f64,
 ) -> Result<f64> {
+    let Column {
+        mut minus,
+        inverse,
+        mut u,
+        s,
+        h_io,
+    } = column;
+    let (minus, u) = (&mut minus, &mut u);
     let n = s.len();
     // H̃ probed once already: the same solve on the same operator.
     if let Some(rho) = relaxed.rho {

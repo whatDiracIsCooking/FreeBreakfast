@@ -111,7 +111,7 @@ use fb_recipes::LinearOperator;
 use fb_recipes::pcg::{Pcg, Solver};
 
 pub use self::block::{BlockSpans, BlockTenants, Dynamic, Lambda};
-use self::probe::{precondition, probe_column};
+use self::probe::{Column, precondition, probe_column};
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::{OP_N, as_i32};
 
@@ -269,14 +269,14 @@ impl Spans {
 
 impl Tenants<'_> {
     /// The probe column of H̃, the block solve's
-    /// ([`BlockTenants::solve`], the module's "The block solve", 2.), on
+    /// ([`BlockTenants::solve`], `block`'s "The block solve", 2.), on
     /// `relaxed` with `diagonal` H's diagonal over the pairs, to
     /// its own stop, the looser of 1e-2 / √n over the n pairs and
     /// `tolerance`, each product's CI response at 1e-8 of its right-hand
     /// side or `relaxed`'s own stop if looser, the bar's resolution:
     /// H̃ u = −s for a fixed unit s, its Rayleigh quotient
     /// `ρ = −u·s / u·u ≥ λ_min(H̃)` back, or with no product the ρ an
-    /// earlier probe on `relaxed` left (the module's "The block solve", 2.).
+    /// earlier probe on `relaxed` left (`block`'s "The block solve", 2.).
     /// A Z-vector on H̃ is [`Tenants::solve`]'s after it, the caller's to
     /// run once an H̃: a
     /// state average's saddle point has an H̃ with a negative direction
@@ -304,17 +304,20 @@ impl Tenants<'_> {
     ) -> Result<f64> {
         let n = self.count;
         precondition(held, &mut self.inverse, &mut self.h_pairs, &diagonal[..n])?;
+        let column = Column {
+            minus: part_mut(&mut self.rhs, 0, n),
+            inverse: &self.inverse,
+            u: part_mut(&mut self.step, 0, n),
+            s: &mut self.h_probe[..n],
+            h_io: &mut self.h_pairs,
+        };
         probe_column(
             &mut self.solver,
             held,
             relaxed,
-            (
-                &mut part_mut(&mut self.rhs, 0, n),
-                &self.inverse,
-                &mut part_mut(&mut self.step, 0, n),
-            ),
-            (&diagonal[..n], tolerance),
-            (&mut self.h_probe[..n], &mut self.h_pairs),
+            column,
+            &diagonal[..n],
+            tolerance,
         )
     }
 
