@@ -115,7 +115,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, LEFT, OP_N, OP_T, Part, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, part, part_mut,
 };
 
 use crate::JACOBI_MAX_ORDER;
@@ -531,19 +531,105 @@ impl Davidson {
     }
 }
 
+/// A solve's problem as its stages read it: what stops it, its
+/// preconditioner and the name its errors carry.
+#[derive(Clone, Copy)]
+struct Problem<'s> {
+    step: &'s str,
+    diagonal: Preconditioner<'s>,
+    tolerance: f64,
+    max_iterations: usize,
+    /// The bar on the lowest Ritz value, `f64::NEG_INFINITY` for none.
+    below: f64,
+    /// The pairs reported, at most the block.
+    want: usize,
+}
+
+/// The host ends a solve holds while it runs, each handed to a read and
+/// taken back from it; home in the [`Eigensolver`] between solves.
+struct Ends<'a> {
+    scalars: PinnedScratch<'a, f64>,
+    z: PinnedScratch<'a, f64>,
+    /// The flag's, where the layout has one.
+    info: Option<PinnedScratch<'a, i32>>,
+}
+
+/// What a solve's stages pass along on the host: the block's counts, the
+/// scalars' layout and the last read's copies.
+struct Turn {
+    /// The block's width, and the subspace's vectors.
+    k: usize,
+    m: usize,
+    /// The candidates gathered in T, and the new block's width.
+    c: usize,
+    b: usize,
+    /// The nonsymmetric collapse's directions, its transform waiting
+    /// after Z's k² for the next upload; 0 when none waits.
+    collapsed: usize,
+    iterations: usize,
+    /// The reported pairs above the tolerance at the last read.
+    open: usize,
+    /// The scalars' layout: the corrections' squared norms, S, the Ritz
+    /// values (the nonsymmetric solve's real parts, then their imaginary
+    /// ones) and the nonsymmetric solve's `YᵀY`; the residuals' squared
+    /// norms lead.
+    at_t: usize,
+    at_s: usize,
+    at_l: usize,
+    at_y: usize,
+    /// S, and the space [`new_block`] diagonalizes it in.
+    gram: Vec<f64>,
+    basis: Vec<f64>,
+    /// The Ritz values and, of the nonsymmetric solve, their imaginary
+    /// parts.
+    lambda: Vec<f64>,
+    eta: Vec<f64>,
+    /// The residuals' and the corrections' squared norms, and the
+    /// residuals' norms.
+    r2: Vec<f64>,
+    t2: Vec<f64>,
+    norms: Vec<f64>,
+    /// The nonsymmetric solve's `YᵀY` and its collapse's transform.
+    ritz: Vec<f64>,
+    transform: Vec<f64>,
+    /// The new block's candidates and directions, and whether they are
+    /// the residuals in the corrections' place.
+    candidates: Vec<usize>,
+    kept: usize,
+    residual: bool,
+}
+
+/// The vectors a new block is cut from, by their Gram matrix:
+/// [`new_block`]'s inputs.
+struct Directions<'s> {
+    /// The Gram matrix after the projection off V, `k × k`.
+    gram: &'s [f64],
+    /// Each vector's squared norm before the projection.
+    before: &'s [f64],
+    /// Each pair's residual norm.
+    residuals: &'s [f64],
+    k: usize,
+}
+
 /// The candidates and the new block's width `b`, its transform over
 /// them into `z`, `c × b` column-major, `c` the candidates: the
-/// corrections of the pairs whose residual `residuals` is above
+/// corrections of the pairs whose residual is above
 /// `tolerance` and whose projection off V kept more than [`KEEP`] of its
-/// norm (`gram`'s diagonal, `S`, against `t2`, its squared norm before),
+/// norm (`gram`'s diagonal, `S`, against `before`, its squared norm before),
 /// ascending, normalized, then orthonormalized through the eigenvectors
 /// of their normalized Gram matrix above [`KEEP`], into `basis`'s space.
 fn new_block(
-    (gram, t2, residuals): (&[f64], &[f64], &[f64]),
-    (tolerance, k): (f64, usize),
+    directions: &Directions<'_>,
+    tolerance: f64,
     basis: &mut [f64],
     z: &mut [f64],
 ) -> (Vec<usize>, usize) {
+    let Directions {
+        gram,
+        before: t2,
+        residuals,
+        k,
+    } = *directions;
     let mut candidates = Vec::new();
     for j in 0..k {
         let open = residuals[j] > tolerance || residuals[j].is_nan();
@@ -578,74 +664,72 @@ fn new_block(
     (candidates, b)
 }
 
-/// The corrections `w = P r` (`n × k`, P applied) projected off V (`n × m`)
-/// twice, their squared norms before the projection into `scalars` at
-/// `at_t` and their Gram matrix after it at `at_s`: step 2's tail, for
-/// either preconditioner.
-fn corrections(
-    gpu: &GpuResources,
-    (n, m, k): (usize, usize, usize),
-    v_m: &Part<'_, f64>,
-    w: &mut impl DeviceSliceMut<f64>,
-    projection: &mut impl DeviceSliceMut<f64>,
-    scalars: &mut impl DeviceSliceMut<f64>,
-    (at_t, at_s): (usize, usize),
-) -> Status {
-    #[expect(
-        clippy::cast_possible_truncation,
-        clippy::cast_possible_wrap,
-        reason = "Davidson::new's contracts, or Davidson::nonsymmetric's: k and m are within the subspace"
-    )]
-    let (ni, mi, ki) = (n as i32, m as i32, k as i32);
-    let nk = n * k;
-    dots(gpu, n, k, (&*w, &*w), &mut part_mut(scalars, at_t, k))?;
-    for _ in 0..2 {
+impl Eigensolver<'_> {
+    /// The corrections `w = P r` (`n × k`, P applied) projected off V (`n × m`)
+    /// twice, their squared norms before the projection into the scalars at
+    /// `at_t` and their Gram matrix after it at `at_s`: step 2's tail, for
+    /// either preconditioner.
+    fn corrections(&mut self, gpu: &GpuResources, turn: &Turn) -> Status {
+        let (n, m, k) = (self.n, turn.m, turn.k);
+        let v_m = &part(&self.v, 0, n * m);
+        let w = &mut self.w;
+        let (projection, scalars) = (&mut self.projection, &mut self.scalars);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Davidson::new's contracts, or Davidson::nonsymmetric's: k and m are within the subspace"
+        )]
+        let (ni, mi, ki) = (n as i32, m as i32, k as i32);
+        let nk = n * k;
+        dots(gpu, n, k, (&*w, &*w), &mut part_mut(scalars, turn.at_t, k))?;
+        for _ in 0..2 {
+            gpu.gemm(
+                OP_T,
+                OP_N,
+                mi,
+                ki,
+                ni,
+                1.0,
+                v_m,
+                ni,
+                &part(&*w, 0, nk),
+                ni,
+                0.0,
+                &mut part_mut(projection, 0, m * k),
+                mi,
+            )?;
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                ni,
+                ki,
+                mi,
+                -1.0,
+                v_m,
+                ni,
+                &part(&*projection, 0, m * k),
+                mi,
+                1.0,
+                &mut part_mut(w, 0, nk),
+                ni,
+            )?;
+        }
         gpu.gemm(
             OP_T,
             OP_N,
-            mi,
+            ki,
             ki,
             ni,
             1.0,
-            v_m,
+            &part(&*w, 0, nk),
             ni,
             &part(&*w, 0, nk),
             ni,
             0.0,
-            &mut part_mut(projection, 0, m * k),
-            mi,
-        )?;
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
+            &mut part_mut(scalars, turn.at_s, k * k),
             ki,
-            mi,
-            -1.0,
-            v_m,
-            ni,
-            &part(&*projection, 0, m * k),
-            mi,
-            1.0,
-            &mut part_mut(w, 0, nk),
-            ni,
-        )?;
+        )
     }
-    gpu.gemm(
-        OP_T,
-        OP_N,
-        ki,
-        ki,
-        ni,
-        1.0,
-        &part(&*w, 0, nk),
-        ni,
-        &part(&*w, 0, nk),
-        ni,
-        0.0,
-        &mut part_mut(scalars, at_s, k * k),
-        ki,
-    )
 }
 
 #[cfg(test)]
@@ -674,7 +758,13 @@ mod tests {
     fn a_converged_block_adds_nothing() {
         let (gram, t2) = ([1.0, 0.0, 0.0, 1.0], [1.0, 1.0]);
         let (mut basis, mut z) = ([0.0; 4], [7.0; 4]);
-        let (candidates, b) = new_block((&gram, &t2, &[1e-9, 0.0]), (1e-6, 2), &mut basis, &mut z);
+        let directions = Directions {
+            gram: &gram,
+            before: &t2,
+            residuals: &[1e-9, 0.0],
+            k: 2,
+        };
+        let (candidates, b) = new_block(&directions, 1e-6, &mut basis, &mut z);
         assert_eq!(candidates, [] as [usize; 0]);
         assert_eq!(b, 0);
         assert_eq!(z, [7.0; 4]);
@@ -705,7 +795,13 @@ mod tests {
         let t2 = [4.0, 1.0, 1.0, 1.0];
         let residuals = [1.0, 1.0, 1.0, 1e-9];
         let (mut basis, mut z) = ([0.0; 16], [0.0; 16]);
-        let (candidates, b) = new_block((&gram, &t2, &residuals), (1e-6, k), &mut basis, &mut z);
+        let directions = Directions {
+            gram: &gram,
+            before: &t2,
+            residuals: &residuals,
+            k,
+        };
+        let (candidates, b) = new_block(&directions, 1e-6, &mut basis, &mut z);
         assert_eq!(
             candidates,
             [0, 1, 2],
