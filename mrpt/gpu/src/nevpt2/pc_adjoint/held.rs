@@ -125,7 +125,8 @@ impl<B: HeldField> Held<B> {
         class: Class,
         counts: &Counts,
         mats: Option<usize>,
-        (bras, rows_given): (usize, bool),
+        bras: usize,
+        rows_given: bool,
     ) -> Status {
         let (d, extent) = sizes(class, counts);
         // The ket's matrices, or the ket's and every bra's.

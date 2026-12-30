@@ -52,7 +52,7 @@ pub(super) fn refuse_held<B: HeldField>(
     given: bool,
 ) -> Status {
     let extent = sizes(class, counts).1;
-    h.fits(class, counts, mats, (nbra, given))?;
+    h.fits(class, counts, mats, nbra, given)?;
     let rows = tuples(class, counts, extent) * h.lambda.len();
     if nbra > 0 && !given && h.ys_bar.host().len() != nbra * rows {
         return Err(Error::config(format!(
