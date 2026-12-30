@@ -6,7 +6,7 @@
 use std::ops::{Deref, DerefMut};
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, PartMut, split_at_mut,
 };
@@ -19,46 +19,39 @@ use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::sc::{ClassEnergy, EnergyInputs, NUMERICAL_ZERO, perturbers, walked};
 use crate::nevpt2::sc_adjoint::{
-    EnergyBars, Report, Seed, fixed, fixed_into, reverse, sijrs_along, takes_one_function,
+    EnergyBars, Report, Seed, fixed_into, reverse, sijrs_along, takes_one_function,
 };
+use crate::nevpt2::sc_second::{Along, Pass};
 
-/// The six shifted passes of `class`'s reverse at fixed multipliers along
-/// the line Σ_i c_i ẋ_i of `along`'s directions `ẋ_i` and coefficients
-/// `c_i`, at the step `s`: at the rung's share of `multipliers` (`(p, q,
-/// (a, b))`, the bars at fixed multipliers differentiated by the exact
-/// weights, onto `bars` and Λ), or at none (the reads alone). It returns
-/// each rung's reads in [`LINE`]'s order, + then −. [`rungs_into`] over
-/// rows of its own.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the reverse's, the line and the multipliers"
-)]
+/// The six shifted passes of `pass`'s class's reverse at fixed multipliers
+/// along the direction `along` at the step `s`: at the rung's share of
+/// `multipliers` (`(p, q, (a, b))`, the bars at fixed multipliers
+/// differentiated by the exact weights, onto the pass's bars and Λ), or at
+/// none (the reads alone). It returns each rung's reads in [`LINE`]'s
+/// order, + then −. [`rungs_into`] over rows of its own.
 #[expect(
     clippy::type_complexity,
-    reason = "the multipliers as the fixed seed takes them"
+    reason = "the multipliers as rungs_into takes them"
 )]
 #[expect(
     clippy::disallowed_macros,
     reason = "six reads and the rung's multipliers, a double a perturber, as the reverse's own finish"
 )]
 #[track_caller]
-pub(in crate::nevpt2) fn rungs<
-    D: DeviceSlice<f64>,
-    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
->(
-    gpu: &GpuResources,
-    class: Class,
-    counts: &Counts,
-    point: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
-    along: &[((&MoBlocks<D>, &EnergyInputs<'_>), f64)],
-    line: (Batch, f64),
+pub(in crate::nevpt2) fn rungs<D, B, L, H>(
+    pass: &mut Pass<'_, '_, '_, B, L, H>,
+    along: &Along<'_, '_, D>,
+    s: f64,
     multipliers: Option<(&[f64], &[f64], (f64, f64))>,
-    bars: &mut EnergyBars<'_>,
-    lambda: (&mut impl DeviceSliceMut<f64>, usize),
-    host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<Vec<Report>> {
-    let count = perturbers(class, counts);
+) -> Result<Vec<Report>>
+where
+    D: DeviceSlice<f64>,
+    B: DeviceSlice<f64>,
+    L: DeviceSliceMut<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let count = perturbers(pass.class, pass.counts);
     let mut reads: Vec<Report> = (0..2 * LINE.len())
         .map(|_| Report {
             norm: vec![0.0; count],
@@ -70,26 +63,27 @@ pub(in crate::nevpt2) fn rungs<
     let (p, q) = multipliers.map_or((0, 0), |(p, q, _)| (p.len(), q.len()));
     let (mut p, mut q) = (vec![0.0; p], vec![0.0; q]);
     rungs_into(
-        gpu,
-        class,
-        counts,
-        point,
-        along,
-        line,
+        pass.gpu,
+        pass.class,
+        pass.counts,
+        (pass.blocks, pass.inputs),
+        &[((along.blocks, along.inputs), 1.0)],
+        (pass.batch, s),
         multipliers,
         (&mut reads, (&mut p, &mut q)),
-        bars,
-        lambda,
-        host,
+        pass.bars,
+        (&mut *pass.lambda, pass.frozen),
+        pass.host,
         scratch,
     )?;
     Ok(reads)
 }
 
-/// [`rungs`] over the caller's rows: each rung's reads into `reads`, a
-/// read a rung in [`LINE`]'s order, each row `class`'s [`perturbers`]
-/// long, and the rung's share of `multipliers`' p and q put in `seed`'s
-/// two rows, each at least as long as its multiplier.
+/// [`rungs`] over the caller's rows, along the line Σ_i c_i ẋ_i of
+/// `along`'s directions `ẋ_i` and coefficients `c_i`: each rung's reads
+/// into `reads`, a read a rung in [`LINE`]'s order, each row `class`'s
+/// [`perturbers`] long, and the rung's share of `multipliers`' p and q put
+/// in `seed`'s two rows, each at least as long as its multiplier.
 ///
 /// # Errors
 /// `InvalidConfig` for `reads` not a read a rung or a `seed` row under its
@@ -97,11 +91,11 @@ pub(in crate::nevpt2) fn rungs<
 /// not `class`'s perturbers.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the reverse's, the line, the multipliers and the rows"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the multipliers as the fixed seed takes them, and the rows"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub(in crate::nevpt2) fn rungs_into<
@@ -195,38 +189,33 @@ pub(in crate::nevpt2) fn rungs_into<
     Ok(())
 }
 
-/// [`class_energy_hvp`] but the empty perturbers' ray's limit: the
-/// module's two terms with every empty perturber at zero multipliers, and
-/// the class's line (its reads, for the empty perturbers), none for Sijrs,
-/// a class not walked, or a direction that moves nothing. Its errors are
-/// [`class_energy_hvp`]'s.
-#[expect(clippy::too_many_arguments, reason = "class_energy_hvp's")]
+/// [`class_energy_hvp`] of `pass`'s class along `direction` but the empty
+/// perturbers' ray's limit: the module's two terms with every empty
+/// perturber at zero multipliers, and the class's line (its reads, for the
+/// empty perturbers), none for Sijrs, a class not walked, or a direction
+/// that moves nothing. Its errors are [`class_energy_hvp`]'s.
 #[expect(
     clippy::disallowed_macros,
-    reason = "the multipliers and the reads' tangents, a double a perturber, as the reverse's own finish"
+    reason = "the multipliers, a double a perturber, as the reverse's own finish"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one line's stencil: the base point's reads serve every shifted pass after it"
-)]
-pub(super) fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    class: Class,
-    counts: &Counts,
-    (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
-    direction: (&MoBlocks<D>, &EnergyInputs<'_>),
-    batch: Batch,
-    bars: &mut EnergyBars<'_>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
-    host: &mut Option<H>,
+pub(super) fn class_hvp<D, B, L, H>(
+    pass: &mut Pass<'_, '_, '_, B, L, H>,
+    direction: &Along<'_, '_, D>,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<(ClassEnergy, Option<Line>, Option<Rounding>)> {
-    if !walked(class, counts) {
+) -> Result<(ClassEnergy, Option<Line>, Option<Rounding>)>
+where
+    D: DeviceSlice<f64>,
+    B: DeviceSlice<f64>,
+    L: DeviceSliceMut<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let class = pass.class;
+    if !walked(class, pass.counts) {
         return Ok((ClassEnergy::none(), None, None));
     }
-    let shifted_len: usize = shifted_lens(counts).iter().sum();
-    let host_len = host.as_ref().map_or(0, HostSlice::len);
+    let shifted_len: usize = shifted_lens(pass.counts).iter().sum();
+    let host_len = pass.host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < shifted_len + 8 || host_len < 8 {
         return Err(Error::config(format!(
             "nevpt2 {class:?} Hessian-vector product: its scratch is {} doubles and its host end \
@@ -235,32 +224,21 @@ pub(super) fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Tar
             shifted_len + 8
         )));
     }
-    let (dot_blocks, dot_inputs) = direction;
     let sijrs = class == Class::Sijrs;
     let step = {
         let (_, mut work) = split_at_mut(scratch, shifted_len);
         line_step(
-            gpu,
-            (blocks, inputs),
-            (dot_blocks, dot_inputs),
+            pass.gpu,
+            (pass.blocks, pass.inputs),
+            (direction.blocks, direction.inputs),
             sijrs,
-            host,
+            pass.host,
             &mut work,
         )?
     };
     if sijrs {
         let (mut held, mut work) = split_at_mut(scratch, shifted_len);
-        let energy = sijrs_hvp(
-            gpu,
-            counts,
-            (blocks, inputs),
-            (dot_blocks, dot_inputs),
-            (batch, step),
-            bars,
-            (lambda, frozen),
-            host,
-            (&mut held, &mut work),
-        )?;
+        let energy = sijrs_hvp(pass, direction, step, &mut held, &mut work)?;
         return Ok((energy, None, None));
     }
 
@@ -272,112 +250,11 @@ pub(super) fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Tar
         eta: (0.0, 0.0),
         one: None,
     };
-    let base = {
-        let (_, mut work) = split_at_mut(scratch, shifted_len);
-        fixed(
-            gpu,
-            class,
-            counts,
-            blocks,
-            inputs,
-            batch,
-            none,
-            bars,
-            (&mut *lambda, frozen),
-            host,
-            &mut work,
-        )?
-    };
+    let base = pass.fixed(none, scratch)?;
     let count = base.norm.len();
     let m = Multipliers::at(&base, std::array::from_fn(|_| vec![0.0; count]));
-
-    // The shifted passes: the bars at fixed (P, Q, a, b), and the reads'
-    // derivatives, both by the exact weights.
-    let mut dot = Report {
-        norm: vec![0.0; count],
-        h: vec![0.0; count],
-        delta: vec![0.0; count],
-        eta: base.eta.map(|_| (0.0, 0.0)),
-    };
-    let mut line = None;
-    if let Some(s) = step {
-        let reads = rungs(
-            gpu,
-            class,
-            counts,
-            (blocks, inputs),
-            &[(direction, 1.0)],
-            (batch, s),
-            Some((&m.p, &m.q, m.eta)),
-            bars,
-            (&mut *lambda, frozen),
-            host,
-            scratch,
-        )?;
-        for ((k, w), pair) in LINE.iter().zip(reads.chunks(2)) {
-            for (sign, read) in [1.0, -1.0].iter().zip(pair) {
-                let t = sign * k * s;
-                let c = sign * w / (2.0 * k * s);
-                if read.norm.len() != count || read.eta.is_some() != base.eta.is_some() {
-                    return Err(Error::numerical(format!(
-                        "nevpt2 {class:?} Hessian-vector product: the walk at the rung {t:e} \
-                         read {} perturbers{} where the base point read {count}{}",
-                        read.norm.len(),
-                        if read.eta.is_some() {
-                            " as one function"
-                        } else {
-                            ""
-                        },
-                        if base.eta.is_some() {
-                            " as one function"
-                        } else {
-                            ""
-                        },
-                    )));
-                }
-                for (to, from) in [
-                    (&mut dot.norm, &read.norm),
-                    (&mut dot.h, &read.h),
-                    (&mut dot.delta, &read.delta),
-                ] {
-                    for (d, x) in to.iter_mut().zip(from) {
-                        *d += c * x;
-                    }
-                }
-                if let (Some(d), Some(x)) = (dot.eta.as_mut(), read.eta) {
-                    d.0 += c * x.0;
-                    d.1 += c * x.1;
-                }
-            }
-        }
-        line = Some(reads);
-    }
-
-    // The multipliers' tangent at the base point, R's included.
-    let tangent = m.tangent(&base, &dot, std::array::from_fn(|_| vec![0.0; count]));
-    let seed = Seed::Fixed {
-        p: &tangent.p,
-        q: &tangent.q,
-        r: &tangent.r,
-        eta: tangent.eta,
-        one: None,
-    };
-    {
-        let (_, mut work) = split_at_mut(scratch, shifted_len);
-        fixed(
-            gpu,
-            class,
-            counts,
-            blocks,
-            inputs,
-            batch,
-            seed,
-            bars,
-            (&mut *lambda, frozen),
-            host,
-            &mut work,
-        )?;
-    }
+    let (dot, line) = pass.derivative(direction, step, &base, &m, scratch)?;
+    pass.multipliers_tangent(&base, &m, &dot, scratch)?;
     let rounding = Rounding::largest(class, &base);
     let line = line
         .zip(step)
@@ -390,36 +267,139 @@ pub(super) fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Tar
     Ok((energy, line, rounding))
 }
 
-/// [`class_energy_hvp`] of Sijrs (the module's "Sijrs"): the six shifted
-/// passes of its reverse along Ḃ at fixed ε at the step `step`, none when
-/// the direction moves no B, then its bars' tangent along ε̇, analytic,
-/// which gives its norm and energy. The shifted inputs go into `held`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "class_energy_hvp's, the step and the shifted inputs"
-)]
+impl<B, L, H> Pass<'_, '_, '_, B, L, H>
+where
+    B: DeviceSlice<f64>,
+    L: DeviceSliceMut<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    /// The shifted passes along `direction` at the step `step`, none
+    /// without one: the bars at the fixed multipliers `m` of the base
+    /// point's reads `base`, and the reads' derivatives, both by the exact
+    /// weights. It returns the derivatives and each rung's reads.
+    #[expect(
+        clippy::disallowed_macros,
+        reason = "the reads' tangents, a double a perturber, as the reverse's own finish"
+    )]
+    #[track_caller]
+    fn derivative<D: DeviceSlice<f64>>(
+        &mut self,
+        direction: &Along<'_, '_, D>,
+        step: Option<f64>,
+        base: &Report,
+        m: &Multipliers,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<(Report, Option<Vec<Report>>)> {
+        let class = self.class;
+        let count = base.norm.len();
+        let mut dot = Report {
+            norm: vec![0.0; count],
+            h: vec![0.0; count],
+            delta: vec![0.0; count],
+            eta: base.eta.map(|_| (0.0, 0.0)),
+        };
+        let mut line = None;
+        if let Some(s) = step {
+            let reads = rungs(self, direction, s, Some((&m.p, &m.q, m.eta)), scratch)?;
+            for ((k, w), pair) in LINE.iter().zip(reads.chunks(2)) {
+                for (sign, read) in [1.0, -1.0].iter().zip(pair) {
+                    let t = sign * k * s;
+                    let c = sign * w / (2.0 * k * s);
+                    if read.norm.len() != count || read.eta.is_some() != base.eta.is_some() {
+                        return Err(Error::numerical(format!(
+                            "nevpt2 {class:?} Hessian-vector product: the walk at the rung {t:e} \
+                             read {} perturbers{} where the base point read {count}{}",
+                            read.norm.len(),
+                            if read.eta.is_some() {
+                                " as one function"
+                            } else {
+                                ""
+                            },
+                            if base.eta.is_some() {
+                                " as one function"
+                            } else {
+                                ""
+                            },
+                        )));
+                    }
+                    for (to, from) in [
+                        (&mut dot.norm, &read.norm),
+                        (&mut dot.h, &read.h),
+                        (&mut dot.delta, &read.delta),
+                    ] {
+                        for (d, x) in to.iter_mut().zip(from) {
+                            *d += c * x;
+                        }
+                    }
+                    if let (Some(d), Some(x)) = (dot.eta.as_mut(), read.eta) {
+                        d.0 += c * x.0;
+                        d.1 += c * x.1;
+                    }
+                }
+            }
+            line = Some(reads);
+        }
+        Ok((dot, line))
+    }
+
+    /// The base point's pass at the tangent of the multipliers `m` of its
+    /// reads `base` along the reads' derivatives `dot`, R's included.
+    #[expect(
+        clippy::disallowed_macros,
+        reason = "the multipliers' tangent, a double a perturber, as the reverse's own finish"
+    )]
+    #[track_caller]
+    fn multipliers_tangent(
+        &mut self,
+        base: &Report,
+        m: &Multipliers,
+        dot: &Report,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let count = base.norm.len();
+        let tangent = m.tangent(base, dot, std::array::from_fn(|_| vec![0.0; count]));
+        let seed = Seed::Fixed {
+            p: &tangent.p,
+            q: &tangent.q,
+            r: &tangent.r,
+            eta: tangent.eta,
+            one: None,
+        };
+        self.fixed(seed, scratch)?;
+        Ok(())
+    }
+}
+
+/// [`class_energy_hvp`] of Sijrs (the module's "Sijrs") at `pass`'s point
+/// along `direction`: the six shifted passes of its reverse along Ḃ at
+/// fixed ε at the step `step`, none when the direction moves no B, then its
+/// bars' tangent along ε̇, analytic, which gives its norm and energy. The
+/// shifted inputs go into `held`.
 #[track_caller]
-pub(super) fn sijrs_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    counts: &Counts,
-    (blocks, inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
-    (dot_blocks, dot_inputs): (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
-    (batch, step): (Batch, Option<f64>),
-    bars: &mut EnergyBars<'_>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
-    host: &mut Option<H>,
-    (held, work): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
-) -> Result<ClassEnergy> {
-    let lens = shifted_lens(counts);
+pub(super) fn sijrs_hvp<D, B, L, H>(
+    pass: &mut Pass<'_, '_, '_, B, L, H>,
+    direction: &Along<'_, '_, D>,
+    step: Option<f64>,
+    held: &mut PartMut<'_, f64>,
+    work: &mut PartMut<'_, f64>,
+) -> Result<ClassEnergy>
+where
+    D: DeviceSlice<f64>,
+    B: DeviceSlice<f64>,
+    L: DeviceSliceMut<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let (blocks, inputs) = (pass.blocks, pass.inputs);
+    let lens = shifted_lens(pass.counts);
     if let Some(s) = step {
         for (k, w) in LINE {
             for sign in [1.0, -1.0] {
                 let t = sign * k * s;
                 let (at_inputs, at_blocks) = shift(
-                    gpu,
+                    pass.gpu,
                     &lens,
                     (blocks, inputs),
-                    &[((dot_blocks, dot_inputs), 1.0)],
+                    &[((direction.blocks, direction.inputs), 1.0)],
                     t,
                     held,
                     (inputs.e_core, inputs.e_virt),
@@ -429,31 +409,31 @@ pub(super) fn sijrs_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     a: &[],
                 };
                 reverse(
-                    gpu,
+                    pass.gpu,
                     Class::Sijrs,
-                    counts,
+                    pass.counts,
                     &at_blocks,
                     &at_inputs,
-                    batch,
+                    pass.batch,
                     seed,
-                    bars,
-                    (&mut *lambda, frozen),
-                    host,
+                    pass.bars,
+                    (&mut *pass.lambda, pass.frozen),
+                    pass.host,
                     work,
                 )?;
             }
         }
     }
     sijrs_along(
-        gpu,
-        counts,
+        pass.gpu,
+        pass.counts,
         blocks,
         inputs,
-        batch,
-        (dot_inputs.e_core, dot_inputs.e_virt),
-        bars,
-        (lambda, frozen),
-        host,
+        pass.batch,
+        (direction.inputs.e_core, direction.inputs.e_virt),
+        pass.bars,
+        (&mut *pass.lambda, pass.frozen),
+        pass.host,
         work,
     )
 }

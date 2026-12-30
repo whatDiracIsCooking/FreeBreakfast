@@ -174,6 +174,7 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMu
 use super::qd::eight;
 use super::sc::{ClassEnergies, ClassEnergy, EnergyInputs};
 use super::sc_adjoint::{EnergyBars, adjoint_scratch, sijrs_along_scratch};
+use super::sc_second::{Along, Pass};
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
 
@@ -330,18 +331,23 @@ pub fn class_energy_hvp<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ClassEnergy> {
-    let (energy, line, _) = class_hvp(
+    let mut pass = Pass {
         gpu,
         class,
         counts,
-        (blocks, inputs),
-        direction,
+        blocks,
+        inputs,
         batch,
-        bars,
-        (&mut *lambda, frozen),
-        host,
-        scratch,
-    )?;
+        bars: &mut *bars,
+        lambda: &mut *lambda,
+        frozen,
+        host: &mut *host,
+    };
+    let along = Along {
+        blocks: direction.0,
+        inputs: direction.1,
+    };
+    let (energy, line, _) = class_hvp(&mut pass, &along, scratch)?;
     let lines: Vec<(Class, Line)> = line.map(|l| (class, l)).into_iter().collect();
     empties(
         gpu,
@@ -406,19 +412,24 @@ pub fn class_energies_hvp_partnered<
 ) -> Result<(ClassEnergies, EmptyReport)> {
     let mut classes = Vec::with_capacity(Class::ALL.len());
     let (mut lines, mut rounding) = (Vec::new(), None);
+    let along = Along {
+        blocks: direction.0,
+        inputs: direction.1,
+    };
     for &class in &Class::ALL {
-        let (energy, line, largest) = class_hvp(
+        let mut pass = Pass {
             gpu,
             class,
             counts,
-            (blocks, inputs),
-            direction,
+            blocks,
+            inputs,
             batch,
-            bars,
-            (&mut *lambda, frozen),
-            host,
-            scratch,
-        )?;
+            bars: &mut *bars,
+            lambda: &mut *lambda,
+            frozen,
+            host: &mut *host,
+        };
+        let (energy, line, largest) = class_hvp(&mut pass, &along, scratch)?;
         classes.push(energy);
         lines.extend(line.map(|l| (class, l)));
         rounding = Rounding::larger(rounding, largest);
@@ -527,7 +538,7 @@ mod tests {
     use crate::nevpt2::sc::{perturbers, walked};
     use crate::nevpt2::sc_adjoint::tests::{COUNTS, Point, with_bars};
     use crate::nevpt2::sc_adjoint::{Report, Seed, fixed};
-    use crate::nevpt2::sc_second::Stencil;
+    use crate::nevpt2::sc_second::{Along, Pass, Stencil};
 
     /// The rounding of the first derivative (`order` 1) or the second (2)
     /// at the step `rho` of the group's size, in units of ε |A(0)|: the
@@ -628,6 +639,10 @@ mod tests {
         let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
         let s = 1e-2;
         let along = [((&dot_blocks, &dot_inputs), 1.0)];
+        let direction = Along {
+            blocks: &dot_blocks,
+            inputs: &dot_inputs,
+        };
         let nan = |n: usize| vec![f64::NAN; n];
         let same = |a: &Report, b: &Report, what: &str| {
             assert_eq!(bits(&a.norm), bits(&b.norm), "{what}'s N");
@@ -652,20 +667,19 @@ mod tests {
 
             // The rungs.
             let reads = with_bars(&budget, stream, |bars, lambda| {
-                rungs(
-                    &gpu,
+                let mut pass = Pass {
+                    gpu: &gpu,
                     class,
-                    c,
-                    (&blocks, &inputs),
-                    &along,
-                    (Batch::Budget, s),
-                    multipliers,
+                    counts: c,
+                    blocks: &blocks,
+                    inputs: &inputs,
+                    batch: Batch::Budget,
                     bars,
-                    (lambda, 0),
-                    &mut host,
-                    &mut work,
-                )
-                .unwrap()
+                    lambda,
+                    frozen: 0,
+                    host: &mut host,
+                };
+                rungs(&mut pass, &direction, s, multipliers, &mut work).unwrap()
             });
             let mut rows: Vec<Report> = (0..2 * LINE.len())
                 .map(|_| Report {
