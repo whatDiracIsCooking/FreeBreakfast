@@ -6,9 +6,10 @@
 use fb_cc::ccsd::relaxation::{frozen_left, frozen_rhs, occupied_scaled, without_z};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{OP_N, OP_T, Part, blas_extent, part};
+use fb_core_gpu::device::{OP_N, OP_T, Part, blas_extent, part, part_mut};
 use fb_core_gpu::flow::{Held, Step};
 use fb_core_gpu::turn_read;
+use fb_mp2::relaxation::{Densities, Sources, Work};
 use fb_mp2::relaxed_densities;
 use fb_scf::System;
 
@@ -255,12 +256,26 @@ impl<'l> Run<'_, 'l> {
         relaxed_densities(
             gpu,
             CcsdResponseStep::NAME,
-            (n, o),
-            c_device,
-            (&system.left, &system.sums[0]),
-            (&x0, &c_eps, &g_x),
-            (&mut p_ao, &mut w_ao),
-            (&mut half, &mut system.half, &mut g_oo, &mut c_g),
+            n,
+            o,
+            &Sources {
+                c: part(c_device, 0, n * n),
+                left: part(&system.left, 0, n * o),
+                g_z: part(&system.sums[0], 0, n * n),
+                x_mo: part(&x0, 0, n * n),
+                c_eps: part(&c_eps, 0, n * o),
+                g_ao: part(&g_x, 0, n * n),
+            },
+            &mut Densities {
+                p_ao: part_mut(&mut p_ao, 0, n * n),
+                w_ao: part_mut(&mut w_ao, 0, n * n),
+            },
+            &mut Work {
+                half: part_mut(&mut half, 0, n * n),
+                g_half: part_mut(&mut system.half, 0, n * o),
+                g_oo: part_mut(&mut g_oo, 0, o * o),
+                c_g: part_mut(&mut c_g, 0, n * o),
+            },
         )?;
         let stream = gpu.stream();
         let read = stream

@@ -15,6 +15,7 @@ use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
+use fb_mp2::relaxation::Unrelaxed;
 use fb_mp2::relaxed_mo;
 #[cfg(doc)]
 use fb_mp2::{relaxed_densities, x_without_z};
@@ -299,7 +300,7 @@ impl Step<MainBus> for Mp2ResponseStep {
         out.z.copy_from_slice(&host.z);
         out.p_ao.copy_from_slice(&host.p_ao);
         out.w_ao.copy_from_slice(&host.w_ao);
-        relaxed_mo((n, o), (p_occupied, p_ab), &out.z, &mut out.p_mo);
+        relaxed_mo(n, o, Unrelaxed { p_occupied, p_ab }, &out.z, &mut out.p_mo);
         Ok(())
     }
 
@@ -317,7 +318,7 @@ impl Step<MainBus> for Mp2ResponseStep {
         let (n, o) = (view.shared().dims.n_ao, view.shared().dims.n_beta);
         let (lagrangian, density) = (view.read(Mp2LagrangianStep), view.read(Mp2DensityStep));
         let (p_occupied, p_ab) = (lagrangian.p_occupied(), density.p_ab());
-        relaxed_mo((n, o), (p_occupied, p_ab), &out.z, &mut out.p_mo);
+        relaxed_mo(n, o, Unrelaxed { p_occupied, p_ab }, &out.z, &mut out.p_mo);
         Ok(())
     }
 

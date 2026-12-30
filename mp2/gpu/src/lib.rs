@@ -113,7 +113,7 @@ pub mod hessian;
 mod lagrangian;
 mod launch;
 mod pair_phase;
-mod relaxation;
+pub mod relaxation;
 mod response_phase;
 
 pub use bindings::*;
