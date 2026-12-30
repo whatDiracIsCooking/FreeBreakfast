@@ -211,11 +211,11 @@ pub fn qd_sc_cubic_product_scratch(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "qd_sc_hessian_product's, one line in the directions' place"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the line's four entries, as qd_sc_hessian_product's directions"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 #[expect(
