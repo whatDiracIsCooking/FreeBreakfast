@@ -20,15 +20,15 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, Part, Ring, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, Part, Ring, part, part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, contract, permute};
 
-use crate::ccsd::Vv;
+use crate::ccsd::hessian::lambda::{Blocks, Doubles};
 #[cfg(doc)]
 use crate::ccsd::residual::ResidualPhase;
 use crate::ccsd::residual::{Orbitals, scratch};
+use crate::ccsd::{Share, Vv};
 
 mod task;
 
@@ -109,6 +109,48 @@ pub struct RightPhase {
 /// A contraction: its spec, its two operands' blocks and its target's, as
 /// [`contract`] takes them.
 type Spec = (&'static str, Block, Block, Block);
+
+/// What a share reads beside its direction's own, each device operand on
+/// the share's GPU in the residual phase's layouts
+/// ([`ResidualPhase::run_share`]).
+#[derive(Clone, Copy)]
+pub struct Sources<'a> {
+    /// `[B̃_vv, B̃ˣ_vv]`, `B̃_Q,ac` at `Q + n_aux (c + v a)`: both on the
+    /// device, or both host slabs.
+    pub vv: [Vv<'a>; 2],
+    /// t2 and `u = 2 t2 − t2ᵀ` at the converged amplitudes.
+    pub t: Doubles<'a>,
+    /// The undressed `(ia|jb)`.
+    pub g: Part<'a, f64>,
+    /// `B̃_oo`, `B_ov` and `B̃_vo` at t1.
+    pub blocks: Blocks<'a>,
+    /// `B̃ˣ_oo` along the direction's singles, in `B̃_oo`'s layout.
+    pub oo_x: Part<'a, f64>,
+    /// `B̃ˣ_vo` along the direction's singles, in `B̃_vo`'s layout.
+    pub vo_x: Part<'a, f64>,
+    /// `F̃ˣ_ov`, `o × v`.
+    pub fx_ov: Part<'a, f64>,
+    /// `F̃ˣ_vo`, `v × o`.
+    pub fx_vo: Part<'a, f64>,
+    /// `F′ˣ_oo = F̃ˣ_oo + Φᴿ_oo`, Φᴿ [`phi`](RightPhase::phi)'s.
+    pub fpx_oo: Part<'a, f64>,
+    /// `F′ˣ_vv = F̃ˣ_vv − Φᴿ_vv`.
+    pub fpx_vv: Part<'a, f64>,
+}
+
+/// The right sigma's direction beyond the dressed blocks: R2 and its
+/// partners at t, on the share's GPU.
+#[derive(Clone, Copy)]
+pub struct AlongR2<'a> {
+    /// R2, `R_ij^ab = R_ji^ba`, `o × o × v × v`.
+    pub r2: Part<'a, f64>,
+    /// `F̃_ov`, `o × v`.
+    pub f_ov: Part<'a, f64>,
+    /// `F′_oo = F̃_oo + Φ_oo`, `[k, j]`.
+    pub fp_oo: Part<'a, f64>,
+    /// `F′_vv = F̃_vv − Φ_vv`, `[b, c]`.
+    pub fp_vv: Part<'a, f64>,
+}
 
 /// What a share takes in first order beyond the dressed blocks' `B̃ˣ_oo`,
 /// `B̃ˣ_vo`, `B̃ˣ_vv` and F̃ˣ: the right sigma's R2, or the amplitudes'
@@ -480,25 +522,12 @@ impl RightPhase {
     /// comes down: the caller downloads each GPU's `out` and
     /// [`gather`](RightPhase::gather)s them.
     ///
-    /// The operands, each on this GPU, in the residual phase's layouts
-    /// ([`ResidualPhase::run_share`]):
-    ///
-    /// - `amplitudes`: t2 and `u = 2 t2 − t2ᵀ` at the converged amplitudes,
-    ///   then R2, `R_ij^ab = R_ji^ba`, all `o × o × v × v`.
-    /// - `integrals`: the undressed `(ia|jb)`, then `B̃_oo`, `B_ov` and
-    ///   `B̃_vo` at t1.
-    /// - `first_order`: `B̃ˣ_oo` and `B̃ˣ_vo` along R1, in `B̃_oo`'s and
-    ///   `B̃_vo`'s layouts (`fb_cc::ccsd::dress::Dressed`).
-    /// - `fock`: `F̃_ov` (`o × v`), `F′_oo = F̃_oo + Φ_oo` (`[k, j]`) and
-    ///   `F′_vv = F̃_vv − Φ_vv` (`[b, c]`) at t.
-    /// - `fock_x`: `F̃ˣ_ov` (`o × v`), `F̃ˣ_vo` (`v × o`), `F′ˣ_oo = F̃ˣ_oo
-    ///   + Φᴿ_oo` and `F′ˣ_vv = F̃ˣ_vv − Φᴿ_vv`, Φᴿ [`phi`](RightPhase::phi)'s.
-    ///
-    /// `vv` is `[B̃_vv, B̃ˣ_vv]` ([`Vv`]), `B̃_Q,ac` at `Q + n_aux (c + v a)`:
-    /// both on the device for a phase cut [`in_place`](RightPhase::in_place),
-    /// read where they are; otherwise both host slabs, which the share
-    /// uploads into `scratch` through `staging` on `ring`, as the residual
-    /// phase uploads its one (`docs/gpu_layer.md`, "The runtime"). `scratch`
+    /// The operands are `from`'s and, along R2, `along`'s, each on the
+    /// share's GPU. `from.vv` is on the device for a phase cut
+    /// [`in_place`](RightPhase::in_place), read where it is; otherwise
+    /// both are host slabs, which the share uploads into `scratch` through
+    /// `staging` on the share's ring, as the residual phase uploads its one
+    /// (`docs/gpu_layer.md`, "The runtime"). `scratch`
     /// is [`device_len`](RightPhase::device_len) doubles and `staging`
     /// [`staging_len`](RightPhase::staging_len); neither's contents on
     /// entry are read.
@@ -507,9 +536,9 @@ impl RightPhase {
     /// A contraction's, a permute's or an upload's failure, or a fault a
     /// wait on the staging's copy surfaces; the staging is then leaked,
     /// since a copy of it may still run.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        vv.iter().all(|s| s.len() == self.n_vir * self.n_vir * self.n_aux
+        from.vv.iter().all(|s| s.len() == self.n_vir * self.n_vir * self.n_aux
             && s.on_device() == (self.vir_width == 0)),
         "both virtual slabs are n_vir × n_vir × n_aux, on the device for a phase cut in place"
     )]
@@ -519,64 +548,20 @@ impl RightPhase {
             && le!(self.out_len(), out.len()),
         "the scratch, the staging and the result hold what the phase declared"
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the phase's operands and buffers"
-    )]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
+        share: Share<'_>,
         staging: H,
-        vv: [Vv<'_>; 2],
-        amplitudes: (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-        ),
-        integrals: (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-        ),
-        first_order: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        fock: (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-        ),
-        fock_x: (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-        ),
+        from: &Sources<'_>,
+        along: AlongR2<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
-        let (t2, u, r2) = amplitudes;
         let along = Along::R2 {
-            r2: part(r2, 0, r2.len()),
-            fock: [
-                part(fock.0, 0, fock.0.len()),
-                part(fock.1, 0, fock.1.len()),
-                part(fock.2, 0, fock.2.len()),
-            ],
+            r2: along.r2,
+            fock: [along.f_ov, along.fp_oo, along.fp_vv],
         };
-        self.run(
-            (share, gpu, ring),
-            staging,
-            vv,
-            (t2, u),
-            integrals,
-            first_order,
-            along,
-            fock_x,
-            scratch,
-            out,
-        )
+        self.run(share, staging, from, along, scratch, out)
     }
 
     /// [`run_share`](RightPhase::run_share)'s body, its first order beyond
@@ -585,52 +570,35 @@ impl RightPhase {
     /// blocks' each term's in the ov block, `Bˣ_ov` in `Z`, `(ki|lc)` and
     /// `(ai|kc)`, `(ia|jb)ˣ` in W, X and Y's L (Φ's is the caller's, in
     /// F′ˣ).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the phase's operands and buffers"
-    )]
     pub(crate) fn run<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
-        (share, gpu, ring): ((usize, usize), &GpuResources, &ForkStream),
+        share: Share<'_>,
         staging: H,
-        vv: [Vv<'_>; 2],
-        amplitudes: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        integrals: (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-        ),
-        first_order: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        from: &Sources<'_>,
         along: Along<'_>,
-        fock_x: (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-        ),
         scratch: &mut impl DeviceSliceMut<f64>,
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Result<H> {
         let (v, run) = (self.n_vir, self.n_vir * self.n_aux);
-        let (k, n_gpus) = share;
+        let (k, n_gpus, gpu, ring) = (share.k, share.n_gpus, share.gpu, share.ring);
         let (sigma, tangent) = match along {
             Along::R2 { r2, fock } => (Some((r2, fock)), None),
             Along::Ov { ov_x, g_x } => (None, Some((ov_x, g_x))),
         };
+        let vv = from.vv;
         let at = Operands {
-            t2: part(amplitudes.0, 0, amplitudes.0.len()),
-            u: part(amplitudes.1, 0, amplitudes.1.len()),
-            g: part(integrals.0, 0, integrals.0.len()),
-            oo: part(integrals.1, 0, integrals.1.len()),
-            ov: part(integrals.2, 0, integrals.2.len()),
-            vo: part(integrals.3, 0, integrals.3.len()),
-            oo_x: part(first_order.0, 0, first_order.0.len()),
-            vo_x: part(first_order.1, 0, first_order.1.len()),
-            fx_ov: part(fock_x.0, 0, fock_x.0.len()),
-            fx_vo: part(fock_x.1, 0, fock_x.1.len()),
-            fpx_oo: part(fock_x.2, 0, fock_x.2.len()),
-            fpx_vv: part(fock_x.3, 0, fock_x.3.len()),
+            t2: from.t.t2,
+            u: from.t.u,
+            g: from.g,
+            oo: from.blocks.oo,
+            ov: from.blocks.ov,
+            vo: from.blocks.vo,
+            oo_x: from.oo_x,
+            vo_x: from.vo_x,
+            fx_ov: from.fx_ov,
+            fx_vo: from.fx_vo,
+            fpx_oo: from.fpx_oo,
+            fpx_vv: from.fpx_vv,
             along,
             sigma,
             tangent,

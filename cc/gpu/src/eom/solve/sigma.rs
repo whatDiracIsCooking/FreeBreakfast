@@ -28,6 +28,7 @@ use crate::ccsd::iteration::{
 use crate::ccsd::ladder::RightDoubles;
 use crate::ccsd::residual::ResidualPhase;
 use crate::ccsd::{Pinned, Share};
+use crate::eom::right;
 
 /// The first-order blocks a turn sends up into the head of a GPU's `up_x`.
 pub(super) struct FirstOrder<'a> {
@@ -939,7 +940,7 @@ impl Turn<'_> {
     /// The right phase's rows of σ on one GPU into its result.
     fn right_on(&self, share: &Share<'_>, on: &mut OnGpu<'_>) -> Status {
         let (gpu, ring, p) = (share.gpu, share.ring, &self.p);
-        let (k, n, at) = (share.k, share.n_gpus, up_at(&self.cut));
+        let at = up_at(&self.cut);
         let stage = scope!("right");
         let d_vv = b_vv(p.held, &on.vv, self.vv);
         let d_vv_x = b_vv(p.held, &on.vv_x, self.vv_x);
@@ -947,21 +948,33 @@ impl Turn<'_> {
         let block_x = |i: usize| part(&on.up_x, at[i].0, at[i].1);
         let mut s = part_mut(&mut on.phases, 0, p.right.device_len());
         let staging = (p.right).run_share(
-            (k, n),
-            gpu,
-            ring,
+            *share,
             home(&mut on.h_right)?,
-            [d_vv, d_vv_x],
-            (&on.t2, &on.u, &on.r2),
-            (&on.g, &block(UP_OO), &block(UP_OV), &block(UP_VO)),
-            (&block_x(UP_OO), &block_x(UP_VO)),
-            (&block(UP_F_OV), &block(UP_F_OO), &block(UP_F_VV)),
-            (
-                &block_x(UP_F_OV),
-                &block_x(UP_F_VO),
-                &block_x(UP_F_OO),
-                &block_x(UP_F_VV),
-            ),
+            &right::Sources {
+                vv: [d_vv, d_vv_x],
+                t: Doubles {
+                    t2: part(&on.t2, 0, on.t2.len()),
+                    u: part(&on.u, 0, on.u.len()),
+                },
+                g: part(&on.g, 0, on.g.len()),
+                blocks: Blocks {
+                    oo: block(UP_OO),
+                    ov: block(UP_OV),
+                    vo: block(UP_VO),
+                },
+                oo_x: block_x(UP_OO),
+                vo_x: block_x(UP_VO),
+                fx_ov: block_x(UP_F_OV),
+                fx_vo: block_x(UP_F_VO),
+                fpx_oo: block_x(UP_F_OO),
+                fpx_vv: block_x(UP_F_VV),
+            },
+            right::AlongR2 {
+                r2: part(&on.r2, 0, on.r2.len()),
+                f_ov: block(UP_F_OV),
+                fp_oo: block(UP_F_OO),
+                fp_vv: block(UP_F_VV),
+            },
             &mut s,
             &mut on.out,
         )?;
