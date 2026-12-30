@@ -39,7 +39,7 @@ const KEEPS: [(&str, &[&str]); 3] = [
 /// Files whose copies wait on a change that holds them while the scan
 /// lands: each a scan and the file it skips, kept only while the file
 /// still holds such a copy. The list only shrinks.
-const WAITING: &[(&str, &str)] = &[("triangle", "cc/gpu/src/ccsd/dress.rs")];
+const WAITING: &[(&str, &str)] = &[("triangle", "cc/gpu/src/ccsd/dress/run.rs")];
 
 /// The constants of `fb_core::testing::Seeded`'s generators, lower-case
 /// with no `_`: splitmix64's increment and two multipliers, the MMIX one.
