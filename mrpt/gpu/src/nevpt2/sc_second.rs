@@ -219,9 +219,9 @@ pub fn class_energy_second<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<
 }
 
 /// A tangent of the line: its MO blocks and its inputs.
-struct Along<'r, 'a, D> {
-    blocks: &'r MoBlocks<D>,
-    inputs: &'r EnergyInputs<'a>,
+pub(super) struct Along<'r, 'a, D> {
+    pub(super) blocks: &'r MoBlocks<D>,
+    pub(super) inputs: &'r EnergyInputs<'a>,
 }
 
 /// The line's first and second tangents, ẋ and ẍ, and each one's step,
@@ -236,17 +236,17 @@ struct Curve<'r, 'a, D> {
 /// What every reverse pass of one line shares: the class and the point it
 /// is taken at, the batch, and the bars, Λ and host end it adds onto and
 /// reads through.
-struct Pass<'r, 'a, 'b, B, L, H> {
-    gpu: &'r GpuResources,
-    class: Class,
-    counts: &'r Counts,
-    blocks: &'r MoBlocks<B>,
-    inputs: &'r EnergyInputs<'a>,
-    batch: Batch,
-    bars: &'r mut EnergyBars<'b>,
-    lambda: &'r mut L,
-    frozen: usize,
-    host: &'r mut Option<H>,
+pub(super) struct Pass<'r, 'a, 'b, B, L, H> {
+    pub(super) gpu: &'r GpuResources,
+    pub(super) class: Class,
+    pub(super) counts: &'r Counts,
+    pub(super) blocks: &'r MoBlocks<B>,
+    pub(super) inputs: &'r EnergyInputs<'a>,
+    pub(super) batch: Batch,
+    pub(super) bars: &'r mut EnergyBars<'b>,
+    pub(super) lambda: &'r mut L,
+    pub(super) frozen: usize,
+    pub(super) host: &'r mut Option<H>,
 }
 
 /// The reads' first and second tangents along the curve, Ḟ and F̈, and the
@@ -267,7 +267,11 @@ where
     /// One reverse pass at the point under `seed`, in `scratch` past the
     /// shifted inputs' room; its finish's reads.
     #[track_caller]
-    fn fixed(&mut self, seed: Seed<'_>, scratch: &mut impl DeviceSliceMut<f64>) -> Result<Report> {
+    pub(super) fn fixed(
+        &mut self,
+        seed: Seed<'_>,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<Report> {
         let shifted_len: usize = shifted_lens(self.counts).iter().sum();
         let (_, mut work) = split_at_mut(scratch, shifted_len);
         fixed(

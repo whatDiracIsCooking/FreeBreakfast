@@ -17,6 +17,7 @@ use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::sc::perturbers;
 use crate::nevpt2::sc::{EnergyInputs, NUMERICAL_ZERO};
 use crate::nevpt2::sc_adjoint::{EnergyBars, Report};
+use crate::nevpt2::sc_second::{Along, Pass};
 
 /// What one direction's product did with the empty perturbers (the
 /// module's "Empty perturbers"), the walk's per-direction report, and the
@@ -382,19 +383,23 @@ pub(super) fn empties<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Targe
             any = true;
         }
         if any {
-            rungs(
+            let mut pass = Pass {
                 gpu,
-                *class,
+                class: *class,
                 counts,
-                point,
-                &[(direction, 1.0)],
-                (batch, s_u),
-                Some((&p, &q, (0.0, 0.0))),
-                bars,
-                (&mut *lambda, frozen),
-                host,
-                scratch,
-            )?;
+                blocks: point.0,
+                inputs: point.1,
+                batch,
+                bars: &mut *bars,
+                lambda: &mut *lambda,
+                frozen,
+                host: &mut *host,
+            };
+            let along = Along {
+                blocks: direction.0,
+                inputs: direction.1,
+            };
+            rungs(&mut pass, &along, s_u, Some((&p, &q, (0.0, 0.0))), scratch)?;
         }
     }
     Ok(report)
