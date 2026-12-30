@@ -506,7 +506,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
                     _ => None,
                 };
                 let (metric, dyall) = (walk.get(metric), walk.get(dyall));
-                self.eta((class, one), metric, dyall, &mut room.region)?
+                self.eta(class, one, metric, dyall, &mut room.region)?
             }
             _ => None,
         };
@@ -691,7 +691,8 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
     #[track_caller]
     fn eta(
         &mut self,
-        (class, one): (Class, Option<bool>),
+        class: Class,
+        one: Option<bool>,
         metric: Part<'_, f64>,
         dyall: Part<'_, f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
