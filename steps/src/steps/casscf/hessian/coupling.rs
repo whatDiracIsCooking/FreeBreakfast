@@ -207,7 +207,7 @@ fn pairs(
         };
         // At dynamic weights the pass's mix is its weights (else unread).
         let e = out.one_hot.to_vec();
-        pass(out, view, held, tenants, (Some(z), None, Some(&e)))?;
+        pass(out, view, held, tenants, Some(z), None, Some(&e))?;
         for (hot, part) in c.hot.iter_mut().zip(pieces(out)) {
             hot[s * part.len()..(s + 1) * part.len()].copy_from_slice(part);
         }
@@ -235,7 +235,7 @@ fn pairs(
             device: (&c.z[0], &c.z[1]),
             theta: pair.theta,
         };
-        pass(out, view, held, tenants, (Some(z), Some(&zeta), Some(w)))?;
+        pass(out, view, held, tenants, Some(z), Some(&zeta), Some(w))?;
         coupling_dw::keep(&mut c.dynamic, Some(at), &out.z_g_x);
         for (k, part) in parts_of(out).into_iter().enumerate() {
             let len = part.len();
@@ -260,7 +260,7 @@ fn pairs(
         device: l.multipliers(),
         theta: l.theta(0),
     };
-    pass(out, view, held, tenants, (Some(z), Some(&zeta), Some(w)))?;
+    pass(out, view, held, tenants, Some(z), Some(&zeta), Some(w))?;
     coupling_dw::keep(&mut c.dynamic, None, &out.z_g_x);
     for (into, part) in c.state.iter_mut().zip(pieces(out)) {
         into.copy_from_slice(part);

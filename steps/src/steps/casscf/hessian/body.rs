@@ -100,7 +100,7 @@ pub(super) fn compute(
         (None, Some(r)) => Some(r.mix()),
         (None, None) => None,
     };
-    pass(out, view, held, tenants, (z, zeta.as_deref(), mix))
+    pass(out, view, held, tenants, z, zeta.as_deref(), mix)
 }
 
 /// The body at `out`'s weights (root I's one-hot, or a QD state's ρ) and
@@ -115,7 +115,9 @@ pub(super) fn pass(
     view: &View<'_, MainBus, DfHessian<Casscf>>,
     held: &mut Held<'_>,
     tenants: &mut BodyTenants<'_>,
-    (z, zeta, mix): (Option<ResponseZ<'_>>, Option<&[f64]>, Option<&[f64]>),
+    z: Option<ResponseZ<'_>>,
+    zeta: Option<&[f64]>,
+    mix: Option<&[f64]>,
 ) -> Status {
     let shared = view.shared();
     let aux = aux_basis::<DfHessian<Casscf>>(shared)?;
