@@ -11,6 +11,7 @@ from typing import NamedTuple
 
 from .cargo import (
     CargoError,
+    Counts,
     cargo_counts,
     cargo_env,
     cargo_query,
@@ -146,8 +147,8 @@ class MiriLeg(NamedTuple):
     """What the Miri leg brings back for the summary line."""
 
     rc: int
-    # [passed, failed, ignored] of the interpreted run.
-    counts: list[int]
+    # The interpreted run's cases.
+    counts: Counts
     # One `<binary>: <Miri's error line>` per binary Miri stopped.
     findings: list[str]
     # Every tier-3 case Miri did not run, as `<binary>: <case> -- why`.
@@ -210,6 +211,84 @@ def miri_planted_verdict(rc: int, lines: list[str]) -> str | None:
     return None
 
 
+def miri_listings(
+    tag: str,
+    lines: list[str],
+    crates: list[str],
+    left_out: list[str],
+    nightly: str,
+    linked_env: dict[str, str],
+    log: Path,
+) -> tuple[int, list[str]]:
+    """Every tier-3 case the run `lines` over `crates` did not run, each
+    with its reason: the cases it reported ignored, and, listed, the
+    doc-tests, the crates `left_out`, and a linked crate's cases the
+    selections did not reach. The status of a listing that failed, said,
+    else 0, with the cases read till then."""
+    selected = [a for c in crates for a in ("-p", c)]
+    targets = ["--lib", "--bins", "--tests"]
+    unrun = cargo_skips(lines)
+    # Listed by the stable toolchain in the gates' own target directory:
+    # a listing runs no case. A crate left out is listed whole, with no
+    # target filter: `--lib` refuses a crate that has only binaries.
+    listings = [
+        ([*selected, "--doc"], "doc-test: not interpreted by the Miri leg"),
+        *((["-p", c], MIRI_FORBIDS_WHY) for c in left_out),
+    ]
+    for sel, why in listings:
+        lrc, listed = cargo_listing(sel, [], cargo_env(), log)
+        if lrc != 0:
+            say(f"{tag}: miri: FAILED to list the cases it did not run", err=True)
+            return lrc, unrun
+        unrun += cargo_listed(listed, why)
+    # A linked crate's cases the selections did not reach: its test
+    # binaries listed under Miri, which links nothing either, less each
+    # case the run reported; its doc-tests listed as the others'.
+    reached = {
+        (binary, m.group(1))
+        for binary, line in cargo_lines_by_binary(lines)
+        if (m := TEST_STARTED.match(line))
+    }
+    for crate in MIRI_LINKED:
+        whole = miri_cmd(nightly, "-p", crate, *targets)
+        lrc, listed = cargo_listing([], [], linked_env, log, test=whole)
+        drc, docs = cargo_listing(["-p", crate, "--doc"], [], linked_env, log)
+        if lrc or drc:
+            say(f"{tag}: miri: FAILED to list the cases it did not run", err=True)
+            return lrc or drc, unrun
+        kept = [
+            line
+            for binary, line in cargo_lines_by_binary(listed)
+            if not ((m := TEST_LISTED.match(line)) and (binary, m.group(1)) in reached)
+        ]
+        unrun += cargo_listed(kept, MIRI_LINKED_WHY)
+        unrun += cargo_listed(docs, "doc-test: not interpreted by the Miri leg")
+    return 0, unrun
+
+
+def miri_counts_line(tag: str, leg: MiriLeg, start: float, log: Path) -> None:
+    """The leg's result said: its counts line, timed from `start`, each
+    finding, every case not run, and cargo's exit status (`leg.rc`) where
+    it failed."""
+    counts, findings, unrun = leg.counts, leg.findings, leg.unrun
+    say(
+        f"{tag}:   miri: {counts.passed} passed, {counts.failed} failed,"
+        f" {counts.ignored} ignored, {len(findings)} finding(s)"
+        f" ({time.monotonic() - start:.0f}s)",
+        log=log,
+    )
+    for f in findings:
+        say(f"{tag}:   {f}", log=log)
+    if unrun:
+        say(f"{tag}: miri did not run {len(unrun)} case(s):", log=log)
+        for u in unrun:
+            say(f"{tag}:   not run {u}", log=log)
+    else:
+        say(f"{tag}: miri did not run: none", log=log)
+    if leg.rc:
+        say(f"{tag}: miri FAILED: cargo miri test exited {leg.rc}", err=True)
+
+
 def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
     """The Miri leg: the test binaries of every link-free crate miri_crates
     keeps -- the libraries', binaries' and tests/ targets', not the
@@ -221,7 +300,7 @@ def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
     reported, or the leg is refused. Then the host-only cases of
     the crates that link MIRI_LINKED names, built with FB_RUST_DOC_ONLY=1.
     Every case Miri did not run is listed with its reason."""
-    fail = MiriLeg(1, [0, 0, 0], [], [])
+    fail = MiriLeg(1, Counts(), [], [])
     nightly = rust_nightly()
     if why := miri_unavailable(nightly):
         say(f"{tag}: {why}", err=True)
@@ -268,56 +347,8 @@ def weekly_miri(tag: str, jobs: str, log: Path) -> MiriLeg:
         say(f"{tag}:   {row}", log=log)
     say(f"{tag}:   {slow_line(fast=True)}", log=log)
     findings = miri_findings(lines)
-    unrun = cargo_skips(lines)
-    # Listed by the stable toolchain in the gates' own target directory:
-    # a listing runs no case. A crate left out is listed whole, with no
-    # target filter: `--lib` refuses a crate that has only binaries.
-    listings = [
-        ([*selected, "--doc"], "doc-test: not interpreted by the Miri leg"),
-        *((["-p", c], MIRI_FORBIDS_WHY) for c in left_out),
-    ]
-    for sel, why in listings:
-        lrc, listed = cargo_listing(sel, [], cargo_env(), log)
-        if lrc != 0:
-            say(f"{tag}: miri: FAILED to list the cases it did not run", err=True)
-            return MiriLeg(lrc, counts, findings, unrun)
-        unrun += cargo_listed(listed, why)
-    # A linked crate's cases the selections did not reach: its test
-    # binaries listed under Miri, which links nothing either, less each
-    # case the run reported; its doc-tests listed as the others'.
-    reached = {
-        (binary, m.group(1))
-        for binary, line in cargo_lines_by_binary(lines)
-        if (m := TEST_STARTED.match(line))
-    }
-    for crate in MIRI_LINKED:
-        whole = miri_cmd(nightly, "-p", crate, *targets)
-        lrc, listed = cargo_listing([], [], linked_env, log, test=whole)
-        drc, docs = cargo_listing(["-p", crate, "--doc"], [], linked_env, log)
-        if lrc or drc:
-            say(f"{tag}: miri: FAILED to list the cases it did not run", err=True)
-            return MiriLeg(lrc or drc, counts, findings, unrun)
-        kept = [
-            line
-            for binary, line in cargo_lines_by_binary(listed)
-            if not ((m := TEST_LISTED.match(line)) and (binary, m.group(1)) in reached)
-        ]
-        unrun += cargo_listed(kept, MIRI_LINKED_WHY)
-        unrun += cargo_listed(docs, "doc-test: not interpreted by the Miri leg")
-    say(
-        f"{tag}:   miri: {counts[0]} passed, {counts[1]} failed,"
-        f" {counts[2]} ignored, {len(findings)} finding(s)"
-        f" ({time.monotonic() - start:.0f}s)",
-        log=log,
-    )
-    for f in findings:
-        say(f"{tag}:   {f}", log=log)
-    if unrun:
-        say(f"{tag}: miri did not run {len(unrun)} case(s):", log=log)
-        for u in unrun:
-            say(f"{tag}:   not run {u}", log=log)
-    else:
-        say(f"{tag}: miri did not run: none", log=log)
-    if rc:
-        say(f"{tag}: miri FAILED: cargo miri test exited {rc}", err=True)
+    lrc, unrun = miri_listings(tag, lines, crates, left_out, nightly, linked_env, log)
+    if lrc != 0:
+        return MiriLeg(lrc, counts, findings, unrun)
+    miri_counts_line(tag, MiriLeg(rc, counts, findings, unrun), start, log)
     return MiriLeg(rc, counts, findings, unrun)

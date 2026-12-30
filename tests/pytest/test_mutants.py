@@ -329,7 +329,7 @@ def test_the_leg_records_each_link_free_crate_and_fails_on_a_broken_baseline(
     # Both recorded; the broken baseline fails the leg, the survivor does not.
     assert [r["result"] for r in recorder.records] == ["complete", "baseline-failed"]
     assert got.rc == 1
-    assert got.counts == [2, 2, 2, 2]
+    assert got.counts == (2, 2, 2, 2)
     assert got.sha == "f" * 40
     # The per-mutant logs are gone once recorded.
     logs = tmp_path / "weekly.mutants" / "fb-core" / "mutants.out" / "log"
@@ -382,7 +382,7 @@ def test_a_crate_with_no_mutants_is_said_so_and_does_not_fail_the_leg(
         return 0
 
     got, recorder, log = _leg(monkeypatch, tmp_path, ["fb-device-check"], run_logged)
-    assert got.rc == 0 and got.counts == [0, 0, 0, 0] and recorder.records == []
+    assert got.rc == 0 and got.counts == (0, 0, 0, 0) and recorder.records == []
     row = "fb-device-check: no mutants (cargo mutants found none to test)"
     assert got.rows == [row]
     assert f"weekly:   mutants {row}" in log.read_text()
@@ -429,7 +429,7 @@ def test_past_the_legs_deadline_the_crate_under_way_is_partial_and_the_rest_name
     # Only the crate under way ran, and what it got through is recorded.
     assert ran == ["fb-core"]
     assert [r["result"] for r in recorder.records] == ["partial"]
-    assert got.rc == 1 and got.counts == [1, 1, 1, 1]
+    assert got.rc == 1 and got.counts == (1, 1, 1, 1)
     text = log.read_text()
     assert "weekly: mutants: fb-core: cargo mutants exited 124, partial" in text
     assert (
