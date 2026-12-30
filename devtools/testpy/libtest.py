@@ -15,6 +15,13 @@ CARGO_RESULT = re.compile(
 )
 
 
+# The line tier 4 puts between its two runs' output (tier4_tests): the host
+# run's above it, each device case there reported ignored, and the device
+# run's (`--ignored`) below, which ran them. cargo.py's readers count a
+# case once across it.
+DEVICE_RUN = "--- tier 4: the device run, under the card lock ---"
+
+
 def cargo_binary(running: re.Match[str]) -> str:
     """The test binary a CARGO_RUNNING line starts, as the gate names it."""
     what = running.group(2)

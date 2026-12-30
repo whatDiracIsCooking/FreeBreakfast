@@ -33,14 +33,15 @@ gates = _load("devtools_test_py_for_every_crate", _ROOT / "devtools" / "test.py"
 # run is. The crate PLANT_FAIL names fails one case, and cargo's own rule
 # holds: without --no-fail-fast it stops there, exit 101, the later crates
 # never started; with it every crate runs and the exit is 101 at the end.
-# `--no-run`, `--list` and `doc` print nothing and pass. Each call's
+# `--no-run`, `--list`, `--ignored` (tier 4's device run: no case here is
+# a device case) and `doc` print nothing and pass. Each call's
 # arguments go to PLANT_CALLS.
 _CARGO = """
 import json, os, sys
 args = sys.argv[1:]
 with open(os.environ["PLANT_CALLS"], "a") as f:
     f.write(" ".join(args) + "\\n")
-if args[0] != "test" or "--no-run" in args or "--list" in args:
+if args[0] != "test" or {"--no-run", "--list", "--ignored"} & set(args):
     sys.exit(0)
 record = "--message-format=json-render-diagnostics" in args
 crates = [args[i + 1] for i, a in enumerate(args) if a == "-p"]
@@ -104,7 +105,8 @@ def _test_runs(calls: Path) -> list[str]:
     return [
         c
         for c in calls.read_text().splitlines()
-        if c.startswith("test") and "--no-run" not in c and "--list" not in c
+        if c.startswith("test")
+        and not {"--no-run", "--list", "--ignored"} & set(c.split())
     ]
 
 

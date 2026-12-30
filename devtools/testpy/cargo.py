@@ -21,6 +21,7 @@ from .case_runner import (
 from .libtest import (
     CARGO_RESULT,
     CARGO_RUNNING,
+    DEVICE_RUN,
     cargo_binary,
     libtest_outcomes,
 )
@@ -183,21 +184,43 @@ def cargo_blocks(
     a merged doc-test binary prints two, its merged and its standalone
     doctests. The counts are None where no result line came
     (`harness = false`, or one that died), the seconds None where no result
-    line carried libtest's `finished in`."""
+    line carried libtest's `finished in`. Past DEVICE_RUN, tier 4's device
+    run, a binary the host run above it started is the same binary: its
+    passed, failed and seconds add, and its ignored are the device run's
+    alone, which was handed every case the host run reported ignored."""
     out: list[tuple[str, Counts | None, float | None]] = []
+    started: list[str] = []
+    host: dict[str, int] | None = None
+    at = -1
     for line in lines:
-        if m := CARGO_RUNNING.match(line):
+        if line == DEVICE_RUN:
+            host = {key: i for i, key in enumerate(started)}
+        elif m := CARGO_RUNNING.match(line):
+            key = m.group(0).strip()
+            if host is not None and key in host:
+                at = host[key]
+                binary, counts, seconds = out[at]
+                out[at] = (binary, counts and counts._replace(ignored=0), seconds)
+                continue
             out.append((name(m), None, None))
+            started.append(key)
+            at = len(out) - 1
         elif out and (m := CARGO_RESULT.match(line)):
-            binary, counts, seconds = out[-1]
+            binary, counts, seconds = out[at]
             ran = [int(x) for x in m.groups()]
             counts = Counts(
                 *(a + b for a, b in zip(counts or Counts(), ran, strict=True))
             )
             if took := CARGO_FINISHED.search(line):
                 seconds = (seconds or 0.0) + float(took.group(1))
-            out[-1] = (binary, counts, seconds)
+            out[at] = (binary, counts, seconds)
     return out
+
+
+def device_lines(lines: list[str]) -> list[str]:
+    """The lines of tier 4's device run in `lines`, those past DEVICE_RUN;
+    every line of a run with no host run apart."""
+    return lines[lines.index(DEVICE_RUN) + 1 :] if DEVICE_RUN in lines else lines
 
 
 def cargo_counts(lines: list[str]) -> tuple[list[str], Counts]:
@@ -426,25 +449,32 @@ def cargo_cases(lines: list[str]) -> list[dict]:
     compiler-artifact message that names the binary's executable; an
     executable no message names is `?`. A case whose outcome came on a
     later line than its name, past output libtest did not capture, is
-    read as libtest_outcomes reads it."""
+    read as libtest_outcomes reads it. A case tier 4's host run reported
+    ignored and its device run, past DEVICE_RUN, then ran is one case,
+    with the device run's outcome."""
     packages = cargo_messages(lines)[0]
     cases: list[dict] = []
+    skipped: dict[str, int] | None = None
     binary = None
     for line, out in libtest_outcomes(lines):
-        if m := CARGO_RUNNING.match(line):
+        if line == DEVICE_RUN:
+            skipped = {
+                c["name"]: i for i, c in enumerate(cases) if c["status"] == "skip"
+            }
+        elif m := CARGO_RUNNING.match(line):
             binary = recorded_binary(m, packages)
         elif binary and out:
             name, outcome, seconds = out
-            cases.append(
-                {
-                    "name": f"{binary.removeprefix('cargo ')}::{name}",
-                    "binary": binary,
-                    "status": {"ok": "pass", "FAILED": "fail", "ignored": "skip"}[
-                        outcome
-                    ],
-                    "seconds": seconds,
-                }
-            )
+            case = {
+                "name": f"{binary.removeprefix('cargo ')}::{name}",
+                "binary": binary,
+                "status": {"ok": "pass", "FAILED": "fail", "ignored": "skip"}[outcome],
+                "seconds": seconds,
+            }
+            if skipped is not None and case["name"] in skipped:
+                cases[skipped[case["name"]]] = case
+            else:
+                cases.append(case)
     return cases
 
 
@@ -462,12 +492,15 @@ class Tier4Run(NamedTuple):
     seen: str
     # The listing's exit status when it failed, else 0.
     listed: int
-    # The test run's wall time.
+    # The wall time of the run under the card lock: the device run's, or
+    # the one run's where no host run is made apart.
     seconds: float
     # How many devices wwr saw (device_probe).
     devices: int = 0
     # The judged cases the run re-timed, each with its time `again`.
     retimed: tuple[dict, ...] = ()
+    # The host run's wall time, outside the card lock; 0 with none.
+    host_seconds: float = 0.0
 
 
 FMT_NO_PIN = "docker/Dockerfile.base names no ARG RUST_NIGHTLY, the format's toolchain"

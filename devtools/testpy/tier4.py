@@ -1,6 +1,7 @@
 """Tier 4: the CMake project built for the gate's card, the affected crates' test
-binaries, and their tests under the card's lock (docs/testing.md, "Selecting
-GPU tiers in cargo").
+binaries, their host cases on libtest's threads with no card held, and their
+device cases under the card's lock (docs/testing.md, "Selecting GPU tiers in
+cargo").
 """
 
 from __future__ import annotations
@@ -25,10 +26,12 @@ from .cargo import (
     Tier4Run,
     cargo_binaries,
     cargo_binary_seconds,
+    cargo_blocks,
     cargo_cases,
     cargo_cmd,
     cargo_counts,
     cargo_failed,
+    device_lines,
     slow_line,
 )
 from .case_runner import (
@@ -47,6 +50,7 @@ from .gate_store import (
 )
 from .libtest import (
     CARGO_RUNNING,
+    DEVICE_RUN,
     TEST_IGNORED,
     TEST_LISTED,
     cargo_binary,
@@ -73,8 +77,10 @@ from .slow_cases import (
 
 # A device case is declared once, on the case: `#[ignore = "tier 4: needs a
 # GPU"]` (docs/testing.md, "Selecting GPU tiers in cargo"). A plain
-# `cargo test` lists it as ignored, with that reason; tier 4 runs it with
-# --include-ignored, and only once wwr itself has seen a device. A case that
+# `cargo test` lists it as ignored, with that reason, and that is tier 4's
+# host run, made with no card held; tier 4 runs the device cases with
+# --ignored under the card's lock, and only once wwr itself has seen a
+# device. A case that
 # needs a second device is `#[ignore = "tier 5: needs two GPUs"]` on a
 # function named `tier5_...` (fb-doc-check holds the pair): with one device
 # tier 4 skips it by that name, and lists it as skipped.
@@ -237,6 +243,10 @@ class Tier4Calls(NamedTuple):
     listing: list[str]
     # The test binaries' build, where they are built before the card is taken.
     build: list[str] | None = None
+    # The host run, whole: every case that is not ignored, on libtest's
+    # threads, before the card is taken. None, and the test run is every
+    # case's, under the card.
+    host: list[str] | None = None
 
 
 class Tier4Store(NamedTuple):
@@ -261,8 +271,11 @@ def cargo_tier4(
 ) -> Tier4Result:
     """Tier 4, the push gate (docs/testing.md, "What runs when"):
     every test of the affected crates (affected_crates) that link the
-    library, device cases included, in debug, one test thread, on the card
-    `preset`'s backend names, held whole. Builds the root CMake project
+    library, in debug: the cases that are not ignored, which need no
+    device, on libtest's threads with no card held, then the device cases
+    on one test thread on the card `preset`'s backend names, held whole
+    (tier4_tests); the counts are the two runs' together, a case counted
+    once. Builds the root CMake project
     for that backend first (build-<backend>), and builds the crates in
     target/<backend>. Before the card is taken, the test binaries are
     built (`cargo test --no-run`); a failure runs no test. The run is
@@ -500,11 +513,13 @@ def tier4_calls(
     timings = ["--timings"] if options.stats else []
     # --no-fail-fast: cargo stops at the first failing test binary without
     # it, and every crate after it goes unrun and uncounted.
+    test = cargo_cmd("test", *jflag, "--no-fail-fast", *record, *selected)
     return Tier4Calls(
         env=env,
-        test=cargo_cmd("test", *jflag, "--no-fail-fast", *record, *selected),
+        test=test,
         listing=cargo_cmd("test", *jflag, *selected),
         build=cargo_cmd("test", *jflag, *record, *timings, "--no-run", *selected),
+        host=test,
     )
 
 
@@ -585,14 +600,16 @@ def say_failure(tag: str, run: Tier4Run, log: Path, *, recorded: bool) -> None:
 def say_passed(
     tag: str, run: Tier4Run, build_seconds: float, log: Path, *, fast: bool
 ) -> None:
-    """A passed test run said, with its seconds and the build's, and with
-    `fast` the budget's warning where it ran past it."""
+    """A passed test run said, with the seconds of its run under the card
+    lock, the host run's outside it and the build's, and with `fast` the
+    budget's warning where the run under the lock ran past it."""
     say(
-        f"{tag}:   tier 4: ok ({run.seconds:.0f}s run, {build_seconds:.0f}s build)",
+        f"{tag}:   tier 4: ok ({run.seconds:.0f}s run, {run.host_seconds:.0f}s"
+        f" host run, {build_seconds:.0f}s build)",
         log=log,
     )
     if fast and run.seconds > TIER4_BUDGET:
-        budget_warning(tag, run.seconds, run.lines, log)
+        budget_warning(tag, run.seconds, device_lines(run.lines), log)
 
 
 def rustc_wrapper(tag: str, cfg: dict[str, str]) -> str:
@@ -608,7 +625,8 @@ def rustc_wrapper(tag: str, cfg: dict[str, str]) -> str:
 
 def budget_warning(tag: str, seconds: float, lines: list[str], log: Path) -> None:
     """The push gate's budget passed (docs/testing.md, "Gates"): a warning,
-    never a failure, naming the budget and the slowest test binaries."""
+    never a failure, naming the budget and the slowest test binaries of
+    `lines`, the run under the card lock."""
     say(
         f"{tag}: WARNING tier 4: the test run took {seconds:.0f}s, past the push"
         f' gate\'s {TIER4_BUDGET} s budget (docs/testing.md, "Gates");'
@@ -629,48 +647,70 @@ def tier4_tests(
     peaks: Peaks | None = None,
     judge: Callable[[list[str]], list[dict]] | None = None,
 ) -> Tier4Run:
-    """Tier 4's test run, the gates' and the coverage run's: `calls.test` (a
+    """Tier 4's test runs, the gates' and the coverage run's. With
+    `calls.host`, first the host run, with no card held: that command as
+    it is, which runs every case that is not ignored on libtest's
+    threads and reports each device case ignored. Then `calls.test` (a
     cargo test command with its crates, no `--` yet) with one test thread on the
-    `backend` card, held whole, device cases included when wwr sees a
-    device there and tier-5 cases skipped by name when it sees one; then,
+    `backend` card, held whole: after a host run the device cases alone
+    (`--ignored`), and only when wwr sees a device there; with no host
+    run every case, device cases included (`--include-ignored`) when it
+    sees one. Tier-5 cases are skipped by name when it sees one device;
+    then,
     with one, those tier-5 cases named by `calls.listing -- --list` (a second
     build-free call), since libtest does not name what --skip filtered
-    out. Every line to `log`, the test run's as it comes (run_captured).
-    With `peaks`, the test run is under its runner, each card's memory is
-    printed once before it (Peaks.start), and the cards are sampled while
-    it runs. With `judge`, the run is under the runner too,
-    which times each case, and when it passed, each case `judge` names
-    from its lines (a dict with its `case`, libtest's name, and `rerun`,
+    out. Every line to `log`, each run's as it comes (run_captured).
+    The run's lines are the host run's, DEVICE_RUN and the device run's,
+    which cargo.py's readers count each case of once; its status is the
+    device run's, else the host run's; its ignored cases are those no run
+    ran: the device run's and the tier-5 ones after a device run, the
+    host run's with no device. A binary no case of which ran under the
+    lock is named, with the others' count.
+    With `peaks`, each run is under its runner, each card's memory is
+    printed once before the run under the lock (Peaks.start), and the
+    cards are sampled while
+    it runs. With `judge`, each run is under the runner too,
+    which times each case, and when they passed, each case `judge` names
+    from their lines (a dict with its `case`, libtest's name, and `rerun`,
     the cargo test command that
     selects its binary) runs again alone, still holding the card
     (retime), its time `again` in the run's `retimed`; one that is not
     the push's `own` is carried there unre-timed, `again` None."""
     env, listing = calls.env, calls.listing
     build = Path(env["FB_RUST_BUILD_DIR"])
-    cmd = [*calls.test, "--", "--test-threads=1"]
     runner = peaks.runner() if peaks else case_runner_env() if judge else {}
+    host_rc, host_lines, host_seconds = 0, [], 0.0
+    if calls.host:
+        host_rc, host_lines, host_seconds = host_run(tag, calls.host, env | runner, log)
+    cmd = [*calls.test, "--", "--test-threads=1"]
+    returncode, lines, seconds = host_rc, host_lines, 0.0
     retimed: list[dict] = []
     with Card(backend, cfg):
         count, seen = device_probe(build)
         say(f"{tag}:   {seen}")
         if count:
-            cmd.append("--include-ignored")
+            cmd.append("--ignored" if calls.host else "--include-ignored")
         if count == 1:
             cmd += ["--skip", TIER5_PREFIX]
-        for line in peaks.start() if peaks else []:
-            say(f"{tag}:   {line}", log=log)
-        start = time.monotonic()
-        with peaks.sampling() if peaks else nullcontext():
-            returncode, lines = run_captured(
-                cmd, env | runner, log, f"--- tier 4: {' '.join(cmd)} ---"
-            )
-        seconds = time.monotonic() - start
+        if count or not calls.host:
+            for line in peaks.start() if peaks else []:
+                say(f"{tag}:   {line}", log=log)
+            start = time.monotonic()
+            with peaks.sampling() if peaks else nullcontext():
+                returncode, lines = run_captured(
+                    cmd, env | runner, log, f"--- tier 4: {' '.join(cmd)} ---"
+                )
+            seconds = time.monotonic() - start
+            if calls.host:
+                say_host_only(tag, host_lines, lines, log)
+                lines = [*host_lines, DEVICE_RUN, *lines]
+                returncode = returncode or host_rc
         if judge and returncode == 0:
             for case in judge(lines):
                 own = case.get("own", True)
                 again = retime(case, count, env | runner, log) if own else None
                 retimed.append({**case, "again": again})
-    ignored = cargo_skips(lines)
+    ignored = cargo_skips(device_lines(lines))
     if count == 1:
         listing = [*listing, "--", "--list", "--ignored", TIER5_PREFIX]
         with log.open("a") as f:
@@ -692,7 +732,64 @@ def tier4_tests(
         ignored += cargo_listed(
             listed.stdout.splitlines(), f"{TIER5_REASON}, one visible"
         )
-    return Tier4Run(returncode, lines, ignored, seen, 0, seconds, count, tuple(retimed))
+    return Tier4Run(
+        returncode,
+        lines,
+        ignored,
+        seen,
+        0,
+        seconds,
+        count,
+        tuple(retimed),
+        host_seconds,
+    )
+
+
+def host_run(
+    tag: str, cmd: list[str], env: dict[str, str], log: Path
+) -> tuple[int, list[str], float]:
+    """Tier 4's host run, `cmd`, with no card held: its exit status, said,
+    its lines and its seconds."""
+    start = time.monotonic()
+    rc, lines = run_captured(
+        cmd, env, log, f"--- tier 4 host run, no card held: {' '.join(cmd)} ---"
+    )
+    seconds = time.monotonic() - start
+    _, totals = cargo_counts(lines)
+    say(
+        f"{tag}:   tier 4 host run, no card held: {'ok' if rc == 0 else 'FAILED'}"
+        f" ({totals.passed} passed, {totals.failed} failed, {seconds:.0f}s)",
+        log=log,
+    )
+    return rc, lines, seconds
+
+
+def say_host_only(tag: str, host: list[str], device: list[str], log: Path) -> None:
+    """After the device run: each test binary of the `host` run's lines no
+    case of which the `device` run ran, which so ran with no card held
+    alone, named as cargo_counts names it, with the count of the rest."""
+
+    def line(m: re.Match[str]) -> str:
+        return m.group(0).strip()
+
+    on_card = {
+        key for key, ran, _ in cargo_blocks(device, line) if ran and any(ran[:2])
+    }
+    names = cargo_blocks(host, cargo_binary)
+    alone = [
+        name
+        for (key, _, _), (name, _, _) in zip(
+            cargo_blocks(host, line), names, strict=True
+        )
+        if key not in on_card
+    ]
+    say(
+        f"{tag}:   tier 4: {len(names) - len(alone)} test binary(ies) ran device"
+        f" cases under the card lock; {len(alone)} with none ran outside it alone:",
+        log=log,
+    )
+    for name in alone:
+        say(f"{tag}:     host-only {name}", log=log)
 
 
 def retime(case: dict, devices: int, env: dict[str, str], log: Path) -> float | None:
