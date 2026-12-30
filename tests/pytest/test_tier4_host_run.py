@@ -172,6 +172,14 @@ def test_the_host_run_holds_no_card_and_the_device_run_holds_it(
             "seconds": 0.5,
         },
     ]
+    # The log carries DEVICE_RUN between the runs, so its reader counts a
+    # binary once, as the run did.
+    logged = (tmp_path / "t4.log").read_text().splitlines()
+    assert logged.count(gates.DEVICE_RUN) == 1
+    assert gates.cargo_binary_seconds(logged) == [
+        (_LIB, 2.1),
+        ("host tests/host/main.rs", 0.5),
+    ]
     # Each case once: the device case with the device run's outcome, the
     # tier-5 case, which no run ran, skipped.
     status = {c["name"].split("::", 1)[1]: c["status"] for c in result.cases}

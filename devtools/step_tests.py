@@ -642,6 +642,10 @@ def gate_seconds(log: Path) -> tuple[dict[str, float], dict[str, float]]:
     steps: list[str] = []
     inside = False
     for line in lines:
+        if line == t.DEVICE_RUN:
+            # Tier 4's device run follows: a binary's seconds are both runs'.
+            steps.append(line)
+            continue
         if m := t.CARGO_RUNNING.match(line):
             what = m.group(2)
             # cargo runs a package's binaries together, its lib's

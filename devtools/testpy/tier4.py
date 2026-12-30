@@ -601,11 +601,11 @@ def say_passed(
     tag: str, run: Tier4Run, build_seconds: float, log: Path, *, fast: bool
 ) -> None:
     """A passed test run said, with the seconds of its run under the card
-    lock, the host run's outside it and the build's, and with `fast` the
-    budget's warning where the run under the lock ran past it."""
+    lock and the build's (the host run's are on its own line, host_run's),
+    and with `fast` the budget's warning where the run under the lock ran
+    past it."""
     say(
-        f"{tag}:   tier 4: ok ({run.seconds:.0f}s run, {run.host_seconds:.0f}s"
-        f" host run, {build_seconds:.0f}s build)",
+        f"{tag}:   tier 4: ok ({run.seconds:.0f}s run, {build_seconds:.0f}s build)",
         log=log,
     )
     if fast and run.seconds > TIER4_BUDGET:
@@ -695,11 +695,13 @@ def tier4_tests(
         if count or not calls.host:
             for line in peaks.start() if peaks else []:
                 say(f"{tag}:   {line}", log=log)
+            header = f"--- tier 4: {' '.join(cmd)} ---"
+            if calls.host:
+                # In the log too, so a reader of it counts as this run does.
+                header = f"{DEVICE_RUN}\n{header}"
             start = time.monotonic()
             with peaks.sampling() if peaks else nullcontext():
-                returncode, lines = run_captured(
-                    cmd, env | runner, log, f"--- tier 4: {' '.join(cmd)} ---"
-                )
+                returncode, lines = run_captured(cmd, env | runner, log, header)
             seconds = time.monotonic() - start
             if calls.host:
                 say_host_only(tag, host_lines, lines, log)
