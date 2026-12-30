@@ -6,10 +6,11 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, part_mut, split_at_mut,
 };
 
 use super::one_hop_adjoint::one_hop_adjoint;
+use super::walk::{Bars, Pair, VectorBars, Walk};
 use super::{Parity, folds, index_len, not_over_a_space, sigma, walked};
 use crate::launch::rdm as launch;
 use crate::launch::rdm::{ONE_HOP_MAX_ORBITALS, wedge_rows};
@@ -204,31 +205,33 @@ pub fn rdm3_adjoint(
             scratch.len()
         )));
     }
-    let sigma = sigma(folded, parity);
+    let walk = Walk::over(gpu, alpha, beta, folded, sigma(folded, parity));
+    let pair = Pair {
+        bra: vector,
+        ket: vector,
+    };
     let stream = gpu.stream();
     let Some((ca_bar, ac_bar, built)) = f3_bars else {
         stream.zero(eri_bar)?;
         let len = vector_bar.len();
-        return two_hop_adjoint(
-            gpu,
-            (alpha, beta),
-            ((vector, vector), (folded, sigma)),
-            dm3_bar,
-            (&mut part_mut(vector_bar, 0, len), None),
-            scratch,
-        );
+        let onto = VectorBars {
+            ket: &mut part_mut(vector_bar, 0, len),
+            bra: None,
+        };
+        return two_hop_adjoint(&walk, &pair, dm3_bar, onto, scratch);
     };
     let len = vector_bar.len();
-    one_hop_adjoint(
-        gpu,
-        (alpha, beta),
-        ((vector, vector), (folded, sigma)),
-        eri,
-        (dm3_bar, (ca_bar, ac_bar, built)),
-        (&mut part_mut(vector_bar, 0, len), None),
-        eri_bar,
-        scratch,
-    )
+    let bars = Bars {
+        dm3: dm3_bar,
+        f3ca: ca_bar,
+        f3ac: ac_bar,
+        built,
+    };
+    let onto = VectorBars {
+        ket: &mut part_mut(vector_bar, 0, len),
+        bra: None,
+    };
+    one_hop_adjoint(&walk, &pair, eri, &bars, onto, eri_bar, scratch)
 }
 
 /// The adjoint of [`trans_rdm3_f3`]: the bars of E = ⟨dm3̄, dm3⟩ + ⟨f3cā, f3ca⟩ + ⟨f3ac̄, f3ac⟩
@@ -350,16 +353,23 @@ pub fn trans_rdm3_f3_adjoint(
         )));
     }
     let (bra_len, ket_len) = (bra_bar.len(), ket_bar.len());
+    let walk = Walk::over(gpu, alpha, beta, folded, sigma(folded, parity.0));
+    let bars = Bars {
+        dm3: dm3_bar,
+        f3ca: f3_bars.0,
+        f3ac: f3_bars.1,
+        built: f3_bars.2,
+    };
+    let onto = VectorBars {
+        ket: &mut part_mut(ket_bar, 0, ket_len),
+        bra: Some(&mut part_mut(bra_bar, 0, bra_len)),
+    };
     one_hop_adjoint(
-        gpu,
-        (alpha, beta),
-        ((bra, ket), (folded, sigma(folded, parity.0))),
+        &walk,
+        &Pair { bra, ket },
         eri,
-        (dm3_bar, f3_bars),
-        (
-            &mut part_mut(ket_bar, 0, ket_len),
-            Some(&mut part_mut(bra_bar, 0, bra_len)),
-        ),
+        &bars,
+        onto,
         eri_bar,
         scratch,
     )
@@ -454,45 +464,37 @@ pub fn trans_rdm3_adjoint(
     }
     let folded = folds(alpha, beta, parity);
     let (bra_len, ket_len) = (bra_bar.len(), ket_bar.len());
-    two_hop_adjoint(
-        gpu,
-        (alpha, beta),
-        ((bra, ket), (folded, sigma(folded, parity.0))),
-        dm3_bar,
-        (
-            &mut part_mut(ket_bar, 0, ket_len),
-            Some(&mut part_mut(bra_bar, 0, bra_len)),
-        ),
-        scratch,
-    )
+    let walk = Walk::over(gpu, alpha, beta, folded, sigma(folded, parity.0));
+    let onto = VectorBars {
+        ket: &mut part_mut(ket_bar, 0, ket_len),
+        bra: Some(&mut part_mut(bra_bar, 0, bra_len)),
+    };
+    two_hop_adjoint(&walk, &Pair { bra, ket }, dm3_bar, onto, scratch)
 }
 
 /// dm3's adjoint by the two-hop gather over the pair wedge,
 /// [`trans_rdm3_adjoint`]'s whole and [`rdm3_adjoint`]'s without the f3
 /// bars: once, dm3's rebuild transposed onto Out's bar and dm2's, dm2's
-/// trace onto Out's and dm1's, and dm1 = ⟨bra|E_pq|ket⟩'s bar onto
-/// `bra_bar` and `ket_bar`; then per tile of `scratch`'s widest, R over
-/// `ket` and L2 over `bra`, the digest's two transposed gemms, and the
-/// gather run backwards, R̄ onto `ket_bar` and L2̄ onto `bra_bar`, or onto
-/// `ket_bar` too when there is none; each bar zeroed first and, with
-/// `folded`, mirrored at swap parity `sigma` after the last tile.
-fn two_hop_adjoint<'y>(
-    gpu: &GpuResources,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    ((bra, ket), (folded, sigma)): (
-        (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-        (bool, i32),
-    ),
+/// trace onto Out's and dm1's, and dm1 = ⟨bra|E_pq|ket⟩'s bar onto `onto`'s
+/// bars; then per tile of `scratch`'s widest, R over the ket and L2 over
+/// the bra, the digest's two transposed gemms, and the gather run
+/// backwards, R̄ onto the ket's bar and L2̄ onto the bra's, or onto the
+/// ket's too when there is none; each bar zeroed first and, over a fold,
+/// mirrored after the last tile.
+fn two_hop_adjoint(
+    walk: &Walk<'_>,
+    pair: &Pair<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
     dm3_bar: &impl DeviceSlice<f64>,
-    (ket_bar, mut bra_bar): (&mut PartMut<'y, f64>, Option<&mut PartMut<'y, f64>>),
+    mut onto: VectorBars<'_, '_>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<usize> {
-    let n = alpha.n_orbitals();
+    let Walk {
+        gpu, all, folded, ..
+    } = *walk;
+    let (n, columns) = (all.n, all.count);
     let (nn, n4, rows) = (n * n, n.pow(4), wedge_rows(n));
-    let n_alpha = alpha.strings().len();
     let fixed = rdm3_adjoint_scratch_len(n, 0, 0, Parity::None, false);
     let per_det = rdm3_adjoint_scratch_len(n, 0, 1, Parity::None, false) - fixed;
-    let columns = walked(n_alpha * beta.strings().len(), folded);
     // The widest tile the scratch holds, at most every column, and narrow
     // enough that n² · width fits the BLAS's i32.
     let width = ((scratch.len() - fixed) / per_det)
@@ -505,23 +507,11 @@ fn two_hop_adjoint<'y>(
     let (mut l2, mut rest) = split_at_mut(&mut rest, rows * width);
     let (mut r_bar, mut l2_bar) = split_at_mut(&mut rest, nn * width);
 
-    let stream = gpu.stream();
-    stream.zero(ket_bar)?;
-    if let Some(bra_bar) = bra_bar.as_mut() {
-        stream.zero(&mut **bra_bar)?;
-    }
-    let electrons = alpha.n_electrons() + beta.n_electrons();
+    walk.zeroed(&mut onto)?;
+    let electrons = all.alpha.n_electrons() + all.beta.n_electrons();
     launch::rebuild_adjoint(gpu, n, 1, 0, dm3_bar, &mut out_bar, &mut dm2_bar)?;
     launch::traced_dm2_adjoint(gpu, n, electrons, 1, &dm2_bar, &mut out_bar, &mut dm1_bar)?;
-    // dm1[pq] = ⟨bra|E_pq|ket⟩: its bar is Σ dm1̄[pq] E_pq ket on the bra
-    // and, transposed, Σ dm1̄[pq] E_qp bra on the ket.
-    match bra_bar.as_mut() {
-        Some(bra_bar) => {
-            launch::dm1_adjoint(gpu, false, n, (alpha, beta), &dm1_bar, ket, &mut **bra_bar)?;
-        }
-        None => launch::dm1_adjoint(gpu, false, n, (alpha, beta), &dm1_bar, ket, ket_bar)?,
-    }
-    launch::dm1_adjoint(gpu, true, n, (alpha, beta), &dm1_bar, bra, ket_bar)?;
+    walk.dm1_adjoint(pair, &dm1_bar, &mut onto)?;
     let mut tiles = 0;
     for begin in (0..columns).step_by(width) {
         let count = width.min(columns - begin);
@@ -530,20 +520,17 @@ fn two_hop_adjoint<'y>(
         let mut r_bar_t = part_mut(&mut r_bar, 0, count * nn);
         let mut l2_bar_t = part_mut(&mut l2_bar, 0, count * rows);
         let tile = launch::Span {
-            n,
-            alpha,
-            beta,
-            space: None,
             begin,
             count,
+            ..all
         };
-        launch::gather_r_l2(gpu, folded, &tile, bra, ket, &mut rt, &mut l2t)?;
+        launch::gather_r_l2(gpu, folded, &tile, pair.bra, pair.ket, &mut rt, &mut l2t)?;
         digest_adjoint(
-            gpu,
-            n,
+            walk,
             count,
             &out_bar,
-            (&l2t, &rt),
+            &l2t,
+            &rt,
             &mut l2_bar_t,
             &mut r_bar_t,
         )?;
@@ -553,17 +540,12 @@ fn two_hop_adjoint<'y>(
             &tile,
             &r_bar_t,
             &l2_bar_t,
-            ket_bar,
-            bra_bar.as_deref_mut(),
+            &mut *onto.ket,
+            onto.bra.as_deref_mut(),
         )?;
         tiles += 1;
     }
-    if folded {
-        launch::mirror(gpu, sigma, n_alpha, ket_bar)?;
-        if let Some(bra_bar) = bra_bar.as_mut() {
-            launch::mirror(gpu, sigma, n_alpha, &mut **bra_bar)?;
-        }
-    }
+    walk.mirrored(&mut onto)?;
     Ok(tiles)
 }
 
@@ -574,14 +556,15 @@ fn two_hop_adjoint<'y>(
 /// bar are `P × count` row-major and B and its bar `n² × count`, the
 /// gather's layout.
 fn digest_adjoint(
-    gpu: &GpuResources,
-    n: usize,
+    walk: &Walk<'_>,
     count: usize,
     acc_bar: &impl DeviceSlice<f64>,
-    (l2, b): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    l2: &impl DeviceSlice<f64>,
+    b: &impl DeviceSlice<f64>,
     l2_bar: &mut impl DeviceSliceMut<f64>,
     b_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let (gpu, n) = (walk.gpu, walk.all.n);
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_possible_wrap,

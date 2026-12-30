@@ -1,14 +1,14 @@
-//! The one-hop builds' walk over their columns: the records [`rdm3`](super::rdm3),
-//! [`trans_rdm3_f3`](super::trans_rdm3_f3) and [`trans_rdm3`](super::trans_rdm3)
-//! hand their stages, and the stages, each a method of [`Walk`] in the
-//! order a build runs them.
+//! The 3-RDM builds' walk over their columns: the records [`rdm3`](super::rdm3),
+//! [`trans_rdm3_f3`](super::trans_rdm3_f3), [`trans_rdm3`](super::trans_rdm3)
+//! and their adjoints hand their stages, and the stages more than one of
+//! them runs, each a method of [`Walk`].
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, PartMut, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part_mut,
 };
 
-use super::{Parity, folded_dm1};
+use super::{Parity, folded_dm1, walked};
 use crate::launch::rdm as launch;
 use crate::launch::rdm::wedge_rows;
 use crate::strings::DeviceStringSet;
@@ -71,6 +71,36 @@ pub(super) struct TileRoom<'r, 's> {
     pub(super) l2: &'r mut PartMut<'s, f64>,
 }
 
+/// The bra and the ket an adjoint reads; one vector's has them the same.
+pub(super) struct Pair<'a, B, K> {
+    /// The bra ⟨I|.
+    pub(super) bra: &'a B,
+    /// The ket |J⟩.
+    pub(super) ket: &'a K,
+}
+
+/// The bars a one-hop adjoint starts from, each `n⁶` in its tensor's layout.
+pub(super) struct Bars<'a, D> {
+    /// dm3's bar.
+    pub(super) dm3: &'a D,
+    /// f3ca's bar.
+    pub(super) f3ca: Part<'a, f64>,
+    /// f3ac's bar.
+    pub(super) f3ac: Part<'a, f64>,
+    /// The dm3 the build made of these vectors, when the caller holds it;
+    /// without it the adjoint sums dm3 again.
+    pub(super) built: Option<Part<'a, f64>>,
+}
+
+/// The vectors' bars an adjoint writes.
+pub(super) struct VectorBars<'r, 'y> {
+    /// The ket's bar; one vector's whole bar.
+    pub(super) ket: &'r mut PartMut<'y, f64>,
+    /// The bra's bar, between two vectors; `None` sends the bra's share
+    /// onto `ket`.
+    pub(super) bra: Option<&'r mut PartMut<'y, f64>>,
+}
+
 /// A build's walk over its columns, which its stages share.
 #[derive(Clone, Copy)]
 pub(super) struct Walk<'a> {
@@ -84,7 +114,80 @@ pub(super) struct Walk<'a> {
     pub(super) sigma: i32,
 }
 
-impl Walk<'_> {
+impl<'a> Walk<'a> {
+    /// The walk of an adjoint over `alpha` and `beta` in the plain layout:
+    /// every determinant, or `folded` the triangle's elements.
+    pub(super) fn over(
+        gpu: &'a GpuResources,
+        alpha: &'a DeviceStringSet<'a>,
+        beta: &'a DeviceStringSet<'a>,
+        folded: bool,
+        sigma: i32,
+    ) -> Self {
+        let all = launch::Span {
+            n: alpha.n_orbitals(),
+            alpha,
+            beta,
+            space: None,
+            begin: 0,
+            count: walked(alpha.strings().len() * beta.strings().len(), folded),
+        };
+        Self {
+            gpu,
+            all,
+            folded,
+            sigma,
+        }
+    }
+
+    /// Both of `onto`'s bars zeroed, before anything adds to them.
+    pub(super) fn zeroed(&self, onto: &mut VectorBars<'_, '_>) -> Status {
+        let stream = self.gpu.stream();
+        stream.zero(&mut *onto.ket)?;
+        if let Some(bra_bar) = onto.bra.as_mut() {
+            stream.zero(&mut **bra_bar)?;
+        }
+        Ok(())
+    }
+
+    /// The bar of dm1 = ⟨bra|E_pq|ket⟩ carried onto the vectors' bars:
+    /// Σ dm1̄[pq] E_pq ket on the bra's and, transposed, Σ dm1̄[pq] E_qp bra
+    /// on the ket's.
+    pub(super) fn dm1_adjoint(
+        &self,
+        pair: &Pair<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+        dm1_bar: &impl DeviceSlice<f64>,
+        onto: &mut VectorBars<'_, '_>,
+    ) -> Status {
+        let Walk { gpu, all, .. } = *self;
+        match onto.bra.as_mut() {
+            Some(bra_bar) => {
+                launch::dm1_adjoint(gpu, false, &all, dm1_bar, pair.ket, &mut **bra_bar)?;
+            }
+            None => launch::dm1_adjoint(gpu, false, &all, dm1_bar, pair.ket, &mut *onto.ket)?,
+        }
+        launch::dm1_adjoint(gpu, true, &all, dm1_bar, pair.bra, &mut *onto.ket)
+    }
+
+    /// Over a fold, each of `onto`'s bars made the full layout's from the
+    /// gradient of the triangle's sum the folded adds leave there.
+    pub(super) fn mirrored(&self, onto: &mut VectorBars<'_, '_>) -> Status {
+        let Walk {
+            gpu,
+            all,
+            folded,
+            sigma,
+        } = *self;
+        if folded {
+            let m = all.alpha.strings().len();
+            launch::mirror(gpu, sigma, m, &mut *onto.ket)?;
+            if let Some(bra_bar) = onto.bra.as_mut() {
+                launch::mirror(gpu, sigma, m, &mut **bra_bar)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Φ̃ = Φ consumeᵀ of `ket` into `tilde`, through the consume's copy of
     /// `eri` in `out`'s front; then the bra's Φ over the ket's in `phi`, when
     /// a transition gives one, and Out zeroed.

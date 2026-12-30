@@ -592,30 +592,31 @@ pub(crate) fn traced_dm2_adjoint(
 
 /// The bar `dm1_bar`, `n²`, of `dm1[pq] = ⟨bra|E_pq|ket⟩` carried onto a
 /// vector: `y += Σ_pq dm1_bar[pq] E_pq v`, or with `transpose`
-/// `dm1_bar[qp]`, over every determinant of the full layout, by fp64
+/// `dm1_bar[qp]`, over every determinant of `span`'s sets in the full
+/// layout, whatever stretch it names, by fp64
 /// atomics (`fb_ci_rdm3_dm1_adjoint`): `v` the ket gives the bra's bar and,
 /// transposed, `v` the bra the ket's. Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure; a fault inside the kernel surfaces at the next
 /// sync.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
-#[requires(fits_i32!(rows(false, alpha, beta)), "the determinants fit a 32-bit index")]
+#[requires(le!(1, span.n) && le!(span.n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(fits_i32!(rows(false, span.alpha, span.beta)), "the determinants fit a 32-bit index")]
 #[requires(
-    le!(rows(false, alpha, beta), v.len()) && le!(rows(false, alpha, beta), y.len()),
+    le!(rows(false, span.alpha, span.beta), v.len()) && le!(rows(false, span.alpha, span.beta), y.len()),
     "v and y hold the vector"
 )]
-#[requires(le!(n * n, dm1_bar.len()), "dm1_bar holds n²")]
+#[requires(le!(span.n * span.n, dm1_bar.len()), "dm1_bar holds n²")]
 #[track_caller]
 pub(crate) fn dm1_adjoint(
     gpu: &GpuResources,
     transpose: bool,
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+    span: &Span<'_>,
     dm1_bar: &impl DeviceSlice<f64>,
     v: &impl DeviceSlice<f64>,
     y: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Span { n, alpha, beta, .. } = *span;
     let _current = ScopedDevice::new(gpu.physical());
     let y = write_address(y);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
