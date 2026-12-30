@@ -52,7 +52,12 @@ impl ShellStamp {
 
     /// The number of primitives.
     pub fn nprimitives(&self) -> u32 {
-        self.primitives.len() as u32
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the constructor refuses more primitives than a u32 counts"
+        )]
+        let nprimitives = self.primitives.len() as u32;
+        nprimitives
     }
 
     /// The number of Cartesian functions, [`function_count_cart`] of its

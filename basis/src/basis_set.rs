@@ -59,7 +59,8 @@ impl BasisSet {
     ) -> BasisSet {
         let valid = atom_shell_offsets.first() == Some(&0)
             && atom_shell_offsets.last().map(|&n| n as usize) == Some(shells.len())
-            && atom_shell_offsets.is_sorted();
+            && atom_shell_offsets.is_sorted()
+            && u32::try_from(atom_shell_offsets.len()).is_ok();
         if !valid {
             check_or_abort::<()>(Err(Error::config(
                 "BasisSet: atom shell offsets do not partition the shells",
@@ -103,7 +104,12 @@ impl BasisSet {
     /// The number of atoms the shells are grouped by: the molecule's for a
     /// placed basis, 0 for one built from a bare shell list.
     pub fn natoms(&self) -> u32 {
-        self.atom_shell_offsets.len().saturating_sub(1) as u32
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "with_atoms refuses more offsets than a u32 counts"
+        )]
+        let natoms = self.atom_shell_offsets.len().saturating_sub(1) as u32;
+        natoms
     }
 
     /// The first shell atom `atom` owns. An atom not below
@@ -145,7 +151,12 @@ impl BasisSet {
 
     /// The number of shells.
     pub fn nshells(&self) -> u32 {
-        self.shells.len() as u32
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "build refuses more Cartesian AOs than an i32 counts, and a shell holds one at least"
+        )]
+        let nshells = self.shells.len() as u32;
+        nshells
     }
 
     /// The number of AOs in the Cartesian layout.
@@ -238,4 +249,5 @@ pub fn spherical_transform_matrix(basis: &BasisSet, u: &mut [f64]) {
 /// after it, and the acceptance check on a basis through f. The abort cases are
 /// `tests/basis_abort.rs`.
 #[cfg(test)]
+#[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 mod tests;
