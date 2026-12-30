@@ -72,7 +72,7 @@ pub(super) fn compute(
         charges: &charges,
         c_device: part(of.scf.c_device(), 0, sizes.n2),
         ctx: &ctx,
-        sigma: Sigma::new(&ctx, (on, zero), work),
+        sigma: Sigma::new(&ctx, on, zero, work),
         sizes,
         z,
         options: Options {

@@ -533,7 +533,7 @@ impl Step<Run> for Zeta {
             t1: &case.t1,
             t2: &case.t2,
         };
-        let mut sigma = Sigma::new(&ctx, (gpus, zero), work);
+        let mut sigma = Sigma::new(&ctx, gpus, zero, work);
         sigma.start(held, &rings)?;
         store::start(
             &c,

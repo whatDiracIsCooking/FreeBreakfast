@@ -184,7 +184,7 @@ impl Step<Run> for Xi {
             t1: &case.t1,
             t2: &case.t2,
         };
-        let mut sigma = Sigma::new(&ctx, (gpus, zero), &mut out.work);
+        let mut sigma = Sigma::new(&ctx, gpus, zero, &mut out.work);
         sigma.start(held, &rings)?;
         for ((b, h_x), got) in case.points.iter().zip(out.columns.chunks_exact_mut(column)) {
             held.gpu(0).stream().fill(&mut xi, 0xFF)?;

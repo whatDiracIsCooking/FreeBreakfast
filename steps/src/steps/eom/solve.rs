@@ -3,6 +3,7 @@
 //! streams, the tenants carved from its lease and the SCF's, the MO
 //! store's and the amplitudes' outputs; the result kept in the `Output`.
 
+use fb_cc::ccsd::Vector;
 use fb_cc::eom::solve::{self, Context, layout, tenants};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::Lease;
@@ -71,11 +72,21 @@ pub(super) fn solve(
         &ctx,
         held,
         &rings,
-        (gpus, zero, solver),
-        work,
-        diagonal,
-        (omega, residuals),
-        (r1, r2),
+        solve::Scratch {
+            gpus,
+            zero,
+            solver,
+            work,
+            diagonal,
+        },
+        solve::Roots {
+            omega,
+            residuals,
+            vectors: Vector {
+                singles: r1,
+                doubles: r2,
+            },
+        },
         &solve::Options {
             tolerance: options.tolerance,
             max_iterations: options.max_iterations,

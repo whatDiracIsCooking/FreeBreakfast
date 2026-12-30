@@ -36,6 +36,7 @@ mod common;
 
 use std::sync::Arc;
 
+use fb_cc::ccsd::Vector;
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::eom::solve::{self, Context, Phases, Work, layout, tenants};
 use fb_core::error_handling::{Error, Result, Status};
@@ -169,11 +170,21 @@ impl Step<Run> for Solve {
             &ctx,
             held,
             &rings,
-            (gpus, zero, solver),
-            work,
-            diagonal,
-            (omega, residuals),
-            (r1, r2),
+            solve::Scratch {
+                gpus,
+                zero,
+                solver,
+                work,
+                diagonal,
+            },
+            solve::Roots {
+                omega,
+                residuals,
+                vectors: Vector {
+                    singles: r1,
+                    doubles: r2,
+                },
+            },
             &case.options,
         )?;
         Ok(())

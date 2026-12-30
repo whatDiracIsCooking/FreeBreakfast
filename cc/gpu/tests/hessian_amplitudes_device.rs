@@ -187,7 +187,7 @@ impl Step<Run> for Solve {
         let mut solver = amplitudes::layout(&c, &p, SPACE).carve(scratch);
         let rings = rings(streams)?;
         let ctx = case.context(p);
-        let mut sigma = Sigma::new(&ctx, (gpus, zero), &mut out.work);
+        let mut sigma = Sigma::new(&ctx, gpus, zero, &mut out.work);
         sigma.start(held, &rings)?;
         let ended = amplitudes::solve(
             &ctx,
@@ -287,7 +287,7 @@ impl Step<Run> for Residual {
         );
         let rings = rings(streams)?;
         let ctx = case.context(p);
-        let mut sigma = Sigma::new(&ctx, (gpus, zero), &mut out.work);
+        let mut sigma = Sigma::new(&ctx, gpus, zero, &mut out.work);
         sigma.start(held, &rings)?;
         for ((t_x, xi), got) in (case.t_x.chunks_exact(column))
             .zip(case.xi.chunks_exact(column))
