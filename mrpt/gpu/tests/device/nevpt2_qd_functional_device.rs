@@ -74,6 +74,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::fd;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
@@ -94,7 +95,6 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
-
 use fb_mrpt::class::Batch;
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES, sc_adjoint};
@@ -117,8 +117,6 @@ use fb_mrpt::nevpt2::sc_adjoint::{
 };
 
 use crate::common;
-
-use common::fd;
 
 /// The roots and their weights.
 const ROOTS: usize = 2;

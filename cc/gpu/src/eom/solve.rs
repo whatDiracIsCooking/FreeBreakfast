@@ -66,10 +66,8 @@ mod cut;
 mod sigma;
 pub mod zeta;
 
-pub use cut::{Gpu0, OnGpu, Phases, Tenants, Work, tenants};
-pub use sigma::Sigma;
-
 use contracts::debug_requires;
+pub use cut::{Gpu0, OnGpu, Phases, Tenants, Work, tenants};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
@@ -77,6 +75,7 @@ use fb_core_gpu::device::{DeviceSlice, ForkStream, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start};
+pub use sigma::Sigma;
 
 use crate::ccsd::iteration::Cut;
 

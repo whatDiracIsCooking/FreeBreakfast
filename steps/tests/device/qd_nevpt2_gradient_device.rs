@@ -52,14 +52,14 @@
 //! average has more than one stationary point and the gradient is only
 //! the reference's at the reference's.
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Gradient, Nevpt2ResponseStep, run};
+
+use crate::common;
 
 /// A directional value's least bar against the Richardson references,
 /// hartree/bohr (the module's "The bars").

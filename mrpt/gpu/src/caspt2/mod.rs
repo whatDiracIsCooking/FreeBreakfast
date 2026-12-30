@@ -97,15 +97,14 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, Pending, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, Pending,
+    blas_extent, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
+use fb_mcscf::{canonical, ras};
 use fb_recipes::einsum::Block;
 
 use crate::integrals::{Counts, MoBlocks};
-use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
-use fb_mcscf::{canonical, ras};
 
 pub mod classes;
 pub mod ipea;

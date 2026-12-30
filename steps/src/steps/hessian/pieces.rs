@@ -5,12 +5,12 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{GpuResources, OP_N, OP_T, blas_extent, part};
 use fb_core_gpu::turn_read;
+use fb_localization::{Block, BlockSpans, localize_block};
 
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::scf::ScfOutput;
 use crate::steps::scf::localization::options::LocalizationTable;
-use fb_localization::{Block, BlockSpans, localize_block};
 
 /// gpu0's scratch for the cross terms' localized orbitals: the
 /// localization's block ([`block_layout`] at `n_occ`), `C_loc` as it

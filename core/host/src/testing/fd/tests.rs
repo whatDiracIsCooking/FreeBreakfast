@@ -1,5 +1,4 @@
 use super::*;
-
 use crate::testing::{Seeded, bits};
 
 /// The ratio window the copies hold.

@@ -26,28 +26,27 @@ mod request;
 pub(crate) mod response;
 pub(crate) mod sum;
 
+use df::DfHessian;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, widest};
 use fb_core_gpu::flow::Step;
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_recipes::harmonic::Harmonic;
+pub use request::ResponseRequest;
 use serde::Deserialize;
 use serde_json::Value;
+use sum::Hessian;
 
 use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::ccsd::CcsdStep;
 use crate::steps::cubic::Cubic;
+use crate::steps::densities::Scf;
 use crate::steps::df_cubic::DfCubic;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_response::batch_least;
 use crate::steps::mp2::Mp2Step;
-
-use crate::steps::densities::Scf;
-use df::DfHessian;
-pub use request::ResponseRequest;
-use sum::Hessian;
 
 /// The `[hessian]` table requests the analytic nuclear Hessian of the run's
 /// method.

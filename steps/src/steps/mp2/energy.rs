@@ -10,6 +10,7 @@
 //! chain that holds it.
 
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease, LockId, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View, fan_out};
@@ -21,7 +22,6 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind, log_widths};
-use fb_core::primitives::triangle_len;
 
 /// The `mp2` step: all-GPU, reading B_ia and the SCF's orbital energies,
 /// and `mp2_density`'s energy where it is planned.

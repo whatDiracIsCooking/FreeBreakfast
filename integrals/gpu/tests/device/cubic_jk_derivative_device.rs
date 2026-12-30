@@ -46,8 +46,7 @@ use std::sync::Arc;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::{max_abs, unpack_lower};
-use fb_core::testing::Seeded;
-use fb_core::testing::fast_tests;
+use fb_core::testing::{Seeded, fast_tests};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf};
 use fb_core_gpu::device::{part, wwr_blas_operation};
 use fb_core_gpu::flow::{

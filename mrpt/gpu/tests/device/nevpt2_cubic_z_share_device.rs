@@ -19,12 +19,12 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common;
-
 use common::nevpt2_cubic::b::{self, inactive_pairs};
 use common::nevpt2_cubic::b_shares;
 use common::nevpt2_cubic::point::Point;
 use common::nevpt2_water::Contraction;
+
+use crate::common;
 
 /// Check (a) (the module's doc): the joint part plus the frame part is
 /// the harness's b_z within twice its bar, and the joint part alone is

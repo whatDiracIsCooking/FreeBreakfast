@@ -28,7 +28,6 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::binomial;
 use fb_core::{eq, le, lt};
-
 use fb_mcscf::root_rotation::{GAP_FLOOR, MAX_CUBIC_ROTATION};
 
 /// The most QD state P may mix into another beside the cubic,

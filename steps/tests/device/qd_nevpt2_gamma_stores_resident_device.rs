@@ -39,14 +39,14 @@
 //!   orbital row, the cut run's the rows it asks for, and the host run's
 //!   none.
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use common::qd_water::{Said, apart, gather, granted};
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, STORE_ROWS, run};
+
+use crate::common;
 
 /// The gradients' bar and the coupling's numerator's (the module's).
 const APART: f64 = 1e-8;

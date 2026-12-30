@@ -13,15 +13,13 @@
 //! bitwise; a shell's block with itself is formed whole, each value from
 //! its own primitive sums, so within 1e-12 of the matrix's largest entry.
 
-use crate::common;
-use fb_core::testing::fast_tests;
-
 use std::ops::Range;
 
 use common::same_bits_on_one_and_eight_threads;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::primitives::max_abs;
+use fb_core::testing::fast_tests;
 use fb_core::types::Double3;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -30,6 +28,8 @@ use fb_integrals_host::s_overlap_gradient::overlap_gradient;
 use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_integrals_host::v_potential_en_gradient::potential_en_gradient;
+
+use crate::common;
 
 /// The bar against the gradient, relative to its largest entry, and on
 /// each matrix's asymmetry, relative to its largest entry.

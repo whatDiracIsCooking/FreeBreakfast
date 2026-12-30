@@ -36,7 +36,6 @@ use fb_mcscf::gradient;
 use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::divisions::{Order, mixing};
 use fb_mrpt::nevpt2::hessian::eigenvector_response;
-
 use files::Scalars;
 pub use files::{CouplingPair, Nevpt2EigenvectorResponseOutput};
 use pairs::{couplings, layout};

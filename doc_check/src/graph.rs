@@ -9,10 +9,12 @@
 //! `tests/thread_pools.rs`, `tests/workspace_graph.rs`,
 //! `tests/core_self_contained.rs` and `tests/doc_lists.rs`.
 
-use crate::{files_under, workspace_root};
-use guppy::graph::PackageGraph;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::OnceLock;
+
+use guppy::graph::PackageGraph;
+
+use crate::{files_under, workspace_root};
 
 /// The workspace's package graph, read once per process and kept.
 ///

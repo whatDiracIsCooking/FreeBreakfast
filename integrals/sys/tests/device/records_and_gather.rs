@@ -16,8 +16,6 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use crate::common;
-
 use common::{SENTINEL, device, filled, pinned, read, refusal};
 use fb_core_gpu::budget::DeviceBuf;
 use fb_core_gpu::device::{DeviceSlice, PartMut, Stream, part_mut};
@@ -25,6 +23,8 @@ use fb_core_gpu::testing;
 use fb_integrals_sys::{
     RECORD_F64_FIELDS, RECORD_I32_FIELDS, gather_tables, mmd_records, packed_gather,
 };
+
+use crate::common;
 
 /// Every message names `kernel`; every buffer still holds its fill.
 fn nothing_enqueued(

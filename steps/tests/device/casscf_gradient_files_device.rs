@@ -29,16 +29,15 @@
 //! run within 1e-8 of the converged gradient, the two within 2e-8 of one
 //! another.
 
-use crate::common;
-
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::{Error, ErrorKind};
-use fb_core_gpu::budget::Backing;
-use std::marker::PhantomData;
-
 use fb_core::testing::bits;
+use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfResponseStep, Config, DfGradient, Gradient, Nac, Run, run};
+
+use crate::common;
 
 /// Two runs' gradients, each within 1e-8 hartree/bohr of the converged
 /// one: twice the state-specific bar.

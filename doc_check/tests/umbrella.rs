@@ -17,9 +17,10 @@
 
 #![forbid(unsafe_code)]
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use fb_doc_check::code_only;
 use fb_doc_check::graph::{Graph, Sources, read_graph, read_sources};
-use std::collections::{BTreeMap, BTreeSet};
 
 /// The members allowed any number of reverse dependents. `fb-core` is
 /// depended on by nearly every crate because nearly every crate logs or

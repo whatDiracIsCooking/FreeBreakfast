@@ -132,8 +132,9 @@ pub fn reduced_constant(phi: f64, w: [f64; 3]) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::reduced_constant;
     use fb_core::constants::{ELECTRON_MASSES_PER_DALTON, WAVENUMBERS_PER_HARTREE};
+
+    use super::reduced_constant;
 
     /// The reduced constant of a mode at 1 hartree of ω in atomic units:
     /// Φ in hartree/(bohr³ m_e^(3/2)), so φ in cm⁻¹ is Φ's hartree times

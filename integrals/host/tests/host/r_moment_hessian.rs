@@ -36,19 +36,19 @@
 //! `e − 1_l` is zero, within 1e-12 of `max |H|`. **The thread count**
 //! changes no bit.
 
-use crate::common;
-use fb_core::testing::fast_tests;
-
 use std::collections::BTreeMap;
 
 use common::{basis, displaced, fd, molecule, same_bits_on_one_and_eight_threads};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::primitives::max_abs;
+use fb_core::testing::fast_tests;
 use fb_integrals_host::r_moment::{MAX_ORDER, components};
 use fb_integrals_host::r_moment_gradient::moment_gradient;
 use fb_integrals_host::r_moment_hessian::moment_hessian;
 use fb_integrals_host::s_overlap_gradient::overlap_gradient;
+
+use crate::common;
 
 /// The origin, bohr: `tests/host/r_moment_gradient.rs`'s.
 const ORIGIN: [f64; 3] = [0.7, -0.4, 0.25];

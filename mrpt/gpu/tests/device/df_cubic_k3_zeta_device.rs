@@ -31,6 +31,14 @@ use std::ops::Range;
 use std::sync::Arc;
 use std::time::Instant;
 
+use common::nevpt2_cubic::qd::body_functional::contract;
+use common::nevpt2_cubic::qd::point::{Point, UNEQUAL};
+use common::nevpt2_cubic::qd::skeleton::TRIPLES;
+use common::nevpt2_cubic::qd::straight::directions;
+use common::nevpt2_cubic::read_in;
+use common::nevpt2_cubic::total::Reference;
+use common::nevpt2_water::{self as water, Contraction, EriS, Run, Shared};
+use common::pass::upload;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
@@ -52,15 +60,6 @@ use fb_mcscf::df_hessian::FirstDerivatives;
 use fb_mcscf::zvector::rotating_pairs;
 
 use crate::common;
-use common::nevpt2_cubic::qd::body_functional::contract;
-use common::nevpt2_cubic::qd::skeleton::TRIPLES;
-use common::nevpt2_cubic::qd::straight::directions;
-
-use common::nevpt2_cubic::qd::point::{Point, UNEQUAL};
-use common::nevpt2_cubic::read_in;
-use common::nevpt2_cubic::total::Reference;
-use common::nevpt2_water::{self as water, Contraction, EriS, Run, Shared};
-use common::pass::upload;
 
 /// The transition's agreement between its two paths, of its largest
 /// element: a few hundred terms' rounding of order-1 vectors.

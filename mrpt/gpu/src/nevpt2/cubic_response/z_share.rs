@@ -52,11 +52,11 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-
-use super::super::adjoint::{put, read};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::third_derivative::ThirdDerivative;
+
+use super::super::adjoint::{put, read};
 
 /// What [`z_share`] returns, each a coordinate's column after another over
 /// [`Pairs`]' packed order then the root's determinants.

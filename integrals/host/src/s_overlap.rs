@@ -69,14 +69,15 @@
 //! and tight; `skipped_primitive_pairs_change_nothing` checks a kept pair
 //! whose tight primitives are skipped).
 
-use crate::shells::{
-    ShellData, centers, gaussian_derivatives, harmonic_sum, hobson, is_negligible, l_max, norm2,
-    obara_saika, pair_is_negligible, per_center, small, ss_overlap, sub, via_cartesian,
-};
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics};
 use fb_core::primitives::lower_index;
 use rayon::prelude::*;
+
+use crate::shells::{
+    ShellData, centers, gaussian_derivatives, harmonic_sum, hobson, is_negligible, l_max, norm2,
+    obara_saika, pair_is_negligible, per_center, small, ss_overlap, sub, via_cartesian,
+};
 
 /// What a block is built in: a few hundred doubles at i, one per rayon job.
 struct Scratch {
@@ -359,9 +360,9 @@ pub fn overlap_via_cartesian(basis: &BasisSet) -> Vec<f64> {
 #[cfg(test)]
 #[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 mod tests {
-    use super::*;
     use fb_core::primitives::max_abs;
 
+    use super::*;
     use crate::shells::{
         assert_within, count_pairs, cross_block, place, tail_bound, through_i, two_shells,
     };

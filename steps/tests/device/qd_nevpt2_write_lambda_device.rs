@@ -34,14 +34,14 @@
     reason = "a test's host checks, outside any step's body"
 )]
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
 use common::qd_water::{Said, apart, said};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::DeviceSlice;
 use fb_steps::{CasscfStep, Nevpt2ResponseStep, run};
+
+use crate::common;
 
 /// Λ's two files, which the write leaves out.
 const LAMBDA: [&str; 2] = ["nevpt2_adjoint_lambda.npy", "nevpt2_hpq_adjoint_lambda.npy"];

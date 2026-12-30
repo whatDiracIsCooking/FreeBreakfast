@@ -11,13 +11,13 @@
     reason = "a test's paths, outside any step's body"
 )]
 
-use crate::common;
-
 use std::path::PathBuf;
 
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, MainBus, run};
+
+use crate::common;
 
 /// A fresh, empty directory `name` in the target's scratch directory, a
 /// config's own, with water's geometry beside it.

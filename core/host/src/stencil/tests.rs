@@ -1,7 +1,6 @@
 #![expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 
 use super::*;
-
 use crate::testing::Seeded;
 
 /// `Σ_k w_k kʲ`, exact in integers.

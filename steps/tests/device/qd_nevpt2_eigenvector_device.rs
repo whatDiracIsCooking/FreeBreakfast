@@ -38,8 +38,6 @@
 //! `qd_nevpt2_term_p_device.rs`; its
 //! closed forms are `fb_mrpt::nevpt2::hessian::eigenvector_response`'s.
 
-use crate::common;
-
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
@@ -49,6 +47,8 @@ use fb_steps::{
     Nevpt2EigenvectorResponseStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep,
     PairRequest, ScfStep, run,
 };
+
+use crate::common;
 
 /// A compared value's least bar, hartree/bohr.
 const BAR: f64 = 1e-6;

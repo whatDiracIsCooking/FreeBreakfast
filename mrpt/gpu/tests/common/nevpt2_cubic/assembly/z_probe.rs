@@ -5,6 +5,11 @@
 use std::ops::Range;
 use std::sync::Mutex;
 
+use common::fd;
+use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::pass::{download, download_part, upload};
+use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
@@ -22,12 +27,6 @@ use fb_mcscf::{exy, hessian_explicit, sa_terms};
 use fb_mrpt::nevpt2::cubic::multiplier_z;
 
 use crate::common;
-
-use common::fd;
-use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_reference_point::{self as reference_point, GAUGE};
-use common::pass::{download, download_part, upload};
-use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];

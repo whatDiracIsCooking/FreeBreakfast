@@ -84,6 +84,8 @@
 
 use std::sync::OnceLock;
 
+use common::fd;
+use common::nevpt2_water::{self as water, Cas, Contraction, EriS, Run, Sa, Shared, TOLERANCE};
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core::primitives::max_abs;
@@ -100,9 +102,6 @@ use fb_mrpt::nevpt2::qd::heff;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::fd;
-use common::nevpt2_water::{self as water, Cas, Contraction, EriS, Run, Sa, Shared, TOLERANCE};
 
 /// The two state averages.
 const SA2: [f64; 2] = [0.5, 0.5];

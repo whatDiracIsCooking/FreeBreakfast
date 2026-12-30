@@ -27,8 +27,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use common::qd_point::{OnCard, Point, bar_buffers, ledger, load};
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, PartMut, part, part_mut, syevd_lwork};
@@ -41,6 +39,8 @@ use fb_mrpt::nevpt2::qd::{pc_effective_hamiltonian, sc_effective_hamiltonian};
 use fb_mrpt::nevpt2::sc::EnergyInputs;
 use fb_mrpt::nevpt2::sc_adjoint::{self, EnergyBars};
 use fb_mrpt::nevpt2::{pc, pc_adjoint, sc};
+
+use crate::common;
 
 /// The streamed walks against the resident ones, relative to the largest
 /// value compared.

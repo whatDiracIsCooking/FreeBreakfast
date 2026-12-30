@@ -45,12 +45,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core::testing::fd::{RESOLVED, extrapolated};
@@ -75,6 +69,7 @@ use super::super::point::PC_FLOOR;
 use super::super::skeleton::RUNGS;
 use super::super::zc::RATIO;
 use super::point::{CONTRACTIONS, Point, Qd};
+use crate::common::nevpt2_water::Shape as _;
 
 /// The direction pairs over (a, b, c): (a, a), (a, b) and (b, c), the
 /// straight set's triples' (`nevpt2_cubic_straight_device`'s `TRIPLES`)

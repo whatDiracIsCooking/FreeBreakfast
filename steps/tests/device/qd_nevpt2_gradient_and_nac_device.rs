@@ -27,12 +27,12 @@
 //! coupling are the joint run's within the bars above (the derivative
 //! passes' reduction order alone).
 
-use crate::common;
-
 use std::marker::PhantomData;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Gradient, Nac, Nevpt2, Nevpt2ResponseStep, Run, run};
+
+use crate::common;
 
 /// The gradient's bar and the coupling's numerator's (the module's "The
 /// bars").

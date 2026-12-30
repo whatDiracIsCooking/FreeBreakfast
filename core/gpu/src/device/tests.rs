@@ -12,11 +12,10 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use super::stream::THREAD_WAITS;
-use super::*;
-
 use contracts::contract_trait;
 
+use super::stream::THREAD_WAITS;
+use super::*;
 use crate::device::slice::split_at_mut;
 
 /// Device memory from `wwr_malloc`, freed on drop: a test's buffer, since

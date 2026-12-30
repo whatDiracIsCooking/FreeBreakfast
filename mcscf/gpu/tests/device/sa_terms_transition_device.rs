@@ -41,12 +41,12 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use common::pyscf_rows;
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::rdm;
-use fb_ci::sigma::Layout as CiLayout;
-use fb_ci::sigma::SigmaSpans;
+use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::{max_abs, unpack_lower};
@@ -73,7 +73,6 @@ use fb_mcscf::sa_terms::{self, Transition};
 use fb_mcscf::zvector::rotating_pairs;
 
 use crate::common;
-use common::pyscf_rows;
 
 /// The ring of the manager's passes.
 const RING: usize = 2;

@@ -3,7 +3,7 @@
 //! `quasi_degenerate` and the uniform perturber space's with `perturbers
 //! = "uniform"`; and the reference's space ([`space`]).
 
-use fb_ci::strings::StringSet;
+use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Layout;
 use fb_mrpt::nevpt2::state::Spans;
@@ -14,7 +14,6 @@ use crate::bus::{Config, Dims, Shared};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::selection::Space;
-use fb_ci::strings::StringSpans;
 
 /// The reference's space and roots: `[casci]`'s where the config writes
 /// it, else `[casscf]`'s (`docs/nevpt2.md`, "The two references").

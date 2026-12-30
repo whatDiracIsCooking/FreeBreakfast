@@ -33,6 +33,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::pyscf_rows;
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy, nuclear_repulsion_hessian};
@@ -67,7 +68,6 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 
 use crate::common;
-use common::pyscf_rows;
 
 /// Every piece and E_xy against the fixture, hartree/bohr² absolute.
 const BAR: f64 = 1e-8;

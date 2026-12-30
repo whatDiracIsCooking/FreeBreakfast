@@ -25,7 +25,9 @@ mod dynamic;
 mod parts;
 mod spans;
 
+use calls::{At, qd_hessian_product, walk as walk_back};
 use contracts::debug_requires;
+pub use dynamic::Dynamic;
 use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
@@ -37,8 +39,12 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::v_potential_en::PointCharge;
-
-pub use dynamic::Dynamic;
+use fb_mcscf::fock::Matrices;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mcscf::third_derivative::{Rotations, ThirdDerivative};
+use fb_mcscf::zvector::rotating_pairs;
+use parts::{Inputs as PartInputs, Tenants as PartTenants, parts};
 pub use spans::{Host, Spans};
 
 use super::qd_body;
@@ -60,13 +66,6 @@ use crate::nevpt2::pc_adjoint::HeldPool;
 use crate::nevpt2::qd_adjoint::qd_adjoint;
 use crate::nevpt2::qd_hvp::QdEmptyReport;
 use crate::nevpt2::zc;
-use calls::{At, qd_hessian_product, walk as walk_back};
-use fb_mcscf::fock::Matrices;
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::third_derivative::{Rotations, ThirdDerivative};
-use fb_mcscf::zvector::rotating_pairs;
-use parts::{Inputs as PartInputs, Tenants as PartTenants, parts};
 
 /// The GPU the body runs on.
 const GPU0: usize = 0;

@@ -10,11 +10,11 @@
 //! `caspt2.json`'s round trip at XDW (`docs/step_files.md`, "The
 //! round-trip tests"), its multistate answer with it.
 
-use crate::caspt2_xms_device::chain_is_the_oracles;
-use crate::common;
-
 use fb_core_gpu::budget::Backing;
 use fb_steps::Caspt2Step;
+
+use crate::caspt2_xms_device::chain_is_the_oracles;
+use crate::common;
 
 /// `caspt2.json` through [`common::round_trip`] on water's SA-2 CAS(4,4)
 /// in 6-31G at XDW, ζ = 5: the loading run's states and energies the

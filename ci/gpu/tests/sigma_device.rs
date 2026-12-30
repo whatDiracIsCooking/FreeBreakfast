@@ -22,6 +22,8 @@
 
 mod oracles;
 
+use std::f64::consts::FRAC_1_SQRT_2;
+
 use fb_ci::sigma::{Layout, SigmaSpans, pack, unpack};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::primitives::{max_abs, triangle_len};
@@ -30,7 +32,6 @@ use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch, Ledger
 use fb_core_gpu::device::{GpuResources, Stream};
 use fb_core_gpu::testing::{download, upload};
 use oracles::{host_diagonal, host_rdm1, host_sigma};
-use std::f64::consts::FRAC_1_SQRT_2;
 
 /// A seeded H over n orbitals: `h_eff` symmetric and `eri` with the
 /// 8-fold symmetry, the mean of a random array over the eight index

@@ -31,13 +31,13 @@
 //!   and adjoint read back at full precision, the derivative pass's
 //!   reduction order on the card its only difference.
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Gradient, Nevpt2ResponseStep, run};
+
+use crate::common;
 
 /// The run directory the SCF and the CASSCF are loaded from.
 const FIXTURE: &str = "h2co_skew_ccpvdz_sa3";

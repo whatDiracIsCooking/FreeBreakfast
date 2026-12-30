@@ -15,8 +15,9 @@
 )]
 #![expect(clippy::cast_possible_truncation, reason = "test sizes are literals")]
 
-use super::*;
 use fb_core::error_handling::{ErrorKind, Status};
+
+use super::*;
 
 const MIB: u64 = 1 << 20;
 const N: usize = 5;

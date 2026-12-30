@@ -51,6 +51,10 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Physical};
+use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
+use common::point_casscf_hessian::{self, Parts, PointCasscfHessian};
+use common::point_lagrangian::PointLagrangian;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
@@ -78,11 +82,6 @@ use fb_mrpt::nevpt2::hessian_product::{
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Physical};
-use common::nevpt2_water::{self as water, BATCH, Cas, EriS, Run, Sa, Shared};
-use common::point_casscf_hessian::{self, Parts, PointCasscfHessian};
-use common::point_lagrangian::PointLagrangian;
 
 /// The golden.
 const CASE: &str = "nh3_cs_sto3g";

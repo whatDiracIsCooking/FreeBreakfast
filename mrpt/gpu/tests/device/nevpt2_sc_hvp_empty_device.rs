@@ -39,8 +39,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -62,6 +60,7 @@ use super::nevpt2_sc_hvp_device::{
     OnCard, Point, TAKEN, VARIANTS, direction, energies, energy, hvp, largest_class, ledger,
     with_bars,
 };
+use crate::common;
 
 const TEST: &str = "nevpt2_sc_hvp_empty_device";
 /// The second difference's step and `nevpt2_sc_hvp_device.rs`'s weight and

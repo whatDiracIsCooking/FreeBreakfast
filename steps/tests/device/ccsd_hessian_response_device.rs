@@ -36,8 +36,6 @@
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
 
-use crate::common;
-
 use std::marker::PhantomData;
 
 use fb_core::primitives::max_abs;
@@ -50,6 +48,8 @@ use fb_steps::{
     OrthogonalizerStep, OverlapStep, ScfStep,
 };
 use serde_json::Value;
+
+use crate::common;
 
 /// The part against the dense script's, of its largest element.
 const PART_BAR: f64 = 1e-9;

@@ -444,9 +444,9 @@ fn cartesian_block(
 #[cfg(test)]
 #[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 mod tests {
-    use super::*;
     use fb_core::primitives::max_abs;
 
+    use super::*;
     use crate::shells::{assert_within, cross_block, tail_bound, through_i, two_shells};
 
     /// The scattering vectors the ladder takes, bohr⁻¹: zero, small and

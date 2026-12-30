@@ -18,6 +18,9 @@
 //! The point is the converged one: the Lagrangian relies on its
 //! stationarity, and no input is random.
 
+use common::point_lagrangian::{self, PointLagrangian};
+use common::reference_point::{GAUGE, Golden};
+use common::water::{self, Cas, EriS, Run, Sa, Shared};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::part;
@@ -25,10 +28,6 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_mcscf::gradient;
 
 use crate::common;
-
-use common::point_lagrangian::{self, PointLagrangian};
-use common::reference_point::{GAUGE, Golden};
-use common::water::{self, Cas, EriS, Run, Sa, Shared};
 
 /// The golden.
 const CASE: &str = "nh3_cs_sto3g";

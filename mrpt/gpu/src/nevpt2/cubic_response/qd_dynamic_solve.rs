@@ -36,15 +36,15 @@ use fb_core_gpu::device::{
     DeviceSlice, HostSlice, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
-
-use super::super::adjoint::{Functional, read};
-use super::super::hessian_tangents::Degenerate;
-use super::qd_solve::{QdResponses, qd_solve, qd_solve_scratch};
 use fb_mcscf::dynamic_response::lu_solve;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{BlockTenants, Lambda, rotating_pairs};
+
+use super::super::adjoint::{Functional, read};
+use super::super::hessian_tangents::Degenerate;
+use super::qd_solve::{QdResponses, qd_solve, qd_solve_scratch};
 
 /// What [`qd_dynamic_solve`] returns.
 #[derive(Clone, Debug, PartialEq)]

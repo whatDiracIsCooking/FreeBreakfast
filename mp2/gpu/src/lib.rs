@@ -119,13 +119,12 @@ mod response_phase;
 pub use bindings::*;
 pub use density_phase::DensityPhase;
 pub use df_gradient::DfGradient;
+use fb_kernel_abi::Backend;
 pub use lagrangian::Lagrangian;
 pub use launch::{amplitudes, combine_tiles, density_factors, pair_energies};
 pub use pair_phase::{PairPhase, sum};
 pub use relaxation::{relaxed_densities, relaxed_mo, x_without_z};
 pub use response_phase::ResponsePhase;
-
-use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_mp2_kernels.so` this process loaded is the one
 /// these bindings describe.

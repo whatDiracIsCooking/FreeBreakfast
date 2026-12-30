@@ -3,6 +3,9 @@
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::triangle_len;
+use fb_core_gpu::flow::Step;
+use fb_mcscf::ras;
 use serde::{Deserialize, Serialize};
 
 use super::dipoles::Stick;
@@ -12,9 +15,6 @@ use crate::registry::{Entry, Table};
 use crate::steps::casscf::options::ORBITALS;
 use crate::steps::check_file;
 use crate::steps::selection::Space;
-use fb_core::primitives::triangle_len;
-use fb_core_gpu::flow::Step;
-use fb_mcscf::ras;
 
 /// The `[casci]` table configures the CASCI over the SCF's orbitals, RHF or
 /// ROHF, an active space named by index ([`CasciStep`](crate::CasciStep)),

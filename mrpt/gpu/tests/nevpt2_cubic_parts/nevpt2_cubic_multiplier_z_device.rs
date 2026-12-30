@@ -30,10 +30,6 @@
 
 use std::ops::Range;
 
-use fb_mcscf::orbital_pairs::Pairs;
-
-use crate::common;
-
 use common::nevpt2_cubic;
 use common::nevpt2_cubic::assembly::z_probe::{RUN, probe_at};
 use common::nevpt2_cubic::multiplier::{bilinear, commutator, inner};
@@ -41,6 +37,9 @@ use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::straight::{TRIPLES, directions};
 use common::nevpt2_water::Contraction;
+use fb_mcscf::orbital_pairs::Pairs;
+
+use crate::common;
 
 /// The response's residual τ, every column's.
 const TAU: f64 = 1e-10;

@@ -59,8 +59,11 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut, syevd_lwork};
+use fb_core_gpu::device::{
+    DeviceSlice, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut, syevd_lwork,
+};
 use fb_core_gpu::{scope, turn_read};
+use fb_mcscf::{casci, ras};
 use fb_recipes::einsum::{Block, permute};
 
 use super::sigma_it::basis;
@@ -70,8 +73,6 @@ use super::{
     solve_scratch,
 };
 use crate::integrals::MoBlocks;
-use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
-use fb_mcscf::{casci, ras};
 
 /// gpu0, where it runs.
 const GPU0: usize = 0;

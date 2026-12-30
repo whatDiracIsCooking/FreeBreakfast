@@ -18,11 +18,11 @@
 //! - A property table under `[casscf]` it does not implement, its
 //!   multipoles, `InvalidConfig` naming the property and the method.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, Run, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ, `molecule` appended to `[molecule]`, `eri` the
 /// `[eri]` table's keys and `tables` after them.

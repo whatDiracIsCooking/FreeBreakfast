@@ -11,10 +11,10 @@
     reason = "each test binary uses its own part of the references' helper"
 )]
 
-use fb_core::testing::{Seeded, max_abs_diff};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use fb_core::testing::{Seeded, max_abs_diff};
 use serde_json::{Value, json};
 
 /// The variable that makes a generator case write its file; without it the

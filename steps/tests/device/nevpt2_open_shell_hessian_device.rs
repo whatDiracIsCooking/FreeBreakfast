@@ -29,15 +29,14 @@
 //! gate's ~1.5 s for a case of its own, and each case names its fast
 //! representative in `nevpt2_hessian_device.rs`.
 
-use crate::common;
-
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
-use fb_core_gpu::budget::Backing;
-use std::marker::PhantomData;
-
 use fb_core::primitives::max_abs;
+use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Hessian, Run, run};
+
+use crate::common;
 
 /// The reference, under `fb-mcscf`'s test data.
 const REFERENCE: &str =

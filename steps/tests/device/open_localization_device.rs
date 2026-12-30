@@ -70,15 +70,14 @@
 //! shell's margin, `localization_device.rs`); L before at most L after,
 //! and a sweep run. Every run is NaN-filled under the allocation record.
 
-use crate::common;
-
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, LocalizationStep, ScfStep, run};
 use serde_json::Value;
 
-use common::max_abs_difference;
-use fb_core::primitives::max_abs;
+use crate::common;
 
 /// The SCF's residual tolerance, `ScfTable`'s default.
 const COMMUTATOR_TOLERANCE: f64 = 1e-7;

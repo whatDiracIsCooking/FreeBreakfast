@@ -39,7 +39,6 @@ pub mod srsi;
 pub mod strings;
 
 pub use bindings::*;
-
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_ci_kernels.so` this process loaded is the one

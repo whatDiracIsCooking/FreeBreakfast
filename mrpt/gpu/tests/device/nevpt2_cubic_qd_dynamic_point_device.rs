@@ -49,6 +49,11 @@
 
 use std::collections::BTreeMap;
 
+use common::nevpt2_cubic::point::H2CO;
+use common::nevpt2_cubic::qd::point::{CONTRACTIONS, DYNAMIC, Point};
+use common::nevpt2_cubic::{self, Manifest};
+use common::water;
+use fb_core::stencil::FIRST_5;
 use serde_json::json;
 
 use crate::common;
@@ -56,12 +61,6 @@ use crate::nevpt2_cubic_qd_unequal_point_device::{
     AT_E_P, BAR, DIRECTIONS, H, PARAMETERS, STATIONARY, WEIGHTS, ZERO, bars as fixed_bars, blocks,
     difference, guard as fixed_guard, key, lens, moved_by, parameter, stacked,
 };
-
-use common::nevpt2_cubic::point::H2CO;
-use common::nevpt2_cubic::qd::point::{CONTRACTIONS, DYNAMIC, Point};
-use common::nevpt2_cubic::{self, Manifest};
-use common::water;
-use fb_core::stencil::FIRST_5;
 
 /// The set.
 const SET: &str = "qd_dynamic_point";

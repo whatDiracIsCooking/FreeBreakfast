@@ -34,6 +34,8 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use common::nevpt2_cubic::point::{DOUBLET, Point};
+use common::nevpt2_water::Contraction;
 use fb_ci::strings::StringSet;
 use fb_core::dense::jacobi;
 use fb_mcscf::orbital_pairs::Pairs;
@@ -43,9 +45,6 @@ use crate::common;
 use crate::nevpt2_cubic_point_device::{
     stationary_and_the_difference, the_guard_holds_and_fails_on_a_changed_input, write,
 };
-
-use common::nevpt2_cubic::point::{DOUBLET, Point};
-use common::nevpt2_water::Contraction;
 
 /// The set.
 const SET: &str = "doublet_point";

@@ -25,14 +25,14 @@
 //!   own: its error is second order in the step, the carried one's first
 //!   (`experimental/zvector_solves/extrapolated.md`).
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Gradient, Nac, Nevpt2, Nevpt2ResponseStep, run};
+
+use crate::common;
 
 /// The gradients' bar, hartree/bohr, and the coupling's, of its largest
 /// component (the module's).

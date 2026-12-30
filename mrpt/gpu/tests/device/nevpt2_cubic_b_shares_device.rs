@@ -41,12 +41,6 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
-
-use crate::common;
-
-use crate::nevpt2_cubic_b_device::{each, whole};
-
 use common::fd;
 use common::nevpt2_cubic::b::{self, Evaluated};
 use common::nevpt2_cubic::b_shares::{self, PARTS, SET};
@@ -54,6 +48,10 @@ use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
+use serde_json::{Value, json};
+
+use crate::common;
+use crate::nevpt2_cubic_b_device::{each, whole};
 
 /// The set's files' prefix: the water's set is `b_shares`, its point's
 /// `point`.

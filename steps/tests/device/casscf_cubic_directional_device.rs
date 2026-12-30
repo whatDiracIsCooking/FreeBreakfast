@@ -20,14 +20,14 @@
 //! `the_planned_cubic_is_the_harnesss_and_round_trips` is its fast
 //! representative, the planned chain at the harness.
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfHessianResponseStep, CasscfStep, Config, Cubic, Hessian, run};
+
+use crate::common;
 
 /// The reference's case.
 const CASE: &str = "ss";

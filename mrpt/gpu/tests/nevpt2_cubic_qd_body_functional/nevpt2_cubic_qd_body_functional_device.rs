@@ -56,13 +56,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use fb_core::stencil::FIRST_5;
-use fb_core::testing::max_abs_diff;
-
-use serde_json::Value;
-
-use crate::common;
-
 use common::nevpt2_cubic;
 use common::nevpt2_cubic::qd::body::k3_at;
 use common::nevpt2_cubic::qd::body_functional::{Got, Task, array, contract, parts, run, stacks};
@@ -71,6 +64,11 @@ use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::straight::TRIPLES;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_water::Contraction;
+use fb_core::stencil::FIRST_5;
+use fb_core::testing::max_abs_diff;
+use serde_json::Value;
+
+use crate::common;
 
 /// A row counts when the fixture records its |value| at this many times
 /// its bar.

@@ -49,8 +49,6 @@
 //! - **The budget table** of the whole run holds both claims, each granted
 //!   all its units, and the core run's `LambdaRest` none.
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -58,6 +56,8 @@ use common::qd_water::{Said, apart, gather, granted};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, LAMBDA_ROWS, run};
+
+use crate::common;
 
 /// Λ's two files.
 const LAMBDA: [&str; 2] = ["nevpt2_adjoint_lambda.npy", "nevpt2_hpq_adjoint_lambda.npy"];

@@ -13,6 +13,10 @@ use_field_init_shorthand = true
 use_try_shorthand = true
 newline_style = "Unix"
 
+# Imports: three groups in the order std, external crates, the workspace's
+# own (`crate`, `self`, `super`), a blank line between; one `use` per module.
+group_imports = "StdExternalCrate"
+imports_granularity = "Module"
 # `cargo fmt --all` follows path dependencies, and wwr-sys is one: the
 # submodules' format is their repositories'.
 ignore = ["deps"]

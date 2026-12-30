@@ -24,13 +24,13 @@
 //!   loaded by a second run with no iteration, its ω the first's bit for
 //!   bit, since `eom.json` writes each ω in its shortest round-trip form.
 
-use crate::common;
-
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{CcsdStep, Config, EomStep, Run, run};
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on ω against PySCF, hartree.
 const BAR: f64 = 1e-8;

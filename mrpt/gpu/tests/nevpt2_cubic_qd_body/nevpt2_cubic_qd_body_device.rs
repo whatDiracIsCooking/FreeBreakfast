@@ -44,11 +44,6 @@
 
 use std::time::Instant;
 
-use fb_core::primitives::max_abs;
-use fb_core::testing::max_abs_diff;
-
-use crate::common;
-
 use common::nevpt2_cubic::qd::body::{
     COLUMNS, CONTROL, DYNAMIC_NAMES, EIGENVALUE, HARNESS, NAMES, Probe, REFERENCE, SAME, extra,
     k3_at,
@@ -65,6 +60,10 @@ use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{Manifest, read_in};
 use common::nevpt2_water as water;
+use fb_core::primitives::max_abs;
+use fb_core::testing::max_abs_diff;
+
+use crate::common;
 
 /// k = 3 at N's adjoint (the module's doc), both points, SC and PC.
 #[test]

@@ -29,7 +29,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common::nevpt2_water::Shape as _;
 use std::ops::Range;
 
 use fb_core::dense::matmul;
@@ -52,6 +51,7 @@ use fb_mrpt::nevpt2::cubic::skeleton_second::{skeleton_second, skeleton_second_s
 
 use crate::common::fd;
 use crate::common::nevpt2_cubic::point;
+use crate::common::nevpt2_water::Shape as _;
 use crate::common::water::{self, EriS, Run, Shared};
 
 /// The difference's step, the adjoint's seed, and the first-order

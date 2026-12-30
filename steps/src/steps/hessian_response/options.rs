@@ -7,9 +7,8 @@
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::flow::Step;
-use serde::Deserialize;
-
 use fb_integrals::df_eri::EriManager;
+use serde::Deserialize;
 
 use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};

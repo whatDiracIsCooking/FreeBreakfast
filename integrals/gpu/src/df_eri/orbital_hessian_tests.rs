@@ -33,14 +33,13 @@
     reason = "a test's small host arrays, outside any step's body"
 )]
 
-use fb_core::primitives::triangle_len;
+use fb_core::primitives::{lower_index as pidx, triangle_len};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_core_gpu::testing;
 
 use super::orbital_hessian::{build, cuts, product};
 use super::{EriManager, GPU0, GpuState};
 use crate::conventional::{cut_batches, largest_block, runs_by_area};
-use fb_core::primitives::lower_index as pidx;
 
 const OCC: usize = 3;
 const VIR: usize = 7;

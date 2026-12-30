@@ -43,11 +43,12 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use fb_core::primitives::max_abs;
+
 use crate::common::fd;
 use crate::relaxed_hessian_device::{
     Case, Displace, ENERGY_BAR, Probe, Reference, STEP, check, data, references, run,
 };
-use fb_core::primitives::max_abs;
 
 /// This file's references, and what they were taken at.
 const TEST: &str = "relaxed_hessian_ras_device";

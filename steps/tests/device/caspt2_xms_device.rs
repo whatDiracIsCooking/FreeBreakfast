@@ -23,12 +23,12 @@
 //! eigenvalues are invariant to each root's CI phase, which is the
 //! solver's, so no vector is held.
 
-use crate::common;
-
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Caspt2Step, CasscfStep, run};
+
+use crate::common;
 
 /// The bar on each energy, hartree (the module doc).
 const BAR: f64 = 1e-10;

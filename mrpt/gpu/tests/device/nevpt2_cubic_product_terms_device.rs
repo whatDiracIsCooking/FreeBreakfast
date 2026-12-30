@@ -29,6 +29,10 @@
 
 use std::time::Instant;
 
+use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_cubic::straight::{Lines, TRIPLES, directions};
+use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
@@ -44,11 +48,6 @@ use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_cubic::straight::{Lines, TRIPLES, directions};
-use common::nevpt2_cubic::{self, Manifest};
-use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
 
 /// Check (c)'s bar, of the raw tensor's largest element.
 const ASYMMETRY: f64 = 1e-7;

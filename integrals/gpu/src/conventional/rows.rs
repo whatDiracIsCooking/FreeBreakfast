@@ -8,8 +8,7 @@ use std::ops::Range;
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::le;
-use fb_core::primitives::lower_index;
-use fb_core::primitives::triangle_len;
+use fb_core::primitives::{lower_index, triangle_len};
 
 /// The rows of the packed pairs where each shell's row block starts, in
 /// order, and `n_pp` last: shell `s`'s rows are the pairs `(m, n)` whose

@@ -14,13 +14,12 @@ use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease, LockId, widest};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_scf::hessian_response::ProductSpans;
 
+use super::eri_limit;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::hessian_response::{HessianResponseStep, side};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0};
-
-use super::eri_limit;
 
 /// Forms the response part of the closed-shell DF-RHF Hessian, H_resp
 /// (`docs/hessian.md`, "The equations").
@@ -183,9 +182,10 @@ impl Entry for ResponseHessianStep {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use fb_core_gpu::budget::Backing;
     use fb_core_gpu::flow::Bus;
+
+    use super::*;
 
     /// The check of `docs/rules/steps.md`'s stage-4 row
     /// (`docs/derivatives.md`, "The Hessian's steps"): under `[scf]` with

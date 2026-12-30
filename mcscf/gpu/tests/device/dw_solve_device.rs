@@ -32,9 +32,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common;
-use fb_core::primitives::unpack_lower;
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -45,6 +42,7 @@ use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::unpack_lower;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -57,6 +55,8 @@ use fb_core_gpu::testing::{self, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::solve::{Options, Solution, Spans};
+
+use crate::common;
 
 /// Each root's energy against the reference, hartree.
 const ENERGY_BAR: f64 = 1e-8;

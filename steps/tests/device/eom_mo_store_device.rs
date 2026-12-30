@@ -24,13 +24,13 @@
     reason = "a test's own config, its run directory and its host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, MoStoreStep, run};
+
+use crate::common;
 
 /// A block's bar, of its largest element.
 const BAR: f64 = 1e-11;

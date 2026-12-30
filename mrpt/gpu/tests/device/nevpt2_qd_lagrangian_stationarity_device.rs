@@ -72,6 +72,11 @@
 
 use std::collections::BTreeMap;
 
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, QdMoved, QdMultipliers, QdTerms, Run, SA_PC_FLOOR, Sa,
+    Shared, TOLERANCE,
+};
+use common::{fd, rotated, singlet};
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core::stencil::FIRST_5;
@@ -86,12 +91,6 @@ use fb_mrpt::nevpt2::lagrangian::Spans;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_water::{
-    self as water, Cas, Contraction, EriS, QdMoved, QdMultipliers, QdTerms, Run, SA_PC_FLOOR, Sa,
-    Shared, TOLERANCE,
-};
-use common::{fd, rotated, singlet};
 
 const TEST: &str = "nevpt2_qd_lagrangian_stationarity_device";
 /// The step and the seeds the reference was taken at: W's, then the

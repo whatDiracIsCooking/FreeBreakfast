@@ -137,6 +137,7 @@
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::triangle_len;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
@@ -147,7 +148,6 @@ use fb_recipes::transpose;
 use crate::launch::rdm as launch;
 use crate::launch::rdm::{ONE_HOP_MAX_ORBITALS, wedge_rows};
 use crate::strings::DeviceStringSet;
-use fb_core::primitives::triangle_len;
 
 /// A CI vector's parity under the swap of its α and β strings, `c(I_β, I_α) = ±c(I_α, I_β)`,
 /// as the caller of [`rdm3`] and [`trans_rdm3`] declares it.
@@ -2008,10 +2008,9 @@ mod tests {
         reason = "test sizes are literals"
     )]
 
+    use fb_core::testing::Seeded;
     use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout as Scratch, Ledger};
     use fb_core_gpu::device::Stream;
-
-    use fb_core::testing::Seeded;
 
     use super::*;
     use crate::strings::StringSet;

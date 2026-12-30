@@ -28,6 +28,7 @@ use fb_core_gpu::scope;
 use fb_integrals::df_eri::{EriManager, HessianInto, Localized, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 
+use super::{cross_columns, eri_limit};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::densities::{Densities, DensitiesOutput};
@@ -37,8 +38,6 @@ use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, log_widths};
-
-use super::{cross_columns, eri_limit};
 
 mod hook;
 

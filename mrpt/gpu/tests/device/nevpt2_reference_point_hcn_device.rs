@@ -23,14 +23,13 @@
 //! golden's nine coordinates succeed, every CP column's unreduced
 //! residual under the response tolerance 1e-10.
 
+use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Physical};
+use common::water::{self, EriS, Run, Sa, Shared};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::common;
-
-use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Physical};
-use common::water::{self, EriS, Run, Sa, Shared};
 
 /// The golden.
 const CASE: &str = "hcn_sto3g";

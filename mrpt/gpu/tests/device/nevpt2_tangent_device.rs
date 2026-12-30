@@ -84,6 +84,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::fd;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
@@ -93,7 +94,7 @@ use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::Solver as CiSolver;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::max_abs;
+use fb_core::primitives::{lower_index, max_abs};
 use fb_core::stencil::FIRST_5;
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
@@ -105,7 +106,6 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
-
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES, builders};
 use fb_mrpt::nevpt2::tangent::{
@@ -113,9 +113,6 @@ use fb_mrpt::nevpt2::tangent::{
 };
 
 use crate::common;
-
-use common::fd;
-use fb_core::primitives::lower_index;
 
 /// The value against the builders' and the host's, and the linearity, of
 /// the largest element.

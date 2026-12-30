@@ -21,14 +21,13 @@
 //! an O(1) derivative; the root energies are quadratic in it. The
 //! eigenvalues are invariant to each root's CI phase, so no vector is held.
 
-use crate::common;
-
 use std::path::Path;
 
+use common::ANGSTROM_PER_BOHR;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Caspt2Step, CasscfStep, Config, run};
 
-use common::ANGSTROM_PER_BOHR;
+use crate::common;
 
 /// The bar on each energy, hartree (the module doc).
 const BAR: f64 = 1e-10;

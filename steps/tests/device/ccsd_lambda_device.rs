@@ -39,13 +39,13 @@
     reason = "a test's own configs and host reads, outside any step's body"
 )]
 
-use crate::common;
-
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, ScopeTime};
 use fb_steps::{CcsdLambdaStep, CcsdStep, Config, Run, run};
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on λ's norms against PySCF's and between placements.
 const BAR: f64 = 1e-8;

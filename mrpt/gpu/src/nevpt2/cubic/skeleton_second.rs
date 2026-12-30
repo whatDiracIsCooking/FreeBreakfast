@@ -36,10 +36,10 @@ use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::PointCharge;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
-
-use crate::nevpt2::adjoint::Functional;
 use fb_mcscf::adjoint_xy::{Skeleton, Tenants};
 use fb_mcscf::gradient::MoAdjoint;
+
+use crate::nevpt2::adjoint::Functional;
 
 /// The GPU the one-index terms run on, the build's.
 const GPU0: usize = 0;

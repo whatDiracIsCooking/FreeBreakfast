@@ -22,17 +22,16 @@
 //! water energy, its bar and its analysis; `scf.json` writes E in its
 //! shortest round-trip form, so the file adds nothing to the miss.
 
-use crate::common;
-use crate::common::examples::{example, examples_copy, free_breakfast, ran, ran_in, workdir};
-
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use fb_core::error_handling::ErrorKind;
-
 use common::{ENERGY_BAR, WATER_ENERGY, data, max_abs_difference};
+use fb_core::error_handling::ErrorKind;
 use fb_core::primitives::max_abs;
+
+use crate::common;
+use crate::common::examples::{example, examples_copy, free_breakfast, ran, ran_in, workdir};
 
 /// The bar on S, relative to its largest element, against the first Rust
 /// path's recorded S of the same water (`tests/data/old_path_h2o_s.npy`,

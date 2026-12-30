@@ -38,15 +38,14 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::json;
-
-use crate::common;
-
 use common::fd;
 use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::straight::{self, SEEDS, TRIPLES, Third, directions};
 use common::nevpt2_cubic::{self, Manifest};
 use common::nevpt2_water::Contraction;
+use serde_json::json;
+
+use crate::common;
 
 /// The set's files' prefix: the water's set is `straight`, its point's
 /// `point`.

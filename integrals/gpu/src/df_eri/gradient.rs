@@ -13,8 +13,7 @@ use std::sync::{Mutex, PoisonError};
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::Result;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::{chunk_ranges, lower_index, triangle_len};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::budget::{

@@ -208,6 +208,14 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
+use fb_mcscf::fock::{self, Matrices};
+use fb_mcscf::gradient::split_pairs;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::{RelaxedHessian, ResponseCounts};
+use fb_mcscf::zvector::{
+    BlockSpans, BlockTenants, Dynamic, Lambda, ROTATION_WEIGHT_TOLERANCE, rotating_pairs,
+};
+use fb_mcscf::{coupled, home};
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
@@ -219,15 +227,6 @@ use super::sc::{ClassEnergies, EnergyInputs};
 use super::sc_adjoint::EnergyBars;
 use super::zc;
 use crate::integrals::{Streamed, StreamedBars};
-use fb_mcscf::coupled;
-use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::gradient::split_pairs;
-use fb_mcscf::home;
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::relaxed_hessian::{RelaxedHessian, ResponseCounts};
-use fb_mcscf::zvector::{
-    BlockSpans, BlockTenants, Dynamic, Lambda, ROTATION_WEIGHT_TOLERANCE, rotating_pairs,
-};
 
 /// The GPU the Lagrangian runs on: the privileged one.
 const GPU0: usize = 0;
@@ -3900,8 +3899,9 @@ fn refuse(worst: &[f64; 6]) -> Result<[f64; 6]> {
 #[cfg(test)]
 #[expect(clippy::float_cmp, reason = "a test module")]
 mod tests {
-    use super::check_w;
     use fb_core::error_handling::ErrorKind;
+
+    use super::check_w;
 
     /// The W form's refusals (`docs/nevpt2_gradient.md`, "The QD
     /// functional and its Lagrangian", its rules row's check): each constructed W or weight is

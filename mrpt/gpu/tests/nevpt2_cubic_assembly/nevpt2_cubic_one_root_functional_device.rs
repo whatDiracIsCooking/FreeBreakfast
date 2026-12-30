@@ -33,6 +33,13 @@
 
 use std::sync::Mutex;
 
+use common::nevpt2_cubic::assembly::{PARTS, assembly, inputs, projected};
+use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_cubic::read;
+use common::nevpt2_cubic::total::{self, Reference};
+use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
+use common::pass::upload;
+use common::reference_point;
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
@@ -57,14 +64,6 @@ use fb_mrpt::nevpt2::zc;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_cubic::assembly::{PARTS, assembly, inputs, projected};
-use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_cubic::read;
-use common::nevpt2_cubic::total::{self, Reference};
-use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
-use common::pass::upload;
-use common::reference_point;
 
 /// The check's bar, of each part's largest: the same terms in another
 /// order through the device's reductions.

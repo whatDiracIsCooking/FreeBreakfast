@@ -84,6 +84,8 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use common::water::{self, Cas, EriS, Run, Sa, Shared, TOLERANCE};
+use common::{fd, singlet};
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{ErrorKind, Result, Status};
@@ -102,9 +104,6 @@ use fb_mrpt::nevpt2::tangent::{qd_builders_tangent, qd_outputs_len};
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::water::{self, Cas, EriS, Run, Sa, Shared, TOLERANCE};
-use common::{fd, singlet};
 
 /// The inputs' seed.
 const SEED: u64 = 33_560;

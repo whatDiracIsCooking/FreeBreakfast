@@ -3,11 +3,11 @@
 //! for bit, since each element is the same one or two roundings on both
 //! sides, and the dots within their rounding bound.
 
-use crate::common;
-
 use common::{device, gpu0, host, ledger};
 use fb_core::testing::Seeded;
 use fb_recipes::{axpby, axpy, column_dots, dot};
+
+use crate::common;
 
 /// One block of the launches: four warps of the widest warp, 64 lanes.
 const BLOCK: usize = 4 * 64;

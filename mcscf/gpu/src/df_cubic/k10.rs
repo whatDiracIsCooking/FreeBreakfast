@@ -39,11 +39,10 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
 use crate::cubic::{k0, k1};
-use crate::derivative;
 use crate::fourth_derivative::{ParameterDerivative, ParameterSpans, ParameterTenants};
-use crate::home;
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::{self, Rotations};
+use crate::{derivative, home};
 
 /// The GPU the operators and the walk's outputs live on.
 const GPU0: usize = 0;

@@ -34,8 +34,7 @@ use std::path::PathBuf;
 use std::process::{Command, ExitStatus};
 
 use contracts::requires;
-use fb_core::log;
-use fb_core::{eq, fits_i32, le, lt};
+use fb_core::{eq, fits_i32, le, log, lt};
 
 /// The line `needle` is on in this file, 1-based.
 fn line_of(needle: &str) -> u32 {

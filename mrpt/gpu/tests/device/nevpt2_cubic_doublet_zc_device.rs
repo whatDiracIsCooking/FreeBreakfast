@@ -22,14 +22,14 @@
 //! Slow: `the_doublets_committed_ladders_hold_and_the_guard_fails_on_a_changed_point`
 //! is its fast representative.
 
+use common::nevpt2_cubic::point::{DOUBLET, Point};
+use common::nevpt2_cubic::total::in_plane;
+use common::nevpt2_water::Contraction;
+
 use crate::common;
 use crate::nevpt2_cubic_zc_device::{
     generator, the_closed_form_is_the_lagrangians_at, the_committed_ladders_hold,
 };
-
-use common::nevpt2_cubic::point::{DOUBLET, Point};
-use common::nevpt2_cubic::total::in_plane;
-use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix.
 const PREFIX: &str = "doublet_";

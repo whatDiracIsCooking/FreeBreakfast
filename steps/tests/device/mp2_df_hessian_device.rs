@@ -34,8 +34,6 @@
     reason = "a test's own configs, outside any step's body"
 )]
 
-use crate::common;
-
 use std::marker::PhantomData;
 
 use fb_core::primitives::max_abs;
@@ -43,6 +41,8 @@ use fb_core_gpu::flow::{Bus, Plan};
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_steps::{Config, DfGradient, DfHessian, EriStep, MainBus, Mp2, OneElectronHessian};
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on an element against the dense script's, of its largest.
 const REFERENCE_BAR: f64 = 1e-9;

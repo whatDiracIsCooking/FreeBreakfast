@@ -50,12 +50,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
 use fb_ci::rdm::{self, Parity};
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
@@ -78,8 +72,8 @@ use super::super::super::pass::{download, upload};
 use super::super::super::{kappa_of, rotated};
 use super::super::b::{inactive_pairs, product};
 use super::super::point::PC_FLOOR;
-use super::point::CONTRACTIONS;
-use super::point::{Point, Qd, turned};
+use super::point::{CONTRACTIONS, Point, Qd, turned};
+use crate::common::nevpt2_water::Shape as _;
 
 /// The stencil's reach: max |s K(Z)|.
 const REACH: f64 = 0.1;

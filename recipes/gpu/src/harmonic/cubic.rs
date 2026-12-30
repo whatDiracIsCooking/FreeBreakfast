@@ -21,8 +21,7 @@ use contracts::requires;
 use fb_core::error_handling::Status;
 use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{GpuResources, part, part_mut};
-use fb_core_gpu::device::{OP_N, OP_T};
+use fb_core_gpu::device::{GpuResources, OP_N, OP_T, part, part_mut};
 use fb_core_gpu::turn_read;
 
 /// gpu0, where the transform runs.

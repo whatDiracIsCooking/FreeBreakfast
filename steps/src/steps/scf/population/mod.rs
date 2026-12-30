@@ -25,6 +25,8 @@
 //! |---|---|---|---|---|
 //! | [`PopulationStep`] | gpu0 | gpu0 | the four per-atom arrays and the d blocks on the host; MINAO over the atoms | the IAOs' at `n_alpha` columns ([`fb_localization::iao`]), the d blocks' ([`fb_localization::population::d_blocks`]), then the pinned ends of `C_IAO`, the eigenvalues and the flags |
 
+use std::array::from_fn;
+
 use fb_basis::molecule::nuclear_charge;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, LockId, Span};
@@ -34,7 +36,6 @@ use fb_localization::iao::{Minimal, iao_layout, intrinsic_atomic_orbitals};
 use fb_localization::population::{
     DBlock, DBlockSpans, Populations, d_block_layout, d_blocks, d_shell, populations,
 };
-use std::array::from_fn;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};

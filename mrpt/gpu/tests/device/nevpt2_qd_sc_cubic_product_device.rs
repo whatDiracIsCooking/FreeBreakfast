@@ -39,8 +39,12 @@ use std::time::Instant;
 
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::DeviceStringSet;
+use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, split_at_mut};
+use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::nevpt2::cubic_product::{qd_sc_cubic_product, qd_sc_cubic_product_scratch};
 use fb_mrpt::nevpt2::hessian_product::{
     product_len, qd_adjoint_tangent, qd_adjoint_tangent_scratch, source_tangent,
@@ -61,10 +65,6 @@ use crate::nevpt2_sc_cubic_product_device::{
     BAR, BATCH, GUARD, H3, NAMES, Point, ROUNDING, ULPS, dot, functional, ledger, multipliers,
     point as one_root, set,
 };
-use fb_core::primitives::max_abs;
-use fb_core::stencil::FIRST_5;
-use fb_core::testing::max_abs_diff;
-use fb_core_gpu::testing::{download, upload};
 
 const TEST: &str = "nevpt2_qd_sc_cubic_product_device";
 /// Check (a)'s step, the seed of W and the lines' seeds.

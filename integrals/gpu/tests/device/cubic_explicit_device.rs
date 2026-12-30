@@ -123,14 +123,10 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common::centres;
-use crate::common::fd;
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use centres::{centres, density, gamma, seeded_factors};
-
 use fb_basis::molecule::Molecule;
 use fb_basis::{BasisSet, SolidHarmonics};
 use fb_core::error_handling::{Result, Status};
@@ -145,6 +141,8 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{CubicInto, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 use fb_integrals_sys::FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM;
+
+use crate::common::{centres, fd};
 
 /// The difference's step and the third difference's, bohr.
 const H: f64 = 1e-4;

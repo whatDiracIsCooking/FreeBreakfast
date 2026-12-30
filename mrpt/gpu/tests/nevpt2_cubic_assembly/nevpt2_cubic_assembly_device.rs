@@ -31,14 +31,14 @@
 
 use std::time::Instant;
 
-use crate::common;
-
 use common::nevpt2_cubic::Manifest;
 use common::nevpt2_cubic::assembly::{PARTS, assembly};
 use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::straight::{PAIRS, directions};
 use common::nevpt2_cubic::total::{self, Reference};
 use common::nevpt2_water::Contraction;
+
+use crate::common;
 
 /// Σ_ABC a_A b_B c_C t_ABC.
 fn along(t: &[f64], (a, b, c): (&[f64], &[f64], &[f64])) -> f64 {

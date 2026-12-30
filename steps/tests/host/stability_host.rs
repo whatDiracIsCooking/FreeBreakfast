@@ -5,13 +5,13 @@
 //! exactly, dry (`docs/programming_model.md`, "The MainBus and its
 //! steps").
 
-use crate::common;
-
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Kind, Layout};
 use fb_core_gpu::flow::{Bus, Executor};
 use fb_recipes::davidson::Davidson;
 use fb_steps::{Config, EriManager, EriStep, MainBus, plan};
+
+use crate::common;
 
 /// The ledger's alignment of a region.
 const ALIGN: u64 = 256;

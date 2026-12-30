@@ -34,13 +34,11 @@
     reason = "a test's own configs, plans and host checks, outside any step's body"
 )]
 
-use crate::common;
-use crate::qd_nevpt2_term_p_device as term_p;
-
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use common::fd;
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::Backing;
@@ -51,7 +49,7 @@ use fb_steps::{
     Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
 
-use common::fd;
+use crate::{common, qd_nevpt2_term_p_device as term_p};
 
 /// The case's output directory.
 const TEST: &str = "casscf_cubic_roots_qd_dynamic_device";

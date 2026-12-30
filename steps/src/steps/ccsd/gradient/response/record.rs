@@ -8,8 +8,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use super::{CcsdResponseOutput, CcsdResponseStep};
-use crate::bus::Dims;
-use crate::bus::MainBus;
+use crate::bus::{Dims, MainBus};
 use crate::files::{File, HostArray, read_back};
 use crate::steps::ccsd::cut::Cut;
 use crate::steps::ccsd::gradient::CcsdDensityStep;

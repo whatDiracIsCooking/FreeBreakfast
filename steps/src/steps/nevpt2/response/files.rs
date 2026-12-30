@@ -31,14 +31,11 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::class::Class;
 use serde::{Deserialize, Serialize};
 
-use super::Nevpt2ResponseStep;
 use super::coupling::{self, CouplingRecord};
 use super::dynamic::kept::{self, WeightTerms};
-use super::lambda;
-use super::nac;
 use super::output::{Nevpt2ResponseOutput, Report};
-use super::qd;
 use super::qd_record::{self, QdRecord};
+use super::{Nevpt2ResponseStep, lambda, nac, qd};
 use crate::bus::{Config, Dims, Shared};
 use crate::files::File;
 use crate::registry::Entry;

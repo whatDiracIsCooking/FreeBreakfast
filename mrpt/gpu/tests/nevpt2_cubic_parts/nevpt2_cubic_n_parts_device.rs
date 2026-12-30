@@ -40,15 +40,14 @@
 
 use std::time::Instant;
 
-use fb_mrpt::nevpt2::cubic::accumulate;
-
-use crate::common;
-
 use common::nevpt2_cubic::assembly::n_probe::{Extra, Probe, stacks};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::straight::{TRIPLES, directions};
 use common::nevpt2_cubic::{Manifest, read};
 use common::nevpt2_water::{self as water, Contraction};
+use fb_mrpt::nevpt2::cubic::accumulate;
+
+use crate::common;
 
 /// `third`'s columns: the value and its error bar; its terms' rows,
 /// E_corr and Φ (`third::TERMS`).

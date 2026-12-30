@@ -24,20 +24,19 @@
 //! "Files"), whose derivative J/K adds its split cells in
 //! the card's order.
 
-use crate::common;
-
 use std::marker::PhantomData;
 
+use common::max_abs_difference;
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::max_abs;
+use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
     Config, DfHessian, Hessian, OneElectronHessian, OneElectronHessianOutput, Run, Scf, run,
 };
 
-use common::max_abs_difference;
-use fb_core::primitives::max_abs;
-use fb_core::testing::bits;
+use crate::common;
 
 /// The bar of one run's Hessian against another's, of its largest element:
 /// `hessian_device.rs`'s `SAME_BAR`.

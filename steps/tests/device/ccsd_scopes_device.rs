@@ -10,14 +10,14 @@
 
 #![forbid(unsafe_code)]
 
-use crate::common;
-
 use std::collections::BTreeSet;
 use std::time::Duration;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::ScopeTime;
 use fb_steps::CcsdStep;
+
+use crate::common;
 
 /// The step's top-level scopes, in order.
 const TOP: [&str; 3] = ["start", "turn", "update"];

@@ -27,8 +27,6 @@
     reason = "a test's own configs, runs and host sums, outside any step's body"
 )]
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
@@ -38,6 +36,8 @@ use fb_core_gpu::flow::{Bus, Read};
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfStep, Config, Cubic, CubicOutput, Run, run,
 };
+
+use crate::common;
 
 /// The harness's and the fixture's case.
 const CASE: &str = "h2o_631g";

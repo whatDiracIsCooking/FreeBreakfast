@@ -54,20 +54,19 @@
     reason = "a test's own configs, outside any step's body"
 )]
 
-use crate::common;
-use fb_steps::Gradient;
 use std::marker::PhantomData;
 
 use fb_core::primitives::max_abs;
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
-use fb_steps::Run;
 use fb_steps::{
-    Config, DfGradient, EriManager, EriStep, GradientTable, MainBus, Mp2, Mp2DensityStep, Mp2Step,
-    plan,
+    Config, DfGradient, EriManager, EriStep, Gradient, GradientTable, MainBus, Mp2, Mp2DensityStep,
+    Mp2Step, Run, plan,
 };
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on a component against the Richardson reference, hartree/bohr.
 const REFERENCE_BAR: f64 = 1e-7;

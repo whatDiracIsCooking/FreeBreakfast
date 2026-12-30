@@ -59,6 +59,9 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Physical, Tangent};
+use common::nevpt2_water::{self as water, BATCH, EriS, Run, Sa, Shared};
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
@@ -77,10 +80,6 @@ use fb_mrpt::nevpt2::sc_hvp::{EmptyReport, POPULATED};
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::fd;
-use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Physical, Tangent};
-use common::nevpt2_water::{self as water, BATCH, EriS, Run, Sa, Shared};
 
 const TEST: &str = "nevpt2_sc_empty_nh3_device";
 /// The golden.

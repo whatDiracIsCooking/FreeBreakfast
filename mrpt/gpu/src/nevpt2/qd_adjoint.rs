@@ -122,6 +122,7 @@ use fb_core_gpu::device::{
     part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
+use fb_mcscf::cut;
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{
@@ -138,7 +139,6 @@ use crate::integrals::{BlockSource, LambdaRows, LambdaTarget, MoBlocks, Streamed
 use crate::intermediates::{
     F3AC_REVERSED, F3CA_REVERSED, Op, einsum, quadratic, reversed_f3, reversed_f3_scratch,
 };
-use fb_mcscf::cut;
 
 /// A root's runs of bars: its own dm1, dm2, dm3, f3ca and f3ac, and five
 /// empty ones, the shared fields' its [`EnergyBars`] does not read.

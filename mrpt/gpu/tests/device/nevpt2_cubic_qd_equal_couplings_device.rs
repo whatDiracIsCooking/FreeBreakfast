@@ -9,14 +9,14 @@
 //! Slow: `the_qd_equal_couplings_ladders_hold_and_the_guard_fails_on_a_changed_point`
 //! is its fast representative.
 
+use common::fd;
+use common::nevpt2_cubic::qd::point::Point;
+
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_couplings_device::{
     generate, the_couplings_are_the_numerators,
     the_ladders_hold_and_the_guard_fails_on_a_changed_point,
 };
-
-use common::fd;
-use common::nevpt2_cubic::qd::point::Point;
 
 /// The set's files' prefix: the set is `qd_equal_couplings`, its point's
 /// `qd_equal_point`.

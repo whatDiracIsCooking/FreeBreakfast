@@ -32,14 +32,14 @@
 //! Every case is a chain to the Hessian a state, slow (`docs/testing.md`,
 //! "Slow cases").
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Hessian, Nevpt2EigenvectorResponseStep, Run, run};
+
+use crate::common;
 
 /// The references, under `fb-mcscf`'s test data.
 const H2CO: &str = "../mcscf/gpu/tests/data/nevpt2_hessian_uniform/h2co_skew_ccpvdz_sa3.json";

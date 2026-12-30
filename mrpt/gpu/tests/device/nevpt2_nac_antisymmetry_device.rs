@@ -67,6 +67,10 @@
 use std::sync::OnceLock;
 use std::time::Instant;
 
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, Run, SA_PC_FLOOR, Sa, SaPoint, Shared, TOLERANCE,
+};
+use common::pass::{Functional, Pass};
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
@@ -93,11 +97,6 @@ use fb_mrpt::nevpt2::state::{self as qd_state, QdResults, Reference, Results};
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_water::{
-    self as water, Cas, Contraction, EriS, Run, SA_PC_FLOOR, Sa, SaPoint, Shared, TOLERANCE,
-};
-use common::pass::{Functional, Pass};
 
 /// SA3 at equal weights, the module's point.
 const SA3: [f64; 3] = [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0];

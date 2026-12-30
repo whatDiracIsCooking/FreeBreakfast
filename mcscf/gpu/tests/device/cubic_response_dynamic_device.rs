@@ -41,10 +41,9 @@
 )]
 
 use fb_core::primitives::max_abs;
+use fb_core_gpu::flow::Plan;
 use fb_mcscf::dynamic_hessian::moved_weights;
 use fb_mcscf::dynamic_weights::DynamicWeights;
-
-use fb_core_gpu::flow::Plan;
 
 use crate::casscf_dw_plan::{BodyS, CpS, Run, TOLERANCE, Weighting, ZS, ZxS, case_of, fixed_point};
 

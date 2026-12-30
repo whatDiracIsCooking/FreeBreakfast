@@ -112,23 +112,22 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriManager, GradientInto};
-use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient::{self, MoAdjoint};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
-use fb_mcscf::nac;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Responding, Response};
-use fb_mcscf::solve;
 use fb_mcscf::zvector::{Dynamic, response_tolerance_for, rotating_pairs};
+use fb_mcscf::{dynamic_response, nac, solve};
 use fb_mrpt::integrals::{Counts, Streamed};
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mrpt::nevpt2::qd as qd_calls;
 use fb_mrpt::nevpt2::qd::heff;
 use fb_mrpt::nevpt2::qd_adjoint::{self, QdBuilt};
-use fb_mrpt::nevpt2::{lagrangian as nevpt2_lagrangian, nac as nevpt2_nac, pc, pc_adjoint};
-use fb_mrpt::nevpt2::{sc, sc_adjoint};
+use fb_mrpt::nevpt2::{
+    lagrangian as nevpt2_lagrangian, nac as nevpt2_nac, pc, pc_adjoint, qd as qd_calls, sc,
+    sc_adjoint,
+};
 
 use super::{Ask, EriS, RING, Reference, Run, Shared, Variant, casscf, lock_eri_and_every_gpu};
 use crate::common::nevpt2_water::{self as water, BATCH, Contraction, TOLERANCE};

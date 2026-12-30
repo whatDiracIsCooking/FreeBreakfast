@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
+use fb_core::primitives::triangle_len;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::solve::{Options, resolved};
 use fb_mcscf::zvector::rotating_pairs;
@@ -19,7 +20,6 @@ use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::response::{Nevpt2ResponseStart, Nevpt2ResponseStep};
 use crate::steps::selection::Space;
 use crate::{Hessian, Scf};
-use fb_core::primitives::triangle_len;
 
 /// The `[casscf]` table configures the state-averaged DF-CASSCF from the
 /// SCF's orbitals, RHF or ROHF, an active space named by index

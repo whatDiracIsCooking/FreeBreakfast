@@ -50,17 +50,16 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use serde_json::json;
-
-use crate::common;
-use fb_core::testing::fd::extrapolated;
-
 use common::fd;
 use common::nevpt2_cubic::multiplier::{self, Along, Second, Term, pairs};
 use common::nevpt2_cubic::point::{Case, DOUBLET, Point, WATER};
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES, directions};
 use common::nevpt2_cubic::{self, Manifest, read, read_in, responses};
 use common::nevpt2_water::{Contraction, Multipliers};
+use fb_core::testing::fd::extrapolated;
+use serde_json::json;
+
+use crate::common;
 
 /// A set of multiplier terms: its name, its case and its point's files'
 /// prefix (`<prefix>point.json`, `<prefix>responses.json`,

@@ -48,9 +48,9 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::nevpt2_reference;
-
 use nevpt2_reference::{Answer, Ask, Reference, System, Variant, json, npy};
+
+use crate::nevpt2_reference;
 
 /// A class energy's and a total's bar, hartree.
 const BAR: f64 = 1e-7;

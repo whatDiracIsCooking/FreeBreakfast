@@ -16,7 +16,6 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{NonNull, null, null_mut};
 
 use super::*;
-
 use crate::bindings::{FB_LAUNCH_INVALID_ARGUMENT, FB_LAUNCH_SUCCESS};
 use crate::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
 

@@ -47,12 +47,12 @@
     reason = "a probe's own ledger, host arrays and printout, outside any step's body"
 )]
 
-use fb_core::primitives::max_abs;
-use fb_core::testing::{Seeded, relative_diff};
 use std::time::Instant;
 
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
+use fb_core::primitives::max_abs;
+use fb_core::testing::{Seeded, relative_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::Stream;
 use fb_core_gpu::testing;

@@ -31,14 +31,14 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, PartMut
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::v_potential_en::PointCharge;
-
-use super::accumulate;
-use crate::nevpt2::adjoint::Functional;
-use crate::nevpt2::sc_hvp::EmptyReport;
 use fb_mcscf::adjoint_xy::{self, Skeleton};
 use fb_mcscf::df_cubic::K2Inputs;
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
+
+use super::accumulate;
+use crate::nevpt2::adjoint::Functional;
+use crate::nevpt2::sc_hvp::EmptyReport;
 
 /// Holds [`qd_body`]'s tenants of the caller's step scratch.
 ///

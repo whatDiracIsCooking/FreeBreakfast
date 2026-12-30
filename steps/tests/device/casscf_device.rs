@@ -25,12 +25,12 @@
 //!
 //! Each run is well under a second on an RTX 3080.
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, Run, run};
+
+use crate::common;
 
 /// The weighted energy's bar, hartree.
 const BAR: f64 = 1e-8;

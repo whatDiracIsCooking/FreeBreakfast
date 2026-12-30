@@ -18,13 +18,11 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common;
 use std::marker::PhantomData;
-
-use fb_core::primitives::max_abs;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Backing, LockId, ManagerId};
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_steps::{
@@ -32,6 +30,8 @@ use fb_steps::{
     HessianShellStep, MainBus, MetricStep, MoStoreStep, OrthogonalizerStep, OverlapStep, Scf,
     ScfStep,
 };
+
+use crate::common;
 
 /// The chain to the SCF, loaded, then `hessian_shell`, `hessian_response`
 /// with the first-order stacks the cubic requests (asked by hand, for the

@@ -28,12 +28,12 @@
 //! hartree over seven runs on an A6000. So SC's Srs and total are not
 //! held.
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasciStep, CasscfStep, Config, Nevpt2Step, run};
+
+use crate::common;
 
 /// A class energy's and a total's bar, hartree.
 const BAR: f64 = 1e-7;

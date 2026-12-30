@@ -5,15 +5,13 @@
 //! the Cartesians' columns at ζ's folded transition RDMs.
 
 use fb_ci::rdm;
-use fb_ci::sigma::SigmaSpans;
-use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::EriDims;
-use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_mcscf::third_derivative::Rotations;
 use fb_mcscf::zeta_terms::xx::{self, Blocks};
 

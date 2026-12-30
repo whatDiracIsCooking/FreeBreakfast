@@ -41,16 +41,15 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::json;
-
-use crate::common;
-
 use common::fd;
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{self, Manifest};
 use common::nevpt2_water::{self as water, Contraction};
 use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
+use serde_json::json;
+
+use crate::common;
 
 /// The set.
 const SET: &str = "point";

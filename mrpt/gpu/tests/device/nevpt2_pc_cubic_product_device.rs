@@ -44,8 +44,12 @@ use std::time::Instant;
 
 use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Class;
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::cubic_product::{
@@ -63,10 +67,6 @@ use crate::nevpt2_sc_cubic_product_device::{
     BAR, BATCH, GUARD, H3, NAMES, Point, ROUNDING, TAKEN, ULPS, dot, functional, key, ledger, line,
     multipliers, point, set,
 };
-use fb_core::primitives::max_abs;
-use fb_core::stencil::FIRST_5;
-use fb_core::testing::max_abs_diff;
-use fb_core_gpu::testing::{download, upload};
 
 const TEST: &str = "nevpt2_pc_cubic_product_device";
 /// The floor: raised, it drops real modes of Srs, Sij and Sir.

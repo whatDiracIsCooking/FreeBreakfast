@@ -37,8 +37,6 @@
     reason = "a test's own configs and host sums, outside any step's body; the harness waits"
 )]
 
-use crate::common;
-
 use std::sync::Arc;
 
 use fb_core::dense::matmul;
@@ -52,6 +50,8 @@ use fb_steps::{
     ScfStep,
 };
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on the relaxed density against PySCF's.
 const DENSITY_BAR: f64 = 1e-8;

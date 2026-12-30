@@ -21,16 +21,15 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use common::nevpt2_cubic::b::{self, inactive_pairs};
+use common::nevpt2_cubic::point::Point;
+use common::nevpt2_cubic::{b_shares, path, straight};
+use common::nevpt2_water::Contraction;
 use fb_mrpt::nevpt2::cubic_response::n_share::NShare;
 use fb_mrpt::nevpt2::cubic_response::source::{Source, source};
 use fb_mrpt::nevpt2::cubic_response::z_share::ZShare;
 
 use crate::common;
-
-use common::nevpt2_cubic::b::{self, inactive_pairs};
-use common::nevpt2_cubic::point::Point;
-use common::nevpt2_cubic::{b_shares, path, straight};
-use common::nevpt2_water::Contraction;
 
 /// The committed b of `contraction` and its bar, `n_param × 3 n_atom` in C
 /// order, and the shape.

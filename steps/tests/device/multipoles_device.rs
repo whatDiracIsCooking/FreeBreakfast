@@ -43,8 +43,6 @@
 
 use std::marker::PhantomData;
 
-use crate::common;
-
 use fb_core::primitives::max_abs;
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
@@ -52,6 +50,8 @@ use fb_core_gpu::flow::Bus;
 use fb_integrals_host::r_moment::components;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_steps::{Config, Moments, Multipoles, Scf, ScfStep, run};
+
+use crate::common;
 
 /// The fixture the SCF is loaded from (`tests/data/runs`).
 const CASE: &str = "h2o_ccpvdz";

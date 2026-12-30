@@ -28,21 +28,20 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_cubic::qd::b::{self as qd_b, cross_irrep, in_plane, orbital_irreps};
+use common::nevpt2_cubic::qd::point::{Point, Qd};
+use common::nevpt2_cubic::qd::third::{self, Corners, TERMS};
+use common::nevpt2_cubic::qd::{lx, straight};
+use common::nevpt2_cubic::skeleton::{self, Ladder, RUNGS};
+use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
+use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_water::Contraction;
 use serde_json::{Value, json};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::{DELTA, numbers};
 use crate::nevpt2_cubic_straight_device::name;
-use common::fd;
-use common::nevpt2_cubic::qd::b::{self as qd_b, cross_irrep, in_plane, orbital_irreps};
-use common::nevpt2_cubic::qd::lx;
-use common::nevpt2_cubic::qd::point::{Point, Qd};
-use common::nevpt2_cubic::qd::straight;
-use common::nevpt2_cubic::qd::third::{self, Corners, TERMS};
-use common::nevpt2_cubic::skeleton::{self, Ladder, RUNGS};
-use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
-use common::nevpt2_cubic::{self, Manifest};
-use common::nevpt2_water::Contraction;
 
 /// The set.
 const SET: &str = "qd_doublet_third";

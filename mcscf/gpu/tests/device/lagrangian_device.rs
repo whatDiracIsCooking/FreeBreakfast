@@ -53,6 +53,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::pyscf_rows;
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy, nuclear_repulsion_gradient};
@@ -82,7 +83,6 @@ use fb_mcscf::solve::{self, Options};
 use fb_mcscf::zvector::{self, response_tolerance_for};
 
 use crate::common;
-use common::pyscf_rows;
 
 /// The Z-vector's tolerance on its true residual, the default.
 const TOLERANCE: f64 = 1e-10;

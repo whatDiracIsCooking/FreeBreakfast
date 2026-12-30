@@ -24,12 +24,12 @@
 //! moves it by ~1e-10, beside the oracle's own SCF's. Its bar is the
 //! crate's, from the oracle's committed orbitals.
 
-use crate::common;
-
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasciStep, Caspt2Step, run};
+
+use crate::common;
 
 /// The bar on each energy, hartree (the module doc).
 const BAR: f64 = 1e-10;

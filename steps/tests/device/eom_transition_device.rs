@@ -22,11 +22,11 @@
 //!   the four residuals, the amplitudes', Λ's and the two vectors', each
 //!   at most 1e-9 times a condition under 100.
 
-use crate::common;
-
 use fb_core_gpu::budget::Backing;
 use fb_steps::{EomTransitionStep, run};
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on ω, hartree.
 const OMEGA: f64 = 1e-8;

@@ -140,6 +140,7 @@ use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans, pack, unpack};
 use fb_ci::solver::penalize;
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::error_handling::{Result, Status};
+use fb_core::primitives::lower_index;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
@@ -155,7 +156,6 @@ use crate::orbital_pairs::Pairs;
 use crate::third_derivative::Rotations;
 use crate::zvector::rotating_pairs;
 use crate::{OP_N, OP_T, as_i32, as_i64};
-use fb_core::primitives::lower_index;
 
 /// The GPU the response runs on: the privileged one.
 const GPU0: usize = 0;

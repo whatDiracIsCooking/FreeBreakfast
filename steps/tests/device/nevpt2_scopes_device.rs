@@ -14,12 +14,12 @@
 
 #![forbid(unsafe_code)]
 
-use crate::common;
-
 use std::time::Duration;
 
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::ScopeTime;
+
+use crate::common;
 
 /// The ring's roots.
 const ROOTS: u64 = 3;

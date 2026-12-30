@@ -58,8 +58,6 @@
     reason = "a test's own configs and host reads, outside any step's body"
 )]
 
-use crate::common;
-
 use std::marker::PhantomData;
 
 use fb_core::primitives::max_abs;
@@ -68,6 +66,8 @@ use fb_steps::{
     Ccsd, CcsdHessianAmplitudesStep, Config, Gradient, Hessian, HessianResponseStep, MainBus,
 };
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on an element against the Richardson reference,
 /// hartree/bohr².

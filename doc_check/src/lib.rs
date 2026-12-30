@@ -818,11 +818,12 @@ pub fn fn_items(code: &str) -> Vec<FnItem<'_>> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{
         block_end, closing, code_only, files_under, fn_items, is_test_path, string_literals,
         test_modules, without_comments,
     };
-    use std::collections::BTreeSet;
 
     /// The walk skips `target/`, the CMake build trees and hidden
     /// directories, and reads an extension whatever its ASCII case.

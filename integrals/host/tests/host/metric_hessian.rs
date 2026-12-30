@@ -27,8 +27,6 @@
 //! `metric_gradient`: the same primitives, summed in another order, so
 //! within 1e-12 of the largest entry.
 
-use crate::common;
-
 use std::collections::BTreeMap;
 
 use common::{displaced, fd, random_symmetric, same_bits_on_one_and_eight_threads, skew_water};
@@ -37,6 +35,8 @@ use fb_basis::molecule::Molecule;
 use fb_core::primitives::max_abs;
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
+
+use crate::common;
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;

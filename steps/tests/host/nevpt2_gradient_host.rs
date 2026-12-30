@@ -29,11 +29,11 @@
 
 use std::marker::PhantomData;
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, Config, DfGradient, Nac, Nevpt2, Run, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ with `tables` after `[eri]`.
 fn dry(tables: &str) -> Result<Run> {

@@ -26,12 +26,12 @@
 //!   are PySCF's. So a component is held by its magnitude, which no root's
 //!   phase moves.
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, Nevpt2Step, run};
+
+use crate::common;
 
 /// A QD energy's bar, hartree.
 const ENERGY_BAR: f64 = 1e-7;

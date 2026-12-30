@@ -42,6 +42,7 @@
 
 use std::ops::DerefMut;
 
+use common::water::{self, Cas, EriS, Point, Run, Shared, TOLERANCE};
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{ErrorKind, Result, Status};
@@ -53,15 +54,12 @@ use fb_core_gpu::testing::download_at;
 use fb_mrpt::class::Batch;
 use fb_mrpt::nevpt2::adjoint::{Built, orbital_source, sc_adjoint};
 use fb_mrpt::nevpt2::lagrangian::{Lagrangian, Spans};
-use fb_mrpt::nevpt2::pc_adjoint;
 use fb_mrpt::nevpt2::sc::{ClassEnergies, ClassEnergy};
 use fb_mrpt::nevpt2::sc_adjoint::{self, EnergyBars};
-use fb_mrpt::nevpt2::{pc, zc};
+use fb_mrpt::nevpt2::{pc, pc_adjoint, zc};
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::water::{self, Cas, EriS, Point, Run, Shared, TOLERANCE};
 
 /// Every walk at its whole extent.
 const BATCH: Batch = Batch::Width(0);

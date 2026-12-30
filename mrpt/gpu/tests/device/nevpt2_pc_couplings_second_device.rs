@@ -50,8 +50,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -72,6 +70,8 @@ use fb_mrpt::nevpt2::pc_adjoint::{
 use fb_mrpt::nevpt2::pc_hvp::{Rotation, class_couplings_hvp_at, couplings_hvp_scratch};
 use fb_mrpt::nevpt2::pc_second::class_couplings_second;
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
+
+use crate::common;
 
 const TEST: &str = "nevpt2_pc_couplings_second_device";
 /// The case.

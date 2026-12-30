@@ -29,12 +29,12 @@
 //!
 //! Nightly ("Slow cases"): seven chains from the SCF up.
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Caspt2Step, CasscfStep, Config, RasscfStep, run};
+
+use crate::common;
 
 /// Each E2 against OpenMolcas's, hartree.
 const BAR: f64 = 2e-4;

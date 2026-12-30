@@ -67,12 +67,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::Atom;
 use fb_ci::rdm::Parity;
@@ -99,9 +93,9 @@ use super::super::super::nevpt2_water::{
     self as water, BATCH, Cas, Contraction, EriS, QdMoved, QdMultipliers, Run, Sa, Shared,
     TOLERANCE, Water,
 };
-use super::super::super::point_lagrangian;
-use super::super::super::rotated;
+use super::super::super::{point_lagrangian, rotated};
 use super::super::point::{self as one_root, Case, H2CO, Inputs, PC_FLOOR};
+use crate::common::nevpt2_water::Shape as _;
 
 /// The SA-3 of doublets: [`one_root::DOUBLET`]'s skew water cation, from
 /// `nevpt2_points/`' SA-3 solve of its DF-ROHF at equal weights, the tree's

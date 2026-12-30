@@ -73,6 +73,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::{pyscf_rows, rotated};
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
@@ -108,7 +109,6 @@ use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{gradient, hessian_explicit};
 
 use crate::common;
-use common::{pyscf_rows, rotated};
 
 /// Each rotated piece against its difference, of its largest element.
 const BAR: f64 = 1e-7;

@@ -28,12 +28,12 @@
 pub mod atom;
 
 use contracts::debug_requires;
-use fb_core::eq;
-
-use crate::molecule::atom::Atom;
 use fb_core::constants::ISOTOPE_MASSES;
+use fb_core::eq;
 use fb_core::error_handling::{Error, check_or_abort};
 use fb_core::types::Double3;
+
+use crate::molecule::atom::Atom;
 
 /// The Euclidean distance between two points, in bohr: `distance`.
 pub fn distance(a: Double3, b: Double3) -> f64 {

@@ -32,11 +32,11 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common::water::TOLERANCE;
-use crate::nevpt2_reference;
-
 use nevpt2_reference::gradient::Gradient;
 use nevpt2_reference::{Ask, Reference, System, Variant, gradient, json};
+
+use crate::common::water::TOLERANCE;
+use crate::nevpt2_reference;
 
 /// A gradient component's bar against the Richardson references,
 /// hartree/bohr (the module's "The bars").

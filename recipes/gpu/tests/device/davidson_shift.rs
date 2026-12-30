@@ -24,8 +24,7 @@ use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
 };
-use fb_core_gpu::device::OP_N;
-use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part};
+use fb_core_gpu::device::{DeviceSlice, OP_N, Part, PartMut, part};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };

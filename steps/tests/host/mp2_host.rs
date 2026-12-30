@@ -15,12 +15,12 @@
 //!   `mem_budget` naming its bytes and the cap's: gly10's 1.9 GB under a
 //!   host cap of 1 GiB, refused by a dry budget, as `--budget-only` is.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, MainBus, Mp2PairsStep, Mp2Step, Run, run};
+
+use crate::common;
 
 /// `[mp2]` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT, `molecule`
 /// appended to `[molecule]`, `eri` to `[eri]` and `tables` after them.

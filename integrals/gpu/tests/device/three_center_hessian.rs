@@ -58,15 +58,12 @@
     reason = "a test's own ledger and host arrays, outside any step's body; it reads its result back, the harness waits"
 )]
 
-use crate::common;
-
 use common::{cut, fd};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_core::error_handling::ErrorKind;
 use fb_core::primitives::{max_abs, sum_rule};
-use fb_core::testing::Seeded;
-use fb_core::testing::fast_tests;
+use fb_core::testing::{Seeded, fast_tests};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::Stream;
@@ -81,6 +78,8 @@ use fb_integrals_sys::{
     three_center_derivative_stack, three_center_gradient_class, three_center_gradient_stack,
     three_center_hessian_class, three_center_hessian_stack,
 };
+
+use crate::common;
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;

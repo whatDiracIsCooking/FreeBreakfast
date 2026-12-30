@@ -22,6 +22,10 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use common::nevpt2_cubic::b::{self, inactive_pairs};
+use common::nevpt2_cubic::point::Point;
+use common::nevpt2_cubic::{b_shares, straight};
+use common::nevpt2_water::Contraction;
 use fb_core_gpu::device::{GpuResources, part};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::integrals::Counts;
@@ -30,12 +34,6 @@ use fb_mrpt::nevpt2::cubic_response::n_share::n_share;
 use fb_mrpt::nevpt2::hessian_product::product_len;
 
 use crate::common;
-
-use common::nevpt2_cubic::b::{self, inactive_pairs};
-use common::nevpt2_cubic::b_shares;
-use common::nevpt2_cubic::point::Point;
-use common::nevpt2_cubic::straight;
-use common::nevpt2_water::Contraction;
 
 /// Over two coordinates of a product whose every entry is its own index,
 /// the rows and the κ_oo blocks are Ȧ's and ẏ's entries where the

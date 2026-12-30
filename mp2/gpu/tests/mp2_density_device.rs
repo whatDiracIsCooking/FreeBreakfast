@@ -130,8 +130,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
-use fb_core_gpu::device::OP_N;
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::device::{OP_N, part, part_mut};
 use fb_core_gpu::flow::{Bus, Held, Placement, Plan, Slot, Step, StepStreams, View, fan_out};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriManager, JkSum};
 use fb_integrals_host::df_gradient::{

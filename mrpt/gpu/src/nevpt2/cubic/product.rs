@@ -41,11 +41,11 @@ use fb_core_gpu::device::{
     blas_extent, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
+use fb_mcscf::home;
 
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::hessian_product::product_len;
 use crate::nevpt2::sc_hvp::{EmptyReport, POPULATED};
-use fb_mcscf::home;
 
 /// [`product_terms`]' name in its errors.
 const WHO: &str = "nevpt2::cubic::product_terms";

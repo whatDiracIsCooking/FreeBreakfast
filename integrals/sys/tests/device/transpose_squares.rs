@@ -4,12 +4,12 @@
 //! block ends inside a thread block, and past the grid's cap; an empty
 //! extent enqueues nothing.
 
-use crate::common;
-
 use common::{device, filled, read};
 use fb_core_gpu::device::Stream;
 use fb_core_gpu::testing;
 use fb_integrals_sys::transpose_squares;
+
+use crate::common;
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]

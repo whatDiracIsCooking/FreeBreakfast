@@ -9,13 +9,13 @@
 //! against themselves translated, against the closed form. Each bar is
 //! `1e-12 max |S_ref|`, the C++ one.
 
-use serde_json::Value;
-
-use crate::common::{self, BAR, data, molecule, moved, same_bits_on_one_and_eight_threads};
 use fb_basis::{BasisSet, Shell, spherical_transform_matrix};
 use fb_core::primitives::{lower_index, max_abs, permuted};
 use fb_core::types::Double3;
 use fb_integrals_host::s_overlap::{overlap, overlap_mixed, overlap_mixed_into};
+use serde_json::Value;
+
+use crate::common::{self, BAR, data, molecule, moved, same_bits_on_one_and_eight_threads};
 
 /// `S_{bra,ket}`, built into a buffer of NaN so a value the zeroing missed
 /// shows.

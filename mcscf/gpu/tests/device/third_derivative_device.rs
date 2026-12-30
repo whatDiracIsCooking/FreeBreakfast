@@ -54,6 +54,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use common::pyscf_rows;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
@@ -76,7 +77,6 @@ use fb_mcscf::third_derivative::{Rotations, Spans, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
 
 use crate::common;
-use common::pyscf_rows;
 
 /// Λᵀ T Λ against `third` and u₀ᵀ T u₁ against `third_random`,
 /// hartree/bohr² absolute.

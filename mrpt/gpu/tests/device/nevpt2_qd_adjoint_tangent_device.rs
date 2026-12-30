@@ -41,6 +41,8 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use common::nevpt2_water::{self as water, BATCH, Cas, EriS, MIXED_SEEDS, Run, Sa, Shared};
+use common::{fd, singlet};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core::testing::relative_diff;
@@ -65,9 +67,6 @@ use fb_mrpt::nevpt2::tangent::qd_outputs_len;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_water::{self as water, BATCH, Cas, EriS, MIXED_SEEDS, Run, Sa, Shared};
-use common::{fd, singlet};
 
 /// The state average's weights.
 const SA2: [f64; 2] = [0.5, 0.5];

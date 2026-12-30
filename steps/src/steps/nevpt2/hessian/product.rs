@@ -8,8 +8,7 @@
 
 use std::ops::DerefMut;
 
-use fb_ci::sigma::Sigma;
-use fb_ci::sigma::SigmaSpans;
+use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Lease, PinnedScratch, widest};
@@ -24,7 +23,9 @@ use fb_mrpt::nevpt2::hessian_product::{
     qd_pc_uniform_hessian_product_scratch, qd_sc_hessian_product_scratch,
     sc_hessian_product_scratch,
 };
-use fb_mrpt::nevpt2::{hessian_tangents::Degenerate, pc_adjoint::HeldPool, pc_lift::Lift};
+use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
+use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
+use fb_mrpt::nevpt2::pc_lift::Lift;
 
 use super::degenerate::degenerate;
 use super::pc_qd::lift_refusal;

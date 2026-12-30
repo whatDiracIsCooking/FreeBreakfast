@@ -9,8 +9,6 @@
     reason = "a test's file lists, outside any step's body"
 )]
 
-use crate::common;
-
 use std::path::Path;
 
 use fb_core::error_handling::ErrorKind;
@@ -19,6 +17,8 @@ use fb_core_gpu::flow::Bus;
 use fb_orbital_opt::gdm::Algorithm;
 use fb_scf::Accelerator;
 use fb_steps::{EriMode, EriStep, MainBus, ScfStep, ScfTable, plan, run};
+
+use crate::common;
 
 /// The dry budget on two GPUs is accepted, its table has every step's row and
 /// the SCF's locks, and the SCF reads exactly the five steps it declares.

@@ -13,13 +13,14 @@
 //!   a 16 GiB host cap, which holds them without, naming the cross sides
 //!   and the bytes.
 
-use crate::common;
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_steps::{Config, DfHessian, MainBus, Mp2, OneElectronHessian, plan};
+
+use crate::common;
 
 /// `xyz`'s `[mp2]` with `[hessian]` in cc-pVDZ / cc-pVDZ-JKFIT with
 /// its 1s cores frozen, `tables` after `[eri]`.

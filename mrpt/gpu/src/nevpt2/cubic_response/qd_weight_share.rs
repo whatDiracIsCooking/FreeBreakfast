@@ -36,12 +36,12 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
 use fb_core::error_handling::Result;
 use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
+use fb_mcscf::dynamic_weights::DynamicWeights;
+use fb_mcscf::orbital_pairs::Pairs;
 
 use super::super::adjoint::Functional;
 use super::super::cubic::koo::commutator;
 use super::rho_share::{QdRhoShare, rho_share};
-use fb_mcscf::dynamic_weights::DynamicWeights;
-use fb_mcscf::orbital_pairs::Pairs;
 
 /// The weights' function and what [`qd_weight_share`] reads a root, R
 /// roots.

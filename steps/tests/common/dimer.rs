@@ -6,15 +6,15 @@
 //! CPHF's U, the molecule's extent and the convergence error a final
 //! commutator leaves.
 
+use std::marker::PhantomData;
+
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals::df_eri::{EriDims, pair_columns};
-use fb_steps::Scf;
 use fb_steps::{
-    EriStep, Gradient, GradientTable, Hessian, HessianResponseStep, HessianTable, ScfStep, run,
+    EriStep, Gradient, GradientTable, Hessian, HessianResponseStep, HessianTable, Scf, ScfStep, run,
 };
 use serde_json::{Value, json};
-use std::marker::PhantomData;
 
 /// The tight commutator.
 pub(crate) const TIGHT_COMMUTATOR: f64 = 1e-10;

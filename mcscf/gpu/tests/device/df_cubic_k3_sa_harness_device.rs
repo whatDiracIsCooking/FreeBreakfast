@@ -45,6 +45,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use common::pyscf_rows;
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
@@ -80,12 +81,10 @@ use fb_mcscf::df_hessian::FirstDerivatives;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_explicit::{self, Pieces};
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::sa_terms;
 use fb_mcscf::zvector::rotating_pairs;
-use fb_mcscf::{exy, gradient};
+use fb_mcscf::{exy, gradient, sa_terms};
 
 use crate::common;
-use common::pyscf_rows;
 
 /// The JKFIT set's metric conditioning a fitted term's rounding carries.
 const KAPPA: f64 = 2e6;

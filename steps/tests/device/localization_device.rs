@@ -41,13 +41,13 @@
     reason = "a test's paths and host reads, outside any step's body"
 )]
 
-use crate::common;
-
 use fb_core::dense::matmul;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{LocalizationStep, ScfStep, run};
 use serde_json::Value;
+
+use crate::common;
 
 /// `aᵀ`, `a` `r × c`.
 fn transpose(a: &[f64], r: usize, c: usize) -> Vec<f64> {

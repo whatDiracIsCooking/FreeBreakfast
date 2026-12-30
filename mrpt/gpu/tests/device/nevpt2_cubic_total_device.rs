@@ -55,13 +55,6 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
-
-use crate::common;
-use crate::nevpt2_cubic_multiplier_device::{
-    self as multiplier, DOUBLET_MULTIPLIER, MULTIPLIER, columns,
-};
-use crate::nevpt2_cubic_third_device::across_irreps;
 use common::fd;
 use common::nevpt2_cubic::multiplier::RUNGS;
 use common::nevpt2_cubic::point::{Case, DOUBLET, Point, WATER};
@@ -69,6 +62,13 @@ use common::nevpt2_cubic::straight::{PAIRS, directions};
 use common::nevpt2_cubic::total::{self, Reference};
 use common::nevpt2_cubic::{self, Manifest, third};
 use common::nevpt2_water::Contraction;
+use serde_json::{Value, json};
+
+use crate::common;
+use crate::nevpt2_cubic_multiplier_device::{
+    self as multiplier, DOUBLET_MULTIPLIER, MULTIPLIER, columns,
+};
+use crate::nevpt2_cubic_third_device::across_irreps;
 
 /// A total: its name, its case and its point's files' prefix, L's third
 /// difference's least step along v (bohr, SC's and PC's) and the

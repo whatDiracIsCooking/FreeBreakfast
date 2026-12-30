@@ -59,11 +59,13 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::v_potential_en::PointCharge;
+use fb_mcscf::adjoint_xy::{self, Skeleton};
 
 use super::super::multiplier_z;
 use super::super::product::{line_len, product_terms};
@@ -74,8 +76,6 @@ use crate::nevpt2::hessian::{self, rotation_scratch as hessian_rotation_scratch}
 use crate::nevpt2::hessian_product::{qd_phi_tangent, qd_phi_tangent_scratch};
 use crate::nevpt2::sc_hvp::EmptyReport;
 use crate::nevpt2::zc;
-use fb_core_gpu::device::{OP_N, OP_T};
-use fb_mcscf::adjoint_xy::{self, Skeleton};
 
 /// The GPU the parts run on, the build's.
 const GPU0: usize = 0;

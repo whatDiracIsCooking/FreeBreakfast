@@ -47,29 +47,28 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use serde_json::{Value, json};
-
-use crate::common;
-use crate::nevpt2_cubic_multiplier_device::SCHEMES;
-use crate::nevpt2_cubic_qd_dynamic_couplings_device::committed_row;
-use crate::nevpt2_cubic_qd_unequal_b_device::{DELTA, sc_step};
 use common::fd;
-use common::nevpt2_cubic::multiplier::Along;
-use common::nevpt2_cubic::multiplier::{RUNGS, Second};
-use common::nevpt2_cubic::qd::b as qd_b;
+use common::nevpt2_cubic::multiplier::{Along, RUNGS, Second};
 use common::nevpt2_cubic::qd::couplings::unit;
-use common::nevpt2_cubic::qd::multiplier as qd_multiplier;
 use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::qd::third::{Corners, TERMS_DYNAMIC as TERMS};
 use common::nevpt2_cubic::qd::total::{ROWS, energies_bar};
-use common::nevpt2_cubic::qd::{couplings, responses, total};
+use common::nevpt2_cubic::qd::{
+    b as qd_b, couplings, multiplier as qd_multiplier, responses, total,
+};
 use common::nevpt2_cubic::skeleton::RESOLVED;
 use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::{Reference, reference_path};
 use common::nevpt2_cubic::{self, Manifest, read_in};
 use common::nevpt2_water::Contraction;
 use fb_mcscf::dynamic_weights::DynamicWeights;
+use serde_json::{Value, json};
+
+use crate::common;
+use crate::nevpt2_cubic_multiplier_device::SCHEMES;
+use crate::nevpt2_cubic_qd_dynamic_couplings_device::committed_row;
+use crate::nevpt2_cubic_qd_unequal_b_device::{DELTA, sc_step};
 
 /// The set.
 const SET: &str = "qd_dynamic_total";

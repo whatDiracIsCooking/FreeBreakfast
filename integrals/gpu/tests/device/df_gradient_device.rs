@@ -17,8 +17,6 @@
 
 // The references alone, not `common`: its allocation record would watch
 // the probes' bodies, which stage on the heap as a test's may.
-use crate::common::fd;
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -41,6 +39,8 @@ use fb_integrals::df_eri::{
     Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_gradient::metric_gradient;
+
+use crate::common::fd;
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;

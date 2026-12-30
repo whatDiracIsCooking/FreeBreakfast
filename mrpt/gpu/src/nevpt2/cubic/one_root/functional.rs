@@ -29,6 +29,7 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, PartMut
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_integrals_host::v_potential_en::PointCharge;
+use fb_mcscf::adjoint_xy::{self, Skeleton};
 
 use super::super::n_parts::{n_parts, n_parts_scratch};
 use super::super::product::line_len;
@@ -36,7 +37,6 @@ use super::super::skeleton_second::{skeleton_second, skeleton_second_scratch};
 use super::super::{multiplier_z, phi_parts, phi_parts_scratch};
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::sc_hvp::EmptyReport;
-use fb_mcscf::adjoint_xy::{self, Skeleton};
 
 /// The GPU the parts run on, the build's.
 const GPU0: usize = 0;

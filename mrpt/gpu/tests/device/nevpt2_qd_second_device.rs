@@ -45,8 +45,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -67,6 +65,8 @@ use fb_mrpt::nevpt2::qd_second::{
 };
 use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
+
+use crate::common;
 
 const TEST: &str = "nevpt2_qd_second_device";
 /// Check (a)'s step, the seed of the contraction and W, and the seeds of ẋ

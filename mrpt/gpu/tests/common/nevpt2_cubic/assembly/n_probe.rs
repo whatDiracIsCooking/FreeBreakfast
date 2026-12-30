@@ -2,14 +2,13 @@
 //! N's parts `skeleton_second`, `rotation` and `product` at the harness's
 //! one-root point, in one plan there.
 
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
 use std::sync::Mutex;
 use std::time::Instant;
 
+use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
+use common::pass::{download, upload};
+use common::reference_point;
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::{Result, Status};
@@ -35,11 +34,6 @@ use fb_mrpt::nevpt2::zc;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
-use common::pass::{download, upload};
-use common::reference_point;
 
 /// The plan's extra: the point's inputs and z^c, and every coordinate's
 /// tangents (ḣ, Ḃ, ċ off the root, κ the total).

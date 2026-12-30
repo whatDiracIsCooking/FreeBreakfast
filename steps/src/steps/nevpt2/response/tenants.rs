@@ -22,10 +22,12 @@ use fb_mrpt::nevpt2::lagrangian::Spans;
 use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host as seeds_host;
 use fb_recipes::congruence;
 
-use super::{Nevpt2ResponseStep, parts::Parts, scratch};
+use super::parts::Parts;
+use super::{Nevpt2ResponseStep, scratch};
 use crate::bus::Shared;
 use crate::steps::GPU0;
-use crate::steps::casscf::{CasscfStep, options::ResponseSolve};
+use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::options::ResponseSolve;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::selection::Space;
 

@@ -16,13 +16,13 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use crate::common;
-
 use common::{device, gpu0, ledger};
 use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{DeviceBuf, Kind, Layout};
 use fb_core_gpu::device::{DeviceSlice, GpuResources};
 use fb_recipes::symmetric::{Cut, Eigensolver, Symmetric};
+
+use crate::common;
 
 /// The order of the metrics.
 const N: usize = 24;

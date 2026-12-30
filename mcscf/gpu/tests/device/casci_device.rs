@@ -40,10 +40,6 @@
     reason = "a test's own plan and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common;
-use fb_core::dense::matmul;
-use fb_core::primitives::{permuted, unpack_lower};
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -51,7 +47,9 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_ci::strings::StringSet;
+use fb_core::dense::matmul;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{permuted, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
@@ -63,6 +61,8 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
 use fb_mcscf::casci;
+
+use crate::common;
 
 /// The roots' and the occupations' bar, hartree and electrons.
 const BAR: f64 = 1e-8;

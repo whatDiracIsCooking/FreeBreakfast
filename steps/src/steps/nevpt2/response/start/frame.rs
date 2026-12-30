@@ -14,12 +14,11 @@ use fb_core::error_handling::{Error, Result};
 use fb_mcscf::orbital_pairs::Pairs;
 use serde_json::Value;
 
-use super::super::Nevpt2ResponseStep;
 use super::super::coupling::{HPQ_Z_CI, HPQ_Z_ORBITAL};
 use super::super::files::{RECORD, Z_CI, Z_ORBITAL};
-use super::super::nac;
 use super::super::options::Nevpt2ResponseStart;
 use super::super::qd::states;
+use super::super::{Nevpt2ResponseStep, nac};
 use super::CI;
 use crate::bus::{Config, Dims};
 use crate::steps::casscf::CasscfStep;

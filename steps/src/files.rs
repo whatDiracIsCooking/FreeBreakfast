@@ -30,10 +30,10 @@ use std::path::Path;
 
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, LockId, Span};
-use fb_core_gpu::device::part_mut;
-use fb_core_gpu::device::{DeviceSlice, Part as Piece, PartMut as PieceMut, Stream, part};
+use fb_core_gpu::device::{
+    DeviceSlice, Part as Piece, PartMut as PieceMut, Stream, part, part_mut,
+};
 use fb_core_gpu::flow::{Held, StepStreams, View, upload};
-
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -713,10 +713,10 @@ mod tests {
     //! from one `Output`, written, read and set into another, builds the
     //! same record, and the two `Output`s hold the same moments, bitwise.
 
-    use super::*;
     use fb_core_gpu::budget::{Backing, Caps, Ledger};
     use fb_core_gpu::flow::{Bus, Step};
 
+    use super::*;
     use crate::steps::densities::Scf;
     use crate::steps::multipoles::Multipoles;
 

@@ -18,8 +18,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use common::fd;
 use common::qd_point::{Bars, OnCard, Point, RDMS, bar_buffers, ledger, load};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
@@ -33,6 +31,8 @@ use fb_mrpt::nevpt2::pc_adjoint::{
     pc_effective_hamiltonian_adjoint_scratch,
 };
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
+
+use crate::common;
 
 /// The case.
 const CASE: &str = "h6_631g_sa2";

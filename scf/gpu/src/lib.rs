@@ -277,22 +277,21 @@ mod roothaan;
 pub mod stability;
 mod turn;
 
-use fb_core::error_handling::Result;
-use fb_core_gpu::device::{LEFT, OP_N, OP_T, RIGHT, blas_extent};
-use fb_orbital_opt::follow::Follow;
-use fb_orbital_opt::gdm::Algorithm;
-use serde::Deserialize;
-
 pub use cphf::{Cphf, Product, System};
 pub use cubic::density::energy_weighted_density;
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
 pub use driver::{Loop, Outcome, Start};
+use fb_core::error_handling::Result;
+use fb_core_gpu::device::{LEFT, OP_N, OP_T, RIGHT, blas_extent};
+use fb_orbital_opt::follow::Follow;
+use fb_orbital_opt::gdm::Algorithm;
 pub use gaps::{external_gaps, gaps, open_gaps};
 pub use layout::{ScfLayout, layout};
 pub use open::{Open, OpenSpans, spin_densities};
 pub use orbital_hessian::OrbitalHessian;
 pub use orthogonalizer::{EIGENVALUE_FLOOR, Orthogonalizer};
 pub use roothaan::closed_density;
+use serde::Deserialize;
 
 /// The GPU the loop runs on, but for its J/K calls: the privileged one.
 const GPU0: usize = 0;

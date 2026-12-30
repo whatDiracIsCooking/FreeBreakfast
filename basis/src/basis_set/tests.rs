@@ -1,10 +1,12 @@
 #![expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 
+use std::f64::consts::PI;
+
+use fb_core::types::Double3;
+
 use super::*;
 use crate::moments_tests::{monomial_gram, row_of};
 use crate::{Primitive, ShellStamp, cartesian_powers};
-use fb_core::types::Double3;
-use std::f64::consts::PI;
 
 /// U of `basis`, into a `Vec` of its size.
 fn transform(basis: &BasisSet) -> Vec<f64> {

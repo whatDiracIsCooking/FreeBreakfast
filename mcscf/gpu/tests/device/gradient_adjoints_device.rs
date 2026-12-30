@@ -38,6 +38,9 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use common::fd::direction;
+use common::pass::Pass;
+use common::water::{self, Cas, EriS, Run, Sa, Shared};
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::{max_abs, symmetrize};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
@@ -46,10 +49,6 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_mcscf::gradient::MoAdjoint;
 
 use crate::common;
-
-use common::fd::direction;
-use common::pass::Pass;
-use common::water::{self, Cas, EriS, Run, Sa, Shared};
 
 /// SA3 at equal weights, the module's point.
 const SA3: [f64; 3] = [1.0 / 3.0; 3];

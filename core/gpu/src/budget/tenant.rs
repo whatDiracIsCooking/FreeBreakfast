@@ -27,13 +27,12 @@ use std::sync::{Arc, Mutex};
 
 use contracts::{contract_trait, debug_invariant};
 
-use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
-
 use crate::budget::buffers::Plain;
 use crate::budget::carve_set::CarveSet;
 use crate::budget::lease::Span;
 use crate::budget::ledger::locked;
 use crate::budget::raw::RawBuf;
+use crate::device::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut};
 
 /// One allocation of an `Output`'s buffer and the byte ranges carved from
 /// it, held by an `Arc` in the buffer and in each of its tenants.

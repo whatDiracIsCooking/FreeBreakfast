@@ -6,12 +6,12 @@
 //! references; the example's run through the binary is `examples.rs`'
 //! `caspt2_example`.
 
-use crate::common;
-
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Caspt2Step, Config};
+
+use crate::common;
 
 /// Water's CAS(4,4) in 6-31G over cc-pVDZ-JKFIT, `[caspt2]` last.
 // FULL CHAIN: its SCF and CASSCF in 6-31G are under 0.4 s a run, the

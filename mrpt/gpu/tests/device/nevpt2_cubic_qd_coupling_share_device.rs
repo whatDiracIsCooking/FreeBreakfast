@@ -25,12 +25,12 @@
 
 use std::time::Instant;
 
-use crate::common;
-
 use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::qd::share::{Evaluation, columns, share_at};
 use fb_core::primitives::max_abs;
 use fb_mrpt::nevpt2::hessian_share::coupling;
+
+use crate::common;
 
 /// The bar, of the combined shares' largest element.
 const BAR: f64 = 1e-10;

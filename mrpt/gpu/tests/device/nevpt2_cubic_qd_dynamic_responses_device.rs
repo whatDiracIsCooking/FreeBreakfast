@@ -35,6 +35,13 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_cubic::qd::lx;
+use common::nevpt2_cubic::qd::point::Point;
+use common::nevpt2_cubic::qd::responses::{self, Dynamic, Mu};
+use common::nevpt2_cubic::responses::Solved;
+use common::nevpt2_cubic::{self, Manifest};
+use fb_core::primitives::max_abs;
 use serde_json::{Value, json};
 
 use crate::common;
@@ -44,14 +51,6 @@ use crate::nevpt2_cubic_responses_device::{
     guarded, numbers, read, residuals, symmetry,
     the_committed_responses_hold_and_the_guard_fails_on_a_changed_input_of, visibility,
 };
-use fb_core::primitives::max_abs;
-
-use common::fd;
-use common::nevpt2_cubic::qd::lx;
-use common::nevpt2_cubic::qd::point::Point;
-use common::nevpt2_cubic::qd::responses::{self, Dynamic, Mu};
-use common::nevpt2_cubic::responses::Solved;
-use common::nevpt2_cubic::{self, Manifest};
 
 /// The set's files' prefix: the set is `qd_dynamic_responses`, its
 /// point's `qd_dynamic_point`.

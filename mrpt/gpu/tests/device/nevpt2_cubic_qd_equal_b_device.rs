@@ -45,6 +45,13 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
+use common::nevpt2_cubic::qd::{b as qd_b, lx};
+use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_water::{self as water, Contraction};
+use fb_core::primitives::max_abs;
+use fb_core::stencil::FIRST_5;
 use serde_json::{Value, json};
 
 use crate::common;
@@ -53,15 +60,6 @@ use crate::nevpt2_cubic_qd_unequal_b_device::{
     coordinate_widths, direction_widths, dot, epsilon, named, numbers, sc_step, unit,
 };
 use crate::nevpt2_cubic_qd_unequal_lx_device::{AT_POINT, DIRECTIONS, directions, key};
-
-use common::fd;
-use common::nevpt2_cubic::qd::b as qd_b;
-use common::nevpt2_cubic::qd::lx;
-use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
-use common::nevpt2_cubic::{self, Manifest};
-use common::nevpt2_water::{self as water, Contraction};
-use fb_core::primitives::max_abs;
-use fb_core::stencil::FIRST_5;
 
 /// The set.
 const SET: &str = "qd_equal_b";

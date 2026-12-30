@@ -32,14 +32,13 @@
 //! budget on the card (`Backing::DryOnCards`) is the run's table, text for
 //! text, at a written cap that leaves part of B, and allocates nothing.
 
-use crate::common;
-
+use common::{ENERGY_BAR, WATER_ENERGY, amdgpu_process_vram, converged, max_abs_difference};
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::{Bus, Dag, Executor};
 use fb_steps::{EriStep, MainBus, MetricStep, ScfStep, plan, run};
 
-use common::{ENERGY_BAR, WATER_ENERGY, amdgpu_process_vram, converged, max_abs_difference};
-use fb_core::primitives::max_abs;
+use crate::common;
 
 /// Water's B, through a ring of `ring`, at `mem_per_gpu`, and its batches.
 fn b_of(ring: usize, mem_per_gpu: u64) -> (Vec<f64>, usize) {

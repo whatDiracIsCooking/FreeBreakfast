@@ -64,13 +64,14 @@
 #![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
 use fb_doc_check::{
     Attr, attributes, block_end, code_only, files_under, fn_items, is_ident, line_of, split_doc,
     string_literals, without_comments, word_at, words, workspace_dirs, workspace_members,
     workspace_root, workspace_sources,
 };
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 
 /// The reason a device case's `#[ignore]` gives.
 const DEVICE_REASON: &str = "tier 4: needs a GPU";

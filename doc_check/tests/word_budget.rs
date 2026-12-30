@@ -16,9 +16,10 @@
 )]
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{files_under, workspace_root};
 use std::collections::BTreeSet;
 use std::path::Path;
+
+use fb_doc_check::{files_under, workspace_root};
 
 /// The budgets' file, from `docs/`.
 const BUDGETS: &str = "word_budget.toml";

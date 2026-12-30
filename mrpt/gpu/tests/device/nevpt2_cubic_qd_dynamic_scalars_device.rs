@@ -58,18 +58,18 @@
 
 use std::collections::BTreeMap;
 
-use fb_core::testing::fd::extrapolated;
-use fb_mcscf::dynamic_weights::DynamicWeights;
-use serde_json::{Value, json};
-
-use crate::common;
-use crate::nevpt2_cubic_qd_unequal_b_device::{KS, RATIO_WINDOW, check_coordinates, numbers, unit};
 use common::fd;
 use common::nevpt2_cubic::qd::point::{DYNAMIC, Point};
 use common::nevpt2_cubic::qd::scalars::{self, At};
 use common::nevpt2_cubic::straight::SEEDS;
 use common::nevpt2_cubic::{self, Manifest};
 use fb_core::primitives::max_abs;
+use fb_core::testing::fd::extrapolated;
+use fb_mcscf::dynamic_weights::DynamicWeights;
+use serde_json::{Value, json};
+
+use crate::common;
+use crate::nevpt2_cubic_qd_unequal_b_device::{KS, RATIO_WINDOW, check_coordinates, numbers, unit};
 
 /// The set.
 const SET: &str = "qd_dynamic_scalars";

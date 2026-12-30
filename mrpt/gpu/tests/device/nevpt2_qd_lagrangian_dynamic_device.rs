@@ -71,6 +71,10 @@
 
 use std::sync::OnceLock;
 
+use common::fd;
+use common::nevpt2_water::{
+    self as water, Cas, Contraction, EriS, QdMoved, Run, SA_PC_FLOOR, Sa, Shared, TOLERANCE,
+};
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core::testing::fast_tests;
@@ -85,11 +89,6 @@ use fb_mrpt::nevpt2::lagrangian::Spans;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::fd;
-use common::nevpt2_water::{
-    self as water, Cas, Contraction, EriS, QdMoved, Run, SA_PC_FLOOR, Sa, Shared, TOLERANCE,
-};
 
 const SA3: [f64; 3] = [0.5, 0.3, 0.2];
 /// W's seed, the stationarity test's.

@@ -15,6 +15,9 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span, widest};
 use fb_integrals::df_eri::EriDims;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::zvector::BlockSpans;
+use fb_mcscf::{adjoint_xy, derivative, third_derivative};
 
 use crate::class::Batch;
 use crate::nevpt2::adjoint::Functional;
@@ -25,12 +28,7 @@ use crate::nevpt2::cubic_response::z_share::z_share_scratch;
 use crate::nevpt2::hessian_product::{
     pc_hessian_product_scratch, product_len, sc_hessian_product_scratch,
 };
-use crate::nevpt2::zc;
-use crate::nevpt2::{pc_adjoint, sc_adjoint};
-use fb_mcscf::adjoint_xy;
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::zvector::BlockSpans;
-use fb_mcscf::{derivative, third_derivative};
+use crate::nevpt2::{pc_adjoint, sc_adjoint, zc};
 
 /// The class walks' batch: the widest the product's scratch holds.
 pub(super) const BATCH: Batch = Batch::Budget;

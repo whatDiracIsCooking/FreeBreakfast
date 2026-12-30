@@ -2,8 +2,7 @@
 //! every root's three passes, each root's past the root before.
 
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{Layout, Span};
-use fb_core_gpu::budget::{Lease, PinnedScratch};
+use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
 use fb_mcscf::df_cubic::ResponseSpans;
 use fb_mcscf::df_hessian::{BodySpans, CpTenants, cp_layout};
 use fb_mcscf::orbital_pairs::Pairs;

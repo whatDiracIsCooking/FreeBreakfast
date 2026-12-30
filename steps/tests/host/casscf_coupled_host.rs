@@ -10,13 +10,13 @@
 //!   "input"` and beside a NEVPT2 `[hessian]`: each `InvalidConfig` naming
 //!   the key, the start's naming `[nevpt2_response] start` too.
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, ResponseSolve, Run, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ over cc-pVDZ-JKFIT, its CAS(4,4) with the coupled
 /// solve and `casscf` further keys, then `tables`, on a dry budget over

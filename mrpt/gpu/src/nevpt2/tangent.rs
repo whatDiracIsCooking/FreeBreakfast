@@ -151,6 +151,7 @@
 
 use std::ops::DerefMut;
 
+use Field as F;
 use contracts::debug_requires;
 use fb_ci::rdm::{Parity, rdm3, rdm3_scratch_len, trans_rdm3, trans_rdm3_f3};
 use fb_ci::strings::DeviceStringSet;
@@ -169,8 +170,6 @@ use super::adjoint::{
 use super::qd_adjoint::{self, QdBuilt, off_diagonal, own_len, traces};
 use super::sc_adjoint::transition_len;
 use crate::intermediates::{einsum, einsum_scratch, quadratic, reversed_f3, reversed_f3_scratch};
-
-use Field as F;
 
 /// An operand of f's blocks: one of the builders' arrays, or B_vv whole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

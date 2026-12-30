@@ -30,13 +30,13 @@
 //!   (`experimental/zvector_solves`' `path`), against 1 from zero.
 //!
 
-use crate::common;
-
 use std::path::PathBuf;
 
 use common::qd_water::{Said, apart, said};
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Nevpt2ResponseStep, run};
+
+use crate::common;
 
 /// The gradient's bar, and the coupling's numerator's (the module's).
 const APART: f64 = 1e-8;

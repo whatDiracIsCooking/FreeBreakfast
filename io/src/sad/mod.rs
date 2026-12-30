@@ -21,8 +21,9 @@
 //! refuses, fails a unit test here; a file stem that is not a three-digit Z
 //! fails the build, as there.
 
-use crate::npy::parse_npy;
 use fb_core::error_handling::{Error, check_or_abort};
+
+use crate::npy::parse_npy;
 
 include!(concat!(env!("OUT_DIR"), "/builtin_sad.rs"));
 

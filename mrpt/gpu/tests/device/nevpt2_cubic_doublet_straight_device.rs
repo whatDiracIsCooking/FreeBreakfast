@@ -11,13 +11,13 @@
 //! Slow: `the_doublets_guard_fails_on_a_changed_point` is its fast
 //! representative.
 
+use common::nevpt2_cubic::point::{DOUBLET, Point};
+use common::nevpt2_water::Contraction;
+
 use crate::common;
 use crate::nevpt2_cubic_straight_device::{
     generator, the_guard_fails_on_a_changed_point_of, the_thirds_are_the_difference_at,
 };
-
-use common::nevpt2_cubic::point::{DOUBLET, Point};
-use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix.
 const PREFIX: &str = "doublet_";

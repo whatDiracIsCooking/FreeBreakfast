@@ -5,12 +5,12 @@
 //! on both atoms and the bond off every axis. The packed lower triangle is
 //! compared with the reference's, at the bar, `1e-12 max |V_ref|`.
 
-use crate::common;
-
 use common::{basis, compare, data, molecule, same_bits_on_one_and_eight_threads};
 use fb_integrals_host::v_potential_en::{
     PointCharge, point_charges, potential_en, potential_en_via_cartesian,
 };
+
+use crate::common;
 
 /// `basis_name` placed on `xyz`, primitive-normalized as the pipeline does,
 /// and the molecule's nuclei.

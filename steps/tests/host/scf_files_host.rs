@@ -6,11 +6,11 @@
 //! `InvalidConfig` naming `[scf]`, not a panic. The round trip itself
 //! is `scf_files_device.rs`'s.
 
-use crate::common;
-
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, run};
+
+use crate::common;
 
 /// Water's AOs in cc-pVDZ.
 const N: usize = 24;

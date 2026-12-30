@@ -62,6 +62,9 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
+use fb_mcscf::canonical;
+use fb_mcscf::fock::{self, Matrices};
+use fb_mcscf::orbital_pairs::Pairs;
 use fb_recipes::congruence;
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
@@ -74,9 +77,6 @@ use crate::integrals::{
     mo_blocks_scratch, streamed_scratch,
 };
 use crate::intermediates::{reversed_f3, reversed_f3_scratch};
-use fb_mcscf::canonical;
-use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::orbital_pairs::Pairs;
 
 /// gpu0, where it runs.
 const GPU0: usize = 0;

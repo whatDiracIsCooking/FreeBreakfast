@@ -100,15 +100,12 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
-
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfStep, Config, CoreHamiltonianStep, CouplingPairs,
     DfHessian, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep,
@@ -116,6 +113,8 @@ use fb_steps::{
     Nevpt2HessianSkeletonStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep, PairRequest,
     ScfStep,
 };
+
+use crate::common;
 
 /// The case, its SCF loaded.
 const CASE: &str = "h2co_skew_ccpvdz_sa3_weighted";

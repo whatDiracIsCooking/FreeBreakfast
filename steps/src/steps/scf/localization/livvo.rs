@@ -11,12 +11,11 @@ use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
 use fb_core_gpu::device::{DeviceSlice, GpuResources};
 use fb_localization::Block;
 use fb_localization::iao::Minimal;
+pub(crate) use fb_localization::livvo::MOMENTA;
 use fb_localization::livvo::{LivvoInto, LivvoSpans, check_livvo};
 
 use super::LocalizationOutput;
 use crate::bus::Shared;
-
-pub(crate) use fb_localization::livvo::MOMENTA;
 
 /// The LIVVOs of `livvo = true` and what they say about the virtuals.
 pub struct Livvo {

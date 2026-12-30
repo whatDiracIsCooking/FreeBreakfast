@@ -28,13 +28,12 @@
 //! The control asserts the failure. No step of the chain writes, since a
 //! write waits on its stream, which a hold refuses.
 
-use crate::common;
-
+use common::{ENERGY_BAR, WATER_ENERGY as WATER};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::controls;
 use fb_steps::{ScfStep, run};
 
-use common::{ENERGY_BAR, WATER_ENERGY as WATER};
+use crate::common;
 
 /// Water in cc-pVDZ over cc-pVDZ-JKFIT, `[scf]` at its defaults,
 /// NaN-filled.

@@ -6,13 +6,13 @@
 //! The bar is bitwise by analysis: the loaded D is the bytes the first run
 //! wrote, read back with no arithmetic between them.
 
-use crate::common;
-
 use fb_core::error_handling::ErrorKind;
 use fb_core::testing::bits;
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, GuessStep, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ, the guess alone, its table last.
 const GUESS: &str = "[molecule]\nxyz = \"h2o.xyz\"\n\

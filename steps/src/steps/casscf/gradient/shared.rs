@@ -16,13 +16,12 @@ use fb_integrals::df_eri::{EriDims, EriManager, GradientInto};
 use fb_mcscf::gradient;
 use fb_mcscf::orbital_pairs::Pairs;
 
+use super::passes::{download, pieces};
+use super::tenants::extra;
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
 use crate::steps::nevpt2::response::lambda::on_host;
-
-use super::passes::{download, pieces};
-use super::tenants::extra;
 
 /// The claim on gpu0 of the `k` stores' and their partner's leading
 /// orbital rows over `(q, m)`, [`Rank::GammaStores`]: a unit an orbital

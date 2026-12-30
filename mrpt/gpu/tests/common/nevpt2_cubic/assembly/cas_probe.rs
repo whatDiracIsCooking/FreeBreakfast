@@ -4,6 +4,10 @@
 
 use std::sync::Mutex;
 
+use common::nevpt2_cubic::point::{self, Point};
+use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::pass::{download_part, upload};
+use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
@@ -17,11 +21,6 @@ use fb_mcscf::hessian_response::Columns;
 use fb_mrpt::nevpt2::cubic::cas_parts;
 
 use crate::common;
-
-use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_reference_point::{self as reference_point, GAUGE};
-use common::pass::{download_part, upload};
-use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];

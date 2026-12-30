@@ -33,13 +33,13 @@
 //!   then loaded by a second run with no iteration, its energy the first's
 //!   bit for bit.
 
-use crate::common;
-
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{CcsdStep, Config, Run, ScfStep, run};
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar against PySCF, hartree.
 const BAR: f64 = 1e-9;

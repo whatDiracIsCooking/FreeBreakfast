@@ -19,6 +19,9 @@
 //! each CP column's unreduced residual under the response tolerance 1e-10
 //! are its own preconditions, checked first.
 
+use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Inputs, Physical};
+use common::point_casscf_hessian::{self, Parts, PointCasscfHessian};
+use common::water::{self, EriS, Run, Sa, Shared};
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::{max_abs, sum_rule, symmetrize};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease};
@@ -26,10 +29,6 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_integrals_host::pool::HostPool;
 
 use crate::common;
-
-use common::nevpt2_reference_point::{self as reference_point, GAUGE, Golden, Inputs, Physical};
-use common::point_casscf_hessian::{self, Parts, PointCasscfHessian};
-use common::water::{self, EriS, Run, Sa, Shared};
 
 /// The golden.
 const CASE: &str = "nh3_cs_sto3g";

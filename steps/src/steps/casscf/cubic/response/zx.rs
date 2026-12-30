@@ -24,8 +24,6 @@ use fb_mcscf::zvector::Lambda;
 
 use super::{Average, CasscfCubicResponseOutput, CasscfCubicResponseStep};
 use crate::bus::{MainBus, Shared};
-use crate::steps::GPU0;
-use crate::steps::aux_basis;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::response::CasscfResponseStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
@@ -36,6 +34,7 @@ use crate::steps::eri::EriStep;
 use crate::steps::hessian::ORIGIN;
 use crate::steps::hessian::df::DfHessian;
 use crate::steps::selection::Space;
+use crate::steps::{GPU0, aux_basis};
 
 /// The solve's host ends past the step's own, pinned: b^x's three stacks
 /// and the equal-weight block's ℍ^x and φ^x (zero at distinct weights),

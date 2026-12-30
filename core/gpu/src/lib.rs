@@ -59,7 +59,6 @@ pub mod launch;
 pub mod testing;
 
 pub use bindings::{FB_CORE_ABI_VERSION, fb_core_abi_version, fb_core_backend, fb_hipblaslt_off};
-
 use fb_kernel_abi::Backend;
 
 /// Checks that the `libfb_core_kernels.so` this process loaded is the one

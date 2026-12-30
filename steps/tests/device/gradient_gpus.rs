@@ -19,16 +19,15 @@
 //! NaN-filled, under the allocation record every test binary of the steps
 //! installs (`tests/common`).
 
-use crate::common;
-use fb_steps::Scf;
 use std::marker::PhantomData;
 
+use common::max_abs_difference;
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
-use fb_steps::{EriManager, Gradient, GradientTable, ScfStep, run};
+use fb_steps::{EriManager, Gradient, GradientTable, Scf, ScfStep, run};
 use serde_json::Value;
 
-use common::max_abs_difference;
+use crate::common;
 
 /// The bar on each component of the total against the one-GPU run,
 /// hartree/bohr.

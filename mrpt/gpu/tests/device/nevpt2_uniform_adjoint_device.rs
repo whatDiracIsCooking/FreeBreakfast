@@ -50,6 +50,7 @@ use fb_core::primitives::symmetrize;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
+use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::pc::{ClassEnergies, class_energies, class_energies_scratch, uniform_scratch};
@@ -64,7 +65,6 @@ use crate::common::fd;
 use crate::common::qd_point::{
     Bars, OnCard, Point, RDMS, SHARED, bar_buffers, case_dir, ledger, load, must, terms,
 };
-use fb_core_gpu::testing::{download, upload};
 
 const CASE: &str = "h8_sto3g_sa3_polished";
 /// The stencil's step.

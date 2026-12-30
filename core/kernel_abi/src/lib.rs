@@ -34,11 +34,10 @@
 #[rustfmt::skip]
 mod bindings;
 
-pub use bindings::*;
-
 use std::fmt;
 use std::panic::Location;
 
+pub use bindings::*;
 use fb_core::error_handling::{Error, Status};
 
 /// What a launch wrapper returns, [`fb_launch_status`] in the C header.

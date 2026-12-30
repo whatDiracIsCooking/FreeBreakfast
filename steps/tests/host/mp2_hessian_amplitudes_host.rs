@@ -21,8 +21,6 @@
 //!   calls, the fitted derivative transform's among them: `Unsupported`
 //!   from `eri`'s budget naming the key, its value and the bytes.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
@@ -31,6 +29,8 @@ use fb_steps::{
     HessianShellStep, MainBus, MetricStep, MoStoreStep, Mp2DensityStep, Mp2HessianAmplitudesStep,
     Mp2PairsStep, Mp2Step, OrthogonalizerStep, OverlapStep, ScfStep,
 };
+
+use crate::common;
 
 /// Water's config in cc-pVDZ / cc-pVDZ-JKFIT under `[mp2]` with `[hessian]`, `eri` appended to `[eri]` and `tables` after `[scf]`.
 fn config(eri: &str, tables: &str) -> Config {

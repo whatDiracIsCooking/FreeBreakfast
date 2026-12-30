@@ -230,6 +230,8 @@
 use std::ops::{Deref, DerefMut};
 
 use contracts::debug_requires;
+use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
+use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
@@ -237,9 +239,6 @@ use fb_core_gpu::device::{
     part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::scope;
-
-use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
-use fb_ci::strings::DeviceStringSet;
 use fb_recipes::einsum::{Block, permute};
 
 use super::adjoint::{put, read};

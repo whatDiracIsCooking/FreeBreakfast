@@ -115,14 +115,14 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, RIGHT, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
 use crate::JACOBI_MAX_ORDER;
 use crate::pcg::dots;
-use fb_core_gpu::device::{LEFT, OP_N, OP_T, RIGHT};
 
 mod nonsymmetric;
 

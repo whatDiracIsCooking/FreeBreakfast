@@ -3,13 +3,12 @@
 //! every pair of ops, β nonzero, and the strided stack against the
 //! single call on each of its matrices.
 
-use crate::common;
-
 use common::{device, gpu0, host, ledger};
 use fb_core::testing::Seeded;
-use fb_core_gpu::device::wwr_blas_operation;
-use fb_core_gpu::device::{OP_N, OP_T};
+use fb_core_gpu::device::{OP_N, OP_T, wwr_blas_operation};
 use fb_recipes::{congruence, congruence_strided};
+
+use crate::common;
 
 /// `op(L)` `m × p`, A `p × q`, `op(R)` `q × n`: every extent distinct.
 const DIMS: (usize, usize, usize, usize) = (7, 11, 13, 5);

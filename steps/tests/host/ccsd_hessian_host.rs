@@ -11,12 +11,12 @@
 //! - Setup refuses the folded `[ccsd_hessian]` naming `[hessian]`, and a
 //!   `[scf.response] moment_derivatives` other than 1, `Unsupported`.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Executor, Plan};
 use fb_steps::{Config, HessianResponseStep, MainBus, plan};
+
+use crate::common;
 
 /// Water's `[ccsd]` with `[hessian]` in cc-pVDZ / cc-pVDZ-JKFIT, oxygen's
 /// 1s frozen, `tables` after it.

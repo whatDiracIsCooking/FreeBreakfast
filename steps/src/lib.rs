@@ -76,15 +76,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use fb_core::error_handling::{Error, ErrorKind, Result};
-use fb_core_gpu::budget::{Backing, bytes};
-use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, Step, StepTime};
-
-use crate::registry::Entry;
-
 pub use bus::{
     BasisTable, Config, Dims, MainBus, MoleculeTable, ResourcesTable, Shared, StepTable,
 };
+use fb_core::error_handling::{Error, ErrorKind, Result};
+use fb_core_gpu::budget::{Backing, bytes};
+use fb_core_gpu::flow::{Bus, Dag, Executor, Plan, Step, StepTime};
 /// The conventional ERI's manager, `eri`'s with `[eri] mode =
 /// "conventional"` ([`Eri`]).
 pub use fb_integrals::conventional::ConventionalManager;
@@ -197,13 +194,16 @@ pub use steps::one_electron_gradient::{OneElectronGradient, OneElectronGradientO
 pub use steps::one_electron_hessian::{OneElectronHessian, OneElectronHessianOutput};
 pub use steps::orthogonalizer::{OrthogonalizerOutput, OrthogonalizerStep};
 pub use steps::overlap::{OverlapOutput, OverlapStep};
+pub use steps::scf::localization::livvo::Livvo;
 pub use steps::scf::localization::options::{LocalizationMode, LocalizationTable};
-pub use steps::scf::localization::{LocalizationOutput, LocalizationStep, livvo::Livvo};
+pub use steps::scf::localization::{LocalizationOutput, LocalizationStep};
 pub use steps::scf::options::ScfTable;
 pub use steps::scf::population::{PopulationOutput, PopulationStep, PopulationTable};
 pub use steps::scf::stability::options::{StabilityKind, StabilityTable};
 pub use steps::scf::stability::{StabilityCheck, StabilityOutput, StabilityStep};
 pub use steps::scf::{ScfOutput, ScfStep};
+
+use crate::registry::Entry;
 
 /// Plans the DAG `bus`'s config asks for.
 ///

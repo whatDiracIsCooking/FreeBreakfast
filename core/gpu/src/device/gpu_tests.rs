@@ -17,7 +17,6 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::*;
-
 use crate::device::tests::{DeviceBuf, Pinned, as_child};
 
 // SAFETY: a test's buffer is device memory no host thread dereferences;

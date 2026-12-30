@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::molecule::{Molecule, nuclear_charge};
 use fb_core::error_handling::{Error, Result};
 
+use crate::molecule::{Molecule, nuclear_charge};
 use crate::{BasisSet, ShellStamp};
 
 /// A geometry-free basis definition: for each element, by atomic number Z,

@@ -10,11 +10,11 @@
 //! average's response and `[nevpt2]`'s record. The round trip itself is
 //! `gradient_files_device.rs`'s.
 
-use crate::common;
-
 use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Config, run};
+
+use crate::common;
 
 /// Water's gradient with the tables `tables` appended, run on a dry budget.
 fn dry(tables: &str) -> fb_core::error_handling::Result<fb_steps::Run> {

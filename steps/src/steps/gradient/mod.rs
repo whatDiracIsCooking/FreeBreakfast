@@ -27,14 +27,13 @@ use fb_core::primitives::max_abs;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use sum::{Gradient, GradientHook};
 
 use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, STEPS, Table};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
 use crate::steps::read_record;
-
-use sum::{Gradient, GradientHook};
 
 /// The `[gradient]` table requests the analytic nuclear gradient of the run's
 /// method.
@@ -161,7 +160,8 @@ impl GradientTable {
     /// `[nevpt2] quasi_degenerate`, beside `[hessian]`, and with `[casscf]
     /// dynamic_weights_beta`, the states being QD-NEVPT2's at fixed weights.
     fn check_roots(&self, config: &Config, at: &str, roots: &[usize]) -> Result<()> {
-        use crate::steps::{hessian::sum::Hessian, nevpt2::Nevpt2Step};
+        use crate::steps::hessian::sum::Hessian;
+        use crate::steps::nevpt2::Nevpt2Step;
         let n = config.options::<CasscfStep>().nroots;
         let past = roots.iter().find(|&&k| k >= n);
         let twice = (roots.iter().enumerate()).find(|(k, r)| roots[..*k].contains(r));

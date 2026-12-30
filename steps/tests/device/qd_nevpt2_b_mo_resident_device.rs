@@ -40,14 +40,14 @@
 //!   units, the corners run's `BMoCorners` all and no `BMoWhole`, and the
 //!   host run's neither.
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use common::qd_water::{Said, apart, gather, granted};
 use fb_core_gpu::budget::Backing;
 use fb_steps::{B_MO_PIECES, CasscfStep, Config, run};
+
+use crate::common;
 
 /// The gradients' bar and the coupling's numerator's (the module's).
 const APART: f64 = 1e-8;

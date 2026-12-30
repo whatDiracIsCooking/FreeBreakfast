@@ -26,13 +26,13 @@
 //! the virtuals' valence characters and the LIVVOs' populations among its
 //! doubles, so bitwise too, and `localization_livvo.molden` the same bytes.
 
-use crate::common;
-
 use fb_core::error_handling::ErrorKind;
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{Config, LocalizationStep, ScfStep, run};
+
+use crate::common;
 
 /// Water's localization, its table last.
 const LOCALIZATION: &str = concat!(

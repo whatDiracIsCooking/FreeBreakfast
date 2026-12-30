@@ -21,6 +21,9 @@
 //! Slow: `the_doublets_guard_fails_on_a_changed_point` is its fast
 //! representative.
 
+use common::nevpt2_cubic::point::{DOUBLET, Point};
+use common::nevpt2_cubic::total::in_plane;
+use common::nevpt2_water::Contraction;
 use fb_ci::strings::StringSet;
 
 use crate::common;
@@ -28,10 +31,6 @@ use crate::nevpt2_cubic_b_device::{
     Stencil, generator, the_gradient_is_the_difference_and_zero_at,
     the_guard_fails_on_a_changed_point_of,
 };
-
-use common::nevpt2_cubic::point::{DOUBLET, Point};
-use common::nevpt2_cubic::total::in_plane;
-use common::nevpt2_water::Contraction;
 
 /// The set's files' prefix.
 const PREFIX: &str = "doublet_";

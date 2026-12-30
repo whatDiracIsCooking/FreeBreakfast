@@ -38,9 +38,8 @@
 use std::collections::HashMap;
 
 use super::super::skeleton::{Ladder, RUNGS};
-use super::b as qd_b;
-use super::lx;
 use super::point::{CONTRACTIONS, Point, Qd};
+use super::{b as qd_b, lx};
 
 /// The terms' names, in `QdTerms::all`'s order.
 pub(crate) const TERMS: [&str; 7] = ["l", "e_rho", "e_corr", "orbital", "ci", "pairs", "phi"];

@@ -44,9 +44,8 @@ pub mod eom;
 mod launch;
 
 pub use bindings::*;
-pub use launch::dress;
-
 use fb_kernel_abi::Backend;
+pub use launch::dress;
 
 /// Checks that the `libfb_cc_kernels.so` this process loaded is the one
 /// these bindings describe.

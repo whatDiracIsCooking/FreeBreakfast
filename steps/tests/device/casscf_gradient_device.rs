@@ -54,8 +54,6 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::Path;
 
@@ -64,6 +62,8 @@ use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Casscf, CasscfStep, Config, Gradient, run};
+
+use crate::common;
 
 /// Every term and the total, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;

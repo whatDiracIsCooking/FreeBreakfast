@@ -78,9 +78,11 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::fd;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
@@ -102,8 +104,6 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
-use std::collections::BTreeMap;
-
 use fb_mrpt::class::Batch;
 use fb_mrpt::integrals::{
     Counts, MoBlocks, h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch,
@@ -115,8 +115,6 @@ use fb_mrpt::nevpt2::sc::{ClassEnergies, class_energies};
 use fb_mrpt::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
 
 use crate::common;
-
-use common::fd;
 
 /// Every builder's output against its reference, of the largest element.
 const BAR: f64 = 1e-12;
@@ -1981,12 +1979,11 @@ pub(crate) const SPLIT: f64 = 1e-13;
     reason = "one card, tables and reference, then each split against them"
 )]
 fn the_streamed_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits() {
+    use common::qd_point::ledger;
     use fb_core_gpu::budget::Kind;
+    use fb_core_gpu::testing::{download, upload};
     use fb_mrpt::integrals::{LambdaRows, streamed_scratch};
     use fb_mrpt::nevpt2::adjoint::sc_adjoint_streamed;
-
-    use common::qd_point::ledger;
-    use fb_core_gpu::testing::{download, upload};
 
     const AUX: usize = 10;
     const CORE: usize = 5;

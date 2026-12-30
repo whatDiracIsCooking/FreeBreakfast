@@ -24,14 +24,13 @@
     reason = "a test's reference and host checks, outside any step's body"
 )]
 
-use crate::common;
-
+use common::{ENERGY_BAR, max_abs_difference};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_integrals::conventional::Slab;
 use fb_steps::{Eri, EriStep, MetricStep, ScfStep, ScfTable, run};
 
-use common::{ENERGY_BAR, max_abs_difference};
+use crate::common;
 
 /// The orbital energy bar, hartree.
 const EPSILON_BAR: f64 = 1e-6;

@@ -14,14 +14,13 @@
 //! Every run is NaN-filled and under the allocation record
 //! (`tests/common`).
 
-use crate::common;
-
 use std::path::{Path, PathBuf};
 
+use common::max_abs_difference;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStart, Config, RasscfStep, run};
 
-use common::max_abs_difference;
+use crate::common;
 
 /// Each root against the reference's minimum, hartree, at `conv_tol_grad`
 /// 1e-9: first order in ‖g‖ (`docs/rasscf.md`, "The bars"); and a

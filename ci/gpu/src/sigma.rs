@@ -112,7 +112,7 @@
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::triangle_len;
+use fb_core::primitives::{lower_index, triangle_len};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout as Scratch, Lease, Span, rows_under, widest_in};
 use fb_core_gpu::device::{
@@ -123,7 +123,6 @@ use fb_core_gpu::device::{
 use crate::launch::sigma as launch;
 pub use crate::launch::sigma::{pack, unpack};
 use crate::strings::{DeviceStringSet, MAX_CLASSES, Space, StringSet};
-use fb_core::primitives::lower_index;
 
 /// The bytes of D one chunk of determinants may take: big enough that the
 /// gemm over a chunk is a wide one, small enough that G dominates the

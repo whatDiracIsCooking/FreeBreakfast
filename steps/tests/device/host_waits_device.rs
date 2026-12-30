@@ -18,12 +18,12 @@
 //!
 //! One test, so nothing else in the process waits while it counts.
 
-use crate::common;
-
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::device::sync_meter;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{EriStep, MainBus, ScfStep, run};
+
+use crate::common;
 
 /// Each read of several copies is one host wait: water on one GPU with
 /// its J/K calls in several aux batches through a ring of two, then on

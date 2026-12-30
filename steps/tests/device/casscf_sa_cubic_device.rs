@@ -39,8 +39,6 @@
     reason = "a test's own configs, runs and host sums, outside any step's body"
 )]
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
@@ -51,6 +49,8 @@ use fb_steps::{
     Casscf, CasscfCubicResponseStep, CasscfHessianResponseStep, CasscfStep, Config, Cubic,
     CubicOutput, Hessian, Run, run,
 };
+
+use crate::common;
 
 /// The JKFIT set's metric conditioning, which a fitted term's rounding carries.
 const KAPPA: f64 = 2e6;

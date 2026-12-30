@@ -38,30 +38,25 @@
 use std::collections::HashMap;
 use std::time::Instant;
 
+use common::nevpt2_cubic::assembly::split;
+use common::nevpt2_cubic::multiplier::{Second, Term, pairs};
+use common::nevpt2_cubic::qd::body_casscf::{
+    Bare, H, combined, probe_at, shifted, zeta_along, zeta_shifts,
+};
+use common::nevpt2_cubic::qd::body_probe::{along, tag};
+use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
+use common::nevpt2_cubic::qd::rows_bar::rows_bar;
+use common::nevpt2_cubic::qd::straight::directions;
+use common::nevpt2_cubic::qd::{b_shares, multiplier as qd_multiplier};
+use common::nevpt2_cubic::straight::TRIPLES;
+use common::nevpt2_cubic::total::Reference;
+use common::nevpt2_cubic::{Manifest, read_in};
+use common::nevpt2_water::Contraction;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mrpt::nevpt2::cubic::cas_parts;
 
 use crate::common;
-
-use common::nevpt2_cubic::Manifest;
-use common::nevpt2_cubic::assembly::split;
-use common::nevpt2_cubic::multiplier::{Second, Term};
-use common::nevpt2_cubic::qd::b_shares;
-use common::nevpt2_cubic::qd::multiplier as qd_multiplier;
-use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
-use common::nevpt2_cubic::qd::rows_bar::rows_bar;
-use common::nevpt2_cubic::read_in;
-use common::nevpt2_cubic::straight::TRIPLES;
-use common::nevpt2_cubic::total::Reference;
-use common::nevpt2_water::Contraction;
-
-use common::nevpt2_cubic::multiplier::pairs;
-use common::nevpt2_cubic::qd::body_casscf::{
-    Bare, H, combined, probe_at, shifted, zeta_along, zeta_shifts,
-};
-use common::nevpt2_cubic::qd::body_probe::{along, tag};
-use common::nevpt2_cubic::qd::straight::directions;
 
 /// `qd_equal_multiplier`'s row: its difference error, its g_cas share,
 /// and the row's length.

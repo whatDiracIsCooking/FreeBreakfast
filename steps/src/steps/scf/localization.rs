@@ -89,8 +89,7 @@
 
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Layout, Lease, LockId};
-use fb_core_gpu::device::syevd_lwork;
-use fb_core_gpu::device::{GpuResources, PartMut, part};
+use fb_core_gpu::device::{GpuResources, PartMut, part, syevd_lwork};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -108,9 +107,10 @@ use fb_localization::iao::{Minimal, iao_layout, intrinsic_atomic_orbitals};
 use fb_localization::livvo::livvo_layout;
 use fb_localization::{Block, block_layout, blocks, check_blocks, localize_over};
 use livvo::{Livvo, livvo_output, localize_virtuals};
-
-use record::{LIVVO_MOLDEN, MOLDEN, ORBITALS, RECORD, Record};
-use record::{livvo_molden, molden, record, set_record, virtuals};
+use record::{
+    LIVVO_MOLDEN, MOLDEN, ORBITALS, RECORD, Record, livvo_molden, molden, record, set_record,
+    virtuals,
+};
 
 /// The step.
 #[derive(Clone, Copy)]
@@ -478,17 +478,17 @@ pub(crate) mod tests {
         reason = "a test's host data, outside any step's body"
     )]
 
-    use super::*;
-    use fb_localization::iao::IaoSpans;
-    use fb_localization::livvo::{LivvoSpans, MOMENTA};
-    use fb_localization::{BlockInfo, BlockSpans};
     use std::path::{Path, PathBuf};
 
     use fb_core::primitives::unpack_lower;
     use fb_core_gpu::budget::{Backing, DeviceBuf, Span};
     use fb_core_gpu::flow::{Bus, Dag, Executor};
+    use fb_localization::iao::IaoSpans;
+    use fb_localization::livvo::{LivvoSpans, MOMENTA};
+    use fb_localization::{BlockInfo, BlockSpans};
     use serde_json::Value;
 
+    use super::*;
     use crate::bus::Config;
 
     /// The probe: the fixture's C uploaded, and S under Pipek-Mezey; one

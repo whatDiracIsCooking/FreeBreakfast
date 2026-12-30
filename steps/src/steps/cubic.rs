@@ -392,9 +392,10 @@ mod tests {
     /// its key.
     #[test]
     fn the_cubic_calculation_requests_the_first_order_stacks_and_plans_its_steps() {
-        use crate::{Config, HessianResponseStep, ResponseRequest};
         use fb_core::error_handling::ErrorKind;
         use fb_core_gpu::budget::Backing;
+
+        use crate::{Config, HessianResponseStep, ResponseRequest};
 
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let text = |extra: &str| {

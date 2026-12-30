@@ -50,7 +50,6 @@ use fb_core_gpu::flow::{Step, staging};
 use serde::de::DeserializeOwned;
 
 use crate::bus::{MainBus, Shared};
-
 /// The registry's trait and kinds, which every step implements, beside
 /// what the steps share.
 pub(crate) use crate::registry::{Entry, StepKind};

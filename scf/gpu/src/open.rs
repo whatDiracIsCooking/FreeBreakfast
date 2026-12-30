@@ -52,7 +52,6 @@ use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut, wwr_blas_operation,
 };
-
 use fb_recipes::congruence;
 
 use crate::{OP_N, OP_T, blas_dims};

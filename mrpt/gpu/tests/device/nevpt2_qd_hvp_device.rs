@@ -45,8 +45,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use std::collections::BTreeMap;
 
 use common::fd;
@@ -69,8 +67,9 @@ use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs};
 use fb_mrpt::nevpt2::sc_adjoint::{
     EnergyBars, sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
 };
-use fb_mrpt::nevpt2::sc_hvp::EmptyReport;
-use fb_mrpt::nevpt2::sc_hvp::{class_energies_hvp, class_energies_hvp_scratch};
+use fb_mrpt::nevpt2::sc_hvp::{EmptyReport, class_energies_hvp, class_energies_hvp_scratch};
+
+use crate::common;
 
 const TEST: &str = "nevpt2_qd_hvp_device";
 /// The step, the data's seed (the W's) and the directions' the reference

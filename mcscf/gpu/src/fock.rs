@@ -46,6 +46,8 @@
 //! h_eff and (tu|vw) as [`EriManager::active_space`] leaves them at the
 //! same C: no J or K past F^I's.
 
+use std::ops::DerefMut;
+
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::Result;
@@ -57,7 +59,6 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, Density, EriDims, EriManager, JkSum};
 use fb_recipes::Parity;
-use std::ops::DerefMut;
 
 use crate::orbital_pairs::Pairs;
 use crate::{OP_N, OP_T, as_i32};

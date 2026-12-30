@@ -17,9 +17,8 @@ use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use log::Level;
-
 use fb_core::error_handling::Status;
+use log::Level;
 
 use crate::budget::locked;
 use crate::device::{Range, Stream, sync_meter};

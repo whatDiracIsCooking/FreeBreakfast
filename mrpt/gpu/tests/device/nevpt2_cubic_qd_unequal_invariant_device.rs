@@ -47,21 +47,16 @@
 
 use std::time::Instant;
 
-use serde_json::Value;
-
-use crate::common;
-use crate::nevpt2_cubic_qd_unequal_skeleton_device::H as SKELETON_H;
 use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::multiplier::{Second, Term};
 use common::nevpt2_cubic::qd::body_casscf::{probe_at, x_rho};
 use common::nevpt2_cubic::qd::body_functional::{probe, stacks};
 use common::nevpt2_cubic::qd::body_probe::along;
-use common::nevpt2_cubic::qd::multiplier as qd_multiplier;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::rows_bar::rows_bar;
 use common::nevpt2_cubic::qd::skeleton::{Functionals, Grid};
 use common::nevpt2_cubic::qd::straight::directions;
-use common::nevpt2_cubic::qd::{b_shares, body_probe, responses};
+use common::nevpt2_cubic::qd::{b_shares, body_probe, multiplier as qd_multiplier, responses};
 use common::nevpt2_cubic::skeleton::Ladder;
 use common::nevpt2_cubic::straight::PAIRS;
 use common::nevpt2_cubic::total::Reference;
@@ -69,6 +64,10 @@ use common::nevpt2_cubic::{Manifest, read_in};
 use common::nevpt2_water::{Contraction, Multipliers};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::nevpt2::cubic::cas_parts;
+use serde_json::Value;
+
+use crate::common;
+use crate::nevpt2_cubic_qd_unequal_skeleton_device::H as SKELETON_H;
 
 /// The rows' set, the point's prefix.
 const SET: &str = "qd_unequal_total";

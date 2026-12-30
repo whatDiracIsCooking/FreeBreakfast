@@ -39,7 +39,6 @@ use fb_core_gpu::turn_read;
 
 use super::Inputs;
 use super::classes::labels;
-
 use crate::class::{self, Class};
 
 /// The IPEA term of `class`'s A over `n` active orbitals at `eps`, as

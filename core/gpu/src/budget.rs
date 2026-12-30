@@ -72,6 +72,9 @@ mod tests;
 mod width;
 
 pub use buffers::{Claim, DeviceBuf, HeapBuf, HeapResident, PinnedBuf, Plain, Resident};
+use contracts::debug_requires;
+use fb_core::eq;
+use fb_core::error_handling::Result;
 pub(crate) use host::host_available;
 pub use lease::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 pub(crate) use ledger::locked;
@@ -85,10 +88,6 @@ pub use record::{AllocationRecord, RECORD_THRESHOLD};
 pub(crate) use record::{fold, watched};
 pub use tenant::{DeviceTenant, PinnedTenant};
 pub use width::{rows_under, widest, widest_in};
-
-use contracts::debug_requires;
-use fb_core::eq;
-use fb_core::error_handling::Result;
 
 /// What a scratch pool is aligned to, and every region inside it.
 const ALIGN: u64 = 256;

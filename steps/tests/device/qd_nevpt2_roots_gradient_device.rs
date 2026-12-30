@@ -19,8 +19,6 @@
 //! - **The coupling's total within 1e-8 / |E_1 − E_0|**, the numerator's
 //!   error over the gap it divides by.
 
-use crate::common;
-
 use std::marker::PhantomData;
 
 use fb_core_gpu::budget::Backing;
@@ -30,6 +28,8 @@ use fb_steps::{
     MetricStep, Nac, Nevpt2, Nevpt2ResponseStep, OneElectronGradient, OrthogonalizerStep,
     OverlapStep, ScfStep,
 };
+
+use crate::common;
 
 /// A state's terms' bar and the coupling's numerator's (the module's "The
 /// bars").

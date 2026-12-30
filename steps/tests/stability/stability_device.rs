@@ -26,11 +26,11 @@
 //! held to `−4 ‖M‖ (κ + κ_PySCF) ≤ θ − λ ≤ ‖r‖² / (λ_2 − θ) + 4 ‖M‖ (κ +
 //! κ_PySCF)`.
 
-use crate::common;
-
 use std::sync::Arc;
 
+use common::converged;
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::bits;
 use fb_core_gpu::budget::{
     Backing, Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, PinnedBuf,
 };
@@ -42,8 +42,7 @@ use fb_recipes::davidson::{Davidson, Start};
 use fb_scf::Accelerator;
 use fb_steps::{Config, ScfStep, StabilityCheck, StabilityStep};
 
-use common::converged;
-use fb_core::testing::bits;
+use crate::common;
 
 /// The chain's config of `xyz` with `[scf.stability]` at its defaults but
 /// `extra`, and the SCF's tolerances `scf`.

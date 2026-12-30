@@ -15,6 +15,7 @@
 
 mod ring;
 
+pub use ring::{Diis, DiisRing, DiisTurn, EnergyRing, Spins};
+
 pub use crate::bindings::{FB_DIIS_SOLVE_MAX_DIM, FB_EDIIS_SOLVE_MAX_HISTORY};
 pub use crate::launch::diis::{diis_solve, ediis_solve};
-pub use ring::{Diis, DiisRing, DiisTurn, EnergyRing, Spins};

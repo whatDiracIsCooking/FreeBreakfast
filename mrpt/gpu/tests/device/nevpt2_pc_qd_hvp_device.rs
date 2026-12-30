@@ -50,8 +50,6 @@
     reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
 )]
 
-use crate::common;
-
 use std::collections::BTreeMap;
 
 use common::fd;
@@ -72,6 +70,8 @@ use fb_mrpt::nevpt2::qd_hvp::{pc_effective_hamiltonian_hvp, pc_effective_hamilto
 use fb_mrpt::nevpt2::sc::EnergyInputs;
 use fb_mrpt::nevpt2::sc_adjoint::EnergyBars;
 use fb_mrpt::nevpt2::sc_hvp;
+
+use crate::common;
 
 const TEST: &str = "nevpt2_pc_qd_hvp_device";
 /// The step, the W's seed and the directions' the reference was taken at.

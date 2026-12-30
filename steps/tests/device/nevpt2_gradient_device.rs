@@ -23,12 +23,12 @@
 //!   to the canonicalization's error, a few ε ‖F‖; and the walks' sums in
 //!   another order, ~1e-13.
 
-use crate::common;
-
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, Nevpt2ResponseStep, Nevpt2Step, ScfStep, run};
+
+use crate::common;
 
 /// The gate's bar.
 const GATE: f64 = 1e-8;

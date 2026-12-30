@@ -22,6 +22,8 @@ use fb_mcscf::df_hessian::{BodySpans, cp_layout};
 use fb_mcscf::solve::resolved;
 use fb_mcscf::{derivative, exy, hessian_explicit};
 
+use crate::Contraction::Sc;
+use crate::Nevpt2Step;
 use crate::bus::{Config, Shared};
 use crate::steps::casci::CasciStep;
 use crate::steps::casscf::CasscfStep;
@@ -32,7 +34,6 @@ use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian::HessianTable;
 use crate::steps::hessian_shell::{HessianShellOutput, holds_first_derivatives};
 use crate::steps::selection::Space;
-use crate::{Contraction::Sc, Nevpt2Step};
 
 /// `DfHessian<Casscf>`'s scratch on gpu0 at a run of `most` atoms, the
 /// space and its strings `(space, sets)` and the [`layout_weights`]: the

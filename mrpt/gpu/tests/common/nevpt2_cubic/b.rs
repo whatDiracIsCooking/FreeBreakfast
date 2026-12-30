@@ -54,12 +54,6 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
-use crate::common::nevpt2_water::Shape as _;
 use std::sync::Mutex;
 
 use fb_ci::rdm::{self, Parity};
@@ -83,6 +77,7 @@ use super::super::nevpt2_water::{
 use super::super::pass::{download, upload};
 use super::super::{kappa_of, rotated};
 use super::point::{self, Point};
+use crate::common::nevpt2_water::Shape as _;
 
 /// The stencil's reach: max |s K(Z)|.
 const REACH: f64 = 0.1;

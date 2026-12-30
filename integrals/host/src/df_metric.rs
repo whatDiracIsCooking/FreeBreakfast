@@ -63,18 +63,18 @@
 //! The Boys tables reach order 20, so shells through `l = 10`; the
 //! carried sets reach i.
 
-use contracts::debug_requires;
-
 use std::f64::consts::PI;
+
+use contracts::debug_requires;
+use fb_basis::{BasisSet, Shell, SolidHarmonics};
+use fb_core::le;
+use fb_core::primitives::lower_index;
 
 use crate::boys::{MAX_ORDER, boys};
 use crate::hermite::{HermiteCoulomb, hermite_expansion, is_far};
 use crate::shells::{
     ShellData, centers, harmonic_sum, l_max, mu_min, norm2, per_center, via_cartesian,
 };
-use fb_basis::{BasisSet, Shell, SolidHarmonics};
-use fb_core::le;
-use fb_core::primitives::lower_index;
 
 /// The one-center Hermite expansion `E^i_t` of
 /// `x^i exp(-a x²) = sum_t E^i_t Λ_t`, `Λ_t` the `t`-th derivative of the

@@ -28,8 +28,6 @@
 //!   `[mp2_hessian_amplitudes]` beside it is refused at parsing, and so is
 //!   `[df_hessian]`.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
@@ -37,6 +35,8 @@ use fb_steps::{
     Config, DEFAULT_MEM_PER_GPU, DfGradient, HessianResponseStep, MainBus, Mp2, Scf, Terms, plan,
     run,
 };
+
+use crate::common;
 
 /// `xyz`'s `[mp2]` with `[hessian]` in cc-pVDZ / cc-pVDZ-JKFIT,
 /// `molecule` appended to `[molecule]`, `eri` to `[eri]` and `tables`

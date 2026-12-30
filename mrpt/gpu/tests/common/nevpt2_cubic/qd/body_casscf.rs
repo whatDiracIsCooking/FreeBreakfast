@@ -53,10 +53,9 @@ use super::super::super::nevpt2_water::{
     self as water, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
 };
 use super::super::super::pass::{download, upload};
-use super::super::Manifest;
 use super::super::assembly::split;
 use super::super::multiplier::Along;
-use super::super::read_in;
+use super::super::{Manifest, read_in};
 use super::body_probe::tag;
 use super::point::Point;
 use super::share;

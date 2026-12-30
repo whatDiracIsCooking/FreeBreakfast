@@ -18,9 +18,9 @@
 //! hydrogens' coefficients at magnitudes equal but for round-off and of
 //! opposite signs, the tie the convention resolves to the earlier row.
 
-use crate::common;
-
 use fb_steps::ScfStep;
+
+use crate::common;
 
 /// Water's closed shell, cc-pVDZ over cc-pVDZ-JKFIT, run twice: C within
 /// the bar of the module doc, so one sign pattern, and the convention in

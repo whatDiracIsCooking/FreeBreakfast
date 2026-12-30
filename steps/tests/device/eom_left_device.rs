@@ -19,12 +19,12 @@
 //!   biorthogonal, and the converged ones miss it at first order in both
 //!   residuals, 1e-9 each, over the roots' gap, at least 1e-2 Eh here.
 
-use crate::common;
-
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{EomLeftStep, EomStep, run};
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on the left ω against the right one, hartree.
 const OMEGA: f64 = 1e-8;

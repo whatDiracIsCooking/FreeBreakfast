@@ -44,12 +44,12 @@
     reason = "a test's own configs and host reads, outside any step's body"
 )]
 
-use crate::common;
-
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CcsdDensityStep, Config, Run, ScfStep, run};
 use serde_json::Value;
+
+use crate::common;
 
 /// The bar on D against PySCF's and between placements, and on the
 /// asymmetries.

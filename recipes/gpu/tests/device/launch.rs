@@ -3,13 +3,12 @@
 //! mixed-precision `axpy` against the host's rounding, bit for bit, and
 //! `mirror_triangle` over a `syrk`'s result.
 
-use crate::common;
-
 use common::{device, gpu0, host, ledger};
 use fb_core::testing::{Seeded, fast_tests};
-use fb_core_gpu::device::{LEFT, LOWER, OP_N, OP_T, RIGHT, UPPER};
-use fb_core_gpu::device::{wwr_blas_diag_type, wwr_half};
+use fb_core_gpu::device::{LEFT, LOWER, OP_N, OP_T, RIGHT, UPPER, wwr_blas_diag_type, wwr_half};
 use fb_recipes::{CHOLESKY_TILE, axpy, cast, cholesky, inverse_sqrt, mirror_triangle, trsm};
+
+use crate::common;
 
 /// The order of the recipes' acceptance cases.
 const ORDER: usize = 512;

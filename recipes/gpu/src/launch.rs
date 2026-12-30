@@ -18,13 +18,14 @@ pub(crate) mod denominators;
 pub(crate) mod diis;
 pub(crate) mod einsum;
 
+use fb_core_gpu::device::{OP_N, OP_T};
+
 use crate::{
     FB_CHOLESKY_TILE, FB_HESSENBERG_QR_MAX_ORDER, FB_JACOBI_MAX_ORDER, FB_TRSM_TILE,
     fb_cholesky_diagonal, fb_column_dots_f64, fb_hessenberg_qr, fb_hessenberg_qr_workspace_bytes,
     fb_identity_f64, fb_inverse_sqrt, fb_jacobi, fb_mirror_triangle, fb_orient_columns,
     fb_trsm_diagonal_f64,
 };
-use fb_core_gpu::device::{OP_N, OP_T};
 
 /// The order of [`cholesky`]'s tile, whose scratch is its square.
 pub const CHOLESKY_TILE: usize = FB_CHOLESKY_TILE as usize;

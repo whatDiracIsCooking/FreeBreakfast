@@ -28,10 +28,10 @@
 //! steps installs (`tests/common`), so a body that reads W's scratch
 //! before writing it, or allocates on the plain heap, fails here.
 
-use crate::common;
-
 use std::marker::PhantomData;
 
+use common::max_abs_difference;
+use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Dag, Executor, Plan, StepTime};
 use fb_steps::{
@@ -40,8 +40,7 @@ use fb_steps::{
 };
 use serde_json::Value;
 
-use common::max_abs_difference;
-use fb_core::primitives::max_abs;
+use crate::common;
 
 /// The bar on each element of a term, hartree/bohr².
 const TERM_BAR: f64 = 1e-8;

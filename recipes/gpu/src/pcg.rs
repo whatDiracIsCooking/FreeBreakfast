@@ -116,13 +116,13 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
 use crate::LinearOperator;
-use fb_core_gpu::device::{LEFT, OP_N, OP_T};
 
 /// The GPU the solver runs on: the privileged one.
 const GPU0: usize = 0;

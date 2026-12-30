@@ -19,12 +19,12 @@
 //! asserts at the same bar and finds far from zero. **The thread count**
 //! changes no bit.
 
-use crate::common;
-
 use common::{basis, data, random_symmetric, same_bits_on_one_and_eight_threads};
 use fb_basis::BasisSet;
 use fb_core::primitives::{max_abs, permuted};
 use fb_integrals_host::s_overlap_gradient::{overlap_gradient, overlap_half_gradient};
+
+use crate::common;
 
 const DIR: &str = "s_overlap_half_gradient";
 const STEM: &str = "h2co_cc-pvdz";

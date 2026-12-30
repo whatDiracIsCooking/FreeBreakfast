@@ -51,9 +51,9 @@ use fb_core_gpu::device::{
     DeviceSlice, GpuResources, HostSlice, HostSliceMut, PartMut, part, split_at_mut,
 };
 use fb_core_gpu::turn_read;
+use fb_mcscf::orbital_pairs::Pairs;
 
 use super::super::adjoint::{Functional, put, read};
-use fb_mcscf::orbital_pairs::Pairs;
 
 /// What [`qd_pairs_share`] returns, each a coordinate's column after
 /// another.

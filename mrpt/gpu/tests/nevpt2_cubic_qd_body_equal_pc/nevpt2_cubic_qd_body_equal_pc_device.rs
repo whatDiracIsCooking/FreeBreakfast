@@ -7,10 +7,10 @@
 //! Slow (`docs/testing.md`, "Slow cases"): the harness's fixtures' fast
 //! cases are this set's.
 
-use crate::common;
-
 use common::nevpt2_cubic::qd::body::check;
 use common::nevpt2_cubic::qd::point::Point;
+
+use crate::common;
 
 /// `qd::body`'s checks at the equal-weight point, PC.
 #[test]

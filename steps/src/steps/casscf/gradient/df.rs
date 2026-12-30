@@ -37,6 +37,11 @@ use fb_integrals::df_eri::GradientInto;
 use fb_mcscf::gradient;
 use fb_mcscf::orbital_pairs::Pairs;
 
+use super::coupling::pair;
+use super::files::{df_files, root, roots};
+use super::passes;
+use super::response::CasscfResponseStep;
+use super::tenants::{df_least, extra, layout, multipliers, pass_store_len, space_of};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
@@ -44,14 +49,8 @@ use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::densities::{Casscf, Method};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::{DfGradient, DfGradientOutput};
-use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
-
-use super::coupling::pair;
-use super::files::{df_files, root, roots};
-use super::passes;
-use super::response::CasscfResponseStep;
-use super::tenants::{df_least, extra, layout, multipliers, pass_store_len, space_of};
 use crate::steps::nevpt2::response::{Nevpt2ResponseStep, solves_state};
+use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 /// The CASSCF's `df_gradient`: all-GPU under the manager's lock and every
 /// GPU's, reading the manager, H and the CASSCF's solution, and the

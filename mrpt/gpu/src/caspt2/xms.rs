@@ -50,11 +50,11 @@ use fb_ci::sigma::Layout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, Result};
-use fb_core::primitives::max_abs;
+use fb_core::primitives::{max_abs, triangle_len};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Pending, part, part_mut,
-    split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Pending,
+    blas_extent, part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 
@@ -65,8 +65,6 @@ use crate::integrals::Counts;
 use crate::nevpt2::pc;
 use crate::nevpt2::qd::{heff as heff_eigen, pc_effective_hamiltonian};
 use crate::nevpt2::sc::EnergyInputs;
-use fb_core::primitives::triangle_len;
-use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
 
 /// The doubles [`model_dm1`] takes on the device and on the host: one
 /// `n_act²` transition dm1 for each pair I ≤ J of `roots`.

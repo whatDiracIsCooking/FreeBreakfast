@@ -39,8 +39,6 @@
 //! Slow, the nightly's (`docs/testing.md`, "Slow cases"): the chain holds
 //! k = 2 at a nonzero z over every coordinate.
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 
@@ -51,6 +49,8 @@ use fb_steps::{
     Casscf, CasscfCubicResponseStep, CasscfCubicRootsStep, CasscfHessianResponseStep, CasscfStep,
     Config, Cubic, DfCubic, DfHessian, Hessian, Run, run,
 };
+
+use crate::common;
 
 /// The harness.
 const HARNESS: &str = "dw_casscf_cubic.json";

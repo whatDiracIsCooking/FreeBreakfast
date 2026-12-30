@@ -27,6 +27,9 @@ use fb_integrals::df_eri::EriManager;
 use fb_mrpt::integrals::{Counts, mo_blocks_least};
 use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::state::{QdResults, Reference, Results};
+use options::{Contraction, Perturbers};
+use record::{RECORD, record, report, set_record};
+use tenants::{layout, reference, space};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
@@ -35,9 +38,6 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
 use crate::steps::{Entry, GPU0, StepKind, aux_basis, lock_eri_and_every_gpu};
-use options::{Contraction, Perturbers};
-use record::{RECORD, record, report, set_record};
-use tenants::{layout, reference, space};
 
 /// Runs the state-specific NEVPT2 (`[nevpt2]`), the run's method over a
 /// `[casscf]`.

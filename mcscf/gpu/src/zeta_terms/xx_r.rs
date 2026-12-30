@@ -57,10 +57,9 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 use super::GPU0;
 use super::xx::Blocks;
 use crate::cubic::k1;
-use crate::derivative;
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::{self, Rotations};
-use crate::{OP_N, as_i32, home};
+use crate::{OP_N, as_i32, derivative, home};
 
 /// What a layout is for: the packed pairs, a CI vector's length in the
 /// full layout, the roots, the columns and the atoms.

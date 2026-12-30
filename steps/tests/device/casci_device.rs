@@ -9,14 +9,13 @@
 //! Every run is NaN-filled and under the allocation record
 //! (`tests/common`), well under a second on an RTX 3080.
 
-use crate::common;
-
 use std::path::Path;
 
+use common::max_abs_difference;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasciStep, CasscfStep, Config, run};
 
-use common::max_abs_difference;
+use crate::common;
 
 /// A CASCI at a `[casscf]` run's written orbitals against that run's
 /// roots, hartree: the same orbitals (the written ones are the loop's

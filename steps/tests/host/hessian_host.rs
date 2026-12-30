@@ -13,14 +13,14 @@
 //! logs names the width it chose and, short of every atom, that `[eri]
 //! mem_per_gpu` widens it.
 
-use crate::common;
-
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
 use fb_integrals::df_eri::EriManager;
 use fb_steps::{Config, DEFAULT_MEM_PER_GPU, EriStep, HessianResponseStep, MainBus, plan};
+
+use crate::common;
 
 /// `[scf]` with `[hessian]` over `xyz` in cc-pVDZ / cc-pVDZ-JKFIT on one
 /// GPU, `[eri] mem_per_gpu` as given, the device cap `cap_mib`, budgeted

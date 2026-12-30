@@ -10,8 +10,6 @@
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]
 
-use crate::common;
-
 use std::ptr::{NonNull, null, null_mut};
 
 use common::{SENTINEL, device, filled, read, refusal};
@@ -19,6 +17,8 @@ use fb_core::primitives::triangle_len;
 use fb_core_gpu::device::Stream;
 use fb_core_gpu::testing;
 use fb_integrals_sys::{FB_LAUNCH_INVALID_ARGUMENT, FB_LAUNCH_SUCCESS, fb_pack_lower, pack_lower};
+
+use crate::common;
 
 /// A square of order `n` with every element distinct and no symmetry,
 /// `(i, j)` at `i + n j`: each pair's two elements differ, so a pack that

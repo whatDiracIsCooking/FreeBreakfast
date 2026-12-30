@@ -25,6 +25,14 @@
 
 use std::collections::BTreeMap;
 
+use common::fd;
+use common::nevpt2_cubic::qd::b::{self as qd_b, cross_irrep, in_plane};
+use common::nevpt2_cubic::qd::b_shares::{self, PARTS, TERMS};
+use common::nevpt2_cubic::qd::lx;
+use common::nevpt2_cubic::qd::point::{Point, Qd};
+use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_water::Contraction;
+use fb_core::primitives::max_abs;
 use serde_json::{Value, json};
 
 use crate::common;
@@ -34,15 +42,6 @@ use crate::nevpt2_cubic_qd_unequal_b_device::{
 };
 use crate::nevpt2_cubic_qd_unequal_b_shares_device::{TERM_NAMES, check_a, held, sum_off};
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, directions};
-
-use common::fd;
-use common::nevpt2_cubic::qd::b::{self as qd_b, cross_irrep, in_plane};
-use common::nevpt2_cubic::qd::b_shares::{self, PARTS, TERMS};
-use common::nevpt2_cubic::qd::lx;
-use common::nevpt2_cubic::qd::point::{Point, Qd};
-use common::nevpt2_cubic::{self, Manifest};
-use common::nevpt2_water::Contraction;
-use fb_core::primitives::max_abs;
 
 /// The set.
 const SET: &str = "qd_doublet_b_shares";

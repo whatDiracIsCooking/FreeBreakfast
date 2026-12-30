@@ -27,9 +27,10 @@
 #![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
-use fb_doc_check::{workspace_members, workspace_root, workspace_sources};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+
+use fb_doc_check::{workspace_members, workspace_root, workspace_sources};
 
 /// Every `.svg` under `dir`, into `out`.
 fn svg_files(dir: &Path, out: &mut BTreeSet<PathBuf>) {

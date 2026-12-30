@@ -36,6 +36,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::{pyscf_rows, singlet};
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy, nuclear_repulsion_gradient};
@@ -68,7 +69,6 @@ use fb_mcscf::zvector::{Lambda, rotating_pairs};
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 
 use crate::common;
-use common::{pyscf_rows, singlet};
 
 /// `[casscf] response_tolerance`, the cubic's ceiling
 /// (`docs/casscf_cubic.md`, "The residuals").

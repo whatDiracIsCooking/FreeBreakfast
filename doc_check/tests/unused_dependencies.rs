@@ -11,10 +11,11 @@
 #![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
-use fb_doc_check::graph::package_graph;
-use fb_doc_check::{code_only, files_under, is_ident, workspace_root};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+use fb_doc_check::graph::package_graph;
+use fb_doc_check::{code_only, files_under, is_ident, workspace_root};
 
 /// The direct dependencies a member may declare without naming them in its
 /// sources, as `(member, dependency, reason)`. Each is a package name; the

@@ -18,19 +18,18 @@
 //! the card. Nothing reads the gradient, so its round trip is its whole
 //! test.
 
-use crate::common;
-
-use fb_core::error_handling::ErrorKind;
-use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::Bus;
 use std::marker::PhantomData;
 
+use common::max_abs_difference;
+use fb_core::error_handling::ErrorKind;
+use fb_core::testing::bits;
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::Bus;
 use fb_steps::{
     Config, Densities, DfGradient, Gradient, OneElectronGradient, Run, Scf, ScfStep, run,
 };
 
-use common::max_abs_difference;
-use fb_core::testing::bits;
+use crate::common;
 
 /// The gradient's bar on each component, hartree/bohr:
 /// `gradient_device.rs`'s.

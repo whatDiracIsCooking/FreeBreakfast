@@ -93,6 +93,8 @@
 //! it; C, the CI vectors, the manager's scratch buffer, the two sigmas and
 //! the strings are the caller's.
 
+use std::time::Instant;
+
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::rdm;
@@ -111,16 +113,13 @@ use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriMana
 use fb_orbital_opt::trah::{INITIAL_RADIUS, Newton, SHRINK, Scaled, Trah, TrahSpans, updated};
 use fb_recipes::LinearOperator;
 use fb_recipes::davidson::Preconditioner;
-use std::time::Instant;
 
-use crate::canonical;
 use crate::dynamic_weights::DynamicWeights;
 use crate::fock::{self, Matrices};
 use crate::hessian::{self, Hessian};
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::{RelaxedHessian, Responding, Response, ResponseCounts};
-use crate::{OP_N, as_i32, home};
-use crate::{casci, ras, rotation};
+use crate::{OP_N, as_i32, canonical, casci, home, ras, rotation};
 
 /// The GPU the loop runs on: the privileged one.
 const GPU0: usize = 0;
@@ -1667,8 +1666,9 @@ fn matrices<'t>(t: &'t mut [DeviceScratch<'_, f64>; 4], m: usize, count: usize) 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use fb_core::error_handling::ErrorKind;
+
+    use super::*;
 
     /// Weights are refused unless `n_roots` non-negative numbers summing to
     /// 1 within 1e-12, each refusal `InvalidConfig` naming them; empty is

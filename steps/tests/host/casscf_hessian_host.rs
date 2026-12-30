@@ -38,21 +38,20 @@
 //!   `[df_hessian] cross_pair_threshold`, whose screen is the SCF's
 //!   occupied pairs', `InvalidConfig` naming `[casscf]`.
 
-use crate::common;
-
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
 use fb_integrals::df_eri::EriManager;
-use std::marker::PhantomData;
-
 use fb_steps::{
     Casscf, CasscfHessianResponseStep, CasscfResponseStep, CasscfStep, Config, CoreHamiltonianStep,
     DfHessian, EriStep, GuessStep, HessianShellStep, MainBus, MetricStep, OrthogonalizerStep,
     OverlapStep, ScfStep, plan,
 };
+
+use crate::common;
 
 /// Water's CAS(4,4) at `[eri]`'s further keys `eri` and `[casscf]`'s
 /// `casscf`, the chain to `DfHessian<Casscf>` budgeted dry, with

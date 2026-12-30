@@ -2,10 +2,10 @@
 //! bit for bit: each element is one of two constants, so there is no
 //! rounding to bound.
 
-use crate::common;
-
 use common::{device, gpu0, host, ledger};
 use fb_recipes::identity;
+
+use crate::common;
 
 /// One block of the launch: four warps of the widest warp, 64 lanes.
 const BLOCK: usize = 4 * 64;

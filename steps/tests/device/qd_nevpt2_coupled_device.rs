@@ -23,8 +23,6 @@
 //!   s_P s_Q read off the values; each solve's residual under its
 //!   tolerance.
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::Path;
 
@@ -32,6 +30,8 @@ use fb_core_gpu::budget::Backing;
 use fb_steps::{
     Casscf, CasscfStep, Config, Gradient, Nac, Nevpt2, Nevpt2ResponseStep, ResponseSolve, run,
 };
+
+use crate::common;
 
 /// A compared value's least bar against the Richardson references,
 /// hartree/bohr.

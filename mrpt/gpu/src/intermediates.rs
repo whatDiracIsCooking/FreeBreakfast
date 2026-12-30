@@ -103,7 +103,7 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, Part, PartMut, part, part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
@@ -111,7 +111,6 @@ use crate::nevpt2::sc::EnergyInputs;
 use crate::nevpt2::sc_adjoint::{
     EnergyBars, einsum_adjoint, einsum_adjoint_scratch, offsets, rows_adjoint_scratch, whole_mut,
 };
-use fb_core_gpu::device::OP_N;
 
 /// The rank of every block `fb_recipes::einsum` takes: six, so the
 /// strings of rank six, the classes' and their Hessian products', run as

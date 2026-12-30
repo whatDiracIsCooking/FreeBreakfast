@@ -24,6 +24,11 @@ use fb_core_gpu::flow::{Demands, Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals_host::df_gradient::{sum, two_electron_term};
 
+use super::df::{DfGradient, DfGradientOutput};
+use super::{
+    FILE, GradientTable, RECORD, Record, TERMS, Terms, check_record, hook_fields, largest_and_rms,
+    record,
+};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
 use crate::steps::casscf::gradient::sum::CasscfGradientRecord;
@@ -34,12 +39,6 @@ use crate::steps::mp2::gradient::Mp2ResponseStep;
 use crate::steps::one_electron_gradient::OneElectronGradient;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind, aux_basis};
-
-use super::df::{DfGradient, DfGradientOutput};
-use super::{
-    FILE, GradientTable, RECORD, Record, TERMS, Terms, check_record, hook_fields, largest_and_rms,
-    record,
-};
 
 /// The `gradient` step of method `M`: one blanket impl over every method
 /// with a [`GradientHook`].

@@ -4,14 +4,14 @@
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span};
+use fb_orbital_opt::follow::FollowSpans;
+use fb_orbital_opt::gdm::GdmSpans;
+use fb_orbital_opt::trah::TrahSpans;
 
 use crate::Options;
 use crate::diis::ring;
 use crate::open::OpenSpans;
 use crate::orbital_hessian::HessianSpans;
-use fb_orbital_opt::follow::FollowSpans;
-use fb_orbital_opt::gdm::GdmSpans;
-use fb_orbital_opt::trah::TrahSpans;
 
 /// The loop's one layout on gpu0, and its pinned ends ([`layout`]).
 ///

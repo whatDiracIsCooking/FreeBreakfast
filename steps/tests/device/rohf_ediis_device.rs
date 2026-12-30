@@ -16,13 +16,12 @@
 //! on CDIIS's below `cdiis_below`. NaN-filled, so a half that reads a
 //! column before it is filed fails here.
 
-use crate::common;
-
+use common::ENERGY_BAR;
 use fb_core_gpu::budget::Backing;
 use fb_scf::Accelerator;
 use fb_steps::{ScfStep, ScfTable, run};
 
-use common::ENERGY_BAR;
+use crate::common;
 
 /// The case `name` of `tests/data/df_rohf.json`, run with the option on the
 /// card and held to the bar.

@@ -1,8 +1,9 @@
+use fb_core::error_handling::ErrorKind;
+use fb_core::types::Double3;
+
 use super::*;
 use crate::Primitive;
 use crate::molecule::atom::{Atom, Element};
-use fb_core::error_handling::ErrorKind;
-use fb_core::types::Double3;
 
 fn stamp(l: i32, exponent: f64) -> ShellStamp {
     ShellStamp::new(

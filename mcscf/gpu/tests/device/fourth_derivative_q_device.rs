@@ -29,6 +29,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::pyscf_rows;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
 use fb_basis::molecule::atom::{Atom, Element};
@@ -52,7 +53,6 @@ use fb_mcscf::third_derivative::Rotations;
 use fb_mcscf::zvector::rotating_pairs;
 
 use crate::common;
-use common::pyscf_rows;
 
 /// The harness's cases.
 const CASES: [&str; 2] = ["h2o_631g", "h2o_631g_sa2_unequal"];

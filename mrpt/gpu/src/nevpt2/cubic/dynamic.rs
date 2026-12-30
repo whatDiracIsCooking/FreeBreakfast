@@ -22,9 +22,9 @@
 use contracts::debug_requires;
 use fb_core::error_handling::Status;
 use fb_core::{eq, le};
+use fb_mcscf::dynamic_weights::DynamicWeights;
 
 use crate::nevpt2::hessian_tangents::weight_floor;
-use fb_mcscf::dynamic_weights::DynamicWeights;
 
 /// The per-root scalars of [`dynamic_third`], R roots and n coordinates,
 /// each in the caller's coordinates.

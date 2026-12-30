@@ -115,8 +115,6 @@ pub use rdm3::{
     trans_rdm3_f3_adjoint,
 };
 mod rdm4_f;
-pub use rdm4_f::{rdm4_f, rdm4_f_scratch_len};
-
 use contracts::debug_requires;
 use fb_core::error_handling::Status;
 use fb_core::{eq, le};
@@ -124,6 +122,7 @@ use fb_core_gpu::budget::rows_under;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, LOWER, OP_T, part, part_mut, split_at_mut,
 };
+pub use rdm4_f::{rdm4_f, rdm4_f_scratch_len};
 
 use crate::launch::rdm as launch;
 use crate::launch::sigma::rows;

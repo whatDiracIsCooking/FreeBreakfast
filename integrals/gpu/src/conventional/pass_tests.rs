@@ -35,7 +35,7 @@
 use std::ops::Range;
 use std::path::Path;
 
-use fb_core::primitives::max_abs;
+use fb_core::primitives::{lower_index as pidx, max_abs};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::launch::unpack_lower;
@@ -44,9 +44,7 @@ use fb_integrals_sys::pack_lower;
 
 use super::pass::{pass, pass_layout};
 use super::rows::{GpuRows, cut_batches, largest_block, runs_by_area, shell_rows};
-use crate::df_eri::GPU0;
-use crate::df_eri::GpuState;
-use fb_core::primitives::lower_index as pidx;
+use crate::df_eri::{GPU0, GpuState};
 
 /// The bar, relative to the largest element of each J.
 const BAR: f64 = 1e-10;

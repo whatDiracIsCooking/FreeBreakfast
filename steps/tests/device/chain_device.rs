@@ -22,18 +22,17 @@
     reason = "a test's case lists and host reference, outside any step's body"
 )]
 
-use crate::common;
-
+use common::{BENZENE_ENERGY, ENERGY_BAR, ETHYLENE_ENERGY, WATER_ENERGY, converged, energy};
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::{lower_index, triangle_len};
+use fb_core::testing::fast_tests;
 use fb_core_gpu::budget::{Backing, LockId};
 use fb_core_gpu::flow::Bus;
 use fb_orbital_opt::gdm::Algorithm;
 use fb_scf::Accelerator;
 use fb_steps::{Config, EriStep, MainBus, ScfStep, StabilityStep, for_each_pair, run};
 
-use common::{BENZENE_ENERGY, ENERGY_BAR, ETHYLENE_ENERGY, WATER_ENERGY, converged, energy};
-use fb_core::primitives::{lower_index, triangle_len};
-use fb_core::testing::fast_tests;
+use crate::common;
 
 /// `(file, recorded, PySCF)`: v0.0.2's recorded energy and PySCF's DF-RHF.
 const WATER: (&str, f64, f64) = ("h2o.xyz", WATER_ENERGY, -76.026_751_140_542_9);

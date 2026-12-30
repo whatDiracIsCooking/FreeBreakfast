@@ -17,10 +17,10 @@
 //! gradient's 1e-10 over h), and apart by under 1e-7, the dense Hessian's
 //! bar (`docs/ccsd_hessian.md`, "The bars").
 
+use fb_core::primitives::symmetrize;
 use serde_json::Value;
 
 use crate::common;
-use fb_core::primitives::symmetrize;
 
 /// The Hessians' symmetry, hartree/bohr².
 const SYMMETRY_BAR: f64 = 1e-8;

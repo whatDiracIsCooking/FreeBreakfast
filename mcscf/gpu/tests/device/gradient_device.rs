@@ -46,12 +46,10 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use crate::common;
-use fb_core::primitives::{max_abs, permuted, unpack_lower};
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::fd;
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
@@ -60,6 +58,7 @@ use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::dense::{ascending, jacobi, matmul};
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::primitives::{max_abs, permuted, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
@@ -76,7 +75,7 @@ use fb_mcscf::gradient;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::solve::{Options, Solution, Spans};
 
-use common::fd;
+use crate::common;
 
 /// Every term and the total against PySCF's, hartree/bohr.
 const TERM_BAR: f64 = 1e-8;

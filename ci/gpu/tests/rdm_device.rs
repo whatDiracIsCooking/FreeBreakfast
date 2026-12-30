@@ -28,6 +28,8 @@
 
 mod oracles;
 
+use std::f64::consts::FRAC_1_SQRT_2;
+
 use fb_ci::rdm::{rdm12, scratch_len, trans_rdm1, trans_rdm12};
 use fb_ci::sigma::Layout;
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
@@ -38,7 +40,6 @@ use fb_core_gpu::device::{GpuResources, Stream};
 use fb_core_gpu::testing::{download, upload};
 use oracles::space::{LOWER_SPACES, Ras, host_trans_rdm1_space, host_trans_rdm12_space};
 use oracles::{host_rdm12, host_trans_rdm1, host_trans_rdm12};
-use std::f64::consts::FRAC_1_SQRT_2;
 
 /// A block of `k` random unit vectors of `dim`.
 fn unit_block(dim: usize, k: usize, rng: &mut Seeded) -> Vec<f64> {

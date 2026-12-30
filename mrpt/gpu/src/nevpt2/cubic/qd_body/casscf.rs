@@ -46,23 +46,21 @@ use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
-
-use super::super::cas_parts;
-use super::super::multiplier_z;
 use fb_mcscf::df_cubic::{
     K2Inputs, K2Spans, K2Tenants, K10Spans, K10Tenants, ResponseSpans, ResponseTenants, mixture,
 };
 use fb_mcscf::exy::Connection;
 use fb_mcscf::hessian_explicit::Pieces;
 use fb_mcscf::hessian_response::Columns;
-use fb_mcscf::home;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::third_derivative::{self, Rotations, ThirdDerivative};
 use fb_mcscf::zeta_terms::xx::{self, Blocks};
 use fb_mcscf::zeta_terms::{self, Polarized, k0, third, xx_r, xxl, xyz};
 use fb_mcscf::zvector::rotating_pairs;
-use fb_mcscf::{derivative, exy, fock, hessian_explicit, nac, sa_terms};
+use fb_mcscf::{derivative, exy, fock, hessian_explicit, home, nac, sa_terms};
+
+use super::super::{cas_parts, multiplier_z};
 
 /// The GPU the parts run on, the build's.
 const GPU0: usize = 0;

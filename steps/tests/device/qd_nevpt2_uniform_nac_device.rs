@@ -26,14 +26,14 @@
 //!   `pieces = false` row: one solve at the tighter tolerance against three
 //!   at theirs, each at most 1e-10 of its right-hand side.
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::Path;
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_steps::{CasscfStep, Config, Nac, Nevpt2, Nevpt2ResponseStep, run};
+
+use crate::common;
 
 /// The run directory the SCF and the CASSCF are loaded from.
 const FIXTURE: &str = "h2co_skew_ccpvdz_sa3";

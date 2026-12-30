@@ -45,6 +45,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use common::{fd, pyscf_rows};
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_hessian};
@@ -76,7 +77,6 @@ use fb_mcscf::adjoint_xy::{self, Skeleton};
 use fb_mcscf::gradient::MoAdjoint;
 
 use crate::common;
-use common::{fd, pyscf_rows};
 
 /// The test file, whose references are `tests/data/adjoint_xy_device_fd.json`.
 const TEST: &str = "adjoint_xy_device";

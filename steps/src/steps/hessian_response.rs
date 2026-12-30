@@ -62,10 +62,6 @@ mod kept;
 pub(crate) mod options;
 mod record;
 
-pub(crate) use kept::kept_beside_the_cap;
-use options::store_len;
-pub(crate) use options::triangle;
-
 use std::ops::Range;
 
 use fb_core::error_handling::{Error, Result, Status};
@@ -74,11 +70,14 @@ use fb_core_gpu::device::{ForkStream, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
 use fb_recipes::pcg::FlexibleCounts;
-
 use fb_scf::OrbitalHessian;
 use fb_scf::hessian_response::{
     FirstDerivatives, Options, ResponseHeap, ResponseSpans, columns, run,
 };
+pub(crate) use kept::kept_beside_the_cap;
+use options::store_len;
+pub(crate) use options::triangle;
+use record::{MOMENTS, RECORD, Record};
 use serde_json::json;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -90,7 +89,6 @@ use crate::steps::mo_store::{self, MoStoreStep};
 use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu, read_record};
-use record::{MOMENTS, RECORD, Record};
 
 /// Forms the response part of the closed-shell DF-RHF Hessian
 /// (`docs/hessian.md`, "The equations", "Steps").
@@ -1061,9 +1059,10 @@ impl Entry for HessianResponseStep {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use fb_core::error_handling::ErrorKind;
     use fb_core::primitives::triangle_len;
+
+    use super::*;
 
     /// A batch's least in cc-pVDZ / cc-pVDZ-JKFIT, water at one atom and
     /// at every atom: with the products from the MO store, the default,

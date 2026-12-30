@@ -37,8 +37,6 @@
 //!   multipliers, and the right-hand side linear in ρ, so the two differ
 //!   by a sum's round-off (`casscf_hessian_roots_device`'s `LINEAR_BAR`).
 
-use crate::common;
-
 use std::marker::PhantomData;
 use std::path::Path;
 
@@ -51,6 +49,8 @@ use fb_steps::{
     Nevpt2EigenvectorResponseStep, Nevpt2HessianRequest, Nevpt2HessianResponseStep,
     Nevpt2HessianSkeletonStep, Nevpt2ResponseStep, OrthogonalizerStep, OverlapStep, ScfStep,
 };
+
+use crate::common;
 
 /// The case.
 const CASE: &str = "h2co_skew_ccpvdz_sa3_weighted";

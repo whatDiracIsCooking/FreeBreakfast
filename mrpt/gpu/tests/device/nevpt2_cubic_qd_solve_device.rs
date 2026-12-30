@@ -29,20 +29,6 @@
 
 use std::sync::Mutex;
 
-use fb_ci::sigma::SigmaSpans;
-use fb_core::error_handling::{Result, Status};
-use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
-use fb_core_gpu::device::{DeviceSlice, part, part_mut};
-use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
-use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-use fb_mrpt::nevpt2::cubic_response::qd_solve::{QdResponses, qd_solve, qd_solve_scratch};
-
-use fb_ci::strings::StringSet;
-
-use crate::common;
-
 use common::nevpt2_cubic::b::inactive_pairs;
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
@@ -52,6 +38,18 @@ use common::nevpt2_water::{
 };
 use common::reference_point::GAUGE;
 use common::singlet;
+use fb_ci::sigma::SigmaSpans;
+use fb_ci::strings::StringSet;
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
+use fb_mcscf::zvector::{BlockSpans, rotating_pairs};
+use fb_mrpt::integrals::Counts;
+use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+use fb_mrpt::nevpt2::cubic_response::qd_solve::{QdResponses, qd_solve, qd_solve_scratch};
+
+use crate::common;
 
 /// The response tolerance τ: the page's ceiling on `[casscf]
 /// response_tolerance` ("The residuals").

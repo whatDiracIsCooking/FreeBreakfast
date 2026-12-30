@@ -1,7 +1,7 @@
 //! The forked mmd wrappers' refusals through `fb-integrals-sys` alone, and
 //! the library's load check: host calls, so no device is touched.
 
-use crate::common;
+use std::ptr::{null, null_mut};
 
 use common::class_view;
 use fb_integrals_sys::{
@@ -9,7 +9,8 @@ use fb_integrals_sys::{
     fb_mmd_records, fb_ordered_pair_bound, fb_primitive_pair_class_view, fb_primitive_pair_records,
     fb_primitive_pair_source,
 };
-use std::ptr::{null, null_mut};
+
+use crate::common;
 
 /// A view of no arrays: every pointer null.
 fn empty_view(la: i32, lb: i32, n_rec: i32) -> fb_primitive_pair_class_view {

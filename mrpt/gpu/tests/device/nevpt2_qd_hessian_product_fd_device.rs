@@ -65,6 +65,10 @@
 
 use std::collections::BTreeMap;
 
+use common::nevpt2_water::{
+    self as water, BATCH, Cas, Contraction, EriS, MIXED_SEEDS, Run, SA_PC_FLOOR, Sa, Shared,
+};
+use common::{fd, singlet};
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
@@ -77,14 +81,12 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part,
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mrpt::nevpt2::adjoint::Functional;
-use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product_pool, product_len, qd_pc_hessian_product, qd_pc_hessian_product_scratch,
-    qd_sc_hessian_product, qd_sc_hessian_product_scratch,
+    qd_sc_hessian_product, qd_sc_hessian_product_pool, qd_sc_hessian_product_scratch,
 };
-use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::pc_adjoint::{
-    pc_effective_hamiltonian_adjoint, pc_effective_hamiltonian_adjoint_scratch,
+    HeldPool, pc_effective_hamiltonian_adjoint, pc_effective_hamiltonian_adjoint_scratch,
 };
 use fb_mrpt::nevpt2::qd_adjoint::{adjoint_scratch, arrays_len, qd_adjoint};
 use fb_mrpt::nevpt2::qd_hvp::{PcQdLifts, QdEmptyReport};
@@ -95,11 +97,6 @@ use fb_mrpt::nevpt2::zc;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
-
-use common::nevpt2_water::{
-    self as water, BATCH, Cas, Contraction, EriS, MIXED_SEEDS, Run, SA_PC_FLOOR, Sa, Shared,
-};
-use common::{fd, singlet};
 
 const TEST: &str = "nevpt2_qd_hessian_product_fd_device";
 /// The step, the samples' seed and the directions' seeds, PC's

@@ -15,9 +15,9 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_m
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{Density, JkSum};
+use fb_orbital_opt::DENOMINATOR_FLOOR;
 
 use crate::{GPU0, LEFT, OP_N, OP_T, blas_dims};
-use fb_orbital_opt::DENOMINATOR_FLOOR;
 
 /// The closed-shell orbital Hessian M at orbitals C, on gpu0: for a block
 /// of `n_vir × n_occ` columns U, element `U_ai` at `a + n_vir i`,

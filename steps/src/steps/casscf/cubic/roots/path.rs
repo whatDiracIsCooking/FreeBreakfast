@@ -11,8 +11,7 @@
 //! next.
 
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::DeviceBuf;
-use fb_core_gpu::budget::Lease;
+use fb_core_gpu::budget::{DeviceBuf, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::Held;
 use fb_integrals_host::df_hessian::whole_terms;

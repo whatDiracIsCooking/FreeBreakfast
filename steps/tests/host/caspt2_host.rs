@@ -22,11 +22,11 @@
 //!   `[rasscf]`, fixed or dynamic, and of a `[casci]` or a `[rasci]`,
 //!   plan.
 
-use crate::common;
-
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_steps::{Caspt2Step, Config, Run, run};
+
+use crate::common;
 
 /// Water in cc-pVDZ over cc-pVDZ-JKFIT, `eri` the `[eri]` table's keys
 /// and `tables` after them.

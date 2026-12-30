@@ -21,17 +21,16 @@
 //! Under the NaN fill and the allocation record every test binary of the
 //! steps installs (`tests/common`).
 
-use crate::common;
-use fb_steps::Scf;
 use std::marker::PhantomData;
-
-use fb_core_gpu::budget::Backing;
-use fb_core_gpu::flow::Bus;
-use fb_steps::{Gradient, Run, ScfStep};
 
 use common::max_abs_difference;
 use fb_core::primitives::max_abs;
 use fb_core::testing::bits;
+use fb_core_gpu::budget::Backing;
+use fb_core_gpu::flow::Bus;
+use fb_steps::{Gradient, Run, Scf, ScfStep};
+
+use crate::common;
 
 /// D's bar, relative to its largest element: `rohf_device.rs`'s.
 const DENSITY_BAR: f64 = 1e-12;

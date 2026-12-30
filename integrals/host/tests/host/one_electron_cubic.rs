@@ -64,9 +64,6 @@
 //! Not gated (implied: the uncontracted third derivatives, by the
 //! contraction at a random M).
 
-use crate::common;
-use fb_core::testing::fast_tests;
-
 use std::collections::BTreeMap;
 
 use common::{displaced, fd, random_symmetric, same_bits_on_one_and_eight_threads, skew_water};
@@ -75,6 +72,7 @@ use fb_basis::molecule::{
     Molecule, nuclear_charge, nuclear_repulsion_cubic, nuclear_repulsion_hessian,
 };
 use fb_core::primitives::max_abs;
+use fb_core::testing::fast_tests;
 use fb_integrals_host::s_overlap_cubic::overlap_cubic;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_cubic::kinetic_cubic;
@@ -82,6 +80,8 @@ use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
 use fb_integrals_host::v_potential_en_cubic::potential_en_cubic;
 use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
+
+use crate::common;
 
 /// The step of the central difference, bohr.
 const H: f64 = 1e-4;

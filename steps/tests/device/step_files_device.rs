@@ -11,14 +11,13 @@
 //! largest element (`steps_device.rs`, whose analysis sets it), not
 //! bitwise: a GPU step recomputes it.
 
-use crate::common;
-
-use fb_core_gpu::budget::Backing;
-use fb_steps::{OrthogonalizerStep, OverlapStep};
-
 use common::max_abs_difference;
 use fb_core::primitives::max_abs;
 use fb_core::testing::bits;
+use fb_core_gpu::budget::Backing;
+use fb_steps::{OrthogonalizerStep, OverlapStep};
+
+use crate::common;
 
 /// X's bar, relative to its largest element: `steps_device.rs`'s.
 const X_BAR: f64 = 1e-10;

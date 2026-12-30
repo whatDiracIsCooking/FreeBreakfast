@@ -22,11 +22,12 @@
 #![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
 use fb_doc_check::{
     UNSAFE_ANCHOR, files_under, holds_unsafe, unsafe_list, workspace_members, workspace_root,
 };
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
 
 /// The document holding the list, relative to the workspace root.
 const DOC: &str = "docs/programming_model.md";

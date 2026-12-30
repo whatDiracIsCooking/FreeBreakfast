@@ -11,6 +11,7 @@
 //! terms take in turn; pinned, the host ends of B over every orbital,
 //! every first derivative, I^x Z and the reads.
 
+use attribution::{Attribution, Composite, Measured, balanced};
 use contracts::debug_ensures;
 use fb_ci::rdm;
 use fb_ci::sigma::SigmaSpans;
@@ -19,11 +20,10 @@ use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span};
 use fb_core_gpu::device::syevd_lwork;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriManager};
-use fb_mcscf::fock;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::solve::resolved;
 use fb_mcscf::third_derivative::Rotations;
-use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms, third_derivative};
+use fb_mcscf::{derivative, exy, fock, hessian_explicit, sa_terms, third_derivative};
 use fb_mrpt::class::Batch;
 use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::hessian::{
@@ -43,7 +43,6 @@ use crate::steps::eri::EriStep;
 use crate::steps::nevpt2::response::derivative_state;
 use crate::steps::selection::Space;
 use crate::{Contraction, HessianTable, Nevpt2Step};
-use attribution::{Attribution, Composite, Measured, balanced};
 
 mod attribution;
 mod copies;

@@ -35,21 +35,19 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use fb_ci::strings::StringSet;
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mrpt::nevpt2::cubic::cas_parts;
-
-use crate::common;
-
 use common::nevpt2_cubic;
 use common::nevpt2_cubic::assembly::cas_probe::probe_at;
-use common::nevpt2_cubic::assembly::split;
-use common::nevpt2_cubic::assembly::z_probe as multiplier_z;
+use common::nevpt2_cubic::assembly::{split, z_probe as multiplier_z};
 use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::straight::{TRIPLES, directions};
 use common::nevpt2_cubic::third::{THIRD, THIRD_NR, THIRD_NR_OWN, rows};
 use common::nevpt2_water::Contraction;
+use fb_ci::strings::StringSet;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mrpt::nevpt2::cubic::cas_parts;
+
+use crate::common;
 
 /// `third_nr`'s rows the parts are: e_cas, orbital and ci, of its six
 /// terms, each value then its bar.
