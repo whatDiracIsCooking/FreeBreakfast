@@ -42,6 +42,30 @@ pub(super) fn pc_shape(class: Class, c: &Counts) -> (usize, usize, usize) {
     (d, class::n1(class, c.act), tuples)
 }
 
+/// The four tenants a class's walk takes.
+pub(super) struct Tenants<'a, H, I, S, F> {
+    /// The host end, at least the scratch function's pinned doubles.
+    pub(super) host: &'a mut Option<H>,
+    /// The host end of the walk's flag, one `i32`.
+    pub(super) host_info: &'a mut Option<I>,
+    /// The device scratch, at least the scratch function's doubles.
+    pub(super) scratch: &'a mut S,
+    /// The walk's flag on the device, one `i32`.
+    pub(super) info: &'a mut F,
+}
+
+/// How each live state's classes walk their slabs.
+struct Walk<'a, B> {
+    /// The MO blocks on gpu0.
+    blocks: &'a B,
+    /// The slabs a batch.
+    batch: Batch,
+    /// The floor a walk drops a perturber under.
+    floor: f64,
+    /// Where each class's U is read while it walks; the heap when `None`.
+    span: Option<&'a mut [f64]>,
+}
+
 /// Returns the `(device, pinned)` doubles of scratch
 /// [`pc_pt2_transition_density`] takes over `counts` beside its walks.
 ///
@@ -157,7 +181,7 @@ fn s1_len(class: Class, c: &Counts) -> Result<usize> {
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the blocks, the pairs, T, the batch and floor, the four tenants and the result"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn pc_pt2_transition_density<H, I>(
@@ -178,10 +202,19 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let tenants = (host, host_info, scratch, info);
-    pc_density(
-        gpu, counts, blocks, pairs, t, batch, floor, None, tenants, out,
-    )
+    let tenants = Tenants {
+        host,
+        host_info,
+        scratch,
+        info,
+    };
+    let walk = Walk {
+        blocks,
+        batch,
+        floor,
+        span: None,
+    };
+    pc_density(gpu, counts, pairs, t, walk, tenants, out)
 }
 
 /// [`pc_pt2_transition_density`] with each class's U read into `span`, at
@@ -208,7 +241,7 @@ where
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "pc_pt2_transition_density's and the span"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn pc_pt2_transition_density_into<H, I>(
@@ -230,38 +263,31 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let tenants = (host, host_info, scratch, info);
-    pc_density(
-        gpu,
-        counts,
+    let tenants = Tenants {
+        host,
+        host_info,
+        scratch,
+        info,
+    };
+    let walk = Walk {
         blocks,
-        pairs,
-        t,
         batch,
         floor,
-        Some(span),
-        tenants,
-        out,
-    )
+        span: Some(span),
+    };
+    pc_density(gpu, counts, pairs, t, walk, tenants, out)
 }
 
-/// [`pc_pt2_transition_density`]'s body, each class's U in `span` when it
-/// is given ([`pc_pt2_transition_density_into`]).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "pc_pt2_transition_density's, the span and its tenants"
-)]
+/// [`pc_pt2_transition_density`]'s body, each class's U in `walk`'s span
+/// when it is given ([`pc_pt2_transition_density_into`]).
 #[track_caller]
 fn pc_density<H, I, S, F>(
     gpu: &GpuResources,
     counts: &Counts,
-    blocks: &impl BlockSource,
     pairs: &[Option<EnergyInputs<'_>>],
     t: &[f64],
-    batch: Batch,
-    floor: f64,
-    mut span: Option<&mut [f64]>,
-    (host, host_info, scratch, info): (&mut Option<H>, &mut Option<I>, &mut S, &mut F),
+    mut walk: Walk<'_, impl BlockSource>,
+    mut tenants: Tenants<'_, H, I, S, F>,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status
 where
@@ -272,26 +298,25 @@ where
 {
     let who = "nevpt2::pc_pt2_transition_density";
     let (ns, a, live, first) = check(who, pairs, pairs.len().isqrt(), t)?;
-    let n = counts.act;
     if let Some(m) = (0..ns).find(|&m| live[m] && pairs[m * ns + m].is_none()) {
         return Err(Error::config(format!(
             "{who}: state {m}'s own entry is omitted, and T weighs it"
         )));
     }
     let wanted = super::super::qd::pc_effective_hamiltonian_host(counts);
-    if let Some(span) = span.as_ref().filter(|s| s.len() < wanted) {
+    if let Some(span) = walk.span.as_ref().filter(|s| s.len() < wanted) {
         return Err(Error::config(format!(
             "{who}: its span is {} doubles, under the {wanted} a class's U takes",
             span.len()
         )));
     }
     let (need, pinned) = pc_scratch(counts)?;
-    let host_len = host.as_ref().map_or(0, H::len);
-    if scratch.len() < need || host_len < pinned {
+    let host_len = tenants.host.as_ref().map_or(0, H::len);
+    if tenants.scratch.len() < need || host_len < pinned {
         return Err(Error::config(format!(
             "{who}: its scratch is {} doubles and its host end {host_len}, under the {need} and \
              {pinned} it takes beside its walks",
-            scratch.len()
+            tenants.scratch.len()
         )));
     }
     let mut d = Blocks::new(counts);
@@ -299,31 +324,9 @@ where
         let Some(own) = &pairs[m * ns + m] else {
             continue;
         };
-        // ρ^M and each class's S₁ over it, read back before the walks
-        // take the scratch.
-        let mut s1s = Vec::new();
-        {
-            let (mut one, mut region) = split_at_mut(scratch, rho_len(n));
-            let of = m * ns..(m + 1) * ns;
-            rho(
-                gpu,
-                n,
-                (&a[of.clone()], &pairs[of]),
-                first.delta,
-                &mut one,
-                &mut region,
-            )?;
-            let rho_m = parts(&one, 0, n);
-            for class in CLASSES {
-                if has(class, counts) {
-                    let (dd, n1, _) = pc_shape(class, counts);
-                    s1_of(gpu, class, counts, rho_m, &mut region)?;
-                    s1s.push(read(gpu, host, &part(&region, 0, dd * n1))?);
-                } else {
-                    s1s.push(Vec::new());
-                }
-            }
-        }
+        let of = m * ns..(m + 1) * ns;
+        let (weights, row) = (&a[of.clone()], &pairs[of]);
+        let s1s = own_s1s(gpu, counts, weights, row, first.delta, &mut tenants)?;
         for (b, (class, s1)) in CLASSES.into_iter().zip(&s1s).enumerate() {
             if !has(class, counts) {
                 continue;
@@ -351,21 +354,56 @@ where
                 gpu,
                 class,
                 counts,
-                blocks,
+                walk.blocks,
                 own,
-                batch,
-                floor,
-                span.as_deref_mut(),
-                host,
-                host_info,
-                scratch,
-                info,
+                walk.batch,
+                walk.floor,
+                walk.span.as_deref_mut(),
+                tenants.host,
+                tenants.host_info,
+                tenants.scratch,
+                tenants.info,
                 &mut each,
             )
             .map_err(|e| e.with_context(format!("{who}: state {m}")))?;
         }
     }
-    d.assemble(gpu, counts, host, out)
+    d.assemble(gpu, counts, tenants.host, out)
+}
+
+/// Returns each class's S₁ over one state's ρ, built on gpu0 from its
+/// `weights` and its `row` of the pairs and read back before the walks
+/// take the scratch; empty for a class with no block.
+#[track_caller]
+fn own_s1s<H, I, S, F>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    weights: &[f64],
+    row: &[Option<EnergyInputs<'_>>],
+    delta: Part<'_, f64>,
+    tenants: &mut Tenants<'_, H, I, S, F>,
+) -> Result<Vec<Vec<f64>>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    S: DeviceSliceMut<f64>,
+{
+    let n = counts.act;
+    // ρ^M and each class's S₁ over it, read back before the walks
+    // take the scratch.
+    let mut s1s = Vec::new();
+    let (mut one, mut region) = split_at_mut(tenants.scratch, rho_len(n));
+    rho(gpu, n, (weights, row), delta, &mut one, &mut region)?;
+    let rho_m = parts(&one, 0, n);
+    for class in CLASSES {
+        if has(class, counts) {
+            let (dd, n1, _) = pc_shape(class, counts);
+            s1_of(gpu, class, counts, rho_m, &mut region)?;
+            s1s.push(read(gpu, tenants.host, &part(&region, 0, dd * n1))?);
+        } else {
+            s1s.push(Vec::new());
+        }
+    }
+    Ok(s1s)
 }
 
 /// A PC class's S₁ over ρ's parts into the head of `region`, `d × n1`
