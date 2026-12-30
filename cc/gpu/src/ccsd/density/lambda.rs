@@ -16,7 +16,8 @@ use fb_core_gpu::device::{
 };
 
 use super::DensityPhase;
-use super::batches::Batch;
+use super::batches::{Batch, FirstOrder, Sources};
+use super::ops::{Pinned, Share};
 
 impl DensityPhase {
     /// The host ends of Λ1's shares, dealt over `n` GPUs: element `k` is
@@ -74,7 +75,10 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn run_lambda_share<S, L>(
         &self,
         share: (usize, usize),
@@ -102,16 +106,22 @@ impl DensityPhase {
             part(l1, 0, l1.len()),
             part(l2, 0, l2.len()),
         ];
-        self.densities(
-            share,
+        let share = Share {
+            k: share.0,
+            n_gpus: share.1,
             gpu,
             ring,
-            staging,
-            landing,
+        };
+        let from = Sources {
             store,
             lad,
-            Batch::Lambda(h),
+            batch: Batch::Lambda(h),
             amplitudes,
+        };
+        self.densities(
+            share,
+            Pinned { staging, landing },
+            from,
             scratch,
             None,
             tasks,
@@ -176,7 +186,10 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn run_lambda_x_share<S, L>(
         &self,
         share: (usize, usize),
@@ -205,13 +218,29 @@ impl DensityPhase {
             part(l1, 0, l1.len()),
             part(l2, 0, l2.len()),
         ];
-        let batch = Batch::Tangent {
+        let share = Share {
+            k: share.0,
+            n_gpus: share.1,
+            gpu,
+            ring,
+        };
+        let batch = Batch::Tangent(FirstOrder {
             rows: first,
             lad_x: lad.1,
             h_x,
+        });
+        let from = Sources {
+            store,
+            lad: lad.0,
+            batch,
+            amplitudes,
         };
         self.densities(
-            share, gpu, ring, staging, landing, store, lad.0, batch, amplitudes, scratch, None,
+            share,
+            Pinned { staging, landing },
+            from,
+            scratch,
+            None,
             tasks,
         )
     }
@@ -273,7 +302,10 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn run_lambda_t_share<S, L>(
         &self,
         share: (usize, usize),

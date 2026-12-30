@@ -18,20 +18,24 @@ use fb_core_gpu::scope;
 use fb_recipes::einsum::Block;
 
 use super::DensityPhase;
-use super::ops::{At, L2, Op, T2, download, exec, scratch_len, slot};
+use super::ops::{At, L2, Op, Pinned, Share, Span, T2, download, exec, scratch_len, slot};
+
+/// One term of the ladder's share: a host `B̃_vv` and the device `t2` its M
+/// contracts.
+#[derive(Clone, Copy)]
+struct Term<'a> {
+    b_vv: &'a [f64],
+    t2: Part<'a, f64>,
+}
 
 impl DensityPhase {
-    /// The ladder's two contractions at row blocks `a` and `b` virtuals
-    /// wide, `B̃_vv`'s block B at `b_at` of slot 0: `M` into slot 1, and its
+    /// The ladder's two contractions at row blocks `rows` and `cols` of
+    /// virtuals, `B̃_vv`'s block B at `b_at` of slot 0: `M` into slot 1, and its
     /// product with the block into slot 2, written over at the rows' first
     /// product and added to after it.
-    fn ladder_ops(
-        &self,
-        (a0, wa): (usize, usize),
-        (b0, wb): (usize, usize),
-        b_at: usize,
-        first: bool,
-    ) -> [Op; 2] {
+    fn ladder_ops(&self, rows: Span, cols: Span, b_at: usize, first: bool) -> [Op; 2] {
+        let (a0, wa) = (rows.first, rows.count);
+        let (b0, wb) = (cols.first, cols.count);
         let (q, o, v) = (self.n_aux, self.n_act, self.n_vir);
         let beta = if first { 0.0 } else { 1.0 };
         [
@@ -63,7 +67,8 @@ impl DensityPhase {
     pub(super) fn ladder_len(&self, w: usize, resident: bool) -> usize {
         let (q, v) = (self.n_aux, self.n_vir);
         let b_len = if resident { q * v * v } else { q * v * w };
-        let ops = self.ladder_ops((0, w), (0, w), 0, true);
+        let block = Span { first: 0, count: w };
+        let ops = self.ladder_ops(block, block, 0, true);
         let Some(scratch) = scratch_len(&ops) else {
             return usize::MAX;
         };
@@ -86,7 +91,7 @@ impl DensityPhase {
     #[must_use]
     pub fn deal_ladder<'a>(&self, n: usize, lad: &'a mut [f64]) -> Vec<Vec<&'a mut [f64]>> {
         let run = self.n_vir * self.n_aux;
-        Self::deal_by(n, lad, self.row_blocks().map(|(_, w)| w * run))
+        Self::deal_by(n, lad, self.row_blocks().map(|block| block.count * run))
     }
 
     /// Enqueue one GPU's share of the ladder's part on `gpu`'s stream and
@@ -127,7 +132,10 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn run_ladder_share<S, L>(
         &self,
         share: (usize, usize),
@@ -145,13 +153,20 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let terms = [(b_vv, part(t2, 0, t2.len()))];
+        let terms = [Term {
+            b_vv,
+            t2: part(t2, 0, t2.len()),
+        }];
         let l2 = part(l2, 0, l2.len());
-        self.ladder_terms(
-            share,
+        let share = Share {
+            k: share.0,
+            n_gpus: share.1,
             gpu,
             ring,
-            (staging, landing),
+        };
+        self.ladder_terms(
+            share,
+            Pinned { staging, landing },
             &terms,
             l2,
             scratch,
@@ -201,7 +216,10 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn run_ladder_x_share<S, L>(
         &self,
         share: (usize, usize),
@@ -220,15 +238,24 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let second = (b_vv_x, part(t2, 0, t2.len()));
+        let second = Term {
+            b_vv: b_vv_x,
+            t2: part(t2, 0, t2.len()),
+        };
         let l2 = part(l2, 0, l2.len());
-        let buffers = (staging, landing);
+        let buffers = Pinned { staging, landing };
+        let share = Share {
+            k: share.0,
+            n_gpus: share.1,
+            gpu,
+            ring,
+        };
         match tangent {
-            Some(first) => {
-                let terms = [first, second];
-                self.ladder_terms(share, gpu, ring, buffers, &terms, l2, scratch, tasks)
+            Some((b_vv, t2)) => {
+                let terms = [Term { b_vv, t2 }, second];
+                self.ladder_terms(share, buffers, &terms, l2, scratch, tasks)
             }
-            None => self.ladder_terms(share, gpu, ring, buffers, &[second], l2, scratch, tasks),
+            None => self.ladder_terms(share, buffers, &[second], l2, scratch, tasks),
         }
     }
 
@@ -236,14 +263,11 @@ impl DensityPhase {
     /// `t2` its M contracts: each row block's sum of every term's products
     /// in order. `B̃_vv` is held whole only for one term in the resident
     /// regime, and streamed a block at a time otherwise.
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
     fn ladder_terms<S, L>(
         &self,
-        (k, n_gpus): (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        (staging, landing): (S, L),
-        terms: &[(&[f64], Part<'_, f64>)],
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
+        terms: &[Term<'_>],
         l2: Part<'_, f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
@@ -252,6 +276,13 @@ impl DensityPhase {
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
+        let Share {
+            k,
+            n_gpus,
+            gpu,
+            ring,
+        } = share;
+        let Pinned { staging, landing } = pinned;
         let (q, v, w) = (self.n_aux, self.n_vir, self.width);
         if tasks.is_empty() {
             return Ok((staging, landing));
@@ -272,10 +303,10 @@ impl DensityPhase {
             .enumerate()
             .filter(|(p, _)| p % n_gpus == k);
         for (at, (_, rows)) in mine.enumerate() {
-            for (term, &(b_vv, t2)) in terms.iter().enumerate() {
+            for (term, &Term { b_vv, t2 }) in terms.iter().enumerate() {
                 let inputs = [part(&t2, 0, 0), t2, part(&l2, 0, 0), l2];
                 for cols in self.row_blocks() {
-                    let (b0, wb) = cols;
+                    let (b0, wb) = (cols.first, cols.count);
                     let stage = scope!(trace, "rows");
                     if resident && !up {
                         // B_vv whole, a block at a time through the staging,
