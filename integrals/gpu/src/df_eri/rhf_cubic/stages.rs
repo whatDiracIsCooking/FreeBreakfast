@@ -20,7 +20,7 @@ use fb_integrals_host::df_metric_hessian::{metric_first_gather, metric_second_in
 use super::{Call, GPU0, Host, Orders, Pair, Sizes, Tenants, Way};
 #[cfg(doc)]
 use crate::df_eri::EriManager;
-use crate::df_eri::{CubicInto, ResidentScratch, Store};
+use crate::df_eri::{Bases, CubicInto, ResidentScratch, Store};
 use crate::stride;
 
 /// `U^z_o`, every row p and occupied column i, into `into`, `n × o`
@@ -233,7 +233,7 @@ impl Call<'_> {
         let third = scope!(info, "E3's fit part");
         self.eri.cubic(
             self.dims,
-            (self.basis, self.aux),
+            Bases::new(self.basis, self.aux),
             held,
             records,
             &[(&h.d[..], self.density)],

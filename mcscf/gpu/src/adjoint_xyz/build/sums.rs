@@ -5,7 +5,7 @@ use fb_core::error_handling::Status;
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{GpuResources, LEFT, LOWER, NON_UNIT, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{CubicInto, Store, sum_splits};
+use fb_integrals::df_eri::{Bases, CubicInto, Store, sum_splits};
 use fb_integrals_host::df_metric_hessian::metric_second_into;
 use fb_integrals_host::s_overlap_hessian::overlap_hessian;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
@@ -242,7 +242,7 @@ impl<'a> Tenants<'a> {
         zero.fill(0.0);
         manager.cubic(
             dims,
-            bases,
+            Bases::new(bases.0, bases.1),
             held,
             cubic,
             &[(&*zero, part(&ao_dev, 0, n2))],

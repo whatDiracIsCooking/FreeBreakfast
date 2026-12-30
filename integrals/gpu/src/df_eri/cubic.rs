@@ -9,7 +9,6 @@
 use std::ops::Range;
 
 use contracts::debug_requires;
-use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, lt};
 use fb_core_gpu::budget::{DeviceScratch, Lease, LockId, ManagerId, PinnedScratch, Span};
@@ -26,6 +25,7 @@ use super::gradient::{
 use super::layout::{ScratchLayout, scratch_layout_past, share};
 use super::manager::GpuState;
 use super::{EriDims, EriManager, GPU0};
+use crate::df_eri::gradient::Bases;
 use crate::records::BraRecords;
 
 /// Where the cubic's explicit pass ([`EriManager::cubic`]) leaves its
@@ -109,20 +109,20 @@ impl<'s> OnGpu<'s> {
     /// regions of `g` past `past`, at `pairs` Coulomb pairs.
     fn carve(
         d: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         threshold: f64,
         gpu: &GpuResources,
         (scratch, past): (&'s Lease<'_>, (usize, usize)),
         pairs: usize,
     ) -> Result<Self> {
         let g = gpu.gpu();
-        let sl = cubic_scratch(d, bases.0.natoms() as usize, pairs, past);
+        let sl = cubic_scratch(d, bases.basis.natoms() as usize, pairs, past);
         let GpuRecords {
             bra,
             aux_dev,
             aux_rec,
             aux_sph,
-        } = records(d, bases.into(), threshold, gpu, scratch, sl.base)?;
+        } = records(d, bases, threshold, gpu, scratch, sl.base)?;
         Ok(OnGpu {
             bra,
             aux_dev,
@@ -327,16 +327,16 @@ impl EriManager {
         "the store is n_aux × n_occ × k"
     )]
     #[debug_requires(
-        eq!(into.three_center.len(), Kernel::Cubic.len(bases.0.natoms() as usize))
+        eq!(into.three_center.len(), Kernel::Cubic.len(bases.basis.natoms() as usize))
             && into.exchange.as_ref().is_none_or(|t| {
-                t.len() == Kernel::Cubic.len(bases.0.natoms() as usize)
+                t.len() == Kernel::Cubic.len(bases.basis.natoms() as usize)
             })
             && into.hessian.as_ref().is_none_or(|h| {
-                h.len() == Kernel::Hessian.len(bases.0.natoms() as usize)
+                h.len() == Kernel::Hessian.len(bases.basis.natoms() as usize)
             }),
         "each term is (3 n_atom)³, the Hessian 3 n_atom × 3 n_atom"
     )]
-    #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[debug_requires(lt!(0, bases.basis.natoms()), "a molecule of at least one atom")]
     #[track_caller]
     #[expect(
         clippy::too_many_lines,
@@ -345,7 +345,7 @@ impl EriManager {
     pub fn cubic(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         coulomb: &[CoulombPair<'_>],
@@ -364,7 +364,7 @@ impl EriManager {
             left: left.len() / d.n_ao,
             right: right.len() / d.n_ao,
         };
-        let n_atom = bases.0.natoms() as usize;
+        let n_atom = bases.basis.natoms() as usize;
         let (tl, hl) = (Kernel::Cubic.len(n_atom), Kernel::Hessian.len(n_atom));
         let mut state = self
             .state
@@ -401,7 +401,7 @@ impl EriManager {
             n_gpus,
         };
         let (bra0, split) = (&ons[GPU0].bra, into.exchange.is_some());
-        let Some(p) = self.plan(d, bases.into(), bra0, one, Space::of(st0), split) else {
+        let Some(p) = self.plan(d, bases, bra0, one, Space::of(st0), split) else {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no cubic batch of one aux shell fits the ERI buffer; raise it",
             ));

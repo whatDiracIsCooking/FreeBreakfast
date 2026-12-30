@@ -31,7 +31,9 @@ use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{GpuResources, LEFT, LOWER, NON_UNIT, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{CoulombPair, CubicInto, EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{
+    Bases, CoulombPair, CubicInto, EriDims, EriManager, ResidentScratch, Store,
+};
 use fb_integrals_host::df_metric_cubic::metric_cubic_into;
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::t_kinetic_cubic::kinetic_cubic_into;
@@ -90,7 +92,7 @@ pub fn build(
 ) -> Status {
     manager.cubic(
         dims,
-        bases,
+        Bases::new(bases.0, bases.1),
         held,
         scratch,
         coulomb,
