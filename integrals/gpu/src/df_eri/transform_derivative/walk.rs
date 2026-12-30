@@ -143,15 +143,20 @@ pub(in crate::df_eri) fn w_block(
             let rows_x = nb * n * (ma.start - r0 + n_row * k);
             for c0 in (0..nb).step_by(chunk) {
                 let at = (3 * (a - run.start) + k) * blk + p0 + c0;
-                w_rows(
-                    gpu,
-                    (n, q, (chunk.min(nb - c0), nb), n_left, n_right),
-                    (&part(x, rows_x + c0, nb * n * ma.len() - c0), ma.clone()),
-                    (left, right),
-                    g,
+                let w = Rows {
+                    n,
+                    q,
+                    nb: chunk.min(nb - c0),
+                    ld: nb,
+                    n_left,
+                    n_right,
+                    xr: part(x, rows_x + c0, nb * n * ma.len() - c0),
+                    rows: ma.clone(),
+                    left,
+                    right,
                     alpha,
-                    &mut part_mut(slab, at, cols - at),
-                )?;
+                };
+                w_rows(gpu, &w, g, &mut part_mut(slab, at, cols - at))?;
             }
         }
     }
@@ -173,140 +178,205 @@ pub(in crate::df_eri) fn w_block(
 /// `Σ_n Z_q L_np`, `g` holding Y then Z. G and Z are one gemm at
 /// `P + nb (n + n_ao j)` when `ld` is `nb`, else a batch over the orbitals
 /// n at `P + nb (j + cols n)`, each C apart from the next.
-#[expect(clippy::too_many_lines, reason = "the two orders, gemm by gemm")]
 fn w_rows(
     gpu: &GpuResources,
-    (n, q, (nb, ld), n_left, n_right): (usize, usize, (usize, usize), usize, usize),
-    (xr, rows): (&Part<'_, f64>, Range<usize>),
-    (left, right): (&Part<'_, f64>, &Part<'_, f64>),
+    w: &Rows<'_>,
     g: &mut DeviceTenant<f64>,
-    alpha: f64,
     into: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let (m0, w) = (rows.start, rows.len());
-    let (ni, qi, nbi, ldi, li, ri, wi) = (
-        blas_extent("n", n)?,
-        blas_extent("q", q)?,
-        blas_extent("nb", nb)?,
-        blas_extent("ld", ld)?,
-        blas_extent("n_left", n_left)?,
-        blas_extent("n_right", n_right)?,
-        blas_extent("w", w)?,
-    );
-    let (lm, rm) = (
-        part(left, m0, n * n_left - m0),
-        part(right, m0, n * n_right - m0),
-    );
-    let out_stride = i64::from(qi) * i64::from(ri);
-    // X's rows (P, n) against a block's rows m, into g for the block's
-    // `cols` columns j: one gemm over X's rows whole, at P + nb (n + n_ao
-    // j), or, when the functions are a run of X's, a batch over n at
-    // P + nb (j + cols n), whose Cs do not interleave. Hands back the
-    // result's stride over n and its offset a column j.
-    let rows_gemm = |block: &Part<'_, f64>, cols: i32, g: &mut DeviceTenant<f64>| {
-        if ld == nb {
-            let nbi_ni = blas_extent("nb * n", nb * n)?;
-            gpu.gemm(
-                OP_N, OP_N, nbi_ni, cols, wi, 1.0, xr, nbi_ni, block, ni, 0.0, g, nbi_ni,
-            )
-            .map(|()| (nbi, nb * n))
-        } else {
-            gpu.gemm_strided_batched(
-                OP_N,
-                OP_N,
-                nbi,
-                cols,
-                wi,
-                1.0,
-                xr,
-                blas_extent("ld * n", ld * n)?,
-                i64::from(ldi),
-                block,
-                ni,
-                0,
-                0.0,
-                g,
-                nbi,
-                i64::from(nbi) * i64::from(cols),
-                ni,
-            )
-            .and_then(|()| {
-                let ld = nbi.checked_mul(cols).ok_or_else(|| {
-                    Error::unsupported(format!(
-                        "{nb} rows of {cols} columns are past the BLAS's 32-bit dispatch"
-                    ))
-                })?;
-                Ok((ld, nb))
-            })
-        }
+    let (n, m0) = (w.n, w.rows.start);
+    let e = Extents {
+        ni: blas_extent("n", n)?,
+        qi: blas_extent("q", w.q)?,
+        nbi: blas_extent("nb", w.nb)?,
+        ldi: blas_extent("ld", w.ld)?,
+        li: blas_extent("n_left", w.n_left)?,
+        ri: blas_extent("n_right", w.n_right)?,
+        wi: blas_extent("w", w.rows.len())?,
+        lm: part(w.left, m0, n * w.n_left - m0),
+        rm: part(w.right, m0, n * w.n_right - m0),
     };
-    if n_right < n_left {
-        // The narrower block first, each half's second gemm a right
-        // orbital q, its columns of the block interleaving. Y at
-        // P + nb (q + n_right m), a row m's X_m (nb × n_ao) against R, then
-        // each Y_q (nb × w) against L's rows.
-        let ny = nb * n_right * w;
+    if w.n_right < w.n_left {
+        right_first(gpu, w, &e, g, into)
+    } else {
+        left_first(gpu, w, &e, g, into)
+    }
+}
+
+/// One W's operands: the extents `n_ao = n`, `n_aux = q`, the `nb`
+/// functions taken of the block's `ld` and the two blocks' widths; `xr`,
+/// one component of X on the orbital `rows`; the two blocks of orbitals;
+/// and W's sign `alpha`.
+struct Rows<'a> {
+    n: usize,
+    q: usize,
+    nb: usize,
+    ld: usize,
+    n_left: usize,
+    n_right: usize,
+    xr: Part<'a, f64>,
+    rows: Range<usize>,
+    left: &'a Part<'a, f64>,
+    right: &'a Part<'a, f64>,
+    alpha: f64,
+}
+
+/// The BLAS forms of a W's extents (`wi` the rows' count), and the two
+/// blocks from the rows' first, `lm` and `rm`.
+struct Extents<'a> {
+    ni: i32,
+    qi: i32,
+    nbi: i32,
+    ldi: i32,
+    li: i32,
+    ri: i32,
+    wi: i32,
+    lm: Part<'a, f64>,
+    rm: Part<'a, f64>,
+}
+
+/// X's rows (P, n) against `block`'s rows m, into `g` for the block's
+/// `cols` columns j: one gemm over X's rows whole, at P + nb (n + n_ao
+/// j), or, when the functions are a run of X's, a batch over n at
+/// P + nb (j + cols n), whose Cs do not interleave. Hands back the
+/// result's stride over n and its offset a column j.
+fn rows_gemm(
+    gpu: &GpuResources,
+    w: &Rows<'_>,
+    e: &Extents<'_>,
+    block: &Part<'_, f64>,
+    cols: i32,
+    g: &mut DeviceTenant<f64>,
+) -> Result<(i32, usize), Error> {
+    let (n, nb, ld, xr) = (w.n, w.nb, w.ld, &w.xr);
+    let (ni, nbi, wi) = (e.ni, e.nbi, e.wi);
+    if ld == nb {
+        let nbi_ni = blas_extent("nb * n", nb * n)?;
+        gpu.gemm(
+            OP_N, OP_N, nbi_ni, cols, wi, 1.0, xr, nbi_ni, block, ni, 0.0, g, nbi_ni,
+        )
+        .map(|()| (nbi, nb * n))
+    } else {
         gpu.gemm_strided_batched(
             OP_N,
             OP_N,
             nbi,
-            ri,
-            ni,
+            cols,
+            wi,
             1.0,
             xr,
-            ldi,
-            i64::from(ldi) * i64::from(ni),
-            right,
+            blas_extent("ld * n", ld * n)?,
+            i64::from(e.ldi),
+            block,
             ni,
             0,
             0.0,
             g,
             nbi,
-            i64::from(nbi) * i64::from(ri),
-            wi,
-        )?;
-        for qr in 0..n_right {
-            let qi_ri = blas_extent("q * n_right", q * n_right)?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                nbi,
-                li,
-                wi,
-                alpha,
-                &part(g, nb * qr, ny - nb * qr),
-                blas_extent("nb * n_right", nb * n_right)?,
-                &lm,
-                ni,
-                1.0,
-                &mut part_mut(into, q * qr, into.len() - q * qr),
-                qi_ri,
-            )?;
-        }
-        // Z, X's rows against R's rows, then each Z_q (nb × n_ao) against L.
-        let nz = nb * n * n_right;
-        let (ldz, at_q) = rows_gemm(&rm, ri, g)?;
-        for qr in 0..n_right {
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                nbi,
-                li,
-                ni,
-                alpha,
-                &part(g, at_q * qr, nz - at_q * qr),
-                ldz,
-                left,
-                ni,
-                1.0,
-                &mut part_mut(into, q * qr, into.len() - q * qr),
-                blas_extent("q * n_right", q * n_right)?,
-            )?;
-        }
-        return Ok(());
+            i64::from(nbi) * i64::from(cols),
+            ni,
+        )
+        .and_then(|()| {
+            let ld = nbi.checked_mul(cols).ok_or_else(|| {
+                Error::unsupported(format!(
+                    "{nb} rows of {cols} columns are past the BLAS's 32-bit dispatch"
+                ))
+            })?;
+            Ok((ld, nb))
+        })
     }
+}
+
+/// [`w_rows`] with the right block the narrower, taken first: each half's
+/// second gemm a right orbital q, its columns of the block interleaving.
+fn right_first(
+    gpu: &GpuResources,
+    w: &Rows<'_>,
+    e: &Extents<'_>,
+    g: &mut DeviceTenant<f64>,
+    into: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (n, q, nb, n_right) = (w.n, w.q, w.nb, w.n_right);
+    let (ni, nbi, ldi, li, ri, wi) = (e.ni, e.nbi, e.ldi, e.li, e.ri, e.wi);
+    let (xr, alpha, rows) = (&w.xr, w.alpha, w.rows.len());
+    // Y at P + nb (q + n_right m), a row m's X_m (nb × n_ao) against R, then
+    // each Y_q (nb × w) against L's rows.
+    let ny = nb * n_right * rows;
+    gpu.gemm_strided_batched(
+        OP_N,
+        OP_N,
+        nbi,
+        ri,
+        ni,
+        1.0,
+        xr,
+        ldi,
+        i64::from(ldi) * i64::from(ni),
+        w.right,
+        ni,
+        0,
+        0.0,
+        g,
+        nbi,
+        i64::from(nbi) * i64::from(ri),
+        wi,
+    )?;
+    for qr in 0..n_right {
+        let qi_ri = blas_extent("q * n_right", q * n_right)?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            nbi,
+            li,
+            wi,
+            alpha,
+            &part(g, nb * qr, ny - nb * qr),
+            blas_extent("nb * n_right", nb * n_right)?,
+            &e.lm,
+            ni,
+            1.0,
+            &mut part_mut(into, q * qr, into.len() - q * qr),
+            qi_ri,
+        )?;
+    }
+    // Z, X's rows against R's rows, then each Z_q (nb × n_ao) against L.
+    let nz = nb * n * n_right;
+    let (ldz, at_q) = rows_gemm(gpu, w, e, &e.rm, ri, g)?;
+    for qr in 0..n_right {
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            nbi,
+            li,
+            ni,
+            alpha,
+            &part(g, at_q * qr, nz - at_q * qr),
+            ldz,
+            w.left,
+            ni,
+            1.0,
+            &mut part_mut(into, q * qr, into.len() - q * qr),
+            blas_extent("q * n_right", q * n_right)?,
+        )?;
+    }
+    Ok(())
+}
+
+/// [`w_rows`] with the left block taken first: each half's second gemm a
+/// left orbital p.
+fn left_first(
+    gpu: &GpuResources,
+    w: &Rows<'_>,
+    e: &Extents<'_>,
+    g: &mut DeviceTenant<f64>,
+    into: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (n, nb, n_left) = (w.n, w.nb, w.n_left);
+    let (ni, qi, nbi, ldi, li, ri, wi) = (e.ni, e.qi, e.nbi, e.ldi, e.li, e.ri, e.wi);
+    let (xr, alpha, rows) = (&w.xr, w.alpha, w.rows.len());
+    let out_stride = i64::from(qi) * i64::from(ri);
     // G, then each p's G_p (nb × n_ao) against R.
-    let (ldg, at_p) = rows_gemm(&lm, li, g)?;
+    let (ldg, at_p) = rows_gemm(gpu, w, e, &e.lm, li, g)?;
     gpu.gemm_strided_batched(
         OP_N,
         OP_N,
@@ -317,7 +387,7 @@ fn w_rows(
         &part(g, 0, nb * n * n_left),
         ldg,
         stride("at_p", at_p)?,
-        right,
+        w.right,
         ni,
         0,
         1.0,
@@ -338,7 +408,7 @@ fn w_rows(
         xr,
         ldi,
         i64::from(ldi) * i64::from(ni),
-        left,
+        w.left,
         ni,
         0,
         0.0,
@@ -354,10 +424,10 @@ fn w_rows(
         ri,
         wi,
         alpha,
-        &part(g, 0, nb * n_left * w),
+        &part(g, 0, nb * n_left * rows),
         blas_extent("nb * n_left", nb * n_left)?,
         i64::from(nbi),
-        &rm,
+        &e.rm,
         ni,
         0,
         1.0,
