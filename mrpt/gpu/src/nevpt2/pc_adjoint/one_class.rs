@@ -39,7 +39,7 @@ use fb_core_gpu::device::{
 };
 
 use super::held::{Held, HeldField, HeldPool, Pooled, Report, Rows, matrices_len};
-use super::walk_back::walk_back;
+use super::walk_back::{Fixed, Kept, Of, Out, Room, walk_back};
 use crate::class::{Batch, Class};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
 use crate::intermediates::{Intermediate, make};
@@ -457,24 +457,30 @@ where
         bras: &bras,
     };
     let mut lambda = lambda;
-    let (own, mut couplings, held) = walk_back(
-        gpu,
+    let of = Of {
         class,
         counts,
         blocks,
-        &ket,
-        (batch, floor),
-        held,
-        rows,
-        std::slice::from_mut(bars),
-        (pair_bars, plen),
-        std::slice::from_mut(&mut lambda),
-        (host, host_info),
-        (keep, report),
+        ket: &ket,
+        batch,
+        floor,
+    };
+    let out = Out {
+        bars: std::slice::from_mut(bars),
+        pair_bars,
+        plen,
+        lambdas: std::slice::from_mut(&mut lambda),
+    };
+    let room = Room {
+        host,
+        host_info,
         scratch,
         info,
-    )?;
-    Ok((own, couplings.swap_remove(0), held))
+    };
+    let fixed = held.map(|(held, mats)| Fixed { held, mats });
+    let keep = Kept { keep, rep: report };
+    let mut back = walk_back(gpu, &of, fixed, rows, out, keep, room)?;
+    Ok((back.own, back.couplings.swap_remove(0), back.held))
 }
 
 /// A class with no perturber, or Sijrs's walk but its energy.
@@ -574,22 +580,30 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
     L: LambdaTarget,
 {
-    let (own, couplings, _) = walk_back(
-        gpu,
+    let of = Of {
         class,
         counts,
         blocks,
         ket,
-        (batch, floor),
-        None::<(&Held, _)>,
-        None,
+        batch,
+        floor,
+    };
+    let out = Out {
         bars,
-        (pair_bars, plen),
+        pair_bars,
+        plen,
         lambdas,
-        (host, host_info),
-        (None, false),
+    };
+    let room = Room {
+        host,
+        host_info,
         scratch,
         info,
-    )?;
-    Ok((own, couplings))
+    };
+    let keep = Kept {
+        keep: None,
+        rep: false,
+    };
+    let back = walk_back(gpu, &of, None::<Fixed<'_, Vec<f64>>>, None, out, keep, room)?;
+    Ok((back.own, back.couplings))
 }
