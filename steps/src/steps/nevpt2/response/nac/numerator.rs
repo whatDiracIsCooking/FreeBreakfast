@@ -21,7 +21,8 @@ use fb_mrpt::nevpt2::lagrangian::{QdLagrangian, Tenants};
 use fb_mrpt::nevpt2::nac::pair;
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
-pub(in crate::steps::nevpt2) use super::super::qd::seeds::LambdaEnd;
+pub(in crate::steps::nevpt2) use super::super::qd::roles::LambdaEnd;
+use super::super::qd::roles::{Ci, Ends, Reference, Seed, Solve, Walk, Walked};
 
 /// What [`numerator`] answers: h_PQ's Lagrangian with its Θ (the rotating
 /// pairs') and ζ (every pair r < s).
@@ -55,7 +56,7 @@ pub(in crate::steps::nevpt2) struct Numerator {
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]
-pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
+pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x, 'l>(
     (states, (eigenvalues, eigenvectors)): ((usize, usize), (&[f64], &[f64])),
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
@@ -76,14 +77,14 @@ pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
     dynamic: Option<&Dynamic<'_>>,
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     (h_bar, lambda, x): (
-        &mut DeviceScratch<'_, f64>,
+        &mut DeviceScratch<'l, f64>,
         impl Into<LambdaEnd<'x, 'y>>,
-        &mut DeviceScratch<'_, f64>,
+        &mut DeviceScratch<'l, f64>,
     ),
     (zc, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
     (host_info, info, perturbers): (
-        &mut Option<PinnedScratch<'_, i32>>,
-        &mut DeviceScratch<'_, i32>,
+        &mut Option<PinnedScratch<'l, i32>>,
+        &mut DeviceScratch<'l, i32>,
         &mut [f64],
     ),
 ) -> Result<Numerator> {
@@ -128,7 +129,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
     clippy::type_complexity,
     reason = "the point's fields, as the Lagrangian takes them"
 )]
-pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
+pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x, 'l>(
     (states, (eigenvalues, eigenvectors)): ((usize, usize), (&[f64], &[f64])),
     lagrange: &mut Tenants<'a>,
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
@@ -149,14 +150,14 @@ pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
     dynamic: Option<&Dynamic<'_>>,
     (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
     (h_bar, lambda, x): (
-        &mut DeviceScratch<'_, f64>,
+        &mut DeviceScratch<'l, f64>,
         impl Into<LambdaEnd<'x, 'y>>,
-        &mut DeviceScratch<'_, f64>,
+        &mut DeviceScratch<'l, f64>,
     ),
     (zc, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
     (host_info, info, perturbers): (
-        &mut Option<PinnedScratch<'_, i32>>,
-        &mut DeviceScratch<'_, i32>,
+        &mut Option<PinnedScratch<'l, i32>>,
+        &mut DeviceScratch<'l, i32>,
         &mut [f64],
     ),
     (walked, fold, start): (
@@ -172,24 +173,56 @@ pub(super) fn seeded<'a: 'r, 'r, 'b, 'x, 'y: 'x>(
     let (mut theta, mut zeta) = (zeros(rotating), zeros(n * (n - 1) / 2));
     let solve_to = fold.map_or(pq.tolerance(tolerance), |(_, _, t)| t);
     let numerator = scope!(info, "h_PQ lagrangian");
+    let ci = Ci {
+        strings,
+        vectors,
+        parity,
+    };
     let got = super::super::uniform::lagrangian(
-        uniform,
         lagrange,
-        (manager, at),
         held,
-        (c, h, integrals.0, integrals.1.into()),
-        (strings, (vectors, parity)),
-        (weights, energies, &pq.w),
-        (pc, counts, &mut *host_info, &mut *info, &mut *perturbers),
-        (&mut *relaxed, diagonal, solve_to),
-        (h_bar, lambda.into(), x),
-        (zc, z_o, z_c, &mut theta, &mut zeta),
-        dynamic,
-        (
-            walked.map(|walked| (1, walked)),
-            fold.map(|(e, s, _)| (e, s)),
+        Reference {
+            manager,
+            dims: at.0,
+            basis: at.1,
+            c,
+            h,
+            h_mo: integrals.0,
+            b: integrals.1.into(),
+            ci,
+            weights,
+            energies,
+        },
+        Walk {
+            pc,
+            counts,
+            uniform,
+            host_info,
+            info,
+            perturbers,
+        },
+        Solve {
+            relaxed,
+            diagonal,
+            tolerance: solve_to,
             start,
-        ),
+            dynamic,
+        },
+        Ends {
+            h_bar,
+            lambda: lambda.into(),
+            x,
+            zc,
+            z_o,
+            z_c,
+        },
+        Seed {
+            w: &pq.w,
+            theta: &mut theta,
+            zeta: &mut zeta,
+            walked: walked.map(|answer| Walked { place: 1, answer }),
+            extra: fold.map(|(e, s, _)| (e, s)),
+        },
     )?;
     drop(numerator);
     Ok(Numerator { got, theta, zeta })

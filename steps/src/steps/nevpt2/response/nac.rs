@@ -26,7 +26,9 @@ use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 use super::coupling::CouplingReport;
 use super::dynamic::Weighted;
 use super::output::Nevpt2ResponseOutput;
-use super::qd::{multipliers, set};
+use super::qd::roles::{Ci, Walk};
+use super::qd::{Reported, multipliers, set};
+use super::uniform::Forward;
 use super::walks::{Elements, qd_forward};
 use crate::bus::Config;
 use crate::steps::GPU0;
@@ -134,14 +136,11 @@ impl Spans {
 /// combinations' and the dynamic weights'; a copy's or a read's failure.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the Lagrangian's call, the point, the walk and its ends"
-)]
-#[expect(
     clippy::type_complexity,
-    reason = "the point's fields, as the Lagrangian takes them"
+    reason = "its callers are outside this file group"
 )]
 #[expect(clippy::too_many_lines, reason = "the solves, in order")]
-pub(super) fn solve<'a: 'r, 'r>(
+pub(super) fn solve<'a: 'r, 'r, 'l>(
     out: &mut Nevpt2ResponseOutput,
     (lagrange, (spans, scratch)): (&mut Tenants<'a>, (Spans, &Lease<'_>)),
     (manager, at): (&EriManager, (&EriDims, &BasisSet)),
@@ -176,19 +175,17 @@ pub(super) fn solve<'a: 'r, 'r>(
         f64,
         Option<(&[f64], &[f64], &[f64])>,
     ),
-    adjoint: (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    adjoint: (&mut DeviceScratch<'l, f64>, &mut DeviceScratch<'l, f64>),
     (z_o, z_c, mut end): (&mut [f64], &mut [f64], PinnedScratch<'_, f64>),
     (host_info, info, perturbers): (
-        &mut Option<PinnedScratch<'_, i32>>,
-        &mut DeviceScratch<'_, i32>,
+        &mut Option<PinnedScratch<'l, i32>>,
+        &mut DeviceScratch<'l, i32>,
         &mut [f64],
     ),
 ) -> Status {
     let mut b: BRead<'_, '_, _> = b.into();
-    let (counts, uniform) = (
-        &f.counts,
-        (!out.perturbers.is_state_specific()).then_some(f),
-    );
+    let counts = &f.counts;
+    let uniform = (!out.perturbers.is_state_specific()).then_some(f);
     let Nevpt2ResponseOutput {
         qd: Some(_),
         coupling: Some(k),
@@ -228,12 +225,29 @@ pub(super) fn solve<'a: 'r, 'r>(
         (h_mo, b.reborrow()),
         (strings, (vectors, parity)),
         weights,
-        |gpu, built, blocks, host, walk| super::uniform::density(
-            (gpu, (counts, uniform), built, blocks),
-            (strings, (vectors, parity)),
-            (pc, &pq.t),
-            (host, walk),
-            (&mut *host_info, &mut *info, &mut *perturbers),
+        |gpu, built, blocks, host, scratch| super::uniform::density(
+            Forward {
+                gpu,
+                built,
+                blocks,
+                host,
+                scratch,
+            },
+            uniform,
+            Ci {
+                strings,
+                vectors,
+                parity,
+            },
+            &pq.t,
+            Walk {
+                pc,
+                counts,
+                uniform: uniform.is_some(),
+                host_info: &mut *host_info,
+                info: &mut *info,
+                perturbers: &mut *perturbers,
+            },
             &mut d_pt2,
         )
     )?;
@@ -370,8 +384,16 @@ pub(super) fn solve<'a: 'r, 'r>(
     };
     // Beside a state's solve the step's report is the state's.
     if !solves_state {
-        let w = (&pq.w[..], weights, energies);
-        set(out, 0, &got, w, &zeta, (eigenvalues, pq.heff_gap), elements);
+        let of = Reported {
+            w: &pq.w,
+            weights,
+            energies,
+            zeta: &zeta,
+            eigenvalues,
+            heff_gap: pq.heff_gap,
+            elements,
+        };
+        set(out, 0, &got, &of);
     }
     Ok(())
 }
