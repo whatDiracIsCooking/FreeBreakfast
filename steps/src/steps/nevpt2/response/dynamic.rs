@@ -147,7 +147,7 @@ impl Roots<'_> {
     /// with it.
     #[expect(
         clippy::type_complexity,
-        reason = "the point's fields, as the calls take them"
+        reason = "its callers are outside this file group"
     )]
     pub(in crate::steps::nevpt2) fn solve(
         &mut self,
