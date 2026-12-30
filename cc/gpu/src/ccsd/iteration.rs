@@ -43,7 +43,7 @@ mod start;
 
 use buffers::sum_on_gpu0;
 pub use buffers::{Gpu0, OnGpu, Work, carve, carve_gpu0, energy_and_phi, fill_fock, home, up_at};
-pub(crate) use buffers::{b_vv, h_mo};
+pub(crate) use buffers::{UP_F_OO, UP_F_OV, UP_F_VO, UP_F_VV, UP_OO, UP_OV, UP_VO, b_vv, h_mo};
 pub use cut::{Cut, DENSITY_BATCH, Phases, RESIDUAL_BLOCK, Tenants, tenants};
 
 /// gpu0, where the update runs.

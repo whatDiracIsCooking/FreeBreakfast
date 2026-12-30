@@ -51,7 +51,7 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::solve::{FLOOR, Options, differences};
 use crate::ccsd::iteration::{Cut, everywhere, home};
-use crate::ccsd::lambda::{self, Gpu0, OnGpu, Phases, Tenants, Work};
+use crate::ccsd::lambda::{self, Gpu0, Multipliers, OnGpu, Phases, Tenants, Work};
 
 /// gpu0, where the Davidson runs and σ is summed.
 const GPU0: usize = 0;
@@ -275,13 +275,18 @@ impl<'a, 'l> Sigma<'a, 'l> {
             None => (&[], &[]),
         };
         let work = &mut *self.work;
+        let lambda = Multipliers {
+            first: false,
+            l1,
+            l2: l2_host,
+        };
         (self.turn).turn(
-            (&mut gpus, rings),
+            &mut gpus,
+            rings,
             &mut self.on,
             &mut self.zero,
             work,
-            false,
-            (l1, l2_host),
+            &lambda,
         )?;
         if let Some(h) = host {
             self.on[GPU0].h_out = Some(h);

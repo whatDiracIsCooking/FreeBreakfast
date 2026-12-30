@@ -20,11 +20,13 @@ use fb_core_gpu::{scope, turn_read};
 
 use super::GPU0;
 use super::cut::OnGpu as SigmaOnGpu;
-use super::sigma::{FirstOrder, Sigma, UP_F_OO, UP_F_OV, UP_F_VV, UP_OO, UP_OV, UP_VO};
+use super::sigma::{FirstOrder, Sigma};
 use crate::ccsd::Vv;
 use crate::ccsd::density::DensityPhase;
 use crate::ccsd::hessian::lambda;
-use crate::ccsd::iteration::{Cut, fill_fock, home, up_at};
+use crate::ccsd::iteration::{
+    Cut, UP_F_OO, UP_F_OV, UP_F_VV, UP_OO, UP_OV, UP_VO, fill_fock, home, up_at,
+};
 use crate::ccsd::ladder::LadderPhase;
 use crate::ccsd::lambda::{LambdaPhase, Share};
 use crate::ccsd::residual::ResidualPhase;
