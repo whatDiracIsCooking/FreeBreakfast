@@ -128,7 +128,7 @@ pub(super) struct Gate<'a> {
 /// own, or the caller's lent) and slab, and the gate's host end; the
 /// active-space integrals and [`fock::build`]'s
 /// scratch are the front of the Lagrangian's one scratch, lent to each
-/// [`FockAt::run`].
+/// [`FockPoint::run`].
 struct FockAt<'a> {
     matrices: [DeviceScratch<'a, f64>; 4],
     active: ActiveSpaceScratch<DeviceScratch<'a, f64>>,
@@ -291,99 +291,13 @@ impl GateSpans {
     }
 }
 
-/// The doubles of the Lagrangian's one scratch each [`FockAt::run`]
+/// The doubles of the Lagrangian's one scratch each [`FockPoint::run`]
 /// takes at `f`'s shape over `n_ao` AO functions: the active-space
 /// integrals at the moved C (`n_act²`, `n_act⁴` and two `n_mo² n_act²`)
 /// and [`fock::build`]'s scratch.
 pub(super) fn fock_at_len(f: &Functional, n_ao: usize) -> usize {
     let (m, a) = (f.n_mo(), f.counts.act);
     a * a + a.pow(4) + 2 * m * m * a * a + fock::scratch_len(n_ao, m, a)
-}
-
-impl FockAt<'_> {
-    /// The generalized Fock at the orbitals `c` and the RDMs `rdms`, into
-    /// `into` (`n_mo²`, column-major), and with `gradient_into` its orbital
-    /// gradient over the packed pairs: the active space at `c` and
-    /// [`fock::build`] over it, its integrals and the build's scratch in
-    /// the front of `room`, the Lagrangian's one scratch, idle while the
-    /// gate runs ([`fock_at_len`]).
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the manager's call, the orbitals, the RDMs, the output and the room"
-    )]
-    fn run(
-        &mut self,
-        manager: &EriManager,
-        (dims, basis): (&EriDims, &BasisSet),
-        held: &mut Held<'_>,
-        (h_ao, c, m): (Part<'_, f64>, Part<'_, f64>, usize),
-        (nc, act): (usize, usize),
-        (gamma, gamma2): (Part<'_, f64>, Part<'_, f64>),
-        (into, gradient_into): (&mut [f64], Option<&mut [f64]>),
-        room: &mut impl DeviceSliceMut<f64>,
-    ) -> Result<()> {
-        let FockAt {
-            matrices,
-            active,
-            slab,
-            end,
-        } = self;
-        let (aa, a4, ma) = (act * act, act.pow(4), m * m * act * act);
-        let (h_eff, mut rest) = split_at_mut(room, aa);
-        let (eri, mut rest) = split_at_mut(&mut rest, a4);
-        let (ppaa, mut rest) = split_at_mut(&mut rest, ma);
-        let (papa, mut rest) = split_at_mut(&mut rest, ma);
-        let scratch = &mut part_mut(&mut rest, 0, fock::scratch_len(dims.n_ao, m, act));
-        let mut out = ActiveSpaceInto {
-            h_eff,
-            eri,
-            ppaa,
-            papa,
-        };
-        let e_core = manager.active_space(
-            dims,
-            basis,
-            held,
-            (h_ao, c, m),
-            (nc, act),
-            0.0,
-            (active, &mut slab[..]),
-            &mut out,
-        )?;
-        let [inactive, active_f, generalized, gradient] = matrices;
-        let count = gradient.len();
-        let mut fock = Matrices {
-            inactive: part_mut(inactive, 0, m * m),
-            active: part_mut(active_f, 0, m * m),
-            generalized: part_mut(generalized, 0, m * m),
-            gradient: part_mut(gradient, 0, count),
-        };
-        let host = home(end, "nevpt2 gate's");
-        let (_, host) = fock::build(
-            manager,
-            (dims, basis),
-            held,
-            (h_ao, c, m),
-            (nc, act),
-            (e_core, &out),
-            (gamma, gamma2),
-            (scratch, host),
-            &mut fock,
-        )?;
-        let stream = held.gpu(GPU0).stream();
-        let host = turn_read!(stream.download(host, &part(&fock.generalized, 0, m * m))?)?;
-        into.copy_from_slice(&host[..m * m]);
-        let host = match gradient_into {
-            Some(g) => {
-                let host = turn_read!(stream.download(host, &part(&fock.gradient, 0, count))?)?;
-                g.copy_from_slice(&host[..count]);
-                host
-            }
-            None => host,
-        };
-        *end = Some(host);
-        Ok(())
-    }
 }
 
 /// The Lagrangian the gate checks over the roots: their vectors, side by
@@ -559,7 +473,7 @@ struct Rows<'r> {
 }
 
 /// What each Fock of the gate is built with: the manager's call, the point,
-/// the spaces, the Fock's tenants and the room ([`FockAt::run`]'s).
+/// the spaces, the Fock's tenants and the room ([`Self::run`]'s).
 struct FockPoint<'g, 'h, 'f, R> {
     manager: &'g EriManager,
     dims: &'g EriDims,
@@ -576,7 +490,7 @@ struct FockPoint<'g, 'h, 'f, R> {
 
 impl<R: DeviceSliceMut<f64>> FockPoint<'_, '_, '_, R> {
     /// The generalized Fock at the orbitals `c` and the RDMs `gamma` and
-    /// `gamma2`, into `into` ([`FockAt::run`], no gradient).
+    /// `gamma2`, into `into` ([`Self::run`], no gradient).
     fn fock_at(
         &mut self,
         c: Part<'_, f64>,
@@ -584,16 +498,87 @@ impl<R: DeviceSliceMut<f64>> FockPoint<'_, '_, '_, R> {
         gamma2: Part<'_, f64>,
         into: &mut [f64],
     ) -> Result<()> {
-        self.fock.run(
-            self.manager,
-            (self.dims, self.basis),
-            self.held,
-            (self.h_ao, c, self.m),
-            (self.nc, self.act),
+        self.run(c, gamma, gamma2, into, None)
+    }
+
+    /// The generalized Fock at the orbitals `c` and the RDMs `gamma` and
+    /// `gamma2`, into `into` (`n_mo²`, column-major), and with
+    /// `gradient_into` its orbital gradient over the packed pairs: the
+    /// active space at `c` and [`fock::build`] over it, its integrals and
+    /// the build's scratch in the front of the room, the Lagrangian's one
+    /// scratch, idle while the gate runs ([`fock_at_len`]).
+    fn run(
+        &mut self,
+        c: Part<'_, f64>,
+        gamma: Part<'_, f64>,
+        gamma2: Part<'_, f64>,
+        into: &mut [f64],
+        gradient_into: Option<&mut [f64]>,
+    ) -> Result<()> {
+        let (manager, dims, basis, h_ao) = (self.manager, self.dims, self.basis, self.h_ao);
+        let (m, nc, act) = (self.m, self.nc, self.act);
+        let (held, room) = (&mut *self.held, &mut *self.room);
+        let FockAt {
+            matrices,
+            active,
+            slab,
+            end,
+        } = &mut *self.fock;
+        let (aa, a4, ma) = (act * act, act.pow(4), m * m * act * act);
+        let (h_eff, mut rest) = split_at_mut(room, aa);
+        let (eri, mut rest) = split_at_mut(&mut rest, a4);
+        let (ppaa, mut rest) = split_at_mut(&mut rest, ma);
+        let (papa, mut rest) = split_at_mut(&mut rest, ma);
+        let scratch = &mut part_mut(&mut rest, 0, fock::scratch_len(dims.n_ao, m, act));
+        let mut out = ActiveSpaceInto {
+            h_eff,
+            eri,
+            ppaa,
+            papa,
+        };
+        let e_core = manager.active_space(
+            dims,
+            basis,
+            held,
+            (h_ao, c, m),
+            (nc, act),
+            0.0,
+            (active, &mut slab[..]),
+            &mut out,
+        )?;
+        let [inactive, active_f, generalized, gradient] = matrices;
+        let count = gradient.len();
+        let mut fock = Matrices {
+            inactive: part_mut(inactive, 0, m * m),
+            active: part_mut(active_f, 0, m * m),
+            generalized: part_mut(generalized, 0, m * m),
+            gradient: part_mut(gradient, 0, count),
+        };
+        let host = home(end, "nevpt2 gate's");
+        let (_, host) = fock::build(
+            manager,
+            (dims, basis),
+            held,
+            (h_ao, c, m),
+            (nc, act),
+            (e_core, &out),
             (gamma, gamma2),
-            (into, None),
-            self.room,
-        )
+            (scratch, host),
+            &mut fock,
+        )?;
+        let stream = held.gpu(GPU0).stream();
+        let host = turn_read!(stream.download(host, &part(&fock.generalized, 0, m * m))?)?;
+        into.copy_from_slice(&host[..m * m]);
+        let host = match gradient_into {
+            Some(g) => {
+                let host = turn_read!(stream.download(host, &part(&fock.gradient, 0, count))?)?;
+                g.copy_from_slice(&host[..count]);
+                host
+            }
+            None => host,
+        };
+        *end = Some(host);
+        Ok(())
     }
 }
 
@@ -604,7 +589,7 @@ impl Gate<'_> {
     /// (`z_o`) and z (`z_c`, every root's), unrefused: F at the mix's and
     /// ζ's RDMs plus z's transition RDMs at the weights, Θ folded into z,
     /// its core ω times; F′ at the weighted RDMs. Each Fock in `room`
-    /// ([`FockAt::run`]'s).
+    /// ([`FockPoint::run`]'s).
     #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, the Lagrangian, A, the multipliers and the room"
@@ -698,8 +683,8 @@ impl Gate<'_> {
 impl Gate<'_> {
     /// b_o's Fock part, g^ρ + Σ ζ_sr g^(sr), into `into` over the packed
     /// pairs (the module's "The QD Lagrangian in the W form", step 5): one
-    /// [`FockAt::run`] at γ_ρ + Σ ζ_sr γ^(sr) and Γ alike, less (1 − ω)
-    /// times one at zero RDMs, each in `room` ([`FockAt::run`]'s).
+    /// [`FockPoint::run`] at γ_ρ + Σ ζ_sr γ^(sr) and Γ alike, less (1 − ω)
+    /// times one at zero RDMs, each in `room` ([`FockPoint::run`]'s).
     #[expect(
         clippy::too_many_arguments,
         reason = "the manager's call, the point, the Lagrangian, the output and the room"
@@ -747,30 +732,31 @@ impl Gate<'_> {
             over,
             (aa, a4),
         )?;
-        fock.run(
+        let mut at = FockPoint {
             manager,
-            (dims, basis),
+            dims,
+            basis,
             held,
-            (h_ao, c, m),
-            (nc, act),
-            (part(gamma_l, 0, aa), part(gamma2_l, 0, a4)),
-            (f_host, Some(into)),
+            h_ao,
+            c,
+            m,
+            nc,
+            act,
+            fock,
             room,
+        };
+        at.run(
+            c,
+            part(gamma_l, 0, aa),
+            part(gamma2_l, 0, a4),
+            f_host,
+            Some(into),
         )?;
         if over.omega != 1.0 {
-            let stream = held.gpu(GPU0).stream();
+            let stream = at.held.gpu(GPU0).stream();
             stream.zero(&mut part_mut(tmp, 0, aa))?;
             stream.zero(&mut part_mut(tmp2, 0, a4))?;
-            fock.run(
-                manager,
-                (dims, basis),
-                held,
-                (h_ao, c, m),
-                (nc, act),
-                (part(tmp, 0, aa), part(tmp2, 0, a4)),
-                (f_host, Some(g0)),
-                room,
-            )?;
+            at.run(c, part(tmp, 0, aa), part(tmp2, 0, a4), f_host, Some(g0))?;
             for (g, z) in into.iter_mut().zip(&*g0) {
                 *g -= (1.0 - over.omega) * z;
             }
