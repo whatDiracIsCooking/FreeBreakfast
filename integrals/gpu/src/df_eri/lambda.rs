@@ -17,14 +17,14 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId, PinnedTenant, widest_in};
+use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, LockId, ManagerId, PinnedTenant, widest_in};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, OP_N, OP_T, Part, Pending, Stream,
     blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
-use fb_integrals_sys::{gather_tables, packed_gather};
+use fb_integrals_sys::{GatherTables, gather_tables, packed_gather};
 
 use super::fragments::broadcast;
 use super::layout::Regions;
@@ -379,20 +379,28 @@ impl EriManager {
             let b_host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
             let b: &[f64] = &b_host;
             let (l, resident) = (&l, &self.b.resident);
+            let pass = Pass {
+                d,
+                basis,
+                l,
+                rows_max: width,
+                device,
+                host,
+                n_l,
+                n_r,
+                factor,
+            };
             if l_dev == 0 || n_gpus == 1 {
                 let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
                     .zip(&shares)
                     .collect();
                 fan_out(work, |((gpu, st), share)| {
-                    let on_card = resident[gpu.gpu()];
-                    gpu_lambda(
-                        (d, basis),
-                        (l, width),
-                        (b, share.clone(), on_card),
-                        (&**gpu, st, None),
-                        (device, host, n_l),
-                        (factor, n_r),
-                    )
+                    let share = Share {
+                        b,
+                        rows: share.clone(),
+                        on_card: resident[gpu.gpu()],
+                    };
+                    gpu_lambda(&pass, &share, gpu, st, None)
                 })?;
             } else {
                 // gpu0 over its own share, then each other GPU in turn, its
@@ -405,16 +413,18 @@ impl EriManager {
                         (gpu0, &mut *st0, None)
                     } else {
                         let (gpu, st) = works.next().expect("a share a GPU");
-                        (&**gpu, st, Some((gpu0, &mut *st0)))
+                        let source = Source {
+                            gpu0,
+                            st0: &mut *st0,
+                        };
+                        (&**gpu, st, Some(source))
                     };
-                    gpu_lambda(
-                        (d, basis),
-                        (l, width),
-                        (b, share.clone(), resident[gpu.gpu()]),
-                        (gpu, st, source),
-                        (device, host, n_l),
-                        (factor, n_r),
-                    )?;
+                    let share = Share {
+                        b,
+                        rows: share.clone(),
+                        on_card: resident[gpu.gpu()],
+                    };
+                    gpu_lambda(&pass, &share, gpu, st, source)?;
                 }
             }
         }
@@ -523,26 +533,22 @@ fn permute(
 /// which each batch's rows of the device part come: permuted into gpu0's
 /// rows of the slab on its stream, down into its pinned end and up into
 /// this GPU's, exact copies of the rows gpu0 permutes for its own.
-#[expect(clippy::too_many_lines, reason = "the pass, step for step")]
 fn gpu_lambda(
-    (d, basis): (&EriDims, &BasisSet),
-    (l, rows_max): (&LambdaLayout, usize),
-    (b, share, on_card): (&[f64], Range<usize>, usize),
-    (gpu, st, mut source): (
-        &GpuResources,
-        &mut GpuState,
-        Option<(&GpuResources, &mut GpuState)>,
-    ),
-    (device, host, n_l): (Option<Part<'_, f64>>, &[f64], usize),
-    (factor, n_r): (Part<'_, f64>, usize),
+    pass: &Pass<'_>,
+    share: &Share<'_>,
+    gpu: &GpuResources,
+    st: &mut GpuState,
+    mut source: Option<Source<'_>>,
 ) -> Status {
+    let (d, l, rows_max) = (pass.d, pass.l, pass.rows_max);
+    let (device, host, n_l, n_r) = (pass.device, pass.host, pass.n_l, pass.n_r);
     let (n, q, n_col) = (d.n_ao, d.n_aux, d.n_col);
     let (n2, pairs) = (n * n, n_r * n_l);
     let l_dev = n_l - host.len() / (q * n_r);
     // The host part up whole, its rows of the share, where they fit the
     // ERI buffer beside the batch and a run of each column fits either
     // host end.
-    let s_len = share.len();
+    let s_len = share.rows.len();
     let slab_len = s_len * n_r * (n_l - l_dev);
     let mut with_slab = Regions(l.r.0.clone());
     let at_slab = with_slab.add::<f64>(slab_len);
@@ -553,208 +559,437 @@ fn gpu_lambda(
     let ring: &ForkStream = &st.ring[0];
     let up = ring.stream();
     let (buf, pinned, resident) = (&mut st.buf, &mut st.pinned, &st.resident);
-    let weights = buf.tenant(&l.r.span::<f64>(l.weights, n_col));
-    let mut staging = buf.tenant(&l.r.span::<f64>(l.staging, rows_max * n_col));
-    let mut squares = buf.tenant(&l.r.span::<f64>(l.squares, rows_max * n2));
-    let mut g = buf.tenant(&l.r.span::<f64>(l.slab, rows_max * pairs));
-    let mut half = buf.tenant(&l.r.span::<f64>(l.half, rows_max * n * n_l));
-    let mut lambda = buf.tenant(&l.r.span::<f64>(l.lambda, n * n_l));
+    let mut sq = Squares {
+        weights: buf.tenant(&l.r.span::<f64>(l.weights, n_col)),
+        staging: buf.tenant(&l.r.span::<f64>(l.staging, rows_max * n_col)),
+        squares: buf.tenant(&l.r.span::<f64>(l.squares, rows_max * n2)),
+        resident,
+    };
+    let mut work = Work {
+        g: buf.tenant(&l.r.span::<f64>(l.slab, rows_max * pairs)),
+        half: buf.tenant(&l.r.span::<f64>(l.half, rows_max * n * n_l)),
+        lambda: buf.tenant(&l.r.span::<f64>(l.lambda, n * n_l)),
+    };
     let t_dev = buf.tenant(&l.r.span::<i32>(l.tables, 2 * n_col));
     let copy = (gpu.gpu() != GPU0).then(|| buf.tenant(&l.r.span::<f64>(l.factor, n * n_r)));
     let mut slab_dev = whole.then(|| buf.tenant(&with_slab.span::<f64>(at_slab, slab_len)));
     let factor = match &copy {
         Some(copy) => part(copy, 0, n * n_r),
-        None => factor,
+        None => pass.factor,
     };
 
-    // The gather tables, checked and uploaded once on the ring stream,
-    // which every gather launches on, behind the caller's work.
-    let mut h_t = pinned.tenant(&l.p.span::<i32>(l.h_tables, 2 * n_col));
-    pair_columns(d, basis, |c, m, nn, _| {
-        h_t[c] = m;
-        h_t[n_col + c] = nn;
-    });
-    let (gather, tables_up) = gather_tables(up, (n, n_col), h_t, t_dev)?;
-    {
-        let _waits = scope!(trace, "waits");
-        drop(ring_wait!(tables_up)?);
-    }
-    let mut h_packed = Some(pinned.tenant(&l.p.span::<f64>(l.h_packed, rows_max * n_col)));
-    let mut h_g = Some(pinned.tenant(&l.p.span::<f64>(l.h_slab, rows_max * pairs)));
+    let h_t = pinned.tenant(&l.p.span::<i32>(l.h_tables, 2 * n_col));
+    let gather = tables(up, d, pass.basis, h_t, t_dev)?;
+    let mut ends = Ends {
+        packed: Some(pinned.tenant(&l.p.span::<f64>(l.h_packed, rows_max * n_col))),
+        slab: Some(pinned.tenant(&l.p.span::<f64>(l.h_slab, rows_max * pairs))),
+    };
     // Λ from zero, on the ring stream, which the first batch's gemms wait
     // for.
-    up.zero(&mut lambda)?;
+    up.zero(&mut work.lambda)?;
     // The host part up whole on the ring stream, which the first batch's
     // permutes wait for, through both host ends before any batch takes
     // them.
     if let Some(dst) = slab_dev.as_mut() {
         let _staged = scope!(trace, "Λ's slab staged, a host loop");
-        let ends = [h_g.take(), h_packed.take()].map(|end| end.expect("the host ends are home"));
-        [h_g, h_packed] = slab_up(up, (host, q, &share), dst, ends)?.map(Some);
+        let both =
+            [ends.slab.take(), ends.packed.take()].map(|end| end.expect("the host ends are home"));
+        [ends.slab, ends.packed] = slab_up(up, (host, q, &share.rows), dst, both)?.map(Some);
     }
 
     // The extents the BLAS takes: `lambda`'s contracts hold n_ao², and so
     // each of these, to an i32, and a batch's rows are cut to hold their
     // squares, so n_ao times them too, in one.
-    let (ni, li, ri) = (
-        blas_extent("n", n)?,
-        blas_extent("n_l", n_l)?,
-        blas_extent("n_r", n_r)?,
-    );
+    let x = Extents {
+        n,
+        q,
+        n_l,
+        n_r,
+        l_dev,
+        ni: blas_extent("n", n)?,
+        li: blas_extent("n_l", n_l)?,
+        ri: blas_extent("n_r", n_r)?,
+    };
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, its rows of the
     // slab staged up or permuted on the card, then the two gemms into Λ.
-    for cut in chunk_ranges(share.clone(), rows_max) {
+    for cut in chunk_ranges(share.rows.clone(), rows_max) {
         let (p0, rows) = (cut.start, cut.len());
         let r = blas_extent("rows", rows)?;
-        let here = (share.start + on_card).saturating_sub(p0).min(rows);
-        if here > 0 {
-            packed_gather(
-                &gather,
-                here,
-                &weights,
-                &part(resident, n_col * (p0 - share.start), n_col * here),
-                &mut part_mut(&mut squares, 0, here * n2),
-            )?;
-        }
-        let (first, len) = (p0 + here, (rows - here) * n_col);
-        let packed_up = if len > 0 {
-            let mut packed = h_packed.take().expect("the packed rows' host end is home");
-            {
-                let _copy = scope!(trace, "B's packed rows staged, a host copy");
-                packed[..len].copy_from_slice(&b[n_col * first..][..len]);
-            }
-            let packed_up = {
-                let _up = scope!(trace, "uploads");
-                up.upload(&mut part_mut(&mut staging, 0, len), packed)?
-            };
-            packed_gather(
-                &gather,
-                rows - here,
-                &weights,
-                &part(&staging, 0, len),
-                &mut part_mut(&mut squares, here * n2, (rows - here) * n2),
-            )?;
-            Some(packed_up)
-        } else {
-            None
-        };
-        // The host part's rows of this batch staged by the host where it
-        // is not on the card, (Q, r, l) at Q + n_aux (r + n_r l) to
-        // (r, Q, l) at r + n_r (Q + rows l), after the device part's free
-        // orbitals.
+        let here = (share.rows.start + share.on_card)
+            .saturating_sub(p0)
+            .min(rows);
+        let batch = Batch { p0, rows, here };
+        let packed_up = batch_squares(up, &gather, &mut sq, share, &batch, &mut ends.packed)?;
         let g_up = if l_dev < n_l && slab_dev.is_none() {
-            let mut rows_of_g = h_g.take().expect("the slab's host end is home");
-            let len = rows * n_r * (n_l - l_dev);
-            {
-                let _staged = scope!(trace, "Λ's slab staged, a host loop");
-                let cols = 0..n_l - l_dev;
-                stage_blocked(host, (q, n_r), (p0, rows), cols, &mut rows_of_g[..len]);
-            }
-            let _up = scope!(trace, "uploads");
-            let at = rows * n_r * l_dev;
-            Some(up.upload(&mut part_mut(&mut g, at, len), rows_of_g)?)
+            Some(host_rows(
+                up,
+                &x,
+                host,
+                &batch,
+                &mut work.g,
+                &mut ends.slab,
+            )?)
         } else {
             None
         };
-        // The device part's rows of this batch on a GPU past gpu0: gpu0
-        // permutes them into its own rows of the slab, they come down into
-        // its pinned end and go up into this GPU's, its first free orbitals.
-        if let (Some((gpu0, st0)), true) = (source.as_mut(), l_dev > 0) {
-            let _crossed = scope!(trace, "Λ's device rows through the host");
-            let device = device.expect("a device part on gpu0");
-            let len = rows * n_r * l_dev;
-            let mut g0 = st0.buf.tenant(&l.r.span::<f64>(l.slab, len));
-            for lf in 0..l_dev {
-                let to = &mut part_mut(&mut g0, n_r * rows * lf, n_r * rows);
-                permute(gpu0, &device, (q * n_r * lf + p0, q), (n_r, rows), to)?;
-            }
-            let end = st0.pinned.tenant(&l.p.span::<f64>(l.h_slab, len));
-            let end = ring_wait!(gpu0.stream().download(end, &g0)?)?;
-            drop(ring_wait!(up.upload(&mut part_mut(&mut g, 0, len), end)?)?);
+        if let (Some(source), true) = (source.as_mut(), l_dev > 0) {
+            crossed(up, &x, l, source, device, &batch, &mut work.g)?;
         }
         ring.record_join()?;
         ring.join_into(gpu.stream())?;
-        // The rows on the card, the device part's and the host part's
-        // up whole, permuted into theirs on the GPU's stream.
-        for lf in 0..n_l {
-            let to = &mut part_mut(&mut g, n_r * rows * lf, n_r * rows);
-            if lf < l_dev {
-                // Past gpu0 they are up already.
-                if source.is_none() {
-                    let device = device.expect("the device part's rows are gpu0's");
-                    permute(gpu, &device, (q * n_r * lf + p0, q), (n_r, rows), to)?;
-                }
-            } else if let Some(slab) = &slab_dev {
-                let at = s_len * n_r * (lf - l_dev) + p0 - share.start;
-                permute(gpu, slab, (at, s_len), (n_r, rows), to)?;
-            }
-        }
-        // H_l = F G_l, n × rows a free orbital l: (n, Q, l) at n + n_ao
-        // (Q + rows l).
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_N,
-            ni,
-            r,
-            ri,
-            1.0,
-            &factor,
-            ni,
-            0,
-            &part(&g, 0, rows * pairs),
-            ri,
-            i64::from(ri) * i64::from(r),
-            0.0,
-            &mut part_mut(&mut half, 0, rows * n * n_l),
-            ni,
-            i64::from(ni) * i64::from(r),
-            li,
-        )?;
-        // Λ += [B_1 … B_rows] H, the squares side by side against the
-        // stack.
-        let ni_r = blas_extent("n * rows", n * rows)?;
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
-            li,
-            ni_r,
-            1.0,
-            &part(&squares, 0, rows * n2),
-            ni,
-            &part(&half, 0, rows * n * n_l),
-            ni_r,
-            1.0,
-            &mut lambda,
-            ni,
-        )?;
+        let on_card = OnCard {
+            device,
+            whole: slab_dev.as_ref(),
+            own: source.is_none(),
+            share: &share.rows,
+        };
+        permuted(gpu, &x, &batch, &on_card, &mut work.g)?;
+        contracted(gpu, &x, rows, r, &factor, &sq.squares, &mut work)?;
         // The next batch's uploads and gather, and Λ's way down, behind
         // the compute, so the room is free; the host ends come home.
         ring.fork_from(gpu.stream())?;
-        let _waits = scope!(trace, "waits");
-        match (g_up, packed_up) {
-            (Some(g_up), Some(packed_up)) => {
-                let (rows_of_g, packed) = ring_wait!(g_up.join(packed_up)?)?;
-                (h_g, h_packed) = (Some(rows_of_g), Some(packed));
-            }
-            (Some(g_up), None) => h_g = Some(ring_wait!(g_up)?),
-            (None, Some(packed_up)) => h_packed = Some(ring_wait!(packed_up)?),
-            (None, None) => {}
-        }
+        ends.home(g_up, packed_up)?;
     }
     drop(gather);
     // Λ down on the ring stream, forked behind the last batch's compute.
     let h_lambda = pinned.tenant(&l.p.span::<f64>(l.h_lambda, n * n_l));
-    let down = up.download(h_lambda, &lambda)?;
-    {
-        let _waits = scope!(trace, "waits");
-        drop(ring_wait!(down)?);
-    }
+    lambda_down(up, h_lambda, &work.lambda)?;
     // The pass joins the manager's stream before it returns: the wrapper
     // does not know it.
     ring.record_join()?;
     ring.join_into(gpu.stream())
+}
+
+/// What every GPU's pass of one call reads: the dimensions, the layout at
+/// batches of `rows_max` rows, the slab's `device` and `host` parts of
+/// `n_l` free orbitals, and the caller's `factor` of `n_r` columns.
+struct Pass<'a> {
+    d: &'a EriDims,
+    basis: &'a BasisSet,
+    l: &'a LambdaLayout,
+    rows_max: usize,
+    device: Option<Part<'a, f64>>,
+    host: &'a [f64],
+    n_l: usize,
+    n_r: usize,
+    factor: Part<'a, f64>,
+}
+
+/// gpu0 and its state, through which a GPU past it gets its rows of the
+/// slab's device part.
+struct Source<'a> {
+    gpu0: &'a GpuResources,
+    st0: &'a mut GpuState,
+}
+
+/// A GPU's share of B's rows: `rows`, the first `on_card` of them resident
+/// on it and the rest read from `b`, the host copy.
+pub(super) struct Share<'a> {
+    pub(super) b: &'a [f64],
+    pub(super) rows: Range<usize>,
+    pub(super) on_card: usize,
+}
+
+/// The tenants a batch's squares are gathered through: the gather
+/// weights, the packed rows' staging, the squares, and the GPU's resident
+/// rows.
+pub(super) struct Squares<'a> {
+    pub(super) weights: DeviceTenant<f64>,
+    pub(super) staging: DeviceTenant<f64>,
+    pub(super) squares: DeviceTenant<f64>,
+    pub(super) resident: &'a DeviceBuf<f64>,
+}
+
+/// The two host ends of a pass, each home between a batch's wait and the
+/// next batch's take: the packed rows' and the slab's rows'.
+pub(super) struct Ends {
+    pub(super) packed: Option<PinnedTenant<f64>>,
+    pub(super) slab: Option<PinnedTenant<f64>>,
+}
+
+impl Ends {
+    /// The wait for a batch's uploads, `g_up` the slab's rows' and
+    /// `packed_up` the packed rows', after which their host ends are home.
+    fn home(&mut self, g_up: Option<Up<'_>>, packed_up: Option<Up<'_>>) -> Status {
+        let _waits = scope!(trace, "waits");
+        match (g_up, packed_up) {
+            (Some(g_up), Some(packed_up)) => {
+                let (rows_of_g, packed) = ring_wait!(g_up.join(packed_up)?)?;
+                (self.slab, self.packed) = (Some(rows_of_g), Some(packed));
+            }
+            (Some(g_up), None) => self.slab = Some(ring_wait!(g_up)?),
+            (None, Some(packed_up)) => self.packed = Some(ring_wait!(packed_up)?),
+            (None, None) => {}
+        }
+        Ok(())
+    }
+}
+
+/// The gather tables, checked and uploaded once on the ring stream, which
+/// every gather launches on, behind the caller's work.
+fn tables<'s>(
+    up: &'s Stream,
+    d: &EriDims,
+    basis: &BasisSet,
+    mut h_t: PinnedTenant<i32>,
+    t_dev: DeviceTenant<i32>,
+) -> Result<Tables<'s>> {
+    let n_col = d.n_col;
+    pair_columns(d, basis, |c, m, nn, _| {
+        h_t[c] = m;
+        h_t[n_col + c] = nn;
+    });
+    let (gather, tables_up) = gather_tables(up, (d.n_ao, n_col), h_t, t_dev)?;
+    {
+        let _waits = scope!(trace, "waits");
+        drop(ring_wait!(tables_up)?);
+    }
+    Ok(gather)
+}
+
+/// Λ down into its host end `h_lambda` on the ring stream, waited for.
+fn lambda_down(up: &Stream, h_lambda: PinnedTenant<f64>, lambda: &DeviceTenant<f64>) -> Status {
+    let down = up.download(h_lambda, lambda)?;
+    let _waits = scope!(trace, "waits");
+    drop(ring_wait!(down)?);
+    Ok(())
+}
+
+/// A host end on its way up.
+pub(super) type Up<'s> = Pending<'s, PinnedTenant<f64>>;
+
+/// The gather tables of a pass, on its ring stream.
+pub(super) type Tables<'s> = GatherTables<'s, DeviceTenant<i32>>;
+
+/// A pass's tenants past the squares: a batch's rows of the slab `g`,
+/// their back-transform `half`, and the GPU's Λ.
+struct Work {
+    g: DeviceTenant<f64>,
+    half: DeviceTenant<f64>,
+    lambda: DeviceTenant<f64>,
+}
+
+/// A pass's extents: `l_dev` of the `n_l` free orbitals are the slab's
+/// device part.
+///
+/// `ni`, `li` and `ri` are `n`, `n_l` and `n_r` as the BLAS takes them.
+struct Extents {
+    n: usize,
+    q: usize,
+    n_l: usize,
+    n_r: usize,
+    l_dev: usize,
+    ni: i32,
+    li: i32,
+    ri: i32,
+}
+
+/// A batch of a share's rows, `rows` from `p0`, the first `here` of them
+/// resident.
+pub(super) struct Batch {
+    pub(super) p0: usize,
+    pub(super) rows: usize,
+    pub(super) here: usize,
+}
+
+/// The slab's rows on the card that a batch permutes: the `device` part,
+/// read by the GPU that is its `own`, and the host part up `whole`, its
+/// leading dimension the `share`'s length.
+struct OnCard<'a> {
+    device: Option<Part<'a, f64>>,
+    whole: Option<&'a DeviceTenant<f64>>,
+    own: bool,
+    share: &'a Range<usize>,
+}
+
+/// A batch's squares: its resident rows gathered where they lie, the rest
+/// staged from the host copy, up and gathered after them; their host end
+/// is returned on its way up.
+pub(super) fn batch_squares<'s>(
+    up: &'s Stream,
+    gather: &Tables<'_>,
+    sq: &mut Squares<'_>,
+    share: &Share<'_>,
+    batch: &Batch,
+    h_packed: &mut Option<PinnedTenant<f64>>,
+) -> Result<Option<Up<'s>>> {
+    let (n_col, n2) = (gather.n_columns(), gather.n_ao() * gather.n_ao());
+    let Batch { p0, rows, here } = *batch;
+    if here > 0 {
+        packed_gather(
+            gather,
+            here,
+            &sq.weights,
+            &part(sq.resident, n_col * (p0 - share.rows.start), n_col * here),
+            &mut part_mut(&mut sq.squares, 0, here * n2),
+        )?;
+    }
+    let (first, len) = (p0 + here, (rows - here) * n_col);
+    if len == 0 {
+        return Ok(None);
+    }
+    let mut packed = h_packed.take().expect("the packed rows' host end is home");
+    {
+        let _copy = scope!(trace, "B's packed rows staged, a host copy");
+        packed[..len].copy_from_slice(&share.b[n_col * first..][..len]);
+    }
+    let packed_up = {
+        let _up = scope!(trace, "uploads");
+        up.upload(&mut part_mut(&mut sq.staging, 0, len), packed)?
+    };
+    packed_gather(
+        gather,
+        rows - here,
+        &sq.weights,
+        &part(&sq.staging, 0, len),
+        &mut part_mut(&mut sq.squares, here * n2, (rows - here) * n2),
+    )?;
+    Ok(Some(packed_up))
+}
+
+/// The host part's rows of a batch staged by the host, `(Q, r, l)` at
+/// `Q + n_aux (r + n_r l)` to `(r, Q, l)` at `r + n_r (Q + rows l)`, and up
+/// into `g` after the device part's free orbitals.
+fn host_rows<'s>(
+    up: &'s Stream,
+    x: &Extents,
+    host: &[f64],
+    batch: &Batch,
+    g: &mut DeviceTenant<f64>,
+    h_g: &mut Option<PinnedTenant<f64>>,
+) -> Result<Up<'s>> {
+    let (n_r, n_l, l_dev) = (x.n_r, x.n_l, x.l_dev);
+    let (p0, rows) = (batch.p0, batch.rows);
+    let mut rows_of_g = h_g.take().expect("the slab's host end is home");
+    let len = rows * n_r * (n_l - l_dev);
+    {
+        let _staged = scope!(trace, "Λ's slab staged, a host loop");
+        let cols = 0..n_l - l_dev;
+        stage_blocked(host, (x.q, n_r), (p0, rows), cols, &mut rows_of_g[..len]);
+    }
+    let _up = scope!(trace, "uploads");
+    let at = rows * n_r * l_dev;
+    up.upload(&mut part_mut(g, at, len), rows_of_g)
+}
+
+/// The device part's rows of a batch on a GPU past gpu0: gpu0 permutes
+/// them into its own rows of the slab, they come down into its pinned end
+/// and go up into this GPU's `g`, its first free orbitals.
+fn crossed(
+    up: &Stream,
+    x: &Extents,
+    l: &LambdaLayout,
+    source: &mut Source<'_>,
+    device: Option<Part<'_, f64>>,
+    batch: &Batch,
+    g: &mut DeviceTenant<f64>,
+) -> Status {
+    let (q, n_r, l_dev) = (x.q, x.n_r, x.l_dev);
+    let (p0, rows) = (batch.p0, batch.rows);
+    let (gpu0, st0) = (source.gpu0, &mut *source.st0);
+    let _crossed = scope!(trace, "Λ's device rows through the host");
+    let device = device.expect("a device part on gpu0");
+    let len = rows * n_r * l_dev;
+    let mut g0 = st0.buf.tenant(&l.r.span::<f64>(l.slab, len));
+    for lf in 0..l_dev {
+        let to = &mut part_mut(&mut g0, n_r * rows * lf, n_r * rows);
+        permute(gpu0, &device, (q * n_r * lf + p0, q), (n_r, rows), to)?;
+    }
+    let end = st0.pinned.tenant(&l.p.span::<f64>(l.h_slab, len));
+    let end = ring_wait!(gpu0.stream().download(end, &g0)?)?;
+    drop(ring_wait!(up.upload(&mut part_mut(g, 0, len), end)?)?);
+    Ok(())
+}
+
+/// The rows on the card, the device part's and the host part's up whole,
+/// permuted into the batch's rows of `g` on the GPU's stream.
+fn permuted(
+    gpu: &GpuResources,
+    x: &Extents,
+    batch: &Batch,
+    on_card: &OnCard<'_>,
+    g: &mut DeviceTenant<f64>,
+) -> Status {
+    let (q, n_r, n_l, l_dev) = (x.q, x.n_r, x.n_l, x.l_dev);
+    let (p0, rows) = (batch.p0, batch.rows);
+    let s_len = on_card.share.len();
+    for lf in 0..n_l {
+        let to = &mut part_mut(g, n_r * rows * lf, n_r * rows);
+        if lf < l_dev {
+            // Past gpu0 they are up already.
+            if on_card.own {
+                let device = (on_card.device).expect("the device part's rows are gpu0's");
+                permute(gpu, &device, (q * n_r * lf + p0, q), (n_r, rows), to)?;
+            }
+        } else if let Some(slab) = on_card.whole {
+            let at = s_len * n_r * (lf - l_dev) + p0 - on_card.share.start;
+            permute(gpu, slab, (at, s_len), (n_r, rows), to)?;
+        }
+    }
+    Ok(())
+}
+
+/// A batch's two gemms into Λ, its `rows` rows `r` as the BLAS takes
+/// them: `H_l = F G_l`, then the squares side by side against the stack.
+fn contracted(
+    gpu: &GpuResources,
+    x: &Extents,
+    rows: usize,
+    r: i32,
+    factor: &Part<'_, f64>,
+    squares: &DeviceTenant<f64>,
+    work: &mut Work,
+) -> Status {
+    let Extents {
+        n,
+        n_l,
+        n_r,
+        ni,
+        li,
+        ri,
+        ..
+    } = *x;
+    let (n2, pairs) = (n * n, n_r * n_l);
+    // H_l = F G_l, n × rows a free orbital l: (n, Q, l) at n + n_ao
+    // (Q + rows l).
+    gpu.gemm_strided_batched(
+        OP_N,
+        OP_N,
+        ni,
+        r,
+        ri,
+        1.0,
+        factor,
+        ni,
+        0,
+        &part(&work.g, 0, rows * pairs),
+        ri,
+        i64::from(ri) * i64::from(r),
+        0.0,
+        &mut part_mut(&mut work.half, 0, rows * n * n_l),
+        ni,
+        i64::from(ni) * i64::from(r),
+        li,
+    )?;
+    // Λ += [B_1 … B_rows] H, the squares side by side against the
+    // stack.
+    let ni_r = blas_extent("n * rows", n * rows)?;
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        ni,
+        li,
+        ni_r,
+        1.0,
+        &part(squares, 0, rows * n2),
+        ni,
+        &part(&work.half, 0, rows * n * n_l),
+        ni_r,
+        1.0,
+        &mut work.lambda,
+        ni,
+    )
 }
 
 #[cfg(test)]
