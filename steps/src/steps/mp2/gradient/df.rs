@@ -15,7 +15,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Layout, Lease, Span};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{Columns, EriManager};
 use fb_mp2::df_gradient::{self, Exchange, Sources, Stores};
 use fb_mp2::lagrangian::Integrals;
 use serde_json::json;
@@ -130,7 +130,8 @@ impl Step<MainBus> for DfGradient<Mp2> {
         EriManager::derivatives_reach(&dims.eri)?;
         EriManager::transform_fits(&dims.eri, (n, o), eri.mem_per_gpu)?;
         EriManager::coulomb_vector_fits(&dims.eri, eri.mem_per_gpu)?;
-        EriManager::three_center_fits(&dims.eri, aux, (o, n), 2, budget.gpus(), eri.mem_per_gpu)?;
+        let store = Columns::new(o, n);
+        EriManager::three_center_fits(&dims.eri, aux, store, 2, budget.gpus(), eri.mem_per_gpu)?;
         let fit = fit_least(dims);
         if let Some(limit) = eri.mem_per_gpu.filter(|&limit| limit < fit as u64) {
             return Err(Error::unsupported(format!(

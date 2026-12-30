@@ -24,7 +24,7 @@ use std::marker::PhantomData;
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Executor, Plan};
-use fb_steps::{Config, DfGradient, EriManager, EriStep, MainBus, Mp2, plan};
+use fb_steps::{Columns, Config, DfGradient, EriManager, EriStep, MainBus, Mp2, plan};
 
 use crate::common;
 
@@ -214,7 +214,7 @@ fn a_limit_under_the_plans_least_is_refused() {
             EriManager::lambda_least(&d.eri, (a, v)).0,
             EriManager::transform_least(&d.eri, (n, o)).0,
             EriManager::coulomb_vector_least(&d.eri).0,
-            EriManager::three_center_least(&d.eri, aux, (o, n), 2, 1).0,
+            EriManager::three_center_least(&d.eri, aux, Columns::new(o, n), 2, 1).0,
         ]
         .into_iter()
         .map(|bytes| bytes as u64)

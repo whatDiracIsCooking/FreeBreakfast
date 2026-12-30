@@ -48,7 +48,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_derivative_pass_share::{Aux, Bra, CELL_FIELDS, aux_records, bra_records};
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch, RunDensity, Store};
+use fb_integrals::df_eri::{Columns, EriDims, EriManager, ResidentScratch, RunDensity, Store};
 use fb_integrals_sys::{FB_THREE_CENTER_GRADIENT_CELL_TARGET, three_center_gradient_class};
 
 /// `[eri] ring`'s and `schwarz_threshold`'s defaults.
@@ -523,7 +523,8 @@ impl Step<Run> for ScreenS {
     }
     fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
         let n = s.dims.n_ao;
-        let (device, pinned) = EriManager::three_center_least(&s.dims, &s.aux, (n, n), 1, 1);
+        let (device, pinned) =
+            EriManager::three_center_least(&s.dims, &s.aux, Columns::new(n, n), 1, 1);
         on.bytes(EriS, device, pinned);
     }
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Out> {

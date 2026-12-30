@@ -78,7 +78,7 @@ use fb_core_gpu::device::{
     DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{Columns, EriDims, EriManager, ResidentScratch};
 use fb_recipes::Parity;
 
 use crate::gradient::MoAdjoint;
@@ -121,7 +121,7 @@ const GRAMS: usize = 5;
 #[must_use]
 pub fn least(dims: &EriDims, aux: &BasisSet, n_mo: usize, n_gpus: usize) -> (usize, usize) {
     let pass = if EriManager::derivatives_reach(dims).is_ok() {
-        EriManager::three_center_least(dims, aux, (n_mo, n_mo), 0, n_gpus)
+        EriManager::three_center_least(dims, aux, Columns::new(n_mo, n_mo), 0, n_gpus)
     } else {
         (0, 0)
     };
@@ -152,7 +152,7 @@ pub fn fits(
     EriManager::derivatives_reach(dims)?;
     EriManager::transform_fits(dims, (n_mo, n_mo), mem_per_gpu)?;
     EriManager::transform_derivative_fits(dims, aux, (n_mo, n_mo), mem_per_gpu)?;
-    EriManager::three_center_fits(dims, aux, (n_mo, n_mo), 0, n_gpus, mem_per_gpu)
+    EriManager::three_center_fits(dims, aux, Columns::new(n_mo, n_mo), 0, n_gpus, mem_per_gpu)
 }
 
 /// The dimensions a layout is for: `n_ao`, `n_mo`, `n_aux`, the atoms and

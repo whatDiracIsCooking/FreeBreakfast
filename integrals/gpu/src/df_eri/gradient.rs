@@ -28,8 +28,9 @@ use fb_integrals_sys::{
 };
 
 use self::fit::FitOnGpu;
+pub use self::plan::Columns;
 pub(super) use self::plan::{
-    Bases, Columns, CutOptions, OneStore, Plan, Space, Stores, aux_funcs, launches,
+    Bases, CutOptions, OneStore, Plan, Space, Stores, aux_funcs, launches,
 };
 pub(super) use self::second_pass::{Kernel, PassGpu, Records, Terms, three_center};
 use self::tenants::StoreOnGpu;
@@ -381,7 +382,9 @@ mod tests {
             dens: 1,
         };
         let hf = batch_layout(d, aux, &kept, stores, Widths { staged: 1, wide: 1 });
-        let at = |k, pairs, gpus| EriManager::three_center_least(d, aux, (o, k), pairs, gpus);
+        let at = |k, pairs, gpus| {
+            EriManager::three_center_least(d, aux, Columns::new(o, k), pairs, gpus)
+        };
         assert_eq!(at(o, 1, 1), (hf.r.bytes(), hf.p.bytes()));
         let more = 8 * rows * o * (n - o);
         for (kind, narrow, wide) in [
@@ -425,7 +428,7 @@ mod tests {
         assert!(two.0.abs_diff(one.0 + 8 * q) < 64 && two.1.abs_diff(one.1 + 8 * q) < 64);
 
         let least = at(n, 2, 1).0 as u64;
-        let plan = |limit| EriManager::three_center_fits(d, aux, (o, n), 2, 1, limit);
+        let plan = |limit| EriManager::three_center_fits(d, aux, Columns::new(o, n), 2, 1, limit);
         assert!(plan(Some(least)).is_ok() && plan(None).is_ok());
         let refused = plan(Some(least - 1)).unwrap_err();
         assert_eq!(refused.kind, ErrorKind::Unsupported);

@@ -3,7 +3,7 @@
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{Columns, EriDims, EriManager};
 
 #[cfg(doc)]
 use super::Tenants;
@@ -73,7 +73,7 @@ fn least_of(
 ) -> (usize, usize) {
     let fit = 2 * dims.n_aux * size_of::<f64>();
     let pass = if EriManager::derivatives_reach(dims).is_ok() {
-        EriManager::three_center_least(dims, aux, (n_occ, k), pairs, n_gpus)
+        EriManager::three_center_least(dims, aux, Columns::new(n_occ, k), pairs, n_gpus)
     } else {
         (0, 0)
     };
@@ -239,7 +239,8 @@ fn fits_of(
     EriManager::derivatives_reach(dims)?;
     EriManager::transform_fits(dims, (k, n_occ), mem_per_gpu)?;
     EriManager::coulomb_vector_fits(dims, mem_per_gpu)?;
-    EriManager::three_center_fits(dims, aux, (n_occ, k), pairs, n_gpus, mem_per_gpu)?;
+    let store = Columns::new(n_occ, k);
+    EriManager::three_center_fits(dims, aux, store, pairs, n_gpus, mem_per_gpu)?;
     let fit = 2 * dims.n_aux * size_of::<f64>();
     match mem_per_gpu {
         Some(limit) if limit < fit as u64 => Err(Error::unsupported(format!(

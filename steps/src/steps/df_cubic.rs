@@ -37,7 +37,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::{CubicFitSpans, EriManager};
+use fb_integrals::df_eri::{Columns, CubicFitSpans, EriManager};
 use fb_scf::cubic::{fit_bytes, fit_width};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -183,7 +183,7 @@ impl Step<MainBus> for DfCubic<Scf> {
         };
         let o = d.n_beta;
         let (device, pinned) = [
-            EriManager::three_center_least(&d.eri, aux, (o, o), 1, gpus),
+            EriManager::three_center_least(&d.eri, aux, Columns::new(o, o), 1, gpus),
             EriManager::cubic_first_order_least(&d.eri, aux, o, gpus),
             EriManager::three_center_walk_least(&d.eri, aux, o),
         ]
@@ -224,7 +224,8 @@ impl Step<MainBus> for DfCubic<Scf> {
         EriManager::cubic_reach(&dims.eri)?;
         EriManager::derivatives_reach(&dims.eri)?;
         let (o, gpus) = (dims.n_beta, budget.gpus());
-        EriManager::three_center_fits(&dims.eri, aux, (o, o), 1, gpus, eri.mem_per_gpu)?;
+        let store = Columns::new(o, o);
+        EriManager::three_center_fits(&dims.eri, aux, store, 1, gpus, eri.mem_per_gpu)?;
         EriManager::cubic_first_order_fits(&dims.eri, aux, o, gpus, eri.mem_per_gpu)?;
         let w = width(shared, gpus);
         if w == 0 {

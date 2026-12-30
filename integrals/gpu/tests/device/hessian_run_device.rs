@@ -35,7 +35,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{EriDims, EriManager, HessianInto, ResidentScratch, Store};
+use fb_integrals::df_eri::{Columns, EriDims, EriManager, HessianInto, ResidentScratch, Store};
 
 /// The seed of the stores.
 const SEED: u64 = 0x4727;
@@ -414,7 +414,7 @@ fn a_run_of_general_stores_is_each_stores_own_hessian() {
     let (basis, aux) = bases(&m);
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
-    let widest = (
+    let widest = Columns::new(
         STORES.iter().map(|s| s.0).max().unwrap(),
         STORES.iter().map(|s| s.1).max().unwrap(),
     );

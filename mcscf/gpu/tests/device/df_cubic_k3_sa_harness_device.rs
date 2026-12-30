@@ -63,7 +63,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing::{self, upload_at};
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{ActiveSpaceInto, Columns, EriDims, EriManager, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -249,7 +249,7 @@ fn least(s: &Shared, gpus: usize) -> (usize, usize) {
         gradient::least(d, aux, o, gpus),
         EriManager::transform_least(d, (m, m)),
         EriManager::transform_derivative_least(d, aux, (m, m)),
-        EriManager::three_center_least(d, aux, (o, m), ROTATED_PAIRS, gpus),
+        EriManager::three_center_least(d, aux, Columns::new(o, m), ROTATED_PAIRS, gpus),
         k3_least(d, aux, (m, nc, a), gpus),
     ];
     (calls.into_iter()).fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)))

@@ -7,7 +7,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::ForkStream;
 use fb_core_gpu::flow::{Held, Step, StepStreams, View};
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{Columns, EriManager};
 use fb_mp2::hessian::{self, Buffers};
 use fb_mp2::lagrangian::Integrals;
 
@@ -45,7 +45,8 @@ pub(super) fn budget(shared: &Shared, budget: &Budget<'_>) -> Result<Mp2HessianA
     for blocks in [(v, a), (a, v)] {
         EriManager::lambda_fits(&dims.eri, blocks, eri.mem_per_gpu)?;
     }
-    EriManager::three_center_fits(&dims.eri, aux, (v, a), 1, budget.gpus(), eri.mem_per_gpu)?;
+    let store = Columns::new(v, a);
+    EriManager::three_center_fits(&dims.eri, aux, store, 1, budget.gpus(), eri.mem_per_gpu)?;
     let sizing = sizing(shared, (a, v))?;
     let s = sizing.atoms;
     // B_ia and Γ, then the batch's two slabs, the store, the two

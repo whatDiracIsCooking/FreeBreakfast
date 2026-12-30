@@ -76,8 +76,8 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    EriDims, EriManager, FitOf, GradientAt, GradientInto, ResidentScratch, RunDensity, Store,
-    ThreeCenterInto, pair_columns,
+    Columns, EriDims, EriManager, FitOf, GradientAt, GradientInto, ResidentScratch, RunDensity,
+    Store, ThreeCenterInto, pair_columns,
 };
 
 /// The occupied columns of C.
@@ -907,7 +907,7 @@ fn fit_into(
 /// Pass two's least batch at [`three_center_into`]'s store and two
 /// Coulomb pairs: what its caller demands of the manager.
 fn three_center_least(s: &Shared) -> (usize, usize) {
-    EriManager::three_center_least(&s.dims, &s.aux, (N_OCC, s.dims.n_ao), 2, 1)
+    EriManager::three_center_least(&s.dims, &s.aux, Columns::new(N_OCC, s.dims.n_ao), 2, 1)
 }
 
 /// `EriManager::three_center` over the fitted `store`, `n_aux × n_occ ×

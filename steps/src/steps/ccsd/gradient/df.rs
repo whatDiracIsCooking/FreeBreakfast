@@ -19,7 +19,7 @@ use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{EriManager, GradientInto, Store, StoresAt};
+use fb_integrals::df_eri::{Columns, EriManager, GradientInto, Store, StoresAt};
 use serde_json::json;
 
 use super::CcsdResponseStep;
@@ -94,7 +94,7 @@ impl Step<MainBus> for DfGradient<Ccsd> {
         let n = d.n_ao;
         let fit = fit_least(d);
         let pass_two = if EriManager::derivatives_reach(&d.eri).is_ok() {
-            EriManager::three_center_least(&d.eri, aux, (n, n), 0, gpus)
+            EriManager::three_center_least(&d.eri, aux, Columns::new(n, n), 0, gpus)
         } else {
             (0, 0)
         };
@@ -127,7 +127,8 @@ impl Step<MainBus> for DfGradient<Ccsd> {
         let dims = &shared.dims;
         let (n, q) = (dims.n_ao, dims.eri.n_aux);
         EriManager::derivatives_reach(&dims.eri)?;
-        EriManager::three_center_fits(&dims.eri, aux, (n, n), 0, budget.gpus(), eri.mem_per_gpu)?;
+        let store = Columns::new(n, n);
+        EriManager::three_center_fits(&dims.eri, aux, store, 0, budget.gpus(), eri.mem_per_gpu)?;
         let fit = fit_least(dims);
         if let Some(limit) = eri.mem_per_gpu.filter(|&limit| limit < fit as u64) {
             return Err(Error::unsupported(format!(

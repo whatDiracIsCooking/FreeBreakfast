@@ -56,7 +56,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+    Columns, EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store, ThreeCenterInto,
 };
 
 /// The seed of the inputs.
@@ -518,7 +518,7 @@ fn probe_on(
     let (basis, aux) = bases(xyz, basis, aux);
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
-    let least = EriManager::three_center_least(&dims, &aux, (N_OCC, n), PAIRS, 1);
+    let least = EriManager::three_center_least(&dims, &aux, Columns::new(N_OCC, n), PAIRS, 1);
     let bus = Arc::new(Run {
         ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),

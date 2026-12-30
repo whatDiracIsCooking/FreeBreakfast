@@ -139,7 +139,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{CubicInto, EriDims, EriManager, HessianInto, ResidentScratch, Store};
+use fb_integrals::df_eri::{
+    Columns, CubicInto, EriDims, EriManager, HessianInto, ResidentScratch, Store,
+};
 use fb_integrals_sys::FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM;
 
 use crate::common::{centres, fd};
@@ -605,7 +607,7 @@ fn plan(case: &Case, m: &Molecule, (orbitals, pairs): (&[f64], &[f64]), cubic: b
     let (basis, aux) = bases(m, case.sets);
     let dims = EriDims::count(&basis, Some(&aux));
     let o = case.n_occ;
-    let least = EriManager::three_center_least(&dims, &aux, (o, o), 1, 1);
+    let least = EriManager::three_center_least(&dims, &aux, Columns::new(o, o), 1, 1);
     let bus = Arc::new(Run {
         ledger: testing::ledger(&[0]).unwrap(),
         locks: Locks::new(&[0]),

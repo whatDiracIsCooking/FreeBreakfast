@@ -15,7 +15,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 
 use super::{CrossSide, HessianInto, MAX_DENSITIES, System};
-use crate::df_eri::gradient::{CoulombPair, ResidentScratch, Store};
+use crate::df_eri::gradient::{Columns, CoulombPair, ResidentScratch, Store};
 use crate::df_eri::jk_derivative::atom_blocks;
 use crate::df_eri::layout::Regions;
 use crate::df_eri::{EriDims, EriManager, GPU0};
@@ -206,7 +206,7 @@ impl EriManager {
         let o = n_occ;
         let s = store_layout(dims, o);
         [
-            Self::three_center_least(dims, aux, (o, 2 * o), 2, n_gpus),
+            Self::three_center_least(dims, aux, Columns::new(o, 2 * o), 2, n_gpus),
             Self::hessian_least(dims, aux, o, 2),
             Self::transform_least(dims, (o, o)),
             Self::transform_derivative_least(dims, aux, (o, o)),
