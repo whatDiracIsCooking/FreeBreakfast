@@ -65,7 +65,6 @@ mrpt/gpu/src/nevpt2/hessian.rs 1827
 mrpt/gpu/src/nevpt2/hessian_tangents.rs 1299
 mrpt/gpu/src/nevpt2/nac.rs 1656
 mrpt/gpu/src/nevpt2/pc_adjoint/walk_back.rs 1258
-mrpt/gpu/src/nevpt2/qd.rs 1048
 mrpt/gpu/tests/device/casscf_hessian_roots_device.rs 1878
 mrpt/gpu/tests/device/nevpt2_adjoint_device.rs 2152
 mrpt/gpu/tests/device/nevpt2_cubic_total_device.rs 1561
