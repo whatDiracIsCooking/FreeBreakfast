@@ -25,7 +25,7 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
@@ -49,7 +49,7 @@ use super::qd_sc::qd_sc_hessian_product_scratch;
 use super::qd_sc::{qd_product_fixed, qd_product_set};
 use super::sc::{Directions, Ends, Fields, Lens, Point, Walks, product_len};
 use crate::class::{Batch, Class};
-use crate::integrals::Counts;
+use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::pc_adjoint::{
     Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len,
@@ -198,10 +198,6 @@ struct PcQdWalks<'s, I> {
     reason = "the n² elements of eight classes, the forward's answer"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the ordered pairs' couplings backwards in one walk, onto bars every class shares"
-)]
 pub(in crate::nevpt2) fn pc_qd_walk_back<H, I>(
     gpu: &GpuResources,
     counts: &Counts,
@@ -232,170 +228,265 @@ where
             w.len()
         )));
     }
-    let act = counts.act;
-    let (n2, n4, plen) = (act * act, act.pow(4), transition_len(act));
-    let (mut pair_bars, mut work) = split_at_mut(scratch, (n - 1) * plen);
-    let at = |i: usize, j: usize| i * n + j;
-    let of_state = |j: usize| move |e: Error| e.with_context(format!("{QD_PC_WHO}: state {j}"));
-    let none = || pc::ClassEnergy {
-        energy: 0.0,
-        dropped: 0,
-        cut: 0.0,
-        kept: 0.0,
-        u: Vec::new(),
-        g: Vec::new(),
-    };
-    let mut elements: Vec<Vec<pc::ClassEnergy>> = vec![Vec::new(); n * n];
-    let fill = held.is_empty();
-    if !fill && held.len() != n * Class::ALL.len() {
+    let (pair_bars, work) = split_at_mut(scratch, (n - 1) * transition_len(counts.act));
+    if !held.is_empty() && held.len() != n * Class::ALL.len() {
         return Err(Error::config(format!(
             "{QD_PC_WHO}: {} held walks for {n} kets of {} classes",
             held.len(),
             Class::ALL.len()
         )));
     }
-    let mut bases = Vec::new();
     let (first, rest) = bars.split_at_mut(1);
     let shared = &mut first[0];
-    let mut offset = 0;
+    let mut kets = KetsBack {
+        gpu,
+        counts,
+        blocks: &blocks,
+        pairs: &pairs,
+        n,
+        w,
+        batch,
+        floor,
+        held,
+        pool,
+        lambda,
+        frozen,
+        transition,
+        store,
+        offset: 0,
+        pair_bars,
+        work,
+        info,
+        host,
+        host_info,
+        elements: vec![Vec::new(); n * n],
+        bases: Vec::new(),
+    };
     for j in 0..n {
-        gpu.stream().zero(&mut pair_bars)?;
+        let mut on = joined(&mut *shared, j.checked_sub(1).map(|r| &mut rest[r]));
+        kets.ket(j, &mut on)?;
+    }
+    let bases = std::mem::take(&mut kets.bases);
+    Ok((kets.finish(shared)?, bases))
+}
+
+/// What [`pc_qd_walk_back`]'s kets share: what every class's walk reads,
+/// Λ and the hand-off they write, PC's ends, and what the walk gathers.
+struct KetsBack<'r, 'l, 't, 's, 'w, 'i, H, I> {
+    gpu: &'r GpuResources,
+    counts: &'r Counts,
+    blocks: &'r MoBlocks<Part<'r, f64>>,
+    pairs: &'r [EnergyInputs<'r>],
+    /// The kets.
+    n: usize,
+    w: &'r [f64],
+    batch: Batch,
+    floor: f64,
+    /// An earlier call's base walks, per ket and class; empty where this
+    /// walk fills the store.
+    held: &'r [Held<Pooled>],
+    pool: &'r HeldPool,
+    lambda: &'r mut PartMut<'l, f64>,
+    frozen: usize,
+    transition: &'r mut Handoff<'t>,
+    store: &'r mut PartMut<'s, f64>,
+    /// Where the next class's matrices start in the store.
+    offset: usize,
+    /// One ket's bras' transition bars, bra after bra.
+    pair_bars: PartMut<'w, f64>,
+    work: PartMut<'w, f64>,
+    info: &'r mut PartMut<'i, i32>,
+    host: &'r mut Option<H>,
+    host_info: &'r mut Option<I>,
+    /// Each element's classes so far, element (i, j) at `i n + j`.
+    elements: Vec<Vec<pc::ClassEnergy>>,
+    /// The base walks this walk fills, per ket and class.
+    bases: Vec<Held<Pooled>>,
+}
+
+impl<H, I> KetsBack<'_, '_, '_, '_, '_, '_, H, I>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    /// Ket `j`'s classes with a solve backwards onto `on`, its own bars,
+    /// and its bras' transition bars through the hand-off; Sijrs's place
+    /// is held for [`Self::finish`].
+    #[track_caller]
+    fn ket(&mut self, j: usize, on: &mut EnergyBars<'_>) -> Status {
+        let (n, pairs, w) = (self.n, self.pairs, self.w);
+        let at = |i: usize, j: usize| i * n + j;
+        let none = || pc::ClassEnergy {
+            energy: 0.0,
+            dropped: 0,
+            cut: 0.0,
+            kept: 0.0,
+            u: Vec::new(),
+            g: Vec::new(),
+        };
+        self.gpu.stream().zero(&mut self.pair_bars)?;
         let others: Vec<usize> = (0..n).filter(|&i| i != j).collect();
         // C_IJ reads the pair (J, I) and ket J.
         let bras: Vec<(&EnergyInputs<'_>, f64)> = others
             .iter()
             .map(|&i| (&pairs[at(j, i)], w[at(i, j)]))
             .collect();
-        {
-            let mut on = joined(&mut *shared, j.checked_sub(1).map(|r| &mut rest[r]));
-            for &class in &Class::ALL {
-                if class == Class::Sijrs {
-                    for i in 0..n {
-                        elements[at(i, j)].push(none());
-                    }
-                    if fill {
-                        bases.push(Held::empty());
-                    }
-                    continue;
+        for &class in &Class::ALL {
+            if class == Class::Sijrs {
+                for i in 0..n {
+                    self.elements[at(i, j)].push(none());
                 }
-                let len =
-                    matrices_len(class, counts) + (n - 1) * transition_matrices_len(class, counts);
-                let ket = (&pairs[at(j, j)], w[at(j, j)]);
-                let (own, couplings) = if fill {
-                    let (energy, couplings, base) = class_couplings_walk_pooled(
-                        gpu,
-                        class,
-                        counts,
-                        &blocks,
-                        ket,
-                        &bras,
-                        (batch, floor),
-                        None::<(&Held, _)>,
-                        &mut on,
-                        &mut pair_bars,
-                        (&mut *lambda, frozen),
-                        (Some(&mut part_mut(store, offset, len)), pool),
-                        (&mut *host, &mut *host_info),
-                        &mut work,
-                        &mut *info,
-                    )
-                    .map_err(of_state(j))?;
-                    bases.push(base);
-                    (energy, couplings)
-                } else {
-                    let c = Class::ALL.iter().position(|&x| x == class).unwrap_or(0);
-                    let (energy, couplings, _) = pc_adjoint::couplings_walk(
-                        gpu,
-                        class,
-                        counts,
-                        &blocks,
-                        ket,
-                        &bras,
-                        (batch, floor),
-                        (
-                            Some((
-                                &held[j * Class::ALL.len() + c],
-                                Some(part(&*store, offset, len)),
-                            )),
-                            None,
-                        ),
-                        &mut on,
-                        &mut pair_bars,
-                        (&mut *lambda, frozen),
-                        (None, false),
-                        (&mut *host, &mut *host_info),
-                        &mut work,
-                        &mut *info,
-                    )
-                    .map_err(of_state(j))?;
-                    (energy, couplings)
-                };
-                offset += len;
-                for (&i, c) in others.iter().zip(couplings) {
-                    elements[at(i, j)].push(pc::ClassEnergy {
-                        energy: c,
-                        u: Vec::new(),
-                        g: Vec::new(),
-                        ..own
-                    });
+                if self.held.is_empty() {
+                    self.bases.push(Held::empty());
                 }
-                elements[at(j, j)].push(pc::ClassEnergy {
+                continue;
+            }
+            let (own, couplings) = self.class(class, j, &bras, on)?;
+            for (&i, c) in others.iter().zip(couplings) {
+                self.elements[at(i, j)].push(pc::ClassEnergy {
+                    energy: c,
                     u: Vec::new(),
                     g: Vec::new(),
                     ..own
                 });
             }
+            self.elements[at(j, j)].push(pc::ClassEnergy {
+                u: Vec::new(),
+                g: Vec::new(),
+                ..own
+            });
         }
+        let act = self.counts.act;
+        let (n2, n4, plen) = (act * act, act.pow(4), transition_len(act));
         for (b, &i) in others.iter().enumerate() {
             let base = b * plen;
-            transition(
+            (self.transition)(
                 j,
                 i,
                 [
-                    part(&pair_bars, base, n2),
-                    part(&pair_bars, base + n2, n4),
-                    part(&pair_bars, base + n2 + n4, plen - n2 - n4),
+                    part(&self.pair_bars, base, n2),
+                    part(&self.pair_bars, base + n2, n4),
+                    part(&self.pair_bars, base + n2 + n4, plen - n2 - n4),
                 ],
             )?;
         }
+        Ok(())
     }
-    // Sijrs once, at tr W, onto the shared bars.
-    let trace: f64 = (0..n).map(|j| w[at(j, j)]).sum();
-    let sijrs = sc_reverse(
-        gpu,
-        Class::Sijrs,
-        counts,
-        &blocks,
-        &pairs[0],
-        batch,
-        Seed::Own {
-            weight: trace,
-            a: &[],
-        },
-        &mut joined(shared, None),
-        (&mut *lambda, frozen),
-        host,
-        &mut work,
-    )
-    .map_err(of_state(0))?;
-    let k = Class::ALL
-        .iter()
-        .position(|&c| c == Class::Sijrs)
-        .unwrap_or(2);
-    let elements = elements
-        .into_iter()
-        .enumerate()
-        .map(|(e, mut classes)| {
-            if e % (n + 1) == 0 {
-                classes[k].energy = sijrs.energy;
-            }
-            let total = classes.iter().map(|c| c.energy).sum();
-            let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
-                .map_err(|_| Error::config(format!("{QD_PC_WHO}: not eight classes")))?;
-            Ok(pc::ClassEnergies { classes, total })
-        })
-        .collect::<Result<Vec<_>>>()?;
-    Ok((elements, bases))
+
+    /// One class's walk backwards with a solve for ket `j` over `bras`
+    /// onto `on`: the base walk that fills its run of the store, its
+    /// report on the pool, or the fixed walk at the held one. It returns
+    /// the ket's energy and each bra's coupling.
+    #[track_caller]
+    fn class(
+        &mut self,
+        class: Class,
+        j: usize,
+        bras: &[(&EnergyInputs<'_>, f64)],
+        on: &mut EnergyBars<'_>,
+    ) -> Result<(pc::ClassEnergy, Vec<f64>)> {
+        let (n, counts) = (self.n, self.counts);
+        let of_state = |e: Error| e.with_context(format!("{QD_PC_WHO}: state {j}"));
+        let len = matrices_len(class, counts) + (n - 1) * transition_matrices_len(class, counts);
+        let ket = (&self.pairs[j * n + j], self.w[j * n + j]);
+        let offset = self.offset;
+        let walked = if self.held.is_empty() {
+            let (energy, couplings, base) = class_couplings_walk_pooled(
+                self.gpu,
+                class,
+                counts,
+                self.blocks,
+                ket,
+                bras,
+                (self.batch, self.floor),
+                None::<(&Held, _)>,
+                on,
+                &mut self.pair_bars,
+                (&mut *self.lambda, self.frozen),
+                (
+                    Some(&mut part_mut(&mut *self.store, offset, len)),
+                    self.pool,
+                ),
+                (&mut *self.host, &mut *self.host_info),
+                &mut self.work,
+                &mut *self.info,
+            )
+            .map_err(of_state)?;
+            self.bases.push(base);
+            (energy, couplings)
+        } else {
+            let c = Class::ALL.iter().position(|&x| x == class).unwrap_or(0);
+            let (energy, couplings, _) = pc_adjoint::couplings_walk(
+                self.gpu,
+                class,
+                counts,
+                self.blocks,
+                ket,
+                bras,
+                (self.batch, self.floor),
+                (
+                    Some((
+                        &self.held[j * Class::ALL.len() + c],
+                        Some(part(&*self.store, offset, len)),
+                    )),
+                    None,
+                ),
+                on,
+                &mut self.pair_bars,
+                (&mut *self.lambda, self.frozen),
+                (None, false),
+                (&mut *self.host, &mut *self.host_info),
+                &mut self.work,
+                &mut *self.info,
+            )
+            .map_err(of_state)?;
+            (energy, couplings)
+        };
+        self.offset += len;
+        Ok(walked)
+    }
+
+    /// Sijrs once, at tr W, onto the shared bars `shared`, then each
+    /// element's eight classes and their sum; returns the n² elements.
+    #[track_caller]
+    fn finish(mut self, shared: &mut EnergyBars<'_>) -> Result<Vec<pc::ClassEnergies>> {
+        let n = self.n;
+        let trace: f64 = (0..n).map(|j| self.w[j * n + j]).sum();
+        let sijrs = sc_reverse(
+            self.gpu,
+            Class::Sijrs,
+            self.counts,
+            self.blocks,
+            &self.pairs[0],
+            self.batch,
+            Seed::Own {
+                weight: trace,
+                a: &[],
+            },
+            &mut joined(shared, None),
+            (&mut *self.lambda, self.frozen),
+            &mut *self.host,
+            &mut self.work,
+        )
+        .map_err(|e| e.with_context(format!("{QD_PC_WHO}: state 0")))?;
+        let k = Class::ALL
+            .iter()
+            .position(|&c| c == Class::Sijrs)
+            .unwrap_or(2);
+        self.elements
+            .into_iter()
+            .enumerate()
+            .map(|(e, mut classes)| {
+                if e % (n + 1) == 0 {
+                    classes[k].energy = sijrs.energy;
+                }
+                let total = classes.iter().map(|c| c.energy).sum();
+                let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+                    .map_err(|_| Error::config(format!("{QD_PC_WHO}: not eight classes")))?;
+                Ok(pc::ClassEnergies { classes, total })
+            })
+            .collect()
+    }
 }
 
 /// Returns PC-QD-NEVPT2's Hessian-vector product of E\[W\] + Φ^SA in (h,
