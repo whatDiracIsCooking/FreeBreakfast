@@ -149,10 +149,6 @@ impl<'s, 'o> Finish<'s, 'o> {
     /// energies' bars (the module's "The walk backwards"). Of a transition
     /// entry, each packed norm in place of its amplitude and its seed's bar
     /// onto `p`, and nothing else.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one loop nest over a class's perturbers, whose bars and report accumulate together"
-    )]
     pub(super) fn walk(
         &mut self,
         class: Class,
@@ -164,99 +160,16 @@ impl<'s, 'o> Finish<'s, 'o> {
         let (nc, nv) = (inputs.e_core.len(), inputs.e_virt.len());
         let (ec, ev) = (inputs.e_core, inputs.e_virt);
         let half = |same: bool| if same { 0.5 } else { 1.0 };
-        let seed = self.seed;
+        let mut tables = Tables {
+            finish: self,
+            norm,
+            h,
+            p,
+            q,
+        };
         // (the two entries, the scale, Δ, its virtuals, its core).
         let mut each = |a: usize, b: usize, s: f64, d: f64, virt: &[usize], core: &[usize]| {
-            let n_k = s * (norm[a] + norm[b]);
-            self.sums.0 += n_k;
-            let k = self.at;
-            self.at += 1;
-            // What it read, for fixed multipliers' caller alone.
-            if matches!(seed, Seed::Fixed { .. }) {
-                let [norm_at, h_at, delta_at] = &mut self.read;
-                for (to, v) in [
-                    (norm_at.get_mut(k), n_k),
-                    (h_at.get_mut(k), s * (h[a] + h[b])),
-                    (delta_at.get_mut(k), d),
-                ] {
-                    if let Some(to) = to {
-                        *to = v;
-                    }
-                }
-            }
-            let (w, share) = match seed {
-                Seed::Own { weight, a } => (weight, a.get(k).copied().unwrap_or(0.0)),
-                Seed::Fixed {
-                    p: pk,
-                    q: qk,
-                    r: rk,
-                    ..
-                } => {
-                    let at = |m: &[f64]| m.get(k).copied().unwrap_or(0.0);
-                    for at_ in [a, b] {
-                        p[at_] += s * at(pk);
-                        q[at_] += s * at(qk);
-                    }
-                    for &v in virt {
-                        self.virt_bar[v] += at(rk);
-                    }
-                    for &i in core {
-                        self.core_bar[i] -= at(rk);
-                    }
-                    return;
-                }
-                Seed::Transition(bar) => {
-                    if let Some(to) = self.amplitudes.get_mut(k) {
-                        *to = n_k;
-                    }
-                    // A ket short of a perturber is refused by the caller.
-                    let bar = bar.get(k).copied().unwrap_or(0.0);
-                    for at in [a, b] {
-                        p[at] += s * bar;
-                    }
-                    return;
-                }
-            };
-            // Park Eqs. 36–38 at `w`, and the couplings' share through D:
-            // −share H / N² on N, share / N on H, share on Δ (and on η).
-            let (c, dn, dh, dd) = match self.eta {
-                Some(eta) => {
-                    let c = -1.0 / (d + eta);
-                    let dd = w * n_k * c * c + share;
-                    self.eta_bar += dd;
-                    (c, w * c, 0.0, dd)
-                }
-                None if n_k.abs() > NUMERICAL_ZERO => {
-                    let h_k = s * (h[a] + h[b]);
-                    let t = -1.0 / (d + h_k / n_k);
-                    (
-                        t,
-                        w * (2.0 * t + d * t * t) - share * h_k / (n_k * n_k),
-                        w * (t * t) + share / n_k,
-                        w * (n_k * t * t) + share,
-                    )
-                }
-                None => {
-                    if let Some(to) = self.amplitudes.get_mut(k) {
-                        *to = 0.0;
-                    }
-                    return;
-                }
-            };
-            self.sums.1 += n_k * c;
-            if let Some(to) = self.amplitudes.get_mut(k) {
-                *to = c;
-            }
-            for at in [a, b] {
-                p[at] += s * dn;
-                q[at] += s * dh;
-            }
-            for &v in virt {
-                self.virt_bar[v] += dd;
-            }
-            for &i in core {
-                self.core_bar[i] -= dd;
-            }
+            tables.perturber(a, b, s, d, virt, core);
         };
         match class {
             Class::Sijr => {
@@ -323,6 +236,114 @@ impl<'s, 'o> Finish<'s, 'o> {
                 }
             }
             Class::Sijrs => {}
+        }
+    }
+}
+
+/// One read's two tables and the multipliers its finish backwards adds
+/// onto, beside the finish's sums.
+struct Tables<'f, 's, 'o, 't> {
+    finish: &'f mut Finish<'s, 'o>,
+    norm: &'t [f64],
+    h: &'t [f64],
+    p: &'t mut [f64],
+    q: &'t mut [f64],
+}
+
+impl Tables<'_, '_, '_, '_> {
+    /// One perturber backwards: its tables' two entries `a` and `b` at the
+    /// scale `s`, its Δ `d`, and the virtuals and the core orbitals Δ
+    /// reads; what [`Finish::walk`] sums, perturber by perturber.
+    fn perturber(&mut self, a: usize, b: usize, s: f64, d: f64, virt: &[usize], core: &[usize]) {
+        let n_k = s * (self.norm[a] + self.norm[b]);
+        self.finish.sums.0 += n_k;
+        let k = self.finish.at;
+        self.finish.at += 1;
+        // What it read, for fixed multipliers' caller alone.
+        if matches!(self.finish.seed, Seed::Fixed { .. }) {
+            let [norm_at, h_at, delta_at] = &mut self.finish.read;
+            for (to, v) in [
+                (norm_at.get_mut(k), n_k),
+                (h_at.get_mut(k), s * (self.h[a] + self.h[b])),
+                (delta_at.get_mut(k), d),
+            ] {
+                if let Some(to) = to {
+                    *to = v;
+                }
+            }
+        }
+        let (w, share) = match self.finish.seed {
+            Seed::Own { weight, a } => (weight, a.get(k).copied().unwrap_or(0.0)),
+            Seed::Fixed {
+                p: pk,
+                q: qk,
+                r: rk,
+                ..
+            } => {
+                let at = |m: &[f64]| m.get(k).copied().unwrap_or(0.0);
+                for at_ in [a, b] {
+                    self.p[at_] += s * at(pk);
+                    self.q[at_] += s * at(qk);
+                }
+                for &v in virt {
+                    self.finish.virt_bar[v] += at(rk);
+                }
+                for &i in core {
+                    self.finish.core_bar[i] -= at(rk);
+                }
+                return;
+            }
+            Seed::Transition(bar) => {
+                if let Some(to) = self.finish.amplitudes.get_mut(k) {
+                    *to = n_k;
+                }
+                // A ket short of a perturber is refused by the caller.
+                let bar = bar.get(k).copied().unwrap_or(0.0);
+                for at in [a, b] {
+                    self.p[at] += s * bar;
+                }
+                return;
+            }
+        };
+        // Park Eqs. 36–38 at `w`, and the couplings' share through D:
+        // −share H / N² on N, share / N on H, share on Δ (and on η).
+        let (c, dn, dh, dd) = match self.finish.eta {
+            Some(eta) => {
+                let c = -1.0 / (d + eta);
+                let dd = w * n_k * c * c + share;
+                self.finish.eta_bar += dd;
+                (c, w * c, 0.0, dd)
+            }
+            None if n_k.abs() > NUMERICAL_ZERO => {
+                let h_k = s * (self.h[a] + self.h[b]);
+                let t = -1.0 / (d + h_k / n_k);
+                (
+                    t,
+                    w * (2.0 * t + d * t * t) - share * h_k / (n_k * n_k),
+                    w * (t * t) + share / n_k,
+                    w * (n_k * t * t) + share,
+                )
+            }
+            None => {
+                if let Some(to) = self.finish.amplitudes.get_mut(k) {
+                    *to = 0.0;
+                }
+                return;
+            }
+        };
+        self.finish.sums.1 += n_k * c;
+        if let Some(to) = self.finish.amplitudes.get_mut(k) {
+            *to = c;
+        }
+        for at in [a, b] {
+            self.p[at] += s * dn;
+            self.q[at] += s * dh;
+        }
+        for &v in virt {
+            self.finish.virt_bar[v] += dd;
+        }
+        for &i in core {
+            self.finish.core_bar[i] -= dd;
         }
     }
 }
