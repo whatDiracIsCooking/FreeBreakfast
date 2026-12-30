@@ -17,7 +17,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part};
 
-use super::sc_walk::partnered;
+use super::sc_walk::{Lines, Point, Sinks, partnered};
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::HeldPool;
@@ -287,16 +287,26 @@ pub fn sc_effective_hamiltonian_hvp_partnered<
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(Vec<ClassEnergies>, Vec<QdEmptyReport>)> {
-    partnered(
+    let (lambdas, frozen) = lambdas;
+    let point = Point {
         gpu,
         counts,
         blocks,
-        (pairs, w, batch),
-        (directions, partners),
-        (bars, lambdas, transition),
-        (host, scratch),
-        (true, true),
-    )
+        pairs,
+        w,
+        batch,
+        frozen,
+    };
+    let lines = Lines {
+        directions,
+        partners,
+    };
+    let sinks = Sinks {
+        bars,
+        lambdas,
+        transition,
+    };
+    partnered(&point, &lines, sinks, host, scratch, true, true)
 }
 
 /// Runs [`sc_effective_hamiltonian_hvp_partnered`] with its rows, each a
@@ -376,16 +386,26 @@ pub fn sc_effective_hamiltonian_hvp_pooled<
     scratch: &mut impl DeviceSliceMut<f64>,
     pool: &HeldPool,
 ) -> Result<(Vec<ClassEnergies>, Vec<QdEmptyReport>)> {
-    partnered(
+    let (lambdas, frozen) = lambdas;
+    let point = Point {
         gpu,
         counts,
         blocks,
-        (pairs, w, batch),
-        (directions, partners),
-        (bars, lambdas, transition),
-        (host, scratch),
-        (pool, false),
-    )
+        pairs,
+        w,
+        batch,
+        frozen,
+    };
+    let lines = Lines {
+        directions,
+        partners,
+    };
+    let sinks = Sinks {
+        bars,
+        lambdas,
+        transition,
+    };
+    partnered(&point, &lines, sinks, host, scratch, pool, false)
 }
 
 /// Returns the rows [`sc_effective_hamiltonian_hvp_pooled`]'s walk holds
