@@ -14,7 +14,7 @@ use fb_recipes::einsum::{Block, permute};
 use super::super::held::{Held, HeldField, Rows};
 use super::super::one_class::Ket;
 use super::super::plan::swapped;
-use super::super::terms::{Terms, deltas, up};
+use super::super::terms::{BatchOf, Terms, deltas, up};
 use super::totals::Totals;
 use crate::class::{Class, one_body, shares, slab_dims, tuples, walked, y_dims};
 use crate::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
@@ -594,6 +594,14 @@ impl<BL: BlockSource, B: HeldField> Batches<'_, '_, '_, BL, B> {
             if class == Class::Sijr {
                 q_h.fill(0.0);
             }
+            let of = BatchOf {
+                counts,
+                ec: inputs.e_core,
+                ev: inputs.e_virt,
+                class,
+                b0,
+                b1,
+            };
             Terms {
                 g: g_h,
                 gb: gb_h,
@@ -605,14 +613,7 @@ impl<BL: BlockSource, B: HeldField> Batches<'_, '_, '_, BL, B> {
                 core_bar: &mut totals.core_terms,
                 virt_bar: &mut totals.virt_terms,
             }
-            .walk(
-                counts,
-                (inputs.e_core, inputs.e_virt),
-                class,
-                (b0, b1),
-                yh,
-                &solved.lambda,
-            );
+            .walk(&of, yh, &solved.lambda);
             for (dst, from) in [
                 (&mut *a_terms, read),
                 (&mut *y_terms, y_at),
