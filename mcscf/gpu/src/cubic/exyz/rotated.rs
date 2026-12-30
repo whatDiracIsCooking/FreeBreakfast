@@ -17,15 +17,15 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32};
-use fb_core_gpu::device::{DeviceSlice, Part, part};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
 #[cfg(doc)]
 use super::Spans;
-use super::{Connection, GPU0, Rotation, STENCIL, Shape, Tenants, congruence};
+use super::{Blocks, Connection, GPU0, Rotation, STENCIL, Shape, Tenants, congruence};
 use crate::gradient::whole;
 use crate::{OP_N, as_i32, home};
 
@@ -86,11 +86,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the point and its rotation, the density, the integrals and the pieces"
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the inputs at each t, then the build"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     pub fn rotated(
@@ -108,28 +104,21 @@ impl Tenants<'_> {
         let Shape { n, m, q, atoms, .. } = self.shape;
         let (n3, mm) = (3 * atoms, m * m);
         let n33 = n3.pow(3);
-        let (ni, mi) = (as_i32(n)?, as_i32(m)?);
+        let moved = Moved {
+            ni: as_i32(n)?,
+            mi: as_i32(m)?,
+            c,
+            kappa,
+            fock,
+            fock_k,
+            factor,
+            h_x,
+            w_x,
+        };
         let mut rotation = self
             .rotation
             .take()
             .expect("the spans were laid out with the rotation");
-        let Rotation {
-            eye,
-            x,
-            c: c_t,
-            fock: fock_t,
-            factor: factor_t,
-            work,
-            h_x: h_x_t,
-            w_x: w_x_t,
-            h_kappa,
-            h_fock_x,
-            h_pieces,
-        } = &mut rotation;
-        let (mut eye, mut x, mut c_t, mut fock_t) =
-            (whole(eye), whole(x), whole(c_t), whole(fock_t));
-        let (mut factor_t, mut work) = (whole(factor_t), whole(work));
-        let (mut h_x_t, mut w_x_t) = (whole(h_x_t), whole(w_x_t));
         let Connection {
             third,
             fock_first,
@@ -143,44 +132,23 @@ impl Tenants<'_> {
         }
 
         // 1. The identity up, K down, and the step h.
-        let step = {
-            let gpu = held.gpu(GPU0);
-            fb_recipes::identity(gpu, m, &mut eye)?;
-            let k = turn_read!(gpu.stream().download(home(h_kappa, "K's"), &kappa)?)?;
-            let norm = k[..mm].iter().map(|v| v * v).sum::<f64>().sqrt();
-            *h_kappa = Some(k);
-            if norm > 0.0 { 0.2 / norm } else { 1.0 }
-        };
+        let step = rotation.step(held.gpu(GPU0), kappa, m)?;
 
         // 2. At each t, X = 1 + tK, the inputs moved there, and the build.
         for (k, weight) in (1..).zip(STENCIL) {
             for sign in [1.0, -1.0] {
                 let t = sign * f64::from(k) * step;
-                {
-                    let gpu = held.gpu(GPU0);
-                    gpu.geam(OP_N, OP_N, mi, mi, t, &kappa, mi, 1.0, &eye, mi, &mut x, mi)?;
-                    gpu.gemm(
-                        OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &x, mi, 0.0, &mut c_t, ni,
-                    )?;
-                    gpu.geam(
-                        OP_N,
-                        OP_N,
-                        mi,
-                        mi,
-                        1.0,
-                        &fock,
-                        mi,
-                        t,
-                        &fock_k,
-                        mi,
-                        &mut fock_t,
-                        mi,
-                    )?;
-                    let xp = part(&x, 0, mm);
-                    congruence(gpu, (q, m, 1), (&xp, &factor), &mut work, &mut factor_t)?;
-                    congruence(gpu, (1, m, n3), (&xp, &h_x), &mut work, &mut h_x_t)?;
-                    congruence(gpu, (q, m, n3), (&xp, &w_x), &mut work, &mut w_x_t)?;
-                }
+                rotation.moved(held.gpu(GPU0), self.shape, t, &moved)?;
+                let Rotation {
+                    c: c_t,
+                    fock: fock_t,
+                    factor: factor_t,
+                    h_x: h_x_t,
+                    w_x: w_x_t,
+                    h_fock_x,
+                    h_pieces,
+                    ..
+                } = &mut rotation;
                 for ((f, f0), fk) in h_fock_x.iter_mut().zip(fock_x).zip(fock_x_k) {
                     *f = f0 + t * fk;
                 }
@@ -190,14 +158,14 @@ impl Tenants<'_> {
                 self.build(
                     basis,
                     held,
-                    (part(&c_t, 0, n * m), part(&fock_t, 0, mm)),
+                    (part(&*c_t, 0, n * m), part(&*fock_t, 0, mm)),
                     rdms,
                     (s_x, &h_fock_x[..n3 * mm]),
                     (
-                        part(&factor_t, 0, q * mm),
+                        part(&*factor_t, 0, q * mm),
                         h,
-                        part(&h_x_t, 0, n3 * mm),
-                        part(&w_x_t, 0, n3 * q * mm),
+                        part(&*h_x_t, 0, n3 * mm),
+                        part(&*w_x_t, 0, n3 * q * mm),
                     ),
                     coordinates.clone(),
                     Connection {
@@ -218,5 +186,99 @@ impl Tenants<'_> {
         }
         self.rotation = Some(rotation);
         Ok(())
+    }
+}
+
+/// The point's objects [`Tenants::rotated`] moves along K, on gpu0, with
+/// `n_ao` and `n_mo` as BLAS extents.
+struct Moved<'a> {
+    ni: i32,
+    mi: i32,
+    c: Part<'a, f64>,
+    kappa: Part<'a, f64>,
+    fock: Part<'a, f64>,
+    fock_k: Part<'a, f64>,
+    factor: Part<'a, f64>,
+    h_x: Part<'a, f64>,
+    w_x: Part<'a, f64>,
+}
+
+impl Rotation<'_> {
+    /// Uploads the identity, downloads K and returns the stencil's step,
+    /// `0.2 / ‖K‖_F`, 1 at a zero K.
+    fn step(&mut self, gpu: &GpuResources, kappa: Part<'_, f64>, m: usize) -> Result<f64> {
+        fb_recipes::identity(gpu, m, &mut whole(&mut self.eye))?;
+        let k = turn_read!(
+            gpu.stream()
+                .download(home(&mut self.h_kappa, "K's"), &kappa)?
+        )?;
+        let norm = k[..m * m].iter().map(|v| v * v).sum::<f64>().sqrt();
+        self.h_kappa = Some(k);
+        Ok(if norm > 0.0 { 0.2 / norm } else { 1.0 })
+    }
+
+    /// Moves the inputs to X = 1 + tK on gpu0: C X, F + t F′, and L,
+    /// h^(z) and W^z as `Xᵀ · X` on each block.
+    fn moved(&mut self, gpu: &GpuResources, shape: Shape, t: f64, at: &Moved<'_>) -> Status {
+        let Shape { m, q, atoms, .. } = shape;
+        let (n3, mm) = (3 * atoms, m * m);
+        let Moved {
+            ni,
+            mi,
+            c,
+            kappa,
+            fock,
+            fock_k,
+            factor,
+            h_x,
+            w_x,
+        } = *at;
+        let (eye, mut x) = (whole(&mut self.eye), whole(&mut self.x));
+        let (mut c_t, mut fock_t) = (whole(&mut self.c), whole(&mut self.fock));
+        let (mut factor_t, mut work) = (whole(&mut self.factor), whole(&mut self.work));
+        let (mut h_x_t, mut w_x_t) = (whole(&mut self.h_x), whole(&mut self.w_x));
+        gpu.geam(OP_N, OP_N, mi, mi, t, &kappa, mi, 1.0, &eye, mi, &mut x, mi)?;
+        gpu.gemm(
+            OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &x, mi, 0.0, &mut c_t, ni,
+        )?;
+        gpu.geam(
+            OP_N,
+            OP_N,
+            mi,
+            mi,
+            1.0,
+            &fock,
+            mi,
+            t,
+            &fock_k,
+            mi,
+            &mut fock_t,
+            mi,
+        )?;
+        let xp = part(&x, 0, mm);
+        congruence(
+            gpu,
+            Blocks { q, m, count: 1 },
+            &xp,
+            &factor,
+            &mut work,
+            &mut factor_t,
+        )?;
+        congruence(
+            gpu,
+            Blocks { q: 1, m, count: n3 },
+            &xp,
+            &h_x,
+            &mut work,
+            &mut h_x_t,
+        )?;
+        congruence(
+            gpu,
+            Blocks { q, m, count: n3 },
+            &xp,
+            &w_x,
+            &mut work,
+            &mut w_x_t,
+        )
     }
 }
