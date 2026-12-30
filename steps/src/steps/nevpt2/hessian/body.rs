@@ -1,34 +1,29 @@
 //! `nevpt2_hessian_response`'s `compute` (the step's doc), in a module of
 //! its own beside the step, which would pass its length's cap with it:
-//! the point, the tangents a run of atoms at a time, SC's mixing refusal,
-//! the product, SC's or PC's, PC's degenerate pairs and the rotation
-//! terms, then the Z terms.
+//! the reads ([`Reads`]), then the stages over them, each a method of
+//! [`Body`] in a child module beside [`reads`]: the point ([`point`]),
+//! the tangents a run of atoms at a time and SC's mixing refusal
+//! ([`tangents`]), the product, SC's or PC's, PC's degenerate pairs and
+//! the rotation terms ([`product`]), then the Z terms ([`z`]).
 
-use fb_ci::sigma::Layout as CiLayout;
+mod point;
+mod product;
+mod reads;
+mod tangents;
+mod z;
+
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::Lease;
-use fb_core_gpu::device::{part, part_mut};
+use fb_core_gpu::budget::{Lease, Span};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Held, View};
-use fb_core_gpu::scope;
-use fb_integrals::df_eri::ActiveSpaceInto;
-use fb_mcscf::fock::{self, Matrices};
-use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::orbital_pairs::Pairs;
+use reads::{Body, Lens, Reads};
 
-use super::coordinates::{At, Cartesian, Scratch, Stacks, coordinates, stacks, to_cartesian};
-use super::dynamic::Weights;
-use super::eigenvector::Nevpt2EigenvectorResponseStep;
+use super::e_rho::ERhoTenants;
 use super::files::Nevpt2HessianResponseOutput;
-use super::pairs_dw::Keep;
-use super::pc_qd::qd_state;
-use super::product::{self, Product, product};
-use super::qd_pairs::{self, QdCarve};
-use super::qd_product::{report, w_of};
+use super::qd::{self, ZetaTenants};
 use super::response::Nevpt2HessianResponseStep;
-use super::tenants::{copy_up, down, keep, layout, up};
-use super::terms::{l_ab, mix, pair, rotation};
-use super::z_terms::{self, ZTerms};
-use super::{e_rho, first_derivatives, qd, rho_zeta};
+use super::tenants::{Tenants, layout};
 use crate::bus::MainBus;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
@@ -37,16 +32,72 @@ use crate::steps::eri::EriStep;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
 use crate::steps::nevpt2::response::Nevpt2ResponseStep;
-use crate::steps::nevpt2::response::tenants::{functional, integrals};
+use crate::steps::nevpt2::response::tenants::functional;
 use crate::steps::nevpt2::tenants::space;
 use crate::steps::{GPU0, aux_basis};
 
+/// The layout's spans, each stage's own, and the copies' host end's.
+struct Staged {
+    point: point::Spans,
+    tangents: tangents::Spans,
+    product: product::Spans,
+    z: z::Spans,
+    io: Span<f64>,
+}
+
+/// `t`'s spans handed to the stages that carve them, a QD state's `pair`
+/// and `own` ([`qd::roots`]') with the product's and the Z terms'.
+fn staged(
+    t: Tenants,
+    pair: Option<[Span<f64>; 2]>,
+    own: Option<(ZetaTenants, ERhoTenants)>,
+) -> Staged {
+    Staged {
+        point: point::Spans {
+            strings: t.strings,
+            sigma: t.sigma,
+            point: t.point,
+            h_b: t.h_b,
+            integrals: t.integrals,
+            h_slab: t.h_slab,
+            active_space: t.active_space,
+            rdms: t.rdms,
+            matrices: t.matrices,
+            fock: t.fock,
+            h_energy: t.h_energy,
+            h_first: t.h_first,
+            m1: t.m1,
+        },
+        tangents: tangents::Spans {
+            stacks: t.stacks,
+            q_t: t.q_t,
+            run: t.run,
+            chunk: t.chunk,
+            walk: t.walk,
+            work: t.work,
+            h_end: t.h_end,
+            h_kappa: t.h_kappa,
+        },
+        product: product::Spans {
+            multipliers: t.multipliers,
+            h_work: t.h_work,
+            pc_tenants: t.pc_tenants,
+            pair,
+        },
+        z: z::Spans {
+            op: t.op,
+            terms: t.terms,
+            columns: t.columns,
+            h_lxl: t.h_lxl,
+            connection: t.connection,
+            explicit: t.explicit,
+            own,
+        },
+        io: t.h_io,
+    }
+}
+
 /// The step's `compute` (its doc).
-#[expect(
-    clippy::too_many_lines,
-    reason = "the point, the tangents, the product, the rotation terms and the Z terms, in order"
-)]
-#[expect(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
 pub(super) fn compute(
     out: &mut Nevpt2HessianResponseOutput,
     view: &View<'_, MainBus, Nevpt2HessianResponseStep>,
@@ -67,9 +118,8 @@ pub(super) fn compute(
     // A QD state's roots and rotations ([`qd::roots`]), else one root.
     let casscf = view.read(CasscfStep);
     let own = qd::roots(&mut t, &casscf);
-    let (weights, mut qd_pair, mut qd_zeta) = (own.weights, own.pair, own.own);
-    let (roots, rotations) = (own.n, own.rotations);
-    let (quasi, weights) = (qd_pair.is_some(), &weights[..]);
+    let (roots, rotations, weights) = (own.n, own.rotations, &own.weights[..]);
+    let quasi = own.pair.is_some();
     let rd = roots * dim;
     let theta_len = rotations.slots(weights);
     let size = count + rd + theta_len;
@@ -80,321 +130,55 @@ pub(super) fn compute(
         view.read(CasscfHessianResponseStep),
     );
     let manager = eri.fitted()?;
-    let bases = (&shared.basis, aux);
-    let (h, c) = (part(h.h(), 0, n * n), part(casscf.c(), 0, n * m));
-    let vector = part(casscf.vectors(), 0, rd);
-    let metric = part(&metric.gpus()[GPU0], 0, q * q);
-    let dev = |span| scratch.device(GPU0, span);
-    let mut io = Some(scratch.pinned(GPU0, t.h_io));
-
-    let stage = scope!(info, "point");
-    let strings = (t.strings).carve(held.gpu(GPU0).stream(), &sets, scratch)?;
-    let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
-    let mut sigma = t.sigma.carve(scratch, GPU0);
-    let [mut hc, mut h_mo, mut b_mo] = t.point.map(dev);
-    let mut b_end = Some(integrals(
-        manager,
-        (&dims.eri, &shared.basis),
-        held,
-        (h, c, n),
-        (&mut hc, &mut h_mo, &mut b_mo, scratch.pinned(GPU0, t.h_b)),
-    )?);
-    let point_mo = (part(&h_mo, 0, m2), part(&b_mo, 0, qm2));
-    let [mut h_eff, mut eri_aa, mut ppaa, mut papa] = t.integrals.map(dev);
-    let mut into = ActiveSpaceInto {
-        h_eff: part_mut(&mut h_eff, 0, a * a),
-        eri: part_mut(&mut eri_aa, 0, a.pow(4)),
-        ppaa: part_mut(&mut ppaa, 0, m2 * a * a),
-        papa: part_mut(&mut papa, 0, m2 * a * a),
-    };
-    let mut slab = scratch.pinned(GPU0, t.h_slab);
-    let e_core = manager.active_space(
-        &dims.eri,
-        &shared.basis,
-        held,
-        (h, c, m),
-        (nc, a),
-        shared.e_nuc,
-        (&mut t.active_space.carve(scratch), &mut slab),
-        &mut into,
-    )?;
-    let [mut gamma, mut gamma2, mut rdm_scratch] = t.rdms.map(dev);
-    fb_ci::rdm::rdm12(
-        held.gpu(GPU0),
-        strings,
-        CiLayout::Full,
-        weights,
-        &vector,
-        &mut gamma,
-        &mut gamma2,
-        &mut rdm_scratch,
-    )?;
-    let [mut inactive, mut active, mut generalized, mut g_packed] = t.matrices.map(dev);
-    let mut matrices = Matrices {
-        inactive: part_mut(&mut inactive, 0, m2),
-        active: part_mut(&mut active, 0, m2),
-        generalized: part_mut(&mut generalized, 0, m2),
-        gradient: part_mut(&mut g_packed, 0, count),
-    };
-    let rdms = (part(&gamma, 0, a * a), part(&gamma2, 0, a.pow(4)));
-    let _ = fock::build(
-        manager,
-        (&dims.eri, &shared.basis),
-        held,
-        (h, c, m),
-        (nc, a),
-        (e_core, &into),
-        rdms,
-        (&mut dev(t.fock), scratch.pinned(GPU0, t.h_energy)),
-        &mut matrices,
-    )?;
-    let [mut h_m1, mut s_x, mut h_x, mut v_x] = t.h_first.map(|s| scratch.pinned(GPU0, s));
-    first_derivatives(
+    let pc = t.pc;
+    let spans = staged(t, own.pair, own.own);
+    let r = Reads {
+        view,
+        scratch,
         shared,
         aux,
-        &store,
-        (&mut h_m1, &mut s_x, &mut h_x, &mut v_x),
-    );
-    let mut m1 = dev(t.m1);
-    let _ = up(held, h_m1, 3 * q * q, &mut m1)?;
-    let m1 = part(&m1, 0, 3 * q * q);
-    drop(stage);
-
-    let stage = scope!(info, "tangents");
-    let [
-        mut h_dot,
-        mut b_dot,
-        mut kappa,
-        mut kappa_nr,
-        mut c_dot,
-        mut lambda_q,
-        mut lambda_c,
-        mut lambda_o,
-    ] = t.stacks.map(dev);
-    // The CP columns of the Cartesians, the field's three past them.
-    let (cp_o, cp_c, cp_t) = cp.lambda();
-    let rotating = cp_t.len() / (cp_o.len() / count.max(1)).max(1);
-    let (cp_o, cp_c, cp_t) = (&cp_o[..x * count], &cp_c[..x * rd], &cp_t[..x * rotating]);
-    let (q_rows, keyed) = coordinates(shared)?;
-    let k = q_rows.k();
-    let dynamic = Weights::of(view, quasi, x)?;
-    let mut q_t = dev(t.q_t);
-    for (host, into) in [
-        (cp_o, &mut lambda_o),
-        (cp_c, &mut lambda_c),
-        (q_rows.rows(), &mut q_t),
-    ] {
-        let end = io.take().expect("the copies' host end is home");
-        io = Some(copy_up(held, end, host, into)?);
-    }
-    let (mut run, mut chunk) = (t.run.map(dev), t.chunk.map(dev));
-    let mut walk = t.walk.carve(scratch);
-    let mut work = dev(t.work);
-    let mut end = Some(scratch.pinned(GPU0, t.h_end));
-    let cartesian = Cartesian {
-        ao: (&s_x[..], &h_x[..]),
-        m1,
-        c,
-        lambda: (part(&lambda_o, 0, x * count), part(&lambda_c, 0, x * rd)),
-        theta: cp_t,
-        w_dot: dynamic.as_ref().map(|d| &d.w_dot[..]),
-    };
-    let at = At {
         manager,
-        shared,
-        aux,
+        f: &f,
         pairs: &pairs,
-        f: &f,
-        pc: t.pc.is_some(),
-        point_mo,
-        strings,
-        vector,
-        qd: quasi.then_some((weights, casscf.energies())),
-    };
-    let tangent_scratch = Scratch::of(run.each_mut(), chunk.each_mut(), &mut end, &mut work);
-    let to_stacks = Stacks {
-        q_t: part(&q_t, 0, x * k),
-        h_dot: &mut h_dot,
-        b_dot: &mut b_dot,
-        kappa: &mut kappa,
-        kappa_nr: &mut kappa_nr,
-        c_dot: &mut c_dot,
-        lambda_q: &mut lambda_q,
-    };
-    let mut found = stacks(held, &mut walk, &at, &cartesian, tangent_scratch, to_stacks)?;
-    let records = std::mem::take(&mut found.degenerate);
-    let stacks = [&h_dot, &b_dot, &c_dot, &kappa, &kappa_nr];
-    keep(held, &mut io, stacks, out, q_rows.rows())?;
-    let h_kappa = down(held, scratch.pinned(GPU0, t.h_kappa), &kappa_nr, k * m2)?;
-    let home = io.take().expect("the copies' host end is home");
-    let h_total = down(held, home, &kappa, k * m2)?;
-    let (eps, totals) = (
-        casscf.orbital_energies(),
-        (&h_total[..k * m2], &h_kappa[..k * m2]),
-    );
-    let mix = mix(t.pc.is_some(), totals, eps, (nc, a))?;
-    io = Some(h_total);
-    drop(stage);
-
-    let stage = scope!(info, "product");
-    let [z, mut zc, mut h_bar, mut lambda] = t.multipliers.map(dev);
-    let home = io.take().expect("the copies' host end is home");
-    io = Some(copy_up(held, home, &lagrangian.zc[..], &mut zc)?);
-    let stacks = (part(&h_dot, 0, k * m2), part(&b_dot, 0, k * qm2));
-    let stacks = (stacks.0, stacks.1, part(&c_dot, 0, k * rd));
-    let mut h_work = scratch.pinned(GPU0, t.h_work);
-    let ev = view.read_optional(Nevpt2EigenvectorResponseStep);
-    let kappas = (part(&kappa, 0, k * m2), part(&kappa_nr, 0, k * m2));
-    let rotating = (stacks.0, stacks.1, kappas.0, kappas.1);
-    let at = product::At {
-        f: &f,
-        pc: t.pc,
-        records: &records[..],
-        q: &q_rows,
-        keyed,
-        x,
-        point_mo,
-        strings,
+        sets: &sets,
+        casscf: &casscf,
+        lagrangian: &lagrangian,
+        store: &store,
+        cp: &cp,
+        h: part(h.h(), 0, n * n),
+        c: part(casscf.c(), 0, n * m),
+        vector: part(casscf.vectors(), 0, rd),
+        metric: part(&metric.gpus()[GPU0], 0, q * q),
         weights,
-        vectors: vector,
-        stacks,
-        rotating,
-    };
-    let mut run = product::Run {
-        sigma: &mut sigma,
-        pool: &out.pool,
-        end: &mut end,
-        h_work: &mut h_work[..],
-        work: &mut work,
-    };
-    let z_c = part(&zc, 0, m2);
-    let (product, mut qd_carve) = match qd_pair.take() {
-        // W = R_P R_Pᵀ of the state's H_eff eigenvector, term (ii)'s.
-        Some(pair) => {
-            let w = w_of(&lagrangian, ev.as_deref())?;
-            let mut carve = QdCarve::carve(t.pc_tenants, pair, scratch);
-            let slot = dynamic.as_ref().and_then(|d| d.slot(q_rows.rows()));
-            let wz = product::Wz {
-                w: &w[..],
-                z: z_c,
-                w_dot: slot.as_deref(),
-            };
-            let terms = qd_state(held, &at, wz, &mut carve, run.again())?;
-            (Product::Qd(terms), Some(carve))
-        }
-        None => (
-            product(held, &at, t.pc_tenants, scratch, z_c, run.again())?,
-            None,
-        ),
-    };
-    drop(stage);
-    let stage = scope!(info, "rotation terms");
-    let rotation = rotation(
-        held,
-        &f,
-        point_mo,
-        &lagrangian.adjoint(0),
-        (&mut h_bar, &mut lambda),
-        (&mut io, &mut b_end),
-        rotating,
-        (&mut *run.end, &mut *run.work),
-    )?;
-    // Each coupling pair's, at its W^PQ and kept z^c and adjoint.
-    if let (Some(carve), Some(into), Some(ev)) = (
-        qd_carve.as_mut(),
-        out.product_pairs.as_deref_mut(),
-        ev.as_deref(),
-    ) {
-        let tenants = qd_pairs::PairTenants {
-            carve,
-            zc: &mut zc,
-            h_bar: &mut h_bar,
-            lambda: &mut lambda,
-            io: &mut io,
-            b_end: &mut b_end,
-        };
-        let dw = Keep::of(view, (dynamic.as_ref(), &product), ev, out.dynamic.as_mut())?;
-        qd_pairs::each_pair(held, &at, tenants, run, ev, into, dw)?;
-    }
-    out.keep_records(records);
-    drop(stage);
-
-    let _terms = scope!(info, "z terms");
-    // x over the Cartesians: λ_o, ξ every root's and, of a QD state, θ
-    // every pair's, the CP solve's at an unequal pair and Eq. `qd-theta`'s
-    // at an equal one.
-    let lambda_columns = Columns::new((cp_o, cp_c, &found.theta), (count, rd), x);
-    let (op, first) = ((manager, &dims.eri, bases), (&s_x[..], &h_x[..], m1));
-    let point = ((c, h), strings, (vector, weights), rotations);
-    let z_at = z_terms::At {
-        x,
-        op,
-        point,
-        first,
-        columns: &lambda_columns,
-    };
-    let mut zt = ZTerms::carve((t.op, t.terms, t.columns, t.h_lxl), scratch, z);
-    let of = (&*lagrangian, ev.as_deref(), (count, rd, theta_len));
-    let z_into = (&mut out.parts[..], out.z_pairs.as_deref_mut());
-    zt.state_and_pairs(held, (&z_at, &mut walk), &mut io, of, z_into)?;
-    let z_lxy = pair(
-        &mut out.parts,
-        (
-            product.hvp(k),
-            [
-                &rotation.tau,
-                &rotation.kappa,
-                &rotation.kappa_oo,
-                product.degenerate(),
-            ],
-        ),
-        x,
-    );
-    let mut zeta_shares = None;
-    if let Some(own) = qd_zeta.take() {
-        // L_AB is folded into `DfHessian<Casscf>`'s explicit pass at a QD
-        // state; E_ρ's two places and ζ's shares over the columns.
-        let reuse = e_rho::Reused {
-            rdms: [&mut gamma, &mut gamma2, &mut rdm_scratch],
-            matrices: [&mut inactive, &mut active, &mut generalized, &mut g_packed],
-        };
-        let mut own = rho_zeta::Own::carve(own, scratch, reuse);
-        let x_cols = ((cp_o, cp_c, &found.theta[..]), part(&zt.v, 0, x * size));
-        let to = rho_zeta::targets(out, x);
-        let at = ((strings, (e_core, &into)), (&mut sigma, x_cols));
-        let shares = rho_zeta::state_and_pairs(view, held, at.0, at.1, &mut own, to)?;
-        zeta_shares = Some(shares);
-    } else {
-        let h_z = down(
-            held,
-            io.take().expect("the copies' host end is home"),
-            &zt.z,
+        quasi,
+        rotations,
+        pc,
+        lens: Lens {
+            n,
+            q,
+            a,
+            nc,
+            x,
+            m2,
+            qm2,
+            count,
+            rd,
+            theta_len,
             size,
-        )?;
-        let spans = (t.connection, t.explicit, scratch);
-        let point = (c, h, &matrices, rdms, vector);
-        let fit = (metric, m1);
-        let at = (&s_x[..], &h_x[..], fit, (e_core, &into));
-        l_ab(
-            &mut zt.terms,
-            (manager, shared, aux),
-            held,
-            (&mut walk, &mut sigma, strings),
-            spans,
-            point,
-            at,
-            &h_z[..size],
-            z_lxy,
-        )?;
-    }
-    if let (Some(d), Product::Qd(qd)) = (&dynamic, &product) {
-        d.corrections(view, (&q_rows, keyed), qd, &mut out.parts[11 * x * x..])?;
-    }
-    // The product and the rotation terms, taken along the coordinates'
-    // stacks, back in Cartesians; the Z terms' are Cartesian.
-    if keyed {
-        to_cartesian(&q_rows, &mut out.parts[3 * x * x..8 * x * x]);
-    }
-    out.report = report(&product, mix, &found, zeta_shares);
-    Ok(())
+        },
+    };
+    let io = Some(scratch.pinned(GPU0, spans.io));
+    let mut body = Body { r, out, io };
+    let mut point = body.point(held, spans.point)?;
+    let mut tangents = body.tangents(held, &point, spans.tangents)?;
+    let mut produced = body.product(held, &mut point, &mut tangents, spans.product)?;
+    let rotation = body.rotation_terms(held, &mut point, &mut tangents, &mut produced)?;
+    body.z_terms(
+        held,
+        &mut point,
+        &mut tangents,
+        produced,
+        &rotation,
+        spans.z,
+    )
 }
