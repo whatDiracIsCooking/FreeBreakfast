@@ -74,7 +74,7 @@ mp2/gpu/tests/mp2_density_device.rs 102
 mrpt/gpu/src/caspt2/classes.rs 121
 mrpt/gpu/src/caspt2/mod.rs 92
 mrpt/gpu/src/caspt2/sigma_ta.rs 69
-mrpt/gpu/src/integrals.rs 161
+mrpt/gpu/src/integrals.rs 91
 mrpt/gpu/src/intermediates.rs 95
 mrpt/gpu/src/nevpt2/hessian.rs 167
 mrpt/gpu/src/nevpt2/hessian_tangents.rs 122

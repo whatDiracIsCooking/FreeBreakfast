@@ -75,7 +75,6 @@ mcscf/gpu/tests/device/df_cubic_k3_sa_harness_device.rs 1553
 mcscf/gpu/tests/device/gradient_device.rs 2001
 mcscf/gpu/tests/device/nac_device.rs 2144
 mrpt/gpu/src/caspt2/classes.rs 2057
-mrpt/gpu/src/integrals.rs 2217
 mrpt/gpu/src/intermediates.rs 1859
 mrpt/gpu/src/nevpt2/cubic/qd_body/casscf.rs 1160
 mrpt/gpu/src/nevpt2/hessian.rs 1827
