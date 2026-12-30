@@ -289,7 +289,7 @@ fn carve<'l>(
 ) -> (Carved<'l>, Staged<'l>) {
     let n_atom = cx.x_all / 3;
     let mut layouts: Vec<Tenants> = (0..gpus_n)
-        .map(|g| tenants((cx.eri.dims, n_atom), (cx.orb.a, cx.orb.v), sizing, g))
+        .map(|g| tenants(cx.eri.dims, n_atom, cx.orb.a, cx.orb.v, sizing, g))
         .collect();
     let pass_past = layouts[GPU0].pass;
     let g0 = layouts[GPU0].gpu0.take().expect("gpu0's tenants");
@@ -734,7 +734,7 @@ impl Sizing {
     /// The fewest bytes a batch takes: one atom's first-order `B_ia`, `3
     /// n_aux n_act n_vir` doubles, and the response phase's least.
     #[must_use]
-    pub fn least_bytes(q: usize, (a, v): (usize, usize)) -> usize {
+    pub fn least_bytes(q: usize, a: usize, v: usize) -> usize {
         (3 * q * a * v * size_of::<f64>()).saturating_add(ResponsePhase::least_bytes(q, a, v))
     }
 
@@ -747,7 +747,7 @@ impl Sizing {
     /// `InvalidConfig` for `limit` under [`Sizing::least_bytes`], naming
     /// `[mp2] mem_per_gpu` and the bytes; `Unsupported` for a batch of one
     /// atom past the 32-bit extents.
-    pub fn new(q: usize, n_atom: usize, (a, v): (usize, usize), limit: usize) -> Result<Self> {
+    pub fn new(q: usize, n_atom: usize, a: usize, v: usize, limit: usize) -> Result<Self> {
         let slab = |s: usize| 3 * s * q * a * v * size_of::<f64>();
         let phase = ResponsePhase::least_bytes(q, a, v);
         let least = slab(1).saturating_add(phase);
@@ -837,12 +837,14 @@ struct Gpu0 {
     h_y: Span<f64>,
 }
 
-/// The layout at `eri` over `n_atom` atoms, `(a, v)` orbitals and `sizing`
-/// on GPU `gpu`.
+/// The layout at `eri` over `n_atom` atoms, `a` active and `v` virtual
+/// orbitals and `sizing` on GPU `gpu`.
 #[must_use]
 pub fn tenants(
-    (eri, n_atom): (&EriDims, usize),
-    (a, v): (usize, usize),
+    eri: &EriDims,
+    n_atom: usize,
+    a: usize,
+    v: usize,
     sizing: &Sizing,
     gpu: usize,
 ) -> Tenants {
