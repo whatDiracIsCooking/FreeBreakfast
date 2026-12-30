@@ -274,7 +274,7 @@ fn gly5s_run_is_sized_within_the_key() {
             let o = dims.n_beta;
             let records = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
             let records =
-                EriManager::transform_derivative_scratch(&dims.eri, records.into()).0 as u64;
+                EriManager::transform_derivative_scratch(&dims.eri, records).device as u64;
             let least = [
                 EriManager::jk_derivative_least(&dims.eri, aux, o, 1).0,
                 EriManager::transform_derivative_least(&dims.eri, aux, (o, o)).0,

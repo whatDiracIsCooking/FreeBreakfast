@@ -322,13 +322,13 @@ fn up(
 
 /// The probe's three scratches, at their starts: the fit's, then one
 /// adjoint's pass at its pairs, then the shared pass at every adjoint's.
-fn scratches(dims: &EriDims, n_atom: usize) -> [(usize, usize); 3] {
+fn scratches(dims: &EriDims, n_atom: usize) -> [Past; 3] {
     let fit = EriManager::fit_scratch(dims, Past::NONE);
-    let one = EriManager::three_center_scratch(dims, n_atom, PAIRS, fit.into());
+    let one = EriManager::three_center_scratch(dims, n_atom, PAIRS, fit);
     [
         fit,
         one,
-        EriManager::three_center_scratch(dims, n_atom, ADJOINTS * PAIRS, one.into()),
+        EriManager::three_center_scratch(dims, n_atom, ADJOINTS * PAIRS, one),
     ]
 }
 
@@ -351,8 +351,8 @@ impl Step<Run> for Probe {
         let n_atom = s.basis.natoms() as usize;
         let end = scratches(&s.dims, n_atom)[2];
         for g in 0..budget.gpus() {
-            budget.scratch(g, Kind::Device, end.0);
-            budget.scratch(g, Kind::Pinned, end.1);
+            budget.scratch(g, Kind::Device, end.device);
+            budget.scratch(g, Kind::Pinned, end.pinned);
         }
         lock_eri_and_every_gpu(budget);
         let staged = |len| (budget.device(0, len), Some(budget.pinned(0, len)));
@@ -414,7 +414,7 @@ impl Step<Run> for Probe {
             let dev = &slabs.0;
             // A run at each device part, its leading `m` rows p on gpu0, in
             // one scratch at the run's pairs.
-            let mut all = ResidentScratch::new(scratch, at[1].into());
+            let mut all = ResidentScratch::new(scratch, at[1]);
             for m in cuts(n) {
                 let row = q * N_OCC;
                 let run: Vec<_> = (0..TWO)
@@ -440,7 +440,7 @@ impl Step<Run> for Probe {
         alone.stores.clone_from(&x.stores);
         alone.w = vec![0.0; ADJOINTS * q * q];
         alone.three_center = vec![0.0; ADJOINTS * len];
-        let mut one = ResidentScratch::new(scratch, at[0].into());
+        let mut one = ResidentScratch::new(scratch, at[0]);
         for (z, ((slab, w), term)) in (alone.stores.chunks_exact_mut(per))
             .zip(alone.w.chunks_exact_mut(q * q))
             .zip(alone.three_center.chunks_exact_mut(len))
@@ -477,7 +477,7 @@ impl Step<Run> for Probe {
                 coulomb: &p[..],
             })
             .collect();
-        let mut all = ResidentScratch::new(scratch, at[1].into());
+        let mut all = ResidentScratch::new(scratch, at[1]);
         eri.three_center_run(dims, b, held, &mut all, &run, &mut shared.three_center)
     }
     fn load(

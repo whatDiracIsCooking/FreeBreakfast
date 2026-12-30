@@ -201,13 +201,11 @@ impl EriManager {
     /// are tenants of the ERI buffer, as [`Self::three_center_scratch`]'s
     /// are.
     #[must_use]
-    pub fn hessian_scratch(
-        dims: &EriDims,
-        n_atom: usize,
-        pairs: usize,
-        past: Past,
-    ) -> (usize, usize) {
+    pub fn hessian_scratch(dims: &EriDims, n_atom: usize, pairs: usize, past: Past) -> Past {
         let s = hessian_scratch(dims, n_atom, pairs, past);
-        (s.base.device.bytes(), s.base.pinned.bytes())
+        Past {
+            device: s.base.device.bytes(),
+            pinned: s.base.pinned.bytes(),
+        }
     }
 }

@@ -31,7 +31,7 @@ const CHUNK_BYTES: usize = 1 << 26;
 pub struct Spans {
     /// `(n_ao, n_mo, n_act, n_aux)`, which [`build`] holds its call to.
     pub(super) shape: (usize, usize, usize, usize),
-    manager: (usize, usize),
+    manager: Past,
     gpu0: (usize, usize),
     pub(super) d_core: Span<f64>,
     pub(super) d_act: Span<f64>,
@@ -54,10 +54,10 @@ pub struct Spans {
 struct Lagrange {
     shape: (usize, usize, usize),
     /// The fit's bytes at the regions' start, which pass two's follow.
-    fit: (usize, usize),
+    fit: Past,
     /// Where the pass of k adjoints' tenants start, past pass two's (laid
     /// out at `k > 1` alone); and k.
-    run: (usize, usize),
+    run: Past,
     k: usize,
     d_response: Span<f64>,
     d_average: Span<f64>,
@@ -123,11 +123,11 @@ impl Spans {
             dims,
             n_atom,
             PAIRS,
-            EriManager::fit_scratch(dims, Past::NONE).into(),
+            EriManager::fit_scratch(dims, Past::NONE),
         );
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(manager.0);
-        let _: Span<u8> = pinned.span(manager.1);
+        let _: Span<u8> = device.span(manager.device);
+        let _: Span<u8> = pinned.span(manager.pinned);
         let d_core = device.span(n * n);
         let d_act = device.span(n * n);
         let half = device.span(n * n_mo);
@@ -167,17 +167,17 @@ impl Spans {
         let (n, q) = (dims.n_ao, dims.n_aux);
         let (m, a, o, k) = (n_mo, n_act, n_core + n_act, k.max(1));
         let fit = EriManager::fit_scratch(dims, Past::NONE);
-        let pass = EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS, fit.into());
+        let pass = EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS, fit);
         let (run, manager) = match k {
             1 => (pass, pass),
             _ => (
                 pass,
-                EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS * k, pass.into()),
+                EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS * k, pass),
             ),
         };
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(manager.0);
-        let _: Span<u8> = pinned.span(manager.1);
+        let _: Span<u8> = device.span(manager.device);
+        let _: Span<u8> = pinned.span(manager.pinned);
         let d_core = device.span(n * n);
         let d_act = device.span(k * n * n);
         let half = device.span(n * m);
@@ -250,7 +250,7 @@ impl Spans {
     /// tenants alone.
     #[must_use]
     pub fn others(&self) -> (usize, usize) {
-        self.manager
+        (self.manager.device, self.manager.pinned)
     }
 
     /// [`Spans::lagrangian`]'s tenants carved from `scratch` on gpu0, once
@@ -299,8 +299,8 @@ impl Spans {
             h_chunk: Some(scratch.pinned(GPU0, l.h_chunk)),
             h_work: scratch.pinned(GPU0, l.h_work),
             fit: ResidentScratch::new(scratch, Past::NONE),
-            pass: ResidentScratch::new(scratch, l.fit.into()),
-            run: ResidentScratch::new(scratch, l.run.into()),
+            pass: ResidentScratch::new(scratch, l.fit),
+            run: ResidentScratch::new(scratch, l.run),
             k: l.k,
         })
     }

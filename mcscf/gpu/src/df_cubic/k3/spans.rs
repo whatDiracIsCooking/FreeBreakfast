@@ -6,7 +6,7 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core::le;
 use fb_core_gpu::budget::{Layout, Span};
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{EriDims, EriManager, Past};
 
 use super::{PAIRS, ROTATED_PAIRS};
 use crate::cubic::{explicit, exyz};
@@ -52,9 +52,9 @@ pub(super) struct Shape {
 pub struct K3Spans {
     pub(super) shape: Shape,
     pub(super) bytes: (usize, usize),
-    pub(super) cubic_past: (usize, usize),
-    pub(super) pass_past: (usize, usize),
-    pub(super) records_past: (usize, usize),
+    pub(super) cubic_past: Past,
+    pub(super) pass_past: Past,
+    pub(super) records_past: Past,
     pub(super) explicit: explicit::Spans,
     pub(super) connection: exyz::Spans,
     pub(super) derivative: derivative::Spans,
@@ -90,8 +90,8 @@ pub struct K3Spans {
 
 /// [`K3Spans::averaged`]'s own spans (the type's second paragraph).
 pub(super) struct AverageSpans {
-    pub(super) rotated_past: (usize, usize),
-    pub(super) fit_past: (usize, usize),
+    pub(super) rotated_past: Past,
+    pub(super) fit_past: Past,
     pub(super) fock: Span<f64>,
     pub(super) fock_k: Span<f64>,
     pub(super) d_sum: Span<f64>,
@@ -127,26 +127,26 @@ struct Request<'a> {
 /// rotated pass's, the fit's, the Hessian pass's and the derivative
 /// transform's records'.
 struct Resident {
-    cubic: (usize, usize),
-    rotated: (usize, usize),
-    fit: (usize, usize),
-    pass: (usize, usize),
-    records: (usize, usize),
+    cubic: Past,
+    rotated: Past,
+    fit: Past,
+    pass: Past,
+    records: Past,
 }
 
 impl Resident {
     /// The passes' ends past `start`, the rotated pass and the fit laid
     /// only with `average`.
-    fn past(dims: &EriDims, n_atom: usize, start: (usize, usize), average: bool) -> Self {
-        let cubic = EriManager::cubic_scratch(dims, n_atom, PAIRS, start.into());
+    fn past(dims: &EriDims, n_atom: usize, start: Past, average: bool) -> Self {
+        let cubic = EriManager::cubic_scratch(dims, n_atom, PAIRS, start);
         let (rotated, fit) = if average {
-            let rotated = EriManager::cubic_scratch(dims, n_atom, ROTATED_PAIRS, cubic.into());
-            (rotated, EriManager::fit_scratch(dims, rotated.into()))
+            let rotated = EriManager::cubic_scratch(dims, n_atom, ROTATED_PAIRS, cubic);
+            (rotated, EriManager::fit_scratch(dims, rotated))
         } else {
             (cubic, cubic)
         };
-        let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, fit.into());
-        let records = EriManager::transform_derivative_scratch(dims, pass.into());
+        let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, fit);
+        let records = EriManager::transform_derivative_scratch(dims, pass);
         Self {
             cubic,
             rotated,
@@ -165,8 +165,8 @@ impl AverageSpans {
         device: &mut Layout,
         pinned: &mut Layout,
         shape: Shape,
-        rotated_past: (usize, usize),
-        fit_past: (usize, usize),
+        rotated_past: Past,
+        fit_past: Past,
     ) -> Self {
         let Shape {
             n,
@@ -282,7 +282,7 @@ impl K3Spans {
         } = *request;
         let (n, q, m, a) = (dims.n_ao, dims.n_aux, n_mo, n_act);
         let (o, n3) = (n_core + a, 3 * n_atom);
-        let start = (device.bytes(), pinned.bytes());
+        let start: Past = (device.bytes(), pinned.bytes()).into();
         let Resident {
             cubic,
             rotated,
@@ -290,8 +290,8 @@ impl K3Spans {
             pass,
             records,
         } = Resident::past(dims, n_atom, start, average);
-        let _: Span<u8> = device.span(records.0 - start.0);
-        let _: Span<u8> = pinned.span(records.1 - start.1);
+        let _: Span<u8> = device.span(records.device - start.device);
+        let _: Span<u8> = pinned.span(records.pinned - start.pinned);
         let mut explicit = explicit::Spans::new(
             (&mut *device, &mut *pinned),
             dims,
@@ -383,6 +383,6 @@ impl K3Spans {
     /// Hessian pass's, and [`Self::averaged`]'s rotated pass's and fit's.
     #[must_use]
     pub fn others(&self) -> (usize, usize) {
-        self.records_past
+        (self.records_past.device, self.records_past.pinned)
     }
 }

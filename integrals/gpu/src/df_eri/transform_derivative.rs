@@ -188,16 +188,20 @@ impl EriManager {
     /// // The records alone: the gradient's scratch holds them and its own.
     /// let alone = EriManager::transform_derivative_scratch(&dims, Past::NONE);
     /// let gradient = EriManager::gradient_scratch(&dims, 1);
-    /// assert!(alone.0 < gradient.0 && alone.1 < gradient.1);
+    /// assert!(alone.device < gradient.device && alone.pinned < gradient.pinned);
     /// // Past the fit's bytes, a step's region of both.
     /// let fit = EriManager::fit_scratch(&dims, Past::NONE);
-    /// let both = EriManager::transform_derivative_scratch(&dims, fit.into());
-    /// assert!(both.0 >= fit.0 + alone.0 && both.0 < fit.0 + alone.0 + 64);
+    /// let both = EriManager::transform_derivative_scratch(&dims, fit);
+    /// let after = fit.device + alone.device;
+    /// assert!(both.device >= after && both.device < after + 64);
     /// ```
     #[must_use]
-    pub fn transform_derivative_scratch(dims: &EriDims, past: Past) -> (usize, usize) {
+    pub fn transform_derivative_scratch(dims: &EriDims, past: Past) -> Past {
         let s = scratch_layout_past(dims, past);
-        (s.device.bytes(), s.pinned.bytes())
+        Past {
+            device: s.device.bytes(),
+            pinned: s.pinned.bytes(),
+        }
     }
 
     /// The `(device, pinned)` bytes of [`Self::transform_derivative`]

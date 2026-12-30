@@ -94,8 +94,8 @@ pub struct Spans {
     shape: Shape,
     /// The `(device, pinned)` bytes before the cubic pass's tenants and
     /// before the records.
-    cubic_past: (usize, usize),
-    records_past: (usize, usize),
+    cubic_past: Past,
+    records_past: Past,
     gpu0: (usize, usize),
     others: (usize, usize),
     b: Span<f64>,
@@ -208,11 +208,11 @@ impl Spans {
         let (n, q, m) = (dims.n_ao, dims.n_aux, n_mo);
         let (mm, x) = (m * m, 3 * n_atom);
         let hessian = EriManager::hessian_scratch(dims, n_atom, 0, Past::NONE);
-        let cubic = EriManager::cubic_scratch(dims, n_atom, 1, hessian.into());
-        let records = EriManager::transform_derivative_scratch(dims, cubic.into());
+        let cubic = EriManager::cubic_scratch(dims, n_atom, 1, hessian);
+        let records = EriManager::transform_derivative_scratch(dims, cubic);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(records.0);
-        let _: Span<u8> = pinned.span(records.1);
+        let _: Span<u8> = device.span(records.device);
+        let _: Span<u8> = pinned.span(records.pinned);
         let io = [q * mm, x * n * n, x * q * q, x * x * x]
             .into_iter()
             .max()
@@ -227,7 +227,7 @@ impl Spans {
             cubic_past: hessian,
             records_past: cubic,
             gpu0: (0, 0),
-            others: cubic,
+            others: (cubic.device, cubic.pinned),
             b: device.span(q * mm),
             lambda: device.span(q * mm),
             lz: device.span(q * mm),
@@ -337,8 +337,8 @@ impl Spans {
             perm: dev(self.perm),
             h_io: Some(scratch.pinned(GPU0, self.h_io)),
             hessian: ResidentScratch::new(scratch, Past::NONE),
-            cubic: ResidentScratch::new(scratch, self.cubic_past.into()),
-            records: ResidentScratch::new(scratch, self.records_past.into()),
+            cubic: ResidentScratch::new(scratch, self.cubic_past),
+            records: ResidentScratch::new(scratch, self.records_past),
         }
     }
 }

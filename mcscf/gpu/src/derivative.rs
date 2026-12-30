@@ -55,7 +55,7 @@ use fb_core::error_handling::{Error, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::Part;
-use fb_integrals::df_eri::{EriDims, EriManager, PassSize, ResidentScratch};
+use fb_integrals::df_eri::{EriDims, EriManager, PassSize, Past, ResidentScratch};
 
 use crate::fock::Matrices;
 #[cfg(doc)]
@@ -188,7 +188,7 @@ const ZERO: usize = 3;
 pub struct Spans {
     shape: Shape,
     /// The `(device, pinned)` bytes before the records.
-    past: (usize, usize),
+    past: Past,
     ao: Span<f64>,
     stacks: [Span<f64>; STACKS],
     ax: Span<f64>,
@@ -274,10 +274,10 @@ impl Spans {
         let o = n_core + n_act;
         let w = 3 * atoms;
         let dim = sigma.dim(CiLayout::Full);
-        let past = (device.bytes(), pinned.bytes());
-        let records = EriManager::transform_derivative_scratch(dims, past.into());
-        let _: Span<u8> = device.span(records.0 - past.0);
-        let _: Span<u8> = pinned.span(records.1 - past.1);
+        let past: Past = (device.bytes(), pinned.bytes()).into();
+        let records = EriManager::transform_derivative_scratch(dims, past);
+        let _: Span<u8> = device.span(records.device - past.device);
+        let _: Span<u8> = pinned.span(records.pinned - past.pinned);
         let down = [
             w * m * m,
             w * m * a,
@@ -376,7 +376,7 @@ impl Spans {
         let pin = |span| Some(scratch.pinned(GPU0, span));
         Tenants {
             shape: self.shape,
-            records: ResidentScratch::new(scratch, self.past.into()),
+            records: ResidentScratch::new(scratch, self.past),
             ao: dev(self.ao),
             stacks: self.stacks.map(dev),
             ax: dev(self.ax),

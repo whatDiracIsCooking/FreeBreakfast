@@ -102,8 +102,8 @@ impl Spans {
         )?;
         let sigma = SigmaSpans::new(device, &sets.0, &sets.1)?;
         let start = (device.bytes(), pinned.bytes());
-        let explicit =
-            hessian_explicit::Spans::past(start, dims, n_atom, orbitals, most).with_rotation();
+        let explicit = hessian_explicit::Spans::past(start.into(), dims, n_atom, orbitals, most)
+            .with_rotation();
         let _: Span<u8> = device.span(explicit.gpu0().0 - start.0);
         let _: Span<u8> = pinned.span(explicit.gpu0().1 - start.1);
         let sizing = SigmaSpans::new(&mut Layout::new(), &sets.0, &sets.1)?;

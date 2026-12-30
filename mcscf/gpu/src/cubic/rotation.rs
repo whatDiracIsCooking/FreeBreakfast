@@ -53,7 +53,7 @@ use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager, Past};
 use fb_integrals_host::v_potential_en::PointCharge;
 
 use crate::cubic::densities::FirstOrder;
@@ -268,11 +268,11 @@ impl Spans {
         let dim = sets.0.count() * sets.1.count();
         let slots = Rotations::Every.slots(weights);
         let size = count + dim * n_roots + slots;
-        let start = (device.bytes(), pinned.bytes());
+        let start: Past = (device.bytes(), pinned.bytes()).into();
         let explicit =
             hessian_explicit::Spans::past(start, dims, n_atom, orbitals, most).with_rotation();
-        let _: Span<u8> = device.span(explicit.gpu0().0 - start.0);
-        let _: Span<u8> = pinned.span(explicit.gpu0().1 - start.1);
+        let _: Span<u8> = device.span(explicit.gpu0().0 - start.device);
+        let _: Span<u8> = pinned.span(explicit.gpu0().1 - start.pinned);
         let layouts = (&mut *device, &mut *pinned);
         let sizing = SigmaSpans::new(&mut Layout::new(), sets.0, sets.1)?;
         let walk = derivative::Spans::new(

@@ -10,7 +10,7 @@ use fb_cc::ccsd::hessian::store;
 use fb_cc::eom::solve::{Gpu0, OnGpu, Work, tenants, zeta};
 use fb_core_gpu::budget::{DeviceScratch, HeapBuf, Lease, PinnedScratch};
 use fb_core_gpu::flow::{Read, View};
-use fb_integrals::df_eri::ResidentScratch;
+use fb_integrals::df_eri::{Past, ResidentScratch};
 
 use super::super::cut::{Sizing, layout, manager};
 use super::super::{CcsdHessianAmplitudesOutput, CcsdHessianAmplitudesStep};
@@ -160,7 +160,7 @@ pub(super) fn carve<'l>(
         .map(|g| layout(cut, z, space, (q, n)).3.carve(scratch, g))
         .collect();
     let (l, at, _, _) = layout(cut, z, space, (q, n));
-    let past = (l.tenants.device.bytes(), l.tenants.pinned.bytes());
+    let past: Past = (l.tenants.device.bytes(), l.tenants.pinned.bytes()).into();
     let [records_end, fit_end, _] = manager(&dims.eri, n_atom, past);
     let solver = l.carve(scratch);
     let xi_x = scratch.device(GPU0, at.xi);
@@ -170,9 +170,9 @@ pub(super) fn carve<'l>(
     let h_slab = Some(scratch.pinned(GPU0, at.h_slab));
     let h_m1 = scratch.pinned(GPU0, at.h_m1);
     let h_h = scratch.pinned(GPU0, at.h_h);
-    let records = ResidentScratch::new(scratch, past.into());
-    let fit = ResidentScratch::new(scratch, records_end.into());
-    let pass = ResidentScratch::new(scratch, fit_end.into());
+    let records = ResidentScratch::new(scratch, past);
+    let fit = ResidentScratch::new(scratch, records_end);
+    let pass = ResidentScratch::new(scratch, fit_end);
     Carved {
         on,
         zero,

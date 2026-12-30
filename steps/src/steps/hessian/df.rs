@@ -147,11 +147,10 @@ fn pass_layout(
     gpu: usize,
 ) -> (Layout, Layout, Option<[Span<f64>; 2]>) {
     let dims = &shared.dims;
-    let (device_bytes, pinned_bytes) =
-        EriManager::hessian_scratch(&dims.eri, dims.n_atom, pairs, Past::NONE);
+    let pass = EriManager::hessian_scratch(&dims.eri, dims.n_atom, pairs, Past::NONE);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let _: Span<u8> = device.span(device_bytes);
-    let _: Span<u8> = pinned.span(pinned_bytes);
+    let _: Span<u8> = device.span(pass.device);
+    let _: Span<u8> = pinned.span(pass.pinned);
     let q = dims.eri.n_aux;
     let m1 = (gpu == GPU0).then(|| [device.span(3 * q * q), pinned.span(3 * q * q)]);
     (device, pinned, m1)

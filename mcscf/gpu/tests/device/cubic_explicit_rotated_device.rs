@@ -63,7 +63,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Bases, Columns, EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{Bases, Columns, EriDims, EriManager, Past, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::pool::HostPool;
 use fb_mcscf::cubic::explicit;
@@ -335,7 +335,7 @@ struct ProbeOutput {
     spans: Option<Layouts>,
     /// Where the plain cubic pass's, the rotated one's, the fit's, the
     /// run's pass's and the records' resident scratch start.
-    pasts: [(usize, usize); 5],
+    pasts: [Past; 5],
     /// Seeded: the polarization's `(pass, fit)` and the rotated ones. Harness:
     /// the plain `(pass, fit)` and the rotated ones.
     tensors: [Tensors; 2],
@@ -540,15 +540,15 @@ impl Step<Run> for Probe {
         let (m, nc, a) = s.orbitals;
         let (n, n_atom, dim) = (d.n_ao, s.n_atom(), s.dim());
         let hessian = hessian_explicit::Spans::new(d, n_atom, (m, nc, a), n_atom);
-        let plain = hessian.gpu0();
-        let rotated = EriManager::cubic_scratch(d, n_atom, PAIRS, plain.into());
-        let fit = EriManager::cubic_scratch(d, n_atom, ROTATED_PAIRS, rotated.into());
-        let run = EriManager::fit_scratch(d, fit.into());
-        let records = EriManager::hessian_scratch(d, n_atom, PAIRS, run.into());
-        let own = EriManager::transform_derivative_scratch(d, records.into());
+        let plain: Past = hessian.gpu0().into();
+        let rotated = EriManager::cubic_scratch(d, n_atom, PAIRS, plain);
+        let fit = EriManager::cubic_scratch(d, n_atom, ROTATED_PAIRS, rotated);
+        let run = EriManager::fit_scratch(d, fit);
+        let records = EriManager::hessian_scratch(d, n_atom, PAIRS, run);
+        let own = EriManager::transform_derivative_scratch(d, records);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(own.0);
-        let _: Span<u8> = pinned.span(own.1);
+        let _: Span<u8> = device.span(own.device);
+        let _: Span<u8> = pinned.span(own.pinned);
         let spans = explicit::Spans::new((&mut device, &mut pinned), d, n_atom, (nc, a), n_atom)
             .with_rotation((&mut device, &mut pinned), m);
         let (alpha, beta) = &s.sets;
@@ -603,7 +603,7 @@ impl Step<Run> for Probe {
         let mut carved = Carved {
             hessian: hessian.carve(scratch),
             explicit: spans.carve(scratch),
-            scratches: out.pasts.map(|p| ResidentScratch::new(scratch, p.into())),
+            scratches: out.pasts.map(|p| ResidentScratch::new(scratch, p)),
         };
         match s.job {
             Job::Seeded => {

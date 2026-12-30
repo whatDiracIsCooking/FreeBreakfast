@@ -359,15 +359,15 @@ impl Step<Run> for PassStep {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> FbResult<PassOutput> {
         let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
         let fit = EriManager::fit_scratch(&s.dims, Past::NONE);
-        let mut bytes = EriManager::three_center_scratch(&s.dims, n_atom, 1, fit.into());
+        let mut bytes = EriManager::three_center_scratch(&s.dims, n_atom, 1, fit);
         if s.hessian {
             // The explicit pass's tenants past pass two's, which stay
             // carved in the lease.
-            bytes = EriManager::hessian_scratch(&s.dims, n_atom, 1, bytes.into());
+            bytes = EriManager::hessian_scratch(&s.dims, n_atom, 1, bytes);
         }
         for gpu in 0..budget.gpus() {
-            budget.scratch(gpu, Kind::Device, bytes.0);
-            budget.scratch(gpu, Kind::Pinned, bytes.1);
+            budget.scratch(gpu, Kind::Device, bytes.device);
+            budget.scratch(gpu, Kind::Pinned, bytes.pinned);
         }
         lock_eri_and_every_gpu(budget);
         let sets = s.stores.len();
@@ -427,7 +427,7 @@ impl Step<Run> for PassStep {
             &s.dims,
             Bases::new(&s.basis, &s.aux),
             held,
-            &mut ResidentScratch::new(scratch, fit.into()),
+            &mut ResidentScratch::new(scratch, fit),
             RunDensity {
                 coulomb: &[(&zero_d[..], part(&out.zero, 0, n * n))],
                 store: Store {
@@ -445,8 +445,8 @@ impl Step<Run> for PassStep {
         if s.hessian {
             // The explicit pass at the same store, scale and zero pair.
             let n_atom = s.basis.natoms() as usize;
-            let past = EriManager::three_center_scratch(&s.dims, n_atom, 1, fit.into());
-            let mut resident = ResidentScratch::new(scratch, past.into());
+            let past = EriManager::three_center_scratch(&s.dims, n_atom, 1, fit);
+            let mut resident = ResidentScratch::new(scratch, past);
             for (k, explicit) in out.explicit.iter_mut().enumerate() {
                 let store = &fitted[k * s.partner.len()..][..s.partner.len()];
                 manager.hessian(
@@ -525,7 +525,7 @@ impl Step<Run> for TransformStep {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> FbResult<TransformOutput> {
         let (q, n_atom) = (s.dims.n_aux, s.basis.natoms() as usize);
         let n_mo = s.c.len() / s.dims.n_ao;
-        let (device, pinned) = EriManager::transform_derivative_scratch(&s.dims, Past::NONE);
+        let Past { device, pinned } = EriManager::transform_derivative_scratch(&s.dims, Past::NONE);
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);
         lock_eri_and_every_gpu(budget);

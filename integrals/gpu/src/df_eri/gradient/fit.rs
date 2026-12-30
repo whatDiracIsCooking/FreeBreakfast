@@ -39,9 +39,12 @@ impl EriManager {
     /// fits as often as it likes; what it calls beside the fit carves past
     /// these bytes ([`Self::three_center_scratch`]).
     #[must_use]
-    pub fn fit_scratch(dims: &EriDims, past: Past) -> (usize, usize) {
+    pub fn fit_scratch(dims: &EriDims, past: Past) -> Past {
         let s = fit_scratch(dims.n_aux, past);
-        (s.device.bytes(), s.pinned.bytes())
+        Past {
+            device: s.device.bytes(),
+            pinned: s.pinned.bytes(),
+        }
     }
 
     /// The fit over a caller's store, with its metric weight

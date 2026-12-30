@@ -426,11 +426,11 @@ struct Probe;
 
 /// The probe's scratch: the Hessian's at two pairs, the fit's past it,
 /// the fitted derivative transform's past that.
-fn pasts(s: &Shared) -> [(usize, usize); 3] {
+fn pasts(s: &Shared) -> [Past; 3] {
     let n_atom = s.basis.natoms() as usize;
     let h = EriManager::hessian_scratch(&s.dims, n_atom, 2, Past::NONE);
-    let f = EriManager::fit_scratch(&s.dims, h.into());
-    let t = EriManager::transform_derivative_scratch(&s.dims, f.into());
+    let f = EriManager::fit_scratch(&s.dims, h);
+    let t = EriManager::transform_derivative_scratch(&s.dims, f);
     [h, f, t]
 }
 
@@ -464,8 +464,8 @@ impl Step<Run> for Probe {
         let (n, q, o) = (s.dims.n_ao, s.dims.n_aux, s.n_occ);
         let n_atom = s.basis.natoms() as usize;
         let [_, _, end] = pasts(s);
-        budget.scratch(0, Kind::Device, end.0);
-        budget.scratch(0, Kind::Pinned, end.1);
+        budget.scratch(0, Kind::Device, end.device);
+        budget.scratch(0, Kind::Pinned, end.pinned);
         lock_eri_and_gpu0(budget);
         let (work, host) = EriManager::cubic_first_order_work(&s.dims, n_atom, o, 3 * n_atom);
         let fo = n * o * 3 * n_atom;
@@ -503,8 +503,8 @@ impl Step<Run> for Probe {
         let eri = &view.read(EriS).manager;
         let [h_end, f_end, _] = pasts(s);
         let mut h_scratch = ResidentScratch::new(scratch, Past::NONE);
-        let mut f_scratch = ResidentScratch::new(scratch, h_end.into());
-        let mut t_scratch = ResidentScratch::new(scratch, f_end.into());
+        let mut f_scratch = ResidentScratch::new(scratch, h_end);
+        let mut t_scratch = ResidentScratch::new(scratch, f_end);
 
         // The fitted pairs at the orbitals: (C|B|C), then L⁻ᵀ on it.
         let pairs = |eri: &EriManager,

@@ -475,13 +475,10 @@ struct ProbeOutput {
 }
 
 /// The probe's scratch: the Hessian's at two pairs, the cubic's past it.
-fn pasts(s: &Shared) -> [(usize, usize); 2] {
+fn pasts(s: &Shared) -> [Past; 2] {
     let n_atom = s.basis.natoms() as usize;
     let h = EriManager::hessian_scratch(&s.dims, n_atom, PAIRS, Past::NONE);
-    [
-        h,
-        EriManager::cubic_scratch(&s.dims, n_atom, PAIRS, h.into()),
-    ]
+    [h, EriManager::cubic_scratch(&s.dims, n_atom, PAIRS, h)]
 }
 
 /// `data` up into `to` through its staging, waited on.
@@ -515,8 +512,8 @@ impl Step<Run> for Probe {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let (n, o) = (s.dims.n_ao, s.n_occ);
         let [_, end] = pasts(s);
-        budget.scratch(0, Kind::Device, end.0);
-        budget.scratch(0, Kind::Pinned, end.1);
+        budget.scratch(0, Kind::Device, end.device);
+        budget.scratch(0, Kind::Pinned, end.pinned);
         lock_eri_and_gpu0(budget);
         let staged = |len| (budget.device(0, len), Some(budget.pinned(0, len)));
         Ok(ProbeOutput {
@@ -577,7 +574,7 @@ impl Step<Run> for Probe {
             eri,
             (dims, b, &s.molecule),
             (held, &pool),
-            &mut ResidentScratch::new(scratch, h_end.into()),
+            &mut ResidentScratch::new(scratch, h_end),
             (store, &coulomb),
             (&d.d, &d.w, OMEGA),
             (&mut out.cubic, &mut term),

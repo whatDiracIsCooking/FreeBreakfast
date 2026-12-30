@@ -50,8 +50,8 @@ pub(super) fn tenants(eri: &EriDims, n_atom: usize, s: usize) -> Tenants {
     let n2 = eri.n_ao * eri.n_ao;
     let records = EriManager::gradient_scratch(eri, n_atom);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let _: Span<u8> = device.span(records.0);
-    let _: Span<u8> = pinned.span(records.1);
+    let _: Span<u8> = device.span(records.device);
+    let _: Span<u8> = pinned.span(records.pinned);
     Tenants {
         sc: device.span(n2),
         d: device.span(n2),

@@ -14,7 +14,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{Bases, EriDims, EriManager, FitOf, ResidentScratch};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, FitOf, Past, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
 use fb_recipes::congruence;
@@ -211,9 +211,9 @@ struct Context<'a> {
     /// C's virtual columns on gpu0.
     c_vir: Part<'a, f64>,
     /// The `past` of `lambda_derivative`'s records and of the fit's.
-    records: (usize, usize),
+    records: Past,
     /// The `past` of the fit's records.
-    fit: (usize, usize),
+    fit: Past,
 }
 
 /// The part's tenants on gpu0, carved once, each host end home between the calls that take it.
@@ -391,7 +391,7 @@ fn gamma_store(
     manager.fit(
         eri,
         held,
-        &mut ResidentScratch::new(scratch, cx.records.into()),
+        &mut ResidentScratch::new(scratch, cx.records),
         usize::MAX,
         FitOf::host(&mut out.c_gamma[..], &out.zeros[..]),
         &mut out.omega[..],
@@ -465,7 +465,7 @@ fn jk_at_p(
         cx.eri.dims,
         Bases::new(cx.eri.basis, cx.aux),
         held,
-        &mut ResidentScratch::new(scratch, cx.fit.into()),
+        &mut ResidentScratch::new(scratch, cx.fit),
         0..cx.x_all / 3,
         (c, Some(part(&*r, 0, n2)), n),
         part(&*m1, 0, 3 * q * q),
@@ -738,9 +738,9 @@ pub struct ResponseTenants {
     /// Every pinned span.
     pub pinned: Layout,
     /// The `past` of `lambda_derivative`'s records and of the fit's.
-    records: (usize, usize),
+    records: Past,
     /// The `past` of the fit's records, which every other GPU declares.
-    pub fit: (usize, usize),
+    pub fit: Past,
     m1: Span<f64>,
     r: Span<f64>,
     sc: Span<f64>,
@@ -763,11 +763,11 @@ pub fn response_tenants(eri: &EriDims, n_atom: usize, s: usize) -> ResponseTenan
     let (n, q) = (eri.n_ao, eri.n_aux);
     let n2 = n * n;
     let records = EriManager::gradient_scratch(eri, n_atom);
-    let fit = EriManager::fit_scratch(eri, records.into());
-    let jk = EriManager::transform_derivative_scratch(eri, fit.into());
+    let fit = EriManager::fit_scratch(eri, records);
+    let jk = EriManager::transform_derivative_scratch(eri, fit);
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let _: Span<u8> = device.span(jk.0);
-    let _: Span<u8> = pinned.span(jk.1);
+    let _: Span<u8> = device.span(jk.device);
+    let _: Span<u8> = pinned.span(jk.pinned);
     ResponseTenants {
         records,
         fit,

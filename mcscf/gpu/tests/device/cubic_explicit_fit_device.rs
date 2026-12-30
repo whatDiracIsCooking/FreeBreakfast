@@ -75,7 +75,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Bases, Columns, EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{Bases, Columns, EriDims, EriManager, Past, ResidentScratch, Store};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::t_kinetic_hessian::kinetic_hessian;
@@ -400,7 +400,7 @@ struct ProbeOutput {
     spans: Option<(hessian_explicit::Spans, explicit::Spans)>,
     /// Where the cubic pass's, the fit's pass's and its records' resident
     /// scratch start.
-    pasts: [(usize, usize); 3],
+    pasts: [Past; 3],
     value: Vec<f64>,
     cubic: Vec<f64>,
     fit: Vec<f64>,
@@ -439,13 +439,13 @@ impl Step<Run> for Probe {
         let (n, m, nc, a) = (s.dims.n_ao, f.n_mo, f.n_core, f.n_act);
         let n_atom = s.basis.natoms() as usize;
         let hessian = hessian_explicit::Spans::new(&s.dims, n_atom, (m, nc, a), n_atom);
-        let cubic = hessian.gpu0();
-        let pass = EriManager::cubic_scratch(&s.dims, n_atom, PAIRS, cubic.into());
-        let records = EriManager::hessian_scratch(&s.dims, n_atom, PAIRS, pass.into());
-        let own = EriManager::transform_derivative_scratch(&s.dims, records.into());
+        let cubic: Past = hessian.gpu0().into();
+        let pass = EriManager::cubic_scratch(&s.dims, n_atom, PAIRS, cubic);
+        let records = EriManager::hessian_scratch(&s.dims, n_atom, PAIRS, pass);
+        let own = EriManager::transform_derivative_scratch(&s.dims, records);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(own.0);
-        let _: Span<u8> = pinned.span(own.1);
+        let _: Span<u8> = device.span(own.device);
+        let _: Span<u8> = pinned.span(own.pinned);
         let fit =
             explicit::Spans::new((&mut device, &mut pinned), &s.dims, n_atom, (nc, a), n_atom);
         budget.scratch(0, Kind::Device, device.bytes());
@@ -554,7 +554,7 @@ impl Step<Run> for Probe {
             &eri.manager,
             (dims, b, &s.molecule),
             (held, &pool),
-            &mut ResidentScratch::new(scratch, out.pasts[0].into()),
+            &mut ResidentScratch::new(scratch, out.pasts[0]),
             (Store::new(&store[..], c_occ, c_occ, -1.0), &coulomb),
             (&dd, &w, OMEGA),
             (&mut out.cubic, &mut term),
@@ -565,8 +565,8 @@ impl Step<Run> for Probe {
             (dims, b),
             (held, &pool),
             (
-                &mut ResidentScratch::new(scratch, out.pasts[1].into()),
-                &mut ResidentScratch::new(scratch, out.pasts[2].into()),
+                &mut ResidentScratch::new(scratch, out.pasts[1]),
+                &mut ResidentScratch::new(scratch, out.pasts[2]),
             ),
             (c_occ, nc),
             (dc, da),

@@ -272,10 +272,10 @@ impl Step<MainBus> for DfGradient<Scf> {
                 eri.mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU)
             )));
         }
-        let (device, pinned) = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
+        let records = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
         for gpu in 0..budget.gpus() {
-            budget.scratch(gpu, Kind::Device, device);
-            budget.scratch(gpu, Kind::Pinned, pinned);
+            budget.scratch(gpu, Kind::Device, records.device);
+            budget.scratch(gpu, Kind::Pinned, records.pinned);
         }
         lock_eri_and_every_gpu(budget);
         let (exchange, terms) = (terms, 3 * dims.n_atom);

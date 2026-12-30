@@ -10,7 +10,7 @@ use fb_cc::eom::solve::{Phases, zeta};
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Span};
 use fb_core_gpu::flow::Step;
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{EriDims, EriManager, Past};
 
 use super::CcsdHessianAmplitudesStep;
 use crate::bus::Shared;
@@ -93,13 +93,13 @@ pub(super) fn layout(
 /// pinned)`: the derivative transform's records on gpu0, then the fit's
 /// and pass two's at no Coulomb pair on every GPU. Each call's `past`,
 /// then the end every GPU declares.
-pub(super) fn manager(eri: &EriDims, n_atom: usize, past: (usize, usize)) -> [(usize, usize); 3] {
-    let records = EriManager::transform_derivative_scratch(eri, past.into());
-    let fit = EriManager::fit_scratch(eri, records.into());
+pub(super) fn manager(eri: &EriDims, n_atom: usize, past: Past) -> [Past; 3] {
+    let records = EriManager::transform_derivative_scratch(eri, past);
+    let fit = EriManager::fit_scratch(eri, records);
     [
         records,
         fit,
-        EriManager::three_center_scratch(eri, n_atom, 0, fit.into()),
+        EriManager::three_center_scratch(eri, n_atom, 0, fit),
     ]
 }
 

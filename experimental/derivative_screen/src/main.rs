@@ -532,7 +532,10 @@ impl Step<Run> for ScreenS {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Out> {
         let (n, q, dens) = (s.dims.n_ao, s.dims.n_aux, s.gamma.dens);
         let n_atom = s.basis.natoms() as usize;
-        let (d, p) = EriManager::three_center_scratch(&s.dims, n_atom, dens, Past::NONE);
+        let Past {
+            device: d,
+            pinned: p,
+        } = EriManager::three_center_scratch(&s.dims, n_atom, dens, Past::NONE);
         budget.scratch(0, Kind::Device, d);
         budget.scratch(0, Kind::Pinned, p);
         lock_eri_and_every_gpu(budget);

@@ -491,7 +491,7 @@ carves last one call of its step's body, so each call takes a `ResidentScratch`,
 carved by its first call past the bytes the caller names, `Past::NONE` or
 another call's scratch at the start of the step's regions, and reused by
 every later one ([`memory.md`](memory.md), "Step scratch"): one step
-declares `three_center_scratch(…, fit_scratch(dims, Past::NONE).into())`, the fit's
+declares `three_center_scratch(…, fit_scratch(dims, Past::NONE))`, the fit's
 bytes then the pass's, and calls `fit` then `three_center`, either as
 often as it likes. The DF-RHF pass's own scratch starts its regions, as
 before.

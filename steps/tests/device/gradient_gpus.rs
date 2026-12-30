@@ -24,6 +24,7 @@ use std::marker::PhantomData;
 use common::max_abs_difference;
 use fb_core_gpu::budget::{Backing, Kind};
 use fb_core_gpu::flow::Bus;
+use fb_integrals::df_eri::Past;
 use fb_steps::{EriManager, Gradient, GradientTable, Scf, ScfStep, run};
 use serde_json::Value;
 
@@ -69,7 +70,7 @@ fn gradient_on(devices: &[i32]) -> (Vec<f64>, usize) {
     scf.commutator_tolerance = 1e-10;
     let run = run(config, Backing::Real).expect("the gradient calculation runs");
     let dims = &run.plan.bus().shared().dims;
-    let (device, pinned) = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
+    let Past { device, pinned } = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
     let mut regions: Vec<_> = (run.plan.bus().ledger().regions().into_iter())
         .filter(|r| r.step == "df_gradient")
         .map(|r| (r.gpu, r.kind, r.bytes))

@@ -176,7 +176,7 @@ struct Shape {
 pub struct Spans {
     shape: Shape,
     /// The `(device, pinned)` bytes before the records.
-    records_past: (usize, usize),
+    records_past: Past,
     gpu0: (usize, usize),
     others: (usize, usize),
     b: Span<f64>,
@@ -216,10 +216,10 @@ impl Spans {
         let (n, q, m) = (dims.n_ao, dims.n_aux, n_mo);
         let (mm, x) = (m * m, 3 * n_atom);
         let pass = EriManager::hessian_scratch(dims, n_atom, 0, Past::NONE);
-        let records = EriManager::transform_derivative_scratch(dims, pass.into());
+        let records = EriManager::transform_derivative_scratch(dims, pass);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(records.0);
-        let _: Span<u8> = pinned.span(records.1);
+        let _: Span<u8> = device.span(records.device);
+        let _: Span<u8> = pinned.span(records.pinned);
         let io = [q * mm, n * n, q * q, GRAMS * x * x]
             .into_iter()
             .max()
@@ -234,7 +234,7 @@ impl Spans {
             },
             records_past: pass,
             gpu0: (0, 0),
-            others: pass,
+            others: (pass.device, pass.pinned),
             b: device.span(q * mm),
             lambda: device.span(q * mm),
             y: device.span(q * mm),
@@ -312,7 +312,7 @@ impl Spans {
             products: dev(self.products),
             h_io: Some(scratch.pinned(GPU0, self.h_io)),
             pass: ResidentScratch::new(scratch, Past::NONE),
-            records: ResidentScratch::new(scratch, self.records_past.into()),
+            records: ResidentScratch::new(scratch, self.records_past),
         }
     }
 }

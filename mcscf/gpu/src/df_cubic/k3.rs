@@ -383,8 +383,8 @@ impl<'s, 'z> Averaged<'s, 'z> {
         let base = [pin(spans.h_rdms), pin(spans.h_fock_x)];
         let carved = Averaged {
             z,
-            rotated: ResidentScratch::new(scratch, spans.rotated_past.into()),
-            fit: ResidentScratch::new(scratch, spans.fit_past.into()),
+            rotated: ResidentScratch::new(scratch, spans.rotated_past),
+            fit: ResidentScratch::new(scratch, spans.fit_past),
             fock: dev(spans.fock),
             fock_k: dev(spans.fock_k),
             d_sum: dev(spans.d_sum),

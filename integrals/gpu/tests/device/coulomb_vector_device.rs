@@ -234,7 +234,7 @@ fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
 }
 
 /// `(device, pinned)` scratch bytes declared on every GPU of the run.
-fn declare(budget: &Budget<'_>, (device, pinned): (usize, usize)) {
+fn declare(budget: &Budget<'_>, Past { device, pinned }: Past) {
     for gpu in 0..budget.gpus() {
         budget.scratch(gpu, Kind::Device, device);
         budget.scratch(gpu, Kind::Pinned, pinned);
@@ -1103,7 +1103,7 @@ impl Step<Run> for BothStep {
         let fit = EriManager::fit_scratch(&s.dims, Past::NONE);
         declare(
             budget,
-            EriManager::three_center_scratch(&s.dims, n_atom, 2, fit.into()),
+            EriManager::three_center_scratch(&s.dims, n_atom, 2, fit),
         );
         lock_eri_and_every_gpu(budget);
         Ok(StoreOutput::new(s, budget))
@@ -1121,7 +1121,7 @@ impl Step<Run> for BothStep {
         let past = EriManager::fit_scratch(&s.dims, Past::NONE);
         let (mut fit, mut pass) = (
             ResidentScratch::new(scratch, Past::NONE),
-            ResidentScratch::new(scratch, past.into()),
+            ResidentScratch::new(scratch, past),
         );
         let raw = out.store.clone();
         fit_into(out, manager, s, held, &mut fit)?;
