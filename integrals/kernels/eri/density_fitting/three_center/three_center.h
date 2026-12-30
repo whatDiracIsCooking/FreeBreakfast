@@ -18,18 +18,21 @@
 extern "C" {
 #endif
 
-/// The largest momentum of an orbital shell mu or nu
-/// fb_three_center_spherical_class has a kernel for, g: the la and lb extents
-/// of the ssperi3 table tools/emit/packed_three_center_kernels.py writes,
-/// which three_center_launch.cu static_asserts against it and against the
-/// orbital basis's limit. The derivatives' limits are their own and equal
+/// The largest momentum of an orbital shell mu or nu that
+/// fb_three_center_spherical_class has a kernel for is g.
+///
+/// It is the la and lb extents of the ssperi3 table
+/// tools/emit/packed_three_center_kernels.py writes, which
+/// three_center_launch.cu static_asserts against it and against the orbital
+/// basis's limit. The derivatives' limits are their own and equal
 /// (FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, gradient/gradient.h).
 #define FB_THREE_CENTER_MAX_MOMENTUM ((int32_t)4)
 
-/// The largest momentum of an auxiliary shell P
-/// fb_three_center_spherical_class has a kernel for, l = 8: the lP extent of
-/// the ssperi3 table, the aux basis's limit. It is above the orbital limit on
-/// purpose.
+/// The largest momentum of an auxiliary shell P that
+/// fb_three_center_spherical_class has a kernel for is l = 8.
+///
+/// It is the lP extent of the ssperi3 table, the aux basis's limit. It is
+/// above the orbital limit on purpose.
 #define FB_THREE_CENTER_AUX_MAX_MOMENTUM ((int32_t)8)
 
 /// The fields of one aux record, each a segment of n_aux_rec doubles, in this
@@ -37,20 +40,24 @@ extern "C" {
 /// s = c (pi / alpha)^{3/2}.
 #define FB_THREE_CENTER_AUX_FIELDS ((int32_t)5)
 
-/// The fields of one packed cell (an AO shell pair crossed with an aux
-/// shell), each a segment of n_cell int32s, in this order: the pair's bra
-/// record range [ab_rec0, ab_rec1) among its class's records, the aux shell's
-/// record range [p_rec0, p_rec1), the cell's destination offset dst, and its
-/// diagonal flag diag, 1 for a shell's pair with itself and 0 otherwise.
+/// One packed cell (an AO shell pair crossed with an aux shell) has this
+/// many fields, each a segment of n_cell int32s.
+///
+/// In order, they are the pair's bra record range [ab_rec0, ab_rec1) among
+/// its class's records, the aux shell's record range [p_rec0, p_rec1), the
+/// cell's destination offset dst, and its diagonal flag diag, 1 for a
+/// shell's pair with itself and 0 otherwise.
 #define FB_THREE_CENTER_PACKED_CELL_FIELDS ((int32_t)6)
 
-/// The sub-cells one ssperi3 launch is cut toward, one thread a sub-cell: about
-/// the RTX 3080's 104,448 resident threads, as FB_THREE_CENTER_GRADIENT_CELL_TARGET.
-/// A caller cuts a launch's deep cells into sub-cells of at most
-/// W = max(1, ceil(sum n_bra n_aux / T)) record products, the aux record range
-/// first, then the bra range, dst and diag copied (docs/gpu_layer.md, "Deep
-/// contractions"); the kernel adds, so a cell's sub-cells sum to it. The launch
-/// shape stays here, with the kernel.
+/// One ssperi3 launch is cut toward this many sub-cells, one thread a
+/// sub-cell: about the RTX 3080's 104,448 resident threads, as
+/// FB_THREE_CENTER_GRADIENT_CELL_TARGET.
+///
+/// A caller cuts a launch's deep cells into sub-cells of at most W = max(1,
+/// ceil(sum n_bra n_aux / T)) record products, the aux record range first,
+/// then the bra range, dst and diag copied (docs/gpu_layer.md, "Deep
+/// contractions"); the kernel adds, so a cell's sub-cells sum to it. The
+/// launch shape stays here, with the kernel.
 #define FB_THREE_CENTER_PACKED_CELL_TARGET ((int32_t)100000)
 
 /// Writes class (cls->la, cls->lb, lp) of the (mu nu|Q) into the packed eri3,

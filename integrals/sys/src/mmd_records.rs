@@ -318,15 +318,17 @@ pub(crate) fn class_view(
     }
 }
 
-/// Each of class `(la, lb)`'s `n_rec` records' dressed Schwarz bound into
-/// `bound` on `stream`, one [`fb_ordered_pair_bound`] launch:
-/// `max_{i ∈ a} Σ_{k ∈ b} Σ_p |s E^{a_i b_k}_p| I_p(ζ)`, the max over the
-/// bra shell's Cartesians, `I_p` the Hermite Gaussian's Coulomb self-norm.
-/// By the triangle inequality the sum of a shell pair's record bounds is
-/// at least `sqrt((mn|mn))` for every Cartesian `m` of its bra and `n` of
-/// its ket, which the eri step's screen sums. `records` is the class's
-/// records as [`mmd_records`] writes them, field `k` of record `r` at
-/// `k n_rec + r`.
+/// Writes the dressed Schwarz bound of each of the `n_rec` records of class
+/// `(la, lb)` into `bound` on `stream`, in one [`fb_ordered_pair_bound`]
+/// launch.
+///
+/// The bound is `max_{i ∈ a} Σ_{k ∈ b} Σ_p |s E^{a_i b_k}_p| I_p(ζ)`, the
+/// max over the bra shell's Cartesians, `I_p` the Hermite Gaussian's Coulomb
+/// self-norm. By the triangle inequality the sum of a shell pair's record
+/// bounds is at least `sqrt((mn|mn))` for every Cartesian `m` of its bra and
+/// `n` of its ket, which the eri step's screen sums. `records` is the
+/// class's records as [`mmd_records`] writes them, field `k` of record `r`
+/// at `k n_rec + r`.
 ///
 /// # Errors
 /// The launch's failure, as [`fb_core_gpu::device::launch_status`] maps it.

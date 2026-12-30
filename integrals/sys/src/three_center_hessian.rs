@@ -34,14 +34,16 @@ const CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usize;
 /// The kernel's name, which every refusal here names.
 const KERNEL: &str = "fb_three_center_hessian_class";
 
-/// Adds class `(la, lb, lp)`'s share of `Σ_mnP Γ_mnP d²(mn|P)/dR_x dR_y`
-/// into `h`, `3 n_atom × 3 n_atom` at `x 3 n_atom + y` with `x = 3 A + k`,
-/// on `stream`, for each of `n_dens` densities: `gamma`'s slab d, `n_ao ×
-/// n_ao × n_aux`, into `h`'s slab d, `(3 n_atom)²`. `cells` are uploaded
-/// into the head of `cells_dev`, then one [`fb_three_center_hessian_class`]
-/// launch, one warp a cell: past one density the several-density kernel,
-/// which forms each element's contractions once for all of them. The
-/// upload's [`Pending`] comes back, holding `cells` until its wait.
+/// Adds the share of class `(la, lb, lp)` in `Σ_mnP Γ_mnP d²(mn|P)/dR_x
+/// dR_y` into `h` on `stream`, for each of `n_dens` densities.
+///
+/// `h` is `3 n_atom × 3 n_atom` at `x 3 n_atom + y` with `x = 3 A + k`:
+/// `gamma`'s slab d, `n_ao × n_ao × n_aux`, into `h`'s slab d, `(3
+/// n_atom)²`. `cells` are uploaded into the head of `cells_dev`, then one
+/// [`fb_three_center_hessian_class`] launch, one warp a cell: past one
+/// density the several-density kernel, which forms each element's
+/// contractions once for all of them. The upload's [`Pending`] comes back,
+/// holding `cells` until its wait.
 ///
 /// `records`, `aux`, `cells` and `gamma` are
 /// [`three_center_gradient_class`](crate::three_center_gradient_class)'s,
@@ -203,13 +205,13 @@ pub fn three_center_hessian_class<'s, H: HostSlice<i32>>(
     Ok(uploaded)
 }
 
-/// The per-lane stack, in bytes, of the kernel
+/// Returns the per-lane stack, in bytes, of the kernel that
 /// [`three_center_hessian_class`] launches for class `(la, lb, lp)` at
-/// `n_dens` densities on device `physical`: what a pass orders its launches
-/// by, largest first, read by [`fb_three_center_hessian_stack`], since the
-/// runtime grows the device's stack at each launch past the largest so far,
-/// at a cost that rises with the size (`docs/memory.md`, "Caps and
-/// margins").
+/// `n_dens` densities on device `physical`.
+///
+/// [`fb_three_center_hessian_stack`] reads it, and a pass orders its
+/// launches by it as
+/// [`three_center_gradient_stack`](crate::three_center_gradient_stack) says.
 ///
 /// # Errors
 /// A class with no kernel, an `n_dens` the launcher refuses, or the runtime's failure, as

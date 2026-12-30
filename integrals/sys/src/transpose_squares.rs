@@ -11,11 +11,12 @@ use fb_core_gpu::device::{DeviceSliceMut, ScopedDevice, Stream, launch_status, w
 
 use crate::fb_transpose_squares;
 
-/// Each of `x`'s `n_mat` squares of `n × n` blocks of `nb` doubles,
-/// element `(k, r, c, p)` at `((k n + r) n + c) nb + p`, transposed in
-/// place on `stream`: block `(r, c)` exchanged with block `(c, r)`, every
-/// element moved and none computed. One [`fb_transpose_squares`] launch;
-/// an empty extent enqueues nothing.
+/// Transposes each of the `n_mat` squares of `x` in place on `stream`,
+/// exchanging block `(r, c)` with block `(c, r)`.
+///
+/// Each square is `n × n` blocks of `nb` doubles, element `(k, r, c, p)` at
+/// `((k n + r) n + c) nb + p`, every element moved and none computed. One
+/// [`fb_transpose_squares`] launch; an empty extent enqueues nothing.
 ///
 /// # Errors
 /// The launch's failure, as [`fb_core_gpu::device::launch_status`] maps

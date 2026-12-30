@@ -29,16 +29,19 @@
 extern "C" {
 #endif
 
-/// The largest momentum of a shell fb_conventional_eri_class has a kernel
-/// for, g: the extents of the seri table tools/emit/conventional_kernels.py
+/// The largest momentum of a shell that fb_conventional_eri_class has a
+/// kernel for is g.
+///
+/// It is the extents of the seri table tools/emit/conventional_kernels.py
 /// writes (FelizJueves's ERI_L_MAX), which conventional_launch.cu
 /// static_asserts against it.
 #define FB_CONVENTIONAL_MAX_MOMENTUM ((int32_t)4)
 
-/// The fields of one shell pair, each a segment of n_pair int32s, in this
-/// order: the pair's record range [rec0, rec1) among its class's records,
-/// and the first spherical AO of its two shells, off_a (the shell of la)
-/// and off_b (the shell of lb).
+/// One shell pair has this many fields, each a segment of n_pair int32s.
+///
+/// In order, they are the pair's record range [rec0, rec1) among its class's
+/// records, and the first spherical AO of its two shells, off_a (the shell
+/// of la) and off_b (the shell of lb).
 #define FB_CONVENTIONAL_PAIR_FIELDS ((int32_t)4)
 
 /// The fields of one task (a bra shell pair crossed with a ket shell pair),
@@ -46,14 +49,15 @@ extern "C" {
 /// among bra_pairs and the ket pair's among ket_pairs.
 #define FB_CONVENTIONAL_TASK_FIELDS ((int32_t)2)
 
-/// The sub-tasks a launch of a deep contraction is cut toward: a launch's
-/// pairs are split into sub-pairs until its tasks' work (bra records times
-/// ket records) is about this many sub-tasks' worth, and a split adds at
-/// most this many sub-tasks to it (docs/gpu_layer.md, "Deep
-/// contractions"). Measured on the RTX 3080, ZnH2 in cc-pVDZ: its
-/// Coulomb pass 34.6 s whole, 3.7 s at 10,000, 3.2 s at 30,000 and 3.1 s
-/// at 100,000; each sub-task the bound adds is staged in pinned memory
-/// beside every launch of a batch, so the bound is the knee.
+/// A launch of a deep contraction is cut toward this many sub-tasks
+/// (docs/gpu_layer.md, "Deep contractions").
+///
+/// A launch's pairs are split into sub-pairs until its tasks' work (bra
+/// records times ket records) is about this many sub-tasks' worth, and a
+/// split adds at most this many sub-tasks to it. Measured on the RTX 3080,
+/// ZnH2 in cc-pVDZ: its Coulomb pass 34.6 s whole, 3.7 s at 10,000, 3.2 s at
+/// 30,000 and 3.1 s at 100,000; each sub-task the bound adds is staged in
+/// pinned memory beside every launch of a batch, so the bound is the knee.
 #define FB_CONVENTIONAL_SPLIT_TARGET ((int32_t)10000)
 
 /// Writes class (bra->la, bra->lb | ket->la, ket->lb) of the packed ERI,
@@ -102,11 +106,13 @@ fb_launch_status fb_conventional_eri_class(wwr_stream stream,
                                            const int32_t *tasks, int32_t n_ao, const int32_t *pidx,
                                            int32_t row0, int32_t n_row, int32_t n_col, double *eri);
 
-/// The roles of one task of a scatter pass, task-major, FB_CONVENTIONAL_ROLE_FIELDS
-/// int32s a task, in this order: the block position (0..3: the bra pair's
-/// shell of la, its shell of lb, the ket pair's of lc, its of ld) of the
-/// target's m, n, l and s, and diag, 1 when the target's row block is its
-/// column block and 0 otherwise.
+/// One task of a scatter pass has this many role fields, each an int32, held
+/// task-major.
+///
+/// In order, they are the block position (0..3: the bra pair's shell of la,
+/// its shell of lb, the ket pair's of lc, its of ld) of the target's m, n, l
+/// and s, and diag, 1 when the target's row block is its column block and 0
+/// otherwise.
 #define FB_CONVENTIONAL_ROLE_FIELDS ((int32_t)5)
 
 /// One scatter pass of class (bra->la, bra->lb | ket->la, ket->lb) into the

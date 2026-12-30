@@ -35,12 +35,13 @@ const CELL_FIELDS: usize = FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS as usize;
 /// The kernel's name, which every refusal here names.
 const KERNEL: &str = "fb_three_center_derivative_class";
 
-/// Writes class `(la, lb, lp)`'s first-derivative three-center integrals
-/// into `x` on `stream`, `x[k][m][n][P] = (∇_k m n|P)`, the derivative on
-/// `m`'s centre, `-d(mn|P)/dA_k` (libcint's `int3c2e_ip1`): `cells`
-/// uploaded into the head of `cells_dev`, then one
-/// [`fb_three_center_derivative_class`] launch. The upload's [`Pending`]
-/// comes back, holding `cells` until its wait.
+/// Writes the first-derivative three-center integrals of class `(la, lb,
+/// lp)` into `x` on `stream`.
+///
+/// They are `x[k][m][n][P] = (∇_k m n|P)`, the derivative on `m`'s centre,
+/// `-d(mn|P)/dA_k` (libcint's `int3c2e_ip1`): `cells` uploaded into the head
+/// of `cells_dev`, then one [`fb_three_center_derivative_class`] launch. The
+/// upload's [`Pending`] comes back, holding `cells` until its wait.
 ///
 /// - `records` is the class's records, field-major, as
 ///   [`mmd_records`](crate::mmd_records) writes them; all
@@ -208,12 +209,13 @@ pub fn three_center_derivative_class<'s, H: HostSlice<i32>>(
     Ok(uploaded)
 }
 
-/// The per-lane stack, in bytes, of the kernel
+/// Returns the per-lane stack, in bytes, of the kernel that
 /// [`three_center_derivative_class`] launches for class `(la, lb, lp)` on
-/// device `physical`: what a pass orders its launches by, largest first,
-/// read by [`fb_three_center_derivative_stack`], since the runtime grows
-/// the device's stack at each launch past the largest so far, at a cost
-/// that rises with the size (`docs/memory.md`, "Caps and margins").
+/// device `physical`.
+///
+/// [`fb_three_center_derivative_stack`] reads it, and a pass orders its
+/// launches by it as
+/// [`three_center_gradient_stack`](crate::three_center_gradient_stack) says.
 ///
 /// # Errors
 /// A class with no kernel or the runtime's failure, as
