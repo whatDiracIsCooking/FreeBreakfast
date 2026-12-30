@@ -10,8 +10,9 @@
 //! in all three. Each loads its CASSCF from a first run's (`prep`) beside
 //! x₀'s files, so all are at the same orbitals, whose phases two CASSCFs
 //! of one process may pick apart, and start their carried solves from the
-//! same input. Decapentaene's is x₁'s carried step from x₀'s files;
-//! water's, one cold point. The gate's representative takes its runs from
+//! same input. The carried water's and decapentaene's are x₁'s carried
+//! step from x₀'s files; water's, one cold point. The gate's
+//! representative takes its runs from
 //! `common::qd_water::resident`, which `qd_nevpt2_b_mo_resident_device.rs`'
 //! and `qd_nevpt2_lambda_resident_device.rs`' share: its prep a CASSCF
 //! alone, its host run every claim's at none, its cut run B's corners alone
@@ -213,16 +214,38 @@ fn gamma_stores_resident_give_the_host_steps_water() {
     });
 }
 
+/// The water's C1 point and SA(3)-CAS(4,4), x₁'s carried step from x₀'s
+/// files, its first H moved, cut at 12 of its 24 rows (7 occupied):
+/// [`resident`]. A slow case, the nightly's (`docs/testing.md`, "Slow
+/// cases"), the shared water's its representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn gamma_stores_resident_give_the_host_steps_carried_water() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    resident(&Case {
+        name: "carried_water",
+        xyz: Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_skew.xyz"),
+        line: 3,
+        casscf: "ncas = 4\nnelecas = 4\nnroots = 3\nweights = [0.5, 0.3, 0.2]\n",
+        carried: true,
+        cut: 12,
+    });
+}
+
 /// Decapentaene's SA(2)-CAS(10,10) over its π orbitals, x₁'s carried step,
 /// its first C moved, cut at 100 of its 200 rows (41 occupied):
-/// [`resident`]. A slow case, the nightly's
-/// (`docs/testing.md`, "Slow cases"), the shared water's its
-/// representative.
+/// [`resident`]. A heavy case (`docs/testing.md`, "Heavy cases"): the
+/// carried water holds its bars each night, but its 576 columns are one
+/// chunk of the fit. Only here are the stores' columns on gpu0, 40,000
+/// whole and 20,000 cut, past the 16,384 `EriManager::fit` takes at a
+/// time there.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gamma_stores_resident_give_the_host_steps_decapentaene() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
         return;
     }
     resident(&Case {

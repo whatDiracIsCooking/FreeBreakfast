@@ -2131,19 +2131,19 @@ doc comment's:
 - `steps/tests/device/qd_nevpt2_dw_term_p_device.rs`: `dynamic_term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`; representatives `the_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`.
 - `steps/tests/device/qd_nevpt2_eigenvector_device.rs`: `h2co_skew_sa3_couplings_are_the_differences_and_the_files_round_trip`, `h2co_skew_sa3_every_pair_and_each_states_gradient_are_the_differences`; representatives `the_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`.
 - `steps/tests/device/qd_nevpt2_extrapolated_start_device.rs`: `an_extrapolated_start_is_the_carried_steps_in_no_more_products_water`, `an_extrapolated_start_is_the_carried_steps_in_no_more_products_decapentaene`; representatives `a_carried_start_is_the_cold_steps_in_fewer_products_shared_water`.
-- `steps/tests/device/qd_nevpt2_gamma_stores_resident_device.rs`: `gamma_stores_resident_give_the_host_steps_water`, `gamma_stores_resident_give_the_host_steps_decapentaene`; representatives `gamma_stores_resident_give_the_host_steps_shared_water`.
+- `steps/tests/device/qd_nevpt2_gamma_stores_resident_device.rs`: `gamma_stores_resident_give_the_host_steps_water`, `gamma_stores_resident_give_the_host_steps_carried_water`, `gamma_stores_resident_give_the_host_steps_decapentaene`; representatives `gamma_stores_resident_give_the_host_steps_shared_water`.
 - `steps/tests/device/qd_nevpt2_gradient_and_nac_device.rs`: `the_gradient_and_the_coupling_in_one_run_are_each_alone`; representatives `qd_nevpt2_dw_nac_example`, `a_roots_plans_gradient_json_loads_back_byte_for_byte`.
 - `steps/tests/device/qd_nevpt2_gradient_device.rs`: `dynamic_weights_keep_each_roots_solve_and_the_weight_terms`, `h8_ring_sa3_runs_are_the_richardson_values`; representatives `qd_nevpt2_dw_nac_example`, `the_uniform_states_gradients_are_the_references_and_load_back`.
-- `steps/tests/device/qd_nevpt2_lambda_resident_device.rs`: `lambda_resident_gives_the_host_steps_water`, `lambda_resident_gives_the_host_steps_decapentaene`; representatives `lambda_resident_gives_the_host_steps_shared_water`.
+- `steps/tests/device/qd_nevpt2_lambda_resident_device.rs`: `lambda_resident_gives_the_host_steps_water`, `lambda_resident_gives_the_host_steps_carried_water`, `lambda_resident_gives_the_host_steps_decapentaene`; representatives `lambda_resident_gives_the_host_steps_shared_water`.
 - `steps/tests/device/qd_nevpt2_nac_device.rs`: `h8_ring_sc_coupling_is_the_brute_force_and_the_differences`, `dw_water_pc_folded_coupling_is_the_pieces_total`; representatives `h8_ring_pc_coupling_is_the_brute_force_and_the_differences`, `h8_ring_sc_folded_coupling_is_the_pieces_total`.
 - `steps/tests/device/qd_nevpt2_roots_gradient_device.rs`: `each_states_pass_and_terms_are_its_plans`; representatives `h8_rings_shared_pass_is_a_pass_an_adjoint`, `a_roots_plans_gradient_json_loads_back_byte_for_byte`.
 - `steps/tests/device/qd_nevpt2_roots_response_device.rs`: `two_states_and_the_coupling_are_each_one_states`; representatives `a_roots_plans_gradient_json_loads_back_byte_for_byte`.
 - `steps/tests/device/qd_nevpt2_roots_sum_device.rs`: `decapentaenes_two_states_and_coupling_are_the_joint_runs`; representatives `a_roots_plans_gradient_json_loads_back_byte_for_byte`.
-- `steps/tests/device/qd_nevpt2_shared_pass_device.rs`: `decapentaenes_shared_pass_is_a_pass_an_adjoint`; representatives `h8_rings_shared_pass_is_a_pass_an_adjoint`.
+- `steps/tests/device/qd_nevpt2_shared_pass_device.rs`: `skew_waters_shared_pass_is_a_pass_an_adjoint`; representatives `h8_rings_shared_pass_is_a_pass_an_adjoint`.
 - `steps/tests/device/qd_nevpt2_term_p_device.rs`: `term_p_is_the_second_difference_of_the_eigenvalue_less_e_at_fixed_w`; representatives `the_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`.
 - `steps/tests/device/qd_nevpt2_uniform_hessian_device.rs`: `the_uniform_states_hessians_match_the_differences_at_equal_weights`, `the_uniform_states_hessians_match_the_differences_at_dynamic_weights`, `the_uniform_doublets_hessians_match_the_differences`; representatives `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`.
 - `steps/tests/device/qd_nevpt2_uniform_nac_device.rs`: `the_uniform_coupling_is_the_differences_and_folds_to_its_pieces`; representatives `the_water_cation_couples_as_the_reference`, `h8_ring_sc_folded_coupling_is_the_pieces_total`.
-- `steps/tests/device/qd_nevpt2_write_lambda_device.rs`: `a_step_without_lambda_carries_as_a_full_write_water`, `a_step_without_lambda_carries_as_a_full_write_decapentaene`; representatives `a_step_without_lambda_carries_as_a_full_write_shared_water`.
+- `steps/tests/device/qd_nevpt2_write_lambda_device.rs`: `a_step_without_lambda_carries_as_a_full_write_water`, `a_step_without_lambda_carries_as_a_full_write_skew_water`; representatives `a_step_without_lambda_carries_as_a_full_write_shared_water`.
 - `steps/tests/device/rasscf_device.rs`: `the_rasscf_reaches_the_references_roots_and_restarts_from_its_files`; representatives `the_rasscf_from_the_references_minimum_holds_its_roots_and_restarts_from_its_files`.
 - `steps/tests/device/recorded_device.rs`: `benzenes_and_ethylenes_energies_match_the_old_paths`; representatives `waters_energy_matches_the_old_paths`.
 - `steps/tests/device/rohf_device.rs`: `fecl6_rohf_matches_pyscf`; representatives `the_water_cations_doublet_matches_pyscfs`.
@@ -2272,6 +2272,8 @@ statement and add its name to its file's line below. The list names every
 case that calls `heavy_tests()` and nothing else, one line a file, which
 `fb-doc-check`'s `doc_lists.rs` holds both ways; it ends the section:
 
+- `steps/tests/device/qd_nevpt2_gamma_stores_resident_device.rs`: `gamma_stores_resident_give_the_host_steps_decapentaene`.
+- `steps/tests/device/qd_nevpt2_lambda_resident_device.rs`: `lambda_resident_gives_the_host_steps_decapentaene`.
 - `steps/tests/stability/stability_device.rs`: `gly10s_check_converges_at_the_defaults`.
 
 ## Selection: the workspace graph is the selection graph
