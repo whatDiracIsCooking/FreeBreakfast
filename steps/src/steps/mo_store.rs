@@ -399,6 +399,8 @@ mod tests {
     //! |C_nq|`, and the host's sum over the same `n_ao²` terms another
     //! `n_ao² ε S`: the bar is `(2 n_ao + n_ao²) ε` of the largest `S`, a
     //! bound the run computes beside its reference.
+
+    #![expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
     #![expect(
         clippy::disallowed_methods,
         reason = "a test's own plans: it reads its results back, the harness waits"

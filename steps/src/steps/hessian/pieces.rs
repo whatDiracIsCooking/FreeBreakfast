@@ -3,7 +3,7 @@
 
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{GpuResources, OP_N, OP_T, part};
+use fb_core_gpu::device::{GpuResources, OP_N, OP_T, blas_extent, part};
 use fb_core_gpu::turn_read;
 
 use crate::bus::Shared;
@@ -52,9 +52,7 @@ pub(crate) fn localize<'l>(
 ) -> Result<(DeviceScratch<'l, f64>, PinnedScratch<'l, f64>)> {
     let dims = &shared.dims;
     let (n, o) = (dims.n_ao, dims.n_beta);
-    // In range: the localization's check and the ERI's sizing hold n o and
-    // o² within i32.
-    let (ni, oi) = (n as i32, o as i32);
+    let (ni, oi) = (blas_extent("n", n)?, blas_extent("o", o)?);
     let mut options = LocalizationTable::default().pm();
     (options.max_sweeps, options.functional_tolerance) = (1000, 1e-8);
     let mut h_c = scratch.pinned(GPU0, spans.h_c);
@@ -96,8 +94,11 @@ pub(crate) fn localize<'l>(
     let mut cent = scratch.pinned(GPU0, spans.h_centroids);
     let basis = &shared.basis;
     let (n_shells, atoms) = (basis.nshells(), shared.molecule.atoms());
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "Molecule::new refuses more atoms than an i32 counts"
+    )]
     let start = |a: usize| {
-        // In range: a is at most n_atom, a u32.
         let shell = if a < atoms.len() {
             basis.atom_shell_offset(a as u32)
         } else {
@@ -149,18 +150,22 @@ pub(crate) fn localize<'l>(
         cent[3 * o + i] = (0..3).map(|k| cent[3 * i + k] * axis[k]).sum();
     }
     let mut order = scratch.pinned(GPU0, spans.h_order);
-    for (j, v) in order.iter_mut().enumerate() {
-        // In range: j < n_occ, within i32.
-        *v = j as i32;
+    for (j, v) in (0i32..).zip(order.iter_mut()) {
+        *v = j;
     }
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "the order's entries are the orbitals' indices, written above from 0"
+    )]
+    let place = |j: i32| j as usize;
     // Unstable, ties broken by the index: a stable sort's buffer would be
     // an allocation in the body.
     order.sort_unstable_by(|&a, &b| {
-        (cent[3 * o + a as usize].total_cmp(&cent[3 * o + b as usize])).then(a.cmp(&b))
+        (cent[3 * o + place(a)].total_cmp(&cent[3 * o + place(b)])).then(a.cmp(&b))
     });
     let mut sorted = scratch.pinned(GPU0, spans.h_sorted);
     for (j, &from) in order.iter().enumerate() {
-        let from = from as usize;
+        let from = place(from);
         sorted[o * j..o * (j + 1)].copy_from_slice(&h_u[o * from..o * (from + 1)]);
     }
     let sorted = turn_read!(gpu.stream().upload(&mut u, sorted)?)?;

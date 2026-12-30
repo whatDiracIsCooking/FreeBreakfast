@@ -229,11 +229,6 @@ const CAST_LINTS: [&str; 3] = [
 /// The crate roots whose casts are not yet converted, in path order, each
 /// under one `#![expect]` of the [`CAST_LINTS`] that fire in it. It may
 /// only shrink.
-const UNCONVERTED_CASTS: &[&str] = &[
-    "core/gpu/src/lib.rs",
-    "steps/src/lib.rs",
-    "steps/src/main.rs",
-];
 
 /// Whether `source` suppresses a cast lint over a whole crate or module
 /// outside its test modules: by an inner attribute, or by one on a `mod`.

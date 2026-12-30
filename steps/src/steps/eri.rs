@@ -383,6 +383,13 @@ pub(crate) mod tests {
     //! pass, with none, some and all of the rows resident; and the
     //! negative control of the event before the fit. The layouts' host arithmetic is tested beside it, in
     //! `fb-integrals`.
+
+    #![expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        clippy::cast_sign_loss,
+        reason = "test sizes are literals"
+    )]
     #![expect(
         clippy::disallowed_methods,
         reason = "a test reads its result back on the host: the harness waits, not a task"

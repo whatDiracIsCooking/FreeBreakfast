@@ -18,7 +18,7 @@
 use fb_cc::ccsd::relaxation::{frozen_left, frozen_rhs, occupied_scaled, without_z};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
-use fb_core_gpu::device::{OP_N, OP_T, part};
+use fb_core_gpu::device::{OP_N, OP_T, blas_extent, part};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::{scope, turn_read};
 use fb_mp2::relaxed_densities;
@@ -215,8 +215,11 @@ impl Step<MainBus> for CcsdResponseStep {
         let (c, eps) = (scf.c(), scf.epsilon());
         let c_device = scf.c_device();
         let (c_o, c_v) = (part(c_device, 0, n * o), part(c_device, n * o, n * v));
-        // In range: the cut holds n² to i32.
-        let (dn, d_occ, d_vir) = (n as i32, o as i32, v as i32);
+        let (dn, d_occ, d_vir) = (
+            blas_extent("n", n)?,
+            blas_extent("o", o)?,
+            blas_extent("v", v)?,
+        );
 
         let t = tenants(&cut);
         let mut h_l = scratch.pinned(GPU0, t.h_l);
