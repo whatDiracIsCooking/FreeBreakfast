@@ -54,11 +54,11 @@
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, blas_extent, part, part_mut};
 use fb_core_gpu::turn_read;
 use serde::Deserialize;
 
-use crate::{DENOMINATOR_FLOOR, GPU0, LEFT, OP_N, OP_T, RIGHT, dimension};
+use crate::{DENOMINATOR_FLOOR, GPU0, LEFT, OP_N, OP_T, RIGHT};
 
 /// `[scf] algorithm`: what moves the orbitals from one Fock build to the
 /// next.
@@ -214,8 +214,12 @@ where
 {
     let v = n - o;
     // In range: the layout refused an n² past i32.
-    let (ni, oi, vi) = (dimension(n)?, dimension(o)?, dimension(v)?);
-    let terms = dimension(ORDER + 1)?;
+    let (ni, oi, vi) = (
+        blas_extent("n", n)?,
+        blas_extent("o", o)?,
+        blas_extent("v", v)?,
+    );
+    let terms = blas_extent("ORDER + 1", ORDER + 1)?;
     let (no, nv) = (n * o, n * v);
     let Rotation {
         gram,
@@ -380,7 +384,11 @@ where
 {
     let v = n - o;
     // In range: the layout refused an n² past i32.
-    let (ni, oi, vi) = (dimension(n)?, dimension(o)?, dimension(v)?);
+    let (ni, oi, vi) = (
+        blas_extent("n", n)?,
+        blas_extent("o", o)?,
+        blas_extent("v", v)?,
+    );
     let (no, nv) = (n * o, n * v);
     let Canonical {
         fc,
@@ -470,8 +478,12 @@ pub(crate) fn transport(
     (from, into): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
     product: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let (vi, oi, bi) = (dimension(v)?, dimension(o)?, dimension(b)?);
-    let columns = dimension(o * b)?;
+    let (vi, oi, bi) = (
+        blas_extent("v", v)?,
+        blas_extent("o", o)?,
+        blas_extent("b", b)?,
+    );
+    let columns = blas_extent("o * b", o * b)?;
     let vo = i64::try_from(v * o)
         .map_err(|_| Error::unsupported(format!("{v} × {o} rotations are past an i64")))?;
     // Not `fb_recipes::congruence_strided`, which takes `X_j U_o` first.
@@ -497,7 +509,11 @@ pub fn preconditioner(
     product: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     // In range: the layout refused a ring past i32.
-    let (vi, oi, voi) = (dimension(v)?, dimension(o)?, dimension(v * o)?);
+    let (vi, oi, voi) = (
+        blas_extent("v", v)?,
+        blas_extent("o", o)?,
+        blas_extent("v * o", v * o)?,
+    );
     let (e_o, e_v) = (part(epsilon, 0, o), part(epsilon, o, v));
     let (ones_o, ones_v) = (part(constants, 0, o), part(constants, 0, v));
     gpu.gemm(
@@ -667,7 +683,7 @@ impl<'a> GdmTenants<'a> {
     ) -> Status {
         let vo = (n - o) * o;
         // In range: the layout refused a ring past i32.
-        let voi = dimension(vo)?;
+        let voi = blas_extent("vo", vo)?;
         gpu.geam(
             OP_N,
             OP_N,
@@ -1008,7 +1024,7 @@ impl<'p> Minimiser<'p> {
             &mut g.ring_product,
         )?;
         let slot = self.next_slot();
-        let voi = dimension(vo)?;
+        let voi = blas_extent("vo", vo)?;
         let on = gpu.stream();
         on.copy_device(&mut g.product, &part(&*into, 0, vo))?;
         on.copy_device(&mut part_mut(into, (2 + slot) * vo, vo), &g.product)?;
@@ -1134,7 +1150,7 @@ impl<'p> Minimiser<'p> {
                          step shortened by {t:.3}"
                     );
                     kappa.iter_mut().for_each(|k| *k *= t);
-                    let voi = dimension(vo)?;
+                    let voi = blas_extent("vo", vo)?;
                     let ring = &mut g.rings[self.current];
                     gpu.geam(
                         OP_N,
@@ -1179,7 +1195,7 @@ impl<'p> Minimiser<'p> {
             *g_ref = 4.0 * g_new;
         }
         self.epsilon_ref.copy_from_slice(&self.epsilon);
-        let voi = dimension(vo)?;
+        let voi = blas_extent("vo", vo)?;
         let ring = &mut g.rings[self.current];
         gpu.geam(
             OP_N,
@@ -1223,7 +1239,7 @@ impl<'p> Minimiser<'p> {
     fn step(&mut self, gpu: &GpuResources, g: &mut GdmTenants<'_>) -> Status {
         let (v, o) = (self.n - self.o, self.o);
         let vo = v * o;
-        let voi = dimension(vo)?;
+        let voi = blas_extent("vo", vo)?;
         let pairs = (self.oldest, self.held);
         let (alpha, beta) = direction(&mut self.ring, (v, o), pairs, &self.epsilon_ref);
         let t = cap(&mut self.ring, (v, o), &mut self.vectors);

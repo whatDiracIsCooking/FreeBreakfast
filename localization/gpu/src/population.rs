@@ -32,9 +32,9 @@ use fb_basis::BasisSet;
 use fb_basis::molecule::{Molecule, nuclear_charge};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, blas_extent, part, part_mut};
 
-use crate::{GPU0, OP_N, OP_T, dimension};
+use crate::{GPU0, OP_N, OP_T};
 
 /// A d shell's functions.
 const D: usize = 5;
@@ -206,8 +206,11 @@ pub fn d_blocks<'l>(
     let dev = |span| scratch.device(GPU0, span);
     let (mut blocks, mut values) = (dev(spans.blocks), dev(spans.values));
     let (mut work, mut info) = (dev(spans.work), scratch.device(GPU0, spans.info));
-    let (di, mi) = (dimension(D)?, dimension(m)?);
-    let counts = [dimension(n_alpha)?, dimension(n_beta)?];
+    let (di, mi) = (blas_extent("D", D)?, blas_extent("m", m)?);
+    let counts = [
+        blas_extent("n_alpha", n_alpha)?,
+        blas_extent("n_beta", n_beta)?,
+    ];
     for (a, &row) in rows.iter().enumerate() {
         let d = part(c_iao, row, c_iao.len() - row);
         for (s, ni) in counts.into_iter().enumerate() {

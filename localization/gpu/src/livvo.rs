@@ -57,14 +57,12 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, blas_extent, part, part_mut};
 use fb_localization_sys::FB_PM_MAX_OCCUPIED;
 use fb_recipes::congruence;
 
 use crate::iao::Minimal;
-use crate::{
-    Block, BlockInfo, BlockSpans, GPU0, LEFT, OP_N, OP_T, block_layout, dimension, localize_over,
-};
+use crate::{Block, BlockInfo, BlockSpans, GPU0, LEFT, OP_N, OP_T, block_layout, localize_over};
 
 /// The eigensolves: P's, then G's.
 const SOLVES: usize = 2;
@@ -226,8 +224,12 @@ where
             sweeps: 0,
         });
     }
-    let (ni, mi, ki) = (dimension(n)?, dimension(m)?, dimension(k)?);
-    let (vi, ri) = (dimension(v)?, dimension(r)?);
+    let (ni, mi, ki) = (
+        blas_extent("n", n)?,
+        blas_extent("m", m)?,
+        blas_extent("k", k)?,
+    );
+    let (vi, ri) = (blas_extent("v", v)?, blas_extent("r", r)?);
     let dev = |span| scratch.device(GPU0, span);
     let (mut p, mut values, mut work) = (dev(spans.vectors), dev(spans.values), dev(spans.work));
     let mut info = scratch.device(GPU0, spans.info);

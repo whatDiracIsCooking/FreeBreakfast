@@ -53,11 +53,13 @@ use fb_basis::{BasisSet, BasisStamp};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::lower_index;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, PartMut, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, PartMut, blas_extent, part_mut,
+};
 use fb_integrals_host::pool::HostPool;
 use fb_recipes::congruence;
 
-use crate::{GPU0, OP_N, OP_T, RIGHT, dimension};
+use crate::{GPU0, OP_N, OP_T, RIGHT};
 
 /// The eigenvalues' inverse square roots in place, those at or under the
 /// caller's floor zero: `fb_recipes::inverse_sqrt` at the floor, as the
@@ -219,7 +221,7 @@ impl Eigen<'_> {
         r: usize,
         solve: usize,
     ) -> Status {
-        let ri = dimension(r)?;
+        let ri = blas_extent("r", r)?;
         let (mut vectors, mut values) = (
             part_mut(&mut self.vectors, 0, r * r),
             part_mut(&mut self.values, 0, r),
@@ -248,7 +250,7 @@ impl Eigen<'_> {
         out: &mut impl DeviceSliceMut<f64>,
         solve: usize,
     ) -> Status {
-        let (ni, ri) = (dimension(n)?, dimension(r)?);
+        let (ni, ri) = (blas_extent("n", n)?, blas_extent("r", r)?);
         let mut m = part_mut(&mut self.vectors, 0, r * r);
         let (x_t, x_n) = ((OP_T, &*x), (OP_N, &*x));
         congruence(gpu, (r, n, n, r), x_t, s, x_n, (1.0, 0.0), sx, &mut m)?;
@@ -285,7 +287,11 @@ pub fn intrinsic_atomic_orbitals<'l>(
     (n, k): (usize, usize),
 ) -> Result<(DeviceScratch<'l, f64>, DeviceScratch<'l, f64>)> {
     let m = minimal.n();
-    let (ni, mi, ki) = (dimension(n)?, dimension(m)?, dimension(k)?);
+    let (ni, mi, ki) = (
+        blas_extent("n", n)?,
+        blas_extent("m", m)?,
+        blas_extent("k", k)?,
+    );
     let dev = |span| scratch.device(GPU0, span);
 
     // S12 and S2, MINAO's functions normalized, from the overlap of the

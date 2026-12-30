@@ -69,7 +69,9 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, LEFT, OP_N, OP_T, RIGHT, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, GpuResources, LEFT, OP_N, OP_T, RIGHT, blas_extent, part, part_mut,
+};
 use fb_core_gpu::turn_read;
 use fb_localization_sys::{
     Angles, FB_PM_MAX_OCCUPIED, pm_functional, pm_populations, pm_schedule, pm_schedule_len,
@@ -258,11 +260,6 @@ where
     localize_over(gpu, basis, scratch, spans, block, over, c_host, energies)
 }
 
-/// An extent as the `i32` BLAS and the kernels take.
-pub(crate) fn dimension(n: usize) -> Result<i32> {
-    i32::try_from(n).map_err(|_| Error::unsupported(format!("an extent of {n} is past an i32")))
-}
-
 /// [`localize_block`] over the populations of `over`'s `C_IAO` (`m_min ×
 /// m`, a function per function of its basis, orthonormal) where it is
 /// given, the IBOs, and over Mulliken's in `basis` where it is not.
@@ -292,7 +289,7 @@ where
     let (n, m, n_atom) = (block.n, block.m, basis.natoms() as usize);
     let options = block.options;
     let exponent = options.exponent;
-    let (ni, mi) = (dimension(n)?, dimension(m)?);
+    let (ni, mi) = (blas_extent("n", n)?, blas_extent("m", m)?);
     let dev = |span| scratch.device(GPU0, span);
     let (c_b, eps) = (part(block.c, 0, n * m), part(block.epsilon, 0, m));
     let (mut w, mut pops, mut pops_pong) = (dev(spans.w), dev(spans.pops), dev(spans.pops_pong));
@@ -307,7 +304,7 @@ where
     let (basis, ld) = over.map_or((basis, n), |(_, b)| (b, b.nao_sphe() as usize));
     let mut h_offsets = scratch.pinned(GPU0, spans.h_offsets);
     let n_shells = basis.nshells();
-    let ld_i = dimension(ld)?;
+    let ld_i = blas_extent("ld", ld)?;
     for (a, o) in (0u32..).zip(h_offsets.iter_mut()) {
         let shell = if (a as usize) < n_atom {
             basis.atom_shell_offset(a)
