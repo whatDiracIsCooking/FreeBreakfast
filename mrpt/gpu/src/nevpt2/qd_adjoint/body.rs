@@ -244,15 +244,15 @@ where
         n_det,
         parity,
         qd: &qd,
+        vectors,
+        handoff,
     };
     let epsilon = qd.built.epsilon.clone();
     let (walked, each) = cut(
         bars,
         &lens,
         Vec::new(),
-        |runs: &mut [PartMut<'_, f64>]| {
-            at.reverse(walk, runs, outs, (vectors, handoff), (host, stage), scratch)
-        },
+        |runs: &mut [PartMut<'_, f64>]| at.reverse(walk, runs, outs, host, stage, scratch),
     )?;
     Ok((walked, epsilon, each))
 }
