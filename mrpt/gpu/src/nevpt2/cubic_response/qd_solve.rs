@@ -19,8 +19,8 @@
 //! by [`BlockTenants::solve`] on H̃ at the weights. f_xᵀ z^c,A is
 //! [`super::solve`]'s at the weights: X's orbital rows, root r's ȳ_r and
 //! a rotating pair's c_s·ȳ_r − c_r·ȳ_s; ∇⟨c_s|H|c_r⟩ over the same rows
-//! is the pairs' share's value at the point ([`qd_pairs_gradient`]), one
-//! equal pair at a time. Root r's rows of the sum are projected off every
+//! is the pairs' share's value at the point ([`super::qd_pairs_share`]'s
+//! gradient), one equal pair at a time. Root r's rows of the sum are projected off every
 //! root, the solve's CI rows' space. One call
 //! serves one W: the state's b^A, or each W^PQ's under the coupling
 //! request. Each column's unreduced residual is held under the run's τ
@@ -51,7 +51,9 @@ use fb_mcscf::zvector::{BlockTenants, Lambda, rotating_pairs};
 use super::super::adjoint::{Functional, put, read};
 use super::super::hessian_tangents::Degenerate;
 use super::super::zc;
-use super::qd_pairs_share::{qd_pairs_gradient, qd_pairs_share_scratch};
+use super::qd_pairs_share::{
+    Ci, Frame, Point, qd_pairs_gradient, qd_pairs_share_scratch, symmetric,
+};
 use super::zc_response::zc_response;
 
 /// What [`qd_solve`] returns, each a coordinate's column after another.
@@ -177,9 +179,9 @@ fn divisions(equal: &[((usize, usize), usize)], energies: &[f64], theta: &[f64])
 /// The module's refusals and [`zc_response`]'s, before any device work;
 /// `InvalidConfig` for a scratch, a host end or a work under
 /// [`qd_solve_scratch`]'s; `Numerical` for a column whose unreduced
-/// residual is above `tolerance`, naming it; [`zc::adjoint`]'s,
-/// [`qd_pairs_gradient`]'s, [`BlockTenants::solve`]'s, a gemm's, a copy's
-/// or a read's failure.
+/// residual is above `tolerance`, naming it; [`zc::adjoint`]'s, the
+/// pairs' gradient's, [`BlockTenants::solve`]'s, a gemm's, a copy's or a
+/// read's failure.
 ///
 /// # Panics
 /// If the host end is not home: an earlier read failed and took it.
@@ -313,18 +315,26 @@ pub fn qd_solve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     // ∇⟨c_s|H|c_r⟩ over the rows, an equal pair at a time.
     let c_host = read(held.gpu(0), host, &roots)?;
     let mut gradients = Vec::with_capacity(equal.len());
+    let point = Point {
+        h: h_host,
+        b: b_host,
+        roots: &c_host,
+    };
     for &(_, at) in &equal {
         let mut unit = vec![0.0; n_pairs];
         unit[at] = 1.0;
-        let g = qd_pairs_gradient(
-            held.gpu(0),
+        let frame = Frame {
             f,
-            (h_host, b_host),
-            ((&c_host, l), &unit),
-            (&mut *sigma, strings),
-            &mut rest,
-            host,
-        )?;
+            pairs: &pairs,
+            coefficient: &symmetric(&unit, nr),
+            n_det: l,
+        };
+        let mut ci = Ci {
+            sigma: &mut *sigma,
+            alpha: strings.0,
+            beta: strings.1,
+        };
+        let g = qd_pairs_gradient(held.gpu(0), &frame, &point, &mut ci, &mut rest, host)?;
         gradients.push(g.rows);
     }
 
