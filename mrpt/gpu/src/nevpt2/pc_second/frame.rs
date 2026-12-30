@@ -63,40 +63,137 @@ use super::super::pc::dispatch;
 use super::super::pc_hvp::{Span, put, with_read};
 use crate::class::Class;
 
-/// The kept span's turn at second order along a line whose metric's second
-/// tangent is `s_ddot` (the module's "The kept span"), over V, U and the
-/// span `sp`, E and Θ [`span_turn`](super::super::pc_hvp::span_turn) left at them: Ẍ into `x_ddot` (`nd ×
-/// m`), V̈'s blocks `Q̈ = Vᵀ V̈` into `q_ddot` (`d × d`), through the tiles
-/// `t0` and `t1` of `d²`; it returns σ̈.
-#[debug_requires(le!(1, sp.nd), "the cut drops a mode")]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "span_turn's, the span and its first order in its place"
-)]
+/// The orders of a metric cut into `nd` dropped and `m` kept modes, `d` in
+/// all, and each as the BLAS dispatches it.
+#[derive(Clone, Copy)]
+struct Dims {
+    d: usize,
+    m: usize,
+    nd: usize,
+    di: i32,
+    mi: i32,
+    ndi: i32,
+}
+
+/// One block of a `d × d` at leading dimension `d`: where it starts and the
+/// doubles it spans.
+#[derive(Clone, Copy)]
+struct Block {
+    at: usize,
+    len: usize,
+}
+
+/// The four blocks of a `d × d` in the frame, the dropped modes first: the
+/// rows' side, then the columns'.
+struct Blocks {
+    nn: Block,
+    kn: Block,
+    nk: Block,
+    kk: Block,
+}
+
+impl Dims {
+    /// The orders of the cut `sp` holds, as `class` dispatches them.
+    #[track_caller]
+    fn of(class: Class, sp: &Span) -> Result<Self> {
+        let nd = sp.nd;
+        let m = sp.gap.len() / nd;
+        let d = nd + m;
+        let (di, mi, ndi) = (
+            dispatch(class, d)?,
+            dispatch(class, m)?,
+            dispatch(class, nd)?,
+        );
+        Ok(Self {
+            d,
+            m,
+            nd,
+            di,
+            mi,
+            ndi,
+        })
+    }
+
+    /// The blocks of a d × d at leading dimension d.
+    fn blocks(self) -> Blocks {
+        let Self { d, m, nd, .. } = self;
+        let block = |at: usize, rows: usize, cols: usize| Block {
+            at,
+            len: d * (cols - 1) + rows,
+        };
+        Blocks {
+            nn: block(0, nd, nd),
+            kn: block(nd, m, nd),
+            nk: block(d * nd, nd, m),
+            kk: block(nd + d * nd, m, m),
+        }
+    }
+}
+
+/// What the second order reads of a line at the base walk's frame.
+pub(super) struct Frame<'a, S> {
+    /// The span the first-order turn left: the dropped count and the gaps.
+    pub(super) sp: &'a Span,
+    /// The metric's raw second tangent S̈, `d × d`.
+    pub(super) s_ddot: &'a S,
+    /// S's eigenvectors V, `d × d`, the dropped first.
+    pub(super) v: Part<'a, f64>,
+    /// U, `d × m`.
+    pub(super) u: Part<'a, f64>,
+    /// E = Vᵀ Ṡ V, `d × d`.
+    pub(super) e: Part<'a, f64>,
+    /// Θ, `nd × m`.
+    pub(super) theta: Part<'a, f64>,
+}
+
+/// What the span bar's second derivative reads beside the frame.
+pub(super) struct Bar<'a> {
+    /// `Vᵀ Ū`, `d × m`.
+    pub(super) vu_bar: Part<'a, f64>,
+    /// Q̈ as [`span_turn_second`] left it, `d × d`.
+    pub(super) q_ddot: Part<'a, f64>,
+}
+
+/// The kept span's turn at second order along the line `frame` holds (the
+/// module's "The kept span"), E and Θ
+/// [`span_turn`](super::super::pc_hvp::span_turn) left at them.
+///
+/// Ẍ goes into `x_ddot` (`nd × m`) and V̈'s blocks `Q̈ = Vᵀ V̈` into `q_ddot`
+/// (`d × d`), through the two `tiles` of `d²`; it returns σ̈.
+#[debug_requires(le!(1, frame.sp.nd), "the cut drops a mode")]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one turn's blocks through two scratch matrices, each line of the equations spending the last"
-)]
-pub(super) fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+pub(super) fn span_turn_second<H, T>(
     gpu: &GpuResources,
     class: Class,
     host: &mut Option<H>,
-    sp: &Span,
-    (s_ddot, v, u): (&impl DeviceSlice<f64>, Part<'_, f64>, Part<'_, f64>),
-    (e, theta): (Part<'_, f64>, Part<'_, f64>),
-    (t0, t1): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    (x_ddot, q_ddot): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-) -> Result<Vec<f64>> {
-    let nd = sp.nd;
-    let m = sp.gap.len() / nd;
-    let d = nd + m;
-    let (di, mi, ndi, d1) = (
-        dispatch(class, d)?,
-        dispatch(class, m)?,
-        dispatch(class, nd)?,
-        dispatch(class, d + 1)?,
+    frame: &Frame<'_, impl DeviceSlice<f64>>,
+    tiles: [&mut T; 2],
+    x_ddot: &mut impl DeviceSliceMut<f64>,
+    q_ddot: &mut impl DeviceSliceMut<f64>,
+) -> Result<Vec<f64>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    T: DeviceSliceMut<f64>,
+{
+    let (sp, s_ddot, v, u, e, theta) = (
+        frame.sp,
+        frame.s_ddot,
+        frame.v,
+        frame.u,
+        frame.e,
+        frame.theta,
     );
+    let [t0, t1] = tiles;
+    let dims = Dims::of(class, sp)?;
+    let Dims {
+        d,
+        m,
+        nd,
+        di,
+        mi,
+        ndi,
+    } = dims;
+    let d1 = dispatch(class, d + 1)?;
     let v_k = part(&v, d * nd, d * m);
     // F = Vᵀ S̈ V, and its diagonal, stride d + 1, into t1's head.
     gpu.gemm(OP_N, OP_N, di, di, di, 1.0, s_ddot, di, &v, di, 0.0, t1, di)?;
@@ -134,14 +231,22 @@ pub(super) fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu.gemm(
         OP_N, OP_N, ndi, mi, mi, 1.0, &*t1, ndi, &*t0, mi, 0.0, x_ddot, ndi,
     )?;
+    q_ddot_blocks(gpu, dims, theta, &*t1, q_ddot)?;
+    Ok(sigma_ddot)
+}
+
+/// Lays Q̈'s blocks into `q_ddot` from Θ and Z̈ (`z_ddot`'s head, `nd × m`).
+#[track_caller]
+fn q_ddot_blocks(
+    gpu: &GpuResources,
+    dims: Dims,
+    theta: Part<'_, f64>,
+    z_ddot: &impl DeviceSlice<f64>,
+    q_ddot: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let Dims { di, mi, ndi, .. } = dims;
     // Q̈'s blocks at leading dimension d: −Θ Θᵀ, −Z̈ᵀ, Z̈ and −Θᵀ Θ.
-    let block = |at: usize, rows: usize, cols: usize| (at, d * (cols - 1) + rows);
-    let (nn, kn, nk, kk) = (
-        block(0, nd, nd),
-        block(nd, m, nd),
-        block(d * nd, nd, m),
-        block(nd + d * nd, m, m),
-    );
+    let Blocks { nn, kn, nk, kk } = dims.blocks();
     gpu.gemm(
         OP_N,
         OP_T,
@@ -154,7 +259,7 @@ pub(super) fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &theta,
         ndi,
         0.0,
-        &mut part_mut(q_ddot, nn.0, nn.1),
+        &mut part_mut(q_ddot, nn.at, nn.len),
         di,
     )?;
     gpu.geam(
@@ -163,12 +268,12 @@ pub(super) fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         mi,
         ndi,
         -1.0,
-        &*t1,
+        z_ddot,
         ndi,
         0.0,
-        &*t1,
+        z_ddot,
         mi,
-        &mut part_mut(q_ddot, kn.0, kn.1),
+        &mut part_mut(q_ddot, kn.at, kn.len),
         di,
     )?;
     gpu.geam(
@@ -177,12 +282,12 @@ pub(super) fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         ndi,
         mi,
         1.0,
-        &*t1,
+        z_ddot,
         ndi,
         0.0,
-        &*t1,
+        z_ddot,
         ndi,
-        &mut part_mut(q_ddot, nk.0, nk.1),
+        &mut part_mut(q_ddot, nk.at, nk.len),
         di,
     )?;
     gpu.gemm(
@@ -197,93 +302,141 @@ pub(super) fn span_turn_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &theta,
         ndi,
         0.0,
-        &mut part_mut(q_ddot, kk.0, kk.1),
+        &mut part_mut(q_ddot, kk.at, kk.len),
         di,
     )?;
-    Ok(sigma_ddot)
+    Ok(())
 }
 
-/// The span bar's second derivative in V and σ at fixed R = Ū Uᵀ along a
-/// line whose metric's second tangent is `s_ddot` (the module's "The kept
-/// span"), from `Vᵀ Ū` (`vu_bar`, `d × m`), V and U, E and Θ as
-/// [`span_turn`](super::super::pc_hvp::span_turn) left them and Q̈ as
-/// `span_turn_second` left it: Ÿ into `out` (`d × d`), through six tiles of
-/// `d²`.
-#[debug_requires(le!(1, sp.nd), "the cut drops a mode")]
-#[debug_requires(le!(sp.nd, sp.gap.len()), "the cut keeps a mode")]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "span_bar_dot's, the line's second tangent and Q̈ beside it"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the one body: R′, Ġ, the four divided differences and Ÿ's blocks"
-)]
+/// The span bar's second derivative in V and σ at fixed R = Ū Uᵀ along the
+/// line `frame` holds (the module's "The kept span"), E and Θ as
+/// [`span_turn`](super::super::pc_hvp::span_turn) left them.
+///
+/// Ÿ goes into `out` (`d × d`), through the six `tiles` of `d²`.
+#[debug_requires(le!(1, frame.sp.nd), "the cut drops a mode")]
+#[debug_requires(le!(frame.sp.nd, frame.sp.gap.len()), "the cut keeps a mode")]
 #[track_caller]
-pub(super) fn span_bar_second<
-    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
-    T: DeviceSliceMut<f64>,
->(
+pub(super) fn span_bar_second<H, T>(
     gpu: &GpuResources,
     class: Class,
     host: &mut Option<H>,
-    sp: &Span,
-    (s_ddot, v, u, vu_bar): (
-        &impl DeviceSlice<f64>,
-        Part<'_, f64>,
-        Part<'_, f64>,
-        Part<'_, f64>,
-    ),
-    (e, theta, q_ddot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    [ta, tb, tc, psi_t, x_t, psi_dot_t]: [&mut T; 6],
+    frame: &Frame<'_, impl DeviceSlice<f64>>,
+    bar: &Bar<'_>,
+    tiles: [&mut T; 6],
     out: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let nd = sp.nd;
-    let m = sp.gap.len() / nd;
-    let d = nd + m;
-    let (di, mi, ndi) = (
-        dispatch(class, d)?,
-        dispatch(class, m)?,
-        dispatch(class, nd)?,
-    );
-    // The blocks of a d × d at leading dimension d.
-    let block = |at: usize, rows: usize, cols: usize| (at, d * (cols - 1) + rows);
-    let (nn, kn, nk, kk) = (
-        block(0, nd, nd),
-        block(nd, m, nd),
-        block(d * nd, nd, m),
-        block(nd + d * nd, m, m),
-    );
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    T: DeviceSliceMut<f64>,
+{
+    let (sp, s_ddot, v, u, theta) = (frame.sp, frame.s_ddot, frame.v, frame.u, frame.theta);
+    let [ta, tb, tc, psi_t, x_t, psi_dot_t] = tiles;
+    let dims = Dims::of(class, sp)?;
+    let Dims {
+        d,
+        m,
+        nd,
+        di,
+        mi,
+        ndi,
+    } = dims;
+    let Blocks { kn, nk, .. } = dims.blocks();
     // An nd × m block's host copy, from its d × m columns.
     let rows = |x: &[f64]| -> Vec<f64> { x.chunks(d).flat_map(|c| c[..nd].to_vec()).collect() };
-    let (e_nk, e_kk, z_ddot) = (
-        part(&e, nk.0, nk.1),
-        part(&e, kk.0, kk.1),
-        part(&q_ddot, nk.0, nk.1),
-    );
     // R' = (Vᵀ Ū)(Uᵀ V) into tb, F = Vᵀ S̈ V into tc.
     gpu.gemm(OP_T, OP_N, mi, di, di, 1.0, &u, di, &v, di, 0.0, ta, mi)?;
     gpu.gemm(
-        OP_N, OP_N, di, di, mi, 1.0, &vu_bar, di, &*ta, mi, 0.0, tb, di,
+        OP_N,
+        OP_N,
+        di,
+        di,
+        mi,
+        1.0,
+        &bar.vu_bar,
+        di,
+        &*ta,
+        mi,
+        0.0,
+        tb,
+        di,
     )?;
     gpu.gemm(OP_N, OP_N, di, di, di, 1.0, s_ddot, di, &v, di, 0.0, ta, di)?;
     gpu.gemm(OP_T, OP_N, di, di, di, 1.0, &v, di, &*ta, di, 0.0, tc, di)?;
-    let (r_nn, r_kn, r_nk, r_kk) = (
-        part(&*tb, nn.0, nn.1),
-        part(&*tb, kn.0, kn.1),
-        part(&*tb, nk.0, nk.1),
-        part(&*tb, kk.0, kk.1),
-    );
     // Ψ = R'_nk ⊘ Γ.
     let mut psi = with_read(gpu, host, &part(&*tb, d * nd, d * m), rows)?;
     sp.by_gaps(&mut psi);
     put(gpu, host, psi_t, &psi)?;
+    x_and_psi_dot(
+        gpu,
+        host,
+        dims,
+        frame,
+        [&*tb, &*psi_t],
+        [&mut *ta, &mut *x_t, &mut *psi_dot_t],
+    )?;
+    g_diagonal(gpu, dims, frame, tc)?;
+    // Ṙ'_kk = Θᵀ R'_nk + R'_kn Θ into ta.
+    {
+        let (r_kn, r_nk) = (part(&*tb, kn.at, kn.len), part(&*tb, nk.at, nk.len));
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, ndi, 1.0, &theta, ndi, &r_nk, di, 0.0, ta, mi,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, mi, mi, ndi, 1.0, &r_kn, di, &theta, ndi, 1.0, ta, mi,
+        )?;
+    }
+    let x_dot = x_dot_by_gaps(
+        gpu,
+        host,
+        dims,
+        frame,
+        bar,
+        [&*ta, &*tb, &*tc, &*psi_t, &*x_t, &*psi_dot_t],
+        out,
+    )?;
+    frame_blocks(
+        gpu,
+        host,
+        dims,
+        frame,
+        bar,
+        &x_dot,
+        [ta, tb, tc, psi_t, x_t, psi_dot_t],
+    )?;
+    // Ÿ = V (the frame's blocks) Vᵀ.
+    gpu.gemm(OP_N, OP_N, di, di, di, 1.0, &v, di, &*tc, di, 0.0, tb, di)?;
+    gpu.gemm(OP_N, OP_T, di, di, di, 1.0, &*tb, di, &v, di, 0.0, out, di)?;
+    Ok(())
+}
+
+/// X = C ⊘ Γ into `x_t` and Ψ̇ into `psi_dot_t` (`nd × m` each), from R′ in
+/// `tb` and Ψ in `psi_t`, through `ta`.
+#[track_caller]
+fn x_and_psi_dot<H, T>(
+    gpu: &GpuResources,
+    host: &mut Option<H>,
+    dims: Dims,
+    frame: &Frame<'_, impl DeviceSlice<f64>>,
+    [tb, psi_t]: [&T; 2],
+    [ta, x_t, psi_dot_t]: [&mut T; 3],
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    T: DeviceSliceMut<f64>,
+{
+    let Dims {
+        m, nd, di, mi, ndi, ..
+    } = dims;
+    let Blocks { nn, kk, .. } = dims.blocks();
+    let (sp, e, theta) = (frame.sp, frame.e, frame.theta);
+    let e_kk = part(&e, kk.at, kk.len);
+    let (r_nn, r_kk) = (part(tb, nn.at, nn.len), part(tb, kk.at, kk.len));
     // C = E_nn Ψ − Ψ E_kk − Θ R'_kk, X = C ⊘ Γ and Ψ̇ = (C + R'_nn Θ) ⊘ Γ.
     gpu.gemm(
-        OP_N, OP_N, ndi, mi, ndi, 1.0, &e, di, &*psi_t, ndi, 0.0, ta, ndi,
+        OP_N, OP_N, ndi, mi, ndi, 1.0, &e, di, psi_t, ndi, 0.0, ta, ndi,
     )?;
     gpu.gemm(
-        OP_N, OP_N, ndi, mi, mi, -1.0, &*psi_t, ndi, &e_kk, di, 1.0, ta, ndi,
+        OP_N, OP_N, ndi, mi, mi, -1.0, psi_t, ndi, &e_kk, di, 1.0, ta, ndi,
     )?;
     gpu.gemm(
         OP_N, OP_N, ndi, mi, mi, -1.0, &theta, ndi, &r_kk, di, 1.0, ta, ndi,
@@ -297,6 +450,21 @@ pub(super) fn span_bar_second<
     let mut psi_dot = with_read(gpu, host, &part(&*ta, 0, nd * m), <[f64]>::to_vec)?;
     sp.by_gaps(&mut psi_dot);
     put(gpu, host, psi_dot_t, &psi_dot)?;
+    Ok(())
+}
+
+/// Ġ's diagonal blocks onto F's in `tc`.
+#[track_caller]
+fn g_diagonal(
+    gpu: &GpuResources,
+    dims: Dims,
+    frame: &Frame<'_, impl DeviceSlice<f64>>,
+    tc: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let Dims { di, mi, ndi, .. } = dims;
+    let Blocks { nn, nk, kk, .. } = dims.blocks();
+    let (e, theta) = (frame.e, frame.theta);
+    let e_nk = part(&e, nk.at, nk.len);
     // Ġ's diagonal blocks onto F's: F_nn − Θ E_nkᵀ − E_nk Θᵀ and F_kk +
     // Θᵀ E_nk + E_nkᵀ Θ.
     gpu.gemm(
@@ -311,7 +479,7 @@ pub(super) fn span_bar_second<
         &e_nk,
         di,
         1.0,
-        &mut part_mut(tc, nn.0, nn.1),
+        &mut part_mut(tc, nn.at, nn.len),
         di,
     )?;
     gpu.gemm(
@@ -326,7 +494,7 @@ pub(super) fn span_bar_second<
         &theta,
         ndi,
         1.0,
-        &mut part_mut(tc, nn.0, nn.1),
+        &mut part_mut(tc, nn.at, nn.len),
         di,
     )?;
     gpu.gemm(
@@ -341,7 +509,7 @@ pub(super) fn span_bar_second<
         &e_nk,
         di,
         1.0,
-        &mut part_mut(tc, kk.0, kk.1),
+        &mut part_mut(tc, kk.at, kk.len),
         di,
     )?;
     gpu.gemm(
@@ -356,22 +524,44 @@ pub(super) fn span_bar_second<
         &theta,
         ndi,
         1.0,
-        &mut part_mut(tc, kk.0, kk.1),
+        &mut part_mut(tc, kk.at, kk.len),
         di,
     )?;
-    // Ṙ'_kk = Θᵀ R'_nk + R'_kn Θ into ta.
-    gpu.gemm(
-        OP_T, OP_N, mi, mi, ndi, 1.0, &theta, ndi, &r_nk, di, 0.0, ta, mi,
-    )?;
-    gpu.gemm(
-        OP_N, OP_N, mi, mi, ndi, 1.0, &r_kn, di, &theta, ndi, 1.0, ta, mi,
-    )?;
+    Ok(())
+}
+
+/// Ẋ on the host, its `⊙ Γ` through `out`'s head, from Ġ's blocks in `tc`,
+/// Ṙ′_kk in `ta`, R′ in `tb` and Ψ, X and Ψ̇ in their tiles.
+#[track_caller]
+fn x_dot_by_gaps<H, T>(
+    gpu: &GpuResources,
+    host: &mut Option<H>,
+    dims: Dims,
+    frame: &Frame<'_, impl DeviceSlice<f64>>,
+    bar: &Bar<'_>,
+    [ta, tb, tc, psi_t, x_t, psi_dot_t]: [&T; 6],
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Result<Vec<f64>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    T: DeviceSliceMut<f64>,
+{
+    let Dims {
+        m, nd, di, mi, ndi, ..
+    } = dims;
+    let Blocks { nn, nk, kk, .. } = dims.blocks();
+    let (sp, e, theta) = (frame.sp, frame.e, frame.theta);
+    let (e_kk, z_ddot, r_kk) = (
+        part(&e, kk.at, kk.len),
+        part(&bar.q_ddot, nk.at, nk.len),
+        part(tb, kk.at, kk.len),
+    );
     // Ẋ ⊙ Γ into out's head.
-    let (g_nn, g_kk) = (part(&*tc, nn.0, nn.1), part(&*tc, kk.0, kk.1));
+    let (g_nn, g_kk) = (part(tc, nn.at, nn.len), part(tc, kk.at, kk.len));
     let (psi_d, x_d, psi_dot_d) = (
-        part(&*psi_t, 0, nd * m),
-        part(&*x_t, 0, nd * m),
-        part(&*psi_dot_t, 0, nd * m),
+        part(psi_t, 0, nd * m),
+        part(x_t, 0, nd * m),
+        part(psi_dot_t, 0, nd * m),
     );
     gpu.gemm(
         OP_N, OP_N, ndi, mi, ndi, 1.0, &g_nn, di, &psi_d, ndi, 0.0, out, ndi,
@@ -390,11 +580,111 @@ pub(super) fn span_bar_second<
         OP_N, OP_N, ndi, mi, mi, -1.0, &z_ddot, di, &r_kk, di, 1.0, out, ndi,
     )?;
     gpu.gemm(
-        OP_N, OP_N, ndi, mi, mi, -1.0, &theta, ndi, &*ta, mi, 1.0, out, ndi,
+        OP_N, OP_N, ndi, mi, mi, -1.0, &theta, ndi, ta, mi, 1.0, out, ndi,
     )?;
     let mut x_dot = with_read(gpu, host, &part(&*out, 0, nd * m), <[f64]>::to_vec)?;
     sp.by_gaps(&mut x_dot);
+    Ok(x_dot)
+}
+
+/// Ÿ's blocks in the frame into `tc`, from Ψ, X and Ψ̇ in their tiles and
+/// Ẋ (`x_dot`), through `ta` and `tb`.
+#[track_caller]
+fn frame_blocks<H, T>(
+    gpu: &GpuResources,
+    host: &mut Option<H>,
+    dims: Dims,
+    frame: &Frame<'_, impl DeviceSlice<f64>>,
+    bar: &Bar<'_>,
+    x_dot: &[f64],
+    [ta, tb, tc, psi_t, x_t, psi_dot_t]: [&mut T; 6],
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    T: DeviceSliceMut<f64>,
+{
+    let Dims {
+        m, nd, di, mi, ndi, ..
+    } = dims;
+    let Blocks { nn, kn, nk, kk } = dims.blocks();
+    let theta = frame.theta;
+    let z_ddot = part(&bar.q_ddot, nk.at, nk.len);
+    let (psi_d, x_d, psi_dot_d) = (
+        part(&*psi_t, 0, nd * m),
+        part(&*x_t, 0, nd * m),
+        part(&*psi_dot_t, 0, nd * m),
+    );
     // Ÿ's blocks in the frame into tc, ΘᵀΨ and ΨΘᵀ in ta.
+    let mm = m * m;
+    theta_psi(gpu, dims, theta, psi_d, ta)?;
+    let (th_psi, psi_th) = (part(&*ta, 0, mm), part(&*ta, mm, nd * nd));
+    {
+        let mut at = part_mut(tc, nn.at, nn.len);
+        for (k, (left, right)) in [(&psi_dot_d, &theta), (&x_d, &theta)]
+            .into_iter()
+            .enumerate()
+        {
+            let beta = if k == 0 { 0.0 } else { 1.0 };
+            gpu.gemm(
+                OP_N, OP_T, ndi, ndi, mi, 1.0, left, ndi, right, ndi, beta, &mut at, di,
+            )?;
+        }
+        gpu.gemm(
+            OP_N, OP_T, ndi, ndi, mi, 1.0, &psi_d, ndi, &z_ddot, di, 1.0, &mut at, di,
+        )?;
+    }
+    {
+        put(gpu, host, tb, x_dot)?;
+        let mut at = part_mut(tc, nk.at, nk.len);
+        gpu.geam(
+            OP_N, OP_N, ndi, mi, 1.0, &*tb, ndi, 0.0, &*tb, ndi, &mut at, di,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, ndi, mi, mi, -1.0, &theta, ndi, &th_psi, mi, 1.0, &mut at, di,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, ndi, mi, ndi, -1.0, &psi_th, ndi, &theta, ndi, 1.0, &mut at, di,
+        )?;
+    }
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        mi,
+        ndi,
+        mi,
+        -2.0,
+        &th_psi,
+        mi,
+        &theta,
+        ndi,
+        0.0,
+        &mut part_mut(tc, kn.at, kn.len),
+        di,
+    )?;
+    {
+        let mut at = part_mut(tc, kk.at, kk.len);
+        gpu.gemm(
+            OP_T, OP_N, mi, mi, ndi, -1.0, &z_ddot, di, &psi_d, ndi, 0.0, &mut at, di,
+        )?;
+        for right in [&psi_dot_d, &x_d] {
+            gpu.gemm(
+                OP_T, OP_N, mi, mi, ndi, -1.0, &theta, ndi, right, ndi, 1.0, &mut at, di,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// ΘᵀΨ (`m × m`) and then ΨΘᵀ (`nd × nd`) into `ta`'s head.
+#[track_caller]
+fn theta_psi(
+    gpu: &GpuResources,
+    dims: Dims,
+    theta: Part<'_, f64>,
+    psi_d: Part<'_, f64>,
+    ta: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let Dims { m, nd, mi, ndi, .. } = dims;
     let mm = m * m;
     gpu.gemm(
         OP_T,
@@ -426,63 +716,5 @@ pub(super) fn span_bar_second<
         &mut part_mut(ta, mm, nd * nd),
         ndi,
     )?;
-    let (th_psi, psi_th) = (part(&*ta, 0, mm), part(&*ta, mm, nd * nd));
-    {
-        let mut at = part_mut(tc, nn.0, nn.1);
-        for (k, (left, right)) in [(&psi_dot_d, &theta), (&x_d, &theta)]
-            .into_iter()
-            .enumerate()
-        {
-            let beta = if k == 0 { 0.0 } else { 1.0 };
-            gpu.gemm(
-                OP_N, OP_T, ndi, ndi, mi, 1.0, left, ndi, right, ndi, beta, &mut at, di,
-            )?;
-        }
-        gpu.gemm(
-            OP_N, OP_T, ndi, ndi, mi, 1.0, &psi_d, ndi, &z_ddot, di, 1.0, &mut at, di,
-        )?;
-    }
-    {
-        put(gpu, host, tb, &x_dot)?;
-        let mut at = part_mut(tc, nk.0, nk.1);
-        gpu.geam(
-            OP_N, OP_N, ndi, mi, 1.0, &*tb, ndi, 0.0, &*tb, ndi, &mut at, di,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, ndi, mi, mi, -1.0, &theta, ndi, &th_psi, mi, 1.0, &mut at, di,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, ndi, mi, ndi, -1.0, &psi_th, ndi, &theta, ndi, 1.0, &mut at, di,
-        )?;
-    }
-    gpu.gemm(
-        OP_N,
-        OP_T,
-        mi,
-        ndi,
-        mi,
-        -2.0,
-        &th_psi,
-        mi,
-        &theta,
-        ndi,
-        0.0,
-        &mut part_mut(tc, kn.0, kn.1),
-        di,
-    )?;
-    {
-        let mut at = part_mut(tc, kk.0, kk.1);
-        gpu.gemm(
-            OP_T, OP_N, mi, mi, ndi, -1.0, &z_ddot, di, &psi_d, ndi, 0.0, &mut at, di,
-        )?;
-        for right in [&psi_dot_d, &x_d] {
-            gpu.gemm(
-                OP_T, OP_N, mi, mi, ndi, -1.0, &theta, ndi, right, ndi, 1.0, &mut at, di,
-            )?;
-        }
-    }
-    // Ÿ = V (the frame's blocks) Vᵀ.
-    gpu.gemm(OP_N, OP_N, di, di, di, 1.0, &v, di, &*tc, di, 0.0, tb, di)?;
-    gpu.gemm(OP_N, OP_T, di, di, di, 1.0, &*tb, di, &v, di, 0.0, out, di)?;
     Ok(())
 }

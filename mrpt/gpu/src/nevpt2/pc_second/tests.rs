@@ -54,7 +54,7 @@ use fb_core::testing::Seeded;
 use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::{GpuResources, Stream, part, syevd_lwork};
 
-use super::frame::{span_bar_second, span_turn_second};
+use super::frame::{Bar, Frame, span_bar_second, span_turn_second};
 use crate::class::Class;
 use crate::nevpt2::pc_hvp::{put, span_bar_dot, span_turn, with_read};
 
@@ -317,11 +317,17 @@ fn the_second_order_turn_is_the_eigendecompositions_second_difference() {
             &gpu,
             class,
             &mut host,
-            &sp,
-            (&s_ddot_dev, part(&v_dev, 0, D * D), part(&u_dev, 0, D * M)),
-            (part(&e, 0, D * D), part(&theta, 0, ND * M)),
-            (&mut t1, &mut t2),
-            (&mut x_ddot, &mut q_ddot),
+            &Frame {
+                sp: &sp,
+                s_ddot: &s_ddot_dev,
+                v: part(&v_dev, 0, D * D),
+                u: part(&u_dev, 0, D * M),
+                e: part(&e, 0, D * D),
+                theta: part(&theta, 0, ND * M),
+            },
+            [&mut t1, &mut t2],
+            &mut x_ddot,
+            &mut q_ddot,
         )
         .unwrap();
         let x_ddot_host = with_read(&gpu, &mut host, &x_ddot, <[f64]>::to_vec).unwrap();
@@ -511,20 +517,35 @@ fn the_span_bars_second_derivative_is_its_first_orders_difference() {
                 &gpu,
                 class,
                 host,
-                &sp,
-                (&s_ddot_dev, v_p, u_p),
-                (e_p, theta_p),
-                (&mut t1, &mut t2),
-                (&mut x_ddot, &mut q_ddot),
+                &Frame {
+                    sp: &sp,
+                    s_ddot: &s_ddot_dev,
+                    v: v_p,
+                    u: u_p,
+                    e: e_p,
+                    theta: theta_p,
+                },
+                [&mut t1, &mut t2],
+                &mut x_ddot,
+                &mut q_ddot,
             )
             .unwrap();
             span_bar_second(
                 &gpu,
                 class,
                 host,
-                &sp,
-                (&s_ddot_dev, v_p, u_p, vu_p),
-                (e_p, theta_p, part(&q_ddot, 0, D * D)),
+                &Frame {
+                    sp: &sp,
+                    s_ddot: &s_ddot_dev,
+                    v: v_p,
+                    u: u_p,
+                    e: e_p,
+                    theta: theta_p,
+                },
+                &Bar {
+                    vu_bar: vu_p,
+                    q_ddot: part(&q_ddot, 0, D * D),
+                },
                 tiles.each_mut(),
                 &mut out,
             )
