@@ -4,12 +4,48 @@
 
 use std::ops::Range;
 
+use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{EriDims, EriManager};
 
+use super::Point;
 use crate::{OP_N, OP_T, as_i32};
+
+/// The 32-bit extents of a walk's BLAS calls.
+///
+/// n_ao, n_mo, n_act, n_aux, `n_act²`, `n_aux n_act` and the run's
+/// `3 s n_mo²`.
+#[derive(Clone, Copy)]
+pub(super) struct Extents {
+    pub(super) ni: i32,
+    pub(super) mi: i32,
+    pub(super) ai: i32,
+    pub(super) qi: i32,
+    pub(super) a2i: i32,
+    pub(super) qai: i32,
+    pub(super) wmi: i32,
+}
+
+/// What every stage of a walk over one run of atoms reads.
+pub(super) struct Walk<'w, 'p> {
+    /// The SCF's manager.
+    pub(super) manager: &'w EriManager,
+    /// The manager's dimensions.
+    pub(super) dims: &'w EriDims,
+    /// The orbital and the auxiliary basis.
+    pub(super) bases: (&'w BasisSet, &'w BasisSet),
+    /// The run's atoms.
+    pub(super) atoms: Range<usize>,
+    /// `M¹` on gpu0.
+    pub(super) m1: Part<'w, f64>,
+    /// The point the derivatives are taken at.
+    pub(super) point: &'w Point<'p>,
+    /// The extents of the run's BLAS calls.
+    pub(super) extents: Extents,
+}
 
 /// What a derivative J/K's carry reads past its output.
 ///
