@@ -93,7 +93,10 @@ impl DensityPhase {
             && le!(self.landing_len(), HostSlice::len(&landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn run_fock_share<S, L>(
         &self,
         share: (usize, usize),

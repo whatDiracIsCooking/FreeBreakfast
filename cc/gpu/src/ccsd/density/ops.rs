@@ -42,6 +42,53 @@ pub(super) enum Op {
     ),
 }
 
+/// The orbitals or virtuals from `first`, `count` of them.
+#[derive(Clone, Copy)]
+pub(super) struct Span {
+    pub(super) first: usize,
+    pub(super) count: usize,
+}
+
+/// One GPU's share of a family: GPU `k` of `n_gpus`, its guard and its
+/// ring stream.
+#[derive(Clone, Copy)]
+pub(super) struct Share<'a> {
+    pub(super) k: usize,
+    pub(super) n_gpus: usize,
+    pub(super) gpu: &'a GpuResources,
+    pub(super) ring: &'a ForkStream,
+}
+
+/// The two pinned buffers a share runs through and hands back.
+pub(super) struct Pinned<S, L> {
+    pub(super) staging: S,
+    pub(super) landing: L,
+}
+
+/// Where a share's lists are enqueued: the GPU and its ring stream, the
+/// slots carved from its scratch and the amplitude inputs.
+pub(super) struct Run<'a, 's, 'p> {
+    pub(super) gpu: &'a GpuResources,
+    pub(super) ring: &'s ForkStream,
+    pub(super) slots: &'a mut [Option<PartMut<'p, f64>>],
+    pub(super) inputs: &'a [Part<'a, f64>],
+}
+
+/// `parts` in order as one list of `N` ops.
+pub(super) fn joined<const N: usize>(parts: &[&[Op]]) -> [Op; N] {
+    let mut ops = [Op::Zero(0); N];
+    let mut at = 0;
+    for part in parts {
+        ops[at..at + part.len()].copy_from_slice(part);
+        at += part.len();
+    }
+    // INVARIANT: each caller joins arrays of fixed lengths that sum to the
+    // length of the array it returns, so no argument of a caller's reaches
+    // the count.
+    debug_assert_eq!(at, N);
+    ops
+}
+
 /// A slot of the scratch to write.
 pub(super) fn slot<'s, 'p>(
     slots: &'s mut [Option<PartMut<'p, f64>>],

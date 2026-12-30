@@ -7,7 +7,7 @@
 use fb_recipes::einsum::Block;
 
 use super::DensityPhase;
-use super::ops::{At, L1, L2, Op, T1, T2, scratch_len};
+use super::ops::{At, L1, L2, Op, Span, T1, T2, joined, scratch_len};
 
 // The densities' slots, in the scratch's order; `IN` holds a batch's rows
 // of B, then its rows of the ladder's part, as one upload.
@@ -35,6 +35,26 @@ pub(super) const SLOTS: usize = 19;
 /// The ops of [`DensityPhase::batch_ops`] that form B̃ and Γ̃3, before
 /// the undressing.
 pub(super) const BLOCKS: usize = 29;
+
+/// The occupied, active, virtual and every orbital, each its first and
+/// count.
+struct Orbitals {
+    occ: Span,
+    act: Span,
+    vir: Span,
+    all: Span,
+}
+
+/// Where [`DensityPhase::commutator`] reads and writes: B̃'s rows at the
+/// head of slot `b` and Γ̃3's at `g`'s, into `to`'s head as `[i, a]` at
+/// `beta` on what is there.
+#[derive(Clone, Copy)]
+pub(super) struct Commutator {
+    pub(super) b: usize,
+    pub(super) g: usize,
+    pub(super) to: usize,
+    pub(super) beta: f64,
+}
 
 impl DensityPhase {
     /// The doubles of each slot of the densities' scratch at a batch of
@@ -65,11 +85,17 @@ impl DensityPhase {
     /// The densities' family's scratch at a batch of `nb` rows, in
     /// doubles: its slots and the largest of its contractions' scratch.
     pub(super) fn batch_len(&self, nb: usize) -> usize {
+        let at = Commutator {
+            b: BT,
+            g: G,
+            to: Z,
+            beta: 0.0,
+        };
         let scratch = [
             scratch_len(&self.setup_ops()),
             scratch_len(&self.d_ops()),
             scratch_len(&self.batch_ops(nb)),
-            scratch_len(&self.commutator(nb, (BT, G), (Z, 0.0))),
+            scratch_len(&self.commutator(nb, at)),
             scratch_len(&self.one_electron(Z)),
         ];
         match scratch
@@ -81,36 +107,52 @@ impl DensityPhase {
         }
     }
 
-    /// The `n_mo × n_mo` block of rows `r0..r0 + r` and columns
-    /// `c0..c0 + c`.
-    fn square(&self, (r0, r): (usize, usize), (c0, c): (usize, usize)) -> Block {
+    /// The `n_mo × n_mo` block of rows `r` and columns `c`.
+    fn square(&self, r: Span, c: Span) -> Block {
         let n = self.n_mo();
-        Block::of(&[n, n], &[r0, c0], &[r, c])
+        Block::of(&[n, n], &[r.first, c.first], &[r.count, c.count])
     }
 
-    /// The occupied, active, virtual and every orbital, each its first and
-    /// count.
-    fn ranges(&self) -> [(usize, usize); 4] {
+    /// The block of rows `r` and columns `c` of each of `nr` aux rows'
+    /// `n_mo × n_mo` matrices.
+    fn rows_block(&self, nr: usize, r: Span, c: Span) -> Block {
+        let n = self.n_mo();
+        Block::of(&[nr, n, n], &[0, r.first, c.first], &[nr, r.count, c.count])
+    }
+
+    /// The occupied, active, virtual and every orbital.
+    fn ranges(&self) -> Orbitals {
         let (f, o, v) = (self.n_frz, self.n_act, self.n_vir);
-        [(0, f + o), (f, o), (f + o, v), (0, f + o + v)]
+        let span = |first, count| Span { first, count };
+        Orbitals {
+            occ: span(0, f + o),
+            act: span(f, o),
+            vir: span(f + o, v),
+            all: span(0, f + o + v),
+        }
     }
 
     /// What every GPU forms once, from the unit matrix in `XM`: x and y, u,
     /// F̄, X̄, Ȳ, W̄, and `Ō + Ōᵀ` (in `OS`).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one operation list over one set of slots: F̄, X̄, Ȳ, W̄ and Ō each read the intermediates before"
-    )]
     pub(super) fn setup_ops(&self) -> [Op; 24] {
+        joined(&[
+            &self.xyu_ops(),
+            &self.f_bar_ops(),
+            &self.xyw_bar_ops(),
+            &self.o_bar_ops(),
+        ])
+    }
+
+    /// x and y from the unit matrix in `XM`, and u, the head of
+    /// [`setup_ops`](DensityPhase::setup_ops).
+    fn xyu_ops(&self) -> [Op; 5] {
         let (o, v) = (self.n_act, self.n_vir);
-        let [_, act, vir, all] = self.ranges();
-        let nn = Block::whole(&[all.1, all.1]);
+        let Orbitals { act, vir, .. } = self.ranges();
+        let n = self.n_mo();
+        let nn = Block::whole(&[n, n]);
         let s = |r, c| self.square(r, c);
         let ov = Block::whole(&[o, v]);
         let oovv = Block::whole(&[o, o, v, v]);
-        let ovov = Block::whole(&[o, v, o, v]);
-        let voov = Block::whole(&[v, o, o, v]);
-        let oooo = Block::whole(&[o, o, o, o]);
         let slot = |k| At::Slot(k, 0);
         [
             // x = 1 − t and y = 1 + t, t_ai = t_i^a.
@@ -120,6 +162,18 @@ impl DensityPhase {
             // u = 2 t − tᵀ, a and b exchanged.
             Op::Permute(2.0, (T2, oovv), 0.0, (U, 0, oovv)),
             Op::Permute(-1.0, (T2, oovv.permuted(&[0, 1, 3, 2])), 1.0, (U, 0, oovv)),
+        ]
+    }
+
+    /// F̄, after u.
+    fn f_bar_ops(&self) -> [Op; 5] {
+        let (o, v) = (self.n_act, self.n_vir);
+        let Orbitals { act, vir, .. } = self.ranges();
+        let s = |r, c| self.square(r, c);
+        let ov = Block::whole(&[o, v]);
+        let oovv = Block::whole(&[o, o, v, v]);
+        let slot = |k| At::Slot(k, 0);
+        [
             // F̄ = ∂L/∂F̃.
             Op::Zero(FB),
             Op::Permute(1.0, (L1, ov.permuted(&[1, 0])), 1.0, (FB, 0, s(vir, act))),
@@ -147,6 +201,17 @@ impl DensityPhase {
                 1.0,
                 (FB, 0, s(act, act)),
             ),
+        ]
+    }
+
+    /// X̄, Ȳ and W̄, after u.
+    fn xyw_bar_ops(&self) -> [Op; 4] {
+        let (o, v) = (self.n_act, self.n_vir);
+        let oovv = Block::whole(&[o, o, v, v]);
+        let voov = Block::whole(&[v, o, o, v]);
+        let oooo = Block::whole(&[o, o, o, o]);
+        let slot = |k| At::Slot(k, 0);
+        [
             // X̄, Ȳ and W̄, with λ̄ = 2 λ2.
             Op::Contract(
                 -1.0,
@@ -180,6 +245,20 @@ impl DensityPhase {
                 0.0,
                 (WB, 0, oooo),
             ),
+        ]
+    }
+
+    /// Ō and `Ō + Ōᵀ` (in `OS`), after F̄, X̄, Ȳ and W̄.
+    fn o_bar_ops(&self) -> [Op; 10] {
+        let (o, v) = (self.n_act, self.n_vir);
+        let Orbitals { act, vir, .. } = self.ranges();
+        let s = |r, c| self.square(r, c);
+        let oovv = Block::whole(&[o, o, v, v]);
+        let ovov = Block::whole(&[o, v, o, v]);
+        let voov = Block::whole(&[v, o, o, v]);
+        let oooo = Block::whole(&[o, o, o, o]);
+        let slot = |k| At::Slot(k, 0);
+        [
             // Ō = ∂L/∂(ia|jb), as [i, a, j, b], then Ō + Ōᵀ into OS; u,
             // E's term, off in the homogeneous phase.
             Op::Permute(
@@ -248,8 +327,8 @@ impl DensityPhase {
     /// D = sym(xᵀ (F̄ + 2 O) yᵀ), after [`setup_ops`](DensityPhase::setup_ops),
     /// through `G` and `BT` into `H`'s head.
     pub(super) fn d_ops(&self) -> [Op; 6] {
-        let [occ, .., all] = self.ranges();
-        let nn = Block::whole(&[all.1, all.1]);
+        let Orbitals { occ, all, .. } = self.ranges();
+        let nn = Block::whole(&[all.count, all.count]);
         let s = |r, c| self.square(r, c);
         let slot = |k| At::Slot(k, 0);
         [
@@ -283,31 +362,26 @@ impl DensityPhase {
 
     /// A batch of `nr` rows' list, its rows of B and of the ladder's part in
     /// `IN`: B̃ = x B y, Γ̃3 by blocks, then Γ3 = sym(xᵀ Γ̃3 yᵀ) into `G`.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one batch's operation list, in order: each block of Γ̃3 reads the intermediates formed before it"
-    )]
     pub(super) fn batch_ops(&self, nr: usize) -> [Op; 33] {
-        let (o, v) = (self.n_act, self.n_vir);
-        let [occ, act, vir, all] = self.ranges();
-        let n = all.1;
+        joined(&[
+            &self.dress_ops(nr),
+            &self.reference_ops(nr),
+            &self.three_index_ops(nr),
+            &self.act_act_ops(nr),
+            &self.act_vir_ops(nr),
+            &self.vir_act_ops(nr),
+            &self.vir_vir_ops(nr),
+            &self.undress_ops(nr),
+        ])
+    }
+
+    /// A batch's B̃ from its rows of B in `IN`, through `H` into `BT`.
+    fn dress_ops(&self, nr: usize) -> [Op; 2] {
+        let n = self.n_mo();
         let nn = Block::whole(&[n, n]);
         let rows = Block::whole(&[nr, n, n]);
-        let sub = |(r0, r): (usize, usize), (c0, c): (usize, usize)| {
-            Block::of(&[nr, n, n], &[0, r0, c0], &[nr, r, c])
-        };
-        let ov = Block::whole(&[o, v]);
-        let oovv = Block::whole(&[o, o, v, v]);
-        let ovov = Block::whole(&[o, v, o, v]);
-        let voov = Block::whole(&[v, o, o, v]);
-        let oooo = Block::whole(&[o, o, o, o]);
-        let qov = Block::whole(&[nr, o, v]);
-        let q1 = Block::whole(&[nr]);
         let slot = |k| At::Slot(k, 0);
         let b = At::Slot(IN, 0);
-        let bt = slot(BT);
-        let to = |r, c| (G, 0, sub(r, c));
-        let eye = self.square(occ, occ);
         [
             // B̃ = x B y.
             Op::Contract(
@@ -326,6 +400,24 @@ impl DensityPhase {
                 0.0,
                 (BT, 0, rows),
             ),
+        ]
+    }
+
+    /// Γ̃3's terms of a batch that hold no amplitude-sized intermediate, into
+    /// `G`: the ladder's part from `IN`, the reference's and F̄'s.
+    fn reference_ops(&self, nr: usize) -> [Op; 10] {
+        let v = self.n_vir;
+        let Orbitals { occ, vir, all, .. } = self.ranges();
+        let n = self.n_mo();
+        let nn = Block::whole(&[n, n]);
+        let rows = Block::whole(&[nr, n, n]);
+        let sub = |r, c| self.rows_block(nr, r, c);
+        let q1 = Block::whole(&[nr]);
+        let slot = |k| At::Slot(k, 0);
+        let bt = slot(BT);
+        let to = |r, c| (G, 0, sub(r, c));
+        let eye = self.square(occ, occ);
+        [
             // Γ̃3: the ladder's part, then the reference's (off in the
             // homogeneous phase) and F̄'s.
             Op::Zero(G),
@@ -397,6 +489,21 @@ impl DensityPhase {
                 1.0,
                 to(occ, all),
             ),
+        ]
+    }
+
+    /// A batch's three-index intermediates, into `ZB`, `VB`, `Z` and `V`.
+    fn three_index_ops(&self, nr: usize) -> [Op; 4] {
+        let (o, v) = (self.n_act, self.n_vir);
+        let Orbitals { act, vir, .. } = self.ranges();
+        let sub = |r, c| self.rows_block(nr, r, c);
+        let ov = Block::whole(&[o, v]);
+        let oovv = Block::whole(&[o, o, v, v]);
+        let qov = Block::whole(&[nr, o, v]);
+        let slot = |k| At::Slot(k, 0);
+        let b = At::Slot(IN, 0);
+        let bt = slot(BT);
+        [
             // The batch's three-index intermediates.
             Op::Contract(
                 1.0,
@@ -430,6 +537,23 @@ impl DensityPhase {
                 0.0,
                 (V, 0, qov),
             ),
+        ]
+    }
+
+    /// Γ̃3's active-active block of a batch, added into `G`.
+    fn act_act_ops(&self, nr: usize) -> [Op; 4] {
+        let (o, v) = (self.n_act, self.n_vir);
+        let Orbitals { act, vir, .. } = self.ranges();
+        let sub = |r, c| self.rows_block(nr, r, c);
+        let ov = Block::whole(&[o, v]);
+        let oovv = Block::whole(&[o, o, v, v]);
+        let voov = Block::whole(&[v, o, o, v]);
+        let oooo = Block::whole(&[o, o, o, o]);
+        let qov = Block::whole(&[nr, o, v]);
+        let slot = |k| At::Slot(k, 0);
+        let bt = slot(BT);
+        let to = |r, c| (G, 0, sub(r, c));
+        [
             // Γ̃3's active-active block.
             Op::Contract(
                 -1.0,
@@ -463,6 +587,23 @@ impl DensityPhase {
                 1.0,
                 to(act, act),
             ),
+        ]
+    }
+
+    /// Γ̃3's active-virtual block of a batch, added into `G`.
+    fn act_vir_ops(&self, nr: usize) -> [Op; 4] {
+        let (o, v) = (self.n_act, self.n_vir);
+        let Orbitals { act, vir, .. } = self.ranges();
+        let sub = |r, c| self.rows_block(nr, r, c);
+        let oovv = Block::whole(&[o, o, v, v]);
+        let ovov = Block::whole(&[o, v, o, v]);
+        let voov = Block::whole(&[v, o, o, v]);
+        let qov = Block::whole(&[nr, o, v]);
+        let slot = |k| At::Slot(k, 0);
+        let b = At::Slot(IN, 0);
+        let bt = slot(BT);
+        let to = |r, c| (G, 0, sub(r, c));
+        [
             // Its active-virtual block.
             Op::Contract(
                 1.0,
@@ -496,6 +637,21 @@ impl DensityPhase {
                 1.0,
                 to(act, vir),
             ),
+        ]
+    }
+
+    /// Γ̃3's virtual-active block of a batch, added into `G`.
+    fn vir_act_ops(&self, nr: usize) -> [Op; 2] {
+        let (o, v) = (self.n_act, self.n_vir);
+        let Orbitals { act, vir, .. } = self.ranges();
+        let sub = |r, c| self.rows_block(nr, r, c);
+        let oovv = Block::whole(&[o, o, v, v]);
+        let voov = Block::whole(&[v, o, o, v]);
+        let slot = |k| At::Slot(k, 0);
+        let b = At::Slot(IN, 0);
+        let bt = slot(BT);
+        let to = |r, c| (G, 0, sub(r, c));
+        [
             // Its virtual-active block.
             Op::Contract(
                 2.0,
@@ -513,6 +669,23 @@ impl DensityPhase {
                 1.0,
                 to(vir, act),
             ),
+        ]
+    }
+
+    /// Γ̃3's virtual-virtual block of a batch, added into `G` beside the
+    /// ladder's part.
+    fn vir_vir_ops(&self, nr: usize) -> [Op; 3] {
+        let (o, v) = (self.n_act, self.n_vir);
+        let Orbitals { act, vir, .. } = self.ranges();
+        let sub = |r, c| self.rows_block(nr, r, c);
+        let ov = Block::whole(&[o, v]);
+        let oovv = Block::whole(&[o, o, v, v]);
+        let voov = Block::whole(&[v, o, o, v]);
+        let qov = Block::whole(&[nr, o, v]);
+        let slot = |k| At::Slot(k, 0);
+        let bt = slot(BT);
+        let to = |r, c| (G, 0, sub(r, c));
+        [
             // Its virtual-virtual block, beside the ladder's part.
             Op::Contract(
                 1.0,
@@ -538,6 +711,17 @@ impl DensityPhase {
                 1.0,
                 to(vir, vir),
             ),
+        ]
+    }
+
+    /// A batch's Γ3 from Γ̃3 in `G`, through `H` and `BT` back into `G`.
+    fn undress_ops(&self, nr: usize) -> [Op; 4] {
+        let n = self.n_mo();
+        let nn = Block::whole(&[n, n]);
+        let rows = Block::whole(&[nr, n, n]);
+        let slot = |k| At::Slot(k, 0);
+        let bt = slot(BT);
+        [
             // Γ3 = sym(xᵀ Γ̃3 yᵀ).
             Op::Contract(
                 1.0,
@@ -560,22 +744,13 @@ impl DensityPhase {
         ]
     }
 
-    /// Λ1's commutator over a batch of `nr` rows, B̃'s rows at the head of
-    /// slot `b` and Γ̃3's at `g`'s, into `to`'s head as `[i, a]` at `beta`
-    /// on what is there: `Σ_Q (B̃_Qᵀ Γ̃3_Q − Γ̃3_Q B̃_Qᵀ)_ai`
-    /// (`docs/ccsd_gradient.md`, "Λ").
-    pub(super) fn commutator(
-        &self,
-        nr: usize,
-        (b, g): (usize, usize),
-        (to, beta): (usize, f64),
-    ) -> [Op; 2] {
+    /// Λ1's commutator over a batch of `nr` rows, at the slots `at` names:
+    /// `Σ_Q (B̃_Qᵀ Γ̃3_Q − Γ̃3_Q B̃_Qᵀ)_ai` (`docs/ccsd_gradient.md`, "Λ").
+    pub(super) fn commutator(&self, nr: usize, at: Commutator) -> [Op; 2] {
+        let Commutator { b, g, to, beta } = at;
         let (o, v) = (self.n_act, self.n_vir);
-        let [_, act, vir, all] = self.ranges();
-        let n = all.1;
-        let sub = |(r0, r): (usize, usize), (c0, c): (usize, usize)| {
-            Block::of(&[nr, n, n], &[0, r0, c0], &[nr, r, c])
-        };
+        let Orbitals { act, vir, all, .. } = self.ranges();
+        let sub = |r, c| self.rows_block(nr, r, c);
         let ov = (to, 0, Block::whole(&[o, v]));
         let slot = |k| At::Slot(k, 0);
         [
@@ -604,8 +779,8 @@ impl DensityPhase {
     /// two ops, the term of a dressed matrix already in `BT`.
     pub(super) fn one_electron(&self, to: usize) -> [Op; 6] {
         let (o, v) = (self.n_act, self.n_vir);
-        let [occ, act, vir, all] = self.ranges();
-        let nn = Block::whole(&[all.1, all.1]);
+        let Orbitals { occ, act, vir, all } = self.ranges();
+        let nn = Block::whole(&[all.count, all.count]);
         let s = |r, c| self.square(r, c);
         let ov = (to, 0, Block::whole(&[o, v]));
         let slot = |k| At::Slot(k, 0);

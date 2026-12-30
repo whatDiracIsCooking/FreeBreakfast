@@ -30,6 +30,7 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::{chunk_ranges, lower_index, triangle_len};
 use fb_core::{fits_i32, lt};
 use fb_core_gpu::budget::widest_in;
+use ops::Span;
 pub use run::{densities, finish};
 
 /// The closed-shell DF-CCSD gradient's density phase, cut from the device
@@ -333,8 +334,11 @@ impl DensityPhase {
 
     /// The row blocks of the ladder's part in order, each its first
     /// virtual and width.
-    fn row_blocks(&self) -> impl Iterator<Item = (usize, usize)> + use<> {
-        chunk_ranges(0..self.n_vir, self.width).map(|block| (block.start, block.len()))
+    fn row_blocks(&self) -> impl Iterator<Item = Span> + use<> {
+        chunk_ranges(0..self.n_vir, self.width).map(|block| Span {
+            first: block.start,
+            count: block.len(),
+        })
     }
 
     /// The aux batches in order, each its first row and row count.

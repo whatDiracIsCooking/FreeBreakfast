@@ -16,7 +16,7 @@ use fb_core_gpu::scope;
 use fb_recipes::identity;
 
 use super::DensityPhase;
-use super::lists::{BLOCKS, BT, G, H, IN, SLOTS, XM, Z};
+use super::lists::{BLOCKS, BT, Commutator, G, H, IN, SLOTS, XM, Z};
 use super::ops::{At, Op, download, exec, scratch_len, slot};
 
 /// Slot `s`'s twin, its tangent, is slot `s + TWIN`; the contractions'
@@ -150,7 +150,13 @@ impl DensityPhase {
         let mut live = [false; SLOTS];
         let setup = tangent(&self.setup_ops(), &mut live)?;
         let ops = self.batch_ops(nr);
-        let commutator = self.commutator(nr, (BT, G), (Z, 0.0));
+        let at = Commutator {
+            b: BT,
+            g: G,
+            to: Z,
+            beta: 0.0,
+        };
+        let commutator = self.commutator(nr, at);
         let batch: Vec<Op> = ops[..BLOCKS].iter().chain(&commutator).copied().collect();
         let one = self.one_electron(Z);
         let union = |a: Live, b: Live| std::array::from_fn(|s| a[s] || b[s]);
