@@ -45,7 +45,7 @@ use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::forward::inputs_at;
 use super::w_checks::{check_w, uniform_pairs};
-use super::{Adjoints, GPU0, QdLagrangian, Tenants, on_the_host};
+use super::{Adjoints, GPU0, Point, QdLagrangian, Response, Solved, Tenants, on_the_host};
 use crate::integrals::Streamed;
 use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo, WalkOnto, other_target};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
@@ -53,7 +53,7 @@ use crate::nevpt2::sc_adjoint::EnergyBars;
 
 mod stages;
 
-use stages::{Point, Response, Rows, Solved, WeightTerms};
+use stages::{Rows, WeightTerms};
 
 impl<'a> Tenants<'a> {
     /// [`Self::qd_lagrangian`]'s and [`Self::qd_lagrangian_dynamic`]'s

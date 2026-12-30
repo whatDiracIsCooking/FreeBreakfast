@@ -7,58 +7,19 @@
 //! other fields; the ones before it and the gate after it are
 //! [`Tenants`]' own.
 
-use fb_basis::BasisSet;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{BlockTenants, Dynamic, Lambda};
 use fb_mcscf::{coupled, home};
 
 use super::super::gate::{Over, Source, refuse};
-use super::super::{Adjoints, GPU0, Gate, Tenants, log_zvector};
+use super::super::{Adjoints, GPU0, Gate, Point, Response, Solved, Tenants, log_zvector};
 use crate::nevpt2::adjoint::{BRead, Functional, orbital_source};
 use crate::nevpt2::zc;
-
-/// The manager's call and the point the rest is taken at: the orbitals,
-/// the core Hamiltonian and Cᵀ h C on gpu0, and the states' string sets,
-/// vectors, weights and energies.
-#[derive(Clone, Copy)]
-pub(super) struct Point<'p> {
-    pub(super) manager: &'p EriManager,
-    pub(super) dims: &'p EriDims,
-    pub(super) basis: &'p BasisSet,
-    pub(super) c: Part<'p, f64>,
-    pub(super) h_ao: Part<'p, f64>,
-    pub(super) h_mo: Part<'p, f64>,
-    pub(super) strings: (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
-    pub(super) roots: Part<'p, f64>,
-    pub(super) weights: &'p [f64],
-    pub(super) energies: &'p [f64],
-}
-
-/// The multipliers the rest writes: Z, z, Θ and ζ.
-pub(super) struct Solved<'o> {
-    pub(super) z_o: &'o mut [f64],
-    pub(super) z_c: &'o mut [f64],
-    pub(super) theta: &'o mut [f64],
-    pub(super) zeta: &'o mut [f64],
-}
-
-/// The Z-vector's solve: H̃, diag(H) over the pairs, the tolerance, the
-/// dynamic weights' term and the start.
-pub(super) struct Response<'r, 'h, 'i, 'd> {
-    pub(super) relaxed: &'r mut RelaxedHessian<'h, 'i>,
-    pub(super) diagonal: &'r [f64],
-    pub(super) tolerance: f64,
-    pub(super) dynamic: Option<&'r Dynamic<'d>>,
-    pub(super) start: Option<(&'r [f64], &'r [f64], &'r [f64])>,
-}
 
 /// The Z-vector's right-hand sides: the orbital, CI and rotation rows.
 pub(super) struct Rows<'r> {
