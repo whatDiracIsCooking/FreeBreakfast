@@ -251,6 +251,7 @@ def operator_pnucxp(tree):
     scale = 0.5 / common.light_speed() ** 2  # α²/2
     return tuple(scale * hk for hk in tree.to_tree(tree.mol.intor("int1e_pnucxp")))
 
+
 OPERATORS = {"random": operator_random, "pnucxp": operator_pnucxp}
 ```
 

@@ -29,6 +29,7 @@ from .cargo import (
     cargo_cmd,
     cargo_counts,
     cargo_failed,
+    cargo_lines_by_binary,
     slow_line,
 )
 from .case_runner import (
@@ -163,30 +164,14 @@ def cargo_leaks(lines: list[str]) -> list[str]:
     ]
 
 
-def cargo_lines_by_binary(lines: list[str]) -> list[tuple[str, str]]:
-    """Each line of a cargo test run or listing beside the test binary it
-    falls under, named as cargo_binary names it; a binary's own `Running`
-    line is kept, under itself."""
-    out = []
-    name = "?"
-    for line in lines:
-        if m := CARGO_RUNNING.match(line):
-            name = cargo_binary(m)
-        out.append((name, line))
-    return out
-
-
 def cargo_listed(lines: list[str], reason: str) -> list[str]:
     """Every case a `cargo test -- --list` printed, as cargo_skips names a
     skipped one, each with `reason`."""
-    listed = []
-    name = "?"
-    for line in lines:
-        if m := CARGO_RUNNING.match(line):
-            name = cargo_binary(m)
-        elif m := TEST_LISTED.match(line):
-            listed.append(f"{name}: {m.group(1)} -- {reason}")
-    return listed
+    return [
+        f"{name}: {m.group(1)} -- {reason}"
+        for name, line in cargo_lines_by_binary(lines)
+        if (m := TEST_LISTED.match(line))
+    ]
 
 
 @dataclass(frozen=True)
