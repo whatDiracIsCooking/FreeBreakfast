@@ -4,6 +4,7 @@ mod bars;
 mod batch;
 mod checks;
 mod frame;
+mod report;
 mod solve;
 
 use std::ops::DerefMut;
@@ -17,6 +18,7 @@ use self::bars::{After, StackBars};
 use self::batch::{Batches, Hooks, Sums, Tally};
 use self::checks::{check_held, walk_plan};
 use self::frame::{energies_from_frame, h_from_frame, multipliers_in_frame};
+use self::report::held_report;
 use self::solve::{pencil_or_held, t_and_zeros};
 use super::held::{Held, HeldField, Report};
 use super::one_class::none;
@@ -311,26 +313,15 @@ where
         &mut sums,
         &mut hooks,
     )?;
-    let Tally {
-        c,
-        poles,
-        h_frame,
-        core_bar,
-        virt_bar,
-        rep_y,
-        rep_y_bar,
-        rep_delta,
-        ..
-    } = tally;
-    for (ket, poles) in poles.iter().enumerate().filter(|_| held.is_none()) {
+    for (ket, poles) in tally.poles.iter().enumerate().filter(|_| held.is_none()) {
         poles
             .check(class, big)
             .map_err(|e| e.with_context(format!("state {ket}")))?;
     }
-    for (to, x) in bars[0].e_core.iter_mut().zip(&core_bar) {
+    for (to, x) in bars[0].e_core.iter_mut().zip(&tally.core_bar) {
         *to += x;
     }
-    for (to, x) in bars[0].e_virt.iter_mut().zip(&virt_bar) {
+    for (to, x) in bars[0].e_virt.iter_mut().zip(&tally.virt_bar) {
         *to += x;
     }
 
@@ -358,34 +349,15 @@ where
         u,
     };
     after.m_onto_bars(&mut to, &mut region)?;
-    let (rep_v, rep_sigma) = after.span_bars(&mut walk, &rep, &mut to, &mut region, info)?;
+    let span = after.span_bars(&mut walk, &rep, &mut to, &mut region, info)?;
     after.t_bars_onto(&mut to)?;
     let of_bars = after.views(&to);
     let mut h_dots = vec![0.0; roots * roots];
     after.h_dots(&mut walk, &of_bars, &mut region, &mut h_dots)?;
-    h_from_frame(roots, &v, &h_frame, h_dots, h_bar);
+    h_from_frame(roots, &v, &tally.h_frame, h_dots, h_bar);
     after.pairs_back(&hc, &v, &of_bars, &mut region, bars)?;
 
-    let out = energies_from_frame(roots, &v, &c, &solved);
-    let report = if report {
-        Held {
-            u: walk.read(&u, |x| rep.hold("U", x))??,
-            lambda: solved.lambda,
-            v: rep_v,
-            sigma: rep_sigma,
-            y: rep_y,
-            delta: rep_delta,
-            y_bar: rep_y_bar,
-            m: walk.read(&part(&st.mgg, 0, m * m), |x| rep.hold("M", x))??,
-            m_delta: walk.read(&part(&st.mgg_delta, 0, m * m), |x| rep.hold("M_Δ", x))??,
-            core_bar,
-            virt_bar,
-            ys: R::Buf::default(),
-            ys_bar: R::Buf::default(),
-            h_frame,
-        }
-    } else {
-        Held::empty()
-    };
+    let out = energies_from_frame(roots, &v, &tally.c, &solved);
+    let report = held_report(&mut walk, &rep, &st, u, solved.lambda, tally, span)?;
     Ok((out, report))
 }

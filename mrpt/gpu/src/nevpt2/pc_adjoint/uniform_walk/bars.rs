@@ -43,6 +43,13 @@ pub(super) struct StackBars<'s> {
     pub(super) s1_bar: PartMut<'s, f64>,
 }
 
+/// The report's V and σ of the stacked metric, empty where none was cut
+/// or no report is on.
+pub(super) struct SpanReport<Y> {
+    pub(super) v: Y,
+    pub(super) sigma: Vec<f64>,
+}
+
 /// [`StackBars`] once formed, read only.
 pub(super) struct BarViews<'a> {
     a_bar: Part<'a, f64>,
@@ -119,7 +126,7 @@ impl<B: HeldField> After<'_, B> {
         bars: &mut StackBars<'_>,
         region: &mut PartMut<'_, f64>,
         info: &mut impl DeviceSliceMut<i32>,
-    ) -> Result<(R::Buf, Vec<f64>)>
+    ) -> Result<SpanReport<R::Buf>>
     where
         R: Report,
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -199,7 +206,10 @@ impl<B: HeldField> After<'_, B> {
                 &mut bars.b_bar,
             )?;
         }
-        Ok((rep_v, rep_sigma))
+        Ok(SpanReport {
+            v: rep_v,
+            sigma: rep_sigma,
+        })
     }
 
     /// B̄ symmetrized into S̄, then B̄ = U T̄_rᵀ and S̄₁ = U t̄1_rᵀ, a root
