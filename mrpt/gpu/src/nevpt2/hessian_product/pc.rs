@@ -25,7 +25,7 @@
 //! and not refused.
 
 use std::cell::RefCell;
-use std::ops::DerefMut;
+use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
 use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
@@ -48,9 +48,12 @@ use super::qd_pc::qd_pc_hessian_product;
 use super::qd_sc::qd_sc_hessian_product;
 #[cfg(doc)]
 use super::sc::sc_hessian_product_scratch;
-use super::sc::{chunk, product_fixed, product_len, product_set, stacked};
+use super::sc::{
+    Along, Directions, Ends, Fields, Lens, Point, Room, Sets, Walks, chunk, product_fixed,
+    product_len, product_set,
+};
 use crate::class::{Batch, Class, shares, sizes, tuples};
-use crate::integrals::Counts;
+use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::adjoint::{Built, Functional, read};
 use crate::nevpt2::pc_adjoint::{
     Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len, transition_matrices_len,
@@ -59,7 +62,7 @@ use crate::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at};
 use crate::nevpt2::pc_lift::{Lift, class_lift, lift_scratch};
 use crate::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_pool;
 use crate::nevpt2::sc::{ClassEnergies, ClassEnergy, EnergyInputs};
-use crate::nevpt2::sc_adjoint::{EnergyBars, sc_effective_hamiltonian_adjoint_seeds_host};
+use crate::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host;
 use crate::nevpt2::{pc, pc_adjoint, pc_hvp, sc_hvp, zc};
 
 /// What [`pc_hessian_product`] returns beside the product.
@@ -278,15 +281,241 @@ pub fn pc_hessian_product_pool(counts: &Counts, roots: usize) -> impl Iterator<I
 /// [`pc_hessian_product`]'s name in its errors.
 const PC_WHO: &str = "nevpt2::pc_hessian_product";
 
-/// What PC's walks hold between the base walk and the directions': the
-/// store of the base walks' matrices, each class's base walk, the first
-/// chunk's energies and the solver's flag.
-struct PcWalks<'s, I> {
+/// What PC's walks read, and hold between the base walk and the
+/// directions': the store of the base walks' matrices, each class's base
+/// walk, the first chunk's energies and the solver's flag.
+struct PcWalks<'r, 's, I> {
+    gpu: &'r GpuResources,
+    counts: Counts,
+    strings: (&'r DeviceStringSet<'r>, &'r DeviceStringSet<'r>),
+    batch: Batch,
+    floor: f64,
+    pool: &'r HeldPool,
     store: PartMut<'s, f64>,
     bases: Vec<Held<Pooled>>,
     energies: Option<pc::ClassEnergies>,
     info: PartMut<'s, i32>,
     host_info: &'s mut Option<I>,
+}
+
+impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcWalks<'_, '_, I> {
+    /// Every class's walk backwards at the value `x`: the first chunk's
+    /// base walks fill the store, every later chunk's are the fixed walks
+    /// at them, and Sijrs's is SC's.
+    fn back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        x: &Built<'_>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Result<ClassEnergies> {
+        let state = State {
+            blocks: &x.blocks(),
+            inputs: &x.inputs(),
+        };
+        // The first chunk's base walks fill the store; every
+        // later chunk's are the fixed walks at them.
+        let own = self.bases.is_empty();
+        #[expect(clippy::disallowed_methods, reason = "eight class energies")]
+        let mut classes = Vec::with_capacity(Class::ALL.len());
+        let mut at = 0;
+        for (c, &class) in Class::ALL.iter().enumerate() {
+            if class == Class::Sijrs {
+                classes.push(pc_adjoint::class_energy_adjoint(
+                    self.gpu,
+                    class,
+                    &self.counts,
+                    state.blocks,
+                    state.inputs,
+                    self.batch,
+                    self.floor,
+                    room.bars,
+                    (&mut *room.lambda.0, room.lambda.1),
+                    room.host,
+                    self.host_info,
+                    room.scratch,
+                    &mut self.info,
+                )?);
+                if own {
+                    self.bases.push(Held::empty());
+                }
+                continue;
+            }
+            let len = matrices_len(class, &self.counts);
+            let energy = self.class_back(class, c, own, at..at + len, &state, room)?;
+            at += len;
+            classes.push(energy);
+        }
+        let total = classes.iter().map(|c| c.energy).sum();
+        let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+            .map_err(|_| Error::config(format!("{PC_WHO}: not eight classes")))?;
+        let sc = classes.clone().map(|c| ClassEnergy {
+            norm: 0.0,
+            energy: c.energy,
+            amplitudes: Vec::new(),
+        });
+        self.energies
+            .get_or_insert(pc::ClassEnergies { classes, total });
+        Ok(ClassEnergies { classes: sc, total })
+    }
+
+    /// One class's walk backwards with a solve, its matrices at `run` of
+    /// the store: the base walk that fills them where `own`, the fixed
+    /// walk at class `c`'s base walk otherwise.
+    fn class_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        class: Class,
+        c: usize,
+        own: bool,
+        run: Range<usize>,
+        state: &State<'_, '_>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Result<pc::ClassEnergy> {
+        let (at, len) = (run.start, run.len());
+        let (mut no_bras, mut scratch) = split_at_mut(room.scratch, 0);
+        if own {
+            let (energy, _, base) = class_couplings_walk_pooled(
+                self.gpu,
+                class,
+                &self.counts,
+                state.blocks,
+                (state.inputs, 1.0),
+                &[],
+                (self.batch, self.floor),
+                None::<(&Held, _)>,
+                room.bars,
+                &mut no_bras,
+                (&mut *room.lambda.0, room.lambda.1),
+                (Some(&mut part_mut(&mut self.store, at, len)), self.pool),
+                (room.host, self.host_info),
+                &mut scratch,
+                &mut self.info,
+            )?;
+            self.bases.push(base);
+            Ok(energy)
+        } else {
+            let walked = pc_adjoint::couplings_walk(
+                self.gpu,
+                class,
+                &self.counts,
+                state.blocks,
+                (state.inputs, 1.0),
+                &[],
+                (self.batch, self.floor),
+                (
+                    Some((&self.bases[c], Some(part(&self.store, at, len)))),
+                    None,
+                ),
+                room.bars,
+                &mut no_bras,
+                (&mut *room.lambda.0, room.lambda.1),
+                (None, false),
+                (room.host, self.host_info),
+                &mut scratch,
+                &mut self.info,
+            )?;
+            Ok(walked.0)
+        }
+    }
+
+    /// Every class's second order along one direction at its base walk and
+    /// its matrices, Sijrs's SC's, then each class's Schur lift along the
+    /// direction's u.
+    fn second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        along: &Along<'_, '_>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Result<[Lift; 8]> {
+        let (blocks, inputs) = (along.x.blocks(), along.x.inputs());
+        let direction = (&along.dot.blocks(), &along.dot.inputs());
+        let mut at = 0;
+        for (&class, base) in Class::ALL.iter().zip(&self.bases) {
+            if class == Class::Sijrs {
+                sc_hvp::class_energy_hvp(
+                    self.gpu,
+                    class,
+                    &self.counts,
+                    &blocks,
+                    &inputs,
+                    direction,
+                    self.batch,
+                    room.bars,
+                    (&mut *room.lambda.0, room.lambda.1),
+                    room.host,
+                    room.scratch,
+                )?;
+                continue;
+            }
+            let len = matrices_len(class, &self.counts);
+            class_energy_hvp_at(
+                self.gpu,
+                class,
+                &self.counts,
+                &blocks,
+                &inputs,
+                direction,
+                (self.batch, self.floor, Rotation::In),
+                (base, part(&self.store, at, len)),
+                room.bars,
+                (&mut *room.lambda.0, room.lambda.1),
+                (room.host, self.host_info),
+                room.scratch,
+                &mut self.info,
+            )?;
+            at += len;
+        }
+        class_lifts(
+            self.gpu,
+            (&self.counts, self.strings),
+            (&inputs, direction.1, along.u),
+            (&self.bases, self.floor),
+            (room.host, self.host_info),
+            room.scratch,
+            &mut self.info,
+        )
+    }
+}
+
+/// The state a class walks at: the builders' MO blocks and the walk's
+/// inputs.
+struct State<'r, 'a> {
+    blocks: &'r MoBlocks<Part<'a, f64>>,
+    inputs: &'r EnergyInputs<'a>,
+}
+
+/// The directions one chunk of [`pc_hessian_product`] takes in `room`
+/// doubles of scratch, of `count` over `n_det` determinants.
+///
+/// # Errors
+/// `InvalidConfig` for a room under one direction's; the walks' scratch's.
+fn pc_width(
+    f: &Functional,
+    sigma: &Sigma<'_>,
+    batch: Batch,
+    lwork: usize,
+    n_det: usize,
+    count: usize,
+    room: usize,
+) -> Result<usize> {
+    let layout = fb_ci::sigma::Layout::Full;
+    let zc = zc::lens(
+        f,
+        1,
+        (
+            sigma.dim(layout),
+            sigma.scratch_len(layout),
+            sigma.staging_len(),
+        ),
+    );
+    let (need, _) = pc_product_work(f, n_det, (batch, lwork), zc)?;
+    let held = store_len(&f.counts, 1);
+    let (fixed, per) = (product_fixed(f, n_det) + held, product_set(f, n_det));
+    let width = (room.saturating_sub(fixed + need) / per).min(count);
+    if (count > 0 && width == 0) || room < fixed + need {
+        return Err(Error::config(format!(
+            "{PC_WHO}: the scratch is {room} doubles, under the {} one direction takes",
+            fixed + need + per
+        )));
+    }
+    Ok(width)
 }
 
 /// Returns PC-NEVPT2's Hessian-vector product of E_corr + Φ in (h, B, c)
@@ -348,10 +577,6 @@ struct PcWalks<'s, I> {
     clippy::too_many_arguments,
     reason = "sc_hessian_product's but the partners, with the floor and the solver's flag"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the sizes, then each chunk's walks backwards and their second order"
-)]
 #[track_caller]
 pub fn pc_hessian_product<H, I>(
     gpu: &GpuResources,
@@ -373,31 +598,18 @@ where
 {
     let (m, q) = (f.n_mo(), f.counts.aux);
     let (m2, bq, n_det) = (m * m, q * m * m, vector.len());
-    let count = directions.0.len() / m2;
-    let layout = fb_ci::sigma::Layout::Full;
-    let zc = zc::lens(
-        f,
-        1,
-        (
-            sigma.dim(layout),
-            sigma.scratch_len(layout),
-            sigma.staging_len(),
-        ),
-    );
-    let (need, _) = pc_product_work(f, n_det, (batch, lwork), zc)?;
-    let held = store_len(&f.counts, 1);
-    let (fixed, per) = (product_fixed(f, n_det) + held, product_set(f, n_det));
-    let width = (scratch.len().saturating_sub(fixed + need) / per).min(count);
-    if (count > 0 && width == 0) || scratch.len() < fixed + need {
-        return Err(Error::config(format!(
-            "{PC_WHO}: the scratch is {} doubles, under the {} one direction takes",
-            scratch.len(),
-            fixed + need + per
-        )));
-    }
+    let directions = Directions::from(directions);
+    let count = directions.h.len() / m2;
+    let width = pc_width(f, sigma, batch, lwork, n_det, count, scratch.len())?;
 
-    let (store, mut scratch) = split_at_mut(scratch, held);
+    let (store, mut scratch) = split_at_mut(scratch, store_len(&f.counts, 1));
     let walks = RefCell::new(PcWalks {
+        gpu,
+        counts: f.counts,
+        strings,
+        batch,
+        floor,
+        pool,
         store,
         bases: Vec::new(),
         energies: None,
@@ -408,195 +620,60 @@ where
     let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
     let (mut yt, mut rest) = split_at_mut(&mut rest, count * n_det);
     let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
-    let sizes = (m2, bq, n_det);
-    let none = (part(&h_mo, 0, 0), part(&h_mo, 0, 0), part(&h_mo, 0, 0));
+    let per = Lens {
+        h: m2,
+        b: bq,
+        c: n_det,
+    };
+    let none = Directions {
+        h: part(&h_mo, 0, 0),
+        b: part(&h_mo, 0, 0),
+        c: part(&h_mo, 0, 0),
+    };
+    let point = Point {
+        f,
+        h_mo,
+        b_mo,
+        strings,
+        weights: &[1.0],
+        vector,
+        z,
+        who: PC_WHO,
+    };
     #[expect(clippy::disallowed_methods, reason = "a direction's lifts")]
     let mut lifts = Vec::with_capacity(count);
     let mut phi = None;
-    let counts = f.counts;
     let mut k = 0;
     loop {
         let w = width.min(count - k);
         let (_, at_phi, got) = chunk(
             gpu,
-            f,
-            (h_mo, b_mo),
-            (&mut *sigma, strings),
-            (vector, z, PC_WHO),
-            (stacked(&directions, (k, w), sizes), none),
-            (
-                &mut part_mut(&mut ht, k * m2, w * m2),
-                &mut part_mut(&mut lt, k * bq, w * bq),
-                &mut part_mut(&mut yt, k * n_det, w * n_det),
-                &mut part_mut(&mut xt, k * m2, w * m2),
-                &mut part_mut(&mut at, k * m2, w * m2),
-            ),
-            (&mut *host, &mut *work),
-            &mut scratch,
-            (
-                |x: &Built<'_>,
-                 bars: &mut EnergyBars<'_>,
-                 (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-                 host: &mut Option<H>,
-                 scratch: &mut PartMut<'_, f64>| {
-                    let mut held = walks.borrow_mut();
-                    let PcWalks {
-                        store,
-                        bases,
-                        energies,
-                        info,
-                        host_info,
-                    } = &mut *held;
-                    let (blocks, inputs) = (x.blocks(), x.inputs());
-                    // The first chunk's base walks fill the store; every
-                    // later chunk's are the fixed walks at them.
-                    let own = bases.is_empty();
-                    #[expect(clippy::disallowed_methods, reason = "eight class energies")]
-                    let mut classes = Vec::with_capacity(Class::ALL.len());
-                    let mut at = 0;
-                    for (c, &class) in Class::ALL.iter().enumerate() {
-                        if class == Class::Sijrs {
-                            classes.push(pc_adjoint::class_energy_adjoint(
-                                gpu,
-                                class,
-                                &counts,
-                                &blocks,
-                                &inputs,
-                                batch,
-                                floor,
-                                bars,
-                                (&mut *lambda, frozen),
-                                host,
-                                host_info,
-                                scratch,
-                                info,
-                            )?);
-                            if own {
-                                bases.push(Held::empty());
-                            }
-                            continue;
-                        }
-                        let len = matrices_len(class, &counts);
-                        let (mut no_bras, mut scratch) = split_at_mut(scratch, 0);
-                        let energy = if own {
-                            let (energy, _, base) = class_couplings_walk_pooled(
-                                gpu,
-                                class,
-                                &counts,
-                                &blocks,
-                                (&inputs, 1.0),
-                                &[],
-                                (batch, floor),
-                                None::<(&Held, _)>,
-                                bars,
-                                &mut no_bras,
-                                (&mut *lambda, frozen),
-                                (Some(&mut part_mut(store, at, len)), pool),
-                                (host, host_info),
-                                &mut scratch,
-                                info,
-                            )?;
-                            bases.push(base);
-                            energy
-                        } else {
-                            pc_adjoint::couplings_walk(
-                                gpu,
-                                class,
-                                &counts,
-                                &blocks,
-                                (&inputs, 1.0),
-                                &[],
-                                (batch, floor),
-                                (Some((&bases[c], Some(part(&*store, at, len)))), None),
-                                bars,
-                                &mut no_bras,
-                                (&mut *lambda, frozen),
-                                (None, false),
-                                (host, host_info),
-                                &mut scratch,
-                                info,
-                            )?
-                            .0
-                        };
-                        at += len;
-                        classes.push(energy);
-                    }
-                    let total = classes.iter().map(|c| c.energy).sum();
-                    let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
-                        .map_err(|_| Error::config(format!("{PC_WHO}: not eight classes")))?;
-                    let sc = classes.clone().map(|c| ClassEnergy {
-                        norm: 0.0,
-                        energy: c.energy,
-                        amplitudes: Vec::new(),
-                    });
-                    energies.get_or_insert(pc::ClassEnergies { classes, total });
-                    Ok(ClassEnergies { classes: sc, total })
+            point,
+            &mut *sigma,
+            Sets {
+                directions: directions.run(k, w, per),
+                partners: none,
+            },
+            Fields {
+                h: &mut part_mut(&mut ht, k * m2, w * m2),
+                lambda: &mut part_mut(&mut lt, k * bq, w * bq),
+                y: &mut part_mut(&mut yt, k * n_det, w * n_det),
+                x: &mut part_mut(&mut xt, k * m2, w * m2),
+                a: &mut part_mut(&mut at, k * m2, w * m2),
+            },
+            Ends {
+                host: &mut *host,
+                work: &mut *work,
+                scratch: &mut scratch,
+            },
+            Walks {
+                back: |x: &Built<'_>, mut room: Room<'_, '_, '_, '_, H>| {
+                    walks.borrow_mut().back(x, &mut room)
                 },
-                |x: &Built<'_>,
-                 dot: &Built<'_>,
-                 _: Option<&Built<'_>>,
-                 u: Part<'_, f64>,
-                 bars: &mut EnergyBars<'_>,
-                 (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-                 host: &mut Option<H>,
-                 scratch: &mut PartMut<'_, f64>| {
-                    let mut held = walks.borrow_mut();
-                    let PcWalks {
-                        store,
-                        bases,
-                        info,
-                        host_info,
-                        ..
-                    } = &mut *held;
-                    let (blocks, inputs) = (x.blocks(), x.inputs());
-                    let direction = (&dot.blocks(), &dot.inputs());
-                    let mut at = 0;
-                    for (&class, base) in Class::ALL.iter().zip(&*bases) {
-                        if class == Class::Sijrs {
-                            sc_hvp::class_energy_hvp(
-                                gpu,
-                                class,
-                                &counts,
-                                &blocks,
-                                &inputs,
-                                direction,
-                                batch,
-                                bars,
-                                (&mut *lambda, frozen),
-                                host,
-                                scratch,
-                            )?;
-                            continue;
-                        }
-                        let len = matrices_len(class, &counts);
-                        class_energy_hvp_at(
-                            gpu,
-                            class,
-                            &counts,
-                            &blocks,
-                            &inputs,
-                            direction,
-                            (batch, floor, Rotation::In),
-                            (base, part(&*store, at, len)),
-                            bars,
-                            (&mut *lambda, frozen),
-                            (host, host_info),
-                            scratch,
-                            info,
-                        )?;
-                        at += len;
-                    }
-                    class_lifts(
-                        gpu,
-                        (&counts, strings),
-                        (&inputs, direction.1, u),
-                        (bases, floor),
-                        (host, host_info),
-                        scratch,
-                        info,
-                    )
+                second: |along: Along<'_, '_>, mut room: Room<'_, '_, '_, '_, H>| {
+                    walks.borrow_mut().second(&along, &mut room)
                 },
-            ),
+            },
         )?;
         lifts.extend(got);
         phi.get_or_insert(at_phi);

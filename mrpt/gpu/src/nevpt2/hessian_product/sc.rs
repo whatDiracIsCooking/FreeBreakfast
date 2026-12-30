@@ -48,7 +48,7 @@ use contracts::debug_requires;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_T, Part, PartMut, part, part_mut,
     split_at_mut,
@@ -61,6 +61,7 @@ use super::phi::phi_tangent_scratch;
 use super::phi::{phi_held, phi_tangent};
 use super::source::source_tangent;
 use crate::class::Batch;
+use crate::integrals::Counts;
 use crate::nevpt2::adjoint::{Built, Functional, read};
 use crate::nevpt2::sc::ClassEnergies;
 use crate::nevpt2::sc_adjoint::{
@@ -69,7 +70,7 @@ use crate::nevpt2::sc_adjoint::{
 use crate::nevpt2::sc_hvp::{
     EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch,
 };
-use crate::nevpt2::tangent::builders_tangent;
+use crate::nevpt2::tangent::{Outputs, builders_tangent};
 use crate::nevpt2::zc;
 
 /// How far |c|² may sit from 1: the Rayleigh normalization's formulas are
@@ -248,10 +249,6 @@ pub(super) fn product_set(f: &Functional, n_det: usize) -> usize {
     reason = "the integrals, the strings and sigma, the root, z, the batch, the directions, the partners, the product and the three scratches"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the refusals, the carve and the walk over the directions, which name the same slots"
-)]
 pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
@@ -273,48 +270,29 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     }
     let (m, q) = (f.n_mo(), f.counts.aux);
     let (m2, bq, n_det) = (m * m, q * m * m, vector.len());
-    let count = directions.0.len() / m2;
-    let partnered = !(partners.0.is_empty() && partners.1.is_empty() && partners.2.is_empty());
-    let lens =
-        |d: &(Part<'_, f64>, Part<'_, f64>, Part<'_, f64>)| (d.0.len(), d.1.len(), d.2.len());
-    if partnered && lens(&partners) != lens(&directions) {
-        return Err(Error::config(format!(
-            "{WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and {} of \
-             ċ for {count} directions",
-            partners.0.len(),
-            partners.1.len(),
-            partners.2.len()
-        )));
-    }
-    let layout = fb_ci::sigma::Layout::Full;
-    let zc = zc::lens(
-        f,
-        1,
-        (
-            sigma.dim(layout),
-            sigma.scratch_len(layout),
-            sigma.staging_len(),
-        ),
-    );
-    let (need, _) = product_work(f, n_det, batch, zc)?;
-    let (fixed, per) = (
-        product_fixed(f, n_det),
-        (1 + usize::from(partnered)) * product_set(f, n_det),
-    );
-    let width = (scratch.len().saturating_sub(fixed + need) / per).min(count);
-    if (count > 0 && width == 0) || scratch.len() < fixed + need {
-        return Err(Error::config(format!(
-            "{WHO}: the scratch is {} doubles, under the {} one direction takes",
-            scratch.len(),
-            fixed + need + per
-        )));
-    }
+    let (directions, partners) = (Directions::from(directions), Directions::from(partners));
+    let count = directions.h.len() / m2;
+    let per = Lens {
+        h: m2,
+        b: bq,
+        c: n_det,
+    };
+    let width = sc_width(f, sigma, batch, &directions, &partners, per, scratch.len())?;
 
     let (mut ht, mut rest) = split_at_mut(product, count * m2);
     let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
     let (mut yt, mut rest) = split_at_mut(&mut rest, count * n_det);
     let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
-    let sizes = (m2, bq, n_det);
+    let point = Point {
+        f,
+        h_mo,
+        b_mo,
+        strings,
+        weights: &[1.0],
+        vector,
+        z,
+        who: WHO,
+    };
     #[expect(clippy::disallowed_methods, reason = "a report a direction")]
     let mut reports = Vec::with_capacity(count);
     let mut first = None;
@@ -324,75 +302,42 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         let counts = f.counts;
         let (energies, phi, got) = chunk(
             gpu,
-            f,
-            (h_mo, b_mo),
-            (&mut *sigma, strings),
-            (vector, z, WHO),
-            (
-                stacked(&directions, (k, w), sizes),
-                stacked(&partners, (k, w), sizes),
-            ),
-            (
-                &mut part_mut(&mut ht, k * m2, w * m2),
-                &mut part_mut(&mut lt, k * bq, w * bq),
-                &mut part_mut(&mut yt, k * n_det, w * n_det),
-                &mut part_mut(&mut xt, k * m2, w * m2),
-                &mut part_mut(&mut at, k * m2, w * m2),
-            ),
-            (&mut *host, &mut *work),
-            scratch,
-            (
-                |x: &Built<'_>,
-                 bars: &mut EnergyBars<'_>,
-                 lambda,
-                 host: &mut Option<H>,
-                 scratch| {
+            point,
+            &mut *sigma,
+            Sets {
+                directions: directions.run(k, w, per),
+                partners: partners.run(k, w, per),
+            },
+            Fields {
+                h: &mut part_mut(&mut ht, k * m2, w * m2),
+                lambda: &mut part_mut(&mut lt, k * bq, w * bq),
+                y: &mut part_mut(&mut yt, k * n_det, w * n_det),
+                x: &mut part_mut(&mut xt, k * m2, w * m2),
+                a: &mut part_mut(&mut at, k * m2, w * m2),
+            },
+            Ends {
+                host: &mut *host,
+                work: &mut *work,
+                scratch: &mut *scratch,
+            },
+            Walks {
+                back: |x: &Built<'_>, room: Room<'_, '_, '_, '_, H>| {
                     class_energies_adjoint(
                         gpu,
                         &counts,
                         &x.blocks(),
                         &x.inputs(),
                         batch,
-                        bars,
-                        lambda,
-                        host,
-                        scratch,
+                        room.bars,
+                        room.lambda,
+                        room.host,
+                        room.scratch,
                     )
                 },
-                |x: &Built<'_>,
-                 dot: &Built<'_>,
-                 partner: Option<&Built<'_>>,
-                 _: Part<'_, f64>,
-                 bars: &mut EnergyBars<'_>,
-                 lambda,
-                 host: &mut Option<H>,
-                 scratch| {
-                    let partner = partner.map(|p| (p.blocks(), p.inputs()));
-                    let direction = (dot.blocks(), dot.inputs());
-                    let one;
-                    let list: &[_] = match &partner {
-                        Some((blocks, inputs)) => {
-                            one = [(blocks, inputs)];
-                            &one
-                        }
-                        None => &[],
-                    };
-                    class_energies_hvp_partnered(
-                        gpu,
-                        &counts,
-                        &x.blocks(),
-                        &x.inputs(),
-                        (&direction.0, &direction.1),
-                        list,
-                        batch,
-                        bars,
-                        lambda,
-                        host,
-                        scratch,
-                    )
-                    .map(|(_, report)| report)
+                second: |along: Along<'_, '_>, room: Room<'_, '_, '_, '_, H>| {
+                    second_walk(gpu, &counts, batch, &along, room)
                 },
-            ),
+            },
         )?;
         reports.extend(got);
         first.get_or_insert((energies, phi));
@@ -407,6 +352,201 @@ pub fn sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         phi,
         reports,
     })
+}
+
+/// The directions one chunk of [`sc_hessian_product`] takes in `room`
+/// doubles of scratch, `per` one direction's doubles of each field.
+///
+/// # Errors
+/// `InvalidConfig` for partners neither none nor one a direction, or a
+/// room under one direction's; the walks' scratch's.
+fn sc_width(
+    f: &Functional,
+    sigma: &Sigma<'_>,
+    batch: Batch,
+    directions: &Directions<'_>,
+    partners: &Directions<'_>,
+    per: Lens,
+    room: usize,
+) -> Result<usize> {
+    let (n_det, count) = (per.c, directions.h.len() / per.h);
+    let partnered = !(partners.h.is_empty() && partners.b.is_empty() && partners.c.is_empty());
+    if partnered && partners.lens() != directions.lens() {
+        return Err(Error::config(format!(
+            "{WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and {} of \
+             ċ for {count} directions",
+            partners.h.len(),
+            partners.b.len(),
+            partners.c.len()
+        )));
+    }
+    let layout = fb_ci::sigma::Layout::Full;
+    let zc = zc::lens(
+        f,
+        1,
+        (
+            sigma.dim(layout),
+            sigma.scratch_len(layout),
+            sigma.staging_len(),
+        ),
+    );
+    let (need, _) = product_work(f, n_det, batch, zc)?;
+    let (fixed, set) = (
+        product_fixed(f, n_det),
+        (1 + usize::from(partnered)) * product_set(f, n_det),
+    );
+    let width = (room.saturating_sub(fixed + need) / set).min(count);
+    if (count > 0 && width == 0) || room < fixed + need {
+        return Err(Error::config(format!(
+            "{WHO}: the scratch is {room} doubles, under the {} one direction takes",
+            fixed + need + set
+        )));
+    }
+    Ok(width)
+}
+
+/// SC's second order along one direction, with its partner where there is
+/// one; returns the walk's report of its empty perturbers.
+fn second_walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    batch: Batch,
+    along: &Along<'_, '_>,
+    room: Room<'_, '_, '_, '_, H>,
+) -> Result<EmptyReport> {
+    let partner = along.partner.map(|p| (p.blocks(), p.inputs()));
+    let direction = (along.dot.blocks(), along.dot.inputs());
+    let one;
+    let list: &[_] = match &partner {
+        Some((blocks, inputs)) => {
+            one = [(blocks, inputs)];
+            &one
+        }
+        None => &[],
+    };
+    class_energies_hvp_partnered(
+        gpu,
+        counts,
+        &along.x.blocks(),
+        &along.x.inputs(),
+        (&direction.0, &direction.1),
+        list,
+        batch,
+        room.bars,
+        room.lambda,
+        room.host,
+        room.scratch,
+    )
+    .map(|(_, report)| report)
+}
+
+/// The point a product is taken at: the functional, the integrals, the
+/// roots at their weights, the fixed multipliers and the product's name in
+/// its errors.
+#[derive(Clone, Copy)]
+pub(super) struct Point<'r> {
+    pub(super) f: &'r Functional,
+    pub(super) h_mo: Part<'r, f64>,
+    pub(super) b_mo: Part<'r, f64>,
+    pub(super) strings: (&'r DeviceStringSet<'r>, &'r DeviceStringSet<'r>),
+    /// A weight a root, `[1.0]` at one root.
+    pub(super) weights: &'r [f64],
+    /// The roots, stacked.
+    pub(super) vector: Part<'r, f64>,
+    pub(super) z: Part<'r, f64>,
+    pub(super) who: &'r str,
+}
+
+/// Stacked directions, field by field: every ḣ, every Ḃ and every ċ.
+#[derive(Clone, Copy)]
+pub(super) struct Directions<'r> {
+    pub(super) h: Part<'r, f64>,
+    pub(super) b: Part<'r, f64>,
+    pub(super) c: Part<'r, f64>,
+}
+
+impl<'r> From<(Part<'r, f64>, Part<'r, f64>, Part<'r, f64>)> for Directions<'r> {
+    fn from((h, b, c): (Part<'r, f64>, Part<'r, f64>, Part<'r, f64>)) -> Self {
+        Self { h, b, c }
+    }
+}
+
+impl Directions<'_> {
+    /// The doubles of ḣ, Ḃ and ċ.
+    fn lens(&self) -> [usize; 3] {
+        [self.h.len(), self.b.len(), self.c.len()]
+    }
+
+    /// Directions `k .. k + w`, each `per`'s doubles; empty stays empty.
+    pub(super) fn run(&self, k: usize, w: usize, per: Lens) -> Directions<'_> {
+        fn take<'a>(p: &'a Part<'_, f64>, from: usize, len: usize) -> Part<'a, f64> {
+            match p.is_empty() {
+                true => part(p, 0, 0),
+                false => part(p, from, len),
+            }
+        }
+        Directions {
+            h: take(&self.h, k * per.h, w * per.h),
+            b: take(&self.b, k * per.b, w * per.b),
+            c: take(&self.c, k * per.c, w * per.c),
+        }
+    }
+}
+
+/// One direction's doubles of ḣ, Ḃ and ċ.
+#[derive(Clone, Copy)]
+pub(super) struct Lens {
+    pub(super) h: usize,
+    pub(super) b: usize,
+    pub(super) c: usize,
+}
+
+/// A chunk's directions and their partners, none or one a direction.
+#[derive(Clone, Copy)]
+pub(super) struct Sets<'r> {
+    pub(super) directions: Directions<'r>,
+    pub(super) partners: Directions<'r>,
+}
+
+/// A chunk's five fields of the product: ḣ̄, Λ̇, ẏ, Ẋ and Ȧ.
+pub(super) struct Fields<'r, 'a> {
+    pub(super) h: &'r mut PartMut<'a, f64>,
+    pub(super) lambda: &'r mut PartMut<'a, f64>,
+    pub(super) y: &'r mut PartMut<'a, f64>,
+    pub(super) x: &'r mut PartMut<'a, f64>,
+    pub(super) a: &'r mut PartMut<'a, f64>,
+}
+
+/// A product's scratch: the host end, the host work and the device's.
+pub(super) struct Ends<'r, H, S> {
+    pub(super) host: &'r mut Option<H>,
+    pub(super) work: &'r mut [f64],
+    pub(super) scratch: &'r mut S,
+}
+
+/// A product's class walks: the walk backwards and its second order along
+/// one direction.
+pub(super) struct Walks<W, V> {
+    pub(super) back: W,
+    pub(super) second: V,
+}
+
+/// What a second walk reads: the builders' value, the direction's tangent,
+/// its partner's where there is one, and the direction's projected u.
+pub(super) struct Along<'r, 'a> {
+    pub(super) x: &'r Built<'a>,
+    pub(super) dot: &'r Built<'a>,
+    pub(super) partner: Option<&'r Built<'a>>,
+    pub(super) u: Part<'r, f64>,
+}
+
+/// What a class walk writes: the bars, Λ at its frozen offset, the host
+/// end and the scratch.
+pub(super) struct Room<'r, 'b, 'l, 's, H> {
+    pub(super) bars: &'r mut EnergyBars<'b>,
+    pub(super) lambda: (&'r mut PartMut<'l, f64>, usize),
+    pub(super) host: &'r mut Option<H>,
+    pub(super) scratch: &'r mut PartMut<'s, f64>,
 }
 
 /// Directions `k .. k + w` of the stacked `d` (ḣ, Ḃ, ċ), each at its
@@ -427,233 +567,391 @@ pub(super) fn stacked<'a>(
 const WHO: &str = "nevpt2::sc_hessian_product";
 
 /// One chunk of a product's directions, each with its partner where
-/// `partners` is not empty, into the chunk's fields of the product, the
-/// class walk backwards and its second order `walks`: the second given,
-/// beside the value's and the direction's [`Built`], the partner's and
-/// the direction's projected u. It returns the walk's energies, Φ and each
-/// direction's report; `who` names the product in its errors.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the products', the product's five fields apart, and the walks"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the projection, the partners' tangent, the adjoint's tangent, Φ's, X and A, and the sphere's terms, in order"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the directions and partners, the product's five fields and the walks' closures"
-)]
+/// `sets.partners` is not empty, into the chunk's fields of the product,
+/// the class walk backwards and its second order `walks`.
+///
+/// The second is given, beside the value's and the direction's [`Built`],
+/// the partner's and the direction's projected u. It returns the walk's
+/// energies, Φ and each direction's report; `at.who` names the product in
+/// its errors.
 #[track_caller]
-pub(super) fn chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
+pub(super) fn chunk<H, S, W, V, R>(
     gpu: &GpuResources,
-    f: &Functional,
-    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (vector, z, who): (Part<'_, f64>, Part<'_, f64>, &str),
-    (directions, partners): (
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    ),
-    (ht, lt, yt, xt, at): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
-    (host, work): (&mut Option<H>, &mut [f64]),
-    scratch: &mut impl DeviceSliceMut<f64>,
-    (walk, mut hvp): (
-        impl FnOnce(
-            &Built<'_>,
-            &mut EnergyBars<'_>,
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<ClassEnergies>,
-        impl FnMut(
-            &Built<'_>,
-            &Built<'_>,
-            Option<&Built<'_>>,
-            Part<'_, f64>,
-            &mut EnergyBars<'_>,
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<R>,
-    ),
-) -> Result<(ClassEnergies, f64, Vec<R>)> {
-    let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
-    let (m2, bq, n_det) = (m * m, q * m * m, vector.len());
-    let count = directions.0.len() / m2;
-    let partnered = !partners.0.is_empty();
-    let n_p = usize::from(partnered) * count;
-    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
-    let ni = i32::try_from(n_det).map_err(|_| {
-        Error::config(format!(
-            "{who}: {n_det} determinants are past the BLAS's 32-bit dispatch"
-        ))
-    })?;
-
-    let (outputs, arrays) = (f.outputs_len(), f.arrays_len());
-    let (mut value, mut rest) = split_at_mut(scratch, outputs);
-    let (mut p_value, mut rest) = split_at_mut(&mut rest, outputs);
-    let (mut tangents, mut rest) = split_at_mut(&mut rest, count * outputs);
-    let (mut p_tangents, mut rest) = split_at_mut(&mut rest, n_p * outputs);
-    let (mut bars, mut rest) = split_at_mut(&mut rest, arrays);
-    let (mut bar_dot, mut rest) = split_at_mut(&mut rest, arrays);
-    let (mut h_bar, mut rest) = split_at_mut(&mut rest, m2);
-    let (mut lambda, mut rest) = split_at_mut(&mut rest, bq);
-    let (mut y, mut rest) = split_at_mut(&mut rest, n_det);
-    let (mut u, mut rest) = split_at_mut(&mut rest, count * n_det);
-    let (mut p_u, mut rest) = split_at_mut(&mut rest, n_p * n_det);
-    let (mut w_act, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut dot, mut work_d) = split_at_mut(&mut rest, 1);
-    // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
-    let mut inner = |x: &Part<'_, f64>, v: &Part<'_, f64>| -> Result<f64> {
-        gpu.gemv(OP_T, ni, 1, 1.0, x, ni, v, 0.0, &mut dot)?;
-        Ok(read(gpu, host, &dot)?[0])
-    };
-
-    // The unit root, and each u = ċ − (c·ċ) c, the partners' alike.
-    let norm2 = inner(&vector, &vector)?;
-    if (norm2 - 1.0).abs() > UNIT {
-        return Err(Error::config(format!(
-            "{who}: |c|² is {norm2:.17}: the vector must be a unit vector within {UNIT:e}"
-        )));
-    }
-    let (h_dot, b_dot, c_dot) = directions;
-    let one = Block::whole(&[n_det]);
-    let mut project =
-        |from: &Part<'_, f64>, to: &mut PartMut<'_, f64>, n: usize| -> Result<Vec<f64>> {
-            #[expect(clippy::disallowed_methods, reason = "a double a direction")]
-            let mut along = Vec::with_capacity(n);
-            for k in 0..n {
-                let cd = part(from, k * n_det, n_det);
-                let ck = inner(&vector, &cd)?;
-                let mut uk = part_mut(to, k * n_det, n_det);
-                gpu.stream().copy_device(&mut uk, &cd)?;
-                permute(gpu, -ck, (&vector, &one), 1.0, (&mut uk, &one))?;
-                along.push(ck);
-            }
-            Ok(along)
-        };
-    let along = project(&c_dot, &mut u, count)?;
-    project(&partners.2, &mut p_u, n_p)?;
-
-    // The partners' builders' tangent, handed to the walk with their
-    // directions, one a direction in order.
-    let partner_outputs = match partnered {
-        true => {
-            builders_tangent(
-                gpu,
-                f,
-                (h_mo, b_mo),
-                strings,
-                &vector,
-                (partners.0, partners.1, part(&p_u, 0, n_p * n_det)),
-                (&mut p_value, &mut p_tangents),
-                host,
-                &mut work_d,
-            )?
-            .1
-        }
-        false => Vec::new(),
-    };
-    let mut next = 0;
-
-    // E_corr's adjoint and its tangent along (ḣ, Ḃ, u).
-    let len_y = count * n_det;
-    let (energies, reports) = adjoint_tangent(
-        gpu,
-        f,
-        (h_mo, b_mo),
-        strings,
-        &vector,
-        (h_dot, b_dot, part(&u, 0, len_y)),
-        (
-            walk,
-            |x: &Built<'_>,
-             dot: &Built<'_>,
-             bars: &mut EnergyBars<'_>,
-             lambda,
-             host: &mut Option<H>,
-             scratch| {
-                let k = next;
-                next += 1;
-                let partner = partner_outputs.get(k).map(|p| &p.built);
-                hvp(
-                    x,
-                    dot,
-                    partner,
-                    part(&u, k * n_det, n_det),
-                    bars,
-                    lambda,
-                    host,
-                    scratch,
-                )
-            },
-        ),
-        (&mut value, &mut tangents, &mut bars, &mut bar_dot),
-        (&mut h_bar, &mut lambda, &mut y),
-        (&mut *ht, &mut *lt, &mut *yt),
+    at: Point<'_>,
+    sigma: &mut Sigma<'_>,
+    sets: Sets<'_>,
+    mut fields: Fields<'_, '_>,
+    ends: Ends<'_, H, S>,
+    walks: Walks<W, V>,
+) -> Result<(ClassEnergies, f64, Vec<R>)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    S: DeviceSliceMut<f64>,
+    W: FnOnce(&Built<'_>, Room<'_, '_, '_, '_, H>) -> Result<ClassEnergies>,
+    V: FnMut(Along<'_, '_>, Room<'_, '_, '_, '_, H>) -> Result<R>,
+{
+    let n = Sizes::of(&at, &sets)?;
+    let Ends {
         host,
-        &mut work_d,
-    )?;
+        work,
+        scratch,
+    } = ends;
 
-    // Φ's adjoint onto E_corr's, its tangent onto the product's, and X's
-    // and A's tangents at the sums.
-    let phi = zc::adjoint(
+    let (outputs, arrays) = (at.f.outputs_len(), at.f.arrays_len());
+    let (value, mut rest) = split_at_mut(scratch, outputs);
+    let (mut p_value, mut rest) = split_at_mut(&mut rest, outputs);
+    let (tangents, mut rest) = split_at_mut(&mut rest, n.count * outputs);
+    let (mut p_tangents, mut rest) = split_at_mut(&mut rest, n.n_p * outputs);
+    let (bars, mut rest) = split_at_mut(&mut rest, arrays);
+    let (bar_dot, mut rest) = split_at_mut(&mut rest, arrays);
+    let (h_bar, mut rest) = split_at_mut(&mut rest, n.m2);
+    let (lambda, mut rest) = split_at_mut(&mut rest, n.bq);
+    let (y, mut rest) = split_at_mut(&mut rest, n.n_det);
+    let (u, mut rest) = split_at_mut(&mut rest, n.count * n.n_det);
+    let (p_u, mut rest) = split_at_mut(&mut rest, n.n_p * n.n_det);
+    let (w_act, mut rest) = split_at_mut(&mut rest, n.a * n.a);
+    let (dot, work_d) = split_at_mut(&mut rest, 1);
+    let mut c = Chunk {
         gpu,
-        f,
-        (h_mo, b_mo),
-        (&mut *sigma, strings),
-        (&[1.0], vector),
-        z,
-        (&mut h_bar, &mut lambda, &mut y, &mut w_act),
-        (&mut *host, &mut *work),
-        &mut work_d,
-    )?;
-    phi_tangent(
-        gpu,
-        f,
-        (h_mo, b_mo),
-        (sigma, strings),
-        vector,
-        z,
-        (b_dot, part(&u, 0, len_y)),
-        (&mut *lt, &mut *yt),
-        (&mut *host, &mut *work),
-        &mut work_d,
-    )?;
-    source_tangent(
-        gpu,
-        f,
-        (h_mo, b_mo),
-        (part(&h_bar, 0, m2), part(&lambda, 0, bq)),
-        (h_dot, b_dot),
-        (part(&*ht, 0, count * m2), part(&*lt, 0, count * bq)),
-        (&mut *xt, &mut *at),
-    )?;
-
-    // The sphere's terms: ẏ ← P ẏ − u (c·y) − c (u·y) − (c·ċ) P y.
-    // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
-    let mut inner = |x: &Part<'_, f64>, v: &Part<'_, f64>| -> Result<f64> {
-        gpu.gemv(OP_T, ni, 1, 1.0, x, ni, v, 0.0, &mut dot)?;
-        Ok(read(gpu, host, &dot)?[0])
+        at,
+        sets,
+        n,
+        host,
+        value,
+        tangents,
+        bars,
+        bar_dot,
+        h_bar,
+        lambda,
+        y,
+        u,
+        p_u,
+        w_act,
+        dot,
+        work: work_d,
     };
-    let yv = part(&y, 0, n_det);
-    let cy = inner(&vector, &yv)?;
-    for (k, &ck) in along.iter().enumerate() {
-        let uk = part(&u, k * n_det, n_det);
-        let uy = inner(&uk, &yv)?;
-        let c_ydot = inner(&vector, &part(&*yt, k * n_det, n_det))?;
-        let mut yk = part_mut(yt, k * n_det, n_det);
-        let c_scale = -c_ydot - uy + ck * cy;
-        permute(gpu, c_scale, (&vector, &one), 1.0, (&mut yk, &one))?;
-        permute(gpu, -cy, (&uk, &one), 1.0, (&mut yk, &one))?;
-        permute(gpu, -ck, (&yv, &one), 1.0, (&mut yk, &one))?;
-    }
+
+    let along = c.projected()?;
+    let partners = c.partner_tangents(&mut p_value, &mut p_tangents)?;
+    let (energies, reports) = c.adjoint(&mut fields, &partners, walks)?;
+    let phi = c.phi(sigma, &mut fields, work)?;
+    c.sphere(&along, fields.y)?;
     Ok((energies, phi, reports))
+}
+
+/// The extents of one chunk: `n_mo²`, `n_aux n_mo²`, the determinants (as
+/// the BLAS takes them too), `n_act`, the directions and the partners.
+#[derive(Clone, Copy)]
+struct Sizes {
+    m2: usize,
+    bq: usize,
+    n_det: usize,
+    ni: i32,
+    a: usize,
+    count: usize,
+    partnered: bool,
+    n_p: usize,
+}
+
+impl Sizes {
+    /// The extents at the point `at` over the directions `sets`.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for determinants past the BLAS's 32-bit dispatch.
+    fn of(at: &Point<'_>, sets: &Sets<'_>) -> Result<Self> {
+        let (m, q, a) = (at.f.n_mo(), at.f.counts.aux, at.f.counts.act);
+        let (m2, bq, n_det) = (m * m, q * m * m, at.vector.len());
+        let count = sets.directions.h.len() / m2;
+        let partnered = !sets.partners.h.is_empty();
+        let n_p = usize::from(partnered) * count;
+        let who = at.who;
+        // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
+        let ni = i32::try_from(n_det).map_err(|_| {
+            Error::config(format!(
+                "{who}: {n_det} determinants are past the BLAS's 32-bit dispatch"
+            ))
+        })?;
+        Ok(Self {
+            m2,
+            bq,
+            n_det,
+            ni,
+            a,
+            count,
+            n_p,
+            partnered,
+        })
+    }
+}
+
+/// `x · v` over `ni` determinants, by a gemv into `dot` and a read.
+fn inner<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    ni: i32,
+    x: &Part<'_, f64>,
+    v: &Part<'_, f64>,
+    dot: &mut PartMut<'_, f64>,
+    host: &mut Option<H>,
+) -> Result<f64> {
+    // Not fb_recipes::dot: the BLAS's gemv sums in its own order, so it rounds otherwise.
+    gpu.gemv(OP_T, ni, 1, 1.0, x, ni, v, 0.0, dot)?;
+    Ok(read(gpu, host, &*dot)?[0])
+}
+
+/// One chunk's reads and the tenants of its scratch its stages share.
+struct Chunk<'r, 's, H> {
+    gpu: &'r GpuResources,
+    at: Point<'r>,
+    sets: Sets<'r>,
+    n: Sizes,
+    host: &'r mut Option<H>,
+    /// The builders' value.
+    value: PartMut<'s, f64>,
+    /// Each direction's tangent of it.
+    tangents: PartMut<'s, f64>,
+    /// Ē, the base point's bars.
+    bars: PartMut<'s, f64>,
+    /// One direction's Ė.
+    bar_dot: PartMut<'s, f64>,
+    /// h̄ at the point.
+    h_bar: PartMut<'s, f64>,
+    /// Λ at the point.
+    lambda: PartMut<'s, f64>,
+    /// y at the point.
+    y: PartMut<'s, f64>,
+    /// Each direction's u = ċ − (c·ċ) c.
+    u: PartMut<'s, f64>,
+    /// Each partner's u.
+    p_u: PartMut<'s, f64>,
+    /// 𝒲 at the point.
+    w_act: PartMut<'s, f64>,
+    /// A dot's result.
+    dot: PartMut<'s, f64>,
+    /// The work past the held head.
+    work: PartMut<'s, f64>,
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Chunk<'_, '_, H> {
+    /// Checks the unit root and projects each ċ off it, the partners'
+    /// alike; returns each direction's c·ċ.
+    fn projected(&mut self) -> Result<Vec<f64>> {
+        let (vector, who) = (self.at.vector, self.at.who);
+        let norm2 = inner(
+            self.gpu,
+            self.n.ni,
+            &vector,
+            &vector,
+            &mut self.dot,
+            self.host,
+        )?;
+        if (norm2 - 1.0).abs() > UNIT {
+            return Err(Error::config(format!(
+                "{who}: |c|² is {norm2:.17}: the vector must be a unit vector within {UNIT:e}"
+            )));
+        }
+        let along = self.project(false)?;
+        self.project(true)?;
+        Ok(along)
+    }
+
+    /// Each u = ċ − (c·ċ) c of the directions, or of the partners where
+    /// `partners`, into its tenant; returns each c·ċ.
+    fn project(&mut self, partners: bool) -> Result<Vec<f64>> {
+        let (vector, n_det) = (self.at.vector, self.n.n_det);
+        let (from, to, n) = match partners {
+            true => (self.sets.partners.c, &mut self.p_u, self.n.n_p),
+            false => (self.sets.directions.c, &mut self.u, self.n.count),
+        };
+        let one = Block::whole(&[n_det]);
+        #[expect(clippy::disallowed_methods, reason = "a double a direction")]
+        let mut along = Vec::with_capacity(n);
+        for k in 0..n {
+            let cd = part(&from, k * n_det, n_det);
+            let ck = inner(self.gpu, self.n.ni, &vector, &cd, &mut self.dot, self.host)?;
+            let mut uk = part_mut(to, k * n_det, n_det);
+            self.gpu.stream().copy_device(&mut uk, &cd)?;
+            permute(self.gpu, -ck, (&vector, &one), 1.0, (&mut uk, &one))?;
+            along.push(ck);
+        }
+        Ok(along)
+    }
+
+    /// The partners' builders' tangent into `value` and `tangents`, handed
+    /// to the walk with their directions, one a direction in order; none
+    /// where no direction is partnered.
+    fn partner_tangents<'t>(
+        &mut self,
+        value: &mut PartMut<'_, f64>,
+        tangents: &'t mut PartMut<'_, f64>,
+    ) -> Result<Vec<Outputs<'t>>> {
+        let (at, partners, n) = (self.at, self.sets.partners, self.n);
+        if !n.partnered {
+            return Ok(Vec::new());
+        }
+        let built = builders_tangent(
+            self.gpu,
+            at.f,
+            (at.h_mo, at.b_mo),
+            at.strings,
+            &at.vector,
+            (partners.h, partners.b, part(&self.p_u, 0, n.n_p * n.n_det)),
+            (value, tangents),
+            self.host,
+            &mut self.work,
+        )?;
+        Ok(built.1)
+    }
+
+    /// E_corr's adjoint and its tangent along (ḣ, Ḃ, u) onto `fields`, the
+    /// second walk along direction k given partner k of `partners`;
+    /// returns the walk's energies and each direction's report.
+    fn adjoint<W, V, R>(
+        &mut self,
+        fields: &mut Fields<'_, '_>,
+        partners: &[Outputs<'_>],
+        walks: Walks<W, V>,
+    ) -> Result<(ClassEnergies, Vec<R>)>
+    where
+        W: FnOnce(&Built<'_>, Room<'_, '_, '_, '_, H>) -> Result<ClassEnergies>,
+        V: FnMut(Along<'_, '_>, Room<'_, '_, '_, '_, H>) -> Result<R>,
+    {
+        let (at, directions, n_det) = (self.at, self.sets.directions, self.n.n_det);
+        let len_y = self.n.count * n_det;
+        let Walks {
+            back,
+            second: mut hvp,
+        } = walks;
+        let u = &self.u;
+        let mut next = 0;
+        adjoint_tangent(
+            self.gpu,
+            at.f,
+            (at.h_mo, at.b_mo),
+            at.strings,
+            &at.vector,
+            (directions.h, directions.b, part(u, 0, len_y)),
+            (
+                |x: &Built<'_>,
+                 bars: &mut EnergyBars<'_>,
+                 lambda: (&mut PartMut<'_, f64>, usize),
+                 host: &mut Option<H>,
+                 scratch: &mut PartMut<'_, f64>| {
+                    back(
+                        x,
+                        Room {
+                            bars,
+                            lambda,
+                            host,
+                            scratch,
+                        },
+                    )
+                },
+                |x: &Built<'_>,
+                 dot: &Built<'_>,
+                 bars: &mut EnergyBars<'_>,
+                 lambda: (&mut PartMut<'_, f64>, usize),
+                 host: &mut Option<H>,
+                 scratch: &mut PartMut<'_, f64>| {
+                    let k = next;
+                    next += 1;
+                    let partner = partners.get(k).map(|p| &p.built);
+                    let u = part(u, k * n_det, n_det);
+                    hvp(
+                        Along { x, dot, partner, u },
+                        Room {
+                            bars,
+                            lambda,
+                            host,
+                            scratch,
+                        },
+                    )
+                },
+            ),
+            (
+                &mut self.value,
+                &mut self.tangents,
+                &mut self.bars,
+                &mut self.bar_dot,
+            ),
+            (&mut self.h_bar, &mut self.lambda, &mut self.y),
+            (&mut *fields.h, &mut *fields.lambda, &mut *fields.y),
+            self.host,
+            &mut self.work,
+        )
+    }
+
+    /// Φ's adjoint onto E_corr's, its tangent onto the product's, and X's
+    /// and A's tangents at the sums; returns Φ.
+    fn phi(
+        &mut self,
+        sigma: &mut Sigma<'_>,
+        fields: &mut Fields<'_, '_>,
+        work: &mut [f64],
+    ) -> Result<f64> {
+        let (gpu, at, n) = (self.gpu, self.at, self.n);
+        let (h_dot, b_dot) = (self.sets.directions.h, self.sets.directions.b);
+        let len_y = n.count * n.n_det;
+        let phi = zc::adjoint(
+            gpu,
+            at.f,
+            (at.h_mo, at.b_mo),
+            (&mut *sigma, at.strings),
+            (at.weights, at.vector),
+            at.z,
+            (
+                &mut self.h_bar,
+                &mut self.lambda,
+                &mut self.y,
+                &mut self.w_act,
+            ),
+            (&mut *self.host, &mut *work),
+            &mut self.work,
+        )?;
+        phi_tangent(
+            gpu,
+            at.f,
+            (at.h_mo, at.b_mo),
+            (sigma, at.strings),
+            at.vector,
+            at.z,
+            (b_dot, part(&self.u, 0, len_y)),
+            (&mut *fields.lambda, &mut *fields.y),
+            (&mut *self.host, &mut *work),
+            &mut self.work,
+        )?;
+        source_tangent(
+            gpu,
+            at.f,
+            (at.h_mo, at.b_mo),
+            (part(&self.h_bar, 0, n.m2), part(&self.lambda, 0, n.bq)),
+            (h_dot, b_dot),
+            (
+                part(&*fields.h, 0, n.count * n.m2),
+                part(&*fields.lambda, 0, n.count * n.bq),
+            ),
+            (&mut *fields.x, &mut *fields.a),
+        )?;
+        Ok(phi)
+    }
+
+    /// The sphere's terms: ẏ ← P ẏ − u (c·y) − c (u·y) − (c·ċ) P y, `along`
+    /// each direction's c·ċ.
+    fn sphere(&mut self, along: &[f64], yt: &mut PartMut<'_, f64>) -> Status {
+        let (gpu, vector, n_det, ni) = (self.gpu, self.at.vector, self.n.n_det, self.n.ni);
+        let one = Block::whole(&[n_det]);
+        let yv = part(&self.y, 0, n_det);
+        let cy = inner(gpu, ni, &vector, &yv, &mut self.dot, self.host)?;
+        for (k, &ck) in along.iter().enumerate() {
+            let uk = part(&self.u, k * n_det, n_det);
+            let uy = inner(gpu, ni, &uk, &yv, &mut self.dot, self.host)?;
+            let ydot = part(&*yt, k * n_det, n_det);
+            let c_ydot = inner(gpu, ni, &vector, &ydot, &mut self.dot, self.host)?;
+            let mut yk = part_mut(yt, k * n_det, n_det);
+            let c_scale = -c_ydot - uy + ck * cy;
+            permute(gpu, c_scale, (&vector, &one), 1.0, (&mut yk, &one))?;
+            permute(gpu, -cy, (&uk, &one), 1.0, (&mut yk, &one))?;
+            permute(gpu, -ck, (&yv, &one), 1.0, (&mut yk, &one))?;
+        }
+        Ok(())
+    }
 }
