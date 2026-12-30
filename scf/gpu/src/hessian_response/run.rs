@@ -3,18 +3,19 @@
 
 use std::fmt::Arguments;
 
-use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, Lease};
-use fb_core_gpu::device::{ForkStream, Part};
+use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{EriDims, EriManager, KeptExchange};
-use fb_integrals_host::pool::HostPool;
 use fb_recipes::pcg::FlexibleCounts;
 
-use super::{FirstDerivatives, ResponseHeap, ResponseSpans, columns};
-use crate::{GPU0, OrbitalHessian, Product};
+use super::{
+    Bases, FirstDerivatives, Guards, ResponseHeap, ResponseSpans, RunStacks, SolveInputs,
+    StackInputs, columns,
+};
+use crate::{GPU0, OrbitalHessian, Product, Stop};
 
 /// What the response part is run with: `[scf.response]`'s keys the body
 /// reads and `[eri] fp32_copy`, checked by the step's table.
@@ -35,6 +36,65 @@ pub struct Options {
     pub mo_store_product: bool,
     /// The origin the moments are taken about, bohr.
     pub origin: [f64; 3],
+}
+
+/// What [`run`] reads: the bases, the SCF's orbitals, `hessian_shell`'s
+/// store and the MO store.
+pub struct Inputs<'a, 's> {
+    /// The orbital basis, the aux basis and the host pool.
+    pub bases: Bases<'a>,
+    /// The SCF's C on gpu0, `n_ao²`, its first `n_occ` columns occupied.
+    pub c: Part<'a, f64>,
+    /// Its orbital energies.
+    pub eps: &'a [f64],
+    /// `hessian_shell`'s store of the metric's first derivatives.
+    pub metric_first: &'a [f64],
+    /// Where S^x, T^x and V^x come from.
+    pub derivatives: FirstDerivatives<'a>,
+    /// The MO store's blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)` where the
+    /// plan holds it.
+    pub mo: Option<(&'a [f64], &'a [f64], &'a [f64])>,
+    /// The kept pairs and each GPU's blocks of the kept exchange the
+    /// caller built from the MO store
+    /// ([`EriManager::kept_exchange_blocks`]), for the inner-outer solve.
+    ///
+    /// [`EriManager::kept_exchange_blocks`]: fb_integrals::df_eri::EriManager::kept_exchange_blocks
+    pub inner: Option<(KeptExchange, Vec<DeviceScratch<'s, f32>>)>,
+    /// The molecule's atoms.
+    pub n_atom: usize,
+    /// The frozen orbitals of U's frozen-active block.
+    pub frozen: usize,
+    /// The step, which the CPHF's errors name.
+    pub step: &'a str,
+}
+
+/// The caller's heap, which [`run`] fills.
+pub struct Outputs<'a> {
+    /// Its stacks, each kept stack empty where the plan keeps none.
+    pub heap: ResponseHeap<'a>,
+    /// The explicit orbital Hessian's triangle, built here and its
+    /// products taken where it is not empty.
+    pub store: &'a mut [f64],
+    /// The J/K weights of a pass of the batch's `3 s + m` densities,
+    /// filled here.
+    pub weights: &'a mut [f64],
+}
+
+/// What [`run`] counted.
+#[derive(Clone, Copy, Debug)]
+pub struct Counts {
+    /// The most sweeps a block's CPHF took.
+    pub sweeps: usize,
+    /// The most of them fp32.
+    pub fp32_sweeps: usize,
+    /// The J/K calls the run made.
+    pub passes: usize,
+    /// The products M's solves took
+    /// ([`System::products`](crate::System::products)).
+    pub products: usize,
+    /// What the inner-outer solves did, summed over the blocks (the most
+    /// outer sweeps a block); all zero without them.
+    pub flexible: FlexibleCounts,
 }
 
 /// The response part of the closed-shell DF-RHF Hessian (`docs/hessian.md`,
@@ -171,35 +231,19 @@ pub struct Options {
 /// share of B's rows in the derivative J/K and each J/K call
 /// (`docs/hessian.md`, "Every GPU"); the rest is gpu0's.
 ///
-/// **What it is handed.** `spans`, carved from `scratch` once; the
-/// fitted `manager` of the ERI's dimensions `dims`, the orbital basis
-/// and the aux basis, and the host `pool`; the SCF's C on gpu0, `n_ao²`,
-/// its first `n_occ` columns occupied, and its orbital energies `eps`;
-/// `hessian_shell`'s store of the metric's first derivatives
-/// `metric_first` and where S^x, T^x and V^x come from (`derivatives`);
-/// the MO store's blocks `(ij|Q)`, `(ai|Q)` and `(ab|Q)` where the plan
-/// holds it (`mo`); the molecule's `n_atom` atoms and the `frozen`
-/// orbitals of U's frozen-active block. The heap is the caller's: its
-/// stacks ([`ResponseHeap`], each kept stack empty where the plan keeps
-/// none), the explicit orbital Hessian's triangle `store`, built here and its products taken where it
-/// is not empty, and `weights`, filled with the J/K weights of a pass of
-/// the batch's `3 s + m` densities. `progress` is given each line of the
+/// **What it is handed.** `guards`, the fitted manager's among them;
+/// `spans`, carved from `scratch` once; what it reads ([`Inputs`]) and the
+/// caller's heap ([`Outputs`]). `progress` is given each line of the
 /// run's progress, as each run of atoms' stacks, the triangle and each
-/// block's CPHF land; `step` names the step in the CPHF's errors. The
-/// caller holds the manager's lock and every GPU's.
-///
-/// Returns the most sweeps a block's CPHF took, the most of them fp32,
-/// the J/K calls the run made, the products M's solves took
-/// ([`System::products`](crate::System::products)), and, given `inner`,
-/// what the inner-outer solves did, summed over the blocks (the most
-/// outer sweeps a block); all zero otherwise.
+/// block's CPHF land. The caller holds the manager's lock and every
+/// GPU's.
 ///
 /// [`EriManager::kept_exchange_blocks`]: fb_integrals::df_eri::EriManager::kept_exchange_blocks
 ///
 /// # Errors
 /// `InvalidConfig` where the products or the triangle are the MO
-/// store's and `mo` is `None`, and given `inner` where the products are
-/// not the MO store's; the manager's calls' and the copies'
+/// store's and `from.mo` is `None`, and given `from.inner` where the
+/// products are not the MO store's; the manager's calls' and the copies'
 /// failures; the CPHF's `MaxIterationsExceeded` after `max_iterations`
 /// sweeps of a block, and its `Divergence` for a direction with `p·Mp ≤
 /// 0`, worded as an unstable reference; [`ResponseTenants::solve`]'s
@@ -216,65 +260,55 @@ pub struct Options {
 /// [`EriManager::mo_occupied_product`]: fb_integrals::df_eri::EriManager::mo_occupied_product
 /// [`EriManager::mo_rotation_product`]: fb_integrals::df_eri::EriManager::mo_rotation_product
 /// [`EriManager::orbital_hessian_product`]: fb_integrals::df_eri::EriManager::orbital_hessian_product
-#[expect(
-    clippy::too_many_arguments,
-    reason = "what the three phases are handed, by the step's body outside this file group"
-)]
 pub fn run<'s>(
-    held: &mut Held<'_>,
-    side: &ForkStream,
-    (spans, scratch): (ResponseSpans, &'s Lease<'_>),
-    (manager, dims, basis, aux): (&EriManager, &EriDims, &BasisSet, &BasisSet),
-    pool: &HostPool,
-    (c, eps): (Part<'_, f64>, &[f64]),
-    (metric_first, derivatives): (&[f64], FirstDerivatives<'_>),
-    mo: Option<(&[f64], &[f64], &[f64])>,
-    inner: Option<(KeptExchange, Vec<DeviceScratch<'s, f32>>)>,
-    (n_atom, frozen): (usize, usize),
-    (step, options): (&str, &Options),
-    (heap, store, weights): (ResponseHeap<'_>, &mut [f64], &mut [f64]),
+    mut guards: Guards<'_, '_>,
+    spans: ResponseSpans,
+    scratch: &'s Lease<'_>,
+    from: Inputs<'_, 's>,
+    to: Outputs<'_>,
+    options: &Options,
     mut progress: impl FnMut(Arguments<'_>),
-) -> Result<(usize, usize, usize, usize, FlexibleCounts)> {
+) -> Result<Counts> {
+    let (manager, dims, bases) = (guards.manager, guards.dims, from.bases);
+    let (c, eps, mo, n_atom) = (from.c, from.eps, from.mo, from.n_atom);
+    let Outputs {
+        mut heap,
+        store,
+        weights,
+    } = to;
     // The run's constants: M¹, gathered from hessian_shell's store, ε_o
     // tiled and E, then the CPHF's diagonal.
     let constants = scope!("constants");
-    let mut t = spans.carve(scratch, held.gpu(GPU0), eps, (aux, metric_first, pool))?;
+    let gathered = (bases.aux, from.metric_first, bases.pool);
+    let mut t = spans.carve(scratch, guards.held.gpu(GPU0), eps, gathered)?;
     drop(constants);
-    t.inner = inner;
+    t.inner = from.inner;
     let (n, o) = (t.n, t.o);
     OrbitalHessian::weights(weights, 3 * t.atoms + columns(t.highest));
-    let ResponseHeap {
-        s_po,
-        f_po,
-        g_po,
-        b,
-        u,
-        stationary,
-        residuals,
-        moment_response,
-        polarizability,
-        whole: [s_whole, f_whole, g_whole],
-        frozen_active,
-        field,
-        first_order: [s_first, f_first],
-    } = heap;
 
     // 1. S_po and F_po, a run of atoms at a time, inside the one
     // derivative J/K; past the host cap the store holds M¹ alone, and
     // each run's S^x, T^x and V^x are built.
     let phase = scope!(info, "derivative J/K");
+    let [s_whole, f_whole, _] = &mut heap.whole;
+    let [s_first, f_first] = &mut heap.first_order;
     t.stacks(
-        held,
-        side,
-        (manager, dims, scratch),
-        (basis, aux, pool),
-        derivatives,
-        (c, n_atom),
-        (&mut *s_po, &mut *f_po),
-        [
-            [&mut *s_whole, &mut *f_whole],
-            [&mut *s_first, &mut *f_first],
-        ],
+        guards.reborrow(),
+        StackInputs {
+            scratch,
+            bases,
+            derivatives: from.derivatives,
+            c,
+            n_atom,
+        },
+        RunStacks {
+            s_po: &mut *heap.s_po,
+            f_po: &mut *heap.f_po,
+            carried: [
+                [&mut **s_whole, &mut **f_whole],
+                [&mut **s_first, &mut **f_first],
+            ],
+        },
         |atoms| {
             progress(format_args!(
                 "derivative J/K of atoms {}..{} of {} done",
@@ -287,10 +321,10 @@ pub fn run<'s>(
     // 2 and 3, the moments' right-hand sides once, then a batch at a
     // time: G and B, then the CPHF a block at a time.
     let phase = scope!(info, "response");
-    let [u_field, mu_field, g_field] = field;
-    t.moments(held, side, (basis, pool), (c, options.origin), mu_field)?;
+    let mu_field = &mut *heap.field[1];
+    t.moments(guards.reborrow(), bases, c, options.origin, mu_field)?;
     let blocks = || mo.ok_or_else(|| Error::config("the plan does not hold the MO store"));
-    let triangle = match orbital_hessian(held, manager, dims, o, n - o, mo, store)? {
+    let triangle = match orbital_hessian(guards.held, manager, dims, o, n - o, mo, store)? {
         Some(width) => {
             progress(format_args!(
                 "explicit orbital Hessian of {} bytes built at aux batches of {width} rows",
@@ -303,46 +337,40 @@ pub fn run<'s>(
     // The CPHF's products and G(D_S^x) from the MO store, with
     // `[scf.response] mo_store_product`.
     let mo_blocks = options.mo_store_product.then(blocks).transpose()?;
-    let product = source(triangle, mo_blocks);
     let passes = manager.passes();
-    let stop = (options.tolerance, options.max_iterations, options.fp32);
-    let heap = ResponseHeap {
-        s_po,
-        f_po,
-        g_po,
-        b,
-        u,
-        stationary,
-        residuals,
-        moment_response,
-        polarizability,
-        whole: [s_whole, f_whole, g_whole],
-        frozen_active,
-        field: [u_field, mu_field, g_field],
-        first_order: [s_first, f_first],
-    };
-    let (sweeps, fp32_sweeps, products) = t.solve(
-        held,
-        side,
-        (manager, dims, basis),
-        product,
-        mo_blocks.map(|(oo, vo, _)| (oo, vo)),
-        (c, eps, weights),
-        (n_atom, frozen),
-        (step, stop),
-        heap,
-        |coordinates, sweeps, fp32_sweeps| {
-            progress(format_args!(
-                "CPHF of coordinates {}..{} of {} in {sweeps} sweeps ({fp32_sweeps} fp32)",
-                coordinates.start,
-                coordinates.end,
-                3 * n_atom,
-            ));
+    let on = SolveInputs {
+        basis: bases.basis,
+        product: source(triangle, mo_blocks),
+        mo_blocks: mo_blocks.map(|(oo, vo, _)| (oo, vo)),
+        c,
+        eps,
+        weights,
+        n_atom,
+        frozen: from.frozen,
+        stop: Stop {
+            step: from.step,
+            tolerance: options.tolerance,
+            max_iterations: options.max_iterations,
+            fp32: options.fp32,
         },
-    )?;
+    };
+    let solved = t.solve(guards, on, heap, |coordinates, sweeps, fp32_sweeps| {
+        progress(format_args!(
+            "CPHF of coordinates {}..{} of {} in {sweeps} sweeps ({fp32_sweeps} fp32)",
+            coordinates.start,
+            coordinates.end,
+            3 * n_atom,
+        ));
+    })?;
     let passes = manager.passes() - passes;
     drop(phase);
-    Ok((sweeps, fp32_sweeps, passes, products, t.flexible))
+    Ok(Counts {
+        sweeps: solved.sweeps,
+        fp32_sweeps: solved.fp32_sweeps,
+        passes,
+        products: solved.products,
+        flexible: t.flexible,
+    })
 }
 
 /// The explicit orbital Hessian's triangle built into `store`, once before

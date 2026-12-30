@@ -67,8 +67,8 @@ mod solve;
 
 pub use layout::{ResponseSpans, ResponseTenants};
 pub use products::{ProductSpans, ProductStacks};
-pub use run::{Options, run};
-pub use solve::ResponseHeap;
+pub use run::{Counts, Inputs, Options, Outputs, run};
+pub use solve::{ResponseHeap, SolveInputs, Solved};
 
 /// The dipole's right-hand sides, one a Cartesian component, the first
 /// of the moments' columns ([`columns`]).
@@ -101,6 +101,44 @@ pub struct Guards<'a, 'h> {
     pub manager: &'a EriManager,
     /// The fit's extents.
     pub dims: &'a EriDims,
+}
+
+impl<'h> Guards<'_, 'h> {
+    /// These guards for one phase, the caller's again on its return.
+    pub fn reborrow(&mut self) -> Guards<'_, 'h> {
+        Guards {
+            held: self.held,
+            side: self.side,
+            manager: self.manager,
+            dims: self.dims,
+        }
+    }
+}
+
+/// The bases of a run and the host pool its integrals are built on.
+#[derive(Clone, Copy)]
+pub struct Bases<'a> {
+    /// The orbital basis.
+    pub basis: &'a BasisSet,
+    /// The fitting basis.
+    pub aux: &'a BasisSet,
+    /// The host pool.
+    pub pool: &'a HostPool,
+}
+
+/// What [`ResponseTenants::stacks`] reads beside the tenants:
+/// [`Sources`]' fields of the same names.
+pub struct StackInputs<'a> {
+    /// The derivative J/K's scratch.
+    pub scratch: &'a Lease<'a>,
+    /// The bases and the host pool.
+    pub bases: Bases<'a>,
+    /// Where each run's S^x, T^x and V^x come from.
+    pub derivatives: FirstDerivatives<'a>,
+    /// The SCF's C on gpu0, `n_ao²`.
+    pub c: Part<'a, f64>,
+    /// The atoms of the molecule.
+    pub n_atom: usize,
 }
 
 /// A batch's device blocks, the tenants' ([`ResponseTenants`]).
@@ -219,51 +257,33 @@ impl ResponseTenants<'_> {
     /// MO blocks, the CPHF's half-transformed block and sums, and the
     /// staging, at the layout's atoms a run.
     ///
-    /// `bases` is the orbital basis, the fitting basis and the host pool,
-    /// `stacks` S_po and F_po on the host, and the rest [`Guards`]',
-    /// [`Sources`]' and [`RunStacks`]' of the same names.
+    /// `progress` is [`mo_stacks`]'.
     ///
     /// # Errors
     /// [`mo_stacks`]'.
     ///
     /// # Panics
     /// [`mo_stacks`]'.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     pub fn stacks(
         &mut self,
-        held: &mut Held<'_>,
-        side: &ForkStream,
-        (manager, dims, scratch): (&EriManager, &EriDims, &Lease<'_>),
-        bases: (&BasisSet, &BasisSet, &HostPool),
-        derivatives: FirstDerivatives<'_>,
-        (c, n_atom): (Part<'_, f64>, usize),
-        stacks: (&mut [f64], &mut [f64]),
-        carried: [[&mut [f64]; 2]; 2],
+        guards: Guards<'_, '_>,
+        from: StackInputs<'_>,
+        to: RunStacks<'_>,
         progress: impl FnMut(Range<usize>),
     ) -> Status {
-        let q = dims.n_aux;
-        let (basis, aux, pool) = bases;
-        let (s_po, f_po) = stacks;
+        let q = guards.dims.n_aux;
         mo_stacks(
-            Guards {
-                held,
-                side,
-                manager,
-                dims,
-            },
+            guards,
             Sources {
-                scratch,
-                basis,
-                aux,
-                pool,
-                derivatives,
-                c,
+                scratch: from.scratch,
+                basis: from.bases.basis,
+                aux: from.bases.aux,
+                pool: from.bases.pool,
+                derivatives: from.derivatives,
+                c: from.c,
                 o: self.o,
                 m1: part(&self.m1, 0, 3 * q * q),
-                n_atom,
+                n_atom: from.n_atom,
                 atoms: self.atoms,
             },
             Blocks {
@@ -280,11 +300,7 @@ impl ResponseTenants<'_> {
                 ao: &mut self.stage,
                 mo: &mut self.stage_mo,
             },
-            RunStacks {
-                s_po,
-                f_po,
-                carried,
-            },
+            to,
             progress,
         )
     }
