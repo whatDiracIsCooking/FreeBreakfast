@@ -136,6 +136,7 @@ use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, Density, EriManager, JkSum};
 use fb_integrals_host::df_gradient::{
     one_electron_terms, sum as df_gradient_sum, two_electron_term,
 };
+use fb_mp2::df_gradient::{self, Stores, Terms};
 use fb_mp2::lagrangian::{self, Integrals};
 use fb_mp2::relaxation::{self, Counts, Densities, Projections, Unrelaxed, Work};
 use fb_mp2::{
@@ -245,7 +246,7 @@ fn tenants(s: &Shared) -> Tenants {
 
 /// The gradient's three-center term's tenants at the system's dimensions.
 fn gradient_tenants(s: &Shared) -> DfGradient {
-    DfGradient::new(&s.dims, (s.basis.natoms() as usize, s.dims.n_ao), false)
+    DfGradient::new(&s.dims, s.basis.natoms() as usize, s.dims.n_ao, false)
 }
 
 /// What the probe leaves: its gpu0 buffers, then every host result.
@@ -714,14 +715,34 @@ impl Step<Run> for Probe {
                 held,
                 scratch,
                 Self::NAME,
-                (manager, &s.dims, &s.basis, &s.aux),
-                (frozen, o),
-                (&out.c, &out.d_device, &d),
-                (&out.gamma, &p_mo, &out.p_ao),
-                [store, partner, d_vec, d_rel_vec],
-                [&mut out.three_center, &mut out.w],
-                None,
-                None,
+                &df_gradient::Sources {
+                    eri: Integrals {
+                        manager,
+                        dims: &s.dims,
+                        basis: &s.basis,
+                    },
+                    aux: &s.aux,
+                    frozen,
+                    o,
+                    c: &out.c,
+                    d: &out.d_device,
+                    d_host: &d,
+                    gamma: &out.gamma,
+                    p_mo: &p_mo,
+                    p_ao: &out.p_ao,
+                },
+                Stores {
+                    store,
+                    partner,
+                    d: d_vec,
+                    d_rel: d_rel_vec,
+                    kept: None,
+                },
+                Terms {
+                    three_center: &mut out.three_center,
+                    w: &mut out.w,
+                    exchange: None,
+                },
             )?;
         }
         Ok(())
@@ -785,7 +806,7 @@ fn ran(name: &str, devices: usize, grant: Option<usize>, gradient: bool) -> Plan
     ]
     .into_iter()
     // And the gradient's calls', where the probe makes them.
-    .chain(gradient.then(|| DfGradient::least(&system.dims, &system.aux, (n, o), devices)))
+    .chain(gradient.then(|| DfGradient::least(&system.dims, &system.aux, n, o, devices)))
     .fold((0, 0), |l, x| (l.0.max(x.0), l.1.max(x.1)));
     let shared = Shared {
         system,

@@ -16,6 +16,8 @@ use fb_core_gpu::budget::{Budget, Kind, Layout, Lease, Span};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::EriManager;
+use fb_mp2::df_gradient::{self, Exchange, Sources, Stores};
+use fb_mp2::lagrangian::Integrals;
 use serde_json::json;
 
 use super::{Mp2DensityStep, Mp2ResponseStep, fit_least, orbitals_of, refuse_beside_terms};
@@ -93,7 +95,7 @@ impl Step<MainBus> for DfGradient<Mp2> {
     fn demands(shared: &Shared, gpus: usize, on: &mut Demands<'_, MainBus, Self>) {
         let d = &shared.dims;
         if let (Some(_), Some(aux)) = (orbitals(&shared.config, d), &shared.aux) {
-            let (device, pinned) = fb_mp2::DfGradient::least(&d.eri, aux, (d.n_ao, d.n_beta), gpus);
+            let (device, pinned) = fb_mp2::DfGradient::least(&d.eri, aux, d.n_ao, d.n_beta, gpus);
             on.bytes(EriStep, device, pinned);
         }
     }
@@ -170,7 +172,7 @@ impl Step<MainBus> for DfGradient<Mp2> {
                 )));
             }
         };
-        let t = fb_mp2::DfGradient::new(&dims.eri, (dims.n_atom, n), hessian);
+        let t = fb_mp2::DfGradient::new(&dims.eri, dims.n_atom, n, hessian);
         for gpu in 0..budget.gpus() {
             let (device, mut pinned) = t.bytes(gpu);
             if gpu == GPU0 && hessian {
@@ -228,8 +230,11 @@ impl Step<MainBus> for DfGradient<Mp2> {
         let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
         let (scf, response) = (view.read(ScfStep), view.read(Mp2ResponseStep));
         let manager = view.read(EriStep);
-        let exchange = out.exchange.as_mut().map(|(g, w)| [&mut g[..], &mut w[..]]);
-        let t = fb_mp2::DfGradient::new(&dims.eri, (dims.n_atom, n), out.barred.is_some());
+        let exchange = out.exchange.as_mut().map(|(g, w)| Exchange {
+            three_center: &mut g[..],
+            w: &mut w[..],
+        });
+        let t = fb_mp2::DfGradient::new(&dims.eri, dims.n_atom, n, out.barred.is_some());
         let h_prime = staging(&t, n).1;
         let (kept, barred) = match out.barred.as_mut() {
             Some(([right, density], fit)) => (Some(right), Some((density, fit))),
@@ -239,23 +244,34 @@ impl Step<MainBus> for DfGradient<Mp2> {
             held,
             scratch,
             Self::NAME,
-            (manager.fitted()?, &dims.eri, &shared.basis, aux),
-            (frozen, o),
-            (scf.c_device(), scf.d_device(), scf.d()),
-            (
-                view.read(Mp2DensityStep).gamma(),
-                response.p_mo(),
-                response.p_ao(),
-            ),
-            [
-                &mut out.store[..],
-                &mut out.partner[..],
-                &mut out.d[..],
-                &mut out.d_rel[..],
-            ],
-            [&mut out.three_center[..], &mut out.w[..]],
-            exchange,
-            kept,
+            &Sources {
+                eri: Integrals {
+                    manager: manager.fitted()?,
+                    dims: &dims.eri,
+                    basis: &shared.basis,
+                },
+                aux,
+                frozen,
+                o,
+                c: scf.c_device(),
+                d: scf.d_device(),
+                d_host: scf.d(),
+                gamma: view.read(Mp2DensityStep).gamma(),
+                p_mo: response.p_mo(),
+                p_ao: response.p_ao(),
+            },
+            Stores {
+                store: &mut out.store[..],
+                partner: &mut out.partner[..],
+                d: &mut out.d[..],
+                d_rel: &mut out.d_rel[..],
+                kept,
+            },
+            df_gradient::Terms {
+                three_center: &mut out.three_center[..],
+                w: &mut out.w[..],
+                exchange,
+            },
         )?;
         out.width = w;
         if let Some((density, fit)) = barred {
