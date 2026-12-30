@@ -33,6 +33,34 @@ pub(super) struct Totals {
 }
 
 impl Totals {
+    /// The sums at zero before the walk, of `k` seeds and `nbra` bras: an
+    /// own walk's orbital energies' bars a seed, a fixed walk's the held
+    /// set's.
+    #[expect(
+        clippy::disallowed_macros,
+        reason = "the couplings and the orbital energies' bars"
+    )]
+    pub(super) fn start<B>(counts: &Counts, nbra: usize, k: usize, held: Option<&Held<B>>) -> Self {
+        let terms = 1 + nbra;
+        let (core_bars, virt_bars) = match held {
+            None => (
+                vec![vec![0.0; counts.core]; k],
+                vec![vec![0.0; counts.virt]; k],
+            ),
+            Some(h) => (vec![h.core_bar.clone()], vec![h.virt_bar.clone()]),
+        };
+        Self {
+            energy: 0.0,
+            poles: Poles::new(),
+            shared_couplings: vec![0.0; nbra],
+            core_terms: vec![0.0; terms * counts.core],
+            virt_terms: vec![0.0; terms * counts.virt],
+            couplings: vec![vec![0.0; nbra]; k],
+            core_bars,
+            virt_bars,
+        }
+    }
+
     /// Srsi's sums on the card, `sums`, down once: the ket's then each
     /// bra's core and virtual bars' terms, then each bra's coupling.
     #[track_caller]
@@ -175,4 +203,28 @@ where
         false => Vec::new(),
     };
     Ok((basis, region, sigma))
+}
+
+/// Srsi's λ and orbital energies up onto their tenants at the region's
+/// tail, where its finish and terms read them on the card, and its
+/// terms' running sums zeroed.
+#[track_caller]
+pub(super) fn srsi_tail<H, I>(
+    walk: &mut Walk<'_, '_, H, I>,
+    solved: &Solved,
+    lambda_d: &mut impl DeviceSliceMut<f64>,
+    ec_d: &mut impl DeviceSliceMut<f64>,
+    ev_d: &mut impl DeviceSliceMut<f64>,
+    sums: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let inputs = walk.inputs;
+    walk.put(lambda_d, solved.lambda.iter().copied())?;
+    walk.put(ec_d, inputs.e_core.iter().copied())?;
+    walk.put(ev_d, inputs.e_virt.iter().copied())?;
+    walk.gpu.stream().zero(sums)?;
+    Ok(())
 }

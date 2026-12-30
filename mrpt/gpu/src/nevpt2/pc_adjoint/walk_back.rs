@@ -43,6 +43,7 @@
 mod bars;
 mod bras;
 mod checks;
+mod solve;
 mod totals;
 
 use std::ops::DerefMut;
@@ -59,9 +60,9 @@ use fb_recipes::einsum::{Block, permute};
 use self::bars::{After, Scratch, SeedBars};
 use self::bras::BrasT;
 use self::checks::{batch_plan, refuse_held, refuse_walk};
-use self::totals::{Totals, held_sums, kept_span, report_sums};
+use self::solve::{FixedT, held_solve, keep_matrices, lend_rows, report_solve, u_onto};
+use self::totals::{Totals, held_sums, kept_span, report_sums, srsi_tail};
 use super::held::{Held, HeldField, Report, Rows, matrices_len, transition_matrices_len};
-use super::matrices::rebuilt;
 use super::one_class::{Ket, build, none};
 use super::plan::swapped;
 use super::terms::{Terms, deltas, up};
@@ -71,8 +72,7 @@ use crate::class::{
 use crate::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
 use crate::intermediates::{Intermediate, einsum};
 use crate::nevpt2::pc::{
-    ClassEnergy, Poles, Solved, Walk, dispatch, finish, h1e_v_dims, matrices, transition_matrices,
-    u_at,
+    ClassEnergy, Walk, dispatch, finish, h1e_v_dims, matrices, transition_matrices,
 };
 use crate::nevpt2::sc_adjoint::{EnergyBars, offsets};
 
@@ -201,7 +201,6 @@ where
         host_info,
     };
     let mut seen = Held::empty();
-    let d2 = d * d;
     let solved = match &fixed {
         None => {
             // U stays on the device, read into the report from its
@@ -217,96 +216,45 @@ where
                 false,
                 info,
             )?;
-            // The solve's S, K and S₁, V and σ, where `solve_class` left
-            // them in its region: S and K symmetrized at 0 and d², V at
-            // 2d², σ at 7d², S₁ at 7d² + 3d.
             if let Some(keep) = keep.as_deref_mut() {
-                let on = gpu.stream();
-                let s1_at = 7 * d2 + 3 * d;
-                for (to, from, len) in [(0, 0, d2), (d2, d2, d2), (2 * d2, s1_at, d * n1)] {
-                    let mut to = part_mut(keep, to, len);
-                    on.copy_device(&mut to, &part(&region, from, len))?;
-                }
+                keep_matrices(gpu, keep, &region, d, n1)?;
             }
             if report {
-                seen.v = walk.read(&part(&region, 2 * d2, d2), |x| rep.hold("V", x))??;
-                seen.sigma = walk.read(&part(&region, 7 * d2, d), <[f64]>::to_vec)?;
+                report_solve(&mut walk, &rep, &region, d, &mut seen)?;
             }
             solved
         }
-        Some((h, _)) => {
-            let m = h.lambda.len();
-            let dropped = d - m;
-            let s_max = h.sigma[d - 1];
-            Solved {
-                lambda: h.lambda.clone(),
-                dropped,
-                cut: if dropped > 0 {
-                    h.sigma[dropped - 1] / s_max
-                } else {
-                    0.0
-                },
-                kept: h.sigma[dropped] / s_max,
-                u: Vec::new(),
-            }
-        }
+        Some((h, _)) => held_solve(h, d),
     };
     let m = solved.lambda.len();
     let mi = dispatch(class, m)?;
     let mut u = part_mut(&mut u, 0, d * m);
-    match &fixed {
-        Some((h, _)) => h.u.onto(gpu, walk.host, &mut u)?,
-        None => gpu
-            .stream()
-            .copy_device(&mut u, &part(&region, u_at(d), d * m))?,
-    }
+    let held_set = fixed.as_ref().map(|(h, _)| *h);
+    u_onto(gpu, held_set, walk.host, &mut u, &region, d, m)?;
     let u = part(&u, 0, d * m);
     if report && fixed.is_none() {
         seen.u = walk.read(&u, |x| rep.hold("U", x))??;
     }
-    // A fixed walk's T = S U and t1 = S₁ᵀ U over the held matrices, or
-    // its own inputs' (the module's "The fixed walk").
     if let Some((_, mats)) = &fixed {
-        let (mut s_own, mut rest) = split_at_mut(&mut region, d2);
-        let (mut k_own, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut s1_own, mut rest) = split_at_mut(&mut rest, d * n1);
-        let (mut raw_s, mut rest) = split_at_mut(&mut rest, d2);
-        let (mut raw_k, mut work) = split_at_mut(&mut rest, d2);
-        let (s, s1) = if let Some(x) = mats {
-            (part(x, 0, d2), part(x, 2 * d2, d * n1))
-        } else {
-            rebuilt(
-                &walk,
-                class,
-                &get,
-                (&mut s_own, &mut k_own, &mut s1_own),
-                (&mut raw_s, &mut raw_k),
-                &mut work,
-            )?;
-            (part(&s_own, 0, d2), part(&s1_own, 0, d * n1))
-        };
-        let mut t = part_mut(&mut t, 0, d * m);
-        gpu.gemm(OP_T, OP_N, mi, di, di, 1.0, &u, di, &s, di, 0.0, &mut t, mi)?;
-        if n1 > 0 {
-            let n1i = dispatch(class, n1)?;
-            let mut t1 = part_mut(&mut t1, 0, n1 * m);
-            gpu.gemm(
-                OP_T, OP_T, mi, n1i, di, 1.0, &u, di, &s1, n1i, 0.0, &mut t1, mi,
-            )?;
+        FixedT {
+            class,
+            get: &get,
+            mats: mats.as_ref(),
+            u,
+            d,
+            n1,
+            m,
+            di,
+            mi,
         }
+        .form_fixed(&walk, &mut t, &mut t1, &mut region)?;
     }
     let rows_all = tuples(class, counts, extent) * m;
     let sh_all = shares(class);
     if report {
-        seen.y = rep.lend("y", sh_all * rows_all)?;
-        seen.ys = rep.lend("the bras' y", nbra * rows_all)?;
-        seen.delta = rep.lend("Δ", tuples(class, counts, extent))?;
-        // A fixed walk ran at the held set's ȳ: its report leaves them
-        // empty, not a row-long copy.
-        if fixed.is_none() {
-            seen.y_bar = rep.lend("ȳ", sh_all * rows_all)?;
-            seen.ys_bar = rep.lend("the bras' ȳ", nbra * rows_all)?;
-        }
+        let count = tuples(class, counts, extent);
+        let own = fixed.is_none();
+        lend_rows(&rep, sh_all, nbra, rows_all, count, own, &mut seen)?;
     }
     let on = gpu.stream();
     on.zero(&mut made_bar)?;
@@ -373,23 +321,8 @@ where
     let weights: Vec<Vec<f64>> = (0..k)
         .map(|s| ket.bras.iter().map(|b| b.weights[s]).collect())
         .collect();
-    let mut energy = 0.0;
-    let couplings = vec![vec![0.0; nbra]; k];
-    // An own walk's seed-free sums (the module's "PC-QD"): the bras'
-    // couplings, and the orbital energies' bars a term at a time, the
-    // ket's own then each bra's, each seed's their sum at its weights.
     let terms = 1 + nbra;
-    let mut shared_couplings = vec![0.0; nbra];
-    let mut core_terms = vec![0.0; terms * nc];
-    let mut virt_terms = vec![0.0; terms * counts.virt];
-    let mut poles = Poles::new();
-    let (core_bars, virt_bars) = match &fixed {
-        None => (
-            vec![vec![0.0; counts.core]; k],
-            vec![vec![0.0; counts.virt]; k],
-        ),
-        Some((h, _)) => (vec![h.core_bar.clone()], vec![h.virt_bar.clone()]),
-    };
+    let mut totals = Totals::start(counts, nbra, k, held_set);
     let slabs_len = |nb: usize| -> usize {
         walked(class)
             .iter()
@@ -410,10 +343,14 @@ where
     let (mut ec_d, mut rest) = split_at_mut(&mut rest, if on_card { nc } else { 0 });
     let (mut ev_d, mut sums) = split_at_mut(&mut rest, if on_card { nv } else { 0 });
     if on_card {
-        walk.put(&mut lambda_d, solved.lambda.iter().copied())?;
-        walk.put(&mut ec_d, inputs.e_core.iter().copied())?;
-        walk.put(&mut ev_d, inputs.e_virt.iter().copied())?;
-        on.zero(&mut sums)?;
+        srsi_tail(
+            &mut walk,
+            &solved,
+            &mut lambda_d,
+            &mut ec_d,
+            &mut ev_d,
+            &mut sums,
+        )?;
     }
     let (lambda_d, ec_d, ev_d) = (
         part(&lambda_d, 0, lambda_d.len()),
@@ -524,8 +461,8 @@ where
             )?;
             end = turn_read!(on.download(end, &part(&fields, 0, srsi::FINISH_FIELDS))?)?;
             let f = &end[..srsi::FINISH_FIELDS];
-            energy -= f[0];
-            poles.merge((f[3], f[4]), (f[5], f[6]), f[7]);
+            totals.energy -= f[0];
+            totals.poles.merge((f[3], f[4]), (f[5], f[6]), f[7]);
         }
         if !on_card || report || batched.is_some() {
             if nbra > 0 {
@@ -553,9 +490,9 @@ where
                 (b0, b1),
                 yh,
                 &solved.lambda,
-                &mut energy,
+                &mut totals.energy,
                 None,
-                &mut poles,
+                &mut totals.poles,
             );
         }
         // The batch's rows in the whole extent's, share by share.
@@ -611,9 +548,9 @@ where
                 q: q_h,
                 w: w_h,
                 ys: ysh,
-                couplings: &mut shared_couplings,
-                core_bar: &mut core_terms,
-                virt_bar: &mut virt_terms,
+                couplings: &mut totals.shared_couplings,
+                core_bar: &mut totals.core_terms,
+                virt_bar: &mut totals.virt_terms,
             }
             .walk(
                 counts,
@@ -854,16 +791,6 @@ where
         }
         b0 = b1;
     }
-    let mut totals = Totals {
-        energy,
-        poles,
-        shared_couplings,
-        core_terms,
-        virt_terms,
-        couplings,
-        core_bars,
-        virt_bars,
-    };
     if on_card && fixed.is_none() {
         totals.down(&mut walk, &sums, nbra)?;
     }
