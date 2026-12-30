@@ -40,15 +40,16 @@
 use contracts::requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::Layout;
+use fb_core_gpu::budget::{Layout, PinnedScratch};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, Pending, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
 use super::{
-    Davidson, Eigensolver, GPU0, LEFT, OP_N, OP_T, Preconditioner, Start, corrections, new_block,
+    Davidson, Directions, Eigensolver, Ends, GPU0, OP_N, OP_T, Preconditioner, Problem, Start,
+    Turn, new_block,
 };
 use crate::pcg::dots;
 use crate::{
@@ -131,7 +132,7 @@ impl Davidson {
     }
 }
 
-impl Eigensolver<'_> {
+impl<'a> Eigensolver<'a> {
     /// The lowest `values.len()` real eigenvalues of a nonsymmetric
     /// operator, by real part, and their right vectors: the eigenvalues
     /// into `values`, each pair's residual norm `‖A x − θ x‖` into
@@ -180,9 +181,8 @@ impl Eigensolver<'_> {
     #[debug_requires(self.hessenberg.is_some(), "the layout is Davidson::nonsymmetric's")]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the problem, its start, its stop, its results and its operator"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the iteration, turn for turn")]
     pub fn solve_nonsymmetric<'p>(
         &mut self,
         held: &mut Held<'_>,
@@ -194,35 +194,114 @@ impl Eigensolver<'_> {
         vectors: &mut impl DeviceSliceMut<f64>,
         mut op: impl FnMut(&mut Held<'_>, &Part<'_, f64>, &mut PartMut<'_, f64>) -> Status,
     ) -> Result<usize> {
-        let Eigensolver {
-            n,
-            k: layout_k,
-            subspace,
-            v,
-            av,
-            ax,
-            w,
-            t,
-            projection,
-            g,
-            y,
-            scalars,
-            z,
-            one,
-            vendor: _,
-            hessenberg,
-            shift,
-            h_shift: home_shift,
-            h: home,
-            h_z: home_z,
-            h_info: home_info,
-            h_one: home_one,
-            projected: _,
-            m: kept_m,
-        } = self;
-        let (n, s, want, lk) = (*n, *subspace, values.len(), *layout_k);
-        let diagonal = diagonal.into();
-        let (work, flag) = hessenberg
+        let problem = Problem {
+            step,
+            diagonal: diagonal.into(),
+            tolerance,
+            max_iterations,
+            below: f64::NEG_INFINITY,
+            want: values.len(),
+        };
+        let mut ends = self.take_ends(true);
+        let mut turn = Turn::new(self.k, true);
+        // The 1.0 and the start, as the symmetric solve's.
+        self.upload_one(&*held.gpu(GPU0))?;
+        ends = self.start_block(held, &problem, start, &mut turn, ends, &mut op)?;
+        loop {
+            let gpu = &*held.gpu(GPU0);
+            let Ends { scalars, z, info } = ends;
+            let staged = self.solve_projected(gpu, &mut turn, z)?;
+            self.ritz_pairs_nonsymmetric(gpu, &turn, problem.diagonal, vectors)?;
+            ends = self.read_pairs_nonsymmetric(gpu, &problem, &mut turn, staged, scalars, info)?;
+            turn.report(&problem, values, residuals);
+            if turn.open == 0 {
+                self.home(ends);
+                return turn.real(&problem);
+            }
+            if turn.iterations == max_iterations {
+                self.home(ends);
+                return Err(turn.exhausted(&problem, residuals));
+            }
+            // 2'. The shifted preconditioner's corrections at the real
+            // parts, in a turn of their own, as the symmetric solve's.
+            if let Preconditioner::Shifted(d, floor) = problem.diagonal {
+                ends.scalars = self.shifted_corrections(gpu, &mut turn, d, floor, ends.scalars)?;
+            }
+            // 3. The new block, as the symmetric solve's; YᵀY kept before
+            // a residual turn reuses the read's host end.
+            turn.read_ritz(&ends.scalars);
+            ends = self.next_block(gpu, tolerance, &mut turn, ends)?;
+            if turn.m + turn.kept > self.subspace {
+                self.collapse_to_ritz(gpu, tolerance, &mut turn, &*vectors, &mut ends.z)?;
+            }
+            (turn.c, turn.b) = (turn.candidates.len(), turn.kept.min(self.subspace - turn.m));
+            if turn.b == 0 {
+                self.home(ends);
+                return Err(turn.stagnated(&problem));
+            }
+            if turn.m + turn.b < turn.k {
+                self.home(ends);
+                return Err(turn.short(&problem));
+            }
+            self.gather(gpu, &turn)?;
+            let (n, c) = (self.n, turn.c);
+            op(
+                held,
+                &part(&self.t, 0, n * c),
+                &mut part_mut(&mut self.ax, 0, n * c),
+            )?;
+        }
+    }
+
+    /// Step 1: Z (and C) up, V and AV collapsed by C, the new block
+    /// appended, then `G = Vᵀ AV` and its k eigenpairs of least real part
+    /// by the kernel, on gpu0; the upload, open.
+    ///
+    /// # Panics
+    /// If the layout is not the nonsymmetric one (the solve's contract).
+    fn solve_projected<'g>(
+        &mut self,
+        gpu: &'g GpuResources,
+        turn: &mut Turn,
+        h_z: PinnedScratch<'a, f64>,
+    ) -> Result<Pending<'g, PinnedScratch<'a, f64>>> {
+        let (n, k) = (self.n, turn.k);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Davidson::nonsymmetric's contracts: each is at most the subspace"
+        )]
+        let (ni, ki, mi) = (n as i32, k as i32, (turn.m + turn.b) as i32);
+        let up = if turn.collapsed > 0 {
+            k * k + k * turn.collapsed
+        } else {
+            turn.c * turn.b
+        };
+        let staged = gpu
+            .stream()
+            .upload(&mut part_mut(&mut self.z, 0, up), h_z)?;
+        self.transform_collapsed(gpu, turn)?;
+        self.append(gpu, turn)?;
+        let m = turn.m;
+        let mm = m * m;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            mi,
+            mi,
+            ni,
+            1.0,
+            &part(&self.v, 0, n * m),
+            ni,
+            &part(&self.av, 0, n * m),
+            ni,
+            0.0,
+            &mut part_mut(&mut self.g, 0, mm),
+            mi,
+        )?;
+        self.m = m;
+        let (work, flag) = self
+            .hessenberg
             .as_mut()
             .expect("the layout is the nonsymmetric one: the contract");
         // The workspace aligned for the kernel: the layout gave it
@@ -230,523 +309,281 @@ impl Eigensolver<'_> {
         let address = work.as_ptr().addr();
         let skip = (address.next_multiple_of(FB_DEVICE_ALIGNMENT) - address) / size_of::<f64>();
         let work = &mut part_mut(work, skip, work.len() - skip);
-        // The scalars' layout: the residuals' and corrections' squared
-        // norms, `lk` each, S, `lk × lk`, the Ritz values' real parts and
-        // then their imaginary ones, k each from at_l, and YᵀY at at_y.
-        let (at_t, at_s, at_l, at_y) = (lk, 2 * lk, 2 * lk + lk * lk, 4 * lk + lk * lk);
-        let mut h = home
-            .take()
-            .expect("the scalars' host end is home: no earlier read failed");
-        let mut h_z = home_z
-            .take()
-            .expect("Z's host end is home: no earlier read failed");
-        let mut h_flag = home_info
-            .take()
-            .expect("the flag's host end is home: no earlier read failed");
-        // Every exit puts the host ends home: `return home!(result)`.
-        macro_rules! home {
-            ($e:expr) => {{
-                *home = Some(h);
-                *home_z = Some(h_z);
-                *home_info = Some(h_flag);
-                $e
-            }};
-        }
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "Davidson::nonsymmetric's contracts, and solve_nonsymmetric's on the start's width"
-        )]
-        let (ni, ki0) = (n as i32, start.width(n) as i32);
-        let (mut gram, mut basis, mut ritz, mut transform) = (
-            vec![0.0; lk * lk],
-            vec![0.0; lk * lk],
-            vec![0.0; lk * lk],
-            vec![0.0; lk * lk],
-        );
+        hessenberg_qr(
+            gpu,
+            mi,
+            &part(&self.g, 0, mm),
+            mi,
+            ki,
+            &mut part_mut(&mut self.scalars, turn.at_l, 2 * k),
+            &mut part_mut(&mut self.y, 0, m * k),
+            mi,
+            flag,
+            work,
+        )?;
+        turn.iterations += 1;
+        Ok(staged)
+    }
 
-        // The 1.0 and the start, as the symmetric solve's.
-        let gpu = &*held.gpu(GPU0);
-        if let Some(mut h_one) = home_one.take() {
-            h_one[0] = 1.0;
-            drop(gpu.stream().upload(one, h_one)?);
-        }
-        let (k, mut m, mut c, mut b) = match start {
-            Start::Units(..) | Start::Dense(..) => {
-                let k = start
-                    .units_into(gpu, n, diagonal, &*one, v)?
-                    .expect("a start of unit vectors");
-                let nk = n * k;
-                op(held, &part(&*v, 0, nk), &mut part_mut(av, 0, nk))?;
-                (k, k, 0, 0)
-            }
-            Start::Vectors(block) => {
-                let k0 = block.len() / n;
-                let nk0 = n * k0;
-                gpu.stream()
-                    .copy_device(&mut part_mut(t, 0, nk0), &part(&block, 0, nk0))?;
-                let tk = part(&*t, 0, nk0);
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    ki0,
-                    ki0,
-                    ni,
-                    1.0,
-                    &tk,
-                    ni,
-                    &tk,
-                    ni,
-                    0.0,
-                    &mut part_mut(scalars, at_s, k0 * k0),
-                    ki0,
-                )?;
-                let read = gpu
-                    .stream()
-                    .download(h, &part(&*scalars, 0, at_s + k0 * k0))?;
-                h = turn_read!(read)?;
-                gram[..k0 * k0].copy_from_slice(&h[at_s..at_s + k0 * k0]);
-                let diagonal: Vec<f64> = (0..k0).map(|j| gram[j + k0 * j]).collect();
-                let open = vec![f64::INFINITY; k0];
-                let (candidates, kept) = new_block(
-                    (&gram[..k0 * k0], &diagonal, &open),
-                    (tolerance, k0),
-                    &mut basis,
-                    &mut h_z[..k0 * k0],
-                );
-                if kept < want {
-                    return home!(Err(Error::numerical(format!(
-                        "{step}: the Davidson's {k0} starting vectors span {kept} directions, \
-                         fewer than the {want} pairs asked for"
-                    ))));
-                }
-                for (p, &j) in candidates.iter().enumerate() {
-                    if p != j {
-                        let (mut head, tail) = split_at_mut(t, n * j);
-                        gpu.stream()
-                            .copy_device(&mut part_mut(&mut head, n * p, n), &part(&tail, 0, n))?;
-                    }
-                }
-                let c = candidates.len();
-                op(held, &part(&*t, 0, n * c), &mut part_mut(ax, 0, n * c))?;
-                (kept, 0, c, kept)
-            }
-        };
-        let nk = n * k;
-        let (mut lambda, mut eta, mut r2, mut t2, mut norms) = (
-            vec![0.0; k],
-            vec![0.0; k],
-            vec![0.0; k],
-            vec![0.0; k],
-            vec![0.0; k],
-        );
-        // The collapse's directions, its transform C waiting in h_z after
-        // Z's k² for the next iteration's upload; 0 when none waits.
-        let mut collapsed = 0;
-
-        let mut iterations = 0;
-        loop {
-            // 1. Z (and C) up; V and AV collapsed by C; the new block
-            // appended; G = Vᵀ AV and its k eigenpairs of least real part
-            // by the kernel, on gpu0.
+    /// V and AV taken through the last collapse's transform C, if one
+    /// waits after Z on the device.
+    fn transform_collapsed(&mut self, gpu: &GpuResources, turn: &mut Turn) -> Status {
+        let (n, k, collapsed) = (self.n, turn.k, turn.collapsed);
+        if collapsed > 0 {
             #[expect(
                 clippy::cast_possible_truncation,
                 clippy::cast_possible_wrap,
                 reason = "Davidson::nonsymmetric's contracts: each is at most the subspace"
             )]
-            let (ki, kc, ci, bi, mi) = (
-                k as i32,
-                collapsed as i32,
-                c as i32,
-                b as i32,
-                (m + b) as i32,
-            );
-            let gpu = &*held.gpu(GPU0);
-            let up = if collapsed > 0 {
-                k * k + k * collapsed
-            } else {
-                c * b
-            };
-            let staged = gpu.stream().upload(&mut part_mut(z, 0, up), h_z)?;
-            if collapsed > 0 {
-                let nc = n * collapsed;
-                let c_dev = part(&*z, k * k, k * collapsed);
-                for to in [&mut *v, &mut *av] {
-                    gpu.gemm(
-                        OP_N,
-                        OP_N,
-                        ni,
-                        kc,
-                        ki,
-                        1.0,
-                        &part(&*to, 0, nk),
-                        ni,
-                        &c_dev,
-                        ki,
-                        0.0,
-                        &mut part_mut(w, 0, nc),
-                        ni,
-                    )?;
-                    gpu.stream()
-                        .copy_device(&mut part_mut(to, 0, nc), &part(&*w, 0, nc))?;
-                }
-                collapsed = 0;
-            }
-            if b > 0 {
-                let nb = n * b;
-                let z_dev = part(&*z, 0, c * b);
-                for (from, to) in [(&*t, &mut *v), (&*ax, &mut *av)] {
-                    gpu.gemm(
-                        OP_N,
-                        OP_N,
-                        ni,
-                        bi,
-                        ci,
-                        1.0,
-                        &part(from, 0, n * c),
-                        ni,
-                        &z_dev,
-                        ci,
-                        0.0,
-                        &mut part_mut(to, n * m, nb),
-                        ni,
-                    )?;
-                }
-                m += b;
-            }
-            let mm = m * m;
-            let (v_m, av_m) = (part(&*v, 0, n * m), part(&*av, 0, n * m));
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                mi,
-                mi,
-                ni,
-                1.0,
-                &v_m,
-                ni,
-                &av_m,
-                ni,
-                0.0,
-                &mut part_mut(g, 0, mm),
-                mi,
-            )?;
-            *kept_m = m;
-            hessenberg_qr(
-                gpu,
-                mi,
-                &part(&*g, 0, mm),
-                mi,
-                ki,
-                &mut part_mut(scalars, at_l, 2 * k),
-                &mut part_mut(y, 0, m * k),
-                mi,
-                &mut *flag,
-                &mut *work,
-            )?;
-            iterations += 1;
-
-            // 2. X = V Y, AX = AV Y, R = AX − V (G Y), the corrections, YᵀY;
-            // the one read with the flag and Z's upload.
-            let y_dev = part(&*y, 0, m * k);
-            let x = &mut part_mut(vectors, 0, nk);
-            gpu.gemm(
-                OP_N, OP_N, ni, ki, mi, 1.0, &v_m, ni, &y_dev, mi, 0.0, x, ni,
-            )?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                ni,
-                ki,
-                mi,
-                1.0,
-                &av_m,
-                ni,
-                &y_dev,
-                mi,
-                0.0,
-                &mut part_mut(ax, 0, nk),
-                ni,
-            )?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                mi,
-                ki,
-                mi,
-                1.0,
-                &part(&*g, 0, mm),
-                mi,
-                &y_dev,
-                mi,
-                0.0,
-                &mut part_mut(projection, 0, m * k),
-                mi,
-            )?;
-            gpu.stream()
-                .copy_device(&mut part_mut(t, 0, nk), &part(&*ax, 0, nk))?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                ni,
-                ki,
-                mi,
-                -1.0,
-                &v_m,
-                ni,
-                &part(&*projection, 0, m * k),
-                mi,
-                1.0,
-                &mut part_mut(t, 0, nk),
-                ni,
-            )?;
-            dots(gpu, n, k, (&*t, &*t), &mut part_mut(scalars, 0, k))?;
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ki,
-                ki,
-                mi,
-                1.0,
-                &y_dev,
-                mi,
-                &y_dev,
-                mi,
-                0.0,
-                &mut part_mut(scalars, at_y, k * k),
-                ki,
-            )?;
-            if let Preconditioner::Fixed(diagonal) = diagonal {
-                gpu.dgmm(
-                    LEFT,
-                    ni,
-                    ki,
-                    &part(&*t, 0, nk),
-                    ni,
-                    &diagonal,
-                    &mut part_mut(w, 0, nk),
-                    ni,
-                )?;
-                corrections(gpu, (n, m, k), &v_m, w, projection, scalars, (at_t, at_s))?;
-            }
-            let read = gpu
-                .stream()
-                .download(h, &part(&*scalars, 0, at_y + k * k))?
-                .join(staged)?;
-            let flagged = gpu.stream().download(h_flag, &part(&*flag, 0, 1))?;
-            ((h, h_z), h_flag) = turn_read!(read.join(flagged)?)?;
-            let unconverged = h_flag[0];
-            if unconverged != 0 {
-                return home!(Err(Error::numerical(format!(
-                    "{step}: the Davidson's hessenberg_qr of its projected problem, of order {m}, \
-                     at iteration {iterations}: unconverged = {unconverged}"
-                ))));
-            }
-            for j in 0..k {
-                (r2[j], t2[j]) = (h[j], h[at_t + j]);
-                (lambda[j], eta[j]) = (h[at_l + j], h[at_l + k + j]);
-                norms[j] = r2[j].max(0.0).sqrt();
-            }
-            residuals.copy_from_slice(&norms[..want]);
-            values.copy_from_slice(&lambda[..want]);
-            for q in 0..k {
-                gram[k * q..k * (q + 1)].copy_from_slice(&h[at_s + k * q..at_s + k * (q + 1)]);
-            }
-            let open: usize = residuals
-                .iter()
-                .filter(|&&r| r > tolerance || r.is_nan())
-                .count();
-            if open == 0 {
-                if let Some(j) = (0..want).find(|&j| eta[j].abs() > REAL * lambda[j].abs()) {
-                    return home!(Err(Error::numerical(format!(
-                        "{step}: the Davidson's pair {j} converged complex, θ = {:.12e} {} \
-                         {:.3e} i, at iteration {iterations}",
-                        lambda[j],
-                        if eta[j] < 0.0 { '−' } else { '+' },
-                        eta[j].abs()
-                    ))));
-                }
-                return home!(Ok(iterations));
-            }
-            if iterations == max_iterations {
-                let largest = residuals.iter().fold(0.0_f64, |l, &r| l.max(r));
-                return home!(Err(Error::max_iterations_exceeded(format!(
-                    "{step}: {open} of {want} eigenpairs above the tolerance {tolerance:.1e} after \
-                     {max_iterations} iterations, the largest |r| {largest:.3e}"
-                ))));
-            }
-
-            // 2'. The shifted preconditioner's corrections at the real
-            // parts, in a turn of their own, as the symmetric solve's.
-            if let Preconditioner::Shifted(d, floor) = diagonal {
-                let gpu = &*held.gpu(GPU0);
-                let p = shift
-                    .as_mut()
-                    .expect("a shifted solve has the layout's shifted tenants");
-                let mut h_p = home_shift
-                    .take()
-                    .expect("the shift's host end is home: no earlier read failed");
-                for j in 0..k {
-                    for (to, &di) in h_p[n * j..n * (j + 1)].iter_mut().zip(&d[..n]) {
-                        let e = di - lambda[j];
-                        *to = 1.0 / e.abs().max(floor).copysign(e);
-                    }
-                }
-                let up = gpu.stream().upload(&mut part_mut(p, 0, nk), h_p)?;
-                for j in 0..k {
-                    gpu.dgmm(
-                        LEFT,
-                        ni,
-                        1,
-                        &part(&*t, n * j, n),
-                        ni,
-                        &part(&*p, n * j, n),
-                        &mut part_mut(w, n * j, n),
-                        ni,
-                    )?;
-                }
-                let v_m = part(&*v, 0, n * m);
-                corrections(gpu, (n, m, k), &v_m, w, projection, scalars, (at_t, at_s))?;
-                let read = gpu
-                    .stream()
-                    .download(h, &part(&*scalars, 0, at_l))?
-                    .join(up)?;
-                let h_p;
-                (h, h_p) = turn_read!(read)?;
-                *home_shift = Some(h_p);
-                t2.copy_from_slice(&h[at_t..at_t + k]);
-                for q in 0..k {
-                    gram[k * q..k * (q + 1)].copy_from_slice(&h[at_s + k * q..at_s + k * (q + 1)]);
-                }
-            }
-
-            // 3. The new block, as the symmetric solve's; YᵀY kept before
-            // a residual turn reuses the read's host end.
-            for q in 0..k {
-                ritz[k * q..k * (q + 1)].copy_from_slice(&h[at_y + k * q..at_y + k * (q + 1)]);
-            }
-            let (mut candidates, mut kept) = new_block(
-                (&gram, &t2, &norms),
-                (tolerance, k),
-                &mut basis,
-                &mut h_z[..k * k],
-            );
-            let gpu = &*held.gpu(GPU0);
-            let residual = kept == 0;
-            if residual {
-                let v_m = part(&*v, 0, n * m);
-                for _ in 0..2 {
-                    gpu.gemm(
-                        OP_T,
-                        OP_N,
-                        mi,
-                        ki,
-                        ni,
-                        1.0,
-                        &v_m,
-                        ni,
-                        &part(&*t, 0, nk),
-                        ni,
-                        0.0,
-                        &mut part_mut(projection, 0, m * k),
-                        mi,
-                    )?;
-                    gpu.gemm(
-                        OP_N,
-                        OP_N,
-                        ni,
-                        ki,
-                        mi,
-                        -1.0,
-                        &v_m,
-                        ni,
-                        &part(&*projection, 0, m * k),
-                        mi,
-                        1.0,
-                        &mut part_mut(t, 0, nk),
-                        ni,
-                    )?;
-                }
+            let (ni, ki, kc) = (n as i32, k as i32, collapsed as i32);
+            let (nk, nc) = (n * k, n * collapsed);
+            let c_dev = part(&self.z, k * k, k * collapsed);
+            for to in [&mut self.v, &mut self.av] {
                 gpu.gemm(
-                    OP_T,
                     OP_N,
-                    ki,
-                    ki,
+                    OP_N,
                     ni,
+                    kc,
+                    ki,
                     1.0,
-                    &part(&*t, 0, nk),
+                    &part(&*to, 0, nk),
                     ni,
-                    &part(&*t, 0, nk),
-                    ni,
-                    0.0,
-                    &mut part_mut(scalars, at_s, k * k),
+                    &c_dev,
                     ki,
+                    0.0,
+                    &mut part_mut(&mut self.w, 0, nc),
+                    ni,
                 )?;
-                let read = gpu
-                    .stream()
-                    .download(h, &part(&*scalars, 0, at_s + k * k))?;
-                h = turn_read!(read)?;
-                for q in 0..k {
-                    gram[k * q..k * (q + 1)].copy_from_slice(&h[at_s + k * q..at_s + k * (q + 1)]);
-                }
-                (candidates, kept) = new_block(
-                    (&gram, &r2, &norms),
-                    (tolerance, k),
-                    &mut basis,
-                    &mut h_z[..k * k],
-                );
-            }
-            if m + kept > s {
-                // The subspace is full: V and AV take X and AX, and C,
-                // orthonormalizing X from YᵀY, waits after Z for the next
-                // iteration's upload.
                 gpu.stream()
-                    .copy_device(&mut part_mut(v, 0, nk), &part(&*vectors, 0, nk))?;
-                gpu.stream()
-                    .copy_device(&mut part_mut(av, 0, nk), &part(&*ax, 0, nk))?;
-                let lengths: Vec<f64> = (0..k).map(|j| ritz[j + k * j]).collect();
-                let open = vec![f64::INFINITY; k];
-                let (columns, kc) = new_block(
-                    (&ritz, &lengths, &open),
-                    (tolerance, k),
-                    &mut basis,
-                    &mut transform,
-                );
-                let to = &mut h_z[k * k..k * k + k * kc];
-                to.fill(0.0);
-                let cc = columns.len();
-                for q in 0..kc {
-                    for (p, &j) in columns.iter().enumerate() {
-                        to[j + k * q] = transform[p + cc * q];
-                    }
-                }
-                (m, collapsed) = (kc, kc);
+                    .copy_device(&mut part_mut(to, 0, nc), &part(&self.w, 0, nc))?;
             }
-            (c, b) = (candidates.len(), kept.min(s - m));
-            if b == 0 {
-                return home!(Err(Error::numerical(format!(
-                    "{step}: the Davidson stagnated at iteration {iterations}: {open} of {k} \
-                     eigenpairs above the tolerance {tolerance:.1e} and neither a correction nor \
-                     a residual outside the subspace"
-                ))));
-            }
-            if m + b < k {
-                return home!(Err(Error::numerical(format!(
-                    "{step}: the Davidson's collapse at iteration {iterations} kept {m} directions \
-                     of its {k} Ritz vectors, and the new block {b}: fewer than its {k} pairs"
-                ))));
-            }
-            for (p, &j) in candidates.iter().enumerate() {
-                if !residual {
-                    gpu.stream()
-                        .copy_device(&mut part_mut(t, n * p, n), &part(&*w, n * j, n))?;
-                } else if p != j {
-                    let (mut head, tail) = split_at_mut(t, n * j);
-                    gpu.stream()
-                        .copy_device(&mut part_mut(&mut head, n * p, n), &part(&tail, 0, n))?;
-                }
-            }
-            op(held, &part(&*t, 0, n * c), &mut part_mut(ax, 0, n * c))?;
+            turn.collapsed = 0;
         }
+        Ok(())
+    }
+
+    /// Step 2 before its read: `X = V Y`, `AX = AV Y`, the residuals
+    /// `R = AX − V (G Y)` and their squared norms, `YᵀY`, and a fixed
+    /// preconditioner's corrections.
+    fn ritz_pairs_nonsymmetric(
+        &mut self,
+        gpu: &GpuResources,
+        turn: &Turn,
+        diagonal: Preconditioner<'_>,
+        vectors: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        let (n, m, k) = (self.n, turn.m, turn.k);
+        let (nk, mm) = (n * k, m * m);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Davidson::nonsymmetric's contracts: each is at most the subspace"
+        )]
+        let (ni, ki, mi) = (n as i32, k as i32, m as i32);
+        let y_dev = part(&self.y, 0, m * k);
+        let (v_m, av_m) = (part(&self.v, 0, n * m), part(&self.av, 0, n * m));
+        let x = &mut part_mut(vectors, 0, nk);
+        gpu.gemm(
+            OP_N, OP_N, ni, ki, mi, 1.0, &v_m, ni, &y_dev, mi, 0.0, x, ni,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            ni,
+            ki,
+            mi,
+            1.0,
+            &av_m,
+            ni,
+            &y_dev,
+            mi,
+            0.0,
+            &mut part_mut(&mut self.ax, 0, nk),
+            ni,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            mi,
+            ki,
+            mi,
+            1.0,
+            &part(&self.g, 0, mm),
+            mi,
+            &y_dev,
+            mi,
+            0.0,
+            &mut part_mut(&mut self.projection, 0, m * k),
+            mi,
+        )?;
+        gpu.stream()
+            .copy_device(&mut part_mut(&mut self.t, 0, nk), &part(&self.ax, 0, nk))?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            ni,
+            ki,
+            mi,
+            -1.0,
+            &v_m,
+            ni,
+            &part(&self.projection, 0, m * k),
+            mi,
+            1.0,
+            &mut part_mut(&mut self.t, 0, nk),
+            ni,
+        )?;
+        dots(
+            gpu,
+            n,
+            k,
+            (&self.t, &self.t),
+            &mut part_mut(&mut self.scalars, 0, k),
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            ki,
+            ki,
+            mi,
+            1.0,
+            &y_dev,
+            mi,
+            &y_dev,
+            mi,
+            0.0,
+            &mut part_mut(&mut self.scalars, turn.at_y, k * k),
+            ki,
+        )?;
+        self.fixed_corrections(gpu, turn, diagonal)
+    }
+
+    /// Step 2's one read: the norms, S, the Ritz values' two parts and
+    /// `YᵀY`, with the kernel's flag and Z's upload, and the host's copies
+    /// of them.
+    ///
+    /// # Errors
+    /// `Numerical` for a nonzero flag, the host ends home; an enqueue's or
+    /// the read's failure.
+    ///
+    /// # Panics
+    /// If the layout is not the nonsymmetric one (the solve's contract).
+    fn read_pairs_nonsymmetric<'g>(
+        &mut self,
+        gpu: &'g GpuResources,
+        problem: &Problem<'_>,
+        turn: &mut Turn,
+        staged: Pending<'g, PinnedScratch<'a, f64>>,
+        h: PinnedScratch<'a, f64>,
+        h_flag: Option<PinnedScratch<'a, i32>>,
+    ) -> Result<Ends<'a>> {
+        let (k, at_t, at_l) = (turn.k, turn.at_t, turn.at_l);
+        let (_, flag) = self
+            .hessenberg
+            .as_ref()
+            .expect("the layout is the nonsymmetric one: the contract");
+        let h_flag = h_flag.expect("a nonsymmetric solve took the flag's host end");
+        let read = gpu
+            .stream()
+            .download(h, &part(&self.scalars, 0, turn.at_y + k * k))?
+            .join(staged)?;
+        let flagged = gpu.stream().download(h_flag, &part(flag, 0, 1))?;
+        let ((scalars, z), h_flag) = turn_read!(read.join(flagged)?)?;
+        let unconverged = h_flag[0];
+        let info = Some(h_flag);
+        let ends = Ends { scalars, z, info };
+        if unconverged != 0 {
+            self.home(ends);
+            return Err(Error::numerical(format!(
+                "{}: the Davidson's hessenberg_qr of its projected problem, of order {}, at \
+                 iteration {}: unconverged = {unconverged}",
+                problem.step, turn.m, turn.iterations
+            )));
+        }
+        let h = &ends.scalars;
+        for j in 0..k {
+            (turn.r2[j], turn.t2[j]) = (h[j], h[at_t + j]);
+            (turn.lambda[j], turn.eta[j]) = (h[at_l + j], h[at_l + k + j]);
+            turn.norms[j] = turn.r2[j].max(0.0).sqrt();
+        }
+        turn.read_gram(h);
+        Ok(ends)
+    }
+
+    /// The full subspace collapsed to the Ritz vectors: V and AV take X
+    /// and AX, and C, orthonormalizing X from `YᵀY`, waits in `h_z` after
+    /// Z for the next iteration's upload.
+    fn collapse_to_ritz(
+        &mut self,
+        gpu: &GpuResources,
+        tolerance: f64,
+        turn: &mut Turn,
+        vectors: &impl DeviceSlice<f64>,
+        h_z: &mut [f64],
+    ) -> Status {
+        let k = turn.k;
+        let nk = self.n * k;
+        gpu.stream()
+            .copy_device(&mut part_mut(&mut self.v, 0, nk), &part(vectors, 0, nk))?;
+        gpu.stream()
+            .copy_device(&mut part_mut(&mut self.av, 0, nk), &part(&self.ax, 0, nk))?;
+        let lengths: Vec<f64> = (0..k).map(|j| turn.ritz[j + k * j]).collect();
+        let open = vec![f64::INFINITY; k];
+        let ritz = Directions {
+            gram: &turn.ritz,
+            before: &lengths,
+            residuals: &open,
+            k,
+        };
+        let (columns, kc) = new_block(&ritz, tolerance, &mut turn.basis, &mut turn.transform);
+        let to = &mut h_z[k * k..k * k + k * kc];
+        to.fill(0.0);
+        let cc = columns.len();
+        for q in 0..kc {
+            for (p, &j) in columns.iter().enumerate() {
+                to[j + k * q] = turn.transform[p + cc * q];
+            }
+        }
+        (turn.m, turn.collapsed) = (kc, kc);
+        Ok(())
+    }
+}
+
+impl Turn {
+    /// `YᵀY` as the read brought it, kept for a collapse.
+    fn read_ritz(&mut self, h: &[f64]) {
+        let (k, at_y) = (self.k, self.at_y);
+        for q in 0..k {
+            self.ritz[k * q..k * (q + 1)].copy_from_slice(&h[at_y + k * q..at_y + k * (q + 1)]);
+        }
+    }
+
+    /// A converged solve's iterations, or the error of a reported pair
+    /// that converged complex.
+    fn real(&self, problem: &Problem<'_>) -> Result<usize> {
+        let (lambda, eta) = (&self.lambda, &self.eta);
+        if let Some(j) = (0..problem.want).find(|&j| eta[j].abs() > REAL * lambda[j].abs()) {
+            return Err(Error::numerical(format!(
+                "{}: the Davidson's pair {j} converged complex, θ = {:.12e} {} {:.3e} i, at \
+                 iteration {}",
+                problem.step,
+                lambda[j],
+                if eta[j] < 0.0 { '−' } else { '+' },
+                eta[j].abs(),
+                self.iterations
+            )));
+        }
+        Ok(self.iterations)
+    }
+
+    /// The error of a collapse that, with the new block, leaves fewer
+    /// directions than the block's pairs.
+    fn short(&self, problem: &Problem<'_>) -> Error {
+        let (m, k, b) = (self.m, self.k, self.b);
+        Error::numerical(format!(
+            "{}: the Davidson's collapse at iteration {} kept {m} directions of its {k} Ritz \
+             vectors, and the new block {b}: fewer than its {k} pairs",
+            problem.step, self.iterations
+        ))
     }
 }

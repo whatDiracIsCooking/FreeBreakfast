@@ -79,7 +79,7 @@ mrpt/gpu code 105 244 84 1327
 mrpt/gpu tests 184 35 29 583
 orbital_opt/gpu code 2 1 0 22
 orbital_opt/gpu tests 1 0 0 0
-recipes/gpu code 5 15 0 65
+recipes/gpu code 3 15 0 61
 recipes/gpu tests 5 1 0 11
 scf/gpu code 9 14 1 139
 scf/gpu tests 2 0 0 7
