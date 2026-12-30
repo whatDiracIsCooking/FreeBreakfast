@@ -22,7 +22,7 @@ use fb_integrals_sys::{GatherTables, gather_tables, packed_gather};
 
 use super::fit::{Columns, fit, trace_of};
 use super::plan::{CutOptions, Plan, Space, Stores, copy_lens, square};
-use super::second_pass::{Kernel, three_center};
+use super::second_pass::{Kernel, PassGpu, Records, Terms, three_center};
 use super::tenants::{Inputs, OnGpu, copies_of, copy_out, inputs};
 use super::{CoulombPair, ExchangeFactor, GradientInto, ResidentScratch, Store, stores_of};
 use crate::df_eri::layout::share;
@@ -908,18 +908,22 @@ fn pass_two(
         h_d,
         h_g,
     } = on;
-    three_center(
-        p,
-        (run, None),
+    let records = Records {
+        bra,
+        aux_dev,
+        aux_rec,
+        aux_sph,
+    };
+    let terms = Terms {
+        coulomb: &[(part(&*fitted, 0, p.d.n_aux), inputs.coulomb)],
+        stores: &stores_of(&inputs.exchange, pairs, p.d.n_aux, &p.at_pair),
+    };
+    let alone = PassGpu {
         gpu,
-        st,
-        (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
-        (
-            &[(part(&*fitted, 0, p.d.n_aux), inputs.coulomb)],
-            &stores_of(&inputs.exchange, pairs, p.d.n_aux, &p.at_pair),
-        ),
-        (Kernel::Gradient, g),
-    )?;
+        st: &mut *st,
+        from0: None,
+    };
+    three_center(p, run, alone, records, terms, Kernel::Gradient, g)?;
     // The results down on the ring stream behind every launch, one wait.
     let ring: &ForkStream = &st.ring[0];
     let up = ring.stream();

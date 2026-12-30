@@ -16,8 +16,8 @@ use super::cross::{CrossInput, Rotation, cross_terms};
 use super::resident::{Carve, OnGpu};
 use super::{HessianInto, MAX_DENSITIES, MAX_PAIRS, System};
 use crate::df_eri::gradient::{
-    Bases, Carved, Columns, CoulombPair, CutOptions, Kernel, OneStore, Plan, ResidentScratch,
-    Space, Store, Stores, copies_of, copy_parts, three_center,
+    Bases, Carved, Columns, CoulombPair, CutOptions, Kernel, OneStore, PassGpu, Plan, Records,
+    ResidentScratch, Space, Store, Stores, Terms, copies_of, copy_parts, three_center,
 };
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
@@ -687,7 +687,12 @@ fn explicit(
         ring.join_into(gpu.stream())?;
         *h_dv = Some(ring_wait!(d_up)?);
     }
-    let records = (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..]));
+    let records = Records {
+        bra,
+        aux_dev,
+        aux_rec,
+        aux_sph,
+    };
     let groups: Vec<_> = mine.chunks(pairs + 2).collect();
     let dv = &*dv;
     let coulomb: Vec<_> = (groups.iter().enumerate())
@@ -704,25 +709,23 @@ fn explicit(
             scale,
         })
         .collect();
-    three_center(
-        p,
-        (run.clone(), None),
+    let terms = Terms {
+        coulomb: &coulomb,
+        stores: &stores,
+    };
+    let alone = PassGpu {
         gpu,
-        st,
-        records,
-        (&coulomb, &stores),
-        (Kernel::Hessian, h),
-    )?;
+        st: &mut *st,
+        from0: None,
+    };
+    three_center(p, run.clone(), alone, records, terms, Kernel::Hessian, h)?;
     if gradient_too {
-        three_center(
-            p,
-            (run, None),
+        let alone = PassGpu {
             gpu,
-            st,
-            records,
-            (&coulomb, &stores),
-            (Kernel::Gradient, g),
-        )?;
+            st: &mut *st,
+            from0: None,
+        };
+        three_center(p, run, alone, records, terms, Kernel::Gradient, g)?;
     }
     // The accumulators down on the ring stream behind every launch, one
     // wait.

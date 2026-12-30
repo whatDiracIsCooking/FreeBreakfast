@@ -31,7 +31,7 @@ use self::fit::FitOnGpu;
 pub(super) use self::plan::{
     Bases, Columns, CutOptions, OneStore, Plan, Space, Stores, aux_funcs, launches,
 };
-pub(super) use self::second_pass::{Kernel, three_center};
+pub(super) use self::second_pass::{Kernel, PassGpu, Records, Terms, three_center};
 use self::tenants::StoreOnGpu;
 pub(super) use self::tenants::{copies_of, copy_parts, records};
 #[cfg(doc)]

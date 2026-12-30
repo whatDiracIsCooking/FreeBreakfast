@@ -17,7 +17,7 @@ use super::plan::{
     Bases, Columns, CutOptions, Plan, Space, Stores, Widths, batch_layout, store_copy_lens,
     store_scratch,
 };
-use super::second_pass::{Kernel, three_center};
+use super::second_pass::{Kernel, PassGpu, Records, Terms, three_center};
 use super::tenants::{StoreOnGpu, copies_of, copy_parts};
 use super::{Carved, CoulombPair, MAX_DENSITIES, ResidentScratch, SplitSlab, Store};
 use crate::df_eri::layout::share;
@@ -750,15 +750,22 @@ fn store_pass(
             scale: chunk.scale,
         })
         .collect();
-    three_center(
-        p,
-        (run, None),
+    let records = Records {
+        bra,
+        aux_dev,
+        aux_rec,
+        aux_sph,
+    };
+    let terms = Terms {
+        coulomb: &coulomb,
+        stores: &stores,
+    };
+    let alone = PassGpu {
         gpu,
-        st,
-        (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
-        (&coulomb, &stores),
-        (Kernel::Gradient, g),
-    )?;
+        st: &mut *st,
+        from0: None,
+    };
+    three_center(p, run, alone, records, terms, Kernel::Gradient, g)?;
     // The accumulators down on the ring stream behind every launch.
     let ring: &ForkStream = &st.ring[0];
     ring.fork_from(gpu.stream())?;
@@ -829,15 +836,22 @@ fn run_pass(
         }
         stores.push(Store::new(slab, parts[pairs], parts[pairs + 1], scale));
     }
-    three_center(
-        p,
-        (run, from0),
+    let records = Records {
+        bra,
+        aux_dev,
+        aux_rec,
+        aux_sph,
+    };
+    let terms = Terms {
+        coulomb: &coulomb,
+        stores: &stores,
+    };
+    let on = PassGpu {
         gpu,
-        st,
-        (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..])),
-        (&coulomb, &stores),
-        (Kernel::Gradient, g),
-    )?;
+        st: &mut *st,
+        from0,
+    };
+    three_center(p, run, on, records, terms, Kernel::Gradient, g)?;
     let ring: &ForkStream = &st.ring[0];
     ring.fork_from(gpu.stream())?;
     let home = h_g.take().expect("the accumulators' host end is home");
