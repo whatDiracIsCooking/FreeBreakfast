@@ -23,6 +23,7 @@ use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriDims, EriManager};
 use fb_integrals_host::pool::HostPool;
 
+use super::root::RootShape;
 use super::{Field, FieldSpans, GPU0, HessianStacks, PointRdms, Root, RootSpans};
 #[cfg(doc)]
 use super::{combine, fold_run};
@@ -179,19 +180,21 @@ impl BodySpans {
         // The run's h^x and V^x, or every coordinate's at a state average.
         let hx = 3 * if averaged { n_atom } else { most } * n * n;
         let root = if averaged {
-            Some(RootSpans::new(
-                (&mut device, &mut pinned),
-                eri,
-                (n, orbitals),
-                (dim, weights),
-                (most, n_atom),
+            let shape = RootShape {
+                n,
+                orbitals,
+                dim,
+                weights,
+                most,
+                n_atom,
                 count,
                 dynamic,
-            )?)
+            };
+            Some(RootSpans::new(&mut device, &mut pinned, eri, &shape)?)
         } else {
             None
         };
-        let field = FieldSpans::new((&mut device, &mut pinned), (n, m), (true, averaged));
+        let field = FieldSpans::new(&mut device, &mut pinned, n, m, true, averaged);
         let folds = averaged && dynamic;
         let h_z = [count, roots * dim].map(|len| pinned.span(if folds { len } else { 0 }));
         let spans = Self {

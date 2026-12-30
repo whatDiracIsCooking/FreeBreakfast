@@ -48,9 +48,12 @@ pub use field::{Field, FieldAt, FieldSpans, FieldWalk, stack_columns};
 pub use mix::{DYNAMIC_TERMS, Mix, MixSpans};
 pub use path::{path_hessian, root_path};
 pub use root::{
-    PassInputs, PointRdms, PointsScratch, Root, RootAt, RootSpans, RootWalk, SetsAt, matrices,
+    PassInputs, PointRdms, PointsScratch, Root, RootAt, RootShape, RootSpans, RootWalk, SetsAt,
+    matrices,
 };
-pub use sa::{FIELD_TERMS, OperatorAt, OperatorTerms, Sa, SaSpans};
+pub use sa::{
+    FIELD_TERMS, OperatorAt, OperatorTerms, RootColumns, RotationAt, Sa, SaShape, SaSpans,
+};
 pub use total::{dipole_derivative, total};
 pub use walk::{HessianStacks, Targets, Which};
 pub use woodbury::{Woodbury, WoodburySpans, g_lambda};
