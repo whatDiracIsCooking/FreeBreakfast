@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use contracts::debug_requires;
 use fb_core::eq;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, part, part_mut};
 use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::turn_read;
@@ -52,10 +52,6 @@ const GPU0: usize = 0;
     clippy::too_many_arguments,
     reason = "the densities' GPUs, buffers, store, h's operands, amplitudes, multipliers and results"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "four passes over the same buffers, each reading what the pass before left on the devices"
-)]
 pub fn densities(
     (cut, p): (&Cut, &Phases),
     (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),
@@ -67,8 +63,6 @@ pub fn densities(
     (l1, l2): (&[f64], &[f64]),
     (d, g3, fg): (&mut [f64], &mut [f64], &mut [f64]),
 ) -> Result<f64> {
-    let n = gpus.len();
-    let (len2, ov) = (cut.l2(), cut.o * cut.v);
     let Work {
         oo,
         vo,
@@ -88,133 +82,210 @@ pub fn densities(
         (cut.f + cut.o + cut.v, h),
     )?;
     zero.h_h = Some(back);
-    // The amplitudes and the multipliers up, and the dress phase.
-    let dressed = Mutex::new(Dressed {
+    let mut devices = Devices { p, gpus, rings, on };
+    let dressed = Dressed {
         oo,
         vo,
         ov: b_ov,
         vv,
         shares,
-    });
-    let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
-        .zip(rings)
-        .zip(on.iter_mut())
-        .collect();
-    fan_out(items, |((gpu, ring), on)| {
-        let mut h = home(&mut on.h_amps)?;
-        h[..len2].copy_from_slice(t2);
-        h[len2..].copy_from_slice(t1);
-        let amps = gpu.stream().upload(&mut on.amps, h)?;
-        let mut h = home(&mut on.h_lam)?;
-        h[..len2].copy_from_slice(l2);
-        h[len2..].copy_from_slice(l1);
-        let lam = gpu.stream().upload(&mut on.lam, h)?;
-        let mut s = part_mut(&mut on.phases, 0, p.dress.device_len());
-        let back = (p.dress).run_share(
-            (gpu.gpu(), n),
-            gpu,
-            ring,
-            home(&mut on.h_dress)?,
-            store,
-            t1,
-            &mut s,
-            &dressed,
-            None,
-        )?;
-        on.h_dress = Some(back);
-        let (h_amps, h_lam) = turn_read!(amps.join(lam)?)?;
-        (on.h_amps, on.h_lam) = (Some(h_amps), Some(h_lam));
-        Ok(())
-    })?;
-    // The ladder's part of Γ̃3_vv by virtual row block.
-    let b_vv: &[f64] = vv;
-    let rows = p.density.deal_ladder(n, lad);
-    let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
-        .zip(rings)
-        .zip(on.iter_mut())
-        .zip(rows)
-        .collect();
-    fan_out(items, |(((gpu, ring), on), mut rows)| {
-        let (staging, landing) = (p.density).run_ladder_share(
-            (gpu.gpu(), n),
-            gpu,
-            ring,
-            home(&mut on.h_stage)?,
-            home(&mut on.h_land)?,
-            b_vv,
-            &part(&on.amps, 0, len2),
-            &part(&on.lam, 0, len2),
-            &mut on.phases,
-            &mut rows,
-        )?;
-        (on.h_stage, on.h_land) = (Some(staging), Some(landing));
-        Ok(())
-    })?;
-    // The densities by aux batch, D from gpu0.
-    let lad: &[f64] = lad;
-    let batches = p.density.deal_batches(n, g3);
-    let mut d_end = Some(&mut d[..]);
-    let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
-        .zip(rings)
-        .zip(on.iter_mut())
-        .zip(batches)
-        .map(|(((gpu, ring), on), tasks)| {
-            let d = if gpu.gpu() == GPU0 {
-                d_end.take()
-            } else {
-                None
-            };
-            (gpu, ring, on, tasks, d)
-        })
-        .collect();
-    fan_out(items, |(gpu, ring, on, mut tasks, d)| {
-        let (t2, t1) = (part(&on.amps, 0, len2), part(&on.amps, len2, ov));
-        let (l2, l1) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
-        let (staging, landing) = (p.density).run_share(
-            (gpu.gpu(), n),
-            gpu,
-            ring,
-            home(&mut on.h_stage)?,
-            home(&mut on.h_land)?,
-            store,
-            lad,
-            &t1,
-            &t2,
-            &l1,
-            &l2,
-            &mut on.phases,
-            d,
-            &mut tasks,
-        )?;
-        (on.h_stage, on.h_land) = (Some(staging), Some(landing));
-        Ok(())
-    })?;
-    // F^g and the energy by aux batch.
-    let (h, d_mo, g3): (&[f64], &[f64], &[f64]) = (h, d, g3);
-    let dealt = p.density.deal_fock(n, fock);
-    let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
-        .zip(rings)
-        .zip(on.iter_mut())
-        .zip(dealt)
-        .collect();
-    fan_out(items, |(((gpu, ring), on), mut tasks)| {
-        let (staging, landing) = (p.density).run_fock_share(
-            (gpu.gpu(), n),
-            gpu,
-            ring,
-            home(&mut on.h_stage)?,
-            home(&mut on.h_land)?,
-            store,
-            h,
-            d_mo,
-            g3,
-            &mut on.phases,
-            &mut tasks,
-        )?;
-        (on.h_stage, on.h_land) = (Some(staging), Some(landing));
-        Ok(())
-    })?;
+    };
+    let (t, l) = (Vector { t1, t2 }, Vector { t1: l1, t2: l2 });
+    devices.dress(cut.l2(), store, &t, &l, dressed)?;
+    devices.ladder(cut.l2(), vv, lad)?;
+    devices.batches(cut, store, lad, d, g3)?;
+    devices.fock(store, h, d, g3, fock)?;
     Ok(p.density.gather_fock(fock, fg))
+}
+
+/// A singles and a doubles vector on the host: the amplitudes, or the
+/// multipliers.
+struct Vector<'a> {
+    /// The singles.
+    t1: &'a [f64],
+    /// The doubles.
+    t2: &'a [f64],
+}
+
+/// Every GPU's guard, ring stream and tenants, gpu0 first, and the phases
+/// they run.
+struct Devices<'a, 'g, 'r, 't> {
+    /// The phases cut from the grant.
+    p: &'a Phases,
+    /// Every GPU's guard.
+    gpus: &'a mut [&'g mut GpuResources],
+    /// Every GPU's ring stream.
+    rings: &'a [&'r ForkStream],
+    /// Every GPU's tenants.
+    on: &'a mut [OnGpu<'t>],
+}
+
+impl Devices<'_, '_, '_, '_> {
+    /// Uploads the amplitudes `t` and the multipliers `l` on every GPU and
+    /// runs the dress phase's batches over `store` into `dressed`.
+    fn dress(
+        &mut self,
+        len2: usize,
+        store: [&[f64]; 3],
+        t: &Vector<'_>,
+        l: &Vector<'_>,
+        dressed: Dressed<'_>,
+    ) -> Status {
+        let (p, n) = (self.p, self.gpus.len());
+        // The amplitudes and the multipliers up, and the dress phase.
+        let dressed = Mutex::new(dressed);
+        let items: Vec<_> = (self.gpus.iter_mut().map(|g| &mut **g))
+            .zip(self.rings)
+            .zip(self.on.iter_mut())
+            .collect();
+        fan_out(items, |((gpu, ring), on)| {
+            let mut h = home(&mut on.h_amps)?;
+            h[..len2].copy_from_slice(t.t2);
+            h[len2..].copy_from_slice(t.t1);
+            let amps = gpu.stream().upload(&mut on.amps, h)?;
+            let mut h = home(&mut on.h_lam)?;
+            h[..len2].copy_from_slice(l.t2);
+            h[len2..].copy_from_slice(l.t1);
+            let lam = gpu.stream().upload(&mut on.lam, h)?;
+            let mut s = part_mut(&mut on.phases, 0, p.dress.device_len());
+            let back = (p.dress).run_share(
+                (gpu.gpu(), n),
+                gpu,
+                ring,
+                home(&mut on.h_dress)?,
+                store,
+                t.t1,
+                &mut s,
+                &dressed,
+                None,
+            )?;
+            on.h_dress = Some(back);
+            let (h_amps, h_lam) = turn_read!(amps.join(lam)?)?;
+            (on.h_amps, on.h_lam) = (Some(h_amps), Some(h_lam));
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Forms the ladder's part of Γ̃3_vv by virtual row block over `b_vv`,
+    /// into `lad`.
+    fn ladder(&mut self, len2: usize, b_vv: &[f64], lad: &mut [f64]) -> Status {
+        let (p, n) = (self.p, self.gpus.len());
+        let rows = p.density.deal_ladder(n, lad);
+        let items: Vec<_> = (self.gpus.iter_mut().map(|g| &mut **g))
+            .zip(self.rings)
+            .zip(self.on.iter_mut())
+            .zip(rows)
+            .collect();
+        fan_out(items, |(((gpu, ring), on), mut rows)| {
+            let (staging, landing) = (p.density).run_ladder_share(
+                (gpu.gpu(), n),
+                gpu,
+                ring,
+                home(&mut on.h_stage)?,
+                home(&mut on.h_land)?,
+                b_vv,
+                &part(&on.amps, 0, len2),
+                &part(&on.lam, 0, len2),
+                &mut on.phases,
+                &mut rows,
+            )?;
+            (on.h_stage, on.h_land) = (Some(staging), Some(landing));
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Forms the densities by aux batch over `store` and the ladder's rows
+    /// `lad`: D from gpu0 into `d`, Γ3 into `g3`.
+    fn batches(
+        &mut self,
+        cut: &Cut,
+        store: [&[f64]; 3],
+        lad: &[f64],
+        d: &mut [f64],
+        g3: &mut [f64],
+    ) -> Status {
+        let (p, n) = (self.p, self.gpus.len());
+        let (len2, ov) = (cut.l2(), cut.o * cut.v);
+        // The densities by aux batch, D from gpu0.
+        let batches = p.density.deal_batches(n, g3);
+        let mut d_end = Some(&mut d[..]);
+        let items: Vec<_> = (self.gpus.iter_mut().map(|g| &mut **g))
+            .zip(self.rings)
+            .zip(self.on.iter_mut())
+            .zip(batches)
+            .map(|(((gpu, ring), on), tasks)| {
+                let d = if gpu.gpu() == GPU0 {
+                    d_end.take()
+                } else {
+                    None
+                };
+                (gpu, ring, on, tasks, d)
+            })
+            .collect();
+        fan_out(items, |(gpu, ring, on, mut tasks, d)| {
+            let (t2, t1) = (part(&on.amps, 0, len2), part(&on.amps, len2, ov));
+            let (l2, l1) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
+            let (staging, landing) = (p.density).run_share(
+                (gpu.gpu(), n),
+                gpu,
+                ring,
+                home(&mut on.h_stage)?,
+                home(&mut on.h_land)?,
+                store,
+                lad,
+                &t1,
+                &t2,
+                &l1,
+                &l2,
+                &mut on.phases,
+                d,
+                &mut tasks,
+            )?;
+            (on.h_stage, on.h_land) = (Some(staging), Some(landing));
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Forms each aux batch's share of `F^g` and of the energy into
+    /// `fock`, from h in the orbitals `h`, D `d_mo` and Γ3 `g3`.
+    fn fock(
+        &mut self,
+        store: [&[f64]; 3],
+        h: &[f64],
+        d_mo: &[f64],
+        g3: &[f64],
+        fock: &mut [f64],
+    ) -> Status {
+        let (p, n) = (self.p, self.gpus.len());
+        // F^g and the energy by aux batch.
+        let dealt = p.density.deal_fock(n, fock);
+        let items: Vec<_> = (self.gpus.iter_mut().map(|g| &mut **g))
+            .zip(self.rings)
+            .zip(self.on.iter_mut())
+            .zip(dealt)
+            .collect();
+        fan_out(items, |(((gpu, ring), on), mut tasks)| {
+            let (staging, landing) = (p.density).run_fock_share(
+                (gpu.gpu(), n),
+                gpu,
+                ring,
+                home(&mut on.h_stage)?,
+                home(&mut on.h_land)?,
+                store,
+                h,
+                d_mo,
+                g3,
+                &mut on.phases,
+                &mut tasks,
+            )?;
+            (on.h_stage, on.h_land) = (Some(staging), Some(landing));
+            Ok(())
+        })?;
+        Ok(())
+    }
 }
 
 /// Forms the Z-vector's right-hand side and the frozen-active block from the

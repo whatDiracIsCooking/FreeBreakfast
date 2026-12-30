@@ -32,7 +32,7 @@ use std::sync::Mutex;
 
 use contracts::debug_requires;
 use fb_core::eq;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, HeapBuf, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{ForkStream, GpuResources, part, part_mut};
 use fb_core_gpu::flow::fan_out;
@@ -343,6 +343,263 @@ pub fn start(
     Ok(())
 }
 
+/// Every GPU's guard, ring stream and tenants, gpu0 first, and the phases
+/// they run.
+struct Devices<'a, 'g, 'r, 't> {
+    /// The phases cut from the grant.
+    p: &'a Phases,
+    /// Every GPU's guard.
+    gpus: &'a mut [&'g mut GpuResources],
+    /// Every GPU's ring stream.
+    rings: &'a [&'r ForkStream],
+    /// Every GPU's tenants.
+    on: &'a mut [OnGpu<'t>],
+}
+
+impl Devices<'_, '_, '_, '_> {
+    /// Uploads `t^x` on every GPU and forms `B̃_vv`'s tangent along
+    /// `t1^x` by the dress over `store` into `dressed`.
+    fn dress_along(
+        &mut self,
+        len2: usize,
+        store: [&[f64]; 3],
+        t1: &[f64],
+        t1x: &[f64],
+        t2x: &[f64],
+        dressed: Dressed<'_>,
+    ) -> Status {
+        let (p, n) = (self.p, self.gpus.len());
+        // t^x up, and B̃_vv's tangent along t1^x.
+        let dressed = Mutex::new(dressed);
+        let items: Vec<_> = (self.gpus.iter_mut().map(|g| &mut **g))
+            .zip(self.rings)
+            .zip(self.on.iter_mut())
+            .collect();
+        fan_out(items, |((gpu, ring), on)| {
+            let mut h = home(&mut on.h_amps)?;
+            h[..len2].copy_from_slice(t2x);
+            h[len2..].copy_from_slice(t1x);
+            let up = gpu.stream().upload(&mut on.amps_x, h)?;
+            let mut s = part_mut(&mut on.phases, 0, p.dress.phase().device_len());
+            let back = p.dress.run_share(
+                (gpu.gpu(), n),
+                gpu,
+                ring,
+                home(&mut on.h_dress)?,
+                (store, None),
+                (t1, Some(t1x)),
+                &mut s,
+                &dressed,
+                None,
+            )?;
+            on.h_dress = Some(back);
+            on.h_amps = Some(turn_read!(up)?);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Forms the ladder's first-order rows into `lad_x`, from `B̃_vv` and
+    /// its tangent `b_vv_x`.
+    fn ladder_along(
+        &mut self,
+        len2: usize,
+        b_vv: &[f64],
+        b_vv_x: &[f64],
+        lad_x: &mut [f64],
+    ) -> Status {
+        let (p, n) = (self.p, self.gpus.len());
+        // The ladder's first-order rows.
+        let rows = p.density.deal_ladder(n, lad_x);
+        let items: Vec<_> = (self.gpus.iter_mut().map(|g| &mut **g))
+            .zip(self.rings)
+            .zip(self.on.iter_mut())
+            .zip(rows)
+            .collect();
+        fan_out(items, |(((gpu, ring), on), mut rows)| {
+            let (staging, landing) = (p.density).run_ladder_x_share(
+                (gpu.gpu(), n),
+                gpu,
+                ring,
+                home(&mut on.h_stage)?,
+                home(&mut on.h_land)?,
+                b_vv_x,
+                Some((b_vv, part(&on.amps_x, 0, len2))),
+                &part(&on.amps, 0, len2),
+                &part(&on.lam, 0, len2),
+                &mut on.phases,
+                &mut rows,
+            )?;
+            (on.h_stage, on.h_land) = (Some(staging), Some(landing));
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Forms D^(x) and Γ3^(x) by aux batch over `store` and the ladder's
+    /// rows `lad` and `lad_x`: D^(x) from gpu0 into `d_x`, Γ3^(x) into
+    /// `g3_x`.
+    fn tangent(
+        &mut self,
+        cut: &Cut,
+        store: [&[f64]; 3],
+        lad: &[f64],
+        lad_x: &[f64],
+        d_x: &mut [f64],
+        g3_x: &mut [f64],
+    ) -> Status {
+        let (p, n) = (self.p, self.gpus.len());
+        let (len2, ov) = (cut.l2(), cut.o * cut.v);
+        // D^(x) and Γ3^(x) by aux batch, D^(x) from gpu0.
+        let batches = p.tangent.deal_batches(n, g3_x);
+        let mut d_end = Some(&mut d_x[..]);
+        let items: Vec<_> = (self.gpus.iter_mut().map(|g| &mut **g))
+            .zip(self.rings)
+            .zip(self.on.iter_mut())
+            .zip(batches)
+            .map(|(((gpu, ring), on), tasks)| {
+                let d = if gpu.gpu() == GPU0 {
+                    d_end.take()
+                } else {
+                    None
+                };
+                (gpu, ring, on, tasks, d)
+            })
+            .collect();
+        fan_out(items, |(gpu, ring, on, mut tasks, d)| {
+            let (t2, t1) = (part(&on.amps, 0, len2), part(&on.amps, len2, ov));
+            let (l2, l1) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
+            let (t2x, t1x) = (part(&on.amps_x, 0, len2), part(&on.amps_x, len2, ov));
+            let (staging, landing) = p.tangent.run_share(
+                (gpu.gpu(), n),
+                gpu,
+                ring,
+                home(&mut on.h_stage)?,
+                home(&mut on.h_land)?,
+                store,
+                (lad, lad_x),
+                (&t1, &t2),
+                (&l1, &l2),
+                (&t1x, &t2x),
+                &mut on.phases,
+                d,
+                &mut tasks,
+            )?;
+            (on.h_stage, on.h_land) = (Some(staging), Some(landing));
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Forms 𝒯(X)_vv by the dress along the first-order store `first`
+    /// alone, into `dressed`.
+    fn dress_at(
+        &mut self,
+        store: [&[f64]; 3],
+        first: [&[f64]; 3],
+        t1: &[f64],
+        dressed: Dressed<'_>,
+    ) -> Status {
+        let (p, n) = (self.p, self.gpus.len());
+        // 𝒯(X)_vv, by the dress along X alone.
+        let dressed = Mutex::new(dressed);
+        let items: Vec<_> = (self.gpus.iter_mut().map(|g| &mut **g))
+            .zip(self.rings)
+            .zip(self.on.iter_mut())
+            .collect();
+        fan_out(items, |((gpu, ring), on)| {
+            let mut s = part_mut(&mut on.phases, 0, p.dress.phase().device_len());
+            let back = p.dress.run_share(
+                (gpu.gpu(), n),
+                gpu,
+                ring,
+                home(&mut on.h_dress)?,
+                (store, Some(first)),
+                (t1, None),
+                &mut s,
+                &dressed,
+                None,
+            )?;
+            on.h_dress = Some(back);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Forms the ladder's rows at X into `lad_x`, from 𝒯(X)_vv `b_vv_x`.
+    fn ladder_at(&mut self, len2: usize, b_vv_x: &[f64], lad_x: &mut [f64]) -> Status {
+        let (p, n) = (self.p, self.gpus.len());
+        // The ladder's rows at X.
+        let rows = p.density.deal_ladder(n, lad_x);
+        let items: Vec<_> = (self.gpus.iter_mut().map(|g| &mut **g))
+            .zip(self.rings)
+            .zip(self.on.iter_mut())
+            .zip(rows)
+            .collect();
+        fan_out(items, |(((gpu, ring), on), mut rows)| {
+            let (staging, landing) = (p.density).run_ladder_x_share(
+                (gpu.gpu(), n),
+                gpu,
+                ring,
+                home(&mut on.h_stage)?,
+                home(&mut on.h_land)?,
+                b_vv_x,
+                None,
+                &part(&on.amps, 0, len2),
+                &part(&on.lam, 0, len2),
+                &mut on.phases,
+                &mut rows,
+            )?;
+            (on.h_stage, on.h_land) = (Some(staging), Some(landing));
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Forms Γ3[X] by aux batch over the first-order store `first` and
+    /// the ladder's rows at X `lad_x`, into `g3_rel`.
+    fn batches_at(
+        &mut self,
+        cut: &Cut,
+        first: [&[f64]; 3],
+        lad_x: &[f64],
+        g3_rel: &mut [f64],
+    ) -> Status {
+        let (p, n) = (self.p, self.gpus.len());
+        let (len2, ov) = (cut.l2(), cut.o * cut.v);
+        // Γ3[X] by aux batch, then Γ3z[X] on the host.
+        let batches = p.density.deal_batches(n, g3_rel);
+        let items: Vec<_> = (self.gpus.iter_mut().map(|g| &mut **g))
+            .zip(self.rings)
+            .zip(self.on.iter_mut())
+            .zip(batches)
+            .collect();
+        fan_out(items, |(((gpu, ring), on), mut tasks)| {
+            let (t2, t1) = (part(&on.amps, 0, len2), part(&on.amps, len2, ov));
+            let (l2, l1) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
+            let (staging, landing) = (p.density).run_share(
+                (gpu.gpu(), n),
+                gpu,
+                ring,
+                home(&mut on.h_stage)?,
+                home(&mut on.h_land)?,
+                first,
+                lad_x,
+                &t1,
+                &t2,
+                &l1,
+                &l2,
+                &mut on.phases,
+                None,
+                &mut tasks,
+            )?;
+            (on.h_stage, on.h_land) = (Some(staging), Some(landing));
+            Ok(())
+        })?;
+        Ok(())
+    }
+}
+
 /// Forms one coordinate's first-order densities over every GPU and brings
 /// them down to the host.
 ///
@@ -382,7 +639,6 @@ pub fn start(
     clippy::too_many_arguments,
     reason = "a coordinate's GPUs, buffers, stores, amplitudes, relaxation and results"
 )]
-#[expect(clippy::too_many_lines, reason = "the six families, in order")]
 pub fn coordinate(
     (cut, p): (&Cut, &Phases),
     (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),
@@ -393,8 +649,7 @@ pub fn coordinate(
     (x, z): (&[f64], &[f64]),
     (d_x, g3_x, g3_rel): (&mut [f64], &mut [f64], &mut [f64]),
 ) -> Result<()> {
-    let n = gpus.len();
-    let (len2, ov) = (cut.l2(), cut.o * cut.v);
+    let len2 = cut.l2();
     let Work {
         oo,
         vo,
@@ -405,198 +660,28 @@ pub fn coordinate(
         lad,
         lad_x,
     } = work;
-    // t^x up, and B̃_vv's tangent along t1^x.
-    {
-        let dressed = Mutex::new(Dressed {
-            oo: &mut oo[..],
-            vo: &mut vo[..],
-            ov: &mut b_ov[..],
-            vv: &mut vv_x[..],
-            shares: &mut shares[..],
-        });
-        let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
-            .zip(rings)
-            .zip(on.iter_mut())
-            .collect();
-        fan_out(items, |((gpu, ring), on)| {
-            let mut h = home(&mut on.h_amps)?;
-            h[..len2].copy_from_slice(t2x);
-            h[len2..].copy_from_slice(t1x);
-            let up = gpu.stream().upload(&mut on.amps_x, h)?;
-            let mut s = part_mut(&mut on.phases, 0, p.dress.phase().device_len());
-            let back = p.dress.run_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
-                home(&mut on.h_dress)?,
-                (store, None),
-                (t1, Some(t1x)),
-                &mut s,
-                &dressed,
-                None,
-            )?;
-            on.h_dress = Some(back);
-            on.h_amps = Some(turn_read!(up)?);
-            Ok(())
-        })?;
-    }
-    // The ladder's first-order rows.
-    {
-        let (b_vv, b_vv_x): (&[f64], &[f64]) = (vv, vv_x);
-        let rows = p.density.deal_ladder(n, lad_x);
-        let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
-            .zip(rings)
-            .zip(on.iter_mut())
-            .zip(rows)
-            .collect();
-        fan_out(items, |(((gpu, ring), on), mut rows)| {
-            let (staging, landing) = (p.density).run_ladder_x_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
-                home(&mut on.h_stage)?,
-                home(&mut on.h_land)?,
-                b_vv_x,
-                Some((b_vv, part(&on.amps_x, 0, len2))),
-                &part(&on.amps, 0, len2),
-                &part(&on.lam, 0, len2),
-                &mut on.phases,
-                &mut rows,
-            )?;
-            (on.h_stage, on.h_land) = (Some(staging), Some(landing));
-            Ok(())
-        })?;
-    }
-    // D^(x) and Γ3^(x) by aux batch, D^(x) from gpu0.
-    {
-        let (lad, lad_x): (&[f64], &[f64]) = (lad, lad_x);
-        let batches = p.tangent.deal_batches(n, g3_x);
-        let mut d_end = Some(&mut d_x[..]);
-        let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
-            .zip(rings)
-            .zip(on.iter_mut())
-            .zip(batches)
-            .map(|(((gpu, ring), on), tasks)| {
-                let d = if gpu.gpu() == GPU0 {
-                    d_end.take()
-                } else {
-                    None
-                };
-                (gpu, ring, on, tasks, d)
-            })
-            .collect();
-        fan_out(items, |(gpu, ring, on, mut tasks, d)| {
-            let (t2, t1) = (part(&on.amps, 0, len2), part(&on.amps, len2, ov));
-            let (l2, l1) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
-            let (t2x, t1x) = (part(&on.amps_x, 0, len2), part(&on.amps_x, len2, ov));
-            let (staging, landing) = p.tangent.run_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
-                home(&mut on.h_stage)?,
-                home(&mut on.h_land)?,
-                store,
-                (lad, lad_x),
-                (&t1, &t2),
-                (&l1, &l2),
-                (&t1x, &t2x),
-                &mut on.phases,
-                d,
-                &mut tasks,
-            )?;
-            (on.h_stage, on.h_land) = (Some(staging), Some(landing));
-            Ok(())
-        })?;
-    }
-    // 𝒯(X)_vv, by the dress along X alone.
-    {
-        let dressed = Mutex::new(Dressed {
-            oo: &mut oo[..],
-            vo: &mut vo[..],
-            ov: &mut b_ov[..],
-            vv: &mut vv_x[..],
-            shares: &mut shares[..],
-        });
-        let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
-            .zip(rings)
-            .zip(on.iter_mut())
-            .collect();
-        fan_out(items, |((gpu, ring), on)| {
-            let mut s = part_mut(&mut on.phases, 0, p.dress.phase().device_len());
-            let back = p.dress.run_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
-                home(&mut on.h_dress)?,
-                (store, Some(first)),
-                (t1, None),
-                &mut s,
-                &dressed,
-                None,
-            )?;
-            on.h_dress = Some(back);
-            Ok(())
-        })?;
-    }
-    // The ladder's rows at X.
-    {
-        let b_vv_x: &[f64] = vv_x;
-        let rows = p.density.deal_ladder(n, lad_x);
-        let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
-            .zip(rings)
-            .zip(on.iter_mut())
-            .zip(rows)
-            .collect();
-        fan_out(items, |(((gpu, ring), on), mut rows)| {
-            let (staging, landing) = (p.density).run_ladder_x_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
-                home(&mut on.h_stage)?,
-                home(&mut on.h_land)?,
-                b_vv_x,
-                None,
-                &part(&on.amps, 0, len2),
-                &part(&on.lam, 0, len2),
-                &mut on.phases,
-                &mut rows,
-            )?;
-            (on.h_stage, on.h_land) = (Some(staging), Some(landing));
-            Ok(())
-        })?;
-    }
-    // Γ3[X] by aux batch, then Γ3z[X] on the host.
-    {
-        let lad_x: &[f64] = lad_x;
-        let batches = p.density.deal_batches(n, g3_rel);
-        let items: Vec<_> = (gpus.iter_mut().map(|g| &mut **g))
-            .zip(rings)
-            .zip(on.iter_mut())
-            .zip(batches)
-            .collect();
-        fan_out(items, |(((gpu, ring), on), mut tasks)| {
-            let (t2, t1) = (part(&on.amps, 0, len2), part(&on.amps, len2, ov));
-            let (l2, l1) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
-            let (staging, landing) = (p.density).run_share(
-                (gpu.gpu(), n),
-                gpu,
-                ring,
-                home(&mut on.h_stage)?,
-                home(&mut on.h_land)?,
-                first,
-                lad_x,
-                &t1,
-                &t2,
-                &l1,
-                &l2,
-                &mut on.phases,
-                None,
-                &mut tasks,
-            )?;
-            (on.h_stage, on.h_land) = (Some(staging), Some(landing));
-            Ok(())
-        })?;
-    }
+    let mut devices = Devices { p, gpus, rings, on };
+    let dressed = Dressed {
+        oo: &mut oo[..],
+        vo: &mut vo[..],
+        ov: &mut b_ov[..],
+        vv: &mut vv_x[..],
+        shares: &mut shares[..],
+    };
+    devices.dress_along(len2, store, t1, t1x, t2x, dressed)?;
+    devices.ladder_along(len2, vv, vv_x, lad_x)?;
+    devices.tangent(cut, store, lad, lad_x, d_x, g3_x)?;
+    let dressed = Dressed {
+        oo: &mut oo[..],
+        vo: &mut vo[..],
+        ov: &mut b_ov[..],
+        vv: &mut vv_x[..],
+        shares: &mut shares[..],
+    };
+    devices.dress_at(store, first, t1, dressed)?;
+    devices.ladder_at(len2, vv_x, lad_x)?;
+    devices.batches_at(cut, first, lad_x, g3_rel)?;
+    // Γ3z[X] on the host.
     separable(
         (cut.q, cut.f, cut.o, cut.v),
         (first[0], first[1]),

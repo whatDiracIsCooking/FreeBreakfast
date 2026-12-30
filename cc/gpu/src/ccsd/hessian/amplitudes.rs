@@ -30,7 +30,7 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{DeviceScratch, Layout as Spans, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{ForkStream, part, split_at_mut};
+use fb_core_gpu::device::{ForkStream, GpuResources, part, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::diis::{Diis, DiisRing, Spins};
@@ -215,6 +215,155 @@ pub struct Solver<'l> {
     space: usize,
 }
 
+/// What a column's solve reads beside the solver's tenants.
+struct Column<'a> {
+    /// The dimensions.
+    cut: &'a Cut,
+    /// The phase whose Jacobi update the solve takes.
+    jacobi: &'a ResidualPhase,
+    /// The stopping rule.
+    options: &'a Options,
+    /// The caller's index of the column.
+    k: usize,
+}
+
+impl Solver<'_> {
+    /// Uploads the active orbitals' energies to gpu0 and returns the phase
+    /// whose Jacobi update the columns take.
+    fn start(&mut self, ctx: &Context<'_>, held: &mut Held<'_>) -> Result<ResidualPhase> {
+        let cut = ctx.cut;
+        let (f, o, v) = (cut.f, cut.o, cut.v);
+        let stage = scope!("start");
+        // The Jacobi update reads the orbital counts alone; any grant's cut
+        // serves.
+        let jacobi = ResidualPhase::new(cut.q, o, v, usize::MAX)?;
+        let gpu = held.gpu(GPU0);
+        let mut h = home(&mut self.staging)?;
+        h[..o + v].copy_from_slice(&ctx.eps[f..f + o + v]);
+        let up = gpu.stream().upload(&mut self.eps, h)?;
+        self.staging = Some(turn_read!(up)?);
+        stage.end([gpu.stream()])?;
+        Ok(jacobi)
+    }
+
+    /// Solves the column `xi` into `t` and returns its turns and its last
+    /// update's largest element.
+    fn column(
+        &mut self,
+        turns: &Column<'_>,
+        held: &mut Held<'_>,
+        rings: &[&ForkStream],
+        sigma: &mut Sigma<'_, '_>,
+        xi: &[f64],
+        t: &mut [f64],
+    ) -> Result<(usize, f64)> {
+        let (options, k, column) = (turns.options, turns.k, turns.cut.column());
+        let stage = scope!("column");
+        {
+            let gpu = held.gpu(GPU0);
+            let mut h = home(&mut self.staging)?;
+            h.copy_from_slice(xi);
+            let up = gpu.stream().upload(&mut self.xi, h)?;
+            gpu.stream().zero(&mut self.t)?;
+            self.staging = Some(turn_read!(up)?);
+        }
+        let mut diis = Diis::new(self.space);
+        let mut last = f64::NAN;
+        let mut ended = None;
+        for iteration in 1..=options.max_iterations {
+            // r = A t^x + ξ^x; at t^x = 0, ξ^x.
+            if iteration > 1 {
+                sigma.apply(held, rings, &self.t, &mut self.r)?;
+            }
+            let largest = self.update(turns, held.gpu(GPU0), iteration, &mut diis)?;
+            last = largest;
+            if largest < options.tolerance {
+                ended = Some(iteration);
+                break;
+            }
+        }
+        let Some(iterations) = ended else {
+            return Err(Error::max_iterations_exceeded(format!(
+                "ccsd_hessian_amplitudes: column {k} not converged in [ccsd_hessian_amplitudes] \
+                 max_iterations = {}: the last update's largest element is {last:.3e} \
+                 (tolerance {:.1e})",
+                options.max_iterations, options.tolerance
+            )));
+        };
+        let gpu = held.gpu(GPU0);
+        let down = gpu.stream().download(home(&mut self.staging)?, &self.t)?;
+        let h = turn_read!(down)?;
+        t.copy_from_slice(&h[..column]);
+        self.staging = Some(h);
+        stage.end([gpu.stream()])?;
+        Ok((iterations, last))
+    }
+
+    /// Takes one turn's update on gpu0 from the sigma in `r`: the residual,
+    /// the Jacobi update and the DIIS step; returns the update's largest
+    /// element's magnitude.
+    fn update(
+        &mut self,
+        turns: &Column<'_>,
+        gpu: &GpuResources,
+        iteration: usize,
+        diis: &mut Diis,
+    ) -> Result<f64> {
+        let (o, v, l2, column) = (turns.cut.o, turns.cut.v, turns.cut.l2(), turns.cut.column());
+        let k = turns.k;
+        let whole = Block::whole(&[column]);
+        let _update = scope!("update");
+        if iteration > 1 {
+            permute(gpu, 1.0, (&self.xi, &whole), 1.0, (&mut self.r, &whole))?;
+        } else {
+            gpu.stream().copy_device(&mut self.r, &self.xi)?;
+        }
+        {
+            let (mut t2, mut t1) = split_at_mut(&mut self.t, l2);
+            let (e_occ, e_vir) = (part(&self.eps, 0, o), part(&self.eps, o, v));
+            (turns.jacobi).update(gpu, &e_occ, &e_vir, &mut self.r, &mut t1, &mut t2)?;
+        }
+        // The update, before the ring reads it.
+        let down = gpu.stream().download(home(&mut self.step)?, &self.r)?;
+        let turn = diis.advance();
+        // The ring has no energy half, so the energy it is handed is
+        // not read.
+        let unread = part(&self.eps, 0, 1);
+        self.ring.extrapolate(
+            gpu,
+            column,
+            turn,
+            (&self.t, &self.r),
+            (Spins::Closed(&self.t), &unread),
+            &mut self.star,
+        )?;
+        gpu.stream().copy_device(&mut self.t, &self.star)?;
+        let singular = gpu
+            .stream()
+            .download(home(&mut self.flag)?, &self.ring.singular)?;
+        let (h_step, h_flag) = turn_read!(down.join(singular)?)?;
+        // The update's largest element's magnitude and its 2-norm.
+        let largest = max_abs(&h_step);
+        let norm = h_step.iter().map(|x| x * x).sum::<f64>().sqrt();
+        if h_flag[0] != 0 && norm > 0.0 {
+            // The solve's pivot test is absolute and the Gram is
+            // squares of the updates: restart at the update's scale, as
+            // the amplitudes' ring does.
+            log::info!(
+                "step 'ccsd_hessian_amplitudes': column {k}: the DIIS subspace is singular; \
+                 restarting it"
+            );
+            diis.reset(1.0 / norm);
+        }
+        (self.step, self.flag) = (Some(h_step), Some(h_flag));
+        log::debug!(
+            "step 'ccsd_hessian_amplitudes': column {k}, iteration {iteration}: max |dt| = \
+             {largest:.2e}, |dt| = {norm:.2e}"
+        );
+        Ok(largest)
+    }
+}
+
 /// Solves each column of `xi` in turn into the same column of `t`.
 ///
 /// `ctx` is the converged amplitudes'. A column is `[ξ2, ξ1]` in the
@@ -233,10 +382,6 @@ pub struct Solver<'l> {
     eq!(xi.len(), t.len()) && eq!(xi.len() % ctx.cut.column(), 0),
     "ξ and t are whole columns of o² v² + o v, as many of each"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the orbital energies' upload and a column's turn, in order"
-)]
 pub fn solve(
     ctx: &Context<'_>,
     held: &mut Held<'_>,
@@ -245,34 +390,8 @@ pub fn solve(
     (xi, t): (&[f64], &mut [f64]),
     options: &Options,
 ) -> Result<Converged> {
-    let cut = ctx.cut;
-    let (f, o, v, l2, column) = (cut.f, cut.o, cut.v, cut.l2(), cut.column());
-    let Solver {
-        t: t_x,
-        xi: xi_x,
-        r,
-        star,
-        eps,
-        ring,
-        staging,
-        step,
-        flag,
-        space,
-    } = solver;
-    let space = *space;
-    let stage = scope!("start");
-    // The Jacobi update reads the orbital counts alone; any grant's cut
-    // serves.
-    let jacobi = ResidualPhase::new(cut.q, o, v, usize::MAX)?;
-    {
-        let gpu = held.gpu(GPU0);
-        let mut h = home(staging)?;
-        h[..o + v].copy_from_slice(&ctx.eps[f..f + o + v]);
-        let up = gpu.stream().upload(&mut *eps, h)?;
-        *staging = Some(turn_read!(up)?);
-        stage.end([gpu.stream()])?;
-    }
-    let whole = Block::whole(&[column]);
+    let column = ctx.cut.column();
+    let jacobi = solver.start(ctx, held)?;
     let mut found = Converged {
         iterations: 0,
         update: 0.0,
@@ -282,91 +401,13 @@ pub fn solve(
         .zip(t.chunks_exact_mut(column))
         .enumerate()
     {
-        let stage = scope!("column");
-        let k = options.first + k;
-        {
-            let gpu = held.gpu(GPU0);
-            let mut h = home(staging)?;
-            h.copy_from_slice(xi);
-            let up = gpu.stream().upload(&mut *xi_x, h)?;
-            gpu.stream().zero(&mut *t_x)?;
-            *staging = Some(turn_read!(up)?);
-        }
-        let mut diis = Diis::new(space);
-        let mut last = f64::NAN;
-        let mut ended = None;
-        for iteration in 1..=options.max_iterations {
-            // r = A t^x + ξ^x; at t^x = 0, ξ^x.
-            if iteration > 1 {
-                sigma.apply(held, rings, &*t_x, &mut *r)?;
-            }
-            let gpu = held.gpu(GPU0);
-            let _update = scope!("update");
-            if iteration > 1 {
-                permute(gpu, 1.0, (&*xi_x, &whole), 1.0, (&mut *r, &whole))?;
-            } else {
-                gpu.stream().copy_device(&mut *r, &*xi_x)?;
-            }
-            {
-                let (mut t2, mut t1) = split_at_mut(&mut *t_x, l2);
-                let (e_occ, e_vir) = (part(&*eps, 0, o), part(&*eps, o, v));
-                jacobi.update(gpu, &e_occ, &e_vir, &mut *r, &mut t1, &mut t2)?;
-            }
-            // The update, before the ring reads it.
-            let down = gpu.stream().download(home(step)?, &*r)?;
-            let turn = diis.advance();
-            // The ring has no energy half, so the energy it is handed is
-            // not read.
-            let unread = part(&*eps, 0, 1);
-            ring.extrapolate(
-                gpu,
-                column,
-                turn,
-                (&*t_x, &*r),
-                (Spins::Closed(&*t_x), &unread),
-                &mut *star,
-            )?;
-            gpu.stream().copy_device(&mut *t_x, &*star)?;
-            let singular = gpu.stream().download(home(flag)?, &ring.singular)?;
-            let (h_step, h_flag) = turn_read!(down.join(singular)?)?;
-            // The update's largest element's magnitude and its 2-norm.
-            let largest = max_abs(&h_step);
-            let norm = h_step.iter().map(|x| x * x).sum::<f64>().sqrt();
-            if h_flag[0] != 0 && norm > 0.0 {
-                // The solve's pivot test is absolute and the Gram is
-                // squares of the updates: restart at the update's scale, as
-                // the amplitudes' ring does.
-                log::info!(
-                    "step 'ccsd_hessian_amplitudes': column {k}: the DIIS subspace is singular; \
-                     restarting it"
-                );
-                diis.reset(1.0 / norm);
-            }
-            (*step, *flag) = (Some(h_step), Some(h_flag));
-            last = largest;
-            log::debug!(
-                "step 'ccsd_hessian_amplitudes': column {k}, iteration {iteration}: max |dt| = \
-                 {largest:.2e}, |dt| = {norm:.2e}"
-            );
-            if largest < options.tolerance {
-                ended = Some(iteration);
-                break;
-            }
-        }
-        let Some(iterations) = ended else {
-            return Err(Error::max_iterations_exceeded(format!(
-                "ccsd_hessian_amplitudes: column {k} not converged in [ccsd_hessian_amplitudes] \
-                 max_iterations = {}: the last update's largest element is {last:.3e} \
-                 (tolerance {:.1e})",
-                options.max_iterations, options.tolerance
-            )));
+        let turns = Column {
+            cut: &ctx.cut,
+            jacobi: &jacobi,
+            options,
+            k: options.first + k,
         };
-        let gpu = held.gpu(GPU0);
-        let down = gpu.stream().download(home(staging)?, &*t_x)?;
-        let h = turn_read!(down)?;
-        t.copy_from_slice(&h[..column]);
-        *staging = Some(h);
-        stage.end([gpu.stream()])?;
+        let (iterations, last) = solver.column(&turns, held, rings, sigma, xi, t)?;
         found.iterations = found.iterations.max(iterations);
         found.update = found.update.max(last);
     }
