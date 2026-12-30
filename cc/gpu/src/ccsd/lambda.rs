@@ -33,12 +33,10 @@ pub use cut::{
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, le, lt};
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, part, part_mut,
-};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_recipes::einsum::{Block, permute};
 pub(crate) use turn::Multipliers;
-pub use turn::{Context, Converged, Options, iterate};
+pub use turn::{Context, Converged, Options, Start, iterate};
 
 use super::residual::{Spec, scratch};
 
@@ -195,43 +193,31 @@ pub(crate) struct Partners<'a> {
 /// What a run of the phase reads on its GPU, each tensor whole, and the
 /// host slab of `B̃_vv`, in the layouts
 /// [`run_share`](LambdaPhase::run_share) states.
-pub(crate) struct Operands<'a> {
+pub struct Operands<'a> {
     /// `t2`.
-    pub(crate) t2: Part<'a, f64>,
+    pub t2: Part<'a, f64>,
     /// `u = 2 t2 − t2ᵀ`.
-    pub(crate) u: Part<'a, f64>,
+    pub u: Part<'a, f64>,
     /// `λ1`.
-    pub(crate) l1: Part<'a, f64>,
+    pub l1: Part<'a, f64>,
     /// `λ2`.
-    pub(crate) l2: Part<'a, f64>,
+    pub l2: Part<'a, f64>,
     /// The undressed `(ia|jb)`.
-    pub(crate) g: Part<'a, f64>,
+    pub g: Part<'a, f64>,
     /// `B̃_oo`.
-    pub(crate) oo: Part<'a, f64>,
+    pub oo: Part<'a, f64>,
     /// `B_ov`.
-    pub(crate) ov: Part<'a, f64>,
+    pub ov: Part<'a, f64>,
     /// `B̃_vo`.
-    pub(crate) vo: Part<'a, f64>,
+    pub vo: Part<'a, f64>,
     /// `F̃_ov`.
-    pub(crate) f_ov: Part<'a, f64>,
+    pub f_ov: Part<'a, f64>,
     /// `F′_oo`.
-    pub(crate) fp_oo: Part<'a, f64>,
+    pub fp_oo: Part<'a, f64>,
     /// `F′_vv`.
-    pub(crate) fp_vv: Part<'a, f64>,
+    pub fp_vv: Part<'a, f64>,
     /// The host slab of `B̃_vv`.
-    pub(crate) vv: &'a [f64],
-}
-
-/// One GPU's share of the phase's tasks, and where it is enqueued.
-pub(crate) struct Share<'a> {
-    /// The GPU's index among those the phase is dealt over.
-    pub(crate) k: usize,
-    /// How many GPUs the phase is dealt over.
-    pub(crate) n_gpus: usize,
-    /// The GPU the share is enqueued on.
-    pub(crate) gpu: &'a GpuResources,
-    /// The stream the staging's copies run on.
-    pub(crate) ring: &'a ForkStream,
+    pub vv: &'a [f64],
 }
 
 /// The phase's dimensions.

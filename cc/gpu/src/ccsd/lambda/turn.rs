@@ -41,11 +41,12 @@ use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::diis::Diis;
 
+use super::Operands;
 use super::cut::{Gpu0, OnGpu, Phases, Work};
 use crate::ccsd::iteration::{
     Cut, UP_F_OO, UP_F_OV, UP_F_VV, UP_OO, UP_OV, UP_VO, everywhere, home, up_at,
 };
-use crate::ccsd::{self, Pinned, Vv};
+use crate::ccsd::{Carved, Gpus, Pinned, Share, Vector, Vv};
 
 /// gpu0, where the sum and the update run.
 pub(super) const GPU0: usize = 0;
@@ -61,19 +62,15 @@ pub(crate) struct Multipliers<'a> {
     pub(crate) l2: &'a [f64],
 }
 
-/// One GPU's place in a turn: its guard, its ring stream and the GPUs the
-/// turn is dealt over.
-struct Share<'a> {
-    gpu: &'a GpuResources,
-    ring: &'a ForkStream,
-    n: usize,
-}
-
-impl Share<'_> {
-    /// The share as a phase takes it: this GPU of the `n`.
-    fn pair(&self) -> (usize, usize) {
-        (self.gpu.gpu(), self.n)
-    }
+/// What the iteration starts from: the converged amplitudes on the host and,
+/// on gpu0, h's operands.
+pub struct Start<'a, H, C> {
+    /// The converged amplitudes, `t1` and `t2`.
+    pub t: Vector<&'a [f64]>,
+    /// The core Hamiltonian, `n_mo × n_mo` column-major.
+    pub core_h: &'a H,
+    /// The orbitals, `n_mo × n_mo` column-major.
+    pub c_mo: &'a C,
 }
 
 /// What one GPU's phases of a turn write on the host and on gpu0.
@@ -109,37 +106,39 @@ pub struct Converged {
     pub update_norm: f64,
 }
 
-/// Runs the iteration at `ctx` into `l1` and `l2`: the start at the converged
-/// amplitudes `t1` and `t2`, then turns until the update's largest element is
+/// Runs the iteration at `ctx` into `l`: the start at the converged
+/// amplitudes `from.t`, then turns until the update's largest element is
 /// under `options.tolerance`.
 ///
-/// `gpus` and `rings` are every GPU's guard and ring stream, gpu0 first, `on`
-/// their tenants ([`gpu_of`](super::gpu_of)) and `zero` gpu0's
+/// `gpus` are every GPU's guard and ring stream, gpu0 first, `carved.on`
+/// their tenants ([`gpu_of`](super::gpu_of)) and `carved.zero` gpu0's
 /// ([`gpu0_of`](super::gpu0_of)), all of one [`layout_of`](super::layout_of)
 /// layout at `ctx`'s cut and phases and `options.diis_space`; `work` the
-/// turn's host buffers; `core_h` and `c_mo` the core Hamiltonian and the
-/// orbitals on gpu0, each `n_mo × n_mo` column-major, for h in the orbitals.
+/// turn's host buffers; `from.core_h` and `from.c_mo` the core Hamiltonian
+/// and the orbitals on gpu0, for h in the orbitals.
 ///
 /// # Errors
 /// A phase's, a copy's or the update's failure; `MaxIterationsExceeded`
 /// at `max_iterations`, naming the last update's largest element.
-#[debug_requires(!gpus.is_empty(), "the iteration runs on a device")]
-#[debug_requires(eq!(rings.len(), gpus.len()), "a ring stream a GPU")]
-#[debug_requires(eq!(on.len(), gpus.len()), "a GPU's tenants a GPU")]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the iteration's GPUs, buffers, amplitudes, h's operands and multipliers"
-)]
+#[debug_requires(!gpus.guards.is_empty(), "the iteration runs on a device")]
+#[debug_requires(eq!(gpus.rings.len(), gpus.guards.len()), "a ring stream a GPU")]
+#[debug_requires(eq!(carved.on.len(), gpus.guards.len()), "a GPU's tenants a GPU")]
 pub fn iterate(
     ctx: &Context<'_>,
-    (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),
-    (on, zero): (&mut [OnGpu<'_>], &mut Gpu0<'_>),
+    gpus: Gpus<'_, '_>,
+    carved: Carved<'_, OnGpu<'_>, Gpu0<'_>>,
     work: &mut Work,
-    (t1, t2): (&[f64], &[f64]),
-    (core_h, c_mo): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
-    (l1, l2): (&mut [f64], &mut [f64]),
+    from: Start<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+    l: Vector<&mut [f64]>,
     options: &Options,
 ) -> Result<Converged> {
+    let Gpus {
+        guards: gpus,
+        rings,
+    } = gpus;
+    let Carved { on, zero } = carved;
+    let (t1, t2, core_h, c_mo) = (from.t.singles, from.t.doubles, from.core_h, from.c_mo);
+    let (l1, l2) = (l.singles, l.doubles);
     let stage = scope!("start");
     ctx.h_mo_into(&*gpus[GPU0], (core_h, c_mo), zero, work)?;
     ctx.dress((&mut *gpus, rings), on, t1, work)?;
@@ -248,7 +247,12 @@ impl Context<'_> {
             })
             .collect();
         fan_out(items, |(((gpu, ring), on), (tasks, rows), to)| {
-            let share = Share { gpu, ring, n };
+            let share = Share {
+                k: gpu.gpu(),
+                n_gpus: n,
+                gpu,
+                ring,
+            };
             let dealt = Dealt { tasks, rows, to };
             self.rows_on(&share, on, lambda, vv, exchanged, dealt)
         })?;
@@ -321,12 +325,7 @@ impl Context<'_> {
         let l2d = part(&on.lam, 0, self.cut.l2());
         let stage = scope!("ladder");
         let vv_x = Vv::Host(exchanged);
-        let of = ccsd::Share {
-            k: gpu.gpu(),
-            n_gpus: share.n,
-            gpu,
-            ring,
-        };
+        let of = *share;
         let staging = if let Some(mut omega) = to {
             (p.ladder).run_share_into(of, staging, vv_x, &l2d, &mut on.phases, &mut omega)?
         } else {
@@ -358,19 +357,22 @@ impl Context<'_> {
         let (l2d, l1d) = (part(&on.lam, 0, len2), part(&on.lam, len2, ov));
         let stage = scope!("lambda");
         let block = |i: usize| part(&on.up, at[i].0, at[i].1);
-        let staging = (p.lambda).run_share(
-            share.pair(),
-            gpu,
-            ring,
-            staging,
+        let operands = Operands {
+            t2,
+            u: part(&on.u, 0, on.u.len()),
+            l1: l1d,
+            l2: l2d,
+            g: part(&on.g, 0, on.g.len()),
+            oo: block(UP_OO),
+            ov: block(UP_OV),
+            vo: block(UP_VO),
+            f_ov: block(UP_F_OV),
+            fp_oo: block(UP_F_OO),
+            fp_vv: block(UP_F_VV),
             vv,
-            (&t2, &on.u),
-            (&l1d, &l2d),
-            (&on.g, &block(UP_OO), &block(UP_OV), &block(UP_VO)),
-            (&block(UP_F_OV), &block(UP_F_OO), &block(UP_F_VV)),
-            &mut on.phases,
-            &mut on.out,
-        )?;
+        };
+        let staging =
+            (p.lambda).run_share(*share, staging, &operands, &mut on.phases, &mut on.out)?;
         stage.end([gpu.stream(), ring.stream()])?;
         Ok(staging)
     }
@@ -390,7 +392,7 @@ impl Context<'_> {
         let (t2, l2d) = (part(&on.amps, 0, len2), part(&on.lam, 0, len2));
         let stage = scope!("density");
         let (staging, landing) = (p.density).run_ladder_share(
-            share.pair(),
+            (gpu.gpu(), share.n_gpus),
             gpu,
             ring,
             staging,

@@ -46,8 +46,9 @@ mod common;
 
 use std::collections::HashMap;
 
+use common::whole;
 use fb_cc::ccsd::ladder::LadderPhase;
-use fb_cc::ccsd::lambda::LambdaPhase;
+use fb_cc::ccsd::lambda::{LambdaPhase, Operands};
 use fb_cc::ccsd::residual::ResidualPhase;
 use fb_cc::ccsd::{Pinned, Share, Vv};
 use fb_core::error_handling::ErrorKind;
@@ -517,15 +518,27 @@ fn every_placements_lambda_residual_matches_the_hosts_dense_terms() {
             work,
             |(k, h, r, ring, mut scratch, mut out, staging, down)| {
                 let staging = phase.run_share(
-                    (k, n),
-                    h,
-                    ring,
+                    Share {
+                        k,
+                        n_gpus: n,
+                        gpu: h,
+                        ring,
+                    },
                     staging,
-                    vv,
-                    (&r.t2, &r.u),
-                    (&r.l1, &r.l2),
-                    (&r.g, &r.oo, &r.ov, &r.vo),
-                    (&r.f_ov, &r.fp_oo, &r.fp_vv),
+                    &Operands {
+                        t2: whole(&r.t2),
+                        u: whole(&r.u),
+                        l1: whole(&r.l1),
+                        l2: whole(&r.l2),
+                        g: whole(&r.g),
+                        oo: whole(&r.oo),
+                        ov: whole(&r.ov),
+                        vo: whole(&r.vo),
+                        f_ov: whole(&r.f_ov),
+                        fp_oo: whole(&r.fp_oo),
+                        fp_vv: whole(&r.fp_vv),
+                        vv,
+                    },
                     &mut scratch,
                     &mut out,
                 )?;
@@ -641,15 +654,27 @@ fn g_formed_on_gpu0_is_the_hosts_exactly() {
             let staging = budget.pinned::<f64>(k, phase.staging_len().max(1));
             let staging = phase
                 .run_share(
-                    (k, n),
-                    h,
-                    &ForkStream::new(0),
+                    Share {
+                        k,
+                        n_gpus: n,
+                        gpu: h,
+                        ring: &ForkStream::new(0),
+                    },
                     staging,
-                    &x.vv,
-                    (&r.t2, &r.u),
-                    (&r.l1, &r.l2),
-                    (&r.g, &r.oo, &r.ov, &r.vo),
-                    (&r.f_ov, &r.fp_oo, &r.fp_vv),
+                    &Operands {
+                        t2: whole(&r.t2),
+                        u: whole(&r.u),
+                        l1: whole(&r.l1),
+                        l2: whole(&r.l2),
+                        g: whole(&r.g),
+                        oo: whole(&r.oo),
+                        ov: whole(&r.ov),
+                        vo: whole(&r.vo),
+                        f_ov: whole(&r.f_ov),
+                        fp_oo: whole(&r.fp_oo),
+                        fp_vv: whole(&r.fp_vv),
+                        vv: &x.vv,
+                    },
                     &mut scratch,
                     &mut out,
                 )
@@ -1210,15 +1235,27 @@ fn the_homogeneous_phases_are_g_at_lambda_less_g_at_zero() {
         let staging = budget.pinned::<f64>(0, phase.staging_len());
         let staging = phase
             .run_share(
-                (0, 1),
-                h,
-                &ring[0],
+                Share {
+                    k: 0,
+                    n_gpus: 1,
+                    gpu: h,
+                    ring: &ring[0],
+                },
                 staging,
-                &x.vv,
-                (&r.t2, &r.u),
-                (&r.l1, &r.l2),
-                (&r.g, &r.oo, &r.ov, &r.vo),
-                (&r.f_ov, &r.fp_oo, &r.fp_vv),
+                &Operands {
+                    t2: whole(&r.t2),
+                    u: whole(&r.u),
+                    l1: whole(&r.l1),
+                    l2: whole(&r.l2),
+                    g: whole(&r.g),
+                    oo: whole(&r.oo),
+                    ov: whole(&r.ov),
+                    vo: whole(&r.vo),
+                    f_ov: whole(&r.f_ov),
+                    fp_oo: whole(&r.fp_oo),
+                    fp_vv: whole(&r.fp_vv),
+                    vv: &x.vv,
+                },
                 &mut scratch,
                 &mut out,
             )

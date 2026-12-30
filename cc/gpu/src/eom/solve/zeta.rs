@@ -27,9 +27,9 @@ use crate::ccsd::iteration::{
     Cut, UP_F_OO, UP_F_OV, UP_F_VV, UP_OO, UP_OV, UP_VO, fill_fock, home, up_at,
 };
 use crate::ccsd::ladder::LadderPhase;
-use crate::ccsd::lambda::{LambdaPhase, Share};
+use crate::ccsd::lambda::LambdaPhase;
 use crate::ccsd::residual::ResidualPhase;
-use crate::ccsd::{self, Pinned, Vv};
+use crate::ccsd::{Pinned, Share, Vv};
 
 /// ζ's three phases, cut from one grant, the same on every GPU: g2's
 /// rows, Λ2's mixed ladder over both exchanged slabs, and the density
@@ -618,7 +618,7 @@ impl Rows<'_> {
         )?;
         let mut scratch = part_mut(&mut z.phases, 0, p.ladder.device_len());
         let Pinned { staging, landing } = p.ladder.run_mixed_share(
-            ccsd::Share {
+            Share {
                 k,
                 n_gpus: n,
                 gpu,

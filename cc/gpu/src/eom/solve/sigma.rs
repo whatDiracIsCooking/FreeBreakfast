@@ -24,9 +24,8 @@ use crate::ccsd::iteration::{
     Cut, UP_F_OO, UP_F_OV, UP_F_VO, UP_F_VV, UP_OO, UP_OV, UP_VO, b_vv, fill_fock, home, up_at,
 };
 use crate::ccsd::ladder::RightDoubles;
-use crate::ccsd::lambda::Share;
 use crate::ccsd::residual::ResidualPhase;
-use crate::ccsd::{self, Pinned};
+use crate::ccsd::{Pinned, Share};
 
 /// The first-order blocks a turn sends up into the head of a GPU's `up_x`.
 pub(super) struct FirstOrder<'a> {
@@ -165,7 +164,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
             let len = on.vv.len();
             let vv = in_place.then(|| part_mut(&mut on.vv, 0, len));
             let back = (p.dress).run_share(
-                ccsd::Share {
+                Share {
                     k: gpu.gpu(),
                     n_gpus: n,
                     gpu,
@@ -473,7 +472,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
             let len = on.vv_x.len();
             let vv_x = in_place.then(|| part_mut(&mut on.vv_x, 0, len));
             let back = (p.dress).run_first_order_share(
-                ccsd::Share {
+                Share {
                     k: gpu.gpu(),
                     n_gpus: n,
                     gpu,
@@ -720,7 +719,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
             let (d_vv, d_vv_x) = (b_vv(p.held, &on.vv, vv), b_vv(p.held, &on.vv_x, vv_x));
             let mut s = part_mut(&mut on.phases, 0, p.ladder.device_len());
             let Pinned { staging, landing } = (p.ladder).run_mixed_share(
-                ccsd::Share {
+                Share {
                     k,
                     n_gpus: n,
                     gpu,
@@ -889,7 +888,7 @@ impl Turn<'_> {
             r2: &on.r2,
             t2: &on.t2,
         };
-        let of = ccsd::Share {
+        let of = Share {
             k,
             n_gpus: n,
             gpu,

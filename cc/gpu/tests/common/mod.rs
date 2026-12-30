@@ -27,17 +27,22 @@ use std::sync::Mutex;
 
 use fb_cc::ccsd::dress::{DressPhase, Dressed, Ends, Undressed};
 use fb_cc::ccsd::iteration::{self, Context, Converged, Cut, Work, carve, carve_gpu0, tenants};
-use fb_cc::ccsd::{Share, lambda};
+use fb_cc::ccsd::{Carved, Gpus, Share, Vector, lambda};
 use fb_core::error_handling::Result;
 use fb_core::primitives::{lower_index, max_abs, triangle_len};
 use fb_core_gpu::budget::{Budget, Kind};
-use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part};
 use fb_core_gpu::testing::{ledger, upload};
 use serde_json::Value;
 
 /// The `ccsd` step's default DIIS ring (`[ccsd] diis_space`), which the
 /// CCSD and Λ iterations' cases lay out.
 pub(crate) const SPACE: usize = 8;
+
+/// All of a device tensor, as a phase's operands name it.
+pub(crate) fn whole(of: &impl DeviceSlice<f64>) -> Part<'_, f64> {
+    part(of, 0, of.len())
+}
 
 /// `fb-cc`'s test data.
 fn data() -> PathBuf {
@@ -313,12 +318,27 @@ pub(crate) fn lambda(row: &str, case: &Value) -> Multipliers {
     let (mut l1, mut l2) = (vec![0.0; o * v], vec![0.0; cut.l2()]);
     let ended = lambda::iterate(
         &ctx,
-        (&mut [&mut *gpu], &[&ring]),
-        (&mut on, &mut zero),
+        Gpus {
+            guards: &mut [&mut *gpu],
+            rings: &[&ring],
+        },
+        Carved {
+            on: &mut on,
+            zero: &mut zero,
+        },
         &mut work,
-        (&t1, &t2),
-        (&core_h, &c_mo),
-        (&mut l1, &mut l2),
+        lambda::Start {
+            t: Vector {
+                singles: &t1,
+                doubles: &t2,
+            },
+            core_h: &core_h,
+            c_mo: &c_mo,
+        },
+        Vector {
+            singles: &mut l1,
+            doubles: &mut l2,
+        },
         &lambda::Options {
             tolerance: 1e-9,
             max_iterations: 100,
