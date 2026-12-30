@@ -587,7 +587,7 @@ pub fn metric_first_contract(aux: &BasisSet, store: &[f64], w: &[f64]) -> Vec<f6
                 .chunks_exact(nsa * nsb)
                 .enumerate()
             {
-                let v = 2.0 * dot_block(block, w, n, (a.row0, nsa), (b.row0, nsb));
+                let v = 2.0 * dot_block(block, w, n, a.row0, nsa, b.row0, nsb);
                 x[3 * a.atom + k] += v;
                 x[3 * b.atom + k] -= v;
             }
