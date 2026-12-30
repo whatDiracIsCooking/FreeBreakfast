@@ -159,17 +159,13 @@ pub struct Tenants<'a> {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "n_parts' arguments, then the root's tables, z^c and the ends, each once"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the stacks and the parts, spelled out once"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "four parts over one walk of the coordinates, whose tangents they share"
-)]
 pub fn functional<P, H, G>(
     tenants: &mut Tenants<'_>,
     f: &Functional,
@@ -195,7 +191,7 @@ pub fn functional<P, H, G>(
         Part<'_, f64>,
     ),
     zc: Part<'_, f64>,
-    (empty, mut product): (&[EmptyReport], P),
+    (empty, product): (&[EmptyReport], P),
     (host, chunk_host, work): (&mut Option<H>, &mut Option<G>, &mut [f64]),
     pieces: Skeleton<'_>,
     raw: &mut [f64],
@@ -212,108 +208,262 @@ where
     G: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
     let m2 = f.n_mo() * f.n_mo();
-    let n = stacks.0.len() / m2;
+    let (cs, fit, ao) = build;
     let (sigma, strings) = root;
     let (skeleton, rotation, products, zc_into) = into;
     let Tenants {
         skeleton: build_tenants,
         scratch,
         chunk,
-        phi,
-        product: tangents_out,
+        phi: [h_bar, lambda, y, w_act],
+        product: [lambda_dot, y_dot],
         kappa,
     } = tenants;
-    let asymmetry = n_parts(
-        build_tenants,
+    let mut line = Line {
         f,
         manager,
         eri,
-        held,
-        build,
+        cs,
+        fit,
+        ao,
         point,
+        strings,
         adjoint,
         first_order,
-        (stacks.0, stacks.1, stacks.2, stacks.3),
-        (
-            empty,
-            |gpu: &GpuResources, line, out: &mut PartMut<'_, f64>| {
-                product(gpu, (&mut *sigma, &mut *work), line, out)
-            },
-        ),
-        (&mut *host, &mut *scratch),
-        (&mut *chunk, chunk_host),
-        Skeleton {
-            phi: &mut *pieces.phi,
-            density: &mut *pieces.density,
-            weight: &mut *pieces.weight,
-            w: &mut *pieces.w,
-        },
-        raw,
-        (skeleton, rotation, products),
-    )?;
-
-    // multiplier_zc, one C at a time: Φ's parts at z^c,C, then the
-    // skeleton at the Φ adjoint they leave, with no κ.
-    let (cs, fit, ao) = build;
-    held.gpu(GPU0).stream().zero(&mut part_mut(kappa, 0, m2))?;
-    let [h_bar, lambda, y, w_act] = phi;
-    let (lambda_dot, y_dot) = {
-        let [l, y] = tangents_out;
-        (l, y)
+        h_dot: stacks.0,
+        b_dot: stacks.1,
+        c_dot: stacks.2,
+        kappa_total: stacks.3,
+        kappa_nr: stacks.4,
+        zc,
+        n: stacks.0.len() / m2,
+        m2,
+        held,
+        sigma,
+        host,
+        work,
+        scratch,
+        skeleton: build_tenants,
+        pieces,
     };
-    let (ml, mb) = (h_bar.len(), lambda.len());
-    #[expect(
-        clippy::disallowed_macros,
-        reason = "one coordinate's n² block on the host"
-    )]
-    let mut block = vec![0.0; n * n];
-    for c in 0..n {
-        let z = part(&zc, c * m2, m2);
-        multiplier_z(
-            c..c + 1,
-            &mut block,
-            |_, b| {
-                phi_parts(
-                    held.gpu(GPU0),
-                    f,
-                    (point.0, point.1),
-                    (&mut *sigma, strings),
-                    point.2,
-                    z,
-                    stacks,
-                    (&mut *h_bar, &mut *lambda, &mut *y, &mut *w_act),
-                    (&mut *lambda_dot, &mut *y_dot),
-                    (&mut *host, &mut *work),
-                    &mut *scratch,
-                    b,
-                )
-            },
-            &mut *zc_into,
-        )?;
-        let phi_adjoint = (part(&*h_bar, 0, ml), part(&*lambda, 0, mb));
-        skeleton_second(
-            build_tenants,
-            f,
-            manager,
-            eri,
-            held,
-            cs,
-            fit,
-            ao,
-            (point.0, point.1),
-            phi_adjoint,
-            c..c + 1,
-            phi_adjoint,
-            part(&*kappa, 0, m2),
-            (&mut *host, &mut *scratch),
-            Skeleton {
-                phi: &mut *pieces.phi,
-                density: &mut *pieces.density,
-                weight: &mut *pieces.weight,
-                w: &mut *pieces.w,
-            },
-            &mut *zc_into,
-        )?;
-    }
+    let lines = Lines {
+        empty,
+        product,
+        chunk,
+        host: chunk_host,
+    };
+    let asymmetry = line.n_terms(lines, raw, [skeleton, rotation, products])?;
+    let mut phi = PhiTenants {
+        h_bar,
+        lambda,
+        y,
+        w_act,
+        lambda_dot,
+        y_dot,
+        kappa,
+    };
+    line.multiplier_zc(&mut phi, zc_into)?;
     Ok(asymmetry)
+}
+
+/// The product's lines: its reports under SC, the closure that writes a
+/// line, and the chunk's device and host ends.
+struct Lines<'e, 't, P, G> {
+    empty: &'e [EmptyReport],
+    product: P,
+    chunk: &'e mut DeviceScratch<'t, f64>,
+    host: &'e mut Option<G>,
+}
+
+/// Φ's tenants: its adjoint (h̄, Λ, y, 𝒲), the product's Λ̇ and ẏ along
+/// every t_B, and the zero κ.
+struct PhiTenants<'e, 't> {
+    h_bar: &'e mut DeviceScratch<'t, f64>,
+    lambda: &'e mut DeviceScratch<'t, f64>,
+    y: &'e mut DeviceScratch<'t, f64>,
+    w_act: &'e mut DeviceScratch<'t, f64>,
+    lambda_dot: &'e mut DeviceScratch<'t, f64>,
+    y_dot: &'e mut DeviceScratch<'t, f64>,
+    kappa: &'e mut DeviceScratch<'t, f64>,
+}
+
+/// One call of [`functional`]: what its stages read, and the ends they
+/// write through.
+///
+/// Read: the build's arguments as [`skeleton_second`] takes them (`cs`,
+/// `fit` and `ao` its second to fourth pairs), the point with
+/// the root's `strings`, N's adjoint, the first-order adjoints, the
+/// tangents a stack each (`kappa_total` the total κ), z^c, and the extents, `n` coordinates
+/// and `m2 = n_mo²`. Written through: the GPUs, the root's sigma, the
+/// pinned host end, the heap work, the parts' device scratch, and the
+/// skeleton's tenants and pieces.
+struct Line<'a, 'h, 's, 't, H> {
+    f: &'a Functional,
+    manager: &'a EriManager,
+    eri: (&'a EriDims, (&'a BasisSet, &'a BasisSet)),
+    cs: (Part<'a, f64>, Part<'a, f64>),
+    fit: (Part<'a, f64>, Part<'a, f64>),
+    ao: ((&'a [f64], &'a [f64]), &'a [PointCharge]),
+    point: (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
+    strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    adjoint: (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
+    first_order: (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
+    h_dot: Part<'a, f64>,
+    b_dot: Part<'a, f64>,
+    c_dot: Part<'a, f64>,
+    kappa_total: Part<'a, f64>,
+    kappa_nr: Part<'a, f64>,
+    zc: Part<'a, f64>,
+    n: usize,
+    m2: usize,
+    held: &'a mut Held<'h>,
+    sigma: &'a mut Sigma<'s>,
+    host: &'a mut Option<H>,
+    work: &'a mut [f64],
+    scratch: &'a mut DeviceScratch<'t, f64>,
+    skeleton: &'a mut adjoint_xy::Tenants<'t>,
+    pieces: Skeleton<'a>,
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Line<'_, '_, '_, '_, H> {
+    /// Adds N's parts by [`n_parts`] onto `into`'s `skeleton_second`,
+    /// `rotation` and `product`; returns the product's raw asymmetry.
+    #[track_caller]
+    fn n_terms<P, G>(
+        &mut self,
+        lines: Lines<'_, '_, P, G>,
+        raw: &mut [f64],
+        into: [&mut [f64]; 3],
+    ) -> Result<f64>
+    where
+        P: FnMut(
+            &GpuResources,
+            (&mut Sigma<'_>, &mut [f64]),
+            (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+            &mut PartMut<'_, f64>,
+        ) -> Status,
+        G: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    {
+        let Lines {
+            empty,
+            mut product,
+            chunk,
+            host: chunk_host,
+        } = lines;
+        let [skeleton, rotation, products] = into;
+        n_parts(
+            &mut *self.skeleton,
+            self.f,
+            self.manager,
+            self.eri,
+            &mut *self.held,
+            (self.cs, self.fit, self.ao),
+            self.point,
+            self.adjoint,
+            self.first_order,
+            (self.h_dot, self.b_dot, self.c_dot, self.kappa_total),
+            (
+                empty,
+                |gpu: &GpuResources, line, out: &mut PartMut<'_, f64>| {
+                    product(gpu, (&mut *self.sigma, &mut *self.work), line, out)
+                },
+            ),
+            (&mut *self.host, &mut *self.scratch),
+            (&mut *chunk, chunk_host),
+            Skeleton {
+                phi: &mut *self.pieces.phi,
+                density: &mut *self.pieces.density,
+                weight: &mut *self.pieces.weight,
+                w: &mut *self.pieces.w,
+            },
+            raw,
+            (skeleton, rotation, products),
+        )
+    }
+
+    /// Adds `multiplier_zc` onto `into`, one C at a time: Φ's parts at
+    /// z^c,C, then the skeleton at the Φ adjoint they leave, with no κ.
+    #[track_caller]
+    fn multiplier_zc(&mut self, phi: &mut PhiTenants<'_, '_>, into: &mut [f64]) -> Status {
+        let (n, m2) = (self.n, self.m2);
+        let stream = self.held.gpu(GPU0).stream();
+        stream.zero(&mut part_mut(&mut *phi.kappa, 0, m2))?;
+        let (ml, mb) = (phi.h_bar.len(), phi.lambda.len());
+        let zc = self.zc;
+        #[expect(
+            clippy::disallowed_macros,
+            reason = "one coordinate's n² block on the host"
+        )]
+        let mut block = vec![0.0; n * n];
+        for c in 0..n {
+            let z = part(&zc, c * m2, m2);
+            multiplier_z(
+                c..c + 1,
+                &mut block,
+                |_, b| self.phi_block(phi, z, b),
+                &mut *into,
+            )?;
+            let phi_adjoint = (part(&*phi.h_bar, 0, ml), part(&*phi.lambda, 0, mb));
+            skeleton_second(
+                &mut *self.skeleton,
+                self.f,
+                self.manager,
+                self.eri,
+                &mut *self.held,
+                self.cs,
+                self.fit,
+                self.ao,
+                (self.point.0, self.point.1),
+                phi_adjoint,
+                c..c + 1,
+                phi_adjoint,
+                part(&*phi.kappa, 0, m2),
+                (&mut *self.host, &mut *self.scratch),
+                Skeleton {
+                    phi: &mut *self.pieces.phi,
+                    density: &mut *self.pieces.density,
+                    weight: &mut *self.pieces.weight,
+                    w: &mut *self.pieces.w,
+                },
+                &mut *into,
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Writes Φ's parts at one `z` by [`phi_parts`] into `b`, a
+    /// coordinate's n² block.
+    #[track_caller]
+    fn phi_block(
+        &mut self,
+        phi: &mut PhiTenants<'_, '_>,
+        z: Part<'_, f64>,
+        b: &mut [f64],
+    ) -> Status {
+        phi_parts(
+            self.held.gpu(GPU0),
+            self.f,
+            (self.point.0, self.point.1),
+            (&mut *self.sigma, self.strings),
+            self.point.2,
+            z,
+            (
+                self.h_dot,
+                self.b_dot,
+                self.c_dot,
+                self.kappa_total,
+                self.kappa_nr,
+            ),
+            (
+                &mut *phi.h_bar,
+                &mut *phi.lambda,
+                &mut *phi.y,
+                &mut *phi.w_act,
+            ),
+            (&mut *phi.lambda_dot, &mut *phi.y_dot),
+            (&mut *self.host, &mut *self.work),
+            &mut *self.scratch,
+            b,
+        )
+    }
 }
