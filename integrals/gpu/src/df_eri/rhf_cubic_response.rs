@@ -92,21 +92,18 @@
 //! factors: the stamps time its walk and sums.
 //!
 
-use std::ops::Range;
-
 use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part,
-    blas_extent, part, part_mut,
-};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
+use fb_core_gpu::device::{Part, blas_extent, part};
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::{scope, turn_read};
-use fb_integrals_host::df_metric_hessian::metric_first_gather;
+use fb_core_gpu::scope;
 use fb_integrals_host::pool::HostPool;
 
+use super::rhf_cubic::{Pinned, atom_aux_rows};
 use super::{CubicE1Buffers, EriDims, EriManager, FirstDerivatives, ResidentScratch, sum_splits};
+
+mod stages;
 
 /// gpu0, where every buffer of the call lives.
 const GPU0: usize = 0;
@@ -250,64 +247,133 @@ pub fn z_block(n: usize, o: usize, s: usize, b: usize) -> usize {
     b.min(3 * s).min(n / o.max(1)).max(1)
 }
 
-/// `t3 += alpha T`, `T(a, b, c) = ⟨X^a, Y^b R^c⟩` at `a + n_x c + n_x² b`,
-/// for every a and c and the middle indices b of `run`: X and R `n × o` a
-/// coordinate, `n_x` coordinates each, Y `n × n` a coordinate, the run's
-/// from its start. For each b, `Y^b R` into `product` and `Xᵀ` against
-/// it, two gemms.
-fn triple(
-    gpu: &GpuResources,
-    (n, o, nx): (usize, usize, usize),
-    alpha: f64,
-    (outer, middle, right): (
-        &impl DeviceSlice<f64>,
-        &impl DeviceSlice<f64>,
-        &impl DeviceSlice<f64>,
-    ),
-    run: Range<usize>,
-    product: &mut impl DeviceSliceMut<f64>,
-    t3: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    // In range: the caller held every extent to an i32.
-    let (ni, oxi, noi, xi) = (
-        blas_extent("n", n)?,
-        blas_extent("o * nx", o * nx)?,
-        blas_extent("n * o", n * o)?,
-        blas_extent("nx", nx)?,
-    );
-    for (bl, b) in run.enumerate() {
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            ni,
-            oxi,
-            ni,
-            1.0,
-            &part(middle, n * n * bl, n * n),
-            ni,
-            right,
-            ni,
-            0.0,
-            product,
-            ni,
-        )?;
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            xi,
-            xi,
-            noi,
-            alpha,
-            outer,
-            noi,
-            &*product,
-            noi,
-            1.0,
-            &mut part_mut(t3, nx * nx * b, nx * nx),
-            xi,
-        )?;
+/// The extents of a call: `n_ao`, `n_occ`, `n_aux`, `3 n_atom`, their
+/// products, the widths `(s, b, a)` and `w = 3 s`.
+#[derive(Clone, Copy)]
+struct Sizes {
+    n: usize,
+    o: usize,
+    q: usize,
+    x: usize,
+    oo: usize,
+    no: usize,
+    qoo: usize,
+    s: usize,
+    b: usize,
+    a: usize,
+    w: usize,
+}
+
+/// What every stage of [`EriManager::rhf_cubic_response`] reads: the
+/// manager, the bases and the pool, the orbitals and energies, the first
+/// orders, the metric's stores, and the extents with their BLAS forms.
+struct Call<'a> {
+    eri: &'a EriManager,
+    dims: &'a EriDims,
+    basis: &'a BasisSet,
+    aux: &'a BasisSet,
+    pool: &'a HostPool,
+    c_all: Part<'a, f64>,
+    c_o: Part<'a, f64>,
+    eps: &'a [f64],
+    s_first: &'a [f64],
+    f_first: &'a [f64],
+    u_vo: &'a [f64],
+    metric_first_store: &'a [f64],
+    metric: Part<'a, f64>,
+    sizes: Sizes,
+    ni: i32,
+    qi: i32,
+    xi: i32,
+    ooi: i32,
+    noi: i32,
+}
+
+/// gpu0's device tenants of a call ([`CubicResponseSpans`]' own).
+struct Device<'s> {
+    lall: DeviceScratch<'s, f64>,
+    uo: DeviceScratch<'s, f64>,
+    l: DeviceScratch<'s, f64>,
+    tile: DeviceScratch<'s, f64>,
+    flag: DeviceScratch<'s, i32>,
+    m1: DeviceScratch<'s, f64>,
+    c: DeviceScratch<'s, f64>,
+    e: DeviceScratch<'s, f64>,
+    tr: DeviceScratch<'s, f64>,
+    slab: DeviceScratch<'s, f64>,
+    vt: DeviceScratch<'s, f64>,
+    zm: DeviceScratch<'s, f64>,
+    yb: DeviceScratch<'s, f64>,
+    fb: DeviceScratch<'s, f64>,
+    a1: DeviceScratch<'s, f64>,
+    hx: DeviceScratch<'s, f64>,
+    hl: DeviceScratch<'s, f64>,
+    e1h: DeviceScratch<'s, f64>,
+    s_x: DeviceScratch<'s, f64>,
+    k_x: DeviceScratch<'s, f64>,
+    f_bar: DeviceScratch<'s, f64>,
+    s_o: DeviceScratch<'s, f64>,
+    k_o: DeviceScratch<'s, f64>,
+    s_t: DeviceScratch<'s, f64>,
+    k_t: DeviceScratch<'s, f64>,
+    product: DeviceScratch<'s, f64>,
+    t3: DeviceScratch<'s, f64>,
+}
+
+/// gpu0's pinned tenants of a call: the staging and the run's `ṽ^z`.
+struct Host<'s> {
+    stage: Pinned<'s>,
+    vh: Pinned<'s>,
+}
+
+/// What a call holds in its scratch: gpu0's tenants and the derivative
+/// transform's records, carved by its first call.
+struct Tenants<'s> {
+    dev: Device<'s>,
+    host: Host<'s>,
+    records: ResidentScratch<'s>,
+}
+
+impl<'s> Tenants<'s> {
+    /// The tenants carved in `scratch` at `t`.
+    fn carve(scratch: &'s Lease<'_>, t: CubicResponseSpans) -> Self {
+        let [f_bar, s_o, k_o, s_t, k_t] = t.occ;
+        let dev = Device {
+            lall: scratch.device(GPU0, t.lall),
+            uo: scratch.device(GPU0, t.uo),
+            l: scratch.device(GPU0, t.l),
+            tile: scratch.device(GPU0, t.tile),
+            flag: scratch.device(GPU0, t.flag),
+            m1: scratch.device(GPU0, t.m1),
+            c: scratch.device(GPU0, t.c),
+            e: scratch.device(GPU0, t.e),
+            tr: scratch.device(GPU0, t.tr),
+            slab: scratch.device(GPU0, t.slab),
+            vt: scratch.device(GPU0, t.vt),
+            zm: scratch.device(GPU0, t.zm),
+            yb: scratch.device(GPU0, t.y),
+            fb: scratch.device(GPU0, t.f),
+            a1: scratch.device(GPU0, t.a1),
+            hx: scratch.device(GPU0, t.hx),
+            hl: scratch.device(GPU0, t.hl),
+            e1h: scratch.device(GPU0, t.e1h),
+            s_x: scratch.device(GPU0, t.s_x),
+            k_x: scratch.device(GPU0, t.k_x),
+            f_bar: scratch.device(GPU0, f_bar),
+            s_o: scratch.device(GPU0, s_o),
+            k_o: scratch.device(GPU0, k_o),
+            s_t: scratch.device(GPU0, s_t),
+            k_t: scratch.device(GPU0, k_t),
+            product: scratch.device(GPU0, t.product),
+            t3: scratch.device(GPU0, t.t3),
+        };
+        let host = Host {
+            stage: Pinned::new(scratch.pinned(GPU0, t.stage)),
+            vh: Pinned::new(scratch.pinned(GPU0, t.vh)),
+        };
+        let records = ResidentScratch::new(scratch, t.past);
+        Self { dev, host, records }
     }
-    Ok(())
 }
 
 impl EriManager {
@@ -355,9 +421,8 @@ impl EriManager {
     /// The manager's calls', a copy's, a gemm's or a trsm's failure.
     #[expect(
         clippy::too_many_arguments,
-        reason = "the pass's guards, bases, orbitals, first orders, stores and groups"
+        reason = "the pass's guards, bases, orbitals, first orders, stores and groups; its callers are outside this file group"
     )]
-    #[expect(clippy::too_many_lines, reason = "the groups, in order")]
     pub fn rhf_cubic_response(
         &self,
         dims: &EriDims,
@@ -373,9 +438,8 @@ impl EriManager {
         passes: &mut usize,
     ) -> Status {
         let (n, o, q, x) = (dims.n_ao, n_occ, dims.n_aux, 3 * n_atom);
-        let (v, oo, no) = (n - o, o * o, n * o);
+        let (oo, no) = (o * o, n * o);
         let (s, b, a) = spans.widths;
-        let w = 3 * s;
         let c_o = part(&c_all, 0, no);
         // In range: the caller held every extent to an i32.
         let (ni, qi, xi, ooi, noi) = (
@@ -385,404 +449,71 @@ impl EriManager {
             blas_extent("oo", oo)?,
             blas_extent("no", no)?,
         );
-        let qoo = q * oo;
-
-        let t = spans;
-        let mut lall = scratch.device(GPU0, t.lall);
-        let mut uo = scratch.device(GPU0, t.uo);
-        let mut l = scratch.device(GPU0, t.l);
-        let mut tile = scratch.device(GPU0, t.tile);
-        let mut flag = scratch.device(GPU0, t.flag);
-        let mut m1 = scratch.device(GPU0, t.m1);
-        let mut c = scratch.device(GPU0, t.c);
-        let mut e = scratch.device(GPU0, t.e);
-        let mut tr = scratch.device(GPU0, t.tr);
-        let mut slab = scratch.device(GPU0, t.slab);
-        let mut vt = scratch.device(GPU0, t.vt);
-        let mut zm = scratch.device(GPU0, t.zm);
-        let mut yb = scratch.device(GPU0, t.y);
-        let mut fb = scratch.device(GPU0, t.f);
-        let mut a1 = scratch.device(GPU0, t.a1);
-        let mut hx = scratch.device(GPU0, t.hx);
-        let mut hl = scratch.device(GPU0, t.hl);
-        let mut e1h = scratch.device(GPU0, t.e1h);
-        let mut s_x = scratch.device(GPU0, t.s_x);
-        let mut k_x = scratch.device(GPU0, t.k_x);
-        let [o0, o1, o2, o3, o4] = t.occ.map(|sp| scratch.device(GPU0, sp));
-        let (mut f_bar, mut s_o, mut k_o, mut s_t, mut k_t) = (o0, o1, o2, o3, o4);
-        let mut product = scratch.device(GPU0, t.product);
-        let mut t3 = scratch.device(GPU0, t.t3);
-        let mut stage = scratch.pinned(GPU0, t.stage);
-        let mut vh = scratch.pinned(GPU0, t.vh);
-
-        // U^x_pi, every row p and occupied column i.
-        let u_at = |z: usize, p: usize, i: usize| -> f64 {
-            if p < o {
-                -0.5 * s_first[n * n * z + p + n * i]
-            } else {
-                u_vo[v * o * z + (p - o) + v * i]
-            }
+        let call = Call {
+            eri: self,
+            dims,
+            basis,
+            aux,
+            pool,
+            c_all,
+            c_o,
+            eps,
+            s_first,
+            f_first,
+            u_vo,
+            metric_first_store,
+            metric,
+            sizes: Sizes {
+                n,
+                o,
+                q,
+                x,
+                oo,
+                no,
+                qoo: q * oo,
+                s,
+                b,
+                a,
+                w: 3 * s,
+            },
+            ni,
+            qi,
+            xi,
+            ooi,
+            noi,
         };
-        // κ^x_pq = −U^x_pq − ½ S^x_pq on the vir-occ blocks, zero elsewhere.
-        let kappa_at = |z: usize, p: usize, r: usize| -> f64 {
-            match (p < o, r < o) {
-                (false, true) => -u_at(z, p, r) - 0.5 * s_first[n * n * z + p + n * r],
-                (true, false) => u_at(z, r, p) + 0.5 * s_first[n * n * z + r + n * p],
-                _ => 0.0,
-            }
-        };
-
-        // The left factors and the occupied-column stacks.
-        let stacks = scope!(info, "first-order stacks");
-        {
-            let gpu = held.gpu(GPU0);
-            let mut h = stage;
-            let fill = |h: &mut PinnedScratch<'_, f64>, f: &dyn Fn(usize, usize, usize) -> f64| {
-                for z in 0..x {
-                    for i in 0..o {
-                        for p in 0..n {
-                            h[no * z + p + n * i] = f(z, p, i);
-                        }
-                    }
-                }
-            };
-            fill(&mut h, &u_at);
-            let mut h = turn_read!(gpu.stream().upload(&mut uo, h)?)?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                ni,
-                blas_extent("o * x", o * x)?,
-                ni,
-                1.0,
-                &c_all,
-                ni,
-                &uo,
-                ni,
-                0.0,
-                &mut lall,
-                ni,
-            )?;
-            fill(&mut h, &|z, p, i| {
-                f_first[n * n * z + p + n * i] + eps[p] * u_at(z, p, i)
-            });
-            let mut h = turn_read!(gpu.stream().upload(&mut f_bar, h)?)?;
-            fill(&mut h, &|z, p, i| s_first[n * n * z + p + n * i]);
-            let mut h = turn_read!(gpu.stream().upload(&mut s_o, h)?)?;
-            fill(&mut h, &kappa_at);
-            let mut h = turn_read!(gpu.stream().upload(&mut k_o, h)?)?;
-            fill(&mut h, &|z, p, i| eps[i] * s_first[n * n * z + p + n * i]);
-            let mut h = turn_read!(gpu.stream().upload(&mut s_t, h)?)?;
-            fill(&mut h, &|z, p, i| -eps[i] * kappa_at(z, p, i));
-            let h = turn_read!(gpu.stream().upload(&mut k_t, h)?)?;
-            stage = h;
-        }
-        drop(stacks);
-
-        // E0's MO products into the accumulator, a run of middle
-        // coordinates at a time: the run's S^x and κ^x, then its products.
-        let products = scope!(info, "E0's MO products");
-        {
-            let gpu = held.gpu(GPU0);
-            gpu.stream().zero(&mut t3)?;
-            let dims3 = (n, o, x);
-            for zs in (0..x).step_by(w).map(|z| z..(z + w).min(x)) {
-                let len = n * n * zs.len();
-                let mut h = stage;
-                h[..len].copy_from_slice(&s_first[n * n * zs.start..][..len]);
-                let mut h = turn_read!(gpu.stream().upload(&mut part_mut(&mut s_x, 0, len), h)?)?;
-                for (zl, z) in zs.clone().enumerate() {
-                    for r in 0..n {
-                        for p in 0..n {
-                            h[n * n * zl + p + n * r] = kappa_at(z, p, r);
-                        }
-                    }
-                }
-                let h = turn_read!(gpu.stream().upload(&mut part_mut(&mut k_x, 0, len), h)?)?;
-                stage = h;
-                for (alpha, outer, middle, right) in [
-                    (1.5, &f_bar, &s_x, &s_o),
-                    (2.0, &f_bar, &s_x, &k_o),
-                    (2.0, &f_bar, &k_x, &k_o),
-                    (-1.25, &s_t, &s_x, &s_o),
-                    (-2.0 / 3.0, &k_t, &k_x, &k_o),
-                    (-1.5, &s_t, &s_x, &k_o),
-                    (-1.0, &s_t, &k_x, &k_o),
-                ] {
-                    triple(
-                        gpu,
-                        dims3,
-                        alpha,
-                        (outer, middle, right),
-                        zs.clone(),
-                        &mut product,
-                        &mut t3,
-                    )?;
-                }
-            }
-        }
-        drop(products);
+        let mut t = Tenants::carve(scratch, spans);
+        call.stacks(held.gpu(GPU0), &mut t)?;
+        call.products(held.gpu(GPU0), &mut t)?;
 
         // E0's fit terms, a run of atoms at a time.
         let fit = scope!(info, "E0's fit terms");
         e0.fill(0.0);
-        {
-            let gpu = held.gpu(GPU0);
-            let mut h = stage;
-            pool.install(|| metric_first_gather(aux, metric_first_store, &mut h[..3 * q * q]));
-            let h = turn_read!(gpu.stream().upload(&mut m1, h)?)?;
-            stage = h;
-            gpu.stream().copy_device(&mut l, &metric)?;
-            // The manager factored this metric at its build and refused one
-            // not positive definite: the flag is not read again.
-            fb_recipes::cholesky(gpu, q, &mut l, &mut tile, &mut flag)?;
-        }
-        {
-            // vec(I), whose leading 1 also scales a gemm's single column.
-            let mut h = stage;
-            h[..oo].fill(0.0);
-            for i in 0..o {
-                h[i * (o + 1)] = 1.0;
-            }
-            let gpu = held.gpu(GPU0);
-            let h = turn_read!(gpu.stream().upload(&mut e, h)?)?;
-            stage = h;
-        }
-        {
-            let mut h = stage;
-            self.transform(dims, basis, held, (c_o, o), (c_o, o), (None, &mut h[..qoo]))?;
-            *passes += 1;
-            let gpu = held.gpu(GPU0);
-            let h = turn_read!(gpu.stream().upload(&mut c, h)?)?;
-            stage = h;
-            fb_recipes::trsm(
-                gpu, LEFT, LOWER, OP_T, NON_UNIT, qi, ooi, 1.0, &l, qi, &mut c, qi,
-            )?;
-        }
-        let aux_rows: Vec<Range<usize>> = (0..u32::try_from(n_atom).unwrap_or(u32::MAX))
-            .map(|atom| {
-                let first = aux.atom_shell_offset(atom);
-                let end = first + aux.atom_shell_count(atom);
-                let at = |shell: u32| {
-                    if shell < aux.nshells() {
-                        aux.ao_offset_sphe(shell) as usize
-                    } else {
-                        q
-                    }
-                };
-                at(first)..at(end)
-            })
-            .collect();
-        // The derivative transform's records, carved by its first call.
-        let mut records = ResidentScratch::new(scratch, t.past);
+        call.fit_inputs(held, &mut t, passes)?;
+        let rows = atom_aux_rows(aux, n_atom, q);
         for run in (0..n_atom).step_by(s).map(|a| a..(a + s).min(n_atom)) {
-            let (z0, wz) = (3 * run.start, 3 * run.len());
-            // Z^z into v, a block of left factors at a time.
-            let zb = z_block(n, o, s, b);
-            for zs in (z0..z0 + wz).step_by(zb).map(|z| z..(z + zb).min(z0 + wz)) {
-                let k = zs.len();
-                let mut h = stage;
-                let lz = part(&lall, no * zs.start, no * k);
-                self.transform(
-                    dims,
-                    basis,
-                    held,
-                    (lz, k * o),
-                    (c_o, o),
-                    (None, &mut h[..qoo * k]),
-                )?;
-                *passes += 1;
-                for zl in 0..k {
-                    let y = &mut h[qoo * zl..][..qoo];
-                    for i in 0..o {
-                        for j in 0..=i {
-                            for p in 0..q {
-                                let (a, bb) = (p + q * (j + o * i), p + q * (i + o * j));
-                                let sum = y[a] + y[bb];
-                                y[a] = sum;
-                                y[bb] = sum;
-                            }
-                        }
-                    }
-                }
-                let gpu = held.gpu(GPU0);
-                let at = qoo * (zs.start - z0);
-                let h = turn_read!(
-                    gpu.stream()
-                        .upload(&mut part_mut(&mut vt, at, qoo * k), h)?
-                )?;
-                stage = h;
-            }
-            // v^z += B^[z] − ½ L⁻¹ M^z c, then ṽ^z: the run's B^[z] a slab
-            // of atoms at a time, each into its place in the run's v.
-            self.transform_derivative(
-                dims,
-                (basis, aux),
-                held,
-                &mut records,
-                run.clone(),
-                (c_o, o),
-                (c_o, o),
-                part(&m1, 0, 3 * q * q),
-                (&mut slab, a),
-                |gpu, atoms, blocks| {
-                    for zl in 0..3 * atoms.len() {
-                        let (atom, axis) = ((3 * atoms.start + zl) / 3, zl % 3);
-                        let rows = aux_rows[atom].clone();
-                        let at = 3 * (atoms.start - run.start) + zl;
-                        let mut vz = part_mut(&mut vt, qoo * at, qoo);
-                        let one = part(&e, 0, 1);
-                        let bz = part(&blocks, qoo * zl, qoo);
-                        let qoo_i = blas_extent("qoo", qoo)?;
-                        gpu.gemm(
-                            OP_N, OP_N, qoo_i, 1, 1, 1.0, &bz, qoo_i, &one, 1, 1.0, &mut vz, qoo_i,
-                        )?;
-                        gpu.stream().zero(&mut zm)?;
-                        if !rows.is_empty() {
-                            let (p0, na) = (rows.start, blas_extent("rows.len()", rows.len())?);
-                            let m1_rows = part(&m1, axis * q * q + p0, q * q - p0);
-                            gpu.gemm(
-                                OP_N,
-                                OP_N,
-                                na,
-                                ooi,
-                                qi,
-                                1.0,
-                                &m1_rows,
-                                qi,
-                                &c,
-                                qi,
-                                1.0,
-                                &mut part_mut(&mut zm, p0, qoo - p0),
-                                qi,
-                            )?;
-                            gpu.gemm(
-                                OP_T,
-                                OP_N,
-                                qi,
-                                ooi,
-                                na,
-                                1.0,
-                                &m1_rows,
-                                qi,
-                                &part(&c, p0, qoo - p0),
-                                qi,
-                                1.0,
-                                &mut zm,
-                                qi,
-                            )?;
-                        }
-                        fb_recipes::trsm(
-                            gpu, LEFT, LOWER, OP_N, NON_UNIT, qi, ooi, 1.0, &l, qi, &mut zm, qi,
-                        )?;
-                        gpu.gemm(
-                            OP_N, OP_N, qoo_i, 1, 1, -0.5, &zm, qoo_i, &one, 1, 1.0, &mut vz, qoo_i,
-                        )?;
-                        // ṽ = v − 2 tr(v) I, tr over each aux row's block.
-                        gpu.gemm(
-                            OP_N, OP_N, qi, 1, ooi, 1.0, &vz, qi, &e, ooi, 0.0, &mut tr, qi,
-                        )?;
-                        gpu.gemm(
-                            OP_N, OP_N, qi, ooi, 1, -2.0, &tr, qi, &e, 1, 1.0, &mut vz, qi,
-                        )?;
-                    }
-                    Ok(())
-                },
-            )?;
-            *passes += 1;
-            // The run's ṽ^z to the host, the stack's slab: (Q, j, (i, z)) at
-            // Q + n_aux (j + n_occ (i + n_occ z)).
-            let len = qoo * wz;
-            let gpu = held.gpu(GPU0);
-            let v_host = vh;
-            let v_host = turn_read!(gpu.stream().download(v_host, &part(&vt, 0, len))?)?;
-            // f(y, x; z) = −4 ⟨L_y, Λ^xz⟩, Λ^xz = Σ_Q B_Q L_x ṽ^z_Q a block
-            // of left factors a pass over B, then one gemm against every L_y.
-            for xs in (0..x).step_by(b).map(|a| a..(a + b).min(x)) {
-                let k = xs.len();
-                let mut h = stage;
-                let lx = part(&lall, no * xs.start, no * k);
-                let ylen = no * wz * k;
-                self.lambda_stack(
-                    dims,
-                    basis,
-                    held,
-                    (&v_host[..len], o * wz),
-                    (lx, o, k),
-                    &mut h[..ylen],
-                )?;
-                *passes += 1;
-                let gpu = held.gpu(GPU0);
-                let h = turn_read!(gpu.stream().upload(&mut part_mut(&mut yb, 0, ylen), h)?)?;
-                stage = h;
-                // The block's Λ: rows (μ, i), columns (z, x).
-                gpu.gemm(
-                    OP_T,
-                    OP_N,
-                    xi,
-                    blas_extent("wz * k", wz * k)?,
-                    noi,
-                    -4.0,
-                    &lall,
-                    noi,
-                    &part(&yb, 0, ylen),
-                    noi,
-                    0.0,
-                    &mut part_mut(&mut fb, 0, x * wz * k),
-                    xi,
-                )?;
-                let h = stage;
-                let h = turn_read!(gpu.stream().download(h, &part(&fb, 0, x * wz * k))?)?;
-                for xl in 0..k {
-                    for zl in 0..wz {
-                        for y in 0..x {
-                            let at = ((z0 + zl) * x + xs.start + xl) * x + y;
-                            e0[at] += h[y + x * (zl + wz * xl)];
-                        }
-                    }
-                }
-                stage = h;
-            }
-            vh = v_host;
+            call.run(held, &mut t, &rows, &run, e0, passes)?;
         }
         sum_splits(x, e0);
-        {
-            let gpu = held.gpu(GPU0);
-            let h = stage;
-            let h = turn_read!(gpu.stream().download(h, &t3)?)?;
-            // T(a, b, c) at a + x c + x² b, summed over every permutation.
-            let at = |a: usize, b: usize, c: usize| h[a + x * c + x * x * b];
-            for i in 0..x {
-                for j in 0..x {
-                    for k in 0..x {
-                        e0[(i * x + j) * x + k] += at(i, j, k)
-                            + at(i, k, j)
-                            + at(j, i, k)
-                            + at(j, k, i)
-                            + at(k, i, j)
-                            + at(k, j, i);
-                    }
-                }
-            }
-            stage = h;
-        }
+        call.permuted(held.gpu(GPU0), &mut t, e0)?;
         drop(fit);
 
         // E1: the derivative J/K and one-electron terms.
         e1.fill(0.0);
-        let mut staged = Some(stage);
+        let (d, host) = (&mut t.dev, &mut t.host);
+        let mut staged = Some(host.stage.out());
         self.rhf_cubic_e1(
             dims,
             (basis, aux, pool),
             (held, &mut ResidentScratch::new(scratch, (0, 0))),
             ((n_atom, o), s),
-            (part(&lall, 0, no * x), c_o),
+            (part(&d.lall, 0, no * x), c_o),
             derivatives,
             CubicE1Buffers {
-                products: &mut a1,
-                h: &mut hx,
-                hl: &mut hl,
-                e1h: &mut e1h,
+                products: &mut d.a1,
+                h: &mut d.hx,
+                hl: &mut d.hl,
+                e1h: &mut d.e1h,
             },
             &mut staged,
             e1,
