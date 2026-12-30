@@ -31,7 +31,6 @@ CAP = 1000
 # shrink.
 CEILINGS: dict[str, int] = {
     "devtools/metrics.py": 2136,
-    "devtools/test.py": 6676,
     "tests/pytest/test_metrics.py": 1229,
     "tests/pytest/test_test_py.py": 2433,
     "tests/pytest/test_weekly.py": 1638,

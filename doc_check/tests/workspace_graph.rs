@@ -345,7 +345,8 @@ fn every_member_states_the_reason_for_its_boundary() {
         .filter(|c| c.files.iter().any(|(_, text)| holds_unsafe(text)))
         .map(|c| c.name)
         .collect();
-    let test_py = std::fs::read_to_string(root.join("devtools/test.py")).expect("devtools/test.py");
+    let test_py =
+        std::fs::read_to_string(root.join("devtools/testpy/selection.py")).expect("selection.py");
     let paths = parse_rules(&test_py)
         .iter()
         .filter_map(|r| r.target.as_deref())

@@ -413,7 +413,7 @@ def test_an_uncommitted_workspace_path_reads_no_store(
 
 def test_the_nightly_and_pr_never_read_the_store() -> None:
     """Only push passes store_commit to cargo_tier4."""
-    text = (_ROOT / "devtools" / "test.py").read_text()
+    text = "".join(p.read_text() for p in (_ROOT / "devtools/testpy").glob("*.py"))
     assert text.count("store_commit=") == 1
     push = text.split("def cmd_push(")[1].split("\ndef ")[0]
     assert "store_commit=commit" in push

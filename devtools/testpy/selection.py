@@ -1,0 +1,399 @@
+"""Selection: the paths that fire tier 4 (`WORKSPACE_PATHS`), the changed files
+of a range, and the crates a change affects (docs/testing.md, "Selection: the
+workspace graph is the selection graph").
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import tomllib
+from contextlib import suppress
+from pathlib import Path
+
+from .cargo import (
+    cargo_query,
+    link_free_crates,
+)
+from .shared import (
+    REPO_ROOT,
+    load_metrics,
+    say,
+)
+
+# What fires the push gate's tier 4. A submodule bump changes no path
+# under these patterns, and its own hooks are its repository's business; the
+# exclude is .pre-commit-config.yaml's, but for vendor/contracts/: the
+# workspace builds the contracts crate from it ([patch.crates-io]), so
+# it is build input and fires tier 4, while pre-commit's format hooks
+# still leave upstream's code alone.
+EXCLUDED = re.compile(
+    r"^(vendor/(?!contracts/)|third_party/|deps/WarpWraps/|deps/FelizJueves/)"
+)
+
+
+# The workspace and its CMake project are the repository root's, so what
+# fires tier 4 is a list of the root's paths: each member's module
+# directory (its first path component, which holds its kernels and its -sys
+# crate too; a member under tools/, beside the Python tools, its own
+# directory), and the workspace's files beside them, its docs, examples,
+# shared test data (tests/data/, not tests/pytest/ beside it, which is
+# CI's pytest's), the compiled-in data/ and the patched contracts crate
+# (vendor/contracts/) among them, whatever it is --
+# Rust, a .cu, the CMake project, docs, docs/md2html.py (docs.yml runs it).
+WORKSPACE_FILES = (
+    "Cargo.toml",
+    "Cargo.lock",
+    ".cargo/",
+    "clippy.toml",
+    "CMakeLists.txt",
+    "CMakePresets.json",
+    "capi_dir.rs",
+    "kernel_lib.rs",
+    "device_headers/",
+    "docs/",
+    "examples/",
+    "tests/data/",
+    "data/",
+    "vendor/contracts/",
+    "README.md",
+    "CLAUDE.md",
+)
+
+
+def workspace_dirs(manifest: Path) -> tuple[str, ...]:
+    """The members' directories that fire tier 4, from the workspace
+    manifest's `members`: each one's first path component, or the member's
+    own directory under tools/. Empty when the manifest cannot be read."""
+    try:
+        members = tomllib.loads(manifest.read_text())["workspace"]["members"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return ()
+    return tuple(
+        sorted(
+            {
+                f"{m}/" if m.startswith("tools/") else f"{m.split('/')[0]}/"
+                for m in members
+            }
+        )
+    )
+
+
+WORKSPACE_PATHS = re.compile(
+    "|".join(
+        "^" + re.escape(p) + ("" if p.endswith("/") else "$")
+        for p in WORKSPACE_FILES + workspace_dirs(REPO_ROOT / "Cargo.toml")
+    )
+)
+
+
+# devtools/rust-bindings.py fires it too: fb-device-check runs it and
+# compares the committed bindings.
+CARGO_FILES = re.compile(WORKSPACE_PATHS.pattern + r"|^devtools/rust-bindings\.py$")
+
+
+# Files that lie in no crate but belong to one, determinator's path rules
+# (docs/testing.md, "Selection"): a module's forked kernels belong to
+# the crate beside them that declares `links` (<module>/sys/, or
+# <module>/gpu/ for a module with no -sys crate, fb-recipes, fb-mp2, fb-cc,
+# fb-ci and fb-core-gpu, whose core/kernels/ is the runtime's own library),
+# and so to every crate that depends on it; no kernel library links
+# another, which fb-doc-check's path_rules.rs holds; docs/ is read
+# by fb-doc-check alone, examples/ by fb-steps (whose tests run them
+# through the binary), and devtools/rust-bindings.py by
+# fb-device-check. Any other file outside every crate affects the whole
+# workspace.
+KERNELS_PATH = re.compile(r"^[^/]+/kernels/")
+
+
+DOC_PATHS = re.compile(r"^docs/|^README\.md$|^CLAUDE\.md$")
+
+
+EXAMPLES_PATH = re.compile(r"^examples/")
+
+
+def kernels_sys_dir(f: str) -> str:
+    """The directory of the crate that links the module whose kernels/
+    holds `f`: <module>/kernels/... gives <module>/sys/, or <module>/gpu/
+    where the module has no sys/ (fb-recipes, fb-mp2, fb-cc, fb-ci and
+    fb-core-gpu, each one crate over its library)."""
+    module = f.split("/")[0]
+    if (REPO_ROOT / module / "sys").is_dir():
+        return f"{module}/sys/"
+    return f"{module}/gpu/"
+
+
+def affected_crates(files: list[str] | None, meta: dict) -> set[str]:
+    """The workspace members a diff can have broken: the crate each changed
+    file lies in, and every member that depends on one of them, through any
+    edge (a dev-dependent's tests use it too), transitively. `files` are
+    repo-relative; None, or a workspace file that lies in no crate and no
+    path rule covers, affects every member. Read from `cargo metadata`'s
+    packages and resolve graph."""
+    ids = set(meta["workspace_members"])
+    root = Path(meta["workspace_root"])
+    dirs = {}
+    for p in meta["packages"]:
+        if p["id"] in ids:
+            rel = Path(p["manifest_path"]).parent.relative_to(root)
+            dirs[f"{rel.as_posix()}/"] = p["name"]
+    every = set(dirs.values())
+    if files is None:
+        return every
+    hit: set[str] = set()
+    for f in files:
+        if not CARGO_FILES.match(f):
+            continue
+        if KERNELS_PATH.match(f):
+            f = kernels_sys_dir(f)
+        elif f == "devtools/rust-bindings.py":
+            f = "device_check/"
+        elif DOC_PATHS.match(f):
+            f = "doc_check/"
+        elif EXAMPLES_PATH.match(f):
+            f = "steps/"
+        owner = max((d for d in dirs if f.startswith(d)), key=len, default=None)
+        if owner is None:
+            return every
+        hit.add(dirs[owner])
+    names = {p["id"]: p["name"] for p in meta["packages"]}
+    users: dict[str, set[str]] = {}
+    for node in meta["resolve"]["nodes"]:
+        for dep in node["deps"]:
+            users.setdefault(names[dep["pkg"]], set()).add(names[node["id"]])
+    todo = list(hit)
+    while todo:
+        for user in users.get(todo.pop(), set()) & every:
+            if user not in hit:
+                hit.add(user)
+                todo.append(user)
+    return hit
+
+
+def tier4_crates(files: list[str] | None) -> list[str]:
+    """The crates tier 4 runs for a diff: the affected crates
+    (affected_crates) that link the library, sorted. Raises CargoError,
+    ValueError or KeyError when the workspace graph cannot be read."""
+    meta = json.loads(cargo_query("metadata", "--format-version", "1"))
+    return sorted(affected_crates(files, meta) - set(link_free_crates()))
+
+
+class DiffError(Exception):
+    """The range a push gate was asked to read cannot be diffed."""
+
+
+def whole_tree(
+    ref: str | None, root: Path, git_env: dict[str, str]
+) -> list[str] | None:
+    """Every file of `ref`'s tree, a submodule as its own path: what a push
+    of `ref`'s whole history changes. None when there is no ref or git
+    cannot read it."""
+    if not ref:
+        return None
+    proc = subprocess.run(
+        ["git", "-C", str(root), "ls-tree", "-r", "--name-only", "-z", ref],
+        env=git_env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        return None
+    return sorted(f for f in proc.stdout.split("\0") if f)
+
+
+def changed_files(env: dict[str, str], root: Path = REPO_ROOT) -> list[str] | None:
+    """The files a push changes: pre-commit's PRE_COMMIT_FROM_REF...TO_REF,
+    the same three-dot diff its own `files:` filters read (two dots when the
+    two have no merge base); by hand, origin/main...HEAD, and when the tree
+    is dirty its staged, unstaged and untracked (non-ignored) files too, with
+    a line saying so: a hand run before the commit tests the edit. A
+    submodule appears as its own path, never the files inside it.
+
+    A push of a whole history (its root commit among the pushed) carries no
+    range: pre-commit sets PRE_COMMIT_LOCAL_BRANCH alone, and the push
+    changes every file of that ref's tree, which it lists (the nightly's
+    one-file `badges` branch, metrics.py's publish_badge, so runs nothing).
+
+    None means tier 4 runs: a whole history whose tree cannot be read (or
+    no ref named at all), and under pre-commit a range git cannot read (a
+    shallow clone missing the remote's commit) is reported and tested in
+    full, never skipped. By hand, an unreadable range raises DiffError
+    instead, naming the fix."""
+    old, new = env.get("PRE_COMMIT_FROM_REF"), env.get("PRE_COMMIT_TO_REF")
+    hooked = env.get("PRE_COMMIT") == "1"
+    git_env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+    if not (old and new):
+        if hooked:
+            return whole_tree(env.get("PRE_COMMIT_LOCAL_BRANCH"), root, git_env)
+        old, new = "origin/main", "HEAD"
+    for spec in (f"{old}...{new}", f"{old}..{new}"):
+        proc = subprocess.run(
+            [
+                "git",
+                "-C",
+                str(root),
+                "diff",
+                "--name-only",
+                "--no-ext-diff",
+                "-z",
+                spec,
+            ],
+            env=git_env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode == 0:
+            files = [f for f in proc.stdout.split("\0") if f]
+            if hooked:
+                return files
+            dirty = _dirty_files(root, git_env)
+            if dirty:
+                say(f"{len(dirty)} uncommitted file(s) in the tree -- included")
+            return sorted(set(files) | set(dirty))
+    why = proc.stderr.strip().splitlines()[-1:] or ["no output"]
+    if hooked:
+        say(
+            f"push: cannot diff {old}...{new} ({why[0]}) -- testing in full",
+            err=True,
+        )
+        return None
+    raise DiffError(
+        f"cannot diff {old}...{new} ({why[0]}). By hand, `push` diffs against"
+        " origin/main: fetch it (`git fetch origin main`, or `git fetch"
+        " --unshallow` in a shallow clone), or set PRE_COMMIT_FROM_REF and"
+        " PRE_COMMIT_TO_REF to the range to test."
+    )
+
+
+def range_additions(
+    env: dict[str, str], root: Path = REPO_ROOT
+) -> tuple[frozenset[str], frozenset[str]] | None:
+    """What the push adds, for the push gate's slow-case check
+    (metrics.added_by): the identifiers of its diff's added lines, and the
+    module names of the `.rs` files it adds. The range is the pushed head's
+    commits not on origin/main, origin/main...PRE_COMMIT_TO_REF,
+    origin/main fetched first: a rebase's force-push tests main's commits
+    too (changed_files), but adds none of their cases. When origin/main
+    cannot be read it is the pushed range, PRE_COMMIT_FROM_REF...TO_REF
+    (two dots with no merge base), with a line. By hand, origin/main...HEAD
+    and the tree's uncommitted edits, its untracked files added whole.
+    None, and a line, when git cannot read it, or it is a whole history:
+    then no case is the push's, and none fails."""
+    old, new = env.get("PRE_COMMIT_FROM_REF"), env.get("PRE_COMMIT_TO_REF")
+    hooked = env.get("PRE_COMMIT") == "1"
+    git_env = {k: v for k, v in env.items() if not k.startswith("GIT_")}
+    if not (old and new):
+        if hooked:
+            say("push: slow cases: a whole history has no range: none is the push's")
+            return None
+        old, new = "origin/main", "HEAD"
+    diff = ["diff", "--no-ext-diff", "--no-color", "-U0"]
+    status = ["diff", "--no-ext-diff", "--name-only", "--diff-filter=A", "-z"]
+    ident = load_metrics().IDENTIFIER
+
+    def git(*args: str) -> str | None:
+        proc = subprocess.run(
+            ["git", "-C", str(root), *args],
+            env=git_env,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        )
+        return proc.stdout if proc.returncode == 0 else None
+
+    specs = [f"{old}...{new}", f"{old}..{new}"]
+    if hooked:
+        with suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(
+                ["git", "-C", str(root), "fetch", "--quiet", "origin", "main"],
+                env=git_env | {"GIT_TERMINAL_PROMPT": "0"},
+                capture_output=True,
+                timeout=60,
+                check=False,
+            )
+        specs.insert(0, f"origin/main...{new}")
+    for spec in specs:
+        if (text := git(*diff, spec)) is not None:
+            break
+    else:
+        say(f"push: slow cases: cannot diff {old}...{new}: none is the push's")
+        return None
+    if hooked and not spec.startswith("origin/main"):
+        say(
+            f"push: slow cases: cannot read origin/main...{new}:"
+            f" judged over the pushed range {spec}"
+        )
+    names = git(*status, spec) or ""
+    if not hooked:
+        text += git(*diff, "HEAD") or ""
+        names += git(*status, "HEAD") or ""
+    words = {
+        w
+        for line in text.splitlines()
+        if line.startswith("+") and not line.startswith("+++ ")
+        for w in ident.findall(line)
+    }
+    files = names.split("\0")
+    if not hooked:
+        untracked = git("ls-files", "--others", "--exclude-standard", "-z") or ""
+        for f in untracked.split("\0"):
+            if f.endswith(".rs"):
+                files.append(f)
+                with suppress(OSError):
+                    words |= set(ident.findall((root / f).read_text()))
+    modules = {
+        Path(f).parent.name if Path(f).name == "mod.rs" else Path(f).stem
+        for f in files
+        if f.endswith(".rs")
+    }
+    return frozenset(words), frozenset(modules)
+
+
+def _dirty_files(root: Path, git_env: dict[str, str]) -> list[str]:
+    """The tree's tracked changes against HEAD, staged or not, and its
+    untracked files git does not ignore. With the committed range from the
+    merge base this is the tree's diff against that base."""
+    found: set[str] = set()
+    for cmd in (
+        ["diff", "--name-only", "--no-ext-diff", "-z", "HEAD"],
+        ["ls-files", "--others", "--exclude-standard", "-z"],
+    ):
+        proc = subprocess.run(
+            ["git", "-C", str(root), *cmd],
+            env=git_env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        found |= {f for f in proc.stdout.split("\0") if f}
+    return sorted(found)
+
+
+def tier4_fires(files: list[str] | None) -> bool:
+    """Whether a change fires the push gate's tier 4: a workspace path
+    (CARGO_FILES), or a diff that cannot be read."""
+    if files is None:
+        return True
+    return any(CARGO_FILES.match(f) for f in files if not EXCLUDED.match(f))
+
+
+def fired_paths(files: list[str] | None) -> list[str]:
+    """The paths of `files` that fire tier 4 (CARGO_FILES), in order; none
+    for None, a diff that cannot be read, or a whole-workspace run."""
+    return [f for f in files or [] if not EXCLUDED.match(f) and CARGO_FILES.match(f)]
+
+
+def cargo_why(files: list[str] | None) -> str:
+    """Why tier 4 runs for `files`, for the gate's line: the first path
+    that fires it, or the diff git could not read."""
+    if files is None:
+        return "the diff cannot be read"
+    fired = fired_paths(files)
+    if not fired:
+        return "no workspace path changed"
+    more = f" and {len(fired) - 1} more" if len(fired) > 1 else ""
+    return f"{fired[0]}{more}"
