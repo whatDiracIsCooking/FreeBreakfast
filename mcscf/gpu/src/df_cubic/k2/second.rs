@@ -7,6 +7,7 @@ use fb_basis::BasisSet;
 use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Status;
+use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -16,10 +17,68 @@ use super::spans::{AverageTenants, Shape};
 use super::{GPU0, K2Average, K2Inputs};
 use crate::cubic::densities::{self, STENCIL};
 use crate::derivative::{self, Point};
-use crate::sa_terms::Transition;
+use crate::sa_terms::{self, Transition};
 use crate::third_derivative::Rotations;
 use crate::zvector::rotating_pairs;
 use crate::{OP_N, as_i32, home};
+
+/// What every manager's pass of the group takes: the manager and its
+/// guards, the walk's tenants and the CI tables, and every coordinate's AO
+/// S^x and h^x on the host with M¹ on gpu0.
+pub(super) struct Passes<'p, 'h, 'w, 's, 'd> {
+    pub(super) manager: &'p EriManager,
+    pub(super) dims: &'p EriDims,
+    pub(super) bases: (&'p BasisSet, &'p BasisSet),
+    pub(super) held: &'p mut Held<'h>,
+    pub(super) walk: &'p mut derivative::Tenants<'w>,
+    pub(super) sigma: &'p mut Sigma<'s>,
+    pub(super) sets: (&'p DeviceStringSet<'d>, &'p DeviceStringSet<'d>),
+    pub(super) s_x: &'p [f64],
+    pub(super) h_x: &'p [f64],
+    pub(super) m1: Part<'p, f64>,
+}
+
+/// One coordinate of [`second_order`]: λ^z's `column`, its pairs unpacked
+/// K_λ and τ^z on gpu0 (`n_mo²` each), and the stencil's step `h`.
+#[derive(Clone, Copy)]
+pub(super) struct Coordinate<'a> {
+    pub(super) column: &'a [f64],
+    pub(super) kappa_lambda: Part<'a, f64>,
+    pub(super) tau: Part<'a, f64>,
+    pub(super) h: f64,
+}
+
+/// One coordinate's second-order arrays, [`AverageTenants`]' carved.
+struct Carved<'a, 't> {
+    terms: &'a mut sa_terms::Tenants<'t>,
+    /// K_z, `n_mo²`.
+    k_z: Part<'a, f64>,
+    product: &'a mut DeviceScratch<'t, f64>,
+    moved: &'a mut DeviceScratch<'t, f64>,
+    rdms: &'a mut DeviceScratch<'t, f64>,
+    h_base: &'a mut Option<PinnedScratch<'t, f64>>,
+    halves: &'a [f64],
+    /// `c ± ½ A_z c`.
+    plus_z: &'a [f64],
+    minus_z: &'a [f64],
+    /// [`densities::ci_rows`]' two `2 R` vectors.
+    up: &'a [f64],
+    down: &'a [f64],
+    /// T̄_z, T̄_λ and ½ g_st, each γ then Γ.
+    t_z: &'a mut [f64],
+    t_z2: &'a mut [f64],
+    t_lambda: &'a mut [f64],
+    t_lambda2: &'a mut [f64],
+    half: &'a mut [f64],
+    half2: &'a mut [f64],
+    /// The F^\[x\] stacks: the CI side's along K_z, the product's along
+    /// it, g_st's, then each point's along K_z and at T̄_z.
+    side: &'a mut [f64],
+    along_product: &'a mut [f64],
+    half_fock: &'a mut [f64],
+    along: &'a mut [f64],
+    at_t: &'a mut [f64],
+}
 
 /// F^\[x\] along `kappa` at `point`'s RDMs into `fock` (`3 n_atom n_mo²`),
 /// [`derivative::Tenants::fock_rotated`] over runs of at most `most` of
@@ -27,31 +86,25 @@ use crate::{OP_N, as_i32, home};
 ///
 /// # Errors
 /// `fock_rotated`'s.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the manager's passes, the walk, the runs, the integrals, the point and the stack"
-)]
 #[track_caller]
 pub(super) fn fock_along(
-    manager: &EriManager,
-    (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
-    held: &mut Held<'_>,
-    walk: &mut derivative::Tenants<'_>,
-    (atoms, most): (usize, usize),
-    (h_x, m1): (&[f64], Part<'_, f64>),
-    (point, kappa): (&Point<'_>, Part<'_, f64>),
+    passes: &mut Passes<'_, '_, '_, '_, '_>,
+    atoms: usize,
+    most: usize,
+    point: &Point<'_>,
+    kappa: Part<'_, f64>,
     fock: &mut [f64],
 ) -> Status {
-    let (n2, m2) = (dims.n_ao * dims.n_ao, kappa.len());
+    let (n2, m2) = (passes.dims.n_ao * passes.dims.n_ao, kappa.len());
     for start in (0..atoms).step_by(most) {
         let end = (start + most).min(atoms);
-        walk.fock_rotated(
-            manager,
-            (dims, bases),
-            held,
+        passes.walk.fock_rotated(
+            passes.manager,
+            (passes.dims, passes.bases),
+            &mut *passes.held,
             start..end,
-            &h_x[3 * start * n2..3 * end * n2],
-            m1,
+            &passes.h_x[3 * start * n2..3 * end * n2],
+            passes.m1,
             point,
             kappa,
             &mut fock[3 * start * m2..3 * end * m2],
@@ -61,39 +114,26 @@ pub(super) fn fock_along(
 }
 
 /// The second-order values' arrays at one coordinate (the module's),
-/// into `at`: T̄_λ by z_c along λ^z's `column` at the average, ḡ + T̄_λ up
-/// and F^\[x\] along K_z there, the product's generator and F^\[x\]
-/// along it, ½ g_st and its F^\[x\] at C; then, at a nonzero step `h`,
-/// each [`STENCIL`] point's orbitals C (1 + s_k K_λ), its F^\[x\] along
-/// K_z and T̄_z with its F^\[x\] there, and the explicit side's orbitals
-/// C (1 + s_k (K_λ + τ^z)). `at` holds the roots, z's direction, `c ± ½
-/// A_z c` and K_z already.
+/// into `at`.
+///
+/// T̄_λ by z_c along λ^z's column at the average, ḡ + T̄_λ up and F^\[x\]
+/// along K_z there, the product's generator and F^\[x\] along it, ½ g_st
+/// and its F^\[x\] at C; then, at a nonzero step, each [`STENCIL`]
+/// point's orbitals C (1 + s_k K_λ), its F^\[x\] along K_z and T̄_z with
+/// its F^\[x\] there, and the explicit side's orbitals C (1 + s_k (K_λ +
+/// τ^z)). `at` holds the roots, z's direction, `c ± ½ A_z c` and K_z
+/// already.
 ///
 /// # Errors
 /// The passes', an enqueue's and a read's.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the manager's passes, the walk and the CI, the tenants, the inputs, the coordinate and the step"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the CI side, the product, then the stencil's points"
-)]
 #[track_caller]
 pub(super) fn second_order(
-    manager: &EriManager,
-    (dims, bases): (&EriDims, (&BasisSet, &BasisSet)),
-    held: &mut Held<'_>,
-    (walk, sigma, sets): (
-        &mut derivative::Tenants<'_>,
-        &mut Sigma<'_>,
-        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
-    ),
-    (shape, at): (Shape, &mut AverageTenants<'_>),
+    passes: &mut Passes<'_, '_, '_, '_, '_>,
+    shape: Shape,
+    at: &mut AverageTenants<'_>,
     input: &K2Inputs<'_>,
     average: &K2Average<'_>,
-    (column, (kappa_lambda, tau)): (&[f64], (Part<'_, f64>, Part<'_, f64>)),
-    h: f64,
+    coordinate: &Coordinate<'_>,
 ) -> Status {
     let Shape {
         n,
@@ -103,19 +143,12 @@ pub(super) fn second_order(
         dim,
         roots,
         atoms,
-        most,
         rotations,
         ..
     } = shape;
-    let (nm, m2, a2, lr, r2) = (n * m, m * m, a * a, dim * roots, roots * roots);
+    let (m2, a2, lr, r2) = (m * m, a * a, dim * roots, roots * roots);
     let (ga, stride) = (a2 + a.pow(4), 3 * atoms * m2);
     let (ni, mi) = (as_i32(n)?, as_i32(m)?);
-    let K2Inputs {
-        first: (s_x, h_x),
-        fit,
-        active,
-        ..
-    } = *input;
     let point = average.point;
     let AverageTenants {
         terms,
@@ -141,10 +174,12 @@ pub(super) fn second_order(
     let (up, rest) = rest.split_at_mut(2 * lr);
     let down = &mut rest[..2 * lr];
     direction(
-        &column[count..],
+        &coordinate.column[count..],
         c,
-        (point.weights, rotations),
-        (d_lambda, theta_lambda),
+        point.weights,
+        rotations,
+        d_lambda,
+        theta_lambda,
     );
     densities::ci_rows(c, (d_lambda, theta_lambda), (d_z, theta_z), (up, down));
     let (t_z, rest) = h_rdms.split_at_mut(a2);
@@ -157,26 +192,93 @@ pub(super) fn second_order(
     let (along_product, rest) = rest.split_at_mut(stride);
     let (half_fock, rest) = rest.split_at_mut(stride);
     let (along, at_t) = rest.split_at_mut(STENCIL.len() * stride);
-    let k_z = part(&*kappa_z, 0, m2);
-    // T̄_λ, its F^[x] dropped into the CI side's stack.
-    terms.z_c(
-        manager,
-        (dims, bases),
-        held,
-        (&mut *walk, &mut *sigma, sets),
-        (s_x, h_x),
-        fit.1,
-        point,
-        active,
-        &at_weights(column, count + lr, (point.weights, rotations)),
-        Transition {
-            gamma: &mut *t_lambda,
-            gamma2: &mut *t_lambda2,
-            fock: &mut *side,
-        },
+    let mut carved = Carved {
+        terms,
+        k_z: part(&*kappa_z, 0, m2),
+        product,
+        moved,
+        rdms,
+        h_base,
+        halves: &halves[..],
+        plus_z,
+        minus_z,
+        up,
+        down,
+        t_z,
+        t_z2,
+        t_lambda,
+        t_lambda2,
+        half,
+        half2,
+        side,
+        along_product,
+        half_fock,
+        along,
+        at_t,
+    };
+    transition_lambda(
+        passes,
+        shape,
+        input,
+        average,
+        coordinate.column,
+        &mut carved,
     )?;
+    ci_side(passes, shape, average, &mut carved)?;
+    product_side(passes, shape, average, coordinate.kappa_lambda, &mut carved)?;
+    half_transition(passes, input, average, &mut carved)?;
+    if coordinate.h == 0.0 {
+        return Ok(());
+    }
+    stencil_points(passes, shape, average, coordinate, &mut carved)?;
+    explicit_side(passes.held, shape, ni, mi, average, coordinate, &mut carved)
+}
+
+/// T̄_λ by z_c along λ^z's `column` at the average, its F^\[x\] dropped
+/// into the CI side's stack.
+#[track_caller]
+fn transition_lambda(
+    passes: &mut Passes<'_, '_, '_, '_, '_>,
+    shape: Shape,
+    input: &K2Inputs<'_>,
+    average: &K2Average<'_>,
+    column: &[f64],
+    carved: &mut Carved<'_, '_>,
+) -> Status {
+    let point = average.point;
+    let head = shape.count + shape.dim * shape.roots;
+    // T̄_λ, its F^[x] dropped into the CI side's stack.
+    carved.terms.z_c(
+        passes.manager,
+        (passes.dims, passes.bases),
+        &mut *passes.held,
+        (&mut *passes.walk, &mut *passes.sigma, passes.sets),
+        (passes.s_x, passes.h_x),
+        passes.m1,
+        point,
+        input.active,
+        &at_weights(column, head, point.weights, shape.rotations),
+        Transition {
+            gamma: &mut *carved.t_lambda,
+            gamma2: &mut *carved.t_lambda2,
+            fock: &mut *carved.side,
+        },
+    )
+}
+
+/// The CI side: ḡ + T̄_λ up and F^\[x\] along K_z there.
+#[track_caller]
+fn ci_side(
+    passes: &mut Passes<'_, '_, '_, '_, '_>,
+    shape: Shape,
+    average: &K2Average<'_>,
+    carved: &mut Carved<'_, '_>,
+) -> Status {
+    let a2 = shape.a * shape.a;
+    let ga = a2 + shape.a.pow(4);
+    let point = average.point;
     // The CI side: F^[x] along K_z at ḡ + T̄_λ.
-    let mut base = home(h_base, "CI side's upload");
+    let mut base = home(&mut *carved.h_base, "CI side's upload");
     for (i, to) in base[..ga].iter_mut().enumerate() {
         let bar = if i < a2 {
             average.rdms.0[i]
@@ -185,93 +287,129 @@ pub(super) fn second_order(
         };
         *to = bar
             + if i < a2 {
-                t_lambda[i]
+                carved.t_lambda[i]
             } else {
-                t_lambda2[i - a2]
+                carved.t_lambda2[i - a2]
             };
     }
     base = turn_read!(
-        held.gpu(GPU0)
+        passes
+            .held
+            .gpu(GPU0)
             .stream()
-            .upload(&mut part_mut(&mut *rdms, 0, ga), base)?
+            .upload(&mut part_mut(&mut *carved.rdms, 0, ga), base)?
     )?;
-    *h_base = Some(base);
+    *carved.h_base = Some(base);
     let at_side = Point {
-        rdms: (part(&*rdms, 0, a2), part(&*rdms, a2, ga - a2)),
+        rdms: (part(&*carved.rdms, 0, a2), part(&*carved.rdms, a2, ga - a2)),
         ..*point
     };
     fock_along(
-        manager,
-        (dims, bases),
-        held,
-        walk,
-        (atoms, most),
-        (h_x, fit.1),
-        (&at_side, k_z),
-        side,
-    )?;
+        passes,
+        shape.atoms,
+        shape.most,
+        &at_side,
+        carved.k_z,
+        &mut *carved.side,
+    )
+}
+
+/// The product's generator −K_z − ½ \[K_λ, K_z\] and F^\[x\] along it at
+/// ḡ.
+#[track_caller]
+fn product_side(
+    passes: &mut Passes<'_, '_, '_, '_, '_>,
+    shape: Shape,
+    average: &K2Average<'_>,
+    kappa_lambda: Part<'_, f64>,
+    carved: &mut Carved<'_, '_>,
+) -> Status {
     // The product: −K_z − ½ [K_λ, K_z], F^[x] along it at ḡ.
-    densities::product(held.gpu(GPU0), (kappa_lambda, k_z), &mut *product)?;
-    fock_along(
-        manager,
-        (dims, bases),
-        held,
-        walk,
-        (atoms, most),
-        (h_x, fit.1),
-        (point, part(&*product, 0, m2)),
-        along_product,
+    densities::product(
+        passes.held.gpu(GPU0),
+        (kappa_lambda, carved.k_z),
+        &mut *carved.product,
     )?;
+    fock_along(
+        passes,
+        shape.atoms,
+        shape.most,
+        average.point,
+        part(&*carved.product, 0, shape.m * shape.m),
+        &mut *carved.along_product,
+    )
+}
+
+/// g_st and F^\[x\] there at C, halved.
+#[track_caller]
+fn half_transition(
+    passes: &mut Passes<'_, '_, '_, '_, '_>,
+    input: &K2Inputs<'_>,
+    average: &K2Average<'_>,
+    carved: &mut Carved<'_, '_>,
+) -> Status {
+    let point = average.point;
     // g_st and F^[x] there at C, halved.
-    terms.transition(
-        manager,
-        (dims, bases),
-        held,
-        (&mut *walk, &mut *sigma, sets),
-        (s_x, h_x),
-        fit.1,
+    carved.terms.transition(
+        passes.manager,
+        (passes.dims, passes.bases),
+        &mut *passes.held,
+        (&mut *passes.walk, &mut *passes.sigma, passes.sets),
+        (passes.s_x, passes.h_x),
+        passes.m1,
         point,
-        (point.c, Some(active)),
-        (&halves[..], &*up, &*down),
+        (point.c, Some(input.active)),
+        (carved.halves, carved.up, carved.down),
         Transition {
-            gamma: &mut *half,
-            gamma2: &mut *half2,
-            fock: &mut *half_fock,
+            gamma: &mut *carved.half,
+            gamma2: &mut *carved.half2,
+            fock: &mut *carved.half_fock,
         },
     )?;
-    for x in half
-        .iter_mut()
-        .chain(half2.iter_mut())
-        .chain(half_fock.iter_mut())
+    for x in (carved.half.iter_mut())
+        .chain(carved.half2.iter_mut())
+        .chain(carved.half_fock.iter_mut())
     {
         *x *= 0.5;
     }
-    if h == 0.0 {
-        return Ok(());
-    }
+    Ok(())
+}
+
+/// Each [`STENCIL`] point: C (1 + s_k K_λ), T̄_z and F^\[x\] there, and
+/// F^\[x\] along K_z.
+#[track_caller]
+fn stencil_points(
+    passes: &mut Passes<'_, '_, '_, '_, '_>,
+    shape: Shape,
+    average: &K2Average<'_>,
+    coordinate: &Coordinate<'_>,
+    carved: &mut Carved<'_, '_>,
+) -> Status {
+    let (nm, stride) = (shape.n * shape.m, 3 * shape.atoms * shape.m * shape.m);
+    let point = average.point;
     // Each point: C (1 + s_k K_λ), T̄_z and F^[x] there, F^[x] along K_z.
     for (k, &(offset, _, _)) in STENCIL.iter().enumerate() {
         densities::displace(
-            held.gpu(GPU0),
-            (point.c, kappa_lambda),
-            offset * h,
-            &mut part_mut(&mut *moved, k * nm, nm),
+            passes.held.gpu(GPU0),
+            (point.c, coordinate.kappa_lambda),
+            offset * coordinate.h,
+            &mut part_mut(&mut *carved.moved, k * nm, nm),
         )?;
-        let orbitals = part(&*moved, k * nm, nm);
-        terms.transition(
-            manager,
-            (dims, bases),
-            held,
-            (&mut *walk, &mut *sigma, sets),
-            (s_x, h_x),
-            fit.1,
+        let orbitals = part(&*carved.moved, k * nm, nm);
+        carved.terms.transition(
+            passes.manager,
+            (passes.dims, passes.bases),
+            &mut *passes.held,
+            (&mut *passes.walk, &mut *passes.sigma, passes.sets),
+            (passes.s_x, passes.h_x),
+            passes.m1,
             point,
             (orbitals, None),
-            (point.weights, &*plus_z, &*minus_z),
+            (point.weights, carved.plus_z, carved.minus_z),
             Transition {
-                gamma: &mut *t_z,
-                gamma2: &mut *t_z2,
-                fock: &mut at_t[k * stride..][..stride],
+                gamma: &mut *carved.t_z,
+                gamma2: &mut *carved.t_z2,
+                fock: &mut carved.at_t[k * stride..][..stride],
             },
         )?;
         let displaced = Point {
@@ -279,25 +417,52 @@ pub(super) fn second_order(
             ..*point
         };
         fock_along(
-            manager,
-            (dims, bases),
-            held,
-            walk,
-            (atoms, most),
-            (h_x, fit.1),
-            (&displaced, k_z),
-            &mut along[k * stride..][..stride],
+            passes,
+            shape.atoms,
+            shape.most,
+            &displaced,
+            carved.k_z,
+            &mut carved.along[k * stride..][..stride],
         )?;
     }
+    Ok(())
+}
+
+/// The explicit side's orbitals C (1 + s_k (K_λ + τ^z)) at the points of
+/// nonzero explicit weight, `ni` and `mi` `n_ao` and `n_mo`.
+#[track_caller]
+fn explicit_side(
+    held: &mut Held<'_>,
+    shape: Shape,
+    ni: i32,
+    mi: i32,
+    average: &K2Average<'_>,
+    coordinate: &Coordinate<'_>,
+    carved: &mut Carved<'_, '_>,
+) -> Status {
+    let nm = shape.n * shape.m;
+    let point = average.point;
     // The explicit side: C (1 + s_k (K_λ + τ^z)).
     let gpu = held.gpu(GPU0);
     let explicit = STENCIL.iter().filter(|&&(_, we, _)| we != 0.0);
     for (j, &(offset, _, _)) in explicit.enumerate() {
-        let s = offset * h;
-        let mut to = part_mut(&mut *moved, (STENCIL.len() + j) * nm, nm);
-        densities::displace(gpu, (point.c, kappa_lambda), s, &mut to)?;
+        let s = offset * coordinate.h;
+        let mut to = part_mut(&mut *carved.moved, (STENCIL.len() + j) * nm, nm);
+        densities::displace(gpu, (point.c, coordinate.kappa_lambda), s, &mut to)?;
         gpu.gemm(
-            OP_N, OP_N, ni, mi, mi, s, &point.c, ni, &tau, mi, 1.0, &mut to, ni,
+            OP_N,
+            OP_N,
+            ni,
+            mi,
+            mi,
+            s,
+            &point.c,
+            ni,
+            &coordinate.tau,
+            mi,
+            1.0,
+            &mut to,
+            ni,
         )?;
     }
     Ok(())
@@ -309,7 +474,8 @@ pub(super) fn second_order(
 pub(super) fn at_weights<'a>(
     column: &'a [f64],
     head: usize,
-    (weights, rotations): (&[f64], Rotations),
+    weights: &[f64],
+    rotations: Rotations,
 ) -> Cow<'a, [f64]> {
     if rotations == Rotations::Unequal || rotating_pairs(weights).all(|rotates| rotates) {
         return Cow::Borrowed(column);
@@ -326,8 +492,10 @@ pub(super) fn at_weights<'a>(
 pub(super) fn direction(
     column: &[f64],
     roots: &[f64],
-    (weights, rotations): (&[f64], Rotations),
-    (d, theta): (&mut [f64], &mut [f64]),
+    weights: &[f64],
+    rotations: Rotations,
+    d: &mut [f64],
+    theta: &mut [f64],
 ) {
     let nr = weights.len();
     let (lr, dim) = (roots.len(), roots.len() / nr);
