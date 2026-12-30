@@ -285,7 +285,9 @@ def test_only_origin_main_files_by_default() -> None:
 
 def test_no_title_files_nothing(fake: FakeGh, tmp_path: Path) -> None:
     log = tmp_path / "n.log"
-    assert gates.file_issue(None, False, NIGHT, lambda: "b", log, "nightly") == ""
+    assert (
+        gates.file_issue(None, NIGHT, lambda: "b", log, "nightly", passed=False) == ""
+    )
     assert fake.calls == []
 
 
@@ -293,11 +295,17 @@ def test_a_failed_then_green_night_through_test_py(
     fake: FakeGh, tmp_path: Path
 ) -> None:
     log = tmp_path / "n.log"
-    field = gates.file_issue(TITLE, False, NIGHT, lambda: "night one", log, "nightly")
+    field = gates.file_issue(
+        TITLE, NIGHT, lambda: "night one", log, "nightly", passed=False
+    )
     assert field == "issue=opened#101"
-    field = gates.file_issue(TITLE, False, NIGHT, lambda: "night two", log, "nightly")
+    field = gates.file_issue(
+        TITLE, NIGHT, lambda: "night two", log, "nightly", passed=False
+    )
     assert field == "issue=commented#101"
-    field = gates.file_issue(TITLE, True, NIGHT, lambda: "unused", log, "nightly")
+    field = gates.file_issue(
+        TITLE, NIGHT, lambda: "unused", log, "nightly", passed=True
+    )
     assert field == "issue=recovered#101"
     assert fake.issues[101]["state"] == "closed"
     assert "issue: opened #101" in log.read_text()
@@ -312,7 +320,7 @@ def test_a_gh_failure_is_reported_not_raised(
     monkeypatch.setattr(ni, "gh_runner", lambda cwd: broken)
     monkeypatch.setattr(gates, "load_nightly_issue", lambda: ni)
     log = tmp_path / "n.log"
-    assert gates.file_issue(TITLE, False, NIGHT, lambda: "b", log, "x") == (
+    assert gates.file_issue(TITLE, NIGHT, lambda: "b", log, "x", passed=False) == (
         "issue=FAILED"
     )
     assert "HTTP 401" in log.read_text()

@@ -435,10 +435,10 @@ def test_the_hip_leg_runs_tier_4_alone_and_records_it(
 
         return f
 
-    def cargo(tag, cfg, preset, jobs, log, peaks, link_free=True):
+    def cargo(tag, cfg, preset, jobs, log, peaks, *, link_free=True):
         called.append(f"nightly_cargo link_free={link_free} preset={preset}")
         return gates.CargoNight(
-            1, [3, 1, 0], [{"name": "a::b", "status": "fail"}], [], {}
+            1, gates.Counts(3, 1, 0), [{"name": "a::b", "status": "fail"}], [], {}
         )
 
     class _M:
@@ -459,7 +459,7 @@ def test_the_hip_leg_runs_tier_4_alone_and_records_it(
         def append(self, *a):
             return "1" * 40, "metrics"
 
-    def file_issue(title, passed, night, body, log, tag) -> str:
+    def file_issue(title, night, body, log, tag, *, passed) -> str:
         filed.update(title=title, passed=passed, summary=night["summary"])
         return "issue=opened#1"
 
