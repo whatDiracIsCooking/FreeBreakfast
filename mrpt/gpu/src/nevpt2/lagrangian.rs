@@ -33,7 +33,7 @@ use fb_mcscf::coupled;
 use fb_mcscf::relaxed_hessian::ResponseCounts;
 use fb_mcscf::zvector::BlockTenants;
 
-use super::adjoint::Functional;
+use super::adjoint::{Functional, LambdaAt};
 use super::sc::ClassEnergies;
 use super::zc;
 
@@ -134,6 +134,13 @@ pub struct QdLagrangian<T> {
     /// the equal-weight pairs, which take no multiplier of their own, of
     /// the largest |ȳ| element; 0 otherwise, a coupling's W^PQ among them.
     pub tau: f64,
+}
+
+/// The sums the steps add onto: h̄, Λ and X.
+struct Adjoints<'s, 'l, H, X> {
+    h_bar: &'s mut H,
+    lambda: LambdaAt<'l>,
+    x: &'s mut X,
 }
 
 /// The streamed walk's four stage slots on gpu0, the source's two then

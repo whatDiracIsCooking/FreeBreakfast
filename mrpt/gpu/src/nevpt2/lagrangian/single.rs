@@ -49,7 +49,7 @@ use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Lambda;
 
 use super::gate::{Over, Source, refuse};
-use super::{GPU0, Lagrangian, Tenants, log_zvector, not_streamed, on_the_host};
+use super::{Adjoints, GPU0, Lagrangian, Tenants, log_zvector, not_streamed, on_the_host};
 use crate::integrals::{Streamed, StreamedBars};
 use crate::nevpt2::adjoint::{
     BMo, BPieces, BRead, Built, LambdaAt, LambdaMo, WalkOnto, orbital_source, other_target,
@@ -80,13 +80,6 @@ struct Root<'s> {
     strings: (&'s DeviceStringSet<'s>, &'s DeviceStringSet<'s>),
     vector: Part<'s, f64>,
     parity: Parity,
-}
-
-/// The sums the steps add onto: h̄, Λ and X.
-struct Adjoints<'s, 'l, H, X> {
-    h_bar: &'s mut H,
-    lambda: LambdaAt<'l>,
-    x: &'s mut X,
 }
 
 impl<'a> Tenants<'a> {
