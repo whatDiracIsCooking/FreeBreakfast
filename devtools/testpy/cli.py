@@ -185,7 +185,7 @@ def main(argv: list[str]) -> int:
     strip_git_env()
     if args.gate == "cargo-lint":
         # No config.sh: CI's lint job runs it with nothing but the toolchain.
-        return cmd_cargo_lint(args.fmt_only)
+        return cmd_cargo_lint(fmt_only=args.fmt_only)
     os.chdir(REPO_ROOT)
     # No core files: a case that aborts on purpose left `core` in its crate's
     # directory, untracked, on every run.

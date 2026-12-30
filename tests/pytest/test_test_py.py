@@ -693,7 +693,7 @@ def test_cargo_counts() -> None:
         "threads tests/threads.rs: no libtest counts (harness = false, or died)",
         "last tests/last.rs: no libtest counts (harness = false, or died)",
     ]
-    assert totals == [20, 1, 1]
+    assert totals == (20, 1, 1)
 
 
 def _push(
@@ -814,7 +814,7 @@ def test_link_free_counts_through_ci_colour_and_fails_on_zero(
     assert _link_free(monkeypatch, tmp_path) == 0
     assert "cargo test: 5 passed, 0 failed, 1 ignored" in capsys.readouterr().out
     # Output the gate cannot read is a failure, never a green nothing.
-    monkeypatch.setattr(gates, "cargo_counts", lambda lines: ([], [0, 0, 0]))
+    monkeypatch.setattr(gates, "cargo_counts", lambda lines: ([], gates.Counts()))
     assert _link_free(monkeypatch, tmp_path) == 1
     assert "counted no case" in capsys.readouterr().err
 
@@ -2060,7 +2060,7 @@ def test_a_two_block_doc_test_binary_is_counted_whole() -> None:
         "doc-tests fb_core_gpu: 51 passed, 1 failed, 1 ignored",
         "doc-tests fb_recipes: 6 passed, 0 failed, 0 ignored",
     ]
-    assert totals == [62, 1, 3]
+    assert totals == (62, 1, 3)
     assert gates.cargo_binary_seconds(lines) == [
         ("doc-tests fb_core_gpu", pytest.approx(2.65)),
         ("doc-tests fb_recipes", pytest.approx(0.6)),

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .cargo import (
+    Counts,
     cargo_cmd,
     cargo_counts,
     cargo_failed,
@@ -41,8 +42,8 @@ class PropsLeg(NamedTuple):
     """What the property leg brings back for the summary line."""
 
     rc: int
-    # [passed, failed, ignored] over every property file.
-    counts: list[int]
+    # The cases over every property file.
+    counts: Counts
     # One `<binary>: <case>` per property that failed.
     failed: list[str]
 
@@ -69,13 +70,13 @@ def weekly_props(
     library, built first. Each failing property is named."""
     backend = backend_of_preset(preset, cfg)
     if rc := build_library(tag, backend, jobs, log):
-        return PropsLeg(rc, [0, 0, 0], [])
+        return PropsLeg(rc, Counts(), [])
     env = props_env(backend)
     jflag = ["-j", jobs] if jobs else []
     say(f"{tag}: properties at PROPTEST_CASES={PROPERTY_CASES}", log=log)
     start = time.monotonic()
     rc = 0
-    counts = [0, 0, 0]
+    counts = Counts()
     failed: list[str] = []
     for crate, tests in PROPERTY_TESTS.items():
         targets = [a for t in tests for a in ("--test", t)]
@@ -84,12 +85,12 @@ def weekly_props(
         rows, got = cargo_counts(lines)
         for row in rows:
             say(f"{tag}:   {row}", log=log)
-        counts = [a + b for a, b in zip(counts, got, strict=True)]
+        counts = Counts(*(a + b for a, b in zip(counts, got, strict=True)))
         failed += cargo_failed(lines)
         rc = rc or crc
     say(
-        f"{tag}:   properties: {counts[0]} passed, {counts[1]} failed,"
-        f" {counts[2]} ignored ({time.monotonic() - start:.0f}s)",
+        f"{tag}:   properties: {counts.passed} passed, {counts.failed} failed,"
+        f" {counts.ignored} ignored ({time.monotonic() - start:.0f}s)",
         log=log,
     )
     for f in failed:

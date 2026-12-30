@@ -114,7 +114,9 @@ def test_a_failing_crates_binary_leaves_the_later_crates_run(
     """The night's tier 4 over three crates, the first failing: every
     crate runs, its cases are counted and recorded, the failure is a
     `fail` case, and each crate's counts are a line of the log."""
-    monkeypatch.setattr(gates, "cargo_half", lambda *a, **k: 0)
+    monkeypatch.setattr(
+        gates, "cargo_half", lambda *a, **k: gates.CargoHalf(0, gates.Counts(), [])
+    )
     monkeypatch.setattr(gates, "tier4_crates", lambda files: list(CRATES))
     monkeypatch.setattr(gates, "toolchain_unavailable", lambda: None)
     monkeypatch.setattr(gates, "build_library", lambda *a, **k: 0)
@@ -153,12 +155,11 @@ def test_a_failing_link_free_binary_leaves_the_later_crates_run(
     """Tiers 1 to 3's `cargo test`, CI's `link-free` and the night's
     first, runs every link-free crate past a failing one."""
     monkeypatch.setattr(gates, "link_free_crates", lambda: list(CRATES))
-    counts: list[int] = [0, 0, 0]
-    rc = gates.cargo_half("link-free", "4", tmp_path / "lf.log", counts=counts)
+    rc, counts, _ = gates.cargo_half("link-free", "4", tmp_path / "lf.log")
     assert rc == 101
     [run] = _test_runs(planted)
     assert "--no-fail-fast" in run.split()
-    assert counts == [5, 1, 0]
+    assert counts == (5, 1, 0)
 
 
 def test_a_crate_the_run_never_reached_is_named() -> None:

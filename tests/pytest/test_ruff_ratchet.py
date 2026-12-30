@@ -22,8 +22,8 @@ RATCHETED = ["C90", "PLR0912", "PLR0913", "PLR0915", "FBT", "ANN"]
 _DIRECTORIES = {"experimental/**": RATCHETED, "tests/pytest/**": ["ANN"]}
 # The files listed, and the codes over all their entries. Each only goes
 # down: lower it in the PR that drops an entry or a code, never raise it.
-_MOST_ENTRIES = 149
-_MOST_CODES = 436
+_MOST_ENTRIES = 148
+_MOST_CODES = 430
 
 
 def is_ratcheted(code: str) -> bool:

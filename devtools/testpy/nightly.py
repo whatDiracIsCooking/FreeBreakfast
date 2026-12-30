@@ -347,9 +347,8 @@ def nightly_cargo(
     counts, cases, skips, stats = [0, 0, 0], [], [], {}
     rc = 0
     if link_free:
-        rc = cargo_half(
-            tag, jobs, log, fast=False, counts=counts, cases=cases, peaks=peaks
-        )
+        half = cargo_half(tag, jobs, log, fast=False, cases=True, peaks=peaks)
+        rc, counts, cases = half.rc, list(half.counts), half.cases
     if rc == 0:
         options = Tier4Options(fast=False, cases=True, peaks=peaks, stats=True)
         tier4 = cargo_tier4(tag, cfg, preset, None, jobs, log, options)
