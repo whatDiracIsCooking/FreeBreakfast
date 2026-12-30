@@ -12,12 +12,12 @@ use contracts::{debug_requires, requires};
 use fb_core::error_handling::Result;
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Ring, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSliceMut, Part, Ring, part,
+    part_mut, split_at_mut,
 };
 
 use crate::density_phase::Pair;
-use crate::{BlockPair, PairPhase};
+use crate::{BlockPair, PairPhase, Pinned, Share, Sources};
 
 mod stages;
 
@@ -25,6 +25,29 @@ use stages::{
     Block, Inputs, Scratch, Sizes, Task, densities, first_order_tiles, fock_rows, fock_terms,
     gamma, row_tiles, stream,
 };
+
+/// What a share reads of the perturbations: every B̃^x on the host and
+/// every F̃^x's two blocks on the share's GPU.
+#[derive(Clone, Copy)]
+pub struct Perturbed<'a> {
+    /// Every perturbation's B̃^x in turn, each laid out as `B_ia`.
+    pub b_x: &'a [f64],
+    /// Every perturbation's F̃^x occupied block in turn, `n_occ × n_occ`,
+    /// column-major and symmetric.
+    pub f_oo: Part<'a, f64>,
+    /// Every perturbation's F̃^x virtual block in turn, `n_vir × n_vir`,
+    /// column-major and symmetric.
+    pub f_vv: Part<'a, f64>,
+}
+
+/// A task's host ends, as [`ResponsePhase::deal`] cuts them.
+#[derive(Debug)]
+pub struct TaskEnds<'a> {
+    /// The pass's perturbations' parts of Γ^x, one each in order.
+    pub gamma: Vec<&'a mut [f64]>,
+    /// The task's part of the shares.
+    pub shares: &'a mut [f64],
+}
 
 /// The response phase of a closed-shell DF-MP2 Hessian on one GPU, cut
 /// from the device bytes its caller grants.
@@ -351,7 +374,7 @@ impl ResponsePhase {
     /// The host ends of every task, dealt over `n` GPUs: element `k` is
     /// GPU `k`'s, what its [`run_share`](ResponsePhase::run_share) takes,
     /// the tasks `p ≡ k (mod n)` in order. Task `p` is pass `p / blocks`'s
-    /// block `p mod blocks`; its host end is a pair of its pass's
+    /// block `p mod blocks`; its host ends are its pass's
     /// perturbations' parts of `gamma`, one each in order, and its part of
     /// `shares`. A GPU past the last task has none.
     ///
@@ -377,8 +400,8 @@ impl ResponsePhase {
     /// let mut dealt = phase.deal(4, &mut gamma, &mut shares);
     /// assert_eq!(dealt.iter().map(Vec::len).collect::<Vec<_>>(), [2, 2, 1, 1]);
     /// // GPU 0's second task is task 4: the second perturbation's block 1.
-    /// dealt[0][1].0[0].fill(1.0);
-    /// dealt[0][1].1.fill(2.0);
+    /// dealt[0][1].gamma[0].fill(1.0);
+    /// dealt[0][1].shares.fill(2.0);
     /// assert_eq!((gamma[79], gamma[80], gamma[99], gamma[100]), (0.0, 1.0, 1.0, 0.0));
     /// assert_eq!((shares[99], shares[100], shares[124], shares[125]), (0.0, 2.0, 2.0, 0.0));
     /// ```
@@ -392,16 +415,12 @@ impl ResponsePhase {
         "shares holds every perturbation's blocks' two shares"
     )]
     #[must_use]
-    #[expect(
-        clippy::type_complexity,
-        reason = "a task's host ends, as run_share takes them"
-    )]
     pub fn deal<'a>(
         &self,
         n: usize,
         gamma: &'a mut [f64],
         shares: &'a mut [f64],
-    ) -> Vec<Vec<(Vec<&'a mut [f64]>, &'a mut [f64])>> {
+    ) -> Vec<Vec<TaskEnds<'a>>> {
         let mut dealt: Vec<Vec<_>> = (0..n).map(|_| Vec::new()).collect();
         if self.width == 0 {
             return dealt;
@@ -413,13 +432,16 @@ impl ResponsePhase {
                 let len = self.pass_len(p / blocks) * self.shares_len();
                 let (mine, tail) = std::mem::take(&mut rest).split_at_mut(len);
                 rest = tail;
-                (Vec::new(), mine)
+                TaskEnds {
+                    gamma: Vec::new(),
+                    shares: mine,
+                }
             })
             .collect();
         let each = self.n_aux * self.n_occ * self.n_vir;
         for (x, gamma) in gamma.chunks_mut(each).enumerate() {
             for (block, run) in gamma.chunks_mut(self.staging_len()).enumerate() {
-                tasks[x / self.pass * blocks + block].0.push(run);
+                tasks[x / self.pass * blocks + block].gamma.push(run);
             }
         }
         for (p, task) in tasks.into_iter().enumerate() {
@@ -428,33 +450,33 @@ impl ResponsePhase {
         dealt
     }
 
-    /// Enqueue one GPU's share of the phase on `gpu`'s stream and bring
-    /// its results down: `share` is `(k, n)`, GPU `k` of the `n` the phase
+    /// Enqueue one GPU's share of the phase on its GPU's stream and bring
+    /// its results down: `share` is GPU `k` of the `n` the phase
     /// is dealt over, its tasks those `p ≡ k (mod n)`, and `tasks` their
     /// host ends in order, as [`deal`](ResponsePhase::deal) cut them. For
     /// each, its pass's rows, launches and gemms, then each perturbation's
     /// Γ^x_I into the task's slices and its shares of P^x_ij and P^x_ab
     /// into its shares, `n_occ × n_occ` then `n_vir × n_vir`, both
     /// column-major, a perturbation after another. A share with no task
-    /// does nothing. One GPU's run is the share `(0, 1)`.
+    /// does nothing. One GPU's run is the share 0 of 1.
     ///
-    /// Every argument but `b_ia` and `b_x` is this GPU's own. The shares
+    /// Every argument but `from.b_ia` and `along.b_x` is this GPU's own. The shares
     /// are independent, so one may be enqueued beside another, each from
     /// its GPU's thread.
     ///
-    /// `b_ia` is laid out as [`DensityPhase::run_share`](crate::DensityPhase::run_share)'s,
-    /// `B_Q,ia` at `Q + n_aux (a + n_vir i)`, and `b_x` is every
-    /// perturbation's `B̃^x` in turn, each laid out as `b_ia`. `eps_occ`
-    /// and `eps_vir` are the active orbitals' energies on the device;
-    /// `f_oo` and `f_vv` every perturbation's F̃^x blocks in turn,
+    /// `from.b_ia` is laid out as [`DensityPhase::run_share`](crate::DensityPhase::run_share)'s,
+    /// `B_Q,ia` at `Q + n_aux (a + n_vir i)`, and `along.b_x` is every
+    /// perturbation's `B̃^x` in turn, each laid out as `B_ia`. `from.eps_occ`
+    /// and `from.eps_vir` are the active orbitals' energies on the device;
+    /// `along.f_oo` and `along.f_vv` every perturbation's F̃^x blocks in turn,
     /// `n_occ × n_occ` and `n_vir × n_vir`, column-major and symmetric.
     /// `scratch` is [`device_len`](ResponsePhase::device_len) doubles,
-    /// `staging` [`staging_len`](ResponsePhase::staging_len) and `landing`
+    /// `pinned.staging` [`staging_len`](ResponsePhase::staging_len) and `pinned.landing`
     /// [`landing_len`](ResponsePhase::landing_len); none's contents on
     /// entry are read, and both pinned buffers are handed back, staging
     /// first.
     ///
-    /// The pinned buffers are rings of one on `ring`, as
+    /// The pinned buffers are rings of one on `share.ring`, as
     /// [`DensityPhase::run_share`](crate::DensityPhase::run_share)'s: a
     /// block goes up forked from the GPU's stream and joined back, and a
     /// task's results come down behind its last gemm, the host waiting on
@@ -466,53 +488,45 @@ impl ResponsePhase {
     /// `i32`. An enqueue's failure, or a fault a wait on a pinned buffer's
     /// copy surfaces; the buffer is then leaked, since a copy of it may
     /// still run.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(b_ia.len(), self.n_aux * self.n_occ * self.n_vir)
-            && eq!(b_x.len(), self.n_pert * b_ia.len()),
+        eq!(from.b_ia.len(), self.n_aux * self.n_occ * self.n_vir)
+            && eq!(along.b_x.len(), self.n_pert * from.b_ia.len()),
         "B_ia is n_aux × n_occ × n_vir, and B̃^x as many a perturbation"
     )]
     #[debug_requires(
-        eq!(eps_occ.len(), self.n_occ) && eq!(eps_vir.len(), self.n_vir),
+        eq!(from.eps_occ.len(), self.n_occ) && eq!(from.eps_vir.len(), self.n_vir),
         "an energy an active orbital"
     )]
     #[debug_requires(
-        eq!(f_oo.len(), self.n_pert * self.n_occ * self.n_occ)
-            && eq!(f_vv.len(), self.n_pert * self.n_vir * self.n_vir),
+        eq!(along.f_oo.len(), self.n_pert * self.n_occ * self.n_occ)
+            && eq!(along.f_vv.len(), self.n_pert * self.n_vir * self.n_vir),
         "two Fock blocks a perturbation"
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), staging.len())
-            && le!(self.landing_len(), landing.len()),
+            && le!(self.staging_len(), pinned.staging.len())
+            && le!(self.landing_len(), pinned.landing.len()),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
     #[debug_requires(
-        eq!(tasks.len(), (self.tasks() + share.1 - 1 - share.0) / share.1),
+        eq!(tasks.len(), (self.tasks() + share.n_gpus - 1 - share.k) / share.n_gpus),
         "tasks holds the share's tasks, as deal cut them"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: H,
-        landing: H,
-        b_ia: &[f64],
-        b_x: &[f64],
-        eps_occ: &impl DeviceSlice<f64>,
-        eps_vir: &impl DeviceSlice<f64>,
-        f_oo: &impl DeviceSlice<f64>,
-        f_vv: &impl DeviceSlice<f64>,
+        share: Share<'_>,
+        pinned: Pinned<H>,
+        from: &Sources<'_>,
+        along: &Perturbed<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
-        tasks: &mut [(Vec<&mut [f64]>, &mut [f64])],
+        tasks: &mut [TaskEnds<'_>],
     ) -> Result<(H, H)> {
         let (o, w, kp) = (self.n_occ, self.width, self.pass);
-        let (k, n_gpus) = share;
+        let (k, n_gpus, gpu, ring) = (share.k, share.n_gpus, share.gpu, share.ring);
+        let (b_ia, eps_occ, eps_vir) = (from.b_ia, &from.eps_occ, &from.eps_vir);
+        let (b_x, f_oo, f_vv) = (along.b_x, &along.f_oo, &along.f_vv);
+        let Pinned { staging, landing } = pinned;
         if w == 0 || tasks.is_empty() {
             return Ok((staging, landing));
         }
@@ -767,12 +781,8 @@ impl ResponsePhase {
     /// A task's results out of the landing buffer into its host ends: the
     /// pass's perturbations' shares from its head, then each one's Γ^x_I
     /// from its slot; the buffer, to be rewritten.
-    fn land<H: DerefMut<Target = [f64]>>(
-        &self,
-        host: H,
-        task: &mut (Vec<&mut [f64]>, &mut [f64]),
-    ) -> H {
-        let (gamma, shares) = task;
+    fn land<H: DerefMut<Target = [f64]>>(&self, host: H, task: &mut TaskEnds<'_>) -> H {
+        let TaskEnds { gamma, shares } = task;
         shares.copy_from_slice(&host[..shares.len()]);
         let slots = self.pass * self.shares_len();
         for (xl, gamma) in gamma.iter_mut().enumerate() {

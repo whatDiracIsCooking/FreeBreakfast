@@ -18,10 +18,10 @@ use std::sync::{Mutex, MutexGuard};
 use fb_core::primitives::max_abs;
 use fb_core::testing::{Seeded, assert_within, fast_tests};
 use fb_core_gpu::budget::{Budget, DeviceBuf};
-use fb_core_gpu::device::{ForkStream, GpuResources};
+use fb_core_gpu::device::{ForkStream, GpuResources, part};
 use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::testing::{ledger, upload};
-use fb_mp2::{PairPhase, ResponsePhase};
+use fb_mp2::{PairPhase, Perturbed, Pinned, ResponsePhase, Share, Sources, TaskEnds};
 
 /// 120 auxiliary functions, 21 active occupied orbitals and 10 virtuals:
 /// an odd occupied count, so blocks of two leave a ragged last block; and
@@ -347,21 +347,24 @@ fn dealt(
             landing,
             mut tasks,
         )| {
-            let home = phase.run_share(
-                (k, n),
-                held,
+            let share = Share {
+                k,
+                n_gpus: n,
+                gpu: held,
                 ring,
-                staging,
-                landing,
-                &inp.b_ia,
-                &inp.b_x,
-                d_occ,
-                d_vir,
-                f_oo,
-                f_vv,
-                &mut scratch,
-                &mut tasks,
-            )?;
+            };
+            let from = Sources {
+                b_ia: &inp.b_ia,
+                eps_occ: part(d_occ, 0, o),
+                eps_vir: part(d_vir, 0, v),
+            };
+            let along = Perturbed {
+                b_x: &inp.b_x,
+                f_oo: part(f_oo, 0, K * o * o),
+                f_vv: part(f_vv, 0, K * v * v),
+            };
+            let pinned = Pinned { staging, landing };
+            let home = phase.run_share(share, pinned, &from, &along, &mut scratch, &mut tasks)?;
             drop(home);
             // The scratch is freed after the stream's last work on it.
             held.stream().sync()
@@ -552,7 +555,7 @@ fn a_deal_covers_every_task_once_and_the_add_is_in_block_order() {
         assert_eq!(dealt.len(), n);
         for (k, tasks) in dealt.into_iter().enumerate() {
             assert_eq!(tasks.len(), (22 + n - 1 - k) / n, "{n} GPUs: GPU {k}");
-            for (at, (gamma, shares)) in tasks.into_iter().enumerate() {
+            for (at, TaskEnds { gamma, shares }) in tasks.into_iter().enumerate() {
                 // Task p, marked with its number.
                 let p = k + n * at;
                 let (pass, block) = (p / 11, p % 11);
