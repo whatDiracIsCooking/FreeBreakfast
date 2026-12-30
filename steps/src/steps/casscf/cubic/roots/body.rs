@@ -266,19 +266,36 @@ pub(super) fn compute(
         }
         drop(_response);
         path::root(
-            shared,
+            &path::Root {
+                shared,
+                reads: &reads,
+                common: &common,
+                average: &average,
+                space: &space,
+                sets: &sets,
+                s,
+                one_hot: &one_hot,
+                most: atoms.0,
+            },
             held,
-            (path_spans, scratch),
-            (&mut path_host, (&mut fock, &mut field_connection)),
-            (&mut densities, &mut w_pq, &mut pieces),
-            &reads,
-            &common,
-            (&average, &space, &sets, (s, &one_hot), atoms.0),
+            path::Tenants {
+                body: path_spans.0,
+                cp: path_spans.1,
+                scratch,
+            },
+            path::Carry {
+                host: &mut path_host,
+                fock: &mut fock,
+                field_connection: &mut field_connection,
+                densities: &mut densities,
+                w_pq: &mut w_pq,
+                pieces: &mut pieces,
+            },
             [&mut out.de_xy, &mut out.a_xy, &mut out.a_x],
         )?;
     }
     let df = view.read(DfHessian::<Casscf>(PhantomData));
     let energy_x = df.energy_x();
-    path::first_order(&reads, &energy_x[..r * n3], (&mut out.de_x, &mut out.a));
+    path::first_order(&reads, &energy_x[..r * n3], &mut out.de_x, &mut out.a);
     Ok(())
 }

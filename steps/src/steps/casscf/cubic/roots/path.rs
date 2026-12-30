@@ -11,7 +11,7 @@
 //! next.
 
 use fb_core::error_handling::Status;
-use fb_core_gpu::budget::{DeviceBuf, Lease};
+use fb_core_gpu::budget::Lease;
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::Held;
 use fb_integrals_host::df_hessian::whole_terms;
@@ -27,10 +27,10 @@ use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::every_first;
 use crate::steps::hessian::ORIGIN;
 use crate::steps::selection::Space;
-use crate::{
-    CasscfCubicResponseOutput, CasscfHessianResponseOutput, CasscfOutput, CasscfResponseOutput,
-    HessianShellOutput, Nevpt2ResponseOutput,
-};
+use crate::{CasscfHessianResponseOutput, CasscfOutput, HessianShellOutput};
+
+mod multipliers;
+pub(super) use multipliers::Multipliers;
 
 /// What a root's path reads off the bus.
 pub(super) struct Reads<'a> {
@@ -38,69 +38,6 @@ pub(super) struct Reads<'a> {
     pub(super) z: Multipliers<'a>,
     pub(super) cp: &'a CasscfHessianResponseOutput,
     pub(super) store: &'a HessianShellOutput,
-}
-
-/// The multipliers the roots' scalars are at: beside `[casscf]` alone
-/// `casscf_response`'s z and `casscf_cubic_response`'s z^x, D_x a_s and
-/// g_s·λ^x; beside a QD `[nevpt2]` its Lagrangian's z at z^x = 0,
-/// `casscf_hessian_response`'s z·D_x g_r (`d_a`) and g_s·λ^x, and
-/// `nevpt2_response`'s a_r. Every scalar is along κ_nr in the global
-/// frame (`docs/nevpt2_cubic.md`, "Dynamic weights").
-pub(super) struct Multipliers<'a> {
-    /// z_o and z_c on gpu0, Θ every pair r < s, the mix and the roots'
-    /// slabs, as [`CpZ`] takes them.
-    pub(super) z: (&'a DeviceBuf<f64>, &'a DeviceBuf<f64>),
-    pub(super) theta: &'a [f64],
-    pub(super) mix: &'a [f64],
-    pub(super) roots: [&'a [f64]; 4],
-    /// z^x's parts, `casscf_cubic_response`'s; none at z^x = 0.
-    pub(super) zx: Option<[&'a [f64]; 3]>,
-    /// Each root's D_x a_s past z^x's term and g_s·λ^x, each at `s + R x`.
-    pub(super) moved: &'a [f64],
-    pub(super) g_lambda: &'a [f64],
-    /// Each root's a_s where the Lagrangian holds it; none to form it as
-    /// Σ_r v_r z_r·g_s.
-    pub(super) a: Option<&'a [f64]>,
-}
-
-impl<'a> Multipliers<'a> {
-    /// `casscf_response`'s and `casscf_cubic_response`'s.
-    pub(super) fn casscf(
-        z: &'a CasscfResponseOutput,
-        cubic: &'a CasscfCubicResponseOutput,
-    ) -> Self {
-        Multipliers {
-            z: z.z(),
-            theta: z.theta(),
-            mix: z.mix(),
-            roots: z.roots(),
-            zx: Some(cubic.zx()),
-            moved: cubic.moved(),
-            g_lambda: cubic.g_lambda(),
-            a: None,
-        }
-    }
-
-    /// `nevpt2_response`'s QD state's and `casscf_hessian_response`'s
-    /// beside it, whose stacks hold the field's columns past the
-    /// Cartesians' `n3`.
-    pub(super) fn nevpt2(
-        l: &'a Nevpt2ResponseOutput,
-        cp: &'a CasscfHessianResponseOutput,
-        n3: usize,
-    ) -> Self {
-        let first = l.weight_terms()[1].len() * n3;
-        Multipliers {
-            z: l.multipliers(),
-            theta: l.theta(0),
-            mix: l.mix(0),
-            roots: l.roots(),
-            zx: None,
-            moved: &cp.d_a()[..first],
-            g_lambda: &cp.g_lambda()[..first],
-            a: Some(l.weight_terms()[1]),
-        }
-    }
 }
 
 /// The `df_hessian` body's inputs a root shares with the step's other
@@ -117,59 +54,207 @@ pub(super) struct Common<'a> {
     pub(super) first: &'a dyn df_hessian::FirstDerivatives,
 }
 
-/// E_xy of one body's D, W, W_PQ and pieces into `into`, `3 n_atom`
-/// squared, symmetrized, over the host terms' scratch `host` and a zero
-/// `response`.
-fn explicit(
-    shared: &Shared,
-    aux: &fb_basis::BasisSet,
-    (densities, w_pq, pieces): (&[f64], &[f64], &[f64]),
-    (host, response): (&mut [f64], &[f64]),
-    into: &mut [f64],
-) {
+/// The root a path is at: root `s` and its `one_hot` weights at `average`
+/// over `space` and its strings `sets`, what it reads off the bus and
+/// shares with the step's other body, and the body's widest batch `most`.
+pub(super) struct Root<'a> {
+    pub(super) shared: &'a Shared,
+    pub(super) reads: &'a Reads<'a>,
+    pub(super) common: &'a Common<'a>,
+    pub(super) average: &'a Average,
+    pub(super) space: &'a Space,
+    pub(super) sets: &'a Sets,
+    pub(super) s: usize,
+    pub(super) one_hot: &'a [f64],
+    pub(super) most: usize,
+}
+
+/// A root's path's tenants of the step's lease: its body's and its CP's.
+pub(super) struct Tenants<'a, 'l> {
+    pub(super) body: BodySpans,
+    pub(super) cp: CpTenants,
+    pub(super) scratch: &'a Lease<'l>,
+}
+
+/// The step's carry a root's path reads and overwrites: the path's host
+/// ends, the body's Fock stack and field connection, and the
+/// state-specific body's D and W, W_PQ and pieces.
+pub(super) struct Carry<'a, 'l> {
+    pub(super) host: &'a mut Host<'l>,
+    pub(super) fock: &'a mut [f64],
+    pub(super) field_connection: &'a mut [f64],
+    pub(super) densities: &'a mut [f64],
+    pub(super) w_pq: &'a mut [f64],
+    pub(super) pieces: &'a mut [f64],
+}
+
+/// E_xy of the body's D, W, W_PQ and pieces in `carry`, `3 n_atom`
+/// squared, symmetrized, over the host terms' scratch and a zero
+/// response: into the carry's E_xy with z where `with_z`, else the one
+/// without.
+fn explicit(at: &Root<'_>, carry: &mut Carry<'_, '_>, with_z: bool) {
+    let (shared, aux) = (at.shared, at.common.aux);
+    let Host {
+        host,
+        explicit: [e0, ez, response],
+        ..
+    } = &mut *carry.host;
+    let into = if with_z { ez } else { e0 };
     let (n, n3) = (shared.dims.n_ao, 3 * shared.dims.n_atom);
     let x2 = n3 * n3;
     {
         let mut parts = host.chunks_exact_mut(x2);
         let terms = std::array::from_fn(|_| parts.next().unwrap_or_default());
-        let (d, w) = densities.split_at(n * n);
+        let (d, w) = carry.densities.split_at(n * n);
         whole_terms(
             (&shared.basis, aux, &shared.molecule),
             shared.host_pool(),
             (d, w),
-            &[w_pq],
+            &[&*carry.w_pq],
             terms,
         );
     }
     let mut parts = host.chunks_exact(x2);
     let host = std::array::from_fn(|_| parts.next().unwrap_or_default());
-    let mut parts = pieces.chunks_exact(x2);
+    let mut parts = carry.pieces.chunks_exact(x2);
     let pieces = std::array::from_fn(|_| parts.next().unwrap_or_default());
-    let _ = total(n3, host, pieces, (response, &[]), into, None);
+    let _ = total(n3, host, pieces, (&response[..], &[]), into, None);
 }
 
 /// Root `s`'s D_xy E_s, a_{s,xy} and a_{s,x} into `[de_xy, a_xy, a_x]`
-/// (`path_hessian`'s layouts) at `average`: E_xy without z from the
-/// state-specific body's `(densities, w_pq, pieces)` in the step's carry,
-/// which this body then overwrites, with `fock` and the field's
-/// connection; then the body at e_s with z, `root_path` and
-/// `path_hessian`.
-#[expect(
-    clippy::too_many_lines,
-    clippy::too_many_arguments,
-    reason = "a root's two passes and its sum, each its inputs off the bus"
-)]
+/// (`path_hessian`'s layouts) at `at`'s average: E_xy without z from the
+/// state-specific body's D, W, W_PQ and pieces in the step's `carry`,
+/// which this body then overwrites, with its Fock stack and the field's
+/// connection; then the body at e_s with z ([`body`]), `root_path`
+/// ([`path`]) and `path_hessian`.
 pub(super) fn root(
-    shared: &Shared,
+    at: &Root<'_>,
     held: &mut Held<'_>,
-    (spans, scratch): ((BodySpans, CpTenants), &Lease<'_>),
-    (carry, own): (&mut Host<'_>, (&mut [f64], &mut [f64])),
-    (densities, w_pq, pieces): (&mut [f64], &mut [f64], &mut [f64]),
-    reads: &Reads<'_>,
-    common: &Common<'_>,
-    (average, space, sets, (s, one_hot), most): (&Average, &Space, &Sets, (usize, &[f64]), usize),
+    tenants: Tenants<'_, '_>,
+    mut carry: Carry<'_, '_>,
     into: [&mut [f64]; 3],
 ) -> Status {
+    let (reads, s) = (at.reads, at.s);
+    let count = reads.z.roots[3].len() / at.average.weights.len();
+    carry.host.explicit[2].fill(0.0);
+    explicit(at, &mut carry, false);
+    body(at, held, tenants.body, tenants.scratch, &mut carry)?;
+    explicit(at, &mut carry, true);
+    let _path = fb_core_gpu::scope!(info, "path");
+    path(at, held, tenants.cp, tenants.scratch, &mut carry)?;
+    let Host {
+        explicit: [e0, ez, _],
+        terms: [g, lxl, third, square],
+        zx_g,
+        ..
+    } = &mut *carry.host;
+    // z^x·g_s, then the sum.
+    let g_s = &reads.z.roots[3][s * count..][..count];
+    for (x, to) in zx_g.iter_mut().enumerate() {
+        *to = reads.z.zx.map_or(0.0, |[zx_o, _, _]| {
+            (zx_o[x * count..][..count].iter().zip(g_s))
+                .map(|(a, b)| a * b)
+                .sum()
+        });
+    }
+    path_hessian(
+        s,
+        (e0, ez),
+        [g, lxl, third, square],
+        (reads.z.moved, zx_g),
+        into,
+    );
+    Ok(())
+}
+
+/// The `df_hessian` body at e_s with z over every root's CI vector, its
+/// stacks, D and W, W_PQ and pieces into `carry`'s; its scope `path
+/// body`.
+fn body(
+    at: &Root<'_>,
+    held: &mut Held<'_>,
+    spans: BodySpans,
+    scratch: &Lease<'_>,
+    carry: &mut Carry<'_, '_>,
+) -> Status {
+    let (shared, reads, common) = (at.shared, at.reads, at.common);
+    let dims = &shared.dims;
+    let r = at.average.weights.len();
+    let dim = at.sets.0.count() * at.sets.1.count();
+    let Host {
+        rhs: [rhs_o, rhs_c, rhs_t],
+        root_rhs: [root_o, root_c, root_t],
+        hamiltonian,
+        z_g_x,
+        energy_x,
+        ..
+    } = &mut *carry.host;
+    let _body = fb_core_gpu::scope!(info, "path body");
+    let input = BodyInputs {
+        basis: (&shared.basis, common.aux),
+        molecule: &shared.molecule,
+        space: (at.space.n_core, at.space.n_act),
+        sets: at.sets,
+        most: at.most,
+        h_c: common.h_c,
+        roots: (
+            part(reads.casscf.vectors(), 0, dim * r),
+            at.one_hot,
+            reads.casscf.energies(),
+        ),
+        e_nuc: shared.e_nuc,
+        origin: ORIGIN,
+        metric: common.metric,
+        one_hot: at.one_hot,
+        dynamic: false,
+        z: Some(ResponseZ {
+            device: reads.z.z,
+            theta: reads.z.theta,
+        }),
+        mix: None,
+    };
+    let out = BodyOut {
+        stacks: HessianStacks {
+            fock: &mut *carry.fock,
+            rhs_orbital: rhs_o,
+            rhs_ci: rhs_c,
+            rhs_theta: rhs_t,
+            hamiltonian,
+            root_rhs: [root_o, root_c, root_t],
+            roots: [&mut [], &mut [], &mut [], &mut []],
+            n_roots: r,
+            walked: false,
+            z_g_x,
+            energy_x,
+            field_connection: &mut *carry.field_connection,
+        },
+        terms: &mut *carry.pieces,
+        w_pq: &mut *carry.w_pq,
+        densities: &mut *carry.densities,
+        store: (&mut [], &mut []),
+    };
+    df_hessian::body(
+        common.manager,
+        (&dims.eri, dims.n_atom),
+        held,
+        (spans, scratch),
+        (shared.host_pool(), common.first),
+        &input,
+        out,
+    )
+}
+
+/// `root_path` over Y = [Λ, Z^x] at the body's stacks in `carry`, its
+/// four terms into the carry's.
+fn path(
+    at: &Root<'_>,
+    held: &mut Held<'_>,
+    cp: CpTenants,
+    scratch: &Lease<'_>,
+    carry: &mut Carry<'_, '_>,
+) -> Status {
+    let (shared, reads, common) = (at.shared, at.reads, at.common);
+    let (average, space, sets) = (at.average, at.space, at.sets);
     let dims = &shared.dims;
     let (n, n_atom) = (dims.n_ao, dims.n_atom);
     let (r, n3) = (average.weights.len(), 3 * n_atom);
@@ -180,85 +265,10 @@ pub(super) fn root(
         hamiltonian,
         z_g_x,
         energy_x,
-        host,
-        explicit: [e0, ez, response],
         terms: [g, lxl, third, square],
         y,
-        zx_g,
-    } = carry;
-    response.fill(0.0);
-    explicit(
-        shared,
-        common.aux,
-        (densities, w_pq, pieces),
-        (host, response),
-        e0,
-    );
-    let (fock, field_connection) = own;
-    let (body_spans, cp) = spans;
-    {
-        let _body = fb_core_gpu::scope!(info, "path body");
-        let input = BodyInputs {
-            basis: (&shared.basis, common.aux),
-            molecule: &shared.molecule,
-            space: (space.n_core, space.n_act),
-            sets,
-            most,
-            h_c: common.h_c,
-            roots: (
-                part(reads.casscf.vectors(), 0, dim * r),
-                one_hot,
-                reads.casscf.energies(),
-            ),
-            e_nuc: shared.e_nuc,
-            origin: ORIGIN,
-            metric: common.metric,
-            one_hot,
-            dynamic: false,
-            z: Some(ResponseZ {
-                device: reads.z.z,
-                theta: reads.z.theta,
-            }),
-            mix: None,
-        };
-        let out = BodyOut {
-            stacks: HessianStacks {
-                fock,
-                rhs_orbital: rhs_o,
-                rhs_ci: rhs_c,
-                rhs_theta: rhs_t,
-                hamiltonian,
-                root_rhs: [root_o, root_c, root_t],
-                roots: [&mut [], &mut [], &mut [], &mut []],
-                n_roots: r,
-                walked: false,
-                z_g_x,
-                energy_x,
-                field_connection,
-            },
-            terms: pieces,
-            w_pq,
-            densities,
-            store: (&mut [], &mut []),
-        };
-        df_hessian::body(
-            common.manager,
-            (&dims.eri, n_atom),
-            held,
-            (body_spans, scratch),
-            (shared.host_pool(), common.first),
-            &input,
-            out,
-        )?;
-    }
-    explicit(
-        shared,
-        common.aux,
-        (densities, w_pq, pieces),
-        (host, response),
-        ez,
-    );
-    let _path = fb_core_gpu::scope!(info, "path");
+        ..
+    } = &mut *carry.host;
     // Y = [Λ, Z^x], λ^x's coordinates' columns then z^x's, zero at z^x = 0.
     let theta = average.slots();
     let (l_o, l_c, l_t) = reads.cp.lambda();
@@ -292,7 +302,7 @@ pub(super) fn root(
         vectors: part(reads.casscf.vectors(), 0, dim * r),
         energies: reads.casscf.energies(),
         weights: &average.weights,
-        one_hot,
+        one_hot: at.one_hot,
         tolerance: options.response_tolerance,
         dynamic: None,
         corrections: false,
@@ -321,35 +331,14 @@ pub(super) fn root(
         first,
         [&y[0], &y[1], &y[2]],
         [&mut *g, &mut *lxl, &mut *third, &mut *square],
-    )?;
-    // z^x·g_s, then the sum.
-    let g_s = &reads.z.roots[3][s * count..][..count];
-    for (x, to) in zx_g.iter_mut().enumerate() {
-        *to = zx.map_or(0.0, |[zx_o, _, _]| {
-            (zx_o[x * count..][..count].iter().zip(g_s))
-                .map(|(a, b)| a * b)
-                .sum()
-        });
-    }
-    path_hessian(
-        s,
-        (e0, ez),
-        [g, lxl, third, square],
-        (reads.z.moved, zx_g),
-        into,
-    );
-    Ok(())
+    )
 }
 
 /// Every root's D_x E_s = E_s^(x) + V_nn^x + g_s·λ^x into `de_x`, at
 /// `s + R x`, `energy_x` `DfHessian`'s at dynamic weights, and a_s = z·g_s
 /// into `a`: the Lagrangian's where it holds it, else z the mix's,
 /// Σ_r v_r z_r over the roots' solves.
-pub(super) fn first_order(
-    reads: &Reads<'_>,
-    energy_x: &[f64],
-    (de_x, a): (&mut [f64], &mut [f64]),
-) {
+pub(super) fn first_order(reads: &Reads<'_>, energy_x: &[f64], de_x: &mut [f64], a: &mut [f64]) {
     let z = &reads.z;
     for (to, (e, b)) in de_x.iter_mut().zip(energy_x.iter().zip(z.g_lambda)) {
         *to = e + b;
