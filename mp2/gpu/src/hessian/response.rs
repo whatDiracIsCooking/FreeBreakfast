@@ -413,7 +413,7 @@ fn gamma_store(
     };
     manager.lambda_derivative(
         eri,
-        (basis, cx.aux),
+        Bases::new(basis, cx.aux),
         held,
         scratch,
         &[(&out.zeros[..q], part(cx.inp.d_device, 0, n2))],
