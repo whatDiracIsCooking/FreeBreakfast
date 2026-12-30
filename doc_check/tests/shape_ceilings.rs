@@ -53,7 +53,7 @@ const COUNTS: [&str; 4] = [
 /// `code` or `tests`, and its four [`COUNTS`]. A member's side with none
 /// has no entry. It may only shrink.
 const CEILINGS: &str = "\
-cc/gpu code 0 32 0 164
+cc/gpu code 0 25 0 150
 cc/gpu tests 12 2 0 31
 ci/gpu code 0 11 1 54
 ci/gpu tests 3 3 1 55
@@ -63,19 +63,19 @@ core/host code 0 0 0 2
 core/host tests 0 0 0 1
 core/kernel_abi code 0 0 0 2
 doc_check tests 5 0 1 1
-integrals/gpu code 7 24 11 287
+integrals/gpu code 3 24 11 271
 integrals/gpu tests 18 1 1 46
 integrals/host code 4 1 0 43
 integrals/host tests 0 0 0 6
 integrals/sys code 0 8 0 50
 integrals/sys tests 2 0 0 5
 localization/gpu code 0 2 0 13
-mcscf/gpu code 20 72 7 728
+mcscf/gpu code 15 68 7 723
 mcscf/gpu tests 80 2 1 112
 mp2/gpu code 0 9 1 37
 mp2/gpu tests 1 0 0 1
-mrpt/gpu code 85 223 75 1187
-mrpt/gpu tests 184 35 29 583
+mrpt/gpu code 72 210 69 1120
+mrpt/gpu tests 183 35 29 583
 orbital_opt/gpu code 0 1 0 13
 orbital_opt/gpu tests 1 0 0 0
 recipes/gpu code 0 12 0 44
@@ -83,7 +83,7 @@ recipes/gpu tests 5 1 0 11
 scf/gpu code 0 9 0 100
 scf/gpu tests 2 0 0 7
 stamps tests 1 0 0 0
-steps code 28 9 17 323
+steps code 17 8 17 312
 steps tests 26 0 0 71
 ";
 
