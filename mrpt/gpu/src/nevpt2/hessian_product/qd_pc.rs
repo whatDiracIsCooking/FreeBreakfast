@@ -47,7 +47,7 @@ use super::qd_sc::qd_sc_hessian_product;
 #[cfg(doc)]
 use super::qd_sc::qd_sc_hessian_product_scratch;
 use super::qd_sc::{qd_product_fixed, qd_product_set};
-use super::sc::{Directions, Ends, Lens, Point, Walks, product_len};
+use super::sc::{Directions, Ends, Lens, Point, Sets, Walks, product_len};
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::adjoint::Functional;
@@ -161,15 +161,215 @@ pub fn qd_pc_hessian_product_scratch(
     ))
 }
 
-/// What PC-QD's walks hold between the walk backwards and the
+/// What PC-QD's walks read, and hold between the walk backwards and the
 /// directions': the store of every ket's base walks' matrices, ket after
 /// ket and class after class, the base walks, per ket and class, and the
 /// solver's flag.
-struct PcQdWalks<'s, I> {
+struct PcQdWalks<'r, 's, I> {
+    gpu: &'r GpuResources,
+    counts: Counts,
+    strings: (&'r DeviceStringSet<'r>, &'r DeviceStringSet<'r>),
+    /// The roots, stacked.
+    vectors: Part<'r, f64>,
+    /// H̄ = W.
+    w: &'r [f64],
+    batch: Batch,
+    floor: f64,
+    pool: &'r HeldPool,
+    /// Every direction's raw ċ, and every partner's or none.
+    raw: Part<'r, f64>,
+    partners: Part<'r, f64>,
+    /// The direction the next second walk runs along, of all of them.
+    next: usize,
     store: PartMut<'s, f64>,
     bases: Vec<Held<Pooled>>,
     info: PartMut<'s, i32>,
     host_info: &'s mut Option<I>,
+}
+
+impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcQdWalks<'_, '_, I> {
+    /// PC's pair walk backwards at the value `qd`: the first chunk's base
+    /// walks fill the store, every later chunk's are the fixed walks at
+    /// them. It returns the n² elements.
+    fn back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        qd: &QdBuilt<'_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<Vec<pc::ClassEnergies>> {
+        let (elements, walked) = pc_qd_walk_back(
+            self.gpu,
+            &self.counts,
+            qd,
+            (self.w, self.batch, self.floor),
+            room.bars,
+            room.lambda,
+            room.transition,
+            (room.host, &mut *self.host_info, self.pool),
+            (&self.bases, &mut self.store, room.scratch, &mut self.info),
+        )?;
+        if self.bases.is_empty() {
+            self.bases = walked;
+        }
+        Ok(elements)
+    }
+
+    /// The Schur lift on every model state, then PC's pair walk's second
+    /// order over the base walks, along the next direction; returns the
+    /// direction's lifts.
+    ///
+    /// # Errors
+    /// `Numerical` for a block the lifts refuse along the direction and
+    /// its partner (itself without one); the lifts' and the walk's.
+    fn second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        along: &QdAlong<'_, '_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<PcQdLifts> {
+        let QdRoom {
+            bars,
+            lambda: (lambda, frozen),
+            transition,
+            host,
+            scratch,
+        } = room;
+        let at = self.next;
+        self.next += 1;
+        let (raw, partners, ny) = (self.raw, self.partners, self.vectors.len());
+        let pairs = along.x.pairs();
+        // The Schur lift on every model state, before the walk: along the
+        // direction and its partner (itself without one).
+        let direction = part(&raw, at * ny, ny);
+        let own = self.lifts(&pairs, &along.dot.pairs(), direction, host, scratch)?;
+        let other = match along.partner {
+            Some(p) => {
+                let partner = part(&partners, at * ny, ny);
+                Some(self.lifts(&pairs, &p.pairs(), partner, host, scratch)?)
+            }
+            None => None,
+        };
+        lift_refusal(at, &own, other.as_ref())?;
+        let len = self.store.len();
+        pc_effective_hamiltonian_hvp(
+            self.gpu,
+            &self.counts,
+            &along.x.blocks(),
+            &pairs,
+            self.w,
+            (self.batch, self.floor),
+            (&self.bases, part(&self.store, 0, len)),
+            &[(&along.dot.blocks(), &along.dot.pairs()[..])],
+            bars,
+            (std::slice::from_mut(lambda), frozen),
+            |_, j, i, got| transition(j, i, got),
+            (&mut *host, &mut *self.host_info),
+            (&mut *scratch, &mut self.info),
+        )?;
+        Ok(own)
+    }
+
+    /// The Schur lift on every model state at `pairs` along the direction
+    /// whose tangent's pairs are `entries` and raw ċ `raw`.
+    fn lifts<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+        &mut self,
+        pairs: &[EnergyInputs<'_>],
+        entries: &[EnergyInputs<'_>],
+        raw: Part<'_, f64>,
+        host: &mut Option<H>,
+        scratch: &mut PartMut<'_, f64>,
+    ) -> Result<PcQdLifts> {
+        pc_effective_hamiltonian_lifts(
+            self.gpu,
+            (&self.counts, self.strings),
+            pairs,
+            (&self.bases, self.floor),
+            self.vectors,
+            &[(entries, raw)],
+            (&mut *host, &mut *self.host_info),
+            (&mut *scratch, &mut self.info),
+        )?
+        .pop()
+        .ok_or_else(|| Error::config(format!("{QD_PC_WHO}: the lifts gave no direction")))
+    }
+}
+
+/// Refuses direction `at` where its lifts `own` and its partner's `other`
+/// (its own without one) refuse a block, naming every block.
+fn lift_refusal(at: usize, own: &PcQdLifts, other: Option<&PcQdLifts>) -> Status {
+    let blocks = own.refused(other.unwrap_or(own));
+    if blocks.is_empty() {
+        return Ok(());
+    }
+    let named: Vec<String> = blocks
+        .iter()
+        .map(|b| {
+            format!(
+                "the coupling ({}, {})'s {:?}, ket {}'s null modes lifting with t* {:.3e} along \
+                 the direction and {:.3e} along its partner",
+                b.bra, b.ket, b.class, b.ket, b.steps[0], b.steps[1]
+            )
+        })
+        .collect();
+    Err(Error::numerical(format!(
+        "{QD_PC_WHO}: direction {at} has no Hessian on {} block(s), each ket's null modes past \
+         {LIFT_OVERLAP} units of first-order overlap with the bra along both (Eq. qd-pcfail): {}",
+        blocks.len(),
+        named.join("; ")
+    )))
+}
+
+/// The directions one chunk of [`qd_pc_hessian_product`] takes in `room`
+/// doubles of scratch at the point `at`, the store ahead of them, `per`
+/// one direction's doubles of each field.
+///
+/// # Errors
+/// `InvalidConfig` for partners neither none nor one a direction, or a
+/// room under one direction's; the walks' scratch's.
+fn qd_pc_width(
+    at: &Point<'_>,
+    sigma: &Sigma<'_>,
+    batch: Batch,
+    lwork: usize,
+    sets: &Sets<'_>,
+    per: Lens,
+    room: usize,
+) -> Result<usize> {
+    let (f, n) = (at.f, at.weights.len());
+    let (directions, partners) = (&sets.directions, &sets.partners);
+    let n_det = per.c / n.max(1);
+    let count = directions.h.len() / per.h;
+    let partnered = !(partners.h.is_empty() && partners.b.is_empty() && partners.c.is_empty());
+    if partnered && partners.lens() != directions.lens() {
+        return Err(Error::config(format!(
+            "{QD_PC_WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and \
+             {} of ċ for {count} directions",
+            partners.h.len(),
+            partners.b.len(),
+            partners.c.len()
+        )));
+    }
+    let layout = fb_ci::sigma::Layout::Full;
+    let zc = zc::lens(
+        f,
+        n,
+        (
+            sigma.dim(layout),
+            sigma.scratch_len(layout),
+            sigma.staging_len(),
+        ),
+    );
+    let (need, _) = qd_pc_product_work(f, n, n_det, (batch, lwork), zc)?;
+    let (fixed, set) = (
+        qd_product_fixed(f, n, n_det) + n * store_len(&f.counts, n),
+        (1 + usize::from(partnered)) * qd_product_set(f, n, n_det),
+    );
+    let width = (room.saturating_sub(fixed + need) / set).min(count);
+    if (count > 0 && width == 0) || room < fixed + need {
+        return Err(Error::config(format!(
+            "{QD_PC_WHO}: the scratch is {room} doubles, under the {} one direction takes",
+            fixed + need + set
+        )));
+    }
+    Ok(width)
 }
 
 /// PC-QD's couplings backwards at H̄ = `w` over `qd`'s pairs at `floor`
@@ -586,10 +786,6 @@ where
     clippy::type_complexity,
     reason = "the directions with their weight slot, as qd_adjoint_tangent takes them"
 )]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the sizes, then each chunk's walk backwards, its lifts and its second order"
-)]
 #[track_caller]
 #[expect(
     clippy::float_cmp,
@@ -619,51 +815,8 @@ where
     let partners = Directions::from(partners);
     let (m, q, n) = (f.n_mo(), f.counts.aux, weights.len());
     let ny = vectors.len();
-    let n_det = ny / n.max(1);
     let (m2, bq) = (m * m, q * m * m);
     let count = directions.h.len() / m2;
-    let partnered = !(partners.h.is_empty() && partners.b.is_empty() && partners.c.is_empty());
-    if partnered && partners.lens() != directions.lens() {
-        return Err(Error::config(format!(
-            "{QD_PC_WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and \
-             {} of ċ for {count} directions",
-            partners.h.len(),
-            partners.b.len(),
-            partners.c.len()
-        )));
-    }
-    let layout = fb_ci::sigma::Layout::Full;
-    let zc = zc::lens(
-        f,
-        n,
-        (
-            sigma.dim(layout),
-            sigma.scratch_len(layout),
-            sigma.staging_len(),
-        ),
-    );
-    let (need, _) = qd_pc_product_work(f, n, n_det, (batch, lwork), zc)?;
-    let held = n * store_len(&f.counts, n);
-    let (fixed, per) = (
-        qd_product_fixed(f, n, n_det) + held,
-        (1 + usize::from(partnered)) * qd_product_set(f, n, n_det),
-    );
-    let width = (scratch.len().saturating_sub(fixed + need) / per).min(count);
-    if (count > 0 && width == 0) || scratch.len() < fixed + need {
-        return Err(Error::config(format!(
-            "{QD_PC_WHO}: the scratch is {} doubles, under the {} one direction takes",
-            scratch.len(),
-            fixed + need + per
-        )));
-    }
-
-    let (store, mut scratch) = split_at_mut(scratch, held);
-    let walks = RefCell::new(PcQdWalks {
-        store,
-        bases: Vec::new(),
-        info: part_mut(info, 0, 1),
-        host_info,
-    });
     let per = Lens {
         h: m2,
         b: bq,
@@ -679,16 +832,39 @@ where
         z,
         who: QD_PC_WHO,
     };
+    let sets = Sets {
+        directions,
+        partners,
+    };
+    let width = qd_pc_width(&point, sigma, batch, lwork, &sets, per, scratch.len())?;
+
+    let (store, mut scratch) = split_at_mut(scratch, n * store_len(&f.counts, n));
+    let walks = RefCell::new(PcQdWalks {
+        gpu,
+        counts: f.counts,
+        strings,
+        vectors,
+        w,
+        batch,
+        floor,
+        pool,
+        raw: directions.c,
+        partners: partners.c,
+        next: 0,
+        store,
+        bases: Vec::new(),
+        info: part_mut(info, 0, 1),
+        host_info,
+    });
     #[expect(clippy::disallowed_methods, reason = "a direction's lifts")]
     let mut lifts = Vec::with_capacity(count);
     #[expect(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
     let mut p_dot = Vec::with_capacity(count * n);
     let mut first = None;
-    let counts = f.counts;
     let mut k = 0;
     loop {
         let width = width.min(count - k);
-        let mut next = k;
+        walks.borrow_mut().next = k;
         let chunked = qd_chunk(
             gpu,
             point,
@@ -712,125 +888,10 @@ where
             },
             Walks {
                 back: |qd: &QdBuilt<'_>, room: QdRoom<'_, '_, '_, '_, '_, H>| {
-                    let QdRoom {
-                        bars,
-                        lambda,
-                        transition,
-                        host,
-                        scratch,
-                    } = room;
-                    let mut held = walks.borrow_mut();
-                    let PcQdWalks {
-                        store,
-                        bases,
-                        info,
-                        host_info,
-                    } = &mut *held;
-                    // The first chunk's base walks fill the store; every
-                    // later chunk's are the fixed walks at them.
-                    let (elements, walked) = pc_qd_walk_back(
-                        gpu,
-                        &counts,
-                        qd,
-                        (w, batch, floor),
-                        bars,
-                        lambda,
-                        transition,
-                        (host, &mut **host_info, pool),
-                        (&*bases, store, scratch, info),
-                    )?;
-                    if bases.is_empty() {
-                        *bases = walked;
-                    }
-                    Ok(elements)
+                    walks.borrow_mut().back(qd, room)
                 },
                 second: |along: QdAlong<'_, '_>, room: QdRoom<'_, '_, '_, '_, '_, H>| {
-                    let QdAlong { x, dot, partner } = along;
-                    let QdRoom {
-                        bars,
-                        lambda: (lambda, frozen),
-                        transition,
-                        host,
-                        scratch,
-                    } = room;
-                    let at = next;
-                    next += 1;
-                    let mut held = walks.borrow_mut();
-                    let PcQdWalks {
-                        store,
-                        bases,
-                        info,
-                        host_info,
-                    } = &mut *held;
-                    let pairs = x.pairs();
-                    // The Schur lift on every model state, before the
-                    // walk: along the direction and its partner (itself
-                    // without one).
-                    let mut lifts_of = |entries: &[EnergyInputs<'_>], raw: Part<'_, f64>| {
-                        pc_effective_hamiltonian_lifts(
-                            gpu,
-                            (&counts, strings),
-                            &pairs,
-                            (bases, floor),
-                            vectors,
-                            &[(entries, raw)],
-                            (&mut *host, &mut **host_info),
-                            (&mut *scratch, &mut *info),
-                        )?
-                        .pop()
-                        .ok_or_else(|| {
-                            Error::config(format!("{QD_PC_WHO}: the lifts gave no direction"))
-                        })
-                    };
-                    let raw = part(&directions.c, at * ny, ny);
-                    let (own, other) = match partner {
-                        Some(p) => {
-                            let own = lifts_of(&dot.pairs(), raw)?;
-                            (
-                                own,
-                                Some(lifts_of(&p.pairs(), part(&partners.c, at * ny, ny))?),
-                            )
-                        }
-                        None => (lifts_of(&dot.pairs(), raw)?, None),
-                    };
-                    let blocks = own.refused(other.as_ref().unwrap_or(&own));
-                    if !blocks.is_empty() {
-                        let named: Vec<String> = blocks
-                            .iter()
-                            .map(|b| {
-                                format!(
-                                    "the coupling ({}, {})'s {:?}, ket {}'s null modes lifting \
-                                     with t* {:.3e} along the direction and {:.3e} along its \
-                                     partner",
-                                    b.bra, b.ket, b.class, b.ket, b.steps[0], b.steps[1]
-                                )
-                            })
-                            .collect();
-                        return Err(Error::numerical(format!(
-                            "{QD_PC_WHO}: direction {at} has no Hessian on {} block(s), each \
-                             ket's null modes past {LIFT_OVERLAP} units of first-order overlap \
-                             with the bra along both (Eq. qd-pcfail): {}",
-                            blocks.len(),
-                            named.join("; ")
-                        )));
-                    }
-                    let len = store.len();
-                    pc_effective_hamiltonian_hvp(
-                        gpu,
-                        &counts,
-                        &x.blocks(),
-                        &pairs,
-                        w,
-                        (batch, floor),
-                        (bases, part(&*store, 0, len)),
-                        &[(&dot.blocks(), &dot.pairs()[..])],
-                        bars,
-                        (std::slice::from_mut(lambda), frozen),
-                        |_, j, i, got| transition(j, i, got),
-                        (&mut *host, &mut **host_info),
-                        (&mut *scratch, &mut *info),
-                    )?;
-                    Ok(own)
+                    walks.borrow_mut().second(&along, room)
                 },
             },
         )?;
