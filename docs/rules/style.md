@@ -59,6 +59,7 @@ half's table.
 | No `todo!` is left | [`style.md`](../style.md), "What non-test code never does" | lint `todo` |
 | No `unimplemented!` is left | [`style.md`](../style.md), "What non-test code never does" | lint `unimplemented` |
 | Every `clippy.toml` sets the four `-in-tests` keys, and outside test code nothing suppresses a non-test lint over a crate or module but the listed test support | [`style.md`](../style.md), "What non-test code never does" | `doc_check/tests/lint_config.rs::the_non_test_lints_are_denied_and_test_code_alone_is_left_out`; `doc_check/tests/lint_config.rs::a_clippy_toml_without_a_test_key_and_an_unlisted_expect_are_found` |
+| An item no other crate can reach is `pub(crate)`, never `pub` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `unreachable_pub` |
 
 ## Kernel sources
 
