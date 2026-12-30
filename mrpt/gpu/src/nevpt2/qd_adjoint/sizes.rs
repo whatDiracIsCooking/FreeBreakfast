@@ -146,7 +146,8 @@ pub(super) fn own_scratch(
     f: &Functional,
     n_det: usize,
     width: usize,
-    (streamed, parity): (bool, Parity),
+    streamed: bool,
+    parity: Parity,
 ) -> Result<usize> {
     let a = f.counts.act;
     let (adjoint, _) = match streamed {
@@ -199,7 +200,7 @@ pub fn adjoint_scratch(
     let rest = walk
         .0
         .max(forward)
-        .max(own_scratch(f, n_det, n_det, (false, Parity::None))?);
+        .max(own_scratch(f, n_det, n_det, false, Parity::None)?);
     Ok((handoff_len(f, n_det)? + rest, walk.1.max(pinned)))
 }
 
@@ -257,7 +258,7 @@ pub fn streamed_scratch(
 ) -> Result<(usize, usize)> {
     let a = f.counts.act;
     let (forward, pinned) = f.streamed_scratch(n_det, parity)?;
-    let own = own_scratch(f, n_det, n_det, (true, parity))?;
+    let own = own_scratch(f, n_det, n_det, true, parity)?;
     let walked = seeds * held_len(a, roots) + walk.0.max(handoff_work(f, n_det)?);
     Ok((forward.max(own).max(walked), walk.1.max(pinned)))
 }
