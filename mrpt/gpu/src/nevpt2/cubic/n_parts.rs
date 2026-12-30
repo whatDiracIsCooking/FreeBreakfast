@@ -93,11 +93,11 @@ pub fn n_parts_scratch(f: &Functional, n: usize) -> (usize, usize) {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the build's arguments, then the point, the adjoints, the stacks and the ends, each once"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the stacks and the parts, spelled out once"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn n_parts<P, H, G>(
