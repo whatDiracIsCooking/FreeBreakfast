@@ -62,7 +62,9 @@ use fb_localization_sys::FB_PM_MAX_OCCUPIED;
 use fb_recipes::congruence;
 
 use crate::iao::Minimal;
-use crate::{Block, BlockInfo, BlockSpans, GPU0, LEFT, OP_N, OP_T, block_layout, localize_over};
+use crate::{
+    Block, BlockInfo, BlockSpans, GPU0, LEFT, OP_N, OP_T, block_layout, dimension, localize_over,
+};
 
 /// The eigensolves: P's, then G's.
 const SOLVES: usize = 2;
@@ -224,8 +226,8 @@ where
             sweeps: 0,
         });
     }
-    // In range: check_livvo refused an n², an (n + m) v, a v² n_atom past i32.
-    let (ni, mi, ki, vi, ri) = (n as i32, m as i32, k as i32, v as i32, r as i32);
+    let (ni, mi, ki) = (dimension(n)?, dimension(m)?, dimension(k)?);
+    let (vi, ri) = (dimension(v)?, dimension(r)?);
     let dev = |span| scratch.device(GPU0, span);
     let (mut p, mut values, mut work) = (dev(spans.vectors), dev(spans.values), dev(spans.work));
     let mut info = scratch.device(GPU0, spans.info);
@@ -327,11 +329,11 @@ where
     into.populations.fill(0.0);
     for (j, column) in h_c.chunks_exact(rows).enumerate() {
         into.c_host[n * j..n * (j + 1)].copy_from_slice(&column[..n]);
-        for a in 0..n_atom {
-            // In range: a < n_atom, a u32.
-            let first = minimal.basis.atom_shell_offset(a as u32);
-            for shell in first..first + minimal.basis.atom_shell_count(a as u32) {
-                // In range: check_livvo refused an l past f.
+        for (a, atom) in (0u32..).take(n_atom).enumerate() {
+            let first = minimal.basis.atom_shell_offset(atom);
+            for shell in first..first + minimal.basis.atom_shell_count(atom) {
+                // check_livvo refused an l past f.
+                #[expect(clippy::cast_sign_loss, reason = "Shell::new refuses a negative l")]
                 let l = minimal.basis.shells()[shell as usize].angular_momentum() as usize;
                 let r0 = n + minimal.basis.ao_offset_sphe(shell) as usize;
                 let q: f64 = column[r0..r0 + 2 * l + 1].iter().map(|x| x * x).sum();
