@@ -1,9 +1,11 @@
 """tests/pytest/rerun.py, the generator reruns' runner (docs/testing.md,
-"The generator reruns"): its thread count, its timeout, and that every
-PySCF test reruns its generator through it. Nothing here imports PySCF."""
+"The generator reruns"): its thread count, its timeout, its wait
+recorded apart from its work, and that every PySCF test reruns its
+generator through it. Nothing here imports PySCF."""
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -17,6 +19,52 @@ import pytest
 import rerun
 
 HERE = Path(__file__).resolve().parent
+_ROOT = HERE.parents[1]
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+gates = _load("devtools_test_py_for_rerun", _ROOT / "devtools" / "test.py")
+metrics = gates.load_metrics()
+
+# A process that takes the lock (argv 1), says so (argv 2) and holds it
+# for argv 3 seconds.
+HOLDER = (
+    "import fcntl, sys, time\n"
+    "f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX)\n"
+    "open(sys.argv[2], 'w').close(); time.sleep(float(sys.argv[3]))\n"
+)
+# A planted suite: a case whose rerun waits two seconds on a held lock, and
+# one that runs no rerun.
+PLANTED = f"""\
+import subprocess, sys, time
+from pathlib import Path
+
+import rerun
+
+HERE = Path(__file__).parent
+
+
+def test_waits():
+    rerun.LOCK = HERE / "lock"
+    holder = subprocess.Popen(
+        [sys.executable, "-c", {HOLDER!r}, rerun.LOCK, HERE / "ready", "2"]
+    )
+    while not (HERE / "ready").exists():
+        time.sleep(0.01)
+    (HERE / "child.py").write_text("pass\\n")
+    rerun.rerun(HERE / "child.py", seconds=60)
+    holder.wait()
+
+
+def test_no_rerun():
+    pass
+"""
 
 
 @pytest.fixture(autouse=True)
@@ -145,3 +193,110 @@ def test_the_case_clock_covers_the_childs_seconds(tmp_path: Path) -> None:
     script = tmp_path / "child.py"
     script.write_text("import time\ntime.sleep(4)\n")
     rerun.rerun(script, seconds=30)
+
+
+def test_a_reruns_wait_is_recorded_apart_from_its_work(tmp_path: Path) -> None:
+    """A rerun that waits on a held lock (3 s from its `ready`) records the
+    wait, the holder's less the moment to see it ready, and a work time
+    that is its child's own second and a margin: under the wait, so the
+    sum is not what is read."""
+    ready = tmp_path / "ready"
+    holder = subprocess.Popen(
+        [sys.executable, "-c", HOLDER, str(rerun.LOCK), str(ready), "3"]
+    )
+    try:
+        while not ready.exists():
+            time.sleep(0.01)
+        script = tmp_path / "child.py"
+        script.write_text("import time\ntime.sleep(1)\n")
+        rerun.TIMES.clear()
+        rerun.rerun(script, seconds=60)
+    finally:
+        holder.kill()
+        holder.wait()
+    [times] = rerun.TIMES
+    assert times.wait >= 2.5
+    assert 1.0 <= times.work < 1.0 + 1.5
+
+
+def test_a_failed_rerun_is_timed_too(tmp_path: Path) -> None:
+    script = tmp_path / "fail.py"
+    script.write_text("raise SystemExit(3)\n")
+    rerun.TIMES.clear()
+    with pytest.raises(subprocess.CalledProcessError):
+        rerun.rerun(script, seconds=60)
+    assert len(rerun.TIMES) == 1
+
+
+def test_a_cases_wait_reaches_its_record_and_its_line(
+    tmp_path: Path, request: pytest.FixtureRequest
+) -> None:
+    """A pytest run as the nightly's (xdist, case_lines, a JUnit report)
+    over a planted case whose rerun waits 2 s: the record's case has the
+    wait in `wait` and out of `seconds`, from the report and from the
+    lines alike, and a case with no rerun has no `wait`. The hook is
+    conftest.py's here, so every run of this suite has it."""
+    plugins = request.config.pluginmanager.get_plugins()
+    assert any(
+        getattr(p, "pytest_runtest_call", None) is rerun.pytest_runtest_call
+        and getattr(p, "__name__", "") == "conftest"
+        for p in plugins
+    )
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / "pytest.ini").write_text("[pytest]\n")
+    (suite / "test_plant.py").write_text(PLANTED)
+    log, junit = tmp_path / "log", tmp_path / "pytest.xml"
+    env = dict(
+        os.environ, PYTHONPATH=os.pathsep.join([str(gates.PYTEST_PLUGINS), str(HERE)])
+    )
+    cmd = [str(Path(sys.executable).parent / "pytest"), "-n", "2", "-q"]
+    cmd += ["-p", "no:cacheprovider", "-p", "case_lines", "-p", "rerun"]
+    cmd += [f"--junitxml={junit}", "-o", "junit_family=xunit1"]
+    cmd += ["--rootdir", str(suite), str(suite)]
+    with log.open("w") as out:
+        subprocess.run(cmd, env=env, stdout=out, stderr=subprocess.STDOUT, check=True)
+    waits, quick = "test_plant.py::test_waits", "test_plant.py::test_no_rerun"
+    for cases in (metrics.junit_cases(junit), gates.pytest_lines(log).cases()):
+        by_name = {c["name"]: c for c in cases}
+        assert sorted(by_name) == [quick, waits]
+        assert by_name[waits]["wait"] >= 1.5, log.read_text()
+        assert by_name[waits]["seconds"] < 1.5
+        assert "wait" not in by_name[quick]
+
+
+def test_a_record_with_no_wait_still_reads(tmp_path: Path) -> None:
+    """A schema-4 night, whose pytest case has no `wait` (its seconds hold
+    the wait), beside a schema-5 one with it: the series holds both, the
+    timing page renders them, and the slow-case bar reads the two alike."""
+    testing_md = "# t\n\n## Slow cases\n\n- `slow_case`, a slow one.\n\n## After\n"
+
+    def night(schema: int, day: int, case: dict) -> dict:
+        cargo = {"name": "fb-a tests/one.rs::mid", "binary": "cargo fb-a tests/one.rs"}
+        return {
+            "schema": schema,
+            "kind": "nightly",
+            "started": f"2026-12-{day}T03:00:00Z",
+            "host": "box",
+            "commit": f"{day}" * 20,
+            "preset": "default",
+            "cases": [
+                {**cargo, "status": "pass", "seconds": 3.0},
+                {"name": "t.py::x", "binary": "pytest", "status": "pass", **case},
+            ],
+        }
+
+    old = night(4, 28, {"seconds": 9.0})
+    new = night(5, 30, {"seconds": 2.0, "wait": 7.0})
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    (runs / "2026-12.jsonl").write_text(f"{json.dumps(old)}\n{json.dumps(new)}\n")
+    records = metrics.timing_records(tmp_path, "box")
+    assert records == [old, new]
+    pages = metrics.timing_pages(records, testing_md, "box")
+    assert new["commit"][:12] in pages["index.html"]
+    assert metrics.timing_moves(old, new, {"slow_case"})["total"] == (3.0, 3.0)
+    assert [c["name"] for c in metrics.over_bar(old, testing_md)] == [
+        c["name"] for c in metrics.over_bar(new, testing_md)
+    ]
+    assert metrics.latest_record(tmp_path, "box") == new

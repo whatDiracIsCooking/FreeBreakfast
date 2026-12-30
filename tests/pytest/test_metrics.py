@@ -129,7 +129,7 @@ def test_pytest_junit_cases_are_node_ids() -> None:
         ("tests/pytest/test_a.py::test_ok[x-1]", "pytest", "pass", 0.11),
         ("tests/pytest/test_a.py::TestGroup::test_in_class", "pytest", "pass", 0.002),
         ("tests/pytest/test_a.py::test_skipped", "pytest", "skip", 0.0),
-        ("tests/pytest/sub/test_b.py::test_broken", "pytest", "fail", 1.5),
+        ("tests/pytest/sub/test_b.py::test_broken", "pytest", "fail", 1.0),
         ("tests/pytest/sub/test_b.py::test_errors", "pytest", "fail", 0.0),
     ]
 
@@ -286,7 +286,7 @@ def test_fixture_reports_make_the_documented_record() -> None:
 
 def test_run_cases_collects_pytests_report() -> None:
     cases = gates.run_cases(metrics, _DATA)
-    assert len(cases) == 5
+    assert len(cases) == 5 and [c["wait"] for c in cases if "wait" in c] == [0.5]
     assert {c["binary"] for c in cases} == {"pytest"}
 
 

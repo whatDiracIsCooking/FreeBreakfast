@@ -10,7 +10,8 @@ worktree are created on first use.
 The record is read from what the run already wrote:
 
   junit_cases   pytest's --junitxml (junit_family=xunit1, which carries
-                each case's file)
+                each case's file), a generator rerun's wait for its lock
+                out of its case's seconds and in its `wait`
   probe         the card, and the toolchain the CMake build directory was
                 configured with
 

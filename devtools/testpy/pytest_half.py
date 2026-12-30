@@ -29,7 +29,8 @@ PYTEST_PLUGINS = REPO_ROOT / "devtools" / "pytest_plugins"
 
 
 PYTEST_LINE = re.compile(
-    r"pytest: (?:(?P<started>started)|finished (?P<outcome>\w+) (?P<seconds>[0-9.]+)s)"
+    r"pytest: (?:(?P<started>started)|finished (?P<outcome>\w+) (?P<seconds>[0-9.]+)s"
+    r"(?: waited (?P<wait>[0-9.]+)s)?)"
     r" (?P<node>.+)$"
 )
 
@@ -40,10 +41,13 @@ PYTEST_SECTIONS = re.compile(r"=+ (?:FAILURES|ERRORS|warnings summary) =+$")
 class PytestLines(NamedTuple):
     """What the case lines of one pytest phase say: each finished case's
     outcome and seconds, by node id, and the cases started and never
-    finished, in the order they started."""
+    finished, in the order they started; and `waits`, the seconds a
+    case's generator reruns waited for their lock, which its seconds leave
+    out."""
 
     finished: dict[str, tuple[str, float]]
     unfinished: list[str]
+    waits: dict[str, float]
 
     def named(self, outcome: str) -> list[str]:
         return [n for n, (o, _) in self.finished.items() if o == outcome]
@@ -58,6 +62,7 @@ class PytestLines(NamedTuple):
                 "binary": "pytest",
                 "status": status.get(o, "fail"),
                 "seconds": s if o != "skipped" else None,
+                **({"wait": self.waits[n]} if n in self.waits else {}),
             }
             for n, (o, s) in self.finished.items()
         ]
@@ -71,6 +76,7 @@ def pytest_lines(log: Path, offset: int = 0) -> PytestLines:
     """The case lines of `log` from byte `offset` (case_lines.py's), up to
     pytest's end-of-run sections."""
     finished: dict[str, tuple[str, float]] = {}
+    waits: dict[str, float] = {}
     started: list[str] = []
     try:
         with log.open("rb") as f:
@@ -90,8 +96,10 @@ def pytest_lines(log: Path, offset: int = 0) -> PytestLines:
             started.append(m["node"])
         else:
             finished[m["node"]] = (m["outcome"], float(m["seconds"]))
+            if m["wait"]:
+                waits[m["node"]] = float(m["wait"])
     unfinished = [n for n in dict.fromkeys(started) if n not in finished]
-    return PytestLines(finished, unfinished)
+    return PytestLines(finished, unfinished, waits)
 
 
 def pytest_report(tag: str, lines: PytestLines, log: Path) -> tuple[str, list[str]]:

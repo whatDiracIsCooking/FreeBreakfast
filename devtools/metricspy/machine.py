@@ -14,6 +14,10 @@ from pathlib import Path
 
 # --- the run's own outputs --------------------------------------------------
 
+# The property a pytest case's report carries when its generator reruns
+# waited for their lock, in seconds (tests/pytest/rerun.py's WAIT).
+RERUN_WAIT = "rerun_wait"
+
 
 def _seconds(value: object) -> float:
     """JUnit's "0.012", as a number."""
@@ -35,7 +39,9 @@ def _pytest_node(file: str, classname: str, name: str) -> str:
 def junit_cases(path: Path) -> list[dict]:
     """Every case of pytest's --junitxml report, named by its node id (from
     the `file` attribute junit_family=xunit1 writes), with binary `pytest`.
-    <failure> or <error> is `fail`; <skipped> is `skip`."""
+    <failure> or <error> is `fail`; <skipped> is `skip`. A case whose
+    generator reruns waited for their lock (its RERUN_WAIT property,
+    tests/pytest/rerun.py's) has that `wait`, taken out of its `seconds`."""
     root = ET.parse(path).getroot()
     cases = []
     for case in root.iter("testcase"):
@@ -49,14 +55,17 @@ def junit_cases(path: Path) -> list[dict]:
             status = "skip"
         else:
             status = "pass"
-        cases.append(
-            {
-                "name": name,
-                "binary": "pytest",
-                "status": status,
-                "seconds": _seconds(case.get("time")),
-            }
-        )
+        seconds = _seconds(case.get("time"))
+        waits = [
+            _seconds(p.get("value"))
+            for p in case.iter("property")
+            if p.get("name") == RERUN_WAIT
+        ]
+        entry = {"name": name, "binary": "pytest", "status": status}
+        entry["seconds"] = round(max(seconds - sum(waits), 0.0), 6)
+        if waits:
+            entry["wait"] = round(sum(waits), 6)
+        cases.append(entry)
     return cases
 
 

@@ -1,5 +1,5 @@
 {
-  "schema": 4,
+  "schema": 5,
   "kind": "nightly",
   "started": "2026-11-01T03:00:00Z",
   "finished": "2026-11-01T04:10:00Z",
@@ -42,7 +42,8 @@
       "name": "tests/pytest/sub/test_b.py::test_broken",
       "binary": "pytest",
       "status": "fail",
-      "seconds": 1.5
+      "seconds": 1.0,
+      "wait": 0.5
     },
     {
       "name": "tests/pytest/sub/test_b.py::test_errors",

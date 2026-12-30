@@ -8,7 +8,11 @@ directory on PYTHONPATH, and reads the lines back (pytest_lines).
     pytest: started <node id>
     pytest: finished <outcome> <seconds>s <node id>
 
-The node id is last, since a parametrized one can hold spaces.
+The node id is last, since a parametrized one can hold spaces. A case
+whose generator reruns waited for their lock (tests/pytest/rerun.py's
+`rerun_wait` property) has the wait out of its seconds and beside them:
+
+    pytest: finished <outcome> <seconds>s waited <seconds>s <node id>
 
 `<outcome>` is `passed`, `failed`, `skipped`, or `timeout`: a case
 pytest-timeout ended at its timeout. Under xdist the hooks run in the
@@ -24,6 +28,9 @@ STARTED = "pytest: started"
 FINISHED = "pytest: finished"
 # pytest-timeout's failure message (its PYTEST_FAILURE_MESSAGE).
 TIMEOUT = "from pytest-timeout"
+# A report's property: the seconds the case's generator reruns waited for
+# their lock (tests/pytest/rerun.py's WAIT).
+RERUN_WAIT = "rerun_wait"
 
 
 class CaseLines:
@@ -59,7 +66,10 @@ class CaseLines:
             outcome = "skipped"
         self.cases[report.nodeid] = (outcome, seconds)
         if report.when == "teardown":
-            self.say(f"{FINISHED} {outcome} {seconds:.2f}s {report.nodeid}")
+            waits = [float(v) for k, v in report.user_properties if k == RERUN_WAIT]
+            work = max(seconds - sum(waits), 0.0)
+            waited = f" waited {sum(waits):.2f}s" if waits else ""
+            self.say(f"{FINISHED} {outcome} {work:.2f}s{waited} {report.nodeid}")
 
 
 def pytest_configure(config: pytest.Config) -> None:

@@ -16,7 +16,9 @@ from .machine import host_name
 # kind, tier 4's build in `build`, and its test run in `tier4`. 4:
 # `tier4.cached`, the crates the push gate's store answered, and a
 # push the store answered whole recorded, its `tier4` running no crate.
-SCHEMA = 4
+# 5: a pytest case's `wait`, its generator reruns' seconds queued for their
+# lock, out of its `seconds`; a case that ran no rerun has no `wait`.
+SCHEMA = 5
 # The series also holds the C++ tree's `weekly` and `manual` records; a
 # nightly and a push gate write one now.
 KINDS = ("nightly", "push")
@@ -130,7 +132,7 @@ def make_record(
     result: str,
     extras: Extras | None = None,
 ) -> dict:
-    """One record, schema 4, with docs/testing.md's fields in its order:
+    """One record, schema 5, with docs/testing.md's fields in its order:
     the run's `kind`, times, `cases` and `result`, `where` it was made, and
     `extras`, its optional fields (none by default)."""
     commit, backend, preset, gpu, toolchain, host = where
