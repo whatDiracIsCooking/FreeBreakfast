@@ -18,7 +18,9 @@ use super::super::files::Nevpt2EigenvectorResponseOutput;
 use super::carved::{At, Carved, Given};
 use crate::steps::GPU0;
 use crate::steps::casscf::gradient::passes;
-use crate::steps::nevpt2::response::nac::{LambdaEnd, Numerator, numerator};
+use crate::steps::nevpt2::response::nac::{
+    Ci, Ends, LambdaEnd, Numerator, Pq, Reference, Solve, Walk, numerator,
+};
 use crate::steps::nevpt2::response::{multipliers, spectrum};
 
 impl Carved<'_> {
@@ -108,26 +110,53 @@ impl Carved<'_> {
         };
         let roots = self.roots.as_ref();
         numerator(
-            ((states[0], states[1]), (&eigen[0], &eigen[1])),
+            Pq {
+                states: (states[0], states[1]),
+                eigenvalues: &eigen[0],
+                eigenvectors: &eigen[1],
+                mult_ediff: false,
+            },
             &mut self.lagrange,
-            (g.reads.manager, (&shared.dims.eri, &shared.basis)),
             held,
-            (
-                (g.c, g.reads.h),
-                (at.integrals.0, b_at),
-                (at.strings, (at.roots, Parity::None)),
-                (weights, energies),
-            ),
-            (at.floor, (&at.counts, g.uniform), false),
-            roots.map(|roots| roots.dynamic(energies)).as_ref(),
-            (relaxed, at.diagonal, g.tolerance),
-            (h_bar_d, lambda_at, x_d),
-            (&mut self.zc[..], &mut self.h_zo[..], &mut self.h_zc[..]),
-            (
-                &mut self.host_info,
-                &mut self.info,
-                &mut self.perturbers[..],
-            ),
+            Reference {
+                manager: g.reads.manager,
+                dims: &shared.dims.eri,
+                basis: &shared.basis,
+                c: g.c,
+                h: g.reads.h,
+                h_mo: at.integrals.0,
+                b: b_at,
+                ci: Ci {
+                    strings: at.strings,
+                    vectors: at.roots,
+                    parity: Parity::None,
+                },
+                weights,
+                energies,
+            },
+            Walk {
+                pc: at.floor,
+                counts: &at.counts,
+                uniform: g.uniform,
+                host_info: &mut self.host_info,
+                info: &mut self.info,
+                perturbers: &mut self.perturbers[..],
+            },
+            Solve {
+                relaxed,
+                diagonal: at.diagonal,
+                tolerance: g.tolerance,
+                start: None,
+                dynamic: roots.map(|roots| roots.dynamic(energies)).as_ref(),
+            },
+            Ends {
+                h_bar: h_bar_d,
+                lambda: lambda_at,
+                x: x_d,
+                zc: &mut self.zc[..],
+                z_o: &mut self.h_zo[..],
+                z_c: &mut self.h_zc[..],
+            },
         )
     }
 
