@@ -15,7 +15,7 @@ use contracts::requires;
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, fits_i32, le, lt};
-use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
+use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, LockId, ManagerId, widest_in};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
 };
@@ -28,7 +28,9 @@ use super::gradient::{Carved, GpuRecords, ResidentScratch, records};
 use super::jk_derivative::{
     CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_on, kept_pairs,
 };
+use super::lambda::Share;
 use super::layout::{Regions, scratch_layout_past};
+use super::manager::GpuState;
 use super::{DEFAULT_MEM_PER_GPU, EriDims, EriManager, GPU0};
 
 mod fit;
@@ -65,15 +67,45 @@ struct TransformDerivativeLayout {
     h_x: usize,
 }
 
+/// The widths of a call's two blocks of orbitals.
+#[derive(Clone, Copy)]
+struct Widths {
+    left: usize,
+    right: usize,
+}
+
+/// What sizes an aux atom's block (`block_sizes`): the largest atom's `nb`
+/// functions, the largest launch's `cells` cells and a block's cells'
+/// `h_cells` bytes.
+#[derive(Clone, Copy)]
+struct Sizes {
+    nb: usize,
+    cells: usize,
+    h_cells: usize,
+}
+
+impl Sizes {
+    /// The sizes of `aux`'s blocks under `sizing`.
+    fn of(aux: &BasisSet, sizing: &Sizing<'_>) -> Self {
+        let (nb, cells, h_cells) = block_sizes(aux, sizing);
+        Self { nb, cells, h_cells }
+    }
+}
+
+/// The bytes a call's layout may take: of the ERI buffer and of its pinned
+/// staging.
+#[derive(Clone, Copy)]
+struct Room {
+    device: usize,
+    pinned: usize,
+}
+
 /// The layout at `rows` rows of B a batch, blocks of `(n_left, n_right)`
 /// orbitals, the largest aux atom `nb` functions, the largest launch
 /// `cells` cells and a block's cells `h_cells` bytes.
-fn layout(
-    d: &EriDims,
-    rows: usize,
-    (n_left, n_right): (usize, usize),
-    (nb, cells, h_cells): (usize, usize, usize),
-) -> TransformDerivativeLayout {
+fn layout(d: &EriDims, rows: usize, w: Widths, sizes: Sizes) -> TransformDerivativeLayout {
+    let (n_left, n_right) = (w.left, w.right);
+    let Sizes { nb, cells, h_cells } = sizes;
     let (n, n_col, q) = (d.n_ao, d.n_col, d.n_aux);
     let (mut r, mut p) = (Regions::default(), Regions::default());
     TransformDerivativeLayout {
@@ -91,7 +123,7 @@ fn layout(
         h_tables: p.add::<i32>(2 * n_col),
         h_packed: p.add::<f64>(rows * n_col),
         h_cells: p.add::<u8>(h_cells),
-        h_x: p.add::<f64>(crossing(d, (n_left, n_right))),
+        h_x: p.add::<f64>(crossing(d, w)),
         r,
         p,
     }
@@ -100,8 +132,8 @@ fn layout(
 /// The elements of the host end of what crosses between the GPUs: either
 /// block of orbitals whole, and a GPU's rows of c a piece at a time, so at
 /// least `n_aux` (one column of c).
-fn crossing(d: &EriDims, (n_left, n_right): (usize, usize)) -> usize {
-    (d.n_ao * n_left.max(n_right)).max(d.n_aux)
+fn crossing(d: &EriDims, w: Widths) -> usize {
+    (d.n_ao * w.left.max(w.right)).max(d.n_aux)
 }
 
 /// The widest aux batch, in rows of B, whose layout fits `room`, an ERI
@@ -110,24 +142,24 @@ fn crossing(d: &EriDims, (n_left, n_right): (usize, usize)) -> usize {
 /// not fit.
 fn batch_rows(
     d: &EriDims,
-    blocks: (usize, usize),
-    sizes: (usize, usize, usize),
+    blocks: Widths,
+    sizes: Sizes,
     jk_width: usize,
-    room: (usize, usize),
+    room: Room,
 ) -> Option<usize> {
     let (n, max) = (d.n_ao, i32::MAX as usize);
-    let (n_left, n_right) = blocks;
+    let (n_left, n_right) = (blocks.left, blocks.right);
     let extents = [
-        3 * n * n * sizes.0,
+        3 * n * n * sizes.nb,
         d.n_aux * n_left * n_right,
-        sizes.0 * n * n_left,
+        sizes.nb * n * n_left,
     ];
     let fits = |rows: usize| {
         let l = layout(d, rows, blocks, sizes);
         let wide = [rows * n * n, rows * d.n_col, rows * n * n_left];
         (extents.iter().chain(&wide)).all(|&e| e <= max)
-            && l.r.bytes() <= room.0
-            && l.p.bytes() <= room.1
+            && l.r.bytes() <= room.device
+            && l.p.bytes() <= room.pinned
     };
     let w = widest_in(1, jk_width.max(1), &fits).unwrap_or(1);
     fits(w).then_some(w)
@@ -182,7 +214,11 @@ impl EriManager {
         aux: &BasisSet,
         blocks: (usize, usize),
     ) -> (usize, usize) {
-        let sizes = block_sizes(aux, &Sizing::Plan(dims));
+        let sizes = Sizes::of(aux, &Sizing::Plan(dims));
+        let blocks = Widths {
+            left: blocks.0,
+            right: blocks.1,
+        };
         let l = layout(dims, 1, blocks, sizes);
         (l.r.bytes(), l.p.bytes())
     }
@@ -226,9 +262,12 @@ impl EriManager {
         (n_left, n_right): (usize, usize),
         mem_per_gpu: Option<u64>,
     ) -> Status {
-        let blocks = (n_left, n_right);
-        let sizes = block_sizes(aux, &Sizing::Plan(dims));
-        let least = Self::transform_derivative_least(dims, aux, blocks);
+        let blocks = Widths {
+            left: n_left,
+            right: n_right,
+        };
+        let sizes = Sizes::of(aux, &Sizing::Plan(dims));
+        let least = Self::transform_derivative_least(dims, aux, (n_left, n_right));
         if let Some(limit) = mem_per_gpu
             && limit < least.0 as u64
         {
@@ -239,14 +278,15 @@ impl EriManager {
                 least.0
             )));
         }
-        let room = match mem_per_gpu {
-            Some(limit) => (usize::try_from(limit).unwrap_or(usize::MAX), least.1),
-            None => (
-                usize::try_from(DEFAULT_MEM_PER_GPU)
-                    .unwrap_or(usize::MAX)
-                    .max(least.0),
-                least.1,
-            ),
+        let device = match mem_per_gpu {
+            Some(limit) => usize::try_from(limit).unwrap_or(usize::MAX),
+            None => usize::try_from(DEFAULT_MEM_PER_GPU)
+                .unwrap_or(usize::MAX)
+                .max(least.0),
+        };
+        let room = Room {
+            device,
+            pinned: least.1,
         };
         match batch_rows(dims, blocks, sizes, 1, room) {
             Some(_) => Ok(()),
@@ -421,18 +461,26 @@ impl EriManager {
         (slab, most): (&mut impl DeviceSliceMut<f64>, usize),
         carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status,
     ) -> Status {
-        self.derivative_transform(
+        let sys = System {
             dims,
-            bases,
-            held,
-            scratch,
+            basis: bases.0,
+            aux: bases.1,
+        };
+        let call = Call {
             atoms,
-            (left, n_left),
-            (right, n_right),
-            (m1, -0.5),
-            (slab, most),
-            carry,
-        )
+            left: Block {
+                c: left,
+                cols: n_left,
+            },
+            right: Block {
+                c: right,
+                cols: n_right,
+            },
+            m1,
+            alpha: -0.5,
+            most,
+        };
+        self.derivative_transform(&sys, held, scratch, &call, slab, carry)
     }
 
     /// The fitted derivative of B's orbital block at fixed orbitals in
@@ -510,46 +558,45 @@ impl EriManager {
         (slab, most): (&mut impl DeviceSliceMut<f64>, usize),
         carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status,
     ) -> Status {
-        self.derivative_transform(
+        let sys = System {
             dims,
-            bases,
-            held,
-            scratch,
+            basis: bases.0,
+            aux: bases.1,
+        };
+        let call = Call {
             atoms,
-            (left, n_left),
-            (right, n_right),
-            (m1, -1.0),
-            (slab, most),
-            carry,
-        )
+            left: Block {
+                c: left,
+                cols: n_left,
+            },
+            right: Block {
+                c: right,
+                cols: n_right,
+            },
+            m1,
+            alpha: -1.0,
+            most,
+        };
+        self.derivative_transform(&sys, held, scratch, &call, slab, carry)
     }
 
     /// [`Self::transform_derivative`]'s body at the metric term's
-    /// coefficient `alpha`, `−½` in the half gauge and `−1` for the fit's
-    /// whole response; its callers' contracts are its arguments'.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
-    )]
-    #[expect(clippy::too_many_lines, reason = "the call, step for step")]
+    /// coefficient `call.alpha`, `−½` in the half gauge and `−1` for the
+    /// fit's whole response; its callers' contracts are its arguments'.
     #[track_caller]
     fn derivative_transform(
         &self,
-        dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        sys: &System<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
-        atoms: Range<usize>,
-        (left, n_left): (Part<'_, f64>, usize),
-        (right, n_right): (Part<'_, f64>, usize),
-        (m1, alpha): (Part<'_, f64>, f64),
-        (slab, most): (&mut impl DeviceSliceMut<f64>, usize),
+        call: &Call<'_>,
+        slab: &mut impl DeviceSliceMut<f64>,
         mut carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>) -> Status,
     ) -> Status {
-        let d = dims;
+        let d = sys.dims;
         Self::derivatives_reach(d)?;
-        let (basis, aux) = bases;
         let (n, q) = (d.n_ao, d.n_aux);
+        let (n_left, n_right) = (call.left.cols, call.right.cols);
         let (n2, lr) = (n * n, n_left * n_right);
         let blk = q * lr;
         let mut state = self
@@ -560,12 +607,15 @@ impl EriManager {
         let n_gpus = gpus.len();
         self.b.fill(&mut state)?;
         let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
-        let b: &[f64] = &host;
         // Every GPU's share of B's rows, the J/K call's, whose first rows
         // are its resident ones, whole on it once filled; the rest are in
         // the host copy.
-        let shares: Vec<(Range<usize>, usize)> = (0..n_gpus)
-            .map(|g| (self.b.share(g, n_gpus), self.b.resident[g]))
+        let shares: Vec<Share<'_>> = (0..n_gpus)
+            .map(|g| Share {
+                b: &host,
+                rows: self.b.share(g, n_gpus),
+                on_card: self.b.resident[g],
+            })
             .collect();
         // The tenants of this call may lie where the last call's did,
         // which a GPU's stream may still read, and gpu0's stream holds the
@@ -575,15 +625,91 @@ impl EriManager {
             st.ring[0].fork_from(gpu.stream())?;
         }
 
-        // The records, formed on gpu0's stream in the caller's scratch by
-        // the first call, the screen with them.
+        let recs = self.carved_records(sys, gpus[GPU0], scratch)?;
+        let kept = kept_pairs(d, sys.basis, &recs.bra);
+        let bra_recs = bra_work(&kept);
+
+        let sizes = Sizes::of(sys.aux, &Sizing::Kept(&kept, &bra_recs));
+        let room = Room {
+            device: state[GPU0].buf.len(),
+            pinned: state[GPU0].pinned.len(),
+        };
+        let blocks = Widths {
+            left: n_left,
+            right: n_right,
+        };
+        let (rows, l) = self.batch_layout(sys, blocks, sizes, room)?;
+        let nb_max = sizes.nb;
+
+        // gpu0's tenants; every other GPU carves its own of c and of its
+        // copies of the blocks, at the same spans.
+        let buf0 = &mut state[GPU0].buf;
+        let mut tenants = Tenants {
+            cf: buf0.tenant(&l.r.span::<f64>(l.cf, blk)),
+            x: buf0.tenant(&l.r.span::<f64>(l.x, 3 * n2 * nb_max)),
+            g: buf0.tenant(&l.r.span::<f64>(l.g, nb_max * n * n_left)),
+            cells: buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.cells)),
+        };
+        // 1. The fitted block c, every GPU.
+        let stage = scope!("fit");
+        let pass = Pass {
+            d,
+            basis: sys.basis,
+            rows,
+            shares: &shares,
+            layout: &l,
+            left: call.left,
+            right: call.right,
+            l_fac: &self.l[GPU0],
+        };
+        fit(&mut gpus, &mut state, &pass, &mut tenants.cf)?;
+        stage.end(gpus.iter().map(|g| g.stream()))?;
+
+        let gpu: &GpuResources = &*gpus[GPU0];
+        let walk = Walk {
+            sys,
+            call,
+            kept: &kept,
+            bra_recs: &bra_recs,
+            recs,
+            aux_atoms: &atom_blocks(sys.aux),
+            orbital: &(atom_blocks(sys.basis).into_iter())
+                .map(|(_, f)| f)
+                .collect::<Vec<_>>(),
+            layout: &l,
+            l_fac: &self.l[GPU0],
+        };
+        let mut first = call.atoms.start;
+        while first < call.atoms.end {
+            let run = first..(first + call.most).min(call.atoms.end);
+            let cols = 3 * run.len() * blk;
+            let (st, into) = (&mut state[GPU0], &mut part_mut(slab, 0, cols));
+            run_blocks(gpu, st, &walk, &mut tenants, &run, into)?;
+            let stage = scope!("carry");
+            carry(gpu, run.clone(), part(&*slab, 0, cols))?;
+            stage.end([gpu.stream()])?;
+            first = run.end;
+        }
+        drop(host);
+        Ok(())
+    }
+
+    /// The call's records in `scratch`, formed on gpu0's stream by the
+    /// first call made with it, the screen with them.
+    fn carved_records<'r, 's>(
+        &self,
+        sys: &System<'_>,
+        gpu0: &GpuResources,
+        scratch: &'r mut ResidentScratch<'s>,
+    ) -> Result<&'r GpuRecords<'s>, Error> {
         let (lease, past, carved) = scratch.parts("transform_derivative", |c| {
             matches!(c, Carved::Transform(_))
         });
         if matches!(carved, Carved::Nothing) {
-            let at = scratch_layout_past(d, past);
+            let at = scratch_layout_past(sys.dims, past);
+            let bases = (sys.basis, sys.aux);
             let (bra, (aux_dev, aux_rec, aux_sph)) =
-                records(d, bases, self.threshold, gpus[GPU0], lease, at)?;
+                records(sys.dims, bases, self.threshold, gpu0, lease, at)?;
             *carved = Carved::Transform(Box::new(GpuRecords {
                 bra,
                 aux_dev,
@@ -594,134 +720,176 @@ impl EriManager {
         let Carved::Transform(recs) = carved else {
             unreachable!("the scratch holds the transform's records")
         };
-        let GpuRecords {
-            bra,
-            aux_dev,
-            aux_rec,
-            aux_sph,
-        } = &**recs;
-        let kept = kept_pairs(d, basis, bra);
-        let bra_recs = bra_work(&kept);
+        Ok(&**recs)
+    }
 
-        let blocks = (n_left, n_right);
-        let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
-        let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-        let Some(rows) = batch_rows(d, blocks, sizes, self.jk_width, room) else {
-            let least = Self::transform_derivative_least(d, aux, blocks);
+    /// The call's aux batch, in rows of B, and its layout in `room`, the
+    /// ERI buffer's and its pinned staging's bytes; `Unsupported` when a
+    /// batch of one row does not fit.
+    fn batch_layout(
+        &self,
+        sys: &System<'_>,
+        blocks: Widths,
+        sizes: Sizes,
+        room: Room,
+    ) -> Result<(usize, TransformDerivativeLayout), Error> {
+        let (n_left, n_right) = (blocks.left, blocks.right);
+        let Some(rows) = batch_rows(sys.dims, blocks, sizes, self.jk_width, room) else {
+            let least = Self::transform_derivative_least(sys.dims, sys.aux, (n_left, n_right));
             return Err(Error::unsupported(format!(
                 "[eri] mem_per_gpu: a fitted derivative transform of B into {n_left} × \
                  {n_right} orbitals takes {} bytes of the ERI buffer and {} of its pinned \
                  staging at aux batches of one row, and they hold {} and {}; raise it, and make \
                  the manager with EriManager::transform_derivative_least \
                  (EriManager::transform_derivative_fits asks the same of a plan)",
-                least.0, least.1, room.0, room.1
+                least.0, least.1, room.device, room.pinned
             )));
         };
-        let l = layout(d, rows, blocks, sizes);
-        let nb_max = sizes.0;
-
-        // gpu0's tenants; every other GPU carves its own of c and of its
-        // copies of the blocks, at the same spans.
-        let buf0 = &mut state[GPU0].buf;
-        let mut cf = buf0.tenant(&l.r.span::<f64>(l.cf, blk));
-        let mut x = buf0.tenant(&l.r.span::<f64>(l.x, 3 * n2 * nb_max));
-        let mut g = buf0.tenant(&l.r.span::<f64>(l.g, nb_max * n * n_left));
-        let mut cells_dev = buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
-        // 1. The fitted block c, every GPU.
-        let stage = scope!("fit");
-        fit(
-            &mut gpus,
-            &mut state,
-            ((d, basis, b, rows), &shares),
-            (
-                &l.r,
-                [
-                    l.weights, l.tables, l.staging, l.squares, l.half, l.cf, l.left, l.right,
-                ],
-            ),
-            (&l.p, [l.h_tables, l.h_packed, l.h_x]),
-            ((left, n_left), (right, n_right)),
-            &self.l[GPU0],
-            &mut cf,
-        )?;
-        stage.end(gpus.iter().map(|g| g.stream()))?;
-
-        let gpu: &GpuResources = &*gpus[GPU0];
-        let st = &mut state[GPU0];
-        let (ring, pinned) = (&st.ring[0], &mut st.pinned);
-        let aux_atoms = atom_blocks(aux);
-        let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
-        let mut first = atoms.start;
-        while first < atoms.end {
-            let run = first..(first + most).min(atoms.end);
-            let s = run.len();
-            let cols = 3 * s * blk;
-            // 2. −½ M^x c, for each run atom A's aux functions.
-            let stage = scope!("metric");
-            metric(
-                gpu,
-                (q, alpha),
-                &aux_atoms,
-                &run,
-                (&m1, &cf),
-                &mut part_mut(slab, 0, cols),
-            )?;
-            stage.end([gpu.stream()])?;
-
-            // 3. The walk over the aux atoms. The run's orbital rows, and the
-            //    kept pairs with a shell on them: all an aux atom outside the
-            //    run reads of X.
-            let rows_of_run = orbital[run.start].start..orbital[run.end - 1].end;
-            let run_kept = kept_on(&kept, &rows_of_run);
-            for (block_atom, (shells, funcs)) in aux_atoms.iter().enumerate() {
-                let nb = funcs.len();
-                if nb == 0 {
-                    continue;
-                }
-                let whole = run.contains(&block_atom);
-                let (bk, br) = if whole {
-                    (&kept, 0..n)
-                } else {
-                    (&run_kept, rows_of_run.clone())
-                };
-                let stage = scope!("X");
-                derivative_block(
-                    gpu,
-                    ring,
-                    (d, aux, bk, &bra_recs),
-                    (bra, aux_dev, aux_rec, aux_sph),
-                    (shells, funcs, br, false),
-                    (pinned, &l.p, l.h_cells),
-                    &mut cells_dev,
-                    &mut x,
-                )?;
-                stage.end([gpu.stream(), ring.stream()])?;
-                let stage = scope!("W");
-                let own = whole.then_some(block_atom);
-                w_block(
-                    gpu,
-                    (d, &orbital, &run),
-                    (own, funcs, (0, n)),
-                    &x,
-                    ((&left, n_left), (&right, n_right)),
-                    &mut g,
-                    &mut part_mut(slab, 0, cols),
-                )?;
-                stage.end([gpu.stream()])?;
-            }
-
-            // 4. L⁻¹ over the run's blocks at once, then the run carried out.
-            let stage = scope!("solve");
-            solve(gpu, q, &self.l[GPU0], &mut part_mut(slab, 0, cols))?;
-            stage.end([gpu.stream()])?;
-            let stage = scope!("carry");
-            carry(gpu, run.clone(), part(&*slab, 0, cols))?;
-            stage.end([gpu.stream()])?;
-            first = run.end;
-        }
-        drop(host);
-        Ok(())
+        Ok((rows, layout(sys.dims, rows, blocks, sizes)))
     }
+}
+
+/// Steps 2 to 4 of [`EriManager::transform_derivative`] for one run on
+/// gpu0, into `slab`, the run's `3 s` blocks: the metric's term, the walk
+/// over the aux atoms and the solve.
+fn run_blocks(
+    gpu: &GpuResources,
+    st: &mut GpuState,
+    walk: &Walk<'_>,
+    tenants: &mut Tenants,
+    run: &Range<usize>,
+    slab: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (d, call, l) = (walk.sys.dims, walk.call, walk.layout);
+    let (n, q) = (d.n_ao, d.n_aux);
+    let (ring, pinned) = (&st.ring[0], &mut st.pinned);
+    let recs = walk.recs;
+    // 2. −½ M^x c, for each run atom A's aux functions.
+    let stage = scope!("metric");
+    metric(
+        gpu,
+        (q, call.alpha),
+        walk.aux_atoms,
+        run,
+        (&call.m1, &tenants.cf),
+        slab,
+    )?;
+    stage.end([gpu.stream()])?;
+
+    // 3. The walk over the aux atoms. The run's orbital rows, and the
+    //    kept pairs with a shell on them: all an aux atom outside the
+    //    run reads of X.
+    let rows_of_run = walk.orbital[run.start].start..walk.orbital[run.end - 1].end;
+    let run_kept = kept_on(walk.kept, &rows_of_run);
+    for (block_atom, (shells, funcs)) in walk.aux_atoms.iter().enumerate() {
+        if funcs.is_empty() {
+            continue;
+        }
+        let whole = run.contains(&block_atom);
+        let (bk, br) = if whole {
+            (walk.kept, 0..n)
+        } else {
+            (&*run_kept, rows_of_run.clone())
+        };
+        let stage = scope!("X");
+        derivative_block(
+            gpu,
+            ring,
+            (d, walk.sys.aux, bk, walk.bra_recs),
+            (&recs.bra, &recs.aux_dev, &recs.aux_rec, &recs.aux_sph),
+            (shells, funcs, br, false),
+            (pinned, &l.p, l.h_cells),
+            &mut tenants.cells,
+            &mut tenants.x,
+        )?;
+        stage.end([gpu.stream(), ring.stream()])?;
+        let stage = scope!("W");
+        let own = whole.then_some(block_atom);
+        w_block(
+            gpu,
+            (d, walk.orbital, run),
+            (own, funcs, (0, n)),
+            &tenants.x,
+            (
+                (&call.left.c, call.left.cols),
+                (&call.right.c, call.right.cols),
+            ),
+            &mut tenants.g,
+            slab,
+        )?;
+        stage.end([gpu.stream()])?;
+    }
+
+    // 4. L⁻¹ over the run's blocks at once; the caller carries the run out.
+    let stage = scope!("solve");
+    solve(gpu, q, walk.l_fac, slab)?;
+    stage.end([gpu.stream()])
+}
+
+/// The molecule a call is for: the manager's dimensions and the orbital
+/// and aux basis sets they count.
+struct System<'a> {
+    dims: &'a EriDims,
+    basis: &'a BasisSet,
+    aux: &'a BasisSet,
+}
+
+/// One of a call's two blocks of orbitals: `c`, `n_ao × cols` column-major
+/// on gpu0.
+#[derive(Clone, Copy)]
+struct Block<'a> {
+    c: Part<'a, f64>,
+    cols: usize,
+}
+
+/// What a call transforms: the run of `atoms`, at most `most` a run, the
+/// two blocks, and `m1`, `M¹`, with the metric term's coefficient `alpha`.
+struct Call<'a> {
+    atoms: Range<usize>,
+    left: Block<'a>,
+    right: Block<'a>,
+    m1: Part<'a, f64>,
+    alpha: f64,
+    most: usize,
+}
+
+/// What every GPU's pass of step 1 reads: the dimensions and the orbital
+/// basis, the batch's `rows` of B, each GPU's share of them, the call's
+/// layout, the two blocks on gpu0 and `l_fac`, the metric's factor there.
+struct Pass<'a> {
+    d: &'a EriDims,
+    basis: &'a BasisSet,
+    rows: usize,
+    shares: &'a [Share<'a>],
+    layout: &'a TransformDerivativeLayout,
+    left: Block<'a>,
+    right: Block<'a>,
+    l_fac: &'a DeviceBuf<f64>,
+}
+
+/// gpu0's tenants of the ERI buffer through a call: the fitted block c,
+/// one aux atom's X, W's scratch and a launch's cells.
+struct Tenants {
+    cf: DeviceTenant<f64>,
+    x: DeviceTenant<f64>,
+    g: DeviceTenant<f64>,
+    cells: DeviceTenant<i32>,
+}
+
+/// What every run's walk reads on gpu0: the system and the call, the kept
+/// pairs with their records' counts, the device records, each atom's aux
+/// shells and functions and its orbital functions, the layout and the
+/// metric's factor.
+struct Walk<'a> {
+    sys: &'a System<'a>,
+    call: &'a Call<'a>,
+    kept: &'a [Vec<[i32; 4]>],
+    bra_recs: &'a [usize],
+    recs: &'a GpuRecords<'a>,
+    aux_atoms: &'a [(Range<usize>, Range<usize>)],
+    orbital: &'a [Range<usize>],
+    layout: &'a TransformDerivativeLayout,
+    l_fac: &'a DeviceBuf<f64>,
 }
 
 /// The fitted derivative transform riding a derivative J/K's walk
@@ -766,15 +934,16 @@ mod tests {
     fn the_least_holds_a_batch_of_one_row_and_a_plan_a_byte_under_is_refused() {
         let (d, aux) = &water();
         let blocks = (4, 19);
-        let sizes = block_sizes(aux, &Sizing::Plan(d));
+        let widths = Widths { left: 4, right: 19 };
+        let sizes = Sizes::of(aux, &Sizing::Plan(d));
         let least = EriManager::transform_derivative_least(d, aux, blocks);
-        let width = |room| batch_rows(d, blocks, sizes, 7, room);
-        assert_eq!(width(least), Some(1));
-        assert_eq!(width((least.0 - 1, least.1)), None);
-        assert_eq!(width((least.0, least.1 - 1)), None);
-        let three = layout(d, 3, blocks, sizes);
-        assert_eq!(width((three.r.bytes(), three.p.bytes())), Some(3));
-        assert_eq!(width((usize::MAX, usize::MAX)), Some(7));
+        let width = |device, pinned| batch_rows(d, widths, sizes, 7, Room { device, pinned });
+        assert_eq!(width(least.0, least.1), Some(1));
+        assert_eq!(width(least.0 - 1, least.1), None);
+        assert_eq!(width(least.0, least.1 - 1), None);
+        let three = layout(d, 3, widths, sizes);
+        assert_eq!(width(three.r.bytes(), three.p.bytes()), Some(3));
+        assert_eq!(width(usize::MAX, usize::MAX), Some(7));
 
         let limit = least.0 as u64;
         let fits = |limit| EriManager::transform_derivative_fits(d, aux, blocks, limit);
