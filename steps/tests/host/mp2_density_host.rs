@@ -40,7 +40,7 @@ fn config(xyz: &str, eri: &str, tables: &str) -> Config {
     );
     let mut config = Config::parse(&text, &common::geometry("")).unwrap();
     config.output = None;
-    if !config.written::<fb_steps::Mp2Step>() {
+    if !config.written::<Mp2Step>() {
         config.set_table("mp2", "").unwrap();
     }
     config.set_table("gradient", "").unwrap();
@@ -97,8 +97,8 @@ fn waters_steps_budget_with_the_core_frozen() {
     let out = plan.output(Mp2DensityStep);
     assert!(out.resident() && out.block_width() == 4, "one block");
     // A dry budget allocates nothing: the slabs are charged, not made.
-    assert!(out.gamma().is_empty());
-    assert!(plan.output(Mp2LagrangianStep).lagrangian().is_empty());
+    assert_eq!(out.gamma(), [] as [f64; 0]);
+    assert_eq!(plan.output(Mp2LagrangianStep).lagrangian(), [] as [f64; 0]);
     let response = plan.output(Mp2ResponseStep);
     assert!(response.z().is_empty() && response.sweeps() == 0);
     let slab = 8 * 116 * 4 * 19;

@@ -133,7 +133,7 @@ impl Water {
     ///
     /// # Panics
     /// If `casscf_fock.json` or an array it names cannot be read.
-    pub fn load() -> Water {
+    pub fn load() -> Self {
         let doc: serde_json::Value = serde_json::from_str(
             &std::fs::read_to_string(super::data_dir().join("casscf_fock.json"))
                 .expect("casscf_fock.json"),
@@ -179,7 +179,7 @@ impl Water {
         );
         let v0 = n_core + n_act;
         mix(&mut c, n_ao, v0, &rotation(MIXED_SEEDS[1], n_virt), n_virt);
-        Water {
+        Self {
             molecule: Molecule::new(atoms, 0, 1),
             n_mo,
             n_core,
@@ -451,7 +451,7 @@ pub fn host_b_mo(dims: &EriDims, basis: &BasisSet, b: &[f64], c: &[f64], m: usiz
         reason = "test code: an AO index is not negative"
     )]
     pair_columns(dims, basis, |col, mu, nu, _| {
-        pair[col] = (mu as usize, nu as usize)
+        pair[col] = (mu as usize, nu as usize);
     });
     let mut bmo = vec![0.0; q * m * m];
     let mut square = vec![0.0; n * n];
@@ -686,7 +686,7 @@ impl Cas {
         s: &Shared<E>,
         budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
-    ) -> Result<Cas> {
+    ) -> Result<Self> {
         let w = &s.water;
         let (n, m, a, nc, q) = (s.dims.n_ao, w.n_mo, w.n_act, w.n_core, s.dims.n_aux);
         let (dim, count) = (s.dim(), s.count());
@@ -719,7 +719,7 @@ impl Cas {
         .max()
         .unwrap_or(1);
         let dev = |len: usize| budget.device(0, len.max(1));
-        Ok(Cas {
+        Ok(Self {
             c: dev(n * m),
             h: dev(n * n),
             h_mo: dev(m * m),
@@ -1156,7 +1156,7 @@ impl Sa {
         budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
         weights: &[f64],
-    ) -> Result<Sa> {
+    ) -> Result<Self> {
         let w = &s.water;
         let (n, m, a, nc, q) = (s.dims.n_ao, w.n_mo, w.n_act, w.n_core, s.dims.n_aux);
         let (dim, count, nr) = (s.dim(), s.count(), weights.len());
@@ -1196,7 +1196,7 @@ impl Sa {
         .max()
         .unwrap_or(1);
         let dev = |len: usize| budget.device(0, len.max(1));
-        Ok(Sa {
+        Ok(Self {
             weights: weights.to_vec(),
             conv_tol_grad: SA_CONV_TOL_GRAD,
             dynamic: None,
@@ -1231,7 +1231,7 @@ impl Sa {
     /// The point taken at the SA solve's gradient tolerance `tolerance`
     /// in place of [`SA_CONV_TOL_GRAD`].
     #[must_use]
-    pub fn converged_to(mut self, tolerance: f64) -> Sa {
+    pub fn converged_to(mut self, tolerance: f64) -> Self {
         self.conv_tol_grad = tolerance;
         self
     }
@@ -1243,7 +1243,7 @@ impl Sa {
     /// solve's own, the last iteration's, are within 1e-8 of; everything
     /// after the solve is taken at them.
     #[must_use]
-    pub fn dynamic(mut self, dynamic: DynamicWeights) -> Sa {
+    pub fn dynamic(mut self, dynamic: DynamicWeights) -> Self {
         self.dynamic = Some(dynamic);
         self
     }
@@ -1252,7 +1252,7 @@ impl Sa {
     /// CI solver's own guesses, in place of the committed point: the full
     /// solve, a hundred-odd macro iterations at the equal-weight SA3.
     #[must_use]
-    pub fn full_solve(mut self) -> Sa {
+    pub fn full_solve(mut self) -> Self {
         self.from_one_root = true;
         self
     }
@@ -1260,7 +1260,7 @@ impl Sa {
     /// The solve started from `c` (`n_ao × n_mo`, the tree's AO order)
     /// and the CI solver's own guesses, in place of the committed point.
     #[must_use]
-    pub fn started_at(mut self, c: Vec<f64>) -> Sa {
+    pub fn started_at(mut self, c: Vec<f64>) -> Self {
         self.start = Some(c);
         self
     }
@@ -1274,7 +1274,7 @@ impl Sa {
     /// active orbital's sign is carried into the roots and the RDMs, so
     /// the point is the solve's.
     #[must_use]
-    pub fn gauged(mut self, seeds: [u64; 2]) -> Sa {
+    pub fn gauged(mut self, seeds: [u64; 2]) -> Self {
         self.gauge = Some(seeds);
         self
     }

@@ -130,7 +130,7 @@ pub struct System {
 impl System {
     /// `casscf_df.json`'s case `name` from its start in
     /// `casscf_start.json`, already in the space's order.
-    pub fn start(name: &str) -> System {
+    pub fn start(name: &str) -> Self {
         let (atoms, basis) = case_atoms(name);
         let start = &json("casscf_start.json")["cases"][name];
         let size = |key: &str| start[key].as_u64().expect("a size") as usize;
@@ -141,7 +141,7 @@ impl System {
         let c = fb_io::npy::read_npy(&data().join(start["c"].as_str().expect("a file")))
             .expect("the start")
             .data;
-        System {
+        Self {
             name: format!("start_{name}"),
             active: Vec::new(),
             full_solve: false,
@@ -157,16 +157,15 @@ impl System {
     /// `scf.json`'s row `row` with the frontier space of `n_act`
     /// orbitals and `nelecas` electrons: the core the lowest. Its
     /// geometry is the row's `.xyz`, or its `casscf_df.json` case's.
-    pub fn scf(row: &str, (n_act, nelecas): (usize, usize)) -> System {
+    pub fn scf(row: &str, (n_act, nelecas): (usize, usize)) -> Self {
         let r = &json("scf.json")["rows"][row];
         let int = |key: &str| r[key].as_i64().expect("an integer");
         let (charge, multiplicity) = (int("charge") as i32, int("multiplicity") as i32);
-        let molecule = match r["xyz"].as_str() {
-            Some(xyz) => fb_io::xyz::read_xyz(&data().join(xyz), charge, multiplicity).unwrap(),
-            None => {
-                let (atoms, _) = case_atoms(r["case"].as_str().expect("a geometry"));
-                Molecule::new(atoms, charge, multiplicity)
-            }
+        let molecule = if let Some(xyz) = r["xyz"].as_str() {
+            fb_io::xyz::read_xyz(&data().join(xyz), charge, multiplicity).unwrap()
+        } else {
+            let (atoms, _) = case_atoms(r["case"].as_str().expect("a geometry"));
+            Molecule::new(atoms, charge, multiplicity)
         };
         let n = int("nao") as usize;
         let mut c = vec![0.0; n * n];
@@ -176,7 +175,7 @@ impl System {
         });
         let (na, nb) = (int("n_alpha") as usize, int("n_beta") as usize);
         let n_core = (na + nb - nelecas) / 2;
-        System {
+        Self {
             name: format!("scf_{row}"),
             active: Vec::new(),
             full_solve: false,
@@ -194,7 +193,7 @@ impl System {
     /// lowest `n_core` of the rest, then `active` in its order, then the
     /// rest, as the `[casscf]` step orders its start.
     #[must_use]
-    pub fn active(mut self, active: &[usize]) -> System {
+    pub fn active(mut self, active: &[usize]) -> Self {
         assert_eq!(active.len(), self.n_act, "one index an active orbital");
         let n = self.c.len().isqrt();
         let rest = (0..n).filter(|i| !active.contains(i));
@@ -212,7 +211,7 @@ impl System {
     /// CI solver's own guesses, in place of its committed point: the full
     /// solve.
     #[must_use]
-    pub fn full_solve(mut self) -> System {
+    pub fn full_solve(mut self) -> Self {
         self.full_solve = true;
         self
     }

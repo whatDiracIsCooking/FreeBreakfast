@@ -26,7 +26,7 @@ use crate::flow::{
 /// The allocation record: every body the wrapper calls in this binary is
 /// watched, and each execute's heap growth measured.
 #[global_allocator]
-static RECORD: crate::budget::AllocationRecord = crate::budget::AllocationRecord;
+static RECORD: AllocationRecord = AllocationRecord;
 
 const MIB: u64 = 1 << 20;
 const N: usize = 5;
@@ -110,8 +110,8 @@ struct TestBus {
 }
 
 impl Bus for TestBus {
-    type Shared = TestBus;
-    fn shared(&self) -> &TestBus {
+    type Shared = Self;
+    fn shared(&self) -> &Self {
         self
     }
     fn ledger(&self) -> &Ledger {
@@ -176,7 +176,7 @@ fn run_of(i: usize, out: &mut Out, bus: &TestBus, held: &Held<'_>, scratch: &Lea
     // time to stomp on it, and look again.
     let value = (i + 1) as f64;
     bytes.fill(value);
-    std::thread::sleep(std::time::Duration::from_millis(2));
+    std::thread::sleep(Duration::from_millis(2));
     let intact = bytes.iter().all(|&x| x == value);
     out.device.host().expect("host-backed").fill(value);
     out.runs += 1;
@@ -562,7 +562,7 @@ fn the_planner_folds_each_producers_requests_into_its_budget() {
     assert_eq!(plan.request(A), folded);
     let requested = locked(&test_bus.requested).clone();
     // Once a fold: the budget's and `Plan::request`'s.
-    let whole = ("a", folded.clone());
+    let whole = ("a", folded);
     assert_eq!(
         requested,
         [whole.clone(), whole],
@@ -820,8 +820,8 @@ struct Pair {
 }
 
 impl Bus for Pair {
-    type Shared = Pair;
-    fn shared(&self) -> &Pair {
+    type Shared = Self;
+    fn shared(&self) -> &Self {
         self
     }
     fn ledger(&self) -> &Ledger {
@@ -856,9 +856,9 @@ impl<const I: usize> Step<Pair> for OnGpu0<I> {
         _: &StepStreams,
         _: &Lease<'_>,
     ) -> Status {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(1);
+        let deadline = std::time::Instant::now() + Duration::from_secs(1);
         while view.shared().locks.contended_takes() == 0 && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(1));
+            std::thread::sleep(Duration::from_millis(1));
         }
         Ok(())
     }
@@ -1120,7 +1120,7 @@ fn a_steps_scopes_nest_accumulate_and_carry_across_a_fan_out() {
         }
         // The top-level rows of the step's own thread sum to no more than
         // its body's time.
-        let top: std::time::Duration = rows
+        let top: Duration = rows
             .iter()
             .filter(|r| r.parent.is_none() && r.gpu.is_none())
             .map(|r| r.total)
@@ -1143,8 +1143,8 @@ struct Calls {
 }
 
 impl Bus for Calls {
-    type Shared = Calls;
-    fn shared(&self) -> &Calls {
+    type Shared = Self;
+    fn shared(&self) -> &Self {
         self
     }
     fn ledger(&self) -> &Ledger {
@@ -1223,7 +1223,7 @@ impl Step<Calls> for Called {
         let held = view.shared().locks.managers[0].try_lock().is_err();
         locked(out).push(if held { "write" } else { "write, released" });
         let _carved = scratch.device(0, span(0).1);
-        std::thread::sleep(std::time::Duration::from_millis(1));
+        std::thread::sleep(Duration::from_millis(1));
         Ok(())
     }
 }
@@ -1276,7 +1276,7 @@ fn the_wrapper_loads_or_computes_then_writes_before_the_sync() {
             continue;
         }
         let time = &times.unwrap()[0];
-        assert_eq!(time.write > std::time::Duration::ZERO, writes, "{case}");
+        assert_eq!(time.write > Duration::ZERO, writes, "{case}");
     }
 }
 
@@ -1285,9 +1285,7 @@ fn a_fan_outs_panic_reaches_its_caller_once_every_thread_has_finished() {
     let finished = AtomicBool::new(false);
     let panic = std::panic::catch_unwind(AssertUnwindSafe(|| {
         crate::flow::fan_out(vec![0, 1], |i| {
-            if i == 0 {
-                panic!("gpu 0 panics");
-            }
+            assert!(i != 0, "gpu 0 panics");
             std::thread::sleep(Duration::from_millis(50));
             finished.store(true, Ordering::SeqCst);
             Ok(())

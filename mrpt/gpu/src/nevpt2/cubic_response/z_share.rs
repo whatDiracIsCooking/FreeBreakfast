@@ -47,7 +47,9 @@ use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
-use fb_core_gpu::device::{DeviceSlice, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, HostSlice, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
@@ -159,7 +161,7 @@ pub fn z_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         .scratch_len(CiLayout::Full)
         .max(rdm::scratch_len(a, l));
     let need = 3 * k * size + 2 * count + 8 * l + a * a + work;
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     let host_need = sigma.staging_len().max(size);
     if scratch.len() < need || room < host_need {
         return Err(Error::config(format!(

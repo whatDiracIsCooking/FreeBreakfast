@@ -323,8 +323,8 @@ impl Spans {
         n_atom: usize,
         orbitals: (usize, usize, usize),
         most: usize,
-    ) -> Spans {
-        Spans::past((0, 0), dims, n_atom, orbitals, most)
+    ) -> Self {
+        Self::past((0, 0), dims, n_atom, orbitals, most)
     }
 
     /// [`Self::new`]'s layout past the `(device, pinned)` bytes `past` of
@@ -341,7 +341,7 @@ impl Spans {
         n_atom: usize,
         (n_mo, n_core, n_act): (usize, usize, usize),
         most: usize,
-    ) -> Spans {
+    ) -> Self {
         let (n, q) = (dims.n_ao, dims.n_aux);
         let (m, nc, a) = (n_mo, n_core, n_act);
         let o = nc + a;
@@ -352,7 +352,7 @@ impl Spans {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(records.0);
         let _: Span<u8> = pinned.span(records.1);
-        let mut spans = Spans {
+        let mut spans = Self {
             shape: Shape {
                 n,
                 m,
@@ -409,7 +409,7 @@ impl Spans {
     /// take the tenants of [`Spans::new`] that hold `C_act γ̄`, γ̄ and Γ̄
     /// once those are spent. [`Tenants::build`] is the same in either.
     #[must_use]
-    pub fn with_rotation(mut self) -> Spans {
+    pub fn with_rotation(mut self) -> Self {
         let Shape {
             n,
             m,

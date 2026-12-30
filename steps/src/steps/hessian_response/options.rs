@@ -134,7 +134,7 @@ pub struct HessianResponseTable {
 
 impl Default for HessianResponseTable {
     fn default() -> Self {
-        HessianResponseTable {
+        Self {
             tolerance: None,
             max_iterations: 100,
             explicit_orbital_hessian: None,

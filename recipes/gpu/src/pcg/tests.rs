@@ -228,7 +228,7 @@ impl Step<Run> for Probe {
                 pcg.carve(scratch)
                     .solve_grouped(
                         held,
-                        Probe::NAME,
+                        Self::NAME,
                         (&out.b, &out.diagonal, &of),
                         &mut out.x,
                         (TOL, case.max_iterations),
@@ -284,7 +284,7 @@ impl Step<Run> for Probe {
         }
         out.result = Some(pcg.carve(scratch).solve(
             held,
-            Probe::NAME,
+            Self::NAME,
             (&out.b, &out.diagonal),
             &mut out.x,
             (TOL, case.max_iterations, !case.fp32.is_empty()),

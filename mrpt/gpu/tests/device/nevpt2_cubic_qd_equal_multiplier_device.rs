@@ -190,7 +190,7 @@ fn the_qd_equal_terms_hold_their_guard() {
 /// within its bar (the module's "The path is the CP path"); the worst
 /// over its bar.
 fn stationary(
-    g: &[common::nevpt2_cubic::multiplier::Constraint; 2],
+    g: &[nevpt2_cubic::multiplier::Constraint; 2],
     multipliers: (&Multipliers<'_>, &Multipliers<'_>),
     scale: f64,
     (t, a): (&str, usize),
@@ -224,7 +224,7 @@ fn stationary(
 
 /// The rows at the point against L's terms (`qd_unequal_multiplier`'s
 /// "The rows at the point").
-fn the_rows_are_the_terms(p: &Point, qd: &Qd, g: &common::nevpt2_cubic::multiplier::Constraint) {
+fn the_rows_are_the_terms(p: &Point, qd: &Qd, g: &nevpt2_cubic::multiplier::Constraint) {
     let own = qd_multiplier::own(p, qd);
     let [cas, f] = g.shares(&as_multipliers(&own));
     let want = [qd.terms[3] + qd.terms[4] + qd.terms[5], qd.terms[6]];

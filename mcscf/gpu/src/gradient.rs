@@ -472,7 +472,7 @@ impl Spans {
     /// The layout for `n_atom` atoms and `n_mo` orbitals of which `n_act`
     /// active, over the manager of `dims`.
     #[must_use]
-    pub fn new(dims: &EriDims, n_atom: usize, (n_mo, n_act): (usize, usize)) -> Spans {
+    pub fn new(dims: &EriDims, n_atom: usize, (n_mo, n_act): (usize, usize)) -> Self {
         let (n, q) = (dims.n_ao, dims.n_aux);
         let manager = EriManager::three_center_scratch(
             dims,
@@ -490,7 +490,7 @@ impl Spans {
         let gamma = device.span(n_act * n_act);
         let h_gamma = pinned.span(n_act * n_act);
         let h_vectors = pinned.span(3 * q);
-        Spans {
+        Self {
             shape: (n, n_mo, n_act, q),
             manager,
             gpu0: (device.bytes(), pinned.bytes()),
@@ -518,7 +518,7 @@ impl Spans {
         (n_mo, n_core, n_act): (usize, usize, usize),
         (n_roots, dim): (usize, usize),
         k: usize,
-    ) -> Spans {
+    ) -> Self {
         let (n, q) = (dims.n_ao, dims.n_aux);
         let (m, a, o, k) = (n_mo, n_act, n_core + n_act, k.max(1));
         let fit = EriManager::fit_scratch(dims, (0, 0));
@@ -576,7 +576,7 @@ impl Spans {
         };
         let h_gamma = pinned.span(0);
         let h_vectors = pinned.span(0);
-        Spans {
+        Self {
             shape: (n, n_mo, n_act, q),
             manager,
             gpu0: (device.bytes(), pinned.bytes()),

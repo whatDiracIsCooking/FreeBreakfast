@@ -411,7 +411,7 @@ pub fn attributes(code: &str) -> Vec<Attr> {
         }
         let end = closing(code, open + 1).map_or(b.len(), |k| k + 1);
         let first = (open + 1..end).find(|&j| !b[j].is_ascii_whitespace());
-        let name = first.map_or("", |j| word_at(b, j)).to_string();
+        let name = first.map_or("", |j| word_at(b, j)).to_owned();
         out.push(Attr {
             line: line_of(code, i),
             start: i,

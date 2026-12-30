@@ -322,14 +322,17 @@ target_compile_options(fb_integrals_kernels PRIVATE -fgpu-rdc)
 set_target_properties(fb_integrals_kernels PROPERTIES CUDA_SEPARABLE_COMPILATION OFF)
 target_link_options(fb_integrals_kernels PRIVATE LINKER:--no-undefined)
 ";
-    assert!(device_links("CMakeLists.txt", whole, true).is_empty());
-    assert!(
+    assert_eq!(
+        device_links("CMakeLists.txt", whole, true),
+        [] as [String; 0]
+    );
+    assert_eq!(
         device_links(
             "integrals/kernels/CMakeLists.txt",
             "add_library(x)\n",
             false
-        )
-        .is_empty()
+        ),
+        [] as [String; 0]
     );
 }
 
@@ -347,11 +350,11 @@ target_include_directories(fb_integrals_kernels PRIVATE ../../recipes/kernels)
     assert_eq!(failures.len(), 2, "{failures:#?}");
     assert!(failures[0].contains("names fb_recipes_kernels"));
     assert!(failures[1].contains("../../recipes/kernels"));
-    assert!(
+    assert_eq!(
         cross_links(
             "integrals",
             "add_library(fb_integrals_kernels SHARED abi.cu)\n"
-        )
-        .is_empty()
+        ),
+        [] as [String; 0]
     );
 }

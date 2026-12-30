@@ -1711,7 +1711,7 @@ pub(crate) fn quadratic(
     let (mut laid, mut work) = split_at_mut(&mut rest, if plan.permute_y { t * v } else { 0 });
     gpu.stream().zero(&mut z)?;
     let pair = [x, plan.m.map_or(x, |k| operands[k])];
-    let xm = &pair[..1 + usize::from(plan.m.is_some())];
+    let xm = &pair[..=usize::from(plan.m.is_some())];
     einsum(gpu, &plan.xm, xm, None, 1.0, (&mut z, &plan.tv), &mut work)?;
     if plan.permute_y {
         gpu.stream().zero(&mut laid)?;
@@ -1782,7 +1782,7 @@ struct Quadratic {
 }
 
 impl Quadratic {
-    fn new(spec: &str, dims: &[&[usize]]) -> Result<Quadratic> {
+    fn new(spec: &str, dims: &[&[usize]]) -> Result<Self> {
         let fail = |why: &str| Error::config(format!("nevpt2 {spec}: {why}"));
         let (ins, t) = terms(spec)?;
         if ins.len() != dims.len() || ins.iter().zip(dims).any(|(l, d)| l.len() != d.len()) {
@@ -1830,7 +1830,7 @@ impl Quadratic {
         let yy = format!("{}->{tv}", s(yl));
         let permute_y = *yl != tv_letters;
         let x_dims = [dims[xy[0]], m.map_or(dims[xy[0]], |k| dims[k])];
-        let x_dims = &x_dims[..1 + usize::from(m.is_some())];
+        let x_dims = &x_dims[..=usize::from(m.is_some())];
         let mut work = einsum_scratch(&xm, x_dims, &tv_dims)?;
         if permute_y {
             work = work.max(einsum_scratch(&yy, &[dims[xy[1]]], &tv_dims)?);
@@ -1840,7 +1840,7 @@ impl Quadratic {
             i32::try_from(nv)
                 .map_err(|_| fail("its inner extent is past the BLAS's 32-bit dispatch"))?,
         );
-        Ok(Quadratic {
+        Ok(Self {
             xy,
             m,
             xm,

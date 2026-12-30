@@ -48,16 +48,16 @@ impl Bodies {
     /// The body's host work, doubles.
     pub(super) fn host_work(&self) -> usize {
         match self {
-            Bodies::One(spans, _) => spans.host_work(),
-            Bodies::Qd(spans, _) => spans.host_work(),
+            Self::One(spans, _) => spans.host_work(),
+            Self::Qd(spans, _) => spans.host_work(),
         }
     }
 
     /// The parts' bytes on every other GPU, device and pinned.
     pub(super) fn others(&self) -> (usize, usize) {
         match self {
-            Bodies::One(_, body) => body.others(),
-            Bodies::Qd(_, body) => body.others(),
+            Self::One(_, body) => body.others(),
+            Self::Qd(_, body) => body.others(),
         }
     }
 }

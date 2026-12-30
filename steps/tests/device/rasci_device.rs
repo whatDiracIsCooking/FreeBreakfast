@@ -60,7 +60,7 @@ fn the_rasci_gives_the_references_roots_and_its_files_round_trip() {
         ran.spin_squares()
     );
     assert!(miss <= ROOT_BAR, "max |dE| = {miss:e} over {ROOT_BAR:e}");
-    assert_eq!(ran.ras().map(|s| s.ras()), Some([2, 2, 2]));
+    assert_eq!(ran.ras().map(fb_mcscf::ras::Spec::ras), Some([2, 2, 2]));
     assert_eq!(ran.energies(), loaded.energies());
     assert_eq!(ran.spin_squares(), loaded.spin_squares());
     assert_eq!(ran.rdm1(), loaded.rdm1());

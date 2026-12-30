@@ -281,7 +281,7 @@ pub(crate) struct Case {
 
 impl Case {
     /// The case under `dir`.
-    pub(crate) fn load(budget: &Budget<'_>, gpu: &GpuResources, dir: &Path) -> Case {
+    pub(crate) fn load(budget: &Budget<'_>, gpu: &GpuResources, dir: &Path) -> Self {
         let stream = gpu.stream();
         let (aa_shape, aa) = block(dir, "B_aa");
         let (_, ca) = block(dir, "B_ca");
@@ -322,7 +322,7 @@ impl Case {
                 ["dm1", "dm2", "dm3", "f3ca", "f3ac"].map(|k| device(&pair, k))
             })
             .collect();
-        Case {
+        Self {
             n,
             counts,
             blocks,
@@ -691,7 +691,7 @@ fn a_malformed_pair_set_is_an_invalid_config_error() {
     let pair = case.pairs(|i, j| i != j);
     refused(&pair, &kets[..1], "the diagonal omitted with one ket");
     refused(&every, &kets, "kets beside the diagonal");
-    let mut short = kets.clone();
+    let mut short = kets;
     short[1].classes[0].amplitudes.pop();
     refused(&pair, &short, "a ket short of its class's perturbers");
 }
@@ -1586,7 +1586,7 @@ fn every_state_reaches_the_richardson_values(name: &str, row: &str, active: Opti
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn h6_sa2_states_are_the_richardson_values() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

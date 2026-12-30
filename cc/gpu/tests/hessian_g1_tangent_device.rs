@@ -205,9 +205,9 @@ struct Case {
 }
 
 impl Case {
-    fn seeded() -> Case {
+    fn seeded() -> Self {
         let (q, _, o, v) = DIMS;
-        Case {
+        Self {
             t1: seeded(o * v, 101, 0.1),
             t2: pairs(103),
             l1: seeded(o * v, 107, 0.5),
@@ -220,8 +220,8 @@ impl Case {
     }
 
     /// The case at `t + s (t1ˣ, t2ˣ)`, along the same direction.
-    fn moved(&self, s: f64) -> Case {
-        Case {
+    fn moved(&self, s: f64) -> Self {
+        Self {
             t1: axpy(&self.t1, s, &self.t1_x),
             t2: axpy(&self.t2, s, &self.t2_x),
             ..self.clone()
@@ -229,8 +229,8 @@ impl Case {
     }
 
     /// The case along t2ˣ alone.
-    fn t2_only(&self) -> Case {
-        Case {
+    fn t2_only(&self) -> Self {
+        Self {
             t1_x: vec![0.0; self.t1.len()],
             ..self.clone()
         }

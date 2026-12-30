@@ -56,7 +56,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
         ctx: &Context<'a>,
         (gpus, zero): (Vec<OnGpu<'l>>, Gpu0<'l>),
         work: &'a mut Work,
-    ) -> Sigma<'a, 'l> {
+    ) -> Self {
         Sigma {
             cut: ctx.cut,
             p: ctx.phases,
@@ -133,7 +133,9 @@ impl<'a, 'l> Sigma<'a, 'l> {
             on.h_dress = Some(back);
             Ok(())
         })?;
-        let Dressed { shares, vv, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
+        let Dressed { shares, vv, .. } = dressed
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if p.held && !in_place {
             let vv: &[f64] = vv;
             let items: Vec<_> = (held.all_gpus().into_iter())
@@ -299,8 +301,8 @@ impl<'a, 'l> Sigma<'a, 'l> {
             let mut s = part_mut(&mut on.phases, 0, p.ladder.device_len());
             let staging = home(&mut on.h_ladder)?;
             let x = (&on.r2, &on.t2);
-            on.h_ladder = Some(match to {
-                Some(mut sigma) => (p.ladder).run_sigma_share_into(
+            on.h_ladder = Some(if let Some(mut sigma) = to {
+                (p.ladder).run_sigma_share_into(
                     (k, n),
                     gpu,
                     ring,
@@ -309,22 +311,21 @@ impl<'a, 'l> Sigma<'a, 'l> {
                     x,
                     &mut s,
                     &mut sigma,
-                )?,
-                None => {
-                    let (staging, landing) = (p.ladder).run_sigma_share(
-                        (k, n),
-                        gpu,
-                        ring,
-                        staging,
-                        home(&mut on.h_landing)?,
-                        slabs,
-                        x,
-                        &mut s,
-                        &mut tasks,
-                    )?;
-                    on.h_landing = Some(landing);
-                    staging
-                }
+                )?
+            } else {
+                let (staging, landing) = (p.ladder).run_sigma_share(
+                    (k, n),
+                    gpu,
+                    ring,
+                    staging,
+                    home(&mut on.h_landing)?,
+                    slabs,
+                    x,
+                    &mut s,
+                    &mut tasks,
+                )?;
+                on.h_landing = Some(landing);
+                staging
             });
             stage.end([gpu.stream(), ring.stream()])?;
             let stage = scope!("right");
@@ -463,7 +464,9 @@ impl<'a, 'l> Sigma<'a, 'l> {
             on.h_dress = Some(back);
             Ok(())
         })?;
-        let Dressed { shares, vv, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
+        let Dressed { shares, vv, .. } = dressed
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if on_device && !in_place {
             let vv_x: &[f64] = vv;
             let items: Vec<_> = (held.all_gpus().into_iter())
@@ -566,7 +569,9 @@ impl<'a, 'l> Sigma<'a, 'l> {
             on.h_xi = Some(back);
             Ok(())
         })?;
-        let Dressed { shares, vv, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
+        let Dressed { shares, vv, .. } = dressed
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if p.held && !in_place {
             let vv_x: &[f64] = vv;
             let items: Vec<_> = (held.all_gpus().into_iter())

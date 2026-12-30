@@ -105,14 +105,14 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn new(l_max: usize) -> Scratch {
+    fn new(l_max: usize) -> Self {
         let (side, d, ncart, nsph) = (
             l_max + 1,
             2 * l_max + 1,
             (l_max + 1) * (l_max + 2) / 2,
             2 * l_max + 1,
         );
-        Scratch {
+        Self {
             pairs: Vec::new(),
             e: Vec::new(),
             g: vec![[0.0; 2]; 3 * side * side],

@@ -129,7 +129,7 @@ struct AtT {
 }
 
 impl AtT {
-    fn new() -> AtT {
+    fn new() -> Self {
         let (q, o, v) = DIMS;
         let ov = Seeded::splitmix64(11).uniform(o * v * q);
         let mut g = vec![0.0; o * o * v * v];
@@ -144,7 +144,7 @@ impl AtT {
                 }
             }
         }
-        AtT {
+        Self {
             t2: symmetric(5),
             blocks: [
                 Seeded::splitmix64(13).uniform(o * o * q),
@@ -163,9 +163,9 @@ impl AtT {
     }
 
     /// Every operand but `B_ov` and `(ia|jb)` times `s`.
-    fn scaled(&self, s: f64) -> AtT {
+    fn scaled(&self, s: f64) -> Self {
         let times = |x: &Vec<f64>| x.iter().map(|y| s * y).collect::<Vec<_>>();
-        AtT {
+        Self {
             t2: times(&self.t2),
             blocks: self.blocks.each_ref().map(times),
             fock: self.fock.each_ref().map(times),

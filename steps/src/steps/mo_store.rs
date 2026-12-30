@@ -861,7 +861,7 @@ mod tests {
     fn forced_batches_and_two_gpus_give_the_host_transform() {
         let (probe, _) = plan(config("h2o.xyz", "", ""), Backing::Dry, false);
         let shared = probe.bus().shared();
-        let least = crate::steps::eri::EriStep::least_mem_per_gpu(&shared.dims, 2)
+        let least = EriStep::least_mem_per_gpu(&shared.dims, 2)
             .max(EriManager::mo_store_least(&shared.dims.eri, (5, 19)).0 as u64);
         let forced = run(config("h2o.xyz", &format!("mem_per_gpu = {least}\n"), ""));
         let two = run(config("h2o.xyz", "", "devices = [0, 0]\n"));

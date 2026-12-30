@@ -242,7 +242,7 @@ fn the_gradients_chain_takes_the_energy_from_mp2_density() {
     let written = |gradient: bool, name: &str| {
         let mut config = common::loaded("h2o_skew_ccpvdz", "[mp2]\n");
         if gradient {
-            if !config.written::<fb_steps::Mp2Step>() {
+            if !config.written::<Mp2Step>() {
                 config.set_table("mp2", "").unwrap();
             }
             config.set_table("gradient", "").unwrap();

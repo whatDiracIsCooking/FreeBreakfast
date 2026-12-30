@@ -121,7 +121,7 @@ impl Spans {
         (f, sigma, roots): (&Functional, &SigmaSpans, usize),
         n: usize,
         lines: usize,
-    ) -> Spans {
+    ) -> Self {
         let (m, q, act) = (f.n_mo(), f.counts.aux, f.counts.act);
         let (m2, qm2) = (m * m, q * m * m);
         let ny = roots * sigma.dim(CiLayout::Full);
@@ -146,7 +146,7 @@ impl Spans {
         ]
         .into_iter()
         .fold(0, usize::max);
-        Spans {
+        Self {
             skeleton: adjoint_xy::Spans::new(dims, n_atom, m, 1),
             scratch: device.span(device_len),
             chunk: device.span(lines.max(1) * line_len(f, ny, n)),

@@ -36,8 +36,8 @@ impl Spans {
         device: &mut Layout,
         pinned: &mut Layout,
         (count, roots, dim): (usize, usize, usize),
-    ) -> Spans {
-        Spans {
+    ) -> Self {
+        Self {
             solve: coupled::Spans::new(device, pinned, (count, roots, dim), 1),
             h0: device.span(dim),
             h_h0: pinned.span(dim),

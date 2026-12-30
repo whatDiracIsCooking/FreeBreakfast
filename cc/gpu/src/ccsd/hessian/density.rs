@@ -105,10 +105,10 @@ impl Tangent {
         n_act: usize,
         n_vir: usize,
         device_bytes: usize,
-    ) -> Result<Tangent> {
-        let least = Tangent::least_bytes(n_aux, n_frz, n_act, n_vir);
+    ) -> Result<Self> {
+        let least = Self::least_bytes(n_aux, n_frz, n_act, n_vir);
         match DensityPhase::tangent_cut(n_aux, n_frz, n_act, n_vir, device_bytes) {
-            Some(phase) if device_bytes >= least => Ok(Tangent { phase }),
+            Some(phase) if device_bytes >= least => Ok(Self { phase }),
             _ => Err(Error::config(format!(
                 "the CCSD first-order density phase's grant is {device_bytes} bytes, under the {least} it runs at"
             ))),

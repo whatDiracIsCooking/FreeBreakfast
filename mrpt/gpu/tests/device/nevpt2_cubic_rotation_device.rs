@@ -135,7 +135,7 @@ struct Model {
 }
 
 impl Model {
-    fn new(roots: usize) -> Model {
+    fn new(roots: usize) -> Self {
         let (m, q) = (functional().n_mo(), COUNTS.aux);
         let (m2, bq) = (m * m, q * m * m);
         let s = TAKEN.seed * 100;
@@ -165,7 +165,7 @@ impl Model {
         };
         let same = |x: Vec<f64>| x;
         let [d0, d1] = TAKEN.directions;
-        Model {
+        Self {
             roots,
             h: sym_h(seeded(s, m2)),
             b: sym_b(seeded(s + 1, bq)).iter().map(|x| 0.5 * x).collect(),

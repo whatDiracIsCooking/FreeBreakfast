@@ -238,7 +238,7 @@ struct Host {
 
 impl Host {
     /// The shared arrays from `dir`, the state's RDMs from `rdms`.
-    fn load(dir: &Path, rdms: &Path) -> Host {
+    fn load(dir: &Path, rdms: &Path) -> Self {
         let (aa_shape, aa) = block(dir, "B_aa");
         let (_, ca) = block(dir, "B_ca");
         let (_, va) = block(dir, "B_va");
@@ -252,7 +252,7 @@ impl Host {
         let vc = permuted(&cv, &[counts.core, counts.virt, counts.aux], &[1, 0, 2]);
         let rdm3 =
             golden(rdms, "dm3").map(|(_, dm3)| [dm3, must(rdms, "f3ca").1, must(rdms, "f3ac").1]);
-        Host {
+        Self {
             counts,
             blocks: [aa, ca, va, cv, vc],
             arrays: [
@@ -273,7 +273,7 @@ impl Host {
     /// Every array with an active index rotated by the orthogonal `u`,
     /// `n_act × n_act` row-major: each active index `p` of a tensor taken
     /// to `Σ_q u[q, p] T[.., q, ..]`.
-    fn rotated(&self, u: &[f64]) -> Host {
+    fn rotated(&self, u: &[f64]) -> Self {
         let c = &self.counts;
         let (n, aux) = (c.act, c.aux);
         let rot = |t: &[f64], dims: &[usize], axes: &[usize]| {
@@ -283,7 +283,7 @@ impl Host {
         let [aa, ca, va, cv, vc] = &self.blocks;
         let [h1e, h2e, sr, si, sir, dm1, dm2] = &self.arrays;
         let all = [n; 6];
-        Host {
+        Self {
             counts: *c,
             blocks: [
                 rot(aa, &[n, n, aux], &[0, 1]),
@@ -311,7 +311,7 @@ impl Host {
     }
 
     /// The state with every RDM zero.
-    fn zeroed(&self) -> Host {
+    fn zeroed(&self) -> Self {
         let mut out = self.clone();
         for a in &mut out.arrays[5..] {
             a.fill(0.0);
@@ -367,7 +367,7 @@ struct State {
 impl State {
     /// `host` on GPU 0, dm3, f3ca and f3ac by `rdm3` from the case at
     /// `dir` where `host` carries none.
-    fn upload(budget: &Budget<'_>, gpu: &GpuResources, dir: &Path, host: &Host) -> State {
+    fn upload(budget: &Budget<'_>, gpu: &GpuResources, dir: &Path, host: &Host) -> Self {
         let stream = gpu.stream();
         let counts = host.counts;
         let n = counts.act;
@@ -388,7 +388,7 @@ impl State {
             None => rdm3_of(budget, gpu, dir, n, nelecas(dir)),
         };
         let [h1e, h2e, sr, si, sir, dm1, dm2] = host.arrays.each_ref().map(up);
-        State {
+        Self {
             counts,
             blocks,
             arrays: [
@@ -409,8 +409,8 @@ impl State {
         }
     }
 
-    fn load(budget: &Budget<'_>, gpu: &GpuResources, dir: &Path, rdms: &Path) -> State {
-        State::upload(budget, gpu, dir, &Host::load(dir, rdms))
+    fn load(budget: &Budget<'_>, gpu: &GpuResources, dir: &Path, rdms: &Path) -> Self {
+        Self::upload(budget, gpu, dir, &Host::load(dir, rdms))
     }
 
     /// The state's inputs.

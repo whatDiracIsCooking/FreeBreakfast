@@ -65,7 +65,7 @@ impl DfGradient {
     /// AOs; with `lent`, no `C D̄`, which [`Self::run`] then forms in the
     /// buffer its caller lends.
     #[must_use]
-    pub fn new(dims: &EriDims, (n_atom, n): (usize, usize), lent: bool) -> DfGradient {
+    pub fn new(dims: &EriDims, (n_atom, n): (usize, usize), lent: bool) -> Self {
         let n2 = n * n;
         let manager = EriManager::three_center_scratch(
             dims,
@@ -80,7 +80,7 @@ impl DfGradient {
         let left = device.span(if lent { 0 } else { n2 });
         let d_rel = device.span(n2);
         let (h_d_bar, h_d_rel) = (pinned.span(n2), pinned.span(n2));
-        DfGradient {
+        Self {
             n,
             lent,
             device: device.bytes(),
@@ -214,12 +214,11 @@ impl DfGradient {
         }
         let mut d_bar = scratch.device(GPU0, self.d_bar);
         let mut own;
-        let mut left = match kept {
-            Some(kept) => part_mut(kept, 0, n2),
-            None => {
-                own = scratch.device(GPU0, self.left);
-                part_mut(&mut own, 0, n2)
-            }
+        let mut left = if let Some(kept) = kept {
+            part_mut(kept, 0, n2)
+        } else {
+            own = scratch.device(GPU0, self.left);
+            part_mut(&mut own, 0, n2)
         };
         let mut d_rel = scratch.device(GPU0, self.d_rel);
         {

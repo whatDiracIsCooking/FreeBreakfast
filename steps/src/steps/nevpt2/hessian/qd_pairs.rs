@@ -99,13 +99,13 @@ pub(super) struct At<'a> {
 ///
 /// # Errors
 /// [`qd_state`]'s.
-pub(super) fn product<'h, D: DeviceSliceMut<f64>>(
+pub(super) fn product<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     at: &At<'_>,
     sigma: &mut Sigma<'_>,
     (w, z, w_dot): (&[f64], Part<'_, f64>, Option<&[f64]>),
     tenants: (&mut QdCarve<'_>, &HeldPool),
-    (end, h_work, work): (&mut Option<PinnedScratch<'h, f64>>, &mut [f64], &mut D),
+    (end, h_work, work): (&mut Option<PinnedScratch<'_, f64>>, &mut [f64], &mut D),
 ) -> Result<QdTerms> {
     let (records, q, _) = at.q;
     let ((h_dot, b_dot, c_dot), _) = at.stacks;

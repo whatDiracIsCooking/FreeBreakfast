@@ -161,7 +161,7 @@ fn same_l_overlap(a: &Shell, b: &Shell) -> f64 {
 )]
 fn atom_block_matches_pyscf_atom_sph_average_rhf() {
     let atoms = REFERENCE["atoms"].as_array().unwrap();
-    assert!(!atoms.is_empty());
+    assert_ne!(atoms.as_slice(), [] as [Value; 0]);
     for reference in atoms {
         let basis_name = reference["basis"].as_str().unwrap();
         let z = reference["z"].as_i64().unwrap() as i32;
@@ -187,7 +187,7 @@ fn atom_block_matches_pyscf_atom_sph_average_rhf() {
             assert_eq!(blocks[l].len(), first[l].len(), "{label} l={l}");
             for j in 0..first[l].len() {
                 for i in 0..first[l].len() {
-                    for m in 0..2 * l + 1 {
+                    for m in 0..=(2 * l) {
                         expected[(first[l][i] + m) + (n * (first[l][j] + m))] =
                             blocks[l][i][j] / (norm[l][i] * norm[l][j]);
                     }

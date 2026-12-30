@@ -64,7 +64,7 @@ pub struct EriDims {
 impl EriDims {
     /// Count the dimensions of `basis` and `aux`, building no array.
     #[must_use]
-    pub fn count(basis: &BasisSet, aux: Option<&BasisSet>) -> EriDims {
+    pub fn count(basis: &BasisSet, aux: Option<&BasisSet>) -> Self {
         let classes = count_classes(basis);
         let mut aux_shells_of_l = Vec::new();
         for shell in aux.iter().flat_map(|a| a.shells()) {
@@ -81,7 +81,7 @@ impl EriDims {
         let prims =
             |b: &BasisSet| -> usize { b.shells().iter().map(|s| s.nprimitives() as usize).sum() };
         let n_shell = basis.nshells() as usize;
-        EriDims {
+        Self {
             n_ao: basis.nao_sphe() as usize,
             n_shell,
             n_prim: prims(basis),

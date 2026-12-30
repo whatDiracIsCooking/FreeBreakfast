@@ -245,8 +245,8 @@ impl K3Spans {
         orbitals: (usize, usize, usize),
         sets: &(StringSet, StringSet),
         most: usize,
-    ) -> Result<K3Spans> {
-        K3Spans::lay(layouts, (dims, n_atom), orbitals, sets, most, false)
+    ) -> Result<Self> {
+        Self::lay(layouts, (dims, n_atom), orbitals, sets, most, false)
     }
 
     /// [`Self::new`]'s layout with [`k3_averaged`]'s tenants (the type's
@@ -267,8 +267,8 @@ impl K3Spans {
         orbitals: (usize, usize, usize),
         sets: &(StringSet, StringSet),
         most: usize,
-    ) -> Result<K3Spans> {
-        K3Spans::lay(layouts, (dims, n_atom), orbitals, sets, most, true)
+    ) -> Result<Self> {
+        Self::lay(layouts, (dims, n_atom), orbitals, sets, most, true)
     }
 
     /// [`Self::new`]'s layout, and with `average` [`Self::averaged`]'s.
@@ -283,7 +283,7 @@ impl K3Spans {
         sets: &(StringSet, StringSet),
         most: usize,
         average: bool,
-    ) -> Result<K3Spans> {
+    ) -> Result<Self> {
         let (n, q, m, a) = (dims.n_ao, dims.n_aux, n_mo, n_act);
         let (o, n3) = (n_core + a, 3 * n_atom);
         let start = (device.bytes(), pinned.bytes());
@@ -319,7 +319,7 @@ impl K3Spans {
             (m, n_core, a),
             (1, most),
         );
-        let mut spans = K3Spans {
+        let mut spans = Self {
             shape: Shape {
                 n,
                 m,

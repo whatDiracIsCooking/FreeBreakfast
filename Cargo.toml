@@ -110,6 +110,9 @@ contracts = { path = "vendor/contracts" }
 # Every public item carries a doc comment (docs/documentation.md,
 # "Code: rustdoc"); -D warnings never reaches an allow-by-default lint.
 missing_docs = "deny"
+# The lints whose fix clippy writes itself, applied over the tree
+# (docs/style.md, "Lints whose fix is mechanical").
+unused_qualifications = "deny"
 
 [workspace.lints.clippy]
 # clippy.toml's list: spawning is core::flow's fan_out alone, and a step's
@@ -134,6 +137,24 @@ disallowed_macros = "deny"
 # nothing is a warning (docs/style.md, "An allowed lint's reason").
 allow_attributes = "deny"
 allow_attributes_without_reason = "deny"
+# The lints whose fix clippy writes itself, applied over the tree
+# (docs/style.md, "Lints whose fix is mechanical").
+assert_is_empty = "deny"
+cast_lossless = "deny"
+elidable_lifetime_names = "deny"
+explicit_iter_loop = "deny"
+if_not_else = "deny"
+implicit_clone = "deny"
+manual_assert = "deny"
+map_unwrap_or = "deny"
+range_plus_one = "deny"
+redundant_clone = "deny"
+redundant_closure_for_method_calls = "deny"
+semicolon_if_nothing_returned = "deny"
+single_match_else = "deny"
+str_to_string = "deny"
+unnecessary_struct_initialization = "deny"
+use_self = "deny"
 # A function over 100 lines says why it is one function, in an #[expect]
 # (docs/style.md, "A function's shape"); clippy.toml has the threshold.
 too_many_lines = "deny"

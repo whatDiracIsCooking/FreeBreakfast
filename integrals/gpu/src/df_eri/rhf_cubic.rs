@@ -168,7 +168,7 @@ impl CubicFitSpans {
         let own = usize::from(gpu == GPU0);
         let (work, host) = EriManager::cubic_first_order_work(dims, n_atom, o, w);
         let lens = [3 * q * q, n * o * w, blk, w * q * q];
-        CubicFitSpans {
+        Self {
             width,
             past: [h, t],
             m1: device.span(own * 3 * q * q),
@@ -418,7 +418,7 @@ impl EriManager {
     ) -> u64 {
         let (n, o, q, x, w) = (dims.n_ao, n_occ, dims.n_aux, 3 * n_atom, width);
         let (blk, wb) = (q * o * o, second(x, w));
-        let work = EriManager::cubic_first_order_work(dims, n_atom, o, w).0;
+        let work = Self::cubic_first_order_work(dims, n_atom, o, w).0;
         let doubles = work
             + n * o * (2 * w + wb)
             + blk * (1 + 2 * w + wb)

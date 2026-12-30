@@ -384,14 +384,14 @@ impl ScopedDevice {
     /// Make `physical` current, aborting at the caller's line if the
     /// runtime refuses: a device the run was not set up on.
     #[track_caller]
-    pub fn new(physical: i32) -> ScopedDevice {
+    pub fn new(physical: i32) -> Self {
         check_or_abort(Self::try_new(physical))
     }
 
     /// [`ScopedDevice::new`], the refusal as an `Err`; nothing was switched
     /// when it fails. A `Drop` uses it, which must not abort.
     #[track_caller]
-    fn try_new(physical: i32) -> Result<ScopedDevice> {
+    fn try_new(physical: i32) -> Result<Self> {
         let mut before = 0;
         // SAFETY: a plain runtime call writing one local.
         runtime_status("wwr_get_device", || unsafe {
@@ -401,7 +401,7 @@ impl ScopedDevice {
         runtime_status("wwr_set_device", || unsafe {
             wwr_sys::wwr_set_device(physical)
         })?;
-        Ok(ScopedDevice {
+        Ok(Self {
             before,
             not_send: PhantomData,
         })

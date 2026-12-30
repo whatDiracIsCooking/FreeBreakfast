@@ -253,7 +253,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         let block = BlockSpans::new(&mut device, &mut pinned, (count, nr, dim), 1);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             sa,
             moved: QdMoved::new(s, budget, nr, SA_PC_FLOOR)?,
@@ -757,7 +757,7 @@ fn folded(contraction: Contraction) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_folded_solve_is_the_sum_of_its_two_at_beta_3_pc() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     folded(Contraction::Pc);
@@ -782,7 +782,7 @@ fn the_folded_solve_is_the_sum_of_its_two_at_beta_3_sc_and_pc() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_transposed_solves_u_is_the_casscf_gradients() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     let [reference, transposed, cp] = &got(Contraction::Pc).orientation;
@@ -804,7 +804,7 @@ fn the_transposed_solves_u_is_the_casscf_gradients() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn q_and_u_each_sum_to_zero_at_beta_3_pc() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     sums(Contraction::Pc);
@@ -830,7 +830,7 @@ fn q_and_u_each_sum_to_zero_at_beta_3_sc_and_pc() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn at_beta_to_zero_it_is_the_fixed_weight_lagrangian_pc() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     beta_to_zero(Contraction::Pc);
@@ -882,7 +882,7 @@ fn started(contraction: Contraction) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn from_its_own_lambda_the_dynamic_call_takes_no_product_pc() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     started(Contraction::Pc);

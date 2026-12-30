@@ -42,7 +42,7 @@ fn taylor(n: usize, kappa: &[f64]) -> Vec<f64> {
     for k in 1.. {
         term = matmul(&term, kappa, n, n, n)
             .into_iter()
-            .map(|x| x / k as f64)
+            .map(|x| x / f64::from(k))
             .collect();
         sum.iter_mut().zip(&term).for_each(|(s, t)| *s += t);
         if term.iter().all(|t| t.abs() < 1e-20) {

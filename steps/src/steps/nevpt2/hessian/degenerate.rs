@@ -45,7 +45,7 @@ use crate::steps::GPU0;
     clippy::type_complexity,
     reason = "the product's operands, as it takes them"
 )]
-pub(super) fn degenerate<'h, D: DeviceSliceMut<f64>>(
+pub(super) fn degenerate<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     (f, pc): (&Functional, Pc),
     point_mo: (Part<'_, f64>, Part<'_, f64>),
@@ -57,7 +57,7 @@ pub(super) fn degenerate<'h, D: DeviceSliceMut<f64>>(
     ),
     (scratch, info): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<i32>),
     (end, host_info, h_work, pool): (
-        &mut Option<PinnedScratch<'h, f64>>,
+        &mut Option<PinnedScratch<'_, f64>>,
         &mut Option<impl HostSliceMut<i32> + DerefMut<Target = [i32]>>,
         &mut [f64],
         &HeldPool,

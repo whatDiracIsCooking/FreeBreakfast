@@ -87,8 +87,8 @@ impl Eri {
     /// `Unsupported` in the conventional mode, which fits nothing.
     pub fn fitted(&self) -> Result<&EriManager> {
         match self {
-            Eri::Df(m) => Ok(m),
-            Eri::Conventional(_) => Err(Error::unsupported(
+            Self::Df(m) => Ok(m),
+            Self::Conventional(_) => Err(Error::unsupported(
                 "the density-fitted ERI is asked of [eri] mode = \"conventional\"",
             )),
         }
@@ -111,8 +111,8 @@ impl Eri {
         sums: &mut [JkSum<'_, '_>],
     ) -> Status {
         match self {
-            Eri::Df(m) => m.build_jk(dims, basis, held, d, sums),
-            Eri::Conventional(m) => m.build_jk(dims, basis, held, d, sums),
+            Self::Df(m) => m.build_jk(dims, basis, held, d, sums),
+            Self::Conventional(m) => m.build_jk(dims, basis, held, d, sums),
         }
     }
 }
@@ -1110,7 +1110,7 @@ pub(crate) mod tests {
             }
         }
         for (what, eri) in [
-            ("streamed", streamed.clone()),
+            ("streamed", streamed),
             ("resident", format!("mem_per_gpu = {}\n", 1 << 30)),
         ] {
             let (jk, resident, jk_width, ..) = jk_of("[0]", &format!("{eri}fp32_copy = true\n"));

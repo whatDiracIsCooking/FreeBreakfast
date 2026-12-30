@@ -77,15 +77,15 @@ struct T {
 }
 
 impl T {
-    fn zeros(s: &[usize]) -> T {
-        T {
+    fn zeros(s: &[usize]) -> Self {
+        Self {
             d: vec![0.0; s.iter().product()],
             s: s.to_vec(),
         }
     }
 
-    fn eye(n: usize) -> T {
-        let mut t = T::zeros(&[n, n]);
+    fn eye(n: usize) -> Self {
+        let mut t = Self::zeros(&[n, n]);
         (0..n).for_each(|p| t.d[p * (n + 1)] = 1.0);
         t
     }
@@ -109,33 +109,33 @@ impl T {
     }
 
     /// numpy's `transpose(axes)`.
-    fn tr(&self, axes: &[usize]) -> T {
+    fn tr(&self, axes: &[usize]) -> Self {
         let s: Vec<usize> = axes.iter().map(|&a| self.s[a]).collect();
         let st = self.strides();
-        let mut out = T::zeros(&s);
+        let mut out = Self::zeros(&s);
         for (flat, x) in out.d.iter_mut().enumerate() {
-            let at = T::index(&s, flat);
+            let at = Self::index(&s, flat);
             *x = self.d[(0..s.len()).map(|k| at[k] * st[axes[k]]).sum::<usize>()];
         }
         out
     }
 
     /// The block from `at` of extents `s`.
-    fn blk(&self, at: &[usize], s: &[usize]) -> T {
+    fn blk(&self, at: &[usize], s: &[usize]) -> Self {
         let st = self.strides();
-        let mut out = T::zeros(s);
+        let mut out = Self::zeros(s);
         for (flat, x) in out.d.iter_mut().enumerate() {
-            let i = T::index(s, flat);
+            let i = Self::index(s, flat);
             *x = self.d[(0..s.len()).map(|k| (at[k] + i[k]) * st[k]).sum::<usize>()];
         }
         out
     }
 
     /// `self[at..] += c · x`.
-    fn put(&mut self, at: &[usize], c: f64, x: &T) {
+    fn put(&mut self, at: &[usize], c: f64, x: &Self) {
         let st = self.strides();
         for (flat, y) in x.d.iter().enumerate() {
-            let i = T::index(&x.s, flat);
+            let i = Self::index(&x.s, flat);
             self.d[(0..x.s.len())
                 .map(|k| (at[k] + i[k]) * st[k])
                 .sum::<usize>()] += c * y;
@@ -143,19 +143,19 @@ impl T {
     }
 
     /// `self + c · x`.
-    fn plus(mut self, c: f64, x: &T) -> T {
+    fn plus(mut self, c: f64, x: &Self) -> Self {
         assert_eq!(self.s, x.s);
         self.d.iter_mut().zip(&x.d).for_each(|(a, b)| *a += c * b);
         self
     }
 
-    fn scaled(mut self, c: f64) -> T {
+    fn scaled(mut self, c: f64) -> Self {
         self.d.iter_mut().for_each(|a| *a *= c);
         self
     }
 
-    fn abs(&self) -> T {
-        T {
+    fn abs(&self) -> Self {
+        Self {
             d: self.d.iter().map(|x| x.abs()).collect(),
             s: self.s.clone(),
         }

@@ -271,9 +271,9 @@ struct Resident {
 }
 
 impl Resident {
-    fn new(budget: &Budget<'_>, k: usize, stream: &Stream, x: &Inputs) -> Resident {
+    fn new(budget: &Budget<'_>, k: usize, stream: &Stream, x: &Inputs) -> Self {
         let up = |values: &[f64]| upload(budget, k, stream, values).unwrap();
-        Resident {
+        Self {
             t2: up(&x.t2),
             u: up(&x.u),
             g: up(&x.g),

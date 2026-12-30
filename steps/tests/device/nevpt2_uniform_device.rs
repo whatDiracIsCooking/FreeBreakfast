@@ -215,14 +215,14 @@ fn the_uniform_record_round_trips_and_the_other_space_refuses_it() {
         serde_json::from_str(&std::fs::read_to_string(written.join("nevpt2.json")).unwrap())
             .unwrap();
     assert_eq!(record["perturbers"], "uniform", "{record}");
-    let mut other = record.clone();
+    let mut other = record;
     other.as_object_mut().unwrap().remove("perturbers");
     let state_specific = common::fresh_output(&format!("{name}_state_specific"));
     std::fs::create_dir_all(&state_specific).unwrap();
     std::fs::write(state_specific.join("nevpt2.json"), other.to_string()).unwrap();
     for (tables, input, asked) in [
         (base.to_owned(), &written, Perturbers::StateSpecific),
-        (text.clone(), &state_specific, Perturbers::Uniform),
+        (text, &state_specific, Perturbers::Uniform),
     ] {
         let mut config =
             Config::parse(&format!("{tables}load = true\n"), &common::geometry("")).unwrap();

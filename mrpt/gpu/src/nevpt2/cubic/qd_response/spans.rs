@@ -113,7 +113,7 @@ impl Spans {
         (f, sets): (&Functional, &(StringSet, StringSet)),
         (weights, k): (&[f64], usize),
         (room, pc, name): (u64, Option<Pc>, &str),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let (n, q, a, nc) = (dims.n_ao, dims.n_aux, f.counts.act, f.counts.core);
         let (m, x, r) = (f.n_mo(), 3 * n_atom, weights.len());
         let (m2, qm2) = (m * m, q * m * m);
@@ -255,7 +255,7 @@ impl Spans {
         let io = [k * qm2, k * ny, x * k, per, x * m2, a.pow(4)];
         let h_io = pinned.span(io.into_iter().fold(0, usize::max));
         let h_chunk = pinned.span(body_ends.1.max(1));
-        Ok(Spans {
+        Ok(Self {
             width,
             lines,
             sigma,
@@ -369,11 +369,11 @@ impl Host {
         (n, f): (usize, &Functional),
         (count, r, dim): (usize, usize, usize),
         dynamic: bool,
-    ) -> Host {
+    ) -> Self {
         let (m2, q, a) = (f.n_mo() * f.n_mo(), f.counts.aux, f.counts.act);
         let (ny, pairs, x3) = (r * dim, r * (r - 1) / 2, x.pow(3));
         let per = count + ny + pairs;
-        Host {
+        Self {
             h_mo: heap(m2),
             b_mo: heap(q * m2),
             b_line: heap(q * m2),

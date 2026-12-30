@@ -39,7 +39,9 @@ use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::device::{DeviceSlice, HostSliceMut, Part, PartMut, part, split_at_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, HostSlice, HostSliceMut, Part, PartMut, part, split_at_mut,
+};
 use fb_core_gpu::flow::Held;
 
 use super::super::adjoint::{Functional, put, read};
@@ -280,7 +282,7 @@ pub fn qd_solve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
     let full = CiLayout::Full;
     let lens = zc::lens(f, nr, (l, sigma.scratch_len(full), sigma.staging_len()));
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     let need = (
         3 * m2 + qm2 + ny + a2 + lens.0,
         lens.1.max(m2).max(ny),
@@ -470,7 +472,10 @@ mod tests {
             equal_pairs(&[third; 3]),
             [((0, 1), 0), ((0, 2), 1), ((1, 2), 2)]
         );
-        assert!(equal_pairs(&[0.5, 0.3, 0.2]).is_empty());
+        assert_eq!(
+            equal_pairs(&[0.5, 0.3, 0.2]),
+            [] as [((usize, usize), usize); 0]
+        );
         assert_eq!(equal_pairs(&[0.4, 0.4, 0.2]), [((0, 1), 0)]);
     }
 

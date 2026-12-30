@@ -45,8 +45,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, LEFT, Part, PartMut, blas_extent,
-    part, part_mut, split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, LEFT, Part, PartMut,
+    blas_extent, part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 
@@ -106,8 +106,8 @@ pub struct Options {
 }
 
 impl Default for Options {
-    fn default() -> Options {
-        Options {
+    fn default() -> Self {
+        Self {
             tolerance: 1e-8,
             max_iterations: 200,
         }
@@ -615,7 +615,7 @@ where
     let lwork = syevd_lwork(1..=largest, |k| gpu.syevd_lwork(k))?;
     let l = lens(&space, lwork)?;
     let (device, pinned) = solve_scratch(&space, lwork)?;
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < device || host_len < pinned {
         return Err(Error::config(format!(
             "caspt2 solve: its scratch is {} doubles and its host end {host_len}, under the \

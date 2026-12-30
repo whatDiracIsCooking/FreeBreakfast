@@ -60,7 +60,7 @@ fn waters_casscf_plans_and_budgets() {
         assert!(run.table.contains(step), "{step}: {}", run.table);
     }
     // A dry budget allocates nothing: the roots are charged, not made.
-    assert!(run.plan.output(CasscfStep).energies().is_empty());
+    assert_eq!(run.plan.output(CasscfStep).energies(), [] as [f64; 0]);
 }
 
 /// A `nelecas` and multiplicity that do not fit `ncas` are refused at

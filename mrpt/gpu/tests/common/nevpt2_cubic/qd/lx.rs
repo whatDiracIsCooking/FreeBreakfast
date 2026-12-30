@@ -237,7 +237,7 @@ pub fn evaluate(
         weights: p.weights.clone(),
         contraction: qd.contraction,
         w: qd.w.clone(),
-        multipliers: [&qd.z_o, &qd.z_c, &qd.zc, &qd.theta, &qd.zeta].map(|v| v.to_vec()),
+        multipliers: [&qd.z_o, &qd.z_c, &qd.zc, &qd.theta, &qd.zeta].map(Clone::clone),
         c: c.to_vec(),
         roots: roots.to_vec(),
         moves: (moves.iter())
@@ -296,7 +296,7 @@ pub fn evaluate_dynamic(
         weights: omega.to_vec(),
         contraction: qd.contraction,
         w: qd.w.clone(),
-        multipliers: [&qd.z_o, &qd.z_c, &qd.zc, &qd.theta, &qd.zeta].map(|v| v.to_vec()),
+        multipliers: [&qd.z_o, &qd.z_c, &qd.zc, &qd.theta, &qd.zeta].map(Clone::clone),
         c: c.to_vec(),
         roots: roots.to_vec(),
         moves: (moves.iter())
@@ -626,13 +626,9 @@ impl Bufs {
         // E_corr[W] backwards over the contraction's QD walk, then Φ^SA's
         // at the held z^c added, then A over the sums.
         let mut weight_bars = vec![0.0; nr];
-        if !on(1) {
-            upload(held, &mut self.host, &vec![0.0; mm], &mut self.h_bar)?;
-            upload(held, &mut self.host, &vec![0.0; q * mm], &mut self.lambda)?;
-            upload(held, &mut self.host, &vec![0.0; nr * dim], &mut self.y)?;
-        } else {
+        if on(1) {
             let gpu = held.gpu(0);
-            let Bufs {
+            let Self {
                 h_mo,
                 b_mo,
                 vectors,
@@ -680,6 +676,10 @@ impl Bufs {
                 scratch,
             )?
             .weight_bars;
+        } else {
+            upload(held, &mut self.host, &vec![0.0; mm], &mut self.h_bar)?;
+            upload(held, &mut self.host, &vec![0.0; q * mm], &mut self.lambda)?;
+            upload(held, &mut self.host, &vec![0.0; nr * dim], &mut self.y)?;
         }
         if on(5) {
             zc::adjoint(

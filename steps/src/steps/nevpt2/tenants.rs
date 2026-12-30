@@ -22,15 +22,12 @@ use fb_ci::strings::StringSpans;
 /// # Errors
 /// [`Space::new`]'s, which setup refuses first.
 pub(in crate::steps) fn reference(config: &Config, dims: &Dims) -> Result<(Space, usize)> {
-    match config.written::<CasciStep>() {
-        true => {
-            let table = config.options::<CasciStep>();
-            Ok((table.space(config, dims)?, table.nroots))
-        }
-        false => {
-            let table = config.options::<CasscfStep>();
-            Ok((table.space(config, dims)?, table.nroots))
-        }
+    if config.written::<CasciStep>() {
+        let table = config.options::<CasciStep>();
+        Ok((table.space(config, dims)?, table.nroots))
+    } else {
+        let table = config.options::<CasscfStep>();
+        Ok((table.space(config, dims)?, table.nroots))
     }
 }
 

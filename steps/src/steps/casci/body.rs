@@ -268,9 +268,9 @@ impl Strings {
         pinned: &mut Layout,
         (a, b): &(StringSet, StringSet),
         two: bool,
-    ) -> Strings {
+    ) -> Self {
         let len = DeviceStringSet::staging_len;
-        Strings {
+        Self {
             device: (device.span(len(a)), two.then(|| device.span(len(b)))),
             staging: (pinned.span(len(a)), two.then(|| pinned.span(len(b)))),
         }

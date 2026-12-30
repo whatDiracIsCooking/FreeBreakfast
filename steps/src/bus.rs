@@ -460,7 +460,7 @@ impl Default for ResourcesTable {
         reason = "the config's default device list, one entry, made before any step"
     )]
     fn default() -> Self {
-        ResourcesTable {
+        Self {
             devices: vec![0],
             host_task_threads: 4,
             host_compute_threads: None,
@@ -482,8 +482,8 @@ impl Config {
     /// `InvalidConfig`, `config:<line>: ...` with the parser's message: a
     /// key or table the config does not have, a required one missing, a
     /// value of the wrong type; a `calculation` key, by name.
-    pub fn parse(text: &str, dir: &Path) -> Result<Config> {
-        Config::parse_in(text, dir, "config")
+    pub fn parse(text: &str, dir: &Path) -> Result<Self> {
+        Self::parse_in(text, dir, "config")
     }
 
     /// Whether `[eri]` asks for the conventional ERI
@@ -643,10 +643,10 @@ impl Config {
     ///
     /// # Errors
     /// `Io` if it cannot be read; [`Config::parse`]'s, naming the file.
-    pub fn read(path: &Path) -> Result<Config> {
+    pub fn read(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| Error::io(format!("cannot read '{}': {e}", path.display())))?;
-        Config::parse_in(
+        Self::parse_in(
             &text,
             path.parent().unwrap_or(Path::new(".")),
             &path.display().to_string(),
@@ -659,7 +659,7 @@ impl Config {
         clippy::too_many_lines,
         reason = "the tables are taken out of one document in order, and what is left must parse"
     )]
-    fn parse_in(text: &str, dir: &Path, file: &str) -> Result<Config> {
+    fn parse_in(text: &str, dir: &Path, file: &str) -> Result<Self> {
         let line = |offset: usize| text[..offset].matches('\n').count() + 1;
         let located = |e: toml::de::Error| {
             let at = e
@@ -719,7 +719,7 @@ impl Config {
             }
         }
         let mut config =
-            Config::deserialize(toml::de::Deserializer::from(toml::Spanned::new(span, rest)))
+            Self::deserialize(toml::de::Deserializer::from(toml::Spanned::new(span, rest)))
                 .map_err(|e| {
                     // Serde's refusal of an unknown key at the top lists `Config`'s
                     // fields; the steps' tables the registry parses are accepted too.
@@ -871,7 +871,7 @@ fn keyed(text: &str, error: &toml::de::Error) -> String {
         span: &std::ops::Range<usize>,
         path: &mut Vec<&'t str>,
     ) -> bool {
-        for (key, value) in table.iter() {
+        for (key, value) in table {
             path.push(key.get_ref());
             let found = match value.get_ref() {
                 toml::de::DeValue::Table(inner) => find(inner, span, path),
@@ -959,10 +959,10 @@ impl Dims {
         basis: &BasisSet,
         aux: Option<&BasisSet>,
         (n_alpha, n_beta): (usize, usize),
-    ) -> Dims {
+    ) -> Self {
         let eri = EriDims::count(basis, aux);
         let layout = HessianLayout::new(basis, &point_charges(molecule), POTENTIAL_PAIR_BOUND);
-        Dims {
+        Self {
             n_atom: basis.natoms() as usize,
             n_alpha,
             n_beta,
@@ -1167,7 +1167,7 @@ impl MainBus {
         clippy::too_many_lines,
         reason = "the run's setup in the order its parts need one another: molecule, bases, counts, handles"
     )]
-    pub fn setup(config: Config, backing: Backing) -> Result<Arc<MainBus>> {
+    pub fn setup(config: Config, backing: Backing) -> Result<Arc<Self>> {
         check_directories(&config)?;
         fb_core_gpu::device::single_thread_host_blas();
         let spin = &config.molecule;
@@ -1270,7 +1270,7 @@ impl MainBus {
         let ledger = Ledger::new(caps, backing, res.devices.clone(), res.nan_fill);
         let mut config = config;
         crate::steps::hessian_response::options::resolve_explicit(&mut config, &dims, host_cap);
-        Ok(Arc::new(MainBus {
+        Ok(Arc::new(Self {
             shared: Shared {
                 config,
                 molecule,

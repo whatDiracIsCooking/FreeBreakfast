@@ -37,7 +37,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
     blas_extent, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
@@ -200,7 +200,7 @@ where
     let (bq, n_det) = (f.counts.aux * m2, stacks.2.len() / n);
     let plen = product_len(f, n_det);
     let per = line_len(f, n_det, n);
-    let held = host.as_ref().map_or(0, |h| h.len());
+    let held = host.as_ref().map_or(0, HostSlice::len);
     let all = lines(n);
     let width = (scratch.len() / per).min(held / n).min(all.len());
     if width == 0 {

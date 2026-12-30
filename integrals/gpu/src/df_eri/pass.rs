@@ -105,28 +105,28 @@ pub(crate) struct Cast32 {
 }
 
 impl Element for f64 {
-    fn host<'a>(b: &'a [f64], _: Option<&'a [f32]>) -> &'a [f64] {
+    fn host<'a>(b: &'a [f64], _: Option<&'a [f32]>) -> &'a [Self] {
         b
     }
 
     fn resident<'a>(
         r: &'a mut DeviceBuf<f64>,
         _: &'a mut DeviceBuf<f32>,
-    ) -> &'a mut DeviceBuf<f64> {
+    ) -> &'a mut DeviceBuf<Self> {
         r
     }
 
     fn contract(
         gpu: &GpuResources,
         n: usize,
-        sq: (&Part<'_, f64>, usize),
+        sq: (&Part<'_, Self>, usize),
         dms: &[Density<'_>],
         weights: &[(&[f64], &[f64])],
         sums: &mut [DeviceTenant<f64>],
         scratch: (
-            &mut DeviceTenant<f64>,
-            &mut DeviceTenant<f64>,
-            &mut DeviceTenant<f64>,
+            &mut DeviceTenant<Self>,
+            &mut DeviceTenant<Self>,
+            &mut DeviceTenant<Self>,
         ),
         _: Option<&mut Cast32>,
     ) -> Status {
@@ -135,7 +135,7 @@ impl Element for f64 {
 }
 
 impl Element for f32 {
-    fn host<'a>(_: &'a [f64], b32: Option<&'a [f32]>) -> &'a [f32] {
+    fn host<'a>(_: &'a [f64], b32: Option<&'a [f32]>) -> &'a [Self] {
         // INVARIANT: `build_jk` refuses an fp32 pass without the copy.
         b32.expect("an fp32 pass reads B's fp32 copy")
     }
@@ -143,21 +143,21 @@ impl Element for f32 {
     fn resident<'a>(
         _: &'a mut DeviceBuf<f64>,
         r32: &'a mut DeviceBuf<f32>,
-    ) -> &'a mut DeviceBuf<f32> {
+    ) -> &'a mut DeviceBuf<Self> {
         r32
     }
 
     fn contract(
         gpu: &GpuResources,
         n: usize,
-        sq: (&Part<'_, f32>, usize),
+        sq: (&Part<'_, Self>, usize),
         dms: &[Density<'_>],
         weights: &[(&[f64], &[f64])],
         sums: &mut [DeviceTenant<f64>],
         scratch: (
-            &mut DeviceTenant<f32>,
-            &mut DeviceTenant<f32>,
-            &mut DeviceTenant<f32>,
+            &mut DeviceTenant<Self>,
+            &mut DeviceTenant<Self>,
+            &mut DeviceTenant<Self>,
         ),
         cast: Option<&mut Cast32>,
     ) -> Status {
@@ -324,21 +324,20 @@ pub(crate) fn gpu_pass<T: Element>(
             // The buffer's first batch of the pass: its gather tables,
             // checked and uploaded on its stream ahead of every gather
             // through them, their copy in flight with the batch's.
-            let tables = match gathers[s] {
-                Some(_) => None,
-                None => {
-                    let mut t = homes[s].0.take().expect("the buffer's tables are home");
-                    pair_columns(d, basis, |c, m, nn, _| {
-                        t[c] = m;
-                        t[n_col + c] = nn;
-                    });
-                    let dev = t_devs[s]
-                        .take()
-                        .expect("the buffer's device tables are unused");
-                    let (g, uploaded) = gather_tables(up, (n, n_col), t, dev)?;
-                    gathers[s] = Some(g);
-                    Some(uploaded)
-                }
+            let tables = if let Some(_) = gathers[s] {
+                None
+            } else {
+                let mut t = homes[s].0.take().expect("the buffer's tables are home");
+                pair_columns(d, basis, |c, m, nn, _| {
+                    t[c] = m;
+                    t[n_col + c] = nn;
+                });
+                let dev = t_devs[s]
+                    .take()
+                    .expect("the buffer's device tables are unused");
+                let (g, uploaded) = gather_tables(up, (n, n_col), t, dev)?;
+                gathers[s] = Some(g);
+                Some(uploaded)
             };
             let (staging, squares) = &mut buffers[s];
             let (rows_of_b, packed) = stage_rows(

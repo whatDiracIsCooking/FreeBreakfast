@@ -129,7 +129,7 @@ impl ResidualPhase {
         width: usize,
         vir_width: usize,
     ) -> usize {
-        ResidualPhase {
+        Self {
             n_aux,
             n_act,
             n_vir,
@@ -159,7 +159,7 @@ impl ResidualPhase {
         let fits = |w, nv| Self::bytes(n_aux, n_act, n_vir, w, nv) <= device_bytes;
         // Top down, not budget::widest_in: it rests on no monotone fit.
         let widest = |top: usize, fits: &dyn Fn(usize) -> bool| (1..=top).rev().find(|&w| fits(w));
-        let phase = |width, vir_width| ResidualPhase {
+        let phase = |width, vir_width| Self {
             n_aux,
             n_act,
             n_vir,
@@ -213,7 +213,7 @@ impl ResidualPhase {
                 Self::bytes(n_aux, n_act, n_vir, 1, 0)
             ))
         })?;
-        Ok(ResidualPhase {
+        Ok(Self {
             n_aux,
             n_act,
             n_vir,

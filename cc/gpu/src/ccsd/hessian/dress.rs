@@ -65,11 +65,7 @@ impl FirstOrderDress {
     /// [`ErrorKind::InvalidConfig`](fb_core::error_handling::ErrorKind)
     /// for a grant under [`least_bytes`](FirstOrderDress::least_bytes),
     /// naming both bytes.
-    pub fn new(
-        n_aux: usize,
-        orbitals: (usize, usize, usize),
-        device_bytes: usize,
-    ) -> Result<FirstOrderDress> {
+    pub fn new(n_aux: usize, orbitals: (usize, usize, usize), device_bytes: usize) -> Result<Self> {
         DressPhase::cut(n_aux, orbitals, device_bytes, 3).map(FirstOrderDress)
     }
 

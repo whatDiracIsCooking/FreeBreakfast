@@ -198,23 +198,23 @@ pub(crate) struct Case {
 
 impl Case {
     /// The closed-shell manifest's case `name`.
-    pub(crate) fn read(name: &'static str) -> Case {
-        Case::read_in("caspt2_cases.json", name)
+    pub(crate) fn read(name: &'static str) -> Self {
+        Self::read_in("caspt2_cases.json", name)
     }
 
     /// The open-shell manifest's case `name` ([`OPEN_SHELLS`]).
-    pub(crate) fn open_shell(name: &'static str) -> Case {
-        Case::read_in("caspt2_open_shell.json", name)
+    pub(crate) fn open_shell(name: &'static str) -> Self {
+        Self::read_in("caspt2_open_shell.json", name)
     }
 
     /// The RAS goldens' case `name` ([`RAS_CASES`]).
-    pub(crate) fn ras(name: &'static str) -> Case {
-        Case::read_in(RAS_MANIFEST, name)
+    pub(crate) fn ras(name: &'static str) -> Self {
+        Self::read_in(RAS_MANIFEST, name)
     }
 
     /// The core-excited goldens' case `name` ([`HEXS_CASES`]), its record
     /// the case's with the root's its arrays are of.
-    pub(crate) fn hexs(name: &'static str) -> Case {
+    pub(crate) fn hexs(name: &'static str) -> Self {
         let manifest = manifest_of(HEXS_MANIFEST);
         let mut c = manifest["cases"][name].clone();
         let at = c["arrays_root"].as_u64().expect("arrays_root") as usize;
@@ -224,7 +224,7 @@ impl Case {
         record.insert("shifts".into(), manifest["shifts"].clone());
         let dir = format!("caspt2/hexs/{name}");
         let e0 = c["e0"].as_f64();
-        Case::of(
+        Self::of(
             (name, "hexs/"),
             &c,
             npy(&dir, "fock"),
@@ -252,21 +252,21 @@ impl Case {
     }
 
     /// Manifest `document`'s case `name`, its arrays beside the manifest.
-    fn read_in(document: &str, name: &'static str) -> Case {
+    fn read_in(document: &str, name: &'static str) -> Self {
         let manifest = manifest_of(document);
         let c = &manifest["cases"][name];
         let under = prefix(document);
         let inputs = format!("caspt2/{under}{}", c["inputs_of"].as_str().unwrap_or(name));
         let fock = npy(&format!("caspt2/{under}{name}"), "fock");
         let e0 = c["e0"].as_f64().expect("e0");
-        Case::of((name, under), c, fock, npy(&inputs, "ci"), Some(e0), None)
+        Self::of((name, under), c, fock, npy(&inputs, "ci"), Some(e0), None)
     }
 
     /// A multistate case's rotated state, `ci` its vector in the npy's
     /// order (`n_α × n_β`, Fortran), over the XMS Fock `fock_xms`, its E0
     /// ⟨Ĩ|F̂|Ĩ⟩: the inputs of `caspt2_multistate.json`'s case `name`,
     /// whose record is `c`.
-    pub(crate) fn rotated(name: &'static str, c: &serde_json::Value, ci: Vec<f64>) -> Case {
+    pub(crate) fn rotated(name: &'static str, c: &serde_json::Value, ci: Vec<f64>) -> Self {
         let (roots, m) = (
             c["nroots"].as_u64().expect("nroots") as usize,
             (c["ncore"].as_u64().expect("ncore")
@@ -276,7 +276,7 @@ impl Case {
         // fock_xms is (root, p, q) in Fortran order, the one average's.
         let all = npy(&format!("caspt2/{name}"), "fock_xms");
         let fock = (0..m * m).map(|pq| all[roots * pq]).collect();
-        Case::of((name, ""), c, fock, ci, None, None)
+        Self::of((name, ""), c, fock, ci, None, None)
     }
 
     /// A multistate case's rotated state in its own frame (XDW's, RMS's):
@@ -290,8 +290,8 @@ impl Case {
         ci: Vec<f64>,
         fock: Vec<f64>,
         turn: &[f64],
-    ) -> Case {
-        Case::of((name, ""), c, fock, ci, None, Some(turn))
+    ) -> Self {
+        Self::of((name, ""), c, fock, ci, None, Some(turn))
     }
 
     /// A case `name` of record `c`, its arrays under `caspt2/` and
@@ -306,7 +306,7 @@ impl Case {
         ci_npy: Vec<f64>,
         e0: Option<f64>,
         turn: Option<&[f64]>,
-    ) -> Case {
+    ) -> Self {
         let size = |key: &str| c[key].as_u64().expect(key) as usize;
         let (n_core, frozen, act, virt, aux) = (
             size("ncore"),
@@ -377,7 +377,7 @@ impl Case {
             .collect();
         let rdms = rdms(act, (electrons[0], electrons[1]), &ci_npy);
         let e0 = e0.unwrap_or_else(|| canonical.e0(&rdms[0]));
-        Case {
+        Self {
             name,
             dir: format!("caspt2/{under}{name}"),
             ras,
@@ -413,7 +413,7 @@ impl Case {
     /// The case with f's couplings zeroed, f_it, f_ta and f_ia and their
     /// transposes over the whole core: the classes, which read f_tu and
     /// the canonical energies alone, are unmoved.
-    pub(crate) fn without_couplings(mut self) -> Case {
+    pub(crate) fn without_couplings(mut self) -> Self {
         let m = self.space.n_mo();
         let (core, act) = (self.space.n_core(), self.space.counts.act);
         let block = |p: usize| match p {
@@ -530,9 +530,9 @@ pub(crate) struct OnCard {
 }
 
 impl OnCard {
-    pub(crate) fn new(budget: &Budget<'_>, gpu: &GpuResources, case: &Case) -> OnCard {
+    pub(crate) fn new(budget: &Budget<'_>, gpu: &GpuResources, case: &Case) -> Self {
         let stream = gpu.stream();
-        OnCard {
+        Self {
             fock: device(budget, stream, &case.fock),
             inactive: device(budget, stream, &case.inactive),
             blocks: case.blocks.each_ref().map(|b| device(budget, stream, b)),
@@ -729,8 +729,8 @@ pub(crate) struct Raw {
 impl Raw {
     /// `case`'s one root, its reference energy the record's `e_ref`; a RAS
     /// case's its `ci_ras`, in block order.
-    pub(crate) fn of(case: &Case) -> Raw {
-        Raw {
+    pub(crate) fn of(case: &Case) -> Self {
+        Self {
             space: case.space,
             h: case.h.clone(),
             b: case.b.clone(),
@@ -746,7 +746,7 @@ impl Raw {
 
     /// Multistate manifest `document`'s case `name`, its roots and their
     /// CASSCF energies, its inputs `inputs_of`'s where it names one.
-    pub(crate) fn multistate(document: &str, name: &str) -> Raw {
+    pub(crate) fn multistate(document: &str, name: &str) -> Self {
         let c = &manifest_of(document)["cases"][name];
         let size = |key: &str| c[key].as_u64().expect(key) as usize;
         let (frozen, n_core) = (size("nfrozen"), size("ncore"));
@@ -778,7 +778,7 @@ impl Raw {
             .collect();
         // h1 is symmetric and B's npy is (Q, p, q) in Fortran order: both
         // row-major as they stand, B `[p][q][Q]`.
-        Raw {
+        Self {
             space,
             h: npy(&dir, "h1"),
             b: npy(&dir, "b"),
@@ -791,7 +791,7 @@ impl Raw {
 
     /// The core-excited goldens' reference `name`, its roots in block
     /// order and their energies.
-    pub(crate) fn hexs(name: &str) -> Raw {
+    pub(crate) fn hexs(name: &str) -> Self {
         let c = &manifest_of(HEXS_MANIFEST)["cases"][name];
         let size = |key: &str| c[key].as_u64().expect(key) as usize;
         let frozen = size("nfrozen");
@@ -802,7 +802,7 @@ impl Raw {
         let ci = npy(&dir, "ci_ras");
         let n = energies.len();
         let rows = ci.len() / n;
-        Raw {
+        Self {
             space: Space {
                 counts: Counts {
                     aux: size("naux"),
@@ -824,9 +824,9 @@ impl Raw {
     }
 
     /// The reference with root `k` alone.
-    pub(crate) fn root(&self, k: usize) -> Raw {
+    pub(crate) fn root(&self, k: usize) -> Self {
         let rows = self.ci.len() / self.energies.len();
-        Raw {
+        Self {
             ci: self.ci[k * rows..(k + 1) * rows].to_vec(),
             energies: vec![self.energies[k]],
             h: self.h.clone(),
@@ -837,7 +837,7 @@ impl Raw {
 
     /// The reference in the orbitals turned by `w` (`n_mo²` row-major,
     /// orthogonal): h and every B_Q to Wᵀ X W.
-    pub(crate) fn turned(&self, w: &[f64]) -> Raw {
+    pub(crate) fn turned(&self, w: &[f64]) -> Self {
         let (m, q) = (self.space.n_mo(), self.space.counts.aux);
         let turn = |x: &dyn Fn(usize, usize) -> f64| -> Vec<f64> {
             let mut t = vec![0.0; m * m];
@@ -862,7 +862,7 @@ impl Raw {
                 b[k * q + big_q] = x;
             }
         }
-        Raw {
+        Self {
             h,
             b,
             ci: self.ci.clone(),

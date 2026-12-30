@@ -170,8 +170,8 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
@@ -410,12 +410,12 @@ pub struct Rounding {
 impl Rounding {
     /// The bound of `class`'s perturber `perturber` of norm `norm`.
     #[must_use]
-    pub fn of(class: Class, perturber: usize, norm: f64) -> Rounding {
+    pub fn of(class: Class, perturber: usize, norm: f64) -> Self {
         let rho = match class {
             Class::Sr | Class::Si | Class::Sir => 0.5 * f64::EPSILON / norm.abs(),
             _ => 4.0 * f64::EPSILON,
         };
-        Rounding {
+        Self {
             class,
             perturber,
             norm,
@@ -425,21 +425,18 @@ impl Rounding {
 
     /// The largest over `class`'s kept perturbers in the tables `read`:
     /// none for Sijrs, a one-function class, or nothing kept.
-    pub(super) fn largest(
-        class: Class,
-        read: &Report<impl Deref<Target = [f64]>>,
-    ) -> Option<Rounding> {
+    pub(super) fn largest(class: Class, read: &Report<impl Deref<Target = [f64]>>) -> Option<Self> {
         if class == Class::Sijrs || read.eta.is_some() {
             return None;
         }
         (read.norm.iter().enumerate())
             .filter(|(_, n)| n.abs() > NUMERICAL_ZERO)
-            .map(|(t, &n)| Rounding::of(class, t, n))
-            .fold(None, |m, r| Rounding::larger(m, Some(r)))
+            .map(|(t, &n)| Self::of(class, t, n))
+            .fold(None, |m, r| Self::larger(m, Some(r)))
     }
 
     /// The larger ρ of `a` and `b`, the first on a tie.
-    pub(super) fn larger(a: Option<Rounding>, b: Option<Rounding>) -> Option<Rounding> {
+    pub(super) fn larger(a: Option<Self>, b: Option<Self>) -> Option<Self> {
         match (a, b) {
             (Some(x), Some(y)) => Some(if y.rho > x.rho { y } else { x }),
             (x, y) => x.or(y),
@@ -1371,7 +1368,7 @@ fn class_hvp<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]
         return Ok((ClassEnergy::none(), None, None));
     }
     let shifted_len: usize = shifted_lens(counts).iter().sum();
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < shifted_len + 8 || host_len < 8 {
         return Err(Error::config(format!(
             "nevpt2 {class:?} Hessian-vector product: its scratch is {} doubles and its host end \
@@ -1624,13 +1621,13 @@ impl<B: DerefMut<Target = [f64]>> Multipliers<B> {
         rows.iter().all(|r| r.len() == base.norm.len()),
         "each row is a perturber's"
     )]
-    fn at(base: &Report<impl Deref<Target = [f64]>>, rows: [B; 4]) -> Multipliers<B> {
+    fn at(base: &Report<impl Deref<Target = [f64]>>, rows: [B; 4]) -> Self {
         let count = base.norm.len();
         let [mut p, mut q, mut r, mut amplitudes] = rows;
         for row in [&mut p, &mut q, &mut r, &mut amplitudes] {
             row.fill(0.0);
         }
-        let mut m = Multipliers {
+        let mut m = Self {
             p,
             q,
             r,

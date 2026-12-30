@@ -66,12 +66,12 @@ impl Spans {
         (device, pinned): (&mut Layout, &mut Layout),
         (n, a): (usize, usize),
         (roots, dim, count): (usize, usize, usize),
-    ) -> Result<Option<Spans>> {
+    ) -> Result<Option<Self>> {
         let casscf = shared.options::<CasscfStep>();
         let Some(weights) = casscf.dynamic_weights()?.filter(|_| roots > 1) else {
             return Ok(None);
         };
-        Ok(Some(Spans {
+        Ok(Some(Self {
             gamma: (device.span(a * a), device.span(a.pow(4))),
             rdm: device.span(rdm::scratch_len(a, dim)),
             matrices: [n * n, n * n, n * n, count].map(|len| device.span(len)),

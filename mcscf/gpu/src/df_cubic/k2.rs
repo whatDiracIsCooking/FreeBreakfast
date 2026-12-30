@@ -278,8 +278,8 @@ impl K2Spans {
         orbitals: (usize, usize, usize),
         sets: (&StringSet, &StringSet),
         most: usize,
-    ) -> Result<K2Spans> {
-        K2Spans::lay(
+    ) -> Result<Self> {
+        Self::lay(
             (&mut Layout::new(), &mut Layout::new()),
             (dims, n_atom),
             orbitals,
@@ -308,8 +308,8 @@ impl K2Spans {
         sets: (&StringSet, &StringSet),
         (weights, root): (&[f64], usize),
         most: usize,
-    ) -> Result<K2Spans> {
-        K2Spans::lay(
+    ) -> Result<Self> {
+        Self::lay(
             layouts,
             (dims, n_atom),
             orbitals,
@@ -330,9 +330,9 @@ impl K2Spans {
         sets: (&StringSet, &StringSet),
         n_roots: usize,
         most: usize,
-    ) -> Result<K2Spans> {
+    ) -> Result<Self> {
         let first: Vec<f64> = (0..n_roots).map(|r| f64::from(u8::from(r == 0))).collect();
-        K2Spans::lay(
+        Self::lay(
             layouts,
             (dims, n_atom),
             orbitals,
@@ -349,7 +349,7 @@ impl K2Spans {
     /// ½ g_st's second-order roots ½ {A_λ, A_z} c_r have it. The spans are
     /// the same.
     #[must_use]
-    pub fn with_every_rotation(mut self) -> K2Spans {
+    pub fn with_every_rotation(mut self) -> Self {
         let pairs = self.shape.roots * (self.shape.roots - 1) / 2;
         self.shape.size = self.shape.count + self.shape.dim * self.shape.roots + pairs;
         self.shape.rotations = Rotations::Every;
@@ -369,7 +369,7 @@ impl K2Spans {
         sets: (&StringSet, &StringSet),
         (weights, root, averaged): (&[f64], usize, bool),
         most: usize,
-    ) -> Result<K2Spans> {
+    ) -> Result<Self> {
         let (n, q, m, a) = (dims.n_ao, dims.n_aux, n_mo, n_act);
         let orbitals = (m, n_core, a);
         let (o, n3) = (n_core + a, 3 * n_atom);
@@ -440,7 +440,7 @@ impl K2Spans {
         } else {
             None
         };
-        let mut spans = K2Spans {
+        let mut spans = Self {
             shape: Shape {
                 n,
                 m,

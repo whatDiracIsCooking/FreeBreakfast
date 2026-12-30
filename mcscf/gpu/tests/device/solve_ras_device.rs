@@ -66,24 +66,23 @@ fn entry(name: &str) -> serde_json::Value {
 fn molecule(entry: &serde_json::Value) -> Molecule {
     let charge = entry["charge"].as_i64().expect("a charge") as i32;
     let multiplicity = entry["multiplicity"].as_i64().expect("a multiplicity") as i32;
-    let xyz = match entry["xyz"].as_str() {
-        Some(file) => std::fs::read_to_string(data().join(file)).expect("the geometry"),
-        None => {
-            let rows: Vec<String> = (entry["atoms"].as_array().expect("atoms").iter())
-                .map(|a| {
-                    let a = a.as_array().expect("an atom");
-                    let at = |k: usize| a[k].as_f64().expect("a coordinate");
-                    format!(
-                        "{} {} {} {}",
-                        a[0].as_str().expect("a symbol"),
-                        at(1),
-                        at(2),
-                        at(3)
-                    )
-                })
-                .collect();
-            format!("{}\n\n{}\n", rows.len(), rows.join("\n"))
-        }
+    let xyz = if let Some(file) = entry["xyz"].as_str() {
+        std::fs::read_to_string(data().join(file)).expect("the geometry")
+    } else {
+        let rows: Vec<String> = (entry["atoms"].as_array().expect("atoms").iter())
+            .map(|a| {
+                let a = a.as_array().expect("an atom");
+                let at = |k: usize| a[k].as_f64().expect("a coordinate");
+                format!(
+                    "{} {} {} {}",
+                    a[0].as_str().expect("a symbol"),
+                    at(1),
+                    at(2),
+                    at(3)
+                )
+            })
+            .collect();
+        format!("{}\n\n{}\n", rows.len(), rows.join("\n"))
     };
     fb_io::xyz::parse_xyz(&xyz, charge, multiplicity).expect("the atoms")
 }

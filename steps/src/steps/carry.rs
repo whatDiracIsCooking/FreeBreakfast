@@ -56,7 +56,7 @@ impl Carry {
         (device, pinned): (&mut Layout, &mut Layout),
         (n, n_first, n_second): (usize, usize, usize),
         mut lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Carry> {
+    ) -> Result<Self> {
         let mut blocks = Vec::new();
         for (first, m) in [
             (0, n_first),
@@ -68,7 +68,7 @@ impl Carry {
                 blocks.push((first, m, Orthogonalizer::new(device, pinned, (m, work))));
             }
         }
-        Ok(Carry {
+        Ok(Self {
             n,
             blocks,
             sb: device.span(n * n),
@@ -155,7 +155,7 @@ impl Extrapolation {
         (device, pinned): (&mut Layout, &mut Layout),
         (n, n_core, n_act): (usize, usize, usize),
         mut lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Extrapolation> {
+    ) -> Result<Self> {
         let mut file = |device: &mut Layout, pinned: &mut Layout| -> Result<_> {
             let mut root = |m: usize| -> Result<Option<Orthogonalizer>> {
                 if m == 0 {
@@ -172,7 +172,7 @@ impl Extrapolation {
         let u = device.span(n * n);
         let work = [device.span(n * n), device.span(n * n), device.span(n * n)];
         let carry = Carry::new((device, pinned), (n, n_core, n_act), lwork)?;
-        Ok(Extrapolation {
+        Ok(Self {
             n,
             core: n_core,
             active: n_act,

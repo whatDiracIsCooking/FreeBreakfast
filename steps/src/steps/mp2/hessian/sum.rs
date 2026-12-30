@@ -74,8 +74,8 @@ impl HessianHook for Mp2 {
         view: &View<'_, MainBus, Hessian<Self>>,
         (metric, _): (&[f64], Option<&[f64]>),
     ) -> Status {
-        let one = view.read(OneElectronHessian::<Mp2>(PhantomData));
-        let df = view.read(DfHessian::<Mp2>(PhantomData));
+        let one = view.read(OneElectronHessian::<Self>(PhantomData));
+        let df = view.read(DfHessian::<Self>(PhantomData));
         let (Some(amplitudes), Some(response)) = (
             view.read_optional(Mp2HessianAmplitudesStep),
             view.read_optional(Mp2HessianResponseStep),

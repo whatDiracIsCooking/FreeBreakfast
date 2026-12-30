@@ -183,9 +183,9 @@ fn config(
 struct Control(&'static AtomicBool);
 
 impl Control {
-    fn on(flag: &'static AtomicBool) -> Control {
+    fn on(flag: &'static AtomicBool) -> Self {
         flag.store(true, Ordering::Relaxed);
-        Control(flag)
+        Self(flag)
     }
 }
 

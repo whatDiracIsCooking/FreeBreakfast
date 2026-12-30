@@ -165,7 +165,7 @@ const SA_TERMS: [&str; 5] = [
 ];
 
 fn data() -> PathBuf {
-    crate::common::mcscf_data_dir()
+    common::mcscf_data_dir()
 }
 
 fn read(file: &str) -> Vec<f64> {
@@ -1467,7 +1467,7 @@ struct Kept {
 impl Kept {
     /// # Panics
     /// If the bus outlives `plan`.
-    fn of(plan: Plan<Run>) -> Kept {
+    fn of(plan: Plan<Run>) -> Self {
         let (body, cp) = {
             let (body, cp) = (plan.output(BodyS), plan.output(CpS));
             let body = Body {
@@ -1500,7 +1500,7 @@ impl Kept {
         drop(plan);
         let run = Arc::into_inner(bus).expect("the plan held the bus's other counts");
         let shared = run.shared;
-        Kept { shared, body, cp }
+        Self { shared, body, cp }
     }
 }
 

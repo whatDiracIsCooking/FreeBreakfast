@@ -50,9 +50,7 @@ const TERM_BAR: f64 = 1e-8;
 /// step, at `[hessian_shell] one_electron_bytes`, executed, with its times.
 fn executed(one_electron_bytes: Option<u64>) -> (Plan<MainBus>, Vec<StepTime>) {
     let mut config = common::loaded("h2o_skew_ccpvdz", "[hessian]\n");
-    config
-        .options_mut::<fb_steps::HessianShellStep>()
-        .one_electron_bytes = one_electron_bytes;
+    config.options_mut::<HessianShellStep>().one_electron_bytes = one_electron_bytes;
     let mut dag = Dag::new();
     dag.add(OverlapStep)
         .add(CoreHamiltonianStep)
@@ -140,8 +138,8 @@ fn the_skew_waters_one_electron_hessian_matches_pyscfs() {
 fn a_run_at_a_time_past_the_cap_gives_the_whole_stores_terms() {
     let (whole, _) = executed(None);
     let (runs, _) = executed(Some(0));
-    assert!(runs.output(HessianShellStep).potential().is_empty());
-    assert!(!whole.output(HessianShellStep).potential().is_empty());
+    assert_eq!(runs.output(HessianShellStep).potential(), [] as [f64; 0]);
+    assert_ne!(whole.output(HessianShellStep).potential(), [] as [f64; 0]);
     let (want, got) = (
         whole.output(OneElectronHessian::<Scf>(PhantomData)),
         runs.output(OneElectronHessian::<Scf>(PhantomData)),

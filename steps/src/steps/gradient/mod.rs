@@ -298,8 +298,8 @@ impl Terms {
     /// What a Hessian's sum asks of each pass it reads: the terms apart
     /// where `terms`, and the cross sides, which `df_gradient` alone has.
     #[must_use]
-    pub const fn hessian(terms: bool) -> Terms {
-        Terms {
+    pub const fn hessian(terms: bool) -> Self {
+        Self {
             terms,
             cross_sides: true,
         }
@@ -326,9 +326,9 @@ pub(crate) const FILE: &str = "gradient.npy";
 /// with no `[gradient]` (a caller's own `Dag`). The one reading of the key
 /// by the steps that do not read it as a request, MP2's and CCSD's
 /// gradient steps' refusals.
-pub(crate) fn terms(config: &crate::bus::Config) -> bool {
+pub(crate) fn terms(config: &Config) -> bool {
     use crate::steps::densities::Scf;
-    config.written::<sum::Gradient<Scf>>() && config.options::<sum::Gradient<Scf>>().terms
+    config.written::<Gradient<Scf>>() && config.options::<Gradient<Scf>>().terms
 }
 
 /// The largest `|g_i|` and the root mean square of `g`.

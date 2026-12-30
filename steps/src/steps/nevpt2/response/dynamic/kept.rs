@@ -45,9 +45,9 @@ impl Kept {
         config: &Config,
         budget: &Budget<'_>,
         (roots, dim, count): (usize, usize, usize),
-    ) -> Option<Kept> {
+    ) -> Option<Self> {
         let pairs = roots * roots.saturating_sub(1) / 2;
-        keeps(config).then(|| Kept {
+        keeps(config).then(|| Self {
             roots: [count, roots * dim, pairs, count].map(|len| budget.heap(len * roots)),
             weights: [(); 4].map(|()| budget.heap(roots)),
         })

@@ -266,7 +266,7 @@ impl<'p> Functionals<'p> {
     ///
     /// # Panics
     /// If a plan fails.
-    pub fn new(points: &[&'p Point]) -> Functionals<'p> {
+    pub fn new(points: &[&'p Point]) -> Self {
         let relaxed = points.iter().map(|p| relaxed_of(p)).collect();
         Functionals {
             points: points.to_vec(),
@@ -368,7 +368,7 @@ pub struct Grid<'f, 'p> {
 }
 
 impl<'f, 'p> Grid<'f, 'p> {
-    pub fn new(f: &'f Functionals<'p>) -> Grid<'f, 'p> {
+    pub fn new(f: &'f Functionals<'p>) -> Self {
         Grid {
             f,
             cache: HashMap::new(),

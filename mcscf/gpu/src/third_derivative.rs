@@ -164,7 +164,7 @@ impl Rotations {
     /// Whether each pair r < s, in (r, s) order, is a parameter at
     /// `weights`.
     pub(crate) fn pairs(self, weights: &[f64]) -> impl Iterator<Item = bool> + '_ {
-        let every = self == Rotations::Every;
+        let every = self == Self::Every;
         rotating_pairs(weights).map(move |rotates| rotates || every)
     }
 
@@ -285,7 +285,7 @@ impl Spans {
         (alpha, beta): (&StringSet, &StringSet),
         (n_mo, n_core, n_act): (usize, usize, usize),
         n_roots: usize,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let sigmas = [
             SigmaSpans::new(device, alpha, beta)?,
             SigmaSpans::new(device, alpha, beta)?,
@@ -313,7 +313,7 @@ impl Spans {
         .into_iter()
         .max()
         .unwrap_or(0);
-        Ok(Spans {
+        Ok(Self {
             shape,
             device: DEVICE.map(|name| device.span(device_len(name, &shape, sigma))),
             sigmas,

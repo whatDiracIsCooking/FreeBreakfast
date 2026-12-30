@@ -546,7 +546,7 @@ impl Step<Run<ProbeOutput, Pass>> for Probe {
         let block = BlockSpans::new(&mut device, &mut pinned, (s.count(), SA3.len(), s.dim()), 1);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let spans: [Option<Spans>; 3] = spans.try_into().unwrap_or_else(|_| unreachable!());
         let coupled: [Option<Spans>; 2] = coupled.try_into().unwrap_or_else(|_| unreachable!());
         Ok(ProbeOutput {
@@ -964,10 +964,10 @@ struct Found {
 
 impl Found {
     /// `pass`'s plan run and read, the plan and its device memory dropped.
-    fn run(pass: Pass) -> Found {
+    fn run(pass: Pass) -> Self {
         let plan = water::run(Probe, pass);
         let out = plan.output(Probe);
-        Found {
+        Self {
             sets: pass.sets(),
             got: out.got.clone(),
             one_root: out.one_root.clone(),

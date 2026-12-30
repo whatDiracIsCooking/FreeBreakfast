@@ -199,7 +199,7 @@ impl Solver {
         (alpha, beta): (&StringSet, &StringSet),
         n_roots: usize,
         lwork: impl FnOnce(usize) -> Result<usize>,
-    ) -> Result<Solver> {
+    ) -> Result<Self> {
         let n = alpha.n_orbitals();
         if beta.n_orbitals() != n {
             return Err(Error::config(format!(
@@ -242,7 +242,7 @@ impl Solver {
             Layout::Symmetric => length * r,
             Layout::Full => 0,
         };
-        Ok(Solver {
+        Ok(Self {
             shape,
             davidson,
             diagonal: device.span(shape.dim),

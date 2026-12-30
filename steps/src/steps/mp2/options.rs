@@ -262,7 +262,7 @@ pub struct Mp2ResponseTable {
 
 impl Default for Mp2ResponseTable {
     fn default() -> Self {
-        Mp2ResponseTable {
+        Self {
             tolerance: 1e-10,
             load: false,
             write: None,

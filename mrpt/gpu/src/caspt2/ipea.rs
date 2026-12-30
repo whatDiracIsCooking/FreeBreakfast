@@ -33,7 +33,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::Result;
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, part, part_mut,
 };
 use fb_core_gpu::turn_read;
 
@@ -186,7 +186,7 @@ where
 #[debug_requires(
     le!(class::sizes(class, &inputs.space.counts).0.pow(2), s.len())
         && le!(class::sizes(class, &inputs.space.counts).0.pow(2), a.len())
-        && le!(class::sizes(class, &inputs.space.counts).0.pow(2), host.as_ref().map_or(0, |h| h.len())),
+        && le!(class::sizes(class, &inputs.space.counts).0.pow(2), host.as_ref().map_or(0, HostSlice::len)),
     "S, A and the host end hold d²"
 )]
 #[track_caller]

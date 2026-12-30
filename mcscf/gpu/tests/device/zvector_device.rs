@@ -1072,7 +1072,7 @@ fn run(mut reference: Reference) -> Plan<Run> {
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
     let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = packed.to_vec();
+    let mut metric = packed;
     metric.resize(q * q, 0.0);
     unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);

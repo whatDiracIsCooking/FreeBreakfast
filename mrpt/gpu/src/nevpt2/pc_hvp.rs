@@ -298,8 +298,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 
@@ -793,7 +793,7 @@ where
         )));
     }
     let alg_len = algebra_len(d);
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < shifted_len + mats_len + alg_len + 8 || host_len < mats_len.max(8) {
         return Err(Error::config(format!(
             "nevpt2 PC {class:?} Hessian-vector product: its scratch is {} doubles and its host \
@@ -876,12 +876,11 @@ where
     let need = rows_len(class, counts, nbra, m);
     let mut lent = base.u.lend(need)?;
     let mut unpooled;
-    let slab: &mut [f64] = match lent.as_deref_mut() {
-        Some(x) => x,
-        None => {
-            unpooled = vec![0.0; need];
-            &mut unpooled
-        }
+    let slab: &mut [f64] = if let Some(x) = lent.as_deref_mut() {
+        x
+    } else {
+        unpooled = vec![0.0; need];
+        &mut unpooled
     };
     slab.fill(0.0);
     {
@@ -1626,7 +1625,7 @@ where
     let (ket_len, entry_len) = (lens.iter().sum::<usize>(), entry_lens.iter().sum::<usize>());
     let shifted_len = shifted_pairs_len(counts, roots);
     let alg_len = uniform_algebra_len(big);
-    let host_len = host.as_ref().map_or(0, |x| x.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < shifted_len + alg_len || host_len < (big * big).max(8) {
         return Err(Error::config(format!(
             "{what}: its scratch is {} doubles and its host end {host_len}, under the {} and {} \
@@ -2272,7 +2271,7 @@ where
     let mut inject = none_held((big2, 0, big2), vec![FAR; big], Vec::new())?;
     inject.u.iter_mut().step_by(big + 1).for_each(|x| *x = 1.0);
     with_read(gpu, host, &m_delta_dot, |x| {
-        inject.m_delta.copy_from_slice(x)
+        inject.m_delta.copy_from_slice(x);
     })?;
     uniform_walk(
         gpu,
@@ -2849,7 +2848,7 @@ impl<'r> Mults<'r> {
         base: &'r Held<B>,
         dots: &'r [f64],
         (weight, bras): (f64, &'r [f64]),
-    ) -> Mults<'r> {
+    ) -> Self {
         Mults {
             y: base.y.host(),
             ys: base.ys.host(),

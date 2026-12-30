@@ -79,11 +79,11 @@ mod tests {
     /// evaluation, good to about 1e-13 here.
     fn boys_by_quadrature(n: usize, x: f64) -> f64 {
         let steps = 20_000;
-        let h = 1.0 / steps as f64;
+        let h = 1.0 / f64::from(steps);
         let g = |t: f64| t.powi(2 * n as i32) * (-x * t * t).exp();
         let mut sum = g(0.0) + g(1.0);
         for i in 1..steps {
-            sum += g(i as f64 * h) * if i % 2 == 1 { 4.0 } else { 2.0 };
+            sum += g(f64::from(i) * h) * if i % 2 == 1 { 4.0 } else { 2.0 };
         }
         sum * h / 3.0
     }

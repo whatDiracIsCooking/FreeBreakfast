@@ -98,8 +98,11 @@ fn a_planted_step_reading_its_own_files_fails() {
     assert!(got[0].contains("x.rs:2: names `shared.loads(`"), "{got:?}");
     assert!(got[1].contains("x.rs:3: names `fb_io::npy`"), "{got:?}");
     let tested = format!("// shared.loads(\n#[cfg(test)]\nmod tests {{\n{step}}}\n");
-    assert!(failures(&[(path.clone(), tested)], &[]).is_empty());
+    assert_eq!(failures(&[(path.clone(), tested)], &[]), [] as [String; 0]);
     let excepted = "fn write() { fb_io::npy::read_npy_c_into(p, s, h) }\n";
     let listed = [("steps/src/steps/x.rs", "fb_io::npy")];
-    assert!(failures(&[(path, excepted.to_owned())], &listed).is_empty());
+    assert_eq!(
+        failures(&[(path, excepted.to_owned())], &listed),
+        [] as [String; 0]
+    );
 }

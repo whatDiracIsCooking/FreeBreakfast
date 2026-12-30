@@ -728,12 +728,12 @@ impl Spans {
         pinned: &mut Layout,
         (n_ao, n_mo, n_core, n_act): (usize, usize, usize, usize),
         (n_roots, dim): (usize, usize),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
         let (m, a) = (n_mo, n_act);
         let rows = n_roots * dim;
         let pairs = n_roots * (n_roots - 1) / 2;
-        Ok(Spans {
+        Ok(Self {
             shape: (n_ao, n_mo, n_core, n_act),
             roots: (n_roots, dim),
             count,

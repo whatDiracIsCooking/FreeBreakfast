@@ -165,8 +165,8 @@ impl Table for StepTable {
 pub(crate) struct Tables(BTreeMap<&'static str, (Arc<dyn Any + Send + Sync>, Option<String>)>);
 
 impl Default for Tables {
-    fn default() -> Tables {
-        Tables(
+    fn default() -> Self {
+        Self(
             STEPS
                 .iter()
                 .map(|r| (r.table, ((r.default)(), None)))
@@ -446,9 +446,7 @@ fn run_method(shared: &Shared) -> &'static str {
     shared
         .config
         .method()
-        .map_or(<crate::steps::scf::ScfStep as Step<MainBus>>::NAME, |r| {
-            r.name
-        })
+        .map_or(<scf::ScfStep as Step<MainBus>>::NAME, |r| r.name)
 }
 
 /// The method whose property rows a run of method `method` takes where
@@ -842,7 +840,7 @@ mod tests {
                 planned_rows.push(std::ptr::from_ref(found));
             }
         }
-        for r in STEPS.iter() {
+        for r in STEPS {
             let held = planned_rows.contains(&std::ptr::from_ref(r));
             assert!(held, "step '{}' is planned by no config", r.name);
         }

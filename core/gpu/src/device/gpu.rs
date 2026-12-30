@@ -243,7 +243,7 @@ impl GpuResources {
     /// handle's create, so a binary that makes handles loads the library
     /// that turns rocBLAS's hipBLASLt routing off on HIP.
     #[track_caller]
-    pub fn new(gpu: usize, physical: i32) -> Mutex<GpuResources> {
+    pub fn new(gpu: usize, physical: i32) -> Mutex<Self> {
         let stream = Stream::new(physical);
         let _current = ScopedDevice::new(physical);
         // On HIP, rocBLAS's hipBLASLt routing is off before the first
@@ -273,7 +273,7 @@ impl GpuResources {
         check_or_abort(solver_status("solver set_stream", || unsafe {
             wwr_sys::wwr_solver_dn_set_stream(solver, stream.raw())
         }));
-        Mutex::new(GpuResources {
+        Mutex::new(Self {
             gpu,
             blas,
             solver,

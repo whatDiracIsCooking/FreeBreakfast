@@ -67,7 +67,7 @@ impl Symmetric {
         (n, lwork): (usize, usize),
         cut: Cut,
     ) -> Self {
-        Symmetric {
+        Self {
             n,
             cut,
             vectors: device.span(n * n),

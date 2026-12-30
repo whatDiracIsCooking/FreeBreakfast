@@ -134,7 +134,7 @@ impl Spans {
         (f, sets): (&Functional, &(StringSet, StringSet)),
         (n_core, k): (usize, usize),
         (room, pc, name): (u64, Option<Pc>, &str),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let (n, q, a, nc) = (dims.n_ao, dims.n_aux, f.counts.act, n_core);
         let (m, x) = (n, 3 * n_atom);
         let (m2, qm2) = (m * m, q * m * m);
@@ -249,7 +249,7 @@ impl Spans {
         let io = [k * qm2, x * k, count + dim, m2, x * qm2, a.pow(4)];
         let h_io = pinned.span(io.into_iter().max().unwrap_or(0));
         let h_chunk = pinned.span(body_ends.1.max(1));
-        Ok(Spans {
+        Ok(Self {
             width,
             lines,
             sigma,

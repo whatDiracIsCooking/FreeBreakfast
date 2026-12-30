@@ -146,9 +146,9 @@ struct Held3 {
 }
 
 impl Held3 {
-    fn of(h: &[f64], y: &[f64], lambda: &[f64], (x, a): (&[f64], &[f64])) -> Held3 {
+    fn of(h: &[f64], y: &[f64], lambda: &[f64], (x, a): (&[f64], &[f64])) -> Self {
         let (at, w) = (samples(lambda.len()), weight(lambda.len()));
-        Held3 {
+        Self {
             h: h.to_vec(),
             y: y.to_vec(),
             lambda: at.iter().map(|&i| lambda[i]).collect(),
@@ -635,7 +635,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         let scratch = device.span(qd.0.max(phi.0).max(product.0));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let (arrays, bars) = arrays_len(&f, n);
         let len = K * product_len(&f, ny);

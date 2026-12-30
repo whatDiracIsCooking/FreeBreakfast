@@ -54,8 +54,8 @@ pub(super) struct AtomicDiis {
 
 impl AtomicDiis {
     /// A DIIS keeping `depth` pairs; the oldest is dropped past it.
-    pub(super) fn new(depth: usize) -> AtomicDiis {
-        AtomicDiis {
+    pub(super) fn new(depth: usize) -> Self {
+        Self {
             depth,
             fock: VecDeque::new(),
             error: VecDeque::new(),

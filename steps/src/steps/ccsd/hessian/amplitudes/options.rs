@@ -50,7 +50,7 @@ pub struct CcsdHessianAmplitudesTable {
 
 impl Default for CcsdHessianAmplitudesTable {
     fn default() -> Self {
-        CcsdHessianAmplitudesTable {
+        Self {
             tolerance: 1e-9,
             max_iterations: CcsdTable::default().max_iterations,
             load: false,

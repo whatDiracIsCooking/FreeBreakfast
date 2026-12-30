@@ -311,7 +311,7 @@ fn selection(
     let mut top = max_l.unwrap_or_else(|| {
         if span > MAX_L {
             let symbol = u8::try_from(z).ok().and_then(Element::from_z);
-            let symbol = symbol.map_or_else(|| format!("Z={z}"), |e| e.symbol().to_string());
+            let symbol = symbol.map_or_else(|| format!("Z={z}"), |e| e.symbol().to_owned());
             log::info!("{symbol}: aux truncated at l={MAX_L} (full span {span})");
         }
         span.min(MAX_L)

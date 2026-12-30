@@ -650,11 +650,11 @@ fn kappa(l: i32) -> f64 {
 fn rounding_unit(basis: &BasisSet, aux: &BasisSet) -> f64 {
     let highest = |b: &BasisSet| {
         (b.shells().iter())
-            .map(|s| s.angular_momentum())
+            .map(fb_basis::Shell::angular_momentum)
             .max()
             .unwrap_or(0)
     };
-    let (n, q) = (basis.nao_sphe() as f64, aux.nao_sphe() as f64);
+    let (n, q) = (f64::from(basis.nao_sphe()), f64::from(aux.nao_sphe()));
     let k = kappa(highest(basis)).powi(2) * kappa(highest(aux));
     f64::EPSILON * (n * n * q).sqrt() * k * RHO
 }

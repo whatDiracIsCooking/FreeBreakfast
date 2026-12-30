@@ -757,7 +757,7 @@ fn leaf(code: &str, start: usize, end: usize) -> String {
         .take_while(|&c| c != '(' && c != ']' && c != '=')
         .filter(|c| !c.is_whitespace())
         .collect();
-    path.rsplit("::").next().unwrap_or("").to_string()
+    path.rsplit("::").next().unwrap_or("").to_owned()
 }
 
 /// Every attribute of one file whose path ends in one of `names`, as a

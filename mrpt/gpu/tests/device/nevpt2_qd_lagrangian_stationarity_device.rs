@@ -246,8 +246,8 @@ impl Along {
     fn at(&self, s: &Shared<Step_>, (c0, roots): (&[f64], &[f64]), t: f64) -> (Vec<f64>, Vec<f64>) {
         let (n, m, dim) = (s.dims.n_ao, s.water.n_mo, s.dim());
         match self {
-            Along::Orbitals(k) => (rotated(c0, n, m, k, t), roots.to_vec()),
-            Along::Ci(r, d) => {
+            Self::Orbitals(k) => (rotated(c0, n, m, k, t), roots.to_vec()),
+            Self::Ci(r, d) => {
                 let mut moved = roots.to_vec();
                 let v = &mut moved[r * dim..(r + 1) * dim];
                 for (v, d) in v.iter_mut().zip(d) {
@@ -259,7 +259,7 @@ impl Along {
                 }
                 (c0.to_vec(), moved)
             }
-            Along::Pair(r, s_) => {
+            Self::Pair(r, s_) => {
                 let mut moved = roots.to_vec();
                 let (cos, sin) = (t.cos(), t.sin());
                 for k in 0..dim {
@@ -274,9 +274,9 @@ impl Along {
 
     fn name(&self) -> String {
         match self {
-            Along::Orbitals(_) => "the orbitals".to_owned(),
-            Along::Ci(r, _) => format!("root {r}'s CI"),
-            Along::Pair(r, s) => format!("the pair ({r}, {s})"),
+            Self::Orbitals(_) => "the orbitals".to_owned(),
+            Self::Ci(r, _) => format!("root {r}'s CI"),
+            Self::Pair(r, s) => format!("the pair ({r}, {s})"),
         }
     }
 }
@@ -324,7 +324,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
         }
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             sa,
             moved: [

@@ -45,7 +45,7 @@ impl Shift {
     /// # Errors
     /// `InvalidConfig` naming the key for a negative or non-finite value, and
     /// naming both when both are nonzero.
-    pub fn new(real: f64, imaginary: f64) -> Result<Shift> {
+    pub fn new(real: f64, imaginary: f64) -> Result<Self> {
         for (key, value) in [("shift", real), ("imaginary_shift", imaginary)] {
             if !value.is_finite() || value < 0.0 {
                 return Err(Error::config(format!(
@@ -57,9 +57,9 @@ impl Shift {
             (true, true) => Err(Error::config(format!(
                 "[caspt2] shift = {real} and imaginary_shift = {imaginary}: at most one is nonzero"
             ))),
-            (true, false) => Ok(Shift::Real(real)),
-            (false, true) => Ok(Shift::Imaginary(imaginary)),
-            (false, false) => Ok(Shift::None),
+            (true, false) => Ok(Self::Real(real)),
+            (false, true) => Ok(Self::Imaginary(imaginary)),
+            (false, false) => Ok(Self::None),
         }
     }
 
@@ -67,9 +67,9 @@ impl Shift {
     #[must_use]
     pub fn sigma(self, d: f64) -> f64 {
         match self {
-            Shift::None => 0.0,
-            Shift::Real(eps) => eps,
-            Shift::Imaginary(eps) => eps * eps / d,
+            Self::None => 0.0,
+            Self::Real(eps) => eps,
+            Self::Imaginary(eps) => eps * eps / d,
         }
     }
 }

@@ -61,7 +61,7 @@ fn waters_rasci_plans_and_budgets() {
     }
     assert!(!run.table.contains("casci"), "{}", run.table);
     // A dry budget allocates nothing: the roots are charged, not made.
-    assert!(run.plan.output(RasciStep).energies().is_empty());
+    assert_eq!(run.plan.output(RasciStep).energies(), [] as [f64; 0]);
 }
 
 /// Each of the spec's refusals (`docs/rasscf.md`, "The refusals") at

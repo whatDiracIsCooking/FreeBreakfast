@@ -72,9 +72,9 @@ pub struct Constraint {
 
 impl Constraint {
     /// Σ_k w_k g_k over `terms`, the rounding the largest of theirs.
-    pub(crate) fn combined(terms: &[(f64, &Constraint)]) -> Constraint {
+    pub(crate) fn combined(terms: &[(f64, &Self)]) -> Self {
         let first = terms[0].1;
-        let mut out = Constraint {
+        let mut out = Self {
             orbital: vec![0.0; first.orbital.len()],
             ci: vec![0.0; first.ci.len()],
             f: vec![0.0; first.f.len()],
@@ -225,7 +225,7 @@ pub struct Term {
 
 impl Term {
     /// The sum of two terms (eq. cubic's sum over the pairings).
-    pub fn plus(&self, other: &Term) -> Term {
+    pub fn plus(&self, other: &Self) -> Self {
         let mut out = *self;
         for s in 0..2 {
             for k in 0..3 {

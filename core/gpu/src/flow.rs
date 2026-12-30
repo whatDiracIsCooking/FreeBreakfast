@@ -219,14 +219,14 @@ impl Locks {
     /// test's, passes none.
     #[track_caller]
     #[must_use]
-    pub fn new(physical: &[i32]) -> Locks {
+    pub fn new(physical: &[i32]) -> Self {
         let mut gpus: Vec<_> = physical
             .iter()
             .enumerate()
             .map(|(gpu, &p)| GpuResources::new(gpu, p))
             .collect();
         crate::device::join_clique(&mut gpus);
-        Locks {
+        Self {
             physical: physical.to_vec(),
             gpus,
             managers: std::array::from_fn(|_| Mutex::new(())),
@@ -323,7 +323,7 @@ pub struct Slot<O> {
 
 impl<O> Default for Slot<O> {
     fn default() -> Self {
-        Slot {
+        Self {
             output: RwLock::new(None),
             streams: Mutex::new(None),
         }
@@ -736,16 +736,15 @@ pub(crate) struct Folded {
 /// The fold of the producer named `name` in `fold`, made empty where no
 /// reader declared on it yet.
 fn entry<'f>(fold: &'f mut Vec<Folded>, name: &'static str) -> &'f mut Folded {
-    let at = match fold.iter().position(|f| f.name == name) {
-        Some(at) => at,
-        None => {
-            fold.push(Folded {
-                name,
-                demand: Demand::default(),
-                request: None,
-            });
-            fold.len() - 1
-        }
+    let at = if let Some(at) = fold.iter().position(|f| f.name == name) {
+        at
+    } else {
+        fold.push(Folded {
+            name,
+            demand: Demand::default(),
+            request: None,
+        });
+        fold.len() - 1
     };
     &mut fold[at]
 }

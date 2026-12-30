@@ -814,21 +814,20 @@ impl Step<Run> for InputsS {
         let mut fock_k = vec![0.0; mm];
         let jobs = std::iter::once((0.0, None)).chain(FIVE.map(|(t, w)| (t * step, Some(w))));
         for (t, weight) in jobs {
-            let (rdms, at_c) = match weight {
-                None => ((part(g_base, 0, a * a), part(g2_base, 0, a.pow(4))), c),
-                Some(_) => {
-                    let mut home = staging.take().expect("home");
-                    home = upload_at(
-                        held.gpu(0).stream(),
-                        &moved(&s.c, (n, m), &kappa, t),
-                        &mut out.moved,
-                        0,
-                        home,
-                    )?;
-                    staging = Some(home);
-                    let gammas = (part(g_average, 0, a * a), part(g2_average, 0, a.pow(4)));
-                    (gammas, part(&out.moved, 0, n * m))
-                }
+            let (rdms, at_c) = if weight == None {
+                ((part(g_base, 0, a * a), part(g2_base, 0, a.pow(4))), c)
+            } else {
+                let mut home = staging.take().expect("home");
+                home = upload_at(
+                    held.gpu(0).stream(),
+                    &moved(&s.c, (n, m), &kappa, t),
+                    &mut out.moved,
+                    0,
+                    home,
+                )?;
+                staging = Some(home);
+                let gammas = (part(g_average, 0, a * a), part(g2_average, 0, a.pow(4)));
+                (gammas, part(&out.moved, 0, n * m))
             };
             let e_core = manager.active_space(
                 &s.dims,

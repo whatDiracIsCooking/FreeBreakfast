@@ -26,8 +26,8 @@ pub(crate) struct DeviceBuf<T> {
 }
 
 impl<T> DeviceBuf<T> {
-    pub(crate) fn new(len: usize) -> DeviceBuf<T> {
-        DeviceBuf::on(0, len)
+    pub(crate) fn new(len: usize) -> Self {
+        Self::on(0, len)
     }
 
     /// `len` elements on device `physical`.
@@ -35,14 +35,14 @@ impl<T> DeviceBuf<T> {
         clippy::disallowed_methods,
         reason = "a test's own buffer, outside any plan: allocating is the budget's, and the test checks what is under it"
     )]
-    pub(crate) fn on(physical: i32, len: usize) -> DeviceBuf<T> {
+    pub(crate) fn on(physical: i32, len: usize) -> Self {
         let _current = ScopedDevice::new(physical);
-        let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+        let mut ptr: *mut c_void = std::ptr::null_mut();
         // SAFETY: writes one pointer through a valid local.
         let status = unsafe { wwr_sys::wwr_malloc(&mut ptr, len.max(1) * size_of::<T>()) };
         // Not through the fault seam: a fixture never takes a test's fault.
-        assert_eq!(status, wwr_sys::wwr_status::WWR_STATUS_SUCCESS);
-        DeviceBuf {
+        assert_eq!(status, wwr_status::WWR_STATUS_SUCCESS);
+        Self {
             ptr: ptr.cast(),
             len,
         }
@@ -55,7 +55,7 @@ impl<T> Drop for DeviceBuf<T> {
         // syncs its streams before its buffers drop.
         let status = unsafe { wwr_sys::wwr_free(self.ptr.cast()) };
         // Not through the fault seam: a fixture never takes a test's fault.
-        assert_eq!(status, wwr_sys::wwr_status::WWR_STATUS_SUCCESS);
+        assert_eq!(status, wwr_status::WWR_STATUS_SUCCESS);
     }
 }
 
@@ -90,17 +90,17 @@ impl<T: Copy> Pinned<T> {
         clippy::disallowed_methods,
         reason = "a test's own buffer, outside any plan: allocating is the budget's, and the test checks what is under it"
     )]
-    pub(crate) fn from(values: &[T]) -> Pinned<T> {
-        let mut ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+    pub(crate) fn from(values: &[T]) -> Self {
+        let mut ptr: *mut c_void = std::ptr::null_mut();
         let bytes = values.len().max(1) * size_of::<T>();
         // SAFETY: writes one pointer through a valid local.
         let status = unsafe { wwr_sys::wwr_host_alloc(&mut ptr, bytes, 0) };
         // Not through the fault seam: a fixture never takes a test's fault.
-        assert_eq!(status, wwr_sys::wwr_status::WWR_STATUS_SUCCESS);
+        assert_eq!(status, wwr_status::WWR_STATUS_SUCCESS);
         let ptr = ptr.cast::<T>();
         // SAFETY: `ptr` holds `values.len()` elements, just allocated.
         unsafe { std::ptr::copy_nonoverlapping(values.as_ptr(), ptr, values.len()) };
-        Pinned {
+        Self {
             ptr,
             len: values.len(),
         }
@@ -133,7 +133,7 @@ impl<T> Drop for Pinned<T> {
         // test's syncs.
         let status = unsafe { wwr_sys::wwr_free_host(self.ptr.cast()) };
         // Not through the fault seam: a fixture never takes a test's fault.
-        assert_eq!(status, wwr_sys::wwr_status::WWR_STATUS_SUCCESS);
+        assert_eq!(status, wwr_status::WWR_STATUS_SUCCESS);
     }
 }
 
@@ -200,12 +200,12 @@ fn a_round_trip_through_each_copy_is_bitwise() {
     let whole = stream.download(whole, &a).unwrap();
     stream.copy_device(&mut b, &part(&a, 0, n)).unwrap();
     let back = stream.download(back, &b).unwrap();
-    let ((syncs, _), waits) = (sync_meter(), THREAD_WAITS.with(|w| w.get()));
+    let ((syncs, _), waits) = (sync_meter(), THREAD_WAITS.with(std::cell::Cell::get));
     let ((src, whole), back) = src.join(whole).unwrap().join(back).unwrap().sync().unwrap();
     assert!(sync_meter().0 > syncs);
     // This thread's count: the meter is the process's.
     assert_eq!(
-        THREAD_WAITS.with(|w| w.get()) - waits,
+        THREAD_WAITS.with(std::cell::Cell::get) - waits,
         1,
         "one wait for the three copies"
     );
@@ -223,7 +223,7 @@ fn a_round_trip_through_each_copy_is_bitwise() {
     // Nothing is enqueued for an empty pair, and its `Pending` syncs.
     let mut empty = DeviceBuf::<f64>::new(0);
     let empty = stream.upload(&mut empty, Pinned::<f64>::from(&[])).unwrap();
-    assert!(empty.sync().unwrap().read().is_empty());
+    assert_eq!(empty.sync().unwrap().read(), [] as [f64; 0]);
 }
 
 /// Needs a GPU. `copy_2d` moves a 5 × 3 block, rows [2, 7) of columns
@@ -427,10 +427,10 @@ fn a_join_waits_once_for_every_copy() {
         .take(2)
         .map(|back| stream.download(back, &b).unwrap())
         .collect();
-    let waits = THREAD_WAITS.with(|w| w.get());
+    let waits = THREAD_WAITS.with(std::cell::Cell::get);
     let (staged, downs) = up.join_all(downs).unwrap().sync().unwrap();
     assert_eq!(
-        THREAD_WAITS.with(|w| w.get()) - waits,
+        THREAD_WAITS.with(std::cell::Cell::get) - waits,
         1,
         "join_all: one wait for the three copies"
     );
@@ -443,10 +443,10 @@ fn a_join_waits_once_for_every_copy() {
     let first = stream.download(small, &c).unwrap();
     busy(&stream, &mut b);
     let second = stream.download(backs.next().unwrap(), &b).unwrap();
-    let waits = THREAD_WAITS.with(|w| w.get());
+    let waits = THREAD_WAITS.with(std::cell::Cell::get);
     let (small, back) = first.join(second).unwrap().sync().unwrap();
     assert_eq!(
-        THREAD_WAITS.with(|w| w.get()) - waits,
+        THREAD_WAITS.with(std::cell::Cell::get) - waits,
         1,
         "join: one wait for the two copies"
     );
@@ -547,10 +547,10 @@ fn broadcast_in_one_pending(devices: &[i32]) {
         }
         copy = copy.and_upload(side, buf).unwrap();
     }
-    let waits = THREAD_WAITS.with(|w| w.get());
+    let waits = THREAD_WAITS.with(std::cell::Cell::get);
     let mut src = copy.sync().unwrap();
     assert_eq!(
-        THREAD_WAITS.with(|w| w.get()) - waits,
+        THREAD_WAITS.with(std::cell::Cell::get) - waits,
         1,
         "the `Pending`'s one wait"
     );
@@ -559,7 +559,7 @@ fn broadcast_in_one_pending(devices: &[i32]) {
         let idle = unsafe { wwr_sys::wwr_stream_query(stream.raw()) };
         assert_eq!(
             idle,
-            wwr_sys::wwr_status::WWR_STATUS_SUCCESS,
+            wwr_status::WWR_STATUS_SUCCESS,
             "device {}: the stream's copies had not run when the `Pending` handed the host end back",
             stream.physical()
         );
@@ -608,7 +608,7 @@ fn the_card_its_memory_and_its_name_are_read() {
     let (free, total) = memory(0).unwrap();
     assert!(0 < free && free <= total, "{free} of {total}");
     let card = name(0).unwrap();
-    assert!(!card.is_empty());
+    assert_ne!(card, "");
     let nvidia = card.starts_with("NVIDIA");
     match env!("FB_KERNELS_BACKEND") {
         "CUDA" => assert!(nvidia, "a CUDA build's card is {card}"),
@@ -675,7 +675,7 @@ fn the_cuts_land_where_they_say() {
 /// child, so the panic hook writes its line to stderr.
 pub(crate) fn as_child() {
     if std::env::var_os("FB_CONTRACT_CHILD").is_some() {
-        fb_core::log::set_level(fb_core::log::LogLevel::Off);
+        log::set_level(LogLevel::Off);
     }
 }
 

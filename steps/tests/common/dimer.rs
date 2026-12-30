@@ -137,15 +137,13 @@ fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
     let mut config = super::reference_config(&stretched_dimer(), "dimer_");
     let table = if hessian { "hessian" } else { "gradient" };
     config.set_table(table, "").unwrap();
-    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
+    *config.options_mut::<Gradient<Scf>>() = GradientTable::default();
     if hessian {
-        *config.options_mut::<fb_steps::Hessian<fb_steps::Scf>>() = HessianTable {
+        *config.options_mut::<Hessian<Scf>>() = HessianTable {
             terms: true,
             ..HessianTable::default()
         };
-        config
-            .options_mut::<fb_steps::HessianResponseStep>()
-            .tolerance = Some(super::TIGHT_CPHF);
+        config.options_mut::<HessianResponseStep>().tolerance = Some(super::TIGHT_CPHF);
     }
     let eri = config.options_mut::<EriStep>();
     if let Some(t) = schwarz {

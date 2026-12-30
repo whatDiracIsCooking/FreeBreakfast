@@ -46,7 +46,7 @@ impl RawBuf {
         reason = "the one site of the raw allocators: a Budget's buffer, a scratch pool or a workspace, made in budget mode (docs/memory.md, \"The budget\")"
     )]
     #[track_caller]
-    pub(crate) fn new(mem: Mem, bytes: usize) -> RawBuf {
+    pub(crate) fn new(mem: Mem, bytes: usize) -> Self {
         // INVARIANT: the ledger allocates only a charge of a byte or more.
         debug_assert!(bytes > 0, "an allocation holds a byte");
         let ptr = match mem {
@@ -83,7 +83,7 @@ impl RawBuf {
             }
         };
         live::made(mem, bytes);
-        RawBuf { ptr, bytes, mem }
+        Self { ptr, bytes, mem }
     }
 
     /// Whether the bytes are host memory: pinned, or a host-backed plan's.

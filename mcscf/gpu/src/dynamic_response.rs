@@ -87,9 +87,9 @@ impl Spans {
         fits_i32!(count.checked_mul(n_roots + 1)),
         "the roots' gradients and z_o fit a 32-bit index"
     )]
-    pub fn new(device: &mut Layout, pinned: &mut Layout, count: usize, n_roots: usize) -> Spans {
+    pub fn new(device: &mut Layout, pinned: &mut Layout, count: usize, n_roots: usize) -> Self {
         let dots = n_roots * (n_roots + 1);
-        Spans {
+        Self {
             zvector: zvector::Spans::new(device, pinned, count, n_roots),
             count,
             roots: n_roots,

@@ -61,12 +61,12 @@ impl Spans {
         (dims, n_atom): (&EriDims, usize),
         (f, sigma, sets): (&Functional, &SigmaSpans, &(StringSet, StringSet)),
         (lines, most): (usize, usize),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let orbitals = (f.n_mo(), f.counts.core, f.counts.act);
         let functional =
             functional::Spans::new(device, (dims, n_atom), (f, sigma), 3 * n_atom, lines);
         let casscf = casscf::Spans::new((device, pinned), (dims, n_atom), orbitals, sets, most)?;
-        Ok(Spans { functional, casscf })
+        Ok(Self { functional, casscf })
     }
 
     /// The skeleton's layout, the region's start on every GPU.

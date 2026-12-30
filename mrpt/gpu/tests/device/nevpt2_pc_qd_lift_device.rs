@@ -750,7 +750,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
             .gauged(GAUGE);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let (bd, bp) = f.builders_scratch(dim)?;
         let (hd, hp) = pc_effective_hamiltonian_hvp_scratch(c, 2, BATCH, s.lwork)?;
         let (ld, lp) = pc_effective_hamiltonian_lifts_scratch(c, dim, 2, s.lwork)?;
@@ -886,7 +886,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
             got.reduction = Some(reduction);
             got.single = single;
 
-            let both = [u_sym.clone(), u_sym.clone()];
+            let both = [u_sym.clone(), u_sym];
             let Outcome::Lifts(lifts, _, _) = model(
                 held,
                 point,
@@ -922,7 +922,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
                 .zip(&u_brk)
                 .map(|(a, b)| delta.cos() * a + delta.sin() * b)
                 .collect();
-            let none = [zero.clone(), zero.clone()];
+            let none = [zero.clone(), zero];
             for order in [[&moved, &c1], [&c1, &moved]] {
                 for action in [Action::Hvp, Action::Lifts(&none, false)] {
                     let error = match model(held, point, bufs, (&order, 0.0), action) {
@@ -1150,7 +1150,7 @@ fn a_block_is_refused_exactly_when_both_directions_pass() {
     let (u, _) = reports(above, 0.0);
     assert_eq!(u.refused(&u).len(), 1);
     let (u, _) = reports(below, 0.0);
-    assert!(u.refused(&u).is_empty());
+    assert_eq!(u.refused(&u), [] as [fb_mrpt::nevpt2::qd_hvp::LiftBlock; 0]);
 }
 
 /// A block past the bar in several classes and both couplings names one,

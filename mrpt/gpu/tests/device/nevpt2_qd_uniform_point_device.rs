@@ -70,7 +70,7 @@ fn the_forward_is_the_reference(file: &str, variant: &str, row: &str) {
             roots: size("nroots"),
             weights: match case["beta"].as_f64() {
                 Some(_) => Vec::new(),
-                None => weights.clone(),
+                None => weights,
             },
             beta: case["beta"].as_f64(),
         },

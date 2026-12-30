@@ -25,7 +25,8 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSliceMut, OP_N, OP_T, Part, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -143,7 +144,7 @@ pub fn skeleton_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (dims, bases) = eri;
     let nx = 3 * bases.0.natoms() as usize;
     let (need, pinned) = skeleton_second_scratch(f);
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned {
         return Err(Error::config(format!(
             "nevpt2 cubic k = 2: the scratch is {} doubles and the host end {room}, under the \

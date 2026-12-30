@@ -94,8 +94,8 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, RIGHT, part,
-    part_mut, split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, RIGHT,
+    part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 use fb_recipes::{Parity, congruence, symmetrize, symmetrize_in_place};
@@ -453,7 +453,7 @@ where
     let big = roots * d;
     let lwork = syevd_lwork(1..=big.max(1), |k| gpu.syevd_lwork(k))?;
     let (need, pinned) = uniform_lift_scratch(class, counts, roots, lwork)?;
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned || info.is_empty() {
         return Err(Error::config(format!(
             "nevpt2 PC {class:?} uniform Schur lift: the scratch is {} doubles, the host end \
@@ -656,7 +656,7 @@ where
     let (null, m) = (v_n.len() / d.max(1), u.len() / d.max(1));
     let lwork = gpu.syevd_lwork(null)?;
     let need = 2 * d * d + d + products_len(d, lwork);
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if d * d != s1.len() || scratch.len() < need || room < d * d || info.is_empty() {
         return Err(Error::config(format!(
             "nevpt2 PC {class:?} Schur overlap: S′ of {} at d = {d}, the scratch {} doubles, \
@@ -1023,7 +1023,7 @@ where
     let d = sizes(class, counts).0;
     let lwork = gpu.syevd_lwork(d)?;
     let (need, pinned) = lift_scratch(class, counts, lwork)?;
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned || info.is_empty() {
         return Err(Error::config(format!(
             "nevpt2 PC {class:?} Schur lift: the scratch is {} doubles, the host end {room} \

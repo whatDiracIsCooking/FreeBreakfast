@@ -343,21 +343,20 @@ impl EriManager {
         let b: &[f64] = &host;
         // Each GPU's rows of the slab: the slab itself on one GPU, else
         // every orbital pair's column cut at the shares' ends.
-        let cuts: Vec<Rows<'_>> = match n_gpus {
-            1 => std::iter::once(Rows::Whole(slab)).collect(),
-            _ => {
-                let mut columns: Vec<&mut [f64]> = slab.chunks_mut(q).collect();
-                let mut cut = |share: &Range<usize>| -> Vec<&mut [f64]> {
-                    (columns.iter_mut())
-                        .map(|column| {
-                            let (here, after) = std::mem::take(column).split_at_mut(share.len());
-                            *column = after;
-                            here
-                        })
-                        .collect()
-                };
-                shares.iter().map(|share| Rows::Cut(cut(share))).collect()
-            }
+        let cuts: Vec<Rows<'_>> = if n_gpus == 1 {
+            std::iter::once(Rows::Whole(slab)).collect()
+        } else {
+            let mut columns: Vec<&mut [f64]> = slab.chunks_mut(q).collect();
+            let mut cut = |share: &Range<usize>| -> Vec<&mut [f64]> {
+                (columns.iter_mut())
+                    .map(|column| {
+                        let (here, after) = std::mem::take(column).split_at_mut(share.len());
+                        *column = after;
+                        here
+                    })
+                    .collect()
+            };
+            shares.iter().map(|share| Rows::Cut(cut(share))).collect()
         };
 
         let (l, resident) = (&l, &self.b.resident);
@@ -385,12 +384,11 @@ impl EriManager {
             let (st0, rest) = state.split_first_mut().expect("a GPU has its state");
             let (gpu0, mut works) = (&**gpu0, others.iter().zip(rest.iter_mut()));
             for ((g, share), cut) in shares.iter().enumerate().zip(cuts) {
-                let (gpu, st, source) = match g {
-                    GPU0 => (gpu0, &mut *st0, None),
-                    _ => {
-                        let (gpu, st) = works.next().expect("a share a GPU");
-                        (&**gpu, st, Some((gpu0, &mut *st0)))
-                    }
+                let (gpu, st, source) = if g == GPU0 {
+                    (gpu0, &mut *st0, None)
+                } else {
+                    let (gpu, st) = works.next().expect("a share a GPU");
+                    (&**gpu, st, Some((gpu0, &mut *st0)))
                 };
                 gpu_transform(
                     (d, basis),
@@ -579,12 +577,11 @@ fn gpu_transform(
         ring.fork_from(gpu.stream())?;
         let from = if crossing { 0 } else { dev_len };
         let len = rows * pairs - from;
-        let down = match len {
-            0 => None,
-            _ => {
-                let block = h_out.take().expect("the block's host end is home");
-                Some(up.download(block, &part(&out, from, len))?)
-            }
+        let down = if len == 0 {
+            None
+        } else {
+            let block = h_out.take().expect("the block's host end is home");
+            Some(up.download(block, &part(&out, from, len))?)
         };
         let block = match (down, packed_up) {
             (Some(down), Some(packed_up)) => {

@@ -108,7 +108,7 @@ impl Restricted {
         let space = Space::new(&alpha, &beta, fewest, holes, electrons).unwrap();
         let below = fewest.saturating_sub(1);
         let extended = Space::new(&alpha, &beta, below, holes + 1, electrons + 1).unwrap();
-        Restricted {
+        Self {
             alpha,
             beta,
             space,

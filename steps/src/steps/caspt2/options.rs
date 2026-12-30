@@ -77,7 +77,7 @@ pub struct Caspt2Table {
 
 impl Default for Caspt2Table {
     fn default() -> Self {
-        Caspt2Table {
+        Self {
             multistate: Multistate::None,
             zeta: None,
             shift: 0.0,

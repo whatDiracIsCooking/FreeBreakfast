@@ -125,7 +125,7 @@ impl OnCard {
         budget: &Budget<'_>,
         stream: &Stream,
         (fields, b): (&[Vec<f64>], &[Vec<f64>; 5]),
-    ) -> OnCard {
+    ) -> Self {
         let up = |v: &[f64]| upload(budget, 0, stream, v).unwrap();
         let n = (fields[5].len() as f64).sqrt().round() as usize;
         let identity: Vec<f64> = (0..n * n)
@@ -133,7 +133,7 @@ impl OnCard {
             .collect();
         let mut arrays: Vec<DeviceBuf<f64>> = fields[..10].iter().map(|f| up(f)).collect();
         arrays.push(up(&identity));
-        OnCard {
+        Self {
             blocks: MoBlocks {
                 aa: up(&b[0]),
                 ca: up(&b[1]),

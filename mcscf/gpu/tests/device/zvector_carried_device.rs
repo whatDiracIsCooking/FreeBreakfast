@@ -97,8 +97,8 @@ struct Stacks {
 }
 
 impl Stacks {
-    fn zeros(count: usize, rows: usize, p: usize) -> Stacks {
-        Stacks {
+    fn zeros(count: usize, rows: usize, p: usize) -> Self {
+        Self {
             orbital: vec![0.0; K * count],
             ci: vec![0.0; K * rows],
             theta: vec![0.0; K * p],
@@ -442,7 +442,7 @@ impl Step<Run> for Point {
             solution.gradient_norm,
             solution.iterations.len()
         );
-        let energies = solution.roots.energies.clone();
+        let energies = solution.roots.energies;
         let mut got = Got::default();
         (got.c, staging) = download_at(held.gpu(0).stream(), &out.c, (0, n * m), staging)?;
         (got.roots, staging) = download_at(held.gpu(0).stream(), &out.roots, (0, block), staging)?;

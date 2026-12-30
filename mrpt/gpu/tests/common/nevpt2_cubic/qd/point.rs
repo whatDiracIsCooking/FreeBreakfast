@@ -221,8 +221,8 @@ impl Point {
     ///
     /// # Panics
     /// If the plan fails, the solve, the CP solve or a Lagrangian among it.
-    pub fn on(case: &'static Case, weights: &[f64]) -> Point {
-        Point::weighted(case, weights, None, Vec::new()).0
+    pub fn on(case: &'static Case, weights: &[f64]) -> Self {
+        Self::weighted(case, weights, None, Vec::new()).0
     }
 
     /// [`Point::on`] and the coupled CASSCF operator's products on
@@ -236,12 +236,12 @@ impl Point {
         case: &'static Case,
         weights: &[f64],
         columns: &[Vec<f64>],
-    ) -> (Point, Vec<Vec<f64>>) {
+    ) -> (Self, Vec<Vec<f64>>) {
         assert!(
             rotating_pairs(weights).all(|r| !r),
             "the products are taken at equal weights"
         );
-        Point::weighted(case, weights, None, columns.to_vec())
+        Self::weighted(case, weights, None, columns.to_vec())
     }
 
     /// The point at `case` and the dynamic weights at β = `beta` (Eh⁻¹)
@@ -250,9 +250,9 @@ impl Point {
     ///
     /// # Panics
     /// [`Point::on`]'s, and for a β `DynamicWeights` refuses.
-    pub fn on_dynamic(case: &'static Case, beta: f64) -> Point {
+    pub fn on_dynamic(case: &'static Case, beta: f64) -> Self {
         let dynamic = DynamicWeights::new(beta).expect("a positive β");
-        Point::weighted(case, &EQUAL, Some(dynamic), Vec::new()).0
+        Self::weighted(case, &EQUAL, Some(dynamic), Vec::new()).0
     }
 
     fn weighted(
@@ -260,7 +260,7 @@ impl Point {
         weights: &[f64],
         dynamic: Option<DynamicWeights>,
         columns: Vec<Vec<f64>>,
-    ) -> (Point, Vec<Vec<f64>>) {
+    ) -> (Self, Vec<Vec<f64>>) {
         let extra = Weighting {
             weights: weights.to_vec(),
             dynamic,
@@ -271,7 +271,7 @@ impl Point {
             (plan.output(Probe).got.lock().expect("unpoisoned").take()).expect("the probe ran");
         let mut water = case.water();
         water.c = got.c;
-        let point = Point {
+        let point = Self {
             case,
             weights: got.weights,
             dynamic,
@@ -294,32 +294,32 @@ impl Point {
     ///
     /// # Panics
     /// [`Point::on`]'s.
-    pub fn unequal() -> Point {
-        Point::on(&H2CO, &UNEQUAL)
+    pub fn unequal() -> Self {
+        Self::on(&H2CO, &UNEQUAL)
     }
 
     /// The point at [`H2CO`] and [`EQUAL`].
     ///
     /// # Panics
     /// [`Point::on`]'s.
-    pub fn equal() -> Point {
-        Point::on(&H2CO, &EQUAL)
+    pub fn equal() -> Self {
+        Self::on(&H2CO, &EQUAL)
     }
 
     /// The point at [`DOUBLET_SA3`] and [`EQUAL`].
     ///
     /// # Panics
     /// [`Point::on`]'s.
-    pub fn doublet() -> Point {
-        Point::on(&DOUBLET_SA3, &EQUAL)
+    pub fn doublet() -> Self {
+        Self::on(&DOUBLET_SA3, &EQUAL)
     }
 
     /// The point at [`H2CO`] and the dynamic weights at [`DYNAMIC`].
     ///
     /// # Panics
     /// [`Point::on_dynamic`]'s.
-    pub fn dynamic() -> Point {
-        Point::on_dynamic(&H2CO, DYNAMIC)
+    pub fn dynamic() -> Self {
+        Self::on_dynamic(&H2CO, DYNAMIC)
     }
 
     /// The `3 n_atom` Cartesian coordinates.
@@ -380,7 +380,7 @@ impl Point {
             dynamic: self.dynamic,
             contraction: qd.contraction,
             w: qd.w.clone(),
-            multipliers: [&qd.z_o, &qd.z_c, &qd.zc, &qd.theta, &qd.zeta].map(|v| v.to_vec()),
+            multipliers: [&qd.z_o, &qd.z_c, &qd.zc, &qd.theta, &qd.zeta].map(Clone::clone),
             at: at.to_vec(),
         };
         let plan = water::run_on(water, self.case.bases, MovedProbe, job);

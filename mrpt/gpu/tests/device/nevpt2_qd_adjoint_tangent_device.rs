@@ -384,7 +384,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         let scratch = device.span(qd.0.max(one.0));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let outputs = qd_outputs_len(&f, n);
         let (_, bars) = arrays_len(&f, n);

@@ -41,7 +41,12 @@ pub(super) fn batch_widths(
     n_gpus: usize,
 ) -> (usize, usize, bool) {
     let (q, n2) = (d.n_aux, d.n_ao * d.n_ao);
-    let least = d.classes.iter().map(|c| c.sph()).max().unwrap_or(1);
+    let least = d
+        .classes
+        .iter()
+        .map(super::dims::ClassDim::sph)
+        .max()
+        .unwrap_or(1);
     let most = d
         .classes
         .iter()
@@ -467,7 +472,12 @@ impl EriManager {
     /// one row, whichever is larger.
     #[must_use]
     pub fn least_mem_per_gpu(dims: &EriDims, densities: usize, ring: usize) -> u64 {
-        let least = dims.classes.iter().map(|c| c.sph()).max().unwrap_or(1);
+        let least = dims
+            .classes
+            .iter()
+            .map(super::dims::ClassDim::sph)
+            .max()
+            .unwrap_or(1);
         (ring_layout(dims, least, ring, 0).r.bytes()).max(
             jk_layout(dims, &sized(dims, densities), 1, ring, false)
                 .r
@@ -583,7 +593,7 @@ impl EriManager {
         (schwarz_threshold, fp32, whole): (f64, bool, bool),
         least: (usize, usize),
         budget: &Budget<'_>,
-    ) -> EriManager {
+    ) -> Self {
         let (d, depth) = (dims, ring);
         let limit = mem_per_gpu.unwrap_or(DEFAULT_MEM_PER_GPU);
         let q = d.n_aux;
@@ -644,7 +654,7 @@ impl EriManager {
             (fp32, whole, mem_per_gpu.is_some()),
             budget,
         );
-        EriManager {
+        Self {
             width,
             batches: batches(d, width).len(),
             depth,

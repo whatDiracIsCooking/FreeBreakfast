@@ -255,7 +255,10 @@ fn a_function_copied_into_a_second_file_fails() {
     assert_eq!(got.len(), 1, "{got:?}");
     assert!(got[0].contains("`fn helper` is copied"), "{got:?}");
     // Listed, it passes; listed with a file it is not in, it fails.
-    assert!(failures(&files, &[("helper", &["a/src/a.rs", "b/src/b.rs"])]).is_empty());
+    assert_eq!(
+        failures(&files, &[("helper", &["a/src/a.rs", "b/src/b.rs"])]),
+        [] as [String; 0]
+    );
     let stale = failures(&planted(""), &[("helper", &["a/src/a.rs", "b/src/b.rs"])]);
     assert!(stale[0].contains("copied no more"), "{stale:?}");
 }
@@ -266,10 +269,10 @@ fn a_method_a_test_and_a_renamed_copy_are_no_copies() {
                   fn outer() {\n    fn helper(x: u8) -> u8 { x }\n}\n\
                   #[cfg(test)]\nmod tests {\n    fn helper(x: u8) -> u8 { x }\n}\n\
                   fn helper2(x: u8) -> u8 { x }\nfn helper(x: u16) -> u8 { 0 }\n";
-    assert!(failures(&planted(second), &[]).is_empty());
+    assert_eq!(failures(&planted(second), &[]), [] as [String; 0]);
     let mut in_tests = planted("pub fn helper(x: u8) -> u8 { x }\n");
     in_tests[1].0 = "b/tests/b.rs".to_owned();
-    assert!(failures(&in_tests, &[]).is_empty());
+    assert_eq!(failures(&in_tests, &[]), [] as [String; 0]);
 }
 
 #[test]
@@ -283,7 +286,7 @@ fn a_binding_crates_load_check_is_no_copy() {
             (format!("b/src/{file}"), text.to_owned()),
         ]
     };
-    assert!(failures(&two("lib.rs", forwarder), &[]).is_empty());
+    assert_eq!(failures(&two("lib.rs", forwarder), &[]), [] as [String; 0]);
     // Outside a crate root, or comparing on its own, it is a copy.
     for files in [two("check.rs", forwarder), two("lib.rs", own)] {
         let got = failures(&files, &[]);

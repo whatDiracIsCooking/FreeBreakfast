@@ -93,7 +93,7 @@ fn jobs_for(spec: &str) -> Result<(String, Vec<Job>)> {
             ))
         })?;
         jobs.push(Job {
-            basis: stamp.name().to_string(),
+            basis: stamp.name().to_owned(),
             atom: [Atom {
                 position: ORIGIN,
                 element: element_z,
@@ -102,7 +102,7 @@ fn jobs_for(spec: &str) -> Result<(String, Vec<Job>)> {
             density: OnceLock::new(),
         });
     }
-    Ok((stamp.name().to_string(), jobs))
+    Ok((stamp.name().to_owned(), jobs))
 }
 
 /// Run every job's SCF on the process's threads: the elements are

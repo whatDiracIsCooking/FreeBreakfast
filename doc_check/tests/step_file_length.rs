@@ -140,12 +140,12 @@ fn planted(lines: usize) -> (String, String) {
 fn a_file_one_line_over_its_ceiling_fails() {
     let at = |n| vec![planted(n)];
     assert_eq!(length(&planted(CAP).1), CAP);
-    assert!(failures(&at(CAP), &[]).is_empty());
+    assert_eq!(failures(&at(CAP), &[]), [] as [String; 0]);
     let over = failures(&at(CAP + 1), &[]);
     assert!(over[0].contains("over the cap"), "{over:?}");
     let listed = [("steps/src/steps/x.rs", 500)];
-    assert!(failures(&at(500), &listed).is_empty());
-    assert!(failures(&at(450), &listed).is_empty());
+    assert_eq!(failures(&at(500), &listed), [] as [String; 0]);
+    assert_eq!(failures(&at(450), &listed), [] as [String; 0]);
     let grown = failures(&at(501), &listed);
     assert!(grown[0].contains("over its ceiling of 500"), "{grown:?}");
     let shrunk = failures(&at(CAP), &listed);

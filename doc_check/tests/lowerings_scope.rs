@@ -118,11 +118,14 @@ fn a_planted_step_holding_no_scope_fails() {
     let commented = step("fb_mrpt::nevpt2", "    // Lowerings::scope()\n");
     assert_eq!(failures(&[(path.clone(), commented)], &[]).len(), 1);
     let held = step("fb_mrpt::caspt2", "    let _l = Lowerings::scope();\n");
-    assert!(failures(&[(path.clone(), held)], &[]).is_empty());
+    assert_eq!(failures(&[(path.clone(), held)], &[]), [] as [String; 0]);
     let listed = [("steps/src/steps/x.rs", "planted")];
-    assert!(failures(&[(path.clone(), bare.clone())], &listed).is_empty());
+    assert_eq!(
+        failures(&[(path.clone(), bare.clone())], &listed),
+        [] as [String; 0]
+    );
     let tested = format!("#[cfg(test)]\nmod tests {{\n{bare}}}\n");
-    assert!(failures(&[(path.clone(), tested)], &[]).is_empty());
+    assert_eq!(failures(&[(path.clone(), tested)], &[]), [] as [String; 0]);
     let other = step("fb_mcscf::casci", "");
-    assert!(failures(&[(path, other)], &[]).is_empty());
+    assert_eq!(failures(&[(path, other)], &[]), [] as [String; 0]);
 }

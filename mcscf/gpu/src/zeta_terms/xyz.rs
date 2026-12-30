@@ -91,10 +91,10 @@ impl Spans {
         dims: &EriDims,
         n_atom: usize,
         (n_mo, n_core, n_act): (usize, usize, usize),
-    ) -> Spans {
+    ) -> Self {
         let (n, m, q) = (dims.n_ao, n_mo, dims.n_aux);
         let (o, n3) = (n_core + n_act, 3 * n_atom);
-        Spans {
+        Self {
             shape: Shape {
                 n,
                 m,

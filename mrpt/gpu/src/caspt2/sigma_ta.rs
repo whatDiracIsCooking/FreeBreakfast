@@ -107,11 +107,11 @@ impl TaPair {
     #[must_use]
     pub fn classes(self) -> (Class, Class) {
         match self {
-            TaPair::SiSir => (Class::Si, Class::Sir),
-            TaPair::SrSrs => (Class::Sr, Class::Srs),
-            TaPair::SijSijr => (Class::Sij, Class::Sijr),
-            TaPair::SirSrsi => (Class::Sir, Class::Srsi),
-            TaPair::SijrSijrs => (Class::Sijr, Class::Sijrs),
+            Self::SiSir => (Class::Si, Class::Sir),
+            Self::SrSrs => (Class::Sr, Class::Srs),
+            Self::SijSijr => (Class::Sij, Class::Sijr),
+            Self::SirSrsi => (Class::Sir, Class::Srsi),
+            Self::SijrSijrs => (Class::Sijr, Class::Sijrs),
         }
     }
 }

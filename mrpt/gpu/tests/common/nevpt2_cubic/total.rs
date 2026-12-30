@@ -164,8 +164,8 @@ impl Reference {
     ///
     /// # Panics
     /// [`Reference::read_case`]'s.
-    pub fn read(c: Contraction) -> Reference {
-        Reference::read_case("", c)
+    pub fn read(c: Contraction) -> Self {
+        Self::read_case("", c)
     }
 
     /// The committed reference under `c` of the case whose key and files
@@ -173,7 +173,7 @@ impl Reference {
     ///
     /// # Panics
     /// If the json or the array is missing or unreadable.
-    pub fn read_case(prefix: &str, c: Contraction) -> Reference {
+    pub fn read_case(prefix: &str, c: Contraction) -> Self {
         let key = format!("{prefix}{}", tag(c));
         let text = std::fs::read_to_string(reference_path("directional.json"));
         let doc: Value = serde_json::from_str(&text.expect("directional.json")).unwrap();
@@ -194,7 +194,7 @@ impl Reference {
                 .filter(|&x| x > 0.0)
                 .fold(f64::INFINITY, f64::min)
         });
-        Reference {
+        Self {
             r: array.data,
             direction: floats(&case["direction"]),
             bound: case["bound"].as_f64().expect("the bound"),

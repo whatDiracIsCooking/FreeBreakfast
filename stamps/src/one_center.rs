@@ -250,7 +250,7 @@ fn coulomb(
                     continue;
                 }
                 let mut c = vec![0.0; size];
-                for m in 0..(2 * k) + 1 {
+                for m in 0..=(2 * k) {
                     for cd in 0..nket {
                         let w = gb[cd + (nket * m)];
                         if w == 0.0 {
@@ -403,7 +403,7 @@ pub(crate) fn three_center(orbital: &[Shell], aux: &[Shell]) -> Vec<f64> {
     let mut out = vec![0.0; n * n * naux];
     coulomb(&pairs, &fitting, false, |x, y, block| {
         let (na, nb) = ((2 * x.l[0]) + 1, (2 * x.l[1]) + 1);
-        for k in 0..(2 * y.l[0]) + 1 {
+        for k in 0..=(2 * y.l[0]) {
             for j in 0..nb {
                 for i in 0..na {
                     let value = block[i + (na * (j + (nb * k)))];
@@ -425,7 +425,7 @@ pub(crate) fn two_center(aux: &[Shell]) -> Vec<f64> {
     let mut out = vec![0.0; n * n];
     coulomb(&fitting, &fitting, true, |x, y, block| {
         let na = (2 * x.l[0]) + 1;
-        for j in 0..(2 * y.l[0]) + 1 {
+        for j in 0..=(2 * y.l[0]) {
             for i in 0..na {
                 let (p, q) = (x.first[0] + i, y.first[0] + j);
                 out[p + (n * q)] = block[i + (na * j)];

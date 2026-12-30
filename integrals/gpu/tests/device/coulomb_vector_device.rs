@@ -332,8 +332,8 @@ struct OnGpu0 {
 }
 
 impl OnGpu0 {
-    fn new(budget: &Budget<'_>, n: usize, count: usize) -> OnGpu0 {
-        OnGpu0 {
+    fn new(budget: &Budget<'_>, n: usize, count: usize) -> Self {
+        Self {
             matrices: (0..count).map(|_| budget.device(0, n * n)).collect(),
             staging: Some(budget.pinned(0, n * n)),
         }
@@ -662,7 +662,7 @@ fn host_vector(
     let (n, q, n_col) = (dims.n_ao, dims.n_aux, dims.n_col);
     let mut pair = vec![(0, 0); n_col];
     pair_columns(dims, basis, |c, m, nn, _| {
-        pair[c] = (m as usize, nn as usize)
+        pair[c] = (m as usize, nn as usize);
     });
     let mut square = vec![f64::NAN; n * n];
     let mut u: Vec<f64> = (0..q)
@@ -860,9 +860,9 @@ struct StoreOutput {
 }
 
 impl StoreOutput {
-    fn new(s: &Shared, budget: &Budget<'_>) -> StoreOutput {
+    fn new(s: &Shared, budget: &Budget<'_>) -> Self {
         let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
-        StoreOutput {
+        Self {
             on: OnGpu0::new(budget, n, 3),
             store: store_and_partner(q, N_OCC * n).0,
             w: vec![f64::NAN; q * q],

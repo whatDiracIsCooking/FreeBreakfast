@@ -181,5 +181,5 @@ fn nh3_cs_records_its_irreps_and_scs_failed_block() {
         );
     }
     let pc = case.hessian(Scheme::Pc, Quantity::Root).unwrap();
-    assert!(pc.failing_pairs.is_empty());
+    assert_eq!(pc.failing_pairs, [] as [(usize, usize); 0]);
 }

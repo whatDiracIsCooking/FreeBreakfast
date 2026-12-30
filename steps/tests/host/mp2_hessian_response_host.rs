@@ -88,7 +88,7 @@ fn waters_step_plans_and_budgets_its_stacks() {
     let (n, x) = (dims.n_ao, 3 * dims.n_atom);
     assert_eq!((n, x), (24, 9));
     // A dry budget allocates nothing: the part is charged, not made.
-    assert!(plan.output(Mp2HessianResponseStep).total().is_empty());
+    assert_eq!(plan.output(Mp2HessianResponseStep).total(), [] as [f64; 0]);
     let without = dry(config(TABLES), false).unwrap();
     let (with, without) = (
         plan.bus().ledger().heap_total(),

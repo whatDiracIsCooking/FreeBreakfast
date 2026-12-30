@@ -160,7 +160,7 @@ impl ShellData {
     /// Every shell of `basis`, in order, each primitive's weight
     /// `weight(a, c, l)` of its exponent `a`, coefficient `c` and the
     /// shell's momentum `l`.
-    pub(crate) fn all(basis: &BasisSet, weight: impl Fn(f64, f64, i32) -> f64) -> Vec<ShellData> {
+    pub(crate) fn all(basis: &BasisSet, weight: impl Fn(f64, f64, i32) -> f64) -> Vec<Self> {
         basis
             .shells()
             .iter()
@@ -173,7 +173,7 @@ impl ShellData {
                     .iter()
                     .map(|p| (p.exponent, weight(p.exponent, p.coefficient, l)))
                     .collect();
-                ShellData {
+                Self {
                     l: momentum(shell),
                     center: [c.x, c.y, c.z],
                     row0: first_function(basis, index),

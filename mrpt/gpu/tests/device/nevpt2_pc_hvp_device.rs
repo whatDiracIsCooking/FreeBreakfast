@@ -106,7 +106,7 @@ pub(crate) const VARIANT: Variant = Variant {
 };
 
 pub(crate) fn case_dir(name: &str) -> PathBuf {
-    crate::common::data_dir().join("nevpt2").join(name)
+    common::data_dir().join("nevpt2").join(name)
 }
 
 /// The golden array `name` of the case at `dir`, its shape and its
@@ -150,9 +150,9 @@ pub(crate) struct Point {
 
 impl Point {
     /// `self + t d`.
-    pub(crate) fn moved(&self, d: &Point, t: f64) -> Point {
+    pub(crate) fn moved(&self, d: &Self, t: f64) -> Self {
         let add = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x + t * y).collect();
-        Point {
+        Self {
             fields: self
                 .fields
                 .iter()
@@ -164,7 +164,7 @@ impl Point {
     }
 
     /// The products ⟨self, other⟩, field by field, then B's.
-    pub(crate) fn terms(&self, other: &Point) -> Vec<f64> {
+    pub(crate) fn terms(&self, other: &Self) -> Vec<f64> {
         let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
         let mut out: Vec<f64> = self
             .fields
@@ -351,7 +351,7 @@ pub(crate) struct OnCard {
 }
 
 impl OnCard {
-    pub(crate) fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> OnCard {
+    pub(crate) fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> Self {
         let (nc, n, nv) = (c.core, c.act, c.virt);
         let (a, v) = (nc, nc + n);
         let on = (c, v + nv);
@@ -368,7 +368,7 @@ impl OnCard {
             .collect();
         let mut arrays: Vec<DeviceBuf<f64>> = p.fields[..10].iter().map(|f| up(f)).collect();
         arrays.push(up(&identity));
-        OnCard {
+        Self {
             blocks,
             arrays,
             e_core: p.fields[10].clone(),

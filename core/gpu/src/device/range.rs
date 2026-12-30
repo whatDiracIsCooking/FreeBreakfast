@@ -41,7 +41,7 @@ impl Range {
     /// nothing reads: a run with no profiler attached returns a negative
     /// one, and that is not a failure.
     #[must_use = "a range pops when it drops: bind it to a name"]
-    pub fn push(name: &'static CStr) -> Range {
+    pub fn push(name: &'static CStr) -> Self {
         #[cfg(feature = "tx")]
         {
             // SAFETY: `name` is NUL-terminated and 'static, so it outlives
@@ -52,7 +52,7 @@ impl Range {
         let _ = name;
         #[cfg(test)]
         DEPTH.with(|d| d.set(d.get() + 1));
-        Range {
+        Self {
             thread: PhantomData,
         }
     }

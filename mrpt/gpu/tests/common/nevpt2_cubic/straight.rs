@@ -132,10 +132,10 @@ pub struct Lines {
 impl Lines {
     /// The lines along the unit coordinate directions `(a, b, c)` at `p`
     /// (the module's "The lines").
-    pub fn new(p: &Point, (a, b, c): (&[f64], &[f64], &[f64])) -> Lines {
+    pub fn new(p: &Point, (a, b, c): (&[f64], &[f64], &[f64])) -> Self {
         let dirs = [a, b, c];
         let same = [0, 1, 2].map(|k| (0..=k).find(|&j| dirs[j] == dirs[k]).unwrap_or(k));
-        Lines {
+        Self {
             lines: dirs.map(|d| line(p, d)),
             same,
         }
@@ -185,7 +185,7 @@ impl Ask {
     /// The directions the product holds at once.
     fn width(&self) -> usize {
         match self {
-            Ask::Share(lines) => lines.len().max(K),
+            Self::Share(lines) => lines.len().max(K),
             _ => K,
         }
     }
@@ -506,13 +506,12 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                                 w[same[k]] += rung * signs[k];
                             }
                             let key = w.map(|x| x as i64);
-                            let value = match seen.get(&key) {
-                                Some(&v) => v,
-                                None => {
-                                    let v = at(held, w)?;
-                                    seen.insert(key, v);
-                                    v
-                                }
+                            let value = if let Some(&v) = seen.get(&key) {
+                                v
+                            } else {
+                                let v = at(held, w)?;
+                                seen.insert(key, v);
+                                v
                             };
                             d += signs.iter().product::<f64>() * value;
                         }

@@ -207,7 +207,7 @@ impl CpTenants {
     /// multipliers and the state's z past them; at fixed weights or no
     /// pairs `self` unchanged.
     #[must_use]
-    pub fn with_pair_columns(mut self, pairs: usize) -> CpTenants {
+    pub fn with_pair_columns(mut self, pairs: usize) -> Self {
         if pairs > 0 {
             self.mix = (self.mix.as_ref()).map(|mix| mix.wider(&mut self.pinned, pairs + 1));
         }

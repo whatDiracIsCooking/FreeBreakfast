@@ -201,9 +201,9 @@ pub(crate) const TERMS: [&str; 7] = [
 impl DfHessianOutput {
     /// Every field empty, nothing on the heap: what each method's
     /// `mem_budget` fills its own fields over.
-    pub(crate) fn empty(budget: &Budget<'_>) -> DfHessianOutput {
+    pub(crate) fn empty(budget: &Budget<'_>) -> Self {
         let empty = || budget.heap(0);
-        DfHessianOutput {
+        Self {
             three_center: empty(),
             exchange: None,
             cross: [empty(), empty()],

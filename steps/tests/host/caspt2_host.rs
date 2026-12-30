@@ -69,7 +69,7 @@ fn waters_caspt2_plans_and_budgets() {
             assert!(run.table.contains(step), "{step}: {}", run.table);
         }
         // A dry budget allocates nothing: the roots are charged, not made.
-        assert!(run.plan.output(Caspt2Step).results().is_empty());
+        assert_eq!(run.plan.output(Caspt2Step).results(), []);
     }
 }
 
@@ -130,7 +130,7 @@ fn waters_raspt2_plans_over_either_ras_reference() {
         for step in ["scf", "eri", step, "caspt2"] {
             assert!(run.table.contains(step), "{step}: {}", run.table);
         }
-        assert!(run.plan.output(Caspt2Step).results().is_empty());
+        assert_eq!(run.plan.output(Caspt2Step).results(), []);
     }
 }
 

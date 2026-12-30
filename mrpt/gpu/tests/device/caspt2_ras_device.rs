@@ -195,7 +195,7 @@ fn ras_classes_match_the_goldens() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ras_couplings_match_the_goldens() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     at_unit_against_the_oracle(cases());
@@ -216,7 +216,7 @@ fn ras_couplings_match_the_goldens() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ras_coupled_totals_match_the_goldens() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     coupled_totals_match(cases());
@@ -260,7 +260,7 @@ fn state_totals(gpu: &GpuResources, case: &Case, raw: &Raw, bar: f64) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ras_state_totals_match_the_goldens() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     own_fock_totals(&OWN_FOCK);

@@ -563,10 +563,7 @@ impl Step<MainBus> for HessianResponseStep {
             .filter(|&s| s > 0)
             .map_or((0, 0), |s| batch_least(shared, &r, aux, s));
         let orbitals = mo_store::orbitals(shared).ok();
-        let explicit = config
-            .options::<HessianResponseStep>()
-            .explicit_orbital_hessian
-            == Some(true);
+        let explicit = config.options::<Self>().explicit_orbital_hessian == Some(true);
         let ring = config.options::<EriStep>().ring;
         let hessian = orbitals
             .filter(|_| explicit)
@@ -710,7 +707,7 @@ impl Step<MainBus> for HessianResponseStep {
     ) -> Status {
         let shared = view.shared();
         let side = side(streams, Self::NAME)?;
-        let table = shared.options::<HessianResponseStep>();
+        let table = shared.options::<Self>();
         let aux = aux_basis::<Self>(shared)?;
         let (dims, n) = (&shared.dims, shared.dims.n_ao);
         let (scf, manager) = (view.read(ScfStep), view.read(EriStep));
@@ -929,7 +926,7 @@ impl Entry for HessianResponseStep {
                 record
             },
             |out, shared, record| {
-                let record: Record = read_back::<HessianResponseStep, _>(RECORD, record)?;
+                let record: Record = read_back::<Self, _>(RECORD, record)?;
                 record.check(out.highest, shared.dims.n_atom)?;
                 (out.sweeps, out.passes) = (record.sweeps, record.passes);
                 let x = out.coordinates();

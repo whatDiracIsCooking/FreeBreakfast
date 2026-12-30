@@ -130,14 +130,13 @@ fn widths(shared: &Shared) -> (usize, usize, usize) {
 /// large molecule at the narrowest run, one pass over B, rather than
 /// refusing it.
 fn run_limit(shared: &Shared, aux: &BasisSet) -> u64 {
-    match shared.options::<EriStep>().mem_per_gpu {
-        Some(limit) => limit,
-        None => {
-            let dims = &shared.dims;
-            let every = 3 * dims.n_atom;
-            let bytes = response_bytes(&dims.eri, aux, (dims.n_atom, dims.n_beta), (1, every, 1));
-            eri_limit(shared).max(bytes)
-        }
+    if let Some(limit) = shared.options::<EriStep>().mem_per_gpu {
+        limit
+    } else {
+        let dims = &shared.dims;
+        let every = 3 * dims.n_atom;
+        let bytes = response_bytes(&dims.eri, aux, (dims.n_atom, dims.n_beta), (1, every, 1));
+        eri_limit(shared).max(bytes)
     }
 }
 

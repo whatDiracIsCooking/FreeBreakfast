@@ -116,7 +116,7 @@ fn guard(p: &Point) -> BTreeMap<String, Vec<f64>> {
 }
 
 /// SC's state, the set's one.
-fn sc(p: &Point) -> &common::nevpt2_cubic::qd::point::Qd {
+fn sc(p: &Point) -> &nevpt2_cubic::qd::point::Qd {
     let qd = &p.qd[0];
     assert_eq!(qd.contraction, Contraction::Sc, "SC is the point's first");
     qd
@@ -481,7 +481,7 @@ fn the_qd_doublet_guard_fails_on_a_changed_input() {
         manifest.doc["inputs"].get(&start).is_some(),
         "the start's digest is an input"
     );
-    let mut doc = manifest.doc.clone();
+    let mut doc = manifest.doc;
     doc["inputs"][&start] = json!("0".repeat(64));
     let e = Manifest {
         set: SET.to_owned(),

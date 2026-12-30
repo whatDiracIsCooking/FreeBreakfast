@@ -64,12 +64,11 @@ fn worst(p: &Point, got: &Source, (b, bar): (&[f64], &[f64]), kept: &[bool]) -> 
     let mut most = 0.0_f64;
     for x in 0..n3 {
         for i in (0..n_param).filter(|&i| kept[i]) {
-            let value = match i < per {
-                true => got.rows[x * per + i],
-                false => {
-                    let (pp, q) = oo[i - per];
-                    got.koo[x * m * m + pp + m * q]
-                }
+            let value = if i < per {
+                got.rows[x * per + i]
+            } else {
+                let (pp, q) = oo[i - per];
+                got.koo[x * m * m + pp + m * q]
             };
             most = most.max((value - b[i * n3 + x]).abs() / bar[i * n3 + x]);
         }

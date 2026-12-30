@@ -89,7 +89,7 @@ impl Element {
 
     /// The element of atomic number `z`, [`Element::Sentinel`] for 0, and
     /// `None` past oganesson (118).
-    pub const fn from_z(z: u8) -> Option<Element> {
+    pub const fn from_z(z: u8) -> Option<Self> {
         if (z as usize) < BY_Z.len() {
             Some(BY_Z[z as usize])
         } else {
@@ -110,10 +110,10 @@ impl Element {
     /// first byte is compared upper-cased and the second lower-cased. The
     /// whole symbol must match (`"CO"` is cobalt, never carbon), and nothing
     /// is trimmed: the readers split on whitespace before they look one up.
-    pub const fn from_symbol(symbol: &str) -> Element {
+    pub const fn from_symbol(symbol: &str) -> Self {
         let key = symbol.as_bytes();
         if key.is_empty() || key.len() > 2 {
-            return Element::Sentinel;
+            return Self::Sentinel;
         }
         let first = key[0].to_ascii_uppercase();
         let mut z = 1;
@@ -127,7 +127,7 @@ impl Element {
             }
             z += 1;
         }
-        Element::Sentinel
+        Self::Sentinel
     }
 
     /// The number of chemical-core orbitals, the spatial orbitals a

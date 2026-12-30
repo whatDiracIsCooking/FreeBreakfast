@@ -69,8 +69,8 @@ struct Host {
 
 impl Host {
     /// A seeded tensor of extents `whole`, its block `dims` at `at`.
-    fn block(whole: &[usize], at: &[usize], dims: &[usize], seed: u64) -> Host {
-        Host {
+    fn block(whole: &[usize], at: &[usize], dims: &[usize], seed: u64) -> Self {
+        Self {
             whole: whole.to_vec(),
             at: at.to_vec(),
             dims: dims.to_vec(),
@@ -79,8 +79,8 @@ impl Host {
     }
 
     /// A seeded whole tensor of extents `dims`.
-    fn whole(dims: &[usize], seed: u64) -> Host {
-        Host::block(dims, &vec![0; dims.len()], dims, seed)
+    fn whole(dims: &[usize], seed: u64) -> Self {
+        Self::block(dims, &vec![0; dims.len()], dims, seed)
     }
 
     /// The device's description of the block.
@@ -331,8 +331,7 @@ fn host_contract(spec: &str, alpha: f64, a: &Host, b: &Host, beta: f64, out: &Ho
             let value = |c: char| {
                 free.iter()
                     .position(|&f| f == c)
-                    .map(|p| index[p])
-                    .unwrap_or_else(|| inner[summed.find(c).unwrap()])
+                    .map_or_else(|| inner[summed.find(c).unwrap()], |p| index[p])
             };
             let ia: Vec<usize> = sa.chars().map(value).collect();
             let ib: Vec<usize> = sb.chars().map(value).collect();
@@ -590,7 +589,7 @@ fn drawn(seeded: &mut Seeded) -> (String, [Block; 3]) {
     let (sb, b) = term(&[k, fb]);
     let (so, mut out) = term(&[fa, fb]);
     if draw(8) == 0 {
-        out = Block::whole(&[1; 5][..so.len() + 1]);
+        out = Block::whole(&[1; 5][..=so.len()]);
     }
     (format!("{sa},{sb}->{so}"), [a, b, out])
 }

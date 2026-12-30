@@ -82,7 +82,10 @@ fn a_near_degenerate_triple_is_taken_whole() {
 /// with it.
 #[test]
 fn the_reach_is_the_bound_and_a_clusters_ends_are_taken() {
-    assert!(taken_pairs(&[0.0, REACH * (1.0 + 1e-6)]).is_empty());
+    assert_eq!(
+        taken_pairs(&[0.0, REACH * (1.0 + 1e-6)]),
+        [] as [[usize; 2]; 0]
+    );
     assert_eq!(taken_pairs(&[0.0, REACH * (1.0 - 1e-6)]), [[1, 0]]);
     let step = 0.75 * REACH;
     let taken = taken_pairs(&[0.0, step, 2.0 * step]);

@@ -140,12 +140,11 @@ pub fn centres(basis: &BasisSet, aux: &BasisSet, gamma: &[f64]) -> [Centres; 2] 
     let mut ls: Vec<(i32, i32)> = Vec::new();
     let mut by_class: Vec<Vec<(u32, u32)>> = Vec::new();
     for_each_pair(basis, |la, lb, bra, ket| {
-        match ls.iter().position(|&c| c == (la, lb)) {
-            Some(c) => by_class[c].push((bra, ket)),
-            None => {
-                ls.push((la, lb));
-                by_class.push(vec![(bra, ket)]);
-            }
+        if let Some(c) = ls.iter().position(|&c| c == (la, lb)) {
+            by_class[c].push((bra, ket));
+        } else {
+            ls.push((la, lb));
+            by_class.push(vec![(bra, ket)]);
         }
     });
     let mut rank = vec![0; n_shell];

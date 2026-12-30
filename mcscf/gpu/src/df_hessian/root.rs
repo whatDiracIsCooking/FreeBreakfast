@@ -113,7 +113,7 @@ impl RootSpans {
         (most, n_atom): (usize, usize),
         count: usize,
         dynamic: bool,
-    ) -> Result<RootSpans> {
+    ) -> Result<Self> {
         let (m, a) = (orbitals.0, orbitals.2);
         let (roots, a4) = (weights.len(), a.pow(4));
         // L_xλ is casscf_hessian_response's: no B^x here.
@@ -129,7 +129,7 @@ impl RootSpans {
             matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
         };
         let gradients = if dynamic { roots * count } else { 0 };
-        Ok(RootSpans {
+        Ok(Self {
             points: (0..sets).map(|_| point(device)).collect(),
             terms,
             gradients: device.span(gradients),

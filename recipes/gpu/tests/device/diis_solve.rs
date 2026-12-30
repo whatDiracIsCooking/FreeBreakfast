@@ -176,7 +176,7 @@ fn ediis_solve_finds_the_least_model_energy_on_the_simplex() {
         for a in 0..=steps {
             for b in 0..=steps - a {
                 for d in 0..=steps - a - b {
-                    let p = [a, b, d, steps - a - b - d].map(|k| k as f64 / steps as f64);
+                    let p = [a, b, d, steps - a - b - d].map(|k| f64::from(k) / f64::from(steps));
                     assert!(model(&e, &t, &p) >= value - 1e-12, "{p:?} lower than {c:?}");
                 }
             }

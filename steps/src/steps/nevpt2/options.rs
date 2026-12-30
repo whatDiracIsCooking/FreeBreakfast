@@ -109,7 +109,7 @@ pub struct Nevpt2Table {
 
 impl Default for Nevpt2Table {
     fn default() -> Self {
-        Nevpt2Table {
+        Self {
             contraction: Contraction::Pc,
             quasi_degenerate: false,
             perturbers: Perturbers::StateSpecific,
@@ -152,7 +152,7 @@ pub enum Perturbers {
 impl Perturbers {
     /// Whether it is the default, which a record leaves out.
     pub(crate) fn is_state_specific(&self) -> bool {
-        *self == Perturbers::StateSpecific
+        *self == Self::StateSpecific
     }
 }
 

@@ -92,9 +92,9 @@ struct Scratch {
 
 impl Scratch {
     /// Scratch for shells up to momentum `l_max`.
-    fn new(l_max: usize) -> Scratch {
+    fn new(l_max: usize) -> Self {
         let d = 2 * l_max + 1;
-        Scratch {
+        Self {
             h: vec![0.0; 3 * d],
             top: vec![0.0; d * d],
             out: vec![0.0; d * d],

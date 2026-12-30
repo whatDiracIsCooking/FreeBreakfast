@@ -1120,8 +1120,11 @@ fn a_planted_offender_fails() {
     );
 
     // Listed, it passes; within the rule or gone, its entry fails.
-    let twice_only = files(&[("twice_device", twice.clone())]);
-    assert!(failures(&twice_only, &[("twice_device", 1)], &[]).is_empty());
+    let twice_only = files(&[("twice_device", twice)]);
+    assert_eq!(
+        failures(&twice_only, &[("twice_device", 1)], &[]),
+        [] as [String; 0]
+    );
     let fixed = files(&[("twice_device", once)]);
     let stale = failures(&fixed, &[("twice_device", 1)], &[]);
     assert!(

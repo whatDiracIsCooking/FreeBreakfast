@@ -70,7 +70,7 @@ impl Ras {
             StringSet::new(n, na).unwrap(),
             StringSet::new(n, nb).unwrap(),
         );
-        Ras {
+        Self {
             ras,
             alpha,
             beta,

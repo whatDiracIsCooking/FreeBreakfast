@@ -94,13 +94,13 @@ impl Algorithm {
     /// some turn: both rotate the orbitals by GDM's rotation.
     #[must_use]
     pub fn minimises(self) -> bool {
-        self != Algorithm::Diis
+        self != Self::Diis
     }
 
     /// Whether the minimisation is TRAH's.
     #[must_use]
     pub fn trah(self) -> bool {
-        matches!(self, Algorithm::Trah | Algorithm::DiisTrah)
+        matches!(self, Self::Trah | Self::DiisTrah)
     }
 }
 
@@ -595,7 +595,7 @@ impl GdmSpans {
         }
         let (n2, o2) = (n * n, o * o);
         let constants = n + 3 * (ORDER + 1);
-        Ok(GdmSpans {
+        Ok(Self {
             c_ref: dev.span(n2),
             c_pc: dev.span(n2),
             u_o: dev.span(o2),

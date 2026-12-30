@@ -153,7 +153,7 @@ impl Spans {
         sets: &(StringSet, StringSet),
         weights: &[f64],
         most: usize,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let (m, nc, a) = orbitals;
         let r = weights.len();
         let count = Pairs::new(m, nc, a)?.count();
@@ -285,7 +285,7 @@ impl Spans {
         let others = [mix.others(), k2.others(), explicit.others()]
             .into_iter()
             .fold((0, 0), |l, o| (l.0.max(o.0), l.1.max(o.1)));
-        Ok(Spans {
+        Ok(Self {
             mix,
             k2,
             k10,

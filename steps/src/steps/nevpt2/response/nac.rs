@@ -88,9 +88,9 @@ impl Spans {
         (device, pinned): (&mut Layout, &mut Layout),
         (n, nc, a): (usize, usize, usize),
         (roots, dim, count): (usize, usize, usize),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let combination = fb_mcscf::nac::Spans::new(device, pinned, (n, n, nc, a), (roots, dim))?;
-        Ok(Spans {
+        Ok(Self {
             combination,
             motion: [(); 2].map(|()| device.span(n * n)),
             d_pt2: device.span(n * n),
@@ -245,25 +245,24 @@ pub(super) fn solve<'a: 'r, 'r>(
 
     // Folded, d^CAS + d^PT2's right-hand side, the one combination at T^PQ
     // and D^X = D^PT2 unsolved, its P and basis motion d^CAS's place's.
-    let folded = match k.pieces {
-        true => None,
-        false => {
-            let _rhs = scope!(info, "d^CAS and d^PT2");
-            let pairs = combining.combination_rhs(
-                manager,
-                at,
-                held,
-                (h, c, m),
-                space,
-                e_core,
-                ((strings, vectors), energies),
-                (&pq.t[..], d_x()),
-                &mut part_mut(&mut motion[0], 0, m * m),
-            )?;
-            let on = held.gpu(GPU0).stream();
-            end = turn_read!(on.download(end, &combining.rhs())?)?;
-            Some((pairs, pq.tolerance(tolerance).min(apart)))
-        }
+    let folded = if k.pieces {
+        None
+    } else {
+        let _rhs = scope!(info, "d^CAS and d^PT2");
+        let pairs = combining.combination_rhs(
+            manager,
+            at,
+            held,
+            (h, c, m),
+            space,
+            e_core,
+            ((strings, vectors), energies),
+            (&pq.t[..], d_x()),
+            &mut part_mut(&mut motion[0], 0, m * m),
+        )?;
+        let on = held.gpu(GPU0).stream();
+        end = turn_read!(on.download(end, &combining.rhs())?)?;
+        Some((pairs, pq.tolerance(tolerance).min(apart)))
     };
     let fold = (folded.as_ref()).map(|(_, to)| (&end[..count], pq.ediff, *to));
     let Numerator {

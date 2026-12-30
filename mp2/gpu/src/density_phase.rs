@@ -174,13 +174,8 @@ impl DensityPhase {
         "the dimensions fit the gemm's 32-bit ones"
     )]
     #[must_use]
-    pub fn new(
-        n_aux: usize,
-        n_occ: usize,
-        n_vir: usize,
-        device_bytes: usize,
-    ) -> Option<DensityPhase> {
-        let phase = |width: u128, resident| DensityPhase {
+    pub fn new(n_aux: usize, n_occ: usize, n_vir: usize, device_bytes: usize) -> Option<Self> {
+        let phase = |width: u128, resident| Self {
             n_aux,
             n_occ,
             n_vir,

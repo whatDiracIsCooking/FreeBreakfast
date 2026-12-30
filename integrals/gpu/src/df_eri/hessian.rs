@@ -235,7 +235,7 @@ impl<'s> OnGpu<'s> {
         gpu: &GpuResources,
         (scratch, past): (&'s Lease<'_>, (usize, usize)),
         pairs: usize,
-    ) -> fb_core::error_handling::Result<Self> {
+    ) -> Result<Self> {
         let g = gpu.gpu();
         let sl = hessian_scratch(d, bases.0.natoms() as usize, pairs, past);
         let (bra, (aux_dev, aux_rec, aux_sph)) =
@@ -1621,7 +1621,7 @@ fn cross_columns(
                             -1.0,
                             &part(&w, nb * m0, nb * (n * jb - m0)),
                             nbi,
-                            nni as i64,
+                            i64::from(nni),
                             &part(&lr, m0, n * ob - m0),
                             ni,
                             0,
@@ -2641,7 +2641,7 @@ impl EriManager {
 
         let aux_blocks = atom_blocks(bases.1);
         let last = coordinates.end - 1;
-        for (zl, z) in coordinates.clone().enumerate() {
+        for (zl, z) in coordinates.enumerate() {
             let stage = fb_core_gpu::scope!("first-order store");
             let slot = zl % slots;
             let cz = part(&first_order, no * zl, no);

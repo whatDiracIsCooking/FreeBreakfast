@@ -190,7 +190,7 @@ impl<'a, 'l> Sigma<'a, 'l> {
         ctx: &Context<'a>,
         (on, zero): (Vec<OnGpu<'l>>, Gpu0<'l>),
         work: &'a mut Work,
-    ) -> Sigma<'a, 'l> {
+    ) -> Self {
         Sigma {
             turn: lambda::Context {
                 cut: ctx.cut,

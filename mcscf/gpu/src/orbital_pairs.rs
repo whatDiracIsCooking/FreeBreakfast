@@ -103,8 +103,8 @@ impl Pairs {
     /// # Errors
     /// `InvalidConfig` when `ncore + ncas` exceeds `nmo`; `Unsupported`
     /// for an `nmo²` past the BLAS's `i32`.
-    pub fn new(nmo: usize, ncore: usize, ncas: usize) -> Result<Pairs> {
-        Pairs::with_subspaces(nmo, ncore, &[ncas])
+    pub fn new(nmo: usize, ncore: usize, ncas: usize) -> Result<Self> {
+        Self::with_subspaces(nmo, ncore, &[ncas])
     }
 
     /// The pairs of `nmo` orbitals, the first `ncore` core and the next
@@ -116,7 +116,7 @@ impl Pairs {
     /// `InvalidConfig` when the core and active orbitals exceed `nmo`;
     /// `Unsupported` for more than three subspaces, or an `nmo²` past the
     /// BLAS's `i32`.
-    pub fn with_subspaces(nmo: usize, ncore: usize, active: &[usize]) -> Result<Pairs> {
+    pub fn with_subspaces(nmo: usize, ncore: usize, active: &[usize]) -> Result<Self> {
         if active.len() > MAX_SUBSPACES {
             return Err(Error::unsupported(format!(
                 "mcscf: {} active subspaces {active:?}, past RAS1, RAS2 and RAS3",
@@ -143,7 +143,7 @@ impl Pairs {
         }
         let mut sizes = [0; MAX_SUBSPACES];
         sizes[..active.len()].copy_from_slice(active);
-        Ok(Pairs {
+        Ok(Self {
             nmo,
             ncore,
             active: sizes,
@@ -155,8 +155,8 @@ impl Pairs {
     /// subspace, RAS1, which no rotation over the pairs left moves (the
     /// module's doc).
     #[must_use]
-    pub fn holding_ras1(self) -> Pairs {
-        Pairs {
+    pub fn holding_ras1(self) -> Self {
+        Self {
             holds_ras1: true,
             ..self
         }

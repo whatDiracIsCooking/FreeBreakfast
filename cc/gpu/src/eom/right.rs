@@ -145,7 +145,7 @@ impl RightPhase {
         width: usize,
         vir_width: usize,
     ) -> usize {
-        RightPhase {
+        Self {
             n_aux,
             n_act,
             n_vir,
@@ -176,7 +176,7 @@ impl RightPhase {
         let fits = |w, nv| Self::bytes(n_aux, n_act, n_vir, w, nv) <= device_bytes;
         // Top down, not budget::widest_in: it rests on no monotone fit.
         let widest = |top: usize, fits: &dyn Fn(usize) -> bool| (1..=top).rev().find(|&w| fits(w));
-        let phase = |width, vir_width| RightPhase {
+        let phase = |width, vir_width| Self {
             n_aux,
             n_act,
             n_vir,
@@ -229,7 +229,7 @@ impl RightPhase {
                 Self::bytes(n_aux, n_act, n_vir, 1, 0)
             ))
         })?;
-        Ok(RightPhase {
+        Ok(Self {
             n_aux,
             n_act,
             n_vir,

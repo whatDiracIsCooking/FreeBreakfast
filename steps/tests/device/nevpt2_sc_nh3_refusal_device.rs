@@ -120,7 +120,7 @@ fn the_sc_hessian_of_cs_ammonia_refuses_its_a2_block() {
         .flat_map(|j| (0..j).map(move |i| (i, j)))
         .filter(|&(i, j)| irreps[i] != symmetric && irreps[j] != symmetric)
         .collect();
-    let mut sorted = named.clone();
+    let mut sorted = named;
     block.sort();
     sorted.sort();
     assert_eq!(block.len(), 10, "the A″ × A″ block's pairs");

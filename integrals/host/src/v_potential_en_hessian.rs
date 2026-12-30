@@ -155,10 +155,10 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn new(l: usize, natom: usize) -> Scratch {
+    fn new(l: usize, natom: usize) -> Self {
         let ncart = (l + 1) * (l + 2) / 2;
         let side = 2 * l + 3;
-        Scratch {
+        Self {
             block: vec![0.0; ncart * ncart],
             index: Vec::new(),
             blocks: Vec::new(),
@@ -570,9 +570,9 @@ pub(crate) struct PairScratch {
 }
 
 impl PairScratch {
-    pub(crate) fn new(l: usize, natom: usize) -> PairScratch {
+    pub(crate) fn new(l: usize, natom: usize) -> Self {
         let ncart = (l + 1) * (l + 2) / 2;
-        PairScratch {
+        Self {
             terms: terms(),
             e: vec![0.0; 3 * (l + 3) * (l + 3) * (2 * l + 5)],
             kinds: vec![0.0; 3 * (l + 1) * (l + 1) * KINDS * (2 * l + 3)],

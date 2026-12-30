@@ -211,14 +211,15 @@ fn waters_response_past_the_cap_builds_the_first_derivatives() {
     let run = "h2o_skew_ccpvdz";
     let gathered = executed(run, |_| {});
     let built = executed(run, |config| {
-        config
-            .options_mut::<fb_steps::HessianShellStep>()
-            .one_electron_bytes = Some(0);
+        config.options_mut::<HessianShellStep>().one_electron_bytes = Some(0);
     });
     let shell = built.output(HessianShellStep);
     assert!(shell.overlap_first().is_empty() && shell.potential_first().is_empty());
-    assert!(!shell.metric_first().is_empty());
-    assert!(!gathered.output(HessianShellStep).overlap_first().is_empty());
+    assert_ne!(shell.metric_first(), [] as [f64; 0]);
+    assert_ne!(
+        gathered.output(HessianShellStep).overlap_first(),
+        [] as [f64; 0]
+    );
     let got = built.output(HessianResponseStep);
     assert!(
         got.batch()

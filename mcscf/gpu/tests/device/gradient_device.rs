@@ -596,13 +596,12 @@ impl Step<Run> for GradientS {
         out.strings_staging = Some(strings);
         let mut staging = out.staging.take().expect("the staging is home");
         staging = upload_at(held.gpu(0).stream(), &s.h, &mut out.h, 0, staging)?;
-        let c = match &r.start {
-            Some(c) => c.clone(),
-            None => {
-                let c;
-                (c, staging) = Self::start(s, manager, held, out, staging)?;
-                c
-            }
+        let c = if let Some(c) = &r.start {
+            c.clone()
+        } else {
+            let c;
+            (c, staging) = Self::start(s, manager, held, out, staging)?;
+            c
         };
         staging = upload_at(held.gpu(0).stream(), &c, &mut out.c, 0, staging)?;
 

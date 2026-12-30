@@ -62,7 +62,7 @@ impl ProductSpans {
         "a batch's blocks fit a 32-bit index"
     )]
     #[must_use]
-    pub fn new((n, o): (usize, usize), (n_atom, atoms): (usize, usize)) -> ProductSpans {
+    pub fn new((n, o): (usize, usize), (n_atom, atoms): (usize, usize)) -> Self {
         let (vo, oo, w, x) = ((n - o) * o, o * o, 3 * atoms, 3 * n_atom);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let (e, h_e) = (device.span(oo), pinned.span(oo));
@@ -71,7 +71,7 @@ impl ProductSpans {
         let products = std::array::from_fn(|_| device.span(x * x));
         let h_products = pinned.span(x * x);
         let stage = std::array::from_fn(|i| pinned.span(w * if i == 0 { vo } else { oo }));
-        ProductSpans {
+        Self {
             device,
             pinned,
             n,

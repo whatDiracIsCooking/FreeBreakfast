@@ -187,7 +187,7 @@ fn the_qd_dynamic_third_ladders_hold_and_the_guard_fails_on_a_changed_point() {
     let bars = bars();
     assert_eq!(manifest.moved(&got, &named(&bars)), Ok(0.0));
     let command = nevpt2_cubic::command(SET);
-    let mut changed = got.clone();
+    let mut changed = got;
     changed.get_mut("weights_sc").unwrap()[0] += 2.0 * GUARD;
     let e = manifest.moved(&changed, &named(&bars)).unwrap_err();
     assert!(

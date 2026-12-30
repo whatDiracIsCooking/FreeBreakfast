@@ -62,10 +62,10 @@ impl Ends {
         pinned: &mut Layout,
         (n3, (count, dim, theta), r): (usize, (usize, usize, usize), usize),
         (averaged, block): (bool, bool),
-    ) -> Ends {
+    ) -> Self {
         let k = usize::from(averaged);
         let rows = usize::from(averaged && block) * n3;
-        Ends {
+        Self {
             b: [count, dim * r, theta].map(|l| pinned.span(k * n3 * l)),
             block: [k * r, k * r, rows].map(|l| pinned.span(n3 * r * l)),
         }

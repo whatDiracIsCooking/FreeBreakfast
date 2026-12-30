@@ -65,8 +65,8 @@ impl HessianHook for Ccsd {
         view: &View<'_, MainBus, Hessian<Self>>,
         (metric, _): (&[f64], Option<&[f64]>),
     ) -> Status {
-        let one = view.read(OneElectronHessian::<Ccsd>(PhantomData));
-        let df = view.read(DfHessian::<Ccsd>(PhantomData));
+        let one = view.read(OneElectronHessian::<Self>(PhantomData));
+        let df = view.read(DfHessian::<Self>(PhantomData));
         let (Some(amplitudes), Some(response)) = (
             view.read_optional(CcsdHessianAmplitudesStep),
             view.read_optional(CcsdHessianResponseStep),
@@ -126,7 +126,7 @@ impl HessianHook for Ccsd {
     /// residual, `Gradient<Ccsd>`'s, and the first-order amplitudes'
     /// largest last update.
     fn fields(out: &mut HessianOutput, view: &View<'_, MainBus, Hessian<Self>>) {
-        let gradient = view.read(Gradient::<Ccsd>(PhantomData));
+        let gradient = view.read(Gradient::<Self>(PhantomData));
         let first_order = view
             .read_optional(CcsdHessianAmplitudesStep)
             .map_or(f64::NAN, |a| a.convergence().1);

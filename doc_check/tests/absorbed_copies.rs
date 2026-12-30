@@ -218,11 +218,17 @@ fn a_local_blas_constant_fails() {
     assert_eq!(got.len(), 2, "{got:?}");
     assert!(got[0].starts_with("a/src/a.rs:1: `const OP_N`"), "{got:?}");
     // Under core/, or kept by its comment, it passes; another type is none.
-    assert!(failures("blas", &planted("core/gpu/src/a.rs", copy)).is_empty());
+    assert_eq!(
+        failures("blas", &planted("core/gpu/src/a.rs", copy)),
+        [] as [String; 0]
+    );
     let kept = "// Not fb_core_gpu::device::OP_N: a test of the enum itself.\n\
                 const OP_N: wwr_blas_operation = wwr_blas_operation::WWR_BLAS_OP_N;\n\
                 const N: usize = 3;\n";
-    assert!(failures("blas", &planted("a/src/a.rs", kept)).is_empty());
+    assert_eq!(
+        failures("blas", &planted("a/src/a.rs", kept)),
+        [] as [String; 0]
+    );
 }
 
 #[test]
@@ -238,10 +244,16 @@ fn an_inline_triangle_fails() {
     // the line or the function passes.
     let other = "fn f(p: usize, q: usize) -> usize {\n    \
                  // p * (p + 1) / 2\n    p * (q + 1) / 2 + \"p * (p + 1) / 2\".len()\n}\n";
-    assert!(failures("triangle", &planted("a/src/a.rs", other)).is_empty());
+    assert_eq!(
+        failures("triangle", &planted("a/src/a.rs", other)),
+        [] as [String; 0]
+    );
     let kept = "// Not `triangle_len`: an i32 count.\nfn f(p: i32) -> i32 {\n    \
                 p * (p + 1) / 2\n}\n";
-    assert!(failures("triangle", &planted("a/src/a.rs", kept)).is_empty());
+    assert_eq!(
+        failures("triangle", &planted("a/src/a.rs", kept)),
+        [] as [String; 0]
+    );
     let unnamed = "// Not this one: no name.\nfn f(p: i32) -> i32 {\n    p * (p + 1) / 2\n}\n";
     assert_eq!(
         failures("triangle", &planted("a/src/a.rs", unnamed)).len(),
@@ -251,7 +263,10 @@ fn an_inline_triangle_fails() {
     // holds none.
     let path = WAITING[0].1;
     let waiting = "fn f(p: usize) -> usize {\n    p * (p + 1) / 2\n}\n";
-    assert!(failures("triangle", &planted(path, waiting)).is_empty());
+    assert_eq!(
+        failures("triangle", &planted(path, waiting)),
+        [] as [String; 0]
+    );
     let stale = failures("triangle", &planted(path, ""));
     assert!(stale[0].contains("drop its WAITING entry"), "{stale:?}");
 }
@@ -275,8 +290,14 @@ fn a_tests_own_generator_or_comparer_fails() {
         failures("testing", &planted("a/src/a.rs", &module)).len(),
         3
     );
-    assert!(failures("testing", &planted("a/src/a.rs", copy)).is_empty());
+    assert_eq!(
+        failures("testing", &planted("a/src/a.rs", copy)),
+        [] as [String; 0]
+    );
     let kept = "// Stays: xorshift64*, not `fb_core::testing::Seeded`'s.\n\
                 fn next(s: &mut u64) -> u64 {\n    s.wrapping_mul(0x9e3779b97f4a7c15)\n}\n";
-    assert!(failures("testing", &planted("a/tests/a.rs", kept)).is_empty());
+    assert_eq!(
+        failures("testing", &planted("a/tests/a.rs", kept)),
+        [] as [String; 0]
+    );
 }

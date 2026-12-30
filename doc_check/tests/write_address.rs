@@ -271,5 +271,8 @@ fn the_scan_sees_each_form() {
         assert!(found.is_empty(), "{text}\n{found:?}");
     }
     let defines = "fn write_address(of: &mut impl DeviceSliceMut<f64>) {\n    of.as_mut_ptr();\n}";
-    assert!(failures(&[(DEFINES.to_owned(), defines.to_owned())]).is_empty());
+    assert_eq!(
+        failures(&[(DEFINES.to_owned(), defines.to_owned())]),
+        [] as [String; 0]
+    );
 }

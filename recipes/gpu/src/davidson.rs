@@ -426,7 +426,7 @@ impl Davidson {
         k: usize,
         subspace: usize,
         lwork: impl FnOnce(usize) -> Result<usize>,
-    ) -> Result<Davidson> {
+    ) -> Result<Self> {
         let s = subspace;
         // The read: the norms, S and the k Ritz values.
         let read = 2 * k + k * k + k;
@@ -440,7 +440,7 @@ impl Davidson {
             true => Some((device.span(lwork(s)?), device.span(1), pinned.span(1))),
             false => None,
         };
-        Ok(Davidson {
+        Ok(Self {
             n,
             k,
             subspace,
@@ -469,7 +469,7 @@ impl Davidson {
     /// preconditioner on gpu0, `n × k`, a column a pair, and its pinned
     /// host end, where it is formed each iteration.
     #[must_use]
-    pub fn shifted(mut self, device: &mut Layout, pinned: &mut Layout) -> Davidson {
+    pub fn shifted(mut self, device: &mut Layout, pinned: &mut Layout) -> Self {
         let nk = self.n * self.k;
         self.shift = Some((device.span(nk), pinned.span(nk)));
         self
@@ -876,20 +876,17 @@ impl Eigensolver<'_> {
                 .stream()
                 .download(h, &part(&*scalars, 0, at_l + k))?
                 .join(staged)?;
-            let flag = match (vendor.as_ref(), h_info) {
-                (Some((_, info)), Some(host)) => {
-                    let flag = gpu.stream().download(host, &part(info, 0, 1))?;
-                    let host;
-                    ((h, h_z), host) = turn_read!(read.join(flag)?)?;
-                    let flag = host[0];
-                    h_info = Some(host);
-                    flag
-                }
-                _ => {
-                    (h, h_z) = turn_read!(read)?;
-                    h_info = None;
-                    0
-                }
+            let flag = if let (Some((_, info)), Some(host)) = (vendor.as_ref(), h_info) {
+                let flag = gpu.stream().download(host, &part(info, 0, 1))?;
+                let host;
+                ((h, h_z), host) = turn_read!(read.join(flag)?)?;
+                let flag = host[0];
+                h_info = Some(host);
+                flag
+            } else {
+                (h, h_z) = turn_read!(read)?;
+                h_info = None;
+                0
             };
             if flag != 0 {
                 *home = Some(h);
@@ -1337,8 +1334,8 @@ mod tests {
         assert_eq!(Start::lowest(&diagonal, 3), [5, 1, 3]);
         assert_eq!(Start::lowest(&diagonal, 5), [5, 1, 3, 6, 0]);
         assert_eq!(Start::lowest(&diagonal, 9), [5, 1, 3, 6, 0, 2, 4]);
-        assert!(Start::lowest(&diagonal, 0).is_empty());
-        assert!(Start::lowest(&[], 2).is_empty());
+        assert_eq!(Start::lowest(&diagonal, 0), [] as [usize; 0]);
+        assert_eq!(Start::lowest(&[], 2), [] as [usize; 0]);
     }
 
     /// The new block keeps the unconverged pairs' corrections, normalized
@@ -1351,7 +1348,7 @@ mod tests {
         let (gram, t2) = ([1.0, 0.0, 0.0, 1.0], [1.0, 1.0]);
         let (mut basis, mut z) = ([0.0; 4], [7.0; 4]);
         let (candidates, b) = new_block((&gram, &t2, &[1e-9, 0.0]), (1e-6, 2), &mut basis, &mut z);
-        assert!(candidates.is_empty());
+        assert_eq!(candidates, [] as [usize; 0]);
         assert_eq!(b, 0);
         assert_eq!(z, [7.0; 4]);
     }

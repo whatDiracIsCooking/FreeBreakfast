@@ -279,7 +279,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
         let nac = fb_mcscf::nac::Spans::new(&mut device, &mut pinned, (n, m, nc, a), (nr, dim))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let into = || Into {
             z_o: budget.device(0, count),
             z_c: budget.device(0, nr * dim),
@@ -601,33 +601,32 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     // At P < Q: d^PT2's right-hand side against D^PT2's
                     // antisymmetric part, and at PC, at the identity's R,
                     // d^CAS against the one-pair combination: the same call.
-                    let solves = match at_solves {
-                        false => None,
-                        true => {
-                            let mut want = vec![0.0; count];
-                            for qq in 0..m {
-                                for pp in qq + 1..m {
-                                    if let Some(at) = packing.position(pp, qq) {
-                                        want[at] = d[pp + m * qq] - d[qq + m * pp];
-                                    }
+                    let solves = if at_solves {
+                        let mut want = vec![0.0; count];
+                        for qq in 0..m {
+                            for pp in qq + 1..m {
+                                if let Some(at) = packing.position(pp, qq) {
+                                    want[at] = d[pp + m * qq] - d[qq + m * pp];
                                 }
                             }
-                            let unit: Vec<f64> = (0..nr * nr)
-                                .map(|at| f64::from(u8::from(at % nr == at / nr)))
-                                .collect();
-                            let at_unit = nac::pair(&eigenvalues, &unit, (bra, ket), false)?;
-                            let mut t = vec![0.0; nr * nr];
-                            t[bra + nr * ket] = 0.5;
-                            t[ket + nr * bra] = -0.5;
-                            Some(Solves {
-                                root_gap,
-                                tolerance,
-                                cas: got_cas,
-                                pt2: got_pt2,
-                                rhs: (rhs, want),
-                                identity: (at_unit.t, t),
-                            })
                         }
+                        let unit: Vec<f64> = (0..nr * nr)
+                            .map(|at| f64::from(u8::from(at % nr == at / nr)))
+                            .collect();
+                        let at_unit = nac::pair(&eigenvalues, &unit, (bra, ket), false)?;
+                        let mut t = vec![0.0; nr * nr];
+                        t[bra + nr * ket] = 0.5;
+                        t[ket + nr * bra] = -0.5;
+                        Some(Solves {
+                            root_gap,
+                            tolerance,
+                            cas: got_cas,
+                            pt2: got_pt2,
+                            rhs: (rhs, want),
+                            identity: (at_unit.t, t),
+                        })
+                    } else {
+                        None
                     };
                     got.push(Got {
                         states: (bra, ket),

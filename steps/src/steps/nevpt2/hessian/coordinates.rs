@@ -162,7 +162,7 @@ pub(super) struct Cartesian<'a> {
     clippy::too_many_lines,
     reason = "one walk over the runs of atoms, filling every stack from the same integrals"
 )]
-pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
+pub(super) fn stacks<D: DeviceSliceMut<f64>>(
     (manager, shared, aux): (&EriManager, &Shared, &BasisSet),
     held: &mut Held<'_>,
     walk: &mut derivative::Tenants<'_>,
@@ -171,7 +171,7 @@ pub(super) fn stacks<'h, D: DeviceSliceMut<f64>>(
     (q_t, pairs): (Part<'_, f64>, &Pairs),
     ([h_run, tau_run, w_run], [h_chunk, b_chunk, k_chunk, c_chunk]): ([&mut D; 3], [&mut D; 4]),
     [h_dot, b_dot, kappa, kappa_nr, c_dot, lambda_q]: [&mut D; 6],
-    end: &mut Option<PinnedScratch<'h, f64>>,
+    end: &mut Option<PinnedScratch<'_, f64>>,
     work: &mut D,
 ) -> Result<Found> {
     let At {

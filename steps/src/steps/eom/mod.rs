@@ -297,7 +297,7 @@ impl Entry for EomStep {
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<EomOutput>> {
         let f = config.options::<CcsdStep>().frozen(dims);
-        let roots = config.options::<EomStep>().roots.unwrap_or(1);
+        let roots = config.options::<Self>().roots.unwrap_or(1);
         let (o, v) = (
             dims.n_beta.saturating_sub(f),
             dims.n_ao.saturating_sub(dims.n_beta),

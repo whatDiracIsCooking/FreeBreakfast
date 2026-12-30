@@ -93,7 +93,7 @@ fn the_ammonia_rasscf_plans_and_budgets() {
         }
         assert!(!run.table.contains("casscf"), "{}", run.table);
         // A dry budget allocates nothing: the roots are charged, not made.
-        assert!(run.plan.output(RasscfStep).energies().is_empty());
+        assert_eq!(run.plan.output(RasscfStep).energies(), [] as [f64; 0]);
         let regions = run.plan.bus().ledger().regions();
         for kind in [Kind::Device, Kind::Pinned] {
             let region = (regions.iter())

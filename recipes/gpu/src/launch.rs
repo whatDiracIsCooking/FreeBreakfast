@@ -793,10 +793,10 @@ pub fn trsm(
         // rest) transposed under T. On the right it is op(A)(block,
         // rest)ᵀ, so the gemm multiplies by op(A)(block, rest): A at
         // (block, rest) under N, at (rest, block) transposed under T.
-        let off = pa.wrapping_add(if left != trans {
-            r0 + k0 * la
-        } else {
+        let off = pa.wrapping_add(if left == trans {
             k0 + r0 * la
+        } else {
+            r0 + k0 * la
         });
         let beta = if first { alpha } else { 1.0 };
         let status = if left {

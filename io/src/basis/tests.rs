@@ -767,7 +767,7 @@ fn a_jkfit_set_places_over_water() {
         let oxygen = aux.atom_shell_offset(0) as usize..aux.atom_shell_offset(1) as usize;
         let lmax = aux.shells()[oxygen]
             .iter()
-            .map(|s| s.angular_momentum())
+            .map(fb_basis::Shell::angular_momentum)
             .max()
             .unwrap();
         assert_eq!(lmax, oxygen_lmax, "{name}");

@@ -108,12 +108,12 @@ impl Phases {
     /// # Errors
     /// A phase's refusal of a grant under its least, which the caller's
     /// `mem_budget` refuses first.
-    pub fn within(cut: &Cut, limit: u64) -> Result<Phases> {
+    pub fn within(cut: &Cut, limit: u64) -> Result<Self> {
         let (_, resident) = resident(cut, &mut Layout::new());
         let grant = limit.saturating_sub(resident);
         let grant = usize::try_from(grant).unwrap_or(usize::MAX);
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
-        Ok(Phases {
+        Ok(Self {
             dress: FirstOrderDress::new(q, (f, o, v), grant)?,
             density: DensityPhase::new(q, f, o, v, grant)?,
             tangent: Tangent::new(q, f, o, v, grant)?,

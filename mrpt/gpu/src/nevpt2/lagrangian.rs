@@ -508,7 +508,7 @@ impl Spans {
         strings: (&StringSet, &StringSet),
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         Self::layout(
             device,
             pinned,
@@ -543,7 +543,7 @@ impl Spans {
         (dims, roots): (&EriDims, usize),
         walk: (usize, usize),
         coupled: bool,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         Self::layout(
             device,
             pinned,
@@ -595,7 +595,7 @@ impl Spans {
         walk: (usize, usize),
         (seeds, gate): (usize, bool),
         coupled: bool,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         Self::layout(
             device,
             pinned,
@@ -625,7 +625,7 @@ impl Spans {
         walk: (usize, usize),
         (qd, streamed, seeds, gate): (bool, bool, usize, bool),
         coupled: bool,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let n_ao = dims.n_ao;
         let (m, act) = (f.n_mo(), f.counts.act);
         let dim = alpha.count() * beta.count();
@@ -667,7 +667,7 @@ impl Spans {
             .into_iter()
             .max()
             .unwrap_or(1);
-        Ok(Spans {
+        Ok(Self {
             f: *f,
             roots,
             seeds,
@@ -1007,32 +1007,29 @@ impl<'a> Tenants<'a> {
         let held = (self.forward.as_ref())
             .filter(|was| was.held && was.at == at && was.weights == weights)
             .map(|was| was.epsilon.clone());
-        let qd = match held {
-            Some(epsilon) => {
-                qd_adjoint::held(&self.f, false, weights.len(), &self.arrays, epsilon)?
-            }
-            None => {
-                let _builders = scope!("builders forward");
-                self.forward = None;
-                let qd = qd_adjoint::builders(
-                    gpu,
-                    &self.f,
-                    weights,
-                    (h_mo, b_mo),
-                    strings,
-                    (&roots, parity),
-                    &mut self.arrays,
-                    &mut self.host,
-                    &mut self.scratch,
-                )?;
-                self.forward = Some(Forward {
-                    at,
-                    weights: weights.to_vec(),
-                    epsilon: qd.epsilon().to_vec(),
-                    held: false,
-                });
-                qd
-            }
+        let qd = if let Some(epsilon) = held {
+            qd_adjoint::held(&self.f, false, weights.len(), &self.arrays, epsilon)?
+        } else {
+            let _builders = scope!("builders forward");
+            self.forward = None;
+            let qd = qd_adjoint::builders(
+                gpu,
+                &self.f,
+                weights,
+                (h_mo, b_mo),
+                strings,
+                (&roots, parity),
+                &mut self.arrays,
+                &mut self.host,
+                &mut self.scratch,
+            )?;
+            self.forward = Some(Forward {
+                at,
+                weights: weights.to_vec(),
+                epsilon: qd.epsilon().to_vec(),
+                held: false,
+            });
+            qd
         };
         let _walk = scope!("walk forward");
         let len = self.scratch.len();
@@ -1097,30 +1094,29 @@ impl<'a> Tenants<'a> {
         let held = (self.forward.as_ref())
             .filter(|was| was.held && was.at == at && was.weights == weights)
             .map(|was| was.epsilon.clone());
-        let qd = match held {
-            Some(epsilon) => qd_adjoint::held(&self.f, true, weights.len(), &self.arrays, epsilon)?,
-            None => {
-                let _builders = scope!("builders forward");
-                self.forward = None;
-                let qd = qd_adjoint::builders_streamed(
-                    gpu,
-                    &self.f,
-                    weights,
-                    (h_mo, lent(b.end, b_len)?),
-                    strings,
-                    (&roots, parity),
-                    &mut self.arrays,
-                    &mut self.host,
-                    &mut self.scratch,
-                )?;
-                self.forward = Some(Forward {
-                    at,
-                    weights: weights.to_vec(),
-                    epsilon: qd.epsilon().to_vec(),
-                    held: false,
-                });
-                qd
-            }
+        let qd = if let Some(epsilon) = held {
+            qd_adjoint::held(&self.f, true, weights.len(), &self.arrays, epsilon)?
+        } else {
+            let _builders = scope!("builders forward");
+            self.forward = None;
+            let qd = qd_adjoint::builders_streamed(
+                gpu,
+                &self.f,
+                weights,
+                (h_mo, lent(b.end, b_len)?),
+                strings,
+                (&roots, parity),
+                &mut self.arrays,
+                &mut self.host,
+                &mut self.scratch,
+            )?;
+            self.forward = Some(Forward {
+                at,
+                weights: weights.to_vec(),
+                epsilon: qd.epsilon().to_vec(),
+                held: false,
+            });
+            qd
         };
         // The source's two slots, the stage's first half.
         let len = stage.slots.len() / 2;
@@ -2300,12 +2296,11 @@ impl<'a> Tenants<'a> {
         let tau = &mut rest[..pairs];
         // The uniform space: E[W]'s reference block whole, its pairs' τ
         // vanishing analytically at a state's W.
-        let dropped = match uniform {
-            true => uniform_pairs(&along, (weights, energies, w, omega), (tau, zeta))?,
-            false => {
-                split_pairs(&along, (weights, energies), (tau, zeta))?;
-                0.0
-            }
+        let dropped = if uniform {
+            uniform_pairs(&along, (weights, energies, w, omega), (tau, zeta))?
+        } else {
+            split_pairs(&along, (weights, energies), (tau, zeta))?;
+            0.0
         };
 
         // With dynamic weights, q = W′ᵀ p, p_r = ⟨γ̄_SA, γ_r⟩ + ⟨𝒲, γ_r⟩,
@@ -3110,7 +3105,7 @@ impl GateSpans {
         dims: &EriDims,
         (dim, count): (usize, usize),
         (qd, gate, lent): (Option<usize>, bool, bool),
-    ) -> GateSpans {
+    ) -> Self {
         let (z_len, end) = match qd {
             Some(roots) => (roots * dim, 2 * roots * dim),
             None => (dim, dim),
@@ -3132,7 +3127,7 @@ impl GateSpans {
             a4,
             rdm::scratch_len(a, dim),
         ];
-        GateSpans {
+        Self {
             device: lens.map(|len| device.span(len)),
             matrices: [m * m, m * m, m * m, count].map(|len| device.span(len)),
             active: (!lent).then(|| EriManager::active_space_scratch(device, dims, (m, a))),

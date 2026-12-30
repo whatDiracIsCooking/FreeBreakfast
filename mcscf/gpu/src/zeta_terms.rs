@@ -221,11 +221,11 @@ impl Spans {
         (n_mo, n_core, n_act): (usize, usize, usize),
         (dim, n_roots): (usize, usize),
         (atoms, n_atom): (usize, usize),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
         let (n, m, a, q) = (dims.n_ao, n_mo, n_act, dims.n_aux);
         let (lr, a2, a4, n3, o) = (dim * n_roots, a * a, a.pow(4), 3 * n_atom, n_core + a);
-        Ok(Spans {
+        Ok(Self {
             shape: Shape {
                 n,
                 m,

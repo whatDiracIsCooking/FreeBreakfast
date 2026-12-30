@@ -26,8 +26,8 @@ impl ShellStamp {
     /// order. A negative `l` or no primitives aborts at the caller, the same
     /// shape contract as [`Shell::new`].
     #[track_caller]
-    pub fn new(l: i32, primitives: Vec<Primitive>) -> ShellStamp {
-        ShellStamp {
+    pub fn new(l: i32, primitives: Vec<Primitive>) -> Self {
+        Self {
             l,
             primitives: checked("ShellStamp", l, primitives),
         }
@@ -36,8 +36,8 @@ impl ShellStamp {
     /// [`ShellStamp::new`] over two parallel lists, as basis-set files give
     /// them. Lists of different lengths abort too.
     #[track_caller]
-    pub fn zipped(l: i32, exponents: &[f64], coefficients: &[f64]) -> ShellStamp {
-        ShellStamp::new(l, zip("ShellStamp", exponents, coefficients))
+    pub fn zipped(l: i32, exponents: &[f64], coefficients: &[f64]) -> Self {
+        Self::new(l, zip("ShellStamp", exponents, coefficients))
     }
 
     /// The angular momentum `l`.
@@ -79,7 +79,7 @@ impl ShellStamp {
     /// primitive's, `N(α, l) = (2α/π)^{3/4} (4α)^{l/2} / sqrt((2l-1)!!)`. The
     /// contraction is not renormalized.
     #[must_use]
-    pub fn primitive_normalized(&self) -> ShellStamp {
+    pub fn primitive_normalized(&self) -> Self {
         let dfac = double_factorial_odd(2 * self.l - 1);
         let primitives = self
             .primitives
@@ -94,7 +94,7 @@ impl ShellStamp {
                 }
             })
             .collect();
-        ShellStamp {
+        Self {
             l: self.l,
             primitives,
         }

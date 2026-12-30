@@ -873,7 +873,7 @@ pub fn trans_rdm3(
     for (what, v) in [("bra", bra.len()), ("ket", ket.len())] {
         if v != n_vec {
             let over = match space {
-                Some(_) => "the restricted space's".to_string(),
+                Some(_) => "the restricted space's".to_owned(),
                 None => format!("{n_alpha} × {n_beta}"),
             };
             return Err(Error::config(format!(
@@ -2097,7 +2097,7 @@ mod tests {
             let rows = walked(n_det, folded);
             let (begin, width) = (3, rows - 5);
             let mut state = Seeded::splitmix64(
-                4667 + (n * 100 + na * 10 + nb) as u64 + parity.unsigned_abs() as u64,
+                4667 + (n * 100 + na * 10 + nb) as u64 + u64::from(parity.unsigned_abs()),
             );
             let what = |name: &str| format!("({n}, {na}, {nb}) parity {parity}: {name}");
 
@@ -2268,7 +2268,7 @@ mod tests {
             let columns = walked(n_det, folded);
             let (begin, width) = (3, columns - 5);
             let mut state = Seeded::splitmix64(
-                4668 + (n * 100 + na * 10 + nb) as u64 + parity.unsigned_abs() as u64,
+                4668 + (n * 100 + na * 10 + nb) as u64 + u64::from(parity.unsigned_abs()),
             );
             let what = |name: &str| format!("({n}, {na}, {nb}) parity {parity}: {name}");
 

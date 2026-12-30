@@ -209,13 +209,13 @@ fn a_stale_version_or_an_unnamed_function_fails() {
     };
     let build =
         "`libfb_integrals_kernels.so` (`fb_mmd_*`, `fb_ordered_pair_bound` and `fb_packed_gather`)";
-    assert!(
+    assert_eq!(
         check_libraries(
             std::slice::from_ref(&lib),
             "`FB_INTEGRALS_ABI_VERSION` is 5",
             build
-        )
-        .is_empty()
+        ),
+        [] as [String; 0]
     );
     let failures = check_libraries(
         std::slice::from_ref(&lib),
@@ -337,7 +337,7 @@ fn a_slow_case_is_found_and_a_stray_read_fails() {
 fn an_unlisted_case_or_a_listed_name_with_no_case_fails() {
     let cases: BTreeSet<_> = [("t.rs".to_owned(), "slow".to_owned())].into();
     let listed = "every case is named here: - `t.rs`: `slow`; representatives `quick`.";
-    assert!(check_slow_cases(&cases, listed).is_empty());
+    assert_eq!(check_slow_cases(&cases, listed), [] as [String; 0]);
     let failures = check_slow_cases(
         &cases,
         "named here: - `t.rs`: `quick`; representatives `slow`. - `u.rs`: `gone`.",
@@ -553,7 +553,10 @@ fn a_member_with_no_row_fails() {
     let section = "| Crate or module | What |\n|---|---|\n\
                    | `fb_a::module` | a module |\n\
                    | `fb_b`, the `b` binary | a crate |\n";
-    assert!(rowless_members(section, &["fb-a", "fb-b", "fb-doc-check"]).is_empty());
+    assert_eq!(
+        rowless_members(section, &["fb-a", "fb-b", "fb-doc-check"]),
+        [] as [&str; 0]
+    );
     assert_eq!(rowless_members(section, &["fb-a", "fb-c"]), ["fb-c"]);
     let renamed = section.replace("`fb_b`", "`fb_bb`");
     assert_eq!(rowless_members(&renamed, &["fb-b"]), ["fb-b"]);
@@ -749,7 +752,7 @@ fn a_ring_of_one_not_listed_is_found() {
     // The `use` names it outside a function: no holder.
     assert_eq!(names, ["fb_x::Phase::run_share", "fb_x::download"]);
     let listed = "`fb_x::phase::Phase::run_share` and `fb_x::phase::download`";
-    assert!(check_ring_list(&holders, listed).is_empty());
+    assert_eq!(check_ring_list(&holders, listed), [] as [String; 0]);
     let failures = check_ring_list(&holders, "`fb_x::Phase::run` and `fb_y::download`");
     assert_eq!(failures.len(), 2, "{failures:#?}");
     assert!(

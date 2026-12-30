@@ -47,7 +47,9 @@ use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, PartMut, part, split_at_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, GpuResources, HostSlice, HostSliceMut, PartMut, part, split_at_mut,
+};
 use fb_core_gpu::turn_read;
 
 use super::super::adjoint::{Functional, put, read};
@@ -249,7 +251,7 @@ fn room<H: HostSliceMut<f64>>(
         .max(rdm::scratch_len(a, n_det));
     let need = (n + 1) * n_det + a * a + a.pow(4) + work;
     let host_need = sigma.staging_len().max(ny).max(a.pow(4));
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if len < need || room < host_need {
         return Err(Error::config(format!(
             "nevpt2 cubic QD pairs' share: the scratch holds {len} doubles and the host end \

@@ -71,13 +71,13 @@ impl Spans {
         (f, sigma): (&Functional, &SigmaSpans),
         n: usize,
         lines: usize,
-    ) -> Spans {
+    ) -> Self {
         let (m, q, act) = (f.n_mo(), f.counts.aux, f.counts.act);
         let (m2, qm2) = (m * m, q * m * m);
         let dim = sigma.dim(CiLayout::Full);
         let (parts, phi) = (n_parts_scratch(f, n), phi_parts_scratch(f, sigma, n));
         let second = skeleton_second_scratch(f);
-        Spans {
+        Self {
             skeleton: adjoint_xy::Spans::new(dims, n_atom, m, 1),
             scratch: device.span(parts.0.max(phi.0).max(second.0)),
             chunk: device.span(lines.max(1) * line_len(f, dim, n)),

@@ -65,7 +65,7 @@ pub struct CasciTable {
 
 impl Default for CasciTable {
     fn default() -> Self {
-        CasciTable {
+        Self {
             ncas: None,
             nelecas: None,
             active: Vec::new(),
@@ -237,8 +237,8 @@ pub(crate) struct Limits {
 
 impl Limits {
     /// `spec`'s.
-    pub(crate) fn of(spec: &ras::Spec) -> Limits {
-        Limits {
+    pub(crate) fn of(spec: &ras::Spec) -> Self {
+        Self {
             ras: spec.ras(),
             min_holes: spec.min_holes(),
             max_holes: spec.max_holes(),

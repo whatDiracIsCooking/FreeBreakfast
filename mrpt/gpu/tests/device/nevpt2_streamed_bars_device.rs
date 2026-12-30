@@ -85,8 +85,8 @@ struct Staging {
 }
 
 impl Staging {
-    fn new(budget: &Budget<'_>, len: usize) -> Staging {
-        Staging {
+    fn new(budget: &Budget<'_>, len: usize) -> Self {
+        Self {
             slots: [budget.device::<f64>(0, len), budget.device::<f64>(0, len)],
             host: Some(budget.pinned::<f64>(0, len)),
         }

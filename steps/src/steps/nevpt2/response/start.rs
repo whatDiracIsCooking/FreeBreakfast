@@ -131,7 +131,7 @@ pub(super) struct Spans {
 impl Spans {
     /// Laid past `pinned`'s tenants under `start = "input"`; none
     /// otherwise.
-    pub(super) fn new(shared: &Shared, pinned: &mut Layout) -> Option<Spans> {
+    pub(super) fn new(shared: &Shared, pinned: &mut Layout) -> Option<Self> {
         let config = &shared.config;
         if config.options::<Nevpt2ResponseStep>().start != Nevpt2ResponseStart::Input {
             return None;
@@ -146,7 +146,7 @@ impl Spans {
             )
         };
         let (stacks, earlier) = (stacks(), earlier(config).map(|_| stacks()));
-        Some(Spans {
+        Some(Self {
             s: pinned.span(n * n),
             c: pinned.span(n * n),
             roots: pinned.span(r * dim),

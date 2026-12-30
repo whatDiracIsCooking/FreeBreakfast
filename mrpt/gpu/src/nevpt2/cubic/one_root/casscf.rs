@@ -89,7 +89,7 @@ impl Spans {
         orbitals: (usize, usize, usize),
         sets: &(StringSet, StringSet),
         most: usize,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let (m, nc, a) = orbitals;
         let count = Pairs::new(m, nc, a)?.count();
         let dim = sets.0.count() * sets.1.count();
@@ -142,7 +142,7 @@ impl Spans {
             k2.others().0.max(explicit.others().0),
             k2.others().1.max(explicit.others().1),
         );
-        Ok(Spans {
+        Ok(Self {
             k2,
             k10,
             sigma,

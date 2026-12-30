@@ -275,7 +275,7 @@ fn the_qd_unequal_lx_guard_fails_on_a_changed_term() {
         manifest.doc["inputs"].get(&rel).is_some(),
         "the point set's manifest is an input"
     );
-    let mut changed = recorded.clone();
+    let mut changed = recorded;
     changed.get_mut("sc_terms").unwrap()[2] += 2e-9;
     let e = manifest.moved(&changed, &named).unwrap_err();
     assert!(

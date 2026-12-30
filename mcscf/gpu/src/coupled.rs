@@ -144,10 +144,10 @@ impl Spans {
         pinned: &mut Layout,
         (count, n_roots, full): (usize, usize, usize),
         k: usize,
-    ) -> Spans {
+    ) -> Self {
         let rows = n_roots * full;
         let order = count + rows;
-        Spans {
+        Self {
             count,
             roots: n_roots,
             full,

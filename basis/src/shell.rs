@@ -78,8 +78,8 @@ impl Shell {
     /// line, as the C++ constructor does: the one production caller, the
     /// basis-set reader, screens both first.
     #[track_caller]
-    pub fn new(l: i32, primitives: Vec<Primitive>, center: Double3) -> Shell {
-        Shell {
+    pub fn new(l: i32, primitives: Vec<Primitive>, center: Double3) -> Self {
+        Self {
             l,
             primitives: checked("Shell", l, primitives),
             center,
@@ -89,8 +89,8 @@ impl Shell {
     /// [`Shell::new`] over two parallel lists, as basis-set files give them.
     /// Lists of different lengths abort too.
     #[track_caller]
-    pub fn zipped(l: i32, exponents: &[f64], coefficients: &[f64], center: Double3) -> Shell {
-        Shell::new(l, zip("Shell", exponents, coefficients), center)
+    pub fn zipped(l: i32, exponents: &[f64], coefficients: &[f64], center: Double3) -> Self {
+        Self::new(l, zip("Shell", exponents, coefficients), center)
     }
 
     /// The angular momentum `l`.

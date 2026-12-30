@@ -351,7 +351,7 @@ impl Entry for Mp2Step {
 
     fn lines(out: &Mp2Output, shared: &Shared) -> Vec<String> {
         let (_, o, v) = orbitals(&shared.config, &shared.dims).unwrap_or_default();
-        let [energies, total] = out.energy.lines(Mp2Step::NAME);
+        let [energies, total] = out.energy.lines(Self::NAME);
         let walk = if out.taken {
             String::from("the energy taken from mp2_density's walk")
         } else {

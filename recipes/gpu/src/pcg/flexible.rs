@@ -69,7 +69,7 @@ impl Pcg {
     /// `5 n k` doubles more of gpu0's device scratch, and no pinned (the
     /// module's "Flexible").
     #[must_use]
-    pub fn flexible(mut self, device: &mut Layout) -> Pcg {
+    pub fn flexible(mut self, device: &mut Layout) -> Self {
         let nk = self.n * self.k;
         self.flexible = Some(Spans {
             r: device.span(nk),
@@ -87,10 +87,10 @@ const HOME: &str = "the scalars' host end is home: no earlier read failed";
 
 /// The first `len` of `scalars` read into `home` after the turn's last
 /// enqueue.
-fn read<'a>(
+fn read(
     gpu: &GpuResources,
     scalars: &DeviceScratch<'_, f64>,
-    home: &mut Option<PinnedScratch<'a, f64>>,
+    home: &mut Option<PinnedScratch<'_, f64>>,
     len: usize,
 ) -> Status {
     let h = home.take().expect(HOME);

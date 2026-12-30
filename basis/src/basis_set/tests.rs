@@ -38,7 +38,7 @@ fn empty_basis_has_no_functions() {
     assert_eq!(basis.nshells(), 0);
     assert_eq!(basis.nao_cart(), 0);
     assert_eq!(basis.nao_sphe(), 0);
-    assert!(transform(&basis).is_empty());
+    assert_eq!(transform(&basis), [] as [f64; 0]);
     // An empty shell list is the same basis.
     let built = BasisSet::new(Vec::new());
     assert_eq!(built.nao_cart(), 0);
@@ -48,11 +48,10 @@ fn empty_basis_has_no_functions() {
 /// `BasisSet.NameIsWhatTheConstructorWasGiven`.
 #[test]
 fn name_is_what_the_constructor_was_given() {
-    assert!(BasisSet::new(vec![shell(0, 1.0, 1.0)]).name().is_empty());
-    assert!(
-        BasisSet::with_atoms(vec![shell(0, 1.0, 1.0)], vec![0, 1], "")
-            .name()
-            .is_empty()
+    assert_eq!(BasisSet::new(vec![shell(0, 1.0, 1.0)]).name(), "");
+    assert_eq!(
+        BasisSet::with_atoms(vec![shell(0, 1.0, 1.0)], vec![0, 1], "").name(),
+        ""
     );
     let named = BasisSet::with_atoms(vec![shell(0, 1.0, 1.0)], vec![0, 1], "sto-3g");
     assert_eq!(named.name(), "sto-3g");

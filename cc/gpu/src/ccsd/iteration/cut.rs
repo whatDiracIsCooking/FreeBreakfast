@@ -79,7 +79,7 @@ impl Cut {
     /// column, `o v + o² v²`, or with no aux function, active occupied or
     /// virtual orbital.
     #[must_use]
-    pub fn extents(q: usize, (f, o, v): (usize, usize, usize)) -> Option<Cut> {
+    pub fn extents(q: usize, (f, o, v): (usize, usize, usize)) -> Option<Self> {
         let n = f.checked_add(o)?.checked_add(v)?;
         let ov = o.checked_mul(v)?;
         let column = ov.checked_mul(ov)?.checked_add(ov)?;
@@ -87,7 +87,7 @@ impl Cut {
         let fits = [q, n, column, slab, n.checked_mul(n)?]
             .iter()
             .all(|&e| i32::try_from(e).is_ok());
-        (fits && q * o * v > 0).then_some(Cut { q, f, o, v })
+        (fits && q * o * v > 0).then_some(Self { q, f, o, v })
     }
 
     /// `o² v²`, the doubles' amplitudes.

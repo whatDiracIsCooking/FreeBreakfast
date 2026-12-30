@@ -111,7 +111,7 @@ fn the_order_and_the_lists_equal_pyscfs() {
     let text = include_str!("data/cistring.json");
     let doc: serde_json::Value = serde_json::from_str(text).unwrap();
     let cases = doc["cases"].as_array().unwrap();
-    assert!(!cases.is_empty());
+    assert_ne!(cases.as_slice(), [] as [serde_json::Value; 0]);
     let int = |v: &serde_json::Value| v.as_i64().unwrap();
     for case in cases {
         let n = int(&case["n_orbitals"]) as usize;

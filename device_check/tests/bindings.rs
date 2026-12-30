@@ -79,8 +79,10 @@ fn the_shared_vocabulary_is_bound_once() {
         let reexport = text
             .split_once("pub use fb_kernel_abi::{")
             .and_then(|(_, rest)| rest.split_once("};"))
-            .map(|(list, _)| list)
-            .unwrap_or_else(|| panic!("{}: no pub use of fb_kernel_abi", file.display()));
+            .map_or_else(
+                || panic!("{}: no pub use of fb_kernel_abi", file.display()),
+                |(list, _)| list,
+            );
         let reexported: Vec<&str> = reexport.split(',').map(str::trim).collect();
         for name in &names {
             assert!(

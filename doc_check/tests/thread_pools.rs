@@ -278,13 +278,12 @@ fn no_step_waits_by_corun() {
 fn a_planted_corun_is_found() {
     let sources = vec![
         (
-            "core/gpu/src/flow/x.rs".to_string(),
-            "// rt.corun(g)\nfn a(rt: &R) {\n    rt.corun(g);\n    let s = \"Subflow\";\n}\nfn b(f: &Subflow) -> GpuRuntime {}\n"
-                .to_string(),
+            "core/gpu/src/flow/x.rs".to_owned(),
+            "// rt.corun(g)\nfn a(rt: &R) {\n    rt.corun(g);\n    let s = \"Subflow\";\n}\nfn b(f: &Subflow) -> GpuRuntime {}\n".to_owned(),
         ),
         (
-            "steps/src/x.rs".to_string(),
-            "fn c(rt: &R) { rt.corun(g); }\n".to_string(),
+            "steps/src/x.rs".to_owned(),
+            "fn c(rt: &R) { rt.corun(g); }\n".to_owned(),
         ),
     ];
     assert_eq!(

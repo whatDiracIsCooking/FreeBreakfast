@@ -3180,7 +3180,7 @@ fn run(
     let (n, q) = (dims.n_ao, dims.n_aux);
     assert_eq!(c.len(), n * orbitals.0, "C is n_ao × n_mo");
     let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = packed.to_vec();
+    let mut metric = packed;
     metric.resize(q * q, 0.0);
     unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
@@ -3396,8 +3396,8 @@ fn ran<S: Step<Run>, T>(
 
 impl Body {
     /// The host arrays, copied.
-    fn host(&self) -> Body {
-        Body {
+    fn host(&self) -> Self {
+        Self {
             stacks: self.stacks.clone(),
             hamiltonian: self.hamiltonian.clone(),
             roots: self.roots.clone(),
@@ -3415,7 +3415,7 @@ impl Body {
 impl Kept {
     /// # Panics
     /// If the bus outlives `plan`.
-    pub(crate) fn of(plan: Plan<Run>) -> Kept {
+    pub(crate) fn of(plan: Plan<Run>) -> Self {
         let (through, _) = gradients_through_lambda(&plan);
         let z = plan.output(ZS).got.clone();
         let body = plan.output(BodyS).host();
@@ -3483,7 +3483,7 @@ impl Kept {
         let bus = Arc::clone(plan.bus());
         drop(plan);
         let run = Arc::into_inner(bus).expect("the plan held the bus's other counts");
-        Kept {
+        Self {
             shared: run.shared,
             z,
             body,

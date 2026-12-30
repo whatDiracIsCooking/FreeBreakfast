@@ -60,9 +60,9 @@ impl sealed::Launch for f64 {
         i32,
         *const i32,
         *const i32,
-        *const f64,
-        *const f64,
-        *mut f64,
+        *const Self,
+        *const Self,
+        *mut Self,
     ) -> fb_launch_status = fb_packed_gather;
 }
 impl Gathered for f64 {}
@@ -77,8 +77,8 @@ impl sealed::Launch for f32 {
         *const i32,
         *const i32,
         *const f64,
-        *const f32,
-        *mut f32,
+        *const Self,
+        *mut Self,
     ) -> fb_launch_status = fb_packed_gather_f32;
 }
 impl Gathered for f32 {}

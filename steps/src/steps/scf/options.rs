@@ -147,7 +147,7 @@ pub struct ScfTable {
 
 impl Default for ScfTable {
     fn default() -> Self {
-        ScfTable {
+        Self {
             max_iterations: 100,
             energy_tolerance: 1e-10,
             commutator_tolerance: 1e-7,

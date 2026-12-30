@@ -32,7 +32,9 @@ use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
-use fb_core_gpu::device::{DeviceSlice, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, HostSlice, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+};
 use fb_core_gpu::flow::Held;
 
 use super::super::adjoint::{Functional, read};
@@ -160,7 +162,7 @@ pub fn qd_dynamic_solve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
     // qd_solve checks its own; γ's beside the one-RDM's scratch here.
     let need = (nr * a2 + rdm::scratch_len(c.act, l), nr * a2);
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need.0 || room < need.1 {
         return Err(Error::config(format!(
             "nevpt2 cubic QD dynamic response: the scratch holds {} doubles and the host end \
@@ -453,8 +455,8 @@ mod tests {
             (&mut o, &mut c, &mut t),
         )
         .unwrap();
-        let mut j = a.clone();
-        let mut full_rhs = rhs.clone();
+        let mut j = a;
+        let mut full_rhs = rhs;
         for p in 0..nr {
             for q in 0..nr {
                 let (gp, gq) = (full_g(p), full_g(q));

@@ -56,7 +56,7 @@ const BLOCKS: &str = "Eq. qd-pcfail";
     clippy::type_complexity,
     reason = "the product's operands, as it takes them"
 )]
-pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
+pub(super) fn qd_state<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     (f, pc, (records, q)): (&Functional, Option<Pc>, (&[Degenerate], &Coordinates)),
     point_mo: (Part<'_, f64>, Part<'_, f64>),
@@ -65,7 +65,7 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
     wz: (&[f64], Part<'_, f64>),
     (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     (carve, pool): (&mut QdCarve<'_>, &HeldPool),
-    ends: (&mut Option<PinnedScratch<'h, f64>>, &mut [f64]),
+    ends: (&mut Option<PinnedScratch<'_, f64>>, &mut [f64]),
     work: &mut D,
 ) -> Result<QdTerms> {
     let Some(pc) = pc else {
@@ -169,7 +169,7 @@ pub(super) fn qd_state<'h, D: DeviceSliceMut<f64>>(
     clippy::type_complexity,
     reason = "the product's operands, as it takes them"
 )]
-fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
+fn qd_pc_product<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     (f, pc): (&Functional, Pc),
     point_mo: (Part<'_, f64>, Part<'_, f64>),
@@ -178,7 +178,7 @@ fn qd_pc_product<'h, D: DeviceSliceMut<f64>>(
     (w, z): (&[f64], Part<'_, f64>),
     (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     (carve, pool): (&mut QdCarve<'_>, &HeldPool),
-    (end, h_work): (&mut Option<PinnedScratch<'h, f64>>, &mut [f64]),
+    (end, h_work): (&mut Option<PinnedScratch<'_, f64>>, &mut [f64]),
     work: &mut D,
 ) -> Result<(QdTerms, f64)> {
     let QdCarve {

@@ -56,7 +56,7 @@ impl Spans {
         sigma: &SigmaSpans,
         sets: &(StringSet, StringSet),
         lwork: impl FnOnce(usize) -> Result<usize>,
-    ) -> Result<Option<Spans>> {
+    ) -> Result<Option<Self>> {
         let roots = shared.options::<CasscfStep>().nroots;
         let Some(order) = order(&shared.config).filter(|_| roots > 1) else {
             return Ok(None);
@@ -65,11 +65,11 @@ impl Spans {
         let states = spin_states(sets.0.n_orbitals(), na + nb, na.abs_diff(nb));
         let dim = sets.0.count() * sets.1.count();
         if (roots + 1) as f64 > states + 0.5 || roots + 1 > dim {
-            return Ok(Some(Spans(order, None)));
+            return Ok(Some(Self(order, None)));
         }
         let solver = Solver::new(device, pinned, sigma, (&sets.0, &sets.1), roots + 1, lwork)?;
         let tenants = (solver, device.span(dim * (roots + 1)));
-        Ok(Some(Spans(order, Some(tenants))))
+        Ok(Some(Self(order, Some(tenants))))
     }
 
     /// The tenants carved from `scratch` on gpu0, once for the body.

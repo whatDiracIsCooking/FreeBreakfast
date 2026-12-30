@@ -46,8 +46,8 @@ impl WoodburySpans {
         device: &mut Layout,
         pinned: &mut Layout,
         (count, roots, rows): (usize, usize, usize),
-    ) -> WoodburySpans {
-        WoodburySpans {
+    ) -> Self {
+        Self {
             g: device.span(count * roots),
             z_o: device.span(count * roots),
             z_c: device.span(rows * roots),

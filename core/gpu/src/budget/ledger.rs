@@ -34,19 +34,19 @@ enum Column {
 
 impl Column {
     /// The column of `gpu`'s scratch of `kind`.
-    fn scratch(gpu: usize, kind: Kind) -> Column {
+    fn scratch(gpu: usize, kind: Kind) -> Self {
         match kind {
-            Kind::Device => Column::Device(gpu),
-            Kind::Pinned => Column::Pinned(gpu),
+            Kind::Device => Self::Device(gpu),
+            Kind::Pinned => Self::Pinned(gpu),
         }
     }
 
     /// A scratch column's gpu and kind: a scratch pool's, a region's, a lease's.
     fn gpu_kind(self) -> (usize, Kind) {
         match self {
-            Column::Device(gpu) => (gpu, Kind::Device),
-            Column::Pinned(gpu) => (gpu, Kind::Pinned),
-            Column::Heap => unreachable!("no scratch is declared on the heap"),
+            Self::Device(gpu) => (gpu, Kind::Device),
+            Self::Pinned(gpu) => (gpu, Kind::Pinned),
+            Self::Heap => unreachable!("no scratch is declared on the heap"),
         }
     }
 }
@@ -213,10 +213,10 @@ impl Ledger {
     /// `nan_fill`, the wrapper fills each lease with NaN before the body.
     #[debug_requires(eq!(caps.device.len(), physical.len()), "one device cap per gpu")]
     #[must_use]
-    pub fn new(caps: Caps, backing: Backing, physical: Vec<i32>, nan_fill: bool) -> Ledger {
+    pub fn new(caps: Caps, backing: Backing, physical: Vec<i32>, nan_fill: bool) -> Self {
         let zeros = |n: usize| (0..n).map(|_| AtomicU64::new(0)).collect::<Vec<_>>();
         let n = physical.len();
-        Ledger {
+        Self {
             caps,
             backing,
             physical,

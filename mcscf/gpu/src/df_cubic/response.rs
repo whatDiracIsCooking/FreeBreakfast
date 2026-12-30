@@ -174,12 +174,12 @@ impl ResponseSpans {
         orbitals: (usize, usize, usize),
         sets: &(StringSet, StringSet),
         most: usize,
-    ) -> Result<ResponseSpans> {
+    ) -> Result<Self> {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let k2 = K2Spans::new((dims, n_atom), orbitals, (&sets.0, &sets.1), most)?;
         let _: Span<u8> = device.span(k2.bytes().0);
         let _: Span<u8> = pinned.span(k2.bytes().1);
-        ResponseSpans::lay(
+        Self::lay(
             k2,
             (&mut device, &mut pinned),
             (dims, n_atom),
@@ -209,7 +209,7 @@ impl ResponseSpans {
         sets: &(StringSet, StringSet),
         (weights, root): (&[f64], usize),
         most: usize,
-    ) -> Result<ResponseSpans> {
+    ) -> Result<Self> {
         let k2 = K2Spans::averaged(
             (&mut *device, &mut *pinned),
             (dims, n_atom),
@@ -218,7 +218,7 @@ impl ResponseSpans {
             (weights, root),
             most,
         )?;
-        ResponseSpans::lay(
+        Self::lay(
             k2,
             (device, pinned),
             (dims, n_atom),
@@ -239,7 +239,7 @@ impl ResponseSpans {
         sets: &(StringSet, StringSet),
         most: usize,
         average: Option<(&[f64], usize)>,
-    ) -> Result<ResponseSpans> {
+    ) -> Result<Self> {
         let (device, pinned) = layouts;
         let k10 = K10Spans::new(
             (&mut *device, &mut *pinned),
@@ -258,22 +258,21 @@ impl ResponseSpans {
                 let pairs = crate::orbital_pairs::Pairs::new(orbitals.0, orbitals.1, orbitals.2)?;
                 let size = pairs.count() + dim * weights.len() + Rotations::Every.slots(weights);
                 let columns = [n3 * size, size, n3 * size].map(|l| pinned.span(l));
-                let elim = match in_block(weights, root) {
-                    false => None,
-                    true => {
-                        let one_hot: Vec<f64> = (0..weights.len())
-                            .map(|r| f64::from(u8::from(r == root)))
-                            .collect();
-                        let spans = rotation::Spans::new(
-                            (&mut *device, &mut *pinned),
-                            (dims, n_atom),
-                            orbitals,
-                            (&sets.0, &sets.1),
-                            &one_hot,
-                            most,
-                        )?;
-                        Some((spans, pinned.span(n3.pow(3))))
-                    }
+                let elim = if in_block(weights, root) {
+                    let one_hot: Vec<f64> = (0..weights.len())
+                        .map(|r| f64::from(u8::from(r == root)))
+                        .collect();
+                    let spans = rotation::Spans::new(
+                        (&mut *device, &mut *pinned),
+                        (dims, n_atom),
+                        orbitals,
+                        (&sets.0, &sets.1),
+                        &one_hot,
+                        most,
+                    )?;
+                    Some((spans, pinned.span(n3.pow(3))))
+                } else {
+                    None
                 };
                 Some(Pad {
                     weights: weights.to_vec(),
@@ -284,7 +283,7 @@ impl ResponseSpans {
             }
             _ => None,
         };
-        Ok(ResponseSpans {
+        Ok(Self {
             k2,
             k10,
             pad,
@@ -311,7 +310,7 @@ impl ResponseSpans {
         sets: &(StringSet, StringSet),
         n_roots: usize,
         most: usize,
-    ) -> Result<ResponseSpans> {
+    ) -> Result<Self> {
         let k2 = K2Spans::roots(
             (&mut *device, &mut *pinned),
             (dims, n_atom),
@@ -333,7 +332,7 @@ impl ResponseSpans {
         let count = crate::orbital_pairs::Pairs::new(orbitals.0, orbitals.1, orbitals.2)?.count();
         let one_hot = count + dim * n_roots + n_roots - 1;
         let mix = Some([pinned.span(n3 * one_hot), pinned.span(n3.pow(3))]);
-        Ok(ResponseSpans {
+        Ok(Self {
             k2,
             k10,
             pad: None,

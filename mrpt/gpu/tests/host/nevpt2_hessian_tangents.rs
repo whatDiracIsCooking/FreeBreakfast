@@ -132,7 +132,7 @@ fn a_degenerate_pair_at_round_off_is_zero_under_sc() {
     )
     .unwrap();
     assert_eq!((kappa[4 + 6 * 3], kappa[3 + 6 * 4]), (0.0, 0.0));
-    assert!(pairs.is_empty());
+    assert_eq!(pairs, [] as [Degenerate; 0]);
 }
 
 /// An off-diagonal f above 1e-8 at the point is refused `Numerical`,

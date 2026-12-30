@@ -323,7 +323,7 @@ impl Entry for CcsdStep {
     const KIND: StepKind = StepKind::Energy;
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<CcsdOutput>> {
-        let f = config.options::<CcsdStep>().frozen(dims);
+        let f = config.options::<Self>().frozen(dims);
         let (o, v) = (
             dims.n_beta.saturating_sub(f),
             dims.n_ao.saturating_sub(dims.n_beta),

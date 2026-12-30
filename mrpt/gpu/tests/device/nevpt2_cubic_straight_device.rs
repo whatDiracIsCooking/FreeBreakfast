@@ -279,7 +279,7 @@ pub(crate) fn the_guard_fails_on_a_changed_point_of(prefix: &str) {
     assert_eq!(manifest.moved(&recorded, &BARS), Ok(0.0));
     let command = nevpt2_cubic::command(&set);
 
-    let mut changed = recorded.clone();
+    let mut changed = recorded;
     changed.get_mut("e_corr_sc").unwrap()[0] += 2e-9;
     let e = manifest.moved(&changed, &BARS).unwrap_err();
     assert!(
@@ -291,7 +291,7 @@ pub(crate) fn the_guard_fails_on_a_changed_point_of(prefix: &str) {
         .find(|k| k.ends_with(&format!("nevpt2_cubic_point/{prefix}point.json")))
         .expect("point.json is an input")
         .clone();
-    let mut doc = manifest.doc.clone();
+    let mut doc = manifest.doc;
     doc["inputs"][&point] = json!("0".repeat(64));
     let e = Manifest { set, doc }.stale().unwrap_err();
     assert!(

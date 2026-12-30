@@ -55,7 +55,7 @@ impl Space {
         table: &str,
         (ncas, nelecas, active): (Option<usize>, Option<usize>, &[usize]),
         (n_alpha, n_beta, n_mo): (usize, usize, usize),
-    ) -> Result<Space> {
+    ) -> Result<Self> {
         let refused = |key: &str, why: String| Error::config(format!("[{table}] {key}: {why}"));
         let ncas = ncas.ok_or_else(|| refused("ncas", "is required".to_owned()))?;
         let nelecas = nelecas.ok_or_else(|| refused("nelecas", "is required".to_owned()))?;
@@ -130,7 +130,7 @@ impl Space {
                 format!("singly occupied orbital {i} of the SCF is not active"),
             ));
         }
-        Ok(Space {
+        Ok(Self {
             n_core,
             n_act: ncas,
             electrons: (alpha, nelecas - alpha),

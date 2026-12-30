@@ -318,12 +318,11 @@ impl Geometry {
         let mut ls: Vec<(i32, i32)> = Vec::new();
         let mut by_class: Vec<Vec<(u32, u32)>> = Vec::new();
         for_each_pair(&basis, |la, lb, bra, ket| {
-            match ls.iter().position(|&c| c == (la, lb)) {
-                Some(c) => by_class[c].push((bra, ket)),
-                None => {
-                    ls.push((la, lb));
-                    by_class.push(vec![(bra, ket)]);
-                }
+            if let Some(c) = ls.iter().position(|&c| c == (la, lb)) {
+                by_class[c].push((bra, ket));
+            } else {
+                ls.push((la, lb));
+                by_class.push(vec![(bra, ket)]);
             }
         });
         let mut rank = vec![0; n_shell];
@@ -415,7 +414,7 @@ impl Geometry {
                 l: shell.angular_momentum(),
             });
         }
-        Geometry {
+        Self {
             n_ao: basis.nao_sphe() as usize,
             n_aux: aux.nao_sphe() as usize,
             n_atom: basis.natoms() as usize,
@@ -607,7 +606,7 @@ fn highest(basis: &BasisSet) -> Vec<i32> {
             let first = basis.atom_shell_offset(atom) as usize;
             basis.shells()[first..first + basis.atom_shell_count(atom) as usize]
                 .iter()
-                .map(|s| s.angular_momentum())
+                .map(fb_basis::Shell::angular_momentum)
                 .max()
                 .unwrap_or(0)
         })

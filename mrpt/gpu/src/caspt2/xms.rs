@@ -53,8 +53,8 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::max_abs;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Pending, part, part_mut, split_at_mut,
-    syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Pending, part, part_mut,
+    split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 
@@ -421,7 +421,7 @@ where
     // trans_rdm3's Φ rows: the vectors', or the extended space's.
     let rows = sets.0.dimensions().map_or(n_det, |[_, extended]| extended);
     let (device, pinned) = couplings_scratch(&space, rows, parity, lwork)?;
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < device || host_len < pinned {
         return Err(Error::config(format!(
             "caspt2 couplings: the scratch is {} doubles and the host end {host_len}, under the \

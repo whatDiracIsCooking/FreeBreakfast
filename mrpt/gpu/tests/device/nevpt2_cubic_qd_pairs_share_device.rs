@@ -236,12 +236,11 @@ fn ratios(p: &Point, share: &QdPairsShare, shares: &b_shares::Shares) -> Vec<f64
     let mut out = Vec::with_capacity(rows * n3);
     for x in 0..n3 {
         for i in 0..n_param {
-            let got = match i < per {
-                true => share.rows[x * per + i],
-                false => {
-                    let (pp, qq) = oo[i - per];
-                    share.koo[x * m * m + pp + m * qq]
-                }
+            let got = if i < per {
+                share.rows[x * per + i]
+            } else {
+                let (pp, qq) = oo[i - per];
+                share.koo[x * m * m + pp + m * qq]
             };
             let (want, bar) = (
                 shares.value[PAIRS][i * n3 + x],

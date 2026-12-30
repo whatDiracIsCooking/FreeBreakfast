@@ -332,7 +332,7 @@ fn turn(n: usize) -> Vec<f64> {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn heff_is_invariant_to_a_rotation_of_the_roots() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     let ledger = ledger();

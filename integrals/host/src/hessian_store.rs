@@ -208,12 +208,12 @@ impl HessianLayout {
         "one charge per atom of the basis"
     )]
     #[must_use]
-    pub fn new(basis: &BasisSet, charges: &[PointCharge], threshold: f64) -> HessianLayout {
+    pub fn new(basis: &BasisSet, charges: &[PointCharge], threshold: f64) -> Self {
         let (shells, atoms) = gradient_shells(basis);
         let ns = shells.len();
         let natom = atoms.len();
         let z_max = charges.iter().fold(0.0_f64, |m, c| m.max(c.charge.abs()));
-        let mut layout = HessianLayout {
+        let mut layout = Self {
             n: basis.nao_sphe() as usize,
             l: l_max(basis),
             invariant: vec![NONE; ns * ns],

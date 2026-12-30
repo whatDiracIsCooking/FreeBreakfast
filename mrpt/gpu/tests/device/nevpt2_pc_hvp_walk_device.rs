@@ -882,7 +882,7 @@ fn writes_the_difference_references() {
         difference.push(vec![one]);
     }
     cases.insert(
-        WHOLE.to_string(),
+        WHOLE.to_owned(),
         fd::Case {
             value: vec![total],
             difference,

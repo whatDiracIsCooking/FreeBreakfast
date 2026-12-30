@@ -408,12 +408,11 @@ pub fn response_part(
     let column = |x: usize| {
         let m = n2 * x..n2 * (x + 1);
         let nuclear = (x < x_all).then(|| m.clone());
-        let (f, gd) = match &nuclear {
-            Some(m) => (&f_stack[m.clone()], &g_stack[m.clone()]),
-            None => {
-                let at = n2 * (x - x_all)..n2 * (x - x_all + 1);
-                (&mu_field[at.clone()], &g_field[at])
-            }
+        let (f, gd) = if let Some(m) = &nuclear {
+            (&f_stack[m.clone()], &g_stack[m.clone()])
+        } else {
+            let at = n2 * (x - x_all)..n2 * (x - x_all + 1);
+            (&mu_field[at.clone()], &g_field[at])
         };
         Column {
             u: &u_stack[m.clone()],

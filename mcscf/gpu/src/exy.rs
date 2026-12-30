@@ -192,7 +192,7 @@ impl Spans {
         n_atom: usize,
         (n_mo, n_core, n_act): (usize, usize, usize),
         most: usize,
-    ) -> Spans {
+    ) -> Self {
         let (n, q) = (dims.n_ao, dims.n_aux);
         let (m, nc, a) = (n_mo, n_core, n_act);
         let o = nc + a;
@@ -201,7 +201,7 @@ impl Spans {
         // at a time, `3 n_atom chunk n_occ²` each: `3 most n_aux n_occ²`,
         // a run's, rounded up.
         let chunk = q.min((most * q).div_ceil(n_atom)).max(1);
-        Spans {
+        Self {
             shape: Shape {
                 n,
                 m,
@@ -251,7 +251,7 @@ impl Spans {
     /// n_occ`) and C̃_occ; R′ takes R's room a chunk at a time.
     /// [`Tenants::build`] is the same in either.
     #[must_use]
-    pub fn with_rotation(mut self, device: &mut Layout) -> Spans {
+    pub fn with_rotation(mut self, device: &mut Layout) -> Self {
         let Shape {
             n,
             m,

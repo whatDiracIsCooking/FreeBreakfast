@@ -235,45 +235,42 @@ pub(crate) fn evaluate(
             let count = slabs.len();
             let pool = HeldPool::new(slabs.into_iter().map(|len| budget.heap(len)).collect());
             let ends = (&mut host, &mut host_info, &mut work[..], &pool);
-            let (elements, phi, lifts, p) = match ask {
-                Ask::Cubic => {
-                    let got = qd_pc_cubic_product(
-                        &gpu,
-                        &f,
-                        integrals,
-                        (&mut sigma, strings),
-                        (weights, vectors),
-                        (&w, zp),
-                        (BATCH, FLOOR),
-                        line,
-                        &mut product,
-                        ends,
-                        &mut scratch,
-                        &mut info,
-                    )
-                    .unwrap();
-                    (got.adjoint.walked, got.phi, got.lifts, got.p_ddot)
-                }
-                _ => {
-                    let none = part(&hd, 0, 0);
-                    let mut got = qd_pc_hessian_product(
-                        &gpu,
-                        &f,
-                        integrals,
-                        (&mut sigma, strings),
-                        (weights, vectors),
-                        (&w, zp),
-                        (BATCH, FLOOR, lwork),
-                        (line.0, line.1, line.2, None),
-                        (none, none, none),
-                        &mut product,
-                        ends,
-                        &mut scratch,
-                        &mut info,
-                    )
-                    .unwrap();
-                    (got.adjoint.walked, got.phi, got.lifts.remove(0), Vec::new())
-                }
+            let (elements, phi, lifts, p) = if ask == Ask::Cubic {
+                let got = qd_pc_cubic_product(
+                    &gpu,
+                    &f,
+                    integrals,
+                    (&mut sigma, strings),
+                    (weights, vectors),
+                    (&w, zp),
+                    (BATCH, FLOOR),
+                    line,
+                    &mut product,
+                    ends,
+                    &mut scratch,
+                    &mut info,
+                )
+                .unwrap();
+                (got.adjoint.walked, got.phi, got.lifts, got.p_ddot)
+            } else {
+                let none = part(&hd, 0, 0);
+                let mut got = qd_pc_hessian_product(
+                    &gpu,
+                    &f,
+                    integrals,
+                    (&mut sigma, strings),
+                    (weights, vectors),
+                    (&w, zp),
+                    (BATCH, FLOOR, lwork),
+                    (line.0, line.1, line.2, None),
+                    (none, none, none),
+                    &mut product,
+                    ends,
+                    &mut scratch,
+                    &mut info,
+                )
+                .unwrap();
+                (got.adjoint.walked, got.phi, got.lifts.remove(0), Vec::new())
             };
             assert_eq!(pool.free(), count, "every slab is back in the pool");
             let (dropped, kept) = walked(&elements);

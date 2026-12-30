@@ -177,7 +177,7 @@ impl Table for HessianTable {
                  not [nevpt2]; remove it"
             )));
         }
-        if config.written::<crate::CasscfStep>() {
+        if config.written::<CasscfStep>() {
             return crate::steps::casscf::hessian::refused(self, config, at);
         }
         if let Some(root) = self.root {

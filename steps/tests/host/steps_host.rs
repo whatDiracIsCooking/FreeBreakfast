@@ -216,7 +216,10 @@ fn fp64_emulation_bits_is_off_absent_taken_and_refused_at_zero() {
     };
     assert_eq!(parse("").unwrap().resources.fp64_emulation_bits, None);
     let config = parse("fp64_emulation_bits = 53\n").unwrap();
-    let bits = config.resources.fp64_emulation_bits.map(|b| b.get());
+    let bits = config
+        .resources
+        .fp64_emulation_bits
+        .map(std::num::NonZero::get);
     assert_eq!(bits, Some(53));
     assert!(MainBus::setup(config, Backing::Dry).is_ok());
     let error = parse("fp64_emulation_bits = 0\n").unwrap_err();
@@ -230,13 +233,7 @@ fn fp64_emulation_bits_is_off_absent_taken_and_refused_at_zero() {
 
 /// `text` written to `name` in the target's scratch directory, `@data`
 /// replaced by the workspace's `tests/data`, and read back as the file it is.
-fn read_config(
-    name: &str,
-    text: &str,
-) -> (
-    std::path::PathBuf,
-    fb_core::error_handling::Result<fb_steps::Config>,
-) {
+fn read_config(name: &str, text: &str) -> (std::path::PathBuf, Result<fb_steps::Config>) {
     let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
     let path = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     std::fs::write(&path, text.replace("@data", &data.display().to_string())).unwrap();
@@ -702,10 +699,7 @@ fn gradient_config(
     name: &str,
     multiplicity: i32,
     extra: &str,
-) -> (
-    std::path::PathBuf,
-    fb_core::error_handling::Result<fb_steps::Config>,
-) {
+) -> (std::path::PathBuf, Result<fb_steps::Config>) {
     let charge = i32::from(multiplicity == 2);
     // The request after `extra`, but a table `extra` spells.
     let request: String = ["[scf]\n", "[gradient]\n"]
@@ -732,7 +726,7 @@ fn gradient_config(
 fn the_gradient_calculation_is_the_chain_then_three_steps() {
     let (_, config) = gradient_config("h2o_gradient.toml", 1, "");
     let config = config.unwrap();
-    let gradient = config.options::<fb_steps::Gradient<fb_steps::Scf>>();
+    let gradient = config.options::<Gradient<Scf>>();
     assert!(!gradient.terms);
     let eri = config.options::<EriStep>();
     assert_eq!((eri.mem_per_gpu, eri.ring), (None, 2));
@@ -1548,10 +1542,7 @@ fn hessian_config(
     name: &str,
     multiplicity: i32,
     extra: &str,
-) -> (
-    std::path::PathBuf,
-    fb_core::error_handling::Result<fb_steps::Config>,
-) {
+) -> (std::path::PathBuf, Result<fb_steps::Config>) {
     let charge = i32::from(multiplicity == 2);
     // The request after `extra`, but a table `extra` spells.
     let request: String = ["[scf]\n", "[hessian]\n"]
@@ -1599,10 +1590,10 @@ fn regions_of(plan: &fb_core_gpu::flow::Plan<MainBus>, step: &str) -> Vec<(usize
 fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     let (_, config) = hessian_config("h2o_hessian.toml", 1, "");
     let config = config.unwrap();
-    let table = config.options::<fb_steps::HessianResponseStep>();
+    let table = config.options::<HessianResponseStep>();
     assert_eq!((table.tolerance, table.max_iterations), (None, 100));
-    assert!(!config.options::<fb_steps::Hessian<fb_steps::Scf>>().terms);
-    assert!(!config.options::<fb_steps::Gradient<fb_steps::Scf>>().terms);
+    assert!(!config.options::<Hessian<Scf>>().terms);
+    assert!(!config.options::<Gradient<Scf>>().terms);
     let plan = plan(MainBus::setup(config, Backing::Dry).unwrap()).unwrap();
     // The gradient's two host steps read the store the plan holds.
     for (step, reads) in plan.edges() {
@@ -1725,12 +1716,7 @@ fn hessian_terms_split_the_gradient_and_a_hessian_reads_the_gradient() {
         (plan.bus().ledger().heap_total(), dims)
     };
     let (_, config) = hessian_config("h2o_hessian_terms.toml", 1, "[hessian]\nterms = true\n");
-    assert!(
-        !config
-            .unwrap()
-            .options::<fb_steps::Gradient<fb_steps::Scf>>()
-            .terms
-    );
+    assert!(!config.unwrap().options::<Gradient<Scf>>().terms);
     let (plain, dims) = heap("h2o_hessian_plain.toml", "");
     let (split, _) = heap("h2o_hessian_split.toml", "[hessian]\nterms = true\n");
     let (x, q) = (3 * dims.n_atom, dims.eri.n_aux);
@@ -1878,7 +1864,7 @@ fn hessian_responses_whole_stacks_are_charged_under_mp2_hessian_alone() {
         // Hessian's triangle too (`docs/hessian.md`, "The explicit orbital
         // Hessian").
         config
-            .options_mut::<fb_steps::HessianResponseStep>()
+            .options_mut::<HessianResponseStep>()
             .explicit_orbital_hessian = Some(false);
         let mut dag = Dag::new();
         dag.add(OverlapStep)

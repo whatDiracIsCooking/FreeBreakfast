@@ -207,7 +207,10 @@ impl Logger {
         let base = file.rsplit('/').next().unwrap_or(file);
         // A poisoned lock means a write panicked mid-line; the sinks are
         // still usable, and losing the log over it would be worse.
-        let mut sinks = self.sinks.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sinks = self
+            .sinks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let _writing = Writing::enter();
         let Sinks {
             stdout,
@@ -259,7 +262,7 @@ struct Writing;
 impl Writing {
     fn enter() -> Self {
         WRITING.set(true);
-        Writing
+        Self
     }
 }
 
@@ -293,7 +296,10 @@ impl ::log::Log for Logger {
     }
 
     fn flush(&self) {
-        self.sinks.lock().unwrap_or_else(|e| e.into_inner()).flush();
+        self.sinks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .flush();
     }
 }
 
@@ -455,7 +461,10 @@ pub fn log_at(level: LogLevel, location: &Location<'_>, args: fmt::Arguments<'_>
 pub fn add_file_sink(path: impl AsRef<Path>) -> io::Result<()> {
     let path = path.as_ref();
     let lg = installed();
-    let mut sinks = lg.sinks.lock().unwrap_or_else(|e| e.into_inner());
+    let mut sinks = lg
+        .sinks
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if let Some((registered, _)) = &sinks.file {
         if registered != path {
             let registered = registered.clone();

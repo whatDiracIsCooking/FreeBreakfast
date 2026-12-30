@@ -185,7 +185,7 @@ impl Product<'_> {
     clippy::type_complexity,
     reason = "the product's operands, as it takes them"
 )]
-pub(super) fn product<'h, 'l, D: DeviceSliceMut<f64>>(
+pub(super) fn product<'l, D: DeviceSliceMut<f64>>(
     (pc, t, lease, pool): (Option<Pc>, PcTenants, &'l Lease<'l>, &HeldPool),
     held: &mut Held<'_>,
     f: &Functional,
@@ -196,7 +196,7 @@ pub(super) fn product<'h, 'l, D: DeviceSliceMut<f64>>(
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
         (&[Degenerate], &Coordinates),
     ),
-    (end, h_work, work): (&mut Option<PinnedScratch<'h, f64>>, &mut [f64], &mut D),
+    (end, h_work, work): (&mut Option<PinnedScratch<'_, f64>>, &mut [f64], &mut D),
 ) -> Result<Product<'l>> {
     let Some(pc) = pc else {
         let terms = sc_product_terms(
@@ -278,7 +278,7 @@ pub(super) struct PcTerms<'l> {
     clippy::too_many_arguments,
     reason = "pc_hessian_product's, the stacks in place of the directions"
 )]
-fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
+fn pc_terms<'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     (f, pc): (&Functional, Pc),
     point_mo: (Part<'_, f64>, Part<'_, f64>),
@@ -287,7 +287,7 @@ fn pc_terms<'h, 'l, D: DeviceSliceMut<f64>, E: DeviceSliceMut<f64>>(
     stacks: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
     (products, paired): (&mut E, &mut E),
     (end, host_info, work): (
-        &mut Option<PinnedScratch<'h, f64>>,
+        &mut Option<PinnedScratch<'_, f64>>,
         &mut Option<impl HostSliceMut<i32> + DerefMut<Target = [i32]>>,
         &mut [f64],
     ),

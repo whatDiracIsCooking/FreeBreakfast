@@ -44,8 +44,8 @@ impl Block {
     /// element; rank 0 is one element.
     #[requires(le!(dims.len(), MAX_RANK), "the rank is at most the permute's")]
     #[must_use]
-    pub fn whole(dims: &[usize]) -> Block {
-        Block::of(dims, &[0; MAX_RANK][..dims.len()], dims)
+    pub fn whole(dims: &[usize]) -> Self {
+        Self::of(dims, &[0; MAX_RANK][..dims.len()], dims)
     }
 
     /// The block of extents `dims` from the element `at`, one offset an
@@ -57,9 +57,9 @@ impl Block {
     )]
     #[debug_requires(inside(whole, at, dims), "the block lies inside the tensor")]
     #[must_use]
-    pub fn of(whole: &[usize], at: &[usize], dims: &[usize]) -> Block {
+    pub fn of(whole: &[usize], at: &[usize], dims: &[usize]) -> Self {
         let rank = whole.len();
-        let mut block = Block {
+        let mut block = Self {
             rank,
             dims: [0; MAX_RANK],
             strides: [0; MAX_RANK],
@@ -84,7 +84,7 @@ impl Block {
         "the axes are a permutation of the block's"
     )]
     #[must_use]
-    pub fn permuted(&self, axes: &[usize]) -> Block {
+    pub fn permuted(&self, axes: &[usize]) -> Self {
         let mut out = *self;
         for (k, &axis) in axes.iter().enumerate() {
             out.dims[k] = self.dims[axis];

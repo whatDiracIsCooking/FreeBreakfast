@@ -89,7 +89,7 @@ pub(super) struct QdTerms {
     clippy::too_many_lines,
     reason = "the products, their pairing, and the pairs, in order"
 )]
-pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
+pub(super) fn qd_product<D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     f: &Functional,
     point_mo: (Part<'_, f64>, Part<'_, f64>),
@@ -98,7 +98,7 @@ pub(super) fn qd_product<'h, D: DeviceSliceMut<f64>>(
     (w, z): (&[f64], Part<'_, f64>),
     (h_dot, b_dot, c_dot, w_dot): (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>, Option<&[f64]>),
     (carve, pool): (&mut QdCarve<'_>, &HeldPool),
-    (end, h_work): (&mut Option<PinnedScratch<'h, f64>>, &mut [f64]),
+    (end, h_work): (&mut Option<PinnedScratch<'_, f64>>, &mut [f64]),
     work: &mut D,
 ) -> Result<QdTerms> {
     let QdCarve {

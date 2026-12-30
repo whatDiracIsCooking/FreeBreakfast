@@ -200,9 +200,9 @@ struct Line {
 
 impl Line {
     /// `self + t along`.
-    fn moved(&self, along: &Line, t: f64) -> Line {
+    fn moved(&self, along: &Self, t: f64) -> Self {
         let at = |x: &[f64], d: &[f64]| x.iter().zip(d).map(|(a, b)| a + t * b).collect();
-        Line {
+        Self {
             h: at(&self.h, &along.h),
             b: at(&self.b, &along.b),
             c: at(&self.c, &along.c),

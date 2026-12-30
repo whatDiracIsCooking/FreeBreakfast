@@ -45,8 +45,8 @@ impl Slab {
     #[must_use]
     pub fn passes(self) -> &'static [Pass] {
         match self {
-            Slab::G => &G_PASSES,
-            Slab::X => &X_PASSES,
+            Self::G => &G_PASSES,
+            Self::X => &X_PASSES,
         }
     }
 }
@@ -379,7 +379,7 @@ impl ConventionalManager {
         (schwarz_threshold, fp32, whole): (f64, bool, bool),
         products: (bool, usize),
         budget: &Budget<'_>,
-    ) -> Result<ConventionalManager> {
+    ) -> Result<Self> {
         if let Some((s, shell)) = (basis.shells().iter().enumerate())
             .find(|(_, shell)| shell.angular_momentum() > FB_CONVENTIONAL_MAX_MOMENTUM)
         {
@@ -515,7 +515,7 @@ impl ConventionalManager {
                 }
             })
             .collect();
-        Ok(ConventionalManager {
+        Ok(Self {
             n_ao: d.n_ao,
             n_pp,
             depth,

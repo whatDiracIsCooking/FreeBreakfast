@@ -305,12 +305,12 @@ impl Held3 {
         lambda: &[f64],
         (x, a): (&[f64], &[f64]),
         n: &[f64],
-    ) -> Held3 {
+    ) -> Self {
         let (at, w) = (
             samples(lambda.len()),
             fd::direction(TAKEN.seed + 1, lambda.len()),
         );
-        Held3 {
+        Self {
             h: h.to_vec(),
             y: y.to_vec(),
             lambda: at.iter().map(|&i| lambda[i]).collect(),
@@ -334,14 +334,14 @@ impl Held3 {
     }
 
     /// The same fields read back out of a [`Held3::flat`] laid out as this.
-    pub(super) fn unflat(&self, v: &[f64]) -> Held3 {
+    pub(super) fn unflat(&self, v: &[f64]) -> Self {
         let mut at = 0;
         let mut next = |len: usize| {
             let got = v[at..at + len].to_vec();
             at += len;
             got
         };
-        Held3 {
+        Self {
             h: next(self.h.len()),
             y: next(self.y.len()),
             lambda: next(self.lambda.len()),
@@ -743,7 +743,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         let scratch = device.span(need);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let len = K * product_len(&f, n * dim);
         let (arrays, bars) = arrays_len(&f, n);
@@ -1132,7 +1132,7 @@ impl Step<Run<ProbeOutput, Write>> for PcProbe {
         let scratch = device.span(need);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let len = K * product_len(&f, n * dim);
         Ok(ProbeOutput {

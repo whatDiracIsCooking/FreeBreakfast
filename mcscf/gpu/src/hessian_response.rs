@@ -53,7 +53,7 @@ impl<'s> Columns<'s> {
         (orbital, ci, theta): (&'s [f64], &'s [f64], &'s [f64]),
         (count, rows): (usize, usize),
         nx: usize,
-    ) -> Columns<'s> {
+    ) -> Self {
         Columns {
             orbital,
             ci,

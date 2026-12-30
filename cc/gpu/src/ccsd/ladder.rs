@@ -170,13 +170,8 @@ impl LadderPhase {
         fits_i32!(n_aux) && fits_i32!(n_occ) && fits_i32!(n_vir),
         "the dimensions fit the gemm's 32-bit ones"
     )]
-    pub fn new(
-        n_aux: usize,
-        n_occ: usize,
-        n_vir: usize,
-        device_bytes: usize,
-    ) -> Result<LadderPhase> {
-        let phase = |width: u128, resident| LadderPhase {
+    pub fn new(n_aux: usize, n_occ: usize, n_vir: usize, device_bytes: usize) -> Result<Self> {
+        let phase = |width: u128, resident| Self {
             n_aux,
             n_occ,
             n_vir,
@@ -185,7 +180,7 @@ impl LadderPhase {
             resident,
             in_place: false,
         };
-        let least = LadderPhase::least_bytes(n_aux, n_occ, n_vir);
+        let least = Self::least_bytes(n_aux, n_occ, n_vir);
         if device_bytes < least {
             return Err(Error::config(format!(
                 "the CCSD ladder phase's grant is {device_bytes} bytes, under the {least} it runs at"
@@ -242,13 +237,8 @@ impl LadderPhase {
         fits_i32!(n_aux) && fits_i32!(n_occ) && fits_i32!(n_vir),
         "the dimensions fit the gemm's 32-bit ones"
     )]
-    pub fn in_place(
-        n_aux: usize,
-        n_occ: usize,
-        n_vir: usize,
-        device_bytes: usize,
-    ) -> Result<LadderPhase> {
-        let phase = |width: u128| LadderPhase {
+    pub fn in_place(n_aux: usize, n_occ: usize, n_vir: usize, device_bytes: usize) -> Result<Self> {
+        let phase = |width: u128| Self {
             n_aux,
             n_occ,
             n_vir,
@@ -1005,7 +995,7 @@ impl LadderPhase {
                 let out = (&mut head, &whole);
                 match (r2, at_term) {
                     (Some(r2), 0) => {
-                        contract(gpu, 1.0, SPEC, (r2, &all), tiled, 0.0, out, &mut laid)?
+                        contract(gpu, 1.0, SPEC, (r2, &all), tiled, 0.0, out, &mut laid)?;
                     }
                     (_, at) => {
                         let beta = if at == 0 { 0.0 } else { 1.0 };

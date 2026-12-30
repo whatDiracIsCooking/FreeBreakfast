@@ -196,7 +196,7 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options {
+        Self {
             conv_tol: 1e-10,
             conv_tol_grad: 1e-6,
             max_cycle: 50,
@@ -533,8 +533,8 @@ impl Spans {
         (n_mo, n_core, n_act): (usize, usize, usize),
         n_roots: usize,
         lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
-        Spans::over(
+    ) -> Result<Self> {
+        Self::over(
             (device, pinned),
             dims,
             (sigma, alpha, beta),
@@ -579,13 +579,13 @@ impl Spans {
         (n_mo, n_core, spec, hold_ras1): (usize, usize, &ras::Spec, bool),
         n_roots: usize,
         lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let (space, extended) = casci::spaces(alpha, beta, spec)?;
         let mut pairs = Pairs::with_subspaces(n_mo, n_core, &spec.ras())?;
         if hold_ras1 {
             pairs = pairs.holding_ras1();
         }
-        Spans::over(
+        Self::over(
             (device, pinned),
             dims,
             (sigma, alpha, beta),
@@ -606,7 +606,7 @@ impl Spans {
         spaces: Option<(&Space, &Space)>,
         n_roots: usize,
         mut lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let (n_mo, n_core, n_act) = (pairs.nmo(), pairs.ncore(), pairs.nact());
         let count = pairs.count();
         if count == 0 {
@@ -641,7 +641,7 @@ impl Spans {
         let rotation = rotation::scratch_len(m, &mut lwork)?;
         let trah = TrahSpans::new(device, pinned, count, &mut lwork)?.shifted(device, pinned);
         let canonical = canonical::scratch_len(n, (m, n_core, a), &mut lwork)?;
-        Ok(Spans {
+        Ok(Self {
             shape,
             solver,
             response,

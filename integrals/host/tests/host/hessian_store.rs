@@ -629,7 +629,7 @@ fn gathered_first_derivatives((key, m, set): (&str, Molecule, &str)) {
     let lmax = basis
         .shells()
         .iter()
-        .map(|s| s.angular_momentum())
+        .map(fb_basis::Shell::angular_momentum)
         .max()
         .unwrap_or(0) as usize;
     let ncart = ((lmax + 1) * (lmax + 2) / 2) as f64;

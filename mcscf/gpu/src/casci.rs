@@ -184,7 +184,7 @@ impl Spans {
         (n_mo, n_core, n_act): (usize, usize, usize),
         n_roots: usize,
         mut lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let (m, a, r) = (n_mo, n_act, n_roots);
         let dim = sigma.dim(CiLayout::Full);
         let ints = a * a + a.pow(4);
@@ -196,7 +196,7 @@ impl Spans {
             roots: r,
             dim,
         };
-        Ok(Spans {
+        Ok(Self {
             shape,
             integrals: device.span(ints),
             ppaa: device.span(m * m * a * a),

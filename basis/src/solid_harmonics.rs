@@ -68,7 +68,7 @@ impl SolidHarmonics {
     /// The harmonics of momentum `l`.
     #[requires(le!(0, l), "l is an angular momentum")]
     #[must_use]
-    pub fn new(l: i32) -> SolidHarmonics {
+    pub fn new(l: i32) -> Self {
         let scale = double_factorial_odd(2 * l - 1).sqrt();
         #[expect(clippy::cast_sign_loss, reason = "new's contract")]
         let order = l as usize;
@@ -91,7 +91,7 @@ impl SolidHarmonics {
             }
             term_offsets.push(terms.len());
         }
-        SolidHarmonics {
+        Self {
             l: order,
             powers,
             block,
@@ -103,14 +103,14 @@ impl SolidHarmonics {
     /// The harmonics of every momentum from s to the highest `basis` holds,
     /// at index `l`; of a basis with no shells, s alone.
     #[must_use]
-    pub fn through(basis: &BasisSet) -> Vec<SolidHarmonics> {
+    pub fn through(basis: &BasisSet) -> Vec<Self> {
         let l_max = basis
             .shells()
             .iter()
             .map(Shell::angular_momentum)
             .max()
             .unwrap_or(0);
-        (0..=l_max).map(SolidHarmonics::new).collect()
+        (0..=l_max).map(Self::new).collect()
     }
 
     /// The angular momentum.

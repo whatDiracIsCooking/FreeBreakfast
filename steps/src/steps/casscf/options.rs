@@ -151,7 +151,7 @@ pub enum ResponseSolve {
 impl Default for CasscfTable {
     fn default() -> Self {
         let loop_options = Options::default();
-        CasscfTable {
+        Self {
             ncas: None,
             nelecas: None,
             active: Vec::new(),

@@ -83,7 +83,7 @@ impl Solves {
         reports: (&mut [f64], &mut [usize]),
     ) -> Status {
         match self {
-            Solves::Coupled(spans) => spans.solve(
+            Self::Coupled(spans) => spans.solve(
                 scratch,
                 held,
                 relaxed,
@@ -92,7 +92,7 @@ impl Solves {
                 into.0,
                 (&mut reports.0[0], &mut reports.1[0]),
             ),
-            Solves::Dynamic(spans) => spans.solve(
+            Self::Dynamic(spans) => spans.solve(
                 scratch,
                 held,
                 relaxed,
@@ -102,7 +102,7 @@ impl Solves {
                 into,
                 reports,
             ),
-            Solves::One(spans) => {
+            Self::One(spans) => {
                 let ((z_o, z_c, theta), _, _) = into;
                 let mut tenants = spans.carve(scratch);
                 tenants.probe(held, relaxed, diagonal, tolerance)?;
@@ -156,8 +156,8 @@ impl Spans {
         pinned: &mut Layout,
         (count, weights, coupling): (usize, DynamicWeights, bool),
         (roots, block): (usize, usize),
-    ) -> Spans {
-        Spans {
+    ) -> Self {
+        Self {
             spans: dynamic_response::Spans::new(device, pinned, count, roots),
             weights,
             z_o: device.span(count * roots),

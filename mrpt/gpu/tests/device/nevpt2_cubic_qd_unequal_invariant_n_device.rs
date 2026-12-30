@@ -264,7 +264,7 @@ fn writes_the_difference_references() {
     let mut grid = Grid::new(&f);
     let mut files = vec![
         nevpt2_cubic::path("qd_unequal_point.json"),
-        common::nevpt2_cubic::total::reference_path("directional.json"),
+        nevpt2_cubic::total::reference_path("directional.json"),
     ];
     let mut record = serde_json::Map::new();
     for (k, c) in CONTRACTIONS.into_iter().enumerate() {

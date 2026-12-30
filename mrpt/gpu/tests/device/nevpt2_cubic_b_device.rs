@@ -154,8 +154,8 @@ impl Stencil {
     /// The moves along v, of t, and t.
     fn offsets(self) -> (&'static [f64], f64) {
         match self {
-            Stencil::Five(t) => (&[-2.0, -1.0, 1.0, 2.0], t),
-            Stencil::Seven(t) => (&[-6.0, -4.0, -3.0, -2.0, -1.0, 1.0, 2.0, 3.0, 4.0, 6.0], t),
+            Self::Five(t) => (&[-2.0, -1.0, 1.0, 2.0], t),
+            Self::Seven(t) => (&[-6.0, -4.0, -3.0, -2.0, -1.0, 1.0, 2.0, 3.0, 4.0, 6.0], t),
         }
     }
 }

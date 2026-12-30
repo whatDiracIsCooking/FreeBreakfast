@@ -286,8 +286,8 @@ fn a_basis_against_itself_translated_is_the_closed_form() {
 #[test]
 fn an_empty_basis_builds_nothing() {
     let empty = BasisSet::new(Vec::new());
-    assert!(overlap_mixed(&sp_basis([0.0; 3]), &empty).is_empty());
-    assert!(overlap_mixed(&empty, &sp_basis([0.0; 3])).is_empty());
+    assert_eq!(overlap_mixed(&sp_basis([0.0; 3]), &empty), [] as [f64; 0]);
+    assert_eq!(overlap_mixed(&empty, &sp_basis([0.0; 3])), [] as [f64; 0]);
 }
 
 /// The matrix carries the same bits on one thread as on eight: CO in

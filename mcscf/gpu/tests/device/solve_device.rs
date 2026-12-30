@@ -409,14 +409,14 @@ fn sigma_spans(s: &Shared, device: &mut Layout) -> Result<SigmaSpans> {
 }
 
 impl Tables {
-    fn new(s: &Shared, device: &mut Layout) -> Result<Tables> {
+    fn new(s: &Shared, device: &mut Layout) -> Result<Self> {
         let sets = (
             device.span(DeviceStringSet::staging_len(&s.alpha)),
             device.span(DeviceStringSet::staging_len(&s.beta)),
         );
         let sigmas = (sigma_spans(s, device)?, sigma_spans(s, device)?);
         let work = EriManager::active_space_scratch(device, &s.dims, (s.case.n_mo, s.case.n_act));
-        Ok(Tables { sets, sigmas, work })
+        Ok(Self { sets, sigmas, work })
     }
 }
 
@@ -723,7 +723,7 @@ fn run(name: &str, case: Case, share: Option<f64>) -> Plan<Run> {
     let (n, q) = (dims.n_ao, dims.n_aux);
     assert_eq!(n * case.n_mo, case.c.len(), "{name}: C is n_ao × n_mo");
     let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = packed.to_vec();
+    let mut metric = packed;
     metric.resize(q * q, 0.0);
     unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);

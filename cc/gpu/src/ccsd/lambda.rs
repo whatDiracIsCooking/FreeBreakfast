@@ -233,7 +233,7 @@ impl LambdaPhase {
         width: usize,
         vir_width: usize,
     ) -> usize {
-        LambdaPhase::sized((n_aux, n_act, n_vir), width, vir_width, false)
+        Self::sized((n_aux, n_act, n_vir), width, vir_width, false)
     }
 
     /// [`bytes`](LambdaPhase::bytes) of the phase
@@ -250,7 +250,7 @@ impl LambdaPhase {
         width: usize,
         vir_width: usize,
     ) -> usize {
-        LambdaPhase::sized((n_aux, n_act, n_vir), width, vir_width, true)
+        Self::sized((n_aux, n_act, n_vir), width, vir_width, true)
     }
 
     /// The scratch bytes of the phase at these widths, for the tangent's
@@ -261,7 +261,7 @@ impl LambdaPhase {
         vir_width: usize,
         tangent: bool,
     ) -> usize {
-        LambdaPhase {
+        Self {
             n_aux,
             n_act,
             n_vir,
@@ -292,7 +292,7 @@ impl LambdaPhase {
         "an aux function, an active occupied orbital and a virtual"
     )]
     pub fn new(n_aux: usize, n_act: usize, n_vir: usize, device_bytes: usize) -> Result<Self> {
-        LambdaPhase::cut((n_aux, n_act, n_vir), device_bytes, false)
+        Self::cut((n_aux, n_act, n_vir), device_bytes, false)
     }
 
     /// The phase for g2's tangent in its integrals
@@ -322,7 +322,7 @@ impl LambdaPhase {
         "an aux function, an active occupied orbital and a virtual"
     )]
     pub fn tangent(n_aux: usize, n_act: usize, n_vir: usize, device_bytes: usize) -> Result<Self> {
-        LambdaPhase::cut((n_aux, n_act, n_vir), device_bytes, true)
+        Self::cut((n_aux, n_act, n_vir), device_bytes, true)
     }
 
     /// [`new`](LambdaPhase::new)'s and [`tangent`](LambdaPhase::tangent)'s
@@ -333,12 +333,12 @@ impl LambdaPhase {
         tangent: bool,
     ) -> Result<Self> {
         let dims = (n_aux, n_act, n_vir);
-        let resident = LambdaPhase::resident_len(n_act, n_vir).saturating_mul(size_of::<f64>());
+        let resident = Self::resident_len(n_act, n_vir).saturating_mul(size_of::<f64>());
         let fits =
             |w, nv| resident.saturating_add(Self::sized(dims, w, nv, tangent)) <= device_bytes;
         // Top down, not budget::widest_in: it rests on no monotone fit.
         let widest = |top: usize, fits: &dyn Fn(usize) -> bool| (1..=top).rev().find(|&w| fits(w));
-        let phase = |width, vir_width| LambdaPhase {
+        let phase = |width, vir_width| Self {
             n_aux,
             n_act,
             n_vir,
@@ -381,7 +381,7 @@ impl LambdaPhase {
     /// ```
     #[must_use]
     pub fn homogeneous(self) -> Self {
-        LambdaPhase {
+        Self {
             homogeneous: true,
             ..self
         }

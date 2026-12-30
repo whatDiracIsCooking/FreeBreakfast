@@ -354,8 +354,8 @@ impl Spans {
     /// own are [`Response::new`](crate::relaxed_hessian::Response::new)'s
     /// for one column.
     #[debug_requires(le!(1, count) && le!(1, n_roots), "a pair and a root")]
-    pub fn new(device: &mut Layout, pinned: &mut Layout, count: usize, n_roots: usize) -> Spans {
-        Spans {
+    pub fn new(device: &mut Layout, pinned: &mut Layout, count: usize, n_roots: usize) -> Self {
+        Self {
             count,
             roots: n_roots,
             pcg: Pcg::new(device, pinned, count, 1),
@@ -939,10 +939,10 @@ impl BlockSpans {
         pinned: &mut Layout,
         (count, n_roots, full): (usize, usize, usize),
         k: usize,
-    ) -> BlockSpans {
+    ) -> Self {
         let rows = n_roots * full;
         let dots = 2 * k + n_roots * n_roots + 2 * n_roots * k;
-        BlockSpans {
+        Self {
             count,
             roots: n_roots,
             full,

@@ -45,8 +45,8 @@ pub(crate) struct Tenancy {
 #[debug_invariant(self.inside(), "every record is a run of the allocation's bytes")]
 impl Tenancy {
     /// `raw`, nothing carved.
-    pub(crate) fn new(raw: RawBuf) -> Arc<Tenancy> {
-        Arc::new(Tenancy {
+    pub(crate) fn new(raw: RawBuf) -> Arc<Self> {
+        Arc::new(Self {
             raw,
             carved: Mutex::new(CarveSet::default()),
         })
@@ -159,14 +159,14 @@ pub struct PinnedTenant<U>(Carve<U>);
 pub struct DeviceTenant<U>(Carve<U>);
 
 impl<U> PinnedTenant<U> {
-    pub(crate) fn new(carve: Carve<U>) -> PinnedTenant<U> {
-        PinnedTenant(carve)
+    pub(crate) fn new(carve: Carve<U>) -> Self {
+        Self(carve)
     }
 }
 
 impl<U> DeviceTenant<U> {
-    pub(crate) fn new(carve: Carve<U>) -> DeviceTenant<U> {
-        DeviceTenant(carve)
+    pub(crate) fn new(carve: Carve<U>) -> Self {
+        Self(carve)
     }
 }
 

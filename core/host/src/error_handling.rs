@@ -95,7 +95,7 @@ pub struct Error {
 impl Error {
     #[track_caller]
     fn at_caller(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Error {
+        Self {
             kind,
             message: message.into(),
             origin: Location::caller(),

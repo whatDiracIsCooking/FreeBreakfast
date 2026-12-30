@@ -145,7 +145,7 @@ impl SaSpans {
         (dim, weights): (usize, &[f64]),
         (k, (most, own), n_atom): (usize, (usize, usize), usize),
         count: usize,
-    ) -> Result<SaSpans> {
+    ) -> Result<Self> {
         let (roots, q) = (weights.len(), dims.n_aux);
         let n3 = 3 * n_atom;
         let theta = rotating_pairs(weights).filter(|&p| p).count();
@@ -168,7 +168,7 @@ impl SaSpans {
             (most, own),
         )?;
         let rotation = root_rotation::Spans::new((device, pinned), (&sets.0, &sets.1), orbitals)?;
-        Ok(SaSpans {
+        Ok(Self {
             walk,
             op,
             terms,

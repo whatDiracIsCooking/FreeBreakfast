@@ -170,9 +170,9 @@ impl Block {
         device: &mut Layout,
         (n_ao, n_mo, n_core, n_act): (usize, usize, usize, usize),
         k: usize,
-    ) -> Block {
+    ) -> Self {
         let lens = column_lens(n_ao, n_mo, n_core, n_act);
-        Block {
+        Self {
             sizes: (n_ao, n_mo, n_core, n_act),
             columns: (0..k).map(|_| lens.map(|len| device.span(len))).collect(),
         }

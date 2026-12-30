@@ -136,7 +136,7 @@ impl Entry for RasciStep {
     const KIND: StepKind = StepKind::Energy;
 
     fn files(config: &Config, _: &Dims) -> Vec<File<CasciOutput>> {
-        let table = config.options::<RasciStep>();
+        let table = config.options::<Self>();
         let (a, r) = (table.ras.map_or(0, |r| r.iter().sum()), table.nroots);
         let rdm1: HostArray<CasciOutput> = (|out| &out.rdm1, |out| &mut out.rdm1);
         Vec::from([
@@ -219,7 +219,7 @@ pub struct RasciTable {
 
 impl Default for RasciTable {
     fn default() -> Self {
-        RasciTable {
+        Self {
             ras: None,
             max_holes: None,
             min_holes: 0,

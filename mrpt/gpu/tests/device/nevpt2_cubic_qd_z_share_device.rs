@@ -115,7 +115,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         )?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let (scratch, host) = qd_z_share_scratch(&sizing, (m, nc, a), nr, n3)?;
         let size = s.count() + nr * s.dim() + nr * (nr - 1) / 2;

@@ -94,10 +94,9 @@ fn waters_chain_is_planned_and_budgeted() {
     let (q, o, n) = (dims.eri.n_aux, dims.n_beta, dims.n_ao);
     assert_eq!((q, o, n), (116, 5, 24));
     // A dry budget allocates nothing: the slabs are charged, not made.
-    assert!(
-        plan.output(DfGradient::<Mp2>(PhantomData))
-            .store()
-            .is_empty()
+    assert_eq!(
+        plan.output(DfGradient::<Mp2>(PhantomData)).store(),
+        [] as [f64; 0]
     );
     let slab = 8 * (q * o * n) as u64;
     assert!(plan.bus().ledger().heap_total() >= 2 * slab);
@@ -110,9 +109,10 @@ fn waters_chain_is_planned_and_budgeted() {
 fn the_density_phase_gives_the_energy(plan: &Plan<MainBus>) {
     let edges = plan.edges();
     let reads = |step: &str| {
-        let mut reads = (edges.iter().find(|(name, _)| *name == step))
-            .map(|(_, reads)| reads.clone())
-            .unwrap_or_else(|| panic!("{step} is planned: {edges:?}"));
+        let mut reads = (edges.iter().find(|(name, _)| *name == step)).map_or_else(
+            || panic!("{step} is planned: {edges:?}"),
+            |(_, reads)| reads.clone(),
+        );
         reads.sort_unstable();
         reads
     };

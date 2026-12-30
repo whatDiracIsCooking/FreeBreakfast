@@ -57,7 +57,7 @@ const PLACEMENT_BAR: f64 = 1e-10;
 fn water(frozen: usize) -> Config {
     let config = common::mp2_hessian(common::loaded("h2o_skew_ccpvdz", "[hessian]\n"), frozen);
     assert_eq!(
-        config.options::<fb_steps::HessianResponseStep>().tolerance,
+        config.options::<HessianResponseStep>().tolerance,
         Some(common::TIGHT_CPHF)
     );
     config

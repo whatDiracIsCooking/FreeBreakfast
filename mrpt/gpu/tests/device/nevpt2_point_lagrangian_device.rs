@@ -123,7 +123,7 @@ impl Step<Run<ProbeOutput, Golden>> for Probe {
         let lagrangian = PointLagrangian::new(s, budget, (&mut device, &mut pinned))?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             pass: Some(pass),
             sa,

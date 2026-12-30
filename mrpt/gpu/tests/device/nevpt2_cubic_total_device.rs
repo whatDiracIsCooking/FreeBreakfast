@@ -1322,8 +1322,7 @@ fn every_sets_arrays_are_visible_and_named_and_guarded() {
         }
     }
     let dir = nevpt2_cubic::path("");
-    let readme =
-        std::fs::read_to_string(crate::common::mcscf_data_dir().join("README.md")).unwrap();
+    let readme = std::fs::read_to_string(common::mcscf_data_dir().join("README.md")).unwrap();
     let named: Vec<String> = (readme.lines())
         .filter_map(|l| l.strip_prefix("| "))
         .filter_map(|l| l.split(" | ").next())

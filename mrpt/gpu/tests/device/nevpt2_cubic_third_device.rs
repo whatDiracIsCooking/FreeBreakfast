@@ -293,7 +293,7 @@ pub(crate) fn the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point_
     let bars: Vec<(&str, f64)> = bars.iter().map(|(n, b)| (n.as_str(), *b)).collect();
     assert_eq!(manifest.moved(&got, &bars), Ok(0.0));
     let command = nevpt2_cubic::command(set.name);
-    let mut changed = got.clone();
+    let mut changed = got;
     changed.get_mut("l_sc").unwrap()[0] += 2.0 * GUARD;
     let e = manifest.moved(&changed, &bars).unwrap_err();
     assert!(

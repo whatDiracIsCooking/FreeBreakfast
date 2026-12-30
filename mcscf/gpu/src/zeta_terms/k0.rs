@@ -99,7 +99,7 @@ impl Spans {
         (n_mo, n_core, n_act): (usize, usize, usize),
         n_roots: usize,
         n: usize,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let slots = n_roots * (n_roots - 1) / 2;
         let group = k0::Spans::new(
             (&mut *device, &mut *pinned),
@@ -113,7 +113,7 @@ impl Spans {
         let dim = alpha.count() * beta.count();
         let (lr, r2) = (dim * n_roots, n_roots * n_roots);
         let size = count + lr + slots;
-        Ok(Spans {
+        Ok(Self {
             shape: Shape {
                 dim,
                 roots: n_roots,

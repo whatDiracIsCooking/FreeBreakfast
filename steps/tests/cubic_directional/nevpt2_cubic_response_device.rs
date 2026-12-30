@@ -223,7 +223,7 @@ struct Gauge {
 
 impl Gauge {
     /// The run directory's orbitals and root in the harness's gauge.
-    fn read() -> Gauge {
+    fn read() -> Self {
         let dir = common::runs().join(CASE);
         let c = fb_io::npy::read_npy(&dir.join("casscf_orbitals.npy")).unwrap();
         let n = c.shape[0];
@@ -255,7 +255,7 @@ impl Gauge {
         let turned: Vec<f64> = ci.iter().zip(&determinant).map(|(c, p)| c * p).collect();
         let root = gauge_sign(GAUGE[1], &turned);
         determinant.iter_mut().for_each(|d| *d *= root);
-        Gauge {
+        Self {
             orbital,
             determinant,
         }
@@ -475,7 +475,7 @@ fn the_responses_are_its_arrays(
     let count = packed.len();
     let dim = gauge.determinant.len();
     let per = count + dim;
-    let space = |p: usize| (p >= NC) as usize + (p >= NC + NA) as usize;
+    let space = |p: usize| usize::from(p >= NC) + usize::from(p >= NC + NA);
     let inactive: Vec<(usize, usize)> = (0..m)
         .flat_map(|qq| (qq + 1..m).map(move |p| (p, qq)))
         .filter(|&(p, qq)| space(p) == space(qq) && space(p) != 1)

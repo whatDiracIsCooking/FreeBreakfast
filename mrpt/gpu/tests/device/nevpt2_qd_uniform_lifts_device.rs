@@ -105,15 +105,14 @@ fn load_ci(name: &str) -> Ci {
         })
         .unwrap_or_else(|| panic!("{name} is in no manifest"));
     let n = case["ncas"].as_u64().unwrap() as usize;
-    let (na, nb) = match case["nelecas_alpha_beta"].as_array() {
-        Some(ab) => (
+    let (na, nb) = if let Some(ab) = case["nelecas_alpha_beta"].as_array() {
+        (
             ab[0].as_u64().unwrap() as usize,
             ab[1].as_u64().unwrap() as usize,
-        ),
-        None => {
-            let ne = case["nelecas"].as_u64().unwrap() as usize;
-            (ne - ne / 2, ne / 2)
-        }
+        )
+    } else {
+        let ne = case["nelecas"].as_u64().unwrap() as usize;
+        (ne - ne / 2, ne / 2)
     };
     let (alpha, beta) = (
         StringSet::new(n, na).unwrap(),
@@ -178,7 +177,7 @@ struct Path {
 impl Path {
     /// The path of `raw`'s parts off the roots `c` and a seeded θ, scaled
     /// to unit norm over the root set.
-    fn of(c: &[Vec<f64>], raw: &[Vec<f64>], seed: u64) -> Path {
+    fn of(c: &[Vec<f64>], raw: &[Vec<f64>], seed: u64) -> Self {
         let n = c.len();
         let mut xi: Vec<Vec<f64>> = raw
             .iter()
@@ -193,7 +192,7 @@ impl Path {
             x.iter_mut().for_each(|v| *v /= norm);
         }
         theta.iter_mut().for_each(|v| *v /= norm);
-        Path {
+        Self {
             c: c.to_vec(),
             xi,
             theta,
@@ -227,7 +226,7 @@ impl Path {
             .map(|c| {
                 let (mut sum, mut term) = (c.clone(), c.clone());
                 for j in 1..200 {
-                    term = self.k(&term).iter().map(|x| x * t / j as f64).collect();
+                    term = self.k(&term).iter().map(|x| x * t / f64::from(j)).collect();
                     sum = axpy(&sum, 1.0, &term);
                     if dot(&term, &term).sqrt() < 1e-18 {
                         break;

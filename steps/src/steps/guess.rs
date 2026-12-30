@@ -289,7 +289,7 @@ impl Entry for GuessStep {
     type Options = GuessTable;
     fn files(config: &Config, dims: &Dims) -> Vec<File<GuessOutput>> {
         let shape = Vec::from([dims.n_ao, dims.n_ao]);
-        if config.options::<GuessStep>().r#type == Some(GuessType::Orbitals) {
+        if config.options::<Self>().r#type == Some(GuessType::Orbitals) {
             return Vec::from([File::<GuessOutput>::device(
                 FILE,
                 shape,

@@ -248,7 +248,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         )?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let (host, chunk, work) = spans.host();
         let host = [
             host,

@@ -25,7 +25,7 @@ impl Orthogonalizer {
     /// declares and the body lays out again at the same arguments.
     #[must_use]
     pub fn new(device: &mut Layout, pinned: &mut Layout, (n, lwork): (usize, usize)) -> Self {
-        Orthogonalizer(Symmetric::new(
+        Self(Symmetric::new(
             device,
             pinned,
             (n, lwork),

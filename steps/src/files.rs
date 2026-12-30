@@ -79,8 +79,8 @@ enum Part<O> {
     },
     /// A JSON record, built from the `Output` and read back into it.
     Record {
-        get: fn(&O, &Shared) -> serde_json::Value,
-        set: fn(&mut O, &Shared, serde_json::Value) -> Status,
+        get: fn(&O, &Shared) -> Value,
+        set: fn(&mut O, &Shared, Value) -> Status,
     },
     /// A text file, a report: `put` writes it from the `Output` and the
     /// shared setup into the write's temporary file. Never read back, so
@@ -131,13 +131,13 @@ impl<O> File<O> {
         shape: Vec<usize>,
         c_order: bool,
         (get, get_mut): HostArray<O>,
-    ) -> File<O> {
+    ) -> Self {
         let part = Part::Host {
             get,
             get_mut,
             c_order,
         };
-        File {
+        Self {
             name,
             shape,
             part,
@@ -154,13 +154,13 @@ impl<O> File<O> {
         shape: Vec<usize>,
         get: fn(&O) -> &[DeviceBuf<f64>],
         get_mut: fn(&mut O) -> &mut [DeviceBuf<f64>],
-    ) -> File<O> {
+    ) -> Self {
         let part = Part::Device {
             get,
             get_mut,
             columns: false,
         };
-        File {
+        Self {
             name,
             shape,
             part,
@@ -177,13 +177,13 @@ impl<O> File<O> {
         shape: Vec<usize>,
         get: fn(&O) -> &[DeviceBuf<f64>],
         get_mut: fn(&mut O) -> &mut [DeviceBuf<f64>],
-    ) -> File<O> {
+    ) -> Self {
         let part = Part::Device {
             get,
             get_mut,
             columns: true,
         };
-        File {
+        Self {
             name,
             shape,
             part,
@@ -201,8 +201,8 @@ impl<O> File<O> {
         shape: Vec<usize>,
         row: usize,
         (get, get_mut): Runs<O>,
-    ) -> File<O> {
-        File {
+    ) -> Self {
+        Self {
             name,
             shape,
             part: Part::Rows { get, get_mut, row },
@@ -216,11 +216,11 @@ impl<O> File<O> {
     /// naming the step's table and the file, a record not the config's.
     pub(crate) fn record(
         name: &'static str,
-        get: fn(&O, &Shared) -> serde_json::Value,
-        set: fn(&mut O, &Shared, serde_json::Value) -> Status,
-    ) -> File<O> {
+        get: fn(&O, &Shared) -> Value,
+        set: fn(&mut O, &Shared, Value) -> Status,
+    ) -> Self {
         let part = Part::Record { get, set };
-        File {
+        Self {
             name,
             shape: Vec::new(),
             part,
@@ -232,11 +232,8 @@ impl<O> File<O> {
     /// from the `Output` and the shared setup, its failure to write an
     /// `Io` error naming the file; written where the step writes, never
     /// read back, so neither loaded nor checked by a load.
-    pub(crate) fn text(
-        name: &'static str,
-        put: fn(&O, &Shared, &mut dyn Write) -> Status,
-    ) -> File<O> {
-        File {
+    pub(crate) fn text(name: &'static str, put: fn(&O, &Shared, &mut dyn Write) -> Status) -> Self {
+        Self {
             name,
             shape: Vec::new(),
             part: Part::Text { put },
@@ -249,8 +246,8 @@ impl<O> File<O> {
     /// written and loaded there alone. Setup's check of a load
     /// ([`check_load`]) sees no request, so passes it by: the step's
     /// `mem_budget` checks it ([`check_kept`]).
-    pub(crate) fn kept(self, held: fn(&O) -> bool) -> File<O> {
-        File {
+    pub(crate) fn kept(self, held: fn(&O) -> bool) -> Self {
+        Self {
             held: Some(held),
             ..self
         }
@@ -727,7 +724,7 @@ mod tests {
     fn a_record_round_trips_through_its_file() {
         let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
                     [eri]\naux_basis = \"cc-pvdz-jkfit\"\n[multipoles]\nmax_order = 3\n";
-        let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
+        let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let bus = MainBus::setup(Config::parse(text, &data).unwrap(), Backing::Dry).unwrap();
         let shared = bus.shared();
         let caps = Caps::read(&[0], &[None], None, Backing::Host).unwrap();

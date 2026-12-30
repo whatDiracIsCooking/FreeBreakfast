@@ -100,7 +100,11 @@ fn a_full_buffer_flushes_between_lines_never_inside_one() {
         lines += &line;
         lines.push('\n');
     }
-    let chunks = sink.into_inner().map_err(|e| e.into_error()).unwrap().0;
+    let chunks = sink
+        .into_inner()
+        .map_err(io::IntoInnerError::into_error)
+        .unwrap()
+        .0;
     assert!(chunks.len() > 1, "the buffer never filled");
     for chunk in &chunks {
         assert_eq!(

@@ -60,7 +60,7 @@ pub(in crate::steps) struct Tenants {
     /// The sums' h̄, Λ and X, `n_mo²`, `n_aux n_mo²` and `n_mo²`, until they
     /// come down into the `Output`; Λ empty in [`layout`]'s, the `Output`'s.
     pub(in crate::steps) adjoint: [Span<f64>; 3],
-    pub(in crate::steps) lagrangian: lagrangian::Spans,
+    pub(in crate::steps) lagrangian: Spans,
     pub(in crate::steps) h_walk_info: Span<i32>,
     pub(in crate::steps) h_perturbers: Span<f64>,
     /// Z and z, the Lagrangian's on the host, on their way up.

@@ -128,7 +128,7 @@ fn expm(x: &[f64], t: f64, n: usize) -> Vec<f64> {
                     .map(|z| term[(e / n) * n + z] * x[z * n + e % n])
                     .sum::<f64>()
                     * t
-                    / k as f64
+                    / f64::from(k)
             })
             .collect();
         for (o, v) in out.iter_mut().zip(&term) {

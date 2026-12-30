@@ -90,7 +90,7 @@ fn symmetric(v: &[f64], n: usize) -> Vec<f64> {
 
 impl Seeded {
     /// Adjoint `seed`'s inputs at the water's shape.
-    fn new<E>(s: &Shared<E>, seed: u64) -> Seeded {
+    fn new<E>(s: &Shared<E>, seed: u64) -> Self {
         let w = &s.water;
         let (m, q, nr) = (w.n_mo, s.dims.n_aux, SA3.len());
         let seeded = |at: u64, len: usize| direction(1000 * seed + at, len);
@@ -116,7 +116,7 @@ impl Seeded {
                 0.5 * (lambda[at] + lambda[k + q * yx])
             })
             .collect();
-        Seeded {
+        Self {
             mix: raw.iter().map(|v| v / sum).collect(),
             pairs,
             h_bar: symmetric(&seeded(2, m * m), m),
@@ -233,7 +233,7 @@ impl Step<Run<ProbeOutput, Case>> for Probe {
         let sa = Sa::new(s, budget, (&mut device, &mut pinned), &SA3)?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let big = s.dims.n_aux * s.water.n_mo * s.water.n_mo;
         let stores =
             (parts == Parts::Store).then(|| (budget.device(0, k * big), budget.device(0, big)));

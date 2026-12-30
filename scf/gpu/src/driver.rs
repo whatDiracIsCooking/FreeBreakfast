@@ -858,36 +858,33 @@ impl<'a> Loop<'a> {
                         )?;
                         closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
                     }
-                    match lower {
-                        Some((_, energy)) => {
-                            // GDM from the rotated orbitals: an energy
-                            // descent, which cannot climb back to the
-                            // saddle point it left, as DIIS can.
-                            log::info!(
-                                "scf: follow {}: E = {energy:.12}, {:.3e} Eh under the saddle \
-                                 point's; GDM from here",
-                                out.follows + 1,
-                                e0 - energy
-                            );
-                            taken = Some((lambda, e0));
-                            resumed = Some((turn, (tenants, m)));
-                            last_energy = energy;
-                        }
-                        None => {
-                            // No lower energy along x: the converged
-                            // orbitals back, and the loop converges again
-                            // from them to publish.
-                            log::info!(
-                                "scf: [scf] follow_instability: no energy under {e0:.12} along \
-                                 the eigenvector in {MAX_BACKTRACKS} trials; the follows end"
-                            );
-                            follower = None;
-                            gdm = Some((tenants, m));
-                            let gpu = held.gpu(GPU0);
-                            gpu.stream().copy_device(&mut *lp.c, &lp.f_star)?;
-                            closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
-                            last_energy = e0;
-                        }
+                    if let Some((_, energy)) = lower {
+                        // GDM from the rotated orbitals: an energy
+                        // descent, which cannot climb back to the
+                        // saddle point it left, as DIIS can.
+                        log::info!(
+                            "scf: follow {}: E = {energy:.12}, {:.3e} Eh under the saddle \
+                             point's; GDM from here",
+                            out.follows + 1,
+                            e0 - energy
+                        );
+                        taken = Some((lambda, e0));
+                        resumed = Some((turn, (tenants, m)));
+                        last_energy = energy;
+                    } else {
+                        // No lower energy along x: the converged
+                        // orbitals back, and the loop converges again
+                        // from them to publish.
+                        log::info!(
+                            "scf: [scf] follow_instability: no energy under {e0:.12} along \
+                             the eigenvector in {MAX_BACKTRACKS} trials; the follows end"
+                        );
+                        follower = None;
+                        gdm = Some((tenants, m));
+                        let gpu = held.gpu(GPU0);
+                        gpu.stream().copy_device(&mut *lp.c, &lp.f_star)?;
+                        closed_density(gpu, n, n_beta, &*lp.c, &mut *lp.d)?;
+                        last_energy = e0;
                     }
                     // The loop resumes from C, the DIIS ring and GDM's
                     // history reset.

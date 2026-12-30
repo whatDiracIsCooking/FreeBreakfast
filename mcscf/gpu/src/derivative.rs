@@ -278,7 +278,7 @@ impl Spans {
         sigma: &SigmaSpans,
         (n_mo, n_core, n_act): (usize, usize, usize),
         (n_roots, atoms): (usize, usize),
-    ) -> Spans {
+    ) -> Self {
         let (n, q) = (dims.n_ao, dims.n_aux);
         let (m, a) = (n_mo, n_act);
         let o = n_core + n_act;
@@ -299,7 +299,7 @@ impl Spans {
             w * a.pow(4),
         ];
         let zero = [a * a, 2 * a.pow(4), dim * n_roots];
-        Spans {
+        Self {
             shape: Shape {
                 n,
                 m,
@@ -350,7 +350,7 @@ impl Spans {
     /// and A_L of a run, B̃ over `(C, C̃_act)`, `Ỹ` and a symmetrized active block, and the
     /// three stacks' and K's host ends. [`Tenants::run`] is the same in either.
     #[must_use]
-    pub fn with_rotation(mut self, (device, pinned): (&mut Layout, &mut Layout)) -> Spans {
+    pub fn with_rotation(mut self, (device, pinned): (&mut Layout, &mut Layout)) -> Self {
         let Shape {
             n,
             m,

@@ -700,15 +700,15 @@ pub struct Held<B = Vec<f64>> {
 }
 
 impl Default for Held {
-    fn default() -> Held {
-        Held::empty()
+    fn default() -> Self {
+        Self::empty()
     }
 }
 
 impl<B: Default> Held<B> {
     /// Every field empty.
-    pub(super) fn empty() -> Held<B> {
-        Held {
+    pub(super) fn empty() -> Self {
+        Self {
             u: B::default(),
             lambda: Vec::new(),
             v: B::default(),
@@ -814,8 +814,8 @@ pub struct HeldPool(Arc<Mutex<Vec<HeapBuf<f64>>>>);
 impl HeldPool {
     /// The pool of `slabs`.
     #[must_use]
-    pub fn new(slabs: Vec<HeapBuf<f64>>) -> HeldPool {
-        HeldPool(Arc::new(Mutex::new(slabs)))
+    pub fn new(slabs: Vec<HeapBuf<f64>>) -> Self {
+        Self(Arc::new(Mutex::new(slabs)))
     }
 
     /// The slabs not lent.
@@ -1671,7 +1671,7 @@ where
         }
     }
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     // The widest batch whose plan fits the scratch and the host end.
     let width = match batch {
         Batch::Width(w) => w,
@@ -1832,19 +1832,18 @@ where
         let (mut s1_own, mut rest) = split_at_mut(&mut rest, d * n1);
         let (mut raw_s, mut rest) = split_at_mut(&mut rest, d2);
         let (mut raw_k, mut work) = split_at_mut(&mut rest, d2);
-        let (s, s1) = match mats {
-            Some(x) => (part(x, 0, d2), part(x, 2 * d2, d * n1)),
-            None => {
-                rebuilt(
-                    &walk,
-                    class,
-                    &get,
-                    (&mut s_own, &mut k_own, &mut s1_own),
-                    (&mut raw_s, &mut raw_k),
-                    &mut work,
-                )?;
-                (part(&s_own, 0, d2), part(&s1_own, 0, d * n1))
-            }
+        let (s, s1) = if let Some(x) = mats {
+            (part(x, 0, d2), part(x, 2 * d2, d * n1))
+        } else {
+            rebuilt(
+                &walk,
+                class,
+                &get,
+                (&mut s_own, &mut k_own, &mut s1_own),
+                (&mut raw_s, &mut raw_k),
+                &mut work,
+            )?;
+            (part(&s_own, 0, d2), part(&s1_own, 0, d * n1))
         };
         let mut t = part_mut(&mut t, 0, d * m);
         gpu.gemm(OP_T, OP_N, mi, di, di, 1.0, &u, di, &s, di, 0.0, &mut t, mi)?;
@@ -1921,24 +1920,23 @@ where
             host_info: &mut *walk.host_info,
         };
         let at = own_len + b * bra_len;
-        let (s, s1) = match held_bras {
-            Some(x) => (part(x, at, d * d), part(x, at + d * d, d * n1)),
-            None => {
-                of_bra.regroup(
-                    class,
-                    &tget,
-                    false,
-                    (&mut s, &mut no_k, &mut s1),
-                    &mut tmp,
-                    &mut work,
-                )?;
-                if let Some(k) = keep_bras.as_deref_mut() {
-                    let on = gpu.stream();
-                    on.copy_device(&mut part_mut(k, at, d * d), &part(&s, 0, d * d))?;
-                    on.copy_device(&mut part_mut(k, at + d * d, d * n1), &part(&s1, 0, d * n1))?;
-                }
-                (part(&s, 0, d * d), part(&s1, 0, d * n1))
+        let (s, s1) = if let Some(x) = held_bras {
+            (part(x, at, d * d), part(x, at + d * d, d * n1))
+        } else {
+            of_bra.regroup(
+                class,
+                &tget,
+                false,
+                (&mut s, &mut no_k, &mut s1),
+                &mut tmp,
+                &mut work,
+            )?;
+            if let Some(k) = keep_bras.as_deref_mut() {
+                let on = gpu.stream();
+                on.copy_device(&mut part_mut(k, at, d * d), &part(&s, 0, d * d))?;
+                on.copy_device(&mut part_mut(k, at + d * d, d * n1), &part(&s1, 0, d * n1))?;
             }
+            (part(&s, 0, d * d), part(&s1, 0, d * n1))
         };
         let mut tb = part_mut(&mut b_t, b * d * d, d * m);
         gpu.gemm(
@@ -2542,19 +2540,18 @@ where
                     host_info: &mut *walk.host_info,
                 };
                 let at = own_len + b * bra_len;
-                let (s, s1) = match held_bras {
-                    Some(x) => (part(x, at, d * d), part(x, at + d * d, d * n1)),
-                    None => {
-                        of_bra.regroup(
-                            class,
-                            &tget,
-                            false,
-                            (&mut s, &mut no_k, &mut s1),
-                            &mut tmp,
-                            &mut work,
-                        )?;
-                        (part(&s, 0, d * d), part(&s1, 0, d * n1))
-                    }
+                let (s, s1) = if let Some(x) = held_bras {
+                    (part(x, at, d * d), part(x, at + d * d, d * n1))
+                } else {
+                    of_bra.regroup(
+                        class,
+                        &tget,
+                        false,
+                        (&mut s, &mut no_k, &mut s1),
+                        &mut tmp,
+                        &mut work,
+                    )?;
+                    (part(&s, 0, d * d), part(&s1, 0, d * n1))
                 };
                 let beta = if b == 0 { 0.0 } else { 1.0 };
                 let tb_bar = part(&b_t_bar, b * d * d, d * m);
@@ -3018,23 +3015,22 @@ where
     let (mut k_own, mut rest) = split_at_mut(&mut rest, d2);
     let (mut s1_own, mut rest) = split_at_mut(&mut rest, d * n1);
     let (mut v, mut work) = split_at_mut(&mut rest, d2);
-    let (s, k, s1) = match mats {
-        Some(x) => (part(x, 0, d2), part(x, d2, d2), part(x, 2 * d2, d * n1)),
-        None => {
-            rebuilt(
-                walk,
-                class,
-                get,
-                (&mut s_own, &mut k_own, &mut s1_own),
-                (&mut *z, &mut *kb),
-                &mut work,
-            )?;
-            (
-                part(&s_own, 0, d2),
-                part(&k_own, 0, d2),
-                part(&s1_own, 0, d * n1),
-            )
-        }
+    let (s, k, s1) = if let Some(x) = mats {
+        (part(x, 0, d2), part(x, d2, d2), part(x, 2 * d2, d * n1))
+    } else {
+        rebuilt(
+            walk,
+            class,
+            get,
+            (&mut s_own, &mut k_own, &mut s1_own),
+            (&mut *z, &mut *kb),
+            &mut work,
+        )?;
+        (
+            part(&s_own, 0, d2),
+            part(&k_own, 0, d2),
+            part(&s1_own, 0, d * n1),
+        )
     };
     h.v.onto(gpu, walk.host, &mut v)?;
     let v_n = part(&v, 0, d * nd);
@@ -4719,7 +4715,7 @@ where
         }
     }
     let lwork = syevd_lwork(1..=big, |k| gpu.syevd_lwork(k))?;
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     let plan_at = |w: usize| uniform_adjoint_plan(class, counts, roots, w, lwork);
     let width = match batch {
         Batch::Width(w) => w,
@@ -5517,7 +5513,7 @@ where
     let report = if report {
         Held {
             u: walk.read(&u, |x| rep.hold("U", x))??,
-            lambda: solved.lambda.clone(),
+            lambda: solved.lambda,
             v: rep_v,
             sigma: rep_sigma,
             y: rep_y,

@@ -233,8 +233,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
-    part_mut, split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::scope;
 
@@ -2192,20 +2192,19 @@ impl PcQdLifts {
     /// assert_eq!((blocks[0].bra, blocks[0].ket, blocks[0].class), (0, 1, Class::Sijr));
     /// ```
     #[must_use]
-    pub fn refused(&self, partner: &PcQdLifts) -> Vec<LiftBlock> {
+    pub fn refused(&self, partner: &Self) -> Vec<LiftBlock> {
         let n = self.overlaps.len();
         for ket in 0..n {
             for bra in (0..n).filter(|&b| b != ket) {
                 for (x, &class) in Class::ALL.iter().enumerate() {
-                    let along = |l: &PcQdLifts| {
+                    let along = |l: &Self| {
                         l.overlaps
                             .get(ket)
                             .and_then(|o| o.get(bra))
                             .is_some_and(|o| o[x] > LIFT_OVERLAP)
                     };
                     if along(self) && along(partner) {
-                        let step =
-                            |l: &PcQdLifts| l.lifts.get(ket).map_or(f64::INFINITY, |s| s[x].step);
+                        let step = |l: &Self| l.lifts.get(ket).map_or(f64::INFINITY, |s| s[x].step);
                         return Vec::from([LiftBlock {
                             bra,
                             ket,
@@ -2331,7 +2330,7 @@ where
         lwork = lwork.max(gpu.syevd_lwork(class::sizes(class, counts).0)?);
     }
     let (need, pinned) = pc_effective_hamiltonian_lifts_scratch(counts, dim, n, lwork)?;
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if dim * n != roots.len()
         || dim == 0
         || bases.len() != n * Class::ALL.len()
@@ -2617,7 +2616,7 @@ where
         .unwrap_or(1);
     let lwork = syevd_lwork(1..=big.max(1), |k| gpu.syevd_lwork(k))?;
     let (need, pinned) = pc_effective_hamiltonian_uniform_lifts_scratch(counts, dim, n, lwork)?;
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if dim * n != roots.len()
         || dim == 0
         || directions
@@ -3195,13 +3194,13 @@ impl<B: DerefMut<Target = [f64]>> Fixed<B> {
         tau: &[f64],
         w: f64,
         rows: [B; 3],
-    ) -> Fixed<B> {
+    ) -> Self {
         let count = read.norm.len();
         let [mut p, mut q, mut r] = rows;
         for row in [&mut p, &mut q, &mut r] {
             row.fill(0.0);
         }
-        let mut f = Fixed {
+        let mut f = Self {
             p,
             q,
             r,
@@ -3245,13 +3244,13 @@ impl<B: DerefMut<Target = [f64]>> Fixed<B> {
         (tau, tau_dot): (&[f64], &[f64]),
         w: f64,
         rows: [B; 3],
-    ) -> Fixed<B> {
+    ) -> Self {
         let count = read.norm.len();
         let [mut p, mut q, mut r] = rows;
         for row in [&mut p, &mut q, &mut r] {
             row.fill(0.0);
         }
-        let mut f = Fixed {
+        let mut f = Self {
             p,
             q,
             r,

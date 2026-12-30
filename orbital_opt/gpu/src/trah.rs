@@ -153,7 +153,7 @@ impl TrahSpans {
     ) -> Result<Self> {
         let order = variables + 1;
         let subspace = MAX_MICRO.min(order);
-        Ok(TrahSpans {
+        Ok(Self {
             variables,
             davidson: Davidson::new(dev, pin, order, 1, subspace, lwork)?,
             vectors: dev.span(order),

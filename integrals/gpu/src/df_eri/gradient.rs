@@ -1423,7 +1423,7 @@ impl EriManager {
             w,
             exchange: apart,
         } = into;
-        three_center.copy_from_slice(&h_g[gj.clone()]);
+        three_center.copy_from_slice(&h_g[gj]);
         for (col, out) in w.chunks_mut(q).enumerate() {
             for (row, v) in out.iter_mut().enumerate() {
                 *v = -0.5 * h_d[row] * h_d[col];
@@ -3335,8 +3335,8 @@ impl Kernel {
     /// Hessian's, one warp a cell, cut toward its target.
     fn target(self) -> usize {
         match self {
-            Kernel::Gradient => FB_THREE_CENTER_GRADIENT_CELL_TARGET as usize,
-            Kernel::Hessian | Kernel::Cubic => FB_THREE_CENTER_HESSIAN_CELL_TARGET as usize,
+            Self::Gradient => FB_THREE_CENTER_GRADIENT_CELL_TARGET as usize,
+            Self::Hessian | Self::Cubic => FB_THREE_CENTER_HESSIAN_CELL_TARGET as usize,
         }
     }
 
@@ -3345,18 +3345,18 @@ impl Kernel {
     /// orders a batch's launches by.
     fn stack(self, physical: i32, class: (i32, i32, i32), n_dens: usize) -> Result<usize> {
         match self {
-            Kernel::Gradient => three_center_gradient_stack(physical, class, n_dens),
-            Kernel::Hessian => three_center_hessian_stack(physical, class, n_dens),
-            Kernel::Cubic => three_center_cubic_stack(physical, class),
+            Self::Gradient => three_center_gradient_stack(physical, class, n_dens),
+            Self::Hessian => three_center_hessian_stack(physical, class, n_dens),
+            Self::Cubic => three_center_cubic_stack(physical, class),
         }
     }
 
     /// The length of one term's accumulator at `n_atom` atoms.
     pub(super) fn len(self, n_atom: usize) -> usize {
         match self {
-            Kernel::Gradient => 3 * n_atom,
-            Kernel::Hessian => 9 * n_atom * n_atom,
-            Kernel::Cubic => 27 * n_atom * n_atom * n_atom,
+            Self::Gradient => 3 * n_atom,
+            Self::Hessian => 9 * n_atom * n_atom,
+            Self::Cubic => 27 * n_atom * n_atom * n_atom,
         }
     }
 }

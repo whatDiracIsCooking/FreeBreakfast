@@ -225,7 +225,7 @@ impl DensityPhase {
     )]
     #[must_use]
     pub fn least_bytes(n_aux: usize, n_frz: usize, n_act: usize, n_vir: usize) -> usize {
-        let phase = DensityPhase {
+        let phase = Self {
             n_aux,
             n_frz,
             n_act,
@@ -269,15 +269,15 @@ impl DensityPhase {
         n_act: usize,
         n_vir: usize,
         device_bytes: usize,
-    ) -> Result<DensityPhase> {
-        let least = DensityPhase::least_bytes(n_aux, n_frz, n_act, n_vir);
+    ) -> Result<Self> {
+        let least = Self::least_bytes(n_aux, n_frz, n_act, n_vir);
         if device_bytes < least {
             return Err(Error::config(format!(
                 "the CCSD density phase's grant is {device_bytes} bytes, under the {least} it runs at"
             )));
         }
         let words = device_bytes / size_of::<f64>();
-        let mut phase = DensityPhase {
+        let mut phase = Self {
             n_aux,
             n_frz,
             n_act,
@@ -322,7 +322,7 @@ impl DensityPhase {
     /// ```
     #[must_use]
     pub fn homogeneous(self) -> Self {
-        DensityPhase {
+        Self {
             homogeneous: true,
             ..self
         }
@@ -503,7 +503,7 @@ impl DensityPhase {
     #[must_use]
     pub fn deal_ladder<'a>(&self, n: usize, lad: &'a mut [f64]) -> Vec<Vec<&'a mut [f64]>> {
         let run = self.n_vir * self.n_aux;
-        DensityPhase::deal_by(n, lad, self.row_blocks().map(|(_, w)| w * run))
+        Self::deal_by(n, lad, self.row_blocks().map(|(_, w)| w * run))
     }
 
     /// Enqueue one GPU's share of the ladder's part on `gpu`'s stream and
@@ -1367,7 +1367,7 @@ impl DensityPhase {
     #[must_use]
     pub fn deal_batches<'a>(&self, n: usize, g3: &'a mut [f64]) -> Vec<Vec<&'a mut [f64]>> {
         let row = self.n_mo() * self.n_mo();
-        DensityPhase::deal_by(n, g3, self.batches().map(|(_, nr)| nr * row))
+        Self::deal_by(n, g3, self.batches().map(|(_, nr)| nr * row))
     }
 
     /// Enqueue one GPU's share of the densities on `gpu`'s stream and bring
@@ -1654,7 +1654,7 @@ impl DensityPhase {
     #[must_use]
     pub fn deal_lambda<'a>(&self, n: usize, shares: &'a mut [f64]) -> Vec<Vec<&'a mut [f64]>> {
         let len = self.n_act * self.n_vir;
-        DensityPhase::deal_by(n, shares, self.batches().map(|_| len))
+        Self::deal_by(n, shares, self.batches().map(|_| len))
     }
 
     /// Enqueue one GPU's share of Λ1's residual on `gpu`'s stream and bring
@@ -2038,7 +2038,7 @@ impl DensityPhase {
     #[must_use]
     pub fn deal_fock<'a>(&self, n: usize, shares: &'a mut [f64]) -> Vec<Vec<&'a mut [f64]>> {
         let len = self.n_mo() * self.n_mo() + 1;
-        DensityPhase::deal_by(n, shares, self.batches().map(|_| len))
+        Self::deal_by(n, shares, self.batches().map(|_| len))
     }
 
     /// Enqueue one GPU's share of the generalized Fock matrix on `gpu`'s

@@ -47,8 +47,8 @@ mod tests;
 pub struct Reach(Vec<u64>);
 
 impl Reach {
-    fn new(n: usize) -> Reach {
-        Reach(vec![0; n.div_ceil(64)])
+    fn new(n: usize) -> Self {
+        Self(vec![0; n.div_ceil(64)])
     }
 
     fn set(&mut self, i: usize) {
@@ -61,7 +61,7 @@ impl Reach {
         self.0[i / 64] >> (i % 64) & 1 == 1
     }
 
-    fn union(&mut self, other: &Reach) {
+    fn union(&mut self, other: &Self) {
         for (a, b) in self.0.iter_mut().zip(&other.0) {
             *a |= b;
         }

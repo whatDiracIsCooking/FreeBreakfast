@@ -160,8 +160,8 @@ impl StringSet {
     ///
     /// # Errors
     /// [`restricted`](StringSet::restricted)'s.
-    pub fn new(n_orbitals: usize, n_electrons: usize) -> Result<StringSet> {
-        StringSet::restricted(n_orbitals, n_electrons, 0, 0, 0, 0)
+    pub fn new(n_orbitals: usize, n_electrons: usize) -> Result<Self> {
+        Self::restricted(n_orbitals, n_electrons, 0, 0, 0, 0)
     }
 
     /// The strings of `n_electrons` in `n_orbitals` with at most
@@ -206,7 +206,7 @@ impl StringSet {
         n_ras3: usize,
         max_holes: usize,
         max_electrons: usize,
-    ) -> Result<StringSet> {
+    ) -> Result<Self> {
         let (n, n_e, n1, n3) = (n_orbitals, n_electrons, n_ras1, n_ras3);
         if n > MAX_ORBITALS {
             return Err(Error::config(format!(
@@ -281,7 +281,7 @@ impl StringSet {
                 }
             }
         }
-        let mut set = StringSet {
+        let mut set = Self {
             n_orbitals: n,
             n_electrons: n_e,
             n_ras1: n1,
@@ -576,7 +576,7 @@ impl Space {
         min_holes: usize,
         max_holes: usize,
         max_electrons: usize,
-    ) -> Result<Space> {
+    ) -> Result<Self> {
         let mut blocks = Vec::new();
         let mut dimension = 0_usize;
         for (a, ca) in alpha.classes.iter().enumerate() {
@@ -602,7 +602,7 @@ impl Space {
                 beta.count()
             )));
         }
-        Ok(Space {
+        Ok(Self {
             alpha: alpha.classes.clone(),
             beta: beta.classes.clone(),
             blocks,
@@ -671,7 +671,7 @@ impl Space {
     pub fn embed(
         &self,
         stream: &Stream,
-        larger: &Space,
+        larger: &Self,
         vector: &impl DeviceSlice<f64>,
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
@@ -745,7 +745,7 @@ impl<'a> DeviceStringSet<'a> {
         "the table holds the set's strings and links, which the kernels index by its counts"
     )]
     #[must_use]
-    pub fn new(table: DeviceScratch<'a, u64>, set: &StringSet) -> DeviceStringSet<'a> {
+    pub fn new(table: DeviceScratch<'a, u64>, set: &StringSet) -> Self {
         DeviceStringSet {
             table,
             n_orbitals: set.n_orbitals(),
@@ -1060,9 +1060,9 @@ impl StringSpans {
         pinned: &mut Layout,
         sets: &(StringSet, StringSet),
         two: bool,
-    ) -> StringSpans {
+    ) -> Self {
         let (a, b) = sets;
-        StringSpans {
+        Self {
             device: (
                 device.span(DeviceStringSet::staging_len(a)),
                 two.then(|| device.span(DeviceStringSet::staging_len(b))),

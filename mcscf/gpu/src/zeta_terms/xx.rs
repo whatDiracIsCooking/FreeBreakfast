@@ -248,7 +248,7 @@ impl Spans {
         sigma: &SigmaSpans,
         (n_mo, n_core, n_act): (usize, usize, usize),
         (n_roots, k): (usize, usize),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
         let (n, m, a) = (dims.n_ao, n_mo, n_act);
         let dim = sigma.dim(CiLayout::Full);
@@ -265,7 +265,7 @@ impl Spans {
             theta,
             2,
         ];
-        Ok(Spans {
+        Ok(Self {
             shape: Shape {
                 n,
                 m,
