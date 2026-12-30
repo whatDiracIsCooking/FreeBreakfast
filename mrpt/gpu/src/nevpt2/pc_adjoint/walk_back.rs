@@ -43,6 +43,7 @@
 mod bars;
 mod bras;
 mod checks;
+mod totals;
 
 use std::ops::DerefMut;
 
@@ -58,11 +59,11 @@ use fb_recipes::einsum::{Block, permute};
 use self::bars::{After, Scratch, SeedBars};
 use self::bras::BrasT;
 use self::checks::{batch_plan, refuse_held, refuse_walk};
+use self::totals::{Totals, held_sums, kept_span, report_sums};
 use super::held::{Held, HeldField, Report, Rows, matrices_len, transition_matrices_len};
 use super::matrices::rebuilt;
 use super::one_class::{Ket, build, none};
 use super::plan::swapped;
-use super::span::{span_basis, span_len};
 use super::terms::{Terms, deltas, up};
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
@@ -373,7 +374,7 @@ where
         .map(|s| ket.bras.iter().map(|b| b.weights[s]).collect())
         .collect();
     let mut energy = 0.0;
-    let mut couplings = vec![vec![0.0; nbra]; k];
+    let couplings = vec![vec![0.0; nbra]; k];
     // An own walk's seed-free sums (the module's "PC-QD"): the bras'
     // couplings, and the orbital energies' bars a term at a time, the
     // ket's own then each bra's, each seed's their sum at its weights.
@@ -382,7 +383,7 @@ where
     let mut core_terms = vec![0.0; terms * nc];
     let mut virt_terms = vec![0.0; terms * counts.virt];
     let mut poles = Poles::new();
-    let (mut core_bars, mut virt_bars) = match &fixed {
+    let (core_bars, virt_bars) = match &fixed {
         None => (
             vec![vec![0.0; counts.core]; k],
             vec![vec![0.0; counts.virt]; k],
@@ -853,57 +854,37 @@ where
         }
         b0 = b1;
     }
+    let mut totals = Totals {
+        energy,
+        poles,
+        shared_couplings,
+        core_terms,
+        virt_terms,
+        couplings,
+        core_bars,
+        virt_bars,
+    };
     if on_card && fixed.is_none() {
-        // The walk's sums down once: the ket's then each bra's core and
-        // virtual bars' terms, then each bra's coupling.
-        let (core_at, virt_at) = (terms * nc, terms * (nc + nv));
-        let half = srsi::sums_len((nc, nv), nbra) / 2;
-        walk.read(&part(&sums, 0, half), |x| {
-            core_terms.copy_from_slice(&x[..core_at]);
-            virt_terms.copy_from_slice(&x[core_at..virt_at]);
-            shared_couplings.copy_from_slice(&x[virt_at..half]);
-        })?;
+        totals.down(&mut walk, &sums, nbra)?;
     }
     if fixed.is_none() {
-        for s in 0..k {
-            let at = std::iter::once(ket.weights[s]).chain(weights[s].iter().copied());
-            for (j, c) in at.enumerate() {
-                let (core, virt) = (&core_terms[j * nc..][..nc], &virt_terms[j * counts.virt..]);
-                for (to, v) in core_bars[s].iter_mut().zip(core) {
-                    *to += c * v;
-                }
-                for (to, v) in virt_bars[s].iter_mut().zip(&virt[..counts.virt]) {
-                    *to += c * v;
-                }
-            }
-            couplings[s].copy_from_slice(&shared_couplings);
-        }
+        totals.weigh(counts, ket, &weights);
     }
     // A fixed walk's bars divide by no λ + Δ: only a solve meets a pole.
     if fixed.is_none() {
-        poles.check(class, d)?;
+        totals.poles.check(class, d)?;
     }
     if let Some((h, _)) = &fixed {
-        h.m.onto(gpu, walk.host, &mut part_mut(&mut mggs, 0, m * m))?;
-        h.m_delta
-            .onto(gpu, walk.host, &mut part_mut(&mut mgg_deltas, 0, m * m))?;
+        held_sums(gpu, h, walk.host, &mut mggs, &mut mgg_deltas, m)?;
     }
     if report && fixed.is_none() {
-        seen.m = walk.read(&part(&mggs, 0, m * m), |x| rep.hold("M", x))??;
-        seen.m_delta = walk.read(&part(&mgg_deltas, 0, m * m), |x| rep.hold("M_Δ", x))??;
+        report_sums(&mut walk, &rep, &mggs, &mgg_deltas, m, &mut seen)?;
     }
     let b_made = part(&b_made, 0, nbra * tmade_len);
     let made = part(&made, 0, made_len);
 
-    // The kept span's basis where the cut drops a mode, S, K, V, S₁ and
-    // σ, once for every seed (the module's "The kept span's rotation").
     let spans = fixed.is_none() && solved.dropped > 0;
-    let (mut basis, mut region) =
-        split_at_mut(&mut region, if spans { span_len(class, counts) } else { 0 });
-    let sigma = match spans {
-        true => span_basis(&mut walk, class, &get, &mut basis, &mut region, info)?,
-        false => Vec::new(),
-    };
+    let (basis, mut region, sigma) = kept_span(&mut walk, class, &get, spans, &mut region, info)?;
     let basis = part(&basis, 0, basis.len());
     let (held_set, held_mats) = match &fixed {
         Some((h, mats)) => (Some(*h), mats.as_ref()),
@@ -953,31 +934,14 @@ where
             pair_bars: &mut *pair_bars,
         };
         after.seed(s, &of, &mut walk, &mut room, bars)?;
-        for (to, v) in bars.e_core.iter_mut().zip(&core_bars[s]) {
+        for (to, v) in bars.e_core.iter_mut().zip(&totals.core_bars[s]) {
             *to += v;
         }
-        for (to, v) in bars.e_virt.iter_mut().zip(&virt_bars[s]) {
+        for (to, v) in bars.e_virt.iter_mut().zip(&totals.virt_bars[s]) {
             *to += v;
         }
     }
-    if report {
-        seen.lambda.clone_from(&solved.lambda);
-        seen.core_bar = core_bars.swap_remove(0);
-        seen.virt_bar = virt_bars.swap_remove(0);
-        if let Some((h, _)) = &fixed {
-            seen.sigma.clone_from(&h.sigma);
-        }
-    }
-    Ok((
-        ClassEnergy {
-            energy,
-            dropped: solved.dropped,
-            cut: solved.cut,
-            kept: solved.kept,
-            u: Vec::new(),
-            g: Vec::new(),
-        },
-        couplings,
-        seen,
-    ))
+    let held_sigma = fixed.as_ref().map(|(h, _)| &h.sigma);
+    let (own, couplings) = totals.close(&solved, held_sigma, report, &mut seen);
+    Ok((own, couplings, seen))
 }
