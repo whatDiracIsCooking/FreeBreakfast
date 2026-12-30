@@ -381,15 +381,17 @@ def test_a_cached_crate_missing_a_field_is_refused(stub_metrics) -> None:
             kind="push",
             started="",
             finished="",
-            commit="0" * 40,
-            backend="cuda",
-            preset="default",
-            gpu=None,
-            toolchain={},
+            where=metrics.Where(
+                commit="0" * 40,
+                backend="cuda",
+                preset="default",
+                gpu=None,
+                toolchain={},
+                host="box",
+            ),
             cases=[],
             result="pass",
-            host="box",
-            tier4=tier4,
+            extras=metrics.Extras(tier4=tier4),
         )
 
 

@@ -167,18 +167,19 @@ def push_record(
     gpu, tools = metrics.probe(REPO_ROOT / f"build-{backend}", backend)
     return metrics.make_record(
         kind="push",
-        host=metrics.host_name(cfg["METRICS_HOST"]),
         started=started,
         finished=utc_now(),
-        commit=commit,
-        backend=backend,
-        preset=preset,
-        gpu=gpu,
-        toolchain=tools,
+        where=metrics.Where(
+            commit=commit,
+            backend=backend,
+            preset=preset,
+            gpu=gpu,
+            toolchain=tools,
+            host=metrics.host_name(cfg["METRICS_HOST"]),
+        ),
         cases=[],
         result=result,
-        build=stats.get("build"),
-        tier4=stats["tier4"],
+        extras=metrics.Extras(build=stats.get("build"), tier4=stats["tier4"]),
     )
 
 

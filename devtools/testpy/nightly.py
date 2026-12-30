@@ -660,20 +660,24 @@ def nightly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         gpu, tools = metrics.probe(REPO_ROOT / f"build-{backend}", backend)
         record = metrics.make_record(
             kind="nightly",
-            host=metrics.host_name(cfg["METRICS_HOST"]),
             started=started,
             finished=utc_now(),
-            commit=_git(REPO_ROOT, "rev-parse", "HEAD"),
-            backend=backend,
-            preset=preset,
-            gpu=gpu,
-            toolchain=tools,
+            where=metrics.Where(
+                commit=_git(REPO_ROOT, "rev-parse", "HEAD"),
+                backend=backend,
+                preset=preset,
+                gpu=gpu,
+                toolchain=tools,
+                host=metrics.host_name(cfg["METRICS_HOST"]),
+            ),
             cases=pytest_cases + cargo.cases + cross_cases,
             result="pass" if rc == 0 else "fail",
-            peak_rss=peaks.rss(),
-            peak_device=peaks.device(),
-            build=cargo.stats.get("build"),
-            tier4=cargo.stats.get("tier4"),
+            extras=metrics.Extras(
+                peak_rss=peaks.rss(),
+                peak_device=peaks.device(),
+                build=cargo.stats.get("build"),
+                tier4=cargo.stats.get("tier4"),
+            ),
         )
         root = Path(cfg["PRIMARY_ROOT"] or REPO_ROOT)
         sha, where = metrics.append(record, REPO_ROOT, root / cfg["METRICS_WORKTREE"])

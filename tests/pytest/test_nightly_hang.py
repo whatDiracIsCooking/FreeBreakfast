@@ -89,6 +89,8 @@ class _Metrics:
     """metrics.py stood in for: the record kept, nothing appended."""
 
     MetricsError = _metrics.MetricsError
+    Where = _metrics.Where
+    Extras = _metrics.Extras
     BADGE_BRANCH = "badges"
 
     def __init__(self, kept: dict) -> None:
@@ -100,8 +102,8 @@ class _Metrics:
     def probe(self, *_a):
         return None, {}
 
-    def make_record(self, **kw) -> dict:
-        record = {"commit": "0" * 40, **kw}
+    def make_record(self, *, where, extras, **kw) -> dict:
+        record = {"commit": "0" * 40, **where._asdict(), **extras._asdict(), **kw}
         self.kept["record"] = record
         return record
 

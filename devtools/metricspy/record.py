@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 from pathlib import Path
+from typing import NamedTuple
 
 from .machine import host_name
 
@@ -92,32 +94,47 @@ class MetricsError(Exception):
 # --- the record -------------------------------------------------------------
 
 
+class Where(NamedTuple):
+    """Where a run was made: its commit, the card and the toolchain, and the
+    machine. `host` defaults to host_name()."""
+
+    commit: str
+    backend: str
+    preset: str
+    gpu: dict
+    toolchain: dict
+    host: str | None = None
+
+
+class Extras(NamedTuple):
+    """A record's optional fields. `peak_rss` is the largest test process's
+    `{mib, binary}`, `peak_device` each card's `{index, name, peak_mib,
+    total_mib}`; null where the run measured none. `build` is tier 4's build
+    (BUILD_FIELDS) and `tier4` its test run (TIER4_FIELDS, each binary
+    BINARY_FIELDS, each crate the store answered CACHED_FIELDS), as test.py's
+    cargo_tier4 reads them; null where tier 4 did not build or run."""
+
+    peak_rss: dict | None = None
+    peak_device: list[dict] | None = None
+    build: dict | None = None
+    tier4: dict | None = None
+
+
 def make_record(
     *,
     kind: str,
     started: str,
     finished: str,
-    commit: str,
-    backend: str,
-    preset: str,
-    gpu: dict,
-    toolchain: dict,
+    where: Where,
     cases: list[dict],
     result: str,
-    host: str | None = None,
-    peak_rss: dict | None = None,
-    peak_device: list[dict] | None = None,
-    build: dict | None = None,
-    tier4: dict | None = None,
+    extras: Extras | None = None,
 ) -> dict:
-    """One record, schema 4, with docs/testing.md's fields in its order.
-    `host` defaults to host_name(). `peak_rss` is the largest test
-    process's `{mib, binary}`, `peak_device` each card's `{index, name,
-    peak_mib, total_mib}`; null where the run measured none. `build` is
-    tier 4's build (BUILD_FIELDS) and `tier4` its test run (TIER4_FIELDS,
-    each binary BINARY_FIELDS, each crate the store answered CACHED_FIELDS),
-    as test.py's cargo_tier4 reads them; null where tier 4 did not build or
-    run."""
+    """One record, schema 4, with docs/testing.md's fields in its order:
+    the run's `kind`, times, `cases` and `result`, `where` it was made, and
+    `extras`, its optional fields (none by default)."""
+    commit, backend, preset, gpu, toolchain, host = where
+    peak_rss, peak_device, build, tier4 = extras or Extras()
     if kind not in KINDS:
         raise MetricsError(f"kind {kind!r} is not one of {', '.join(KINDS)}")
     if result not in ("pass", "fail"):
@@ -343,7 +360,9 @@ def new_over(
     return sorted(out, key=lambda c: -c["seconds"])
 
 
-def records(worktree: Path, host: str | None = None, preset: str | None = None):
+def records(
+    worktree: Path, host: str | None = None, preset: str | None = None
+) -> Iterator[dict]:
     """Every `nightly` record in runs/ of the `metrics` worktree, oldest
     first, of `host` and `preset` when given (as latest_record)."""
     for path in sorted((Path(worktree) / "runs").glob("*.jsonl")):

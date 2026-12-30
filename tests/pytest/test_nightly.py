@@ -226,11 +226,13 @@ def test_a_record_defaults_to_host_name(monkeypatch: pytest.MonkeyPatch) -> None
         kind="nightly",
         started="2026-11-07T02:30:00Z",
         finished="2026-11-07T04:00:00Z",
-        commit="0" * 40,
-        backend="cuda",
-        preset="default",
-        gpu={"name": None, "driver": None, "vram_mib": None},
-        toolchain={},
+        where=metrics.Where(
+            commit="0" * 40,
+            backend="cuda",
+            preset="default",
+            gpu={"name": None, "driver": None, "vram_mib": None},
+            toolchain={},
+        ),
         cases=[],
         result="pass",
     )
@@ -441,12 +443,14 @@ def test_the_hip_leg_runs_tier_4_alone_and_records_it(
 
     class _M:
         MetricsError = RuntimeError
+        Where = metrics.Where
+        Extras = metrics.Extras
 
         def probe(self, *a):
             return {}, {}
 
-        def make_record(self, **k):
-            filed["record"] = k
+        def make_record(self, *, where, extras, **k):
+            filed["record"] = {**where._asdict(), **extras._asdict(), **k}
             return {"commit": "0" * 40, "cases": k["cases"], "host": "box"}
 
         def host_name(self, *a):
