@@ -41,7 +41,7 @@ mod common;
 
 use std::sync::Arc;
 
-use fb_cc::ccsd::hessian::amplitudes::{self, Options};
+use fb_cc::ccsd::hessian::amplitudes::{self, Batch, Options};
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::eom::solve::{Context, Phases, Sigma, Work, tenants};
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
@@ -193,8 +193,12 @@ impl Step<Run> for Solve {
             &ctx,
             held,
             &rings,
-            (&mut sigma, &mut solver),
-            (&case.xi, &mut out.columns),
+            &mut sigma,
+            &mut solver,
+            Batch {
+                xi: &case.xi,
+                t: &mut out.columns,
+            },
             &case.options,
         );
         out.ended = Some(ended.map_err(|e| (e.kind, e.to_string())));

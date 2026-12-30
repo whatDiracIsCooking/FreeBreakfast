@@ -281,6 +281,26 @@ struct Run {
     g3_rel: Vec<f64>,
 }
 
+/// Every GPU's device tenants `0xFF` and pinned ends NaN, so a span no
+/// phase wrote shows in a result.
+fn unwritten(gs: &[&mut GpuResources], on: &mut [store::OnGpu<'_>]) {
+    for (gpu, on) in gs.iter().zip(on.iter_mut()) {
+        let s = gpu.stream();
+        for buf in [&mut on.amps, &mut on.lam, &mut on.amps_x, &mut on.phases] {
+            s.fill(buf, 0xFF).unwrap();
+        }
+        for h in [
+            &mut on.h_amps,
+            &mut on.h_lam,
+            &mut on.h_dress,
+            &mut on.h_stage,
+            &mut on.h_land,
+        ] {
+            h.as_mut().unwrap().fill(f64::NAN);
+        }
+    }
+}
+
 /// The store's start and one coordinate over the first `gpus` of `held`
 /// at the phases `p`, every lease's span, every host buffer and every
 /// result NaN first.
@@ -325,21 +345,7 @@ fn run(
     let lease = ledger.lease("store");
     let mut gs: Vec<&mut GpuResources> = held.iter_mut().take(gpus).map(|g| &mut **g).collect();
     let mut on: Vec<_> = (0..gpus).map(|k| lay().0.carve(&lease, k)).collect();
-    for (gpu, on) in gs.iter().zip(on.iter_mut()) {
-        let s = gpu.stream();
-        for buf in [&mut on.amps, &mut on.lam, &mut on.amps_x, &mut on.phases] {
-            s.fill(buf, 0xFF).unwrap();
-        }
-        for h in [
-            &mut on.h_amps,
-            &mut on.h_lam,
-            &mut on.h_dress,
-            &mut on.h_stage,
-            &mut on.h_land,
-        ] {
-            h.as_mut().unwrap().fill(f64::NAN);
-        }
-    }
+    unwritten(&gs, &mut on);
     let rings: Vec<ForkStream> = (0..gpus).map(|_| ForkStream::new(0)).collect();
     let rings: Vec<&ForkStream> = rings.iter().collect();
     let b = packed(dims, &inp.b);
@@ -347,24 +353,52 @@ fn run(
     let x = packed(dims, &inp.x_b);
     let x = [&x[0][..], &x[1][..], &x[2][..]];
     store::start(
-        (&cut, p),
-        (&mut gs, &rings),
+        &cut,
+        p,
+        Gpus {
+            guards: &mut gs,
+            rings: &rings,
+        },
         &mut on,
         &mut work,
-        b,
-        (&inp.t1, &inp.t2),
-        (&inp.l1, &inp.l2),
+        store::Start {
+            store: b,
+            t: Vector {
+                singles: &inp.t1,
+                doubles: &inp.t2,
+            },
+            l: Vector {
+                singles: &inp.l1,
+                doubles: &inp.l2,
+            },
+        },
     )
     .unwrap();
     store::coordinate(
-        (&cut, p),
-        (&mut gs, &rings),
+        &cut,
+        p,
+        Gpus {
+            guards: &mut gs,
+            rings: &rings,
+        },
         &mut on,
         &mut work,
-        (b, x),
-        (&inp.t1, (&inp.t1x, &inp.t2x)),
-        (&inp.x, &inp.z),
-        (&mut d_x, &mut g3_x, &mut g3_rel),
+        store::Coordinate {
+            store: b,
+            first: x,
+            t1: &inp.t1,
+            t_x: Vector {
+                singles: &inp.t1x,
+                doubles: &inp.t2x,
+            },
+            x: &inp.x,
+            z: &inp.z,
+        },
+        store::Densities {
+            d_x: &mut d_x,
+            g3_x: &mut g3_x,
+            g3_rel: &mut g3_rel,
+        },
     )
     .unwrap();
     Run {

@@ -44,7 +44,7 @@ use crate::ccsd::hessian::density::{AlongT, Tangent};
 use crate::ccsd::hessian::dress::{Direction, FirstOrderDress};
 use crate::ccsd::iteration::{Cut, home};
 use crate::ccsd::relaxation::separable;
-use crate::ccsd::{OrbitalCounts, Pinned, Share};
+use crate::ccsd::{Gpus, OrbitalCounts, Pinned, Share, Vector};
 
 /// gpu0, where D^(x) lands.
 const GPU0: usize = 0;
@@ -251,37 +251,51 @@ pub fn lens(cut: &Cut, p: &Phases) -> [usize; 11] {
     [n * n, g3, g3, oo, vo, ov, vv, shares, vv, vv, vv]
 }
 
+/// What the [`start`] reads, on the host.
+#[derive(Clone, Copy, Debug)]
+pub struct Start<'a> {
+    /// The MO store's blocks (`docs/memory.md`, "The MO store").
+    pub store: [&'a [f64]; 3],
+    /// The converged amplitudes, row-major, the doubles with the pair
+    /// symmetry.
+    pub t: Vector<&'a [f64]>,
+    /// The converged multipliers, in the amplitudes' layouts.
+    pub l: Vector<&'a [f64]>,
+}
+
 /// Runs the start, once at the converged amplitudes and multipliers.
 ///
-/// The amplitudes are `t1` and `t2` and the multipliers `l1` and `l2`, every
-/// one row-major, the doubles with the pair symmetry, over the MO store's
-/// blocks `store` (`docs/memory.md`, "The MO store"): on every GPU the
-/// amplitudes and the multipliers up into `on`'s, `B̃_vv` by the dress at
-/// `t1` gathered into `work.vv`, and the ladder's rows into `work.lad` by
-/// virtual row block. `gpus` and `rings` are every GPU's guard and ring
-/// stream, gpu0 first, `on` their tenants of one [`layout`] at `cut` and `p`.
+/// On every GPU the amplitudes and the multipliers go up into `on`'s,
+/// `B̃_vv` by the dress at `from.t`'s singles is gathered into `work.vv`, and
+/// the ladder's rows into `work.lad` by virtual row block. `on` is the GPUs'
+/// tenants of one [`layout`] at `cut` and `p`.
 ///
 /// # Errors
 /// A phase's or a copy's failure.
-#[debug_requires(!gpus.is_empty(), "the start runs on a device")]
+#[debug_requires(!gpus.guards.is_empty(), "the start runs on a device")]
 #[debug_requires(
-    eq!(rings.len(), gpus.len()) && eq!(on.len(), gpus.len()),
+    eq!(gpus.rings.len(), gpus.guards.len()) && eq!(on.len(), gpus.guards.len()),
     "a ring stream and a GPU's tenants a GPU"
 )]
 #[debug_requires(
-    eq!(t1.len(), cut.o * cut.v) && eq!(l1.len(), t1.len())
-        && eq!(t2.len(), cut.l2()) && eq!(l2.len(), t2.len()),
+    eq!(from.t.singles.len(), cut.o * cut.v) && eq!(from.l.singles.len(), from.t.singles.len())
+        && eq!(from.t.doubles.len(), cut.l2()) && eq!(from.l.doubles.len(), from.t.doubles.len()),
     "t1 and λ1 are n_act × n_vir, t2 and λ2 n_act × n_act × n_vir × n_vir"
 )]
 pub fn start(
-    (cut, p): (&Cut, &Phases),
-    (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),
+    cut: &Cut,
+    p: &Phases,
+    gpus: Gpus<'_, '_>,
     on: &mut [OnGpu<'_>],
     work: &mut Work,
-    store: [&[f64]; 3],
-    (t1, t2): (&[f64], &[f64]),
-    (l1, l2): (&[f64], &[f64]),
+    from: Start<'_>,
 ) -> Result<()> {
+    let Gpus {
+        guards: gpus,
+        rings,
+    } = gpus;
+    let (store, t1, t2) = (from.store, from.t.singles, from.t.doubles);
+    let (l1, l2) = (from.l.singles, from.l.doubles);
     let n = gpus.len();
     let len2 = cut.l2();
     let Work {
@@ -680,55 +694,87 @@ impl Devices<'_, '_, '_, '_> {
     }
 }
 
+/// What a [`coordinate`] reads, on the host.
+#[derive(Clone, Copy, Debug)]
+pub struct Coordinate<'a> {
+    /// The MO store's blocks, the [`start`]'s.
+    pub store: [&'a [f64]; 3],
+    /// X, the first-order store, in the MO store's blocks.
+    pub first: [&'a [f64]; 3],
+    /// The start's singles `t1` again.
+    pub t1: &'a [f64],
+    /// `t1^x` and `t2^x`, in `t1`'s and `t2`'s layouts, `t2^x` with the
+    /// pair symmetry.
+    pub t_x: Vector<&'a [f64]>,
+    /// The gradient's frozen-active block, `n_frz × n_act`.
+    pub x: &'a [f64],
+    /// The gradient's Z-vector, `n_vir × n_occ`.
+    pub z: &'a [f64],
+}
+
+/// Where a [`coordinate`] leaves its first-order densities, on the host.
+#[derive(Debug)]
+pub struct Densities<'a> {
+    /// D^(x), `n_mo × n_mo` row-major, from gpu0.
+    pub d_x: &'a mut [f64],
+    /// Γ3^(x), `n_aux × n_mo × n_mo` in aux rows, as the MO store's rows
+    /// are.
+    pub g3_x: &'a mut [f64],
+    /// `Γ3_rel[X]`, in Γ3^(x)'s layout.
+    pub g3_rel: &'a mut [f64],
+}
+
 /// Forms one coordinate's first-order densities over every GPU and brings
 /// them down to the host.
 ///
-/// It runs at the [`start`]'s t, λ, `B̃_vv` and ladder rows (`t1` its singles
-/// again, on the host): along `t1x` and `t2x`, `t1`'s and `t2`'s layouts,
-/// `t2x` with the pair symmetry, D^(x) from gpu0 into `d_x`, `n_mo × n_mo`
-/// row-major, and Γ3^(x) into `g3_x`; at `first`, X in the MO store's blocks,
-/// `Γ3[X]` into `g3_rel`, then `Γ3z[X]` by the gradient's frozen-active block
-/// `x` and Z-vector `z` added there. Γ3^(x) and `Γ3_rel[X]` are `n_aux × n_mo
-/// × n_mo` in aux rows, as the MO store's rows are. Each family's tasks are
-/// dealt `p mod n`, each slice of a result one task's, so the result is the
-/// same on any GPU count. `gpus`, `rings` and `on` are the start's.
+/// It runs at the [`start`]'s t, λ, `B̃_vv` and ladder rows: along
+/// `from.t_x`, D^(x) and Γ3^(x); at `from.first`, `Γ3[X]` into `to.g3_rel`,
+/// then `Γ3z[X]` by `from.x` and `from.z` added there. Each family's tasks
+/// are dealt `p mod n`, each slice of a result one task's, so the result is
+/// the same on any GPU count. `gpus` and `on` are the start's.
 ///
 /// # Errors
 /// A phase's or a copy's failure.
-#[debug_requires(!gpus.is_empty(), "a coordinate runs on a device")]
+#[debug_requires(!gpus.guards.is_empty(), "a coordinate runs on a device")]
 #[debug_requires(
-    eq!(rings.len(), gpus.len()) && eq!(on.len(), gpus.len()),
+    eq!(gpus.rings.len(), gpus.guards.len()) && eq!(on.len(), gpus.guards.len()),
     "a ring stream and a GPU's tenants a GPU"
 )]
 #[debug_requires(
-    eq!(t1.len(), cut.o * cut.v) && eq!(t1x.len(), t1.len()) && eq!(t2x.len(), cut.l2()),
+    eq!(from.t1.len(), cut.o * cut.v) && eq!(from.t_x.singles.len(), from.t1.len())
+        && eq!(from.t_x.doubles.len(), cut.l2()),
     "t1 and t1^x are n_act × n_vir, t2^x n_act × n_act × n_vir × n_vir"
 )]
 #[debug_requires(
-    eq!(x.len(), cut.f * cut.o) && eq!(z.len(), cut.v * (cut.f + cut.o)),
+    eq!(from.x.len(), cut.f * cut.o) && eq!(from.z.len(), cut.v * (cut.f + cut.o)),
     "x is n_frz × n_act and z n_vir × n_occ"
 )]
 #[debug_requires(
     {
         let n = cut.f + cut.o + cut.v;
-        d_x.len() == n * n && g3_x.len() == cut.q * n * n && g3_rel.len() == g3_x.len()
+        to.d_x.len() == n * n && to.g3_x.len() == cut.q * n * n && to.g3_rel.len() == to.g3_x.len()
     },
     "D^(x) is n_mo × n_mo, Γ3^(x) and Γ3_rel[X] n_aux × n_mo × n_mo"
 )]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a coordinate's GPUs, buffers, stores, amplitudes, relaxation and results"
-)]
 pub fn coordinate(
-    (cut, p): (&Cut, &Phases),
-    (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),
+    cut: &Cut,
+    p: &Phases,
+    gpus: Gpus<'_, '_>,
     on: &mut [OnGpu<'_>],
     work: &mut Work,
-    (store, first): ([&[f64]; 3], [&[f64]; 3]),
-    (t1, (t1x, t2x)): (&[f64], (&[f64], &[f64])),
-    (x, z): (&[f64], &[f64]),
-    (d_x, g3_x, g3_rel): (&mut [f64], &mut [f64], &mut [f64]),
+    from: Coordinate<'_>,
+    to: Densities<'_>,
 ) -> Result<()> {
+    let Coordinate {
+        store,
+        first,
+        t1,
+        t_x,
+        x,
+        z,
+    } = from;
+    let (t1x, t2x) = (t_x.singles, t_x.doubles);
+    let Densities { d_x, g3_x, g3_rel } = to;
     let len2 = cut.l2();
     let Work {
         oo,
@@ -740,7 +786,12 @@ pub fn coordinate(
         lad,
         lad_x,
     } = work;
-    let mut devices = Devices { p, gpus, rings, on };
+    let mut devices = Devices {
+        p,
+        gpus: gpus.guards,
+        rings: gpus.rings,
+        on,
+    };
     let dressed = Dressed {
         oo: &mut oo[..],
         vo: &mut vo[..],
