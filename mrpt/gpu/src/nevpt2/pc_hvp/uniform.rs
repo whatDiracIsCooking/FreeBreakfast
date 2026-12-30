@@ -56,21 +56,23 @@ use fb_core_gpu::device::{
     part_mut, split_at_mut,
 };
 
-use super::super::pc::{Poles, dispatch, frame, stack};
+use super::super::pc::{dispatch, frame, stack};
 use super::super::pc_adjoint::{Held, HeldPool, uniform_walk};
 use super::super::sc::EnergyInputs;
 use super::super::sc_adjoint::EnergyBars;
 use super::super::sc_hvp::{LINE, moved, shift};
 use super::algebra::{add, norm, put, with_read};
 use super::energy::{Rotation, laid};
-use super::multipliers::{Pair, each_tuple, pair_closed};
+use super::frame_turn::FrameTurn;
 use super::span::{FAR, span_bar_dot, span_turn};
 #[cfg(doc)]
 use super::uniform_slabs::uniform_hvp_scratch;
 use super::uniform_slabs::{Unheld, lend};
 mod given;
 mod lends;
+mod tangent;
 use lends::Lends;
+use tangent::{Primed, Sums};
 
 use crate::class::{Batch, Class, n1};
 use crate::integrals::{Counts, MoBlocks};
@@ -217,7 +219,7 @@ where
         entry_len,
         shifted_len,
         alg_len,
-        host_len,
+        ..
     } = n;
     let what = &given.what;
     let alongs: Vec<[((&MoBlocks<_>, &EnergyInputs<'_>), f64); 1]> = dot_pairs
@@ -227,7 +229,6 @@ where
     let (mut held, mut rest) = split_at_mut(scratch, shifted_len);
     let (mut alg, mut work) = split_at_mut(&mut rest, alg_len);
     let (s, s_m) = given.steps(host, &mut work)?;
-    let (e, e_dot, cb, cb_dot) = (&turn.e, &turn.e_dot, &turn.cb, &turn.cb_dot);
 
     let (bigi, mi) = (dispatch(class, big)?, dispatch(class, m)?);
     let big2 = big * big;
@@ -535,170 +536,28 @@ where
     // pair-closed batch of tuples at a time: every ket's a and w, their
     // Ȧ products on the device, then ȧ, ẇ and every root's ȳ̇, Ṁ, Ṁ_Δ,
     // the orbital energies' bars and H̄′'s.
-    let pole = Poles::uniform(big);
-    let width = (work.len() / (10 * roots * m))
-        .min(host_len / (2 * roots * m))
-        .max(1);
-    let dots = (dot_pairs[0].e_core, dot_pairs[0].e_virt);
-    let mut y_bar_dot = lend(pool, "ȳ̇", rows_len)?;
-    let mut core_dot = vec![0.0; counts.core];
-    let mut virt_dot = vec![0.0; counts.virt];
-    let mut h_frame_dot = vec![0.0; roots * roots];
-    on.zero(&mut m_dot)?;
-    on.zero(&mut m_delta_dot)?;
-    let (s_prime, k_prime) = (part(&s_prime, 0, m * m), part(&k_prime, 0, m * m));
-    let row = |root: usize, share: usize, t: usize| ((root * sh + share) * total + t) * m;
-    for ts in pair_closed(class, counts, width) {
-        let cnt = ts.len();
-        let r_len = roots * cnt * m;
-        if 10 * r_len > work.len() || 2 * r_len > host_len {
-            return Err(Error::config(format!(
-                "{what}: a pair-closed batch of {cnt} tuples passes its scratch"
-            )));
-        }
-        let at = |ket: usize, t: usize| (ket * cnt + t - ts.start) * m;
-        let mut x = vec![0.0; 2 * r_len];
-        let mut live = vec![false; r_len];
-        let partner_of = |pair: Pair, ket: usize, t: usize, k: usize, of: &[f64]| match pair {
-            Pair::Single(_) => None,
-            Pair::Row(p) => Some(of[row(ket, 0, p) + k]),
-            Pair::Exchange => Some(of[row(ket, 1, t) + k]),
-        };
-        each_tuple(class, counts, ts.clone(), |t, pair, virt, core| {
-            let delta = base.delta[t];
-            for ket in 0..roots {
-                let own = &base.y[row(ket, 0, t)..row(ket, 0, t) + m];
-                let scale = (0..m)
-                    .flat_map(|k| [Some(own[k]), partner_of(pair, ket, t, k, &base.y)])
-                    .flatten()
-                    .fold(0.0_f64, |a, y| a.max(y.abs()));
-                for k in 0..m {
-                    let partner = partner_of(pair, ket, t, k, &base.y);
-                    let den = base.lambda[k] - e[ket] + delta;
-                    // The reverse's rule: a mode whose numerators are at
-                    // round-off is skipped only on a pole.
-                    let size = base.lambda[k].abs() + e[ket].abs() + delta.abs();
-                    if !pole.live(own[k], partner, scale) && !pole.live(den, None, size) {
-                        continue;
-                    }
-                    let q: f64 = (0..roots)
-                        .map(|bra| cb[bra * roots + ket] * base.y[row(bra, 0, t) + k])
-                        .sum();
-                    let w = match pair {
-                        Pair::Single(c) => c * own[k],
-                        _ => 2.0 * own[k] - partner.unwrap_or(0.0),
-                    } / den;
-                    live[at(ket, t) + k] = true;
-                    x[at(ket, t) + k] = q / den;
-                    x[r_len + at(ket, t) + k] = w;
-                }
-            }
-            let _ = (virt, core);
-        });
-        let (mut xd, mut rest) = split_at_mut(&mut work, 2 * r_len);
-        let (mut kx, mut rest) = split_at_mut(&mut rest, 2 * r_len);
-        let (mut sx, mut rest) = split_at_mut(&mut rest, 2 * r_len);
-        let (mut dots_d, _) = split_at_mut(&mut rest, 4 * r_len);
-        put(gpu, host, &mut xd, &x)?;
-        let ni = dispatch(class, 2 * roots * cnt)?;
-        gpu.gemm(
-            OP_N, OP_N, mi, ni, mi, 1.0, &k_prime, mi, &xd, mi, 0.0, &mut kx, mi,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, mi, ni, mi, 1.0, &s_prime, mi, &xd, mi, 0.0, &mut sx, mi,
-        )?;
-        let kxh = with_read(gpu, host, &kx, <[f64]>::to_vec)?;
-        let sxh = with_read(gpu, host, &sx, <[f64]>::to_vec)?;
-        // ȧ, ẇ, (Δ − e_N) a and (Δ − e_N) ȧ + (Δ̇ − ė_N) a, every ket's.
-        let mut rows = vec![0.0; 4 * r_len];
-        each_tuple(class, counts, ts.clone(), |t, pair, virt, core| {
-            let delta = base.delta[t];
-            let delta_dot = virt.iter().map(|&i| dots.1[i]).sum::<f64>()
-                - core.iter().map(|&i| dots.0[i]).sum::<f64>();
-            let mut on_delta = 0.0;
-            for k in 0..m {
-                for ket in 0..roots {
-                    let o = at(ket, t) + k;
-                    if !live[o] {
-                        continue;
-                    }
-                    let den = base.lambda[k] - e[ket] + delta;
-                    let shift = delta_dot - e_dot[ket];
-                    let (a, w) = (x[o], x[r_len + o]);
-                    let a_a = kxh[o] + (delta - e[ket]) * sxh[o] + shift * a;
-                    let a_w = kxh[r_len + o] + (delta - e[ket]) * sxh[r_len + o] + shift * w;
-                    let q_dot: f64 = (0..roots)
-                        .map(|bra| {
-                            let at = row(bra, 0, t) + k;
-                            cb[bra * roots + ket] * y_dot[at]
-                                + cb_dot[bra * roots + ket] * base.y[at]
-                        })
-                        .sum();
-                    let own_dot = y_dot[row(ket, 0, t) + k];
-                    let z_dot = match pair {
-                        Pair::Single(c) => c * own_dot,
-                        _ => 2.0 * own_dot - partner_of(pair, ket, t, k, &y_dot).unwrap_or(0.0),
-                    };
-                    let a_dot = (q_dot - a_a) / den;
-                    let w_dot = (z_dot - a_w) / den;
-                    rows[o] = a_dot;
-                    rows[r_len + o] = w_dot;
-                    rows[2 * r_len + o] = (delta - e[ket]) * a;
-                    rows[3 * r_len + o] = (delta - e[ket]) * a_dot + shift * a;
-                    for bra in 0..roots {
-                        let (c, c_dot) = (cb[bra * roots + ket], cb_dot[bra * roots + ket]);
-                        y_bar_dot[row(bra, 0, t) + k] -= c * w_dot + c_dot * w;
-                    }
-                    let own_at = row(ket, 0, t) + k;
-                    match pair {
-                        Pair::Single(c) => y_bar_dot[own_at] -= c * a_dot,
-                        Pair::Row(p) => {
-                            y_bar_dot[own_at] -= 2.0 * a_dot;
-                            y_bar_dot[row(ket, 0, p) + k] += a_dot;
-                        }
-                        Pair::Exchange => {
-                            y_bar_dot[own_at] -= 2.0 * a_dot;
-                            y_bar_dot[row(ket, 1, t) + k] += a_dot;
-                        }
-                    }
-                    on_delta += a_dot * w + a * w_dot + a * sxh[r_len + o];
-                }
-                // H̄′_KN −= ȧ_K w_N + a_K ẇ_N + a_K (Ṡ′ w_N), mode k's.
-                for kk in 0..roots {
-                    for kn in 0..roots {
-                        let (ok, on_) = (at(kk, t) + k, at(kn, t) + k);
-                        h_frame_dot[kk * roots + kn] -= rows[ok] * x[r_len + on_]
-                            + x[ok] * rows[r_len + on_]
-                            + x[ok] * sxh[r_len + on_];
-                    }
-                }
-            }
-            for &i in virt {
-                virt_dot[i] += on_delta;
-            }
-            for &i in core {
-                core_dot[i] -= on_delta;
-            }
-        });
-        put(gpu, host, &mut dots_d, &rows)?;
-        let ci = dispatch(class, roots * cnt)?;
-        let (a_rows, w_rows) = (part(&xd, 0, r_len), part(&xd, r_len, r_len));
-        let (ad_rows, wd_rows) = (part(&dots_d, 0, r_len), part(&dots_d, r_len, r_len));
-        let (dd_rows, ddd_rows) = (
-            part(&dots_d, 2 * r_len, r_len),
-            part(&dots_d, 3 * r_len, r_len),
-        );
-        // Ṁ += Ȧ Wᵀ + A Ẇᵀ and Ṁ_Δ += ((Δ − e) Ȧ + (Δ̇ − ė) A) Wᵀ + (Δ − e) A Ẇᵀ.
-        for (of, by, delta) in [
-            (&ad_rows, &w_rows, false),
-            (&a_rows, &wd_rows, false),
-            (&ddd_rows, &w_rows, true),
-            (&dd_rows, &wd_rows, true),
-        ] {
-            let to = if delta { &mut m_delta_dot } else { &mut m_dot };
-            gpu.gemm(OP_N, OP_T, mi, mi, ci, 1.0, of, mi, by, mi, 1.0, to, mi)?;
-        }
-    }
+    let line = Line {
+        g: &given,
+        n,
+        turn: &turn,
+        mi,
+    };
+    let Sums {
+        mut y_bar_dot,
+        core_dot,
+        virt_dot,
+        mut h_frame_dot,
+    } = line.tangent(
+        &y_dot,
+        Primed {
+            s_prime: &s_prime,
+            k_prime: &k_prime,
+            m_dot: &mut m_dot,
+            m_delta_dot: &mut m_delta_dot,
+        },
+        &mut work,
+        host,
+    )?;
 
     // The one fixed walk at the base inputs and the multipliers' tangent,
     // and the frame's turn at fixed multipliers: the walk at V R is the
@@ -847,6 +706,15 @@ struct Given<'a, X, Y, B> {
     base: &'a Held<B>,
     pool: &'a HeldPool,
     what: String,
+}
+
+/// The product along its line: what it was given, its sizes, h′'s frame
+/// along ḣ and the kept modes' BLAS extent.
+struct Line<'a, X, Y, B> {
+    g: &'a Given<'a, X, Y, B>,
+    n: Extents,
+    turn: &'a FrameTurn,
+    mi: i32,
 }
 
 /// The stack's sizes at the base walk's kept span and the lengths of the
