@@ -47,9 +47,6 @@ cc/gpu/src/ccsd/dress.rs 1129
 cc/gpu/src/ccsd/ladder.rs 1098
 cc/gpu/src/ccsd/lambda.rs 1092
 cc/gpu/src/ccsd/residual.rs 1118
-ci/gpu/src/launch/rdm.rs 1312
-ci/gpu/src/rdm/rdm3.rs 1985
-ci/gpu/src/strings.rs 1103
 ci/gpu/tests/rdm3_device.rs 2331
 core/gpu/src/budget/tests.rs 1715
 core/gpu/src/device/gpu/blas.rs 1023
