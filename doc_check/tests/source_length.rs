@@ -55,7 +55,6 @@ integrals/host/src/hessian_store.rs 1065
 mcscf/gpu/src/adjoint_xyz.rs 1276
 mcscf/gpu/src/exy.rs 1324
 mcscf/gpu/src/hessian.rs 1213
-mcscf/gpu/src/hessian_explicit.rs 2007
 mcscf/gpu/src/nac.rs 1118
 mcscf/gpu/src/testing/water.rs 1630
 mcscf/gpu/src/zvector.rs 1732
