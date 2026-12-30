@@ -56,9 +56,11 @@ const LONG_K: i32 = 1024;
 /// `lda` 1) is the same memory as A's column, and a column of B transposed
 /// at `ldb` 1 the same as B's.
 fn by_columns(
-    (op_a, op_b): (wwr_blas_operation, wwr_blas_operation),
-    (m, n, k): (i32, i32, i32),
-    (lda, ldb): (i32, i32),
+    op_a: wwr_blas_operation,
+    op_b: wwr_blas_operation,
+    Extents { m, n, k }: Extents,
+    lda: i32,
+    ldb: i32,
 ) -> Option<(i32, i32)> {
     if !((1..=ONE_TILE).contains(&m) && (1..=ONE_TILE).contains(&n) && k >= LONG_K) {
         return None;
@@ -74,6 +76,43 @@ fn by_columns(
         _ => return None,
     };
     Some((lda, ldb))
+}
+
+/// A product's extents: `op_a(A)` `m × k`, `op_b(B)` `k × n`, C `m × n`.
+#[derive(Clone, Copy)]
+struct Extents {
+    m: i32,
+    n: i32,
+    k: i32,
+}
+
+/// The operands of a [`by_columns`] product, as [`GpuResources::columns`]
+/// reads them: A stored `k × m` at `lda`, B `k × n` at `ldb`, and the two
+/// scalars.
+struct ByColumns<'a, T, A, B> {
+    alpha: T,
+    a: &'a A,
+    lda: i32,
+    b: &'a B,
+    ldb: i32,
+    beta: T,
+}
+
+/// A batch's strides: the elements between two operands of A, of B and
+/// of C.
+#[derive(Clone, Copy)]
+struct Strides {
+    a: i64,
+    b: i64,
+    c: i64,
+}
+
+/// One matrix of a batch's operand as it is stored, [`check_matrix`]'s
+/// shape.
+struct Stored {
+    rows: i32,
+    cols: i32,
+    ld: i32,
 }
 
 /// The most columns of C one library gemm is given: past 2²¹ columns
@@ -99,20 +138,14 @@ fn column_at(op: wwr_blas_operation, j: i32, ld: i32) -> usize {
 /// `i · stride` elements past the first, fit `len` elements; `stride` is
 /// non-negative, and at least one operand's extent when `apart`, an operand
 /// the call writes.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one operand's shape and its batch"
-)]
 #[track_caller]
 fn check_batch(
     routine: &str,
+    batch: i32,
     name: &str,
     len: usize,
-    rows: i32,
-    cols: i32,
-    ld: i32,
+    Stored { rows, cols, ld }: Stored,
     stride: i64,
-    batch: i32,
     apart: bool,
 ) {
     assert!(
@@ -200,8 +233,17 @@ impl GpuResources {
             }
             return Ok(());
         }
-        if let Some(ld) = by_columns((op_a, op_b), (m, n, k), (lda, ldb)) {
-            return self.columns((m, n, k), alpha, (a, b, ld), (beta, c, ldc));
+        let extents = Extents { m, n, k };
+        if let Some((lda, ldb)) = by_columns(op_a, op_b, extents, lda, ldb) {
+            let product = ByColumns {
+                alpha,
+                a,
+                lda,
+                b,
+                ldb,
+                beta,
+            };
+            return self.columns(extents, &product, c, ldc);
         }
         // SAFETY: each operand covers its extent, checked above.
         unsafe { self.library_gemm(op_a, op_b, m, n, k, alpha, a, lda, b, ldb, beta, c, ldc) }
@@ -214,11 +256,19 @@ impl GpuResources {
     #[track_caller]
     fn columns<T: Blas>(
         &self,
-        (m, n, k): (i32, i32, i32),
-        alpha: T,
-        (a, b, (lda, ldb)): (&impl DeviceSlice<T>, &impl DeviceSlice<T>, (i32, i32)),
-        (beta, c, ldc): (T, &mut impl DeviceSliceMut<T>, i32),
+        Extents { m, n, k }: Extents,
+        product: &ByColumns<'_, T, impl DeviceSlice<T>, impl DeviceSlice<T>>,
+        c: &mut impl DeviceSliceMut<T>,
+        ldc: i32,
     ) -> Status {
+        let &ByColumns {
+            alpha,
+            a,
+            lda,
+            b,
+            ldb,
+            beta,
+        } = product;
         #[expect(
             clippy::cast_sign_loss,
             reason = "the caller's operand checks held each to zero or more"
@@ -234,6 +284,46 @@ impl GpuResources {
             let b_j = part(b, j * ldb_u, k_u);
             let mut c_j = part_mut(c, j * ldc_u, m_u);
             self.gemv(OP_T, k, m, alpha, a, lda, &b_j, beta, &mut c_j)?;
+        }
+        Ok(())
+    }
+
+    /// A batch of [`by_columns`] products as their gemvs, operand `i` of
+    /// A, B and C `i` of its strides in; each operand already held to its
+    /// batch's extent by the call that hands it here.
+    #[track_caller]
+    fn batched_columns<T: Blas>(
+        &self,
+        extents: Extents,
+        product: &ByColumns<'_, T, impl DeviceSlice<T>, impl DeviceSlice<T>>,
+        strides: Strides,
+        c: &mut impl DeviceSliceMut<T>,
+        ldc: i32,
+        batch: i32,
+    ) -> Status {
+        let (a, b) = (product.a, product.b);
+        // Each operand i of each batch lies `i · stride` in, its extent
+        // within the slice, checked by the caller.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "check_batch held each operand's reach within its slice"
+        )]
+        let (at, count) = (|i: usize, stride: i64| i * stride as usize, batch as usize);
+        for i in 0..count {
+            let a_i = part(a, at(i, strides.a), a.len() - at(i, strides.a));
+            let b_i = part(b, at(i, strides.b), b.len() - at(i, strides.b));
+            let rest = c.len() - at(i, strides.c);
+            let mut c_i = part_mut(c, at(i, strides.c), rest);
+            let one = ByColumns {
+                alpha: product.alpha,
+                a: &a_i,
+                lda: product.lda,
+                b: &b_i,
+                ldb: product.ldb,
+                beta: product.beta,
+            };
+            self.columns(extents, &one, &mut c_i, ldc)?;
         }
         Ok(())
     }
@@ -370,9 +460,14 @@ impl GpuResources {
         let (ra, ca) = stored(op_a, m, k);
         let (rb, cb) = stored(op_b, k, n);
         let routine = "gemm_strided_batched";
-        check_batch(routine, "A", a.len(), ra, ca, lda, stride_a, batch, false);
-        check_batch(routine, "B", b.len(), rb, cb, ldb, stride_b, batch, false);
-        check_batch(routine, "C", c.len(), m, n, ldc, stride_c, batch, true);
+        let shape = |rows, cols, ld| Stored { rows, cols, ld };
+        for (name, len, stored, stride, apart) in [
+            ("A", a.len(), shape(ra, ca, lda), stride_a, false),
+            ("B", b.len(), shape(rb, cb, ldb), stride_b, false),
+            ("C", c.len(), shape(m, n, ldc), stride_c, true),
+        ] {
+            check_batch(routine, batch, name, len, stored, stride, apart);
+        }
         let zero = T::default();
         if alpha == zero && beta == zero && ldc == m && i64::from(m) * i64::from(n) == stride_c {
             // The batch's C is `batch · stride_c` elements from its first,
@@ -412,25 +507,24 @@ impl GpuResources {
             }
             return Ok(());
         }
-        if let Some(ld) = by_columns((op_a, op_b), (m, n, k), (lda, ldb))
+        let extents = Extents { m, n, k };
+        if let Some((lda, ldb)) = by_columns(op_a, op_b, extents, lda, ldb)
             .filter(|_| batch.checked_mul(n).is_some_and(|gemvs| gemvs <= ONE_TILE))
         {
-            // Each operand i of each batch lies `i · stride` in, its extent
-            // within the slice, checked above.
-            #[expect(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                reason = "check_batch above held each operand's reach within its slice"
-            )]
-            let (at, count) = (|i: usize, stride: i64| i * stride as usize, batch as usize);
-            for i in 0..count {
-                let a_i = part(a, at(i, stride_a), a.len() - at(i, stride_a));
-                let b_i = part(b, at(i, stride_b), b.len() - at(i, stride_b));
-                let rest = c.len() - at(i, stride_c);
-                let mut c_i = part_mut(c, at(i, stride_c), rest);
-                self.columns((m, n, k), alpha, (&a_i, &b_i, ld), (beta, &mut c_i, ldc))?;
-            }
-            return Ok(());
+            let product = ByColumns {
+                alpha,
+                a,
+                lda,
+                b,
+                ldb,
+                beta,
+            };
+            let strides = Strides {
+                a: stride_a,
+                b: stride_b,
+                c: stride_c,
+            };
+            return self.batched_columns(extents, &product, strides, c, ldc, batch);
         }
         let _current = self.current();
         let c = write_address(c);
