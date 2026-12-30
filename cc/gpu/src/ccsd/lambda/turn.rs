@@ -43,20 +43,22 @@ use fb_recipes::diis::Diis;
 
 use super::cut::{Gpu0, OnGpu, Phases, Work};
 use crate::ccsd::Vv;
-use crate::ccsd::iteration::{Cut, everywhere, home, up_at};
+use crate::ccsd::iteration::{
+    Cut, UP_F_OO, UP_F_OV, UP_F_VV, UP_OO, UP_OV, UP_VO, everywhere, home, up_at,
+};
 
 /// gpu0, where the sum and the update run.
 pub(super) const GPU0: usize = 0;
 
 /// λ on the host for a turn's upload to every GPU but gpu0, which the first
 /// turn does not make.
-struct Multipliers<'a> {
+pub(crate) struct Multipliers<'a> {
     /// Whether the turn is the iteration's first, λ then `t` on every GPU.
-    first: bool,
+    pub(crate) first: bool,
     /// λ1, `o × v`.
-    l1: &'a [f64],
+    pub(crate) l1: &'a [f64],
     /// λ2, `o × o × v × v`.
-    l2: &'a [f64],
+    pub(crate) l2: &'a [f64],
 }
 
 /// One GPU's place in a turn: its guard, its ring stream and the GPUs the
@@ -83,19 +85,6 @@ struct Dealt<'a, 'd> {
     /// g's head, where gpu0's ladder share lands.
     to: Option<PartMut<'d, f64>>,
 }
-
-/// `F̃_ov`'s index among the blocks of `up` ([`up_at`]).
-const UP_F_OV: usize = 0;
-/// `F′_oo`'s index among the blocks of `up`.
-const UP_F_OO: usize = 2;
-/// `F′_vv`'s index among the blocks of `up`.
-const UP_F_VV: usize = 3;
-/// `B̃_oo`'s index among the blocks of `up`.
-const UP_OO: usize = 4;
-/// `B̃_vo`'s index among the blocks of `up`.
-const UP_VO: usize = 5;
-/// `B_ov`'s index among the blocks of `up`.
-const UP_OV: usize = 7;
 
 /// The Λ iteration's stopping rule and its DIIS ring (`[ccsd_lambda]`'s
 /// `tolerance` and `max_iterations`, `[ccsd] diis_space`).
@@ -163,14 +152,12 @@ pub fn iterate(
     let mut ended = None;
     for iteration in 1..=options.max_iterations {
         let stage = scope!("turn");
-        ctx.turn(
-            (&mut *gpus, rings),
-            on,
-            zero,
-            work,
-            iteration == 1,
-            (&l1[..], &l2[..]),
-        )?;
+        let lambda = Multipliers {
+            first: iteration == 1,
+            l1: &l1[..],
+            l2: &l2[..],
+        };
+        ctx.turn(&mut *gpus, rings, on, zero, work, &lambda)?;
         // gpu0's sum and update under one borrow of the guards, so g1's
         // upload on one GPU is read with the update's.
         let gpu = &*gpus[GPU0];
@@ -216,7 +203,7 @@ pub struct Context<'a> {
 }
 
 impl Context<'_> {
-    /// On every GPU, with λ up from the host past the first turn on
+    /// On every GPU, with `lambda` up from the host past the first turn on
     /// another GPU than gpu0: Λ2's ladder, gpu0's share straight into
     /// g's buffer, the Λ phase's rows, kept on gpu0 and down from every
     /// other GPU, and the density phase's ladder part; then on every GPU
@@ -225,15 +212,14 @@ impl Context<'_> {
     /// which `iterate` runs after this.
     pub(crate) fn turn(
         &self,
-        (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),
+        gpus: &mut [&mut GpuResources],
+        rings: &[&ForkStream],
         on: &mut [OnGpu<'_>],
         zero: &mut Gpu0<'_>,
         work: &mut Work,
-        first: bool,
-        (l1, l2): (&[f64], &[f64]),
+        lambda: &Multipliers<'_>,
     ) -> Status {
         let (p, n) = (&self.phases, gpus.len());
-        let lambda = Multipliers { first, l1, l2 };
         let Work {
             vv,
             exchanged,
@@ -264,7 +250,7 @@ impl Context<'_> {
         fan_out(items, |(((gpu, ring), on), (tasks, rows), to)| {
             let share = Share { gpu, ring, n };
             let dealt = Dealt { tasks, rows, to };
-            self.rows_on(&share, on, &lambda, vv, exchanged, dealt)
+            self.rows_on(&share, on, lambda, vv, exchanged, dealt)
         })?;
         self.lambda1(gpus, rings, on, lad, h, g1)
     }

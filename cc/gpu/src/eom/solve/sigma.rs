@@ -20,24 +20,11 @@ use super::cut::{Gpu0, OnGpu, Phases, Work};
 use super::{Context, GPU0};
 use crate::ccsd::dress::Dressed;
 use crate::ccsd::hessian::omega;
-use crate::ccsd::iteration::{Cut, b_vv, fill_fock, home, up_at};
+use crate::ccsd::iteration::{
+    Cut, UP_F_OO, UP_F_OV, UP_F_VO, UP_F_VV, UP_OO, UP_OV, UP_VO, b_vv, fill_fock, home, up_at,
+};
 use crate::ccsd::lambda::Share;
 use crate::ccsd::residual::ResidualPhase;
-
-/// `F̃_ov`'s index among the blocks of `up` and of `up_x` ([`up_at`]).
-pub(super) const UP_F_OV: usize = 0;
-/// `F̃_vo`'s index among the blocks.
-pub(super) const UP_F_VO: usize = 1;
-/// `F′_oo`'s index among the blocks.
-pub(super) const UP_F_OO: usize = 2;
-/// `F′_vv`'s index among the blocks.
-pub(super) const UP_F_VV: usize = 3;
-/// `B̃_oo`'s index among the blocks.
-pub(super) const UP_OO: usize = 4;
-/// `B̃_vo`'s index among the blocks.
-pub(super) const UP_VO: usize = 5;
-/// `B_ov`'s index among the blocks.
-pub(super) const UP_OV: usize = 7;
 
 /// The first-order blocks a turn sends up into the head of a GPU's `up_x`.
 pub(super) struct FirstOrder<'a> {

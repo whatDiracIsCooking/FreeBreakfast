@@ -37,6 +37,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, part, part_mut,
 };
 use fb_recipes::einsum::{Block, permute};
+pub(crate) use turn::Multipliers;
 pub use turn::{Context, Converged, Options, iterate};
 
 use super::residual::{Spec, scratch};

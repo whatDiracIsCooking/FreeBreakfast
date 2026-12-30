@@ -159,6 +159,22 @@ pub fn up_at(c: &Cut) -> [(usize, usize); 8] {
     })
 }
 
+/// `F̃_ov`'s index among the blocks of `up` ([`up_at`]), and of the EOM
+/// sigma's first-order `up_x`, laid out the same.
+pub(crate) const UP_F_OV: usize = 0;
+/// `F̃_vo`'s index among the blocks.
+pub(crate) const UP_F_VO: usize = 1;
+/// `F′_oo`'s index among the blocks.
+pub(crate) const UP_F_OO: usize = 2;
+/// `F′_vv`'s index among the blocks.
+pub(crate) const UP_F_VV: usize = 3;
+/// `B̃_oo`'s index among the blocks.
+pub(crate) const UP_OO: usize = 4;
+/// `B̃_vo`'s index among the blocks.
+pub(crate) const UP_VO: usize = 5;
+/// `B_ov`'s index among the blocks.
+pub(crate) const UP_OV: usize = 7;
+
 /// F̃'s four blocks as the residual phase takes them into the head of
 /// `up`: `F̃_ov`, `F̃_vo`, `F′_oo = F̃_oo + Φ_oo` and `F′_vv = F̃_vv −
 /// Φ_vv`, from F̃ (`n_mo × n_mo` row-major) and the last Φ, `phi`, `Φ_vv`
