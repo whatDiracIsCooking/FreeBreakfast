@@ -39,7 +39,7 @@ use std::ops::DerefMut;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, Part, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, Part, PartMut, part, part_mut,
     split_at_mut,
 };
 use fb_core_gpu::{scope, turn_read};
@@ -69,6 +69,41 @@ pub(super) struct Back<'w, 'a, B, H> {
     pub(super) blocks: &'w B,
     pub(super) inputs: &'w EnergyInputs<'a>,
     pub(super) host: &'w mut Option<H>,
+}
+
+/// The Sijrs walk's tenants of its scratch, in the carve's order.
+struct SijrsRoom<'s> {
+    /// A slab as built, then θ and θ / D.
+    slab_buf: PartMut<'s, f64>,
+    /// The slab laid `[j][i][a][b]`.
+    gp: PartMut<'s, f64>,
+    /// A slab's bar, and its products.
+    prod: PartMut<'s, f64>,
+    /// ε_a + ε_b − ε_i.
+    w: PartMut<'s, f64>,
+    /// The core's orbital energies.
+    eps: PartMut<'s, f64>,
+    /// The norm and the energy.
+    acc: PartMut<'s, f64>,
+    ones: PartMut<'s, f64>,
+    sum_b: PartMut<'s, f64>,
+    sum_ab: PartMut<'s, f64>,
+    /// The orbital energies' bars, core then virtual.
+    e_bar: PartMut<'s, f64>,
+    /// ε̇_a + ε̇_b − ε̇_i, empty without a direction.
+    w_dot: PartMut<'s, f64>,
+    /// ε̇_j.
+    e_dot: PartMut<'s, f64>,
+}
+
+/// One slab of the Sijrs walk: its core batch `b0..b1`, its length and
+/// that length as BLAS takes it.
+#[derive(Clone, Copy)]
+struct SijrsSlab {
+    b0: usize,
+    b1: usize,
+    len: usize,
+    k: i32,
 }
 
 impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '_, B, H> {
@@ -142,11 +177,6 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
     /// slab once, each seed's bar onto its Λ but at a weight of zero, and
     /// the orbital energies' sums once at weight one, each seed's its
     /// weight's multiple on the host. `along` takes one.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one slab's forward, its bar and the four orbital energies' sums, in order"
-    )]
-    #[track_caller]
     pub(super) fn sijrs<L: LambdaTarget>(
         &mut self,
         step: usize,
@@ -168,89 +198,45 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
         let unit = if one { weights[0] } else { 1.0 };
         let silent = weights.iter().all(|&w| w == 0.0);
         let gpu = self.gpu;
-        let counts = self.counts;
-        let (nc, nv) = (counts.core, counts.virt);
+        let (nc, nv) = (self.counts.core, self.counts.virt);
         let len = step * nv * nc * nv;
         let run = nc * step * nv;
-        let (mut slab_buf, mut rest) = split_at_mut(scratch, len);
-        let (mut gp, mut rest) = split_at_mut(&mut rest, len);
-        let (mut prod, mut rest) = split_at_mut(&mut rest, len);
-        let (mut w, mut rest) = split_at_mut(&mut rest, nc * nv * nv);
-        let (mut eps, mut rest) = split_at_mut(&mut rest, nc);
-        let (mut acc, mut rest) = split_at_mut(&mut rest, 2);
-        let (mut ones, mut rest) = split_at_mut(&mut rest, run);
-        let (mut sum_b, mut rest) = split_at_mut(&mut rest, run);
-        let (mut sum_ab, mut rest) = split_at_mut(&mut rest, nc * step);
-        let (mut e_bar, mut rest) = split_at_mut(&mut rest, nc + nv);
+        let (slab_buf, mut rest) = split_at_mut(scratch, len);
+        let (gp, mut rest) = split_at_mut(&mut rest, len);
+        let (prod, mut rest) = split_at_mut(&mut rest, len);
+        let (w, mut rest) = split_at_mut(&mut rest, nc * nv * nv);
+        let (eps, mut rest) = split_at_mut(&mut rest, nc);
+        let (acc, mut rest) = split_at_mut(&mut rest, 2);
+        let (ones, mut rest) = split_at_mut(&mut rest, run);
+        let (sum_b, mut rest) = split_at_mut(&mut rest, run);
+        let (sum_ab, mut rest) = split_at_mut(&mut rest, nc * step);
+        let (e_bar, mut rest) = split_at_mut(&mut rest, nc + nv);
         let tail = if along.is_some() { nc * nv * nv } else { 0 };
-        let (mut w_dot, mut e_dot) = split_at_mut(&mut rest, tail);
-        let (e_core, e_virt) = (self.inputs.e_core, self.inputs.e_virt);
-        let values = e_core.iter().flat_map(|&ei| {
-            e_virt
-                .iter()
-                .flat_map(move |&ea| e_virt.iter().map(move |&eb| ea + eb - ei))
-        });
-        self.put(&mut w, values)?;
-        self.put(&mut eps, e_core.iter().copied())?;
-        self.put(&mut ones, std::iter::repeat(1.0))?;
-        if let Some((core_dot, virt_dot)) = along {
-            // ẇ = ε̇_a + ε̇_b − ε̇_i, laid as w, and ε̇_j: Ḋ = ε̇_j − ẇ.
-            let values = core_dot.iter().flat_map(|&ei| {
-                virt_dot
-                    .iter()
-                    .flat_map(move |&ea| virt_dot.iter().map(move |&eb| ea + eb - ei))
-            });
-            self.put(&mut w_dot, values)?;
-            self.put(&mut part_mut(&mut e_dot, 0, nc), core_dot.iter().copied())?;
-        }
-        gpu.stream().zero(&mut acc)?;
-        gpu.stream().zero(&mut e_bar)?;
+        let (w_dot, e_dot) = split_at_mut(&mut rest, tail);
+        let mut room = SijrsRoom {
+            slab_buf,
+            gp,
+            prod,
+            w,
+            eps,
+            acc,
+            ones,
+            sum_b,
+            sum_ab,
+            e_bar,
+            w_dot,
+            e_dot,
+        };
+        self.sijrs_values(along, &mut room)?;
+        gpu.stream().zero(&mut room.acc)?;
+        gpu.stream().zero(&mut room.e_bar)?;
         let mut b0 = 0;
         while b0 < nc {
             let b1 = (b0 + step).min(nc);
-            let nb = b1 - b0;
-            let len = nb * nv * nc * nv;
+            let len = (b1 - b0) * nv * nc * nv;
             let k = dispatch("a slab", len)?;
-            let mut g = part_mut(&mut slab_buf, 0, len);
-            slab(
-                gpu,
-                counts,
-                self.blocks,
-                ExtBlock::Sijrs,
-                b0..b1,
-                &mut g,
-                &mut part_mut(&mut gp, 0, 0),
-            )?;
-            // The forward's θ and θ / D, sc.rs's Sijrs.
-            let laid = Block::whole(&[nc, nb, nv, nv]);
-            let from = Block::whole(&[nb, nv, nc, nv]).permuted(&[2, 0, 1, 3]);
-            let mut gpl = part_mut(&mut gp, 0, len);
-            permute(gpu, 1.0, (&g, &from), 0.0, (&mut gpl, &laid))?;
-            let gpr = part(&gpl, 0, len);
-            permute(gpu, 2.0, (&gpr, &laid), 0.0, (&mut g, &laid))?;
-            let swapped = laid.permuted(&[0, 1, 3, 2]);
-            permute(gpu, -1.0, (&gpr, &swapped), 1.0, (&mut g, &laid))?;
-            let mut norm = part_mut(&mut acc, 0, 1);
-            gpu.gemm(OP_N, OP_N, 1, 1, k, 1.0, &gpr, 1, &g, k, 1.0, &mut norm, 1)?;
-            let eps_vir = part(&w, b0 * nv * nv, nb * nv * nv);
-            let eps_occ = part(&eps, 0, nc);
-            divide_t1(gpu, &eps_occ, &eps_vir, &mut g)?;
-            let mut energy = part_mut(&mut acc, 1, 1);
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                1,
-                1,
-                k,
-                1.0,
-                &gpr,
-                1,
-                &g,
-                k,
-                1.0,
-                &mut energy,
-                1,
-            )?;
+            let at = SijrsSlab { b0, b1, len, k };
+            self.sijrs_forward(&at, &mut room)?;
             // Every bar below is the weight's multiple, so at a weight of
             // zero (QD at a coupling's W^PQ, tr W^PQ = R_P · R_Q = 0) the
             // batch adds nothing past its norm and energy. Walked, its 1 × 1
@@ -260,150 +246,16 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
                 b0 = b1;
                 continue;
             }
-            let mut bar = part_mut(&mut prod, 0, len);
-            let back = laid.permuted(&[1, 2, 0, 3]);
-            let raw = Block::whole(&[nb, nv, nc, nv]);
             if along.is_some() {
-                // Ḋ θ / D = ε̇_j θ / D − ẇ[i, a, b] θ / D, laid [j][i][a][b]:
-                // ẇ's slab over every j, then the two scales.
-                let r = nb * nv * nv;
-                let (nc32, r32) = (dispatch("n_core", nc)?, dispatch("a slab's row", r)?);
-                let row = part(&w_dot, b0 * nv * nv, r);
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    r32,
-                    nc32,
-                    1,
-                    1.0,
-                    &row,
-                    r32,
-                    &part(&ones, 0, nc),
-                    1,
-                    0.0,
-                    &mut bar,
-                    r32,
-                )?;
-                let (td, gd) = (part(&bar, 0, len), part(&g, 0, len));
-                gpu.gemm_strided_batched(
-                    OP_N, OP_N, 1, 1, 1, -1.0, &gd, 1, 1, &td, 1, 1, 0.0, &mut gpl, 1, 1, k,
-                )?;
-                let stride = i64::from(r32);
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_N,
-                    r32,
-                    1,
-                    1,
-                    1.0,
-                    &gd,
-                    r32,
-                    stride,
-                    &part(&e_dot, 0, nc),
-                    1,
-                    1,
-                    1.0,
-                    &mut gpl,
-                    r32,
-                    stride,
-                    nc32,
-                )?;
-                // The bar's tangent −2 Ḋ θ / D², onto Λ.
-                divide_t1(gpu, &eps_occ, &eps_vir, &mut gpl)?;
-                permute(
-                    gpu,
-                    -2.0 * unit,
-                    (&part(&gpl, 0, len), &back),
-                    0.0,
-                    (&mut bar, &raw),
-                )?;
-                slab_adjoint(
-                    gpu,
-                    counts,
-                    self.blocks,
-                    ExtBlock::Sijrs,
-                    b0..b1,
-                    &bar,
-                    &mut lambdas[0],
-                    &mut part_mut(&mut sum_ab, 0, 0),
-                )?;
-                // P's tangent −2 g ⊙ Ḋ θ / D³, g built again and laid.
-                divide_t1(gpu, &eps_occ, &eps_vir, &mut gpl)?;
-                slab(
-                    gpu,
-                    counts,
-                    self.blocks,
-                    ExtBlock::Sijrs,
-                    b0..b1,
-                    &mut g,
-                    &mut part_mut(&mut bar, 0, 0),
-                )?;
-                permute(gpu, 1.0, (&part(&g, 0, len), &from), 0.0, (&mut bar, &laid))?;
-                gpu.gemm_strided_batched(
-                    OP_N,
-                    OP_N,
-                    1,
-                    1,
-                    1,
-                    -2.0 * unit,
-                    &part(&bar, 0, len),
-                    1,
-                    1,
-                    &part(&gpl, 0, len),
-                    1,
-                    1,
-                    0.0,
-                    &mut g,
-                    1,
-                    1,
-                    k,
-                )?;
-                onto_energies(
-                    gpu,
-                    (nc, nv),
-                    (b0, nb),
-                    &part(&g, 0, len),
-                    &part(&ones, 0, run),
-                    (&mut sum_b, &mut sum_ab),
-                    &mut e_bar,
-                )?;
+                self.sijrs_along_bar(&at, unit, &mut lambdas[0], &mut room)?;
+                self.sijrs_along_energies(&at, unit, &mut room)?;
             } else {
-                // ḡ[i, a, j, b] = 2 τ[j, i, a, b], onto each seed's Λ.
-                for (&weight, lambda) in weights.iter().zip(lambdas.iter_mut()) {
-                    if weight == 0.0 {
-                        continue;
-                    }
-                    permute(gpu, 2.0 * weight, (&g, &back), 0.0, (&mut bar, &raw))?;
-                    slab_adjoint(
-                        gpu,
-                        counts,
-                        self.blocks,
-                        ExtBlock::Sijrs,
-                        b0..b1,
-                        &bar,
-                        lambda,
-                        &mut part_mut(&mut sum_ab, 0, 0),
-                    )?;
-                }
-                // P = g ⊙ θ / D², laid [j][i][a][b].
-                divide_t1(gpu, &eps_occ, &eps_vir, &mut g)?;
-                gpu.gemm_strided_batched(
-                    OP_N, OP_N, 1, 1, 1, unit, &gpr, 1, 1, &g, 1, 1, 0.0, &mut bar, 1, 1, k,
-                )?;
-                onto_energies(
-                    gpu,
-                    (nc, nv),
-                    (b0, nb),
-                    &part(&bar, 0, len),
-                    &part(&ones, 0, run),
-                    (&mut sum_b, &mut sum_ab),
-                    &mut e_bar,
-                )?;
+                self.sijrs_bars(&at, weights, unit, lambdas, &mut room)?;
             }
             b0 = b1;
         }
-        let sums = self.read(&part(&acc, 0, 2))?;
-        let e = self.read(&part(&e_bar, 0, nc + nv))?;
+        let sums = self.read(&part(&room.acc, 0, 2))?;
+        let e = self.read(&part(&room.e_bar, 0, nc + nv))?;
         for (bars, &weight) in bars.iter_mut().zip(weights) {
             let scale = if one { 1.0 } else { weight };
             for (to, v) in bars.e_core.iter_mut().zip(&e[..nc]) {
@@ -418,6 +270,296 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
             energy: sums[1],
             amplitudes: Vec::new(),
         })
+    }
+
+    /// The Sijrs walk's host values up into `room`: ε_a + ε_b − ε_i, the
+    /// core's orbital energies and the ones, and with `along` the
+    /// direction's ε̇_a + ε̇_b − ε̇_i and ε̇_j.
+    #[track_caller]
+    fn sijrs_values(
+        &mut self,
+        along: Option<(&[f64], &[f64])>,
+        room: &mut SijrsRoom<'_>,
+    ) -> Status {
+        let nc = self.counts.core;
+        let (e_core, e_virt) = (self.inputs.e_core, self.inputs.e_virt);
+        let values = e_core.iter().flat_map(|&ei| {
+            e_virt
+                .iter()
+                .flat_map(move |&ea| e_virt.iter().map(move |&eb| ea + eb - ei))
+        });
+        self.put(&mut room.w, values)?;
+        self.put(&mut room.eps, e_core.iter().copied())?;
+        self.put(&mut room.ones, std::iter::repeat(1.0))?;
+        if let Some((core_dot, virt_dot)) = along {
+            // ẇ = ε̇_a + ε̇_b − ε̇_i, laid as w, and ε̇_j: Ḋ = ε̇_j − ẇ.
+            let values = core_dot.iter().flat_map(|&ei| {
+                virt_dot
+                    .iter()
+                    .flat_map(move |&ea| virt_dot.iter().map(move |&eb| ea + eb - ei))
+            });
+            self.put(&mut room.w_dot, values)?;
+            self.put(
+                &mut part_mut(&mut room.e_dot, 0, nc),
+                core_dot.iter().copied(),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// One slab's forward: g laid `[j][i][a][b]`, θ and θ / D, and its
+    /// norm and energy summed onto `room.acc`.
+    #[track_caller]
+    fn sijrs_forward(&self, at: &SijrsSlab, room: &mut SijrsRoom<'_>) -> Status {
+        let (gpu, counts) = (self.gpu, self.counts);
+        let (nc, nv) = (counts.core, counts.virt);
+        let SijrsSlab { b0, b1, len, k } = *at;
+        let nb = b1 - b0;
+        let mut g = part_mut(&mut room.slab_buf, 0, len);
+        slab(
+            gpu,
+            counts,
+            self.blocks,
+            ExtBlock::Sijrs,
+            b0..b1,
+            &mut g,
+            &mut part_mut(&mut room.gp, 0, 0),
+        )?;
+        // The forward's θ and θ / D, sc.rs's Sijrs.
+        let laid = Block::whole(&[nc, nb, nv, nv]);
+        let from = Block::whole(&[nb, nv, nc, nv]).permuted(&[2, 0, 1, 3]);
+        let mut gpl = part_mut(&mut room.gp, 0, len);
+        permute(gpu, 1.0, (&g, &from), 0.0, (&mut gpl, &laid))?;
+        let gpr = part(&gpl, 0, len);
+        permute(gpu, 2.0, (&gpr, &laid), 0.0, (&mut g, &laid))?;
+        let swapped = laid.permuted(&[0, 1, 3, 2]);
+        permute(gpu, -1.0, (&gpr, &swapped), 1.0, (&mut g, &laid))?;
+        let mut norm = part_mut(&mut room.acc, 0, 1);
+        gpu.gemm(OP_N, OP_N, 1, 1, k, 1.0, &gpr, 1, &g, k, 1.0, &mut norm, 1)?;
+        let eps_vir = part(&room.w, b0 * nv * nv, nb * nv * nv);
+        let eps_occ = part(&room.eps, 0, nc);
+        divide_t1(gpu, &eps_occ, &eps_vir, &mut g)?;
+        let mut energy = part_mut(&mut room.acc, 1, 1);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            1,
+            1,
+            k,
+            1.0,
+            &gpr,
+            1,
+            &g,
+            k,
+            1.0,
+            &mut energy,
+            1,
+        )?;
+        Ok(())
+    }
+
+    /// One slab's bars: ḡ = 2 θ / D onto each seed's Λ at its weight, a
+    /// weight of zero's none, then `g ⊙ θ / D²` at `unit` summed onto the
+    /// orbital energies.
+    #[track_caller]
+    fn sijrs_bars<L: LambdaTarget>(
+        &self,
+        at: &SijrsSlab,
+        weights: &[f64],
+        unit: f64,
+        lambdas: &mut [L],
+        room: &mut SijrsRoom<'_>,
+    ) -> Status {
+        let (gpu, counts) = (self.gpu, self.counts);
+        let (nc, nv) = (counts.core, counts.virt);
+        let SijrsSlab { b0, b1, len, k } = *at;
+        let nb = b1 - b0;
+        let run = room.ones.len();
+        let mut g = part_mut(&mut room.slab_buf, 0, len);
+        let gpr = part(&room.gp, 0, len);
+        let eps_vir = part(&room.w, b0 * nv * nv, nb * nv * nv);
+        let eps_occ = part(&room.eps, 0, nc);
+        let mut bar = part_mut(&mut room.prod, 0, len);
+        let back = Block::whole(&[nc, nb, nv, nv]).permuted(&[1, 2, 0, 3]);
+        let raw = Block::whole(&[nb, nv, nc, nv]);
+        // ḡ[i, a, j, b] = 2 τ[j, i, a, b], onto each seed's Λ.
+        for (&weight, lambda) in weights.iter().zip(lambdas.iter_mut()) {
+            if weight == 0.0 {
+                continue;
+            }
+            permute(gpu, 2.0 * weight, (&g, &back), 0.0, (&mut bar, &raw))?;
+            slab_adjoint(
+                gpu,
+                counts,
+                self.blocks,
+                ExtBlock::Sijrs,
+                b0..b1,
+                &bar,
+                lambda,
+                &mut part_mut(&mut room.sum_ab, 0, 0),
+            )?;
+        }
+        // P = g ⊙ θ / D², laid [j][i][a][b].
+        divide_t1(gpu, &eps_occ, &eps_vir, &mut g)?;
+        gpu.gemm_strided_batched(
+            OP_N, OP_N, 1, 1, 1, unit, &gpr, 1, 1, &g, 1, 1, 0.0, &mut bar, 1, 1, k,
+        )?;
+        onto_energies(
+            gpu,
+            (nc, nv),
+            (b0, nb),
+            &part(&bar, 0, len),
+            &part(&room.ones, 0, run),
+            (&mut room.sum_b, &mut room.sum_ab),
+            &mut room.e_bar,
+        )?;
+        Ok(())
+    }
+
+    /// One slab's bar's tangent along the orbital energies: Ḋ θ / D from
+    /// the forward's θ / D, then `−2 Ḋ θ / D²` at `unit` onto `lambda`.
+    #[track_caller]
+    fn sijrs_along_bar<L: LambdaTarget>(
+        &self,
+        at: &SijrsSlab,
+        unit: f64,
+        lambda: &mut L,
+        room: &mut SijrsRoom<'_>,
+    ) -> Status {
+        let (gpu, counts) = (self.gpu, self.counts);
+        let (nc, nv) = (counts.core, counts.virt);
+        let SijrsSlab { b0, b1, len, k } = *at;
+        let nb = b1 - b0;
+        let g = part(&room.slab_buf, 0, len);
+        let mut gpl = part_mut(&mut room.gp, 0, len);
+        let eps_vir = part(&room.w, b0 * nv * nv, nb * nv * nv);
+        let eps_occ = part(&room.eps, 0, nc);
+        let mut bar = part_mut(&mut room.prod, 0, len);
+        let back = Block::whole(&[nc, nb, nv, nv]).permuted(&[1, 2, 0, 3]);
+        let raw = Block::whole(&[nb, nv, nc, nv]);
+        // Ḋ θ / D = ε̇_j θ / D − ẇ[i, a, b] θ / D, laid [j][i][a][b]:
+        // ẇ's slab over every j, then the two scales.
+        let r = nb * nv * nv;
+        let (nc32, r32) = (dispatch("n_core", nc)?, dispatch("a slab's row", r)?);
+        let row = part(&room.w_dot, b0 * nv * nv, r);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            r32,
+            nc32,
+            1,
+            1.0,
+            &row,
+            r32,
+            &part(&room.ones, 0, nc),
+            1,
+            0.0,
+            &mut bar,
+            r32,
+        )?;
+        let (td, gd) = (part(&bar, 0, len), part(&g, 0, len));
+        gpu.gemm_strided_batched(
+            OP_N, OP_N, 1, 1, 1, -1.0, &gd, 1, 1, &td, 1, 1, 0.0, &mut gpl, 1, 1, k,
+        )?;
+        let stride = i64::from(r32);
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            r32,
+            1,
+            1,
+            1.0,
+            &gd,
+            r32,
+            stride,
+            &part(&room.e_dot, 0, nc),
+            1,
+            1,
+            1.0,
+            &mut gpl,
+            r32,
+            stride,
+            nc32,
+        )?;
+        // The bar's tangent −2 Ḋ θ / D², onto Λ.
+        divide_t1(gpu, &eps_occ, &eps_vir, &mut gpl)?;
+        permute(
+            gpu,
+            -2.0 * unit,
+            (&part(&gpl, 0, len), &back),
+            0.0,
+            (&mut bar, &raw),
+        )?;
+        slab_adjoint(
+            gpu,
+            counts,
+            self.blocks,
+            ExtBlock::Sijrs,
+            b0..b1,
+            &bar,
+            lambda,
+            &mut part_mut(&mut room.sum_ab, 0, 0),
+        )?;
+        Ok(())
+    }
+
+    /// One slab's orbital-energy sums' tangent: `−2 g ⊙ Ḋ θ / D³` at
+    /// `unit`, g built again and laid, summed onto the orbital energies.
+    #[track_caller]
+    fn sijrs_along_energies(&self, at: &SijrsSlab, unit: f64, room: &mut SijrsRoom<'_>) -> Status {
+        let (gpu, counts) = (self.gpu, self.counts);
+        let (nc, nv) = (counts.core, counts.virt);
+        let SijrsSlab { b0, b1, len, k } = *at;
+        let nb = b1 - b0;
+        let run = room.ones.len();
+        let mut g = part_mut(&mut room.slab_buf, 0, len);
+        let mut gpl = part_mut(&mut room.gp, 0, len);
+        let eps_vir = part(&room.w, b0 * nv * nv, nb * nv * nv);
+        let eps_occ = part(&room.eps, 0, nc);
+        let mut bar = part_mut(&mut room.prod, 0, len);
+        let laid = Block::whole(&[nc, nb, nv, nv]);
+        let from = Block::whole(&[nb, nv, nc, nv]).permuted(&[2, 0, 1, 3]);
+        // P's tangent −2 g ⊙ Ḋ θ / D³, g built again and laid.
+        divide_t1(gpu, &eps_occ, &eps_vir, &mut gpl)?;
+        slab(
+            gpu,
+            counts,
+            self.blocks,
+            ExtBlock::Sijrs,
+            b0..b1,
+            &mut g,
+            &mut part_mut(&mut bar, 0, 0),
+        )?;
+        permute(gpu, 1.0, (&part(&g, 0, len), &from), 0.0, (&mut bar, &laid))?;
+        gpu.gemm_strided_batched(
+            OP_N,
+            OP_N,
+            1,
+            1,
+            1,
+            -2.0 * unit,
+            &part(&bar, 0, len),
+            1,
+            1,
+            &part(&gpl, 0, len),
+            1,
+            1,
+            0.0,
+            &mut g,
+            1,
+            1,
+            k,
+        )?;
+        onto_energies(
+            gpu,
+            (nc, nv),
+            (b0, nb),
+            &part(&g, 0, len),
+            &part(&room.ones, 0, run),
+            (&mut room.sum_b, &mut room.sum_ab),
+            &mut room.e_bar,
+        )?;
+        Ok(())
     }
 
     /// Any class but Sijrs backwards from `seeds`, all of one kind: its
