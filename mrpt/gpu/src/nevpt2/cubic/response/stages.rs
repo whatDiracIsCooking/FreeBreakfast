@@ -26,10 +26,9 @@ use fb_mcscf::zvector::BlockSpans;
 use fb_mcscf::{derivative, third_derivative};
 
 use super::calls::{At, PcEnds, hessian_product};
-use super::cartesian::PartTenants;
-use super::parts::{Inputs as PartInputs, parts};
+use super::parts::{Inputs as PartInputs, Tenants as PartTenants, parts};
 use super::spans::PartSpans;
-use super::{GPU0, Host, Inputs, Pc, Spans, WEIGHTS, accumulate, up};
+use super::{GPU0, Host, Inputs, Pc, Spans, WEIGHTS, accumulate, cartesian, up};
 use crate::nevpt2::cubic::one_root;
 use crate::nevpt2::cubic_response::n_share::{NShare, n_share};
 use crate::nevpt2::cubic_response::solve::{Responses, solve};
@@ -250,7 +249,7 @@ pub(super) struct Kept<'l> {
     h: DeviceScratch<'l, f64>,
     b: DeviceScratch<'l, f64>,
     c: DeviceScratch<'l, f64>,
-    pt: PartTenants<'l>,
+    pt: cartesian::PartTenants<'l>,
 }
 
 /// What stage 3 leaves: Z's share, b^A, and the Lagrangian's (Z, z) at the
@@ -617,7 +616,7 @@ impl<'l> Line<'_, 'l, '_> {
     /// product's raw asymmetry and ‖(Z, z)‖.
     pub(super) fn parts(
         &self,
-        ends: Ends<'_, '_, 'l, '_, '_>,
+        mut ends: Ends<'_, '_, 'l, '_, '_>,
         carried: Carried<'l>,
         shared: Shared<'l>,
         solved: &Solved<'_>,
@@ -635,22 +634,8 @@ impl<'l> Line<'_, 'l, '_> {
         } = self.e;
         let ([_, _, _, kappa, kappa_nr], rows, _) = i.kept;
         let vector = i.root.0;
-        let Ends {
-            held,
-            relaxed,
-            mut end,
-            mut work,
-            mut pc,
-            host_work,
-            host,
-        } = ends;
         let Carried { integrals, kept } = carried;
-        let Kept {
-            mut sigma,
-            zc,
-            mut pt,
-            ..
-        } = kept;
+        let Kept { sigma, zc, pt, .. } = kept;
         let inputs = PartInputs {
             f: i.f,
             manager: i.manager,
@@ -672,15 +657,14 @@ impl<'l> Line<'_, 'l, '_> {
             x_n: i.lagrangian.2,
             cp: (&i.cp.0[..x * count], &i.cp.1[..x * dim]),
             pairs: &self.pairs,
+            solved: (solved.zc, solved.z),
         };
-        parts(
-            &inputs,
-            held,
-            (&mut pt, body, self.scratch),
-            (relaxed, &mut sigma),
-            (&mut end, shared.multipliers, &mut work),
-            ((solved.zc, solved.z), into, (host, host_work)),
-            pc.as_mut(),
-        )
+        let tenants = PartTenants {
+            pt,
+            sigma,
+            io: shared.multipliers,
+            body,
+        };
+        parts(self, &inputs, tenants, &mut ends, into)
     }
 }
