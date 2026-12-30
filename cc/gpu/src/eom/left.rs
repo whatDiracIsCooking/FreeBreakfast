@@ -422,23 +422,50 @@ pub fn solve(
     Ok(iterations)
 }
 
-/// `L_j·R_k` over every element, the pairing (`docs/eom_ccsd.md`, "The
-/// decisions"), of root j's left vector and root k's right one, each a
-/// root's `o v` singles and `len2` doubles.
-fn pairing(
-    (ov, len2): (usize, usize),
-    (r1, r2): (&[f64], &[f64]),
-    (l1, l2): (&[f64], &[f64]),
-    (j, k): (usize, usize),
-) -> f64 {
-    let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).fold(0.0, |s, (a, b)| s + a * b);
-    dot(&l1[j * ov..][..ov], &r1[k * ov..][..ov])
-        + dot(&l2[j * len2..][..len2], &r2[k * len2..][..len2])
+/// Every root's right and left vectors, a root's `ov` singles and `len2`
+/// doubles each.
+struct Vectors<'a> {
+    /// A root's singles, `o v`.
+    ov: usize,
+    /// A root's doubles, `o² v²`.
+    len2: usize,
+    /// The right singles.
+    r1: &'a [f64],
+    /// The right doubles.
+    r2: &'a [f64],
+    /// The left singles.
+    l1: &'a [f64],
+    /// The left doubles.
+    l2: &'a [f64],
 }
 
-/// Root `dst`'s slice of `x`, `len` doubles a root, less `f` times root
-/// `src`'s, `dst ≠ src`.
-fn subtract(x: &mut [f64], len: usize, (dst, src): (usize, usize), f: f64) {
+impl Vectors<'_> {
+    /// `L_j·R_k` over every element, the pairing (`docs/eom_ccsd.md`, "The
+    /// decisions"), of root `j`'s left vector and root `k`'s right one.
+    fn pairing(&self, j: usize, k: usize) -> f64 {
+        let (ov, len2) = (self.ov, self.len2);
+        let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).fold(0.0, |s, (a, b)| s + a * b);
+        dot(&self.l1[j * ov..][..ov], &self.r1[k * ov..][..ov])
+            + dot(&self.l2[j * len2..][..len2], &self.r2[k * len2..][..len2])
+    }
+}
+
+/// One step of a group's elimination: `f` times root `src` taken from root
+/// `dst`, `dst ≠ src`.
+#[derive(Clone, Copy)]
+struct Step {
+    /// The root written.
+    dst: usize,
+    /// The root read.
+    src: usize,
+    /// The multiple of `src` subtracted.
+    f: f64,
+}
+
+/// Root `step.dst`'s slice of `x`, `len` doubles a root, less `step.f`
+/// times root `step.src`'s.
+fn subtract(x: &mut [f64], len: usize, step: Step) {
+    let Step { dst, src, f } = step;
     let (lo, hi) = x.split_at_mut(dst.max(src) * len);
     let (to, from) = if dst < src {
         (&mut lo[dst * len..][..len], &hi[..len])
@@ -509,9 +536,17 @@ pub fn biorthonormalize(
         }
         // The group's pairings into its block of `overlaps`, which the
         // elimination reduces to U in place.
+        let group = Vectors {
+            ov,
+            len2,
+            r1,
+            r2,
+            l1: &*l1,
+            l2: &*l2,
+        };
         for j in first..end {
             for k in first..end {
-                overlaps[at(j, k)] = pairing((ov, len2), (r1, r2), (l1, l2), (j, k));
+                overlaps[at(j, k)] = group.pairing(j, k);
             }
         }
         for p in first..end {
@@ -528,15 +563,20 @@ pub fn biorthonormalize(
                 for q in p..end {
                     overlaps[at(r, q)] -= f * overlaps[at(p, q)];
                 }
-                subtract(l1, ov, (r, p), f);
-                subtract(l2, len2, (r, p), f);
+                let step = Step { dst: r, src: p, f };
+                subtract(l1, ov, step);
+                subtract(l2, len2, step);
             }
         }
         for p in (first..end).rev() {
             for q in p + 1..end {
-                let f = overlaps[at(p, q)];
-                subtract(l1, ov, (p, q), f);
-                subtract(l2, len2, (p, q), f);
+                let step = Step {
+                    dst: p,
+                    src: q,
+                    f: overlaps[at(p, q)],
+                };
+                subtract(l1, ov, step);
+                subtract(l2, len2, step);
             }
             let scale = 1.0 / overlaps[at(p, p)];
             l1[p * ov..][..ov].iter_mut().for_each(|x| *x *= scale);
@@ -544,10 +584,18 @@ pub fn biorthonormalize(
         }
         first = end;
     }
+    let all = Vectors {
+        ov,
+        len2,
+        r1,
+        r2,
+        l1: &*l1,
+        l2: &*l2,
+    };
     let mut largest = 0.0_f64;
     for j in 0..roots {
         for k in 0..roots {
-            let x = pairing((ov, len2), (r1, r2), (l1, l2), (j, k));
+            let x = all.pairing(j, k);
             overlaps[at(j, k)] = x;
             if j != k {
                 largest = largest.max(x.abs());
