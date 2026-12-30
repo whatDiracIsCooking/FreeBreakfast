@@ -328,7 +328,7 @@ pub(in crate::nevpt2) fn reverse_into<H: HostSliceMut<f64> + DerefMut<Target = [
     Ok(got.swap_remove(0).energy)
 }
 
-/// [`reverse`] over `seeds`, one walk: each seed's bars added onto its own
+/// [`reverse`] of the state `back` holds over `seeds`, one walk: each seed's bars added onto its own
 /// of `bars` and its own of the Λ targets `lambdas`, the slabs, the
 /// intermediates and the tables formed once and each seed's finish, terms
 /// and intermediates backwards taken in turn; Sijrs's slab once, its bar
@@ -337,25 +337,18 @@ pub(in crate::nevpt2) fn reverse_into<H: HostSliceMut<f64> + DerefMut<Target = [
 /// come back once for each, the same, their amplitudes empty. Its errors
 /// are [`class_energy_adjoint`]'s, and `InvalidConfig` for no seed, seeds
 /// of two kinds, or `bars` or `lambdas` not one a seed.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "class_energy_adjoint's and the seeds"
-)]
 #[track_caller]
-pub(in crate::nevpt2) fn reverse_seeds<H, L>(
-    gpu: &GpuResources,
+pub(in crate::nevpt2) fn reverse_seeds<B, H, L>(
+    back: Back<'_, '_, B, H>,
     class: Class,
-    counts: &Counts,
-    blocks: &impl BlockSource,
-    inputs: &EnergyInputs<'_>,
     batch: Batch,
     seeds: &[Seed<'_>],
     bars: &mut [EnergyBars<'_>],
     lambdas: &mut [L],
-    host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Vec<ClassEnergy>>
 where
+    B: BlockSource,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     L: LambdaTarget,
 {
@@ -364,13 +357,6 @@ where
             "nevpt2 {class:?} reverse: fixed multipliers are one seed's, `fixed`'s"
         )));
     }
-    let back = Back {
-        gpu,
-        counts,
-        blocks,
-        inputs,
-        host,
-    };
     let seeded = Seeded {
         seeds,
         amplitudes: &mut [],

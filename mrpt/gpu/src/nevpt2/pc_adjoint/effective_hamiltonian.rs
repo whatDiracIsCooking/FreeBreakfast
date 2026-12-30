@@ -686,16 +686,18 @@ impl<B: BlockSource> Seeds<'_, '_, B> {
             .map(|set| joined(&mut set[0], None))
             .collect();
         Ok(sc_adjoint::reverse_seeds(
-            self.gpu,
+            sc_adjoint::Back {
+                gpu: self.gpu,
+                counts: self.counts,
+                blocks: self.blocks,
+                inputs: &self.pairs[0],
+                host,
+            },
             Class::Sijrs,
-            self.counts,
-            self.blocks,
-            &self.pairs[0],
             self.batch,
             &traces,
             &mut on,
             &mut *onto.lambdas,
-            host,
             work,
         )
         .map_err(of_state(0))?

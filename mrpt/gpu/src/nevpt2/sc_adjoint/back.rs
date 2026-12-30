@@ -73,12 +73,12 @@ pub(super) struct Walked {
 }
 
 /// What every step of a reverse walk reads.
-pub(super) struct Back<'w, 'a, B, H> {
-    pub(super) gpu: &'w GpuResources,
-    pub(super) counts: &'w Counts,
-    pub(super) blocks: &'w B,
-    pub(super) inputs: &'w EnergyInputs<'a>,
-    pub(super) host: &'w mut Option<H>,
+pub(in crate::nevpt2) struct Back<'w, 'a, B, H> {
+    pub(in crate::nevpt2) gpu: &'w GpuResources,
+    pub(in crate::nevpt2) counts: &'w Counts,
+    pub(in crate::nevpt2) blocks: &'w B,
+    pub(in crate::nevpt2) inputs: &'w EnergyInputs<'a>,
+    pub(in crate::nevpt2) host: &'w mut Option<H>,
 }
 
 /// The Sijrs walk's tenants of its scratch, in the carve's order.

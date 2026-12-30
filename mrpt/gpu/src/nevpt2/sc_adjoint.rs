@@ -51,6 +51,7 @@ mod sweep;
 #[cfg(test)]
 pub(super) mod tests;
 
+pub(super) use back::Back;
 pub use bars::EnergyBars;
 pub use classes::{
     adjoint_scratch, class_energies_adjoint, class_energies_adjoint_scratch, class_energy_adjoint,
