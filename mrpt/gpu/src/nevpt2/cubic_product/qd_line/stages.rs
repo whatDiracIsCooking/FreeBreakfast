@@ -300,7 +300,7 @@ impl QdLine<'_> {
         )]
         let zeroed = lens
             .iter()
-            .map(|l| (vec![0.0; l[10]], vec![0.0; l[11]]))
+            .map(|l| (vec![0.0; l.e_core], vec![0.0; l.e_virt]))
             .collect();
         *host2 = zeroed;
         let empty = {
@@ -332,7 +332,7 @@ impl QdLine<'_> {
                 &mut *e.host,
                 &mut e.work_d,
             )?;
-            let runs: Vec<usize> = lens.iter().flat_map(|l| l[..10].to_vec()).collect();
+            let runs: Vec<usize> = lens.iter().flat_map(|l| l.fields).collect();
             let mut hosts = host2.iter_mut();
             fb_mcscf::cut(
                 part_mut(&mut c.e2, 0, bars_len),

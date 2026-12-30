@@ -419,7 +419,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Ends<'_, '_, H> {
 /// field lengths, and Ē's, Ė's and Ë's orbital energies' bars.
 #[derive(Default)]
 struct KeptHosts {
-    lens: Vec<[usize; 12]>,
+    lens: Vec<SetLens>,
     host0: EnergyHost,
     host1: EnergyHost,
     host2: EnergyHost,
@@ -470,6 +470,15 @@ fn fields<'s>(b: &'s EnergyBars<'_>) -> [&'s PartMut<'s, f64>; 10] {
     ]
 }
 
+/// One kept set's lengths: its ten device fields', in [`EnergyBars`]'
+/// order, and its orbital energies' bars', ε_core's and ε_virt's.
+#[derive(Clone, Copy)]
+struct SetLens {
+    fields: [usize; 10],
+    e_core: usize,
+    e_virt: usize,
+}
+
 /// Each kept set's orbital energies' bars, ε_core's and ε_virt's.
 type EnergyHost = Vec<(Vec<f64>, Vec<f64>)>;
 
@@ -484,7 +493,7 @@ fn keep_sets(
     sets: &[EnergyBars<'_>],
     store: &mut PartMut<'_, f64>,
     host: &mut EnergyHost,
-) -> Result<Vec<[usize; 12]>> {
+) -> Result<Vec<SetLens>> {
     host.clear();
     let mut at = 0;
     #[expect(
@@ -493,9 +502,9 @@ fn keep_sets(
     )]
     let mut lens = Vec::with_capacity(sets.len());
     for set in sets {
-        let mut len = [0; 12];
+        let mut fields_len = [0; 10];
         for (k, from) in fields(set).into_iter().enumerate() {
-            len[k] = from.len();
+            fields_len[k] = from.len();
             if at + from.len() > store.len() {
                 return Err(Error::config(format!(
                     "{QD_WHO}: the walk's bars are past the {} doubles held for them",
@@ -510,9 +519,12 @@ fn keep_sets(
             }
             at += from.len();
         }
-        (len[10], len[11]) = (set.e_core.len(), set.e_virt.len());
         host.push((set.e_core.to_vec(), set.e_virt.to_vec()));
-        lens.push(len);
+        lens.push(SetLens {
+            fields: fields_len,
+            e_core: set.e_core.len(),
+            e_virt: set.e_virt.len(),
+        });
     }
     Ok(lens)
 }
