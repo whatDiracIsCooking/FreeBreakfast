@@ -413,13 +413,13 @@ fn stretched_f2s_higher_solution_is_unstable() {
 /// `max_iterations` (63 iterations on the GH200 from the block of four at
 /// a subspace of 24; its next roots are a band within 0.9 mEh that
 /// converged in none of 100 when three were asked for) and the solution
-/// is stable. A slow case
-/// (`docs/testing.md`, "Slow cases"): about 15 s on the GH200. Needs a
-/// GPU.
+/// is stable. A heavy case (`docs/testing.md`, "Heavy cases"): over the
+/// bar on the gfx1200, and a guard on a default with no number held
+/// against a reference, so the weekly's run of it is enough. Needs a GPU.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gly10s_check_converges_at_the_defaults() {
-    if fb_core::testing::fast_tests() {
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
         return;
     }
     let _card = common::hold_the_card();

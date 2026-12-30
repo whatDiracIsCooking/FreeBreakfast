@@ -12,6 +12,9 @@
 //! - **The slow cases**: `docs/testing.md`, "Slow cases", lists every
 //!   function that calls `fast_tests()` and no other name, and only a
 //!   function named `fast_tests` reads `FREE_BREAKFAST_FAST_TESTS`.
+//! - **The heavy cases**: `docs/testing.md`, "Heavy cases", lists every
+//!   function that calls `heavy_tests()` and no other name, and only a
+//!   function named `heavy_tests` reads `FREE_BREAKFAST_HEAVY_TESTS`.
 //! - **What links the library**: `docs/build.md`, "Build and test", sorts every
 //!   member into two lists, by whether its graph reaches a package that
 //!   declares `links` (`wwr-sys`, a kernel `-sys` crate) never or always; a
@@ -240,16 +243,23 @@ fn enclosing_fn<'c>(items: &[FnItem<'c>], at: usize) -> Option<&'c str> {
     items.iter().rev().find(|f| f.at < at).map(|f| f.name)
 }
 
-/// The slow cases of `sources`: each function that calls `fast_tests()`,
-/// as `path::name`; and each place outside a function named `fast_tests`
-/// that reads the switch.
-fn slow_cases(sources: &[(String, String)]) -> (BTreeSet<(String, String)>, Vec<String>) {
+/// The cases of `sources` behind the switch a function named `reader`
+/// reads, `FREE_BREAKFAST_` and that name in capitals: each function that
+/// calls `reader()`, as `path::name`; and each place outside a function
+/// named `reader` that reads the switch.
+fn cases_behind(
+    sources: &[(String, String)],
+    reader: &str,
+) -> (BTreeSet<(String, String)>, Vec<String>) {
+    let call = format!("{reader}()");
+    let variable = format!("FREE_BREAKFAST_{}", reader.to_uppercase());
+    let quoted = format!("\"{variable}\"");
     let mut cases = BTreeSet::new();
     let mut stray = Vec::new();
     for (path, text) in sources {
         let code = code_only(text);
         let items = fn_items(&code);
-        for (at, _) in code.match_indices("fast_tests()") {
+        for (at, _) in code.match_indices(&call) {
             if at > 0 && is_ident(code.as_bytes()[at - 1]) || code[..at].ends_with("fn ") {
                 continue;
             }
@@ -258,16 +268,29 @@ fn slow_cases(sources: &[(String, String)]) -> (BTreeSet<(String, String)>, Vec<
             }
         }
         let literal = without_comments(text);
-        for (at, _) in literal.match_indices("\"FREE_BREAKFAST_FAST_TESTS\"") {
-            if enclosing_fn(&items, at) != Some("fast_tests") {
+        for (at, _) in literal.match_indices(&quoted) {
+            if enclosing_fn(&items, at) != Some(reader) {
                 let line = text[..at].lines().count();
                 stray.push(format!(
-                    "{path}:{line}: reads FREE_BREAKFAST_FAST_TESTS outside `fast_tests`"
+                    "{path}:{line}: reads {variable} outside `{reader}`"
                 ));
             }
         }
     }
     (cases, stray)
+}
+
+/// The slow cases of `sources`: each function that calls `fast_tests()`,
+/// as `path::name`; and each place outside a function named `fast_tests`
+/// that reads the switch.
+fn slow_cases(sources: &[(String, String)]) -> (BTreeSet<(String, String)>, Vec<String>) {
+    cases_behind(sources, "fast_tests")
+}
+
+/// The heavy cases of `sources`, as [`slow_cases`]: each function that
+/// calls `heavy_tests()`, and each stray read of its switch.
+fn heavy_cases(sources: &[(String, String)]) -> (BTreeSet<(String, String)>, Vec<String>) {
+    cases_behind(sources, "heavy_tests")
 }
 
 /// The slow cases "Slow cases" lists: in each item of its list, one a
@@ -287,25 +310,46 @@ fn listed_slow_cases(slow: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Each way the slow cases of the tree and those `slow` lists disagree: a
-/// case the section does not list, and a listed name no case carries.
-fn check_slow_cases(cases: &BTreeSet<(String, String)>, slow: &str) -> Vec<String> {
-    let listed = listed_slow_cases(slow);
+/// Each way `cases`, the functions of the tree that call `reader()`, and
+/// those the list of testing.md's section `heading` (`list`) names
+/// disagree: a case the section does not list, and a listed name no case
+/// carries.
+fn check_listed(
+    cases: &BTreeSet<(String, String)>,
+    list: &str,
+    reader: &str,
+    heading: &str,
+) -> Vec<String> {
+    let listed = listed_slow_cases(list);
     let found: BTreeSet<&str> = cases.iter().map(|(_, name)| name.as_str()).collect();
     let mut failures = Vec::new();
     for (path, name) in cases {
         if !listed.contains(name.as_str()) {
             failures.push(format!(
-                "{path}: `{name}` calls `fast_tests()`, and testing.md, \"Slow cases\", does not list it"
+                "{path}: `{name}` calls `{reader}()`, and testing.md, \"{heading}\", does not list it"
             ));
         }
     }
     for name in listed.difference(&found) {
         failures.push(format!(
-            "testing.md, \"Slow cases\", lists `{name}`, and no function calling `fast_tests()` has that name"
+            "testing.md, \"{heading}\", lists `{name}`, and no function calling `{reader}()` has that name"
         ));
     }
     failures
+}
+
+/// Each way the slow cases of the tree and those `slow` lists disagree
+/// ([`check_listed`]).
+fn check_slow_cases(cases: &BTreeSet<(String, String)>, slow: &str) -> Vec<String> {
+    check_listed(cases, slow, "fast_tests", "Slow cases")
+}
+
+/// Each way the heavy cases of the tree and those `heavy` lists disagree
+/// ([`check_listed`]); its list is "Slow cases"' shape, a line a file,
+/// with no representatives, and the section ends with it: a backticked
+/// identifier after the last item would read as a case of its file.
+fn check_heavy_cases(cases: &BTreeSet<(String, String)>, heavy: &str) -> Vec<String> {
+    check_listed(cases, heavy, "heavy_tests", "Heavy cases")
 }
 
 #[test]
@@ -348,6 +392,60 @@ fn an_unlisted_case_or_a_listed_name_with_no_case_fails() {
     assert!(failures[0].contains("`slow` calls"), "{}", failures[0]);
     assert!(failures[1].contains("lists `gone`"), "{}", failures[1]);
     assert!(failures[2].contains("lists `quick`"), "{}", failures[2]);
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
+fn testing_names_every_heavy_case() {
+    let root = workspace_root();
+    let doc = std::fs::read_to_string(root.join("docs/testing.md")).unwrap();
+    let (cases, mut failures) = heavy_cases(&workspace_sources());
+    assert!(!cases.is_empty(), "the scan found no heavy case");
+    failures.extend(check_heavy_cases(&cases, &section(&doc, "Heavy cases")));
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn a_heavy_case_is_found_and_a_stray_read_fails() {
+    let src = "fn heavy_tests() -> bool {\n    std::env::var(\"FREE_BREAKFAST_HEAVY_TESTS\").is_ok()\n}\n\
+               // heavy_tests() in a comment\n\
+               fn heavy() {\n    if fast_tests() || !heavy_tests() {\n        return;\n    }\n}\n\
+               fn slow() {\n    if fast_tests() {\n        return;\n    }\n}\n\
+               fn sneaky() {\n    let _ = std::env::var(\"FREE_BREAKFAST_HEAVY_TESTS\");\n}\n";
+    let sources = [("t.rs".to_owned(), src.to_owned())];
+    let (cases, stray) = heavy_cases(&sources);
+    assert_eq!(
+        cases.into_iter().map(|(_, n)| n).collect::<Vec<_>>(),
+        ["heavy"]
+    );
+    assert_eq!(stray.len(), 1, "{stray:#?}");
+    assert!(stray[0].starts_with("t.rs:16:"), "{}", stray[0]);
+    // A heavy case calls `fast_tests()` too, so it is a slow case as well.
+    let (slow, _) = slow_cases(&sources);
+    assert_eq!(
+        slow.into_iter().map(|(_, n)| n).collect::<Vec<_>>(),
+        ["heavy", "slow"]
+    );
+}
+
+#[test]
+fn an_unlisted_heavy_case_or_a_listed_name_with_no_heavy_case_fails() {
+    let cases: BTreeSet<_> = [("t.rs".to_owned(), "heavy".to_owned())].into();
+    let listed = "every heavy case is named here: - `t.rs`: `heavy`.";
+    assert_eq!(check_heavy_cases(&cases, listed), [] as [String; 0]);
+    let failures = check_heavy_cases(&cases, "named here: - `t.rs`: `slow`. - `u.rs`: `gone`.");
+    assert_eq!(failures.len(), 3, "{failures:#?}");
+    assert!(
+        failures[0].contains("`heavy` calls `heavy_tests()`"),
+        "{}",
+        failures[0]
+    );
+    assert!(
+        failures[1].contains("\"Heavy cases\", lists `gone`"),
+        "{}",
+        failures[1]
+    );
+    assert!(failures[2].contains("lists `slow`"), "{}", failures[2]);
 }
 
 /// How a member reaches a package that declares `links`.
