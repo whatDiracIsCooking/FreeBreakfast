@@ -33,6 +33,10 @@ metrics = _load("devtools_metrics", _METRICS_PY)
 gates = _load("devtools_test_py_for_metrics", _ROOT / "devtools" / "test.py")
 
 _SHA = "0123456789abcdef0123456789abcdef01234567"
+# Where a test's record was made, its host left to the test.
+_WHERE = metrics.Where(
+    commit=_SHA, backend="cuda", preset="default", gpu={}, toolchain={}
+)
 
 
 def _clean_env(**extra: str) -> dict[str, str]:
@@ -245,27 +249,31 @@ def _fixture_record() -> dict:
         kind="nightly",
         started="2026-11-01T03:00:00Z",
         finished="2026-11-01T04:10:00Z",
-        commit=_SHA,
-        backend="cuda",
-        preset="default",
-        gpu={
-            "name": "NVIDIA GeForce RTX 3080",
-            "driver": "580.126.20",
-            "vram_mib": 10240,
-        },
-        toolchain=metrics.toolchain(_DATA / "build", "cuda"),
+        where=metrics.Where(
+            commit=_SHA,
+            backend="cuda",
+            preset="default",
+            gpu={
+                "name": "NVIDIA GeForce RTX 3080",
+                "driver": "580.126.20",
+                "vram_mib": 10240,
+            },
+            toolchain=metrics.toolchain(_DATA / "build", "cuda"),
+            host="box",
+        ),
         cases=gates.run_cases(metrics, results),
         result="fail",
-        host="box",
-        peak_rss={"mib": 2417.3, "binary": "hessian_device"},
-        peak_device=[
-            {
-                "index": 0,
-                "name": "NVIDIA GeForce RTX 3080",
-                "peak_mib": 8822,
-                "total_mib": 10240,
-            }
-        ],
+        extras=metrics.Extras(
+            peak_rss={"mib": 2417.3, "binary": "hessian_device"},
+            peak_device=[
+                {
+                    "index": 0,
+                    "name": "NVIDIA GeForce RTX 3080",
+                    "peak_mib": 8822,
+                    "total_mib": 10240,
+                }
+            ],
+        ),
     )
 
 
@@ -340,17 +348,14 @@ def test_make_record_refuses(change: dict, why: str) -> None:
         "kind": "nightly",
         "started": "2026-11-01T03:00:00Z",
         "finished": "2026-11-01T03:01:00Z",
-        "commit": _SHA,
-        "backend": "cuda",
-        "preset": "default",
-        "gpu": {},
-        "toolchain": {},
         "cases": [],
         "result": "pass",
     }
     kw.update(change)
+    where = _WHERE._replace(commit=kw.pop("commit", _SHA))
+    extras = metrics.Extras(**{k: kw.pop(k) for k in metrics.Extras._fields if k in kw})
     with pytest.raises(metrics.MetricsError, match=why):
-        metrics.make_record(**kw)
+        metrics.make_record(**kw, where=where, extras=extras)
 
 
 # --- the slow-case bar --------------------------------------------------
@@ -569,14 +574,9 @@ def _record(started: str = "2026-11-01T03:00:00Z", result: str = "pass") -> dict
         kind="nightly",
         started=started,
         finished=started,
-        commit=_SHA,
-        backend="cuda",
-        preset="default",
-        gpu={},
-        toolchain={},
+        where=_WHERE._replace(host="box"),
         cases=[{"name": "A.B", "binary": "x", "status": "pass", "seconds": 1.0}],
         result=result,
-        host="box",
     )
 
 

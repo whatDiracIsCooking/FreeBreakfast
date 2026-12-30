@@ -208,7 +208,6 @@ max-statements = 60
 "cc/gpu/tests/data/eom_mo_store_reference.py" = ["FBT001", "FBT002"]
 "devtools/agent_metrics.py" = ["ANN201"]
 "devtools/metricspy/coverage_pages.py" = ["C901"]
-"devtools/metricspy/record.py" = ["ANN201", "PLR0913"]
 "devtools/metricspy/timing_pages.py" = ["C901", "PLR0912", "PLR0915"]
 "devtools/mutants.py" = ["ANN202", "PLR0912"]
 "devtools/nightly_stale.py" = ["ANN001"]

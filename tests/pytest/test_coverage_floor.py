@@ -299,6 +299,8 @@ class _Metrics:
     """metrics.py stood in for: a record and a coverage record taken."""
 
     MetricsError = gates.load_metrics().MetricsError
+    Where = gates.load_metrics().Where
+    Extras = gates.load_metrics().Extras
     COVERAGE_SCHEMA = 2
 
     def host_name(self, _override: str = "") -> str:
@@ -307,8 +309,9 @@ class _Metrics:
     def probe(self, *_a):
         return None, {}
 
-    def make_record(self, **kw) -> dict:
-        return {"commit": "0" * 40, "cases": [], **kw}
+    def make_record(self, *, where, extras, **kw) -> dict:
+        fields = {**where._asdict(), **extras._asdict(), **kw}
+        return {"commit": "0" * 40, "cases": [], **fields}
 
     def append(self, record: dict, *_a):
         return "a" * 40, Path("runs/2026-12.jsonl")
