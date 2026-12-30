@@ -31,29 +31,22 @@ use std::ops::{Deref, DerefMut};
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, split_at_mut,
 };
-use fb_core_gpu::scope;
 
-use super::empty::{Tuple, coupling_scores, populated_into, refusal};
-use super::multipliers::{Fixed, amplitudes_dot_into, derivative_into, guarded};
+use self::direction::{Direction, Moved, Onto};
+use super::empty::refusal;
+use super::multipliers::Fixed;
 use super::sc::{QdEmptyReport, WHO};
 #[cfg(doc)]
 use super::sc::{sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_pooled};
-use super::walk_parts::{pair_rungs_into, sijrs_at_trace, with_pair};
 use crate::class::{Batch, Class};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::pc_adjoint::Report as Lender;
 use crate::nevpt2::qd::states;
-use crate::nevpt2::qd_adjoint::off_diagonal;
-use crate::nevpt2::sc::{ClassEnergies, ClassEnergy, EnergyInputs, perturbers, walked};
-use crate::nevpt2::sc_adjoint::{
-    EnergyBars, Report, Seed, fixed_into, joined, reverse_into, transition_len,
-};
-use crate::nevpt2::sc_hvp::{
-    DEFECT, EmptyReport, LINE, Line, Rounding, line_step, partner_scores_into, rungs_into,
-    shifted_lens,
-};
+use crate::nevpt2::sc::{ClassEnergies, ClassEnergy, EnergyInputs, walked};
+use crate::nevpt2::sc_adjoint::{EnergyBars, Report, transition_len};
+use crate::nevpt2::sc_hvp::Rounding;
 
 /// A report's rows, `count` zeros each, lent from `store`.
 fn lent<R: Lender>(store: R, count: usize, eta: Option<(f64, f64)>) -> Result<Report<R::Buf>> {
@@ -215,10 +208,6 @@ fn walk_extents<D>(
 /// `store` (a `Vec` each, or a pool's slab), the diagonal elements'
 /// amplitudes kept where `keep`.
 #[expect(
-    clippy::too_many_lines,
-    reason = "the base reads, then per direction the kets, the pairs, the kets' tangents and Sijrs, in order"
-)]
-#[expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,
     reason = "the call's few n- and class-long lists of rows, and the reports' defects, one a partner"
@@ -241,15 +230,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     R: Lender + Copy,
 {
-    let Point {
-        gpu,
-        counts,
-        blocks,
-        pairs,
-        w,
-        batch,
-        frozen,
-    } = *point;
+    let (counts, pairs) = (point.counts, point.pairs);
     let Lines {
         directions,
         partners,
@@ -262,13 +243,12 @@ where
     let given: Vec<Option<EnergyInputs<'_>>> = pairs.iter().copied().map(Some).collect();
     let n = states(WHO, &given)?;
     let m = directions.len();
-    walk_extents(n, w.len(), lines, bars.len(), lambdas.len())?;
+    walk_extents(n, point.w.len(), lines, bars.len(), lambdas.len())?;
     // Each direction's report holds one defect, its partner's, when
     // partners are given.
     let slots = usize::from(!partners.is_empty());
     let (mut couplings_refused, mut kets_refused) = (Vec::new(), Vec::new());
     let act = counts.act;
-    let (n2, n4) = (act * act, act.pow(4));
     let pair_len = transition_len(act);
     if scratch.len() < pair_len {
         return Err(Error::config(format!(
@@ -277,21 +257,7 @@ where
         )));
     }
     let (pair_bars, work) = split_at_mut(scratch, pair_len);
-    let at = |i: usize, j: usize| i * n + j;
-    let finished: Vec<Class> = Class::ALL
-        .iter()
-        .copied()
-        .filter(|&c| c != Class::Sijrs && walked(c, counts))
-        .collect();
-    let sizes: Vec<usize> = finished.iter().map(|&c| perturbers(c, counts)).collect();
-    let walk = Walk {
-        point,
-        store,
-        n,
-        finished,
-        sizes,
-        lens: shifted_lens(counts),
-    };
+    let walk = Walk::new(point, store, n);
     let mut tenants = Tenants {
         host,
         pair_bars,
@@ -302,28 +268,21 @@ where
     let own = walk.own_reads(&mut bars[..n], &mut lambdas[0], &mut tenants)?;
     let norms = walk.pair_reads(&own, &mut bars[0], &mut lambdas[0], &mut tenants)?;
     let whole = walk.base_multipliers(own, norms)?;
-    let Base {
-        own,
-        norms,
-        c,
-        tau,
-        fixed: base,
-        rounding,
-    } = &whole;
-    let (finished, sizes) = (walk.finished.clone(), walk.sizes.clone());
-    let none = || walk.no_rows();
-    let weighted = |j: usize, x: usize, diagonal: &[f64], of: &[Vec<R::Buf>], out: &mut [f64]| {
-        walk.weighted(j, x, diagonal, of, out);
-    };
-    let pair_bar = |bra: usize, ket: usize, x: usize, of: &[Vec<R::Buf>], out: &mut [f64]| {
-        walk.pair_bar(bra, ket, x, of, out);
-    };
     let mut sijrs = ClassEnergy::none();
     let mut reports = Vec::with_capacity(m);
     for (u, &(dot_blocks, dot_entries)) in directions.iter().enumerate() {
-        let set = &mut bars[u * n..(u + 1) * n];
-        let lambda = &mut lambdas[u];
-        let partner = partners.get(u).copied();
+        let mut onto = Onto {
+            set: &mut bars[u * n..(u + 1) * n],
+            lambda: &mut lambdas[u],
+        };
+        let along = Direction {
+            walk: &walk,
+            base: &whole,
+            u,
+            blocks: dot_blocks,
+            entries: dot_entries,
+            partner: partners.get(u).copied(),
+        };
         let mut report = QdEmptyReport {
             coupling_defects: vec![0.0; slots],
             ..QdEmptyReport::default()
@@ -333,442 +292,34 @@ where
         // derivatives, and the empty perturbers u populates: each its ray's
         // limit (T̄, η, N^uu, H^uu), N^uu zero where it is not populated
         // (a populated one's is above zero).
-        let mut dots: Vec<Vec<Report<R::Buf>>> = Vec::new();
-        let mut steps = Vec::with_capacity(n);
-        let mut both: Vec<Option<Vec<[R::Buf; 5]>>> = Vec::with_capacity(n);
-        let mut limits: Vec<Vec<[R::Buf; 4]>> = Vec::with_capacity(n);
-        for j in 0..n {
-            let _ket = scope!("ket shifted");
-            let point = (blocks, &pairs[at(j, j)]);
-            let along = (dot_blocks, &dot_entries[at(j, j)]);
-            let step = line_step(gpu, point, along, false, tenants.host, &mut tenants.work)?;
-            let (first, rest) = set.split_at_mut(1);
-            let mut on = joined(&mut first[0], j.checked_sub(1).map(|r| &mut rest[r]));
-            let mut ket = Vec::new();
-            let mut ket_rungs: Vec<Vec<Report<R::Buf>>> = Vec::new();
-            for (x, (&class, &count)) in finished.iter().zip(&sizes).enumerate() {
-                let read = &own[j][x];
-                let mut dot = lent(store, count, read.eta.map(|_| (0.0, 0.0)))?;
-                let Some(s) = step else {
-                    ket.push(dot);
-                    continue;
-                };
-                let b = &base[j][x];
-                let mut reads = (0..2 * LINE.len())
-                    .map(|_| lent(store, count, None))
-                    .collect::<Result<Vec<_>>>()?;
-                let [mut p, mut q] = rows(store, "a rung's multipliers", count)?;
-                rungs_into(
-                    gpu,
-                    class,
-                    counts,
-                    point,
-                    &[(along, 1.0)],
-                    (batch, s),
-                    Some((&b.p, &b.q, b.eta)),
-                    (&mut reads, (&mut p, &mut q)),
-                    &mut on,
-                    (&mut *lambda, frozen),
-                    tenants.host,
-                    &mut tenants.work,
-                )?;
-                derivative_into(class, read, &reads, s, &mut dot)?;
-                ket.push(dot);
-                ket_rungs.push(reads);
-            }
-            let mut rays: Vec<[R::Buf; 4]> = sizes
-                .iter()
-                .map(|&count| rows(store, "a ray's limit", count))
-                .collect::<Result<_>>()?;
-            let mut got = EmptyReport::default();
-            let mut scored = None;
-            let mut defects = vec![0.0_f64; slots];
-            if let Some(s) = step {
-                let lines: Vec<(Class, Line<&[f64]>)> = (finished.iter().zip(&own[j]))
-                    .zip(&ket_rungs)
-                    .map(|((&class, read), rungs)| {
-                        let rungs = rungs.iter().map(view).collect();
-                        (
-                            class,
-                            Line {
-                                base: view(read),
-                                rungs,
-                                step: s,
-                            },
-                        )
-                    })
-                    .collect();
-                let mut seconds: Vec<[R::Buf; 2]> = Vec::with_capacity(lines.len());
-                for (_, line) in &lines {
-                    let [mut nn, mut hh] = rows(store, "a second table", line.base.norm.len())?;
-                    line.second_into((&mut nn, &mut hh));
-                    seconds.push([nn, hh]);
-                }
-                got = populated_into(&own[j], &seconds, s, &finished, &mut rays);
-                // The partner's score on the tuples both populate, and the
-                // mean η there in the ray's limit.
-                if let Some((v_blocks, v_entries)) = partner.filter(|_| got.population > 0.0) {
-                    let n_u: Vec<&[f64]> = seconds.iter().map(|[nn, _]| &nn[..]).collect();
-                    let h_u: Vec<&[f64]> = seconds.iter().map(|[_, hh]| &hh[..]).collect();
-                    let mut tables: Vec<[R::Buf; 4]> = sizes
-                        .iter()
-                        .map(|&count| rows(store, "a partner's second table", count))
-                        .collect::<Result<_>>()?;
-                    let mut scores: Vec<[R::Buf; 5]> = sizes
-                        .iter()
-                        .map(|&count| rows(store, "a partner's score", count))
-                        .collect::<Result<_>>()?;
-                    let most = sizes.iter().copied().max().unwrap_or(0);
-                    let mut rung = (0..2 * LINE.len())
-                        .map(|_| lent(store, most, None))
-                        .collect::<Result<Vec<_>>>()?;
-                    let moved = partner_scores_into(
-                        gpu,
-                        counts,
-                        point,
-                        (along, (v_blocks, &v_entries[at(j, j)])),
-                        batch,
-                        (&lines, &n_u, &h_u, got.scale),
-                        (&mut tables, &mut scores, &mut rung),
-                        &mut on,
-                        (&mut *lambda, frozen),
-                        tenants.host,
-                        &mut tenants.work,
-                    )?;
-                    if moved {
-                        scored = Some(scores);
-                    }
-                }
-            }
-            for (((&class, read), ray), scores) in finished
-                .iter()
-                .zip(&own[j])
-                .zip(&mut rays)
-                .zip(scored.iter().flatten())
-            {
-                let [flag, rho, weighted_rho, eta, _] = scores;
-                let [tbar, ray_eta, nuu, _] = ray;
-                for t in 0..read.norm.len() {
-                    if nuu[t] == 0.0 || flag[t] == 0.0 {
-                        continue;
-                    }
-                    defects[0] = defects[0].max(weighted_rho[t]);
-                    if weighted_rho[t] > DEFECT {
-                        kets_refused.push(format!(
-                            "state {j}, {class:?} perturber {t}, direction {u} and its partner: \
-                             rho_tau {:.3e}, weighted {:.3e}",
-                            rho[t], weighted_rho[t]
-                        ));
-                    }
-                    ray_eta[t] = eta[t];
-                    tbar[t] = -1.0 / (read.delta[t] + eta[t]);
-                }
-            }
-            report.kets.push(EmptyReport {
-                defects,
-                rounding: rounding[j],
-                ..got
-            });
-            both.push(scored);
-            steps.push(step);
-            limits.push(rays);
-            dots.push(ket);
-        }
+        let kets = along.kets_shifted(&mut onto, &mut tenants, &mut report, &mut kets_refused)?;
         // The amplitudes the fixed-multiplier term takes along u: c, and
         // T̄ on each perturber u populates.
-        let mut c_ray: Vec<Vec<R::Buf>> = Vec::with_capacity(n);
-        let mut c_dot: Vec<Vec<R::Buf>> = Vec::with_capacity(n);
-        for j in 0..n {
-            let (mut ray_row, mut dot_row) = (Vec::new(), Vec::new());
-            for (x, &count) in sizes.iter().enumerate() {
-                let [tbar, _, nuu, _] = &limits[j][x];
-                let mut row = store.lend("an amplitude row along u", count)?;
-                for (t, o) in row.iter_mut().enumerate() {
-                    *o = if nuu[t] == 0.0 { c[j][x][t] } else { tbar[t] };
-                }
-                ray_row.push(row);
-                let mut row = store.lend("an amplitude tangent", count)?;
-                amplitudes_dot_into(&own[j][x], &dots[j][x], &mut row);
-                dot_row.push(row);
-            }
-            c_ray.push(ray_row);
-            c_dot.push(dot_row);
-        }
+        let rays = along.amplitudes(&kets)?;
 
         // Each ordered pair's shifted norm passes at its base B (T̄ on the
         // perturbers u populates), and one at Ḃ; its transition bars'
-        // tangent handed over, and its T second tables kept.
-        let mut norm_dots = none();
-        let mut norm_seconds = none();
-        // And, where its bra or ket has a tuple u and the partner both
-        // populate, its six shifted norm passes along the partner: Ṫ_v.
-        let mut partner_dots = none();
-        let scored = |j: usize| {
-            both[j]
-                .iter()
-                .flatten()
-                .any(|[flag, ..]| flag.iter().any(|&f| f != 0.0))
+        // tangent handed over, and its T second tables kept. And, where its
+        // bra or ket has a tuple u and the partner both populate, its six
+        // shifted norm passes along the partner: Ṫ_v.
+        let found = along.pairs_shifted(&kets, &rays, &mut onto, &mut tenants, &mut transition)?;
+        let moved = Moved {
+            kets: &kets,
+            rays: &rays,
+            found: &found,
         };
-        for (bra, ket) in off_diagonal(n) {
-            let _pair = scope!("pair shifted");
-            let entry = &pairs[at(bra, ket)];
-            if let Some((v_blocks, v_entries)) = partner.filter(|_| scored(bra) || scored(ket)) {
-                let along = (v_blocks, &v_entries[at(bra, ket)]);
-                let step = line_step(
-                    gpu,
-                    (blocks, entry),
-                    along,
-                    false,
-                    tenants.host,
-                    &mut tenants.work,
-                )?;
-                partner_dots[at(bra, ket)] =
-                    with_pair(&mut set[0], &mut tenants.pair_bars, act, |on| {
-                        let mut out = Vec::new();
-                        for (&class, &count) in finished.iter().zip(&sizes) {
-                            let mut t_dot = store.lend("a transition tangent", count)?;
-                            if let Some(s) = step {
-                                let mut read = store.lend("a rung's transition norms", count)?;
-                                pair_rungs_into(
-                                    gpu,
-                                    (class, counts, batch, &walk.lens),
-                                    (blocks, entry),
-                                    (along, s),
-                                    &[],
-                                    (&mut t_dot, None),
-                                    (&mut read, &mut []),
-                                    on,
-                                    (&mut *lambda, frozen),
-                                    tenants.host,
-                                    &mut tenants.work,
-                                )?;
-                            }
-                            out.push(t_dot);
-                        }
-                        Ok(out)
-                    })?;
-            }
-            gpu.stream().zero(&mut tenants.pair_bars)?;
-            let along = (dot_blocks, &dot_entries[at(bra, ket)]);
-            let step = line_step(
-                gpu,
-                (blocks, entry),
-                along,
-                false,
-                tenants.host,
-                &mut tenants.work,
-            )?;
-            let got = with_pair(&mut set[0], &mut tenants.pair_bars, act, |on| {
-                let (mut dots_out, mut seconds_out) = (Vec::new(), Vec::new());
-                for (x, (&class, &count)) in finished.iter().zip(&sizes).enumerate() {
-                    let mut t_dot = store.lend("a transition tangent", count)?;
-                    let mut t_uu = store.lend("a transition second table", count)?;
-                    if let Some(s) = step {
-                        let mut bar = store.lend("a transition's multipliers", count)?;
-                        pair_bar(bra, ket, x, &c_ray, &mut bar);
-                        let [mut read, mut scaled] =
-                            rows(store, "a rung's transition norms", count)?;
-                        pair_rungs_into(
-                            gpu,
-                            (class, counts, batch, &walk.lens),
-                            (blocks, entry),
-                            (along, s),
-                            &bar,
-                            (&mut t_dot, Some((&norms[at(bra, ket)][x], &mut t_uu))),
-                            (&mut read, &mut scaled),
-                            on,
-                            (&mut *lambda, frozen),
-                            tenants.host,
-                            &mut tenants.work,
-                        )?;
-                    }
-                    let mut bar_dot = store.lend("a transition's multipliers' tangent", count)?;
-                    pair_bar(bra, ket, x, &c_dot, &mut bar_dot);
-                    reverse_into(
-                        gpu,
-                        class,
-                        counts,
-                        blocks,
-                        (entry, &mut []),
-                        batch,
-                        Seed::Transition(&bar_dot),
-                        on,
-                        (&mut *lambda, frozen),
-                        tenants.host,
-                        &mut tenants.work,
-                    )?;
-                    dots_out.push(t_dot);
-                    seconds_out.push(t_uu);
-                }
-                Ok((dots_out, seconds_out))
-            })?;
-            (norm_dots[at(bra, ket)], norm_seconds[at(bra, ket)]) = got;
-            transition(
-                u,
-                bra,
-                ket,
-                [
-                    part(&tenants.pair_bars, 0, n2),
-                    part(&tenants.pair_bars, n2, n4),
-                    part(&tenants.pair_bars, n2 + n4, pair_len - n2 - n4),
-                ],
-            )?;
-        }
 
         // The coupling defects: per ket with a tuple both populate and per
         // bra, ρ_τ by the tuple's share of the coupling's first order.
-        for j in (0..n).filter(|&j| scored(j)) {
-            for i in (0..n).filter(|&i| i != j) {
-                let tuples = || {
-                    let (own, both) = (&own, &both);
-                    let (norm_dots, partner_dots) = (&norm_dots, &partner_dots);
-                    finished.iter().enumerate().flat_map(move |(x, &class)| {
-                        let read = &own[j][x];
-                        let scores = both[j].as_ref().map(|s| &s[x]);
-                        (0..read.norm.len()).filter_map(move |t| {
-                            let score = scores.filter(|s| s[0][t] != 0.0);
-                            let eta = match (read.eta, score) {
-                                (Some((xy, s)), _) => xy / s,
-                                (None, _) if !guarded(read, t) => read.h[t] / read.norm[t],
-                                (None, Some(score)) => score[3][t],
-                                (None, None) => return None,
-                            };
-                            let dot = |of: &[Vec<R::Buf>]| -> f64 {
-                                let get = |p: usize| of[p].get(x).map_or(0.0, |d| d[t]);
-                                0.5 * (get(at(i, j)) + get(at(j, i)))
-                            };
-                            let tuple = Tuple {
-                                t_u: dot(norm_dots),
-                                t_v: dot(partner_dots),
-                                gap: read.delta[t] + eta,
-                                rho: score.map(|s| s[1][t]),
-                            };
-                            Some((class, t, tuple))
-                        })
-                    })
-                };
-                let weights = coupling_scores(tuples().map(|(_, _, tuple)| tuple));
-                for ((class, t, tuple), weighted) in tuples().zip(weights) {
-                    report.coupling_defects[0] = report.coupling_defects[0].max(weighted);
-                    if weighted > DEFECT {
-                        couplings_refused.push(format!(
-                            "coupling ({i}, {j}), {class:?} tuple {t}, direction {u} and its \
-                             partner: rho_tau {:.3e}, weighted {weighted:.3e}",
-                            tuple.rho.unwrap_or(0.0)
-                        ));
-                    }
-                }
-            }
-        }
+        along.coupling_defects(&moved, &mut report, &mut couplings_refused);
 
-        // Each ket's own pass at the multipliers' tangent.
-        for j in 0..n {
-            let _ket = scope!("ket tangent");
-            let (first, rest) = set.split_at_mut(1);
-            let mut on = joined(&mut first[0], j.checked_sub(1).map(|r| &mut rest[r]));
-            for (x, (&class, &count)) in finished.iter().zip(&sizes).enumerate() {
-                let mut tau_dot = store.lend("τ̇", count)?;
-                weighted(j, x, &dots[j][x].norm, &norm_dots, &mut tau_dot);
-                let t = Fixed::tangent(
-                    (&own[j][x], &dots[j][x]),
-                    (&c[j][x], &c_dot[j][x]),
-                    (&tau[j][x], &tau_dot),
-                    w[at(j, j)],
-                    rows(store, "a multiplier tangent", count)?,
-                );
-                let seed = Seed::Fixed {
-                    p: &t.p,
-                    q: &t.q,
-                    r: &t.r,
-                    eta: t.eta,
-                    one: None,
-                };
-                let mut unread = lent(store, count, None)?;
-                fixed_into(
-                    gpu,
-                    class,
-                    counts,
-                    blocks,
-                    (
-                        &pairs[at(j, j)],
-                        [
-                            &mut unread.norm[..],
-                            &mut unread.h[..],
-                            &mut unread.delta[..],
-                        ],
-                    ),
-                    batch,
-                    seed,
-                    &mut on,
-                    (&mut *lambda, frozen),
-                    tenants.host,
-                    &mut tenants.work,
-                )?;
-            }
-            // The ray's limit on ket j's own tables, in six more shifted
-            // passes along u at its multipliers alone.
-            let Some(s) = steps[j] else { continue };
-            let _ray = scope!("ket ray");
-            let point = (blocks, &pairs[at(j, j)]);
-            let along = (dot_blocks, &dot_entries[at(j, j)]);
-            for (x, (&class, &count)) in finished.iter().zip(&sizes).enumerate() {
-                let [tbar, ray_eta, nuu, huu] = &limits[j][x];
-                if nuu.iter().all(|&v| v == 0.0) {
-                    continue;
-                }
-                let read = &own[j][x];
-                let [mut p, mut q] = rows(store, "a ray's multipliers", count)?;
-                for t in (0..count).filter(|&t| nuu[t] != 0.0) {
-                    let delta = read.delta[t];
-                    let tbar2 = tbar[t] * tbar[t];
-                    p[t] = w[at(j, j)] * (2.0 * tbar[t] + delta * tbar2);
-                    q[t] = w[at(j, j)] * tbar2;
-                    for i in (0..n).filter(|&i| i != j && guarded(&own[i][x], t)) {
-                        let wij = w[at(i, j)];
-                        let t_uu =
-                            0.5 * (norm_seconds[at(i, j)][x][t] + norm_seconds[at(j, i)][x][t]);
-                        let rho = t_uu / nuu[t];
-                        p[t] -= wij * rho * ray_eta[t] * tbar2;
-                        q[t] += wij * rho * tbar2;
-                        report.coupling_k6 +=
-                            wij * (tbar[t] * t_uu + rho * tbar2 * (huu[t] - ray_eta[t] * nuu[t]));
-                    }
-                }
-                let mut reads = (0..2 * LINE.len())
-                    .map(|_| lent(store, count, None))
-                    .collect::<Result<Vec<_>>>()?;
-                let [mut sp, mut sq] = rows(store, "a rung's multipliers", count)?;
-                rungs_into(
-                    gpu,
-                    class,
-                    counts,
-                    point,
-                    &[(along, 1.0)],
-                    (batch, s),
-                    Some((&p, &q, (0.0, 0.0))),
-                    (&mut reads, (&mut sp, &mut sq)),
-                    &mut on,
-                    (&mut *lambda, frozen),
-                    tenants.host,
-                    &mut tenants.work,
-                )?;
-            }
-        }
+        // Each ket's own pass at the multipliers' tangent, then the ray's
+        // limit on its own tables.
+        along.kets_tangent(&moved, &mut onto, &mut tenants, &mut report)?;
 
         // Sijrs at tr W.
         if walked(Class::Sijrs, counts) {
-            let trace: f64 = (0..n).map(|j| w[at(j, j)]).sum();
-            sijrs = sijrs_at_trace(
-                gpu,
-                counts,
-                (blocks, &pairs[0]),
-                (dot_blocks, &dot_entries[0]),
-                (batch, trace),
-                &mut joined(&mut set[0], None),
-                (&mut *lambda, frozen),
-                tenants.host,
-                &mut tenants.work,
-            )?;
+            sijrs = along.sijrs(&mut onto, &mut tenants)?;
         }
         reports.push(report);
     }
@@ -781,3 +332,4 @@ where
 }
 
 mod base;
+mod direction;

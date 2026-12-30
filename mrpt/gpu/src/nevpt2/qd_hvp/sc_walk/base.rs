@@ -7,7 +7,7 @@ use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSliceMut};
 use fb_core_gpu::scope;
 
-use super::{Base, Tenants, Walk, lent, rows};
+use super::{Base, Point, Tenants, Walk, lent, rows};
 use crate::class::Class;
 use crate::nevpt2::pc_adjoint::Report as Lender;
 use crate::nevpt2::qd::eight;
@@ -15,11 +15,31 @@ use crate::nevpt2::qd_adjoint::off_diagonal;
 use crate::nevpt2::qd_hvp::multipliers::{Fixed, amplitudes_into};
 use crate::nevpt2::qd_hvp::sc::WHO;
 use crate::nevpt2::qd_hvp::walk_parts::{ZERO, with_pair};
-use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
+use crate::nevpt2::sc::{ClassEnergies, ClassEnergy, perturbers, walked};
 use crate::nevpt2::sc_adjoint::{EnergyBars, Report, Seed, fixed_into, joined, reverse_into};
-use crate::nevpt2::sc_hvp::Rounding;
+use crate::nevpt2::sc_hvp::{Rounding, shifted_lens};
 
-impl<S: DeviceSlice<f64>, R: Lender + Copy> Walk<'_, S, R> {
+impl<'a, S: DeviceSlice<f64>, R: Lender + Copy> Walk<'a, S, R> {
+    /// The walk of `point`'s `n` states, its rows lent from `store`: the
+    /// classes walked but Sijrs, their perturbers and the shifted lengths.
+    pub(super) fn new(point: &'a Point<'a, S>, store: R, n: usize) -> Self {
+        let counts = point.counts;
+        let finished: Vec<Class> = Class::ALL
+            .iter()
+            .copied()
+            .filter(|&c| c != Class::Sijrs && walked(c, counts))
+            .collect();
+        let sizes: Vec<usize> = finished.iter().map(|&c| perturbers(c, counts)).collect();
+        Walk {
+            point,
+            store,
+            n,
+            finished,
+            sizes,
+            lens: shifted_lens(counts),
+        }
+    }
+
     /// The pair (i, j)'s place in an n × n row-major list.
     pub(super) fn at(&self, i: usize, j: usize) -> usize {
         i * self.n + j
