@@ -831,7 +831,7 @@ impl Tenants<'_> {
                 OP_N,
                 OP_N,
                 mi,
-                mi * nxi,
+                as_i32(m * nx)?,
                 mi,
                 1.0,
                 &x_sym,

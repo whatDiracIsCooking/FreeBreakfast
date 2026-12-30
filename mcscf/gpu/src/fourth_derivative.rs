@@ -79,7 +79,7 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 use crate::exy::occupied_rdms;
 use crate::orbital_pairs::Pairs;
 use crate::third_derivative::Rotations;
-use crate::{OP_N, OP_T, as_i32, home};
+use crate::{OP_N, OP_T, as_i32, as_i64, home};
 
 /// The GPU everything past the manager's transform runs on.
 const GPU0: usize = 0;
@@ -305,24 +305,24 @@ impl<'a, 't> FourthDerivative<'a, 't> {
 
         // The extents the BLAS takes, each within `new`'s contracts' i32.
         let (mi, oi, qi) = (as_i32(m)?, as_i32(o)?, as_i32(q)?);
-        let qooi = qi * oi * oi;
+        let qooi = as_i32(q * o * o)?;
         // L a_j over a_j's occupied columns, `(Q, p, j)` at
         // `Q + n_aux (p + n_mo j)`.
         for (aj, rj) in a.iter().zip(right.iter_mut()) {
             gpu.gemm(
                 OP_N,
                 OP_N,
-                qi * mi,
+                as_i32(q * m)?,
                 oi,
                 mi,
                 1.0,
                 &*l,
-                qi * mi,
+                as_i32(q * m)?,
                 *aj,
                 mi,
                 0.0,
                 rj,
-                qi * mi,
+                as_i32(q * m)?,
             )?;
         }
         // M_ij = a_iᵀ (L a_j) over the occupied pair, `(Q, p, q)` at
@@ -338,18 +338,18 @@ impl<'a, 't> FourthDerivative<'a, 't> {
                     1.0,
                     rj,
                     qi,
-                    i64::from(qi * mi),
+                    as_i64(q * m)?,
                     ai,
                     mi,
                     0,
                     0.0,
                     into,
                     qi,
-                    i64::from(qi * oi),
+                    as_i64(q * o)?,
                     oi,
                 )
             };
-        let ooi = oi * oi;
+        let ooi = as_i32(o * o)?;
         for (split, [i, j, k, ll]) in SPLITS.into_iter().enumerate() {
             pair(a[i], &right[j], m_ij)?;
             pair(a[k], &right[ll], m_kl)?;
@@ -886,12 +886,12 @@ impl<'a, 't> ParameterDerivative<'a, 't> {
                         OP_N,
                         1,
                         1,
-                        oi * oi,
+                        as_i32(o * o)?,
                         scale,
                         &*w1,
-                        oi * oi,
+                        as_i32(o * o)?,
                         &*d_occ,
-                        oi * oi,
+                        as_i32(o * o)?,
                         1.0,
                         e1,
                         1,
