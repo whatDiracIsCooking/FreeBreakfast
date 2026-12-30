@@ -1,0 +1,544 @@
+//! Runs the single-state Lagrangian's steps on the tenants: E_corr
+//! backwards, z^c, Φ, the right-hand sides, the Z-vector and the gate.
+//!
+//! [`Tenants::lagrangian`] runs, on gpu0, one code path for SC and PC, the
+//! class walk the caller's (SC's
+//! [`class_energies_adjoint`](crate::nevpt2::sc_adjoint::class_energies_adjoint), or
+//! PC's through [`crate::nevpt2::pc_adjoint`]):
+//!
+//! 1. **E_corr backwards**, [`sc_adjoint`](crate::nevpt2::adjoint::sc_adjoint) over the walk: h̄, Λ and y, raw,
+//!    and ε.
+//! 2. **A^corr**, [`orbital_source`] over E_corr's h̄ and Λ, and **z^c**,
+//!    [`zc::multipliers`] of A^corr and ε.
+//! 3. **Φ = ⟨z^c, f⟩ backwards**, [`zc::adjoint_batched`] at the root's weight 1,
+//!    added onto E_corr's h̄, Λ and y: corr + Φ field by field.
+//! 4. **X and A of E_corr + Φ**, [`orbital_source`] over the sums.
+//! 5. **The right-hand sides** in the energy's rows: over the packed pairs
+//!    `b_o = g + pack(A)`, g the CASSCF's own orbital gradient (below its
+//!    convergence, kept), and the root's CI rows `b_c = Q (y + y^c)`,
+//!    `Q = 1 − c cᵀ`; no rotation rows at one root.
+//! 6. **The Z-vector**, [`BlockTenants::solve`](fb_mcscf::zvector::BlockTenants::solve) at one column on the
+//!    caller's H̃ ([`RelaxedHessian`]), to `[casscf] response_tolerance`;
+//!    its unreduced residual held to that tolerance. (Z, z) come back in
+//!    the solve's coordinates, z unweighted in PySCF's `gen_g_hop`'s,
+//!    which is what `fb_mcscf::gradient`'s Lagrangian takes.
+//!
+//! 7. **The gate** ([`Tenants::gate`]): X^L's antisymmetric part block by
+//!    block, refused past 1e-8 (the module's "The symmetry gate").
+//!
+//! The caller's h̄, Λ and X are left the sums' (the extra MO adjoint of the
+//! derivative pass, `docs/nevpt2_gradient.md`, "The derivative pass"); A and
+//! y + y^c stay in the tenants ([`Tenants::a`], [`Tenants::y`]).
+
+use contracts::debug_requires;
+use fb_basis::BasisSet;
+use fb_ci::rdm::Parity;
+use fb_ci::strings::DeviceStringSet;
+use fb_core::eq;
+use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::budget::PinnedScratch;
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::turn_read;
+use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_mcscf::home;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mcscf::zvector::Lambda;
+
+use super::gate::{Over, Source, refuse};
+use super::{GPU0, Lagrangian, Tenants, log_zvector, not_streamed, on_the_host};
+use crate::integrals::{Streamed, StreamedBars};
+use crate::nevpt2::adjoint::{
+    BMo, BPieces, BRead, Built, LambdaAt, LambdaMo, WalkOnto, orbital_source, other_target,
+    reverse, sc_adjoint_streamed,
+};
+use crate::nevpt2::sc::ClassEnergies;
+use crate::nevpt2::sc_adjoint::EnergyBars;
+use crate::nevpt2::zc;
+
+impl<'a> Tenants<'a> {
+    /// The single-state Lagrangian (the module's steps) at the orbitals `c`
+    /// (`n_ao × n_mo` column-major), the core Hamiltonian `h_ao` (`n_ao²`),
+    /// `h_mo` = Cᵀ h C (`n_mo²`), all on gpu0, and `b_mo`, B over every
+    /// orbital in `[p][q][Q]` ([`BMo`]: whole on gpu0, or on its host end,
+    /// which the builders and z^c read a batch at a time), and the root
+    /// `vector`, unit, in the full layout over `strings`, with the class
+    /// walk `walk` ([`sc_adjoint`](crate::nevpt2::adjoint::sc_adjoint)'s, handed gpu0 first). `relaxed` is H̃
+    /// at one root of weight 1, `gradient` the CASSCF's orbital gradient
+    /// and `diagonal` H's diagonal, each over the packed pairs on the host;
+    /// `tolerance` is `[casscf] response_tolerance`. The sums' h̄, Λ and X
+    /// go into `h_bar` (`n_mo²`), `lambda` (`n_aux n_mo²`, B's layout) and
+    /// `x` (`n_mo²`, column-major), A and y + y^c into the tenants; z^c
+    /// into `inactive` (`n_mo²` column-major, symmetric, on the core–core and the
+    /// virtual–virtual pairs), and the multipliers, the solve's λ_o and λ_c,
+    /// into `z_o` over the packed pairs and `z_c` in the root's full layout,
+    /// unweighted in `gen_g_hop`'s coordinates. The
+    /// manager is the one B was transformed from, made at a least holding
+    /// `EriManager::lambda_least(dims, (n_mo, n_mo))` and the gate's
+    /// ([`Self::gate`]). The gate's residues come back in [`Lagrangian`].
+    ///
+    /// # Errors
+    /// [`sc_adjoint`](crate::nevpt2::adjoint::sc_adjoint)'s, the walk's, [`orbital_source`]'s,
+    /// [`zc::multipliers`]' (`Numerical` for a near-degenerate inactive
+    /// pair A resolves), [`zc::adjoint_batched`]'s and [`BlockTenants::solve`]'s;
+    /// `Numerical` for a Z-vector whose unreduced residual is past
+    /// `tolerance`; [`Self::gate`]'s, `Numerical` naming the block past
+    /// 1e-8; a read's, a pack's or an enqueue's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took the host
+    /// end with it; [`sc_adjoint`](crate::nevpt2::adjoint::sc_adjoint)'s, [`orbital_source`]'s,
+    /// [`BlockTenants::solve`]'s and [`Self::gate`]'s.
+    #[debug_requires(
+        eq!(c.len(), dims.n_ao * self.f.n_mo())
+            && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+        "C is n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
+    )]
+    #[debug_requires(eq!(vector.len(), self.dim), "the root is the CI dimension long")]
+    #[debug_requires(eq!(self.roots, 1), "the tenants are laid out for one root")]
+    #[debug_requires(
+        eq!(relaxed.weights.len(), 1) && relaxed.weights[0] == 1.0,
+        "H̃ is one root's, at weight 1"
+    )]
+    #[debug_requires(
+        eq!(gradient.len(), self.count) && eq!(diagonal.len(), self.count),
+        "g and diag(H) are over the packed pairs"
+    )]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[debug_requires(
+        eq!(h_bar.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(lambda.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo())
+            && eq!(x.len(), self.f.n_mo() * self.f.n_mo()),
+        "h̄ and X are n_mo², Λ n_aux n_mo²"
+    )]
+    #[debug_requires(
+        eq!(inactive.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(z_o.len(), self.count)
+            && eq!(z_c.len(), self.dim),
+        "z^c is n_mo², Z over the pairs and z the CI dimension"
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, the walk, the solve and the sums"
+    )]
+    #[track_caller]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the contract asks the literal weight 1.0 of a single root"
+    )]
+    pub fn lagrangian<'b>(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, h_ao, h_mo, b_mo): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            impl Into<BMo<'b>> + Copy,
+        ),
+        (strings, (vector, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
+        walk: impl FnOnce(
+            &GpuResources,
+            &Built<'_>,
+            &mut EnergyBars<'_>,
+            (&mut PartMut<'_, f64>, usize),
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<ClassEnergies>,
+        (relaxed, gradient, diagonal, tolerance): (
+            &mut RelaxedHessian<'_, '_>,
+            &[f64],
+            &[f64],
+            f64,
+        ),
+        (h_bar, lambda, x): (
+            &mut impl DeviceSliceMut<f64>,
+            &mut impl DeviceSliceMut<f64>,
+            &mut impl DeviceSliceMut<f64>,
+        ),
+        (inactive, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
+    ) -> Result<Lagrangian> {
+        let len = lambda.len();
+        self.single(
+            manager,
+            (dims, basis),
+            held,
+            (c, h_ao, h_mo, BRead::Lent(b_mo.into())),
+            (strings, (vector, parity)),
+            |gpu, built, _, bars, onto, host, scratch| match onto {
+                WalkOnto::Whole(lambda, frozen) => {
+                    walk(gpu, built, bars, (lambda, frozen), host, scratch)
+                }
+                WalkOnto::Bars(_) | WalkOnto::Streamed(_) => Err(other_target()),
+            },
+            (relaxed, gradient, diagonal, tolerance),
+            (h_bar, LambdaAt::Device(part_mut(lambda, 0, len)), x),
+            (inactive, z_o, z_c),
+        )
+    }
+
+    /// [`Self::lagrangian`] with Λ on the host, never whole on gpu0, and
+    /// B_cv, B_vc and B_cc never there either (`docs/nevpt2_gradient.md`,
+    /// "What it holds"), over the streamed tenants ([`Spans::streamed`]'s):
+    /// E_corr backwards by [`sc_adjoint_streamed`] over B's pinned host end
+    /// and its resident pieces (`b`, a [`BPieces`]), the walk handed the [`Streamed`] source
+    /// it reads the blocks through and the [`StreamedBars`] target, Λ
+    /// into `lambda` (`n_aux n_mo²` on the host, B's layout) a run of its
+    /// rows at a time; z^c's Λ^Φ added onto it a batch of aux rows at a
+    /// time, each batch of B copied from B whole or the host end
+    /// ([`zc::adjoint_batched`]); and [`orbital_source`] reading it a batch of columns at a time
+    /// where it lies. Everything else is [`Self::lagrangian`]'s.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for tenants not the streamed layout or B whole on
+    /// gpu0; [`Self::lagrangian`]'s, [`sc_adjoint_streamed`]'s in place of
+    /// [`sc_adjoint`](crate::nevpt2::adjoint::sc_adjoint)'s.
+    ///
+    /// # Panics
+    /// [`Self::lagrangian`]'s.
+    #[debug_requires(
+        eq!(c.len(), dims.n_ao * self.f.n_mo())
+            && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
+            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
+        "C is n_ao × n_mo, h_AO n_ao² and h n_mo²"
+    )]
+    #[debug_requires(eq!(vector.len(), self.dim), "the root is the CI dimension long")]
+    #[debug_requires(eq!(self.roots, 1), "the tenants are laid out for one root")]
+    #[debug_requires(
+        eq!(relaxed.weights.len(), 1) && relaxed.weights[0] == 1.0,
+        "H̃ is one root's, at weight 1"
+    )]
+    #[debug_requires(
+        eq!(gradient.len(), self.count) && eq!(diagonal.len(), self.count),
+        "g and diag(H) are over the packed pairs"
+    )]
+    #[debug_requires(tolerance > 0.0, "a positive tolerance")]
+    #[debug_requires(
+        eq!(h_bar.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(lambda.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo())
+            && eq!(x.len(), self.f.n_mo() * self.f.n_mo()),
+        "h̄ and X are n_mo², Λ n_aux n_mo²"
+    )]
+    #[debug_requires(
+        eq!(inactive.len(), self.f.n_mo() * self.f.n_mo())
+            && eq!(z_o.len(), self.count)
+            && eq!(z_c.len(), self.dim),
+        "z^c is n_mo², Z over the pairs and z the CI dimension"
+    )]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, the walk, the solve and the sums"
+    )]
+    #[track_caller]
+    #[expect(
+        clippy::float_cmp,
+        reason = "the contract asks the literal weight 1.0 of a single root"
+    )]
+    pub fn lagrangian_rows<'r, 'b>(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, h_ao, h_mo, b): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            impl Into<BPieces<'r, 'b, PinnedScratch<'a, f64>>>,
+        ),
+        (strings, (vector, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
+        walk: impl FnOnce(
+            &GpuResources,
+            &Built<'_>,
+            &Streamed<'_, PinnedScratch<'a, f64>>,
+            &mut EnergyBars<'_>,
+            &mut StreamedBars<'_, PinnedScratch<'a, f64>>,
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<ClassEnergies>,
+        (relaxed, gradient, diagonal, tolerance): (
+            &mut RelaxedHessian<'_, '_>,
+            &[f64],
+            &[f64],
+            f64,
+        ),
+        (h_bar, mut lambda, x): (
+            &mut impl DeviceSliceMut<f64>,
+            impl LambdaMo,
+            &mut impl DeviceSliceMut<f64>,
+        ),
+        (inactive, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
+    ) -> Result<Lagrangian>
+    where
+        'a: 'r,
+    {
+        if self.stage.is_none() {
+            return Err(not_streamed());
+        }
+        self.single(
+            manager,
+            (dims, basis),
+            held,
+            (c, h_ao, h_mo, BRead::Owned(b.into())),
+            (strings, (vector, parity)),
+            |gpu, built, source, bars, onto, host, scratch| match (onto, source) {
+                (WalkOnto::Streamed(target), Some(source)) => {
+                    walk(gpu, built, source, bars, target, host, scratch)
+                }
+                _ => Err(other_target()),
+            },
+            (relaxed, gradient, diagonal, tolerance),
+            (h_bar, lambda.at(), x),
+            (inactive, z_o, z_c),
+        )
+    }
+
+    /// [`Self::lagrangian`]'s and [`Self::lagrangian_rows`]' body.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the manager's call, the point, the walk, the solve and the sums"
+    )]
+    #[expect(clippy::too_many_lines, reason = "the module's steps, in order")]
+    #[track_caller]
+    fn single(
+        &mut self,
+        manager: &EriManager,
+        (dims, basis): (&EriDims, &BasisSet),
+        held: &mut Held<'_>,
+        (c, h_ao, h_mo, mut b): (
+            Part<'_, f64>,
+            Part<'_, f64>,
+            Part<'_, f64>,
+            BRead<'_, '_, PinnedScratch<'a, f64>>,
+        ),
+        (strings, (vector, parity)): (
+            (&DeviceStringSet, &DeviceStringSet),
+            (Part<'_, f64>, Parity),
+        ),
+        walk: impl FnOnce(
+            &GpuResources,
+            &Built<'_>,
+            Option<&Streamed<'_, PinnedScratch<'a, f64>>>,
+            &mut EnergyBars<'_>,
+            WalkOnto<'_, '_, PinnedScratch<'a, f64>>,
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<ClassEnergies>,
+        (relaxed, gradient, diagonal, tolerance): (
+            &mut RelaxedHessian<'_, '_>,
+            &[f64],
+            &[f64],
+            f64,
+        ),
+        (h_bar, mut lambda, x): (
+            &mut impl DeviceSliceMut<f64>,
+            LambdaAt<'_>,
+            &mut impl DeviceSliceMut<f64>,
+        ),
+        (inactive, z_o, z_c): (&mut [f64], &mut [f64], &mut [f64]),
+    ) -> Result<Lagrangian> {
+        let f = self.f;
+        let (m, nc) = (f.n_mo(), f.frozen + f.counts.core);
+        let (mm, dim, count) = (m * m, self.dim, self.count);
+
+        // 1. E_corr backwards: h̄, Λ and y, its builders over the arrays.
+        self.forward = None;
+        let (energies, epsilon) = {
+            let gpu: &GpuResources = held.gpu(GPU0);
+            match self.stage.as_mut() {
+                None => reverse(
+                    gpu,
+                    &f,
+                    (
+                        h_mo,
+                        match &b {
+                            BRead::Lent(b_mo) => *b_mo,
+                            BRead::Owned(_) => return Err(on_the_host()),
+                        },
+                    ),
+                    strings,
+                    (&vector, parity),
+                    |built, bars, onto, host, scratch| {
+                        walk(gpu, built, None, bars, onto, host, scratch)
+                    },
+                    (&mut self.arrays, &mut self.bars),
+                    (h_bar, lambda.reborrow(), &mut part_mut(&mut self.y, 0, dim)),
+                    &mut self.host,
+                    &mut self.scratch,
+                )?,
+                Some(stage) => {
+                    let (BRead::Owned(b), LambdaAt::Rows(at)) = (b.reborrow(), lambda.reborrow())
+                    else {
+                        return Err(on_the_host());
+                    };
+                    let slots = stage.slots.len();
+                    sc_adjoint_streamed(
+                        gpu,
+                        &f,
+                        (h_mo, b),
+                        strings,
+                        (&vector, parity),
+                        |built, source, bars, target, host, scratch| {
+                            let onto = WalkOnto::Streamed(target);
+                            walk(gpu, built, Some(source), bars, onto, host, scratch)
+                        },
+                        (&mut self.arrays, &mut self.bars),
+                        (h_bar, at, &mut part_mut(&mut self.y, 0, dim)),
+                        &mut self.host,
+                        (
+                            &mut part_mut(&mut stage.slots, 0, slots),
+                            stage.ends.each_mut(),
+                        ),
+                        &mut self.scratch,
+                    )?
+                }
+            }
+        };
+
+        // 2. A^corr, and z^c from it and ε.
+        orbital_source(
+            manager,
+            (dims, basis),
+            held,
+            &f,
+            c,
+            (h_mo, part(h_bar, 0, mm), lambda.read()),
+            (&mut part_mut(x, 0, mm), &mut self.a),
+            &mut self.host,
+            &mut self.scratch,
+        )?;
+        let stream = held.gpu(GPU0).stream();
+        let end = home(&mut self.host, "nevpt2 Lagrangian's");
+        let mut end = turn_read!(stream.download(end, &part(&self.a, 0, mm))?)?;
+        let multipliers = zc::multipliers(&f, &end[..mm], &epsilon, inactive)?;
+        end[..mm].copy_from_slice(inactive);
+        self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
+
+        // 3. Φ backwards, added onto E_corr's: corr + Φ field by field.
+        let phi = zc::adjoint_batched(
+            held.gpu(GPU0),
+            &f,
+            (h_mo, b),
+            (&mut self.sigma, strings),
+            (&[1.0], vector),
+            part(&self.z, 0, mm),
+            (
+                h_bar,
+                lambda.reborrow(),
+                &mut part_mut(&mut self.y, 0, dim),
+                &mut self.w_act,
+            ),
+            (&mut self.host, &mut self.work[..]),
+            &mut self.scratch,
+        )?;
+
+        // 4. X and A of E_corr + Φ.
+        orbital_source(
+            manager,
+            (dims, basis),
+            held,
+            &f,
+            c,
+            (h_mo, part(h_bar, 0, mm), lambda.read()),
+            (&mut part_mut(x, 0, mm), &mut self.a),
+            &mut self.host,
+            &mut self.scratch,
+        )?;
+
+        // 5. b_o = g + pack(A) and b_c = Q (y + y^c).
+        let gpu = held.gpu(GPU0);
+        Pairs::new(m, nc, f.counts.act)?.pack(gpu, &self.a, &mut self.packed)?;
+        let stream = gpu.stream();
+        let end = home(&mut self.host, "nevpt2 Lagrangian's");
+        let (b_o, rest) = self.work.split_at_mut(count);
+        let b_c = &mut rest[..dim];
+        let end = turn_read!(stream.download(end, &part(&self.packed, 0, count))?)?;
+        for ((b, g), a) in b_o.iter_mut().zip(gradient).zip(&end[..count]) {
+            *b = g + a;
+        }
+        let end = turn_read!(stream.download(end, &part(&self.y, 0, dim))?)?;
+        b_c.copy_from_slice(&end[..dim]);
+        let end = turn_read!(stream.download(end, &vector)?)?;
+        let along: f64 = end[..dim].iter().zip(&*b_c).map(|(c, y)| c * y).sum();
+        for (b, c) in b_c.iter_mut().zip(&end[..dim]) {
+            *b -= along * c;
+        }
+        self.host = Some(end);
+
+        // 6. The Z-vector, one column, its unreduced residual held.
+        let before = relaxed.counts();
+        let (mut products, mut residuals) = ([0], [0.0]);
+        self.block.solve(
+            held,
+            relaxed,
+            (b_o, b_c, &[]),
+            diagonal,
+            tolerance,
+            None,
+            None,
+            &mut Lambda {
+                orbital: z_o,
+                ci: z_c,
+                theta: &mut [],
+                products: &mut products,
+                residuals: &mut residuals,
+            },
+        )?;
+        log_zvector("nevpt2 Lagrangian", products[0], before, relaxed.counts());
+        let residual = residuals[0];
+        if residual.is_nan() || residual > tolerance {
+            return Err(Error::numerical(format!(
+                "nevpt2 Lagrangian: the Z-vector's unreduced residual is {residual:.3e} after {} \
+                 products, above the response tolerance {tolerance:e}",
+                products[0]
+            )));
+        }
+
+        // 7. The gate, on the summed A.
+        let over = Over {
+            roots: vector,
+            dim,
+            weights: &[1.0],
+            mix: &[1.0],
+            omega: 1.0,
+            zeta: &[],
+            theta: &[],
+        };
+        let worst = match (self.gated, self.gate.as_mut()) {
+            (true, Some(gate)) => gate.residues(
+                manager,
+                (dims, basis),
+                held,
+                &f,
+                (c, h_ao),
+                strings,
+                &over,
+                Source::Device(part(&self.a, 0, mm)),
+                (z_o, z_c),
+                &mut self.scratch,
+            )?,
+            _ => [0.0; 6],
+        };
+        let asymmetry = refuse(&worst)?;
+        Ok(Lagrangian {
+            energies,
+            epsilon,
+            multipliers,
+            phi,
+            products: products[0],
+            residual,
+            asymmetry,
+        })
+    }
+}
