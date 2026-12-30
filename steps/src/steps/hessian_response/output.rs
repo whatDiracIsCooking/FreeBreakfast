@@ -6,7 +6,7 @@ use fb_core_gpu::budget::HeapBuf;
 #[cfg(doc)]
 use fb_integrals::df_eri::EriManager;
 use fb_recipes::pcg::FlexibleCounts;
-use fb_scf::hessian_response::columns;
+use fb_scf::hessian_response::{Outputs, ResponseHeap, columns};
 
 use super::DIPOLE;
 #[cfg(doc)]
@@ -75,6 +75,31 @@ pub struct HessianResponseOutput {
 }
 
 impl HessianResponseOutput {
+    /// The heap [`fb_scf::hessian_response::run`] fills: the stacks, the
+    /// explicit orbital Hessian's triangle and the J/K weights.
+    pub(super) fn heap(&mut self) -> Outputs<'_> {
+        let heap = ResponseHeap {
+            s_po: &mut self.s_po,
+            f_po: &mut self.f_po,
+            g_po: &mut self.g_po,
+            b: &mut self.b,
+            u: &mut self.u,
+            stationary: &mut self.stationary,
+            residuals: &mut self.residuals,
+            moment_response: &mut self.moment_response,
+            polarizability: &mut self.polarizability,
+            whole: self.whole.each_mut().map(|s| &mut s[..]),
+            frozen_active: &mut self.frozen_active,
+            field: self.field.each_mut().map(|s| &mut s[..]),
+            first_order: self.first_order.each_mut().map(|s| &mut s[..]),
+        };
+        Outputs {
+            heap,
+            store: &mut self.store,
+            weights: &mut self.weights,
+        }
+    }
+
     /// The CPHF's solutions U, `n_vir n_occ × 3 n_atom` column-major,
     /// `U^x_ai` at `a + n_vir i` of column `x`, solved to `[scf.response]
     /// tolerance`: off the exact solution by `M⁻¹` of its residual, which

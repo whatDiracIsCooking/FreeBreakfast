@@ -148,7 +148,7 @@ use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
     Span,
 };
-use fb_core_gpu::device::{DeviceSlice, OP_N, OP_T, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, OP_N, OP_T, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
@@ -157,7 +157,8 @@ use fb_integrals_host::df_metric_hessian::{metric_first_into, metric_first_len};
 use fb_integrals_host::pool::HostPool;
 use fb_recipes::pcg::FlexibleCounts;
 use fb_scf::hessian_response::{
-    DIPOLE, FirstDerivatives, ProductSpans, ProductStacks, ResponseHeap, ResponseSpans, columns,
+    Bases, DIPOLE, FirstDerivatives, Guards, ProductSpans, ProductStacks, ResponseHeap,
+    ResponseSpans, RunStacks, SolveInputs, StackInputs, columns,
 };
 use fb_scf::{
     Columns, Cphf, Dims, Fit, Operators, OrbitalHessian, Orbitals, Product, Stop, stability,
@@ -1003,6 +1004,35 @@ struct Responded {
 #[derive(Clone, Copy)]
 struct Responder;
 
+/// The probes' stream on gpu0, which a phase's copies run on.
+fn probe_stream(streams: &StepStreams) -> &ForkStream {
+    streams
+        .gpus()
+        .iter()
+        .find(|g| g.gpu() == 0)
+        .and_then(|g| g.streams().first())
+        .expect("the probe's stream on gpu0")
+}
+
+/// The case's bases and its host pool.
+fn bases(s: &Shared) -> Bases<'_> {
+    Bases {
+        basis: &s.basis,
+        aux: &s.aux,
+        pool: &s.pool,
+    }
+}
+
+/// The setup's stop of the CPHF, its errors naming `step`.
+fn cphf_stop(r: &Setup, step: &'static str) -> Stop<'static> {
+    Stop {
+        step,
+        tolerance: r.tolerance,
+        max_iterations: MAX_ITERATIONS,
+        fp32: r.fp32,
+    }
+}
+
 /// The response part's layout at the case's setup.
 fn spans(s: &Shared, r: &Setup) -> ResponseSpans {
     let n_atom = s.molecule.atoms().len();
@@ -1089,12 +1119,7 @@ impl Step<Run> for Responder {
         let (n, o) = (s.dims.n_ao, s.nocc);
         let n_atom = s.molecule.atoms().len();
         let manager = &view.read(EriS).manager;
-        let side = streams
-            .gpus()
-            .iter()
-            .find(|g| g.gpu() == 0)
-            .and_then(|g| g.streams().first())
-            .expect("the probe's stream on gpu0");
+        let side = probe_stream(streams);
         let mut staging = out.staging.take().expect("the staging is home");
         staging.copy_from_slice(&s.c);
         staging = (held.gpu(0).stream()).upload(&mut out.c, staging)?.sync()?;
@@ -1109,27 +1134,34 @@ impl Step<Run> for Responder {
         )?;
         let [s_whole, f_whole, g_whole] = &mut out.whole;
         let [s_first, f_first] = &mut out.first_order;
-        t.stacks(
+        let mut guards = Guards {
             held,
             side,
-            (manager, &s.dims, scratch),
-            (&s.basis, &s.aux, &s.pool),
-            FirstDerivatives::Built(&s.molecule),
-            (c, n_atom),
-            (&mut out.s_po, &mut out.f_po),
-            [
-                [&mut *s_whole, &mut *f_whole],
-                [&mut *s_first, &mut *f_first],
-            ],
+            manager,
+            dims: &s.dims,
+        };
+        let bases = bases(s);
+        t.stacks(
+            guards.reborrow(),
+            StackInputs {
+                scratch,
+                bases,
+                derivatives: FirstDerivatives::Built(&s.molecule),
+                c,
+                n_atom,
+            },
+            RunStacks {
+                s_po: &mut out.s_po,
+                f_po: &mut out.f_po,
+                carried: [
+                    [&mut *s_whole, &mut *f_whole],
+                    [&mut *s_first, &mut *f_first],
+                ],
+            },
             |_| {},
         )?;
-        t.moments(
-            held,
-            side,
-            (&s.basis, &s.pool),
-            (c, [0.0; 3]),
-            &mut out.field[1],
-        )?;
+        t.moments(guards.reborrow(), bases, c, [0.0; 3], &mut out.field[1])?;
+        let held = &mut *guards.held;
         let [oo, vo, vv, chunk] = &mut out.mo;
         if r.products != Products::Fitted {
             manager.mo_store(
@@ -1165,18 +1197,19 @@ impl Step<Run> for Responder {
             field: out.field.each_mut().map(|f| &mut f[..]),
             first_order: [s_first, f_first].map(|f| &mut f[..]),
         };
-        (out.sweeps, out.fp32_sweeps, _) = t.solve(
-            held,
-            side,
-            (manager, &s.dims, &s.basis),
+        let on = SolveInputs {
+            basis: &s.basis,
             product,
-            blocks,
-            (c, &s.eps, &out.weights),
-            (n_atom, r.stacks.unwrap_or(0)),
-            (Self::NAME, (r.tolerance, MAX_ITERATIONS, r.fp32)),
-            heap,
-            |_, _, _| {},
-        )?;
+            mo_blocks: blocks,
+            c,
+            eps: &s.eps,
+            weights: &out.weights,
+            n_atom,
+            frozen: r.stacks.unwrap_or(0),
+            stop: cphf_stop(&r, Self::NAME),
+        };
+        let solved = t.solve(guards, on, heap, |_, _, _| {})?;
+        (out.sweeps, out.fp32_sweeps) = (solved.sweeps, solved.fp32_sweeps);
         out.passes = manager.passes() - passes;
         Ok(())
     }
@@ -1247,12 +1280,7 @@ impl Step<Run> for Producer {
         let s = view.shared();
         let r = s.response.expect("a response case");
         let stacks = view.read(Responder);
-        let side = streams
-            .gpus()
-            .iter()
-            .find(|g| g.gpu() == 0)
-            .and_then(|g| g.streams().first())
-            .expect("the probe's stream on gpu0");
+        let side = probe_stream(streams);
         let stacks = ProductStacks {
             s_po: &stacks.s_po,
             f_po: &stacks.f_po,

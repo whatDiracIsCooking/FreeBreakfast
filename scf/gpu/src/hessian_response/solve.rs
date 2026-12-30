@@ -13,12 +13,12 @@ use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part, par
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::r_moment::{components, moment_into};
 use fb_recipes::congruence_strided;
 
 use super::{
-    Batch, BatchStacks, Blocks, DIPOLE, Guards, ResponseTenants, Staging, columns, right_hand_sides,
+    Bases, Batch, BatchStacks, Blocks, DIPOLE, Guards, ResponseTenants, Staging, columns,
+    right_hand_sides,
 };
 use crate::{Columns, Fit, GPU0, OP_N, OP_T, Operators, Orbitals, Product, Stop, blas_dims};
 
@@ -91,7 +91,7 @@ struct Inputs<'a> {
     /// The step, which the messages name.
     step: &'a str,
     /// [`System::solve_with`](crate::System::solve_with)'s stop.
-    stop: (f64, usize, bool),
+    stop: Stop<'a>,
     /// `n_ao` as the BLAS's.
     ni: i32,
     /// `n_occ` as the BLAS's.
@@ -102,6 +102,41 @@ struct Inputs<'a> {
     three: i32,
     /// `n_ao` times [`DIPOLE`] as the BLAS's.
     n_three: i32,
+}
+
+/// What [`ResponseTenants::solve`] reads beside the tenants and the heap.
+pub struct SolveInputs<'a> {
+    /// The orbital basis.
+    pub basis: &'a BasisSet,
+    /// Where each CPHF product comes from.
+    pub product: Product<'a>,
+    /// The MO store's `(ij|Q)` and `(ai|Q)` where `[scf.response]
+    /// mo_store_product` takes G(D_S^x) from them.
+    pub mo_blocks: Option<(&'a [f64], &'a [f64])>,
+    /// The SCF's C on gpu0.
+    pub c: Part<'a, f64>,
+    /// Its orbital energies.
+    pub eps: &'a [f64],
+    /// The J/K weights of a pass of the layout's `3 atoms + m` densities
+    /// ([`OrbitalHessian::weights`](crate::OrbitalHessian::weights)).
+    pub weights: &'a [f64],
+    /// The atoms of the molecule.
+    pub n_atom: usize,
+    /// The frozen orbitals of U's frozen-active block.
+    pub frozen: usize,
+    /// [`System::solve_with`](crate::System::solve_with)'s stop.
+    pub stop: Stop<'a>,
+}
+
+/// What [`ResponseTenants::solve`] counted.
+#[derive(Clone, Copy, Debug)]
+pub struct Solved {
+    /// The most sweeps a block's CPHF took.
+    pub sweeps: usize,
+    /// The most of them fp32.
+    pub fp32_sweeps: usize,
+    /// The products M's solves took ([`System::products`](crate::System::products)).
+    pub products: usize,
 }
 
 impl<'a> Inputs<'a> {
@@ -142,7 +177,7 @@ struct Coordinates {
 impl ResponseTenants<'_> {
     /// The moments' right-hand sides `M_e,vo = C_vᵀ M_e C_o` through the
     /// layout's highest order, once before the first batch, an order at a
-    /// time: `M_e` about `origin` on `pool` into a stack's staging,
+    /// time: `M_e` about `origin` on `bases`' pool into a stack's staging,
     /// carried as S^x is through the CPHF's left factors, its vo blocks
     /// packed after the order below's. Where `dipole` is not empty (the
     /// plan keeps the stacks), `Cᵀ μ_c C` whole into it, the field's
@@ -156,12 +191,14 @@ impl ResponseTenants<'_> {
     /// If a staging slot is empty: a phase kept its block.
     pub fn moments(
         &mut self,
-        held: &mut Held<'_>,
-        side: &ForkStream,
-        (basis, pool): (&BasisSet, &HostPool),
-        (c, origin): (Part<'_, f64>, [f64; 3]),
+        guards: Guards<'_, '_>,
+        bases: Bases<'_>,
+        c: Part<'_, f64>,
+        origin: [f64; 3],
         dipole: &mut [f64],
     ) -> Status {
+        let (held, side) = (guards.held, guards.side);
+        let (basis, pool) = (bases.basis, bases.pool);
         let (n, o) = (self.n, self.o);
         let (v, n2, no) = (n - o, n * n, n * o);
         let vo = v * o;
@@ -262,12 +299,10 @@ impl ResponseTenants<'_> {
         Ok(())
     }
 
-    /// Phase 3 over the `n_atom` atoms, a batch of the layout's atoms at a
-    /// time: its G and B ([`right_hand_sides`], `mo_blocks` the MO store's
-    /// `(ij|Q)` and `(ai|Q)` where `[scf.response]
-    /// mo_store_product` takes G from them), then the CPHF by
+    /// Phase 3 over the molecule's atoms, a batch of the layout's atoms at
+    /// a time: its G and B ([`right_hand_sides`]), then the CPHF by
     /// [`System::solve_with`](crate::System::solve_with), each product as
-    /// `product` says, a block of the layout's coordinates at a time, the
+    /// `on.product` says, a block of the layout's coordinates at a time, the
     /// last block's with the moments' columns beside its coordinates
     /// (`solve_block`): `B̃ = B − (M U − B)` from the
     /// solve's residual vectors, and after the last block, on the host,
@@ -283,18 +318,11 @@ impl ResponseTenants<'_> {
     /// batch's. **A wider block** (`docs/hessian.md`, "The CPHF's column
     /// block") runs after every batch's G and B, each block's B uploaded
     /// from the heap; it carries nothing. After the CPHF, the
-    /// frozen-active blocks of U and U^F at `frozen` frozen orbitals.
+    /// frozen-active blocks of U and U^F at `on.frozen` frozen orbitals.
     ///
-    /// `c` is the SCF's C on gpu0, `eps` its orbital energies and
-    /// `weights` the J/K weights of a pass of the layout's `3 atoms + m`
-    /// densities ([`OrbitalHessian::weights`](crate::OrbitalHessian::weights)).
-    /// `stop` is [`System::solve_with`](crate::System::solve_with)'s, its
-    /// messages naming `step`. `progress` is called after each block's
-    /// CPHF with its coordinates, sweeps and fp32 sweeps. The caller holds
-    /// the manager's lock and every GPU's.
-    ///
-    /// Returns the most sweeps a block's CPHF took, the most of them
-    /// fp32, and the products M's solves took ([`System::products`]).
+    /// `progress` is called after each block's CPHF with its coordinates,
+    /// sweeps and fp32 sweeps. The caller holds the manager's lock and
+    /// every GPU's.
     ///
     /// # Errors
     /// `Unsupported` for an extent past the BLAS's `i32`;
@@ -306,41 +334,31 @@ impl ResponseTenants<'_> {
     ///
     /// # Panics
     /// If a staging slot is empty: a phase kept its block.
-    ///
-    /// [`System::products`]: crate::System::products
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     pub fn solve(
         &mut self,
-        held: &mut Held<'_>,
-        side: &ForkStream,
-        (manager, dims, basis): (&EriManager, &EriDims, &BasisSet),
-        product: Product<'_>,
-        mo_blocks: Option<(&[f64], &[f64])>,
-        (c, eps, weights): (Part<'_, f64>, &[f64], &[f64]),
-        (n_atom, frozen): (usize, usize),
-        (step, stop): (&str, (f64, usize, bool)),
+        guards: Guards<'_, '_>,
+        on: SolveInputs<'_>,
         heap: ResponseHeap<'_>,
         mut progress: impl FnMut(Range<usize>, usize, usize),
-    ) -> Result<(usize, usize, usize)> {
+    ) -> Result<Solved> {
+        let (held, side) = (guards.held, guards.side);
+        let (c, eps, n_atom, frozen, step) = (on.c, on.eps, on.n_atom, on.frozen, on.stop.step);
         let (n, o) = (self.n, self.o);
         let (v, no) = (n - o, n * o);
         let [ni, oi, vi, three, n_three] = blas_dims([n, o, v, DIPOLE, n * DIPOLE])?;
         let on = Inputs {
             side,
-            manager,
-            dims,
-            basis,
-            product,
-            mo_blocks,
+            manager: guards.manager,
+            dims: guards.dims,
+            basis: on.basis,
+            product: on.product,
+            mo_blocks: on.mo_blocks,
             c,
             c_o: part(&c, 0, no),
             c_v: part(&c, no, n * v),
-            weights,
+            weights: on.weights,
             step,
-            stop,
+            stop: on.stop,
             ni,
             oi,
             vi,
@@ -410,7 +428,11 @@ impl ResponseTenants<'_> {
         if !heap.frozen_active.is_empty() {
             frozen_active(heap.frozen_active, heap.whole, eps, n, o, frozen);
         }
-        Ok((sweeps_most, fp32_most, self.cphf.products()))
+        Ok(Solved {
+            sweeps: sweeps_most,
+            fp32_sweeps: fp32_most,
+            products: self.cphf.products(),
+        })
     }
 }
 
@@ -787,16 +809,7 @@ impl ResponseTenants<'_> {
         residuals: &mut [f64],
     ) -> Result<(usize, usize)> {
         let vo = (self.n - self.o) * self.o;
-        let (tolerance, max_iterations, fp32) = on.stop;
-        let (step, stop) = (
-            on.step,
-            Stop {
-                step: on.step,
-                tolerance,
-                max_iterations,
-                fp32,
-            },
-        );
+        let (step, stop) = (on.step, on.stop);
         let (b, mut u) = (part(&self.b, 0, k * vo), part_mut(&mut self.u, 0, k * vo));
         let columns = Columns {
             b: &b,

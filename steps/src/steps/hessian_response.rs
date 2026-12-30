@@ -19,7 +19,7 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_integrals::df_eri::EriManager;
 use fb_recipes::pcg::FlexibleCounts;
 use fb_scf::OrbitalHessian;
-use fb_scf::hessian_response::{FirstDerivatives, Options, ResponseHeap, columns, run};
+use fb_scf::hessian_response::{Bases, FirstDerivatives, Guards, Inputs, Options, columns, run};
 pub(crate) use kept::kept_beside_the_cap;
 use options::store_len;
 pub(crate) use options::triangle;
@@ -282,44 +282,33 @@ impl Step<MainBus> for HessianResponseStep {
             mo_store_product: mo_store::product(&shared.config),
             origin: ORIGIN,
         };
-        let heap = ResponseHeap {
-            s_po: &mut out.s_po,
-            f_po: &mut out.f_po,
-            g_po: &mut out.g_po,
-            b: &mut out.b,
-            u: &mut out.u,
-            stationary: &mut out.stationary,
-            residuals: &mut out.residuals,
-            moment_response: &mut out.moment_response,
-            polarizability: &mut out.polarizability,
-            whole: out.whole.each_mut().map(|s| &mut s[..]),
-            frozen_active: &mut out.frozen_active,
-            field: out.field.each_mut().map(|s| &mut s[..]),
-            first_order: out.first_order.each_mut().map(|s| &mut s[..]),
-        };
         progress(format_args!("{}", out.batch));
-        let counts = &mut out.inner_outer;
-        (
-            out.sweeps,
-            out.fp32_sweeps,
-            out.passes,
-            out.products,
-            *counts,
-        ) = run(
+        let guards = Guards {
             held,
             side,
-            (spans, scratch),
-            (manager, &dims.eri, &shared.basis, aux),
-            shared.host_pool(),
-            (part(scf.c_device(), 0, n * n), scf.epsilon()),
-            (store.metric_first(), derivatives),
+            manager,
+            dims: &dims.eri,
+        };
+        let from = Inputs {
+            bases: Bases {
+                basis: &shared.basis,
+                aux,
+                pool: shared.host_pool(),
+            },
+            c: part(scf.c_device(), 0, n * n),
+            eps: scf.epsilon(),
+            metric_first: store.metric_first(),
+            derivatives,
             mo,
             inner,
-            (dims.n_atom, frozen(&shared.config, dims, &out.request)),
-            (Self::NAME, &options),
-            (heap, &mut out.store, &mut out.weights),
-            progress,
-        )?;
+            n_atom: dims.n_atom,
+            frozen: frozen(&shared.config, dims, &out.request),
+            step: Self::NAME,
+        };
+        let counts = run(guards, spans, scratch, from, out.heap(), &options, progress)?;
+        (out.sweeps, out.fp32_sweeps) = (counts.sweeps, counts.fp32_sweeps);
+        (out.passes, out.products) = (counts.passes, counts.products);
+        out.inner_outer = counts.flexible;
         Ok(())
     }
 
