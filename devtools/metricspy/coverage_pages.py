@@ -224,6 +224,197 @@ def _header(title: str, crumbs: str = "") -> str:
     ) + f'<div class="top"><h1>{title}</h1>{_TOGGLE}</div>'
 
 
+def _coverage_files(
+    record: dict, lcov: str, root: Path, members: dict[str, str]
+) -> dict[str, dict[str, tuple[int, int, dict[int, int]]]]:
+    """Each of `record`'s crates with its files of `lcov`, a file's path
+    under `root` to its _lcov_lines row. Raises MetricsError when a crate's
+    totals differ from the record's."""
+    crates: dict[str, dict[str, tuple[int, int, dict[int, int]]]] = {
+        name: {} for name in record["crates"]
+    }
+    for path, row in _lcov_lines(lcov).items():
+        try:
+            rel = Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
+        except ValueError:
+            continue
+        owner = max((d for d in members if rel.startswith(d)), key=len, default=None)
+        if owner is not None and members[owner] in crates:
+            crates[members[owner]][rel] = row
+    for name, files in crates.items():
+        got = {
+            "count": sum(f[0] for f in files.values()),
+            "covered": sum(f[1] for f in files.values()),
+        }
+        if got != record["crates"][name]:
+            raise MetricsError(
+                f"{name}: the report counts {got}, the record {record['crates'][name]}"
+            )
+    return crates
+
+
+def _floor_bar(entry: dict | None) -> float | None:
+    """The floor a crate's bar is ticked at, from its `entry` of the floors;
+    None for no entry and for an exempt one."""
+    return None if entry is None or "exempt" in entry else entry["floor"]
+
+
+def _floor_text(entry: dict | None) -> str:
+    """A floors `entry` as the page prints it."""
+    if entry is None:
+        return "-"
+    return "exempt" if "exempt" in entry else f"{entry['floor']:.1f}%"
+
+
+def _below(row: dict, entry: dict | None) -> bool:
+    """Whether `row`, a crate's `{count, covered}`, is under its floor."""
+    at = _floor_bar(entry)
+    return (
+        at is not None
+        and row["count"] > 0
+        and (100.0 * row["covered"] / row["count"] < at)
+    )
+
+
+def _coverage_index(record: dict, files: int, floors: dict | None) -> str:
+    """`index.html`: the record's commit and date, the total as a ring with
+    its tiles (`files`, how many the report places), and the per-crate
+    table, lowest first."""
+
+    def ratio(row: dict) -> float:
+        return row["covered"] / row["count"] if row["count"] else 1.0
+
+    e = html.escape
+    commit = record["commit"]
+    when = record["started"][:16].replace("T", " ")
+    stamp = (
+        f'<p class="meta"><code title="{e(commit)}">{e(commit[:12])}</code>'
+        f" &middot; {e(when)} UTC &middot; nightly on"
+        f" {e(record['backend'])} ({e(record['preset'])})</p>"
+    )
+    crate_floors = (floors or {}).get("crates", {})
+    head = (
+        "<tr><th>crate</th><th></th><th>covered/lines</th><th>%</th><th>floor</th></tr>"
+    )
+    rows = []
+    for name, row in sorted(record["crates"].items(), key=lambda x: ratio(x[1])):
+        entry = crate_floors.get(name)
+        short = _below(row, entry)
+        grade = "bad" if short else _grade(row["covered"], row["count"])
+        mark = " below" if short else ""
+        rows.append(
+            f'<tr><td><a href="crates/{e(name)}.html">{e(name)}</a></td>'
+            f"{_bar(row['covered'], row['count'], _floor_bar(entry))}"
+            f"<td>{row['covered']}/{row['count']}</td>"
+            f'<td class="{grade}{mark}">{_pct(row["covered"], row["count"])}</td>'
+            f"<td>{_floor_text(entry)}</td></tr>"
+        )
+    total = record["lines"]
+    entry = (floors or {}).get("total")
+    rows.append(
+        f'<tr class="total"><th>total</th><th></th>'
+        f"<th>{total['covered']}/{total['count']}</th>"
+        f"<th>{_pct(total['covered'], total['count'])}</th>"
+        f"<th>{_floor_text(entry)}</th></tr>"
+    )
+    short = sum(_below(r, crate_floors.get(n)) for n, r in record["crates"].items())
+    tiles = _tiles(
+        [
+            (f"{total['covered']:,}", "lines covered"),
+            (f"{total['count'] - total['covered']:,}", "lines missed"),
+            (str(len(record["crates"])), "crates"),
+            (str(files), "files"),
+            (
+                f'<span class="{"bad" if short else "good"}">{short}</span>',
+                "crates below their floor",
+            ),
+        ]
+    )
+    return _page(
+        "free-breakfast coverage",
+        0,
+        _header("free-breakfast coverage", _nav("coverage"))
+        + stamp
+        + '<section class="hero">'
+        + _ring(total["covered"], total["count"], f"floor {_floor_text(entry)}")
+        + tiles
+        + "</section><h2>By crate</h2>"
+        + f'<table class="cov">{head}{"".join(rows)}</table>',
+    )
+
+
+def _coverage_crate(
+    name: str,
+    files: dict[str, tuple[int, int, dict[int, int]]],
+    row: dict,
+    entry: dict | None,
+) -> str:
+    """`crates/<name>.html`: crate `name`'s `files`, lowest first, each with
+    its bar, under the crate's total (`row`) and its floor (`entry`)."""
+    e = html.escape
+    lines = [
+        f'<tr><td><a href="../files/{e(rel)}.html">{e(rel)}</a></td>'
+        f"{_bar(hit, found)}<td>{hit}/{found}</td>"
+        f'<td class="{_grade(hit, found)}">{_pct(hit, found)}</td></tr>'
+        for rel, (found, hit, _) in sorted(
+            files.items(), key=lambda x: (x[1][1] / x[1][0] if x[1][0] else 1, x[0])
+        )
+    ]
+    return _page(
+        name,
+        1,
+        _header(e(name), '<a href="../index.html">coverage</a> / ' + e(name))
+        + '<section class="hero">'
+        + _ring(row["covered"], row["count"], f"floor {_floor_text(entry)}")
+        + _tiles(
+            [
+                (f"{row['covered']:,}", "lines covered"),
+                (f"{row['count'] - row['covered']:,}", "lines missed"),
+                (str(len(files)), "files"),
+            ]
+        )
+        + "</section><h2>By file</h2>"
+        '<table class="cov"><tr><th>file</th><th></th><th>covered/lines</th>'
+        f"<th>%</th></tr>{''.join(lines)}</table>",
+    )
+
+
+def _coverage_file(
+    name: str, rel: str, row: tuple[int, int, dict[int, int]], source: list[str]
+) -> str:
+    """`files/<rel>.html`: the lines of `source`, crate `name`'s file `rel`,
+    each counted line of `row` marked hit or missed with its count."""
+    e = html.escape
+    found, hit, da = row
+    last = max([len(source), *da])
+    out = []
+    for n in range(1, last + 1):
+        code = e(source[n - 1]) if n <= len(source) else ""
+        if n in da:
+            cls, count = ("hit" if da[n] else "miss"), str(da[n])
+        else:
+            cls, count = "", ""
+        out.append(
+            f'<tr class="{cls}"><td class="n">{n}</td><td class="c">{count}'
+            f"</td><td><pre>{code}</pre></td></tr>"
+        )
+    depth = 1 + rel.count("/")
+    up = "../" * depth
+    return _page(
+        rel,
+        depth,
+        _header(
+            e(rel),
+            f'<a href="{up}index.html">coverage</a> / <a href="{up}crates/'
+            f'{e(name)}.html">{e(name)}</a>',
+        )
+        + f'<p class="meta">{hit}/{found} lines,'
+        f' <span class="{_grade(hit, found)}">{_pct(hit, found)}</span></p>'
+        + ("" if source else "<p>The source could not be read.</p>")
+        + f'<table class="src">{"".join(out)}</table>',
+    )
+
+
 def coverage_pages(
     record: dict,
     lcov: str,
@@ -246,166 +437,24 @@ def coverage_pages(
     it. Raises MetricsError when a crate's totals differ from the
     record's."""
     read = read or (lambda p: Path(p).read_text())
-    crates: dict[str, dict[str, tuple[int, int, dict[int, int]]]] = {
-        name: {} for name in record["crates"]
-    }
-    for path, row in _lcov_lines(lcov).items():
-        try:
-            rel = Path(path).resolve().relative_to(Path(root).resolve()).as_posix()
-        except ValueError:
-            continue
-        owner = max((d for d in members if rel.startswith(d)), key=len, default=None)
-        if owner is not None and members[owner] in crates:
-            crates[members[owner]][rel] = row
-    for name, files in crates.items():
-        got = {
-            "count": sum(f[0] for f in files.values()),
-            "covered": sum(f[1] for f in files.values()),
-        }
-        if got != record["crates"][name]:
-            raise MetricsError(
-                f"{name}: the report counts {got}, the record {record['crates'][name]}"
-            )
-
-    def bar(entry: dict | None) -> float | None:
-        return None if entry is None or "exempt" in entry else entry["floor"]
-
-    def floor(entry: dict | None) -> str:
-        if entry is None:
-            return "-"
-        return "exempt" if "exempt" in entry else f"{entry['floor']:.1f}%"
-
-    def below(row: dict, entry: dict | None) -> bool:
-        at = bar(entry)
-        return (
-            at is not None
-            and row["count"] > 0
-            and (100.0 * row["covered"] / row["count"] < at)
-        )
-
-    def ratio(row: dict) -> float:
-        return row["covered"] / row["count"] if row["count"] else 1.0
-
-    e = html.escape
-    commit = record["commit"]
-    when = record["started"][:16].replace("T", " ")
-    stamp = (
-        f'<p class="meta"><code title="{e(commit)}">{e(commit[:12])}</code>'
-        f" &middot; {e(when)} UTC &middot; nightly on"
-        f" {e(record['backend'])} ({e(record['preset'])})</p>"
-    )
+    crates = _coverage_files(record, lcov, root, members)
     crate_floors = (floors or {}).get("crates", {})
-    head = (
-        "<tr><th>crate</th><th></th><th>covered/lines</th><th>%</th><th>floor</th></tr>"
-    )
-    rows = []
-    for name, row in sorted(record["crates"].items(), key=lambda x: ratio(x[1])):
-        entry = crate_floors.get(name)
-        short = below(row, entry)
-        grade = "bad" if short else _grade(row["covered"], row["count"])
-        mark = " below" if short else ""
-        rows.append(
-            f'<tr><td><a href="crates/{e(name)}.html">{e(name)}</a></td>'
-            f"{_bar(row['covered'], row['count'], bar(entry))}"
-            f"<td>{row['covered']}/{row['count']}</td>"
-            f'<td class="{grade}{mark}">{_pct(row["covered"], row["count"])}</td>'
-            f"<td>{floor(entry)}</td></tr>"
-        )
-    total = record["lines"]
-    entry = (floors or {}).get("total")
-    rows.append(
-        f'<tr class="total"><th>total</th><th></th>'
-        f"<th>{total['covered']}/{total['count']}</th>"
-        f"<th>{_pct(total['covered'], total['count'])}</th><th>{floor(entry)}</th>"
-        "</tr>"
-    )
-    short = sum(below(r, crate_floors.get(n)) for n, r in record["crates"].items())
-    tiles = _tiles(
-        [
-            (f"{total['covered']:,}", "lines covered"),
-            (f"{total['count'] - total['covered']:,}", "lines missed"),
-            (str(len(record["crates"])), "crates"),
-            (str(sum(len(f) for f in crates.values())), "files"),
-            (
-                f'<span class="{"bad" if short else "good"}">{short}</span>',
-                "crates below their floor",
-            ),
-        ]
-    )
     pages = {
         "style.css": COVERAGE_CSS,
-        "index.html": _page(
-            "free-breakfast coverage",
-            0,
-            _header("free-breakfast coverage", _nav("coverage"))
-            + stamp
-            + '<section class="hero">'
-            + _ring(total["covered"], total["count"], f"floor {floor(entry)}")
-            + tiles
-            + "</section><h2>By crate</h2>"
-            + f'<table class="cov">{head}{"".join(rows)}</table>',
+        "index.html": _coverage_index(
+            record, sum(len(f) for f in crates.values()), floors
         ),
     }
     for name, files in crates.items():
-        lines = [
-            f'<tr><td><a href="../files/{e(rel)}.html">{e(rel)}</a></td>'
-            f"{_bar(hit, found)}<td>{hit}/{found}</td>"
-            f'<td class="{_grade(hit, found)}">{_pct(hit, found)}</td></tr>'
-            for rel, (found, hit, _) in sorted(
-                files.items(), key=lambda x: (x[1][1] / x[1][0] if x[1][0] else 1, x[0])
-            )
-        ]
-        row = record["crates"][name]
-        entry = crate_floors.get(name)
-        pages[f"crates/{name}.html"] = _page(
-            name,
-            1,
-            _header(e(name), '<a href="../index.html">coverage</a> / ' + e(name))
-            + '<section class="hero">'
-            + _ring(row["covered"], row["count"], f"floor {floor(entry)}")
-            + _tiles(
-                [
-                    (f"{row['covered']:,}", "lines covered"),
-                    (f"{row['count'] - row['covered']:,}", "lines missed"),
-                    (str(len(files)), "files"),
-                ]
-            )
-            + "</section><h2>By file</h2>"
-            '<table class="cov"><tr><th>file</th><th></th><th>covered/lines</th>'
-            f"<th>%</th></tr>{''.join(lines)}</table>",
+        pages[f"crates/{name}.html"] = _coverage_crate(
+            name, files, record["crates"][name], crate_floors.get(name)
         )
-        for rel, (found, hit, da) in files.items():
+        for rel, row in files.items():
             try:
                 source = read(str(Path(root) / rel)).splitlines()
             except (OSError, UnicodeDecodeError):
                 source = []
-            last = max([len(source), *da])
-            out = []
-            for n in range(1, last + 1):
-                code = e(source[n - 1]) if n <= len(source) else ""
-                if n in da:
-                    cls, count = ("hit" if da[n] else "miss"), str(da[n])
-                else:
-                    cls, count = "", ""
-                out.append(
-                    f'<tr class="{cls}"><td class="n">{n}</td><td class="c">{count}'
-                    f"</td><td><pre>{code}</pre></td></tr>"
-                )
-            depth = 1 + rel.count("/")
-            up = "../" * depth
-            pages[f"files/{rel}.html"] = _page(
-                rel,
-                depth,
-                _header(
-                    e(rel),
-                    f'<a href="{up}index.html">coverage</a> / <a href="{up}crates/'
-                    f'{e(name)}.html">{e(name)}</a>',
-                )
-                + f'<p class="meta">{hit}/{found} lines,'
-                f' <span class="{_grade(hit, found)}">{_pct(hit, found)}</span></p>'
-                + ("" if source else "<p>The source could not be read.</p>")
-                + f'<table class="src">{"".join(out)}</table>',
-            )
+            pages[f"files/{rel}.html"] = _coverage_file(name, rel, row, source)
     return pages
 
 
