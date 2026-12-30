@@ -290,10 +290,6 @@ impl<'a> OrbitalHessian<'a> {
     /// [`OrbitalHessian::apply`] in the open or the external mode: each
     /// column's two left factors, one J/K call over the `2 m`, then each
     /// column's blocks.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one product: the J/K call's factors in, then each spin's blocks out of its results"
-    )]
     pub(super) fn apply_open<F>(
         &self,
         held: &mut Held<'_>,
@@ -344,23 +340,8 @@ impl<'a> OrbitalHessian<'a> {
                 part(input, open, v * s),
             )
         };
-        for col in 0..m {
-            let (xb, xa_c, xvo) = x(col);
-            let gpu = held.gpu(GPU0);
-            let mut la = part_mut(left, 2 * col * na, na);
-            let to = &mut part_mut(&mut la, 0, n * c);
-            gpu.gemm(
-                OP_N, OP_N, ni, ci, vi, 1.0, &self.c_v, ni, &xa_c, ld, 0.0, to, ni,
-            )?;
-            let to = &mut part_mut(&mut la, n * c, n * s);
-            gpu.gemm(
-                OP_N, OP_N, ni, si, vi, 1.0, &self.c_v, ni, &xvo, vi, 0.0, to, ni,
-            )?;
-            let mut lb = part_mut(left, (2 * col + 1) * na, na);
-            let to = &mut part_mut(&mut lb, 0, n * c);
-            gpu.gemm(OP_N, OP_N, ni, ci, ui, 1.0, &c_sv, ni, &xb, ui, 0.0, to, ni)?;
-            gpu.stream().zero(&mut part_mut(&mut lb, n * c, n * s))?;
-        }
+        let pass = OpenPass { c, c_sv, ld };
+        self.open_left_factors(held, left, &pass, x, m)?;
         self.two_electron(held, jk, (&*left, 2 * m), sums)?;
         let gpu = held.gpu(GPU0);
         for col in 0..m {
@@ -429,4 +410,53 @@ impl<'a> OrbitalHessian<'a> {
         }
         Ok(())
     }
+
+    /// Each column's two left factors of an open-mode pass of `m` columns
+    /// into `left`: `L_α = C_v x^α`, then `L_β = C_sv x^β` with zero columns
+    /// on the open ones.
+    ///
+    /// `x` gives a column's x^β, x^α's closed columns and κ_at.
+    fn open_left_factors<'b>(
+        &self,
+        held: &mut Held<'_>,
+        left: &mut DeviceScratch<'_, f64>,
+        pass: &OpenPass<'_>,
+        x: impl Fn(usize) -> (Part<'b, f64>, Part<'b, f64>, Part<'b, f64>),
+        m: usize,
+    ) -> Status {
+        let (n, a, c, ld) = (self.n, self.o, pass.c, pass.ld);
+        let (s, v, u) = (a - c, n - a, n - c);
+        let na = n * a;
+        let [ni, ci, si, vi, ui] = blas_dims([n, c, s, v, u])?;
+        for col in 0..m {
+            let (xb, xa_c, xvo) = x(col);
+            let gpu = held.gpu(GPU0);
+            let mut la = part_mut(left, 2 * col * na, na);
+            let to = &mut part_mut(&mut la, 0, n * c);
+            gpu.gemm(
+                OP_N, OP_N, ni, ci, vi, 1.0, &self.c_v, ni, &xa_c, ld, 0.0, to, ni,
+            )?;
+            let to = &mut part_mut(&mut la, n * c, n * s);
+            gpu.gemm(
+                OP_N, OP_N, ni, si, vi, 1.0, &self.c_v, ni, &xvo, vi, 0.0, to, ni,
+            )?;
+            let mut lb = part_mut(left, (2 * col + 1) * na, na);
+            let to = &mut part_mut(&mut lb, 0, n * c);
+            gpu.gemm(
+                OP_N, OP_N, ni, ci, ui, 1.0, &pass.c_sv, ni, &xb, ui, 0.0, to, ni,
+            )?;
+            gpu.stream().zero(&mut part_mut(&mut lb, n * c, n * s))?;
+        }
+        Ok(())
+    }
+}
+
+/// What an open-mode pass reads of its operator beside C_o and C_v.
+struct OpenPass<'p> {
+    /// The doubly occupied orbitals.
+    c: usize,
+    /// C's last `n − n_beta` columns.
+    c_sv: Part<'p, f64>,
+    /// The leading dimension of x^α's closed columns in a rotation.
+    ld: i32,
 }

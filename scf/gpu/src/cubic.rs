@@ -332,7 +332,7 @@ pub fn response_widths(
         let device = response_bytes(dims, aux, (n_atom, n_occ), w);
         (usize::try_from(device).unwrap_or(usize::MAX), 0)
     };
-    let fit = |s, b| extents_fit(dims, (n_atom, n_occ), s, b);
+    let fit = |s, b| extents_fit(dims, n_atom, n_occ, s, b);
     let atoms: Vec<usize> = (1..=n_atom).filter(|&s| fit(s, 1)).collect();
     let Some(s) = widest(&atoms, (limit, limit), |s| bytes((s, 1, 1))) else {
         return (0, 0, 0);
@@ -361,9 +361,10 @@ pub fn response_bytes(
     (least + own) as u64
 }
 
-/// Every BLAS extent of `cubic_response`'s run at runs of `s` atoms and
-/// blocks of `b` left factors, each an i32.
-fn extents_fit(dims: &EriDims, (n_atom, o): (usize, usize), s: usize, b: usize) -> bool {
+/// Every BLAS extent of `cubic_response`'s run over `n_atom` atoms and `o`
+/// occupied orbitals, at runs of `s` atoms and blocks of `b` left factors,
+/// each an i32.
+fn extents_fit(dims: &EriDims, n_atom: usize, o: usize, s: usize, b: usize) -> bool {
     let (n, q, x) = (dims.n_ao, dims.n_aux, 3 * n_atom);
     let w = 3 * s;
     [

@@ -218,8 +218,7 @@ pub struct Options {
 /// [`EriManager::orbital_hessian_product`]: fb_integrals::df_eri::EriManager::orbital_hessian_product
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "the three phases, in order, and what each is handed"
+    reason = "what the three phases are handed, by the step's body outside this file group"
 )]
 pub fn run<'s>(
     held: &mut Held<'_>,
@@ -291,27 +290,20 @@ pub fn run<'s>(
     let [u_field, mu_field, g_field] = field;
     t.moments(held, side, (basis, pool), (c, options.origin), mu_field)?;
     let blocks = || mo.ok_or_else(|| Error::config("the plan does not hold the MO store"));
-    // The explicit orbital Hessian, once before the first batch, from
-    // the MO store `mo_store` built.
-    let triangle = if store.is_empty() {
-        None
-    } else {
-        let _build = scope!(info, "orbital Hessian");
-        let width = manager.orbital_hessian(dims, held, (o, n - o), blocks()?, store)?;
-        progress(format_args!(
-            "explicit orbital Hessian of {} bytes built at aux batches of {width} rows",
-            8 * store.len()
-        ));
-        Some(&*store)
+    let triangle = match orbital_hessian(held, manager, dims, o, n - o, mo, store)? {
+        Some(width) => {
+            progress(format_args!(
+                "explicit orbital Hessian of {} bytes built at aux batches of {width} rows",
+                8 * store.len()
+            ));
+            Some(&*store)
+        }
+        None => None,
     };
     // The CPHF's products and G(D_S^x) from the MO store, with
     // `[scf.response] mo_store_product`.
     let mo_blocks = options.mo_store_product.then(blocks).transpose()?;
-    let product = match (triangle, mo_blocks) {
-        (Some(store), _) => Product::Triangle(store),
-        (None, Some(blocks)) => Product::MoStore(blocks),
-        (None, None) => Product::Fitted,
-    };
+    let product = source(triangle, mo_blocks);
     let passes = manager.passes();
     let stop = (options.tolerance, options.max_iterations, options.fp32);
     let heap = ResponseHeap {
@@ -351,4 +343,46 @@ pub fn run<'s>(
     let passes = manager.passes() - passes;
     drop(phase);
     Ok((sweeps, fp32_sweeps, passes, products, t.flexible))
+}
+
+/// The explicit orbital Hessian's triangle built into `store`, once before
+/// the first batch, from the MO store's blocks `mo`, at `o` occupied and
+/// `v` virtual orbitals.
+///
+/// Returns the aux batches' rows the build ran at, or `None` where `store`
+/// is empty: the run takes no product from it.
+///
+/// # Errors
+/// `InvalidConfig` where the plan holds no MO store; the manager's failure.
+fn orbital_hessian(
+    held: &mut Held<'_>,
+    manager: &EriManager,
+    dims: &EriDims,
+    o: usize,
+    v: usize,
+    mo: Option<(&[f64], &[f64], &[f64])>,
+    store: &mut [f64],
+) -> Result<Option<usize>> {
+    if store.is_empty() {
+        return Ok(None);
+    }
+    let _build = scope!(info, "orbital Hessian");
+    let blocks = mo.ok_or_else(|| Error::config("the plan does not hold the MO store"))?;
+    manager
+        .orbital_hessian(dims, held, (o, v), blocks, store)
+        .map(Some)
+}
+
+/// Where the CPHF's products come from: the `triangle` where it was built,
+/// else the MO store's blocks where the run takes them, else the fitted
+/// pass.
+fn source<'a>(
+    triangle: Option<&'a [f64]>,
+    mo_blocks: Option<(&'a [f64], &'a [f64], &'a [f64])>,
+) -> Product<'a> {
+    match (triangle, mo_blocks) {
+        (Some(store), _) => Product::Triangle(store),
+        (None, Some(blocks)) => Product::MoStore(blocks),
+        (None, None) => Product::Fitted,
+    }
 }

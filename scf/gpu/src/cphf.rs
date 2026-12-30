@@ -101,6 +101,16 @@ pub enum Product<'a> {
     MoStore((&'a [f64], &'a [f64], &'a [f64])),
 }
 
+/// The widths [`Cphf::layout`] sizes its tenants at.
+struct Widths {
+    /// The columns of the left factors and of the half-transformed block.
+    k: usize,
+    /// The sums of a J/K call.
+    sums: usize,
+    /// The solver's columns.
+    block: usize,
+}
+
 impl Cphf {
     /// The system's tenants, after what `device` and `pinned` already
     /// hold: with `n_vir = n − o`, `2 n o k + k n² + 2 n_vir o` doubles of
@@ -115,7 +125,17 @@ impl Cphf {
         "an occupied and a virtual orbital, and a column"
     )]
     pub fn new(device: &mut Layout, pinned: &mut Layout, (n, o): (usize, usize), k: usize) -> Self {
-        Self::layout(device, pinned, (n, o), (k, k, k))
+        Self::layout(
+            device,
+            pinned,
+            n,
+            o,
+            Widths {
+                k,
+                sums: k,
+                block: k,
+            },
+        )
     }
 
     /// [`Cphf::new`]'s tenants for a system whose products make no J/K
@@ -143,7 +163,7 @@ impl Cphf {
         (n, o): (usize, usize),
         (k, block): (usize, usize),
     ) -> Self {
-        Self::layout(device, pinned, (n, o), (k, 1, block))
+        Self::layout(device, pinned, n, o, Widths { k, sums: 1, block })
     }
 
     /// These tenants and [`Pcg::flexible`]'s, for
@@ -157,15 +177,10 @@ impl Cphf {
         self
     }
 
-    /// The tenants at `k` columns' left factors, `sums` sums and `block`
-    /// columns of the solver, in [`Cphf::new`]'s order; its contracts are
-    /// the callers'.
-    fn layout(
-        device: &mut Layout,
-        pinned: &mut Layout,
-        (n, o): (usize, usize),
-        (k, sums, block): (usize, usize, usize),
-    ) -> Self {
+    /// The tenants at `n` AOs, `o` of them occupied, and the widths `w`, in
+    /// [`Cphf::new`]'s order; its contracts are the callers'.
+    fn layout(device: &mut Layout, pinned: &mut Layout, n: usize, o: usize, w: Widths) -> Self {
+        let Widths { k, sums, block } = w;
         let vo = (n - o) * o;
         Self {
             n,

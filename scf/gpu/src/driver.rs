@@ -299,7 +299,7 @@ impl<'a> Loop<'a> {
         } else {
             after_roothaan
         };
-        first_spin_densities(&mut lp, held, from_factor, n, (n_alpha, n_beta))?;
+        first_spin_densities(&mut lp, held, from_factor, n, n_alpha, n_beta)?;
         out.converged = false;
         // Mixed precision: fp32 passes until the residual is under the
         // bar, then fp64 to convergence.
