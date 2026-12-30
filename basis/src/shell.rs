@@ -25,6 +25,10 @@ pub const MAX_ANGULAR_MOMENTUM: i32 = 4;
 /// be negative; [`Shell`] and [`crate::ShellStamp`] abort on one.
 #[must_use]
 pub const fn function_count_cart(l: i32) -> u32 {
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "Shell::new and ShellStamp::new refuse a negative l"
+    )]
     let n = l as u32;
     ((n + 1) * (n + 2)) / 2
 }
@@ -33,6 +37,10 @@ pub const fn function_count_cart(l: i32) -> u32 {
 /// the count a shell presents to a basis: `function_count_sphe`.
 #[must_use]
 pub const fn function_count_sphe(l: i32) -> u32 {
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "Shell::new and ShellStamp::new refuse a negative l"
+    )]
     let n = l as u32;
     (2 * n) + 1
 }
@@ -97,7 +105,12 @@ impl Shell {
 
     /// The number of primitives.
     pub fn nprimitives(&self) -> u32 {
-        self.primitives.len() as u32
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the constructor refuses more primitives than a u32 counts"
+        )]
+        let nprimitives = self.primitives.len() as u32;
+        nprimitives
     }
 
     /// The center, in bohr.
@@ -129,6 +142,11 @@ pub(crate) fn checked(what: &str, l: i32, primitives: Vec<Primitive>) -> Vec<Pri
     if primitives.is_empty() {
         check_or_abort::<()>(Err(Error::config(format!(
             "{what}: a shell needs at least one primitive"
+        ))));
+    }
+    if u32::try_from(primitives.len()).is_err() {
+        check_or_abort::<()>(Err(Error::config(format!(
+            "{what}: more primitives than a 32-bit count holds"
         ))));
     }
     primitives

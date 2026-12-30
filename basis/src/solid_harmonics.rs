@@ -2,7 +2,8 @@
 //! the sandwich that carries a Cartesian shell block to them: the workspace's own,
 //! shared by the host integrals of `fb-integrals-host`.
 
-use contracts::debug_requires;
+use contracts::{debug_requires, requires};
+use fb_core::le;
 use fb_core::primitives::double_factorial_odd;
 
 use crate::{BasisSet, Shell, cartesian_powers, solid_harmonic_block};
@@ -65,10 +66,16 @@ pub struct SolidHarmonics {
 // DF metric of gly10 in a triple-zeta set run a tenth slower.
 impl SolidHarmonics {
     /// The harmonics of momentum `l`.
-    #[debug_requires(l >= 0, "l is an angular momentum")]
+    #[requires(le!(0, l), "l is an angular momentum")]
     #[must_use]
     pub fn new(l: i32) -> SolidHarmonics {
         let scale = double_factorial_odd(2 * l - 1).sqrt();
+        #[expect(clippy::cast_sign_loss, reason = "new's contract")]
+        let order = l as usize;
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "cartesian_powers' entries run from 0 to l"
+        )]
         let powers: Vec<[usize; 3]> = cartesian_powers(l)
             .iter()
             .map(|p| p.map(|c| c as usize))
@@ -85,7 +92,7 @@ impl SolidHarmonics {
             term_offsets.push(terms.len());
         }
         SolidHarmonics {
-            l: l as usize,
+            l: order,
             powers,
             block,
             terms,
@@ -190,4 +197,10 @@ pub fn to_spherical(block: &[f64], a: &SolidHarmonics, b: &SolidHarmonics) -> Ve
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
 mod tests;

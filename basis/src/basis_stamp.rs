@@ -93,7 +93,9 @@ impl BasisStamp {
                 )));
             };
             shells.extend(element.iter().map(|stamp| stamp.place(atom.position)));
-            atom_shell_offsets.push(shells.len() as u32);
+            atom_shell_offsets.push(u32::try_from(shells.len()).map_err(|_| {
+                Error::config("basis: more shells than a 32-bit shell offset counts")
+            })?);
         }
         Ok(BasisSet::with_atoms(
             shells,

@@ -47,9 +47,8 @@ pub fn solid_harmonic_block(l: i32) -> Vec<f64> {
 
     let powers = cartesian_powers(l);
     let mut block = vec![0.0; ncart * nsph];
-    for col in 0..nsph {
-        // The one signed quantity: columns run m = -l ..= l.
-        let m = col as i32 - l;
+    // The one signed quantity: columns run m = -l ..= l.
+    for (col, m) in (-l..=l).enumerate() {
         add_solid_harmonic(l, m, &powers, &mut block[col * ncart..(col + 1) * ncart]);
     }
 

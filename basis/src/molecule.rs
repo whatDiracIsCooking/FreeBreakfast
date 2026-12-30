@@ -105,8 +105,12 @@ impl Molecule {
 
     /// The number of nuclei.
     pub fn natoms(&self) -> u32 {
-        // In range: `new` refuses more than an `i32` counts.
-        self.atoms.len() as u32
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "Molecule::new refuses more atoms than an i32 counts"
+        )]
+        let natoms = self.atoms.len() as u32;
+        natoms
     }
 
     /// The net charge, in units of the elementary charge.
@@ -349,4 +353,5 @@ fn separation(a: &Atom, b: &Atom) -> [f64; 3] {
 /// `cpp-final:test/gtest/molecule_gpu.cpp` that need no device here, each named
 /// after its C++ case. The abort case is `tests/molecule_abort.rs`.
 #[cfg(test)]
+#[expect(clippy::cast_possible_wrap, reason = "test sizes are literals")]
 mod tests;
