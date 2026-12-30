@@ -9,7 +9,7 @@ use fb_core::error_handling::ErrorKind;
 use fb_core_gpu::budget::{Backing, Kind, Layout};
 use fb_core_gpu::flow::{Bus, Executor};
 use fb_recipes::davidson::Davidson;
-use fb_steps::{Config, EriManager, EriStep, MainBus, plan};
+use fb_steps::{Config, EriManager, EriStep, MainBus, PassSize, plan};
 
 use crate::common;
 
@@ -188,7 +188,7 @@ fn the_scratch_is_exact_at(dir: &std::path::Path, (molecule, kind): (&str, &str)
     let w = (roots * per).min(EriManager::jk_densities(
         &dims.eri,
         (Some(a), 1),
-        (per, eri.ring),
+        PassSize::new(per, eri.ring),
         eri.mem_per_gpu,
         (0, 0),
         1,

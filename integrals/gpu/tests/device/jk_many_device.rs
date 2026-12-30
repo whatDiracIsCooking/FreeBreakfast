@@ -64,7 +64,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Bases, Density, EriDims, EriManager, JkSum};
+use fb_integrals::df_eri::{Bases, Density, EriDims, EriManager, JkSum, PassSize};
 
 /// The densities of the many-density pass.
 const K: usize = 6;
@@ -301,7 +301,7 @@ impl Step<Run> for Probe {
             1 + EriManager::jk_densities(
                 &s.dims,
                 question(s.job),
-                plan,
+                PassSize::new(plan.0, plan.1),
                 s.mem_per_gpu,
                 (0, 0),
                 budget.gpus(),
@@ -592,7 +592,14 @@ fn at_the_least_mem_per_gpu(job: Job, want: &Found) {
     let (basis, aux) = bases();
     let dims = EriDims::count(&basis, Some(&aux));
     let holds = |mem: u64| {
-        EriManager::jk_densities(&dims, question(job), (1, 2), Some(mem), (0, 0), 1) >= K
+        EriManager::jk_densities(
+            &dims,
+            question(job),
+            PassSize::new(1, 2),
+            Some(mem),
+            (0, 0),
+            1,
+        ) >= K
     };
     // The least limit that holds the pass, by bisection: the buffer grows
     // with the limit, and never under the manager's own least, which may

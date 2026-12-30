@@ -2,7 +2,7 @@
 //! of the ERI buffer, its width, the step's scratch and the batch's line.
 
 use fb_core_gpu::budget::widest;
-use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
+use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, PassSize};
 use fb_scf::hessian_response::{ResponseSpans, columns};
 
 #[cfg(doc)]
@@ -114,7 +114,7 @@ pub(crate) fn atom_batch(shared: &Shared, request: &ResponseRequest, n_gpus: usi
                     || EriManager::jk_densities(
                         &dims.eri,
                         (Some(o), 1),
-                        (densities(dims), eri.ring),
+                        PassSize::new(densities(dims), eri.ring),
                         eri.mem_per_gpu,
                         batch_least(shared, request, aux, s),
                         n_gpus,
