@@ -48,7 +48,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_derivative_pass_share::{Aux, Bra, CELL_FIELDS, aux_records, bra_records};
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch, RunDensity, Store};
 use fb_integrals_sys::{FB_THREE_CENTER_GRADIENT_CELL_TARGET, three_center_gradient_class};
 
 /// `[eri] ring`'s and `schwarz_threshold`'s defaults.
@@ -598,7 +598,10 @@ impl Step<Run> for ScreenS {
         let mut today = |held: &mut Held<'_>, gamma: &[f64]| -> Result<(Vec<f64>, f64)> {
             let pairs = [(&zeros[..], zero)];
             let run: Vec<_> = (gamma.chunks(len))
-                .map(|slab| (Store::new((None, slab), one, one, 0.5), &pairs[..]))
+                .map(|slab| RunDensity {
+                    store: Store::new((None, slab), one, one, 0.5),
+                    coulomb: &pairs[..],
+                })
                 .collect();
             let mut g = vec![0.0; dens * g_len];
             let start = Instant::now();

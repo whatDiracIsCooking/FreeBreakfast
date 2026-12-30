@@ -57,7 +57,9 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::scope;
 use fb_derivative_pass_share::{Aux, Bra, CELL_FIELDS, aux_records, bra_records, cells, seed};
-use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store};
+use fb_integrals::df_eri::{
+    CoulombPair, EriDims, EriManager, ResidentScratch, RunDensity, Store,
+};
 use fb_integrals_sys::three_center_gradient_class;
 
 /// The adjoints whose stores share a pass: two states' gradients and
@@ -410,10 +412,10 @@ impl Step<Run> for PassS {
             let run: Vec<_> = (0..STORES)
                 .map(|z| {
                     let c = part(&out.c, 0, n2);
-                    (
-                        Store::new((None, &h_stores[z * len..][..len]), c, c, SCALE),
-                        &pairs[z][..],
-                    )
+                    RunDensity {
+                        store: Store::new((None, &h_stores[z * len..][..len]), c, c, SCALE),
+                        coulomb: &pairs[z][..],
+                    }
                 })
                 .collect();
             eri.manager.three_center_run(
