@@ -85,7 +85,6 @@ mrpt/gpu/src/nevpt2/sc.rs 1420
 mrpt/gpu/src/nevpt2/sc_hvp.rs 1961
 mrpt/gpu/src/nevpt2/sc_second.rs 1185
 mrpt/gpu/src/nevpt2/state.rs 1387
-mrpt/gpu/src/nevpt2/zc.rs 1066
 mrpt/gpu/tests/device/casscf_hessian_roots_device.rs 1878
 mrpt/gpu/tests/device/nevpt2_adjoint_device.rs 2152
 mrpt/gpu/tests/device/nevpt2_cubic_total_device.rs 1561
