@@ -1,5 +1,5 @@
 //! [`Tenants`]' bytes by tenant: a row a span or a constructor's tenants
-//! [`layout`](super::layout) lays out, named by its field, which `layout`
+//! [`layout()`](super::layout()) lays out, named by its field, which `layout`
 //! logs at `debug` ([`Attribution`]).
 
 use std::fmt;
