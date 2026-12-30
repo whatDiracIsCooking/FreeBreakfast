@@ -226,10 +226,6 @@ impl Tenants<'_> {
         reason = "the manager's passes, k1's tenants, the point, the roots, the integrals, ζ and the columns, and where the blocks go"
     )]
     #[track_caller]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the three blocks share each column's half-transforms, formed once in the one walk"
-    )]
     pub fn blocks(
         &mut self,
         manager: &EriManager,
@@ -247,27 +243,22 @@ impl Tenants<'_> {
     ) -> Status {
         let shape = self.shape;
         let Shape {
-            count,
             dim,
             roots: nr,
             k,
             n_atom,
+            ..
         } = shape;
         let size = shape.size();
-        let Tenants {
-            products,
-            v: v_device,
-            turned,
-            h_v,
-            h_z,
-            h_weights,
-            h_halves,
-            h_products,
-            ..
-        } = self;
-        let mut vectors = home(h_v, "V's upload");
-        let (weights, uniform) = h_weights[..2 * nr].split_at_mut(nr);
-        let sigma = eigenbasis(zeta, (&mut h_z[..], &mut vectors[..]), (weights, uniform));
+        let mut vectors = home(&mut self.h_v, "V's upload");
+        let (weights, uniform) = self.h_weights[..2 * nr].split_at_mut(nr);
+        let eigen = Eigen {
+            z: &mut self.h_z[..],
+            vectors: &mut vectors[..],
+            weights,
+            uniform,
+        };
+        let sigma = eigenbasis(zeta, eigen);
         if sigma == 0.0 {
             for block in [
                 &mut *into.orbital,
@@ -277,53 +268,24 @@ impl Tenants<'_> {
             ] {
                 block.fill(0.0);
             }
-            *h_v = Some(vectors);
+            self.h_v = Some(vectors);
             return Ok(());
         }
-        // Each column's orbital half, then its CI half, in the image.
-        let vs = &vectors[..nr * nr];
-        let halves = &mut h_halves[..2 * k * size];
-        halves.fill(0.0);
-        let (orbital_halves, ci_halves) = halves.split_at_mut(k * size);
-        for (u, column) in columns.chunks_exact(size).enumerate() {
-            orbital_halves[u * size..][..count].copy_from_slice(&column[..count]);
-            image(
-                vs,
-                (count, dim, nr),
-                column,
-                &mut ci_halves[u * size..][..size],
-            );
-        }
-        // c′ = C V on gpu0. The extents are within a 32-bit index: the
-        // sigma's and the operator's own contracts hold dim.
-        {
-            let gpu = held.gpu(GPU0);
-            let io = turn_read!(
-                gpu.stream()
-                    .upload(&mut part_mut(&mut *v_device, 0, nr * nr), vectors)?
-            )?;
-            *h_v = Some(io);
-            let (di, ri) = (as_i32(dim)?, as_i32(nr)?);
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                di,
-                ri,
-                ri,
-                1.0,
-                &roots,
-                di,
-                &part(&*v_device, 0, nr * nr),
-                ri,
-                0.0,
-                &mut part_mut(&mut *turned, 0, dim * nr),
-                di,
-            )?;
-        }
+        self.column_halves(&vectors[..nr * nr], columns);
+        self.turned_roots(held, vectors, &roots)?;
+        let Tenants {
+            products,
+            turned,
+            h_weights,
+            h_halves,
+            h_products,
+            ..
+        } = self;
+        let (weights, uniform) = h_weights[..2 * nr].split_at(nr);
         let both = 2 * k;
         let len = 3 * n_atom * both * both;
         let (at_w, at_u) = h_products[..2 * len].split_at_mut(len);
-        for (weights, out) in [(&*weights, at_w), (&*uniform, at_u)] {
+        for (weights, out) in [(weights, at_w), (uniform, at_u)] {
             products.products(
                 manager,
                 (dims, bases),
@@ -336,37 +298,132 @@ impl Tenants<'_> {
                 out,
             )?;
         }
-        let (at_w, at_u) = h_products[..2 * len].split_at(len);
-        let p = |z: usize, i: usize, j: usize| {
-            let at = (z * both + i) * both + j;
-            sigma * (at_w[at] - at_u[at])
-        };
-        for z in 0..3 * n_atom {
-            for v in 0..k {
-                for u in 0..k {
-                    let at = z * k * k + u + k * v;
-                    into.orbital[at] = p(z, u, v);
-                    into.ci[at] = p(z, k + u, k + v);
-                    into.orbital_ci[at] = p(z, u, k + v) + p(z, k + u, v);
-                    into.total[at] = into.orbital[at] + into.ci[at] + into.orbital_ci[at];
-                }
-            }
-        }
+        combined(sigma, shape, &h_products[..2 * len], into);
         Ok(())
     }
 }
 
-/// 𝒵 from `zeta` (a value a pair r < s) into `z`, `n × n` with `(p, q)` at
-/// `p + n q`, then its eigenbasis by [`jacobi`] in place, its eigenvalues λ
-/// on `z`'s diagonal and V's column j their vectors in `vectors`; then, at
-/// a nonzero σ, the shifted weights `1/n + (λ − λ̄)/(2σ)` and the uniform
-/// `1/n` (the module's "In 𝒵's eigenbasis"). σ, 0 at 𝒵 = 0, when the
-/// weights are not written.
-pub(super) fn eigenbasis(
-    zeta: &[f64],
-    (h_z, vectors): (&mut [f64], &mut [f64]),
-    (weights, uniform): (&mut [f64], &mut [f64]),
-) -> f64 {
+impl<'a> Tenants<'a> {
+    /// Each of `columns`' orbital half, then its CI half in the image under
+    /// `vs`, into the host's halves.
+    fn column_halves(&mut self, vs: &[f64], columns: &[f64]) {
+        let shape = self.shape;
+        let Shape {
+            count,
+            dim,
+            roots,
+            k,
+            ..
+        } = shape;
+        let size = shape.size();
+        let extents = Extents { count, dim, roots };
+        // Each column's orbital half, then its CI half, in the image.
+        let halves = &mut self.h_halves[..2 * k * size];
+        halves.fill(0.0);
+        let (orbital_halves, ci_halves) = halves.split_at_mut(k * size);
+        for (u, column) in columns.chunks_exact(size).enumerate() {
+            orbital_halves[u * size..][..count].copy_from_slice(&column[..count]);
+            image(vs, extents, column, &mut ci_halves[u * size..][..size]);
+        }
+    }
+
+    /// c′ = C V on gpu0 from `roots` and the host's `vectors`, whose end
+    /// goes home.
+    fn turned_roots(
+        &mut self,
+        held: &mut Held<'_>,
+        vectors: PinnedScratch<'a, f64>,
+        roots: &Part<'_, f64>,
+    ) -> Status {
+        let Shape { dim, roots: nr, .. } = self.shape;
+        let Tenants {
+            v: v_device,
+            turned,
+            h_v,
+            ..
+        } = self;
+        // c′ = C V on gpu0. The extents are within a 32-bit index: the
+        // sigma's and the operator's own contracts hold dim.
+        let gpu = held.gpu(GPU0);
+        let io = turn_read!(
+            gpu.stream()
+                .upload(&mut part_mut(&mut *v_device, 0, nr * nr), vectors)?
+        )?;
+        *h_v = Some(io);
+        let (di, ri) = (as_i32(dim)?, as_i32(nr)?);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            di,
+            ri,
+            ri,
+            1.0,
+            roots,
+            di,
+            &part(&*v_device, 0, nr * nr),
+            ri,
+            0.0,
+            &mut part_mut(&mut *turned, 0, dim * nr),
+            di,
+        )
+    }
+}
+
+/// The three blocks and their sum into `into` from the two products side
+/// by side in `products`, σ times the shifted weights' less the uniform's.
+fn combined(sigma: f64, shape: Shape, products: &[f64], into: &mut Blocks<'_>) {
+    let Shape { k, n_atom, .. } = shape;
+    let both = 2 * k;
+    let len = 3 * n_atom * both * both;
+    let (at_w, at_u) = products.split_at(len);
+    let p = |z: usize, i: usize, j: usize| {
+        let at = (z * both + i) * both + j;
+        sigma * (at_w[at] - at_u[at])
+    };
+    for z in 0..3 * n_atom {
+        for v in 0..k {
+            for u in 0..k {
+                let at = z * k * k + u + k * v;
+                into.orbital[at] = p(z, u, v);
+                into.ci[at] = p(z, k + u, k + v);
+                into.orbital_ci[at] = p(z, u, k + v) + p(z, k + u, v);
+                into.total[at] = into.orbital[at] + into.ci[at] + into.orbital_ci[at];
+            }
+        }
+    }
+}
+
+/// Where [`eigenbasis`] works: 𝒵 and its eigenvectors V, `n × n` each, and
+/// the shifted and the uniform weights, n each.
+pub(super) struct Eigen<'a> {
+    pub z: &'a mut [f64],
+    pub vectors: &'a mut [f64],
+    pub weights: &'a mut [f64],
+    pub uniform: &'a mut [f64],
+}
+
+/// A column's extents at `Every`: the packed pairs, a CI vector's length
+/// and the roots.
+#[derive(Clone, Copy)]
+pub(super) struct Extents {
+    pub count: usize,
+    pub dim: usize,
+    pub roots: usize,
+}
+
+/// 𝒵 from `zeta` (a value a pair r < s) into `into.z`, `n × n` with `(p,
+/// q)` at `p + n q`, then its eigenbasis by [`jacobi`] in place, its
+/// eigenvalues λ on the diagonal and V's column j their vectors in
+/// `into.vectors`; then, at a nonzero σ, the shifted weights `1/n + (λ −
+/// λ̄)/(2σ)` and the uniform `1/n` (the module's "In 𝒵's eigenbasis"). σ,
+/// 0 at 𝒵 = 0, when the weights are not written.
+pub(super) fn eigenbasis(zeta: &[f64], into: Eigen<'_>) -> f64 {
+    let Eigen {
+        z: h_z,
+        vectors,
+        weights,
+        uniform,
+    } = into;
     let nr = weights.len();
     // 𝒵, (p, q) at p + n q, then its eigenbasis.
     h_z[..nr * nr].fill(0.0);
@@ -394,13 +451,13 @@ pub(super) fn eigenbasis(
 /// A column's CI part in 𝒵's eigenbasis `vs` (V, `n × n`) into `ci`, a
 /// column long and zero in its CI part: D V into its CI rows, then
 /// Vᵀ A V's slots into its Θ (the module's "In 𝒵's eigenbasis"), at
-/// `(count, dim, n)` pairs, a CI vector's length and roots.
-pub(super) fn image(
-    vs: &[f64],
-    (count, dim, nr): (usize, usize, usize),
-    column: &[f64],
-    ci: &mut [f64],
-) {
+/// `extents`.
+pub(super) fn image(vs: &[f64], extents: Extents, column: &[f64], ci: &mut [f64]) {
+    let Extents {
+        count,
+        dim,
+        roots: nr,
+    } = extents;
     let theta = nr * (nr - 1) / 2;
     let (d, a) = (
         &column[count..count + dim * nr],

@@ -40,7 +40,7 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
 
 use super::GPU0;
-use super::xx_r::{eigenbasis, image};
+use super::xx_r::{Eigen, Extents, eigenbasis, image};
 use crate::cubic::k0;
 use crate::home;
 use crate::orbital_pairs::Pairs;
@@ -218,7 +218,13 @@ impl Tenants<'_> {
         let (z, rest) = h_small.split_at_mut(r2);
         let (v, rest) = rest.split_at_mut(r2);
         let (weights, uniform) = rest[..2 * nr].split_at_mut(nr);
-        let sigma = eigenbasis(zeta, (z, &mut *v), (&mut *weights, &mut *uniform));
+        let eigen = Eigen {
+            z,
+            vectors: &mut *v,
+            weights: &mut *weights,
+            uniform: &mut *uniform,
+        };
+        let sigma = eigenbasis(zeta, eigen);
         if sigma == 0.0 {
             return Ok(());
         }
@@ -243,11 +249,16 @@ impl Tenants<'_> {
                 gpu.stream().upload(&mut part_mut(&mut *u, 0, lr), io)?
             )?);
         }
+        let extents = Extents {
+            count,
+            dim,
+            roots: nr,
+        };
         let turned = &mut h_columns[..n * size];
         turned.fill(0.0);
         for (to, from) in turned.chunks_mut(size).zip(lambda.chunks(size)) {
             to[..count].copy_from_slice(&from[..count]);
-            image(v, (count, dim, nr), from, to);
+            image(v, extents, from, to);
         }
         {
             let gpu = held.gpu(GPU0);

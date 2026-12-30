@@ -66,7 +66,7 @@ use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::v_potential_en::PointCharge;
 
 use super::xx::Blocks;
-use super::xx_r::{eigenbasis, image};
+use super::xx_r::{Eigen, Extents, eigenbasis, image};
 use super::{GPU0, Polarized, Tenants as Share, k0, xx_r, xxl, xyz};
 use crate::cubic::k2;
 use crate::derivative::{self, Point};
@@ -456,10 +456,6 @@ impl Tenants<'_> {
         clippy::too_many_arguments,
         reason = "the manager's transform, the operator, the point, the CI's sets and roots, ζ, the columns and the covectors"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "𝒵's eigenbasis, the roots, columns and integrals turned into it, the two averages, then the pullback"
-    )]
     #[track_caller]
     pub fn covector(
         &mut self,
@@ -473,6 +469,54 @@ impl Tenants<'_> {
         columns: &[f64],
         out: &mut [f64],
     ) -> Status {
+        let nr = self.shape.roots;
+        let Small {
+            z,
+            v,
+            vt,
+            weights,
+            uniform,
+        } = small(&mut self.h_small, nr);
+        let eigen = Eigen {
+            z,
+            vectors: &mut *v,
+            weights,
+            uniform,
+        };
+        let sigma = eigenbasis(zeta, eigen);
+        if sigma == 0.0 {
+            out.fill(0.0);
+            return Ok(());
+        }
+        for i in 0..nr {
+            for j in 0..nr {
+                vt[i + nr * j] = v[j + nr * i];
+            }
+        }
+        let from = Operands {
+            manager,
+            dims,
+            basis,
+            c,
+            h,
+            sets,
+        };
+        self.turned(&from, held, roots, columns)?;
+        self.averaged(&from, held, operator, sigma)?;
+        self.pulled_back(out);
+        Ok(())
+    }
+
+    /// The roots, `columns` and integrals turned into 𝒵's eigenbasis on
+    /// gpu0: u_k = Σ_r V_rk c_r, the columns' images, ½ Cᵀ h C, ¼ 1 and
+    /// B^x = 0.
+    fn turned(
+        &mut self,
+        operands: &Operands<'_>,
+        held: &mut Held<'_>,
+        roots: Part<'_, f64>,
+        columns: &[f64],
+    ) -> Status {
         let Shape {
             n,
             m,
@@ -484,7 +528,7 @@ impl Tenants<'_> {
             k,
             ..
         } = self.shape;
-        let (lr, r2, m2) = (dim * nr, nr * nr, m * m);
+        let (lr, m2) = (dim * nr, m * m);
         let Tenants {
             u,
             columns: images,
@@ -492,74 +536,108 @@ impl Tenants<'_> {
             h_mo,
             quarter,
             zero,
-            y,
             h_io,
             h_roots,
+            h_small,
+            ..
+        } = self;
+        let Small { v, .. } = small(h_small, nr);
+        let (c, h) = (operands.c, operands.h);
+        let extents = Extents {
+            count,
+            dim,
+            roots: nr,
+        };
+        // u_k = Σ_r V_rk c_r; the columns' images; ½ Cᵀ h C, ¼ 1 and B^x = 0.
+        let gpu = held.gpu(GPU0);
+        let io = home(h_io, "roots' read");
+        let mut io = turn_read!(gpu.stream().download(io, &roots)?)?;
+        h_roots[..lr].copy_from_slice(&io[..lr]);
+        for j in 0..nr {
+            let to = &mut io[j * dim..][..dim];
+            to.fill(0.0);
+            for r in 0..nr {
+                let weight = v[r + nr * j];
+                for (t, x) in to.iter_mut().zip(&h_roots[r * dim..][..dim]) {
+                    *t += weight * x;
+                }
+            }
+        }
+        let mut io = turn_read!(gpu.stream().upload(&mut part_mut(&mut *u, 0, lr), io)?)?;
+        let turned = &mut io[..k * size];
+        turned.fill(0.0);
+        for (to, from) in turned.chunks_mut(size).zip(columns.chunks(size)) {
+            to[..count].copy_from_slice(&from[..count]);
+            image(v, extents, from, to);
+        }
+        let mut io = turn_read!(
+            gpu.stream()
+                .upload(&mut part_mut(&mut *images, 0, k * size), io)?
+        )?;
+        io[..m2].fill(0.0);
+        for i in 0..m {
+            io[i + m * i] = 0.25;
+        }
+        *h_io = Some(turn_read!(
+            gpu.stream()
+                .upload(&mut part_mut(&mut *quarter, 0, m2), io)?
+        )?);
+        gpu.stream().zero(&mut part_mut(&mut *zero, 0, q * m2))?;
+        fb_recipes::congruence(
+            gpu,
+            (m, n, n, m),
+            (OP_T, &c),
+            &h,
+            (OP_N, &c),
+            (0.5, 0.0),
+            &mut part_mut(&mut *hc, 0, n * m),
+            &mut part_mut(&mut *h_mo, 0, m2),
+        )?;
+        Ok(())
+    }
+
+    /// σ (𝒜\[w\] − 𝒜\[1/n\]) on each turned column, a covector a column
+    /// into the host's images.
+    fn averaged(
+        &mut self,
+        from: &Operands<'_>,
+        held: &mut Held<'_>,
+        operator: &mut third_derivative::Tenants<'_>,
+        sigma: f64,
+    ) -> Status {
+        let Shape {
+            m,
+            q,
+            dim,
+            roots: nr,
+            size,
+            k,
+            ..
+        } = self.shape;
+        let (lr, m2) = (dim * nr, m * m);
+        let Tenants {
+            u,
+            columns: images,
+            h_mo,
+            quarter,
+            zero,
+            y,
+            h_io,
             h_small,
             h_images,
             ..
         } = self;
-        let (z, rest) = h_small.split_at_mut(r2);
-        let (v, rest) = rest.split_at_mut(r2);
-        let (vt, rest) = rest.split_at_mut(r2);
-        let (weights, uniform) = rest[..2 * nr].split_at_mut(nr);
-        let sigma = eigenbasis(zeta, (z, &mut *v), (&mut *weights, &mut *uniform));
-        if sigma == 0.0 {
-            out.fill(0.0);
-            return Ok(());
-        }
-        for i in 0..nr {
-            for j in 0..nr {
-                vt[i + nr * j] = v[j + nr * i];
-            }
-        }
-        // u_k = Σ_r V_rk c_r; the columns' images; ½ Cᵀ h C, ¼ 1 and B^x = 0.
-        {
-            let gpu = held.gpu(GPU0);
-            let io = home(h_io, "roots' read");
-            let mut io = turn_read!(gpu.stream().download(io, &roots)?)?;
-            h_roots[..lr].copy_from_slice(&io[..lr]);
-            for j in 0..nr {
-                let to = &mut io[j * dim..][..dim];
-                to.fill(0.0);
-                for r in 0..nr {
-                    let weight = v[r + nr * j];
-                    for (t, x) in to.iter_mut().zip(&h_roots[r * dim..][..dim]) {
-                        *t += weight * x;
-                    }
-                }
-            }
-            let mut io = turn_read!(gpu.stream().upload(&mut part_mut(&mut *u, 0, lr), io)?)?;
-            let turned = &mut io[..k * size];
-            turned.fill(0.0);
-            for (to, from) in turned.chunks_mut(size).zip(columns.chunks(size)) {
-                to[..count].copy_from_slice(&from[..count]);
-                image(v, (count, dim, nr), from, to);
-            }
-            let mut io = turn_read!(
-                gpu.stream()
-                    .upload(&mut part_mut(&mut *images, 0, k * size), io)?
-            )?;
-            io[..m2].fill(0.0);
-            for i in 0..m {
-                io[i + m * i] = 0.25;
-            }
-            *h_io = Some(turn_read!(
-                gpu.stream()
-                    .upload(&mut part_mut(&mut *quarter, 0, m2), io)?
-            )?);
-            gpu.stream().zero(&mut part_mut(&mut *zero, 0, q * m2))?;
-            fb_recipes::congruence(
-                gpu,
-                (m, n, n, m),
-                (OP_T, &c),
-                &h,
-                (OP_N, &c),
-                (0.5, 0.0),
-                &mut part_mut(&mut *hc, 0, n * m),
-                &mut part_mut(&mut *h_mo, 0, m2),
-            )?;
-        }
+        let Small {
+            weights, uniform, ..
+        } = small(h_small, nr);
+        let Operands {
+            manager,
+            dims,
+            basis,
+            c,
+            h,
+            sets,
+        } = *from;
         // σ (𝒜[w] − 𝒜[1/n]) x′, a column at a time.
         let image_covectors = &mut h_images[..k * size];
         image_covectors.fill(0.0);
@@ -594,6 +672,27 @@ impl Tenants<'_> {
                 *h_io = Some(io);
             }
         }
+        Ok(())
+    }
+
+    /// The image's transpose of the host's covectors into `out`: the pairs
+    /// as they are, D′ Vᵀ and V A′ Vᵀ.
+    fn pulled_back(&mut self, out: &mut [f64]) {
+        let Shape {
+            dim,
+            roots: nr,
+            count,
+            size,
+            k,
+            ..
+        } = self.shape;
+        let Small { vt, .. } = small(&mut self.h_small, nr);
+        let image_covectors = &self.h_images[..k * size];
+        let extents = Extents {
+            count,
+            dim,
+            roots: nr,
+        };
         // The image's transpose: the pairs as they are, D′ Vᵀ and V A′ Vᵀ.
         out.fill(0.0);
         for (to, from) in out
@@ -601,8 +700,46 @@ impl Tenants<'_> {
             .zip(image_covectors.chunks_exact(size))
         {
             to[..count].copy_from_slice(&from[..count]);
-            image(vt, (count, dim, nr), from, to);
+            image(vt, extents, from, to);
         }
-        Ok(())
+    }
+}
+
+/// What [`Tenants::covector`]'s stages read of its caller, as it names
+/// them.
+#[derive(Clone, Copy)]
+struct Operands<'a> {
+    manager: &'a EriManager,
+    dims: &'a EriDims,
+    basis: &'a BasisSet,
+    c: Part<'a, f64>,
+    h: Part<'a, f64>,
+    /// The CI's two string sets, as the operator takes them.
+    sets: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+}
+
+/// The pinned small tenant's parts: 𝒵, V and Vᵀ, `n × n` each, then the
+/// shifted and the uniform weights, n each.
+struct Small<'a> {
+    z: &'a mut [f64],
+    v: &'a mut [f64],
+    vt: &'a mut [f64],
+    weights: &'a mut [f64],
+    uniform: &'a mut [f64],
+}
+
+/// `h_small` cut into its parts at `nr` roots.
+fn small(h_small: &mut [f64], nr: usize) -> Small<'_> {
+    let r2 = nr * nr;
+    let (z, rest) = h_small.split_at_mut(r2);
+    let (v, rest) = rest.split_at_mut(r2);
+    let (vt, rest) = rest.split_at_mut(r2);
+    let (weights, uniform) = rest[..2 * nr].split_at_mut(nr);
+    Small {
+        z,
+        v,
+        vt,
+        weights,
+        uniform,
     }
 }
