@@ -59,7 +59,6 @@ mcscf/gpu/src/hessian_explicit.rs 2007
 mcscf/gpu/src/nac.rs 1118
 mcscf/gpu/src/sa_terms.rs 1804
 mcscf/gpu/src/testing/water.rs 1630
-mcscf/gpu/src/third_derivative.rs 1897
 mcscf/gpu/src/zvector.rs 1732
 mcscf/gpu/tests/device/casscf_dw_plan.rs 3633
 mcscf/gpu/tests/device/df_cubic_k3_sa_harness_device.rs 1553
