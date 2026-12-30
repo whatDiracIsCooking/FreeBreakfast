@@ -40,7 +40,7 @@ use fb_mcscf::zvector::rotating_pairs;
 use super::accumulate;
 use super::dynamic::{Roots, dynamic_third};
 use super::koo::commutator;
-use super::qd_body::casscf::{Tenants, casscf_turned};
+use super::qd_body::casscf::{Inputs, Parts, Tenants, casscf_turned};
 use super::qd_body::{self, functional};
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::hessian_tangents::weight_floor;
@@ -204,12 +204,26 @@ pub fn casscf(
         manager,
         dims,
         held,
-        (tenants, relaxed, sets),
-        (average, roots, columns),
-        (&mix, z),
-        (lambdas, &zetas, kappa, &whole, x_n),
-        Some(&mut turned),
-        [e2, e1, e0, z_terms, koo, mz, &mut unused],
+        tenants,
+        relaxed,
+        &Inputs {
+            sets,
+            average,
+            roots,
+            columns,
+            w: &mix,
+            z,
+            lambdas,
+            zetas: &zetas,
+            kappa_nr: kappa.0,
+            kappa_oo: kappa.1,
+            shares: &whole,
+            x_n,
+        },
+        Parts {
+            into: [e2, e1, e0, z_terms, koo, mz, &mut unused],
+            turned: Some(&mut turned),
+        },
     )?;
     let m = x_n.len().isqrt();
     let (_, nc, na) = tenants.orbitals();
