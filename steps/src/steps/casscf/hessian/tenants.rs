@@ -12,7 +12,7 @@ use fb_basis::BasisSet;
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::Layout;
-use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager};
+use fb_integrals::df_eri::{DEFAULT_MEM_PER_GPU, EriManager, PassSize};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -189,7 +189,7 @@ pub(crate) fn hessian_least(shared: &Shared, gpus: usize) -> Option<(usize, usiz
     let (nc, a) = (space.n_core, space.n_act);
     let calls = [
         EriManager::active_space_least(d, (d.n_ao, a), eri.ring),
-        EriManager::jk_least(d, (Some(nc + a), 1), (2, eri.ring)),
+        EriManager::jk_least(d, (Some(nc + a), 1), PassSize::new(2, eri.ring)),
         derivative::least(d, aux, (d.n_ao, nc, a)),
         run_least(shared, aux, atoms(shared)),
         hessian_explicit::least(d, aux, (nc, a), gpus),

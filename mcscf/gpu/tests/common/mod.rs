@@ -11,6 +11,7 @@
 )]
 
 use fb_core_gpu::budget::{Budget, LockId, ManagerId};
+pub(crate) use fb_integrals::df_eri::PassSize;
 pub(crate) use fb_mcscf::testing::{
     Carved, Tables, corrected, kappa_of, pass, pyscf_rows, reference_point, rotated, singlet,
     spin_square, water,

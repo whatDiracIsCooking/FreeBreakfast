@@ -20,6 +20,7 @@ use fb_core_gpu::flow::Held;
 
 use super::layout::Regions;
 use super::{Density, EriDims, EriManager, GPU0, JkSum};
+use crate::df_eri::PassSize;
 use crate::stride;
 
 /// Holds what [`EriManager::active_space`] leaves on gpu0 beside E_core.
@@ -111,7 +112,7 @@ impl EriManager {
         (n_mo, n_act): (usize, usize),
         ring: usize,
     ) -> (usize, usize) {
-        let pass = Self::jk_least(dims, (None, 1), (triangle_len(n_act), ring));
+        let pass = Self::jk_least(dims, (None, 1), PassSize::new(triangle_len(n_act), ring));
         let transform = Self::transform_least(dims, (n_act, n_mo));
         (pass.0.max(transform.0), pass.1.max(transform.1))
     }

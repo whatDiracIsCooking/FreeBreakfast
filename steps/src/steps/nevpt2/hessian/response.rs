@@ -7,7 +7,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_mcscf::{derivative, exy, hessian_explicit, sa_terms};
 use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::hessian_product::{
@@ -189,7 +189,7 @@ impl Step<MainBus> for Nevpt2HessianResponseStep {
             exy::least(d, m),
             hessian_explicit::rotated_least(d, aux, (m, nc, a), gpus.max(1)),
             EriManager::active_space_least(d, (m, a), eri.ring),
-            EriManager::jk_least(d, (Some(nc + a), 1), (2, eri.ring)),
+            EriManager::jk_least(d, (Some(nc + a), 1), PassSize::new(2, eri.ring)),
             EriManager::transform_least(d, (m, m)),
         ];
         let (device, pinned) =

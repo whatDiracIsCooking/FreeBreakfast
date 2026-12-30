@@ -13,7 +13,7 @@ use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
 use fb_core_gpu::device::{Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager, PassSize};
 use fb_mcscf::fock::Matrices;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
@@ -73,7 +73,11 @@ pub(super) fn least(shared: &Shared) -> Option<(usize, usize)> {
     let m = d.n_ao;
     let calls = [
         EriManager::active_space_least(d, (m, space.n_act), eri.ring),
-        EriManager::jk_least(d, (Some(space.n_core + space.n_act), 1), (2, eri.ring)),
+        EriManager::jk_least(
+            d,
+            (Some(space.n_core + space.n_act), 1),
+            PassSize::new(2, eri.ring),
+        ),
         EriManager::transform_least(d, (m, m)),
         EriManager::lambda_least(d, (m, m)),
     ];

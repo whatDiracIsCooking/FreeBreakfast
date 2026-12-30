@@ -52,7 +52,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing::upload_at;
 use fb_integrals::df_eri::{
-    ActiveSpaceInto, ActiveSpaceScratch, Bases, EriDims, EriManager, pair_columns,
+    ActiveSpaceInto, ActiveSpaceScratch, Bases, EriDims, EriManager, PassSize, pair_columns,
 };
 use fb_recipes::einsum::{Block, permute};
 
@@ -754,7 +754,7 @@ impl Cas {
         let w = &s.water;
         let (m, a) = (w.n_mo, w.n_act);
         let integrals = EriManager::active_space_least(&s.dims, (m, a), RING);
-        let pass = EriManager::jk_least(&s.dims, (Some(w.n_core + a), 1), (2, RING));
+        let pass = EriManager::jk_least(&s.dims, (Some(w.n_core + a), 1), PassSize::new(2, RING));
         let lambda = EriManager::lambda_least(&s.dims, (m, m));
         (
             integrals.0.max(pass.0).max(lambda.0),

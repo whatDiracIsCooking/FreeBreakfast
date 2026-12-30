@@ -55,7 +55,7 @@ use fb_core::error_handling::{Error, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::Part;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{EriDims, EriManager, PassSize, ResidentScratch};
 
 use crate::fock::Matrices;
 #[cfg(doc)]
@@ -100,7 +100,7 @@ pub fn least(
         core,
         EriManager::jk_derivative_and_transform_least(dims, aux, 2, (n_mo, n_act)),
         EriManager::transform_least(dims, (n_mo, n_act)),
-        EriManager::jk_least(dims, (Some(n_core + n_act), 1), (2, RING)),
+        EriManager::jk_least(dims, (Some(n_core + n_act), 1), PassSize::new(2, RING)),
     ]
     .into_iter()
     .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))

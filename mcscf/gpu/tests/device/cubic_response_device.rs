@@ -52,7 +52,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing::{self, upload_at};
-use fb_integrals::df_eri::{Bases, EriDims, EriManager};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, PassSize};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -341,13 +341,13 @@ fn least(s: &Shared, gpus: usize) -> (usize, usize) {
     let nx = stack_columns(s.n_atom());
     let calls = [
         EriManager::active_space_least(d, (n, a), RING),
-        EriManager::jk_least(d, (Some(nc + a), 1), (2, RING)),
+        EriManager::jk_least(d, (Some(nc + a), 1), PassSize::new(2, RING)),
         derivative::least(d, &s.aux, (n, nc, a)),
         EriManager::jk_derivative_least(d, &s.aux, 2, s.n_atom()),
         hessian_explicit::least(d, &s.aux, (nc, a), gpus),
         hessian_explicit::rotated_least(d, &s.aux, (n, nc, a), gpus),
         exy::least(d, n),
-        EriManager::jk_least(d, (Some(nc + a), 1), (2 * nx, RING)),
+        EriManager::jk_least(d, (Some(nc + a), 1), PassSize::new(2 * nx, RING)),
         sa_terms::least(d, &s.aux, n),
     ];
     (calls.into_iter()).fold((0, 0), |l, c| (l.0.max(c.0), l.1.max(c.1)))

@@ -49,7 +49,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use common::fd;
+use common::{PassSize, fd};
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
@@ -505,7 +505,7 @@ impl Step<Run> for GradientS {
         let o = r.n_core + r.n_act;
         let calls = [
             EriManager::active_space_least(&s.dims, (r.n_mo, r.n_act), RING),
-            EriManager::jk_least(&s.dims, (Some(o), 1), (2, RING)),
+            EriManager::jk_least(&s.dims, (Some(o), 1), PassSize::new(2, RING)),
             gradient::least(&s.dims, &s.aux, o, gpus),
         ];
         let (device, pinned) =

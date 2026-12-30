@@ -31,7 +31,7 @@ use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_mcscf::gradient;
 use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::divisions::{Order, mixing};
@@ -129,7 +129,7 @@ impl Step<MainBus> for Nevpt2EigenvectorResponseStep {
         let (m, o) = (d.n_ao, space.n_core + space.n_act);
         let calls = [
             EriManager::active_space_least(d, (m, space.n_act), eri.ring),
-            EriManager::jk_least(d, (Some(o), 1), (2, eri.ring)),
+            EriManager::jk_least(d, (Some(o), 1), PassSize::new(2, eri.ring)),
             EriManager::transform_least(d, (m, m)),
             EriManager::lambda_least(d, (m, m)),
             gradient::adjoint_least(d, aux, (o, m), gpus),

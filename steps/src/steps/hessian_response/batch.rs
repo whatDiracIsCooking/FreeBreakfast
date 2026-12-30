@@ -72,7 +72,11 @@ pub(crate) fn batch_least(
         return run;
     }
     let m = columns(highest(&shared.config));
-    let pass = EriManager::jk_least(&dims.eri, (Some(dims.n_beta), 1), (3 * s + m, ring));
+    let pass = EriManager::jk_least(
+        &dims.eri,
+        (Some(dims.n_beta), 1),
+        PassSize::new(3 * s + m, ring),
+    );
     (run.0.max(pass.0), run.1.max(pass.1))
 }
 

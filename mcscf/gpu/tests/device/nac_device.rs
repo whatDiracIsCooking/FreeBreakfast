@@ -102,7 +102,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing::{self, download_at, upload_at};
-use fb_integrals::df_eri::{ActiveSpaceInto, Bases, EriDims, EriManager, GradientInto};
+use fb_integrals::df_eri::{ActiveSpaceInto, Bases, EriDims, EriManager, GradientInto, PassSize};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -812,7 +812,7 @@ impl Step<Run> for Probe {
         let o = r.n_core + r.n_act;
         let calls = [
             EriManager::active_space_least(&s.dims, (r.n_mo, r.n_act), RING),
-            EriManager::jk_least(&s.dims, (Some(o), 1), (2, RING)),
+            EriManager::jk_least(&s.dims, (Some(o), 1), PassSize::new(2, RING)),
             gradient::lagrangian_least(&s.dims, &s.aux, (o, r.n_mo), gpus),
         ];
         let (device, pinned) =

@@ -79,7 +79,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing::{self, download_at, upload_at};
-use fb_integrals::df_eri::{ActiveSpaceInto, Bases, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceInto, Bases, EriDims, EriManager, PassSize};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Block, Hessian, host_len, store_len};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -551,7 +551,7 @@ impl Step<Run> for Probe {
         let pass = EriManager::jk_least(
             &s.dims,
             (Some(r.n_core + r.n_act), 1),
-            (2 * COLUMNS.len(), RING),
+            PassSize::new(2 * COLUMNS.len(), RING),
         );
         on.bytes(EriS, integrals.0.max(pass.0), integrals.1.max(pass.1));
     }

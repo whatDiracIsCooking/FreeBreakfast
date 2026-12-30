@@ -419,7 +419,11 @@ mod tests {
             let shared = bus.shared();
             let (dims, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
             let run = EriManager::jk_derivative_least(&dims.eri, aux, dims.n_beta, s);
-            let pass = EriManager::jk_least(&dims.eri, (Some(dims.n_beta), 1), (3 * s + DIPOLE, 2));
+            let pass = EriManager::jk_least(
+                &dims.eri,
+                (Some(dims.n_beta), 1),
+                fb_integrals::df_eri::PassSize::new(3 * s + DIPOLE, 2),
+            );
             let request = if mp2 {
                 ResponseRequest::FITTED
             } else {

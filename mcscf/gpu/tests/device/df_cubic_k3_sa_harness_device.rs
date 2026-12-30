@@ -45,7 +45,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-use common::pyscf_rows;
+use common::{PassSize, pyscf_rows};
 use fb_basis::BasisSet;
 use fb_basis::molecule::atom::{Atom, Element};
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
@@ -241,7 +241,7 @@ fn least(s: &Shared, gpus: usize) -> (usize, usize) {
     let o = nc + a;
     let calls = [
         EriManager::active_space_least(d, (m, a), RING),
-        EriManager::jk_least(d, (Some(o), 1), (2, RING)),
+        EriManager::jk_least(d, (Some(o), 1), PassSize::new(2, RING)),
         derivative::least(d, aux, (m, nc, a)),
         sa_terms::least(d, aux, m),
         exy::least(d, m),

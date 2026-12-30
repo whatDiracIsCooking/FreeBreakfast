@@ -30,7 +30,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_integrals_host::df_hessian::whole_terms;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::one_electron_derivative::{
@@ -84,7 +84,7 @@ pub(crate) fn least<E>(s: &Shared<E>) -> (usize, usize) {
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let calls = [
         EriManager::active_space_least(d, (m, a), RING),
-        EriManager::jk_least(d, (Some(nc + a), 1), (2, RING)),
+        EriManager::jk_least(d, (Some(nc + a), 1), PassSize::new(2, RING)),
         derivative::least(d, &s.aux, (m, nc, a)),
         EriManager::jk_derivative_least(d, &s.aux, 2, w.molecule.natoms() as usize),
         hessian_explicit::least(d, &s.aux, (nc, a), 1),

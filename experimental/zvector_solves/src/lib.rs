@@ -43,7 +43,9 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch, Bases, EriDims, EriManager};
+use fb_integrals::df_eri::{
+    ActiveSpaceInto, ActiveSpaceScratch, Bases, EriDims, EriManager, PassSize,
+};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian::{Hessian, host_len, store_len};
 use fb_mcscf::nac;
@@ -662,7 +664,7 @@ impl Step<Run> for PointS {
     fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
         let (m, nc, a) = s.point.space;
         let integrals = EriManager::active_space_least(&s.dims, (m, a), RING);
-        let pass = EriManager::jk_least(&s.dims, (Some(nc + a), 1), (2, RING));
+        let pass = EriManager::jk_least(&s.dims, (Some(nc + a), 1), PassSize::new(2, RING));
         on.bytes(EriS, integrals.0.max(pass.0), integrals.1.max(pass.1));
     }
 

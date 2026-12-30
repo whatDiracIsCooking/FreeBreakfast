@@ -27,7 +27,7 @@ impl<'t> Tenants<'t> {
     /// its J/K calls over every GPU, with the GPU guards and the
     /// manager's in `held`, as for [`EriManager::build_jk`], made at a
     /// least holding [`EriManager::active_space_least`]'s and
-    /// `EriManager::jk_least(dims, (Some(n_core + n_act), 1), (2, ring))`),
+    /// `EriManager::jk_least(dims, (Some(n_core + n_act), 1), PassSize::new(2, ring))`),
     /// from the orbitals in `c` (`n_ao × n_mo`, the core, the active space
     /// and the virtuals), by the module's loop. `h` is the core
     /// Hamiltonian on gpu0, `e_nuc` the nuclear repulsion; `sigma` holds each iteration's H₀ and `response` each product's H′,

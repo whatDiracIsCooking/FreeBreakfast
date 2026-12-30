@@ -271,7 +271,7 @@ impl<'a> Hessian<'a> {
     /// Each J/K call, here and in every product, is the manager's over
     /// every GPU, as for [`EriManager::build_jk`]: the manager made at a
     /// `least` holding
-    /// `EriManager::jk_least(dims, (Some(n_occ), 1), (2, ring))`, a pass of
+    /// `EriManager::jk_least(dims, (Some(n_occ), 1), PassSize::new(2, ring))`, a pass of
     /// two left factors of `n_occ = n_core + n_act` columns, each with its
     /// own sum, which holds each of a product's two passes (one left
     /// factor of `n_core` columns, then one of `n_act`). Everything else
@@ -491,7 +491,7 @@ impl<'a> Hessian<'a> {
     /// of their k densities each, k the columns `block` holds
     /// ([`Block::new`]), in place of two calls a column. The manager is
     /// then the one made at a `least` holding
-    /// `EriManager::jk_least(dims, (Some(n_occ), 1), (2 k, ring))`, which
+    /// `EriManager::jk_least(dims, (Some(n_occ), 1), PassSize::new(2 k, ring))`, which
     /// holds each of the two. A product of one column stays the column's
     /// own passes, as without the block, to the bit.
     #[debug_requires(

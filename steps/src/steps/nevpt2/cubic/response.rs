@@ -8,7 +8,7 @@ use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::{adjoint_xy, derivative, df_cubic, exy, hessian_explicit, sa_terms};
 use fb_mrpt::intermediates::Lowerings;
@@ -151,7 +151,7 @@ impl Step<MainBus> for Nevpt2CubicResponseStep {
             derivative::least(d, aux, (m, nc, a)),
             sa_terms::least(d, aux, m),
             EriManager::active_space_least(d, (m, a), eri.ring),
-            EriManager::jk_least(d, (Some(nc + a), 1), (2, eri.ring)),
+            EriManager::jk_least(d, (Some(nc + a), 1), PassSize::new(2, eri.ring)),
             EriManager::transform_least(d, (m, m)),
             adjoint_xy::least(d, aux, m, gpus.max(1)),
             df_cubic::response_least(d, aux, (m, nc, a), 1),

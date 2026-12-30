@@ -59,7 +59,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Bases, Density, EriDims, EriManager, JkSum};
+use fb_integrals::df_eri::{Bases, Density, EriDims, EriManager, JkSum, PassSize};
 use fb_mcscf::casci;
 
 use crate::common;
@@ -400,7 +400,7 @@ impl Step<Run> for CasciS {
 
     fn demands(s: &Shared, _: usize, on: &mut Demands<'_, Run, Self>) {
         let n = s.dims.n_ao;
-        let pass = EriManager::jk_least(&s.dims, (None, 1), (2, RING));
+        let pass = EriManager::jk_least(&s.dims, (None, 1), PassSize::new(2, RING));
         let least = match &s.space {
             Some(space) => {
                 let integrals = EriManager::active_space_least(&s.dims, (n, space.n_act), RING);
