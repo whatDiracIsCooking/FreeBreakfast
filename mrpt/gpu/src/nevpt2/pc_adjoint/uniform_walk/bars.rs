@@ -10,7 +10,7 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, permute};
 
 use super::super::held::{Held, HeldField, Report};
-use super::super::matrices::{dyall_back, metric_back};
+use super::super::matrices::{MetricBack, dyall_back, metric_back};
 use super::super::span::span_rotation;
 use super::{Sizes, Stack};
 use crate::intermediates::make_transition_adjoint;
@@ -417,25 +417,20 @@ impl<B: HeldField> After<'_, B> {
             }
         }
         let mut made_bar = part_mut(&mut made_bar, 0, made_len);
-        dyall_back(
+        let k_bar = part(&kb, 0, d * d);
+        dyall_back(gpu, class, n, k_bar, built, &lens, &mut made_bar)?;
+        let back = MetricBack {
             gpu,
             class,
             n,
-            part(&kb, 0, d * d),
-            (built, &lens),
-            &mut made_bar,
-        )?;
-        metric_back(
-            gpu,
-            class,
-            n,
-            pair,
-            (part(&sb, 0, d * d), part(&s1b, 0, d * n1)),
-            (built, made, &lens),
-            &mut made_bar,
-            of_pair,
-            (&mut z, &mut work),
-        )?;
+            inputs: pair,
+            sym: part(&sb, 0, d * d),
+            s1_bar: part(&s1b, 0, d * n1),
+            built,
+            made,
+            lens: &lens,
+        };
+        metric_back(&back, &mut made_bar, of_pair, &mut z, &mut work)?;
         make_transition_adjoint(gpu, n, pair, built, made, &mut made_bar, of_pair, &mut work)?;
         Ok(())
     }

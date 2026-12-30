@@ -39,7 +39,8 @@ pub(super) fn dyall_back(
     class: Class,
     n: usize,
     k_bar: Part<'_, f64>,
-    (built, lens): (&[Intermediate], &[usize]),
+    built: &[Intermediate],
+    lens: &[usize],
     made_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let n2 = n * n;
@@ -146,37 +147,42 @@ where
     let mut s1 = part_mut(&mut rest, 0, d * n1(class, n));
     let (mut raw_s, mut rest) = split_at_mut(&mut region, d2);
     let (mut raw_k, mut work) = split_at_mut(&mut rest, d2);
-    rebuilt(
-        &walk,
-        class,
-        &get,
-        (&mut s, &mut k, &mut s1),
-        (&mut raw_s, &mut raw_k),
-        &mut work,
-    )
+    let into = Rebuilt {
+        s: &mut s,
+        k: &mut k,
+        s1: &mut s1,
+    };
+    rebuilt(&walk, class, &get, into, &mut raw_s, &mut raw_k, &mut work)
+}
+
+/// Where [`rebuilt`] builds a class's matrices.
+///
+/// `s` and `k` take the symmetrized S and K (`d²` each), `s1` S₁.
+pub(super) struct Rebuilt<'a, S, K, S1> {
+    pub(super) s: &'a mut S,
+    pub(super) k: &'a mut K,
+    pub(super) s1: &'a mut S1,
 }
 
 /// The class's S and K, symmetrized, and its S₁, built from its
-/// intermediates `get` as the solve builds them, into `s`, `k` and `s1`;
-/// `raw` two `d²` temporaries, `work` the regrouping's scratch past a
-/// third.
+/// intermediates `get` as the solve builds them, `into` its three;
+/// `raw_s` and `raw_k` two `d²` temporaries, `work` the regrouping's
+/// scratch past a third.
 #[track_caller]
 pub(super) fn rebuilt<'m, H, I>(
     walk: &Walk<'_, '_, H, I>,
     class: Class,
     get: &impl Fn(Intermediate) -> Part<'m, f64>,
-    (s, k, s1): (
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-    ),
-    (raw_s, raw_k): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    into: Rebuilt<'_, impl DeviceSliceMut<f64>, impl DeviceSliceMut<f64>, impl DeviceSliceMut<f64>>,
+    raw_s: &mut impl DeviceSliceMut<f64>,
+    raw_k: &mut impl DeviceSliceMut<f64>,
     work: &mut impl DeviceSliceMut<f64>,
 ) -> Status
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let Rebuilt { s, k, s1 } = into;
     let gpu = walk.gpu;
     let d = sizes(class, walk.counts).0;
     // A d past i32 refused as a value, before symmetrize's contract.
@@ -187,20 +193,34 @@ where
     fb_recipes::symmetrize(gpu, d, (0.5, fb_recipes::Parity::Symmetric), &*raw_k, k)
 }
 
+/// The basis a class's bars go back through.
+///
+/// `u` is U, `d × m` column-major, `m` modes kept of `d`, beside an S₁ of
+/// `n1` columns.
+#[derive(Clone, Copy)]
+pub(super) struct Basis<'a> {
+    pub(super) u: Part<'a, f64>,
+    pub(super) d: usize,
+    pub(super) m: usize,
+    pub(super) n1: usize,
+}
+
 /// `T̄ Uᵀ` into `s_bar` (column-major `d × d`: T̄ row-major `d × m` is the
 /// column-major `m × d` T̄ᵀ) and, with an S₁, `U t̄1ᵀ` into `s1_bar`,
 /// row-major `d × n1` (t̄1 row-major `n1 × m`): the bars on S, before any
 /// symmetrization, and on S₁, through `T = Sᵀ U` and `t1 = S₁ᵀ U` at U
-/// (`d × m` column-major) held. Enqueue-only.
+/// (`basis`) held. Enqueue-only.
 #[track_caller]
 pub(super) fn matrix_bars(
     gpu: &GpuResources,
     class: Class,
-    (u, d, m, n1): (Part<'_, f64>, usize, usize, usize),
-    (t_bar, t1_bar): (Part<'_, f64>, Part<'_, f64>),
+    basis: Basis<'_>,
+    t_bar: Part<'_, f64>,
+    t1_bar: Part<'_, f64>,
     s_bar: &mut impl DeviceSliceMut<f64>,
     s1_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Basis { u, d, m, n1 } = basis;
     let (di, mi) = (dispatch(class, d)?, dispatch(class, m)?);
     gpu.gemm(
         OP_T, OP_T, di, di, mi, 1.0, &t_bar, mi, &u, di, 0.0, s_bar, di,
@@ -214,39 +234,24 @@ pub(super) fn matrix_bars(
     Ok(())
 }
 
-/// The bars `s_bar` on S (row-major `d × d`, as the matrix it is the bar
-/// of was built) and `s1_bar` on S₁ back through the regrouping that
-/// built them from `inputs`' RDMs and the intermediates `built` (`made`,
-/// of `lens`): onto `made_bar`'s and `bars`' RDMs'. `z` holds `d²`
-/// doubles, `work` the einsums' scratch. Enqueue-only.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the class, its bars, its intermediates and their bars, the state's bars and the scratch"
-)]
+/// `back`'s bars on S and S₁ back through the regrouping that built them
+/// from its inputs' RDMs and its intermediates: onto `made_bar`'s and
+/// `bars`' RDMs'. `z` holds `d²` doubles, `work` the einsums' scratch.
+/// Enqueue-only.
 #[track_caller]
 pub(super) fn metric_back(
-    gpu: &GpuResources,
-    class: Class,
-    n: usize,
-    inputs: &EnergyInputs<'_>,
-    (sym, s1_bar): (Part<'_, f64>, Part<'_, f64>),
-    (built, made, lens): (&[Intermediate], Part<'_, f64>, &[usize]),
+    back: &MetricBack<'_, '_>,
     made_bar: &mut PartMut<'_, f64>,
     bars: &mut EnergyBars<'_>,
-    (z, work): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
+    z: &mut impl DeviceSliceMut<f64>,
+    work: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let (gpu, class, n, sym) = (back.gpu, back.class, back.n, back.sym);
+    let (built, made, lens) = (back.built, back.made, back.lens);
     let d = sym.len().isqrt();
     let whole2 = Block::whole(&[d, d]);
     let whole4 = Block::whole(&[n; 4]);
     let offs = offsets(lens);
-    let back = MetricBack {
-        gpu,
-        class,
-        n,
-        inputs,
-        sym,
-        s1_bar,
-    };
     match class {
         // Srsi's S is dm1 itself.
         Class::Srsi => permute(gpu, 1.0, (&sym, &whole2), 1.0, (&mut bars.dm1, &whole2))?,
@@ -276,16 +281,22 @@ pub(super) fn metric_back(
     Ok(())
 }
 
-/// What every class's arm of [`metric_back`] reads: the class over `n`
-/// active orbitals, the state's inputs and the two bars, `sym` on S and
-/// `s1_bar` on S₁.
-struct MetricBack<'a, 'i> {
-    gpu: &'a GpuResources,
-    class: Class,
-    n: usize,
-    inputs: &'a EnergyInputs<'i>,
-    sym: Part<'a, f64>,
-    s1_bar: Part<'a, f64>,
+/// What every class's arm of [`metric_back`] reads.
+///
+/// The class over `n` active orbitals, the state's inputs, the two bars,
+/// `sym` on S (row-major `d × d`, as the matrix it is the bar of was
+/// built) and `s1_bar` on S₁, and the intermediates `built` (`made`, of
+/// `lens`).
+pub(super) struct MetricBack<'a, 'i> {
+    pub(super) gpu: &'a GpuResources,
+    pub(super) class: Class,
+    pub(super) n: usize,
+    pub(super) inputs: &'a EnergyInputs<'i>,
+    pub(super) sym: Part<'a, f64>,
+    pub(super) s1_bar: Part<'a, f64>,
+    pub(super) built: &'a [Intermediate],
+    pub(super) made: Part<'a, f64>,
+    pub(super) lens: &'a [usize],
 }
 
 impl MetricBack<'_, '_> {
