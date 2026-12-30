@@ -97,9 +97,9 @@ pub fn qd_pairs_share_scratch(sizing: &SigmaSpans, n_act: usize, roots: usize) -
 }
 
 /// T's part of L_x at one input (the module's doc), and G's κ_oo entries.
-struct Rows {
-    rows: Vec<f64>,
-    koo: Vec<f64>,
+pub(super) struct Rows {
+    pub(super) rows: Vec<f64>,
+    pub(super) koo: Vec<f64>,
 }
 
 /// Returns b^A's pairs' share at a QD state (the module's doc).
@@ -295,52 +295,52 @@ fn symmetric(p: &[f64], n: usize) -> Vec<f64> {
 }
 
 /// What every evaluation of one call reads.
-struct Frame<'a> {
-    f: &'a Functional,
-    pairs: &'a Pairs,
+pub(super) struct Frame<'a> {
+    pub(super) f: &'a Functional,
+    pub(super) pairs: &'a Pairs,
     /// p symmetric over the roots, [`symmetric`]'s.
-    coefficient: &'a [f64],
-    n_det: usize,
+    pub(super) coefficient: &'a [f64],
+    pub(super) n_det: usize,
 }
 
 /// The input T's part of L_x is taken at, on the host.
-struct Point<'a> {
+pub(super) struct Point<'a> {
     /// h, `n_mo²` column-major.
-    h: &'a [f64],
+    pub(super) h: &'a [f64],
     /// B, `[p][q][Q]`.
-    b: &'a [f64],
+    pub(super) b: &'a [f64],
     /// Every root's of `n_det`, side by side.
-    roots: &'a [f64],
+    pub(super) roots: &'a [f64],
 }
 
 /// The spare sigma, whose integrals an evaluation rewrites, and its strings.
-struct Ci<'s, 'l, 'd, 't> {
-    sigma: &'s mut Sigma<'l>,
-    alpha: &'d DeviceStringSet<'t>,
-    beta: &'d DeviceStringSet<'t>,
+pub(super) struct Ci<'s, 'l, 'd, 't> {
+    pub(super) sigma: &'s mut Sigma<'l>,
+    pub(super) alpha: &'d DeviceStringSet<'t>,
+    pub(super) beta: &'d DeviceStringSet<'t>,
 }
 
 /// An evaluation's tenants of the scratch, in order.
-struct Tenants<'r> {
+pub(super) struct Tenants<'r> {
     /// The roots, side by side.
-    vectors: PartMut<'r, f64>,
+    pub(super) vectors: PartMut<'r, f64>,
     /// A sigma's result.
-    out: PartMut<'r, f64>,
+    pub(super) out: PartMut<'r, f64>,
     /// A pair's transition RDMs.
-    gamma: PartMut<'r, f64>,
-    gamma2: PartMut<'r, f64>,
+    pub(super) gamma: PartMut<'r, f64>,
+    pub(super) gamma2: PartMut<'r, f64>,
     /// The sigma's and the RDMs' work.
-    work: PartMut<'r, f64>,
+    pub(super) work: PartMut<'r, f64>,
 }
 
 /// The active space's Hamiltonian at a point.
-struct ActiveSide {
-    e_core: f64,
+pub(super) struct ActiveSide {
+    pub(super) e_core: f64,
     /// F^I_pv over v active, at `p + n_mo v`.
-    fi: Vec<f64>,
+    pub(super) fi: Vec<f64>,
     /// F^I's active block and the active ERIs, the sigma's integrals.
-    h_eff: Vec<f64>,
-    eri: Vec<f64>,
+    pub(super) h_eff: Vec<f64>,
+    pub(super) eri: Vec<f64>,
 }
 
 /// T's part of L_x at `point` (the module's doc), on the host.
@@ -374,7 +374,7 @@ fn evaluate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     reason = "the Fock sums index B and the fitted vectors by one auxiliary index"
 )]
 #[expect(clippy::disallowed_macros, reason = "a⁴ ERIs on the host")]
-fn active_side(frame: &Frame<'_>, point: &Point<'_>) -> ActiveSide {
+pub(super) fn active_side(frame: &Frame<'_>, point: &Point<'_>) -> ActiveSide {
     let (m, c) = (frame.f.n_mo(), &frame.f.counts);
     let (m2, a) = (m * m, c.act);
     let (h, b) = (point.h, point.b);
@@ -596,7 +596,7 @@ fn root_gradients<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// The rows of T's part of L_x from G = 2 (F − Fᵀ) of `fock` and the
 /// roots' `gr`: G's entries, Q g_r a root, then a row a pair.
 #[expect(clippy::disallowed_macros, reason = "the rows are held on the host")]
-fn rows_of(frame: &Frame<'_>, point: &Point<'_>, fock: &[f64], gr: &[Vec<f64>]) -> Rows {
+pub(super) fn rows_of(frame: &Frame<'_>, point: &Point<'_>, fock: &[f64], gr: &[Vec<f64>]) -> Rows {
     let (m, c) = (frame.f.n_mo(), &frame.f.counts);
     let (m2, a, nc) = (m * m, c.act, c.core);
     let (pairs, n_det, c_all) = (frame.pairs, frame.n_det, point.roots);
