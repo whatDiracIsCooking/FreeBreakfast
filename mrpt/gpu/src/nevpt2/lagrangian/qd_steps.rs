@@ -40,19 +40,20 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::gradient::split_pairs;
 use fb_mcscf::home;
-use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::zvector::{Dynamic, Lambda, rotating_pairs};
+use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::forward::inputs_at;
-use super::gate::{Over, Source, refuse};
 use super::w_checks::{check_w, uniform_pairs};
-use super::{GPU0, QdLagrangian, Tenants, log_zvector, on_the_host};
+use super::{Adjoints, GPU0, QdLagrangian, Tenants, on_the_host};
 use crate::integrals::Streamed;
-use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo, WalkOnto, orbital_source, other_target};
+use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo, WalkOnto, other_target};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
 use crate::nevpt2::sc_adjoint::EnergyBars;
-use crate::nevpt2::zc;
+
+mod stages;
+
+use stages::{Point, Response, Rows, Solved, WeightTerms};
 
 impl<'a> Tenants<'a> {
     /// [`Self::qd_lagrangian`]'s and [`Self::qd_lagrangian_dynamic`]'s
@@ -261,7 +262,6 @@ impl<'a> Tenants<'a> {
         clippy::type_complexity,
         reason = "the point's fields, as the Lagrangian takes them"
     )]
-    #[expect(clippy::too_many_lines, reason = "the module's steps, in order")]
     #[track_caller]
     pub(super) fn rest<T>(
         &mut self,
@@ -278,7 +278,7 @@ impl<'a> Tenants<'a> {
         (weights, energies, w, omega): (&[f64], &[f64], &[f64], f64),
         (seed, qd, uniform): (usize, QdAdjoint<T>, bool),
         (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-        (h_bar, mut lambda, x): (
+        (h_bar, lambda, x): (
             &mut impl DeviceSliceMut<f64>,
             LambdaAt<'_>,
             &mut impl DeviceSliceMut<f64>,
@@ -296,116 +296,62 @@ impl<'a> Tenants<'a> {
             Option<(&[f64], &[f64], &[f64])>,
         ),
     ) -> Result<QdLagrangian<T>> {
-        let f = self.f;
         let n = weights.len();
-        let (m, nc) = (f.n_mo(), f.frozen + f.counts.core);
-        let (mm, dim, count) = (m * m, self.dim, self.count);
-        let (len, pairs) = (n * dim, n * (n - 1) / 2);
-        let y_at = seed * len;
+        let (len, pairs, count) = (n * self.dim, n * (n - 1) / 2, self.count);
         let mix: Vec<f64> = (0..n).map(|r| w[r + n * r]).collect();
+        let point = Point {
+            manager,
+            dims,
+            basis,
+            c,
+            h_ao,
+            h_mo,
+            strings,
+            roots,
+            weights,
+            energies,
+        };
+        let mut sums = Adjoints { h_bar, lambda, x };
+        let mut solved = Solved {
+            z_o,
+            z_c,
+            theta,
+            zeta,
+        };
 
         // 3. A^corr, z^c over it and ε_SA, Φ^SA added, X and A of the sums.
-        let source_scope = scope!("orbital source");
-        orbital_source(
-            manager,
-            (dims, basis),
-            held,
-            &f,
-            c,
-            (h_mo, part(h_bar, 0, mm), lambda.read()),
-            (&mut part_mut(x, 0, mm), &mut self.a),
-            &mut self.host,
-            &mut self.scratch,
-        )?;
-        drop(source_scope);
-        let zc_scope = scope!("z^c");
-        let stream = held.gpu(GPU0).stream();
-        let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
-        let mut end = turn_read!(stream.download(end, &part(&self.a, 0, mm))?)?;
-        let multipliers = zc::multipliers(&f, &end[..mm], &qd.epsilon, inactive)?;
-        end[..mm].copy_from_slice(inactive);
-        self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
-        // With dynamic weights, E[W]'s own c_r · ȳ_r, before y^c joins ȳ.
-        let before = match dynamic {
-            Some(_) => self.overlaps(held, &roots, seed)?,
-            None => Vec::new(),
-        };
-        drop(zc_scope);
-        let zc_adjoint = scope!("z^c adjoint");
-        let phi = zc::adjoint_batched(
-            held.gpu(GPU0),
-            &f,
-            (h_mo, b_mo),
-            (&mut self.sigma, strings),
-            (weights, roots),
-            part(&self.z, 0, mm),
-            (
-                h_bar,
-                lambda.reborrow(),
-                &mut part_mut(&mut self.y, y_at, len),
-                &mut self.w_act,
-            ),
-            (&mut self.host, &mut self.work[..]),
-            &mut self.scratch,
-        )?;
-        drop(zc_adjoint);
-        let source_scope = scope!("orbital source");
-        orbital_source(
-            manager,
-            (dims, basis),
-            held,
-            &f,
-            c,
-            (h_mo, part(h_bar, 0, mm), lambda.read()),
-            (&mut part_mut(x, 0, mm), &mut self.a),
-            &mut self.host,
-            &mut self.scratch,
-        )?;
+        self.source(&point, held, &mut sums)?;
+        let (multipliers, before) =
+            self.qd_inactive(held, &qd.epsilon, inactive, &roots, seed, dynamic)?;
+        let phi = self.qd_phi(held.gpu(GPU0), &point, b_mo, seed, &mut sums)?;
+        self.source(&point, held, &mut sums)?;
 
-        drop(source_scope);
         // 4. τ and ζ from M_ij = c_i · ȳ_j.
         let b_scope = scope!("right-hand side");
         let along = self.overlaps(held, &roots, seed)?;
-        let (b_o, rest) = self.work.split_at_mut(count);
+        let without = self.without_q_and_u;
+        let (mut beside, work) = self.beside();
+        let (b_o, rest) = work.split_at_mut(count);
         let (b_c, rest) = rest.split_at_mut(len);
         let (b_theta, rest) = rest.split_at_mut(pairs);
         let tau = &mut rest[..pairs];
         // The uniform space: E[W]'s reference block whole, its pairs' τ
         // vanishing analytically at a state's W.
         let dropped = if uniform {
-            uniform_pairs(&along, (weights, energies, w, omega), (tau, zeta))?
+            uniform_pairs(
+                &along,
+                (weights, energies, w, omega),
+                (tau, &mut *solved.zeta),
+            )?
         } else {
-            split_pairs(&along, (weights, energies), (tau, zeta))?;
+            split_pairs(&along, (weights, energies), (tau, &mut *solved.zeta))?;
             0.0
         };
 
         // With dynamic weights, q = W′ᵀ p, p_r = ⟨γ̄_SA, γ_r⟩ + ⟨𝒲, γ_r⟩,
         // Φ's from ⟨c_r, y^c_r⟩ = 2 w_r ⟨𝒲, γ_r⟩; b_o's CAS part at ρ + q.
-        let jacobian = dynamic.map(|d| d.weights.0.jacobian(energies));
-        // W′ᵀ v over the roots, zero at fixed weights.
-        let transposed = |v: &[f64]| -> Vec<f64> {
-            (0..n)
-                .map(|s_| {
-                    jacobian.as_ref().map_or(0.0, |w_prime| {
-                        (0..n).map(|r| w_prime[r + n * s_] * v[r]).sum()
-                    })
-                })
-                .collect()
-        };
-        let p: Vec<f64> = before
-            .iter()
-            .step_by(n + 1)
-            .enumerate()
-            .map(|(r, before)| {
-                let phi_r = (along[r + n * r] - before) / (2.0 * weights[r]);
-                qd.weight_bars[r] + phi_r
-            })
-            .collect();
-        let mut q = transposed(&p);
-        if self.without_q_and_u {
-            q.fill(0.0);
-        }
-        let explicit: Vec<f64> = mix.iter().zip(&q).map(|(m, q)| m + q).collect();
+        let bars = &qd.weight_bars;
+        let terms = WeightTerms::taken(dynamic, &point, &before, &along, bars, &mix, without);
 
         // 5. b_c,r = ȳ_r − Σ_s (c_s · ȳ_r) c_s, then b_Θ, then b_o.
         let mut rotations = 0;
@@ -415,180 +361,52 @@ impl<'a> Tenants<'a> {
                 rotations += 1;
             }
         }
-        let stream = held.gpu(GPU0).stream();
-        let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
-        let end = turn_read!(stream.download(end, &part(&self.y, y_at, len))?)?;
-        b_c.copy_from_slice(&end[..len]);
-        let scale = fb_core::primitives::max_abs(b_c);
+        let scale = beside.ci_rows(held.gpu(GPU0), &roots, seed, &along, b_c)?;
         let tau_scaled = if dropped > 0.0 { dropped / scale } else { 0.0 };
-        let end = turn_read!(stream.download(end, &roots)?)?;
-        for r in 0..n {
-            for s_ in 0..n {
-                let dot = along[s_ + n * r];
-                for (b, cs) in b_c[r * dim..(r + 1) * dim]
-                    .iter_mut()
-                    .zip(&end[s_ * dim..(s_ + 1) * dim])
-                {
-                    *b -= dot * cs;
-                }
-            }
-        }
-        self.host = Some(end);
-        let gate = (self.gate.as_mut()).expect("the tenants are the QD layout, Spans::qd's");
-        gate.rho_gradient(
-            manager,
-            (dims, basis),
-            held,
-            &f,
-            (c, h_ao),
-            strings,
-            &Over {
-                roots,
-                dim,
-                weights,
-                mix: &explicit,
-                omega,
-                zeta: &*zeta,
-                theta: &[],
-            },
-            b_o,
-            &mut self.scratch,
-        )?;
-        let gpu = held.gpu(GPU0);
-        Pairs::new(m, nc, f.counts.act)?.pack(gpu, &self.a, &mut self.packed)?;
-        let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
-        let end = turn_read!(gpu.stream().download(end, &part(&self.packed, 0, count))?)?;
-        for (b, a) in b_o.iter_mut().zip(&end[..count]) {
-            *b += a;
-        }
-        self.host = Some(end);
-        if let Some((extra, scale)) = extra {
-            for (b, e) in b_o.iter_mut().zip(extra) {
-                *b += scale * e;
-            }
-        }
+        beside.fock_rows(&point, held, &terms.explicit, omega, solved.zeta, b_o)?;
+        beside.packed_rows(held.gpu(GPU0), b_o, extra)?;
 
         drop(b_scope);
         // 6. The Z-vector, one column, its unreduced residual held; with
         // dynamic weights in the gradient's orientation.
-        let solve_scope = scope!("Z-vector");
-        let before = relaxed.counts();
-        let (mut products, mut residuals) = ([0], [0.0]);
-        let mut into = Lambda {
-            orbital: z_o,
-            ci: z_c,
-            theta,
-            products: &mut products,
-            residuals: &mut residuals,
+        let response = Response {
+            relaxed,
+            diagonal,
+            tolerance,
+            dynamic,
+            start,
         };
-        let rhs = (&b_o[..], &b_c[..], &b_theta[..rotations]);
-        // The control solves the fixed-weight system: W′ = 0 drops the
-        // weights' term from H̃.
-        match (dynamic.filter(|_| !self.without_q_and_u), &mut self.coupled) {
-            (Some(d), _) => self
-                .block
-                .solve_transposed(held, relaxed, rhs, diagonal, tolerance, d, start, &mut into)?,
-            (None, Some((solve, h0))) => {
-                // diag(H₀) over the full layout, the CI rows' preconditioner.
-                let gpu = held.gpu(GPU0);
-                relaxed.ci_diagonal(gpu, &mut part_mut(h0, 0, dim))?;
-                let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
-                let end = turn_read!(gpu.stream().download(end, &part(h0, 0, dim))?)?;
-                let ci_diagonal = end[..dim].to_vec();
-                self.host = Some(end);
-                solve.solve(
-                    held,
-                    relaxed,
-                    (rhs.0, rhs.1),
-                    (&roots, energies),
-                    (diagonal, &ci_diagonal),
-                    &[tolerance],
-                    &mut into,
-                )?
-            }
-            (None, None) => self.block.solve(
-                held, relaxed, rhs, diagonal, tolerance, None, start, &mut into,
-            )?,
+        let rows = Rows {
+            orbital: &b_o[..],
+            ci: &b_c[..],
+            theta: &b_theta[..rotations],
         };
-        drop(solve_scope);
-        log_zvector(
-            "nevpt2 QD Lagrangian",
-            products[0],
-            before,
-            relaxed.counts(),
-        );
-        let residual = residuals[0];
-        if residual.is_nan() || residual > tolerance {
-            return Err(Error::numerical(format!(
-                "nevpt2 QD Lagrangian: the Z-vector's unreduced residual is {residual:.3e} after \
-                 {} products, above the response tolerance {tolerance:e}",
-                products[0]
-            )));
-        }
+        let (products, residual) = beside.zvector(held, response, &rows, &point, &mut solved)?;
 
         // u = W′ᵀ a, a = Gᵀ Z (the solve's), and the mix ρ + q + u.
         let a = match dynamic {
-            Some(d) => self.along_gradients(held, d, z_o)?,
+            Some(d) => self.along_gradients(held, d, solved.z_o)?,
             None => Vec::new(),
         };
-        let mut u = transposed(&a);
-        if self.without_q_and_u {
-            u.fill(0.0);
-        }
-        let mix: Vec<f64> = (0..n).map(|r| mix[r] + q[r] + u[r]).collect();
+        let (u, mix) = terms.mixed(&a, &mix, without);
 
         // 7. The gate, on the summed A, at the mix's and ζ's RDMs; not of
         // a folded solve's multipliers.
-        if extra.is_some() && self.gated && !self.folded {
-            log::warn!(
-                "nevpt2 QD Lagrangian: a folded solve's multipliers are not its Lagrangian's: \
-                 its symmetry gate is skipped, its six blocks reported as zeros"
-            );
-            self.folded = true;
-        }
-        let gate_scope = scope!("gate");
-        let worst = match (self.gated && extra.is_none(), self.gate.as_mut()) {
-            (true, Some(gate)) => gate.residues(
-                manager,
-                (dims, basis),
-                held,
-                &f,
-                (c, h_ao),
-                strings,
-                &Over {
-                    roots,
-                    dim,
-                    weights,
-                    mix: &mix,
-                    omega,
-                    zeta: &*zeta,
-                    theta: &*theta,
-                },
-                Source::Device(part(&self.a, 0, mm)),
-                (&*z_o, &*z_c),
-                &mut self.scratch,
-            )?,
-            _ => [0.0; 6],
-        };
-        drop(gate_scope);
-        // The control's Lagrangian is not stationary: its gate is reported.
-        let asymmetry = match self.without_q_and_u {
-            true => worst,
-            false => refuse(&worst)?,
-        };
+        let folded = extra.is_some();
+        let asymmetry = self.qd_gate(&point, held, &mix, omega, &solved, folded)?;
         Ok(QdLagrangian {
             asymmetry,
             walked: qd.walked,
             epsilon: qd.epsilon,
             mix,
-            p,
+            p: terms.p,
             a,
-            q,
+            q: terms.q,
             u,
             omega,
             multipliers,
             phi,
-            products: products[0],
+            products,
             residual,
             tau: tau_scaled,
         })
