@@ -127,8 +127,8 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::{PinnedBuf, widest};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, part, part_mut,
-    split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+    syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
@@ -1149,7 +1149,7 @@ where
     }
     held(class, inputs)?;
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
-    let host_len = host.as_ref().map_or(0, HostSlice::len);
+    let host_len = host.as_ref().map_or(0, H::len);
     let plan = fit(class, &c, batch, lwork, (scratch.len(), host_len))?;
     let (mut front, mut rest) = split_at_mut(scratch, front_len(class, &c));
     fill_front(gpu, class, inputs, host, &mut front)?;
@@ -1826,11 +1826,10 @@ where
             let (nc, nv) = (c.core, c.virt);
             let partner = |t: usize| {
                 if class == Class::Sijr {
-                    (t / (nc * nc)) * nc * nc + (t % nc) * nc + (t / nc) % nc
-                } else {
-                    let (r, s, i) = (t / (nv * nc), (t / nc) % nv, t % nc);
-                    (s * nv + r) * nc + i
+                    return (t / (nc * nc)) * nc * nc + (t % nc) * nc + (t / nc) % nc;
                 }
+                let (r, s, i) = (t / (nv * nc), (t / nc) % nv, t % nc);
+                (s * nv + r) * nc + i
             };
             (0..y.len())
                 .map(|k| 2.0 * y[k] - y[partner(k / m) * m + k % m])

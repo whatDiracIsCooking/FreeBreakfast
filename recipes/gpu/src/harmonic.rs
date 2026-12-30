@@ -297,26 +297,23 @@ impl Harmonic {
 
         // ∂μ/∂Q = Vᵀ M^(−1/2) ∂μ/∂x, n × 3, the derivative column-major.
         let mut d_dq = scratch.device(GPU0, dq);
-        let (mut infrared, d_dq) = match infrared {
-            Some((dipole, intensities)) => {
-                let mut h = scratch.pinned(GPU0, h_dmu);
-                for x in 0..n {
-                    for c in 0..3 {
-                        h[x + n * c] = dipole[3 * x + c] / sqrt_mass(x);
-                    }
+        let (mut infrared, d_dq) = if let Some((dipole, intensities)) = infrared {
+            let mut h = scratch.pinned(GPU0, h_dmu);
+            for x in 0..n {
+                for c in 0..3 {
+                    h[x + n * c] = dipole[3 * x + c] / sqrt_mass(x);
                 }
-                let mut d_dmu = scratch.device(GPU0, dmu);
-                drop(gpu.stream().upload(&mut d_dmu, h)?);
-                gpu.gemm(
-                    OP_T, OP_N, ni, 3, ni, 1.0, &d_h, ni, &d_dmu, ni, 0.0, &mut d_dq, ni,
-                )?;
-                (Some(intensities), &d_dq)
             }
+            let mut d_dmu = scratch.device(GPU0, dmu);
+            drop(gpu.stream().upload(&mut d_dmu, h)?);
+            gpu.gemm(
+                OP_T, OP_N, ni, 3, ni, 1.0, &d_h, ni, &d_dmu, ni, 0.0, &mut d_dq, ni,
+            )?;
+            (Some(intensities), &d_dq)
+        } else {
             // Zeros, read and dropped: the read is one shape either way.
-            None => {
-                gpu.stream().zero(&mut d_dq)?;
-                (None, &d_dq)
-            }
+            gpu.stream().zero(&mut d_dq)?;
+            (None, &d_dq)
         };
 
         // 3. One read after the last enqueue: the eigenvalues, W, the flag

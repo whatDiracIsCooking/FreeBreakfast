@@ -359,27 +359,24 @@ impl DensityPhase {
             staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
             stage.end([gpu.stream()])?;
             let stage = scope!(trace, "tangent");
-            let result = match h {
+            let result = if let Some(h) = h {
                 // The blocks' and the commutator's tangents into Z's twin;
                 // on the first batch, h's term's after them from h in IN,
                 // once the batch's ops have read its rows.
-                Some(h) => {
-                    let [_, ops, one] = self.lambda_lists(nr)?;
-                    exec(gpu, &ops, &mut slots, &inputs, cs)?;
-                    if p == 0 {
-                        let mut host = staging.home()?;
-                        host[..n * n].copy_from_slice(h);
-                        let dst = &mut part_mut(slot(&mut slots, IN)?, 0, n * n);
-                        staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
-                        exec(gpu, &one, &mut slots, &inputs, cs)?;
-                    }
-                    Z + TWIN
+                let [_, ops, one] = self.lambda_lists(nr)?;
+                exec(gpu, &ops, &mut slots, &inputs, cs)?;
+                if p == 0 {
+                    let mut host = staging.home()?;
+                    host[..n * n].copy_from_slice(h);
+                    let dst = &mut part_mut(slot(&mut slots, IN)?, 0, n * n);
+                    staging = Ring::upload(gpu.stream(), ring, host, dst, true)?;
+                    exec(gpu, &one, &mut slots, &inputs, cs)?;
                 }
-                None => {
-                    let [_, _, ops] = self.tangent_lists(nr)?;
-                    exec(gpu, &ops, &mut slots, &inputs, cs)?;
-                    G + TWIN
-                }
+                Z + TWIN
+            } else {
+                let [_, _, ops] = self.tangent_lists(nr)?;
+                exec(gpu, &ops, &mut slots, &inputs, cs)?;
+                G + TWIN
             };
             stage.end([gpu.stream()])?;
             let len = tasks[at].len();

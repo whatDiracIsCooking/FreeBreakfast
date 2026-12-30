@@ -814,7 +814,7 @@ impl Step<Run> for InputsS {
         let mut fock_k = vec![0.0; mm];
         let jobs = std::iter::once((0.0, None)).chain(FIVE.map(|(t, w)| (t * step, Some(w))));
         for (t, weight) in jobs {
-            let (rdms, at_c) = if weight == None {
+            let (rdms, at_c) = if weight.is_none() {
                 ((part(g_base, 0, a * a), part(g2_base, 0, a.pow(4))), c)
             } else {
                 let mut home = staging.take().expect("home");

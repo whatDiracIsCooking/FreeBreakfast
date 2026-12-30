@@ -482,7 +482,7 @@ fn gpu_transform(
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, then the two
     // gemms and the block down into the slab.
-    for batch in chunk_ranges(share.start..share.end, rows_max) {
+    for batch in chunk_ranges(share.clone(), rows_max) {
         let (p0, rows) = (batch.start, batch.len());
         let r = blas_extent("rows", rows)?;
         let here = (share.start + on_card).saturating_sub(p0).min(rows);

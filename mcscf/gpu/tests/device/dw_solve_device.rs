@@ -138,7 +138,7 @@ fn case(name: &str) -> Case {
         })
         .collect();
     let size = |of: &serde_json::Value, key: &str| of[key].as_u64().expect("a size") as usize;
-    let (start, n_mo, nelec) = if let Some(_) = open_shell {
+    let (start, n_mo, nelec) = if open_shell.is_some() {
         let row = entry["scf_row"].as_str().expect("a row");
         let start = json("scf.json")["rows"][row].clone();
         let n_mo = size(&start, "nao");

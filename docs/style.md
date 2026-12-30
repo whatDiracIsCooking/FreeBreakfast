@@ -28,6 +28,7 @@ is how the code reads.
 | Layout | `cargo fmt --check` | [`rustfmt.toml`](../rustfmt.toml) | commit hook, CI `lint` |
 | clippy's default groups, every warning an error | `cargo clippy -D warnings` over every member (`devtools/test.py cargo-lint`) | [`clippy.toml`](../clippy.toml), and a method crate's own beside its manifest | CI `lint` |
 | `missing_docs`, `disallowed_methods`, `disallowed_macros`, `undocumented_unsafe_blocks`, `multiple_unsafe_ops_per_block`, `missing_panics_doc`, `allow_attributes`, `allow_attributes_without_reason`, `too_many_lines`, `cast_possible_truncation`, `cast_possible_wrap`, `cast_sign_loss`, `too_long_first_doc_paragraph` | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
+| The lints whose fix is mechanical ([the list](#lints-whose-fix-is-mechanical)) | rustc and clippy, each lint denied | [`Cargo.toml`](../Cargo.toml) `[workspace.lints]` | CI `lint` |
 | No broken intra-doc link, no rustdoc warning | `cargo doc` under `RUSTDOCFLAGS=-D warnings` | none | CI `link-free` |
 | A contract is written once, as a contract, its condition in the value checks | `doc_check/tests/contracts.rs`, `doc_check/tests/test_contracts.rs` | the scans' own lists | CI `link-free` |
 | `unsafe` only where the docs list it, and no debug-only contract on an extent it trusts | `doc_check/tests/unsafe_code.rs`, `doc_check/tests/unsafe_contracts.rs` | [`programming_model.md`](programming_model.md), "Capabilities are enforced by lints" | CI `link-free` |
@@ -242,6 +243,62 @@ check against its reason. `mp2/gpu/tests/mp2_density_device.rs`:
 /// doc).
 const ENERGY_BAR: f64 = 1e-11;
 ```
+
+### Lints whose fix is mechanical
+
+**A lint whose fix clippy writes itself, and which changes no result, is
+denied rather than reviewed.** [`Cargo.toml`](../Cargo.toml)'s
+`[workspace.lints]` holds the list, and `cargo clippy --fix` clears a hit:
+
+| Lint | What it asks for |
+| --- | --- |
+| `assert_is_empty` | `assert!(x.is_empty())` compares with an empty value, so a failure prints what `x` held |
+| `cast_lossless` | a widening cast is `T::from(x)`, which stops compiling if a type changes and the cast begins to narrow |
+| `elidable_lifetime_names` | a lifetime named once is `'_` |
+| `explicit_iter_loop` | a loop is over `&x`, not `x.iter()` |
+| `if_not_else` | an `if` with an `else` tests the positive condition |
+| `implicit_clone` | a copy of an owned value is `.clone()`, not `.to_vec()` or `.to_owned()` |
+| `manual_assert` | `if … { panic!() }` is an `assert!` |
+| `map_unwrap_or` | `.map(f).unwrap_or(x)` is one call |
+| `range_plus_one` | `a..b + 1` is `a..=b` |
+| `redundant_clone` | a value not used again is moved, not cloned |
+| `redundant_closure_for_method_calls` | a closure that only calls a method is the method's path |
+| `semicolon_if_nothing_returned` | a block's last statement that returns `()` ends in `;` |
+| `single_match_else` | a `match` on one pattern and a wildcard is an `if let … else` |
+| `str_to_string` | a `&str` becomes a `String` by `.to_owned()` |
+| `unnecessary_struct_initialization` | a value is passed on, not rebuilt from its own fields |
+| `unused_qualifications` | a name already in scope is written without its path |
+| `use_self` | an `impl` names its own type `Self` |
+
+### Considered and not adopted
+
+These lints were run over the tree and are left off; each entry is the
+reason, so that a lint is proposed again only with an answer to it.
+
+- `suboptimal_flops`, `imprecise_flops`: they rewrite arithmetic to
+  fused and special-function calls, which changes results.
+- `manual_midpoint`: almost every site is a symmetrization of `f64`s,
+  `0.5 * (a + b)`, which reads as its equation, and no lint here touches
+  floating-point arithmetic.
+- `doc_markdown`: it takes chemistry's names for identifiers.
+- `min_ident_chars`, `many_single_char_names`: index letters are the
+  notation.
+- `similar_names`: `gamma` and `gamma2`, or `h_x` and `s_x`, are alike
+  because the quantities are.
+- `module_name_repetitions`: an item is read where it is imported, without
+  its module's name beside it.
+- `must_use_candidate`: it marks each public function that returns a value, and `Result` and the
+  guards are `must_use` already.
+- `missing_const_for_fn`: `const` on a public function is a promise, made
+  when a constant needs it.
+- `redundant_pub_crate`: it asks for `pub` where `unreachable_pub` asks for
+  `pub(crate)`.
+- `shadow_unrelated`: a rebinding that ends the old name's use is wanted.
+- `arithmetic_side_effects`: it fires on index arithmetic, and
+  the debug build's overflow checks run in every gate.
+- `as_conversions`: it bans the widening casts with the lossy ones; the
+  three lints that name a narrowing are denied instead ("Narrowing casts",
+  above).
 
 ## Kernel sources
 

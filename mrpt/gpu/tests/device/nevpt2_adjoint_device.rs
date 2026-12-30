@@ -1506,14 +1506,13 @@ fn the_builders_are_the_hosts_and_sc_energy_is_class_energies_with_and_without_a
     let epsilon: Vec<f64> = (0..m)
         .map(|p| {
             if (a0..v0).contains(&p) {
-                0.0
-            } else {
-                let coulomb: f64 = (0..q).map(|l| host.b(p, p, l) * g[l]).sum();
-                let exchange: f64 = (0..a * a)
-                    .map(|k| gamma[k] * host.eri(p, a0 + k / a, a0 + k % a, p))
-                    .sum();
-                host.fock(p, p) + coulomb - 0.5 * exchange
+                return 0.0;
             }
+            let coulomb: f64 = (0..q).map(|l| host.b(p, p, l) * g[l]).sum();
+            let exchange: f64 = (0..a * a)
+                .map(|k| gamma[k] * host.eri(p, a0 + k / a, a0 + k % a, p))
+                .sum();
+            host.fock(p, p) + coulomb - 0.5 * exchange
         })
         .collect();
     let dm2: Vec<f64> = (0..a.pow(4))

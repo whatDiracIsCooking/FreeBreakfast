@@ -18,7 +18,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::Response;
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::Functional;
-use fb_mrpt::nevpt2::lagrangian::{self, Spans};
+use fb_mrpt::nevpt2::lagrangian::Spans;
 use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host as seeds_host;
 use fb_recipes::congruence;
 

@@ -129,8 +129,7 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 
@@ -529,7 +528,7 @@ pub fn tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let k = h_x.len() / m2;
     let n_det = vector.len();
     let (device, pinned) = tangents_scratch(f, n_det, k)?;
-    let room = host.as_ref().map_or(0, HostSlice::len);
+    let room = host.as_ref().map_or(0, H::len);
     if scratch.len() < device || room < pinned {
         return Err(Error::config(format!(
             "nevpt2 tangents: the scratch is {} doubles and the host end {room}, under the \
@@ -1037,7 +1036,7 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let k = h_x.len() / m2;
     let n_det = vectors.len() / n;
     let (device, pinned) = qd_tangents_scratch(f, n_det, n, k)?;
-    let room = host.as_ref().map_or(0, HostSlice::len);
+    let room = host.as_ref().map_or(0, H::len);
     if scratch.len() < device || room < pinned {
         return Err(Error::config(format!(
             "nevpt2 QD tangents: the scratch is {} doubles and the host end {room}, under the \

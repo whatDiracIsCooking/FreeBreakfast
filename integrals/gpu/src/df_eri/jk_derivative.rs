@@ -263,7 +263,7 @@ pub(super) fn walk_b(
     let (gather, tables_up) = gather_tables(up, (n, n_col), h_t, t_dev)?;
     drop(ring_wait!(tables_up)?);
     let mut h_packed = Some(pinned.tenant(&p.span::<f64>(h_packed, rows * n_col)));
-    for cut in chunk_ranges(share.start..share.end, rows) {
+    for cut in chunk_ranges(share.clone(), rows) {
         let (p0, r) = (cut.start, cut.len());
         let here = (share.start + on_card).saturating_sub(p0).min(r);
         if here > 0 {

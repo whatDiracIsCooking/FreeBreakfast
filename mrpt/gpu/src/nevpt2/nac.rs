@@ -147,8 +147,7 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
@@ -597,7 +596,7 @@ pub fn sc_pt2_transition_density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>
         &kets[at..at + per[k]]
     };
     let n = counts.act;
-    let host_len = host.as_ref().map_or(0, HostSlice::len);
+    let host_len = host.as_ref().map_or(0, H::len);
     let rhos = ns * rho_len(n);
     let (need, pinned) = sc_scratch(counts, ns, batch)?;
     if scratch.len() < rhos + rho_work(n)? || host_len < pinned {
@@ -1028,7 +1027,7 @@ where
         )));
     }
     let (need, pinned) = pc_scratch(counts)?;
-    let host_len = host.as_ref().map_or(0, HostSlice::len);
+    let host_len = host.as_ref().map_or(0, H::len);
     if scratch.len() < need || host_len < pinned {
         return Err(Error::config(format!(
             "{who}: its scratch is {} doubles and its host end {host_len}, under the {need} and \
@@ -1266,7 +1265,7 @@ where
     }
     let n = counts.act;
     let (need, pinned) = pc_scratch(counts)?;
-    let host_len = host.as_ref().map_or(0, HostSlice::len);
+    let host_len = host.as_ref().map_or(0, H::len);
     if scratch.len() < need || host_len < pinned {
         return Err(Error::config(format!(
             "{who}: its scratch is {} doubles and its host end {host_len}, under the {need} and \

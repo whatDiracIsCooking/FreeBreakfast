@@ -397,7 +397,7 @@ fn gpu_vector(
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, then the gemv
     // into its rows of u.
-    for cut in chunk_ranges(share.start..share.end, rows_max) {
+    for cut in chunk_ranges(share.clone(), rows_max) {
         let (p0, rows) = (cut.start, cut.len());
         let here = (share.start + on_card).saturating_sub(p0).min(rows);
         if here > 0 {
