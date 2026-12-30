@@ -232,7 +232,8 @@ fn make_list(
     gpu: &GpuResources,
     list: &[Intermediate],
     n: usize,
-    (of, connected): (&EnergyInputs<'_>, bool),
+    of: &EnergyInputs<'_>,
+    connected: bool,
     out: &mut impl DeviceSliceMut<f64>,
     work: &mut impl DeviceSliceMut<f64>,
 ) -> Result<()> {
@@ -259,6 +260,7 @@ fn make_list(
 
 /// What S and A are built from, on gpu0: f_tu (`n_act²`), d1′ (`n_act²`),
 /// d2′ (`n_act⁴`) and d3′ (`n_act⁶`), each empty where A reads none.
+#[derive(Clone, Copy)]
 pub(super) struct Connected<'a> {
     f_act: Part<'a, f64>,
     d1: Part<'a, f64>,
@@ -282,26 +284,51 @@ pub(super) fn made_part<'m>(
     part(made, at, which.len(n))
 }
 
-/// S and A of `class` (the module's "A"), row-major `d × d`, into `s` and
-/// `a`, and the metric's intermediates of the state into `made`, from
-/// `of` (the state's) and `connected`, the functions `out` marks zero in
-/// both; `work` the builds' scratch ([`build_len`]).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the class, its two sources, its struck functions and its four tenants"
-)]
+/// What S and A of a class are built from.
+#[derive(Clone, Copy)]
+pub(super) struct Sources<'s, 'f> {
+    /// The state's arrays.
+    pub(super) of: &'s EnergyInputs<'f>,
+    /// f_tu and the connected RDMs.
+    pub(super) connected: &'s Connected<'f>,
+    /// The functions marked zero in both S and A; none where the class
+    /// strikes none.
+    pub(super) out: Option<&'s [bool]>,
+}
+
+/// The tenants S and A of a class are built into.
+pub(super) struct Tenants<'t, M, S, A, W> {
+    /// The metric's intermediates of the state.
+    pub(super) made: &'t mut M,
+    /// S, row-major `d × d`.
+    pub(super) s: &'t mut S,
+    /// A, row-major `d × d`.
+    pub(super) a: &'t mut A,
+    /// The builds' scratch ([`build_len`]).
+    pub(super) work: &'t mut W,
+}
+
+/// S and A of `class` (the module's "A"), row-major `d × d`, into
+/// `into`'s `s` and `a`, and the metric's intermediates of the state into
+/// its `made`, from `from`'s `of` (the state's) and `connected`, the
+/// functions its `out` marks zero in both; `work` the builds' scratch
+/// ([`build_len`]).
 #[track_caller]
-pub(super) fn build(
+pub(super) fn build<M, S, A, W>(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
-    of: &EnergyInputs<'_>,
-    connected: &Connected<'_>,
-    out: Option<&[bool]>,
-    made: &mut impl DeviceSliceMut<f64>,
-    (s, a): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-    work: &mut impl DeviceSliceMut<f64>,
-) -> Result<()> {
+    from: &Sources<'_, '_>,
+    into: Tenants<'_, M, S, A, W>,
+) -> Result<()>
+where
+    M: DeviceSliceMut<f64>,
+    S: DeviceSliceMut<f64>,
+    A: DeviceSliceMut<f64>,
+    W: DeviceSliceMut<f64>,
+{
+    let Sources { of, connected, out } = *from;
+    let Tenants { made, s, a, work } = into;
     let f_act = connected.f_act;
     let n = counts.act;
     let on = gpu.stream();
@@ -323,8 +350,8 @@ pub(super) fn build(
         },
         ..*of
     };
-    make_list(gpu, list, n, (of, false), made, &mut rest)?;
-    make_list(gpu, list, n, (&over, true), &mut primed, &mut rest)?;
+    make_list(gpu, list, n, of, false, made, &mut rest)?;
+    make_list(gpu, list, n, &over, true, &mut primed, &mut rest)?;
     // S and A's first two terms, regrouped as PC's solve regroups.
     match class {
         Class::Sr | Class::Si | Class::Sir => {
@@ -486,15 +513,17 @@ where
     fill_front(gpu, class, inputs, host, &mut front)?;
     let (of, connected) = read_front(class, inputs, &front);
     let (mut s, mut a) = (part_mut(s, 0, d * d), part_mut(a, 0, d * d));
-    build(
-        gpu,
-        class,
-        &c,
-        &of,
-        &connected,
-        struck(class, inputs).as_deref(),
-        &mut made,
-        (&mut s, &mut a),
-        &mut work,
-    )
+    let out = struck(class, inputs);
+    let from = Sources {
+        of: &of,
+        connected: &connected,
+        out: out.as_deref(),
+    };
+    let into = Tenants {
+        made: &mut made,
+        s: &mut s,
+        a: &mut a,
+        work: &mut work,
+    };
+    build(gpu, class, &c, &from, into)
 }

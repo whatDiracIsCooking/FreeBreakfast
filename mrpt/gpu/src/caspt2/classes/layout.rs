@@ -346,8 +346,17 @@ pub fn class_scratch(
     plan(class, counts, width, lwork).map(|p| (p.device, p.pinned))
 }
 
-/// The plan of `class`'s walk at `batch` over `room`, `(device, pinned)`
-/// doubles: [`Batch::Budget`] the widest that fits.
+/// The doubles a class's walk may take.
+#[derive(Clone, Copy)]
+pub(super) struct Room {
+    /// On gpu0.
+    pub(super) device: usize,
+    /// Of the pinned host end.
+    pub(super) pinned: usize,
+}
+
+/// The plan of `class`'s walk at `batch` over `room`: [`Batch::Budget`]
+/// the widest that fits.
 ///
 /// # Errors
 /// `InvalidConfig` naming the class when the plan does not fit `room`.
@@ -356,7 +365,7 @@ pub(super) fn fit(
     c: &Counts,
     batch: Batch,
     lwork: usize,
-    room: (usize, usize),
+    room: Room,
 ) -> Result<Plan> {
     let width = match batch {
         Batch::Width(w) => w,
@@ -364,7 +373,7 @@ pub(super) fn fit(
             let extent = class::sizes(class, c).1;
             let widths: Vec<usize> = (1..=extent.max(1)).collect();
             let bytes = |d: usize| d.saturating_mul(size_of::<f64>());
-            let room = (bytes(room.0) as u64, bytes(room.1) as u64);
+            let room = (bytes(room.device) as u64, bytes(room.pinned) as u64);
             widest(&widths, room, |w| {
                 plan(class, c, w, lwork).map_or((usize::MAX, usize::MAX), |p| {
                     (bytes(p.device), bytes(p.pinned))
@@ -374,11 +383,11 @@ pub(super) fn fit(
         }
     };
     let plan = plan(class, c, width, lwork)?;
-    if room.0 < plan.device || room.1 < plan.pinned {
+    if room.device < plan.device || room.pinned < plan.pinned {
         return Err(Error::config(format!(
             "caspt2 {class:?}: its scratch is {} doubles and its host end {}, under the {} and {} \
              it takes",
-            room.0, room.1, plan.device, plan.pinned
+            room.device, room.pinned, plan.device, plan.pinned
         )));
     }
     Ok(plan)

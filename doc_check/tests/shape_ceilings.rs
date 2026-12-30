@@ -70,11 +70,11 @@ integrals/host tests 0 0 0 6
 integrals/sys code 0 8 0 50
 integrals/sys tests 2 0 0 5
 localization/gpu code 0 2 0 13
-mcscf/gpu code 43 83 11 869
+mcscf/gpu code 48 83 11 872
 mcscf/gpu tests 80 2 1 112
 mp2/gpu code 0 9 1 37
 mp2/gpu tests 1 0 0 1
-mrpt/gpu code 99 238 81 1275
+mrpt/gpu code 100 237 81 1271
 mrpt/gpu tests 184 35 29 583
 orbital_opt/gpu code 0 1 0 13
 orbital_opt/gpu tests 1 0 0 0

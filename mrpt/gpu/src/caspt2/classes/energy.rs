@@ -4,7 +4,7 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_core::error_handling::Result;
+use fb_core::error_handling::{Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
@@ -16,20 +16,20 @@ use fb_recipes::einsum::{Block, contract, permute};
 use super::super::{Inputs, Shift};
 #[cfg(doc)]
 use super::block::class_block;
-use super::block::{build, fill_front, fill_rows, made_part, read_front};
+use super::block::{Sources, Tenants, build, fill_front, fill_rows, made_part, read_front};
 #[cfg(doc)]
 use super::layout::class_scratch;
 use super::layout::{
-    dyall, empty, fit, front_len, held, kept, made_len, metric, needs_dm3, rows_block, rows_len,
-    struck,
+    Room, dyall, empty, fit, front_len, held, kept, made_len, metric, needs_dm3, rows_block,
+    rows_len, struck,
 };
 #[cfg(doc)]
 use super::pairs::paired;
 use crate::class::{self, Batch, Class};
 use crate::integrals::{Counts, ExtBlock, MoBlocks, slab};
 use crate::intermediates::Intermediate;
-use crate::nevpt2::pc::{ClassEnergy, Cut, Poles, Walk, finish_shifted};
-use crate::nevpt2::sc;
+use crate::nevpt2::pc::{ClassEnergy, Cut, Poles, Solved, Walk, finish_shifted};
+use crate::nevpt2::sc::{self, EnergyInputs};
 
 /// Returns the uncoupled energy, cut and amplitudes of `class` for the
 /// state `inputs` on gpu0 (the module's "The denominators").
@@ -75,7 +75,7 @@ use crate::nevpt2::sc;
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the class, the state, the batch and the four tenants"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn class_energy<H, I>(
@@ -133,7 +133,7 @@ where
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the class, the state, the batch, the shifts and the four tenants"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn shifted_class_energy<H, I>(
@@ -158,18 +158,27 @@ where
     .map(|(energy, corrected, _)| (energy, corrected))
 }
 
+/// A class with no perturber: no energy, nothing dropped, no U and no
+/// amplitudes.
+fn no_class() -> ClassEnergy {
+    ClassEnergy {
+        energy: 0.0,
+        dropped: 0,
+        cut: 0.0,
+        kept: 0.0,
+        u: Vec::new(),
+        g: Vec::new(),
+    }
+}
+
 /// [`shifted_class_energy`]'s body, and beside its answer the class's λ
 /// (empty for Sijrs and a class with no perturber); its scratch is laid
 /// as [`class_scratch`] says, which [`paired`] reads after it.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the class, the state, the batch, the shifts and the four tenants"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one class's S, solve and walk, which spend one another's tenants in this order"
-)]
 pub(crate) fn run<H, I>(
     gpu: &GpuResources,
     class: Class,
@@ -187,90 +196,57 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
     let c = inputs.space.counts;
-    let (n, (d, extent)) = (c.act, class::sizes(class, &c));
-    let zero = || ClassEnergy {
-        energy: 0.0,
-        dropped: 0,
-        cut: 0.0,
-        kept: 0.0,
-        u: Vec::new(),
-        g: Vec::new(),
-    };
+    let (n, d) = (c.act, class::sizes(class, &c).0);
     if empty(class, &c) {
-        return Ok((zero(), 0.0, Vec::new()));
+        return Ok((no_class(), 0.0, Vec::new()));
     }
     held(class, inputs)?;
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
-    let host_len = host.as_ref().map_or(0, H::len);
-    let plan = fit(class, &c, batch, lwork, (scratch.len(), host_len))?;
+    let room = Room {
+        device: scratch.len(),
+        pinned: host.as_ref().map_or(0, H::len),
+    };
+    let plan = fit(class, &c, batch, lwork, room)?;
     let (mut front, mut rest) = split_at_mut(scratch, front_len(class, &c));
     fill_front(gpu, class, inputs, host, &mut front)?;
     fill_rows(gpu, class, inputs, &mut front, &mut rest)?;
     let (of, connected) = read_front(class, inputs, &front);
     if class == Class::Sijrs {
-        let energies = (of.e_core, of.e_virt);
-        let (energy, corrected) = if shift == Shift::None {
-            let batch = Batch::Width(plan.step);
-            let sijrs =
-                sc::class_energy(gpu, class, &c, &inputs.blocks, &of, batch, host, &mut rest)
-                    .map_err(|e| e.with_context("caspt2"))?;
-            (sijrs.energy, sijrs.energy)
-        } else {
-            sijrs_shifted(gpu, &c, &inputs.blocks, energies, shift, host, &mut rest)?
+        let (energy, corrected) = sijrs(gpu, inputs, &of, shift, plan.step, host, &mut rest)?;
+        let energy = ClassEnergy {
+            energy,
+            ..no_class()
         };
-        return Ok((ClassEnergy { energy, ..zero() }, corrected, Vec::new()));
+        return Ok((energy, corrected, Vec::new()));
     }
 
-    let list = metric(class);
     let (mut made, mut rest) = split_at_mut(&mut rest, made_len(class, n));
     let (mut s, mut rest) = split_at_mut(&mut rest, d * d);
     let (mut a, mut rest) = split_at_mut(&mut rest, d * d);
     let (mut t, mut region) = split_at_mut(&mut rest, d * d);
     let out = struck(class, inputs);
-    build(
-        gpu,
-        class,
-        &c,
-        &of,
-        &connected,
-        out.as_deref(),
-        &mut made,
-        (&mut s, &mut a),
-        &mut region,
-    )?;
-    // IPEA's term, read off S before S is spent: added to A, or Sir's,
-    // whose K the solve regroups from Z and W, to K's diagonal there.
-    let dressing = super::ipea::term_of(gpu, class, inputs, ipea, host, &s)?;
-    let k_diagonal: Option<Vec<f64>> = if class == Class::Sir {
-        (!dressing.is_empty()).then(|| dressing.iter().map(|&(_, _, v)| v).collect())
-    } else {
-        super::ipea::apply(gpu, &dressing, host, &mut part_mut(&mut a, 0, d * d))?;
-        None
+    let from = Sources {
+        of: &of,
+        connected: &connected,
+        out: out.as_deref(),
     };
+    let into = Tenants {
+        made: &mut made,
+        s: &mut s,
+        a: &mut a,
+        work: &mut region,
+    };
+    build(gpu, class, &c, &from, into)?;
+    let k_diagonal = ipea_term(gpu, class, inputs, ipea, host, &s, &mut a)?;
     // S is spent: Sir's Z and W (½ A's first diagonal block and its
     // second), then t1, take its place.
-    let n4 = n.pow(4);
-    let zw = usize::from(class == Class::Sir) * 2 * n4;
+    let zw = usize::from(class == Class::Sir) * 2 * n.pow(4);
     let (mut zw_of, mut t1) = split_at_mut(&mut s, zw);
     if class == Class::Sir {
-        let n2 = n * n;
-        let blocks = [(0, 0.5), (1, 1.0)];
-        for (x, alpha) in blocks {
-            let from = Block::of(&[2 * n2, 2 * n2], &[x * n2, x * n2], &[n2, n2]);
-            let mut to = part_mut(&mut zw_of, x * n4, n4);
-            permute(
-                gpu,
-                alpha,
-                (&a, &from),
-                0.0,
-                (&mut to, &Block::whole(&[n2, n2])),
-            )?;
-        }
+        sir_blocks(gpu, n, &a, &mut zw_of)?;
     }
     let mut t1 = part_mut(&mut t1, 0, d * class::n1(class, n));
 
-    // PC's solve, A read where it reads K: its metric from the made
-    // intermediates or the state, its K from A, Sir's from Z and W.
     let mut walk = Walk {
         gpu,
         counts: &c,
@@ -278,54 +254,227 @@ where
         host,
         host_info,
     };
-    let (made, a, zw_of) = (
-        part(&made, 0, made.len()),
-        part(&a, 0, d * d),
-        part(&zw_of, 0, zw),
-    );
+    let solving = Solving {
+        class,
+        ipea,
+        struck: out.as_deref(),
+        k_diagonal: k_diagonal.as_deref(),
+        made: part(&made, 0, made.len()),
+        a: part(&a, 0, d * d),
+        zw: part(&zw_of, 0, zw),
+    };
+    let solved = solve(&mut walk, &solving, &mut t, &mut t1, &mut region, info)?;
+    // A metric of exactly zero, no function by the class's particle count
+    // (Srs over one active electron), is an empty class, as the oracle's.
+    if solved.lambda.is_empty() {
+        return Ok((no_class(), 0.0, Vec::new()));
+    }
+
+    let slabs = Slabs {
+        class,
+        blocks: &inputs.blocks,
+        shift,
+        step: plan.step,
+        lambda: &solved.lambda,
+    };
+    let walked = walk_slabs(&mut walk, &slabs, &t, &t1, &mut region)?;
+    let energy = ClassEnergy {
+        energy: walked.energy,
+        dropped: solved.dropped,
+        cut: solved.cut,
+        kept: solved.kept,
+        u: solved.u,
+        g: walked.g,
+    };
+    let corrected = energy.energy - walked.correction;
+    Ok((energy, corrected, solved.lambda))
+}
+
+/// Sijrs's energy and corrected E2 at `shift`: SC's energy over the
+/// canonical orbital energies at a batch of `step`, both values it, or at
+/// a shift [`sijrs_shifted`]'s.
+#[track_caller]
+fn sijrs<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    inputs: &Inputs<'_>,
+    of: &EnergyInputs<'_>,
+    shift: Shift,
+    step: usize,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<(f64, f64)> {
+    let c = inputs.space.counts;
+    if shift == Shift::None {
+        let batch = Batch::Width(step);
+        let class = Class::Sijrs;
+        let sijrs = sc::class_energy(gpu, class, &c, &inputs.blocks, of, batch, host, scratch)
+            .map_err(|e| e.with_context("caspt2"))?;
+        Ok((sijrs.energy, sijrs.energy))
+    } else {
+        sijrs_shifted(gpu, &c, &inputs.blocks, of, shift, host, scratch)
+    }
+}
+
+/// IPEA's term of `class` at `ipea`, read off `s` before S is spent:
+/// added to `a`, or Sir's, whose K the solve regroups from Z and W,
+/// returned for K's diagonal there.
+#[track_caller]
+fn ipea_term<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    class: Class,
+    inputs: &Inputs<'_>,
+    ipea: f64,
+    host: &mut Option<H>,
+    s: &impl DeviceSlice<f64>,
+    a: &mut impl DeviceSliceMut<f64>,
+) -> Result<Option<Vec<f64>>> {
+    let d = class::sizes(class, &inputs.space.counts).0;
+    let dressing = super::ipea::term_of(gpu, class, inputs, ipea, host, s)?;
+    if class == Class::Sir {
+        Ok((!dressing.is_empty()).then(|| dressing.iter().map(|&(_, _, v)| v).collect()))
+    } else {
+        super::ipea::apply(gpu, &dressing, host, &mut part_mut(a, 0, d * d))?;
+        Ok(None)
+    }
+}
+
+/// Sir's Z and W into `zw`, `n_act⁴` each: ½ `a`'s first diagonal block
+/// and its second.
+fn sir_blocks(
+    gpu: &GpuResources,
+    n: usize,
+    a: &impl DeviceSlice<f64>,
+    zw: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (n2, n4) = (n * n, n.pow(4));
+    let blocks = [(0, 0.5), (1, 1.0)];
+    for (x, alpha) in blocks {
+        let from = Block::of(&[2 * n2, 2 * n2], &[x * n2, x * n2], &[n2, n2]);
+        let mut to = part_mut(zw, x * n4, n4);
+        permute(
+            gpu,
+            alpha,
+            (a, &from),
+            0.0,
+            (&mut to, &Block::whole(&[n2, n2])),
+        )?;
+    }
+    Ok(())
+}
+
+/// What PC's solve of a class reads where it reads its own.
+struct Solving<'s> {
+    class: Class,
+    /// The IPEA ε, which picks the cut.
+    ipea: f64,
+    /// The functions struck from S and A.
+    struck: Option<&'s [bool]>,
+    /// Sir's IPEA term, on K's diagonal.
+    k_diagonal: Option<&'s [f64]>,
+    /// The metric's intermediates.
+    made: Part<'s, f64>,
+    /// A, read as K.
+    a: Part<'s, f64>,
+    /// Sir's Z and W.
+    zw: Part<'s, f64>,
+}
+
+/// PC's solve of a class with A read where it reads K: its metric from
+/// the made intermediates or the state, its K from A, Sir's from Z and W;
+/// T into `t` and t1 into `t1`, over `region`.
+#[track_caller]
+fn solve<H, I>(
+    walk: &mut Walk<'_, '_, H, I>,
+    of: &Solving<'_>,
+    t: &mut impl DeviceSliceMut<f64>,
+    t1: &mut impl DeviceSliceMut<f64>,
+    region: &mut impl DeviceSliceMut<f64>,
+    info: &mut impl DeviceSliceMut<i32>,
+) -> Result<Solved>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (class, ipea) = (of.class, of.ipea);
+    let (n, d) = (walk.counts.act, class::sizes(class, walk.counts).0);
+    let (n4, list) = (n.pow(4), metric(class));
     let get = |which: Intermediate| match (class, which) {
-        (Class::Sir, Intermediate::A12) => part(&zw_of, 0, n4),
-        (Class::Sir, Intermediate::A13) => part(&zw_of, n4, n4),
-        _ if which == dyall(class) => a,
-        _ => made_part(list, n, &made, which),
+        (Class::Sir, Intermediate::A12) => part(&of.zw, 0, n4),
+        (Class::Sir, Intermediate::A13) => part(&of.zw, n4, n4),
+        _ if which == dyall(class) => of.a,
+        _ => made_part(list, n, &of.made, which),
     };
     // At an IPEA ε ≠ 0 OpenMolcas's cut, each kept function once; Srs's
     // and Sij's per-tuple functions keep PC's, their ± blocks taking it.
-    let once = kept(out.as_deref(), d);
+    let once = kept(of.struck, d);
     let cut = if ipea != 0.0 && !scaled_pm(class, ipea) {
         Cut::Scaled(&once)
-    } else if out.is_some() {
+    } else if of.struck.is_some() {
         Cut::Projected(0.0, &once)
     } else {
         Cut::Relative(0.0)
     };
-    let solved = walk
-        .solve_class_dressed(
-            class,
-            &get,
-            d,
-            cut,
-            k_diagonal.as_deref(),
-            (&mut t, &mut t1),
-            &mut region,
-            true,
-            info,
-        )
-        .map_err(|e| e.with_context("caspt2"))?;
-    // A metric of exactly zero, no function by the class's particle count
-    // (Srs over one active electron), is an empty class, as the oracle's.
-    if solved.lambda.is_empty() {
-        return Ok((zero(), 0.0, Vec::new()));
-    }
+    walk.solve_class_dressed(
+        class,
+        &get,
+        d,
+        cut,
+        of.k_diagonal,
+        (t, t1),
+        region,
+        true,
+        info,
+    )
+    .map_err(|e| e.with_context("caspt2"))
+}
 
-    // The walk: each batch's slabs contracted against T, and its one-body
-    // rows against t1, into y, read back and finished.
-    let m = solved.lambda.len();
+/// What the walk over a class's external slabs reads beside its
+/// [`Walk`].
+struct Slabs<'s> {
+    class: Class,
+    /// B's MO blocks, the slabs' source.
+    blocks: &'s MoBlocks<Part<'s, f64>>,
+    shift: Shift,
+    /// The batch of the class's batch axis.
+    step: usize,
+    /// The solve's λ, `m` of them.
+    lambda: &'s [f64],
+}
+
+/// What the walk over a class's external slabs returns.
+struct Walked {
+    /// The energy at the shifted denominators.
+    energy: f64,
+    /// The shift's sum, which the corrected E2 is the energy less.
+    correction: f64,
+    /// The amplitudes, `m` a tuple in PC's order.
+    g: Vec<f64>,
+}
+
+/// The walk of a class's right-hand side: each batch's slabs contracted
+/// against T (`t`), and its one-body rows against `t1`, into y over
+/// `region`, read back and finished, every pole judged at the end.
+#[track_caller]
+fn walk_slabs<H, I>(
+    walk: &mut Walk<'_, '_, H, I>,
+    slabs: &Slabs<'_>,
+    t: &impl DeviceSlice<f64>,
+    t1: &impl DeviceSlice<f64>,
+    region: &mut impl DeviceSliceMut<f64>,
+) -> Result<Walked>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (gpu, c, of) = (walk.gpu, walk.counts, walk.inputs);
+    let (class, shift, lambda) = (slabs.class, slabs.shift, slabs.lambda);
+    let (n, (d, extent)) = (c.act, class::sizes(class, c));
+    let m = lambda.len();
     let td = class::t_dims(class, n, m);
     let t_len = td.iter().product();
     let tb = Block::whole(&td);
     let t1b = (
-        part(&t1, 0, class::n1(class, n) * m),
+        part(t1, 0, class::n1(class, n) * m),
         Block::whole(&class::t1_dims(class, n, m)),
     );
     let shares = class::shares(class);
@@ -338,23 +487,23 @@ where
         clippy::disallowed_methods,
         reason = "the class's amplitudes, returned whole; sized once"
     )]
-    let mut g = Vec::with_capacity(class::tuples(class, &c, extent) * m);
+    let mut g = Vec::with_capacity(class::tuples(class, c, extent) * m);
     let mut b0 = 0;
     while b0 < extent {
-        let b1 = (b0 + plan.step).min(extent);
+        let b1 = (b0 + slabs.step).min(extent);
         let nb = b1 - b0;
-        let count = class::tuples(class, &c, nb) * m;
-        let out = Block::whole(&class::y_dims(class, &c, nb, m));
-        let (mut y, mut rest) = split_at_mut(&mut region, shares * count);
+        let count = class::tuples(class, c, nb) * m;
+        let out = Block::whole(&class::y_dims(class, c, nb, m));
+        let (mut y, mut rest) = split_at_mut(region, shares * count);
         gpu.stream().zero(&mut y)?;
         for &(block, spec, share, half) in class::walked(class) {
-            let dims = class::slab_dims(block, &c, nb);
+            let dims = class::slab_dims(block, c, nb);
             let len = dims.iter().product();
             let (mut x, mut work) = split_at_mut(&mut rest, len);
-            slab(gpu, &c, &inputs.blocks, block, b0..b1, &mut x, &mut work)?;
+            slab(gpu, c, slabs.blocks, block, b0..b1, &mut x, &mut work)?;
             let x = (part(&x, 0, len), Block::whole(&dims));
             // Sir's second block of T its second spin coupling's.
-            let tp = part(&t, half * (d / 2) * m, t_len);
+            let tp = part(t, half * (d / 2) * m, t_len);
             let mut ys = part_mut(&mut y, share * count, count);
             contract(
                 gpu,
@@ -373,7 +522,7 @@ where
                 Class::Si => of.h1e_v_si,
                 _ => of.h1e_v_sir,
             };
-            let rb = rows_block(class, &c, b0, nb);
+            let rb = rows_block(class, c, b0, nb);
             let mut ys = part_mut(&mut y, 0, count);
             contract(
                 gpu,
@@ -386,14 +535,13 @@ where
                 &mut rest,
             )?;
         }
-        let lambda = &solved.lambda[..];
         let (energy, poles, g) = (&mut energy, &mut poles, &mut g);
         let shifted =
             (shift != Shift::None).then_some((&sigma as &dyn Fn(f64) -> f64, &mut correction));
         walk.read(&part(&y, 0, shares * count), |y| {
             let mut push = |_: usize, _: usize, v: f64| g.push(v);
             finish_shifted(
-                &c,
+                c,
                 energies,
                 class,
                 (b0, b1),
@@ -411,19 +559,14 @@ where
     poles
         .check(class, d)
         .map_err(|e| e.with_context("caspt2"))?;
-    let energy = ClassEnergy {
+    Ok(Walked {
         energy,
-        dropped: solved.dropped,
-        cut: solved.cut,
-        kept: solved.kept,
-        u: solved.u,
+        correction,
         g,
-    };
-    let corrected = energy.energy - correction;
-    Ok((energy, corrected, solved.lambda))
+    })
 }
 
-/// Sijrs's E_shift and E2 at `shift` over the orbital energies
+/// Sijrs's E_shift and E2 at `shift` over `of`'s orbital energies
 /// `(e_core, e_virt)`: each core orbital i's slab `g[i, r, j, s]` built
 /// into `scratch` and read back through `host` (both `n_core n_virt²`
 /// doubles, at least, as `sc::scratch`'s at a batch of one), and with
@@ -441,11 +584,12 @@ fn sijrs_shifted<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     c: &Counts,
     blocks: &MoBlocks<Part<'_, f64>>,
-    (ec, ev): (&[f64], &[f64]),
+    of: &EnergyInputs<'_>,
     shift: Shift,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(f64, f64)> {
+    let (ec, ev) = (of.e_core, of.e_virt);
     let (mut energy, mut correction) = (0.0, 0.0);
     sijrs_slabs(gpu, c, blocks, host, scratch, |i, at| {
         let e_i = ec[i];
