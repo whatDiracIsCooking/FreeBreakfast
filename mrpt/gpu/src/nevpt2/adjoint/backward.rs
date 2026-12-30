@@ -98,7 +98,7 @@ where
             symmetrize(gpu, &mut lambda, (m, q), scratch, f.tile_bytes)?;
         }
         LambdaAt::Rows(mut lambda) => {
-            symmetrize_rows(gpu, &mut lambda, (m, q), host, scratch, f.tile_bytes)?;
+            symmetrize_rows(gpu, &mut lambda, m, q, host, scratch, f.tile_bytes)?;
         }
     }
     Ok(got)
@@ -243,7 +243,7 @@ impl Backward<'_, '_> {
         let (m, q, cw) = (s.m(), s.q, s.cw);
         if let (LambdaAt::Rows(lambda), true) = (lambda, self.streamed) {
             let bar = &runs[F::Ccd as usize];
-            diagonal_onto(gpu, (m, q), &part(bar, 0, cw * q), lambda, host)?;
+            diagonal_onto(gpu, m, q, &part(bar, 0, cw * q), lambda, host)?;
         } else {
             let (bar, to) = read_write(runs, F::Ccd, F::Cc)?;
             let at = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
