@@ -82,7 +82,6 @@ mrpt/gpu/src/nevpt2/hessian_tangents.rs 122
 mrpt/gpu/src/nevpt2/mod.rs 122
 mrpt/gpu/src/nevpt2/nac.rs 141
 mrpt/gpu/src/nevpt2/pc.rs 150
-mrpt/gpu/src/nevpt2/pc_hvp.rs 293
 mrpt/gpu/src/nevpt2/pc_lift.rs 89
 mrpt/gpu/src/nevpt2/pc_second.rs 205
 mrpt/gpu/src/nevpt2/qd.rs 63
