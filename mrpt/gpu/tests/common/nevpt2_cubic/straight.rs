@@ -67,25 +67,25 @@ use super::super::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, R
 use super::point::{self, Point};
 
 /// The ladder's steps, in units of the call's h.
-pub const RUNGS: [f64; 3] = [1.0, 2.0, 4.0];
+pub(crate) const RUNGS: [f64; 3] = [1.0, 2.0, 4.0];
 /// F's rounding, hartree: its value at one input moves by up to 5e-15
 /// between runs over the eight corners' signed sum (the walks' reductions
 /// in another order), so 2e-15 a value; the corners' weights sum to
 /// 1 / s³, so D's rounding is `SIGMA_E / s³`.
-pub const SIGMA_E: f64 = 2e-15;
+pub(crate) const SIGMA_E: f64 = 2e-15;
 
 /// The directions' seeds, a, b and c.
-pub const SEEDS: [u64; 3] = [52_270, 52_271, 52_272];
+pub(crate) const SEEDS: [u64; 3] = [52_270, 52_271, 52_272];
 /// The triples, as indices into [`SEEDS`].
-pub const TRIPLES: [[usize; 3]; 3] = [[0, 0, 0], [0, 0, 1], [0, 1, 2]];
+pub(crate) const TRIPLES: [[usize; 3]; 3] = [[0, 0, 0], [0, 0, 1], [0, 1, 2]];
 /// The pairs, as indices into [`directions`].
-pub const PAIRS: [(usize, usize); 2] = [(0, 1), (1, 2)];
+pub(crate) const PAIRS: [(usize, usize); 2] = [(0, 1), (1, 2)];
 
 /// The directions a, b and c at `p`: each seed's unit direction, under SC
 /// in the molecule's plane (each atom's move less its share along the
 /// normal, then normalized), so it keeps the point's Cs symmetry and no
 /// line has an a′–a″ part.
-pub fn directions(p: &Point) -> [Vec<f64>; 3] {
+pub(crate) fn directions(p: &Point) -> [Vec<f64>; 3] {
     let at: Vec<[f64; 3]> = (p.water.molecule.atoms().iter())
         .map(|a| [a.position.x, a.position.y, a.position.z])
         .collect();
@@ -116,14 +116,14 @@ pub fn directions(p: &Point) -> [Vec<f64>; 3] {
 
 /// A line's ḣ, Ḃ and ċ.
 #[derive(Clone)]
-pub struct Line {
+pub(crate) struct Line {
     pub h: Vec<f64>,
     pub b: Vec<f64>,
     pub c: Vec<f64>,
 }
 
 /// The three lines of a triple, t_a, t_b and t_c, and which coincide.
-pub struct Lines {
+pub(crate) struct Lines {
     pub lines: [Line; 3],
     /// Each line's first equal line, its own index where none before it is.
     pub same: [usize; 3],
@@ -132,7 +132,7 @@ pub struct Lines {
 impl Lines {
     /// The lines along the unit coordinate directions `(a, b, c)` at `p`
     /// (the module's "The lines").
-    pub fn new(p: &Point, (a, b, c): (&[f64], &[f64], &[f64])) -> Self {
+    pub(crate) fn new(p: &Point, (a, b, c): (&[f64], &[f64], &[f64])) -> Self {
         let dirs = [a, b, c];
         let same = [0, 1, 2].map(|k| (0..=k).find(|&j| dirs[j] == dirs[k]).unwrap_or(k));
         Self {
@@ -159,7 +159,7 @@ fn line(p: &Point, d: &[f64]) -> Line {
 
 /// A triple's third (the module's "The third").
 #[derive(Clone, Copy, Debug)]
-pub struct Third {
+pub(crate) struct Third {
     /// D at each of [`RUNGS`].
     pub ladder: [f64; 3],
     /// R = D(h) + (D(h) − D(2h)) / 3.
@@ -668,7 +668,7 @@ fn plan(p: &Point, lines: Lines, ask: Ask) -> Plan<Run<ProbeOutput, Job>> {
 ///
 /// # Panics
 /// If the plan fails.
-pub fn straight_third(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Third {
+pub(crate) fn straight_third(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Third {
     let d = run(p, Lines::new(p, dirs), Ask::Third(h));
     let ladder = [d[0], d[1], d[2]];
     Third {
@@ -684,7 +684,7 @@ pub fn straight_third(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Thir
 ///
 /// # Panics
 /// If the plan fails.
-pub fn pairing_difference(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> f64 {
+pub(crate) fn pairing_difference(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> f64 {
     run(p, Lines::new(p, dirs), Ask::Pairing(h))[0]
 }
 
@@ -693,7 +693,7 @@ pub fn pairing_difference(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> 
 ///
 /// # Panics
 /// If the plan fails.
-pub fn n_share_at(p: &Point) -> NShare {
+pub(crate) fn n_share_at(p: &Point) -> NShare {
     let n3 = p.coordinates();
     let lines = (0..n3)
         .map(|x| {

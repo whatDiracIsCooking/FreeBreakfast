@@ -26,21 +26,21 @@ use serde_json::{Value, json};
 
 use super::fd;
 
-pub mod assembly;
-pub mod b;
-pub mod b_shares;
-pub mod multiplier;
-pub mod point;
-pub mod qd;
-pub mod responses;
-pub mod skeleton;
-pub mod straight;
-pub mod third;
-pub mod total;
-pub mod zc;
+pub(crate) mod assembly;
+pub(crate) mod b;
+pub(crate) mod b_shares;
+pub(crate) mod multiplier;
+pub(crate) mod point;
+pub(crate) mod qd;
+pub(crate) mod responses;
+pub(crate) mod skeleton;
+pub(crate) mod straight;
+pub(crate) mod third;
+pub(crate) mod total;
+pub(crate) mod zc;
 
 /// `file` under the sets' directory, `tests/data/nevpt2_cubic_point/`.
-pub fn path(file: &str) -> PathBuf {
+pub(crate) fn path(file: &str) -> PathBuf {
     crate::common::mcscf_data_dir()
         .join("nevpt2_cubic_point")
         .join(file)
@@ -48,7 +48,7 @@ pub fn path(file: &str) -> PathBuf {
 
 /// The directory a manifest's input paths start from: the crate whose
 /// `tests/data` the fixtures are under.
-pub fn root() -> PathBuf {
+pub(crate) fn root() -> PathBuf {
     let data = crate::common::mcscf_data_dir();
     let root = data.ancestors().nth(2);
     root.expect("tests/data is two levels under its crate")
@@ -56,18 +56,18 @@ pub fn root() -> PathBuf {
 }
 
 /// The command that writes `set`: its generator case ([`fd::command`]).
-pub fn command(set: &str) -> String {
+pub(crate) fn command(set: &str) -> String {
     fd::command(&format!("nevpt2_cubic_{set}_device"))
 }
 
 /// The committed `file`, its shape and its values in C order, a missing
 /// file's message naming the multiplier set's command.
-pub fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
+pub(crate) fn read(file: &str) -> (Vec<usize>, Vec<f64>) {
     read_in("multiplier", file)
 }
 
 /// [`read`], a missing file's message naming `set`'s command.
-pub fn read_in(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
+pub(crate) fn read_in(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
     let at = path(file);
     let again = |e: &dyn std::fmt::Display| -> ! {
         panic!("{}: {e}; write it with `{}`", at.display(), command(set))
@@ -81,7 +81,7 @@ pub fn read_in(set: &str, file: &str) -> (Vec<usize>, Vec<f64>) {
 /// A set's manifest, `<set>.json`: its provenance (the command, the
 /// revision, the card), each input's SHA-256 by its path under the crate,
 /// and its guard, named values the tree is held to.
-pub struct Manifest {
+pub(crate) struct Manifest {
     pub set: String,
     pub doc: Value,
 }
@@ -109,7 +109,12 @@ fn relative(path: &Path) -> String {
 impl Manifest {
     /// Writes `set`'s manifest: the provenance, the digests of `inputs`,
     /// the `guard` and the set's own `record` beside them.
-    pub fn write(set: &str, inputs: &[PathBuf], guard: &BTreeMap<String, Vec<f64>>, record: Value) {
+    pub(crate) fn write(
+        set: &str,
+        inputs: &[PathBuf],
+        guard: &BTreeMap<String, Vec<f64>>,
+        record: Value,
+    ) {
         let digests: serde_json::Map<String, Value> = (inputs.iter())
             .map(|p| {
                 let bytes = std::fs::read(p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
@@ -135,7 +140,7 @@ impl Manifest {
     ///
     /// # Panics
     /// If it is missing or unreadable, naming the command that writes it.
-    pub fn read(set: &str) -> Self {
+    pub(crate) fn read(set: &str) -> Self {
         let at = path(&format!("{set}.json"));
         let text = std::fs::read_to_string(&at)
             .unwrap_or_else(|e| panic!("{}: {e}; write it with `{}`", at.display(), command(set)));
@@ -150,7 +155,7 @@ impl Manifest {
     /// # Errors
     /// The first input whose digest moved or which is gone, with the
     /// command that writes the set again.
-    pub fn stale(&self) -> Result<(), String> {
+    pub(crate) fn stale(&self) -> Result<(), String> {
         let root = root();
         let inputs = self.doc["inputs"].as_object().ok_or("no inputs")?;
         for (file, recorded) in inputs {
@@ -174,7 +179,7 @@ impl Manifest {
     /// A name missing from either side or without a bar, a length that
     /// differs, or the first value past its bar, with the command that
     /// writes the set again.
-    pub fn moved(
+    pub(crate) fn moved(
         &self,
         got: &BTreeMap<String, Vec<f64>>,
         bars: &[(&str, f64)],
@@ -227,7 +232,7 @@ impl Manifest {
     ///
     /// # Panics
     /// If either fails, with its message.
-    pub fn hold(&self, got: &BTreeMap<String, Vec<f64>>, bars: &[(&str, f64)]) -> f64 {
+    pub(crate) fn hold(&self, got: &BTreeMap<String, Vec<f64>>, bars: &[(&str, f64)]) -> f64 {
         if let Err(e) = self.stale() {
             panic!("{e}");
         }

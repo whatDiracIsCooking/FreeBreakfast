@@ -89,7 +89,7 @@ const PARTS: [&str; 3] = ["exy", "lxlambda_lambda", "root_hessian"];
 
 /// x in `share`'s layout (the module's "x"), a coordinate a column.
 #[derive(Clone)]
-pub struct Columns {
+pub(crate) struct Columns {
     /// The packed pairs.
     pub orbital: Vec<f64>,
     /// Every root's CI rows.
@@ -101,7 +101,7 @@ pub struct Columns {
 /// One evaluation (the module's "The move"): ρ, the move t v as κ (`n_mo²`
 /// column-major) and ċ (every root's), and x, none for the plan's own Λ.
 #[derive(Clone)]
-pub struct Evaluation {
+pub(crate) struct Evaluation {
     pub rho: Vec<f64>,
     pub kappa: Vec<f64>,
     pub c_dot: Vec<f64>,
@@ -111,7 +111,7 @@ pub struct Evaluation {
 /// What an evaluation gives, each `n3²` at `x n3 + y`: S(t), E_ρ^xy, and
 /// the root's `lxlambda_lambda` and `root_hessian` (`total`'s table) at
 /// its Λ; and the roots' energies there.
-pub struct Got {
+pub(crate) struct Got {
     pub share: Vec<f64>,
     pub exy: Vec<f64>,
     pub lxl: Vec<f64>,
@@ -121,7 +121,7 @@ pub struct Got {
 
 /// The point's CP columns (the module's "x"): λ_o, λ_c, and Θ at every
 /// pair, an equal pair's from its tangent's ċ.
-pub fn columns(p: &Point) -> Columns {
+pub(crate) fn columns(p: &Point) -> Columns {
     let (n3, r) = (p.coordinates(), p.weights.len());
     let dim = p.roots.len() / r;
     let c_dot = &p.tangents.c_dot;
@@ -151,7 +151,7 @@ pub fn columns(p: &Point) -> Columns {
 
 /// The unit θ direction on the pair `(r, s)`, r < s, as ċ: ċ_r = c_s,
 /// ċ_s = −c_r (the module's "x").
-pub fn theta_direction(p: &Point, (r, s): (usize, usize)) -> Vec<f64> {
+pub(crate) fn theta_direction(p: &Point, (r, s): (usize, usize)) -> Vec<f64> {
     let dim = p.roots.len() / p.weights.len();
     let mut c_dot = vec![0.0; p.roots.len()];
     for i in 0..dim {
@@ -165,7 +165,7 @@ pub fn theta_direction(p: &Point, (r, s): (usize, usize)) -> Vec<f64> {
 ///
 /// # Panics
 /// If the plan fails, the body, the CP solve or the share among it.
-pub fn share_at(p: &Point, evaluations: &[Evaluation]) -> Vec<Got> {
+pub(crate) fn share_at(p: &Point, evaluations: &[Evaluation]) -> Vec<Got> {
     let zeros = vec![0.0; p.coordinates()];
     let (n, m) = (p.water.c.len() / p.water.n_mo, p.water.n_mo);
     let qd = &p.qd[0];
@@ -707,7 +707,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
 ///
 /// # Panics
 /// If the plan fails or a call among it.
-pub fn mixture_at(
+pub(crate) fn mixture_at(
     p: &Point,
     rho: &[f64],
     lambdas: &[Vec<f64>],
@@ -729,7 +729,7 @@ pub fn mixture_at(
 
 /// x in `share`'s layout as `mixture`'s λ: each coordinate's column, the
 /// packed pairs, every root's CI rows, then Θ at every pair.
-pub fn lambda(x: &Columns, n3: usize) -> Vec<f64> {
+pub(crate) fn lambda(x: &Columns, n3: usize) -> Vec<f64> {
     let (count, rows, pairs) = (x.orbital.len() / n3, x.ci.len() / n3, x.theta.len() / n3);
     (0..n3)
         .flat_map(|k| {

@@ -20,11 +20,11 @@
 //!
 //! [`EriManager`]: crate::EriManager
 
-pub mod df;
+pub(crate) mod df;
 pub(crate) mod pieces;
 mod request;
-pub mod response;
-pub mod sum;
+pub(crate) mod response;
+pub(crate) mod sum;
 
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, widest};

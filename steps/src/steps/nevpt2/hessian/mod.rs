@@ -59,13 +59,13 @@
 //! and with dynamic weights `dynamic_first` and `dynamic_second`.
 //! `nevpt2_hessian_response`'s tangents' stacks and point are in no file.
 
-pub mod eigenvector;
-pub mod files;
+pub(crate) mod eigenvector;
+pub(crate) mod files;
 #[cfg(test)]
 pub(crate) mod kept_tests;
-pub mod response;
-pub mod skeleton;
-pub mod sum;
+pub(crate) mod response;
+pub(crate) mod skeleton;
+pub(crate) mod sum;
 
 mod body;
 pub(super) mod coordinates;

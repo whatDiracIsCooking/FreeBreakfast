@@ -20,7 +20,7 @@ use super::point::Point;
 /// Σ |∂ row / ∂ share| × the share's bar, `Term::propagated`'s |·|
 /// propagation. ∂ row / ∂ share is ¼ ⟨[κ_nr^B, E_pq − E_qp], κ_oo^C⟩ on its
 /// orderings, checked against `rows` itself at seeded shares.
-pub fn rows_bar(set: &str, p: &Point, k: usize, parts: Range<usize>) -> Vec<f64> {
+pub(crate) fn rows_bar(set: &str, p: &Point, k: usize, parts: Range<usize>) -> Vec<f64> {
     let shares = b_shares::read(set, p.qd[k].contraction);
     assert_eq!(
         shares.shape[1],
@@ -32,7 +32,7 @@ pub fn rows_bar(set: &str, p: &Point, k: usize, parts: Range<usize>) -> Vec<f64>
 
 /// [`rows_bar`] from the shares' bars themselves, a parameter's row a
 /// coordinate each, their orbital rows summed.
-pub fn rows_bar_of(p: &Point, k: usize, bars: &[Vec<f64>]) -> Vec<f64> {
+pub(crate) fn rows_bar_of(p: &Point, k: usize, bars: &[Vec<f64>]) -> Vec<f64> {
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let pairs = Pairs::new(m, nc, a).expect("the pairs");

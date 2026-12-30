@@ -36,7 +36,7 @@ struct Extra {
 
 /// What the probe saw: the root, `cas` and `z_terms`.
 #[derive(Default)]
-pub struct Got {
+pub(crate) struct Got {
     pub root: Vec<f64>,
     pub parts: [Vec<f64>; 2],
 }
@@ -234,7 +234,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 }
 
 /// The probe's plan at the point `p`.
-pub fn probe_at(p: &Point) -> Got {
+pub(crate) fn probe_at(p: &Point) -> Got {
     let r = &p.responses;
     let (x, count, dim) = (p.coordinates(), p.multipliers.z_o.len(), p.root.len());
     let size = count + dim;

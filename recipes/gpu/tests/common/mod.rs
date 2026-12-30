@@ -13,21 +13,21 @@ use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger, Plain};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part};
 
 /// A real ledger on device 0, for the buffers.
-pub fn ledger() -> Ledger {
+pub(crate) fn ledger() -> Ledger {
     let caps = Caps::read(&[0], &[None], None, Backing::Real).unwrap();
     Ledger::new(caps, Backing::Real, vec![0], false)
 }
 
 /// GPU 0's resources, the runtime's own library and the recipes' checked
 /// first.
-pub fn gpu0() -> Mutex<GpuResources> {
+pub(crate) fn gpu0() -> Mutex<GpuResources> {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
     GpuResources::new(0, 0)
 }
 
 /// `values` on the device, through `stream`, synced.
-pub fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, values: &[T]) -> DeviceBuf<T> {
+pub(crate) fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, values: &[T]) -> DeviceBuf<T> {
     let mut buf = budget.device::<T>(0, values.len());
     let mut staged = budget.pinned::<T>(0, values.len());
     staged.copy_from_slice(values);
@@ -36,7 +36,7 @@ pub fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, values: &[T]) -> D
 }
 
 /// The first `len` elements of `buf`, read after `stream` drains.
-pub fn host<T: Plain>(
+pub(crate) fn host<T: Plain>(
     budget: &Budget<'_>,
     stream: &Stream,
     buf: &impl DeviceSlice<T>,

@@ -40,7 +40,7 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::steps::metric::MetricStep;
 use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu};
 
-pub mod options;
+pub(crate) mod options;
 mod say;
 
 /// The `eri` step runs on every GPU, reads the metric and has [`Eri`] as its

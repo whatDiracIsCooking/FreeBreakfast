@@ -28,10 +28,10 @@ use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, StepKind};
 
-pub mod left;
-pub mod options;
+pub(crate) mod left;
+pub(crate) mod options;
 mod solve;
-pub mod transition;
+pub(crate) mod transition;
 
 use fb_cc::eom::solve::{Phases, Work, layout};
 

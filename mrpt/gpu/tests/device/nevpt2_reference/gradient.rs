@@ -137,7 +137,7 @@ use crate::common::{Carved, Tables};
 
 /// One variant's nuclear gradient and what its Lagrangian reports.
 #[derive(Clone, Debug)]
-pub struct Gradient {
+pub(crate) struct Gradient {
     /// dE/dR, `n_atom × 3` at `3 A + k`, hartree/bohr.
     pub total: Vec<f64>,
     /// E_corr at the reference.
@@ -172,7 +172,7 @@ pub struct Gradient {
 /// # Panics
 /// If `ask` holds other than one variant, or another reference, or a QD
 /// state (an arm [`lagrangian`] has not yet).
-pub fn run(ask: Ask) -> Gradient {
+pub(crate) fn run(ask: Ask) -> Gradient {
     assert_eq!(ask.variants.len(), 1, "one variant a run");
     assert!(!ask.qd, "the state-specific Lagrangian alone");
     assert!(
@@ -199,7 +199,7 @@ pub fn run(ask: Ask) -> Gradient {
 /// # Panics
 /// If `ask` holds other than one variant, is not QD, or its reference is
 /// another or of one root.
-pub fn qd(ask: Ask) -> Vec<Gradient> {
+pub(crate) fn qd(ask: Ask) -> Vec<Gradient> {
     qd_states::<false>(ask)
 }
 
@@ -210,7 +210,7 @@ pub fn qd(ask: Ask) -> Vec<Gradient> {
 ///
 /// # Panics
 /// As [`qd`]'s, and if `ask`'s reference is at fixed weights.
-pub fn qd_without_q_and_u(ask: Ask) -> Vec<Gradient> {
+pub(crate) fn qd_without_q_and_u(ask: Ask) -> Vec<Gradient> {
     assert!(
         matches!(&ask.reference, Reference::Casscf { beta: Some(_), .. }),
         "a dynamically weighted state average"
@@ -232,7 +232,7 @@ fn qd_states<const WITHOUT_Q_AND_U: bool>(ask: Ask) -> Vec<Gradient> {
 
 /// What the uniform arm ([`uniform`]) gives at the reference's point.
 #[derive(Clone, Debug)]
-pub struct Uniform {
+pub(crate) struct Uniform {
     /// The reference's roots' energies and weights.
     pub roots: Vec<f64>,
     pub weights: Vec<f64>,
@@ -258,7 +258,7 @@ pub struct Uniform {
 /// One pair's h_PQ under the uniform perturber space (the module's "The
 /// uniform perturber space") and what its solve reports.
 #[derive(Clone, Debug)]
-pub struct UniformCoupling {
+pub(crate) struct UniformCoupling {
     /// (P, Q), bra and ket.
     pub states: (usize, usize),
     /// h_PQ = G(W^PQ), `n_atom × 3` at `3 A + k`, hartree/bohr.
@@ -279,7 +279,7 @@ const TURN: f64 = std::f64::consts::FRAC_PI_6;
 /// # Panics
 /// If `ask` holds other than one PC variant, is not QD, or its reference
 /// is another or of one root.
-pub fn uniform(ask: Ask) -> Uniform {
+pub(crate) fn uniform(ask: Ask) -> Uniform {
     assert!(
         ask.variants.len() == 1 && ask.variants[0].pc,
         "one PC variant a run"
@@ -302,7 +302,7 @@ pub fn uniform(ask: Ask) -> Uniform {
 ///
 /// # Panics
 /// [`uniform`]'s.
-pub fn uniform_gradient(ask: Ask) -> Uniform {
+pub(crate) fn uniform_gradient(ask: Ask) -> Uniform {
     assert!(
         ask.variants.len() == 1 && ask.variants[0].pc,
         "one PC variant a run"
@@ -324,7 +324,7 @@ pub fn uniform_gradient(ask: Ask) -> Uniform {
 ///
 /// # Panics
 /// [`uniform`]'s.
-pub fn uniform_couplings(ask: Ask) -> Uniform {
+pub(crate) fn uniform_couplings(ask: Ask) -> Uniform {
     assert!(
         ask.variants.len() == 1 && ask.variants[0].pc,
         "one PC variant a run"
@@ -358,7 +358,7 @@ fn beta(s: &Shared) -> Option<f64> {
 /// One pair's QD-NEVPT2 coupling d_PQ (the module's "A coupling") and
 /// what its solves report.
 #[derive(Clone, Debug)]
-pub struct Coupling {
+pub(crate) struct Coupling {
     /// (P, Q), bra and ket.
     pub states: (usize, usize),
     /// d_PQ at the default options, `n_atom × 3` at `3 A + k`, bohr⁻¹.
@@ -397,7 +397,7 @@ pub struct Coupling {
 ///
 /// # Panics
 /// As [`qd`]'s.
-pub fn couplings(ask: Ask) -> Vec<Coupling> {
+pub(crate) fn couplings(ask: Ask) -> Vec<Coupling> {
     couplings_with(ask, (false, false))
 }
 
@@ -409,7 +409,7 @@ pub fn couplings(ask: Ask) -> Vec<Coupling> {
 ///
 /// # Panics
 /// As [`qd`]'s.
-pub fn couplings_with(ask: Ask, (summed, reversed): (bool, bool)) -> Vec<Coupling> {
+pub(crate) fn couplings_with(ask: Ask, (summed, reversed): (bool, bool)) -> Vec<Coupling> {
     assert_eq!(ask.variants.len(), 1, "one variant a run");
     assert!(ask.qd, "a QD state's coupling");
     assert!(

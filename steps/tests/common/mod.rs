@@ -49,7 +49,7 @@ use fb_core_gpu::device::Stream;
     unused_imports,
     reason = "each test binary uses its own part of what the tests share"
 )]
-pub use fb_core_gpu::device::hold_the_card;
+pub(crate) use fb_core_gpu::device::hold_the_card;
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
     CasscfStart, CasscfStep, CcsdStep, Config, EriManager, EriStep, HessianResponseStep, MainBus,
@@ -57,14 +57,14 @@ use fb_steps::{
 };
 
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
-pub mod centres;
-pub mod dimer;
-pub mod examples;
-pub mod fd;
-pub mod nevpt2_cubic;
-pub mod nevpt2_hessian;
-pub mod qd_nevpt2_cubic;
-pub mod qd_water;
+pub(crate) mod centres;
+pub(crate) mod dimer;
+pub(crate) mod examples;
+pub(crate) mod fd;
+pub(crate) mod nevpt2_cubic;
+pub(crate) mod nevpt2_hessian;
+pub(crate) mod qd_nevpt2_cubic;
+pub(crate) mod qd_water;
 
 /// The allocation record: every body the wrapper calls in this binary is
 /// watched.
@@ -76,13 +76,13 @@ static RECORD: fb_core_gpu::budget::AllocationRecord = fb_core_gpu::budget::Allo
 /// 1e-7, whose square bounds a converged energy's distance from the
 /// stationary point, so two runs that converge along different paths agree
 /// within a few 1e-11 (`chain_device.rs`).
-pub const ENERGY_BAR: f64 = 1e-9;
+pub(crate) const ENERGY_BAR: f64 = 1e-9;
 
 /// The CPHF tolerance the reference cases keep, `[scf.response] tolerance`
 /// before the stationary forms loosened its default (`docs/hessian.md`,
 /// "The bars"): U is held to PySCF's at first order in it, and the
 /// stretched dimer's bars carry each column's residual through U.
-pub const TIGHT_CPHF: f64 = 1e-10;
+pub(crate) const TIGHT_CPHF: f64 = 1e-10;
 
 /// v0.0.2's recorded DF-RHF energies in cc-pVDZ over cc-pVDZ-JKFIT,
 /// hartree, of `tests/data`'s `h2o.xyz`, `benzene.xyz` and
@@ -90,17 +90,17 @@ pub const TIGHT_CPHF: f64 = 1e-10;
 /// prototype is removed; `git show b0935805:<path>` has it), each within
 /// 1.2e-12 of PySCF's DF-RHF over the same documents and held to
 /// [`ENERGY_BAR`] by `chain_device.rs`.
-pub const WATER_ENERGY: f64 = -76.026_751_140_543;
+pub(crate) const WATER_ENERGY: f64 = -76.026_751_140_543;
 /// Benzene's, as [`WATER_ENERGY`].
-pub const BENZENE_ENERGY: f64 = -230.721_729_270_921;
+pub(crate) const BENZENE_ENERGY: f64 = -230.721_729_270_921;
 /// Ethylene's, at its MECI geometry, as [`WATER_ENERGY`].
-pub const ETHYLENE_ENERGY: f64 = -77.867_545_824_336;
+pub(crate) const ETHYLENE_ENERGY: f64 = -77.867_545_824_336;
 
 /// Angstrom per bohr, CODATA 2018: the XYZ reader's.
-pub const ANGSTROM_PER_BOHR: f64 = 0.529_177_210_903;
+pub(crate) const ANGSTROM_PER_BOHR: f64 = 0.529_177_210_903;
 
 /// `tests/data/<file>`.
-pub fn data(file: &str) -> PathBuf {
+pub(crate) fn data(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data")
         .join(file)
@@ -112,14 +112,14 @@ pub fn data(file: &str) -> PathBuf {
 ///
 /// # Panics
 /// If `text` spells no `[casscf]`.
-pub fn from_casscf(text: &str) -> &str {
+pub(crate) fn from_casscf(text: &str) -> &str {
     let at = text.find("\n[casscf]").expect("a [casscf] table") + 1;
     &text[at..]
 }
 
 /// `<file>` of the workspace's `tests/data`, the geometries the
 /// crates' tests share.
-pub fn geometry(file: &str) -> PathBuf {
+pub(crate) fn geometry(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../tests/data")
         .join(file)
@@ -131,7 +131,7 @@ pub fn geometry(file: &str) -> PathBuf {
 /// run has no method table, so its tables are the request: the chain to
 /// the SCF without it, the overlap, the core Hamiltonian, the guess, the
 /// orthogonalizer and with `[eri]` the metric and the ERI, none writing.
-pub fn config(xyz: &str, basis: &str, aux: Option<&str>) -> Config {
+pub(crate) fn config(xyz: &str, basis: &str, aux: Option<&str>) -> Config {
     let mut text = format!(
         "[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"{basis}\"\n[overlap]\nwrite = false\n\
          [core_hamiltonian]\nwrite = false\n[guess]\nwrite = false\n[orthogonalizer]\n\
@@ -147,13 +147,13 @@ pub fn config(xyz: &str, basis: &str, aux: Option<&str>) -> Config {
 
 /// The chain's config of `xyz`: cc-pVDZ, `[eri]` over cc-pVDZ-JKFIT, and
 /// `[scf]` at its defaults.
-pub fn chain(xyz: &str) -> Config {
+pub(crate) fn chain(xyz: &str) -> Config {
     chain_with(xyz, "")
 }
 
 /// The chain's config of `xyz` with the TOML tables `extra` appended, and
 /// `[scf]` at its defaults when `extra` has none.
-pub fn chain_with(xyz: &str, extra: &str) -> Config {
+pub(crate) fn chain_with(xyz: &str, extra: &str) -> Config {
     let text = format!(
         "[molecule]\nxyz = \"{xyz}\"\n[basis]\nname = \"cc-pvdz\"\n\
          [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{extra}"
@@ -172,7 +172,7 @@ pub fn chain_with(xyz: &str, extra: &str) -> Config {
 /// directory, replaced whole; its `charge`, `multiplicity`, `basis` and `aux_basis`,
 /// or with none `[eri] mode = "conventional"`;
 /// `[scf]` at its defaults; NaN-filled.
-pub fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
+pub(crate) fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
     let name = case["name"].as_str().unwrap();
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let atoms = case["atoms"].as_array().unwrap();
@@ -224,7 +224,7 @@ pub fn reference_config(case: &serde_json::Value, prefix: &str) -> Config {
 /// cases, each `<case>/` written by the binary from `<case>.toml` beside
 /// it (`provenance.json` there has the command, the card and the
 /// revision).
-pub fn runs() -> PathBuf {
+pub(crate) fn runs() -> PathBuf {
     data("runs")
 }
 
@@ -262,7 +262,7 @@ fn fixture_text(case: &str) -> (String, String) {
 /// at its first downstream table ([`fixture_text`]): the text a case that
 /// builds its own config over the fixture reads, the downstream tables
 /// (`[ccsd]`) the fixture's writer's alone.
-pub fn fixture_scf(case: &str) -> String {
+pub(crate) fn fixture_scf(case: &str) -> String {
     fixture_text(case).0
 }
 
@@ -412,7 +412,7 @@ fn loads_casscf(case: &str, config: &Config) -> bool {
 /// If the fixture's config cannot be read or parsed with `tables`, or the
 /// directory holds the CCSD at another `frozen_core`, or the CASSCF at
 /// another shape, than `tables` ask of a step that reads it.
-pub fn loaded(case: &str, tables: &str) -> Config {
+pub(crate) fn loaded(case: &str, tables: &str) -> Config {
     let mut config = fixture_config(case, &format!("input = \"{case}\"\n"), tables);
     config.options_mut::<ScfStep>().load = true;
     if loads_ccsd(case, &config) {
@@ -432,7 +432,7 @@ pub fn loaded(case: &str, tables: &str) -> Config {
 /// CCSD cases' tolerances, `energy_tolerance` 1e-11 and
 /// `amplitude_tolerance` 1e-9: the CCSD loaded where the fixture holds it
 /// at `frozen`, converged tighter than these.
-pub fn ccsd_gradient(case: &str, frozen: usize) -> Config {
+pub(crate) fn ccsd_gradient(case: &str, frozen: usize) -> Config {
     loaded(
         case,
         &format!(
@@ -443,7 +443,7 @@ pub fn ccsd_gradient(case: &str, frozen: usize) -> Config {
 }
 
 /// The regeneration command of the fixture `case`.
-pub fn rewrite_command(case: &str) -> String {
+pub(crate) fn rewrite_command(case: &str) -> String {
     format!(
         "rm -r steps/tests/data/runs/{case} && cargo run --locked -p fb-steps --release --bin \
          fbf -- steps/tests/data/runs/{case}.toml"
@@ -465,7 +465,7 @@ pub fn rewrite_command(case: &str) -> String {
 /// fixture's 1e-10, the writer's 4.5e-11 one step on. Ten covers both. A
 /// stale fixture's orbitals are off the tree's stationary point at first
 /// order: one coefficient moved by 1e-3 gives 8e-5, 8e4 bars.
-pub const SEEDED_RESIDUAL_FACTOR: f64 = 10.0;
+pub(crate) const SEEDED_RESIDUAL_FACTOR: f64 = 10.0;
 
 /// Why the run directory `dir`, `case`'s or a copy of it, is stale
 /// against the tree, or `None` when it is not: an SCF over `case`'s config,
@@ -475,7 +475,7 @@ pub const SEEDED_RESIDUAL_FACTOR: f64 = 10.0;
 /// by more than [`ENERGY_BAR`]. A change to the basis sets, the integrals
 /// or the SCF moves one or the other; the message names the regeneration
 /// command. The seeded run's iterations are printed, not judged.
-pub fn stale(case: &str, dir: &Path) -> Option<String> {
+pub(crate) fn stale(case: &str, dir: &Path) -> Option<String> {
     let top = format!("input = \"{}\"\n", dir.display());
     let config = fixture_config(case, &top, "[guess]\ntype = \"orbitals\"\n");
     let tolerance = config.options::<ScfStep>().commutator_tolerance;
@@ -516,7 +516,7 @@ fn seeded_scf_stale(case: &str, dir: &Path, seeded: &Run, tolerance: f64) -> Opt
 /// times that of the fixed point at the same SCF; ten times that leaves
 /// rounding and the two paths' stopping points room, and a planted 1e-3
 /// none.
-pub const AMPLITUDE_BAR: f64 = 1e-8;
+pub(crate) const AMPLITUDE_BAR: f64 = 1e-8;
 
 /// Why the CCSD files of the run directory `dir`, `case`'s or a copy of
 /// it, are stale against the tree, or `None` when they are not: the
@@ -530,7 +530,7 @@ pub const AMPLITUDE_BAR: f64 = 1e-8;
 /// # Panics
 /// If the fixture's config cannot be parsed, the run fails, or a file of
 /// `dir` cannot be read.
-pub fn stale_ccsd(case: &str, dir: &Path) -> Option<String> {
+pub(crate) fn stale_ccsd(case: &str, dir: &Path) -> Option<String> {
     let (upstream, downstream) = fixture_text(case);
     let top = format!("input = \"{}\"\n", dir.display());
     let mut config = Config::parse(&format!("{top}{upstream}{downstream}"), &runs()).unwrap();
@@ -574,14 +574,14 @@ pub fn stale_ccsd(case: &str, dir: &Path) -> Option<String> {
 /// The most macro iterations a CASSCF restarted from a converged fixture's
 /// orbitals and CI takes: the first iteration's energy is the fixture's,
 /// and the loop's energy test needs a second to compare it with.
-pub const RESTART_MACRO_ITERATIONS: usize = 2;
+pub(crate) const RESTART_MACRO_ITERATIONS: usize = 2;
 
 /// The bar on a fixture's CI vectors against the tree's, each element, up
 /// to each root's sign: the CI is first order in the CASSCF's ‖g‖, which
 /// both runs hold under the fixture's `conv_tol_grad`, 1e-10, so ten
 /// times that leaves the CI solver's residual and the two runs' stopping
 /// points room, and a planted 1e-3 none.
-pub const CI_BAR: f64 = 1e-9;
+pub(crate) const CI_BAR: f64 = 1e-9;
 
 /// Why the run directory `dir`, `case`'s or a copy of it, holding the
 /// CASSCF's files, is stale against the tree, or `None` when it is not: in
@@ -601,7 +601,7 @@ pub const CI_BAR: f64 = 1e-9;
 /// # Panics
 /// If the fixture's config cannot be parsed, the run fails, or a file of
 /// `dir` or of the run's cannot be read.
-pub fn stale_casscf(case: &str, dir: &Path) -> Option<String> {
+pub(crate) fn stale_casscf(case: &str, dir: &Path) -> Option<String> {
     let (upstream, downstream) = fixture_text(case);
     let top = format!("input = \"{}\"\n", dir.display());
     let mut config = Config::parse(&format!("{top}{upstream}{downstream}"), &runs()).unwrap();
@@ -659,7 +659,7 @@ pub fn stale_casscf(case: &str, dir: &Path) -> Option<String> {
 
 /// A fresh output directory `name` in the target's scratch directory, its
 /// earlier run's removed, for a test that reads back what a run writes.
-pub fn fresh_output(name: &str) -> PathBuf {
+pub(crate) fn fresh_output(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
     dir
@@ -668,13 +668,13 @@ pub fn fresh_output(name: &str) -> PathBuf {
 /// `input` for `examples/hexs.toml`: what `[rasci] start = "input"` and
 /// `transition_dipoles` check at setup of `examples/hexs_ground.toml`'s
 /// output, over arrays of zeros.
-pub fn hexs_input() -> PathBuf {
+pub(crate) fn hexs_input() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/dry/hexs_ground")
 }
 
 /// A copy of [`hexs_input`] in a directory `name`, its `rasscf.json`
 /// through `edit`.
-pub fn hexs_input_with(name: &str, edit: impl FnOnce(&mut serde_json::Value)) -> PathBuf {
+pub(crate) fn hexs_input_with(name: &str, edit: impl FnOnce(&mut serde_json::Value)) -> PathBuf {
     let dir = fresh_output(name);
     std::fs::create_dir(&dir).unwrap();
     for file in ["rasscf_orbitals.npy", "rasscf_ci.npy"] {
@@ -707,7 +707,7 @@ pub fn hexs_input_with(name: &str, edit: impl FnOnce(&mut serde_json::Value)) ->
 /// Returns the two runs, written, for the caller's comparisons: `S`'s
 /// `Output` bitwise wherever it is read from a file, and one downstream
 /// product at its own bar.
-pub fn round_trip<S: Step<MainBus>>(
+pub(crate) fn round_trip<S: Step<MainBus>>(
     text: &str,
     backing: Backing,
     name: &str,
@@ -724,7 +724,7 @@ pub fn round_trip<S: Step<MainBus>>(
     clippy::too_many_lines,
     reason = "one round trip: every later parse and run is of the files the first one wrote"
 )]
-pub fn round_trip_reporting<S: Step<MainBus>>(
+pub(crate) fn round_trip_reporting<S: Step<MainBus>>(
     text: &str,
     backing: Backing,
     name: &str,
@@ -841,21 +841,21 @@ pub fn round_trip_reporting<S: Step<MainBus>>(
 }
 
 /// `config` run on the card, its SCF converged.
-pub fn converged(config: Config) -> Run {
+pub(crate) fn converged(config: Config) -> Run {
     let run = run(config, Backing::Real).expect("the chain runs");
     assert!(run.plan.output(ScfStep).converged());
     run
 }
 
 /// The SCF's energy and iterations of `run`.
-pub fn energy(run: &Run) -> (f64, usize) {
+pub(crate) fn energy(run: &Run) -> (f64, usize) {
     let scf = run.plan.output(ScfStep);
     (scf.energy(), scf.iterations())
 }
 
 /// Step `step`'s first scope row named `name` in `run`'s last execute,
 /// and its index among the step's rows; `None` for neither.
-pub fn scope<'r>(run: &'r Run, step: &str, name: &str) -> Option<(usize, &'r ScopeTime)> {
+pub(crate) fn scope<'r>(run: &'r Run, step: &str, name: &str) -> Option<(usize, &'r ScopeTime)> {
     let rows = &run.steps.iter().find(|t| t.name == step)?.scopes;
     rows.iter().enumerate().find(|(_, r)| r.name == name)
 }
@@ -863,19 +863,19 @@ pub fn scope<'r>(run: &'r Run, step: &str, name: &str) -> Option<(usize, &'r Sco
 /// The largest `|a_i - b_i|` over the pairs of `a` and `b` (the shorter's
 /// length), 0 for none; a NaN is passed over, as by [`f64::max`].
 // Not `fb_core::testing::max_abs_diff`: that refuses unequal lengths and counts a NaN infinite.
-pub fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
+pub(crate) fn max_abs_difference(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).fold(0.0, |m, (x, y)| m.max((x - y).abs()))
 }
 
 /// `buf`, on `device`, brought back on a stream of the test's own into a
 /// pinned buffer of a ledger of its own.
-pub fn download(device: i32, buf: &DeviceBuf<f64>) -> Vec<f64> {
+pub(crate) fn download(device: i32, buf: &DeviceBuf<f64>) -> Vec<f64> {
     let ledger = fb_core_gpu::testing::ledger(&[0]).unwrap();
     fb_core_gpu::testing::download(&ledger.budget("test"), 0, &Stream::new(device), buf).unwrap()
 }
 
 /// The full symmetric matrix of the packed lower triangle `packed`.
-pub fn unpack(packed: &[f64], n: usize) -> Vec<f64> {
+pub(crate) fn unpack(packed: &[f64], n: usize) -> Vec<f64> {
     let mut full = packed[..triangle_len(n)].to_vec();
     full.resize(n * n, 0.0);
     unpack_lower(n, &mut full);
@@ -890,7 +890,7 @@ const UNORDERED: [&str; 3] = ["core_hamiltonian", "guess", "metric"];
 /// On each of gpu0's slabs the orthogonalizer's region meets no region of
 /// a step unordered with it and holding no lock with it; returns how many
 /// such pairs were compared.
-pub fn orthogonalizer_scratch_is_its_own(ledger: &Ledger) -> usize {
+pub(crate) fn orthogonalizer_scratch_is_its_own(ledger: &Ledger) -> usize {
     let regions = ledger.regions();
     let mut compared = 0;
     for kind in [Kind::Device, Kind::Pinned] {
@@ -920,7 +920,7 @@ pub fn orthogonalizer_scratch_is_its_own(ledger: &Ledger) -> usize {
 /// it, as one moves the device's free memory, and it counts every buffer of
 /// ours in VRAM, the budget's and a library's alike. `None` when the process
 /// has no amdgpu file open: on CUDA, or before the runtime opened one.
-pub fn amdgpu_process_vram() -> Option<u64> {
+pub(crate) fn amdgpu_process_vram() -> Option<u64> {
     let dir = std::fs::read_dir("/proc/self/fdinfo").ok()?;
     amdgpu_vram(
         dir.flatten()
@@ -929,7 +929,7 @@ pub fn amdgpu_process_vram() -> Option<u64> {
 }
 
 /// [`amdgpu_process_vram`] over the fdinfo texts `files`.
-pub fn amdgpu_vram(files: impl IntoIterator<Item = String>) -> Option<u64> {
+pub(crate) fn amdgpu_vram(files: impl IntoIterator<Item = String>) -> Option<u64> {
     let mut clients = std::collections::BTreeMap::new();
     for text in files {
         let field = |key: &str| {
@@ -953,7 +953,7 @@ pub fn amdgpu_vram(files: impl IntoIterator<Item = String>) -> Option<u64> {
 ///
 /// # Panics
 /// If the value is not a number with one of those units.
-pub fn bytes_of(value: &str) -> u64 {
+pub(crate) fn bytes_of(value: &str) -> u64 {
     let (n, unit) = value.split_once(' ').unwrap_or((value, ""));
     let n: u64 = n.parse().expect("a DRM memory value is a count");
     n * match unit {
@@ -970,7 +970,7 @@ pub fn bytes_of(value: &str) -> u64 {
 /// `[scf.response]` at [`TIGHT_CPHF`], the DF-MP2 Hessian's request, and
 /// no `[gradient]`, whose `terms` alone it reads.
 // FULL CHAIN: a helper over its caller's config, loaded from a run directory (`loaded`) or a reference's.
-pub fn mp2_hessian(mut config: Config, frozen: usize) -> Config {
+pub(crate) fn mp2_hessian(mut config: Config, frozen: usize) -> Config {
     if !config.written::<Mp2Step>() {
         config.set_table("mp2", "").unwrap();
     }
@@ -984,7 +984,7 @@ pub fn mp2_hessian(mut config: Config, frozen: usize) -> Config {
 
 /// The plan of `config`'s tables, budgeted and run on the card.
 // FULL CHAIN: the graph of a config its caller built, loaded from a run directory (`loaded`) or a reference's.
-pub fn planned_and_run(config: Config) -> Plan<MainBus> {
+pub(crate) fn planned_and_run(config: Config) -> Plan<MainBus> {
     let executor = Executor::new(config.resources.host_task_threads);
     let plan = plan(MainBus::setup(config, Backing::Real).expect("setup")).expect("the plan");
     plan.budget(&executor).expect("the plan budgets");
@@ -996,7 +996,7 @@ pub fn planned_and_run(config: Config) -> Plan<MainBus> {
 /// `[mp2]` with `[hessian]`'s plan of `config` on `gpus` GPUs, read
 /// from a dry setup: the gradient's chain's, `hessian_response`'s and the
 /// three parts'.
-pub fn mp2_hessian_least_eri(config: &Config, gpus: usize) -> u64 {
+pub(crate) fn mp2_hessian_least_eri(config: &Config, gpus: usize) -> u64 {
     let bus = MainBus::setup(config.clone(), Backing::Dry).unwrap();
     let shared = bus.shared();
     let (d, aux) = (&shared.dims, shared.aux.as_ref().unwrap());
@@ -1027,7 +1027,7 @@ pub fn mp2_hessian_least_eri(config: &Config, gpus: usize) -> u64 {
 /// aux functions, `a` active occupied and `v` virtual orbitals: the larger
 /// of the density phase's least and one atom's first-order `B_ia`, three
 /// slabs, with the response phase's least.
-pub fn mp2_hessian_least_mp2(q: usize, a: usize, v: usize) -> u64 {
+pub(crate) fn mp2_hessian_least_mp2(q: usize, a: usize, v: usize) -> u64 {
     fb_mp2::DensityPhase::least_bytes(q, a, v)
         .max(24 * q * a * v + fb_mp2::ResponsePhase::least_bytes(q, a, v)) as u64
 }

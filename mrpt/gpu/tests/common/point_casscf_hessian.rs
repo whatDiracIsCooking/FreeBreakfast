@@ -79,7 +79,7 @@ impl<E: Sync> FirstDerivatives for Built<'_, E> {
 /// them at one root on one GPU: the active space, the Fock's pass, the
 /// derivative and its J/K over every atom in one run, the explicit pass
 /// and the connection.
-pub fn least<E>(s: &Shared<E>) -> (usize, usize) {
+pub(crate) fn least<E>(s: &Shared<E>) -> (usize, usize) {
     let (d, w) = (&s.dims, &s.water);
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let calls = [
@@ -95,7 +95,7 @@ pub fn least<E>(s: &Shared<E>) -> (usize, usize) {
 
 /// E_cas's share's two parts, each `3 n_atom × 3 n_atom` at `x 3 n_atom +
 /// y`, hartree/bohr², as `total` leaves them before its symmetrizing.
-pub struct Parts {
+pub(crate) struct Parts {
     /// E_xy: the explicit pass and the connection, with the host terms.
     pub exy: Vec<f64>,
     /// E_xλ λ^y over the point's CP columns.
@@ -106,7 +106,7 @@ pub struct Parts {
 /// orbital and CI right-hand sides, H̃^x and the field's connection, each
 /// over [`stack_columns`]), its seven pieces, W_PQ, D and W, and the
 /// gradient's store and its partner; on gpu0 the metric and its host end.
-pub struct PointCasscfHessian {
+pub(crate) struct PointCasscfHessian {
     spans: Option<BodySpans>,
     stacks: [Vec<f64>; 5],
     pieces: Vec<f64>,
@@ -128,7 +128,7 @@ impl PointCasscfHessian {
     ///
     /// # Errors
     /// `BodySpans::new`'s.
-    pub fn new<E>(
+    pub(crate) fn new<E>(
         s: &Shared<E>,
         budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
@@ -174,7 +174,7 @@ impl PointCasscfHessian {
         clippy::too_many_arguments,
         reason = "the point, the manager and its guards, the lease, the CP columns and the pool"
     )]
-    pub fn run<E: Sync>(
+    pub(crate) fn run<E: Sync>(
         &mut self,
         s: &Shared<E>,
         manager: &EriManager,

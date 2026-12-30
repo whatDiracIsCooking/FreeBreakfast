@@ -59,7 +59,7 @@
 //! request adds its two files beside the rest.
 
 mod kept;
-pub mod options;
+pub(crate) mod options;
 mod record;
 
 pub(crate) use kept::kept_beside_the_cap;

@@ -38,19 +38,19 @@ use fb_mrpt::nevpt2::qd::sc_effective_hamiltonian;
 use fb_mrpt::nevpt2::sc::{ClassEnergies, EnergyInputs, class_energies_scratch};
 
 /// The seeds of a case's core and virtual rotations.
-pub const MIXED_SEEDS: [u64; 2] = [777, 778];
+pub(crate) const MIXED_SEEDS: [u64; 2] = [777, 778];
 /// The displacement of B and the `h1e_v` off the symmetric point, of each
 /// one's largest element, and its seed.
-pub const SKEW: f64 = 1e-2;
-pub const SKEW_SEED: u64 = 33_243;
+pub(crate) const SKEW: f64 = 1e-2;
+pub(crate) const SKEW_SEED: u64 = 33_243;
 
-pub fn case_dir(name: &str) -> PathBuf {
+pub(crate) fn case_dir(name: &str) -> PathBuf {
     crate::common::data_dir().join("qd_nevpt2").join(name)
 }
 
 /// The golden array `name` under `dir`, its shape and its elements
 /// row-major.
-pub fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
+pub(crate) fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     let a = read_npy(&dir.join(format!("{name}.npy")))
         .unwrap_or_else(|e| panic!("{dir:?} carries {name}: {e}"));
     // Fortran order is row-major over the reversed extents.
@@ -59,14 +59,14 @@ pub fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     (a.shape, permuted(&a.data, &reversed, &axes))
 }
 
-pub fn ledger() -> Ledger {
+pub(crate) fn ledger() -> Ledger {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
     fb_core_gpu::testing::ledger(&[0]).unwrap()
 }
 
 /// The shared fields, in this order, then each ordered pair's `RDMS`.
-pub const SHARED: [&str; 7] = [
+pub(crate) const SHARED: [&str; 7] = [
     "h1e",
     "h2e",
     "h1e_v_Sr",
@@ -75,12 +75,12 @@ pub const SHARED: [&str; 7] = [
     "e_core",
     "e_virt",
 ];
-pub const RDMS: [&str; 5] = ["dm1", "dm2", "dm3", "f3ca", "f3ac"];
+pub(crate) const RDMS: [&str; 5] = ["dm1", "dm2", "dm3", "f3ca", "f3ac"];
 
 /// A point: the shared fields, then each ordered pair `[I n + J]`'s five
 /// RDMs, laid in `fields`; and B over every orbital, `[p][q][Q]`.
 #[derive(Clone)]
-pub struct Point {
+pub(crate) struct Point {
     pub n: usize,
     pub fields: Vec<Vec<f64>>,
     pub b: Vec<f64>,
@@ -88,7 +88,7 @@ pub struct Point {
 
 impl Point {
     /// `self + t d`.
-    pub fn moved(&self, d: &Self, t: f64) -> Self {
+    pub(crate) fn moved(&self, d: &Self, t: f64) -> Self {
         let add = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x + t * y).collect();
         Self {
             n: self.n,
@@ -103,13 +103,13 @@ impl Point {
     }
 
     /// The field index of pair `(i, j)`'s RDM `k`.
-    pub fn rdm(&self, i: usize, j: usize, k: usize) -> usize {
+    pub(crate) fn rdm(&self, i: usize, j: usize, k: usize) -> usize {
         SHARED.len() + (i * self.n + j) * RDMS.len() + k
     }
 }
 
 /// A case's mixed point and counts.
-pub fn load(name: &str) -> (Counts, Point) {
+pub(crate) fn load(name: &str) -> (Counts, Point) {
     let dir = case_dir(name);
     let (aa_shape, _) = must(&dir, "B_aa");
     let (cv_shape, _) = must(&dir, "B_cv");
@@ -156,7 +156,7 @@ pub fn load(name: &str) -> (Counts, Point) {
 /// uniform within `SKEW` of each one's largest element, B's symmetric in
 /// its orbital pair (the module's "The points are moved off their
 /// symmetric ones").
-pub fn skew(p: &mut Point, c: &Counts) {
+pub(crate) fn skew(p: &mut Point, c: &Counts) {
     let n_mo = c.core + c.act + c.virt;
     let q = c.aux;
     let uniform = |seed: u64, a: &[f64]| -> Vec<f64> {
@@ -184,7 +184,7 @@ pub fn skew(p: &mut Point, c: &Counts) {
 
 /// A random orthogonal `m × m` matrix, row-major: `seed`'s rows by
 /// Gram–Schmidt.
-pub fn rotation(seed: u64, m: usize) -> Vec<f64> {
+pub(crate) fn rotation(seed: u64, m: usize) -> Vec<f64> {
     let mut u = fd::direction(seed, m * m);
     for i in 0..m {
         for j in 0..i {
@@ -206,7 +206,7 @@ pub fn rotation(seed: u64, m: usize) -> Vec<f64> {
 /// symmetric ones"): B's core
 /// and virtual indices, `h1e_v_sr`'s rows, `h1e_v_si`'s columns and
 /// `h1e_v_sir`'s both; the orbital energies kept.
-pub fn mix(p: &mut Point, c: &Counts) {
+pub(crate) fn mix(p: &mut Point, c: &Counts) {
     let (nc, a, nv, q) = (c.core, c.act, c.virt, c.aux);
     let n_mo = nc + a + nv;
     let (uc, uv) = (rotation(MIXED_SEEDS[0], nc), rotation(MIXED_SEEDS[1], nv));
@@ -275,7 +275,7 @@ pub fn mix(p: &mut Point, c: &Counts) {
 
 /// The direction of `seed`: each field and B a unit vector of its own,
 /// but a transition's f3ca and f3ac, which nothing reads.
-pub fn direction(seed: u64, at: &Point) -> Point {
+pub(crate) fn direction(seed: u64, at: &Point) -> Point {
     let mut d = Point {
         n: at.n,
         fields: at
@@ -299,7 +299,7 @@ pub fn direction(seed: u64, at: &Point) -> Point {
 
 /// `full`'s corner `[x0, x0 + nx) × [y0, y0 + ny)`, `[x][y][Q]`, or its
 /// swap `[y][x][Q]`, over `n_mo` orbitals.
-pub fn corner(
+pub(crate) fn corner(
     full: &[f64],
     (c, n_mo): (&Counts, usize),
     (x0, nx): (usize, usize),
@@ -320,7 +320,7 @@ pub fn corner(
 }
 
 /// A point on GPU 0.
-pub struct OnCard {
+pub(crate) struct OnCard {
     pub blocks: MoBlocks<DeviceBuf<f64>>,
     /// h1e, h2e, the three `h1e_v` and δ.
     pub shared: Vec<DeviceBuf<f64>>,
@@ -331,7 +331,7 @@ pub struct OnCard {
 }
 
 impl OnCard {
-    pub fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> Self {
+    pub(crate) fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> Self {
         let (nc, a, nv) = (c.core, c.act, c.virt);
         let on = (c, nc + a + nv);
         let up = |v: &[f64]| upload(budget, 0, stream, v).unwrap();
@@ -363,7 +363,7 @@ impl OnCard {
         }
     }
 
-    pub fn inputs(&self, p: &Point, i: usize, j: usize) -> EnergyInputs<'_> {
+    pub(crate) fn inputs(&self, p: &Point, i: usize, j: usize) -> EnergyInputs<'_> {
         let s = &self.shared;
         let r = &self.rdms[i * p.n + j];
         let len = |f: usize| p.fields[f].len();
@@ -385,7 +385,7 @@ impl OnCard {
         }
     }
 
-    pub fn pairs(&self, p: &Point) -> Vec<EnergyInputs<'_>> {
+    pub(crate) fn pairs(&self, p: &Point) -> Vec<EnergyInputs<'_>> {
         (0..p.n * p.n)
             .map(|k| self.inputs(p, k / p.n, k % p.n))
             .collect()
@@ -393,7 +393,7 @@ impl OnCard {
 }
 
 /// `sc_effective_hamiltonian`'s n² elements at `p`, the whole extent.
-pub fn forward(
+pub(crate) fn forward(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     c: &Counts,
@@ -421,13 +421,13 @@ pub fn forward(
 }
 
 /// L = Σ_MN W̄_MN C_MN.
-pub fn functional(elements: &[ClassEnergies], w: &[f64]) -> f64 {
+pub(crate) fn functional(elements: &[ClassEnergies], w: &[f64]) -> f64 {
     elements.iter().zip(w).map(|(e, w)| w * e.total).sum()
 }
 
 /// One state's twelve bar buffers, zeroed, each its field's length: h1e,
 /// h2e, the three `h1e_v`, then the five RDMs'.
-pub fn bar_buffers(
+pub(crate) fn bar_buffers(
     budget: &Budget<'_>,
     stream: &Stream,
     p: &Point,
@@ -445,13 +445,13 @@ pub fn bar_buffers(
 
 /// The bars a call gives, laid as `Point`'s fields (each pair's transition
 /// f3ca and f3ac zero), and Λ.
-pub struct Bars {
+pub(crate) struct Bars {
     pub fields: Vec<Vec<f64>>,
     pub lambda: Vec<f64>,
 }
 
 /// The products ⟨bar, direction⟩, field by field, then B's.
-pub fn terms(bars: &Bars, d: &Point) -> Vec<f64> {
+pub(crate) fn terms(bars: &Bars, d: &Point) -> Vec<f64> {
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let mut out: Vec<f64> = bars
         .fields

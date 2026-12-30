@@ -13,13 +13,13 @@
 
 use fb_ci::strings::StringSet;
 
-pub mod space;
+pub(crate) mod space;
 
 /// σ = H c, H = E_core + Σ k_tw E_tw + ½ Σ (tu|vw) E_tu E_vw,
 /// `k_tw = h_tw − ½ Σ_u (tu|uw)`: for each determinant K, D_K = (E c)_K
 /// gathered over K's lists, σ_K += Σ k D_K, G_K = ½ (tu|vw) D_K, and
 /// σ_I += ⟨I|E_tu|K⟩ G_K[tu] scattered over K's lists.
-pub fn host_sigma(
+pub(crate) fn host_sigma(
     alpha: &StringSet,
     beta: &StringSet,
     e_core: f64,
@@ -76,7 +76,7 @@ pub fn host_sigma(
 /// diag(H) by Slater–Condon's rule over each determinant's occupied spin
 /// orbitals, α ascending then β ascending, `i < j`:
 /// `E_core + Σ_i h_ii + Σ_{i<j} [(ii|jj) − δ_{σ_i σ_j} (ij|ji)]`.
-pub fn host_diagonal(
+pub(crate) fn host_diagonal(
     alpha: &StringSet,
     beta: &StringSet,
     e_core: f64,
@@ -114,14 +114,19 @@ pub fn host_diagonal(
 
 /// The spin-summed 1-RDM `γ_pq = ⟨c|E_pq|c⟩`, `n × n` row-major,
 /// [`host_trans_rdm1`] of `c` with itself.
-pub fn host_rdm1(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<f64> {
+pub(crate) fn host_rdm1(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<f64> {
     host_trans_rdm1(alpha, beta, c, c)
 }
 
 /// The spin-summed transition 1-RDM `γ_pq = ⟨bra|E_pq|ket⟩`, `n × n`
 /// row-major: each `a†_p a_q |K⟩ = s |J⟩` of either spin adds
 /// `s bra_J ket_K` to `γ_pq`.
-pub fn host_trans_rdm1(alpha: &StringSet, beta: &StringSet, bra: &[f64], ket: &[f64]) -> Vec<f64> {
+pub(crate) fn host_trans_rdm1(
+    alpha: &StringSet,
+    beta: &StringSet,
+    bra: &[f64],
+    ket: &[f64],
+) -> Vec<f64> {
     let n = alpha.n_orbitals();
     let nb = beta.count();
     let mut gamma = vec![0.0; n * n];
@@ -170,7 +175,7 @@ fn one_replacement(
 /// built per determinant over its lists and its outer product added
 /// element by element, where the device takes a syrk over chunks. The
 /// port of `cpp-final:test/ci_oracles`' `host_rdm12`.
-pub fn host_rdm12(
+pub(crate) fn host_rdm12(
     alpha: &StringSet,
     beta: &StringSet,
     vectors: &[f64],
@@ -219,7 +224,7 @@ pub fn host_rdm12(
 /// `b_K[pq] = ⟨bra|E_pq|K⟩` and `k_K` the ket's, built per determinant and
 /// added element by element, where the device takes two gemms over chunks.
 /// New here: the C++ tree held its transition RDMs to PySCF alone.
-pub fn host_trans_rdm12(
+pub(crate) fn host_trans_rdm12(
     alpha: &StringSet,
     beta: &StringSet,
     bra: &[f64],
@@ -267,7 +272,7 @@ pub fn host_trans_rdm12(
 /// each α link of K and its β partner, found by a search of K's β list.
 /// Both operators are even in their spin, so each carries only its own
 /// list's sign. The port of `cpp-final:test/ci_oracles`' `host_spin_square`.
-pub fn host_spin_square(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<f64> {
+pub(crate) fn host_spin_square(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<f64> {
     let nb = beta.count();
     let two_sz = alpha.n_electrons() as f64 - beta.n_electrons() as f64;
     let constant = 0.25 * two_sz * (two_sz + 2.0) + beta.n_electrons() as f64;
@@ -316,7 +321,7 @@ fn apply_all(alpha: &StringSet, beta: &StringSet, c: &[f64]) -> Vec<Vec<f64>> {
 /// vector `z_tu = Σ_j E_tj Σ_ki (ki|uj) E_ki c` in the place of `E_tu c`,
 /// for f3ac `z_tu = Σ_j E_ju Σ_ik (ik|jt) E_ik c`. Neither fdm2 nor the
 /// wedge: the 4-RDM's contraction applied directly.
-pub fn host_rdm3(
+pub(crate) fn host_rdm3(
     alpha: &StringSet,
     beta: &StringSet,
     c: &[f64],
@@ -395,7 +400,7 @@ pub fn host_rdm3(
 /// conventions): `dm2[pq, rs] = (E_qp I)·(E_rs J)` and
 /// `dm3[pq, rs, tu] = (E_qp I)·(E_rs E_tu J)`, each `E` applied to a whole
 /// vector, where the device gathers per determinant and sums by gemms.
-pub fn host_trans_rdm3(
+pub(crate) fn host_trans_rdm3(
     alpha: &StringSet,
     beta: &StringSet,
     bra: &[f64],

@@ -32,7 +32,7 @@ use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];
 /// Check (b)'s run of coordinates and its multipliers' seeds.
-pub const RUN: Range<usize> = 2..4;
+pub(crate) const RUN: Range<usize> = 2..4;
 const SEEDS: [u64; 2] = [52_360, 52_361];
 
 /// What the probe takes: C₀, the CP columns, the committed λ^C (each in
@@ -49,7 +49,7 @@ struct Extra {
 /// (`n_mo²` column-major); check (b)'s tensor and its multipliers' Z terms
 /// one at a time (L_AB, I^x Z in both orders, x^xᵀ T x^y).
 #[derive(Default)]
-pub struct Got {
+pub(crate) struct Got {
     pub root: Vec<f64>,
     pub a: Vec<f64>,
     pub hats: Vec<Vec<f64>>,
@@ -451,7 +451,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 
 /// The probe's plan at the point `p`, at the committed (Z, z)^C `zx`
 /// (`[2][3 n_atom][count + dim]`, value then bar).
-pub fn probe_at(p: &Point, zx: &[f64]) -> Got {
+pub(crate) fn probe_at(p: &Point, zx: &[f64]) -> Got {
     let r = &p.responses;
     let (x, size) = (
         p.coordinates(),

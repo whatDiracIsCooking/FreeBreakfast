@@ -53,7 +53,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 ///
 /// # Panics
 /// If a plan fails.
-pub fn constraints_at(p: &Point, corners: &[Vec<f64>]) -> Vec<Constraint> {
+pub(crate) fn constraints_at(p: &Point, corners: &[Vec<f64>]) -> Vec<Constraint> {
     let n = p.weights.len();
     let rotating: Vec<bool> = fb_mcscf::zvector::rotating_pairs(&p.weights).collect();
     (corners.iter())
@@ -116,7 +116,7 @@ pub fn constraints_at(p: &Point, corners: &[Vec<f64>]) -> Vec<Constraint> {
 /// `qd`'s multipliers over [`constraints_at`]'s rows at `p`'s weights,
 /// owned: Z, then {z_r}, each pair's Θ or ζ and at dynamic weights μ
 /// (`Point::mu`), then z^c.
-pub fn own(p: &Point, qd: &Qd) -> [Vec<f64>; 3] {
+pub(crate) fn own(p: &Point, qd: &Qd) -> [Vec<f64>; 3] {
     let mut z_c = qd.z_c.clone();
     let mut theta = qd.theta.iter();
     for (rotates, zeta) in fb_mcscf::zvector::rotating_pairs(&p.weights).zip(&qd.zeta) {
@@ -137,7 +137,7 @@ pub fn own(p: &Point, qd: &Qd) -> [Vec<f64>; 3] {
 }
 
 /// [`own`]'s as [`Multipliers`].
-pub fn as_multipliers(l: &[Vec<f64>; 3]) -> Multipliers<'_> {
+pub(crate) fn as_multipliers(l: &[Vec<f64>; 3]) -> Multipliers<'_> {
     Multipliers {
         z_o: &l[0],
         z_c: &l[1],
@@ -151,7 +151,7 @@ pub fn as_multipliers(l: &[Vec<f64>; 3]) -> Multipliers<'_> {
 ///
 /// # Panics
 /// [`constraints_at`]'s.
-pub fn second(p: &Point, (a, b): (&[f64], &[f64]), h: f64) -> Second {
+pub(crate) fn second(p: &Point, (a, b): (&[f64], &[f64]), h: f64) -> Second {
     let signs = [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)];
     let mut corners: Vec<Vec<f64>> = Vec::new();
     let mut index: HashMap<Vec<u64>, usize> = HashMap::new();
@@ -189,7 +189,7 @@ pub fn second(p: &Point, (a, b): (&[f64], &[f64]), h: f64) -> Second {
 ///
 /// # Panics
 /// [`constraints_at`]'s.
-pub fn first(p: &Point, a: &[f64], h: f64) -> [Constraint; 2] {
+pub(crate) fn first(p: &Point, a: &[f64], h: f64) -> [Constraint; 2] {
     let at = |s: f64| a.iter().map(|x| s * x).collect::<Vec<f64>>();
     let g = constraints_at(p, &[at(h), at(-h), at(2.0 * h), at(-2.0 * h)]);
     [(0, h), (2, 2.0 * h)].map(|(i, s)| {

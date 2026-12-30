@@ -52,12 +52,12 @@ mod coupling;
 mod coupling_dw;
 mod cp;
 mod cp_body;
-pub mod df;
+pub(crate) mod df;
 mod dynamic;
 mod files;
 mod hessian_files;
-pub mod response;
-pub mod sum;
+pub(crate) mod response;
+pub(crate) mod sum;
 mod tenants;
 mod total;
 

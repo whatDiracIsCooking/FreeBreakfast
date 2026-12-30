@@ -113,6 +113,7 @@ missing_docs = "deny"
 # The lints whose fix clippy writes itself, applied over the tree
 # (docs/style.md, "Lints whose fix is mechanical").
 unused_qualifications = "deny"
+unreachable_pub = "deny"
 
 [workspace.lints.clippy]
 # clippy.toml's list: spawning is core::flow's fan_out alone, and a step's

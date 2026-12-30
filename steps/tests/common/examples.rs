@@ -7,14 +7,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 /// `examples/<file>`.
-pub fn example(file: &str) -> PathBuf {
+pub(crate) fn example(file: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../examples")
         .join(file)
 }
 
 /// A fresh, empty working directory named `name`.
-pub fn workdir(name: &str) -> PathBuf {
+pub(crate) fn workdir(name: &str) -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -22,7 +22,7 @@ pub fn workdir(name: &str) -> PathBuf {
 }
 
 /// A fresh copy of `examples/`' files in a working directory named `name`.
-pub fn examples_copy(name: &str) -> PathBuf {
+pub(crate) fn examples_copy(name: &str) -> PathBuf {
     let cwd = workdir(name);
     for entry in std::fs::read_dir(example("")).unwrap() {
         let entry = entry.unwrap();
@@ -32,7 +32,7 @@ pub fn examples_copy(name: &str) -> PathBuf {
 }
 
 /// `fbf <config>` run in `cwd`, its output printed.
-pub fn free_breakfast(cwd: &Path, config: &Path) -> Output {
+pub(crate) fn free_breakfast(cwd: &Path, config: &Path) -> Output {
     let out = Command::new(env!("CARGO_BIN_EXE_fbf"))
         .arg(config)
         .current_dir(cwd)
@@ -45,7 +45,7 @@ pub fn free_breakfast(cwd: &Path, config: &Path) -> Output {
 
 /// The example `file` through the binary in a fresh copy of `examples/`
 /// named `name`: [`ran_in`].
-pub fn ran(name: &str, file: &str) -> PathBuf {
+pub(crate) fn ran(name: &str, file: &str) -> PathBuf {
     let cwd = examples_copy(name);
     ran_in(name, &cwd, &cwd.join(file)).0
 }
@@ -56,7 +56,7 @@ pub fn ran(name: &str, file: &str) -> PathBuf {
 /// record, and `timing.json`'s `cards` the runtime's names of the cards,
 /// gpu0's among them (`fb_core_gpu::device::name`). Returns that
 /// directory and the run's output.
-pub fn ran_in(name: &str, cwd: &Path, config: &Path) -> (PathBuf, Output) {
+pub(crate) fn ran_in(name: &str, cwd: &Path, config: &Path) -> (PathBuf, Output) {
     let out = free_breakfast(cwd, config);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0), "{name} exits 0");

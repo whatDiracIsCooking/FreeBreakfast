@@ -18,10 +18,10 @@ use fb_mcscf::fock::{self, Matrices};
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
 
-pub use fb_mcscf::testing::water::*;
+pub(crate) use fb_mcscf::testing::water::*;
 
 /// The functional's shape over a [`Shared`].
-pub trait Shape {
+pub(crate) trait Shape {
     /// The functional's shape, all-electron.
     fn functional(&self) -> Functional;
 }
@@ -45,7 +45,7 @@ impl<E> Shape for Shared<E> {
 
 /// The correlation energy's contraction, the class walk [`Moved`] runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Contraction {
+pub(crate) enum Contraction {
     /// Strongly contracted.
     Sc,
     /// Partially contracted.
@@ -53,7 +53,7 @@ pub enum Contraction {
 }
 
 /// Every walk at its whole extent.
-pub const BATCH: fb_mrpt::class::Batch = fb_mrpt::class::Batch::Width(0);
+pub(crate) const BATCH: fb_mrpt::class::Batch = fb_mrpt::class::Batch::Width(0);
 /// PC's floor at this point, of S's largest eigenvalue: 1e-5, not the
 /// energy's round-off cut. Three classes' metrics carry near-null modes,
 /// 1e-7 to 2e-6 of their largest, which a move of the root lifts linearly:
@@ -62,12 +62,12 @@ pub const BATCH: fb_mrpt::class::Batch = fb_mrpt::class::Batch::Width(0);
 /// they are dropped at every point a stencil reaches, the dropped counts
 /// constant ([44, 44, 0, 0, 0, 2, 2, 3]), and the next kept mode, 1.3e-4,
 /// is an order clear of the floor.
-pub const PC_FLOOR: f64 = 1e-5;
+pub(crate) const PC_FLOOR: f64 = 1e-5;
 
 /// The single-state Lagrangian's multipliers, held over a moved point:
 /// Z over the packed pairs, z in the root's full layout and z^c (`n_mo²`
 /// column-major), as `lagrangian::Tenants::lagrangian` leaves them.
-pub struct Multipliers<'m> {
+pub(crate) struct Multipliers<'m> {
     /// Z over the packed pairs.
     pub z_o: &'m [f64],
     /// z in the root's full layout.
@@ -79,7 +79,7 @@ pub struct Multipliers<'m> {
 /// L's terms at a point (`docs/nevpt2_gradient.md`, "The single-state
 /// Lagrangian"): `L = E_cas + E_corr + Z · g_orb + z · g_ci + ⟨z^c, f⟩`.
 #[derive(Clone, Copy, Debug)]
-pub struct Terms {
+pub(crate) struct Terms {
     /// E_cas.
     pub e_cas: f64,
     /// E_corr.
@@ -94,7 +94,7 @@ pub struct Terms {
 
 impl Terms {
     /// L, then each term in the doc's order.
-    pub fn all(&self) -> [f64; 6] {
+    pub(crate) fn all(&self) -> [f64; 6] {
         let l = self.e_cas + self.e_corr + self.orbital + self.ci + self.phi;
         [l, self.e_cas, self.e_corr, self.orbital, self.ci, self.phi]
     }
@@ -107,7 +107,7 @@ impl Terms {
 /// Fock by `fock::build` at c′'s RDMs, so E_cas, g_orb and f = F^I + F^A;
 /// and H₀ c′ by the spare sigma over C′'s active space, so
 /// `g_ci = 2 (H₀ − E) c′`.
-pub struct Moved {
+pub(crate) struct Moved {
     c: DeviceBuf<f64>,
     vector: DeviceBuf<f64>,
     h_mo: DeviceBuf<f64>,
@@ -127,7 +127,7 @@ pub struct Moved {
 
 impl Moved {
     /// The evaluation's buffers from `budget` at the water's shape.
-    pub fn new<E>(s: &Shared<E>, budget: &Budget<'_>) -> Result<Self> {
+    pub(crate) fn new<E>(s: &Shared<E>, budget: &Budget<'_>) -> Result<Self> {
         let f = s.functional();
         let (n, m, a, q) = (s.dims.n_ao, f.n_mo(), f.counts.act, f.counts.aux);
         let (dim, count) = (s.dim(), s.count());
@@ -192,7 +192,7 @@ impl Moved {
         reason = "the point, its walk and the multipliers"
     )]
     #[expect(clippy::too_many_lines, reason = "L, term by term")]
-    pub fn lagrangian<E>(
+    pub(crate) fn lagrangian<E>(
         &mut self,
         s: &Shared<E>,
         manager: &EriManager,
@@ -365,7 +365,7 @@ impl Moved {
 /// `lagrangian::Tenants::lagrangian` takes it, PC's at [`PC_FLOOR`]:
 /// [`walk_at`]'s.
 #[expect(clippy::too_many_arguments, reason = "sc_adjoint's walk and PC's ends")]
-pub fn walk<H>(
+pub(crate) fn walk<H>(
     contraction: Contraction,
     gpu: &GpuResources,
     f: &Functional,
@@ -391,7 +391,7 @@ where
     clippy::type_complexity,
     reason = "the walk's operands, as the Lagrangian hands them"
 )]
-pub fn walk_at<H>(
+pub(crate) fn walk_at<H>(
     (contraction, floor): (Contraction, f64),
     gpu: &GpuResources,
     f: &Functional,
@@ -447,7 +447,7 @@ where
 }
 
 /// The scratch either walk backwards takes, `(device, pinned)`.
-pub fn walks_scratch<E>(s: &Shared<E>) -> Result<(usize, usize)> {
+pub(crate) fn walks_scratch<E>(s: &Shared<E>) -> Result<(usize, usize)> {
     let c = s.functional().counts;
     let sc = fb_mrpt::nevpt2::sc_adjoint::class_energies_adjoint_scratch(&c, BATCH)?;
     let pc = fb_mrpt::nevpt2::pc_adjoint::class_energies_adjoint_scratch(&c, BATCH, s.lwork)?;
@@ -458,7 +458,7 @@ pub fn walks_scratch<E>(s: &Shared<E>) -> Result<(usize, usize)> {
 /// `lagrangian::Tenants::qd_lagrangian` takes it (`qd_adjoint`'s walk):
 /// SC-QD's couplings at H̄ = W, or PC-QD's at [`PC_FLOOR`].
 #[expect(clippy::too_many_arguments, reason = "qd_adjoint's walk and PC's ends")]
-pub fn qd_walk<H>(
+pub(crate) fn qd_walk<H>(
     contraction: Contraction,
     gpu: &GpuResources,
     f: &Functional,
@@ -515,7 +515,7 @@ where
 
 /// The scratch either QD walk backwards takes over `roots`, `(device,
 /// pinned)`.
-pub fn qd_walks_scratch<E>(s: &Shared<E>, roots: usize) -> Result<(usize, usize)> {
+pub(crate) fn qd_walks_scratch<E>(s: &Shared<E>, roots: usize) -> Result<(usize, usize)> {
     let c = s.functional().counts;
     let sc = fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_scratch(&c, BATCH)?;
     let pc = fb_mrpt::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint_scratch(
@@ -527,7 +527,7 @@ pub fn qd_walks_scratch<E>(s: &Shared<E>, roots: usize) -> Result<(usize, usize)
 /// [`qd_walk`] returning the couplings' totals C_MN, `n²` row-major as the
 /// walk's pair inputs (`C_MN` at `M n + N`): H_eff = E δ + ½ (C + Cᵀ).
 #[expect(clippy::too_many_arguments, reason = "qd_adjoint's walk and PC's ends")]
-pub fn qd_walk_totals<H>(
+pub(crate) fn qd_walk_totals<H>(
     contraction: Contraction,
     gpu: &GpuResources,
     f: &Functional,
@@ -587,7 +587,7 @@ where
 /// `lagrangian::Tenants::qd_lagrangian` leaves them: Z over the packed
 /// pairs, z every root's in the full layout side by side, z^c (`n_mo²`
 /// column-major), Θ a rotating pair each and ζ every pair r < s.
-pub struct QdMultipliers<'m> {
+pub(crate) struct QdMultipliers<'m> {
     /// Z over the packed pairs.
     pub z_o: &'m [f64],
     /// z, every root's in the full layout, side by side.
@@ -605,7 +605,7 @@ pub struct QdMultipliers<'m> {
 /// Σ_r 2 w_r z_r · (H − E_r) c_r + Σ_{r<s} (2 (w_r − w_s) Θ_sr + ζ_sr)
 /// ⟨c_s|H|c_r⟩ + ⟨z^c, f^SA⟩`, `E[W]` its first two.
 #[derive(Clone, Copy, Debug)]
-pub struct QdTerms {
+pub(crate) struct QdTerms {
     /// Σ_M ρ_M E_M.
     pub e_cas: f64,
     /// Σ_MN W_MN C_MN.
@@ -622,7 +622,7 @@ pub struct QdTerms {
 
 impl QdTerms {
     /// L, then each term in the doc's order.
-    pub fn all(&self) -> [f64; 7] {
+    pub(crate) fn all(&self) -> [f64; 7] {
         let l = self.e_cas + self.e_corr + self.orbital + self.ci + self.pairs + self.phi;
         [
             l,
@@ -636,7 +636,7 @@ impl QdTerms {
     }
 
     /// `E[W] = Σ_M ρ_M E_M + Σ_MN W_MN C_MN`.
-    pub fn energy(&self) -> f64 {
+    pub(crate) fn energy(&self) -> f64 {
         self.e_cas + self.e_corr
     }
 }
@@ -651,7 +651,7 @@ impl QdTerms {
 /// γ_SA's RDMs, so g_SA and f^SA = F^I + F^A; and H₀ c′_r by the spare sigma
 /// over C′'s active space, so E_r, each root's CI term and each pair's
 /// ⟨c_s|H|c_r⟩.
-pub struct QdMoved {
+pub(crate) struct QdMoved {
     roots: usize,
     floor: f64,
     c: DeviceBuf<f64>,
@@ -675,7 +675,12 @@ impl QdMoved {
     /// The evaluation's buffers from `budget` at the water's shape over
     /// `roots` roots, PC's walk at `floor` ([`SA_PC_FLOOR`] at [`Sa`]'s
     /// points).
-    pub fn new<E>(s: &Shared<E>, budget: &Budget<'_>, roots: usize, floor: f64) -> Result<Self> {
+    pub(crate) fn new<E>(
+        s: &Shared<E>,
+        budget: &Budget<'_>,
+        roots: usize,
+        floor: f64,
+    ) -> Result<Self> {
         use fb_mrpt::nevpt2::{pc, qd_adjoint, sc};
         let f = s.functional();
         let (n, m, a, q) = (s.dims.n_ao, f.n_mo(), f.counts.act, f.counts.aux);
@@ -823,7 +828,7 @@ impl QdMoved {
     /// # Panics
     /// If the host end is out, left so by a read that failed.
     #[expect(clippy::too_many_arguments, reason = "the point, the mix and ζ")]
-    pub fn cas_gradient<E>(
+    pub(crate) fn cas_gradient<E>(
         &mut self,
         s: &Shared<E>,
         manager: &EriManager,
@@ -903,7 +908,7 @@ impl QdMoved {
         clippy::too_many_arguments,
         reason = "the point, its walk, W and the multipliers"
     )]
-    pub fn lagrangian<E>(
+    pub(crate) fn lagrangian<E>(
         &mut self,
         s: &Shared<E>,
         manager: &EriManager,
@@ -933,7 +938,7 @@ impl QdMoved {
     /// [`QdMoved::lagrangian`] takes them): the root's own entry of
     /// `qd_adjoint::builders` walked as a transition (`sc::transition_norms`),
     /// every class's packed norms in `Class::ALL`'s order, root after root.
-    pub fn own_norms<E>(
+    pub(crate) fn own_norms<E>(
         &mut self,
         s: &Shared<E>,
         held: &mut Held<'_>,
@@ -992,7 +997,7 @@ impl QdMoved {
         clippy::too_many_arguments,
         reason = "the point, its walk, W, the multipliers and the weights' function"
     )]
-    pub fn lagrangian_dynamic<E>(
+    pub(crate) fn lagrangian_dynamic<E>(
         &mut self,
         s: &Shared<E>,
         manager: &EriManager,
@@ -1233,14 +1238,14 @@ impl QdMoved {
 /// stationarity's generator asserts, is what holds it. A
 /// stationarity check differentiates the functional at its floor, so any
 /// floor the counts hold still at serves.
-pub const SA_PC_FLOOR: f64 = 2e-2;
+pub(crate) const SA_PC_FLOOR: f64 = 2e-2;
 
 /// [`qd_walk`] at PC's `floor` in place of [`PC_FLOOR`].
 #[expect(
     clippy::too_many_arguments,
     reason = "qd_adjoint's walk, PC's ends and the floor"
 )]
-pub fn qd_walk_at<H>(
+pub(crate) fn qd_walk_at<H>(
     floor: f64,
     contraction: Contraction,
     gpu: &GpuResources,

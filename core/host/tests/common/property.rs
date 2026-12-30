@@ -9,12 +9,12 @@ use proptest::strategy::Strategy;
 use proptest::test_runner::{Config, RngSeed, TestCaseResult, TestRunner};
 
 /// The seed a property runs from when `PROPTEST_RNG_SEED` is not set.
-pub const SEED: u64 = 2306;
+pub(crate) const SEED: u64 = 2306;
 
 /// The cases a property draws when `PROPTEST_CASES` is not set: the gate's
 /// count, which keeps each property well under the 1.5 s bar in a debug
 /// build.
-pub const GATE_CASES: u32 = 1024;
+pub(crate) const GATE_CASES: u32 = 1024;
 
 /// Run `test` over `strategy` from the seed, and on a failure panic with
 /// the seed, the case count, the shrunk input and the command that runs
@@ -25,7 +25,11 @@ pub const GATE_CASES: u32 = 1024;
 /// # Panics
 /// If a property fails, or `PROPTEST_RNG_SEED` or `PROPTEST_CASES` is not
 /// a number.
-pub fn check<S: Strategy>(name: &str, strategy: S, test: impl Fn(S::Value) -> TestCaseResult) {
+pub(crate) fn check<S: Strategy>(
+    name: &str,
+    strategy: S,
+    test: impl Fn(S::Value) -> TestCaseResult,
+) {
     let env = |var: &str| {
         std::env::var(var).ok().map(|v| {
             v.parse()

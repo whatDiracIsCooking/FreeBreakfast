@@ -17,7 +17,7 @@
 //! H_eff by rows, its eigenvalues and its eigenvectors over the rotated
 //! and the original roots.
 
-pub mod options;
+pub(crate) mod options;
 mod record;
 mod tenants;
 

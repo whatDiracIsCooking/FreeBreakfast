@@ -107,23 +107,23 @@ use super::super::point::{self as one_root, Case, H2CO, Inputs, PC_FLOOR};
 /// `nevpt2_points/`' SA-3 solve of its DF-ROHF at equal weights, the tree's
 /// own to |g| < 1e-11 (`nevpt2_open_shell_device`'s
 /// `h2o_skew_cation_sto3g_sa3`).
-pub const DOUBLET_SA3: Case = Case {
+pub(crate) const DOUBLET_SA3: Case = Case {
     start: "nevpt2_points/scf_water_cation_skew_sto3g_core2_cas4_3a2b_w0.3333-0.3333-0.3333",
     ..one_root::DOUBLET
 };
 /// The fixed unequal weights.
-pub const UNEQUAL: [f64; 3] = [0.5, 0.3, 0.2];
+pub(crate) const UNEQUAL: [f64; 3] = [0.5, 0.3, 0.2];
 /// The fixed equal weights.
-pub const EQUAL: [f64; 3] = [1.0 / 3.0; 3];
+pub(crate) const EQUAL: [f64; 3] = [1.0 / 3.0; 3];
 /// The dynamic weights' β, Eh⁻¹ (`dynamic_weights_beta`).
-pub const DYNAMIC: f64 = 3.0;
+pub(crate) const DYNAMIC: f64 = 3.0;
 /// The contractions, in the order [`Point::qd`] holds them.
-pub const CONTRACTIONS: [Contraction; 2] = [Contraction::Sc, Contraction::Pc];
+pub(crate) const CONTRACTIONS: [Contraction; 2] = [Contraction::Sc, Contraction::Pc];
 
 /// One contraction's QD state and term (i)'s Lagrangian at the point (the
 /// module's doc), on the host.
 #[derive(Clone)]
-pub struct Qd {
+pub(crate) struct Qd {
     pub contraction: Contraction,
     /// H_eff (`n²`, symmetric), its eigenvalues ascending, V_nn included,
     /// and its unit vectors R, the k-th at `k n`.
@@ -168,7 +168,7 @@ pub struct Qd {
 
 impl Qd {
     /// The multipliers as [`water::QdMoved`] holds them.
-    pub fn multipliers(&self) -> QdMultipliers<'_> {
+    pub(crate) fn multipliers(&self) -> QdMultipliers<'_> {
         QdMultipliers {
             z_o: &self.z_o,
             z_c: &self.z_c,
@@ -180,7 +180,7 @@ impl Qd {
 }
 
 /// The point (the module's doc), on the host.
-pub struct Point {
+pub(crate) struct Point {
     pub case: &'static Case,
     /// The weights, at dynamic weights w(E) at the point, and the dynamic
     /// weights' function (none at fixed).
@@ -221,7 +221,7 @@ impl Point {
     ///
     /// # Panics
     /// If the plan fails, the solve, the CP solve or a Lagrangian among it.
-    pub fn on(case: &'static Case, weights: &[f64]) -> Self {
+    pub(crate) fn on(case: &'static Case, weights: &[f64]) -> Self {
         Self::weighted(case, weights, None, Vec::new()).0
     }
 
@@ -232,7 +232,7 @@ impl Point {
     /// # Panics
     /// [`Point::on`]'s, a product's failure, and if a pair of `weights`
     /// rotates.
-    pub fn on_with(
+    pub(crate) fn on_with(
         case: &'static Case,
         weights: &[f64],
         columns: &[Vec<f64>],
@@ -250,7 +250,7 @@ impl Point {
     ///
     /// # Panics
     /// [`Point::on`]'s, and for a β `DynamicWeights` refuses.
-    pub fn on_dynamic(case: &'static Case, beta: f64) -> Self {
+    pub(crate) fn on_dynamic(case: &'static Case, beta: f64) -> Self {
         let dynamic = DynamicWeights::new(beta).expect("a positive β");
         Self::weighted(case, &EQUAL, Some(dynamic), Vec::new()).0
     }
@@ -294,7 +294,7 @@ impl Point {
     ///
     /// # Panics
     /// [`Point::on`]'s.
-    pub fn unequal() -> Self {
+    pub(crate) fn unequal() -> Self {
         Self::on(&H2CO, &UNEQUAL)
     }
 
@@ -302,7 +302,7 @@ impl Point {
     ///
     /// # Panics
     /// [`Point::on`]'s.
-    pub fn equal() -> Self {
+    pub(crate) fn equal() -> Self {
         Self::on(&H2CO, &EQUAL)
     }
 
@@ -310,7 +310,7 @@ impl Point {
     ///
     /// # Panics
     /// [`Point::on`]'s.
-    pub fn doublet() -> Self {
+    pub(crate) fn doublet() -> Self {
         Self::on(&DOUBLET_SA3, &EQUAL)
     }
 
@@ -318,18 +318,18 @@ impl Point {
     ///
     /// # Panics
     /// [`Point::on_dynamic`]'s.
-    pub fn dynamic() -> Self {
+    pub(crate) fn dynamic() -> Self {
         Self::on_dynamic(&H2CO, DYNAMIC)
     }
 
     /// The `3 n_atom` Cartesian coordinates.
-    pub fn coordinates(&self) -> usize {
+    pub(crate) fn coordinates(&self) -> usize {
         3 * self.water.molecule.natoms() as usize
     }
 
     /// Along the Cartesian direction `d`: x^d's total κ and ċ, and t_d
     /// ([`Tangent::along`]).
-    pub fn along(&self, d: &[f64]) -> Tangent {
+    pub(crate) fn along(&self, d: &[f64]) -> Tangent {
         self.tangents.along(d)
     }
 
@@ -339,7 +339,7 @@ impl Point {
     ///
     /// # Panics
     /// If the plan fails.
-    pub fn inputs_at(&self, r: &[f64], (kappa, c_dot): (&[f64], &[f64])) -> Inputs {
+    pub(crate) fn inputs_at(&self, r: &[f64], (kappa, c_dot): (&[f64], &[f64])) -> Inputs {
         let moved = self.case.moved(&self.water, r, kappa);
         Inputs {
             root: turned(&self.roots, self.weights.len(), c_dot),
@@ -349,7 +349,7 @@ impl Point {
 
     /// The case at R₀ + `r` (bohr, `3 A + k`) with the orbitals `c`: the
     /// AO core Hamiltonian and V_nn there.
-    pub fn water_at(&self, r: &[f64], c: Vec<f64>) -> Water {
+    pub(crate) fn water_at(&self, r: &[f64], c: Vec<f64>) -> Water {
         let w = &self.water;
         let atoms: Vec<Atom> = (w.molecule.atoms().iter().enumerate())
             .map(|(a, atom)| Atom {
@@ -373,7 +373,12 @@ impl Point {
     ///
     /// # Panics
     /// If the plan fails, or under PC a dropped count is not the point's.
-    pub fn lagrangian(&self, qd: &Qd, r: &[f64], at: &[(Vec<f64>, Vec<f64>)]) -> Vec<[f64; 7]> {
+    pub(crate) fn lagrangian(
+        &self,
+        qd: &Qd,
+        r: &[f64],
+        at: &[(Vec<f64>, Vec<f64>)],
+    ) -> Vec<[f64; 7]> {
         let water = self.water_at(r, at[0].0.clone());
         let job = Job {
             weights: self.weights.clone(),
@@ -400,7 +405,7 @@ impl Point {
 /// Σ_{r<s} θ_sr (c_s c_rᵀ − c_r c_sᵀ) (eq. ci3 over the roots), ξ_r =
 /// ċ_r − Σ_s c_s (c_s · ċ_r) the part of `c_dot`'s root r off every root
 /// and θ_sr = ½ (c_s · ċ_r − c_r · ċ_s).
-pub fn turned(roots: &[f64], n: usize, c_dot: &[f64]) -> Vec<f64> {
+pub(crate) fn turned(roots: &[f64], n: usize, c_dot: &[f64]) -> Vec<f64> {
     let dim = roots.len() / n;
     let root = |v: &[f64], r: usize| v[r * dim..(r + 1) * dim].to_vec();
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();

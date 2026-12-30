@@ -52,12 +52,12 @@ use super::point::Point;
 use super::straight::TRIPLES;
 
 /// The ladder's steps, in units of the call's h.
-pub const RUNGS: [f64; 3] = [1.0, 2.0, 4.0];
+pub(crate) const RUNGS: [f64; 3] = [1.0, 2.0, 4.0];
 
 /// g at one moved point: g_orb over the packed pairs, g_ci in the root's
 /// full layout, f = F^I + F^A (`n_mo²` column-major).
 #[derive(Clone, Debug)]
-pub struct Constraint {
+pub(crate) struct Constraint {
     pub orbital: Vec<f64>,
     pub ci: Vec<f64>,
     pub f: Vec<f64>,
@@ -96,7 +96,7 @@ impl Constraint {
     }
 
     /// ⟨λ, g⟩'s two shares: Z·g_orb + z·g_ci, then ⟨z^c, f⟩.
-    pub fn shares(&self, l: &Multipliers<'_>) -> [f64; 2] {
+    pub(crate) fn shares(&self, l: &Multipliers<'_>) -> [f64; 2] {
         [
             dot(&self.orbital, l.z_o) + dot(&self.ci, l.z_c),
             dot(&self.f, l.zc),
@@ -104,7 +104,7 @@ impl Constraint {
     }
 
     /// Each share's |g| contracted with `bars`, row by row.
-    pub fn propagated(&self, bars: &Multipliers<'_>) -> [f64; 2] {
+    pub(crate) fn propagated(&self, bars: &Multipliers<'_>) -> [f64; 2] {
         let abs = |g: &[f64], b: &[f64]| g.iter().zip(b).map(|(g, b)| g.abs() * b).sum::<f64>();
         [
             abs(&self.orbital, bars.z_o) + abs(&self.ci, bars.z_c),
@@ -127,7 +127,7 @@ fn one_norm(v: &[f64]) -> f64 {
 ///
 /// # Panics
 /// If a plan fails.
-pub fn constraints_at(
+pub(crate) fn constraints_at(
     point: &Point,
     corners: &[(Vec<f64>, Vec<f64>, Vec<f64>)],
 ) -> Vec<Constraint> {
@@ -144,7 +144,7 @@ pub fn constraints_at(
 
 /// D(k h) of g along `(a, b)`, k in [`RUNGS`] (the module's "The
 /// difference").
-pub struct Second {
+pub(crate) struct Second {
     pub h: f64,
     pub d: [Constraint; 3],
 }
@@ -154,7 +154,7 @@ pub struct Second {
 ///
 /// # Panics
 /// [`constraints_at`]'s.
-pub fn second(point: &Point, (a, b): (&[f64], &[f64]), h: f64) -> Second {
+pub(crate) fn second(point: &Point, (a, b): (&[f64], &[f64]), h: f64) -> Second {
     let (xa, xb) = (point.along(a), point.along(b));
     let signs = [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)];
     let mix = |u: &[f64], v: &[f64], (p, q): (f64, f64)| -> Vec<f64> {
@@ -198,7 +198,7 @@ pub fn second(point: &Point, (a, b): (&[f64], &[f64]), h: f64) -> Second {
 ///
 /// # Panics
 /// [`constraints_at`]'s.
-pub fn first(point: &Point, a: &[f64], h: f64) -> [Constraint; 2] {
+pub(crate) fn first(point: &Point, a: &[f64], h: f64) -> [Constraint; 2] {
     let x = point.along(a);
     let at = |s: f64| {
         let scale = |v: &[f64]| v.iter().map(|x| s * x).collect::<Vec<f64>>();
@@ -214,7 +214,7 @@ pub fn first(point: &Point, a: &[f64], h: f64) -> [Constraint; 2] {
 /// One contracted multiplier term, or a sum of them (the module's "The
 /// term"), each array its two shares, g_cas's then f's.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Term {
+pub(crate) struct Term {
     /// The ladder, ⟨λ, D(k h)⟩ at k in [`RUNGS`].
     pub ladder: [[f64; 3]; 2],
     /// One evaluation's rounding on the contraction, over h².
@@ -225,7 +225,7 @@ pub struct Term {
 
 impl Term {
     /// The sum of two terms (eq. cubic's sum over the pairings).
-    pub fn plus(&self, other: &Self) -> Self {
+    pub(crate) fn plus(&self, other: &Self) -> Self {
         let mut out = *self;
         for s in 0..2 {
             for k in 0..3 {
@@ -241,7 +241,7 @@ impl Term {
     /// is the two shares' sum.
     // Kept: one scalar whose rounding is already over h², its weight 1.5,
     // not fd::Ladder's 17/12, and the propagated bars added.
-    pub fn richardson(&self, share: usize) -> (f64, f64) {
+    pub(crate) fn richardson(&self, share: usize) -> (f64, f64) {
         let (ladder, rounding, propagated) = self.of(share);
         let [d1, d2, d4] = ladder;
         let (r1, r2) = (extrapolated(d1, d2), extrapolated(d2, d4));
@@ -253,7 +253,7 @@ impl Term {
     /// so that the ratio shows the stencil's order.
     // Kept: a (ratio, resolved) pair at 12.5 rounding, not fd::Ladder's
     // 10 · (1.25 σ / h²) and its Err.
-    pub fn ratio(&self, share: usize) -> (f64, bool) {
+    pub(crate) fn ratio(&self, share: usize) -> (f64, bool) {
         let (ladder, rounding, _) = self.of(share);
         let [d1, d2, d4] = ladder;
         (
@@ -281,7 +281,7 @@ impl Term {
 impl Second {
     /// ⟨λ, D_ab g⟩ at the fixed multipliers `l`, the bars `bars` propagated
     /// through |R_ab g| where given.
-    pub fn term(&self, l: &Multipliers<'_>, bars: Option<&Multipliers<'_>>) -> Term {
+    pub(crate) fn term(&self, l: &Multipliers<'_>, bars: Option<&Multipliers<'_>>) -> Term {
         let shares = self.d.clone().map(|d| d.shares(l));
         let sigma = self.d[0].rounding;
         let over = sigma / (self.h * self.h);
@@ -302,7 +302,7 @@ impl Second {
 ///
 /// # Panics
 /// [`constraints_at`]'s.
-pub fn multiplier_term(
+pub(crate) fn multiplier_term(
     point: &Point,
     (a, b): (&[f64], &[f64]),
     l: &Multipliers<'_>,
@@ -528,7 +528,7 @@ impl Step<Run<ProbeOutput, Corner>> for Probe {
 }
 
 /// `u`ᵀ `matrix` `v` over the `n × n` row-major `matrix`.
-pub fn bilinear(matrix: &[f64], (u, v): (&[f64], &[f64])) -> f64 {
+pub(crate) fn bilinear(matrix: &[f64], (u, v): (&[f64], &[f64])) -> f64 {
     let n = u.len();
     (0..n)
         .map(|i| u[i] * (0..n).map(|j| matrix[i * n + j] * v[j]).sum::<f64>())
@@ -536,7 +536,7 @@ pub fn bilinear(matrix: &[f64], (u, v): (&[f64], &[f64])) -> f64 {
 }
 
 /// Σ_{p>q} A_pq B_pq over two antisymmetric `m × m` matrices.
-pub fn inner(a: &[f64], b: &[f64], m: usize) -> f64 {
+pub(crate) fn inner(a: &[f64], b: &[f64], m: usize) -> f64 {
     let mut v = 0.0;
     for q in 0..m {
         for p in q + 1..m {
@@ -547,7 +547,7 @@ pub fn inner(a: &[f64], b: &[f64], m: usize) -> f64 {
 }
 
 /// x y − y x over `m × m` column-major matrices.
-pub fn commutator(x: &[f64], y: &[f64], m: usize) -> Vec<f64> {
+pub(crate) fn commutator(x: &[f64], y: &[f64], m: usize) -> Vec<f64> {
     let mut out = vec![0.0; m * m];
     for j in 0..m {
         for i in 0..m {
@@ -560,7 +560,7 @@ pub fn commutator(x: &[f64], y: &[f64], m: usize) -> Vec<f64> {
 }
 
 /// λ^d and its bar along the Cartesian direction `d`, owned.
-pub struct Along {
+pub(crate) struct Along {
     pub z_o: Vec<f64>,
     pub z_c: Vec<f64>,
     pub zc: Vec<f64>,
@@ -568,7 +568,7 @@ pub struct Along {
 }
 
 impl Along {
-    pub fn value(&self) -> Multipliers<'_> {
+    pub(crate) fn value(&self) -> Multipliers<'_> {
         Multipliers {
             z_o: &self.z_o,
             z_c: &self.z_c,
@@ -576,7 +576,7 @@ impl Along {
         }
     }
 
-    pub fn bar(&self) -> Multipliers<'_> {
+    pub(crate) fn bar(&self) -> Multipliers<'_> {
         Multipliers {
             z_o: &self.bar[0],
             z_c: &self.bar[1],
@@ -586,7 +586,7 @@ impl Along {
 }
 
 /// The pairs the triples take, each once, as index pairs i ≤ j.
-pub fn pairs() -> Vec<(usize, usize)> {
+pub(crate) fn pairs() -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     for [i, j, k] in TRIPLES {
         for pair in [(i, j), (j, k), (i, k)] {

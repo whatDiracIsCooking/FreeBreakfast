@@ -72,17 +72,17 @@ const SET: &str = "qd_unequal_third";
 /// What the plan computes: the body's parts, or the first-order adjoints'
 /// check along one direction at a step (`nevpt2_cubic_qd_body_functional_device`'s "The raw ẏ").
 #[derive(Clone)]
-pub enum Task {
+pub(crate) enum Task {
     Parts,
     Raw(Vec<f64>, f64),
 }
 
 /// One tangent's fields ḣ̄, Λ̇ and ẏ.
-pub type Fields = [Vec<f64>; 3];
+pub(crate) type Fields = [Vec<f64>; 3];
 
 /// [`Task::Raw`]'s: the product's fields along the direction, its ẏ raw,
 /// the product's own ẏ, N's ȳ, and N's adjoint at i s along it, i = −4..4.
-pub struct Raw {
+pub(crate) struct Raw {
     pub product: Fields,
     pub image: Vec<f64>,
     pub y: Vec<f64>,
@@ -93,14 +93,14 @@ pub struct Raw {
 /// slot, N‴ along the straight set's
 /// directions, 27 at `9 x + 3 y + z`, and `skeleton_second`, `rotation` and
 /// `multiplier_zc`.
-pub struct Control {
+pub(crate) struct Control {
     pub product: Vec<f64>,
     pub others: [Vec<f64>; 3],
 }
 
 /// What the plan returns, by its [`Task`]: the parts, and with a weight
 /// slot its control.
-pub enum Got {
+pub(crate) enum Got {
     Parts([Vec<f64>; 4], Option<Control>),
     Raw(Raw),
 }
@@ -109,7 +109,7 @@ pub enum Got {
 /// point's inputs and z^c, the stacks (ḣ, Ḃ, raw ċ, κ, κ_nr) and z^c,C a
 /// coordinate each; and with a weight slot its ẇ, a number a root and
 /// coordinate, and the straight set's directions.
-pub struct Extra {
+pub(crate) struct Extra {
     task: Task,
     contraction: Contraction,
     weights: Vec<f64>,
@@ -126,7 +126,7 @@ pub struct Extra {
 /// gpu0's buffers: C and h_AO, the point's h, B, roots and z^c, the
 /// stacks, z^c,C, the first-order adjoints, N's adjoint and the walk's
 /// arrays, the metric and M¹, PC's status; the host ends and work.
-pub struct Bufs {
+pub(crate) struct Bufs {
     c: DeviceBuf<f64>,
     h_ao: DeviceBuf<f64>,
     h_mo: DeviceBuf<f64>,
@@ -155,7 +155,7 @@ pub struct Bufs {
     pools: [HeldPool; 2],
 }
 
-pub struct ProbeOutput {
+pub(crate) struct ProbeOutput {
     cas: Cas,
     spans: Option<(Spans, [Span<f64>; 2])>,
     bufs: Bufs,
@@ -163,7 +163,7 @@ pub struct ProbeOutput {
 }
 
 #[derive(Clone, Copy)]
-pub struct Probe;
+pub(crate) struct Probe;
 
 impl Step<Run<ProbeOutput, Extra>> for Probe {
     const NAME: &'static str = "qd_body_functional";
@@ -709,7 +709,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     clippy::too_many_arguments,
     reason = "the point, the ends and the scratch, spelled out once"
 )]
-pub fn n_adjoint(
+pub(crate) fn n_adjoint(
     gpu: &GpuResources,
     (f, (contraction, weights, w)): (&Functional, (Contraction, &[f64], &[f64])),
     (spare, sets): (&mut Sigma<'_>, (&DeviceStringSet<'_>, &DeviceStringSet<'_>)),
@@ -800,13 +800,13 @@ pub fn n_adjoint(
 }
 
 /// The committed `file`'s values in C order.
-pub fn array(file: &str) -> Vec<f64> {
+pub(crate) fn array(file: &str) -> Vec<f64> {
     read_in(SET, file).1
 }
 
 /// Every unit Cartesian's stacks at `p` (the module's "The inputs"): ḣ,
 /// Ḃ, every root's raw ċ, κ the total and κ_nr.
-pub fn stacks(p: &Point) -> [Vec<f64>; 5] {
+pub(crate) fn stacks(p: &Point) -> [Vec<f64>; 5] {
     let w = &p.water;
     let m = w.n_mo;
     let pairs = Pairs::new(m, w.n_core, w.n_act).expect("the pairs");
@@ -835,7 +835,7 @@ pub fn stacks(p: &Point) -> [Vec<f64>; 5] {
 }
 
 /// T_abc of `t` (`n³` at `(A n + B) n + C`) along `(a, b, c)`.
-pub fn contract(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
+pub(crate) fn contract(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
     let n = a.len();
     let mut sum = 0.0;
     for i in 0..n {
@@ -854,12 +854,12 @@ pub fn contract(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
 ///
 /// # Panics
 /// If the plan fails.
-pub fn probe(p: &Point, qd: &Qd, prefix: &str, stacks: &[Vec<f64>; 5]) -> [Vec<f64>; 4] {
+pub(crate) fn probe(p: &Point, qd: &Qd, prefix: &str, stacks: &[Vec<f64>; 5]) -> [Vec<f64>; 4] {
     parts(p, qd, prefix, stacks).0
 }
 
 /// [`probe`]'s parts, and the weight slot's control at dynamic weights.
-pub fn parts(
+pub(crate) fn parts(
     p: &Point,
     qd: &Qd,
     prefix: &str,
@@ -872,7 +872,7 @@ pub fn parts(
 }
 
 /// The plan of `task` at `p`'s state `qd` ([`probe`]'s arguments).
-pub fn run(p: &Point, qd: &Qd, prefix: &str, stacks: &[Vec<f64>; 5], task: Task) -> Got {
+pub(crate) fn run(p: &Point, qd: &Qd, prefix: &str, stacks: &[Vec<f64>; 5], task: Task) -> Got {
     let n = p.coordinates();
     let tag = match qd.contraction {
         Contraction::Sc => "sc",

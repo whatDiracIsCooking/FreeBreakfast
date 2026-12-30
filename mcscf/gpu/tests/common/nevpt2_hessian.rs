@@ -10,7 +10,7 @@ use serde_json::Value;
 
 /// Every carried case, by file stem: the one-root ladders, the QD
 /// ladders, then the degenerate-pair ones.
-pub const CASES: [&str; 19] = [
+pub(crate) const CASES: [&str; 19] = [
     "h2co_skew_sto3g",
     "nh3_cs_sto3g",
     "h2co_neardeg_sto3g",
@@ -34,7 +34,7 @@ pub const CASES: [&str; 19] = [
 
 /// The energy a Hessian is of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scheme {
+pub(crate) enum Scheme {
     Casscf,
     Sc,
     Pc,
@@ -44,7 +44,7 @@ pub enum Scheme {
 /// state's E_K (G at W = u_K u_Kᵀ), a pair's sum (W = W^P + W^Q), or a
 /// seam's fixed non-projector W ([`Hessian::w`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Quantity {
+pub(crate) enum Quantity {
     Root,
     State(usize),
     Pair(usize, usize),
@@ -54,7 +54,7 @@ pub enum Quantity {
 /// One recorded Hessian, `b × b` row-major over its [`Hessian::block`]
 /// of the case's [`Case::coordinates`], hartree/bohr².
 #[derive(Debug)]
-pub struct Hessian {
+pub(crate) struct Hessian {
     pub scheme: Scheme,
     pub quantity: Quantity,
     /// The coordinates the ladder differenced, indices of the case's
@@ -75,7 +75,7 @@ pub struct Hessian {
 
 /// One carried case.
 #[derive(Debug)]
-pub struct Case {
+pub(crate) struct Case {
     pub name: String,
     /// The orbital basis's name, as the file spells it.
     pub basis: String,
@@ -107,12 +107,12 @@ pub struct Case {
 
 impl Case {
     /// The number of coordinates, `3 n_atom`.
-    pub fn k(&self) -> usize {
+    pub(crate) fn k(&self) -> usize {
         3 * self.atoms.len()
     }
 
     /// The Hessian of `quantity` under `scheme`, if the case records one.
-    pub fn hessian(&self, scheme: Scheme, quantity: Quantity) -> Option<&Hessian> {
+    pub(crate) fn hessian(&self, scheme: Scheme, quantity: Quantity) -> Option<&Hessian> {
         self.hessians
             .iter()
             .find(|h| h.scheme == scheme && h.quantity == quantity)
@@ -120,7 +120,7 @@ impl Case {
 }
 
 /// `tests/data/nevpt2_hessian/<name>.json`.
-pub fn path(name: &str) -> PathBuf {
+pub(crate) fn path(name: &str) -> PathBuf {
     fb_mcscf::testing::data_dir()
         .join("nevpt2_hessian")
         .join(format!("{name}.json"))
@@ -177,7 +177,7 @@ fn hessian(entry: &Value, scheme: Scheme, quantity: Quantity, block: &[usize]) -
     clippy::too_many_lines,
     reason = "one manifest's fields read into one record, in the file's order"
 )]
-pub fn read(name: &str) -> Case {
+pub(crate) fn read(name: &str) -> Case {
     let text = std::fs::read_to_string(path(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
     let doc: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{name}: {e}"));
     let atoms: Vec<(String, [f64; 3])> = doc["atoms"]

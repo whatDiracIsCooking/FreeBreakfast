@@ -22,7 +22,7 @@
 )]
 
 use fb_core_gpu::budget::{Budget, LockId, ManagerId};
-pub use fb_mcscf::testing::{
+pub(crate) use fb_mcscf::testing::{
     Carved, Tables, corrected, kappa_of, pass, pyscf_rows, reference_point, rotated, singlet,
     spin_square, water,
 };
@@ -31,23 +31,23 @@ pub use fb_mcscf::testing::{
 // that cases here are built on too ([`nevpt2_cubic::qd::dynamic_side`]):
 // no crate holds it, so each binary compiles it, over its own `common`.
 #[path = "../../../../mcscf/gpu/tests/device/casscf_dw_plan.rs"]
-pub mod casscf_dw_plan;
-pub mod nevpt2_cubic;
-pub mod nevpt2_reference_point;
-pub mod nevpt2_water;
-pub mod point_casscf_hessian;
-pub mod point_lagrangian;
-pub mod qd_point;
+pub(crate) mod casscf_dw_plan;
+pub(crate) mod nevpt2_cubic;
+pub(crate) mod nevpt2_reference_point;
+pub(crate) mod nevpt2_water;
+pub(crate) mod point_casscf_hessian;
+pub(crate) mod point_lagrangian;
+pub(crate) mod qd_point;
 
 /// This package's committed fixtures, its `tests/data`: the ones no case
 /// of `fb-mcscf` reads.
-pub fn data_dir() -> std::path::PathBuf {
+pub(crate) fn data_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data")
 }
 
 /// `fb-mcscf`'s committed fixtures, its `tests/data`: the ones its cases
 /// and its `testing` helpers read too.
-pub fn mcscf_data_dir() -> std::path::PathBuf {
+pub(crate) fn mcscf_data_dir() -> std::path::PathBuf {
     fb_mcscf::testing::data_dir()
 }
 
@@ -56,7 +56,7 @@ pub fn mcscf_data_dir() -> std::path::PathBuf {
 /// else [`mcscf_data_dir`]. For the readers a case hands a directory's name
 /// (`nevpt2_reference`'s `json` and `npy`, a CASPT2 case's `dir`); a site
 /// that names its directory itself calls the one it means.
-pub fn fixture(path: &str) -> std::path::PathBuf {
+pub(crate) fn fixture(path: &str) -> std::path::PathBuf {
     let first = path.split('/').next().unwrap_or(path);
     let own = data_dir();
     if own.join(first).exists() {
@@ -68,41 +68,41 @@ pub fn fixture(path: &str) -> std::path::PathBuf {
 
 /// `fb_mcscf::testing::fd` with the functions that name the writing
 /// command taken at this package, the one the test binary is built in.
-pub mod fd {
+pub(crate) mod fd {
     use std::collections::BTreeMap;
 
-    pub use fb_mcscf::testing::fd::*;
+    pub(crate) use fb_mcscf::testing::fd::*;
 
     const PACKAGE: &str = env!("CARGO_PKG_NAME");
 
     /// `fb_mcscf::testing::fd::command` for this package.
-    pub fn command(test: &str) -> String {
+    pub(crate) fn command(test: &str) -> String {
         fb_mcscf::testing::fd::command(PACKAGE, test)
     }
 
     /// `fb_mcscf::testing::fd::read` for this package.
-    pub fn read(test: &str, taken: &Taken, key: &str) -> Case {
+    pub(crate) fn read(test: &str, taken: &Taken, key: &str) -> Case {
         fb_mcscf::testing::fd::read(PACKAGE, &super::data_dir(), test, taken, key)
     }
 
     /// `fb_mcscf::testing::fd::guard` for this package.
-    pub fn guard(test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
+    pub(crate) fn guard(test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
         fb_mcscf::testing::fd::guard(PACKAGE, test, reference, got, bar)
     }
 
     /// `fb_mcscf::testing::fd::guard_each` for this package.
-    pub fn guard_each(test: &str, reference: &Case, got: &[f64], bars: &[f64]) -> f64 {
+    pub(crate) fn guard_each(test: &str, reference: &Case, got: &[f64], bars: &[f64]) -> f64 {
         fb_mcscf::testing::fd::guard_each(PACKAGE, test, reference, got, bars)
     }
 
     /// `fb_mcscf::testing::fd::write` for this package.
-    pub fn write(test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
+    pub(crate) fn write(test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
         fb_mcscf::testing::fd::write(PACKAGE, &super::data_dir(), test, taken, cases);
     }
 }
 
 /// The manager's lock and every GPU's.
-pub fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
+pub(crate) fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     budget.locks(
         std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
     );

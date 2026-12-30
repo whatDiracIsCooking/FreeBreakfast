@@ -37,7 +37,7 @@ const CUT: f64 = 1e-14;
 
 /// R = `s d` and the inputs `(c, roots)` there, moved by `s x^d`
 /// ([`Point::along`], [`Point::inputs_at`]).
-pub fn displaced(p: &Point, (s, d): (f64, &[f64])) -> (Vec<f64>, (Vec<f64>, Vec<f64>)) {
+pub(crate) fn displaced(p: &Point, (s, d): (f64, &[f64])) -> (Vec<f64>, (Vec<f64>, Vec<f64>)) {
     let r: Vec<f64> = d.iter().map(|x| s * x).collect();
     let x = p.along(d);
     let scale = |v: &[f64]| v.iter().map(|y| s * y).collect::<Vec<f64>>();
@@ -47,7 +47,7 @@ pub fn displaced(p: &Point, (s, d): (f64, &[f64])) -> (Vec<f64>, (Vec<f64>, Vec<
 
 /// L[W^P]_x, its shares and L's terms at `moves` ([`lx::evaluate`]) at
 /// [`displaced`]'s R and inputs, PC's walk at `point::PC_FLOOR`.
-pub fn evaluate(
+pub(crate) fn evaluate(
     p: &Point,
     qd: &Qd,
     (s, d): (f64, &[f64]),
@@ -60,7 +60,7 @@ pub fn evaluate(
 /// [`displaced`] at the dynamic weights, ω there too: the point's w(E)
 /// moved by s ẇ^d, the CP's weight slot (`Tangent::w_dot`).
 #[expect(clippy::type_complexity, reason = "R, then the inputs and ω there")]
-pub fn displaced_dynamic(
+pub(crate) fn displaced_dynamic(
     p: &Point,
     (s, d): (f64, &[f64]),
 ) -> (Vec<f64>, (Vec<f64>, Vec<f64>, Vec<f64>)) {
@@ -74,7 +74,7 @@ pub fn displaced_dynamic(
 
 /// [`evaluate`] at the dynamic weights ([`lx::evaluate_dynamic`], μ held
 /// at the point's) at [`displaced_dynamic`]'s R, inputs and ω.
-pub fn evaluate_dynamic(
+pub(crate) fn evaluate_dynamic(
     p: &Point,
     qd: &Qd,
     (s, d): (f64, &[f64]),
@@ -89,7 +89,7 @@ pub fn evaluate_dynamic(
 ///
 /// # Panics
 /// If the plan fails.
-pub fn own_norms(p: &Point, r: &[f64], at: &[(Vec<f64>, Vec<f64>)]) -> Vec<Vec<f64>> {
+pub(crate) fn own_norms(p: &Point, r: &[f64], at: &[(Vec<f64>, Vec<f64>)]) -> Vec<Vec<f64>> {
     let water = p.water_at(r, at[0].0.clone());
     let job = Job {
         weights: p.weights.clone(),
@@ -104,7 +104,7 @@ pub fn own_norms(p: &Point, r: &[f64], at: &[(Vec<f64>, Vec<f64>)]) -> Vec<Vec<f
 /// (`[minus, centre, plus]`), and the perturber it is at: N″ the three
 /// points' second difference, a perturber kept past SC's cut at all three
 /// and turning (N″ > 0).
-pub fn least_width(norms: &[Vec<f64>; 3], delta: f64) -> (f64, usize) {
+pub(crate) fn least_width(norms: &[Vec<f64>; 3], delta: f64) -> (f64, usize) {
     let [minus, centre, plus] = norms;
     (0..centre.len())
         .filter(|&k| minus[k] > CUT && centre[k] > CUT && plus[k] > CUT)
@@ -120,7 +120,7 @@ pub fn least_width(norms: &[Vec<f64>; 3], delta: f64) -> (f64, usize) {
 
 /// v's part in the molecule's plane, each atom's move less its share
 /// along the normal, not renormalized (`total::in_plane` at the QD point).
-pub fn in_plane(p: &Point, v: &[f64]) -> Vec<f64> {
+pub(crate) fn in_plane(p: &Point, v: &[f64]) -> Vec<f64> {
     let at: Vec<[f64; 3]> = (p.water.molecule.atoms().iter())
         .map(|a| [a.position.x, a.position.y, a.position.z])
         .collect();
@@ -143,7 +143,7 @@ pub fn in_plane(p: &Point, v: &[f64]) -> Vec<f64> {
 
 /// Each orbital's irrep at a Cs point, by h_MO's blocks there: an entry
 /// past 1e-9 joins two orbitals (`b::cross_irrep`'s rule).
-pub fn orbital_irreps(p: &Point) -> Vec<usize> {
+pub(crate) fn orbital_irreps(p: &Point) -> Vec<usize> {
     let (m, h) = (p.water.n_mo, &p.h_mo);
     let mut irrep = vec![usize::MAX; m];
     let mut next = 0;
@@ -172,7 +172,7 @@ pub fn orbital_irreps(p: &Point) -> Vec<usize> {
 /// than its own, a determinant's the parity of its electrons in the
 /// active orbitals outside the first active one's irrep, a root's that of
 /// its largest component; and a pair r < s's of roots of different irreps.
-pub fn cross_irrep(p: &Point) -> Vec<bool> {
+pub(crate) fn cross_irrep(p: &Point) -> Vec<bool> {
     let w = &p.water;
     let (m, nr) = (w.n_mo, p.weights.len());
     let dim = p.roots.len() / nr;

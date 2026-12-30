@@ -21,8 +21,8 @@
 
 pub(crate) mod body;
 mod dipoles;
-pub mod options;
-pub mod rasci;
+pub(crate) mod options;
+pub(crate) mod rasci;
 
 use fb_ci::strings::{Space as CiSpace, StringSet};
 use fb_core::error_handling::{Result, Status};

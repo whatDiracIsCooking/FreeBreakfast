@@ -55,7 +55,7 @@ use super::nevpt2_water::{self as water, BATCH, Contraction, SaPoint, Shared};
 use super::pass::{download, upload};
 
 /// The Lagrangian's tenants and its sums' h̄ and X on gpu0.
-pub struct PointLagrangian {
+pub(crate) struct PointLagrangian {
     spans: Option<Spans>,
     /// The gate's active-space scratch, which the streamed layout is lent.
     active: Option<ActiveSpaceScratch<Span<f64>>>,
@@ -73,7 +73,7 @@ pub struct PointLagrangian {
 /// column-major), Z over the packed pairs, z in the root's full layout,
 /// h̄ (`n_mo²`), Λ (`n_aux n_mo²`, B's layout) and X (`n_mo²`), and the
 /// library's report.
-pub struct Multipliers {
+pub(crate) struct Multipliers {
     pub zc: Vec<f64>,
     pub z_o: Vec<f64>,
     pub z_c: Vec<f64>,
@@ -85,7 +85,7 @@ pub struct Multipliers {
 
 impl Multipliers {
     /// The extra MO adjoint, as the pass takes it.
-    pub fn adjoint(&self) -> MoAdjoint<'_> {
+    pub(crate) fn adjoint(&self) -> MoAdjoint<'_> {
         MoAdjoint {
             h_bar: &self.h_bar,
             lambda: ([None, None], &self.lambda),
@@ -102,7 +102,7 @@ impl PointLagrangian {
     ///
     /// # Errors
     /// The walk's sizing's and `Spans::streamed`'s.
-    pub fn new<E>(
+    pub(crate) fn new<E>(
         s: &Shared<E>,
         budget: &Budget<'_>,
         layouts: (&mut Layout, &mut Layout),
@@ -116,7 +116,7 @@ impl PointLagrangian {
     ///
     /// # Errors
     /// [`PointLagrangian::new`]'s.
-    pub fn under<E>(
+    pub(crate) fn under<E>(
         s: &Shared<E>,
         budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
@@ -161,7 +161,7 @@ impl PointLagrangian {
     ///
     /// # Panics
     /// If it runs twice.
-    pub fn run<E>(
+    pub(crate) fn run<E>(
         &mut self,
         s: &Shared<E>,
         manager: &EriManager,
@@ -243,7 +243,7 @@ impl PointLagrangian {
 
 /// The pass's results on the host: D and W (`n_ao²`), the three-center
 /// term (`n_atom × 3`) and W_PQ (`n_aux²`).
-pub struct Passed {
+pub(crate) struct Passed {
     pub d: Vec<f64>,
     pub w: Vec<f64>,
     pub three_center: Vec<f64>,
@@ -264,7 +264,7 @@ pub struct Passed {
     clippy::type_complexity,
     reason = "the solution and the multipliers, as with_adjoint takes them"
 )]
-pub fn pass(
+pub(crate) fn pass(
     (manager, held): (&EriManager, &mut Held<'_>),
     tenants: &mut gradient::Tenants<'_>,
     (dims, basis, aux): (&EriDims, &BasisSet, &BasisSet),
@@ -325,7 +325,10 @@ pub fn pass(
 /// and W over `basis` and `molecule`, its two-electron term over `aux` at
 /// the pass's three-center term and W_PQ, and the total of the five,
 /// `n_atom × 3`, as the CASSCF's `gradient` takes it.
-pub fn sum((basis, aux, molecule): (&BasisSet, &BasisSet, &Molecule), p: &Passed) -> Vec<f64> {
+pub(crate) fn sum(
+    (basis, aux, molecule): (&BasisSet, &BasisSet, &Molecule),
+    p: &Passed,
+) -> Vec<f64> {
     let [kinetic, potential, overlap, nuclear] = one_electron_terms(basis, molecule, &p.d, &p.w);
     let two_electron = two_electron_term(aux, None, &p.three_center, &p.w_pq);
     let terms = [

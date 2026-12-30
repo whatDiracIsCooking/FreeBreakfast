@@ -39,7 +39,7 @@ use fb_steps::{
 /// column's and the coupling's first column's residual beside its
 /// tolerance.
 #[derive(Debug)]
-pub struct Said {
+pub(crate) struct Said {
     pub gradient: Vec<f64>,
     pub coupling: Vec<f64>,
     pub gap: f64,
@@ -50,7 +50,7 @@ pub struct Said {
 }
 
 /// [`resident`]'s runs and directories.
-pub struct Resident {
+pub(crate) struct Resident {
     /// The prep's SCF and CASSCF, the files every compared run loads.
     pub prep: PathBuf,
     /// Every claim at none.
@@ -67,10 +67,10 @@ pub struct Resident {
 
 /// The rows of the Γ stores [`resident`]'s cut run claims: past water's 7
 /// occupied and short of its 24.
-pub const STORE_CUT: usize = 12;
+pub(crate) const STORE_CUT: usize = 12;
 
 /// [`carried`]'s runs and x₀'s directory.
-pub struct Carried {
+pub(crate) struct Carried {
     /// The runs' directory, x₁'s geometry in it.
     pub dir: PathBuf,
     /// x₀'s files, Λ's two left out.
@@ -87,7 +87,7 @@ pub struct Carried {
 
 /// The largest |a − b| of the gradients, and of the couplings, `a`'s sign
 /// aligned to `b`'s first (each run's CASSCF picks its roots' gauge).
-pub fn apart(a: &Said, b: &Said) -> (f64, f64) {
+pub(crate) fn apart(a: &Said, b: &Said) -> (f64, f64) {
     let worst =
         |a: &[f64], b: &[f64]| (a.iter().zip(b)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()));
     let dot: f64 = (a.coupling.iter().zip(&b.coupling))
@@ -102,7 +102,7 @@ pub fn apart(a: &Said, b: &Said) -> (f64, f64) {
 
 /// The granted units and the units of the claim `rank` of `step` in
 /// `table`; a claim of none has no line, (0, 0).
-pub fn granted(table: &str, rank: &str, step: &str) -> (usize, usize) {
+pub(crate) fn granted(table: &str, rank: &str, step: &str) -> (usize, usize) {
     let Some(line) = (table.lines()).find(|l| l.contains(&format!("{rank}, {step} takes"))) else {
         return (0, 0);
     };
@@ -114,7 +114,7 @@ pub fn granted(table: &str, rank: &str, step: &str) -> (usize, usize) {
 
 /// A run of `config` labelled `label` (its case's name first), written
 /// where it names an output: what it says.
-pub fn said(label: &str, config: Config) -> Said {
+pub(crate) fn said(label: &str, config: Config) -> Said {
     let tolerance = config.options::<CasscfStep>().response_tolerance;
     let (started, writes) = (std::time::Instant::now(), config.output.is_some());
     let ran = run(config, Backing::Real).unwrap_or_else(|e| panic!("{label}: {e}"));
@@ -140,7 +140,7 @@ pub fn said(label: &str, config: Config) -> Said {
 /// `into` made of each of `dirs`' files, in order, each `(dir, every)`'s
 /// every file, else its files but `nevpt2_*`; a directory not made is
 /// passed over.
-pub fn gather(into: &Path, dirs: &[(&Path, bool)]) {
+pub(crate) fn gather(into: &Path, dirs: &[(&Path, bool)]) {
     std::fs::create_dir_all(into).unwrap();
     for (from, every) in dirs.iter().filter(|(d, _)| d.is_dir()) {
         for entry in std::fs::read_dir(from).unwrap() {
@@ -163,7 +163,7 @@ const RESIDENT_CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 3\n\
 /// `input`, `[nevpt2_response]` the gate off and `response` after it.
 // FULL CHAIN: the SCF and CASSCF are loaded from the prep [`resident`]
 // writes once a process; the steps past them run, the subject.
-pub fn resident_step(input: &Path, response: &str) -> Config {
+pub(crate) fn resident_step(input: &Path, response: &str) -> Config {
     let xyz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_skew.xyz");
     let mut config = crate::common::chain_with(
         &xyz.display().to_string(),
@@ -187,7 +187,7 @@ pub fn resident_step(input: &Path, response: &str) -> Config {
 /// The resident-store representatives' runs, made by the first caller of
 /// the process.
 // FULL CHAIN: the prep's SCF and CASSCF, which every compared run loads.
-pub fn resident() -> &'static Resident {
+pub(crate) fn resident() -> &'static Resident {
     static RUNS: OnceLock<Resident> = OnceLock::new();
     RUNS.get_or_init(|| {
         let dir = crate::common::fresh_output("qd_water_resident");
@@ -239,7 +239,7 @@ pub fn resident() -> &'static Resident {
 /// The carried-start representatives' runs, made by the first caller of
 /// the process.
 // FULL CHAIN: x₀ runs from its SCF; x₁'s CASSCF starts from x₀'s files.
-pub fn carried() -> &'static Carried {
+pub(crate) fn carried() -> &'static Carried {
     static RUNS: OnceLock<Carried> = OnceLock::new();
     RUNS.get_or_init(|| {
         let dir = crate::common::fresh_output("qd_water_carried");
@@ -300,7 +300,7 @@ fn carried_point(dir: &Path, k: usize) -> Config {
 /// [`carried`]'s step at x₁ from `input`, its `nevpt2_response` started
 /// from there where `carry`, else cold.
 // FULL CHAIN: x₁'s CASSCF starts from x₀'s files.
-pub fn carried_step(dir: &Path, input: &Path, carry: bool) -> Config {
+pub(crate) fn carried_step(dir: &Path, input: &Path, carry: bool) -> Config {
     let mut config = carried_point(dir, 1);
     config.options_mut::<CasscfStep>().active.clear();
     config.input = Some(input.to_path_buf());

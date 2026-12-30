@@ -38,14 +38,14 @@ use super::point::Point;
 use super::{command, path};
 
 /// The set.
-pub const SET: &str = "b_shares";
+pub(crate) const SET: &str = "b_shares";
 /// The parts, in `b::Evaluated::parts`' order and the arrays' first axis.
-pub const PARTS: [&str; 3] = ["n", "cas", "z"];
+pub(crate) const PARTS: [&str; 3] = ["n", "cas", "z"];
 
 /// A scheme's committed shares: each part's R(h) and its error bar,
 /// `shape` (`n_param × 3 n_atom`) in C order (rows as `b::n_param` lays
 /// them, column `3 A + k`), in [`PARTS`]' order.
-pub struct Shares {
+pub(crate) struct Shares {
     pub shape: [usize; 2],
     pub value: [Vec<f64>; 3],
     pub bar: [Vec<f64>; 3],
@@ -53,7 +53,7 @@ pub struct Shares {
 
 /// The arrays' file stem of the set `<prefix>b_shares` under
 /// `contraction`: `<prefix>b_shares_<sc|pc>`.
-pub fn stem(prefix: &str, contraction: Contraction) -> String {
+pub(crate) fn stem(prefix: &str, contraction: Contraction) -> String {
     let key = match contraction {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
@@ -66,7 +66,7 @@ pub fn stem(prefix: &str, contraction: Contraction) -> String {
 /// # Panics
 /// If an array is missing, unreadable, not `3 × rows × columns` or the
 /// two arrays' shapes differ, naming the command that writes them.
-pub fn read(prefix: &str, contraction: Contraction) -> Shares {
+pub(crate) fn read(prefix: &str, contraction: Contraction) -> Shares {
     let one = |file: String| {
         let at = path(&file);
         let again = |e: &dyn std::fmt::Display| -> ! {
@@ -266,7 +266,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 ///
 /// # Panics
 /// If the plan fails.
-pub fn z_share_at(p: &Point) -> (ZShare, f64) {
+pub(crate) fn z_share_at(p: &Point) -> (ZShare, f64) {
     let r = &p.responses;
     let extra = Extra {
         c: p.water.c.clone(),

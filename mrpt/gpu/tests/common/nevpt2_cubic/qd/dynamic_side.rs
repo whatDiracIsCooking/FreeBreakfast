@@ -37,7 +37,7 @@ const ENERGY_BAR: f64 = 1e-8;
 
 /// The root paths' per-root scalars at the point, in `dynamic::Roots`'
 /// layouts, and g_r.
-pub struct Scalars {
+pub(crate) struct Scalars {
     pub energies: Vec<f64>,
     pub total: Vec<f64>,
     pub second: Vec<f64>,
@@ -49,7 +49,7 @@ pub struct Scalars {
 
 /// [`Scalars`] at `z` = (Z, {z_r}, Θ) with z^C = 0 and at the roots' mix
 /// `mix`, a root of the plan's planted at the other phase.
-pub fn scalars(p: &Point, z: [Vec<f64>; 3], mix: &[f64], flipped: Option<usize>) -> Scalars {
+pub(crate) fn scalars(p: &Point, z: [Vec<f64>; 3], mix: &[f64], flipped: Option<usize>) -> Scalars {
     let w = &p.water;
     let start = Instant::now();
     let plan = paths_on(
@@ -114,7 +114,7 @@ pub fn scalars(p: &Point, z: [Vec<f64>; 3], mix: &[f64], flipped: Option<usize>)
 }
 
 /// `rho_share`'s rows at each ρ = e_r along every t_A, root 0's first.
-pub fn moved(p: &Point, k: usize) -> Vec<f64> {
+pub(crate) fn moved(p: &Point, k: usize) -> Vec<f64> {
     let start = Instant::now();
     let f = functional(p);
     let (n, nr, ny) = (p.coordinates(), p.weights.len(), p.roots.len());
@@ -156,7 +156,7 @@ pub fn moved(p: &Point, k: usize) -> Vec<f64> {
 
 /// The roots' weights in the relaxed density of `p`'s state `k`, v = ρ +
 /// W′ᵀ b.
-pub fn mix(p: &Point, k: usize) -> Vec<f64> {
+pub(crate) fn mix(p: &Point, k: usize) -> Vec<f64> {
     let (qd, r) = (&p.qd[k], p.weights.len());
     let w1 = (p.dynamic.expect("a point at dynamic weights")).jacobian(&p.energies);
     (0..r)
@@ -168,7 +168,7 @@ pub fn mix(p: &Point, k: usize) -> Vec<f64> {
 }
 
 /// `p`'s state `k`'s call (the module's "Inputs") at `seen`.
-pub fn side(p: &Point, k: usize, seen: &Scalars) -> Side {
+pub(crate) fn side(p: &Point, k: usize, seen: &Scalars) -> Side {
     let (n, r) = (p.coordinates(), p.weights.len());
     let t = ["sc", "pc"][k];
     let mu = read_in(
@@ -194,7 +194,7 @@ pub fn side(p: &Point, k: usize, seen: &Scalars) -> Side {
 
 /// `p`'s state `k`'s CASSCF call at dynamic weights and its k = 3 at the
 /// mix, `(3 n_atom)³` (the module's "Inputs").
-pub fn dynamic_side(p: &Point, k: usize) -> (Side, Vec<f64>) {
+pub(crate) fn dynamic_side(p: &Point, k: usize) -> (Side, Vec<f64>) {
     let qd = &p.qd[k];
     let z = [qd.z_o.clone(), qd.z_c.clone(), qd.theta.clone()];
     let seen = scalars(p, z, &mix(p, k), None);

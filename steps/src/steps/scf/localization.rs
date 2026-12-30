@@ -100,8 +100,8 @@ use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind, read_record};
 
-pub mod livvo;
-pub mod options;
+pub(crate) mod livvo;
+pub(crate) mod options;
 mod record;
 
 use fb_localization::iao::{Minimal, iao_layout, intrinsic_atomic_orbitals};

@@ -38,7 +38,7 @@
 //! stores in place of the build. A step that holds no second or no first derivative has no
 //! files: its plan's `load` or `write` is refused.
 
-pub mod options;
+pub(crate) mod options;
 
 use std::ops::Range;
 
