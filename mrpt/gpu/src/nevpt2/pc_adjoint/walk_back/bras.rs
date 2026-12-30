@@ -7,7 +7,7 @@ use fb_core_gpu::device::{
     DeviceSliceMut, GpuResources, HostSliceMut, OP_T, Part, PartMut, part, part_mut, split_at_mut,
 };
 
-use super::super::one_class::{Ket, build};
+use super::super::one_class::{Ket, Order, build};
 use crate::class::{Class, n1, sizes};
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
@@ -66,7 +66,11 @@ impl BrasT<'_, '_, '_> {
                 gpu,
                 n,
                 bra.inputs,
-                (tbuilt, tlens, true),
+                Order {
+                    built: tbuilt,
+                    lens: tlens,
+                    transition: true,
+                },
                 &mut tmade,
                 region,
             )?;

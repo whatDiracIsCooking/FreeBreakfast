@@ -160,21 +160,27 @@ where
         bras: &[],
     };
     let mut lambda = lambda;
-    let (own, _) = reverse(
-        gpu,
+    let of = Of {
         class,
         counts,
         blocks,
-        &ket,
+        ket: &ket,
         batch,
         floor,
-        std::slice::from_mut(bars),
-        (&mut no_bars, 0),
-        std::slice::from_mut(&mut lambda),
-        (host, host_info),
-        &mut scratch,
+    };
+    let out = Out {
+        bars: std::slice::from_mut(bars),
+        pair_bars: &mut no_bars,
+        plen: 0,
+        lambdas: std::slice::from_mut(&mut lambda),
+    };
+    let room = Room {
+        host,
+        host_info,
+        scratch: &mut scratch,
         info,
-    )?;
+    };
+    let (own, _) = reverse(gpu, &of, out, room)?;
     Ok(own)
 }
 
@@ -512,18 +518,34 @@ pub(super) struct Ket<'k, 'a> {
     pub(super) bras: &'k [Bra<'k, 'a>],
 }
 
-/// The intermediates `built` of `lens` into `made`, each after those it
-/// reads, over `inputs`; a transition entry's (`transition`) without the
-/// terms that read no RDM. Enqueue-only.
+/// What [`build`] makes, in order.
+///
+/// The intermediates `built` of `lens`, each after those it reads, and
+/// whether they are a transition entry's.
+#[derive(Clone, Copy)]
+pub(super) struct Order<'a> {
+    pub(super) built: &'a [Intermediate],
+    pub(super) lens: &'a [usize],
+    pub(super) transition: bool,
+}
+
+/// `order`'s intermediates into `made`, each after those it reads, over
+/// `inputs`; a transition entry's without the terms that read no RDM.
+/// Enqueue-only.
 #[track_caller]
 pub(super) fn build(
     gpu: &GpuResources,
     n: usize,
     inputs: &EnergyInputs<'_>,
-    (built, lens, transition): (&[Intermediate], &[usize], bool),
+    order: Order<'_>,
     made: &mut impl DeviceSliceMut<f64>,
     region: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Order {
+        built,
+        lens,
+        transition,
+    } = order;
     let at = offsets(lens);
     for (k, &which) in built.iter().enumerate() {
         let (done, mut tail) = split_at_mut(made, at[k]);
@@ -542,68 +564,39 @@ pub(super) fn build(
     Ok(())
 }
 
-/// The reverse of one class of the ket `ket` and its bras (the module's
+/// The reverse of one class of the ket `of.ket` and its bras (the module's
 /// "The solve backwards" and "PC-QD") over its seeds, one walk:
 /// [`class_energy_adjoint`]'s at the ket's weight, and each bra's coupling
-/// backwards at its own, seed `s`'s transition bars onto `pair_bars`' set
-/// for that bra (`plen` doubles a bra: dm1, dm2, dm3 laid one after
-/// another, seed `s`'s bras at `s` times theirs), the rest onto `bars[s]`
-/// and `lambdas[s]`. The intermediates, the solve, the bras' T and each
+/// backwards at its own, seed `s`'s transition bars onto `out.pair_bars`'
+/// set for that bra (`plen` doubles a bra: dm1, dm2, dm3 laid one after
+/// another, seed `s`'s bras at `s` times theirs), the rest onto
+/// `out.bars[s]` and `out.lambdas[s]`. The intermediates, the solve, the bras' T and each
 /// batch's slabs and `y` are formed once for every seed; each seed's
 /// multipliers, walk backwards and bars after it are its own, the kept
 /// span's basis shared. It returns the ket's class energy and each
 /// seed's bras' couplings. Its errors are [`class_energy_adjoint`]'s, and
 /// `InvalidConfig` for `bars`, `lambdas` or a bra's weights not one a
 /// seed.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "class_energy_adjoint's, the ket's bras and their bars"
-)]
 #[track_caller]
-pub(super) fn reverse<H, I, L>(
+pub(super) fn reverse<BL, H, I, L, P, S, N>(
     gpu: &GpuResources,
-    class: Class,
-    counts: &Counts,
-    blocks: &impl BlockSource,
-    ket: &Ket<'_, '_>,
-    batch: Batch,
-    floor: f64,
-    bars: &mut [EnergyBars<'_>],
-    (pair_bars, plen): (&mut impl DeviceSliceMut<f64>, usize),
-    lambdas: &mut [L],
-    (host, host_info): (&mut Option<H>, &mut Option<I>),
-    scratch: &mut impl DeviceSliceMut<f64>,
-    info: &mut impl DeviceSliceMut<i32>,
+    of: &Of<'_, '_, '_, BL>,
+    out: Out<'_, '_, P, L>,
+    room: Room<'_, H, I, S, N>,
 ) -> Result<(ClassEnergy, Vec<Vec<f64>>)>
 where
+    BL: BlockSource,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
     L: LambdaTarget,
+    P: DeviceSliceMut<f64>,
+    S: DeviceSliceMut<f64>,
+    N: DeviceSliceMut<i32>,
 {
-    let of = Of {
-        class,
-        counts,
-        blocks,
-        ket,
-        batch,
-        floor,
-    };
-    let out = Out {
-        bars,
-        pair_bars,
-        plen,
-        lambdas,
-    };
-    let room = Room {
-        host,
-        host_info,
-        scratch,
-        info,
-    };
     let keep = Kept {
         keep: None,
         rep: false,
     };
-    let back = walk_back(gpu, &of, None::<Fixed<'_, Vec<f64>>>, None, out, keep, room)?;
+    let back = walk_back(gpu, of, None::<Fixed<'_, Vec<f64>>>, None, out, keep, room)?;
     Ok((back.own, back.couplings))
 }

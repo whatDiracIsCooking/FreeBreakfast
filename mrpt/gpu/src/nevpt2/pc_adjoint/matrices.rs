@@ -20,7 +20,7 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use super::one_class::build;
+use super::one_class::{Order, build};
 use crate::class::{Class, n1, sizes};
 use crate::integrals::Counts;
 use crate::intermediates::{Intermediate, einsum_scratch};
@@ -125,7 +125,11 @@ where
         gpu,
         n,
         inputs,
-        (built, &lens, false),
+        Order {
+            built,
+            lens: &lens,
+            transition: false,
+        },
         &mut made,
         &mut region,
     )?;

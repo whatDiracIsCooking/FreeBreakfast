@@ -52,6 +52,7 @@ use fb_core_gpu::scope;
 
 use super::one_class::{Bra, Ket, none, reverse};
 use super::plan::with_bras;
+use super::walk_back::{self, Of, Out};
 use crate::class::{Batch, Class};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
 use crate::nevpt2::pc::{ClassEnergies, ClassEnergy};
@@ -601,22 +602,27 @@ impl<B: BlockSource> Seeds<'_, '_, B> {
                 Class::Sij => scope!("sij backwards"),
                 Class::Sir => scope!("sir backwards"),
             };
-            let (own, couplings) = reverse(
-                self.gpu,
+            let of = Of {
                 class,
-                self.counts,
-                self.blocks,
+                counts: self.counts,
+                blocks: self.blocks,
                 ket,
-                self.batch,
-                self.floor,
-                &mut on,
-                (&mut *room.pair_bars, self.plen),
-                &mut *onto.lambdas,
-                (&mut *room.host, &mut *room.host_info),
-                &mut *room.work,
-                &mut *room.info,
-            )
-            .map_err(of_state(j))?;
+                batch: self.batch,
+                floor: self.floor,
+            };
+            let out = Out {
+                bars: &mut on,
+                pair_bars: &mut *room.pair_bars,
+                plen: self.plen,
+                lambdas: &mut *onto.lambdas,
+            };
+            let lent = walk_back::Room {
+                host: &mut *room.host,
+                host_info: &mut *room.host_info,
+                scratch: &mut *room.work,
+                info: &mut *room.info,
+            };
+            let (own, couplings) = reverse(self.gpu, &of, out, lent).map_err(of_state(j))?;
             // The couplings are the forward's, every seed's the same.
             for (&i, &c) in others.iter().zip(&couplings[0]) {
                 elements[self.at(i, j)].push(ClassEnergy {
