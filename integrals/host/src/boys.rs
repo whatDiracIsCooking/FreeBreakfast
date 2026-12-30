@@ -67,6 +67,11 @@ pub(crate) fn boys(x: f64, f: &mut [f64]) {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "test sizes are literals"
+)]
 mod tests {
     use super::*;
 

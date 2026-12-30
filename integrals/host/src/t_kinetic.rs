@@ -275,6 +275,7 @@ pub fn kinetic_via_cartesian(basis: &BasisSet) -> Vec<f64> {
 }
 
 #[cfg(test)]
+#[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 mod tests {
     use super::*;
     use fb_core::primitives::max_abs;

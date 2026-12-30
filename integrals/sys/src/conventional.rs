@@ -123,8 +123,13 @@ pub fn pair_index<'s, H: HostSliceMut<i32>, D: DeviceSliceMut<i32>>(
         let h = unsafe { std::slice::from_raw_parts_mut(host.as_mut_ptr(), host.len()) };
         for m in 0..n_ao {
             for n in 0..n_ao {
-                // Below n_ao (n_ao + 1) / 2, an i32 by the contract.
-                h[m * n_ao + n] = lower_index(m.max(n), m.min(n)) as i32;
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "pair_index's contract: below n_ao (n_ao + 1) / 2, an i32"
+                )]
+                let index = lower_index(m.max(n), m.min(n)) as i32;
+                h[m * n_ao + n] = index;
             }
         }
     }
@@ -156,6 +161,10 @@ pub fn pair_index<'s, H: HostSliceMut<i32>, D: DeviceSliceMut<i32>>(
     eq!(0, bra_pairs.len() % PAIR_FIELDS) && eq!(0, ket_pairs.len() % PAIR_FIELDS),
     "fb_conventional_eri_class: a pair table is whole pairs"
 )]
+#[requires(
+    fits_i32!(bra_pairs.len()) && fits_i32!(ket_pairs.len()),
+    "fb_conventional_eri_class: a pair table's length is an i32"
+)]
 #[debug_requires(
     (la, lb) != (lc, ld) || bra_pairs == ket_pairs,
     "a pair class's one table on both sides"
@@ -177,10 +186,14 @@ pub fn row_tasks(
         TASK_FIELDS * n_task
     );
     for (t, (i, j)) in kept.enumerate() {
-        // Pair indices below a table's length, an i32 by the launch's
-        // contracts.
-        out[t] = i as i32;
-        out[n_task + t] = j as i32;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "row_tasks' contract: a pair index is below its table's length, an i32"
+        )]
+        let (i, j) = (i as i32, j as i32);
+        out[t] = i;
+        out[n_task + t] = j;
     }
     n_task
 }
@@ -202,7 +215,9 @@ fn quartets<'t>(
             triangle_len(ao) == row,
             "{kernel}: row {row} is not the first of an AO's row block"
         );
-        ao as i64
+        #[expect(clippy::cast_possible_wrap, reason = "the root of a usize, below 2³³")]
+        let ao = ao as i64;
+        ao
     };
     let (ao0, ao1) = (first_ao(start), first_ao(end));
     // Each pair's two shells, of l0 and l1, whole on one side of each cut.
@@ -310,9 +325,9 @@ pub const X_PASSES: [Pass; 2] = [
 fn target_blocks(term: Term, off: [i32; 4]) -> ([[i32; ROLE_FIELDS]; 4], usize) {
     let [first, second] = term.pairs();
     let (mut out, mut seen, mut n) = ([[0; ROLE_FIELDS]; 4], [((0, 0), (0, 0)); 4], 0);
-    for [p1, p2] in [[[0, 1], [2, 3]], [[2, 3], [0, 1]]] {
+    for [p1, p2] in [[[0u8, 1], [2, 3]], [[2, 3], [0, 1]]] {
         for (swap1, swap2) in [(false, false), (false, true), (true, false), (true, true)] {
-            let mut pos = [0usize; 4];
+            let mut pos = [0u8; 4];
             let (a1, b1) = if swap1 {
                 (p1[1], p1[0])
             } else {
@@ -325,7 +340,7 @@ fn target_blocks(term: Term, off: [i32; 4]) -> ([[i32; ROLE_FIELDS]; 4], usize) 
             };
             (pos[first[0]], pos[first[1]]) = (a1, b1);
             (pos[second[0]], pos[second[1]]) = (a2, b2);
-            let shell = |role: usize| off[pos[role]];
+            let shell = |role: usize| off[usize::from(pos[role])];
             let (mn, ls) = ((shell(0), shell(1)), (shell(2), shell(3)));
             if mn.0 < mn.1 || ls.0 < ls.1 {
                 continue;
@@ -336,10 +351,10 @@ fn target_blocks(term: Term, off: [i32; 4]) -> ([[i32; ROLE_FIELDS]; 4], usize) 
             }
             seen[n] = key;
             out[n] = [
-                pos[0] as i32,
-                pos[1] as i32,
-                pos[2] as i32,
-                pos[3] as i32,
+                i32::from(pos[0]),
+                i32::from(pos[1]),
+                i32::from(pos[2]),
+                i32::from(pos[3]),
                 i32::from(mn == ls),
             ];
             n += 1;
@@ -372,6 +387,10 @@ fn target_blocks(term: Term, off: [i32; 4]) -> ([[i32; ROLE_FIELDS]; 4], usize) 
 #[requires(
     eq!(0, bra_pairs.len() % PAIR_FIELDS) && eq!(0, ket_pairs.len() % PAIR_FIELDS),
     "fb_conventional_eri_pass: a pair table is whole pairs"
+)]
+#[requires(
+    fits_i32!(bra_pairs.len()) && fits_i32!(ket_pairs.len()),
+    "fb_conventional_eri_pass: a pair table's length is an i32"
 )]
 #[debug_requires(
     (la, lb) != (lc, ld) || bra_pairs == ket_pairs,
@@ -417,11 +436,15 @@ pub fn pass_tasks(
     let mut t = 0;
     for (i, j) in kept {
         let (roles, n) = blocks((i, j));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "pass_tasks' contract: a pair index is below its table's length, an i32"
+        )]
+        let (i, j) = (i as i32, j as i32);
         for r in &roles[..n] {
-            // Pair indices below a table's length, an i32 by the launch's
-            // contracts.
-            out[t] = i as i32;
-            out[n_task + t] = j as i32;
+            out[t] = i;
+            out[n_task + t] = j;
             let at = TASK_FIELDS * n_task + ROLE_FIELDS * t;
             out[at..at + ROLE_FIELDS].copy_from_slice(r);
             t += 1;
@@ -546,6 +569,11 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     let ket_view = class_view((lc, ld), n_krec, ket);
     let t = tables_dev.as_ptr();
     let _current = ScopedDevice::new(stream.physical());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "conventional_eri_class's contracts: each count is an i32"
+    )]
     // SAFETY: each view's eleven fields are runs of n_rec doubles inside its
     // records (the contracts, each count a positive i32, so the casts are
     // exact); every pair, checked here and then uploaded just before on this
@@ -696,6 +724,11 @@ pub fn conventional_eri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     let ket_view = class_view((lc, ld), n_krec, ket);
     let t = tables_dev.as_ptr();
     let _current = ScopedDevice::new(stream.physical());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "conventional_eri_pass's contracts: each count is an i32"
+    )]
     // SAFETY: each view's eleven fields are runs of n_rec doubles inside its
     // records (the contracts, each count a positive i32, so the casts are
     // exact); every pair, checked here and then uploaded just before on this
@@ -751,6 +784,10 @@ fn check_pairs(
 ) {
     let n = table.len() / PAIR_FIELDS;
     let field = |f: usize, k: usize| i64::from(table[f * n + k]);
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "each end is a count the launch's contracts hold inside an i32"
+    )]
     let inside = |lo: i64, hi: i64, end: usize| 0 <= lo && lo <= hi && hi <= end as i64;
     for k in 0..n {
         let (r0, r1, a, b) = (field(0, k), field(1, k), field(2, k), field(3, k));

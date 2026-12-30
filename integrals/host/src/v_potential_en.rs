@@ -82,8 +82,8 @@ use std::f64::consts::PI;
 use crate::boys::{MAX_ORDER, boys};
 use crate::hermite::{HermiteCoulomb, hermite_expansion, is_far};
 use crate::shells::{
-    Center, ShellData, centers, is_negligible, l_max, norm2, pair_is_negligible, per_center, sub,
-    via_cartesian,
+    Center, ShellData, centers, is_negligible, l_max, norm2, pair_is_negligible, per_center, small,
+    sub, via_cartesian,
 };
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics, cartesian_powers};
@@ -510,9 +510,9 @@ fn cartesian_block(
     let mut f = vec![0.0; d];
     let shells_by_order: Vec<Vec<[usize; 3]>> = (0..=order)
         .map(|l| {
-            cartesian_powers(l as i32)
+            cartesian_powers(small(l))
                 .iter()
-                .map(|p| p.map(|c| c as usize))
+                .map(|p| p.map(|c| c.unsigned_abs() as usize))
                 .collect()
         })
         .collect();
@@ -607,6 +607,7 @@ pub fn potential_en_via_cartesian(basis: &BasisSet, charges: &[PointCharge]) -> 
 }
 
 #[cfg(test)]
+#[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 mod tests {
     use super::*;
     use fb_core::primitives::max_abs;

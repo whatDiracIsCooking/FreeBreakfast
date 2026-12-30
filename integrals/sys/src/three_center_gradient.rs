@@ -172,6 +172,11 @@ pub fn three_center_gradient_class<'s, H: HostSlice<i32>>(
         ..class_view((la, lb), n_rec, records)
     };
     let _current = ScopedDevice::new(stream.physical());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "three_center_gradient_class's contracts: each count is an i32"
+    )]
     // SAFETY: the view's thirteen fields are runs of n_rec doubles inside
     // records, the aux records' five of n_aux_rec inside aux, gamma holds
     // n_dens n_ao² n_aux doubles and g n_dens n_atom × 3, n_dens at most the
@@ -260,8 +265,17 @@ fn check_cells(
     // (HostSlice's promise), borrowed shared here.
     let cells = unsafe { std::slice::from_raw_parts(cells.as_ptr(), cells.len()) };
     let field = |f: usize, k: usize| i64::from(cells[f * n_cell + k]);
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "each end is a count the launch's contracts hold inside an i32"
+    )]
     let inside = |lo: i64, hi: i64, end: usize| 0 <= lo && lo <= hi && hi <= end as i64;
     let width = |l: i32| 2 * i64::from(l) + 1;
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "the launch's contracts: n_atom is a positive i32"
+    )]
+    let atoms = n_atom as i64;
     for k in 0..n_cell {
         let (b0, b1, p0, p1) = (field(0, k), field(1, k), field(2, k), field(3, k));
         assert!(
@@ -287,7 +301,7 @@ fn check_cells(
         for (f, which) in [(7, "bra"), (8, "ket"), (9, "aux")] {
             let atom = field(f, k);
             assert!(
-                0 <= atom && atom < n_atom as i64,
+                0 <= atom && atom < atoms,
                 "{KERNEL}: cell {k}'s {which} atom {atom} is not inside [0, {n_atom})"
             );
         }

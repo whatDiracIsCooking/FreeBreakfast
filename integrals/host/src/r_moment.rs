@@ -41,7 +41,7 @@ use fb_core::{eq, le};
 
 use crate::gradients::gradient_shells;
 use crate::one_electron_derivative::by_columns;
-use crate::shells::{obara_saika, via_cartesian};
+use crate::shells::{obara_saika, small, via_cartesian};
 
 /// The highest order [`moment_into`] takes, the octupole's.
 pub const MAX_ORDER: usize = 3;
@@ -76,8 +76,9 @@ pub fn components(order: usize) -> Vec<[usize; 3]> {
 pub(crate) fn moment(s: &[f64], d: usize, bo: f64, e: usize, i: usize, j: usize) -> f64 {
     let row = &s[i * d + j..];
     let mut sum = row[0];
-    for (k, &up) in row.iter().enumerate().take(e + 1).skip(1) {
-        sum = bo.mul_add(sum, binomial(e as i32, k as i32) * up);
+    let e = small(e);
+    for (k, &up) in (1..=e).zip(&row[1..]) {
+        sum = bo.mul_add(sum, binomial(e, k) * up);
     }
     sum
 }
@@ -223,11 +224,11 @@ fn bra_block(
             });
             let c = pa.coefficient * pb.coefficient;
             let one = |k: usize, i: usize, j: usize| -> f64 {
-                (0..=e[k])
-                    .map(|m| {
-                        binomial(e[k] as i32, m as i32)
-                            * ao[k].powi((e[k] - m) as i32)
-                            * axes[k][(i + m) * d + j]
+                let top = small(e[k]);
+                (0..=top)
+                    .zip(0..)
+                    .map(|(power, m)| {
+                        binomial(top, power) * ao[k].powi(top - power) * axes[k][(i + m) * d + j]
                     })
                     .sum()
             };

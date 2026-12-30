@@ -46,7 +46,7 @@ use fb_core::{eq, le, lt};
 use crate::boys::MAX_ORDER;
 use crate::gradients::{GradientShell, cartesian_block, gradient_shells, per_atom};
 use crate::hermite::HermiteCoulomb;
-use crate::shells::{l_max, sub};
+use crate::shells::{l_max, small, sub};
 
 /// `Σ_PQ M_PQ ∂(P|Q)/∂R_Ak` over the placed aux basis `aux`, `n_atom × 3`
 /// at `3 A + k`, for the spherical `m`, `naux_sphe × naux_sphe`
@@ -154,11 +154,12 @@ pub(crate) fn primitive_sum(
     let sum = &mut sum[..d * d * d];
     sum.fill(0.0);
     let ab = sub(a.center, b.center);
+    let (la, lb) = (small(a.l), small(b.l));
     for &(ea, ca) in &a.primitives {
         for &(eb, cb) in &b.primitives {
             table.fill(lr, ea * eb / (ea + eb), ab);
             let w = 2.0 * PI.powf(2.5) / (ea * eb * (ea + eb).sqrt()) * ca * cb
-                / ((2.0 * ea).powi(a.l as i32) * (2.0 * eb).powi(b.l as i32));
+                / ((2.0 * ea).powi(la) * (2.0 * eb).powi(lb));
             // Order lr and below: past it the table is another fill's.
             for t in 0..=lr {
                 for u in 0..=lr - t {

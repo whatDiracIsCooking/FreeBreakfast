@@ -44,6 +44,7 @@ use crate::r_moment::{components, moment_into};
 use crate::r_moment_gradient::moment_gradient;
 use crate::s_overlap_gradient::overlap_gradient;
 use crate::s_overlap_hessian::overlap_hessian;
+use crate::shells::small;
 use crate::t_kinetic_hessian::kinetic_hessian;
 use crate::v_potential_en::point_charges;
 use crate::v_potential_en_hessian::potential_en_hessian;
@@ -283,7 +284,7 @@ pub fn moment_derivative(
             let mut value = atom.charge * e[k] as f64;
             for q in 0..3 {
                 let power = e[q] - usize::from(q == k);
-                value *= (atom.position[q] - origin[q]).powi(power as i32);
+                value *= (atom.position[q] - origin[q]).powi(small(power));
             }
             value
         };

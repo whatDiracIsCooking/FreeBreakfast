@@ -234,8 +234,6 @@ const UNCONVERTED_CASTS: &[&str] = &[
     "cc/gpu/src/lib.rs",
     "core/gpu/src/lib.rs",
     "integrals/gpu/src/lib.rs",
-    "integrals/host/src/lib.rs",
-    "integrals/sys/src/lib.rs",
     "io/src/lib.rs",
     "localization/gpu/src/lib.rs",
     "localization/sys/src/lib.rs",

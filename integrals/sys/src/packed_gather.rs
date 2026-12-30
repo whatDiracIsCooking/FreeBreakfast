@@ -221,6 +221,11 @@ pub fn packed_gather<D: DeviceSlice<i32>, T: Gathered>(
     let (stream, n_ao, n_columns) = (tables.stream, tables.n_ao, tables.n_columns);
     let rows = tables.dev.as_ptr();
     let _current = ScopedDevice::new(stream.physical());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "packed_gather's contracts: each count is an i32"
+    )]
     // SAFETY: rows and cols are the n_columns integers each that
     // gather_tables checked inside [0, n_ao) (check_indices) and uploaded
     // on this stream into the device bytes the GatherTables alone holds,

@@ -31,6 +31,8 @@ use std::ops::Range;
 use fb_basis::{BasisSet, SolidHarmonics};
 use rayon::prelude::*;
 
+use crate::shells::{first_function, momentum};
+
 /// One shell as the gradients read it.
 pub(crate) struct GradientShell {
     /// The angular momentum.
@@ -61,11 +63,11 @@ pub(crate) fn gradient_shells(basis: &BasisSet) -> (Vec<GradientShell>, Vec<Rang
             let shell = &basis.shells()[index];
             let c = shell.center();
             shells.push(GradientShell {
-                l: shell.angular_momentum() as usize,
+                l: momentum(shell),
                 center: [c.x, c.y, c.z],
                 atom,
                 index,
-                row0: basis.ao_offset_sphe(index as u32) as usize,
+                row0: first_function(basis, index),
                 primitives: shell
                     .primitives()
                     .iter()

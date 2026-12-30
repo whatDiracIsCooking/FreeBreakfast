@@ -35,6 +35,11 @@ pub fn transpose_squares(
     x: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(stream.physical());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "transpose_squares' contracts: each count is an i32"
+    )]
     // SAFETY: x is the n_mat n² nb doubles every read and store indexes (the
     // contracts, each extent an i32, so the casts are exact); x has no other
     // user until the enqueued work finishes (DeviceSliceMut's promise); the
