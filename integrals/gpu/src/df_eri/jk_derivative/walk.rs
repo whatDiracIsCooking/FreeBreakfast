@@ -20,9 +20,11 @@ use super::blocks::{
     BlockSizes, CELL_FIELDS, Sizing, WalkBlock, atom_blocks, block_sizes, bra_work,
     derivative_block, kept_on, kept_pairs, walk_blocks,
 };
-use super::contract::contract_block;
-use super::fit::{fit_block, sum_onto_gpu0, walk_b};
-use super::plan::{crossing, derivative_layout, rider_regions, run_fits};
+use super::contract::{
+    BlockRows, BlockScratch, Coulomb, Factor, FitRows, RunAtoms, Terms, contract_block,
+};
+use super::fit::{BlockFactors, Fitted, Pass, fit_block, sum_onto_gpu0};
+use super::plan::{Widths, crossing, derivative_layout, rider_regions, run_fits};
 use crate::df_eri::fragments::broadcast;
 use crate::df_eri::gradient::{Carved, GpuRecords, ResidentScratch, records};
 use crate::df_eri::layout::scratch_layout_past;
@@ -130,15 +132,28 @@ impl EriManager {
         // The widths: the widest block of columns at a run of one atom and
         // one density a group, the widest group beside it, the widest run
         // beside both, then the widest batch beside all three.
-        let sizes = block_sizes(aux, &Sizing::Kept(&kept, &bra_recs));
+        let sizes = BlockSizes::from(block_sizes(aux, &Sizing::Kept(&kept, &bra_recs)));
         let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-        // With the rider, its c too, past the run's D, d and c.
-        let ride = rider.as_ref().map(|t| (t.left.1, t.right.1));
+        // With the rider, its c too, past the run's D, d and c: its
+        // blocks' pairs.
+        let ride = rider.as_ref().map(|t| t.left.1 * t.right.1);
         let fits = |rows: usize, s: usize, kb: usize, gn: usize| {
-            run_fits(d, (in_all(kb), None, sizes), room, (rows, s, gn))
-                && ride.is_none_or(|blocks| {
-                    let l = derivative_layout(d, (rows, s, in_all(kb), sizes.0, None), gn, (0, 0));
-                    rider_regions(&l, d, blocks).0.bytes() <= room.0
+            let w = Widths {
+                rows,
+                atoms: s,
+                cols: in_all(kb),
+                dens: gn,
+                lefts: None,
+            };
+            run_fits(d, w, sizes, room.0, room.1)
+                && ride.is_none_or(|pairs| {
+                    let bare = BlockSizes {
+                        cells: 0,
+                        h_cells: 0,
+                        ..sizes
+                    };
+                    let l = derivative_layout(d, w, bare);
+                    rider_regions(&l, d, pairs).0.bytes() <= room.0
                 })
         };
         if !fits(1, 1, 1, 1) {
@@ -156,12 +171,16 @@ impl EriManager {
         let cols = in_all(kb);
         let l = derivative_layout(
             d,
-            (rows, per_run, cols, sizes.0, None),
-            group,
-            (sizes.1, sizes.2),
+            Widths {
+                rows,
+                atoms: per_run,
+                cols,
+                dens: group,
+                lefts: None,
+            },
+            sizes,
         );
-        let ride = ride.map(|blocks| (rider_regions(&l, d, blocks), blocks));
-        let reads = (d, basis, b, rows);
+        let ride = ride.map(|pairs| (rider_regions(&l, d, pairs), pairs));
         let (side, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
         let (ni, qi, n2i) = (
             blas_extent("n", n)?,
@@ -169,6 +188,16 @@ impl EriManager {
             blas_extent("n2", n2)?,
         );
         let l_fac = &self.l[GPU0];
+        let pass = Pass {
+            l: &l,
+            d,
+            basis,
+            b,
+            rows,
+            shares: &shares,
+            l_fac,
+            per_run,
+        };
         let blocks = atom_blocks(aux);
         let orbital: Vec<Range<usize>> = atom_blocks(basis).into_iter().map(|(_, f)| f).collect();
 
@@ -233,8 +262,8 @@ impl EriManager {
                 // The rider's c = L⁻ᵀ B from the caller's B, and its metric
                 // term, first in the run: c's region is the run's own past
                 // the call's c, carved below once they are done.
-                if let (Some(t), Some(((tr, cf_t), widths))) = (rider.as_deref_mut(), &ride) {
-                    let lr = widths.0 * widths.1;
+                if let (Some(t), Some(((tr, cf_t), lr))) = (rider.as_deref_mut(), &ride) {
+                    let lr = *lr;
                     let mut c = state[GPU0].buf.tenant(&tr.span::<f64>(*cf_t, q * lr));
                     let stage = scope!("b fit");
                     let gpu = &*gpus[GPU0];
@@ -266,14 +295,17 @@ impl EriManager {
                 let mut kh = tenant(l.kh, gn * slab);
                 let mut ko = tenant(l.ko, gn * slab);
                 let mut jp = tenant(l.jp, gn * slab);
-                let mut x = tenant(l.x, 3 * n2 * sizes.0);
-                let mut e = tenant(l.e, n2 * sizes.0);
-                let mut zb = tenant(l.zb, sizes.0 * n2);
-                let mut zv = tenant(l.zv, sizes.0 * n2);
-                let mut za = tenant(l.za, sizes.0 * n2);
-                let mut cfb = tenant(l.cfb, sizes.0 * n * kb);
-                let mut fm = tenant(l.fm, sizes.0 * n * kb);
-                let mut cells_dev = buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
+                let mut x = tenant(l.x, 3 * n2 * sizes.nb);
+                let mut scratch = BlockScratch {
+                    e: tenant(l.e, n2 * sizes.nb),
+                    zb: tenant(l.zb, sizes.nb * n2),
+                    zv: tenant(l.zv, sizes.nb * n2),
+                    za: tenant(l.za, sizes.nb * n2),
+                    cfb: tenant(l.cfb, sizes.nb * n * kb),
+                    fm: tenant(l.fm, sizes.nb * n * kb),
+                };
+                let mut cells_dev =
+                    buf0.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.cells));
                 for t in [&mut jh, &mut kh, &mut jp, &mut g] {
                     gpus[GPU0].stream().zero(t)?;
                 }
@@ -294,11 +326,19 @@ impl EriManager {
                             fit_block(
                                 &mut gpus,
                                 &mut state,
-                                (&l, reads, &shares),
-                                l_fac,
-                                (c, rb, o),
-                                (fitted.is_none(), per_run, i),
-                                [dm, dv, cf],
+                                &pass,
+                                &BlockFactors {
+                                    left: c,
+                                    right: rb,
+                                    kb: o,
+                                },
+                                Fitted {
+                                    dm,
+                                    dv,
+                                    cf,
+                                    i,
+                                    gamma: fitted.is_none(),
+                                },
                             )?;
                         }
                         stage.end(gpus.iter().map(|g| g.stream()))?;
@@ -325,7 +365,8 @@ impl EriManager {
                             let qai = blas_extent("qa", qa)?;
                             // L's c's rows on A, packed at p + qa (i + o s).
                             let cs = part(cf, lc + pa.start, q * no - pa.start);
-                            gpu.stream().copy_2d(&mut cfb, qai, &cs, qi, qai, noi)?;
+                            gpu.stream()
+                                .copy_2d(&mut scratch.cfb, qai, &cs, qi, qai, noi)?;
                             for k in 0..3 {
                                 let xl = 3 * (a - run.start) + k;
                                 let m1k = part(&m1, k * q * q + pa.start, q * q - pa.start);
@@ -356,7 +397,18 @@ impl EriManager {
                                 // F = M¹[k]'s rows on A times c, at
                                 // p + qa (i + o s); then −Σ_(p i) c_p,im F_p,in.
                                 gpu.gemm(
-                                    OP_N, OP_N, qai, noi, qi, 1.0, &m1k, qi, cf, qi, 0.0, &mut fm,
+                                    OP_N,
+                                    OP_N,
+                                    qai,
+                                    noi,
+                                    qi,
+                                    1.0,
+                                    &m1k,
+                                    qi,
+                                    cf,
+                                    qi,
+                                    0.0,
+                                    &mut scratch.fm,
                                     qai,
                                 )?;
                                 let qai_oi = blas_extent("qa * o", qa * o)?;
@@ -367,9 +419,9 @@ impl EriManager {
                                     ni,
                                     qai_oi,
                                     -1.0,
-                                    &cfb,
+                                    &scratch.cfb,
                                     qai_oi,
-                                    &fm,
+                                    &scratch.fm,
                                     qai_oi,
                                     1.0,
                                     &mut part_mut(&mut kh, slab * i + xl * n2, n2),
@@ -384,11 +436,10 @@ impl EriManager {
                     // A block outside the run holds the run's rows alone, so
                     // X's room holds `n_ao / rows` times the largest atom's
                     // functions of it.
-                    let (nb_max, cells_max, h_max) = sizes;
+                    let nb_max = sizes.nb;
                     let outside = BlockSizes {
                         nb: nb_max * n / rows.len().max(1),
-                        cells: cells_max,
-                        h_cells: h_max,
+                        ..sizes
                     };
                     let walk = walk_blocks(aux, &blocks, &run, &run_kept, &bra_recs, outside);
                     for WalkBlock { own, shells, funcs } in &walk {
@@ -428,15 +479,37 @@ impl EriManager {
                         {
                             contract_block(
                                 gpu,
-                                (d, &orbital, &run, nb_max),
-                                (*own, funcs, (r0, n_row)),
-                                (&x, cf, part(left, n * j0, no), (o, n)),
-                                [&mut e, &mut zb, &mut zv, &mut za, &mut cfb, &mut fm],
-                                &mut part_mut(&mut kh, slab * i, slab),
-                                first_block
-                                    .then(|| (part(dv, 0, q), part_mut(&mut jh, slab * i, slab))),
-                                first_block
-                                    .then(|| (part(dm, 0, n2), part_mut(&mut g, gs * i, gs))),
+                                &RunAtoms {
+                                    d,
+                                    orbital: &orbital,
+                                    run: &run,
+                                    nb_max,
+                                },
+                                &BlockRows {
+                                    own: *own,
+                                    funcs,
+                                    r0,
+                                    n_row,
+                                },
+                                &Factor {
+                                    x: &x,
+                                    cf,
+                                    c: part(left, n * j0, no),
+                                    o,
+                                    nr: n,
+                                },
+                                &mut scratch,
+                                &mut Terms {
+                                    kh: part_mut(&mut kh, slab * i, slab),
+                                    coulomb: first_block.then(|| Coulomb {
+                                        dv: part(dv, 0, q),
+                                        jh: part_mut(&mut jh, slab * i, slab),
+                                    }),
+                                    fit: first_block.then(|| FitRows {
+                                        dm: part(dm, 0, n2),
+                                        g: part_mut(&mut g, gs * i, gs),
+                                    }),
+                                },
                             )?;
                         }
                         // The rider's W from the same X, in the first block of
@@ -450,7 +523,7 @@ impl EriManager {
                                 (*own, funcs, (r0, n_row)),
                                 &x,
                                 ((&t.left.0, t.left.1), (&t.right.0, t.right.1)),
-                                &mut zb,
+                                &mut scratch.zb,
                                 &mut part_mut(&mut t.slab, 0, 3 * s * blk),
                             )?;
                             stage.end([gpu.stream()])?;
@@ -504,41 +577,31 @@ impl EriManager {
                     .zip(ins)
                     .collect();
                 fan_out(work, |(((gpu, st), share), [g, jp])| {
-                    let ring = &st.ring[0];
                     let g: &DeviceTenant<f64> = g;
                     if gpu.gpu() != GPU0 {
                         gpu.stream().zero(jp)?;
                     }
-                    walk_b(
-                        reads,
-                        share.clone(),
-                        gpu,
-                        ring,
-                        (&mut st.buf, &mut st.pinned, &st.resident),
-                        (&l.r, [l.weights, l.tables, l.staging, l.squares]),
-                        (&l.p, [l.h_tables, l.h_packed]),
-                        |gpu, p0, r, sq| {
-                            gpu.gemm(
-                                OP_N,
-                                OP_N,
-                                n2i,
-                                gsi,
-                                blas_extent("r", r)?,
-                                1.0,
-                                &sq,
-                                n2i,
-                                &part(g, p0, gn * gs - p0),
-                                qi,
-                                1.0,
-                                &mut part_mut(&mut *jp, 0, gn * slab),
-                                n2i,
-                            )
-                        },
-                    )
+                    pass.over_rows(share, gpu, st, |gpu, p0, r, sq| {
+                        gpu.gemm(
+                            OP_N,
+                            OP_N,
+                            n2i,
+                            gsi,
+                            blas_extent("r", r)?,
+                            1.0,
+                            &sq,
+                            n2i,
+                            &part(g, p0, gn * gs - p0),
+                            qi,
+                            1.0,
+                            &mut part_mut(&mut *jp, 0, gn * slab),
+                            n2i,
+                        )
+                    })
                 })?;
                 drop(theirs);
                 if several {
-                    let slabs = crossing(d, (per_run, cols, group)) / n2;
+                    let slabs = crossing(d, per_run, cols, group) / n2;
                     for x0 in (0..3 * s * gn).step_by(slabs) {
                         let len = n2 * slabs.min(3 * s * gn - x0);
                         sum_onto_gpu0(
