@@ -20,7 +20,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager};
 
 use crate::fp32_triangle::{self, BuildBuffers, Fp32Triangle, PassBuffers, Split};
 use crate::kept::{self, Buffers, Kept, KeptExchange};
@@ -236,7 +236,7 @@ impl Step<Run> for EriStep {
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
-            (&s.input.basis, &s.input.aux),
+            Bases::new(&s.input.basis, &s.input.aux),
             &out.metric,
             held,
             streams,

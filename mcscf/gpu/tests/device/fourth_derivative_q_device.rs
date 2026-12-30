@@ -45,7 +45,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing::{self, upload_at};
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager};
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::fourth_derivative::{FourthDerivative, ParameterDerivative, ParameterSpans, Spans};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -274,7 +274,7 @@ impl Step<Run> for EriS {
         )?);
         out.manager.build(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             std::slice::from_ref(&out.metric),
             held,
             streams,

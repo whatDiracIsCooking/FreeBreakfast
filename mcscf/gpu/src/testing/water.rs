@@ -52,7 +52,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing::upload_at;
 use fb_integrals::df_eri::{
-    ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager, pair_columns,
+    ActiveSpaceInto, ActiveSpaceScratch, Bases, EriDims, EriManager, pair_columns,
 };
 use fb_recipes::einsum::{Block, permute};
 
@@ -336,7 +336,7 @@ impl<P: Send + Sync + 'static, E: Send + Sync + 'static> Step<Run<P, E>> for Eri
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             &out.metric,
             held,
             streams,

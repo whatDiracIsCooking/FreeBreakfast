@@ -51,7 +51,7 @@ use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::{casci, solve};
 use fb_mrpt::integrals::{Counts, mo_blocks_least};
@@ -487,7 +487,7 @@ impl Step<Run> for EriS {
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             &out.metric,
             held,
             streams,

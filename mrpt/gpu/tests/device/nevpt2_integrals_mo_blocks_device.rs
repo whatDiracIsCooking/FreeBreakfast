@@ -41,7 +41,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
     staging,
 };
-use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
 use fb_mrpt::integrals::{Counts, MoBlocks, mo_blocks, mo_blocks_least, mo_blocks_scratch};
 
 /// The bar against the host's transform, of each block's largest element.
@@ -211,7 +211,7 @@ impl Step<Run> for EriS {
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             &out.metric,
             held,
             streams,

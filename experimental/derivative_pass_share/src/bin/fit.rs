@@ -59,7 +59,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::scope;
 use fb_derivative_pass_share::seed;
-use fb_integrals::df_eri::{Columns, EriDims, EriManager, FitOf, ResidentScratch};
+use fb_integrals::df_eri::{Bases, Columns, EriDims, EriManager, FitOf, ResidentScratch};
 
 /// The adjoints whose stores share the partner.
 const STORES: usize = 3;
@@ -215,7 +215,7 @@ impl Step<Run> for EriS {
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             &out.metric,
             held,
             streams,

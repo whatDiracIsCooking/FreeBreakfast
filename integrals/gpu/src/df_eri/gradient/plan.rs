@@ -38,12 +38,6 @@ impl<'a> Bases<'a> {
     }
 }
 
-impl<'a> From<(&'a BasisSet, &'a BasisSet)> for Bases<'a> {
-    fn from((basis, aux): (&'a BasisSet, &'a BasisSet)) -> Self {
-        Self { basis, aux }
-    }
-}
-
 /// A count for each of a pass's two kinds of aux batch: the batches'
 /// widths in rows of B, or the most rows of a batch at those widths.
 #[derive(Clone, Copy)]

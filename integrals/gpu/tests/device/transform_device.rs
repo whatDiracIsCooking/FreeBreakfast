@@ -70,7 +70,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{EriDims, EriManager, pair_columns};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
 
 /// The bar, relative to the slab's largest element.
 const BAR: f64 = 1e-12;
@@ -235,7 +235,7 @@ impl Step<Run> for EriS {
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             &out.metric,
             held,
             streams,

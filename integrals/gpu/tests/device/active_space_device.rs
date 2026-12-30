@@ -63,7 +63,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    ActiveSpaceInto, ActiveSpaceScratch, EriDims, EriManager, pair_columns,
+    ActiveSpaceInto, ActiveSpaceScratch, Bases, EriDims, EriManager, pair_columns,
 };
 
 /// The bar against the dense formula over the run's own B, relative to
@@ -255,7 +255,7 @@ impl Step<Run> for EriS {
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             &out.metric,
             held,
             streams,

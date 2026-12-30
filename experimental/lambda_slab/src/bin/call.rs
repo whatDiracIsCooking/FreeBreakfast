@@ -38,7 +38,7 @@ use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
-use fb_integrals::df_eri::{EriDims, EriManager};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager};
 
 /// The tile cap, `fb_mcscf::nevpt2::adjoint::TILE_BYTES` (256 MiB).
 const TILE_BYTES: usize = 1 << 28;
@@ -151,7 +151,7 @@ impl Step<Run> for EriS {
         out.staging = Some(staging);
         out.manager.build(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             std::slice::from_ref(&out.metric),
             held,
             streams,
