@@ -282,10 +282,7 @@ fn check(name: &str) {
     let scale = rounding / (f64::EPSILON * df["kappa_metric"].as_f64().unwrap());
     let shared = run.plan.bus().shared();
     let aux = shared.aux.as_ref().expect("a fitted run");
-    let (n_ao, n_aux) = (
-        f64::from(shared.basis.nao_sphe()),
-        f64::from(aux.nao_sphe()),
-    );
+    let [n_ao, n_aux] = [shared.basis.nao_sphe(), aux.nao_sphe()].map(f64::from);
     let kappa = kappa_m(&metric(aux), aux.nao_sphe() as usize);
     let fit = f64::EPSILON * kappa * scale;
     let e = run.plan.output(Cubic::<Scf>(PhantomData)).total().to_vec();

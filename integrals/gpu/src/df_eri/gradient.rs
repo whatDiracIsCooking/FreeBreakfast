@@ -1307,60 +1307,56 @@ impl EriManager {
         copy_out(&mut state, gpus[GPU0], &p.gl, coulomb, exchange)?;
 
         let store = Mutex::new(&mut *pairs);
-        let mut u: Vec<PinnedScratch<'_, f64>> = match occupied {
+        let mut u: Vec<PinnedScratch<'_, f64>> = if let Some(oo) = occupied {
             // From the MO store: u the occupied block's trace, twice, on
             // the host, and A read by the fit from the block.
-            Some(oo) => {
-                let mut u: Vec<PinnedScratch<'_, f64>> = (ons.iter_mut())
-                    .map(|on| on.h_d.take().expect("u's host end is home"))
-                    .collect();
-                if let Some(first) = u.first_mut() {
-                    trace_of(oo, exchange[0].1, first);
-                }
-                u
+            let mut u: Vec<PinnedScratch<'_, f64>> = (ons.iter_mut())
+                .map(|on| on.h_d.take().expect("u's host end is home"))
+                .collect();
+            if let Some(first) = u.first_mut() {
+                trace_of(oo, exchange[0].1, first);
             }
-            None => {
-                // Pass one, every GPU over its share of B's rows, the J/K
-                // call's, whose first rows are its resident ones; the rest
-                // are in the host copy. A into `pairs`.
-                let shares: Vec<Range<usize>> =
-                    (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
-                let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
-                let b: &[f64] = &host;
-                let on_card = |g: usize| self.b.resident[g];
-                let stage = scope!("pass one");
-                let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
-                    .zip(ons.iter_mut())
-                    .zip(&shares)
-                    .collect();
-                fan_out(work, |(((gpu, st), on), share)| {
-                    let g = gpu.gpu();
-                    let copies = copies_of(g, st, &p.gl);
-                    let mine = inputs(&copies, coulomb, exchange);
-                    pass_one(
-                        &p,
-                        (b, share.clone(), on_card(g)),
-                        gpu,
-                        st,
-                        on,
-                        mine,
-                        &store,
-                    )
-                })?;
-                stage.end(gpus.iter().map(|g| g.stream()))?;
-                drop(host);
-                // u summed over the GPUs on the host, each GPU's rows its
-                // own and the rest zero.
-                let mut u: Vec<PinnedScratch<'_, f64>> = (ons.iter_mut())
-                    .map(|on| on.h_d.take().expect("u's host end is home"))
-                    .collect();
-                if let Some((sum, rest)) = u.split_first_mut() {
-                    for other in rest.iter() {
-                        sum.iter_mut().zip(other.iter()).for_each(|(s, x)| *s += x);
-                    }
+            u
+        } else {
+            // Pass one, every GPU over its share of B's rows, the J/K
+            // call's, whose first rows are its resident ones; the rest
+            // are in the host copy. A into `pairs`.
+            let shares: Vec<Range<usize>> = (0..n_gpus).map(|g| self.b.share(g, n_gpus)).collect();
+            let host = self.b.host.read().unwrap_or_else(PoisonError::into_inner);
+            let b: &[f64] = &host;
+            let on_card = |g: usize| self.b.resident[g];
+            let stage = scope!("pass one");
+            let work: Vec<_> = (gpus.iter_mut().zip(state.iter_mut()))
+                .zip(ons.iter_mut())
+                .zip(&shares)
+                .collect();
+            fan_out(work, |(((gpu, st), on), share)| {
+                let g = gpu.gpu();
+                let copies = copies_of(g, st, &p.gl);
+                let mine = inputs(&copies, coulomb, exchange);
+                pass_one(
+                    &p,
+                    (b, share.clone(), on_card(g)),
+                    gpu,
+                    st,
+                    on,
+                    mine,
+                    &store,
+                )
+            })?;
+            stage.end(gpus.iter().map(|g| g.stream()))?;
+            drop(host);
+            // u summed over the GPUs on the host, each GPU's rows its
+            // own and the rest zero.
+            let mut u: Vec<PinnedScratch<'_, f64>> = (ons.iter_mut())
+                .map(|on| on.h_d.take().expect("u's host end is home"))
+                .collect();
+            if let Some((sum, rest)) = u.split_first_mut() {
+                for other in rest.iter() {
+                    sum.iter_mut().zip(other.iter()).for_each(|(s, x)| *s += x);
                 }
-                u
             }
+            u
         };
         // u handed to every GPU.
         if let Some((sum, rest)) = u.split_first_mut() {
@@ -2551,7 +2547,7 @@ fn pass_one(
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, then u and
     // every factor's A, A down into `pairs`.
-    for cut in chunk_ranges(share.start..share.end, rows_max) {
+    for cut in chunk_ranges(share.clone(), rows_max) {
         let (p0, rows) = (cut.start, cut.len());
         let r = blas_extent("rows", rows)?;
         let stage = scope!(trace, "rows");

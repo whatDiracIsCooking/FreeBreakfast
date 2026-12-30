@@ -201,29 +201,26 @@ fn case(name: &str) -> Case {
         .collect();
     let size = |of: &serde_json::Value, key: &str| of[key].as_u64().expect("a size") as usize;
     let multiplicity = entry["multiplicity"].as_i64().unwrap_or(1);
-    let (start, (n_mo, n_core, n_act), electrons) = match row {
+    let (start, (n_mo, n_core, n_act), electrons) = if let Some(row) = row {
         // The tree's DF-ROHF, `scf.json`'s row: the frontier space over all
         // its orbitals, the core the lowest.
-        Some(row) => {
-            let start = json("scf.json")["rows"][row].clone();
-            let n_core = size(entry, "ncore");
-            let electrons = (
-                size(&start, "n_alpha") - n_core,
-                size(&start, "n_beta") - n_core,
-            );
-            let sizes = (size(&start, "nao"), n_core, size(entry, "ncas"));
-            (start, sizes, electrons)
-        }
-        None => {
-            let start = json("casscf_start.json")["cases"][name].clone();
-            let nelec = floats(&start["nelec"]);
-            let sizes = (
-                size(&start, "nmo"),
-                size(&start, "ncore"),
-                size(&start, "ncas"),
-            );
-            (start, sizes, (nelec[0] as usize, nelec[1] as usize))
-        }
+        let start = json("scf.json")["rows"][row].clone();
+        let n_core = size(entry, "ncore");
+        let electrons = (
+            size(&start, "n_alpha") - n_core,
+            size(&start, "n_beta") - n_core,
+        );
+        let sizes = (size(&start, "nao"), n_core, size(entry, "ncas"));
+        (start, sizes, electrons)
+    } else {
+        let start = json("casscf_start.json")["cases"][name].clone();
+        let nelec = floats(&start["nelec"]);
+        let sizes = (
+            size(&start, "nmo"),
+            size(&start, "ncore"),
+            size(&start, "ncas"),
+        );
+        (start, sizes, (nelec[0] as usize, nelec[1] as usize))
     };
     let c = fb_io::npy::read_npy(&data().join(start["c"].as_str().expect("a file")))
         .expect("the orbitals")

@@ -645,7 +645,7 @@ fn gpu_build(
             stream.upload(&mut part_mut(out, 0, o2), h_u32)?
         )?);
         let mut h_w32 = Some(pinned.tenant(&l.p.span::<f32>(l.h_w32, rows_max * n_vo)));
-        for cut in chunk_ranges(rows.start..rows.end, rows_max) {
+        for cut in chunk_ranges(rows.clone(), rows_max) {
             let (r0, nr) = (cut.start, cut.len());
             let mut hw = h_w32.take().expect("the host end is home");
             for (to, &from) in hw.iter_mut().zip(&vo[r0 * n_vo..(r0 + nr) * n_vo]) {

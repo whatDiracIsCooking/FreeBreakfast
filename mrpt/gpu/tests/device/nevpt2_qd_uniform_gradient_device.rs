@@ -135,7 +135,7 @@ fn every_state_is_the_reference(file: &str, variant: &str, row: &str) {
             state.tau
         );
     }
-    if let Some(_) = beta {
+    if beta.is_some() {
         assert!(
             got.turned.is_empty(),
             "{label}: no rotation at unequal weights"

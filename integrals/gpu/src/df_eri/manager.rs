@@ -17,15 +17,14 @@ use fb_core_gpu::flow::{Held, StepStreams, fan_out};
 use fb_core_gpu::scope;
 
 use super::builder::{gpu_build, gpu_load};
+use super::dims::{ClassDim, EriDims};
 use super::fragments::{Fragment, broadcast, reduce};
 use super::layout::{
     PassShape, batches, jk_layout, ring_layout, scratch_layout, share, staging_layout,
 };
 use super::pass::gpu_pass;
 use super::slab::{Slab, row_bytes};
-use super::{
-    BUILD_STAGING_BYTES, DEFAULT_MEM_PER_GPU, Density, EriDims, GPU0, JkSum, PASS_STAGING_BYTES,
-};
+use super::{BUILD_STAGING_BYTES, DEFAULT_MEM_PER_GPU, Density, GPU0, JkSum, PASS_STAGING_BYTES};
 
 /// The pair and aux batch widths at `limit` bytes a GPU over `n_gpus`
 /// GPUs ("Sizing", on [`EriManager`]), and whether either is one where a
@@ -41,12 +40,7 @@ pub(super) fn batch_widths(
     n_gpus: usize,
 ) -> (usize, usize, bool) {
     let (q, n2) = (d.n_aux, d.n_ao * d.n_ao);
-    let least = d
-        .classes
-        .iter()
-        .map(super::dims::ClassDim::sph)
-        .max()
-        .unwrap_or(1);
+    let least = d.classes.iter().map(ClassDim::sph).max().unwrap_or(1);
     let most = d
         .classes
         .iter()
@@ -472,12 +466,7 @@ impl EriManager {
     /// one row, whichever is larger.
     #[must_use]
     pub fn least_mem_per_gpu(dims: &EriDims, densities: usize, ring: usize) -> u64 {
-        let least = dims
-            .classes
-            .iter()
-            .map(super::dims::ClassDim::sph)
-            .max()
-            .unwrap_or(1);
+        let least = dims.classes.iter().map(ClassDim::sph).max().unwrap_or(1);
         (ring_layout(dims, least, ring, 0).r.bytes()).max(
             jk_layout(dims, &sized(dims, densities), 1, ring, false)
                 .r

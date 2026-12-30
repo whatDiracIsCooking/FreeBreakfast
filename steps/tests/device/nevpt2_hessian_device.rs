@@ -1163,9 +1163,7 @@ fn the_nevpt2_hessians_steps_round_trip_through_their_files() {
         loaded.plan.output(Hessian::<Casscf>(PhantomData)),
     );
     assert_eq!(a.total(), b.total());
-    let energies = |h: &fb_steps::HessianOutput| {
-        (h.casscf().and_then(|c| c.nevpt2())).map(fb_steps::Nevpt2HessianRecord::energies)
-    };
+    let energies = |h: &fb_steps::HessianOutput| Some(h.casscf()?.nevpt2()?.energies());
     assert_eq!(
         (a.asymmetry(), a.sum_rule(), energies(&a)),
         (b.asymmetry(), b.sum_rule(), energies(&b))

@@ -348,44 +348,41 @@ pub(super) fn compute(
         x,
     );
     let mut zeta_shares = None;
-    match qd_zeta.take() {
+    if let Some(own) = qd_zeta.take() {
         // L_AB is folded into `DfHessian<Casscf>`'s explicit pass at a QD
         // state; E_ρ's two places and ζ's shares over the columns.
-        Some(own) => {
-            let reuse = e_rho::Reused {
-                rdms: [&mut gamma, &mut gamma2, &mut rdm_scratch],
-                matrices: [&mut inactive, &mut active, &mut generalized, &mut g_packed],
-            };
-            let mut own = rho_zeta::Own::carve(own, scratch, reuse);
-            let x_cols = ((cp_o, cp_c, &found.theta[..]), part(&zt.v, 0, x * size));
-            let to = rho_zeta::targets(out, x);
-            let at = ((strings, (e_core, &into)), (&mut sigma, x_cols));
-            let shares = rho_zeta::state_and_pairs(view, held, at.0, at.1, &mut own, to)?;
-            zeta_shares = Some(shares);
-        }
-        None => {
-            let h_z = down(
-                held,
-                io.take().expect("the copies' host end is home"),
-                &zt.z,
-                size,
-            )?;
-            let spans = (t.connection, t.explicit, scratch);
-            let point = (c, h, &matrices, rdms, vector);
-            let fit = (metric, m1);
-            let at = (&s_x[..], &h_x[..], fit, (e_core, &into));
-            l_ab(
-                &mut zt.terms,
-                (manager, shared, aux),
-                held,
-                (&mut walk, &mut sigma, strings),
-                spans,
-                point,
-                at,
-                &h_z[..size],
-                z_lxy,
-            )?;
-        }
+        let reuse = e_rho::Reused {
+            rdms: [&mut gamma, &mut gamma2, &mut rdm_scratch],
+            matrices: [&mut inactive, &mut active, &mut generalized, &mut g_packed],
+        };
+        let mut own = rho_zeta::Own::carve(own, scratch, reuse);
+        let x_cols = ((cp_o, cp_c, &found.theta[..]), part(&zt.v, 0, x * size));
+        let to = rho_zeta::targets(out, x);
+        let at = ((strings, (e_core, &into)), (&mut sigma, x_cols));
+        let shares = rho_zeta::state_and_pairs(view, held, at.0, at.1, &mut own, to)?;
+        zeta_shares = Some(shares);
+    } else {
+        let h_z = down(
+            held,
+            io.take().expect("the copies' host end is home"),
+            &zt.z,
+            size,
+        )?;
+        let spans = (t.connection, t.explicit, scratch);
+        let point = (c, h, &matrices, rdms, vector);
+        let fit = (metric, m1);
+        let at = (&s_x[..], &h_x[..], fit, (e_core, &into));
+        l_ab(
+            &mut zt.terms,
+            (manager, shared, aux),
+            held,
+            (&mut walk, &mut sigma, strings),
+            spans,
+            point,
+            at,
+            &h_z[..size],
+            z_lxy,
+        )?;
     }
     if let (Some(d), Product::Qd(qd)) = (&dynamic, &product) {
         d.corrections(view, (&q_rows, keyed), qd, &mut out.parts[11 * x * x..])?;

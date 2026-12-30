@@ -227,6 +227,10 @@ pub fn core_orbital_count(atoms: &[Atom]) -> u32 {
 const _: () = assert!(size_of::<Element>() == 1);
 const _: () = assert!(matches!(Element::Og.symbol().as_bytes(), b"Og"));
 const _: () = assert!(Element::from_symbol("Og") as u8 == Element::Og as u8);
+#[expect(
+    clippy::assert_is_empty,
+    reason = "`assert_eq!` cannot be evaluated in a constant"
+)]
 const _: () = assert!(Element::Sentinel.symbol().is_empty());
 const _: () = assert!(Element::from_symbol("") as u8 == Element::Sentinel as u8);
 

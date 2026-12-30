@@ -324,7 +324,7 @@ pub(crate) fn gpu_pass<T: Element>(
             // The buffer's first batch of the pass: its gather tables,
             // checked and uploaded on its stream ahead of every gather
             // through them, their copy in flight with the batch's.
-            let tables = if let Some(_) = gathers[s] {
+            let tables = if gathers[s].is_some() {
                 None
             } else {
                 let mut t = homes[s].0.take().expect("the buffer's tables are home");

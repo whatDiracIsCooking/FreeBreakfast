@@ -1622,13 +1622,12 @@ impl Device<'_, '_> {
         let n = slots.len();
         // The target is the output, or the intermediate atop the stack,
         // every source below it.
-        let (low, mut target) = match slots[n - 1] {
+        let (low, mut target) = if let Slot::Tmp { at, .. } = slots[n - 1] {
             // A target longer than its block is written within it.
-            Slot::Tmp { at, .. } => split_at_mut(tmp, at),
-            _ => {
-                let len = tmp.len();
-                (part_mut(tmp, 0, len), part_mut(out, 0, out.len()))
-            }
+            split_at_mut(tmp, at)
+        } else {
+            let len = tmp.len();
+            (part_mut(tmp, 0, len), part_mut(out, 0, out.len()))
         };
         let read = |slot: Slot| -> Result<Part<'_, f64>> {
             match slot {

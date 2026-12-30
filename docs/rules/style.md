@@ -30,6 +30,23 @@ half's table.
 | That lint is suppressed only by a crate-root `#![expect]` in the members not yet converted, a list that only shrinks, and on a generated `bindings` module | [`style.md`](../style.md), "A doc comment's first paragraph" | `doc_check/tests/lint_config.rs::the_opening_lint_is_denied_and_expected_in_exactly_the_listed_members`; `doc_check/tests/lint_config.rs::an_unlisted_members_crate_root_expect_fails` |
 | A file's leading `//!` block is at most 60 lines, a longer one today within its ceiling, a list that only shrinks | [`style.md`](../style.md), "A module's header" | `doc_check/tests/doc_header.rs::a_header_is_within_the_cap_or_its_ceiling` |
 | A module's header describes its own file, never a sibling's contents | [`style.md`](../style.md), "A module's header" | **unenforced** (review: no scan tells whose contents a paragraph describes) |
+| An assertion that a value is empty prints the value when it fails | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `assert_is_empty` |
+| A widening cast is a `From` conversion, not an `as` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `cast_lossless` |
+| A lifetime that can be elided has no name | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `elidable_lifetime_names` |
+| A loop is over a reference, not over its `.iter()` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `explicit_iter_loop` |
+| An `if` with an `else` tests the positive condition | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `if_not_else` |
+| A copy of an owned value is spelled `.clone()` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `implicit_clone` |
+| A conditional panic is an `assert!` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `manual_assert` |
+| A `map` followed by an `unwrap_or` is one call | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `map_unwrap_or` |
+| A range that holds its end is written `..=` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `range_plus_one` |
+| A value not used again is moved, not cloned | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `redundant_clone` |
+| A closure that only calls a method is the method's path | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `redundant_closure_for_method_calls` |
+| A block's last statement that returns nothing ends in a semicolon | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `semicolon_if_nothing_returned` |
+| A `match` on one pattern and a wildcard is an `if let … else` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `single_match_else` |
+| A `&str` becomes a `String` by `.to_owned()` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `str_to_string` |
+| A value is passed on, not rebuilt from its own fields | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `unnecessary_struct_initialization` |
+| A name in scope is written without its path | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `unused_qualifications` |
+| An `impl` names its own type `Self` | [`style.md`](../style.md), "Lints whose fix is mechanical" | lint `use_self` |
 
 ## Kernel sources
 

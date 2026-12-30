@@ -58,7 +58,7 @@ pub fn constraints_at(p: &Point, corners: &[Vec<f64>]) -> Vec<Constraint> {
     let rotating: Vec<bool> = fb_mcscf::zvector::rotating_pairs(&p.weights).collect();
     (corners.iter())
         .map(|r| {
-            let (r, (c, roots, omega)) = if let Some(_) = p.dynamic {
+            let (r, (c, roots, omega)) = if p.dynamic.is_some() {
                 qd_b::displaced_dynamic(p, (1.0, r))
             } else {
                 let (r, (c, roots)) = qd_b::displaced(p, (1.0, r));

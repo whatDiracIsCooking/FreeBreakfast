@@ -604,7 +604,7 @@ fn gpu_lambda(
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, its rows of the
     // slab staged up or permuted on the card, then the two gemms into Λ.
-    for cut in chunk_ranges(share.start..share.end, rows_max) {
+    for cut in chunk_ranges(share.clone(), rows_max) {
         let (p0, rows) = (cut.start, cut.len());
         let r = blas_extent("rows", rows)?;
         let here = (share.start + on_card).saturating_sub(p0).min(rows);

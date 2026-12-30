@@ -771,20 +771,17 @@ fn a_gpus_handles_take_their_stream_once_before_the_workspace() {
 
 #[test]
 fn a_set_stream_outside_new_is_found() {
-    let src = |body: &str| {
-        vec![(
+    let found = |body: &str| {
+        misplaced_handle_calls(&[(
             "core/gpu/src/device/gpu.rs".to_owned(),
             format!(
                 "fn new() {{ wwr_blas_set_stream(); wwr_solver_dn_set_stream(); }}\n\
                  fn bind_workspace() {{ wwr_blas_set_workspace(); }}\n{body}"
             ),
-        )]
+        )])
     };
-    assert_eq!(
-        misplaced_handle_calls(&src("// wwr_blas_set_stream\n")),
-        [] as [String; 0]
-    );
-    let f = misplaced_handle_calls(&src("fn rebind() {\n    wwr_blas_set_stream();\n}\n"));
+    assert_eq!(found("// wwr_blas_set_stream\n"), [] as [String; 0]);
+    let f = found("fn rebind() {\n    wwr_blas_set_stream();\n}\n");
     assert_eq!(f.len(), 2, "{f:#?}");
     assert!(
         f[0].starts_with("core/gpu/src/device/gpu.rs:4: wwr_blas_set_stream is in `rebind`"),

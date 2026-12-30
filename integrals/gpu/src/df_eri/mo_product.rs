@@ -657,7 +657,7 @@ fn gpu_product<T: Precision>(
         blas_extent("o2", o2)?,
         blas_extent("kc", kc)?,
     );
-    for cut in chunk_ranges(rows.start..rows.end, rows_max) {
+    for cut in chunk_ranges(rows, rows_max) {
         let (q0, nr) = (cut.start, cut.len());
         let ri = blas_extent("nr", nr)?;
         // INVARIANT: each host end is joined home before the next aux

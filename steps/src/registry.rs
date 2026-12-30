@@ -566,7 +566,7 @@ mod tests {
 
     /// Every step type of the steps' sources is in the step list once, its
     /// `impl Entry` beside its `impl Step`, read off the sources (a
-    /// test-only probe, indented, aside), and each blanket impl of a
+    /// test-only probe, indented or in a `*tests` directory, aside), and each blanket impl of a
     /// property step (`impl<M: Method> Step<MainBus> for
     /// OneElectronGradient<M>`, or over a hook, `impl<M: HessianSides>`)
     /// in it once a method, beside its blanket
@@ -589,7 +589,9 @@ mod tests {
             for file in std::fs::read_dir(&dir).expect("the steps' directory reads") {
                 let path = file.expect("an entry reads").path();
                 if path.is_dir() {
-                    dirs.push(path);
+                    if !path.to_string_lossy().ends_with("tests") {
+                        dirs.push(path);
+                    }
                     continue;
                 }
                 let source = std::fs::read_to_string(&path).expect("a step's source reads");
