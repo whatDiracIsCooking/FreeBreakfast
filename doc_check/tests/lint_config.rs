@@ -225,7 +225,6 @@ const CAST_LINTS: [&str; 3] = [
 const UNCONVERTED_CASTS: &[&str] = &[
     "basis/src/lib.rs",
     "cc/gpu/src/lib.rs",
-    "ci/gpu/src/lib.rs",
     "core/gpu/src/lib.rs",
     "integrals/gpu/src/lib.rs",
     "integrals/host/src/lib.rs",

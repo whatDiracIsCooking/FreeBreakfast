@@ -158,7 +158,11 @@ pub fn rdm4_f(
     if folded {
         folded_ket(gpu, (n, n_alpha, sigma(folded, parity)), &phi, f, &mut ket)?;
     } else {
-        // n² is at most 2⁸ and the determinants within the gather's i32.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "gather_phi's contracts: n is at most 16 and the determinants fit an i32; Space::new holds a dimension under 2³¹"
+        )]
         let (nn32, d32) = (nn as i32, n_vec as i32);
         gpu.gemv(OP_T, nn32, d32, 1.0, &phi, nn32, f, 0.0, &mut ket)?;
     }
@@ -186,8 +190,11 @@ fn folded_ket(
     ket: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let nn = n * n;
-    // n² is at most 2⁸, and a string's rows at most m, within the gather's
-    // i32.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "rdm4_f's gather_phi holds n at most 16"
+    )]
     let nn32 = nn as i32;
     gpu.stream().zero(ket)?;
     for a in 0..m {
@@ -195,7 +202,13 @@ fn folded_ket(
         if a > 0 {
             let lower = part(phi, row, a * nn);
             let mut own = part_mut(ket, a * m, a);
-            gpu.gemv(OP_T, nn32, a as i32, 2.0, &lower, nn32, f, 0.0, &mut own)?;
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "a is under the set's strings, which StringSet::restricted holds under 2³¹"
+            )]
+            let ai = a as i32;
+            gpu.gemv(OP_T, nn32, ai, 2.0, &lower, nn32, f, 0.0, &mut own)?;
         }
         let diagonal = part(phi, row + a * nn, nn);
         let mut own = part_mut(ket, a * m + a, 1);

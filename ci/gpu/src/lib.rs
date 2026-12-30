@@ -28,14 +28,6 @@
 //! are the two modules that hold `unsafe` (`docs/programming_model.md`,
 //! "Capabilities are enforced by lints"); every other forbids it.
 
-#![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    reason = "style milestone: casts not yet converted"
-)]
-
-
 #[rustfmt::skip]
 mod bindings;
 mod launch;

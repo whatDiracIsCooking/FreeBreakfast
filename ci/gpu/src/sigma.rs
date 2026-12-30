@@ -538,7 +538,7 @@ impl Sigma<'_> {
         self.space.is_none() || alpha.dimensions() == self.space,
         "alpha carries the tables of this sigma's space"
     )]
-    #[debug_requires(
+    #[requires(
         layout == Layout::Full || self.shape[0] == self.shape[1],
         "the symmetric layout is over one set for both spins"
     )]
@@ -589,7 +589,7 @@ impl Sigma<'_> {
         self.space.is_none() || alpha.dimensions() == self.space,
         "alpha carries the tables of this sigma's space"
     )]
-    #[debug_requires(
+    #[requires(
         layout == Layout::Full || self.shape[0] == self.shape[1],
         "the symmetric layout is over one set for both spins"
     )]
@@ -645,6 +645,12 @@ impl Sigma<'_> {
         let chunk = chunk(n, extended);
         let contraction = part(&self.table, 0, p * (p + 1));
         let (mut g, mut d) = split_at_mut(scratch, extended * (p + 1));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "SigmaSpans::over refuses the rows of two sets past an i32, Space::new a dimension, and apply's contract holds the symmetric layout's triangle under them; p is 2080 at most"
+        )]
+        let (pi, ldg) = (p as i32, extended as i32);
         for j in 0..x.len() / rows {
             let xj = part(x, j * rows, rows);
             let mut yj = part_mut(y, j * rows, rows);
@@ -666,20 +672,26 @@ impl Sigma<'_> {
                 // G's rows [begin, begin + count) of every column, at
                 // leading dimension `extended`.
                 let mut gc = part_mut(&mut g, begin, extended * p + count);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "gather_d's contract on the rows' end"
+                )]
+                let ci = count as i32;
                 gpu.gemm(
                     OP_N,
                     OP_N,
-                    count as i32,
-                    (p + 1) as i32,
-                    p as i32,
+                    ci,
+                    pi + 1,
+                    pi,
                     1.0,
                     &dc,
-                    count as i32,
+                    ci,
                     &contraction,
-                    p as i32,
+                    pi,
                     0.0,
                     &mut gc,
-                    extended as i32,
+                    ldg,
                 )?;
             }
             launch::sigma_from_g(
@@ -734,6 +746,12 @@ impl Sigma<'_> {
             }
         }
         let contraction = part(&self.table, 0, p * (p + 1));
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "a StringSet spans 64 orbitals at most, so p is 2080 at most"
+        )]
+        let pi = p as i32;
         for j in 0..x.len() / rows {
             let xj = part(x, j * rows, rows);
             let mut yj = part_mut(y, j * rows, rows);
@@ -761,20 +779,26 @@ impl Sigma<'_> {
                         // The block's G rows [begin, begin + count) of every
                         // column, at leading dimension `block`.
                         let mut gc = part_mut(&mut g, begin, block * p + count);
+                        #[expect(
+                            clippy::cast_possible_truncation,
+                            clippy::cast_possible_wrap,
+                            reason = "a block is at most the two sets' determinants, which SigmaSpans::over refuses past an i32, and its rows are within it"
+                        )]
+                        let (ci, ldg) = (count as i32, block as i32);
                         gpu.gemm(
                             OP_N,
                             OP_N,
-                            count as i32,
-                            (p + 1) as i32,
-                            p as i32,
+                            ci,
+                            pi + 1,
+                            pi,
                             1.0,
                             &dc,
-                            count as i32,
+                            ci,
                             &contraction,
-                            p as i32,
+                            pi,
                             0.0,
                             &mut gc,
-                            block as i32,
+                            ldg,
                         )?;
                     }
                     launch::sigma_from_g_strings(
@@ -915,13 +939,19 @@ impl Sigma<'_> {
                 &mut dc,
             )?;
             let beta_sum = if begin == 0 { 0.0 } else { 1.0 };
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "gather_d's contracts: the rows' end fits an i32, and n is at most 64"
+            )]
+            let (ci, pi) = (count as i32, p as i32);
             gpu.gemv(
                 OP_T,
-                count as i32,
-                p as i32,
+                ci,
+                pi,
                 1.0,
                 &dc,
-                count as i32,
+                ci,
                 &part(c, begin, count),
                 beta_sum,
                 &mut packed,
