@@ -31,6 +31,8 @@ use fb_mcscf::hessian::Hessian;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::response_tolerance_for;
+#[cfg(doc)]
+use fb_mcscf::{fock, nac};
 
 use super::coupling::pair;
 pub use super::files::CasscfResponseOutput;
