@@ -11,27 +11,20 @@ pub(super) mod roles;
 pub(super) mod seeds;
 mod states;
 
-use fb_basis::BasisSet;
-use fb_ci::rdm::Parity;
 use fb_ci::sigma::Sigma;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
-use fb_core_gpu::budget::{DeviceScratch, HeapBuf, PinnedScratch};
-use fb_core_gpu::device::Part;
+use fb_core_gpu::budget::{DeviceScratch, HeapBuf};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::rotating_pairs;
-use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{BRead, Functional};
+use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::lagrangian::{Tenants, state};
 use fb_mrpt::nevpt2::qd::heff;
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 use report::answered;
 pub(in crate::steps::nevpt2) use report::multipliers;
 pub(super) use report::{Reported, set};
-use roles::{Ci, Ends, Reference, Seed, Solve, Walk, Walked};
+use roles::{Ends, Reference, Seed, Solve, Walk, Walked};
 use seeds::{Both, backwards};
 use serde::{Deserialize, Serialize};
 pub(in crate::steps::nevpt2) use states::derivative_state;
@@ -44,84 +37,84 @@ use super::uniform::Forward;
 use super::walks::{Elements, forward, qd_forward};
 use crate::steps::GPU0;
 
-/// QD state `k`'s Lagrangian into `out`'s `at`-th state (`docs/nevpt2_gradient.md`, "Steps") at the QD point's
-/// `spectrum`, E\[W\]'s elements and H_eff's eigenpairs ([`spectrum`]'s, which the caller runs once
-/// and a coupling's `nac::solve` shares): with an `edge` (a Hessian's or a cubic's run) the divisions refused
-/// over H₀'s `sigma` ([`refuse`]), and W = u_k u_kᵀ ([`state`]), then [`Tenants::qd_lagrangian`] at
-/// W over the walk backwards (with dynamic weights the `dynamic` roots' G and Z-vectors first,
-/// after W, [`Roots::solve`](super::dynamic::Roots::solve), their residuals into the state's, and
-/// [`Tenants::qd_lagrangian_dynamic`] over them, its p, a, q and u into `out`'s kept terms, the
-/// roots left in `dynamic` for the caller to keep), its multipliers into the host ends `z_o` and
-/// `z_c` and z^c, the sums' h̄ and X into `adjoint` and Λ into `out`'s, on the host (`uniform`, the
-/// uniform space's, [`super::uniform::lagrangian`], its max |τ| into the state's report), the mix, ζ's
-/// pair matrix and Θ into the state's ([`multipliers`]), and the rest by [`set`]. Beside a coupling
-/// (`out`'s) and `pq`, at `[nac] mult_ediff` `mult_ediff`, E\[W\] backwards once over W and
-/// h_PQ's W^PQ first ([`backwards`]), and the state's rest alone after it; h_PQ's answer back for `nac::solve`.
-/// SC's walks hold their perturber-long vectors in `perturbers`. From
-/// `start`, the state's carried (Z, z, Θ), its Z-vector starts there.
+/// A QD state's solve among the step's: which state, the QD point it is
+/// taken at, and the step's ends it writes.
+pub(super) struct State<'s, 'p, 'l> {
+    /// The state's place among `out`'s.
+    pub(super) at: usize,
+    /// The QD state, H_eff's eigenvalues ascending.
+    pub(super) k: usize,
+    /// Beside a coupling, whether h_PQ's seed is walked with the state's.
+    pub(super) pq: bool,
+    /// `[nac] mult_ediff`.
+    pub(super) mult_ediff: bool,
+    /// With dynamic weights, the roots and the point's space.
+    pub(super) dynamic: &'s mut Option<Weighted<'l, 'p>>,
+    /// E\[W\]'s elements and H_eff's eigenpairs ([`spectrum`]'s).
+    pub(super) spectrum: &'s (Elements, Vec<f64>, Vec<f64>),
+    /// In a Hessian's or a cubic's run, the divisions' tenants.
+    pub(super) edge: Option<&'s mut Edge<'l>>,
+    /// H₀'s sigma.
+    pub(super) sigma: &'s Sigma<'p>,
+    /// The sums' h̄ and X, on gpu0.
+    pub(super) h_bar: &'s mut DeviceScratch<'l, f64>,
+    pub(super) x: &'s mut DeviceScratch<'l, f64>,
+    /// The multipliers' host ends.
+    pub(super) z_o: &'s mut [f64],
+    pub(super) z_c: &'s mut [f64],
+}
+
+/// The QD state `of`'s Lagrangian into `out` (`docs/nevpt2_gradient.md`, "Steps") at the `reference`
+/// and the QD point's spectrum, E\[W\]'s elements and H_eff's eigenpairs ([`spectrum`]'s, which the
+/// caller runs once and a coupling's `nac::solve` shares): with an edge (a Hessian's or a cubic's
+/// run) the divisions refused over H₀'s sigma ([`refuse`]), and W = u_k u_kᵀ ([`state`]), then
+/// [`Tenants::qd_lagrangian`] at W over the `walk` backwards (with dynamic weights the roots' G and
+/// Z-vectors first, after W, [`Roots::solve`](super::dynamic::Roots::solve), their residuals into
+/// the state's, and [`Tenants::qd_lagrangian_dynamic`] over them, its p, a, q and u into `out`'s
+/// kept terms, the roots left for the caller to keep), its multipliers into the host ends and z^c,
+/// the sums' h̄ and X into the state's ends and Λ into `out`'s, on the host (the uniform space's,
+/// [`super::uniform::lagrangian`], its max |τ| into the state's report), the mix, ζ's pair matrix
+/// and Θ into the state's ([`multipliers`]), and the rest by [`set`]. Beside a coupling (`out`'s)
+/// and its `pq`, E\[W\] backwards once over W and h_PQ's W^PQ first ([`backwards`]), and the
+/// state's rest alone after it; h_PQ's answer back for `nac::solve`. SC's walks hold their
+/// perturber-long vectors in the `walk`'s. Its Z-vector is `solve`'s, from its start, the state's
+/// carried (Z, z, Θ).
 ///
 /// # Errors
 /// The walks', [`refuse`]'s (`Numerical` for two roots, or the last and
 /// the edge, under 1e-8 Eh), [`state`]'s (`Numerical` for a state within
 /// 1e-8 of another), [`Roots::solve`](super::dynamic::Roots::solve)'s and [`Tenants::qd_lagrangian`]'s or
 /// [`Tenants::qd_lagrangian_dynamic`]'s; beside a coupling [`backwards`]'.
-#[expect(
-    clippy::too_many_arguments,
-    clippy::type_complexity,
-    reason = "its callers are outside this file group"
-)]
 pub(super) fn solve<'a: 'r, 'r, 'l>(
     out: &mut Nevpt2ResponseOutput,
     lagrange: &mut Tenants<'a>,
-    (manager, on): (&EriManager, (&EriDims, &BasisSet)),
     held: &mut Held<'_>,
-    ((c, h), (h_mo, b), (strings, (vectors, parity)), (weights, energies)): (
-        (Part<'_, f64>, Part<'_, f64>),
-        (
-            Part<'_, f64>,
-            impl Into<BRead<'r, 'r, PinnedScratch<'a, f64>>>,
-        ),
-        (
-            (&DeviceStringSet, &DeviceStringSet),
-            (Part<'_, f64>, Parity),
-        ),
-        (&[f64], &[f64]),
-    ),
-    (pc, (counts, uniform), ((at, k, pq), mult_ediff), dynamic): (
-        Option<f64>,
-        (&Counts, bool),
-        ((usize, usize, bool), bool),
-        &mut Option<Weighted<'_, '_>>,
-    ),
-    (elements, eigenvalues, eigenvectors): &(Elements, Vec<f64>, Vec<f64>),
-    (edge, sigma): (Option<&mut Edge<'_>>, &Sigma<'_>),
-    (relaxed, diagonal, tolerance, start): (
-        &mut RelaxedHessian<'_, '_>,
-        &[f64],
-        f64,
-        Option<(&[f64], &[f64], &[f64])>,
-    ),
-    adjoint: (&mut DeviceScratch<'l, f64>, &mut DeviceScratch<'l, f64>),
-    (z_o, z_c): (&mut [f64], &mut [f64]),
-    (host_info, info, perturbers): (
-        &mut Option<PinnedScratch<'l, i32>>,
-        &mut DeviceScratch<'l, i32>,
-        &mut [f64],
-    ),
+    mut reference: Reference<'_, 'r, 'r, 'a>,
+    mut walk: Walk<'_, 'l>,
+    solve: Solve<'_, '_, '_>,
+    of: State<'_, '_, 'l>,
 ) -> Result<Option<QdAdjoint<()>>> {
+    let (at, k, dynamic) = (of.at, of.k, of.dynamic);
+    let (elements, eigenvalues, eigenvectors) = of.spectrum;
+    let (weights, energies, ci) = (reference.weights, reference.energies, reference.ci);
     // In a Hessian's or a cubic's run the divisions are refused here, before the
     // Lagrangian or any CP solve: the first point H_eff exists.
     let at_k = (energies, &eigenvalues[..], k);
     let least = elements.min_denominator.unwrap_or(f64::INFINITY);
-    let gaps = (edge.map(|e| refuse(held, e, (sigma, strings), at_k, least))).transpose()?;
+    let refused = |e| refuse(held, e, (of.sigma, ci.strings), at_k, least);
+    let gaps = of.edge.map(refused).transpose()?;
     let (w, heff_gap) = state(eigenvalues, eigenvectors, k)?;
     if let Some((roots, space)) = dynamic.as_mut() {
         roots.solve(
-            (manager, on),
+            (reference.manager, (reference.dims, reference.basis)),
             held,
-            ((c, h), (strings, &vectors), *space),
-            relaxed,
-            (diagonal, tolerance),
+            (
+                (reference.c, reference.h),
+                (ci.strings, &ci.vectors),
+                *space,
+            ),
+            solve.relaxed,
+            (solve.diagonal, solve.tolerance),
             &mut out.residuals,
         )?;
     }
@@ -130,65 +123,37 @@ pub(super) fn solve<'a: 'r, 'r, 'l>(
     let rotating = rotating_pairs(weights).filter(|&p| p).count();
     let zeros = |len: usize| -> Vec<f64> { (0..len).map(|_| 0.0).collect() };
     let (mut theta, mut zeta) = (zeros(rotating), zeros(n * (n - 1) / 2));
-    let ci = Ci {
-        strings,
-        vectors,
-        parity,
-    };
-    let mut reference = Reference {
-        manager,
-        dims: on.0,
-        basis: on.1,
-        c,
-        h,
-        h_mo,
-        b: b.into(),
-        ci,
-        weights,
-        energies,
-    };
-    let mut walk = Walk {
-        pc,
-        counts,
-        uniform,
-        host_info,
-        info,
-        perturbers,
-    };
     let (mut walked, mut coupling) = (None, None);
-    if pq {
+    if of.pq {
         let both = Both {
             at,
             w: &w,
-            h_bar: &mut *adjoint.0,
+            h_bar: &mut *of.h_bar,
             eigenvalues,
             eigenvectors,
-            mult_ediff,
+            mult_ediff: of.mult_ediff,
         };
         let (at_k, walk) = (reference.reborrow(), walk.reborrow());
         let [answer, pq] = backwards(out, lagrange, held, at_k, both, walk)?;
         (walked, coupling) = (Some(Walked { place: 0, answer }), Some(pq));
     }
-    let zc = out.at(&out.zc, at);
+    let (zc, uniform) = (out.at(&out.zc, at), walk.uniform);
     let got = super::uniform::lagrangian(
         lagrange,
         held,
         reference,
         walk,
         Solve {
-            relaxed,
-            diagonal,
-            tolerance,
-            start,
             dynamic: dynamic.as_ref(),
+            ..solve
         },
         Ends {
-            h_bar: adjoint.0,
+            h_bar: of.h_bar,
             lambda: out.lambda[at].rows().into(),
-            x: adjoint.1,
+            x: of.x,
             zc: &mut out.zc[zc],
-            z_o,
-            z_c,
+            z_o: of.z_o,
+            z_c: of.z_c,
         },
         Seed {
             w: &w,
