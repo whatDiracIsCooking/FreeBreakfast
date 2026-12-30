@@ -18,8 +18,10 @@
 extern "C" {
 #endif
 
-/// The largest momentum of an orbital shell mu or nu the third-derivative
-/// kernels have a kernel for, g: the la and lb extents of the ssd3eri3 table
+/// The largest momentum of an orbital shell mu or nu that the
+/// third-derivative kernels have a kernel for is g.
+///
+/// It is the la and lb extents of the ssd3eri3 table
 /// tools/emit/df_cubic_kernels.py writes, FelizJueves's DN_ERI3_L_MAX, which
 /// cubic_launch.cu static_asserts against it. The gradient's and the
 /// Hessian's (FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, gradient/gradient.h).

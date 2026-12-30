@@ -20,16 +20,20 @@
 extern "C" {
 #endif
 
-/// The largest momentum, of either shell, fb_ordered_pair_bound has a kernel
-/// for, g: the extent of the record_bound table
-/// tools/emit/exchange_kernels.py writes, which mmd_launch.cu static_asserts
-/// against it. It is the density-fitting energy's orbital limit
-/// (FB_THREE_CENTER_MAX_MOMENTUM), whose screen it is.
+/// The largest momentum, of either shell, that fb_ordered_pair_bound has a
+/// kernel for is g.
+///
+/// It is the extent of the record_bound table tools/emit/exchange_kernels.py
+/// writes, which mmd_launch.cu static_asserts against it. It is the
+/// density-fitting energy's orbital limit (FB_THREE_CENTER_MAX_MOMENTUM),
+/// whose screen it is.
 #define FB_RECORD_BOUND_MAX_MOMENTUM ((int32_t)4)
 
-/// What a class's records are formed from, on the device: the basis's shells
-/// and primitives, and the class's shell pairs. The struct is host memory,
-/// handed to a wrapper by address; every array is device memory.
+/// Holds what a class's records are formed from, on the device: the basis's
+/// shells and primitives, and the class's shell pairs.
+///
+/// The struct is host memory, handed to a wrapper by address; every array is
+/// device memory.
 ///
 /// A record is named by its index in the order the host would have written it
 /// (shell pair, then bra primitive, then ket primitive): the shell pair p
@@ -64,10 +68,12 @@ typedef struct fb_primitive_pair_source {
   const int32_t *rank;
 } fb_primitive_pair_source;
 
-/// A class's record fields on the device, writable: what fb_mmd_records
-/// fills. The dressed bounds are not among them; fb_ordered_pair_bound
-/// writes those. The struct is host memory, handed to
-/// fb_mmd_records by address; every array is device memory.
+/// Holds a class's record fields on the device, writable: what
+/// fb_mmd_records fills.
+///
+/// The dressed bounds are not among them; fb_ordered_pair_bound writes
+/// those. The struct is host memory, handed to fb_mmd_records by address;
+/// every array is device memory.
 typedef struct fb_primitive_pair_records {
   /// zeta = alpha + beta.
   double *zeta;

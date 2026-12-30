@@ -31,10 +31,11 @@ const CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usize;
 /// The kernel's name, which every refusal here names.
 const KERNEL: &str = "fb_three_center_cubic_class";
 
-/// Adds class `(la, lb, lp)`'s share of
-/// `Σ_mnP Γ_mnP d³(mn|P)/dR_x dR_y dR_z` into `t`, `(3 n_atom)³` at
-/// `(x 3 n_atom + y) 3 n_atom + z` with `x = 3 A + k`, on `stream`: `cells`
-/// uploaded into the head of `cells_dev`, then one
+/// Adds the share of class `(la, lb, lp)` in `Σ_mnP Γ_mnP d³(mn|P)/dR_x dR_y
+/// dR_z` into `t` on `stream`.
+///
+/// `t` is `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z` with `x = 3 A +
+/// k`: `cells` uploaded into the head of `cells_dev`, then one
 /// [`fb_three_center_cubic_class`] launch, one warp a cell. The upload's
 /// [`Pending`] comes back, holding `cells` until its wait.
 ///
@@ -192,12 +193,13 @@ pub fn three_center_cubic_class<'s, H: HostSlice<i32>>(
     Ok(uploaded)
 }
 
-/// The per-lane stack, in bytes, of the kernel [`three_center_cubic_class`]
-/// launches for class `(la, lb, lp)` on device `physical`: what a pass
-/// orders its launches by, largest first, read by
-/// [`fb_three_center_cubic_stack`], since the runtime grows the device's
-/// stack at each launch past the largest so far, at a cost that rises with
-/// the size (`docs/memory.md`, "Caps and margins").
+/// Returns the per-lane stack, in bytes, of the kernel that
+/// [`three_center_cubic_class`] launches for class `(la, lb, lp)` on device
+/// `physical`.
+///
+/// [`fb_three_center_cubic_stack`] reads it, and a pass orders its launches
+/// by it as
+/// [`three_center_gradient_stack`](crate::three_center_gradient_stack) says.
 ///
 /// # Errors
 /// A class with no kernel or the runtime's failure, as

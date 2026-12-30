@@ -9,10 +9,12 @@
 
 #include <stdint.h>
 
-/// One primitive-pair class on the device: the record arrays of a class, by
-/// pointer. The struct itself is host memory, handed to a wrapper by address;
-/// every array it points at is device memory with n_rec entries, and a vector
-/// is three arrays, one per axis, as the generated kernels take it.
+/// Holds one primitive-pair class on the device: the record arrays of a
+/// class, by pointer.
+///
+/// The struct itself is host memory, handed to a wrapper by address; every
+/// array it points at is device memory with n_rec entries, and a vector is
+/// three arrays, one per axis, as the generated kernels take it.
 typedef struct fb_primitive_pair_class_view {
   /// The bra shell's angular momentum, at most lb in the view of a basis's
   /// own class; a mixed class, or a swapped view, which only

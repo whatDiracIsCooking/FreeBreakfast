@@ -23,10 +23,6 @@
 //! Every launcher here has a safe call; `tests/host/mmd.rs` also holds the mmd
 //! launchers' refusals raw.
 
-#![expect(
-    clippy::too_long_first_doc_paragraph,
-    reason = "style milestone: not yet converted"
-)]
 
 
 #[rustfmt::skip]
@@ -62,10 +58,12 @@ pub use transpose_squares::transpose_squares;
 
 use fb_kernel_abi::Backend;
 
-/// Checks that the `libfb_integrals_kernels.so` this process loaded is the one
-/// these bindings describe, [`fb_kernel_abi::check_library`] over its
-/// [`fb_integrals_abi_version`] and [`fb_integrals_backend`]: call it once, before the
-/// first launch. Needs no device.
+/// Checks that the `libfb_integrals_kernels.so` this process loaded is the
+/// one these bindings describe.
+///
+/// It is [`fb_kernel_abi::check_library`] over its
+/// [`fb_integrals_abi_version`] and [`fb_integrals_backend`]: call it once,
+/// before the first launch. Needs no device.
 ///
 /// # Errors
 ///

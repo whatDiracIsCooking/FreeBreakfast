@@ -16,10 +16,12 @@ pub use fb_kernel_abi::{
     FB_BACKEND_HIP,
 };
 
-/// One primitive-pair class on the device: the record arrays of a class, by
-/// pointer. The struct itself is host memory, handed to a wrapper by address;
-/// every array it points at is device memory with n_rec entries, and a vector
-/// is three arrays, one per axis, as the generated kernels take it.
+/// Holds one primitive-pair class on the device: the record arrays of a
+/// class, by pointer.
+///
+/// The struct itself is host memory, handed to a wrapper by address; every
+/// array it points at is device memory with n_rec entries, and a vector is
+/// three arrays, one per axis, as the generated kernels take it.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct fb_primitive_pair_class_view {
@@ -76,37 +78,45 @@ pub struct fb_primitive_pair_class_view {
     /// The ket shell's rank, among the shells of momentum lb.
     pub rank_b: *const i32,
 }
-/// The largest momentum of a shell fb_conventional_eri_class has a kernel
-/// for, g: the extents of the seri table tools/emit/conventional_kernels.py
+/// The largest momentum of a shell that fb_conventional_eri_class has a
+/// kernel for is g.
+///
+/// It is the extents of the seri table tools/emit/conventional_kernels.py
 /// writes (FelizJueves's ERI_L_MAX), which conventional_launch.cu
 /// static_asserts against it.
 pub const FB_CONVENTIONAL_MAX_MOMENTUM: i32 = 4;
-/// The fields of one shell pair, each a segment of n_pair int32s, in this
-/// order: the pair's record range [rec0, rec1) among its class's records,
-/// and the first spherical AO of its two shells, off_a (the shell of la)
-/// and off_b (the shell of lb).
+/// One shell pair has this many fields, each a segment of n_pair int32s.
+///
+/// In order, they are the pair's record range [rec0, rec1) among its class's
+/// records, and the first spherical AO of its two shells, off_a (the shell
+/// of la) and off_b (the shell of lb).
 pub const FB_CONVENTIONAL_PAIR_FIELDS: i32 = 4;
 /// The fields of one task (a bra shell pair crossed with a ket shell pair),
 /// each a segment of n_task int32s, in this order: the bra pair's index
 /// among bra_pairs and the ket pair's among ket_pairs.
 pub const FB_CONVENTIONAL_TASK_FIELDS: i32 = 2;
-/// The sub-tasks a launch of a deep contraction is cut toward: a launch's
-/// pairs are split into sub-pairs until its tasks' work (bra records times
-/// ket records) is about this many sub-tasks' worth, and a split adds at
-/// most this many sub-tasks to it (docs/gpu_layer.md, "Deep
-/// contractions"). Measured on the RTX 3080, ZnH2 in cc-pVDZ: its
-/// Coulomb pass 34.6 s whole, 3.7 s at 10,000, 3.2 s at 30,000 and 3.1 s
-/// at 100,000; each sub-task the bound adds is staged in pinned memory
-/// beside every launch of a batch, so the bound is the knee.
+/// A launch of a deep contraction is cut toward this many sub-tasks
+/// (docs/gpu_layer.md, "Deep contractions").
+///
+/// A launch's pairs are split into sub-pairs until its tasks' work (bra
+/// records times ket records) is about this many sub-tasks' worth, and a
+/// split adds at most this many sub-tasks to it. Measured on the RTX 3080,
+/// ZnH2 in cc-pVDZ: its Coulomb pass 34.6 s whole, 3.7 s at 10,000, 3.2 s at
+/// 30,000 and 3.1 s at 100,000; each sub-task the bound adds is staged in
+/// pinned memory beside every launch of a batch, so the bound is the knee.
 pub const FB_CONVENTIONAL_SPLIT_TARGET: i32 = 10000;
-/// The roles of one task of a scatter pass, task-major, FB_CONVENTIONAL_ROLE_FIELDS
-/// int32s a task, in this order: the block position (0..3: the bra pair's
-/// shell of la, its shell of lb, the ket pair's of lc, its of ld) of the
-/// target's m, n, l and s, and diag, 1 when the target's row block is its
-/// column block and 0 otherwise.
+/// One task of a scatter pass has this many role fields, each an int32, held
+/// task-major.
+///
+/// In order, they are the block position (0..3: the bra pair's shell of la,
+/// its shell of lb, the ket pair's of lc, its of ld) of the target's m, n, l
+/// and s, and diag, 1 when the target's row block is its column block and 0
+/// otherwise.
 pub const FB_CONVENTIONAL_ROLE_FIELDS: i32 = 5;
-/// The largest momentum of an orbital shell mu or nu the third-derivative
-/// kernels have a kernel for, g: the la and lb extents of the ssd3eri3 table
+/// The largest momentum of an orbital shell mu or nu that the
+/// third-derivative kernels have a kernel for is g.
+///
+/// It is the la and lb extents of the ssd3eri3 table
 /// tools/emit/df_cubic_kernels.py writes, FelizJueves's DN_ERI3_L_MAX, which
 /// cubic_launch.cu static_asserts against it. The gradient's and the
 /// Hessian's (FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, gradient/gradient.h).
@@ -115,98 +125,124 @@ pub const FB_THREE_CENTER_CUBIC_MAX_MOMENTUM: i32 = 4;
 /// have a kernel for, l = 8: the lP extent of the same table, FelizJueves's
 /// DN_ERI3_AUX_L_MAX.
 pub const FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM: i32 = 8;
-/// The largest momentum of an orbital shell mu or nu the derivative kernels
-/// have a kernel for, g: the la and lb extents of the ssgeri3, ssxeri3 and
-/// ssd2eri3 tables tools/emit/df_gradient_kernels.py and
-/// tools/emit/df_hessian_kernels.py write, which gradient_launch.cu and
-/// hessian_launch.cu static_assert against it. The energy's
-/// FB_THREE_CENTER_MAX_MOMENTUM: every basis with an energy has a gradient
-/// and a Hessian.
+/// The largest momentum of an orbital shell mu or nu that the derivative
+/// kernels have a kernel for is g.
+///
+/// It is the la and lb extents of the ssgeri3, ssxeri3 and ssd2eri3 tables
+/// tools/emit/df_gradient_kernels.py and tools/emit/df_hessian_kernels.py
+/// write, which gradient_launch.cu and hessian_launch.cu static_assert
+/// against it. The energy's FB_THREE_CENTER_MAX_MOMENTUM: every basis with
+/// an energy has a gradient and a Hessian.
 pub const FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM: i32 = 4;
 /// The largest momentum of an auxiliary shell P the derivative kernels have a
 /// kernel for, l = 8: the lP extent of the same tables, the energy's
 /// FB_THREE_CENTER_AUX_MAX_MOMENTUM.
 pub const FB_THREE_CENTER_DERIVATIVE_AUX_MAX_MOMENTUM: i32 = 8;
-/// The fields of one gradient cell (an AO shell pair crossed with an aux
-/// shell), each a segment of n_cell int32s, in this order: the pair's bra
-/// record range [ab_rec0, ab_rec1) among its class's records, the aux shell's
-/// record range [p_rec0, p_rec1), the bra shell's, the ket shell's and the
-/// aux shell's first spherical function (off_a and off_b among the n_ao,
-/// off_p among the n_aux), and the atoms of the bra, the ket and the aux
-/// shell.
+/// One gradient cell (an AO shell pair crossed with an aux shell) has this
+/// many fields, each a segment of n_cell int32s.
+///
+/// In order, they are the pair's bra record range [ab_rec0, ab_rec1) among
+/// its class's records, the aux shell's record range [p_rec0, p_rec1), the
+/// bra shell's, the ket shell's and the aux shell's first spherical function
+/// (off_a and off_b among the n_ao, off_p among the n_aux), and the atoms of
+/// the bra, the ket and the aux shell.
 pub const FB_THREE_CENTER_GRADIENT_CELL_FIELDS: i32 = 10;
-/// The sub-cells one ssgeri3 launch is cut toward, one thread a sub-cell: about
-/// the RTX 3080's 104,448 resident threads. A caller cuts a launch's deep cells
-/// into sub-cells of at most W = max(1, ceil(sum n_bra n_aux / T)) record
-/// products, the aux record range first, then the bra range
-/// (docs/gpu_layer.md, "Deep contractions"); the kernel adds, so a cell's
-/// sub-cells sum to it. The launch shape stays here, with the kernel.
+/// One ssgeri3 launch is cut toward this many sub-cells, one thread a
+/// sub-cell: about the RTX 3080's 104,448 resident threads.
+///
+/// A caller cuts a launch's deep cells into sub-cells of at most W = max(1,
+/// ceil(sum n_bra n_aux / T)) record products, the aux record range first,
+/// then the bra range (docs/gpu_layer.md, "Deep contractions"); the kernel
+/// adds, so a cell's sub-cells sum to it. The launch shape stays here, with
+/// the kernel.
 pub const FB_THREE_CENTER_GRADIENT_CELL_TARGET: i32 = 100000;
-/// The densities one fb_three_center_gradient_class launch takes at most:
-/// the generated ssgeri3_d6<la, lb, lP>, whose table gradient_launch.cu
-/// reads by that name (tools/emit/df_gradient_kernels.py's MAX_DENS).
+/// One fb_three_center_gradient_class launch takes at most this many
+/// densities.
+///
+/// The bound is that of the generated ssgeri3_d6<la, lb, lP>, whose table
+/// gradient_launch.cu reads by that name
+/// (tools/emit/df_gradient_kernels.py's MAX_DENS).
 pub const FB_THREE_CENTER_GRADIENT_MAX_DENSITIES: i32 = 6;
-/// The fields of one derivative cell (an AO shell pair crossed with an aux
-/// shell), each a segment of n_cell int32s: a gradient cell's first seven,
-/// in its order (FB_THREE_CENTER_GRADIENT_CELL_FIELDS), with no atoms.
+/// One derivative cell (an AO shell pair crossed with an aux shell) has this
+/// many fields, each a segment of n_cell int32s.
+///
+/// They are a gradient cell's first seven, in its order
+/// (FB_THREE_CENTER_GRADIENT_CELL_FIELDS), with no atoms.
 pub const FB_THREE_CENTER_DERIVATIVE_CELL_FIELDS: i32 = 7;
-/// The sub-cells one ssxeri3 launch is cut toward, one thread a sub-cell:
-/// about the RTX 3080's 104,448 resident threads. A caller cuts a launch's
-/// deep cells into sub-cells of at most W = max(1, ceil(sum n_bra n_aux / T))
-/// record products, the aux record range first, then the bra range
-/// (docs/gpu_layer.md, "Deep contractions"); the kernel adds, so a cell's
-/// sub-cells sum to it. The launch shape stays here, with the kernel.
+/// One ssxeri3 launch is cut toward this many sub-cells, one thread a
+/// sub-cell: about the RTX 3080's 104,448 resident threads.
+///
+/// A caller cuts a launch's deep cells into sub-cells of at most W = max(1,
+/// ceil(sum n_bra n_aux / T)) record products, the aux record range first,
+/// then the bra range (docs/gpu_layer.md, "Deep contractions"); the kernel
+/// adds, so a cell's sub-cells sum to it. The launch shape stays here, with
+/// the kernel.
 pub const FB_THREE_CENTER_DERIVATIVE_CELL_TARGET: i32 = 100000;
-/// The sub-cells one ssd2eri3 launch is cut toward, one warp a sub-cell: 3,125
-/// warps, the same ~100,000 threads as FB_THREE_CENTER_GRADIENT_CELL_TARGET.
+/// One ssd2eri3 launch is cut toward this many sub-cells, one warp a
+/// sub-cell: 3,125 warps, the same ~100,000 threads as
+/// FB_THREE_CENTER_GRADIENT_CELL_TARGET.
+///
 /// A caller cuts a launch's deep cells as that constant says
 /// (docs/gpu_layer.md, "Deep contractions"); the kernel adds, so a cell's
 /// sub-cells sum to it.
 pub const FB_THREE_CENTER_HESSIAN_CELL_TARGET: i32 = 3125;
-/// The densities one fb_three_center_hessian_class launch takes at most:
-/// the generated ssd2eri3_d6<la, lb, lP>, whose table hessian_launch.cu
-/// reads by that name (tools/emit/df_hessian_kernels.py's MAX_DENS, the
-/// gradient's).
+/// One fb_three_center_hessian_class launch takes at most this many
+/// densities.
+///
+/// The bound is that of the generated ssd2eri3_d6<la, lb, lP>, whose table
+/// hessian_launch.cu reads by that name (tools/emit/df_hessian_kernels.py's
+/// MAX_DENS, the gradient's).
 pub const FB_THREE_CENTER_HESSIAN_MAX_DENSITIES: i32 = 6;
-/// The largest momentum of an orbital shell mu or nu
-/// fb_three_center_spherical_class has a kernel for, g: the la and lb extents
-/// of the ssperi3 table tools/emit/packed_three_center_kernels.py writes,
-/// which three_center_launch.cu static_asserts against it and against the
-/// orbital basis's limit. The derivatives' limits are their own and equal
+/// The largest momentum of an orbital shell mu or nu that
+/// fb_three_center_spherical_class has a kernel for is g.
+///
+/// It is the la and lb extents of the ssperi3 table
+/// tools/emit/packed_three_center_kernels.py writes, which
+/// three_center_launch.cu static_asserts against it and against the orbital
+/// basis's limit. The derivatives' limits are their own and equal
 /// (FB_THREE_CENTER_DERIVATIVE_MAX_MOMENTUM, gradient/gradient.h).
 pub const FB_THREE_CENTER_MAX_MOMENTUM: i32 = 4;
-/// The largest momentum of an auxiliary shell P
-/// fb_three_center_spherical_class has a kernel for, l = 8: the lP extent of
-/// the ssperi3 table, the aux basis's limit. It is above the orbital limit on
-/// purpose.
+/// The largest momentum of an auxiliary shell P that
+/// fb_three_center_spherical_class has a kernel for is l = 8.
+///
+/// It is the lP extent of the ssperi3 table, the aux basis's limit. It is
+/// above the orbital limit on purpose.
 pub const FB_THREE_CENTER_AUX_MAX_MOMENTUM: i32 = 8;
 /// The fields of one aux record, each a segment of n_aux_rec doubles, in this
 /// order: the centre's x, y and z, the exponent alpha, and the weight
 /// s = c (pi / alpha)^{3/2}.
 pub const FB_THREE_CENTER_AUX_FIELDS: i32 = 5;
-/// The fields of one packed cell (an AO shell pair crossed with an aux
-/// shell), each a segment of n_cell int32s, in this order: the pair's bra
-/// record range [ab_rec0, ab_rec1) among its class's records, the aux shell's
-/// record range [p_rec0, p_rec1), the cell's destination offset dst, and its
-/// diagonal flag diag, 1 for a shell's pair with itself and 0 otherwise.
+/// One packed cell (an AO shell pair crossed with an aux shell) has this
+/// many fields, each a segment of n_cell int32s.
+///
+/// In order, they are the pair's bra record range [ab_rec0, ab_rec1) among
+/// its class's records, the aux shell's record range [p_rec0, p_rec1), the
+/// cell's destination offset dst, and its diagonal flag diag, 1 for a
+/// shell's pair with itself and 0 otherwise.
 pub const FB_THREE_CENTER_PACKED_CELL_FIELDS: i32 = 6;
-/// The sub-cells one ssperi3 launch is cut toward, one thread a sub-cell: about
-/// the RTX 3080's 104,448 resident threads, as FB_THREE_CENTER_GRADIENT_CELL_TARGET.
-/// A caller cuts a launch's deep cells into sub-cells of at most
-/// W = max(1, ceil(sum n_bra n_aux / T)) record products, the aux record range
-/// first, then the bra range, dst and diag copied (docs/gpu_layer.md, "Deep
-/// contractions"); the kernel adds, so a cell's sub-cells sum to it. The launch
-/// shape stays here, with the kernel.
+/// One ssperi3 launch is cut toward this many sub-cells, one thread a
+/// sub-cell: about the RTX 3080's 104,448 resident threads, as
+/// FB_THREE_CENTER_GRADIENT_CELL_TARGET.
+///
+/// A caller cuts a launch's deep cells into sub-cells of at most W = max(1,
+/// ceil(sum n_bra n_aux / T)) record products, the aux record range first,
+/// then the bra range, dst and diag copied (docs/gpu_layer.md, "Deep
+/// contractions"); the kernel adds, so a cell's sub-cells sum to it. The
+/// launch shape stays here, with the kernel.
 pub const FB_THREE_CENTER_PACKED_CELL_TARGET: i32 = 100000;
-/// The largest momentum, of either shell, fb_ordered_pair_bound has a kernel
-/// for, g: the extent of the record_bound table
-/// tools/emit/exchange_kernels.py writes, which mmd_launch.cu static_asserts
-/// against it. It is the density-fitting energy's orbital limit
-/// (FB_THREE_CENTER_MAX_MOMENTUM), whose screen it is.
+/// The largest momentum, of either shell, that fb_ordered_pair_bound has a
+/// kernel for is g.
+///
+/// It is the extent of the record_bound table tools/emit/exchange_kernels.py
+/// writes, which mmd_launch.cu static_asserts against it. It is the
+/// density-fitting energy's orbital limit (FB_THREE_CENTER_MAX_MOMENTUM),
+/// whose screen it is.
 pub const FB_RECORD_BOUND_MAX_MOMENTUM: i32 = 4;
-/// What a class's records are formed from, on the device: the basis's shells
-/// and primitives, and the class's shell pairs. The struct is host memory,
-/// handed to a wrapper by address; every array is device memory.
+/// Holds what a class's records are formed from, on the device: the basis's
+/// shells and primitives, and the class's shell pairs.
+///
+/// The struct is host memory, handed to a wrapper by address; every array is
+/// device memory.
 ///
 /// A record is named by its index in the order the host would have written it
 /// (shell pair, then bra primitive, then ket primitive): the shell pair p
@@ -242,10 +278,12 @@ pub struct fb_primitive_pair_source {
     /// Each shell's rank among the basis's shells of its momentum.
     pub rank: *const i32,
 }
-/// A class's record fields on the device, writable: what fb_mmd_records
-/// fills. The dressed bounds are not among them; fb_ordered_pair_bound
-/// writes those. The struct is host memory, handed to
-/// fb_mmd_records by address; every array is device memory.
+/// Holds a class's record fields on the device, writable: what
+/// fb_mmd_records fills.
+///
+/// The dressed bounds are not among them; fb_ordered_pair_bound writes
+/// those. The struct is host memory, handed to fb_mmd_records by address;
+/// every array is device memory.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
 pub struct fb_primitive_pair_records {

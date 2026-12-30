@@ -12,13 +12,14 @@ use fb_core_gpu::device::{
 
 use crate::fb_pack_lower;
 
-/// `packed`, a packed lower triangle (`(p, q)`, `q <= p`, at `p (p + 1) /
-/// 2 + q`), written from `full`, `n × n` column-major, on `stream`: one
-/// [`fb_pack_lower`] launch. `(p, q)`, `q < p`, is `full`'s `(p, q) +
-/// (q, p)` and `(p, p)` its `(p, p)`, so a sum over every ordered pair is
-/// a sum over packed pairs; a non-symmetric `full` packs its symmetric
-/// part, twice it off the diagonal. Every element of `packed` is written
-/// and none read. An `n` of 0 enqueues nothing.
+/// Writes `packed`, a packed lower triangle, from `full`, `n × n`
+/// column-major, on `stream`, in one [`fb_pack_lower`] launch.
+///
+/// The triangle holds `(p, q)`, `q <= p`, at `p (p + 1) / 2 + q`. `(p, q)`,
+/// `q < p`, is `full`'s `(p, q) + (q, p)` and `(p, p)` its `(p, p)`, so a
+/// sum over every ordered pair is a sum over packed pairs; a non-symmetric
+/// `full` packs its symmetric part, twice it off the diagonal. Every element
+/// of `packed` is written and none read. An `n` of 0 enqueues nothing.
 ///
 /// # Errors
 /// The launch's failure, as [`fb_core_gpu::device::launch_status`] maps

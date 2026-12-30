@@ -54,11 +54,12 @@ const KERNEL: &str = "fb_conventional_eri_class";
 /// The scatter pass's.
 const PASS_KERNEL: &str = "fb_conventional_eri_pass";
 
-/// The packed pair index on the device, as [`pair_index`] wrote and
-/// uploaded it: the device slice is held here by value, so no one else
-/// writes it while [`conventional_eri_class`] trusts it, and so is the
-/// stream the upload went on, the one every launch through it is enqueued
-/// on.
+/// Holds the packed pair index on the device, as [`pair_index`] wrote and
+/// uploaded it.
+///
+/// The device slice is held here by value, so no one else writes it while
+/// [`conventional_eri_class`] trusts it, and so is the stream the upload
+/// went on, the one every launch through it is enqueued on.
 ///
 /// Only [`pair_index`] makes one, its fields private:
 ///
@@ -91,10 +92,11 @@ impl<D> PairIndex<'_, D> {
     }
 }
 
-/// The packed pair index of `n_ao` spherical AOs, element `m n_ao + n`
-/// holding `pidx(m, n)`, written into the head of `host` and uploaded into
-/// the head of `dev` on `stream`. The [`PairIndex`] keeps `dev` and
-/// `stream`; the upload's [`Pending`] holds `host` until its wait.
+/// Writes the packed pair index of `n_ao` spherical AOs into the head of
+/// `host` and uploads it into the head of `dev` on `stream`.
+///
+/// Element `m n_ao + n` holds `pidx(m, n)`. The [`PairIndex`] keeps `dev`
+/// and `stream`; the upload's [`Pending`] holds `host` until its wait.
 ///
 /// # Errors
 /// The upload's failure.
@@ -137,10 +139,11 @@ pub fn pair_index<'s, H: HostSliceMut<i32>, D: DeviceSliceMut<i32>>(
     Ok((PairIndex { stream, dev, n_ao }, uploaded))
 }
 
-/// The tasks of class `(la, lb | lc, ld)` whose elements lie in the row
-/// batch `[start, end)`, written field-major into the head of `out`, the
-/// bra pairs' indices then the ket pairs' ([`FB_CONVENTIONAL_TASK_FIELDS`]
-/// fields of the count returned).
+/// Writes the tasks of class `(la, lb | lc, ld)` whose elements lie in the
+/// row batch `[start, end)` into the head of `out`, and returns their count.
+///
+/// They are written field-major, the bra pairs' indices then the ket pairs'
+/// ([`FB_CONVENTIONAL_TASK_FIELDS`] fields of the count returned).
 ///
 /// `bra_pairs` and `ket_pairs` are the class's pair tables as
 /// [`conventional_eri_class`] takes them, [`FB_CONVENTIONAL_PAIR_FIELDS`]
@@ -363,12 +366,14 @@ fn target_blocks(term: Term, off: [i32; 4]) -> ([[i32; ROLE_FIELDS]; 4], usize) 
     (out, n)
 }
 
-/// The tasks of `term`'s pass of class `(la, lb | lc, ld)` in the row
-/// batch `[start, end)`, written into the head of `out`: the bra pairs'
-/// indices and the ket pairs' ([`FB_CONVENTIONAL_TASK_FIELDS`] fields of
-/// the count returned, field-major), then each task's roles
-/// ([`FB_CONVENTIONAL_ROLE_FIELDS`] a task, task-major), as
-/// [`conventional_eri_pass`] takes them.
+/// Writes the tasks of the pass of `term` for class `(la, lb | lc, ld)` in
+/// the row batch `[start, end)` into the head of `out`, and returns their
+/// count.
+///
+/// They are the bra pairs' indices and the ket pairs'
+/// ([`FB_CONVENTIONAL_TASK_FIELDS`] fields of the count returned,
+/// field-major), then each task's roles ([`FB_CONVENTIONAL_ROLE_FIELDS`] a
+/// task, task-major), as [`conventional_eri_pass`] takes them.
 ///
 /// The quartets are [`row_tasks`']: each unordered pair of shell pairs of
 /// the two tables once, kept when its last shell is in the batch. A task
@@ -453,11 +458,13 @@ pub fn pass_tasks(
     n_task
 }
 
-/// Class `(la, lb | lc, ld)` of the packed `(mn|ls)`, every index a real
-/// solid harmonic, into the row batch `[start, end)`: `tables` uploaded
-/// into the head of `tables_dev`, then one [`fb_conventional_eri_class`]
-/// launch, both on the stream `pidx` was uploaded on. The upload's
-/// [`Pending`] comes back, holding `tables` until its wait.
+/// Launches class `(la, lb | lc, ld)` of the packed `(mn|ls)`, every index a
+/// real solid harmonic, into the row batch `[start, end)`.
+///
+/// `tables` uploaded into the head of `tables_dev`, then one
+/// [`fb_conventional_eri_class`] launch, both on the stream `pidx` was
+/// uploaded on. The upload's [`Pending`] comes back, holding `tables` until
+/// its wait.
 ///
 /// - `bra` and `ket` are each class's `n_rec` records and their slice,
 ///   field-major, as `fb_mmd_records` writes them; the first eleven fields
@@ -611,7 +618,9 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     Ok(uploaded)
 }
 
-/// Class `(la, lb | lc, ld)` of `pass` into the row batch `[start, end)`:
+/// Launches class `(la, lb | lc, ld)` of `pass` into the row batch `[start,
+/// end)`.
+///
 /// `tables` uploaded into the head of `tables_dev`, then one
 /// [`fb_conventional_eri_pass`] launch, both on the stream `pidx` was
 /// uploaded on. The upload's [`Pending`] comes back, holding `tables` until
