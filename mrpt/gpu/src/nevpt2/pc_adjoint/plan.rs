@@ -112,7 +112,7 @@ pub fn adjoint_scratch(
     batch: Batch,
     lwork: usize,
 ) -> Result<(usize, usize)> {
-    with_bras(class, counts, batch, lwork, (0, 1))
+    with_bras(class, counts, batch, lwork, 0, 1)
 }
 
 /// [`adjoint_scratch`] of a ket walked with `bras` transition entries
@@ -122,7 +122,8 @@ pub(super) fn with_bras(
     counts: &Counts,
     batch: Batch,
     lwork: usize,
-    (bras, seeds): (usize, usize),
+    bras: usize,
+    seeds: usize,
 ) -> Result<(usize, usize)> {
     if class == Class::Sijrs {
         return sc_adjoint::adjoint_scratch(class, counts, batch);
@@ -147,12 +148,21 @@ fn bra_len(class: Class, n: usize, d: usize, seeds: usize) -> usize {
 /// end clears it, as one clears the einsum's lowerings.
 const PLANS_KEPT: usize = 1 << 10;
 
+/// A [`reverse_plan`]'s arguments, the key [`PLANS`] keeps its plan by.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct PlanKey {
+    class: Class,
+    counts: Counts,
+    width: usize,
+    lwork: usize,
+    bras: usize,
+    seeds: usize,
+}
+
 thread_local! {
     /// Each [`reverse_plan`] made on this thread, by its arguments: a
     /// batch's fit asks for the same plans at every walk.
-    #[expect(clippy::type_complexity, reason = "the plan's arguments, and the plan")]
-    static PLANS: RefCell<HashMap<(Class, Counts, usize, usize, usize, usize), Plan>> =
-        RefCell::new(HashMap::new());
+    static PLANS: RefCell<HashMap<PlanKey, Plan>> = RefCell::new(HashMap::new());
 }
 
 /// The reverse walk of `class` at a batch of `width`, 0 the whole extent,
@@ -165,7 +175,14 @@ pub(super) fn reverse_plan(
     bras: usize,
     seeds: usize,
 ) -> Result<Plan> {
-    let key = (class, *counts, width, lwork, bras, seeds);
+    let key = PlanKey {
+        class,
+        counts: *counts,
+        width,
+        lwork,
+        bras,
+        seeds,
+    };
     if let Some(plan) = PLANS.with_borrow(|kept| kept.get(&key).copied()) {
         return Ok(plan);
     }
