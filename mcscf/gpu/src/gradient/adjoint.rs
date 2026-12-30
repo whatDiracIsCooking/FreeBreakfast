@@ -27,7 +27,9 @@ use fb_core::error_handling::Status;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, GradientInto, RunDensity, Store};
+use fb_integrals::df_eri::{
+    CoulombPair, EriDims, EriManager, FitOf, GradientInto, RunDensity, Store,
+};
 
 #[cfg(doc)]
 use super::Spans;
@@ -483,8 +485,12 @@ impl Tenants<'_> {
             held,
             fit,
             usize::MAX,
-            (store_dev.as_mut().map(|s| part_mut(s, 0, s.len())), store),
-            (partner_dev.as_ref().map(|p| part(p, 0, p.len())), partner),
+            FitOf {
+                store_dev: store_dev.as_mut().map(|s| part_mut(s, 0, s.len())),
+                store,
+                partner_dev: partner_dev.as_ref().map(|p| part(p, 0, p.len())),
+                partner,
+            },
             w_pq,
         )?;
         let tenants = PairTenants {

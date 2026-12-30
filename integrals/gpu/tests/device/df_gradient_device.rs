@@ -36,8 +36,8 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Density, EriDims, EriManager, GradientAt, GradientInto, JkSum, ResidentScratch, RunDensity,
-    Store, StoresAt, ThreeCenterInto,
+    Density, EriDims, EriManager, FitOf, GradientAt, GradientInto, JkSum, ResidentScratch,
+    RunDensity, Store, StoresAt, ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 
@@ -1220,8 +1220,7 @@ impl<const ONE: bool> Step<Run> for FitProbe<ONE> {
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             if ONE { 1 } else { usize::MAX },
-            (None, &mut out.store),
-            (None, &partner),
+            FitOf::host(&mut out.store, &partner),
             &mut out.w,
         )
     }
@@ -1350,8 +1349,12 @@ impl Step<Run> for FitParts {
                 held,
                 &mut fit,
                 usize::MAX,
-                (store_dev, &mut host),
-                (partner_dev, &partner[c..]),
+                FitOf {
+                    store_dev,
+                    store: &mut host,
+                    partner_dev,
+                    partner: &partner[c..],
+                },
                 &mut w,
             )?;
             let h = held.gpu(0).stream().download(h, &out.dev_stores)?.sync()?;
@@ -2480,8 +2483,7 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
                 held,
                 &mut fit,
                 usize::MAX,
-                (None, &mut out.store),
-                (None, &partner),
+                FitOf::host(&mut out.store, &partner),
                 w_k,
             )?;
             for (col, w) in out.w.chunks_mut(q).enumerate() {
@@ -2500,8 +2502,7 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
                     held,
                     &mut fit,
                     usize::MAX,
-                    (None, slab),
-                    (None, of),
+                    FitOf::host(slab, of),
                     w,
                 )?;
             }

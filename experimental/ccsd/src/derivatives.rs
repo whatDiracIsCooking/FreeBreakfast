@@ -53,7 +53,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{
-    EriDims, EriManager, HessianInto, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+    EriDims, EriManager, FitOf, HessianInto, ResidentScratch, RunDensity, Store, ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
@@ -413,8 +413,7 @@ impl Step<Run> for PassStep {
                     held,
                     &mut fit_scratch,
                     usize::MAX,
-                    (None, &mut store),
-                    (None, &s.partner),
+                    FitOf::host(&mut store, &s.partner),
                     w,
                 )?;
                 fitted.extend_from_slice(&store);

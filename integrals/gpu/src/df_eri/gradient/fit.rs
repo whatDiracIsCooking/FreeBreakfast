@@ -22,7 +22,7 @@ use fb_core_gpu::scope;
 
 use super::plan::Plan;
 use super::tenants::OnGpu;
-use super::{Carved, ExchangeFactor, ResidentScratch};
+use super::{Carved, ExchangeFactor, FitOf, ResidentScratch};
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::{EriDims, EriManager};
@@ -72,9 +72,10 @@ impl EriManager {
     /// not depend on the chunks or the GPU count; the weight does only by
     /// the order of its sum over the columns.
     ///
-    /// **Two parts.** `store` and `partner` each come as `(device, host)`:
+    /// **Two parts.** `of` ([`FitOf`]) holds `store` and `partner`, each a
+    /// device part and a host part:
     /// the same leading columns of every store and of the partner on gpu0,
-    /// the rest on the host, `(None, host)` all on the host. The store's
+    /// the rest on the host, [`FitOf::host`] all on the host. The store's
     /// device part holds each store's leading columns, store after store,
     /// as its host part holds the rest. gpu0 alone fits the device
     /// columns, in place and before its share of the host columns, in
@@ -108,10 +109,6 @@ impl EriManager {
     /// # Panics
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -122,18 +119,18 @@ impl EriManager {
         "W is n_aux × n_aux a store, of one or more stores"
     )]
     #[debug_requires(
-        lt!(0, partner_dev.as_ref().map_or(0, DeviceSlice::len) + partner.len())
-            && eq!(partner_dev.as_ref().map_or(0, DeviceSlice::len) % dims.n_aux, 0)
-            && eq!(partner.len() % dims.n_aux, 0),
+        lt!(0, of.partner_dev.as_ref().map_or(0, DeviceSlice::len) + of.partner.len())
+            && eq!(of.partner_dev.as_ref().map_or(0, DeviceSlice::len) % dims.n_aux, 0)
+            && eq!(of.partner.len() % dims.n_aux, 0),
         "the partner is whole columns of n_aux rows, at least one"
     )]
     #[debug_requires(
         eq!(
-            store_dev.as_ref().map_or(0, DeviceSlice::len) * dims.n_aux * dims.n_aux,
-            partner_dev.as_ref().map_or(0, DeviceSlice::len) * w.len()
+            of.store_dev.as_ref().map_or(0, DeviceSlice::len) * dims.n_aux * dims.n_aux,
+            of.partner_dev.as_ref().map_or(0, DeviceSlice::len) * w.len()
         ) && eq!(
-            store.len() * dims.n_aux * dims.n_aux,
-            partner.len() * w.len()
+            of.store.len() * dims.n_aux * dims.n_aux,
+            of.partner.len() * w.len()
         ),
         "each part of the store is a store a weight, of its part of the partner's shape"
     )]
@@ -144,14 +141,14 @@ impl EriManager {
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         width: usize,
-        (store_dev, store): (Option<PartMut<'_, f64>>, &mut [f64]),
-        (partner_dev, partner): (Option<Part<'_, f64>>, &[f64]),
+        of: FitOf<'_>,
         w: &mut [f64],
     ) -> Status {
         let q = dims.n_aux;
         let n_stores = w.len() / (q * q);
-        let mut store_dev = store_dev.filter(|part| part.len() > 0);
-        let partner_dev = partner_dev.filter(|part| part.len() > 0);
+        let (store, partner) = (of.store, of.partner);
+        let mut store_dev = of.store_dev.filter(|part| part.len() > 0);
+        let partner_dev = of.partner_dev.filter(|part| part.len() > 0);
         let mut state = self
             .state
             .try_lock()
@@ -173,15 +170,13 @@ impl EriManager {
                 let a_dev = store_dev
                     .as_mut()
                     .map(|s| part_mut(s, z * len_dev, len_dev));
-                self.fit(
-                    dims,
-                    held,
-                    scratch,
-                    width,
-                    (a_dev, a),
-                    (partner_dev, partner),
-                    w,
-                )?;
+                let of = FitOf {
+                    store_dev: a_dev,
+                    store: a,
+                    partner_dev,
+                    partner,
+                };
+                self.fit(dims, held, scratch, width, of, w)?;
             }
             return Ok(());
         }

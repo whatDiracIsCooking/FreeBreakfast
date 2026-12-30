@@ -59,7 +59,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::scope;
 use fb_derivative_pass_share::seed;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{EriDims, EriManager, FitOf, ResidentScratch};
 
 /// The adjoints whose stores share the partner.
 const STORES: usize = 3;
@@ -429,8 +429,7 @@ impl Step<Run> for FitS {
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             usize::MAX,
-            (None, &mut h_stores),
-            (None, &h_partner),
+            FitOf::host(&mut h_stores, &h_partner),
             &mut w_prod,
         )?;
         drop(h_partner);

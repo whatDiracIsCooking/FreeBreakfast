@@ -8,7 +8,7 @@ use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, Store};
+use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, FitOf, HessianInto, Store};
 
 use super::gauge::{Factors, Fit, Room, Runs, gram_of, r_gauge};
 #[cfg(doc)]
@@ -381,8 +381,7 @@ impl<'a> Tenants<'a> {
             passes.held,
             &mut self.fit,
             usize::MAX,
-            (None, &mut *stores.store),
-            (None, &mut *stores.partner),
+            FitOf::host(&mut *stores.store, &*stores.partner),
             w,
         )?;
         gradient::add_coulomb_weight(w, q, &[(v, d_c), (d_c, d_a)]);

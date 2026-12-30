@@ -25,8 +25,8 @@ use super::plan::{CutOptions, Plan, Space, Stores, copy_lens, square};
 use super::second_pass::{Kernel, PassGpu, Records, Terms, three_center};
 use super::tenants::{Inputs, OnGpu, copies_of, copy_out, inputs};
 use super::{
-    CoulombPair, ExchangeFactor, GradientAt, GradientInto, ResidentScratch, RunDensity, Store,
-    StoresAt, ThreeCenterInto, stores_of,
+    CoulombPair, ExchangeFactor, FitOf, GradientAt, GradientInto, ResidentScratch, RunDensity,
+    Store, StoresAt, ThreeCenterInto, stores_of,
 };
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
@@ -472,7 +472,7 @@ impl EriManager {
                 Some(w_k) => w_k,
                 None => w,
             };
-            self.fit(d, held, &mut fit, usize::MAX, (None, here), (None, its), w)?;
+            self.fit(d, held, &mut fit, usize::MAX, FitOf::host(here, its), w)?;
             rest = (after, after_of);
         }
 

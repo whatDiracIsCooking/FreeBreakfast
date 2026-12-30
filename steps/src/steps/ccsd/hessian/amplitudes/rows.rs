@@ -10,7 +10,7 @@ use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{
-    EriDims, EriManager, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+    EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store, ThreeCenterInto,
 };
 use fb_integrals_host::df_gradient::two_electron_term;
 use fb_integrals_host::pool::HostPool;
@@ -118,8 +118,7 @@ pub(super) fn coordinate(
         held,
         fit,
         usize::MAX,
-        (None, x.stores),
-        (None, x.partner),
+        FitOf::host(x.stores, x.partner),
         x.w,
     )?;
     let (omega, w1) = x.w.split_at_mut(q * q);

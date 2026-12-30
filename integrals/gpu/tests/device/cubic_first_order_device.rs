@@ -94,7 +94,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{CrossSide, EriDims, EriManager, HessianInto, ResidentScratch, Store};
+use fb_integrals::df_eri::{
+    CrossSide, EriDims, EriManager, FitOf, HessianInto, ResidentScratch, Store,
+};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
 use crate::common::fd;
@@ -520,8 +522,7 @@ impl Step<Run> for Probe {
                 held,
                 f_scratch,
                 usize::MAX,
-                (None, &mut c),
-                (None, &partner),
+                FitOf::host(&mut c, &partner),
                 &mut w,
             )?;
             Ok(c)
