@@ -63,6 +63,15 @@ pub struct Share<'a> {
     pub ring: &'a ForkStream,
 }
 
+/// The two pinned buffers a share runs through and hands back.
+#[derive(Debug)]
+pub struct Pinned<S, L> {
+    /// What goes up is copied through it.
+    pub staging: S,
+    /// What comes down lands in it.
+    pub landing: L,
+}
+
 /// The orbitals a phase is cut over, by kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OrbitalCounts {

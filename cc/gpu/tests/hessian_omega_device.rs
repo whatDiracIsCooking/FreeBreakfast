@@ -44,10 +44,10 @@
 mod common;
 
 use common::{fock_blocks, turn_blocks};
-use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::hessian::omega;
-use fb_cc::ccsd::ladder::LadderPhase;
+use fb_cc::ccsd::ladder::{LadderPhase, RightDoubles};
 use fb_cc::ccsd::residual::ResidualPhase;
+use fb_cc::ccsd::{Pinned, Share, Vv};
 use fb_cc::eom::right::RightPhase;
 use fb_core::primitives::max_abs;
 use fb_core::testing::Seeded;
@@ -192,11 +192,13 @@ fn omega_at(budget: &Budget<'_>, gpu: &GpuResources, t2: &[f64], x: &Integrals) 
     let landing = budget.pinned::<f64>(0, ladder.landing_len());
     drop(
         (ladder.run_share(
-            (0, 1),
-            gpu,
-            &ring,
-            staging,
-            landing,
+            Share {
+                k: 0,
+                n_gpus: 1,
+                gpu,
+                ring: &ring,
+            },
+            Pinned { staging, landing },
             Vv::Host(b_vv),
             &d_t2,
             &mut scratch,
@@ -334,24 +336,28 @@ fn sigma(
         let slabs = [Vv::Host(x_vv), Vv::Host(b_vv)];
         let ends = match run {
             Run::Xi => ladder.run_mixed_share(
-                (k, n),
-                gpu,
-                &ring,
-                staging,
-                landing,
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring: &ring,
+                },
+                Pinned { staging, landing },
                 slabs,
                 &d_t2,
                 &mut scratch,
                 tasks,
             ),
             Run::Sigma(_) => ladder.run_sigma_share(
-                (k, n),
-                gpu,
-                &ring,
-                staging,
-                landing,
+                Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring: &ring,
+                },
+                Pinned { staging, landing },
                 slabs,
-                (&r2, &d_t2),
+                RightDoubles { r2: &r2, t2: &d_t2 },
                 &mut scratch,
                 tasks,
             ),

@@ -21,7 +21,6 @@ use fb_core_gpu::{scope, turn_read};
 use super::GPU0;
 use super::cut::OnGpu as SigmaOnGpu;
 use super::sigma::{FirstOrder, Sigma};
-use crate::ccsd::Vv;
 use crate::ccsd::density::DensityPhase;
 use crate::ccsd::hessian::lambda;
 use crate::ccsd::iteration::{
@@ -30,6 +29,7 @@ use crate::ccsd::iteration::{
 use crate::ccsd::ladder::LadderPhase;
 use crate::ccsd::lambda::{LambdaPhase, Share};
 use crate::ccsd::residual::ResidualPhase;
+use crate::ccsd::{self, Pinned, Vv};
 
 /// ζ's three phases, cut from one grant, the same on every GPU: g2's
 /// rows, Λ2's mixed ladder over both exchanged slabs, and the density
@@ -617,12 +617,17 @@ impl Rows<'_> {
             &mut s.out,
         )?;
         let mut scratch = part_mut(&mut z.phases, 0, p.ladder.device_len());
-        let (staging, landing) = p.ladder.run_mixed_share(
-            (k, n),
-            gpu,
-            ring,
-            staging,
-            home(&mut z.h_land)?,
+        let Pinned { staging, landing } = p.ladder.run_mixed_share(
+            ccsd::Share {
+                k,
+                n_gpus: n,
+                gpu,
+                ring,
+            },
+            Pinned {
+                staging,
+                landing: home(&mut z.h_land)?,
+            },
             [Vv::Host(self.slab_x), Vv::Host(self.slab)],
             &l2,
             &mut scratch,

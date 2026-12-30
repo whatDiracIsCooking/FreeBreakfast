@@ -57,7 +57,7 @@ use fb_cc::ccsd::hessian::dress::FirstOrderDress;
 use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
-use fb_cc::ccsd::{OrbitalCounts, Vv};
+use fb_cc::ccsd::{OrbitalCounts, Pinned, Share, Vv};
 use fb_cc::eom::solve::{Context, Phases, Sigma, Tenants, Work, tenants};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
@@ -386,11 +386,13 @@ fn omega_at(case: &Case, (b_x, h_x): (&[Vec<f64>; 3], &[f64]), s: f64) -> Vec<f6
     let landing = budget.pinned::<f64>(0, ladder.landing_len());
     drop(
         (ladder.run_share(
-            (0, 1),
-            &gpu,
-            &ring,
-            staging,
-            landing,
+            Share {
+                k: 0,
+                n_gpus: 1,
+                gpu: &gpu,
+                ring: &ring,
+            },
+            Pinned { staging, landing },
             Vv::Host(vv),
             &d_t2,
             &mut scratch,

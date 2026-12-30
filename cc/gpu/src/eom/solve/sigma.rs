@@ -18,14 +18,15 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::cut::{Gpu0, OnGpu, Phases, Work};
 use super::{Context, GPU0};
-use crate::ccsd;
 use crate::ccsd::dress::{Dressed, Ends, Undressed};
 use crate::ccsd::hessian::omega;
 use crate::ccsd::iteration::{
     Cut, UP_F_OO, UP_F_OV, UP_F_VO, UP_F_VV, UP_OO, UP_OV, UP_VO, b_vv, fill_fock, home, up_at,
 };
+use crate::ccsd::ladder::RightDoubles;
 use crate::ccsd::lambda::Share;
 use crate::ccsd::residual::ResidualPhase;
+use crate::ccsd::{self, Pinned};
 
 /// The first-order blocks a turn sends up into the head of a GPU's `up_x`.
 pub(super) struct FirstOrder<'a> {
@@ -718,12 +719,17 @@ impl<'a, 'l> Sigma<'a, 'l> {
             let stage = scope!("ladder");
             let (d_vv, d_vv_x) = (b_vv(p.held, &on.vv, vv), b_vv(p.held, &on.vv_x, vv_x));
             let mut s = part_mut(&mut on.phases, 0, p.ladder.device_len());
-            let (staging, landing) = (p.ladder).run_mixed_share(
-                (k, n),
-                gpu,
-                ring,
-                home(&mut on.h_ladder)?,
-                home(&mut on.h_landing)?,
+            let Pinned { staging, landing } = (p.ladder).run_mixed_share(
+                ccsd::Share {
+                    k,
+                    n_gpus: n,
+                    gpu,
+                    ring,
+                },
+                Pinned {
+                    staging: home(&mut on.h_ladder)?,
+                    landing: home(&mut on.h_landing)?,
+                },
                 [d_vv_x, d_vv],
                 &on.t2,
                 &mut s,
@@ -879,30 +885,25 @@ impl Turn<'_> {
         let slabs = [d_vv_x, d_vv];
         let mut s = part_mut(&mut on.phases, 0, p.ladder.device_len());
         let staging = home(&mut on.h_ladder)?;
-        let x = (&on.r2, &on.t2);
+        let x = RightDoubles {
+            r2: &on.r2,
+            t2: &on.t2,
+        };
+        let of = ccsd::Share {
+            k,
+            n_gpus: n,
+            gpu,
+            ring,
+        };
         on.h_ladder = Some(if let Some(mut sigma) = to {
-            (p.ladder).run_sigma_share_into(
-                (k, n),
-                gpu,
-                ring,
-                staging,
-                slabs,
-                x,
-                &mut s,
-                &mut sigma,
-            )?
+            (p.ladder).run_sigma_share_into(of, staging, slabs, x, &mut s, &mut sigma)?
         } else {
-            let (staging, landing) = (p.ladder).run_sigma_share(
-                (k, n),
-                gpu,
-                ring,
+            let pinned = Pinned {
                 staging,
-                home(&mut on.h_landing)?,
-                slabs,
-                x,
-                &mut s,
-                tasks,
-            )?;
+                landing: home(&mut on.h_landing)?,
+            };
+            let Pinned { staging, landing } =
+                (p.ladder).run_sigma_share(of, pinned, slabs, x, &mut s, tasks)?;
             on.h_landing = Some(landing);
             staging
         });

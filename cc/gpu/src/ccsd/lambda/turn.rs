@@ -42,10 +42,10 @@ use fb_core_gpu::{scope, turn_read};
 use fb_recipes::diis::Diis;
 
 use super::cut::{Gpu0, OnGpu, Phases, Work};
-use crate::ccsd::Vv;
 use crate::ccsd::iteration::{
     Cut, UP_F_OO, UP_F_OV, UP_F_VV, UP_OO, UP_OV, UP_VO, everywhere, home, up_at,
 };
+use crate::ccsd::{self, Pinned, Vv};
 
 /// gpu0, where the sum and the update run.
 pub(super) const GPU0: usize = 0;
@@ -321,29 +321,21 @@ impl Context<'_> {
         let l2d = part(&on.lam, 0, self.cut.l2());
         let stage = scope!("ladder");
         let vv_x = Vv::Host(exchanged);
+        let of = ccsd::Share {
+            k: gpu.gpu(),
+            n_gpus: share.n,
+            gpu,
+            ring,
+        };
         let staging = if let Some(mut omega) = to {
-            (p.ladder).run_share_into(
-                share.pair(),
-                gpu,
-                ring,
-                staging,
-                vv_x,
-                &l2d,
-                &mut on.phases,
-                &mut omega,
-            )?
+            (p.ladder).run_share_into(of, staging, vv_x, &l2d, &mut on.phases, &mut omega)?
         } else {
-            let (staging, landing) = (p.ladder).run_share(
-                share.pair(),
-                gpu,
-                ring,
+            let pinned = Pinned {
                 staging,
-                home(&mut on.h_land)?,
-                vv_x,
-                &l2d,
-                &mut on.phases,
-                tasks,
-            )?;
+                landing: home(&mut on.h_land)?,
+            };
+            let Pinned { staging, landing } =
+                (p.ladder).run_share(of, pinned, vv_x, &l2d, &mut on.phases, tasks)?;
             on.h_land = Some(landing);
             staging
         };

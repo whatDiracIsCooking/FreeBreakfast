@@ -64,7 +64,7 @@ use fb_cc::ccsd::iteration::Cut;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
-use fb_cc::ccsd::{OrbitalCounts, Vv, lambda};
+use fb_cc::ccsd::{OrbitalCounts, Pinned, Share, Vv, lambda};
 use fb_cc::eom::{left, solve};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Backing, Budget, Caps, Kind, Layout, Lease, Ledger, LockId, Span};
@@ -133,11 +133,13 @@ fn the_left_sigma_matches_the_dense_scripts() {
         let staging = budget.pinned::<f64>(0, phase.staging_len());
         let landing = budget.pinned::<f64>(0, phase.landing_len());
         let buffers = (phase.run_share(
-            (0, 1),
-            &held,
-            &ring,
-            staging,
-            landing,
+            Share {
+                k: 0,
+                n_gpus: 1,
+                gpu: &held,
+                ring: &ring,
+            },
+            Pinned { staging, landing },
             Vv::Host(&exchanged),
             &d_l2,
             &mut scratch,

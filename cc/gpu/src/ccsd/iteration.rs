@@ -46,6 +46,8 @@ pub use buffers::{Gpu0, OnGpu, Work, carve, carve_gpu0, energy_and_phi, fill_foc
 pub(crate) use buffers::{UP_F_OO, UP_F_OV, UP_F_VO, UP_F_VV, UP_OO, UP_OV, UP_VO, b_vv, h_mo};
 pub use cut::{Cut, DENSITY_BATCH, Phases, RESIDUAL_BLOCK, Tenants, tenants};
 
+use crate::ccsd::{self, Pinned};
+
 /// gpu0, where the update runs.
 const GPU0: usize = 0;
 
@@ -254,29 +256,21 @@ impl Share<'_> {
         let x = part(&on.amps, 0, self.c.l2());
         let b_vv = b_vv(p.held, &on.vv, self.vv);
         let staging = home(&mut on.h_ladder)?;
+        let share = ccsd::Share {
+            k,
+            n_gpus: n,
+            gpu,
+            ring,
+        };
         on.h_ladder = Some(if let Some(mut omega) = to {
-            (p.ladder).run_share_into(
-                (k, n),
-                gpu,
-                ring,
-                staging,
-                b_vv,
-                &x,
-                &mut on.phases,
-                &mut omega,
-            )?
+            (p.ladder).run_share_into(share, staging, b_vv, &x, &mut on.phases, &mut omega)?
         } else {
-            let (staging, landing) = (p.ladder).run_share(
-                (k, n),
-                gpu,
-                ring,
+            let pinned = Pinned {
                 staging,
-                home(&mut on.h_landing)?,
-                b_vv,
-                &x,
-                &mut on.phases,
-                tasks,
-            )?;
+                landing: home(&mut on.h_landing)?,
+            };
+            let Pinned { staging, landing } =
+                (p.ladder).run_share(share, pinned, b_vv, &x, &mut on.phases, tasks)?;
             on.h_landing = Some(landing);
             staging
         });

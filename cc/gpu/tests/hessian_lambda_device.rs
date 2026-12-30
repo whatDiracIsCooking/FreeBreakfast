@@ -71,12 +71,12 @@
 mod common;
 
 use common::turn_blocks;
-use fb_cc::ccsd::Vv;
 use fb_cc::ccsd::density::DensityPhase;
 use fb_cc::ccsd::hessian::lambda;
 use fb_cc::ccsd::ladder::LadderPhase;
 use fb_cc::ccsd::lambda::LambdaPhase;
 use fb_cc::ccsd::residual::ResidualPhase;
+use fb_cc::ccsd::{Pinned, Share, Vv};
 use fb_core::dense::matmul;
 use fb_core::primitives::max_abs;
 use fb_core::testing::Seeded;
@@ -243,11 +243,13 @@ fn g2_at(
     let swapped = exchanged(&phase, b_vv);
     drop(
         (ladder.run_share(
-            (0, 1),
-            gpu,
-            &ring,
-            staging,
-            landing,
+            Share {
+                k: 0,
+                n_gpus: 1,
+                gpu,
+                ring: &ring,
+            },
+            Pinned { staging, landing },
             Vv::Host(&swapped),
             &l2,
             &mut scratch,
@@ -332,11 +334,13 @@ fn tangent(
         drop(
             ladder
                 .run_mixed_share(
-                    (k, n),
-                    gpu,
-                    &ring,
-                    staging,
-                    landing,
+                    Share {
+                        k,
+                        n_gpus: n,
+                        gpu,
+                        ring: &ring,
+                    },
+                    Pinned { staging, landing },
                     [Vv::Host(&slabs[0]), Vv::Host(&slabs[1])],
                     &l2,
                     &mut scratch,

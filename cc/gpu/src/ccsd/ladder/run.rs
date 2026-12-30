@@ -18,18 +18,17 @@ use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, contract, permute};
 
 use super::{LadderPhase, SPEC, Virtuals};
-use crate::ccsd::Vv;
+use crate::ccsd::{Pinned, Share, Vv};
 
 impl LadderPhase {
-    /// Enqueue one GPU's share of the phase on `gpu`'s stream and bring
-    /// its slices down: `share` is `(k, n)`, GPU `k` of the `n` the phase
-    /// is dealt over, its tasks those `p ≡ k (mod n)`, and `tasks` their
+    /// Enqueue one GPU's share of the phase on its GPU's stream and bring
+    /// its slices down: its tasks are those `p ≡ k (mod n_gpus)` of the
+    /// [`Share`], and `tasks` their
     /// host ends in order, as [`deal`](LadderPhase::deal) cut them. Each
     /// task's slice `Ω^lad[:, :, A, B]`, `n_occ × n_occ × |A| × |B|`
     /// row-major, goes into the head of its host end, and for `A > B` its
     /// mirror `Ω^lad[:, :, B, A]`, `n_occ × n_occ × |B| × |A|`, after it.
-    /// A share with no task does nothing. One GPU's run is the share
-    /// `(0, 1)`.
+    /// A share with no task does nothing.
     ///
     /// Every argument but a host `b_vv` is this GPU's own. The shares are
     /// independent, so one may be enqueued beside another, each from its
@@ -43,19 +42,19 @@ impl LadderPhase {
     /// `d + n_vir (c + n_vir (j + n_occ i))`, with the pair symmetry
     /// `x_ij^cd = x_ji^dc`, on which the mirrors rest and which is not
     /// checked. `scratch` is [`device_len`](LadderPhase::device_len)
-    /// doubles, `staging` [`staging_len`](LadderPhase::staging_len) and
-    /// `landing` [`landing_len`](LadderPhase::landing_len); none's
+    /// doubles, `pinned.staging` [`staging_len`](LadderPhase::staging_len) and
+    /// `pinned.landing` [`landing_len`](LadderPhase::landing_len); none's
     /// contents on entry are read, and both pinned buffers are handed
-    /// back, staging first.
+    /// back.
     ///
-    /// Both pinned buffers are rings of one on `ring`, a stream of its
+    /// Both pinned buffers are rings of one on the share's ring, a stream of its
     /// own. A block of a host `b_vv` is copied into the staging and uploaded on
-    /// `ring`, forked from the GPU's stream behind the gemm that last read
+    /// that ring, forked from the GPU's stream behind the gemm that last read
     /// the block's device end and joined back into it before the next. A
     /// resident block's device end is written once and read only after,
     /// so only the first is forked, behind what the caller enqueued on the
     /// scratch, and the rest go up beside the tasks before them. A task's
-    /// slices come down on `ring` forked from the GPU's stream behind the
+    /// slices come down on the ring forked from the GPU's stream behind the
     /// task's last write of them and joined back into it, so the next
     /// task's contraction waits for the copy; the host waits on that copy,
     /// once the next task is enqueued, before it reads the landing buffer
@@ -66,7 +65,7 @@ impl LadderPhase {
     /// An enqueue's failure, or a fault a wait on a pinned buffer's copy
     /// surfaces; the buffer is then leaked, since a copy of it may still
     /// run.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
         eq!(b_vv.len(), self.n_aux * self.n_vir * self.n_vir)
             && eq!(b_vv.on_device(), self.in_place),
@@ -78,47 +77,40 @@ impl LadderPhase {
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), HostSlice::len(&staging))
-            && le!(self.landing_len(), HostSlice::len(&landing)),
+            && le!(self.staging_len(), HostSlice::len(&pinned.staging))
+            && le!(self.landing_len(), HostSlice::len(&pinned.landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
     #[debug_requires(
-        eq!(tasks.len(), self.block_pairs().filter(|(p, ..)| p % share.1 == share.0).count()),
+        eq!(tasks.len(), self.block_pairs().filter(|(p, ..)| p % share.n_gpus == share.k).count()),
         "tasks holds the share's tasks, as deal cut them"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: S,
-        landing: L,
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
         b_vv: Vv<'_>,
         x: &impl DeviceSlice<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
-    ) -> Result<(S, L)>
+    ) -> Result<Pinned<S, L>>
     where
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let to = Lands::Host(landing, tasks);
+        let to = Lands::Host(pinned.landing, tasks);
         let walk = Walk {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
+            k: share.k,
+            n_gpus: share.n_gpus,
+            gpu: share.gpu,
+            ring: share.ring,
             slabs: &[b_vv],
             x: part(x, 0, x.len()),
             r2: None,
         };
-        let (staging, landing) = self.run(&walk, staging, scratch, to)?;
+        let (staging, landing) = self.run(&walk, pinned.staging, scratch, to)?;
         let landing = landing.ok_or_else(|| Error::config("the ladder's landing is held"))?;
-        Ok((staging, landing))
+        Ok(Pinned { staging, landing })
     }
 
     /// [`run_share`](LadderPhase::run_share) over the mixed tile: the
@@ -166,7 +158,7 @@ impl LadderPhase {
     ///
     /// # Errors
     /// [`run_share`](LadderPhase::run_share)'s.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
         eq!(self.n_aux % 2, 0)
             && eq!(2 * slabs[0].len(), self.n_aux * self.n_vir * self.n_vir)
@@ -183,47 +175,40 @@ impl LadderPhase {
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), HostSlice::len(&staging))
-            && le!(self.landing_len(), HostSlice::len(&landing)),
+            && le!(self.staging_len(), HostSlice::len(&pinned.staging))
+            && le!(self.landing_len(), HostSlice::len(&pinned.landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
     #[debug_requires(
-        eq!(tasks.len(), self.block_pairs().filter(|(p, ..)| p % share.1 == share.0).count()),
+        eq!(tasks.len(), self.block_pairs().filter(|(p, ..)| p % share.n_gpus == share.k).count()),
         "tasks holds the share's tasks, as deal cut them"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_mixed_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: S,
-        landing: L,
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
         slabs: [Vv<'_>; 2],
         x: &impl DeviceSlice<f64>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
-    ) -> Result<(S, L)>
+    ) -> Result<Pinned<S, L>>
     where
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let to = Lands::Host(landing, tasks);
+        let to = Lands::Host(pinned.landing, tasks);
         let walk = Walk {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
+            k: share.k,
+            n_gpus: share.n_gpus,
+            gpu: share.gpu,
+            ring: share.ring,
             slabs: &slabs,
             x: part(x, 0, x.len()),
             r2: None,
         };
-        let (staging, landing) = self.run(&walk, staging, scratch, to)?;
+        let (staging, landing) = self.run(&walk, pinned.staging, scratch, to)?;
         let landing = landing.ok_or_else(|| Error::config("the ladder's landing is held"))?;
-        Ok((staging, landing))
+        Ok(Pinned { staging, landing })
     }
 
     /// [`run_mixed_share`](LadderPhase::run_mixed_share) with the ladder's
@@ -234,8 +219,8 @@ impl LadderPhase {
     /// σ^lad_ij^ab = Σ_cd R_ij^cd (ac|bd)~ + Σ_cd t_ij^cd (ac|bd)ˣ
     /// ```
     ///
-    /// `slabs` is `[B̃ˣ_vv, B̃_vv]`, in that order, and `(r2, t2)` the two
-    /// amplitude-shaped tensors on this GPU, each with the pair symmetry.
+    /// `slabs` is `[B̃ˣ_vv, B̃_vv]`, in that order, and `x` the two
+    /// amplitude-shaped tensors on this GPU ([`RightDoubles`]).
     /// Each task forms the tile `(Ac|Bd)~` of `B̃_vv`'s blocks and
     /// contracts it with R2 into its slice, then the mixed tile `(Ac|Bd)ˣ`
     /// and adds its contraction with t2 into the same slice, so the slice
@@ -247,7 +232,7 @@ impl LadderPhase {
     ///
     /// # Errors
     /// [`run_share`](LadderPhase::run_share)'s.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
         eq!(self.n_aux % 2, 0)
             && eq!(2 * slabs[0].len(), self.n_aux * self.n_vir * self.n_vir)
@@ -259,52 +244,46 @@ impl LadderPhase {
         "both slabs are on the device for a phase cut in place, on the host otherwise"
     )]
     #[debug_requires(
-        eq!(r2.len(), self.n_occ * self.n_occ * self.n_vir * self.n_vir) && eq!(t2.len(), r2.len()),
+        eq!(x.r2.len(), self.n_occ * self.n_occ * self.n_vir * self.n_vir)
+            && eq!(x.t2.len(), x.r2.len()),
         "R2 and t2 are n_occ × n_occ × n_vir × n_vir"
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), HostSlice::len(&staging))
-            && le!(self.landing_len(), HostSlice::len(&landing)),
+            && le!(self.staging_len(), HostSlice::len(&pinned.staging))
+            && le!(self.landing_len(), HostSlice::len(&pinned.landing)),
         "the scratch, the staging and the landing hold what the phase declared"
     )]
     #[debug_requires(
-        eq!(tasks.len(), self.block_pairs().filter(|(p, ..)| p % share.1 == share.0).count()),
+        eq!(tasks.len(), self.block_pairs().filter(|(p, ..)| p % share.n_gpus == share.k).count()),
         "tasks holds the share's tasks, as deal cut them"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_sigma_share<S, L>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: S,
-        landing: L,
+        share: Share<'_>,
+        pinned: Pinned<S, L>,
         slabs: [Vv<'_>; 2],
-        (r2, t2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        x: RightDoubles<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
         scratch: &mut impl DeviceSliceMut<f64>,
         tasks: &mut [&mut [f64]],
-    ) -> Result<(S, L)>
+    ) -> Result<Pinned<S, L>>
     where
         S: HostSlice<f64> + DerefMut<Target = [f64]>,
         L: HostSliceMut<f64> + Deref<Target = [f64]>,
     {
-        let to = Lands::Host(landing, tasks);
+        let to = Lands::Host(pinned.landing, tasks);
         let walk = Walk {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
+            k: share.k,
+            n_gpus: share.n_gpus,
+            gpu: share.gpu,
+            ring: share.ring,
             slabs: &slabs,
-            x: part(t2, 0, t2.len()),
-            r2: Some(part(r2, 0, r2.len())),
+            x: part(x.t2, 0, x.t2.len()),
+            r2: Some(part(x.r2, 0, x.r2.len())),
         };
-        let (staging, landing) = self.run(&walk, staging, scratch, to)?;
+        let (staging, landing) = self.run(&walk, pinned.staging, scratch, to)?;
         let landing = landing.ok_or_else(|| Error::config("the ladder's landing is held"))?;
-        Ok((staging, landing))
+        Ok(Pinned { staging, landing })
     }
 
     /// [`run_sigma_share`](LadderPhase::run_sigma_share) with nothing
@@ -314,7 +293,7 @@ impl LadderPhase {
     ///
     /// # Errors
     /// [`run_share_into`](LadderPhase::run_share_into)'s.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
         eq!(self.n_aux % 2, 0)
             && eq!(2 * slabs[0].len(), self.n_aux * self.n_vir * self.n_vir)
@@ -326,27 +305,21 @@ impl LadderPhase {
         "both slabs are on the device for a phase cut in place, on the host otherwise"
     )]
     #[debug_requires(
-        eq!(r2.len(), self.n_occ * self.n_occ * self.n_vir * self.n_vir)
-            && eq!(t2.len(), r2.len())
-            && eq!(omega.len(), r2.len()),
+        eq!(x.r2.len(), self.n_occ * self.n_occ * self.n_vir * self.n_vir)
+            && eq!(x.t2.len(), x.r2.len())
+            && eq!(omega.len(), x.r2.len()),
         "R2, t2 and σ^lad are n_occ × n_occ × n_vir × n_vir"
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len()) && le!(self.staging_len(), HostSlice::len(&staging)),
         "the scratch and the staging hold what the phase declared"
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     pub fn run_sigma_share_into<S>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
+        share: Share<'_>,
         staging: S,
         slabs: [Vv<'_>; 2],
-        (r2, t2): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+        x: RightDoubles<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
         scratch: &mut impl DeviceSliceMut<f64>,
         omega: &mut impl DeviceSliceMut<f64>,
     ) -> Result<S>
@@ -356,13 +329,13 @@ impl LadderPhase {
         let len = omega.len();
         let to = Lands::<HeapBuf<f64>>::Device(&mut part_mut(omega, 0, len));
         let walk = Walk {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
+            k: share.k,
+            n_gpus: share.n_gpus,
+            gpu: share.gpu,
+            ring: share.ring,
             slabs: &slabs,
-            x: part(t2, 0, t2.len()),
-            r2: Some(part(r2, 0, r2.len())),
+            x: part(x.t2, 0, x.t2.len()),
+            r2: Some(part(x.r2, 0, x.r2.len())),
         };
         let (staging, _) = self.run(&walk, staging, scratch, to)?;
         Ok(staging)
@@ -380,7 +353,7 @@ impl LadderPhase {
     /// # Errors
     /// An enqueue's failure, or a fault a wait on the staging's copy
     /// surfaces; the staging is then leaked.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
         eq!(b_vv.len(), self.n_aux * self.n_vir * self.n_vir)
             && eq!(b_vv.on_device(), self.in_place),
@@ -395,15 +368,9 @@ impl LadderPhase {
         le!(self.device_len(), scratch.len()) && le!(self.staging_len(), HostSlice::len(&staging)),
         "the scratch and the staging hold what the phase declared"
     )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     pub fn run_share_into<S>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
+        share: Share<'_>,
         staging: S,
         b_vv: Vv<'_>,
         x: &impl DeviceSlice<f64>,
@@ -416,10 +383,10 @@ impl LadderPhase {
         let len = omega.len();
         let to = Lands::<HeapBuf<f64>>::Device(&mut part_mut(omega, 0, len));
         let walk = Walk {
-            k: share.0,
-            n_gpus: share.1,
-            gpu,
-            ring,
+            k: share.k,
+            n_gpus: share.n_gpus,
+            gpu: share.gpu,
+            ring: share.ring,
             slabs: &[b_vv],
             x: part(x, 0, x.len()),
             r2: None,
@@ -698,6 +665,16 @@ impl LadderPhase {
         }
         Ok(())
     }
+}
+
+/// The two amplitude-shaped tensors the ladder's share of the right sigma
+/// is contracted with, each on the share's GPU and with the pair symmetry.
+#[derive(Debug)]
+pub struct RightDoubles<'a, R, T> {
+    /// R2, which the tile `(Ac|Bd)~` is contracted with.
+    pub r2: &'a R,
+    /// t2, which the mixed tile `(Ac|Bd)ˣ` is contracted with.
+    pub t2: &'a T,
 }
 
 /// What one GPU's share of the walk reads.
