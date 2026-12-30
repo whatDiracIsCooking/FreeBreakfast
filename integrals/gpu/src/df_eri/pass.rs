@@ -5,18 +5,21 @@ use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, PinnedTenant, Plain};
+use fb_core_gpu::budget::{DeviceBuf, DeviceTenant, PinnedBuf, PinnedTenant, Plain};
 use fb_core_gpu::device::{
-    Blas, DeviceSlice, GpuResources, LOWER, OP_N, OP_T, Part, Pending, Stream, blas_extent, part,
-    part_mut,
+    Blas, DeviceSlice, ForkStream, GpuResources, LOWER, OP_N, OP_T, Part, Pending, Stream,
+    blas_extent, part, part_mut,
 };
 use fb_core_gpu::scope;
 use fb_integrals_sys::{GatherTables, Gathered, gather_tables, packed_gather};
 
+use self::contract::{contract, contract32};
 use super::layout::{JkLayout, bd_cols, class_of};
 use super::manager::GpuState;
 use super::rotation::rotate;
 use super::{Density, EriDims, for_each_pair};
+
+mod contract;
 
 /// Calls `f(column, row m, column n, weight)` for every pair column of B in
 /// order.
@@ -79,21 +82,32 @@ pub(crate) trait Element: Blas + Gathered + Plain {
     /// One aux batch's contraction into the sums ([`contract`] or
     /// [`contract32`]); `cast` the densities cast to `f32` and the batch's
     /// J or K, for the fp32 pass alone.
-    #[expect(clippy::too_many_arguments, reason = "a pass's inner task")]
     fn contract(
         gpu: &GpuResources,
-        n: usize,
-        sq: (&Part<'_, Self>, usize),
-        dms: &[Density<'_>],
-        weights: &[(&[f64], &[f64])],
+        batch: &Batch<'_, Self>,
         sums: &mut [DeviceTenant<f64>],
-        scratch: (
-            &mut DeviceTenant<Self>,
-            &mut DeviceTenant<Self>,
-            &mut DeviceTenant<Self>,
-        ),
+        scratch: &mut Scratch<Self>,
         cast: Option<&mut Cast32>,
     ) -> Status;
+}
+
+/// One aux batch a contraction reads: its `rows` squares `sq`, each
+/// `n × n`, the densities as the GPU reads them, and each sum's `(j, k)`
+/// weights on them.
+pub(crate) struct Batch<'a, T> {
+    n: usize,
+    sq: &'a Part<'a, T>,
+    rows: usize,
+    dms: &'a [Density<'a>],
+    weights: &'a [(&'a [f64], &'a [f64])],
+}
+
+/// A contraction's scratch: the batch's `B_Q D` (or `B_Q C`, or `B_Q L`)
+/// blocks `bd`, its `B_Q R` blocks `x` and its `γ_Q`.
+pub(crate) struct Scratch<T> {
+    bd: DeviceTenant<T>,
+    x: DeviceTenant<T>,
+    gamma: DeviceTenant<T>,
 }
 
 /// An fp32 pass's densities on one GPU, each cast to `f32` once a pass,
@@ -118,19 +132,12 @@ impl Element for f64 {
 
     fn contract(
         gpu: &GpuResources,
-        n: usize,
-        sq: (&Part<'_, Self>, usize),
-        dms: &[Density<'_>],
-        weights: &[(&[f64], &[f64])],
+        batch: &Batch<'_, Self>,
         sums: &mut [DeviceTenant<f64>],
-        scratch: (
-            &mut DeviceTenant<Self>,
-            &mut DeviceTenant<Self>,
-            &mut DeviceTenant<Self>,
-        ),
+        scratch: &mut Scratch<Self>,
         _: Option<&mut Cast32>,
     ) -> Status {
-        contract(gpu, n, sq, dms, weights, sums, scratch)
+        contract(gpu, batch, sums, scratch)
     }
 }
 
@@ -149,22 +156,15 @@ impl Element for f32 {
 
     fn contract(
         gpu: &GpuResources,
-        n: usize,
-        sq: (&Part<'_, Self>, usize),
-        dms: &[Density<'_>],
-        weights: &[(&[f64], &[f64])],
+        batch: &Batch<'_, Self>,
         sums: &mut [DeviceTenant<f64>],
-        scratch: (
-            &mut DeviceTenant<Self>,
-            &mut DeviceTenant<Self>,
-            &mut DeviceTenant<Self>,
-        ),
+        scratch: &mut Scratch<Self>,
         cast: Option<&mut Cast32>,
     ) -> Status {
         // INVARIANT: an fp32 pass's layout has its cast regions, carved
         // by `gpu_pass` at its start.
         let cast = cast.expect("an fp32 pass casts its densities");
-        contract32(gpu, n, sq, dms, weights, sums, scratch, cast)
+        contract32(gpu, batch, sums, scratch, cast)
     }
 }
 
@@ -187,10 +187,9 @@ impl Element for f32 {
 /// buffer's gather tables are checked and uploaded once, at its first
 /// batch, on its stream, and every gather on it reads them
 /// ([`GatherTables`]).
-#[expect(clippy::too_many_arguments, reason = "a manager's inner task")]
 #[expect(
-    clippy::too_many_lines,
-    reason = "one ring's life: its tables, its turns and its halved sums share the buffers and streams"
+    clippy::too_many_arguments,
+    reason = "a manager's inner task; its callers are outside this file group"
 )]
 pub(crate) fn gpu_pass<T: Element>(
     d: &EriDims,
@@ -220,188 +219,56 @@ pub(crate) fn gpu_pass<T: Element>(
     };
     let right = densities.iter().find_map(|m| m.right());
     let staged_right = right.map(|r| st.buf.tenant(&l.r.span::<f64>(l.right, r.len())));
-    let mut sums: Vec<_> = (l.sums.iter().take(weights.len()))
+    let sums: Vec<_> = (l.sums.iter().take(weights.len()))
         .map(|&at| st.buf.tenant(&l.r.span::<f64>(at, n2)))
         .collect();
     let cols = bd_cols(n, densities, weights);
     let shared = right.map_or(0, |r| r.len() / n.max(1));
-    let mut bd = st.buf.tenant(&l.r.span::<T>(l.bd, width * n * cols));
-    let mut x = st.buf.tenant(&l.r.span::<T>(l.x, width * n * shared));
-    let mut gamma = st.buf.tenant(&l.r.span::<T>(l.gamma, width));
-    // Each density as this GPU reads it: the caller's on gpu0, its copies
-    // on every other.
-    let dms: Vec<Density<'_>> = match here {
-        Some(h) => h.to_vec(),
-        None => (densities.iter().zip(&staged))
-            .map(|(m, c)| {
-                let c = part(c, 0, m.matrix().len());
-                match *m {
-                    Density::Dense(_) => Density::Dense(c),
-                    Density::Occupied(_, k) => Density::Occupied(c, k),
-                    Density::Shared(_, r, k) => Density::Shared(
-                        c,
-                        part(
-                            staged_right
-                                .as_ref()
-                                .expect("a factor's right factor is copied"),
-                            0,
-                            r.len(),
-                        ),
-                        k,
-                    ),
-                }
-            })
-            .collect(),
+    let scratch = Scratch {
+        bd: st.buf.tenant(&l.r.span::<T>(l.bd, width * n * cols)),
+        x: st.buf.tenant(&l.r.span::<T>(l.x, width * n * shared)),
+        gamma: st.buf.tenant(&l.r.span::<T>(l.gamma, width)),
     };
-    // An fp32 pass's densities, each cast once a pass on the GPU's stream,
-    // behind the caller's work or the copy's.
-    let mut cast = match &l.cast {
-        Some((d32, right32, jk32)) => {
-            let mut c = Cast32 {
-                d: Vec::new(),
-                right: None,
-                jk: st.buf.tenant(&l.r.span::<f32>(*jk32, n2)),
-            };
-            for (m, &at) in dms.iter().zip(d32) {
-                let src = m.matrix();
-                let mut dst = st.buf.tenant(&l.r.span::<f32>(at, src.len()));
-                fb_recipes::cast(gpu, &src, &mut dst)?;
-                c.d.push(dst);
-            }
-            if let Some(r) = dms.iter().find_map(|m| m.right()) {
-                let mut dst = st.buf.tenant(&l.r.span::<f32>(*right32, r.len()));
-                fb_recipes::cast(gpu, &r, &mut dst)?;
-                c.right = Some(dst);
-            }
-            Some(c)
-        }
-        None => None,
+    let dms = densities_here(here, densities, &staged, staged_right.as_ref());
+    let cast = cast_densities(gpu, &mut st.buf, l, &dms, n2)?;
+    let mut work = Work {
+        sums,
+        scratch,
+        cast,
     };
-    for s in &mut sums {
+    for s in &mut work.sums {
         gpu.stream().zero(s)?;
     }
-    let mut buffers: Vec<_> = (0..depth)
-        .map(|s| {
-            (
-                st.buf.tenant(&l.r.span::<T>(l.staging[s], width * n_col)),
-                st.buf.tenant(&l.r.span::<T>(l.squares[s], width * n2)),
-            )
-        })
-        .collect();
-    // Each buffer's gather tables on the device, until its first batch
-    // hands them to its `GatherTables`.
-    let mut t_devs: Vec<Option<DeviceTenant<i32>>> = (0..depth)
-        .map(|s| Some(st.buf.tenant(&l.r.span::<i32>(l.tables[s], 2 * n_col))))
-        .collect();
-    let mut gathers: Vec<Option<GatherTables<'_, DeviceTenant<i32>>>> =
-        (0..depth).map(|_| None).collect();
-    // Each buffer's pinned ends: the gather tables, written at its first
-    // batch, and the rows of B.
-    type Home<T> = (Option<PinnedTenant<i32>>, Option<PinnedTenant<T>>);
-    let mut homes: Vec<Home<T>> = (0..depth)
-        .map(|s| {
-            let t = st.pinned.tenant(&l.p.span::<i32>(l.h_tables[s], 2 * n_col));
-            let p = st
-                .pinned
-                .tenant(&l.p.span::<T>(l.h_packed[s], width * n_col));
-            (Some(t), Some(p))
-        })
-        .collect();
+    let (mut slots, mut homes) = ring_ends::<T>(&mut st.buf, &mut st.pinned, l, width, d);
     let batches = row_batches(&share, resident, width);
-    let ring = &st.ring;
-    let on_device = &mut st.resident;
-    let on_device32 = &mut st.resident32;
-    let mine = T::host(b, b32);
+    let turn = Turn {
+        d,
+        basis,
+        share: &share,
+        resident,
+        width,
+        gpu,
+        ring: &st.ring,
+        mine: T::host(b, b32),
+        on_device: T::resident(&mut st.resident, &mut st.resident32),
+        gather_weights: &gather_weights,
+        dms: &dms,
+        weights,
+    };
     rotate(
         depth,
         batches,
         &mut homes,
-        |homes, s, (first, end)| {
-            let fork = &ring[s];
-            let up = fork.stream();
-            let rows = width.min(end - first);
-            let stage = scope!(trace, "rows of B");
-            // The buffer's first batch of the pass: its gather tables,
-            // checked and uploaded on its stream ahead of every gather
-            // through them, their copy in flight with the batch's.
-            let tables = if gathers[s].is_some() {
-                None
-            } else {
-                let mut t = homes[s].0.take().expect("the buffer's tables are home");
-                pair_columns(d, basis, |c, m, nn, _| {
-                    t[c] = m;
-                    t[n_col + c] = nn;
-                });
-                let dev = t_devs[s]
-                    .take()
-                    .expect("the buffer's device tables are unused");
-                let (g, uploaded) = gather_tables(up, (n, n_col), t, dev)?;
-                gathers[s] = Some(g);
-                Some(uploaded)
-            };
-            let (staging, squares) = &mut buffers[s];
-            let (rows_of_b, packed) = stage_rows(
-                up,
-                (mine, T::resident(on_device, on_device32)),
-                (&mut homes[s].1, staging),
-                (first, first - share.start, rows),
-                (resident, n_col),
-            )?;
-            // No zero of the squares before the gather: `pair_columns`
-            // walks every shell pair i <= j, screened or not (a dropped pair's
-            // columns are zeros in B), so the gather stores every element of
-            // each of the batch's `rows` squares, and everything below reads
-            // those `rows` alone (`sq`, `contract`); what a short batch leaves
-            // in the buffer past them is never read
-            // (`tests::the_gather_writes_every_element_of_a_full_and_a_short_batch`).
-            let mut sq = part_mut(squares, 0, rows * n2);
-            let gather = gathers[s]
-                .as_ref()
-                .expect("made at the buffer's first batch");
-            packed_gather(gather, rows, &gather_weights, &rows_of_b, &mut sq)?;
-            stage.end([up])?;
-            // The contraction after the gather: the ring buffer joined into
-            // the GPU's stream.
-            fork.record_join()?;
-            fork.join_into(gpu.stream())?;
-            let sq = part(squares, 0, rows * n2);
-            T::contract(
-                gpu,
-                n,
-                (&sq, rows),
-                &dms,
-                weights,
-                &mut sums,
-                (&mut bd, &mut x, &mut gamma),
-                cast.as_mut(),
-            )?;
-            // The ring buffer's next upload and gather after this
-            // contraction, which reads its squares: the ring buffer forked
-            // from the GPU's stream now, behind the contraction and nothing
-            // later.
-            fork.fork_from(gpu.stream())?;
-            Ok((packed, tables))
-        },
+        |homes, s, (first, end)| enqueue(&turn, &mut slots, &mut work, homes, s, first, end),
         // The buffer's last copies have run: its pinned ends come home (a
         // resident batch past the buffer's first made none, so there is
         // nothing to wait for). Its device end waits for the contraction,
         // which the ring buffer was forked from when it was enqueued. After the last
         // batch, whoever fans out, joins: the manager's streams have run,
         // and the pinned ends are home for the next pass.
-        |homes, s, (packed, tables)| {
-            match (tables, packed) {
-                (Some(tables), Some(packed)) => {
-                    let (t, p) = ring_wait!(tables.join(packed)?)?;
-                    homes[s] = (Some(t), Some(p));
-                }
-                (Some(tables), None) => homes[s].0 = Some(ring_wait!(tables)?),
-                (None, Some(packed)) => homes[s].1 = Some(ring_wait!(packed)?),
-                (None, None) => {}
-            }
-            Ok(())
-        },
+        |homes, s, flight| land(homes, s, flight),
     )?;
-    drop((homes, gathers, t_devs, buffers, cast));
+    drop((homes, slots, work.cast.take()));
     if folds(&dms) {
         // Each sum holds half its symmetric terms and `Y Xᵀ` alone: the
         // sum is that plus its transpose. The first ring buffer's squares,
@@ -410,25 +277,316 @@ pub(crate) fn gpu_pass<T: Element>(
         let mut scratch = st
             .buf
             .tenant(&l.r.span::<f64>(l.squares[0], bytes / size_of::<f64>()));
-        for s in &mut sums {
+        for s in &mut work.sums {
             fold(gpu, n, s, &mut scratch)?;
         }
     }
+    mirror_syrk_sums(gpu, n, &mut work.sums, &dms, weights)?;
+    // The fragments are read on the manager's first stream: it is forked
+    // from the GPU's behind the contractions.
+    st.ring[0].fork_from(gpu.stream())?;
+    Ok(())
+}
+
+/// Each density as a GPU reads it: the caller's `here` on gpu0, on every
+/// other its copies `staged`, a shared right factor's in `staged_right`.
+fn densities_here<'a>(
+    here: Option<&[Density<'a>]>,
+    densities: &[Density<'_>],
+    staged: &'a [DeviceTenant<f64>],
+    staged_right: Option<&'a DeviceTenant<f64>>,
+) -> Vec<Density<'a>> {
+    match here {
+        Some(h) => h.to_vec(),
+        None => (densities.iter().zip(staged))
+            .map(|(m, c)| {
+                let c = part(c, 0, m.matrix().len());
+                match *m {
+                    Density::Dense(_) => Density::Dense(c),
+                    Density::Occupied(_, k) => Density::Occupied(c, k),
+                    Density::Shared(_, r, k) => Density::Shared(
+                        c,
+                        part(
+                            staged_right.expect("a factor's right factor is copied"),
+                            0,
+                            r.len(),
+                        ),
+                        k,
+                    ),
+                }
+            })
+            .collect(),
+    }
+}
+
+/// An fp32 pass's densities, each cast once a pass on the GPU's stream,
+/// behind the caller's work or the copy's; `None` for an fp64 pass, whose
+/// layout has no cast regions.
+fn cast_densities(
+    gpu: &GpuResources,
+    buf: &mut DeviceBuf<u8>,
+    l: &JkLayout,
+    dms: &[Density<'_>],
+    n2: usize,
+) -> Result<Option<Cast32>> {
+    let Some((d32, right32, jk32)) = &l.cast else {
+        return Ok(None);
+    };
+    let mut c = Cast32 {
+        d: Vec::new(),
+        right: None,
+        jk: buf.tenant(&l.r.span::<f32>(*jk32, n2)),
+    };
+    for (m, &at) in dms.iter().zip(d32) {
+        let src = m.matrix();
+        let mut dst = buf.tenant(&l.r.span::<f32>(at, src.len()));
+        fb_recipes::cast(gpu, &src, &mut dst)?;
+        c.d.push(dst);
+    }
+    if let Some(r) = dms.iter().find_map(|m| m.right()) {
+        let mut dst = buf.tenant(&l.r.span::<f32>(*right32, r.len()));
+        fb_recipes::cast(gpu, &r, &mut dst)?;
+        c.right = Some(dst);
+    }
+    Ok(Some(c))
+}
+
+/// One ring buffer's device ends: a batch's packed rows and its squares.
+struct Buffer<T> {
+    staging: DeviceTenant<T>,
+    squares: DeviceTenant<T>,
+}
+
+/// One ring buffer's pinned ends, each `None` while its copy is in flight:
+/// the gather tables, written at its first batch, and the rows of B.
+struct Home<T> {
+    tables: Option<PinnedTenant<i32>>,
+    packed: Option<PinnedTenant<T>>,
+}
+
+/// The ring buffers' device side through a pass: each buffer's ends, its
+/// gather tables on the device until its first batch hands them to its
+/// `GatherTables`, and that.
+struct Slots<'s, T> {
+    buffers: Vec<Buffer<T>>,
+    t_devs: Vec<Option<DeviceTenant<i32>>>,
+    gathers: Vec<Option<GatherTables<'s, DeviceTenant<i32>>>>,
+}
+
+/// A ring buffer's copies in flight after a turn: its rows of B and, at
+/// its first batch, its gather tables.
+struct Flight<'s, T> {
+    packed: Upload<'s, T>,
+    tables: Upload<'s, i32>,
+}
+
+/// A pinned end's upload in flight, `None` when the turn made none.
+type Upload<'s, T> = Option<Pending<'s, PinnedTenant<T>>>;
+
+/// What a pass's contractions write: the sums, the scratch and, in an
+/// fp32 pass, the cast densities.
+struct Work<T> {
+    sums: Vec<DeviceTenant<f64>>,
+    scratch: Scratch<T>,
+    cast: Option<Cast32>,
+}
+
+/// What every turn of a pass reads: the dimensions and the basis, the
+/// GPU's share with its resident rows' count and the batch width, the GPU
+/// and the manager's streams on it, the rows of B on the host and on the
+/// card, the gather weights, the densities and the sums' weights.
+struct Turn<'a, T> {
+    d: &'a EriDims,
+    basis: &'a BasisSet,
+    share: &'a Range<usize>,
+    resident: usize,
+    width: usize,
+    gpu: &'a GpuResources,
+    ring: &'a [ForkStream],
+    mine: &'a [T],
+    on_device: &'a DeviceBuf<T>,
+    gather_weights: &'a DeviceTenant<f64>,
+    dms: &'a [Density<'a>],
+    weights: &'a [(&'a [f64], &'a [f64])],
+}
+
+/// The ring buffers' ends for batches of `width` rows: each buffer's
+/// device ends and device tables, and its pinned ends at home.
+fn ring_ends<'s, T: Element>(
+    buf: &mut DeviceBuf<u8>,
+    pinned: &mut PinnedBuf<u8>,
+    l: &JkLayout,
+    width: usize,
+    d: &EriDims,
+) -> (Slots<'s, T>, Vec<Home<T>>) {
+    let (n_col, n2) = (d.n_col, d.n_ao * d.n_ao);
+    let depth = l.staging.len();
+    let buffers: Vec<_> = (0..depth)
+        .map(|s| Buffer {
+            staging: buf.tenant(&l.r.span::<T>(l.staging[s], width * n_col)),
+            squares: buf.tenant(&l.r.span::<T>(l.squares[s], width * n2)),
+        })
+        .collect();
+    // Each buffer's gather tables on the device, until its first batch
+    // hands them to its `GatherTables`.
+    let t_devs: Vec<Option<DeviceTenant<i32>>> = (0..depth)
+        .map(|s| Some(buf.tenant(&l.r.span::<i32>(l.tables[s], 2 * n_col))))
+        .collect();
+    let gathers = (0..depth).map(|_| None).collect();
+    // Each buffer's pinned ends: the gather tables, written at its first
+    // batch, and the rows of B.
+    let homes = (0..depth)
+        .map(|s| Home {
+            tables: Some(pinned.tenant(&l.p.span::<i32>(l.h_tables[s], 2 * n_col))),
+            packed: Some(pinned.tenant(&l.p.span::<T>(l.h_packed[s], width * n_col))),
+        })
+        .collect();
+    let slots = Slots {
+        buffers,
+        t_devs,
+        gathers,
+    };
+    (slots, homes)
+}
+
+/// One turn of ring buffer `s`: the batch from row `first` of the run
+/// ending at `end`, staged and gathered into the buffer's squares on its
+/// stream, then contracted on the GPU's; hands back its copies in flight.
+fn enqueue<'a, T: Element>(
+    turn: &Turn<'a, T>,
+    slots: &mut Slots<'a, T>,
+    work: &mut Work<T>,
+    homes: &mut [Home<T>],
+    s: usize,
+    first: usize,
+    end: usize,
+) -> Result<Flight<'a, T>> {
+    let (n, n_col, gpu) = (turn.d.n_ao, turn.d.n_col, turn.gpu);
+    let n2 = n * n;
+    let fork = &turn.ring[s];
+    let up = fork.stream();
+    let rows = turn.width.min(end - first);
+    let stage = scope!(trace, "rows of B");
+    let tables = first_tables(turn, slots, &mut homes[s], s)?;
+    let Buffer { staging, squares } = &mut slots.buffers[s];
+    let at = BatchRows {
+        first,
+        at: first - turn.share.start,
+        rows,
+        resident: turn.resident,
+        n_col,
+    };
+    let (rows_of_b, packed) = stage_rows(
+        up,
+        turn.mine,
+        turn.on_device,
+        &mut homes[s].packed,
+        staging,
+        &at,
+    )?;
+    // No zero of the squares before the gather: `pair_columns`
+    // walks every shell pair i <= j, screened or not (a dropped pair's
+    // columns are zeros in B), so the gather stores every element of
+    // each of the batch's `rows` squares, and everything below reads
+    // those `rows` alone (`sq`, `contract`); what a short batch leaves
+    // in the buffer past them is never read
+    // (`tests::the_gather_writes_every_element_of_a_full_and_a_short_batch`).
+    let mut sq = part_mut(squares, 0, rows * n2);
+    let gather = slots.gathers[s]
+        .as_ref()
+        .expect("made at the buffer's first batch");
+    packed_gather(gather, rows, turn.gather_weights, &rows_of_b, &mut sq)?;
+    stage.end([up])?;
+    // The contraction after the gather: the ring buffer joined into
+    // the GPU's stream.
+    fork.record_join()?;
+    fork.join_into(gpu.stream())?;
+    let sq = part(squares, 0, rows * n2);
+    let batch = Batch {
+        n,
+        sq: &sq,
+        rows,
+        dms: turn.dms,
+        weights: turn.weights,
+    };
+    T::contract(
+        gpu,
+        &batch,
+        &mut work.sums,
+        &mut work.scratch,
+        work.cast.as_mut(),
+    )?;
+    // The ring buffer's next upload and gather after this
+    // contraction, which reads its squares: the ring buffer forked
+    // from the GPU's stream now, behind the contraction and nothing
+    // later.
+    fork.fork_from(gpu.stream())?;
+    Ok(Flight { packed, tables })
+}
+
+/// Ring buffer `s`'s first batch of the pass: its gather tables, checked
+/// and uploaded on its stream ahead of every gather through them, their
+/// copy in flight with the batch's; `None` on every later batch.
+fn first_tables<'a, T>(
+    turn: &Turn<'a, T>,
+    slots: &mut Slots<'a, T>,
+    home: &mut Home<T>,
+    s: usize,
+) -> Result<Upload<'a, i32>> {
+    if slots.gathers[s].is_some() {
+        return Ok(None);
+    }
+    let (n, n_col) = (turn.d.n_ao, turn.d.n_col);
+    let mut t = home.tables.take().expect("the buffer's tables are home");
+    pair_columns(turn.d, turn.basis, |c, m, nn, _| {
+        t[c] = m;
+        t[n_col + c] = nn;
+    });
+    let dev = slots.t_devs[s]
+        .take()
+        .expect("the buffer's device tables are unused");
+    let (g, uploaded) = gather_tables(turn.ring[s].stream(), (n, n_col), t, dev)?;
+    slots.gathers[s] = Some(g);
+    Ok(Some(uploaded))
+}
+
+/// Ring buffer `s`'s copies of its last turn landed: its pinned ends come
+/// home.
+fn land<T: Element>(homes: &mut [Home<T>], s: usize, flight: Flight<'_, T>) -> Status {
+    match (flight.tables, flight.packed) {
+        (Some(tables), Some(packed)) => {
+            let (t, p) = ring_wait!(tables.join(packed)?)?;
+            homes[s] = Home {
+                tables: Some(t),
+                packed: Some(p),
+            };
+        }
+        (Some(tables), None) => homes[s].tables = Some(ring_wait!(tables)?),
+        (None, Some(packed)) => homes[s].packed = Some(ring_wait!(packed)?),
+        (None, None) => {}
+    }
+    Ok(())
+}
+
+/// Each sum that took a K from C by a syrk made whole: the syrk holds its
+/// lower triangle alone, and every other term of the sum is symmetric,
+/// so the upper is mirrored from the lower on the GPU's stream after the
+/// last syrk, and the sum is read in full.
+fn mirror_syrk_sums(
+    gpu: &GpuResources,
+    n: usize,
+    sums: &mut [DeviceTenant<f64>],
+    dms: &[Density<'_>],
+    weights: &[(&[f64], &[f64])],
+) -> Status {
     for (s, (_, k)) in sums.iter_mut().zip(weights) {
         let by_syrk = (dms.iter().zip(k.iter()))
             .any(|(m, &w)| matches!(m, Density::Occupied(..)) && w != 0.0);
         if by_syrk {
-            // K from C holds its lower triangle alone, and every other
-            // term of the sum is symmetric: the upper from the lower, on
-            // the GPU's stream after the last syrk, so the sum is read in
-            // full.
             let ni = blas_extent("n", n)?;
             fb_recipes::mirror_triangle(gpu, LOWER, ni, s, ni)?;
         }
     }
-    // The fragments are read on the manager's first stream: it is forked
-    // from the GPU's behind the contractions.
-    st.ring[0].fork_from(gpu.stream())?;
     Ok(())
 }
 
@@ -514,6 +672,17 @@ pub(crate) fn row_batches(
         )
 }
 
+/// A batch's place for [`stage_rows`]: `rows` rows of a slab of `n_col`
+/// columns from row `first`, `at` rows into the GPU's share, whose first
+/// `resident` rows are on the card.
+struct BatchRows {
+    first: usize,
+    at: usize,
+    rows: usize,
+    resident: usize,
+    n_col: usize,
+}
+
 /// One batch of `rows` rows of a slab of `n_col` columns on the device,
 /// from row `first`, `at` rows into the GPU's share: a batch of the
 /// share's first `resident` rows, the GPU's resident ones, is read where
@@ -524,14 +693,21 @@ pub(crate) fn row_batches(
 ///
 /// # Errors
 /// The upload's failure.
-#[expect(clippy::type_complexity, reason = "a batch's rows and its copy")]
 fn stage_rows<'a, 's, T: Plain>(
     up: &'s Stream,
-    (host, on_device): (&[T], &'a DeviceBuf<T>),
-    (home, staging): (&mut Option<PinnedTenant<T>>, &'a mut DeviceTenant<T>),
-    (first, at, rows): (usize, usize, usize),
-    (resident, n_col): (usize, usize),
-) -> Result<(Part<'a, T>, Option<Pending<'s, PinnedTenant<T>>>)> {
+    host: &[T],
+    on_device: &'a DeviceBuf<T>,
+    home: &mut Option<PinnedTenant<T>>,
+    staging: &'a mut DeviceTenant<T>,
+    batch: &BatchRows,
+) -> Result<(Part<'a, T>, Upload<'s, T>)> {
+    let &BatchRows {
+        first,
+        at,
+        rows,
+        resident,
+        n_col,
+    } = batch;
     let len = n_col * rows;
     if at < resident {
         return Ok((part(on_device, n_col * at, len), None));
@@ -542,293 +718,6 @@ fn stage_rows<'a, 's, T: Plain>(
     packed[..len].copy_from_slice(&host[n_col * first..][..len]);
     let copy = up.upload(&mut part_mut(staging, 0, len), packed)?;
     Ok((part(staging, 0, len), Some(copy)))
-}
-
-/// One aux batch's contraction, on the GPU's stream: its `rows` squares
-/// `sq`, each `n × n`, with each density of `dms` into each sum of `sums`
-/// that weighs its J or K, at the weights `(j, k)` of `weights`; `bd`, `x`
-/// and `gamma` its scratch, the batch's `B_Q D` (or `B_Q C`, or `B_Q L`)
-/// blocks, its `B_Q R` blocks and its `γ_Q`.
-fn contract(
-    gpu: &GpuResources,
-    n: usize,
-    (sq, rows): (&Part<'_, f64>, usize),
-    dms: &[Density<'_>],
-    weights: &[(&[f64], &[f64])],
-    sums: &mut [DeviceTenant<f64>],
-    (bd, x, gamma): (
-        &mut DeviceTenant<f64>,
-        &mut DeviceTenant<f64>,
-        &mut DeviceTenant<f64>,
-    ),
-) -> Status {
-    let (ni, n2i) = (blas_extent("n", n)?, blas_extent("n * n", n * n)?);
-    let lower = LOWER;
-    let r = blas_extent("rows", rows)?;
-    let nr = blas_extent("n * rows", n * rows)?;
-    let folded = folds(dms);
-    // Every B_Q times a factor of `k` columns, `m`, into `out`: the blocks
-    // side by side, one n × (k rows) matrix.
-    let half = |gpu: &GpuResources, m: &Part<'_, f64>, k: usize, out: &mut DeviceTenant<f64>| {
-        let (ki, nk) = (
-            blas_extent("k", k)?,
-            i64::from(blas_extent("n * k", n * k)?),
-        );
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_N,
-            ni,
-            ki,
-            ni,
-            1.0,
-            sq,
-            ni,
-            i64::from(n2i),
-            m,
-            ni,
-            0,
-            0.0,
-            out,
-            ni,
-            nk,
-            r,
-        )
-    };
-    // With a shared right factor R: X_Q = B_Q R once for every density.
-    if let Some((r_m, k)) = dms.iter().find_map(|m| m.right().zip(m.cols())) {
-        let stage = scope!(trace, "shared half-transform");
-        half(gpu, &r_m, k, x)?;
-        stage.end([gpu.stream()])?;
-    }
-    for (i, &dm) in dms.iter().enumerate() {
-        let on_j = || weights.iter().map(|(j, _)| j[i]);
-        let on_k = || weights.iter().map(|(_, k)| k[i]);
-        let wants_k = on_k().any(|w| w != 0.0);
-        match dm {
-            Density::Dense(m) => {
-                // γ_Q = B_Q · D; K += Σ_Q (B_Q D) B_Qᵀ, the blocks side by
-                // side as one n × (n rows) matrix times B's.
-                let stage = scope!(trace, "J");
-                gpu.gemv(OP_T, n2i, r, 1.0, sq, n2i, &m, 0.0, gamma)?;
-                stage.end([gpu.stream()])?;
-                if wants_k {
-                    let stage = scope!(trace, "half-transform");
-                    half(gpu, &m, n, bd)?;
-                    stage.end([gpu.stream()])?;
-                }
-            }
-            Density::Occupied(c, k) => {
-                // With D = 2 C Cᵀ: M_Q = B_Q C, γ_Q = 2 M_Q · C, K += 2 M Mᵀ.
-                let stage = scope!(trace, "half-transform");
-                half(gpu, &c, k, bd)?;
-                stage.end([gpu.stream()])?;
-                let no = blas_extent("n * k", n * k)?;
-                let stage = scope!(trace, "J");
-                gpu.gemv(OP_T, no, r, 2.0, bd, no, &c, 0.0, gamma)?;
-                stage.end([gpu.stream()])?;
-            }
-            Density::Shared(l, _, k) => {
-                // With D = L Rᵀ + R Lᵀ: γ_Q = 2 L · X_Q, Y_Q = B_Q L,
-                // K += Y Xᵀ + X Yᵀ.
-                let no = blas_extent("n * k", n * k)?;
-                let stage = scope!(trace, "J");
-                gpu.gemv(OP_T, no, r, 2.0, x, no, &l, 0.0, gamma)?;
-                stage.end([gpu.stream()])?;
-                if wants_k {
-                    let stage = scope!(trace, "half-transform");
-                    half(gpu, &l, k, bd)?;
-                    stage.end([gpu.stream()])?;
-                }
-            }
-        }
-        for (s, (wj, wk)) in sums.iter_mut().zip(on_j().zip(on_k())) {
-            if wj != 0.0 {
-                // J += Σ_Q γ_Q B_Q.
-                let stage = scope!(trace, "J");
-                let wj = symmetric(folded, wj);
-                gpu.gemv(OP_N, n2i, r, wj, sq, n2i, gamma, 1.0, s)?;
-                stage.end([gpu.stream()])?;
-            }
-            if wk == 0.0 {
-                continue;
-            }
-            let stage = scope!(trace, "K");
-            match dm {
-                Density::Dense(_) => {
-                    let wk = symmetric(folded, wk);
-                    gpu.gemm(OP_N, OP_T, ni, ni, nr, wk, bd, ni, sq, ni, 1.0, s, ni)?;
-                }
-                Density::Occupied(_, k) => {
-                    let kr = blas_extent("k * rows", k * rows)?;
-                    // A syrk into the lower triangle, at half the gemm's
-                    // flops, is faster on both backends: gly10 cc-pVDZ's
-                    // SCF iteration −13% against the gemm on the RTX 3080,
-                    // and −13% on the gfx1200 with rocBLAS's
-                    // hipBLASLt routing off (`docs/gpu_layer.md`,
-                    // "The runtime").
-                    gpu.syrk(lower, OP_N, ni, kr, 2.0 * wk, bd, ni, 1.0, s, ni)?;
-                }
-                Density::Shared(_, _, k) => {
-                    // Folded: Y Xᵀ alone, its transpose added once the
-                    // pass's batches are done.
-                    let kr = blas_extent("k * rows", k * rows)?;
-                    gpu.gemm(OP_N, OP_T, ni, ni, kr, wk, bd, ni, x, ni, 1.0, s, ni)?;
-                }
-            }
-            stage.end([gpu.stream()])?;
-        }
-    }
-    Ok(())
-}
-
-/// One aux batch's contraction in fp32, on the GPU's stream: as
-/// [`contract`], over the batch's `f32` squares `sq` and the densities
-/// cast to `f32` (`cast`), each density's J and K of the batch formed
-/// once at unit weight into `cast`'s J or K and folded from there into
-/// each sum that weighs it by the mixed-precision axpy
-/// ([`fb_recipes::axpy`]), so a sum is fp64 and an fp32 sum spans one
-/// batch at most. `dms` gives each density's kind and columns.
-#[expect(clippy::too_many_arguments, reason = "a pass's inner task")]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the shared and the separate factors' arms of one contraction, over the same batch's slots"
-)]
-fn contract32(
-    gpu: &GpuResources,
-    n: usize,
-    (sq, rows): (&Part<'_, f32>, usize),
-    dms: &[Density<'_>],
-    weights: &[(&[f64], &[f64])],
-    sums: &mut [DeviceTenant<f64>],
-    (bd, x, gamma): (
-        &mut DeviceTenant<f32>,
-        &mut DeviceTenant<f32>,
-        &mut DeviceTenant<f32>,
-    ),
-    cast: &mut Cast32,
-) -> Status {
-    let (ni, n2i) = (blas_extent("n", n)?, blas_extent("n * n", n * n)?);
-    let lower = LOWER;
-    let r = blas_extent("rows", rows)?;
-    let nr = blas_extent("n * rows", n * rows)?;
-    let folded = folds(dms);
-    let Cast32 { d: mats, right, jk } = cast;
-    // Every B_Q times a factor of `k` columns, `m`, into `out`, as
-    // `contract`'s.
-    let half = |gpu: &GpuResources, m: &Part<'_, f32>, k: usize, out: &mut DeviceTenant<f32>| {
-        let (ki, nk) = (
-            blas_extent("k", k)?,
-            i64::from(blas_extent("n * k", n * k)?),
-        );
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_N,
-            ni,
-            ki,
-            ni,
-            1.0,
-            sq,
-            ni,
-            i64::from(n2i),
-            m,
-            ni,
-            0,
-            0.0,
-            out,
-            ni,
-            nk,
-            r,
-        )
-    };
-    // With a shared right factor R: X_Q = B_Q R once for every density.
-    if let (Some(r_m), Some(k)) = (
-        right.as_ref(),
-        dms.iter().find_map(|m| m.right().and(m.cols())),
-    ) {
-        let stage = scope!(trace, "shared half-transform");
-        half(gpu, &part(r_m, 0, r_m.len()), k, x)?;
-        stage.end([gpu.stream()])?;
-    }
-    for (i, (&dm, m)) in dms.iter().zip(mats.iter()).enumerate() {
-        let m = part(m, 0, m.len());
-        let on_j = || weights.iter().map(|(j, _)| j[i]);
-        let on_k = || weights.iter().map(|(_, k)| k[i]);
-        let wants_k = on_k().any(|w| w != 0.0);
-        match dm {
-            Density::Dense(_) => {
-                let stage = scope!(trace, "J");
-                gpu.gemv(OP_T, n2i, r, 1.0, sq, n2i, &m, 0.0, gamma)?;
-                stage.end([gpu.stream()])?;
-                if wants_k {
-                    let stage = scope!(trace, "half-transform");
-                    half(gpu, &m, n, bd)?;
-                    stage.end([gpu.stream()])?;
-                }
-            }
-            Density::Occupied(_, k) => {
-                let stage = scope!(trace, "half-transform");
-                half(gpu, &m, k, bd)?;
-                stage.end([gpu.stream()])?;
-                let no = blas_extent("n * k", n * k)?;
-                let stage = scope!(trace, "J");
-                gpu.gemv(OP_T, no, r, 2.0, bd, no, &m, 0.0, gamma)?;
-                stage.end([gpu.stream()])?;
-            }
-            Density::Shared(_, _, k) => {
-                let no = blas_extent("n * k", n * k)?;
-                let stage = scope!(trace, "J");
-                gpu.gemv(OP_T, no, r, 2.0, x, no, &m, 0.0, gamma)?;
-                stage.end([gpu.stream()])?;
-                if wants_k {
-                    let stage = scope!(trace, "half-transform");
-                    half(gpu, &m, k, bd)?;
-                    stage.end([gpu.stream()])?;
-                }
-            }
-        }
-        // The batch's J = Σ_Q γ_Q B_Q, once, then into each sum.
-        if on_j().any(|w| w != 0.0) {
-            let stage = scope!(trace, "J");
-            gpu.gemv(OP_N, n2i, r, 1.0, sq, n2i, gamma, 0.0, jk)?;
-            for (s, wj) in sums.iter_mut().zip(on_j()) {
-                if wj != 0.0 {
-                    fb_recipes::axpy(gpu, symmetric(folded, wj), jk, s)?;
-                }
-            }
-            stage.end([gpu.stream()])?;
-        }
-        if !wants_k {
-            continue;
-        }
-        let stage = scope!(trace, "K");
-        // The batch's K, once, then into each sum. From C by a syrk its
-        // lower triangle alone: the upper is mirrored in each sum once
-        // the pass's batches are done, as `contract`'s.
-        match dm {
-            Density::Dense(_) => {
-                gpu.gemm(OP_N, OP_T, ni, ni, nr, 1.0, bd, ni, sq, ni, 0.0, jk, ni)?;
-            }
-            Density::Occupied(_, k) => {
-                let kr = blas_extent("k * rows", k * rows)?;
-                gpu.syrk(lower, OP_N, ni, kr, 2.0, bd, ni, 0.0, jk, ni)?;
-            }
-            Density::Shared(_, _, k) => {
-                // Folded, as `contract`'s: Y Xᵀ alone.
-                let kr = blas_extent("k * rows", k * rows)?;
-                gpu.gemm(OP_N, OP_T, ni, ni, kr, 1.0, bd, ni, x, ni, 0.0, jk, ni)?;
-            }
-        }
-        // K from D is symmetric, so halved in a folded pass; Y Xᵀ is not.
-        let dense = matches!(dm, Density::Dense(_));
-        for (s, wk) in sums.iter_mut().zip(on_k()) {
-            if wk != 0.0 {
-                let wk = if dense { symmetric(folded, wk) } else { wk };
-                fb_recipes::axpy(gpu, wk, jk, s)?;
-            }
-        }
-        stage.end([gpu.stream()])?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
