@@ -56,6 +56,8 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 
 mod connection;
 
+use connection::{First, Functional, Orbitals, Transform};
+
 /// The GPU everything past the manager's transform runs on.
 const GPU0: usize = 0;
 
@@ -502,7 +504,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's transform, the orbitals, the functional, the first derivatives and where each piece goes"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     pub fn build(
@@ -518,14 +520,24 @@ impl Tenants<'_> {
         into: Connection<'_>,
     ) -> Status {
         self.connection(
-            manager,
-            (dims, basis),
-            held,
-            (c, n_mo),
-            (n_core, n_act),
-            (gamma, gamma2, omega),
-            h,
-            (s_x, fock_x),
+            Transform {
+                manager,
+                dims,
+                basis,
+                held,
+            },
+            Orbitals {
+                c,
+                n_mo,
+                n_core,
+                n_act,
+            },
+            Functional {
+                gamma,
+                gamma2,
+                omega,
+            },
+            First { h, s_x, fock_x },
             None,
             into,
         )
@@ -599,7 +611,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's transform, the orbitals, the functional, the first derivatives, the rotation and where each piece goes"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     pub fn rotated(
@@ -616,14 +628,28 @@ impl Tenants<'_> {
         into: Connection<'_>,
     ) -> Status {
         self.connection(
-            manager,
-            (dims, basis),
-            held,
-            (c, n_mo),
-            (n_core, n_act),
-            (gamma, gamma2, omega),
-            h,
-            (s_x, fock_rotated),
+            Transform {
+                manager,
+                dims,
+                basis,
+                held,
+            },
+            Orbitals {
+                c,
+                n_mo,
+                n_core,
+                n_act,
+            },
+            Functional {
+                gamma,
+                gamma2,
+                omega,
+            },
+            First {
+                h,
+                s_x,
+                fock_x: fock_rotated,
+            },
             Some(kappa),
             into,
         )
