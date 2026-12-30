@@ -59,17 +59,16 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, HostSlice, HostSliceMut, Part, PartMut, part, part_mut, split_at_mut,
+    DeviceSlice, HostSlice, HostSliceMut, Part, PartMut, part, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::turn_read;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::third_derivative::{Rotations, ThirdDerivative};
 use fb_mcscf::zvector::rotating_pairs;
 
 use super::super::adjoint::{put, read};
-use super::z_share::ZShare;
+use super::z_share::{Coordinates, Orbitals, Run, Tables, Tenants, ZShare};
 
 /// Returns the `(device, host)` doubles [`qd_z_share`] takes over `k`
 /// coordinates at `(n_mo, n_core, n_act)` orbitals and `n_roots` roots
@@ -148,13 +147,9 @@ pub fn qd_z_share_scratch(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the operators, the spare sigma, the point's λ, the coordinates and the scratch"
+    reason = "its callers are outside this file group"
 )]
-#[expect(clippy::too_many_lines, reason = "the two parts, step by step")]
-#[expect(
-    clippy::disallowed_macros,
-    reason = "b^A, Ĝ and a one-body table are held on the host, O(n_mo² + L R) a coordinate"
-)]
+#[expect(clippy::disallowed_macros, reason = "b^A is held on the host")]
 #[track_caller]
 pub fn qd_z_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     held: &mut Held<'_>,
@@ -179,426 +174,598 @@ pub fn qd_z_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         .flat_map(|r| (r + 1..nr).map(move |s| (r, s)))
         .collect();
     let n_theta = rotations.len();
-    // Whether each pair is a parameter of the relaxed Hessian's columns.
-    let rotates: Vec<bool> = rotating_pairs(&weights).collect();
     let size = count + rl + n_theta;
     let k = kappa.len() / m2;
+    let lens = Lens {
+        count,
+        rl,
+        l,
+        size,
+        k,
+    };
+    let work = work_len(&lens, sigma, a, scratch.len(), host)?;
+    let (columns, mut rest) = split_at_mut(scratch, k * size);
+    let (y_i, mut rest) = split_at_mut(&mut rest, k * size);
+    let (y_t, mut rest) = split_at_mut(&mut rest, k * size);
+    let (x_o, mut rest) = split_at_mut(&mut rest, count);
+    let (y_o, mut rest) = split_at_mut(&mut rest, count);
+    let (x_c, mut rest) = split_at_mut(&mut rest, rl);
+    let (y_c, mut rest) = split_at_mut(&mut rest, rl);
+    let (v_d, mut rest) = split_at_mut(&mut rest, rl);
+    let (v_b, mut rest) = split_at_mut(&mut rest, 2 * rl);
+    let (v_bo, mut rest) = split_at_mut(&mut rest, 2 * rl);
+    let (v_db, mut rest) = split_at_mut(&mut rest, rl);
+    let (gamma, mut rest) = split_at_mut(&mut rest, a * a);
+    let (work, _) = split_at_mut(&mut rest, work);
+    let tenants = Tenants {
+        columns,
+        y_i,
+        y_t,
+        x_o,
+        y_o,
+        x_c,
+        y_c,
+        v_d,
+        v_b,
+        v_bo,
+        v_db,
+        gamma,
+        work,
+    };
+    let orbitals = Orbitals {
+        m,
+        nc,
+        a,
+        pairs: &pairs,
+    };
+    let coordinates = Coordinates {
+        h,
+        tau,
+        w,
+        kappa,
+        c_dot,
+    };
+    let mut run = Run {
+        held,
+        relaxed,
+        sigma,
+        alpha: sets.0,
+        beta: sets.1,
+        roots,
+        tenants,
+        host,
+        who: "nevpt2 cubic QD Z share's",
+    };
+    let k_z = orbitals.unpacked(z_o);
+    let c = read(run.held.gpu(0), run.host, &run.roots)?;
+    let states = &Roots::new(weights, rotations, l, c);
+
+    // The joint part: I^A λ and 𝒯(·, x^A, λ).
+    let joint = run.joint(third, &coordinates, size, |x| {
+        let cd = &c_dot[x * rl..(x + 1) * rl];
+        let theta = (states.rotations.iter()).map(move |&(r, s)| states.theta(cd, r, s));
+        (orbitals.packed(&kappa[x * m2..(x + 1) * m2]).into_iter())
+            .chain(cd.iter().copied())
+            .chain(theta)
+    })?;
+    let point = qd_point(&mut run, &orbitals, states, k_z, z_o, z_c)?;
+    let mut tables = run.diagonal(a)?;
+
+    // The frame part, a coordinate at a time.
+    let fixed = Fixed {
+        orbitals: &orbitals,
+        roots: states,
+        point: &point,
+    };
+    let mut frame = vec![0.0; k * size];
+    for x in 0..k {
+        let out = &mut frame[x * size..(x + 1) * size];
+        frame_column(&mut run, &fixed, &coordinates, x, &mut tables, out)?;
+    }
+    Ok(ZShare { joint, frame })
+}
+
+/// The lengths the scratch is carved by: the packed pairs, the roots, a
+/// root, a column and the coordinates.
+struct Lens {
+    count: usize,
+    rl: usize,
+    l: usize,
+    size: usize,
+    k: usize,
+}
+
+/// The sigma's and the RDM's work at `a` active orbitals, past the check
+/// of the scratch's `len` and the host end against
+/// [`qd_z_share_scratch`]'s.
+///
+/// # Errors
+/// `InvalidConfig` for a scratch or a host end under it.
+fn work_len<H: HostSliceMut<f64>>(
+    lens: &Lens,
+    sigma: &Sigma<'_>,
+    a: usize,
+    len: usize,
+    host: &Option<H>,
+) -> Result<usize> {
+    let Lens {
+        count,
+        rl,
+        l,
+        size,
+        k,
+    } = *lens;
     let work = sigma
         .scratch_len(CiLayout::Full)
         .max(rdm::scratch_len(a, l));
     let need = 3 * k * size + 2 * count + 8 * rl + a * a + work;
     let room = host.as_ref().map_or(0, HostSlice::len);
     let host_need = sigma.staging_len().max(size);
-    if scratch.len() < need || room < host_need {
+    if len < need || room < host_need {
         return Err(Error::config(format!(
-            "nevpt2 cubic QD Z share: the scratch holds {} doubles and the host end {room}, \
-             under the {need} and {host_need} of {k} coordinates",
-            scratch.len()
+            "nevpt2 cubic QD Z share: the scratch holds {len} doubles and the host end {room}, \
+             under the {need} and {host_need} of {k} coordinates"
         )));
     }
-    let (columns, rest) = split_at_mut(scratch, k * size);
-    let (mut columns, mut rest) = (columns, rest);
-    let (mut y_i, mut rest) = split_at_mut(&mut rest, k * size);
-    let (mut y_t, mut rest) = split_at_mut(&mut rest, k * size);
-    let (mut x_o, mut rest) = split_at_mut(&mut rest, count);
-    let (mut y_o, mut rest) = split_at_mut(&mut rest, count);
-    let (mut x_c, mut rest) = split_at_mut(&mut rest, rl);
-    let (mut y_c, mut rest) = split_at_mut(&mut rest, rl);
-    let (mut v_d, mut rest) = split_at_mut(&mut rest, rl);
-    let (mut v_b, mut rest) = split_at_mut(&mut rest, 2 * rl);
-    let (mut v_bo, mut rest) = split_at_mut(&mut rest, 2 * rl);
-    let (mut v_db, mut rest) = split_at_mut(&mut rest, rl);
-    let (mut gamma, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut work, _) = split_at_mut(&mut rest, work);
+    Ok(work)
+}
 
-    let dot = |u: &[f64], v: &[f64]| u.iter().zip(v).map(|(x, y)| x * y).sum::<f64>();
-    let packed = |x: &[f64]| {
-        let mut out = vec![0.0; count];
-        for q in 0..m {
-            for p in q + 1..m {
-                if let Some(at) = pairs.position(p, q) {
-                    out[at] = x[p + m * q];
-                }
-            }
+/// The inner product of two host vectors.
+fn dot(u: &[f64], v: &[f64]) -> f64 {
+    u.iter().zip(v).map(|(x, y)| x * y).sum::<f64>()
+}
+
+/// The roots on the host and their pairs.
+struct Roots {
+    weights: Vec<f64>,
+    /// Every pair r < s, s inner.
+    rotations: Vec<(usize, usize)>,
+    /// Whether each pair is a parameter of the relaxed Hessian's columns.
+    rotates: Vec<bool>,
+    /// A root's length.
+    l: usize,
+    /// The roots, side by side.
+    c: Vec<f64>,
+}
+
+impl Roots {
+    /// The roots `c` of `l` at their `weights` and pairs.
+    fn new(weights: Vec<f64>, rotations: Vec<(usize, usize)>, l: usize, c: Vec<f64>) -> Self {
+        let rotates = rotating_pairs(&weights).collect();
+        Self {
+            weights,
+            rotations,
+            rotates,
+            l,
+            c,
         }
-        out
-    };
-    let unpacked = |x: &[f64]| {
-        let mut out = vec![0.0; m2];
-        for q in 0..m {
-            for p in q + 1..m {
-                if let Some(at) = pairs.position(p, q) {
-                    out[p + m * q] = x[at];
-                    out[q + m * p] = -x[at];
-                }
-            }
-        }
-        out
-    };
-    let product = |x: &[f64], y: &[f64]| {
-        let mut out = vec![0.0; m2];
-        for j in 0..m {
-            for r in 0..m {
-                let yrj = y[r + m * j];
-                if yrj != 0.0 {
-                    for i in 0..m {
-                        out[i + m * j] += x[i + m * r] * yrj;
-                    }
-                }
-            }
-        }
-        out
-    };
-    let commutator = |x: &[f64], y: &[f64]| {
-        let (xy, yx) = (product(x, y), product(y, x));
-        xy.iter().zip(&yx).map(|(u, v)| u - v).collect::<Vec<f64>>()
-    };
-    let k_z = unpacked(z_o);
-    let c = read(held.gpu(0), host, &roots)?;
-    let root = |v: &[f64], r: usize| v[r * l..(r + 1) * l].to_vec();
-    // Off every root.
-    let off = |v: &mut [f64]| {
-        for q in 0..nr {
-            let cq = &c[q * l..(q + 1) * l];
+    }
+
+    /// Root `r`'s block of `v`.
+    fn root(&self, v: &[f64], r: usize) -> Vec<f64> {
+        v[r * self.l..(r + 1) * self.l].to_vec()
+    }
+
+    /// Takes `v` off every root.
+    fn off(&self, v: &mut [f64]) {
+        let l = self.l;
+        for q in 0..self.weights.len() {
+            let cq = &self.c[q * l..(q + 1) * l];
             let along = dot(cq, v);
             v.iter_mut().zip(cq).for_each(|(x, c)| *x -= along * c);
         }
-    };
-
-    // The joint part: I^A λ and 𝒯(·, x^A, λ).
-    for x in 0..k {
-        let cd = &c_dot[x * rl..(x + 1) * rl];
-        let theta = rotations.iter().map(|&(r, s)| {
-            0.5 * (dot(&root(&c, s), &root(cd, r)) - dot(&root(&c, r), &root(cd, s)))
-        });
-        let column = packed(&kappa[x * m2..(x + 1) * m2])
-            .into_iter()
-            .chain(cd.iter().copied())
-            .chain(theta);
-        put(
-            held.gpu(0),
-            host,
-            &mut part_mut(&mut columns, x * size, size),
-            column,
-        )?;
-    }
-    third.apply_integrals(held, k, (h, tau, w), &mut y_i)?;
-    third.apply(held, k, &part(&columns, 0, k * size), &mut y_t)?;
-    let mut joint = vec![0.0; k * size];
-    for x in 0..k {
-        let i = read(held.gpu(0), host, &part(&y_i, x * size, size))?;
-        let t = read(held.gpu(0), host, &part(&y_t, x * size, size))?;
-        for (o, (i, t)) in joint[x * size..(x + 1) * size]
-            .iter_mut()
-            .zip(i.iter().zip(&t))
-        {
-            *o = i + t;
-        }
     }
 
-    // E″_SA(Λ, ·) on the parameter rows, as covectors: the coupled
-    // product's CI rows times 2 w_r and its Θ_sr rows times 2 (w_r − w_s),
-    // an equal pair's, a slot at `Rotations::Every` alone, times 2. Θ is
-    // every pair's, a pair `slots` makes no parameter dropped, and so are
-    // the rows.
-    let coupled = |held: &mut Held<'_>,
-                   relaxed: &mut RelaxedHessian<'_, '_>,
-                   host: &mut Option<H>,
-                   (x_o, x_c, y_o, y_c): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
-                   slots: Rotations,
-                   (orbital, ci, theta): (&[f64], &[f64], &[f64])|
-     -> Result<(Vec<f64>, Vec<f64>, Vec<f64>)> {
-        put(held.gpu(0), host, x_o, orbital.iter().copied())?;
-        put(held.gpu(0), host, x_c, ci.iter().copied())?;
-        let kept: Vec<bool> = (rotates.iter())
-            .map(|&p| p || slots == Rotations::Every)
-            .collect();
-        let theta: Vec<f64> = (theta.iter().zip(&kept))
-            .filter_map(|(t, &p)| p.then_some(*t))
-            .collect();
-        let mut y_kept = vec![0.0; theta.len()];
-        relaxed.apply_coupled_with(
-            held,
-            1,
-            slots,
-            (&part(x_o, 0, count), &part(x_c, 0, rl), &theta),
-            (y_o, y_c, &mut y_kept),
-        )?;
-        let mut y_kept = y_kept.into_iter();
-        let mut y_theta: Vec<f64> = (kept.iter())
-            .map(|&p| match p {
-                true => y_kept.next().unwrap_or(0.0),
-                false => 0.0,
-            })
-            .collect();
-        let o = read(held.gpu(0), host, &part(y_o, 0, count))?;
-        let mut ci = read(held.gpu(0), host, &part(y_c, 0, rl))?;
-        for (j, y) in ci.iter_mut().enumerate() {
-            *y *= 2.0 * weights[j / l];
-        }
-        for ((y, &(r, s)), &p) in y_theta.iter_mut().zip(&rotations).zip(&rotates) {
-            *y *= match p {
-                true => 2.0 * (weights[r] - weights[s]),
-                false => 2.0,
-            };
-        }
-        Ok((o, ci, y_theta))
-    };
-    let (g_o, g_c, g_theta) = coupled(
-        held,
-        relaxed,
-        host,
-        (&mut x_o, &mut x_c, &mut y_o, &mut y_c),
-        Rotations::Unequal,
-        (z_o, z_c, &vec![0.0; n_theta]),
+    /// Θ^A's entry of the pair `(r, s)` at the CI tangents `cd`.
+    fn theta(&self, cd: &[f64], r: usize, s: usize) -> f64 {
+        let c = &self.c;
+        0.5 * (dot(&self.root(c, s), &self.root(cd, r)) - dot(&self.root(c, r), &self.root(cd, s)))
+    }
+}
+
+/// A coupled product's covectors on the host: its orbital rows, its CI
+/// rows and a row a pair.
+struct Covector {
+    o: Vec<f64>,
+    ci: Vec<f64>,
+    theta: Vec<f64>,
+}
+
+/// The point's λ side on the host.
+struct Point {
+    /// K(Z), `n_mo²`.
+    k_z: Vec<f64>,
+    /// Ĝ_Θ as an antisymmetric R × R, [s][r] at `s + nr r`.
+    g_rot: Vec<f64>,
+    /// Ĝ, `n_mo²`.
+    g_full: Vec<f64>,
+    /// z and Ĝ's CI rows, a root each.
+    z: Vec<Vec<f64>>,
+    g: Vec<Vec<f64>>,
+}
+
+/// What every coordinate of the frame part reads.
+struct Fixed<'a> {
+    orbitals: &'a Orbitals<'a>,
+    roots: &'a Roots,
+    point: &'a Point,
+}
+
+/// A coordinate's host side.
+struct Coordinate {
+    /// κ, its pairs' entries halved.
+    half: Vec<f64>,
+    /// Θ^A[s][r] at `s + nr r`.
+    theta: Vec<f64>,
+    /// ξ_r, a root each.
+    xi: Vec<Vec<f64>>,
+}
+
+/// E″_SA(Λ, ·) on the parameter rows, as covectors.
+///
+/// They are the coupled product's CI rows times 2 w_r and its Θ_sr rows
+/// times 2 (w_r − w_s), an equal pair's, a slot at `Rotations::Every`
+/// alone, times 2. Θ is every pair's, a pair `slots` makes no parameter
+/// dropped, and so are the rows.
+///
+/// # Errors
+/// The operator's, a copy's or a read's failure.
+#[expect(clippy::disallowed_macros, reason = "a row a pair on the host")]
+#[track_caller]
+fn coupled_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    run: &mut Run<'_, '_, '_, '_, '_, H>,
+    roots: &Roots,
+    slots: Rotations,
+    orbital: &[f64],
+    ci: &[f64],
+    theta: &[f64],
+) -> Result<Covector> {
+    let (weights, rotations, rotates, l) =
+        (&roots.weights, &roots.rotations, &roots.rotates, roots.l);
+    let tenants = &mut run.tenants;
+    let (count, rl) = (tenants.x_o.len(), tenants.x_c.len());
+    put(
+        run.held.gpu(0),
+        run.host,
+        &mut tenants.x_o,
+        orbital.iter().copied(),
     )?;
+    put(
+        run.held.gpu(0),
+        run.host,
+        &mut tenants.x_c,
+        ci.iter().copied(),
+    )?;
+    let kept: Vec<bool> = (rotates.iter())
+        .map(|&p| p || slots == Rotations::Every)
+        .collect();
+    let theta: Vec<f64> = (theta.iter().zip(&kept))
+        .filter_map(|(t, &p)| p.then_some(*t))
+        .collect();
+    let mut y_kept = vec![0.0; theta.len()];
+    run.relaxed.apply_coupled_with(
+        run.held,
+        1,
+        slots,
+        (
+            &part(&tenants.x_o, 0, count),
+            &part(&tenants.x_c, 0, rl),
+            &theta,
+        ),
+        (&mut tenants.y_o, &mut tenants.y_c, &mut y_kept),
+    )?;
+    let mut y_kept = y_kept.into_iter();
+    let mut y_theta: Vec<f64> = (kept.iter())
+        .map(|&p| match p {
+            true => y_kept.next().unwrap_or(0.0),
+            false => 0.0,
+        })
+        .collect();
+    let o = read(run.held.gpu(0), run.host, &part(&tenants.y_o, 0, count))?;
+    let mut ci = read(run.held.gpu(0), run.host, &part(&tenants.y_c, 0, rl))?;
+    for (j, y) in ci.iter_mut().enumerate() {
+        *y *= 2.0 * weights[j / l];
+    }
+    for ((y, &(r, s)), &p) in y_theta.iter_mut().zip(rotations).zip(rotates) {
+        *y *= match p {
+            true => 2.0 * (weights[r] - weights[s]),
+            false => 2.0,
+        };
+    }
+    Ok(Covector {
+        o,
+        ci,
+        theta: y_theta,
+    })
+}
+
+/// Ĝ at λ = (`z_o`, `z_c`, Θ = 0): its rotation rows, and its
+/// active–active block from the v_r, beside `k_z` and z a root.
+///
+/// # Errors
+/// The operator's, an RDM's, a copy's or a read's failure.
+#[expect(clippy::disallowed_macros, reason = "Ĝ is held on the host")]
+#[track_caller]
+fn qd_point<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    run: &mut Run<'_, '_, '_, '_, '_, H>,
+    orbitals: &Orbitals<'_>,
+    roots: &Roots,
+    k_z: Vec<f64>,
+    z_o: &[f64],
+    z_c: &[f64],
+) -> Result<Point> {
+    let (m, nc, a) = (orbitals.m, orbitals.nc, orbitals.a);
+    let (rotations, l, c) = (&roots.rotations, roots.l, &roots.c);
+    let nr = roots.weights.len();
+    let at = coupled_rows(
+        run,
+        roots,
+        Rotations::Unequal,
+        z_o,
+        z_c,
+        &vec![0.0; rotations.len()],
+    )?;
+    let (g_o, g_c, g_theta) = (at.o, at.ci, at.theta);
     // Ĝ_Θ as an antisymmetric R × R, [s][r] at `s + nr r`.
     let mut g_rot = vec![0.0; nr * nr];
-    for (g, &(r, s)) in g_theta.iter().zip(&rotations) {
+    for (g, &(r, s)) in g_theta.iter().zip(rotations) {
         g_rot[s + nr * r] = *g;
         g_rot[r + nr * s] = -g;
     }
     // Ĝ's active–active block from the v_r.
     let mut v = g_c.clone();
-    for (g, &(r, s)) in g_theta.iter().zip(&rotations) {
+    for (g, &(r, s)) in g_theta.iter().zip(rotations) {
         for (o, cs) in v[r * l..(r + 1) * l].iter_mut().zip(&c[s * l..(s + 1) * l]) {
             *o += g * cs;
         }
     }
-    put(held.gpu(0), host, &mut x_c, v.iter().copied())?;
+    put(
+        run.held.gpu(0),
+        run.host,
+        &mut run.tenants.x_c,
+        v.iter().copied(),
+    )?;
     let mut gamma_sum = vec![0.0; a * a];
     for r in 0..nr {
         rdm::trans_rdm1(
-            held.gpu(0),
-            sets,
+            run.held.gpu(0),
+            (run.alpha, run.beta),
             CiLayout::Full,
-            &part(&x_c, r * l, l),
-            &part(&roots, r * l, l),
-            &mut gamma,
-            &mut work,
+            &part(&run.tenants.x_c, r * l, l),
+            &part(&run.roots, r * l, l),
+            &mut run.tenants.gamma,
+            &mut run.tenants.work,
         )?;
-        let g = read(held.gpu(0), host, &part(&gamma, 0, a * a))?;
+        let g = read(
+            run.held.gpu(0),
+            run.host,
+            &part(&run.tenants.gamma, 0, a * a),
+        )?;
         gamma_sum.iter_mut().zip(&g).for_each(|(o, g)| *o += g);
     }
-    let mut g_full = unpacked(&g_o);
+    let mut g_full = orbitals.unpacked(&g_o);
     for t in 0..a {
         for u in 0..a {
             g_full[nc + t + m * (nc + u)] = gamma_sum[t * a + u] - gamma_sum[u * a + t];
         }
     }
+    Ok(Point {
+        k_z,
+        g_rot,
+        g_full,
+        z: (0..nr).map(|r| roots.root(z_c, r)).collect(),
+        g: (0..nr).map(|r| roots.root(&g_c, r)).collect(),
+    })
+}
 
-    // D̂ c_r, over the spare sigma, its integrals one-body alone.
-    let (zero, mut one) = (vec![0.0; a.pow(4)], vec![0.0; a * a]);
-    let one_body = |held: &mut Held<'_>,
-                    sigma: &mut Sigma<'_>,
-                    host: &mut Option<H>,
-                    h_eff: &[f64]|
-     -> Result<()> {
-        let end = fb_mcscf::home(host, "nevpt2 cubic QD Z share's");
-        *host = Some(turn_read!(sigma.set_integrals(
-            held.gpu(0).stream(),
-            0.0,
-            h_eff,
-            &zero,
-            end
-        )?)?);
-        Ok(())
-    };
-    for t in 0..a {
-        one[t * a + t] = t as f64;
-    }
-    let diagonal = one.clone();
-    one_body(held, sigma, host, &diagonal)?;
-    sigma.apply(
-        held.gpu(0),
-        sets.0,
-        sets.1,
-        CiLayout::Full,
-        &roots,
-        &mut v_d,
-        &mut work,
-    )?;
+/// Coordinate `x`'s column of the frame part into `out`.
+///
+/// # Errors
+/// An operator's, a sigma's, a copy's or a read's failure.
+///
+/// # Panics
+/// If the host end is not home: an earlier read failed and took it.
+#[track_caller]
+fn frame_column<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    run: &mut Run<'_, '_, '_, '_, '_, H>,
+    fixed: &Fixed<'_>,
+    coordinates: &Coordinates<'_>,
+    x: usize,
+    tables: &mut Tables,
+    out: &mut [f64],
+) -> Result<()> {
+    let (orbitals, point) = (fixed.orbitals, fixed.point);
+    let (m2, rl) = (orbitals.m * orbitals.m, run.roots.len());
+    let kx = &coordinates.kappa[x * m2..(x + 1) * m2];
+    let cd = &coordinates.c_dot[x * rl..(x + 1) * rl];
+    let at = coordinate(fixed, kx, cd);
+    let rows = orbitals.packed(&orbitals.commutator(&point.g_full, &at.half));
+    let turned = orbitals.commutator(&at.half, &point.k_z);
+    // w_r = [D̂, B̂] c_r over X's active–active block.
+    let moved = run.moved(orbitals, &turned, tables)?;
+    let mut p = lambda_rows(run, fixed, &at, &moved, &orbitals.packed(&turned))?;
+    equal_rows(run, fixed, &at, &mut p)?;
+    assemble(fixed, &at, &rows, &p, out);
+    Ok(())
+}
 
-    // The frame part, a coordinate at a time.
-    let mut frame = vec![0.0; k * size];
-    for x in 0..k {
-        let kx = &kappa[x * m2..(x + 1) * m2];
-        let cd = &c_dot[x * rl..(x + 1) * rl];
-        let mut half = kx.to_vec();
-        for q in 0..m {
-            for p in q + 1..m {
-                if pairs.position(p, q).is_some() {
-                    half[p + m * q] *= 0.5;
-                    half[q + m * p] *= 0.5;
-                }
-            }
-        }
-        // Θ^A[s][r] at `s + nr r` and ξ_r.
-        let mut theta = vec![0.0; nr * nr];
-        for r in 0..nr {
-            for s in 0..nr {
-                theta[s + nr * r] =
-                    0.5 * (dot(&root(&c, s), &root(cd, r)) - dot(&root(&c, r), &root(cd, s)));
-            }
-        }
-        let xi: Vec<Vec<f64>> = (0..nr)
-            .map(|r| {
-                let mut v = root(cd, r);
-                off(&mut v);
-                v
-            })
-            .collect();
-        let z: Vec<Vec<f64>> = (0..nr).map(|r| root(z_c, r)).collect();
-        let g: Vec<Vec<f64>> = (0..nr).map(|r| root(&g_c, r)).collect();
-
-        let rows = packed(&commutator(&g_full, &half));
-        let turned = commutator(&half, &k_z);
-        // w_r = [D̂, B̂] c_r over X's active–active block.
-        for t in 0..a {
-            for u in 0..a {
-                one[t * a + u] = match t == u {
-                    true => 0.0,
-                    false => turned[nc + t + m * (nc + u)] / (t as f64 - u as f64),
-                };
-            }
-        }
-        let stream = held.gpu(0).stream();
-        stream.copy_device(&mut part_mut(&mut v_b, 0, rl), &roots)?;
-        stream.copy_device(&mut part_mut(&mut v_b, rl, rl), &part(&v_d, 0, rl))?;
-        one_body(held, sigma, host, &one)?;
-        sigma.apply(
-            held.gpu(0),
-            sets.0,
-            sets.1,
-            CiLayout::Full,
-            &part(&v_b, 0, 2 * rl),
-            &mut v_bo,
-            &mut work,
-        )?;
-        one_body(held, sigma, host, &diagonal)?;
-        sigma.apply(
-            held.gpu(0),
-            sets.0,
-            sets.1,
-            CiLayout::Full,
-            &part(&v_bo, 0, rl),
-            &mut v_db,
-            &mut work,
-        )?;
-        let db = read(held.gpu(0), host, &part(&v_db, 0, rl))?;
-        let bd = read(held.gpu(0), host, &part(&v_bo, rl, rl))?;
-        let moved: Vec<f64> = db.iter().zip(&bd).map(|(u, v)| u - v).collect();
-        // [M_A, Λ] + Λ_c's CI and Θ parts.
-        let mut direction = vec![0.0; rl];
-        for r in 0..nr {
-            let mut d = root(&moved, r);
-            off(&mut d);
-            for s in 0..nr {
-                let t = theta[s + nr * r];
-                d.iter_mut().zip(&z[s]).for_each(|(o, z)| *o -= 0.5 * t * z);
-            }
-            direction[r * l..(r + 1) * l].copy_from_slice(&d);
-        }
-        let rotation: Vec<f64> = (rotations.iter().zip(&rotates))
-            .map(|(&(r, s), &p)| {
-                let (wr, ws) = (weights[r], weights[s]);
-                let (a_sr, b_rs) = (dot(&xi[s], &z[r]), dot(&xi[r], &z[s]));
-                match p {
-                    // An equal pair's rotation is no column of the Hessian.
-                    false => 0.0,
-                    true => {
-                        dot(&root(&c, s), &root(&moved, r))
-                            + 0.5 * (a_sr - b_rs)
-                            + (wr * b_rs + ws * a_sr) / (wr - ws)
-                    }
-                }
-            })
-            .collect();
-        let (mut p_o, mut p_c, mut p_theta) = coupled(
-            held,
-            relaxed,
-            host,
-            (&mut x_o, &mut x_c, &mut y_o, &mut y_c),
-            Rotations::Unequal,
-            (&packed(&turned), &direction, &rotation),
-        )?;
-        // An equal pair's part of Λ_c, X_sr = w_r z_s·ξ_r + w_s z_r·ξ_s,
-        // the limit of (w_r − w_s) Θ_sr: on the orbital rows 2 X_sr
-        // ⟨c_s|H′|c_r⟩, through root r's part along c_s and root s's along
-        // c_r, X_sr / 2w each, and on its rotation row 2 (E_s − E_r) X_sr.
-        if rotates.iter().any(|&p| !p) {
-            let mut along = vec![0.0; rl];
-            let mut equal = vec![0.0; n_theta];
-            for ((&(r, s), &p), e) in rotations.iter().zip(&rotates).zip(&mut equal) {
-                if p {
-                    continue;
-                }
-                let (wr, ws) = (weights[r], weights[s]);
-                *e = wr * dot(&xi[r], &z[s]) + ws * dot(&xi[s], &z[r]);
-                for (to, from, w) in [(r, s, wr), (s, r, ws)] {
-                    for (o, cv) in along[to * l..(to + 1) * l]
-                        .iter_mut()
-                        .zip(&c[from * l..(from + 1) * l])
-                    {
-                        *o += *e / (2.0 * w) * cv;
-                    }
-                }
-            }
-            let (e_o, e_c, e_theta) = coupled(
-                held,
-                relaxed,
-                host,
-                (&mut x_o, &mut x_c, &mut y_o, &mut y_c),
-                Rotations::Every,
-                (&vec![0.0; count], &along, &equal),
-            )?;
-            p_o.iter_mut().zip(&e_o).for_each(|(o, e)| *o += e);
-            p_c.iter_mut().zip(&e_c).for_each(|(o, e)| *o += e);
-            p_theta.iter_mut().zip(&e_theta).for_each(|(o, e)| *o += e);
-        }
-        let out = &mut frame[x * size..(x + 1) * size];
-        for (o, (r, p)) in out[..count].iter_mut().zip(rows.iter().zip(&p_o)) {
-            *o = r + p;
-        }
+/// A coordinate's halved κ, Θ^A and ξ_r from its κ `kx` and CI tangents
+/// `cd`.
+#[expect(clippy::disallowed_macros, reason = "Θ^A is R × R on the host")]
+fn coordinate(fixed: &Fixed<'_>, kx: &[f64], cd: &[f64]) -> Coordinate {
+    let roots = fixed.roots;
+    let nr = roots.weights.len();
+    let half = fixed.orbitals.halved(kx);
+    // Θ^A[s][r] at `s + nr r` and ξ_r.
+    let mut theta = vec![0.0; nr * nr];
+    for r in 0..nr {
         for s in 0..nr {
-            let block = &mut out[count + s * l..count + (s + 1) * l];
-            block.copy_from_slice(&p_c[s * l..(s + 1) * l]);
-            for r in 0..nr {
-                let (gr, ta) = (g_rot[s + nr * r], theta[s + nr * r]);
-                for ((o, xr), gv) in block.iter_mut().zip(&xi[r]).zip(&g[r]) {
-                    *o += 0.5 * (gr * xr - ta * gv);
-                }
-            }
-            for q in 0..nr {
-                let along = dot(&xi[q], &g[s]);
-                for (o, cq) in block.iter_mut().zip(&c[q * l..(q + 1) * l]) {
-                    *o -= along * cq;
-                }
-            }
-        }
-        for (j, &(r, s)) in rotations.iter().enumerate() {
-            // [Θ^A, Θ_B], Θ_B = e_s e_rᵀ − e_r e_sᵀ.
-            let mut bracket = 0.0;
-            for p in 0..nr {
-                for q in 0..nr {
-                    let b = |u: usize, v: usize| match (u, v) {
-                        (u, v) if u == s && v == r => 1.0,
-                        (u, v) if u == r && v == s => -1.0,
-                        _ => 0.0,
-                    };
-                    let ab: f64 = (0..nr).map(|t| theta[p + nr * t] * b(t, q)).sum();
-                    let ba: f64 = (0..nr).map(|t| b(p, t) * theta[t + nr * q]).sum();
-                    bracket += g_rot[p + nr * q] * (ab - ba);
-                }
-            }
-            out[count + rl + j] =
-                p_theta[j] + 0.5 * (dot(&g[r], &xi[s]) - dot(&g[s], &xi[r])) + 0.25 * bracket;
+            theta[s + nr * r] = roots.theta(cd, r, s);
         }
     }
-    Ok(ZShare { joint, frame })
+    let xi: Vec<Vec<f64>> = (0..nr)
+        .map(|r| {
+            let mut v = roots.root(cd, r);
+            roots.off(&mut v);
+            v
+        })
+        .collect();
+    Coordinate { half, theta, xi }
+}
+
+/// [M_A, Λ] + Λ_c's CI and Θ parts through the coupled product, at the
+/// roots' `moved` and the packed `turned` κ.
+///
+/// # Errors
+/// The operator's, a copy's or a read's failure.
+#[expect(clippy::disallowed_macros, reason = "a direction on the host")]
+#[track_caller]
+fn lambda_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    run: &mut Run<'_, '_, '_, '_, '_, H>,
+    fixed: &Fixed<'_>,
+    at: &Coordinate,
+    moved: &[f64],
+    turned: &[f64],
+) -> Result<Covector> {
+    let (roots, z) = (fixed.roots, &fixed.point.z);
+    let (weights, rotations, rotates, l) =
+        (&roots.weights, &roots.rotations, &roots.rotates, roots.l);
+    let (nr, c) = (weights.len(), &roots.c);
+    let (theta, xi) = (&at.theta, &at.xi);
+    // [M_A, Λ] + Λ_c's CI and Θ parts.
+    let mut direction = vec![0.0; nr * l];
+    for r in 0..nr {
+        let mut d = roots.root(moved, r);
+        roots.off(&mut d);
+        for s in 0..nr {
+            let t = theta[s + nr * r];
+            d.iter_mut().zip(&z[s]).for_each(|(o, z)| *o -= 0.5 * t * z);
+        }
+        direction[r * l..(r + 1) * l].copy_from_slice(&d);
+    }
+    let rotation: Vec<f64> = (rotations.iter().zip(rotates))
+        .map(|(&(r, s), &p)| {
+            let (wr, ws) = (weights[r], weights[s]);
+            let (a_sr, b_rs) = (dot(&xi[s], &z[r]), dot(&xi[r], &z[s]));
+            match p {
+                // An equal pair's rotation is no column of the Hessian.
+                false => 0.0,
+                true => {
+                    dot(&roots.root(c, s), &roots.root(moved, r))
+                        + 0.5 * (a_sr - b_rs)
+                        + (wr * b_rs + ws * a_sr) / (wr - ws)
+                }
+            }
+        })
+        .collect();
+    coupled_rows(
+        run,
+        roots,
+        Rotations::Unequal,
+        turned,
+        &direction,
+        &rotation,
+    )
+}
+
+/// Adds an equal pair's part of Λ_c to `p`.
+///
+/// It is X_sr = w_r z_s·ξ_r + w_s z_r·ξ_s, the limit of (w_r − w_s) Θ_sr:
+/// on the orbital rows 2 X_sr ⟨c_s|H′|c_r⟩, through root r's part along
+/// c_s and root s's along c_r, X_sr / 2w each, and on its rotation row
+/// 2 (E_s − E_r) X_sr.
+///
+/// # Errors
+/// The operator's, a copy's or a read's failure.
+#[expect(clippy::disallowed_macros, reason = "a direction on the host")]
+#[track_caller]
+fn equal_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    run: &mut Run<'_, '_, '_, '_, '_, H>,
+    fixed: &Fixed<'_>,
+    at: &Coordinate,
+    p: &mut Covector,
+) -> Result<()> {
+    let (roots, z, xi) = (fixed.roots, &fixed.point.z, &at.xi);
+    let (weights, rotations, rotates, l) =
+        (&roots.weights, &roots.rotations, &roots.rotates, roots.l);
+    let (count, c) = (fixed.orbitals.pairs.count(), &roots.c);
+    if rotates.iter().any(|&p| !p) {
+        let mut along = vec![0.0; weights.len() * l];
+        let mut equal = vec![0.0; rotations.len()];
+        for ((&(r, s), &p), e) in rotations.iter().zip(rotates).zip(&mut equal) {
+            if p {
+                continue;
+            }
+            let (wr, ws) = (weights[r], weights[s]);
+            *e = wr * dot(&xi[r], &z[s]) + ws * dot(&xi[s], &z[r]);
+            for (to, from, w) in [(r, s, wr), (s, r, ws)] {
+                for (o, cv) in along[to * l..(to + 1) * l]
+                    .iter_mut()
+                    .zip(&c[from * l..(from + 1) * l])
+                {
+                    *o += *e / (2.0 * w) * cv;
+                }
+            }
+        }
+        let e = coupled_rows(
+            run,
+            roots,
+            Rotations::Every,
+            &vec![0.0; count],
+            &along,
+            &equal,
+        )?;
+        p.o.iter_mut().zip(&e.o).for_each(|(o, e)| *o += e);
+        p.ci.iter_mut().zip(&e.ci).for_each(|(o, e)| *o += e);
+        p.theta.iter_mut().zip(&e.theta).for_each(|(o, e)| *o += e);
+    }
+    Ok(())
+}
+
+/// A coordinate's column of the frame part from Ĝ's commutator `rows` and
+/// the coupled product's `p`: the orbital rows, a root's CI rows, then a
+/// row a pair.
+fn assemble(fixed: &Fixed<'_>, at: &Coordinate, rows: &[f64], p: &Covector, out: &mut [f64]) {
+    let (roots, point) = (fixed.roots, fixed.point);
+    let (rotations, l, c) = (&roots.rotations, roots.l, &roots.c);
+    let (nr, count) = (roots.weights.len(), fixed.orbitals.pairs.count());
+    let rl = nr * l;
+    let (g_rot, g, theta, xi) = (&point.g_rot, &point.g, &at.theta, &at.xi);
+    for (o, (r, p)) in out[..count].iter_mut().zip(rows.iter().zip(&p.o)) {
+        *o = r + p;
+    }
+    for s in 0..nr {
+        let block = &mut out[count + s * l..count + (s + 1) * l];
+        block.copy_from_slice(&p.ci[s * l..(s + 1) * l]);
+        for r in 0..nr {
+            let (gr, ta) = (g_rot[s + nr * r], theta[s + nr * r]);
+            for ((o, xr), gv) in block.iter_mut().zip(&xi[r]).zip(&g[r]) {
+                *o += 0.5 * (gr * xr - ta * gv);
+            }
+        }
+        for q in 0..nr {
+            let along = dot(&xi[q], &g[s]);
+            for (o, cq) in block.iter_mut().zip(&c[q * l..(q + 1) * l]) {
+                *o -= along * cq;
+            }
+        }
+    }
+    for (j, &(r, s)) in rotations.iter().enumerate() {
+        // [Θ^A, Θ_B], Θ_B = e_s e_rᵀ − e_r e_sᵀ.
+        let mut bracket = 0.0;
+        for p in 0..nr {
+            for q in 0..nr {
+                let b = |u: usize, v: usize| match (u, v) {
+                    (u, v) if u == s && v == r => 1.0,
+                    (u, v) if u == r && v == s => -1.0,
+                    _ => 0.0,
+                };
+                let ab: f64 = (0..nr).map(|t| theta[p + nr * t] * b(t, q)).sum();
+                let ba: f64 = (0..nr).map(|t| b(p, t) * theta[t + nr * q]).sum();
+                bracket += g_rot[p + nr * q] * (ab - ba);
+            }
+        }
+        out[count + rl + j] =
+            p.theta[j] + 0.5 * (dot(&g[r], &xi[s]) - dot(&g[s], &xi[r])) + 0.25 * bracket;
+    }
 }
