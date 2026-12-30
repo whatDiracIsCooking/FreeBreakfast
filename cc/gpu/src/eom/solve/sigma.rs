@@ -95,7 +95,8 @@ impl<'a, 'l> Sigma<'a, 'l> {
     #[must_use]
     pub fn new(
         ctx: &Context<'a>,
-        (gpus, zero): (Vec<OnGpu<'l>>, Gpu0<'l>),
+        gpus: Vec<OnGpu<'l>>,
+        zero: Gpu0<'l>,
         work: &'a mut Work,
     ) -> Self {
         Sigma {

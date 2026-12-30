@@ -427,7 +427,7 @@ impl Step<Pair> for Right {
             t2: &f.t2,
         };
         let rings = rings_of(streams)?;
-        let mut sigma = solve::Sigma::new(&ctx, (gpus, zero), &mut out.work);
+        let mut sigma = solve::Sigma::new(&ctx, gpus, zero, &mut out.work);
         sigma.start(held, &rings)?;
         sigma.apply(held, &rings, &x, &mut s)?;
         let host = held.gpu(0).stream().download(host, &s)?.sync()?;

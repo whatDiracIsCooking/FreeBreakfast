@@ -77,6 +77,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start};
 pub use sigma::Sigma;
 
+use crate::ccsd::Vector;
 use crate::ccsd::iteration::Cut;
 
 /// gpu0, where the Davidson runs and σ is summed.
@@ -176,6 +177,33 @@ pub struct Solver<'l> {
     staging: PinnedScratch<'l, f64>,
 }
 
+/// The solve's scratch, all of one [`layout`] at the context's cut and
+/// phases, and its host buffers.
+pub struct Scratch<'a, 'l> {
+    /// Every GPU's tenants of the sigma, gpu0 first.
+    pub gpus: Vec<OnGpu<'l>>,
+    /// gpu0's own tenants of the sigma.
+    pub zero: Gpu0<'l>,
+    /// The Davidson's tenants on gpu0.
+    pub solver: Solver<'l>,
+    /// The sigma's host buffers.
+    pub work: &'a mut Work,
+    /// Takes the preconditioner's d, `o² v² + o v`.
+    pub diagonal: &'a mut [f64],
+}
+
+/// A solve's results on the host, `roots` the length of `omega`.
+#[derive(Debug)]
+pub struct Roots<'a> {
+    /// ω, ascending.
+    pub omega: &'a mut [f64],
+    /// Each root's residual norm.
+    pub residuals: &'a mut [f64],
+    /// The Ritz vectors, the singles `roots × o × v` and the doubles
+    /// `roots × o × o × v × v`.
+    pub vectors: Vector<&'a mut [f64]>,
+}
+
 /// The `roots` singles' indices in the `[R2, R1]` vector at the smallest
 /// `ε_a − ε_i`, ascending, ties in (a, i) order: `eps` every orbital's
 /// energy, the frozen ones first.
@@ -211,40 +239,43 @@ pub(crate) fn differences(cut: &Cut, eps: &[f64], d: &mut [f64]) {
 /// Runs the solve at `ctx` and returns its iterations.
 ///
 /// It is the sigma's start, the Davidson over its turn, and the Ritz vectors
-/// down into `r1` (`roots × o × v`) and `r2` (`roots × o × o × v × v`), ω
-/// ascending into `omega` and each root's residual norm into `residuals`,
-/// `roots` their length; `diagonal` takes the preconditioner's d, `o² v² + o
-/// v`. `held` holds every GPU, `rings` their ring streams and `gpus` their
-/// tenants, gpu0 first, with gpu0's own `zero` and the Davidson's `solver`,
-/// all of one [`layout`] at `ctx`'s cut and phases; `work` the sigma's host
-/// buffers.
+/// down into `roots`. `held` holds every GPU and `rings` their ring streams,
+/// gpu0 first.
 ///
 /// # Errors
 /// A phase's, a copy's or the solve's failure, its statuses among them (a
 /// complex pair, the kernel's flag, `MaxIterationsExceeded`).
 #[debug_requires(!rings.is_empty(), "the solve runs on a device")]
-#[debug_requires(eq!(gpus.len(), rings.len()), "a GPU's tenants a GPU")]
+#[debug_requires(eq!(scratch.gpus.len(), rings.len()), "a GPU's tenants a GPU")]
 #[debug_requires(
-    eq!(diagonal.len(), ctx.cut.column())
-        && eq!(r1.len(), omega.len() * ctx.cut.o * ctx.cut.v)
-        && eq!(r2.len(), omega.len() * ctx.cut.l2()),
+    eq!(scratch.diagonal.len(), ctx.cut.column())
+        && eq!(roots.vectors.singles.len(), roots.omega.len() * ctx.cut.o * ctx.cut.v)
+        && eq!(roots.vectors.doubles.len(), roots.omega.len() * ctx.cut.l2()),
     "d is a vector's, R1 and R2 a root's each"
-)]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the solve's GPUs, tenants, host buffers, results and stopping rule"
 )]
 pub fn solve(
     ctx: &Context<'_>,
     held: &mut Held<'_>,
     rings: &[&ForkStream],
-    (gpus, zero, solver): (Vec<OnGpu<'_>>, Gpu0<'_>, Solver<'_>),
-    work: &mut Work,
-    diagonal: &mut [f64],
-    (omega, residuals): (&mut [f64], &mut [f64]),
-    (r1, r2): (&mut [f64], &mut [f64]),
+    scratch: Scratch<'_, '_>,
+    roots: Roots<'_>,
     options: &Options,
 ) -> Result<usize> {
+    let Scratch {
+        gpus,
+        zero,
+        solver,
+        work,
+        diagonal,
+    } = scratch;
+    let Roots {
+        omega,
+        residuals,
+        vectors: Vector {
+            singles: r1,
+            doubles: r2,
+        },
+    } = roots;
     let cut = ctx.cut;
     let n = cut.column();
     differences(&cut, ctx.eps, diagonal);
@@ -254,7 +285,7 @@ pub fn solve(
         mut vectors,
         staging,
     } = solver;
-    let mut sigma = Sigma::new(ctx, (gpus, zero), work);
+    let mut sigma = Sigma::new(ctx, gpus, zero, work);
     sigma.start(held, rings)?;
     let (o, v, l2) = (cut.o, cut.v, cut.l2());
     let iterations = solver.solve_nonsymmetric(

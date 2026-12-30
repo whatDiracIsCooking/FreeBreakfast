@@ -339,7 +339,7 @@ impl Step<Run> for SigmaProbe {
         let gpus = (0..n).map(|k| tenants(&c, phases).carve(scratch, k));
         let zero = tenants(&c, phases).carve_gpu0(scratch);
         let rings = rings_of(streams)?;
-        let mut turn = Sigma::new(&ctx, (gpus.collect(), zero), work);
+        let mut turn = Sigma::new(&ctx, gpus.collect(), zero, work);
         turn.start(held, &rings)?;
         let mut h = staging.take().expect("the staging is home");
         h[..c.l2()].copy_from_slice(&case.r2);
