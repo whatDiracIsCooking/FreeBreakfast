@@ -140,6 +140,11 @@ pub fn three_center_spherical_class<'s, H: HostSlice<i32>>(
     let uploaded = stream.upload(&mut part_mut(cells_dev, 0, len), cells)?;
     let view = class_view((la, lb), n_rec, records);
     let _current = ScopedDevice::new(stream.physical());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "three_center_spherical_class's contracts: each count is an i32"
+    )]
     // SAFETY: the view's eleven fields are runs of n_rec doubles inside
     // records, the aux records' five of n_aux_rec inside aux, and eri3 holds
     // n_col n_aux doubles (the contracts, each count a positive i32, so the
@@ -175,7 +180,12 @@ pub fn three_center_spherical_class<'s, H: HostSlice<i32>>(
 /// launcher refuses that class before reading a cell.
 fn block_span((la, lb, lp): (i32, i32, i32), n_aux: usize) -> i64 {
     let n = |l: i32| 2 * i64::from(l) + 1;
-    n_aux as i64 * (n(la) * n(lb) - 1) + n(lp)
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "three_center_spherical_class's contract: n_aux is a positive i32"
+    )]
+    let n_aux = n_aux as i64;
+    n_aux * (n(la) * n(lb) - 1) + n(lp)
 }
 
 /// Asserts that each of the `n_cell` cells in `cells` (field-major) has its
@@ -194,7 +204,16 @@ fn check_cells(
     // (HostSlice's promise), borrowed shared here.
     let cells = unsafe { std::slice::from_raw_parts(cells.as_ptr(), cells.len()) };
     let field = |f: usize, k: usize| i64::from(cells[f * n_cell + k]);
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "each end is a count the launch's contracts hold inside an i32"
+    )]
     let inside = |lo: i64, hi: i64, end: usize| 0 <= lo && lo <= hi && hi <= end as i64;
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "three_center_spherical_class's contract: n_col × n_aux is an i32"
+    )]
+    let end = len as i64;
     for k in 0..n_cell {
         let (b0, b1, p0, p1, dst) = (
             field(0, k),
@@ -212,7 +231,7 @@ fn check_cells(
             "{KERNEL}: cell {k}'s aux records [{p0}, {p1}) are not inside [0, {n_aux_rec})"
         );
         assert!(
-            0 <= dst && dst + span <= len as i64,
+            0 <= dst && dst + span <= end,
             "{KERNEL}: cell {k}'s block [{dst}, {}) is not inside eri3's {len}",
             dst + span
         );

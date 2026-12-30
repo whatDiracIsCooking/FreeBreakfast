@@ -22,6 +22,32 @@ use fb_basis::{BasisSet, Shell, SolidHarmonics, to_spherical};
 use fb_core::primitives::{lower_index, split_rows};
 use rayon::prelude::*;
 
+/// `shell`'s momentum as an index.
+pub(crate) fn momentum(shell: &Shell) -> usize {
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "Shell::new refuses a negative momentum in every build"
+    )]
+    let l = shell.angular_momentum() as usize;
+    l
+}
+
+/// The first spherical function of `basis`'s shell `index`.
+pub(crate) fn first_function(basis: &BasisSet, index: usize) -> usize {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "BasisSet's constructors refuse a basis past i32::MAX functions, a shell at least one"
+    )]
+    let shell = index as u32;
+    basis.ao_offset_sphe(shell) as usize
+}
+
+/// `n`, a momentum or a power, as the `i32` `powi`, `binomial` and the
+/// harmonics take; one past `i32` saturates.
+pub(crate) fn small(n: usize) -> i32 {
+    i32::try_from(n).unwrap_or(i32::MAX)
+}
+
 /// The squared length of `r`.
 pub(crate) fn norm2(r: [f64; 3]) -> f64 {
     r[0] * r[0] + r[1] * r[1] + r[2] * r[2]
@@ -102,12 +128,7 @@ pub(crate) fn gaussian_derivatives(mu: f64, r: [f64; 3], top: usize, h: &mut [f6
 /// The highest momentum `basis` holds, 0 for a basis with no shells: the
 /// last index of [`SolidHarmonics::through`].
 pub(crate) fn l_max(basis: &BasisSet) -> usize {
-    basis
-        .shells()
-        .iter()
-        .map(|shell| shell.angular_momentum() as usize)
-        .max()
-        .unwrap_or(0)
+    basis.shells().iter().map(momentum).max().unwrap_or(0)
 }
 
 /// One shell as the direct routes read it, the pair-independent factors
@@ -153,9 +174,9 @@ impl ShellData {
                     .map(|p| (p.exponent, weight(p.exponent, p.coefficient, l)))
                     .collect();
                 ShellData {
-                    l: l as usize,
+                    l: momentum(shell),
                     center: [c.x, c.y, c.z],
-                    row0: basis.ao_offset_sphe(index as u32) as usize,
+                    row0: first_function(basis, index),
                     min_exponent: primitives.iter().fold(f64::INFINITY, |m, p| m.min(p.0)),
                     max_weight: primitives.iter().fold(0.0, |m, p| m.max(p.1.abs())),
                     strength: primitives.iter().map(|(a, w)| w / a.sqrt()).sum(),
@@ -299,7 +320,7 @@ pub(crate) fn via_cartesian<S: Send>(
         if shell == shells.len() {
             n
         } else {
-            basis.ao_offset_sphe(shell as u32) as usize
+            first_function(basis, shell)
         }
     };
     let mut out = vec![0.0; lower_index(n, 0)];
@@ -309,10 +330,10 @@ pub(crate) fn via_cartesian<S: Send>(
         .enumerate()
         .for_each_init(init, |scratch, (sa, rows)| {
             let a = &shells[sa];
-            let va = &views[a.angular_momentum() as usize];
+            let va = &views[momentum(a)];
             let start = lower_index(row0(sa), 0);
             for (sb, b) in shells[..=sa].iter().enumerate() {
-                let vb = &views[b.angular_momentum() as usize];
+                let vb = &views[momentum(b)];
                 let block = to_spherical(&block(scratch, a, va, b, vb), va, vb);
                 let nsb = vb.nsph();
                 for ia in 0..va.nsph() {
@@ -437,6 +458,7 @@ pub(crate) fn two_shells(
 /// The `a`-by-`b` block of a [`two_shells`] triangle, the pair between the
 /// two centers, row by row.
 #[cfg(test)]
+#[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 pub(crate) fn cross_block(v: &[f64], la: i32, lb: i32) -> Vec<f64> {
     let (na, nb) = ((2 * la + 1) as usize, (2 * lb + 1) as usize);
     (nb..nb + na)

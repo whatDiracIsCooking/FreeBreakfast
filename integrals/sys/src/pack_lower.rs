@@ -40,6 +40,11 @@ pub fn pack_lower(
     packed: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let _current = ScopedDevice::new(stream.physical());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "pack_lower's contracts: each count is an i32"
+    )]
     // SAFETY: full is the n² doubles every read indexes and packed the
     // n (n + 1) / 2 every store does (the contracts, n an i32, so the cast
     // is exact); packed has no other user until the enqueued work finishes

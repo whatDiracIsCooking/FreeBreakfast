@@ -169,6 +169,11 @@ pub fn three_center_derivative_class<'s, H: HostSlice<i32>>(
         ..class_view((la, lb), n_rec, records)
     };
     let _current = ScopedDevice::new(stream.physical());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "three_center_derivative_class's contracts: each count is an i32"
+    )]
     // SAFETY: the view's thirteen fields are runs of n_rec doubles inside
     // records, the aux records' five of n_aux_rec inside aux, and x holds
     // 3 n_row n_ao n_blk doubles, the window inside n_ao's rows (the
@@ -248,8 +253,16 @@ fn check_cells(
     // (HostSlice's promise), borrowed shared here.
     let cells = unsafe { std::slice::from_raw_parts(cells.as_ptr(), cells.len()) };
     let field = |f: usize, k: usize| i64::from(cells[f * n_cell + k]);
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "each end is a count the launch's contracts hold inside an i32"
+    )]
     let inside = |lo: i64, hi: i64, end: usize| 0 <= lo && lo <= hi && hi <= end as i64;
     let width = |l: i32| 2 * i64::from(l) + 1;
+    #[expect(
+        clippy::cast_possible_wrap,
+        reason = "the launch's contracts: the window is inside n_ao, an i32"
+    )]
     let (r0, r1) = (rows.start as i64, rows.end as i64);
     for k in 0..n_cell {
         let (b0, b1, p0, p1) = (field(0, k), field(1, k), field(2, k), field(3, k));

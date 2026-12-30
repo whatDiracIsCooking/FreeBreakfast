@@ -199,8 +199,14 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
     let uploaded = stream.upload(&mut part_mut(tables_dev, 0, len), tables)?;
     let int = tables_dev.as_ptr();
     let shell = shells.as_ptr();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "mmd_records' contract: n_pairs is a positive i32"
+    )]
+    let pairs = n_pairs as i32;
     let src = fb_primitive_pair_source {
-        n_pairs: n_pairs as i32,
+        n_pairs: pairs,
         bra: int.wrapping_add(bra_at(n_shell, n_pairs)).cast(),
         ket: int.wrapping_add(ket_at(n_shell, n_pairs)).cast(),
         rec_begin: int.wrapping_add(rec_begin_at(n_shell)),
@@ -237,6 +243,11 @@ pub fn mmd_records<'s, H: HostSlice<i32>>(
         rank_b: fi(3),
     };
     let _current = ScopedDevice::new(stream.physical());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "mmd_records' contracts: each count is an i32"
+    )]
     // SAFETY: the source's double arrays are runs of n_prim and n_shell
     // doubles inside shells, and its integer arrays runs of tables_dev the
     // upload just before on this stream filled from host memory its
@@ -274,10 +285,16 @@ pub(crate) fn class_view(
 ) -> fb_primitive_pair_class_view {
     let rec = records.as_ptr();
     let field = |k: usize| rec.wrapping_add(k * n_rec);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "each caller's contract: n_rec is a positive i32"
+    )]
+    let count = n_rec as i32;
     fb_primitive_pair_class_view {
         la,
         lb,
-        n_rec: n_rec as i32,
+        n_rec: count,
         zeta: field(0),
         p_x: field(1),
         p_y: field(2),
@@ -370,7 +387,9 @@ fn check_tables(
     let bra = &t[bra_at(n_shell, n_pairs)..ket_at(n_shell, n_pairs)];
     let ket = &t[ket_at(n_shell, n_pairs)..];
     assert!(
-        prim_begin[0] == 0 && prim_begin.is_sorted() && prim_begin[n_shell] as usize == n_prim,
+        prim_begin[0] == 0
+            && prim_begin.is_sorted()
+            && usize::try_from(prim_begin[n_shell]) == Ok(n_prim),
         "{KERNEL}: prim_begin is not a prefix of the {n_prim} primitives"
     );
     // Non-negative: prim_begin is a prefix, checked above.
@@ -388,15 +407,20 @@ fn check_tables(
             "{KERNEL}: pair {p} names shells {a} and {b} of {n_shell}"
         );
         let step = i64::from(rec_begin[p + 1]) - i64::from(rec_begin[p]);
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "both inside [0, n_shell), asserted just above"
+        )]
+        let (a, b) = (a as usize, b as usize);
         assert!(
-            step == prims(a as usize) * prims(b as usize),
+            step == prims(a) * prims(b),
             "{KERNEL}: pair {p}'s records [{}, {}) are not its primitive product",
             rec_begin[p],
             rec_begin[p + 1]
         );
     }
     assert!(
-        rec_begin[n_pairs] as usize == n_rec,
+        usize::try_from(rec_begin[n_pairs]) == Ok(n_rec),
         "{KERNEL}: rec_begin ends at {}, not n_rec = {n_rec}",
         rec_begin[n_pairs]
     );

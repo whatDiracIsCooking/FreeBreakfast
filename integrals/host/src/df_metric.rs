@@ -360,6 +360,7 @@ pub fn metric_via_cartesian(aux: &BasisSet) -> Vec<f64> {
 }
 
 #[cfg(test)]
+#[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 mod tests {
     use super::*;
     use crate::shells::{count_pairs, place, tail_bound};

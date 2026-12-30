@@ -155,6 +155,11 @@ pub fn three_center_cubic_class<'s, H: HostSlice<i32>>(
         ..class_view((la, lb), n_rec, records)
     };
     let _current = ScopedDevice::new(stream.physical());
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "three_center_cubic_class's contracts: each count is an i32"
+    )]
     // SAFETY: the view's thirteen fields are runs of n_rec doubles inside
     // records, the aux records' five of n_aux_rec inside aux, gamma holds
     // n_ao² n_aux doubles and t (3 n_atom)³ (the contracts, each count a

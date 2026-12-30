@@ -71,7 +71,7 @@
 
 use crate::shells::{
     ShellData, centers, gaussian_derivatives, harmonic_sum, hobson, is_negligible, l_max, norm2,
-    obara_saika, pair_is_negligible, per_center, ss_overlap, sub, via_cartesian,
+    obara_saika, pair_is_negligible, per_center, small, ss_overlap, sub, via_cartesian,
 };
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics};
@@ -277,7 +277,7 @@ pub fn overlap_mixed_into(bra: &BasisSet, ket: &BasisSet, s: &mut [f64]) {
     let n_bra = bra.nao_sphe() as usize;
     let n_ket = ket.nao_sphe() as usize;
     let l_max = l_max(bra).max(l_max(ket));
-    let views: Vec<SolidHarmonics> = (0..=l_max as i32).map(SolidHarmonics::new).collect();
+    let views: Vec<SolidHarmonics> = (0..=small(l_max)).map(SolidHarmonics::new).collect();
     let bras = ShellData::all(bra, hobson);
     let kets = ShellData::all(ket, hobson);
     let centers = centers(&kets, n_ket);
@@ -353,6 +353,7 @@ pub fn overlap_via_cartesian(basis: &BasisSet) -> Vec<f64> {
 }
 
 #[cfg(test)]
+#[expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 mod tests {
     use super::*;
     use fb_core::primitives::max_abs;
