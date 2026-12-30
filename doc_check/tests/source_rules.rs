@@ -68,9 +68,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use fb_doc_check::{
-    Attr, Source, attributes, block_end, code_only, files_under, fn_items, is_ident, line_of,
-    split_doc, string_literals, stripped_sources, word_at, words, workspace_dirs,
-    workspace_members, workspace_root,
+    Attr, Source, block_end, code_only, files_under, fn_items, is_ident, line_of, split_doc,
+    string_literals, stripped_sources, word_at, words, workspace_dirs, workspace_members,
+    workspace_root,
 };
 
 /// The reason a device case's `#[ignore]` gives.
@@ -144,7 +144,7 @@ fn bad_ignores(file: &Source) -> Vec<String> {
     let squeeze = |r: &str| format!("=\"{}\"", r.replace(' ', ""));
     let mut failures = Vec::new();
     let mut tier5 = Vec::new();
-    for a in attributes(code) {
+    for a in file.attributes() {
         let whole: String = source[a.start..a.end]
             .chars()
             .filter(|c| !c.is_whitespace())
@@ -552,7 +552,7 @@ const QUALIFIERS: [&str; 3] = ["unsafe", "const", "async"];
 fn exports(file: &Source) -> Vec<String> {
     let (path, source, code) = (file.path(), file.text(), file.code());
     let mut failures = Vec::new();
-    for a in attributes(code) {
+    for a in file.attributes() {
         for (at, w) in words(&code[a.start..a.end]) {
             if w == "no_mangle" || w == "export_name" {
                 failures.push(format!(
@@ -844,12 +844,12 @@ fn unexplained_exclusive_guards(sources: &[Source], exclusive: &BTreeSet<String>
     for file in sources {
         let (path, source, code) = (file.path(), file.text(), file.code());
         let lines: Vec<&str> = source.lines().collect();
-        let attrs = attributes(code);
+        let attrs = file.attributes();
         for f in fn_items(code) {
             if !takes_the_guard_mutably(&code[f.params.0..f.params.1]) {
                 continue;
             }
-            let doc = doc_above(&lines, code, &attrs, f.at);
+            let doc = doc_above(&lines, code, attrs, f.at);
             if !exclusive.iter().any(|c| doc.contains(c.as_str())) {
                 out.push(format!(
                     "{path}:{}: `{}` takes `&mut GpuResources` and its doc names none of \
@@ -1123,7 +1123,7 @@ fn doc_above(lines: &[&str], code: &str, attrs: &[Attr], at: usize) -> String {
 fn functions(file: &Source) -> Vec<Func> {
     let (path, source, code) = (file.path(), file.text(), file.code());
     let lines: Vec<&str> = source.lines().collect();
-    let attrs = attributes(code);
+    let attrs = file.attributes();
     let module = module_of(path);
     let uses = uses(code, &module);
     let mut out = Vec::new();
@@ -1152,7 +1152,7 @@ fn functions(file: &Source) -> Vec<Func> {
             module: module.clone(),
             name: name.to_owned(),
             public,
-            doc: doc_above(&lines, code, &attrs, i),
+            doc: doc_above(&lines, code, attrs, i),
             calls,
         });
     }
@@ -1440,8 +1440,8 @@ fn same_named_helpers_of_two_modules_are_told_apart() {
 fn contract_messages(sources: &[Source], kinds: &[&str]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for file in sources {
-        let (source, code) = (file.text(), file.code());
-        for a in attributes(code) {
+        let (source, _code) = (file.text(), file.code());
+        for a in file.attributes() {
             if kinds.contains(&a.name.as_str()) {
                 out.extend(string_literals(&source[a.start..a.end]).pop());
             }
@@ -1465,7 +1465,7 @@ struct PanicTest {
 fn panic_tests(file: &Source) -> Vec<PanicTest> {
     let (source, code) = (file.text(), file.code());
     let b = code.as_bytes();
-    let attrs = attributes(code);
+    let attrs = file.attributes();
     let mut out = Vec::new();
     // One flag per open brace: whether what it opens is debug-only.
     let mut frames = vec![false];

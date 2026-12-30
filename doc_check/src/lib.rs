@@ -592,13 +592,15 @@ pub fn workspace_sources() -> Vec<(String, String)> {
         .collect()
 }
 
-/// One source with its stripped forms, each blanked on first use and
-/// held: a binary whose cases all scan the workspace strips a file once.
+/// One source with its stripped forms and its attributes, each made on
+/// first use and held: a binary whose cases all scan the workspace strips
+/// a file once.
 pub struct Source {
     path: String,
     text: String,
     code: OnceLock<String>,
     uncommented: OnceLock<String>,
+    attributes: OnceLock<Vec<Attr>>,
 }
 
 impl Source {
@@ -610,6 +612,7 @@ impl Source {
             text: text.to_owned(),
             code: OnceLock::new(),
             uncommented: OnceLock::new(),
+            attributes: OnceLock::new(),
         }
     }
 
@@ -637,6 +640,12 @@ impl Source {
         self.uncommented
             .get_or_init(|| without_comments(&self.text))
     }
+
+    /// [`attributes`] of its code.
+    #[must_use]
+    pub fn attributes(&self) -> &[Attr] {
+        self.attributes.get_or_init(|| attributes(self.code()))
+    }
 }
 
 /// [`workspace_sources`], read once in the process, each as a [`Source`].
@@ -655,6 +664,7 @@ pub fn stripped_sources() -> &'static [Source] {
                 text,
                 code: OnceLock::new(),
                 uncommented: OnceLock::new(),
+                attributes: OnceLock::new(),
             })
             .collect()
     })

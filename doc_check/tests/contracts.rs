@@ -82,8 +82,8 @@
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{
-    Source, attributes, closing, fn_items, is_ident, is_test_path, line_of, string_literals,
-    stripped_sources, test_modules, words,
+    Source, closing, fn_items, is_ident, is_test_path, line_of, string_literals, stripped_sources,
+    test_modules, words,
 };
 
 /// The phrase every hand-written restatement used, matched
@@ -631,11 +631,12 @@ fn value_checks(code: &str) -> Vec<(usize, usize)> {
     out
 }
 
-/// The contract attributes of `code` (`code_only`), each as the byte span
-/// of its argument list, inside the parentheses.
-fn contract_args(code: &str) -> Vec<(usize, usize)> {
+/// The contract attributes of `file`, each as the byte span of its
+/// argument list in its code, inside the parentheses.
+fn contract_args(file: &Source) -> Vec<(usize, usize)> {
+    let code = file.code();
     let b = code.as_bytes();
-    attributes(code)
+    file.attributes()
         .iter()
         .filter(|a| CONTRACTS.contains(&a.name.as_str()))
         .filter_map(|a| {
@@ -648,7 +649,7 @@ fn contract_args(code: &str) -> Vec<(usize, usize)> {
 /// The value checks of one file outside every contract attribute.
 fn misplaced_value_checks(file: &Source) -> Vec<String> {
     let (path, code) = (file.path(), file.code());
-    let contracts = contract_args(code);
+    let contracts = contract_args(file);
     value_checks(code)
         .into_iter()
         .filter(|&(s, e)| !contracts.iter().any(|&(cs, ce)| cs <= s && e <= ce))
@@ -709,7 +710,7 @@ fn buried_value_checks(file: &Source) -> Vec<String> {
     let (path, code) = (file.path(), file.code());
     let checks = value_checks(code);
     let mut failures = Vec::new();
-    for (from, to) in contract_args(code) {
+    for (from, to) in contract_args(file) {
         let inside = &code[from..to];
         for (s, e) in top_level_args(inside, inside) {
             let (s, e) = (from + s, from + e);
@@ -767,7 +768,7 @@ fn leaf(code: &str, start: usize, end: usize) -> String {
 /// failure saying `why`.
 fn attributes_named(file: &Source, names: &[&str], why: &str) -> Vec<String> {
     let (path, code) = (file.path(), file.code());
-    attributes(code)
+    file.attributes()
         .iter()
         .filter_map(|a| {
             let name = leaf(code, a.start, a.end);
@@ -1193,10 +1194,10 @@ fn contract_trait_items(code: &str, attrs: &[fb_doc_check::Attr]) -> Vec<(usize,
 /// under the attribute, as a failure.
 fn trait_contract_failures(file: &Source) -> Vec<String> {
     let (path, code) = (file.path(), file.code());
-    let attrs = attributes(code);
+    let attrs = file.attributes();
     let fns = fn_items(code);
     let mut out = Vec::new();
-    for (open, close, is_trait) in contract_trait_items(code, &attrs) {
+    for (open, close, is_trait) in contract_trait_items(code, attrs) {
         let inside = attrs.iter().filter(|c| c.start > open && c.end < close);
         for c in inside {
             let name = leaf(code, c.start, c.end);
