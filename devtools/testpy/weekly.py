@@ -28,6 +28,7 @@ from .asan import (
 )
 from .cargo import (
     CargoError,
+    Counts,
     link_free_crates,
     rust_nightly,
 )
@@ -91,12 +92,21 @@ def load_mutants() -> ModuleType:
     return load_sibling("mutants")
 
 
+class MutantCounts(NamedTuple):
+    """A mutant round's mutants by outcome."""
+
+    caught: int = 0
+    missed: int = 0
+    timeout: int = 0
+    unviable: int = 0
+
+
 class MutantsLeg(NamedTuple):
     """What the mutant round brings back for the summary line."""
 
     rc: int
-    # caught, missed, timeout, unviable over every crate recorded.
-    counts: list[int]
+    # The mutants over every crate recorded.
+    counts: MutantCounts
     # One `<crate>: …` line per crate, its counts and kill rate.
     rows: list[str]
     # The metrics commit of the last record written, or None.
@@ -114,7 +124,7 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
     mutant in is said so and writes no record. Past the leg's deadline the
     crate under way is recorded as far as it got (`partial`) and the crates
     after it are named as not run, none of them started."""
-    fail = MutantsLeg(1, [0, 0, 0, 0], [], None)
+    fail = MutantsLeg(1, MutantCounts(), [], None)
     if shutil.which("cargo-mutants") is None:
         say(f"{tag}: cargo-mutants not found -- it lives in the container", err=True)
         return fail._replace(rc=2)
@@ -131,7 +141,7 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
     base = log.with_suffix(".mutants")
     say(f"{tag}: mutants over {len(crates)} crate(s): {' '.join(crates)}", log=log)
     rc = 0
-    counts = [0, 0, 0, 0]
+    counts = MutantCounts()
     rows: list[str] = []
     sha = None
     env = mutants.round_env()
@@ -177,12 +187,12 @@ def weekly_mutants(tag: str, cfg: dict[str, str], log: Path) -> MutantsLeg:
             rc = rc or 1
             continue
         c = record["counts"]
-        got = [c["caught"], c["missed"], c["timeout"], c["unviable"]]
-        counts = [a + b for a, b in zip(counts, got, strict=True)]
+        got = MutantCounts(c["caught"], c["missed"], c["timeout"], c["unviable"])
+        counts = MutantCounts(*(a + b for a, b in zip(counts, got, strict=True)))
         rate = mutants.kill_rate(record)
         row = (
-            f"{crate}: {got[0]} caught, {got[1]} missed, {got[2]} timeout,"
-            f" {got[3]} unviable, kill rate"
+            f"{crate}: {got.caught} caught, {got.missed} missed, {got.timeout} timeout,"
+            f" {got.unviable} unviable, kill rate"
             f" {'-' if rate is None else f'{rate:.3f}'}, {record['result']}"
             f" ({time.monotonic() - start:.0f}s)"
         )
@@ -259,24 +269,26 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
     ]
 
 
-def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
-    """The inner half, in the weekly checkout: the memcheck leg, the ASan
-    leg, the property leg, the Miri leg, the mutant round, then the
-    issue."""
-    tag = "weekly"
-    preset = args.preset or "default"
-    jobs = args.jobs or cfg["BUILD_JOBS"]
-    report = report_dir_of(args.report or cfg["SLOW_TIER_REPORTS"])
-    stamp = time.strftime("%Y%m%d-%H%M%S")
-    rev, diff_hash = tree_rev()
-    if diff_hash:
-        say(
-            f"{tag}: {REPO_ROOT} has tracked changes at {rev} -- not a clean checkout",
-            err=True,
-        )
-        return 2
-    log = report / f"weekly-{stamp}-{rev}-{preset}.log"
-    say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
+class Week(NamedTuple):
+    """What the week's legs bring back, in the plan's order."""
+
+    memcheck: WeeklyLeg
+    asan: AsanLeg
+    props: PropsLeg
+    miri: MiriLeg
+    mutants: MutantsLeg
+    # One `<leg> (rc=…)` per leg that failed.
+    failed: list[str]
+    # The deadline of each leg cut at it.
+    killed: list[LegDeadline]
+
+
+def weekly_legs(
+    tag: str, cfg: dict[str, str], preset: str, jobs: str, log: Path
+) -> Week:
+    """The week's legs, each under its deadline and the week's, in the
+    plan's order (weekly_plan): the memcheck leg, the ASan leg, the
+    property leg, the Miri leg, the mutant round."""
     failed: list[str] = []
     killed: list[LegDeadline] = []
     week_end = time.monotonic() + WEEK_DEADLINE
@@ -319,29 +331,88 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
 
     leg = under_deadline(
         "memcheck",
-        WeeklyLeg(1, [0, 0, 0], [], [], []),
+        WeeklyLeg(1, Counts(), [], [], []),
         lambda: weekly_memcheck(tag, cfg, preset, jobs, log),
     )
     # The card in turn: each leg takes it and gives it back.
     asan = under_deadline(
         "asan",
-        AsanLeg(1, [0, 0, 0], [], []),
+        AsanLeg(1, Counts(), [], []),
         lambda: weekly_asan(tag, cfg, preset, jobs, log),
     )
     # The card is free again: the properties, Miri and the round need none.
     props = under_deadline(
         "properties",
-        PropsLeg(1, [0, 0, 0], []),
+        PropsLeg(1, Counts(), []),
         lambda: weekly_props(tag, cfg, preset, jobs, log),
     )
     miri = under_deadline(
-        "miri", MiriLeg(1, [0, 0, 0], [], []), lambda: weekly_miri(tag, jobs, log)
+        "miri", MiriLeg(1, Counts(), [], []), lambda: weekly_miri(tag, jobs, log)
     )
     mut = under_deadline(
         "mutants",
-        MutantsLeg(1, [0, 0, 0, 0], [], None),
+        MutantsLeg(1, MutantCounts(), [], None),
         lambda: weekly_mutants(tag, cfg, log),
     )
+    return Week(
+        memcheck=leg,
+        asan=asan,
+        props=props,
+        miri=miri,
+        mutants=mut,
+        failed=failed,
+        killed=killed,
+    )
+
+
+def weekly_body(tag: str, week: dict, legs: Week, log: Path) -> str:
+    """The week's issue body: its summary (`week`), each leg that failed,
+    and every finding and every command cut at a deadline as a case."""
+    leg, asan, props, miri = legs.memcheck, legs.asan, legs.props, legs.miri
+    failed, killed = legs.failed, legs.killed
+    ni = load_nightly_issue()
+    text = log.read_text(errors="replace") if log.is_file() else ""
+    cases = [
+        {"name": e, "binary": "memcheck", "status": "fail"}
+        for e in [*leg.errors, *leg.lost]
+    ]
+    cases += [{"name": f, "binary": "asan", "status": "fail"} for f in asan.findings]
+    cases += [
+        {"name": f, "binary": "properties", "status": "fail"} for f in props.failed
+    ]
+    cases += [{"name": f, "binary": "miri", "status": "fail"} for f in miri.findings]
+    cases += [
+        {
+            "name": f"still running at its deadline: {d.running}",
+            "binary": d.leg,
+            "status": "fail",
+        }
+        for d in killed
+    ]
+    return gate_body(tag, ni.failure_body(week, failed, cases, ni.excerpt(text)))
+
+
+def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
+    """The inner half, in the weekly checkout: the memcheck leg, the ASan
+    leg, the property leg, the Miri leg, the mutant round, then the
+    issue."""
+    tag = "weekly"
+    preset = args.preset or "default"
+    jobs = args.jobs or cfg["BUILD_JOBS"]
+    report = report_dir_of(args.report or cfg["SLOW_TIER_REPORTS"])
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    rev, diff_hash = tree_rev()
+    if diff_hash:
+        say(
+            f"{tag}: {REPO_ROOT} has tracked changes at {rev} -- not a clean checkout",
+            err=True,
+        )
+        return 2
+    log = report / f"weekly-{stamp}-{rev}-{preset}.log"
+    say(f"{tag}: {REPO_ROOT} @ {rev}  preset={preset} -> {log}")
+    legs = weekly_legs(tag, cfg, preset, jobs, log)
+    leg, asan, props, miri = legs.memcheck, legs.asan, legs.props, legs.miri
+    mut, killed = legs.mutants, legs.killed
     rc = leg.rc or asan.rc or props.rc or miri.rc or mut.rc
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = (
@@ -371,30 +442,7 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     }
 
     def body() -> str:
-        ni = load_nightly_issue()
-        text = log.read_text(errors="replace") if log.is_file() else ""
-        cases = [
-            {"name": e, "binary": "memcheck", "status": "fail"}
-            for e in [*leg.errors, *leg.lost]
-        ]
-        cases += [
-            {"name": f, "binary": "asan", "status": "fail"} for f in asan.findings
-        ]
-        cases += [
-            {"name": f, "binary": "properties", "status": "fail"} for f in props.failed
-        ]
-        cases += [
-            {"name": f, "binary": "miri", "status": "fail"} for f in miri.findings
-        ]
-        cases += [
-            {
-                "name": f"still running at its deadline: {d.running}",
-                "binary": d.leg,
-                "status": "fail",
-            }
-            for d in killed
-        ]
-        return gate_body(tag, ni.failure_body(week, failed, cases, ni.excerpt(text)))
+        return weekly_body(tag, week, legs, log)
 
     field = file_issue(args.issue_title, rc == 0, week, body, log, tag)
     if field == "issue=FAILED" and rc == 0:
