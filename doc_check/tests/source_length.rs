@@ -105,7 +105,6 @@ mrpt/gpu/src/nevpt2/qd.rs 1048
 mrpt/gpu/src/nevpt2/qd_hvp.rs 3288
 mrpt/gpu/src/nevpt2/qd_second.rs 1254
 mrpt/gpu/src/nevpt2/sc.rs 1420
-mrpt/gpu/src/nevpt2/sc_adjoint.rs 3373
 mrpt/gpu/src/nevpt2/sc_hvp.rs 1961
 mrpt/gpu/src/nevpt2/sc_second.rs 1185
 mrpt/gpu/src/nevpt2/state.rs 1387
