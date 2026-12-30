@@ -176,7 +176,7 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
 /// The least room: aux batches of one row and several row batches a run.
 fn least() -> (usize, usize) {
     let least = EriManager::orbital_hessian_least((OCC, VIR), DEPTH);
-    let cuts = cuts((OCC, VIR));
+    let cuts = cuts(Orbitals { o: OCC, v: VIR });
     for run in runs_by_area(&cuts, 2) {
         let batches = cut_batches(&cuts, run, largest_block(&cuts)).unwrap();
         assert!(batches.len() >= 2, "{batches:?}");

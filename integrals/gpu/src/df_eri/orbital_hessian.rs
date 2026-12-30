@@ -32,7 +32,7 @@ use crate::stride;
 /// Where each virtual orbital's row block starts, `n_vo` last: row
 /// `(a, i)` is `i + n_occ a`, so a block is one virtual orbital with every
 /// occupied one, and a batch a run of virtual orbitals.
-pub(super) fn cuts((o, v): (usize, usize)) -> Vec<usize> {
+pub(super) fn cuts(Orbitals { o, v }: Orbitals) -> Vec<usize> {
     (0..=v).map(|a| a * o).collect()
 }
 
@@ -64,7 +64,7 @@ struct BuildLayout {
     h_oo: usize,
 }
 
-fn build_layout((o, v): (usize, usize), most: usize, rows: usize) -> BuildLayout {
+fn build_layout(Orbitals { o, v }: Orbitals, most: usize, rows: usize) -> BuildLayout {
     let (n_vo, n_vv) = (v * o, triangle_len(v));
     let (mut r, mut p) = (Regions::default(), Regions::default());
     BuildLayout {
@@ -82,19 +82,22 @@ fn build_layout((o, v): (usize, usize), most: usize, rows: usize) -> BuildLayout
     }
 }
 
-/// A call's two widths within `room`, the ERI buffer's and its staging's
-/// bytes, `bytes(most, width)` its tenants': the widest rectangle `most`,
-/// from `least` to `cap.0`, whose tenants at a width of one fit half the
-/// room (the whole room when half holds none), then the widest width
-/// beside it, from one to `cap.1`, within the whole room. Half, so a
-/// rectangle never starves the width. `None` when the least rectangle at
-/// a width of one does not fit.
+/// A call's two widths within the room `device` and `pinned`, the ERI
+/// buffer's and its staging's bytes, `bytes(most, width)` its tenants':
+/// the widest rectangle `most`, from `least` to `most_cap`, whose tenants
+/// at a width of one fit half the room (the whole room when half holds
+/// none), then the widest width beside it, from one to `width_cap`, within
+/// the whole room. Half, so a rectangle never starves the width. `None`
+/// when the least rectangle at a width of one does not fit.
 fn widths(
     least: usize,
-    cap: (usize, usize),
-    room: (usize, usize),
+    most_cap: usize,
+    width_cap: usize,
+    device: usize,
+    pinned: usize,
     bytes: &dyn Fn(usize, usize) -> (usize, usize),
 ) -> Option<(usize, usize)> {
+    let room = (device, pinned);
     let within = |share: (usize, usize), m: usize, w: usize| {
         let b = bytes(m, w);
         b.0 <= share.0 && b.1 <= share.1
@@ -104,8 +107,8 @@ fn widths(
     }
     let half = (room.0 / 2, room.1 / 2);
     let share = if within(half, least, 1) { half } else { room };
-    let most = widest_in(least, cap.0, |m| within(share, m, 1)).unwrap_or(least);
-    let width = widest_in(1, cap.1, |w| within(room, most, w)).unwrap_or(1);
+    let most = widest_in(least, most_cap, |m| within(share, m, 1)).unwrap_or(least);
+    let width = widest_in(1, width_cap, |w| within(room, most, w)).unwrap_or(1);
     Some((most, width))
 }
 
@@ -127,8 +130,8 @@ impl EriManager {
     /// ```
     #[must_use]
     pub fn orbital_hessian_least((o, v): (usize, usize), ring: usize) -> (usize, usize) {
-        let least = largest_block(&cuts((o, v)));
-        let b = build_layout((o, v), least, 1);
+        let least = largest_block(&cuts(Orbitals { o, v }));
+        let b = build_layout(Orbitals { o, v }, least, 1);
         // The fp32 product's layout is the fp64 one's with its `f32`
         // vectors after it.
         let p = pass_layout((v * o, 0), (1, 1), least, ring, true);
@@ -304,13 +307,13 @@ pub(super) fn build(
     store: &mut [f64],
 ) -> Result<usize> {
     let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-    let cuts = cuts((o, v));
+    let cuts = cuts(Orbitals { o, v });
     let bytes = |m: usize, w: usize| {
-        let l = build_layout((o, v), m, w);
+        let l = build_layout(Orbitals { o, v }, m, w);
         (l.r.bytes(), l.p.bytes())
     };
     let least = largest_block(&cuts);
-    let Some((most, rows)) = widths(least, (most_cap(o * v), q), room, &bytes) else {
+    let Some((most, rows)) = widths(least, most_cap(o * v), q, room.0, room.1, &bytes) else {
         let need = bytes(least, 1);
         return Err(Error::unsupported(format!(
             "[eri] mem_per_gpu: the explicit orbital Hessian of {o} occupied and {v} virtual \
@@ -320,7 +323,7 @@ pub(super) fn build(
             need.0, need.1, room.0, room.1
         )));
     };
-    let l = build_layout((o, v), most, rows);
+    let l = build_layout(Orbitals { o, v }, most, rows);
     let runs = runs_by_area(&cuts, gpus.len());
     let mut parts = Vec::new();
     let mut rest = store;
@@ -367,13 +370,13 @@ pub(super) fn product(
     let (input, m, fp32) = (columns.input, columns.m, columns.fp32);
     let n_vo = o * v;
     let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
-    let cuts = cuts((o, v));
+    let cuts = cuts(Orbitals { o, v });
     let bytes = |most: usize, k: usize| {
         let l = pass_layout((n_vo, 0), (1, k), most, depth, fp32);
         (l.r.bytes(), l.p.bytes())
     };
     let least = largest_block(&cuts);
-    let Some((most, k)) = widths(least, (most_cap(n_vo), m), room, &bytes) else {
+    let Some((most, k)) = widths(least, most_cap(n_vo), m, room.0, room.1, &bytes) else {
         let need = bytes(least, 1);
         return Err(Error::unsupported(format!(
             "[eri] mem_per_gpu: a product of the explicit orbital Hessian of {o} occupied and \
@@ -756,23 +759,23 @@ mod tests {
     fn the_widths_fit_the_room_and_the_least_holds_a_block() {
         let (o, v) = (80, 299);
         let least = EriManager::orbital_hessian_least((o, v), 2);
-        let block = largest_block(&cuts((o, v)));
+        let block = largest_block(&cuts(Orbitals { o, v }));
         assert_eq!(block, o * o * v, "the last block's rectangle");
         let bytes = |m: usize, w: usize| {
-            let l = build_layout((o, v), m, w);
+            let l = build_layout(Orbitals { o, v }, m, w);
             (l.r.bytes(), l.p.bytes())
         };
         assert!(bytes(block, 1).0 <= least.0 && bytes(block, 1).1 <= least.1);
         // At the build's own least, one block at one aux row; a byte under, none.
         let own = bytes(block, 1);
         assert_eq!(
-            widths(block, (most_cap(o * v), 1861), own, &bytes),
+            widths(block, most_cap(o * v), 1861, own.0, own.1, &bytes),
             Some((block, 1))
         );
         let under = (own.0 - 1, own.1);
-        assert!(widths(block, (most_cap(o * v), 1861), under, &bytes).is_none());
+        assert!(widths(block, most_cap(o * v), 1861, under.0, under.1, &bytes).is_none());
         let room = (2 << 30, 256 << 20);
-        let (most, rows) = widths(block, (most_cap(o * v), 1861), room, &bytes).unwrap();
+        let (most, rows) = widths(block, most_cap(o * v), 1861, room.0, room.1, &bytes).unwrap();
         assert!(most > block && most <= most_cap(o * v), "{most}");
         assert!(bytes(most, 1).0 <= room.0 / 2 && bytes(most, rows).0 <= room.0);
         assert!(
