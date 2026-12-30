@@ -32,7 +32,12 @@
 //! library's, the slabs and products are PySCF's at the same bar, and each
 //! product is one GPU's within a bound of the pass's adds
 //! ([`tier5_two_devices_build_and_pass_as_one_gpu`]).
-
+#![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss,
+    reason = "test sizes are literals"
+)]
 #![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"

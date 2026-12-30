@@ -15,7 +15,7 @@ use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
+    DeviceSlice, ForkStream, GpuResources, OP_N, OP_T, Part, PartMut, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
@@ -476,13 +476,17 @@ fn gpu_transform(
     // The extents the BLAS takes: `transform`'s contracts hold n_ao², and
     // so each of these, to an i32, and a batch's rows are cut to hold
     // their squares in one.
-    let (ni, li, ri) = (n as i32, n_left as i32, n_right as i32);
+    let (ni, li, ri) = (
+        blas_extent("n", n)?,
+        blas_extent("n_left", n_left)?,
+        blas_extent("n_right", n_right)?,
+    );
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, then the two
     // gemms and the block down into the slab.
     for batch in chunk_ranges(share.start..share.end, rows_max) {
         let (p0, rows) = (batch.start, batch.len());
-        let r = rows as i32;
+        let r = blas_extent("rows", rows)?;
         let here = (share.start + on_card).saturating_sub(p0).min(rows);
         if here > 0 {
             packed_gather(
@@ -654,7 +658,11 @@ fn rows_into(
     q: usize,
 ) -> Status {
     let mut to = part_mut(device, p0, q * (cols - 1) + rows);
-    let (r, c, qi) = (rows as i32, cols as i32, q as i32);
+    let (r, c, qi) = (
+        blas_extent("rows", rows)?,
+        blas_extent("cols", cols)?,
+        blas_extent("q", q)?,
+    );
     gpu.stream().copy_2d(&mut to, qi, from, r, r, c)
 }
 

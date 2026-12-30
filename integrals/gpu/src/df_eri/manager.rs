@@ -599,7 +599,12 @@ impl EriManager {
         // GPU's remainder claimed for them below.
         let buf_bytes = buffer.0;
         let room = match mem_per_gpu {
-            Some(limit) => (limit as usize).saturating_sub(buf_bytes) / row.max(1),
+            Some(limit) => {
+                usize::try_from(limit)
+                    .unwrap_or(usize::MAX)
+                    .saturating_sub(buf_bytes)
+                    / row.max(1)
+            }
             None => 0,
         };
         let resident: Vec<usize> = (0..n_gpus)
@@ -934,7 +939,13 @@ impl EriManager {
         if let Some(b32) = self.b.host32.as_mut() {
             let b32 = b32.get_mut().unwrap_or_else(PoisonError::into_inner);
             for (x, y) in b.iter().zip(b32.iter_mut()) {
-                *y = *x as f32;
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "the fp32 copy: each element rounds to nearest"
+                )]
+                {
+                    *y = *x as f32;
+                }
             }
         }
         // No GPU's columns are on it: every reader's fill uploads each

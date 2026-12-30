@@ -412,7 +412,9 @@ impl ConventionalManager {
         // buffer holds, split evenly between the slabs; none within a
         // limit with the key unset, whose rows are the remainder's.
         let room = match mem_per_gpu {
-            Some(_) => (limit as usize - buf_bytes) / element / held.len(),
+            Some(_) => {
+                (usize::try_from(limit).unwrap_or(usize::MAX) - buf_bytes) / element / held.len()
+            }
             None => 0,
         };
         let n_gpus = budget.gpus();

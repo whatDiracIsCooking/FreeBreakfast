@@ -20,7 +20,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Pending, Stream,
-    part, part_mut,
+    blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::GpuStreams;
 use fb_integrals_sys::{FB_THREE_CENTER_PACKED_CELL_TARGET, three_center_spherical_class};
@@ -220,7 +220,10 @@ fn factor<'l>(
     gpu.stream().copy_device(l, metric)?;
     fb_recipes::cholesky(gpu, d.n_aux, l, &mut tile, &mut flag)?;
     // n_aux² fits an i32 (the factor's contract), so n_aux + 1 does.
-    let (q, ld) = (d.n_aux as i32, d.n_aux as i32 + 1);
+    let (q, ld) = (
+        blas_extent("d.n_aux", d.n_aux)?,
+        blas_extent("d.n_aux", d.n_aux)? + 1,
+    );
     gpu.stream().copy_2d(&mut pivots, 1, l, ld, 1, q)?;
     Ok((tile, flag, pivots))
 }
@@ -301,7 +304,7 @@ pub(super) fn upload_aux<'a>(
     let mut aux_of_l: Vec<Vec<usize>> = d.aux_shells_of_l.iter().map(|_| Vec::new()).collect();
     let mut r = 0;
     aux_rec.push(0i32);
-    for (s, shell) in aux.shells().iter().enumerate() {
+    for (s, shell) in (0u32..).zip(aux.shells()) {
         let c = shell.center();
         for p in shell.primitives() {
             let weight = p.coefficient * (std::f64::consts::PI / p.exponent).powf(1.5);
@@ -310,9 +313,12 @@ pub(super) fn upload_aux<'a>(
             }
             r += 1;
         }
-        aux_rec.push(r as i32);
-        aux_sph.push(aux.ao_offset_sphe(s as u32) as i32);
-        aux_of_l[shell.angular_momentum().unsigned_abs() as usize].push(s);
+        aux_rec.push(blas_extent("r", r)?);
+        aux_sph.push(blas_extent(
+            "an aux shell's offset",
+            aux.ao_offset_sphe(s) as usize,
+        )?);
+        aux_of_l[shell.angular_momentum().unsigned_abs() as usize].push(s as usize);
     }
     drop(s0.upload(&mut aux_dev, h_aux)?);
     Ok((aux_dev, aux_rec, aux_sph, aux_of_l))
@@ -619,6 +625,7 @@ fn launch<'s>(
     // stream after its last download; a dropped pair has no cells, and its
     // block stays zero.
     stream.zero(&mut part_mut(tensor, 0, q * cols))?;
+    blas_extent("a batch's tensor", q * cols)?;
     let mine: Vec<usize> = (0..batch.n_pair)
         .filter(|&i| bra.kept[first + batch.first_pair + i])
         .collect();
@@ -630,9 +637,9 @@ fn launch<'s>(
         }
         let n_bra = |i: usize| {
             let p = batch.first_pair + i;
-            (pairs[p + 1] - pairs[p]) as usize
+            usize::try_from(pairs[p + 1] - pairs[p]).unwrap_or(0)
         };
-        let n_aux = |sh: usize| (aux_rec[sh + 1] - aux_rec[sh]) as usize;
+        let n_aux = |sh: usize| usize::try_from(aux_rec[sh + 1] - aux_rec[sh]).unwrap_or(0);
         let work = mine.iter().map(|&i| n_bra(i)).sum::<usize>()
             * shells_l.iter().map(|&sh| n_aux(sh)).sum::<usize>();
         let split = Split::over(work, TARGET);
@@ -648,6 +655,11 @@ fn launch<'s>(
         let mut sub = mine.iter().flat_map(|&i| {
             let p = batch.first_pair + i;
             shells_l.iter().flat_map(move |&sh| {
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "a pair's first element of the batch's tensor, an i32 by the check above"
+                )]
                 let dst = (i * ns * q) as i32 + aux_sph[sh];
                 (split.cut(pairs[p]..pairs[p + 1], aux_rec[sh]..aux_rec[sh + 1]))
                     .map(move |(b, a)| [b.start, b.end, a.start, a.end, dst, diag[p]])
@@ -671,7 +683,7 @@ fn launch<'s>(
             }
             flight = Some(three_center_spherical_class(
                 stream,
-                (class.la, class.lb, lp as i32),
+                (class.la, class.lb, blas_extent("lp", lp)?),
                 class.n_rec,
                 &bra.rec_f[batch.class],
                 d.n_aux_prim,
@@ -717,19 +729,21 @@ fn fit(
         fork.join_into(gpu.stream())?;
     }
     let mut fitted = part_mut(tensor, 0, q * cols);
+    let cols_i = blas_extent("cols", cols)?;
+    let q_i = blas_extent("q", q)?;
     fb_recipes::trsm(
         gpu,
         LEFT,
         LOWER,
         OP_N,
         NON_UNIT,
-        q as i32,
-        cols as i32,
+        q_i,
+        cols_i,
         1.0,
         l,
-        q as i32,
+        q_i,
         &mut fitted,
-        q as i32,
+        q_i,
     )?;
     // The placing: rows `placed` of the fitted batch, aux fastest, into
     // the resident rows, then the rows before them and those after into
@@ -737,7 +751,7 @@ fn fit(
     if !placed.is_empty() {
         let a = part(tensor, placed.start, q * cols - placed.start);
         let mut c = part_mut(resident, at, n_col * (placed.len() - 1) + cols);
-        let (m, n, ld) = (cols as i32, placed.len() as i32, q as i32);
+        let (m, n, ld) = (cols_i, blas_extent("placed.len()", placed.len())?, q_i);
         gpu.geam(
             OP_T,
             OP_T,
@@ -750,7 +764,7 @@ fn fit(
             &a,
             ld,
             &mut c,
-            n_col as i32,
+            blas_extent("n_col", n_col)?,
         )?;
     }
     for (first, end, to) in [(0, placed.start, 0), (placed.end, q, placed.start)] {
@@ -759,7 +773,7 @@ fn fit(
         }
         let a = part(tensor, first, q * cols - first);
         let mut c = part_mut(wide, to * cols, (end - first) * cols);
-        let (m, n, ld) = (cols as i32, (end - first) as i32, q as i32);
+        let (m, n, ld) = (cols_i, blas_extent("end - first", end - first)?, q_i);
         gpu.geam(OP_T, OP_T, m, n, 1.0, &a, ld, 0.0, &a, ld, &mut c, m)?;
     }
     let streamed = q - placed.len();

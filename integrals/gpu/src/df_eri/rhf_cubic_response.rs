@@ -98,8 +98,8 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part, part,
-    part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part,
+    blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -268,7 +268,12 @@ fn triple(
     t3: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     // In range: the caller held every extent to an i32.
-    let (ni, oxi, noi, xi) = (n as i32, (o * nx) as i32, (n * o) as i32, nx as i32);
+    let (ni, oxi, noi, xi) = (
+        blas_extent("n", n)?,
+        blas_extent("o * nx", o * nx)?,
+        blas_extent("n * o", n * o)?,
+        blas_extent("nx", nx)?,
+    );
     for (bl, b) in run.enumerate() {
         gpu.gemm(
             OP_N,
@@ -372,8 +377,14 @@ impl EriManager {
         let w = 3 * s;
         let c_o = part(&c_all, 0, no);
         // In range: the caller held every extent to an i32.
-        let (ni, oi, qi, xi, ooi, noi) =
-            (n as i32, o as i32, q as i32, x as i32, oo as i32, no as i32);
+        let (ni, oi, qi, xi, ooi, noi) = (
+            blas_extent("n", n)?,
+            blas_extent("o", o)?,
+            blas_extent("q", q)?,
+            blas_extent("x", x)?,
+            blas_extent("oo", oo)?,
+            blas_extent("no", no)?,
+        );
         let qoo = q * oo;
 
         let t = spans;
@@ -548,7 +559,7 @@ impl EriManager {
                 gpu, LEFT, LOWER, OP_T, NON_UNIT, qi, ooi, 1.0, &l, qi, &mut c, qi,
             )?;
         }
-        let aux_rows: Vec<Range<usize>> = (0..n_atom as u32)
+        let aux_rows: Vec<Range<usize>> = (0..u32::try_from(n_atom).unwrap_or(u32::MAX))
             .map(|atom| {
                 let first = aux.atom_shell_offset(atom);
                 let end = first + aux.atom_shell_count(atom);
@@ -622,13 +633,13 @@ impl EriManager {
                         let mut vz = part_mut(&mut vt, qoo * at, qoo);
                         let one = part(&e, 0, 1);
                         let bz = part(&blocks, qoo * zl, qoo);
+                        let qoo_i = blas_extent("qoo", qoo)?;
                         gpu.gemm(
-                            OP_N, OP_N, qoo as i32, 1, 1, 1.0, &bz, qoo as i32, &one, 1, 1.0,
-                            &mut vz, qoo as i32,
+                            OP_N, OP_N, qoo_i, 1, 1, 1.0, &bz, qoo_i, &one, 1, 1.0, &mut vz, qoo_i,
                         )?;
                         gpu.stream().zero(&mut zm)?;
                         if !rows.is_empty() {
-                            let (p0, na) = (rows.start, rows.len() as i32);
+                            let (p0, na) = (rows.start, blas_extent("rows.len()", rows.len())?);
                             let m1_rows = part(&m1, axis * q * q + p0, q * q - p0);
                             gpu.gemm(
                                 OP_N,
@@ -665,8 +676,7 @@ impl EriManager {
                             gpu, LEFT, LOWER, OP_N, NON_UNIT, qi, ooi, 1.0, &l, qi, &mut zm, qi,
                         )?;
                         gpu.gemm(
-                            OP_N, OP_N, qoo as i32, 1, 1, -0.5, &zm, qoo as i32, &one, 1, 1.0,
-                            &mut vz, qoo as i32,
+                            OP_N, OP_N, qoo_i, 1, 1, -0.5, &zm, qoo_i, &one, 1, 1.0, &mut vz, qoo_i,
                         )?;
                         // ṽ = v − 2 tr(v) I, tr over each aux row's block.
                         gpu.gemm(
@@ -710,7 +720,7 @@ impl EriManager {
                     OP_T,
                     OP_N,
                     xi,
-                    (wz * k) as i32,
+                    blas_extent("wz * k", wz * k)?,
                     noi,
                     -4.0,
                     &lall,

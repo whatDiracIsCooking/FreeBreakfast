@@ -52,6 +52,8 @@ const PAD: usize = 64 / size_of::<i32>();
 /// The sub-tasks a launch's split adds at most, the kernel's target
 /// (`docs/gpu_layer.md`, "Deep contractions").
 const SPLIT: usize = FB_CONVENTIONAL_SPLIT_TARGET as usize;
+/// [`SPLIT`] as the work's `i64`.
+const SPLIT_WORK: i64 = FB_CONVENTIONAL_SPLIT_TARGET as i64;
 
 /// One launch's pairs cut into sub-pairs ([`plan_split`]): each table's
 /// first sub-pair of each pair, and one past the last pair's last.
@@ -111,11 +113,15 @@ pub(super) fn plan_split(
 ) {
     let (tx, ty) = tables;
     let (nx, ny) = (tx.len() / PAIR, ty.len() / PAIR);
-    let target = SPLIT as i64;
+    let target = SPLIT_WORK;
     let (n_task, work) = tasks.clone().fold((0i64, 0i64), |(n, w), (i, j)| {
         (n + 1, w + records(tx, nx, i) * records(ty, ny, j))
     });
     let w = ((work + target - 1) / target).max(1);
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "a root of an i64 is inside it, and the loop below corrects its rounding"
+    )]
     let mut cap = (w as f64).sqrt().ceil() as i64;
     while cap * cap < w {
         cap += 1;
@@ -153,7 +159,7 @@ pub(super) fn plan_split(
         let mut at = 0;
         for k in 0..n {
             let rows = if split.first[side][k] == 1 {
-                pieces(records(table, n, k), cap) as usize
+                usize::try_from(pieces(records(table, n, k), cap)).unwrap_or(1)
             } else {
                 1
             };
@@ -172,11 +178,15 @@ fn write_sub_pairs(table: &[i32], first: &[usize], out: &mut [i32]) {
     let m = first[n];
     for k in 0..n {
         let (r0, r1) = (table[k], table[n + k]);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "plan_split's rows of a pair are at most its records, an i32 difference, or one"
+        )]
         let parts = (first[k + 1] - first[k]) as i32;
         let (q, r) = ((r1 - r0) / parts, (r1 - r0) % parts);
         let mut a = r0;
-        for p in 0..parts {
-            let row = first[k] + p as usize;
+        for (row, p) in (first[k]..first[k + 1]).zip(0..parts) {
             let b = a + q + i32::from(p < r);
             out[row] = a;
             out[m + row] = b;
@@ -202,6 +212,10 @@ pub(super) fn write_split(
     let (mx, my) = split.rows();
     write_sub_pairs(tx, &split.first[0], &mut out[..PAIR * mx]);
     write_sub_pairs(ty, &split.first[1], &mut out[PAIR * mx..PAIR * (mx + my)]);
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "a pair's index into the split's tables, whose bounds check refuses a negative one"
+    )]
     let pair = |t: usize| (raw[t] as usize, raw[n_raw + t] as usize);
     let n_sub = split.tasks(tasks.clone().map(pair));
     let base = PAIR * (mx + my);
@@ -212,10 +226,14 @@ pub(super) fn write_split(
         let from = INDEX * n_raw + ROLE * t;
         for a in split.first[0][i]..split.first[0][i + 1] {
             for b in split.first[1][j]..split.first[1][j + 1] {
-                // Sub-pair indices below a table's rows, i32 by the launch's
-                // contracts.
-                out[base + u] = a as i32;
-                out[base + n_sub + u] = b as i32;
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_possible_wrap,
+                    reason = "sub-pair indices below a table's rows, which conventional_eri_pass's contracts hold to an i32 before the launch reads them"
+                )]
+                let (ai, bi) = (a as i32, b as i32);
+                out[base + u] = ai;
+                out[base + n_sub + u] = bi;
                 out[roles + ROLE * u..roles + ROLE * (u + 1)]
                     .copy_from_slice(&raw[from..from + ROLE]);
                 u += 1;
@@ -441,8 +459,16 @@ pub(super) fn gpu_build(
         let prefix = first + c + k;
         t[k] = records.prefix[prefix];
         t[n + k] = records.prefix[prefix + 1];
-        t[2 * n + k] = basis.ao_offset_sphe(bra) as i32;
-        t[3 * n + k] = basis.ao_offset_sphe(ket) as i32;
+        #[expect(
+            clippy::cast_possible_wrap,
+            reason = "BraRecords::form's check: an AO's offset is below the basis's functions, an i32"
+        )]
+        let (off_a, off_b) = (
+            basis.ao_offset_sphe(bra) as i32,
+            basis.ao_offset_sphe(ket) as i32,
+        );
+        t[2 * n + k] = off_a;
+        t[3 * n + k] = off_b;
         filled[c] += 1;
     });
     let table = |c: usize| {
@@ -454,7 +480,7 @@ pub(super) fn gpu_build(
     let bound = |c: usize, k: i32| {
         records
             .bounds
-            .get(records.first_pair[c] + k as usize)
+            .get(records.first_pair[c] + usize::try_from(k).unwrap_or(usize::MAX))
             .map_or(0.0, |b| b * factors[c])
     };
     // The pair index on each ring buffer's stream, which its launches go
@@ -552,6 +578,10 @@ pub(super) fn gpu_build(
                     }
                     // The kept tasks, their deep pairs cut into sub-pairs.
                     let tasks = (0..n_raw).filter(|&t| kept(t));
+                    #[expect(
+                        clippy::cast_sign_loss,
+                        reason = "a pair's index into its table, whose bounds check refuses a negative one"
+                    )]
                     let pair = |t: usize| (raw[t] as usize, raw[n_raw + t] as usize);
                     plan_split((tx, ty), x == y, tasks.clone().map(pair), &mut sub);
                     let (mx, my) = sub.rows();
@@ -604,7 +634,13 @@ pub(super) fn gpu_build(
                             let to =
                                 &mut host32[lower_index(r, 0) - base..=lower_index(r, r) - base];
                             for (to, &x) in to.iter_mut().zip(row) {
-                                *to = x as f32;
+                                #[expect(
+                                    clippy::cast_possible_truncation,
+                                    reason = "the fp32 copy: each element rounds to nearest"
+                                )]
+                                {
+                                    *to = x as f32;
+                                }
                             }
                         }
                     }

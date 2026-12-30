@@ -12,7 +12,7 @@ use fb_core::error_handling::{Error, Status};
 use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::{DeviceTenant, Lease, LockId, ManagerId};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_recipes::Parity;
@@ -394,7 +394,11 @@ impl EriManager {
         let mut x = buf.tenant(&l.r.span::<f64>(l.x, 3 * n2 * nb_max));
         let mut cells_dev = buf.tenant(&l.r.span::<i32>(l.cells, CELL_FIELDS * sizes.1));
         // The extents: `n_ao²`'s contract, and `extents_fit` the rest.
-        let (ni, pi, n2i) = (n as i32, pairs as i32, n2 as i32);
+        let (ni, pi, n2i) = (
+            blas_extent("n", n)?,
+            blas_extent("pairs", pairs)?,
+            blas_extent("n2", n2)?,
+        );
 
         // 1. Each pair's density symmetrised.
         for (r, (_, density)) in coulomb.iter().enumerate() {
@@ -425,7 +429,7 @@ impl EriManager {
                     continue;
                 }
                 // 2. B's weight.
-                let (p0, nbi) = (funcs.start, nb as i32);
+                let (p0, nbi) = (funcs.start, blas_extent("nb", nb)?);
                 let (len_s, len_v) = (nb * n_occ * k, nb * pairs);
                 let mut h_s = pinned.tenant(&l.p.span::<f64>(l.h_s, len_s));
                 for (to, column) in h_s.chunks_mut(nb).zip(s_host.chunks(q)) {
@@ -507,7 +511,7 @@ impl EriManager {
                         gpu.gemm(
                             OP_T,
                             OP_N,
-                            rows.len() as i32,
+                            blas_extent("rows.len()", rows.len())?,
                             ni,
                             nbi * ni,
                             alpha,
@@ -563,7 +567,12 @@ fn weight(
     h: &mut DeviceTenant<f64>,
     g: &mut DeviceTenant<f64>,
 ) -> Status {
-    let (ni, nbi, oi, ki) = (n as i32, nb as i32, n_occ as i32, k as i32);
+    let (ni, nbi, oi, ki) = (
+        blas_extent("n", n)?,
+        blas_extent("nb", nb)?,
+        blas_extent("n_occ", n_occ)?,
+        blas_extent("k", k)?,
+    );
     let (nb_n, nb_o) = (
         i64::from(nbi) * i64::from(ni),
         i64::from(nbi) * i64::from(oi),

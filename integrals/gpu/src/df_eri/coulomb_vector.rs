@@ -17,7 +17,8 @@ use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_T, Part, part, part_mut,
+    DeviceSlice, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_T, Part, blas_extent, part,
+    part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_integrals_sys::{gather_tables, packed_gather};
@@ -317,7 +318,7 @@ impl EriManager {
         ring.record_join()?;
         ring.join_into(gpu0.stream())?;
         // `n_aux` is a 32-bit extent by the contract.
-        let qi = q as i32;
+        let qi = blas_extent("q", q)?;
         fb_recipes::trsm(
             gpu0,
             LEFT,
@@ -392,7 +393,7 @@ fn gpu_vector(
 
     // The extent the BLAS takes: `coulomb_vector`'s contract holds n_ao²
     // to an i32, and a batch's rows are cut to hold their squares.
-    let n2i = n2 as i32;
+    let n2i = blas_extent("n2", n2)?;
     // A batch of the share's rows at a time: its resident rows gathered
     // where they lie, the rest up and gathered after them, then the gemv
     // into its rows of u.
@@ -431,7 +432,7 @@ fn gpu_vector(
         gpu.gemv(
             OP_T,
             n2i,
-            rows as i32,
+            blas_extent("rows", rows)?,
             1.0,
             &part(&squares, 0, rows * n2),
             n2i,

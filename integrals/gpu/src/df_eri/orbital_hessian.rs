@@ -17,7 +17,7 @@ use fb_core::primitives::{chunk_ranges, lower_index, triangle_len, unpack_lower}
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, part, part_mut,
+    DeviceSlice, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 
@@ -27,6 +27,7 @@ use super::{EriDims, EriManager, GPU0, PASS_STAGING_BYTES};
 use crate::conventional::{
     GpuRows, cut_batches, largest_block, pass, pass_layout, rectangle, runs_by_area,
 };
+use crate::stride;
 
 /// Where each virtual orbital's row block starts, `n_vo` last: row
 /// `(a, i)` is `i + n_occ a`, so a block is one virtual orbital with every
@@ -387,7 +388,11 @@ pub(super) fn product(
             resident: 0,
         })
         .collect();
-    let (oi, vi, vo_i) = (o as i32, v as i32, n_vo as i32);
+    let (oi, vi, vo_i) = (
+        blas_extent("o", o)?,
+        blas_extent("v", v)?,
+        blas_extent("n_vo", n_vo)?,
+    );
     for cut in chunk_ranges(0..m, k) {
         let (c0, kc) = (cut.start, cut.len());
         let l = pass_layout((n_vo, 0), (1, kc), most, depth, fp32);
@@ -413,7 +418,16 @@ pub(super) fn product(
         // The diagonal's product into x, which the pass has read, then
         // each column of A U back to U's order onto it.
         let left = LEFT;
-        gpu0.dgmm(left, vo_i, kc as i32, &cols, vo_i, gap, &mut x, vo_i)?;
+        gpu0.dgmm(
+            left,
+            vo_i,
+            blas_extent("kc", kc)?,
+            &cols,
+            vo_i,
+            gap,
+            &mut x,
+            vo_i,
+        )?;
         let mut out = part_mut(output, c0 * n_vo, kc * n_vo);
         for c in 0..kc {
             let (a_u, d_u) = (part(&y, c * n_vo, n_vo), part(&x, c * n_vo, n_vo));
@@ -460,17 +474,22 @@ fn gpu_build(
     let mut h_vv = Some(pinned.tenant(&l.p.span::<f64>(l.h_vv, rows_max * n_vv)));
     let mut h_oo = Some(pinned.tenant(&l.p.span::<f64>(l.h_oo, rows_max * o2)));
     // In range: `orbital_hessian`'s contracts hold each block's row to i32.
-    let (oi, vo_i, vv_i, o2_i) = (o as i32, n_vo as i32, n_vv as i32, o2 as i32);
+    let (oi, vo_i, vv_i, o2_i) = (
+        blas_extent("o", o)?,
+        blas_extent("n_vo", n_vo)?,
+        blas_extent("n_vv", n_vv)?,
+        blas_extent("o2", o2)?,
+    );
     for b in batches {
         let (start, end) = (b.start, b.end);
         let len = rectangle(b);
-        let (w, e) = (b.len() as i32, end as i32);
+        let (w, e) = (blas_extent("b.len()", b.len())?, blas_extent("end", end)?);
         {
             let mut t = part_mut(&mut rect, 0, len);
             stream.zero(&mut t)?;
             for cut in chunk_ranges(0..q, rows_max) {
                 let (q0, rows) = (cut.start, cut.len());
-                let r = rows as i32;
+                let r = blas_extent("rows", rows)?;
                 let (n_up, n_vv_up, n_oo_up) = (rows * n_vo, rows * n_vv, rows * o2);
                 // INVARIANT: each host end is joined home before the next
                 // aux batch takes it.
@@ -517,8 +536,9 @@ fn gpu_build(
                     // dimension n_occ.
                     let at = (o * a - start) * end;
                     let mut c = part_mut(&mut t, at, (o - 1) * end + o * (a + 1));
-                    let (ai, row_a) = ((a + 1) as i32, lower_index(a, 0));
+                    let (ai, row_a) = (blas_extent("a + 1", a + 1)?, lower_index(a, 0));
                     // −(ab|ij): (ij|Q) squares against row a of (ab|Q).
+                    let end_64 = stride("end", end)?;
                     gpu.gemm_strided_batched(
                         OP_N,
                         OP_T,
@@ -528,14 +548,14 @@ fn gpu_build(
                         -1.0,
                         &part(&d_oo, 0, n_oo_up),
                         o2_i,
-                        o as i64,
+                        stride("o", o)?,
                         &part(&d_vv, row_a, n_vv_up - row_a),
                         vv_i,
                         0,
                         1.0,
                         &mut c,
                         oi,
-                        end as i64,
+                        end_64,
                         oi,
                     )?;
                     // −(aj|bi): (aj|Q) against (bi|Q).
@@ -551,11 +571,11 @@ fn gpu_build(
                         0,
                         &part(&d_vo, 0, n_up),
                         vo_i,
-                        v as i64,
+                        stride("v", v)?,
                         1.0,
                         &mut c,
                         oi,
-                        end as i64,
+                        end_64,
                         oi,
                     )?;
                 }

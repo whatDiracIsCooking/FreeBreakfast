@@ -23,7 +23,7 @@ use fb_core_gpu::budget::{
 };
 use fb_core_gpu::device::{
     DeviceSlice, ForkStream, GpuResources, LEFT, LOWER, NON_UNIT, OP_N, OP_T, Part, PartMut,
-    Pending, part, part_mut,
+    Pending, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
@@ -178,7 +178,7 @@ fn aux_batches(aux: &BasisSet, width: usize) -> Vec<Range<usize>> {
         if s == n_shell {
             aux.nao_sphe() as usize
         } else {
-            aux.ao_offset_sphe(s as u32) as usize
+            aux.ao_offset_sphe(u32::try_from(s).unwrap_or(u32::MAX)) as usize
         }
     };
     let mut out = Vec::new();
@@ -200,7 +200,7 @@ pub(super) fn aux_funcs(aux: &BasisSet, shells: &Range<usize>) -> Range<usize> {
         if s == aux.nshells() as usize {
             aux.nao_sphe() as usize
         } else {
-            aux.ao_offset_sphe(s as u32) as usize
+            aux.ao_offset_sphe(u32::try_from(s).unwrap_or(u32::MAX)) as usize
         }
     };
     off(shells.start)..off(shells.end)
@@ -220,9 +220,9 @@ pub(super) fn launches(
     }
     let mut out = Vec::new();
     for (c, &pairs) in kept.iter().enumerate() {
-        for (lp, &n) in of_l.iter().enumerate() {
+        for (lp, &n) in (0i32..).zip(&of_l) {
             if n > 0 && pairs > 0 {
-                out.push((c, lp as i32, pairs * n));
+                out.push((c, lp, pairs * n));
             }
         }
     }
@@ -323,10 +323,10 @@ fn gradient_layout(
 /// Each shell's atom.
 fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
     let mut atom_of: Vec<i32> = basis.shells().iter().map(|_| 0).collect();
-    for a in 0..basis.natoms() {
+    for (a, id) in (0..basis.natoms()).zip(0i32..) {
         let first = basis.atom_shell_offset(a) as usize;
         let count = basis.atom_shell_count(a) as usize;
-        atom_of[first..first + count].fill(a as i32);
+        atom_of[first..first + count].fill(id);
     }
     atom_of
 }
@@ -993,11 +993,19 @@ impl EriManager {
             let (k, first) = (filled_c[c], bra.first_pair[c]);
             filled_c[c] += 1;
             if bra.kept[first + k] {
+                #[expect(
+                    clippy::cast_possible_wrap,
+                    reason = "BraRecords::form's check: an AO's offset is below the basis's functions, an i32"
+                )]
+                let (off_a, off_b) = (
+                    basis.ao_offset_sphe(bra_s) as i32,
+                    basis.ao_offset_sphe(ket_s) as i32,
+                );
                 kept[c].push([
                     bra.prefix[first + c + k],
                     bra.prefix[first + c + k + 1],
-                    basis.ao_offset_sphe(bra_s) as i32,
-                    basis.ao_offset_sphe(ket_s) as i32,
+                    off_a,
+                    off_b,
                     atom_of[bra_s as usize],
                     atom_of[ket_s as usize],
                 ]);
@@ -1024,7 +1032,7 @@ impl EriManager {
         // room left at this width holds, never fewer than the whole cells
         // of the largest launch, which the width was cut to hold.
         let bra_recs: Vec<Vec<(usize, usize)>> = (kept.iter())
-            .map(|ps| histogram(ps.iter().map(|p| (p[1] - p[0]) as usize)))
+            .map(|ps| histogram(ps.iter().map(|p| usize::try_from(p[1] - p[0]).unwrap_or(0))))
             .collect();
         let most = (batches.iter())
             .map(|s| most_sub_cells(aux, &bra_recs, s))
@@ -2544,7 +2552,7 @@ fn pass_one(
     // every factor's A, A down into `pairs`.
     for cut in chunk_ranges(share.start..share.end, rows_max) {
         let (p0, rows) = (cut.start, cut.len());
-        let r = rows as i32;
+        let r = blas_extent("rows", rows)?;
         let stage = scope!(trace, "rows");
         let here = (share.start + on_card).saturating_sub(p0).min(rows);
         if here > 0 {
@@ -2577,7 +2585,7 @@ fn pass_one(
         stage.end([gpu.stream(), up])?;
         let stage = scope!(trace, "gemv");
         let sq = part(&squares, 0, rows * n2);
-        let (ni, n2i) = (n as i32, n2 as i32);
+        let (ni, n2i) = (blas_extent("n", n)?, blas_extent("n2", n2)?);
         gpu.gemv(
             OP_T,
             n2i,
@@ -2592,7 +2600,7 @@ fn pass_one(
         stage.end([gpu.stream()])?;
         let stage = scope!(trace, "gemms");
         for (&(c, k, _), &at) in exchange.iter().zip(&p.at_pair) {
-            let ki = k as i32;
+            let ki = blas_extent("k", k)?;
             // X_Q = B_Q C, n × k per Q.
             gpu.gemm_strided_batched(
                 OP_N,
@@ -2702,7 +2710,7 @@ fn fit(
             .tenant(&gl.p.span::<f64>(gl.h_packed, (p.rows_max * n_col).max(q))),
     );
     let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
-    let qi = q as i32;
+    let qi = blas_extent("q", q)?;
     // u up, then d = L⁻ᵀ u on the GPU's stream.
     let stage = scope!(trace, "d");
     ring.fork_from(gpu.stream())?;
@@ -2785,6 +2793,11 @@ fn packed_column(diagonal: bool, k: usize, t: usize) -> (usize, usize) {
         return (t * (k + 1), t * (k + 1));
     }
     // The j whose pairs j (j − 1) / 2 ≤ t < j (j + 1) / 2 hold t.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a positive root's floor, which the two loops below correct"
+    )]
     let mut j = ((1.0 + (1.0 + 8.0 * t as f64).sqrt()) / 2.0) as usize;
     while j * (j - 1) / 2 > t {
         j -= 1;
@@ -2846,10 +2859,10 @@ fn fit_chunks(
 ) -> Status {
     let up = ring.stream();
     let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
-    let qi = q as i32;
+    let qi = blas_extent("q", q)?;
     for cut in chunk_ranges(0..cols, chunk) {
         let (c0, count) = (cut.start, cut.len());
-        let ci = count as i32;
+        let ci = blas_extent("count", count)?;
         let len = q * count;
         let mut partner_up = None;
         for (z, weight) in weights.iter_mut().enumerate() {
@@ -3083,11 +3096,11 @@ fn fit_device(
     weights: &mut [PartMut<'_, f64>],
 ) -> Status {
     let (left, lower, non_unit) = (LEFT, LOWER, NON_UNIT);
-    let (qi, cols) = (q as i32, b.len() / q);
+    let (qi, cols) = (blas_extent("q", q)?, b.len() / q);
     let chunk = chunk.min(DEVICE_CHUNK);
     for cut in chunk_ranges(0..cols, chunk) {
         let (c0, count) = (cut.start, cut.len());
-        let (ci, len) = (count as i32, q * count);
+        let (ci, len) = (blas_extent("count", count)?, q * count);
         let stage = scope!(trace, "trsm");
         let mut ps = part_mut(room, 0, len);
         gpu.stream().copy_device(&mut ps, &part(&b, q * c0, len))?;
@@ -3446,13 +3459,14 @@ pub(super) fn three_center(
                     continue;
                 };
                 let src = part(dev, p0, q * (m - 1) + rows);
+                let rows_i = blas_extent("rows", rows)?;
                 on.stream().copy_2d(
                     &mut part_mut(to, rows * at, rows * m),
-                    rows as i32,
+                    rows_i,
                     &src,
-                    q as i32,
-                    rows as i32,
-                    m as i32,
+                    blas_extent("q", q)?,
+                    rows_i,
+                    blas_extent("m", m)?,
                 )?;
             }
             Ok(())
@@ -3466,8 +3480,8 @@ pub(super) fn three_center(
     for (s, ls) in p.batches[run.clone()].iter().zip(&p.launches[run]) {
         let rows_of = aux_funcs(p.bases.1, s);
         let (p0, rows) = (rows_of.start, rows_of.len());
-        let r = rows as i32;
-        let (ni, n2i) = (n as i32, n2 as i32);
+        let r = blas_extent("rows", rows)?;
+        let (ni, n2i) = (blas_extent("n", n)?, blas_extent("n2", n2)?);
         let stage = scope!(trace, "rows");
         let mut c_host = h_ab.take().expect("the occupied pairs' host end is home");
         for (((&(l, k), &at), store), &m) in
@@ -3518,7 +3532,7 @@ pub(super) fn three_center(
                 .take(which.len())
             {
                 let (l, k) = (store.left.len() / n, store.right.len() / n);
-                let (li, ki) = (l as i32, k as i32);
+                let (li, ki) = (blas_extent("l", l)?, blas_extent("k", k)?);
                 let rl = r * li;
                 gpu.gemm(
                     OP_N,
@@ -3730,7 +3744,7 @@ fn launch_batch<'s>(
         &mut PartMut<'_, f64>,
     ),
 ) -> Result<Option<Pending<'s, PinnedTenant<i32>>>> {
-    let p0 = aux_funcs(aux, shells).start as i32;
+    let p0 = blas_extent("aux_funcs(aux, shells).start", aux_funcs(aux, shells).start)?;
     let n_atom = basis.natoms() as usize;
     let mut flight: Option<Pending<'s, PinnedTenant<i32>>> = None;
     let physical = ring.stream().physical();
@@ -3748,8 +3762,8 @@ fn launch_batch<'s>(
             .clone()
             .filter(|&s| aux.shells()[s].angular_momentum() == lp)
             .collect();
-        let n_bra = |p: &[i32; 6]| (p[1] - p[0]) as usize;
-        let n_aux = |s: usize| (aux_rec[s + 1] - aux_rec[s]) as usize;
+        let n_bra = |p: &[i32; 6]| usize::try_from(p[1] - p[0]).unwrap_or(0);
+        let n_aux = |s: usize| usize::try_from(aux_rec[s + 1] - aux_rec[s]).unwrap_or(0);
         let work = kept[c].iter().map(n_bra).sum::<usize>()
             * of_l.iter().map(|&s| n_aux(s)).sum::<usize>();
         let split = Split::over(work, kernel.target());
@@ -3855,7 +3869,7 @@ impl<'a> CellRun<'a> {
             of_l.iter().map(|&s| aux_atom[s]).collect(),
         ];
         let most_aux = (of_l.iter())
-            .map(|&s| (aux_rec[s + 1] - aux_rec[s]) as usize)
+            .map(|&s| usize::try_from(aux_rec[s + 1] - aux_rec[s]).unwrap_or(0))
             .max()
             .unwrap_or(0);
         CellRun {
@@ -3881,7 +3895,7 @@ impl<'a> CellRun<'a> {
         let mut k = 0;
         while k < n_cell {
             let pair = self.pairs[self.pair];
-            let n_bra = (pair[1] - pair[0]) as usize;
+            let n_bra = usize::try_from(pair[1] - pair[0]).unwrap_or(0);
             // A cell is whole when its record products are at most the
             // split's, so a pair is when its widest aux shell's is.
             let len = if self.split.count(n_bra, self.most_aux) == 1 {
@@ -3943,6 +3957,7 @@ impl<'a> CellRun<'a> {
 mod tests {
     //! The pass over a caller's store against its ERI buffer and its
     //! scratch, and the plan's refusal (host arithmetic, no device).
+    #![expect(clippy::cast_sign_loss, reason = "test sizes are literals")]
 
     use fb_core::error_handling::ErrorKind;
 

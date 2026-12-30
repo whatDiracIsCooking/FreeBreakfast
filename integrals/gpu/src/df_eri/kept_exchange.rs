@@ -16,13 +16,15 @@ use fb_core::primitives::{chunk_ranges, lower_index, triangle_len, unpack_lower}
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{LockId, ManagerId, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, ForkStream, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, part, part_mut,
+    DeviceSlice, ForkStream, GpuResources, LEFT, OP_N, OP_T, Part, PartMut, blas_extent, part,
+    part_mut,
 };
 use fb_core_gpu::flow::{Held, fan_out};
 
 use super::layout::Regions;
 use super::manager::GpuState;
 use super::{EriManager, Fragment, GPU0, broadcast, reduce};
+use crate::stride;
 
 /// What [`EriManager::kept_exchange_blocks`] found: the kept pairs, in
 /// their blocks' order across the GPUs, and every pair's fitted norm.
@@ -541,16 +543,17 @@ fn norms(
     )]
     let mut sums = vec![0.0; n_oo];
     // In range: the caller's contracts hold a square to i32.
-    let oi = o as i32;
+    let oi = blas_extent("o", o)?;
     for cut in chunk_ranges(0..q, rows_max) {
         let (q0, nr) = (cut.start, cut.len());
         let mut hosq = h_osq.take().expect("the host end is home");
         unpack_squares(o, &oo[q0 * n_oo..(q0 + nr) * n_oo], &mut hosq[..nr * o2]);
         let up = stream.upload(&mut part_mut(&mut osq, 0, nr * o2), hosq)?;
-        let ri = nr as i32;
+        let ri = blas_extent("nr", nr)?;
+        let o2_64 = stride("o2", o2)?;
         gpu.gemm_strided_batched(
-            OP_N, OP_N, oi, oi, oi, 1.0, &osq, oi, o2 as i64, &d_u, oi, 0, 0.0, &mut half, oi,
-            o2 as i64, ri,
+            OP_N, OP_N, oi, oi, oi, 1.0, &osq, oi, o2_64, &d_u, oi, 0, 0.0, &mut half, oi, o2_64,
+            ri,
         )?;
         gpu.gemm_strided_batched(
             OP_T,
@@ -564,11 +567,11 @@ fn norms(
             0,
             &half,
             oi,
-            o2 as i64,
+            o2_64,
             0.0,
             &mut turned,
             oi,
-            o2 as i64,
+            o2_64,
             ri,
         )?;
         let down = stream.download(
@@ -674,11 +677,17 @@ fn gpu_build(
     let up_u = stream.upload(&mut d_u, h_u)?;
     // In range: the caller's contracts hold each square and row to i32,
     // and a batch of pairs is at most n_occ², of rows at most n_aux.
-    let (oi, vi, vo_i, o2_i, v2_i) = (o as i32, v as i32, n_vo as i32, o2 as i32, v2 as i32);
+    let (oi, vi, vo_i, o2_i, v2_i) = (
+        blas_extent("o", o)?,
+        blas_extent("v", v)?,
+        blas_extent("n_vo", n_vo)?,
+        blas_extent("o2", o2)?,
+        blas_extent("v2", v2)?,
+    );
     for slice in chunk_ranges(0..pairs.len(), pb_max) {
         let (p0, pb) = (slice.start, slice.len());
         let batch = &pairs[p0..p0 + pb];
-        let pbi = pb as i32;
+        let pbi = blas_extent("pb", pb)?;
         // The selector: column p is vec(U_i U_jᵀ), so its dot with a row's
         // square is (Uᵀ O_Q U)_ij.
         let mut hz = h_z.take().expect("the host end is home");
@@ -693,7 +702,7 @@ fn gpu_build(
         stream.zero(&mut part_mut(&mut acc, 0, v2 * pb))?;
         for cut in chunk_ranges(0..q, rows_max) {
             let (q0, nr) = (cut.start, cut.len());
-            let ri = nr as i32;
+            let ri = blas_extent("nr", nr)?;
             let (mut hosq, mut hw, mut hvsq) = (
                 h_osq.take().expect("the host end is home"),
                 h_w.take().expect("the host end is home"),
@@ -715,24 +724,10 @@ fn gpu_build(
             )?;
             // (aj|bi): (ai|Q) U a row, then V_j V_iᵀ a pair, V_j the v × nr
             // run of column j's block at ld n_vir n_occ.
+            let n_vo_64 = stride("n_vo", n_vo)?;
             gpu.gemm_strided_batched(
-                OP_N,
-                OP_N,
-                vi,
-                oi,
-                oi,
-                1.0,
-                &w,
-                vi,
-                n_vo as i64,
-                &d_u,
-                oi,
-                0,
-                0.0,
-                &mut wloc,
-                vi,
-                n_vo as i64,
-                ri,
+                OP_N, OP_N, vi, oi, oi, 1.0, &w, vi, n_vo_64, &d_u, oi, 0, 0.0, &mut wloc, vi,
+                n_vo_64, ri,
             )?;
             let span = (nr - 1) * n_vo + v;
             for (p, &(i, j)) in batch.iter().enumerate() {
@@ -882,7 +877,13 @@ fn gpu_product(
     let stream = gpu.stream();
     // In range: the caller's contracts hold the columns, a block and γ
     // to i32.
-    let (oi, vi, ni, ki, ri) = (o as i32, v as i32, n as i32, kc as i32, rows as i32);
+    let (oi, vi, ni, ki, ri) = (
+        blas_extent("o", o)?,
+        blas_extent("v", v)?,
+        blas_extent("n", n)?,
+        blas_extent("kc", kc)?,
+        blas_extent("rows", rows)?,
+    );
     let u = part(block, 0, o2);
     let coulomb = part(block, o2, rows * n);
     let blocks_at = o2 + rows * n;
@@ -907,9 +908,9 @@ fn gpu_product(
     }
     if !pairs.is_empty() {
         // x turned into the localized orbitals: X U a column.
+        let n_64 = stride("n", n)?;
         gpu.gemm_strided_batched(
-            OP_N, OP_N, vi, oi, oi, 1.0f32, &x, vi, n as i64, &u, oi, 0, 0.0f32, &mut xl, vi,
-            n as i64, ki,
+            OP_N, OP_N, vi, oi, oi, 1.0f32, &x, vi, n_64, &u, oi, 0, 0.0f32, &mut xl, vi, n_64, ki,
         )?;
         // The kept blocks: y_i += K_ij x_j, and y_j += K_ijᵀ x_i off the
         // diagonal; a row block is v rows of every column, at ld n.
@@ -952,8 +953,7 @@ fn gpu_product(
         }
         // y −= Y_loc Uᵀ a column.
         gpu.gemm_strided_batched(
-            OP_N, OP_T, vi, oi, oi, -1.0f32, &yl, vi, n as i64, &u, oi, 0, 1.0f32, &mut y, vi,
-            n as i64, ki,
+            OP_N, OP_T, vi, oi, oi, -1.0f32, &yl, vi, n_64, &u, oi, 0, 1.0f32, &mut y, vi, n_64, ki,
         )?;
     }
     fb_recipes::axpy(gpu, 1.0, &y, &mut frag)

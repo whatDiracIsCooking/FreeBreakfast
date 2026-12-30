@@ -20,16 +20,23 @@
 
 #![forbid(unsafe_code)]
 #![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    clippy::cast_sign_loss,
-    reason = "style milestone: casts not yet converted"
-)]
-#![expect(
     clippy::too_long_first_doc_paragraph,
     reason = "style milestone: not yet converted"
 )]
 
+use fb_core::error_handling::{Error, Result};
+
 pub mod conventional;
 pub mod df_eri;
 mod records;
+
+/// The count `n` as a strided BLAS call's `i64`, its error naming `what`
+/// and `n`: an operand's stride, or its offset in elements.
+///
+/// # Errors
+/// `Unsupported` past `i64::MAX`.
+#[track_caller]
+fn stride(what: &str, n: usize) -> Result<i64> {
+    i64::try_from(n)
+        .map_err(|_| Error::unsupported(format!("{what} of {n} is past a strided call's i64")))
+}

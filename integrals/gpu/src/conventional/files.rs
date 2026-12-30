@@ -138,7 +138,13 @@ impl ConventionalManager {
 /// even, as the GPU's cast rounds.
 fn cast(from: &[f64], to: &mut [f32]) {
     for (to, &x) in to.iter_mut().zip(from) {
-        *to = x as f32;
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the fp32 copy: each element rounds to nearest"
+        )]
+        {
+            *to = x as f32;
+        }
     }
 }
 
