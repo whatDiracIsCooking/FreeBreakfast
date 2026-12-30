@@ -5,17 +5,15 @@
 use std::ops::{DerefMut, Range};
 
 use fb_core::error_handling::Status;
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, PartMut, part_mut, split_at_mut,
-};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSliceMut, part_mut, split_at_mut};
 
 use super::super::pc_adjoint::{Held, HeldField, Rows, couplings_walk};
 use super::super::pc_hvp::{ENTRY, Pair, each_tuple, laid, runs};
 use super::super::sc::EnergyInputs;
-use super::super::sc_adjoint::EnergyBars;
 use super::super::sc_hvp::{moved, shift};
-use crate::class::{Batch, Class, shares, sizes, tuples};
-use crate::integrals::{Counts, MoBlocks};
+use super::couplings::{Sinks, Tangent, Walk};
+use crate::class::{Class, shares, sizes, tuples};
+use crate::integrals::Counts;
 
 /// `x` over the tuples `ts`, `m` modes each, a tuple's mode `k` at `f` of
 /// it, its pairing and `k`.
@@ -175,53 +173,42 @@ impl<H> Rows<H> for Multiplied<'_> {
     fn read(&mut self, _: Range<usize>, _: &[f64], _: &[f64], _: &[f64]) {}
 }
 
-/// One fixed walk of `class` at the held set `set` with its rows `rows`, at
-/// the ket `ket` and its bras each moved by `t` along `tangent` (the
-/// blocks', the ket's and each bra's entry's tangents), each entry shifted
-/// into `held`, [`shift`]'s layout over `lens`, the ket's whole and each
-/// bra's first [`ENTRY`] fields after it: the walk's bars onto `bars`,
-/// `pair_bars` and Λ.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "couplings_walk's, the tangent and the shifted entries in the inputs' place"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the ket and its bras, and the tangent of each"
-)]
+/// One fixed walk at the held set `set` with its rows `rows`, at the ket
+/// and its bras each moved by `t` along `tangent`.
+///
+/// Each entry is shifted into the sinks' `held`, [`shift`]'s layout over
+/// the walk's `lens`, the ket's whole and each bra's first [`ENTRY`] fields
+/// after it; the walk's bars go onto the sinks' bars, pair bars and Λ.
 #[track_caller]
-pub(super) fn walk_at<B, D, H, I>(
-    gpu: &GpuResources,
-    (class, counts, batch): (Class, &Counts, Batch),
-    (blocks, ket): (
-        &MoBlocks<impl DeviceSlice<f64>>,
-        ((&EnergyInputs<'_>, f64), &[(&EnergyInputs<'_>, f64)]),
-    ),
-    ((dot_blocks, dot, dots), t): ((&MoBlocks<D>, &EnergyInputs<'_>, &[&EnergyInputs<'_>]), f64),
-    (lens, held): (&[usize; 15], &mut PartMut<'_, f64>),
-    (set, rows): (&Held<B>, &mut dyn Rows<H>),
-    bars: &mut EnergyBars<'_>,
-    pair_bars: &mut impl DeviceSliceMut<f64>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
-    (host, host_info): (&mut Option<H>, &mut Option<I>),
-    work: &mut impl DeviceSliceMut<f64>,
-    info: &mut impl DeviceSliceMut<i32>,
+pub(super) fn walk_at<K, D, B, S, P, L, H, I, N>(
+    walk: &Walk<'_, K, D, B>,
+    sinks: &mut Sinks<'_, '_, P, L, H, I, N>,
+    tangent: Tangent<'_, D>,
+    t: f64,
+    set: &Held<S>,
+    rows: &mut dyn Rows<H>,
 ) -> Status
 where
-    B: HeldField,
+    K: DeviceSlice<f64>,
     D: DeviceSlice<f64>,
+    S: HeldField,
+    P: DeviceSliceMut<f64>,
+    L: DeviceSliceMut<f64>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    N: DeviceSliceMut<i32>,
 {
-    let ((inputs, weight), bras) = ket;
+    let (gpu, class, counts, batch) = (walk.gpu, walk.class, walk.counts, walk.batch);
+    let (blocks, inputs, weight, bras) = (walk.blocks, walk.inputs, walk.weight, walk.bras);
+    let (dot_blocks, dot, dots) = (tangent.blocks, tangent.ket, tangent.bras);
+    let lens = &walk.x.lens;
     let along = [((dot_blocks, dot), 1.0)];
     let mut entry_lens = *lens;
     entry_lens[ENTRY..].fill(0);
     let (ket_len, entry_len) = (lens.iter().sum(), entry_lens.iter().sum::<usize>());
     let e_core = moved(inputs.e_core, &along, t, |d| d.e_core);
     let e_virt = moved(inputs.e_virt, &along, t, |d| d.e_virt);
-    let bra_along: Vec<[((&MoBlocks<D>, &EnergyInputs<'_>), f64); 1]> =
-        dots.iter().map(|&d| [((dot_blocks, d), 1.0)]).collect();
+    let bra_along: Vec<_> = dots.iter().map(|&d| [((dot_blocks, d), 1.0)]).collect();
     let bra_e: Vec<(Vec<f64>, Vec<f64>)> = bras
         .iter()
         .zip(&bra_along)
@@ -232,7 +219,7 @@ where
             )
         })
         .collect();
-    let (mut ket_held, mut bra_held) = split_at_mut(held, ket_len);
+    let (mut ket_held, mut bra_held) = split_at_mut(&mut sinks.held, ket_len);
     for (r, (&(b, _), a)) in bras.iter().zip(&bra_along).enumerate() {
         let mut to = part_mut(&mut bra_held, r * entry_len, entry_len);
         shift(
@@ -274,13 +261,51 @@ where
         &at_bras,
         (batch, 0.0),
         (Some((set, None)), Some(rows)),
-        bars,
-        pair_bars,
-        (lambda, frozen),
+        sinks.bars,
+        &mut *sinks.pair_bars,
+        (&mut *sinks.lambda, sinks.frozen),
         (None, false),
-        (host, host_info),
-        work,
-        info,
+        (&mut *sinks.host, &mut *sinks.host_info),
+        &mut sinks.work,
+        &mut *sinks.info,
+    )?;
+    Ok(())
+}
+
+/// One fixed walk at the base inputs and the base walk's matrices, at the
+/// held set `set` with its rows `rows`.
+#[track_caller]
+pub(super) fn walk_base<K, D, B, S, P, L, H, I, N>(
+    walk: &Walk<'_, K, D, B>,
+    sinks: &mut Sinks<'_, '_, P, L, H, I, N>,
+    set: &Held<S>,
+    rows: &mut dyn Rows<H>,
+) -> Status
+where
+    K: DeviceSlice<f64>,
+    S: HeldField,
+    P: DeviceSliceMut<f64>,
+    L: DeviceSliceMut<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    N: DeviceSliceMut<i32>,
+{
+    couplings_walk(
+        walk.gpu,
+        walk.class,
+        walk.counts,
+        walk.blocks,
+        (walk.inputs, walk.weight),
+        walk.bras,
+        (walk.batch, 0.0),
+        (Some((set, Some(walk.base_matrices))), Some(rows)),
+        sinks.bars,
+        &mut *sinks.pair_bars,
+        (&mut *sinks.lambda, sinks.frozen),
+        (None, false),
+        (&mut *sinks.host, &mut *sinks.host_info),
+        &mut sinks.work,
+        &mut *sinks.info,
     )?;
     Ok(())
 }
