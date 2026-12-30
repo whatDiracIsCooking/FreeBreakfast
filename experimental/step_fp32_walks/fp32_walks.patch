@@ -1,0 +1,366 @@
+diff --git a/mrpt/gpu/Cargo.toml b/mrpt/gpu/Cargo.toml
+index 71487c3fa..be4ec1ffa 100644
+--- a/mrpt/gpu/Cargo.toml
++++ b/mrpt/gpu/Cargo.toml
+@@ -46,3 +46,12 @@ fb-mcscf = { workspace = true, features = ["test-support"] }
+ fb-io.workspace = true
+ # The committed references.
+ serde_json.workspace = true
++
++# #7700's seeded walks and products; the feature is this patch's API, off
++# where Cargo.toml's hunk alone is applied (the page's "The switch off").
++[features]
++step-fp32-walks = []
++
++[[example]]
++name = "fp32_walks"
++path = "../../experimental/step_fp32_walks/seeded.rs"
+diff --git a/mrpt/gpu/src/integrals.rs b/mrpt/gpu/src/integrals.rs
+index 741303b2d..742050b7f 100644
+--- a/mrpt/gpu/src/integrals.rs
++++ b/mrpt/gpu/src/integrals.rs
+@@ -103,7 +103,7 @@ use std::ops::Range;
+ use fb_core::primitives::chunk_ranges;
+ use fb_core_gpu::device::{DeviceSliceMut, PartMut, part_mut};
+
+-pub use self::adjoint::{h2e_adjoint, mo_blocks_adjoint, mo_blocks_adjoint_rows, slab_adjoint};
++pub use self::adjoint::{Form, Narrow, adjoint_as, h2e_adjoint, mo_blocks_adjoint, mo_blocks_adjoint_rows, slab_adjoint};
+ pub use self::bars::StreamedBars;
+ pub use self::build::{h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch, slab};
+ pub use self::ext::ExtBlock;
+diff --git a/mrpt/gpu/src/integrals/adjoint.rs b/mrpt/gpu/src/integrals/adjoint.rs
+index 36f1d2e34..4fb82ee17 100644
+--- a/mrpt/gpu/src/integrals/adjoint.rs
++++ b/mrpt/gpu/src/integrals/adjoint.rs
+@@ -7,9 +7,10 @@ use contracts::debug_requires;
+ use fb_core::error_handling::{Error, Result, Status};
+ use fb_core::{eq, le};
+ use fb_core_gpu::device::{
+-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, part, part_mut,
++    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
+ };
+ use fb_recipes::einsum::{Block, permute};
++use fb_recipes::{axpy, cast};
+
+ use super::{
+     Batch, BlockSource, Counts, ExtBlock, IDENTITY, LambdaTarget, Mo, MoBlocks, Run, h2e_scratch,
+@@ -57,7 +58,16 @@ pub fn h2e_adjoint(
+         axes: [0, 2, 1, 3],
+         range: 0..counts.act,
+     };
+-    reverse(gpu, counts, blocks, batch, bar, lambda, scratch)
++    reverse(
++        gpu,
++        counts,
++        blocks,
++        batch,
++        bar,
++        lambda,
++        scratch,
++        &mut switched(),
++    )
+ }
+
+ /// Adds onto Λ the adjoint of [`slab`] at `blocks`' B for the bar `bar` on
+@@ -124,11 +134,21 @@ pub fn slab_adjoint(
+         axes: block.axes(),
+         range,
+     };
+-    reverse(gpu, counts, blocks, batch, bar, lambda, scratch)
++    reverse(
++        gpu,
++        counts,
++        blocks,
++        batch,
++        bar,
++        lambda,
++        scratch,
++        &mut switched(),
++    )
+ }
+
+ /// The two gemms of [`slab_adjoint`] and [`h2e_adjoint`], over `batch`'s X
+ /// and Y and its axes, `x` in its range.
++#[expect(clippy::too_many_arguments, reason = "slab_adjoint's, and the form")]
+ #[track_caller]
+ fn reverse(
+     gpu: &GpuResources,
+@@ -138,6 +158,7 @@ fn reverse(
+     bar: &impl DeviceSlice<f64>,
+     mut lambda: impl LambdaTarget,
+     scratch: &mut impl DeviceSliceMut<f64>,
++    form: &mut Form<'_>,
+ ) -> Status {
+     // Y = B_vc is B_cv with C's last two axes swapped: slab axis k is then
+     // the swapped C's axis SWAP[axes[k]].
+@@ -160,6 +181,10 @@ fn reverse(
+     let gemms = Gemms::new(gpu, counts, c_dims)?;
+     let run = ny * cols;
+     let c_bar = permuted_back(gpu, bar, scratch, axes, c_dims)?;
++    if let Form::Fp32(narrow) = form {
++        // Once a call: every tile and both products read it.
++        cast(gpu, &c_bar, &mut part_mut(&mut narrow.c, 0, c_bar.len()))?;
++    }
+
+     // Over each run of X's rows and tile of Y's (Y's whole where it is
+     // resident): C̄'s block there, at C̄'s leading dimension, from `at`.
+@@ -171,12 +196,12 @@ fn reverse(
+             k: gemm_extent("n_z n_w", zr.len() * nw)?,
+             z: gemm_extent("n_z", zr.len())?,
+         };
+-        let c_t = part(&c_bar, at, c_bar.len() - at);
++        let c_t = (part(&c_bar, at, c_bar.len() - at), at);
+         let x_run = Run { block: x, rows: xr };
+         let y_run = Run { block: y, rows: zr };
+         blocks.operands(gpu, counts, x_run.clone(), y_run.clone(), |x_b, y_t| {
+-            gemms.x_bar(&mut lambda, &x_run, &tile, &y_t, &c_t)?;
+-            gemms.y_bar(&mut lambda, &y_run, &tile, &x_b, &c_t)
++            gemms.x_bar(&mut lambda, &x_run, &tile, &y_t, &c_t, form)?;
++            gemms.y_bar(&mut lambda, &y_run, &tile, &x_b, &c_t, form)
+         })?;
+     }
+     Ok(())
+@@ -296,7 +321,8 @@ impl<'a> Gemms<'a> {
+         x: &Run,
+         tile: &Tile,
+         y_t: &Part<'_, f64>,
+-        c_t: &Part<'_, f64>,
++        c_t: &(Part<'_, f64>, usize),
++        form: &mut Form<'_>,
+     ) -> Status {
+         let (gpu, counts) = (self.gpu, self.counts);
+         lambda.open(gpu, counts, x.block, x.rows.clone())?;
+@@ -305,45 +331,23 @@ impl<'a> Gemms<'a> {
+         if swapped {
+             // B_vc's (r, i) lies at B_cv's (i, r): over i, the run's
+             // r a run of rows n_aux apart.
+-            gpu.gemm_strided_batched(
+-                OP_N,
+-                OP_N,
+-                self.q,
+-                tile.x,
+-                tile.k,
+-                1.0,
++            shared(
++                gpu,
++                (false, [self.q, tile.x, tile.k, self.ny]),
+                 y_t,
+-                self.q,
+-                0,
+-                c_t,
+-                self.run,
+-                i64::from(self.cols),
+-                1.0,
+-                &mut onto,
+-                self.q,
+-                line,
+-                self.ny,
++                (c_t, self.run, i64::from(self.cols)),
++                (&mut onto, line),
++                form,
+             )
+         } else {
+             // Over x, its y a run of rows n_aux apart.
+-            gpu.gemm_strided_batched(
+-                OP_N,
+-                OP_N,
+-                self.q,
+-                self.ny,
+-                tile.k,
+-                1.0,
++            shared(
++                gpu,
++                (false, [self.q, self.ny, tile.k, tile.x]),
+                 y_t,
+-                self.q,
+-                0,
+-                c_t,
+-                self.cols,
+-                i64::from(self.run),
+-                1.0,
+-                &mut onto,
+-                self.q,
+-                line,
+-                tile.x,
++                (c_t, self.cols, i64::from(self.run)),
++                (&mut onto, line),
++                form,
+             )
+         }
+     }
+@@ -357,34 +361,159 @@ impl<'a> Gemms<'a> {
+         y: &Run,
+         tile: &Tile,
+         x_b: &Part<'_, f64>,
+-        c_t: &Part<'_, f64>,
++        c_t: &(Part<'_, f64>, usize),
++        form: &mut Form<'_>,
+     ) -> Status {
+         let (gpu, counts) = (self.gpu, self.counts);
+         lambda.open(gpu, counts, y.block, y.rows.clone())?;
+         let (mut onto, line, _) = lambda.seat(counts, y.block, [y.rows.start, 0]);
+         let line = stride(line)?;
+-        gpu.gemm_strided_batched(
+-            OP_N,
+-            OP_T,
+-            self.q,
+-            self.nw,
+-            tile.xy,
+-            1.0,
++        shared(
++            gpu,
++            (true, [self.q, self.nw, tile.xy, tile.z]),
+             x_b,
+-            self.q,
++            (c_t, self.cols, i64::from(self.nw)),
++            (&mut onto, line),
++            form,
++        )
++    }
++}
++
++/// #7700's switch: how [`reverse`] calls its products that share a factor.
++pub enum Form<'a> {
++    /// The strided-batched gemms this crate makes.
++    Batched,
++    /// One fp64 gemm where the batch is one (#7161's form, #7424).
++    One,
++    /// That one gemm in fp32, added onto the fp64 target.
++    Fp32(Narrow<'a>),
++}
++
++/// The fp32 scratch of [`Form::Fp32`].
++pub struct Narrow<'a> {
++    /// C̄, a slab's floats.
++    pub c: PartMut<'a, f32>,
++    /// The shared factor, the longest run or tile of B a product reads.
++    pub b: PartMut<'a, f32>,
++    /// The product, the longest run or tile of a bar it adds onto.
++    pub out: PartMut<'a, f32>,
++}
++
++/// The form the environment asks for: `FB_ONE_GEMM=1` is [`Form::One`].
++fn switched() -> Form<'static> {
++    if std::env::var_os("FB_ONE_GEMM").is_some_and(|v| v == "1") {
++        Form::One
++    } else {
++        Form::Batched
++    }
++}
++
++/// What every product is multiplied by, 1 unless `FB_WALKS_SCALE` is set:
++/// the answers' difference between two scales is what the walks give them.
++fn scale() -> f64 {
++    static SCALE: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
++    *SCALE.get_or_init(|| {
++        std::env::var("FB_WALKS_SCALE").map_or(1.0, |v| v.parse().expect("FB_WALKS_SCALE"))
++    })
++}
++
++/// [`slab_adjoint`] over `walk`'s block and range, or [`h2e_adjoint`] at
++/// none, in the form `form`.
++///
++/// # Errors
++/// Theirs, and `InvalidConfig` where [`Form::Fp32`] meets a batch that is
++/// not one gemm.
++#[expect(clippy::too_many_arguments, reason = "slab_adjoint's, and the form")]
++#[track_caller]
++pub fn adjoint_as(
++    gpu: &GpuResources,
++    counts: &Counts,
++    blocks: &impl BlockSource,
++    walk: Option<(ExtBlock, Range<usize>)>,
++    bar: &impl DeviceSlice<f64>,
++    lambda: impl LambdaTarget,
++    scratch: &mut impl DeviceSliceMut<f64>,
++    form: &mut Form<'_>,
++) -> Status {
++    let ([x, y], axes, range) = match walk {
++        Some((block, range)) => (block.pair(), block.axes(), range),
++        None => ([Mo::Aa, Mo::Aa], [0, 2, 1, 3], 0..counts.act),
++    };
++    let batch = Batch { x, y, axes, range };
++    reverse(gpu, counts, blocks, batch, bar, lambda, scratch, form)
++}
++
++/// `onto_b += a op(c_b)` over `batch` members sharing `a`, `q × k` at
++/// stride 0: member `b`'s `op(c_b)`, `k × n`, starts `apart` doubles after
++/// the last at leading dimension `ldc`, and its target, `q × n`, `line`
++/// after the last at `q`. `c` is C̄ from the offset beside it on.
++///
++/// It is one gemm of `n · batch` columns where both march on by exactly `n`
++/// columns: the target's `line = q n`, and `op(c)`'s `apart = ldc n` for
++/// `OP_N` (its columns are the array's) or `apart = n` for `OP_T`,
++/// `transposed` (its columns are the array's rows).
++#[track_caller]
++fn shared(
++    gpu: &GpuResources,
++    (transposed, [q, n, k, batch]): (bool, [i32; 4]),
++    a: &Part<'_, f64>,
++    ((c, at), ldc, apart): (&(Part<'_, f64>, usize), i32, i64),
++    (onto, line): (&mut PartMut<'_, f64>, i64),
++    form: &mut Form<'_>,
++) -> Status {
++    let columns = i64::from(n) * i64::from(batch);
++    let (op, runs_on) = if transposed {
++        (OP_T, i64::from(n))
++    } else {
++        (OP_N, i64::from(ldc) * i64::from(n))
++    };
++    let whole = line == i64::from(q) * i64::from(n) && apart == runs_on;
++    match (form, i32::try_from(columns)) {
++        (Form::One, Ok(columns)) if whole => {
++            gpu.gemm(OP_N, op, q, columns, k, scale(), a, q, c, ldc, 1.0, onto, q)
++        }
++        (Form::Fp32(narrow), Ok(columns)) if whole => {
++            let len = stored_len(q, columns);
++            let mut b = part_mut(&mut narrow.b, 0, stored_len(q, k));
++            cast(gpu, &part(a, 0, b.len()), &mut b)?;
++            let c = part(&narrow.c, *at, c.len());
++            let mut out = part_mut(&mut narrow.out, 0, len);
++            gpu.gemm(
++                OP_N, op, q, columns, k, 1.0_f32, &b, q, &c, ldc, 0.0, &mut out, q,
++            )?;
++            axpy(gpu, scale(), &out, &mut part_mut(onto, 0, len))
++        }
++        (Form::Fp32(_), _) => Err(Error::config(
++            "nevpt2 slab adjoint: an fp32 walk meets a batch that is not one gemm",
++        )),
++        _ => gpu.gemm_strided_batched(
++            OP_N,
++            op,
++            q,
++            n,
++            k,
++            scale(),
++            a,
++            q,
+             0,
+-            c_t,
+-            self.cols,
+-            i64::from(self.nw),
++            c,
++            ldc,
++            apart,
+             1.0,
+-            &mut onto,
+-            self.q,
++            onto,
++            q,
+             line,
+-            tile.z,
+-        )
++            batch,
++        ),
+     }
+ }
+
++/// `rows · columns`, two extents a gemm already checked.
++#[expect(clippy::cast_sign_loss, reason = "extents are zero or more")]
++fn stored_len(rows: i32, columns: i32) -> usize {
++    rows as usize * columns as usize
++}
++
+ /// Adds onto Λ the adjoint of the blocks' maps from B (the module's "The
+ /// adjoints"), on `gpu`'s stream.
+ ///
