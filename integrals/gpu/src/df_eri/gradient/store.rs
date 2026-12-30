@@ -6,9 +6,9 @@ use std::sync::atomic::Ordering;
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
-use fb_core_gpu::budget::{LockId, ManagerId};
+use fb_core_gpu::budget::{DeviceTenant, LockId, ManagerId};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, Part, part};
 use fb_core_gpu::flow::{Held, fan_out};
 use fb_core_gpu::scope;
@@ -16,7 +16,7 @@ use fb_core_gpu::scope;
 use super::plan::{Plan, batch_layout, store_copy_lens, store_scratch};
 use super::second_pass::{Kernel, three_center};
 use super::tenants::{StoreOnGpu, copies_of, copy_parts};
-use super::{Carved, CoulombPair, MAX_DENSITIES, ResidentScratch, Store};
+use super::{Carved, CoulombPair, MAX_DENSITIES, ResidentScratch, SplitSlab, Store};
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::{EriDims, EriManager, GPU0};
@@ -243,7 +243,7 @@ impl EriManager {
     /// pass at another count of Coulomb pairs.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
+        reason = "its callers are outside this file group"
     )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
@@ -321,21 +321,15 @@ impl EriManager {
         // The records and tenants on every GPU, carved by the first pass;
         // then the accumulators zeroed and each pair's fitted vector in
         // its host end.
-        let threshold = self.threshold;
-        let (lease, past, carved) =
-            scratch.parts("three_center", |c| matches!(c, Carved::Store(_)));
-        if matches!(carved, Carved::Nothing) {
-            let pairs = coulomb.len();
-            *carved = Carved::Store(fan_out(
-                gpus.iter_mut().collect(),
-                |gpu: &mut &mut GpuResources| {
-                    StoreOnGpu::carve(d, bases, threshold, gpu, (lease, past), pairs)
-                },
-            )?);
-        }
-        let Carved::Store(ons) = carved else {
-            unreachable!("the scratch holds a pass's tenants")
-        };
+        let ons = store_tenants(
+            scratch,
+            d,
+            bases.0,
+            bases.1,
+            self.threshold,
+            &mut gpus,
+            coulomb.len(),
+        )?;
         let len = 3 * n_atom;
         let n_dens = three_center.len() / len;
         let per = shape.0 * shape.1 * d.n_aux;
@@ -387,27 +381,17 @@ impl EriManager {
                 let g = gpu.gpu();
                 let run = share(p.batches.len(), g, n_gpus);
                 let copies = copies_of(g, st, &p.gl);
-                let mine: Vec<Part<'_, f64>> = if copies.is_empty() {
-                    srcs.clone()
-                } else {
-                    (copies.iter().zip(&srcs))
-                        .map(|(copy, src)| part(copy, 0, src.len()))
-                        .collect()
+                let mine = parts_on(&copies, &srcs);
+                let chunk = StoreChunk {
+                    mine: &mine,
+                    slab: slabs,
+                    per,
+                    scale,
                 };
-                store_pass(&p, run, gpu, st, on, &mine, (shape, scale), slabs)
+                store_pass(&p, run, gpu, st, on, &chunk)
             })?;
 
-            // The sums over the GPUs in GPU order, on the host, onto gpu0's
-            // host end, which the next pass zeroes on the device first.
-            let (on0, rest) = ons.split_first_mut().expect("at least one GPU");
-            let h_g = on0
-                .h_g
-                .as_mut()
-                .expect("the accumulators' host end is home");
-            for on in rest {
-                let g = on.h_g.as_ref().expect("the accumulators' host end is home");
-                h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
-            }
+            let h_g = sum_terms(ons);
             three_center[len * done..][..len * dens].copy_from_slice(&h_g[..len * dens]);
             if let Some(g_k) = exchange.as_deref_mut() {
                 g_k.copy_from_slice(&h_g[len..2 * len]);
@@ -494,13 +478,9 @@ impl EriManager {
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
     #[expect(
         clippy::type_complexity,
-        reason = "each density's store of two parts and its pairs"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "each launch's run of densities is carved, passed and summed over one set of tenants"
-    )]
     pub fn three_center_run(
         &self,
         dims: &EriDims,
@@ -529,21 +509,15 @@ impl EriManager {
             .expect("the manager's state is reached under the manager's lock alone");
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
-        let threshold = self.threshold;
-        let (lease, past, carved) =
-            scratch.parts("three_center", |c| matches!(c, Carved::Store(_)));
-        if matches!(carved, Carved::Nothing) {
-            let count = every.len();
-            *carved = Carved::Store(fan_out(
-                gpus.iter_mut().collect(),
-                |gpu: &mut &mut GpuResources| {
-                    StoreOnGpu::carve(d, bases, threshold, gpu, (lease, past), count)
-                },
-            )?);
-        }
-        let Carved::Store(ons) = carved else {
-            unreachable!("the scratch holds a pass's tenants")
-        };
+        let ons = store_tenants(
+            scratch,
+            d,
+            bases.0,
+            bases.1,
+            self.threshold,
+            &mut gpus,
+            every.len(),
+        )?;
         let mut done = 0;
         let stage = scope!("pass two");
         while done < run.len() {
@@ -555,15 +529,7 @@ impl EriManager {
             let room = (st0.buf.len(), st0.pinned.len());
             let most = (run.len() - done).min(MAX_DENSITIES);
             let Some(mut p) = (1..=most).rev().find_map(|dens| {
-                let copies = if n_gpus > 1 {
-                    (run[done..done + dens].iter())
-                        .flat_map(|(s, _)| {
-                            std::iter::repeat_n(n2, pairs).chain([s.left.len(), s.right.len()])
-                        })
-                        .collect()
-                } else {
-                    Vec::new()
-                };
+                let copies = run_copy_lens(&run[done..done + dens], n2, pairs, n_gpus);
                 self.cut(
                     d,
                     bases,
@@ -588,7 +554,8 @@ impl EriManager {
                 .flat_map(|(s, pairs)| (pairs.iter().map(|pair| pair.1)).chain([s.left, s.right]))
                 .collect();
             copy_parts(&mut state, gpus[GPU0], &p.gl, &srcs)?;
-            let slabs: Vec<_> = chunk.iter().map(|(s, _)| (s.slab, s.scale)).collect();
+            let slabs: Vec<_> = chunk.iter().map(|(s, _)| s.slab).collect();
+            let scales: Vec<f64> = chunk.iter().map(|(s, _)| s.scale).collect();
             let pass = |gpu: &GpuResources,
                         st: &mut GpuState,
                         on: &mut StoreOnGpu<'_>,
@@ -597,25 +564,17 @@ impl EriManager {
                 let g = gpu.gpu();
                 let share_of = share(p.batches.len(), g, n_gpus);
                 let copies = copies_of(g, st, &p.gl);
-                let mine: Vec<Part<'_, f64>> = if copies.is_empty() {
-                    srcs.clone()
-                } else {
-                    (copies.iter().zip(&srcs))
-                        .map(|(copy, src)| part(copy, 0, src.len()))
-                        .collect()
+                let mine = parts_on(&copies, &srcs);
+                let chunk = RunChunk {
+                    mine: &mine,
+                    slabs: &slabs,
+                    scales: &scales,
+                    pairs,
+                    first: pairs * done,
                 };
-                run_pass(
-                    &p,
-                    (share_of, from0),
-                    gpu,
-                    st,
-                    on,
-                    &mine,
-                    &slabs,
-                    (pairs, pairs * done),
-                )
+                run_pass(&p, share_of, from0, gpu, st, on, &chunk)
             };
-            if n_gpus > 1 && slabs.iter().any(|((device, _), _)| device.is_some()) {
+            if n_gpus > 1 && slabs.iter().any(|(device, _)| device.is_some()) {
                 // A device part on several GPUs: gpu0's share first, then
                 // each other GPU's, its device rows through gpu0.
                 let (gpu0, others) = gpus.split_first_mut().expect("at least one GPU");
@@ -631,17 +590,7 @@ impl EriManager {
                     .collect();
                 fan_out(work, |((gpu, st), on)| pass(gpu, st, on, None))?;
             }
-            // The sums over the GPUs in GPU order, on the host, onto gpu0's
-            // host end, which the next chunk zeroes on the device first.
-            let (on0, rest) = ons.split_first_mut().expect("at least one GPU");
-            let h_g = on0
-                .h_g
-                .as_mut()
-                .expect("the accumulators' host end is home");
-            for on in rest {
-                let g = on.h_g.as_ref().expect("the accumulators' host end is home");
-                h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
-            }
+            let h_g = sum_terms(ons);
             three_center[len * done..][..len * dens].copy_from_slice(&h_g[..len * dens]);
             done += dens;
         }
@@ -650,22 +599,101 @@ impl EriManager {
     }
 }
 
+/// The pass's tenants on every GPU, in `scratch`: the records and the
+/// tenants of a pass at `pairs` Coulomb pairs, carved by the first pass
+/// made with the scratch.
+fn store_tenants<'c, 's>(
+    scratch: &'c mut ResidentScratch<'s>,
+    d: &EriDims,
+    basis: &BasisSet,
+    aux: &BasisSet,
+    threshold: f64,
+    gpus: &mut [&mut GpuResources],
+    pairs: usize,
+) -> Result<&'c mut Vec<StoreOnGpu<'s>>> {
+    let (lease, past, carved) = scratch.parts("three_center", |c| matches!(c, Carved::Store(_)));
+    if matches!(carved, Carved::Nothing) {
+        *carved = Carved::Store(fan_out(
+            gpus.iter_mut().collect(),
+            |gpu: &mut &mut GpuResources| {
+                StoreOnGpu::carve(d, (basis, aux), threshold, gpu, lease, past, pairs)
+            },
+        )?);
+    }
+    let Carved::Store(ons) = carved else {
+        unreachable!("the scratch holds a pass's tenants")
+    };
+    Ok(ons)
+}
+
+/// A GPU's parts of `srcs`: gpu0's the caller's, every other GPU's its
+/// copies in `copies`, in their order.
+fn parts_on<'a>(copies: &'a [DeviceTenant<f64>], srcs: &[Part<'a, f64>]) -> Vec<Part<'a, f64>> {
+    if copies.is_empty() {
+        srcs.to_vec()
+    } else {
+        (copies.iter().zip(srcs))
+            .map(|(copy, src)| part(copy, 0, src.len()))
+            .collect()
+    }
+}
+
+/// The accumulators summed over the GPUs in GPU order, on the host, onto
+/// gpu0's host end, which the next pass zeroes on the device first.
+fn sum_terms<'o>(ons: &'o mut [StoreOnGpu<'_>]) -> &'o [f64] {
+    let (on0, rest) = ons.split_first_mut().expect("at least one GPU");
+    let h_g = on0
+        .h_g
+        .as_mut()
+        .expect("the accumulators' host end is home");
+    for on in rest {
+        let g = on.h_g.as_ref().expect("the accumulators' host end is home");
+        h_g.iter_mut().zip(g.iter()).for_each(|(s, x)| *s += x);
+    }
+    h_g
+}
+
+/// The lengths a GPU past gpu0 holds copies of over `chunk`'s densities on
+/// `n_gpus` GPUs: each density's `pairs` densities, `n2` each, then its
+/// left and right factors; none on one GPU.
+fn run_copy_lens<S>(
+    chunk: &[(Store<'_, S>, &[CoulombPair<'_>])],
+    n2: usize,
+    pairs: usize,
+    n_gpus: usize,
+) -> Vec<usize> {
+    if n_gpus > 1 {
+        (chunk.iter())
+            .flat_map(|(s, _)| std::iter::repeat_n(n2, pairs).chain([s.left.len(), s.right.len()]))
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+/// One launch's densities of a pass over a caller's store, on one GPU:
+/// `mine`, the GPU's densities, one a pair, then its left and right
+/// factors; the densities' slabs of the store, `per` doubles each, and
+/// their scale.
+struct StoreChunk<'a> {
+    mine: &'a [Part<'a, f64>],
+    slab: &'a [f64],
+    per: usize,
+    scale: f64,
+}
+
 /// A pass over a caller's store on one GPU ([`EriManager::three_center`]),
 /// over its `run` of the aux batches: the pairs' fitted vectors up from
 /// their host end, then the gradient's [`three_center`] into `on.g` at
-/// `mine`, the GPU's densities, one a pair, then its left and right
-/// factors, of `shape` columns at `scale`; at the end the accumulators
+/// `chunk`'s densities, factors and slabs; at the end the accumulators
 /// down into their host end.
-#[expect(clippy::too_many_arguments, reason = "a GPU's share of the call")]
 fn store_pass(
     p: &Plan<'_>,
     run: Range<usize>,
     gpu: &GpuResources,
     st: &mut GpuState,
     on: &mut StoreOnGpu<'_>,
-    mine: &[Part<'_, f64>],
-    (shape, scale): ((usize, usize), f64),
-    slab: &[f64],
+    chunk: &StoreChunk<'_>,
 ) -> Status {
     let StoreOnGpu {
         bra,
@@ -688,18 +716,17 @@ fn store_pass(
         ring.join_into(gpu.stream())?;
         *h_d = Some(ring_wait!(d_up)?);
     }
-    let (densities, factors) = mine.split_at(mine.len() - 2);
+    let (densities, factors) = chunk.mine.split_at(chunk.mine.len() - 2);
     let coulomb: Vec<_> = (densities.iter().enumerate())
         .map(|(i, &density)| (part(&*fitted, q * i, q), density))
         .collect();
     // One store a density, each its own slab against the same factors.
-    let per = q * shape.0 * shape.1;
-    let stores: Vec<_> = (slab.chunks(per).take(p.dens))
+    let stores: Vec<_> = (chunk.slab.chunks(chunk.per).take(p.dens))
         .map(|slab| Store {
             slab: (None, slab),
             left: factors[0],
             right: factors[1],
-            scale,
+            scale: chunk.scale,
         })
         .collect();
     three_center(
@@ -720,27 +747,34 @@ fn store_pass(
     ring.join_into(gpu.stream())
 }
 
+/// One launch's densities of a run, on one GPU: `mine`, the chunk's parts,
+/// a density's pairs' densities then its left and right factors; each
+/// density's slab `(device, host)` and scale; and the `pairs` Coulomb
+/// pairs a density takes, the chunk's from the run's `first` onward.
+struct RunChunk<'a> {
+    mine: &'a [Part<'a, f64>],
+    slabs: &'a [SplitSlab<'a>],
+    scales: &'a [f64],
+    pairs: usize,
+    first: usize,
+}
+
 /// A pass over a chunk of a run on one GPU
 /// ([`EriManager::three_center_run`]), over its `run` of the aux batches:
 /// the run's fitted vectors up from their host end, then the gradient's
-/// [`three_center`] into `on.g`, density i of the chunk its own store,
-/// `slabs[i]` at its scale against its own factors, and its own `pairs`
-/// Coulomb pairs, the run's `first + pairs i` onward; `mine` holds the
-/// chunk's parts, a density's pairs' densities then its left and right
-/// factors. A slab's device part is on gpu0, which `from0` is on another
-/// GPU ([`three_center`]). At the end the accumulators down into their
-/// host end.
-#[expect(clippy::too_many_arguments, reason = "a GPU's share of the call")]
-#[expect(clippy::type_complexity, reason = "a private pass's inputs, grouped")]
+/// [`three_center`] into `on.g`, density i of `chunk` its own store, its
+/// slab at its scale against its own factors, and its own Coulomb pairs.
+/// A slab's device part is on gpu0, which `from0` is on another GPU
+/// ([`three_center`]). At the end the accumulators down into their host
+/// end.
 fn run_pass(
     p: &Plan<'_>,
-    (run, from0): (Range<usize>, Option<(&GpuResources, &mut GpuState)>),
+    run: Range<usize>,
+    from0: Option<(&GpuResources, &mut GpuState)>,
     gpu: &GpuResources,
     st: &mut GpuState,
     on: &mut StoreOnGpu<'_>,
-    mine: &[Part<'_, f64>],
-    slabs: &[((Option<Part<'_, f64>>, &[f64]), f64)],
-    (pairs, first): (usize, usize),
+    chunk: &RunChunk<'_>,
 ) -> Status {
     let StoreOnGpu {
         bra,
@@ -752,7 +786,7 @@ fn run_pass(
         h_d,
         h_g,
     } = on;
-    let q = p.d.n_aux;
+    let (q, pairs, first) = (p.d.n_aux, chunk.pairs, chunk.first);
     {
         let ring: &ForkStream = &st.ring[0];
         ring.fork_from(gpu.stream())?;
@@ -765,7 +799,10 @@ fn run_pass(
     let per = pairs + 2;
     let mut coulomb = Vec::new();
     let mut stores = Vec::new();
-    for (i, (&(slab, scale), parts)) in slabs.iter().zip(mine.chunks_exact(per)).enumerate() {
+    for (i, ((&slab, &scale), parts)) in (chunk.slabs.iter().zip(chunk.scales))
+        .zip(chunk.mine.chunks_exact(per))
+        .enumerate()
+    {
         for (j, &density) in parts[..pairs].iter().enumerate() {
             coulomb.push((part(&*fitted, q * (first + pairs * i + j), q), density));
         }

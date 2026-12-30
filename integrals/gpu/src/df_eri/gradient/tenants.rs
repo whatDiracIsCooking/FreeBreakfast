@@ -89,7 +89,8 @@ impl<'s> StoreOnGpu<'s> {
         (basis, aux): (&BasisSet, &BasisSet),
         threshold: f64,
         gpu: &GpuResources,
-        (scratch, past): (&'s Lease<'_>, (usize, usize)),
+        scratch: &'s Lease<'_>,
+        past: (usize, usize),
         pairs: usize,
     ) -> Result<Self> {
         let g = gpu.gpu();
@@ -144,7 +145,10 @@ impl<'s> StoreOnGpu<'s> {
 /// spans of the caller's `scratch`, the screen at `threshold` with them:
 /// the bra records, then the aux records with each aux shell's record
 /// prefix and first function.
-#[expect(clippy::type_complexity, reason = "the records and the aux's three")]
+#[expect(
+    clippy::type_complexity,
+    reason = "its callers are outside this file group"
+)]
 pub(in crate::df_eri) fn records<'s>(
     d: &EriDims,
     (basis, aux): (&BasisSet, &BasisSet),
@@ -173,21 +177,31 @@ pub(in crate::df_eri) fn records<'s>(
     Ok((bra, (aux_dev, aux_rec, aux_sph)))
 }
 
+/// The densities a gradient pass reads on one GPU: D and each exchange
+/// factor.
+pub(super) struct Inputs<'a> {
+    pub(super) coulomb: Part<'a, f64>,
+    pub(super) exchange: Vec<ExchangeFactor<'a>>,
+}
+
 /// A GPU's D and factors: gpu0's the caller's, every other GPU's its
 /// copies in `copies`, D's then each factor's.
 pub(super) fn inputs<'a>(
     copies: &'a [DeviceTenant<f64>],
     coulomb: Part<'a, f64>,
     exchange: &[ExchangeFactor<'a>],
-) -> (Part<'a, f64>, Vec<ExchangeFactor<'a>>) {
+) -> Inputs<'a> {
     match copies.split_first() {
-        None => (coulomb, exchange.to_vec()),
-        Some((dc, cs)) => (
-            part(dc, 0, coulomb.len()),
-            (exchange.iter().zip(cs))
+        None => Inputs {
+            coulomb,
+            exchange: exchange.to_vec(),
+        },
+        Some((dc, cs)) => Inputs {
+            coulomb: part(dc, 0, coulomb.len()),
+            exchange: (exchange.iter().zip(cs))
                 .map(|(&(c, k, s), cc)| (part(cc, 0, c.len()), k, s))
                 .collect(),
-        ),
+        },
     }
 }
 
