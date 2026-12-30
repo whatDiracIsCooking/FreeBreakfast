@@ -54,6 +54,16 @@ pub struct Spans {
     canonical: Canonical<Span<f64>, Span<i32>, Span<f64>, Span<i32>>,
 }
 
+/// The CI a layout is over: the sigma's spans, the two spins' sets and, over
+/// a restricted space, the space and its extended space (`None` for a CAS).
+#[derive(Clone, Copy)]
+struct Determinants<'a> {
+    sigma: &'a SigmaSpans,
+    alpha: &'a StringSet,
+    beta: &'a StringSet,
+    spaces: Option<(&'a Space, &'a Space)>,
+}
+
 impl Spans {
     /// The loop's tenants after what `device` and `pinned` already hold,
     /// for the `n_roots` lowest roots over `alpha` and `beta` through
@@ -93,15 +103,14 @@ impl Spans {
         n_roots: usize,
         lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Self> {
-        Self::over(
-            (device, pinned),
-            dims,
-            (sigma, alpha, beta),
-            Pairs::new(n_mo, n_core, n_act)?,
-            None,
-            n_roots,
-            lwork,
-        )
+        let ci = Determinants {
+            sigma,
+            alpha,
+            beta,
+            spaces: None,
+        };
+        let pairs = Pairs::new(n_mo, n_core, n_act)?;
+        Self::over(device, pinned, dims, &ci, pairs, n_roots, lwork)
     }
 
     /// [`Spans::new`]'s tenants over the restricted space of `spec`
@@ -144,28 +153,32 @@ impl Spans {
         if hold_ras1 {
             pairs = pairs.holding_ras1();
         }
-        Self::over(
-            (device, pinned),
-            dims,
-            (sigma, alpha, beta),
-            pairs,
-            Some((&space, &extended)),
-            n_roots,
-            lwork,
-        )
+        let ci = Determinants {
+            sigma,
+            alpha,
+            beta,
+            spaces: Some((&space, &extended)),
+        };
+        Self::over(device, pinned, dims, &ci, pairs, n_roots, lwork)
     }
 
-    /// The tenants of [`Spans::new`] and [`Spans::restricted`]: `spaces`,
-    /// the space and its extended space, `None` for a CAS.
+    /// The tenants of [`Spans::new`] and [`Spans::restricted`], over the
+    /// CI of `ci` and the orbital pairs `pairs`.
     fn over(
-        (device, pinned): (&mut Layout, &mut Layout),
+        device: &mut Layout,
+        pinned: &mut Layout,
         dims: &EriDims,
-        (sigma, alpha, beta): (&SigmaSpans, &StringSet, &StringSet),
+        ci: &Determinants<'_>,
         pairs: Pairs,
-        spaces: Option<(&Space, &Space)>,
         n_roots: usize,
         mut lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Self> {
+        let Determinants {
+            sigma,
+            alpha,
+            beta,
+            spaces,
+        } = *ci;
         let (n_mo, n_core, n_act) = (pairs.nmo(), pairs.ncore(), pairs.nact());
         let count = pairs.count();
         if count == 0 {

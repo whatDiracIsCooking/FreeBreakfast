@@ -4,7 +4,6 @@
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma};
 use fb_ci::solver::Roots;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::device::{
@@ -19,16 +18,24 @@ use fb_orbital_opt::trah::{Newton, Scaled};
 use fb_recipes::LinearOperator;
 use fb_recipes::davidson::Preconditioner;
 
-use super::{Over, Point, Start, Tenants};
+use super::{Operands, Over, Point, Start, Tenants};
 use crate::fock::{self, Matrices};
 use crate::hessian::Hessian;
-use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::{RelaxedHessian, ResponseCounts};
 use crate::solve::{
     CI_ITERATIONS, CURVATURE_DOMINANCE, CUT_FRACTION, DIAGONAL_FLOOR, GPU0, Iteration, Solution,
     micro_norm, response_tolerance_for,
 };
 use crate::{OP_N, as_i32, home, rotation};
+
+/// A step's Davidson: the eigenpair, the columns of H̃ applied, the CI
+/// response's counts and its stop.
+pub(super) struct Step {
+    pub(super) newton: Newton,
+    pub(super) products: usize,
+    pub(super) response: ResponseCounts,
+    pub(super) tolerance: f64,
+}
 
 impl<'t> Tenants<'t> {
     /// The active-space integrals at `c` into the tenants, and h_eff and
@@ -76,57 +83,61 @@ impl<'t> Tenants<'t> {
         Ok(e_core)
     }
 
-    /// The CI at `c` to `tolerance` from `start` into `vectors`, then
-    /// [`Self::evaluate`]. [`Start::Last`] copies the roots in `vectors`
+    /// The CI at `run`'s C to `tolerance` from `start` into its vectors, then
+    /// [`Self::evaluate`]. [`Start::Last`] copies the roots in the vectors
     /// into the start's tenant first; [`Start::Guess`] sets dynamic
     /// weights from the CI's energies.
-    #[expect(clippy::too_many_arguments, reason = "the point and its CI")]
-    pub(super) fn point(
+    pub(super) fn point<C, V>(
         &mut self,
-        over: &mut Over<'_>,
-        held: &mut Held<'_>,
-        sigma: &Sigma,
-        (c, e_core): (&impl DeviceSlice<f64>, f64),
+        run: &mut Operands<'_, '_, '_, '_, C, V>,
+        e_core: f64,
         tolerance: f64,
         start: Start<'_>,
-        vectors: &mut impl DeviceSliceMut<f64>,
-    ) -> Result<Point> {
+    ) -> Result<Point>
+    where
+        C: DeviceSliceMut<f64>,
+        V: DeviceSliceMut<f64>,
+    {
         let block = self.shape.dim * self.shape.roots;
         let first = matches!(start, Start::Guess(_));
         let start = match start {
             Start::Guess(guess) => guess,
             Start::Last => {
                 let last = &mut self.start;
-                (held.gpu(GPU0).stream()).copy_device(last, &part(&*vectors, 0, block))?;
+                (run.held.gpu(GPU0).stream()).copy_device(last, &part(&*run.vectors, 0, block))?;
                 Some(part(&*last, 0, block))
             }
         };
         let ci = scope!("ci");
         let roots = self.solving.solve(
-            held,
-            sigma,
-            over.sets,
+            run.held,
+            run.sigma,
+            run.over.sets,
             (tolerance, CI_ITERATIONS),
             start,
-            &mut part_mut(vectors, 0, block),
+            &mut part_mut(&mut *run.vectors, 0, block),
         )?;
         drop(ci);
-        if let (true, Some(d)) = (first, over.dynamic) {
-            over.weights = d.weights(&roots.energies);
+        if let (true, Some(d)) = (first, run.over.dynamic) {
+            run.over.weights = d.weights(&roots.energies);
         }
-        self.evaluate(over, held, (c, e_core), roots, vectors)
+        self.evaluate(run, e_core, roots)
     }
 
-    /// The weighted RDMs of `roots`, in `vectors`, at the held weights,
-    /// the Fock matrices, the energy and g at `c`, and ‖g‖ read.
-    pub(super) fn evaluate(
+    /// The weighted RDMs of `roots`, in `run`'s vectors, at the held weights,
+    /// the Fock matrices, the energy and g at its C, and ‖g‖ read.
+    pub(super) fn evaluate<C, V>(
         &mut self,
-        over: &Over<'_>,
-        held: &mut Held<'_>,
-        (c, e_core): (&impl DeviceSlice<f64>, f64),
+        run: &mut Operands<'_, '_, '_, '_, C, V>,
+        e_core: f64,
         roots: Roots,
-        vectors: &impl DeviceSlice<f64>,
-    ) -> Result<Point> {
+    ) -> Result<Point>
+    where
+        C: DeviceSliceMut<f64>,
+        V: DeviceSliceMut<f64>,
+    {
+        let (over, held) = (&run.over, &mut *run.held);
+        let (c, vectors) = (&*run.c, &*run.vectors);
         let s = self.shape;
         let (n, m, a) = (s.n_ao, s.n_mo, s.n_act);
         let block = s.dim * s.roots;
@@ -154,7 +165,7 @@ impl<'t> Tenants<'t> {
             &mut gamma2,
             rdm,
         )?;
-        let into = active_space_into((integrals, ppaa, papa), m, a);
+        let into = active_space_into(integrals, ppaa, papa, m, a);
         let mut matrices = matrices(fock_matrices, m, s.count);
         let (energy, host) = fock::build_with_subspaces(
             over.manager,
@@ -179,20 +190,24 @@ impl<'t> Tenants<'t> {
         })
     }
 
-    /// TRAH's macro-iteration at `c`: H at the point and its diagonal, the
-    /// preconditioner uploaded, H̃ over the roots in `vectors`, its
+    /// TRAH's macro-iteration at `run`'s C: H at the point and its diagonal, the
+    /// preconditioner uploaded, H̃ over the roots in its vectors, its
     /// response to [`response_tolerance_for`] of the point's ‖g‖, and the
     /// Davidson over its augmented Hessian; the eigenpair, the columns of
     /// H̃ applied, the response's counts and its stop.
-    pub(super) fn newton(
+    pub(super) fn newton<C, V>(
         &mut self,
-        over: &Over<'_>,
-        held: &mut Held<'_>,
-        (sigma, response): (&Sigma, &mut Sigma<'t>),
-        (c, point): (&impl DeviceSlice<f64>, &Point),
-        vectors: &impl DeviceSlice<f64>,
-        conv_tol_grad: f64,
-    ) -> Result<(Newton, usize, ResponseCounts, f64)> {
+        run: &mut Operands<'_, '_, '_, 't, C, V>,
+        point: &Point,
+    ) -> Result<Step>
+    where
+        C: DeviceSliceMut<f64>,
+        V: DeviceSliceMut<f64>,
+    {
+        let (over, held) = (&run.over, &mut *run.held);
+        let (sigma, response) = (&*run.sigma, &mut *run.response);
+        let (c, vectors) = (&*run.c, &*run.vectors);
+        let conv_tol_grad = run.options.conv_tol_grad;
         let _scope = scope!("step");
         let s = self.shape;
         let tolerance = response_tolerance_for(self.response_share, point.norm);
@@ -218,7 +233,7 @@ impl<'t> Tenants<'t> {
             h_hessian,
             ..
         } = self;
-        let into = active_space_into((integrals, ppaa, papa), m, a);
+        let into = active_space_into(integrals, ppaa, papa, m, a);
         let fock = matrices(fock_matrices, m, s.count);
         let (hessian, host) = Hessian::with_subspaces(
             over.manager,
@@ -277,7 +292,12 @@ impl<'t> Tenants<'t> {
         );
         *h_hessian = Some(diagonal);
         let newton = newton?;
-        Ok((newton, products, relaxed.counts(), tolerance))
+        Ok(Step {
+            newton,
+            products,
+            response: relaxed.counts(),
+            tolerance,
+        })
     }
 
     /// The negative-curvature cut of `step`, TRAH's at `radius` from
@@ -333,12 +353,12 @@ impl<'t> Tenants<'t> {
     pub(super) fn rotate(
         &mut self,
         held: &mut Held<'_>,
-        pairs: &Pairs,
-        (n, m): (usize, usize),
         t: f64,
         c: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
         let _scope = scope!("rotation");
+        let pairs = self.shape.pairs;
+        let (n, m) = (self.shape.n_ao, self.shape.n_mo);
         let gpu = held.gpu(GPU0);
         // In range: `Pairs::new`'s n_mo² and C's contract.
         let (ni, mi) = (as_i32(n)?, as_i32(m)?);
@@ -386,19 +406,27 @@ impl<'t> Tenants<'t> {
         Ok(())
     }
 
-    /// The solution at a converged point: each root's γ, and the weighted
-    /// γ and Γ, read in one wait.
-    #[expect(clippy::too_many_arguments, reason = "the point and its record")]
-    pub(super) fn solution(
+    /// The solution at a converged `point`, with the loop's `iterations`: each
+    /// root's γ, and the weighted γ and Γ, read in one wait.
+    pub(super) fn solution<C, V>(
         &mut self,
-        held: &mut Held<'_>,
-        sigma: &Sigma,
-        (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
+        run: Operands<'_, '_, '_, '_, C, V>,
         point: Point,
-        weights: Vec<f64>,
         iterations: Vec<Iteration>,
-        vectors: &impl DeviceSlice<f64>,
-    ) -> Result<Solution> {
+    ) -> Result<Solution>
+    where
+        C: DeviceSliceMut<f64>,
+        V: DeviceSliceMut<f64>,
+    {
+        let Operands {
+            over,
+            held,
+            sigma,
+            vectors,
+            ..
+        } = run;
+        let ((alpha, beta), weights) = (over.sets, over.weights);
+        let vectors = &*vectors;
         let s = self.shape;
         let (a, r, dim) = (s.n_act, s.roots, s.dim);
         let (a2, a4) = (a * a, a.pow(4));
@@ -440,11 +468,9 @@ impl<'t> Tenants<'t> {
 /// The integrals' tenants as [`EriManager::active_space`] takes and
 /// leaves them.
 fn active_space_into<'t>(
-    (integrals, ppaa, papa): (
-        &'t mut DeviceScratch<'_, f64>,
-        &'t mut DeviceScratch<'_, f64>,
-        &'t mut DeviceScratch<'_, f64>,
-    ),
+    integrals: &'t mut DeviceScratch<'_, f64>,
+    ppaa: &'t mut DeviceScratch<'_, f64>,
+    papa: &'t mut DeviceScratch<'_, f64>,
     m: usize,
     a: usize,
 ) -> ActiveSpaceInto<'t> {

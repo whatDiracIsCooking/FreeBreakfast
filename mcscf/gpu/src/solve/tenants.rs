@@ -3,6 +3,7 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
+use fb_ci::sigma::Sigma;
 use fb_ci::solver::{Roots, Solving};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Status;
@@ -14,7 +15,7 @@ use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriDims, EriManager};
 use fb_orbital_opt::trah::Trah;
 
-use super::GPU0;
+use super::{GPU0, Options};
 use crate::dynamic_weights::DynamicWeights;
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::Responding;
@@ -132,6 +133,23 @@ impl Over<'_> {
                 .fold(0.0, f64::max)
         })
     }
+}
+
+/// A solve's operands, the caller's for the whole solve: what it runs over,
+/// the guards, the two sigmas, the orbitals and the CI vectors, and what it
+/// stops at.
+struct Operands<'r, 'h, 's, 't, C, V> {
+    over: Over<'r>,
+    held: &'r mut Held<'h>,
+    /// H₀'s sigma, which takes each iteration's integrals.
+    sigma: &'r mut Sigma<'s>,
+    /// H′'s sigma, each product's.
+    response: &'r mut Sigma<'t>,
+    /// C, `n_ao × n_mo`.
+    c: &'r mut C,
+    /// The roots' CI vectors in the full layout.
+    vectors: &'r mut V,
+    options: &'r Options,
 }
 
 /// A point's evaluation: the weighted energy, ‖g‖, the roots and the
