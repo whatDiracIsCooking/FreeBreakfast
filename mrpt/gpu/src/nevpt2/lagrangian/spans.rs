@@ -298,8 +298,13 @@ impl Spans {
                     pinned,
                     f,
                     dims,
-                    (dim, count),
-                    (qd.then_some(roots), gate, streamed),
+                    dim,
+                    count,
+                    &super::gate::GateKind {
+                        qd: qd.then_some(roots),
+                        gate,
+                        lent: streamed,
+                    },
                 )
             }),
             overlaps: qd.then(|| device.span(roots * roots)),
