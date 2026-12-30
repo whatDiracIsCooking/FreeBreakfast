@@ -47,10 +47,14 @@ experimental/conventional_eri_kernel/run.sh 24 40 5   # atoms (22|22), atoms (00
 experimental/conventional_eri_kernel/bench 4444 12 3  # (gg|gg); hold the card yourself
 ```
 
-The build needs only nvcc and the tree's sources (`deps/FelizJueves/include`
-for `runtime.h`, `integrals/kernels/shared` for `eval_boys.h`, and
-`device_headers` with `deps/WarpWraps/src` for the harness's `math::idivup`),
-with no CMake build. It compiles as C++20, which `primitives.h` needs.
+The build needs only nvcc, Python 3.12 and the tree's sources
+(`deps/FelizJueves/include` for `runtime.h`, and `device_headers` with
+`deps/WarpWraps/src` for the harness's `math::idivup`), with no CMake build.
+`eval_boys.h` is an emitted file, so `build.sh` runs
+`devtools/emit-kernels.py` and takes it from the `integrals/kernels/shared`
+of the generation cache entry that prints (`docs/build.md`, "Build and
+test"): seconds on a hit, minutes of FelizJueves on a miss. It compiles as
+C++20, which `primitives.h` needs.
 
 ## The input
 

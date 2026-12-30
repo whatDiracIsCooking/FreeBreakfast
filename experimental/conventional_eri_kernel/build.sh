@@ -2,15 +2,18 @@
 # Builds ./bench: the committed kernels (v0, copied at c01ce73d) and the hand
 # variants, for one CUDA arch (ARCH, default sm_86, the RTX 3080), and prints
 # each kernel's registers and stack frame (all of ptxas's output is in
-# build/ptxas.txt).
+# build/ptxas.txt). `eval_boys.h` is an emitted file: devtools/emit-kernels.py
+# prints the generation cache entry that holds it (docs/build.md, "Build and
+# test"), a hit in seconds and a miss in minutes.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 arch=${ARCH:-sm_86}
 out=$here/build
+entry=$(python3 "$root/devtools/emit-kernels.py")
 mkdir -p "$out"
 flags=(-std=c++20 -O3 -arch="$arch" -DFJ_WAVEFRONT=32
-       -I"$root/deps/FelizJueves/include" -I"$root/integrals/kernels/shared"
+       -I"$root/deps/FelizJueves/include" -I"$entry/integrals/kernels/shared"
        -I"$root/device_headers" -I"$root/deps/WarpWraps/src" -I"$here/kernels")
 objs=()
 for src in "$here"/kernels/seri_*.cu "$here"/bench.cu; do

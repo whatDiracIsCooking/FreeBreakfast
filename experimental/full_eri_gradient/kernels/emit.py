@@ -56,8 +56,9 @@ Every [n, 3] record vector is split into three flat arrays
 `pb_*` for the bra, and `q_*`, `qc_*`, `qd_*` for the ket. The kernel's
 other record arrays, the exponents of each record pair (`ea_ab`, `eb_ab`,
 `ec_cd`, `ed_cd`), keep FelizJueves's names. The units include the device
-Boys routine by bare name, the `eval_boys.h` integrals/kernels/shared/
-carries.
+Boys routine by bare name, the emitted `eval_boys.h` that the
+integrals/kernels/shared/ of devtools/emit-kernels.py's generation cache
+entry carries.
 
 FelizJueves needs only the standard library to import, so this needs no
 virtualenv.

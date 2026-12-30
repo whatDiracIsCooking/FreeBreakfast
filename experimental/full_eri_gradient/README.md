@@ -172,7 +172,9 @@ cargo run --locked --release --example measure -- ../../tests/data/benzene.xyz c
 
 `build.rs` compiles the kernels with nvcc from the CMake cache, with the
 integrals kernel library's flags, about 40 s at 7 jobs. It refuses a HIP
-build. It gives the tests an rpath to WarpWraps' C ABI directory, to each
+build. It runs `devtools/emit-kernels.py` under `python3` (3.12 or later)
+and takes the emitted `eval_boys.h` from the generation cache entry that
+prints (`docs/build.md`, "Build and test"). It gives the tests an rpath to WarpWraps' C ABI directory, to each
 `<build>/<module>/kernels` and to `libfb_xsxeri.so`. `FB_RUST_BUILD_DIR`
 points it at a CMake build other than `build-cuda`. The host tests take
 about 30 s unoptimized, and the device tests about 8 minutes in release,
