@@ -210,13 +210,9 @@ impl EriManager {
             .try_lock()
             .expect("the manager's state is reached under the manager's lock alone");
         let mut gpus = held.all_gpus();
-        build(
-            &mut gpus,
-            &mut state,
-            (o, v, dims.n_aux),
-            (oo, vo, vv),
-            store,
-        )
+        let blocks = Blocks { oo, vo, vv };
+        let orbitals = Orbitals { o, v };
+        build(&mut gpus, &mut state, orbitals, dims.n_aux, &blocks, store)
     }
 
     /// `output = M input` for the `m` columns of `input`, side by side,
@@ -284,15 +280,13 @@ impl EriManager {
             .expect("the manager's state is reached under the manager's lock alone");
         let mut gpus = held.all_gpus();
         let depth = self.depth;
-        product(
-            (&mut gpus, &mut state),
-            depth,
-            (o, v),
+        let operator = Operator {
+            orbitals: Orbitals { o, v },
             store,
             gap,
-            (input, m, fp32),
-            output,
-        )
+        };
+        let columns = Columns { input, m, fp32 };
+        product(&mut gpus, &mut state, depth, &operator, &columns, output)
     }
 }
 
@@ -304,8 +298,9 @@ impl EriManager {
 pub(super) fn build(
     gpus: &mut [&mut GpuResources],
     state: &mut [GpuState],
-    (o, v, q): (usize, usize, usize),
-    (oo, vo, vv): (&[f64], &[f64], &[f64]),
+    Orbitals { o, v }: Orbitals,
+    q: usize,
+    blocks: &Blocks<'_>,
     store: &mut [f64],
 ) -> Result<usize> {
     let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
@@ -349,7 +344,7 @@ pub(super) fn build(
             q,
             rows_max: rows,
         };
-        gpu_build(gpu, st, l, shape, &Blocks { oo, vo, vv }, batches, out)
+        gpu_build(gpu, st, l, shape, blocks, batches, out)
     })?;
     Ok(rows)
 }
@@ -361,14 +356,15 @@ pub(super) fn build(
 /// # Errors
 /// [`EriManager::orbital_hessian_product`]'s.
 pub(super) fn product(
-    (gpus, state): (&mut [&mut GpuResources], &mut [GpuState]),
+    gpus: &mut [&mut GpuResources],
+    state: &mut [GpuState],
     depth: usize,
-    (o, v): (usize, usize),
-    store: &[f64],
-    gap: &Part<'_, f64>,
-    (input, m, fp32): (&Part<'_, f64>, usize, bool),
+    operator: &Operator<'_>,
+    columns: &Columns<'_>,
     output: &mut PartMut<'_, f64>,
 ) -> Status {
+    let (Orbitals { o, v }, store, gap) = (operator.orbitals, operator.store, operator.gap);
+    let (input, m, fp32) = (columns.input, columns.m, columns.fp32);
     let n_vo = o * v;
     let room = (state[GPU0].buf.len(), state[GPU0].pinned.len());
     let cuts = cuts((o, v));
@@ -548,12 +544,35 @@ struct Shape {
     rows_max: usize,
 }
 
+/// The orbitals a call is over: `o` occupied and `v` virtual.
+#[derive(Clone, Copy)]
+pub(super) struct Orbitals {
+    pub(super) o: usize,
+    pub(super) v: usize,
+}
+
 /// The host blocks a build reads, an aux row at a time: `(ij|Q)` packed,
 /// `(ai|Q)` and `(ab|Q)` packed.
-struct Blocks<'a> {
-    oo: &'a [f64],
-    vo: &'a [f64],
-    vv: &'a [f64],
+pub(super) struct Blocks<'a> {
+    pub(super) oo: &'a [f64],
+    pub(super) vo: &'a [f64],
+    pub(super) vv: &'a [f64],
+}
+
+/// The operator a product applies: its orbitals, the packed triangle
+/// `store` of A and the orbital-energy differences `gap` on the card.
+pub(super) struct Operator<'a> {
+    pub(super) orbitals: Orbitals,
+    pub(super) store: &'a [f64],
+    pub(super) gap: &'a Part<'a, f64>,
+}
+
+/// The vectors a product is applied to: the `m` columns of `input`, side
+/// by side, and whether A's pass over them is the `f32` form.
+pub(super) struct Columns<'a> {
+    pub(super) input: &'a Part<'a, f64>,
+    pub(super) m: usize,
+    pub(super) fp32: bool,
 }
 
 /// The blocks' row lengths: `n_vo = v o`, the packed `n_oo` and `n_vv`

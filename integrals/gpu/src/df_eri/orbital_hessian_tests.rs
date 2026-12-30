@@ -37,7 +37,7 @@ use fb_core::primitives::{lower_index as pidx, triangle_len};
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_core_gpu::testing;
 
-use super::orbital_hessian::{build, cuts, product};
+use super::orbital_hessian::{Blocks, Columns, Operator, Orbitals, build, cuts, product};
 use super::{EriManager, GPU0, GpuState};
 use crate::conventional::{cut_batches, largest_block, runs_by_area};
 
@@ -99,7 +99,8 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
 
     let mut store = vec![f64::NAN; pidx(n_vo, 0)];
     let [oo, vo, vv] = &blocks;
-    let rows = build(&mut refs, &mut state, (o, v, AUX), (oo, vo, vv), &mut store).unwrap();
+    let (orbitals, host) = (Orbitals { o, v }, Blocks { oo, vo, vv });
+    let rows = build(&mut refs, &mut state, orbitals, AUX, &host, &mut store).unwrap();
     let mut worst = 0.0_f64;
     for r in 0..n_vo {
         for c in 0..=r {
@@ -122,16 +123,16 @@ fn against_the_host(n_gpus: usize, room: (usize, usize)) {
     let d_gap = testing::upload(&budget, GPU0, gpu0.stream(), &gap).unwrap();
     let mut d_y = budget.device::<f64>(GPU0, COLUMNS * n_vo);
     for fp32 in [false, true] {
-        product(
-            (&mut refs, &mut state),
-            DEPTH,
-            (o, v),
-            &store,
-            &part(&d_gap, 0, n_vo),
-            (&part(&d_x, 0, COLUMNS * n_vo), COLUMNS, fp32),
-            &mut part_mut(&mut d_y, 0, COLUMNS * n_vo),
-        )
-        .unwrap();
+        let (on_card, input) = (&part(&d_gap, 0, n_vo), &part(&d_x, 0, COLUMNS * n_vo));
+        let (store, m) = (&store[..], COLUMNS);
+        let operator = Operator {
+            orbitals,
+            store,
+            gap: on_card,
+        };
+        let columns = Columns { input, m, fp32 };
+        let mut out = part_mut(&mut d_y, 0, COLUMNS * n_vo);
+        product(&mut refs, &mut state, DEPTH, &operator, &columns, &mut out).unwrap();
         let y = testing::download(&budget, GPU0, refs[GPU0].stream(), &d_y).unwrap();
         // U's order is a + n_vir i; the store's i + n_occ a.
         let at = |r: usize| (r / o) + v * (r % o);
