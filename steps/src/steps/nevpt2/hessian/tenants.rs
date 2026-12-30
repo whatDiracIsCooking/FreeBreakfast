@@ -1,4 +1,4 @@
-//! `nevpt2_hessian_response`'s scratch on gpu0 ([`layout`]), in a module
+//! `nevpt2_hessian_response`'s scratch on gpu0 ([`layout()`]), in a module
 //! of its own beside the step, which would pass its length's cap with it:
 //! `hessian_explicit`'s tenants at the region's start, which lay
 //! themselves out from it, then the point's (the strings, a sigma, the

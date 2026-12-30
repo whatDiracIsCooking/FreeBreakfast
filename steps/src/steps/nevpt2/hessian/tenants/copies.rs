@@ -1,5 +1,5 @@
 //! The step's copies between its pinned ends and gpu0, in a module of
-//! their own beside [`layout`](super::layout), which would pass its
+//! their own beside [`layout()`](super::layout()), which would pass its
 //! file's length cap with them.
 
 use fb_core::error_handling::Result;
