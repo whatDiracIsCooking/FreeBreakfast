@@ -240,8 +240,6 @@ const UNCONVERTED_CASTS: &[&str] = &[
     "localization/gpu/src/lib.rs",
     "localization/sys/src/lib.rs",
     "mcscf/gpu/src/lib.rs",
-    "mp2/gpu/src/lib.rs",
-    "mrpt/gpu/src/lib.rs",
     "orbital_opt/gpu/src/lib.rs",
     "stamps/src/lib.rs",
     "steps/src/lib.rs",

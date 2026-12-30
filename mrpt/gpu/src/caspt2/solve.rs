@@ -45,8 +45,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, LEFT, Part, PartMut, part, part_mut,
-    split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, LEFT, Part, PartMut, blas_extent,
+    part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 
@@ -421,9 +421,7 @@ impl Operator<'_, '_> {
     {
         let (gpu, inputs) = (self.gpu, self.inputs);
         let m = p.len();
-        // In range: the amplitudes are within the 32-bit index
-        // (`solve_scratch`).
-        let mi = m as i32;
+        let mi = blas_extent("caspt2 solve: the amplitudes", m)?;
         gpu.dgmm(LEFT, mi, 1, p, mi, &self.shifted, q, mi)?;
         if !self.coupled {
             return Ok(());
@@ -790,9 +788,7 @@ where
     if m == 0 {
         return Ok(solution);
     }
-    // In range: the amplitudes are within the 32-bit index
-    // (`solve_scratch`).
-    let mi = m as i32;
+    let mi = blas_extent("caspt2 solve: the amplitudes", m)?;
     let op = Operator {
         gpu,
         inputs,

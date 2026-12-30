@@ -55,7 +55,7 @@ use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 use super::{FockBlock, Inputs};
 use crate::class::Class;
 use crate::integrals::Counts;
-use fb_core_gpu::device::{OP_N, OP_T};
+use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
 
 /// The pairs f_it couples, the class with the extra core hole first.
 pub const PAIRS: [(Class, Class); 5] = [
@@ -530,7 +530,9 @@ where
         }
     }
     let qq = part(&qq, 0, q_len);
-    let (mi_q, mi_p, ni) = (m_q as i32, m_p as i32, n as i32);
+    let extent = |x: usize| blas_extent("caspt2 sigma_it: a factor's extent", x);
+    let (mi_q, mi_p, ni) = (extent(m_q)?, extent(m_p)?, extent(n)?);
+    let (di_p, di_q, rows) = (extent(d_p)?, extent(d_q)?, extent(d_p * n)?);
     let h_len = m_p * n * m_q;
     for (f, factor) in table.factors.iter().enumerate() {
         on.zero(&mut gg)?;
@@ -550,32 +552,28 @@ where
         }
         // X[r, m] = Σ_S G[r, S] U_Q[S, m] over r = (R, w): column-major
         // Xᶜ = U_Qᵀ Gᶜ. Then H[k, (w, m)] = Σ_R U_P[R, k] X[R, (w, m)]:
-        // Hᶜ = Xᶜ U_P. In range: each is a class's basis or kept modes
-        // times n_act, under the classes' n_act⁶ dispatch.
+        // Hᶜ = Xᶜ U_P.
         let mut h = part_mut(out, f * h_len, h_len);
-        let rows = (d_p * n) as i32;
         if p == Class::Sijrs {
             gpu.gemm(
-                OP_T, OP_N, mi_q, rows, d_q as i32, 1.0, &u_q, d_q as i32, &gg, d_q as i32, 0.0,
-                &mut h, mi_q,
+                OP_T, OP_N, mi_q, rows, di_q, 1.0, &u_q, di_q, &gg, di_q, 0.0, &mut h, mi_q,
             )?;
             continue;
         }
         gpu.gemm(
-            OP_T, OP_N, mi_q, rows, d_q as i32, 1.0, &u_q, d_q as i32, &gg, d_q as i32, 0.0,
-            &mut x, mi_q,
+            OP_T, OP_N, mi_q, rows, di_q, 1.0, &u_q, di_q, &gg, di_q, 0.0, &mut x, mi_q,
         )?;
         gpu.gemm(
             OP_N,
             OP_N,
             ni * mi_q,
             mi_p,
-            d_p as i32,
+            di_p,
             1.0,
             &x,
             ni * mi_q,
             &u_p,
-            d_p as i32,
+            di_p,
             0.0,
             &mut h,
             ni * mi_q,
@@ -694,8 +692,8 @@ pub fn sigma(
     let fock = inputs.space.block(FockBlock::CoreActive);
     let h_len = m_p * n * m_q;
     let (mut w, mut work) = split_at_mut(scratch, n_q * m_p * n);
-    // In range: n_q m_P n_act is the scratch's, a contraction's extent.
-    let (mi_q, kw, ti) = (m_q as i32, (m_p * n) as i32, n_q as i32);
+    let extent = |x: usize| blas_extent("caspt2 sigma_it: a coupling's extent", x);
+    let (mi_q, kw, ti) = (extent(m_q)?, extent(m_p * n)?, extent(n_q)?);
     for (f, _) in table.factors.iter().enumerate() {
         let h = part(factors, f * h_len, h_len);
         let terms = table.couplings.iter().filter(|t| t.0 == f);

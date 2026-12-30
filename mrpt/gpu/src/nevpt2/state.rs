@@ -56,7 +56,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, OP_N, OP_T, Part, part, part_mut, split_at_mut, syevd_lwork,
+    DeviceSlice, OP_N, OP_T, Part, blas_extent, part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -823,8 +823,8 @@ impl Tenants<'_> {
         let mut h_mo = Some(scratch.pinned(GPU0, me.h_mo));
         let mut h_walk = Some(scratch.pinned(GPU0, me.h_walk));
         let mut h_walk_info = Some(scratch.pinned(GPU0, me.h_walk_info));
-        // Within an i32: the caller's mem_budget refuses n_ao² n_act² past one.
-        let (ai, mm) = ((a * a) as i32, (m * m) as i32);
+        let ai = blas_extent("nevpt2 state: n_act²", a * a)?;
+        let mm = blas_extent("nevpt2 state: n_mo²", m * m)?;
         let square = [m, m];
 
         let (mut own, qd_spans) = match me.qd {

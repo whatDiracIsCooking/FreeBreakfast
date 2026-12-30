@@ -454,7 +454,7 @@ impl Intermediate {
     /// Its length in doubles, `n_act^rank`.
     #[must_use]
     pub fn len(self, n_act: usize) -> usize {
-        n_act.pow(self.rank() as u32)
+        (0..self.rank()).map(|_| n_act).product()
     }
 
     /// The doubles of scratch [`make`] takes for it beside its output and
@@ -906,7 +906,7 @@ fn run(
 ) -> Status {
     let all = [n_act; 6];
     let (in_terms, out_term) = terms(spec)?;
-    let len = n_act.pow(out_term.len() as u32);
+    let len: usize = out_term.iter().map(|_| n_act).product();
     // The row once, or once an operand moved along the direction.
     let passes = if along.is_some() { ops.len() } else { 1 };
     for m in 0..passes {

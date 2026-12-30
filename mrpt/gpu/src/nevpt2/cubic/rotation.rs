@@ -197,7 +197,7 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         blas("k roots", k * r)?,
         blas("n_det", dim)?,
     );
-    let stride = (q * m) as i64;
+    let stride = i64::from(qmi);
     let (h_mo, b_mo, c) = point;
     let (h_bar, lambda, y) = adjoint;
     let (first_h, first_l, first_y) = first_order;
@@ -306,18 +306,19 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
     // The CI line's Grams, each column-major at its rows: CᵀC, Cᵀċ, Cᵀy,
     // Cᵀẏ, ċᵀċ, ċᵀy, ċᵀẏ.
+    let (one, run) = ((ri, r), (kri, k * r));
     let shapes = [
-        (&c, &c, ri, ri),
-        (&c, &t_c, ri, kri),
-        (&c, &y, ri, ri),
-        (&c, &first_y, ri, kri),
-        (&t_c, &t_c, kri, kri),
-        (&t_c, &y, kri, ri),
-        (&t_c, &first_y, kri, kri),
+        (&c, &c, one, one),
+        (&c, &t_c, one, run),
+        (&c, &y, one, one),
+        (&c, &first_y, one, run),
+        (&t_c, &t_c, run, run),
+        (&t_c, &y, run, one),
+        (&t_c, &first_y, run, run),
     ];
     let mut at = 0;
-    for (left, right, rows, cols) in shapes {
-        let len = rows as usize * cols as usize;
+    for (left, right, (rows, n_rows), (cols, n_cols)) in shapes {
+        let len = n_rows * n_cols;
         let mut out = part_mut(&mut grams, at, len);
         gpu.gemm(
             OP_T, OP_N, rows, cols, di, 1.0, left, di, right, di, 0.0, &mut out, rows,
@@ -326,8 +327,8 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     }
     let all = read(gpu, host, &part_mut(&mut grams, 0, at))?;
     let mut from = 0;
-    let [cc_, cu, cy, cdy, uu, uy, udy] = shapes.map(|(_, _, rows, cols)| {
-        let len = rows as usize * cols as usize;
+    let [cc_, cu, cy, cdy, uu, uy, udy] = shapes.map(|(_, _, (_, n_rows), (_, n_cols))| {
+        let len = n_rows * n_cols;
         from += len;
         &all[from - len..from]
     });

@@ -345,7 +345,7 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         blas("n_act", a)?,
     );
     let (mm, qm, aa) = (m * m, q * m, a * a);
-    let stride = qm as i64;
+    let stride = i64::from(qmi);
     let stream = gpu.stream();
 
     let (mut d, mut rest) = split_at_mut(scratch, mm);
@@ -483,7 +483,7 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             1.0,
             &mut w_aa,
             ai,
-            a as i64,
+            i64::from(ai),
             ai,
         )?;
         stream.copy_device(w_act, &w_aa)?;
@@ -746,7 +746,7 @@ pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     while q0 < q {
         let nb = width.min(q - q0);
         let (wi, wmi) = (blas("an aux batch", nb)?, blas("its n_mo rows", nb * m)?);
-        let stride = (nb * m) as i64;
+        let stride = i64::from(wmi);
         let (rows_of, packed) = (
             Block::of(&whole, &[0, 0, q0], &[m, m, nb]),
             Block::whole(&[m, m, nb]),
@@ -863,7 +863,7 @@ pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 1.0,
                 &mut w_aa,
                 ai,
-                a as i64,
+                i64::from(ai),
                 ai,
             )?;
         }

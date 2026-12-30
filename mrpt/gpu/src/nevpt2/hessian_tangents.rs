@@ -134,7 +134,7 @@ use fb_core_gpu::turn_read;
 use super::adjoint::{Field, Functional, read};
 use super::tangent::{builders_tangent, qd_builders_tangent, qd_outputs_len};
 use super::zc::{GAP_FLOOR, ZERO_SOURCE};
-use fb_core_gpu::device::{OP_N, OP_T};
+use fb_core_gpu::device::{OP_N, OP_T, blas_extent};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::root_rotation::{GAP_FLOOR as ROOT_GAP_FLOOR, MAX_ROTATION};
@@ -858,7 +858,7 @@ pub fn qd_tangents_scratch(
 /// `rot`.
 fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
-    (n, n_det): (usize, i32),
+    (n, n_det): (usize, usize),
     theta: &[f64],
     vectors: &impl DeviceSlice<f64>,
     (rot, c_dot): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
@@ -882,7 +882,8 @@ fn rotate<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     *host = Some(turn_read!(
         gpu.stream().upload(&mut part_mut(rot, 0, k * n2), end)?
     )?);
-    let (ni, len) = (n as i32, n_det as usize * n);
+    let (ni, len) = (blas_extent("nevpt2 QD tangents: the roots", n)?, n_det * n);
+    let n_det = blas_extent("nevpt2 QD tangents: n_det", n_det)?;
     for j in 0..k {
         gpu.gemm(
             OP_N,
@@ -1039,7 +1040,6 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
              determinants, are past the BLAS's 32-bit extents"
         )));
     };
-    let n_det32 = n_det as i32;
     let pairs = Pairs::new(m, f.counts.core, f.counts.act)?;
     let len = qd_outputs_len(f, n);
     let point = (&h_mo, &b_mo);
@@ -1080,7 +1080,7 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         .collect();
     rotate(
         gpu,
-        (n, n_det32),
+        (n, n_det),
         &solved,
         vectors,
         (&mut rot, &mut *c_dot),
@@ -1182,7 +1182,7 @@ pub fn qd_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         .collect();
     rotate(
         gpu,
-        (n, n_det32),
+        (n, n_det),
         &equal,
         vectors,
         (&mut rot, &mut *c_dot),
