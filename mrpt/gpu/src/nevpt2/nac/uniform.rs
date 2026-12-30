@@ -19,21 +19,50 @@
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, part, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, split_at_mut,
 };
 
 use super::super::adjoint::read;
 use super::super::pc;
 use super::super::sc::EnergyInputs;
-use super::pc_density::{pc_scratch, pc_shape, s1_of};
+use super::pc_density::{Tenants, pc_scratch, pc_shape, s1_of};
 #[cfg(doc)]
 use super::sc_density::sc_pt2_transition_density;
 use super::{Blocks, CLASSES, check, has, parts, rho, rho_len};
-use crate::class::Batch;
+use crate::class::{Batch, Class};
 use crate::integrals::{BlockSource, Counts};
+
+/// The name the entry's refusals carry.
+const WHO: &str = "nevpt2::uniform_pt2_transition_density";
+
+/// The walks' kets in h's eigenframe.
+struct Kets {
+    /// How many states there are.
+    ns: usize,
+    /// a′ = Vᵀ a, row-major: ket k's weight of state N at `k ns + N`.
+    a: Vec<f64>,
+    /// Which kets have a weight that is not zero.
+    live: Vec<bool>,
+}
+
+/// What every class's uniform walk reads.
+struct Solve<'a, 'e, B> {
+    /// The orbital counts.
+    counts: &'a Counts,
+    /// The MO blocks on gpu0.
+    blocks: &'a B,
+    /// Every ordered pair's entry.
+    given: &'a [&'a EnergyInputs<'e>],
+    /// The model-space Hamiltonian.
+    h: &'a [f64],
+    /// The slabs a batch.
+    batch: Batch,
+    /// The floor a walk drops a perturber under.
+    floor: f64,
+}
 
 /// Writes the transition density D^PT2 at T `t` over the uniform
 /// PC-QD-NEVPT2's first-order wave functions (the module's "Uniform") into
@@ -103,14 +132,9 @@ use crate::integrals::{BlockSource, Counts};
 #[debug_requires(le!(0.0, floor), "the floor is not negative")]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "the blocks, the pairs, h, T, the batch and floor, the four tenants and the result"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
-#[expect(
-    clippy::float_cmp,
-    reason = "an h that is not symmetric to the bit is refused"
-)]
 pub fn uniform_pt2_transition_density<H, I>(
     gpu: &GpuResources,
     counts: &Counts,
@@ -130,7 +154,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let who = "nevpt2::uniform_pt2_transition_density";
+    let who = WHO;
     let (ns, a, _, first) = check(who, pairs, pairs.len().isqrt(), t)?;
     let given: Vec<&EnergyInputs<'_>> = pairs.iter().flatten().collect();
     if given.len() != ns * ns {
@@ -140,6 +164,50 @@ where
             ns * ns
         )));
     }
+    model_hamiltonian(h, ns)?;
+    let (need, pinned) = pc_scratch(counts)?;
+    let host_len = host.as_ref().map_or(0, H::len);
+    if scratch.len() < need || host_len < pinned {
+        return Err(Error::config(format!(
+            "{who}: its scratch is {} doubles and its host end {host_len}, under the {need} and \
+             {pinned} it takes beside its walks",
+            scratch.len()
+        )));
+    }
+    let kets = eigenframe_kets(h, &a, ns);
+    let mut tenants = Tenants {
+        host,
+        host_info,
+        scratch,
+        info,
+    };
+    let s1s = off_root_s1s(gpu, counts, pairs, &kets, first.delta, &mut tenants)?;
+    let solve = Solve {
+        counts,
+        blocks,
+        given: &given,
+        h,
+        batch,
+        floor,
+    };
+    let mut d = Blocks::new(counts);
+    for (b, (class, s1)) in CLASSES.into_iter().zip(&s1s).enumerate() {
+        if !has(class, counts) {
+            continue;
+        }
+        class_rows(gpu, class, &solve, &kets, s1, &mut tenants, &mut d.0[b])?;
+    }
+    d.assemble(gpu, counts, tenants.host, out)
+}
+
+/// Refuses an h that is not `ns × ns`, not finite or not symmetric,
+/// `InvalidConfig`.
+#[expect(
+    clippy::float_cmp,
+    reason = "an h that is not symmetric to the bit is refused"
+)]
+fn model_hamiltonian(h: &[f64], ns: usize) -> Status {
+    let who = WHO;
     if h.len() != ns * ns || h.iter().any(|x| !x.is_finite()) {
         return Err(Error::config(format!(
             "{who}: h is {} finite numbers, a matrix over the {ns} states",
@@ -156,16 +224,12 @@ where
             h[j * ns + i]
         )));
     }
-    let n = counts.act;
-    let (need, pinned) = pc_scratch(counts)?;
-    let host_len = host.as_ref().map_or(0, H::len);
-    if scratch.len() < need || host_len < pinned {
-        return Err(Error::config(format!(
-            "{who}: its scratch is {} doubles and its host end {host_len}, under the {need} and \
-             {pinned} it takes beside its walks",
-            scratch.len()
-        )));
-    }
+    Ok(())
+}
+
+/// The kets of the walks over `a = ½ (T − Tᵀ)`, row-major: a′ = Vᵀ a in
+/// `h`'s eigenframe, and which of them are live.
+fn eigenframe_kets(h: &[f64], a: &[f64], ns: usize) -> Kets {
     // a′ = Vᵀ a in h's eigenframe, the walk's kets', row-major.
     let (_, _, v) = pc::frame(h, ns);
     let a: Vec<f64> = (0..ns * ns)
@@ -177,6 +241,26 @@ where
     let live: Vec<bool> = (0..ns)
         .map(|k| a[k * ns..(k + 1) * ns].iter().any(|&w| w != 0.0))
         .collect();
+    Kets { ns, a, live }
+}
+
+/// Returns each class's S₁(ρ^(k,M′)) at `[k ns + M′]`, built on gpu0 and
+/// read back before the walks take the scratch; empty for a dead k.
+#[track_caller]
+fn off_root_s1s<H, I, S, F>(
+    gpu: &GpuResources,
+    counts: &Counts,
+    pairs: &[Option<EnergyInputs<'_>>],
+    kets: &Kets,
+    delta: Part<'_, f64>,
+    tenants: &mut Tenants<'_, H, I, S, F>,
+) -> Result<[Vec<Vec<f64>>; 3]>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    S: DeviceSliceMut<f64>,
+{
+    let Kets { ns, a, live } = kets;
+    let (ns, n) = (*ns, counts.act);
     // Each class's S₁(ρ^(k,M′)) at [k ns + M′], read back before the walks
     // take the scratch; empty for a dead k.
     let mut s1s: [Vec<Vec<f64>>; 3] = CLASSES.map(|_| (0..ns * ns).map(|_| Vec::new()).collect());
@@ -184,77 +268,86 @@ where
         if !live[k] {
             continue;
         }
-        let (mut one, mut region) = split_at_mut(scratch, rho_len(n));
+        let (mut one, mut region) = split_at_mut(tenants.scratch, rho_len(n));
         let row = mp * ns..(mp + 1) * ns;
         let weights = &a[k * ns..(k + 1) * ns];
-        rho(
-            gpu,
-            n,
-            (weights, &pairs[row]),
-            first.delta,
-            &mut one,
-            &mut region,
-        )?;
+        rho(gpu, n, (weights, &pairs[row]), delta, &mut one, &mut region)?;
         let rho_k = parts(&one, 0, n);
         for (b, class) in CLASSES.into_iter().enumerate() {
             if has(class, counts) {
                 let (dd, n1, _) = pc_shape(class, counts);
                 s1_of(gpu, class, counts, rho_k, &mut region)?;
-                s1s[b][k * ns + mp] = read(gpu, host, &part(&region, 0, dd * n1))?;
+                s1s[b][k * ns + mp] = read(gpu, tenants.host, &part(&region, 0, dd * n1))?;
             }
         }
     }
-    let mut d = Blocks::new(counts);
-    for (b, (class, s1)) in CLASSES.into_iter().zip(&s1s).enumerate() {
-        if !has(class, counts) {
-            continue;
+    Ok(s1s)
+}
+
+/// One class's uniform walk, each amplitude added into the rows `acc` of
+/// its block of D as the walk forms it, over the class's `s1`
+/// ([`off_root_s1s`]'s).
+#[track_caller]
+fn class_rows<H, I>(
+    gpu: &GpuResources,
+    class: Class,
+    solve: &Solve<'_, '_, impl BlockSource>,
+    kets: &Kets,
+    s1: &[Vec<f64>],
+    tenants: &mut Tenants<'_, H, I, impl DeviceSliceMut<f64>, impl DeviceSliceMut<i32>>,
+    acc: &mut [f64],
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let who = WHO;
+    let Kets { ns, live, .. } = kets;
+    let ns = *ns;
+    let (dd, n1, _) = pc_shape(class, solve.counts);
+    // W^k = Σ_M′ S₁(ρ^(k,M′))ᵀ U_M′, row-major n1 × m, formed at ket
+    // k's first amplitude, U column-major (ns dd) × m.
+    let mut w: Vec<Vec<f64>> = (0..ns).map(|_| Vec::new()).collect();
+    let mut each = |u: &[f64], k: usize, t: usize, l: usize, g: f64| {
+        if !live[k] {
+            return;
         }
-        let (dd, n1, _) = pc_shape(class, counts);
-        let acc = &mut d.0[b];
-        // W^k = Σ_M′ S₁(ρ^(k,M′))ᵀ U_M′, row-major n1 × m, formed at ket
-        // k's first amplitude, U column-major (ns dd) × m.
-        let mut w: Vec<Vec<f64>> = (0..ns).map(|_| Vec::new()).collect();
-        let mut each = |u: &[f64], k: usize, t: usize, l: usize, g: f64| {
-            if !live[k] {
-                return;
-            }
-            let dim = ns * dd;
-            let kept = u.len() / dim;
-            if w[k].is_empty() {
-                w[k] = (0..n1 * kept)
-                    .map(|at| {
-                        let (y, l) = (at / kept, at % kept);
-                        (0..ns)
-                            .map(|mp| {
-                                let s1 = &s1[k * ns + mp];
-                                (0..dd)
-                                    .map(|mu| s1[mu * n1 + y] * u[mp * dd + mu + dim * l])
-                                    .sum::<f64>()
-                            })
-                            .sum()
-                    })
-                    .collect();
-            }
-            for y in 0..n1 {
-                acc[t * n1 + y] -= g * w[k][y * kept + l];
-            }
-        };
-        pc::uniform_class_each(
-            gpu,
-            class,
-            counts,
-            blocks,
-            &given,
-            (h, false),
-            batch,
-            floor,
-            host,
-            host_info,
-            scratch,
-            info,
-            Some(&mut each),
-        )
-        .map_err(|e| e.with_context(format!("{who}: {class:?}")))?;
-    }
-    d.assemble(gpu, counts, host, out)
+        let dim = ns * dd;
+        let kept = u.len() / dim;
+        if w[k].is_empty() {
+            w[k] = (0..n1 * kept)
+                .map(|at| {
+                    let (y, l) = (at / kept, at % kept);
+                    (0..ns)
+                        .map(|mp| {
+                            let s1 = &s1[k * ns + mp];
+                            (0..dd)
+                                .map(|mu| s1[mu * n1 + y] * u[mp * dd + mu + dim * l])
+                                .sum::<f64>()
+                        })
+                        .sum()
+                })
+                .collect();
+        }
+        for y in 0..n1 {
+            acc[t * n1 + y] -= g * w[k][y * kept + l];
+        }
+    };
+    pc::uniform_class_each(
+        gpu,
+        class,
+        solve.counts,
+        solve.blocks,
+        solve.given,
+        (solve.h, false),
+        solve.batch,
+        solve.floor,
+        tenants.host,
+        tenants.host_info,
+        tenants.scratch,
+        tenants.info,
+        Some(&mut each),
+    )
+    .map_err(|e| e.with_context(format!("{who}: {class:?}")))?;
+    Ok(())
 }
