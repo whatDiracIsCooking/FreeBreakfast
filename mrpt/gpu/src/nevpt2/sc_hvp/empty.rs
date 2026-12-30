@@ -7,7 +7,7 @@ use std::ops::{Deref, DerefMut};
 
 use contracts::debug_requires;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, split_at_mut};
 
 use super::{LINE, line_step, rungs, rungs_into};
@@ -246,42 +246,41 @@ pub(in crate::nevpt2) fn population_scale(lines: &[(Class, Line)], n: &[Vec<f64>
         .fold(largest_norm(lines) / (s * s), |m, x| m.max(x.abs()))
 }
 
+/// A direction's second tables of N and H over the finished classes'
+/// `lines`, a row a line, and its population scale
+/// ([`EmptyReport::scale`]). The lines' rows are `L`'s and the tables'
+/// `R`'s.
+pub(in crate::nevpt2) struct Seconds<'t, L = Vec<f64>, R = Vec<f64>> {
+    pub(in crate::nevpt2) lines: &'t [(Class, Line<L>)],
+    pub(in crate::nevpt2) n: &'t [R],
+    pub(in crate::nevpt2) h: &'t [R],
+    pub(in crate::nevpt2) scale: f64,
+}
+
 /// The empty perturbers of the finished classes' `lines` along `direction`
 /// (the module's "Empty perturbers"): the population, each partner's
 /// score and refusal, then the ray's limit's six shifted passes of each
-/// class with a populated one, onto `bars` and Λ.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the walk's point, its direction and partners, and the reverse's"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the population, the partners' scores and the ray's limit, in the order they gate"
-)]
+/// class with a populated one, onto `pass`'s bars and Λ. `pass` is the
+/// walk's at any class: its class is left the last line's with a populated
+/// perturber.
 #[expect(
     clippy::disallowed_macros,
-    reason = "the tables and the multipliers, a double a perturber, as the reverse's own finish"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "the direction and its partners, as the walk takes them"
+    reason = "a defect a partner, as the reverse's own finish"
 )]
 #[track_caller]
-pub(super) fn empties<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
-    gpu: &GpuResources,
-    counts: &Counts,
-    point: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
-    (direction, partners): (
-        (&MoBlocks<D>, &EnergyInputs<'_>),
-        &[(&MoBlocks<D>, &EnergyInputs<'_>)],
-    ),
-    batch: Batch,
+pub(super) fn empties<D, B, L, H>(
+    pass: &mut Pass<'_, '_, '_, B, L, H>,
+    direction: &Along<'_, '_, D>,
+    partners: &[(&MoBlocks<D>, &EnergyInputs<'_>)],
     lines: &[(Class, Line)],
-    bars: &mut EnergyBars<'_>,
-    (lambda, frozen): (&mut impl DeviceSliceMut<f64>, usize),
-    host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<EmptyReport> {
+) -> Result<EmptyReport>
+where
+    D: DeviceSlice<f64>,
+    B: DeviceSlice<f64>,
+    L: DeviceSliceMut<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
     let mut report = EmptyReport {
         defects: vec![0.0; partners.len()],
         ..EmptyReport::default()
@@ -297,6 +296,31 @@ pub(super) fn empties<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Targe
     }
     let (n_u, h_u): (Vec<Vec<f64>>, Vec<Vec<f64>>) = lines.iter().map(|(_, l)| l.second()).unzip();
     report.scale = population_scale(lines, &n_u, s_u);
+    let of = Seconds {
+        lines,
+        n: &n_u,
+        h: &h_u,
+        scale: report.scale,
+    };
+    let mut eta = populated_etas(&of, &mut report);
+    if report.population == 0.0 {
+        return Ok(report);
+    }
+    let defects = &mut report.defects;
+    partners_scored(pass, direction, partners, &of, &mut eta, defects, scratch)?;
+    rays_limit(pass, direction, lines, &eta, s_u, scratch)?;
+    Ok(report)
+}
+
+/// η's sum and count on each perturber of `of`'s lines the direction
+/// populates, its own H^uu / N^uu and 1, zeros elsewhere; `report` takes
+/// each one's index and the largest population.
+#[expect(
+    clippy::disallowed_macros,
+    reason = "a sum and a count a perturber, as the reverse's own finish"
+)]
+fn populated_etas(of: &Seconds<'_>, report: &mut EmptyReport) -> Vec<Vec<(f64, f64)>> {
+    let (lines, n_u, h_u) = (of.lines, of.n, of.h);
     let populated = |k: usize, t: usize, n: &[Vec<f64>], scale: f64| {
         lines[k].1.guarded(t) && n[k][t] > POPULATED * scale
     };
@@ -309,41 +333,51 @@ pub(super) fn empties<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Targe
     for (k, (class, l)) in lines.iter().enumerate() {
         let at = Class::ALL.iter().position(|c| c == class).unwrap_or(0);
         for t in 0..l.base.norm.len() {
-            if populated(k, t, &n_u, report.scale) {
+            if populated(k, t, n_u, report.scale) {
                 report.populated[at].push(t);
                 report.population = report.population.max(n_u[k][t]);
                 eta[k][t] = (h_u[k][t] / n_u[k][t], 1.0);
             }
         }
     }
-    if report.population == 0.0 {
-        return Ok(report);
-    }
+    eta
+}
 
-    // Each partner's score on the perturbers both populate; the mean η
-    // over u and every partner that populates it.
+/// Each of `partners`' score against `direction` on the perturbers both
+/// populate, its largest weighted defect into its entry of `defects` and
+/// its η_v added onto `eta`'s sum and count: the mean η over u and every
+/// partner that populates the perturber.
+///
+/// # Errors
+/// `Numerical` naming every partner, class, perturber and ρ_τ whose
+/// weighted defect is past [`DEFECT`]; [`partner_scores`]'.
+#[track_caller]
+fn partners_scored<D, B, L, H>(
+    pass: &mut Pass<'_, '_, '_, B, L, H>,
+    direction: &Along<'_, '_, D>,
+    partners: &[(&MoBlocks<D>, &EnergyInputs<'_>)],
+    of: &Seconds<'_>,
+    eta: &mut [Vec<(f64, f64)>],
+    defects: &mut [f64],
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    D: DeviceSlice<f64>,
+    B: DeviceSlice<f64>,
+    L: DeviceSliceMut<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
     let mut refused = Vec::new();
-    for (j, &v) in partners.iter().enumerate() {
-        let Some(scores) = partner_scores(
-            gpu,
-            counts,
-            point,
-            (direction, v),
-            batch,
-            (lines, &n_u, &h_u, report.scale),
-            bars,
-            (&mut *lambda, frozen),
-            host,
-            scratch,
-        )?
-        else {
+    for (j, &(blocks, inputs)) in partners.iter().enumerate() {
+        let v = Along { blocks, inputs };
+        let Some(scores) = partner_scores(pass, direction, &v, of, scratch)? else {
             continue;
         };
-        for (((class, _), eta), scores) in lines.iter().zip(&mut eta).zip(&scores) {
+        for (((class, _), eta), scores) in of.lines.iter().zip(&mut *eta).zip(&scores) {
             for (t, (e, score)) in eta.iter_mut().zip(scores).enumerate() {
                 let Some(score) = score else { continue };
                 let (rho, weighted) = (score.rho, score.weighted);
-                report.defects[j] = report.defects[j].max(weighted);
+                defects[j] = defects[j].max(weighted);
                 if weighted > DEFECT {
                     refused.push(format!(
                         "partner {j}, {class:?} perturber {t}: rho_tau {rho:.3e}, weighted \
@@ -364,9 +398,32 @@ pub(super) fn empties<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Targe
             refused.join("; ")
         )));
     }
+    Ok(())
+}
 
-    // The ray's limit: P̄ = 2T̄ + ΔT̄², Q̄ = T̄², T̄ = −1 / (Δ + η), at
-    // fixed multipliers along u.
+/// The ray's limit of each of `lines`' classes with a populated perturber,
+/// by `eta`'s sums and counts: P̄ = 2T̄ + ΔT̄², Q̄ = T̄², T̄ = −1 / (Δ + η),
+/// at fixed multipliers along `direction` at the step `s_u`. It sets
+/// `pass`'s class to each such line's in turn.
+#[expect(
+    clippy::disallowed_macros,
+    reason = "the multipliers, a double a perturber, as the reverse's own finish"
+)]
+#[track_caller]
+fn rays_limit<D, B, L, H>(
+    pass: &mut Pass<'_, '_, '_, B, L, H>,
+    direction: &Along<'_, '_, D>,
+    lines: &[(Class, Line)],
+    eta: &[Vec<(f64, f64)>],
+    s_u: f64,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    D: DeviceSlice<f64>,
+    B: DeviceSlice<f64>,
+    L: DeviceSliceMut<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
     for (k, (class, l)) in lines.iter().enumerate() {
         let count = l.base.norm.len();
         let (mut p, mut q) = (vec![0.0; count], vec![0.0; count]);
@@ -383,26 +440,11 @@ pub(super) fn empties<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<Targe
             any = true;
         }
         if any {
-            let mut pass = Pass {
-                gpu,
-                class: *class,
-                counts,
-                blocks: point.0,
-                inputs: point.1,
-                batch,
-                bars: &mut *bars,
-                lambda: &mut *lambda,
-                frozen,
-                host: &mut *host,
-            };
-            let along = Along {
-                blocks: direction.0,
-                inputs: direction.1,
-            };
-            rungs(&mut pass, &along, s_u, Some((&p, &q, (0.0, 0.0))), scratch)?;
+            pass.class = *class;
+            rungs(pass, direction, s_u, Some((&p, &q, (0.0, 0.0))), scratch)?;
         }
     }
-    Ok(report)
+    Ok(())
 }
 
 /// One partner's score on an empty perturber the direction and it both
@@ -417,47 +459,34 @@ pub(in crate::nevpt2) struct Score {
     pub(in crate::nevpt2) eta_v: f64,
 }
 
-/// Partner `v`'s score against `direction` over the finished classes'
-/// `lines` at `point` (the module's "Empty perturbers", Partners): its
+/// Partner `v`'s score against the direction `u` over the finished classes'
+/// lines at `pass`'s point (the module's "Empty perturbers", Partners): its
 /// second tables and (u + v)'s, by six zero-multiplier passes of each class
 /// along each, and per class and perturber its [`Score`] where both
 /// populate it, `None` elsewhere; `None` for a partner that does not move
-/// the walk's inputs. `n_u` and `h_u` are the direction's second tables and
-/// `scale` its population scale. [`partner_scores_into`] over rows of its
-/// own.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the walk's point, the pair and the direction's tables, and the reverse's"
-)]
+/// the walk's inputs. `of` is the direction's second tables and its
+/// population scale; `pass`'s class is unread. [`partner_scores_into`]
+/// over rows of its own.
 #[expect(
     clippy::disallowed_macros,
     reason = "the tables and the scores, a double a perturber, as the reverse's own finish"
 )]
-#[expect(
-    clippy::type_complexity,
-    reason = "the direction's tables and its population scale, as the walk reads them"
-)]
 #[track_caller]
-pub(in crate::nevpt2) fn partner_scores<
-    D: DeviceSlice<f64>,
-    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
->(
-    gpu: &GpuResources,
-    counts: &Counts,
-    point: (&MoBlocks<impl DeviceSlice<f64>>, &EnergyInputs<'_>),
-    pair: (
-        (&MoBlocks<D>, &EnergyInputs<'_>),
-        (&MoBlocks<D>, &EnergyInputs<'_>),
-    ),
-    batch: Batch,
-    (lines, n_u, h_u, scale): (&[(Class, Line)], &[Vec<f64>], &[Vec<f64>], f64),
-    bars: &mut EnergyBars<'_>,
-    lambda: (&mut impl DeviceSliceMut<f64>, usize),
-    host: &mut Option<H>,
+pub(in crate::nevpt2) fn partner_scores<D, B, L, H>(
+    pass: &mut Pass<'_, '_, '_, B, L, H>,
+    u: &Along<'_, '_, D>,
+    v: &Along<'_, '_, D>,
+    of: &Seconds<'_>,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<Option<Vec<Vec<Option<Score>>>>> {
+) -> Result<Option<Vec<Vec<Option<Score>>>>>
+where
+    D: DeviceSlice<f64>,
+    B: DeviceSlice<f64>,
+    L: DeviceSliceMut<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
     let row = |n: usize| vec![0.0; n];
-    let counts_of: Vec<usize> = lines.iter().map(|(_, l)| l.base.norm.len()).collect();
+    let counts_of: Vec<usize> = of.lines.iter().map(|(_, l)| l.base.norm.len()).collect();
     let mut tables: Vec<[Vec<f64>; 4]> = counts_of
         .iter()
         .map(|&c| std::array::from_fn(|_| row(c)))
@@ -475,19 +504,19 @@ pub(in crate::nevpt2) fn partner_scores<
             eta: None,
         })
         .collect();
-    let n_u: Vec<&[f64]> = n_u.iter().map(Vec::as_slice).collect();
-    let h_u: Vec<&[f64]> = h_u.iter().map(Vec::as_slice).collect();
+    let n_u: Vec<&[f64]> = of.n.iter().map(Vec::as_slice).collect();
+    let h_u: Vec<&[f64]> = of.h.iter().map(Vec::as_slice).collect();
     let moved = partner_scores_into(
-        gpu,
-        counts,
-        point,
-        pair,
-        batch,
-        (lines, &n_u, &h_u, scale),
+        pass.gpu,
+        pass.counts,
+        (pass.blocks, pass.inputs),
+        ((u.blocks, u.inputs), (v.blocks, v.inputs)),
+        pass.batch,
+        (of.lines, &n_u, &h_u, of.scale),
         (&mut tables, &mut scores, &mut rung),
-        bars,
-        lambda,
-        host,
+        pass.bars,
+        (&mut *pass.lambda, pass.frozen),
+        pass.host,
         scratch,
     )?;
     Ok(moved.then(|| {
@@ -523,17 +552,13 @@ pub(in crate::nevpt2) fn partner_scores<
 /// longest class's at least; then [`partner_scores`]'.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the walk's point, the pair and the direction's tables, the rows, and the reverse's"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the direction's tables and its population scale, and the rows, as the walk reads them"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one row a class, its tables and its scores formed in the same scratch"
-)]
 pub(in crate::nevpt2) fn partner_scores_into<
     D: DeviceSlice<f64>,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -586,20 +611,72 @@ pub(in crate::nevpt2) fn partner_scores_into<
             rung.len()
         )));
     }
-    let Some(s_u) = lines.first().map(|(_, l)| l.step) else {
+    let Some((first, s_u)) = lines.first().map(|(class, l)| (*class, l.step)) else {
         return Ok(false);
     };
-    let populated = |k: usize, t: usize, n: &[f64], scale: f64| {
-        lines[k].1.guarded(t) && n[t] > POPULATED * scale
-    };
-    // Its second tables and (u + v)'s, by zero-multiplier passes; N^uv =
-    // (N^(u+v)(u+v) − N^uu − N^vv) / 2, H^uv likewise.
     let s_v = {
         let (_, mut work) = split_at_mut(scratch, 0);
         line_step(gpu, point, v, false, host, &mut work)?
     };
     let Some(s_v) = s_v else { return Ok(false) };
     let s_uv = s_u.min(s_v) / 2.0;
+    let mut pass = Pass {
+        gpu,
+        class: first,
+        counts,
+        blocks: point.0,
+        inputs: point.1,
+        batch,
+        bars,
+        lambda,
+        frozen,
+        host,
+    };
+    let pair = [
+        Along {
+            blocks: direction.0,
+            inputs: direction.1,
+        },
+        Along {
+            blocks: v.0,
+            inputs: v.1,
+        },
+    ];
+    pair_tables(&mut pass, &pair, lines, [s_v, s_uv], tables, rung, scratch)?;
+    let of = Seconds {
+        lines,
+        n: n_u,
+        h: h_u,
+        scale,
+    };
+    pair_scores(&of, s_v, tables, scores);
+    Ok(true)
+}
+
+/// Partner v's second tables and (u + v)'s into `tables` over `pair`, (u,
+/// v), by zero-multiplier passes of each of `lines`' classes at `steps`,
+/// v's and (u + v)'s, their reads in `rung`: N^uv = (N^(u+v)(u+v) − N^uu −
+/// N^vv) / 2, H^uv likewise. `pass`'s class is unread.
+#[track_caller]
+fn pair_tables<D, P, M, H, L, B>(
+    pass: &mut Pass<'_, '_, '_, P, M, H>,
+    pair: &[Along<'_, '_, D>; 2],
+    lines: &[(Class, Line<L>)],
+    steps: [f64; 2],
+    tables: &mut [[B; 4]],
+    rung: &mut [Report<B>],
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    D: DeviceSlice<f64>,
+    P: DeviceSlice<f64>,
+    M: DeviceSliceMut<f64>,
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    L: Deref<Target = [f64]>,
+    B: DerefMut<Target = [f64]>,
+{
+    let [direction, v] = pair.each_ref().map(|a| (a.blocks, a.inputs));
+    let [s_v, s_uv] = steps;
     for ((class, l), [n_v, h_v, n_x, h_x]) in lines.iter().zip(tables.iter_mut()) {
         let count = l.base.norm.len();
         for (along, s, n, h) in [
@@ -616,23 +693,41 @@ pub(in crate::nevpt2) fn partner_scores_into<
                 })
                 .collect();
             rungs_into(
-                gpu,
+                pass.gpu,
                 *class,
-                counts,
-                point,
+                pass.counts,
+                (pass.blocks, pass.inputs),
                 along,
-                (batch, s),
+                (pass.batch, s),
                 None,
                 (&mut reads, (&mut [][..], &mut [][..])),
-                bars,
-                (&mut *lambda, frozen),
-                host,
+                pass.bars,
+                (&mut *pass.lambda, pass.frozen),
+                pass.host,
                 scratch,
             )?;
             second_into(&l.base.norm, &reads, |r| &r.norm[..], s, &mut n[..]);
             second_into(&l.base.h, &reads, |r| &r.h[..], s, &mut h[..]);
         }
     }
+    Ok(())
+}
+
+/// The pair's scores into `scores` ([`partner_scores_into`]'s) from partner
+/// v's `tables` at its step `s_v` against the direction's `of`.
+fn pair_scores<L, B>(
+    of: &Seconds<'_, L, &[f64]>,
+    s_v: f64,
+    tables: &[[B; 4]],
+    scores: &mut [[B; 5]],
+) where
+    L: Deref<Target = [f64]>,
+    B: DerefMut<Target = [f64]>,
+{
+    let (lines, n_u, h_u, scale) = (of.lines, of.n, of.h, of.scale);
+    let populated = |k: usize, t: usize, n: &[f64], scale: f64| {
+        lines[k].1.guarded(t) && n[t] > POPULATED * scale
+    };
     let n_v: Vec<&[f64]> = tables.iter().map(|t| &t[0][..]).collect();
     let scale_v = n_v
         .iter()
@@ -689,5 +784,4 @@ pub(in crate::nevpt2) fn partner_scores_into<
             eta_v_at[t] = p.hvv / p.nvv;
         }
     }
-    Ok(true)
 }
