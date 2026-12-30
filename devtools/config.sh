@@ -332,13 +332,26 @@ GPU_LOCK_DIR=${GPU_LOCK_DIR:-.sccache/gpu-locks}
 GPU_LOCK_PATH=${GPU_LOCK_PATH:-'/tmp/fj-gpu-{backend}.{index}.lock'}
 # VRAM use, in percent, at or above which a card is taken by something that
 # holds no lock -- another user's job, or a binary run by hand. A run holding
-# the card's lock waits until it drops below this, with no timeout: starting
+# the card's lock waits until it drops below this, or the card has sat idle
+# (GPU_WAIT_REPORT_SECONDS below): starting
 # into memory that is not there only trades a wait for an abort. Compute load
 # alone never makes a run wait; a foreign job that uses little memory slows it
 # down but cannot crash it. 20 leaves this tree's worst case room on the 3080
-# (an idle card reads about 8%); raise it on a card with more memory.
+# (an idle card reads about 8%). It is a share of the card, so on a card with
+# more memory, whose idle reading can sit at or above 20 with no process on
+# it, set it above that reading (docs/testing.md, "Reading a gate's run").
 GPU_FOREIGN_VRAM_PCT=${GPU_FOREIGN_VRAM_PCT:-20}
 GPU_POLL_SECONDS=${GPU_POLL_SECONDS:-5}
+# A run waiting for a card prints its line again this often (whole seconds),
+# with the card's reading, so a stall shows in the log. It is also how long a
+# card must sit idle before the wait above gives way: one whole interval in
+# which the VRAM reading moved by at most a point and every reading of
+# compute utilization was under GPU_IDLE_UTIL_PCT is a card with no job on
+# it, whose reading is its own and will never drop. Both are relative to the
+# card, not to its size: a minute is far longer than a job's pause between
+# kernels, and 5% is above an idle card's display load and far below a job's.
+GPU_WAIT_REPORT_SECONDS=${GPU_WAIT_REPORT_SECONDS:-60}
+GPU_IDLE_UTIL_PCT=${GPU_IDLE_UTIL_PCT:-5}
 # Readings averaged into one load figure (0.3s apart); one is too noisy. Load
 # only ranks the cards for `auto`.
 GPU_LOAD_SAMPLES=${GPU_LOAD_SAMPLES:-4}

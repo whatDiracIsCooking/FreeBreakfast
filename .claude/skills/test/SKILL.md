@@ -86,10 +86,14 @@ the single-backend `cuda`/`hip` containers `auto` is just that backend. Tier
 `build-hip`), and its tests then hold the WHOLE card (the `GPU_LOCK_DIR`
 locks `with_gpu_card` in lib.sh takes; `test.py` takes the same files with
 `fcntl.flock`): **one run per card**, because two runs sharing the 10 GB 3080
-ran it out of memory and bought no speed. It waits, printing why, while
+ran it out of memory and bought no speed. It waits, printing why and how many runs are ahead (the
+waiters take the card in the order they asked), while
 another run holds the card, and then while the card's VRAM is at or above
 `GPU_FOREIGN_VRAM_PCT` (20%) -- memory held by something that takes no lock,
-such as a binary run by hand. That second wait has no timeout. Compute load
+such as a binary run by hand. That second wait ends when the reading drops or
+the card has sat idle for a minute; on a card whose idle reading is over 20%,
+set `GPU_FOREIGN_VRAM_PCT` above it (`docs/testing.md`, "Reading a gate's
+run"). Build a hand run with `--no-run` before taking the card. Compute load
 never makes a run wait. The two cards never block each other.
 
 **Report the preset the run resolved to**, not `auto` — the

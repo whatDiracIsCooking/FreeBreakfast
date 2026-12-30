@@ -1582,11 +1582,11 @@ def test_a_command_past_the_weeks_deadline_is_killed_and_the_week_named(
 def _held_card() -> object:
     """A Card another run holds for good, made without lib.sh."""
     card = gates.Card.__new__(gates.Card)
-    card.backend = "cuda"
+    card.backend, card.files = "cuda", []
     card.cfg = {"GPU_POLL_SECONDS": "0.05", "GPU_FOREIGN_VRAM_PCT": "50"}
+    card.cfg |= {"GPU_WAIT_REPORT_SECONDS": "60", "GPU_IDLE_UTIL_PCT": "5"}
     card.dir = card.shared = Path("/nowhere")
-    card.files = []
-    card._take = lambda: False
+    card._take, card.reading = (lambda: False), (lambda: ("?", "?"))
     return card
 
 

@@ -283,7 +283,7 @@ def test_nightly_waits_on_a_held_card(tmp_path: Path) -> None:
         time.sleep(0.02)
     start = time.monotonic()
     card = gates.Card("cuda", cfg)
-    card.vram = lambda: "?"
+    card.reading = lambda: ("?", "?")
     with card:
         assert done.exists(), "entered while the holder held the card"
     holder.wait()
