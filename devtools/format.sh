@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The formatters: clang-format over the kernel sources, ruff format over Python.
+# The formatters: clang-format over the kernel sources, ruff format over
+# Python, and rustfmt over the workspace.
 #
 #   devtools/format.sh                 rewrite every tracked file in place
 #   devtools/format.sh --check         report, rewrite nothing, exit 1 on drift
@@ -29,6 +30,15 @@
 # on the host and /opt/venv/bin in the image, and only the second is on PATH.
 # An image built before the wheel was locked falls back to the apt
 # clang-format-23 on PATH -- `devcontainer.sh rebuild` to get the pinned one.
+#
+# Rust is rewritten here and checked elsewhere: `cargo +<pin> fmt --all` runs
+# when the files (every tracked one by default) hold a workspace `.rs`, over
+# the whole workspace, cargo formatting crates and not files. <pin> is the
+# pinned nightly toolchain, docker/Dockerfile.base's ARG RUST_NIGHTLY, since
+# rustfmt.toml's import options are unstable and a stable rustfmt skips them.
+# --check leaves Rust to `devtools/test.py cargo-lint` (--fmt-only: the commit
+# hook's), which runs the same command with --check on the same pin, so the
+# check has one home (tests/pytest/test_test_py.py holds the two to one pin).
 #
 # cmake-format is deliberately not here: cmake-lint (devtools/cmake-lint.sh)
 # covers CMake, and cmakelang's formatter is unmaintained. deps/ is never
@@ -88,6 +98,7 @@ fi
 
 cpp=()
 py=()
+rust=0
 for f in "${files[@]}"; do
   [ -f "$f" ] || continue # a staged deletion
   case "$f" in deps/*) continue ;; esac
@@ -95,6 +106,9 @@ for f in "${files[@]}"; do
     cpp+=("$f")
   elif [[ "$f" =~ $PY_RE ]]; then
     py+=("$f")
+  elif [[ "$f" == *.rs ]]; then
+    # Cargo.toml's `exclude`: no member lives under these.
+    case "$f" in experimental/* | vendor/* | .claude/*) ;; *) rust=1 ;; esac
   fi
 done
 
@@ -155,6 +169,22 @@ if [ "${#py[@]}" -gt 0 ]; then
     "$RUFF" format --force-exclude --check "${py[@]}" || status=1
   else
     "$RUFF" format --force-exclude "${py[@]}"
+  fi
+fi
+
+if [ "$rust" = 1 ] && [ "$check" != 1 ]; then
+  RUST_PIN=$(sed -n 's/^ARG RUST_NIGHTLY=//p' docker/Dockerfile.base)
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "format: cargo not found -- Rust left as it is (the toolchain is the container's)" >&2
+  elif [ -z "$RUST_PIN" ]; then
+    echo "format: docker/Dockerfile.base names no ARG RUST_NIGHTLY" >&2
+    exit 1
+  elif ! cargo "+$RUST_PIN" fmt --version >/dev/null 2>&1; then
+    echo "format: rustfmt is not installed for the pinned toolchain $RUST_PIN: run" >&2
+    echo "        rustup toolchain install $RUST_PIN --profile minimal --component rustfmt" >&2
+    exit 1
+  else
+    cargo "+$RUST_PIN" fmt --all
   fi
 fi
 

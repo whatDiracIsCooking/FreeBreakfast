@@ -114,8 +114,10 @@ ARG NINJA_VERSION=1.13.1
 ARG SCCACHE_VERSION=0.18.0
 # Pinned like the C++ toolchain, so a rebuild cannot float to a new compiler.
 ARG RUST_VERSION=1.99.1
-# The pinned nightly toolchain: Miri and -Zsanitizer=address, the two things
-# stable cannot do (docker/README.md "Rust"). Never the default, never a gate's.
+# The pinned nightly toolchain: Miri, -Zsanitizer=address and rustfmt's
+# unstable import options, the three things stable cannot do (docker/README.md
+# "Rust"). Never the default; the format check is the one gate on it, and
+# devtools/test.py, devtools/format.sh and CI's `lint` read this line.
 # A date is moved on purpose, and only to one that ships every component below.
 ARG RUST_NIGHTLY=nightly-2026-12-01
 # The coverage and mutation tools, on the stable toolchain.
@@ -143,7 +145,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     echo 'Binary::apt::APT::Keep-Downloaded-Packages "true";' > /etc/apt/apt.conf.d/keep-cache && \
     apt-get update && apt-get install -y --no-install-recommends \
       bash build-essential ca-certificates curl git gnupg jq less \
-      lcov patch pkg-config shellcheck software-properties-common ssh tree \
+      lcov patch pkg-config software-properties-common ssh tree \
       unzip valgrind vim-tiny wget zlib1g-dev \
       texlive-latex-base texlive-latex-recommended texlive-latex-extra \
       texlive-fonts-recommended texlive-science lmodern \
@@ -341,7 +343,8 @@ RUN cd /tmp && ./cmake-installer.sh --skip-license --prefix=/usr/local && rm cma
 # and the gates': it also carries llvm-tools, cargo-llvm-cov and cargo-mutants,
 # so coverage and mutants measure the compiler that builds the release. The
 # pinned nightly toolchain carries miri and rust-src, for the weekly run's Miri
-# and Rust-side ASan legs; it is reached only by `cargo +$FB_RUST_NIGHTLY`.
+# and Rust-side ASan legs, and rustfmt, for the format check (rustfmt.toml's
+# import options are unstable); it is reached only by `cargo +<toolchain>`.
 FROM base-system AS rust
 
 ARG RUST_VERSION
@@ -371,11 +374,12 @@ RUN set -e; \
     "${CARGO_HOME}/bin/cargo" --version
 
 # rustup refuses a toolchain missing a named component, so a date without miri
-# fails here, at build, and not at the weekly run.
+# or rustfmt fails here, at build, and not at the weekly run or a commit.
 RUN "${CARGO_HOME}/bin/rustup" toolchain install "${RUST_NIGHTLY}" \
-      --profile minimal --component miri,rust-src && \
+      --profile minimal --component miri,rust-src,rustfmt && \
     "${CARGO_HOME}/bin/rustup" default | grep -q "^${RUST_VERSION}" && \
-    "${CARGO_HOME}/bin/cargo" "+${RUST_NIGHTLY}" miri --version
+    "${CARGO_HOME}/bin/cargo" "+${RUST_NIGHTLY}" miri --version && \
+    "${CARGO_HOME}/bin/cargo" "+${RUST_NIGHTLY}" fmt --version
 
 # Miri's sysroot, built here rather than at first use: cargo-miri builds it
 # into ~/.cache/miri by default, the writable layer a rebuild wipes -- the
