@@ -40,11 +40,6 @@
 //! changes a bit of a stamp.
 
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "style milestone: casts not yet converted"
-)]
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -91,7 +86,12 @@ fn jobs_for(spec: &str) -> Result<(String, Vec<Job>)> {
         let element_z = element_z
             .ok_or_else(|| Error::config(format!("{}: no element has Z={z}", stamp.name())))?;
         let shells: Vec<Shell> = element.iter().map(|shell| shell.place(ORIGIN)).collect();
-        let count = shells.len() as u32;
+        let count = u32::try_from(shells.len()).map_err(|_| {
+            Error::config(format!(
+                "{}: Z={z} has more shells than a u32 counts",
+                stamp.name()
+            ))
+        })?;
         jobs.push(Job {
             basis: stamp.name().to_string(),
             atom: [Atom {
@@ -252,7 +252,7 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!("error: {error}");
             // The codes are 1 to 8.
-            ExitCode::from(error.kind.exit_code() as u8)
+            ExitCode::from(u8::try_from(error.kind.exit_code()).unwrap_or(1))
         }
     }
 }
