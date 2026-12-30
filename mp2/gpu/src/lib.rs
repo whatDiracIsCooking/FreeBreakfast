@@ -117,7 +117,7 @@ mod relaxation;
 mod response_phase;
 
 pub use bindings::*;
-pub use density_phase::DensityPhase;
+pub use density_phase::{DensityPhase, Pinned};
 pub use df_gradient::DfGradient;
 use fb_kernel_abi::Backend;
 pub use lagrangian::Lagrangian;

@@ -20,7 +20,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{ForkStream, GpuResources, part};
 use fb_core_gpu::flow::fan_out;
 use fb_core_gpu::testing::{download, ledger, upload};
-use fb_mp2::{DensityPhase, PairPhase, Sources, sum};
+use fb_mp2::{DensityPhase, PairPhase, Pinned, Share, Sources, sum};
 
 /// 480 auxiliary functions, 7 active occupied orbitals and 130 virtuals:
 /// an odd occupied count, so a block of two leaves a ragged last block; a
@@ -224,19 +224,20 @@ fn dealt(
             landing,
             mut blocks,
         )| {
-            let home = phase.run_share(
-                (k, n),
-                held,
+            let share = Share {
+                k,
+                n_gpus: n,
+                gpu: held,
                 ring,
-                staging,
-                landing,
+            };
+            let from = Sources {
                 b_ia,
-                d_occ,
-                d_vir,
-                &mut scratch,
-                &mut pairs,
-                &mut blocks,
-            )?;
+                eps_occ: part(d_occ, 0, o),
+                eps_vir: part(d_vir, 0, v),
+            };
+            let pinned = Pinned { staging, landing };
+            let home =
+                phase.run_share(share, pinned, &from, &mut scratch, &mut pairs, &mut blocks)?;
             drop(home);
             let read = download(budget, k, held.stream(), &pairs)?;
             // The scratch is freed after the stream's last work on it.

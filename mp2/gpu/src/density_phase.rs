@@ -16,7 +16,16 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::scope;
 
-use crate::{BlockPair, amplitudes, density_factors, pair_energies};
+use crate::{BlockPair, Share, Sources, amplitudes, density_factors, pair_energies};
+
+/// The two pinned buffers a share runs through and hands back.
+#[derive(Debug)]
+pub struct Pinned<H> {
+    /// What goes up is copied through it.
+    pub staging: H,
+    /// What comes down lands in it.
+    pub landing: H,
+}
 
 /// The density phase of a closed-shell DF-MP2 gradient on one GPU, cut
 /// from the device bytes its caller grants.
@@ -335,15 +344,15 @@ impl DensityPhase {
         dealt
     }
 
-    /// Enqueue one GPU's share of the phase on `gpu`'s stream and bring
-    /// its results down: `share` is `(k, n)`, GPU `k` of the `n` the phase
+    /// Enqueue one GPU's share of the phase on its GPU's stream and bring
+    /// its results down: `share` is GPU `k` of the `n` the phase
     /// is dealt over, its blocks I those `p ≡ k (mod n)`, and `blocks`
     /// their host ends in order, as [`deal`](DensityPhase::deal) cut
     /// them. For each, the row's gemms and its launches, then Γ_I into
     /// the block's first slice and its shares of P_ij and P_ab into the
     /// second, `n_occ × n_occ` then `n_vir × n_vir`, both column-major. A
     /// share with no block does nothing. One GPU's run is the share
-    /// `(0, 1)`.
+    /// 0 of 1.
     ///
     /// The pair energies of every `i ≥ j` with i in the share's blocks go
     /// into `pairs` on the device, `n_occ × n_occ × 2`: `e_os(i, j)` at
@@ -354,24 +363,24 @@ impl DensityPhase {
     /// downloads each GPU's, [`gather`](DensityPhase::gather)s them and
     /// [`sum`](crate::sum)s the result.
     ///
-    /// Every argument but `b_ia` is this GPU's own. The shares are
+    /// Every argument but `from.b_ia` is this GPU's own. The shares are
     /// independent, so one may be enqueued beside another, each from its
     /// GPU's thread.
     ///
-    /// `b_ia` is `n_aux × n_occ × n_vir`, each occupied orbital's
+    /// `from.b_ia` is `n_aux × n_occ × n_vir`, each occupied orbital's
     /// `n_aux × n_vir` matrix contiguous: `B_Q,ia` at
-    /// `Q + n_aux (a + n_vir i)`. `eps_occ` and `eps_vir` are the active
-    /// orbitals' energies on the device. `scratch` is
-    /// [`device_len`](DensityPhase::device_len) doubles, `staging`
-    /// [`staging_len`](DensityPhase::staging_len) and `landing`
+    /// `Q + n_aux (a + n_vir i)`. `from.eps_occ` and `from.eps_vir` are the
+    /// active orbitals' energies on the device. `scratch` is
+    /// [`device_len`](DensityPhase::device_len) doubles, `pinned.staging`
+    /// [`staging_len`](DensityPhase::staging_len) and `pinned.landing`
     /// [`landing_len`](DensityPhase::landing_len); none's contents on
     /// entry are read, and both pinned buffers are handed back, staging
     /// first.
     ///
-    /// Both pinned buffers are rings of one on `ring`, a stream of its
-    /// own. A block of `b_ia` goes up as
+    /// Both pinned buffers are rings of one on `share.ring`, a stream of
+    /// its own. A block of `B_ia` goes up as
     /// [`PairPhase::run_share`](crate::PairPhase::run_share)'s does. A
-    /// row's results come down on `ring` forked from the GPU's stream
+    /// row's results come down on that stream forked from the GPU's stream
     /// behind the row's last gemm and joined back into it, so the next
     /// row's first write waits for the copy; the host waits on that copy,
     /// once the next row is enqueued, before it reads the landing buffer
@@ -383,46 +392,39 @@ impl DensityPhase {
     /// `i32`. An enqueue's failure, or a fault a wait on a pinned buffer's
     /// copy surfaces; the buffer is then leaked, since a copy of it may
     /// still run.
-    #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
+    #[debug_requires(lt!(share.k, share.n_gpus), "the share is GPU k of n, k under n")]
     #[debug_requires(
-        eq!(b_ia.len(), self.n_aux * self.n_occ * self.n_vir),
+        eq!(from.b_ia.len(), self.n_aux * self.n_occ * self.n_vir),
         "B_ia is n_aux × n_occ × n_vir"
     )]
     #[debug_requires(
-        eq!(eps_occ.len(), self.n_occ) && eq!(eps_vir.len(), self.n_vir),
+        eq!(from.eps_occ.len(), self.n_occ) && eq!(from.eps_vir.len(), self.n_vir),
         "an energy an active orbital"
     )]
     #[debug_requires(
         le!(self.device_len(), scratch.len())
-            && le!(self.staging_len(), staging.len())
-            && le!(self.landing_len(), landing.len())
+            && le!(self.staging_len(), pinned.staging.len())
+            && le!(self.landing_len(), pinned.landing.len())
             && le!(2 * self.n_occ * self.n_occ, pairs.len()),
         "the scratch, the staging, the landing and the pair energies hold what the phase declared"
     )]
     #[debug_requires(
-        eq!(blocks.len(), (self.blocks() + share.1 - 1 - share.0) / share.1),
+        eq!(blocks.len(), (self.blocks() + share.n_gpus - 1 - share.k) / share.n_gpus),
         "blocks holds the share's blocks, as deal cut them"
-    )]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
     )]
     pub fn run_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
-        share: (usize, usize),
-        gpu: &GpuResources,
-        ring: &ForkStream,
-        staging: H,
-        landing: H,
-        b_ia: &[f64],
-        eps_occ: &impl DeviceSlice<f64>,
-        eps_vir: &impl DeviceSlice<f64>,
+        share: Share<'_>,
+        pinned: Pinned<H>,
+        from: &Sources<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
         pairs: &mut impl DeviceSliceMut<f64>,
         blocks: &mut [(&mut [f64], &mut [f64])],
     ) -> Result<(H, H)> {
         let (o, w) = (self.n_occ, self.width);
-        let (k, n_gpus) = share;
+        let (k, n_gpus, gpu, ring) = (share.k, share.n_gpus, share.gpu, share.ring);
+        let (b_ia, eps_occ, eps_vir) = (from.b_ia, &from.eps_occ, &from.eps_vir);
+        let Pinned { staging, landing } = pinned;
         if w == 0 && o > 0 {
             gpu.stream().zero(&mut part_mut(pairs, 0, 2 * o * o))?;
         }
@@ -490,7 +492,10 @@ impl DensityPhase {
             let stage = scope!(trace, "download");
             let host = match landing {
                 Ring::Home(host) => host,
-                copy => land(copy.home()?, &mut blocks[at - 1]),
+                copy => {
+                    let (gamma, shares) = &mut blocks[at - 1];
+                    land(copy.home()?, gamma, shares)
+                }
             };
             let down = part(&dev.results, 0, s.shares + run * ni);
             landing = Ring::download(gpu.stream(), ring, host, &down)?;
@@ -502,7 +507,10 @@ impl DensityPhase {
         let last = blocks.len() - 1;
         let landing = match landing {
             Ring::Home(host) => host,
-            copy => land(copy.home()?, &mut blocks[last]),
+            copy => {
+                let (gamma, shares) = &mut blocks[last];
+                land(copy.home()?, gamma, shares)
+            }
         };
         drop(stage);
         Ok((staging, landing))
@@ -659,8 +667,7 @@ impl DensityPhase {
 /// A row's results out of the landing buffer's head into its block's host
 /// ends, the two shares of the density then Γ_I; the buffer, to be
 /// rewritten.
-fn land<H: DerefMut<Target = [f64]>>(host: H, block: &mut (&mut [f64], &mut [f64])) -> H {
-    let (gamma, shares) = block;
+fn land<H: DerefMut<Target = [f64]>>(host: H, gamma: &mut [f64], shares: &mut [f64]) -> H {
     let (head, tail) = host.split_at(shares.len());
     shares.copy_from_slice(head);
     gamma.copy_from_slice(&tail[..gamma.len()]);
