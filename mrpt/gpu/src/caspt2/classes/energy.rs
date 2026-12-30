@@ -152,10 +152,34 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    run(
-        gpu, class, inputs, batch, shift, ipea, host, host_info, scratch, info,
-    )
-    .map(|(energy, corrected, _)| (energy, corrected))
+    let held = Held {
+        host,
+        host_info,
+        scratch,
+        info,
+    };
+    run(gpu, class, inputs, batch, Level { shift, ipea }, held)
+        .map(|(energy, corrected, _)| (energy, corrected))
+}
+
+/// The level shift and the IPEA ε a class's walk runs at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Level {
+    pub(crate) shift: Shift,
+    pub(crate) ipea: f64,
+}
+
+/// A walk's four tenants: the pinned ends and the device's scratch and
+/// flag.
+pub(crate) struct Held<'a, H, I, S, N> {
+    /// The pinned doubles, home between reads.
+    pub(crate) host: &'a mut Option<H>,
+    /// The pinned flag, home between reads.
+    pub(crate) host_info: &'a mut Option<I>,
+    /// The device doubles, laid as `class_scratch` says.
+    pub(crate) scratch: &'a mut S,
+    /// The eigensolves' flag on the device.
+    pub(crate) info: &'a mut N,
 }
 
 /// A class with no perturber: no energy, nothing dropped, no U and no
@@ -174,27 +198,28 @@ fn no_class() -> ClassEnergy {
 /// [`shifted_class_energy`]'s body, and beside its answer the class's λ
 /// (empty for Sijrs and a class with no perturber); its scratch is laid
 /// as [`class_scratch`] says, which [`paired`] reads after it.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "its callers are outside this file group"
-)]
 #[track_caller]
-pub(crate) fn run<H, I>(
+pub(crate) fn run<H, I, S, N>(
     gpu: &GpuResources,
     class: Class,
     inputs: &Inputs<'_>,
     batch: Batch,
-    shift: Shift,
-    ipea: f64,
-    host: &mut Option<H>,
-    host_info: &mut Option<I>,
-    scratch: &mut impl DeviceSliceMut<f64>,
-    info: &mut impl DeviceSliceMut<i32>,
+    at: Level,
+    tenants: Held<'_, H, I, S, N>,
 ) -> Result<(ClassEnergy, f64, Vec<f64>)>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    S: DeviceSliceMut<f64>,
+    N: DeviceSliceMut<i32>,
 {
+    let Level { shift, ipea } = at;
+    let Held {
+        host,
+        host_info,
+        scratch,
+        info,
+    } = tenants;
     let c = inputs.space.counts;
     let (n, d) = (c.act, class::sizes(class, &c).0);
     if empty(class, &c) {
