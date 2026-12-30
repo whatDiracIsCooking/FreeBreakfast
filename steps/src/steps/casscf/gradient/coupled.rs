@@ -5,17 +5,16 @@
 //! energy is stationary in the CI), diag(H₀) its CI rows' preconditioner,
 //! in a module of its own beside the step.
 
-use fb_ci::sigma::Sigma;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{Part, PartMut, part};
+use fb_core_gpu::device::part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_mcscf::coupled;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Lambda;
 
+use super::dynamic::{One, System};
 use crate::steps::GPU0;
 
 /// The coupled solve's tenants of `casscf_response`'s scratch past H̃'s:
@@ -46,38 +45,34 @@ impl Spans {
         }
     }
 
-    /// The multipliers into `z_o` and `z_c` from `scratch`'s tenants, on
-    /// `relaxed` at `gradients`' one column (H's diagonal `diagonal`) to
-    /// `tolerance`, at the roots `roots` (on gpu0, side by side) and `energies`,
-    /// diag(H₀) from H₀'s `sigma` over its strings `alpha` and `beta`; Θ zero, the weights equal
-    /// (setup's refusal); its unreduced residual and coupled products into
-    /// `report`'s.
+    /// The multipliers into `into`'s z_o and z_c from `scratch`'s tenants,
+    /// on `relaxed` at `system`'s one column to its tolerance, at its
+    /// roots and energies, diag(H₀) from H₀'s sigma over its strings; Θ
+    /// zero, the weights equal (setup's refusal); its unreduced residual
+    /// and coupled products into `into`'s.
     ///
     /// # Errors
     /// The diagonal's launch, a copy's or a read's failure, and
     /// [`coupled::Tenants::solve`]'s.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the system, the roots and the two results"
-    )]
-    #[expect(clippy::type_complexity, reason = "the CI the coupled solve reads")]
     pub(super) fn solve(
         self,
         scratch: &Lease<'_>,
         held: &mut Held<'_>,
         relaxed: &mut RelaxedHessian<'_, '_>,
-        ((gradients, diagonal), tolerance): ((&Part<'_, f64>, &[f64]), f64),
-        (energies, (sigma, (alpha, beta), roots)): (
-            &[f64],
-            (
-                &Sigma<'_>,
-                (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
-                &Part<'_, f64>,
-            ),
-        ),
-        (z_o, z_c, theta): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>, &mut [f64]),
-        report: (&mut f64, &mut usize),
+        system: &System<'_>,
+        into: One<'_, '_>,
     ) -> Status {
+        let System {
+            gradients,
+            diagonal,
+            tolerance,
+            energies,
+            sigma,
+            alpha,
+            beta,
+            vectors: roots,
+            ..
+        } = *system;
         let (count, dim) = (self.h_lambda[0].len(), self.h0.len());
         let mut h0 = scratch.device(GPU0, self.h0);
         let [h_o, h_c] = self.h_b.map(|span| scratch.pinned(GPU0, span));
@@ -107,10 +102,10 @@ impl Spans {
             },
         )?;
         let stream = held.gpu(GPU0).stream();
-        turn_read!(stream.upload(z_o, l_o)?)?;
-        turn_read!(stream.upload(z_c, l_c)?)?;
-        theta.fill(0.0);
-        (*report.0, *report.1) = (residuals[0], products[0]);
+        turn_read!(stream.upload(into.z_o, l_o)?)?;
+        turn_read!(stream.upload(into.z_c, l_c)?)?;
+        into.theta.fill(0.0);
+        (*into.residual, *into.products) = (residuals[0], products[0]);
         Ok(())
     }
 }

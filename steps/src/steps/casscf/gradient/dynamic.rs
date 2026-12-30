@@ -31,88 +31,115 @@ pub(super) enum Solves {
     Dynamic(Spans),
 }
 
-/// Where a solve's multipliers go: z_o, z_c and Θ, v, and with dynamic
-/// weights every root's z_o, z_c, Θ and g_r kept on the host.
-type Into<'a, 'b> = (
-    (
-        &'a mut PartMut<'b, f64>,
-        &'a mut PartMut<'b, f64>,
-        &'a mut [f64],
-    ),
-    &'a mut [f64],
-    [&'a mut [f64]; 4],
-);
+/// The system a solve reads: its right-hand sides and H's diagonal over
+/// the pairs, the tolerance of each solve, the roots' energies and the
+/// functional's root, and the CI the coupled solve reads, H₀'s sigma over
+/// its strings and the roots on gpu0, side by side.
+pub(super) struct System<'a> {
+    pub(super) gradients: &'a Part<'a, f64>,
+    pub(super) diagonal: &'a [f64],
+    pub(super) tolerance: f64,
+    pub(super) energies: &'a [f64],
+    pub(super) root: usize,
+    pub(super) sigma: &'a Sigma<'a>,
+    pub(super) alpha: &'a DeviceStringSet<'a>,
+    pub(super) beta: &'a DeviceStringSet<'a>,
+    pub(super) vectors: &'a Part<'a, f64>,
+}
+
+/// Where one solve's multipliers go: z_o, z_c and Θ, and its true
+/// residual and products.
+pub(super) struct One<'a, 'b> {
+    pub(super) z_o: &'a mut PartMut<'b, f64>,
+    pub(super) z_c: &'a mut PartMut<'b, f64>,
+    pub(super) theta: &'a mut [f64],
+    pub(super) residual: &'a mut f64,
+    pub(super) products: &'a mut usize,
+}
+
+/// Every root's solve kept on the host with dynamic weights, as
+/// [`CasscfResponseOutput::roots`](super::files::CasscfResponseOutput::roots)
+/// lays them out.
+pub(super) struct Kept<'a> {
+    pub(super) z_o: &'a mut [f64],
+    pub(super) z_c: &'a mut [f64],
+    pub(super) theta: &'a mut [f64],
+    pub(super) gradients: &'a mut [f64],
+}
+
+impl<'a> Kept<'a> {
+    /// The roots' z_o, z_c, Θ and g_r, in the `Output`'s order.
+    pub(super) fn new([z_o, z_c, theta, gradients]: [&'a mut [f64]; 4]) -> Self {
+        Self {
+            z_o,
+            z_c,
+            theta,
+            gradients,
+        }
+    }
+}
+
+/// Where a step's solves go: the multipliers z_o, z_c and Θ, the mix v
+/// and every root's solve with dynamic weights, and each solve's true
+/// residual and products.
+pub(super) struct Into<'a, 'b> {
+    pub(super) z_o: &'a mut PartMut<'b, f64>,
+    pub(super) z_c: &'a mut PartMut<'b, f64>,
+    pub(super) theta: &'a mut [f64],
+    pub(super) v: &'a mut [f64],
+    pub(super) kept: Kept<'a>,
+    pub(super) residuals: &'a mut [f64],
+    pub(super) products: &'a mut [usize],
+}
 
 impl Solves {
     /// The multipliers into `into`'s z_o, z_c and Θ, from `scratch`'s
-    /// tenants on `relaxed`, the right-hand sides `gradients` (H's diagonal
-    /// `diagonal`) each to `tolerance`: H̃'s probe column
-    /// ([`zvector::Tenants::probe`]) then the one solve's, or with dynamic
-    /// weights [`Spans::solve`]'s at `energies` and root `root`, which
+    /// tenants on `relaxed` and `system`, each right-hand side to its
+    /// tolerance: H̃'s probe column ([`zvector::Tenants::probe`]) then the
+    /// one solve's, or with dynamic weights [`Spans::solve`]'s, which
     /// probes too, v into `into`'s; or by the coupled solve's
-    /// ([`coupled::Spans::solve`]) at `energies` and `ci`'s sigma, strings
-    /// and roots; each solve's true residual and products into `reports`'.
+    /// ([`coupled::Spans::solve`]); each solve's true residual and
+    /// products into `into`'s.
     ///
     /// # Errors
     /// The probe's `Divergence` for a saddle H̃, naming `p·Ap`;
     /// [`zvector::Tenants::solve`]'s, [`coupled::Spans::solve`]'s or
     /// [`Spans::solve`]'s.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the system, the weights, the root and the two results"
-    )]
-    #[expect(clippy::type_complexity, reason = "the CI the coupled solve reads")]
     pub(super) fn solve(
         self,
         scratch: &Lease<'_>,
         held: &mut Held<'_>,
         relaxed: &mut RelaxedHessian<'_, '_>,
-        ((gradients, diagonal), tolerance): ((&Part<'_, f64>, &[f64]), f64),
-        (energies, root, ci): (
-            &[f64],
-            usize,
-            (
-                &Sigma<'_>,
-                (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
-                &Part<'_, f64>,
-            ),
-        ),
+        system: &System<'_>,
         into: Into<'_, '_>,
-        reports: (&mut [f64], &mut [usize]),
     ) -> Status {
         match self {
             Self::Coupled(spans) => spans.solve(
                 scratch,
                 held,
                 relaxed,
-                ((gradients, diagonal), tolerance),
-                (energies, ci),
-                into.0,
-                (&mut reports.0[0], &mut reports.1[0]),
+                system,
+                One {
+                    z_o: into.z_o,
+                    z_c: into.z_c,
+                    theta: into.theta,
+                    residual: &mut into.residuals[0],
+                    products: &mut into.products[0],
+                },
             ),
-            Self::Dynamic(spans) => spans.solve(
-                scratch,
-                held,
-                relaxed,
-                (gradients, diagonal),
-                tolerance,
-                (energies, root),
-                into,
-                reports,
-            ),
+            Self::Dynamic(spans) => spans.solve(scratch, held, relaxed, system, into),
             Self::One(spans) => {
-                let ((z_o, z_c, theta), _, _) = into;
                 let mut tenants = spans.carve(scratch);
-                tenants.probe(held, relaxed, diagonal, tolerance)?;
+                tenants.probe(held, relaxed, system.diagonal, system.tolerance)?;
                 let solved = tenants.solve(
                     held,
                     relaxed,
-                    (gradients, diagonal),
-                    tolerance,
-                    (z_o, z_c),
-                    theta,
+                    (system.gradients, system.diagonal),
+                    system.tolerance,
+                    (into.z_o, into.z_c),
+                    into.theta,
                 )?;
-                (reports.0[0], reports.1[0]) = (solved.residual, solved.products);
+                (into.residuals[0], into.products[0]) = (solved.residual, solved.products);
                 Ok(())
             }
         }
@@ -175,36 +202,44 @@ impl Spans {
 
     /// Root I's multipliers with dynamic weights, from `scratch`'s
     /// tenants: every root's Z-vector on `relaxed` at its own g_r, the
-    /// `count` from `r count` of `gradients` (H's diagonal over the pairs
-    /// `diagonal`), each to `tolerance`; u at the weights' W′ at `energies`
-    /// for b = g_I; `v` = e_I + u; and the mix's z_o, z_c and Θ into
-    /// `into`'s, each root's true residual and products into `reports`'.
-    /// Every root's z_o, z_c, Θ and g_r are read into `kept`'s, as
-    /// [`CasscfResponseOutput::roots`](super::files::CasscfResponseOutput::roots)
-    /// lays them out. Of a coupling, b = g^(IJ), the column past the
-    /// roots', `v` = u, and
-    /// the multipliers one more solve's at g^(IJ) + Σ_s u_s g_s, its
-    /// report past the roots'.
+    /// `count` from `r count` of `system`'s gradients, each to its
+    /// tolerance; u at the weights' W′ at its energies for b = g_I;
+    /// `into`'s v = e_I + u; and the mix's z_o, z_c and Θ into `into`'s,
+    /// each root's true residual and products into its reports. Every
+    /// root's z_o, z_c, Θ and g_r are read into its `kept`. Of a
+    /// coupling, b = g^(IJ), the column past the roots', v = u, and the
+    /// multipliers one more solve's at g^(IJ) + Σ_s u_s g_s, its report
+    /// past the roots'.
     ///
     /// # Errors
     /// [`dynamic_response::Tenants::solve`]'s, `correction`'s (`Numerical`
     /// naming β for a singular system), the reads' and `mix`'s; of a
     /// coupling an enqueue's or the upload's failure, and the last solve's.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the system, the weights, the root and the three results"
-    )]
     pub(super) fn solve(
         self,
         scratch: &Lease<'_>,
         held: &mut Held<'_>,
         relaxed: &mut RelaxedHessian<'_, '_>,
-        (gradients, diagonal): (&Part<'_, f64>, &[f64]),
-        tolerance: f64,
-        (energies, root): (&[f64], usize),
-        (into, v, kept): Into<'_, '_>,
-        reports: (&mut [f64], &mut [usize]),
+        system: &System<'_>,
+        into: Into<'_, '_>,
     ) -> Status {
+        let System {
+            gradients,
+            diagonal,
+            tolerance,
+            energies,
+            root,
+            ..
+        } = *system;
+        let Into {
+            z_o: o,
+            z_c: c,
+            theta: t,
+            v,
+            kept,
+            residuals,
+            products,
+        } = into;
         let roots = v.len();
         let count = self.z_o.len() / roots;
         let mut tenants = self.spans.carve(scratch);
@@ -222,9 +257,14 @@ impl Spans {
             &mut theta[..],
         )?;
         for (r, solved) in solved.iter().enumerate() {
-            (reports.0[r], reports.1[r]) = (solved.residual, solved.products);
+            (residuals[r], products[r]) = (solved.residual, solved.products);
         }
-        let [k_o, k_c, k_theta, k_g] = kept;
+        let Kept {
+            z_o: k_o,
+            z_c: k_c,
+            theta: k_theta,
+            gradients: k_g,
+        } = kept;
         let mut host = scratch.pinned(GPU0, self.h_roots);
         let reads = [
             (k_o, part(&z_o, 0, z_o.len())),
@@ -253,15 +293,19 @@ impl Spans {
                 scratch,
                 held,
                 relaxed,
-                ((gradients, diagonal), tolerance),
+                system,
                 v,
-                into,
-                (&mut reports.0[roots], &mut reports.1[roots]),
+                One {
+                    z_o: o,
+                    z_c: c,
+                    theta: t,
+                    residual: &mut residuals[roots],
+                    products: &mut products[roots],
+                },
             );
         }
         v[root] += 1.0;
         let all = (part(&z_o, 0, z_o.len()), part(&z_c, 0, z_c.len()));
-        let (o, c, t) = into;
         tenants.mix(
             held,
             v,
@@ -278,28 +322,24 @@ impl Spans {
 impl Coupling {
     /// The coupling's multipliers into `into`'s z_o, z_c and Θ: one
     /// Z-vector on `relaxed`, from `scratch`'s tenants, at g^(IJ) + G u,
-    /// G the roots' columns of `gradients` and g^(IJ) the one past them,
-    /// u `u` (H's diagonal over the pairs `diagonal`), to `tolerance`; its
-    /// true residual and products into `report`'s. By linearity it is
-    /// z^(IJ) + Σ_s u_s z_s, the per-root solves' combined.
+    /// G the roots' columns of `system`'s gradients and g^(IJ) the one
+    /// past them, u `u`, to its tolerance; its true residual and products
+    /// into `into`'s. By linearity it is z^(IJ) + Σ_s u_s z_s, the
+    /// per-root solves' combined.
     ///
     /// # Errors
     /// An enqueue's or the upload's failure, and
     /// [`zvector::Tenants::solve`]'s.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the system, the correction and the two results"
-    )]
     fn solve(
         self,
         scratch: &Lease<'_>,
         held: &mut Held<'_>,
         relaxed: &mut RelaxedHessian<'_, '_>,
-        ((gradients, diagonal), tolerance): ((&Part<'_, f64>, &[f64]), f64),
+        system: &System<'_>,
         u: &[f64],
-        (z_o, z_c, theta): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>, &mut [f64]),
-        report: (&mut f64, &mut usize),
+        into: One<'_, '_>,
     ) -> Status {
+        let (gradients, diagonal) = (system.gradients, system.diagonal);
         let (roots, count) = (u.len(), self.b.len());
         let (mut b, mut u_device) = (scratch.device(GPU0, self.b), scratch.device(GPU0, self.u));
         let mut h_u = scratch.pinned(GPU0, self.h_u);
@@ -324,11 +364,11 @@ impl Coupling {
             held,
             relaxed,
             (&part(&b, 0, count), diagonal),
-            tolerance,
-            (z_o, z_c),
-            theta,
+            system.tolerance,
+            (into.z_o, into.z_c),
+            into.theta,
         )?;
-        (*report.0, *report.1) = (solved.residual, solved.products);
+        (*into.residual, *into.products) = (solved.residual, solved.products);
         Ok(())
     }
 }

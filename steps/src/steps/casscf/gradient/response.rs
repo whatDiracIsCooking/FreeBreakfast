@@ -37,6 +37,7 @@ use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::response_tolerance_for;
 
 use super::coupling::{gap, pair};
+use super::dynamic::{Into, Kept, System};
 pub use super::files::CasscfResponseOutput;
 use super::files::{response_files, response_lines, root};
 use super::tenants::{columns, response_layout, space_of};
@@ -158,7 +159,6 @@ impl Step<MainBus> for CasscfResponseStep {
     /// solve's (`Divergence`, `MaxIterationsExceeded`); with dynamic
     /// weights `Numerical` naming β for a singular `1 + M W′ᵀ`.
     #[expect(clippy::too_many_lines, reason = "the point's pieces, then the solve")]
-    #[expect(clippy::similar_names, reason = "ppaa and papa, PySCF's names")]
     fn compute(
         out: &mut CasscfResponseOutput,
         view: &View<'_, MainBus, Self>,
@@ -169,26 +169,15 @@ impl Step<MainBus> for CasscfResponseStep {
         let shared = view.shared();
         let dims = &shared.dims;
         let (space, _) = space_of(shared)?;
-        let CasscfResponseOutput {
-            z_o,
-            z_c,
-            theta,
-            residuals,
-            products,
-            mix,
-            one_hot,
-            roots: kept,
-            sets,
-        } = out;
-        let (roots, pair) = (one_hot.len(), pair(&shared.config));
-        let t = response_layout(shared, &space, sets)?;
+        let (roots, pair) = (out.one_hot.len(), pair(&shared.config));
+        let t = response_layout(shared, &space, &out.sets)?;
         // The right-hand sides: the functional's, or every root's g_r and
         // a coupling's g^(IJ) past them; v with dynamic weights alone.
-        let (solves, dynamic) = (residuals.len(), !mix.is_empty());
+        let (solves, dynamic) = (out.residuals.len(), !out.mix.is_empty());
         let (n, a, nc) = (dims.n_ao, space.n_act, space.n_core);
         let m = n;
         let (dim, count) = (
-            sets.0.count() * sets.1.count(),
+            out.sets.0.count() * out.sets.1.count(),
             Pairs::new(m, nc, a)?.count(),
         );
         let block = dim * roots;
@@ -205,7 +194,7 @@ impl Step<MainBus> for CasscfResponseStep {
         let root = root(&shared.config);
 
         let point = scope!(info, "hessian");
-        let strings = (t.strings).carve(held.gpu(GPU0).stream(), sets, scratch)?;
+        let strings = (t.strings).carve(held.gpu(GPU0).stream(), &out.sets, scratch)?;
         let strings = (&strings.0, strings.1.as_ref().unwrap_or(&strings.0));
         let (mut sigma, mut response) = (
             t.sigmas.0.carve(scratch, GPU0),
@@ -265,9 +254,9 @@ impl Step<MainBus> for CasscfResponseStep {
         // root's (then g^(IJ), the last column), then F at the weighted
         // ones, H's.
         for at in 0..=solves {
-            one_hot.fill(0.0);
-            one_hot[if dynamic { at % roots } else { root }] = 1.0;
-            let weights = [&one_hot[..], casscf.weights()][usize::from(at == solves)];
+            out.one_hot.fill(0.0);
+            out.one_hot[if dynamic { at % roots } else { root }] = 1.0;
+            let weights = [&out.one_hot[..], casscf.weights()][usize::from(at == solves)];
             match pair.filter(|_| at + 1 == solves) {
                 Some((bra, ket)) => rdm::trans_rdm12(
                     held.gpu(GPU0),
@@ -346,20 +335,30 @@ impl Step<MainBus> for CasscfResponseStep {
         drop(point);
 
         let solve = scope!(info, "solve");
-        let rhs = (&part(&rhs, 0, count * solves), &host[..count]);
-        let into = (&mut part_mut(z_o, 0, count), &mut part_mut(z_c, 0, block));
         t.solves.solve(
             scratch,
             held,
             &mut relaxed,
-            (rhs, tolerance),
-            (casscf.energies(), root, (&sigma, strings, &vectors)),
-            (
-                (into.0, into.1, theta),
-                mix,
-                kept.each_mut().map(|k| &mut k[..]),
-            ),
-            (residuals, products),
+            &System {
+                gradients: &part(&rhs, 0, count * solves),
+                diagonal: &host[..count],
+                tolerance,
+                energies: casscf.energies(),
+                root,
+                sigma: &sigma,
+                alpha: strings.0,
+                beta: strings.1,
+                vectors: &vectors,
+            },
+            Into {
+                z_o: &mut part_mut(&mut out.z_o, 0, count),
+                z_c: &mut part_mut(&mut out.z_c, 0, block),
+                theta: &mut out.theta,
+                v: &mut out.mix,
+                kept: Kept::new(out.roots.each_mut().map(|k| &mut k[..])),
+                residuals: &mut out.residuals,
+                products: &mut out.products,
+            },
         )?;
         drop(solve);
         Ok(())
