@@ -20,12 +20,12 @@ use fb_ci::strings::{Space, StringSet};
 
 /// A RAS space's spec: n, (N_α, N_β), `ras = [n1, n2, n3]` and
 /// (`min_holes`, `max_holes`, `max_electrons`).
-pub type RasSpec = (usize, (usize, usize), [usize; 3], (usize, usize, usize));
+pub(crate) type RasSpec = (usize, (usize, usize), [usize; 3], (usize, usize, usize));
 
 /// The four RAS spaces of the RASPT2 goldens, typed in from their specs.
 /// The first three bind; the last, at limits RAS1's one orbital and RAS3's
 /// one cannot reach, does not.
-pub const RAS_SPACES: [RasSpec; 4] = [
+pub(crate) const RAS_SPACES: [RasSpec; 4] = [
     (4, (2, 2), [1, 2, 1], (0, 1, 1)),
     (4, (2, 1), [1, 1, 2], (0, 1, 1)),
     (6, (3, 3), [2, 2, 2], (0, 2, 2)),
@@ -37,7 +37,7 @@ pub const RAS_SPACES: [RasSpec; 4] = [
 /// space's reach on: one hole and two in RAS1's one orbital, one to two in
 /// two orbitals, and three there, whose extended space's lower limit is
 /// above 0.
-pub const LOWER_SPACES: [RasSpec; 4] = [
+pub(crate) const LOWER_SPACES: [RasSpec; 4] = [
     (5, (3, 3), [1, 4, 0], (1, 1, 0)),
     (5, (3, 3), [1, 4, 0], (2, 2, 0)),
     (6, (3, 3), [2, 3, 1], (1, 2, 1)),
@@ -47,7 +47,7 @@ pub const LOWER_SPACES: [RasSpec; 4] = [
 /// A RAS space: its subspaces' orbital counts, its two sets, built at one
 /// more hole and electron than its limits, the space and its extended space
 /// over them, and the CAS sector's sets of the same orbitals and electrons.
-pub struct Ras {
+pub(crate) struct Ras {
     pub ras: [usize; 3],
     pub alpha: StringSet,
     pub beta: StringSet,
@@ -59,7 +59,7 @@ pub struct Ras {
 impl Ras {
     /// The space of a spec, its extended space one hole below as one
     /// above.
-    pub fn new((n, (na, nb), ras, (fewest, holes, electrons)): RasSpec) -> Self {
+    pub(crate) fn new((n, (na, nb), ras, (fewest, holes, electrons)): RasSpec) -> Self {
         let [n1, _, n3] = ras;
         let set = |e| StringSet::restricted(n, e, n1, n3, holes + 1, electrons + 1).unwrap();
         let (alpha, beta) = (set(na), set(nb));
@@ -81,7 +81,7 @@ impl Ras {
     }
 
     /// The sets and the spaces, as a device case's runner takes them.
-    pub fn device(&self) -> ((&StringSet, &StringSet), Option<(&Space, &Space)>) {
+    pub(crate) fn device(&self) -> ((&StringSet, &StringSet), Option<(&Space, &Space)>) {
         (
             (&self.alpha, &self.beta),
             Some((&self.space, &self.extended)),
@@ -89,19 +89,19 @@ impl Ras {
     }
 
     /// The sets and the space, as the oracles take them.
-    pub fn oracle(&self) -> (&StringSet, &StringSet, &Space) {
+    pub(crate) fn oracle(&self) -> (&StringSet, &StringSet, &Space) {
         (&self.alpha, &self.beta, &self.space)
     }
 
     /// `c`, a vector of the space, in the CAS sector's full layout.
-    pub fn embed(&self, c: &[f64]) -> Vec<f64> {
+    pub(crate) fn embed(&self, c: &[f64]) -> Vec<f64> {
         embed(self.oracle(), (&self.cas.0, &self.cas.1), c)
     }
 
     /// `f`, `n × n` row-major, with f_tu zeroed for t and u in different
     /// subspaces, F̂′'s active block (`docs/caspt2.md`, "The zeroth-order
     /// Hamiltonian").
-    pub fn zeroed_between(&self, f: &[f64]) -> Vec<f64> {
+    pub(crate) fn zeroed_between(&self, f: &[f64]) -> Vec<f64> {
         let n = self.alpha.n_orbitals();
         let [n1, n2, _] = self.ras;
         let subspace = |p: usize| usize::from(p >= n1) + usize::from(p >= n1 + n2);
@@ -121,7 +121,7 @@ impl Ras {
 /// (E c)_K over K's lists, its targets read through the space; σ_K +=
 /// Σ k D_K for K in the space; G_K = ½ (tu|vw) D_K, and σ_I += ⟨I|E_tu|K⟩
 /// G_K[tu] scattered over K's lists to the I the space holds.
-pub fn host_sigma_space(
+pub(crate) fn host_sigma_space(
     (alpha, beta, space): (&StringSet, &StringSet, &Space),
     e_core: f64,
     h_eff: &[f64],
@@ -189,7 +189,7 @@ pub fn host_sigma_space(
 /// diag(H) of the space's determinants, by element: the parent module's
 /// [`host_diagonal`](super::host_diagonal) over every pair of the sets'
 /// strings, each the space holds put at its element.
-pub fn host_diagonal_space(
+pub(crate) fn host_diagonal_space(
     (alpha, beta, space): (&StringSet, &StringSet, &Space),
     e_core: f64,
     h_eff: &[f64],
@@ -209,7 +209,7 @@ pub fn host_diagonal_space(
 
 /// The spin-summed 1-RDM `γ_pq = ⟨c|E_pq|c⟩`, `n × n` row-major,
 /// [`host_trans_rdm1_space`] of `c` with itself.
-pub fn host_rdm1_space(
+pub(crate) fn host_rdm1_space(
     (alpha, beta, space): (&StringSet, &StringSet, &Space),
     c: &[f64],
 ) -> Vec<f64> {
@@ -219,7 +219,7 @@ pub fn host_rdm1_space(
 /// The spin-summed transition 1-RDM `γ_pq = ⟨bra|E_pq|ket⟩`, `n × n`
 /// row-major: each `a†_p a_q |K⟩ = s |J⟩` of either spin, K and J both of
 /// the space, adds `s bra_J ket_K` to `γ_pq`.
-pub fn host_trans_rdm1_space(
+pub(crate) fn host_trans_rdm1_space(
     (alpha, beta, space): (&StringSet, &StringSet, &Space),
     bra: &[f64],
     ket: &[f64],
@@ -263,7 +263,7 @@ pub fn host_trans_rdm1_space(
 /// sum over every pair of strings the sets hold, so an agreement also says
 /// the extended space misses no K. A vector's `rdm12` is this of it with
 /// itself, and the symmetrized `trans_rdm12` the mean of the two orders.
-pub fn host_trans_rdm12_space(
+pub(crate) fn host_trans_rdm12_space(
     (alpha, beta, space): (&StringSet, &StringSet, &Space),
     bra: &[f64],
     ket: &[f64],
@@ -343,7 +343,7 @@ pub fn host_trans_rdm12_space(
 /// module's [`host_spin_square`](super::host_spin_square) over the space's
 /// elements; S² keeps every orbital's occupation, so no J it reaches from
 /// the space lies outside it.
-pub fn host_spin_square_space(
+pub(crate) fn host_spin_square_space(
     (alpha, beta, space): (&StringSet, &StringSet, &Space),
     c: &[f64],
 ) -> Vec<f64> {
@@ -376,7 +376,7 @@ pub fn host_spin_square_space(
 /// whole CAS sector over `cas`, the unrestricted sets of the same orbitals
 /// and electrons: each determinant of the space at its CAS element, found
 /// by its strings' CAS addresses, and zero at every other.
-pub fn embed(
+pub(crate) fn embed(
     (alpha, beta, space): (&StringSet, &StringSet, &Space),
     cas: (&StringSet, &StringSet),
     c: &[f64],
@@ -401,7 +401,7 @@ pub fn embed(
 /// [`host_trans_rdm3`](super::host_trans_rdm3)'s dm2. It differs from the
 /// whole sector's product wherever an intermediate determinant one hop
 /// from the space carries weight.
-pub fn host_trans_dm2_within_the_space(
+pub(crate) fn host_trans_dm2_within_the_space(
     (alpha, beta, space): (&StringSet, &StringSet, &Space),
     cas: (&StringSet, &StringSet),
     bra: &[f64],

@@ -56,14 +56,14 @@ use super::third::{self, Corners, Third};
 /// The index of E^corr\[W^P\] among `qd::third::TERMS`.
 const E_CORR: usize = 2;
 /// The couplings' least step's n, 2⁻ⁿ bohr: `qd_<point>_couplings`' own.
-pub const LEAST: i32 = 15;
+pub(crate) const LEAST: i32 = 15;
 /// `qd_dynamic_total`'s rows' pairs over the record's directions a, b, c
 /// and e: the straight set's `PAIRS`, then (e, e).
-pub const ROWS: [(usize, usize); 3] = [PAIRS[0], PAIRS[1], (3, 3)];
+pub(crate) const ROWS: [(usize, usize); 3] = [PAIRS[0], PAIRS[1], (3, 3)];
 
 /// Term (i)'s L part: its parts' ladders, E^corr's at its own step; six
 /// at fixed weights, seven at dynamic.
-pub struct TermI<const N: usize = 7> {
+pub(crate) struct TermI<const N: usize = 7> {
     /// Every term at the coarser step, then at E^corr's.
     pub cas: Third<N>,
     pub corr: Third<N>,
@@ -73,13 +73,13 @@ pub struct TermI<const N: usize = 7> {
 
 impl<const N: usize> TermI<N> {
     /// Part `t`'s ladder (`t` ≥ 1, `qd::third::TERMS`' order).
-    pub fn part(&self, t: usize) -> Ladder {
+    pub(crate) fn part(&self, t: usize) -> Ladder {
         let third = if t == E_CORR { &self.corr } else { &self.cas };
         third.ladder(t, self.sigma[t])
     }
 
     /// The parts' summed R(h) and bar (the module's "Term (i)").
-    pub fn richardson(&self) -> (f64, f64) {
+    pub(crate) fn richardson(&self) -> (f64, f64) {
         (1..N).fold((0.0, 0.0), |(v, e), t| {
             let (r, b) = self.part(t).richardson();
             (v + r[0], e + b[0])
@@ -93,7 +93,7 @@ impl<const N: usize> TermI<N> {
 ///
 /// # Panics
 /// `qd::third::third`'s.
-pub fn term_i(
+pub(crate) fn term_i(
     p: &Point,
     qd: &Qd,
     dirs: (&[f64], &[f64], &[f64]),
@@ -115,7 +115,7 @@ pub fn term_i(
 ///
 /// # Panics
 /// `qd::third::third_dynamic`'s, and at a point that is not dynamic.
-pub fn term_i_dynamic(
+pub(crate) fn term_i_dynamic(
     p: &Point,
     qd: &Qd,
     dirs: (&[f64], &[f64], &[f64]),
@@ -135,7 +135,10 @@ pub fn term_i_dynamic(
 
 /// Σ_(ab|v) λ^·D g from the three seconds D_ab g, D_bv g and D_av g and
 /// λ^v, λ^a and λ^b with their bars, in that order.
-pub fn multiplier(seconds: [&Second; 3], along: [(&Multipliers<'_>, &Multipliers<'_>); 3]) -> Term {
+pub(crate) fn multiplier(
+    seconds: [&Second; 3],
+    along: [(&Multipliers<'_>, &Multipliers<'_>); 3],
+) -> Term {
     seconds
         .iter()
         .zip(along)
@@ -150,7 +153,7 @@ pub fn multiplier(seconds: [&Second; 3], along: [(&Multipliers<'_>, &Multipliers
 /// # Panics
 /// `qd::couplings::at`'s, and if a root is not R₀'s own at a corner or PC's
 /// dropped counts are not the point's there.
-pub fn geometries(
+pub(crate) fn geometries(
     p: &Point,
     (dirs, h): (&[Vec<f64>; 3], f64),
     at_r0: &Geometry,
@@ -191,7 +194,7 @@ fn held(
 ///
 /// # Panics
 /// `qd::couplings::at`'s.
-pub fn settled(
+pub(crate) fn settled(
     p: &Point,
     qd: &Qd,
     dirs: &[Vec<f64>; 3],
@@ -229,7 +232,7 @@ pub fn settled(
 ///
 /// # Errors
 /// `eigenvalue_third`'s refusals.
-pub fn eigenvalue(
+pub(crate) fn eigenvalue(
     qd: &Qd,
     first: &[&[f64]],
     second: &[((usize, usize), &[f64])],
@@ -249,7 +252,11 @@ pub fn eigenvalue(
 /// The pair bound over `m` QD states (`docs/nevpt2_cubic.md`, "The
 /// divisions"), at the rates φ and χ, a first coupling's error `dh`, a
 /// second's `dh_ab` and a gap's `de`.
-pub fn pair_bound(m: usize, (phi, chi): (f64, f64), (dh, dh_ab, de): (f64, f64, f64)) -> f64 {
+pub(crate) fn pair_bound(
+    m: usize,
+    (phi, chi): (f64, f64),
+    (dh, dh_ab, de): (f64, f64, f64),
+) -> f64 {
     let m = m as f64;
     6.0 * m * (m - 1.0) * (3.0 * phi * phi * dh + 2.0 * phi.powi(3) * de)
         + 6.0 * (m - 1.0) * (phi * dh_ab + chi * (dh + phi * de))
@@ -258,7 +265,7 @@ pub fn pair_bound(m: usize, (phi, chi): (f64, f64), (dh, dh_ab, de): (f64, f64, 
 /// Eq. dw3's W‴ term along `dirs` (the module's "The W‴ term") at the
 /// roots' `energies`, the weights' multiplier `mu` and each root's
 /// dE_s/dR_A `total` (`A R + s`, R roots).
-pub fn weight_third(
+pub(crate) fn weight_third(
     weights: DynamicWeights,
     (energies, mu, total): (&[f64], &[f64], &[f64]),
     dirs: [&[f64]; 3],
@@ -287,7 +294,7 @@ pub fn weight_third(
 
 /// S at `p` under `qd` (the module's "The residuals' share"), ‖A⁻¹‖
 /// `inverse_norm`, max|H| `max_hessian`.
-pub fn residual_estimate(p: &Point, qd: &Qd, inverse_norm: f64, max_hessian: f64) -> f64 {
+pub(crate) fn residual_estimate(p: &Point, qd: &Qd, inverse_norm: f64, max_hessian: f64) -> f64 {
     let norm = (qd.z_o.iter().chain(&qd.z_c))
         .map(|x| x * x)
         .sum::<f64>()
@@ -298,6 +305,6 @@ pub fn residual_estimate(p: &Point, qd: &Qd, inverse_norm: f64, max_hessian: f64
 
 /// The bar of a cubic along a committed row of `qd_<point>_total` whose own
 /// error is none: twice R(v)'s error and the pair bound, plus `extra`.
-pub fn energies_bar(row: &[f64], extra: f64) -> f64 {
+pub(crate) fn energies_bar(row: &[f64], extra: f64) -> f64 {
     2.0 * (row[9] + row[7]) + extra
 }

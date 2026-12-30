@@ -1,5 +1,5 @@
 /// `(n)!!` over odd `n`, the empty product for `n <= 1`.
-pub fn double_factorial(n: i32) -> f64 {
+pub(crate) fn double_factorial(n: i32) -> f64 {
     let mut result = 1.0;
     let mut k = n;
     while k > 1 {
@@ -12,7 +12,7 @@ pub fn double_factorial(n: i32) -> f64 {
 /// The angular Gaussian-moment inner product the harmonic table is
 /// normalized under: the product over axes of `(p + q - 1)!!`, zero if
 /// any axis sum is odd.
-pub fn monomial_gram(p: [i32; 3], q: [i32; 3]) -> f64 {
+pub(crate) fn monomial_gram(p: [i32; 3], q: [i32; 3]) -> f64 {
     let mut result = 1.0;
     for axis in 0..3 {
         let s = p[axis] + q[axis];
@@ -26,7 +26,7 @@ pub fn monomial_gram(p: [i32; 3], q: [i32; 3]) -> f64 {
 
 /// The row of the Cartesian monomial `p` within its shell of momentum
 /// `l`.
-pub fn row_of(l: i32, p: [i32; 3]) -> usize {
+pub(crate) fn row_of(l: i32, p: [i32; 3]) -> usize {
     super::cartesian_powers(l)
         .iter()
         .position(|&q| q == p)

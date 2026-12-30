@@ -17,14 +17,14 @@ use serde_json::{Value, json};
 use std::marker::PhantomData;
 
 /// The tight commutator.
-pub const TIGHT_COMMUTATOR: f64 = 1e-10;
+pub(crate) const TIGHT_COMMUTATOR: f64 = 1e-10;
 
 /// The largest reduced exponent `ab / (a + b)` of the most diffuse
 /// primitives of two cc-pVDZ shells that can fall under the screen, 1/bohr²:
 /// every contracted shell of H and O carries a diffuse primitive but the
 /// polarization ones, H's p at 0.727 and O's d at 1.185, whose own pair is
 /// 0.59; taken at 0.6.
-pub const REDUCED_EXPONENT: f64 = 0.6;
+pub(crate) const REDUCED_EXPONENT: f64 = 0.6;
 
 /// The case `name` of fb-integrals-host's `tests/data/gradient.json`'s `df_rhf`.
 fn case(name: &str) -> Value {
@@ -48,7 +48,7 @@ fn case(name: &str) -> Value {
 /// water beside the distorted water moved by (1.3, 5.2, 7.6), its O 9.3
 /// bohr and its nearest H 8.6 bohr from the first molecule's atoms, so the
 /// default screen drops the polarization pairs across the gap.
-pub fn stretched_dimer() -> Value {
+pub(crate) fn stretched_dimer() -> Value {
     let a = case("h2o_ccpvdz");
     let b = case("h2o_distorted_ccpvdz");
     let shift = [1.3, 5.2, 7.6];
@@ -79,7 +79,7 @@ pub fn stretched_dimer() -> Value {
 /// spectral norms, bounded; and, from a Hessian run (its CPHF at
 /// [`super::TIGHT_CPHF`], which the bars carry through U), U's largest
 /// column and the Hessian.
-pub struct AtDefaults {
+pub(crate) struct AtDefaults {
     pub total: Vec<f64>,
     pub dropped: usize,
     pub dropped_bound: f64,
@@ -115,7 +115,7 @@ pub struct AtDefaults {
 /// test binary for each set of arguments and shared by the cases that ask
 /// for it, so a binary whose cases compare against the same run pays for
 /// it once.
-pub fn at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> &'static AtDefaults {
+pub(crate) fn at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> &'static AtDefaults {
     type Runs = Vec<((Option<u64>, bool, bool), &'static AtDefaults)>;
     static RUNS: std::sync::Mutex<Runs> = std::sync::Mutex::new(Vec::new());
     let key = (schwarz.map(f64::to_bits), tight, hessian);
@@ -245,7 +245,7 @@ fn run_at_defaults(schwarz: Option<f64>, tight: bool, hessian: bool) -> AtDefaul
 /// by `-Σ b_Q (E D B_Q + B_Q D E)`, each `‖E D B_Q‖_F` at most the 2-norms
 /// of rows m and n of `D B_Q`, so `½ K` by at most `‖b‖ (R_m + R_n)`,
 /// `R_m² = Σ_Q ‖(D B_Q)_{m,:}‖²`: the second, their sum.
-pub fn column_sensitivities(none: &AtDefaults, screened: &AtDefaults) -> (f64, f64) {
+pub(crate) fn column_sensitivities(none: &AtDefaults, screened: &AtDefaults) -> (f64, f64) {
     let n_col = none.columns.len();
     let n_aux = none.b.len() / n_col;
     let n = (none.d.len() as f64).sqrt().round() as usize;
@@ -310,7 +310,7 @@ pub fn column_sensitivities(none: &AtDefaults, screened: &AtDefaults) -> (f64, f
 
 /// The stretched dimer's largest distance between two of its atoms, bohr:
 /// the farthest a shell pair's centres lie apart.
-pub fn largest_distance() -> f64 {
+pub(crate) fn largest_distance() -> f64 {
     let atoms = stretched_dimer()["atoms"].as_array().unwrap().clone();
     let at = |a: &Value| -> Vec<f64> { (0..3).map(|k| a["coord"][k].as_f64().unwrap()).collect() };
     let mut r = 0.0_f64;
@@ -333,7 +333,7 @@ pub fn largest_distance() -> f64 {
 /// and `∂²E/∂x∂κ = -4 B^x = -4 M U^x`. M symmetric, `δg_x = -U^x · w`,
 /// with no gap and no derivative scale: at most `‖U^x‖_F ‖w‖_F`, and
 /// `r = 2√2 ‖F_ov‖_F`, so `‖w‖_F = √2 r`: `√2 u r`.
-pub fn convergence_error(r: f64, u: f64) -> f64 {
+pub(crate) fn convergence_error(r: f64, u: f64) -> f64 {
     std::f64::consts::SQRT_2 * u * r
 }
 
@@ -347,7 +347,7 @@ pub fn convergence_error(r: f64, u: f64) -> f64 {
 /// U_ai + [C_vᵀ G(D_U) C_o]_ai`, `D_U = 2 (X + Xᵀ)`, `X = C_v U C_oᵀ`,
 /// `G = J − ½ K`, is `M_ai,bj = (ε_a − ε_i) δ + Σ_Q (4 b_ai b_bj − b_ab b_ij
 /// − b_aj b_bi)`, at row `a + n_vir i`, U's.
-pub fn orbital_hessian_bounds(run: &AtDefaults) -> (f64, f64) {
+pub(crate) fn orbital_hessian_bounds(run: &AtDefaults) -> (f64, f64) {
     let n_col = run.columns.len();
     let n_aux = run.b.len() / n_col;
     let n = run.epsilon.len();

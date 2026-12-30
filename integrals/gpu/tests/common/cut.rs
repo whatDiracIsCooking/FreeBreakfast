@@ -11,12 +11,12 @@
 //! thread's serial loop over thousands of record products.
 
 /// A record range, `[begin, end)`.
-pub type Records = (i32, i32);
+pub(crate) type Records = (i32, i32);
 
 /// The sub-cells of a launch of `cells`, each a cell's bra and aux record
 /// ranges, toward `target`: each as the index of its cell and its own bra
 /// and aux ranges, a cell's sub-cells together tiling it.
-pub fn cut(cells: &[(Records, Records)], target: i32) -> Vec<(usize, Records, Records)> {
+pub(crate) fn cut(cells: &[(Records, Records)], target: i32) -> Vec<(usize, Records, Records)> {
     let len = |r: Records| (r.1 - r.0) as usize;
     let work: usize = cells.iter().map(|&(b, a)| len(b) * len(a)).sum();
     let w = work.div_ceil(target.max(1) as usize).max(1);

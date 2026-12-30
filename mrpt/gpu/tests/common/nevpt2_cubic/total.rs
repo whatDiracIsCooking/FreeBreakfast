@@ -41,7 +41,7 @@ use super::third::{self, Third};
 
 /// The total's two parts, each on its own ladder (the module's "The
 /// total").
-pub struct Total {
+pub(crate) struct Total {
     /// L's terms along (a, b, v).
     pub third: Third,
     /// L's rounding at one evaluation.
@@ -53,13 +53,13 @@ pub struct Total {
 impl Total {
     /// The total's R and its error bar, the parts' sums (the module's
     /// "The total").
-    pub fn richardson(&self) -> (f64, f64) {
+    pub(crate) fn richardson(&self) -> (f64, f64) {
         let ((l, l_error), (m, m_error)) = (self.third_part(), self.term.richardson(2));
         (l + m, l_error + m_error)
     }
 
     /// L's R(h) and its error bar alone.
-    pub fn third_part(&self) -> (f64, f64) {
+    pub(crate) fn third_part(&self) -> (f64, f64) {
         let (r, e) = self.third.ladder(0, self.sigma).richardson();
         (r[0], e[0])
     }
@@ -69,7 +69,7 @@ impl Total {
     /// past ten times its rounding (1.125 σ / h³ for L, as
     /// `skeleton::Ladder::ratios` counts it, and `Term::ratio`'s), so that
     /// the ratio shows the stencil's order.
-    pub fn ratios(&self) -> [(f64, bool); 2] {
+    pub(crate) fn ratios(&self) -> [(f64, bool); 2] {
         let [d1, d2, d4] = [0, 1, 2].map(|k| self.third.d[k][0]);
         let rounding = 1.125 * self.sigma / self.third.h.powi(3);
         [
@@ -85,7 +85,7 @@ impl Total {
 ///
 /// # Panics
 /// [`third::terms_at`]'s and [`multiplier::constraints_at`]'s.
-pub fn total(
+pub(crate) fn total(
     p: &Point,
     (a, b, v): (&[f64], &[f64], &[f64]),
     along: [(&Multipliers<'_>, &Multipliers<'_>); 3],
@@ -110,7 +110,7 @@ pub fn total(
 /// v's part in the molecule's plane, each atom's move less its share
 /// along the normal, not renormalized (the module's "The direction under
 /// SC").
-pub fn in_plane(p: &Point, v: &[f64]) -> Vec<f64> {
+pub(crate) fn in_plane(p: &Point, v: &[f64]) -> Vec<f64> {
     let at: Vec<[f64; 3]> = (p.water.molecule.atoms().iter())
         .map(|a| [a.position.x, a.position.y, a.position.z])
         .collect();
@@ -133,7 +133,7 @@ pub fn in_plane(p: &Point, v: &[f64]) -> Vec<f64> {
 
 /// The one-root directional reference of one case and contraction,
 /// `tools/emit/nevpt2_cubic_reference.py`'s.
-pub struct Reference {
+pub(crate) struct Reference {
     /// R(v), `n × n`, symmetric.
     pub r: Vec<f64>,
     pub direction: Vec<f64>,
@@ -146,7 +146,7 @@ pub struct Reference {
 }
 
 /// The reference's directory, `tests/data/nevpt2_cubic/`.
-pub fn reference_path(file: &str) -> std::path::PathBuf {
+pub(crate) fn reference_path(file: &str) -> std::path::PathBuf {
     crate::common::mcscf_data_dir()
         .join("nevpt2_cubic")
         .join(file)
@@ -164,7 +164,7 @@ impl Reference {
     ///
     /// # Panics
     /// [`Reference::read_case`]'s.
-    pub fn read(c: Contraction) -> Self {
+    pub(crate) fn read(c: Contraction) -> Self {
         Self::read_case("", c)
     }
 
@@ -173,7 +173,7 @@ impl Reference {
     ///
     /// # Panics
     /// If the json or the array is missing or unreadable.
-    pub fn read_case(prefix: &str, c: Contraction) -> Self {
+    pub(crate) fn read_case(prefix: &str, c: Contraction) -> Self {
         let key = format!("{prefix}{}", tag(c));
         let text = std::fs::read_to_string(reference_path("directional.json"));
         let doc: Value = serde_json::from_str(&text.expect("directional.json")).unwrap();
@@ -204,7 +204,7 @@ impl Reference {
     }
 
     /// aᵀ R(v) b and its bar (the module's "The reference").
-    pub fn contract(&self, a: &[f64], b: &[f64]) -> (f64, f64) {
+    pub(crate) fn contract(&self, a: &[f64], b: &[f64]) -> (f64, f64) {
         let n = a.len();
         let value = (0..n)
             .flat_map(|i| (0..n).map(move |j| (i, j)))
@@ -215,14 +215,14 @@ impl Reference {
     }
 
     /// The largest |element| of R(v).
-    pub fn largest(&self) -> f64 {
+    pub(crate) fn largest(&self) -> f64 {
         self.r.iter().fold(0.0_f64, |l, x| l.max(x.abs()))
     }
 }
 
 /// S at `p` (the module's "The residuals' share"), ‖A⁻¹‖ `inverse_norm`,
 /// max|H| `max_hessian`.
-pub fn residual_estimate(p: &Point, inverse_norm: f64, max_hessian: f64) -> f64 {
+pub(crate) fn residual_estimate(p: &Point, inverse_norm: f64, max_hessian: f64) -> f64 {
     let m = &p.multipliers;
     let norm = (m.z_o.iter().chain(&m.z_c))
         .map(|x| x * x)

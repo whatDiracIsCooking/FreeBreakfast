@@ -11,10 +11,10 @@
 //! and the Woodbury step's z^x, `casscf_cubic_roots` ([`roots`]) each
 //! root's D_xyz E_s and scalars, and `cubic` eq. dw's sum.
 
-pub mod df_cubic;
-pub mod response;
-pub mod roots;
-pub mod sum;
+pub(crate) mod df_cubic;
+pub(crate) mod response;
+pub(crate) mod roots;
+pub(crate) mod sum;
 
 use fb_core::error_handling::{Error, Result};
 use fb_mcscf::dynamic_weights::DynamicWeights;

@@ -14,9 +14,9 @@ use fb_core_gpu::device::{
     wwr_blas_side_mode, wwr_half,
 };
 
-pub mod denominators;
-pub mod diis;
-pub mod einsum;
+pub(crate) mod denominators;
+pub(crate) mod diis;
+pub(crate) mod einsum;
 
 use crate::{
     FB_CHOLESKY_TILE, FB_HESSENBERG_QR_MAX_ORDER, FB_JACOBI_MAX_ORDER, FB_TRSM_TILE,

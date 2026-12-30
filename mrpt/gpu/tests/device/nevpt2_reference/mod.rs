@@ -60,7 +60,7 @@ use fb_mrpt::nevpt2::state::{self, QdResults, Results};
 
 use crate::common::{Tables, fd};
 
-pub mod gradient;
+pub(crate) mod gradient;
 
 /// The ring of the manager's passes.
 const RING: usize = 2;
@@ -96,20 +96,20 @@ fn data() -> PathBuf {
 }
 
 /// `tests/data/<file>` ([`crate::common::fixture`]), parsed.
-pub fn json(file: &str) -> serde_json::Value {
+pub(crate) fn json(file: &str) -> serde_json::Value {
     let path = crate::common::fixture(file);
     serde_json::from_str(&std::fs::read_to_string(path).expect(file)).expect(file)
 }
 
 /// The array `name.npy` under `tests/data/<dir>` ([`crate::common::fixture`]).
-pub fn npy(dir: &str, name: &str) -> Vec<f64> {
+pub(crate) fn npy(dir: &str, name: &str) -> Vec<f64> {
     let path = crate::common::fixture(dir).join(format!("{name}.npy"));
     fb_io::npy::read_npy(&path).expect("a committed array").data
 }
 
 /// A molecule, its sets, and the start C, `n × n` column-major in the
 /// space's order: core, active, the rest.
-pub struct System {
+pub(crate) struct System {
     /// Where it came from, `start_<case>` or `scf_<row>`: the first part
     /// of its committed points' names ([`Ask::point`]).
     name: String,
@@ -130,7 +130,7 @@ pub struct System {
 impl System {
     /// `casscf_df.json`'s case `name` from its start in
     /// `casscf_start.json`, already in the space's order.
-    pub fn start(name: &str) -> Self {
+    pub(crate) fn start(name: &str) -> Self {
         let (atoms, basis) = case_atoms(name);
         let start = &json("casscf_start.json")["cases"][name];
         let size = |key: &str| start[key].as_u64().expect("a size") as usize;
@@ -157,7 +157,7 @@ impl System {
     /// `scf.json`'s row `row` with the frontier space of `n_act`
     /// orbitals and `nelecas` electrons: the core the lowest. Its
     /// geometry is the row's `.xyz`, or its `casscf_df.json` case's.
-    pub fn scf(row: &str, (n_act, nelecas): (usize, usize)) -> Self {
+    pub(crate) fn scf(row: &str, (n_act, nelecas): (usize, usize)) -> Self {
         let r = &json("scf.json")["rows"][row];
         let int = |key: &str| r[key].as_i64().expect("an integer");
         let (charge, multiplicity) = (int("charge") as i32, int("multiplicity") as i32);
@@ -193,7 +193,7 @@ impl System {
     /// lowest `n_core` of the rest, then `active` in its order, then the
     /// rest, as the `[casscf]` step orders its start.
     #[must_use]
-    pub fn active(mut self, active: &[usize]) -> Self {
+    pub(crate) fn active(mut self, active: &[usize]) -> Self {
         assert_eq!(active.len(), self.n_act, "one index an active orbital");
         let n = self.c.len().isqrt();
         let rest = (0..n).filter(|i| !active.contains(i));
@@ -211,7 +211,7 @@ impl System {
     /// CI solver's own guesses, in place of its committed point: the full
     /// solve.
     #[must_use]
-    pub fn full_solve(mut self) -> Self {
+    pub(crate) fn full_solve(mut self) -> Self {
         self.full_solve = true;
         self
     }
@@ -242,7 +242,7 @@ fn case_atoms(name: &str) -> (Vec<Atom>, String) {
 }
 
 /// The reference the classes are over.
-pub enum Reference {
+pub(crate) enum Reference {
     /// `[casci]`'s one root at the start's orbitals.
     Casci,
     /// `[casscf]`'s state average of `roots` roots at `weights`, or at
@@ -257,14 +257,14 @@ pub enum Reference {
 /// One `[nevpt2]` over the reference: PC's walks or SC's, its lowest
 /// `frozen` core orbitals frozen.
 #[derive(Clone, Copy)]
-pub struct Variant {
+pub(crate) struct Variant {
     pub pc: bool,
     pub frozen: usize,
 }
 
 /// What a run asks: the system, its reference, the variants, and whether
 /// each is QD-NEVPT2.
-pub struct Ask {
+pub(crate) struct Ask {
     pub system: System,
     pub reference: Reference,
     pub variants: Vec<Variant>,
@@ -273,7 +273,7 @@ pub struct Ask {
 
 /// One variant's answer, root r's class k at `8 r + k`.
 #[derive(Clone, Default)]
-pub struct Got {
+pub(crate) struct Got {
     pub correlation: Vec<f64>,
     pub classes: Vec<f64>,
     pub norms: Vec<f64>,
@@ -284,7 +284,7 @@ pub struct Got {
 
 /// The reference's roots and weights, and each variant's answer.
 #[derive(Clone)]
-pub struct Answer {
+pub(crate) struct Answer {
     pub energies: Vec<f64>,
     pub weights: Vec<f64>,
     pub got: Vec<Got>,
@@ -936,7 +936,7 @@ type Buffers<'b> = (
 ///
 /// # Panics
 /// If the declared parity misses the roots past [`PARITY_BAR`].
-pub fn run(ask: Ask) -> Answer {
+pub(crate) fn run(ask: Ask) -> Answer {
     answered(planned(ask, Nevpt2S, None))
 }
 
@@ -947,7 +947,7 @@ pub fn run(ask: Ask) -> Answer {
 ///
 /// # Panics
 /// [`run`]'s, and if a turn's roots are not two of the reference's.
-pub fn run_uniform(ask: Ask, turn: Option<(usize, usize, f64)>) -> Answer {
+pub(crate) fn run_uniform(ask: Ask, turn: Option<(usize, usize, f64)>) -> Answer {
     assert!(ask.qd, "the uniform perturber space is QD's");
     if let Some((i, j, _)) = turn {
         assert!(

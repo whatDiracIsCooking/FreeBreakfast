@@ -17,17 +17,17 @@ use fb_integrals_sys::fb_primitive_pair_class_view;
 
 /// The byte a writable buffer is filled with, to see whether anything
 /// wrote it.
-pub const SENTINEL: u8 = 0xA5;
+pub(crate) const SENTINEL: u8 = 0xA5;
 
 /// `data` in pinned memory, the host end of a call.
-pub fn pinned<T: Plain>(budget: &Budget<'_>, data: &[T]) -> PinnedBuf<T> {
+pub(crate) fn pinned<T: Plain>(budget: &Budget<'_>, data: &[T]) -> PinnedBuf<T> {
     let mut p = budget.pinned::<T>(0, data.len());
     p.copy_from_slice(data);
     p
 }
 
 /// `data` uploaded into a device buffer.
-pub fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, data: &[T]) -> DeviceBuf<T> {
+pub(crate) fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, data: &[T]) -> DeviceBuf<T> {
     // Over any `Plain`, the i32 tables too: `fb_core_gpu::testing::upload` is f64 alone.
     let mut d = budget.device::<T>(0, data.len());
     drop(
@@ -41,21 +41,21 @@ pub fn device<T: Plain>(budget: &Budget<'_>, stream: &Stream, data: &[T]) -> Dev
 }
 
 /// A device buffer of `len` elements, every byte [`SENTINEL`].
-pub fn filled<T: Plain>(budget: &Budget<'_>, stream: &Stream, len: usize) -> DeviceBuf<T> {
+pub(crate) fn filled<T: Plain>(budget: &Budget<'_>, stream: &Stream, len: usize) -> DeviceBuf<T> {
     let mut d = budget.device::<T>(0, len);
     stream.fill(&mut d, SENTINEL).unwrap();
     d
 }
 
 /// `d` downloaded.
-pub fn read<T: Plain>(budget: &Budget<'_>, stream: &Stream, d: &DeviceBuf<T>) -> Vec<T> {
+pub(crate) fn read<T: Plain>(budget: &Budget<'_>, stream: &Stream, d: &DeviceBuf<T>) -> Vec<T> {
     // Over any `Plain`, as `device` is: `fb_core_gpu::testing::download` is f64 alone.
     let host = budget.pinned::<T>(0, d.len());
     stream.download(host, d).unwrap().sync().unwrap().to_vec()
 }
 
 /// The panic message of `f`, which must panic.
-pub fn refusal(f: impl FnOnce()) -> String {
+pub(crate) fn refusal(f: impl FnOnce()) -> String {
     let payload = catch_unwind(AssertUnwindSafe(f)).expect_err("the call is refused");
     payload
         .downcast_ref::<String>()
@@ -68,7 +68,7 @@ pub fn refusal(f: impl FnOnce()) -> String {
 /// `f` in their order (ζ, P, P − A, P − B, `s`) and every other pointer
 /// null: what the crate's own `class_view` builds, with the pointers a
 /// test's choice, so a refusal can be reached with null or dangling ones.
-pub fn class_view(
+pub(crate) fn class_view(
     la: i32,
     lb: i32,
     n_rec: i32,

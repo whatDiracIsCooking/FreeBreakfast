@@ -55,7 +55,7 @@ use super::share;
 /// Lagrangian's (Z, {z_r}, Θ) packed, (Z, {z_r}, Θ)^C, ζ^C, b^A's shares
 /// (a packed-pairs column a coordinate) and X_N.
 #[derive(Clone)]
-pub struct Side {
+pub(crate) struct Side {
     pub w: Vec<f64>,
     pub z: Vec<f64>,
     pub lambdas: Vec<f64>,
@@ -69,7 +69,7 @@ pub struct Side {
 /// `fb_mrpt::nevpt2::cubic::qd_dynamic::Rates`' stacks, in its layouts:
 /// ṗ^A and D_A a_r as one, `p_dot` −μ^A and `a_dot` zero.
 #[derive(Clone)]
-pub struct Rates {
+pub(crate) struct Rates {
     pub weights: DynamicWeights,
     pub energies: Vec<f64>,
     pub total: Vec<f64>,
@@ -84,7 +84,7 @@ pub struct Rates {
 
 impl Rates {
     /// The library's, over these.
-    pub fn library(&self) -> qd_dynamic::Rates<'_> {
+    pub(crate) fn library(&self) -> qd_dynamic::Rates<'_> {
         qd_dynamic::Rates {
             weights: self.weights,
             roots: Roots {
@@ -122,7 +122,7 @@ struct Extra {
 /// order), `(3 n_atom)³` each, with the cross terms and `dynamic_third`,
 /// zero at fixed weights.
 #[derive(Default)]
-pub struct Got {
+pub(crate) struct Got {
     pub roots: Vec<f64>,
     pub focks: Vec<Vec<f64>>,
     pub rdm_focks: Vec<[Vec<f64>; 2]>,
@@ -505,7 +505,7 @@ fn download_head(
 }
 
 /// `c`'s tag in a fixture's name.
-pub fn tag(c: Contraction) -> &'static str {
+pub(crate) fn tag(c: Contraction) -> &'static str {
     match c {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
@@ -515,7 +515,7 @@ pub fn tag(c: Contraction) -> &'static str {
 /// Each contraction's call at the point `p`, its fixtures' prefix `at`
 /// (`<qd_unequal|qd_equal>`, the module's "Inputs"): b^A's shares E_ρ's,
 /// Z's and the pairs' summed.
-pub fn sides(p: &Point, at: &str) -> [Side; 2] {
+pub(crate) fn sides(p: &Point, at: &str) -> [Side; 2] {
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let pairs = Pairs::new(m, nc, a).expect("the pairs");
@@ -564,7 +564,7 @@ pub fn sides(p: &Point, at: &str) -> [Side; 2] {
 
 /// The probe's plan at the point `p` over `calls`, the Fock matrices of
 /// `rdms` built beside each root's (the module's doc).
-pub fn run(p: &Point, calls: Vec<Side>, rdms: Vec<(Vec<f64>, Vec<f64>)>) -> Got {
+pub(crate) fn run(p: &Point, calls: Vec<Side>, rdms: Vec<(Vec<f64>, Vec<f64>)>) -> Got {
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let pairs = Pairs::new(m, nc, a).expect("the pairs");
@@ -593,7 +593,7 @@ pub fn run(p: &Point, calls: Vec<Side>, rdms: Vec<(Vec<f64>, Vec<f64>)>) -> Got 
 
 /// `t` `n³` at `(A n + B) n + C` along (a, b, c), averaged over the six
 /// orderings: the symmetrized tensor's.
-pub fn along(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
+pub(crate) fn along(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
     let n = a.len();
     let once = |[a, b, c]: [&[f64]; 3]| -> f64 {
         let mut sum = 0.0;

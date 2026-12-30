@@ -44,22 +44,22 @@ use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
 use serde_json::Value;
 
 /// The staleness guard's bar on `max |F C − S C ε|`.
-pub const ROOTHAAN_BAR: f64 = 1e-8;
+pub(crate) const ROOTHAAN_BAR: f64 = 1e-8;
 /// The command that writes the committed orbitals and z again.
-pub const REGENERATE: &str = "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group \
+pub(crate) const REGENERATE: &str = "CUDA_VISIBLE_DEVICES=<k> OMP_NUM_THREADS=6 uv run --frozen --group \
                               tools python mp2/gpu/tests/data/mp2_density_reference.py";
 /// Where a probe's single-GPU work runs.
-pub const GPU0: usize = 0;
+pub(crate) const GPU0: usize = 0;
 
 /// This crate's test data.
-pub fn data(name: &str) -> PathBuf {
+pub(crate) fn data(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data")
         .join(name)
 }
 
 /// The case `name` of the reference document `file` of this crate's data.
-pub fn reference_case(file: &str, name: &str) -> Value {
+pub(crate) fn reference_case(file: &str, name: &str) -> Value {
     let text = std::fs::read_to_string(data(file)).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     all["cases"]
@@ -73,7 +73,7 @@ pub fn reference_case(file: &str, name: &str) -> Value {
 
 /// `shape`'s doubles of the committed `name`, failing with the generator's
 /// command.
-pub fn committed(name: &str, shape: &[usize]) -> Vec<f64> {
+pub(crate) fn committed(name: &str, shape: &[usize]) -> Vec<f64> {
     let mut out = vec![0.0; shape.iter().product()];
     fb_io::npy::read_npy_into(&data(name), shape, &mut out)
         .unwrap_or_else(|e| panic!("{e}; write it again with {REGENERATE}"));
@@ -81,7 +81,7 @@ pub fn committed(name: &str, shape: &[usize]) -> Vec<f64> {
 }
 
 /// A packed lower triangle `n (n + 1) / 2` as the full `n × n`.
-pub fn unpack(n: usize, packed: &[f64]) -> Vec<f64> {
+pub(crate) fn unpack(n: usize, packed: &[f64]) -> Vec<f64> {
     let mut full = vec![0.0; n * n];
     full[..triangle_len(n)].copy_from_slice(&packed[..triangle_len(n)]);
     unpack_lower(n, &mut full);
@@ -89,7 +89,7 @@ pub fn unpack(n: usize, packed: &[f64]) -> Vec<f64> {
 }
 
 /// The molecule of `case`, bohr.
-pub fn molecule(case: &Value) -> Molecule {
+pub(crate) fn molecule(case: &Value) -> Molecule {
     let atoms = case["atoms"]
         .as_array()
         .unwrap()
@@ -116,7 +116,7 @@ pub fn molecule(case: &Value) -> Molecule {
 
 /// The `i ≥ j` elements of a pair-energy buffer, `n_occ × n_occ × 2`,
 /// the ones a phase writes.
-pub fn lower_pairs(pairs: &[f64], a: usize) -> Vec<f64> {
+pub(crate) fn lower_pairs(pairs: &[f64], a: usize) -> Vec<f64> {
     let mut out = Vec::new();
     for spin in [0, a * a] {
         for j in 0..a {
@@ -130,7 +130,7 @@ pub fn lower_pairs(pairs: &[f64], a: usize) -> Vec<f64> {
 
 /// A reference case's system at its committed orbitals: the two sets
 /// placed, the host's metric, core Hamiltonian and overlap, and C and ε.
-pub struct System {
+pub(crate) struct System {
     pub basis: BasisSet,
     pub aux: BasisSet,
     pub dims: EriDims,
@@ -151,7 +151,7 @@ impl System {
     /// `case`'s system, its sets, charge and frozen count the case's, at
     /// the committed `c` and `epsilon` arrays, its aux functions held to
     /// the case's `naux`.
-    pub fn new(case: &Value, c: &str, epsilon: &str) -> Self {
+    pub(crate) fn new(case: &Value, c: &str, epsilon: &str) -> Self {
         let name = case["name"].as_str().unwrap();
         let m = molecule(case);
         let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
@@ -182,7 +182,7 @@ impl System {
     }
 
     /// `(n_ao, n_aux, frozen, n_act, n_vir)`.
-    pub fn counts(&self) -> (usize, usize, usize, usize, usize) {
+    pub(crate) fn counts(&self) -> (usize, usize, usize, usize, usize) {
         let n = self.dims.n_ao;
         (
             n,
@@ -196,7 +196,7 @@ impl System {
 
 /// What every step of a plan reads: the system, the manager's limit and
 /// the least of the plan's later calls, and the file's own inputs `X`.
-pub struct Shared<X> {
+pub(crate) struct Shared<X> {
     pub system: System,
     /// `[eri] mem_per_gpu`, unset the default.
     pub eri_limit: Option<u64>,
@@ -214,7 +214,7 @@ impl<X> Deref for Shared<X> {
 }
 
 /// The bus of a plan of [`EriS`] and a probe whose `Output` is `P`.
-pub struct Run<X, P> {
+pub(crate) struct Run<X, P> {
     ledger: Ledger,
     locks: Locks,
     shared: Shared<X>,
@@ -224,7 +224,7 @@ pub struct Run<X, P> {
 
 impl<X, P> Run<X, P> {
     /// The probe's slot, for its `Step::slot`.
-    pub fn probe(&self) -> &Slot<P> {
+    pub(crate) fn probe(&self) -> &Slot<P> {
         &self.probe
     }
 }
@@ -243,14 +243,14 @@ impl<X: Send + Sync + 'static, P: Send + Sync + 'static> Bus for Run<X, P> {
 }
 
 /// The manager and the metric it is built from.
-pub struct Eri {
+pub(crate) struct Eri {
     pub manager: EriManager,
     metric: Vec<DeviceBuf<f64>>,
     staging: Option<PinnedBuf<f64>>,
 }
 
 /// The manager's lock and every GPU's.
-pub fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
+pub(crate) fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
     budget.locks(
         std::iter::once(LockId::Manager(ManagerId::Eri)).chain((0..budget.gpus()).map(LockId::Gpu)),
     );
@@ -258,7 +258,7 @@ pub fn lock_eri_and_every_gpu(budget: &Budget<'_>) {
 
 /// The step that builds the manager's B over every GPU.
 #[derive(Clone, Copy)]
-pub struct EriS;
+pub(crate) struct EriS;
 
 impl<X: Send + Sync + 'static, P: Send + Sync + 'static> Step<Run<X, P>> for EriS {
     const NAME: &'static str = "eri";
@@ -343,7 +343,7 @@ impl<X: Send + Sync + 'static, P: Send + Sync + 'static> Step<Run<X, P>> for Eri
 /// The staleness guard's measure: C uploaded through `staging` into `c`
 /// on gpu0, G of its occupied density by one J/K call into `g`, and
 /// `max |F C − S C ε|`, `F = H + G`; the staging comes home.
-pub fn guard(
+pub(crate) fn guard(
     manager: &EriManager,
     s: &System,
     held: &mut Held<'_>,
@@ -375,7 +375,7 @@ pub fn guard(
 }
 
 /// The guard's measure of case `name` held to [`ROOTHAAN_BAR`].
-pub fn check_guard(name: &str, roothaan: f64) {
+pub(crate) fn check_guard(name: &str, roothaan: f64) {
     println!("{name}: max |F C - S C eps| {roothaan:.3e} at the committed orbitals");
     assert!(
         roothaan <= ROOTHAAN_BAR,
@@ -386,7 +386,7 @@ pub fn check_guard(name: &str, roothaan: f64) {
 
 /// The plan of [`EriS`] and `probe` over `shared` on `devices` logical
 /// GPUs of card 0, budgeted and run.
-pub fn ran<X, P, S>(shared: Shared<X>, devices: usize, probe: S) -> Plan<Run<X, P>>
+pub(crate) fn ran<X, P, S>(shared: Shared<X>, devices: usize, probe: S) -> Plan<Run<X, P>>
 where
     X: Send + Sync + 'static,
     P: Send + Sync + 'static,
@@ -398,7 +398,7 @@ where
 /// The plan of [`EriS`] and `probe` over `shared` on the devices
 /// `physical`, one logical GPU each, budgeted under `backing` and, on a
 /// real one, run: a dry plan reads what the budget sized and runs nothing.
-pub fn planned<X, P, S>(
+pub(crate) fn planned<X, P, S>(
     shared: Shared<X>,
     physical: &[i32],
     probe: S,

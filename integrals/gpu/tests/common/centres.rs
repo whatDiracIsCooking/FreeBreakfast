@@ -31,7 +31,7 @@ use fb_integrals_sys::{
 /// One order's probe at a Γ: for each element of the `(3 n_atom)ⁿ`
 /// result, the largest of the `3ⁿ` centres' terms it is the sum of, and
 /// the element itself, their sum.
-pub struct Centres {
+pub(crate) struct Centres {
     pub largest: Vec<f64>,
     pub sum: Vec<f64>,
 }
@@ -39,7 +39,7 @@ pub struct Centres {
 /// A seeded Γ's factors: the orbitals C, `n × o`, from `seed`, and the
 /// pairs c, `q × o × o`, from `seed + 1`, symmetric in their two occupied
 /// indices, each entry in ±½.
-pub fn seeded_factors(seed: u64, (n, q, o): (usize, usize, usize)) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn seeded_factors(seed: u64, (n, q, o): (usize, usize, usize)) -> (Vec<f64>, Vec<f64>) {
     let mut pairs = seeded(seed + 1, q * o * o);
     for i in 0..o {
         for j in 0..i {
@@ -55,7 +55,7 @@ pub fn seeded_factors(seed: u64, (n, q, o): (usize, usize, usize)) -> (Vec<f64>,
 /// 2 C Cᵀ`, element
 /// `(m, n, P)` at `(m n_ao + n) n_aux + P`, the kernels' layout: `d_P D_mn
 /// + 2 s Σ_ij c_Pij C_mi C_nj` at s = −1.
-pub fn gamma(c: &[f64], orbitals: &[f64], (n, q, o): (usize, usize, usize)) -> Vec<f64> {
+pub(crate) fn gamma(c: &[f64], orbitals: &[f64], (n, q, o): (usize, usize, usize)) -> Vec<f64> {
     let d: Vec<f64> = (0..q)
         .map(|p| 2.0 * (0..o).map(|i| c[p + q * (i + o * i)]).sum::<f64>())
         .collect();
@@ -111,7 +111,7 @@ fn shell_atoms(basis: &BasisSet) -> Vec<i32> {
     clippy::too_many_lines,
     reason = "both kernels' records built once, then each centre's terms read against them"
 )]
-pub fn centres(basis: &BasisSet, aux: &BasisSet, gamma: &[f64]) -> [Centres; 2] {
+pub(crate) fn centres(basis: &BasisSet, aux: &BasisSet, gamma: &[f64]) -> [Centres; 2] {
     check_library().expect("the library is the bindings'");
     let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("centres");
@@ -348,7 +348,7 @@ fn seeded(seed: u64, len: usize) -> Vec<f64> {
 }
 
 /// `D = 2 C Cᵀ` of `c`, `n × o`.
-pub fn density(c: &[f64], n: usize, o: usize) -> Vec<f64> {
+pub(crate) fn density(c: &[f64], n: usize, o: usize) -> Vec<f64> {
     let mut d = vec![0.0; n * n];
     for j in 0..n {
         for i in 0..n {

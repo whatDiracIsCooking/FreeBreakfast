@@ -92,7 +92,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 }
 
 /// The operator at the dynamic weights ([`dynamic_operator`]).
-pub struct Dynamic {
+pub(crate) struct Dynamic {
     /// A_SA, as [`dense_operator`]'s.
     pub dense: Dense,
     /// Each root's g_r = ∂E_r/∂x over the CAS rows: its G over κ_nr's,
@@ -108,7 +108,7 @@ pub struct Dynamic {
 /// μ^A by eq. muA, `[3 n_atom][roots]` each: the value, its bar (b^A's
 /// and z^c,A's, and (Z, {z_r}, Θ)^A's column bar over ‖g_r‖₁), and the
 /// value with its z^A·g_r term dropped.
-pub struct Mu {
+pub(crate) struct Mu {
     pub value: Vec<f64>,
     pub bar: Vec<f64>,
     pub dropped: Vec<f64>,
@@ -117,7 +117,7 @@ pub struct Mu {
 /// The CAS rows: κ_nr's packed pairs, the roots' full layouts side by
 /// side and the rotating pairs (`lx::blocks`' first three at unequal
 /// weights; at equal weights its third block is θ, and no pair rotates).
-pub fn cas_rows(p: &Point) -> [usize; 3] {
+pub(crate) fn cas_rows(p: &Point) -> [usize; 3] {
     let [count, roots, _, _] = lx::blocks(p);
     [
         count,
@@ -141,7 +141,7 @@ fn equal_pairs(p: &Point) -> Vec<((usize, usize), usize)> {
 
 /// The solve's basis (the module's doc), its columns orthonormal over the
 /// CAS rows.
-pub fn basis(p: &Point) -> Vec<Vec<f64>> {
+pub(crate) fn basis(p: &Point) -> Vec<Vec<f64>> {
     let w = &p.water;
     let [count, len, pairs] = cas_rows(p);
     let n = count + len + pairs;
@@ -233,7 +233,7 @@ fn lu_solve(a: &[f64], n: usize, rhs: &[f64]) -> Vec<f64> {
 ///
 /// # Panics
 /// If the plan fails, or its solve's roots are not the point's.
-pub fn dense_operator(p: &Point) -> Dense {
+pub(crate) fn dense_operator(p: &Point) -> Dense {
     operator(p, false).0
 }
 
@@ -242,7 +242,7 @@ pub fn dense_operator(p: &Point) -> Dense {
 ///
 /// # Panics
 /// [`dense_operator`]'s, and at a point that is not dynamic.
-pub fn dynamic_operator(p: &Point) -> Dynamic {
+pub(crate) fn dynamic_operator(p: &Point) -> Dynamic {
     let function = p.dynamic.expect("a point at dynamic weights");
     let (dense, orbital) = operator(p, true);
     let n = dense.basis[0].len();
@@ -361,7 +361,7 @@ fn reduced_transpose(dense: &Dense) -> Vec<f64> {
 /// # Panics
 /// If a library call fails.
 #[expect(clippy::too_many_lines, reason = "the buffers, then the evaluation")]
-pub fn phi_gradient(p: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
+pub(crate) fn phi_gradient(p: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let m2 = m * m;
@@ -543,7 +543,7 @@ pub fn phi_gradient(p: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
 }
 
 /// The unit symmetric z of each inactive pair, `b::inactive_pairs`' order.
-pub fn pair_units(p: &Point) -> Vec<Vec<f64>> {
+pub(crate) fn pair_units(p: &Point) -> Vec<Vec<f64>> {
     let w = &p.water;
     let m = w.n_mo;
     (inactive_pairs(m, (w.n_core, w.n_act)).iter())
@@ -560,7 +560,7 @@ pub fn pair_units(p: &Point) -> Vec<Vec<f64>> {
 /// (`qd_unequal_zcx_<scheme>.npy`'s halves, `[3 n_atom][n_mo²]`) and `phi`
 /// ([`phi_gradient`] of [`pair_units`]), each coordinate's column over the
 /// CAS rows.
-pub fn responses(
+pub(crate) fn responses(
     p: &Point,
     dense: &Dense,
     b: (&[f64], &[f64]),
@@ -583,7 +583,7 @@ pub fn responses(
 /// `lx::n_param_dynamic`'s rows and `phi` each row's p^Φ last, a root
 /// each ([`phi_gradient`]), and μ^A by eq. muA (the module's "The solve at
 /// dynamic weights").
-pub fn responses_dynamic(
+pub(crate) fn responses_dynamic(
     p: &Point,
     dynamic: &Dynamic,
     (b, b_bar): (&[f64], &[f64]),
@@ -738,7 +738,7 @@ fn solve(
 
 /// Eq. zcx's first line over `b`'s κ_oo rows and its bar (the module's
 /// doc), each `[3 n_atom][n_mo²]` column-major per coordinate, symmetric.
-pub fn zcx_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn zcx_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f64>) {
     let w = &p.water;
     let (m, n3) = (w.n_mo, p.coordinates());
     let at = lx::blocks(p)[..3].iter().sum::<usize>();
@@ -761,7 +761,7 @@ pub fn zcx_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f64
 
 /// E_ρ = Σ_r mix_r E_r at each of `moves` (`(v, t)` over `lx::n_param`'s
 /// rows, from the point; the module's "E_ρ along a direction").
-pub fn e_rho(p: &Point, mix: &[f64], moves: &[(Vec<f64>, f64)]) -> Vec<f64> {
+pub(crate) fn e_rho(p: &Point, mix: &[f64], moves: &[(Vec<f64>, f64)]) -> Vec<f64> {
     let zeros = vec![0.0; p.coordinates()];
     let at = qd_b::evaluate(
         p,
@@ -775,7 +775,7 @@ pub fn e_rho(p: &Point, mix: &[f64], moves: &[(Vec<f64>, f64)]) -> Vec<f64> {
 /// ∇⟨c_s|H|c_r⟩ over `lx::n_param`'s rows at each equal pair (the
 /// module's "ζ^A"), `equal_pairs`' order, its θ row ∂⟨c_s|H|c_r⟩/∂θ_sr;
 /// none at unequal weights.
-pub fn pair_gradients(p: &Point) -> Vec<Vec<f64>> {
+pub(crate) fn pair_gradients(p: &Point) -> Vec<Vec<f64>> {
     let zeros = vec![0.0; p.coordinates()];
     let all = p.qd[0].zeta.len();
     let nr = p.weights.len();
@@ -792,7 +792,7 @@ pub fn pair_gradients(p: &Point) -> Vec<Vec<f64>> {
 
 /// ζ^A by eq. zetax over `b`'s θ rows and its bar (the module's "ζ^A"),
 /// each `[3 n_atom][equal pairs]`, `equal_pairs`' order.
-pub fn zeta_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn zeta_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f64>) {
     let n3 = p.coordinates();
     let pairs = equal_pairs(p);
     let (mut value, mut bar) = (Vec::new(), Vec::new());

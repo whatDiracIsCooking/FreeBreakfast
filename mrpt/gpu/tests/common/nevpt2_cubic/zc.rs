@@ -46,7 +46,7 @@ use super::super::qd_point::ledger;
 use super::point::{PC_FLOOR, Point};
 
 /// What [`evaluate`] leaves at one set of inputs.
-pub struct At {
+pub(crate) struct At {
     /// z^c, `n_mo²` column-major, and `zc::multipliers`' report.
     pub zc: Vec<f64>,
     pub report: zc::Multipliers,
@@ -64,7 +64,7 @@ pub struct At {
 /// f's inactive pairs p > q, symmetrized, the core's then the virtuals':
 /// `f_core` (`n_core²`) and `f_virt` (`n_virt²`) as `builders_tangent`
 /// lays them out.
-pub fn off_diagonal(f_core: &[f64], f_virt: &[f64], (nc, nv): (usize, usize)) -> Vec<f64> {
+pub(crate) fn off_diagonal(f_core: &[f64], f_virt: &[f64], (nc, nv): (usize, usize)) -> Vec<f64> {
     let mut out = Vec::new();
     for (block, n) in [(f_core, nc), (f_virt, nv)] {
         for p in 0..n {
@@ -85,7 +85,7 @@ pub fn off_diagonal(f_core: &[f64], f_virt: &[f64], (nc, nv): (usize, usize)) ->
     clippy::too_many_lines,
     reason = "the buffers, then the evaluation, in order"
 )]
-pub fn evaluate(point: &Point, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<At> {
+pub(crate) fn evaluate(point: &Point, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<At> {
     let w = &point.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let (m2, nv, dim) = (m * m, m - nc - a, point.root.len());
@@ -262,7 +262,7 @@ pub fn evaluate(point: &Point, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<At> {
 ///
 /// # Panics
 /// [`evaluate`]'s, and `Point::inputs_at`'s.
-pub fn zc_at(point: &Point, s: f64, d: &[f64]) -> At {
+pub(crate) fn zc_at(point: &Point, s: f64, d: &[f64]) -> At {
     let x = point.along(d);
     let scale = |v: &[f64]| v.iter().map(|x| s * x).collect::<Vec<f64>>();
     let at = point.inputs_at(&scale(d), (&scale(&x.kappa), &scale(&x.c_dot)));
@@ -272,15 +272,15 @@ pub fn zc_at(point: &Point, s: f64, d: &[f64]) -> At {
 }
 
 /// The ladder's steps, in units of the smallest.
-pub const STEPS: [f64; 3] = [1.0, 2.0, 4.0];
+pub(crate) const STEPS: [f64; 3] = [1.0, 2.0, 4.0];
 /// The ratio's tolerance about 4, the stencil's order (`docs/nevpt2_cubic.md`,
 /// "The bars", the references' ladders).
-pub const RATIO: (f64, f64) = (4.0, 0.8);
+pub(crate) const RATIO: (f64, f64) = (4.0, 0.8);
 
 /// The central differences D(k h), k in [`STEPS`], of `len` components
 /// along each of `coordinates` directions, coordinate-major, and one
 /// evaluation's rounding bound on each component (the module's doc).
-pub struct Ladder {
+pub(crate) struct Ladder {
     pub h: f64,
     pub len: usize,
     pub d: [Vec<f64>; 3],
@@ -300,7 +300,7 @@ impl Ladder {
     }
 
     /// R(h) and its error bar, |R(h) − R(2h)| + 1.5 σ / h, each component.
-    pub fn richardson(&self) -> (Vec<f64>, Vec<f64>) {
+    pub(crate) fn richardson(&self) -> (Vec<f64>, Vec<f64>) {
         self.fd().richardson()
     }
 
@@ -309,7 +309,7 @@ impl Ladder {
     ///
     /// # Errors
     /// [`fd::Ladder::ratios`]'.
-    pub fn ratios(&self, range: Range<usize>) -> std::result::Result<Ratios, String> {
+    pub(crate) fn ratios(&self, range: Range<usize>) -> std::result::Result<Ratios, String> {
         self.fd().ratios(range, RATIO)
     }
 }

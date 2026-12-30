@@ -28,14 +28,14 @@ use super::point::Point;
 
 /// The scalars at one point: each root's E_s, and each of `point::CONTRACTIONS`'
 /// a_r, a root each.
-pub struct At {
+pub(crate) struct At {
     pub energies: Vec<f64>,
     pub a: [Vec<f64>; 2],
 }
 
 /// [`At`] at R₀ + `s d` and the inputs moved by `s x^d` (`Point::along`,
 /// `Point::inputs_at`), `d` any Cartesian direction, unit or not.
-pub fn along(p: &Point, d: &[f64], s: f64) -> At {
+pub(crate) fn along(p: &Point, d: &[f64], s: f64) -> At {
     let r: Vec<f64> = d.iter().map(|x| s * x).collect();
     let x = p.along(d);
     let scale = |v: &[f64]| v.iter().map(|y| s * y).collect::<Vec<f64>>();
@@ -49,7 +49,7 @@ pub fn along(p: &Point, d: &[f64], s: f64) -> At {
 ///
 /// # Panics
 /// If the plan fails.
-pub fn evaluate(p: &Point, r: &[f64], (c, roots): (&[f64], &[f64])) -> At {
+pub(crate) fn evaluate(p: &Point, r: &[f64], (c, roots): (&[f64], &[f64])) -> At {
     let water = p.water_at(r, c.to_vec());
     let job = Job {
         weights: p.weights.clone(),

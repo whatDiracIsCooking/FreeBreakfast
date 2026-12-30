@@ -26,9 +26,9 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::read_back;
 
 mod energy;
-pub mod gradient;
-pub mod hessian;
-pub mod options;
+pub(crate) mod gradient;
+pub(crate) mod hessian;
+pub(crate) mod options;
 mod pairs;
 
 pub use energy::{Mp2Output, Mp2Step};

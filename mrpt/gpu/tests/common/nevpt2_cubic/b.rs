@@ -89,7 +89,7 @@ const REACH: f64 = 0.1;
 
 /// The inactive pairs p > q, both core or both virtual, q-major: κ_oo's
 /// rows.
-pub fn inactive_pairs(m: usize, (nc, na): (usize, usize)) -> Vec<(usize, usize)> {
+pub(crate) fn inactive_pairs(m: usize, (nc, na): (usize, usize)) -> Vec<(usize, usize)> {
     let space = |p: usize| match p {
         p if p < nc => 0,
         p if p < nc + na => 1,
@@ -103,7 +103,7 @@ pub fn inactive_pairs(m: usize, (nc, na): (usize, usize)) -> Vec<(usize, usize)>
 
 /// The point's parameters: κ_nr's packed pairs, the root's full layout and
 /// κ_oo's pairs.
-pub fn n_param(p: &Point) -> usize {
+pub(crate) fn n_param(p: &Point) -> usize {
     let w = &p.water;
     let pairs = Pairs::new(w.n_mo, w.n_core, w.n_act).expect("the point's pairs");
     pairs.count() + p.root.len() + inactive_pairs(w.n_mo, (w.n_core, w.n_act)).len()
@@ -120,7 +120,7 @@ pub fn n_param(p: &Point) -> usize {
 /// row: it populates perturbers empty by symmetry
 /// (`docs/nevpt2_gradient.md`, "Perturbers empty by symmetry"), so SC's
 /// checks and its array keep the other rows alone.
-pub fn cross_irrep(p: &Point) -> Vec<bool> {
+pub(crate) fn cross_irrep(p: &Point) -> Vec<bool> {
     let w = &p.water;
     let (m, h) = (w.n_mo, &p.h_mo);
     let mut irrep = vec![usize::MAX; m];
@@ -180,7 +180,7 @@ pub fn cross_irrep(p: &Point) -> Vec<bool> {
 
 /// A parameter vector `v` ([`n_param`]'s rows) as the antisymmetric K
 /// (`n_mo²`, column-major) and the root's part.
-pub fn unpacked(p: &Point, v: &[f64]) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn unpacked(p: &Point, v: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let w = &p.water;
     let m = w.n_mo;
     let pairs = Pairs::new(m, w.n_core, w.n_act).expect("the point's pairs");
@@ -197,7 +197,7 @@ pub fn unpacked(p: &Point, v: &[f64]) -> (Vec<f64>, Vec<f64>) {
 }
 
 /// e^𝒦 c, 𝒦 = t (v cᵀ − c vᵀ): c cos|u| + û sin|u|, u = t (v − (c·v) c).
-pub fn sphere(c: &[f64], v: &[f64], t: f64) -> Vec<f64> {
+pub(crate) fn sphere(c: &[f64], v: &[f64], t: f64) -> Vec<f64> {
     let along: f64 = c.iter().zip(v).map(|(a, b)| a * b).sum();
     let u: Vec<f64> = (v.iter().zip(c))
         .map(|(v, c)| t * (v - along * c))
@@ -215,7 +215,7 @@ pub fn sphere(c: &[f64], v: &[f64], t: f64) -> Vec<f64> {
 /// What one evaluation leaves: L_x ([`n_param`]'s rows), its parts apart,
 /// L's terms from its own pieces (`water::Terms::all`'s order), and
 /// `water::Moved`'s L terms at each of the job's local moves.
-pub struct Evaluated {
+pub(crate) struct Evaluated {
     pub gradient: Vec<f64>,
     /// L_x's three parts over the same rows, summing to it to rounding, in
     /// the module's own frame: N's (E_corr + Φ: A and y), E_cas's (G and
@@ -263,7 +263,7 @@ struct Job {
 ///
 /// # Panics
 /// If a plan fails.
-pub fn evaluate(
+pub(crate) fn evaluate(
     points: &[&Point],
     (s, d): (f64, &[f64]),
     floor: f64,
@@ -274,7 +274,7 @@ pub fn evaluate(
 
 /// The frame of the multipliers' terms along κ_nr alone ([`evaluate_nr`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Frame {
+pub(crate) enum Frame {
     /// The moved orbitals' own, as [`evaluate`]'s.
     Own,
     /// The CASSCF cubic's global form (the module's).
@@ -286,7 +286,7 @@ pub enum Frame {
 ///
 /// # Panics
 /// If a plan fails.
-pub fn evaluate_nr(
+pub(crate) fn evaluate_nr(
     points: &[&Point],
     (s, d): (f64, &[f64]),
     floor: f64,
@@ -367,7 +367,7 @@ fn evaluate_on(
 
 /// L_x at R₀ + `s d` and the parameters `s x^d` ([`evaluate`]'s), PC's
 /// walk at [`point::PC_FLOOR`].
-pub fn lagrangian_gradient(point: &Point, s: f64, d: &[f64]) -> Vec<f64> {
+pub(crate) fn lagrangian_gradient(point: &Point, s: f64, d: &[f64]) -> Vec<f64> {
     let mut got = evaluate(&[point], (s, d), point::PC_FLOOR, &[]);
     got.pop().expect("one evaluation").gradient
 }

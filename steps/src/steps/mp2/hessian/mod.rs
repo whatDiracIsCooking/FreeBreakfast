@@ -12,9 +12,9 @@
 //! Fock blocks, the first-order Y, the fit and the response phase's run
 //! both parts call are `fb_mp2::hessian`'s.
 
-pub mod amplitudes;
-pub mod response;
-pub mod sum;
+pub(crate) mod amplitudes;
+pub(crate) mod response;
+pub(crate) mod sum;
 
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Ledger;

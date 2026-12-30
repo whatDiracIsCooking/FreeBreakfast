@@ -62,7 +62,7 @@ use super::b;
 use super::point::{Case, Point};
 
 /// The (κ_nr, c) rows: the packed pairs and the root's full layout.
-pub fn cas_rows(p: &Point) -> (usize, usize) {
+pub(crate) fn cas_rows(p: &Point) -> (usize, usize) {
     let w = &p.water;
     let pairs = Pairs::new(w.n_mo, w.n_core, w.n_act).expect("the point's pairs");
     (pairs.count(), p.root.len())
@@ -71,7 +71,7 @@ pub fn cas_rows(p: &Point) -> (usize, usize) {
 /// The solve's basis (the module's doc), its columns orthonormal over the
 /// (κ_nr, c) rows: the kept pairs' unit vectors, then the singlets off
 /// the root.
-pub fn basis(p: &Point) -> Vec<Vec<f64>> {
+pub(crate) fn basis(p: &Point) -> Vec<Vec<f64>> {
     let w = &p.water;
     let (count, dim) = cas_rows(p);
     let cross = b::cross_irrep(p);
@@ -114,7 +114,7 @@ pub fn basis(p: &Point) -> Vec<Vec<f64>> {
 
 /// The dense operator (the module's "The operator") and what is read off
 /// it.
-pub struct Dense {
+pub(crate) struct Dense {
     /// A_cas over every (κ_nr, c) row, `n² ` column-major, n = count + dim.
     pub full: Vec<f64>,
     /// [`basis`]'s columns, and `Bᵀ A_cas B`, column-major.
@@ -132,7 +132,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 impl Dense {
     /// A_cas v over the (κ_nr, c) rows.
-    pub fn apply(&self, v: &[f64]) -> Vec<f64> {
+    pub(crate) fn apply(&self, v: &[f64]) -> Vec<f64> {
         let n = v.len();
         let mut out = vec![0.0; n];
         for (j, x) in v.iter().enumerate() {
@@ -144,12 +144,12 @@ impl Dense {
     }
 
     /// `v` over the (κ_nr, c) rows in the basis's coordinates, Bᵀ v.
-    pub fn reduce(&self, v: &[f64]) -> Vec<f64> {
+    pub(crate) fn reduce(&self, v: &[f64]) -> Vec<f64> {
         self.basis.iter().map(|u| dot(u, v)).collect()
     }
 
     /// The basis's coordinates `y` back over the rows, B y.
-    pub fn expand(&self, y: &[f64]) -> Vec<f64> {
+    pub(crate) fn expand(&self, y: &[f64]) -> Vec<f64> {
         let mut out = vec![0.0; self.basis[0].len()];
         for (u, y) in self.basis.iter().zip(y) {
             out.iter_mut().zip(u).for_each(|(o, u)| *o += y * u);
@@ -163,7 +163,7 @@ impl Dense {
 ///
 /// # Panics
 /// `Point::on`'s.
-pub fn dense_operator(case: &'static Case, contraction: Contraction) -> (Point, Dense) {
+pub(crate) fn dense_operator(case: &'static Case, contraction: Contraction) -> (Point, Dense) {
     let w = case.water();
     let count = (Pairs::new(w.n_mo, w.n_core, w.n_act).expect("the point's pairs")).count();
     let dim = StringSet::new(w.n_act, w.electrons.0).unwrap().count()
@@ -247,7 +247,7 @@ fn lu_solve(a: &[f64], n: usize, rhs: &[f64]) -> Vec<f64> {
 /// # Panics
 /// If a library call fails.
 #[expect(clippy::too_many_lines, reason = "the buffers, then the evaluation")]
-pub fn phi_gradient(point: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
+pub(crate) fn phi_gradient(point: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
     let w = &point.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let (m2, dim) = (m * m, point.root.len());
@@ -388,7 +388,7 @@ pub fn phi_gradient(point: &Point, zs: &[Vec<f64>]) -> Vec<Vec<f64>> {
 }
 
 /// The unit symmetric z of each inactive pair, `b::inactive_pairs`' order.
-pub fn pair_units(p: &Point) -> Vec<Vec<f64>> {
+pub(crate) fn pair_units(p: &Point) -> Vec<Vec<f64>> {
     let w = &p.water;
     let m = w.n_mo;
     (b::inactive_pairs(m, (w.n_core, w.n_act)).iter())
@@ -402,7 +402,7 @@ pub fn pair_units(p: &Point) -> Vec<Vec<f64>> {
 
 /// (Z, z)^A over every coordinate (the module's "The right-hand side and
 /// the solve"), each coordinate's column over the (κ_nr, c) rows.
-pub struct Solved {
+pub(crate) struct Solved {
     /// `[3 n_atom][count + dim]`, then each column's bar the same way.
     pub value: Vec<f64>,
     pub bar: Vec<f64>,
@@ -419,7 +419,7 @@ pub struct Solved {
 /// (Z, z)^A from `b` and its bar (`b_<scheme>.npy`'s layout, `n_param ×
 /// 3 n_atom` C order), `zcx` and its bar (`zcx_<scheme>.npy`'s halves,
 /// `[3 n_atom][n_mo²]`) and `phi` ([`phi_gradient`] of [`pair_units`]).
-pub fn responses(
+pub(crate) fn responses(
     p: &Point,
     dense: &Dense,
     (b, b_bar): (&[f64], &[f64]),
@@ -493,7 +493,7 @@ pub fn responses(
 
 /// Eq. zcx's first line over `b`'s κ_oo rows and its bar (the module's
 /// doc), each `[3 n_atom][n_mo²]` column-major per coordinate, symmetric.
-pub fn zcx_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn zcx_from_b(p: &Point, (b, b_bar): (&[f64], &[f64])) -> (Vec<f64>, Vec<f64>) {
     let w = &p.water;
     let (m, n3) = (w.n_mo, p.coordinates());
     let (count, dim) = cas_rows(p);

@@ -31,7 +31,7 @@ fn seeded(seed: u64, components: usize, coordinates: usize, h: f64) -> ([Vec<f64
 /// `Ladder::ratios`, its `RATIO` and `RESOLVED`, as they stand there but
 /// for the errors' messages.
 mod zc {
-    pub struct Ladder {
+    pub(super) struct Ladder {
         pub h: f64,
         pub len: usize,
         pub d: [Vec<f64>; 3],
@@ -39,7 +39,7 @@ mod zc {
     }
 
     #[derive(Debug)]
-    pub struct Ratios {
+    pub(super) struct Ratios {
         pub resolved: usize,
         pub worst: f64,
         pub visibility: f64,
@@ -53,7 +53,7 @@ mod zc {
             1.5 * self.rounding[c % self.len] / self.h
         }
 
-        pub fn richardson(&self) -> (Vec<f64>, Vec<f64>) {
+        pub(super) fn richardson(&self) -> (Vec<f64>, Vec<f64>) {
             let [d1, d2, d4] = &self.d;
             (0..d1.len())
                 .map(|c| {
@@ -64,7 +64,7 @@ mod zc {
                 .unzip()
         }
 
-        pub fn ratios(&self, range: std::ops::Range<usize>) -> Result<Ratios, String> {
+        pub(super) fn ratios(&self, range: std::ops::Range<usize>) -> Result<Ratios, String> {
             let [d1, d2, d4] = &self.d;
             let mut out = Ratios {
                 resolved: 0,

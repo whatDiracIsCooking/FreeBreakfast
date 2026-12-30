@@ -40,16 +40,16 @@ use super::skeleton::{Ladder, RUNGS};
 use super::straight::TRIPLES;
 
 /// The terms' names, in `water::Terms::all`'s order.
-pub const TERMS: [&str; 6] = ["l", "e_cas", "e_corr", "orbital", "ci", "phi"];
+pub(crate) const TERMS: [&str; 6] = ["l", "e_cas", "e_corr", "orbital", "ci", "phi"];
 /// A row's columns.
-pub const COLUMNS: [&str; 6] = ["value", "error", "ratio", "d_h", "d_2h", "d_4h"];
+pub(crate) const COLUMNS: [&str; 6] = ["value", "error", "ratio", "d_h", "d_2h", "d_4h"];
 
 /// A set of L's third differences: its name, its case and its point's
 /// files' prefix (`<prefix>point.json`), its evaluation
 /// (`third::terms_at`, or along κ_nr alone `third::terms_at_nr` and
 /// `third::terms_at_nr_own`), differenced by `third::third_by` and
 /// `third::first_by`, and its ladder's first step, bohr.
-pub struct Set {
+pub(crate) struct Set {
     pub name: &'static str,
     pub case: &'static Case,
     pub prefix: &'static str,
@@ -62,7 +62,7 @@ pub struct Set {
 }
 
 /// The set (the module's doc).
-pub const THIRD: Set = Set {
+pub(crate) const THIRD: Set = Set {
     name: "third",
     case: &WATER,
     prefix: "",
@@ -73,7 +73,7 @@ pub const THIRD: Set = Set {
 
 /// `third_nr`, the same along κ_nr alone in the global form
 /// (`nevpt2_cubic_third_nr_device`).
-pub const THIRD_NR: Set = Set {
+pub(crate) const THIRD_NR: Set = Set {
     name: "third_nr",
     case: &WATER,
     prefix: "",
@@ -84,7 +84,7 @@ pub const THIRD_NR: Set = Set {
 
 /// `third_nr_own`, `third_nr`'s along κ_nr alone in the own frame
 /// (`nevpt2_cubic_third_nr_device`).
-pub const THIRD_NR_OWN: Set = Set {
+pub(crate) const THIRD_NR_OWN: Set = Set {
     name: "third_nr_own",
     case: &WATER,
     prefix: "",
@@ -99,7 +99,7 @@ pub const THIRD_NR_OWN: Set = Set {
 /// width, `docs/nevpt2_cubic.md`, "The bars"). Its rows are rounding-bound
 /// where the terms cancel, so a ratio is checked where its spread
 /// resolves.
-pub const DOUBLET_THIRD: Set = Set {
+pub(crate) const DOUBLET_THIRD: Set = Set {
     name: "doublet_third",
     case: &DOUBLET,
     prefix: "doublet_",
@@ -113,7 +113,7 @@ pub const DOUBLET_THIRD: Set = Set {
 ///
 /// # Panics
 /// If the plan fails.
-pub fn terms_at(p: &Point, r: &[f64]) -> [f64; 6] {
+pub(crate) fn terms_at(p: &Point, r: &[f64]) -> [f64; 6] {
     let mut got = b::evaluate(&[p], (1.0, r), point::PC_FLOOR, &[]);
     got.pop().expect("one evaluation").terms
 }
@@ -122,7 +122,7 @@ pub fn terms_at(p: &Point, r: &[f64]) -> [f64; 6] {
 ///
 /// # Panics
 /// If the plan fails.
-pub fn terms_at_nr(p: &Point, r: &[f64]) -> [f64; 6] {
+pub(crate) fn terms_at_nr(p: &Point, r: &[f64]) -> [f64; 6] {
     let mut got = b::evaluate_nr(&[p], (1.0, r), point::PC_FLOOR, b::Frame::Global);
     got.pop().expect("one evaluation").terms
 }
@@ -131,7 +131,7 @@ pub fn terms_at_nr(p: &Point, r: &[f64]) -> [f64; 6] {
 ///
 /// # Panics
 /// If the plan fails.
-pub fn terms_at_nr_own(p: &Point, r: &[f64]) -> [f64; 6] {
+pub(crate) fn terms_at_nr_own(p: &Point, r: &[f64]) -> [f64; 6] {
     let mut got = b::evaluate_nr(&[p], (1.0, r), point::PC_FLOOR, b::Frame::Own);
     got.pop().expect("one evaluation").terms
 }
@@ -139,7 +139,7 @@ pub fn terms_at_nr_own(p: &Point, r: &[f64]) -> [f64; 6] {
 /// Each term's ladder D(k h), k in [`RUNGS`], along a triple (the
 /// module's "The third").
 #[derive(Clone, Copy, Debug)]
-pub struct Third {
+pub(crate) struct Third {
     pub h: f64,
     /// `[rung][term]`.
     pub d: [[f64; 6]; 3],
@@ -147,7 +147,7 @@ pub struct Third {
 
 impl Third {
     /// `term`'s ladder at the rounding `sigma`.
-    pub fn ladder(&self, term: usize, sigma: f64) -> Ladder {
+    pub(crate) fn ladder(&self, term: usize, sigma: f64) -> Ladder {
         Ladder {
             h: self.h,
             d: self.d.map(|rung| vec![rung[term]]),
@@ -162,7 +162,7 @@ impl Third {
 ///
 /// # Panics
 /// [`terms_at`]'s.
-pub fn path_third(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Third {
+pub(crate) fn path_third(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Third {
     third_by(p, dirs, h, terms_at)
 }
 
@@ -170,7 +170,7 @@ pub fn path_third(p: &Point, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Third {
 ///
 /// # Panics
 /// `at`'s.
-pub fn third_by(
+pub(crate) fn third_by(
     p: &Point,
     (a, b, c): (&[f64], &[f64], &[f64]),
     h: f64,
@@ -203,7 +203,7 @@ pub fn third_by(
 ///
 /// # Panics
 /// [`terms_at`]'s.
-pub fn path_first(p: &Point, d: &[f64], h: f64) -> [f64; 3] {
+pub(crate) fn path_first(p: &Point, d: &[f64], h: f64) -> [f64; 3] {
     first_by(p, d, h, terms_at)
 }
 
@@ -211,7 +211,12 @@ pub fn path_first(p: &Point, d: &[f64], h: f64) -> [f64; 3] {
 ///
 /// # Panics
 /// `at`'s.
-pub fn first_by(p: &Point, d: &[f64], h: f64, at: fn(&Point, &[f64]) -> [f64; 6]) -> [f64; 3] {
+pub(crate) fn first_by(
+    p: &Point,
+    d: &[f64],
+    h: f64,
+    at: fn(&Point, &[f64]) -> [f64; 6],
+) -> [f64; 3] {
     RUNGS.map(|k| {
         let s = k * h;
         let l = |s: f64| at(p, &d.iter().map(|x| s * x).collect::<Vec<f64>>())[0];
@@ -221,7 +226,7 @@ pub fn first_by(p: &Point, d: &[f64], h: f64, at: fn(&Point, &[f64]) -> [f64; 6]
 
 /// One evaluation's rounding on each term at `p`, its terms there `at`
 /// (the module's "One evaluation's rounding").
-pub fn rounding(p: &Point, at: &[f64; 6]) -> [f64; 6] {
+pub(crate) fn rounding(p: &Point, at: &[f64; 6]) -> [f64; 6] {
     let unit = 64.0 * f64::EPSILON;
     let one = |v: &[f64]| v.iter().map(|x| x.abs()).sum::<f64>();
     let m = &p.multipliers;
@@ -246,7 +251,7 @@ pub fn rounding(p: &Point, at: &[f64; 6]) -> [f64; 6] {
 
 /// The committed rows of `c`'s array in `set`, `[triple][term][column]`
 /// flat.
-pub fn rows(set: &Set, c: Contraction) -> Vec<f64> {
+pub(crate) fn rows(set: &Set, c: Contraction) -> Vec<f64> {
     let tag = match c {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",

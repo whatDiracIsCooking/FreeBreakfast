@@ -47,10 +47,10 @@
 //! [`EriManager::build_jk`]: crate::EriManager::build_jk
 //! [`Eri::build_jk`]: crate::Eri::build_jk
 
-pub mod localization;
-pub mod options;
-pub mod population;
-pub mod stability;
+pub(crate) mod localization;
+pub(crate) mod options;
+pub(crate) mod population;
+pub(crate) mod stability;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease};

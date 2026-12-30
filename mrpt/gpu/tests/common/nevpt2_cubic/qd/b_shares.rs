@@ -23,16 +23,16 @@ use super::super::super::nevpt2_water::Contraction;
 use super::super::{command, path};
 
 /// The parts, the arrays' first axis.
-pub const PARTS: [&str; 4] = ["n", "rho", "z", "pairs"];
+pub(crate) const PARTS: [&str; 4] = ["n", "rho", "z", "pairs"];
 /// Each part's terms, as indices into `lx::Evaluated::shares`
 /// (`QdTerms::all`'s order less L: E_ρ, E_corr, Z, z, the pairs, Φ).
-pub const TERMS: [&[usize]; 4] = [&[1, 5], &[0], &[2, 3], &[4]];
+pub(crate) const TERMS: [&[usize]; 4] = [&[1, 5], &[0], &[2, 3], &[4]];
 
 /// The parts at dynamic weights: [`PARTS`]', then the weights' term.
-pub const PARTS_DYNAMIC: [&str; 5] = ["n", "rho", "z", "pairs", "weights"];
+pub(crate) const PARTS_DYNAMIC: [&str; 5] = ["n", "rho", "z", "pairs", "weights"];
 /// [`TERMS`] at dynamic weights, the weights' term
 /// `lx::EvaluatedDynamic`'s seventh share.
-pub const TERMS_DYNAMIC: [&[usize]; 5] = [&[1, 5], &[0], &[2, 3], &[4], &[6]];
+pub(crate) const TERMS_DYNAMIC: [&[usize]; 5] = [&[1, 5], &[0], &[2, 3], &[4], &[6]];
 
 fn summed<const N: usize>(shares: &[Vec<f64>], of: [&[usize]; N]) -> [Vec<f64>; N] {
     of.map(|terms| {
@@ -45,13 +45,13 @@ fn summed<const N: usize>(shares: &[Vec<f64>], of: [&[usize]; N]) -> [Vec<f64>; 
 }
 
 /// The parts of one evaluation's `shares` (the module's doc).
-pub fn parts(shares: &[Vec<f64>]) -> [Vec<f64>; 4] {
+pub(crate) fn parts(shares: &[Vec<f64>]) -> [Vec<f64>; 4] {
     summed(shares, TERMS)
 }
 
 /// The parts of one evaluation's `shares` at dynamic weights, in
 /// [`PARTS_DYNAMIC`]' order.
-pub fn parts_dynamic(shares: &[Vec<f64>]) -> [Vec<f64>; 5] {
+pub(crate) fn parts_dynamic(shares: &[Vec<f64>]) -> [Vec<f64>; 5] {
     summed(shares, TERMS_DYNAMIC)
 }
 
@@ -59,14 +59,14 @@ pub fn parts_dynamic(shares: &[Vec<f64>]) -> [Vec<f64>; 5] {
 /// `shape` (`n_param × 3 n_atom`) in C order (rows as `lx::n_param` lays
 /// them, column `3 A + k`), in [`PARTS`]' order (at dynamic weights `N`
 /// is 5, [`PARTS_DYNAMIC`]').
-pub struct Shares<const N: usize = 4> {
+pub(crate) struct Shares<const N: usize = 4> {
     pub shape: [usize; 2],
     pub value: [Vec<f64>; N],
     pub bar: [Vec<f64>; N],
 }
 
 /// The set `set`'s arrays' file stem under `contraction`.
-pub fn stem(set: &str, contraction: Contraction) -> String {
+pub(crate) fn stem(set: &str, contraction: Contraction) -> String {
     let key = match contraction {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
@@ -78,7 +78,7 @@ pub fn stem(set: &str, contraction: Contraction) -> String {
 ///
 /// # Panics
 /// [`read_parts`]'s.
-pub fn read(set: &str, contraction: Contraction) -> Shares {
+pub(crate) fn read(set: &str, contraction: Contraction) -> Shares {
     read_parts(set, contraction)
 }
 
@@ -87,7 +87,7 @@ pub fn read(set: &str, contraction: Contraction) -> Shares {
 /// # Panics
 /// If an array is missing, unreadable, not `N × rows × columns` or the two
 /// arrays' shapes differ, naming the command that writes them.
-pub fn read_parts<const N: usize>(set: &str, contraction: Contraction) -> Shares<N> {
+pub(crate) fn read_parts<const N: usize>(set: &str, contraction: Contraction) -> Shares<N> {
     let one = |file: String| {
         let at = path(&file);
         let again = |e: &dyn std::fmt::Display| -> ! {

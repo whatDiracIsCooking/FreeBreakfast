@@ -19,8 +19,8 @@
 //!
 //! [`EriManager`]: crate::EriManager
 
-pub mod df;
-pub mod sum;
+pub(crate) mod df;
+pub(crate) mod sum;
 
 use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::max_abs;

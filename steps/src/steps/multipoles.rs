@@ -51,7 +51,7 @@ use crate::steps::densities::Scf;
 use crate::steps::{Entry, GPU0};
 
 mod mp2;
-pub mod options;
+pub(crate) mod options;
 mod record;
 mod scf;
 

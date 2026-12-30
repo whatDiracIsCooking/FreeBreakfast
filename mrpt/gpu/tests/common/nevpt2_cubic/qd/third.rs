@@ -43,9 +43,9 @@ use super::lx;
 use super::point::{CONTRACTIONS, Point, Qd};
 
 /// The terms' names, in `QdTerms::all`'s order.
-pub const TERMS: [&str; 7] = ["l", "e_rho", "e_corr", "orbital", "ci", "pairs", "phi"];
+pub(crate) const TERMS: [&str; 7] = ["l", "e_rho", "e_corr", "orbital", "ci", "pairs", "phi"];
 /// At the dynamic weights, [`TERMS`] and the weights' term.
-pub const TERMS_DYNAMIC: [&str; 8] = [
+pub(crate) const TERMS_DYNAMIC: [&str; 8] = [
     "l", "e_rho", "e_corr", "orbital", "ci", "pairs", "phi", "weights",
 ];
 
@@ -55,7 +55,7 @@ pub const TERMS_DYNAMIC: [&str; 8] = [
 ///
 /// # Panics
 /// `qd::b::evaluate`'s.
-pub fn terms_at(p: &Point, qd: &Qd, r: &[f64]) -> [f64; 7] {
+pub(crate) fn terms_at(p: &Point, qd: &Qd, r: &[f64]) -> [f64; 7] {
     let stay = (vec![0.0; lx::n_param(p)], 0.0);
     let mut got = qd_b::evaluate(p, qd, (1.0, r), &[stay]).values;
     got.pop().expect("one move")
@@ -67,7 +67,7 @@ pub fn terms_at(p: &Point, qd: &Qd, r: &[f64]) -> [f64; 7] {
 ///
 /// # Panics
 /// `qd::b::evaluate_dynamic`'s.
-pub fn terms_at_dynamic(p: &Point, qd: &Qd, r: &[f64]) -> [f64; 8] {
+pub(crate) fn terms_at_dynamic(p: &Point, qd: &Qd, r: &[f64]) -> [f64; 8] {
     let stay = (vec![0.0; lx::n_param_dynamic(p)], 0.0);
     let got = qd_b::evaluate_dynamic(p, qd, (1.0, r), &[stay]);
     let (terms, weights) = (got.evaluated.values[0], got.weights_term[0]);
@@ -79,7 +79,7 @@ pub fn terms_at_dynamic(p: &Point, qd: &Qd, r: &[f64]) -> [f64; 8] {
 }
 
 /// The terms at every corner evaluated so far, by the corner's bits.
-pub struct Corners<const N: usize = 7>(HashMap<Vec<u64>, [f64; N]>);
+pub(crate) struct Corners<const N: usize = 7>(HashMap<Vec<u64>, [f64; N]>);
 
 impl<const N: usize> Default for Corners<N> {
     fn default() -> Self {
@@ -95,12 +95,12 @@ impl<const N: usize> Corners<N> {
     }
 
     /// How many corners were evaluated.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.0.len()
     }
 
     /// Whether none was.
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }
@@ -110,7 +110,7 @@ impl Corners<8> {
     ///
     /// # Panics
     /// [`terms_at_dynamic`]'s.
-    pub fn at_dynamic(&mut self, p: &Point, qd: &Qd, r: &[f64]) -> [f64; 8] {
+    pub(crate) fn at_dynamic(&mut self, p: &Point, qd: &Qd, r: &[f64]) -> [f64; 8] {
         self.of(r, || terms_at_dynamic(p, qd, r))
     }
 }
@@ -120,7 +120,7 @@ impl Corners {
     ///
     /// # Panics
     /// [`terms_at`]'s.
-    pub fn at(&mut self, p: &Point, qd: &Qd, r: &[f64]) -> [f64; 7] {
+    pub(crate) fn at(&mut self, p: &Point, qd: &Qd, r: &[f64]) -> [f64; 7] {
         self.of(r, || terms_at(p, qd, r))
     }
 }
@@ -128,7 +128,7 @@ impl Corners {
 /// Each term's ladder D(k h), k in `skeleton::RUNGS`, along a triple (the
 /// module's "The third").
 #[derive(Clone, Copy, Debug)]
-pub struct Third<const N: usize = 7> {
+pub(crate) struct Third<const N: usize = 7> {
     pub h: f64,
     /// `[rung][term]`.
     pub d: [[f64; N]; 3],
@@ -136,7 +136,7 @@ pub struct Third<const N: usize = 7> {
 
 impl<const N: usize> Third<N> {
     /// `term`'s ladder at the rounding `sigma`.
-    pub fn ladder(&self, term: usize, sigma: f64) -> Ladder {
+    pub(crate) fn ladder(&self, term: usize, sigma: f64) -> Ladder {
         Ladder {
             h: self.h,
             d: self.d.map(|rung| vec![rung[term]]),
@@ -151,7 +151,7 @@ impl<const N: usize> Third<N> {
 ///
 /// # Panics
 /// [`terms_at`]'s.
-pub fn third(
+pub(crate) fn third(
     p: &Point,
     qd: &Qd,
     (a, b, c): (&[f64], &[f64], &[f64]),
@@ -165,7 +165,7 @@ pub fn third(
 ///
 /// # Panics
 /// [`terms_at_dynamic`]'s.
-pub fn third_dynamic(
+pub(crate) fn third_dynamic(
     p: &Point,
     qd: &Qd,
     (a, b, c): (&[f64], &[f64], &[f64]),
@@ -207,7 +207,7 @@ fn third_of<const N: usize>(
 ///
 /// # Panics
 /// [`terms_at`]'s.
-pub fn first(p: &Point, qd: &Qd, d: &[f64], h: f64) -> [f64; 3] {
+pub(crate) fn first(p: &Point, qd: &Qd, d: &[f64], h: f64) -> [f64; 3] {
     RUNGS.map(|k| {
         let s = k * h;
         let l = |s: f64| {
@@ -223,7 +223,7 @@ pub fn first(p: &Point, qd: &Qd, d: &[f64], h: f64) -> [f64; 3] {
 
 /// One evaluation's rounding on each term at `p` under `qd`, its terms
 /// there `at` (the module's "One evaluation's rounding").
-pub fn rounding(p: &Point, qd: &Qd, at: &[f64; 7]) -> [f64; 7] {
+pub(crate) fn rounding(p: &Point, qd: &Qd, at: &[f64; 7]) -> [f64; 7] {
     let unit = 64.0 * f64::EPSILON;
     let one = |v: &[f64]| v.iter().map(|x| x.abs()).sum::<f64>();
     let (w, n) = (&p.weights, p.weights.len());
@@ -265,7 +265,7 @@ pub fn rounding(p: &Point, qd: &Qd, at: &[f64; 7]) -> [f64; 7] {
 ///
 /// # Panics
 /// At a point that is not dynamic.
-pub fn rounding_dynamic(p: &Point, qd: &Qd, at: &[f64; 8]) -> [f64; 8] {
+pub(crate) fn rounding_dynamic(p: &Point, qd: &Qd, at: &[f64; 8]) -> [f64; 8] {
     let function = p.dynamic.expect("a point at dynamic weights");
     let mut seven = [0.0; 7];
     seven.copy_from_slice(&at[..7]);

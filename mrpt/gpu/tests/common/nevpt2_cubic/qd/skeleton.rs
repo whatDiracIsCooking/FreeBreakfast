@@ -65,14 +65,15 @@ use super::point::{CONTRACTIONS, Point};
 
 /// The QD skeleton sets' rows, as indices into a, b, c and v: the straight
 /// set's, then two with v.
-pub const TRIPLES: [[usize; 3]; 5] = [STRAIGHT[0], STRAIGHT[1], STRAIGHT[2], [0, 1, 3], [1, 2, 3]];
+pub(crate) const TRIPLES: [[usize; 3]; 5] =
+    [STRAIGHT[0], STRAIGHT[1], STRAIGHT[2], [0, 1, 3], [1, 2, 3]];
 
 /// The stencil's reach: max |ε K(Z)|.
 const REACH: f64 = 0.1;
 
 /// One contraction's densities: ρ's RDMs and tr ρ, the CI terms' trace-0
 /// RDMs, the state average's and K(Z) (`n_mo²`, column-major).
-pub struct Relaxed {
+pub(crate) struct Relaxed {
     pub rho: Rdms,
     pub trace: f64,
     pub transition: Rdms,
@@ -81,7 +82,7 @@ pub struct Relaxed {
 }
 
 /// The functionals of [`CONTRACTIONS`]' QD states at the point.
-pub struct Functionals<'p> {
+pub(crate) struct Functionals<'p> {
     pub point: &'p Point,
     pub relaxed: Vec<Relaxed>,
     /// Each root's RDMs, the weights' term's energies'.
@@ -112,7 +113,7 @@ impl<'p> Functionals<'p> {
     ///
     /// # Panics
     /// If the plan fails.
-    pub fn new(p: &'p Point) -> Self {
+    pub(crate) fn new(p: &'p Point) -> Self {
         let nr = p.weights.len();
         let dim = p.roots.len() / nr;
         let root = |r: usize| &p.roots[r * dim..(r + 1) * dim];
@@ -193,14 +194,14 @@ impl<'p> Functionals<'p> {
     }
 
     /// f = ⟨h̄, h_MO⟩ + ⟨Λ, B_MO⟩ at `inputs`, contraction `k`'s adjoint.
-    pub fn adjoint(&self, k: usize, inputs: &Inputs) -> f64 {
+    pub(crate) fn adjoint(&self, k: usize, inputs: &Inputs) -> f64 {
         let qd = &self.point.qd[k];
         let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
         dot(&qd.h_bar, &inputs.h_mo) + dot(&qd.lambda, &inputs.b_mo)
     }
 
     /// f's terms' magnitudes, ⟨|h̄|, |h_MO|⟩ + ⟨|Λ|, |B_MO|⟩.
-    pub fn adjoint_scale(&self, k: usize, inputs: &Inputs) -> f64 {
+    pub(crate) fn adjoint_scale(&self, k: usize, inputs: &Inputs) -> f64 {
         let qd = &self.point.qd[k];
         let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| (x * y).abs()).sum::<f64>();
         dot(&qd.h_bar, &inputs.h_mo) + dot(&qd.lambda, &inputs.b_mo)
@@ -221,7 +222,7 @@ impl<'p> Functionals<'p> {
 
     /// Contraction `k`'s relaxed functional at `inputs`' integrals over
     /// its orbitals turned by `turn` (`n_mo²`; none, the identity).
-    pub fn relaxed(&self, k: usize, inputs: &Inputs, turn: Option<&[f64]>) -> f64 {
+    pub(crate) fn relaxed(&self, k: usize, inputs: &Inputs, turn: Option<&[f64]>) -> f64 {
         let m = self.point.water.n_mo;
         let d = &self.relaxed[k];
         let identity = |e: usize| f64::from(u8::from(e % m == e / m));
@@ -261,14 +262,14 @@ impl<'p> Functionals<'p> {
     }
 
     /// Contraction `k`'s root share, E_ρ, V_nn at tr ρ.
-    pub fn root(&self, k: usize, inputs: &Inputs, turn: Option<&[f64]>) -> f64 {
+    pub(crate) fn root(&self, k: usize, inputs: &Inputs, turn: Option<&[f64]>) -> f64 {
         let d = &self.relaxed[k];
         self.at(inputs, turn, &d.rho, d.trace) + d.trace * inputs.e_nuc
     }
 
     /// Contraction `k`'s moved terms' functionals, the relaxed one's and
     /// the root share's: `at_r`'s integrals over C(R′) = `c_prime`.
-    pub fn moved(&self, k: usize, at_r: &Inputs, c_prime: &[f64]) -> [f64; 2] {
+    pub(crate) fn moved(&self, k: usize, at_r: &Inputs, c_prime: &[f64]) -> [f64; 2] {
         let m = self.point.water.n_mo;
         assert_eq!(at_r.c.len(), m * m, "C is square");
         let turn = solve(&at_r.c, c_prime, m);
@@ -286,7 +287,7 @@ struct At {
 }
 
 /// The evaluations at displacements from R₀, each geometry once.
-pub struct Grid<'f, 'p> {
+pub(crate) struct Grid<'f, 'p> {
     f: &'f Functionals<'p>,
     cache: HashMap<Vec<u64>, At>,
     /// The geometries evaluated, `inputs_at`'s plans.
@@ -294,7 +295,7 @@ pub struct Grid<'f, 'p> {
 }
 
 impl<'f, 'p> Grid<'f, 'p> {
-    pub fn new(f: &'f Functionals<'p>) -> Self {
+    pub(crate) fn new(f: &'f Functionals<'p>) -> Self {
         Grid {
             f,
             cache: HashMap::new(),
@@ -323,13 +324,13 @@ impl<'f, 'p> Grid<'f, 'p> {
 
     /// Every functional at R₀ + `r`: each contraction's f, then its
     /// relaxed functional, then its root share.
-    pub fn values(&mut self, r: &[f64]) -> Vec<f64> {
+    pub(crate) fn values(&mut self, r: &[f64]) -> Vec<f64> {
         self.at(r).values.clone()
     }
 
     /// The mixed third central difference of every functional along `d` at
     /// step `s`, `skeleton::Grid::third`'s.
-    pub fn third(&mut self, s: f64, d: [&[f64]; 3]) -> Vec<f64> {
+    pub(crate) fn third(&mut self, s: f64, d: [&[f64]; 3]) -> Vec<f64> {
         let mut sum = vec![0.0; 3 * CONTRACTIONS.len()];
         for (a, b, c) in corners() {
             let r: Vec<f64> = (0..d[0].len())
@@ -344,7 +345,7 @@ impl<'f, 'p> Grid<'f, 'p> {
 
     /// Each contraction's moved terms along `d` at step `s`, the relaxed
     /// functional's, then its root share's, `skeleton::Grid::moved`'s.
-    pub fn moved(&mut self, s: f64, d: [&[f64]; 3]) -> Vec<f64> {
+    pub(crate) fn moved(&mut self, s: f64, d: [&[f64]; 3]) -> Vec<f64> {
         let k = CONTRACTIONS.len();
         let mut sum = vec![0.0; 2 * k];
         for (i, j, l) in [(0, 1, 2), (0, 2, 1), (1, 2, 0)] {
@@ -371,7 +372,12 @@ impl<'f, 'p> Grid<'f, 'p> {
     /// from `h.0`, the others' from `h.1`, σ 64 ε of ⟨|h̄|, |h_MO|⟩ +
     /// ⟨|Λ|, |B_MO|⟩ for the adjoint and of |F − V_nn| + V_nn for the
     /// others at R₀, twice it for `relaxed` and `root`.
-    pub fn along(&mut self, k: usize, triples: &[[&[f64]; 3]], h: (f64, f64)) -> [Ladder; 5] {
+    pub(crate) fn along(
+        &mut self,
+        k: usize,
+        triples: &[[&[f64]; 3]],
+        h: (f64, f64),
+    ) -> [Ladder; 5] {
         let (f, n) = (self.f, CONTRACTIONS.len());
         let zero = vec![0.0; triples[0][0].len()];
         let at_r0 = self.values(&zero);
@@ -411,7 +417,12 @@ impl<'f, 'p> Grid<'f, 'p> {
     /// mean square of f's j-th differences over R₀ + i `delta` `line`, i =
     /// 0..=[`NOISE_POINTS`], times ((j!)² / (2j)!)^½. Where f's smooth
     /// part has died away the orders agree, at the noise's σ.
-    pub fn adjoint_noise(&mut self, k: usize, line: &[f64], delta: f64) -> [f64; NOISE_POINTS] {
+    pub(crate) fn adjoint_noise(
+        &mut self,
+        k: usize,
+        line: &[f64],
+        delta: f64,
+    ) -> [f64; NOISE_POINTS] {
         let mut table: Vec<f64> = (0..=NOISE_POINTS)
             .map(|i| {
                 let r: Vec<f64> = line.iter().map(|x| (i as f64) * delta * x).collect();
@@ -430,7 +441,13 @@ impl<'f, 'p> Grid<'f, 'p> {
 
     /// Contraction `k`'s adjoint's ladder along each of `triples` from
     /// `h`, its rounding `sigma` an evaluation.
-    pub fn adjoint(&mut self, k: usize, triples: &[[&[f64]; 3]], h: f64, sigma: f64) -> Ladder {
+    pub(crate) fn adjoint(
+        &mut self,
+        k: usize,
+        triples: &[[&[f64]; 3]],
+        h: f64,
+        sigma: f64,
+    ) -> Ladder {
         let mut d: [Vec<f64>; 3] = Default::default();
         for (rung, at) in RUNGS.iter().zip(&mut d) {
             for &t in triples {
@@ -449,7 +466,7 @@ impl<'f, 'p> Grid<'f, 'p> {
     /// − D(h)) = 180 c h⁴, the ratio's departure from 4. Where that is
     /// within ten times its own rounding, 4.64 σ / h³, c is not resolved
     /// and the step is `largest`; otherwise the least of the two.
-    pub fn balanced(
+    pub(crate) fn balanced(
         &mut self,
         k: usize,
         triple: [&[f64]; 3],
@@ -486,12 +503,12 @@ impl<'f, 'p> Grid<'f, 'p> {
 }
 
 /// [`Grid::adjoint_noise`]'s points past R₀, and its orders.
-pub const NOISE_POINTS: usize = 8;
+pub(crate) const NOISE_POINTS: usize = 8;
 
 /// [`Grid::balanced`]'s step: the ladder at the longest step, the
 /// truncation's c read off it and whether it is resolved, and the ladder
 /// at the step chosen.
-pub struct Balanced {
+pub(crate) struct Balanced {
     pub probe: Ladder,
     pub c: f64,
     pub resolved: bool,

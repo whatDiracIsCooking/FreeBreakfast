@@ -25,15 +25,15 @@
 
 mod coupled;
 mod coupling;
-pub mod df;
+pub(crate) mod df;
 mod dynamic;
 mod files;
-pub mod nac;
+pub(crate) mod nac;
 pub(in crate::steps) mod passes;
 mod record;
-pub mod response;
+pub(crate) mod response;
 mod shared;
-pub mod sum;
+pub(crate) mod sum;
 pub(in crate::steps) mod tenants;
 
 pub(in crate::steps::casscf) use files::root;

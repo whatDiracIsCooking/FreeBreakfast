@@ -10,7 +10,7 @@ use std::path::Path;
 const LIGHT: [&str; 2] = ["h4_skew_sto3g", "h3p_skew_631g_sa2"];
 
 /// The directory under `tests/data/` holding `name`'s config.
-pub fn fixtures(name: &str) -> &'static str {
+pub(crate) fn fixtures(name: &str) -> &'static str {
     if LIGHT.contains(&name) {
         "nevpt2_hessian_light"
     } else {
@@ -20,7 +20,7 @@ pub fn fixtures(name: &str) -> &'static str {
 
 /// `name`'s reference `<name>.json`: a light fixture's beside its config,
 /// else `fb-mcscf`'s carried one.
-pub fn reference(name: &str) -> serde_json::Value {
+pub(crate) fn reference(name: &str) -> serde_json::Value {
     let path = if LIGHT.contains(&name) {
         super::data(fixtures(name)).join(format!("{name}.json"))
     } else {
@@ -32,7 +32,7 @@ pub fn reference(name: &str) -> serde_json::Value {
 }
 
 /// A reference matrix, by rows.
-pub fn rows(value: &serde_json::Value) -> Vec<Vec<f64>> {
+pub(crate) fn rows(value: &serde_json::Value) -> Vec<Vec<f64>> {
     (value.as_array().unwrap().iter())
         .map(|row| {
             (row.as_array().unwrap().iter())
@@ -44,7 +44,7 @@ pub fn rows(value: &serde_json::Value) -> Vec<Vec<f64>> {
 
 /// `coordinates = q` as a TOML line, each double as Rust spells it, which
 /// TOML reads back exactly.
-pub fn key(q: &[Vec<f64>]) -> String {
+pub(crate) fn key(q: &[Vec<f64>]) -> String {
     let rows: Vec<String> = (q.iter())
         .map(|row| {
             let r: Vec<String> = row.iter().map(|v| format!("{v:?}")).collect();

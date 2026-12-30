@@ -86,7 +86,7 @@ const REACH: f64 = 0.1;
 
 /// The rows' blocks: κ_nr's packed pairs, the roots' full layouts, the
 /// pairs r < s (Θ or θ each) and κ_oo's pairs.
-pub fn blocks(p: &Point) -> [usize; 4] {
+pub(crate) fn blocks(p: &Point) -> [usize; 4] {
     let w = &p.water;
     let pairs = Pairs::new(w.n_mo, w.n_core, w.n_act).expect("the point's pairs");
     let nr = p.weights.len();
@@ -99,19 +99,19 @@ pub fn blocks(p: &Point) -> [usize; 4] {
 }
 
 /// The point's parameters, [`blocks`]' sum.
-pub fn n_param(p: &Point) -> usize {
+pub(crate) fn n_param(p: &Point) -> usize {
     blocks(p).iter().sum()
 }
 
 /// At dynamic weights the rows' blocks: [`blocks`]', then the weights ω,
 /// a row a root.
-pub fn blocks_dynamic(p: &Point) -> [usize; 5] {
+pub(crate) fn blocks_dynamic(p: &Point) -> [usize; 5] {
     let [orbital, roots, pairs, inactive] = blocks(p);
     [orbital, roots, pairs, inactive, p.weights.len()]
 }
 
 /// The parameters at dynamic weights, [`blocks_dynamic`]' sum.
-pub fn n_param_dynamic(p: &Point) -> usize {
+pub(crate) fn n_param_dynamic(p: &Point) -> usize {
     blocks_dynamic(p).iter().sum()
 }
 
@@ -119,7 +119,7 @@ pub fn n_param_dynamic(p: &Point) -> usize {
 /// rows): C e^{t K}, K over κ_nr's and κ_oo's rows, and e^{t 𝒦} over the
 /// roots ([`turned`]), 𝒦's ξ_r the root rows' part off every root and
 /// θ_sr the pair rows.
-pub fn moved_along(
+pub(crate) fn moved_along(
     p: &Point,
     (c, roots): (&[f64], &[f64]),
     v: &[f64],
@@ -174,7 +174,7 @@ pub fn moved_along(
 /// six terms' share of it (`QdTerms::all`'s order less L; they sum to
 /// L_x), and L's terms (`QdTerms::all`'s order) at each of the job's moves
 /// by `QdMoved`.
-pub struct Evaluated {
+pub(crate) struct Evaluated {
     pub gradient: Vec<f64>,
     pub shares: Vec<Vec<f64>>,
     pub values: Vec<[f64; 7]>,
@@ -184,7 +184,7 @@ pub struct Evaluated {
 /// [`Evaluated`]'s over [`n_param_dynamic`]'s rows, a seventh share the
 /// weights' term μ·(ω − w(E)), L's six terms at each move as there (their
 /// L without it), and the weights' term at each move.
-pub struct EvaluatedDynamic {
+pub(crate) struct EvaluatedDynamic {
     pub evaluated: Evaluated,
     pub weights_term: Vec<f64>,
 }
@@ -225,7 +225,7 @@ const WEIGHTS_TERM: usize = 7;
 /// # Panics
 /// If the plan fails, or under PC a move's dropped counts are not the
 /// point's.
-pub fn evaluate(
+pub(crate) fn evaluate(
     p: &Point,
     qd: &Qd,
     r: &[f64],
@@ -278,7 +278,7 @@ pub fn evaluate(
 ///
 /// # Panics
 /// [`evaluate`]'s, and at a point that is not dynamic.
-pub fn evaluate_dynamic(
+pub(crate) fn evaluate_dynamic(
     p: &Point,
     qd: &Qd,
     r: &[f64],

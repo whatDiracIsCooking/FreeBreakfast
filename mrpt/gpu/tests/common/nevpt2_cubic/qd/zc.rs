@@ -95,7 +95,7 @@ fn inactive_fock(
 ///
 /// # Panics
 /// If a library call fails.
-pub fn evaluate(p: &Point, qd: &Qd, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<At> {
+pub(crate) fn evaluate(p: &Point, qd: &Qd, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<At> {
     let at: Vec<_> = (inputs.iter())
         .map(|&(h, b, roots)| (h, b, roots, &p.weights[..]))
         .collect();
@@ -115,7 +115,7 @@ pub fn evaluate(p: &Point, qd: &Qd, inputs: &[(&[f64], &[f64], &[f64])]) -> Vec<
     clippy::type_complexity,
     reason = "an input's four host arrays, as `evaluate`'s three"
 )]
-pub fn evaluate_weighted(
+pub(crate) fn evaluate_weighted(
     p: &Point,
     qd: &Qd,
     inputs: &[(&[f64], &[f64], &[f64], &[f64])],
@@ -302,7 +302,7 @@ pub fn evaluate_weighted(
 ///
 /// # Panics
 /// [`evaluate`]'s, and `Point::inputs_at`'s.
-pub fn zc_at(p: &Point, qd: &Qd, s: f64, d: &[f64]) -> At {
+pub(crate) fn zc_at(p: &Point, qd: &Qd, s: f64, d: &[f64]) -> At {
     let x = p.along(d);
     let scale = |v: &[f64]| v.iter().map(|x| s * x).collect::<Vec<f64>>();
     let r = scale(d);

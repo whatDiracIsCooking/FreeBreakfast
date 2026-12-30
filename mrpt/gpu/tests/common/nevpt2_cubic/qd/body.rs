@@ -99,7 +99,7 @@ use common::nevpt2_water::{
 use common::pass::{download, download_part, upload};
 
 /// The parts, in `qd_body`'s order.
-pub const NAMES: [&str; 12] = [
+pub(crate) const NAMES: [&str; 12] = [
     "e_rho_2",
     "e_rho_1",
     "e_rho_0",
@@ -114,7 +114,7 @@ pub const NAMES: [&str; 12] = [
     "multiplier_zc",
 ];
 /// The parts at dynamic weights, in `qd_dynamic::body`'s order.
-pub const DYNAMIC_NAMES: [&str; 12] = [
+pub(crate) const DYNAMIC_NAMES: [&str; 12] = [
     "e_rho_2",
     "e_rho_1",
     "e_rho_0",
@@ -129,32 +129,32 @@ pub const DYNAMIC_NAMES: [&str; 12] = [
     "multiplier_zc",
 ];
 /// The β of zero rates, 1/hartree: W′ is of its square.
-pub const STILL: f64 = 1e-60;
+pub(crate) const STILL: f64 = 1e-60;
 /// What the third row misses by without the W‴ term, in bars.
-pub const CONTROL: f64 = 10.0;
+pub(crate) const CONTROL: f64 = 10.0;
 /// `z_terms`' place among them.
-pub const Z_TERMS: usize = 3;
+pub(crate) const Z_TERMS: usize = 3;
 /// A part's bar in the identity, of its largest element: the same terms in
 /// another order through the device's reductions.
-pub const SAME: f64 = 1e-10;
+pub(crate) const SAME: f64 = 1e-10;
 /// The directions the QD Hessian product takes at once.
-pub const K: usize = 4;
+pub(crate) const K: usize = 4;
 /// `qd_<point>_total`'s row: the harness's L part and multiplier part, the
 /// latter's bar, eq. qd3's terms and the pair bound, aᵀ R(v) b and its bar.
-pub const COLUMNS: usize = 10;
-pub const HARNESS: (usize, usize) = (2, 4);
-pub const MULTIPLIER_ERROR: usize = 5;
-pub const EIGENVALUE: (usize, usize) = (6, 7);
-pub const REFERENCE: (usize, usize) = (8, 9);
+pub(crate) const COLUMNS: usize = 10;
+pub(crate) const HARNESS: (usize, usize) = (2, 4);
+pub(crate) const MULTIPLIER_ERROR: usize = 5;
+pub(crate) const EIGENVALUE: (usize, usize) = (6, 7);
+pub(crate) const REFERENCE: (usize, usize) = (8, 9);
 /// `qd_<point>_skeleton`'s rows with v, `PAIRS`' (`qd::skeleton::TRIPLES`),
 /// of its five.
-pub const SKELETON: (usize, usize) = (3, 5);
+pub(crate) const SKELETON: (usize, usize) = (3, 5);
 
 /// The plan's extra. The functional side's: the point's h, B, roots and
 /// z^c, the stacks (ḣ, Ḃ, raw ċ, κ, κ_nr) and z^c,C. The CASSCF side's:
 /// C₀, the CP columns apart at the weights and packed at every pair's
 /// rotation, (κ_nr, κ_oo), the state's [`Side`] and the Lagrangian's ζ.
-pub struct Extra {
+pub(crate) struct Extra {
     pub contraction: Contraction,
     pub weights: Vec<f64>,
     pub h_mo: Vec<f64>,
@@ -174,7 +174,7 @@ pub struct Extra {
 /// What the plan saw: the roots, the body's parts, total and returned
 /// asymmetries and sum rule, the sides' own parts, and `z_terms`' summands
 /// elementwise.
-pub struct Got {
+pub(crate) struct Got {
     pub roots: Vec<f64>,
     pub parts: [Vec<f64>; 12],
     pub total: Vec<f64>,
@@ -191,7 +191,7 @@ pub struct Got {
 /// and the walk's arrays, PC's status), the metric and M¹, the active
 /// space's four, each root's Fock matrices and RDMs at its one-hot
 /// weights with their scratch; the host ends and work.
-pub struct Bufs {
+pub(crate) struct Bufs {
     c: DeviceBuf<f64>,
     h_ao: DeviceBuf<f64>,
     h_mo: DeviceBuf<f64>,
@@ -221,7 +221,7 @@ pub struct Bufs {
     pools: [HeldPool; 2],
 }
 
-pub struct ProbeOutput {
+pub(crate) struct ProbeOutput {
     sa: Sa,
     spans: Option<(Spans, [Span<f64>; 2])>,
     groups: Option<(K2Spans, K10Spans)>,
@@ -230,7 +230,7 @@ pub struct ProbeOutput {
 }
 
 #[derive(Clone, Copy)]
-pub struct Probe;
+pub(crate) struct Probe;
 
 impl Step<Run<ProbeOutput, Extra>> for Probe {
     const NAME: &'static str = "qd_body";
@@ -1073,7 +1073,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 
 /// The plan's extra at `p`'s contraction `k` (the module's "The inputs"),
 /// its fixtures' prefix `at`.
-pub fn extra(p: &Point, at: &str, k: usize) -> Extra {
+pub(crate) fn extra(p: &Point, at: &str, k: usize) -> Extra {
     let (w, qd, r) = (&p.water, &p.qd[k], &p.responses);
     let m = w.n_mo;
     let pairs = Pairs::new(m, w.n_core, w.n_act).expect("the pairs");
@@ -1112,7 +1112,7 @@ pub fn extra(p: &Point, at: &str, k: usize) -> Extra {
 }
 
 /// The k = 3 plan's extra: C, and the state's (h̄, Λ, X).
-pub struct Adjoint {
+pub(crate) struct Adjoint {
     c: Vec<f64>,
     h_bar: Vec<f64>,
     lambda: Vec<f64>,
@@ -1120,7 +1120,7 @@ pub struct Adjoint {
 }
 
 /// gpu0's C, h_AO, metric and M¹, the pinned staging, the layout, and Φ.
-pub struct SkeletonOutput {
+pub(crate) struct SkeletonOutput {
     inputs: [DeviceBuf<f64>; 4],
     host: Option<PinnedBuf<f64>>,
     spans: Option<adjoint_xyz::Spans>,
@@ -1129,7 +1129,7 @@ pub struct SkeletonOutput {
 
 /// `adjoint_xyz` at the state's extra MO adjoint.
 #[derive(Clone, Copy)]
-pub struct Skeleton3;
+pub(crate) struct Skeleton3;
 
 impl Step<Run<SkeletonOutput, Adjoint>> for Skeleton3 {
     const NAME: &'static str = "qd_skeleton";
@@ -1243,7 +1243,7 @@ impl Step<Run<SkeletonOutput, Adjoint>> for Skeleton3 {
 ///
 /// # Panics
 /// If the plan fails.
-pub fn k3_at(p: &Point, qd: &Qd) -> Vec<f64> {
+pub(crate) fn k3_at(p: &Point, qd: &Qd) -> Vec<f64> {
     let water = p.water_at(&vec![0.0; p.coordinates()], p.water.c.clone());
     let adjoint = Adjoint {
         c: p.water.c.clone(),
@@ -1261,7 +1261,7 @@ pub fn k3_at(p: &Point, qd: &Qd) -> Vec<f64> {
     clippy::too_many_lines,
     reason = "the module's checks over the one body, each reading the parts the first one read"
 )]
-pub fn check(p: &Point, at: &str, k: usize) {
+pub(crate) fn check(p: &Point, at: &str, k: usize) {
     let start = Instant::now();
     let n = p.coordinates();
     let c = p.qd[k].contraction;

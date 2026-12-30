@@ -71,14 +71,14 @@ use super::{b, lx};
 /// The pairing ⟨t_a, ∇F⟩'s own rounding, ε_g, a bound: the pairing is
 /// about 4e-2 over sums of n_aux n_mo² terms, so 1e-12 is a hundred ulps
 /// of its terms' largest; two evaluations in one process agree to 4e-18.
-pub const EPSILON_G: f64 = 1e-12;
+pub(crate) const EPSILON_G: f64 = 1e-12;
 /// The norms' second difference's half-width along a line, of the step:
 /// `qd_unequal_b`'s 2⁻¹⁷ bohr.
-pub const DELTA: f64 = 1.0 / 131_072.0;
+pub(crate) const DELTA: f64 = 1.0 / 131_072.0;
 
 /// F at one input, and what the call asked for there.
 #[derive(Clone, Debug)]
-pub struct Value {
+pub(crate) struct Value {
     /// F = E^corr\[W^P\] + Φ^SA.
     pub f: f64,
     /// ⟨t, ∇F⟩ along the call's line, 0 without one.
@@ -147,12 +147,12 @@ fn across_irreps(p: &Point, l: &mut Line) -> f64 {
 /// of its largest |part|, which [`lines`] zeroes at the Cs doublet point
 /// (`point::DOUBLET_SA3`): the tangents' own solve where the line keeps
 /// the symmetry.
-pub fn across(p: &Point, d: &[f64]) -> f64 {
+pub(crate) fn across(p: &Point, d: &[f64]) -> f64 {
     across_irreps(p, &mut raw_line(p, d))
 }
 
 /// The lines along the unit coordinate directions `(a, b, c)` at `p`.
-pub fn lines(p: &Point, (a, b, c): (&[f64], &[f64], &[f64])) -> Lines {
+pub(crate) fn lines(p: &Point, (a, b, c): (&[f64], &[f64], &[f64])) -> Lines {
     let dirs = [a, b, c];
     let same = [0, 1, 2].map(|k| (0..=k).find(|&j| dirs[j] == dirs[k]).unwrap_or(k));
     Lines {
@@ -202,7 +202,7 @@ fn inputs_at(p: &Point, terms: &[(f64, &Line)]) -> (Vec<f64>, Vec<f64>, Vec<f64>
     clippy::too_many_lines,
     reason = "the buffers, then the evaluation, in order"
 )]
-pub fn evaluate(
+pub(crate) fn evaluate(
     p: &Point,
     qd: &Qd,
     inputs: &[(Vec<f64>, Vec<f64>, Vec<f64>)],
@@ -474,7 +474,12 @@ pub fn evaluate(
 ///
 /// # Panics
 /// [`evaluate`]'s.
-pub fn straight_third(p: &Point, qd: &Qd, dirs: (&[f64], &[f64], &[f64]), h: f64) -> Option<Third> {
+pub(crate) fn straight_third(
+    p: &Point,
+    qd: &Qd,
+    dirs: (&[f64], &[f64], &[f64]),
+    h: f64,
+) -> Option<Third> {
     let lines = lines(p, dirs);
     let same = lines.same;
     // Every distinct corner, by its weight on each distinct line in h.
@@ -539,7 +544,7 @@ pub fn straight_third(p: &Point, qd: &Qd, dirs: (&[f64], &[f64], &[f64]), h: f64
 ///
 /// # Panics
 /// [`evaluate`]'s.
-pub fn pairing_difference(
+pub(crate) fn pairing_difference(
     p: &Point,
     qd: &Qd,
     dirs: (&[f64], &[f64], &[f64]),
@@ -587,7 +592,7 @@ pub fn pairing_difference(
 ///
 /// # Panics
 /// [`evaluate`]'s.
-pub fn least_width(p: &Point, qd: &Qd, lines: &[Line]) -> Vec<(f64, usize)> {
+pub(crate) fn least_width(p: &Point, qd: &Qd, lines: &[Line]) -> Vec<(f64, usize)> {
     let mut inputs = vec![inputs_at(p, &[])];
     for l in lines {
         inputs.push(inputs_at(p, &[(-DELTA, l)]));
@@ -608,7 +613,7 @@ pub fn least_width(p: &Point, qd: &Qd, lines: &[Line]) -> Vec<(f64, usize)> {
 
 /// The lines t_a ± t_b and Σ ±t_k of a triple, the ones the third's
 /// corners and the pairing's grid lie on, with the triple's own.
-pub fn spanned(lines: &Lines) -> Vec<Line> {
+pub(crate) fn spanned(lines: &Lines) -> Vec<Line> {
     let l = &lines.lines;
     let sum = |terms: &[(f64, &Line)]| Line {
         h: moved(
@@ -644,6 +649,6 @@ pub fn spanned(lines: &Lines) -> Vec<Line> {
 }
 
 /// The directions a, b and c at a QD point: each seed's unit direction.
-pub fn directions(p: &Point) -> [Vec<f64>; 3] {
+pub(crate) fn directions(p: &Point) -> [Vec<f64>; 3] {
     SEEDS.map(|seed| fd::direction(seed, p.coordinates()))
 }

@@ -4,10 +4,10 @@
 //! [`n_probe`], [`z_probe`], [`zc_probe`], one plan each at the point),
 //! summed by `cubic::accumulate`, and the stacks the one-root body takes.
 
-pub mod cas_probe;
-pub mod n_probe;
-pub mod z_probe;
-pub mod zc_probe;
+pub(crate) mod cas_probe;
+pub(crate) mod n_probe;
+pub(crate) mod z_probe;
+pub(crate) mod zc_probe;
 
 use fb_ci::strings::StringSet;
 use fb_mcscf::orbital_pairs::Pairs;
@@ -23,7 +23,7 @@ use self::z_probe as multiplier_z;
 use self::zc_probe as multiplier_zc;
 
 /// The parts' names, in [`Assembly::parts`]' order.
-pub const PARTS: [&str; 10] = [
+pub(crate) const PARTS: [&str; 10] = [
     "e3",
     "skeleton",
     "cas",
@@ -38,7 +38,7 @@ pub const PARTS: [&str; 10] = [
 
 /// The one-root cubic at a point from its probed parts
 /// (`nevpt2_cubic_assembly_device`'s "The parts").
-pub struct Assembly {
+pub(crate) struct Assembly {
     /// Each part, in [`PARTS`]' order, over the assembly's coordinates.
     pub parts: Vec<Vec<f64>>,
     /// The k = 3 arrays' bars, `e3`'s then `skeleton`'s.
@@ -51,7 +51,7 @@ pub struct Assembly {
 }
 
 /// `t`, `n³`, projected by the symmetric `n × n` `proj` on every index.
-pub fn projected(t: &[f64], proj: &[f64], n: usize) -> Vec<f64> {
+pub(crate) fn projected(t: &[f64], proj: &[f64], n: usize) -> Vec<f64> {
     let mut out = t.to_vec();
     for axis in 0..3 {
         let stride = n.pow(2 - axis);
@@ -76,7 +76,7 @@ pub fn projected(t: &[f64], proj: &[f64], n: usize) -> Vec<f64> {
     clippy::too_many_lines,
     reason = "the parts read once each and summed under one bar that every part widens"
 )]
-pub fn assembly(p: &Point) -> Assembly {
+pub(crate) fn assembly(p: &Point) -> Assembly {
     let tag = match p.contraction {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
@@ -200,7 +200,7 @@ pub fn assembly(p: &Point) -> Assembly {
 }
 
 /// κ's stack split into (κ_nr, κ_oo) at `pairs`, `n_mo²` a coordinate.
-pub fn split(kappa: &[f64], pairs: &Pairs, m: usize) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn split(kappa: &[f64], pairs: &Pairs, m: usize) -> (Vec<f64>, Vec<f64>) {
     let (mut nr, mut oo) = (kappa.to_vec(), kappa.to_vec());
     for (e, (n, o)) in nr.iter_mut().zip(oo.iter_mut()).enumerate() {
         let (pp, q) = (e % (m * m) % m, e % (m * m) / m);
@@ -214,7 +214,7 @@ pub fn split(kappa: &[f64], pairs: &Pairs, m: usize) -> (Vec<f64>, Vec<f64>) {
 
 /// `stack`, a column of `len` a coordinate, projected into the plane a
 /// parameter at a time under SC (`total::in_plane`), as is under PC.
-pub fn in_plane_stack(p: &Point, stack: &[f64], len: usize) -> Vec<f64> {
+pub(crate) fn in_plane_stack(p: &Point, stack: &[f64], len: usize) -> Vec<f64> {
     if p.contraction == Contraction::Pc {
         return stack.to_vec();
     }
@@ -233,7 +233,7 @@ pub fn in_plane_stack(p: &Point, stack: &[f64], len: usize) -> Vec<f64> {
 /// (`nevpt2_cubic_one_root_functional_device`'s "The inputs", "The
 /// coordinates under SC"): ḣ, Ḃ, ċ off the root, κ the total and κ_nr;
 /// then z^c,C, `n_mo²` a coordinate.
-pub fn inputs(p: &Point, zcx: &[f64]) -> ([Vec<f64>; 5], Vec<f64>) {
+pub(crate) fn inputs(p: &Point, zcx: &[f64]) -> ([Vec<f64>; 5], Vec<f64>) {
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let pairs = Pairs::new(m, nc, a).expect("the pairs");

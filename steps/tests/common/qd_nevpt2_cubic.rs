@@ -67,7 +67,7 @@ const REFERENCE: (usize, usize) = (8, 9);
 /// their five bars.
 const SKELETON: (usize, usize) = (3, 5);
 /// The run's terms, `cubic.json`'s keys.
-pub const TERMS: [&str; 15] = [
+pub(crate) const TERMS: [&str; 15] = [
     "e3",
     "skeleton",
     "e_rho_2",
@@ -86,12 +86,12 @@ pub const TERMS: [&str; 15] = [
 ];
 
 /// The JSON file `file`.
-pub fn json(file: &Path) -> serde_json::Value {
+pub(crate) fn json(file: &Path) -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
 }
 
 /// `v`'s numbers.
-pub fn vector(v: &serde_json::Value) -> Vec<f64> {
+pub(crate) fn vector(v: &serde_json::Value) -> Vec<f64> {
     serde_json::from_value(v.clone()).expect("numbers")
 }
 
@@ -99,7 +99,7 @@ pub fn vector(v: &serde_json::Value) -> Vec<f64> {
 /// is a control, the multiplier responses' key `cubic.json` holds and the
 /// one it does not, whether round-off lets its sum over the atoms be held
 /// to 1e-7, its terms, and whether its weights are dynamic.
-pub struct Case {
+pub(crate) struct Case {
     pub example: &'static str,
     pub contraction: &'static str,
     pub at: &'static str,
@@ -142,7 +142,7 @@ fn kept_span(record: &serde_json::Value, largest: f64) -> f64 {
 
 /// The module's checks at `case`, its example run through the binary; its
 /// record.
-pub fn check(case: &Case) -> serde_json::Value {
+pub(crate) fn check(case: &Case) -> serde_json::Value {
     let dir = ran(
         &format!("example_{}", case.example),
         &format!("{}.toml", case.example),
@@ -337,7 +337,7 @@ fn the_record(
 
 /// The text of `config`'s refusal, `Numerical`, into `output`: no cubic
 /// step ran, and nothing of the cubic's is written.
-pub fn refused(mut config: Config, output: &str) -> String {
+pub(crate) fn refused(mut config: Config, output: &str) -> String {
     let start = std::time::Instant::now();
     let dir = super::fresh_output(output);
     config.output = Some(dir.clone());
@@ -364,7 +364,7 @@ pub fn refused(mut config: Config, output: &str) -> String {
 /// `average` past them, its run into `output`.
 // FULL CHAIN: the Hessian's refusal fixture at two roots, a CASSCF no run
 // directory holds.
-pub fn the_kept_refusal(average: &str, output: &str) {
+pub(crate) fn the_kept_refusal(average: &str, output: &str) {
     let _card = super::hold_the_card();
     let dir = super::data("nevpt2_hessian");
     let text = std::fs::read_to_string(dir.join("h2co_c2v_sto3g.toml")).unwrap();
@@ -383,7 +383,7 @@ pub fn the_kept_refusal(average: &str, output: &str) {
 }
 
 /// The run's terms, `cubic.json`'s keys at dynamic weights.
-pub const DYNAMIC_TERMS: [&str; 15] = [
+pub(crate) const DYNAMIC_TERMS: [&str; 15] = [
     "e3",
     "skeleton",
     "e_rho_2",
@@ -403,7 +403,11 @@ pub const DYNAMIC_TERMS: [&str; 15] = [
 /// [`check`] at the dynamic point on `example`
 /// under `contraction`, its sum over the atoms held to 1e-7 where it
 /// `translates`, and `cubic.json`'s keys of dynamic weights.
-pub fn the_dynamic_total(example: &'static str, contraction: &'static str, translates: bool) {
+pub(crate) fn the_dynamic_total(
+    example: &'static str,
+    contraction: &'static str,
+    translates: bool,
+) {
     let record = check(&Case {
         example,
         contraction,

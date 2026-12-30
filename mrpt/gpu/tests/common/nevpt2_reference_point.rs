@@ -45,7 +45,7 @@ use fb_mrpt::nevpt2::hessian_tangents::{
 
 use super::nevpt2_water::{self as water, SaPoint, Shape as _, Shared};
 
-pub use fb_mcscf::testing::reference_point::*;
+pub(crate) use fb_mcscf::testing::reference_point::*;
 
 /// What [`Physical::run`] reads off the point, every Cartesian
 /// coordinate's: the derivative's MO integrals (h^x and τ^x `n_mo²` a
@@ -54,7 +54,7 @@ pub use fb_mcscf::testing::reference_point::*;
 /// coordinate, and Θ, a rotating pair each, none at one root), each
 /// column's products and unreduced residual.
 #[derive(Default)]
-pub struct Inputs {
+pub(crate) struct Inputs {
     /// h^x, `n_mo²` a coordinate.
     pub h_x: Vec<f64>,
     /// τ^x, `n_mo²` a coordinate.
@@ -84,7 +84,7 @@ pub struct Inputs {
 /// ([`Physical::along`]): ḣ and κ `n_mo²` a coordinate (κ column-major),
 /// Ḃ `n_aux n_mo²` in B_MO's layout, ċ every root's determinants.
 #[derive(Default)]
-pub struct Tangent {
+pub(crate) struct Tangent {
     /// ḣ, `n_mo²` a coordinate.
     pub h_dot: Vec<f64>,
     /// Ḃ, `n_aux n_mo²` a coordinate in B_MO's layout.
@@ -106,7 +106,7 @@ impl Tangent {
     /// Along the Cartesian direction `d` of a run of every Cartesian
     /// coordinate's (`3 n_atom` blocks a stack, `d` one weight a block):
     /// Σ_A d_A t_A, every input linear in the displacement.
-    pub fn along(&self, d: &[f64]) -> Self {
+    pub(crate) fn along(&self, d: &[f64]) -> Self {
         let n3 = d.len();
         let combine = |from: &[f64]| -> Vec<f64> {
             let per = from.len() / n3;
@@ -139,7 +139,7 @@ impl Tangent {
 /// one run and every coordinate in one batch, `tangents`' scratch (over a
 /// state average `qd_tangents`') at `3 n_atom` coordinates, and on gpu0
 /// M¹, the inputs and the stacks.
-pub struct Physical {
+pub(crate) struct Physical {
     walk: Option<derivative::Spans>,
     block: Option<BlockSpans>,
     scratch: Option<Span<f64>>,
@@ -162,7 +162,7 @@ pub struct Physical {
 }
 
 /// The manager's least for [`Physical::run`]'s calls past the point's.
-pub fn least<E>(s: &Shared<E>) -> (usize, usize) {
+pub(crate) fn least<E>(s: &Shared<E>) -> (usize, usize) {
     let w = &s.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let calls = [
@@ -181,7 +181,7 @@ impl Physical {
     ///
     /// # Errors
     /// [`Physical::sa`]'s.
-    pub fn new<E>(
+    pub(crate) fn new<E>(
         s: &Shared<E>,
         budget: &Budget<'_>,
         layouts: (&mut Layout, &mut Layout),
@@ -194,7 +194,7 @@ impl Physical {
     /// # Errors
     /// The sigma's sizing's and `tangents_scratch`'s, or over a state
     /// average `qd_tangents_scratch`'s.
-    pub fn sa<E>(
+    pub(crate) fn sa<E>(
         s: &Shared<E>,
         budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
@@ -269,7 +269,7 @@ impl Physical {
     ///
     /// # Errors
     /// The walk's, the solve's, an upload's or a read's.
-    pub fn run<E>(
+    pub(crate) fn run<E>(
         &mut self,
         s: &Shared<E>,
         manager: &EriManager,
@@ -296,7 +296,7 @@ impl Physical {
         clippy::too_many_lines,
         reason = "the walk, the W′ term, the solve, then the weight slot"
     )]
-    pub fn run_dynamic<E>(
+    pub(crate) fn run_dynamic<E>(
         &mut self,
         s: &Shared<E>,
         manager: &EriManager,
@@ -438,7 +438,7 @@ impl Physical {
     ///
     /// # Panics
     /// If it was taken before.
-    pub fn scratch(&mut self) -> Span<f64> {
+    pub(crate) fn scratch(&mut self) -> Span<f64> {
         self.scratch.take().expect("laid out once")
     }
 
@@ -458,7 +458,7 @@ impl Physical {
         clippy::too_many_lines,
         reason = "one arm per field of the inputs, combined along the same rows"
     )]
-    pub fn along<E>(
+    pub(crate) fn along<E>(
         &mut self,
         s: &Shared<E>,
         held: &mut Held<'_>,

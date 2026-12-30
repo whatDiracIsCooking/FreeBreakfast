@@ -80,21 +80,21 @@ use super::point::{CONTRACTIONS, Point, Qd};
 /// straight set's triples' (`nevpt2_cubic_straight_device`'s `TRIPLES`)
 /// and the multiplier sets' `PAIRS` (a, b) and (b, c). Pair k's second
 /// direction is the one its first difference runs along: a, b and c.
-pub const PAIRS: [(usize, usize); 3] = [(0, 0), (0, 1), (1, 2)];
+pub(crate) const PAIRS: [(usize, usize); 3] = [(0, 0), (0, 1), (1, 2)];
 /// The dynamic sets' row's coordinate, `3 A + k`: the W‴ term's largest
 /// over the pairs of unit Cartesians is at (2, 2), 2.2e-3 hartree/bohr³.
-pub const COORDINATE: usize = 2;
+pub(crate) const COORDINATE: usize = 2;
 /// The re-solves' gradient tolerance: E[W]'s error at an unconverged
 /// orbital set is −Z · g_SA at first order, so a tenth of
 /// [`water::SA_POINT_TOL_GRAD`]; at 1e-13 the equal-weight solve stalls
 /// near 1.2e-12.
-pub const TOL_GRAD: f64 = 1e-12;
+pub(crate) const TOL_GRAD: f64 = 1e-12;
 /// A root's least CI overlap with R₀'s own, in magnitude.
-pub const OVERLAP: f64 = 0.99;
+pub(crate) const OVERLAP: f64 = 0.99;
 
 /// What one geometry gave, in R₀'s roots' signs.
 #[derive(Clone)]
-pub struct Geometry {
+pub(crate) struct Geometry {
     /// Each contraction's H_eff (`n²`, V_nn included), [`CONTRACTIONS`]'
     /// order.
     pub h_eff: [Vec<f64>; 2],
@@ -110,18 +110,18 @@ pub struct Geometry {
 impl Geometry {
     /// Whether every root is R₀'s own, its overlap over [`OVERLAP`] in
     /// magnitude: no swap and no turn past it.
-    pub fn matched(&self) -> bool {
+    pub(crate) fn matched(&self) -> bool {
         self.overlaps.iter().all(|o| o.abs() >= OVERLAP)
     }
 
     /// Whether PC's dropped counts are `p`'s.
-    pub fn holds(&self, p: &Point) -> bool {
+    pub(crate) fn holds(&self, p: &Point) -> bool {
         (p.qd.iter()).all(|qd| qd.contraction != Contraction::Pc || qd.dropped == self.dropped)
     }
 
     /// M = Rᵀ H_eff R under `qd`'s contraction at its R (`n²`, column
     /// major: M_QQ′ at `Q + n Q′`).
-    pub fn projected(&self, qd: &Qd) -> Vec<f64> {
+    pub(crate) fn projected(&self, qd: &Qd) -> Vec<f64> {
         let h = &self.h_eff[CONTRACTIONS
             .iter()
             .position(|&c| c == qd.contraction)
@@ -151,7 +151,7 @@ fn pair_corners(dirs: &[Vec<f64>; 3], k: usize, s: f64) -> [Vec<f64>; 4] {
 }
 
 /// Every displacement the ladders read at step `h`, R₀ first, each once.
-pub fn corners(dirs: &[Vec<f64>; 3], h: f64) -> Vec<Vec<f64>> {
+pub(crate) fn corners(dirs: &[Vec<f64>; 3], h: f64) -> Vec<Vec<f64>> {
     let mut all = vec![vec![0.0; dirs[0].len()]];
     for rung in RUNGS {
         for k in 0..PAIRS.len() {
@@ -169,7 +169,7 @@ pub fn corners(dirs: &[Vec<f64>; 3], h: f64) -> Vec<Vec<f64>> {
 /// differences of M's row P along each pair (`PAIRS.len() × n`), and the
 /// first differences of M along each pair's second direction
 /// (`PAIRS.len() × n²`).
-pub struct Couplings {
+pub(crate) struct Couplings {
     pub second: [Vec<f64>; 3],
     pub first: [Vec<f64>; 3],
 }
@@ -177,7 +177,7 @@ pub struct Couplings {
 impl Couplings {
     /// The ladders from M at each of [`corners`]`(dirs, h)` (`ms`, in its
     /// order), state P `state`.
-    pub fn from(dirs: &[Vec<f64>; 3], h: f64, ms: &[Vec<f64>], state: usize) -> Self {
+    pub(crate) fn from(dirs: &[Vec<f64>; 3], h: f64, ms: &[Vec<f64>], state: usize) -> Self {
         let all = corners(dirs, h);
         let m_at = |r: &Vec<f64>| &ms[all.iter().position(|x| x == r).expect("a corner")];
         let nn = ms[0].len();
@@ -205,7 +205,7 @@ impl Couplings {
 
 /// What [`richardson`] gives: R(h), its bar, and the ratio check's
 /// resolved count and its worst ratio.
-pub struct Richardson {
+pub(crate) struct Richardson {
     pub value: Vec<f64>,
     pub bar: Vec<f64>,
     pub resolved: usize,
@@ -223,7 +223,7 @@ pub struct Richardson {
 /// The first such ratio off 4 by more than [`RATIO`]'s tolerance.
 // Kept: its bar is c·(σ/hᵖ), not fd::Ladder's (c·σ)/hᵖ, and it is Ok with
 // no element resolved.
-pub fn richardson(
+pub(crate) fn richardson(
     d: &[Vec<f64>; 3],
     (h, p): (f64, i32),
     sigma: &[f64],
@@ -262,7 +262,7 @@ pub fn richardson(
 }
 
 /// One pair's analytic numerator at R₀.
-pub struct Numerator {
+pub(crate) struct Numerator {
     pub contraction: Contraction,
     /// (Q, Q′), Q ≤ Q′.
     pub states: (usize, usize),
@@ -278,7 +278,7 @@ pub struct Numerator {
 ///
 /// # Panics
 /// If the plan fails.
-pub fn at(p: &Point, r: &[f64]) -> Geometry {
+pub(crate) fn at(p: &Point, r: &[f64]) -> Geometry {
     run(p, r, (false, p.dynamic)).0
 }
 
@@ -287,7 +287,7 @@ pub fn at(p: &Point, r: &[f64]) -> Geometry {
 ///
 /// # Panics
 /// [`at`]'s.
-pub fn held(p: &Point, r: &[f64]) -> Geometry {
+pub(crate) fn held(p: &Point, r: &[f64]) -> Geometry {
     run(p, r, (false, None)).0
 }
 
@@ -296,7 +296,7 @@ pub fn held(p: &Point, r: &[f64]) -> Geometry {
 ///
 /// # Panics
 /// [`at`]'s, or if a Lagrangian or a pass fails.
-pub fn numerators(p: &Point) -> (Geometry, Vec<Numerator>) {
+pub(crate) fn numerators(p: &Point) -> (Geometry, Vec<Numerator>) {
     numerators_at(p, &vec![0.0; p.coordinates()])
 }
 
@@ -305,7 +305,7 @@ pub fn numerators(p: &Point) -> (Geometry, Vec<Numerator>) {
 ///
 /// # Panics
 /// [`numerators`]'.
-pub fn numerators_at(p: &Point, r: &[f64]) -> (Geometry, Vec<Numerator>) {
+pub(crate) fn numerators_at(p: &Point, r: &[f64]) -> (Geometry, Vec<Numerator>) {
     run(p, r, (true, p.dynamic))
 }
 
@@ -868,7 +868,7 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
 }
 
 /// e, the unit Cartesian of [`COORDINATE`], in `n` coordinates.
-pub fn unit(n: usize) -> Vec<f64> {
+pub(crate) fn unit(n: usize) -> Vec<f64> {
     let mut e = vec![0.0; n];
     e[COORDINATE] = 1.0;
     e

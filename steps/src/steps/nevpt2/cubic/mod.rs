@@ -16,8 +16,8 @@
 //! rows in C order as held, and a `nevpt2_cubic_response_<part>.npy` for
 //! each part, `(3 n_atom)³` in C order as held.
 
-pub mod response;
-pub mod skeleton;
+pub(crate) mod response;
+pub(crate) mod skeleton;
 pub(crate) mod sum;
 mod tenants;
 pub(crate) mod terms;

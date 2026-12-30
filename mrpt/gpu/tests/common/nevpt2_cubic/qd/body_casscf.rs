@@ -63,7 +63,7 @@ use super::share;
 
 /// The harness's step at equal weights, bohr: `qd_equal_multiplier`'s,
 /// 2⁻⁹.
-pub const H: f64 = 1.0 / 512.0;
+pub(crate) const H: f64 = 1.0 / 512.0;
 
 /// One contraction's W and multipliers: W^P (`n_roots²`), the
 /// Lagrangian's (Z, {z_r}, Θ) packed and its ζ, (Z, {z_r}, Θ)^C, ζ^C
@@ -96,7 +96,7 @@ struct Extra {
 
 /// A further call of `casscf` at one contraction's inputs.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Bare {
+pub(crate) enum Bare {
     /// (Z, {z_r}, Θ)^C zero and ζ^C less `cas_parts::zeta_shifts`, so that
     /// `zeta_hessian` is at ζ^C itself.
     Zeta,
@@ -112,7 +112,7 @@ pub enum Bare {
 /// root's generalized Fock at its one-hot weights, and each contraction's
 /// parts at each [`Bare`] asked for, in its order.
 #[derive(Default)]
-pub struct Got {
+pub(crate) struct Got {
     pub roots: Vec<f64>,
     pub parts: [[Vec<f64>; 8]; 2],
     pub focks: Vec<Vec<f64>>,
@@ -492,12 +492,12 @@ fn download_head(
 
 /// The probe's plan at the point `p`, its fixtures' prefix `at` (the
 /// module's "Inputs"), with [`Got`]'s `bare` calls.
-pub fn probe_at(p: &Point, at: &str, bare: &[Bare]) -> Got {
+pub(crate) fn probe_at(p: &Point, at: &str, bare: &[Bare]) -> Got {
     probe_of(p, at, &[0, 1], bare)
 }
 
 /// [`probe_at`] of the contractions `run` alone, the others' parts zero.
-pub fn probe_of(p: &Point, at: &str, run: &[usize], bare: &[Bare]) -> Got {
+pub(crate) fn probe_of(p: &Point, at: &str, run: &[usize], bare: &[Bare]) -> Got {
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let pairs = Pairs::new(m, nc, a).expect("the pairs");
@@ -566,7 +566,7 @@ pub fn probe_of(p: &Point, at: &str, run: &[usize], bare: &[Bare]) -> Got {
 /// λ^d's pairs' rows alone along `d`: ζ^d = Σ_C d_C ζ^C and its bar Σ_C
 /// |d_C| bar^C from `zetax` (`[2][3 n_atom][pairs]`, value then bar), every
 /// other row zero.
-pub fn zeta_along(p: &Point, zetax: &[f64], d: &[f64]) -> Along {
+pub(crate) fn zeta_along(p: &Point, zetax: &[f64], d: &[f64]) -> Along {
     let (n3, pairs) = (p.coordinates(), p.qd[0].zeta.len());
     let count = p.responses.z_o.len() / n3;
     // The CI rows zero, then the pairs'.
@@ -591,7 +591,7 @@ pub fn zeta_along(p: &Point, zetax: &[f64], d: &[f64]) -> Along {
 }
 
 /// `zeta` with `by` times `shift` added on its pairs' rows.
-pub fn shifted(mut zeta: Along, by: f64, shift: &[f64]) -> Along {
+pub(crate) fn shifted(mut zeta: Along, by: f64, shift: &[f64]) -> Along {
     let at = zeta.z_c.len() - shift.len();
     for (v, s) in zeta.z_c[at..].iter_mut().zip(shift) {
         *v += by * s;
@@ -600,7 +600,7 @@ pub fn shifted(mut zeta: Along, by: f64, shift: &[f64]) -> Along {
 }
 
 /// Σ_C d_C v^C over `columns`, one a coordinate.
-pub fn combined(columns: &[f64], d: &[f64]) -> Vec<f64> {
+pub(crate) fn combined(columns: &[f64], d: &[f64]) -> Vec<f64> {
     let rows = columns.len() / d.len();
     let mut out = vec![0.0; rows];
     for (column, d) in columns.chunks(rows).zip(d) {
@@ -612,7 +612,7 @@ pub fn combined(columns: &[f64], d: &[f64]) -> Vec<f64> {
 /// The CP columns at every pair's rotation and the Lagrangian's (Z, {z_r},
 /// Θ) of contraction `k` there, Θ zero (every pair an equal one), with the
 /// packed pairs' and the CI rows' counts.
-pub fn chart_inputs(p: &Point, k: usize) -> ((usize, usize), Vec<f64>, Vec<f64>) {
+pub(crate) fn chart_inputs(p: &Point, k: usize) -> ((usize, usize), Vec<f64>, Vec<f64>) {
     let w = &p.water;
     let count = Pairs::new(w.n_mo, w.n_core, w.n_act)
         .expect("the pairs")
@@ -630,7 +630,7 @@ pub fn chart_inputs(p: &Point, k: usize) -> ((usize, usize), Vec<f64>, Vec<f64>)
 
 /// `cas_parts::zeta_shifts` at the equal-weight point `p` for contraction
 /// `k`.
-pub fn zeta_shifts(p: &Point, k: usize) -> Vec<f64> {
+pub(crate) fn zeta_shifts(p: &Point, k: usize) -> Vec<f64> {
     let (extents, columns, z) = chart_inputs(p, k);
     cas_parts::zeta_shifts(extents, &columns, &z, &p.weights)
 }
@@ -638,7 +638,7 @@ pub fn zeta_shifts(p: &Point, k: usize) -> Vec<f64> {
 /// X_ρ = 2 Σ_s ρ_s F_s, ρ = diag W, F_s root s's generalized Fock at its
 /// one-hot weights (`nevpt2_cubic_qd_body_casscf_parts_device`'s "G_ρ's
 /// sign").
-pub fn x_rho(focks: &[Vec<f64>], w: &[f64]) -> Vec<f64> {
+pub(crate) fn x_rho(focks: &[Vec<f64>], w: &[f64]) -> Vec<f64> {
     let r = focks.len();
     let mut x = vec![0.0; focks[0].len()];
     for (s, f) in focks.iter().enumerate() {
@@ -652,12 +652,12 @@ pub fn x_rho(focks: &[Vec<f64>], w: &[f64]) -> Vec<f64> {
 
 /// The third's recorded |value| over its error of `term` along `triple`
 /// under `t`, `qd_unequal_third.json`'s.
-pub fn third_seen(t: &str, term: &str, triple: [usize; 3]) -> f64 {
+pub(crate) fn third_seen(t: &str, term: &str, triple: [usize; 3]) -> f64 {
     seen_in("qd_unequal_third", t, term, triple)
 }
 
 /// [`third_seen`] of the third's set `set`.
-pub fn seen_in(set: &str, t: &str, term: &str, triple: [usize; 3]) -> f64 {
+pub(crate) fn seen_in(set: &str, t: &str, term: &str, triple: [usize; 3]) -> f64 {
     let doc = Manifest::read(set).doc;
     (doc["record"]["visibility"][t].as_array())
         .expect("the third's visibility")

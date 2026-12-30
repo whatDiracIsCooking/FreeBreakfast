@@ -14,7 +14,7 @@ mod files;
 mod keep;
 pub(crate) mod lambda;
 pub(in crate::steps::nevpt2) mod nac;
-pub mod options;
+pub(crate) mod options;
 mod output;
 mod parts;
 mod pc_u;

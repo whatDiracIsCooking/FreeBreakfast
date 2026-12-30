@@ -11,12 +11,12 @@
 //! root's reference energy, its eight classes (SC's norms or PC's dropped
 //! counts beside their energies), their sum and the total.
 
-pub mod cubic;
-pub mod hessian;
-pub mod nac;
-pub mod options;
+pub(crate) mod cubic;
+pub(crate) mod hessian;
+pub(crate) mod nac;
+pub(crate) mod options;
 mod record;
-pub mod response;
+pub(crate) mod response;
 pub(in crate::steps) mod tenants;
 
 use fb_core::error_handling::{Error, Result, Status};

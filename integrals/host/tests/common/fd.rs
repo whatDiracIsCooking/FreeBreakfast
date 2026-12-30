@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 /// The variable that makes a generator case write its file; without it the
 /// case returns at once, so no gate recomputes a difference.
-pub const WRITE: &str = "FB_WRITE_FD_REFERENCES";
+pub(crate) const WRITE: &str = "FB_WRITE_FD_REFERENCES";
 
 /// Whether this run writes the references: only in a build with the debug
 /// contracts on, [`command`]'s `--profile fd`, so a case that breaks a
@@ -28,7 +28,7 @@ pub const WRITE: &str = "FB_WRITE_FD_REFERENCES";
 /// # Panics
 /// If [`WRITE`] is set in a build without debug assertions (`--release`),
 /// naming the profile.
-pub fn writing() -> bool {
+pub(crate) fn writing() -> bool {
     let on = std::env::var(WRITE).is_ok_and(|v| v == "1");
     assert!(
         !on || cfg!(debug_assertions),
@@ -41,7 +41,7 @@ pub fn writing() -> bool {
 /// The command that writes `test`'s references: its generator case,
 /// `writes_the_difference_references`, alone, under the `fd` profile
 /// (release's code, its debug contracts on) and [`WRITE`].
-pub fn command(test: &str) -> String {
+pub(crate) fn command(test: &str) -> String {
     format!(
         "{WRITE}=1 cargo test --profile fd --locked -p {} --test host -- --include-ignored \
          --exact {test}::writes_the_difference_references --test-threads=1",
@@ -50,13 +50,13 @@ pub fn command(test: &str) -> String {
 }
 
 /// `test`'s reference file, `tests/data/<test>_fd.json`.
-pub fn path(test: &str) -> PathBuf {
+pub(crate) fn path(test: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/data/{test}_fd.json"))
 }
 
 /// One case's reference: the guard value at the undisplaced geometry and
 /// the difference along each direction.
-pub struct Case {
+pub(crate) struct Case {
     pub value: Vec<f64>,
     pub difference: Vec<Vec<f64>>,
 }
@@ -64,7 +64,7 @@ pub struct Case {
 /// The step, the seed of `Γ` (0 where the quantity is contracted with no
 /// random one) and the directions' seeds a reference was taken at, which a
 /// check must share.
-pub struct Taken {
+pub(crate) struct Taken {
     pub h: f64,
     pub seed: u64,
     pub directions: [u64; 2],
@@ -72,7 +72,7 @@ pub struct Taken {
 
 /// A unit direction in `n` coordinates from `seed`: uniform entries in
 /// [-1, 1) (splitmix64), normalized, so every atom moves along a skew line.
-pub fn direction(seed: u64, n: usize) -> Vec<f64> {
+pub(crate) fn direction(seed: u64, n: usize) -> Vec<f64> {
     let v = Seeded::splitmix64(seed).uniform(n);
     let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
     v.into_iter().map(|x| x / norm).collect()
@@ -81,7 +81,7 @@ pub fn direction(seed: u64, n: usize) -> Vec<f64> {
 /// `Σ_x m[x n + y] v[x]` for each `y`: the derivative of the differenced
 /// vector along `v`, `m` the `n × n` derivative with the coordinate moved
 /// first.
-pub fn along(m: &[f64], v: &[f64]) -> Vec<f64> {
+pub(crate) fn along(m: &[f64], v: &[f64]) -> Vec<f64> {
     let n = v.len();
     (0..n)
         .map(|y| (0..n).map(|x| m[x * n + y] * v[x]).sum())
@@ -93,7 +93,7 @@ pub fn along(m: &[f64], v: &[f64]) -> Vec<f64> {
 /// # Panics
 /// If the file, the case or its parameters are missing or differ, naming
 /// the command that writes it again.
-pub fn read(test: &str, taken: &Taken, key: &str) -> Case {
+pub(crate) fn read(test: &str, taken: &Taken, key: &str) -> Case {
     let again = command(test);
     let path = path(test);
     let text = std::fs::read_to_string(&path)
@@ -136,7 +136,7 @@ pub fn read(test: &str, taken: &Taken, key: &str) -> Case {
 /// # Panics
 /// If it moved past `bar`, naming the command that writes the reference
 /// again.
-pub fn guard(test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
+pub(crate) fn guard(test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
     let moved_by = max_abs_diff(got, &reference.value);
     assert!(
         moved_by <= bar,
@@ -149,7 +149,7 @@ pub fn guard(test: &str, reference: &Case, got: &[f64], bar: f64) -> f64 {
 
 /// Writes `test`'s reference file: `cases` by key, taken at `taken`, with
 /// the command, the card (`host`) and the revision.
-pub fn write(test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
+pub(crate) fn write(test: &str, taken: &Taken, cases: &BTreeMap<String, Case>) {
     let doc = json!({
         "provenance": {
             "command": command(test),

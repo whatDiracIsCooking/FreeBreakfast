@@ -22,7 +22,7 @@ use super::super::super::qd_point::ledger;
 use super::point::{Point, Qd};
 
 /// The point's functional: all-electron, its counts.
-pub fn functional(p: &Point) -> Functional {
+pub(crate) fn functional(p: &Point) -> Functional {
     let w = &p.water;
     let m2 = w.n_mo * w.n_mo;
     Functional {
@@ -42,7 +42,7 @@ pub fn functional(p: &Point) -> Functional {
 /// functional, a budget on gpu0, the strings and a sigma over them (its
 /// spans beside it), syevd's work over every order the walks take, and the
 /// point's inputs and z^c up on the card.
-pub struct Card<'a, 'l> {
+pub(crate) struct Card<'a, 'l> {
     pub gpu: &'a GpuResources,
     pub f: Functional,
     pub budget: &'a Budget<'l>,
@@ -57,14 +57,14 @@ pub struct Card<'a, 'l> {
 
 impl Card<'_, '_> {
     /// `from` up into `to`.
-    pub fn upload(&mut self, from: &[f64], to: &mut DeviceBuf<f64>) -> Result<()> {
+    pub(crate) fn upload(&mut self, from: &[f64], to: &mut DeviceBuf<f64>) -> Result<()> {
         let end = self.host.take().expect("the host end is home");
         self.host = Some(upload_at(self.gpu.stream(), from, to, 0, end)?);
         Ok(())
     }
 
     /// `len` doubles of `from` back.
-    pub fn download(&mut self, from: &DeviceBuf<f64>, len: usize) -> Result<Vec<f64>> {
+    pub(crate) fn download(&mut self, from: &DeviceBuf<f64>, len: usize) -> Result<Vec<f64>> {
         let end = self.host.take().expect("the host end is home");
         let (got, end) = download_at(self.gpu.stream(), from, (0, len), end)?;
         self.host = Some(end);
@@ -77,7 +77,7 @@ impl Card<'_, '_> {
 ///
 /// # Panics
 /// If the strings, the sigma or an upload fail.
-pub fn at_point<T>(
+pub(crate) fn at_point<T>(
     p: &Point,
     qd: &Qd,
     host: usize,

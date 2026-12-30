@@ -62,19 +62,20 @@ use super::super::point_lagrangian::{self, Multipliers, PointLagrangian};
 use super::super::rotated;
 
 /// The case, `scf.json`'s row.
-pub const CASE: &str = "h2o_skew_ccpvdz";
+pub(crate) const CASE: &str = "h2o_skew_ccpvdz";
 /// The committed start under `tests/data/`, `<START>_{c,ci}.npy`: the
 /// solve's C before the canonicalization, in the space's order (core,
 /// active, the rest), and its root.
-pub const START: &str = "nevpt2_points/scf_h2o_skew_ccpvdz_core3_cas4_2a2b_orbitals2-3-5-6_w1";
+pub(crate) const START: &str =
+    "nevpt2_points/scf_h2o_skew_ccpvdz_core3_cas4_2a2b_orbitals2-3-5-6_w1";
 /// The orbital and the fitting sets, by name.
-pub const BASES: (&str, &str) = ("cc-pvdz", "cc-pvdz-jkfit");
+pub(crate) const BASES: (&str, &str) = ("cc-pvdz", "cc-pvdz-jkfit");
 /// PC's floor, of each metric's largest eigenvalue: `[hessian]
 /// pc_floor`'s default, the cubic's (`docs/nevpt2_cubic.md`, "Config").
-pub const PC_FLOOR: f64 = 1e-10;
+pub(crate) const PC_FLOOR: f64 = 1e-10;
 
 /// A point's case: what [`Point::on`] builds the point of.
-pub struct Case {
+pub(crate) struct Case {
     /// `scf.json`'s row, the committed start (as [`START`] names it) and
     /// the two sets by name.
     pub name: &'static str,
@@ -93,7 +94,7 @@ pub struct Case {
 }
 
 /// The module's case, the default.
-pub const WATER: Case = Case {
+pub(crate) const WATER: Case = Case {
     name: CASE,
     start: START,
     bases: BASES,
@@ -110,7 +111,7 @@ pub const WATER: Case = Case {
 /// CAS(5,4) at N_α = 3, N_β = 2 over the frontier orbitals, 2 core and 1
 /// virtual, one root, its lowest at M_S = ½, from `nevpt2_points/`'
 /// one-root solve of that row's DF-ROHF.
-pub const DOUBLET: Case = Case {
+pub(crate) const DOUBLET: Case = Case {
     name: "water_cation_skew_sto3g",
     start: "nevpt2_points/scf_water_cation_skew_sto3g_core2_cas4_3a2b_w1",
     bases: ("sto-3g", "cc-pvdz-jkfit"),
@@ -125,7 +126,7 @@ pub const DOUBLET: Case = Case {
 /// C₁, cc-pVDZ / cc-pVDZ-JKFIT (38 AOs), CAS(4,3) over the frontier
 /// orbitals, 6 core and 29 virtual, the QD points' (`super::qd`), from
 /// `nevpt2_points/`' SA-3 solve at weights (0.5, 0.3, 0.2).
-pub const H2CO: Case = Case {
+pub(crate) const H2CO: Case = Case {
     name: "h2co_skew_ccpvdz",
     start: "nevpt2_points/scf_h2co_skew_ccpvdz_core6_cas3_2a2b_w0.5-0.3-0.2",
     bases: BASES,
@@ -141,7 +142,7 @@ fn data() -> PathBuf {
 }
 
 /// The water's files ([`Case::inputs`]).
-pub fn inputs() -> Vec<PathBuf> {
+pub(crate) fn inputs() -> Vec<PathBuf> {
     WATER.inputs()
 }
 
@@ -149,14 +150,14 @@ pub fn inputs() -> Vec<PathBuf> {
 ///
 /// # Panics
 /// [`Case::water`]'s.
-pub fn water() -> Water {
+pub(crate) fn water() -> Water {
     WATER.water()
 }
 
 impl Case {
     /// The files the point is built from: the geometry, the committed
     /// start's C and root, and the two sets' documents.
-    pub fn inputs(&self) -> Vec<PathBuf> {
+    pub(crate) fn inputs(&self) -> Vec<PathBuf> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data");
         vec![
             data().join(self.geometry.0),
@@ -178,7 +179,7 @@ impl Case {
     ///
     /// # Panics
     /// If a file is missing or the start's extent is not the case's.
-    pub fn water(&self) -> Water {
+    pub(crate) fn water(&self) -> Water {
         let (xyz, charge, multiplicity) = self.geometry;
         let molecule = fb_io::xyz::read_xyz(&data().join(xyz), charge, multiplicity).unwrap();
         let c = fb_io::npy::read_npy(&data().join(format!("{}_c.npy", self.start)))
@@ -226,7 +227,7 @@ impl Case {
     ///
     /// # Panics
     /// If the plan fails.
-    pub fn moved(&self, at: &Water, r: &[f64], kappa: &[f64]) -> Inputs {
+    pub(crate) fn moved(&self, at: &Water, r: &[f64], kappa: &[f64]) -> Inputs {
         let w = at;
         let (n, m) = (w.c.len() / w.n_mo, w.n_mo);
         let atoms: Vec<Atom> = (w.molecule.atoms().iter().enumerate())
@@ -374,7 +375,7 @@ fn lower_inverse(l: &[f64], n: usize) -> Vec<f64> {
 }
 
 /// The point (the module's doc), on the host.
-pub struct Point {
+pub(crate) struct Point {
     pub case: &'static Case,
     pub contraction: Contraction,
     /// R₀, the sizes, C₀ the canonical orbitals in the gauge (`n_ao ×
@@ -404,7 +405,7 @@ pub struct Point {
 }
 
 /// The inputs at a moved point ([`Point::inputs_at`]).
-pub struct Inputs {
+pub(crate) struct Inputs {
     /// The orbitals C(R) e^K, `n_ao × n_mo`.
     pub c: Vec<f64>,
     /// h_MO (`n_mo²`), B_MO in the gauge (`n_aux n_mo²`, `[p][q][Q]`) and
@@ -424,7 +425,7 @@ impl Point {
     ///
     /// # Panics
     /// If the plan fails, the Lagrangian or a CP solve among it.
-    pub fn build(contraction: Contraction) -> &'static Self {
+    pub(crate) fn build(contraction: Contraction) -> &'static Self {
         static POINTS: [OnceLock<Point>; 2] = [OnceLock::new(), OnceLock::new()];
         POINTS[usize::from(contraction == Contraction::Pc)]
             .get_or_init(|| Self::on(&WATER, contraction, &[]).0)
@@ -440,7 +441,10 @@ impl Point {
     ///
     /// # Panics
     /// [`Point::build`]'s, and a product's failure.
-    pub fn build_with(contraction: Contraction, columns: &[Vec<f64>]) -> (Self, Vec<Vec<f64>>) {
+    pub(crate) fn build_with(
+        contraction: Contraction,
+        columns: &[Vec<f64>],
+    ) -> (Self, Vec<Vec<f64>>) {
         Self::on(&WATER, contraction, columns)
     }
 
@@ -448,7 +452,7 @@ impl Point {
     ///
     /// # Panics
     /// [`Point::build_with`]'s.
-    pub fn on(
+    pub(crate) fn on(
         case: &'static Case,
         contraction: Contraction,
         columns: &[Vec<f64>],
@@ -482,21 +486,21 @@ impl Point {
     }
 
     /// The `3 n_atom` Cartesian coordinates.
-    pub fn coordinates(&self) -> usize {
+    pub(crate) fn coordinates(&self) -> usize {
         3 * self.water.molecule.natoms() as usize
     }
 
     /// Along the Cartesian direction `d`: x^d = Σ_A d_A x^A, its total κ
     /// (`n_mo²`, column-major, κ_nr + κ_oo) and ċ, and t_d = Σ_A d_A t_A,
     /// its ḣ and Ḃ, every input linear in the displacement.
-    pub fn along(&self, d: &[f64]) -> Tangent {
+    pub(crate) fn along(&self, d: &[f64]) -> Tangent {
         self.tangents.along(d)
     }
 
     /// The case at R₀ + `r` (bohr, `3 A + k`) with the orbitals `c`
     /// (`n_ao × n_mo`): its AO core Hamiltonian and V_nn there, as a plan
     /// at R takes it.
-    pub fn water_at(&self, r: &[f64], c: Vec<f64>) -> Water {
+    pub(crate) fn water_at(&self, r: &[f64], c: Vec<f64>) -> Water {
         let w = &self.water;
         let atoms: Vec<Atom> = (w.molecule.atoms().iter().enumerate())
             .map(|(a, atom)| Atom {
@@ -518,7 +522,7 @@ impl Point {
     ///
     /// # Panics
     /// If the plan fails.
-    pub fn inputs_at(&self, r: &[f64], (kappa, c_dot): (&[f64], &[f64])) -> Inputs {
+    pub(crate) fn inputs_at(&self, r: &[f64], (kappa, c_dot): (&[f64], &[f64])) -> Inputs {
         let moved = self.case.moved(&self.water, r, kappa);
 
         // e^𝒦 c: c cos|u| + û sin|u|, u = ċ − (c·ċ) c.

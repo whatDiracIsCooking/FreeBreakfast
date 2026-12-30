@@ -21,11 +21,11 @@
 //! `rasscf`, the spec beside the space in `rasscf.json`.
 
 mod body;
-pub mod cubic;
-pub mod gradient;
-pub mod hessian;
-pub mod options;
-pub mod rasscf;
+pub(crate) mod cubic;
+pub(crate) mod gradient;
+pub(crate) mod hessian;
+pub(crate) mod options;
+pub(crate) mod rasscf;
 pub(crate) mod record;
 mod tenants;
 

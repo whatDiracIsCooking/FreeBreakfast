@@ -43,7 +43,7 @@ use common::reference_point;
 
 /// The plan's extra: the point's inputs and z^c, and every coordinate's
 /// tangents (ḣ, Ḃ, ċ off the root, κ the total).
-pub struct Extra {
+pub(crate) struct Extra {
     pub contraction: Contraction,
     pub h_mo: Vec<f64>,
     pub b_mo: Vec<f64>,
@@ -55,7 +55,7 @@ pub struct Extra {
 /// What the probe saw: the parts, N's adjoint (h̄, Λ) and the product's
 /// asymmetry.
 #[derive(Default)]
-pub struct Got {
+pub(crate) struct Got {
     pub parts: [Vec<f64>; 3],
     pub adjoint: [Vec<f64>; 2],
     pub asymmetry: f64,
@@ -88,7 +88,7 @@ struct Bufs {
     pools: [HeldPool; 2],
 }
 
-pub struct ProbeOutput {
+pub(crate) struct ProbeOutput {
     cas: Cas,
     skeleton: Option<adjoint_xy::Spans>,
     scratch: Option<[Span<f64>; 3]>,
@@ -97,7 +97,7 @@ pub struct ProbeOutput {
 }
 
 #[derive(Clone, Copy)]
-pub struct Probe;
+pub(crate) struct Probe;
 
 impl Step<Run<ProbeOutput, Extra>> for Probe {
     const NAME: &'static str = "n_parts";
@@ -513,7 +513,7 @@ fn normal(p: &Point) -> [f64; 3] {
 /// Every coordinate's stacks at `p` (`nevpt2_cubic_n_parts_device`'s "The
 /// inputs", "The coordinates under SC"): ḣ, Ḃ, ċ off the root and κ the
 /// total.
-pub fn stacks(p: &Point) -> [Vec<f64>; 4] {
+pub(crate) fn stacks(p: &Point) -> [Vec<f64>; 4] {
     let k = p.coordinates();
     let normal = normal(p);
     let mut out: [Vec<f64>; 4] = Default::default();

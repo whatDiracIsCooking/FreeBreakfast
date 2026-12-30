@@ -38,7 +38,7 @@ use serde_json::Value;
 
 /// The `ccsd` step's default DIIS ring (`[ccsd] diis_space`), which the
 /// CCSD and Λ iterations' cases lay out.
-pub const SPACE: usize = 8;
+pub(crate) const SPACE: usize = 8;
 
 /// `fb-cc`'s test data.
 fn data() -> PathBuf {
@@ -46,7 +46,7 @@ fn data() -> PathBuf {
 }
 
 /// The frozen-core water's case of `eom_ccsd_terms.json`.
-pub fn case() -> Value {
+pub(crate) fn case() -> Value {
     let text = std::fs::read_to_string(data().join("eom_ccsd_terms.json")).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     (all["cases"].as_array().unwrap().iter())
@@ -56,13 +56,13 @@ pub fn case() -> Value {
 }
 
 /// The case's `(n_frz, n_act, n_vir, n_aux)`.
-pub fn dims(case: &Value) -> (usize, usize, usize, usize) {
+pub(crate) fn dims(case: &Value) -> (usize, usize, usize, usize) {
     let n = |key: &str| case[key].as_u64().unwrap() as usize;
     (n("frozen"), n("n_act"), n("n_vir"), n("n_aux"))
 }
 
 /// A nested JSON array's numbers, row-major.
-pub fn flat(x: &Value) -> Vec<f64> {
+pub(crate) fn flat(x: &Value) -> Vec<f64> {
     match x {
         Value::Array(items) => items.iter().flat_map(flat).collect(),
         v => vec![v.as_f64().expect("a number")],
@@ -73,14 +73,14 @@ pub fn flat(x: &Value) -> Vec<f64> {
 /// v` and `R2 = ½ (g + g swapped)`, `g_ijab = cos(1 + b + v (a + v (j +
 /// o i)))`, "swapped" exchanging (i, a) with (j, b), scaled together to a
 /// unit 2-norm.
-pub fn probes(o: usize, v: usize) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn probes(o: usize, v: usize) -> (Vec<f64>, Vec<f64>) {
     pair(o, v, 1.0, 1.0)
 }
 
 /// The script's left probe pair: [`probes`]' with `2 + 3 k` in place of
 /// `1 + k`, `L1_ia = sin(2 + 3 (a + v i))` and `h_ijab = cos(2 + 3 (b +
 /// v (a + v (j + o i))))`.
-pub fn left_probes(o: usize, v: usize) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn left_probes(o: usize, v: usize) -> (Vec<f64>, Vec<f64>) {
     pair(o, v, 2.0, 3.0)
 }
 
@@ -111,7 +111,7 @@ fn pair(o: usize, v: usize, phase: f64, stride: f64) -> (Vec<f64>, Vec<f64>) {
 /// The committed MO store at the JSON's orbitals, `(oo, vo, vv)`, each
 /// block's slab as the MO store step holds it (`tests/data/
 /// eom_mo_store_reference.py`).
-pub fn store() -> [Vec<f64>; 3] {
+pub(crate) fn store() -> [Vec<f64>; 3] {
     ["oo", "vo", "vv"].map(|block| {
         let path = data().join(format!("eom_h2o_ccpvdz_fc_mo_store_{block}.npy"));
         fb_io::npy::read_npy(&path)
@@ -122,7 +122,7 @@ pub fn store() -> [Vec<f64>; 3] {
 
 /// The case `name` of `ccsd.json`, PySCF's DF-CCSD energies
 /// (`ccsd_reference.py`).
-pub fn ccsd_case(name: &str) -> Value {
+pub(crate) fn ccsd_case(name: &str) -> Value {
     let text = std::fs::read_to_string(data().join("ccsd.json")).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     (all["cases"].as_array().unwrap().iter())
@@ -133,7 +133,7 @@ pub fn ccsd_case(name: &str) -> Value {
 
 /// The case `name` of `eom_ccsd.json`, PySCF's EOM-CCSD singlet ω
 /// (`eom_ccsd_reference.py`).
-pub fn eom_ccsd_case(name: &str) -> Value {
+pub(crate) fn eom_ccsd_case(name: &str) -> Value {
     let text = std::fs::read_to_string(data().join("eom_ccsd.json")).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     (all["cases"].as_array().unwrap().iter())
@@ -145,7 +145,7 @@ pub fn eom_ccsd_case(name: &str) -> Value {
 /// The CCSD row `row` of `ccsd_mo_store.json`
 /// (`eom_mo_store_reference.py`): its MO store `[oo, vo, vv]`, as
 /// [`store`]'s, every orbital's energy, and its run directory's E_scf.
-pub fn ccsd_store(row: &str) -> ([Vec<f64>; 3], Vec<f64>, f64) {
+pub(crate) fn ccsd_store(row: &str) -> ([Vec<f64>; 3], Vec<f64>, f64) {
     let text = std::fs::read_to_string(data().join("ccsd_mo_store.json")).unwrap();
     let manifest: Value = serde_json::from_str(&text).unwrap();
     let entry = &manifest["rows"][row];
@@ -169,7 +169,7 @@ pub fn ccsd_store(row: &str) -> ([Vec<f64>; 3], Vec<f64>, f64) {
 /// `config`): its result,
 /// the row's E_scf and `(t1, t2)` (`tests/ccsd_device.rs`, and the Λ
 /// iteration's start in `tests/lambda_device.rs`).
-pub fn ccsd(
+pub(crate) fn ccsd(
     row: &str,
     case: &Value,
     max_iterations: usize,
@@ -227,7 +227,7 @@ pub fn ccsd(
 /// The CCSD row `row`'s core Hamiltonian and orbitals, each `n_mo ×
 /// n_mo` column-major as the steps hold them on the device
 /// (`ccsd_mo_store.json`'s `core_hamiltonian` and `orbitals`).
-pub fn ccsd_core(row: &str) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn ccsd_core(row: &str) -> (Vec<f64>, Vec<f64>) {
     let text = std::fs::read_to_string(data().join("ccsd_mo_store.json")).unwrap();
     let manifest: Value = serde_json::from_str(&text).unwrap();
     let read = |key: &str| {
@@ -242,7 +242,7 @@ pub fn ccsd_core(row: &str) -> (Vec<f64>, Vec<f64>) {
 /// The CCSD row `row`'s nuclear repulsion, of its committed geometry
 /// (`ccsd_mo_store.json`'s `xyz` and `charge`), as the tree's reader and
 /// `fb_basis` form it.
-pub fn ccsd_nuclear_repulsion(row: &str) -> f64 {
+pub(crate) fn ccsd_nuclear_repulsion(row: &str) -> f64 {
     let text = std::fs::read_to_string(data().join("ccsd_mo_store.json")).unwrap();
     let manifest: Value = serde_json::from_str(&text).unwrap();
     let entry = &manifest["rows"][row];
@@ -254,7 +254,7 @@ pub fn ccsd_nuclear_repulsion(row: &str) -> f64 {
 
 /// What the CCSD and Λ iterations converge to: the multipliers, the
 /// amplitudes and the CCSD correlation energy.
-pub struct Multipliers {
+pub(crate) struct Multipliers {
     /// λ1, `n_act × n_vir`.
     pub l1: Vec<f64>,
     /// λ2, `n_act × n_act × n_vir × n_vir`.
@@ -274,7 +274,7 @@ pub struct Multipliers {
 /// 1e-9, and [`SPACE`] pairs, from the row's core Hamiltonian and orbitals
 /// ([`ccsd_core`]) (`tests/lambda_device.rs`, and the densities' inputs in
 /// `tests/density_device.rs`).
-pub fn lambda(row: &str, case: &Value) -> Multipliers {
+pub(crate) fn lambda(row: &str, case: &Value) -> Multipliers {
     let (ended, _, (t1, t2)) = ccsd(row, case, 100);
     let correlation = ended.expect("the CCSD iteration converges").correlation;
     let (store, eps, _) = ccsd_store(row);
@@ -343,7 +343,7 @@ pub fn lambda(row: &str, case: &Value) -> Multipliers {
 
 /// The case `name` of `ccsd_gradient.json`, PySCF's DF-CCSD gradient,
 /// Λ and density references (`ccsd_gradient_reference.py`).
-pub fn ccsd_gradient_case(name: &str) -> Value {
+pub(crate) fn ccsd_gradient_case(name: &str) -> Value {
     let text = std::fs::read_to_string(data().join("ccsd_gradient.json")).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     (all["cases"].as_array().unwrap().iter())
@@ -355,7 +355,7 @@ pub fn ccsd_gradient_case(name: &str) -> Value {
 /// The dress phase's host ends, `[oo, vo, ov, vv, shares]` in
 /// [`Dressed`]'s layouts, on GPU 0 in one share: the dress at `t1`, or
 /// with `along` the first-order dress along that singles vector.
-pub fn dress(
+pub(crate) fn dress(
     phase: &DressPhase,
     (budget, gpu, ring): (&Budget<'_>, &GpuResources, &ForkStream),
     store: [&[f64]; 3],
@@ -402,7 +402,7 @@ pub fn dress(
 /// to the summary's norm: of its 2-norm; of its largest magnitude; and of
 /// its probe, its row-major contraction with `sin(k + 1)`, over the
 /// probe's own norm too (Cauchy–Schwarz on a difference of that size).
-pub fn misses(x: &[f64], want: &Value) -> [f64; 3] {
+pub(crate) fn misses(x: &[f64], want: &Value) -> [f64; 3] {
     let norm = x.iter().map(|y| y * y).sum::<f64>().sqrt();
     let largest = max_abs(x);
     let sines = (0..x.len()).map(|k| (1.0 + k as f64).sin());
@@ -425,7 +425,7 @@ pub fn misses(x: &[f64], want: &Value) -> [f64; 3] {
 /// from the MO store's blocks: `n_mo × n_mo` row-major. The fitted Fock
 /// matrix of these orbitals is then `diag(ε)`, as the dress phase's F̃
 /// takes it.
-pub fn h_mo(eps: &[f64], n_occ: usize, n_aux: usize, [oo, vo, vv]: [&[f64]; 3]) -> Vec<f64> {
+pub(crate) fn h_mo(eps: &[f64], n_occ: usize, n_aux: usize, [oo, vo, vv]: [&[f64]; 3]) -> Vec<f64> {
     let n = eps.len();
     let v = n - n_occ;
     let mut b = vec![0.0; n_aux * n * n];
@@ -473,7 +473,7 @@ pub fn h_mo(eps: &[f64], n_occ: usize, n_aux: usize, [oo, vo, vv]: [&[f64]; 3]) 
 /// blocks as the residual phase takes them, `F̃_ov` (`o × v`), `F′_oo =
 /// F̃_oo + Φ_oo` (`[k, j]`) and `F′_vv = F̃_vv − Φ_vv` (`[b, c]`), Φ at
 /// `t2` (`docs/ccsd.md`, "The residuals").
-pub fn turn_blocks(
+pub(crate) fn turn_blocks(
     (f, o, v, q): (usize, usize, usize, usize),
     t2: &[f64],
     ov: &[f64],
@@ -516,7 +516,7 @@ pub fn turn_blocks(
 /// of `(f, o, v)`, as the residual and right phases take them: `F_ov` (`o
 /// × v`), `F_vo` (`v × o`, `[c, k]`), `F_oo + oo_add` (`[k, j]`) and
 /// `F_vv − vv_less` (`[b, c]`); F′'s at Φ, F′ˣ's at Φᴿ.
-pub fn fock_blocks(
+pub(crate) fn fock_blocks(
     (f, o, v): (usize, usize, usize),
     fock: &[f64],
     oo_add: &[f64],
@@ -546,7 +546,7 @@ pub fn fock_blocks(
 /// (`tests/data/ccsd_hessian_harness_reference.py`, whose docstring is
 /// each quantity's definition and layout), in the row's committed
 /// orbitals.
-pub struct FirstOrder {
+pub(crate) struct FirstOrder {
     /// `3 A + k`.
     pub coordinate: usize,
     /// B^x, the half gauge's, `[oo, vo, vv]` in [`ccsd_store`]'s layouts.
@@ -568,7 +568,7 @@ pub struct FirstOrder {
 /// The CCSD row `row`'s case of `ccsd_hessian_harness.json`, its frozen
 /// count, counts and found values, and its coordinates' first-order
 /// quantities, each a slab of the row's files.
-pub fn harness(row: &str) -> (Value, Vec<FirstOrder>) {
+pub(crate) fn harness(row: &str) -> (Value, Vec<FirstOrder>) {
     let text = std::fs::read_to_string(data().join("ccsd_hessian_harness.json")).unwrap();
     let all: Value = serde_json::from_str(&text).unwrap();
     let case = (all["cases"].as_array().unwrap().iter())

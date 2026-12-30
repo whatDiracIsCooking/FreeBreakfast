@@ -10,13 +10,13 @@ use std::path::{Path, PathBuf};
 use fb_core::primitives::{lower_index, max_abs};
 use fb_core::testing::Seeded;
 
-pub mod fd;
+pub(crate) mod fd;
 
 /// The bar, relative to the reference's largest magnitude.
-pub const BAR: f64 = 1e-12;
+pub(crate) const BAR: f64 = 1e-12;
 
 /// `file` of the fixture directory `tests/data/<dir>/`.
-pub fn data(dir: &str, file: &str) -> PathBuf {
+pub(crate) fn data(dir: &str, file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/data")
         .join(dir)
@@ -24,19 +24,19 @@ pub fn data(dir: &str, file: &str) -> PathBuf {
 }
 
 /// A geometry of the workspace's `tests/data/`, shared by the crates' tests.
-pub fn geometry(file: &str) -> PathBuf {
+pub(crate) fn geometry(file: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/data")
         .join(file)
 }
 
 /// The molecule of the geometry `xyz`, neutral and a singlet.
-pub fn molecule(xyz: &str) -> fb_basis::molecule::Molecule {
+pub(crate) fn molecule(xyz: &str) -> fb_basis::molecule::Molecule {
     fb_io::xyz::read_xyz(&geometry(xyz), 0, 1).expect("the XYZ file reads")
 }
 
 /// `basis_name` placed on `xyz`, primitive-normalized as the pipeline does.
-pub fn basis(xyz: &str, basis_name: &str) -> fb_basis::BasisSet {
+pub(crate) fn basis(xyz: &str, basis_name: &str) -> fb_basis::BasisSet {
     fb_io::basis::resolve_basis(basis_name)
         .expect("a carried basis")
         .primitive_normalized()
@@ -46,7 +46,7 @@ pub fn basis(xyz: &str, basis_name: &str) -> fb_basis::BasisSet {
 
 /// The aux basis `aux_name` placed on `xyz`, primitive-normalized as the
 /// pipeline does.
-pub fn aux_basis(xyz: &str, aux_name: &str) -> fb_basis::BasisSet {
+pub(crate) fn aux_basis(xyz: &str, aux_name: &str) -> fb_basis::BasisSet {
     fb_io::basis::resolve_aux_basis(aux_name)
         .expect("a carried aux basis")
         .primitive_normalized()
@@ -58,7 +58,7 @@ pub fn aux_basis(xyz: &str, aux_name: &str) -> fb_basis::BasisSet {
 /// pool of eight: what each integral's `the_thread_count_does_not_change_a_bit`
 /// asserts, since a shell pair's block depends on nothing another task
 /// computes.
-pub fn same_bits_on_one_and_eight_threads(build: impl Fn() -> Vec<f64> + Sync) -> bool {
+pub(crate) fn same_bits_on_one_and_eight_threads(build: impl Fn() -> Vec<f64> + Sync) -> bool {
     let on = |threads| {
         rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -77,7 +77,7 @@ pub fn same_bits_on_one_and_eight_threads(build: impl Fn() -> Vec<f64> + Sync) -
 /// `got`, a packed lower triangle, against the lower triangle of the full
 /// `n × n` `reference`, at [`BAR`] relative to `max |reference|`; the size
 /// and the largest error printed.
-pub fn compare(label: &str, got: &[f64], reference: &Path, n: usize) {
+pub(crate) fn compare(label: &str, got: &[f64], reference: &Path, n: usize) {
     let want = fb_io::npy::read_npy(reference).expect("the reference reads");
     assert_eq!(want.shape, [n, n], "{label}: the function count");
     assert_eq!(got.len(), lower_index(n, 0), "{label}: the packed length");
@@ -103,7 +103,7 @@ pub fn compare(label: &str, got: &[f64], reference: &Path, n: usize) {
 /// A symmetric `n × n` matrix of uniform entries in [-1, 1) from `seed`
 /// (splitmix64): the `Γ` a derivative is contracted with, no structure to
 /// hide a term.
-pub fn random_symmetric(seed: u64, n: usize) -> Vec<f64> {
+pub(crate) fn random_symmetric(seed: u64, n: usize) -> Vec<f64> {
     // One draw per upper element, as the references were taken: not `Seeded::symmetric`.
     let mut stream = Seeded::splitmix64(seed);
     let mut w = vec![0.0; n * n];
@@ -118,7 +118,7 @@ pub fn random_symmetric(seed: u64, n: usize) -> Vec<f64> {
 }
 
 /// A water with no symmetry, bohr: the derivatives' tests' own.
-pub fn skew_water() -> fb_basis::molecule::Molecule {
+pub(crate) fn skew_water() -> fb_basis::molecule::Molecule {
     let m = fb_io::xyz::parse_xyz("3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
     moved(
         &m,
@@ -127,7 +127,10 @@ pub fn skew_water() -> fb_basis::molecule::Molecule {
 }
 
 /// `m` with its atoms at `at`, bohr.
-pub fn moved(m: &fb_basis::molecule::Molecule, at: &[[f64; 3]]) -> fb_basis::molecule::Molecule {
+pub(crate) fn moved(
+    m: &fb_basis::molecule::Molecule,
+    at: &[[f64; 3]],
+) -> fb_basis::molecule::Molecule {
     let atoms = m
         .atoms()
         .iter()
@@ -146,7 +149,7 @@ pub fn moved(m: &fb_basis::molecule::Molecule, at: &[[f64; 3]]) -> fb_basis::mol
 }
 
 /// The atoms of `m` moved by `by` along `v`, `3 A + k`, bohr.
-pub fn displaced(
+pub(crate) fn displaced(
     m: &fb_basis::molecule::Molecule,
     by: f64,
     v: &[f64],

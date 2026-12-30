@@ -27,7 +27,7 @@ use crate::steps::eri::{EriStep, densities};
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, GPU0, StepKind, lock_eri_and_every_gpu, read_record};
 
-pub mod options;
+pub(crate) mod options;
 mod record;
 use record::{RECORD, Record, check_record, kinds, record, set_record};
 
