@@ -444,8 +444,11 @@ impl Solving<'_> {
             &x,
             spin,
         )?;
-        // In range: `Davidson::new` refused an n × subspace past i32, and
-        // the roots are within the subspace.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Davidson::new refused an n × subspace past an i32, and the roots are within the subspace"
+        )]
         let (li, ri) = (length as i32, r as i32);
         gpu.gemm(
             OP_T, OP_N, ri, ri, li, 1.0, &x, li, &*spin, li, 0.0, dots, ri,

@@ -137,7 +137,6 @@
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::primitives::binomial;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
@@ -196,8 +195,12 @@ pub(super) fn walked(n_det: usize, folded: bool) -> usize {
 /// The doubles of the two sets' pair indices over `n` orbitals, `n²` an
 /// entry a string, at a bound on either set's strings, `C(n, ⌊n/2⌋)`.
 fn index_len(n: usize) -> usize {
-    // C(n, n/2) is exact in a double, and at most C(16, 8) here.
-    2 * n * n * binomial(n as i32, (n / 2) as i32) as usize
+    // C(n, i + 1) from C(n, i), each quotient exact; past a usize, which no
+    // scratch holds, the most a usize counts.
+    let strings = (0..n / 2)
+        .try_fold(1_usize, |c, i| Some(c.checked_mul(n - i)? / (i + 1)))
+        .unwrap_or(usize::MAX);
+    (2 * n * n).saturating_mul(strings)
 }
 
 /// The doubles of scratch [`rdm3`] takes over `n` orbitals and `n_det`
@@ -263,14 +266,24 @@ fn folded_dm1(
     dm1: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let nn = n * n;
-    // n² is at most 2⁸ and m within the gathers' i32.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "every caller's gather_phi holds n at most 16, and m is a set's strings, which StringSet::restricted holds under 2³¹"
+    )]
     let (nn32, m32) = (nn as i32, m as i32);
     for a in 0..m {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "a is under m"
+        )]
+        let ai = a as i32;
         let row = triangle_len(a) * nn;
         let rows = part(phi, row, (a + 1) * nn);
         let own = part(ket, a * m, a + 1);
         let beta = if a == 0 { 0.0 } else { 1.0 };
-        gpu.gemv(OP_N, nn32, a as i32 + 1, 1.0, &rows, nn32, &own, beta, dm1)?;
+        gpu.gemv(OP_N, nn32, ai + 1, 1.0, &rows, nn32, &own, beta, dm1)?;
         if a > 0 {
             // The mirrors c(b, a), b < a, as the 1 × a matrix at ld m.
             let mirrors = part(ket, a, (a - 1) * m + 1);
@@ -279,7 +292,7 @@ fn folded_dm1(
                 OP_T,
                 nn32,
                 1,
-                a as i32,
+                ai,
                 f64::from(sigma),
                 &part(phi, row, a * nn),
                 nn32,
@@ -600,6 +613,11 @@ fn build(
     // Φ's rows fit the gathers' i32, and n² at most 2⁸. Φ̃ᵀ = consumeᵀ Φᵀ,
     // column-major: Φ and Φ̃ are n² × columns and the consume n² × n²,
     // consume[x a, p q] at (x a) n² + p q.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_phi's contracts: n is at most 16, so the wedge is 32 896 rows, and the determinants fit an i32"
+    )]
     let (nn32, rows32, d32) = (nn as i32, rows as i32, columns as i32);
     gpu.gemm(
         OP_T, OP_N, nn32, d32, nn32, 1.0, &consume, nn32, &phi, nn32, 0.0, &mut tilde, nn32,
@@ -646,6 +664,11 @@ fn build(
         // count is at most i32::MAX, and 3 n² and P at most 768 and 32 896.
         // Out[x, w] += Σ_K B[K, x] L2[K, w] over the wedge's rows w:
         // column-major, Out is 3 n² × P, B 3 n² × count and L2 P × count.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "gather_l2's contract on the columns' end"
+        )]
         let c32 = count as i32;
         gpu.gemm(
             OP_N,
@@ -898,6 +921,11 @@ pub fn trans_rdm3(
     } else {
         part(&beta_index, 0, nn * n_beta)
     };
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "pair_index's contract: n is at most 16, so the wedge is 32 896 rows"
+    )]
     let (nn32, rows32) = (nn as i32, rows as i32);
     let mut tiles = 0;
     for begin in (0..columns).step_by(width) {
@@ -927,6 +955,11 @@ pub fn trans_rdm3(
             &mut l2t,
         )?;
         // Out[tu, w] += Σ_K R[K, tu] L2[K, w], column-major as in rdm3.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "gather_l2's contract on the columns' end"
+        )]
         let c32 = count as i32;
         gpu.gemm(
             OP_N, OP_T, nn32, rows32, c32, 1.0, &rt, nn32, &l2t, rows32, 1.0, &mut out, nn32,
@@ -955,7 +988,13 @@ pub fn trans_rdm3(
     } else if folded {
         folded_dm1(gpu, (n, n_alpha, sigma), &phi, ket, dm1)?;
     } else {
-        gpu.gemv(OP_N, nn32, n_det as i32, 1.0, &phi, nn32, ket, 0.0, dm1)?;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "gather_phi's contract holds the determinants within an i32, and Space::new a dimension under 2³¹"
+        )]
+        let d32 = n_det as i32;
+        gpu.gemv(OP_N, nn32, d32, 1.0, &phi, nn32, ket, 0.0, dm1)?;
     }
     let electrons = alpha.n_electrons() + beta.n_electrons();
     launch::traced_dm2(gpu, n, (electrons, 1), &out, &*dm1, dm2)?;
@@ -1385,9 +1424,18 @@ fn one_hop_adjoint<'y>(
     let (mut b_bar, mut l2_bar) = split_at_mut(&mut rest, 3 * nn * width);
     let (mut alpha_index, mut beta_index) = split_at_mut(&mut index, nn * n_alpha);
     let electrons = alpha.n_electrons() + beta.n_electrons();
-    // n at most 16: n³ at most 4 096, and Φ's rows fit the gathers' i32.
-    let (n32, nn32, n3_32) = (n as i32, nn as i32, n.pow(3) as i32);
-    let (rows32, d32) = (rows as i32, columns as i32);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "rebuild_adjoint's and dm1_adjoint's contracts, before the first use: n is at most 16, so n³ is 4 096 and the wedge 32 896 rows, and the determinants fit an i32"
+    )]
+    let (n32, nn32, n3_32, rows32, d32) = (
+        n as i32,
+        nn as i32,
+        n.pow(3) as i32,
+        rows as i32,
+        columns as i32,
+    );
 
     let stream = gpu.stream();
     stream.zero(ket_bar)?;
@@ -1514,6 +1562,11 @@ fn one_hop_adjoint<'y>(
         // count is at most i32::MAX / n², and 3 n² and P at most 768 and
         // 32 896. Column-major, Out̄ is 3 n² × P, B 3 n² × count and L2
         // P × count, and the forward's digest Out += B L2ᵀ.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "gather_l2's contract on the columns' end"
+        )]
         let c32 = count as i32;
         if resum {
             // dm3[tu, w] += Σ_K R[tu, K] L2[w, K], R B's first n² rows.
@@ -1915,8 +1968,11 @@ fn digest_adjoint(
     l2_bar: &mut impl DeviceSliceMut<f64>,
     b_bar: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // count is at most i32::MAX / n²: n² · count and every dimension fit
-    // the BLAS's i32, P at most 32 896.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "two_hop_adjoint's gather_r_l2 holds n at most 64, so the wedge under 2²⁴ rows, and the tile's end within an i32"
+    )]
     let (nn32, rows32, c32) = ((n * n) as i32, wedge_rows(n) as i32, count as i32);
     // Column-major, L2̄ is count × P, B count × n² and acc̄ n² × P.
     gpu.gemm(
@@ -1945,6 +2001,11 @@ mod tests {
     #![expect(
         clippy::disallowed_macros,
         reason = "a test's small host vectors, outside any step's body"
+    )]
+    #![expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "test sizes are literals"
     )]
 
     use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Kind, Layout as Scratch, Ledger};

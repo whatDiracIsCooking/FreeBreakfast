@@ -185,15 +185,19 @@ fn add_gamma(
             c,
             &mut dc,
         )?;
-        // A chunk is at most 64 MiB of n² doubles, and n² is at most
-        // 4096: both fit the BLAS's i32.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "gather_pairs' contracts: the rows' end fits an i32, and n is at most 64"
+        )]
+        let (ci, nni) = (count as i32, nn as i32);
         gpu.gemv(
             OP_T,
-            count as i32,
-            nn as i32,
+            ci,
+            nni,
             w,
             &dc,
-            count as i32,
+            ci,
             &part(x, begin, count),
             1.0,
             gamma,
@@ -303,28 +307,21 @@ pub fn rdm12(
                 &c,
                 &mut dc,
             )?;
-            // A chunk is at most 64 MiB of n² doubles, and n² is at most
-            // 4096: both fit the BLAS's i32.
-            gpu.syrk(
-                LOWER,
-                OP_T,
-                nn as i32,
-                count as i32,
-                w,
-                &dc,
-                count as i32,
-                1.0,
-                &mut m,
-                nn as i32,
-            )?;
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "gather_pairs' contracts: the rows' end fits an i32, and n is at most 64"
+            )]
+            let (ci, nni) = (count as i32, nn as i32);
+            gpu.syrk(LOWER, OP_T, nni, ci, w, &dc, ci, 1.0, &mut m, nni)?;
             if extended == rows {
                 gpu.gemv(
                     OP_T,
-                    count as i32,
-                    nn as i32,
+                    ci,
+                    nni,
                     w,
                     &dc,
-                    count as i32,
+                    ci,
                     &part(&c, begin, count),
                     1.0,
                     gamma,
@@ -475,7 +472,11 @@ pub fn trans_rdm12(
         launch::gather_pairs(gpu, n, sets, symmetric, space, rows_at, bra, &mut db)?;
         gpu.stream().zero(&mut dk)?;
         launch::gather_pairs(gpu, n, sets, symmetric, space, rows_at, ket, &mut dk)?;
-        // As in rdm12: a chunk and n² fit the BLAS's i32.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "gather_pairs' contracts: the rows' end fits an i32, and n is at most 64"
+        )]
         let (nn, count_i) = (nn as i32, count as i32);
         gpu.syr2k(
             LOWER, OP_T, nn, count_i, 0.5, &db, count_i, &dk, count_i, 1.0, &mut m, nn,
