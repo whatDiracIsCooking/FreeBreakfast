@@ -118,7 +118,10 @@ impl FirstOrderDress {
         vv.as_ref().is_none_or(|vv| vv.len() == self.0.host_lens()[3]),
         "a device vv block is n_aux × n_vir × n_vir"
     )]
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn run_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),
@@ -131,17 +134,10 @@ impl FirstOrderDress {
         out: &Mutex<Dressed<'_>>,
         vv: Option<PartMut<'_, f64>>,
     ) -> Result<H> {
-        self.0.run(
-            share,
-            gpu,
-            ring,
-            staging,
-            (store, first),
-            (t1, t1_x),
-            scratch,
-            out,
-            vv,
-        )
+        let mut walk = DressPhase::walk(share.0, share.1, gpu, ring, store, t1);
+        walk.first = first;
+        walk.r1 = t1_x;
+        self.0.run(&walk, staging, scratch, out, vv)
     }
 
     /// `F̃^(x)`, `n_mo × n_mo` row-major into `out`: `𝒯(h_x)`, along `t1_x`
