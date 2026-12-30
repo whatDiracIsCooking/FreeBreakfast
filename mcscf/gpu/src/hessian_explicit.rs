@@ -736,14 +736,7 @@ impl Tenants<'_> {
         let (mut slab, mut metric_term) = (whole(slab), whole(metric_term));
         let (mut blocks, mut gram) = (whole(blocks), whole(gram));
         // The extents the BLAS takes, each within the contracts' i32.
-        let (ni, qi, ai, a2i, ci, oi) = (
-            as_i32(n)?,
-            as_i32(q)?,
-            as_i32(a)?,
-            as_i32(a2)?,
-            as_i32(nc)?,
-            as_i32(o)?,
-        );
+        let (ni, qi, ai, a2i, ci) = (as_i32(n)?, as_i32(q)?, as_i32(a)?, as_i32(a2)?, as_i32(nc)?);
         let c_core = part(&c, 0, n * nc.max(1));
         let c_act_orbitals = part(&c, n * nc, n * a);
         let c_occ = part(&c, 0, n * o);
@@ -889,7 +882,7 @@ impl Tenants<'_> {
                 OP_T,
                 NON_UNIT,
                 qi,
-                ci * oi,
+                as_i32(nc * o)?,
                 1.0,
                 &factor,
                 qi,
@@ -1548,9 +1541,9 @@ impl Tenants<'_> {
                 }
             }
             let gpu = held.gpu(GPU0);
-            side = fitted(gpu, &factor, &mut core, side, (qi, ci * oi))?;
+            side = fitted(gpu, &factor, &mut core, side, (qi, as_i32(nc * o)?))?;
             side = turn_read!(gpu.stream().download(side, &core)?)?;
-            partner_side = fitted(gpu, &factor, &mut core, partner_side, (qi, ci * oi))?;
+            partner_side = fitted(gpu, &factor, &mut core, partner_side, (qi, as_i32(nc * o)?))?;
             partner_side = turn_read!(gpu.stream().download(partner_side, &core)?)?;
         }
         // The base's: c, `T_ip` over (C_core, C_occ), and c G_b, as
@@ -1581,9 +1574,15 @@ impl Tenants<'_> {
                 }
             }
             let gpu = held.gpu(GPU0);
-            base_side = fitted(gpu, &factor, &mut core, base_side, (qi, ci * oi))?;
+            base_side = fitted(gpu, &factor, &mut core, base_side, (qi, as_i32(nc * o)?))?;
             base_side = turn_read!(gpu.stream().download(base_side, &core)?)?;
-            base_partner_side = fitted(gpu, &factor, &mut core, base_partner_side, (qi, ci * oi))?;
+            base_partner_side = fitted(
+                gpu,
+                &factor,
+                &mut core,
+                base_partner_side,
+                (qi, as_i32(nc * o)?),
+            )?;
             base_partner_side = turn_read!(gpu.stream().download(base_partner_side, &core)?)?;
         }
 

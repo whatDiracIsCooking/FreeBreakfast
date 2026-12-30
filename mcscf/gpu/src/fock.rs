@@ -289,7 +289,7 @@ where
 
     // F^A: ppaa and papa as m² × a² matrices, column t + a u block (t, u),
     // against γ as the vector of the same pairs.
-    let (rows, cols) = (as_i32(m2)?, ai * ai);
+    let (rows, cols) = (as_i32(m2)?, as_i32(a * a)?);
     gpu.gemv(
         OP_N,
         rows,
@@ -352,7 +352,7 @@ where
         // (pu|vw): rows [0, m) of ppaa's columns n_core + u of each block
         // (v, w), m a contiguous doubles at a stride of m².
         let from = part(&integrals.ppaa, at, integrals.ppaa.len() - at);
-        let (gather, blocks) = (as_i32(m * a)?, ai * ai);
+        let (gather, blocks) = (as_i32(m * a)?, as_i32(a * a)?);
         gpu.stream()
             .copy_2d(&mut paaa, gather, &from, as_i32(m2)?, gather, blocks)?;
         // F_pt += Σ_k paaa_pk Γ_tk, k = u + a (v + a w).
@@ -361,7 +361,7 @@ where
             OP_T,
             mi,
             ai,
-            ai * ai * ai,
+            as_i32(a * a * a)?,
             1.0,
             &paaa,
             mi,
@@ -385,7 +385,7 @@ where
     pairs.pack(gpu, &block, &mut into.gradient)?;
 
     // The energy's two sums, h_eff · γ and (tu|vw) · Γ, and the one read.
-    let (aa, a4) = (ai * ai, ai * ai * ai * ai);
+    let (aa, a4) = (as_i32(a * a)?, as_i32(a * a * a * a)?);
     gpu.gemv(
         OP_T,
         aa,

@@ -94,14 +94,11 @@ pub mod zvector;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{OP_N, OP_T, PartMut, RIGHT, split_at_mut};
 
-/// `x` as a BLAS dimension or increment.
+/// `x` as a BLAS dimension or increment. A product is formed in `usize`
+/// and handed whole: each is the length of a buffer that exists, or a
+/// factor of one, so the `usize` product itself does not wrap.
 pub(crate) fn as_i32(x: usize) -> Result<i32> {
     i32::try_from(x).map_err(|_| Error::unsupported(format!("an extent of {x} is past BLAS's i32")))
-}
-
-/// A BLAS extent `x` back as a length.
-pub(crate) fn as_usize(x: i32) -> Result<usize> {
-    usize::try_from(x).map_err(|_| Error::unsupported(format!("an extent of {x} is negative")))
 }
 
 /// `x` as a batched call's stride.

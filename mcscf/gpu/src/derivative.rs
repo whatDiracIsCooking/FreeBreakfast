@@ -577,7 +577,7 @@ fn pair_symmetrized(
             qi,
             1.0,
             &part(from, q * v, q * a * (a - 1) + q),
-            qi * ai,
+            as_i32(q * a)?,
             &mut part_mut(into, q * a * v, q * a),
             qi,
         )?;
@@ -1911,7 +1911,7 @@ impl Tenants<'_> {
         )?;
         {
             let gpu = held.gpu(GPU0);
-            let stride = i64::from(mi * mi);
+            let stride = as_i64(m * m)?;
             for (from, into) in [(&*fi, &mut *fil), (&*fa, &mut *fal)] {
                 gpu.gemm_strided_batched(
                     OP_N,

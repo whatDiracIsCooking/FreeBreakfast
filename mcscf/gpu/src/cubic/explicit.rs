@@ -1347,17 +1347,17 @@ impl Tenants<'_> {
             gpu.gemm(
                 OP_N,
                 OP_T,
-                qi * oi,
+                as_i32(q * o)?,
                 mi,
                 oi,
                 1.0,
                 &symmetric,
-                qi * oi,
+                as_i32(q * o)?,
                 &part(&kappa, 0, m * o),
                 mi,
                 1.0,
                 &mut wide,
-                qi * oi,
+                as_i32(q * o)?,
             )?;
             *h_wide = Some(turn_read!(gpu.stream().download(store, &wide)?)?);
             *h_density = Some(turn_read!(

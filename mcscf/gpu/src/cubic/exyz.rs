@@ -78,7 +78,7 @@ use fb_recipes::Parity;
 
 use crate::exy::occupied_rdms;
 use crate::gradient::whole;
-use crate::{OP_N, OP_T, as_i32, as_usize, home};
+use crate::{OP_N, OP_T, as_i32, home};
 
 /// The GPU the pieces run on.
 const GPU0: usize = 0;
@@ -356,26 +356,41 @@ fn to_ao(
 /// `m × m` L, through `products` (`L S^y` of every y).
 fn products_gram(
     gpu: &GpuResources,
-    (m, n3): (i32, i32),
+    (m, n3): (usize, usize),
     (l, s): (&Part<'_, f64>, &Part<'_, f64>),
     products: &mut PartMut<'_, f64>,
     gram: &mut PartMut<'_, f64>,
 ) -> Status {
-    gpu.gemm(OP_N, OP_N, m, m * n3, m, 1.0, l, m, s, m, 0.0, products, m)?;
+    let (mi, n3i, mm) = (as_i32(m)?, as_i32(n3)?, as_i32(m * m)?);
+    gpu.gemm(
+        OP_N,
+        OP_N,
+        mi,
+        as_i32(m * n3)?,
+        mi,
+        1.0,
+        l,
+        mi,
+        s,
+        mi,
+        0.0,
+        products,
+        mi,
+    )?;
     gpu.gemm(
         OP_T,
         OP_N,
-        n3,
-        n3,
-        m * m,
+        n3i,
+        n3i,
+        mm,
         1.0,
         &part(products, 0, products.len()),
-        m * m,
+        mm,
         s,
-        m * m,
+        mm,
         0.0,
         gram,
-        n3,
+        n3i,
     )
 }
 
@@ -385,7 +400,7 @@ fn products_gram(
 fn pair_connection<'h>(
     gpu: &GpuResources,
     basis: &BasisSet,
-    (n, m, n3): (i32, i32, i32),
+    (n, m, n3): (usize, usize, usize),
     (c, s, phi): (&Part<'_, f64>, &Part<'_, f64>, &Part<'_, f64>),
     (half, weight, products, gram): (
         &mut PartMut<'_, f64>,
@@ -396,8 +411,8 @@ fn pair_connection<'h>(
     mut io: PinnedScratch<'h, f64>,
     out: &mut [f64],
 ) -> Result<PinnedScratch<'h, f64>> {
-    let nn = as_usize(n)?.pow(2);
-    to_ao(gpu, (n, m), (c, phi), half, weight)?;
+    let nn = n * n;
+    to_ao(gpu, (as_i32(n)?, as_i32(m)?), (c, phi), half, weight)?;
     io = turn_read!(gpu.stream().download(io, &part(weight, 0, nn))?)?;
     let v = overlap_hessian(basis, &io[..nn]);
     products_gram(gpu, (m, n3), (phi, s), products, gram)?;
@@ -463,12 +478,12 @@ fn turned(
 /// + n_mo r)`, `q n_mo²` each, through `work`, one block.
 fn congruence(
     gpu: &GpuResources,
-    (q, m, blocks): (i32, i32, usize),
+    (q, m, blocks): (usize, usize, usize),
     (x, from): (&Part<'_, f64>, &Part<'_, f64>),
     work: &mut PartMut<'_, f64>,
     to: &mut PartMut<'_, f64>,
 ) -> Status {
-    let (qm, len) = (q * m, as_usize(q)? * as_usize(m)?.pow(2));
+    let (q, m, qm, len) = (as_i32(q)?, as_i32(m)?, as_i32(q * m)?, q * m * m);
     for b in 0..blocks {
         let block = part(from, b * len, len);
         gpu.gemm(OP_N, OP_N, qm, m, m, 1.0, &block, qm, x, m, 0.0, work, qm)?;
@@ -635,7 +650,7 @@ impl Tenants<'_> {
         // The extents the BLAS takes, each within the contracts' i32.
         let (ni, mi, n3i) = (as_i32(n)?, as_i32(m)?, as_i32(n3)?);
         let (oi, qi, ooi) = (as_i32(o)?, as_i32(q)?, as_i32(oo)?);
-        let (qoi, qmi, moi, mmi) = (qi * oi, qi * mi, mi * oi, as_i32(mm)?);
+        let (qoi, qmi, moi, mmi) = (as_i32(q * o)?, as_i32(q * m)?, as_i32(m * o)?, as_i32(mm)?);
         let gpu = held.gpu(GPU0);
         let mut io = home(h_io, "copies'");
         let at = |x: usize, y: usize, z: usize| (x * n3 + y) * n3 + z;
@@ -665,7 +680,7 @@ impl Tenants<'_> {
             OP_N,
             OP_N,
             mi,
-            mi * n3i,
+            as_i32(m * n3)?,
             mi,
             1.0,
             &sym,
@@ -703,7 +718,7 @@ impl Tenants<'_> {
             io = turn_read!(gpu.stream().download(io, &weight)?)?;
             let u = overlap_hessian(basis, &io[..nn]);
             // T[z, b, d] = tr(𝒲 S^z S^b S^d) at b + n3 d.
-            products_gram(gpu, (mi, n3i), (&pz, &s), &mut products, &mut gram)?;
+            products_gram(gpu, (m, n3), (&pz, &s), &mut products, &mut gram)?;
             io = turn_read!(gpu.stream().download(io, &gram)?)?;
             for x in set.clone() {
                 for y in set.clone() {
@@ -730,7 +745,7 @@ impl Tenants<'_> {
             io = pair_connection(
                 gpu,
                 basis,
-                (ni, mi, n3i),
+                (n, m, n3),
                 (&c, &s, &part(&l, 0, mm)),
                 (&mut half, &mut weight, &mut products, &mut gram),
                 io,
@@ -817,7 +832,7 @@ impl Tenants<'_> {
             io = pair_connection(
                 gpu,
                 basis,
-                (ni, mi, n3i),
+                (n, m, n3),
                 (&c, &s, &part(&l, 0, mm)),
                 (&mut half, &mut weight, &mut products, &mut gram),
                 io,
@@ -842,7 +857,7 @@ impl Tenants<'_> {
                 OP_T,
                 OP_N,
                 mi,
-                oi * n3i,
+                as_i32(o * n3)?,
                 qoi,
                 1.0,
                 &lt,
@@ -1039,7 +1054,7 @@ impl Tenants<'_> {
         let Shape { n, m, q, atoms, .. } = self.shape;
         let (n3, mm) = (3 * atoms, m * m);
         let n33 = n3.pow(3);
-        let (ni, mi, qi) = (as_i32(n)?, as_i32(m)?, as_i32(q)?);
+        let (ni, mi) = (as_i32(n)?, as_i32(m)?);
         let mut rotation = self
             .rotation
             .take()
@@ -1108,9 +1123,9 @@ impl Tenants<'_> {
                         mi,
                     )?;
                     let xp = part(&x, 0, mm);
-                    congruence(gpu, (qi, mi, 1), (&xp, &factor), &mut work, &mut factor_t)?;
-                    congruence(gpu, (1, mi, n3), (&xp, &h_x), &mut work, &mut h_x_t)?;
-                    congruence(gpu, (qi, mi, n3), (&xp, &w_x), &mut work, &mut w_x_t)?;
+                    congruence(gpu, (q, m, 1), (&xp, &factor), &mut work, &mut factor_t)?;
+                    congruence(gpu, (1, m, n3), (&xp, &h_x), &mut work, &mut h_x_t)?;
+                    congruence(gpu, (q, m, n3), (&xp, &w_x), &mut work, &mut w_x_t)?;
                 }
                 for ((f, f0), fk) in h_fock_x.iter_mut().zip(fock_x).zip(fock_x_k) {
                     *f = f0 + t * fk;

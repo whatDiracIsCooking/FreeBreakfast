@@ -117,7 +117,7 @@ where
     let k = n_core.max(m - n_occ);
     // In range: the contract's n_mo² and n_ao n_mo.
     let (ni, mi, ai) = (as_i32(n)?, as_i32(m)?, as_i32(a)?);
-    let diagonal = mi + 1;
+    let diagonal = as_i32(m + 1)?;
     let (mut w, mut rest) = split_at_mut(scratch, m);
     let (mut vectors, mut rest) = split_at_mut(&mut rest, k * k);
     let (mut rotated, mut work) = split_at_mut(&mut rest, n * k);

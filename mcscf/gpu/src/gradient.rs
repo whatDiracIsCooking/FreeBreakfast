@@ -2313,7 +2313,7 @@ impl Tenants<'_> {
             &e_act,
             mi,
             &gamma1,
-            2 * ai,
+            as_i32(2 * a)?,
             0.0,
             &mut g,
             mi,
@@ -2343,7 +2343,7 @@ impl Tenants<'_> {
         fock_active(&gamma_l, &mut fa_l)?;
         generalized(&fa_l, (&gamma_l, omega), &mut fock)?;
         for (left, k, right, integrals) in [
-            (&k_ext, 2 * ai, &gamma1, &ppaa),
+            (&k_ext, as_i32(2 * a)?, &gamma1, &ppaa),
             (&kappa_act, ai, &gamma23, &papa),
         ] {
             gpu.gemm(
