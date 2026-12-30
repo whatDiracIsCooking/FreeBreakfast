@@ -80,7 +80,7 @@ use fb_core_gpu::flow::Held;
 use fb_recipes::LinearOperator;
 use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start};
 
-use crate::{GPU0, OP_N, OP_T};
+use crate::{GPU0, OP_N, OP_T, dimension};
 
 /// The trust radius of the first step, `‖κ‖_F` in radians: under GDM's
 /// largest rotation of 0.5 rad in κ's largest singular value.
@@ -387,9 +387,7 @@ impl Trah<'_> {
         self.label = label;
         let vo = self.variables;
         let order = vo + 1;
-        // In range: the Davidson's contract held its `order` vectors' to
-        // the i32.
-        let voi = vo as i32;
+        let voi = dimension(vo)?;
         // Fixed, [1, the caller's tail]: the head's 1.0 uploaded once a
         // run, the tail copied each macro-iteration. Shifted, [0, M's
         // diagonal] on the host, the augmented Hessian's.

@@ -58,7 +58,7 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, part, part_
 use fb_core_gpu::turn_read;
 use serde::Deserialize;
 
-use crate::{DENOMINATOR_FLOOR, GPU0, LEFT, OP_N, OP_T, RIGHT};
+use crate::{DENOMINATOR_FLOOR, GPU0, LEFT, OP_N, OP_T, RIGHT, dimension};
 
 /// `[scf] algorithm`: what moves the orbitals from one Fock build to the
 /// next.
@@ -214,7 +214,8 @@ where
 {
     let v = n - o;
     // In range: the layout refused an n² past i32.
-    let (ni, oi, vi) = (n as i32, o as i32, v as i32);
+    let (ni, oi, vi) = (dimension(n)?, dimension(o)?, dimension(v)?);
+    let terms = dimension(ORDER + 1)?;
     let (no, nv) = (n * o, n * v);
     let Rotation {
         gram,
@@ -247,7 +248,7 @@ where
         &ones,
         oi,
         &row(ORDER),
-        (ORDER + 1) as i32,
+        terms,
         0.0,
         f,
         oi,
@@ -264,7 +265,7 @@ where
             &ones,
             oi,
             &row(k),
-            (ORDER + 1) as i32,
+            terms,
             1.0,
             next,
             oi,
@@ -379,7 +380,7 @@ where
 {
     let v = n - o;
     // In range: the layout refused an n² past i32.
-    let (ni, oi, vi) = (n as i32, o as i32, v as i32);
+    let (ni, oi, vi) = (dimension(n)?, dimension(o)?, dimension(v)?);
     let (no, nv) = (n * o, n * v);
     let Canonical {
         fc,
@@ -469,23 +470,13 @@ pub(crate) fn transport(
     (from, into): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
     product: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: the layout refused a ring past i32.
-    let (vi, oi, bi, vo) = (v as i32, o as i32, b as i32, (v * o) as i64);
+    let (vi, oi, bi) = (dimension(v)?, dimension(o)?, dimension(b)?);
+    let columns = dimension(o * b)?;
+    let vo = i64::try_from(v * o)
+        .map_err(|_| Error::unsupported(format!("{v} × {o} rotations are past an i64")))?;
     // Not `fb_recipes::congruence_strided`, which takes `X_j U_o` first.
     gpu.gemm(
-        OP_T,
-        OP_N,
-        vi,
-        oi * bi,
-        vi,
-        1.0,
-        u_v,
-        vi,
-        from,
-        vi,
-        0.0,
-        product,
-        vi,
+        OP_T, OP_N, vi, columns, vi, 1.0, u_v, vi, from, vi, 0.0, product, vi,
     )?;
     gpu.gemm_strided_batched(
         OP_N, OP_N, vi, oi, oi, 1.0, &*product, vi, vo, u_o, oi, 0, 0.0, into, vi, vo, bi,
@@ -506,7 +497,7 @@ pub fn preconditioner(
     product: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     // In range: the layout refused a ring past i32.
-    let (vi, oi, voi) = (v as i32, o as i32, (v * o) as i32);
+    let (vi, oi, voi) = (dimension(v)?, dimension(o)?, dimension(v * o)?);
     let (e_o, e_v) = (part(epsilon, 0, o), part(epsilon, o, v));
     let (ones_o, ones_v) = (part(constants, 0, o), part(constants, 0, v));
     gpu.gemm(
@@ -676,7 +667,7 @@ impl<'a> GdmTenants<'a> {
     ) -> Status {
         let vo = (n - o) * o;
         // In range: the layout refused a ring past i32.
-        let voi = vo as i32;
+        let voi = dimension(vo)?;
         gpu.geam(
             OP_N,
             OP_N,
@@ -1017,7 +1008,7 @@ impl<'p> Minimiser<'p> {
             &mut g.ring_product,
         )?;
         let slot = self.next_slot();
-        let voi = vo as i32;
+        let voi = dimension(vo)?;
         let on = gpu.stream();
         on.copy_device(&mut g.product, &part(&*into, 0, vo))?;
         on.copy_device(&mut part_mut(into, (2 + slot) * vo, vo), &g.product)?;
@@ -1143,7 +1134,7 @@ impl<'p> Minimiser<'p> {
                          step shortened by {t:.3}"
                     );
                     kappa.iter_mut().for_each(|k| *k *= t);
-                    let voi = vo as i32;
+                    let voi = dimension(vo)?;
                     let ring = &mut g.rings[self.current];
                     gpu.geam(
                         OP_N,
@@ -1188,7 +1179,7 @@ impl<'p> Minimiser<'p> {
             *g_ref = 4.0 * g_new;
         }
         self.epsilon_ref.copy_from_slice(&self.epsilon);
-        let voi = vo as i32;
+        let voi = dimension(vo)?;
         let ring = &mut g.rings[self.current];
         gpu.geam(
             OP_N,
@@ -1232,7 +1223,7 @@ impl<'p> Minimiser<'p> {
     fn step(&mut self, gpu: &GpuResources, g: &mut GdmTenants<'_>) -> Status {
         let (v, o) = (self.n - self.o, self.o);
         let vo = v * o;
-        let voi = vo as i32;
+        let voi = dimension(vo)?;
         let pairs = (self.oldest, self.held);
         let (alpha, beta) = direction(&mut self.ring, (v, o), pairs, &self.epsilon_ref);
         let t = cap(&mut self.ring, (v, o), &mut self.vectors);
