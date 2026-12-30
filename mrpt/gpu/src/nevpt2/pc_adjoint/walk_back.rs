@@ -44,31 +44,25 @@ mod bars;
 mod batches;
 mod bras;
 mod checks;
+mod phases;
 mod solve;
 mod totals;
 
 use std::ops::DerefMut;
 
-use fb_ci::srsi;
 use fb_core::error_handling::Result;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, split_at_mut,
 };
 
-use self::bars::{After, Scratch, SeedBars};
-use self::batches::{Batches, Carried, Seeds};
-use self::bras::BrasT;
 use self::checks::{batch_plan, refuse_held, refuse_walk};
-use self::solve::{FixedT, held_solve, keep_matrices, lend_rows, report_solve, u_onto};
-use self::totals::{Totals, held_sums, kept_span, report_sums, srsi_tail};
-use super::held::{Held, HeldField, Report, Rows, matrices_len, transition_matrices_len};
-use super::one_class::{Ket, build, none};
-use crate::class::{Batch, Class, n1, shares, sizes, t_dims, t1_dims, tuples};
+use self::phases::{Carved, Phases};
+use super::held::{Held, HeldField, Report, Rows};
+use super::one_class::{Ket, none};
+use crate::class::{Batch, Class, n1, sizes, tuples};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
-use crate::intermediates::Intermediate;
 use crate::nevpt2::pc::{ClassEnergy, Walk, dispatch, matrices, transition_matrices};
-use crate::nevpt2::sc_adjoint::{EnergyBars, offsets};
+use crate::nevpt2::sc_adjoint::EnergyBars;
 
 /// The class a walk runs and how: its counts, its blocks and its ket
 /// with its bras, the batch asked for and the conditioning floor.
@@ -98,7 +92,7 @@ pub(super) struct Out<'a, 'e, P, L> {
 }
 
 /// What a walk hands back beside its bars: its matrices into `keep`
-/// (an own walk's, [`matrices_len`] doubles), and its report.
+/// (an own walk's, [`matrices_len`](super::held::matrices_len) doubles), and its report.
 pub(super) struct Kept<'a, 'p, R> {
     pub(super) keep: Option<&'a mut PartMut<'p, f64>>,
     pub(super) rep: R,
@@ -128,14 +122,7 @@ pub(super) struct Back<S> {
 /// module's "The fixed walk"), each bra's `ȳ` the held set's. With
 /// `keep`'s report what it ran at and read comes back filled; else the
 /// returned [`Held`] is empty.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the class's intermediates, its solve, its bras' T, its walk backwards and the bars after it, in order"
-)]
-#[expect(
-    clippy::disallowed_macros,
-    reason = "the couplings, the orbital energies' bars and a report's rows"
-)]
+#[expect(clippy::disallowed_macros, reason = "the empty class's couplings")]
 #[track_caller]
 pub(super) fn walk_back<BL, B, R, H, I, L, P, S, N>(
     gpu: &GpuResources,
@@ -157,42 +144,20 @@ where
     S: DeviceSliceMut<f64>,
     N: DeviceSliceMut<i32>,
 {
-    let &Of {
-        class,
-        counts,
-        blocks,
-        ket,
-        batch,
-        floor,
-    } = of;
-    let fixed = fixed.map(|f| (f.held, f.mats));
-    let Out {
-        bars,
-        pair_bars,
-        plen,
-        lambdas,
-    } = out;
-    let Kept { mut keep, rep } = keep;
-    let Room {
-        host,
-        host_info,
-        scratch,
-        info,
-    } = room;
-    let report = rep.on();
-    let inputs = ket.inputs;
+    let (class, counts, ket) = (of.class, of.counts, of.ket);
+    let report = keep.rep.on();
     let nbra = ket.bras.len();
     let k = ket.weights.len();
     refuse_walk(
         class,
         ket,
-        bars.len(),
-        lambdas.len(),
+        out.bars.len(),
+        out.lambdas.len(),
         fixed.is_some(),
         report,
         batched.is_some(),
     )?;
-    let (n, nc) = (counts.act, counts.core);
+    let n = counts.act;
     let (d, extent) = sizes(class, counts);
     if tuples(class, counts, extent) == 0 {
         return Ok(Back {
@@ -201,13 +166,13 @@ where
             held: Held::empty(),
         });
     }
-    if let Some((h, mats)) = &fixed {
-        let mats = mats.as_ref().map(DeviceSlice::len);
-        refuse_held(class, counts, h, mats, nbra, batched.is_some())?;
+    if let Some(f) = &fixed {
+        let mats = f.mats.as_ref().map(DeviceSlice::len);
+        refuse_held(class, counts, f.held, mats, nbra, batched.is_some())?;
     }
-    let host_len = host.as_ref().map_or(0, HostSlice::len);
-    let plan = batch_plan(gpu, class, counts, ket, batch, scratch.len(), host_len)?;
-    let step = plan.step;
+    let host_len = room.host.as_ref().map_or(0, HostSlice::len);
+    let scratch = room.scratch.len();
+    let plan = batch_plan(gpu, class, counts, ket, of.batch, scratch, host_len)?;
     let n1 = n1(class, n);
     let di = dispatch(class, d)?;
     let built = matrices(class);
@@ -216,322 +181,63 @@ where
     let tbuilt = transition_matrices(class);
     let tlens: Vec<usize> = tbuilt.iter().map(|b| b.len(n)).collect();
     let tmade_len: usize = tlens.iter().sum();
-    let (mut made, mut rest) = split_at_mut(scratch, made_len);
+    let (made, mut rest) = split_at_mut(room.scratch, made_len);
     // Each seed's bars past the one walk's: the intermediates', T̄, t̄1,
     // M and M_Δ, a seed's at `s` times its length.
-    let (mut made_bar, mut rest) = split_at_mut(&mut rest, k * made_len);
-    let (mut t, mut rest) = split_at_mut(&mut rest, d * d);
-    let (mut t1, mut rest) = split_at_mut(&mut rest, d * n1);
-    let (mut u, mut rest) = split_at_mut(&mut rest, d * d);
-    let (mut t_bars, mut rest) = split_at_mut(&mut rest, k * d * d);
-    let (mut t1_bars, mut rest) = split_at_mut(&mut rest, k * d * n1);
-    let (mut mggs, mut rest) = split_at_mut(&mut rest, k * d * d);
-    let (mut mgg_deltas, mut rest) = split_at_mut(&mut rest, k * d * d);
+    let (made_bar, mut rest) = split_at_mut(&mut rest, k * made_len);
+    let (t, mut rest) = split_at_mut(&mut rest, d * d);
+    let (t1, mut rest) = split_at_mut(&mut rest, d * n1);
+    let (u, mut rest) = split_at_mut(&mut rest, d * d);
+    let (t_bars, mut rest) = split_at_mut(&mut rest, k * d * d);
+    let (t1_bars, mut rest) = split_at_mut(&mut rest, k * d * n1);
+    let (mggs, mut rest) = split_at_mut(&mut rest, k * d * d);
+    let (mgg_deltas, mut rest) = split_at_mut(&mut rest, k * d * d);
     // Each bra's intermediates, T and t1, and each seed's bars on them.
-    let (mut b_made, mut rest) = split_at_mut(&mut rest, nbra * tmade_len);
-    let (mut b_made_bar, mut rest) = split_at_mut(&mut rest, k * nbra * tmade_len);
-    let (mut b_t, mut rest) = split_at_mut(&mut rest, nbra * d * d);
-    let (mut b_t1, mut rest) = split_at_mut(&mut rest, nbra * d * n1);
-    let (mut b_t_bar, mut rest) = split_at_mut(&mut rest, k * nbra * d * d);
-    let (mut b_t1_bar, mut region) = split_at_mut(&mut rest, k * nbra * d * n1);
-
-    // The intermediates, each after those it reads, as the forward's.
-    build(
-        gpu,
-        n,
-        inputs,
-        (built, &lens, false),
-        &mut made,
-        &mut region,
-    )?;
-    let made = part(&made, 0, made_len);
-    let offs = offsets(&lens);
-    let get = |which: Intermediate| -> Part<'_, f64> {
-        let j = built.iter().position(|&b| b == which).unwrap_or(0);
-        part(&made, offs[j], lens[j])
-    };
-
-    // The forward's solve: T and t1, and λ, the cut and U on the host.
-    let mut walk = Walk {
-        gpu,
-        counts,
-        inputs,
-        host,
-        host_info,
-    };
-    let mut seen = Held::empty();
-    let solved = match &fixed {
-        None => {
-            // U stays on the device, read into the report from its
-            // tenant below: d·m doubles, past the allocation record at
-            // n_act = 8.
-            let solved = walk.solve_class(
-                class,
-                &get,
-                d,
-                floor,
-                (&mut t, &mut t1),
-                &mut region,
-                false,
-                info,
-            )?;
-            if let Some(keep) = keep.as_deref_mut() {
-                keep_matrices(gpu, keep, &region, d, n1)?;
-            }
-            if report {
-                report_solve(&mut walk, &rep, &region, d, &mut seen)?;
-            }
-            solved
-        }
-        Some((h, _)) => held_solve(h, d),
-    };
-    let m = solved.lambda.len();
-    let mi = dispatch(class, m)?;
-    let mut u = part_mut(&mut u, 0, d * m);
-    let held_set = fixed.as_ref().map(|(h, _)| *h);
-    u_onto(gpu, held_set, walk.host, &mut u, &region, d, m)?;
-    let u = part(&u, 0, d * m);
-    if report && fixed.is_none() {
-        seen.u = walk.read(&u, |x| rep.hold("U", x))??;
-    }
-    if let Some((_, mats)) = &fixed {
-        FixedT {
-            class,
-            get: &get,
-            mats: mats.as_ref(),
-            u,
-            d,
-            n1,
-            m,
-            di,
-            mi,
-        }
-        .form_fixed(&walk, &mut t, &mut t1, &mut region)?;
-    }
-    let rows_all = tuples(class, counts, extent) * m;
-    let sh_all = shares(class);
-    if report {
-        let count = tuples(class, counts, extent);
-        let own = fixed.is_none();
-        lend_rows(&rep, sh_all, nbra, rows_all, count, own, &mut seen)?;
-    }
-    let on = gpu.stream();
-    on.zero(&mut made_bar)?;
-    on.zero(&mut t_bars)?;
-    on.zero(&mut t1_bars)?;
-    on.zero(&mut mggs)?;
-    on.zero(&mut mgg_deltas)?;
-
-    // Each bra's T = Sᵀ U and t1 = S₁ᵀ U over its transition metrics, as
-    // the forward's transition entry (`super::pc`, "A transition entry").
-    let toffs = offsets(&tlens);
-    on.zero(&mut b_made_bar)?;
-    on.zero(&mut b_t_bar)?;
-    on.zero(&mut b_t1_bar)?;
-    // Each bra's S^(J,I) and S₁^(J,I) after the ket's matrices: read from
-    // the held matrices when they hold them (a walk at the base inputs),
-    // else built and, into `keep` when it holds them, kept.
-    let (own_len, bra_len) = (
-        matrices_len(class, counts),
-        transition_matrices_len(class, counts),
-    );
-    let held_bras = match &fixed {
-        Some((_, Some(x))) if x.len() == own_len + nbra * bra_len => Some(x),
-        _ => None,
-    };
-    let keep_bras = keep.filter(|k| fixed.is_none() && k.len() >= own_len + nbra * bra_len);
-    BrasT {
-        gpu,
-        class,
-        counts,
-        ket,
-        tbuilt,
-        tlens: &tlens,
-        toffs: &toffs,
-        own_len,
-        bra_len,
-        held_bras,
-        u,
-        m,
-        di,
-        mi,
-    }
-    .form(
-        &mut walk,
-        keep_bras,
-        &mut b_made,
-        &mut b_t,
-        &mut b_t1,
-        &mut region,
-    )?;
-    let b_t = part(&b_t, 0, nbra * d * d);
-    let b_t1 = part(&b_t1, 0, nbra * d * n1);
-
-    // The walk backwards. Sir's second slab reads T's second block.
-    let td = t_dims(class, n, m);
-    let t_len: usize = td.iter().product();
-    let t = part(&t, 0, d * m);
-    let t1d = t1_dims(class, n, m);
-    let t1p = part(&t1, 0, n1 * m);
-    // Each seed's bras' weights, couplings and orbital energies' bars.
-    let weights: Vec<Vec<f64>> = (0..k)
-        .map(|s| ket.bras.iter().map(|b| b.weights[s]).collect())
-        .collect();
-    let mut totals = Totals::start(counts, nbra, k, held_set);
-    // Srsi's finish and terms run on the device (`fb_ci::srsi`), so y
-    // stays there but for a report or a caller's rows: λ, the orbital
-    // energies and the terms' running sums at the region's tail.
-    let (nv, on_card) = (counts.virt, class == Class::Srsi);
-    let held_len = match on_card {
-        true => m + nc + nv + srsi::sums_len((nc, nv), nbra),
-        false => 0,
-    };
-    let cut = region.len() - held_len;
-    let (mut walk_region, mut held_srsi) = split_at_mut(&mut region, cut);
-    let (mut lambda_d, mut rest) = split_at_mut(&mut held_srsi, if on_card { m } else { 0 });
-    let (mut ec_d, mut rest) = split_at_mut(&mut rest, if on_card { nc } else { 0 });
-    let (mut ev_d, mut sums) = split_at_mut(&mut rest, if on_card { nv } else { 0 });
-    if on_card {
-        srsi_tail(
-            &mut walk,
-            &solved,
-            &mut lambda_d,
-            &mut ec_d,
-            &mut ev_d,
-            &mut sums,
-        )?;
-    }
-    let (lambda_d, ec_d, ev_d) = (
-        part(&lambda_d, 0, lambda_d.len()),
-        part(&ec_d, 0, ec_d.len()),
-        part(&ev_d, 0, ev_d.len()),
-    );
-    let batches = Batches {
-        gpu,
-        class,
-        counts,
-        blocks,
-        ket,
-        held: held_set,
-        report,
-        solved: &solved,
-        d,
-        n1,
-        m,
-        mi,
+    let (b_made, mut rest) = split_at_mut(&mut rest, nbra * tmade_len);
+    let (b_made_bar, mut rest) = split_at_mut(&mut rest, k * nbra * tmade_len);
+    let (b_t, mut rest) = split_at_mut(&mut rest, nbra * d * d);
+    let (b_t1, mut rest) = split_at_mut(&mut rest, nbra * d * n1);
+    let (b_t_bar, mut rest) = split_at_mut(&mut rest, k * nbra * d * d);
+    let (b_t1_bar, region) = split_at_mut(&mut rest, k * nbra * d * n1);
+    let carved = Carved {
+        made,
+        made_bar,
         t,
-        t1p,
+        t1,
+        u,
+        t_bars,
+        t1_bars,
+        mggs,
+        mgg_deltas,
+        b_made,
+        b_made_bar,
         b_t,
         b_t1,
-        td,
-        t_len,
-        t1d,
-        weights: &weights,
-        lambda_d,
-        ec_d,
-        ev_d,
-        rows_all,
+        b_t_bar,
+        b_t1_bar,
+        region,
     };
-    let mut carried = Carried {
-        walk: &mut walk,
-        totals: &mut totals,
-        seen: &mut seen,
-        batched,
-        sums: &mut sums,
-    };
-    let mut seeds = Seeds {
-        mggs: &mut mggs,
-        mgg_deltas: &mut mgg_deltas,
-        t_bars: &mut t_bars,
-        t1_bars: &mut t1_bars,
-        b_t_bar: &mut b_t_bar,
-        b_t1_bar: &mut b_t1_bar,
-        bars: &mut *bars,
-        lambdas: &mut *lambdas,
-    };
-    batches.run(step, extent, &mut walk_region, &mut carried, &mut seeds)?;
-    if on_card && fixed.is_none() {
-        totals.down(&mut walk, &sums, nbra)?;
-    }
-    if fixed.is_none() {
-        totals.weigh(counts, ket, &weights);
-    }
-    // A fixed walk's bars divide by no λ + Δ: only a solve meets a pole.
-    if fixed.is_none() {
-        totals.poles.check(class, d)?;
-    }
-    if let Some((h, _)) = &fixed {
-        held_sums(gpu, h, walk.host, &mut mggs, &mut mgg_deltas, m)?;
-    }
-    if report && fixed.is_none() {
-        report_sums(&mut walk, &rep, &mggs, &mgg_deltas, m, &mut seen)?;
-    }
-    let b_made = part(&b_made, 0, nbra * tmade_len);
-    let made = part(&made, 0, made_len);
-
-    let spans = fixed.is_none() && solved.dropped > 0;
-    let (basis, mut region, sigma) = kept_span(&mut walk, class, &get, spans, &mut region, info)?;
-    let basis = part(&basis, 0, basis.len());
-    let (held_set, held_mats) = match &fixed {
-        Some((h, mats)) => (Some(*h), mats.as_ref()),
-        None => (None, None),
-    };
-    let after = After {
+    let walk = Walk {
         gpu,
-        class,
         counts,
-        ket,
-        held: held_set,
-        mats: held_mats,
-        get: &get,
-        u,
-        m,
-        di,
-        mi,
-        dropped: solved.dropped,
-        built,
-        made,
-        lens: &lens,
-        tbuilt,
-        b_made,
-        tlens: &tlens,
-        toffs: &toffs,
-        own_len,
-        bra_len,
-        held_bras,
-        spans,
-        basis,
-        sigma: &sigma,
-        plen,
+        inputs: ket.inputs,
+        host: room.host,
+        host_info: room.host_info,
     };
-    for (s, bars) in bars.iter_mut().enumerate() {
-        let of = SeedBars {
-            t_bar: part(&t_bars, s * d * d, d * m),
-            t1_bar: part(&t1_bars, s * d * n1, n1 * m),
-            mgg: part(&mggs, s * d * d, m * m),
-            mgg_delta: part(&mgg_deltas, s * d * d, m * m),
-            b_t_bar: part(&b_t_bar, s * nbra * d * d, nbra * d * d),
-            b_t1_bar: part(&b_t1_bar, s * nbra * d * n1, nbra * d * n1),
-        };
-        let mut room = Scratch {
-            region: &mut region,
-            made_bar: &mut made_bar,
-            b_made_bar: &mut b_made_bar,
-            pair_bars: &mut *pair_bars,
-        };
-        after.seed(s, &of, &mut walk, &mut room, bars)?;
-        for (to, v) in bars.e_core.iter_mut().zip(&totals.core_bars[s]) {
-            *to += v;
-        }
-        for (to, v) in bars.e_virt.iter_mut().zip(&totals.virt_bars[s]) {
-            *to += v;
-        }
+    Phases {
+        gpu,
+        of,
+        fixed,
+        report,
+        step: plan.step,
+        extent,
+        d,
+        n1,
+        di,
+        built,
+        lens,
+        tbuilt,
+        tlens,
     }
-    let held_sigma = fixed.as_ref().map(|(h, _)| &h.sigma);
-    let (own, couplings) = totals.close(&solved, held_sigma, report, &mut seen);
-    Ok(Back {
-        own,
-        couplings,
-        held: seen,
-    })
+    .walk_carved(carved, walk, room.info, batched, keep, out)
 }
