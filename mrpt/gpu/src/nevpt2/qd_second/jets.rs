@@ -50,7 +50,7 @@ fn denominator(jets: &[Report; 3], t: usize) -> Jet {
 }
 
 /// A ket's multipliers on its own tables and their first and second
-/// tangents along the line (the module's "The three terms"), from its
+/// tangents along the line (the parent's "The three terms"), from its
 /// tables' `[F, Ḟ, F̈]`, τ's jet `tau` and its own weight `w`: P, Q, R and a
 /// one-function class's (a, b); zero on a guarded perturber.
 #[expect(

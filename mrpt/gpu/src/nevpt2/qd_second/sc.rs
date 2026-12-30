@@ -116,7 +116,7 @@ pub struct QdSecondEmpty {
 }
 
 /// Builds the second derivative of SC-QD-NEVPT2's couplings' bars along
-/// the line whose first and second tangents are `line`'s (the module's
+/// the line whose first and second tangents are `line`'s (the parent's
 /// three terms).
 ///
 /// It is the second derivative of every bar
