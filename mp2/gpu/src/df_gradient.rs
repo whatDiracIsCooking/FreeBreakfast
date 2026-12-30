@@ -39,7 +39,7 @@ pub struct DfGradient {
     lent: bool,
     device: usize,
     pinned: usize,
-    manager: (usize, usize),
+    manager: Past,
     d_bar: Span<f64>,
     left: Span<f64>,
     d_rel: Span<f64>,
@@ -196,11 +196,11 @@ impl DfGradient {
             dims,
             n_atom,
             2,
-            EriManager::fit_scratch(dims, Past::NONE).into(),
+            EriManager::fit_scratch(dims, Past::NONE),
         );
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(manager.0);
-        let _: Span<u8> = pinned.span(manager.1);
+        let _: Span<u8> = device.span(manager.device);
+        let _: Span<u8> = pinned.span(manager.pinned);
         let d_bar = device.span(n2);
         let left = device.span(if lent { 0 } else { n2 });
         let d_rel = device.span(n2);
@@ -226,7 +226,7 @@ impl DfGradient {
         if gpu == GPU0 {
             (self.device, self.pinned)
         } else {
-            self.manager
+            (self.manager.device, self.manager.pinned)
         }
     }
 
@@ -400,7 +400,7 @@ impl DfGradient {
             dims,
             Bases::new(basis, aux),
             held,
-            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(dims, Past::NONE).into()),
+            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(dims, Past::NONE)),
             RunDensity {
                 coulomb: &pairs,
                 store: Store::new(&store[..len], c_occ, c_full, -1.0),

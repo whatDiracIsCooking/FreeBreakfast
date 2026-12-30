@@ -496,7 +496,7 @@ impl EriManager {
             d,
             bases,
             held,
-            &mut ResidentScratch::new(scratch, Self::fit_scratch(d, Past::NONE).into()),
+            &mut ResidentScratch::new(scratch, Self::fit_scratch(d, Past::NONE)),
             RunDensity {
                 coulomb: &pairs,
                 store: Store::new(&slab[..per * n_dens], left, right, scale),

@@ -291,7 +291,7 @@ impl Step<Run> for Probe {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
-        let (device, pinned) = EriManager::gradient_scratch(&s.dims, n_atom);
+        let Past { device, pinned } = EriManager::gradient_scratch(&s.dims, n_atom);
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
@@ -1194,7 +1194,7 @@ impl<const ONE: bool> Step<Run> for FitProbe<ONE> {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<FitOutput> {
         let (q, m) = (s.dims.n_aux, fit_columns(s.dims.n_ao));
-        let (device, pinned) = EriManager::fit_scratch(&s.dims, Past::NONE);
+        let Past { device, pinned } = EriManager::fit_scratch(&s.dims, Past::NONE);
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
@@ -1290,7 +1290,7 @@ impl Step<Run> for FitParts {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<FitPartsOutput> {
         let (q, m) = (s.dims.n_aux, fit_columns(s.dims.n_ao));
-        let (device, pinned) = EriManager::fit_scratch(&s.dims, Past::NONE);
+        let Past { device, pinned } = EriManager::fit_scratch(&s.dims, Past::NONE);
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
@@ -1678,10 +1678,10 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<StoreOutput> {
         let (n, n_atom) = (s.dims.n_ao, s.basis.natoms() as usize);
         let pairs = if matches!(WHICH, WHOLE | SPLIT) { 2 } else { 1 };
-        let (device, pinned) = EriManager::three_center_scratch(&s.dims, n_atom, pairs, Past::NONE);
+        let pass = EriManager::three_center_scratch(&s.dims, n_atom, pairs, Past::NONE);
         for gpu in 0..budget.gpus() {
-            budget.scratch(gpu, Kind::Device, device);
-            budget.scratch(gpu, Kind::Pinned, pinned);
+            budget.scratch(gpu, Kind::Device, pass.device);
+            budget.scratch(gpu, Kind::Pinned, pass.pinned);
         }
         lock_eri_and_every_gpu(budget);
         Ok(StoreOutput {
@@ -1978,10 +1978,10 @@ impl Step<Run> for DensityProbe {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<DensOutput> {
         let (n, n_atom) = (s.dims.n_ao, s.basis.natoms() as usize);
-        let (device, pinned) = EriManager::three_center_scratch(&s.dims, n_atom, 2, Past::NONE);
+        let pass = EriManager::three_center_scratch(&s.dims, n_atom, 2, Past::NONE);
         for gpu in 0..budget.gpus() {
-            budget.scratch(gpu, Kind::Device, device);
-            budget.scratch(gpu, Kind::Pinned, pinned);
+            budget.scratch(gpu, Kind::Device, pass.device);
+            budget.scratch(gpu, Kind::Pinned, pass.pinned);
         }
         lock_eri_and_every_gpu(budget);
         Ok(DensOutput {
@@ -2186,7 +2186,7 @@ impl Step<Run> for NoPairProbe {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<NoPairOutput> {
         let (n, n_atom) = (s.dims.n_ao, s.basis.natoms() as usize);
         let none = EriManager::three_center_scratch(&s.dims, n_atom, 0, Past::NONE);
-        let (device, pinned) = EriManager::three_center_scratch(&s.dims, n_atom, 1, none.into());
+        let Past { device, pinned } = EriManager::three_center_scratch(&s.dims, n_atom, 1, none);
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
@@ -2223,11 +2223,11 @@ impl Step<Run> for NoPairProbe {
         let none = EriManager::three_center_scratch(&s.dims, n_atom, 0, Past::NONE);
         let manager = &view.read(EriS).manager;
         for ((pairs, past), (batch, [three_center, apart])) in
-            [(&[][..], (0, 0)), (&zero_pair[..], none)]
+            [(&[][..], Past::NONE), (&zero_pair[..], none)]
                 .into_iter()
                 .zip(out.batch.iter_mut().zip(&mut out.split))
         {
-            let mut pass = ResidentScratch::new(scratch, past.into());
+            let mut pass = ResidentScratch::new(scratch, past);
             manager.three_center(
                 &s.dims,
                 Bases::new(&s.basis, &s.aux),
@@ -2399,7 +2399,7 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
         let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
         let fit = EriManager::fit_scratch(&s.dims, Past::NONE);
         let pairs = if PAIRS { 2 } else { 0 };
-        let (device, pinned) = EriManager::three_center_scratch(&s.dims, n_atom, pairs, fit.into());
+        let Past { device, pinned } = EriManager::three_center_scratch(&s.dims, n_atom, pairs, fit);
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
@@ -2512,7 +2512,7 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
             &s.dims,
             Bases::new(bases.0, bases.1),
             held,
-            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(&s.dims, Past::NONE).into()),
+            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(&s.dims, Past::NONE)),
             RunDensity {
                 coulomb: &pairs,
                 store: Store::new(&out.store[..per * dens], left, right, -1.0),

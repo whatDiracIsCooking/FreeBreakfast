@@ -50,7 +50,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Bases, EriDims, EriManager, Store};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, Past, Store};
 
 /// One of the reference's cases.
 #[derive(Clone)]
@@ -289,7 +289,7 @@ impl Step<Run> for Probe {
         let n = s.dims.n_ao;
         let (n_occ, k) = s.case.widths;
         let n_atom = s.basis.natoms() as usize;
-        let (device, pinned) = EriManager::gradient_scratch(&s.dims, n_atom);
+        let Past { device, pinned } = EriManager::gradient_scratch(&s.dims, n_atom);
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);
         lock_eri_and_every_gpu(budget);

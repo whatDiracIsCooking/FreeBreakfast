@@ -519,7 +519,7 @@ impl<const K: usize> Step<Run> for Probe<K> {
         let spans = Spans::new(&s.dims, n_atom, (r.n_mo, nc, a), 1);
         let (mut device, mut pinned) = spans.gpu0();
         if K == RHF {
-            (device, pinned) =
+            Past { device, pinned } =
                 EriManager::hessian_scratch(&s.dims, n_atom, 1, Past { device, pinned });
         }
         budget.scratch(0, Kind::Device, device);

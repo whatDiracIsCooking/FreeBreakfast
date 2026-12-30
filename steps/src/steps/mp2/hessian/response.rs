@@ -258,8 +258,8 @@ impl Step<MainBus> for Mp2HessianResponseStep {
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());
         // The fit runs on every GPU, in the same place past the records.
         for gpu in 1..budget.gpus() {
-            budget.scratch(gpu, Kind::Device, t.fit.0);
-            budget.scratch(gpu, Kind::Pinned, t.fit.1);
+            budget.scratch(gpu, Kind::Device, t.fit.device);
+            budget.scratch(gpu, Kind::Pinned, t.fit.pinned);
         }
         lock_eri_and_every_gpu(budget);
         Ok(Mp2HessianResponseOutput {

@@ -370,8 +370,9 @@ pub(crate) struct ScratchLayout {
 /// The bytes at the start of a scratch's regions that are another
 /// tenant's.
 ///
-/// A `*_scratch` function's `(device, pinned)` bytes are a region's whole
-/// length, so they are the `Past` of the tenant laid out after it:
+/// A `*_scratch` function returns a region's whole length, so its result
+/// is the `Past` of the tenant laid out after it; a layout's own
+/// `(device, pinned)` bytes convert:
 ///
 /// ```
 /// use fb_integrals::df_eri::Past;
@@ -637,8 +638,8 @@ mod tests {
     #[test]
     fn the_scratch_past_a_callers_bytes_grows_by_them_and_none_moves_nothing() {
         let d = &water();
-        let bytes = |past: (usize, usize)| {
-            let sl = scratch_layout_past(d, past.into());
+        let bytes = |(device, pinned): (usize, usize)| {
+            let sl = scratch_layout_past(d, Past { device, pinned });
             (sl.device.bytes(), sl.pinned.bytes())
         };
         let plain = scratch_layout(d);

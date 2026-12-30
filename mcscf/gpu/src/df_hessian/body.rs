@@ -20,7 +20,7 @@ use fb_core::le;
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{ActiveSpaceScratch, EriDims, EriManager};
+use fb_integrals::df_eri::{ActiveSpaceScratch, EriDims, EriManager, Past};
 use fb_integrals_host::pool::HostPool;
 
 use super::root::RootShape;
@@ -140,7 +140,7 @@ impl BodySpans {
         (weights, dynamic): (&[f64], bool),
     ) -> Result<Self> {
         let (mut device, mut pinned) = (std::mem::take(layouts.0), std::mem::take(layouts.1));
-        let start = (device.bytes(), pinned.bytes());
+        let start: Past = (device.bytes(), pinned.bytes()).into();
         let (n, q) = (eri.n_ao, eri.n_aux);
         let m = n;
         let orbitals = (m, nc, a);
@@ -155,8 +155,8 @@ impl BodySpans {
             explicit
         };
         let (d0, p0) = explicit.gpu0();
-        let _: Span<u8> = device.span(d0 - start.0);
-        let _: Span<u8> = pinned.span(p0 - start.1);
+        let _: Span<u8> = device.span(d0 - start.device);
+        let _: Span<u8> = pinned.span(p0 - start.pinned);
         let connection = exy::Spans::new((&mut device, &mut pinned), eri, n_atom, orbitals, most);
         let connection = if averaged {
             connection.with_rotation(&mut device)

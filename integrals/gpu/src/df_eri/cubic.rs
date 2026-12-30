@@ -230,14 +230,12 @@ impl EriManager {
     /// `2 (3 n_atom)²`, each with its host end: nothing that grows with
     /// the store's k columns, whose rows are tenants of the ERI buffer.
     #[must_use]
-    pub fn cubic_scratch(
-        dims: &EriDims,
-        n_atom: usize,
-        pairs: usize,
-        past: Past,
-    ) -> (usize, usize) {
+    pub fn cubic_scratch(dims: &EriDims, n_atom: usize, pairs: usize, past: Past) -> Past {
         let s = cubic_scratch(dims, n_atom, pairs, past);
-        (s.base.device.bytes(), s.base.pinned.bytes())
+        Past {
+            device: s.base.device.bytes(),
+            pinned: s.base.pinned.bytes(),
+        }
     }
 
     /// E3's three-centre part, the gradient's three-center weight at the

@@ -580,9 +580,12 @@ impl EriManager {
     /// records (the build's scratch, formed again), `Wᴷ` (`n_aux²`), d, and
     /// the accumulators, each with its host end.
     #[must_use]
-    pub fn gradient_scratch(dims: &EriDims, n_atom: usize) -> (usize, usize) {
+    pub fn gradient_scratch(dims: &EriDims, n_atom: usize) -> Past {
         let s = gradient_scratch(dims, n_atom);
-        (s.base.device.bytes(), s.base.pinned.bytes())
+        Past {
+            device: s.base.device.bytes(),
+            pinned: s.base.pinned.bytes(),
+        }
     }
 
     /// Whether a gradient pass holds a batch of one aux shell in the ERI

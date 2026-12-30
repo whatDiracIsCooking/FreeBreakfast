@@ -60,7 +60,9 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Bases, Density, EriDims, EriManager, GradientAt, GradientInto, JkSum};
+use fb_integrals::df_eri::{
+    Bases, Density, EriDims, EriManager, GradientAt, GradientInto, JkSum, Past,
+};
 use fb_integrals_host::df_gradient::{one_electron_terms, sum, two_electron_term};
 use serde_json::Value;
 
@@ -258,7 +260,7 @@ impl Step<Run> for Probe {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<Probed> {
         let (n, q, o, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.nocc, s.basis.natoms() as usize);
-        let (device, pinned) = EriManager::gradient_scratch(&s.dims, n_atom);
+        let Past { device, pinned } = EriManager::gradient_scratch(&s.dims, n_atom);
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);
         lock_eri_and_every_gpu(budget);

@@ -118,9 +118,9 @@ impl<'s> Carved<'s> {
         let (h_d_occ, h_gamma_occ) = (Some(pin(spans.h_d_occ)), Some(pin(spans.h_gamma_occ)));
         let h_raw = pin(spans.h_raw);
         let (term, pieces) = (pin(spans.h_term), pin(spans.h_pieces));
-        let cubic = ResidentScratch::new(scratch, spans.cubic_past.into());
-        let pass = ResidentScratch::new(scratch, spans.pass_past.into());
-        let records = ResidentScratch::new(scratch, spans.records_past.into());
+        let cubic = ResidentScratch::new(scratch, spans.cubic_past);
+        let pass = ResidentScratch::new(scratch, spans.pass_past);
+        let records = ResidentScratch::new(scratch, spans.records_past);
         let explicit = spans.explicit.carve(scratch);
         let connection = spans.connection.carve(scratch);
         let carved = Carved {

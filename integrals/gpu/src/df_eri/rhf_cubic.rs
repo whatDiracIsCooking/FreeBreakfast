@@ -108,7 +108,7 @@ pub struct CubicFitSpans {
     pinned: Layout,
     width: usize,
     /// Where the transform's and the cubic pass's records start.
-    past: [(usize, usize); 2],
+    past: [Past; 2],
     /// gpu0's, the pair's runs a and b: M¹, `3 n_aux²`; the call's device
     /// work; a run's `U^z_o`, `n_ao n_occ w`; a's and b's `C^z`, as many
     /// each as its run; c, `n_aux n_occ²`; a's and b's `c^z` transposed,
@@ -157,11 +157,11 @@ impl CubicFitSpans {
         let (n, o, q, x, w) = (dims.n_ao, n_occ, dims.n_aux, 3 * n_atom, width);
         let (blk, wb) = (q * o * o, second(x, w));
         let h = EriManager::hessian_scratch(dims, n_atom, 2, Past::NONE);
-        let t = EriManager::transform_derivative_scratch(dims, h.into());
-        let end = EriManager::cubic_scratch(dims, n_atom, 1, t.into());
+        let t = EriManager::transform_derivative_scratch(dims, h);
+        let end = EriManager::cubic_scratch(dims, n_atom, 1, t);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(end.0);
-        let _: Span<u8> = pinned.span(end.1);
+        let _: Span<u8> = device.span(end.device);
+        let _: Span<u8> = pinned.span(end.pinned);
         // gpu0 alone holds the rest: another GPU's spans are empty.
         let own = usize::from(gpu == GPU0);
         let (work, host) = EriManager::cubic_first_order_work(dims, n_atom, o, w);
@@ -381,7 +381,7 @@ impl<'s> Tenants<'s> {
         };
         let records = [
             ResidentScratch::new(scratch, Past::NONE),
-            ResidentScratch::new(scratch, t.past[0].into()),
+            ResidentScratch::new(scratch, t.past[0]),
         ];
         Self { dev, host, records }
     }
@@ -568,7 +568,7 @@ impl EriManager {
         let mut t = Tenants::carve(scratch, spans);
         call.inputs(held.gpu(GPU0), &mut t)?;
         // E3: the cubic pass, then the metric's at Wᴶ and Wᴷ.
-        let mut records = ResidentScratch::new(scratch, past.into());
+        let mut records = ResidentScratch::new(scratch, past);
         call.third(held, &mut records, &mut t.host, e3, &mut e1)?;
 
         // E2 a run a at a time, and E1's fit terms a pair of runs (a, b)

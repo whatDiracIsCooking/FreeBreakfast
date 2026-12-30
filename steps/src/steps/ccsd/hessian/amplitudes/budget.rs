@@ -7,7 +7,7 @@ use fb_cc::eom::solve::{Work, zeta};
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Budget, Kind};
 use fb_core_gpu::flow::Step;
-use fb_integrals::df_eri::{Columns, EriManager};
+use fb_integrals::df_eri::{Columns, EriManager, Past};
 
 use super::cut::{layout, manager, sizing};
 use super::{CcsdHessianAmplitudesOutput, CcsdHessianAmplitudesStep};
@@ -46,8 +46,8 @@ pub(super) fn mem_budget(
     let s = z.atoms;
     let space = shared.options::<CcsdStep>().diis_space;
     let (l, _, _, _) = layout(&cut, &z, space, (q, n));
-    let past = (l.tenants.device.bytes(), l.tenants.pinned.bytes());
-    let [_, _, (device, pinned)] = manager(&dims.eri, n_atom, past);
+    let past: Past = (l.tenants.device.bytes(), l.tenants.pinned.bytes()).into();
+    let [_, _, Past { device, pinned }] = manager(&dims.eri, n_atom, past);
     for gpu in 0..budget.gpus() {
         budget.scratch(gpu, Kind::Device, device);
         budget.scratch(gpu, Kind::Pinned, pinned);

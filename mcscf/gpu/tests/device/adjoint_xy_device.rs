@@ -64,7 +64,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Bases, EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, Past, ResidentScratch};
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 use fb_integrals_host::one_electron_derivative::{
     kinetic_derivative_into, overlap_derivative_into, potential_en_derivative_into,
@@ -415,7 +415,7 @@ struct Work {
     strings_staging: Option<PinnedBuf<u64>>,
     /// The skeleton's tenants, then the CASSCF job's records' start and
     /// its two string sets'.
-    layout: Option<(adjoint_xy::Spans, (usize, usize), StringSpans)>,
+    layout: Option<(adjoint_xy::Spans, Past, StringSpans)>,
     /// f, the Value job's.
     value: f64,
     /// Φ whole (the device part and the host's four terms), the CASSCF
@@ -560,11 +560,11 @@ impl Step<Run> for WorkS {
         } else {
             adjoint_xy::fits(&s.dims, &s.aux, m, budget.gpus(), None)?;
             let spans = adjoint_xy::Spans::new(&s.dims, atoms, m, atoms);
-            let past = spans.gpu0();
-            let records = EriManager::transform_derivative_scratch(&s.dims, past.into());
+            let past: Past = spans.gpu0().into();
+            let records = EriManager::transform_derivative_scratch(&s.dims, past);
             let (mut device, mut pinned) = (Layout::new(), Layout::new());
-            let _: Span<u8> = device.span(records.0);
-            let _: Span<u8> = pinned.span(records.1);
+            let _: Span<u8> = device.span(records.device);
+            let _: Span<u8> = pinned.span(records.pinned);
             let sets = match &s.job {
                 Job::Casscf(cas) => (
                     device.span(DeviceStringSet::staging_len(&cas.alpha)),
@@ -760,7 +760,7 @@ impl Step<Run> for WorkS {
         // The curvature Σ Γ B^x B^y, B^x = W^x + τ^x B + B τ^x.
         if let (Job::Casscf(cas), Some(g)) = (&s.job, gamma_occ) {
             let atoms = s.molecule.natoms() as usize;
-            let mut records = ResidentScratch::new(lease, past.into());
+            let mut records = ResidentScratch::new(lease, past);
             manager.transform_derivative(
                 &s.dims,
                 Bases::new(&s.basis, &s.aux),

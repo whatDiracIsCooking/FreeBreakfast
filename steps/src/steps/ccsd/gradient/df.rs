@@ -47,12 +47,12 @@ const FILES: [&str; 2] = ["ccsd_three_center_gradient.npy", "ccsd_metric_weight.
 /// The `(device, pinned)` scratch every GPU declares: pass two's
 /// tenants past the fit's ([`EriManager::three_center_scratch`] at no
 /// Coulomb pair past [`EriManager::fit_scratch`]).
-fn manager_scratch(dims: &Dims) -> (usize, usize) {
+fn manager_scratch(dims: &Dims) -> Past {
     EriManager::three_center_scratch(
         &dims.eri,
         dims.n_atom,
         0,
-        EriManager::fit_scratch(&dims.eri, Past::NONE).into(),
+        EriManager::fit_scratch(&dims.eri, Past::NONE),
     )
 }
 
@@ -147,7 +147,7 @@ impl Step<MainBus> for DfGradient<Ccsd> {
                 shared.host_cap
             )));
         }
-        let (device, pinned) = manager_scratch(dims);
+        let Past { device, pinned } = manager_scratch(dims);
         for gpu in 0..budget.gpus() {
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);

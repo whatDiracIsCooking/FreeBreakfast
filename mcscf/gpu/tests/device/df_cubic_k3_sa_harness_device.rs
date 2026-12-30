@@ -1031,7 +1031,7 @@ struct Composed {
     spans: Option<(hessian_explicit::Spans, explicit::Spans, exyz::Spans)>,
     /// Where the plain cubic pass's, the rotated one's, the fit's, the
     /// run's pass's and the records' resident scratch start.
-    pasts: [(usize, usize); 5],
+    pasts: [fb_integrals::df_eri::Past; 5],
 }
 
 #[derive(Clone, Copy)]
@@ -1081,15 +1081,15 @@ impl Step<Run> for PiecesS {
         let n_atom = s.n_atom();
         let (n3, n33) = (3 * n_atom, (3 * n_atom).pow(3));
         let hessian = hessian_explicit::Spans::new(d, n_atom, (m, nc, a), n_atom);
-        let plain = hessian.gpu0();
-        let rotated = EriManager::cubic_scratch(d, n_atom, PAIRS, plain.into());
-        let fit = EriManager::cubic_scratch(d, n_atom, ROTATED_PAIRS, rotated.into());
-        let run = EriManager::fit_scratch(d, fit.into());
-        let records = EriManager::hessian_scratch(d, n_atom, PAIRS, run.into());
-        let own = EriManager::transform_derivative_scratch(d, records.into());
+        let plain = hessian.gpu0().into();
+        let rotated = EriManager::cubic_scratch(d, n_atom, PAIRS, plain);
+        let fit = EriManager::cubic_scratch(d, n_atom, ROTATED_PAIRS, rotated);
+        let run = EriManager::fit_scratch(d, fit);
+        let records = EriManager::hessian_scratch(d, n_atom, PAIRS, run);
+        let own = EriManager::transform_derivative_scratch(d, records);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(own.0);
-        let _: Span<u8> = pinned.span(own.1);
+        let _: Span<u8> = device.span(own.device);
+        let _: Span<u8> = pinned.span(own.pinned);
         let explicit = explicit::Spans::new((&mut device, &mut pinned), d, n_atom, (nc, a), n_atom)
             .with_rotation((&mut device, &mut pinned), m);
         let connection = exyz::Spans::new((&mut device, &mut pinned), d, n_atom, (m, nc, a))
@@ -1146,7 +1146,7 @@ impl Step<Run> for PiecesS {
             mut fit_scratch,
             mut run,
             mut records,
-        ] = out.pasts.map(|p| ResidentScratch::new(lease, p.into()));
+        ] = out.pasts.map(|p| ResidentScratch::new(lease, p));
         let (metric, m1) = (part(&eri.metric, 0, q * q), part(&eri.m1, 0, 3 * q * q));
         let [d_core, d_act] = densities(&s.c, n, (nc, a), &got.base.0);
         let mut staging = out.staging.take().expect("the staging is home");

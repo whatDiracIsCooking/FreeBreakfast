@@ -44,7 +44,7 @@ use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 #[cfg(doc)]
 use fb_integrals::df_eri::HessianInto;
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{EriDims, EriManager, Past, ResidentScratch};
 
 use crate::gradient;
 
@@ -222,9 +222,9 @@ pub struct Spans {
     shape: Shape,
     /// The `(device, pinned)` bytes before the fit's, the pass's and the
     /// records'.
-    fit_past: (usize, usize),
-    hessian_past: (usize, usize),
-    records_past: (usize, usize),
+    fit_past: Past,
+    hessian_past: Past,
+    records_past: Past,
     gpu0: (usize, usize),
     others: (usize, usize),
     d: Span<f64>,
@@ -308,7 +308,7 @@ impl Spans {
         orbitals: (usize, usize, usize),
         most: usize,
     ) -> Self {
-        Self::past((0, 0), dims, n_atom, orbitals, most)
+        Self::past(Past::NONE, dims, n_atom, orbitals, most)
     }
 
     /// [`Self::new`]'s layout past the `(device, pinned)` bytes `past` of
@@ -320,7 +320,7 @@ impl Spans {
     )]
     #[must_use]
     pub fn past(
-        past: (usize, usize),
+        past: Past,
         dims: &EriDims,
         n_atom: usize,
         (n_mo, n_core, n_act): (usize, usize, usize),
@@ -330,12 +330,12 @@ impl Spans {
         let (m, nc, a) = (n_mo, n_core, n_act);
         let o = nc + a;
         let (blk, n3) = (q * a * a, 3 * n_atom);
-        let hessian_past = EriManager::fit_scratch(dims, past.into());
-        let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, hessian_past.into());
-        let records = EriManager::transform_derivative_scratch(dims, pass.into());
+        let hessian_past = EriManager::fit_scratch(dims, past);
+        let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, hessian_past);
+        let records = EriManager::transform_derivative_scratch(dims, pass);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(records.0);
-        let _: Span<u8> = pinned.span(records.1);
+        let _: Span<u8> = device.span(records.device);
+        let _: Span<u8> = pinned.span(records.pinned);
         let mut spans = Self {
             shape: Shape {
                 n,
@@ -350,7 +350,7 @@ impl Spans {
             hessian_past,
             records_past: pass,
             gpu0: (0, 0),
-            others: pass,
+            others: (pass.device, pass.pinned),
             d: device.span(n * n),
             d_core: device.span(n * n),
             d_act: device.span(n * n),
@@ -480,9 +480,9 @@ impl Spans {
             h_act: pin(self.h_act),
             h_vectors: scratch.pinned(GPU0, self.h_vectors),
             h_gram: pin(self.h_gram),
-            fit: ResidentScratch::new(scratch, self.fit_past.into()),
-            pass: ResidentScratch::new(scratch, self.hessian_past.into()),
-            records: ResidentScratch::new(scratch, self.records_past.into()),
+            fit: ResidentScratch::new(scratch, self.fit_past),
+            pass: ResidentScratch::new(scratch, self.hessian_past),
+            records: ResidentScratch::new(scratch, self.records_past),
             rotation: self.rotation.map(|r| {
                 let [base_side, base_partner_side] = r.h_base_sides;
                 Rotation {

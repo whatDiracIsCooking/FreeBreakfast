@@ -424,7 +424,7 @@ impl Step<Run> for Probe {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let (n, q, n_atom) = (s.dims.n_ao, s.dims.n_aux, s.basis.natoms() as usize);
-        let (device, pinned) = match s.job {
+        let Past { device, pinned } = match s.job {
             Job::Gradient => EriManager::gradient_scratch(&s.dims, n_atom),
             Job::Hessian { .. } | Job::Partner { .. } | Job::Held => {
                 EriManager::hessian_scratch(&s.dims, n_atom, 1, Past::NONE)
@@ -1602,7 +1602,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         } else {
             1
         };
-        let (device, pinned) = if WHICH == THREE_CENTER {
+        let Past { device, pinned } = if WHICH == THREE_CENTER {
             EriManager::three_center_scratch(&s.dims, n_atom, pairs, Past::NONE)
         } else {
             EriManager::hessian_scratch(&s.dims, n_atom, pairs, Past::NONE)

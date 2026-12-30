@@ -409,22 +409,23 @@ mod tests {
         // Past the fit's scratch, a step's region of both: the fit's
         // bytes to their 64-byte boundary, then the pass's as they are.
         let fit = EriManager::fit_scratch(d, Past::NONE);
-        let both = EriManager::three_center_scratch(d, n_atom, 2, fit.into());
-        assert_eq!(fit, (8 * q * q, 8 * q * q));
+        let both = EriManager::three_center_scratch(d, n_atom, 2, fit);
+        assert_eq!((fit.device, fit.pinned), (8 * q * q, 8 * q * q));
         assert_eq!(
-            both,
+            (both.device, both.pinned),
             (
-                two.0 + fit.0.next_multiple_of(64),
-                two.1 + fit.1.next_multiple_of(64)
+                two.device + fit.device.next_multiple_of(64),
+                two.pinned + fit.pinned.next_multiple_of(64)
             )
         );
         assert_eq!((q * q) % 8, 0, "Wᴷ ends at a 64-byte boundary");
         // The accumulators hold a launch's densities' terms, the DF-RHF
         // pass's one.
         let acc = 8 * 6 * n_atom * (MAX_DENSITIES - 1);
-        assert!((hf.0 + acc).abs_diff(one.0 + 8 * q * q) < 64);
-        assert!((hf.1 + acc).abs_diff(one.1 + 8 * q * q) < 64);
-        assert!(two.0.abs_diff(one.0 + 8 * q) < 64 && two.1.abs_diff(one.1 + 8 * q) < 64);
+        assert!((hf.device + acc).abs_diff(one.device + 8 * q * q) < 64);
+        assert!((hf.pinned + acc).abs_diff(one.pinned + 8 * q * q) < 64);
+        assert!(two.device.abs_diff(one.device + 8 * q) < 64);
+        assert!(two.pinned.abs_diff(one.pinned + 8 * q) < 64);
 
         let least = at(n, 2, 1).0 as u64;
         let plan = |limit| EriManager::three_center_fits(d, aux, Columns::new(o, n), 2, 1, limit);

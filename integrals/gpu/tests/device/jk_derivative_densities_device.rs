@@ -208,7 +208,7 @@ impl Step<Run> for Probe {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let (n, q) = (s.dims.n_ao, s.dims.n_aux);
         let n_atom = s.basis.natoms() as usize;
-        let (device, pinned) = EriManager::gradient_scratch(&s.dims, n_atom);
+        let Past { device, pinned } = EriManager::gradient_scratch(&s.dims, n_atom);
         budget.scratch(0, Kind::Device, device);
         budget.scratch(0, Kind::Pinned, pinned);
         lock_eri_and_every_gpu(budget);

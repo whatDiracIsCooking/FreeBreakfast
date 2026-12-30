@@ -61,19 +61,18 @@ impl EriManager {
     /// let fit = EriManager::fit_scratch(&dims, Past::NONE);
     /// let alone = EriManager::three_center_scratch(&dims, 1, 2, Past::NONE);
     /// // What the step declares: the fit's bytes, then the pass's.
-    /// let both = EriManager::three_center_scratch(&dims, 1, 2, fit.into());
-    /// assert!(both.0 >= fit.0 + alone.0 && both.0 < fit.0 + alone.0 + 64);
-    /// assert!(both.1 >= fit.1 + alone.1 && both.1 < fit.1 + alone.1 + 64);
+    /// let both = EriManager::three_center_scratch(&dims, 1, 2, fit);
+    /// let after = (fit.device + alone.device, fit.pinned + alone.pinned);
+    /// assert!(both.device >= after.0 && both.device < after.0 + 64);
+    /// assert!(both.pinned >= after.1 && both.pinned < after.1 + 64);
     /// ```
     #[must_use]
-    pub fn three_center_scratch(
-        dims: &EriDims,
-        n_atom: usize,
-        pairs: usize,
-        past: Past,
-    ) -> (usize, usize) {
+    pub fn three_center_scratch(dims: &EriDims, n_atom: usize, pairs: usize, past: Past) -> Past {
         let s = store_scratch(dims, n_atom, pairs, past);
-        (s.base.device.bytes(), s.base.pinned.bytes())
+        Past {
+            device: s.base.device.bytes(),
+            pinned: s.base.pinned.bytes(),
+        }
     }
 
     /// The `(device, pinned)` bytes of [`Self::three_center`] over a store

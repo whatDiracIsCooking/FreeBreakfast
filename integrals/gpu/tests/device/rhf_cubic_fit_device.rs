@@ -448,10 +448,10 @@ struct ProbeOutput {
 struct Probe;
 
 /// The Hessian's scratch at one pair, the fit's past it.
-fn pasts(s: &Shared) -> [(usize, usize); 2] {
+fn pasts(s: &Shared) -> [Past; 2] {
     let n_atom = s.basis.natoms() as usize;
     let h = EriManager::hessian_scratch(&s.dims, n_atom, 1, Past::NONE);
-    [h, EriManager::fit_scratch(&s.dims, h.into())]
+    [h, EriManager::fit_scratch(&s.dims, h)]
 }
 
 impl Step<Run> for Probe {
@@ -471,8 +471,8 @@ impl Step<Run> for Probe {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<ProbeOutput> {
         let (n, q, o) = (s.dims.n_ao, s.dims.n_aux, N_OCC);
         let [_, end] = pasts(s);
-        budget.scratch(0, Kind::Device, end.0);
-        budget.scratch(0, Kind::Pinned, end.1);
+        budget.scratch(0, Kind::Device, end.device);
+        budget.scratch(0, Kind::Pinned, end.pinned);
         lock_eri_and_gpu0(budget);
         let staged = |len| (budget.device(0, len), Some(budget.pinned(0, len)));
         Ok(ProbeOutput {
@@ -497,7 +497,7 @@ impl Step<Run> for Probe {
         let eri = &view.read(EriS).manager;
         let [h_end, _] = pasts(s);
         let mut h_scratch = ResidentScratch::new(scratch, Past::NONE);
-        let mut f_scratch = ResidentScratch::new(scratch, h_end.into());
+        let mut f_scratch = ResidentScratch::new(scratch, h_end);
 
         // The pairs fitted at the orbitals, Wᴷ = Σ c cᵀ and Wᴶ = −½ d dᵀ.
         up(held.gpu(0), &mut out.c_dev, &s.orbitals)?;
@@ -610,8 +610,8 @@ impl Step<Run> for Fit {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<FitOutput> {
         let n = s.dims.n_ao;
         let end = EriManager::fit_scratch(&s.dims, spans(s).bytes().into());
-        budget.scratch(0, Kind::Device, end.0);
-        budget.scratch(0, Kind::Pinned, end.1);
+        budget.scratch(0, Kind::Device, end.device);
+        budget.scratch(0, Kind::Pinned, end.pinned);
         lock_eri_and_gpu0(budget);
         let staged = |len| (budget.device(0, len), Some(budget.pinned(0, len)));
         Ok(FitOutput {

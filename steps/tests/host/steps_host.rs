@@ -773,7 +773,7 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
     );
     plan.budget(&Executor::new(2)).unwrap();
     let dims = &plan.bus().shared().dims;
-    let (device, pinned) = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
+    let records = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
     let regions = |step: &str| -> Vec<_> {
         plan.bus()
             .ledger()
@@ -786,8 +786,8 @@ fn the_gradient_calculation_is_the_chain_then_three_steps() {
     assert_eq!(
         regions("df_gradient"),
         [
-            (0, Kind::Device, aligned(device)),
-            (0, Kind::Pinned, aligned(pinned))
+            (0, Kind::Device, aligned(records.device)),
+            (0, Kind::Pinned, aligned(records.pinned))
         ]
     );
     assert_eq!(regions("gradient"), []);
@@ -1641,10 +1641,10 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
     assert!((1..=dims.n_atom).contains(&atoms), "{atoms}");
     let w = 3 * atoms;
 
-    let (device, pinned) = EriManager::hessian_scratch(&dims.eri, dims.n_atom, 1, (0, 0).into());
+    let pass = EriManager::hessian_scratch(&dims.eri, dims.n_atom, 1, (0, 0).into());
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
-    dev.span::<u8>(device);
-    pin.span::<u8>(pinned);
+    dev.span::<u8>(pass.device);
+    pin.span::<u8>(pass.pinned);
     dev.span::<f64>(3 * q * q);
     pin.span::<f64>(3 * q * q);
     pin.span::<f64>(q);
@@ -1656,14 +1656,14 @@ fn the_hessian_calculation_is_the_gradient_then_four_steps() {
         ]
     );
 
-    let (records, h_records) = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
+    let records = EriManager::gradient_scratch(&dims.eri, dims.n_atom);
     let regions = regions_of(&plan, "hessian_response");
     assert_eq!(regions.len(), 2, "{regions:?}");
     for (gpu, kind, bytes) in regions {
         assert_eq!(gpu, 0);
         let least = match kind {
-            Kind::Device => records + 8 * (3 * q * q + 2 * w * n * n),
-            _ => h_records + 8 * (3 * q * q + 3 * w * n * n),
+            Kind::Device => records.device + 8 * (3 * q * q + 2 * w * n * n),
+            _ => records.pinned + 8 * (3 * q * q + 3 * w * n * n),
         };
         assert!(bytes >= least as u64, "{kind:?}: {bytes} under {least}");
     }

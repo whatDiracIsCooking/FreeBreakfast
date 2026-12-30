@@ -10,7 +10,7 @@ use fb_core::le;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span, widest};
 use fb_core_gpu::device::GpuResources;
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{EriDims, EriManager, KeptExchange};
+use fb_integrals::df_eri::{EriDims, EriManager, KeptExchange, Past};
 use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
 use fb_integrals_host::r_moment::components;
@@ -116,7 +116,10 @@ impl ResponseSpans {
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         // The derivative J/K's records: the gradient pass's scratch, at the
         // start of each kind.
-        let (records, h_records) = EriManager::gradient_scratch(dims, n_atom);
+        let Past {
+            device: records,
+            pinned: h_records,
+        } = EriManager::gradient_scratch(dims, n_atom);
         let _: Span<u8> = device.span(records);
         let _: Span<u8> = pinned.span(h_records);
         let (m1, h_m1) = (device.span(3 * q * q), pinned.span(3 * q * q));

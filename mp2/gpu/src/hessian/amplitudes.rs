@@ -177,7 +177,7 @@ pub fn amplitudes_part(
     let s = sizing.atoms;
     let (mut t, staged) = carve(&cx, scratch, &sizing, held.all_gpus().len());
     let mut pass_scratch = ResidentScratch::new(scratch, Past::NONE);
-    let mut transform_scratch = ResidentScratch::new(scratch, t.pass_past.into());
+    let mut transform_scratch = ResidentScratch::new(scratch, t.pass_past);
     let aux_rows = constants(&cx, held, staged, &mut t, out)?;
 
     let batches = n_atom.div_ceil(s);
@@ -273,7 +273,7 @@ struct Carved<'l> {
     /// gpu0's tenants.
     zero: OnGpu0<'l>,
     /// The `past` of the transform.
-    pass_past: (usize, usize),
+    pass_past: Past,
 }
 
 /// The host ends the constants go up from, each written once.
@@ -820,7 +820,7 @@ pub struct Tenants {
     /// Every pinned span.
     pub pinned: Layout,
     /// The `past` of the transform.
-    pass: (usize, usize),
+    pass: Past,
     scratch: Span<f64>,
     eps: Span<f64>,
     fock: Span<f64>,
@@ -864,11 +864,11 @@ pub fn tenants(
     let (n, q) = (eri.n_ao, eri.n_aux);
     let qav = q * a * v;
     let pass = EriManager::three_center_scratch(eri, n_atom, 1, Past::NONE);
-    let transform = EriManager::transform_derivative_scratch(eri, pass.into());
+    let transform = EriManager::transform_derivative_scratch(eri, pass);
     let ahead = if gpu == GPU0 { transform } else { pass };
     let (mut device, mut pinned) = (Layout::new(), Layout::new());
-    let _: Span<u8> = device.span(ahead.0);
-    let _: Span<u8> = pinned.span(ahead.1);
+    let _: Span<u8> = device.span(ahead.device);
+    let _: Span<u8> = pinned.span(ahead.pinned);
     let (d_len, s_len, l_len, _) = sizing.most();
     let fock = 3 * sizing.atoms * (a * a + v * v);
     let mut t = Tenants {

@@ -121,7 +121,7 @@ pub struct CubicResponseSpans {
     /// `(s, b, a)`.
     widths: (usize, usize, usize),
     /// Where the derivative transform's records start.
-    past: (usize, usize),
+    past: Past,
     /// Where the step's own device tenants start, past every record.
     start: usize,
     /// The left factors `L_x`, `n_ao n_occ` each, and `U^x_o`, likewise.
@@ -178,10 +178,10 @@ impl CubicResponseSpans {
         let (n, o, q, x) = (dims.n_ao, n_occ, dims.n_aux, 3 * n_atom);
         let (w, oo) = (3 * s, o * o);
         let records = EriManager::gradient_scratch(dims, n_atom);
-        let past = EriManager::transform_derivative_scratch(dims, records.into());
+        let past = EriManager::transform_derivative_scratch(dims, records);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let _: Span<u8> = device.span(past.0);
-        let _: Span<u8> = pinned.span(past.1);
+        let _: Span<u8> = device.span(past.device);
+        let _: Span<u8> = pinned.span(past.pinned);
         let start = device.bytes();
         let tile = fb_recipes::CHOLESKY_TILE * fb_recipes::CHOLESKY_TILE;
         let lens = [
@@ -372,7 +372,7 @@ impl<'s> Tenants<'s> {
             stage: Pinned::new(scratch.pinned(GPU0, t.stage)),
             vh: Pinned::new(scratch.pinned(GPU0, t.vh)),
         };
-        let records = ResidentScratch::new(scratch, t.past.into());
+        let records = ResidentScratch::new(scratch, t.past);
         Self { dev, host, records }
     }
 }

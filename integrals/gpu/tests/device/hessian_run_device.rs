@@ -292,8 +292,8 @@ impl Step<Run> for Probe {
         let n = s.dims.n_ao;
         let n_atom = s.basis.natoms() as usize;
         let end = EriManager::hessian_scratch(&s.dims, n_atom, PAIRS, Past::NONE);
-        budget.scratch(0, Kind::Device, end.0);
-        budget.scratch(0, Kind::Pinned, end.1);
+        budget.scratch(0, Kind::Device, end.device);
+        budget.scratch(0, Kind::Pinned, end.pinned);
         lock_eri_and_gpu0(budget);
         let columns: usize = STORES.iter().map(|(l, k, _)| l + k).sum();
         let densities = STORES.len() * PAIRS * n * n;

@@ -7,7 +7,7 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core::{le, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_integrals::df_eri::EriDims;
+use fb_integrals::df_eri::{EriDims, Past};
 
 use super::{GPU0, MOVED, ROOT, STACKS};
 use crate::cubic::{self};
@@ -362,11 +362,11 @@ impl K2Spans {
         )]
         let mut one_hot = vec![0.0; roots];
         one_hot[root] = 1.0;
-        let start = (device.bytes(), pinned.bytes());
+        let start: Past = (device.bytes(), pinned.bytes()).into();
         let explicit =
             hessian_explicit::Spans::past(start, dims, n_atom, orbitals, most).with_rotation();
-        let _: Span<u8> = device.span(explicit.gpu0().0 - start.0);
-        let _: Span<u8> = pinned.span(explicit.gpu0().1 - start.1);
+        let _: Span<u8> = device.span(explicit.gpu0().0 - start.device);
+        let _: Span<u8> = pinned.span(explicit.gpu0().1 - start.pinned);
         let sizing = SigmaSpans::new(&mut Layout::new(), alpha, beta)?;
         let walk = derivative::Spans::new(
             (&mut *device, &mut *pinned),
