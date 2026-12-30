@@ -69,7 +69,9 @@ use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::forward::inputs_at;
 use super::w_checks::{check_w, uniform_w};
-use super::{GPU0, QdLagrangian, Tenants, not_streamed};
+use super::{
+    Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, Tenants, not_streamed,
+};
 use crate::integrals::{Streamed, StreamedBars};
 use crate::nevpt2::adjoint::{
     BMo, BPieces, BRead, LambdaAt, LambdaMo, WalkOnto, lent, other_target,
@@ -662,18 +664,51 @@ impl<'a> Tenants<'a> {
             )?
         };
         self.forward = note;
-        self.rest(
+        let point = Point {
             manager,
-            (dims, basis),
-            held,
-            (c, h_ao, h_mo, BRead::Owned(b)),
-            (strings, roots),
-            (weights, energies, w, omega),
-            (0, backwards, true),
-            (relaxed, diagonal, tolerance),
-            (h_bar, lambda.at(), x),
-            (inactive, z_o, z_c, theta, zeta),
-            (dynamic, extra, start),
+            dims,
+            basis,
+            c,
+            h_ao,
+            h_mo,
+            strings,
+            roots,
+            weights,
+            energies,
+        };
+        self.rest(
+            QdGiven {
+                held,
+                point,
+                b: BRead::Owned(b),
+                w,
+            },
+            Seed {
+                at: 0,
+                backwards,
+                omega,
+                uniform: true,
+            },
+            Response {
+                relaxed,
+                diagonal,
+                tolerance,
+                dynamic,
+                start,
+                extra,
+            },
+            Adjoints {
+                h_bar,
+                lambda: lambda.at(),
+                x,
+            },
+            Solved {
+                inactive,
+                z_o,
+                z_c,
+                theta,
+                zeta,
+            },
         )
     }
 
@@ -910,18 +945,51 @@ impl<'a> Tenants<'a> {
             let len = h_bar.len();
             (held.gpu(GPU0).stream()).copy_device(&mut part_mut(h_bar, 0, len), h_held)?;
         }
-        self.rest(
+        let point = Point {
             manager,
-            (dims, basis),
-            held,
-            (c, h_ao, h_mo, b.into()),
-            (strings, roots),
-            (weights, energies, w, omega),
-            (seed, backwards, false),
-            (relaxed, diagonal, tolerance),
-            (h_bar, lambda.at(), x),
-            (inactive, z_o, z_c, theta, zeta),
-            (dynamic, extra, start),
+            dims,
+            basis,
+            c,
+            h_ao,
+            h_mo,
+            strings,
+            roots,
+            weights,
+            energies,
+        };
+        self.rest(
+            QdGiven {
+                held,
+                point,
+                b: b.into(),
+                w,
+            },
+            Seed {
+                at: seed,
+                backwards,
+                omega,
+                uniform: false,
+            },
+            Response {
+                relaxed,
+                diagonal,
+                tolerance,
+                dynamic,
+                start,
+                extra,
+            },
+            Adjoints {
+                h_bar,
+                lambda: lambda.at(),
+                x,
+            },
+            Solved {
+                inactive,
+                z_o,
+                z_c,
+                theta,
+                zeta,
+            },
         )
     }
 }

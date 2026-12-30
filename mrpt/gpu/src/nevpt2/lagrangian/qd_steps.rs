@@ -45,7 +45,9 @@ use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::forward::inputs_at;
 use super::w_checks::{check_w, uniform_pairs};
-use super::{Adjoints, GPU0, Point, QdLagrangian, Response, Solved, Tenants, on_the_host};
+use super::{
+    Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, Tenants, on_the_host,
+};
 use crate::integrals::Streamed;
 use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo, WalkOnto, other_target};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
@@ -132,18 +134,44 @@ impl<'a> Tenants<'a> {
             gamma_bar,
             weight_bars,
         };
-        self.rest(
+        let (relaxed, diagonal, tolerance) = solve;
+        let (inactive, z_o, z_c, theta, zeta) = into;
+        let point = Point {
             manager,
-            (dims, basis),
-            held,
-            (c, h_ao, h_mo, b),
-            (strings, roots),
-            (weights, energies, w, omega),
-            (0, backwards, false),
-            solve,
-            (h_bar, lambda, x),
-            into,
-            (dynamic, extra, start),
+            dims,
+            basis,
+            c,
+            h_ao,
+            h_mo,
+            strings,
+            roots,
+            weights,
+            energies,
+        };
+        self.rest(
+            QdGiven { held, point, b, w },
+            Seed {
+                at: 0,
+                backwards,
+                omega,
+                uniform: false,
+            },
+            Response {
+                relaxed,
+                diagonal,
+                tolerance,
+                dynamic,
+                start,
+                extra,
+            },
+            Adjoints { h_bar, lambda, x },
+            Solved {
+                inactive,
+                z_o,
+                z_c,
+                theta,
+                zeta,
+            },
         )
     }
 
@@ -245,81 +273,43 @@ impl<'a> Tenants<'a> {
         )
     }
 
-    /// Steps 3 to 7 at seed `seed` of the last [`Self::backwards`], its
-    /// answer `qd`: z^c, Φ^SA, X and A, τ and ζ, the right-hand sides, the
-    /// Z-vector and the gate, over the seed's h̄, Λ and ȳ; with `extra`'s
-    /// (e, s) the folded solve, s e added to b_o and no gate; from `start`,
-    /// (Z, z, Θ), the solve's own layout; with `uniform` the uniform
-    /// perturber space's pairs.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the manager's call, the point, W, the seed, the solve, the outputs and the weights"
-    )]
-    #[expect(
-        clippy::type_complexity,
-        reason = "the point's fields, as the Lagrangian takes them"
-    )]
+    /// Steps 3 to 7 at `seed` of the last [`Self::backwards`], which holds
+    /// its answer: z^c, Φ^SA, X and A, τ and ζ, the right-hand sides, the
+    /// Z-vector and the gate, over the seed's h̄, Λ and ȳ; with `response`'s
+    /// `extra`, (e, s), the folded solve, s e added to b_o and no gate; from
+    /// its `start`, (Z, z, Θ), the solve's own layout; with the seed's
+    /// `uniform` the uniform perturber space's pairs.
     #[track_caller]
-    pub(super) fn rest<T>(
+    pub(super) fn rest<T, H: DeviceSliceMut<f64>, X: DeviceSliceMut<f64>>(
         &mut self,
-        manager: &EriManager,
-        (dims, basis): (&EriDims, &BasisSet),
-        held: &mut Held<'_>,
-        (c, h_ao, h_mo, b_mo): (
-            Part<'_, f64>,
-            Part<'_, f64>,
-            Part<'_, f64>,
-            BRead<'_, '_, PinnedScratch<'a, f64>>,
-        ),
-        (strings, roots): ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>),
-        (weights, energies, w, omega): (&[f64], &[f64], &[f64], f64),
-        (seed, qd, uniform): (usize, QdAdjoint<T>, bool),
-        (relaxed, diagonal, tolerance): (&mut RelaxedHessian<'_, '_>, &[f64], f64),
-        (h_bar, lambda, x): (
-            &mut impl DeviceSliceMut<f64>,
-            LambdaAt<'_>,
-            &mut impl DeviceSliceMut<f64>,
-        ),
-        (inactive, z_o, z_c, theta, zeta): (
-            &mut [f64],
-            &mut [f64],
-            &mut [f64],
-            &mut [f64],
-            &mut [f64],
-        ),
-        (dynamic, extra, start): (
-            Option<&Dynamic<'_>>,
-            Option<(&[f64], f64)>,
-            Option<(&[f64], &[f64], &[f64])>,
-        ),
+        given: QdGiven<'_, '_, '_, '_, '_, 'a>,
+        seed: Seed<T>,
+        response: Response<'_, '_, '_, '_>,
+        mut sums: Adjoints<'_, '_, H, X>,
+        mut solved: Solved<'_>,
     ) -> Result<QdLagrangian<T>> {
+        let QdGiven {
+            held,
+            point,
+            b: b_mo,
+            w,
+        } = given;
+        let Seed {
+            at: seed,
+            backwards: qd,
+            omega,
+            uniform,
+        } = seed;
+        let (weights, energies, roots) = (point.weights, point.energies, point.roots);
+        let (dynamic, extra) = (response.dynamic, response.extra);
         let n = weights.len();
         let (len, pairs, count) = (n * self.dim, n * (n - 1) / 2, self.count);
         let mix: Vec<f64> = (0..n).map(|r| w[r + n * r]).collect();
-        let point = Point {
-            manager,
-            dims,
-            basis,
-            c,
-            h_ao,
-            h_mo,
-            strings,
-            roots,
-            weights,
-            energies,
-        };
-        let mut sums = Adjoints { h_bar, lambda, x };
-        let mut solved = Solved {
-            z_o,
-            z_c,
-            theta,
-            zeta,
-        };
 
         // 3. A^corr, z^c over it and ε_SA, Φ^SA added, X and A of the sums.
         self.source(&point, held, &mut sums)?;
         let (multipliers, before) =
-            self.qd_inactive(held, &qd.epsilon, inactive, &roots, seed, dynamic)?;
+            self.qd_inactive(held, &qd.epsilon, solved.inactive, &roots, seed, dynamic)?;
         let phi = self.qd_phi(held.gpu(GPU0), &point, b_mo, seed, &mut sums)?;
         self.source(&point, held, &mut sums)?;
 
@@ -366,13 +356,6 @@ impl<'a> Tenants<'a> {
         drop(b_scope);
         // 6. The Z-vector, one column, its unreduced residual held; with
         // dynamic weights in the gradient's orientation.
-        let response = Response {
-            relaxed,
-            diagonal,
-            tolerance,
-            dynamic,
-            start,
-        };
         let rows = Rows {
             orbital: &b_o[..],
             ci: &b_c[..],
