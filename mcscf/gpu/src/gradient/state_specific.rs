@@ -3,17 +3,19 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::{DeviceScratch, Lease};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, Store};
 use fb_recipes::{Parity, symmetrize};
 
 #[cfg(doc)]
 use super::least;
-use super::widened::add_store;
+use super::widened::{Columns, Rdms, Rows, Space, add_store};
 use super::{GPU0, Spans};
 use crate::{OP_N, OP_T, as_i32};
 
@@ -79,9 +81,8 @@ use crate::{OP_N, OP_T, as_i32};
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the manager's pass, the orbitals, the functional and where each piece goes"
+    reason = "the manager's pass, the orbitals, the functional and where each piece goes; its callers are outside this file group"
 )]
-#[expect(clippy::too_many_lines, reason = "the call, quantity by quantity")]
 #[track_caller]
 pub fn build(
     manager: &EriManager,
@@ -97,91 +98,36 @@ pub fn build(
     into: GradientInto<'_>,
 ) -> Status {
     EriManager::derivatives_reach(dims)?;
-    let (n, m, a, q) = (dims.n_ao, n_mo, n_act, dims.n_aux);
+    let (n, q) = (dims.n_ao, dims.n_aux);
     let o = n_core + n_act;
-    let mut d_core = scratch.device(GPU0, spans.d_core);
-    let mut d_act = scratch.device(GPU0, spans.d_act);
-    let mut half = scratch.device(GPU0, spans.half);
-    let mut sym = scratch.device(GPU0, spans.sym);
-    let mut gamma_device = scratch.device(GPU0, spans.gamma);
+    let mut tenants = BuildTenants {
+        d_core: scratch.device(GPU0, spans.d_core),
+        d_act: scratch.device(GPU0, spans.d_act),
+        half: scratch.device(GPU0, spans.half),
+        sym: scratch.device(GPU0, spans.sym),
+        gamma: scratch.device(GPU0, spans.gamma),
+    };
     let mut h_gamma = scratch.pinned(GPU0, spans.h_gamma);
     let mut vectors = scratch.pinned(GPU0, spans.h_vectors);
-    // The extents the BLAS takes, each within the contracts' i32.
-    let (ni, mi, ai, ci) = (as_i32(n)?, as_i32(m)?, as_i32(a)?, as_i32(n_core)?);
-    let c_act = part(&c, n * n_core, n * a);
+    let orbitals = Orbitals {
+        c,
+        n_ao: n,
+        n_mo,
+        n_core,
+        n_act,
+    };
+    let extents = orbitals.extents()?;
 
     {
         let gpu = held.gpu(GPU0);
         h_gamma.copy_from_slice(gamma);
         // Nothing rewrites γ's host end: the `Pending` is dropped, the
         // bytes carved to the body's end.
-        drop(gpu.stream().upload(&mut gamma_device, h_gamma)?);
-        // D_c = 2 C_core C_coreᵀ, none without a core.
-        if n_core > 0 {
-            gpu.gemm(
-                OP_N,
-                OP_T,
-                ni,
-                ni,
-                ci,
-                2.0,
-                &c,
-                ni,
-                &c,
-                ni,
-                0.0,
-                &mut d_core,
-                ni,
-            )?;
-        } else {
-            gpu.stream().zero(&mut d_core)?;
-        }
-        // D_a = (C_act γ) C_actᵀ, through the product's first n_ao × n_act.
-        {
-            let mut c_gamma = part_mut(&mut half, 0, n * a);
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                ni,
-                ai,
-                ai,
-                1.0,
-                &c_act,
-                ni,
-                &gamma_device,
-                ai,
-                0.0,
-                &mut c_gamma,
-                ni,
-            )?;
-        }
-        gpu.gemm(
-            OP_N,
-            OP_T,
-            ni,
-            ni,
-            ai,
-            1.0,
-            &part(&half, 0, n * a),
-            ni,
-            &c_act,
-            ni,
-            0.0,
-            &mut d_act,
-            ni,
-        )?;
-        // D = ω D_c + D_a.
-        gpu.geam(
-            OP_N, OP_N, ni, ni, omega, &d_core, ni, 1.0, &d_act, ni, d, ni,
-        )?;
-        // W = C sym(F) Cᵀ, sym(F) = ½ (F + Fᵀ).
-        symmetrize(gpu, m, (0.5, Parity::Symmetric), &fock, &mut sym)?;
-        // Not `fb_recipes::congruence`: (C X) Cᵀ, the other association.
-        gpu.gemm(
-            OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &sym, mi, 0.0, &mut half, ni,
-        )?;
-        gpu.gemm(OP_N, OP_T, ni, ni, mi, 1.0, &half, ni, &c, ni, 0.0, w, ni)?;
+        drop(gpu.stream().upload(&mut tenants.gamma, h_gamma)?);
+        density(gpu, &orbitals, extents, omega, &mut tenants, d)?;
+        energy_weighted(gpu, &orbitals, extents, &fock, &mut tenants, w)?;
     }
+    let (d_core, d_act) = (&tenants.d_core, &tenants.d_act);
 
     let c_occ = part(&c, 0, n * o);
     self::store(
@@ -197,8 +143,8 @@ pub fn build(
     // d_{D_c}, d_{D_a}, then ω d_{D_c} + d_{D_a}.
     let (d_c, rest) = vectors.split_at_mut(q);
     let (d_a, v) = rest.split_at_mut(q);
-    manager.coulomb_vector(dims, bases.0, held, part(&d_core, 0, n * n), d_c)?;
-    manager.coulomb_vector(dims, bases.0, held, part(&d_act, 0, n * n), d_a)?;
+    manager.coulomb_vector(dims, bases.0, held, part(d_core, 0, n * n), d_c)?;
+    manager.coulomb_vector(dims, bases.0, held, part(d_act, 0, n * n), d_a)?;
     for ((v, c), a) in v.iter_mut().zip(d_c.iter()).zip(d_a.iter()) {
         *v = omega * c + a;
     }
@@ -209,13 +155,138 @@ pub fn build(
         held,
         scratch,
         &[
-            ((v, part(&d_core, 0, n * n)), d_c),
-            ((d_c, part(&d_act, 0, n * n)), d_a),
+            ((v, part(d_core, 0, n * n)), d_c),
+            ((d_c, part(d_act, 0, n * n)), d_a),
         ],
         Store::new(store, c_occ, c_occ, -1.0),
         partner,
         into,
     )
+}
+
+/// The orbitals a functional is at: C, `n_ao × n_mo` on gpu0, its first
+/// `n_core` columns the core and its next `n_act` the active ones.
+struct Orbitals<'c> {
+    c: Part<'c, f64>,
+    n_ao: usize,
+    n_mo: usize,
+    n_core: usize,
+    n_act: usize,
+}
+
+/// The extents of [`Orbitals`] the BLAS takes, each within an `i32`:
+/// `n_ao`, `n_mo`, `n_act` and `n_core`.
+#[derive(Clone, Copy)]
+struct Extents {
+    ni: i32,
+    mi: i32,
+    ai: i32,
+    ci: i32,
+}
+
+impl Orbitals<'_> {
+    /// The BLAS's extents, or the refusal of one past an `i32`.
+    fn extents(&self) -> Result<Extents> {
+        let (ni, mi) = (as_i32(self.n_ao)?, as_i32(self.n_mo)?);
+        let (ai, ci) = (as_i32(self.n_act)?, as_i32(self.n_core)?);
+        Ok(Extents { ni, mi, ai, ci })
+    }
+}
+
+/// The device tenants of [`build`] on gpu0: D_c, D_a, an `n_ao × n_mo`
+/// product, sym(F) and γ.
+struct BuildTenants<'s> {
+    d_core: DeviceScratch<'s, f64>,
+    d_act: DeviceScratch<'s, f64>,
+    half: DeviceScratch<'s, f64>,
+    sym: DeviceScratch<'s, f64>,
+    gamma: DeviceScratch<'s, f64>,
+}
+
+/// D_c, D_a and `D = ω D_c + D_a` into `d`, from γ in its tenant.
+fn density(
+    gpu: &GpuResources,
+    orbitals: &Orbitals<'_>,
+    extents: Extents,
+    omega: f64,
+    tenants: &mut BuildTenants<'_>,
+    d: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (c, n, a) = (orbitals.c, orbitals.n_ao, orbitals.n_act);
+    let Extents { ni, ai, ci, .. } = extents;
+    let c_act = part(&c, n * orbitals.n_core, n * a);
+    let BuildTenants {
+        d_core,
+        d_act,
+        half,
+        gamma: gamma_device,
+        ..
+    } = tenants;
+    // D_c = 2 C_core C_coreᵀ, none without a core.
+    if orbitals.n_core > 0 {
+        gpu.gemm(OP_N, OP_T, ni, ni, ci, 2.0, &c, ni, &c, ni, 0.0, d_core, ni)?;
+    } else {
+        gpu.stream().zero(d_core)?;
+    }
+    // D_a = (C_act γ) C_actᵀ, through the product's first n_ao × n_act.
+    {
+        let mut c_gamma = part_mut(half, 0, n * a);
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            ni,
+            ai,
+            ai,
+            1.0,
+            &c_act,
+            ni,
+            &*gamma_device,
+            ai,
+            0.0,
+            &mut c_gamma,
+            ni,
+        )?;
+    }
+    gpu.gemm(
+        OP_N,
+        OP_T,
+        ni,
+        ni,
+        ai,
+        1.0,
+        &part(&*half, 0, n * a),
+        ni,
+        &c_act,
+        ni,
+        0.0,
+        d_act,
+        ni,
+    )?;
+    // D = ω D_c + D_a.
+    gpu.geam(
+        OP_N, OP_N, ni, ni, omega, &*d_core, ni, 1.0, &*d_act, ni, d, ni,
+    )
+}
+
+/// `W = C sym(F) Cᵀ` into `w`, sym(F) = ½ (F + Fᵀ) of the generalized Fock
+/// `fock`.
+fn energy_weighted(
+    gpu: &GpuResources,
+    orbitals: &Orbitals<'_>,
+    extents: Extents,
+    fock: &Part<'_, f64>,
+    tenants: &mut BuildTenants<'_>,
+    w: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (c, m) = (orbitals.c, orbitals.n_mo);
+    let Extents { ni, mi, .. } = extents;
+    let BuildTenants { half, sym, .. } = tenants;
+    symmetrize(gpu, m, (0.5, Parity::Symmetric), fock, sym)?;
+    // Not `fb_recipes::congruence`: (C X) Cᵀ, the other association.
+    gpu.gemm(
+        OP_N, OP_N, ni, mi, mi, 1.0, &c, ni, &*sym, mi, 0.0, half, ni,
+    )?;
+    gpu.gemm(OP_N, OP_T, ni, ni, mi, 1.0, &*half, ni, &c, ni, 0.0, w, ni)
 }
 
 /// Builds the store and its partner alone, as [`build`] forms them before
@@ -257,12 +328,26 @@ pub fn store(
     let o = n_core + n_act;
     manager.transform(dims, basis, held, (c_occ, o), (c_occ, o), (None, partner))?;
     store.fill(0.0);
-    add_store(
-        (partner, o),
-        (store, o, 0),
-        (dims.n_aux, n_core, n_act),
-        (gamma, gamma2, omega),
-    );
+    let from = Rows {
+        of: partner,
+        rows: o,
+    };
+    let into = Columns {
+        of: store,
+        rows: o,
+        first: 0,
+    };
+    let space = Space {
+        n_aux: dims.n_aux,
+        n_core,
+        n_act,
+    };
+    let rdms = Rdms {
+        gamma,
+        gamma2,
+        omega,
+    };
+    add_store(from, into, space, rdms);
     Ok(())
 }
 

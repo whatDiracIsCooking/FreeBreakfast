@@ -21,7 +21,9 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::budget::PinnedScratch;
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
@@ -157,19 +159,29 @@ impl Tenants<'_> {
         let g2l = &mut rest[..a.pow(4)];
         gl.fill(0.0);
         g2l.fill(0.0);
-        let mut rdm = (
-            &mut whole(&mut self.gamma),
-            &mut whole(&mut self.gamma2),
-            &mut whole(&mut self.rdm),
-        );
+        let mut rdm = RdmTenants {
+            gamma: &mut whole(&mut self.gamma),
+            gamma2: &mut whole(&mut self.gamma2),
+            scratch: &mut whole(&mut self.rdm),
+        };
         let mut io = self.h_io.take().expect("the host end is home");
+        let vectors = Vectors {
+            alpha: sets.0,
+            beta: sets.1,
+            of: &roots,
+        };
+        let mut sums = HostRdms {
+            gamma: &mut *gl,
+            gamma2: &mut *g2l,
+        };
         io = fold_pairs(
             gpu,
-            (sets, &roots, dim),
+            &vectors,
+            dim,
             Combination::Matrix(pairs),
             &mut rdm,
             io,
-            (gl, g2l),
+            &mut sums,
         )?;
         io[..a * a].copy_from_slice(gl);
         io = turn_read!(gpu.stream().upload(&mut part_mut(gamma, 0, a * a), io)?)?;
@@ -213,43 +225,55 @@ impl<'p> Combination<'p> {
     }
 }
 
-/// Σ_rs P_rs (γ^rs, Γ^rs) of `combination` added into `gamma` and `gamma2`
-/// on the host: each pair's symmetrized `trans_rdm12` into the step's
-/// device γ and Γ, read back through `io` and added at its coefficient.
+/// The CI vectors an RDM is taken of, side by side on gpu0, over their
+/// string sets.
+pub(super) struct Vectors<'v, 's, V> {
+    pub(super) alpha: &'v DeviceStringSet<'s>,
+    pub(super) beta: &'v DeviceStringSet<'s>,
+    pub(super) of: &'v V,
+}
+
+/// The step's device γ and Γ and the RDMs' scratch, which each RDM is
+/// formed in.
+pub(super) struct RdmTenants<'t, 'b> {
+    pub(super) gamma: &'t mut PartMut<'b, f64>,
+    pub(super) gamma2: &'t mut PartMut<'b, f64>,
+    pub(super) scratch: &'t mut PartMut<'b, f64>,
+}
+
+/// The host's γ (`n_act²`) and Γ (`n_act⁴`) that the device's RDMs are
+/// read back and added into.
+pub(super) struct HostRdms<'h> {
+    pub(super) gamma: &'h mut [f64],
+    pub(super) gamma2: &'h mut [f64],
+}
+
+/// Σ_rs P_rs (γ^rs, Γ^rs) of `combination` added into `into` on the host:
+/// each pair's symmetrized `trans_rdm12` of `roots`, `dim` elements a
+/// root, into the step's device γ and Γ, read back through `io` and added
+/// at its coefficient.
 pub(super) fn fold_pairs<'a>(
     gpu: &GpuResources,
-    (sets, roots, dim): (
-        (&DeviceStringSet, &DeviceStringSet),
-        &impl DeviceSlice<f64>,
-        usize,
-    ),
+    roots: &Vectors<'_, '_, impl DeviceSlice<f64>>,
+    dim: usize,
     combination: Combination<'_>,
-    (gamma_device, gamma2_device, scratch): &mut (
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-    ),
+    device: &mut RdmTenants<'_, '_>,
     mut io: PinnedScratch<'a, f64>,
-    (gamma, gamma2): (&mut [f64], &mut [f64]),
+    into: &mut HostRdms<'_>,
 ) -> Result<PinnedScratch<'a, f64>> {
-    let (a2, a4) = (gamma.len(), gamma2.len());
-    for (r, s, p) in combination.each(roots.len() / dim) {
+    let (a2, a4) = (into.gamma.len(), into.gamma2.len());
+    for (r, s, p) in combination.each(roots.of.len() / dim) {
         rdm::trans_rdm12(
             gpu,
-            sets,
+            (roots.alpha, roots.beta),
             CiLayout::Full,
-            &part(roots, r * dim, dim),
-            &part(roots, s * dim, dim),
-            &mut part_mut(*gamma_device, 0, a2),
-            &mut part_mut(*gamma2_device, 0, a4),
-            *scratch,
+            &part(roots.of, r * dim, dim),
+            &part(roots.of, s * dim, dim),
+            &mut part_mut(device.gamma, 0, a2),
+            &mut part_mut(device.gamma2, 0, a4),
+            device.scratch,
         )?;
-        io = add_read(
-            gpu,
-            (&**gamma_device, &**gamma2_device),
-            io,
-            (gamma, gamma2, p),
-        )?;
+        io = add_read(gpu, device, io, into, p)?;
     }
     Ok(io)
 }
@@ -310,58 +334,48 @@ pub fn split_pairs(
     Ok(())
 }
 
-/// The RDMs of `vectors` at `at` into the step's device γ and Γ, read back
-/// through `io` and added, times `scale`, into `gamma` and `gamma2`.
+/// The RDMs of `vectors` at the weights `at` into the step's device γ and
+/// Γ, read back through `io` and added, times `scale`, into `into`.
 pub(super) fn rdm_into<'a>(
     gpu: &GpuResources,
-    (sets, vectors, at): (
-        (&DeviceStringSet, &DeviceStringSet),
-        &impl DeviceSlice<f64>,
-        &[f64],
-    ),
-    (gamma_device, gamma2_device, scratch): &mut (
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-        &mut impl DeviceSliceMut<f64>,
-    ),
+    vectors: &Vectors<'_, '_, impl DeviceSlice<f64>>,
+    at: &[f64],
+    device: &mut RdmTenants<'_, '_>,
     io: PinnedScratch<'a, f64>,
-    (gamma, gamma2, scale): (&mut [f64], &mut [f64], f64),
+    into: &mut HostRdms<'_>,
+    scale: f64,
 ) -> Result<PinnedScratch<'a, f64>> {
-    let (a2, a4) = (gamma.len(), gamma2.len());
-    let rows = vectors.len() / at.len();
+    let (a2, a4) = (into.gamma.len(), into.gamma2.len());
+    let rows = vectors.of.len() / at.len();
     rdm::rdm12(
         gpu,
-        sets,
+        (vectors.alpha, vectors.beta),
         CiLayout::Full,
         at,
-        &part(vectors, 0, rows * at.len()),
-        &mut part_mut(*gamma_device, 0, a2),
-        &mut part_mut(*gamma2_device, 0, a4),
-        *scratch,
+        &part(vectors.of, 0, rows * at.len()),
+        &mut part_mut(device.gamma, 0, a2),
+        &mut part_mut(device.gamma2, 0, a4),
+        device.scratch,
     )?;
-    add_read(
-        gpu,
-        (&**gamma_device, &**gamma2_device),
-        io,
-        (gamma, gamma2, scale),
-    )
+    add_read(gpu, device, io, into, scale)
 }
 
 /// The step's device γ and Γ read back through `io` and added, times
-/// `scale`, into `gamma` and `gamma2`.
+/// `scale`, into `into`.
 fn add_read<'a>(
     gpu: &GpuResources,
-    (gamma_device, gamma2_device): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    device: &RdmTenants<'_, '_>,
     io: PinnedScratch<'a, f64>,
-    (gamma, gamma2, scale): (&mut [f64], &mut [f64], f64),
+    into: &mut HostRdms<'_>,
+    scale: f64,
 ) -> Result<PinnedScratch<'a, f64>> {
-    let (a2, a4) = (gamma.len(), gamma2.len());
-    let io = turn_read!(gpu.stream().download(io, &part(gamma2_device, 0, a4))?)?;
-    for (to, from) in gamma2.iter_mut().zip(&io[..a4]) {
+    let (a2, a4) = (into.gamma.len(), into.gamma2.len());
+    let io = turn_read!(gpu.stream().download(io, &part(&*device.gamma2, 0, a4))?)?;
+    for (to, from) in into.gamma2.iter_mut().zip(&io[..a4]) {
         *to += scale * from;
     }
-    let io = turn_read!(gpu.stream().download(io, &part(gamma_device, 0, a2))?)?;
-    for (to, from) in gamma.iter_mut().zip(&io[..a2]) {
+    let io = turn_read!(gpu.stream().download(io, &part(&*device.gamma, 0, a2))?)?;
+    for (to, from) in into.gamma.iter_mut().zip(&io[..a2]) {
         *to += scale * from;
     }
     Ok(io)

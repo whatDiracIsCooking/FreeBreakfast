@@ -13,12 +13,12 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{CoulombPair, Density, EriDims, EriManager, GradientInto, JkSum, Store};
 use fb_recipes::{Parity, symmetrize};
 
-use super::root_pairs::{Combination, fold_pairs, rdm_into};
+use super::root_pairs::{Combination, HostRdms, RdmTenants, Vectors, fold_pairs, rdm_into};
 #[cfg(doc)]
 use super::spans::fock_len;
 use super::state_specific::{add_coulomb_weight, whole};
 use super::tenants::omega_of;
-use super::widened::{lambda_on_device, widened_on_device};
+use super::widened::{Rdms, Scratch, Slabs, Space, Terms, lambda_on_device, widened_on_device};
 use super::{GPU0, LAGRANGIAN_PAIRS, MoAdjoint, Tenants};
 use crate::orbital_pairs::Pairs;
 use crate::{OP_N, OP_T, as_i32};
@@ -231,35 +231,39 @@ impl Tenants<'_> {
 
         // γ̄ and Γ̄ at the weights; γ_v and Γ_v from each root's one-hot RDMs.
         let rdms = scope!(debug, "rdms");
-        let mut rdm = (&mut gamma_device, &mut gamma2_device, &mut rdm_scratch);
+        let mut rdm = RdmTenants {
+            gamma: &mut gamma_device,
+            gamma2: &mut gamma2_device,
+            scratch: &mut rdm_scratch,
+        };
+        let c_roots = Vectors {
+            alpha: sets.0,
+            beta: sets.1,
+            of: &roots,
+        };
         gbar.fill(0.0);
         g2bar.fill(0.0);
-        io = rdm_into(
-            gpu,
-            (sets, &roots, weights),
-            &mut rdm,
-            io,
-            (gbar, g2bar, 1.0),
-        )?;
+        let mut average = HostRdms {
+            gamma: &mut *gbar,
+            gamma2: &mut *g2bar,
+        };
+        io = rdm_into(gpu, &c_roots, weights, &mut rdm, io, &mut average, 1.0)?;
         gl.fill(0.0);
         g2l.fill(0.0);
+        let mut sums = HostRdms {
+            gamma: &mut *gl,
+            gamma2: &mut *g2l,
+        };
         for (s, &v) in mix.iter().enumerate() {
             if v != 0.0 {
                 one_hot.fill(0.0);
                 one_hot[s] = 1.0;
-                io = rdm_into(gpu, (sets, &roots, one_hot), &mut rdm, io, (gl, g2l, v))?;
+                io = rdm_into(gpu, &c_roots, one_hot, &mut rdm, io, &mut sums, v)?;
             }
         }
         // The pairs' symmetrized transition RDMs: a coupling's, bra I and
         // ket J, or a symmetric combination's.
-        io = fold_pairs(
-            gpu,
-            (sets, &roots, dim),
-            combination,
-            &mut rdm,
-            io,
-            (gl, g2l),
-        )?;
+        io = fold_pairs(gpu, &c_roots, dim, combination, &mut rdm, io, &mut sums)?;
         // z_c's transition RDMs: z_r + Σ_s Θ_sr c_s, then half the difference
         // of the RDMs of c + z and of c − z at the weights.
         io[..n_roots * n_roots].fill(0.0);
@@ -306,13 +310,12 @@ impl Tenants<'_> {
                 &mut plus_minus,
                 li,
             )?;
-            io = rdm_into(
-                gpu,
-                (sets, &plus_minus, weights),
-                &mut rdm,
-                io,
-                (gl, g2l, 0.5 * sign),
-            )?;
+            let shifted = Vectors {
+                alpha: sets.0,
+                beta: sets.1,
+                of: &plus_minus,
+            };
+            io = rdm_into(gpu, &shifted, weights, &mut rdm, io, &mut sums, 0.5 * sign)?;
         }
 
         drop(rdms);
@@ -739,22 +742,44 @@ impl Tenants<'_> {
         store.fill(0.0);
         let mut ends = h_chunk.take().expect("the host end is home");
         if let Some(store_dev) = store_dev.as_mut() {
-            ends = lambda_on_device(gpu, lambda, store_dev, q * rows, ends)?;
+            ends = lambda_on_device(gpu, extra, store_dev, q * rows, ends)?;
         }
         // κ's occupied columns, n_mo × n_occ, in l_core, which the
         // densities above were the last to read.
         io[..m * o].copy_from_slice(&kappa[..m * o]);
         let mut kappa_occ = part_mut(&mut l_core, 0, m * o);
         io = turn_read!(gpu.stream().upload(&mut kappa_occ, io)?)?;
-        let mut ends = widened_on_device(
-            gpu,
-            ((t_dev, partner), (store_dev.as_mut(), store), rows),
-            tmp,
-            (q, nc, a, m),
-            &kappa_occ,
-            ((gl, g2l, omega), (gbar, g2bar)),
-            (&mut wide, &mut chunk, &mut sym, ends),
-        )?;
+        let slabs = Slabs {
+            t_device: t_dev,
+            t: partner,
+            store_device: store_dev.as_mut(),
+            store: &mut *store,
+            rows,
+        };
+        let terms = Terms {
+            space: Space {
+                n_aux: q,
+                n_core: nc,
+                n_act: a,
+            },
+            n_mo: m,
+            functional: Rdms {
+                gamma: gl,
+                gamma2: g2l,
+                omega,
+            },
+            average: Rdms {
+                gamma: gbar,
+                gamma2: g2bar,
+                omega: 1.0,
+            },
+        };
+        let scratch = Scratch {
+            wide: &mut wide,
+            chunk: &mut chunk,
+            unit: &mut sym,
+        };
+        let mut ends = widened_on_device(gpu, slabs, tmp, &kappa_occ, terms, scratch, ends)?;
         // −½ Λ onto the store's host rows: Λ's device rows among them down
         // through the end a run at a time, then its host rows.
         if let Some((pieces, host)) = lambda {

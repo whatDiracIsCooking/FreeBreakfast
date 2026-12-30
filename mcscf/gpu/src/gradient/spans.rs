@@ -10,6 +10,7 @@ use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
 use super::assemble::stage_fock;
 #[cfg(doc)]
 use super::build;
+use super::widened::Space;
 #[cfg(doc)]
 use super::widened::widened_rows;
 use super::{GPU0, LAGRANGIAN_PAIRS, PAIRS, Tenants};
@@ -79,24 +80,27 @@ struct Lagrange {
     h_work: Span<f64>,
 }
 
-/// The doubles of one chunk of [`widened_rows`] at `(n_mo, n_aux, n_occ)`:
-/// `n_aux × n_occ` rows an orbital, as many orbitals as [`CHUNK_BYTES`]
-/// holds, one at least and `n_mo` at most.
-pub(super) fn chunk_len((m, q, o): (usize, usize, usize)) -> usize {
+/// The doubles of one chunk of [`widened_rows`] at `m = n_mo`, `q = n_aux`
+/// and `o = n_occ`: `n_aux × n_occ` rows an orbital, as many orbitals as
+/// [`CHUNK_BYTES`] holds, one at least and `n_mo` at most.
+pub(super) fn chunk_len(m: usize, q: usize, o: usize) -> usize {
     let row = q * o;
     row * rows_under(CHUNK_BYTES, row * size_of::<f64>(), m)
 }
 
-/// The host work [`Tenants::lagrangian`] takes, in doubles, at `(n_mo, n_core,
-/// n_act, n_aux)`: six fitted vectors an adjoint of `k`; γ̄, Γ̄, γ_L and
-/// Γ_L; the two left factors (`n_mo × n_occ`); κ (`n_mo²`); the store's
-/// scratch (`n_aux n_occ²`); a one-hot mix of `n_roots`.
-fn work_len((m, nc, a, q): (usize, usize, usize, usize), (n_roots, k): (usize, usize)) -> usize {
+/// The host work [`Tenants::lagrangian`] takes, in doubles, at the store's
+/// `space` and `m = n_mo`: six fitted vectors an adjoint of `k`; γ̄, Γ̄,
+/// γ_L and Γ_L; the two left factors (`n_mo × n_occ`); κ (`n_mo²`); the
+/// store's scratch (`n_aux n_occ²`); a one-hot mix of `n_roots`.
+fn work_len(space: Space, m: usize, n_roots: usize, k: usize) -> usize {
+    let (nc, a, q) = (space.n_core, space.n_act, space.n_aux);
     let o = nc + a;
     6 * q * k + 2 * (a * a + a.pow(4)) + 2 * m * o + m * m + q * o * o + n_roots
 }
 
-/// The doubles of `F + F_L`'s device upload and work at `(n_mo, n_act)`.
+/// The doubles of `F + F_L`'s device upload and work at `m = n_mo` and
+/// `a = n_act`.
+///
 /// The upload ([`stage_fock`]): κ (`n_mo²`); `[κ_act | E_act]` (`n_mo × 2
 /// n_act`, E_act the identity's active columns); Γ̄'s and Γ_L's `Γ_tuvw`
 /// at row u of column `v + n_act (w + n_act t)`, stacked (`2 n_act ×
@@ -104,7 +108,7 @@ fn work_len((m, nc, a, q): (usize, usize, usize, usize), (n_roots, k): (usize, u
 /// n_act t)` (`n_act⁴`); γ̄ beside γ_L (`n_act² × 2`). The work: F^A(γ̄),
 /// F^A(γ_L) and F̄ (`n_mo²` each), `F^I κ_act + V_cL,act` (`n_mo ×
 /// n_act`), and the Γ contractions' `n_mo n_act² × n_act` factor.
-pub(super) fn fock_len((m, a): (usize, usize)) -> (usize, usize) {
+pub(super) fn fock_len(m: usize, a: usize) -> (usize, usize) {
     let upload = m * m + 2 * m * a + 3 * a.pow(4) + 2 * a * a;
     (upload, 3 * m * m + m * a + m * a.pow(3))
 }
@@ -191,29 +195,32 @@ impl Spans {
             jk_core: device.span(n * n),
             jk_act: device.span(n * n),
             fock: device.span(m * m),
-            fock_in: device.span(fock_len((m, a)).0),
-            fock_work: device.span(fock_len((m, a)).1),
+            fock_in: device.span(fock_len(m, a).0),
+            fock_work: device.span(fock_len(m, a).1),
             gamma2: device.span(a.pow(4)),
             rdm: device.span(rdm::scratch_len(a, dim)),
             z: device.span(n_roots * dim),
             plus_minus: device.span(n_roots * dim),
             theta: device.span(n_roots * n_roots),
             wide: device.span(q * o * o),
-            chunk: device.span(chunk_len((m, q, o))),
+            chunk: device.span(chunk_len(m, q, o)),
             h_io: pinned.span(
-                [
-                    m * m,
-                    a.pow(4),
-                    m * o,
-                    n_roots * n_roots,
-                    fock_len((m, a)).0,
-                ]
-                .into_iter()
-                .max()
-                .unwrap_or(0),
+                [m * m, a.pow(4), m * o, n_roots * n_roots, fock_len(m, a).0]
+                    .into_iter()
+                    .max()
+                    .unwrap_or(0),
             ),
-            h_chunk: pinned.span(chunk_len((m, q, o))),
-            h_work: pinned.span(work_len((m, n_core, a, q), (n_roots, k))),
+            h_chunk: pinned.span(chunk_len(m, q, o)),
+            h_work: pinned.span(work_len(
+                Space {
+                    n_aux: q,
+                    n_core,
+                    n_act: a,
+                },
+                m,
+                n_roots,
+                k,
+            )),
         };
         let h_gamma = pinned.span(0);
         let h_vectors = pinned.span(0);
