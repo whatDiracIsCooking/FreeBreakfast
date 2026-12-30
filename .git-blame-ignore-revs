@@ -21,3 +21,6 @@ d5bb6e3d8b9da75caa797237fc17d397a8357386
 
 # clippy's machine-applicable pedantic set applied over every member (#7288)
 5313d792563ff8e941e4abdedf4720a431606df6
+
+# `unreachable_pub`'s machine-applied fix (pub to pub(crate))
+ccaa3e13439ea1b5ed5162a7a797675dee1962b0
