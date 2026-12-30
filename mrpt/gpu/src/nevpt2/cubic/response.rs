@@ -10,38 +10,33 @@
 //! - `cartesian`: the stacks taken onto the Cartesians projected onto the
 //!   coordinates' span, [`project`], and the parts' [`Host`] arrays.
 //! - `parts`: N's adjoint and [`one_root`] over the projected Cartesians.
+//! - `stages`: [`response`]'s stages, a method each.
 
 pub(in crate::nevpt2::cubic) mod calls;
 pub(in crate::nevpt2::cubic) mod cartesian;
 mod parts;
 mod spans;
+mod stages;
 
-use calls::{At, PcEnds, coordinate_records, hessian_product};
+use calls::{PcEnds, coordinate_records};
 pub use cartesian::{Host, project};
 use fb_basis::BasisSet;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Lease, PinnedScratch};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, part_mut};
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::{scope, turn_read};
+use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
 use fb_integrals_host::v_potential_en::PointCharge;
 use fb_mcscf::fock::Matrices;
-use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mcscf::third_derivative::ThirdDerivative;
-use parts::{Inputs as PartInputs, parts};
 pub use spans::{Pc, Spans};
+use stages::{Carried, Cut, Ends, Extents, Line, Out};
 
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::cubic::one_root;
-use crate::nevpt2::cubic_response::n_share::{NShare, n_share};
-use crate::nevpt2::cubic_response::solve::solve;
-use crate::nevpt2::cubic_response::source::source;
-use crate::nevpt2::cubic_response::z_share::z_share;
 use crate::nevpt2::hessian::accumulate;
-use crate::nevpt2::hessian_product::product_len;
 use crate::nevpt2::hessian_tangents::Degenerate;
 use crate::nevpt2::pc_adjoint::HeldPool;
 use crate::nevpt2::sc_hvp::EmptyReport;
@@ -158,13 +153,14 @@ pub(in crate::nevpt2::cubic) fn up<'l>(
 /// product's, `refuse`'s, Z's share's and the solve's (a degenerate
 /// inactive pair, a column past its tolerance), N's adjoint's and the
 /// parts'; `InvalidConfig` with no coordinate.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the integrals, the product, Z's share, the solve and the parts, in order"
-)]
+///
+/// [`n_share`]: crate::nevpt2::cubic_response::n_share::n_share()
+/// [`z_share`]: crate::nevpt2::cubic_response::z_share::z_share()
+/// [`source`]: crate::nevpt2::cubic_response::source::source()
+/// [`solve`]: crate::nevpt2::cubic_response::solve::solve()
 #[expect(
     clippy::type_complexity,
-    reason = "the point, the outputs and the caller's closures, as the step holds them"
+    reason = "its callers are outside this file group"
 )]
 pub fn response(
     held: &mut Held<'_>,
@@ -191,265 +187,61 @@ pub fn response(
         ),
     ),
 ) -> Result<Report> {
-    let f = i.f;
-    let ((dims, n_atom), manager) = (i.at, i.manager);
-    let (n, q, a) = (dims.n_ao, dims.n_aux, f.counts.act);
-    let m = n;
-    let (m2, qm2, x) = (m * m, q * m * m, 3 * n_atom);
-    let ([h_dot, b_dot, c_dot, kappa, kappa_nr], rows, degenerate) = i.kept;
-    let k = rows.len() / x;
-    let (vector, eps, tolerance) = i.root;
-    let dim = vector.len();
-    let pairs = Pairs::new(m, i.n_core, a)?;
-    let count = pairs.count();
-    let (per, len) = (count + dim, product_len(f, dim));
-    let (c, h) = i.build;
-    let (strings, active, point_mo, fock, rdms, diagonal) = point;
-    let (b_out, zc_out, z_out) = into;
+    let (_, rows, degenerate) = i.kept;
+    let (e, pairs) = Extents::new(&i)?;
+    let (strings, active, (h_mo, b_mo), fock, rdms, diagonal) = point;
     let (host_work, host) = host;
-    let Spans {
-        width,
-        sigma,
-        m1,
-        q_t,
-        walk,
-        run,
-        integrals,
-        stacks,
-        zc,
-        products,
-        op,
-        lambda,
-        block,
-        parts: part_spans,
-        work,
-        pc,
-        info,
-        h_info,
-        h_first,
-        h_end,
-        h_io,
-        ..
-    } = spans;
-    let dev = |span| scratch.device(GPU0, span);
-    let mut io = scratch.pinned(GPU0, h_io);
-    let mut end = Some(scratch.pinned(GPU0, h_end));
-    let mut work = dev(work);
+    let cut = Cut::new(spans, body);
+    let io = scratch.pinned(GPU0, cut.h_io);
+    let end = Some(scratch.pinned(GPU0, cut.h_end));
+    let work = scratch.device(GPU0, cut.work);
     let work_len = work.len();
-
-    let records = pc.map(|_| coordinate_records(degenerate, rows, x));
+    let records = (cut.pc).map(|_| coordinate_records(degenerate, rows, e.x));
     let (mut pc_info, mut h_info) = (
-        scratch.device(GPU0, info),
-        Some(scratch.pinned(GPU0, h_info)),
+        scratch.device(GPU0, cut.info),
+        Some(scratch.pinned(GPU0, cut.h_info)),
     );
-    let mut ends = pc.map(|pc| PcEnds {
+    let pc = (cut.pc).map(|pc| PcEnds {
         pc,
         pool,
         info: &mut pc_info,
         h_info: &mut h_info,
     });
-
-    let stage = scope!(info, "integrals");
-    let [mut h_m1, mut s_x, mut h_x, mut v_x] = h_first.map(|s| scratch.pinned(GPU0, s));
-    first([&mut h_m1[..], &mut s_x[..], &mut h_x[..], &mut v_x[..]]);
-    let (s_x, h_x) = (&s_x[..], &h_x[..]);
-    let mut m1 = dev(m1);
-    let _ = turn_read!(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?)?;
-    let mut q_t = dev(q_t);
-    io = up(held, io, rows, &mut q_t)?;
-    let q_t = part(&q_t, 0, x * k);
-    let [mut h_a, mut tau_a, mut w_a] = integrals.map(dev);
-    let [mut h_run, mut tau_run, mut w_run] = run.map(dev);
-    for (stack, l) in [(&mut h_a, m2), (&mut tau_a, m2), (&mut w_a, qm2)] {
-        held.gpu(GPU0)
-            .stream()
-            .zero(&mut part_mut(stack, 0, k * l))?;
-    }
-    let mut walk = walk.carve(scratch);
-    for atom in 0..n_atom {
-        let block = 3 * atom * n * n..3 * (atom + 1) * n * n;
-        walk.integrals(
-            manager,
-            (dims, i.bases),
-            held,
-            atom..atom + 1,
-            (&s_x[block.clone()], &h_x[block]),
-            part(&m1, 0, 3 * q * q),
-            c,
-            (&mut h_run, &mut tau_run, &mut w_run),
-        )?;
-        let gpu = held.gpu(GPU0);
-        for (chunk, rows, stack) in [
-            (&h_run, m2, &mut h_a),
-            (&tau_run, m2, &mut tau_a),
-            (&w_run, qm2, &mut w_a),
-        ] {
-            let into = &mut part_mut(stack, 0, k * rows);
-            accumulate(
-                gpu,
-                (q_t, x),
-                (3 * atom, 3),
-                (part(chunk, 0, 3 * rows), rows),
-                into,
-            )?;
-        }
-    }
-    drop(stage);
-
-    let mut sigma = sigma.carve(scratch, GPU0);
-    let mut zc = dev(zc);
-    io = up(held, io, &i.lagrangian.0[..m2], &mut zc)?;
-    let at = At::new(f, point_mo, vector, part(&zc, 0, m2), strings);
-    let [mut h_dev, mut b_dev, mut c_dev] = stacks.map(dev);
-    for (host, into) in [
-        (h_dot, &mut h_dev),
-        (b_dot, &mut b_dev),
-        (c_dot, &mut c_dev),
-    ] {
-        io = up(held, io, host, into)?;
-    }
-    let mut pt = part_spans.carve(scratch);
-    let directions = [(&h_dev, m2), (&b_dev, qm2), (&c_dev, dim)].map(|(d, l)| part(d, 0, k * l));
-    io = pt.start(held, (rows, &mut *host), io, (directions, [m2, qm2, dim]))?;
-
-    let stage = scope!(info, "product");
-    let mut products = dev(products);
-    let (reports, n_share_all) = {
-        let mut reports = Vec::new();
-        let mut n: Option<NShare> = None;
-        for start in (0..k).step_by(width) {
-            let w = width.min(k - start);
-            let directions = (
-                part(&h_dev, start * m2, w * m2),
-                part(&b_dev, start * qm2, w * qm2),
-                part(&c_dev, start * dim, w * dim),
-            );
-            let got = hessian_product(
-                held.gpu(GPU0),
-                at,
-                &mut sigma,
-                directions,
-                &mut part_mut(&mut products, 0, w * len),
-                (&mut end, &mut *host_work),
-                (&mut part_mut(&mut work, 0, work_len), ends.as_mut()),
-            )?;
-            reports.extend(got);
-            let run = part(&products, 0, w * len);
-            pt.first_order(held.gpu(GPU0), (start, w), (run, [m2, qm2, dim]))?;
-            let share = n_share(
-                held.gpu(GPU0),
-                f,
-                part(&products, 0, w * len),
-                dim,
-                &mut end,
-            )?;
-            match n.as_mut() {
-                Some(n) => {
-                    n.rows.extend(share.rows);
-                    n.koo.extend(share.koo);
-                }
-                None => n = Some(share),
-            }
-        }
-        (
-            reports,
-            n.ok_or_else(|| Error::config(format!("{}: no coordinates", i.name)))?,
-        )
-    };
-    refuse(&reports)?;
-    drop(stage);
-
-    let stage = scope!(info, "z share");
-    let (z_o, z_c) = i.lagrangian.1;
-    let mut lambda = dev(lambda);
-    let stream = held.gpu(GPU0).stream();
-    stream.copy_device(&mut part_mut(&mut lambda, 0, count), &part(&z_o, 0, count))?;
-    stream.copy_device(&mut part_mut(&mut lambda, count, dim), &part(&z_c, 0, dim))?;
-    let multipliers = turn_read!(stream.download(io, &part(&lambda, 0, per))?)?;
-    let mut op = op.carve(scratch);
-    let mut third = ThirdDerivative::new(
-        manager,
-        (dims, i.bases.0),
-        held,
-        (c, h),
-        strings,
-        (vector, &WEIGHTS),
-        part(&lambda, 0, per),
-        &mut op,
-    )?;
-    let share = z_share(
-        held,
-        (&mut third, &mut *relaxed),
-        (&mut sigma, strings),
-        (m, i.n_core, a),
-        (vector, (&multipliers[..count], &multipliers[count..per])),
-        (
-            &part(&h_a, 0, k * m2),
-            &part(&tau_a, 0, k * m2),
-            &part(&w_a, 0, k * qm2),
-        ),
-        (kappa, c_dot),
-        &mut part_mut(&mut work, 0, work_len),
-        &mut end,
-    )?;
-    let b = source(n_share_all, &share);
-    drop(stage);
-
-    let solve_stage = scope!(info, "solve");
-    let mut block = block.carve(scratch);
-    let got = solve(
-        held,
-        (&mut block, &mut *relaxed),
-        (diagonal, tolerance),
-        f,
-        (&b, eps, records.as_deref()),
-        (point_mo, vector),
-        (&mut sigma, strings),
-        (&mut end, &mut *host_work),
-        &mut part_mut(&mut work, 0, work_len),
-    )?;
-    for c in 0..k {
-        let column = &mut b_out[c * (per + m2)..(c + 1) * (per + m2)];
-        column[..per].copy_from_slice(&b.rows[c * per..(c + 1) * per]);
-        column[per..].copy_from_slice(&b.koo[c * m2..(c + 1) * m2]);
-        let z = &mut z_out[c * per..(c + 1) * per];
-        z[..count].copy_from_slice(&got.orbital[c * count..(c + 1) * count]);
-        z[count..].copy_from_slice(&got.ci[c * dim..(c + 1) * dim]);
-    }
-    zc_out.copy_from_slice(&got.zc[..k * m2]);
-    drop(solve_stage);
-
-    let inputs = PartInputs {
-        f,
-        manager,
-        at: i.at,
-        bases: i.bases,
-        charges: i.charges,
-        build: (c, h),
-        fit: (i.metric, part(&m1, 0, 3 * q * q)),
-        ao: (s_x, h_x),
-        point: (point_mo.0, point_mo.1, vector),
-        zc: part(&zc, 0, m2),
+    let line = Line {
+        i: &i,
+        scratch,
         strings,
         active,
+        h_mo,
+        b_mo,
         fock,
         rdms,
-        rows,
-        kappa: (kappa, kappa_nr),
-        share: &share,
-        x_n: i.lagrangian.2,
-        cp: (&i.cp.0[..x * count], &i.cp.1[..x * dim]),
-        pairs: &pairs,
+        diagonal,
+        pairs,
+        records,
+        width: cut.width,
+        work_len,
+        e,
     };
-    let (asymmetry, z_norm) = parts(
-        &inputs,
+    let mut ends = Ends {
         held,
-        (&mut pt, body, scratch),
-        (relaxed, &mut sigma),
-        (&mut end, multipliers, &mut work),
-        ((&*zc_out, &*z_out), parts_into, (host, host_work)),
-        ends.as_mut(),
-    )?;
+        relaxed,
+        end,
+        work,
+        pc,
+        host_work,
+        host,
+    };
+    let (integrals, io) = line.integrals(&mut ends, io, cut.integrals, first)?;
+    let (mut kept, io) = line.kept(&mut ends, io, cut.kept)?;
+    let n = line.product(&mut ends, &mut kept, cut.products, refuse)?;
+    let shared = line.z_share(&mut ends, io, &mut kept, &integrals, cut.share, n)?;
+    let (b, zc, z) = into;
+    let out = Out { b, zc, z };
+    let solved = line.solve(&mut ends, &mut kept, cut.block, &shared.b, out)?;
+    let carried = Carried { integrals, kept };
+    let (asymmetry, z_norm) = line.parts(ends, carried, shared, &solved, cut.body, parts_into)?;
+    let got = solved.got;
     Ok(Report {
         max_zc: got.max_zc,
         residuals: got.residuals,
