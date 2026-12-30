@@ -12,7 +12,7 @@ use fb_core_gpu::device::{
 use super::super::pc::dispatch;
 use super::super::pc_adjoint::Rows;
 use super::super::pc_hvp::{Span, put_with, span_turn, with_read};
-use super::span_turn_second;
+use super::frame::span_turn_second;
 use crate::class::Class;
 
 /// What the kept span's turn leaves on the host for the span bar's terms,
