@@ -28,7 +28,7 @@ use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{
-    CoulombPair, EriDims, EriManager, FitOf, GradientInto, RunDensity, Store,
+    Bases, CoulombPair, EriDims, EriManager, FitOf, GradientInto, RunDensity, Store,
 };
 
 #[cfg(doc)]
@@ -517,7 +517,14 @@ impl Tenants<'_> {
                 }
             })
             .collect();
-        manager.three_center_run(dims, bases, held, run, &stores, three_center)
+        manager.three_center_run(
+            dims,
+            Bases::new(bases.0, bases.1),
+            held,
+            run,
+            &stores,
+            three_center,
+        )
     }
 }
 

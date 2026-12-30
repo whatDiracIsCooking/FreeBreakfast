@@ -56,7 +56,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Columns, EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+    Bases, Columns, EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store, ThreeCenterInto,
 };
 
 /// The seed of the inputs.
@@ -374,7 +374,7 @@ impl Step<Run> for Probe {
         scratch: &Lease<'_>,
     ) -> Status {
         let s = view.shared();
-        let (dims, b) = (&s.dims, (&s.basis, &s.aux));
+        let (dims, b) = (&s.dims, Bases::new(&s.basis, &s.aux));
         let (n, q) = (dims.n_ao, dims.n_aux);
         let len = 3 * s.basis.natoms() as usize;
         let at = scratches(dims, s.basis.natoms() as usize);

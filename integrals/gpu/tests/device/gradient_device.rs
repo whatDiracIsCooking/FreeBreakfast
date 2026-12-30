@@ -60,7 +60,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
-use fb_integrals::df_eri::{Density, EriDims, EriManager, GradientAt, GradientInto, JkSum};
+use fb_integrals::df_eri::{Bases, Density, EriDims, EriManager, GradientAt, GradientInto, JkSum};
 use fb_integrals_host::df_gradient::{one_electron_terms, sum, two_electron_term};
 use serde_json::Value;
 
@@ -314,7 +314,7 @@ impl Step<Run> for Probe {
         let [w, w_k] = &mut out.w;
         manager.gradient(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             held,
             scratch,
             GradientAt {

@@ -36,8 +36,8 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Columns, Density, EriDims, EriManager, FitOf, GradientAt, GradientInto, JkSum, ResidentScratch,
-    RunDensity, Store, StoresAt, ThreeCenterInto,
+    Bases, Columns, Density, EriDims, EriManager, FitOf, GradientAt, GradientInto, JkSum,
+    ResidentScratch, RunDensity, Store, StoresAt, ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 
@@ -446,7 +446,7 @@ fn fused_or_split(
     let exchange = split.then_some((g_k.as_mut_slice(), w_k.as_mut_slice()));
     manager.gradient(
         &s.dims,
-        (&s.basis, &s.aux),
+        Bases::new(&s.basis, &s.aux),
         held,
         scratch,
         GradientAt {
@@ -1736,7 +1736,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         let manager = &view.read(EriS).manager;
         manager.three_center(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             held,
             &mut ResidentScratch::new(scratch, (0, 0)),
             RunDensity {
@@ -2022,7 +2022,7 @@ impl Step<Run> for DensityProbe {
         let mut pass = ResidentScratch::new(scratch, (0, 0));
         manager.three_center(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             held,
             &mut pass,
             RunDensity {
@@ -2042,7 +2042,7 @@ impl Step<Run> for DensityProbe {
         {
             manager.three_center(
                 &s.dims,
-                (&s.basis, &s.aux),
+                Bases::new(&s.basis, &s.aux),
                 held,
                 &mut pass,
                 RunDensity {
@@ -2230,7 +2230,7 @@ impl Step<Run> for NoPairProbe {
             let mut pass = ResidentScratch::new(scratch, past);
             manager.three_center(
                 &s.dims,
-                (&s.basis, &s.aux),
+                Bases::new(&s.basis, &s.aux),
                 held,
                 &mut pass,
                 RunDensity {
@@ -2244,7 +2244,7 @@ impl Step<Run> for NoPairProbe {
             )?;
             manager.three_center(
                 &s.dims,
-                (&s.basis, &s.aux),
+                Bases::new(&s.basis, &s.aux),
                 held,
                 &mut pass,
                 RunDensity {
@@ -2457,7 +2457,7 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
             let coulomb: Vec<_> = pairs.iter().copied().zip([&d_rel[..], &d[..]]).collect();
             return manager.gradient_stores(
                 &s.dims,
-                bases,
+                Bases::new(bases.0, bases.1),
                 held,
                 scratch,
                 StoresAt {
@@ -2510,7 +2510,7 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
         };
         manager.three_center(
             &s.dims,
-            bases,
+            Bases::new(bases.0, bases.1),
             held,
             &mut ResidentScratch::new(scratch, EriManager::fit_scratch(&s.dims, (0, 0))),
             RunDensity {

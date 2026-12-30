@@ -53,7 +53,7 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{
-    Columns, EriDims, EriManager, FitOf, HessianInto, ResidentScratch, RunDensity, Store,
+    Bases, Columns, EriDims, EriManager, FitOf, HessianInto, ResidentScratch, RunDensity, Store,
     ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
@@ -425,7 +425,7 @@ impl Step<Run> for PassStep {
         let c = part(&out.c, 0, s.c.len());
         manager.three_center(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             held,
             &mut ResidentScratch::new(scratch, fit),
             RunDensity {

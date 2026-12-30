@@ -273,30 +273,30 @@ impl EriManager {
         "each factor is whole columns of n_ao rows, one to n_ao of them"
     )]
     #[debug_requires(
-        lt!(0, into.three_center.len()) && eq!(into.three_center.len() % (3 * bases.0.natoms() as usize), 0),
+        lt!(0, into.three_center.len()) && eq!(into.three_center.len() % (3 * bases.basis.natoms() as usize), 0),
         "the term is n_atom × 3 a density, of one or more densities"
     )]
     #[debug_requires(
         eq!(
-            at.store.slab.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize,
+            at.store.slab.len() * dims.n_ao * dims.n_ao * 3 * bases.basis.natoms() as usize,
             dims.n_aux * at.store.left.len() * at.store.right.len() * into.three_center.len()
         ),
         "the store is n_aux × n_occ × k a density"
     )]
     #[debug_requires(
         into.exchange.as_ref().is_none_or(|g| {
-            g.len() == 3 * bases.0.natoms() as usize && into.three_center.len() == g.len()
+            g.len() == 3 * bases.basis.natoms() as usize && into.three_center.len() == g.len()
         }),
         "exchange's term apart is one density's n_atom × 3"
     )]
-    #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[debug_requires(lt!(0, bases.basis.natoms()), "a molecule of at least one atom")]
     #[debug_requires(
         le!(Self::reached(dims, || {
             let store = Columns::new(at.store.left.len() / dims.n_ao, at.store.right.len() / dims.n_ao);
-            Self::three_center_least(dims, bases.1, store, at.coulomb.len(), 1)
+            Self::three_center_least(dims, bases.aux, store, at.coulomb.len(), 1)
         }).0, self.least.0) && le!(Self::reached(dims, || {
             let store = Columns::new(at.store.left.len() / dims.n_ao, at.store.right.len() / dims.n_ao);
-            Self::three_center_least(dims, bases.1, store, at.coulomb.len(), 1)
+            Self::three_center_least(dims, bases.aux, store, at.coulomb.len(), 1)
         }).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
@@ -304,7 +304,7 @@ impl EriManager {
     pub fn three_center(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         at: RunDensity<'_, &[f64]>,
@@ -312,7 +312,7 @@ impl EriManager {
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
-        let n_atom = bases.0.natoms() as usize;
+        let n_atom = bases.basis.natoms() as usize;
         let (RunDensity { store, coulomb }, three_center) = (at, into.three_center);
         let Store {
             slab,
@@ -334,14 +334,7 @@ impl EriManager {
         // The records and tenants on every GPU, carved by the first pass;
         // then the accumulators zeroed and each pair's fitted vector in
         // its host end.
-        let ons = store_tenants(
-            scratch,
-            d,
-            bases.into(),
-            self.threshold,
-            &mut gpus,
-            coulomb.len(),
-        )?;
+        let ons = store_tenants(scratch, d, bases, self.threshold, &mut gpus, coulomb.len())?;
         let len = 3 * n_atom;
         let n_dens = three_center.len() / len;
         let per = shape.left * shape.right * d.n_aux;
@@ -368,7 +361,7 @@ impl EriManager {
                     n_gpus,
                     dens,
                 };
-                self.cut(d, bases.into(), &ons[GPU0].bra, stores, room, options)
+                self.cut(d, bases, &ons[GPU0].bra, stores, room, options)
             }) else {
                 return Err(Error::unsupported(
                     "[eri] mem_per_gpu: no gradient batch of one aux shell fits the ERI buffer; \
@@ -486,15 +479,15 @@ impl EriManager {
          each density takes as many pairs as the first, each n_aux against n_ao × n_ao"
     )]
     #[debug_requires(
-        eq!(three_center.len(), run.len() * Kernel::Gradient.len(bases.0.natoms() as usize)),
+        eq!(three_center.len(), run.len() * Kernel::Gradient.len(bases.basis.natoms() as usize)),
         "the term is n_atom × 3 a density"
     )]
-    #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[debug_requires(lt!(0, bases.basis.natoms()), "a molecule of at least one atom")]
     #[track_caller]
     pub fn three_center_run(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
         run: &[RunDensity<'_>],
@@ -502,7 +495,7 @@ impl EriManager {
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
-        let len = Kernel::Gradient.len(bases.0.natoms() as usize);
+        let len = Kernel::Gradient.len(bases.basis.natoms() as usize);
         let (pairs, n2) = (run[0].coulomb.len(), d.n_ao * d.n_ao);
         let shapes: Vec<(usize, usize)> = (run.iter())
             .map(|of| (of.store.left.len() / d.n_ao, of.store.right.len() / d.n_ao))
@@ -516,14 +509,7 @@ impl EriManager {
             .expect("the manager's state is reached under the manager's lock alone");
         let mut gpus = held.all_gpus();
         let n_gpus = gpus.len();
-        let ons = store_tenants(
-            scratch,
-            d,
-            bases.into(),
-            self.threshold,
-            &mut gpus,
-            every.len(),
-        )?;
+        let ons = store_tenants(scratch, d, bases, self.threshold, &mut gpus, every.len())?;
         let mut done = 0;
         let stage = scope!("pass two");
         while done < run.len() {
@@ -545,7 +531,7 @@ impl EriManager {
                     n_gpus,
                     dens,
                 };
-                self.cut(d, bases.into(), &ons[GPU0].bra, stores, room, options)
+                self.cut(d, bases, &ons[GPU0].bra, stores, room, options)
             }) else {
                 return Err(Error::unsupported(
                     "[eri] mem_per_gpu: no gradient batch of one aux shell fits the ERI buffer; \

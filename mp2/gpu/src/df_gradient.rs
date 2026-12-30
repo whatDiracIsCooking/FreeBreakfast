@@ -17,7 +17,7 @@ use fb_core_gpu::device::{DeviceSlice, OP_N, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{
-    Columns, CoulombPair, EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store,
+    Bases, Columns, CoulombPair, EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store,
     ThreeCenterInto,
 };
 
@@ -398,7 +398,7 @@ impl DfGradient {
         let pairs: [CoulombPair<'_>; 2] = [(&*d_vec, part(&d_rel, 0, n2)), (&*d_rel_vec, d_scf)];
         manager.three_center(
             dims,
-            (basis, aux),
+            Bases::new(basis, aux),
             held,
             &mut ResidentScratch::new(scratch, EriManager::fit_scratch(dims, (0, 0))),
             RunDensity {

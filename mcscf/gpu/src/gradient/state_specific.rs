@@ -10,7 +10,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{EriDims, EriManager, GradientInto, Store, StoresAt};
+use fb_integrals::df_eri::{Bases, EriDims, EriManager, GradientInto, Store, StoresAt};
 use fb_recipes::{Parity, symmetrize};
 
 #[cfg(doc)]
@@ -151,7 +151,7 @@ pub fn build(
     let (d_c, d_a, v) = (&*d_c, &*d_a, &*v);
     manager.gradient_stores(
         dims,
-        bases,
+        Bases::new(bases.0, bases.1),
         held,
         scratch,
         StoresAt {

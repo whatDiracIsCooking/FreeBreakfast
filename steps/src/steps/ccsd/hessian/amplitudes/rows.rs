@@ -10,7 +10,7 @@ use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{
-    EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store, ThreeCenterInto,
+    Bases, EriDims, EriManager, FitOf, ResidentScratch, RunDensity, Store, ThreeCenterInto,
 };
 use fb_integrals_host::df_gradient::two_electron_term;
 use fb_integrals_host::pool::HostPool;
@@ -128,7 +128,7 @@ pub(super) fn coordinate(
     let (c_device, c) = k.c;
     manager.three_center(
         eri,
-        k.bases,
+        Bases::new(k.bases.0, k.bases.1),
         held,
         pass,
         RunDensity {

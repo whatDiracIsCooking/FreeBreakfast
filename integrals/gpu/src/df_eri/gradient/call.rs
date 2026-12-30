@@ -6,7 +6,6 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 
 use contracts::debug_requires;
-use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::{chunk_ranges, triangle_len};
 use fb_core::{eq, le, lt};
@@ -21,7 +20,7 @@ use fb_core_gpu::scope;
 use fb_integrals_sys::{GatherTables, gather_tables, packed_gather};
 
 use super::fit::{Columns, fit, trace_of};
-use super::plan::{CutOptions, Plan, Space, Stores, copy_lens, square};
+use super::plan::{Bases, CutOptions, Plan, Space, Stores, copy_lens, square};
 use super::second_pass::{Kernel, PassGpu, Records, Terms, three_center};
 use super::tenants::{Inputs, OnGpu, copies_of, copy_out, inputs};
 use super::{
@@ -185,19 +184,19 @@ impl EriManager {
         "the MO store's occupied block is one factor's, n_aux × k (k + 1) / 2"
     )]
     #[debug_requires(
-        eq!(into.three_center.len(), 3 * bases.0.natoms() as usize)
+        eq!(into.three_center.len(), 3 * bases.basis.natoms() as usize)
             && eq!(into.w.len(), dims.n_aux * dims.n_aux)
             && into.exchange.as_ref().is_none_or(|(g, w)| {
-                g.len() == 3 * bases.0.natoms() as usize && w.len() == dims.n_aux * dims.n_aux
+                g.len() == 3 * bases.basis.natoms() as usize && w.len() == dims.n_aux * dims.n_aux
             }),
         "each term is n_atom × 3 and each W n_aux × n_aux"
     )]
-    #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[debug_requires(lt!(0, bases.basis.natoms()), "a molecule of at least one atom")]
     #[track_caller]
     pub fn gradient(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &Lease<'_>,
         at: GradientAt<'_>,
@@ -208,7 +207,7 @@ impl EriManager {
         let d = dims;
         Self::derivatives_reach(d)?;
         let q = d.n_aux;
-        let n_atom = bases.0.natoms() as usize;
+        let n_atom = bases.basis.natoms() as usize;
         let mut state = self
             .state
             .try_lock()
@@ -224,7 +223,7 @@ impl EriManager {
         // The records on every GPU, and the accumulators zeroed.
         let threshold = self.threshold;
         let mut ons = fan_out(gpus.iter_mut().collect(), |gpu: &mut &mut GpuResources| {
-            OnGpu::form(d, bases.into(), threshold, gpu, scratch)
+            OnGpu::form(d, bases, threshold, gpu, scratch)
         })?;
         let ks: Vec<usize> = exchange.iter().map(|f| f.1).collect();
         let st0 = &state[GPU0];
@@ -239,7 +238,7 @@ impl EriManager {
             past_jk: true,
         };
         let (bra0, room) = (&ons[GPU0].bra, Space::of(st0));
-        let Some(p) = self.cut(d, bases.into(), bra0, stores, room, options) else {
+        let Some(p) = self.cut(d, bases, bra0, stores, room, options) else {
             return Err(Error::unsupported(
                 "[eri] mem_per_gpu: no gradient batch of one aux shell fits the ERI buffer; \
                  raise it",
@@ -401,12 +400,12 @@ impl EriManager {
     )]
     #[debug_requires(
         lt!(0, into.three_center.len())
-            && eq!(into.three_center.len() % (3 * bases.0.natoms() as usize), 0),
+            && eq!(into.three_center.len() % (3 * bases.basis.natoms() as usize), 0),
         "the term is n_atom × 3 a density, of one or more densities"
     )]
     #[debug_requires(
         eq!(
-            into.w.len() * 3 * bases.0.natoms() as usize,
+            into.w.len() * 3 * bases.basis.natoms() as usize,
             dims.n_aux * dims.n_aux * into.three_center.len()
         ),
         "W is n_aux × n_aux a density"
@@ -414,24 +413,24 @@ impl EriManager {
     #[debug_requires(
         le!(
             dims.n_aux * at.store.left.len() * at.store.right.len() * into.three_center.len(),
-            at.store.slab.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize
+            at.store.slab.len() * dims.n_ao * dims.n_ao * 3 * bases.basis.natoms() as usize
         ),
         "the store holds n_aux × n_occ × k a density"
     )]
     #[debug_requires(
         into.exchange.as_ref().is_none_or(|(g, w)| {
-            g.len() == 3 * bases.0.natoms() as usize
+            g.len() == 3 * bases.basis.natoms() as usize
                 && into.three_center.len() == g.len()
                 && w.len() == dims.n_aux * dims.n_aux
         }),
         "exchange's terms apart are one density's n_atom × 3 and n_aux × n_aux"
     )]
-    #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
+    #[debug_requires(lt!(0, bases.basis.natoms()), "a molecule of at least one atom")]
     #[track_caller]
     pub fn gradient_stores(
         &self,
         dims: &EriDims,
-        bases: (&BasisSet, &BasisSet),
+        bases: Bases<'_>,
         held: &mut Held<'_>,
         scratch: &Lease<'_>,
         at: StoresAt<'_>,

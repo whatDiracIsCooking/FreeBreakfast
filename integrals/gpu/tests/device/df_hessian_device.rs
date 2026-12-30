@@ -119,8 +119,8 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Columns, CrossSide, EriDims, EriManager, GradientAt, GradientInto, HessianInto, Localized,
-    ResidentScratch, RunDensity, Store, ThreeCenterInto,
+    Bases, Columns, CrossSide, EriDims, EriManager, GradientAt, GradientInto, HessianInto,
+    Localized, ResidentScratch, RunDensity, Store, ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_hessian::{metric_derivative_into, metric_hessian};
 
@@ -498,7 +498,7 @@ impl Step<Run> for Probe {
         match s.job {
             Job::Gradient => eri.manager.gradient(
                 &s.dims,
-                (&s.basis, &s.aux),
+                Bases::new(&s.basis, &s.aux),
                 held,
                 scratch,
                 GradientAt {
@@ -1676,7 +1676,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
         if WHICH == THREE_CENTER {
             return manager.three_center(
                 &s.dims,
-                (&s.basis, &s.aux),
+                Bases::new(&s.basis, &s.aux),
                 held,
                 &mut ResidentScratch::new(scratch, (0, 0)),
                 RunDensity {

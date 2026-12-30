@@ -76,8 +76,8 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Columns, EriDims, EriManager, FitOf, GradientAt, GradientInto, ResidentScratch, RunDensity,
-    Store, ThreeCenterInto, pair_columns,
+    Bases, Columns, EriDims, EriManager, FitOf, GradientAt, GradientInto, ResidentScratch,
+    RunDensity, Store, ThreeCenterInto, pair_columns,
 };
 
 /// The occupied columns of C.
@@ -489,7 +489,7 @@ impl Step<Run> for HfProbe {
         let [w, w_k] = &mut out.w;
         view.read(EriS).manager.gradient(
             &s.dims,
-            (&s.basis, &s.aux),
+            Bases::new(&s.basis, &s.aux),
             held,
             scratch,
             GradientAt {
@@ -930,7 +930,7 @@ fn three_center_into(
     };
     manager.three_center(
         &s.dims,
-        (&s.basis, &s.aux),
+        Bases::new(&s.basis, &s.aux),
         held,
         scratch,
         RunDensity {

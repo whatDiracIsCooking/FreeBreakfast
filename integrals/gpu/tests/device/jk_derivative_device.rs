@@ -93,7 +93,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Density, EriDims, EriManager, GradientAt, GradientInto, JkSum, ResidentScratch,
+    Bases, Density, EriDims, EriManager, GradientAt, GradientInto, JkSum, ResidentScratch,
 };
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
@@ -483,7 +483,7 @@ impl Step<Run> for Probe {
             Job::Gradient => {
                 return eri.manager.gradient(
                     &s.dims,
-                    (&s.basis, &s.aux),
+                    Bases::new(&s.basis, &s.aux),
                     held,
                     scratch,
                     GradientAt {
