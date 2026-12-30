@@ -25,8 +25,8 @@ use super::plan::{CutOptions, Plan, Space, Stores, copy_lens, square};
 use super::second_pass::{Kernel, PassGpu, Records, Terms, three_center};
 use super::tenants::{Inputs, OnGpu, copies_of, copy_out, inputs};
 use super::{
-    CoulombPair, ExchangeFactor, GradientAt, GradientInto, ResidentScratch, Store, StoresAt,
-    stores_of,
+    CoulombPair, ExchangeFactor, GradientAt, GradientInto, ResidentScratch, RunDensity, Store,
+    StoresAt, ThreeCenterInto, stores_of,
 };
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
@@ -498,15 +498,14 @@ impl EriManager {
             bases,
             held,
             &mut ResidentScratch::new(scratch, Self::fit_scratch(d, (0, 0))),
-            &pairs,
-            Store {
-                slab: &slab[..per * n_dens],
-                left,
-                right,
-                scale,
+            RunDensity {
+                coulomb: &pairs,
+                store: Store::new(&slab[..per * n_dens], left, right, scale),
             },
-            three_center,
-            g_k,
+            ThreeCenterInto {
+                three_center,
+                exchange: g_k,
+            },
         )
     }
 }

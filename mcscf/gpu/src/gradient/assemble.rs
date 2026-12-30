@@ -8,7 +8,9 @@ use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
-use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, GradientInto, Store};
+use fb_integrals::df_eri::{
+    CoulombPair, EriDims, EriManager, GradientInto, RunDensity, Store, ThreeCenterInto,
+};
 
 use super::root_pairs::Combination;
 #[cfg(doc)]
@@ -334,10 +336,14 @@ impl<'a> Tenants<'a> {
             (eri.basis, eri.aux),
             held,
             pass,
-            &coulomb,
-            Store::new(store, left, c, -1.0),
-            three_center,
-            None,
+            RunDensity {
+                coulomb: &coulomb,
+                store: Store::new(store, left, c, -1.0),
+            },
+            ThreeCenterInto {
+                three_center,
+                exchange: None,
+            },
         )
     }
 

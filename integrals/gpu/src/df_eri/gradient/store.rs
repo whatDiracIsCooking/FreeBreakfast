@@ -19,7 +19,10 @@ use super::plan::{
 };
 use super::second_pass::{Kernel, PassGpu, Records, Terms, three_center};
 use super::tenants::{StoreOnGpu, copies_of, copy_parts};
-use super::{Carved, CoulombPair, MAX_DENSITIES, ResidentScratch, RunDensity, SplitSlab, Store};
+use super::{
+    Carved, CoulombPair, MAX_DENSITIES, ResidentScratch, RunDensity, SplitSlab, Store,
+    ThreeCenterInto,
+};
 use crate::df_eri::layout::share;
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::{EriDims, EriManager, GPU0};
@@ -175,10 +178,12 @@ impl EriManager {
     /// Γ_P,mn = 2 s Σ_ip S_P,ip L_mi R_np + Σ_pairs d_P D_mn
     /// ```
     ///
-    /// and `Σ Γ d(mn|P)/dR` left in `three_center`, `n_atom × 3` at
+    /// and `Σ Γ d(mn|P)/dR` left in `into`'s `three_center`
+    /// ([`ThreeCenterInto`]), `n_atom × 3` at
     /// `3 A + k`, hartree/bohr: over the whole Γ, or with `exchange` the
     /// pairs' part there and the store's in `exchange`, a second `ssgeri3`
-    /// launch per class over the same cells. `store` ([`Store`]) is S, L, R
+    /// launch per class over the same cells. `at` ([`RunDensity`]) holds
+    /// the store and the pairs. `store` ([`Store`]) is S, L, R
     /// and s: S the host's `n_aux × n_occ × k`, element `(Q, i, p)` at
     /// `Q + n_aux (i + n_occ p)`, fitted by its caller
     /// ([`Self::fit`]); L the left factor, `n_ao × n_occ`, and R the right
@@ -254,51 +259,47 @@ impl EriManager {
     /// If the manager's state is held elsewhere: the caller did not declare
     /// the manager's lock. If another kind of call carved `scratch`, or a
     /// pass at another count of Coulomb pairs.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "its callers are outside this file group"
-    )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
     )]
     #[debug_requires(
-        coulomb.iter().all(|(d, density)| {
+        at.coulomb.iter().all(|(d, density)| {
             d.len() == dims.n_aux && density.len() == dims.n_ao * dims.n_ao
         }),
         "each pair is n_aux against n_ao × n_ao"
     )]
     #[debug_requires(
-        [store.left.len(), store.right.len()].iter().all(|len| {
+        [at.store.left.len(), at.store.right.len()].iter().all(|len| {
             len % dims.n_ao == 0 && dims.n_ao <= *len && *len <= dims.n_ao * dims.n_ao
         }),
         "each factor is whole columns of n_ao rows, one to n_ao of them"
     )]
     #[debug_requires(
-        lt!(0, three_center.len()) && eq!(three_center.len() % (3 * bases.0.natoms() as usize), 0),
+        lt!(0, into.three_center.len()) && eq!(into.three_center.len() % (3 * bases.0.natoms() as usize), 0),
         "the term is n_atom × 3 a density, of one or more densities"
     )]
     #[debug_requires(
         eq!(
-            store.slab.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize,
-            dims.n_aux * store.left.len() * store.right.len() * three_center.len()
+            at.store.slab.len() * dims.n_ao * dims.n_ao * 3 * bases.0.natoms() as usize,
+            dims.n_aux * at.store.left.len() * at.store.right.len() * into.three_center.len()
         ),
         "the store is n_aux × n_occ × k a density"
     )]
     #[debug_requires(
-        exchange.as_ref().is_none_or(|g| {
-            g.len() == 3 * bases.0.natoms() as usize && three_center.len() == g.len()
+        into.exchange.as_ref().is_none_or(|g| {
+            g.len() == 3 * bases.0.natoms() as usize && into.three_center.len() == g.len()
         }),
         "exchange's term apart is one density's n_atom × 3"
     )]
     #[debug_requires(lt!(0, bases.0.natoms()), "a molecule of at least one atom")]
     #[debug_requires(
         le!(Self::reached(dims, || {
-            let store = (store.left.len() / dims.n_ao, store.right.len() / dims.n_ao);
-            Self::three_center_least(dims, bases.1, store, coulomb.len(), 1)
+            let store = (at.store.left.len() / dims.n_ao, at.store.right.len() / dims.n_ao);
+            Self::three_center_least(dims, bases.1, store, at.coulomb.len(), 1)
         }).0, self.least.0) && le!(Self::reached(dims, || {
-            let store = (store.left.len() / dims.n_ao, store.right.len() / dims.n_ao);
-            Self::three_center_least(dims, bases.1, store, coulomb.len(), 1)
+            let store = (at.store.left.len() / dims.n_ao, at.store.right.len() / dims.n_ao);
+            Self::three_center_least(dims, bases.1, store, at.coulomb.len(), 1)
         }).1, self.least.1),
         "the manager was made at this call's least: its caller declared its demand"
     )]
@@ -309,14 +310,13 @@ impl EriManager {
         bases: (&BasisSet, &BasisSet),
         held: &mut Held<'_>,
         scratch: &mut ResidentScratch<'_>,
-        coulomb: &[CoulombPair<'_>],
-        store: Store<'_>,
-        three_center: &mut [f64],
-        exchange: Option<&mut [f64]>,
+        at: RunDensity<'_, &[f64]>,
+        into: ThreeCenterInto<'_>,
     ) -> Status {
         let d = dims;
         Self::derivatives_reach(d)?;
         let n_atom = bases.0.natoms() as usize;
+        let (RunDensity { store, coulomb }, three_center) = (at, into.three_center);
         let Store {
             slab,
             left,
@@ -348,7 +348,7 @@ impl EriManager {
         let len = 3 * n_atom;
         let n_dens = three_center.len() / len;
         let per = shape.left * shape.right * d.n_aux;
-        let mut exchange = exchange;
+        let mut exchange = into.exchange;
         let mut done = 0;
         let stage = scope!("pass two");
         while done < n_dens {

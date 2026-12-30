@@ -195,7 +195,7 @@ pub use dims::{ClassDim, EriDims, for_each_pair};
 pub(crate) use fragments::{Fragment, broadcast, reduce};
 pub use gradient::{
     CoulombPair, ExchangeFactor, GradientAt, GradientInto, ResidentScratch, RunDensity, SplitSlab,
-    Store, StoresAt,
+    Store, StoresAt, ThreeCenterInto,
 };
 pub use hessian::{CrossSide, HessianInto, Localized};
 pub use kept_exchange::KeptExchange;

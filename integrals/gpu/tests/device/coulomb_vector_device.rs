@@ -76,7 +76,8 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    EriDims, EriManager, GradientAt, GradientInto, ResidentScratch, Store, pair_columns,
+    EriDims, EriManager, GradientAt, GradientInto, ResidentScratch, RunDensity, Store,
+    ThreeCenterInto, pair_columns,
 };
 
 /// The occupied columns of C.
@@ -933,18 +934,22 @@ fn three_center_into(
         (&s.basis, &s.aux),
         held,
         scratch,
-        &[
-            (&d1[..], part(first, 0, n * n)),
-            (&d2[..], part(second, 0, n * n)),
-        ],
-        Store {
-            slab: store,
-            left: part(r, 0, n * N_OCC),
-            right: part(r, 0, n * n),
-            scale: -1.0,
+        RunDensity {
+            coulomb: &[
+                (&d1[..], part(first, 0, n * n)),
+                (&d2[..], part(second, 0, n * n)),
+            ],
+            store: Store {
+                slab: store,
+                left: part(r, 0, n * N_OCC),
+                right: part(r, 0, n * n),
+                scale: -1.0,
+            },
         },
-        &mut out.three_center,
-        None,
+        ThreeCenterInto {
+            three_center: &mut out.three_center,
+            exchange: None,
+        },
     )
 }
 
