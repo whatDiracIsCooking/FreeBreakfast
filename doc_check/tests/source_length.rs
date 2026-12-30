@@ -45,7 +45,6 @@ const CEILINGS: &str = "\
 cc/gpu/src/ccsd/residual.rs 1118
 ci/gpu/tests/rdm3_device.rs 2331
 core/gpu/src/budget/tests.rs 1715
-core/gpu/src/device/gpu/blas.rs 1023
 core/gpu/src/device/stream.rs 1004
 doc_check/tests/source_rules.rs 1772
 integrals/gpu/src/conventional/build_tests.rs 1568
