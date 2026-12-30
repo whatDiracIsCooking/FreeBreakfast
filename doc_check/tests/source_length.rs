@@ -58,7 +58,6 @@ doc_check/tests/source_rules.rs 1772
 integrals/gpu/src/conventional/build_tests.rs 1568
 integrals/gpu/src/conventional/manager.rs 1027
 integrals/gpu/src/df_eri/hessian.rs 2928
-integrals/gpu/src/df_eri/jk_derivative.rs 3223
 integrals/gpu/src/df_eri/manager.rs 1483
 integrals/gpu/src/df_eri/transform_derivative.rs 1299
 integrals/gpu/tests/device/df_gradient_device.rs 2633
