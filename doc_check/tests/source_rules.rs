@@ -61,6 +61,7 @@
 //! register's row says what that misses. Tier 3: it reads files and
 //! nothing else.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{

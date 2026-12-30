@@ -16,6 +16,12 @@
 //! its found values under the json's bars, as the generator asserted.
 
 #![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::use_debug,
+    reason = "a test binary"
+)]
+#![expect(
     clippy::disallowed_macros,
     reason = "a test reads its fixture onto the plain heap: the harness allocates, not a step's body"
 )]

@@ -41,6 +41,12 @@
 //! the probes' pairing cancels to some 1e-3 of it.
 
 #![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::use_debug,
+    reason = "a test binary"
+)]
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own fixture and host arrays; it reads its results back, the harness waits"

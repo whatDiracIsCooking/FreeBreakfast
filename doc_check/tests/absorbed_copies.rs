@@ -24,6 +24,7 @@
 //! computed, passes.
 //! Tier 3: it reads files and nothing else.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{code_only, fn_items, is_test_path, line_of, test_modules, workspace_sources};

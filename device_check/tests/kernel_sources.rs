@@ -15,6 +15,8 @@
 //! emitted headers are no files of the checkout, and none is reached from an
 //! `fb_<module>.h`.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
+
 use std::path::{Path, PathBuf};
 
 /// The words, as whole identifier parts, that name a launch shape.

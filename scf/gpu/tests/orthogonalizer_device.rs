@@ -14,6 +14,7 @@
 //! `ε κ₂ / 2 ≈ 3e-12`, and 1e-10 of the largest element holds over a
 //! decade of margin, Jacobi's own error, `ε κ₂`-sized too, inside it.
 
+#![expect(clippy::unwrap_used, clippy::print_stdout, reason = "a test binary")]
 #![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,

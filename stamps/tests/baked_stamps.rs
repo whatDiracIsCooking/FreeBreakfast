@@ -14,6 +14,7 @@
 //! case: it returns at once under `FREE_BREAKFAST_FAST_TESTS`, which the
 //! gates set (`docs/testing.md`, "Slow cases").
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,

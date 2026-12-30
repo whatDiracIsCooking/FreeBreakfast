@@ -51,6 +51,7 @@
 //! rounding, under the same worst case of the pair sum. It is no bitwise
 //! check.
 
+#![expect(clippy::unwrap_used, clippy::print_stdout, reason = "a test binary")]
 #![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,

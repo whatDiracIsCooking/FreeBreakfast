@@ -25,6 +25,7 @@
 //! test case, is listed with that generator cited at the tag instead, and
 //! every file beside it is listed too.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use std::collections::BTreeSet;

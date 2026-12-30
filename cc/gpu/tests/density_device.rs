@@ -8,6 +8,13 @@
 //! with no device, a grant a byte under the least refused and the phase's
 //! cut held under `t2` and the three-index rows.
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::use_debug,
+    reason = "a test binary"
+)]
+
 //! And the densities themselves, `fb_cc::ccsd::density::densities` and
 //! `finish`, on one GPU over the committed MO stores, core Hamiltonians
 //! and orbitals (`tests/common`'s CCSD rows) at the CCSD and Λ

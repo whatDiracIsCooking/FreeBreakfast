@@ -17,6 +17,14 @@
 //!
 //! Each case's directory is its own, under cargo's `CARGO_TARGET_TMPDIR`.
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::let_underscore_must_use,
+    reason = "a test binary"
+)]
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 

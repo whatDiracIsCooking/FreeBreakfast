@@ -5,6 +5,7 @@
 //! that asked for abort would be silently overridden; one that is not
 //! written cannot mislead. Tier 3: it reads one file.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 /// Each `panic` key of `manifest`, with the table it is under.

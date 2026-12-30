@@ -21,6 +21,12 @@
 //! this crate's `tests/dress_device.rs`'.
 
 #![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::use_debug,
+    reason = "a test binary"
+)]
+#![expect(
     clippy::disallowed_macros,
     reason = "a test's own fixture and host arrays; it reads its results back, the harness waits"
 )]

@@ -102,6 +102,12 @@
 //! NaN-filled: the ledger fills every buffer and tenant with NaN bytes.
 
 #![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::use_debug,
+    reason = "a test binary"
+)]
+#![expect(
     clippy::disallowed_macros,
     clippy::disallowed_methods,
     reason = "a test's own plan and host arrays; it reads its results back, the harness waits"

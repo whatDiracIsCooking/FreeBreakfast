@@ -19,6 +19,7 @@
 //! every listed module a top-level module of it, and no crate is listed
 //! both whole and by module.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{

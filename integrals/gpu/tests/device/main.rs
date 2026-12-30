@@ -3,6 +3,16 @@
 //! card: the process model").
 
 #![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::use_debug,
+    clippy::float_cmp,
+    clippy::panic_in_result_fn,
+    clippy::let_underscore_must_use,
+    reason = "a test binary"
+)]
+#![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,

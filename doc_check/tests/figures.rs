@@ -24,6 +24,7 @@
 //! labels overlap; a figure is looked at when it is drawn. Tier 3: it reads
 //! text and links nothing.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{workspace_members, workspace_root, workspace_sources};

@@ -11,6 +11,7 @@
 //!
 //! Tier 3: it runs `cargo metadata`, and links nothing.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use fb_doc_check::graph::{Graph, read_graph};

@@ -7,6 +7,8 @@
 //! (`cudaMalloc`, `hipMalloc`), wwr's C++ (`wwrMalloc`) and its C ABI's
 //! (`wwr_malloc`). Tier 3: it reads files and nothing else.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

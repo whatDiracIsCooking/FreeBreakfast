@@ -5,6 +5,12 @@
 //! An integration test rather than unit tests, for `CARGO_TARGET_TMPDIR`,
 //! the scratch directory the disk cases write into.
 
+#![expect(
+    clippy::unwrap_used,
+    clippy::let_underscore_must_use,
+    reason = "a test binary"
+)]
+
 use std::path::PathBuf;
 
 use fb_basis::molecule::atom::Element;

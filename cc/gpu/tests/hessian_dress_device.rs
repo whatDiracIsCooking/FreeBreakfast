@@ -7,6 +7,7 @@
 //! the first-order `vv` block written into a device copy, against the
 //! widest one-GPU run.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

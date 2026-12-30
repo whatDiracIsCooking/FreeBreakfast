@@ -37,6 +37,7 @@
 //! same over its narrowest and widest row blocks. Every scratch and result
 //! starts as NaN bytes.
 
+#![expect(clippy::unwrap_used, clippy::print_stderr, reason = "a test binary")]
 #![expect(
     clippy::disallowed_methods,
     clippy::disallowed_macros,

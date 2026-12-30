@@ -16,6 +16,7 @@
 //! guess. Headings are ATX (`#` to `######`) lines outside code fences.
 //! Citations inside code fences or inline code are examples, not citations.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use std::collections::{BTreeSet, HashMap};

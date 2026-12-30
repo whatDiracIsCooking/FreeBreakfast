@@ -11,6 +11,7 @@
 //!
 //! Tier 3: it reads manifests and links nothing.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{workspace_members, workspace_root};

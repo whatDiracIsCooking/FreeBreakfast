@@ -5,6 +5,7 @@
 //!
 //! Tier 3: it reads text and links nothing.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![forbid(unsafe_code)]
 
 use fb_doc_check::{line_of, workspace_root};

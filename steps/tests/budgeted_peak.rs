@@ -9,6 +9,14 @@
 //! a case beside it would move it.
 
 #![expect(
+    clippy::unwrap_used,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::float_cmp,
+    clippy::let_underscore_must_use,
+    reason = "a test binary"
+)]
+#![expect(
     clippy::cast_possible_truncation,
     clippy::cast_possible_wrap,
     clippy::cast_sign_loss,

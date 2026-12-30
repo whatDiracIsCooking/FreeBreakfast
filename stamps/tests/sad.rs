@@ -9,6 +9,7 @@
 //! density element, the density's error at an SCF converged to 1e-9 in the
 //! commutator. One run each.
 
+#![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
