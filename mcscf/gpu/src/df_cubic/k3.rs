@@ -10,7 +10,7 @@
 //! into one `(3 n_atom)³` accumulator at `(x 3 n_atom + y) 3 n_atom + z`,
 //! hartree/bohr³. ⟨I^(xyz), 𝔡⟩ is [`explicit::build`] over the gradient's
 //! store, its Coulomb pairs and W_PQ, and [`explicit::Tenants::fit`], the
-//! store along the fit; the rest is [`exyz::Tenants::build`]'s five
+//! store along the fit; the rest is [`exyz::Tenants::build`](crate::cubic::exyz::Tenants::build)'s five
 //! pieces. What it reads of `df_hessian`'s body ([`crate::df_hessian::BodyOut`])
 //! is the store and its partner, W_PQ, D and F\[I^(x)\]
 //! ([`HessianStacks::fock`](crate::df_hessian::HessianStacks::fock)), read
@@ -35,7 +35,7 @@
 //! "A state average's root") is the module's sum at the base `𝔡_b = (γ_I +
 //! γ_T, Γ_I + Γ_T, ω)`, z_c's transition RDMs added, plus z_o's share, the
 //! same sum's derivative along C → C (1 + ε K) at the average's RDMs:
-//! [`explicit::Tenants::rotated`] and [`exyz::Tenants::rotated`]. Nothing
+//! [`explicit::Tenants::rotated`] and [`exyz::Tenants::rotated`](crate::cubic::exyz::Tenants::rotated). Nothing
 //! of `df_hessian`'s body is read there but F\[I^(x)\]: at a state
 //! average's root its store is not written, and its W_PQ, D and W carry
 //! z_o's share. So the base's store, its partner and W_PQ are formed again
@@ -50,23 +50,28 @@
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
-use fb_ci::sigma::SigmaSpans;
-use fb_ci::strings::StringSet;
-use fb_core::error_handling::{Result, Status};
-use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
+use fb_core::error_handling::Status;
+use fb_core::{eq, fits_i32};
+use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
+use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{CoulombPair, EriDims, EriManager, ResidentScratch, Store};
 use fb_integrals_host::pool::HostPool;
 
 use crate::cubic::explicit;
-use crate::cubic::exyz::{self, Connection};
+use crate::cubic::exyz::Connection;
 use crate::df_hessian::FirstDerivatives;
 use crate::exy::occupied_rdms;
 use crate::gradient::{self, whole};
 use crate::{OP_N, OP_T, as_i32, derivative, home};
+
+mod fock;
+mod spans;
+
+use fock::generalized;
+pub use spans::K3Spans;
+use spans::{AverageSpans, Shape};
 
 /// The GPU everything past the manager's passes runs on.
 const GPU0: usize = 0;
@@ -127,282 +132,6 @@ pub fn k3_least(
     .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))
 }
 
-/// What [`K3Spans::new`] lays out for: `n_ao`, `n_mo`, the core and
-/// active orbitals, `n_aux`, the atoms and a run's atoms at most.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Shape {
-    n: usize,
-    m: usize,
-    nc: usize,
-    a: usize,
-    q: usize,
-    atoms: usize,
-    most: usize,
-}
-
-/// Holds the layout of the scratch of [`k3`] on gpu0, one layout for
-/// `mem_budget`'s declaration and the body's carving.
-///
-/// In order: first the resident scratch of the manager's passes, the
-/// third-derivative pass's ([`EriManager::cubic_scratch`] at two pairs), the
-/// fit's Hessian pass's ([`EriManager::hessian_scratch`]) and its derivative
-/// transform's records, then [`explicit::Spans`]', [`exyz::Spans`]' and
-/// [`derivative::Spans`]' (a run of `most` atoms, its records first); then
-/// with `n_occ = n_core + n_act` on the device M¹, D_c, D_a, γ, an `n_ao ×
-/// n_mo` product, F, h_MO, D and Γ over the occupied orbitals (`n_occ²`,
-/// `n_occ⁴`), L's occupied block and G (`n_aux n_occ²` each), L (`n_aux
-/// n_mo²`), h^(z) and W^z of every coordinate and a run's τ^x; pinned M¹'s
-/// and S^x's host ends, a run's h^x and V^x, the three fitted vectors, γ's
-/// end, the occupied D, Γ and its unsymmetrized work, L's, the explicit
-/// pass's work and the five pieces, `(3 n_atom)³` each.
-///
-/// [`Self::averaged`]'s adds [`k3_averaged`]'s: the rotated pass's
-/// resident scratch at four pairs and the fit's
-/// ([`EriManager::fit_scratch`]) between the third-derivative pass's and
-/// the Hessian pass's, both spans' rotations, and on the device F at the
-/// average and F′ (`n_mo²` each), D (`n_ao²`), G′ (`n_aux n_occ²`), L K
-/// (`n_aux n_mo²`) and two `n_mo × n_occ` products; pinned the base's γ
-/// and Γ, the store and its partner, W_PQ, D, the base's F\[I^(x)\] and
-/// the rotated pass and fit, `(3 n_atom)³` each.
-pub struct K3Spans {
-    shape: Shape,
-    bytes: (usize, usize),
-    cubic_past: (usize, usize),
-    pass_past: (usize, usize),
-    records_past: (usize, usize),
-    explicit: explicit::Spans,
-    connection: exyz::Spans,
-    derivative: derivative::Spans,
-    m1: Span<f64>,
-    d_core: Span<f64>,
-    d_act: Span<f64>,
-    gamma: Span<f64>,
-    half: Span<f64>,
-    fock: Span<f64>,
-    h_mo: Span<f64>,
-    d_occ: Span<f64>,
-    gamma_occ: Span<f64>,
-    l_occ: Span<f64>,
-    g: Span<f64>,
-    factor: Span<f64>,
-    h_x: Span<f64>,
-    tau: Span<f64>,
-    w_x: Span<f64>,
-    h_m1: Span<f64>,
-    h_sx: Span<f64>,
-    h_hx: Span<f64>,
-    h_vx: Span<f64>,
-    h_vectors: Span<f64>,
-    h_io: Span<f64>,
-    h_d_occ: Span<f64>,
-    h_gamma_occ: Span<f64>,
-    h_raw: Span<f64>,
-    h_factor: Span<f64>,
-    h_term: Span<f64>,
-    h_pieces: Span<f64>,
-    average: Option<AverageSpans>,
-}
-
-/// [`K3Spans::averaged`]'s own spans (the type's second paragraph).
-struct AverageSpans {
-    rotated_past: (usize, usize),
-    fit_past: (usize, usize),
-    fock: Span<f64>,
-    fock_k: Span<f64>,
-    d_sum: Span<f64>,
-    g_k: Span<f64>,
-    y: Span<f64>,
-    work: Span<f64>,
-    work_k: Span<f64>,
-    h_rdms: Span<f64>,
-    h_store: Span<f64>,
-    h_partner: Span<f64>,
-    h_w: Span<f64>,
-    h_density: Span<f64>,
-    h_fock_x: Span<f64>,
-    h_rotated: Span<f64>,
-}
-
-impl K3Spans {
-    /// The layout for `n_atom` atoms at `(n_mo, n_core, n_act)` orbitals of
-    /// the manager of `dims` and the strings `sets`, the fit's transform
-    /// and the integrals' walk in runs of at most `most` atoms, the next
-    /// tenants of `device` and `pinned` on gpu0: the manager's passes start
-    /// past what those hold, on every GPU. The step's `mem_budget` declares
-    /// [`Self::bytes`], what the two hold after, on gpu0 and
-    /// [`Self::others`] on every other GPU.
-    ///
-    /// # Errors
-    /// [`SigmaSpans::new`]'s, which sizes the derivative's tenants.
-    #[debug_requires(
-        le!(1, most) && le!(most, n_atom),
-        "a run is at least one atom and at most every atom"
-    )]
-    pub fn new(
-        layouts: (&mut Layout, &mut Layout),
-        (dims, n_atom): (&EriDims, usize),
-        orbitals: (usize, usize, usize),
-        sets: &(StringSet, StringSet),
-        most: usize,
-    ) -> Result<Self> {
-        Self::lay(layouts, (dims, n_atom), orbitals, sets, most, false)
-    }
-
-    /// [`Self::new`]'s layout with [`k3_averaged`]'s tenants (the type's
-    /// second paragraph), for a state average's root, the next tenants of
-    /// `device` and `pinned` on gpu0: the manager's passes start past what
-    /// those hold, on every GPU, and the step declares what the two hold
-    /// after, [`super::K3AverageSpans`]' among them.
-    ///
-    /// # Errors
-    /// As [`Self::new`]'s.
-    #[debug_requires(
-        le!(1, most) && le!(most, n_atom),
-        "a run is at least one atom and at most every atom"
-    )]
-    pub fn averaged(
-        layouts: (&mut Layout, &mut Layout),
-        (dims, n_atom): (&EriDims, usize),
-        orbitals: (usize, usize, usize),
-        sets: &(StringSet, StringSet),
-        most: usize,
-    ) -> Result<Self> {
-        Self::lay(layouts, (dims, n_atom), orbitals, sets, most, true)
-    }
-
-    /// [`Self::new`]'s layout, and with `average` [`Self::averaged`]'s.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one layout: every span's length is read off the same dimensions, in the order they lie"
-    )]
-    fn lay(
-        (device, pinned): (&mut Layout, &mut Layout),
-        (dims, n_atom): (&EriDims, usize),
-        (n_mo, n_core, n_act): (usize, usize, usize),
-        sets: &(StringSet, StringSet),
-        most: usize,
-        average: bool,
-    ) -> Result<Self> {
-        let (n, q, m, a) = (dims.n_ao, dims.n_aux, n_mo, n_act);
-        let (o, n3) = (n_core + a, 3 * n_atom);
-        let start = (device.bytes(), pinned.bytes());
-        let cubic = EriManager::cubic_scratch(dims, n_atom, PAIRS, start);
-        let (rotated, fit) = if average {
-            let rotated = EriManager::cubic_scratch(dims, n_atom, ROTATED_PAIRS, cubic);
-            (rotated, EriManager::fit_scratch(dims, rotated))
-        } else {
-            (cubic, cubic)
-        };
-        let pass = EriManager::hessian_scratch(dims, n_atom, PAIRS, fit);
-        let records = EriManager::transform_derivative_scratch(dims, pass);
-        let _: Span<u8> = device.span(records.0 - start.0);
-        let _: Span<u8> = pinned.span(records.1 - start.1);
-        let mut explicit = explicit::Spans::new(
-            (&mut *device, &mut *pinned),
-            dims,
-            n_atom,
-            (n_core, a),
-            most,
-        );
-        let mut connection =
-            exyz::Spans::new((&mut *device, &mut *pinned), dims, n_atom, (m, n_core, a));
-        if average {
-            explicit = explicit.with_rotation((&mut *device, &mut *pinned), m);
-            connection = connection.with_rotation((&mut *device, &mut *pinned));
-        }
-        let sizing = SigmaSpans::new(&mut Layout::new(), &sets.0, &sets.1)?;
-        let derivative = derivative::Spans::new(
-            (&mut *device, &mut *pinned),
-            dims,
-            &sizing,
-            (m, n_core, a),
-            (1, most),
-        );
-        let mut spans = Self {
-            shape: Shape {
-                n,
-                m,
-                nc: n_core,
-                a,
-                q,
-                atoms: n_atom,
-                most,
-            },
-            bytes: (0, 0),
-            cubic_past: start,
-            pass_past: fit,
-            records_past: pass,
-            explicit,
-            connection,
-            derivative,
-            m1: device.span(3 * q * q),
-            d_core: device.span(n * n),
-            d_act: device.span(n * n),
-            gamma: device.span(a * a),
-            half: device.span(n * m),
-            fock: device.span(m * m),
-            h_mo: device.span(m * m),
-            d_occ: device.span(o * o),
-            gamma_occ: device.span(o.pow(4)),
-            l_occ: device.span(q * o * o),
-            g: device.span(q * o * o),
-            factor: device.span(q * m * m),
-            h_x: device.span(n3 * m * m),
-            tau: device.span(3 * most * m * m),
-            w_x: device.span(n3 * q * m * m),
-            h_m1: pinned.span(3 * q * q),
-            h_sx: pinned.span(n3 * n * n),
-            h_hx: pinned.span(3 * most * n * n),
-            h_vx: pinned.span(3 * most * n * n),
-            h_vectors: pinned.span(3 * q),
-            h_io: pinned.span(a * a),
-            h_d_occ: pinned.span(o * o),
-            h_gamma_occ: pinned.span(o.pow(4)),
-            h_raw: pinned.span(o.pow(4)),
-            h_factor: pinned.span(q * m * m),
-            h_term: pinned.span(n3.pow(3)),
-            h_pieces: pinned.span(5 * n3.pow(3)),
-            average: None,
-        };
-        if average {
-            spans.average = Some(AverageSpans {
-                rotated_past: cubic,
-                fit_past: rotated,
-                fock: device.span(m * m),
-                fock_k: device.span(m * m),
-                d_sum: device.span(n * n),
-                g_k: device.span(q * o * o),
-                y: device.span(q * m * m),
-                work: device.span(m * o),
-                work_k: device.span(m * o),
-                h_rdms: pinned.span(a * a + a.pow(4)),
-                h_store: pinned.span(q * o * o),
-                h_partner: pinned.span(q * o * o),
-                h_w: pinned.span(q * q),
-                h_density: pinned.span(n * n),
-                h_fock_x: pinned.span(n3 * m * m),
-                h_rotated: pinned.span(2 * n3.pow(3)),
-            });
-        }
-        spans.bytes = (device.bytes(), pinned.bytes());
-        Ok(spans)
-    }
-
-    /// The `(device, pinned)` bytes on gpu0, the manager's tenants included.
-    #[must_use]
-    pub fn bytes(&self) -> (usize, usize) {
-        self.bytes
-    }
-
-    /// The `(device, pinned)` bytes on every other GPU: the manager's
-    /// passes' resident scratch, the third-derivative pass's and the fit's
-    /// Hessian pass's, and [`Self::averaged`]'s rotated pass's and fit's.
-    #[must_use]
-    pub fn others(&self) -> (usize, usize) {
-        self.records_past
-    }
-}
-
 /// What [`k3`] reads: the method's inputs, the density and `df_hessian`'s
 /// body's products at it. [`k3_averaged`] reads its density's γ, Γ and ω,
 /// root I's, and F\[I^(x)\], and not the store, W_PQ or D.
@@ -460,7 +189,7 @@ pub struct K3Average<'a> {
 /// h^x are built on `pool`. The manager is the SCF's, made at a least
 /// holding [`k3_least`]. The group is whole on the entries whose three
 /// indices are all in `coordinates`, the connection pieces
-/// ([`exyz::Tenants::build`]) left out of every other entry: every
+/// ([`exyz::Tenants::build`](crate::cubic::exyz::Tenants::build)) left out of every other entry: every
 /// coordinate gives the whole tensor.
 ///
 /// # Errors
@@ -1086,156 +815,5 @@ fn body(
         pieces_of(&mut pieces, n33),
     )?;
     add(into, &pieces);
-    Ok(())
-}
-
-/// The generalized Fock F at fixed MO-basis RDMs into `fock`, `n_mo²` on
-/// gpu0, and with `along` K its derivative F′ along C → C (1 + ε K) into
-/// that `fock_k` (the module's formulas). `at` is L, `(Q, p, q)` at `Q +
-/// n_aux (p + n_mo q)`, and h_MO; `density` D over the `n_occ` occupied
-/// orbitals and their Γ, 8-fold symmetric, at `p + n_occ (q + n_occ (r +
-/// n_occ s))` ([`occupied_rdms`]'). `work` is L's occupied block and G,
-/// `n_aux n_occ²` each; `along`'s are L K (`n_aux n_mo²`), G′ and two
-/// `n_mo × n_occ` products. Γ's symmetry makes G_Q symmetric, so G's rows
-/// `(Q, r)` at `Q + n_aux r` and column q at `n_aux n_occ q` are a matrix,
-/// and L's symmetry makes `Σ_(Q,r) L_Q,pr G_Q,rq` one gemm of L's first
-/// `n_aux n_occ` rows transposed.
-#[expect(
-    clippy::type_complexity,
-    reason = "K, the work along it and F′, together or not at all"
-)]
-#[track_caller]
-#[expect(
-    clippy::too_many_lines,
-    reason = "F and its derivative F′ side by side, since each term of F′ reuses F's half-transform"
-)]
-fn generalized(
-    gpu: &GpuResources,
-    (q, m, o): (usize, usize, usize),
-    (factor, h_mo): (Part<'_, f64>, Part<'_, f64>),
-    (d_occ, gamma_occ): (Part<'_, f64>, Part<'_, f64>),
-    (l_occ, g): (&mut PartMut<'_, f64>, &mut PartMut<'_, f64>),
-    fock: &mut PartMut<'_, f64>,
-    along: Option<(
-        Part<'_, f64>,
-        [&mut PartMut<'_, f64>; 4],
-        &mut PartMut<'_, f64>,
-    )>,
-) -> Status {
-    let (qi, mi, oi, o2) = (as_i32(q)?, as_i32(m)?, as_i32(o)?, as_i32(o * o)?);
-    let (qo, qm) = (as_i32(q * o)?, as_i32(q * m)?);
-    let occupied = |gpu: &GpuResources, from: &Part<'_, f64>, into: &mut PartMut<'_, f64>| {
-        for t in 0..o {
-            gpu.stream().copy_device(
-                &mut part_mut(into, q * o * t, q * o),
-                &part(from, q * m * t, q * o),
-            )?;
-        }
-        Ok::<(), fb_core::error_handling::Error>(())
-    };
-    // G = L_occ Γ, F = h_MO[:, occ] D + Σ_(Q,r) L_Q,rp G_Q,rq.
-    occupied(gpu, &factor, l_occ)?;
-    gpu.gemm(
-        OP_N, OP_N, qi, o2, o2, 1.0, &*l_occ, qi, &gamma_occ, o2, 0.0, g, qi,
-    )?;
-    gpu.stream().zero(fock)?;
-    {
-        let mut occ = part_mut(fock, 0, m * o);
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            mi,
-            oi,
-            oi,
-            1.0,
-            &part(&h_mo, 0, m * o),
-            mi,
-            &d_occ,
-            oi,
-            0.0,
-            &mut occ,
-            mi,
-        )?;
-        gpu.gemm(
-            OP_T, OP_N, mi, oi, qo, 1.0, &factor, qm, &*g, qo, 1.0, &mut occ, mi,
-        )?;
-    }
-    let Some((kappa, [y, g_k, work, work_k], fock_k)) = along else {
-        return Ok(());
-    };
-    // Y = L K, `(Q, p, r)` at `Q + n_aux (p + n_mo r)`: L′_Q,pr = Y_Q,pr +
-    // Y_Q,rp. G′ = 2 Y_occ Γ, Γ symmetric in its last pair.
-    gpu.gemm(
-        OP_N, OP_N, qm, mi, mi, 1.0, &factor, qm, &kappa, mi, 0.0, y, qm,
-    )?;
-    occupied(gpu, &part(&*y, 0, q * m * m), l_occ)?;
-    gpu.gemm(
-        OP_N, OP_N, qi, o2, o2, 2.0, &*l_occ, qi, &gamma_occ, o2, 0.0, g_k, qi,
-    )?;
-    gpu.stream().zero(fock_k)?;
-    let mut occ = part_mut(fock_k, 0, m * o);
-    // h′[:, occ] D = Kᵀ (h_MO[:, occ] D) + h_MO (K[:, occ] D).
-    gpu.gemm(
-        OP_N,
-        OP_N,
-        mi,
-        oi,
-        oi,
-        1.0,
-        &part(&h_mo, 0, m * o),
-        mi,
-        &d_occ,
-        oi,
-        0.0,
-        work,
-        mi,
-    )?;
-    gpu.gemm(
-        OP_T, OP_N, mi, oi, mi, 1.0, &kappa, mi, &*work, mi, 0.0, &mut occ, mi,
-    )?;
-    gpu.gemm(
-        OP_N,
-        OP_N,
-        mi,
-        oi,
-        oi,
-        1.0,
-        &part(&kappa, 0, m * o),
-        mi,
-        &d_occ,
-        oi,
-        0.0,
-        work_k,
-        mi,
-    )?;
-    gpu.gemm(
-        OP_N, OP_N, mi, oi, mi, 1.0, &h_mo, mi, &*work_k, mi, 1.0, &mut occ, mi,
-    )?;
-    // Σ_(Q,r) Y_Q,rp G_Q,rq and Σ_(Q,r) L_Q,rp G′_Q,rq, each one gemm.
-    gpu.gemm(
-        OP_T, OP_N, mi, oi, qo, 1.0, &*y, qm, &*g, qo, 1.0, &mut occ, mi,
-    )?;
-    gpu.gemm(
-        OP_T, OP_N, mi, oi, qo, 1.0, &factor, qm, &*g_k, qo, 1.0, &mut occ, mi,
-    )?;
-    // Σ_(Q,r) Y_Q,pr G_Q,rq, an occupied r at a time.
-    let g_len = q * o * (o - 1) + q;
-    for r in 0..o {
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            mi,
-            oi,
-            qi,
-            1.0,
-            &part(&*y, q * m * r, q * m),
-            qi,
-            &part(&*g, q * r, g_len),
-            qo,
-            1.0,
-            &mut occ,
-            mi,
-        )?;
-    }
     Ok(())
 }
