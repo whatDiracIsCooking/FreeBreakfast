@@ -47,14 +47,14 @@ impl DynamicWeights {
     /// # Errors
     /// `InvalidConfig` naming `dynamic_weights_beta` for a β not positive
     /// and finite.
-    pub fn new(beta: f64) -> Result<DynamicWeights> {
+    pub fn new(beta: f64) -> Result<Self> {
         if !(beta.is_finite() && beta > 0.0) {
             return Err(Error::config(format!(
                 "mcscf: dynamic_weights_beta = {beta:e} is not a positive, finite number of \
                  inverse hartree"
             )));
         }
-        Ok(DynamicWeights { beta })
+        Ok(Self { beta })
     }
 
     /// β, Eh⁻¹.

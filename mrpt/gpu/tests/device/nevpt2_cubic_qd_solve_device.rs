@@ -109,7 +109,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let block = BlockSpans::new(&mut device, &mut pinned, (s.count(), nr, s.dim()), 1);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let f = functional(s, w.n_mo);
         let (need, host, work) = qd_solve_scratch(&f, &sizing, nr);
@@ -348,16 +348,13 @@ fn check(p: &Point, prefix: &str) {
         let half = zcx.len() / 2;
         let zc = worst("z^c,A", &got.zc, (&zcx[..half], &zcx[half..]), 0.0);
         assert_eq!(half, n3 * m * m, "z^c,A's layout");
-        let zeta = match prefix {
-            "qd_equal_" => {
-                let z = read(&format!("{prefix}responses_zetax_{tag}.npy"));
-                let half = z.len() / 2;
-                worst("ζ^A", &got.zeta, (&z[..half], &z[half..]), 0.0)
-            }
-            _ => {
-                assert!(got.zeta.is_empty(), "no pair is an equal one");
-                0.0
-            }
+        let zeta = if prefix == "qd_equal_" {
+            let z = read(&format!("{prefix}responses_zetax_{tag}.npy"));
+            let half = z.len() / 2;
+            worst("ζ^A", &got.zeta, (&z[..half], &z[half..]), 0.0)
+        } else {
+            assert!(got.zeta.is_empty(), "no pair is an equal one");
+            0.0
         };
 
         let zx = read(&format!("{prefix}responses_zx_{tag}.npy"));

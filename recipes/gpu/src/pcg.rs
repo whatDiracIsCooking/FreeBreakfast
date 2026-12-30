@@ -223,8 +223,8 @@ impl Pcg {
     /// its pinned.
     #[requires(fits_i32!(n.checked_mul(k)), "a block of k columns of order n fits a 32-bit index")]
     #[requires(le!(1, n) && le!(1, k), "a column, and an unknown")]
-    pub fn new(device: &mut Layout, pinned: &mut Layout, n: usize, k: usize) -> Pcg {
-        Pcg {
+    pub fn new(device: &mut Layout, pinned: &mut Layout, n: usize, k: usize) -> Self {
+        Self {
             n,
             k,
             r: device.span(n * k),
@@ -257,7 +257,7 @@ impl Pcg {
         pinned: &mut Layout,
         m: usize,
         groups: usize,
-    ) -> Pcg {
+    ) -> Self {
         self.deflation = Some(DeflationSpans {
             m,
             groups,
@@ -896,10 +896,10 @@ struct Window {
 }
 
 impl Window {
-    fn new(column: usize, m: usize) -> Window {
+    fn new(column: usize, m: usize) -> Self {
         let size = WINDOW * m;
         let t = vec![0.0; size * size];
-        Window {
+        Self {
             column,
             size: 0,
             t,
@@ -956,17 +956,14 @@ impl Harvest<'_, '_, '_> {
         )?;
         if let Some(beta) = beta {
             let off = -beta.sqrt() / window.alpha;
-            match window.couple.take() {
-                Some(couple) => {
-                    for (i, c) in couple.iter().enumerate() {
-                        window.t[i + order * at] = off * c;
-                        window.t[at + order * i] = off * c;
-                    }
+            if let Some(couple) = window.couple.take() {
+                for (i, c) in couple.iter().enumerate() {
+                    window.t[i + order * at] = off * c;
+                    window.t[at + order * i] = off * c;
                 }
-                None => {
-                    window.t[(at - 1) + order * at] = off;
-                    window.t[at + order * (at - 1)] = off;
-                }
+            } else {
+                window.t[(at - 1) + order * at] = off;
+                window.t[at + order * (at - 1)] = off;
             }
             window.previous = Some((window.alpha, beta));
         }

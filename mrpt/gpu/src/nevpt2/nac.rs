@@ -147,7 +147,8 @@ use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
@@ -321,7 +322,7 @@ fn rho(
 }
 
 /// ρ's three parts in `rho` from `at` on.
-fn parts<'r>(rho: &'r impl DeviceSlice<f64>, at: usize, n: usize) -> [Part<'r, f64>; 3] {
+fn parts(rho: &impl DeviceSlice<f64>, at: usize, n: usize) -> [Part<'_, f64>; 3] {
     let n4 = n.pow(4);
     [
         part(rho, at, n * n),
@@ -335,8 +336,8 @@ fn parts<'r>(rho: &'r impl DeviceSlice<f64>, at: usize, n: usize) -> [Part<'r, f
 struct Blocks([Vec<f64>; 3]);
 
 impl Blocks {
-    fn new(c: &Counts) -> Blocks {
-        Blocks(CLASSES.map(|class| {
+    fn new(c: &Counts) -> Self {
+        Self(CLASSES.map(|class| {
             let (rows, cols) = block(class, c);
             std::iter::repeat_n(0.0, rows * cols).collect()
         }))
@@ -596,7 +597,7 @@ pub fn sc_pt2_transition_density<H: HostSliceMut<f64> + DerefMut<Target = [f64]>
         &kets[at..at + per[k]]
     };
     let n = counts.act;
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     let rhos = ns * rho_len(n);
     let (need, pinned) = sc_scratch(counts, ns, batch)?;
     if scratch.len() < rhos + rho_work(n)? || host_len < pinned {
@@ -1027,7 +1028,7 @@ where
         )));
     }
     let (need, pinned) = pc_scratch(counts)?;
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || host_len < pinned {
         return Err(Error::config(format!(
             "{who}: its scratch is {} doubles and its host end {host_len}, under the {need} and \
@@ -1265,7 +1266,7 @@ where
     }
     let n = counts.act;
     let (need, pinned) = pc_scratch(counts)?;
-    let host_len = host.as_ref().map_or(0, |e| e.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || host_len < pinned {
         return Err(Error::config(format!(
             "{who}: its scratch is {} doubles and its host end {host_len}, under the {need} and \

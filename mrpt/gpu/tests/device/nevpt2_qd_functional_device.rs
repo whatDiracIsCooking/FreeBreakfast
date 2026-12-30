@@ -176,7 +176,7 @@ enum Target {
 }
 
 impl Target {
-    const ALL: [Target; 3] = [Target::Gpu0, Target::Rows, Target::Streamed];
+    const ALL: [Self; 3] = [Self::Gpu0, Self::Rows, Self::Streamed];
 }
 
 /// The tile cap, bytes, the streamed seeds run under: the stage's slots
@@ -195,12 +195,12 @@ enum Walk {
 }
 
 impl Walk {
-    const ALL: [Walk; 2] = [Walk::Sc, Walk::Pc];
+    const ALL: [Self; 2] = [Self::Sc, Self::Pc];
 
     fn name(self) -> &'static str {
         match self {
-            Walk::Sc => "sc",
-            Walk::Pc => "pc",
+            Self::Sc => "sc",
+            Self::Pc => "pc",
         }
     }
 }
@@ -269,7 +269,7 @@ fn weights_key(walk: Walk, frozen: usize) -> String {
 }
 
 fn data() -> PathBuf {
-    crate::common::mcscf_data_dir()
+    common::mcscf_data_dir()
 }
 
 /// The case's molecule, sizes, mixed orbitals (column-major, `n_ao ×
@@ -644,7 +644,7 @@ fn host_b_mo(dims: &EriDims, basis: &BasisSet, b: &[f64], c: &[f64], m: usize) -
     let (n, q, n_col) = (dims.n_ao, dims.n_aux, dims.n_col);
     let mut pair = vec![(0, 0); n_col];
     pair_columns(dims, basis, |col, mu, nu, _| {
-        pair[col] = (mu as usize, nu as usize)
+        pair[col] = (mu as usize, nu as usize);
     });
     let mut bmo = vec![0.0; q * m * m];
     let mut square = vec![0.0; n * n];

@@ -939,32 +939,31 @@ fn uniform_body(
                 );
                 states.push(state);
             }
-            let turned = match rotating_pairs(&weights).any(|r| r) {
-                true => Vec::new(),
-                false => {
-                    let (cos, sin) = (TURN.cos(), TURN.sin());
-                    let mut rotated = host.clone();
-                    for i in 0..dim {
-                        let (x0, x1) = (host[i], host[dim + i]);
-                        rotated[i] = cos * x0 - sin * x1;
-                        rotated[dim + i] = sin * x0 + cos * x1;
-                    }
-                    upload(held, end, &rotated, guess)?;
-                    let turned_roots = (sets, (part(guess, 0, roots * dim), parity));
-                    let flags = (&mut *host_info, &mut *info);
-                    let elements = uniform_elements(
-                        held.gpu(0),
-                        &mut tenants,
-                        (&f, h_mo, &mut b),
-                        turned_roots,
-                        &weights,
-                        flags,
-                    )?;
-                    let at_turn = turned_eigenvalues(&energies, &elements, (cos, sin));
-                    (at_turn.iter().zip(&eigenvalues))
-                        .map(|(t, e)| t - e)
-                        .collect()
+            let turned = if rotating_pairs(&weights).any(|r| r) {
+                Vec::new()
+            } else {
+                let (cos, sin) = (TURN.cos(), TURN.sin());
+                let mut rotated = host.clone();
+                for i in 0..dim {
+                    let (x0, x1) = (host[i], host[dim + i]);
+                    rotated[i] = cos * x0 - sin * x1;
+                    rotated[dim + i] = sin * x0 + cos * x1;
                 }
+                upload(held, end, &rotated, guess)?;
+                let turned_roots = (sets, (part(guess, 0, roots * dim), parity));
+                let flags = (&mut *host_info, &mut *info);
+                let elements = uniform_elements(
+                    held.gpu(0),
+                    &mut tenants,
+                    (&f, h_mo, &mut b),
+                    turned_roots,
+                    &weights,
+                    flags,
+                )?;
+                let at_turn = turned_eigenvalues(&energies, &elements, (cos, sin));
+                (at_turn.iter().zip(&eigenvalues))
+                    .map(|(t, e)| t - e)
+                    .collect()
             };
             Ok((elements, spectrum, (states, Vec::new()), turned))
         },

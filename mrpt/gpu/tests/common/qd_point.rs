@@ -88,9 +88,9 @@ pub struct Point {
 
 impl Point {
     /// `self + t d`.
-    pub fn moved(&self, d: &Point, t: f64) -> Point {
+    pub fn moved(&self, d: &Self, t: f64) -> Self {
         let add = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x + t * y).collect();
-        Point {
+        Self {
             n: self.n,
             fields: self
                 .fields
@@ -331,7 +331,7 @@ pub struct OnCard {
 }
 
 impl OnCard {
-    pub fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> OnCard {
+    pub fn new(budget: &Budget<'_>, stream: &Stream, c: &Counts, p: &Point) -> Self {
         let (nc, a, nv) = (c.core, c.act, c.virt);
         let on = (c, nc + a + nv);
         let up = |v: &[f64]| upload(budget, 0, stream, v).unwrap();
@@ -354,7 +354,7 @@ impl OnCard {
                     .collect()
             })
             .collect();
-        OnCard {
+        Self {
             blocks,
             shared,
             rdms,

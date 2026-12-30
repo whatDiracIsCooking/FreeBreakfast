@@ -81,8 +81,8 @@ impl ForkStream {
     /// aborting at the caller's line if the runtime refuses.
     #[track_caller]
     #[must_use]
-    pub fn new(physical: i32) -> ForkStream {
-        ForkStream {
+    pub fn new(physical: i32) -> Self {
+        Self {
             stream: Stream::new(physical),
             fork: Event::new(physical),
             join: Event::new(physical),

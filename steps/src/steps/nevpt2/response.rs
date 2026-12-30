@@ -251,13 +251,13 @@ impl Step<MainBus> for Nevpt2ResponseStep {
                 let last = out.report.len() - 1;
                 if let Some(states) = out.qd.as_ref().map(|q| q.states.clone()) {
                     let mult_ediff = shared.options::<Nac<Nevpt2>>().mult_ediff;
-                    let solves_state = nac::solves_state(&shared.config);
+                    let solves_state = solves_state(&shared.config);
                     let mut dynamic =
                         (t.dynamic).map(|s| (s.carve(scratch), ((nc, a), (e_core, into))));
                     let mut edge = t.edge.map(|s| s.carve(scratch));
                     let floor = pc.then(|| crate::HessianTable::floor(&shared.config));
                     // The QD point once, the states' and the coupling's.
-                    let spectrum = qd::spectrum(
+                    let spectrum = spectrum(
                         &mut lagrange,
                         held,
                         ((h_mo, b.reborrow()), roots, (weights, energies)),

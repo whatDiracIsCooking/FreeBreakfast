@@ -180,12 +180,12 @@ impl Spans {
         (device, pinned): (&mut Layout, &mut Layout),
         (alpha, beta): (&StringSet, &StringSet),
         (n_mo, n_core, n_act): (usize, usize, usize),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
         let (m, a) = (n_mo, n_act);
         let (a2, a4) = (a * a, a.pow(4));
         let dim = alpha.count() * beta.count();
-        Ok(Spans {
+        Ok(Self {
             shape: Shape {
                 m,
                 nc: n_core,

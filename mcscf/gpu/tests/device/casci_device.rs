@@ -117,28 +117,27 @@ fn row(name: &str) -> Row {
     let row = &json("scf.json")["rows"][name];
     let int = |key: &str| row[key].as_i64().expect("an integer");
     let (charge, multiplicity) = (int("charge") as i32, int("multiplicity") as i32);
-    let molecule = match row["xyz"].as_str() {
-        Some(xyz) => fb_io::xyz::read_xyz(&data().join(xyz), charge, multiplicity).unwrap(),
-        None => {
-            let fixture = json("casscf_df.json");
-            let case = (fixture["cases"].as_array().expect("cases").iter())
-                .find(|c| c["name"] == row["case"])
-                .expect("the case");
-            let atoms = (case["atoms"].as_array().expect("atoms").iter())
-                .map(|a| {
-                    let at = floats(&a["coord"]);
-                    Atom {
-                        position: Double3 {
-                            x: at[0],
-                            y: at[1],
-                            z: at[2],
-                        },
-                        element: Element::from_symbol(a["symbol"].as_str().expect("a symbol")),
-                    }
-                })
-                .collect();
-            Molecule::new(atoms, charge, multiplicity)
-        }
+    let molecule = if let Some(xyz) = row["xyz"].as_str() {
+        fb_io::xyz::read_xyz(&data().join(xyz), charge, multiplicity).unwrap()
+    } else {
+        let fixture = json("casscf_df.json");
+        let case = (fixture["cases"].as_array().expect("cases").iter())
+            .find(|c| c["name"] == row["case"])
+            .expect("the case");
+        let atoms = (case["atoms"].as_array().expect("atoms").iter())
+            .map(|a| {
+                let at = floats(&a["coord"]);
+                Atom {
+                    position: Double3 {
+                        x: at[0],
+                        y: at[1],
+                        z: at[2],
+                    },
+                    element: Element::from_symbol(a["symbol"].as_str().expect("a symbol")),
+                }
+            })
+            .collect();
+        Molecule::new(atoms, charge, multiplicity)
     };
     let n = int("nao") as usize;
     let read = |key: &str, shape: &[usize]| {

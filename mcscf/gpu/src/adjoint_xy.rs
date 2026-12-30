@@ -211,7 +211,7 @@ impl Spans {
         "a run is at least one atom and at most every atom"
     )]
     #[must_use]
-    pub fn new(dims: &EriDims, n_atom: usize, n_mo: usize, most: usize) -> Spans {
+    pub fn new(dims: &EriDims, n_atom: usize, n_mo: usize, most: usize) -> Self {
         let (n, q, m) = (dims.n_ao, dims.n_aux, n_mo);
         let (mm, x) = (m * m, 3 * n_atom);
         let pass = EriManager::hessian_scratch(dims, n_atom, 0, (0, 0));
@@ -223,7 +223,7 @@ impl Spans {
             .into_iter()
             .max()
             .unwrap_or(0);
-        let mut spans = Spans {
+        let mut spans = Self {
             shape: Shape {
                 n,
                 m,

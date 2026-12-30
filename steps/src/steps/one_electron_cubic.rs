@@ -80,10 +80,7 @@ impl OneElectronCubicOutput {
 /// [`RUN_BYTES`] without it, one at the least and `3 n_atom` at the most.
 fn weight_run(shared: &Shared) -> usize {
     let n = shared.dims.n_ao;
-    let bytes = (shared
-        .options::<crate::HessianShellStep>()
-        .one_electron_bytes)
-        .unwrap_or(RUN_BYTES);
+    let bytes = (shared.options::<HessianShellStep>().one_electron_bytes).unwrap_or(RUN_BYTES);
     let cap = usize::try_from(bytes).unwrap_or(usize::MAX);
     rows_under(cap, 2 * n * n * size_of::<f64>(), 3 * shared.dims.n_atom)
 }

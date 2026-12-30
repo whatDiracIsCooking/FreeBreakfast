@@ -586,7 +586,7 @@ mod tests {
             n_rec: 1,
         });
         // Zn's acCD set reaches l = 8, the top: one shell more, past it.
-        let mut aux = top.clone();
+        let mut aux = top;
         assert_eq!(
             aux.aux_shells_of_l.len(),
             FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM as usize + 1

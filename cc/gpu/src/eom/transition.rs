@@ -121,7 +121,7 @@ impl TransitionPhase {
     )]
     #[must_use]
     pub fn new(n_frz: usize, n_act: usize, n_vir: usize) -> Self {
-        TransitionPhase {
+        Self {
             n_frz,
             n_act,
             n_vir,

@@ -507,9 +507,9 @@ fn skew_formaldehyde_at_beta_3_has_each_roots_dynamic_gradient() {
 struct CorrectionsOff;
 
 impl CorrectionsOff {
-    fn set() -> CorrectionsOff {
+    fn set() -> Self {
         DYNAMIC_CORRECTIONS_OFF.store(true, Ordering::Relaxed);
-        CorrectionsOff
+        Self
     }
 }
 
@@ -638,9 +638,9 @@ fn skew_formaldehyde_at_beta_10_has_each_roots_dynamic_gradient() {
 struct StacksCap;
 
 impl StacksCap {
-    fn set(bytes: u64) -> StacksCap {
+    fn set(bytes: u64) -> Self {
         DERIVATIVE_STACKS_CAP.store(bytes, Ordering::Relaxed);
-        StacksCap
+        Self
     }
 }
 

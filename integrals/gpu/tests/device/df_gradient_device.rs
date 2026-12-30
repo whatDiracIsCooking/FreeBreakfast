@@ -2481,42 +2481,38 @@ impl<const PAIRS: bool, const TWIN: bool> Step<Run> for StoresProbe<PAIRS, TWIN>
         let per = q * o * n;
         let dens = stores_densities(PAIRS);
         let mut fit = ResidentScratch::new(scratch, (0, 0));
-        let g_k = match apart {
-            Some((g_k, w_k)) => {
+        let g_k = if let Some((g_k, w_k)) = apart {
+            manager.fit(
+                &s.dims,
+                held,
+                &mut fit,
+                usize::MAX,
+                (None, &mut out.store),
+                (None, &partner),
+                w_k,
+            )?;
+            for (col, w) in out.w.chunks_mut(q).enumerate() {
+                for (row, x) in w.iter_mut().enumerate() {
+                    *x = 0.5 * d[row] * d[col] - 0.5 * (d_rel[row] * d[col] + d[row] * d_rel[col]);
+                }
+            }
+            Some(g_k)
+        } else {
+            for ((slab, of), w) in (out.store.chunks_exact_mut(per))
+                .zip(partner.chunks_exact(per))
+                .zip(out.w.chunks_exact_mut(q * q))
+            {
                 manager.fit(
                     &s.dims,
                     held,
                     &mut fit,
                     usize::MAX,
-                    (None, &mut out.store),
-                    (None, &partner),
-                    w_k,
+                    (None, slab),
+                    (None, of),
+                    w,
                 )?;
-                for (col, w) in out.w.chunks_mut(q).enumerate() {
-                    for (row, x) in w.iter_mut().enumerate() {
-                        *x = 0.5 * d[row] * d[col]
-                            - 0.5 * (d_rel[row] * d[col] + d[row] * d_rel[col]);
-                    }
-                }
-                Some(g_k)
             }
-            None => {
-                for ((slab, of), w) in (out.store.chunks_exact_mut(per))
-                    .zip(partner.chunks_exact(per))
-                    .zip(out.w.chunks_exact_mut(q * q))
-                {
-                    manager.fit(
-                        &s.dims,
-                        held,
-                        &mut fit,
-                        usize::MAX,
-                        (None, slab),
-                        (None, of),
-                        w,
-                    )?;
-                }
-                None
-            }
+            None
         };
         manager.three_center(
             &s.dims,

@@ -141,7 +141,7 @@ fn the_roots_thirds_match(kept: &Kept, both: bool) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_second_roots_third_matches_the_harness_in_the_shared_plan() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     the_roots_thirds_match(one_coordinate(), false);

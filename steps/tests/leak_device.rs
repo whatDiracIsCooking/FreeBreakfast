@@ -215,7 +215,7 @@ fn config() -> Config {
 #[ignore = "tier 4: needs a GPU"]
 fn a_repeated_chain_gives_back_its_budget_and_holds_its_memory_flat() {
     let _card = common::hold_the_card();
-    let devices = config().resources.devices.clone();
+    let devices = config().resources.devices;
     let broken = leaks(&devices, || {
         let run = run(config(), Backing::Real).expect("the chain runs");
         assert!(run.plan.output(ScfStep).converged());
@@ -237,7 +237,7 @@ fn past_the_energy(tables: &[(&str, &str)]) {
         }
         config
     };
-    let devices = chain().resources.devices.clone();
+    let devices = chain().resources.devices;
     let broken = leaks(&devices, || {
         let run = run(chain(), Backing::Real).expect("the chain runs");
         assert!(run.plan.output(ScfStep).converged());

@@ -261,8 +261,8 @@ impl Context<'_> {
             let x = part(&on.amps, 0, l2);
             let b_vv = b_vv(p.held, &on.vv, vv);
             let staging = home(&mut on.h_ladder)?;
-            on.h_ladder = Some(match to {
-                Some(mut omega) => (p.ladder).run_share_into(
+            on.h_ladder = Some(if let Some(mut omega) = to {
+                (p.ladder).run_share_into(
                     (k, n),
                     gpu,
                     ring,
@@ -271,22 +271,21 @@ impl Context<'_> {
                     &x,
                     &mut on.phases,
                     &mut omega,
-                )?,
-                None => {
-                    let (staging, landing) = (p.ladder).run_share(
-                        (k, n),
-                        gpu,
-                        ring,
-                        staging,
-                        home(&mut on.h_landing)?,
-                        b_vv,
-                        &x,
-                        &mut on.phases,
-                        &mut tasks,
-                    )?;
-                    on.h_landing = Some(landing);
-                    staging
-                }
+                )?
+            } else {
+                let (staging, landing) = (p.ladder).run_share(
+                    (k, n),
+                    gpu,
+                    ring,
+                    staging,
+                    home(&mut on.h_landing)?,
+                    b_vv,
+                    &x,
+                    &mut on.phases,
+                    &mut tasks,
+                )?;
+                on.h_landing = Some(landing);
+                staging
             });
             stage.end([gpu.stream(), ring.stream()])?;
             let stage = scope!("residual");

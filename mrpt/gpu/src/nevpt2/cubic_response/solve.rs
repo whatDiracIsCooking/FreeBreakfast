@@ -25,7 +25,7 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{
-    DeviceSlice, HostSliceMut, OP_N, OP_T, Part, PartMut, part, split_at_mut,
+    DeviceSlice, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut, part, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 
@@ -162,7 +162,7 @@ pub fn solve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
     let full = CiLayout::Full;
     let need = lens(f, (l, sigma.scratch_len(full), sigma.staging_len()));
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need.0 || room < need.1 || work.len() < need.2 {
         return Err(Error::config(format!(
             "nevpt2 cubic response: the scratch holds {} doubles, the host end {room} and the \

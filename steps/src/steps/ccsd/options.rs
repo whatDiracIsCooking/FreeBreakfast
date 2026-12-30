@@ -99,7 +99,7 @@ pub struct CcsdTable {
 
 impl Default for CcsdTable {
     fn default() -> Self {
-        CcsdTable {
+        Self {
             frozen_core: None,
             mem_per_gpu: None,
             max_iterations: 100,
@@ -275,7 +275,7 @@ pub struct CcsdLambdaTable {
 
 impl Default for CcsdLambdaTable {
     fn default() -> Self {
-        CcsdLambdaTable {
+        Self {
             tolerance: 1e-9,
             max_iterations: CcsdTable::default().max_iterations,
             load: false,
@@ -351,7 +351,7 @@ pub struct CcsdResponseTable {
 
 impl Default for CcsdResponseTable {
     fn default() -> Self {
-        CcsdResponseTable {
+        Self {
             tolerance: 1e-10,
             load: false,
             write: None,

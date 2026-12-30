@@ -129,7 +129,7 @@ impl Spans {
         (dim, weights): (usize, &[f64]),
         k: usize,
         (own, n_atom): (usize, usize),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let n_roots = weights.len();
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
         let shape = Shape {
@@ -148,7 +148,7 @@ impl Spans {
             Rotations::Every,
         )?;
         let (r2, halves) = (n_roots * n_roots, 2 * k);
-        Ok(Spans {
+        Ok(Self {
             shape,
             products,
             v: device.span(r2),

@@ -154,12 +154,11 @@ impl Geometry {
         let mut ls: Vec<(i32, i32)> = Vec::new();
         let mut by_class: Vec<Vec<(u32, u32)>> = Vec::new();
         for_each_pair(&basis, |la, lb, bra, ket| {
-            match ls.iter().position(|&c| c == (la, lb)) {
-                Some(c) => by_class[c].push((bra, ket)),
-                None => {
-                    ls.push((la, lb));
-                    by_class.push(vec![(bra, ket)]);
-                }
+            if let Some(c) = ls.iter().position(|&c| c == (la, lb)) {
+                by_class[c].push((bra, ket));
+            } else {
+                ls.push((la, lb));
+                by_class.push(vec![(bra, ket)]);
             }
         });
         let mut rank = vec![0; n_shell];
@@ -251,7 +250,7 @@ impl Geometry {
                 l: shell.angular_momentum(),
             });
         }
-        Geometry {
+        Self {
             n_ao: basis.nao_sphe() as usize,
             n_aux: aux.nao_sphe() as usize,
             n_atom: basis.natoms() as usize,
@@ -332,10 +331,10 @@ enum Family {
 impl Family {
     fn name(self) -> &'static str {
         match self {
-            Family::Ssperi3 => "ssperi3",
-            Family::Ssgeri3 => "ssgeri3",
-            Family::Ssxeri3 => "ssxeri3",
-            Family::Ssd2eri3 => "ssd2eri3",
+            Self::Ssperi3 => "ssperi3",
+            Self::Ssgeri3 => "ssgeri3",
+            Self::Ssxeri3 => "ssxeri3",
+            Self::Ssd2eri3 => "ssd2eri3",
         }
     }
 
@@ -343,15 +342,15 @@ impl Family {
         match self {
             // The launcher headers' targets: a thread-a-cell family's is
             // the gradient's, `ssperi3`'s and `ssd2eri3`'s their own.
-            Family::Ssd2eri3 => FB_THREE_CENTER_HESSIAN_CELL_TARGET as usize,
-            Family::Ssperi3 => FB_THREE_CENTER_PACKED_CELL_TARGET as usize,
+            Self::Ssd2eri3 => FB_THREE_CENTER_HESSIAN_CELL_TARGET as usize,
+            Self::Ssperi3 => FB_THREE_CENTER_PACKED_CELL_TARGET as usize,
             _ => FB_THREE_CENTER_GRADIENT_CELL_TARGET as usize,
         }
     }
 
     fn max_l(self) -> (i32, i32) {
         match self {
-            Family::Ssperi3 => (4, 8),
+            Self::Ssperi3 => (4, 8),
             _ => (3, 6),
         }
     }

@@ -145,9 +145,9 @@ struct Held3 {
 }
 
 impl Held3 {
-    fn of(h: &[f64], y: &[f64], lambda: &[f64], (x, a): (&[f64], &[f64])) -> Held3 {
+    fn of(h: &[f64], y: &[f64], lambda: &[f64], (x, a): (&[f64], &[f64])) -> Self {
         let (at, w) = (samples(lambda.len()), weight(lambda.len()));
-        Held3 {
+        Self {
             h: h.to_vec(),
             y: y.to_vec(),
             lambda: at.iter().map(|&i| lambda[i]).collect(),
@@ -390,7 +390,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         let scratch = device.span(need);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let (arrays, outputs) = (f.arrays_len(), f.outputs_len());
         Ok(ProbeOutput {
@@ -959,7 +959,7 @@ impl Step<Run<SphereOutput, Write>> for Sphere {
         let scratch = device.span(need);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let k = SPHERE_K;
         Ok(SphereOutput {
@@ -1496,7 +1496,7 @@ fn field_rows(m2: usize, qm2: usize, dim: usize) -> [usize; 5] {
 fn kappa_parts(seed: u64, m: usize, nc: usize, v0: usize) -> (Vec<f64>, Vec<f64>) {
     let r = fd::direction(seed, m * m);
     let (mut nr, mut oo) = (vec![0.0; m * m], vec![0.0; m * m]);
-    let space = |p: usize| (p >= nc) as u8 + (p >= v0) as u8;
+    let space = |p: usize| u8::from(p >= nc) + u8::from(p >= v0);
     for q in 0..m {
         for p in 0..q {
             let x = m as f64 * r[p + m * q];
@@ -1547,7 +1547,7 @@ impl Step<Run<AssemblyOutput, Write>> for Assembly {
         let scratch = device.span(terms.max(rotation));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let rows = field_rows(m2, qm2, dim);
         Ok(AssemblyOutput {

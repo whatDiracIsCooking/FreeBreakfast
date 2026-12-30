@@ -55,8 +55,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
 
@@ -171,7 +171,7 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let k = stacks.0.len() / m2;
     let (r, dim) = (roots, point.2.len() / roots);
     let (need, pinned) = rotation_scratch(f, k, r);
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned {
         return Err(Error::config(format!(
             "nevpt2 cubic rotation terms: the scratch is {} doubles and the host end {room}, \

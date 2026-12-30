@@ -191,7 +191,7 @@ impl Step<Run<Output, ()>> for Probe {
         let scratch = device.span(every);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let len = K * product_len(&f, ny);
         Ok(Output {

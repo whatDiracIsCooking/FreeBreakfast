@@ -80,9 +80,9 @@ impl Energy {
     ///
     /// # Errors
     /// `InvalidConfig` with no `[mp2]`.
-    pub(crate) fn budget<S: Step<MainBus>>(shared: &Shared, budget: &Budget<'_>) -> Result<Energy> {
+    pub(crate) fn budget<S: Step<MainBus>>(shared: &Shared, budget: &Budget<'_>) -> Result<Self> {
         let (frozen, o, _) = orbitals_of::<S>(shared)?;
-        Ok(Energy {
+        Ok(Self {
             pairs: budget.heap(2 * o * o),
             opposite_spin: 0.0,
             same_spin: 0.0,

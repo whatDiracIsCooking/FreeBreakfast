@@ -461,7 +461,7 @@ fn the_qd_unequal_guard_fails_on_a_changed_input() {
     }
     let command = nevpt2_cubic::command(SET);
 
-    let mut changed = recorded.clone();
+    let mut changed = recorded;
     changed.get_mut("energies").unwrap()[2] += 2e-9;
     let e = manifest.moved(&changed, &named).unwrap_err();
     assert!(
@@ -474,7 +474,7 @@ fn the_qd_unequal_guard_fails_on_a_changed_input() {
         manifest.doc["inputs"].get(start).is_some(),
         "the start's digest is an input"
     );
-    let mut doc = manifest.doc.clone();
+    let mut doc = manifest.doc;
     doc["inputs"][start] = json!("0".repeat(64));
     let e = Manifest {
         set: SET.to_owned(),

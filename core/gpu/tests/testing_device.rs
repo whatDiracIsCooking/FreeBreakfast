@@ -42,7 +42,10 @@ fn upload_then_read_is_the_identity_whole_and_at_an_offset() {
     );
 
     let empty = upload(&budget, 0, &stream, &[]).unwrap();
-    assert!(download(&budget, 0, &stream, &empty).unwrap().is_empty());
+    assert_eq!(
+        download(&budget, 0, &stream, &empty).unwrap(),
+        [] as [f64; 0]
+    );
 
     // A run in the middle, through a staging buffer longer than it, which
     // both directions hand back.

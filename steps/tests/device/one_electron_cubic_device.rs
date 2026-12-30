@@ -250,8 +250,7 @@ fn the_skew_waters_one_electron_cubic_terms_match_their_definitions() {
 fn the_batched_store_gives_the_whole_stores_terms() {
     let (whole, _) = executed(|_| {});
     let (batched, _) = executed(|c| {
-        c.options_mut::<fb_steps::HessianShellStep>()
-            .one_electron_bytes = Some(0);
+        c.options_mut::<HessianShellStep>().one_electron_bytes = Some(0);
     });
     assert!(
         batched.output(HessianShellStep).kinetic().is_empty(),

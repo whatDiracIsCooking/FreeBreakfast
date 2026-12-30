@@ -386,7 +386,7 @@ struct Pass {
 
 impl Pass {
     fn new(model: Model) -> Self {
-        Pass {
+        Self {
             model,
             energy_passes: 0,
             since_product: None,

@@ -120,7 +120,7 @@ impl K3AverageSpans {
         sets: &(StringSet, StringSet),
         weights: &[f64],
         most: usize,
-    ) -> Result<K3AverageSpans> {
+    ) -> Result<Self> {
         let (n, q, m, a) = (dims.n_ao, dims.n_aux, n_mo, n_act);
         let (n3, w, r) = (3 * n_atom, 3 * most, weights.len());
         let sizing = SigmaSpans::new(&mut Layout::new(), &sets.0, &sets.1)?;
@@ -147,7 +147,7 @@ impl K3AverageSpans {
         let count = Pairs::new(m, n_core, a)?.count();
         let rows = rotating_pairs(weights).filter(|&p| p).count();
         let stacks = w * (count + dim * r + rows + r * r);
-        let mut spans = K3AverageSpans {
+        let mut spans = Self {
             shape: Shape {
                 n,
                 m,

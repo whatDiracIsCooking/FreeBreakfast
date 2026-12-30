@@ -258,7 +258,7 @@ fn project(outputs: &[Vec<f64>]) -> Vec<f64> {
 }
 
 fn data() -> PathBuf {
-    crate::common::mcscf_data_dir()
+    common::mcscf_data_dir()
 }
 
 /// The case's molecule, sizes, mixed orbitals (column-major, `n_ao ×
@@ -683,7 +683,7 @@ fn host_b_mo(dims: &EriDims, basis: &BasisSet, b: &[f64], c: &[f64], m: usize) -
     let (n, q, n_col) = (dims.n_ao, dims.n_aux, dims.n_col);
     let mut pair = vec![(0, 0); n_col];
     pair_columns(dims, basis, |col, mu, nu, _| {
-        pair[col] = (mu as usize, nu as usize)
+        pair[col] = (mu as usize, nu as usize);
     });
     let mut bmo = vec![0.0; q * m * m];
     let mut square = vec![0.0; n * n];

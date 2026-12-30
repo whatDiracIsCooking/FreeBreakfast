@@ -291,7 +291,7 @@ impl Spans {
         n_atom: usize,
         (n_core, n_act): (usize, usize),
         most: usize,
-    ) -> Spans {
+    ) -> Self {
         let shape = Shape {
             n: dims.n_ao,
             m: 0,
@@ -303,7 +303,7 @@ impl Spans {
         };
         let (q, o, n3) = (shape.q, n_core + n_act, 3 * n_atom);
         let blk = q * o * o;
-        Spans {
+        Self {
             shape,
             factor: device.span(q * q),
             tile: device.span(fb_recipes::CHOLESKY_TILE * fb_recipes::CHOLESKY_TILE),
@@ -348,7 +348,7 @@ impl Spans {
         mut self,
         (device, pinned): (&mut Layout, &mut Layout),
         n_mo: usize,
-    ) -> Spans {
+    ) -> Self {
         self.shape.m = n_mo;
         let Shape {
             n, q, nc, a, atoms, ..
@@ -483,8 +483,8 @@ struct Extents {
 }
 
 impl Extents {
-    fn new(q: usize, o: usize, n3: usize) -> Extents {
-        Extents {
+    fn new(q: usize, o: usize, n3: usize) -> Self {
+        Self {
             q,
             o2: o * o,
             blk: q * o * o,

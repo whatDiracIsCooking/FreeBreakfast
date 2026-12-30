@@ -177,7 +177,7 @@ pub struct Couplings {
 impl Couplings {
     /// The ladders from M at each of [`corners`]`(dirs, h)` (`ms`, in its
     /// order), state P `state`.
-    pub fn from(dirs: &[Vec<f64>; 3], h: f64, ms: &[Vec<f64>], state: usize) -> Couplings {
+    pub fn from(dirs: &[Vec<f64>; 3], h: f64, ms: &[Vec<f64>], state: usize) -> Self {
         let all = corners(dirs, h);
         let m_at = |r: &Vec<f64>| &ms[all.iter().position(|x| x == r).expect("a corner")];
         let nn = ms[0].len();
@@ -199,7 +199,7 @@ impl Couplings {
                 first.extend((0..nn).map(|at| (pp[at] - pm[at] + mp[at] - mm[at]) / (4.0 * s)));
             }
         }
-        Couplings { second, first }
+        Self { second, first }
     }
 }
 

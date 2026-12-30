@@ -144,12 +144,12 @@ impl Spans {
         (dim, n_roots): (usize, usize),
         k: usize,
         n_atom: usize,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
         let (n, m, q) = (dims.n_ao, n_mo, dims.n_aux);
         let (lr, r2) = (dim * n_roots, n_roots * n_roots);
         let size = count + lr + n_roots * (n_roots - 1) / 2;
-        Ok(Spans {
+        Ok(Self {
             shape: Shape {
                 n,
                 m,

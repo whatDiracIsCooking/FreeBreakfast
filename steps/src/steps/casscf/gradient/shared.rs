@@ -127,13 +127,12 @@ pub(super) fn adjoint_passes<'s>(
         .chain(coupling.map(|q| q.h_pq.adjoint()))
         .collect();
     let adjoints: Vec<_> = (extras.iter().enumerate())
-        .map(|(j, extra)| match coupling.filter(|_| j == states) {
-            Some(q) => {
+        .map(|(j, extra)| {
+            if let Some(q) = coupling.filter(|_| j == states) {
                 let h = &q.h_pq;
                 let z = (part(&h.z_o, 0, count), part(&h.z_c, 0, full), &h.theta[..]);
                 ((&h.mix[..], Some(&h.pairs[..])), z, extra)
-            }
-            None => {
+            } else {
                 let z = (part(z_o, j * count, count), part(z_c, j * full, full));
                 let mix = (response.mix(j), response.pairs(j));
                 (mix, (z.0, z.1, response.theta(j)), extra)

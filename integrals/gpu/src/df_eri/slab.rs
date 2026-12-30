@@ -203,7 +203,7 @@ impl Slab {
         resident: Vec<usize>,
         (fp32, whole, limited): (bool, bool, bool),
         budget: &Budget<'_>,
-    ) -> Slab {
+    ) -> Self {
         let n_gpus = resident.len();
         let row = row_bytes(fp32) * n_col;
         let claims = (resident.iter().enumerate())
@@ -231,7 +231,7 @@ impl Slab {
         };
         let len = n_col * n_row;
         let host32 = fp32.then(|| RwLock::new(budget.heap_resident(len, mode)));
-        Slab {
+        Self {
             n_row,
             n_col,
             resident,

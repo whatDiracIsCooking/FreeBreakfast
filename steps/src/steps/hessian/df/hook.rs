@@ -159,11 +159,11 @@ impl HessianSides for Scf {
         let (n, o, q) = (dims.n_ao, dims.n_beta, dims.eri.n_aux);
         let (h_d, localizing) = scf_tenants(shared, layouts);
         let scf = view.read(ScfStep);
-        let pass_one = view.read(DfGradient::<Scf>(PhantomData));
+        let pass_one = view.read(DfGradient::<Self>(PhantomData));
         let pairs = pass_one.pairs();
-        let densities = view.read(Densities::<Scf>(PhantomData));
+        let densities = view.read(Densities::<Self>(PhantomData));
         // The cross terms' factors: C, or localized, C U.
-        let threshold = shared.options::<DfHessian<Scf>>().cross_pair_threshold;
+        let threshold = shared.options::<DfHessian<Self>>().cross_pair_threshold;
         let localized = match (localizing, threshold) {
             (Some(spans), Some(tau)) => {
                 let _stage = scope!(info, "localization");
@@ -216,11 +216,11 @@ impl HessianSides for Mp2 {
     /// None; refuses `[df_gradient] load` where `df_hessian` does not load,
     /// the sides it keeps for the Hessian being in no file.
     fn tenants(shared: &Shared, _: (&mut Layout, &mut Layout)) -> Result<()> {
-        if shared.options::<DfGradient<Mp2>>().load && !shared.options::<DfHessian<Mp2>>().load {
+        if shared.options::<DfGradient<Self>>().load && !shared.options::<DfHessian<Self>>().load {
             return Err(Error::config(format!(
                 "[{}] load = true beside [{}]: the sides it keeps for the Hessian are in no file",
-                <DfGradient<Mp2> as Step<MainBus>>::NAME,
-                <DfHessian<Mp2> as Step<MainBus>>::NAME
+                <DfGradient<Self> as Step<MainBus>>::NAME,
+                <DfHessian<Self> as Step<MainBus>>::NAME
             )));
         }
         Ok(())
@@ -236,8 +236,8 @@ impl HessianSides for Mp2 {
         let dims = &view.shared().dims;
         let (n, o) = (dims.n_ao, dims.n_beta);
         let scf = view.read(ScfStep);
-        let gradient = view.read(DfGradient::<Mp2>(PhantomData));
-        let densities = view.read(Densities::<Mp2>(PhantomData));
+        let gradient = view.read(DfGradient::<Self>(PhantomData));
+        let densities = view.read(Densities::<Self>(PhantomData));
         let (c, c_occ, d) = (
             part(scf.c_device(), 0, n * n),
             part(scf.c_device(), 0, n * o),

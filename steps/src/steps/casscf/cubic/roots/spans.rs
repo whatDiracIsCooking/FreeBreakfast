@@ -68,7 +68,7 @@ impl<'a> Laying<'a> {
         shared: &'a Shared,
         (space, sets): (&'a Space, &'a Sets),
         average: &'a Average,
-    ) -> Result<(Laying<'a>, Carry)> {
+    ) -> Result<(Self, Carry)> {
         let dims = &shared.dims;
         let (n, q, n3) = (dims.n_ao, dims.eri.n_aux, 3 * dims.n_atom);
         let (nc, a) = (space.n_core, space.n_act);
@@ -173,12 +173,12 @@ pub(super) type Parts = (usize, usize, usize);
 impl PathCarry {
     /// The carry past what `pinned` holds, over `n_atom` atoms, R roots
     /// and the `parts` a column.
-    pub(super) fn new(pinned: &mut Layout, (n_atom, r): (usize, usize), parts: Parts) -> PathCarry {
+    pub(super) fn new(pinned: &mut Layout, (n_atom, r): (usize, usize), parts: Parts) -> Self {
         let (n3, nx) = (3 * n_atom, stack_columns(n_atom));
         let x2 = n3 * n3;
         let (count, block, theta) = parts;
         let mut lay = |len: usize| pinned.span(len);
-        PathCarry {
+        Self {
             rhs: [nx * count, nx * block, nx * theta].map(&mut lay),
             root_rhs: [nx * count, nx * block, nx * theta].map(&mut lay),
             hamiltonian: lay(nx * r * r),
@@ -268,8 +268,7 @@ pub(super) fn parts(
     (space, sets): (&Space, &Sets),
     average: &Average,
 ) -> Result<Parts> {
-    let count =
-        fb_mcscf::orbital_pairs::Pairs::new(shared.dims.n_ao, space.n_core, space.n_act)?.count();
+    let count = Pairs::new(shared.dims.n_ao, space.n_core, space.n_act)?.count();
     let dim = sets.0.count() * sets.1.count();
     Ok((count, dim * average.weights.len(), average.slots()))
 }

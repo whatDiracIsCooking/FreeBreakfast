@@ -613,7 +613,7 @@ fn the_rows_close_the_third_difference_at_one_seed() {
 /// representative.
 #[test]
 fn the_rows_close_the_third_difference_of_the_invariant_model() {
-    if fb_core::testing::fast_tests() {
+    if testing::fast_tests() {
         return;
     }
     the_rows_close(&[13, 43]);

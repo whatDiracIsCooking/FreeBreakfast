@@ -145,10 +145,10 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn new(l: usize) -> Scratch {
+    fn new(l: usize) -> Self {
         let ncart = (l + 1) * (l + 2) / 2;
         let side = 2 * l + 4;
-        Scratch {
+        Self {
             block: vec![0.0; ncart * ncart],
             e: vec![0.0; 3 * (l + 4) * (l + 4) * (2 * l + 7)],
             kinds: vec![0.0; 3 * (l + 1) * (l + 1) * KINDS * side],

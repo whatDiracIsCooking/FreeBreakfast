@@ -134,7 +134,7 @@ fn a_load_that_does_not_write_holds_no_host_copy() {
     }
     let heap = base.plan.bus().ledger().heap_total();
     for (step, order) in [("overlap", n), ("core_hamiltonian", n), ("metric", q)] {
-        let copy = u64::try_from(order * order * std::mem::size_of::<f64>()).unwrap();
+        let copy = u64::try_from(order * order * size_of::<f64>()).unwrap();
         let loads = |write: bool| {
             dry(
                 &format!("[{step}]\nload = true\nwrite = {write}\n"),

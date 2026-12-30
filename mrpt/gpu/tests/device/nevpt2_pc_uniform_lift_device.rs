@@ -119,15 +119,14 @@ fn load_ci(name: &str) -> Ci {
         })
         .unwrap_or_else(|| panic!("{name} is in no manifest"));
     let n = case["ncas"].as_u64().unwrap() as usize;
-    let (na, nb) = match case["nelecas_alpha_beta"].as_array() {
-        Some(ab) => (
+    let (na, nb) = if let Some(ab) = case["nelecas_alpha_beta"].as_array() {
+        (
             ab[0].as_u64().unwrap() as usize,
             ab[1].as_u64().unwrap() as usize,
-        ),
-        None => {
-            let ne = case["nelecas"].as_u64().unwrap() as usize;
-            (ne - ne / 2, ne / 2)
-        }
+        )
+    } else {
+        let ne = case["nelecas"].as_u64().unwrap() as usize;
+        (ne - ne / 2, ne / 2)
     };
     let (alpha, beta) = (
         StringSet::new(n, na).unwrap(),
@@ -187,11 +186,11 @@ struct Plane([Vec<f64>; 2]);
 
 impl Plane {
     /// The plane of `a` and `b`, orthonormalized.
-    fn of(a: &[f64], b: &[f64]) -> Plane {
+    fn of(a: &[f64], b: &[f64]) -> Self {
         let e0: Vec<f64> = a.iter().map(|x| x / dot(a, a).sqrt()).collect();
         let off = axpy(b, -dot(&e0, b), &e0);
         let e1 = off.iter().map(|x| x / dot(&off, &off).sqrt()).collect();
-        Plane([e0, e1])
+        Self([e0, e1])
     }
 
     fn k(&self, c: &[f64]) -> Vec<f64> {
@@ -254,7 +253,7 @@ impl Case {
         sets: Sets<'_, '_>,
         ci: Ci,
         name: &str,
-    ) -> Case {
+    ) -> Self {
         let (counts, mut point) = load(name);
         let roots = ci.roots.len();
         assert_eq!(roots, point.n, "{name}'s roots");
@@ -276,7 +275,7 @@ impl Case {
                 }
             }
         }
-        Case { counts, point, ci }
+        Self { counts, point, ci }
     }
 }
 

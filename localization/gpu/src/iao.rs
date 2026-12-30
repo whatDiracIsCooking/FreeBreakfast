@@ -90,7 +90,7 @@ impl Minimal {
         basis: &BasisSet,
         n_alpha: usize,
         table: &str,
-    ) -> Result<Minimal> {
+    ) -> Result<Self> {
         let stamp = stamp.primitive_normalized();
         for atom in molecule.atoms() {
             let z = fb_basis::molecule::nuclear_charge(atom);
@@ -111,7 +111,7 @@ impl Minimal {
         }
         let shells = basis.shells().iter().chain(minao.shells());
         let union = BasisSet::new(shells.cloned().collect());
-        Ok(Minimal {
+        Ok(Self {
             basis: minao,
             union,
         })

@@ -171,7 +171,7 @@ fn config(case: &Value, name: &str) -> Config {
     let scf = config.options_mut::<ScfStep>();
     scf.commutator_tolerance /= TIGHT;
     scf.energy_tolerance /= TIGHT;
-    let hessian = config.options_mut::<fb_steps::HessianResponseStep>();
+    let hessian = config.options_mut::<HessianResponseStep>();
     hessian.tolerance = Some(hessian.tolerance.unwrap_or(1e-10) / TIGHT);
     config
 }
@@ -282,7 +282,10 @@ fn check(name: &str) {
     let scale = rounding / (f64::EPSILON * df["kappa_metric"].as_f64().unwrap());
     let shared = run.plan.bus().shared();
     let aux = shared.aux.as_ref().expect("a fitted run");
-    let (n_ao, n_aux) = (shared.basis.nao_sphe() as f64, aux.nao_sphe() as f64);
+    let (n_ao, n_aux) = (
+        f64::from(shared.basis.nao_sphe()),
+        f64::from(aux.nao_sphe()),
+    );
     let kappa = kappa_m(&metric(aux), aux.nao_sphe() as usize);
     let fit = f64::EPSILON * kappa * scale;
     let e = run.plan.output(Cubic::<Scf>(PhantomData)).total().to_vec();
@@ -393,10 +396,10 @@ fn dimer_cubic(t: Option<f64>) -> (Vec<f64>, f64, f64) {
     let mut config = common::reference_config(&stretched_dimer(), "dimer_");
     config.set_table("cubic", "").unwrap();
     // What a parsed `[cubic]` sets, set after the parse.
-    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
-    *config.options_mut::<fb_steps::Hessian<fb_steps::Scf>>() = HessianTable::default();
+    *config.options_mut::<fb_steps::Gradient<Scf>>() = GradientTable::default();
+    *config.options_mut::<Hessian<Scf>>() = HessianTable::default();
     config.options_mut::<HessianResponseStep>().tolerance = Some(common::TIGHT_CPHF);
-    *config.options_mut::<fb_steps::Cubic<fb_steps::Scf>>() = CubicTable::default();
+    *config.options_mut::<Cubic<Scf>>() = CubicTable::default();
     if let Some(t) = t {
         config.options_mut::<EriStep>().schwarz_threshold = t;
     }

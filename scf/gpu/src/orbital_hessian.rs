@@ -302,7 +302,7 @@ impl HessianSpans {
         host: bool,
     ) -> Self {
         let vo = (n - o) * o;
-        HessianSpans {
+        Self {
             dims: (n, o),
             diagonal: dev.span(2 * vo),
             left: dev.span(n * o * w),

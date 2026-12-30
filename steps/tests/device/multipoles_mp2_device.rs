@@ -69,7 +69,7 @@ fn config(origin: [f64; 3], name: &str) -> Config {
     let mut config = common::loaded(CASE, "[mp2]\n");
     // Every electron correlated, as the reference's case.
     config.options_mut::<Mp2Step>().frozen_core = Some(0);
-    if !config.written::<fb_steps::Mp2Step>() {
+    if !config.written::<Mp2Step>() {
         config.set_table("mp2", "").unwrap();
     }
     config.set_table("gradient", "").unwrap();

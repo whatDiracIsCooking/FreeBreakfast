@@ -184,11 +184,11 @@ struct Scratch {
 
 impl Scratch {
     /// Scratch for shells up to momentum `l_max`.
-    fn new(l_max: usize) -> Scratch {
+    fn new(l_max: usize) -> Self {
         let nsph = 2 * l_max + 1;
         let d = 2 * l_max + 1;
         let side = l_max + 1;
-        Scratch {
+        Self {
             near: NearScratch {
                 table: HermiteCoulomb::new(2 * l_max),
                 top: vec![0.0; d * d],

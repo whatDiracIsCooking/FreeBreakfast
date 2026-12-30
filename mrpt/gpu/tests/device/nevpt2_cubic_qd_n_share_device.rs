@@ -328,7 +328,8 @@ fn qd_n_share_packs_the_products_rows() {
         k * (m2 + counts.aux * m2),
         k * (2 * m2 + counts.aux * m2 + ny),
     );
-    let space = |p: usize| (p >= counts.core) as usize + (p >= counts.core + counts.act) as usize;
+    let space =
+        |p: usize| usize::from(p >= counts.core) + usize::from(p >= counts.core + counts.act);
     let root = |r: usize| &roots[r * n_det..(r + 1) * n_det];
     for x in 0..k {
         let a = |e: usize| values[a_at + x * m2 + e];
@@ -396,12 +397,11 @@ fn qd_n_share_is_the_harnesss_n_part_sc_and_pc() {
         let (mut worst, mut worst_oo, mut checked) = (0.0_f64, 0.0_f64, 0);
         for x in 0..n3 {
             for i in 0..n_param {
-                let got = match i < per {
-                    true => share.rows[x * per + i],
-                    false => {
-                        let (pp, qq) = oo[i - per];
-                        share.koo[x * m * m + pp + m * qq]
-                    }
+                let got = if i < per {
+                    share.rows[x * per + i]
+                } else {
+                    let (pp, qq) = oo[i - per];
+                    share.koo[x * m * m + pp + m * qq]
                 };
                 let (want, bar) = (shares.value[0][i * n3 + x], shares.bar[0][i * n3 + x]);
                 let allowance = 2.0 * bar;
@@ -498,12 +498,11 @@ fn qd_rho_share_is_the_harnesss_rho_part_sc_and_pc() {
         let (mut worst, mut worst_oo, mut checked) = (0.0_f64, 0.0_f64, 0);
         for x in 0..n3 {
             for i in 0..n_param {
-                let got = match i < per {
-                    true => share.rows[x * per + i],
-                    false => {
-                        let (pp, qq) = oo[i - per];
-                        share.koo[x * m * m + pp + m * qq]
-                    }
+                let got = if i < per {
+                    share.rows[x * per + i]
+                } else {
+                    let (pp, qq) = oo[i - per];
+                    share.koo[x * m * m + pp + m * qq]
                 };
                 let (want, bar) = (
                     shares.value[rho_part][i * n3 + x],

@@ -192,7 +192,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
         )?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         Ok(ProbeOutput {
             cas,
             moved: Moved::new(s, budget)?,

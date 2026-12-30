@@ -256,9 +256,9 @@ impl Scratch {
     }
 
     /// The scratch of shells through `l` and a run of `atoms` atoms.
-    pub(crate) fn new(l: usize, atoms: usize) -> Scratch {
+    pub(crate) fn new(l: usize, atoms: usize) -> Self {
         let ncart = (l + 1) * (l + 2) / 2;
-        Scratch {
+        Self {
             e: vec![0.0; 3 * (l + 2) * (l + 2) * (2 * l + 3)],
             table: HermiteCoulomb::new(2 * l + 1),
             blocks: vec![0.0; (6 + 3 * atoms) * ncart * ncart],

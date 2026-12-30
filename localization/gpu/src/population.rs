@@ -134,7 +134,7 @@ impl DBlock {
         (atom, z): (usize, i32),
         (alpha, beta): ([f64; 5], [f64; 5]),
         threshold: f64,
-    ) -> DBlock {
+    ) -> Self {
         let count = |w: &[f64; 5]| w.iter().filter(|&&v| v > threshold).count();
         let (alpha_count, beta_count) = (count(&alpha), count(&beta));
         let d_count = alpha_count + beta_count;
@@ -144,7 +144,7 @@ impl DBlock {
             reason = "a count among two spins' five eigenvalues"
         )]
         let oxidation_state = z - 18 - d_count as i32;
-        DBlock {
+        Self {
             atom,
             alpha_occupations: alpha,
             beta_occupations: beta,

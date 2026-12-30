@@ -31,8 +31,8 @@ pub(crate) struct Lambda {
 impl Lambda {
     /// A seed's Λ over `m` orbitals and `q` aux functions, declared on
     /// `budget`; its device rows are [`place`]'s.
-    pub(super) fn budget(budget: &Budget<'_>, (q, m): (usize, usize)) -> Lambda {
-        Lambda {
+    pub(super) fn budget(budget: &Budget<'_>, (q, m): (usize, usize)) -> Self {
+        Self {
             host: budget.heap_resident(q * m * m, Resident::Direct),
             device: [None, None],
             row: q * m,

@@ -351,19 +351,18 @@ impl Step<Run> for Jk {
             let result = eri.build_jk(&s.dims, &s.basis, held, (&d[..], fp32), &mut sums);
             let count = sums.len();
             drop(sums);
-            let read = match result {
-                Err(e) => Err(e),
-                Ok(()) => {
-                    let stream = held.gpu(GPU0).stream();
-                    let mut got = Vec::new();
-                    for (m, h) in into.iter().zip(back.iter_mut()).take(count) {
-                        let pinned = h.take().expect("the read-back's pinned end is home");
-                        let pinned = stream.download(pinned, m)?.sync()?;
-                        got.push(pinned.to_vec());
-                        *h = Some(pinned);
-                    }
-                    Ok(got)
+            let read = if let Err(e) = result {
+                Err(e)
+            } else {
+                let stream = held.gpu(GPU0).stream();
+                let mut got = Vec::new();
+                for (m, h) in into.iter().zip(back.iter_mut()).take(count) {
+                    let pinned = h.take().expect("the read-back's pinned end is home");
+                    let pinned = stream.download(pinned, m)?.sync()?;
+                    got.push(pinned.to_vec());
+                    *h = Some(pinned);
                 }
+                Ok(got)
             };
             if fp32 {
                 found32.push((*what, read));

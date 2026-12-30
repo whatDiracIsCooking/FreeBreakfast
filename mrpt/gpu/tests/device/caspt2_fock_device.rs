@@ -63,7 +63,7 @@ struct Case {
 }
 
 impl Case {
-    fn read(name: &str) -> Case {
+    fn read(name: &str) -> Self {
         let manifest = manifest();
         let c = &manifest["cases"][name];
         let size = |key: &str| c[key].as_u64().expect(key) as usize;
@@ -83,7 +83,7 @@ impl Case {
             .collect();
         // B's npy is (Q, p, q) in Fortran order: Q + n_aux (p + n q), which
         // for a symmetric B_Q is `[p][q][Q]`.
-        Case {
+        Self {
             space,
             h: npy(&inputs, "h1"),
             b: npy(&inputs, "b"),

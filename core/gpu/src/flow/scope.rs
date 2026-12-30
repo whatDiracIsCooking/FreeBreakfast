@@ -238,7 +238,7 @@ impl Scope {
     /// What [`scope!`](crate::scope) expands to; call that instead, which
     /// spells the level and makes the range's name.
     #[doc(hidden)]
-    pub fn new(level: Level, name: &'static str, range: &'static CStr) -> Scope {
+    pub fn new(level: Level, name: &'static str, range: &'static CStr) -> Self {
         let range = Range::push(range);
         let record = CONTEXT.with(|c| {
             let mut c = c.borrow_mut();
@@ -271,7 +271,7 @@ impl Scope {
                 sync: context.sync,
             })
         });
-        Scope {
+        Self {
             name,
             record,
             waits: sync_meter(),

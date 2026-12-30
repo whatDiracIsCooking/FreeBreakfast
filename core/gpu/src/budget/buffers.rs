@@ -64,8 +64,8 @@ impl<T> DeviceBuf<T> {
 
 impl<T: Plain> DeviceBuf<T> {
     /// `raw`'s first `len` elements, or an empty buffer.
-    pub(crate) fn new(raw: Option<RawBuf>, len: usize) -> DeviceBuf<T> {
-        DeviceBuf {
+    pub(crate) fn new(raw: Option<RawBuf>, len: usize) -> Self {
+        Self {
             raw: raw.map(Tenancy::new),
             len,
             offset: 0,
@@ -236,8 +236,8 @@ pub struct PinnedBuf<T> {
 
 impl<T: Plain> PinnedBuf<T> {
     /// `raw`'s first `len` elements, or an empty buffer.
-    pub(crate) fn new(raw: Option<RawBuf>, len: usize) -> PinnedBuf<T> {
-        PinnedBuf {
+    pub(crate) fn new(raw: Option<RawBuf>, len: usize) -> Self {
+        Self {
             raw: raw.map(Tenancy::new),
             len,
             of: PhantomData,
@@ -470,10 +470,10 @@ pub struct Claim {
 
 impl Claim {
     /// An unfilled claim, and the ledger's reference to fill it by.
-    pub(crate) fn new() -> (Claim, Weak<OnceLock<Grant>>) {
+    pub(crate) fn new() -> (Self, Weak<OnceLock<Grant>>) {
         let grant = Arc::new(OnceLock::new());
         let weak = Arc::downgrade(&grant);
-        (Claim { grant }, weak)
+        (Self { grant }, weak)
     }
 
     /// The leading units finish granted: none before it.
@@ -509,11 +509,11 @@ pub struct HeapResident<T> {
 
 impl<T> HeapResident<T> {
     /// An unfilled buffer, and the ledger's reference to fill it by.
-    pub(crate) fn new() -> (HeapResident<T>, Weak<OnceLock<Filled<T>>>) {
+    pub(crate) fn new() -> (Self, Weak<OnceLock<Filled<T>>>) {
         let made = Arc::new(OnceLock::new());
         let weak = Arc::downgrade(&made);
         let empty = HeapBuf(Box::default());
-        (HeapResident { made, empty }, weak)
+        (Self { made, empty }, weak)
     }
 
     /// The resident rows' element ranges, sorted and apart, the first of

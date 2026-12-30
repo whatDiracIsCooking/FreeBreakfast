@@ -151,7 +151,7 @@ fn a_reference_without_its_generator_or_guard_fails() {
     let json = r#"{"provenance": {"command": "FB_WRITE_FD_REFERENCES=1 cargo test --test t -- --exact gen", "revision": "abc", "card": "X"}}"#;
     let good = "fn check() { let r = fd::read(TEST); }\n\
                 fn gen() { if !fd::writing() { return; } fd::write(); }\n";
-    assert!(problems("r", json, Some(good)).is_empty());
+    assert_eq!(problems("r", json, Some(good)), [] as [String; 0]);
 
     let no_card = json.replace(r#""card": "X""#, r#""card": """#);
     assert!(problems("r", &no_card, Some(good))[0].contains("no provenance card"));
@@ -167,7 +167,7 @@ fn a_reference_without_its_generator_or_guard_fails() {
 
     // A binary that is a directory: the case's module is its former file.
     let folded = json.replace("--test t -- --exact gen", "--test d -- --exact m::gen");
-    assert!(problems("r", &folded, Some(good)).is_empty());
+    assert_eq!(problems("r", &folded, Some(good)), [] as [String; 0]);
     assert!(problems("r", &folded, None)[0].contains("has no tests/d/m.rs"));
 }
 
@@ -441,7 +441,7 @@ fn every_carried_reference_names_its_generator() {
 #[test]
 fn a_carried_reference_without_its_generator_fails() {
     let root = workspace_root();
-    assert!(carried_problems(&root, CARRIED).is_empty());
+    assert_eq!(carried_problems(&root, CARRIED), [] as [String; 0]);
     let mut missing = CARRIED.to_vec();
     missing[0].0 = "mrpt/gpu/tests/data/nevpt2_gradient/absent.json";
     let problems = carried_problems(&root, &missing);
@@ -783,7 +783,7 @@ fn stencils(code: &str) -> Vec<(usize, &str)> {
             let closed = rest[step..].starts_with(')') && !rest[step + 1..].starts_with('.');
             let dividend = code[..at].trim_end().ends_with(')');
             if named && closed && dividend {
-                out.push((at, &code[at..at + stencil.len() + step + 1]));
+                out.push((at, &code[at..=(at + stencil.len() + step)]));
             }
         }
     }
@@ -835,17 +835,23 @@ fn no_test_takes_a_difference_outside_its_generator() {
 #[test]
 fn a_difference_outside_its_generator_fails() {
     let generator = "fn writes_the_difference_references() { let d = (a - b) / (2.0 * H); }\n";
-    assert!(differences_outside("t.rs", generator).is_empty());
+    assert_eq!(differences_outside("t.rs", generator), [] as [String; 0]);
     let exempt = "fn the_repulsion_hessian_is_its_gradients_central_difference() \
                   { let d = (8.0 * a - b) / (12.0 * H); }\n";
-    assert!(differences_outside("basis/src/molecule/tests.rs", exempt).is_empty());
+    assert_eq!(
+        differences_outside("basis/src/molecule/tests.rs", exempt),
+        [] as [String; 0]
+    );
     assert_eq!(differences_outside("t.rs", exempt).len(), 1);
     let check = "fn check() { let d = (a - b) / (2.0 * STEP); }\n";
     assert!(differences_outside("t.rs", check)[0].contains("t.rs:1: `/ (2.0 * STEP)`"));
     // A step named anything: GDM's `t`, caught outside its exemption.
     let gdm = "fn the_gradient_is_the_energys_derivative_along_a_rotation() \
                { let d = |t: f64| (at(t).0 - at(-t).0) / (2.0 * t); }\n";
-    assert!(differences_outside("orbital_opt/gpu/src/gdm.rs", gdm).is_empty());
+    assert_eq!(
+        differences_outside("orbital_opt/gpu/src/gdm.rs", gdm),
+        [] as [String; 0]
+    );
     assert!(differences_outside("t.rs", gdm)[0].contains("t.rs:1: `/ (2.0 * t)`"));
     let near_far = "fn check() { let d = (8.0 * a - b)\n    / (12.0 * step_size); }\n";
     assert!(differences_outside("t.rs", near_far)[0].contains("t.rs:2: `/ (12.0 * step_size)`"));
@@ -853,7 +859,7 @@ fn a_difference_outside_its_generator_fails() {
     // a divisor that is no one name.
     let others = "fn f() { let a = x / (2.0 * p); let b = (u * v) / (2.0 * p).powi(l); \
                   let c = (u - v) / (2.0 * (r - s)); }\n";
-    assert!(differences_outside("t.rs", others).is_empty());
+    assert_eq!(differences_outside("t.rs", others), [] as [String; 0]);
 }
 
 /// The one file that runs a vendor's tool, and names no card with it: the
@@ -897,6 +903,6 @@ fn a_card_named_by_a_vendor_tool_fails() {
     let tool = format!("let out = Command::new(\"{}-smi\").output();\n", "rocm");
     assert_eq!(vendor_tools("t.rs", &format!("\n{tool}")), ["t.rs:2"]);
     let runtime = "\"card\": fb_core_gpu::device::name(0).unwrap(),\n";
-    assert!(vendor_tools("t.rs", runtime).is_empty());
-    assert!(vendor_tools(PROCESS_READING, &tool).is_empty());
+    assert_eq!(vendor_tools("t.rs", runtime), [] as [String; 0]);
+    assert_eq!(vendor_tools(PROCESS_READING, &tool), [] as [String; 0]);
 }

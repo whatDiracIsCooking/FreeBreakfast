@@ -257,7 +257,7 @@ fn highest(basis: &BasisSet) -> Vec<i32> {
             let first = basis.atom_shell_offset(atom) as usize;
             basis.shells()[first..first + basis.atom_shell_count(atom) as usize]
                 .iter()
-                .map(|s| s.angular_momentum())
+                .map(fb_basis::Shell::angular_momentum)
                 .max()
                 .unwrap_or(0)
         })

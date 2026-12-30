@@ -92,8 +92,8 @@ impl GradientHook for Mp2 {
                 MainBus,
                 Reads = (
                     ScfStep,
-                    OneElectronGradient<Mp2>,
-                    DfGradient<Mp2>,
+                    OneElectronGradient<Self>,
+                    DfGradient<Self>,
                     Option<HessianShellStep>,
                     Option<Mp2ResponseStep>,
                     Option<CcsdLambdaStep>,
@@ -116,8 +116,8 @@ impl GradientHook for Ccsd {
                 MainBus,
                 Reads = (
                     ScfStep,
-                    OneElectronGradient<Ccsd>,
-                    DfGradient<Ccsd>,
+                    OneElectronGradient<Self>,
+                    DfGradient<Self>,
                     Option<HessianShellStep>,
                     Option<Mp2ResponseStep>,
                     Option<CcsdLambdaStep>,

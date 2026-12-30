@@ -40,8 +40,8 @@ impl BasisSet {
     /// The basis over `shells`, whose order fixes the AO layout, with no
     /// per-atom shell map ([`BasisSet::natoms`] is 0) and no name.
     #[track_caller]
-    pub fn new(shells: Vec<Shell>) -> BasisSet {
-        BasisSet::build(shells, Vec::new(), String::new())
+    pub fn new(shells: Vec<Shell>) -> Self {
+        Self::build(shells, Vec::new(), String::new())
     }
 
     /// The basis over `shells`, grouped by atom: atom `a` owns shells
@@ -56,7 +56,7 @@ impl BasisSet {
         shells: Vec<Shell>,
         atom_shell_offsets: Vec<u32>,
         name: impl Into<String>,
-    ) -> BasisSet {
+    ) -> Self {
         let valid = atom_shell_offsets.first() == Some(&0)
             && atom_shell_offsets.last().map(|&n| n as usize) == Some(shells.len())
             && atom_shell_offsets.is_sorted()
@@ -66,13 +66,13 @@ impl BasisSet {
                 "BasisSet: atom shell offsets do not partition the shells",
             )));
         }
-        BasisSet::build(shells, atom_shell_offsets, name.into())
+        Self::build(shells, atom_shell_offsets, name.into())
     }
 
     /// Lays out both AO layouts over `shells`, aborting past `i32::MAX`
     /// Cartesian AOs.
     #[track_caller]
-    fn build(shells: Vec<Shell>, atom_shell_offsets: Vec<u32>, name: String) -> BasisSet {
+    fn build(shells: Vec<Shell>, atom_shell_offsets: Vec<u32>, name: String) -> Self {
         let mut ao_offsets_cart = Vec::with_capacity(shells.len() + 1);
         let mut ao_offsets_sphe = Vec::with_capacity(shells.len() + 1);
         let (mut offset, mut spherical_offset) = (0u32, 0u32);
@@ -92,7 +92,7 @@ impl BasisSet {
         }
         ao_offsets_cart.push(offset);
         ao_offsets_sphe.push(spherical_offset);
-        BasisSet {
+        Self {
             shells,
             ao_offsets_cart,
             ao_offsets_sphe,

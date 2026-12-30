@@ -79,7 +79,7 @@ pub enum Nevpt2ResponseStart {
 
 impl Default for Nevpt2ResponseTable {
     fn default() -> Self {
-        Nevpt2ResponseTable {
+        Self {
             load: false,
             write: None,
             write_lambda: true,

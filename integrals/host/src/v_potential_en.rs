@@ -205,13 +205,13 @@ struct Scratch {
 
 impl Scratch {
     /// Scratch for shells up to momentum `l_max`.
-    fn new(l_max: usize) -> Scratch {
+    fn new(l_max: usize) -> Self {
         let d = 2 * l_max + 1;
         let side = l_max + 1;
         let ncart = triangle_len(side);
         let nsph = 2 * l_max + 1;
         let axis = || vec![0.0; side * side * d];
-        Scratch {
+        Self {
             e: [axis(), axis(), axis()],
             table: HermiteCoulomb::new(2 * l_max),
             pairs: Vec::new(),

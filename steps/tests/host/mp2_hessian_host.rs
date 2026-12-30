@@ -96,7 +96,7 @@ fn waters_chain_is_planned_and_budgeted() {
     ] {
         assert!(!config.writes(step), "{step} writes by default");
     }
-    let set = config.options::<fb_steps::HessianResponseStep>().tolerance;
+    let set = config.options::<HessianResponseStep>().tolerance;
     let plan = dry(config).expect("water's plan budgets");
     let request = plan.request(HessianResponseStep);
     assert!(request.stacks && !request.first_order, "{request:?}");
@@ -162,9 +162,10 @@ fn a_hessian_requests_df_gradients_cross_sides() {
 fn the_density_phase_gives_the_energy(plan: &Plan<MainBus>) {
     let edges = plan.edges();
     let reads = |step: &str| {
-        let mut reads = (edges.iter().find(|(name, _)| *name == step))
-            .map(|(_, reads)| reads.clone())
-            .unwrap_or_else(|| panic!("{step} is planned: {edges:?}"));
+        let mut reads = (edges.iter().find(|(name, _)| *name == step)).map_or_else(
+            || panic!("{step} is planned: {edges:?}"),
+            |(_, reads)| reads.clone(),
+        );
         reads.sort_unstable();
         reads
     };
@@ -192,12 +193,12 @@ fn a_set_tolerance_is_kept() {
         );
         let config = config(&spelled).unwrap();
         let want: f64 = tolerance.parse().unwrap();
-        let set = config.options::<fb_steps::HessianResponseStep>().tolerance;
+        let set = config.options::<HessianResponseStep>().tolerance;
         let request = dry(config).unwrap().request(HessianResponseStep);
         assert_eq!(request.tolerance(set), want);
     }
     let spelled = config(&text("h2o.xyz", "", "", "[hessian]\nterms = true\n")).unwrap();
-    let set = spelled.options::<fb_steps::HessianResponseStep>().tolerance;
+    let set = spelled.options::<HessianResponseStep>().tolerance;
     let request = dry(spelled).unwrap().request(HessianResponseStep);
     assert_eq!(request.tolerance(set), 1e-10);
 }

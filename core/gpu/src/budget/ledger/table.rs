@@ -157,7 +157,7 @@ impl Ledger {
                         let mut on = (units.iter().filter(on_memory)).filter(|u| u.gpu == gpu);
                         match on.next() {
                             Some(first) => {
-                                bytes(first.bytes() + on.map(|u| u.bytes()).sum::<u64>())
+                                bytes(first.bytes() + on.map(UnitClaim::bytes).sum::<u64>())
                             }
                             None => "-".to_owned(),
                         }

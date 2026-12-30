@@ -95,7 +95,7 @@ impl Pass {
         budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
         (roots, k): (usize, usize),
-    ) -> Result<Pass> {
+    ) -> Result<Self> {
         assert_eq!(
             (device.bytes(), pinned.bytes()),
             (0, 0),
@@ -127,7 +127,7 @@ impl Pass {
             .into_iter()
             .max()
             .unwrap_or(1);
-        Ok(Pass {
+        Ok(Self {
             spans: Some(spans),
             integrals: [a * a, a.pow(4), m * m * a * a, m * m * a * a].map(dev),
             matrices: [m * m, m * m, m * m, count].map(dev),
@@ -414,61 +414,58 @@ impl Pass {
             })
             .collect();
         let big = q * m * m;
-        match together {
-            Some((store, partner)) => {
-                let on = partner.as_ref().map_or(0, DeviceSlice::len);
-                tenants.with_adjoints(
+        if let Some((store, partner)) = together {
+            let on = partner.as_ref().map_or(0, DeviceSlice::len);
+            tenants.with_adjoints(
+                manager,
+                at,
+                held,
+                (p.c, m),
+                (nc, a),
+                solution,
+                &theirs,
+                fock,
+                (
+                    (store, &mut self.store[..k * (big - on)]),
+                    (partner, &mut self.partner[..big - on]),
+                ),
+                (
+                    &mut part_mut(&mut self.d, 0, k * n2),
+                    &mut part_mut(&mut self.w, 0, k * n2),
+                ),
+                GradientInto {
+                    three_center: &mut three_center,
+                    w: &mut w_pq,
+                    exchange: None,
+                },
+            )?;
+        } else {
+            let each = (theirs.iter().enumerate())
+                .zip(three_center.chunks_exact_mut(terms))
+                .zip(w_pq.chunks_exact_mut(q * q));
+            for (((j, (functional, z, extra)), three_center), w_pq) in each {
+                tenants.with_adjoint(
                     manager,
                     at,
                     held,
                     (p.c, m),
                     (nc, a),
                     solution,
-                    &theirs,
+                    *functional,
+                    *z,
                     fock,
+                    extra,
+                    (&mut self.store[..big], &mut self.partner[..]),
                     (
-                        (store, &mut self.store[..k * (big - on)]),
-                        (partner, &mut self.partner[..big - on]),
-                    ),
-                    (
-                        &mut part_mut(&mut self.d, 0, k * n2),
-                        &mut part_mut(&mut self.w, 0, k * n2),
+                        &mut part_mut(&mut self.d, j * n2, n2),
+                        &mut part_mut(&mut self.w, j * n2, n2),
                     ),
                     GradientInto {
-                        three_center: &mut three_center,
-                        w: &mut w_pq,
+                        three_center,
+                        w: w_pq,
                         exchange: None,
                     },
                 )?;
-            }
-            None => {
-                let each = (theirs.iter().enumerate())
-                    .zip(three_center.chunks_exact_mut(terms))
-                    .zip(w_pq.chunks_exact_mut(q * q));
-                for (((j, (functional, z, extra)), three_center), w_pq) in each {
-                    tenants.with_adjoint(
-                        manager,
-                        at,
-                        held,
-                        (p.c, m),
-                        (nc, a),
-                        solution,
-                        *functional,
-                        *z,
-                        fock,
-                        extra,
-                        (&mut self.store[..big], &mut self.partner[..]),
-                        (
-                            &mut part_mut(&mut self.d, j * n2, n2),
-                            &mut part_mut(&mut self.w, j * n2, n2),
-                        ),
-                        GradientInto {
-                            three_center,
-                            w: w_pq,
-                            exchange: None,
-                        },
-                    )?;
-                }
             }
         }
         let d = download(held, &mut self.staging, &self.d, k * n2)?;

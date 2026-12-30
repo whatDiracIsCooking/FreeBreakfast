@@ -328,7 +328,7 @@ impl Entry for Nevpt2CubicResponseStep {
                 RECORD,
                 |out: &Nevpt2CubicResponseOutput, _| json!(out.report),
                 |out: &mut Nevpt2CubicResponseOutput, _, record| {
-                    out.report = read_back::<Nevpt2CubicResponseStep, _>(RECORD, record)?;
+                    out.report = read_back::<Self, _>(RECORD, record)?;
                     Ok(())
                 },
             ),

@@ -150,7 +150,7 @@ pub(crate) struct Set {
 
 impl Set {
     /// R(h) and the bars of the first differences, then of the second.
-    fn richardson(&self) -> std::result::Result<[Richardson; 2], String> {
+    fn richardson(&self) -> Result<[Richardson; 2], String> {
         Ok([
             couplings::richardson(&self.couplings.first, (self.h.0, 1), &self.sigma.0)
                 .map_err(|e| format!("h^A's {e}"))?,
@@ -263,7 +263,7 @@ pub(crate) fn the_ladders_hold_and_the_guard_fails_on_a_changed_point_over(
         .collect();
     assert_eq!(manifest.moved(&recorded, over.bars), Ok(0.0));
     let command = nevpt2_cubic::command(&set);
-    let mut changed = recorded.clone();
+    let mut changed = recorded;
     changed.get_mut("energies").unwrap()[0] += 2e-9;
     let e = manifest.moved(&changed, over.bars).unwrap_err();
     assert!(
@@ -274,7 +274,7 @@ pub(crate) fn the_ladders_hold_and_the_guard_fails_on_a_changed_point_over(
         .find(|k| k.ends_with(&format!("nevpt2_cubic_point/{prefix}point.json")))
         .expect("point.json is an input")
         .clone();
-    let mut doc = manifest.doc.clone();
+    let mut doc = manifest.doc;
     doc["inputs"][&point] = json!("0".repeat(64));
     let e = Manifest { set, doc }.stale().unwrap_err();
     assert!(

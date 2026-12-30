@@ -176,11 +176,11 @@ impl Spans {
         dims: &EriDims,
         n_atom: usize,
         (n_mo, n_core, n_act): (usize, usize, usize),
-    ) -> Spans {
+    ) -> Self {
         let (n, m, q, n3) = (dims.n_ao, n_mo, dims.n_aux, 3 * n_atom);
         let o = n_core + n_act;
         let (oo, o4) = (o * o, o.pow(4));
-        Spans {
+        Self {
             shape: Shape {
                 n,
                 m,
@@ -221,7 +221,7 @@ impl Spans {
     /// `pinned`, the layouts [`Spans::new`] was given (the module's "What
     /// it holds"). [`Tenants::build`] is the same in either.
     #[must_use]
-    pub fn with_rotation(mut self, (device, pinned): (&mut Layout, &mut Layout)) -> Spans {
+    pub fn with_rotation(mut self, (device, pinned): (&mut Layout, &mut Layout)) -> Self {
         let Shape { n, m, q, atoms, .. } = self.shape;
         let (mm, n3) = (m * m, 3 * atoms);
         self.rotation = Some(RotationSpans {

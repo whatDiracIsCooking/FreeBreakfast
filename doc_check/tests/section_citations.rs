@@ -267,7 +267,7 @@ fn scan(path: &Path, text: &str, root: &Path) -> Vec<Citation> {
                 p += 1;
                 continue;
             };
-            let after = next(end).map(|q| &text[q..]).unwrap_or("");
+            let after = next(end).map_or("", |q| &text[q..]);
             let word = after.split(|c: char| !c.is_alphanumeric()).next();
             if matches!(word, Some("below" | "above")) {
                 out.push(Citation {
@@ -415,13 +415,13 @@ fn a_short_name_is_the_exact_text_before_the_colon() {
             ("docs/b.md", b),
         ])
     };
-    assert!(cite("Selection").is_empty());
-    assert!(cite("Selection: the graph").is_empty());
+    assert_eq!(cite("Selection"), [] as [String; 0]);
+    assert_eq!(cite("Selection: the graph"), [] as [String; 0]);
     assert_eq!(cite("Select").len(), 1, "a prefix is not a short name");
     let f = cite("Memory");
     assert_eq!(f.len(), 1);
     assert!(f[0].contains("ambiguous"), "{f:?}");
-    assert!(cite("Memory: two").is_empty());
+    assert_eq!(cite("Memory: two"), [] as [String; 0]);
 }
 
 #[test]
@@ -434,9 +434,9 @@ fn each_name_resolves_against_the_nearest_file_before_it() {
         ])
     };
     let ok = "([`b.md`](b.md), \"In b\", [`c.md`](c.md), \"In c\")\n";
-    assert!(files(ok).is_empty());
+    assert_eq!(files(ok), [] as [String; 0]);
     let both = "([`b.md`](b.md), [`c.md`](c.md), \"In c\")\n";
-    assert!(files(both).is_empty());
+    assert_eq!(files(both), [] as [String; 0]);
     let swapped = "([`b.md`](b.md), \"In c\", [`c.md`](c.md), \"In b\")\n";
     let f = files(swapped);
     assert_eq!(f.len(), 2, "{f:?}");
@@ -468,7 +468,10 @@ fn fences_and_inline_code_are_examples() {
              ```\n([`b.md`](b.md), \"Nope\")\n```\n\n\
              ([`b.md`](b.md), \"Real\")\n";
     let b = "```\n# not a heading\n```\n\n## Real\n";
-    assert!(check_fake(&[("docs/a.md", a), ("docs/b.md", b)]).is_empty());
+    assert_eq!(
+        check_fake(&[("docs/a.md", a), ("docs/b.md", b)]),
+        [] as [String; 0]
+    );
     let c = "([`b.md`](b.md), \"not a heading\")\n";
     assert_eq!(check_fake(&[("docs/a.md", c), ("docs/b.md", b)]).len(), 1);
 }

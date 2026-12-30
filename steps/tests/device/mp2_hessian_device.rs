@@ -388,9 +388,7 @@ fn the_three_parts_sum_to_the_total() {
     }
     let _card = common::hold_the_card();
     let mut config = loaded("h2o_skew_ccpvdz", 1);
-    config
-        .options_mut::<fb_steps::Hessian<fb_steps::Scf>>()
-        .terms = true;
+    config.options_mut::<Hessian<fb_steps::Scf>>().terms = true;
     let plan = common::planned_and_run(config);
     let h = plan.output(Hessian::<Mp2>(PhantomData));
     let names: Vec<&str> = h.terms().map(|(name, _)| name).collect();
@@ -596,7 +594,7 @@ fn the_default_triangle_gives_the_mo_store_s_hessian() {
     let held = |plan: &Plan<MainBus>| {
         let config = &plan.bus().shared().config;
         config
-            .options::<fb_steps::HessianResponseStep>()
+            .options::<HessianResponseStep>()
             .explicit_orbital_hessian
     };
     assert_eq!(
@@ -607,7 +605,7 @@ fn the_default_triangle_gives_the_mo_store_s_hessian() {
     check("h2o_ccpvdz_fc", &triangle);
     let mut config = loaded("h2o_skew_ccpvdz", 1);
     config
-        .options_mut::<fb_steps::HessianResponseStep>()
+        .options_mut::<HessianResponseStep>()
         .explicit_orbital_hessian = Some(false);
     let store = common::planned_and_run(config);
     assert_eq!(held(&store), Some(false));
@@ -734,7 +732,7 @@ fn waters_loaded_df_hessian_gives_the_same_hessian() {
             "exchange_cross_hessian.npy",
         ],
     );
-    let step = DfHessian::<Mp2>(std::marker::PhantomData);
+    let step = DfHessian::<Mp2>(PhantomData);
     let (a, b) = (ran.plan.output(step), loaded.plan.output(step));
     assert_eq!(
         bits(b.three_center()),

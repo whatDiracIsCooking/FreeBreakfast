@@ -101,7 +101,7 @@ pub(crate) struct ProbeOutput {
 pub(super) struct Probe;
 
 // A test's probe on the bus, no step of the registry's: no `Entry`.
-impl Step<crate::bus::MainBus> for Probe {
+impl Step<MainBus> for Probe {
     const NAME: &'static str = "kept tangents probe";
     type Output = ProbeOutput;
     type Reads = (
@@ -212,42 +212,39 @@ impl Step<crate::bus::MainBus> for Probe {
         let mut own = dev(t.scratch);
         let mut end = Some(scratch.pinned(GPU0, t.h_end));
         let gpu = held.gpu(GPU0);
-        match out.pc {
-            Some(pc) => {
-                let mut info = scratch.device(GPU0, t.info);
-                let mut host_info = Some(scratch.pinned(GPU0, t.h_info));
-                drop(pc_hessian_product(
-                    gpu,
-                    &f,
-                    point_mo,
-                    (&mut sigma, strings),
-                    vector,
-                    part(&zc, 0, m2),
-                    (BATCH, pc.floor, pc.lwork),
-                    directions,
-                    &mut part_mut(&mut products, 0, len),
-                    (&mut end, &mut host_info, &mut out.work[..], &out.pool),
-                    &mut own,
-                    &mut info,
-                )?);
-            }
-            None => {
-                let none = part(&h_mo, 0, 0);
-                drop(sc_hessian_product(
-                    gpu,
-                    &f,
-                    point_mo,
-                    (&mut sigma, strings),
-                    vector,
-                    part(&zc, 0, m2),
-                    BATCH,
-                    directions,
-                    (none, none, none),
-                    (&mut part_mut(&mut products, 0, len), false),
-                    (&mut end, &mut out.work[..]),
-                    &mut own,
-                )?);
-            }
+        if let Some(pc) = out.pc {
+            let mut info = scratch.device(GPU0, t.info);
+            let mut host_info = Some(scratch.pinned(GPU0, t.h_info));
+            drop(pc_hessian_product(
+                gpu,
+                &f,
+                point_mo,
+                (&mut sigma, strings),
+                vector,
+                part(&zc, 0, m2),
+                (BATCH, pc.floor, pc.lwork),
+                directions,
+                &mut part_mut(&mut products, 0, len),
+                (&mut end, &mut host_info, &mut out.work[..], &out.pool),
+                &mut own,
+                &mut info,
+            )?);
+        } else {
+            let none = part(&h_mo, 0, 0);
+            drop(sc_hessian_product(
+                gpu,
+                &f,
+                point_mo,
+                (&mut sigma, strings),
+                vector,
+                part(&zc, 0, m2),
+                BATCH,
+                directions,
+                (none, none, none),
+                (&mut part_mut(&mut products, 0, len), false),
+                (&mut end, &mut out.work[..]),
+                &mut own,
+            )?);
         }
         let got = down(held, io, &products, len)?;
         // Ḣᵀ ḣ̄ + Ḃᵀ Λ̇ + Ċᵀ ẏ, (i, j) at i + k j, the product's fields

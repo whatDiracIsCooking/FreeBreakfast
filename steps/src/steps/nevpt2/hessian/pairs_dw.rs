@@ -189,21 +189,18 @@ impl<'a> Keep<'a> {
                 .ok_or_else(|| missing("casscf_hessian_response's z·H_r·λ^x"))?,
         );
         let len = h.1.len();
-        let ((a, p), (z, h)) = match at {
-            Some(at) => {
-                let w = (self.ev.weights(at))
-                    .ok_or_else(|| missing("nevpt2_eigenvector_response's a and p"))?;
-                let one = |s: &[f64]| {
-                    let pair = s.get(at * len..(at + 1) * len);
-                    pair.map(<[f64]>::to_vec)
-                        .ok_or_else(|| missing("this pair's D_x a_r"))
-                };
-                ((w.a, w.p), (one(z[0])?, one(h.0)?))
-            }
-            None => {
-                let [p, a, _, _] = self.lagrangian.weight_terms();
-                ((a, p), (z[1].to_vec(), h.1.to_vec()))
-            }
+        let ((a, p), (z, h)) = if let Some(at) = at {
+            let w = (self.ev.weights(at))
+                .ok_or_else(|| missing("nevpt2_eigenvector_response's a and p"))?;
+            let one = |s: &[f64]| {
+                let pair = s.get(at * len..(at + 1) * len);
+                pair.map(<[f64]>::to_vec)
+                    .ok_or_else(|| missing("this pair's D_x a_r"))
+            };
+            ((w.a, w.p), (one(z[0])?, one(h.0)?))
+        } else {
+            let [p, a, _, _] = self.lagrangian.weight_terms();
+            ((a, p), (z[1].to_vec(), h.1.to_vec()))
         };
         let d_a: Vec<f64> = z.iter().zip(&h).map(|(g, h)| g + h).collect();
         let Dynamic {
@@ -212,18 +209,17 @@ impl<'a> Keep<'a> {
             state,
         } = &mut *self.kept;
         let (two, k_n) = (state[0].len(), state[2].len());
-        let (into, to_p_dot) = match at {
-            Some(at) => (
+        let (into, to_p_dot) = if let Some(at) = at {
+            (
                 &mut corrections[at * two..(at + 1) * two],
                 &mut p_dot[at * k_n..(at + 1) * k_n],
-            ),
-            None => {
-                let [_, _, to_p_dot, into, to_d_a, own] = state.each_mut();
-                let n_x = to_d_a.len();
-                to_d_a.copy_from_slice(&d_a[..n_x]);
-                copy_or_zero(own, &self.own.p_dot);
-                (&mut into[..], &mut to_p_dot[..])
-            }
+            )
+        } else {
+            let [_, _, to_p_dot, into, to_d_a, own] = state.each_mut();
+            let n_x = to_d_a.len();
+            to_d_a.copy_from_slice(&d_a[..n_x]);
+            copy_or_zero(own, &self.own.p_dot);
+            (&mut into[..], &mut to_p_dot[..])
         };
         copy_or_zero(to_p_dot, &terms.p_dot);
         into.fill(0.0);

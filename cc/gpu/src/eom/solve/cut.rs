@@ -71,7 +71,7 @@ impl Phases {
     /// # Errors
     /// `InvalidConfig` for a limit under [`least`](Phases::least), naming `[ccsd]
     /// mem_per_gpu`, the limit and the least.
-    pub fn new(cut: &Cut, limit: u64) -> Result<Phases> {
+    pub fn new(cut: &Cut, limit: u64) -> Result<Self> {
         let grant = limit.saturating_sub(Self::resident_bytes(cut));
         let grant = usize::try_from(grant).unwrap_or(usize::MAX);
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
@@ -87,7 +87,7 @@ impl Phases {
         };
         let held = grant.checked_sub(Self::held_bytes(cut)).and_then(|rest| {
             let dress = DressPhase::new(q, (f, o, v), rest).ok()?;
-            Some(Phases {
+            Some(Self {
                 dress,
                 ladder: LadderPhase::in_place(2 * q, o, v, rest).ok()?,
                 right: RightPhase::in_place(q, o, v, rest).ok()?,
@@ -99,7 +99,7 @@ impl Phases {
             return Ok(held);
         }
         let phases = DressPhase::new(q, (f, o, v), grant).and_then(|dress| {
-            Ok(Phases {
+            Ok(Self {
                 dress,
                 ladder: LadderPhase::new(2 * q, o, v, grant)?,
                 right: RightPhase::new(q, o, v, grant)?,
@@ -313,7 +313,7 @@ impl Work {
     }
 
     /// The buffers charged on `budget`'s heap at `lens`.
-    pub fn budget(lens: [usize; 12], budget: &Budget<'_>) -> Work {
+    pub fn budget(lens: [usize; 12], budget: &Budget<'_>) -> Self {
         let [
             oo,
             vo,
@@ -328,7 +328,7 @@ impl Work {
             fock_x,
             slices,
         ] = lens.map(|l| budget.heap(l));
-        Work {
+        Self {
             oo,
             vo,
             ov,

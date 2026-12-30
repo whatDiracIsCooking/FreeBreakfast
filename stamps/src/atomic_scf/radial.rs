@@ -314,7 +314,7 @@ mod tests {
             let n = firsts.len();
             for b in 0..n {
                 for a in 0..n {
-                    for m in 0..(2 * l) + 1 {
+                    for m in 0..=(2 * l) {
                         full[(firsts[a] + m) + (nao * (firsts[b] + m))] = densities[l][a + (n * b)];
                     }
                 }
@@ -329,7 +329,7 @@ mod tests {
             for b in 0..n {
                 for a in 0..n {
                     let mut expected = 0.0;
-                    for m in 0..(2 * l) + 1 {
+                    for m in 0..=(2 * l) {
                         let (i, j) = (firsts[a] + m, firsts[b] + m);
                         for (kl, &d) in full.iter().enumerate() {
                             let (k, ll) = (kl % nao, kl / nao);

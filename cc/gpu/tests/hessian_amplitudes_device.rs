@@ -478,8 +478,8 @@ fn two_logical_gpus_match_the_plain_run_and_a_column_past_its_turns_is_named() {
 
 impl Case {
     /// The case again, its inputs copied.
-    fn clone_inputs(&self) -> Case {
-        Case {
+    fn clone_inputs(&self) -> Self {
+        Self {
             cut: self.cut,
             eps: self.eps.clone(),
             store: self.store.clone(),

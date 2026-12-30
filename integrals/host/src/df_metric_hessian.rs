@@ -353,10 +353,10 @@ struct PairScratch {
 
 impl PairScratch {
     /// The scratch of the shells `views` reach.
-    fn new(views: &[SolidHarmonics]) -> PairScratch {
+    fn new(views: &[SolidHarmonics]) -> Self {
         let l = views.len() - 1;
         let (nsph, side) = (views[l].nsph(), 2 * l + 2);
-        PairScratch {
+        Self {
             block: vec![0.0; nsph * nsph],
             sum: vec![0.0; side * side * side],
             table: HermiteCoulomb::new(2 * l + 1),

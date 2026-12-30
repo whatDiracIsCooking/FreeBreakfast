@@ -72,7 +72,7 @@ impl Tables {
         dims: &EriDims,
         (alpha, beta): (&StringSet, &StringSet),
         (n_mo, n_act): (usize, usize),
-    ) -> Result<Tables> {
+    ) -> Result<Self> {
         let sets = (
             device.span(DeviceStringSet::staging_len(alpha)),
             device.span(DeviceStringSet::staging_len(beta)),
@@ -82,7 +82,7 @@ impl Tables {
             SigmaSpans::new(device, alpha, beta)?,
         );
         let work = EriManager::active_space_scratch(device, dims, (n_mo, n_act));
-        Ok(Tables { sets, sigmas, work })
+        Ok(Self { sets, sigmas, work })
     }
 
     /// The tables carved from `lease` on gpu0 for `alpha` and `beta`.

@@ -169,8 +169,8 @@ impl SigmaSpans {
         eq!(alpha.classes().len(), 1) && eq!(beta.classes().len(), 1),
         "a CAS's one-class sets; a restricted space's sigma is SigmaSpans::restricted"
     )]
-    pub fn new(device: &mut Scratch, alpha: &StringSet, beta: &StringSet) -> Result<SigmaSpans> {
-        SigmaSpans::over(device, alpha, beta, None)
+    pub fn new(device: &mut Scratch, alpha: &StringSet, beta: &StringSet) -> Result<Self> {
+        Self::over(device, alpha, beta, None)
     }
 
     /// [`new`](SigmaSpans::new)'s checks and table over a space of
@@ -181,7 +181,7 @@ impl SigmaSpans {
         alpha: &StringSet,
         beta: &StringSet,
         dimensions: Option<[usize; 2]>,
-    ) -> Result<SigmaSpans> {
+    ) -> Result<Self> {
         let n = alpha.n_orbitals();
         if beta.n_orbitals() != n {
             return Err(Error::config(format!(
@@ -200,7 +200,7 @@ impl SigmaSpans {
             )));
         }
         let shape = [alpha, beta].map(|s| (s.count(), s.count() * s.per_string()));
-        Ok(SigmaSpans {
+        Ok(Self {
             table: device.span(table_len(n)),
             n,
             shape,
@@ -246,7 +246,7 @@ impl SigmaSpans {
         alpha: &StringSet,
         beta: &StringSet,
         (space, extended): (&Space, &Space),
-    ) -> Result<SigmaSpans> {
+    ) -> Result<Self> {
         for set in [alpha, beta] {
             if set.classes().len() > MAX_CLASSES {
                 return Err(Error::config(format!(
@@ -258,7 +258,7 @@ impl SigmaSpans {
         let cas = alpha.classes().len() == 1 && beta.classes().len() == 1;
         let dimensions = (!(cas && space.blocks().len() == 1))
             .then(|| [space.dimension(), extended.dimension()]);
-        SigmaSpans::over(device, alpha, beta, dimensions)
+        Self::over(device, alpha, beta, dimensions)
     }
 
     /// The doubles of the staging [`Sigma::set_integrals`] takes.

@@ -115,8 +115,8 @@ impl Spans {
         (n_mo, n_core, n_act): (usize, usize, usize),
         (dim, weights): (usize, &[f64]),
         own: usize,
-    ) -> Result<Spans> {
-        Spans::with_rotations(
+    ) -> Result<Self> {
+        Self::with_rotations(
             (device, pinned),
             dims,
             (n_mo, n_core, n_act),
@@ -144,12 +144,12 @@ impl Spans {
         (dim, weights): (usize, &[f64]),
         own: usize,
         rotations: Rotations,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
         let theta = rotations.slots(weights);
         let size = count + dim * weights.len() + theta;
         let (m, q, s) = (n_mo, dims.n_aux, 3 * own);
-        Ok(Spans {
+        Ok(Self {
             shape: Shape {
                 n: dims.n_ao,
                 m,

@@ -419,7 +419,7 @@ pub fn scratch(pair: (Class, Class), counts: &Counts) -> Result<usize> {
     let mut most = 0;
     for factor in table.factors {
         for piece in factor.pieces {
-            for term in piece.iter() {
+            for term in *piece {
                 most = most.max(term_scratch(table, factor, term, n)?);
             }
         }
@@ -542,7 +542,7 @@ where
         on.zero(&mut gg)?;
         for (slot, piece) in factor.pieces.iter().enumerate() {
             let to = piece_block(table, n, slot);
-            for term in piece.iter() {
+            for term in *piece {
                 add(
                     gpu,
                     inputs,

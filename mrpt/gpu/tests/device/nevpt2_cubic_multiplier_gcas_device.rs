@@ -199,7 +199,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         .with_lxy((&mut device, &mut pinned), n_atom);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let (m2, size) = (m * m, count + dim);
         let host = [3 * q * q, x * size, a * a, dim]
             .into_iter()

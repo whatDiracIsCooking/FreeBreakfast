@@ -147,11 +147,7 @@ impl DressPhase {
     /// [`ErrorKind::InvalidConfig`](fb_core::error_handling::ErrorKind)
     /// for a grant under [`least_bytes`](DressPhase::least_bytes), naming
     /// both bytes.
-    pub fn new(
-        n_aux: usize,
-        orbitals: (usize, usize, usize),
-        device_bytes: usize,
-    ) -> Result<DressPhase> {
+    pub fn new(n_aux: usize, orbitals: (usize, usize, usize), device_bytes: usize) -> Result<Self> {
         Self::cut(n_aux, orbitals, device_bytes, 2)
     }
 
@@ -161,7 +157,7 @@ impl DressPhase {
         orbitals: (usize, usize, usize),
         device_bytes: usize,
         stacks: usize,
-    ) -> Result<DressPhase> {
+    ) -> Result<Self> {
         let (n_frz, n_act, n_vir) = orbitals;
         let (n_occ, n) = (n_frz + n_act, n_frz + n_act + n_vir);
         let words = device_bytes / size_of::<f64>();
@@ -177,7 +173,7 @@ impl DressPhase {
         }
         // The widest fitting width: the doubles grow with it.
         let least = n_aux.min(1);
-        Ok(DressPhase {
+        Ok(Self {
             n_aux,
             n_frz,
             n_act,
@@ -574,285 +570,281 @@ impl DressPhase {
             // The slabs that come down, each its index in Dressed's
             // [oo, vo, ov, vv] and its pairs, none for a slab that does
             // not, laid in `down` in turn, and the share after them.
-            let (slabs, at) = match (r1, first) {
-                (None, None) => {
-                    // The four slabs' rows of the batch, aux-fastest: oo
-                    // (i, k, Q), vo (i, a, Q), ov (i, a, Q) undressed, vv
-                    // (a, c, Q).
-                    let lay = [
+            let (slabs, at) = if let (None, None) = (r1, first) {
+                // The four slabs' rows of the batch, aux-fastest: oo
+                // (i, k, Q), vo (i, a, Q), ov (i, a, Q) undressed, vv
+                // (a, c, Q).
+                let lay = [
+                    (
+                        &bt,
+                        Block::of(&batch, &[0, f, f], &[m, o, o]).permuted(&[2, 1, 0]),
+                        o * o,
+                    ),
+                    (
+                        &bt,
+                        Block::of(&batch, &[0, n_occ, f], &[m, v, o]).permuted(&[2, 1, 0]),
+                        v * o,
+                    ),
+                    (
+                        &b,
+                        Block::of(&batch, &[0, f, n_occ], &[m, o, v]).permuted(&[1, 2, 0]),
+                        o * v,
+                    ),
+                    (
+                        &bt,
+                        Block::of(&batch, &[0, n_occ, n_occ], &[m, v, v]).permuted(&[1, 2, 0]),
+                        v * v,
+                    ),
+                ];
+                // B̃_vv's rows into the caller's device copy, where
+                // given: the three host slabs alone come down.
+                let mut slabs = [(0, o * o), (1, v * o), (2, o * v), (3, v * v)];
+                if let Some(vv) = vv.as_mut() {
+                    let (from, block, _) = &lay[3];
+                    let to = Block::of(&[v, v, q], &[0, 0, q0], &[v, v, m]);
+                    permute(gpu, 1.0, (*from, block), 0.0, (vv, &to))?;
+                    slabs[3].1 = 0;
+                }
+                let mut at = 0;
+                for (from, block, pairs) in &lay[..if vv.is_some() { 3 } else { 4 }] {
+                    let to = Block::whole(block.dims());
+                    permute(
+                        gpu,
+                        1.0,
+                        (*from, block),
+                        0.0,
+                        (&mut part_mut(&mut down, at, pairs * m), &to),
+                    )?;
+                    at += pairs * m;
+                }
+                let mut share_out = part_mut(&mut down, at, sq);
+                // The share: −𝒯(G) over B, then G̃ over B̃ added.
+                let one_plus = part(&consts, 0, sq);
+                let one_minus = part(&consts, sq, sq);
+                let projector = part(&consts, 2 * sq, sq);
+                fock_part(gpu, self, m, &b, (&projector, &mut j), &mut g, &mut laid)?;
+                contract(
+                    gpu,
+                    1.0,
+                    "pr,rs->ps",
+                    (&g, &square),
+                    (&one_plus, &square),
+                    0.0,
+                    (&mut x, &square),
+                    &mut part_mut(&mut laid, 0, 0),
+                )?;
+                contract(
+                    gpu,
+                    -1.0,
+                    "pr,rs->ps",
+                    (&one_minus, &square),
+                    (&x, &square),
+                    0.0,
+                    (&mut share_out, &square),
+                    &mut part_mut(&mut laid, 0, 0),
+                )?;
+                // G̃ apart, then added: at t1 = 0 it is 𝒯(G) bitwise,
+                // and the share is zero.
+                fock_part(gpu, self, m, &bt, (&projector, &mut j), &mut x, &mut laid)?;
+                permute(gpu, 1.0, (&x, &square), 1.0, (&mut share_out, &square))?;
+                (slabs, at)
+            } else {
+                let projector = part(&consts, 2 * sq, sq);
+                let (oo, vo) = (m * o * o, m * v * o);
+                let ov = if first.is_some() { m * o * v } else { 0 };
+                // The slabs in `down`: oo, vo, ov along B^x alone, vv
+                // where it comes down, then the share; a device vv
+                // past the share, up into the caller's copy at the end.
+                let on_device = vv.is_some();
+                let at = oo + vo + ov + if on_device { 0 } else { m * v * v };
+                let vv_at = if on_device { at + sq } else { oo + vo + ov };
+                let slabs = [
+                    (0, o * o),
+                    (1, v * o),
+                    (2, if first.is_some() { o * v } else { 0 }),
+                    (3, if on_device { 0 } else { v * v }),
+                ];
+                let into = Block::whole(&[v, v, m]);
+                let whole = Block::whole(&batch);
+                let sums = Block::whole(&[m]);
+                // Along t1^x, onto what B^x wrote, or in its place.
+                let beta = if first.is_some() { 1.0 } else { 0.0 };
+                if first.is_some() {
+                    // 𝒯(B^x)'s four blocks, its ov block undressed, as
+                    // run_share lays B̃'s.
+                    for (from, at, len) in [
                         (
-                            &bt,
                             Block::of(&batch, &[0, f, f], &[m, o, o]).permuted(&[2, 1, 0]),
-                            o * o,
+                            0,
+                            oo,
                         ),
                         (
-                            &bt,
                             Block::of(&batch, &[0, n_occ, f], &[m, v, o]).permuted(&[2, 1, 0]),
-                            v * o,
+                            oo,
+                            vo,
                         ),
                         (
-                            &b,
                             Block::of(&batch, &[0, f, n_occ], &[m, o, v]).permuted(&[1, 2, 0]),
-                            o * v,
+                            oo + vo,
+                            ov,
                         ),
                         (
-                            &bt,
                             Block::of(&batch, &[0, n_occ, n_occ], &[m, v, v]).permuted(&[1, 2, 0]),
-                            v * v,
+                            vv_at,
+                            m * v * v,
                         ),
-                    ];
-                    // B̃_vv's rows into the caller's device copy, where
-                    // given: the three host slabs alone come down.
-                    let mut slabs = [(0, o * o), (1, v * o), (2, o * v), (3, v * v)];
-                    if let Some(vv) = vv.as_mut() {
-                        let (from, block, _) = &lay[3];
-                        let to = Block::of(&[v, v, q], &[0, 0, q0], &[v, v, m]);
-                        permute(gpu, 1.0, (*from, block), 0.0, (vv, &to))?;
-                        slabs[3].1 = 0;
-                    }
-                    let mut at = 0;
-                    for (from, block, pairs) in &lay[..if vv.is_some() { 3 } else { 4 }] {
-                        let to = Block::whole(block.dims());
+                    ] {
+                        let to = Block::whole(from.dims());
                         permute(
                             gpu,
                             1.0,
-                            (*from, block),
+                            (&btx, &from),
                             0.0,
-                            (&mut part_mut(&mut down, at, pairs * m), &to),
+                            (&mut part_mut(&mut down, at, len), &to),
                         )?;
-                        at += pairs * m;
                     }
+                    // The share along B^x: 2 Σ_Q (J̃_Q 𝒯(B^x)_Q +
+                    // J̃^x_Q B̃_Q) − Σ_Q (𝒯(B^x)_Q O B̃_Q + B̃_Q O
+                    // 𝒯(B^x)_Q).
                     let mut share_out = part_mut(&mut down, at, sq);
-                    // The share: −𝒯(G) over B, then G̃ over B̃ added.
-                    let one_plus = part(&consts, 0, sq);
-                    let one_minus = part(&consts, sq, sq);
-                    let projector = part(&consts, 2 * sq, sq);
-                    fock_part(gpu, self, m, &b, (&projector, &mut j), &mut g, &mut laid)?;
-                    contract(
-                        gpu,
-                        1.0,
-                        "pr,rs->ps",
-                        (&g, &square),
-                        (&one_plus, &square),
-                        0.0,
-                        (&mut x, &square),
-                        &mut part_mut(&mut laid, 0, 0),
-                    )?;
-                    contract(
-                        gpu,
-                        -1.0,
-                        "pr,rs->ps",
-                        (&one_minus, &square),
-                        (&x, &square),
-                        0.0,
-                        (&mut share_out, &square),
-                        &mut part_mut(&mut laid, 0, 0),
-                    )?;
-                    // G̃ apart, then added: at t1 = 0 it is 𝒯(G) bitwise,
-                    // and the share is zero.
-                    fock_part(gpu, self, m, &bt, (&projector, &mut j), &mut x, &mut laid)?;
-                    permute(gpu, 1.0, (&x, &square), 1.0, (&mut share_out, &square))?;
-                    (slabs, at)
-                }
-                _ => {
-                    let projector = part(&consts, 2 * sq, sq);
-                    let (oo, vo) = (m * o * o, m * v * o);
-                    let ov = if first.is_some() { m * o * v } else { 0 };
-                    // The slabs in `down`: oo, vo, ov along B^x alone, vv
-                    // where it comes down, then the share; a device vv
-                    // past the share, up into the caller's copy at the end.
-                    let on_device = vv.is_some();
-                    let at = oo + vo + ov + if on_device { 0 } else { m * v * v };
-                    let vv_at = if on_device { at + sq } else { oo + vo + ov };
-                    let slabs = [
-                        (0, o * o),
-                        (1, v * o),
-                        (2, if first.is_some() { o * v } else { 0 }),
-                        (3, if on_device { 0 } else { v * v }),
-                    ];
-                    let into = Block::whole(&[v, v, m]);
-                    let whole = Block::whole(&batch);
-                    let sums = Block::whole(&[m]);
-                    // Along t1^x, onto what B^x wrote, or in its place.
-                    let beta = if first.is_some() { 1.0 } else { 0.0 };
-                    if first.is_some() {
-                        // 𝒯(B^x)'s four blocks, its ov block undressed, as
-                        // run_share lays B̃'s.
-                        for (from, at, len) in [
-                            (
-                                Block::of(&batch, &[0, f, f], &[m, o, o]).permuted(&[2, 1, 0]),
-                                0,
-                                oo,
-                            ),
-                            (
-                                Block::of(&batch, &[0, n_occ, f], &[m, v, o]).permuted(&[2, 1, 0]),
-                                oo,
-                                vo,
-                            ),
-                            (
-                                Block::of(&batch, &[0, f, n_occ], &[m, o, v]).permuted(&[1, 2, 0]),
-                                oo + vo,
-                                ov,
-                            ),
-                            (
-                                Block::of(&batch, &[0, n_occ, n_occ], &[m, v, v])
-                                    .permuted(&[1, 2, 0]),
-                                vv_at,
-                                m * v * v,
-                            ),
-                        ] {
-                            let to = Block::whole(from.dims());
-                            permute(
-                                gpu,
-                                1.0,
-                                (&btx, &from),
-                                0.0,
-                                (&mut part_mut(&mut down, at, len), &to),
-                            )?;
-                        }
-                        // The share along B^x: 2 Σ_Q (J̃_Q 𝒯(B^x)_Q +
-                        // J̃^x_Q B̃_Q) − Σ_Q (𝒯(B^x)_Q O B̃_Q + B̃_Q O
-                        // 𝒯(B^x)_Q).
-                        let mut share_out = part_mut(&mut down, at, sq);
-                        for (traced, scaled, beta) in [(&bt, &btx, 0.0), (&btx, &bt, 1.0)] {
-                            contract(
-                                gpu,
-                                1.0,
-                                "Qrs,rs->Q",
-                                (traced, &whole),
-                                (&projector, &square),
-                                0.0,
-                                (&mut j, &sums),
-                                &mut part_mut(&mut laid, 0, 0),
-                            )?;
-                            contract(
-                                gpu,
-                                2.0,
-                                "Q,Qpq->pq",
-                                (&j, &sums),
-                                (scaled, &whole),
-                                beta,
-                                (&mut share_out, &square),
-                                &mut part_mut(&mut laid, 0, 0),
-                            )?;
-                        }
-                        let left = Block::of(&batch, &[0, 0, 0], &[m, n, n_occ]);
-                        let right = Block::of(&batch, &[0, 0, 0], &[m, n_occ, n]);
-                        for (a, c) in [(&btx, &bt), (&bt, &btx)] {
-                            contract(
-                                gpu,
-                                -1.0,
-                                "Qpo,Qoq->pq",
-                                (a, &left),
-                                (c, &right),
-                                1.0,
-                                (&mut share_out, &square),
-                                &mut laid,
-                            )?;
-                        }
-                    }
-                    if r1.is_some() {
-                        let r = part(&consts, sq, o * v);
-                        let columns = part(&consts, sq + o * v, n * o);
-                        let rows = Block::whole(&[m, n, o]);
-                        // Y_Q,pj = Σ_b B̃_Q,pb R_j^b over every row p, into
-                        // the undressed rows' room, which no more is read.
+                    for (traced, scaled, beta) in [(&bt, &btx, 0.0), (&btx, &bt, 1.0)] {
                         contract(
                             gpu,
                             1.0,
-                            "Qpr,rj->Qpj",
-                            (&bt, &whole),
-                            (&columns, &Block::whole(&[n, o])),
-                            0.0,
-                            (&mut b, &rows),
-                            &mut part_mut(&mut laid, 0, 0),
-                        )?;
-                        // B̃ˣ_oo = Y's active rows; B̃ˣ_vo = Y's virtual
-                        // rows less Σ_k R_k^a B̃_Q,ki.
-                        for (at, len, from) in [
-                            (0, oo, Block::of(&[m, n, o], &[0, f, 0], &[m, o, o])),
-                            (oo, vo, Block::of(&[m, n, o], &[0, n_occ, 0], &[m, v, o])),
-                        ] {
-                            let from = from.permuted(&[2, 1, 0]);
-                            let to = Block::whole(from.dims());
-                            permute(
-                                gpu,
-                                1.0,
-                                (&b, &from),
-                                beta,
-                                (&mut part_mut(&mut down, at, len), &to),
-                            )?;
-                        }
-                        contract(
-                            gpu,
-                            -1.0,
-                            "ka,Qki->iaQ",
-                            (&r, &Block::whole(&[o, v])),
-                            (&bt, &Block::of(&batch, &[0, f, f], &[m, o, o])),
-                            1.0,
-                            (&mut part_mut(&mut down, oo, vo), &Block::whole(&[o, v, m])),
-                            &mut laid,
-                        )?;
-                        // B̃ˣ_vv = −Σ_k R_k^a B_Q,kb, B_ov undressed in B̃.
-                        contract(
-                            gpu,
-                            -1.0,
-                            "ak,kbQ->abQ",
-                            (&columns, &Block::of(&[n, o], &[n_occ, 0], &[v, o])),
-                            (
-                                &bt,
-                                &Block::of(&batch, &[0, f, n_occ], &[m, o, v]).permuted(&[1, 2, 0]),
-                            ),
-                            beta,
-                            (&mut part_mut(&mut down, vv_at, m * v * v), &into),
-                            &mut laid,
-                        )?;
-                        // The share: 2 Σ_Q J̃ˣ_Q B̃_Q, J̃ˣ_Q = Σ_kc B_Q,kc
-                        // R_k^c, less Σ_Q Σ_j Y_Q,pj B̃_Q,jq.
-                        let mut share_out = part_mut(&mut down, at, sq);
-                        contract(
-                            gpu,
-                            1.0,
-                            "Qkc,kc->Q",
-                            (&bt, &Block::of(&batch, &[0, f, n_occ], &[m, o, v])),
-                            (&r, &Block::whole(&[o, v])),
+                            "Qrs,rs->Q",
+                            (traced, &whole),
+                            (&projector, &square),
                             0.0,
                             (&mut j, &sums),
-                            &mut laid,
+                            &mut part_mut(&mut laid, 0, 0),
                         )?;
                         contract(
                             gpu,
                             2.0,
                             "Q,Qpq->pq",
                             (&j, &sums),
-                            (&bt, &whole),
+                            (scaled, &whole),
                             beta,
                             (&mut share_out, &square),
                             &mut part_mut(&mut laid, 0, 0),
                         )?;
+                    }
+                    let left = Block::of(&batch, &[0, 0, 0], &[m, n, n_occ]);
+                    let right = Block::of(&batch, &[0, 0, 0], &[m, n_occ, n]);
+                    for (a, c) in [(&btx, &bt), (&bt, &btx)] {
                         contract(
                             gpu,
                             -1.0,
-                            "Qpj,Qjq->pq",
-                            (&b, &rows),
-                            (&bt, &Block::of(&batch, &[0, f, 0], &[m, o, n])),
+                            "Qpo,Qoq->pq",
+                            (a, &left),
+                            (c, &right),
                             1.0,
                             (&mut share_out, &square),
                             &mut laid,
                         )?;
                     }
-                    if let Some(vv) = vv.as_mut() {
-                        let to = Block::of(&[v, v, q], &[0, 0, q0], &[v, v, m]);
+                }
+                if r1.is_some() {
+                    let r = part(&consts, sq, o * v);
+                    let columns = part(&consts, sq + o * v, n * o);
+                    let rows = Block::whole(&[m, n, o]);
+                    // Y_Q,pj = Σ_b B̃_Q,pb R_j^b over every row p, into
+                    // the undressed rows' room, which no more is read.
+                    contract(
+                        gpu,
+                        1.0,
+                        "Qpr,rj->Qpj",
+                        (&bt, &whole),
+                        (&columns, &Block::whole(&[n, o])),
+                        0.0,
+                        (&mut b, &rows),
+                        &mut part_mut(&mut laid, 0, 0),
+                    )?;
+                    // B̃ˣ_oo = Y's active rows; B̃ˣ_vo = Y's virtual
+                    // rows less Σ_k R_k^a B̃_Q,ki.
+                    for (at, len, from) in [
+                        (0, oo, Block::of(&[m, n, o], &[0, f, 0], &[m, o, o])),
+                        (oo, vo, Block::of(&[m, n, o], &[0, n_occ, 0], &[m, v, o])),
+                    ] {
+                        let from = from.permuted(&[2, 1, 0]);
+                        let to = Block::whole(from.dims());
                         permute(
                             gpu,
                             1.0,
-                            (&part(&down, vv_at, m * v * v), &into),
-                            0.0,
-                            (vv, &to),
+                            (&b, &from),
+                            beta,
+                            (&mut part_mut(&mut down, at, len), &to),
                         )?;
                     }
-                    (slabs, at)
+                    contract(
+                        gpu,
+                        -1.0,
+                        "ka,Qki->iaQ",
+                        (&r, &Block::whole(&[o, v])),
+                        (&bt, &Block::of(&batch, &[0, f, f], &[m, o, o])),
+                        1.0,
+                        (&mut part_mut(&mut down, oo, vo), &Block::whole(&[o, v, m])),
+                        &mut laid,
+                    )?;
+                    // B̃ˣ_vv = −Σ_k R_k^a B_Q,kb, B_ov undressed in B̃.
+                    contract(
+                        gpu,
+                        -1.0,
+                        "ak,kbQ->abQ",
+                        (&columns, &Block::of(&[n, o], &[n_occ, 0], &[v, o])),
+                        (
+                            &bt,
+                            &Block::of(&batch, &[0, f, n_occ], &[m, o, v]).permuted(&[1, 2, 0]),
+                        ),
+                        beta,
+                        (&mut part_mut(&mut down, vv_at, m * v * v), &into),
+                        &mut laid,
+                    )?;
+                    // The share: 2 Σ_Q J̃ˣ_Q B̃_Q, J̃ˣ_Q = Σ_kc B_Q,kc
+                    // R_k^c, less Σ_Q Σ_j Y_Q,pj B̃_Q,jq.
+                    let mut share_out = part_mut(&mut down, at, sq);
+                    contract(
+                        gpu,
+                        1.0,
+                        "Qkc,kc->Q",
+                        (&bt, &Block::of(&batch, &[0, f, n_occ], &[m, o, v])),
+                        (&r, &Block::whole(&[o, v])),
+                        0.0,
+                        (&mut j, &sums),
+                        &mut laid,
+                    )?;
+                    contract(
+                        gpu,
+                        2.0,
+                        "Q,Qpq->pq",
+                        (&j, &sums),
+                        (&bt, &whole),
+                        beta,
+                        (&mut share_out, &square),
+                        &mut part_mut(&mut laid, 0, 0),
+                    )?;
+                    contract(
+                        gpu,
+                        -1.0,
+                        "Qpj,Qjq->pq",
+                        (&b, &rows),
+                        (&bt, &Block::of(&batch, &[0, f, 0], &[m, o, n])),
+                        1.0,
+                        (&mut share_out, &square),
+                        &mut laid,
+                    )?;
                 }
+                if let Some(vv) = vv.as_mut() {
+                    let to = Block::of(&[v, v, q], &[0, 0, q0], &[v, v, m]);
+                    permute(
+                        gpu,
+                        1.0,
+                        (&part(&down, vv_at, m * v * v), &into),
+                        0.0,
+                        (vv, &to),
+                    )?;
+                }
+                (slabs, at)
             };
             // Down, then into the host's ends.
             let host = staging_up.home()?;
@@ -1093,11 +1085,8 @@ fn fock_part(
     gpu: &GpuResources,
     phase: &DressPhase,
     m: usize,
-    rows: &impl fb_core_gpu::device::DeviceSlice<f64>,
-    (projector, j): (
-        &impl fb_core_gpu::device::DeviceSlice<f64>,
-        &mut impl DeviceSliceMut<f64>,
-    ),
+    rows: &impl DeviceSlice<f64>,
+    (projector, j): (&impl DeviceSlice<f64>, &mut impl DeviceSliceMut<f64>),
     out: &mut impl DeviceSliceMut<f64>,
     laid: &mut impl DeviceSliceMut<f64>,
 ) -> Result<()> {

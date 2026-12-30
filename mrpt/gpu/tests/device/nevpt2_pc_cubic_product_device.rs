@@ -190,43 +190,40 @@ fn evaluate(at: &Point, d: &Point, hessian: bool) -> Eval {
     let integrals = (part(&h, 0, m2), part(&b, 0, bq));
     let (vector, z) = (part(&c, 0, n_det), part(&z, 0, m2));
     let line = (part(&hd, 0, m2), part(&bd, 0, bq), part(&cd, 0, n_det));
-    let (energies, phi, lifts) = match hessian {
-        true => {
-            let got = pc_hessian_product(
-                &gpu,
-                &f,
-                integrals,
-                (&mut sigma, (&strings, &strings)),
-                vector,
-                z,
-                (BATCH, FLOOR, lwork),
-                line,
-                &mut product,
-                (&mut host, &mut host_info, &mut work, &pool),
-                &mut scratch,
-                &mut info,
-            )
-            .unwrap();
-            (got.energies, got.phi, got.lifts[0])
-        }
-        false => {
-            let got = pc_cubic_product(
-                &gpu,
-                &f,
-                integrals,
-                (&mut sigma, (&strings, &strings)),
-                vector,
-                z,
-                (BATCH, FLOOR),
-                line,
-                &mut product,
-                (&mut host, &mut host_info, &mut work, &pool),
-                &mut scratch,
-                &mut info,
-            )
-            .unwrap();
-            (got.energies, got.phi, got.lifts)
-        }
+    let (energies, phi, lifts) = if hessian {
+        let got = pc_hessian_product(
+            &gpu,
+            &f,
+            integrals,
+            (&mut sigma, (&strings, &strings)),
+            vector,
+            z,
+            (BATCH, FLOOR, lwork),
+            line,
+            &mut product,
+            (&mut host, &mut host_info, &mut work, &pool),
+            &mut scratch,
+            &mut info,
+        )
+        .unwrap();
+        (got.energies, got.phi, got.lifts[0])
+    } else {
+        let got = pc_cubic_product(
+            &gpu,
+            &f,
+            integrals,
+            (&mut sigma, (&strings, &strings)),
+            vector,
+            z,
+            (BATCH, FLOOR),
+            line,
+            &mut product,
+            (&mut host, &mut host_info, &mut work, &pool),
+            &mut scratch,
+            &mut info,
+        )
+        .unwrap();
+        (got.energies, got.phi, got.lifts)
     };
     assert_eq!(
         pool.free(),

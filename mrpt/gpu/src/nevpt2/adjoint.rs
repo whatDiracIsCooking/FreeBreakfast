@@ -156,8 +156,8 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::rows_under;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -214,12 +214,12 @@ pub(crate) fn rows(cap: usize, per: usize, total: usize) -> usize {
 /// determinants tiles in under `cap` bytes: [`capped`]'s length, or all
 /// of `scratch` where that is shorter, so the build refuses a scratch
 /// under one determinant's as it would.
-pub(super) fn tile_of<'s>(
+pub(super) fn tile_of(
     cap: usize,
-    scratch: &'s mut impl DeviceSliceMut<f64>,
+    scratch: &mut impl DeviceSliceMut<f64>,
     n_det: usize,
     len: impl Fn(usize) -> usize,
-) -> PartMut<'s, f64> {
+) -> PartMut<'_, f64> {
     let l = capped(cap, n_det, len).min(scratch.len());
     part_mut(scratch, 0, l)
 }
@@ -511,16 +511,15 @@ impl Functional {
                 let dims: Vec<Dims> = term.ops.iter().map(|&f| s.dims(f)).collect();
                 let dims: Vec<&[usize]> = dims.iter().map(Dims::s).collect();
                 let out = s.dims(build.out);
-                let need = match term.batched {
-                    true => quadratic_scratch(term.spec, &dims)?
-                        .max(term_adjoint_scratch(term.spec, &dims)?),
-                    false => {
-                        let mut need = einsum_scratch(term.spec, &dims, out.s())?;
-                        for k in 0..dims.len() {
-                            need = need.max(einsum_adjoint_scratch(term.spec, &dims, k, out.s())?);
-                        }
-                        need
+                let need = if term.batched {
+                    quadratic_scratch(term.spec, &dims)?
+                        .max(term_adjoint_scratch(term.spec, &dims)?)
+                } else {
+                    let mut need = einsum_scratch(term.spec, &dims, out.s())?;
+                    for k in 0..dims.len() {
+                        need = need.max(einsum_adjoint_scratch(term.spec, &dims, k, out.s())?);
                     }
+                    need
                 };
                 device = device.max(need);
             }
@@ -563,34 +562,34 @@ pub(super) enum Field {
 }
 
 impl Field {
-    pub(super) const ALL: [Field; 27] = [
-        Field::Aa,
-        Field::Ca,
-        Field::Va,
-        Field::Cv,
-        Field::Vc,
-        Field::Cc,
-        Field::Ccd,
-        Field::Vvd,
-        Field::DeltaA,
-        Field::DeltaC,
-        Field::H2e,
-        Field::Eri,
-        Field::Dm3,
-        Field::F3ca,
-        Field::F3ac,
-        Field::Dm2,
-        Field::Dm1,
-        Field::D,
-        Field::G,
-        Field::H1e,
-        Field::Sr,
-        Field::SiW,
-        Field::SirW,
-        Field::EpsC,
-        Field::EpsV,
-        Field::Si,
-        Field::Sir,
+    pub(super) const ALL: [Self; 27] = [
+        Self::Aa,
+        Self::Ca,
+        Self::Va,
+        Self::Cv,
+        Self::Vc,
+        Self::Cc,
+        Self::Ccd,
+        Self::Vvd,
+        Self::DeltaA,
+        Self::DeltaC,
+        Self::H2e,
+        Self::Eri,
+        Self::Dm3,
+        Self::F3ca,
+        Self::F3ac,
+        Self::Dm2,
+        Self::Dm1,
+        Self::D,
+        Self::G,
+        Self::H1e,
+        Self::Sr,
+        Self::SiW,
+        Self::SirW,
+        Self::EpsC,
+        Self::EpsV,
+        Self::Si,
+        Self::Sir,
     ];
 }
 
@@ -780,9 +779,9 @@ pub(super) enum Holds {
 }
 
 impl Shape {
-    pub(super) fn of(fun: &Functional) -> Shape {
+    pub(super) fn of(fun: &Functional) -> Self {
         let k = &fun.counts;
-        Shape {
+        Self {
             q: k.aux,
             f: fun.frozen,
             cw: fun.frozen + k.core,
@@ -795,8 +794,8 @@ impl Shape {
     }
 
     /// The same counts in the layout `held`.
-    pub(super) fn holding(self, held: Holds) -> Shape {
-        Shape { held, ..self }
+    pub(super) fn holding(self, held: Holds) -> Self {
+        Self { held, ..self }
     }
 
     pub(super) fn m(&self) -> usize {
@@ -813,7 +812,7 @@ impl Shape {
     }
 
     pub(super) fn dims(&self, field: Field) -> Dims {
-        let Shape {
+        let Self {
             q, cw, c, v, held, ..
         } = *self;
         let d = dims_of;
@@ -829,7 +828,7 @@ impl Shape {
 
     /// Every array's extents but the O(N³) runs' and the streamed δ's.
     fn resident_dims(&self, field: Field) -> Dims {
-        let Shape { q, cw, a, v, c, .. } = *self;
+        let Self { q, cw, a, v, c, .. } = *self;
         let d = dims_of;
         match field {
             F::Aa => d(&[a, a, q]),
@@ -1075,7 +1074,7 @@ impl BMo<'_> {
 }
 
 impl<'a> std::convert::From<Part<'a, f64>> for BMo<'a> {
-    fn from(b: Part<'a, f64>) -> BMo<'a> {
+    fn from(b: Part<'a, f64>) -> Self {
         BMo::Device(b)
     }
 }
@@ -1303,13 +1302,13 @@ impl LambdaRead<'_> {
 }
 
 impl<'a> std::convert::From<BMo<'a>> for LambdaRead<'a> {
-    fn from(l: BMo<'a>) -> LambdaRead<'a> {
+    fn from(l: BMo<'a>) -> Self {
         LambdaRead::Whole(l)
     }
 }
 
 impl<'a> std::convert::From<Part<'a, f64>> for LambdaRead<'a> {
-    fn from(l: Part<'a, f64>) -> LambdaRead<'a> {
+    fn from(l: Part<'a, f64>) -> Self {
         LambdaRead::Whole(BMo::Device(l))
     }
 }
@@ -1477,7 +1476,7 @@ pub(super) fn onto_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ) -> Status {
     let (m, q) = (f.n_mo(), f.counts.aux);
     let row = m * q;
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     let width = rows(f.tile_bytes, row, m)
         .min(scratch.len() / row.max(1))
         .min(room / row.max(1));
@@ -1583,7 +1582,7 @@ fn diagonal_onto<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     if cw <= k {
         return Ok(());
     }
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if room < bar.len() {
         return Err(Error::config(format!(
             "nevpt2 builders backwards: the host end is {room} doubles, under B_cc's diagonal's {}",
@@ -1647,7 +1646,7 @@ pub(super) fn symmetrize_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     if k == 0 {
         return Ok(());
     }
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < row || room < (m - k) * q {
         return Err(Error::config(format!(
             "nevpt2 Λ's symmetrization: the scratch is {} doubles and the host end {room}, under \
@@ -1661,12 +1660,11 @@ pub(super) fn symmetrize_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let k1 = lambda.piece(0, row).map_or(0, |(at, _)| at.len());
     let (n0, n1) = (k1.div_ceil(nb), (k - k1).div_ceil(nb));
     let block = |b: usize| -> (usize, Range<usize>) {
-        match b < n0 {
-            true => (0, b * nb..((b + 1) * nb).min(k1)),
-            false => {
-                let at = k1 + (b - n0) * nb;
-                (1, at..(at + nb).min(k))
-            }
+        if b < n0 {
+            (0, b * nb..((b + 1) * nb).min(k1))
+        } else {
+            let at = k1 + (b - n0) * nb;
+            (1, at..(at + nb).min(k))
         }
     };
     for bi in 0..n0 + n1 {
@@ -1698,7 +1696,11 @@ pub(super) fn symmetrize_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                 );
                 let (_, piece) = lambda.piece(pb, row).ok_or_else(no_piece)?;
                 permute(gpu, 1.0, (&piece, &bc), 0.0, (&mut t1, &packed_bc))?;
-                if bi != ci {
+                if bi == ci {
+                    let (_, mut piece) = lambda.piece(pb, row).ok_or_else(no_piece)?;
+                    let from = packed_bc.permuted(&[1, 0, 2]);
+                    permute(gpu, 0.5, (&t1, &from), 0.5, (&mut piece, &bc))?;
+                } else {
                     let (_, piece) = lambda.piece(pc, row).ok_or_else(no_piece)?;
                     permute(gpu, 1.0, (&piece, &cb), 0.0, (&mut t2, &packed_cb))?;
                     let (_, mut piece) = lambda.piece(pb, row).ok_or_else(no_piece)?;
@@ -1707,10 +1709,6 @@ pub(super) fn symmetrize_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     let (_, mut piece) = lambda.piece(pc, row).ok_or_else(no_piece)?;
                     let from = packed_bc.permuted(&[1, 0, 2]);
                     permute(gpu, 0.5, (&t1, &from), 0.5, (&mut piece, &cb))?;
-                } else {
-                    let (_, mut piece) = lambda.piece(pb, row).ok_or_else(no_piece)?;
-                    let from = packed_bc.permuted(&[1, 0, 2]);
-                    permute(gpu, 0.5, (&t1, &from), 0.5, (&mut piece, &bc))?;
                 }
                 at += w;
             }
@@ -1881,15 +1879,14 @@ fn run_need(s: &Shape, n: usize) -> Result<usize> {
         let dims: Vec<Dims> = t.ops.iter().map(|&o| run_dims(s, o, n)).collect();
         let dims: Vec<&[usize]> = dims.iter().map(Dims::s).collect();
         let o = run_out(s, *out, *along, n);
-        let need = match t.batched {
-            true => quadratic_scratch(t.spec, &dims)?.max(term_adjoint_scratch(t.spec, &dims)?),
-            false => {
-                let mut need = einsum_scratch(t.spec, &dims, o.s())?;
-                for k in 0..dims.len() {
-                    need = need.max(einsum_adjoint_scratch(t.spec, &dims, k, o.s())?);
-                }
-                need
+        let need = if t.batched {
+            quadratic_scratch(t.spec, &dims)?.max(term_adjoint_scratch(t.spec, &dims)?)
+        } else {
+            let mut need = einsum_scratch(t.spec, &dims, o.s())?;
+            for k in 0..dims.len() {
+                need = need.max(einsum_adjoint_scratch(t.spec, &dims, k, o.s())?);
             }
+            need
         };
         work = work.max(need);
     }
@@ -2326,7 +2323,7 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Built<'a>> {
     let streamed = s.held == Holds::Streamed;
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     let (m, q) = (s.m(), s.q);
     // A batch of B's orbital rows: every row from B whole, else the widest
     // the cap, the scratch and the host end hold.
@@ -2408,7 +2405,7 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             // read at a stride of n_mo + 1 rows, from the batch's first
             // row's diagonal.
             let diagonals = [(F::Vvd, (v0, nv)), (F::Ccd, (c0, cw))];
-            for (field, (x0, n)) in &diagonals[..1 + usize::from(streamed)] {
+            for (field, (x0, n)) in &diagonals[..=usize::from(streamed)] {
                 let (lo, hi) = within(*x0, *n);
                 if lo < hi {
                     let from = Block::of(&[nb, (m + 1) * q], &[lo - p0, p0 * q], &[hi - lo, q]);
@@ -2541,23 +2538,20 @@ pub(super) fn build<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                     true => t.scale * per_electron,
                     false => t.scale,
                 };
-                match t.batched {
-                    true => {
-                        let delta = others.get(F::DeltaA);
-                        quadratic(gpu, t.spec, &operands, delta, scale, out, scratch)?;
-                    }
-                    false => {
-                        let delta = t.delta.map(|d| others.get(d));
-                        einsum(
-                            gpu,
-                            t.spec,
-                            &operands,
-                            delta,
-                            scale,
-                            (out, out_dims.s()),
-                            scratch,
-                        )?;
-                    }
+                if t.batched {
+                    let delta = others.get(F::DeltaA);
+                    quadratic(gpu, t.spec, &operands, delta, scale, out, scratch)?;
+                } else {
+                    let delta = t.delta.map(|d| others.get(d));
+                    einsum(
+                        gpu,
+                        t.spec,
+                        &operands,
+                        delta,
+                        scale,
+                        (out, out_dims.s()),
+                        scratch,
+                    )?;
                 }
             }
         }
@@ -2955,8 +2949,8 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 )]
 #[debug_requires(
     eq!(stage.0.len(), 4 * streamed_scratch(&f.counts, f.tile_bytes))
-        && le!(streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, |h| h.len()))
-        && le!(streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
+        && le!(streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, HostSlice::len))
+        && le!(streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, HostSlice::len)),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[expect(
@@ -3119,10 +3113,10 @@ pub(super) fn lent<H: DerefMut<Target = [f64]>>(b: &Option<H>, len: usize) -> Re
     clippy::too_many_lines,
     reason = "the forward and the walk backwards over one frame, whose tenants each builder hands on"
 )]
-fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
     f: &Functional,
-    (h_mo, b_in): (Part<'_, f64>, Option<BMo<'b>>),
+    (h_mo, b_in): (Part<'_, f64>, Option<BMo<'_>>),
     strings: (&DeviceStringSet, &DeviceStringSet),
     (vector, parity): (&impl DeviceSlice<f64>, Parity),
     walk: impl FnOnce(
@@ -3161,7 +3155,7 @@ fn reverse_in<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         ));
     }
     let b_len = f.counts.aux * f.n_mo() * f.n_mo();
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned {
         return Err(Error::config(format!(
             "nevpt2 builders backwards: the scratch is {} doubles and the host end {room}, under \
@@ -3483,16 +3477,13 @@ where
     }
 
     // 3. B_cc's diagonal's bar onto B_cc's diagonal; streamed, onto Λ's.
-    match (&mut lambda, streamed) {
-        (LambdaAt::Rows(lambda), true) => {
-            let bar = &runs[F::Ccd as usize];
-            diagonal_onto(gpu, (m, q), &part(bar, 0, cw * q), lambda, host)?;
-        }
-        _ => {
-            let (bar, to) = read_write(runs, F::Ccd, F::Cc)?;
-            let at = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
-            permute(gpu, 1.0, (&bar, &Block::whole(&[cw, q])), 1.0, (to, &at))?;
-        }
+    if let (LambdaAt::Rows(lambda), true) = (&mut lambda, streamed) {
+        let bar = &runs[F::Ccd as usize];
+        diagonal_onto(gpu, (m, q), &part(bar, 0, cw * q), lambda, host)?;
+    } else {
+        let (bar, to) = read_write(runs, F::Ccd, F::Cc)?;
+        let at = Block::of(&[cw, (cw + 1) * q], &[0, 0], &[cw, q]);
+        permute(gpu, 1.0, (&bar, &Block::whole(&[cw, q])), 1.0, (to, &at))?;
     }
 
     // 4. The RDMs' bars onto (tu|vw)'s, that onto h2e's, and h2e's onto Λ.
@@ -3657,7 +3648,7 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ) -> Status {
     let (n, m, q) = (dims.n_ao, f.n_mo(), f.counts.aux);
     let (need, pinned) = (n * m, q * m + n * m);
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned {
         return Err(Error::config(format!(
             "nevpt2 orbital source: the scratch is {} doubles and the host end {room}, under the \

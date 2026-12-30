@@ -159,8 +159,8 @@ impl K10Spans {
         sets: &(StringSet, StringSet),
         most: usize,
         average: Option<(&[f64], usize)>,
-    ) -> Result<K10Spans> {
-        K10Spans::lay(
+    ) -> Result<Self> {
+        Self::lay(
             (device, pinned),
             (dims, n_atom),
             orbitals,
@@ -180,9 +180,9 @@ impl K10Spans {
         sets: &(StringSet, StringSet),
         most: usize,
         n_roots: usize,
-    ) -> Result<K10Spans> {
+    ) -> Result<Self> {
         let first: Vec<f64> = (0..n_roots).map(|r| f64::from(u8::from(r == 0))).collect();
-        K10Spans::lay(
+        Self::lay(
             layouts,
             (dims, n_atom),
             orbitals,
@@ -201,7 +201,7 @@ impl K10Spans {
         sets: &(StringSet, StringSet),
         most: usize,
         ((weights, root), averaged): ((&[f64], usize), bool),
-    ) -> Result<K10Spans> {
+    ) -> Result<Self> {
         let n3 = 3 * n_atom;
         let dim = sets.0.count() * sets.1.count();
         let roots = weights.len();
@@ -239,7 +239,7 @@ impl K10Spans {
             n3,
         )?;
         let size = Pairs::new(orbitals.0, orbitals.1, orbitals.2)?.count() + dim * roots + slots;
-        let mut spans = K10Spans {
+        let mut spans = Self {
             shape: Shape {
                 n: dims.n_ao,
                 q: dims.n_aux,

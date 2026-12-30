@@ -139,7 +139,7 @@ impl Shared {
     }
 
     /// The point `stem` names, in its xyz under the checkout.
-    fn load(stem: &str, xyz: &str) -> Shared {
+    fn load(stem: &str, xyz: &str) -> Self {
         let molecule = fb_io::xyz::read_xyz(&root().join(xyz), 0, 1).expect("the xyz");
         let place =
             |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&molecule).unwrap();
@@ -182,7 +182,7 @@ impl Shared {
             weights.len() * alpha.count() * beta.count(),
             "a root a weight"
         );
-        Shared {
+        Self {
             basis,
             aux,
             dims,

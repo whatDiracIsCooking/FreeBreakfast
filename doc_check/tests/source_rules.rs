@@ -428,7 +428,7 @@ fn bad_examples(path: &str, source: &str) -> Vec<String> {
         let info: Vec<String> = info
             .split(|c: char| c == ',' || c.is_whitespace())
             .filter(|w| !w.is_empty())
-            .map(str::to_string)
+            .map(str::to_owned)
             .collect();
         open = Some((n + 1, info, String::new()));
     }
@@ -701,7 +701,7 @@ fn a_library_triangular_solve_is_found_by_its_name() {
     // The tree's own, a comment and a literal are not one.
     let good = "use fb_core_gpu::device::GpuResources;\n// wwr_blas_dtrsm\nconst S: &str = \"wwr_blas_dtrsm\";\n\
                 fn g() {\n    trsm();\n    wwr_blas_dtrsv();\n}\n";
-    assert!(library_triangular_solves("a.rs", good).is_empty());
+    assert_eq!(library_triangular_solves("a.rs", good), [] as [String; 0]);
 }
 
 // ----------------------------------- a runtime handle's stream, set once
@@ -780,7 +780,10 @@ fn a_set_stream_outside_new_is_found() {
             ),
         )]
     };
-    assert!(misplaced_handle_calls(&src("// wwr_blas_set_stream\n")).is_empty());
+    assert_eq!(
+        misplaced_handle_calls(&src("// wwr_blas_set_stream\n")),
+        [] as [String; 0]
+    );
     let f = misplaced_handle_calls(&src("fn rebind() {\n    wwr_blas_set_stream();\n}\n"));
     assert_eq!(f.len(), 2, "{f:#?}");
     assert!(
@@ -809,7 +812,7 @@ fn exclusive_calls(sources: &[(String, String)]) -> BTreeSet<String> {
             for f in fn_items(&code[open..close]) {
                 let params = &code[open + f.params.0..open + f.params.1];
                 if params.trim_start().starts_with("&mut self") {
-                    out.insert(f.name.to_string());
+                    out.insert(f.name.to_owned());
                 }
             }
             from = close;
@@ -956,7 +959,7 @@ fn module_of(path: &str) -> Vec<String> {
         .strip_suffix(".rs")
         .unwrap_or(rel)
         .split('/')
-        .map(str::to_string)
+        .map(str::to_owned)
         .collect();
     if segs.len() == 1 && (segs[0] == "lib" || segs[0] == "main")
         || segs.last().is_some_and(|s| s == "mod")
@@ -985,7 +988,7 @@ fn absolute(module: &[String], segs: &[&str]) -> Option<Vec<String>> {
         if *s == "super" {
             out.pop()?;
         } else {
-            out.push((*s).to_string());
+            out.push((*s).to_owned());
         }
     }
     Some(out)
@@ -1040,8 +1043,8 @@ fn uses(code: &str, module: &[String]) -> BTreeMap<String, Vec<String>> {
             return;
         }
         out.push((
-            segs.iter().map(|s| (*s).to_string()).collect(),
-            bound.to_string(),
+            segs.iter().map(|s| (*s).to_owned()).collect(),
+            bound.to_owned(),
         ));
     }
     let mut out = Vec::new();
@@ -1098,7 +1101,7 @@ fn call_module(
         if *s == "super" {
             m.pop()?;
         } else {
-            m.push((*s).to_string());
+            m.push((*s).to_owned());
         }
     }
     Some(m)
@@ -1147,7 +1150,7 @@ fn functions(path: &str, source: &str) -> Vec<Func> {
                 !body[..*at].ends_with('.') && body[at + w.len()..].trim_start().starts_with('(')
             })
             .map(|(at, w)| Call {
-                name: w.to_string(),
+                name: w.to_owned(),
                 module: call_module(&code, open + at, w, &module, &uses),
             })
             .collect();
@@ -1155,10 +1158,10 @@ fn functions(path: &str, source: &str) -> Vec<Func> {
         let vis = code[head..i].trim();
         let public = vis.split_whitespace().next() == Some("pub");
         out.push(Func {
-            path: path.to_string(),
+            path: path.to_owned(),
             line: line_of(&code, i),
             module: module.clone(),
-            name: name.to_string(),
+            name: name.to_owned(),
             public,
             doc: doc_above(&lines, &code, &attrs, i),
             calls,
@@ -1195,7 +1198,7 @@ fn binding_names(bindings: &str) -> BTreeSet<String> {
             _ => i + 1,
         };
         if let (Some(&"fn"), Some(name)) = (ws.get(at), ws.get(at + 1)) {
-            names.insert((*name).to_string());
+            names.insert((*name).to_owned());
         }
     }
     names
@@ -1386,7 +1389,7 @@ fn a_precise_capturing_bound_is_no_use_item() {
     let bound = uses(&code_only(src), &module_of("x/gpu/src/c.rs"));
     assert_eq!(
         bound.into_iter().collect::<Vec<_>>(),
-        [("b".to_string(), vec!["a".to_string(), "b".to_string()])]
+        [("b".to_owned(), vec!["a".to_owned(), "b".to_owned()])]
     );
 }
 
@@ -1525,7 +1528,7 @@ fn panic_tests(source: &str) -> Vec<PanicTest> {
                             if !expected.is_empty() {
                                 out.push(PanicTest {
                                     line: a.line,
-                                    name: next_fn(&code, i).to_string(),
+                                    name: next_fn(&code, i).to_owned(),
                                     expected,
                                     debug: here_debug || debug,
                                 });
@@ -1658,7 +1661,7 @@ fn a_trip_case_is_a_rules_check() {
 #[test]
 fn a_trip_case_is_found_by_its_message_and_cited_by_its_path() {
     let src = "#[debug_ensures(ret > 0, \"the runs tile the records\")]\nfn f() -> u32 { 1 }\n";
-    let messages = contract_messages(&[("c.rs".to_string(), src.to_string())], &DEBUG_CONTRACTS);
+    let messages = contract_messages(&[("c.rs".to_owned(), src.to_owned())], &DEBUG_CONTRACTS);
     let tests = "#[cfg(debug_assertions)]\nmod tests {\n    #[test]\n    \
                  #[should_panic(expected = \"the runs tile\")]\n    fn cited() {}\n    \
                  #[test]\n    #[should_panic(expected = \"the runs tile the records\")]\n    \
@@ -1701,9 +1704,9 @@ fn a_test_that_trips_a_contract_is_debug_only() {
 fn a_contract_test_is_debug_by_its_own_cfg_or_its_modules() {
     let messages = contract_messages(
         &[(
-            "c.rs".to_string(),
+            "c.rs".to_owned(),
             "#[debug_requires(n > 0, \"a matrix of at least one row\")]\nfn f(n: usize) {}\n"
-                .to_string(),
+                .to_owned(),
         )],
         &DEBUG_CONTRACTS,
     );
@@ -1748,7 +1751,7 @@ fn a_test_that_trips_an_always_on_contract_runs_in_release() {
 fn an_always_on_contract_test_is_found_under_a_debug_cfg() {
     let src = "#[requires(n > 0, \"a matrix of at least one row\")]\nfn f(n: usize) {}\n\
                #[debug_requires(m > 0, \"m is positive\")]\nfn g(m: usize) {}\n";
-    let sources = [("c.rs".to_string(), src.to_string())];
+    let sources = [("c.rs".to_owned(), src.to_owned())];
     let always = contract_messages(&sources, &ALWAYS_CONTRACTS);
     let debug = contract_messages(&sources, &DEBUG_CONTRACTS);
     assert_eq!(always.len(), 1);

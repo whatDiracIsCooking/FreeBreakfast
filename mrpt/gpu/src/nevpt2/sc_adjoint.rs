@@ -105,8 +105,8 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::divide_t1;
@@ -630,7 +630,7 @@ pub(super) fn sijrs_along<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     if !walked(class, counts) {
         return Ok(ClassEnergy::none());
     }
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     let width = match batch {
         Batch::Width(w) => w,
         Batch::Budget => fit(class, counts, (scratch.len(), host_len), |w| {
@@ -752,7 +752,7 @@ where
     if k == 0 || !walked(class, counts) {
         return Ok(none());
     }
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     let width = match batch {
         Batch::Width(w) => w,
         Batch::Budget => fit(class, counts, (scratch.len(), host_len), |w| {
@@ -2246,12 +2246,11 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
                 let (Some(m), Some(d)) = (m, d) else {
                     return Err(missing(class, metric));
                 };
-                let (scale, b) = match out.seed {
-                    Seed::Fixed { eta: (a, b), .. } => (a, b),
-                    _ => {
-                        let scale = out.eta_bar / yy;
-                        (scale, -2.0 * eta * scale)
-                    }
+                let (scale, b) = if let Seed::Fixed { eta: (a, b), .. } = out.seed {
+                    (a, b)
+                } else {
+                    let scale = out.eta_bar / yy;
+                    (scale, -2.0 * eta * scale)
                 };
                 let whole4 = Block::whole(&[n; 4]);
                 // Srs's Y is rm2 read `pqba`.
@@ -2460,7 +2459,7 @@ impl<'s, 'o> Finish<'s, 'o> {
         counts: &Counts,
         seed: Seed<'s>,
         (amplitudes, read): (&'o mut [f64], [&'o mut [f64]; 3]),
-    ) -> Finish<'s, 'o> {
+    ) -> Self {
         Finish {
             seed,
             at: 0,
@@ -2973,7 +2972,7 @@ fn swap(spec: &str, k: usize) -> Result<Swap> {
     let fail = |why: &str| Error::config(format!("einsum adjoint {spec}: {why}"));
     let (ins, out) = terms(spec)?;
     let labels = ins.get(k).ok_or_else(|| fail("no such operand"))?;
-    let mut others: Vec<u8> = out.clone();
+    let mut others: Vec<u8> = out;
     for (j, l) in ins.iter().enumerate() {
         if j != k {
             others.push(b',');
@@ -3242,7 +3241,7 @@ pub(super) fn term_adjoint_scratch(spec: &str, dims: &[&[usize]]) -> Result<usiz
     let plan = term_plan(spec, dims)?;
     let tv = &plan.tv[..];
     let x_dims = [dims[plan.x], plan.m.map_or(dims[plan.x], |k| dims[k])];
-    let x_dims = &x_dims[..1 + usize::from(plan.m.is_some())];
+    let x_dims = &x_dims[..=usize::from(plan.m.is_some())];
     let mut work = einsum_scratch(&plan.xm, x_dims, tv)?
         .max(einsum_adjoint_scratch(
             &plan.from_y,
@@ -3329,7 +3328,7 @@ pub(super) fn term_adjoint(
         // onto its diagonal.
         gpu.stream().zero(&mut a)?;
         let pair = [x, plan.m.map_or(x, |m| operands[m])];
-        let xm = &pair[..1 + usize::from(plan.m.is_some())];
+        let xm = &pair[..=usize::from(plan.m.is_some())];
         einsum(gpu, &plan.xm, xm, None, 1.0, (&mut a, tv), &mut work)?;
         scale(part(&a, 0, t * v), &mut b)?;
         let zp = (part(&b, 0, t * v), tv);

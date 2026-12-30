@@ -124,10 +124,10 @@ impl Dipoles {
         budget: &Budget<'_>,
         (space, spec): (&Space, &ras::Spec),
         roots: usize,
-    ) -> Result<Dipoles> {
+    ) -> Result<Self> {
         let (from, energies) = partner(&format!("[rasci] {KEY}"), input, (space, spec))?;
         let states = energies.len();
-        Ok(Dipoles {
+        Ok(Self {
             spaces: Spaces::new(&from, spec)?,
             states,
             from: budget.heap(states),
@@ -174,7 +174,7 @@ impl Tenants {
         dipoles: &Dipoles,
         (n_ao, space): (usize, &Space),
         roots: usize,
-    ) -> Tenants {
+    ) -> Self {
         let spaces = &dipoles.spaces;
         let (na, nb) = space.electrons;
         let mut both = |len| (device.span(len), pinned.span(len));
@@ -183,7 +183,7 @@ impl Tenants {
         let strings = Strings::new(device, pinned, spaces.sets(), na != nb);
         let shape = (n_ao, space.n_core);
         let body = Spans::new(device, pinned, spaces, shape, (dipoles.states, roots));
-        Tenants {
+        Self {
             ci,
             r,
             strings,

@@ -217,7 +217,7 @@ impl Spans {
     /// The layout for `n_atom` atoms at `n_mo` orbitals of the manager of
     /// `dims`.
     #[must_use]
-    pub fn new(dims: &EriDims, n_atom: usize, n_mo: usize) -> Spans {
+    pub fn new(dims: &EriDims, n_atom: usize, n_mo: usize) -> Self {
         let (n, q, m) = (dims.n_ao, dims.n_aux, n_mo);
         let (mm, x) = (m * m, 3 * n_atom);
         let hessian = EriManager::hessian_scratch(dims, n_atom, 0, (0, 0));
@@ -230,7 +230,7 @@ impl Spans {
             .into_iter()
             .max()
             .unwrap_or(0);
-        let mut spans = Spans {
+        let mut spans = Self {
             shape: Shape {
                 n,
                 m,

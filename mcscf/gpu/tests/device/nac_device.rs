@@ -1537,8 +1537,8 @@ impl Step<Run> for Probe {
 }
 
 impl Evaluated {
-    fn empty() -> Evaluated {
-        Evaluated {
+    fn empty() -> Self {
+        Self {
             omega: f64::NAN,
             d: Vec::new(),
             w: Vec::new(),
@@ -1563,7 +1563,7 @@ fn run(reference: Reference, combination: bool) -> Plan<Run> {
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, q) = (dims.n_ao, dims.n_aux);
     let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = packed.to_vec();
+    let mut metric = packed;
     metric.resize(q * q, 0.0);
     unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);
@@ -1785,13 +1785,13 @@ struct Kept {
 impl Kept {
     /// # Panics
     /// If the bus outlives `plan`.
-    fn of(plan: Plan<Run>) -> Kept {
+    fn of(plan: Plan<Run>) -> Self {
         let got = plan.output(Probe).got.clone();
         let bus = Arc::clone(plan.bus());
         drop(plan);
         let run = Arc::into_inner(bus).expect("the plan held the bus's other counts");
         let shared = run.shared;
-        Kept { shared, got }
+        Self { shared, got }
     }
 }
 
@@ -1827,7 +1827,7 @@ fn formaldehyde_sa2_coupling_densities_match_pyscf() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_sa3_coupling_densities_match_pyscf() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -2090,7 +2090,7 @@ fn check_combination(Kept { shared: s, got }: &Kept) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sa2_combination_rhs_is_its_tangent() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     let Kept { shared, got } = shared(0);
@@ -2124,7 +2124,7 @@ fn formaldehyde_sa2_combination_rhs_is_its_tangent() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn formaldehyde_sa2_combination_is_the_pairs_couplings() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     check_combination(shared(0));
@@ -2137,7 +2137,7 @@ fn formaldehyde_sa2_combination_is_the_pairs_couplings() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn skew_formaldehyde_sa3_combination_is_the_pairs_couplings() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }

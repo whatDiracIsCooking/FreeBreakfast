@@ -78,7 +78,7 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::widest_in;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, Part, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, Part, part, part_mut,
     split_at_mut,
 };
 use fb_core_gpu::turn_read;
@@ -146,8 +146,8 @@ pub struct ClassEnergy {
 
 impl ClassEnergy {
     /// A class with no perturber.
-    pub(super) fn none() -> ClassEnergy {
-        ClassEnergy {
+    pub(super) fn none() -> Self {
+        Self {
             norm: 0.0,
             energy: 0.0,
             amplitudes: Vec::new(),
@@ -715,7 +715,7 @@ fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     if !walked(class, counts) {
         return Ok((ClassEnergy::none(), f64::INFINITY));
     }
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     let width = match batch {
         Batch::Width(w) => w,
         Batch::Budget => fit(class, counts, (scratch.len(), host_len), |w| {

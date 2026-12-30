@@ -236,10 +236,10 @@ impl Stale {
     /// `x` with every input changed from `seed`, `shares` the value's
     /// derivative to each input's relative change ([`shares`]) and `bar` the
     /// guard's.
-    pub fn new(seed: u64, x: &[f64], shares: &[f64], bar: f64) -> Stale {
+    pub fn new(seed: u64, x: &[f64], shares: &[f64], bar: f64) -> Self {
         let turn = Seeded::splitmix64(seed).uniform(x.len());
         let by = STALE * 3.0_f64.sqrt() * bar / norm(shares);
-        Stale {
+        Self {
             x: x.iter().zip(&turn).map(|(x, d)| x + by * d * x).collect(),
             by,
             predicted: by * shares.iter().zip(&turn).map(|(a, d)| a * d).sum::<f64>(),

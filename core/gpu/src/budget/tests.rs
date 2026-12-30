@@ -344,7 +344,7 @@ fn a_heap_buffer_cannot_grow_and_an_over_cap_one_is_never_touched() {
     struct Seven(u64);
     impl Default for Seven {
         fn default() -> Self {
-            Seven(7)
+            Self(7)
         }
     }
     let sevens = ledger.budget("b").heap::<Seven>(3 * 4096 / 8 + 1);

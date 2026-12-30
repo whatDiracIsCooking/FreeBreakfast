@@ -148,7 +148,7 @@ impl Entry for RasscfStep {
     const KIND: StepKind = StepKind::Energy;
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<CasscfOutput>> {
-        let table = config.options::<RasscfStep>();
+        let table = config.options::<Self>();
         let (n, r) = (dims.n_ao, table.nroots);
         let over = table.over(config, dims).ok();
         let a = over.as_ref().map_or(0, |(s, _)| s.n_act);
@@ -272,7 +272,7 @@ pub struct RasscfTable {
 impl Default for RasscfTable {
     fn default() -> Self {
         let loop_options = Options::default();
-        RasscfTable {
+        Self {
             ras: None,
             max_holes: None,
             min_holes: 0,

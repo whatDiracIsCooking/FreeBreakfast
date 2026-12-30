@@ -246,7 +246,7 @@ impl Spans {
         (dim, roots, tile): (usize, usize, usize),
         pc: bool,
         mut lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let s = Shape {
             n: dims.n_ao,
             q: dims.n_aux,
@@ -309,7 +309,7 @@ impl Spans {
         // At least dm3's reversal's a⁶ temporary too.
         let walk = device.span(walk_device.max(tile).max(a6));
         let walk_info = device.span(1);
-        Ok(Spans {
+        Ok(Self {
             pc,
             shape: s,
             h_eff,
@@ -370,7 +370,7 @@ impl Spans {
         device: &mut Layout,
         pinned: &mut Layout,
         mut lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let (a, r) = (self.shape.a, self.shape.roots);
         let (a2, a4, a6) = (a * a, a.pow(4), a.pow(6));
         let own = (0..r)
@@ -413,7 +413,7 @@ impl Spans {
         device: &mut Layout,
         pinned: &mut Layout,
         mut lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let (a, r) = (self.shape.a, self.shape.roots);
         let (a2, a4, a6) = (a * a, a.pow(4), a.pow(6));
         let counts = self.shape.counts();
@@ -1016,42 +1016,39 @@ impl Tenants<'_> {
             let blocks = source(&counts, &resident, &h_mo, &mut slots, &mut h_stage);
             let at = r * 8;
             let stage = scope!(info, "classes");
-            match me.pc {
-                false => {
-                    let classes = sc::class_energies(
-                        gpu,
-                        &counts,
-                        &blocks,
-                        &inputs,
-                        Batch::Budget,
-                        &mut h_walk,
-                        &mut walk,
-                    )?;
-                    for (k, class) in classes.classes.iter().enumerate() {
-                        results.classes[at + k] = class.energy;
-                        results.norms[at + k] = class.norm;
-                    }
-                    results.correlation[r] = classes.total;
+            if me.pc {
+                let classes = pc::class_energies(
+                    gpu,
+                    &counts,
+                    &blocks,
+                    &inputs,
+                    Batch::Budget,
+                    0.0,
+                    &mut h_walk,
+                    &mut h_walk_info,
+                    &mut walk,
+                    &mut walk_info,
+                )?;
+                for (k, class) in classes.classes.iter().enumerate() {
+                    results.classes[at + k] = class.energy;
+                    results.dropped[at + k] = class.dropped as u64;
                 }
-                true => {
-                    let classes = pc::class_energies(
-                        gpu,
-                        &counts,
-                        &blocks,
-                        &inputs,
-                        Batch::Budget,
-                        0.0,
-                        &mut h_walk,
-                        &mut h_walk_info,
-                        &mut walk,
-                        &mut walk_info,
-                    )?;
-                    for (k, class) in classes.classes.iter().enumerate() {
-                        results.classes[at + k] = class.energy;
-                        results.dropped[at + k] = class.dropped as u64;
-                    }
-                    results.correlation[r] = classes.total;
+                results.correlation[r] = classes.total;
+            } else {
+                let classes = sc::class_energies(
+                    gpu,
+                    &counts,
+                    &blocks,
+                    &inputs,
+                    Batch::Budget,
+                    &mut h_walk,
+                    &mut walk,
+                )?;
+                for (k, class) in classes.classes.iter().enumerate() {
+                    results.classes[at + k] = class.energy;
+                    results.norms[at + k] = class.norm;
                 }
+                results.correlation[r] = classes.total;
             }
             stage.end([gpu.stream()])?;
             drop(root);
@@ -1343,7 +1340,7 @@ impl Coupled {
             &mut impl fb_core_gpu::device::DeviceSliceMut<f64>,
             &mut impl fb_core_gpu::device::DeviceSliceMut<i32>,
         ),
-    ) -> Result<Coupled>
+    ) -> Result<Self>
     where
         H: fb_core_gpu::device::HostSliceMut<f64> + std::ops::DerefMut<Target = [f64]>,
         I: fb_core_gpu::device::HostSliceMut<i32> + std::ops::DerefMut<Target = [i32]>,
@@ -1355,7 +1352,7 @@ impl Coupled {
                     Some(Kets::Sc(k)) => &k[..],
                     _ => &[],
                 };
-                Coupled::Sc(super::qd::sc_effective_hamiltonian(
+                Self::Sc(super::qd::sc_effective_hamiltonian(
                     gpu, counts, blocks, pairs, kets, batch, host, scratch,
                 )?)
             }
@@ -1364,7 +1361,7 @@ impl Coupled {
                     Some(Kets::Pc(k)) => &k[..],
                     _ => &[],
                 };
-                Coupled::Pc(super::qd::pc_effective_hamiltonian(
+                Self::Pc(super::qd::pc_effective_hamiltonian(
                     gpu, counts, blocks, pairs, kets, batch, 0.0, host, host_info, scratch, info,
                 )?)
             }
@@ -1375,16 +1372,16 @@ impl Coupled {
     fn kets(&self, n: usize) -> Kets {
         let own = |k: usize| k * n + k;
         match self {
-            Coupled::Sc(e) => Kets::Sc((0..n).filter_map(|k| e[own(k)].clone()).collect()),
-            Coupled::Pc(e) => Kets::Pc((0..n).filter_map(|k| e[own(k)].clone()).collect()),
+            Self::Sc(e) => Kets::Sc((0..n).filter_map(|k| e[own(k)].clone()).collect()),
+            Self::Pc(e) => Kets::Pc((0..n).filter_map(|k| e[own(k)].clone()).collect()),
         }
     }
 
     /// Element `at`'s total, 0 where it is omitted.
     fn total(&self, at: usize) -> f64 {
         match self {
-            Coupled::Sc(e) => e[at].as_ref().map_or(0.0, |e| e.total),
-            Coupled::Pc(e) => e[at].as_ref().map_or(0.0, |e| e.total),
+            Self::Sc(e) => e[at].as_ref().map_or(0.0, |e| e.total),
+            Self::Pc(e) => e[at].as_ref().map_or(0.0, |e| e.total),
         }
     }
 }

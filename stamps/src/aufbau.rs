@@ -76,7 +76,7 @@ mod tests {
         for fill in &AUFBAU_ORDER {
             assert_eq!(fill.capacity, 2 * (2 * fill.l + 1));
         }
-        assert!(subshell_occupation(0).is_empty());
+        assert_eq!(subshell_occupation(0), [] as [i32; 0]);
         for z in 1..=118 {
             assert_eq!(subshell_occupation(z).iter().sum::<i32>(), z, "Z={z}");
         }

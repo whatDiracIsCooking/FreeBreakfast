@@ -70,7 +70,7 @@ impl Golden {
     /// # Panics
     /// If a file or a key is missing, or the start's extent is not the
     /// golden's.
-    pub fn load(name: &str) -> (Golden, Water) {
+    pub fn load(name: &str) -> (Self, Water) {
         let path = super::data_dir().join(format!("nevpt2_hessian/{name}.json"));
         let doc: Value = serde_json::from_str(&std::fs::read_to_string(&path).expect("the golden"))
             .expect("the golden's JSON");
@@ -130,7 +130,7 @@ impl Golden {
                 .map(|x| x.as_str().expect("a string").to_owned())
                 .collect()
         };
-        let golden = Golden {
+        let golden = Self {
             name: name.to_owned(),
             energy: doc["energies"]["casscf"]
                 .as_f64()

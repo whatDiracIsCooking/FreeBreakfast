@@ -66,7 +66,7 @@ struct Cubic {
 }
 
 impl Cubic {
-    fn seeded(seed: u64, r: usize) -> Cubic {
+    fn seeded(seed: u64, r: usize) -> Self {
         let s = Seeded::splitmix64(seed).uniform(r * (N + N * N + N * N * N));
         let (first, rest) = s.split_at(r * N);
         let (second, third) = rest.split_at(r * N * N);
@@ -84,7 +84,7 @@ impl Cubic {
                 (t(x, y, z) + t(x, z, y) + t(y, x, z) + t(y, z, x) + t(z, x, y) + t(z, y, x)) / 6.0
             })
             .collect();
-        Cubic {
+        Self {
             first: first.to_vec(),
             second,
             third,
@@ -300,9 +300,9 @@ fn one_root_has_no_products() {
         energies: &e,
         energy_x: &s[..N],
         energy_xy: &s[N..N + N * N],
-        a: &s[N + N * N..N + N * N + 1],
-        a_x: &s[N + N * N + 1..2 * N + N * N + 1],
-        a_xy: &s[2 * N + N * N + 1..2 * N + 2 * N * N + 1],
+        a: &s[(N + N * N)..=(N + N * N)],
+        a_x: &s[(N + N * N + 1)..=(2 * N + N * N)],
+        a_xy: &s[(2 * N + N * N + 1)..=(2 * N + 2 * N * N)],
     };
     let p = products(dw, &roots);
     assert_eq!(p.len(), N * N * N);

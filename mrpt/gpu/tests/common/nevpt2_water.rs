@@ -127,7 +127,7 @@ pub struct Moved {
 
 impl Moved {
     /// The evaluation's buffers from `budget` at the water's shape.
-    pub fn new<E>(s: &Shared<E>, budget: &Budget<'_>) -> Result<Moved> {
+    pub fn new<E>(s: &Shared<E>, budget: &Budget<'_>) -> Result<Self> {
         let f = s.functional();
         let (n, m, a, q) = (s.dims.n_ao, f.n_mo(), f.counts.act, f.counts.aux);
         let (dim, count) = (s.dim(), s.count());
@@ -161,7 +161,7 @@ impl Moved {
         .max()
         .unwrap_or(1);
         let dev = |len: usize| budget.device(0, len.max(1));
-        Ok(Moved {
+        Ok(Self {
             c: dev(n * m),
             vector: dev(dim),
             h_mo: dev(m * m),
@@ -675,7 +675,7 @@ impl QdMoved {
     /// The evaluation's buffers from `budget` at the water's shape over
     /// `roots` roots, PC's walk at `floor` ([`SA_PC_FLOOR`] at [`Sa`]'s
     /// points).
-    pub fn new<E>(s: &Shared<E>, budget: &Budget<'_>, roots: usize, floor: f64) -> Result<QdMoved> {
+    pub fn new<E>(s: &Shared<E>, budget: &Budget<'_>, roots: usize, floor: f64) -> Result<Self> {
         use fb_mrpt::nevpt2::{pc, qd_adjoint, sc};
         let f = s.functional();
         let (n, m, a, q) = (s.dims.n_ao, f.n_mo(), f.counts.act, f.counts.aux);
@@ -710,7 +710,7 @@ impl QdMoved {
         .max()
         .unwrap_or(1);
         let dev = |len: usize| budget.device(0, len.max(1));
-        Ok(QdMoved {
+        Ok(Self {
             roots,
             floor,
             c: dev(n * m),
@@ -837,7 +837,7 @@ impl QdMoved {
         let (dim, nr) = (s.dim(), self.roots);
         self.upload(s, held, b_rows, c, roots)?;
         let (mut gamma, mut gamma2) = (vec![0.0; a * a], vec![0.0; a.pow(4)]);
-        let mut add = |held: &mut Held<'_>, this: &mut QdMoved, scale: f64| -> Status {
+        let mut add = |held: &mut Held<'_>, this: &mut Self, scale: f64| -> Status {
             let end = this.host.take().expect("the host end is home");
             let (g1, end) = read(held, &this.gamma, a * a, end)?;
             let (g2, end) = read(held, &this.gamma2, a.pow(4), end)?;
@@ -1050,7 +1050,7 @@ impl QdMoved {
 
         // γ_SA at `weights` into `self.gamma` and `self.gamma2`, then the
         // active space and the Fock at C′ there: g_SA and f^SA.
-        let fock_at = |this: &mut QdMoved,
+        let fock_at = |this: &mut Self,
                        held: &mut Held<'_>,
                        p: &mut SaPoint<'_, '_, '_>,
                        weights: &[f64]|

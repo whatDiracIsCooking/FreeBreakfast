@@ -108,7 +108,7 @@ impl ResponseSpans {
         (n_atom, o): (usize, usize),
         (atoms, block, highest): (usize, usize, usize),
         fitted: bool,
-    ) -> ResponseSpans {
+    ) -> Self {
         let (n, q) = (dims.n_ao, dims.n_aux);
         let (v, w, n2) = (n - o, 3 * atoms, n * n);
         let m = columns(highest);
@@ -134,7 +134,7 @@ impl ResponseSpans {
         } else {
             Cphf::for_store(&mut device, &mut pinned, (n, o), (w + m, k))
         };
-        ResponseSpans {
+        Self {
             device,
             pinned,
             n,
@@ -188,7 +188,7 @@ impl ResponseSpans {
         };
         let admissible: Vec<usize> = (w..=3 * n_atom).filter(|&k| fits(k)).collect();
         let bytes = |k: usize| {
-            let spans = ResponseSpans::new(dims, (n_atom, o), (atoms, k, highest), false);
+            let spans = Self::new(dims, (n_atom, o), (atoms, k, highest), false);
             (spans.device_bytes(), spans.pinned_bytes())
         };
         let batch = bytes(w);
@@ -204,7 +204,7 @@ impl ResponseSpans {
     /// inner-outer CPHF (`docs/hessian.md`, "The solver"): `5 n_vir n_occ
     /// (block + m)` doubles more of gpu0's device scratch.
     #[must_use]
-    pub fn flexible(mut self) -> ResponseSpans {
+    pub fn flexible(mut self) -> Self {
         self.cphf = self.cphf.flexible(&mut self.device);
         self
     }

@@ -406,9 +406,12 @@ fn an_unlisted_members_crate_root_expect_fails() {
     let root = "//! A crate.\n#![expect(clippy::too_long_first_doc_paragraph, reason = \"x\")]\n";
     let file = |path: &str, text: &str| (path.to_owned(), text.to_owned());
     let listed = file("a/gpu/src/lib.rs", root);
-    assert!(opening_departures(std::slice::from_ref(&listed), &["a/gpu"]).is_empty());
+    assert_eq!(
+        opening_departures(std::slice::from_ref(&listed), &["a/gpu"]),
+        [] as [String; 0]
+    );
 
-    let found = opening_departures(&[listed.clone(), file("b/src/lib.rs", root)], &["a/gpu"]);
+    let found = opening_departures(&[listed, file("b/src/lib.rs", root)], &["a/gpu"]);
     assert_eq!(found.len(), 1, "{found:#?}");
     assert!(found[0].starts_with("b/src/lib.rs:2: "), "{found:#?}");
 
@@ -430,7 +433,10 @@ fn an_unlisted_members_crate_root_expect_fails() {
 
     let bindings = item.replace("fn f() {}", "mod bindings;");
     let generated = file(GENERATED_BINDINGS[0], &bindings);
-    assert!(opening_departures(std::slice::from_ref(&generated), &[]).is_empty());
+    assert_eq!(
+        opening_departures(std::slice::from_ref(&generated), &[]),
+        [] as [String; 0]
+    );
     let found = opening_departures(&[file("b/src/lib.rs", &bindings)], &[]);
     assert_eq!(
         found.len(),

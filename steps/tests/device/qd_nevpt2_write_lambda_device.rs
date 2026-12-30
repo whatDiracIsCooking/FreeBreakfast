@@ -118,7 +118,7 @@ fn carries_without_lambda(case: &Case<'_>) {
     let state = {
         let response = ran.plan.output(Nevpt2ResponseStep);
         let (device, host) = response.adjoint(0).lambda;
-        host.len() + device.iter().flatten().map(|p| p.len()).sum::<usize>()
+        host.len() + device.iter().flatten().map(DeviceSlice::len).sum::<usize>()
     };
     drop(ran);
     let full = full_set(&dir, &lean, state);

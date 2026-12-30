@@ -175,8 +175,8 @@ use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core::primitives::strict_index;
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
 
@@ -228,11 +228,11 @@ pub struct Coordinates {
 impl Coordinates {
     /// The `n_x` Cartesian coordinates, Q the identity.
     #[must_use]
-    pub fn cartesian(n_x: usize) -> Coordinates {
+    pub fn cartesian(n_x: usize) -> Self {
         let rows = (0..n_x * n_x)
             .map(|k| f64::from(u8::from(k / n_x == k % n_x)))
             .collect();
-        Coordinates { rows, n_x }
+        Self { rows, n_x }
     }
 
     /// The coordinates whose rows are `rows`, row i at `i n_x`.
@@ -240,7 +240,7 @@ impl Coordinates {
     /// # Errors
     /// `InvalidConfig` for rows that are not whole rows of `n_x`, none, or
     /// not orthonormal within 1e-10, naming the pair.
-    pub fn new(rows: Vec<f64>, n_x: usize) -> Result<Coordinates> {
+    pub fn new(rows: Vec<f64>, n_x: usize) -> Result<Self> {
         if n_x == 0 || rows.is_empty() || !rows.len().is_multiple_of(n_x) {
             return Err(Error::config(format!(
                 "nevpt2 Hessian: {} coordinate doubles are not whole rows of {n_x}",
@@ -262,7 +262,7 @@ impl Coordinates {
                 }
             }
         }
-        Ok(Coordinates { rows, n_x })
+        Ok(Self { rows, n_x })
     }
 
     /// The coordinates' count, k.
@@ -641,7 +641,7 @@ pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     );
     let k = stacks.0.len() / m2;
     let held = terms_held(f, n_det, k);
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < held || room < k * k {
         return Err(Error::config(format!(
             "nevpt2 SC Hessian: the scratch is {} doubles and the host end {room}, under the \
@@ -918,7 +918,7 @@ pub fn rotation_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (m2, bq) = (m * m, q * m * m);
     let k = stacks.0.len() / m2;
     let (need, pinned) = rotation_scratch(f, k);
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned {
         return Err(Error::config(format!(
             "nevpt2 rotation terms: the scratch is {} doubles and the host end {room}, under the \
@@ -1276,7 +1276,7 @@ where
         return Ok(out);
     }
     let (need, pinned) = degenerate_scratch(f, n_det, k);
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if held.len() < need || room < pinned {
         return Err(Error::config(format!(
             "nevpt2 degenerate pairs: the scratch is {} doubles and the host end {room}, under \

@@ -38,7 +38,7 @@ impl Plan {
     /// The contraction `spec` over operands and a target laid out as `a`,
     /// `b` and `out`.
     #[track_caller]
-    fn new(spec: &str, a: &Block, b: &Block, out: &Block) -> Result<Plan> {
+    fn new(spec: &str, a: &Block, b: &Block, out: &Block) -> Result<Self> {
         let fail = |why: String| Error::config(format!("contraction {spec}: {why}"));
         let (ins, to) = spec
             .split_once("->")
@@ -102,7 +102,7 @@ impl Plan {
             .map(|&c| extent[c as usize].unwrap_or(1))
             .collect();
         let to_letters: Vec<char> = to.chars().collect();
-        Ok(Plan {
+        Ok(Self {
             m,
             n,
             k,

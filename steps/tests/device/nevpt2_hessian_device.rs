@@ -1059,15 +1059,15 @@ fn the_qd_divisions_are_refused_before_the_lagrangian_and_any_cp_solve() {
         );
     };
     let e = refused_with(&text, &written, "nevpt2_qd_divisions_roots", |e| {
-        e[1] = e[0] + 5e-9
+        e[1] = e[0] + 5e-9;
     });
     at(&e, "divisions.rs", "CASSCF roots 0 and 1");
     let e = refused_with(&text, &written, "nevpt2_qd_divisions_edge", |e| {
-        e[1] = edge - 5e-9
+        e[1] = edge - 5e-9;
     });
     at(&e, "divisions.rs", "the ensemble's edge, roots 1 and 2");
     let e = refused_with(&text, &written, "nevpt2_qd_divisions_qd", |e| {
-        e[1] += h(0, 0) - h(1, 1)
+        e[1] += h(0, 0) - h(1, 1);
     });
     at(&e, "lagrangian.rs", "states 0 and 1 of H_eff");
 }
@@ -1163,8 +1163,9 @@ fn the_nevpt2_hessians_steps_round_trip_through_their_files() {
         loaded.plan.output(Hessian::<Casscf>(PhantomData)),
     );
     assert_eq!(a.total(), b.total());
-    let energies =
-        |h: &fb_steps::HessianOutput| (h.casscf().and_then(|c| c.nevpt2())).map(|n| n.energies());
+    let energies = |h: &fb_steps::HessianOutput| {
+        (h.casscf().and_then(|c| c.nevpt2())).map(fb_steps::Nevpt2HessianRecord::energies)
+    };
     assert_eq!(
         (a.asymmetry(), a.sum_rule(), energies(&a)),
         (b.asymmetry(), b.sum_rule(), energies(&b))

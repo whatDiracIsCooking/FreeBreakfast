@@ -176,7 +176,7 @@ impl CubicResponseSpans {
         dims: &EriDims,
         (n_atom, n_occ): (usize, usize),
         (s, b, a): (usize, usize, usize),
-    ) -> CubicResponseSpans {
+    ) -> Self {
         let (n, o, q, x) = (dims.n_ao, n_occ, dims.n_aux, 3 * n_atom);
         let (w, oo) = (3 * s, o * o);
         let records = EriManager::gradient_scratch(dims, n_atom);
@@ -195,7 +195,7 @@ impl CubicResponseSpans {
             x * x * x,
             2 * w * n * n,
         ];
-        CubicResponseSpans {
+        Self {
             widths: (s, b, a),
             past: records,
             start,
@@ -326,10 +326,10 @@ impl EriManager {
     ) -> (usize, usize) {
         let (n, o) = (dims.n_ao, n_occ);
         [
-            EriManager::jk_derivative_least(dims, aux, o, 1),
-            EriManager::transform_derivative_least(dims, aux, (o, o)),
-            EriManager::transform_least(dims, (z_block(n, o, s, b) * o, o)),
-            EriManager::lambda_stack_least(dims, (o, 3 * s * o), b),
+            Self::jk_derivative_least(dims, aux, o, 1),
+            Self::transform_derivative_least(dims, aux, (o, o)),
+            Self::transform_least(dims, (z_block(n, o, s, b) * o, o)),
+            Self::lambda_stack_least(dims, (o, 3 * s * o), b),
         ]
         .into_iter()
         .fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1)))

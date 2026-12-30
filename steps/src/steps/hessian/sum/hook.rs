@@ -128,8 +128,8 @@ impl HessianHook for Scf {
         view: &View<'_, MainBus, Hessian<Self>>,
         (metric, metric_k): (&[f64], Option<&[f64]>),
     ) -> Status {
-        let one = view.read(OneElectronHessian::<Scf>(PhantomData));
-        let explicit = view.read(DfHessian::<Scf>(PhantomData));
+        let one = view.read(OneElectronHessian::<Self>(PhantomData));
+        let explicit = view.read(DfHessian::<Self>(PhantomData));
         let Some(response) = view.read_optional(ResponseHessianStep) else {
             return Err(fb_core::error_handling::Error::config(
                 "the SCF's Hessian reads response_hessian, which the plan does not hold",

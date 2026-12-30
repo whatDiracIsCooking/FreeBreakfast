@@ -36,21 +36,19 @@ pub(super) fn keep<'s>(
     let ranges = [out.at(&out.h_bar, at), out.at(&out.x, at)];
     let states = out.report.len();
     let (o, c) = (out.z_o.len() / states, out.z_c.len() / states);
-    let (mut to_o, mut to_c, h_bar, x) = match out.coupling.as_mut().filter(|_| coupling) {
-        Some(k) => {
-            let h = &mut k.h_pq;
-            let (o, c) = (h.z_o.len(), h.z_c.len());
-            let z = (part_mut(&mut h.z_o, 0, o), part_mut(&mut h.z_c, 0, c));
-            (z.0, z.1, &mut h.h_bar[..], &mut h.x[..])
-        }
-        None => {
-            let [h_bar, x] = ranges;
-            let z = (
-                part_mut(&mut out.z_o, at * o, o),
-                part_mut(&mut out.z_c, at * c, c),
-            );
-            (z.0, z.1, &mut out.h_bar[h_bar], &mut out.x[x])
-        }
+    let (mut to_o, mut to_c, h_bar, x) = if let Some(k) = out.coupling.as_mut().filter(|_| coupling)
+    {
+        let h = &mut k.h_pq;
+        let (o, c) = (h.z_o.len(), h.z_c.len());
+        let z = (part_mut(&mut h.z_o, 0, o), part_mut(&mut h.z_c, 0, c));
+        (z.0, z.1, &mut h.h_bar[..], &mut h.x[..])
+    } else {
+        let [h_bar, x] = ranges;
+        let z = (
+            part_mut(&mut out.z_o, at * o, o),
+            part_mut(&mut out.z_c, at * c, c),
+        );
+        (z.0, z.1, &mut out.h_bar[h_bar], &mut out.x[x])
     };
     // Waited on: the host ends are written again by the next solve.
     let z_o = turn_read!(on.upload(&mut to_o, z_o)?)?;

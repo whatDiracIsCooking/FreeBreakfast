@@ -68,7 +68,7 @@ pub struct StabilityTable {
 
 impl Default for StabilityTable {
     fn default() -> Self {
-        StabilityTable {
+        Self {
             kind: StabilityKind::Singlet,
             roots: 1,
             tolerance: 1e-5,

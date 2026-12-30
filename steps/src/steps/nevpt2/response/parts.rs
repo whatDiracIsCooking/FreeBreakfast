@@ -18,8 +18,8 @@ pub(super) struct Parts {
 impl Parts {
     /// No group yet, its first mark counting from `device`'s and
     /// `pinned`'s bytes: a layout laid past another step's tenants.
-    pub(super) fn past(device: &Layout, pinned: &Layout) -> Parts {
-        Parts {
+    pub(super) fn past(device: &Layout, pinned: &Layout) -> Self {
+        Self {
             at: (device.bytes(), pinned.bytes()),
             named: Vec::new(),
         }

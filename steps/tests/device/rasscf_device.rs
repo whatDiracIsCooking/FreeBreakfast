@@ -143,7 +143,7 @@ fn the_rasscf_reaches_the_references_roots_and_restarts_from_its_files() {
     );
     assert!(miss <= ROOT_BAR, "max |dE| = {miss:e} over {ROOT_BAR:e}");
     assert!(ran.gradient_norm() < 1e-9, "|g| over conv_tol_grad");
-    assert_eq!(ran.ras().map(|s| s.ras()), Some([1, 2, 1]));
+    assert_eq!(ran.ras().map(fb_mcscf::ras::Spec::ras), Some([1, 2, 1]));
     assert_eq!(ran.energies(), loaded.energies());
     assert_eq!(ran.spin_squares(), loaded.spin_squares());
     assert_eq!(ran.weights(), loaded.weights());
@@ -205,7 +205,7 @@ fn the_rasscf_from_the_references_minimum_holds_its_roots_and_restarts_from_its_
     );
     assert!(miss <= ROOT_BAR, "max |dE| = {miss:e} over {ROOT_BAR:e}");
     assert!(ran.gradient_norm() < 1e-9, "|g| over conv_tol_grad");
-    assert_eq!(ran.ras().map(|s| s.ras()), Some([1, 2, 1]));
+    assert_eq!(ran.ras().map(fb_mcscf::ras::Spec::ras), Some([1, 2, 1]));
 
     let loaded = run(config(&dir, "load = true\n"), Backing::Real).expect("the load");
     let loaded = loaded.plan.output(RasscfStep);

@@ -335,7 +335,7 @@ impl<'a> Records<'a> {
         scratch: &'a Lease<'_>,
         g: usize,
         ((aux_span, h_aux_span), sl): ((Span<f64>, Span<f64>), RecordsLayout),
-    ) -> Result<Records<'a>> {
+    ) -> Result<Self> {
         let (aux_dev, h_aux) = (scratch.device(g, aux_span), scratch.pinned(g, h_aux_span));
         let (aux_dev, aux_rec, aux_sph, aux_of_l) = upload_aux(d, aux, s0, (aux_dev, h_aux))?;
         let bra = BraRecords::form(
@@ -618,7 +618,7 @@ fn launch<'s>(
     let cols = batch.cols(d);
     let bra = &records.bra;
     let first = bra.first_pair[batch.class];
-    let pairs = &bra.prefix[first + batch.class..first + batch.class + class.n_pair + 1];
+    let pairs = &bra.prefix[(first + batch.class)..=(first + batch.class + class.n_pair)];
     let diag = &bra.diagonal[first..first + class.n_pair];
     let (aux_rec, aux_sph) = (&records.aux_rec, &records.aux_sph);
     // The kernel adds, so the batch is zeroed first, on the buffer's

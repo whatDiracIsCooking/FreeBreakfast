@@ -64,7 +64,7 @@ pub struct LocalizationTable {
 
 impl Default for LocalizationTable {
     fn default() -> Self {
-        LocalizationTable {
+        Self {
             mode: LocalizationMode::PipekMezey,
             exponent: None,
             max_sweeps: 64,

@@ -175,12 +175,12 @@ struct Frame {
 }
 
 impl Frame {
-    fn new((counts, frozen): (Counts, usize), seed: u64) -> Frame {
+    fn new((counts, frozen): (Counts, usize), seed: u64) -> Self {
         let mut random = Random(seed);
         let len = counts.aux * n_mo(&counts, frozen).pow(2);
         let b = random.values(len);
         let d = random.values(len);
-        Frame {
+        Self {
             counts,
             frozen,
             b,
@@ -286,11 +286,11 @@ struct BlockBars {
 }
 
 impl BlockBars {
-    fn random(frame: &mut Frame) -> BlockBars {
+    fn random(frame: &mut Frame) -> Self {
         let c = frame.counts;
         let lens = c.lens();
         let r = &mut frame.random;
-        BlockBars {
+        Self {
             blocks: MoBlocks {
                 aa: r.values(lens.aa),
                 ca: r.values(lens.ca),

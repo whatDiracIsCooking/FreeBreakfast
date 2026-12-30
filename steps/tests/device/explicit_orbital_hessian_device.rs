@@ -153,7 +153,7 @@ fn forced(config: &Config, ring: usize) -> u64 {
 /// triangle (0 without it).
 fn skew_water(key: bool, product: bool, devices: &[i32], at_least: bool, ring: usize) -> Found {
     let mut config = common::loaded("h2o_skew_ccpvdz", "[hessian]\n");
-    let hessian = config.options_mut::<fb_steps::HessianResponseStep>();
+    let hessian = config.options_mut::<HessianResponseStep>();
     hessian.explicit_orbital_hessian = Some(key);
     hessian.mo_store_product = product;
     config.resources.devices = devices.to_vec();
@@ -369,7 +369,7 @@ fn waters_loaded_mo_store_gives_the_same_hessian() {
     assert!(!off.is_nan() && off <= SAME_BAR * largest, "{off:e}");
 
     let mut config = parse("[mo_store]\nload = true\n");
-    config.input = Some(ran_dir.clone());
+    config.input = Some(ran_dir);
     let Err(error) = run(config, Backing::Dry) else {
         panic!("a store loaded beside an SCF that is not is refused at setup");
     };

@@ -4402,7 +4402,7 @@ fn the_examples_are_listed() {
         .map(|e| e.unwrap().file_name().into_string().unwrap())
         .filter(|f| f.ends_with(".toml"))
         .collect();
-    let listed: BTreeSet<String> = EXAMPLES.iter().map(|f| f.to_string()).collect();
+    let listed: BTreeSet<String> = EXAMPLES.iter().map(ToString::to_string).collect();
     assert_eq!(on_disk, listed);
 }
 
@@ -4423,7 +4423,7 @@ fn accepted_keys() -> BTreeSet<String> {
             list.split('`')
                 .skip(1)
                 .step_by(2)
-                .map(str::to_string)
+                .map(str::to_owned)
                 .collect(),
         )
     }

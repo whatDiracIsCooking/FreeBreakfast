@@ -106,22 +106,19 @@ fn check(p: &Point, b_set: &str, read: fn(&str) -> Vec<f64>, shares_set: Option<
         assert_eq!(n.koo.len(), m * m * n3, "{contraction:?}: the κ_oo rows");
         // Each share's entry at (row i, coordinate x), in SHARES' order.
         let entry = |i: usize, x: usize| -> [f64; 5] {
-            match i < per {
-                true => {
-                    let at = x * per + i;
-                    [
-                        n.rows[at],
-                        rho.rows[at],
-                        z.joint[at],
-                        z.frame[at],
-                        pairs.rows[at],
-                    ]
-                }
-                false => {
-                    let (pp, qq) = oo[i - per];
-                    let at = x * m * m + pp + m * qq;
-                    [n.koo[at], rho.koo[at], 0.0, 0.0, pairs.koo[at]]
-                }
+            if i < per {
+                let at = x * per + i;
+                [
+                    n.rows[at],
+                    rho.rows[at],
+                    z.joint[at],
+                    z.frame[at],
+                    pairs.rows[at],
+                ]
+            } else {
+                let (pp, qq) = oo[i - per];
+                let at = x * m * m + pp + m * qq;
+                [n.koo[at], rho.koo[at], 0.0, 0.0, pairs.koo[at]]
             }
         };
         let source = qd_source(n.clone(), &rho, z, &pairs);
@@ -139,12 +136,11 @@ fn check(p: &Point, b_set: &str, read: fn(&str) -> Vec<f64>, shares_set: Option<
         let mut failures = Vec::new();
         for x in 0..n3 {
             for i in 0..n_param {
-                let got = match i < per {
-                    true => source.rows[x * per + i],
-                    false => {
-                        let (pp, qq) = oo[i - per];
-                        source.koo[x * m * m + pp + m * qq]
-                    }
+                let got = if i < per {
+                    source.rows[x * per + i]
+                } else {
+                    let (pp, qq) = oo[i - per];
+                    source.koo[x * m * m + pp + m * qq]
                 };
                 let (want, bar) = (b[i * n3 + x], bar[i * n3 + x]);
                 let allowance = 2.0 * bar;

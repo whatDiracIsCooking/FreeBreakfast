@@ -601,12 +601,11 @@ impl Step<Run<ProbeOutput, Job>> for Probe {
                             (l_o, l_c, l_t): (&[f64], &[f64], &[f64])|
              -> Status {
                 let own;
-                let (x_o, x_c, x_t) = match &e.columns {
-                    Some(x) => (&x.orbital[..], &x.ci[..], &x.theta[..]),
-                    None => {
-                        own = every_pair(&job.weights, l_t, n3);
-                        (&l_o[..n3 * count], &l_c[..n3 * dim * r], &own[..])
-                    }
+                let (x_o, x_c, x_t) = if let Some(x) = &e.columns {
+                    (&x.orbital[..], &x.ci[..], &x.theta[..])
+                } else {
+                    own = every_pair(&job.weights, l_t, n3);
+                    (&l_o[..n3 * count], &l_c[..n3 * dim * r], &own[..])
                 };
                 share(
                     held,

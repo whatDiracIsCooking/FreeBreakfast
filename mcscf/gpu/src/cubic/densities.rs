@@ -105,7 +105,7 @@ impl<'a> FirstOrder<'a> {
         kappa: Part<'a, f64>,
         base: (&'a [f64], &'a [f64]),
         transition: (&'a [f64], &'a [f64]),
-    ) -> FirstOrder<'a> {
+    ) -> Self {
         FirstOrder {
             orbitals,
             generator: kappa,
@@ -122,7 +122,7 @@ impl<'a> FirstOrder<'a> {
         orbitals: Part<'a, f64>,
         tau: Part<'a, f64>,
         base: (&'a [f64], &'a [f64]),
-    ) -> FirstOrder<'a> {
+    ) -> Self {
         FirstOrder {
             orbitals,
             generator: tau,

@@ -104,19 +104,19 @@ struct Integrals {
 }
 
 impl Integrals {
-    fn seeded(seed: u64) -> Integrals {
+    fn seeded(seed: u64) -> Self {
         let (q, o, v) = DIMS;
         let lens = [o * o * q, o * v * q, o * v * q, v * v * q];
-        Integrals {
+        Self {
             blocks: [0, 1, 2, 3].map(|k| Seeded::splitmix64(seed + k as u64).uniform(lens[k])),
             fock: Seeded::splitmix64(seed + 4).uniform((o + v) * (o + v)),
         }
     }
 
     /// `self + h along`.
-    fn moved(&self, h: f64, along: &Integrals) -> Integrals {
+    fn moved(&self, h: f64, along: &Self) -> Self {
         let add = |x: &Vec<f64>, y: &Vec<f64>| x.iter().zip(y).map(|(x, y)| x + h * y).collect();
-        Integrals {
+        Self {
             blocks: [0, 1, 2, 3].map(|k| add(&self.blocks[k], &along.blocks[k])),
             fock: add(&self.fock, &along.fock),
         }

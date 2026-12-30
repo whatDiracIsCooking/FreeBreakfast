@@ -390,8 +390,8 @@ impl Spans {
         (n_mo, n_core, n_act): (usize, usize, usize),
         (dim, weights): (usize, &[f64]),
         (atoms, own): (usize, usize),
-    ) -> Result<Spans> {
-        Spans::with_rotations(
+    ) -> Result<Self> {
+        Self::with_rotations(
             (device, pinned),
             dims,
             (n_mo, n_core, n_act),
@@ -429,13 +429,13 @@ impl Spans {
         (dim, weights): (usize, &[f64]),
         (atoms, own): (usize, usize),
         rotations: Rotations,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
         let roots = weights.len();
         let theta = rotations.slots(weights);
         let size = count + dim * roots + theta;
         let (m, q, s) = (n_mo, dims.n_aux, 3 * own);
-        Ok(Spans {
+        Ok(Self {
             shape: Shape {
                 n: dims.n_ao,
                 m,
@@ -525,7 +525,7 @@ impl Spans {
     /// writes beside it, and the explicit pass's store and partner (`n_aux
     /// n_occ n_mo` each).
     #[must_use]
-    pub fn with_z(mut self, (device, pinned): (&mut Layout, &mut Layout), n_atom: usize) -> Spans {
+    pub fn with_z(mut self, (device, pinned): (&mut Layout, &mut Layout), n_atom: usize) -> Self {
         let Shape {
             n,
             m,
@@ -566,7 +566,7 @@ impl Spans {
     /// `n_ao²`) and of `hessian_explicit`'s (four `(3 n_atom)²` and
     /// `n_aux²`), z_o's and z_c's.
     #[must_use]
-    pub fn with_lxy(self, (device, pinned): (&mut Layout, &mut Layout), n_atom: usize) -> Spans {
+    pub fn with_lxy(self, (device, pinned): (&mut Layout, &mut Layout), n_atom: usize) -> Self {
         let mut spans = self.with_z((device, &mut *pinned), n_atom);
         let Shape { n, m, a, q, .. } = spans.shape;
         let n3 = 3 * n_atom;
@@ -588,7 +588,7 @@ impl Spans {
     /// [`ThirdDerivative::size`] each); pinned, their end and I^x z, as
     /// many.
     #[must_use]
-    pub fn with_terms(self, (device, pinned): (&mut Layout, &mut Layout), n_atom: usize) -> Spans {
+    pub fn with_terms(self, (device, pinned): (&mut Layout, &mut Layout), n_atom: usize) -> Self {
         let mut spans = self.with_lxy((&mut *device, &mut *pinned), n_atom);
         let len = 3 * n_atom * spans.shape.size;
         spans.terms = Some(TermsSpans {
@@ -618,7 +618,7 @@ impl Spans {
         (device, pinned): (&mut Layout, &mut Layout),
         dims: &EriDims,
         vectors: usize,
-    ) -> Spans {
+    ) -> Self {
         let Shape { m, a, q, dim, .. } = self.shape;
         let work = EriManager::active_space_scratch(device, dims, (m, a));
         self.orbitals = Some(OrbitalSpans {

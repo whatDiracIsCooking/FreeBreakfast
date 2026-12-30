@@ -261,7 +261,7 @@ impl Entry for CasciStep {
     const KIND: StepKind = StepKind::Energy;
 
     fn files(config: &Config, _: &Dims) -> Vec<File<CasciOutput>> {
-        let table = config.options::<CasciStep>();
+        let table = config.options::<Self>();
         let (a, r) = (table.ncas.unwrap_or(0), table.nroots);
         let rdm1: HostArray<CasciOutput> = (|out| &out.rdm1, |out| &mut out.rdm1);
         Vec::from([

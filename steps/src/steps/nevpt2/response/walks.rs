@@ -33,22 +33,22 @@ use fb_mrpt::nevpt2::{pc, pc_adjoint, qd, sc_adjoint};
 /// The walk's; in a Hessian's or a cubic's run under PC, `Numerical` naming every
 /// class kept below [`KEPT`], its kept, and the `[hessian] pc_floor` of
 /// [`KEPT`] that cuts it.
-pub(super) fn walk_back<'a>(
+pub(super) fn walk_back(
     (pc, floor, hessian): (bool, f64, bool),
     (gpu, counts, (built, blocks), bars): (
-        &fb_core_gpu::device::GpuResources,
-        &fb_mrpt::integrals::Counts,
+        &GpuResources,
+        &Counts,
         (&Built<'_>, &impl BlockSource),
         &mut EnergyBars<'_>,
     ),
     (lambda, host, scratch): (
         impl LambdaTarget,
-        &mut Option<fb_core_gpu::budget::PinnedScratch<'a, f64>>,
+        &mut Option<PinnedScratch<'_, f64>>,
         &mut PartMut<'_, f64>,
     ),
     (host_info, info): (
-        &mut Option<fb_core_gpu::budget::PinnedScratch<'_, i32>>,
-        &mut fb_core_gpu::budget::DeviceScratch<'_, i32>,
+        &mut Option<PinnedScratch<'_, i32>>,
+        &mut DeviceScratch<'_, i32>,
     ),
     dropped: &mut [u64; 8],
 ) -> Result<ClassEnergies> {
@@ -247,7 +247,7 @@ where
 ///
 /// # Errors
 /// The walk's.
-pub(super) fn backwards<'a, L: LambdaTarget>(
+pub(super) fn backwards<L: LambdaTarget>(
     pc: Option<f64>,
     ws: &[&[f64]],
     (gpu, counts, (built, blocks), bars): (
@@ -259,7 +259,7 @@ pub(super) fn backwards<'a, L: LambdaTarget>(
     (lambdas, handoff, host, scratch): (
         &mut [L],
         &mut SeedHandoff<'_>,
-        &mut Option<PinnedScratch<'a, f64>>,
+        &mut Option<PinnedScratch<'_, f64>>,
         &mut PartMut<'_, f64>,
     ),
     (host_info, info, perturbers): (
@@ -328,7 +328,7 @@ pub(super) fn density<H, I>(
     (host, scratch): (&mut Option<H>, &mut PartMut<'_, f64>),
     (host_info, info, perturbers): (&mut Option<I>, &mut DeviceScratch<'_, i32>, &mut [f64]),
     d_pt2: &mut DeviceScratch<'_, f64>,
-) -> fb_core::error_handling::Status
+) -> Status
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,

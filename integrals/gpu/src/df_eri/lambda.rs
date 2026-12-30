@@ -401,12 +401,11 @@ impl EriManager {
                 let (st0, rest) = state.split_first_mut().expect("a GPU has its state");
                 let (gpu0, mut works) = (&**gpu0, others.iter().zip(rest.iter_mut()));
                 for (g, share) in shares.iter().enumerate() {
-                    let (gpu, st, source) = match g {
-                        GPU0 => (gpu0, &mut *st0, None),
-                        _ => {
-                            let (gpu, st) = works.next().expect("a share a GPU");
-                            (&**gpu, st, Some((gpu0, &mut *st0)))
-                        }
+                    let (gpu, st, source) = if g == GPU0 {
+                        (gpu0, &mut *st0, None)
+                    } else {
+                        let (gpu, st) = works.next().expect("a share a GPU");
+                        (&**gpu, st, Some((gpu0, &mut *st0)))
                     };
                     gpu_lambda(
                         (d, basis),

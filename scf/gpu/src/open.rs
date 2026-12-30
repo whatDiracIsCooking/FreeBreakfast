@@ -97,9 +97,9 @@ impl OpenSpans {
     /// The spans at `n` AOs and `m` singly occupied orbitals, placed after
     /// what `dev` already holds.
     #[must_use]
-    pub fn new(dev: &mut Layout, n: usize, m: usize) -> OpenSpans {
+    pub fn new(dev: &mut Layout, n: usize, m: usize) -> Self {
         let n2 = n * n;
-        OpenSpans {
+        Self {
             fa: dev.span(n2),
             fb: dev.span(n2),
             da: dev.span(n2),
@@ -144,7 +144,7 @@ impl<'l> Open<'l> {
         scratch: &'l Lease<'_>,
         spans: OpenSpans,
         n: usize,
-    ) -> fb_core::error_handling::Result<Open<'l>> {
+    ) -> fb_core::error_handling::Result<Self> {
         let g = gpu.gpu();
         let dev = |span| scratch.device(g, span);
         let mut identity = dev(spans.identity);

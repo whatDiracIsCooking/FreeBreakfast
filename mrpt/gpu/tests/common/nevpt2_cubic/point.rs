@@ -424,10 +424,10 @@ impl Point {
     ///
     /// # Panics
     /// If the plan fails, the Lagrangian or a CP solve among it.
-    pub fn build(contraction: Contraction) -> &'static Point {
+    pub fn build(contraction: Contraction) -> &'static Self {
         static POINTS: [OnceLock<Point>; 2] = [OnceLock::new(), OnceLock::new()];
         POINTS[usize::from(contraction == Contraction::Pc)]
-            .get_or_init(|| Point::on(&WATER, contraction, &[]).0)
+            .get_or_init(|| Self::on(&WATER, contraction, &[]).0)
     }
 
     /// The point under `contraction` and the coupled CASSCF operator's
@@ -440,8 +440,8 @@ impl Point {
     ///
     /// # Panics
     /// [`Point::build`]'s, and a product's failure.
-    pub fn build_with(contraction: Contraction, columns: &[Vec<f64>]) -> (Point, Vec<Vec<f64>>) {
-        Point::on(&WATER, contraction, columns)
+    pub fn build_with(contraction: Contraction, columns: &[Vec<f64>]) -> (Self, Vec<Vec<f64>>) {
+        Self::on(&WATER, contraction, columns)
     }
 
     /// [`Point::build_with`] at `case`'s point.
@@ -452,7 +452,7 @@ impl Point {
         case: &'static Case,
         contraction: Contraction,
         columns: &[Vec<f64>],
-    ) -> (Point, Vec<Vec<f64>>) {
+    ) -> (Self, Vec<Vec<f64>>) {
         let plan = water::run_on(
             case.water(),
             case.bases,
@@ -463,7 +463,7 @@ impl Point {
             (plan.output(Probe).got.lock().expect("unpoisoned").take()).expect("the probe ran");
         let mut water = case.water();
         water.c = got.c;
-        let point = Point {
+        let point = Self {
             case,
             contraction,
             water,

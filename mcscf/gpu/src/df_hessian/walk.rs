@@ -120,11 +120,7 @@ impl<'s> Targets<'s> {
     /// root the field's, and a run's
     /// scratch `scratch`, `(fock, hamiltonian)`, empty for one root.
     #[must_use]
-    pub fn new(
-        out: HessianStacks<'s>,
-        scratch: (&'s mut [f64], &'s mut [f64]),
-        n3: usize,
-    ) -> Targets<'s> {
+    pub fn new(out: HessianStacks<'s>, scratch: (&'s mut [f64], &'s mut [f64]), n3: usize) -> Self {
         Targets { out, scratch, n3 }
     }
 

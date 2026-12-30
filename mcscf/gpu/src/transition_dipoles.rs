@@ -64,7 +64,7 @@ impl Spaces {
         from.ras() == to.ras() && from.nelec() == to.nelec(),
         "the two are over the same subspaces and electrons"
     )]
-    pub fn new(from: &Spec, to: &Spec) -> Result<Spaces> {
+    pub fn new(from: &Spec, to: &Spec) -> Result<Self> {
         let ([n1, n2, n3], (na, nb)) = (to.ras(), to.nelec());
         let least = from.min_holes().min(to.min_holes());
         let holes = from.max_holes().max(to.max_holes());
@@ -75,7 +75,7 @@ impl Spaces {
             let limits = (s.min_holes(), s.max_holes(), s.max_electrons());
             Space::new(&alpha, &beta, limits.0, limits.1, limits.2)
         };
-        Ok(Spaces {
+        Ok(Self {
             from: over(from)?,
             to: over(to)?,
             both: Space::new(&alpha, &beta, least, holes, electrons)?,
@@ -154,7 +154,7 @@ impl Spans {
         spaces: &Spaces,
         (n_ao, n_core): (usize, usize),
         roots: (usize, usize),
-    ) -> Spans {
+    ) -> Self {
         let n_act = spaces.sets.0.n_orbitals();
         let shape = Shape {
             n_ao,
@@ -164,7 +164,7 @@ impl Spans {
         };
         let dim = spaces.both.dimension();
         let results = shape.results().iter().sum();
-        Spans {
+        Self {
             shape,
             vectors: device.span(dim * (roots.0 + roots.1)),
             half: device.span(n_ao * shape.occupied()),

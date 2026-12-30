@@ -151,7 +151,7 @@ impl System {
     /// `case`'s system, its sets, charge and frozen count the case's, at
     /// the committed `c` and `epsilon` arrays, its aux functions held to
     /// the case's `naux`.
-    pub fn new(case: &Value, c: &str, epsilon: &str) -> System {
+    pub fn new(case: &Value, c: &str, epsilon: &str) -> Self {
         let name = case["name"].as_str().unwrap();
         let m = molecule(case);
         let place = |stamp: fb_basis::BasisStamp| stamp.primitive_normalized().place(&m).unwrap();
@@ -167,7 +167,7 @@ impl System {
         let v = fb_integrals_host::v_potential_en::potential_en(&basis, &charges);
         let h = unpack(n, &t.iter().zip(&v).map(|(t, v)| t + v).collect::<Vec<_>>());
         let s = unpack(n, &fb_integrals_host::s_overlap::overlap(&basis));
-        System {
+        Self {
             c: committed(c, &[n, n]),
             eps: committed(epsilon, &[n]),
             o: (m.electron_count() / 2) as usize,

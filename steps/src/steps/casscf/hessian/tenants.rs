@@ -212,16 +212,13 @@ pub(super) fn core_first(
     (hx, vx): (&mut [f64], &mut [f64]),
 ) {
     let basis = &shared.basis;
-    match charges {
-        Some(charges) => {
-            kinetic_derivative_into(basis, atoms.clone(), hx);
-            potential_en_derivative_into(basis, charges, atoms.clone(), vx);
-        }
-        None => {
-            let layout = store.layout();
-            layout.gather_invariant(store.kinetic_first(), atoms.clone(), hx);
-            layout.gather_potential_en(store.potential_first(), atoms.clone(), vx);
-        }
+    if let Some(charges) = charges {
+        kinetic_derivative_into(basis, atoms.clone(), hx);
+        potential_en_derivative_into(basis, charges, atoms.clone(), vx);
+    } else {
+        let layout = store.layout();
+        layout.gather_invariant(store.kinetic_first(), atoms.clone(), hx);
+        layout.gather_potential_en(store.potential_first(), atoms.clone(), vx);
     }
     hx.iter_mut().zip(vx.iter()).for_each(|(t, v)| *t += v);
 }
@@ -237,10 +234,10 @@ pub(super) fn first_derivatives(
 ) {
     let atoms = 0..shared.dims.n_atom;
     metric_first_gather(aux, store.metric_first(), m1);
-    if !holds_first_derivatives(shared) {
-        overlap_derivative_into(&shared.basis, atoms, s_x);
-    } else {
+    if holds_first_derivatives(shared) {
         (store.layout()).gather_invariant(store.overlap_first(), atoms, s_x);
+    } else {
+        overlap_derivative_into(&shared.basis, atoms, s_x);
     }
 }
 

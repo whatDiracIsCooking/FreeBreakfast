@@ -51,8 +51,8 @@ impl<T> Span<T> {
 
     /// The same slice `by` bytes further on: its place in an allocation
     /// whose buffer starts there.
-    pub(crate) fn shifted(&self, by: usize) -> Span<T> {
-        Span {
+    pub(crate) fn shifted(&self, by: usize) -> Self {
+        Self {
             offset: self.offset + by,
             len: self.len,
             of: PhantomData,
@@ -71,8 +71,8 @@ pub struct Layout {
 impl Layout {
     /// An empty layout.
     #[must_use]
-    pub fn new() -> Layout {
-        Layout::default()
+    pub fn new() -> Self {
+        Self::default()
     }
 
     /// The next slice: `len` elements of `T`, at the next 64-byte boundary.
@@ -229,12 +229,11 @@ impl Lease<'_> {
         }
         let (begin, end) = (span.offset, span.end());
         let mut carved = locked(&self.carved);
-        let i = match carved.iter().position(|&(g, k, _)| g == gpu && k == kind) {
-            Some(i) => i,
-            None => {
-                carved.push((gpu, kind, CarveSet::default()));
-                carved.len() - 1
-            }
+        let i = if let Some(i) = carved.iter().position(|&(g, k, _)| g == gpu && k == kind) {
+            i
+        } else {
+            carved.push((gpu, kind, CarveSet::default()));
+            carved.len() - 1
         };
         if let Err((b, e)) = carved[i].2.insert((begin, end)) {
             panic!(

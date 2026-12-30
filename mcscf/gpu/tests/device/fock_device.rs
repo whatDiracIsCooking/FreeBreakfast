@@ -479,7 +479,7 @@ fn host_fock(dims: &EriDims, basis: &BasisSet, b: &[f64], r: &Reference, point: 
     let c = &point.c;
     let mut pair = vec![(0, 0); n_col];
     pair_columns(dims, basis, |col, mu, nu, _| {
-        pair[col] = (mu as usize, nu as usize)
+        pair[col] = (mu as usize, nu as usize);
     });
     let mut bmo = vec![0.0; q * m * m];
     let mut square = vec![0.0; n * n];

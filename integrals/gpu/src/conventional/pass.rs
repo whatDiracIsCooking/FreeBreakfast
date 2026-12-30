@@ -205,10 +205,10 @@ impl<T> VectorsIn<'_, T> {
 }
 
 impl Element for f64 {
-    const ZERO: f64 = 0.0;
-    const ONE: f64 = 1.0;
+    const ZERO: Self = 0.0;
+    const ONE: Self = 1.0;
 
-    fn of(x: f64) -> f64 {
+    fn of(x: f64) -> Self {
         x
     }
 
@@ -217,32 +217,32 @@ impl Element for f64 {
         x: Part<'a, f64>,
         _: &mut DeviceBuf<u8>,
         _: &PassLayout,
-    ) -> Result<VectorsIn<'a, f64>> {
+    ) -> Result<VectorsIn<'a, Self>> {
         Ok(VectorsIn::Wide(x))
     }
 
     fn onto(
         gpu: &GpuResources,
-        (t, b): (&Part<'_, f64>, &Range<usize>),
+        (t, b): (&Part<'_, Self>, &Range<usize>),
         l: &PassLayout,
-        x: &Part<'_, f64>,
+        x: &Part<'_, Self>,
         _: &mut DeviceBuf<u8>,
         y: &mut DeviceTenant<f64>,
     ) -> Status {
-        apply(gpu, t, b, l, x, y, f64::ONE)
+        apply(gpu, t, b, l, x, y, Self::ONE)
     }
 }
 
 impl Element for f32 {
-    const ZERO: f32 = 0.0;
-    const ONE: f32 = 1.0;
+    const ZERO: Self = 0.0;
+    const ONE: Self = 1.0;
 
     #[expect(
         clippy::cast_possible_truncation,
         reason = "an fp32 pass rounds an f64 slab's rows to f32"
     )]
-    fn of(x: f64) -> f32 {
-        x as f32
+    fn of(x: f64) -> Self {
+        x as Self
     }
 
     fn vectors<'a>(
@@ -250,27 +250,27 @@ impl Element for f32 {
         x: Part<'a, f64>,
         buf: &mut DeviceBuf<u8>,
         l: &PassLayout,
-    ) -> Result<VectorsIn<'a, f32>> {
+    ) -> Result<VectorsIn<'a, Self>> {
         // INVARIANT: an fp32 pass runs only on a layout made with `fp32`
         // (`ConventionalManager::build_jk`, the orbital Hessian's product).
         let at = l.x32.expect("an fp32 pass's layout");
-        let mut x32 = buf.tenant(&l.r.span::<f32>(at, l.x_len()));
+        let mut x32 = buf.tenant(&l.r.span::<Self>(at, l.x_len()));
         fb_recipes::cast(gpu, &x, &mut x32)?;
         Ok(VectorsIn::Cast(x32))
     }
 
     fn onto(
         gpu: &GpuResources,
-        (t, b): (&Part<'_, f32>, &Range<usize>),
+        (t, b): (&Part<'_, Self>, &Range<usize>),
         l: &PassLayout,
-        x: &Part<'_, f32>,
+        x: &Part<'_, Self>,
         buf: &mut DeviceBuf<u8>,
         y: &mut DeviceTenant<f64>,
     ) -> Status {
         // INVARIANT: as `vectors`'.
         let at = l.y32.expect("an fp32 pass's layout");
-        let mut y32 = buf.tenant(&l.r.span::<f32>(at, l.y_len()));
-        apply(gpu, t, b, l, x, &mut y32, f32::ZERO)?;
+        let mut y32 = buf.tenant(&l.r.span::<Self>(at, l.y_len()));
+        apply(gpu, t, b, l, x, &mut y32, Self::ZERO)?;
         for v in 0..l.k {
             let (at, n) = (v * l.n_pp, b.end);
             fb_recipes::axpy(gpu, 1.0, &part(&y32, at, n), &mut part_mut(y, at, n))?;

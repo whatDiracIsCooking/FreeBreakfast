@@ -112,7 +112,7 @@ fn unpacked(dir: &str, m: usize, q: usize) -> Vec<f64> {
 impl Frame {
     /// The manifest's reference `name` in its frame `dir` (`name` or
     /// `name_ipea`), its lowest `frozen` core orbitals frozen.
-    fn read(record: &serde_json::Value, dir: &str, frozen: usize) -> Frame {
+    fn read(record: &serde_json::Value, dir: &str, frozen: usize) -> Self {
         let size = |key: &str| record[key].as_u64().expect(key) as usize;
         let space = Space {
             counts: Counts {
@@ -147,7 +147,7 @@ impl Frame {
                 raw[r + roots * (ia + na * ib)]
             })
             .collect();
-        Frame {
+        Self {
             space,
             h: npy(&dir, "h1"),
             b: unpacked(&dir, m, q),

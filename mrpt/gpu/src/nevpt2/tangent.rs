@@ -157,8 +157,8 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_T, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_T, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
 
@@ -563,7 +563,7 @@ fn check<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ) -> Result<i32> {
     let need = held_len(&Shape::of(f), n_det) + work_len(f, 1)?;
     let pinned = f.builders_scratch(1)?.1.max(1);
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch < need || room < pinned {
         return Err(Error::config(format!(
             "nevpt2 builders' tangent: the scratch is {scratch} doubles and the host end {room}, \

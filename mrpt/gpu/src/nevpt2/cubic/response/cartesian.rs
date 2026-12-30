@@ -91,9 +91,9 @@ impl Host {
         (k, x): (usize, usize),
         (n, q, m, a): (usize, usize, usize, usize),
         (count, dim): (usize, usize),
-    ) -> Host {
+    ) -> Self {
         let (m2, per, x3) = (m * m, count + dim, x.pow(3));
-        Host {
+        Self {
             r: heap(k * x),
             p: heap(x * x),
             kappa: heap(x * m2),

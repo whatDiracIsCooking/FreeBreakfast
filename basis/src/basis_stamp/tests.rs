@@ -41,7 +41,7 @@ fn at(x: f64, y: f64, z: f64, element: Element) -> Atom {
 fn empty_stamp_carries_nothing() {
     let stamp = BasisStamp::default();
     assert!(stamp.element_shells().is_empty());
-    assert!(stamp.name().is_empty());
+    assert_eq!(stamp.name(), "");
     assert!(stamp.shells_for(1).is_none());
 }
 
@@ -63,7 +63,7 @@ fn shells_for_looks_up_by_atomic_number() {
 /// `BasisStamp.NameIsKeptByPrimitiveNormalized`.
 #[test]
 fn name_is_kept_by_primitive_normalized() {
-    assert!(water_stamp("").name().is_empty());
+    assert_eq!(water_stamp("").name(), "");
     let named = water_stamp("sto-3g");
     assert_eq!(named.name(), "sto-3g");
     assert_eq!(named.primitive_normalized().name(), "sto-3g");

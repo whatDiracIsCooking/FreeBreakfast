@@ -135,7 +135,7 @@ impl Spans {
         (device, pinned): (&mut Layout, &mut Layout),
         dims: &EriDims,
         (n_mo, n_core, n_act): (usize, usize, usize),
-    ) -> Spans {
+    ) -> Self {
         let shape = Shape {
             n: dims.n_ao,
             m: n_mo,
@@ -144,7 +144,7 @@ impl Spans {
             q: dims.n_aux,
         };
         let (m, o, q) = (n_mo, shape.o(), shape.q);
-        Spans {
+        Self {
             shape,
             l: device.span(q * m * m),
             right: [(); 4].map(|()| device.span(q * m * o)),
@@ -474,7 +474,7 @@ impl ParameterSpans {
         (alpha, beta): (&StringSet, &StringSet),
         (n_mo, n_core, n_act): (usize, usize, usize),
         n_roots: usize,
-    ) -> ParameterSpans {
+    ) -> Self {
         let fourth = Spans::new((device, pinned), dims, (n_mo, n_core, n_act));
         let roots = Roots {
             l: alpha.strings().len() * beta.strings().len(),
@@ -487,7 +487,7 @@ impl ParameterSpans {
             roots.l * roots.r,
             n_roots * n_roots,
         );
-        ParameterSpans {
+        Self {
             fourth,
             roots,
             h_mo: device.span(m * m),

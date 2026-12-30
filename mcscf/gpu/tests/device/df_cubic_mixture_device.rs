@@ -135,7 +135,7 @@ fn e_rho_matches(kept: &Kept) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn e_rho_matches_the_harness_in_the_shared_plan() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     e_rho_matches(one_coordinate());

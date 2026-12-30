@@ -157,15 +157,15 @@ impl PassShape {
         densities: &[Density<'_>],
         weights: &[(&[f64], &[f64])],
         (n_gpus, fp32): (usize, bool),
-    ) -> PassShape {
-        let mut shape = PassShape::of(n_ao, densities, weights.len());
+    ) -> Self {
+        let mut shape = Self::of(n_ao, densities, weights.len());
         shape.cols = bd_cols(n_ao, densities, weights);
         shape.uncopied(n_gpus, fp32)
     }
 
     /// This shape with no copy of a density on one GPU, where gpu0 reads
     /// the caller's; an fp32 pass keeps them, its casts' sizes.
-    pub(crate) fn uncopied(mut self, n_gpus: usize, fp32: bool) -> PassShape {
+    pub(crate) fn uncopied(mut self, n_gpus: usize, fp32: bool) -> Self {
         if n_gpus <= 1 && !fp32 {
             self.copies.iter_mut().for_each(|c| *c = 0);
         }
@@ -173,8 +173,8 @@ impl PassShape {
     }
 
     /// The shape of a pass over `densities` into `sums` sums.
-    pub(crate) fn of(n_ao: usize, densities: &[Density<'_>], sums: usize) -> PassShape {
-        PassShape {
+    pub(crate) fn of(n_ao: usize, densities: &[Density<'_>], sums: usize) -> Self {
+        Self {
             copies: densities
                 .iter()
                 .map(|m| DeviceSlice::len(&m.matrix()))
@@ -198,9 +198,9 @@ impl PassShape {
         factor: Option<usize>,
         densities: usize,
         each: usize,
-    ) -> PassShape {
+    ) -> Self {
         let cols = factor.unwrap_or(n_ao);
-        PassShape {
+        Self {
             copies: std::iter::repeat_n(n_ao * cols, densities).collect(),
             cols,
             shared: factor.unwrap_or(0),

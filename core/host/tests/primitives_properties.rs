@@ -150,7 +150,7 @@ fn symmetrize_is_idempotent() {
                 let (r, c) = (e / x, e % x);
                 m.max((h[r * x + c] - h[c * x + r]).abs())
             });
-            let mut once = h.clone();
+            let mut once = h;
             prop_assert_eq!(symmetrize(&mut once, x), want);
             for r in 0..x {
                 for c in 0..x {

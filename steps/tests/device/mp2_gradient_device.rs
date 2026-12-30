@@ -102,11 +102,11 @@ fn case(name: &str) -> Value {
 /// the correlation, `[gradient]` at its defaults.
 // FULL CHAIN: a helper over its caller's config, loaded from a run directory (`loaded`).
 fn mp2_gradient(mut config: Config, frozen: usize) -> Config {
-    if !config.written::<fb_steps::Mp2Step>() {
+    if !config.written::<Mp2Step>() {
         config.set_table("mp2", "").unwrap();
     }
     config.set_table("gradient", "").unwrap();
-    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
+    *config.options_mut::<Gradient<fb_steps::Scf>>() = GradientTable::default();
     config.options_mut::<Mp2Step>().frozen_core = Some(frozen);
     config
 }
@@ -167,9 +167,7 @@ fn check(name: &str, plan: &Plan<MainBus>) {
 fn waters_gradient_matches_the_reference() {
     let _card = common::hold_the_card();
     let mut config = loaded("h2o_skew_ccpvdz", 0);
-    config
-        .options_mut::<fb_steps::Gradient<fb_steps::Scf>>()
-        .terms = true;
+    config.options_mut::<Gradient<fb_steps::Scf>>().terms = true;
     let plan = ran(config);
     let g = plan.output(Gradient::<Mp2>(PhantomData));
     let names: Vec<&str> = g.terms().map(|(name, _)| name).collect();

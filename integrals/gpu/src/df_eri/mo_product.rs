@@ -70,27 +70,27 @@ trait Precision: Blas + Plain {
 impl Precision for f64 {
     const FP32: bool = false;
 
-    fn of(x: f64) -> f64 {
+    fn of(x: f64) -> Self {
         x
     }
 
     fn sums<'a>(
         fp64: &'a mut DeviceTenant<f64>,
         _: &'a mut DeviceTenant<f32>,
-    ) -> &'a mut DeviceTenant<f64> {
+    ) -> &'a mut DeviceTenant<Self> {
         fp64
     }
 
-    fn columns<'a>(fp64: Part<'a, f64>, _: &'a DeviceTenant<f32>) -> Part<'a, f64> {
+    fn columns<'a>(fp64: Part<'a, f64>, _: &'a DeviceTenant<f32>) -> Part<'a, Self> {
         fp64
     }
 
     fn square(
         gpu: &GpuResources,
         (v, cols): (i32, i32),
-        vsq: &mut PartMut<'_, f64>,
-        x: &Part<'_, f64>,
-        y: &mut DeviceTenant<f64>,
+        vsq: &mut PartMut<'_, Self>,
+        x: &Part<'_, Self>,
+        y: &mut DeviceTenant<Self>,
     ) -> Status {
         let upper = UPPER;
         fb_recipes::mirror_triangle(gpu, upper, v, vsq, v)?;
@@ -105,27 +105,27 @@ impl Precision for f32 {
         clippy::cast_possible_truncation,
         reason = "the fp32 form rounds the store to f32"
     )]
-    fn of(x: f64) -> f32 {
-        x as f32
+    fn of(x: f64) -> Self {
+        x as Self
     }
 
     fn sums<'a>(
         _: &'a mut DeviceTenant<f64>,
         fp32: &'a mut DeviceTenant<f32>,
-    ) -> &'a mut DeviceTenant<f32> {
+    ) -> &'a mut DeviceTenant<Self> {
         fp32
     }
 
-    fn columns<'a>(_: Part<'a, f64>, fp32: &'a DeviceTenant<f32>) -> Part<'a, f32> {
+    fn columns<'a>(_: Part<'a, f64>, fp32: &'a DeviceTenant<f32>) -> Part<'a, Self> {
         part(fp32, 0, fp32.len())
     }
 
     fn square(
         gpu: &GpuResources,
         (v, cols): (i32, i32),
-        vsq: &mut PartMut<'_, f32>,
-        x: &Part<'_, f32>,
-        y: &mut DeviceTenant<f32>,
+        vsq: &mut PartMut<'_, Self>,
+        x: &Part<'_, Self>,
+        y: &mut DeviceTenant<Self>,
     ) -> Status {
         let (left, upper) = (LEFT, UPPER);
         gpu.symm(left, upper, v, cols, 1.0, &*vsq, v, x, v, 0.0, y, v)

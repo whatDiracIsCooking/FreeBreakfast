@@ -101,17 +101,14 @@ pub(super) fn roots(
     usize,
     Rotations,
 ) {
-    match t.qd.take() {
-        Some(q) => {
-            let n = q.weights.len();
-            let own = Some((q.zeta, q.e_rho));
-            let weights = casscf.weights().to_vec();
-            (weights, Some(q.pair), own, n, Rotations::Every)
-        }
-        None => {
-            let one = super::tenants::WEIGHTS.to_vec();
-            (one, None, None, 1, Rotations::Unequal)
-        }
+    if let Some(q) = t.qd.take() {
+        let n = q.weights.len();
+        let own = Some((q.zeta, q.e_rho));
+        let weights = casscf.weights().to_vec();
+        (weights, Some(q.pair), own, n, Rotations::Every)
+    } else {
+        let one = super::tenants::WEIGHTS.to_vec();
+        (one, None, None, 1, Rotations::Unequal)
     }
 }
 

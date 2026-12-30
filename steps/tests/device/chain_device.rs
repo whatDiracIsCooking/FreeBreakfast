@@ -224,7 +224,7 @@ fn a_generated_aux_basis_gives_the_committed_sets_energy() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn benzenes_and_ethylenes_energies_match_the_recorded_ones() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     against_the_record(BENZENE);
@@ -283,7 +283,7 @@ fn forced_batches_and_rings_of_one_give_waters_energy() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn several_gpus_give_benzenes_energy_on_one() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     let (one, _) = energy(&converged(common::chain(BENZENE.0)));
@@ -365,7 +365,7 @@ fn several_gpus_give_benzenes_energy_on_one() {
     reason = "the child process's runs and the parent's reading of its log, in one case by design"
 )]
 fn sync_stages_times_the_loop_by_stage() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -803,7 +803,7 @@ fn the_mixed_loop_gives_the_fp64_loops_energy() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_bar_under_the_floor_switches_at_the_cap() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     let (fp32, cap) = mixed_against_fp64(BENZENE.0, 1e-8);
@@ -825,7 +825,7 @@ fn a_bar_under_the_floor_switches_at_the_cap() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn ediis_converges_to_the_default_loops_energy() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     for xyz in [WATER.0, BENZENE.0] {
@@ -884,7 +884,7 @@ fn ediis_finds_stretched_f2s_lower_solution() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn gdm_converges_to_the_default_loops_energy() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     for xyz in [WATER.0, BENZENE.0] {
@@ -959,7 +959,7 @@ fn diis_then_gdm_converges_at_meci_ethylene_and_stretched_f2() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn trah_converges_to_the_default_loops_energy() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     for xyz in [WATER.0, BENZENE.0] {
@@ -1202,7 +1202,7 @@ fn znh2s_g_orbital_energy_matches_pyscf() {
         (e - pyscf).abs()
     );
     assert!(
-        (e - pyscf).abs() < common::ENERGY_BAR,
+        (e - pyscf).abs() < ENERGY_BAR,
         "{e} against PySCF's {pyscf}"
     );
 }
@@ -1248,7 +1248,7 @@ fn waters_core_valence_energy_matches_pyscf() {
         (e - pyscf).abs()
     );
     assert!(
-        (e - pyscf).abs() < common::ENERGY_BAR,
+        (e - pyscf).abs() < ENERGY_BAR,
         "{e} against PySCF's {pyscf}"
     );
 }

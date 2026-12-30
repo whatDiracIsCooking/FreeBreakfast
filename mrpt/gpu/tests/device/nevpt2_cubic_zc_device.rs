@@ -115,7 +115,7 @@ pub(crate) fn ladder_of(shape: &[usize], v: &[f64], h: f64) -> Ladder {
 
 /// The premise on `ladder`'s f components (past n_mo²): every
 /// coordinate's largest |R_f| over twice its bar; the worst.
-pub(crate) fn premise(ladder: &Ladder, m2: usize) -> std::result::Result<f64, String> {
+pub(crate) fn premise(ladder: &Ladder, m2: usize) -> Result<f64, String> {
     let (r, bar) = ladder.richardson();
     let mut worst = 0.0_f64;
     for (c, (r, bar)) in r.iter().zip(&bar).enumerate() {
@@ -202,7 +202,7 @@ pub(crate) fn the_committed_ladders_hold(prefix: &str, tags: [(Contraction, &str
         );
     }
 
-    let mut doc = manifest.doc.clone();
+    let mut doc = manifest.doc;
     let point_json = (doc["inputs"].as_object().unwrap().keys())
         .find(|k| k.ends_with(&format!("nevpt2_cubic_point/{prefix}point.json")))
         .expect("point.json is an input")

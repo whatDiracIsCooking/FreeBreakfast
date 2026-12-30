@@ -160,42 +160,39 @@ pub fn groups(
             z: Some((multiplier, zero)),
         };
         let k2_tenants = (&mut *k2, &mut *sigma, sets);
-        match own {
-            true => {
-                k2_averaged(manager, dims, held, k2_tenants, input, &average, 0..n3, cas)?;
-                k1(
-                    manager,
-                    dims,
-                    held,
-                    (&mut *k10, sets),
-                    &operators,
-                    0..n3,
-                    cas,
-                )?;
-                k0(
-                    manager,
-                    dims,
-                    held,
-                    (&mut *k10, sets),
-                    &operators,
-                    0..n3,
-                    cas,
-                )?;
-            }
-            false => {
-                k2_z(
-                    manager,
-                    dims,
-                    held,
-                    k2_tenants,
-                    input,
-                    &average,
-                    0..n3,
-                    z_terms,
-                )?;
-                k1_z(manager, dims, held, (&mut *k10, sets), &operators, z_terms)?;
-                k0_z(manager, dims, held, (&mut *k10, sets), &operators, z_terms)?;
-            }
+        if own {
+            k2_averaged(manager, dims, held, k2_tenants, input, &average, 0..n3, cas)?;
+            k1(
+                manager,
+                dims,
+                held,
+                (&mut *k10, sets),
+                &operators,
+                0..n3,
+                cas,
+            )?;
+            k0(
+                manager,
+                dims,
+                held,
+                (&mut *k10, sets),
+                &operators,
+                0..n3,
+                cas,
+            )?;
+        } else {
+            k2_z(
+                manager,
+                dims,
+                held,
+                k2_tenants,
+                input,
+                &average,
+                0..n3,
+                z_terms,
+            )?;
+            k1_z(manager, dims, held, (&mut *k10, sets), &operators, z_terms)?;
+            k0_z(manager, dims, held, (&mut *k10, sets), &operators, z_terms)?;
         }
     }
     Ok(())

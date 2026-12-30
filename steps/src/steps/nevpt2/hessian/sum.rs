@@ -265,7 +265,7 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
             let (_, vectors) = t.spectrum();
             let n = eigenvalues.len();
             let r = &vectors[state * n..(state + 1) * n];
-            let beta = shared.options::<crate::CasscfStep>().dynamic_weights_beta;
+            let beta = shared.options::<CasscfStep>().dynamic_weights_beta;
             Some(QdRecord {
                 state,
                 w: (0..n * n).map(|ij| r[ij / n] * r[ij % n]).collect(),

@@ -163,8 +163,8 @@ where
             .chain(densities.coupling())
             .collect();
         let (states, coupling) = every.split_at(out.kinetic.len() / len.max(1));
-        let (state, swept) = shared.host_pool().install(|| match &store {
-            Some(store) => {
+        let (state, swept) = shared.host_pool().install(|| {
+            if let Some(store) = &store {
                 let layout = store.layout();
                 let state: Vec<_> = (states.iter())
                     .map(|(d, w)| {
@@ -182,8 +182,7 @@ where
                 let swept =
                     (!coupling.is_empty()).then(|| one_electron_sweep(basis, molecule, coupling));
                 (state, swept.unwrap_or_default())
-            }
-            None => {
+            } else {
                 let mut swept = one_electron_sweep(basis, molecule, &every);
                 let coupling = swept.split_off(states.len());
                 let state = (swept.into_iter()).map(|[t, v, s, _]| [t, v, s]);

@@ -115,7 +115,7 @@ fn each_case_loads_at_its_shapes_and_its_hessians_are_symmetric() {
             (&hessian, "the Richardson Hessian"),
             (&sum, "the parts' sum"),
         ] {
-            let off = symmetrize(&mut a.to_vec(), n);
+            let off = symmetrize(&mut a.clone(), n);
             assert!(off < SYMMETRY_BAR, "{name}: {what}'s asymmetry {off:e}");
         }
         let apart = (hessian.iter().zip(&sum))

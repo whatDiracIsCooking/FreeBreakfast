@@ -31,15 +31,15 @@ pub enum Class {
 
 impl Class {
     /// The eight, in PySCF's order.
-    pub const ALL: [Class; 8] = [
-        Class::Sr,
-        Class::Si,
-        Class::Sijrs,
-        Class::Sijr,
-        Class::Srsi,
-        Class::Srs,
-        Class::Sij,
-        Class::Sir,
+    pub const ALL: [Self; 8] = [
+        Self::Sr,
+        Self::Si,
+        Self::Sijrs,
+        Self::Sijr,
+        Self::Srsi,
+        Self::Srs,
+        Self::Sij,
+        Self::Sir,
     ];
 }
 

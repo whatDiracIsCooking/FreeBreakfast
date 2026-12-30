@@ -83,8 +83,8 @@ use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::max_abs;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
@@ -327,7 +327,7 @@ pub fn adjoint<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let n_det = sigma.dim(CiLayout::Full);
     let sigma_work = sigma.scratch_len(CiLayout::Full);
     let (need, pinned, host_work) = lens(f, roots, (n_det, sigma_work, sigma.staging_len()));
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned || work.len() < host_work {
         return Err(Error::config(format!(
             "nevpt2 z^c adjoint: the scratch is {} doubles, the host end {room} and the host \
@@ -632,7 +632,7 @@ pub fn adjoint_batched<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let sigma_work = sigma.scratch_len(CiLayout::Full);
     let (need, pinned, host_work) =
         batched_lens(f, roots, (n_det, sigma_work, sigma.staging_len()), 1);
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned || work.len() < host_work {
         return Err(Error::config(format!(
             "nevpt2 z^c adjoint: the scratch is {} doubles, the host end {room} and the host \

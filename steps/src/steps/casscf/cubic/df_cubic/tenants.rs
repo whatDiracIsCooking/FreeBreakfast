@@ -144,16 +144,13 @@ impl FirstDerivatives for FromStore<'_> {
 
     fn core(&self, atoms: &Range<usize>, hx: &mut [f64], vx: &mut [f64]) {
         let basis = &self.shared.basis;
-        match &self.charges {
-            Some(charges) => {
-                kinetic_derivative_into(basis, atoms.clone(), hx);
-                potential_en_derivative_into(basis, charges, atoms.clone(), vx);
-            }
-            None => {
-                let layout = self.store.layout();
-                layout.gather_invariant(self.store.kinetic_first(), atoms.clone(), hx);
-                layout.gather_potential_en(self.store.potential_first(), atoms.clone(), vx);
-            }
+        if let Some(charges) = &self.charges {
+            kinetic_derivative_into(basis, atoms.clone(), hx);
+            potential_en_derivative_into(basis, charges, atoms.clone(), vx);
+        } else {
+            let layout = self.store.layout();
+            layout.gather_invariant(self.store.kinetic_first(), atoms.clone(), hx);
+            layout.gather_potential_en(self.store.potential_first(), atoms.clone(), vx);
         }
         hx.iter_mut().zip(vx.iter()).for_each(|(t, v)| *t += v);
     }

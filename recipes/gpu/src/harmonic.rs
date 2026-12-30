@@ -123,9 +123,9 @@ impl Harmonic {
         "the 3 n_atom order's square fits a 32-bit index"
     )]
     #[debug_requires(le!(1, n_atom), "an atom")]
-    pub fn new(device: &mut Layout, pinned: &mut Layout, n_atom: usize, lwork: usize) -> Harmonic {
+    pub fn new(device: &mut Layout, pinned: &mut Layout, n_atom: usize, lwork: usize) -> Self {
         let n = 3 * n_atom;
-        Harmonic {
+        Self {
             n,
             hessian: device.span(n * n),
             q: device.span(RIGID * n),
@@ -211,7 +211,7 @@ impl Harmonic {
         infrared: Option<(&[f64], &mut [f64])>,
         modes: Option<(Span<f64>, &mut [f64])>,
     ) -> Result<Vibrations> {
-        let Harmonic {
+        let Self {
             n,
             hessian: d_hessian,
             q,

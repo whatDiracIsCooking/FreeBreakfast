@@ -136,7 +136,7 @@ impl BodySpans {
         sets: &(StringSet, StringSet),
         most: usize,
         (weights, dynamic): (&[f64], bool),
-    ) -> Result<BodySpans> {
+    ) -> Result<Self> {
         let (mut device, mut pinned) = (std::mem::take(layouts.0), std::mem::take(layouts.1));
         let start = (device.bytes(), pinned.bytes());
         let (n, q) = (eri.n_ao, eri.n_aux);
@@ -193,7 +193,7 @@ impl BodySpans {
         let field = FieldSpans::new((&mut device, &mut pinned), (n, m), (true, averaged));
         let folds = averaged && dynamic;
         let h_z = [count, roots * dim].map(|len| pinned.span(if folds { len } else { 0 }));
-        let spans = BodySpans {
+        let spans = Self {
             h_eff: device.span(a * a),
             eri: device.span(a4),
             ppaa: device.span(m2a2),
@@ -250,7 +250,7 @@ impl BodySpans {
         (nc, a): (usize, usize),
         (dim, n_roots): (usize, usize),
         most: usize,
-    ) -> Result<BodySpans> {
+    ) -> Result<Self> {
         let (n, q) = (eri.n_ao, eri.n_aux);
         let (device, pinned) = (&mut self.device, &mut self.pinned);
         let share = zeta_terms::Spans::new(

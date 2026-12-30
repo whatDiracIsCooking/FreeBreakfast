@@ -257,7 +257,7 @@ impl Spans {
         sets: (&StringSet, &StringSet),
         weights: &[f64],
         most: usize,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let n_roots = weights.len();
         let (n, q, m, a) = (dims.n_ao, dims.n_aux, n_mo, n_act);
         let orbitals = (m, n_core, a);
@@ -321,7 +321,7 @@ impl Spans {
             (n_roots, slots),
             n3,
         )?;
-        let mut spans = Spans {
+        let mut spans = Self {
             shape: Shape {
                 n,
                 m,

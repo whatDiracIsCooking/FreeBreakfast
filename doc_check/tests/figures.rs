@@ -105,7 +105,7 @@ fn unbalanced(text: &str) -> Option<String> {
             end += 1;
         }
         if end >= b.len() {
-            return Some("a tag is never closed with `>`".to_string());
+            return Some("a tag is never closed with `>`".to_owned());
         }
         let tag = &text[at + 1..end];
         let name = tag
@@ -153,7 +153,7 @@ fn figure_failures(path: &str, text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut fail = |why: String| out.push(format!("{path}: {why}"));
     if !text.starts_with("<figure") || !text.trim_end().ends_with("</figure>") {
-        fail("is not one `<figure>…</figure>` from its first byte".to_string());
+        fail("is not one `<figure>…</figure>` from its first byte".to_owned());
     }
     if let Some(n) = text.lines().position(|l| l.trim().is_empty()) {
         fail(format!(
@@ -166,13 +166,13 @@ fn figure_failures(path: &str, text: &str) -> Vec<String> {
     }
     let svgs = between(text, "<svg", ">");
     if svgs.len() != 1 || !svgs[0].contains("role=\"img\"") || !svgs[0].contains("aria-label=\"") {
-        fail("wants one `<svg>` with `role=\"img\"` and an `aria-label`".to_string());
+        fail("wants one `<svg>` with `role=\"img\"` and an `aria-label`".to_owned());
     }
     if !text.contains("<figcaption>") {
-        fail("has no `<figcaption>`".to_string());
+        fail("has no `<figcaption>`".to_owned());
     }
     if !text.contains("currentColor") {
-        fail("names no `currentColor`: its ink is not the theme's".to_string());
+        fail("names no `currentColor`: its ink is not the theme's".to_owned());
     }
     for c in bare_colours(text) {
         fail(format!(
@@ -280,8 +280,8 @@ fn each_way_a_figure_goes_wrong_is_found() {
     one(&format!("<p>c</p>\n{good}"), "from its first byte");
 
     let two = vec![
-        ("a.svg".to_string(), good.to_string()),
-        ("b.svg".to_string(), good.replace(".f .a", ".f .b")),
+        ("a.svg".to_owned(), good.to_owned()),
+        ("b.svg".to_owned(), good.replace(".f .a", ".f .b")),
     ];
     let f = shared_failures(&two);
     assert_eq!(f.len(), 2, "{f:?}");

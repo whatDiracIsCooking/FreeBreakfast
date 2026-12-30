@@ -94,7 +94,7 @@ impl Phases {
     /// # Errors
     /// `InvalidConfig` for a limit under [`least`](Phases::least), naming
     /// both, which the caller's `mem_budget` refuses first.
-    pub fn within(cut: &Cut, limit: u64) -> Result<Phases> {
+    pub fn within(cut: &Cut, limit: u64) -> Result<Self> {
         let least = Self::least(cut);
         if limit < least {
             return Err(Error::config(format!(
@@ -119,7 +119,7 @@ impl Phases {
         let density = widest_in(least, grant.max(least), |bytes| fits(bytes).is_some())
             .and_then(fits)
             .ok_or_else(|| Error::config("ζ's density phase is past the grant at its least"))?;
-        Ok(Phases {
+        Ok(Self {
             lambda,
             ladder,
             density,
@@ -160,13 +160,13 @@ impl Tenants {
     /// staging and one landing. The device spans take [`Phases::least`]'s
     /// bytes at the least, and at any limit `p` was cut within no more than it.
     #[must_use]
-    pub fn new(cut: &Cut, p: &Phases, (device, pinned): (&mut Layout, &mut Layout)) -> Tenants {
+    pub fn new(cut: &Cut, p: &Phases, (device, pinned): (&mut Layout, &mut Layout)) -> Self {
         let ([lam, singles, u_x, zero, phi_x, rows], _) = resident(cut, device);
         let staging = (p.lambda.staging_len())
             .max(p.ladder.staging_len())
             .max(p.density.staging_len());
         let landing = p.ladder.landing_len().max(p.density.landing_len());
-        Tenants {
+        Self {
             lam,
             singles,
             u_x,
@@ -244,9 +244,9 @@ impl Work {
 
     /// The buffers charged on `budget`'s heap at `lens`.
     #[must_use]
-    pub fn budget(lens: [usize; 8], budget: &Budget<'_>) -> Work {
+    pub fn budget(lens: [usize; 8], budget: &Budget<'_>) -> Self {
         let [slab_x, slab, lad_x, g1, slices, rows, ladder, zeros] = lens.map(|l| budget.heap(l));
-        Work {
+        Self {
             slab_x,
             slab,
             lad_x,

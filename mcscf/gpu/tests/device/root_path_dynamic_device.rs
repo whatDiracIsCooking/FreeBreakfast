@@ -189,7 +189,7 @@ fn the_roots_paths_match(kept: &Kept) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_roots_paths_match_the_harness_in_the_shared_plan() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     the_roots_paths_match(one_coordinate());

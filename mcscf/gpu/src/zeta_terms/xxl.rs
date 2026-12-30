@@ -122,7 +122,7 @@ impl Spans {
         (n_mo, n_core, n_act): (usize, usize, usize),
         (dim, weights): (usize, &[f64]),
         (atoms, n_atom): (usize, usize),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let orbitals = (n_mo, n_core, n_act);
         let terms = sa_terms::Spans::new(
             (&mut *device, &mut *pinned),
@@ -135,7 +135,7 @@ impl Spans {
         let count = Pairs::new(n_mo, n_core, n_act)?.count();
         let (n, m, q) = (dims.n_ao, n_mo, dims.n_aux);
         let (o, n3, ga) = (n_core + n_act, 3 * n_atom, n_act.pow(2) + n_act.pow(4));
-        Ok(Spans {
+        Ok(Self {
             shape: Shape { n, m, count, atoms },
             run: k2::Spans::new((&mut *device, &mut *pinned), dims, n_atom, orbitals),
             terms,

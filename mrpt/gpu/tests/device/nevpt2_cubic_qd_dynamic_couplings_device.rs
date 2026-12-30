@@ -301,7 +301,7 @@ struct Lines<'a> {
 
 impl<'a> Lines<'a> {
     /// The lines along `dirs` at `h`, solved into `seen` where missing.
-    fn at(p: &Point, dirs: [&[f64]; 2], h: f64, seen: &'a mut Seen) -> Lines<'a> {
+    fn at(p: &Point, dirs: [&[f64]; 2], h: f64, seen: &'a mut Seen) -> Self {
         let r = |rung: f64, d: &[f64], sign: f64| -> Vec<f64> {
             d.iter().map(|x| sign * rung * h * x + 0.0).collect()
         };

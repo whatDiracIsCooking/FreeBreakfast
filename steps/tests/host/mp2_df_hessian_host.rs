@@ -70,15 +70,14 @@ fn waters_explicit_part_is_planned_and_budgeted() {
     let (a, v) = (o - 1, n - o);
     assert_eq!((q, o, n), (116, 5, 24));
     // A dry budget allocates nothing: the slabs are charged, not made.
-    assert!(
-        plan.output(DfHessian::<Mp2>(PhantomData))
-            .three_center()
-            .is_empty()
+    assert_eq!(
+        plan.output(DfHessian::<Mp2>(PhantomData)).three_center(),
+        [] as [f64; 0]
     );
-    assert!(
+    assert_eq!(
         plan.output(OneElectronHessian::<Mp2>(PhantomData))
-            .kinetic()
-            .is_empty()
+            .kinetic(),
+        [] as [f64; 0]
     );
     let kept = 8 * (2 * q * o * n + q * a * v) as u64;
     let terms = 8 * 7 * (9 * 9) as u64;

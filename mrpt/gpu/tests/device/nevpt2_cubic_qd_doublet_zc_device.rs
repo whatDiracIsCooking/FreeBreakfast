@@ -150,7 +150,7 @@ fn the_qd_doublet_committed_ladder_holds_and_the_guard_fails_on_a_changed_point(
         ratios.resolved, ratios.worst, ratios.visibility
     );
 
-    let mut doc = manifest.doc.clone();
+    let mut doc = manifest.doc;
     let point_json = (doc["inputs"].as_object().unwrap().keys())
         .find(|k| k.ends_with(&format!("nevpt2_cubic_point/{PREFIX}point.json")))
         .expect("point.json is an input")

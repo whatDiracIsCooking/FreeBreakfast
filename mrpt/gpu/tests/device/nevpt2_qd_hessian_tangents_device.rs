@@ -251,7 +251,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
         let scratch = device.span(single.0.max(qd.0));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let host = single.1.max(qd.1).max(K * q * m * m);
         Ok(ProbeOutput {
@@ -458,8 +458,8 @@ enum Case {
 impl Case {
     fn weights(self) -> &'static [f64] {
         match self {
-            Case::Equal => &EQUAL,
-            Case::Unequal | Case::Moving => &UNEQUAL,
+            Self::Equal => &EQUAL,
+            Self::Unequal | Self::Moving => &UNEQUAL,
         }
     }
 }
@@ -709,7 +709,7 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len);
         let vectors = K * ROOTS * dim;
         let host = [
@@ -1145,7 +1145,7 @@ impl Step<Run<SaOutput, Case>> for SaProbe {
                     "no host end",
                     call!(&energies, &mut None::<PinnedBuf<f64>>, &mut scratch),
                 ));
-                let mut near = energies.clone();
+                let mut near = energies;
                 near[1] = near[0] + 1e-6;
                 got.refusals.push((
                     "roots 1e-6 Eh apart",

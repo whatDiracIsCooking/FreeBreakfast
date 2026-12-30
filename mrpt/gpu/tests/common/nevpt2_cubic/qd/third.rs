@@ -83,7 +83,7 @@ pub struct Corners<const N: usize = 7>(HashMap<Vec<u64>, [f64; N]>);
 
 impl<const N: usize> Default for Corners<N> {
     fn default() -> Self {
-        Corners(HashMap::new())
+        Self(HashMap::new())
     }
 }
 

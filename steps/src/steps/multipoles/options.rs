@@ -77,7 +77,7 @@ pub struct MultipolesTable {
 
 impl Default for MultipolesTable {
     fn default() -> Self {
-        MultipolesTable {
+        Self {
             origin: [0.0; 3],
             max_order: fb_integrals_host::r_moment::MAX_ORDER,
             load: false,

@@ -170,8 +170,8 @@ use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, le};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
-    part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
@@ -426,7 +426,7 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
         (b, [cv, vc]): (BHost<'a, H>, [HostBlock; 2]),
         slots: [PartMut<'a, f64>; 2],
         host: &'a mut Option<H>,
-    ) -> Streamed<'a, H> {
+    ) -> Self {
         let cap = slots[0].len();
         Streamed {
             resident: [aa, ca, va],
@@ -598,7 +598,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> BlockSource for Streamed<'
             (Some(b), _) => {
                 let len = match &self.stage.borrow().b {
                     BHost::Lent(data) => data.len(),
-                    BHost::Owned(owner) => owner.as_ref().map_or(0, |h| h.len()),
+                    BHost::Owned(owner) => owner.as_ref().map_or(0, HostSlice::len),
                 };
                 nx * ny * counts.aux == 0
                     || b.at + (nx - 1) * b.strides[0] + (ny - 1) * b.strides[1] + counts.aux <= len
@@ -827,11 +827,7 @@ impl<'a> LambdaRows<'a> {
         "the device rows are Λ's"
     )]
     #[must_use]
-    pub fn new(
-        device: [Option<PartMut<'a, f64>>; 2],
-        host: &'a mut [f64],
-        row: usize,
-    ) -> LambdaRows<'a> {
+    pub fn new(device: [Option<PartMut<'a, f64>>; 2], host: &'a mut [f64], row: usize) -> Self {
         let _ = row;
         LambdaRows { device, host }
     }
@@ -956,7 +952,7 @@ impl<'a> LambdaRows<'a> {
             return Ok(());
         }
         let len = on.len() * line;
-        let have = end.as_ref().map_or(0, |e| e.len());
+        let have = end.as_ref().map_or(0, HostSlice::len);
         if have < len {
             return Err(Error::config(format!(
                 "nevpt2 Λ's host rows: the host end holds {have} doubles, under the {len} of their run"
@@ -982,7 +978,7 @@ impl<'a> LambdaRows<'a> {
 }
 
 impl<'a> From<&'a mut [f64]> for LambdaRows<'a> {
-    fn from(host: &'a mut [f64]) -> LambdaRows<'a> {
+    fn from(host: &'a mut [f64]) -> Self {
         LambdaRows {
             device: [None, None],
             host,
@@ -1066,7 +1062,7 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
         slots: [PartMut<'a, f64>; 2],
         (lambda, frozen): (LambdaRows<'a>, usize),
         host: &'a Cell<Option<H>>,
-    ) -> StreamedBars<'a, H> {
+    ) -> Self {
         StreamedBars {
             counts,
             resident: [aa, ca, va],
@@ -1170,7 +1166,7 @@ fn add_swapped<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     if core.end <= k {
         return Ok(());
     }
-    let have = end.as_ref().map_or(0, |e| e.len());
+    let have = end.as_ref().map_or(0, HostSlice::len);
     if have < slot.len() {
         return Err(Error::config(format!(
             "nevpt2 streamed bars: the host end holds {have} doubles, under the slot's {}",
@@ -1267,11 +1263,11 @@ impl Mo {
     /// Its orbital pair's extents, `[n_x, n_y]`.
     fn extents(self, c: &Counts) -> [usize; 2] {
         match self {
-            Mo::Aa => [c.act, c.act],
-            Mo::Ca => [c.core, c.act],
-            Mo::Va => [c.virt, c.act],
-            Mo::Cv => [c.core, c.virt],
-            Mo::Vc => [c.virt, c.core],
+            Self::Aa => [c.act, c.act],
+            Self::Ca => [c.core, c.act],
+            Self::Va => [c.virt, c.act],
+            Self::Cv => [c.core, c.virt],
+            Self::Vc => [c.virt, c.core],
         }
     }
 
@@ -1280,11 +1276,11 @@ impl Mo {
     fn corner(self, c: &Counts, frozen: usize) -> ([usize; 2], bool) {
         let (core, act, virt) = (frozen, frozen + c.core, frozen + c.core + c.act);
         match self {
-            Mo::Aa => ([act, act], false),
-            Mo::Ca => ([core, act], false),
-            Mo::Va => ([virt, act], false),
-            Mo::Cv => ([core, virt], false),
-            Mo::Vc => ([core, virt], true),
+            Self::Aa => ([act, act], false),
+            Self::Ca => ([core, act], false),
+            Self::Va => ([virt, act], false),
+            Self::Cv => ([core, virt], false),
+            Self::Vc => ([core, virt], true),
         }
     }
 }
@@ -1323,44 +1319,44 @@ pub enum ExtBlock {
 
 impl ExtBlock {
     /// Every block, in the table's order.
-    pub const ALL: [ExtBlock; 10] = [
-        ExtBlock::Sr,
-        ExtBlock::Si,
-        ExtBlock::Sijrs,
-        ExtBlock::Sijr,
-        ExtBlock::Srsi,
-        ExtBlock::SrsiT,
-        ExtBlock::Srs,
-        ExtBlock::Sij,
-        ExtBlock::Sir1,
-        ExtBlock::Sir2,
+    pub const ALL: [Self; 10] = [
+        Self::Sr,
+        Self::Si,
+        Self::Sijrs,
+        Self::Sijr,
+        Self::Srsi,
+        Self::SrsiT,
+        Self::Srs,
+        Self::Sij,
+        Self::Sir1,
+        Self::Sir2,
     ];
 
     /// The table's X and Y.
     fn pair(self) -> [Mo; 2] {
         match self {
-            ExtBlock::Sr => [Mo::Va, Mo::Aa],
-            ExtBlock::Si => [Mo::Ca, Mo::Aa],
-            ExtBlock::Sijrs => [Mo::Cv, Mo::Cv],
-            ExtBlock::Sijr => [Mo::Vc, Mo::Ca],
-            ExtBlock::Srsi => [Mo::Vc, Mo::Va],
-            ExtBlock::SrsiT => [Mo::Va, Mo::Vc],
-            ExtBlock::Srs => [Mo::Va, Mo::Va],
-            ExtBlock::Sij => [Mo::Ca, Mo::Ca],
-            ExtBlock::Sir1 => [Mo::Vc, Mo::Aa],
-            ExtBlock::Sir2 => [Mo::Va, Mo::Ca],
+            Self::Sr => [Mo::Va, Mo::Aa],
+            Self::Si => [Mo::Ca, Mo::Aa],
+            Self::Sijrs => [Mo::Cv, Mo::Cv],
+            Self::Sijr => [Mo::Vc, Mo::Ca],
+            Self::Srsi => [Mo::Vc, Mo::Va],
+            Self::SrsiT => [Mo::Va, Mo::Vc],
+            Self::Srs => [Mo::Va, Mo::Va],
+            Self::Sij => [Mo::Ca, Mo::Ca],
+            Self::Sir1 => [Mo::Vc, Mo::Aa],
+            Self::Sir2 => [Mo::Va, Mo::Ca],
         }
     }
 
     /// The table's axes: slab axis `k` is `C`'s axis `axes[k]`.
     fn axes(self) -> [usize; 4] {
         match self {
-            ExtBlock::Sijrs => [0, 1, 2, 3],
-            ExtBlock::Si => [1, 2, 0, 3],
-            ExtBlock::Sijr | ExtBlock::Sir2 => [0, 3, 1, 2],
-            ExtBlock::SrsiT => [2, 0, 3, 1],
-            ExtBlock::Sij => [1, 3, 0, 2],
-            ExtBlock::Sr | ExtBlock::Srsi | ExtBlock::Srs | ExtBlock::Sir1 => [0, 2, 1, 3],
+            Self::Sijrs => [0, 1, 2, 3],
+            Self::Si => [1, 2, 0, 3],
+            Self::Sijr | Self::Sir2 => [0, 3, 1, 2],
+            Self::SrsiT => [2, 0, 3, 1],
+            Self::Sij => [1, 3, 0, 2],
+            Self::Sr | Self::Srsi | Self::Srs | Self::Sir1 => [0, 2, 1, 3],
         }
     }
 

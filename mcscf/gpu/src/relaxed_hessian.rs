@@ -352,8 +352,8 @@ impl Response {
         (alpha, beta): (&StringSet, &StringSet),
         (n_mo, n_core, n_act): (usize, usize, usize),
         (n_roots, k): (usize, usize),
-    ) -> Response {
-        Response::over(
+    ) -> Self {
+        Self::over(
             (device, pinned),
             sigma,
             (alpha, beta),
@@ -392,12 +392,12 @@ impl Response {
         (space, extended): (&Space, &Space),
         pairs: &Pairs,
         (n_roots, k): (usize, usize),
-    ) -> Response {
+    ) -> Self {
         // SigmaSpans::restricted's test: a sigma over a space unless the
         // space is a CAS's one block.
         let cas = alpha.classes().len() == 1 && beta.classes().len() == 1;
         let rows = (!(cas && space.blocks().len() == 1)).then(|| extended.dimension());
-        Response::over(
+        Self::over(
             (device, pinned),
             sigma,
             (alpha, beta),
@@ -422,7 +422,7 @@ impl Response {
         extended: Option<usize>,
         (n_mo, n_core, active, holds_ras1): (usize, usize, [usize; 3], bool),
         (n_roots, k): (usize, usize),
-    ) -> Response {
+    ) -> Self {
         let n_act = active.iter().sum();
         let layout = match extended.is_none() && alpha.n_electrons() == beta.n_electrons() {
             true => CiLayout::Symmetric,
@@ -455,7 +455,7 @@ impl Response {
         .into_iter()
         .max()
         .unwrap_or(0);
-        Response {
+        Self {
             shape,
             c: device.span(length * r),
             b: device.span(length * r * k),
@@ -488,7 +488,7 @@ impl Response {
     /// (none when that is zero, and then the response as it was), W and
     /// AW (`L m R` each) and [`Pcg::deflating`]'s at m and R groups.
     #[must_use]
-    pub fn deflating(mut self, device: &mut Layout, pinned: &mut Layout) -> Response {
+    pub fn deflating(mut self, device: &mut Layout, pinned: &mut Layout) -> Self {
         let s = self.shape;
         let m = DEFLATION.min(s.length.saturating_sub(s.roots) / 3);
         if m == 0 {
@@ -1269,12 +1269,11 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                     for ((low, high), value) in rotations().zip(&theta[j * per..][..per]) {
                         // Root `low`'s part along c_high and root `high`'s
                         // along c_low, each times E_s − E_r in Y.
-                        let (along_high, along_low) = match scaled {
-                            false => (*value, -*value),
-                            true => {
-                                let gap = energies[high] - energies[low];
-                                (*value * gap, *value * gap)
-                            }
+                        let (along_high, along_low) = if scaled {
+                            let gap = energies[high] - energies[low];
+                            (*value * gap, *value * gap)
+                        } else {
+                            (*value, -*value)
                         };
                         io[high + r * (low + r * j)] = along_high;
                         io[low + r * (high + r * j)] = along_low;

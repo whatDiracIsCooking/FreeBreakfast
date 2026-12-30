@@ -48,8 +48,8 @@ pub struct PopulationTable {
 }
 
 impl Default for PopulationTable {
-    fn default() -> PopulationTable {
-        PopulationTable {
+    fn default() -> Self {
+        Self {
             d_block_atoms: Vec::new(),
             d_threshold: 0.8,
             load: false,

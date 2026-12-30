@@ -224,7 +224,7 @@ impl Step<MainBus> for Nevpt2HessianSkeletonStep {
                 },
             )?;
             host_terms(shared, aux, (phi, density, weight, w), into);
-            Ok::<(), fb_core::error_handling::Error>(())
+            Ok::<(), Error>(())
         };
         at(&lagrangian.adjoint(0), &mut out.skeleton, held)?;
         // At the request each pair's, at its kept adjoint.

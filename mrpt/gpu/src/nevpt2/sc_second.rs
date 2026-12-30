@@ -102,8 +102,8 @@ use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 use fb_recipes::divide_t1;
@@ -189,7 +189,7 @@ pub fn class_energy_second<D: DeviceSlice<f64>, H: HostSliceMut<f64> + DerefMut<
         return Ok((ClassEnergy::none(), Vec::new()));
     }
     let shifted_len: usize = shifted_lens(counts).iter().sum();
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < shifted_len + 8 || host_len < 8 {
         return Err(Error::config(format!(
             "nevpt2 {class:?} second line tangent: its scratch is {} doubles and its host end \
@@ -387,8 +387,8 @@ pub(super) enum Stencil {
 impl Stencil {
     pub(super) fn coefficient(self, sign: f64, k: f64, w: f64, s: f64) -> f64 {
         match self {
-            Stencil::Odd => sign * w / (2.0 * k * s),
-            Stencil::Even => w / (k * s).powi(2),
+            Self::Odd => sign * w / (2.0 * k * s),
+            Self::Even => w / (k * s).powi(2),
         }
     }
 
@@ -410,7 +410,7 @@ pub(super) struct Multipliers {
 
 impl Multipliers {
     /// `self` times `c`.
-    pub(super) fn scaled(&self, c: f64) -> Multipliers {
+    pub(super) fn scaled(&self, c: f64) -> Self {
         let mut out = self.clone();
         out.p
             .iter_mut()
@@ -422,7 +422,7 @@ impl Multipliers {
     }
 
     /// `self += c other`, R left as it is: the shifted passes' constant.
-    pub(super) fn add(&mut self, other: &Multipliers, c: f64) {
+    pub(super) fn add(&mut self, other: &Self, c: f64) {
         for (to, from) in [(&mut self.p, &other.p), (&mut self.q, &other.q)] {
             for (x, y) in to.iter_mut().zip(from) {
                 *x += c * y;
@@ -962,7 +962,7 @@ fn sijrs_curve<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     if !walked(class, counts) {
         return Ok(ClassEnergy::none());
     }
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     let width = match batch {
         Batch::Width(w) => w,
         Batch::Budget => fit(class, counts, (scratch.len(), host_len), |w| {

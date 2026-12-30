@@ -82,7 +82,8 @@ fn n_share_packs_the_products_rows() {
         k * (m2 + counts.aux * m2),
         k * (2 * m2 + counts.aux * m2 + n_det),
     );
-    let space = |p: usize| (p >= counts.core) as usize + (p >= counts.core + counts.act) as usize;
+    let space =
+        |p: usize| usize::from(p >= counts.core) + usize::from(p >= counts.core + counts.act);
     for x in 0..k {
         let a = |e: usize| values[a_at + x * m2 + e];
         let column = &got.rows[x * per..(x + 1) * per];
@@ -136,12 +137,11 @@ fn n_share_is_the_harnesss_b_n_sc_and_pc() {
         let (mut worst, mut worst_oo, mut checked) = (0.0_f64, 0.0_f64, 0);
         for x in 0..n3 {
             for i in (0..n_param).filter(|&i| kept[i]) {
-                let got = match i < per {
-                    true => rows[x * per + i],
-                    false => {
-                        let (pp, q) = oo[i - per];
-                        koo[x * m * m + pp + m * q]
-                    }
+                let got = if i < per {
+                    rows[x * per + i]
+                } else {
+                    let (pp, q) = oo[i - per];
+                    koo[x * m * m + pp + m * q]
                 };
                 let (want, bar) = (shares.value[0][i * n3 + x], shares.bar[0][i * n3 + x]);
                 let allowance = 2.0 * bar;

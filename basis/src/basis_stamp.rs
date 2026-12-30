@@ -26,11 +26,8 @@ impl BasisStamp {
     /// The stamp over `element_shells`, Z to shells; elements a molecule
     /// does not use may be present. `name` is the compiled-in set this table
     /// is, or empty ([`BasisStamp::name`]).
-    pub fn new(
-        element_shells: BTreeMap<i32, Vec<ShellStamp>>,
-        name: impl Into<String>,
-    ) -> BasisStamp {
-        BasisStamp {
+    pub fn new(element_shells: BTreeMap<i32, Vec<ShellStamp>>, name: impl Into<String>) -> Self {
+        Self {
             element_shells,
             name: name.into(),
         }
@@ -58,7 +55,7 @@ impl BasisStamp {
     /// A copy with every shell's per-primitive normalization folded in
     /// ([`ShellStamp::primitive_normalized`]), and the name kept.
     #[must_use]
-    pub fn primitive_normalized(&self) -> BasisStamp {
+    pub fn primitive_normalized(&self) -> Self {
         let element_shells = self
             .element_shells
             .iter()
@@ -67,7 +64,7 @@ impl BasisStamp {
                 (z, normalized.collect())
             })
             .collect();
-        BasisStamp {
+        Self {
             element_shells,
             name: self.name.clone(),
         }

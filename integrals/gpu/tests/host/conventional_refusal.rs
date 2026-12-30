@@ -33,7 +33,7 @@ fn a_shell_past_the_kernels_momentum_is_refused_naming_it() {
     let momenta: Vec<i32> = basis
         .shells()
         .iter()
-        .map(|s| s.angular_momentum())
+        .map(fb_basis::Shell::angular_momentum)
         .collect();
     assert_eq!(momenta, [0, 5, 0, 5], "each hydrogen's s and h shells");
     assert_eq!(FB_CONVENTIONAL_MAX_MOMENTUM, 4, "the kernels reach g");

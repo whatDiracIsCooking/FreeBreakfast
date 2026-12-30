@@ -602,7 +602,7 @@ fn host_lambda(
     let n_l = slab.len() / (q * n_r);
     let mut pair = vec![(0, 0); n_col];
     pair_columns(dims, basis, |c, m, nn, _| {
-        pair[c] = (m as usize, nn as usize)
+        pair[c] = (m as usize, nn as usize);
     });
     let mut out = vec![0.0; n * n_l];
     let mut square = vec![f64::NAN; n * n];

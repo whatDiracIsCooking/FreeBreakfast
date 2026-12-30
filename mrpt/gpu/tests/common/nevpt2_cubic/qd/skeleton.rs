@@ -112,7 +112,7 @@ impl<'p> Functionals<'p> {
     ///
     /// # Panics
     /// If the plan fails.
-    pub fn new(p: &'p Point) -> Functionals<'p> {
+    pub fn new(p: &'p Point) -> Self {
         let nr = p.weights.len();
         let dim = p.roots.len() / nr;
         let root = |r: usize| &p.roots[r * dim..(r + 1) * dim];
@@ -294,7 +294,7 @@ pub struct Grid<'f, 'p> {
 }
 
 impl<'f, 'p> Grid<'f, 'p> {
-    pub fn new(f: &'f Functionals<'p>) -> Grid<'f, 'p> {
+    pub fn new(f: &'f Functionals<'p>) -> Self {
         Grid {
             f,
             cache: HashMap::new(),

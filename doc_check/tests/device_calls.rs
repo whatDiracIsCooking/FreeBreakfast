@@ -318,8 +318,7 @@ fn solver_departures(path: &str, source: &str, ty: &str) -> (Vec<String>, usize)
             let need = code[line..asked]
                 .trim()
                 .strip_prefix("let ")
-                .map(|r| word_at(r.trim_start().as_bytes(), 0))
-                .unwrap_or("");
+                .map_or("", |r| word_at(r.trim_start().as_bytes(), 0));
             let first_unsafe = unsafe_blocks(&code, m.open, m.close)
                 .first()
                 .map_or(m.close, |&(u, _)| u);

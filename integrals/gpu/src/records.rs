@@ -237,7 +237,7 @@ impl<'a> BraRecords<'a> {
         scratch: &'a Lease<'_>,
         g: usize,
         sl: RecordsLayout,
-    ) -> Result<BraRecords<'a>> {
+    ) -> Result<Self> {
         // What the tables hold as an i32: a shell's index, a function's
         // offset, and a prefix of the primitives or of a class's records.
         table_extent("shells", n_shell.max(basis.nshells() as usize))?;

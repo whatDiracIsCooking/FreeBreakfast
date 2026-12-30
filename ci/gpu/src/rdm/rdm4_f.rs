@@ -126,7 +126,7 @@ pub fn rdm4_f(
     let [n_vec, n_det] = space.unwrap_or([n_alpha * n_beta; 2]);
     if vector.len() != n_vec {
         let over = match space {
-            Some(_) => "the restricted space's".to_string(),
+            Some(_) => "the restricted space's".to_owned(),
             None => format!("{n_alpha} × {n_beta}"),
         };
         return Err(Error::config(format!(

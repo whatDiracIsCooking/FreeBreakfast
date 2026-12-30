@@ -268,8 +268,8 @@ fn config(case: &Value, full: bool) -> Config {
     // from the SAD guess.
     let mut config = common::reference_config(case, "hessian_");
     config.set_table("hessian", "").unwrap();
-    *config.options_mut::<fb_steps::Hessian<fb_steps::Scf>>() = HessianTable::default();
-    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
+    *config.options_mut::<Hessian<Scf>>() = HessianTable::default();
+    *config.options_mut::<Gradient<Scf>>() = GradientTable::default();
     tight(&mut config);
     config
 }
@@ -295,12 +295,8 @@ fn hessian_on(
     let eri = config.options_mut::<EriStep>();
     eri.mem_per_gpu = mem;
     eri.ring = ring;
-    config
-        .options_mut::<fb_steps::Hessian<fb_steps::Scf>>()
-        .terms = terms;
-    config
-        .options_mut::<fb_steps::Gradient<fb_steps::Scf>>()
-        .terms = terms;
+    config.options_mut::<Hessian<Scf>>().terms = terms;
+    config.options_mut::<Gradient<Scf>>().terms = terms;
     let run = run(config, Backing::Real).expect("the Hessian calculation runs");
     for line in run.report() {
         println!("{line}");
@@ -578,7 +574,7 @@ fn gradient(case: &Value) -> Vec<f64> {
     // FULL CHAIN: a displaced geometry, which no run directory holds.
     let mut config = common::reference_config(case, "hessian_difference_");
     config.set_table("gradient", "").unwrap();
-    *config.options_mut::<fb_steps::Gradient<fb_steps::Scf>>() = GradientTable::default();
+    *config.options_mut::<Gradient<Scf>>() = GradientTable::default();
     tight(&mut config);
     let run = run(config, Backing::Real).expect("the gradient calculation runs");
     assert!(run.plan.output(ScfStep).converged());
@@ -1001,7 +997,7 @@ fn solved_at(tolerance: Option<f64>, highest: usize, stability: bool) -> Solved 
     let mut config = common::loaded(fixture(&case), "[hessian]\n");
     // A Hessian alone requests no ceiling: the default, 1e-6, where unset.
     let tolerance = fb_steps::ResponseRequest::default().tolerance(tolerance);
-    let table = config.options_mut::<fb_steps::HessianResponseStep>();
+    let table = config.options_mut::<HessianResponseStep>();
     table.tolerance = Some(tolerance);
     table.moment_derivatives = highest;
     if stability {

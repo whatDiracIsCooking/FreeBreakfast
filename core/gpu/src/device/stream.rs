@@ -196,7 +196,7 @@ macro_rules! turn_read {
     }};
 }
 
-impl<'s, H> Pending<'s, H> {
+impl<H> Pending<'_, H> {
     /// Enqueue on `side`'s stream the upload of the head of the host end,
     /// its first `dst.len()` elements, into device `dst`, and join it to
     /// the `Pending`'s stream: `side`'s join event recorded after the copy
@@ -216,7 +216,7 @@ impl<'s, H> Pending<'s, H> {
         self,
         side: &ForkStream,
         dst: &mut impl DeviceSliceMut<T>,
-    ) -> Result<Pending<'s, H>>
+    ) -> Result<Self>
     where
         H: HostSlice<T>,
     {
@@ -378,7 +378,7 @@ impl Stream {
     /// A non-blocking stream on device `physical`, aborting at the caller's
     /// line if the runtime refuses.
     #[track_caller]
-    pub fn new(physical: i32) -> Stream {
+    pub fn new(physical: i32) -> Self {
         let _current = ScopedDevice::new(physical);
         let mut raw: wwr_stream = std::ptr::null_mut();
         // SAFETY: writes one handle through a valid local, with the device
@@ -386,7 +386,7 @@ impl Stream {
         check_or_abort(runtime_status("wwr_stream_create_with_flags", || unsafe {
             wwr_sys::wwr_stream_create_with_flags(&mut raw, NON_BLOCKING)
         }));
-        Stream { raw, physical }
+        Self { raw, physical }
     }
 
     /// The handle, for a launch wrapper's `extern "C"` call.
@@ -783,7 +783,7 @@ impl Event {
     /// An event on device `physical`, timing disabled, aborting at the
     /// caller's line if the runtime refuses.
     #[track_caller]
-    pub fn new(physical: i32) -> Event {
+    pub fn new(physical: i32) -> Self {
         let _current = ScopedDevice::new(physical);
         let mut raw: wwr_event = std::ptr::null_mut();
         // SAFETY: writes one handle through a valid local, with the device
@@ -791,7 +791,7 @@ impl Event {
         check_or_abort(runtime_status("wwr_event_create_with_flags", || unsafe {
             wwr_sys::wwr_event_create_with_flags(&mut raw, DISABLE_TIMING)
         }));
-        Event { raw, physical }
+        Self { raw, physical }
     }
 
     /// Mark the end of what `stream`, a stream of the event's device, holds

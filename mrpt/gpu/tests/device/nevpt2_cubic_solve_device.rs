@@ -93,7 +93,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let block = BlockSpans::new(&mut device, &mut pinned, (s.count(), 1, s.dim()), 1);
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let (need, host, work) = solve_scratch(&functional(s, w.n_mo), &sizing);
         Ok(ProbeOutput {

@@ -65,7 +65,7 @@ impl Spans {
         (f, sigma, sets): (&Functional, &SigmaSpans, &(StringSet, StringSet)),
         weights: &[f64],
         (lines, most): (usize, usize),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let orbitals = (f.n_mo(), f.counts.core, f.counts.act);
         let functional = functional::Spans::new(
             device,
@@ -82,7 +82,7 @@ impl Spans {
             weights,
             most,
         )?;
-        Ok(Spans { functional, casscf })
+        Ok(Self { functional, casscf })
     }
 
     /// The skeleton's layout, the region's start on every GPU.

@@ -257,7 +257,7 @@ pub fn carried() -> &'static Carried {
         let (rho, lambda) = {
             let response = ran.plan.output(Nevpt2ResponseStep);
             let (device, host) = response.adjoint(0).lambda;
-            let doubles = host.len() + device.iter().flatten().map(|p| p.len()).sum::<usize>();
+            let doubles = host.len() + device.iter().flatten().map(DeviceSlice::len).sum::<usize>();
             (response.rho().expect("x0's ρ"), doubles)
         };
         drop(ran);

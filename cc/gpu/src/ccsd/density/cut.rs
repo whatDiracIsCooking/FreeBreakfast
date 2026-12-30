@@ -48,7 +48,7 @@ impl Phases {
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
         let phases =
             DressPhase::least_bytes(q, (f, o, v)).max(DensityPhase::least_bytes(q, f, o, v));
-        Phases::resident_bytes(cut).saturating_add(phases as u64)
+        Self::resident_bytes(cut).saturating_add(phases as u64)
     }
 
     /// The limit an unset grant (`[ccsd] mem_per_gpu`) gives the densities
@@ -58,7 +58,7 @@ impl Phases {
     /// takes more, beside the resident tensors.
     #[must_use]
     pub fn wide(cut: &Cut) -> u64 {
-        (Phases::least(cut)).max(Phases::resident_bytes(cut).saturating_add(cut.density_grant()))
+        (Self::least(cut)).max(Self::resident_bytes(cut).saturating_add(cut.density_grant()))
     }
 
     /// The two phases within `limit` bytes of each GPU, beside the
@@ -67,11 +67,11 @@ impl Phases {
     /// # Errors
     /// A phase's refusal of a grant under its least, which the caller's
     /// `mem_budget` refuses first.
-    pub fn within(cut: &Cut, limit: u64) -> Result<Phases> {
-        let grant = limit.saturating_sub(Phases::resident_bytes(cut));
+    pub fn within(cut: &Cut, limit: u64) -> Result<Self> {
+        let grant = limit.saturating_sub(Self::resident_bytes(cut));
         let grant = usize::try_from(grant).unwrap_or(usize::MAX);
         let (q, f, o, v) = (cut.q, cut.f, cut.o, cut.v);
-        Ok(Phases {
+        Ok(Self {
             dress: DressPhase::new(q, (f, o, v), grant)?,
             density: DensityPhase::new(q, f, o, v, grant)?,
         })
@@ -163,7 +163,7 @@ pub struct OnGpu<'l> {
 impl<'l> OnGpu<'l> {
     /// GPU `k`'s tenants of `t`, carved from `scratch`.
     #[must_use]
-    pub fn carve(scratch: &'l Lease<'_>, k: usize, t: Tenants) -> OnGpu<'l> {
+    pub fn carve(scratch: &'l Lease<'_>, k: usize, t: Tenants) -> Self {
         OnGpu {
             amps: scratch.device(k, t.amps),
             lam: scratch.device(k, t.lam),
@@ -191,7 +191,7 @@ pub struct Gpu0<'l> {
 impl<'l> Gpu0<'l> {
     /// gpu0's tenants of `t`, carved from `scratch`.
     #[must_use]
-    pub fn carve(scratch: &'l Lease<'_>, t: Tenants) -> Gpu0<'l> {
+    pub fn carve(scratch: &'l Lease<'_>, t: Tenants) -> Self {
         Gpu0 {
             hc: scratch.device(GPU0, t.hc),
             h: scratch.device(GPU0, t.h),

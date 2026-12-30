@@ -86,7 +86,7 @@ impl Davidson {
         n: usize,
         k: usize,
         subspace: usize,
-    ) -> Result<Davidson> {
+    ) -> Result<Self> {
         let s = subspace;
         let cap = FB_HESSENBERG_QR_MAX_ORDER;
         let Some(order) = i32::try_from(s).ok().filter(|&order| order <= cap) else {
@@ -106,7 +106,7 @@ impl Davidson {
         let bytes = hessenberg_qr_workspace_bytes(order) + FB_DEVICE_ALIGNMENT;
         let work = device.span(bytes.div_ceil(size_of::<f64>()));
         let hessenberg = Some((work, device.span(1), pinned.span(1)));
-        Ok(Davidson {
+        Ok(Self {
             n,
             k,
             subspace,

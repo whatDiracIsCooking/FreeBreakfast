@@ -69,9 +69,9 @@ impl FieldSpans {
         (device, pinned): (&mut Layout, &mut Layout),
         (n, m): (usize, usize),
         (connection, relaxed): (bool, bool),
-    ) -> FieldSpans {
+    ) -> Self {
         let (connection, relaxed) = (usize::from(connection), usize::from(relaxed));
-        FieldSpans {
+        Self {
             r: device.span(3 * n * n),
             product: device.span(n * m),
             h: device.span(3 * m * m),

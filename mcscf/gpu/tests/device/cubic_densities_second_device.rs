@@ -483,10 +483,10 @@ struct Sum {
 }
 
 impl Sum {
-    fn new(template: Five) -> Sum {
+    fn new(template: Five) -> Self {
         let mut value = template;
         value.iter_mut().for_each(|v| v.fill(0.0));
-        Sum {
+        Self {
             value,
             summand: [0.0; 5],
         }

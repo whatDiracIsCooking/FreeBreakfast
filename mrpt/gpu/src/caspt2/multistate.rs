@@ -98,8 +98,8 @@ impl Spans {
         space: Space,
         (dim, roots, width): (usize, usize, usize),
         lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
-        Spans::sized(device, pinned, space, (dim, roots, width), None, lwork)
+    ) -> Result<Self> {
+        Self::sized(device, pinned, space, (dim, roots, width), None, lwork)
     }
 
     /// [`Spans::new`]'s tenants over the RAS reference `spec`, for `roots`
@@ -122,10 +122,10 @@ impl Spans {
         spec: &ras::Spec,
         (roots, width): (usize, usize),
         lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let [dim, extended] = restricted_dimensions(spec)?;
         let at = (dim, roots, width);
-        Spans::sized(device, pinned, space, at, Some((*spec, extended)), lwork)
+        Self::sized(device, pinned, space, at, Some((*spec, extended)), lwork)
     }
 
     /// The tenants of [`Spans::new`] at `(dim, roots, width)`, over a RAS
@@ -137,7 +137,7 @@ impl Spans {
         (dim, roots, width): (usize, usize, usize),
         ras: Option<(ras::Spec, usize)>,
         mut lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let a = space.counts.act;
         // The rows γ^IJ's D and the couplings' Φ walk.
         let rows = ras.map_or(dim, |(_, extended)| extended);
@@ -151,7 +151,7 @@ impl Spans {
         let at = (dim, roots, width);
         let state = state::Spans::sized(device, pinned, space, at, ras, lwork, least)?;
         let pairs = model_dm1_len(roots, a);
-        Ok(Spans {
+        Ok(Self {
             state,
             rotated: device.span(roots * dim),
             u: device.span(roots * roots),

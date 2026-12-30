@@ -135,20 +135,19 @@ fn every_state_is_the_reference(file: &str, variant: &str, row: &str) {
             state.tau
         );
     }
-    match beta {
-        Some(_) => assert!(
+    if let Some(_) = beta {
+        assert!(
             got.turned.is_empty(),
             "{label}: no rotation at unequal weights"
-        ),
-        None => {
-            assert_eq!(got.turned.len(), got.eigenvalues.len(), "{label}");
-            for (k, moved) in got.turned.iter().enumerate() {
-                println!("{label}: eigenvalue {k} at the turned roots moves {moved:.1e}");
-                assert!(
-                    moved.abs() <= TURN_BAR,
-                    "{label}: eigenvalue {k} turns at {moved:e}"
-                );
-            }
+        );
+    } else {
+        assert_eq!(got.turned.len(), got.eigenvalues.len(), "{label}");
+        for (k, moved) in got.turned.iter().enumerate() {
+            println!("{label}: eigenvalue {k} at the turned roots moves {moved:.1e}");
+            assert!(
+                moved.abs() <= TURN_BAR,
+                "{label}: eigenvalue {k} turns at {moved:e}"
+            );
         }
     }
 }

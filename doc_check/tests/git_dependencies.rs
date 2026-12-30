@@ -32,7 +32,7 @@ fn dependency_tables(manifest: &Table) -> Vec<(String, &Table)> {
     let mut out = Vec::new();
     for kind in KINDS {
         if let Some(t) = manifest.get(kind).and_then(Value::as_table) {
-            out.push((kind.to_string(), t));
+            out.push((kind.to_owned(), t));
         }
     }
     if let Some(targets) = manifest.get("target").and_then(Value::as_table) {
@@ -49,7 +49,7 @@ fn dependency_tables(manifest: &Table) -> Vec<(String, &Table)> {
         .and_then(|w| w.get("dependencies"))
         .and_then(Value::as_table)
     {
-        out.push(("workspace.dependencies".to_string(), t));
+        out.push(("workspace.dependencies".to_owned(), t));
     }
     out
 }
@@ -93,7 +93,7 @@ fn check_workspace(workspace: &Table, name: &str) -> (BTreeMap<String, String>, 
             ));
             continue;
         }
-        let url = field(dep, "git").unwrap_or_default().to_string();
+        let url = field(dep, "git").unwrap_or_default().to_owned();
         for moving in ["branch", "tag"] {
             if dep.contains_key(moving) {
                 failures.push(format!(
@@ -103,7 +103,7 @@ fn check_workspace(workspace: &Table, name: &str) -> (BTreeMap<String, String>, 
         }
         match field(dep, "rev") {
             Some(rev) if is_full_commit(rev) => {
-                pins.insert(url, rev.to_string());
+                pins.insert(url, rev.to_owned());
             }
             rev => failures.push(format!(
                 "{name}: {dep_name}'s rev is {rev:?}, not a full 40-hex commit"
@@ -239,14 +239,14 @@ fn a_moved_or_unpinned_git_dependency_fails() {
         );
     }
     let inherits = parse("[dependencies]\nflow.workspace = true\n");
-    assert!(check_member(&inherits, "m").is_empty());
+    assert_eq!(check_member(&inherits, "m"), [] as [String; 0]);
 
     let at = |rev: &str| {
         parse(&format!(
             "[dependencies]\nflow = {{ git = \"{url}\", rev = \"{rev}\" }}\n"
         ))
     };
-    assert!(check_prototype(&at(commit), "p", &pins).is_empty());
+    assert_eq!(check_prototype(&at(commit), "p", &pins), [] as [String; 0]);
     let old = "b77e5474091d84bc49808245b9ac3f9004070a3f";
     assert_eq!(
         check_prototype(&at(old), "p", &pins).len(),
@@ -256,5 +256,5 @@ fn a_moved_or_unpinned_git_dependency_fails() {
     let elsewhere = parse(&format!(
         "[dependencies]\nother = {{ git = \"https://example.invalid/other\", rev = \"{old}\" }}\n"
     ));
-    assert!(check_prototype(&elsewhere, "p", &pins).is_empty());
+    assert_eq!(check_prototype(&elsewhere, "p", &pins), [] as [String; 0]);
 }

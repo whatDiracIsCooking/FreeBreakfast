@@ -49,8 +49,8 @@ impl Order {
     /// The derivative's name and the times it divides by a root gap.
     fn words(self) -> (&'static str, &'static str) {
         match self {
-            Order::Hessian => ("Hessian", "twice"),
-            Order::Cubic => ("cubic", "three times"),
+            Self::Hessian => ("Hessian", "twice"),
+            Self::Cubic => ("cubic", "three times"),
         }
     }
 }

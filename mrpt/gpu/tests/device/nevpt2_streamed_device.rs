@@ -126,10 +126,10 @@ struct Staging {
 }
 
 impl Staging {
-    fn new(budget: &Budget<'_>, c: &Counts) -> Staging {
+    fn new(budget: &Budget<'_>, c: &Counts) -> Self {
         let len = streamed_scratch(c, 1);
         assert!(len < c.lens().cv, "the slot holds less than B_cv");
-        Staging {
+        Self {
             slots: [budget.device::<f64>(0, len), budget.device::<f64>(0, len)],
             host: Some(budget.pinned::<f64>(0, len)),
         }

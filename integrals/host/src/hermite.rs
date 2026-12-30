@@ -77,9 +77,9 @@ pub(crate) struct HermiteCoulomb {
 
 impl HermiteCoulomb {
     /// A table that holds every order up to `l`.
-    pub(crate) fn new(l: usize) -> HermiteCoulomb {
+    pub(crate) fn new(l: usize) -> Self {
         let d = l + 1;
-        HermiteCoulomb {
+        Self {
             d,
             r: vec![0.0; d * d * d * d],
             f: vec![0.0; d],

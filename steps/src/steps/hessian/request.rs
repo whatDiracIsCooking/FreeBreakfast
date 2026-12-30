@@ -49,7 +49,7 @@ pub struct ResponseRequest {
 impl ResponseRequest {
     /// A request that makes the response's batches fitted passes
     /// ([`batch_least`](crate::steps::hessian_response::batch_least) at its largest).
-    pub(crate) const FITTED: ResponseRequest = ResponseRequest {
+    pub(crate) const FITTED: Self = Self {
         stacks: true,
         first_order: false,
         tolerance: None,

@@ -31,14 +31,13 @@ fn link_kernel_lib(module: &str) {
     let build = capi.ancestors().nth(4).unwrap();
     let dir = build.join(module).join("kernels");
     let lib = dir.join(format!("libfb_{module}_kernels.so"));
-    if !lib.exists() {
-        panic!(
-            "{} is missing: build it first, from the repository root, `cmake --preset cuda && \
-             cmake --build --preset cuda` (or hip), into the CMake build \
-             directory that holds libwwr_capi_runtime_api.so",
-            lib.display()
-        );
-    }
+    assert!(
+        lib.exists(),
+        "{} is missing: build it first, from the repository root, `cmake --preset cuda && \
+         cmake --build --preset cuda` (or hip), into the CMake build \
+         directory that holds libwwr_capi_runtime_api.so",
+        lib.display()
+    );
     println!("cargo:rerun-if-changed={}", lib.display());
     for d in [&dir, &capi] {
         println!("cargo:rustc-link-search=native={}", d.display());

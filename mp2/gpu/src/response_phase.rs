@@ -200,8 +200,8 @@ impl ResponsePhase {
         n_vir: usize,
         n_pert: usize,
         device_bytes: usize,
-    ) -> Option<ResponsePhase> {
-        let phase = |width: u128, pass: usize, resident| ResponsePhase {
+    ) -> Option<Self> {
+        let phase = |width: u128, pass: usize, resident| Self {
             n_aux,
             n_occ,
             n_vir,

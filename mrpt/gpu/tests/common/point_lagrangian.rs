@@ -106,7 +106,7 @@ impl PointLagrangian {
         s: &Shared<E>,
         budget: &Budget<'_>,
         layouts: (&mut Layout, &mut Layout),
-    ) -> Result<PointLagrangian> {
+    ) -> Result<Self> {
         Self::under(s, budget, layouts, (Contraction::Sc, 0.0))
     }
 
@@ -121,7 +121,7 @@ impl PointLagrangian {
         budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
         contraction: (Contraction, f64),
-    ) -> Result<PointLagrangian> {
+    ) -> Result<Self> {
         let f = s.functional();
         let m = f.n_mo();
         let walk = match contraction.0 {
@@ -141,7 +141,7 @@ impl PointLagrangian {
             false,
         )?;
         let active = EriManager::active_space_scratch(device, &s.dims, (m, f.counts.act));
-        Ok(PointLagrangian {
+        Ok(Self {
             spans: Some(spans),
             active: Some(active),
             b: Some(pinned.span(f.counts.aux * m * m)),

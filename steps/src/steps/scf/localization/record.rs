@@ -57,7 +57,7 @@ pub(super) struct Record {
     /// canonical virtual's `valence_character` and each LIVVO's
     /// `populations`, atom by atom, s, p, d, f.
     #[serde(default)]
-    livvo: Option<Box<Record>>,
+    livvo: Option<Box<Self>>,
     #[serde(default)]
     orbitals: Vec<f64>,
     #[serde(default)]
@@ -177,7 +177,7 @@ pub(super) fn set_record(
 }
 
 /// `record`'s four fields into `out`, or why not.
-fn set(out: &mut LocalizationOutput, record: &Record) -> std::result::Result<(), String> {
+fn set(out: &mut LocalizationOutput, record: &Record) -> Result<(), String> {
     if record.orbital_energies.len() != out.n_cols {
         return Err(format!(
             "holds {} orbital energies for {} localized orbitals",

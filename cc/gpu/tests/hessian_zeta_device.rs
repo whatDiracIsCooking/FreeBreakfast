@@ -282,7 +282,7 @@ struct Direction {
 }
 
 impl Case {
-    fn seeded() -> Case {
+    fn seeded() -> Self {
         let (q, _, o, v) = DIMS;
         let (_, m) = orbitals();
         let b = symmetric_rows(q, 113);
@@ -291,7 +291,7 @@ impl Case {
         for (p, e) in eps.iter().enumerate() {
             h[p * (m + 1)] += e;
         }
-        Case {
+        Self {
             t1: seeded(o * v, 101, 0.1),
             t2: pairs(103, 0.25),
             l1: seeded(o * v, 107, 0.5),
@@ -303,8 +303,8 @@ impl Case {
     }
 
     /// The case at `t + s d`.
-    fn moved(&self, s: f64, d: &Direction) -> Case {
-        Case {
+    fn moved(&self, s: f64, d: &Direction) -> Self {
+        Self {
             t1: axpy(&self.t1, s, &d.t1),
             t2: axpy(&self.t2, s, &d.t2),
             ..self.clone()
@@ -314,9 +314,9 @@ impl Case {
 
 impl Direction {
     /// A seeded direction, of unit scale.
-    fn seeded(seed: u64) -> Direction {
+    fn seeded(seed: u64) -> Self {
         let (_, _, o, v) = DIMS;
-        Direction {
+        Self {
             t1: seeded(o * v, seed, 1.0),
             t2: pairs(seed + 1, 1.0),
         }

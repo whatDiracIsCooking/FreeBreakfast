@@ -65,7 +65,7 @@ impl Weights {
         view: &View<'_, MainBus, Nevpt2HessianResponseStep>,
         quasi: bool,
         x: usize,
-    ) -> Result<Option<Weights>> {
+    ) -> Result<Option<Self>> {
         let options = view.shared().options::<CasscfStep>();
         if !(quasi && options.dynamic_weights_beta.is_some()) {
             return Ok(None);
@@ -76,7 +76,7 @@ impl Weights {
         );
         let cp = view.read(CasscfHessianResponseStep);
         let at = (df.energy_x(), cp.g_lambda());
-        Weights::new(options.dynamic_weights()?, casscf.energies(), at, x).map(Some)
+        Self::new(options.dynamic_weights()?, casscf.energies(), at, x).map(Some)
     }
 
     /// The product's weight slot, ẇ along the coordinates whose rows are
@@ -100,14 +100,14 @@ impl Weights {
         energies: &[f64],
         (energy_x, g_lambda): (&[f64], &[f64]),
         x: usize,
-    ) -> Result<Weights> {
+    ) -> Result<Self> {
         let weights = dw.filter(|_| !corrections_off());
         let n = energies.len();
         let total: Vec<f64> = (0..n * x).map(|at| energy_x[at] + g_lambda[at]).collect();
         #[expect(clippy::disallowed_macros, reason = "ẇ, n × x on the host")]
         let mut w_dot = vec![0.0; n * x];
         weight_tangents(weights, energies, &total, &mut w_dot)?;
-        Ok(Weights {
+        Ok(Self {
             weights,
             energies: energies.to_vec(),
             total,

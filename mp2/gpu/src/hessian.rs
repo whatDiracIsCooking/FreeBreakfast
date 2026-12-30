@@ -1022,7 +1022,7 @@ impl Sizing {
     /// `InvalidConfig` for `limit` under [`Sizing::least_bytes`], naming
     /// `[mp2] mem_per_gpu` and the bytes; `Unsupported` for a batch of one
     /// atom past the 32-bit extents.
-    pub fn new(q: usize, n_atom: usize, (a, v): (usize, usize), limit: usize) -> Result<Sizing> {
+    pub fn new(q: usize, n_atom: usize, (a, v): (usize, usize), limit: usize) -> Result<Self> {
         let slab = |s: usize| 3 * s * q * a * v * size_of::<f64>();
         let phase = ResponsePhase::least_bytes(q, a, v);
         let least = slab(1).saturating_add(phase);
@@ -1051,7 +1051,7 @@ impl Sizing {
             let tasks = (n_atom.div_ceil(s) - 1) * phases[0].tasks() + phases[1].tasks();
             Some((
                 tasks,
-                Sizing {
+                Self {
                     atoms: s,
                     phases,
                     last,

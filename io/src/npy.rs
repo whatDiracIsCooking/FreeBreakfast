@@ -53,7 +53,7 @@ use fb_core::primitives::lower_index;
 const MAGIC: &[u8; 6] = b"\x93NUMPY";
 
 /// The bytes of one element, `sizeof(double)`.
-const ELEMENT_BYTES: usize = std::mem::size_of::<f64>();
+const ELEMENT_BYTES: usize = size_of::<f64>();
 
 /// An n-dimensional float64 array in Fortran (column-major) order:
 /// `NpyArray`.
@@ -464,9 +464,7 @@ fn read_into(path: &Path, shape: &[usize], out: &mut [f64], fortran: bool) -> St
         file.read_exact(bytes).map_err(|_| short(path, count))?;
         for &element in bytes.as_chunks::<ELEMENT_BYTES>().0 {
             let value = f64::from_le_bytes(element);
-            if !reorder {
-                out[filled] = value;
-            } else {
+            if reorder {
                 out[offset] = value;
                 for &k in &walk {
                     offset += stride[k];
@@ -477,6 +475,8 @@ fn read_into(path: &Path, shape: &[usize], out: &mut [f64], fortran: bool) -> St
                     offset -= stride[k] * shape[k];
                     index[k] = 0;
                 }
+            } else {
+                out[filled] = value;
             }
             filled += 1;
         }

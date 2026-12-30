@@ -216,9 +216,10 @@ fn solved(
 /// Sijrs's raw `E_ri E_sj`, 4 a function and −2 its exchange.
 fn tuple_covariant(class: Class, (nc, nv): (usize, usize), m: usize, y: &[f64]) -> Vec<f64> {
     let at = |i: usize, r: usize, j: usize, s: usize| ((i * nv + r) * nc + j) * nv + s;
-    let partner = |t: usize| match class {
-        Class::Sijr => (t / (nc * nc)) * nc * nc + (t % nc) * nc + (t / nc) % nc,
-        _ => {
+    let partner = |t: usize| {
+        if class == Class::Sijr {
+            (t / (nc * nc)) * nc * nc + (t % nc) * nc + (t / nc) % nc
+        } else {
             let (r, s, i) = (t / (nv * nc), (t / nc) % nv, t % nc);
             (s * nv + r) * nc + i
         }
@@ -261,7 +262,7 @@ impl Side {
         (class, basis_of): (Class, Basis),
         case: &Case,
         inputs: &Inputs<'_>,
-    ) -> Side {
+    ) -> Self {
         let probe = at_pc(class, case, &format!("probe_{class:?}"));
         let c = case.space.counts;
         let d = basis(class, c.act);
@@ -270,7 +271,7 @@ impl Side {
             let u = (0..d * d)
                 .map(|k| if k % (d + 1) == 0 { kept[k / d] } else { 0.0 })
                 .collect();
-            return Side {
+            return Self {
                 class,
                 d,
                 m: d,
@@ -295,7 +296,7 @@ impl Side {
             (u, m, y)
         };
         let Some(p) = paired else {
-            return Side {
+            return Self {
                 class,
                 d,
                 m,
@@ -309,7 +310,7 @@ impl Side {
         let z = p.to_pm(&tuple_covariant(class, (c.core, c.virt), m, &y));
         let y = p.to_tuples([&z[0], &z[1]]);
         let z = [z[0].as_slice(), z[1].as_slice()].concat();
-        Side {
+        Self {
             class,
             d,
             m,

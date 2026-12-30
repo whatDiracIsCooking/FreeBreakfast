@@ -141,7 +141,7 @@ fn harmonic_growth(basis: &BasisSet) -> f64 {
             let shells = &basis.shells()[first..first + basis.atom_shell_count(atom) as usize];
             let l = shells
                 .iter()
-                .map(|s| s.angular_momentum())
+                .map(fb_basis::Shell::angular_momentum)
                 .max()
                 .unwrap_or(0);
             let v = SolidHarmonics::new(l);

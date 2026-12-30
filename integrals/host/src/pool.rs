@@ -48,7 +48,7 @@ impl HostPool {
         clippy::disallowed_methods,
         reason = "the one place the host integrals' threads are started, once per run in setup (docs/programming_model.md, \"CPU workers\")"
     )]
-    pub fn new(threads: usize) -> std::io::Result<HostPool> {
+    pub fn new(threads: usize) -> std::io::Result<Self> {
         let mut workers = Vec::with_capacity(threads);
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
@@ -61,7 +61,7 @@ impl HostPool {
             })
             .build()
             .map_err(std::io::Error::other)?;
-        Ok(HostPool {
+        Ok(Self {
             pool: Some(pool),
             workers,
         })

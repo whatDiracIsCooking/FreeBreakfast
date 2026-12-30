@@ -98,7 +98,7 @@ impl FollowSpans {
             )));
         }
         let follow = Follow { roots: k, ..follow };
-        Ok(FollowSpans {
+        Ok(Self {
             dims: (n, o),
             follow,
             davidson: Davidson::new(dev, pin, vo, block, s, lwork)?,

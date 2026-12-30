@@ -475,7 +475,7 @@ fn host_transform(
     let (o, v) = (left.len() / n, right.len() / n);
     let mut pair = vec![(0, 0); n_col];
     pair_columns(dims, basis, |c, m, nn, _| {
-        pair[c] = (m as usize, nn as usize)
+        pair[c] = (m as usize, nn as usize);
     });
     let mut out = vec![0.0; q * o * v];
     let mut square = vec![f64::NAN; n * n];
@@ -521,7 +521,7 @@ fn plan_on(devices: &[i32], mem_per_gpu: Option<u64>, declares: bool) -> (Plan<R
         ledger: testing::ledger(devices).unwrap(),
         locks: Locks::new(devices),
         shared: Shared {
-            basis: basis.clone(),
+            basis,
             aux,
             dims,
             metric,

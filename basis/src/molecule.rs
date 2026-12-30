@@ -69,14 +69,14 @@ impl Molecule {
     /// an XYZ file, is refused as an [`Error`] by its reader before a
     /// `Molecule` is built.
     #[track_caller]
-    pub fn new(atoms: Vec<Atom>, charge: i32, multiplicity: i32) -> Molecule {
+    pub fn new(atoms: Vec<Atom>, charge: i32, multiplicity: i32) -> Self {
         if atoms.is_empty() || i32::try_from(atoms.len()).is_err() {
             check_or_abort::<()>(Err(Error::config(format!(
                 "Molecule: a molecule of {} atoms",
                 atoms.len()
             ))));
         }
-        Molecule {
+        Self {
             atoms,
             charge,
             multiplicity,

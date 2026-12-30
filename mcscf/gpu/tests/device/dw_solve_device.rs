@@ -138,18 +138,15 @@ fn case(name: &str) -> Case {
         })
         .collect();
     let size = |of: &serde_json::Value, key: &str| of[key].as_u64().expect("a size") as usize;
-    let (start, n_mo, nelec) = match open_shell {
-        Some(_) => {
-            let row = entry["scf_row"].as_str().expect("a row");
-            let start = json("scf.json")["rows"][row].clone();
-            let n_mo = size(&start, "nao");
-            (start, n_mo, floats(&entry["nelec"]))
-        }
-        None => {
-            let start = json("casscf_start.json")["cases"][name].clone();
-            let (n_mo, nelec) = (size(&start, "nmo"), floats(&start["nelec"]));
-            (start, n_mo, nelec)
-        }
+    let (start, n_mo, nelec) = if let Some(_) = open_shell {
+        let row = entry["scf_row"].as_str().expect("a row");
+        let start = json("scf.json")["rows"][row].clone();
+        let n_mo = size(&start, "nao");
+        (start, n_mo, floats(&entry["nelec"]))
+    } else {
+        let start = json("casscf_start.json")["cases"][name].clone();
+        let (n_mo, nelec) = (size(&start, "nmo"), floats(&start["nelec"]));
+        (start, n_mo, nelec)
     };
     let c = fb_io::npy::read_npy(&data().join(start["c"].as_str().expect("a file")))
         .expect("the orbitals")
@@ -462,7 +459,7 @@ fn run(name: &str, weights: &[f64], dynamic: Option<DynamicWeights>) -> Plan<Run
     let (n, q) = (dims.n_ao, dims.n_aux);
     assert_eq!(n * case.n_mo, case.c.len(), "C is n_ao × n_mo");
     let packed = fb_integrals_host::df_metric::metric(&aux);
-    let mut metric = packed.to_vec();
+    let mut metric = packed;
     metric.resize(q * q, 0.0);
     unpack_lower(q, &mut metric);
     let kinetic = fb_integrals_host::t_kinetic::kinetic(&basis);

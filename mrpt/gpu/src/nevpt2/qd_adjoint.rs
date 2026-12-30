@@ -118,8 +118,8 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
@@ -908,23 +908,20 @@ fn build_forward(
             true => t.scale * per_electron,
             false => t.scale,
         };
-        match t.batched {
-            true => {
-                let delta = others.get(Field::DeltaA);
-                quadratic(gpu, t.spec, &operands, delta, scale, out, scratch)?;
-            }
-            false => {
-                let delta = t.delta.map(|d| others.get(d));
-                einsum(
-                    gpu,
-                    t.spec,
-                    &operands,
-                    delta,
-                    scale,
-                    (out, out_dims.s()),
-                    scratch,
-                )?;
-            }
+        if t.batched {
+            let delta = others.get(Field::DeltaA);
+            quadratic(gpu, t.spec, &operands, delta, scale, out, scratch)?;
+        } else {
+            let delta = t.delta.map(|d| others.get(d));
+            einsum(
+                gpu,
+                t.spec,
+                &operands,
+                delta,
+                scale,
+                (out, out_dims.s()),
+                scratch,
+            )?;
         }
     }
     Ok(())
@@ -1268,13 +1265,13 @@ pub(super) fn held<'a>(
 
 /// The [`QdBuilt`] views of `arrays` as [`build`] leaves them over `n`
 /// roots in the layout `s`, its first `len` doubles, with its ε_SA.
-fn view_of<'a>(
+fn view_of(
     s: Shape,
     n: usize,
-    arrays: &'a impl DeviceSlice<f64>,
+    arrays: &impl DeviceSlice<f64>,
     len: usize,
     epsilon: Vec<f64>,
-) -> QdBuilt<'a> {
+) -> QdBuilt<'_> {
     let shared_len: usize = s.lens().iter().sum();
     QdBuilt {
         built: Built {
@@ -1739,8 +1736,8 @@ fn each_seed<T: Clone>((walked, epsilon, each): Seeded<T>) -> Vec<QdAdjoint<T>> 
 #[debug_requires(eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux), "Λ is n_aux n_mo²")]
 #[debug_requires(
     eq!(stage.0.len(), 4 * crate::integrals::streamed_scratch(&f.counts, f.tile_bytes))
-        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, |h| h.len()))
-        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, HostSlice::len))
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, HostSlice::len)),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[expect(
@@ -1831,8 +1828,8 @@ where
 )]
 #[debug_requires(
     eq!(stage.0.len(), 4 * crate::integrals::streamed_scratch(&f.counts, f.tile_bytes))
-        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, |h| h.len()))
-        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, |h| h.len())),
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, HostSlice::len))
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, HostSlice::len)),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[expect(
@@ -2128,24 +2125,21 @@ where
     // The hand-off's front of the scratch through the walk: streamed, every
     // pair's bars, folded after it in the walk's room; else its copies and
     // its work, each pair folded as it comes.
-    let (handoff, need) = match streamed {
-        true => {
-            let held = k * held_len(a, n);
-            let (need, pinned) = streamed_scratch(f, n, k, (1, parity), (0, 0))?;
-            let need = need
-                .max(own_scratch(f, n_det, 1, (true, parity))?)
-                .max(held + handoff_work(f, n_det)?);
-            (held, (need, pinned))
-        }
-        false => {
-            let handoff = handoff_len(f, n_det)?;
-            let (need, pinned) = adjoint_scratch(f, 1, (0, 0))?;
-            let need = need.max(handoff + own_scratch(f, n_det, 1, (false, parity))?);
-            (handoff, (need, pinned))
-        }
+    let (handoff, need) = if streamed {
+        let held = k * held_len(a, n);
+        let (need, pinned) = streamed_scratch(f, n, k, (1, parity), (0, 0))?;
+        let need = need
+            .max(own_scratch(f, n_det, 1, (true, parity))?)
+            .max(held + handoff_work(f, n_det)?);
+        (held, (need, pinned))
+    } else {
+        let handoff = handoff_len(f, n_det)?;
+        let (need, pinned) = adjoint_scratch(f, 1, (0, 0))?;
+        let need = need.max(handoff + own_scratch(f, n_det, 1, (false, parity))?);
+        (handoff, (need, pinned))
     };
     let (need, pinned) = need;
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned {
         return Err(Error::config(format!(
             "nevpt2 QD adjoint: the scratch is {} doubles and the host end {room}, under the \
@@ -2166,27 +2160,26 @@ where
     }
     let mut bars = part_mut(bars, 0, k * bars_len);
     stream.zero(&mut bars)?;
-    let qd = match forward {
-        Some(epsilon) => held(f, streamed, n, arrays, epsilon)?,
-        None => {
-            let _builders = scope!("qd builders");
-            let b_mo = match (b_in, &stage) {
-                (Some(b_mo), _) => b_mo,
-                (None, Some((_, _, b))) => BMo::Host(lent(b.end, b_len)?),
-                (None, None) => return Err(Error::config("nevpt2 QD adjoint: no B")),
-            };
-            build(
-                gpu,
-                (f, streamed),
-                weights,
-                (h_mo, b_mo),
-                strings,
-                (vectors, parity),
-                arrays,
-                host,
-                scratch,
-            )?
-        }
+    let qd = if let Some(epsilon) = forward {
+        held(f, streamed, n, arrays, epsilon)?
+    } else {
+        let _builders = scope!("qd builders");
+        let b_mo = match (b_in, &stage) {
+            (Some(b_mo), _) => b_mo,
+            (None, Some((_, _, b))) => BMo::Host(lent(b.end, b_len)?),
+            (None, None) => return Err(Error::config("nevpt2 QD adjoint: no B")),
+        };
+        build(
+            gpu,
+            (f, streamed),
+            weights,
+            (h_mo, b_mo),
+            strings,
+            (vectors, parity),
+            arrays,
+            host,
+            scratch,
+        )?
     };
     let shape = qd.built.shape;
     let lens: Vec<usize> = (0..k)
@@ -2472,71 +2465,67 @@ impl Reverse<'_, '_, '_> {
             let walk_scope = scope!("qd walk backwards");
             let mut sets: Vec<&mut [EnergyBars<'_>]> =
                 sets.iter_mut().map(Vec::as_mut_slice).collect();
-            let got = match &mut stage {
-                Some((slots, [end, bars_end], b)) => {
-                    // Each bar slot carved into k sub-slots, seed i's the
-                    // i-th of each; the source's runs capped at one.
-                    let slot = slots.len() / 4;
-                    let sub = slot / k;
-                    let (mut from, onto) = split_at_mut(*slots, 2 * slot);
-                    let source =
-                        source(&s, &qd.built, b.reborrow(), &mut from, end).runs_within(sub);
-                    let bars_end = Cell::from_mut(&mut **bars_end);
-                    let lens: Vec<usize> = std::iter::repeat_n(sub, k)
-                        .chain(std::iter::once(slot - k * sub))
-                        .chain(std::iter::repeat_n(sub, k))
-                        .collect();
-                    cut(
-                        onto,
-                        &lens,
-                        Vec::new(),
-                        |subs: &mut [PartMut<'_, f64>]| {
-                            let (cvs, vcs) = subs.split_at_mut(k);
-                            let mut targets = Vec::new();
-                            for ((resident, lambda), (cv, vc)) in streamed_at
-                                .into_iter()
-                                .zip(cvs.iter_mut().zip(vcs[1..].iter_mut()))
-                            {
-                                let LambdaAt::Rows(lambda) = lambda else {
-                                    return Err(other_target());
-                                };
-                                targets.push(frame_streamed(
-                                    &s,
-                                    resident,
-                                    [whole(cv), whole(vc)],
-                                    lambda.reborrow(),
-                                    bars_end,
-                                ));
-                            }
-                            let got = walk(
-                                qd,
-                                Some(&source),
-                                &mut sets,
-                                targets.iter_mut().map(WalkOnto::Streamed).collect(),
-                                &mut transition,
-                                host,
-                                &mut work,
-                            )?;
-                            let _flush = scope!("bars flush");
-                            for target in &mut targets {
-                                target.flush(gpu)?;
-                            }
-                            Ok(got)
-                        },
-                    )?
+            let got = if let Some((slots, [end, bars_end], b)) = &mut stage {
+                // Each bar slot carved into k sub-slots, seed i's the
+                // i-th of each; the source's runs capped at one.
+                let slot = slots.len() / 4;
+                let sub = slot / k;
+                let (mut from, onto) = split_at_mut(*slots, 2 * slot);
+                let source = source(&s, &qd.built, b.reborrow(), &mut from, end).runs_within(sub);
+                let bars_end = Cell::from_mut(&mut **bars_end);
+                let lens: Vec<usize> = std::iter::repeat_n(sub, k)
+                    .chain(std::iter::once(slot - k * sub))
+                    .chain(std::iter::repeat_n(sub, k))
+                    .collect();
+                cut(
+                    onto,
+                    &lens,
+                    Vec::new(),
+                    |subs: &mut [PartMut<'_, f64>]| {
+                        let (cvs, vcs) = subs.split_at_mut(k);
+                        let mut targets = Vec::new();
+                        for ((resident, lambda), (cv, vc)) in streamed_at
+                            .into_iter()
+                            .zip(cvs.iter_mut().zip(vcs[1..].iter_mut()))
+                        {
+                            let LambdaAt::Rows(lambda) = lambda else {
+                                return Err(other_target());
+                            };
+                            targets.push(frame_streamed(
+                                &s,
+                                resident,
+                                [whole(cv), whole(vc)],
+                                lambda.reborrow(),
+                                bars_end,
+                            ));
+                        }
+                        let got = walk(
+                            qd,
+                            Some(&source),
+                            &mut sets,
+                            targets.iter_mut().map(WalkOnto::Streamed).collect(),
+                            &mut transition,
+                            host,
+                            &mut work,
+                        )?;
+                        let _flush = scope!("bars flush");
+                        for target in &mut targets {
+                            target.flush(gpu)?;
+                        }
+                        Ok(got)
+                    },
+                )?
+            } else {
+                ontos.extend(
+                    wholes
+                        .iter_mut()
+                        .map(|(l, frozen)| WalkOnto::Whole(l, *frozen)),
+                );
+                ontos.extend(blocks_of.iter_mut().map(WalkOnto::Bars));
+                if ontos.len() != k {
+                    return Err(other_target());
                 }
-                _ => {
-                    ontos.extend(
-                        wholes
-                            .iter_mut()
-                            .map(|(l, frozen)| WalkOnto::Whole(l, *frozen)),
-                    );
-                    ontos.extend(blocks_of.iter_mut().map(WalkOnto::Bars));
-                    if ontos.len() != k {
-                        return Err(other_target());
-                    }
-                    walk(qd, None, &mut sets, ontos, &mut transition, host, &mut work)?
-                }
+                walk(qd, None, &mut sets, ontos, &mut transition, host, &mut work)?
             };
             walk_scope.end([gpu.stream()])?;
             // Streamed, the held pairs folded in the walk's room, in order:
@@ -3075,7 +3064,7 @@ pub fn active_hamiltonian<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 ) -> Result<Vec<f64>> {
     let n = pairs.len().isqrt();
     let a4 = pairs.first().map_or(0, |p| p.h2e.len());
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if n == 0 || n * n != pairs.len() || room < a4 {
         return Err(Error::config(format!(
             "nevpt2 uniform model space: {} pair inputs and a host end of {room} doubles, for n \
@@ -3404,15 +3393,14 @@ where
                                 let b = own.next().ok_or_else(other_target)?;
                                 // Root r > 0's own h1eff and h2e bars, held
                                 // here: its set's are empty.
-                                let (h1e, h2e) = match at {
-                                    0 => (whole(&mut b.h1e), whole(&mut b.h2e)),
-                                    _ => {
-                                        let [h1e, h2e] = <&mut [PartMut<'_, f64>; 2]>::try_from(
-                                            extras.next().ok_or_else(other_target)?,
-                                        )
-                                        .map_err(|_| other_target())?;
-                                        (whole(h1e), whole(h2e))
-                                    }
+                                let (h1e, h2e) = if at == 0 {
+                                    (whole(&mut b.h1e), whole(&mut b.h2e))
+                                } else {
+                                    let [h1e, h2e] = <&mut [PartMut<'_, f64>; 2]>::try_from(
+                                        extras.next().ok_or_else(other_target)?,
+                                    )
+                                    .map_err(|_| other_target())?;
+                                    (whole(h1e), whole(h2e))
                                 };
                                 sets.push(EnergyBars {
                                     h1e,

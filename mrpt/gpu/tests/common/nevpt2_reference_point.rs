@@ -106,7 +106,7 @@ impl Tangent {
     /// Along the Cartesian direction `d` of a run of every Cartesian
     /// coordinate's (`3 n_atom` blocks a stack, `d` one weight a block):
     /// Σ_A d_A t_A, every input linear in the displacement.
-    pub fn along(&self, d: &[f64]) -> Tangent {
+    pub fn along(&self, d: &[f64]) -> Self {
         let n3 = d.len();
         let combine = |from: &[f64]| -> Vec<f64> {
             let per = from.len() / n3;
@@ -118,7 +118,7 @@ impl Tangent {
             }
             out
         };
-        Tangent {
+        Self {
             h_dot: combine(&self.h_dot),
             b_dot: combine(&self.b_dot),
             kappa: combine(&self.kappa),
@@ -185,8 +185,8 @@ impl Physical {
         s: &Shared<E>,
         budget: &Budget<'_>,
         layouts: (&mut Layout, &mut Layout),
-    ) -> Result<Physical> {
-        Physical::sa(s, budget, layouts, 1)
+    ) -> Result<Self> {
+        Self::sa(s, budget, layouts, 1)
     }
 
     /// [`Physical::new`] over a state average of `roots` roots.
@@ -199,7 +199,7 @@ impl Physical {
         budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
         roots: usize,
-    ) -> Result<Physical> {
+    ) -> Result<Self> {
         let w = &s.water;
         let f = s.functional();
         let (m, nc, a, q) = (w.n_mo, w.n_core, w.n_act, s.dims.n_aux);
@@ -221,7 +221,7 @@ impl Physical {
         let scratch = device.span(need);
         let dev = |len: usize| budget.device(0, len.max(1));
         let (m2, qm2) = (m * m, q * m * m);
-        Ok(Physical {
+        Ok(Self {
             walk: Some(walk),
             block: Some(block),
             scratch: Some(scratch),

@@ -207,7 +207,7 @@ struct Case {
 }
 
 impl Case {
-    fn load(budget: &Budget<'_>, gpu: &GpuResources, name: &str) -> Case {
+    fn load(budget: &Budget<'_>, gpu: &GpuResources, name: &str) -> Self {
         let stream = gpu.stream();
         let dir = case(name);
         let (aa_shape, aa) = block(&dir, "B_aa");
@@ -250,7 +250,7 @@ impl Case {
             "{name}: dm3, f3ca and f3ac by rdm3, {:.1?}",
             started.elapsed()
         );
-        Case {
+        Self {
             counts,
             blocks,
             arrays,

@@ -69,7 +69,7 @@ impl Spec {
         nelec: (usize, usize),
         (min_holes, max_holes): (usize, Option<usize>),
         max_electrons: Option<usize>,
-    ) -> Result<Spec> {
+    ) -> Result<Self> {
         let [n1, n2, n3] = ras;
         let (na, nb) = nelec;
         let Some(n_cas) = n1.checked_add(n2).and_then(|n| n.checked_add(n3)) else {
@@ -141,7 +141,7 @@ impl Spec {
                  max_holes = {max_holes} and max_electrons = {max_electrons} has no determinant"
             )));
         }
-        Ok(Spec {
+        Ok(Self {
             ras,
             nelec,
             min_holes,

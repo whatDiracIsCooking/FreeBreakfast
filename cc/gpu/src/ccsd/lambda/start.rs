@@ -82,7 +82,9 @@ impl Context<'_> {
             on.h_dress = Some(back);
             Ok(())
         })?;
-        let Dressed { shares, vv, .. } = dressed.into_inner().unwrap_or_else(|e| e.into_inner());
+        let Dressed { shares, vv, .. } = dressed
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         p.dress.fock(self.eps, t1, shares, fock);
         p.lambda.exchange(vv, exchanged);
         Ok(())

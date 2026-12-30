@@ -114,8 +114,8 @@ impl Cphf {
         le!(1, o) && le!(o + 1, n) && le!(1, k),
         "an occupied and a virtual orbital, and a column"
     )]
-    pub fn new(device: &mut Layout, pinned: &mut Layout, (n, o): (usize, usize), k: usize) -> Cphf {
-        Cphf::layout(device, pinned, (n, o), (k, k, k))
+    pub fn new(device: &mut Layout, pinned: &mut Layout, (n, o): (usize, usize), k: usize) -> Self {
+        Self::layout(device, pinned, (n, o), (k, k, k))
     }
 
     /// [`Cphf::new`]'s tenants for a system whose products make no J/K
@@ -142,8 +142,8 @@ impl Cphf {
         pinned: &mut Layout,
         (n, o): (usize, usize),
         (k, block): (usize, usize),
-    ) -> Cphf {
-        Cphf::layout(device, pinned, (n, o), (k, 1, block))
+    ) -> Self {
+        Self::layout(device, pinned, (n, o), (k, 1, block))
     }
 
     /// These tenants and [`Pcg::flexible`]'s, for
@@ -152,7 +152,7 @@ impl Cphf {
     /// the solver's columns, and no pinned. Made from [`Cphf::for_store`]'s
     /// layout, whose system makes no J/K call.
     #[must_use]
-    pub fn flexible(mut self, device: &mut Layout) -> Cphf {
+    pub fn flexible(mut self, device: &mut Layout) -> Self {
         self.pcg = self.pcg.flexible(device);
         self
     }
@@ -165,9 +165,9 @@ impl Cphf {
         pinned: &mut Layout,
         (n, o): (usize, usize),
         (k, sums, block): (usize, usize, usize),
-    ) -> Cphf {
+    ) -> Self {
         let vo = (n - o) * o;
-        Cphf {
+        Self {
             n,
             o,
             left: device.span(n * o * k),

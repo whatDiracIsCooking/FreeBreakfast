@@ -338,7 +338,7 @@ where
                 #[expect(clippy::cast_sign_loss, reason = "Shell::new refuses a negative l")]
                 let l = minimal.basis.shells()[shell as usize].angular_momentum() as usize;
                 let r0 = n + minimal.basis.ao_offset_sphe(shell) as usize;
-                let q: f64 = column[r0..r0 + 2 * l + 1].iter().map(|x| x * x).sum();
+                let q: f64 = column[r0..=(r0 + 2 * l)].iter().map(|x| x * x).sum();
                 into.populations[l + MOMENTA * (a + n_atom * j)] += q;
             }
         }

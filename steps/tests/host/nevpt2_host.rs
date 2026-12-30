@@ -73,7 +73,7 @@ fn waters_nevpt2_plans_and_budgets_at_either_contraction() {
         let out = run.plan.output(Nevpt2Step);
         assert_eq!(out.contraction(), contraction);
         // A dry budget allocates nothing: the roots are charged, not made.
-        assert!(out.correlation_energies().is_empty());
+        assert_eq!(out.correlation_energies(), [] as [f64; 0]);
     }
 }
 
@@ -349,11 +349,9 @@ fn a_doublet_plans_and_budgets_at_either_contraction() {
         for step in ["scf", "eri", method, "nevpt2"] {
             assert!(run.table.contains(step), "{step}: {}", run.table);
         }
-        assert!(
-            run.plan
-                .output(Nevpt2Step)
-                .correlation_energies()
-                .is_empty()
+        assert_eq!(
+            run.plan.output(Nevpt2Step).correlation_energies(),
+            [] as [f64; 0]
         );
     }
 }

@@ -167,7 +167,7 @@ impl Step<Run> for Probe {
         let (exact, inner) = (&mut out.exact, &mut out.inner);
         out.result = Some(solver.solve_flexible(
             held,
-            Probe::NAME,
+            Self::NAME,
             (&out.b, &out.diagonal),
             &mut out.x,
             (TOL, 50),
@@ -199,7 +199,7 @@ impl Step<Run> for Probe {
         let mut residuals = vec![0.0; k];
         solver.solve(
             held,
-            Probe::NAME,
+            Self::NAME,
             (&out.b, &out.diagonal),
             &mut out.x,
             (TOL, 1000, false),

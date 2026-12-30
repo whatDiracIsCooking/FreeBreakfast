@@ -210,8 +210,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 
 use span::Leak;
@@ -528,7 +528,7 @@ where
         )));
     }
     let alg_len = algebra_len(d);
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     let d2 = d * d;
     // A run of tuples, its rows at most a tile and five of them the host
     // end.
@@ -616,19 +616,17 @@ where
     let (mut lent1, mut lent2) = (base.u.lend(need)?, base.u.lend(need)?);
     let mut own1;
     let mut own2;
-    let dot: &mut [f64] = match lent1.as_deref_mut() {
-        Some(x) => x,
-        None => {
-            own1 = vec![0.0; need];
-            &mut own1
-        }
+    let dot: &mut [f64] = if let Some(x) = lent1.as_deref_mut() {
+        x
+    } else {
+        own1 = vec![0.0; need];
+        &mut own1
     };
-    let ddot: &mut [f64] = match lent2.as_deref_mut() {
-        Some(x) => x,
-        None => {
-            own2 = vec![0.0; need];
-            &mut own2
-        }
+    let ddot: &mut [f64] = if let Some(x) = lent2.as_deref_mut() {
+        x
+    } else {
+        own2 = vec![0.0; need];
+        &mut own2
     };
     dot.fill(0.0);
     ddot.fill(0.0);
@@ -1007,12 +1005,12 @@ where
                 put_with(gpu, host, &mut part_mut(to, 0, len), |x| {
                     fill(class, counts, (t0..t1, m), x, &|t, pair, k| {
                         wk(o, t, pair, k)
-                    })
+                    });
                 })?;
             }
             for (o, to) in [&mut x3, &mut x4, &mut x5].into_iter().enumerate() {
                 put_with(gpu, host, &mut part_mut(to, 0, len), |x| {
-                    fill(class, counts, (t0..t1, m), x, &|t, _, k| ak(o, t * m + k))
+                    fill(class, counts, (t0..t1, m), x, &|t, _, k| ak(o, t * m + k));
                 })?;
             }
             let outer =
@@ -1042,7 +1040,7 @@ where
             ];
             for (o, to) in [&mut x3, &mut x4, &mut x5].into_iter().enumerate() {
                 put_with(gpu, host, &mut part_mut(to, 0, len), |x| {
-                    fill(class, counts, (t0..t1, m), x, &|t, _, k| deltas[o](t, k))
+                    fill(class, counts, (t0..t1, m), x, &|t, _, k| deltas[o](t, k));
                 })?;
             }
             {

@@ -349,7 +349,7 @@ impl Step<Run> for Probe {
             h_n2.copy_from_slice(d);
             h_n2 = held.gpu(0).stream().upload(&mut out.d[i], h_n2)?.sync()?;
         }
-        Probe::pass(out, s, eri, held, &(0..M).collect::<Vec<_>>())?;
+        Self::pass(out, s, eri, held, &(0..M).collect::<Vec<_>>())?;
         let mut gs = Vec::new();
         for g in &out.g[..M] {
             h_n2 = held.gpu(0).stream().download(h_n2, g)?.sync()?;
@@ -428,7 +428,7 @@ impl Step<Run> for Probe {
                 .sync()?;
             tildes.push(tilde);
         }
-        Probe::pass(out, s, eri, held, &[M, M + 1])?;
+        Self::pass(out, s, eri, held, &[M, M + 1])?;
         let mut built = Vec::new();
         for (k, tilde) in tildes.iter().enumerate() {
             h_n2 = held.gpu(0).stream().download(h_n2, &out.g[M + k])?.sync()?;
@@ -735,7 +735,7 @@ impl Step<Run> for OpenProbe {
         for (d, buf) in ds.iter().zip(&mut out.d) {
             h_n2 = up(held, buf, d, h_n2)?;
         }
-        OpenProbe::pass(out, s, eri, held, &(0..m).collect::<Vec<_>>())?;
+        Self::pass(out, s, eri, held, &(0..m).collect::<Vec<_>>())?;
         let mut gs = Vec::new();
         for g in &out.g[..2 * m] {
             h_n2 = held.gpu(0).stream().download(h_n2, g)?.sync()?;
@@ -855,7 +855,7 @@ impl Step<Run> for OpenProbe {
                 tildes.push(tilde);
             }
         }
-        OpenProbe::pass(out, s, eri, held, &[m, m + 1])?;
+        Self::pass(out, s, eri, held, &[m, m + 1])?;
         let mut built = Vec::new();
         for k in 0..2 {
             let mut energy = 0.0;

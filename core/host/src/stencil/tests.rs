@@ -57,7 +57,7 @@ fn holds(s: &Stencil, degree: u32, seed: u64) {
     // evaluation is off by under 2 (degree + 1) ε of that; the sum adds
     // a rounding a term, and its weights' absolute sum over W hᵈ scales
     // them all.
-    let terms = (degree + 1) as f64 + points.len() as f64;
+    let terms = f64::from(degree + 1) + points.len() as f64;
     let bar = 8.0 * f64::EPSILON * terms * scale;
     assert!(
         (got - want).abs() <= bar,

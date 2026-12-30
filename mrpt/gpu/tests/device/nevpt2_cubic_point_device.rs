@@ -297,7 +297,7 @@ pub(crate) fn the_guard_holds_and_fails_on_a_changed_input(set: &str) {
     assert_eq!(manifest.moved(&recorded, &BARS), Ok(0.0));
     let command = nevpt2_cubic::command(set);
 
-    let mut changed = recorded.clone();
+    let mut changed = recorded;
     changed.get_mut("e_cas").unwrap()[0] += 2e-9;
     let e = manifest.moved(&changed, &BARS).unwrap_err();
     assert!(
@@ -305,7 +305,7 @@ pub(crate) fn the_guard_holds_and_fails_on_a_changed_input(set: &str) {
         "the energy's message names the command: {e}"
     );
 
-    let mut doc = manifest.doc.clone();
+    let mut doc = manifest.doc;
     let first = doc["inputs"]
         .as_object()
         .unwrap()

@@ -171,8 +171,8 @@ impl Spans {
         space: Space,
         (dim, roots, width): (usize, usize, usize),
         lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
-        Spans::sized(
+    ) -> Result<Self> {
+        Self::sized(
             device,
             pinned,
             space,
@@ -204,10 +204,10 @@ impl Spans {
         spec: &ras::Spec,
         (roots, width): (usize, usize),
         lwork: impl FnMut(usize) -> Result<usize>,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let [dim, extended] = restricted_dimensions(spec)?;
         let at = (dim, roots, width);
-        Spans::sized(
+        Self::sized(
             device,
             pinned,
             space,
@@ -233,7 +233,7 @@ impl Spans {
         ras: Option<(ras::Spec, usize)>,
         mut lwork: impl FnMut(usize) -> Result<usize>,
         least: (usize, usize),
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let (m, q, a) = (space.n_mo(), space.counts.aux, space.counts.act);
         let largest = CLASSES.iter().map(|&k| basis(k, a)).max().unwrap_or(1);
         let (solve_device, solve_pinned) =
@@ -254,7 +254,7 @@ impl Spans {
             .max(rdm4_f_scratch_len(a, rows, width, Parity::None))
             .max(least.0);
         let lens = space.counts.lens();
-        Ok(Spans {
+        Ok(Self {
             space,
             dim,
             ras,
@@ -282,8 +282,8 @@ impl Spans {
     /// The same tenants with the core-refilling functions as `refilling`
     /// says, projected out without it.
     #[must_use]
-    pub fn refilling(self, refilling: Refilling) -> Spans {
-        Spans { refilling, ..self }
+    pub fn refilling(self, refilling: Refilling) -> Self {
+        Self { refilling, ..self }
     }
 
     /// The tenants of `scratch` on gpu0, carved once a body by

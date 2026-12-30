@@ -106,7 +106,7 @@ pub(in crate::nevpt2) struct Point {
 }
 
 impl Point {
-    pub(in crate::nevpt2) fn new(budget: &Budget<'_>, stream: &Stream, seed: u64) -> Point {
+    pub(in crate::nevpt2) fn new(budget: &Budget<'_>, stream: &Stream, seed: u64) -> Self {
         let c = &COUNTS;
         let n = c.act;
         let fields = field_lens(c)
@@ -126,7 +126,7 @@ impl Point {
                 upload(budget, 0, stream, &Seeded::splitmix64(seed + k).uniform(l)).unwrap()
             })
             .collect();
-        Point {
+        Self {
             fields,
             delta: upload(budget, 0, stream, &identity).unwrap(),
             b,

@@ -389,10 +389,10 @@ impl Work {
 
     /// The buffers charged on `budget`'s heap at `lens`.
     #[must_use]
-    pub fn budget(lens: [usize; 11], budget: &Budget<'_>) -> Work {
+    pub fn budget(lens: [usize; 11], budget: &Budget<'_>) -> Self {
         let [oo, vo, ov, vv, shares, fock, exchanged, slices, lad, g1, h] =
             lens.map(|l| budget.heap(l));
-        Work {
+        Self {
             oo,
             vo,
             ov,

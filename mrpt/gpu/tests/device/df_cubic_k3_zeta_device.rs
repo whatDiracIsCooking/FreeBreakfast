@@ -178,7 +178,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             budget.scratch(gpu, Kind::Device, device);
             budget.scratch(gpu, Kind::Pinned, pinned);
         }
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let sizes = [n * m, n * n, q * q, e.roots.len()];
         let staging =
             DeviceStringSet::staging_len(&sets.0).max(DeviceStringSet::staging_len(&sets.1));

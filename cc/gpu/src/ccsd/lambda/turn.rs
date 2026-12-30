@@ -232,8 +232,8 @@ impl Context<'_> {
             let share = (k, n);
             let stage = scope!("ladder");
             let vv_x = Vv::Host(exchanged);
-            let staging = match to {
-                Some(mut omega) => (p.ladder).run_share_into(
+            let staging = if let Some(mut omega) = to {
+                (p.ladder).run_share_into(
                     share,
                     gpu,
                     ring,
@@ -242,22 +242,21 @@ impl Context<'_> {
                     &l2d,
                     &mut on.phases,
                     &mut omega,
-                )?,
-                None => {
-                    let (staging, landing) = (p.ladder).run_share(
-                        share,
-                        gpu,
-                        ring,
-                        staging,
-                        home(&mut on.h_land)?,
-                        vv_x,
-                        &l2d,
-                        &mut on.phases,
-                        &mut tasks,
-                    )?;
-                    on.h_land = Some(landing);
-                    staging
-                }
+                )?
+            } else {
+                let (staging, landing) = (p.ladder).run_share(
+                    share,
+                    gpu,
+                    ring,
+                    staging,
+                    home(&mut on.h_land)?,
+                    vv_x,
+                    &l2d,
+                    &mut on.phases,
+                    &mut tasks,
+                )?;
+                on.h_land = Some(landing);
+                staging
             };
             stage.end([gpu.stream(), ring.stream()])?;
             let stage = scope!("lambda");

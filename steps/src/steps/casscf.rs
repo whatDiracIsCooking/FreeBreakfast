@@ -302,7 +302,7 @@ impl Entry for CasscfStep {
     const KIND: StepKind = StepKind::Energy;
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<CasscfOutput>> {
-        let table = config.options::<CasscfStep>();
+        let table = config.options::<Self>();
         let (n, r) = (dims.n_ao, table.nroots);
         let space = table.space(config, dims).ok();
         let a = space.as_ref().map_or(0, |s| s.n_act);

@@ -54,7 +54,7 @@ pub enum Ring<'s, H, const UPLOAD: bool = true> {
     Copy(Pending<'s, H, UPLOAD>),
 }
 
-impl<'s, H, const UPLOAD: bool> Ring<'s, H, UPLOAD> {
+impl<H, const UPLOAD: bool> Ring<'_, H, UPLOAD> {
     /// The host end, once the copy that last used it has run, its bytes as
     /// that copy left them.
     ///

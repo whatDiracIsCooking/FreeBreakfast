@@ -222,7 +222,7 @@ pub fn strict_index(n: usize, r: usize, s: usize) -> usize {
 /// If the bounds reach past the rows `triangle` holds.
 pub fn split_rows<T>(
     triangle: &mut [T],
-    bounds: impl Iterator<Item = std::ops::Range<usize>>,
+    bounds: impl Iterator<Item = Range<usize>>,
 ) -> Vec<&mut [T]> {
     let mut rows = Vec::new();
     let mut rest = triangle;

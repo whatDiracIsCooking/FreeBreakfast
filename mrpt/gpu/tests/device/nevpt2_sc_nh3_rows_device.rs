@@ -339,7 +339,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let work = device.span(product.0.max(rotation.0));
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let (m2, qm2, size) = (m * m, q * m * m, count + dim);
         let len = product_len(&f, dim);
         let host = [

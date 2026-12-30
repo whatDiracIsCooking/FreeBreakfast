@@ -633,7 +633,7 @@ impl Bufs {
         // held z^c added, then A over the sums.
         let e_corr = {
             let gpu = held.gpu(0);
-            let Bufs {
+            let Self {
                 h_mo,
                 b_mo,
                 vector,

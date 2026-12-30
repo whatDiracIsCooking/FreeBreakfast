@@ -57,9 +57,9 @@ impl Lagrangian {
     /// `n_vir = n − o`, `4 n² + n_vir o` doubles of gpu0's device scratch
     /// and as many of its pinned.
     #[debug_requires(le!(o, n), "no more occupied orbitals than AOs")]
-    pub fn new(device: &mut Layout, pinned: &mut Layout, (n, o): (usize, usize)) -> Lagrangian {
+    pub fn new(device: &mut Layout, pinned: &mut Layout, (n, o): (usize, usize)) -> Self {
         let vo = (n - o) * o;
-        Lagrangian {
+        Self {
             n,
             o,
             p_mo: device.span(n * n),

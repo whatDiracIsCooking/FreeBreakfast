@@ -140,7 +140,7 @@ fn products_match(kept: &Kept, h: &Value) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_products_match_the_harness_in_the_shared_plan() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     let kept = one_coordinate();

@@ -66,7 +66,7 @@ fn waters_plan_budgets_with_the_core_frozen() {
     let dims = &run.plan.bus().shared().dims;
     assert_eq!((dims.n_core, dims.n_beta, dims.eri.n_aux), (1, 5, 116));
     // A dry budget allocates nothing: the slab is charged, not made.
-    assert!(run.plan.output(Mp2PairsStep).b().is_empty());
+    assert_eq!(run.plan.output(Mp2PairsStep).b(), [] as [f64; 0]);
     assert!(run.plan.bus().ledger().heap_total() >= 8 * 116 * 4 * 19);
 }
 

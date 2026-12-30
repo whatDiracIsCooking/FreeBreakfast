@@ -180,7 +180,7 @@ struct Case {
 }
 
 impl Case {
-    fn load(budget: &Budget<'_>, gpu: &GpuResources, (name, fixture): (&str, &str)) -> Case {
+    fn load(budget: &Budget<'_>, gpu: &GpuResources, (name, fixture): (&str, &str)) -> Self {
         let stream = gpu.stream();
         let dir = golden(fixture);
         let (aa_shape, aa) = block(&dir, "B_aa");
@@ -254,7 +254,7 @@ impl Case {
                 overlap.signum()
             })
             .collect();
-        Case {
+        Self {
             n,
             counts,
             blocks,
@@ -375,8 +375,8 @@ struct Tenants {
 }
 
 impl Tenants {
-    fn new(budget: &Budget<'_>, case: &Case, (dev, pinned): (usize, usize)) -> Tenants {
-        Tenants {
+    fn new(budget: &Budget<'_>, case: &Case, (dev, pinned): (usize, usize)) -> Self {
+        Self {
             host: Some(budget.pinned::<f64>(0, pinned.max(1))),
             scratch: budget.device::<f64>(0, dev.max(1)),
             out: budget.device::<f64>(0, case.n_mo().pow(2)),

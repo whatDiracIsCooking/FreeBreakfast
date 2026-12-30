@@ -338,7 +338,7 @@ fn lih_xdw50_matches_the_oracle() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lih_xdw5_matches_the_oracle() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     matches_the_oracle(&CASES[3..], "xdw5");
@@ -349,7 +349,7 @@ fn lih_xdw5_matches_the_oracle() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lih_rms_matches_the_oracle() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     matches_the_oracle(&CASES[3..], "rms");
@@ -453,7 +453,7 @@ fn matches_the_oracle(cases: &[&'static str], key: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn water_xdw_at_zeta_zero_is_xms() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     zeta_zero_is_xms(MULTISTATE, EQUAL[0]);
@@ -464,7 +464,7 @@ fn water_xdw_at_zeta_zero_is_xms() {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn frozen_water_xdw_at_zeta_zero_is_xms() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     zeta_zero_is_xms(MULTISTATE, EQUAL[1]);

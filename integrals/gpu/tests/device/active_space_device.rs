@@ -437,7 +437,7 @@ fn host_quantities(dims: &EriDims, basis: &BasisSet, b: &[f64], r: &Reference) -
     let c = &r.c;
     let mut pair = vec![(0, 0); n_col];
     pair_columns(dims, basis, |col, mu, nu, _| {
-        pair[col] = (mu as usize, nu as usize)
+        pair[col] = (mu as usize, nu as usize);
     });
     // bmo[Q][p + m q]
     let mut bmo = vec![0.0; q * m * m];

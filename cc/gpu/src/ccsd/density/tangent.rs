@@ -204,8 +204,8 @@ impl DensityPhase {
         n_act: usize,
         n_vir: usize,
         device_bytes: usize,
-    ) -> Option<DensityPhase> {
-        let mut phase = DensityPhase {
+    ) -> Option<Self> {
+        let mut phase = Self {
             n_aux,
             n_frz,
             n_act,

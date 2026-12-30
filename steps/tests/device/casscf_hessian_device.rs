@@ -311,7 +311,7 @@ fn gap(a: &[f64], b: &[f64]) -> f64 {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_stretched_waters_exy_matches_the_fixture_in_runs_of_any_width() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
@@ -1083,7 +1083,7 @@ fn sa_total_matches_the_fixture(name: &str, root: usize) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_partly_equal_averages_total_matches_the_fixture() {
-    if fb_core::testing::fast_tests() {
+    if fast_tests() {
         return;
     }
     sa_total_matches_the_fixture("h2o_631g_sa3_mixed", 0);

@@ -29,11 +29,11 @@ impl HessianSides for Ccsd {
     /// None; refuses `[df_gradient] load` where `df_hessian` does not
     /// load, the store being in no file.
     fn tenants(shared: &Shared, _: (&mut Layout, &mut Layout)) -> Result<()> {
-        if shared.options::<DfGradient<Ccsd>>().load && !shared.options::<DfHessian<Ccsd>>().load {
+        if shared.options::<DfGradient<Self>>().load && !shared.options::<DfHessian<Self>>().load {
             return Err(Error::config(format!(
                 "[{}] load = true beside [{}]: the store the Hessian's pass takes is in no file",
-                <DfGradient<Ccsd> as Step<MainBus>>::NAME,
-                <DfHessian<Ccsd> as Step<MainBus>>::NAME
+                <DfGradient<Self> as Step<MainBus>>::NAME,
+                <DfHessian<Self> as Step<MainBus>>::NAME
             )));
         }
         Ok(())
@@ -49,7 +49,7 @@ impl HessianSides for Ccsd {
         let n = view.shared().dims.n_ao;
         let scf = view.read(ScfStep);
         let c = part(scf.c_device(), 0, n * n);
-        let gradient = view.read(DfGradient::<Ccsd>(PhantomData));
+        let gradient = view.read(DfGradient::<Self>(PhantomData));
         pass(
             held,
             HessianContract {

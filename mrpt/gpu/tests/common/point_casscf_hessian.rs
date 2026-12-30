@@ -132,7 +132,7 @@ impl PointCasscfHessian {
         s: &Shared<E>,
         budget: &Budget<'_>,
         (device, pinned): (&mut Layout, &mut Layout),
-    ) -> Result<PointCasscfHessian> {
+    ) -> Result<Self> {
         let w = &s.water;
         let (n, nc, a, q) = (s.dims.n_ao, w.n_core, w.n_act, s.dims.n_aux);
         let n_atom = w.molecule.natoms() as usize;
@@ -149,7 +149,7 @@ impl PointCasscfHessian {
         let _: Span<u8> = device.span(d);
         let _: Span<u8> = pinned.span(p);
         let (nx, n3, o) = (stack_columns(n_atom), 3 * n_atom, nc + a);
-        Ok(PointCasscfHessian {
+        Ok(Self {
             spans: Some(spans),
             stacks: [nx * n * n, nx * s.count(), nx * s.dim(), nx, 3 * n3]
                 .map(|len| vec![0.0; len]),

@@ -85,11 +85,11 @@ struct Scratch {
 }
 
 impl Scratch {
-    fn new(l: usize, matrices: usize) -> Scratch {
+    fn new(l: usize, matrices: usize) -> Self {
         let ncart = (l + 1) * (l + 2) / 2;
         let side = 2 * l + 2;
         let (ncart2, cubes) = (ncart * ncart, 9 * side * side * side);
-        Scratch {
+        Self {
             block: vec![0.0; ncart2 * matrices],
             ncart2,
             e: vec![0.0; 3 * (l + 2) * (l + 2) * (2 * l + 3)],

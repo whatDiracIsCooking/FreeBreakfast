@@ -378,7 +378,7 @@ fn a_planted_missing_directory_reason_is_refused() {
     assert_eq!(missing_directory("planted.rs", planted).len(), 1);
     let real = "// FULL CHAIN: a displaced geometry, which no run directory holds.\n\
                 fn config() {}\n";
-    assert!(missing_directory("real.rs", real).is_empty());
+    assert_eq!(missing_directory("real.rs", real), [] as [String; 0]);
 }
 
 #[test]

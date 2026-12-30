@@ -158,8 +158,8 @@ use fb_core::primitives::{chunk_ranges, max_abs};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::widest_in;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, RIGHT, part,
-    part_mut, split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, RIGHT,
+    part, part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
@@ -236,8 +236,8 @@ pub struct ClassEnergy {
 
 impl ClassEnergy {
     /// A class with no perturber.
-    fn none() -> ClassEnergy {
-        ClassEnergy {
+    fn none() -> Self {
+        Self {
             energy: 0.0,
             dropped: 0,
             cut: 0.0,
@@ -676,7 +676,7 @@ fn step<H: HostSliceMut<f64>>(
 ) -> Result<usize> {
     let d = sizes(class, counts).0;
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     let width = match batch {
         Batch::Width(w) => w,
         Batch::Budget => fit(class, counts, (lwork, bras), (scratch.len(), host_len))?,
@@ -1082,8 +1082,8 @@ pub(crate) struct Poles {
 
 impl Poles {
     /// A state's own walk's: every mode counts.
-    pub(crate) fn new() -> Poles {
-        Poles {
+    pub(crate) fn new() -> Self {
+        Self {
             nearest: (f64::INFINITY, 0.0),
             strongest: (0.0, 0.0),
             largest: 0.0,
@@ -1093,10 +1093,10 @@ impl Poles {
 
     /// The uniform walk's over a span of `dim` (the module's "The uniform
     /// solve"): a mode whose numerators are at round-off is skipped.
-    pub(super) fn uniform(dim: usize) -> Poles {
-        Poles {
+    pub(super) fn uniform(dim: usize) -> Self {
+        Self {
             dead: Some(NOISE * f64::EPSILON * (dim as f64).sqrt()),
-            ..Poles::new()
+            ..Self::new()
         }
     }
 
@@ -2343,7 +2343,7 @@ fn uniform_step<H: HostSliceMut<f64>>(
 ) -> Result<usize> {
     let d = sizes(class, counts).0;
     let lwork = syevd_lwork(1..=roots * d, |k| gpu.syevd_lwork(k))?;
-    let host_len = host.as_ref().map_or(0, |h| h.len());
+    let host_len = host.as_ref().map_or(0, HostSlice::len);
     let plan_at = |w: usize| uniform_plan(class, counts, roots, w, lwork);
     let width = match batch {
         Batch::Width(w) => w,

@@ -248,7 +248,7 @@ impl Step<MainBus> for CasscfCubicResponseStep {
         sa_terms::fits(&dims.eri, aux, n, limit)?;
         exy::fits(&dims.eri, n, limit)?;
         hessian_explicit::fits(&dims.eri, aux, (nc, a), budget.gpus(), limit)?;
-        let most = body::atoms(shared, (&space, &sets), average.as_ref());
+        let most = atoms(shared, (&space, &sets), average.as_ref());
         let t = body::spans(shared, (&space, &sets), most, average.as_ref())?;
         budget.scratch(GPU0, Kind::Device, t.device.bytes());
         budget.scratch(GPU0, Kind::Pinned, t.pinned.bytes());

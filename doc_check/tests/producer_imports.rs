@@ -193,5 +193,5 @@ fn a_downstream_import_is_found_in_every_form() {
         ]
     );
     let clean = "use crate::steps::metric::MetricStep;\nuse crate::steps::{Entry, table};\n";
-    assert!(downstream(clean, &readers).is_empty());
+    assert_eq!(downstream(clean, &readers), [] as [String; 0]);
 }

@@ -76,7 +76,7 @@ pub struct EomTable {
 
 impl Default for EomTable {
     fn default() -> Self {
-        EomTable {
+        Self {
             roots: None,
             tolerance: 1e-6,
             max_iterations: 100,

@@ -86,7 +86,7 @@ pub struct EriTable {
 
 impl Default for EriTable {
     fn default() -> Self {
-        EriTable {
+        Self {
             mode: EriMode::Df,
             aux_basis: None,
             mem_per_gpu: None,
@@ -162,7 +162,7 @@ impl Table for EriTable {
             )));
         }
         let limit = self.mem_per_gpu.unwrap_or(crate::DEFAULT_MEM_PER_GPU);
-        let needs = crate::EriStep::least_mem_per_gpu(dims, depth);
+        let needs = EriStep::least_mem_per_gpu(dims, depth);
         if self.mode == EriMode::Df && needs > limit {
             return Err(Error::config(format!(
                 "{at}: [eri] mem_per_gpu = {limit} holds no batch: the ring at a width of one \

@@ -336,8 +336,8 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::stencil::FIRST_5;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
 
@@ -628,7 +628,7 @@ pub fn adjoint_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
     let (m, q) = (s.m(), s.q);
     let n_det = vector.len();
     let (need, pinned) = f.adjoint_tangent_scratch(1, (0, 0))?;
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned {
         return Err(Error::config(format!(
             "nevpt2 adjoint tangent: the scratch is {} doubles and the host end {room}, under \
@@ -2176,14 +2176,13 @@ fn uniform_sets<'s>(
     for at in 0..n * n {
         if at % (n + 1) == 0 {
             let b = own.next().ok_or_else(laid)?;
-            let (h1e, h2e) = match at {
-                0 => (whole(&mut b.h1e), whole(&mut b.h2e)),
-                _ => {
-                    let [h1e, h2e] =
-                        <&mut [PartMut<'_, f64>; 2]>::try_from(extras.next().ok_or_else(laid)?)
-                            .map_err(|_| laid())?;
-                    (whole(h1e), whole(h2e))
-                }
+            let (h1e, h2e) = if at == 0 {
+                (whole(&mut b.h1e), whole(&mut b.h2e))
+            } else {
+                let [h1e, h2e] =
+                    <&mut [PartMut<'_, f64>; 2]>::try_from(extras.next().ok_or_else(laid)?)
+                        .map_err(|_| laid())?;
+                (whole(h1e), whole(h2e))
             };
             sets.push(EnergyBars {
                 h1e,
@@ -6483,14 +6482,13 @@ pub(super) fn pc_walks(
     let (mut device, mut pinned) =
         pc_adjoint::class_energies_adjoint_scratch(counts, batch, lwork)?;
     for &class in &Class::ALL {
-        let (d, p) = match class {
-            Class::Sijrs => sc_hvp::hvp_scratch(class, counts, batch)?,
-            _ => {
-                let (ld, lp) = lift_scratch(class, counts, lwork)?;
-                let (hd, hp) = pc_hvp::hvp_scratch(class, counts, batch, lwork)?;
-                let lift = 1 + rdms + ld.max(rdm3_scratch_len(n, n_det, 1, Parity::None));
-                (hd.max(lift), hp.max(lp))
-            }
+        let (d, p) = if class == Class::Sijrs {
+            sc_hvp::hvp_scratch(class, counts, batch)?
+        } else {
+            let (ld, lp) = lift_scratch(class, counts, lwork)?;
+            let (hd, hp) = pc_hvp::hvp_scratch(class, counts, batch, lwork)?;
+            let lift = 1 + rdms + ld.max(rdm3_scratch_len(n, n_det, 1, Parity::None));
+            (hd.max(lift), hp.max(lp))
         };
         device = device.max(d);
         pinned = pinned.max(p);

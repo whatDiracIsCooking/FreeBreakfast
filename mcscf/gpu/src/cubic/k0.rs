@@ -95,7 +95,7 @@ impl Spans {
         (n_mo, n_core, n_act): (usize, usize, usize),
         (n_roots, slots): (usize, usize),
         n: usize,
-    ) -> Result<Spans> {
+    ) -> Result<Self> {
         let third = third_derivative::Spans::new(
             (device, pinned),
             dims,
@@ -106,7 +106,7 @@ impl Spans {
         let size = Pairs::new(n_mo, n_core, n_act)?.count()
             + alpha.count() * beta.count() * n_roots
             + slots;
-        Ok(Spans {
+        Ok(Self {
             third,
             n,
             size,

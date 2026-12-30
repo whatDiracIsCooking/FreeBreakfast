@@ -36,7 +36,7 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, part};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSlice, HostSliceMut, Part, part};
 
 use super::super::adjoint::{Functional, read};
 use super::super::hessian_product::product_len;
@@ -105,7 +105,7 @@ pub fn qd_n_share<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (m, c) = (f.n_mo(), &f.counts);
     let (m2, bq, ny) = (m * m, c.aux * m * m, roots.len());
     let n = ny / n_det;
-    let room = host.as_ref().map_or(0, |h| h.len());
+    let room = host.as_ref().map_or(0, HostSlice::len);
     if room < m2.max(ny) {
         return Err(Error::config(format!(
             "nevpt2 cubic QD N share: the host end holds {room} doubles, under the {} of one \

@@ -262,8 +262,8 @@ struct Ladder {
 }
 
 impl Ladder {
-    fn new(len: usize) -> Ladder {
-        Ladder {
+    fn new(len: usize) -> Self {
+        Self {
             value: vec![0.0; len],
             bar: vec![0.0; len],
             ratios: (f64::INFINITY, f64::NEG_INFINITY, 0),

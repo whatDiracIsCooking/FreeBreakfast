@@ -378,7 +378,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
             .into_iter()
             .max()
             .unwrap_or(1);
-        crate::common::lock_eri_and_every_gpu(budget);
+        common::lock_eri_and_every_gpu(budget);
         let dev = |len: usize| budget.device(0, len.max(1));
         let len = f.arrays_len();
         Ok(ProbeOutput {

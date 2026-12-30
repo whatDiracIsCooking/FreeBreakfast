@@ -255,22 +255,21 @@ fn distinct_stamps<'a>(basis: &'a BasisSet, atoms: &[Atom]) -> Result<Vec<StampS
         let first = basis.atom_shell_offset(a);
         let shells = &basis.shells()[first as usize..first as usize + count];
         let z = nuclear_charge(atom);
-        let k = match sites
+        let k = if let Some(k) = sites
             .iter()
             .position(|s| s.stamp.z == z && same_shells(s.stamp.shells, shells))
         {
-            Some(k) => k,
-            None => {
-                sites.push(StampSites {
-                    stamp: AtomicDensityStamp {
-                        z,
-                        shells,
-                        density: Vec::new(),
-                    },
-                    offsets: Vec::new(),
-                });
-                sites.len() - 1
-            }
+            k
+        } else {
+            sites.push(StampSites {
+                stamp: AtomicDensityStamp {
+                    z,
+                    shells,
+                    density: Vec::new(),
+                },
+                offsets: Vec::new(),
+            });
+            sites.len() - 1
         };
         sites[k].offsets.push(basis.ao_offset_sphe(first) as usize);
     }

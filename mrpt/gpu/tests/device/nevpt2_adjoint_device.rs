@@ -227,7 +227,7 @@ fn classes(e: &ClassEnergies) -> Vec<f64> {
 }
 
 fn data() -> PathBuf {
-    crate::common::mcscf_data_dir()
+    common::mcscf_data_dir()
 }
 
 /// The case's molecule, sizes, mixed orbitals (column-major, `n_ao ×
@@ -571,7 +571,7 @@ fn source_bar(dims: &EriDims, basis: &BasisSet, b: &[f64], c: &[f64], lambda: &[
     let m = c.len() / n;
     let mut pair = vec![(0, 0); n_col];
     pair_columns(dims, basis, |col, mu, nu, _| {
-        pair[col] = (mu as usize, nu as usize)
+        pair[col] = (mu as usize, nu as usize);
     });
     let c: Vec<f64> = c.iter().map(|v| v.abs()).collect();
     let mut square = vec![0.0; n * n];
@@ -695,7 +695,7 @@ fn host_b_mo(dims: &EriDims, basis: &BasisSet, b: &[f64], c: &[f64], m: usize) -
     let (n, q, n_col) = (dims.n_ao, dims.n_aux, dims.n_col);
     let mut pair = vec![(0, 0); n_col];
     pair_columns(dims, basis, |col, mu, nu, _| {
-        pair[col] = (mu as usize, nu as usize)
+        pair[col] = (mu as usize, nu as usize);
     });
     let mut bmo = vec![0.0; q * m * m];
     let mut square = vec![0.0; n * n];
@@ -1504,9 +1504,10 @@ fn the_builders_are_the_hosts_and_sc_energy_is_class_energies_with_and_without_a
         .collect();
     // ε over every orbital, 0 on the active.
     let epsilon: Vec<f64> = (0..m)
-        .map(|p| match (a0..v0).contains(&p) {
-            true => 0.0,
-            false => {
+        .map(|p| {
+            if (a0..v0).contains(&p) {
+                0.0
+            } else {
                 let coulomb: f64 = (0..q).map(|l| host.b(p, p, l) * g[l]).sum();
                 let exchange: f64 = (0..a * a)
                     .map(|k| gamma[k] * host.eri(p, a0 + k / a, a0 + k % a, p))

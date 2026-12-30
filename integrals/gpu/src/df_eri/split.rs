@@ -24,8 +24,8 @@ pub(super) struct Split {
 impl Split {
     /// The split of a launch of `work` record products, `Σ n_bra n_aux`
     /// over its cells, toward `target` sub-cells.
-    pub(super) fn over(work: usize, target: usize) -> Split {
-        Split {
+    pub(super) fn over(work: usize, target: usize) -> Self {
+        Self {
             w: work.div_ceil(target.max(1)).max(1),
         }
     }

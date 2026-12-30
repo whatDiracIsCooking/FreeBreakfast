@@ -126,7 +126,7 @@ impl Backing {
     /// dry budget, with cards or without.
     #[must_use]
     pub fn allocates(self) -> bool {
-        matches!(self, Backing::Real | Backing::Host)
+        matches!(self, Self::Real | Self::Host)
     }
 
     /// Whether setup makes the devices' handles and reads their caps and
@@ -140,7 +140,7 @@ impl Backing {
     /// ```
     #[must_use]
     pub fn reads_cards(self) -> bool {
-        matches!(self, Backing::Real | Backing::DryOnCards)
+        matches!(self, Self::Real | Self::DryOnCards)
     }
 }
 
@@ -172,14 +172,14 @@ impl Cap {
     /// assert_eq!(Cap::resolve(Some(64 * gib), Some(10 * gib), gib).used, 10 * gib);
     /// ```
     #[must_use]
-    pub fn resolve(written: Option<u64>, reading: Option<u64>, margin: u64) -> Cap {
+    pub fn resolve(written: Option<u64>, reading: Option<u64>, margin: u64) -> Self {
         let used = match (written, reading) {
             (Some(w), Some(r)) => w.min(r),
             (Some(w), None) => w,
             (None, Some(r)) => r.saturating_sub(margin),
             (None, None) => u64::MAX,
         };
-        Cap {
+        Self {
             written,
             used,
             reading,
@@ -231,7 +231,7 @@ impl Caps {
         device: &[Option<u64>],
         host: Option<u64>,
         backing: Backing,
-    ) -> Result<Caps> {
+    ) -> Result<Self> {
         let mut caps = Vec::with_capacity(physical.len());
         for (&p, &written) in physical.iter().zip(device) {
             caps.push(if backing.reads_cards() {
@@ -247,7 +247,7 @@ impl Caps {
             });
         }
         let available = host_available()?;
-        Ok(Caps {
+        Ok(Self {
             device: caps,
             host: Cap::resolve(host, Some(available), host_margin(available)),
         })

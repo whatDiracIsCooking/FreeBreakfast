@@ -101,7 +101,7 @@ const D: usize = R + M;
 
 impl Model {
     /// The seeded model, F = 0 at v = 0.
-    fn new() -> Model {
+    fn new() -> Self {
         let dw = DynamicWeights::new(BETA).unwrap();
         let e0 = energies();
         let w0 = dw.weights(&e0);
@@ -155,7 +155,7 @@ impl Model {
         let centre = (0..D)
             .map(|i| if i < R { w0[i] } else { 0.0 } - 0.3 * offset[i])
             .collect();
-        Model {
+        Self {
             dw,
             e0,
             c,

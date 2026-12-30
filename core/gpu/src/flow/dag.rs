@@ -61,7 +61,7 @@ type RequestFn = Arc<dyn Fn(&mut Vec<Folded>) + Send + Sync>;
 
 impl<B: Bus> Default for Dag<B> {
     fn default() -> Self {
-        Dag {
+        Self {
             nodes: Vec::new(),
             requests: Vec::new(),
         }
@@ -372,7 +372,7 @@ struct RunState {
 }
 
 impl RunState {
-    fn new(names: impl Iterator<Item = &'static str>) -> Arc<RunState> {
+    fn new(names: impl Iterator<Item = &'static str>) -> Arc<Self> {
         let times: Vec<StepTime> = names
             .map(|name| StepTime {
                 name,
@@ -387,7 +387,7 @@ impl RunState {
                 scopes: Vec::new(),
             })
             .collect();
-        Arc::new(RunState {
+        Arc::new(Self {
             start: Instant::now(),
             failed: (0..times.len()).map(|_| AtomicBool::new(false)).collect(),
             errors: Mutex::new(Vec::new()),

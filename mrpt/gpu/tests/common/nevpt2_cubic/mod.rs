@@ -135,11 +135,11 @@ impl Manifest {
     ///
     /// # Panics
     /// If it is missing or unreadable, naming the command that writes it.
-    pub fn read(set: &str) -> Manifest {
+    pub fn read(set: &str) -> Self {
         let at = path(&format!("{set}.json"));
         let text = std::fs::read_to_string(&at)
             .unwrap_or_else(|e| panic!("{}: {e}; write it with `{}`", at.display(), command(set)));
-        Manifest {
+        Self {
             set: set.to_owned(),
             doc: serde_json::from_str(&text).unwrap(),
         }

@@ -76,7 +76,7 @@ fn case(name: &str) -> Value {
 fn loaded(fixture: &str, frozen: usize) -> Config {
     let mut config = common::loaded(fixture, "[mp2]\n");
     config.options_mut::<Mp2Step>().frozen_core = Some(frozen);
-    if !config.written::<fb_steps::Mp2Step>() {
+    if !config.written::<Mp2Step>() {
         config.set_table("mp2", "").unwrap();
     }
     config.set_table("gradient", "").unwrap();

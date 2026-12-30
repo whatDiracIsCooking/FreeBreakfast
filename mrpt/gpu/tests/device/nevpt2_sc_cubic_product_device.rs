@@ -141,9 +141,9 @@ pub(crate) struct Point {
 
 impl Point {
     /// `self + t along`.
-    pub(crate) fn moved(&self, along: &Point, t: f64) -> Point {
+    pub(crate) fn moved(&self, along: &Self, t: f64) -> Self {
         let at = |x: &[f64], d: &[f64]| x.iter().zip(d).map(|(a, b)| a + t * b).collect();
-        Point {
+        Self {
             h: at(&self.h, &along.h),
             b: at(&self.b, &along.b),
             c: at(&self.c, &along.c),
@@ -151,7 +151,7 @@ impl Point {
     }
 
     /// The point with its root on the sphere, and λ = |c|.
-    pub(crate) fn normalized(&self) -> (Point, f64) {
+    pub(crate) fn normalized(&self) -> (Self, f64) {
         let norm = dot(&self.c, &self.c).sqrt();
         let mut p = self.clone();
         p.c.iter_mut().for_each(|x| *x /= norm);
@@ -289,48 +289,45 @@ fn evaluate(at: &Point, d: &Point, hessian: bool) -> Eval {
     let integrals = (part(&h, 0, m2), part(&b, 0, bq));
     let (vector, z) = (part(&c, 0, n_det), part(&z, 0, m2));
     let line = (part(&hd, 0, m2), part(&bd, 0, bq), part(&cd, 0, n_det));
-    let (e_corr, phi, empty) = match hessian {
-        true => {
-            let got = sc_hessian_product(
-                &gpu,
-                &f,
-                integrals,
-                (&mut sigma, (&strings, &strings)),
-                vector,
-                z,
-                BATCH,
-                line,
-                (part(&hd, 0, 0), part(&bd, 0, 0), part(&cd, 0, 0)),
-                (&mut product, false),
-                (&mut host, &mut work),
-                &mut scratch,
-            )
-            .unwrap();
-            let empty = got
-                .reports
-                .iter()
-                .any(|r| r.populated.iter().any(|p| !p.is_empty()));
-            (got.energies.total, got.phi, empty)
-        }
-        false => {
-            let got = sc_cubic_product(
-                &gpu,
-                &f,
-                integrals,
-                (&mut sigma, (&strings, &strings)),
-                vector,
-                z,
-                BATCH,
-                line,
-                &mut product,
-                (&mut host, &mut work),
-                &mut scratch,
-            )
-            .unwrap();
-            let empty = got.report.populated.iter().any(|p| !p.is_empty())
-                || got.empty.iter().any(|e| !e.is_empty());
-            (got.energies.total, got.phi, empty)
-        }
+    let (e_corr, phi, empty) = if hessian {
+        let got = sc_hessian_product(
+            &gpu,
+            &f,
+            integrals,
+            (&mut sigma, (&strings, &strings)),
+            vector,
+            z,
+            BATCH,
+            line,
+            (part(&hd, 0, 0), part(&bd, 0, 0), part(&cd, 0, 0)),
+            (&mut product, false),
+            (&mut host, &mut work),
+            &mut scratch,
+        )
+        .unwrap();
+        let empty = got
+            .reports
+            .iter()
+            .any(|r| r.populated.iter().any(|p| !p.is_empty()));
+        (got.energies.total, got.phi, empty)
+    } else {
+        let got = sc_cubic_product(
+            &gpu,
+            &f,
+            integrals,
+            (&mut sigma, (&strings, &strings)),
+            vector,
+            z,
+            BATCH,
+            line,
+            &mut product,
+            (&mut host, &mut work),
+            &mut scratch,
+        )
+        .unwrap();
+        let empty = got.report.populated.iter().any(|p| !p.is_empty())
+            || got.empty.iter().any(|e| !e.is_empty());
+        (got.energies.total, got.phi, empty)
     };
     let all = download(&budget, 0, stream, &part(&product, 0, len)).unwrap();
     let mut at = 0;

@@ -94,8 +94,17 @@ fn a_planted_call_outside_a_test_fails() {
         1
     );
     let tested = format!("// planted(0, 1)\n#[cfg(test)]\nmod tests {{\n{call}}}\n");
-    assert!(failures(&[("steps/src/run.rs".to_owned(), tested)]).is_empty());
-    assert!(failures(&[("steps/tests/leak_device.rs".to_owned(), call.to_owned())]).is_empty());
+    assert_eq!(
+        failures(&[("steps/src/run.rs".to_owned(), tested)]),
+        [] as [String; 0]
+    );
+    assert_eq!(
+        failures(&[("steps/tests/leak_device.rs".to_owned(), call.to_owned())]),
+        [] as [String; 0]
+    );
     let local = "fn f(planted: u64) -> u64 {\n    let planted = planted + 1;\n    planted\n}\n";
-    assert!(failures(&[("steps/src/run.rs".to_owned(), local.to_owned())]).is_empty());
+    assert_eq!(
+        failures(&[("steps/src/run.rs".to_owned(), local.to_owned())]),
+        [] as [String; 0]
+    );
 }

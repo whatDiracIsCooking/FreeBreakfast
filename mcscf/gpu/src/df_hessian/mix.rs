@@ -86,25 +86,25 @@ impl MixSpans {
         pinned: &mut Layout,
         (count, rows, pairs): (usize, usize, usize),
         (nx, roots): (usize, usize),
-    ) -> MixSpans {
-        MixSpans::with_extra(pinned, ((count, rows, pairs), (nx, roots), 0))
+    ) -> Self {
+        Self::with_extra(pinned, ((count, rows, pairs), (nx, roots), 0))
     }
 
     /// [`Self::new`]'s, laid again past what `pinned` holds with `extra`
     /// further columns past z.
     #[must_use]
-    pub fn wider(&self, pinned: &mut Layout, extra: usize) -> MixSpans {
+    pub fn wider(&self, pinned: &mut Layout, extra: usize) -> Self {
         let (parts, shape, _) = self.shape;
-        MixSpans::with_extra(pinned, (parts, shape, extra))
+        Self::with_extra(pinned, (parts, shape, extra))
     }
 
     /// The tenants over `extra` further columns.
     fn with_extra(
         pinned: &mut Layout,
         ((count, rows, pairs), (nx, roots), extra): ((usize, usize, usize), (usize, usize), usize),
-    ) -> MixSpans {
+    ) -> Self {
         let (size, n) = (count + rows + pairs, nx + 1 + extra);
-        MixSpans {
+        Self {
             columns: pinned.span(n * size),
             product: pinned.span(n * n),
             one_hot: pinned.span(roots * roots),

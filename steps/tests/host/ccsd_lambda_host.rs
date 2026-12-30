@@ -147,9 +147,9 @@ fn a_limit_the_amplitudes_take_but_lambda_does_not_is_refused() {
     while hi - lo > 1 {
         let mid = lo + (hi - lo) / 2;
         if takes(mid, false).is_ok() {
-            hi = mid
+            hi = mid;
         } else {
-            lo = mid
+            lo = mid;
         }
     }
     assert!(takes(hi, false).is_ok(), "ccsd alone at its least");

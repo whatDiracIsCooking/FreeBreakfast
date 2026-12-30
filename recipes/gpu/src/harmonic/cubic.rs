@@ -112,10 +112,10 @@ impl ModeSpans {
     /// The transform's spans over `n_atom` atoms, laid out in `device` and
     /// `pinned` after what a caller has there.
     #[must_use]
-    pub fn new(device: &mut Layout, pinned: &mut Layout, n_atom: usize) -> ModeSpans {
+    pub fn new(device: &mut Layout, pinned: &mut Layout, n_atom: usize) -> Self {
         let x = 3 * n_atom;
         let (x2, x3) = (x * x, x * x * x);
-        ModeSpans {
+        Self {
             e: device.span(x3),
             l: device.span(x2),
             t1: device.span(x3),
