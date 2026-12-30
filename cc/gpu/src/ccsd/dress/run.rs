@@ -193,7 +193,7 @@ impl DressPhase {
     /// Along `walk.r1` it is the body of
     /// [`run_first_order_share`](DressPhase::run_first_order_share), and
     /// along a first-order store `walk.first`, with or without `r1`, of
-    /// [`FirstOrderDress::run_share`](super::hessian::dress::FirstOrderDress::run_share),
+    /// [`FirstOrderDress::run_share`](crate::ccsd::hessian::dress::FirstOrderDress::run_share),
     /// whose phase holds three stacks.
     pub(crate) fn run<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         &self,
