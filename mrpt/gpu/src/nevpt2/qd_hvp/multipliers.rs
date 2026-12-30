@@ -155,6 +155,14 @@ pub(super) fn derivative_into(
     Ok(())
 }
 
+/// A quantity at the point and its tangent along the direction.
+pub(super) struct Dotted<T> {
+    /// At the point.
+    pub(super) at: T,
+    /// Its tangent.
+    pub(super) dot: T,
+}
+
 /// A ket's multipliers on its own tables, in the amplitudes' order, and a
 /// one-function class's block coefficients (a, b), as [`Seed::Fixed`]
 /// takes them, its rows `B`'s.
@@ -217,19 +225,22 @@ impl<B: DerefMut<Target = [f64]>> Fixed<B> {
     /// the ket's own weight `w` (the module's "The two terms"), in the rows
     /// `[p, q, r]`, each overwritten.
     #[debug_requires(
-        rows.iter().all(|r| r.len() == read.norm.len()),
+        rows.iter().all(|r| r.len() == read.at.norm.len()),
         "each row is a perturber's"
     )]
     pub(super) fn tangent(
-        (read, dot): (
-            &Report<impl Deref<Target = [f64]>>,
-            &Report<impl Deref<Target = [f64]>>,
-        ),
-        (c, c_dot): (&[f64], &[f64]),
-        (tau, tau_dot): (&[f64], &[f64]),
+        read: Dotted<&Report<impl Deref<Target = [f64]>>>,
+        c: Dotted<&[f64]>,
+        tau: Dotted<&[f64]>,
         w: f64,
         rows: [B; 3],
     ) -> Self {
+        let Dotted { at: read, dot } = read;
+        let Dotted { at: c, dot: c_dot } = c;
+        let Dotted {
+            at: tau,
+            dot: tau_dot,
+        } = tau;
         let count = read.norm.len();
         let [mut p, mut q, mut r] = rows;
         for row in [&mut p, &mut q, &mut r] {

@@ -13,7 +13,9 @@ use crate::integrals::MoBlocks;
 use crate::nevpt2::pc_adjoint::Report as Lender;
 use crate::nevpt2::qd_adjoint::off_diagonal;
 use crate::nevpt2::qd_hvp::empty::{Tuple, coupling_scores, populated_into};
-use crate::nevpt2::qd_hvp::multipliers::{Fixed, amplitudes_dot_into, derivative_into, guarded};
+use crate::nevpt2::qd_hvp::multipliers::{
+    Dotted, Fixed, amplitudes_dot_into, derivative_into, guarded,
+};
 use crate::nevpt2::qd_hvp::sc::QdEmptyReport;
 use crate::nevpt2::qd_hvp::walk_parts::{pair_rungs_into, sijrs_at_trace, with_pair};
 use crate::nevpt2::sc::{ClassEnergy, EnergyInputs};
@@ -744,9 +746,18 @@ impl<S: DeviceSlice<f64>, R: Lender + Copy, D: DeviceSlice<f64>> Direction<'_, S
             let mut tau_dot = wk.store.lend("τ̇", count)?;
             wk.weighted(j, x, &dots[j][x].norm, norm_dots, &mut tau_dot);
             let t = Fixed::tangent(
-                (&b.own[j][x], &dots[j][x]),
-                (&b.c[j][x], &c_dot[j][x]),
-                (&b.tau[j][x], &tau_dot),
+                Dotted {
+                    at: &b.own[j][x],
+                    dot: &dots[j][x],
+                },
+                Dotted {
+                    at: &b.c[j][x],
+                    dot: &c_dot[j][x],
+                },
+                Dotted {
+                    at: &b.tau[j][x],
+                    dot: &tau_dot,
+                },
                 pt.w[wk.at(j, j)],
                 rows(wk.store, "a multiplier tangent", count)?,
             );
