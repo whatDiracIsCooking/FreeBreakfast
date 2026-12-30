@@ -102,6 +102,7 @@ use fb_integrals_host::pool::HostPool;
 
 use super::rhf_cubic::{Pinned, atom_aux_rows};
 use super::{CubicE1Buffers, EriDims, EriManager, FirstDerivatives, ResidentScratch, sum_splits};
+use crate::df_eri::Past;
 
 mod stages;
 
@@ -371,7 +372,7 @@ impl<'s> Tenants<'s> {
             stage: Pinned::new(scratch.pinned(GPU0, t.stage)),
             vh: Pinned::new(scratch.pinned(GPU0, t.vh)),
         };
-        let records = ResidentScratch::new(scratch, t.past);
+        let records = ResidentScratch::new(scratch, t.past.into());
         Self { dev, host, records }
     }
 }
@@ -505,7 +506,7 @@ impl EriManager {
         self.rhf_cubic_e1(
             dims,
             (basis, aux, pool),
-            (held, &mut ResidentScratch::new(scratch, (0, 0))),
+            (held, &mut ResidentScratch::new(scratch, Past::NONE)),
             ((n_atom, o), s),
             (part(&d.lall, 0, no * x), c_o),
             derivatives,

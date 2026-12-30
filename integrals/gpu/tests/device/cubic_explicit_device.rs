@@ -140,7 +140,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Bases, Columns, CubicInto, EriDims, EriManager, HessianInto, ResidentScratch, Store,
+    Bases, Columns, CubicInto, EriDims, EriManager, HessianInto, Past, ResidentScratch, Store,
 };
 use fb_integrals_sys::FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM;
 
@@ -500,8 +500,8 @@ impl Step<Run> for Probe {
         let n3 = 3 * s.basis.natoms() as usize;
         let eri = &view.read(EriS).manager;
         let [h_end, _] = pasts(s);
-        let mut h_scratch = ResidentScratch::new(scratch, (0, 0));
-        let mut c_scratch = ResidentScratch::new(scratch, h_end);
+        let mut h_scratch = ResidentScratch::new(scratch, Past::NONE);
+        let mut c_scratch = ResidentScratch::new(scratch, h_end.into());
 
         up(held.gpu(0), &mut out.c_dev, &s.orbitals)?;
         up(held.gpu(0), &mut out.d_dev, &density(&s.orbitals, n, o))?;

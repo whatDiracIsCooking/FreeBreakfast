@@ -376,7 +376,7 @@ impl Spans {
         let pin = |span| Some(scratch.pinned(GPU0, span));
         Tenants {
             shape: self.shape,
-            records: ResidentScratch::new(scratch, self.past),
+            records: ResidentScratch::new(scratch, self.past.into()),
             ao: dev(self.ao),
             stacks: self.stacks.map(dev),
             ax: dev(self.ax),

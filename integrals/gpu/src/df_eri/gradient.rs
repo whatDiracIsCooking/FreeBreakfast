@@ -35,6 +35,7 @@ use self::tenants::StoreOnGpu;
 pub(super) use self::tenants::{copies_of, copy_parts, records};
 #[cfg(doc)]
 use super::EriManager;
+use super::layout::Past;
 use crate::records::BraRecords;
 
 /// The fields of one cell of `ssgeri3`.
@@ -250,11 +251,11 @@ fn stores_of<'a>(
 /// #     lease: &fb_core_gpu::budget::Lease<'_>,
 /// #     batches: &mut [(Vec<f64>, Vec<f64>, Vec<f64>)],
 /// # ) -> fb_core::error_handling::Status {
-/// use fb_integrals::df_eri::{EriManager, FitOf, ResidentScratch};
+/// use fb_integrals::df_eri::{EriManager, FitOf, Past, ResidentScratch};
 ///
 /// // The fit's tenants at the start of the region, carved by the first
 /// // batch's fit and reused by every later one.
-/// let mut fit = ResidentScratch::new(lease, (0, 0));
+/// let mut fit = ResidentScratch::new(lease, Past::NONE);
 /// for (store, partner, w) in batches {
 ///     eri.fit(dims, held, &mut fit, usize::MAX, FitOf::host(store, partner), w)?;
 /// }
@@ -263,7 +264,7 @@ fn stores_of<'a>(
 /// ```
 pub struct ResidentScratch<'s> {
     lease: &'s Lease<'s>,
-    past: (usize, usize),
+    past: Past,
     carved: Carved<'s>,
 }
 
@@ -290,9 +291,9 @@ pub(super) struct GpuRecords<'s> {
 
 impl<'s> ResidentScratch<'s> {
     /// A scratch of nothing carved yet, in `lease`'s regions past `past`,
-    /// `(device, pinned)` bytes, `(0, 0)` at their start.
+    /// [`Past::NONE`] at their start.
     #[must_use]
-    pub fn new(lease: &'s Lease<'_>, past: (usize, usize)) -> Self {
+    pub fn new(lease: &'s Lease<'_>, past: Past) -> Self {
         ResidentScratch {
             lease,
             past,
@@ -309,7 +310,7 @@ impl<'s> ResidentScratch<'s> {
         &mut self,
         call: &str,
         mine: fn(&Carved<'s>) -> bool,
-    ) -> (&'s Lease<'s>, (usize, usize), &mut Carved<'s>) {
+    ) -> (&'s Lease<'s>, Past, &mut Carved<'s>) {
         assert!(
             matches!(self.carved, Carved::Nothing) || mine(&self.carved),
             "a resident scratch serves one kind of manager call, and another carved this one \

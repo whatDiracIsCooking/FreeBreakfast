@@ -199,8 +199,8 @@ pub use gradient::{
 };
 pub use hessian::{CrossSide, HessianInto, Localized};
 pub use kept_exchange::KeptExchange;
-pub use layout::PassSize;
 pub(crate) use layout::Regions;
+pub use layout::{PassSize, Past};
 pub use manager::EriManager;
 pub(crate) use manager::GpuState;
 pub use pass::pair_columns;

@@ -4,7 +4,7 @@
 use fb_ci::rdm;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{Layout, Lease, Span, rows_under};
-use fb_integrals::df_eri::{EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{EriDims, EriManager, Past, ResidentScratch};
 
 #[cfg(doc)]
 use super::assemble::stage_fock;
@@ -298,9 +298,9 @@ impl Spans {
             h_io: Some(scratch.pinned(GPU0, l.h_io)),
             h_chunk: Some(scratch.pinned(GPU0, l.h_chunk)),
             h_work: scratch.pinned(GPU0, l.h_work),
-            fit: ResidentScratch::new(scratch, (0, 0)),
-            pass: ResidentScratch::new(scratch, l.fit),
-            run: ResidentScratch::new(scratch, l.run),
+            fit: ResidentScratch::new(scratch, Past::NONE),
+            pass: ResidentScratch::new(scratch, l.fit.into()),
+            run: ResidentScratch::new(scratch, l.run.into()),
             k: l.k,
         })
     }

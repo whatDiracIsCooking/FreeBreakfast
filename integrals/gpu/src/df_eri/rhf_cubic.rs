@@ -82,6 +82,7 @@ use fb_core_gpu::scope;
 use fb_integrals_host::pool::HostPool;
 
 use super::{EriDims, EriManager, ResidentScratch};
+use crate::df_eri::Past;
 
 mod stages;
 
@@ -379,8 +380,8 @@ impl<'s> Tenants<'s> {
             stage: Pinned::new(scratch.pinned(GPU0, t.stage)),
         };
         let records = [
-            ResidentScratch::new(scratch, (0, 0)),
-            ResidentScratch::new(scratch, t.past[0]),
+            ResidentScratch::new(scratch, Past::NONE),
+            ResidentScratch::new(scratch, t.past[0].into()),
         ];
         Self { dev, host, records }
     }
@@ -567,7 +568,7 @@ impl EriManager {
         let mut t = Tenants::carve(scratch, spans);
         call.inputs(held.gpu(GPU0), &mut t)?;
         // E3: the cubic pass, then the metric's at Wᴶ and Wᴷ.
-        let mut records = ResidentScratch::new(scratch, past);
+        let mut records = ResidentScratch::new(scratch, past.into());
         call.third(held, &mut records, &mut t.host, e3, &mut e1)?;
 
         // E2 a run a at a time, and E1's fit terms a pair of runs (a, b)

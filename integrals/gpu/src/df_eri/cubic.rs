@@ -22,7 +22,7 @@ use super::gradient::{
     Carved, Columns, CoulombPair, GpuRecords, Kernel, OneStore, PassGpu, Plan, Records,
     ResidentScratch, Space, Store, Terms, copies_of, copy_parts, records, three_center,
 };
-use super::layout::{ScratchLayout, scratch_layout_past, share};
+use super::layout::{Past, ScratchLayout, scratch_layout_past, share};
 use super::manager::GpuState;
 use super::{EriDims, EriManager, GPU0};
 use crate::df_eri::gradient::Bases;
@@ -61,7 +61,7 @@ struct CubicScratch {
     h_h: Span<f64>,
 }
 
-fn cubic_scratch(d: &EriDims, n_atom: usize, pairs: usize, past: (usize, usize)) -> CubicScratch {
+fn cubic_scratch(d: &EriDims, n_atom: usize, pairs: usize, past: Past) -> CubicScratch {
     let mut base = scratch_layout_past(d, past);
     let q = d.n_aux;
     let (tl, hl) = (
@@ -112,7 +112,7 @@ impl<'s> OnGpu<'s> {
         bases: Bases<'_>,
         threshold: f64,
         gpu: &GpuResources,
-        (scratch, past): (&'s Lease<'_>, (usize, usize)),
+        (scratch, past): (&'s Lease<'_>, Past),
         pairs: usize,
     ) -> Result<Self> {
         let g = gpu.gpu();
@@ -236,7 +236,7 @@ impl EriManager {
         pairs: usize,
         past: (usize, usize),
     ) -> (usize, usize) {
-        let s = cubic_scratch(dims, n_atom, pairs, past);
+        let s = cubic_scratch(dims, n_atom, pairs, past.into());
         (s.base.device.bytes(), s.base.pinned.bytes())
     }
 

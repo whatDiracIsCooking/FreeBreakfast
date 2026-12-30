@@ -95,7 +95,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Bases, CrossSide, EriDims, EriManager, FitOf, HessianInto, ResidentScratch, Store,
+    Bases, CrossSide, EriDims, EriManager, FitOf, HessianInto, Past, ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
@@ -502,9 +502,9 @@ impl Step<Run> for Probe {
         let n3 = 3 * s.basis.natoms() as usize;
         let eri = &view.read(EriS).manager;
         let [h_end, f_end, _] = pasts(s);
-        let mut h_scratch = ResidentScratch::new(scratch, (0, 0));
-        let mut f_scratch = ResidentScratch::new(scratch, h_end);
-        let mut t_scratch = ResidentScratch::new(scratch, f_end);
+        let mut h_scratch = ResidentScratch::new(scratch, Past::NONE);
+        let mut f_scratch = ResidentScratch::new(scratch, h_end.into());
+        let mut t_scratch = ResidentScratch::new(scratch, f_end.into());
 
         // The fitted pairs at the orbitals: (C|B|C), then L⁻ᵀ on it.
         let pairs = |eri: &EriManager,

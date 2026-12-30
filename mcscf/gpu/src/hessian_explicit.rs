@@ -480,9 +480,9 @@ impl Spans {
             h_act: pin(self.h_act),
             h_vectors: scratch.pinned(GPU0, self.h_vectors),
             h_gram: pin(self.h_gram),
-            fit: ResidentScratch::new(scratch, self.fit_past),
-            pass: ResidentScratch::new(scratch, self.hessian_past),
-            records: ResidentScratch::new(scratch, self.records_past),
+            fit: ResidentScratch::new(scratch, self.fit_past.into()),
+            pass: ResidentScratch::new(scratch, self.hessian_past.into()),
+            records: ResidentScratch::new(scratch, self.records_past.into()),
             rotation: self.rotation.map(|r| {
                 let [base_side, base_partner_side] = r.h_base_sides;
                 Rotation {

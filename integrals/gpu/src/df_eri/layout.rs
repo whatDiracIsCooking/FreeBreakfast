@@ -367,20 +367,54 @@ pub(crate) struct ScratchLayout {
     pub(crate) h_pivots: Span<f64>,
 }
 
-pub(crate) fn scratch_layout(d: &EriDims) -> ScratchLayout {
-    scratch_layout_past(d, (0, 0))
+/// The bytes at the start of a scratch's regions that are another
+/// tenant's.
+///
+/// A `*_scratch` function's `(device, pinned)` bytes are a region's whole
+/// length, so they are the `Past` of the tenant laid out after it:
+///
+/// ```
+/// use fb_integrals::df_eri::Past;
+///
+/// let after: Past = (1024, 128).into();
+/// assert_eq!((after.device, after.pinned), (1024, 128));
+/// assert_eq!((Past::NONE.device, Past::NONE.pinned), (0, 0));
+/// ```
+#[derive(Clone, Copy)]
+pub struct Past {
+    /// Of the device region.
+    pub device: usize,
+    /// Of the pinned host region.
+    pub pinned: usize,
 }
 
-/// [`scratch_layout`] in a region whose first `past` bytes, `(device,
-/// pinned)`, are another tenant's: every span starts past them, at the
-/// next 64-byte boundary, and the layout's bytes are the region's whole
-/// length, `past` included. At `(0, 0)` it is [`scratch_layout`], span
-/// for span.
-pub(crate) fn scratch_layout_past(d: &EriDims, past: (usize, usize)) -> ScratchLayout {
+impl Past {
+    /// Nothing: the tenant opens its regions.
+    pub const NONE: Self = Self {
+        device: 0,
+        pinned: 0,
+    };
+}
+
+impl From<(usize, usize)> for Past {
+    fn from((device, pinned): (usize, usize)) -> Self {
+        Self { device, pinned }
+    }
+}
+
+pub(crate) fn scratch_layout(d: &EriDims) -> ScratchLayout {
+    scratch_layout_past(d, Past::NONE)
+}
+
+/// [`scratch_layout`] in a region whose first `past` bytes are another
+/// tenant's: every span starts past them, at the next 64-byte boundary,
+/// and the layout's bytes are the region's whole length, `past` included.
+/// At [`Past::NONE`] it is [`scratch_layout`], span for span.
+pub(crate) fn scratch_layout_past(d: &EriDims, past: Past) -> ScratchLayout {
     let (mut dev, mut pin) = (Layout::new(), Layout::new());
     // The caller's bytes, a tenant of no one here: the next span opens at
     // the boundary past them, and none at all moves nothing.
-    let _ = (dev.span::<u8>(past.0), pin.span::<u8>(past.1));
+    let _ = (dev.span::<u8>(past.device), pin.span::<u8>(past.pinned));
     let n_shells = shells_len(d.n_shell, d.n_prim);
     let table = |n_pair: usize| tables_len(d.n_shell, n_pair);
     // In the order the spans were always carved: the aux records after
@@ -603,8 +637,8 @@ mod tests {
     #[test]
     fn the_scratch_past_a_callers_bytes_grows_by_them_and_none_moves_nothing() {
         let d = &water();
-        let bytes = |past| {
-            let sl = scratch_layout_past(d, past);
+        let bytes = |past: (usize, usize)| {
+            let sl = scratch_layout_past(d, past.into());
             (sl.device.bytes(), sl.pinned.bytes())
         };
         let plain = scratch_layout(d);

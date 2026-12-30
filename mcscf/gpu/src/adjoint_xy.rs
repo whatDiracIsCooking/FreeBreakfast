@@ -78,7 +78,7 @@ use fb_core_gpu::device::{
     DeviceSlice, GpuResources, LEFT, LOWER, NON_UNIT, Part, PartMut, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{Columns, EriDims, EriManager, ResidentScratch};
+use fb_integrals::df_eri::{Columns, EriDims, EriManager, Past, ResidentScratch};
 use fb_recipes::Parity;
 
 use crate::gradient::MoAdjoint;
@@ -311,8 +311,8 @@ impl Spans {
             w_ao: dev(self.w_ao),
             products: dev(self.products),
             h_io: Some(scratch.pinned(GPU0, self.h_io)),
-            pass: ResidentScratch::new(scratch, (0, 0)),
-            records: ResidentScratch::new(scratch, self.records_past),
+            pass: ResidentScratch::new(scratch, Past::NONE),
+            records: ResidentScratch::new(scratch, self.records_past.into()),
         }
     }
 }

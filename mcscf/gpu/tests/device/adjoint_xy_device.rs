@@ -760,7 +760,7 @@ impl Step<Run> for WorkS {
         // The curvature Σ Γ B^x B^y, B^x = W^x + τ^x B + B τ^x.
         if let (Job::Casscf(cas), Some(g)) = (&s.job, gamma_occ) {
             let atoms = s.molecule.natoms() as usize;
-            let mut records = ResidentScratch::new(lease, past);
+            let mut records = ResidentScratch::new(lease, past.into());
             manager.transform_derivative(
                 &s.dims,
                 Bases::new(&s.basis, &s.aux),

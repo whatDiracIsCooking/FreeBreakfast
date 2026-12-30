@@ -101,7 +101,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Bases, Columns, EriDims, EriManager, HessianInto, ResidentScratch, Store,
+    Bases, Columns, EriDims, EriManager, HessianInto, Past, ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_hessian::metric_hessian;
 use fb_integrals_host::pool::HostPool;
@@ -553,7 +553,7 @@ impl Step<Run> for Probe {
             dims,
             Bases::new(b.0, b.1),
             held,
-            &mut ResidentScratch::new(scratch, (0, 0)),
+            &mut ResidentScratch::new(scratch, Past::NONE),
             &coulomb,
             store,
             HessianInto {
@@ -574,7 +574,7 @@ impl Step<Run> for Probe {
             eri,
             (dims, b, &s.molecule),
             (held, &pool),
-            &mut ResidentScratch::new(scratch, h_end),
+            &mut ResidentScratch::new(scratch, h_end.into()),
             (store, &coulomb),
             (&d.d, &d.w, OMEGA),
             (&mut out.cubic, &mut term),

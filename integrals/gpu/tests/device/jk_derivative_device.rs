@@ -93,7 +93,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Bases, Density, EriDims, EriManager, GradientAt, GradientInto, JkSum, ResidentScratch,
+    Bases, Density, EriDims, EriManager, GradientAt, GradientInto, JkSum, Past, ResidentScratch,
 };
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
@@ -502,7 +502,7 @@ impl Step<Run> for Probe {
         };
         let (jx, kx, h_stack, runs) = (&mut out.jx, &mut out.kx, &mut out.h_stack, &mut out.runs);
         let r = s.r.as_ref().map(|_| part(&out.r, 0, n * o));
-        let mut records = ResidentScratch::new(scratch, (0, 0));
+        let mut records = ResidentScratch::new(scratch, Past::NONE);
         for atoms in calls {
             eri.manager.jk_derivative(
                 &s.dims,

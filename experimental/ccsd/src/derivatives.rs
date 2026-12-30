@@ -53,8 +53,8 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_integrals::df_eri::{
-    Bases, Columns, EriDims, EriManager, FitOf, HessianInto, ResidentScratch, RunDensity, Store,
-    ThreeCenterInto,
+    Bases, Columns, EriDims, EriManager, FitOf, HessianInto, Past, ResidentScratch, RunDensity,
+    Store, ThreeCenterInto,
 };
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
@@ -407,7 +407,7 @@ impl Step<Run> for PassStep {
         let fit = EriManager::fit_scratch(&s.dims, (0, 0));
         let mut fitted: Vec<f64> = Vec::with_capacity(s.stores.len() * s.partner.len());
         {
-            let mut fit_scratch = ResidentScratch::new(scratch, (0, 0));
+            let mut fit_scratch = ResidentScratch::new(scratch, Past::NONE);
             for (store, w) in s.stores.iter().zip(out.w.iter_mut()) {
                 let mut store = store.clone();
                 manager.fit(
@@ -427,7 +427,7 @@ impl Step<Run> for PassStep {
             &s.dims,
             Bases::new(&s.basis, &s.aux),
             held,
-            &mut ResidentScratch::new(scratch, fit),
+            &mut ResidentScratch::new(scratch, fit.into()),
             RunDensity {
                 coulomb: &[(&zero_d[..], part(&out.zero, 0, n * n))],
                 store: Store {
@@ -446,7 +446,7 @@ impl Step<Run> for PassStep {
             // The explicit pass at the same store, scale and zero pair.
             let n_atom = s.basis.natoms() as usize;
             let past = EriManager::three_center_scratch(&s.dims, n_atom, 1, fit);
-            let mut resident = ResidentScratch::new(scratch, past);
+            let mut resident = ResidentScratch::new(scratch, past.into());
             for (k, explicit) in out.explicit.iter_mut().enumerate() {
                 let store = &fitted[k * s.partner.len()..][..s.partner.len()];
                 manager.hessian(
@@ -569,7 +569,7 @@ impl Step<Run> for TransformStep {
             &s.dims,
             Bases::new(&s.basis, &s.aux),
             held,
-            &mut ResidentScratch::new(scratch, (0, 0)),
+            &mut ResidentScratch::new(scratch, Past::NONE),
             0..n_atom,
             (part(&out.c, 0, s.c.len()), n_mo),
             (part(&out.c, 0, s.c.len()), n_mo),
