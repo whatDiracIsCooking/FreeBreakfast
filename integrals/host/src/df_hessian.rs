@@ -1,7 +1,10 @@
-//! The DF Hessian's host terms and their sum, which every DF Hessian step
-//! forms the same way from its own densities, its passes and its response
-//! part (`docs/hessian.md`, "The equations", "Steps"; `docs/step.md`,
-//! "The step's side and the method crate's": a helper is written once):
+//! Holds the host terms of the DF Hessian and their sum, which every DF
+//! Hessian step forms the same way from its own densities, its passes and
+//! its response part.
+//!
+//! The sum is the one of `docs/hessian.md`, "The equations" and "Steps",
+//! written once here as a helper (`docs/step.md`, "The step's side and the
+//! method crate's"):
 //!
 //! ```text
 //! d²E/dx dy = Σ D d²(T + V) − Σ W d²S + d²V_nn
@@ -73,13 +76,17 @@ pub enum SecondDerivatives<'a> {
     Built(&'a [Range<usize>], &'a mut [f64]),
 }
 
-/// `[Σ D d²T, Σ D d²V, −Σ W d²S, d²V_nn]` over `basis` on `molecule` into
-/// `terms`, each `3 n_atom × 3 n_atom`, for the spherical `d` and `w`,
-/// `nao_sphe × nao_sphe` column-major: the second derivatives contracted
-/// with D and W by `layout`, a dot of each shell pair's block with the
-/// same block of the matrix, from `source`, inside `pool` (once for the
-/// store, once a run where they are built); the overlap's negated; and the
-/// nuclear repulsion's [`nuclear_repulsion_hessian`].
+/// Writes the kinetic, potential, overlap and nuclear-repulsion terms of the
+/// Hessian over `basis` on `molecule`, contracted with `d` and `w`, into the
+/// four slices given.
+///
+/// They are `[Σ D d²T, Σ D d²V, −Σ W d²S, d²V_nn]` over `basis` on
+/// `molecule` into `terms`, each `3 n_atom × 3 n_atom`, for the spherical
+/// `d` and `w`, `nao_sphe × nao_sphe` column-major: the second derivatives
+/// contracted with D and W by `layout`, a dot of each shell pair's block
+/// with the same block of the matrix, from `source`, inside `pool` (once for
+/// the store, once a run where they are built); the overlap's negated; and
+/// the nuclear repulsion's [`nuclear_repulsion_hessian`].
 #[debug_requires(
     eq!(basis.natoms(), molecule.natoms()),
     "the basis is placed on the molecule"
@@ -134,17 +141,19 @@ pub fn one_electron_terms(
     nuclear.copy_from_slice(&nuclear_repulsion_hessian(molecule));
 }
 
-/// [`one_electron_terms`]' four terms and the metric's built whole, each
-/// over every atom at once by its own function with no layout and no
-/// screen: over `basis` on `molecule` at the spherical `d` and `w`,
-/// `nao_sphe × nao_sphe` column-major, `[Σ D d²T, Σ D d²V, −Σ W d²S,
-/// d²V_nn]` by [`kinetic_hessian`], [`potential_en_hessian`],
-/// [`overlap_hessian`] (negated) and [`nuclear_repulsion_hessian`], and
-/// `Σ W_PQ d²(P|Q)` over the aux basis `aux` summed, in order, over the
+/// Writes the four terms of [`one_electron_terms`] and the term of the
+/// metric into `terms`, each built whole over every atom at once, with no
+/// layout and no screen.
+///
+/// Each is built by its own function: over `basis` on `molecule` at the
+/// spherical `d` and `w`, `nao_sphe × nao_sphe` column-major, `[Σ D d²T, Σ D
+/// d²V, −Σ W d²S, d²V_nn]` by [`kinetic_hessian`], [`potential_en_hessian`],
+/// [`overlap_hessian`] (negated) and [`nuclear_repulsion_hessian`], and `Σ
+/// W_PQ d²(P|Q)` over the aux basis `aux` summed, in order, over the
 /// metric's weights `weights`, each `naux_sphe × naux_sphe`, by
 /// [`metric_hessian`]: every integral inside one `install` of `pool`. The
-/// DF-MP2 Hessian's explicit part takes them at D_rel and the response's
-/// W, and the DF-CASSCF Hessian's at its D, W and W_PQ.
+/// DF-MP2 Hessian's explicit part takes them at D_rel and the response's W,
+/// and the DF-CASSCF Hessian's at its D, W and W_PQ.
 #[debug_requires(
     eq!(basis.natoms(), molecule.natoms()),
     "the basis is placed on the molecule"
@@ -191,10 +200,12 @@ pub fn whole_terms(
     }
 }
 
-/// The terms into `total` and, with `table`, each term into its block of
-/// it, `total.len()` apart in the terms' order: each term the sum of its
-/// parts, in order, and the total the sum of the terms, in order. A term
-/// of no parts is 0.
+/// Sums the terms into `total` and, with `table`, writes each term into its
+/// block of the table.
+///
+/// The blocks lie `total.len()` apart in the terms' order: each term the sum
+/// of its parts, in order, and the total the sum of the terms, in order. A
+/// term of no parts is 0.
 ///
 /// ```
 /// use fb_integrals_host::df_hessian::sum;
@@ -229,12 +240,14 @@ pub fn sum<const N: usize>(terms: [&[&[f64]]; N], total: &mut [f64], table: Opti
     }
 }
 
-/// The derivative by the nuclei of the moments of `order` about `origin`
-/// into `into`, `3 n_atom × n_c` at `n_c x + c` for each Cartesian power
-/// `e` of [`components`]`(order)` (`docs/hessian.md`, "Intensities"): with
-/// the closed shell's D and orbitals C over `basis` on `molecule`, its
-/// first `o` columns occupied, `S^x_ij = (C_oᵀ S^x C_o)_ij`, the moment
-/// integrals M_e and, at `x = 3 A + k`,
+/// Writes the derivative by the nuclei of the moments of `order` about
+/// `origin` into `into`, the host part beside the term of the response.
+///
+/// `into` is `3 n_atom × n_c` at `n_c x + c` for each Cartesian power `e` of
+/// [`components`]`(order)` (`docs/hessian.md`, "Intensities"): with the
+/// closed shell's D and orbitals C over `basis` on `molecule`, its first `o`
+/// columns occupied, `S^x_ij = (C_oᵀ S^x C_o)_ij`, the moment integrals M_e
+/// and, at `x = 3 A + k`,
 ///
 /// ```text
 /// ∂M_e/∂x = Z_A e_k (R_A − O)^(e − 1_k) − Σ D ∂M_e/∂x − 4 d^x_e + 2 Σ_ij S^x_ij M_e,ij
@@ -340,11 +353,12 @@ pub fn moment_derivative(
     }
 }
 
-/// The relaxed density's dipole derivative and polarizability (the DF-MP2
-/// Hessian's, `docs/mp2_hessian.md`, "The dipole derivative", "The
-/// polarizability"): `D_rel = D + P_AO` into `d_rel`, `n_ao²`, from the
-/// SCF's `d` and the response's `p_ao`; then at `x = 3 A + k`, about
-/// `origin`,
+/// Writes the dipole derivative and the polarizability of the relaxed
+/// density, and that density, `D_rel = D + P_AO`, into `d_rel`.
+///
+/// They are the DF-MP2 Hessian's (`docs/mp2_hessian.md`, "The dipole
+/// derivative", "The polarizability"): `d_rel` is `n_ao²`, from the SCF's
+/// `d` and the response's `p_ao`; then at `x = 3 A + k`, about `origin`,
 ///
 /// ```text
 /// ∂μ_c/∂x = Z_A δ_kc − Σ D_rel ∂μ_c/∂x − field(x, F_c)

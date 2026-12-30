@@ -28,13 +28,15 @@ use crate::s_overlap_cubic::{bra_cubed, four, invariant_cubic};
 use crate::shells::obara_saika;
 use crate::t_kinetic::kinetic_axis;
 
-/// `Σ_μν M_μν ∂³T_μν/∂R_Ak ∂R_Bl ∂R_Cm` over `basis`, `(3 n_atom)³` at
+/// Returns the third derivative of the kinetic energy by every three of the
+/// atoms' coordinates, contracted with the symmetric part of `m`.
+///
+/// It is `Σ_μν M_μν ∂³T_μν/∂R_Ak ∂R_Bl ∂R_Cm` over `basis`, `(3 n_atom)³` at
 /// `((3 A + k) 3 n_atom + 3 B + l) 3 n_atom + 3 C + m`, for the spherical
-/// `m`, `nao_sphe × nao_sphe` column-major: the kinetic energy's third
-/// derivative by every three of the atoms' coordinates, contracted with
-/// `(M + Mᵀ) / 2`. The result is symmetric under every permutation of its
-/// three indices, exactly, and sums to zero over the atoms on each index,
-/// to rounding. The coefficients are used as `basis` holds them; place it
+/// `m`, `nao_sphe × nao_sphe` column-major, contracted with `(M + Mᵀ) / 2`.
+/// The result is symmetric under every permutation of its three indices,
+/// exactly, and sums to zero over the atoms on each index, to rounding. The
+/// coefficients are used as `basis` holds them; place it
 /// `primitive_normalized()`, as [`kinetic`](crate::t_kinetic::kinetic)'s.
 ///
 /// ```

@@ -1,6 +1,8 @@
-//! The density-fitting Coulomb metric's third derivative contracted with
-//! a matrix, `Σ_PQ W_PQ ∂³(P|Q)/∂R_Ak ∂R_Bl ∂R_Cm`, computed on the host:
-//! plain Rust on rayon's threads, no device and no kernel library.
+//! Computes the third derivative of the density-fitting Coulomb metric
+//! contracted with a matrix.
+//!
+//! It is `Σ_PQ W_PQ ∂³(P|Q)/∂R_Ak ∂R_Bl ∂R_Cm`, computed on the host: plain
+//! Rust on rayon's threads, no device and no kernel library.
 //!
 //! **The integral** is [`metric_hessian`]'s, one order up: McMurchie-
 //! Davidson with one function per electron, directly in the solid
@@ -35,15 +37,18 @@ use crate::hermite::HermiteCoulomb;
 use crate::s_overlap_cubic::invariant_cubic;
 use crate::shells::l_max;
 
-/// `Σ_PQ W_PQ ∂³(P|Q)/∂R_Ak ∂R_Bl ∂R_Cm` over the placed aux basis `aux`,
-/// `(3 n_atom)³` at `((3 A + k) 3 n_atom + 3 B + l) 3 n_atom + 3 C + m`,
-/// for the spherical `w`, `naux_sphe × naux_sphe` column-major: the
-/// metric's third derivative by every three of the atoms' coordinates,
-/// contracted with `(W + Wᵀ) / 2`. Each shell pair reads its own two
-/// blocks of `w`, so no symmetrized copy is made. The result is symmetric
-/// under every permutation of its three indices, exactly, and sums to zero
-/// over the atoms on each index, to rounding. The coefficients are used as
-/// `aux` holds them; place it `primitive_normalized()`, as
+/// Returns the third derivative of the Coulomb metric of `aux` by every
+/// three of the atoms' coordinates, contracted with the symmetric part of
+/// `w`.
+///
+/// It is `Σ_PQ W_PQ ∂³(P|Q)/∂R_Ak ∂R_Bl ∂R_Cm` over the placed aux basis
+/// `aux`, `(3 n_atom)³` at `((3 A + k) 3 n_atom + 3 B + l) 3 n_atom + 3 C +
+/// m`, for the spherical `w`, `naux_sphe × naux_sphe` column-major,
+/// contracted with `(W + Wᵀ) / 2`. Each shell pair reads its own two blocks
+/// of `w`, so no symmetrized copy is made. The result is symmetric under
+/// every permutation of its three indices, exactly, and sums to zero over
+/// the atoms on each index, to rounding. The coefficients are used as `aux`
+/// holds them; place it `primitive_normalized()`, as
 /// [`metric`](crate::df_metric::metric)'s.
 ///
 /// ```

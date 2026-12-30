@@ -1,11 +1,13 @@
-//! The multipole moment integrals about a fixed origin O, `M^e_μν = <μ|
-//! (r − O)^e |ν>` for every Cartesian power `e = (e_x, e_y, e_z)` of one
-//! total degree, the order: the dipole at order 1, the quadrupole at 2 and
-//! the octupole at 3, as spherical matrices, computed on the host. They
-//! are the moments of the position operator, with no charge, raw Cartesian
-//! (the quadrupole is the plain second moment, not its traceless form), so
-//! an electronic moment is `−Σ D M^e`. The IR intensities read the dipole
-//! (`docs/hessian.md`, "Intensities").
+//! Computes the multipole moment integrals about a fixed origin O, as
+//! spherical matrices, on the host.
+//!
+//! They are `M^e_μν = <μ| (r − O)^e |ν>` for every Cartesian power `e =
+//! (e_x, e_y, e_z)` of one total degree, the order: the dipole at order 1,
+//! the quadrupole at 2 and the octupole at 3. They are the moments of the
+//! position operator, with no charge, raw Cartesian (the quadrupole is the
+//! plain second moment, not its traceless form), so an electronic moment is
+//! `−Σ D M^e`. The IR intensities read the dipole (`docs/hessian.md`,
+//! "Intensities").
 //!
 //! **The components.** An order's powers run in lexicographic order,
 //! [`components`]: x, y, z; xx, xy, xz, yy, yz, zz; xxx, xxy, xxz, xyy,
@@ -83,12 +85,14 @@ pub(crate) fn moment(s: &[f64], d: usize, bo: f64, e: usize, i: usize, j: usize)
     sum
 }
 
-/// The moment integrals of `basis` about `origin` (bohr) at `order`,
-/// `<μ| (r − O)^e |ν>` for each power `e` of [`components`]`(order)`,
-/// written into `out`, every value of it: one spherical `nao_sphe ×
-/// nao_sphe` column-major matrix per component, component c at `c
-/// nao_sphe²`, each symmetric. The coefficients are used as `basis` holds
-/// them; place it `primitive_normalized()`, as
+/// Writes the moment integrals of `basis` about `origin` (bohr) at `order`
+/// into `out`, one matrix per component.
+///
+/// They are `<μ| (r − O)^e |ν>` for each power `e` of
+/// [`components`]`(order)`, written into `out`, every value of it: one
+/// spherical `nao_sphe × nao_sphe` column-major matrix per component,
+/// component c at `c nao_sphe²`, each symmetric. The coefficients are used
+/// as `basis` holds them; place it `primitive_normalized()`, as
 /// [`overlap`](crate::s_overlap::overlap)'s.
 ///
 /// ```
@@ -170,13 +174,15 @@ pub fn moment_into(basis: &BasisSet, origin: [f64; 3], order: usize, out: &mut [
     );
 }
 
-/// [`moment_into`] by another route, kept to check it against: the shells'
-/// textbook driver, one packed triangle per component, each shell pair's
-/// Cartesian block expanded about the bra's centre, `(x − O_x) = x_A +
-/// (A_x − O_x)`, then carried to the solid harmonics. The components'
-/// lower triangles one after another, component c's `(μ, ν)`, `ν <= μ`,
-/// at `c n (n + 1) / 2 + `[`lower_index`](fb_core::primitives::lower_index)`(μ, ν)`, `n = nao_sphe`; the
-/// same values as [`moment_into`]'s to rounding.
+/// Returns [`moment_into`] by another route, kept to check it against.
+///
+/// The route is the shells' textbook driver, one packed triangle per
+/// component, each shell pair's Cartesian block expanded about the bra's
+/// centre, `(x − O_x) = x_A + (A_x − O_x)`, then carried to the solid
+/// harmonics. The components' lower triangles one after another, component
+/// c's `(μ, ν)`, `ν <= μ`, at `c n (n + 1) / 2 +
+/// `[`lower_index`](fb_core::primitives::lower_index)`(μ, ν)`, `n =
+/// nao_sphe`; the same values as [`moment_into`]'s to rounding.
 #[debug_requires(le!(1, order) && le!(order, MAX_ORDER), "order is 1 to MAX_ORDER")]
 #[must_use]
 pub fn moment_via_cartesian(basis: &BasisSet, origin: [f64; 3], order: usize) -> Vec<f64> {

@@ -1,7 +1,9 @@
-//! The nuclear attraction's second nuclear derivative contracted with a
-//! matrix, `Σ_μν M_μν ∂²V_μν/∂R_Ak ∂R_Bl` with
-//! `V_μν = -Σ_C Z_C <μ| 1/|r - C| |ν>`, computed on the host: plain Rust
-//! on rayon's threads, no device and no kernel library.
+//! Computes the second nuclear derivative of the nuclear attraction
+//! contracted with a matrix.
+//!
+//! It is `Σ_μν M_μν ∂²V_μν/∂R_Ak ∂R_Bl` with `V_μν = -Σ_C Z_C <μ| 1/|r -
+//! C| |ν>`, computed on the host: plain Rust on rayon's threads, no device
+//! and no kernel library.
 //!
 //! **The integral** is [`potential_en_gradient`]'s, one order up:
 //! McMurchie-Davidson, a Cartesian primitive pair the Hermite expansion
@@ -259,15 +261,16 @@ fn distinct_exponents(
     (exponents, places)
 }
 
-/// `Σ_μν M_μν ∂²V_μν/∂R_Ak ∂R_Bl` over `basis` and the nuclei `charges`,
-/// one per atom of `basis` in its order, `3 n_atom × 3 n_atom` at
-/// `(3 A + k) 3 n_atom + 3 B + l`, for the spherical `m`,
-/// `nao_sphe × nao_sphe` column-major: the nuclear attraction's second
-/// derivative by every pair of atoms' positions, the bra's, the ket's and
-/// the nucleus's motion together, contracted with `(M + Mᵀ) / 2`. The
-/// result is symmetric, and each row sums to zero, to rounding. The
-/// coefficients are used as `basis` holds them; place it
-/// `primitive_normalized()`, as
+/// Returns the second derivative of the nuclear attraction by every pair of
+/// atoms' positions, contracted with the symmetric part of `m`.
+///
+/// It is `Σ_μν M_μν ∂²V_μν/∂R_Ak ∂R_Bl` over `basis` and the nuclei
+/// `charges`, one per atom of `basis` in its order, `3 n_atom × 3 n_atom` at
+/// `(3 A + k) 3 n_atom + 3 B + l`, for the spherical `m`, `nao_sphe ×
+/// nao_sphe` column-major, the bra's, the ket's and the nucleus's motion
+/// together, contracted with `(M + Mᵀ) / 2`. The result is symmetric, and
+/// each row sums to zero, to rounding. The coefficients are used as `basis`
+/// holds them; place it `primitive_normalized()`, as
 /// [`potential_en`](crate::v_potential_en::potential_en)'s.
 ///
 /// ```

@@ -158,10 +158,12 @@ fn block(
     harmonic_sum(va, vb, sign, |t, u| top[t * d + u], out);
 }
 
-/// The lower triangle of the overlap `S[μ][ν] = <μ|ν>` of `basis` over its
-/// spherical layout, packed: `n (n + 1) / 2` values for `n = nao_sphe`,
-/// `(μ, ν)`, `ν <= μ`, at [`lower_index`]`(μ, ν)`. `S` is symmetric, so the
-/// upper triangle is never computed and never stored.
+/// Returns the lower triangle of the overlap `S[μ][ν] = <μ|ν>` of `basis`
+/// over its spherical layout, packed.
+///
+/// It holds `n (n + 1) / 2` values for `n = nao_sphe`, `(μ, ν)`, `ν <= μ`,
+/// at [`lower_index`]`(μ, ν)`. `S` is symmetric, so the upper triangle is
+/// never computed and never stored.
 ///
 /// Each shell block is formed directly in the solid harmonics (the
 /// module's "Directly spherical"); a negligible pair is left zero. The
@@ -337,10 +339,12 @@ fn cartesian_block(a: &Shell, va: &SolidHarmonics, b: &Shell, vb: &SolidHarmonic
     block
 }
 
-/// [`overlap`] by the textbook route, kept to check and time it against:
-/// every Cartesian `<a|b>` of a shell pair by Obara-Saika per axis, then
-/// `Uaᵀ <a|b> Ub`, with no pair screened. The same packed triangle to
-/// rounding. One rayon task per shell.
+/// Returns [`overlap`] by the textbook route, kept to check and time it
+/// against.
+///
+/// The route is every Cartesian `<a|b>` of a shell pair by Obara-Saika per
+/// axis, then `Uaᵀ <a|b> Ub`, with no pair screened. The same packed
+/// triangle to rounding. One rayon task per shell.
 #[must_use]
 pub fn overlap_via_cartesian(basis: &BasisSet) -> Vec<f64> {
     let views = SolidHarmonics::through(basis);

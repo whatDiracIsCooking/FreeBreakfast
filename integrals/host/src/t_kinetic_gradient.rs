@@ -39,11 +39,14 @@ use crate::gradients::{by_center, cartesian_block, gradient_shells, per_atom};
 use crate::shells::obara_saika;
 use crate::t_kinetic::kinetic_axis;
 
-/// `Σ_μν M_μν ∂T_μν/∂R_Ak` over `basis`, `n_atom × 3` at `3 A + k`, for
-/// the spherical `m`, `nao_sphe × nao_sphe` column-major: the kinetic
-/// energy's derivative by every atom's position, contracted with
-/// `(M + Mᵀ) / 2`. The coefficients are used as `basis` holds them; place
-/// it `primitive_normalized()`, as [`kinetic`](crate::t_kinetic::kinetic)'s.
+/// Returns the derivative of the kinetic energy by every atom's position,
+/// contracted with the symmetric part of `m`.
+///
+/// It is `Σ_μν M_μν ∂T_μν/∂R_Ak` over `basis`, `n_atom × 3` at `3 A + k`,
+/// for the spherical `m`, `nao_sphe × nao_sphe` column-major, contracted
+/// with `(M + Mᵀ) / 2`. The coefficients are used as `basis` holds them;
+/// place it `primitive_normalized()`, as
+/// [`kinetic`](crate::t_kinetic::kinetic)'s.
 ///
 /// ```
 /// use fb_integrals_host::t_kinetic_gradient::kinetic_gradient;

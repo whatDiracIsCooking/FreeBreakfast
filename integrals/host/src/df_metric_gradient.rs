@@ -1,6 +1,8 @@
-//! The density-fitting Coulomb metric's nuclear derivative contracted with
-//! a matrix, `Σ_PQ M_PQ ∂(P|Q)/∂R_Ak` over an aux basis, computed on the
-//! host: plain Rust on rayon's threads, no device and no kernel library.
+//! Computes the nuclear derivative of the density-fitting Coulomb metric
+//! contracted with a matrix.
+//!
+//! It is `Σ_PQ M_PQ ∂(P|Q)/∂R_Ak` over an aux basis, computed on the host:
+//! plain Rust on rayon's threads, no device and no kernel library.
 //!
 //! **The integral.** McMurchie-Davidson with one function per electron
 //! (Helgaker, "Molecular Electronic-Structure Theory", 9.9), directly in
@@ -48,11 +50,13 @@ use crate::gradients::{GradientShell, cartesian_block, gradient_shells, per_atom
 use crate::hermite::HermiteCoulomb;
 use crate::shells::{l_max, small, sub};
 
-/// `Σ_PQ M_PQ ∂(P|Q)/∂R_Ak` over the placed aux basis `aux`, `n_atom × 3`
-/// at `3 A + k`, for the spherical `m`, `naux_sphe × naux_sphe`
-/// column-major: the metric's derivative by every atom's position,
-/// contracted with `(M + Mᵀ) / 2`. The coefficients are used as `aux`
-/// holds them; place it `primitive_normalized()`, as
+/// Returns the derivative of the Coulomb metric of `aux` by every atom's
+/// position, contracted with the symmetric part of `m`.
+///
+/// It is `Σ_PQ M_PQ ∂(P|Q)/∂R_Ak` over the placed aux basis `aux`, `n_atom ×
+/// 3` at `3 A + k`, for the spherical `m`, `naux_sphe × naux_sphe`
+/// column-major, contracted with `(M + Mᵀ) / 2`. The coefficients are used
+/// as `aux` holds them; place it `primitive_normalized()`, as
 /// [`metric`](crate::df_metric::metric)'s.
 ///
 /// ```
