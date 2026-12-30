@@ -46,7 +46,7 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, split_at_mut,
 };
 use fb_core_gpu::scope;
 
@@ -271,7 +271,7 @@ pub fn pc_effective_hamiltonian_adjoint_seeds_scratch(
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "class_energies_adjoint's, W̄ and the pairs' hand-off"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn pc_effective_hamiltonian_adjoint<H, I>(
@@ -370,11 +370,7 @@ where
 #[debug_requires(le!(1, info.len()), "info holds the flag")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "class_energies_adjoint's, the seeds' W̄ and the pairs' hand-off"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "each ket's classes with its bras, its row's hand-off, then Sijrs"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::disallowed_macros,
@@ -401,155 +397,110 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
     L: LambdaTarget,
 {
-    let who = "nevpt2::pc_effective_hamiltonian_adjoint";
     let given: Vec<Option<EnergyInputs<'_>>> = pairs.iter().copied().map(Some).collect();
-    let n = states(who, &given)?;
+    let n = states(WHO, &given)?;
     let k = w_bars.len();
-    if k == 0 || bars.len() != k || lambdas.len() != k {
+    refuse_seeds(n, w_bars, bars, lambdas.len())?;
+    let act = counts.act;
+    let plen = transition_len(act);
+    let held = k * (n - 1) * plen;
+    if scratch.len() < held {
         return Err(Error::config(format!(
-            "{who}: {k} seeds take as many bar sets and Λ targets, and are given {} and {}",
+            "{WHO}: the scratch is {} doubles, under {k} seeds' {} pairs' {held} transition bars",
+            scratch.len(),
+            n - 1
+        )));
+    }
+    let (mut pair_bars, mut work) = split_at_mut(scratch, held);
+    let seeds = Seeds {
+        gpu,
+        counts,
+        blocks,
+        pairs,
+        w_bars,
+        batch,
+        floor,
+        n,
+        plen,
+    };
+    let mut room = Room {
+        pair_bars: &mut pair_bars,
+        work: &mut work,
+        info,
+        host,
+        host_info,
+    };
+    let mut onto = Onto { bars, lambdas };
+    let mut elements: Vec<Vec<ClassEnergy>> = vec![Vec::new(); n * n];
+    for j in 0..n {
+        let _ket = scope!("ket backwards");
+        gpu.stream().zero(room.pair_bars)?;
+        let others: Vec<usize> = (0..n).filter(|&i| i != j).collect();
+        // C_IJ reads pair (J, I) and ket J.
+        let bras: Vec<Bra<'_, '_>> = others
+            .iter()
+            .map(|&i| Bra {
+                inputs: &pairs[seeds.at(j, i)],
+                weights: w_bars.iter().map(|w| w[seeds.at(i, j)]).collect(),
+            })
+            .collect();
+        let ket = Ket {
+            inputs: &pairs[seeds.at(j, j)],
+            weights: w_bars.iter().map(|w| w[seeds.at(j, j)]).collect(),
+            bras: &bras,
+        };
+        seeds.ket_classes(j, &ket, &others, &mut onto, &mut room, &mut elements)?;
+        seeds.hand_off(j, &others, &*room.pair_bars, &mut transition)?;
+    }
+    let sijrs = seeds.sijrs_back(&mut onto, room.host, room.work)?;
+    elements_summed(n, elements, sijrs)
+}
+
+/// The adjoint's name in its own refusals.
+const WHO: &str = "nevpt2::pc_effective_hamiltonian_adjoint";
+
+/// The forward's context on ket `j`'s refusal, so it reads as the
+/// energy's.
+fn of_state(j: usize) -> impl Fn(Error) -> Error {
+    move |e: Error| e.with_context(format!("nevpt2::pc_effective_hamiltonian: state {j}"))
+}
+
+/// The refusal of no seed, of `bars` or Λ targets (`lambdas` of them) not
+/// one a seed, and of a seed whose W̄ is not `n²` long or whose bars are
+/// not `n` sets.
+fn refuse_seeds(
+    n: usize,
+    w_bars: &[&[f64]],
+    bars: &[&mut [EnergyBars<'_>]],
+    lambdas: usize,
+) -> Status {
+    let k = w_bars.len();
+    if k == 0 || bars.len() != k || lambdas != k {
+        return Err(Error::config(format!(
+            "{WHO}: {k} seeds take as many bar sets and Λ targets, and are given {} and {lambdas}",
             bars.len(),
-            lambdas.len()
         )));
     }
     for (s, (w_bar, set)) in w_bars.iter().zip(bars.iter()).enumerate() {
         if w_bar.len() != n * n || set.len() != n {
             return Err(Error::config(format!(
-                "{who}: {n} states take W̄ of {} and {n} bar sets, and seed {s} is given {} and {}",
+                "{WHO}: {n} states take W̄ of {} and {n} bar sets, and seed {s} is given {} and {}",
                 n * n,
                 w_bar.len(),
                 set.len()
             )));
         }
     }
-    let act = counts.act;
-    let (n2, n4) = (act * act, act.pow(4));
-    let plen = transition_len(act);
-    let held = k * (n - 1) * plen;
-    if scratch.len() < held {
-        return Err(Error::config(format!(
-            "{who}: the scratch is {} doubles, under {k} seeds' {} pairs' {held} transition bars",
-            scratch.len(),
-            n - 1
-        )));
-    }
-    let (mut pair_bars, mut work) = split_at_mut(scratch, held);
-    let at = |i: usize, j: usize| i * n + j;
-    // The forward's context, so a ket's refusal reads as the energy's.
-    let of_state = |j: usize| {
-        move |e: Error| e.with_context(format!("nevpt2::pc_effective_hamiltonian: state {j}"))
-    };
-    let mut elements: Vec<Vec<ClassEnergy>> = vec![Vec::new(); n * n];
-    for j in 0..n {
-        let _ket = scope!("ket backwards");
-        gpu.stream().zero(&mut pair_bars)?;
-        let others: Vec<usize> = (0..n).filter(|&i| i != j).collect();
-        // C_IJ reads pair (J, I) and ket J.
-        let bras: Vec<Bra<'_, '_>> = others
-            .iter()
-            .map(|&i| Bra {
-                inputs: &pairs[at(j, i)],
-                weights: w_bars.iter().map(|w| w[at(i, j)]).collect(),
-            })
-            .collect();
-        let ket = Ket {
-            inputs: &pairs[at(j, j)],
-            weights: w_bars.iter().map(|w| w[at(j, j)]).collect(),
-            bras: &bras,
-        };
-        {
-            let mut on: Vec<EnergyBars<'_>> = bars
-                .iter_mut()
-                .map(|set| {
-                    let (first, rest) = set.split_at_mut(1);
-                    joined(&mut first[0], j.checked_sub(1).map(|r| &mut rest[r]))
-                })
-                .collect();
-            for &class in &Class::ALL {
-                // One scope a class, so the walk's time splits by class.
-                let _class = match class {
-                    Class::Sijrs => {
-                        for i in 0..n {
-                            elements[at(i, j)].push(none());
-                        }
-                        continue;
-                    }
-                    Class::Sr => scope!("sr backwards"),
-                    Class::Si => scope!("si backwards"),
-                    Class::Sijr => scope!("sijr backwards"),
-                    Class::Srsi => scope!("srsi backwards"),
-                    Class::Srs => scope!("srs backwards"),
-                    Class::Sij => scope!("sij backwards"),
-                    Class::Sir => scope!("sir backwards"),
-                };
-                let (own, couplings) = reverse(
-                    gpu,
-                    class,
-                    counts,
-                    blocks,
-                    &ket,
-                    batch,
-                    floor,
-                    &mut on,
-                    (&mut pair_bars, plen),
-                    &mut *lambdas,
-                    (&mut *host, &mut *host_info),
-                    &mut work,
-                    &mut *info,
-                )
-                .map_err(of_state(j))?;
-                // The couplings are the forward's, every seed's the same.
-                for (&i, &c) in others.iter().zip(&couplings[0]) {
-                    elements[at(i, j)].push(ClassEnergy {
-                        energy: c,
-                        u: Vec::new(),
-                        g: Vec::new(),
-                        ..own
-                    });
-                }
-                elements[at(j, j)].push(own);
-            }
-        }
-        for s in 0..k {
-            for (b, &i) in others.iter().enumerate() {
-                let base = (s * (n - 1) + b) * plen;
-                let parts = [
-                    part(&pair_bars, base, n2),
-                    part(&pair_bars, base + n2, n4),
-                    part(&pair_bars, base + n2 + n4, plen - n2 - n4),
-                ];
-                transition(s, j, i, parts)?;
-            }
-        }
-    }
-    // Sijrs once, at each seed's tr W̄, onto its shared bars.
-    let traces: Vec<Seed<'_>> = w_bars
-        .iter()
-        .map(|w| Seed::Own {
-            weight: (0..n).map(|j| w[at(j, j)]).sum(),
-            a: &[],
-        })
-        .collect();
-    let _sijrs = scope!("sijrs backwards");
-    let mut on: Vec<EnergyBars<'_>> = bars
-        .iter_mut()
-        .map(|set| joined(&mut set[0], None))
-        .collect();
-    let sijrs = sc_adjoint::reverse_seeds(
-        gpu,
-        Class::Sijrs,
-        counts,
-        blocks,
-        &pairs[0],
-        batch,
-        &traces,
-        &mut on,
-        lambdas,
-        host,
-        &mut work,
-    )
-    .map_err(of_state(0))?
-    .swap_remove(0);
+    Ok(())
+}
+
+/// The forward's `n²` elements from each one's classes, the diagonal's
+/// Sijrs at `sijrs`, each with its total.
+fn elements_summed(
+    n: usize,
+    elements: Vec<Vec<ClassEnergy>>,
+    sijrs: f64,
+) -> Result<Vec<ClassEnergies>> {
     let c = Class::ALL
         .iter()
         .position(|&c| c == Class::Sijrs)
@@ -559,12 +510,196 @@ where
         .enumerate()
         .map(|(e, mut classes)| {
             if e % (n + 1) == 0 {
-                classes[c].energy = sijrs.energy;
+                classes[c].energy = sijrs;
             }
             let total = classes.iter().map(|c| c.energy).sum();
             let classes = <[ClassEnergy; 8]>::try_from(classes)
-                .map_err(|_| Error::config(format!("{who}: not eight classes")))?;
+                .map_err(|_| Error::config(format!("{WHO}: not eight classes")))?;
             Ok(ClassEnergies { classes, total })
         })
         .collect()
+}
+
+/// What every ket's walk reads: the `n` states' `pairs` and every seed's
+/// W̄, the batch and the floor, and `plen`, a pair's transition bars'
+/// length.
+struct Seeds<'a, 'i, B> {
+    gpu: &'a GpuResources,
+    counts: &'a Counts,
+    blocks: &'a B,
+    pairs: &'a [EnergyInputs<'i>],
+    w_bars: &'a [&'a [f64]],
+    batch: Batch,
+    floor: f64,
+    n: usize,
+    plen: usize,
+}
+
+/// The walk's scratch: a ket's row of every seed's transition bars, the
+/// classes' room past it, the flag, and the host ends.
+struct Room<'r, 's, N, H, I> {
+    pair_bars: &'r mut PartMut<'s, f64>,
+    work: &'r mut PartMut<'s, f64>,
+    info: &'r mut N,
+    host: &'r mut Option<H>,
+    host_info: &'r mut Option<I>,
+}
+
+/// Where the walk adds: every seed's `n` sets of bars and its Λ target.
+struct Onto<'o, 'b, 'e, L> {
+    bars: &'o mut [&'b mut [EnergyBars<'e>]],
+    lambdas: &'o mut [L],
+}
+
+impl<B: BlockSource> Seeds<'_, '_, B> {
+    /// Pair (`i`, `j`)'s place, row-major.
+    fn at(&self, i: usize, j: usize) -> usize {
+        i * self.n + j
+    }
+
+    /// Ket `j`'s seven classes backwards, its bras (`others`) beside it,
+    /// onto every seed's bars and Λ and the row's transition bars; each
+    /// class's element onto `elements`, Sijrs's an empty one.
+    #[track_caller]
+    fn ket_classes<N, H, I, L>(
+        &self,
+        j: usize,
+        ket: &Ket<'_, '_>,
+        others: &[usize],
+        onto: &mut Onto<'_, '_, '_, L>,
+        room: &mut Room<'_, '_, N, H, I>,
+        elements: &mut [Vec<ClassEnergy>],
+    ) -> Status
+    where
+        N: DeviceSliceMut<i32>,
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+        L: LambdaTarget,
+    {
+        let mut on: Vec<EnergyBars<'_>> = onto
+            .bars
+            .iter_mut()
+            .map(|set| {
+                let (first, rest) = set.split_at_mut(1);
+                joined(&mut first[0], j.checked_sub(1).map(|r| &mut rest[r]))
+            })
+            .collect();
+        for &class in &Class::ALL {
+            // One scope a class, so the walk's time splits by class.
+            let _class = match class {
+                Class::Sijrs => {
+                    for i in 0..self.n {
+                        elements[self.at(i, j)].push(none());
+                    }
+                    continue;
+                }
+                Class::Sr => scope!("sr backwards"),
+                Class::Si => scope!("si backwards"),
+                Class::Sijr => scope!("sijr backwards"),
+                Class::Srsi => scope!("srsi backwards"),
+                Class::Srs => scope!("srs backwards"),
+                Class::Sij => scope!("sij backwards"),
+                Class::Sir => scope!("sir backwards"),
+            };
+            let (own, couplings) = reverse(
+                self.gpu,
+                class,
+                self.counts,
+                self.blocks,
+                ket,
+                self.batch,
+                self.floor,
+                &mut on,
+                (&mut *room.pair_bars, self.plen),
+                &mut *onto.lambdas,
+                (&mut *room.host, &mut *room.host_info),
+                &mut *room.work,
+                &mut *room.info,
+            )
+            .map_err(of_state(j))?;
+            // The couplings are the forward's, every seed's the same.
+            for (&i, &c) in others.iter().zip(&couplings[0]) {
+                elements[self.at(i, j)].push(ClassEnergy {
+                    energy: c,
+                    u: Vec::new(),
+                    g: Vec::new(),
+                    ..own
+                });
+            }
+            elements[self.at(j, j)].push(own);
+        }
+        Ok(())
+    }
+
+    /// Ket `j`'s row of transition bars handed to `transition`, every
+    /// seed in turn, a bra (`others`) at a time.
+    #[track_caller]
+    fn hand_off(
+        &self,
+        j: usize,
+        others: &[usize],
+        pair_bars: &impl DeviceSlice<f64>,
+        transition: &mut impl FnMut(usize, usize, usize, [Part<'_, f64>; 3]) -> Status,
+    ) -> Status {
+        let (n, plen) = (self.n, self.plen);
+        let act = self.counts.act;
+        let (n2, n4) = (act * act, act.pow(4));
+        for s in 0..self.w_bars.len() {
+            for (b, &i) in others.iter().enumerate() {
+                let base = (s * (n - 1) + b) * plen;
+                let parts = [
+                    part(pair_bars, base, n2),
+                    part(pair_bars, base + n2, n4),
+                    part(pair_bars, base + n2 + n4, plen - n2 - n4),
+                ];
+                transition(s, j, i, parts)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Sijrs once, at each seed's tr W̄, onto its shared bars and Λ: the
+    /// class's energy at the first state.
+    #[track_caller]
+    fn sijrs_back<H, L>(
+        &self,
+        onto: &mut Onto<'_, '_, '_, L>,
+        host: &mut Option<H>,
+        work: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<f64>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        L: LambdaTarget,
+    {
+        let traces: Vec<Seed<'_>> = self
+            .w_bars
+            .iter()
+            .map(|w| Seed::Own {
+                weight: (0..self.n).map(|j| w[self.at(j, j)]).sum(),
+                a: &[],
+            })
+            .collect();
+        let _sijrs = scope!("sijrs backwards");
+        let mut on: Vec<EnergyBars<'_>> = onto
+            .bars
+            .iter_mut()
+            .map(|set| joined(&mut set[0], None))
+            .collect();
+        Ok(sc_adjoint::reverse_seeds(
+            self.gpu,
+            Class::Sijrs,
+            self.counts,
+            self.blocks,
+            &self.pairs[0],
+            self.batch,
+            &traces,
+            &mut on,
+            &mut *onto.lambdas,
+            host,
+            work,
+        )
+        .map_err(of_state(0))?
+        .swap_remove(0)
+        .energy)
+    }
 }
