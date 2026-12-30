@@ -134,7 +134,8 @@ pub(crate) fn atom_batch(shared: &Shared, request: &ResponseRequest, n_gpus: usi
 pub(super) fn spans(
     shared: &Shared,
     request: &ResponseRequest,
-    (atoms, block): (usize, usize),
+    atoms: usize,
+    block: usize,
 ) -> ResponseSpans {
     let dims = &shared.dims;
     ResponseSpans::new(
@@ -170,7 +171,8 @@ pub(super) fn block(shared: &Shared, request: &ResponseRequest, atoms: usize) ->
 pub(super) fn batch_line(
     shared: &Shared,
     request: &ResponseRequest,
-    (atoms, block): (usize, usize),
+    atoms: usize,
+    block: usize,
 ) -> String {
     let n_atom = shared.dims.n_atom;
     let set = shared.options::<EriStep>().mem_per_gpu;

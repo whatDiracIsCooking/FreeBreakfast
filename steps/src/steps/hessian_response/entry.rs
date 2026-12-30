@@ -77,125 +77,12 @@ use crate::steps::mo_store::{self, MoStoreStep};
 impl Entry for HessianResponseStep {
     type Options = options::HessianResponseTable;
     const TABLE: &'static str = "scf.response";
-    #[expect(
-        clippy::too_many_lines,
-        reason = "a table of the step's files, one entry a file with its shape and its home"
-    )]
     fn files(config: &Config, dims: &Dims) -> Vec<File<HessianResponseOutput>> {
-        type O = HessianResponseOutput;
-        type Kept = Option<fn(&O) -> bool>;
-        let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
-        let (v, nf) = (
-            n.saturating_sub(o),
-            config.options::<crate::Mp2Step>().frozen(dims),
-        );
-        let record = File::<O>::record(
-            RECORD,
-            |out, _| {
-                let mut record = json!({
-                    "sweeps": out.sweeps,
-                    "passes": out.passes,
-                    "dipole_response": out.moment_response(1),
-                    "dipole_residuals": out.moment_residuals(1),
-                    "polarizability": out.polarizability(),
-                });
-                for (order, name) in (2..=out.highest).zip(&MOMENTS[1..]) {
-                    record[format!("{name}_response")] = json!(out.moment_response(order));
-                    record[format!("{name}_residuals")] = json!(out.moment_residuals(order));
-                }
-                record
-            },
-            |out, shared, record| {
-                let record: Record = read_back::<Self, _>(RECORD, record)?;
-                record.check(out.highest, shared.dims.n_atom)?;
-                (out.sweeps, out.passes) = (record.sweeps, record.passes);
-                let x = out.coordinates();
-                for order in 1..=out.highest {
-                    let (response, residuals) = record.order(order);
-                    let (start, end) = (columns(order - 1), columns(order));
-                    out.moment_response[x * start..x * end].copy_from_slice(response);
-                    out.residuals[x + start..x + end].copy_from_slice(residuals);
-                }
-                out.polarizability = record.polarizability;
-                Ok(())
-            },
-        );
-        let names = [
-            ("orbital_response.npy", Vec::from([x, o, v])),
-            ("cphf_residuals.npy", Vec::from([x])),
-            ("overlap_derivative_mo.npy", Vec::from([x, o, n])),
-            ("fock_derivative_mo.npy", Vec::from([x, o, n])),
-            ("overlap_density_two_electron_mo.npy", Vec::from([x, o, n])),
-            ("cphf_right_hand_side.npy", Vec::from([x, o, v])),
-            ("cphf_stationary_right_hand_side.npy", Vec::from([x, o, v])),
-            ("overlap_derivative_whole_mo.npy", Vec::from([x, n, n])),
-            ("fock_derivative_whole_mo.npy", Vec::from([x, n, n])),
-            (
-                "first_order_two_electron_whole_mo.npy",
-                Vec::from([x, n, n]),
-            ),
-            (
-                "frozen_active_orbital_response.npy",
-                Vec::from([x, o.saturating_sub(nf), nf]),
-            ),
-            ("field_orbital_response.npy", Vec::from([DIPOLE, n, n])),
-            ("dipole_whole_mo.npy", Vec::from([DIPOLE, n, n])),
-            ("field_two_electron_whole_mo.npy", Vec::from([DIPOLE, n, n])),
-            ("first_order_fock_whole_mo.npy", Vec::from([x, n, n])),
-        ];
-        // Held always, the seven; S^x whole, the stacks' or the first-order
-        // pair's; the six more of the stacks; and `F^[x]`.
-        let stacks: Kept = Some(|o| o.request.stacks);
-        let first: Kept = Some(|o| o.request.first_order);
-        let arrays: [(HostArray<O>, Kept); 15] = [
-            ((|o| &o.u, |o| &mut o.u), None),
-            (
-                (
-                    |o| &o.residuals[..o.coordinates()],
-                    |o| {
-                        let x = o.coordinates();
-                        &mut o.residuals[..x]
-                    },
-                ),
-                None,
-            ),
-            ((|o| &o.s_po, |o| &mut o.s_po), None),
-            ((|o| &o.f_po, |o| &mut o.f_po), None),
-            ((|o| &o.g_po, |o| &mut o.g_po), None),
-            ((|o| &o.b, |o| &mut o.b), None),
-            ((|o| &o.stationary, |o| &mut o.stationary), None),
-            (
-                (
-                    |o| {
-                        if o.request.stacks {
-                            &o.whole[0]
-                        } else {
-                            &o.first_order[0]
-                        }
-                    },
-                    |o| {
-                        if o.request.stacks {
-                            &mut o.whole[0]
-                        } else {
-                            &mut o.first_order[0]
-                        }
-                    },
-                ),
-                Some(|o| o.request.stacks || o.request.first_order),
-            ),
-            ((|o| &o.whole[1], |o| &mut o.whole[1]), stacks),
-            ((|o| &o.whole[2], |o| &mut o.whole[2]), stacks),
-            ((|o| &o.frozen_active, |o| &mut o.frozen_active), stacks),
-            ((|o| &o.field[0], |o| &mut o.field[0]), stacks),
-            ((|o| &o.field[1], |o| &mut o.field[1]), stacks),
-            ((|o| &o.field[2], |o| &mut o.field[2]), stacks),
-            ((|o| &o.first_order[1], |o| &mut o.first_order[1]), first),
-        ];
-        let mut files = Vec::from([record]);
+        let mut files = Vec::from([record_file()]);
         files.extend(
-            names
+            named_shapes(config, dims)
                 .into_iter()
-                .zip(arrays)
+                .zip(host_arrays())
                 .map(|((name, shape), (a, kept))| {
                     let file = File::host(name, shape, true, a);
                     match kept {
@@ -237,4 +124,132 @@ impl Entry for HessianResponseStep {
             kept::line(shared, out.inner_outer)
         )])
     }
+}
+
+/// The step's `Output`, as the list's accessors name it.
+type O = HessianResponseOutput;
+
+/// Whether a plan keeps a file, by its `Output`; `None` for one of every plan.
+type Kept = Option<fn(&O) -> bool>;
+
+/// `hessian_response.json`: the record a write makes of the `Output` and a
+/// load reads back into it.
+fn record_file() -> File<O> {
+    File::<O>::record(
+        RECORD,
+        |out, _| {
+            let mut record = json!({
+                "sweeps": out.sweeps,
+                "passes": out.passes,
+                "dipole_response": out.moment_response(1),
+                "dipole_residuals": out.moment_residuals(1),
+                "polarizability": out.polarizability(),
+            });
+            for (order, name) in (2..=out.highest).zip(&MOMENTS[1..]) {
+                record[format!("{name}_response")] = json!(out.moment_response(order));
+                record[format!("{name}_residuals")] = json!(out.moment_residuals(order));
+            }
+            record
+        },
+        |out, shared, record| {
+            let record: Record = read_back::<HessianResponseStep, _>(RECORD, record)?;
+            record.check(out.highest, shared.dims.n_atom)?;
+            (out.sweeps, out.passes) = (record.sweeps, record.passes);
+            let x = out.coordinates();
+            for order in 1..=out.highest {
+                let (response, residuals) = record.order(order);
+                let (start, end) = (columns(order - 1), columns(order));
+                out.moment_response[x * start..x * end].copy_from_slice(response);
+                out.residuals[x + start..x + end].copy_from_slice(residuals);
+            }
+            out.polarizability = record.polarizability;
+            Ok(())
+        },
+    )
+}
+
+/// The arrays' files in the list's order, each its name and its shape in C
+/// order.
+fn named_shapes(config: &Config, dims: &Dims) -> [(&'static str, Vec<usize>); 15] {
+    let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
+    let (v, nf) = (
+        n.saturating_sub(o),
+        config.options::<crate::Mp2Step>().frozen(dims),
+    );
+    [
+        ("orbital_response.npy", Vec::from([x, o, v])),
+        ("cphf_residuals.npy", Vec::from([x])),
+        ("overlap_derivative_mo.npy", Vec::from([x, o, n])),
+        ("fock_derivative_mo.npy", Vec::from([x, o, n])),
+        ("overlap_density_two_electron_mo.npy", Vec::from([x, o, n])),
+        ("cphf_right_hand_side.npy", Vec::from([x, o, v])),
+        ("cphf_stationary_right_hand_side.npy", Vec::from([x, o, v])),
+        ("overlap_derivative_whole_mo.npy", Vec::from([x, n, n])),
+        ("fock_derivative_whole_mo.npy", Vec::from([x, n, n])),
+        (
+            "first_order_two_electron_whole_mo.npy",
+            Vec::from([x, n, n]),
+        ),
+        (
+            "frozen_active_orbital_response.npy",
+            Vec::from([x, o.saturating_sub(nf), nf]),
+        ),
+        ("field_orbital_response.npy", Vec::from([DIPOLE, n, n])),
+        ("dipole_whole_mo.npy", Vec::from([DIPOLE, n, n])),
+        ("field_two_electron_whole_mo.npy", Vec::from([DIPOLE, n, n])),
+        ("first_order_fock_whole_mo.npy", Vec::from([x, n, n])),
+    ]
+}
+
+/// The arrays' homes in the `Output`, in [`named_shapes`]' order, each with
+/// the request that keeps its file, or none for one of every plan.
+fn host_arrays() -> [(HostArray<O>, Kept); 15] {
+    // Held always, the seven; S^x whole, the stacks' or the first-order
+    // pair's; the six more of the stacks; and `F^[x]`.
+    let stacks: Kept = Some(|o| o.request.stacks);
+    let first: Kept = Some(|o| o.request.first_order);
+    [
+        ((|o| &o.u, |o| &mut o.u), None),
+        (
+            (
+                |o| &o.residuals[..o.coordinates()],
+                |o| {
+                    let x = o.coordinates();
+                    &mut o.residuals[..x]
+                },
+            ),
+            None,
+        ),
+        ((|o| &o.s_po, |o| &mut o.s_po), None),
+        ((|o| &o.f_po, |o| &mut o.f_po), None),
+        ((|o| &o.g_po, |o| &mut o.g_po), None),
+        ((|o| &o.b, |o| &mut o.b), None),
+        ((|o| &o.stationary, |o| &mut o.stationary), None),
+        (
+            (
+                |o| {
+                    if o.request.stacks {
+                        &o.whole[0]
+                    } else {
+                        &o.first_order[0]
+                    }
+                },
+                |o| {
+                    if o.request.stacks {
+                        &mut o.whole[0]
+                    } else {
+                        &mut o.first_order[0]
+                    }
+                },
+            ),
+            Some(|o| o.request.stacks || o.request.first_order),
+        ),
+        ((|o| &o.whole[1], |o| &mut o.whole[1]), stacks),
+        ((|o| &o.whole[2], |o| &mut o.whole[2]), stacks),
+        ((|o| &o.frozen_active, |o| &mut o.frozen_active), stacks),
+        ((|o| &o.field[0], |o| &mut o.field[0]), stacks),
+        ((|o| &o.field[1], |o| &mut o.field[1]), stacks),
+        ((|o| &o.field[2], |o| &mut o.field[2]), stacks),
+        ((|o| &o.first_order[1], |o| &mut o.first_order[1]), first),
+    ]
 }

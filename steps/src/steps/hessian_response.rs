@@ -194,7 +194,7 @@ impl Step<MainBus> for HessianResponseStep {
         let store = store_len(shared, (o, n - o))?;
         let block = block(shared, &request, atoms);
         let gpus = budget.gpus();
-        let (spans, kept) = kept::plan(shared, spans(shared, &request, (atoms, block)), gpus)?;
+        let (spans, kept) = kept::plan(shared, spans(shared, &request, atoms, block), gpus)?;
         kept::declare(budget, kept.as_ref());
         budget.scratch(GPU0, Kind::Device, spans.device_bytes());
         budget.scratch(GPU0, Kind::Pinned, spans.pinned_bytes());
@@ -218,7 +218,7 @@ impl Step<MainBus> for HessianResponseStep {
             weights: budget.heap(2 * k * k),
             atoms,
             block,
-            batch: batch_line(shared, &request, (atoms, block)),
+            batch: batch_line(shared, &request, atoms, block),
             store: budget.heap(store),
             whole: std::array::from_fn(|_| budget.heap(whole)),
             frozen_active: budget.heap(nf * o.saturating_sub(nf) * x),
@@ -270,8 +270,8 @@ impl Step<MainBus> for HessianResponseStep {
         let mo = view.read_optional(MoStoreStep);
         let mo = mo.as_ref().map(|mo| (mo.oo(), mo.vo(), mo.vv()));
         let gpus = streams.gpus().len();
-        let request = (out.atoms, out.block);
-        let (spans, kept) = kept::plan(shared, spans(shared, &out.request, request), gpus)?;
+        let spans = spans(shared, &out.request, out.atoms, out.block);
+        let (spans, kept) = kept::plan(shared, spans, gpus)?;
         let s = view.read(OverlapStep);
         let scratches = (scratch, kept, gpus);
         let inner = kept::build(held, shared, scratches, (&scf, s.s()), manager, mo)?;
