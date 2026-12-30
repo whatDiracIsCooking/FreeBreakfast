@@ -280,7 +280,7 @@ mod turn;
 pub use cphf::{Columns, Cphf, Dims, Fit, Operators, Orbitals, Product, Stop, System};
 pub use cubic::density::energy_weighted_density;
 pub use diis::{DIIS_HISTORY_MAX, EDIIS_HISTORY_MAX};
-pub use driver::{Loop, Outcome, Start};
+pub use driver::{Loop, Outcome, Results, Start};
 use fb_core::error_handling::Result;
 use fb_core_gpu::device::{LEFT, OP_N, OP_T, RIGHT, blas_extent};
 use fb_orbital_opt::follow::Follow;

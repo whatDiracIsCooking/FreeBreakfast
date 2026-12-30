@@ -80,7 +80,7 @@ orbital_opt/gpu code 0 1 0 13
 orbital_opt/gpu tests 1 0 0 0
 recipes/gpu code 0 12 0 44
 recipes/gpu tests 5 1 0 11
-scf/gpu code 0 1 0 30
+scf/gpu code 0 0 0 30
 scf/gpu tests 2 0 0 7
 stamps tests 1 0 0 0
 steps code 14 6 16 292
