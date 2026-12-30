@@ -32,15 +32,15 @@ impl EriManager {
     /// ends with [`Self::fit`]'s resident scratch: what the caller's
     /// `mem_budget` declares on every GPU of the run, and hands
     /// [`Self::fit`] a [`ResidentScratch`] of, at the same `past`, the
-    /// `(device, pinned)` bytes at the start of the region that are
-    /// another tenant's, `(0, 0)` with none. It holds the weight's sum,
-    /// `n_aux²`, and its host end; the column chunks are tenants of the ERI
-    /// buffer. The first fit carves them and every later one reuses them,
-    /// so a step fits as often as it likes; what it calls beside the fit
-    /// carves past these bytes ([`Self::three_center_scratch`]).
+    /// bytes at the start of the region that are another tenant's,
+    /// [`Past::NONE`] with none. It holds the weight's sum, `n_aux²`, and
+    /// its host end; the column chunks are tenants of the ERI buffer. The
+    /// first fit carves them and every later one reuses them, so a step
+    /// fits as often as it likes; what it calls beside the fit carves past
+    /// these bytes ([`Self::three_center_scratch`]).
     #[must_use]
-    pub fn fit_scratch(dims: &EriDims, past: (usize, usize)) -> (usize, usize) {
-        let s = fit_scratch(dims.n_aux, past.into());
+    pub fn fit_scratch(dims: &EriDims, past: Past) -> (usize, usize) {
+        let s = fit_scratch(dims.n_aux, past);
         (s.device.bytes(), s.pinned.bytes())
     }
 

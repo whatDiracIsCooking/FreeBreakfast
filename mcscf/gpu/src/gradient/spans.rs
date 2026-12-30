@@ -123,7 +123,7 @@ impl Spans {
             dims,
             n_atom,
             PAIRS,
-            EriManager::fit_scratch(dims, (0, 0)),
+            EriManager::fit_scratch(dims, Past::NONE).into(),
         );
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(manager.0);
@@ -166,13 +166,13 @@ impl Spans {
     ) -> Self {
         let (n, q) = (dims.n_ao, dims.n_aux);
         let (m, a, o, k) = (n_mo, n_act, n_core + n_act, k.max(1));
-        let fit = EriManager::fit_scratch(dims, (0, 0));
-        let pass = EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS, fit);
+        let fit = EriManager::fit_scratch(dims, Past::NONE);
+        let pass = EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS, fit.into());
         let (run, manager) = match k {
             1 => (pass, pass),
             _ => (
                 pass,
-                EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS * k, pass),
+                EriManager::three_center_scratch(dims, n_atom, LAGRANGIAN_PAIRS * k, pass.into()),
             ),
         };
         let (mut device, mut pinned) = (Layout::new(), Layout::new());

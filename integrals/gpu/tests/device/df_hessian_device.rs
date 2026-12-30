@@ -1603,7 +1603,7 @@ impl<const WHICH: usize> Step<Run> for StoreProbe<WHICH> {
             1
         };
         let (device, pinned) = if WHICH == THREE_CENTER {
-            EriManager::three_center_scratch(&s.dims, n_atom, pairs, (0, 0))
+            EriManager::three_center_scratch(&s.dims, n_atom, pairs, Past::NONE)
         } else {
             EriManager::hessian_scratch(&s.dims, n_atom, pairs, (0, 0))
         };

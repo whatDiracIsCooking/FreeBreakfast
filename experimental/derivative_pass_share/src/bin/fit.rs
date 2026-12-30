@@ -314,7 +314,7 @@ impl Step<Run> for FitS {
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<FitOut> {
         let (q, n) = (s.dims.n_aux, s.dims.n_ao);
         let len = q * n * n;
-        let (device_bytes, pinned_bytes) = EriManager::fit_scratch(&s.dims, (0, 0));
+        let (device_bytes, pinned_bytes) = EriManager::fit_scratch(&s.dims, Past::NONE);
         budget.scratch(0, Kind::Device, device_bytes);
         budget.scratch(0, Kind::Pinned, pinned_bytes);
         lock_eri_and_every_gpu(budget);

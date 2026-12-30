@@ -1084,7 +1084,7 @@ impl Step<Run> for PiecesS {
         let plain = hessian.gpu0();
         let rotated = EriManager::cubic_scratch(d, n_atom, PAIRS, plain);
         let fit = EriManager::cubic_scratch(d, n_atom, ROTATED_PAIRS, rotated);
-        let run = EriManager::fit_scratch(d, fit);
+        let run = EriManager::fit_scratch(d, fit.into());
         let records = EriManager::hessian_scratch(d, n_atom, PAIRS, run);
         let own = EriManager::transform_derivative_scratch(d, records);
         let (mut device, mut pinned) = (Layout::new(), Layout::new());

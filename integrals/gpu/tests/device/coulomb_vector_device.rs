@@ -971,7 +971,7 @@ impl Step<Run> for FitStep {
     }
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<StoreOutput> {
-        declare(budget, EriManager::fit_scratch(&s.dims, (0, 0)));
+        declare(budget, EriManager::fit_scratch(&s.dims, Past::NONE));
         lock_eri_and_every_gpu(budget);
         Ok(StoreOutput::new(s, budget))
     }
@@ -1035,7 +1035,7 @@ impl Step<Run> for ThreeCenterStep {
         let n_atom = s.basis.natoms() as usize;
         declare(
             budget,
-            EriManager::three_center_scratch(&s.dims, n_atom, 2, (0, 0)),
+            EriManager::three_center_scratch(&s.dims, n_atom, 2, Past::NONE),
         );
         lock_eri_and_every_gpu(budget);
         Ok(StoreOutput::new(s, budget))
@@ -1100,10 +1100,10 @@ impl Step<Run> for BothStep {
 
     fn mem_budget(s: &Shared, budget: &Budget<'_>) -> Result<StoreOutput> {
         let n_atom = s.basis.natoms() as usize;
-        let fit = EriManager::fit_scratch(&s.dims, (0, 0));
+        let fit = EriManager::fit_scratch(&s.dims, Past::NONE);
         declare(
             budget,
-            EriManager::three_center_scratch(&s.dims, n_atom, 2, fit),
+            EriManager::three_center_scratch(&s.dims, n_atom, 2, fit.into()),
         );
         lock_eri_and_every_gpu(budget);
         Ok(StoreOutput::new(s, budget))
@@ -1118,7 +1118,7 @@ impl Step<Run> for BothStep {
     ) -> Status {
         let s = view.shared();
         let manager = &view.read(EriS).manager;
-        let past = EriManager::fit_scratch(&s.dims, (0, 0));
+        let past = EriManager::fit_scratch(&s.dims, Past::NONE);
         let (mut fit, mut pass) = (
             ResidentScratch::new(scratch, Past::NONE),
             ResidentScratch::new(scratch, past.into()),

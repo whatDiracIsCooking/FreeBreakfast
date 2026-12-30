@@ -141,7 +141,7 @@ impl Resident {
         let cubic = EriManager::cubic_scratch(dims, n_atom, PAIRS, start);
         let (rotated, fit) = if average {
             let rotated = EriManager::cubic_scratch(dims, n_atom, ROTATED_PAIRS, cubic);
-            (rotated, EriManager::fit_scratch(dims, rotated))
+            (rotated, EriManager::fit_scratch(dims, rotated.into()))
         } else {
             (cubic, cubic)
         };

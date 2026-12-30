@@ -326,7 +326,7 @@ impl Step<Run> for PassS {
         let (n2, len) = (n * n, q * n * n);
         let n_atom = s.basis.natoms() as usize;
         let (device_bytes, pinned_bytes) =
-            EriManager::three_center_scratch(&s.dims, n_atom, STORES * PAIRS, (0, 0));
+            EriManager::three_center_scratch(&s.dims, n_atom, STORES * PAIRS, Past::NONE);
         budget.scratch(0, Kind::Device, device_bytes);
         budget.scratch(0, Kind::Pinned, pinned_bytes);
         lock_eri_and_every_gpu(budget);

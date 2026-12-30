@@ -23,7 +23,7 @@ use super::{
     Carved, CoulombPair, MAX_DENSITIES, ResidentScratch, RunDensity, SplitSlab, Store,
     ThreeCenterInto,
 };
-use crate::df_eri::layout::share;
+use crate::df_eri::layout::{Past, share};
 use crate::df_eri::manager::GpuState;
 use crate::df_eri::{EriDims, EriManager, GPU0};
 
@@ -33,9 +33,9 @@ impl EriManager {
     /// of `n_atom` atoms and `pairs` Coulomb pairs: what the caller's
     /// `mem_budget` declares on every GPU of the run, and hands
     /// [`Self::three_center`] a [`ResidentScratch`] of at the same `past`,
-    /// which the first pass carves and every later one reuses. `past` is the `(device,
-    /// pinned)` bytes at the start of the step's region of each kind that
-    /// are another tenant's, `(0, 0)` for a step that calls nothing else:
+    /// which the first pass carves and every later one reuses. `past` is the
+    /// bytes at the start of the step's region of each kind that are
+    /// another tenant's, [`Past::NONE`] for a step that calls nothing else:
     /// the pass's scratch starts at the 64-byte boundary past them, and
     /// the bytes given are the whole region's, `past` included. It holds
     /// the bra and aux records (the build's scratch, formed again), each
@@ -49,7 +49,7 @@ impl EriManager {
     /// same `past`; either call made again reuses its own:
     ///
     /// ```
-    /// use fb_integrals::df_eri::{EriDims, EriManager};
+    /// use fb_integrals::df_eri::{EriDims, EriManager, Past};
     ///
     /// let molecule = fb_io::xyz::parse_xyz("1\n\nO 0 0 0\n", 0, 1).unwrap();
     /// let place = |stamp: fb_basis::BasisStamp| {
@@ -58,10 +58,10 @@ impl EriManager {
     /// let basis = place(fb_io::basis::resolve_basis("cc-pvdz").unwrap());
     /// let aux = place(fb_io::basis::resolve_aux_basis("cc-pvdz-jkfit").unwrap());
     /// let dims = EriDims::count(&basis, Some(&aux));
-    /// let fit = EriManager::fit_scratch(&dims, (0, 0));
-    /// let alone = EriManager::three_center_scratch(&dims, 1, 2, (0, 0));
+    /// let fit = EriManager::fit_scratch(&dims, Past::NONE);
+    /// let alone = EriManager::three_center_scratch(&dims, 1, 2, Past::NONE);
     /// // What the step declares: the fit's bytes, then the pass's.
-    /// let both = EriManager::three_center_scratch(&dims, 1, 2, fit);
+    /// let both = EriManager::three_center_scratch(&dims, 1, 2, fit.into());
     /// assert!(both.0 >= fit.0 + alone.0 && both.0 < fit.0 + alone.0 + 64);
     /// assert!(both.1 >= fit.1 + alone.1 && both.1 < fit.1 + alone.1 + 64);
     /// ```
@@ -70,9 +70,9 @@ impl EriManager {
         dims: &EriDims,
         n_atom: usize,
         pairs: usize,
-        past: (usize, usize),
+        past: Past,
     ) -> (usize, usize) {
-        let s = store_scratch(dims, n_atom, pairs, past.into());
+        let s = store_scratch(dims, n_atom, pairs, past);
         (s.base.device.bytes(), s.base.pinned.bytes())
     }
 

@@ -196,7 +196,7 @@ impl DfGradient {
             dims,
             n_atom,
             2,
-            EriManager::fit_scratch(dims, (0, 0)),
+            EriManager::fit_scratch(dims, Past::NONE).into(),
         );
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let _: Span<u8> = device.span(manager.0);
@@ -400,7 +400,7 @@ impl DfGradient {
             dims,
             Bases::new(basis, aux),
             held,
-            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(dims, (0, 0)).into()),
+            &mut ResidentScratch::new(scratch, EriManager::fit_scratch(dims, Past::NONE).into()),
             RunDensity {
                 coulomb: &pairs,
                 store: Store::new(&store[..len], c_occ, c_full, -1.0),
