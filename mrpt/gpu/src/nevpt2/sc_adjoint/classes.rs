@@ -14,7 +14,7 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut};
 
-use super::back::{Back, Seeded};
+use super::back::{Back, Seeded, Walked};
 use super::bars::EnergyBars;
 use super::einsum_bars::term_adjoint_scratch;
 use super::finish::{OWN, Report, Seed};
@@ -312,20 +312,20 @@ pub(in crate::nevpt2) fn reverse_into<H: HostSliceMut<f64> + DerefMut<Target = [
         std::slice::from_mut(bars),
         std::slice::from_mut(&mut lambda),
     );
-    let mut got = run(
+    let back = Back {
         gpu,
-        class,
         counts,
         blocks,
-        (inputs, amplitudes, Default::default()),
-        batch,
-        &[seed],
-        bars,
-        lambda,
+        inputs,
         host,
-        scratch,
-    )?;
-    Ok(got.swap_remove(0).0)
+    };
+    let seeded = Seeded {
+        seeds: &[seed],
+        amplitudes,
+        read: Default::default(),
+    };
+    let mut got = run(back, class, batch, seeded, bars, lambda, scratch)?;
+    Ok(got.swap_remove(0).energy)
 }
 
 /// [`reverse`] over `seeds`, one walk: each seed's bars added onto its own
@@ -364,11 +364,20 @@ where
             "nevpt2 {class:?} reverse: fixed multipliers are one seed's, `fixed`'s"
         )));
     }
-    let entry = (inputs, &mut [][..], Default::default());
-    let got = run(
-        gpu, class, counts, blocks, entry, batch, seeds, bars, lambdas, host, scratch,
-    )?;
-    Ok(got.into_iter().map(|(energy, _)| energy).collect())
+    let back = Back {
+        gpu,
+        counts,
+        blocks,
+        inputs,
+        host,
+    };
+    let seeded = Seeded {
+        seeds,
+        amplitudes: &mut [],
+        read: Default::default(),
+    };
+    let got = run(back, class, batch, seeded, bars, lambdas, scratch)?;
+    Ok(got.into_iter().map(|w| w.energy).collect())
 }
 
 /// [`reverse`] of any class but Sijrs at the fixed multipliers `seed`
@@ -460,20 +469,20 @@ pub(in crate::nevpt2) fn fixed_into<H: HostSliceMut<f64> + DerefMut<Target = [f6
         std::slice::from_mut(bars),
         std::slice::from_mut(&mut lambda),
     );
-    let mut got = run(
+    let back = Back {
         gpu,
-        class,
         counts,
         blocks,
-        (inputs, &mut [], read),
-        batch,
-        &[seed],
-        bars,
-        lambda,
+        inputs,
         host,
-        scratch,
-    )?;
-    Ok(got.swap_remove(0).1)
+    };
+    let seeded = Seeded {
+        seeds: &[seed],
+        amplitudes: &mut [],
+        read,
+    };
+    let mut got = run(back, class, batch, seeded, bars, lambda, scratch)?;
+    Ok(got.swap_remove(0).eta)
 }
 
 /// The tangent of the bars [`class_energy_adjoint`] gives for Sijrs at
@@ -564,39 +573,29 @@ fn along_plan(counts: &Counts, width: usize) -> Result<Plan> {
     Ok(plan)
 }
 
-/// [`reverse_seeds`]'s body, the walk's amplitudes written into
-/// `amplitudes` (a transition entry's packed norms) and what the first
-/// seed's finish read into `read` (a [`Seed::Fixed`]'s alone: each
-/// perturber's N, H and Δ), each the class's [`perturbers`] long or empty
+/// [`reverse_seeds`]'s body over `back`'s state, the walk's amplitudes
+/// written into `seeded`'s `amplitudes` (a transition entry's packed
+/// norms) and what the first seed's finish read into its `read` (a
+/// [`Seed::Fixed`]'s alone: each perturber's N, H and Δ), each the class's [`perturbers`] long or empty
 /// and then not written, and each seed's one-function ⟨X, Y⟩ and ⟨Y, Y⟩
 /// (a fixed seed's alone). Its errors are [`reverse_seeds`]', and
 /// `InvalidConfig` for `amplitudes` or a row of `read` neither.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "class_energy_adjoint's and the seeds"
-)]
-#[expect(
-    clippy::type_complexity,
-    reason = "each seed's energy beside its one-function reads"
-)]
 #[track_caller]
-pub(super) fn run<H, L>(
-    gpu: &GpuResources,
+pub(super) fn run<B, H, L>(
+    mut back: Back<'_, '_, B, H>,
     class: Class,
-    counts: &Counts,
-    blocks: &impl BlockSource,
-    (inputs, amplitudes, read): (&EnergyInputs<'_>, &mut [f64], [&mut [f64]; 3]),
     batch: Batch,
-    seeds: &[Seed<'_>],
+    seeded: Seeded<'_, '_, '_>,
     bars: &mut [EnergyBars<'_>],
     lambdas: &mut [L],
-    host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<Vec<(ClassEnergy, Option<(f64, f64)>)>>
+) -> Result<Vec<Walked>>
 where
+    B: BlockSource,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     L: LambdaTarget,
 {
+    let (counts, seeds) = (back.counts, seeded.seeds);
     let k = seeds.len();
     let kind = |s: &Seed<'_>| match s {
         Seed::Own { .. } => 0,
@@ -614,10 +613,10 @@ where
     }
     let count = perturbers(class, counts);
     let rows = [
-        ("amplitudes", &*amplitudes),
-        ("N", &*read[0]),
-        ("H", &*read[1]),
-        ("Δ", &*read[2]),
+        ("amplitudes", &*seeded.amplitudes),
+        ("N", &*seeded.read[0]),
+        ("H", &*seeded.read[1]),
+        ("Δ", &*seeded.read[2]),
     ];
     if let Some((what, got)) = rows.iter().find(|(_, r)| !r.is_empty() && r.len() != count) {
         return Err(Error::config(format!(
@@ -625,13 +624,17 @@ where
             got.len()
         )));
     }
-    let none = || -> Vec<(ClassEnergy, Option<(f64, f64)>)> {
-        (0..k).map(|_| (ClassEnergy::none(), None)).collect()
+    let none = || -> Vec<Walked> {
+        let each = |_| Walked {
+            energy: ClassEnergy::none(),
+            eta: None,
+        };
+        (0..k).map(each).collect()
     };
     if k == 0 || !walked(class, counts) {
         return Ok(none());
     }
-    let host_len = host.as_ref().map_or(0, HostSlice::len);
+    let host_len = back.host.as_ref().map_or(0, HostSlice::len);
     let width = match batch {
         Batch::Width(w) => w,
         Batch::Budget => fit(class, counts, (scratch.len(), host_len), |w| {
@@ -649,13 +652,6 @@ where
             plan.pinned
         )));
     }
-    let mut back = Back {
-        gpu,
-        counts,
-        blocks,
-        inputs,
-        host,
-    };
     match (class, seeds[0]) {
         (Class::Sijrs, Seed::Own { .. }) => {
             let weights: Vec<f64> = seeds
@@ -666,20 +662,16 @@ where
                 })
                 .collect();
             let e = back.sijrs(plan.step, &weights, None, bars, lambdas, scratch)?;
-            Ok((0..k).map(|_| (e.clone(), None)).collect())
+            let each = |_| Walked {
+                energy: e.clone(),
+                eta: None,
+            };
+            Ok((0..k).map(each).collect())
         }
         // Sijrs reads no RDM: a transition's is ⟨I|J⟩ = 0 times its energy.
         // Its fixed multipliers are `fixed`'s refusal.
         (Class::Sijrs, _) => Ok(none()),
-        _ => {
-            let seeded = Seeded {
-                seeds,
-                amplitudes,
-                read,
-            };
-            let walked = back.class(class, plan.step, seeded, bars, lambdas, scratch)?;
-            Ok(walked.into_iter().map(|w| (w.energy, w.eta)).collect())
-        }
+        _ => back.class(class, plan.step, seeded, bars, lambdas, scratch),
     }
 }
 
