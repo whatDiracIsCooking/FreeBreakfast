@@ -36,9 +36,10 @@ push: what `git push` runs, by pre-commit's pre-push stage: tier 4 alone.
   library (each changed file's crate and its reverse dependents, from
   `cargo metadata`; a lint-config change affects them all), in
   target/<backend>: their test binaries built (`cargo test --no-run`),
-  then under that card's lock every test, one test thread. Their clippy
+  then every case that is not ignored, with no card held, then under that
+  card's lock the device cases, one test thread. Their clippy
   and rustdoc are CI's (cargo-lint and link-free, below). A device case is
-  `#[ignore = "tier 4: needs a GPU"]`: it runs (--include-ignored) only when
+  `#[ignore = "tier 4: needs a GPU"]`: it runs (--ignored) only when
   wwr sees a device; a case that needs a second one is `#[ignore = "tier 5:
   needs two GPUs"]` on a `tier5_` function, and runs only when wwr sees
   two. Every case that did not run is printed in one list with its reason.

@@ -323,8 +323,9 @@ it, over the whole tree, so a `--no-verify` commit is still caught.
   runs nothing. Tier 4:
   the CMake project built for the gate's card, the test binaries of the
   affected crates that link the library (each changed crate and its
-  reverse dependents), and under the card's lock every test of those
-  crates. A device case is `#[ignore = "tier 4: needs a GPU"]`: it runs
+  reverse dependents), and every test of those crates: the cases that
+  need no device with no card held, then the device cases under the
+  card's lock. A device case is `#[ignore = "tier 4: needs a GPU"]`: it runs
   only when wwr sees a device, and the gate prints every case that did
   not run, with its reason (`docs/testing.md` "Selecting GPU tiers in
   cargo"). It selects over the pushed head's commits not on `origin/main`

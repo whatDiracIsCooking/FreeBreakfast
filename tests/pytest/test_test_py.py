@@ -1296,7 +1296,7 @@ def test_tier4_without_a_device_lists_every_device_case_as_skipped(
     build = "test --locked -j 4 --target-dir target/hip --no-run -p fb-core-wwr"
     assert calls.index(build) < calls.index(test)
     assert "tier 4 build: ok" in out
-    assert re.search(r"tier 4: ok \(0s run, \d+s host run, \d+s build\)", out)
+    assert re.search(r"tier 4: ok \(0s run, \d+s build\)", out)
     assert "tier 4: 1 passed, 0 failed, 2 ignored" in out
     assert "tier 4 skipped 2 case(s) (no device visible: why):" in out
     assert (

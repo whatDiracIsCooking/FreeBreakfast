@@ -407,8 +407,9 @@ below); the rest of the row is the finished shape. Rules that go with the
 table:
 
 - **The push gate keeps the C++ rule: five minutes, 300 s, of tier 4's
-  test run on an idle card.** The budget is the run's alone: the test
-  binaries are built before the card is taken, and the build's seconds
+  test run on an idle card.** The budget is the device run's alone: the test
+  binaries are built and the host run made before the card is taken
+  ("Running on a card: the process model"), and the build's seconds
   are printed beside the run's, `tier 4: ok (Ns run, Ms build)`, since a
   push that touches `core/` relinks every binary and a box shared with
   another agent's compile slows it, neither of which is the tests'. A run
@@ -633,19 +634,23 @@ does too. Their clippy and rustdoc are CI's (`cargo-lint` and `link-free`,
 above and below), so tier 4 is their tests alone. First the test
 binaries, `cargo test --no-run` with the run's own flags, before the
 card: it prints `tier 4 build: ok (Ns)`, or `tier 4 build: FAILED` with
-the compiler's tail, and a failure runs no test. Then, holding that
-card, `cargo test` over the same crates, one test thread. A device case is
-declared on the case, `#[ignore = "tier 4: needs a GPU"]`, so a plain
-`cargo test` lists it as ignored with that reason. The gate asks wwr
+the compiler's tail, and a failure runs no test. Then two runs over the
+same crates. A device case is
+declared on the case, `#[ignore = "tier 4: needs a GPU"]`, so the host
+run, a plain `cargo test` with no card held, lists it as ignored with that
+reason and prints `tier 4 host run, no card held: ok`. The gate then takes
+the card, asks wwr
 (`wwr_get_device_count`, in a child, under the lock) whether it sees a
-device, passes `--include-ignored` only if it does; a case that needs a
+device, and only if it does makes the device run, `--ignored` on one test
+thread, naming each `host-only` binary it ran no case of; a case that needs a
 second device, `#[ignore = "tier 5: needs two GPUs"]` on a `tier5_` function,
 runs only if it sees two, and with one is skipped by that name
 (`--skip tier5_`) and listed by a second, build-free `--list` call. After the
 counts it prints one list, `tier 4 skipped N case(s) (<why>)`, every case
 that did not run with its binary and reason, or `tier 4 skipped: none`. No
-device visible is a skip, exit 0; a failing case fails the gate. A pass
-ends `tier 4: ok (Ns run, Ms build)`, the run's seconds the budget's
+device visible is a skip, exit 0; a failing case of either run fails the
+gate. A pass
+ends `tier 4: ok (Ns run, Ms build)`, the device run's seconds the budget's
 ("What runs when"); with the slow cases skipped (every gate and `pr`, not
 the nightly), a run past `TIER4_BUDGET`, 300 s, adds `WARNING tier 4: the
 test run took Ns, past the push gate's 300 s budget` and the five slowest
@@ -1546,7 +1551,7 @@ also has no `peak_rss` or `peak_device` and no cargo case's time):
 | `gpu` | `name`, `driver` (version), `vram_mib`; `null` where the vendor tool cannot say |
 | `toolchain` | `clang`, `cmake`, and `nvcc` or `hipcc`: versions, the compilers' read from `build-<backend>`'s own configure |
 | `build` | tier 4's build: `mode` (`clean` when cargo reported no unit fresh, else `incremental`; a push's is incremental, and so is the nightly's, whose checkout keeps its build directories warm), `wrapper` (the `RUSTC_WRAPPER` the crates compiled through, `sccache`, or `null` for none: a cached compile's seconds are not an uncached one's), `cmake_seconds` (the CMake project's build), `cargo_seconds` (`cargo test --no-run`), `compiled` and `fresh` (packages, from cargo's compiler-artifact messages), `crates` (each compiled crate's seconds, the sum of its units' durations in `--timings`' report; `{}` when nothing compiled, `null` when the report could not be read); `null` where tier 4 did not build. Schema 2's is `null`; the C++ tree's records carried its build here: `mode`, `launcher`, `jobs`, `seconds`, and a clean build's per-file `files` |
-| `tier4` | tier 4's test run: `crates` (the crates it ran), `path` (the first path that selected them, as the gate's line names it; `null` for every crate's, the nightly's), `seconds` (the test run's, under the card lock, the budget's clock), `binaries` (each test binary that printed libtest's result line: `binary` as `cases` names it, `package`, a doc-test's its crate, `cases` it ran, passed or failed, and `seconds`, libtest's `finished in`), `skipped` (every case that did not run, `<binary>: <case> -- <reason>` as the gate printed it), `cached` (each crate the push gate's store answered instead of a run, "Gates": `crate`, and the `commit`, `date`, `passed` and `ignored` of the stored pass; empty when the store answered none, and always the nightly's); `null` where tier 4's tests did not run and the store answered no crate |
+| `tier4` | tier 4's test run: `crates` (the crates it ran), `path` (the first path that selected them, as the gate's line names it; `null` for every crate's, the nightly's), `seconds` (the device run's, under the card lock, the budget's clock), `binaries` (each test binary that printed libtest's result line: `binary` as `cases` names it, `package`, a doc-test's its crate, `cases` it ran, passed or failed, and `seconds`, libtest's `finished in`), `skipped` (every case that did not run, `<binary>: <case> -- <reason>` as the gate printed it), `cached` (each crate the push gate's store answered instead of a run, "Gates": `crate`, and the `commit`, `date`, `passed` and `ignored` of the stored pass; empty when the store answered none, and always the nightly's); `null` where tier 4's tests did not run and the store answered no crate |
 | `cases` | per test case (a push record's is empty): `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`, or the nightly's other-backend compile's `devtools/cross-backend-check.sh`, named `devtools/cross-backend-check.sh::<backend>`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time; a pytest case's is its own, less `wait`), `wait` (on a pytest case that ran a generator rerun alone: the seconds its reruns queued for their lock, "The generator reruns"). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
 | `peak_rss` | the largest peak resident set of any cargo test process, with what it spawned and reaped: `mib`, and `binary`, the test binary (its executable's name less cargo's hash, or `doc-tests`); `null` when the runner measured none |
 | `peak_device` | per card of the backend, by vendor index: `index`, `name`, `peak_mib` (the most memory in use on the card in any sample while tier 4's tests ran), `total_mib`; `null` when no sample read a card |
@@ -1622,8 +1627,17 @@ share the card, and the C++ tree measured what sharing costs. The CASSCF case
 takes 2.3 s alone and 158 s beside the exchange suite, and two runs on one
 card OOMed it. So:
 
-- **Each crate's tier 4 is one test binary, run with one test thread.** The
+- **A crate's device cases are one test binary's, run with one test
+  thread.** The
   cases run serially, in one process, on one card that the run holds whole.
+  The card is held for them alone: a case that is not ignored needs no
+  device ("Selecting GPU tiers in cargo"), so the gates run those first,
+  the host run, on libtest's threads with no card held, then the device
+  run, `--ignored`, under the lock. A binary with no device case, a
+  crate's `tests/host/` among them, so never holds the card, and no list
+  says which: the case's own `#[ignore]` does. The counts, the skip list,
+  the store's pass and the `tier4` status are the two runs' together, a
+  case counted once, and a failure in either fails the gate.
   That is the C++ gates' model since PR #499: one gtest process per GPU
   binary, because a process per case paid the device's context init on every
   case, and that was most of the batch's wall clock. So a by-hand run
@@ -1714,7 +1728,7 @@ reason, so no runner, feature or harness is needed to see it:
   ([`build.md`](build.md), "Build and test") for the backend of the
   card it holds, then, under that card's lock, asks wwr
   itself (`wwr_get_device_count`, in a child process) whether it sees a
-  device. Only then does it pass `--include-ignored`. Either way it prints
+  device. Only then does it run them, `--ignored`. Either way it prints
   one list of every case that did not run, each with its binary and
   reason, after the counts; with the card the list is `none`.
 - **A device case run with no device fails loudly.** Its first create
@@ -1730,7 +1744,7 @@ The tier 4 the gates run is every test, device cases included, of the
 crates the diff affects that link the library (a member whose default
 graph declares no `links` has no device case to run, and its tests ran in
 tier 3): each changed file's crate and its reverse dependents through any
-edge, read from `cargo metadata`, in debug and on one test thread. The
+edge, read from `cargo metadata`, in debug, the device cases on one test thread. The
 hand-written path rules of "Selection" below are in `devtools/test.py`:
 a module's `kernels/` affect the crate beside them that links them
 (`<module>/sys/`, or `<module>/gpu/` for `fb-recipes`, `fb-mp2`, `fb-cc`,
@@ -1749,7 +1763,7 @@ above).
 **Tier 5 needs a second device, and extends the same rule.** Its case
 says `#[ignore = "tier 5: needs two GPUs"]` on a function named
 `tier5_...`, and `fb-doc-check` holds the pair both ways. The probe's count
-decides it: with two devices or more, `--include-ignored` runs it beside
+decides it: with two devices or more, the device run runs it beside
 the device cases; with one, tier 4 adds `--skip tier5_`, and a second,
 build-free `cargo test -- --list --ignored tier5_` names the cases that
 filter left out, each listed in the skip list as `tier 5: needs two GPUs,
@@ -2178,7 +2192,7 @@ night** (#2615). The times are the nightly's: debug, the slow cases
 run, on the nightly's card, beside nothing else on it. A case it names
 moves behind `fast_tests` and joins this list, becomes its family's
 representative here, or gets faster. `#[ignore]` is
-not used for this: tier 4 passes `--include-ignored`, so it would run
+not used for this: tier 4's device run is `--ignored`, so it would run
 every slow case beside the device ones.
 
 **A test binary has a budget too: 150 s of its gate-set cases** (#3897;
@@ -2433,7 +2447,7 @@ its cargo half.
   --locked --no-fail-fast`, under `cargo llvm-cov show-env`'s environment in
   continuous mode (below), over the link-free crates, then over every crate
   that links on the card, under its lock, with one test thread and the
-  device cases included as tier 4 includes them. In debug, with
+  device cases included (`--include-ignored`, one run). In debug, with
   `FREE_BREAKFAST_FAST_TESTS` cleared whatever the caller's shell exported,
   so the slow cases run as the nightly's cargo half runs them, and a `slow
   cases run` line says so (#4451). The number is what the tree's tests
