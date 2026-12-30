@@ -10,8 +10,8 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T,
 use fb_recipes::einsum::{Block, permute};
 
 use super::{
-    BlockSource, Counts, ExtBlock, IDENTITY, LambdaTarget, Mo, MoBlocks, h2e_scratch, lambda_len,
-    tiles,
+    BlockSource, Counts, ExtBlock, IDENTITY, LambdaTarget, Mo, MoBlocks, Run, h2e_scratch,
+    lambda_len, tiles,
 };
 #[cfg(doc)]
 use super::{h2e, slab};
@@ -211,7 +211,15 @@ fn reverse(
         let tk = dispatch("n_z n_w", zr.len() * nw)?;
         let tz = dispatch("n_z", zr.len())?;
         let c_t = part(&c_bar, at, c_bar.len() - at);
-        blocks.operands(gpu, counts, (x, xr.clone()), (y, zr.clone()), |x_b, y_t| {
+        let x_run = Run {
+            block: x,
+            rows: xr.clone(),
+        };
+        let y_run = Run {
+            block: y,
+            rows: zr.clone(),
+        };
+        blocks.operands(gpu, counts, x_run, y_run, |x_b, y_t| {
             // X̄_b += C̄ Y: each (x, y) row of C̄ against Y's rows. A stride
             // between the target's rows is under its length, a slice's.
             lambda.open(gpu, counts, x, xr.clone())?;

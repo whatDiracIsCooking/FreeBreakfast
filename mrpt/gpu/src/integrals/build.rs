@@ -31,7 +31,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
-use super::{BlockSource, Counts, ExtBlock, IDENTITY, Mo, MoBlocks, from, tiles};
+use super::{BlockSource, Counts, ExtBlock, IDENTITY, Mo, MoBlocks, Run, from, tiles};
 #[cfg(doc)]
 use super::{HostBlock, Streamed};
 
@@ -354,7 +354,8 @@ fn build(
             let tm = dispatch("n_z n_w", zr.len() * nw)?;
             let tn = dispatch("n_b n_y", xr.len() * ny)?;
             let at = (xr.start - range.start) * ny * cols + zr.start * nw;
-            blocks.operands(gpu, counts, (x, xr), (y, zr), |x_b, y_t| {
+            let (x_run, y_run) = (Run { block: x, rows: xr }, Run { block: y, rows: zr });
+            blocks.operands(gpu, counts, x_run, y_run, |x_b, y_t| {
                 gpu.gemm(
                     OP_T,
                     OP_N,
