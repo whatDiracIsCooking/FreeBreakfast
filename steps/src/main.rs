@@ -45,11 +45,6 @@
 //! budget").
 
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    reason = "style milestone: casts not yet converted"
-)]
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -175,6 +170,6 @@ fn main() -> ExitCode {
     match status {
         Ok(()) => ExitCode::SUCCESS,
         // The codes are 1 to 8.
-        Err(error) => ExitCode::from(error.kind.exit_code() as u8),
+        Err(error) => ExitCode::from(u8::try_from(error.kind.exit_code()).unwrap_or(1)),
     }
 }

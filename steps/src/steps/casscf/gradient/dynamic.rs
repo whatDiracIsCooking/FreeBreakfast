@@ -11,7 +11,7 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{Layout, Lease, Span};
-use fb_core_gpu::device::{DeviceSlice, OP_N, Part, PartMut, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, OP_N, Part, PartMut, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_mcscf::dynamic_response;
@@ -310,9 +310,7 @@ impl Coupling {
         turn_read!(gpu.stream().upload(&mut u_device, h_u)?)?;
         gpu.stream()
             .copy_device(&mut b, &part(gradients, roots * count, count))?;
-        // `dynamic_response::Spans::new`'s contract held count (R + 1)
-        // within an i32.
-        let (ni, ri) = (count as i32, roots as i32);
+        let (ni, ri) = (blas_extent("count", count)?, blas_extent("roots", roots)?);
         gpu.gemv(
             OP_N,
             ni,
