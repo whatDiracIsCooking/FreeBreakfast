@@ -12,6 +12,7 @@ use fb_core_gpu::budget::{LockId, ManagerId};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part_mut};
 use fb_core_gpu::flow::Held;
 
+use super::walk::{Call, NoRider};
 use crate::df_eri::gradient::ResidentScratch;
 use crate::df_eri::transform_derivative::Rider;
 use crate::df_eri::{EriDims, EriManager};
@@ -172,7 +173,7 @@ impl EriManager {
     /// the manager's lock. If another kind of call carved `scratch`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
+        reason = "its callers are outside this file group"
     )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
@@ -215,16 +216,21 @@ impl EriManager {
         most: usize,
         mut carry: impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status,
     ) -> Status {
-        #[expect(clippy::type_complexity, reason = "no rider: its carry's type")]
-        let alone: Option<
-            &mut Rider<'_, fn(&GpuResources, Range<usize>, Part<'_, f64>) -> Status>,
-        > = None;
+        let alone: Option<&mut NoRider<'_>> = None;
+        let call = Call {
+            dims,
+            basis: bases.0,
+            aux: bases.1,
+            atoms,
+            densities: &[(factors.0, factors.1)],
+            k: factors.2,
+            m1,
+            most,
+        };
         self.jk_walk(
-            (dims, bases),
+            &call,
             held,
             scratch,
-            atoms,
-            (&[(factors.0, factors.1)], factors.2, m1, most),
             |gpu, run, _, j, k| carry(gpu, run, j, k),
             alone,
         )
@@ -273,9 +279,12 @@ impl EriManager {
     /// the manager's lock. If another kind of call carved `scratch`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::type_complexity, reason = "the densities' factors")]
+    #[expect(
+        clippy::type_complexity,
+        reason = "its callers are outside this file group"
+    )]
     #[debug_requires(
         held.taken().contains(&LockId::Manager(ManagerId::Eri)),
         "the caller declared the manager's lock"
@@ -324,19 +333,18 @@ impl EriManager {
             Part<'_, f64>,
         ) -> Status,
     ) -> Status {
-        #[expect(clippy::type_complexity, reason = "no rider: its carry's type")]
-        let alone: Option<
-            &mut Rider<'_, fn(&GpuResources, Range<usize>, Part<'_, f64>) -> Status>,
-        > = None;
-        self.jk_walk(
-            (dims, bases),
-            held,
-            scratch,
+        let alone: Option<&mut NoRider<'_>> = None;
+        let call = Call {
+            dims,
+            basis: bases.0,
+            aux: bases.1,
             atoms,
-            (factors.0, factors.1, m1, most),
-            carry,
-            alone,
-        )
+            densities: factors.0,
+            k: factors.1,
+            m1,
+            most,
+        };
+        self.jk_walk(&call, held, scratch, carry, alone)
     }
 
     /// [`Self::jk_derivative`] and [`Self::transform_derivative`] over one
@@ -377,9 +385,12 @@ impl EriManager {
     /// the manager's lock. If another kind of call carved `scratch`.
     #[expect(
         clippy::too_many_arguments,
-        reason = "a manager's call, its inputs spelled out"
+        reason = "its callers are outside this file group"
     )]
-    #[expect(clippy::type_complexity, reason = "the factors, M¹ and the run")]
+    #[expect(
+        clippy::type_complexity,
+        reason = "its callers are outside this file group"
+    )]
     #[requires(
         le!(1, n_left) && le!(n_left, dims.n_ao) && eq!(left.len(), dims.n_ao * n_left),
         "the left block is n_ao × n_left, n_left at least 1 and at most n_ao"
@@ -471,12 +482,20 @@ impl EriManager {
             slab: part_mut(slab, 0, len),
             carry: carry_b,
         };
+        let call = Call {
+            dims,
+            basis: bases.0,
+            aux: bases.1,
+            atoms,
+            densities: &[(factors.0, factors.1)],
+            k: factors.2,
+            m1,
+            most,
+        };
         self.jk_walk(
-            (dims, bases),
+            &call,
             held,
             scratch,
-            atoms,
-            (&[(factors.0, factors.1)], factors.2, m1, most),
             |gpu, run, _, j, k| carry(gpu, run, j, k),
             Some(&mut rider),
         )
