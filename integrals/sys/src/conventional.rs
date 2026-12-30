@@ -600,8 +600,8 @@ pub fn conventional_eri_class<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     }
     let len = tables.len();
     let uploaded = stream.upload(&mut part_mut(tables_dev, 0, len), tables)?;
-    let bra_view = class_view((la, lb), n_brec, bra);
-    let ket_view = class_view((lc, ld), n_krec, ket);
+    let bra_view = class_view(la, lb, n_brec, bra);
+    let ket_view = class_view(lc, ld, n_krec, ket);
     let t = tables_dev.as_ptr();
     let _current = ScopedDevice::new(stream.physical());
     #[expect(
@@ -757,8 +757,8 @@ pub fn conventional_eri_pass<'s, H: HostSlice<i32>, D: DeviceSlice<i32>>(
     }
     let len = tables.len();
     let uploaded = stream.upload(&mut part_mut(tables_dev, 0, len), tables)?;
-    let bra_view = class_view((la, lb), n_brec, bra);
-    let ket_view = class_view((lc, ld), n_krec, ket);
+    let bra_view = class_view(la, lb, n_brec, bra);
+    let ket_view = class_view(lc, ld, n_krec, ket);
     let t = tables_dev.as_ptr();
     let _current = ScopedDevice::new(stream.physical());
     #[expect(
