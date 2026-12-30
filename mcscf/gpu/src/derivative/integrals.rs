@@ -74,7 +74,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's pass, the run, its integrals and the three outputs"
+        reason = "the manager's pass, the run, its integrals and the three outputs; its callers are outside this file group"
     )]
     #[track_caller]
     pub fn integrals<D: DeviceSliceMut<f64>>(

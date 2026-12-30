@@ -76,15 +76,33 @@ pub(super) fn rdm_factors(a: usize, g2: &[f64], into: &mut [f64]) {
     }
 }
 
+/// The orbital counts of the point: n_mo, n_core and n_act.
+#[derive(Clone, Copy)]
+pub(super) struct Orbitals {
+    /// n_mo.
+    pub(super) m: usize,
+    /// n_core.
+    pub(super) nc: usize,
+    /// n_act.
+    pub(super) a: usize,
+}
+
+/// The three matrices a generalized Fock is assembled from.
+pub(super) struct Focks<'f> {
+    /// F^I, `n_mo²`.
+    pub(super) fi: &'f [f64],
+    /// F^A, `n_mo²`.
+    pub(super) fa: &'f [f64],
+    /// A, `n_mo × n_act`.
+    pub(super) act: &'f [f64],
+}
+
 /// The generalized Fock's columns from F^I, F^A and A into `out`, at
 /// `(n_mo, n_core, n_act)` orbitals and the 1-RDM γ: core
 /// `2 (F^I + F^A)`, active `F^I γ + A`, virtual 0.
-pub(super) fn assemble(
-    (m, nc, a): (usize, usize, usize),
-    gamma: &[f64],
-    (fi, fa, act): (&[f64], &[f64], &[f64]),
-    out: &mut [f64],
-) {
+pub(super) fn assemble(orbitals: Orbitals, gamma: &[f64], from: Focks<'_>, out: &mut [f64]) {
+    let Orbitals { m, nc, a } = orbitals;
+    let Focks { fi, fa, act } = from;
     out.fill(0.0);
     for i in 0..nc {
         for p in 0..m {
@@ -110,32 +128,84 @@ pub(super) struct Rows<'r> {
     pub(super) hamiltonian: &'r mut [f64],
 }
 
-/// One perturbation's right-hand sides and H̃ from its F̃, h̃, F̃^I and
-/// (tu|vw)~ (`n_mo²`, `n_mo²`, `n_mo²` and `n_act⁴`, the last 8-fold
-/// symmetrized), the module's table: the orbital rows `2 (F̃ − F̃ᵀ)`, then
+/// The sigma a perturbation's H̃ is applied by, and the string sets it runs
+/// over.
+pub(super) struct Operator<'o, 's> {
+    /// The sigma, its integrals rewritten a perturbation at a time.
+    pub(super) sigma: &'o mut Sigma<'s>,
+    /// The alpha strings.
+    pub(super) alpha: &'o DeviceStringSet<'o>,
+    /// The beta strings.
+    pub(super) beta: &'o DeviceStringSet<'o>,
+}
+
+/// The tenants one perturbation's sigma works in.
+pub(super) struct SigmaTenants<'r, 't> {
+    /// H̃ on the roots, `dim × n_roots` on gpu0.
+    pub(super) products: &'r mut DeviceScratch<'t, f64>,
+    /// The sigma's device scratch.
+    pub(super) sigma_scratch: &'r mut DeviceScratch<'t, f64>,
+    /// The host end of the sigma's integrals.
+    pub(super) h_io: &'r mut Option<PinnedScratch<'t, f64>>,
+    /// The host end of the products' read.
+    pub(super) h_products: &'r mut Option<PinnedScratch<'t, f64>>,
+    /// h_eff, `n_act²` of host work.
+    pub(super) h_eff: &'r mut [f64],
+}
+
+/// The point as the host's assembly reads it.
+pub(super) struct Reference<'r, 'p> {
+    /// The point on gpu0.
+    pub(super) point: &'r Point<'p>,
+    /// The roots' host copy, `dim × n_roots`.
+    pub(super) roots: &'r [f64],
+    /// The orbital rows' packed pairs.
+    pub(super) pairs: &'r Pairs,
+    /// The point's orbital counts.
+    pub(super) orbitals: Orbitals,
+}
+
+/// One perturbation's integrals in the MO basis, the connection's terms in.
+#[derive(Clone, Copy)]
+pub(super) struct Perturbed<'i> {
+    /// F̃, `n_mo²`.
+    pub(super) f_t: &'i [f64],
+    /// h̃, `n_mo²`.
+    pub(super) h_t: &'i [f64],
+    /// F̃^I, `n_mo²`.
+    pub(super) fi_t: &'i [f64],
+    /// (tu|vw)~, `n_act⁴`, 8-fold symmetrized.
+    pub(super) eri_t: &'i [f64],
+}
+
+/// Writes one perturbation's right-hand sides and H̃ from its integrals `at`.
+///
+/// The module's table: the orbital rows `2 (F̃ − F̃ᵀ)`, then
 /// H̃'s E_core `Σ_i (h̃_ii + F̃^I_ii)`, h_eff the active block of F̃^I and
 /// (tu|vw)~ handed to `sigma`, one sigma of the roots on gpu0, and the CI,
-/// Θ and H̃ rows from it. `roots` is the roots' host copy; `h_eff`
-/// `n_act²` of host work. [`Tenants::run`]'s coordinates and
+/// Θ and H̃ rows from it. [`Tenants::run`]'s coordinates and
 /// [`Tenants::field`]'s components alike.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the sigma and its tenants, the point, the perturbation's integrals and its rows"
-)]
 pub(super) fn respond(
     gpu: &GpuResources,
-    (sigma, sets): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (products, sigma_scratch): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
-    (h_io, h_products): (
-        &mut Option<PinnedScratch<'_, f64>>,
-        &mut Option<PinnedScratch<'_, f64>>,
-    ),
-    (point, roots): (&Point<'_>, &[f64]),
-    (pairs, (m, nc, a)): (&Pairs, (usize, usize, usize)),
-    (f_t, h_t, fi_t, eri_t): (&[f64], &[f64], &[f64], &[f64]),
-    h_eff: &mut [f64],
+    operator: &mut Operator<'_, '_>,
+    tenants: &mut SigmaTenants<'_, '_>,
+    reference: &Reference<'_, '_>,
+    at: &Perturbed<'_>,
     out: Rows<'_>,
 ) -> Status {
+    let Operator { sigma, alpha, beta } = operator;
+    let sets = (*alpha, *beta);
+    let (products, sigma_scratch) = (&mut *tenants.products, &mut *tenants.sigma_scratch);
+    let (h_io, h_products) = (&mut *tenants.h_io, &mut *tenants.h_products);
+    let h_eff = &mut *tenants.h_eff;
+    let (point, roots, pairs) = (reference.point, reference.roots, reference.pairs);
+    let Orbitals { m, nc, a } = reference.orbitals;
+    let Perturbed {
+        f_t,
+        h_t,
+        fi_t,
+        eri_t,
+    } = *at;
     let nr = point.weights.len();
     let dim = point.roots.len() / nr;
     for q in 0..m {

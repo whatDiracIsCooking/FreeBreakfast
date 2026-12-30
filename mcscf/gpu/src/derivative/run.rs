@@ -15,8 +15,11 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{Density, EriDims, EriManager, JkSum};
 
-use super::assembly::{Rows, active_eri, assemble, rdm_factors, respond, symmetrized};
-use super::device::{fock_carry, host, read};
+use super::assembly::{
+    Focks, Operator, Orbitals, Perturbed, Reference, Rows, SigmaTenants, active_eri, assemble,
+    rdm_factors, respond, symmetrized,
+};
+use super::device::{Carry, fock_carry, host, read};
 #[cfg(doc)]
 use super::least;
 use super::{DOWN, GPU0, Point, Stacks, Tenants};
@@ -257,7 +260,18 @@ impl Tenants<'_> {
                 (part(&c, 0, n * nc), None, nc),
                 m1,
                 atoms.len(),
-                fock_carry((c, n, m, first), fi, (square, half), 1.0),
+                fock_carry(
+                    Carry {
+                        c,
+                        n,
+                        m,
+                        first,
+                        square: &mut *square,
+                        half: &mut *half,
+                    },
+                    fi,
+                    1.0,
+                ),
             )?;
         }
         let block = q * m * a;
@@ -268,7 +282,18 @@ impl Tenants<'_> {
             records,
             atoms.clone(),
             ((c_act, Some(part(right, 0, n * a)), a), m1, atoms.len()),
-            fock_carry((c, n, m, first), fa, (square, half), 0.0),
+            fock_carry(
+                Carry {
+                    c,
+                    n,
+                    m,
+                    first,
+                    square: &mut *square,
+                    half: &mut *half,
+                },
+                fa,
+                0.0,
+            ),
             ((c, m), (c_act, a)),
             part(&*b, 0, block),
             &mut part_mut(slab, 0, w * block),
@@ -635,35 +660,62 @@ impl Tenants<'_> {
         let (eri_t, rest) = rest.split_at_mut(a4);
         let h_eff = &mut rest[..a2];
         let g1 = &g1[..a2];
+        let orbitals = Orbitals { m, nc, a };
+        let (alpha, beta) = sets;
+        let mut operator = Operator { sigma, alpha, beta };
+        let reference = Reference {
+            point,
+            roots,
+            pairs: &pairs,
+            orbitals,
+        };
+        let mut tenants = SigmaTenants {
+            products,
+            sigma_scratch,
+            h_io,
+            h_products,
+            h_eff,
+        };
         for x in 0..w {
             let stage = scope!("assembly");
             let (sq, ma_x) = (x * m2..(x + 1) * m2, x * ma..(x + 1) * ma);
             // F^[x], no τ.
-            assemble(
-                (m, nc, a),
-                g1,
-                (&d_fi[sq.clone()], &d_fa[sq.clone()], &d_ax[ma_x.clone()]),
-                &mut out.fock[sq.clone()],
-            );
+            let from = Focks {
+                fi: &d_fi[sq.clone()],
+                fa: &d_fa[sq.clone()],
+                act: &d_ax[ma_x.clone()],
+            };
+            assemble(orbitals, g1, from, &mut out.fock[sq.clone()]);
             // F̃^I and F̃^A, then F̃ and the orbital rows.
             for (into, (from, g)) in [(&mut *fi_t, (d_fi, d_gc)), (&mut *fa_t, (d_fa, d_ga))] {
                 for ((t, f), g) in into.iter_mut().zip(&from[sq.clone()]).zip(&g[sq.clone()]) {
                     *t = f + g;
                 }
             }
-            assemble((m, nc, a), g1, (fi_t, fa_t, &d_act[ma_x]), f_t);
+            assemble(
+                orbitals,
+                g1,
+                Focks {
+                    fi: fi_t,
+                    fa: fa_t,
+                    act: &d_act[ma_x],
+                },
+                f_t,
+            );
             active_eri(a, &d_eri[x * a4..(x + 1) * a4], eri_sum, eri_t);
             drop(stage);
             let _sigma = scope!("sigma");
             respond(
                 gpu,
-                (&mut *sigma, sets),
-                (&mut *products, &mut *sigma_scratch),
-                (&mut *h_io, &mut *h_products),
-                (point, roots),
-                (&pairs, (m, nc, a)),
-                (f_t, &d_ht[sq], fi_t, eri_t),
-                h_eff,
+                &mut operator,
+                &mut tenants,
+                &reference,
+                &Perturbed {
+                    f_t,
+                    h_t: &d_ht[sq],
+                    fi_t,
+                    eri_t,
+                },
                 Rows {
                     orbital: &mut out.rhs_orbital[x * count..(x + 1) * count],
                     ci: &mut out.rhs_ci[x * dim * nr..(x + 1) * dim * nr],
