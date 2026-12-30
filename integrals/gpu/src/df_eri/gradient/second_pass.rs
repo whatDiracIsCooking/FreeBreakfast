@@ -73,6 +73,33 @@ impl Kernel {
     }
 }
 
+/// The GPU a second pass runs on: its guard and its state, and on a GPU
+/// past gpu0 whose stores have device columns, gpu0's, which they cross
+/// through.
+pub(in crate::df_eri) struct PassGpu<'a> {
+    pub(in crate::df_eri) gpu: &'a GpuResources,
+    pub(in crate::df_eri) st: &'a mut GpuState,
+    pub(in crate::df_eri) from0: Option<(&'a GpuResources, &'a mut GpuState)>,
+}
+
+/// A GPU's bra and aux records, as a second pass reads them.
+#[derive(Clone, Copy)]
+pub(in crate::df_eri) struct Records<'a, 's> {
+    pub(in crate::df_eri) bra: &'a BraRecords<'s>,
+    pub(in crate::df_eri) aux_dev: &'a DeviceScratch<'s, f64>,
+    /// Each aux shell's record prefix, then its first function.
+    pub(in crate::df_eri) aux_rec: &'a [i32],
+    pub(in crate::df_eri) aux_sph: &'a [i32],
+}
+
+/// What a batch's Γ is made of.
+#[derive(Clone, Copy)]
+pub(in crate::df_eri) struct Terms<'a> {
+    /// Each Coulomb pair's fitted vector and density.
+    pub(in crate::df_eri) coulomb: &'a [(Part<'a, f64>, Part<'a, f64>)],
+    pub(in crate::df_eri) stores: &'a [Store<'a, SplitSlab<'a>>],
+}
+
 /// A three-center pass's second pass on one GPU, over its `run` of the aux
 /// batches: a batch's rows of each store up from `pairs`, then per store
 /// `Y = S Rᵀ` and `Γᴷ += 2 s Y L`, its right and left factors, and per
@@ -87,7 +114,7 @@ impl Kernel {
 /// that many pairs) in a slab of the squares, and one launch takes them
 /// all, each density's term at its own [`Kernel::len`] of `acc`; with
 /// `p.split` too, the densities' Γᴶ terms first, `n_dens` of them, then
-/// their Γᴷ terms. The bra and aux records are `records`.
+/// their Γᴷ terms.
 ///
 /// A store's slab is `(device, host)`, its leading rows p on gpu0 and the
 /// rest on the host ([`EriManager::three_center_run`]): on gpu0 a batch's
@@ -95,25 +122,23 @@ impl Kernel {
 /// host columns' upload; on another GPU, which `from0` is then, gpu0
 /// copies them by the same 2-D copy into its own slot, down through its
 /// pinned end, and they go up with the host columns, gpu0 idle.
-#[expect(
-    clippy::type_complexity,
-    reason = "its callers are outside this file group"
-)]
 pub(in crate::df_eri) fn three_center(
     p: &Plan<'_>,
-    (run, from0): (Range<usize>, Option<(&GpuResources, &mut GpuState)>),
-    gpu: &GpuResources,
-    st: &mut GpuState,
-    (bra, (aux_dev, aux_rec, aux_sph)): (
-        &BraRecords<'_>,
-        (&DeviceScratch<'_, f64>, &[i32], &[i32]),
-    ),
-    (coulomb, stores): (
-        &[(Part<'_, f64>, Part<'_, f64>)],
-        &[Store<'_, (Option<Part<'_, f64>>, &[f64])>],
-    ),
-    (kernel, acc): (Kernel, &mut DeviceScratch<'_, f64>),
+    run: Range<usize>,
+    on: PassGpu<'_>,
+    records: Records<'_, '_>,
+    terms: Terms<'_>,
+    kernel: Kernel,
+    acc: &mut DeviceScratch<'_, f64>,
 ) -> Status {
+    let PassGpu { gpu, st, from0 } = on;
+    let Records {
+        bra,
+        aux_dev,
+        aux_rec,
+        aux_sph,
+    } = records;
+    let Terms { coulomb, stores } = terms;
     let (n, n2) = (p.d.n_ao, p.d.n_ao * p.d.n_ao);
     let ring: &ForkStream = &st.ring[0];
     let up = ring.stream();

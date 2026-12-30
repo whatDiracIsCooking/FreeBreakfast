@@ -20,8 +20,8 @@ use fb_integrals_sys::{
 };
 
 use super::gradient::{
-    Carved, Columns, CoulombPair, Kernel, OneStore, Plan, ResidentScratch, Space, Store, copies_of,
-    copy_parts, records, three_center,
+    Carved, Columns, CoulombPair, Kernel, OneStore, PassGpu, Plan, Records, ResidentScratch, Space,
+    Store, Terms, copies_of, copy_parts, records, three_center,
 };
 use super::layout::{ScratchLayout, scratch_layout_past, share};
 use super::manager::GpuState;
@@ -529,7 +529,12 @@ fn explicit(
         ring.join_into(gpu.stream())?;
         *h_dv = Some(ring_wait!(d_up)?);
     }
-    let records = (&*bra, (&*aux_dev, &aux_rec[..], &aux_sph[..]));
+    let records = Records {
+        bra,
+        aux_dev,
+        aux_rec,
+        aux_sph,
+    };
     let (densities, factors) = mine.split_at(mine.len() - 2);
     let coulomb: Vec<_> = (densities.iter().enumerate())
         .map(|(i, &density)| (part(&*dv, q * i, q), density))
@@ -540,25 +545,23 @@ fn explicit(
         right: factors[1],
         scale,
     }];
-    three_center(
-        p,
-        (run.clone(), None),
+    let terms = Terms {
+        coulomb: &coulomb,
+        stores: &stores,
+    };
+    let alone = PassGpu {
         gpu,
-        st,
-        records,
-        (&coulomb, &stores),
-        (Kernel::Cubic, t),
-    )?;
+        st: &mut *st,
+        from0: None,
+    };
+    three_center(p, run.clone(), alone, records, terms, Kernel::Cubic, t)?;
     if hessian_too {
-        three_center(
-            p,
-            (run.clone(), None),
+        let alone = PassGpu {
             gpu,
-            st,
-            records,
-            (&coulomb, &stores),
-            (Kernel::Hessian, h),
-        )?;
+            st: &mut *st,
+            from0: None,
+        };
+        three_center(p, run.clone(), alone, records, terms, Kernel::Hessian, h)?;
     }
     // The accumulators down on the ring stream behind every launch, one
     // wait.
