@@ -39,7 +39,7 @@ use super::phi::phi_held;
 #[cfg(doc)]
 use super::qd_body::qd_adjoint_tangent;
 use super::qd_body::qd_adjoint_tangent_scratch;
-use super::qd_chunk::qd_chunk;
+use super::qd_chunk::{QdAlong, QdDirections, QdFields, QdRoom, QdSets, qd_chunk};
 #[cfg(doc)]
 use super::qd_sc::QdScHessianProduct;
 #[cfg(doc)]
@@ -47,7 +47,7 @@ use super::qd_sc::qd_sc_hessian_product;
 #[cfg(doc)]
 use super::qd_sc::qd_sc_hessian_product_scratch;
 use super::qd_sc::{qd_product_fixed, qd_product_set};
-use super::sc::{product_len, stacked};
+use super::sc::{Directions, Ends, Fields, Lens, Point, Walks, product_len};
 use crate::class::{Batch, Class};
 use crate::integrals::Counts;
 use crate::nevpt2::adjoint::Functional;
@@ -524,22 +524,21 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
     let (h_dot, b_dot, c_dot, w_dot) = directions;
-    let directions = (h_dot, b_dot, c_dot);
+    let directions = Directions::from((h_dot, b_dot, c_dot));
+    let partners = Directions::from(partners);
     let (m, q, n) = (f.n_mo(), f.counts.aux, weights.len());
     let ny = vectors.len();
     let n_det = ny / n.max(1);
     let (m2, bq) = (m * m, q * m * m);
-    let count = directions.0.len() / m2;
-    let partnered = !(partners.0.is_empty() && partners.1.is_empty() && partners.2.is_empty());
-    let lens =
-        |d: &(Part<'_, f64>, Part<'_, f64>, Part<'_, f64>)| (d.0.len(), d.1.len(), d.2.len());
-    if partnered && lens(&partners) != lens(&directions) {
+    let count = directions.h.len() / m2;
+    let partnered = !(partners.h.is_empty() && partners.b.is_empty() && partners.c.is_empty());
+    if partnered && partners.lens() != directions.lens() {
         return Err(Error::config(format!(
             "{QD_PC_WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and \
              {} of ċ for {count} directions",
-            partners.0.len(),
-            partners.1.len(),
-            partners.2.len()
+            partners.h.len(),
+            partners.b.len(),
+            partners.c.len()
         )));
     }
     let layout = fb_ci::sigma::Layout::Full;
@@ -580,7 +579,21 @@ where
     let (mut xt, mut rest) = split_at_mut(&mut rest, count * m2);
     let (mut at, mut raw) = split_at_mut(&mut rest, count * m2);
     let raws = !raw.is_empty();
-    let sizes = (m2, bq, ny);
+    let per = Lens {
+        h: m2,
+        b: bq,
+        c: ny,
+    };
+    let point = Point {
+        f,
+        h_mo,
+        b_mo,
+        strings,
+        weights,
+        vector: vectors,
+        z,
+        who: QD_PC_WHO,
+    };
     #[expect(clippy::disallowed_methods, reason = "a direction's lifts")]
     let mut lifts = Vec::with_capacity(count);
     #[expect(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
@@ -591,35 +604,43 @@ where
     loop {
         let width = width.min(count - k);
         let mut next = k;
-        let (adjoint, phi, got, p_chunk) = qd_chunk(
+        let chunked = qd_chunk(
             gpu,
-            f,
-            (h_mo, b_mo),
-            (&mut *sigma, strings),
-            (weights, vectors, z, QD_PC_WHO),
-            (
-                stacked(&directions, (k, width), sizes),
-                w_dot.map(|w| &w[k * n..(k + width) * n]),
-                stacked(&partners, (k, width), sizes),
-            ),
-            (
-                &mut part_mut(&mut ht, k * m2, width * m2),
-                &mut part_mut(&mut lt, k * bq, width * bq),
-                &mut part_mut(&mut yt, k * ny, width * ny),
-                &mut part_mut(&mut xt, k * m2, width * m2),
-                &mut part_mut(&mut at, k * m2, width * m2),
-            ),
-            raws.then(|| part_mut(&mut raw, k * ny, width * ny))
-                .as_mut(),
-            (&mut *host, &mut *work),
-            &mut scratch,
-            (
-                |qd: &QdBuilt<'_>,
-                 bars: &mut [EnergyBars<'_>],
-                 lambda: (&mut PartMut<'_, f64>, usize),
-                 transition: &mut Handoff<'_>,
-                 host: &mut Option<H>,
-                 scratch: &mut PartMut<'_, f64>| {
+            point,
+            &mut *sigma,
+            QdSets {
+                directions: QdDirections {
+                    set: directions.run(k, width, per),
+                    w_dot: w_dot.map(|w| &w[k * n..(k + width) * n]),
+                },
+                partners: partners.run(k, width, per),
+            },
+            QdFields {
+                fields: Fields {
+                    h: &mut part_mut(&mut ht, k * m2, width * m2),
+                    lambda: &mut part_mut(&mut lt, k * bq, width * bq),
+                    y: &mut part_mut(&mut yt, k * ny, width * ny),
+                    x: &mut part_mut(&mut xt, k * m2, width * m2),
+                    a: &mut part_mut(&mut at, k * m2, width * m2),
+                },
+                raw: raws
+                    .then(|| part_mut(&mut raw, k * ny, width * ny))
+                    .as_mut(),
+            },
+            Ends {
+                host: &mut *host,
+                work: &mut *work,
+                scratch: &mut scratch,
+            },
+            Walks {
+                back: |qd: &QdBuilt<'_>, room: QdRoom<'_, '_, '_, '_, '_, H>| {
+                    let QdRoom {
+                        bars,
+                        lambda,
+                        transition,
+                        host,
+                        scratch,
+                    } = room;
                     let mut held = walks.borrow_mut();
                     let PcQdWalks {
                         store,
@@ -645,14 +666,15 @@ where
                     }
                     Ok(elements)
                 },
-                |x: &QdBuilt<'_>,
-                 dot: &QdBuilt<'_>,
-                 partner: Option<&QdBuilt<'_>>,
-                 bars: &mut [EnergyBars<'_>],
-                 (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-                 transition: &mut Handoff<'_>,
-                 host: &mut Option<H>,
-                 scratch: &mut PartMut<'_, f64>| {
+                second: |along: QdAlong<'_, '_>, room: QdRoom<'_, '_, '_, '_, '_, H>| {
+                    let QdAlong { x, dot, partner } = along;
+                    let QdRoom {
+                        bars,
+                        lambda: (lambda, frozen),
+                        transition,
+                        host,
+                        scratch,
+                    } = room;
                     let at = next;
                     next += 1;
                     let mut held = walks.borrow_mut();
@@ -682,13 +704,13 @@ where
                             Error::config(format!("{QD_PC_WHO}: the lifts gave no direction"))
                         })
                     };
-                    let raw = part(&directions.2, at * ny, ny);
+                    let raw = part(&directions.c, at * ny, ny);
                     let (own, other) = match partner {
                         Some(p) => {
                             let own = lifts_of(&dot.pairs(), raw)?;
                             (
                                 own,
-                                Some(lifts_of(&p.pairs(), part(&partners.2, at * ny, ny))?),
+                                Some(lifts_of(&p.pairs(), part(&partners.c, at * ny, ny))?),
                             )
                         }
                         None => (lifts_of(&dot.pairs(), raw)?, None),
@@ -732,11 +754,11 @@ where
                     )?;
                     Ok(own)
                 },
-            ),
+            },
         )?;
-        lifts.extend(got);
-        p_dot.extend(p_chunk);
-        first.get_or_insert((adjoint, phi));
+        lifts.extend(chunked.reports);
+        p_dot.extend(chunked.p_dot);
+        first.get_or_insert((chunked.adjoint, chunked.phi));
         k += width;
         if k >= count {
             break;

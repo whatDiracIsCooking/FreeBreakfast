@@ -66,29 +66,29 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part_mut, split_at_mut,
 };
 
 use super::phi::phi_held;
 #[cfg(doc)]
 use super::qd_body::qd_adjoint_tangent;
 use super::qd_body::qd_adjoint_tangent_scratch;
-use super::qd_chunk::qd_chunk;
+use super::qd_chunk::{QdAlong, QdDirections, QdFields, QdRoom, QdSets, qd_chunk};
 #[cfg(doc)]
 use super::sc::sc_hessian_product;
-use super::sc::{product_len, stacked};
+use super::sc::{Directions, Ends, Fields, Lens, Point, Walks, product_len};
 use crate::class::Batch;
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::pc_adjoint::{HeldPool, Report as Lender};
 #[cfg(doc)]
 use crate::nevpt2::qd_adjoint::qd_adjoint;
-use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt};
+use crate::nevpt2::qd_adjoint::{self, QdAdjoint, QdBuilt};
 use crate::nevpt2::qd_hvp::{
     QdEmptyReport, sc_effective_hamiltonian_hvp_pooled, sc_effective_hamiltonian_hvp_scratch,
 };
 use crate::nevpt2::sc::ClassEnergies;
 use crate::nevpt2::sc_adjoint::{
-    EnergyBars, sc_effective_hamiltonian_adjoint_scratch, sc_effective_hamiltonian_adjoint_seeds,
+    sc_effective_hamiltonian_adjoint_scratch, sc_effective_hamiltonian_adjoint_seeds,
     sc_effective_hamiltonian_adjoint_seeds_host,
 };
 use crate::nevpt2::tangent::qd_outputs_len;
@@ -333,22 +333,21 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdScHessianProduct> {
     let (h_dot, b_dot, c_dot, w_dot) = directions;
-    let directions = (h_dot, b_dot, c_dot);
+    let directions = Directions::from((h_dot, b_dot, c_dot));
+    let partners = Directions::from(partners);
     let (m, q, n) = (f.n_mo(), f.counts.aux, weights.len());
     let ny = vectors.len();
     let n_det = ny / n.max(1);
     let (m2, bq) = (m * m, q * m * m);
-    let count = directions.0.len() / m2;
-    let partnered = !(partners.0.is_empty() && partners.1.is_empty() && partners.2.is_empty());
-    let lens =
-        |d: &(Part<'_, f64>, Part<'_, f64>, Part<'_, f64>)| (d.0.len(), d.1.len(), d.2.len());
-    if partnered && lens(&partners) != lens(&directions) {
+    let count = directions.h.len() / m2;
+    let partnered = !(partners.h.is_empty() && partners.b.is_empty() && partners.c.is_empty());
+    if partnered && partners.lens() != directions.lens() {
         return Err(Error::config(format!(
             "{QD_SC_WHO}: the partners are none or one a direction: {} doubles of ḣ, {} of Ḃ and \
              {} of ċ for {count} directions",
-            partners.0.len(),
-            partners.1.len(),
-            partners.2.len()
+            partners.h.len(),
+            partners.b.len(),
+            partners.c.len()
         )));
     }
     let layout = fb_ci::sigma::Layout::Full;
@@ -381,7 +380,21 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut xt, mut rest) = split_at_mut(&mut rest, count * m2);
     let (mut at, mut raw) = split_at_mut(&mut rest, count * m2);
     let raws = !raw.is_empty();
-    let sizes = (m2, bq, ny);
+    let per = Lens {
+        h: m2,
+        b: bq,
+        c: ny,
+    };
+    let point = Point {
+        f,
+        h_mo,
+        b_mo,
+        strings,
+        weights,
+        vector: vectors,
+        z,
+        who: QD_SC_WHO,
+    };
     #[expect(clippy::disallowed_methods, reason = "a report a direction")]
     let mut reports = Vec::with_capacity(count);
     #[expect(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
@@ -391,36 +404,43 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     loop {
         let width = width.min(count - k);
         let counts = f.counts;
-        let (adjoint, phi, got, p_chunk) = qd_chunk(
+        let chunked = qd_chunk(
             gpu,
-            f,
-            (h_mo, b_mo),
-            (&mut *sigma, strings),
-            (weights, vectors, z, QD_SC_WHO),
-            (
-                stacked(&directions, (k, width), sizes),
-                w_dot.map(|w| &w[k * n..(k + width) * n]),
-                stacked(&partners, (k, width), sizes),
-            ),
-            (
-                &mut part_mut(&mut ht, k * m2, width * m2),
-                &mut part_mut(&mut lt, k * bq, width * bq),
-                &mut part_mut(&mut yt, k * ny, width * ny),
-                &mut part_mut(&mut xt, k * m2, width * m2),
-                &mut part_mut(&mut at, k * m2, width * m2),
-            ),
-            raws.then(|| part_mut(&mut raw, k * ny, width * ny))
-                .as_mut(),
-            (&mut *host, &mut *work),
-            scratch,
-            (
-                |qd: &QdBuilt<'_>,
-                 bars: &mut [EnergyBars<'_>],
-                 lambda: (&mut PartMut<'_, f64>, usize),
-                 transition: &mut Handoff<'_>,
-                 host: &mut Option<H>,
-                 scratch: &mut PartMut<'_, f64>| {
-                    let mut lambda = lambda;
+            point,
+            &mut *sigma,
+            QdSets {
+                directions: QdDirections {
+                    set: directions.run(k, width, per),
+                    w_dot: w_dot.map(|w| &w[k * n..(k + width) * n]),
+                },
+                partners: partners.run(k, width, per),
+            },
+            QdFields {
+                fields: Fields {
+                    h: &mut part_mut(&mut ht, k * m2, width * m2),
+                    lambda: &mut part_mut(&mut lt, k * bq, width * bq),
+                    y: &mut part_mut(&mut yt, k * ny, width * ny),
+                    x: &mut part_mut(&mut xt, k * m2, width * m2),
+                    a: &mut part_mut(&mut at, k * m2, width * m2),
+                },
+                raw: raws
+                    .then(|| part_mut(&mut raw, k * ny, width * ny))
+                    .as_mut(),
+            },
+            Ends {
+                host: &mut *host,
+                work: &mut *work,
+                scratch: &mut *scratch,
+            },
+            Walks {
+                back: |qd: &QdBuilt<'_>, room: QdRoom<'_, '_, '_, '_, '_, H>| {
+                    let QdRoom {
+                        bars,
+                        mut lambda,
+                        transition,
+                        host,
+                        scratch,
+                    } = room;
                     let len = sc_effective_hamiltonian_adjoint_seeds_host(&counts, n, 1);
                     let mut perturbers = Lender::lend(&pool, "the base adjoint's perturbers", len)?;
                     sc_effective_hamiltonian_adjoint_seeds(
@@ -438,14 +458,15 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         scratch,
                     )
                 },
-                |x: &QdBuilt<'_>,
-                 dot: &QdBuilt<'_>,
-                 partner: Option<&QdBuilt<'_>>,
-                 bars: &mut [EnergyBars<'_>],
-                 (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-                 transition: &mut Handoff<'_>,
-                 host: &mut Option<H>,
-                 scratch: &mut PartMut<'_, f64>| {
+                second: |along: QdAlong<'_, '_>, room: QdRoom<'_, '_, '_, '_, '_, H>| {
+                    let QdAlong { x, dot, partner } = along;
+                    let QdRoom {
+                        bars,
+                        lambda: (lambda, frozen),
+                        transition,
+                        host,
+                        scratch,
+                    } = room;
                     let (blocks, pairs) = (dot.blocks(), dot.pairs());
                     let partner = partner.map(|p| (p.blocks(), p.pairs()));
                     let one;
@@ -478,11 +499,11 @@ pub fn qd_sc_hessian_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
                         })
                     })
                 },
-            ),
+            },
         )?;
-        reports.extend(got);
-        p_dot.extend(p_chunk);
-        first.get_or_insert((adjoint, phi));
+        reports.extend(chunked.reports);
+        p_dot.extend(chunked.p_dot);
+        first.get_or_insert((chunked.adjoint, chunked.phi));
         k += width;
         if k >= count {
             break;

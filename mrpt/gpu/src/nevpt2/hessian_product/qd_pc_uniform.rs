@@ -38,13 +38,13 @@ use fb_recipes::einsum::{Block, permute};
 use super::phi::phi_held;
 #[cfg(doc)]
 use super::qd_chunk::qd_chunk;
-use super::qd_chunk::{qd_generators, qd_orthonormal, qd_tail};
+use super::qd_chunk::{QdChunk, QdChunked, QdDirections, QdSizes};
 #[cfg(doc)]
 use super::qd_pc::qd_pc_hessian_product;
 #[cfg(doc)]
 use super::qd_sc::QdScHessianProduct;
 use super::qd_uniform_body::{qd_uniform_adjoint_tangent, qd_uniform_adjoint_tangent_scratch};
-use super::sc::{product_len, stacked};
+use super::sc::{Directions, Ends, Fields, Lens, Point, Walks, product_len};
 use crate::class::{Batch, Class, shares, sizes, tuples};
 use crate::integrals::Counts;
 use crate::nevpt2::adjoint::{Functional, put, read};
@@ -553,12 +553,12 @@ where
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
     let (h_dot, b_dot, c_dot, w_dot) = directions;
-    let directions = (h_dot, b_dot, c_dot);
+    let directions = Directions::from((h_dot, b_dot, c_dot));
     let (m, q, n) = (f.n_mo(), f.counts.aux, weights.len());
     let ny = vectors.len();
     let n_det = ny / n.max(1);
     let (m2, bq) = (m * m, q * m * m);
-    let count = directions.0.len() / m2;
+    let count = directions.h.len() / m2;
     let layout = fb_ci::sigma::Layout::Full;
     let zc = zc::lens(
         f,
@@ -593,7 +593,21 @@ where
     let (mut lt, mut rest) = split_at_mut(&mut rest, count * bq);
     let (mut yt, mut rest) = split_at_mut(&mut rest, count * ny);
     let (mut xt, mut at) = split_at_mut(&mut rest, count * m2);
-    let sizes = (m2, bq, ny);
+    let per = Lens {
+        h: m2,
+        b: bq,
+        c: ny,
+    };
+    let point = Point {
+        f,
+        h_mo,
+        b_mo,
+        strings,
+        weights,
+        vector: vectors,
+        z,
+        who: QD_PC_UNIFORM_WHO,
+    };
     #[expect(clippy::disallowed_methods, reason = "a direction's lifts")]
     let mut lifts = Vec::with_capacity(count);
     #[expect(clippy::disallowed_methods, reason = "ṗ, n numbers a direction")]
@@ -604,32 +618,36 @@ where
     loop {
         let width = width.min(count - k);
         let mut next = k;
-        let (adjoint, phi, got, p_chunk) = qd_uniform_chunk(
+        let chunked = qd_uniform_chunk(
             gpu,
-            f,
-            (h_mo, b_mo),
-            (&mut *sigma, strings),
-            (weights, vectors, z),
-            (
-                stacked(&directions, (k, width), sizes),
-                w_dot.map(|w| &w[k * n..(k + width) * n]),
-            ),
-            (
-                &mut part_mut(&mut ht, k * m2, width * m2),
-                &mut part_mut(&mut lt, k * bq, width * bq),
-                &mut part_mut(&mut yt, k * ny, width * ny),
-                &mut part_mut(&mut xt, k * m2, width * m2),
-                &mut part_mut(&mut at, k * m2, width * m2),
-            ),
-            (&mut *host, &mut *work),
-            scratch,
-            (
-                |qd: &QdBuilt<'_>,
-                 pairs: &[EnergyInputs<'_>],
-                 bars: &mut [EnergyBars<'_>],
-                 lambda: (&mut PartMut<'_, f64>, usize),
-                 host: &mut Option<H>,
-                 scratch: &mut PartMut<'_, f64>| {
+            point,
+            &mut *sigma,
+            QdDirections {
+                set: directions.run(k, width, per),
+                w_dot: w_dot.map(|w| &w[k * n..(k + width) * n]),
+            },
+            Fields {
+                h: &mut part_mut(&mut ht, k * m2, width * m2),
+                lambda: &mut part_mut(&mut lt, k * bq, width * bq),
+                y: &mut part_mut(&mut yt, k * ny, width * ny),
+                x: &mut part_mut(&mut xt, k * m2, width * m2),
+                a: &mut part_mut(&mut at, k * m2, width * m2),
+            },
+            Ends {
+                host: &mut *host,
+                work: &mut *work,
+                scratch: &mut *scratch,
+            },
+            Walks {
+                back: |qd: &QdBuilt<'_>,
+                       pairs: &[EnergyInputs<'_>],
+                       room: UniformRoom<'_, '_, '_, '_, H>| {
+                    let UniformRoom {
+                        bars,
+                        lambda,
+                        host,
+                        scratch,
+                    } = room;
                     let mut held = walks.borrow_mut();
                     let UniformWalks {
                         bases,
@@ -655,12 +673,19 @@ where
                     *h_bar = laid;
                     Ok(elements)
                 },
-                |(x, x_pairs): (&QdBuilt<'_>, &[EnergyInputs<'_>]),
-                 (dot, dot_pairs): (&QdBuilt<'_>, &[EnergyInputs<'_>]),
-                 bars: &mut [EnergyBars<'_>],
-                 (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-                 host: &mut Option<H>,
-                 scratch: &mut PartMut<'_, f64>| {
+                second: |along: UniformAlong<'_, '_>, room: UniformRoom<'_, '_, '_, '_, H>| {
+                    let UniformAlong {
+                        x,
+                        x_pairs,
+                        dot,
+                        dot_pairs,
+                    } = along;
+                    let UniformRoom {
+                        bars,
+                        lambda: (lambda, frozen),
+                        host,
+                        scratch,
+                    } = room;
                     let at = next;
                     next += 1;
                     let mut held = walks.borrow_mut();
@@ -673,7 +698,7 @@ where
                     // The Schur lift of the stacked metric, before the
                     // walk: no bra overlaps a ket's null modes, so no block
                     // is refused here.
-                    let raw = part(&directions.2, at * ny, ny);
+                    let raw = part(&directions.c, at * ny, ny);
                     let lift = pc_effective_hamiltonian_uniform_lifts(
                         gpu,
                         (&counts, strings),
@@ -704,11 +729,11 @@ where
                     )?;
                     Ok(lift)
                 },
-            ),
+            },
         )?;
-        lifts.extend(got);
-        p_dot.extend(p_chunk);
-        first.get_or_insert((adjoint, phi));
+        lifts.extend(chunked.reports);
+        p_dot.extend(chunked.p_dot);
+        first.get_or_insert((chunked.adjoint, chunked.phi));
         k += width;
         if k >= count {
             break;
@@ -724,133 +749,180 @@ where
     })
 }
 
-/// One chunk of a uniform QD product's directions (their weight slot
-/// beside them) into the chunk's fields of the product, the uniform walk
-/// backwards and its second order `walks` as
-/// [`qd_uniform_adjoint_tangent`] takes them: [`qd_chunk`] with that body
-/// and no partners. It returns [`qd_adjoint()`]'s result, Φ^SA and each
-/// direction's walk result.
-#[expect(clippy::too_many_arguments, reason = "qd_chunk's but the partners")]
-#[expect(
-    clippy::type_complexity,
-    reason = "the directions, the product's five fields and the walks' closures"
-)]
+/// What a uniform walk writes: a pair's bars each, Λ at its frozen
+/// offset, the host end and the scratch.
+struct UniformRoom<'r, 'b, 'l, 's, H> {
+    bars: &'r mut [EnergyBars<'b>],
+    lambda: (&'r mut PartMut<'l, f64>, usize),
+    host: &'r mut Option<H>,
+    scratch: &'r mut PartMut<'s, f64>,
+}
+
+/// What a uniform walk's second order reads: the builders' value and the
+/// direction's tangent, each with its pairs.
+struct UniformAlong<'r, 'a> {
+    x: &'r QdBuilt<'a>,
+    x_pairs: &'r [EnergyInputs<'a>],
+    dot: &'r QdBuilt<'a>,
+    dot_pairs: &'r [EnergyInputs<'a>],
+}
+
+/// One chunk of a uniform QD product's directions into the chunk's fields
+/// of the product, the uniform walk backwards and its second order
+/// `walks`: [`qd_chunk`] over [`qd_uniform_adjoint_tangent`] and no
+/// partners.
 #[track_caller]
-fn qd_uniform_chunk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R>(
+fn qd_uniform_chunk<H, S, W, V, T, R>(
     gpu: &GpuResources,
-    f: &Functional,
-    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (weights, vectors, z): (&[f64], Part<'_, f64>, Part<'_, f64>),
-    (directions, w_dot): (
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-        Option<&[f64]>,
-    ),
-    (ht, lt, yt, xt, at): (
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-        &mut PartMut<'_, f64>,
-    ),
-    (host, work): (&mut Option<H>, &mut [f64]),
-    scratch: &mut impl DeviceSliceMut<f64>,
-    walks: (
-        impl FnOnce(
-            &QdBuilt<'_>,
-            &[EnergyInputs<'_>],
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<T>,
-        impl FnMut(
-            (&QdBuilt<'_>, &[EnergyInputs<'_>]),
-            (&QdBuilt<'_>, &[EnergyInputs<'_>]),
-            &mut [EnergyBars<'_>],
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<R>,
-    ),
-) -> Result<(QdAdjoint<T>, f64, Vec<R>, Vec<f64>)> {
-    let (m, q, a, n) = (f.n_mo(), f.counts.aux, f.counts.act, weights.len());
-    let (m2, bq, ny) = (m * m, q * m * m, vectors.len());
-    let n_det = ny / n;
-    let count = directions.0.len() / m2;
-    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
-    let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::config(format!(
-                "{QD_PC_UNIFORM_WHO}: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
-    };
-    let dims = (blas("n", n)?, blas("n_det", n_det)?);
+    at: Point<'_>,
+    sigma: &mut Sigma<'_>,
+    directions: QdDirections<'_>,
+    mut fields: Fields<'_, '_>,
+    ends: Ends<'_, H, S>,
+    walks: Walks<W, V>,
+) -> Result<QdChunked<T, R>>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    S: DeviceSliceMut<f64>,
+    W: FnOnce(&QdBuilt<'_>, &[EnergyInputs<'_>], UniformRoom<'_, '_, '_, '_, H>) -> Result<T>,
+    V: FnMut(UniformAlong<'_, '_>, UniformRoom<'_, '_, '_, '_, H>) -> Result<R>,
+{
+    let n = QdSizes::of(&at, &directions.set)?;
+    let Ends {
+        host,
+        work,
+        scratch,
+    } = ends;
 
     // `sc`'s "The even carve": one unused double after an odd run of
     // directions, and the work at an even offset.
-    let (outputs, bars_len) = (qd_uniform_outputs_len(f, n), qd_adjoint::arrays_len(f, n).1);
+    let outputs = qd_uniform_outputs_len(at.f, n.n);
+    let bars_len = qd_adjoint::arrays_len(at.f, n.n).1;
     let room = scratch.len();
-    let (mut value, mut rest) = split_at_mut(scratch, outputs);
-    let (mut tangents, mut rest) = split_at_mut(&mut rest, count * outputs);
-    let (_, mut rest) = split_at_mut(&mut rest, count * outputs % 2);
-    let (mut bars, mut rest) = split_at_mut(&mut rest, bars_len);
-    let (mut bar_dot, mut rest) = split_at_mut(&mut rest, bars_len);
-    let (mut h_bar, mut rest) = split_at_mut(&mut rest, m2);
-    let (mut lambda, mut rest) = split_at_mut(&mut rest, bq);
-    let (mut y, mut rest) = split_at_mut(&mut rest, ny);
-    let (mut moved, mut rest) = split_at_mut(&mut rest, ny);
-    let (mut u, mut rest) = split_at_mut(&mut rest, count * ny);
-    let (_, mut rest) = split_at_mut(&mut rest, count * ny % 2);
-    let (mut w_act, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut gram, mut rest) = split_at_mut(&mut rest, 4 * n * n);
+    let (value, mut rest) = split_at_mut(scratch, outputs);
+    let (tangents, mut rest) = split_at_mut(&mut rest, n.count * outputs);
+    let (_, mut rest) = split_at_mut(&mut rest, n.count * outputs % 2);
+    let (bars, mut rest) = split_at_mut(&mut rest, bars_len);
+    let (bar_dot, mut rest) = split_at_mut(&mut rest, bars_len);
+    let (h_bar, mut rest) = split_at_mut(&mut rest, n.m2);
+    let (lambda, mut rest) = split_at_mut(&mut rest, n.bq);
+    let (y, mut rest) = split_at_mut(&mut rest, n.ny);
+    let (moved, mut rest) = split_at_mut(&mut rest, n.ny);
+    let (u, mut rest) = split_at_mut(&mut rest, n.count * n.ny);
+    let (_, mut rest) = split_at_mut(&mut rest, n.count * n.ny % 2);
+    let (w_act, mut rest) = split_at_mut(&mut rest, n.a * n.a);
+    let (gram, mut rest) = split_at_mut(&mut rest, 4 * n.n * n.n);
     let odd = (room - rest.len()) % 2;
-    let (_, mut work_d) = split_at_mut(&mut rest, odd);
-
-    let s = qd_orthonormal(gpu, &vectors, dims, &mut gram, host, QD_PC_UNIFORM_WHO)?;
-    qd_generators(
+    let (_, work_d) = split_at_mut(&mut rest, odd);
+    let mut c = QdChunk {
         gpu,
-        &vectors,
-        dims,
-        (&directions.2, &mut u),
-        &mut gram,
+        at,
+        directions,
+        n,
+        outputs,
         host,
-    )?;
+        value,
+        tangents,
+        bars,
+        bar_dot,
+        h_bar,
+        lambda,
+        y,
+        moved,
+        u,
+        w_act,
+        gram,
+        work: work_d,
+    };
 
-    // E[W]'s adjoint over the uniform pairs and its tangent along (ḣ, Ḃ, u).
-    let (h_dot, b_dot, _) = directions;
-    let (adjoint, reports, mut p_dot) = qd_uniform_adjoint_tangent(
-        gpu,
-        f,
-        weights,
-        (h_mo, b_mo),
-        strings,
-        &vectors,
-        (h_dot, b_dot, part(&u, 0, count * ny), w_dot),
-        walks,
-        (&mut value, &mut tangents, &mut bars, &mut bar_dot),
-        (&mut h_bar, &mut lambda, &mut y),
-        (&mut *ht, &mut *lt, &mut *yt),
-        host,
-        &mut work_d,
-    )?;
-    let phi = qd_tail(
-        gpu,
-        f,
-        (h_mo, b_mo),
-        (sigma, strings),
-        (weights, vectors, z),
-        (h_dot, b_dot, part(&u, 0, count * ny), w_dot),
-        (&value, &tangents, outputs),
-        (&mut h_bar, &mut lambda, &mut y),
-        (&mut w_act, &mut moved, &mut gram),
-        (ht, lt, yt, xt, at),
-        None,
-        (&s, dims),
-        &mut p_dot,
-        (host, work),
-        &mut work_d,
-    )?;
-    Ok((adjoint, phi, reports, p_dot))
+    let s = c.orthonormal()?;
+    c.generators()?;
+    let (adjoint, reports, mut p_dot) = uniform_adjoint(&mut c, &mut fields, walks)?;
+    let phi = c.tail(sigma, &mut fields, None, &s, &mut p_dot, work)?;
+    Ok(QdChunked {
+        adjoint,
+        phi,
+        reports,
+        p_dot,
+    })
+}
+
+/// E\[W\]'s adjoint over the uniform pairs and its tangent along (ḣ, Ḃ,
+/// u) onto `fields`, at the chunk `c`'s tenants; returns [`qd_adjoint()`]'s
+/// result, each direction's walk result and ṗ.
+#[track_caller]
+fn uniform_adjoint<H, W, V, T, R>(
+    c: &mut QdChunk<'_, '_, H>,
+    fields: &mut Fields<'_, '_>,
+    walks: Walks<W, V>,
+) -> Result<(QdAdjoint<T>, Vec<R>, Vec<f64>)>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    W: FnOnce(&QdBuilt<'_>, &[EnergyInputs<'_>], UniformRoom<'_, '_, '_, '_, H>) -> Result<T>,
+    V: FnMut(UniformAlong<'_, '_>, UniformRoom<'_, '_, '_, '_, H>) -> Result<R>,
+{
+    let (at, directions) = (c.at, c.directions);
+    let Walks {
+        back,
+        second: mut hvp,
+    } = walks;
+    qd_uniform_adjoint_tangent(
+        c.gpu,
+        at.f,
+        at.weights,
+        (at.h_mo, at.b_mo),
+        at.strings,
+        &at.vector,
+        (
+            directions.set.h,
+            directions.set.b,
+            part(&c.u, 0, c.n.count * c.n.ny),
+            directions.w_dot,
+        ),
+        (
+            |x: &QdBuilt<'_>,
+             pairs: &[EnergyInputs<'_>],
+             bars: &mut [EnergyBars<'_>],
+             lambda: (&mut PartMut<'_, f64>, usize),
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                back(
+                    x,
+                    pairs,
+                    UniformRoom {
+                        bars,
+                        lambda,
+                        host,
+                        scratch,
+                    },
+                )
+            },
+            |(x, x_pairs): (&QdBuilt<'_>, &[EnergyInputs<'_>]),
+             (dot, dot_pairs): (&QdBuilt<'_>, &[EnergyInputs<'_>]),
+             bars: &mut [EnergyBars<'_>],
+             lambda: (&mut PartMut<'_, f64>, usize),
+             host: &mut Option<H>,
+             scratch: &mut PartMut<'_, f64>| {
+                hvp(
+                    UniformAlong {
+                        x,
+                        x_pairs,
+                        dot,
+                        dot_pairs,
+                    },
+                    UniformRoom {
+                        bars,
+                        lambda,
+                        host,
+                        scratch,
+                    },
+                )
+            },
+        ),
+        (&mut c.value, &mut c.tangents, &mut c.bars, &mut c.bar_dot),
+        (&mut c.h_bar, &mut c.lambda, &mut c.y),
+        (&mut *fields.h, &mut *fields.lambda, &mut *fields.y),
+        c.host,
+        &mut c.work,
+    )
 }
