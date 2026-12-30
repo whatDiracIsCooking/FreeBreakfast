@@ -1,7 +1,8 @@
 //! Applies H̃ to a block of columns: H's product, then each column's CI response.
 
 use fb_ci::rdm;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{Part, PartMut, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
@@ -9,16 +10,15 @@ use fb_recipes::pcg::Deflation;
 use fb_recipes::{LinearOperator, axpy};
 
 use super::integrals::Integrals;
-use super::solve::{Solve, off_roots, shifted};
+use super::solve::{Extents, Operator, Projector, Solve, SolveTenants, Vector, off_roots, shifted};
 use super::tenants::work_len;
-use super::{Deflating, GAP_FLOOR, GPU0, ROUNDOFF, RelaxedHessian, Responding};
+use super::{Deflating, GAP_FLOOR, GPU0, ROUNDOFF, RelaxedHessian, Responding, Shape};
 use crate::{OP_N, OP_T, as_i32, as_i64};
 
 impl LinearOperator for RelaxedHessian<'_, '_> {
     /// `output = H̃ input`: H's product, then each column's CI response
     /// (the module's four steps), one solve over the block's roots; there
     /// is no fp32 product.
-    #[expect(clippy::too_many_lines, reason = "the product, step by step")]
     fn apply(
         &mut self,
         held: &mut Held<'_>,
@@ -29,39 +29,128 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
     ) -> Status {
         self.hessian.apply(held, columns, input, output, false)?;
         let s = self.t.shape;
-        let (m, a, l, r, k) = (s.n_mo, s.n_act, s.length, s.roots, columns.len());
-        let (a2, a4) = (a * a, a.pow(4));
+        let k = columns.len();
         let count = self.pairs.count();
-        let vectors = r * k;
-        // The extents the BLAS takes, each within `new`'s contracts' i32.
-        let (li, ri) = (as_i32(l)?, as_i32(r)?);
+
+        // The columns on the host, each's norm, and b = H′(x̂) c a column.
+        let host = self.derivatives(held, k, input)?;
+
+        // Each b's overlaps with the roots and its norm, then b off the
+        // roots and that norm: one read.
+        self.off_roots_norms(held, k)?;
+
+        // δ: one solve over the block's vectors of the roots of weight
+        // that need one, then the other roots' part.
+        held.gpu(GPU0).stream().zero(&mut part_mut(
+            &mut self.t.delta,
+            0,
+            s.length * s.roots * k,
+        ))?;
+        let solved = self.stops(columns);
+        if !solved.is_empty() {
+            let state = self.deflation;
+            self.solve(held, k, &solved)?;
+            if state == Deflating::Armed {
+                self.harvest(held)?;
+            }
+        }
+        self.responses(held, k, &solved)?;
+
+        // H_oc δ a column: γ_T and Γ_T from c ± δ, then the adjoint.
+        let host = self.adjoints(held, k, host)?;
+
+        // The responses up, and onto H's products.
+        let gpu = held.gpu(GPU0);
+        let mut to = part_mut(&mut self.t.added, 0, count * k);
+        self.t.h_columns = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
+        axpy(gpu, 1.0, &to, &mut part_mut(output, 0, count * k))
+    }
+}
+
+/// The host work's pieces a product over `k` columns takes, [`work_len`]'s in order.
+struct Work<'w> {
+    kappa: &'w mut [f64],
+    adjoint: &'w mut [f64],
+    h1: &'w mut [f64],
+    eri1: &'w mut [f64],
+    xs: &'w mut [f64],
+    sym: &'w mut [f64],
+    /// Each column's norm.
+    norms: &'w mut [f64],
+    /// The solve's residuals, `R k`.
+    residuals: &'w mut [f64],
+    /// The dots read back.
+    read: &'w mut [f64],
+    /// Each column's first norm since [`RelaxedHessian::relax`].
+    first: &'w mut [f64],
+}
+
+impl<'w> Work<'w> {
+    /// The pieces of `h_work` at shape `s`.
+    fn carve(h_work: &'w mut [f64], s: &Shape, k: usize) -> Self {
+        let (m, a, r) = (s.n_mo, s.n_act, s.roots);
+        let (a2, a4) = (a * a, a.pow(4));
+        let (h_work, first) = h_work.split_at_mut(work_len(s) - s.k);
+        let (kappa, rest) = h_work.split_at_mut(m * m);
+        let (adjoint, rest) = rest.split_at_mut(m * m);
+        let (h1, rest) = rest.split_at_mut(a2);
+        let (eri1, rest) = rest.split_at_mut(a4);
+        let (xs, rest) = rest.split_at_mut(a4);
+        let (sym, rest) = rest.split_at_mut(a4);
+        let (norms, rest) = rest.split_at_mut(k);
+        let (residuals, read) = rest.split_at_mut(r * k);
+        Work {
+            kappa,
+            adjoint,
+            h1,
+            eri1,
+            xs,
+            sym,
+            norms,
+            residuals,
+            read,
+            first,
+        }
+    }
+}
+
+impl<'a, 't> RelaxedHessian<'a, 't> {
+    /// `H₀ − E_r` over the sets and in the layout the response runs in.
+    pub(super) fn operator(&self) -> Operator<'a> {
         let (alpha, beta) = self.sets;
-        let (sigma, layout) = (self.sigma, s.layout);
-        let (tolerance, bound, relaxed) = (self.tolerance, self.bound, self.relaxed);
-        // The roots that take a solve, whose CI rows share the bound.
-        let solving = self.at.iter().filter(|w| **w > 0.0).count() as f64;
+        Operator {
+            sigma: self.sigma,
+            alpha,
+            beta,
+            layout: self.t.shape.layout,
+            penalized: self.t.shape.penalized,
+            energies: self.energies,
+        }
+    }
+
+    /// Reads the block's `k` columns back, takes each one's norm and applies H′ along its direction
+    /// to the roots, into b.
+    ///
+    /// It returns the columns' host end, the columns in it.
+    fn derivatives(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+        input: &Part<'_, f64>,
+    ) -> Result<PinnedScratch<'t, f64>> {
+        let s = self.t.shape;
+        let (m, l, r) = (s.n_mo, s.length, s.roots);
+        let count = self.pairs.count();
+        let (alpha, beta) = self.sets;
+        let layout = s.layout;
         let Responding {
             c,
             b,
-            delta,
-            rhs,
-            x,
-            plus_minus,
-            rdms,
-            projection,
-            dots,
-            added,
-            ones,
-            precondition,
-            drift,
             sigma_scratch,
-            rdm_scratch,
-            solver,
             h_integrals,
             h_io,
             h_columns,
             h_work,
-            deflation: deflated,
             ..
         } = &mut *self.t;
         let [fi, ppaa, papa] = h_integrals.as_ref().expect("the host ends are home");
@@ -71,16 +160,14 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
             ppaa,
             papa,
         };
-        let (h_work, first) = h_work.split_at_mut(work_len(&s) - s.k);
-        let (kappa, rest) = h_work.split_at_mut(m * m);
-        let (adjoint, rest) = rest.split_at_mut(m * m);
-        let (h1, rest) = rest.split_at_mut(a2);
-        let (eri1, rest) = rest.split_at_mut(a4);
-        let (xs, rest) = rest.split_at_mut(a4);
-        let (sym, rest) = rest.split_at_mut(a4);
-        let (norms, rest) = rest.split_at_mut(k);
-        let (residuals, read) = rest.split_at_mut(r * k);
-
+        let Work {
+            kappa,
+            h1,
+            eri1,
+            xs,
+            norms,
+            ..
+        } = Work::carve(h_work, &s, k);
         // The columns on the host, each's norm, and b = H′(x̂) c a column.
         let mut host = h_columns.take().expect("the host end is home");
         host = turn_read!(
@@ -120,7 +207,26 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
             self.counts.derivative_sigmas += r;
         }
         self.counts.columns += k;
+        Ok(host)
+    }
 
+    /// Takes each b's overlaps with the roots and its norm, then b off the roots and that norm, and
+    /// reads the three back in one read.
+    fn off_roots_norms(&mut self, held: &mut Held<'_>, k: usize) -> Status {
+        let s = self.t.shape;
+        let (l, r) = (s.length, s.roots);
+        let vectors = r * k;
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (li, ri) = (as_i32(l)?, as_i32(r)?);
+        let Responding {
+            c,
+            b,
+            dots,
+            h_io,
+            h_work,
+            ..
+        } = &mut *self.t;
+        let Work { read, .. } = Work::carve(h_work, &s, k);
         // Each b's overlaps with the roots and its norm, then b off the
         // roots and that norm: one read.
         {
@@ -187,14 +293,23 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
             read[..o + 2 * vectors].copy_from_slice(&io[..o + 2 * vectors]);
             *h_io = Some(io);
         }
-        let (overlap, rest) = read.split_at(r * vectors);
-        let (whole, off) = rest.split_at(vectors);
+        Ok(())
+    }
 
-        // δ: one solve over the block's vectors of the roots of weight
-        // that need one, then the other roots' part.
-        held.gpu(GPU0)
-            .stream()
-            .zero(&mut part_mut(delta, 0, l * vectors))?;
+    /// Lists the block's vectors that take a solve, each with the scale that makes the tolerance its
+    /// stop.
+    fn stops(&mut self, columns: &[usize]) -> Vec<Vector> {
+        let s = self.t.shape;
+        let (r, k) = (s.roots, columns.len());
+        let vectors = r * k;
+        let (tolerance, bound, relaxed) = (self.tolerance, self.bound, self.relaxed);
+        // The roots that take a solve, whose CI rows share the bound.
+        let solving = self.at.iter().filter(|w| **w > 0.0).count() as f64;
+        let Work {
+            norms, read, first, ..
+        } = Work::carve(&mut self.t.h_work, &s, k);
+        let (_, rest) = read.split_at(r * vectors);
+        let (whole, off) = rest.split_at(vectors);
         // The stop on P b̂'s rows, b̂ the column's unit direction's:
         // `tolerance` of them, no tighter than rounding, and at most the
         // root's share of the bound over the column's norm. The right-hand
@@ -235,94 +350,175 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
         for root in (0..r).filter(|&root| self.at[root] > 0.0) {
             solved.extend(
                 (0..k)
-                    .map(|j| (j, root, scale(j, root)))
-                    .filter(|v| v.2 > 0.0),
+                    .map(|j| Vector {
+                        column: j,
+                        root,
+                        scale: scale(j, root),
+                    })
+                    .filter(|v| v.scale > 0.0),
             );
         }
-        if !solved.is_empty() {
-            let solve = Solve {
-                step: "the CI-relaxed Hessian's response",
-                sigma: (sigma, alpha, beta, layout, s.penalized),
-                energies: self.energies,
-                tolerance,
-            };
-            let tenants = (
-                &*b,
-                &mut *rhs,
-                &mut *x,
-                (&*c, &*drift, &*precondition),
-                (&mut *projection, &mut *sigma_scratch),
-                &mut *solver,
-            );
-            let state = self.deflation;
-            let (mut w_out, w_in, aw_in);
-            let deflation = match (state, deflated.as_mut()) {
-                (Deflating::Armed, Some((m, w, _, harvested))) => {
-                    w_out = part_mut(w, 0, l * *m * r);
-                    Some(Deflation::Harvest(&mut w_out, &mut harvested[..]))
-                }
-                (Deflating::Ready, Some((m, w, aw, _))) => {
-                    (w_in, aw_in) = (part(w, 0, l * *m * r), part(aw, 0, l * *m * r));
-                    Some(Deflation::By(&w_in, &aw_in))
-                }
-                _ => None,
-            };
-            solve.run(
-                held,
-                &solved,
-                (l, r),
-                tenants,
-                (&mut residuals[..solved.len()], deflation),
-                &mut self.counts,
-            )?;
-            if state == Deflating::Armed
-                && let Some((m, w, aw, harvested)) = deflated.as_mut()
-            {
-                // AW by the operator on each harvested vector off the
-                // roots, or no deflation when a root of weight harvested
-                // short.
-                let at = self.at;
-                let every = (0..r).all(|root| at[root] <= 0.0 || harvested[root] == *m);
-                self.deflation = if every {
-                    let gpu = held.gpu(GPU0);
-                    for root in (0..r).filter(|&root| at[root] > 0.0) {
-                        for i in 0..*m {
-                            let place = (root * *m + i) * l;
-                            off_roots(
-                                gpu,
-                                (&*c, &mut *projection),
-                                (l, r, 1),
-                                &mut part_mut(w, place, l),
-                            )?;
-                            shifted(
-                                gpu,
-                                (sigma, alpha, beta, layout, s.penalized),
-                                (&*c, &*drift),
-                                (&mut *projection, &mut *sigma_scratch),
-                                (self.energies, &|_| root),
-                                (l, r, 1),
-                                &part(w, place, l),
-                                &mut part_mut(aw, place, l),
-                            )?;
-                            self.counts.solve_sigmas += 1;
-                        }
-                    }
-                    log::debug!(
-                        "the CI-relaxed Hessian's response: deflated from here by {m} harvested \
-                         vectors a root of weight"
-                    );
-                    Deflating::Ready
-                } else {
-                    log::debug!(
-                        "the CI-relaxed Hessian's response: a root of weight harvested fewer \
-                         than {m} ({harvested:?}); not deflated"
-                    );
-                    Deflating::Spent
-                };
+        solved
+    }
+
+    /// Solves the listed vectors in one `pcg`, deflated by the harvested vectors or harvesting them.
+    fn solve(&mut self, held: &mut Held<'_>, k: usize, solved: &[Vector]) -> Status {
+        let s = self.t.shape;
+        let (l, r) = (s.length, s.roots);
+        let tolerance = self.tolerance;
+        let operator = self.operator();
+        let Responding {
+            c,
+            b,
+            rhs,
+            x,
+            projection,
+            precondition,
+            drift,
+            sigma_scratch,
+            solver,
+            h_work,
+            deflation: deflated,
+            ..
+        } = &mut *self.t;
+        let Work { residuals, .. } = Work::carve(h_work, &s, k);
+        let solve = Solve {
+            step: "the CI-relaxed Hessian's response",
+            operator,
+            length: l,
+            roots: r,
+            tolerance,
+        };
+        let tenants = SolveTenants {
+            b: &*b,
+            rhs: &mut *rhs,
+            x: &mut *x,
+            precondition: &*precondition,
+            off: Projector {
+                c: &*c,
+                drift: &*drift,
+                projection: &mut *projection,
+                sigma_scratch: &mut *sigma_scratch,
+            },
+            solver: &mut *solver,
+        };
+        let state = self.deflation;
+        let (mut w_out, w_in, aw_in);
+        let deflation = match (state, deflated.as_mut()) {
+            (Deflating::Armed, Some((m, w, _, harvested))) => {
+                w_out = part_mut(w, 0, l * *m * r);
+                Some(Deflation::Harvest(&mut w_out, &mut harvested[..]))
             }
-        }
+            (Deflating::Ready, Some((m, w, aw, _))) => {
+                (w_in, aw_in) = (part(w, 0, l * *m * r), part(aw, 0, l * *m * r));
+                Some(Deflation::By(&w_in, &aw_in))
+            }
+            _ => None,
+        };
+        solve.run(
+            held,
+            solved,
+            tenants,
+            &mut residuals[..solved.len()],
+            deflation,
+            &mut self.counts,
+        )?;
+        Ok(())
+    }
+
+    /// Takes AW by the operator on each harvested vector off the roots, or leaves the response
+    /// undeflated when a root of weight harvested short.
+    fn harvest(&mut self, held: &mut Held<'_>) -> Status {
+        let s = self.t.shape;
+        let (l, r) = (s.length, s.roots);
+        let operator = self.operator();
+        let Responding {
+            c,
+            projection,
+            drift,
+            sigma_scratch,
+            deflation: deflated,
+            ..
+        } = &mut *self.t;
+        let Some((m, w, aw, harvested)) = deflated.as_mut() else {
+            return Ok(());
+        };
+        // AW by the operator on each harvested vector off the
+        // roots, or no deflation when a root of weight harvested
+        // short.
+        let at = self.at;
+        let every = (0..r).all(|root| at[root] <= 0.0 || harvested[root] == *m);
+        self.deflation = if every {
+            let gpu = held.gpu(GPU0);
+            for root in (0..r).filter(|&root| at[root] > 0.0) {
+                for i in 0..*m {
+                    let place = (root * *m + i) * l;
+                    let one = Extents {
+                        length: l,
+                        roots: r,
+                        vectors: 1,
+                    };
+                    off_roots(gpu, &*c, &mut *projection, one, &mut part_mut(w, place, l))?;
+                    let mut off = Projector {
+                        c: &*c,
+                        drift: &*drift,
+                        projection: &mut *projection,
+                        sigma_scratch: &mut *sigma_scratch,
+                    };
+                    shifted(
+                        gpu,
+                        &operator,
+                        &mut off,
+                        &|_| root,
+                        one,
+                        &part(w, place, l),
+                        &mut part_mut(aw, place, l),
+                    )?;
+                    self.counts.solve_sigmas += 1;
+                }
+            }
+            log::debug!(
+                "the CI-relaxed Hessian's response: deflated from here by {m} harvested \
+                 vectors a root of weight"
+            );
+            Deflating::Ready
+        } else {
+            log::debug!(
+                "the CI-relaxed Hessian's response: a root of weight harvested fewer \
+                 than {m} ({harvested:?}); not deflated"
+            );
+            Deflating::Spent
+        };
+        Ok(())
+    }
+
+    /// Scatters the solutions into δ, scaled back, and adds the other roots' part.
+    fn responses(&mut self, held: &mut Held<'_>, k: usize, solved: &[Vector]) -> Status {
+        let s = self.t.shape;
+        let (l, r) = (s.length, s.roots);
+        let vectors = r * k;
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let li = as_i32(l)?;
+        let Responding {
+            c,
+            delta,
+            x,
+            ones,
+            h_work,
+            ..
+        } = &mut *self.t;
+        let Work { read, .. } = Work::carve(h_work, &s, k);
+        let (overlap, _) = read.split_at(r * vectors);
         let gpu = held.gpu(GPU0);
-        for (at, &(j, root, scale)) in solved.iter().enumerate() {
+        for (
+            at,
+            &Vector {
+                column: j,
+                root,
+                scale,
+            },
+        ) in solved.iter().enumerate()
+        {
             let from = part(x, at * l, l);
             gpu.geam(
                 OP_N,
@@ -369,7 +565,53 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                 }
             }
         }
+        Ok(())
+    }
 
+    /// Takes H_oc δ a column into the columns' host end `host`: γ_T and Γ_T from c ± δ, then the
+    /// adjoint.
+    ///
+    /// It returns `host`, the packed responses in it.
+    fn adjoints(
+        &mut self,
+        held: &mut Held<'_>,
+        k: usize,
+        mut host: PinnedScratch<'t, f64>,
+    ) -> Result<PinnedScratch<'t, f64>> {
+        let s = self.t.shape;
+        let (m, a, l, r) = (s.n_mo, s.n_act, s.length, s.roots);
+        let (a2, a4) = (a * a, a.pow(4));
+        let count = self.pairs.count();
+        // The extents the BLAS takes, each within `new`'s contracts' i32.
+        let (li, ri) = (as_i32(l)?, as_i32(r)?);
+        let (alpha, beta) = self.sets;
+        let layout = s.layout;
+        let Responding {
+            c,
+            delta,
+            plus_minus,
+            rdms,
+            rdm_scratch,
+            h_integrals,
+            h_io,
+            h_work,
+            ..
+        } = &mut *self.t;
+        let [fi, ppaa, papa] = h_integrals.as_ref().expect("the host ends are home");
+        let ints = Integrals {
+            orbitals: (s.n_mo, s.n_core, s.n_act),
+            fi,
+            ppaa,
+            papa,
+        };
+        let Work {
+            adjoint,
+            h1,
+            eri1,
+            sym,
+            norms,
+            ..
+        } = Work::carve(h_work, &s, k);
         // H_oc δ a column: γ_T and Γ_T from c ± δ, then the adjoint.
         for j in 0..k {
             let packed = &mut host[j * count..][..count];
@@ -415,11 +657,6 @@ impl LinearOperator for RelaxedHessian<'_, '_> {
                 }
             }
         }
-
-        // The responses up, and onto H's products.
-        let gpu = held.gpu(GPU0);
-        let mut to = part_mut(added, 0, count * k);
-        *h_columns = Some(turn_read!(gpu.stream().upload(&mut to, host)?)?);
-        axpy(gpu, 1.0, &to, &mut part_mut(output, 0, count * k))
+        Ok(host)
     }
 }
