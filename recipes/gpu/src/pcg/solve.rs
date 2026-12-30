@@ -5,17 +5,20 @@
 use contracts::{debug_requires, requires};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, OP_N, Part, PartMut, part, part_mut};
+use fb_core_gpu::budget::PinnedScratch;
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, Part, PartMut, part, part_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
 use super::{
-    Deflation, FP32_UNTIL, GPU0, Harvest, Solver, Window, axpy, deflate, dots, gather, invert,
-    precondition, ritz_values, start,
+    By, Columns, Deflated, Deflating, Deflation, FP32_UNTIL, GPU0, Harvest, Lanczos, Solution,
+    Solver, System, Window, axpy, deflate, dots, gather, invert, precondition, ritz_values, start,
 };
 use crate::LinearOperator;
 
-impl Solver<'_> {
+impl<'a> Solver<'a> {
     /// X from zero for the `k` columns of `b` into `x`, each `n` long and
     /// one after another, `k` at most the layout's, the preconditioner
     /// `diag(diagonal)`, until every column's `‖r‖` is at or below
@@ -50,7 +53,7 @@ impl Solver<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the system, its stop, its result and its operator"
+        reason = "its callers are outside this file group"
     )]
     pub fn solve(
         &mut self,
@@ -63,14 +66,23 @@ impl Solver<'_> {
         op: &mut impl LinearOperator,
     ) -> Result<(usize, usize)> {
         let mut fp32_sweeps = 0;
+        let system = System {
+            step,
+            b,
+            diagonal,
+            of: &|_| 0,
+            tolerance,
+            max_iterations,
+            fp32_until: fp32.then_some(FP32_UNTIL),
+            ritz: false,
+            closing: true,
+        };
         let sweeps = self.recurrence(
             held,
-            step,
-            (b, diagonal, &|_| 0),
-            x,
-            (tolerance, max_iterations, fp32.then_some(FP32_UNTIL)),
-            (residuals, false, None, true),
-            |held, columns, input, output, fp32| {
+            &system,
+            Solution { x, residuals },
+            None,
+            &mut |held, columns, input, output, fp32| {
                 fp32_sweeps += usize::from(fp32);
                 op.apply(held, columns, input, output, fp32)
             },
@@ -133,7 +145,7 @@ impl Solver<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the system, its stop, its result and its operator"
+        reason = "its callers are outside this file group"
     )]
     pub fn solve_grouped(
         &mut self,
@@ -149,44 +161,42 @@ impl Solver<'_> {
         (residuals, deflation): (&mut [f64], Option<Deflation<'_, '_>>),
         op: &mut impl LinearOperator,
     ) -> Result<usize> {
+        let system = System {
+            step,
+            b,
+            diagonal: diagonals,
+            of,
+            tolerance,
+            max_iterations,
+            fp32_until: None,
+            ritz: true,
+            closing: true,
+        };
         self.recurrence(
             held,
-            step,
-            (b, diagonals, of),
-            x,
-            (tolerance, max_iterations, None),
-            (residuals, true, deflation, true),
-            |held, columns, input, output, fp32| op.apply(held, columns, input, output, fp32),
+            &system,
+            Solution { x, residuals },
+            deflation,
+            &mut |held, columns, input, output, fp32| op.apply(held, columns, input, output, fp32),
         )
     }
 
-    /// [`Solver::solve`]'s recurrence, the fp32 phase's bound `ρ` given
-    /// (`fp32_until`), column `j`'s diagonal at `of(j) n` of `diagonal`,
-    /// `op` the operator; its contracts are the entries'. With `ritz` and
-    /// the debug level on, each column's Ritz values are said at the end
-    /// ([`ritz_values`]). With `deflation` it is the module's
-    /// "Deflation", over the layout's. Without `closing` no product is
-    /// made after the last sweep, and `residuals` take the recurrence's
-    /// `‖r‖` (the flexible solve's preconditioner, the module's
-    /// "Flexible").
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the system, its stop, its result and its operator"
-    )]
-    #[expect(clippy::too_many_lines, reason = "the recurrence, turn for turn")]
+    /// [`Solver::solve`]'s recurrence over `system`, `op` the operator; its
+    /// contracts are the entries'.
+    ///
+    /// Column `j`'s diagonal is at `of(j) n` of the system's. With
+    /// `deflation` it is the module's "Deflation", over the layout's
+    /// tenants, which are the solver's again when it returns. Without the
+    /// system's `closing` no product is made after the last sweep, and
+    /// the residuals are the recurrence's `‖r‖` (the flexible solve's
+    /// preconditioner, the module's "Flexible").
     pub(super) fn recurrence(
         &mut self,
         held: &mut Held<'_>,
-        step: &str,
-        (b, diagonal, of): (
-            &impl DeviceSlice<f64>,
-            &impl DeviceSlice<f64>,
-            &dyn Fn(usize) -> usize,
-        ),
-        x: &mut impl DeviceSliceMut<f64>,
-        (tolerance, max_iterations, fp32_until): (f64, usize, Option<f64>),
-        (residuals, ritz, deflation, closing): (&mut [f64], bool, Option<Deflation<'_, '_>>, bool),
-        mut op: impl FnMut(
+        system: &System<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+        out: Solution<'_, impl DeviceSliceMut<f64>>,
+        deflation: Option<Deflation<'_, '_>>,
+        op: &mut impl FnMut(
             &mut Held<'_>,
             &[usize],
             &Part<'_, f64>,
@@ -194,327 +204,594 @@ impl Solver<'_> {
             bool,
         ) -> Status,
     ) -> Result<usize> {
-        let Solver {
-            n,
-            r,
-            p,
-            gathered,
-            product,
-            scalars,
-            one,
-            h: home,
-            h_one: home_one,
-            deflation: tenants,
-            ..
-        } = self;
-        let (n, k) = (*n, residuals.len());
-        let mut h = home
+        let k = out.residuals.len();
+        let mut tenants = self.deflation.take();
+        let deflating = Deflating::new(deflation, tenants.as_mut(), k, system.of);
+        let result = self.sweeps(held, system, out, deflating, op);
+        self.deflation = tenants;
+        result
+    }
+
+    /// The recurrence's sweeps, turn for turn: the start, then a sweep's
+    /// two reads until no column is above the tolerance, and the closing
+    /// product.
+    fn sweeps(
+        &mut self,
+        held: &mut Held<'_>,
+        system: &System<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+        out: Solution<'_, impl DeviceSliceMut<f64>>,
+        mut deflating: Deflating<'_, '_, '_>,
+        op: &mut impl FnMut(
+            &mut Held<'_>,
+            &[usize],
+            &Part<'_, f64>,
+            &mut PartMut<'_, f64>,
+            bool,
+        ) -> Status,
+    ) -> Result<usize> {
+        let Solution { x, residuals } = out;
+        let h = self
+            .h
             .take()
             .expect("the scalars' host end is home: no earlier read failed");
-        let h_one = home_one
-            .take()
-            .expect("the 1.0's host end is home: no earlier read failed");
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "Pcg::new's contracts, and the entry's: k is at most its"
-        )]
-        let (ni, ki) = (n as i32, k as i32);
-        let nk = n * k;
-        let (mut norm, mut rs) = (vec![0.0; k], vec![0.0; k]);
-        let mut active = Vec::with_capacity(k);
-        active.extend(0..k);
-        let m_of = (diagonal, of);
         // Each column's α and β, host scalars the recurrence already
         // reads, kept for its Ritz values when they are said.
-        let ritz = ritz && log::log_enabled!(log::Level::Debug);
-        let mut lanczos: Vec<(Vec<f64>, Vec<f64>)> =
-            vec![(Vec::new(), Vec::new()); if ritz { k } else { 0 }];
+        let ritz = system.ritz && log::log_enabled!(log::Level::Debug);
+        let mut columns = Columns::new(residuals.len(), ritz, system.fp32_until.is_some());
+        let mut h = self.begin(held.gpu(GPU0), system, x, &mut columns, &mut deflating, h)?;
+        loop {
+            if columns.fp32_ends(system.tolerance, system.max_iterations, system.fp32_until) {
+                h = self.restart(held, system, x, &mut columns, h, op)?;
+            }
+            columns.activate(system.tolerance);
+            if columns.active.is_empty() {
+                break;
+            }
+            if columns.sweeps == system.max_iterations {
+                self.h = Some(h);
+                return Err(columns.exhausted(system.step, system.tolerance));
+            }
+            columns.sweeps += 1;
+            h = self.curvature(held, &columns, h, op)?;
+            if let Some(error) = columns.indefinite(system.step, &h) {
+                self.h = Some(h);
+                return Err(error);
+            }
+            let gpu = held.gpu(GPU0);
+            self.advance(gpu, x, &mut columns, deflating.harvest.as_mut(), &h)?;
+            h = self.residual_turn(gpu, system, &columns, h)?;
+            self.directions(gpu, system, &mut columns, &mut deflating, &h)?;
+        }
 
-        // x = 0, r = b, p = s = M r, and the device 1.0; deflated,
-        // x = W (WᵀAW)⁻¹ Wᵀ b, r = b − A x and p = s − W (WᵀAW)⁻¹ (AW)ᵀ s.
-        let gpu = held.gpu(GPU0);
+        if let Some(harvest) = deflating.harvest {
+            harvest.finish(held.gpu(GPU0), system.step, self.n)?;
+        }
+        columns.say_ritz(system.step);
+
+        // Without the closing product, the recurrence's ‖r‖ a column.
+        if !system.closing {
+            residuals.copy_from_slice(&columns.norm);
+            self.h = Some(h);
+            return Ok(columns.sweeps);
+        }
+        h = self.close(held, system.b, x, residuals, h, op)?;
+        self.h = Some(h);
+        Ok(columns.sweeps)
+    }
+
+    /// The start: x = 0, r = b, p = s = M r, and the device 1.0; their
+    /// `‖r‖` and `r·s` read.
+    ///
+    /// Deflated, x = W (WᵀAW)⁻¹ Wᵀ b, r = b − A x and
+    /// p = s − W (WᵀAW)⁻¹ (AW)ᵀ s.
+    ///
+    /// # Errors
+    /// The `Divergence` of a group's `WᵀAW`, both host ends home; an
+    /// enqueue's or the read's failure.
+    ///
+    /// # Panics
+    /// If an earlier solve's read failed, which took the 1.0's host end
+    /// with it.
+    fn begin(
+        &mut self,
+        gpu: &GpuResources,
+        system: &System<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+        x: &mut impl DeviceSliceMut<f64>,
+        columns: &mut Columns,
+        deflating: &mut Deflating<'_, '_, '_>,
+        h: PinnedScratch<'a, f64>,
+    ) -> Result<PinnedScratch<'a, f64>> {
+        let (n, k, of) = (self.n, columns.k, system.of);
+        let nk = n * k;
+        let mut h_one = self
+            .h_one
+            .take()
+            .expect("the 1.0's host end is home: no earlier read failed");
         gpu.stream().zero(&mut part_mut(x, 0, nk))?;
         gpu.stream()
-            .copy_device(&mut part_mut(r, 0, nk), &part(b, 0, nk))?;
-        let (mut deflation, mut harvest) = match (deflation, tenants.as_mut()) {
-            (Some(Deflation::By(w, aw)), Some(d)) => (Some(((w, aw), d)), None),
-            (Some(Deflation::Harvest(into, counts)), Some(d)) => {
-                let windows = (0..d.groups)
-                    .map(|g| Window::new((0..k).find(|&j| of(j) == g).unwrap_or(k), d.m))
-                    .collect();
-                (
-                    None,
-                    Some(Harvest {
-                        into,
-                        counts,
-                        d,
-                        windows,
-                    }),
-                )
-            }
-            _ => (None, None),
-        };
-        if let Some((spaces, d)) = deflation.as_mut() {
-            if let Err(error) = invert(gpu, step, n, *spaces, d, &|g| (0..k).any(|j| of(j) == g)) {
-                *home = Some(h);
-                *home_one = Some(h_one);
+            .copy_device(&mut part_mut(&mut self.r, 0, nk), &part(system.b, 0, nk))?;
+        if let Some(by) = deflating.by.as_mut() {
+            if let Err(error) = invert(gpu, system.step, n, by, &|g| (0..k).any(|j| of(j) == g)) {
+                self.h = Some(h);
+                self.h_one = Some(h_one);
                 return Err(error);
             }
             for j in 0..k {
                 start(
                     gpu,
                     n,
-                    (*spaces, &mut **d, of(j)),
-                    &part(b, j * n, n),
-                    (&mut part_mut(x, j * n, n), &mut part_mut(r, j * n, n)),
+                    by,
+                    of(j),
+                    &part(system.b, j * n, n),
+                    &mut part_mut(x, j * n, n),
+                    &mut part_mut(&mut self.r, j * n, n),
                 )?;
             }
         }
-        precondition(gpu, n, m_of, &active, &*r, &mut part_mut(p, 0, nk))?;
-        dots(gpu, n, k, (&*r, &*r), &mut part_mut(scalars, 0, k))?;
-        dots(gpu, n, k, (&*r, &*p), &mut part_mut(scalars, k, k))?;
-        if let Some((spaces, d)) = deflation.as_mut() {
+        let (active, diagonal) = (&columns.active, system.diagonal);
+        precondition(
+            gpu,
+            n,
+            diagonal,
+            of,
+            active,
+            &self.r,
+            &mut part_mut(&mut self.p, 0, nk),
+        )?;
+        dots(
+            gpu,
+            n,
+            k,
+            (&self.r, &self.r),
+            &mut part_mut(&mut self.scalars, 0, k),
+        )?;
+        dots(
+            gpu,
+            n,
+            k,
+            (&self.r, &self.p),
+            &mut part_mut(&mut self.scalars, k, k),
+        )?;
+        if let Some(by) = deflating.by.as_mut() {
             // s again, into the gathered block, which nothing holds yet.
-            precondition(gpu, n, m_of, &active, &*r, &mut part_mut(gathered, 0, nk))?;
+            let s = &mut part_mut(&mut self.gathered, 0, nk);
+            precondition(gpu, n, diagonal, of, active, &self.r, s)?;
             for j in 0..k {
                 deflate(
                     gpu,
                     n,
-                    (*spaces, &mut **d, of(j)),
-                    &part(&*gathered, j * n, n),
-                    &mut part_mut(p, j * n, n),
+                    by,
+                    of(j),
+                    &part(&self.gathered, j * n, n),
+                    &mut part_mut(&mut self.p, j * n, n),
                 )?;
             }
         }
-        let mut h_one = h_one;
         h_one[0] = 1.0;
-        let staged_one = gpu.stream().upload(one, h_one)?;
-        let read = gpu.stream().download(h, &part(&*scalars, 0, 2 * k))?;
-        let (read, h_one) = turn_read!(read.join(staged_one)?)?;
-        h = read;
-        *home_one = Some(h_one);
-        for j in 0..k {
-            (norm[j], rs[j]) = (h[j].sqrt(), h[k + j]);
-        }
-        if let Some(harvest) = harvest.as_mut() {
+        let staged_one = gpu.stream().upload(&mut self.one, h_one)?;
+        let read = gpu.stream().download(h, &part(&self.scalars, 0, 2 * k))?;
+        let (h, h_one) = turn_read!(read.join(staged_one)?)?;
+        self.h_one = Some(h_one);
+        columns.read_start(&h);
+        if let Some(harvest) = deflating.harvest.as_mut() {
             for g in 0..harvest.windows.len() {
                 let j = harvest.windows[g].column;
                 if j == k {
                     continue;
                 }
-                harvest.append(gpu, n, g, &part(&*p, j * n, n), (rs[j], None))?;
+                harvest.append(gpu, n, g, &part(&self.p, j * n, n), columns.rs[j], None)?;
             }
         }
-
         // ‖b‖ of each column, which the fp32 phase's bound ρ scales.
-        let b_norm = norm.clone();
-        let mut fp32 = fp32_until.is_some();
+        columns.b_norm = columns.norm.clone();
+        Ok(h)
+    }
+
+    /// The fp32 phase's restart: r = b − A x by an fp64 product over
+    /// every column, p = s = M r, and their `‖r‖` and `r·s` read.
+    fn restart(
+        &mut self,
+        held: &mut Held<'_>,
+        system: &System<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+        x: &impl DeviceSlice<f64>,
+        columns: &mut Columns,
+        h: PinnedScratch<'a, f64>,
+        op: &mut impl FnMut(
+            &mut Held<'_>,
+            &[usize],
+            &Part<'_, f64>,
+            &mut PartMut<'_, f64>,
+            bool,
+        ) -> Status,
+    ) -> Result<PinnedScratch<'a, f64>> {
+        let (n, k) = (self.n, columns.k);
+        let nk = n * k;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Pcg::new's contracts, and the entry's: k is at most its"
+        )]
+        let (ni, ki) = (n as i32, k as i32);
+        let fp32_ratio = columns.largest_ratio();
+        columns.fp32 = false;
+        columns.active.clear();
+        columns.active.extend(0..k);
+        let product = &mut part_mut(&mut self.product, 0, nk);
+        op(held, &columns.active, &part(x, 0, nk), product, false)?;
+        let gpu = held.gpu(GPU0);
+        gpu.geam(
+            OP_N,
+            OP_N,
+            ni,
+            ki,
+            1.0,
+            &part(system.b, 0, nk),
+            ni,
+            -1.0,
+            &part(&self.product, 0, nk),
+            ni,
+            &mut part_mut(&mut self.r, 0, nk),
+            ni,
+        )?;
+        let p = &mut part_mut(&mut self.p, 0, nk);
+        precondition(
+            gpu,
+            n,
+            system.diagonal,
+            system.of,
+            &columns.active,
+            &self.r,
+            p,
+        )?;
+        dots(
+            gpu,
+            n,
+            k,
+            (&self.r, &self.r),
+            &mut part_mut(&mut self.scalars, 0, k),
+        )?;
+        dots(
+            gpu,
+            n,
+            k,
+            (&self.r, &self.p),
+            &mut part_mut(&mut self.scalars, k, k),
+        )?;
+        let h = turn_read!(gpu.stream().download(h, &part(&self.scalars, 0, 2 * k))?)?;
+        columns.read_start(&h);
+        log::info!(
+            "{}: fp32 products end after {} sweeps at the largest |r| / |b| {fp32_ratio:.3e} \
+             against {:.1e}; fp64 from a restart at x, its true |r| / |b| {:.3e}",
+            system.step,
+            columns.sweeps,
+            system.fp32_until.unwrap_or(0.0),
+            columns.largest_ratio()
+        );
+        Ok(h)
+    }
+
+    /// A p over the active columns, gathered unless they are all, and
+    /// their p·Ap read.
+    fn curvature(
+        &mut self,
+        held: &mut Held<'_>,
+        columns: &Columns,
+        h: PinnedScratch<'a, f64>,
+        op: &mut impl FnMut(
+            &mut Held<'_>,
+            &[usize],
+            &Part<'_, f64>,
+            &mut PartMut<'_, f64>,
+            bool,
+        ) -> Status,
+    ) -> Result<PinnedScratch<'a, f64>> {
+        let (n, active) = (self.n, &columns.active);
+        let (m, every) = (active.len(), active.len() == columns.k);
+        let gpu = held.gpu(GPU0);
+        if !every {
+            gather(gpu, n, active, &self.p, &mut self.gathered)?;
+        }
+        let directions = part(if every { &self.p } else { &self.gathered }, 0, n * m);
+        let product = &mut part_mut(&mut self.product, 0, n * m);
+        op(held, active, &directions, product, columns.fp32)?;
+        let gpu = held.gpu(GPU0);
+        let to = &mut part_mut(&mut self.scalars, 0, m);
+        dots(gpu, n, m, (&directions, &self.product), to)?;
+        turn_read!(gpu.stream().download(h, &part(&self.scalars, 0, m))?)
+    }
+
+    /// Each active column's step α: x += α p and r −= α A p, and a
+    /// harvest's window told.
+    fn advance(
+        &mut self,
+        gpu: &GpuResources,
+        x: &mut impl DeviceSliceMut<f64>,
+        columns: &mut Columns,
+        mut harvest: Option<&mut Harvest<'_, '_, '_>>,
+        h: &[f64],
+    ) -> Status {
+        let n = self.n;
+        for (i, &j) in columns.active.iter().enumerate() {
+            let alpha = columns.rs[j] / h[i];
+            if let Some(lanczos) = columns.lanczos.get_mut(j) {
+                lanczos.alphas.push(alpha);
+            }
+            if let Some(harvest) = harvest.as_deref_mut() {
+                harvest.step(gpu, n, j, alpha)?;
+            }
+            let (p, to) = (part(&self.p, j * n, n), &mut part_mut(x, j * n, n));
+            axpy(gpu, n, alpha, &p, &self.one, 1.0, to)?;
+            let (ap, to) = (
+                part(&self.product, i * n, n),
+                &mut part_mut(&mut self.r, j * n, n),
+            );
+            axpy(gpu, n, -alpha, &ap, &self.one, 1.0, to)?;
+        }
+        Ok(())
+    }
+
+    /// s = M r over the active columns into the product (A p is spent),
+    /// and their `‖r‖²` and `r·s` read.
+    fn residual_turn(
+        &mut self,
+        gpu: &GpuResources,
+        system: &System<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+        columns: &Columns,
+        h: PinnedScratch<'a, f64>,
+    ) -> Result<PinnedScratch<'a, f64>> {
+        let (n, active) = (self.n, &columns.active);
+        let (m, every) = (active.len(), active.len() == columns.k);
+        if !every {
+            gather(gpu, n, active, &self.r, &mut self.gathered)?;
+        }
+        {
+            let residual = part(if every { &self.r } else { &self.gathered }, 0, n * m);
+            let mut s = part_mut(&mut self.product, 0, n * m);
+            precondition(
+                gpu,
+                n,
+                system.diagonal,
+                system.of,
+                active,
+                &residual,
+                &mut s,
+            )?;
+            let to = &mut part_mut(&mut self.scalars, 0, m);
+            dots(gpu, n, m, (&residual, &residual), to)?;
+            dots(
+                gpu,
+                n,
+                m,
+                (&residual, &s),
+                &mut part_mut(&mut self.scalars, m, m),
+            )?;
+        }
+        turn_read!(gpu.stream().download(h, &part(&self.scalars, 0, 2 * m))?)
+    }
+
+    /// p = s + β p for each column another sweep can read: not one at the
+    /// tolerance, and none after the last sweep.
+    ///
+    /// A deflated direction is made A-orthogonal to W, and a harvest's
+    /// window takes its column's s.
+    fn directions(
+        &mut self,
+        gpu: &GpuResources,
+        system: &System<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
+        columns: &mut Columns,
+        deflating: &mut Deflating<'_, '_, '_>,
+        h: &[f64],
+    ) -> Status {
+        let (n, m) = (self.n, columns.active.len());
+        let last = columns.sweeps == system.max_iterations;
+        for (i, &j) in columns.active.iter().enumerate() {
+            columns.norm[j] = h[i].sqrt();
+            if last || columns.norm[j] <= system.tolerance {
+                continue;
+            }
+            let beta = h[m + i] / columns.rs[j];
+            if let Some(lanczos) = columns.lanczos.get_mut(j) {
+                lanczos.betas.push(beta);
+            }
+            let s = part(&self.product, i * n, n);
+            axpy(
+                gpu,
+                n,
+                1.0,
+                &s,
+                &self.one,
+                beta,
+                &mut part_mut(&mut self.p, j * n, n),
+            )?;
+            if let Some(by) = deflating.by.as_mut() {
+                deflate(
+                    gpu,
+                    n,
+                    by,
+                    (system.of)(j),
+                    &s,
+                    &mut part_mut(&mut self.p, j * n, n),
+                )?;
+            }
+            if let Some(harvest) = deflating.harvest.as_mut()
+                && let Some(g) = harvest.windows.iter().position(|w| w.column == j)
+            {
+                harvest.append(gpu, n, g, &s, h[m + i], Some(beta))?;
+            }
+            columns.rs[j] = h[m + i];
+        }
+        Ok(())
+    }
+
+    /// The true residuals: A x − b over every column, by one more
+    /// product, into the gathered block, and their norms read.
+    fn close(
+        &mut self,
+        held: &mut Held<'_>,
+        b: &impl DeviceSlice<f64>,
+        x: &impl DeviceSlice<f64>,
+        residuals: &mut [f64],
+        h: PinnedScratch<'a, f64>,
+        op: &mut impl FnMut(
+            &mut Held<'_>,
+            &[usize],
+            &Part<'_, f64>,
+            &mut PartMut<'_, f64>,
+            bool,
+        ) -> Status,
+    ) -> Result<PinnedScratch<'a, f64>> {
+        let (n, k) = (self.n, residuals.len());
+        let nk = n * k;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Pcg::new's contracts, and the entry's: k is at most its"
+        )]
+        let (ni, ki) = (n as i32, k as i32);
+        let every: Vec<usize> = (0..k).collect();
+        let product = &mut part_mut(&mut self.product, 0, nk);
+        op(held, &every, &part(x, 0, nk), product, false)?;
+        let gpu = held.gpu(GPU0);
+        gpu.geam(
+            OP_N,
+            OP_N,
+            ni,
+            ki,
+            1.0,
+            &part(&self.product, 0, nk),
+            ni,
+            -1.0,
+            &part(b, 0, nk),
+            ni,
+            &mut part_mut(&mut self.gathered, 0, nk),
+            ni,
+        )?;
+        let to = &mut part_mut(&mut self.scalars, 0, k);
+        dots(gpu, n, k, (&self.gathered, &self.gathered), to)?;
+        let h = turn_read!(gpu.stream().download(h, &part(&self.scalars, 0, k))?)?;
+        for (residual, square) in residuals.iter_mut().zip(&h[..k]) {
+            *residual = square.sqrt();
+        }
+        Ok(h)
+    }
+}
+
+impl<'s, 'p, 'a> Deflating<'s, 'p, 'a> {
+    /// The use `deflation` asks of the layout's `tenants`, for `k`
+    /// columns in the groups `of` names; neither without both.
+    fn new(
+        deflation: Option<Deflation<'s, 'p>>,
+        tenants: Option<&'s mut Deflated<'a>>,
+        k: usize,
+        of: &dyn Fn(usize) -> usize,
+    ) -> Self {
+        match (deflation, tenants) {
+            (Some(Deflation::By(w, aw)), Some(d)) => Self {
+                by: Some(By { w, aw, d }),
+                harvest: None,
+            },
+            (Some(Deflation::Harvest(into, counts)), Some(d)) => {
+                let windows = (0..d.groups)
+                    .map(|g| Window::new((0..k).find(|&j| of(j) == g).unwrap_or(k), d.m))
+                    .collect();
+                let harvest = Some(Harvest {
+                    into,
+                    counts,
+                    d,
+                    windows,
+                });
+                Self { by: None, harvest }
+            }
+            _ => Self {
+                by: None,
+                harvest: None,
+            },
+        }
+    }
+}
+
+impl Columns {
+    /// The record of `k` columns before the start, every one active.
+    fn new(k: usize, ritz: bool, fp32: bool) -> Self {
+        Self {
+            k,
+            norm: vec![0.0; k],
+            rs: vec![0.0; k],
+            b_norm: Vec::new(),
+            active: (0..k).collect(),
+            lanczos: vec![Lanczos::default(); if ritz { k } else { 0 }],
+            fp32,
+            sweeps: 0,
+        }
+    }
+
+    /// Every column's `‖r‖` and `r·s` from a read of all `2 k`.
+    fn read_start(&mut self, h: &[f64]) {
+        let k = self.k;
+        for j in 0..k {
+            (self.norm[j], self.rs[j]) = (h[j].sqrt(), h[k + j]);
+        }
+    }
+
+    /// The largest `‖r‖ / ‖b‖` of the columns.
+    fn largest_ratio(&self) -> f64 {
+        (0..self.k).fold(0.0_f64, |l, j| l.max(self.norm[j] / self.b_norm[j]))
+    }
+
+    /// Whether the fp32 phase ends here: at its cap, or once every column
+    /// is at or under ρ ‖b‖ or the tolerance.
+    ///
+    /// A column the fp32 recurrence stopped is restarted too.
+    fn fp32_ends(&self, tolerance: f64, max_iterations: usize, fp32_until: Option<f64>) -> bool {
         let rho = fp32_until.unwrap_or(0.0);
-        let mut sweeps = 0;
-        loop {
-            // The fp32 phase ends at its cap, or once every column is at
-            // or under ρ ‖b‖ or the tolerance: a column the fp32
-            // recurrence stopped is restarted too.
-            if fp32
-                && (sweeps >= max_iterations / 2
-                    || (0..k).all(|j| norm[j] <= rho * b_norm[j] || norm[j] <= tolerance))
-            {
-                // The restart: r = b − A x by an fp64 product over every
-                // column, p = s = M r, and their ‖r‖ and r·s.
-                let largest =
-                    |norm: &[f64]| (0..k).fold(0.0_f64, |l, j| l.max(norm[j] / b_norm[j]));
-                let fp32_ratio = largest(&norm);
-                fp32 = false;
-                active.clear();
-                active.extend(0..k);
-                op(
-                    held,
-                    &active,
-                    &part(&*x, 0, nk),
-                    &mut part_mut(product, 0, nk),
-                    false,
-                )?;
-                let gpu = held.gpu(GPU0);
-                gpu.geam(
-                    OP_N,
-                    OP_N,
-                    ni,
-                    ki,
-                    1.0,
-                    &part(b, 0, nk),
-                    ni,
-                    -1.0,
-                    &part(&*product, 0, nk),
-                    ni,
-                    &mut part_mut(r, 0, nk),
-                    ni,
-                )?;
-                precondition(gpu, n, m_of, &active, &*r, &mut part_mut(p, 0, nk))?;
-                dots(gpu, n, k, (&*r, &*r), &mut part_mut(scalars, 0, k))?;
-                dots(gpu, n, k, (&*r, &*p), &mut part_mut(scalars, k, k))?;
-                h = turn_read!(gpu.stream().download(h, &part(&*scalars, 0, 2 * k))?)?;
-                for j in 0..k {
-                    (norm[j], rs[j]) = (h[j].sqrt(), h[k + j]);
-                }
-                log::info!(
-                    "{step}: fp32 products end after {sweeps} sweeps at the largest |r| / |b| \
-                     {fp32_ratio:.3e} against {rho:.1e}; fp64 from a restart at x, its true \
-                     |r| / |b| {:.3e}",
-                    largest(&norm)
-                );
-            }
-            // A NaN norm is not at or below the tolerance: its column stays
-            // active, and its NaN curvature then stops the solve.
-            active.clear();
-            active.extend((0..k).filter(|&j| norm[j] > tolerance || norm[j].is_nan()));
-            if active.is_empty() {
-                break;
-            }
-            if sweeps == max_iterations {
-                let largest = active.iter().fold(0.0_f64, |l, &j| l.max(norm[j]));
-                *home = Some(h);
-                return Err(Error::max_iterations_exceeded(format!(
-                    "{step}: {} of {k} columns above the tolerance {tolerance:.1e} after \
-                     {max_iterations} sweeps, the largest |r| {largest:.3e}",
-                    active.len()
-                )));
-            }
-            sweeps += 1;
-            let (m, every) = (active.len(), active.len() == k);
+        let (norm, b_norm) = (&self.norm, &self.b_norm);
+        self.fp32
+            && (self.sweeps >= max_iterations / 2
+                || (0..self.k).all(|j| norm[j] <= rho * b_norm[j] || norm[j] <= tolerance))
+    }
 
-            // A p over the active columns, gathered unless they are all, and
-            // their p·Ap.
-            let gpu = held.gpu(GPU0);
-            if !every {
-                gather(gpu, n, &active, &*p, gathered)?;
-            }
-            {
-                let directions = part(if every { &*p } else { &*gathered }, 0, n * m);
-                op(
-                    held,
-                    &active,
-                    &directions,
-                    &mut part_mut(product, 0, n * m),
-                    fp32,
-                )?;
-                let gpu = held.gpu(GPU0);
-                dots(
-                    gpu,
-                    n,
-                    m,
-                    (&directions, &*product),
-                    &mut part_mut(scalars, 0, m),
-                )?;
-            }
-            let gpu = held.gpu(GPU0);
-            h = turn_read!(gpu.stream().download(h, &part(&*scalars, 0, m))?)?;
-            if let Some((i, &j)) = active
-                .iter()
-                .enumerate()
-                .find(|&(i, _)| h[i] <= 0.0 || h[i].is_nan())
-            {
-                let curvature = h[i];
-                *home = Some(h);
-                return Err(Error::divergence(format!(
-                    "{step}: p·Ap = {curvature:.3e} in column {j} at sweep {sweeps}: the \
-                     operator is not positive definite"
-                )));
-            }
-            for (i, &j) in active.iter().enumerate() {
-                let alpha = rs[j] / h[i];
-                if let Some((alphas, _)) = lanczos.get_mut(j) {
-                    alphas.push(alpha);
-                }
-                if let Some(harvest) = harvest.as_mut() {
-                    harvest.step(gpu, n, j, alpha)?;
-                }
-                axpy(
-                    gpu,
-                    n,
-                    alpha,
-                    &part(&*p, j * n, n),
-                    one,
-                    (1.0, &mut part_mut(x, j * n, n)),
-                )?;
-                axpy(
-                    gpu,
-                    n,
-                    -alpha,
-                    &part(&*product, i * n, n),
-                    one,
-                    (1.0, &mut part_mut(r, j * n, n)),
-                )?;
-            }
+    /// The active columns: those above the tolerance.
+    ///
+    /// A NaN norm is not at or below the tolerance: its column stays
+    /// active, and its NaN curvature then stops the solve.
+    fn activate(&mut self, tolerance: f64) {
+        let norm = &self.norm;
+        self.active.clear();
+        self.active
+            .extend((0..self.k).filter(|&j| norm[j] > tolerance || norm[j].is_nan()));
+    }
 
-            // s = M r over the same columns into the product (A p is spent),
-            // and their ‖r‖² and r·s.
-            if !every {
-                gather(gpu, n, &active, &*r, gathered)?;
-            }
-            {
-                let residual = part(if every { &*r } else { &*gathered }, 0, n * m);
-                let mut s = part_mut(product, 0, n * m);
-                precondition(gpu, n, m_of, &active, &residual, &mut s)?;
-                dots(
-                    gpu,
-                    n,
-                    m,
-                    (&residual, &residual),
-                    &mut part_mut(scalars, 0, m),
-                )?;
-                dots(gpu, n, m, (&residual, &s), &mut part_mut(scalars, m, m))?;
-            }
-            h = turn_read!(gpu.stream().download(h, &part(&*scalars, 0, 2 * m))?)?;
-            // p = s + β p for each column another sweep can read: not one
-            // at the tolerance, and none after the last sweep.
-            let last = sweeps == max_iterations;
-            for (i, &j) in active.iter().enumerate() {
-                norm[j] = h[i].sqrt();
-                if last || norm[j] <= tolerance {
-                    continue;
-                }
-                let beta = h[m + i] / rs[j];
-                if let Some((_, betas)) = lanczos.get_mut(j) {
-                    betas.push(beta);
-                }
-                axpy(
-                    gpu,
-                    n,
-                    1.0,
-                    &part(&*product, i * n, n),
-                    one,
-                    (beta, &mut part_mut(p, j * n, n)),
-                )?;
-                if let Some((spaces, d)) = deflation.as_mut() {
-                    deflate(
-                        gpu,
-                        n,
-                        (*spaces, &mut **d, of(j)),
-                        &part(&*product, i * n, n),
-                        &mut part_mut(p, j * n, n),
-                    )?;
-                }
-                if let Some(harvest) = harvest.as_mut()
-                    && let Some(g) = harvest.windows.iter().position(|w| w.column == j)
-                {
-                    harvest.append(
-                        gpu,
-                        n,
-                        g,
-                        &part(&*product, i * n, n),
-                        (h[m + i], Some(beta)),
-                    )?;
-                }
-                rs[j] = h[m + i];
-            }
-        }
+    /// The error of a solve whose sweeps ran out.
+    fn exhausted(&self, step: &str, tolerance: f64) -> Error {
+        let largest = self
+            .active
+            .iter()
+            .fold(0.0_f64, |l, &j| l.max(self.norm[j]));
+        Error::max_iterations_exceeded(format!(
+            "{step}: {} of {} columns above the tolerance {tolerance:.1e} after {} sweeps, the \
+             largest |r| {largest:.3e}",
+            self.active.len(),
+            self.k,
+            self.sweeps
+        ))
+    }
 
-        if let Some(harvest) = harvest {
-            harvest.finish(held.gpu(GPU0), step, n)?;
-        }
+    /// The error of an active column whose `p·Ap`, read into `h`, is not
+    /// positive, if one is.
+    fn indefinite(&self, step: &str, h: &[f64]) -> Option<Error> {
+        let mut active = self.active.iter().enumerate();
+        let (i, &j) = active.find(|&(i, _)| h[i] <= 0.0 || h[i].is_nan())?;
+        let (curvature, sweeps) = (h[i], self.sweeps);
+        Some(Error::divergence(format!(
+            "{step}: p·Ap = {curvature:.3e} in column {j} at sweep {sweeps}: the operator is not \
+             positive definite"
+        )))
+    }
 
-        for (j, (alphas, betas)) in lanczos.iter().enumerate() {
+    /// Each column's Ritz values of `M A` said at the debug level, where
+    /// its α and β were kept.
+    fn say_ritz(&self, step: &str) {
+        for (j, Lanczos { alphas, betas }) in self.lanczos.iter().enumerate() {
             let values = ritz_values(alphas, betas);
             if let (Some(&least), Some(&most)) = (values.first(), values.last()) {
                 let shown: Vec<String> =
@@ -523,61 +800,16 @@ impl Solver<'_> {
                     "{step}: column {j}'s Ritz values of M A over its {} sweeps, |r| {:.3e}: \
                      the largest {most:.4e}, the ratio {:.3e}, the smallest [{}]",
                     alphas.len(),
-                    norm[j],
+                    self.norm[j],
                     most / least,
                     shown.join(", ")
                 );
             }
         }
-
-        // Without the closing product, the recurrence's ‖r‖ a column.
-        if !closing {
-            residuals.copy_from_slice(&norm);
-            *home = Some(h);
-            return Ok(sweeps);
-        }
-
-        // The true residuals: A x − b over every column, by one more
-        // product, into the gathered block.
-        active.clear();
-        active.extend(0..k);
-        op(
-            held,
-            &active,
-            &part(&*x, 0, nk),
-            &mut part_mut(product, 0, nk),
-            false,
-        )?;
-        let gpu = held.gpu(GPU0);
-        gpu.geam(
-            OP_N,
-            OP_N,
-            ni,
-            ki,
-            1.0,
-            &part(&*product, 0, nk),
-            ni,
-            -1.0,
-            &part(b, 0, nk),
-            ni,
-            &mut part_mut(gathered, 0, nk),
-            ni,
-        )?;
-        dots(
-            gpu,
-            n,
-            k,
-            (&*gathered, &*gathered),
-            &mut part_mut(scalars, 0, k),
-        )?;
-        h = turn_read!(gpu.stream().download(h, &part(&*scalars, 0, k))?)?;
-        for (residual, square) in residuals.iter_mut().zip(&h[..k]) {
-            *residual = square.sqrt();
-        }
-        *home = Some(h);
-        Ok(sweeps)
     }
+}
 
+impl Solver<'_> {
     /// `A x − b` of the last solve's first `columns` columns, side by side,
     /// `n` each: the vectors whose norms are its true residuals, held
     /// until the next solve. The stationary forms that read a solution's

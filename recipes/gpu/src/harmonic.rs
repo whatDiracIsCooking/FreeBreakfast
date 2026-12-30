@@ -58,10 +58,10 @@ use contracts::{debug_requires, requires};
 use fb_core::constants::{
     ELECTRON_MASSES_PER_DALTON, KM_PER_MOL_PER_E2_DALTON, WAVENUMBERS_PER_HARTREE,
 };
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::types::Double3;
 use fb_core::{eq, fits_i32, le};
-use fb_core_gpu::budget::{Layout, Lease, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::device::{GpuResources, OP_N, OP_T, part, part_mut};
 
 use crate::orient_columns;
@@ -194,11 +194,7 @@ impl Harmonic {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the analysis's inputs and its three optional outputs"
-    )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the projection, the eigensolve and the modes in place, each stage spending the last one's"
+        reason = "its callers are outside this file group"
     )]
     pub fn analyse(
         self,
@@ -243,89 +239,39 @@ impl Harmonic {
         let k = rigid_basis(masses, positions, &mut hq);
 
         // 2. P H_m P, its eigensolve and W = Qᵀ V on gpu0.
-        let mut d_h = scratch.device(GPU0, d_hessian);
-        let mut d_q = scratch.device(GPU0, q);
-        let mut d_t = scratch.device(GPU0, t);
-        let mut d_s = scratch.device(GPU0, s);
-        let mut d_values = scratch.device(GPU0, values);
-        let mut d_w = scratch.device(GPU0, w);
-        let mut d_work = scratch.device(GPU0, work);
-        let mut d_info = scratch.device(GPU0, info);
+        let mut d = Tenants {
+            h: scratch.device(GPU0, d_hessian),
+            q: scratch.device(GPU0, q),
+            t: scratch.device(GPU0, t),
+            s: scratch.device(GPU0, s),
+            values: scratch.device(GPU0, values),
+            w: scratch.device(GPU0, w),
+            work: scratch.device(GPU0, work),
+            info: scratch.device(GPU0, info),
+            dq: scratch.device(GPU0, dq),
+        };
         // Dropped: each staging is a tenant of the lease, carved until the
         // step-end sync, and nothing rewrites it, so its leak costs nothing.
-        drop(gpu.stream().upload(&mut d_h, h)?);
-        drop(gpu.stream().upload(&mut d_q, hq)?);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "Harmonic::new's contract holds n to an i32, and k is at most RIGID"
-        )]
-        let (ni, ki) = (n as i32, k as i32);
-        let (t_nk, s_kk) = (
-            &mut part_mut(&mut d_t, 0, n * k),
-            &mut part_mut(&mut d_s, 0, k * k),
-        );
-        let q_nk = &part(&d_q, 0, n * k);
-        // T = H_m Q, S = Qᵀ T, U = T − ½ Q S over T.
-        gpu.gemm(
-            OP_N, OP_N, ni, ki, ni, 1.0, &d_h, ni, q_nk, ni, 0.0, t_nk, ni,
-        )?;
-        gpu.gemm(
-            OP_T, OP_N, ki, ki, ni, 1.0, q_nk, ni, t_nk, ni, 0.0, s_kk, ki,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, ni, ki, ki, -0.5, q_nk, ni, s_kk, ki, 1.0, t_nk, ni,
-        )?;
-        // H_m − Q Uᵀ − U Qᵀ.
-        gpu.gemm(
-            OP_N, OP_T, ni, ni, ki, -1.0, q_nk, ni, t_nk, ni, 1.0, &mut d_h, ni,
-        )?;
-        gpu.gemm(
-            OP_N, OP_T, ni, ni, ki, -1.0, t_nk, ni, q_nk, ni, 1.0, &mut d_h, ni,
-        )?;
-        gpu.syevd(n, &mut d_h, &mut d_values, &mut d_work, &mut d_info)?;
-        // Each eigenvector's sign by the recipes' convention, not syevd's,
-        // which follows round-off from run to run, before anything
-        // reads V.
-        orient_columns(gpu, ni, ni, &mut d_h, ni)?;
-        // W = Qᵀ V, k × n.
-        let w_kn = &mut part_mut(&mut d_w, 0, k * n);
-        gpu.gemm(
-            OP_T, OP_N, ki, ni, ni, 1.0, q_nk, ni, &d_h, ni, 0.0, w_kn, ki,
-        )?;
-
-        // ∂μ/∂Q = Vᵀ M^(−1/2) ∂μ/∂x, n × 3, the derivative column-major.
-        let mut d_dq = scratch.device(GPU0, dq);
-        let (mut infrared, d_dq) = if let Some((dipole, intensities)) = infrared {
-            let mut h = scratch.pinned(GPU0, h_dmu);
-            for x in 0..n {
-                for c in 0..3 {
-                    h[x + n * c] = dipole[3 * x + c] / sqrt_mass(x);
-                }
-            }
-            let mut d_dmu = scratch.device(GPU0, dmu);
-            drop(gpu.stream().upload(&mut d_dmu, h)?);
-            gpu.gemm(
-                OP_T, OP_N, ni, 3, ni, 1.0, &d_h, ni, &d_dmu, ni, 0.0, &mut d_dq, ni,
-            )?;
-            (Some(intensities), &d_dq)
-        } else {
-            // Zeros, read and dropped: the read is one shape either way.
-            gpu.stream().zero(&mut d_dq)?;
-            (None, &d_dq)
-        };
+        drop(gpu.stream().upload(&mut d.h, h)?);
+        drop(gpu.stream().upload(&mut d.q, hq)?);
+        d.eigensolve(gpu, n, k)?;
+        let dipole = infrared.as_ref().map(|(dipole, _)| *dipole);
+        d.dipole_derivative(gpu, scratch, masses, dipole, h_dmu, dmu)?;
+        let infrared = infrared.map(|(_, intensities)| intensities);
+        let (d_h, d_values, d_info, d_dq) = (&d.h, &d.values, &d.info, &d.dq);
+        let w_kn = &part(&d.w, 0, k * n);
 
         // 3. One read after the last enqueue: the eigenvalues, W, the flag
         // and ∂μ/∂Q.
         let stream = gpu.stream();
         let read = stream
-            .download(scratch.pinned(GPU0, h_values), &d_values)?
+            .download(scratch.pinned(GPU0, h_values), d_values)?
             .join(stream.download(scratch.pinned(GPU0, h_w), w_kn)?)?
-            .join(stream.download(scratch.pinned(GPU0, h_info), &d_info)?)?
+            .join(stream.download(scratch.pinned(GPU0, h_info), d_info)?)?
             .join(stream.download(scratch.pinned(GPU0, h_dq), d_dq)?)?;
-        let (vectors, mut modes) = match modes {
+        let (vectors, modes) = match modes {
             Some((span, l)) => (
-                Some(stream.download(scratch.pinned(GPU0, span), &d_h)?),
+                Some(stream.download(scratch.pinned(GPU0, span), d_h)?),
                 Some(l),
             ),
             None => (None, None),
@@ -341,19 +287,7 @@ impl Harmonic {
                 flag[0]
             )));
         }
-        let weight = |j: usize| w[k * j..k * (j + 1)].iter().map(|e| e * e).sum::<f64>();
-        // The k modes most inside Q's span, by selection: k is at most 6.
-        let mut rigid = [usize::MAX; RIGID];
-        for r in 0..k {
-            rigid[r] = (0..n)
-                .filter(|j| !rigid[..r].contains(j))
-                .max_by(|&a, &b| weight(a).total_cmp(&weight(b)))
-                .unwrap_or(0);
-        }
-        let largest = lambda.iter().fold(0.0_f64, |l, e| l.max(e.abs()));
-        let projected = rigid[..k]
-            .iter()
-            .fold(0.0_f64, |l, &j| l.max(lambda[j].abs()));
+        let (rigid, projected) = rigid_modes(n, k, &lambda, &w);
         // V, enqueued before the first wait, so this one finds it landed.
         let vectors = match vectors {
             #[expect(
@@ -363,34 +297,193 @@ impl Harmonic {
             Some(pending) => Some(pending.sync()?),
             None => None,
         };
-        let mut internal = 0;
-        for (j, &value) in lambda.iter().enumerate() {
-            if rigid[..k].contains(&j) {
-                continue;
-            }
-            if let (Some(v), Some(l)) = (vectors.as_deref(), modes.as_deref_mut()) {
-                for x in 0..n {
-                    l[x + n * internal] = v[x + n * j] / sqrt_mass(x);
-                }
-            }
-            let modes = internal;
-            let omega = (value.abs() / ELECTRON_MASSES_PER_DALTON).sqrt() * WAVENUMBERS_PER_HARTREE;
-            frequencies[modes] = if value < 0.0 { -omega } else { omega };
-            if let Some(intensities) = infrared.as_deref_mut() {
-                let squared: f64 = (0..3).map(|c| dq[j + n * c].powi(2)).sum();
-                intensities[modes] = KM_PER_MOL_PER_E2_DALTON * squared;
-            }
-            internal += 1;
-        }
-        Ok(Vibrations {
-            modes: internal,
-            projected: if largest > 0.0 {
-                projected / largest
-            } else {
-                0.0
-            },
-        })
+        let landed = Landed {
+            lambda: &lambda,
+            dq: &dq,
+            vectors: vectors.as_deref(),
+        };
+        let out = Spectrum {
+            frequencies,
+            intensities: infrared,
+            modes,
+        };
+        let modes = internal_modes(masses, &rigid[..k], &landed, out);
+        Ok(Vibrations { modes, projected })
     }
+}
+
+/// The analysis's device tenants carved, through the eigensolve.
+struct Tenants<'a> {
+    /// The mass-weighted Hessian, then its eigenvectors V.
+    h: DeviceScratch<'a, f64>,
+    q: DeviceScratch<'a, f64>,
+    t: DeviceScratch<'a, f64>,
+    s: DeviceScratch<'a, f64>,
+    values: DeviceScratch<'a, f64>,
+    w: DeviceScratch<'a, f64>,
+    work: DeviceScratch<'a, f64>,
+    info: DeviceScratch<'a, i32>,
+    /// `∂μ/∂Q`, `n × 3`.
+    dq: DeviceScratch<'a, f64>,
+}
+
+impl Tenants<'_> {
+    /// `P H_m P` over H_m for the `k` rigid motions in Q, its eigensolve
+    /// with each eigenvector's sign fixed, and `W = Qᵀ V`, on gpu0.
+    fn eigensolve(&mut self, gpu: &GpuResources, n: usize, k: usize) -> Status {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Harmonic::new's contract holds n to an i32, and k is at most RIGID"
+        )]
+        let (ni, ki) = (n as i32, k as i32);
+        let d_h = &mut self.h;
+        let (t_nk, s_kk) = (
+            &mut part_mut(&mut self.t, 0, n * k),
+            &mut part_mut(&mut self.s, 0, k * k),
+        );
+        let q_nk = &part(&self.q, 0, n * k);
+        // T = H_m Q, S = Qᵀ T, U = T − ½ Q S over T.
+        gpu.gemm(
+            OP_N, OP_N, ni, ki, ni, 1.0, &*d_h, ni, q_nk, ni, 0.0, t_nk, ni,
+        )?;
+        gpu.gemm(
+            OP_T, OP_N, ki, ki, ni, 1.0, q_nk, ni, t_nk, ni, 0.0, s_kk, ki,
+        )?;
+        gpu.gemm(
+            OP_N, OP_N, ni, ki, ki, -0.5, q_nk, ni, s_kk, ki, 1.0, t_nk, ni,
+        )?;
+        // H_m − Q Uᵀ − U Qᵀ.
+        gpu.gemm(
+            OP_N, OP_T, ni, ni, ki, -1.0, q_nk, ni, t_nk, ni, 1.0, d_h, ni,
+        )?;
+        gpu.gemm(
+            OP_N, OP_T, ni, ni, ki, -1.0, t_nk, ni, q_nk, ni, 1.0, d_h, ni,
+        )?;
+        gpu.syevd(n, d_h, &mut self.values, &mut self.work, &mut self.info)?;
+        // Each eigenvector's sign by the recipes' convention, not syevd's,
+        // which follows round-off from run to run, before anything
+        // reads V.
+        orient_columns(gpu, ni, ni, d_h, ni)?;
+        // W = Qᵀ V, k × n.
+        let w_kn = &mut part_mut(&mut self.w, 0, k * n);
+        gpu.gemm(
+            OP_T, OP_N, ki, ni, ni, 1.0, q_nk, ni, &*d_h, ni, 0.0, w_kn, ki,
+        )
+    }
+}
+
+impl Tenants<'_> {
+    /// `∂μ/∂Q = Vᵀ M^(−1/2) ∂μ/∂x`, `n × 3`, from the dipole derivative
+    /// staged column-major through `h_dmu` into `dmu`; zeros without one.
+    ///
+    /// The zeros are read and dropped: the read is one shape either way.
+    fn dipole_derivative(
+        &mut self,
+        gpu: &GpuResources,
+        scratch: &Lease<'_>,
+        masses: &[f64],
+        dipole: Option<&[f64]>,
+        h_dmu: Span<f64>,
+        dmu: Span<f64>,
+    ) -> Status {
+        let Some(dipole) = dipole else {
+            return gpu.stream().zero(&mut self.dq);
+        };
+        let n = 3 * masses.len();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "Harmonic::new's contract holds n to an i32"
+        )]
+        let ni = n as i32;
+        let mut h = scratch.pinned(GPU0, h_dmu);
+        for x in 0..n {
+            for c in 0..3 {
+                h[x + n * c] = dipole[3 * x + c] / masses[x / 3].sqrt();
+            }
+        }
+        let mut d_dmu = scratch.device(GPU0, dmu);
+        // Dropped, as the Hessian's staging is.
+        drop(gpu.stream().upload(&mut d_dmu, h)?);
+        let (v, to) = (&self.h, &mut self.dq);
+        gpu.gemm(OP_T, OP_N, ni, 3, ni, 1.0, v, ni, &d_dmu, ni, 0.0, to, ni)
+    }
+}
+
+/// What the analysis's reads brought down, for the modes' loop.
+struct Landed<'s> {
+    /// The eigenvalues, ascending.
+    lambda: &'s [f64],
+    /// `∂μ/∂Q`, `n × 3` column-major.
+    dq: &'s [f64],
+    /// The eigenvectors V, where the modes were asked.
+    vectors: Option<&'s [f64]>,
+}
+
+/// Where the internal modes' results go: the analysis's outputs.
+struct Spectrum<'s> {
+    frequencies: &'s mut [f64],
+    intensities: Option<&'s mut [f64]>,
+    modes: Option<&'s mut [f64]>,
+}
+
+/// The `k` modes most inside Q's span, by their weights in `w = Qᵀ V`
+/// (`k × n`), and the largest `|λ|` among them over the largest of all.
+///
+/// By selection: k is at most 6.
+fn rigid_modes(n: usize, k: usize, lambda: &[f64], w: &[f64]) -> ([usize; RIGID], f64) {
+    let weight = |j: usize| w[k * j..k * (j + 1)].iter().map(|e| e * e).sum::<f64>();
+    let mut rigid = [usize::MAX; RIGID];
+    for r in 0..k {
+        rigid[r] = (0..n)
+            .filter(|j| !rigid[..r].contains(j))
+            .max_by(|&a, &b| weight(a).total_cmp(&weight(b)))
+            .unwrap_or(0);
+    }
+    let largest = lambda.iter().fold(0.0_f64, |l, e| l.max(e.abs()));
+    let projected = rigid[..k]
+        .iter()
+        .fold(0.0_f64, |l, &j| l.max(lambda[j].abs()));
+    let ratio = if largest > 0.0 {
+        projected / largest
+    } else {
+        0.0
+    };
+    (rigid, ratio)
+}
+
+/// Each mode outside `rigid` into the outputs' heads, in the
+/// eigenvalues' order: its wavenumber, its intensity and its Cartesian
+/// displacements where asked; their count.
+fn internal_modes(
+    masses: &[f64],
+    rigid: &[usize],
+    landed: &Landed<'_>,
+    mut out: Spectrum<'_>,
+) -> usize {
+    let n = landed.lambda.len();
+    let sqrt_mass = |i: usize| masses[i / 3].sqrt();
+    let mut internal = 0;
+    for (j, &value) in landed.lambda.iter().enumerate() {
+        if rigid.contains(&j) {
+            continue;
+        }
+        if let (Some(v), Some(l)) = (landed.vectors, out.modes.as_deref_mut()) {
+            for x in 0..n {
+                l[x + n * internal] = v[x + n * j] / sqrt_mass(x);
+            }
+        }
+        let modes = internal;
+        let omega = (value.abs() / ELECTRON_MASSES_PER_DALTON).sqrt() * WAVENUMBERS_PER_HARTREE;
+        out.frequencies[modes] = if value < 0.0 { -omega } else { omega };
+        if let Some(intensities) = out.intensities.as_deref_mut() {
+            let squared: f64 = (0..3).map(|c| landed.dq[j + n * c].powi(2)).sum();
+            intensities[modes] = KM_PER_MOL_PER_E2_DALTON * squared;
+        }
+        internal += 1;
+    }
+    internal
 }
 
 /// The rigid motions' orthonormal basis in mass-weighted coordinates into
