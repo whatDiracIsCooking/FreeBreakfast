@@ -3,7 +3,6 @@
 
 use std::ops::DerefMut;
 
-use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -13,17 +12,17 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use super::line::{WEIGHTS, inner_product};
+use super::line::inner_product;
+mod stages;
+
 use super::qd_sc::QD_WHO;
 #[cfg(doc)]
 use super::qd_sc::qd_sc_cubic_product;
-use crate::nevpt2::adjoint::{Functional, read, symmetrize};
-use crate::nevpt2::hessian_product::{
-    qd_adjoint_tangent, qd_adjoint_tangent_scratch, qd_orthonormal, source_tangent,
-};
-use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, off_diagonal};
+use crate::nevpt2::adjoint::Functional;
+use crate::nevpt2::hessian_product::qd_adjoint_tangent_scratch;
+use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt};
 use crate::nevpt2::sc_adjoint::{EnergyBars, transition_len};
-use crate::nevpt2::tangent::{qd_builders_second, qd_builders_tangent, qd_outputs_len};
+use crate::nevpt2::tangent::qd_outputs_len;
 use crate::nevpt2::zc;
 
 /// The odd five-point stencil's rungs and weights, exact through degree
@@ -103,16 +102,8 @@ pub(super) struct QdRoom<'r, 'b, 'l, 't, 's, H> {
     reason = "the public products', and the walks"
 )]
 #[expect(
-    clippy::too_many_lines,
-    reason = "the first tangents with the bars kept, Φ^SA's, the bars' second tangent, the passes, and X and A, in order"
-)]
-#[expect(
     clippy::type_complexity,
     reason = "the three walks' closures, their arguments spelled out once"
-)]
-#[expect(
-    clippy::disallowed_macros,
-    reason = "the bars' sets' lengths and orbital energies' bars, a few doubles a set and orbital"
 )]
 #[track_caller]
 pub(super) fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T, R, S>(
@@ -126,7 +117,7 @@ pub(super) fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T
     product: &mut impl DeviceSliceMut<f64>,
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
-    (walk, mut hvp, second): (
+    (walk, hvp, second): (
         impl FnOnce(
             &QdBuilt<'_>,
             &mut [EnergyBars<'_>],
@@ -155,9 +146,7 @@ pub(super) fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T
         ) -> Result<S>,
     ),
 ) -> Result<(QdAdjoint<T>, f64, Vec<f64>, R, S)> {
-    let (m, q, a, n) = (f.n_mo(), f.counts.aux, f.counts.act, weights.len());
-    let (m2, bq, ny) = (m * m, q * m * m, vectors.len());
-    let n_det = ny / n;
+    let (n, n_det) = (weights.len(), vectors.len() / weights.len());
     let held = qd_held_len(f, n, n_det);
     if scratch.len() < held {
         return Err(Error::config(format!(
@@ -168,429 +157,282 @@ pub(super) fn qd_line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, T
     let (h_dot, b_dot, c_dot, w_dot) = line;
     // ẇ = 0 is no weight slot: the fixed-weight path, bitwise.
     let w_dot = w_dot.filter(|d| d.iter().any(|&x| x != 0.0));
-    // How far the line moves each weight, max_r |ẇ_r| / w_r, so every
-    // stencil point's weights stay an average (ẇ sums to 0).
-    let moved = w_dot.map_or(&[][..], |d| d).iter().zip(weights).try_fold(
-        0.0_f64,
-        |most, (&d, &w)| match d {
+    let moved = weight_reach(w_dot, weights, who)?;
+    let x = Extents::new(f, n, n_det, who)?;
+    let (m2, bq, ny, a) = (x.m2, x.bq, x.ny, x.a);
+    let (outputs, bars_len, tl, pairs) = (x.outputs, x.bars_len, x.tl, x.pairs);
+
+    let (value, mut rest) = split_at_mut(scratch, outputs);
+    let (tangents, mut rest) = split_at_mut(&mut rest, 2 * outputs);
+    let (bars, mut rest) = split_at_mut(&mut rest, bars_len);
+    let (bar_dot, mut rest) = split_at_mut(&mut rest, bars_len);
+    let (h_bar, mut rest) = split_at_mut(&mut rest, m2);
+    let (lambda, mut rest) = split_at_mut(&mut rest, bq);
+    let (y, mut rest) = split_at_mut(&mut rest, ny);
+    let (h_t, mut rest) = split_at_mut(&mut rest, m2);
+    let (lambda_t, mut rest) = split_at_mut(&mut rest, bq);
+    let (y_t, mut rest) = split_at_mut(&mut rest, ny);
+    let (e0, mut rest) = split_at_mut(&mut rest, bars_len);
+    let (e1, mut rest) = split_at_mut(&mut rest, bars_len);
+    let (e2, mut rest) = split_at_mut(&mut rest, bars_len);
+    let (p0, mut rest) = split_at_mut(&mut rest, pairs * tl);
+    let (p1, mut rest) = split_at_mut(&mut rest, pairs * tl);
+    let (p2, mut rest) = split_at_mut(&mut rest, pairs * tl);
+    let (one_pair, mut rest) = split_at_mut(&mut rest, tl);
+    let (h_s, mut rest) = split_at_mut(&mut rest, m2);
+    let (b_s, mut rest) = split_at_mut(&mut rest, bq);
+    let (c_s, mut rest) = split_at_mut(&mut rest, ny);
+    let (h_p, mut rest) = split_at_mut(&mut rest, m2);
+    let (lambda_p, mut rest) = split_at_mut(&mut rest, bq);
+    let (y_p, mut rest) = split_at_mut(&mut rest, ny);
+    let (z_s, mut rest) = split_at_mut(&mut rest, m2);
+    let (sink, mut rest) = split_at_mut(&mut rest, m2);
+    let (w_act, mut rest) = split_at_mut(&mut rest, a * a);
+    let (gram, mut rest) = split_at_mut(&mut rest, 4 * n * n);
+    let (dot, work_d) = split_at_mut(&mut rest, 1);
+    let mut carved = Carved {
+        value,
+        tangents,
+        bars,
+        bar_dot,
+        h_bar,
+        lambda,
+        y,
+        h_t,
+        lambda_t,
+        y_t,
+        e0,
+        e1,
+        e2,
+        p0,
+        p1,
+        p2,
+        one_pair,
+        h_s,
+        b_s,
+        c_s,
+        h_p,
+        lambda_p,
+        y_p,
+        z_s,
+        sink,
+        w_act,
+    };
+    let mut ends = Ends {
+        sigma,
+        host,
+        work,
+        gram,
+        dot,
+        work_d,
+    };
+    let line = QdLine {
+        gpu,
+        f,
+        x,
+        weights,
+        h_mo,
+        b_mo,
+        strings,
+        vectors,
+        z,
+        h_dot,
+        b_dot,
+        c_dot,
+        w_dot,
+        moved,
+        who,
+    };
+    line.run(&mut carved, &mut ends, product, walk, hvp, second)
+}
+
+/// What the body returns: the adjoint's result, Φ^SA, p̈, the second
+/// order's along the line and the bars' second tangent's.
+type Walked<T, R, S> = (QdAdjoint<T>, f64, Vec<f64>, R, S);
+
+/// How far the line moves each weight, max_r |ẇ_r| / w_r, so every stencil
+/// point's weights stay an average (ẇ sums to 0).
+///
+/// # Errors
+/// `InvalidConfig`, naming `who`, for a weight slot that moves a weight
+/// the line would take negative.
+fn weight_reach(w_dot: Option<&[f64]>, weights: &[f64], who: &str) -> Result<f64> {
+    w_dot
+        .map_or(&[][..], |d| d)
+        .iter()
+        .zip(weights)
+        .try_fold(0.0_f64, |most, (&d, &w)| match d {
             0.0 => Ok(most),
             _ if w > 0.0 => Ok(most.max(d.abs() / w)),
             _ => Err(Error::config(format!(
                 "{who}: the weight slot moves a weight of {w}, which the line would take \
                  negative"
             ))),
-        },
-    )?;
-    // The weights at s along the line, w + s ẇ.
-    let weights_at = |at: f64| -> Vec<f64> {
-        match w_dot {
-            Some(d) => weights.iter().zip(d).map(|(w, d)| w + at * d).collect(),
-            None => weights.to_vec(),
-        }
-    };
-    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
-    let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::config(format!(
-                "{who}: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
         })
-    };
-    let (n32, d32, y32, mi, bqi) = (
-        blas("n", n)?,
-        blas("n_det", n_det)?,
-        blas("n n_det", ny)?,
-        blas("n_mo²", m2)?,
-        blas("n_aux n_mo²", bq)?,
-    );
-    let stream = gpu.stream();
-    let (outputs, (arrays, bars_len)) = (qd_outputs_len(f, n), qd_adjoint::arrays_len(f, n));
-    let (tl, pairs) = (transition_len(a), n * (n - 1));
+}
 
-    let (mut value, mut rest) = split_at_mut(scratch, outputs);
-    let (mut tangents, mut rest) = split_at_mut(&mut rest, 2 * outputs);
-    let (mut bars, mut rest) = split_at_mut(&mut rest, bars_len);
-    let (mut bar_dot, mut rest) = split_at_mut(&mut rest, bars_len);
-    let (mut h_bar, mut rest) = split_at_mut(&mut rest, m2);
-    let (mut lambda, mut rest) = split_at_mut(&mut rest, bq);
-    let (mut y, mut rest) = split_at_mut(&mut rest, ny);
-    let (mut h_t, mut rest) = split_at_mut(&mut rest, m2);
-    let (mut lambda_t, mut rest) = split_at_mut(&mut rest, bq);
-    let (mut y_t, mut rest) = split_at_mut(&mut rest, ny);
-    let (mut e0, mut rest) = split_at_mut(&mut rest, bars_len);
-    let (mut e1, mut rest) = split_at_mut(&mut rest, bars_len);
-    let (mut e2, mut rest) = split_at_mut(&mut rest, bars_len);
-    let (mut p0, mut rest) = split_at_mut(&mut rest, pairs * tl);
-    let (mut p1, mut rest) = split_at_mut(&mut rest, pairs * tl);
-    let (mut p2, mut rest) = split_at_mut(&mut rest, pairs * tl);
-    let (mut one_pair, mut rest) = split_at_mut(&mut rest, tl);
-    let (mut h_s, mut rest) = split_at_mut(&mut rest, m2);
-    let (mut b_s, mut rest) = split_at_mut(&mut rest, bq);
-    let (mut c_s, mut rest) = split_at_mut(&mut rest, ny);
-    let (mut h_p, mut rest) = split_at_mut(&mut rest, m2);
-    let (mut lambda_p, mut rest) = split_at_mut(&mut rest, bq);
-    let (mut y_p, mut rest) = split_at_mut(&mut rest, ny);
-    let (mut z_s, mut rest) = split_at_mut(&mut rest, m2);
-    let (mut sink, mut rest) = split_at_mut(&mut rest, m2);
-    let (mut w_act, mut rest) = split_at_mut(&mut rest, a * a);
-    let (mut gram, mut rest) = split_at_mut(&mut rest, 4 * n * n);
-    let (mut dot, mut work_d) = split_at_mut(&mut rest, 1);
-    let mut inner = |x: &Part<'_, f64>, v: &Part<'_, f64>, len: i32, host: &mut Option<H>| {
-        inner_product(gpu, (x, v, len), &mut dot, host)
-    };
+/// The QD line's extents: the orbitals, the auxiliaries, the active
+/// orbitals and the roots, the lengths of h, B, the roots' stack and one
+/// root, of the builders' outputs, the adjoint's arrays and the bars, one
+/// pair's transition bars and the ordered pairs, and the BLAS's five.
+#[derive(Clone, Copy)]
+struct Extents {
+    m: usize,
+    q: usize,
+    a: usize,
+    n: usize,
+    m2: usize,
+    bq: usize,
+    ny: usize,
+    outputs: usize,
+    arrays: usize,
+    bars_len: usize,
+    tl: usize,
+    pairs: usize,
+    n32: i32,
+    d32: i32,
+    y32: i32,
+    mi: i32,
+    bqi: i32,
+}
 
-    qd_orthonormal(gpu, &vectors, (n32, d32), &mut gram, host, who)?;
-    let (whole_m, whole_b, whole_c) = (
-        Block::whole(&[m2]),
-        Block::whole(&[bq]),
-        Block::whole(&[ny]),
-    );
-
-    // E[W]'s adjoint and its first tangent along the line, the walk's bars
-    // Ē and the line's Ė, and every ordered pair's transition bars of
-    // each, kept as they are handed over.
-    let mut lens: Vec<[usize; 12]> = Vec::new();
-    let (mut host0, mut host1) = (Vec::new(), Vec::new());
-    let (adjoint, mut reports, _) = qd_adjoint_tangent(
-        gpu,
-        f,
-        weights,
-        (h_mo, b_mo),
-        strings,
-        &vectors,
-        (h_dot, b_dot, c_dot, w_dot),
-        (
-            |qd: &QdBuilt<'_>,
-             sets: &mut [EnergyBars<'_>],
-             lambda: (&mut PartMut<'_, f64>, usize),
-             transition: &mut Handoff<'_>,
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                let mut kept = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
-                    keep_transition(gpu, (n, bra, ket), got, &mut p0)?;
-                    transition(bra, ket, got)
-                };
-                let walked = walk(qd, sets, lambda, &mut kept, host, scratch)?;
-                lens = keep_sets(gpu, sets, &mut e0, &mut host0)?;
-                Ok(walked)
-            },
-            |x: &QdBuilt<'_>,
-             along: &QdBuilt<'_>,
-             sets: &mut [EnergyBars<'_>],
-             lambda: (&mut PartMut<'_, f64>, usize),
-             transition: &mut Handoff<'_>,
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                let mut kept = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
-                    keep_transition(gpu, (n, bra, ket), got, &mut p1)?;
-                    transition(bra, ket, got)
-                };
-                let got = hvp(x, along, sets, lambda, &mut kept, host, scratch)?;
-                keep_sets(gpu, sets, &mut e1, &mut host1)?;
-                Ok(got)
-            },
-        ),
-        (
-            &mut value,
-            &mut part_mut(&mut tangents, 0, outputs),
-            &mut bars,
-            &mut bar_dot,
-        ),
-        (&mut h_bar, &mut lambda, &mut y),
-        (&mut h_t, &mut lambda_t, &mut y_t),
-        host,
-        &mut work_d,
-    )?;
-    let report = reports
-        .pop()
-        .ok_or_else(|| Error::config(format!("{who}: the line took no walk")))?;
-
-    // The step: the power of two nearest an eighth of the smallest of
-    // ‖h‖ / ‖ḣ‖, ‖B‖ / ‖Ḃ‖, ‖C‖ / ‖Ċ‖ and w_r / |ẇ_r|.
-    let step = {
-        let mut ratio = |d: &Part<'_, f64>, x: &Part<'_, f64>, len: i32| -> Result<f64> {
-            let dd = inner(d, d, len, host)?;
-            Ok(match dd {
-                0.0 => 0.0,
-                _ => (dd / inner(x, x, len, host)?).sqrt(),
+impl Extents {
+    /// The extents at `f`'s shape over `n` roots of `n_det` determinants.
+    ///
+    /// # Errors
+    /// `InvalidConfig`, naming `who`, for an extent past the BLAS's 32-bit
+    /// dispatch.
+    fn new(f: &Functional, n: usize, n_det: usize, who: &str) -> Result<Self> {
+        let (m, q, a) = (f.n_mo(), f.counts.aux, f.counts.act);
+        let (m2, bq, ny) = (m * m, q * m * m, n * n_det);
+        // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
+        let blas = |what: &str, extent: usize| {
+            i32::try_from(extent).map_err(|_| {
+                Error::config(format!(
+                    "{who}: {what} of {extent} is past the BLAS's 32-bit dispatch"
+                ))
             })
         };
-        let r = ratio(&h_dot, &h_mo, mi)?
-            .max(ratio(&b_dot, &b_mo, bqi)?)
-            .max(ratio(&c_dot, &vectors, y32)?)
-            .max(moved);
-        (r > 0.0).then(|| (1.0 / (8.0 * r)).log2().round().exp2())
-    };
-    // The inputs at s along the line.
-    let shift = |at: f64, to: [&mut PartMut<'_, f64>; 3]| -> Status {
-        let [h, b, c] = to;
-        moved_onto(gpu, at, (&h_mo, &h_dot), h)?;
-        moved_onto(gpu, at, (&b_mo, &b_dot), b)?;
-        moved_onto(gpu, at, (&vectors, &c_dot), c)
-    };
-
-    // Φ^SA's adjoint onto E[W]'s, and its first tangent onto theirs by the
-    // odd stencil over the rungs, z at each rung's weight.
-    let phi = zc::adjoint(
-        gpu,
-        f,
-        (h_mo, b_mo),
-        (&mut *sigma, strings),
-        (weights, vectors),
-        z,
-        (&mut h_bar, &mut lambda, &mut y, &mut w_act),
-        (&mut *host, &mut *work),
-        &mut work_d,
-    )?;
-    if let Some(t) = step {
-        for (k, weight) in ODD {
-            for sign in [1.0, -1.0] {
-                let at = sign * k * t;
-                shift(at, [&mut h_s, &mut b_s, &mut c_s])?;
-                stream.zero(&mut z_s)?;
-                permute(
-                    gpu,
-                    sign * weight / t,
-                    (&z, &whole_m),
-                    0.0,
-                    (&mut z_s, &whole_m),
-                )?;
-                zc::adjoint(
-                    gpu,
-                    f,
-                    (h_mo, part(&b_s, 0, bq)),
-                    (&mut *sigma, strings),
-                    (&weights_at(at), part(&c_s, 0, ny)),
-                    part(&z_s, 0, m2),
-                    (&mut sink, &mut lambda_t, &mut y_t, &mut w_act),
-                    (&mut *host, &mut *work),
-                    &mut work_d,
-                )?;
-            }
-        }
+        let (n32, d32, y32, mi, bqi) = (
+            blas("n", n)?,
+            blas("n_det", n_det)?,
+            blas("n n_det", ny)?,
+            blas("n_mo²", m2)?,
+            blas("n_aux n_mo²", bq)?,
+        );
+        let (outputs, (arrays, bars_len)) = (qd_outputs_len(f, n), qd_adjoint::arrays_len(f, n));
+        let (tl, pairs) = (transition_len(a), n * (n - 1));
+        Ok(Self {
+            m,
+            q,
+            a,
+            n,
+            m2,
+            bq,
+            ny,
+            outputs,
+            arrays,
+            bars_len,
+            tl,
+            pairs,
+            n32,
+            d32,
+            y32,
+            mi,
+            bqi,
+        })
     }
+}
 
-    // Ë along the line: the builders' first and second tangents, then the
-    // pair walks' bars' second tangent onto a zeroed set laid as Ē's, its
-    // blocks' onto Λ̈ symmetrized, each pair's transition bars kept.
-    let (mut h_out, mut rest) = split_at_mut(product, m2);
-    let (mut lambda_out, mut rest) = split_at_mut(&mut rest, bq);
-    let (mut y_out, mut rest) = split_at_mut(&mut rest, ny);
-    let (mut x_out, mut a_out) = split_at_mut(&mut rest, m2);
-    stream.zero(&mut lambda_out)?;
-    stream.zero(&mut e2)?;
-    let mut host2: EnergyHost = lens
-        .iter()
-        .map(|l| (vec![0.0; l[10]], vec![0.0; l[11]]))
-        .collect();
-    let empty = {
-        let (mut first_set, mut second_set) = split_at_mut(&mut tangents, outputs);
-        let (v, firsts) = qd_builders_tangent(
-            gpu,
-            f,
-            weights,
-            (h_mo, b_mo),
-            strings,
-            &vectors,
-            (h_dot, b_dot, c_dot),
-            w_dot,
-            (&mut value, &mut first_set),
-            host,
-            &mut work_d,
-        )?;
-        let seconds = qd_builders_second(
-            gpu,
-            f,
-            weights,
-            b_mo,
-            strings,
-            &vectors,
-            (b_dot, c_dot),
-            w_dot,
-            (&v, &firsts),
-            &mut second_set,
-            host,
-            &mut work_d,
-        )?;
-        let runs: Vec<usize> = lens.iter().flat_map(|l| l[..10].to_vec()).collect();
-        let mut hosts = host2.iter_mut();
-        fb_mcscf::cut(
-            part_mut(&mut e2, 0, bars_len),
-            &runs,
-            Vec::new(),
-            |runs: &mut [PartMut<'_, f64>]| {
-                let mut sets: Vec<EnergyBars<'_>> = runs
-                    .chunks_mut(10)
-                    .zip(&mut hosts)
-                    .map(|(r, (core, virt))| {
-                        let [h1e, h2e, sr, si, sir, dm1, dm2, dm3, f3ca, f3ac] =
-                            <&mut [PartMut<'_, f64>; 10]>::try_from(r)
-                                .map_err(|_| {
-                                    Error::config(format!("{who}: a set is not ten fields"))
-                                })?
-                                .each_mut()
-                                .map(|x| {
-                                    let len = x.len();
-                                    part_mut(x, 0, len)
-                                });
-                        Ok(EnergyBars {
-                            h1e,
-                            h2e,
-                            h1e_v_sr: sr,
-                            h1e_v_si: si,
-                            h1e_v_sir: sir,
-                            dm1,
-                            dm2,
-                            dm3,
-                            f3ca,
-                            f3ac,
-                            e_core: core,
-                            e_virt: virt,
-                        })
-                    })
-                    .collect::<Result<_>>()?;
-                let mut kept = |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| -> Status {
-                    keep_transition(gpu, (n, bra, ket), got, &mut p2)
-                };
-                second(
-                    &v.qd,
-                    (&firsts[0].qd, &seconds[0].qd),
-                    &mut sets,
-                    (&mut lambda_out, 0),
-                    &mut kept,
-                    host,
-                    &mut work_d,
-                )
-            },
-        )?
-    };
-    symmetrize(gpu, &mut lambda_out, (m, q), &mut work_d, f.tile_bytes)?;
+/// The held head's runs, in the scratch's order: the builders' value and
+/// two tangents, the base adjoint's bars and its tangent's, the adjoint and
+/// its first tangent, the bars' Taylor line with every ordered pair's
+/// transition bars and one pair's combination, the shifted inputs, one
+/// pass's adjoint, z's rung and two sinks.
+struct Carved<'c> {
+    value: PartMut<'c, f64>,
+    tangents: PartMut<'c, f64>,
+    bars: PartMut<'c, f64>,
+    bar_dot: PartMut<'c, f64>,
+    h_bar: PartMut<'c, f64>,
+    lambda: PartMut<'c, f64>,
+    y: PartMut<'c, f64>,
+    h_t: PartMut<'c, f64>,
+    lambda_t: PartMut<'c, f64>,
+    y_t: PartMut<'c, f64>,
+    e0: PartMut<'c, f64>,
+    e1: PartMut<'c, f64>,
+    e2: PartMut<'c, f64>,
+    p0: PartMut<'c, f64>,
+    p1: PartMut<'c, f64>,
+    p2: PartMut<'c, f64>,
+    one_pair: PartMut<'c, f64>,
+    h_s: PartMut<'c, f64>,
+    b_s: PartMut<'c, f64>,
+    c_s: PartMut<'c, f64>,
+    h_p: PartMut<'c, f64>,
+    lambda_p: PartMut<'c, f64>,
+    y_p: PartMut<'c, f64>,
+    z_s: PartMut<'c, f64>,
+    sink: PartMut<'c, f64>,
+    w_act: PartMut<'c, f64>,
+}
 
-    // The passes along the line at the bars' Taylor line, each pair's
-    // transition bars handed over at it, and Φ^SA's at z by the rung's
-    // weight, onto ḧ̄, Λ̈ and Ÿ, at the weights there; p̈ the same stencil
-    // over p_r = ⟨γ̄_SA + 𝒲, γ_r⟩, γ_r the pass's own at the rung.
-    stream.zero(&mut h_out)?;
-    stream.zero(&mut y_out)?;
-    let mut p_ddot = vec![0.0; n];
-    if let Some(t) = step {
-        let rungs = WEIGHTS.iter().enumerate().flat_map(|(k, &w)| {
-            let at = (k + 1) as f64 * t;
-            [(at, w / (at * at)), (-at, w / (at * at))]
-        });
-        let centre: f64 = WEIGHTS
-            .iter()
-            .enumerate()
-            .map(|(k, &w)| -2.0 * w / ((k + 1) as f64 * t).powi(2))
-            .sum();
-        for (at, weight) in std::iter::once((0.0, centre)).chain(rungs) {
-            shift(at, [&mut h_s, &mut b_s, &mut c_s])?;
-            let scales = [1.0, at, 0.5 * at * at];
-            let (stores, kept, hosts) =
-                ([&e0, &e1, &e2], [&p0, &p1, &p2], [&host0, &host1, &host2]);
-            let one = &mut one_pair;
-            let weights_s = weights_at(at);
-            let mut gammas = Vec::new();
-            let pass = qd_adjoint::qd_adjoint(
-                gpu,
-                f,
-                &weights_s,
-                (part(&h_s, 0, m2), part(&b_s, 0, bq)),
-                strings,
-                (&c_s, Parity::None),
-                |qd: &QdBuilt<'_>,
-                 sets: &mut [EnergyBars<'_>],
-                 _: (&mut PartMut<'_, f64>, usize),
-                 transition: &mut Handoff<'_>,
-                 host: &mut Option<H>,
-                 _: &mut PartMut<'_, f64>| {
-                    let pairs = qd.pairs();
-                    gammas = (0..n)
-                        .map(|r| read(gpu, host, &pairs[r * n + r].dm1))
-                        .collect::<Result<_>>()?;
-                    seed_sets(gpu, (stores, scales, hosts), sets)?;
-                    for (k, (bra, ket)) in off_diagonal(n).enumerate() {
-                        let whole = Block::whole(&[tl]);
-                        let mut beta = 0.0;
-                        for (from, &scale) in kept.iter().zip(&scales) {
-                            if scale != 0.0 {
-                                permute(
-                                    gpu,
-                                    scale,
-                                    (&part(*from, k * tl, tl), &whole),
-                                    beta,
-                                    (&mut *one, &whole),
-                                )?;
-                                beta = 1.0;
-                            }
-                        }
-                        transition(
-                            bra,
-                            ket,
-                            [
-                                part(&*one, 0, a * a),
-                                part(&*one, a * a, a.pow(4)),
-                                part(&*one, a * a + a.pow(4), a.pow(6)),
-                            ],
-                        )?;
-                    }
-                    Ok(())
-                },
-                (&mut part_mut(&mut value, 0, arrays), &mut bars),
-                (&mut h_p, &mut lambda_p, &mut y_p),
-                host,
-                &mut work_d,
-            )?;
-            permute(gpu, weight, (&h_p, &whole_m), 1.0, (&mut h_out, &whole_m))?;
-            permute(
-                gpu,
-                weight,
-                (&lambda_p, &whole_b),
-                1.0,
-                (&mut lambda_out, &whole_b),
-            )?;
-            permute(gpu, weight, (&y_p, &whole_c), 1.0, (&mut y_out, &whole_c))?;
-            stream.zero(&mut z_s)?;
-            permute(gpu, weight, (&z, &whole_m), 0.0, (&mut z_s, &whole_m))?;
-            zc::adjoint(
-                gpu,
-                f,
-                (h_mo, part(&b_s, 0, bq)),
-                (&mut *sigma, strings),
-                (&weights_s, part(&c_s, 0, ny)),
-                part(&z_s, 0, m2),
-                (&mut sink, &mut lambda_out, &mut y_out, &mut w_act),
-                (&mut *host, &mut *work),
-                &mut work_d,
-            )?;
-            // 𝒲 at z by the rung's weight: its share of p̈ is weighted.
-            let w_now = read(gpu, host, &w_act)?;
-            for ((p, bar), gamma) in p_ddot.iter_mut().zip(&pass.weight_bars).zip(&gammas) {
-                let along: f64 = w_now.iter().zip(gamma).map(|(x, g)| x * g).sum();
-                *p += weight * bar + along;
-            }
-        }
+/// What every stage shares: sigma, the host end and the host's work, the
+/// roots' overlaps, a dot's double and the device scratch past the held
+/// head.
+struct Ends<'e, 'g, H> {
+    sigma: &'e mut Sigma<'g>,
+    host: &'e mut Option<H>,
+    work: &'e mut [f64],
+    gram: PartMut<'e, f64>,
+    dot: PartMut<'e, f64>,
+    work_d: PartMut<'e, f64>,
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Ends<'_, '_, H> {
+    /// ⟨x, v⟩ over `len` doubles, through the dot's double and the host end.
+    fn inner(
+        &mut self,
+        gpu: &GpuResources,
+        x: &Part<'_, f64>,
+        v: &Part<'_, f64>,
+        len: i32,
+    ) -> Result<f64> {
+        inner_product(gpu, (x, v, len), &mut self.dot, self.host)
     }
+}
 
-    // Ẍ and Ä: the source tangent at the first tangents doubled.
-    permute(gpu, 2.0, (&h_t, &whole_m), 0.0, (&mut h_p, &whole_m))?;
-    permute(
-        gpu,
-        2.0,
-        (&lambda_t, &whole_b),
-        0.0,
-        (&mut lambda_p, &whole_b),
-    )?;
-    source_tangent(
-        gpu,
-        f,
-        (h_mo, b_mo),
-        (part(&h_p, 0, m2), part(&lambda_p, 0, bq)),
-        (h_dot, b_dot),
-        (part(&h_out, 0, m2), part(&lambda_out, 0, bq)),
-        (&mut x_out, &mut a_out),
-    )?;
-    Ok((adjoint, phi, p_ddot, report, empty))
+/// What the walks' bars leave on the host between the stages: each set's
+/// field lengths, and Ē's, Ė's and Ë's orbital energies' bars.
+#[derive(Default)]
+struct KeptHosts {
+    lens: Vec<[usize; 12]>,
+    host0: EnergyHost,
+    host1: EnergyHost,
+    host2: EnergyHost,
+}
+
+/// What the QD line's stages read: the guard, the functional and the
+/// extents, the weights, the point, the string sets, the roots, z, the
+/// line with its weight slot and how far that moves a weight, and the
+/// product's name in its errors.
+struct QdLine<'a> {
+    gpu: &'a GpuResources,
+    f: &'a Functional,
+    x: Extents,
+    weights: &'a [f64],
+    h_mo: Part<'a, f64>,
+    b_mo: Part<'a, f64>,
+    strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    vectors: Part<'a, f64>,
+    z: Part<'a, f64>,
+    h_dot: Part<'a, f64>,
+    b_dot: Part<'a, f64>,
+    c_dot: Part<'a, f64>,
+    w_dot: Option<&'a [f64]>,
+    moved: f64,
+    who: &'a str,
 }
 
 /// One ordered pair's transition bars `got` (dm1, dm2, dm3) of `n` roots
