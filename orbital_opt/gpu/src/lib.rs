@@ -19,17 +19,18 @@
 //! what depends on it").
 
 #![forbid(unsafe_code)]
-#![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    reason = "style milestone: casts not yet converted"
-)]
 
 pub mod follow;
 pub mod gdm;
 pub mod trah;
 
+use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{LEFT, OP_N, OP_T, RIGHT};
+
+/// An extent as the `i32` BLAS takes.
+fn dimension(n: usize) -> Result<i32> {
+    i32::try_from(n).map_err(|_| Error::unsupported(format!("an extent of {n} is past an i32")))
+}
 
 /// A pair `ε_a − ε_i` at or under this is left unscaled by the
 /// preconditioner `(ε_a − ε_i)⁻¹`: above an aufbau RHF's gap it guards
