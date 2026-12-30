@@ -12,7 +12,7 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::{Inputs, Shift};
 use super::block::{made_part, read_front};
-use super::energy::{run, scaled_pm, sijrs_slabs};
+use super::energy::{Held, Level, run, scaled_pm, sijrs_slabs};
 use super::layout::{dyall, empty, front_len, kept, made_len, metric, needs_dm3, struck};
 #[cfg(doc)]
 use super::{class_block, class_energy, shifted_class_energy};
@@ -215,7 +215,7 @@ impl Paired {
     /// Each block's unshifted denominators λ_k + Δ, `m_±` a pair in the
     /// blocks' order, Δ its first tuple's over the correlated core's and
     /// the virtuals' orbital energies; Sijrs's its `ε_r + ε_s − ε_i − ε_j`.
-    pub(crate) fn denominators(&self, energies: (&[f64], &[f64])) -> [Vec<f64>; 2] {
+    pub(crate) fn denominators(&self, energies: OrbitalEnergies<'_>) -> [Vec<f64>; 2] {
         [0, 1].map(|b| {
             self.entries(b)
                 .iter()
@@ -241,9 +241,19 @@ impl Paired {
     }
 }
 
+/// The orbital energies a tuple's Δ is over.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OrbitalEnergies<'a> {
+    /// The correlated core's.
+    pub(crate) core: &'a [f64],
+    /// The virtuals'.
+    pub(crate) virt: &'a [f64],
+}
+
 /// Δ of PC's tuple `t` of `class` over the orbital energies, its pair's;
 /// Sijrs's `(i, r, j, s)` its `ε_r + ε_s − ε_i − ε_j`.
-pub(crate) fn tuple_delta(class: Class, (ec, ev): (&[f64], &[f64]), t: usize) -> f64 {
+pub(crate) fn tuple_delta(class: Class, energies: OrbitalEnergies<'_>, t: usize) -> f64 {
+    let (ec, ev) = (energies.core, energies.virt);
     let (nc, nv) = (ec.len(), ev.len());
     match class {
         Class::Sijr => ev[t / (nc * nc)] - ec[(t / nc) % nc] - ec[t % nc],
@@ -308,11 +318,17 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let at = (Shift::None, ipea);
-    paired_shifted(
-        gpu, class, inputs, batch, at, host, host_info, scratch, info,
-    )
-    .map(|(energy, _, paired)| (energy, paired))
+    let at = Level {
+        shift: Shift::None,
+        ipea,
+    };
+    let held = Held {
+        host,
+        host_info,
+        scratch,
+        info,
+    };
+    paired_shifted(gpu, class, inputs, batch, at, held).map(|(energy, _, paired)| (energy, paired))
 }
 
 /// [`paired`] beside [`shifted_class_energy`]'s walk at `shift`: PC's
@@ -321,29 +337,35 @@ where
 /// ones, as [`paired`]'s (the coupled solve's right-hand side). Srs's
 /// and Sij's energy at an IPEA ε ≠ 0 is the ± blocks', and so is its E2
 /// unshifted: their per-tuple walk keeps PC's cut (the module's "IPEA").
-#[expect(
-    clippy::too_many_arguments,
-    reason = "its callers are outside this file group"
-)]
 #[track_caller]
-pub(crate) fn paired_shifted<H, I>(
+pub(crate) fn paired_shifted<H, I, S, N>(
     gpu: &GpuResources,
     class: Class,
     inputs: &Inputs<'_>,
     batch: Batch,
-    (shift, ipea): (Shift, f64),
-    host: &mut Option<H>,
-    host_info: &mut Option<I>,
-    scratch: &mut impl DeviceSliceMut<f64>,
-    info: &mut impl DeviceSliceMut<i32>,
+    at: Level,
+    held: Held<'_, H, I, S, N>,
 ) -> Result<(ClassEnergy, f64, Paired)>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    S: DeviceSliceMut<f64>,
+    N: DeviceSliceMut<i32>,
 {
-    let (mut pc_energy, mut corrected, lambda) = run(
-        gpu, class, inputs, batch, shift, ipea, host, host_info, scratch, info,
-    )?;
+    let Level { shift, ipea } = at;
+    let Held {
+        host,
+        host_info,
+        scratch,
+        info,
+    } = held;
+    let walked = Held {
+        host: &mut *host,
+        host_info: &mut *host_info,
+        scratch: &mut *scratch,
+        info: &mut *info,
+    };
+    let (mut pc_energy, mut corrected, lambda) = run(gpu, class, inputs, batch, at, walked)?;
     let c = inputs.space.counts;
     let mut out = Paired {
         class,
@@ -467,7 +489,10 @@ fn covariant(
     g: &[f64],
     lambda: &[f64],
 ) -> Vec<f64> {
-    let energies = (of.e_core, of.e_virt);
+    let energies = OrbitalEnergies {
+        core: of.e_core,
+        virt: of.e_virt,
+    };
     let m = lambda.len();
     let y: Vec<f64> = g
         .chunks(m)
@@ -776,7 +801,10 @@ fn overlaps(
     reason = "the class's ± amplitudes, returned whole as ClassEnergy's are; sized once"
 )]
 fn amplitudes(rhs: &[f64], of: &EnergyInputs<'_>, out: &mut Paired) {
-    let energies = (of.e_core, of.e_virt);
+    let energies = OrbitalEnergies {
+        core: of.e_core,
+        virt: of.e_virt,
+    };
     let class = out.class;
     let numerators = out.to_pm(rhs);
     for (b, z) in numerators.into_iter().enumerate() {

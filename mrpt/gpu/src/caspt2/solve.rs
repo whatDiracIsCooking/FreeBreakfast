@@ -45,18 +45,23 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, LEFT, OP_N, OP_T, Part,
-    PartMut, blas_extent, part, part_mut, split_at_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, PartMut, part, part_mut,
+    split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 
 use super::classes::{
-    Paired, block_scratch, class_block, class_scratch, paired_shifted, pairs_up, run, tuple_delta,
+    Held, Level, OrbitalEnergies, Paired, block_scratch, class_block, class_scratch,
+    paired_shifted, pairs_up, run, tuple_delta,
 };
 use super::sigma_it::{basis, tuples};
-use super::sigma_ta::{TaPair, Toward, sigma_ta, sigma_ta_scratch};
+use super::sigma_ta::{TaPair, sigma_ta_scratch};
 use super::{Inputs, Shift, Space, sigma_ia, sigma_it};
 use crate::class::{Batch, Class};
+
+mod operator;
+
+use operator::{Iterates, Operator, Scratch, at};
 
 /// The classes in PySCF's order, the order of the amplitudes and of
 /// [`Solution::classes`].
@@ -348,197 +353,233 @@ where
     Ok(())
 }
 
-/// What the product reads, fixed for the solve.
-struct Operator<'a, 'i> {
+/// The solve's device regions, in [`Lens`]' order.
+struct Regions<'a> {
+    /// Every class's U.
+    u: PartMut<'a, f64>,
+    /// The f_ta lower classes' S.
+    s: PartMut<'a, f64>,
+    /// The f_it factors.
+    factors: PartMut<'a, f64>,
+    scratch: Scratch<'a>,
+}
+
+/// Where each class's or pair's share of a region starts.
+struct Places {
+    u: Vec<usize>,
+    s: Vec<usize>,
+    factors: Vec<usize>,
+    tuples: Vec<usize>,
+}
+
+impl Places {
+    /// The running offsets of `l`'s lengths.
+    fn of(l: &Lens) -> Self {
+        let offsets = |a: &[usize]| -> Vec<usize> {
+            a.iter()
+                .scan(0, |o, &x| {
+                    *o += x;
+                    Some(*o - x)
+                })
+                .collect()
+        };
+        Self {
+            u: offsets(&l.u),
+            s: offsets(&l.s),
+            factors: offsets(&l.factors),
+            tuples: offsets(&l.tuples),
+        }
+    }
+}
+
+/// The system's host side: each coordinate's unshifted denominator and
+/// its right-hand side V.
+struct System {
+    dens: Vec<f64>,
+    rhs: Vec<f64>,
+}
+
+/// What the stages before the recurrence read: the state, its level and
+/// the solve's layout.
+struct Stages<'a, 'i> {
     gpu: &'a GpuResources,
     inputs: &'a Inputs<'i>,
-    slots: &'a [Slot],
-    /// Each class's U, `d × m`.
-    u: [Part<'a, f64>; 8],
-    /// Each lower class's S.
-    s: [Part<'a, f64>; 8],
-    /// Each f_it pair's factors.
-    factors: [Part<'a, f64>; 5],
-    /// D + Σ on the device and on the host.
-    shifted: Part<'a, f64>,
-    shifted_host: &'a [f64],
-    /// Whether any coupling acts: an active orbital.
-    coupled: bool,
+    at: Level,
+    /// The correlated core's and the virtuals' orbital energies.
+    energies: OrbitalEnergies<'a>,
+    lens: &'a Lens,
+    places: &'a Places,
 }
 
-/// The index of `class` in [`CLASSES`].
-fn at(class: Class) -> usize {
-    CLASSES.iter().position(|&c| c == class).unwrap_or(0)
-}
-
-/// The class `k`'s per-tuple amplitudes: `p`'s own, or the paired
-/// region's.
-fn input<'a>(
-    slot: &Slot,
-    p: &'a impl DeviceSlice<f64>,
-    tin: &'a impl DeviceSlice<f64>,
-) -> Part<'a, f64> {
-    if pairs_up(slot.solved.class) {
-        part(tin, slot.tin, slot.tuple_len())
-    } else {
-        part(p, slot.solved.at, slot.solved.len)
-    }
-}
-
-/// The class `k`'s per-tuple σ: `q`'s own, or the paired region's.
-fn output<'a>(
-    slot: &Slot,
-    q: &'a mut impl DeviceSliceMut<f64>,
-    tout: &'a mut impl DeviceSliceMut<f64>,
-) -> PartMut<'a, f64> {
-    if pairs_up(slot.solved.class) {
-        part_mut(tout, slot.tin, slot.tuple_len())
-    } else {
-        part_mut(q, slot.solved.at, slot.solved.len)
-    }
-}
-
-impl Operator<'_, '_> {
-    /// `q = (D + Σ + C) p` (the module's equation), `tin` and `tout` the
-    /// paired classes' per-tuple coordinates and σ, `work` the couplings'
-    /// scratch.
+impl Stages<'_, '_> {
+    /// Every class's walk at the shift, in [`CLASSES`]' order: its slot,
+    /// and the system's denominators and right-hand side laid class by
+    /// class.
     #[expect(
         clippy::disallowed_methods,
-        reason = "the T wrap's host coordinates, as Paired's"
+        reason = "the classes' slots and the system's host side, sized once"
     )]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the operator's one product: every class's coordinates in, the couplings, then every σ back"
-    )]
-    fn apply<H>(
+    #[track_caller]
+    fn walks<H, I>(
         &self,
-        p: &impl DeviceSlice<f64>,
-        q: &mut impl DeviceSliceMut<f64>,
-        (tin, tout): (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
-        work: &mut impl DeviceSliceMut<f64>,
+        regions: &mut Regions<'_>,
         host: &mut Option<H>,
-    ) -> Status
+        host_info: &mut Option<I>,
+        info: &mut impl DeviceSliceMut<i32>,
+    ) -> Result<(Vec<Slot>, System)>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    {
+        let m = self.lens.m;
+        let mut slots = Vec::with_capacity(CLASSES.len());
+        let (mut dens, mut rhs) = (Vec::with_capacity(m), Vec::with_capacity(m));
+        for k in 0..CLASSES.len() {
+            let (slot, d, v) = self.class_walk(k, dens.len(), regions, host, host_info, info)?;
+            slots.push(slot);
+            dens.extend(d);
+            rhs.extend(v);
+        }
+        Ok((slots, System { dens, rhs }))
+    }
+
+    /// The walk of [`CLASSES`]' class `k` at the shift, its coordinates
+    /// from `first` of the amplitudes: its U up, its S built where σ reads
+    /// it, and beside its slot its coordinates' unshifted denominators and
+    /// its right-hand side V.
+    #[expect(
+        clippy::disallowed_macros,
+        reason = "the class's basis, returned whole as ClassEnergy's is; sized once"
+    )]
+    #[track_caller]
+    fn class_walk<H, I>(
+        &self,
+        k: usize,
+        first: usize,
+        regions: &mut Regions<'_>,
+        host: &mut Option<H>,
+        host_info: &mut Option<I>,
+        info: &mut impl DeviceSliceMut<i32>,
+    ) -> Result<(Slot, Vec<f64>, Vec<f64>)>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    {
+        let (gpu, inputs, energies) = (self.gpu, self.inputs, self.energies);
+        let (class, c, shift) = (CLASSES[k], inputs.space.counts, self.at.shift);
+        let work = &mut regions.scratch.work;
+        let batch = Batch::Budget;
+        let held = Held {
+            host: &mut *host,
+            host_info,
+            scratch: &mut *work,
+            info,
+        };
+        let (energy, corrected, pm, m, d) = if pairs_up(class) {
+            let (energy, corrected, pm) = paired_shifted(gpu, class, inputs, batch, self.at, held)?;
+            let [dp, dm] = pm.denominators(energies);
+            let d: Vec<f64> = dp.into_iter().chain(dm).collect();
+            let (m, pm) = (pm.m, Some(pm));
+            (energy, corrected, pm, m, d)
+        } else {
+            let (energy, corrected, lambda) = run(gpu, class, inputs, batch, self.at, held)?;
+            let m = lambda.len();
+            let d: Vec<f64> = (0..energy.g.len())
+                .map(|x| lambda[x % m] + tuple_delta(class, energies, x / m))
+                .collect();
+            (energy, corrected, None, m, d)
+        };
+        // V = g D: the classes' g over the unshifted denominators, the
+        // per-tuple ones over the shifted.
+        let g: Vec<f64> = match &pm {
+            Some(pm) => pm.g[0].iter().chain(&pm.g[1]).copied().collect(),
+            None => energy.g.clone(),
+        };
+        let v: Vec<f64> = if pm.is_some() {
+            g.iter().zip(&d).map(|(g, d)| g * d).collect()
+        } else {
+            g.iter()
+                .zip(&d)
+                .map(|(g, d)| g * (d + shift.sigma(*d)))
+                .collect()
+        };
+        let u = if class == Class::Sijrs {
+            vec![1.0]
+        } else {
+            energy.u.clone()
+        };
+        let mut to = part_mut(&mut regions.u, self.places.u[k], u.len());
+        up(gpu, host, &mut to, &u)?;
+        if self.lens.s[k] > 0 && !d.is_empty() {
+            let dd = basis(class, c.act).pow(2);
+            let (mut a, mut rest) = split_at_mut(work, dd);
+            let mut s = part_mut(&mut regions.s, self.places.s[k], dd);
+            class_block(gpu, class, inputs, host, &mut s, &mut a, &mut rest)?;
+        }
+        let slot = Slot {
+            solved: Solved {
+                class,
+                at: first,
+                len: d.len(),
+                u,
+                paired: pm,
+                uncoupled: energy.energy,
+                corrected,
+                contribution: 0.0,
+            },
+            m: if class == Class::Sijrs { 1 } else { m },
+            tin: self.places.tuples[k],
+            tuples: tuples(class, &c),
+        };
+        Ok((slot, d, v))
+    }
+
+    /// The f_it factors of the classes `slots` solved, once a state.
+    #[track_caller]
+    fn factors<H>(&self, slots: &[Slot], regions: &mut Regions<'_>, host: &mut Option<H>) -> Status
     where
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     {
-        let (gpu, inputs) = (self.gpu, self.inputs);
-        let m = p.len();
-        let mi = blas_extent("caspt2 solve: the amplitudes", m)?;
-        gpu.dgmm(LEFT, mi, 1, p, mi, &self.shifted, q, mi)?;
-        if !self.coupled {
-            return Ok(());
-        }
-        // The paired classes' ± coordinates to their per-tuple ones, T z.
-        let mut pm_host: Vec<Vec<f64>> = Vec::with_capacity(self.slots.len());
-        for slot in self.slots {
-            let Some(pm) = &slot.solved.paired else {
-                pm_host.push(Vec::new());
-                continue;
-            };
-            let z = down(gpu, host, &part(p, slot.solved.at, slot.solved.len))?;
-            let plus = pm.pairs(0) * pm.lambda[0].len();
-            let y = pm.to_tuples([&z[..plus], &z[plus..]]);
-            up(gpu, host, &mut part_mut(tin, slot.tin, y.len()), &y)?;
-            gpu.stream()
-                .zero(&mut part_mut(tout, slot.tin, slot.tuple_len()))?;
-            pm_host.push(z);
-        }
-        let s = |class: Class| &self.slots[at(class)];
-        let u = |class: Class| &self.u[at(class)];
+        let (l, places) = (self.lens, self.places);
         for (k, &(pc, qc)) in sigma_it::PAIRS.iter().enumerate() {
-            let (sp, sq) = (s(pc), s(qc));
+            let (sp, sq) = (&slots[at(pc)], &slots[at(qc)]);
             if sp.kept() * sq.kept() == 0 {
                 continue;
             }
-            let h = &self.factors[k];
-            sigma_it::sigma(
-                gpu,
+            let bases = (
+                part(&regions.u, places.u[at(pc)], sp.solved.u.len()),
+                part(&regions.u, places.u[at(qc)], sq.solved.u.len()),
+            );
+            let mut out = part_mut(&mut regions.factors, places.factors[k], l.factors[k]);
+            sigma_it::factor(
+                self.gpu,
                 (pc, qc),
-                inputs,
-                h,
+                self.inputs,
+                bases,
                 (sp.kept(), sq.kept()),
-                &input(sq, p, tin),
-                &mut output(sp, q, tout),
-                work,
+                host,
+                &mut out,
+                &mut regions.scratch.work,
             )?;
-            sigma_it::sigma(
-                gpu,
-                (qc, pc),
-                inputs,
-                h,
-                (sq.kept(), sp.kept()),
-                &input(sp, p, tin),
-                &mut output(sq, q, tout),
-                work,
-            )?;
-        }
-        for pair in TA {
-            let (lo, hi) = pair.classes();
-            let (sl, sh) = (s(lo), s(hi));
-            if sl.kept() * sh.kept() == 0 {
-                continue;
-            }
-            let metric = &self.s[at(lo)];
-            let bases = ((u(lo), sl.kept()), (u(hi), sh.kept()));
-            sigma_ta(
-                gpu,
-                inputs,
-                pair,
-                Toward::Lower,
-                metric,
-                bases.0,
-                bases.1,
-                &input(sh, p, tin),
-                &mut output(sl, q, tout),
-                work,
-            )?;
-            sigma_ta(
-                gpu,
-                inputs,
-                pair,
-                Toward::Upper,
-                metric,
-                bases.0,
-                bases.1,
-                &input(sl, p, tin),
-                &mut output(sh, q, tout),
-                work,
-            )?;
-        }
-        for (small, big) in IA {
-            let (ss, sb) = (s(small), s(big));
-            if ss.kept() * sb.kept() == 0 {
-                continue;
-            }
-            for (from, to) in [(small, big), (big, small)] {
-                let (sf, st) = (s(from), s(to));
-                sigma_ia::sigma(
-                    gpu,
-                    inputs,
-                    (from, u(from), &input(sf, p, tin)),
-                    (to, u(to), &mut output(st, q, tout)),
-                    work,
-                )?;
-            }
-        }
-        // Each paired class's σ back, Tᵀ σ, beside its diagonal.
-        for (slot, z) in self.slots.iter().zip(&pm_host) {
-            let Some(pm) = &slot.solved.paired else {
-                continue;
-            };
-            let sigma = down(gpu, host, &part(&*tout, slot.tin, slot.tuple_len()))?;
-            let [plus, minus] = pm.to_pm(&sigma);
-            let at = slot.solved.at;
-            let d = &self.shifted_host[at..at + slot.solved.len];
-            let out: Vec<f64> = plus
-                .iter()
-                .chain(&minus)
-                .zip(d.iter().zip(z))
-                .map(|(s, (d, z))| d * z + s)
-                .collect();
-            up(gpu, host, &mut part_mut(q, at, out.len()), &out)?;
         }
         Ok(())
+    }
+}
+
+impl Solution {
+    /// The solution before the recurrence: `slots`' classes, nothing
+    /// solved, at the least shifted denominator `least`.
+    fn before(slots: &[Slot], least: f64) -> Self {
+        Self {
+            classes: slots.iter().map(|s| s.solved.clone()).collect(),
+            amplitudes: Vec::new(),
+            e_shift: 0.0,
+            e2: 0.0,
+            norm: 0.0,
+            iterations: 0,
+            residual: 0.0,
+            least_denominator: least,
+        }
     }
 }
 
@@ -582,16 +623,7 @@ impl Operator<'_, '_> {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the state, its shifts, the stop and the four tenants"
-)]
-#[expect(
-    clippy::disallowed_macros,
-    clippy::disallowed_methods,
-    reason = "the classes' bases and the amplitudes, returned whole as ClassEnergy's are; sized once"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the classes, then the recurrence, turn for turn"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn solve<H, I>(
@@ -623,265 +655,90 @@ where
         )));
     }
     let sum = |a: &[usize]| a.iter().sum::<usize>();
-    let (mut u_all, mut rest) = split_at_mut(scratch, sum(&l.u));
-    let (mut s_all, mut rest) = split_at_mut(&mut rest, sum(&l.s));
-    let (mut f_all, mut rest) = split_at_mut(&mut rest, sum(&l.factors));
-    let (mut tin, mut rest) = split_at_mut(&mut rest, sum(&l.tuples));
-    let (mut tout, mut rest) = split_at_mut(&mut rest, sum(&l.tuples));
-    let (mut vectors, mut work) = split_at_mut(&mut rest, 7 * l.m + 4);
-    let offsets = |a: &[usize]| -> Vec<usize> {
-        a.iter()
-            .scan(0, |o, &x| {
-                *o += x;
-                Some(*o - x)
-            })
-            .collect()
+    let (u, mut rest) = split_at_mut(scratch, sum(&l.u));
+    let (s, mut rest) = split_at_mut(&mut rest, sum(&l.s));
+    let (factors, mut rest) = split_at_mut(&mut rest, sum(&l.factors));
+    let (tin, mut rest) = split_at_mut(&mut rest, sum(&l.tuples));
+    let (tout, mut rest) = split_at_mut(&mut rest, sum(&l.tuples));
+    let (mut vectors, work) = split_at_mut(&mut rest, 7 * l.m + 4);
+    let scratch = Scratch { tin, tout, work };
+    let mut regions = Regions {
+        u,
+        s,
+        factors,
+        scratch,
     };
-    let (u_at, s_at, f_at, t_at) = (
-        offsets(&l.u),
-        offsets(&l.s),
-        offsets(&l.factors),
-        offsets(&l.tuples),
-    );
-    let energies = (
-        &inputs.canonical.e_core[space.frozen..],
-        &inputs.canonical.e_virt[..],
-    );
+    let places = Places::of(&l);
+    let energies = OrbitalEnergies {
+        core: &inputs.canonical.e_core[space.frozen..],
+        virt: &inputs.canonical.e_virt[..],
+    };
+    let stages = Stages {
+        gpu,
+        inputs,
+        at: Level { shift, ipea },
+        energies,
+        lens: &l,
+        places: &places,
+    };
 
-    // Every class's walk at the shift: its U, its coordinates' unshifted
-    // denominators and its right-hand side V.
-    let mut slots = Vec::with_capacity(CLASSES.len());
-    let (mut dens, mut rhs) = (Vec::with_capacity(l.m), Vec::with_capacity(l.m));
-    for (k, &class) in CLASSES.iter().enumerate() {
-        let batch = Batch::Budget;
-        let (energy, corrected, pm, m, d) = if pairs_up(class) {
-            let (energy, corrected, pm) = paired_shifted(
-                gpu,
-                class,
-                inputs,
-                batch,
-                (shift, ipea),
-                host,
-                host_info,
-                &mut work,
-                info,
-            )?;
-            let [dp, dm] = pm.denominators(energies);
-            let d: Vec<f64> = dp.into_iter().chain(dm).collect();
-            let (m, pm) = (pm.m, Some(pm));
-            (energy, corrected, pm, m, d)
-        } else {
-            let (energy, corrected, lambda) = run(
-                gpu, class, inputs, batch, shift, ipea, host, host_info, &mut work, info,
-            )?;
-            let m = lambda.len();
-            let d: Vec<f64> = (0..energy.g.len())
-                .map(|x| lambda[x % m] + tuple_delta(class, energies, x / m))
-                .collect();
-            (energy, corrected, None, m, d)
-        };
-        // V = g D: the classes' g over the unshifted denominators, the
-        // per-tuple ones over the shifted.
-        let g: Vec<f64> = match &pm {
-            Some(pm) => pm.g[0].iter().chain(&pm.g[1]).copied().collect(),
-            None => energy.g.clone(),
-        };
-        let v: Vec<f64> = if pm.is_some() {
-            g.iter().zip(&d).map(|(g, d)| g * d).collect()
-        } else {
-            g.iter()
-                .zip(&d)
-                .map(|(g, d)| g * (d + shift.sigma(*d)))
-                .collect()
-        };
-        let u = if class == Class::Sijrs {
-            vec![1.0]
-        } else {
-            energy.u.clone()
-        };
-        let mut to = part_mut(&mut u_all, u_at[k], u.len());
-        up(gpu, host, &mut to, &u)?;
-        if l.s[k] > 0 && !d.is_empty() {
-            let dd = basis(class, c.act).pow(2);
-            let (mut a, mut rest) = split_at_mut(&mut work, dd);
-            let mut s = part_mut(&mut s_all, s_at[k], dd);
-            class_block(gpu, class, inputs, host, &mut s, &mut a, &mut rest)?;
-        }
-        let count = tuples(class, &c);
-        slots.push(Slot {
-            solved: Solved {
-                class,
-                at: dens.len(),
-                len: d.len(),
-                u,
-                paired: pm,
-                uncoupled: energy.energy,
-                corrected,
-                contribution: 0.0,
-            },
-            m: if class == Class::Sijrs { 1 } else { m },
-            tin: t_at[k],
-            tuples: count,
-        });
-        dens.extend(d);
-        rhs.extend(v);
-    }
-    let m = dens.len();
+    let (slots, system) = stages.walks(&mut regions, host, host_info, info)?;
+    let m = system.dens.len();
     let coupled = c.act > 0;
-
-    // The f_it factors, once a state.
     if coupled {
-        for (k, &(pc, qc)) in sigma_it::PAIRS.iter().enumerate() {
-            let (sp, sq) = (&slots[at(pc)], &slots[at(qc)]);
-            if sp.kept() * sq.kept() == 0 {
-                continue;
-            }
-            let bases = (
-                part(&u_all, u_at[at(pc)], sp.solved.u.len()),
-                part(&u_all, u_at[at(qc)], sq.solved.u.len()),
-            );
-            let mut out = part_mut(&mut f_all, f_at[k], l.factors[k]);
-            sigma_it::factor(
-                gpu,
-                (pc, qc),
-                inputs,
-                bases,
-                (sp.kept(), sq.kept()),
-                host,
-                &mut out,
-                &mut work,
-            )?;
-        }
+        stages.factors(&slots, &mut regions, host)?;
     }
 
     // PCG's vectors: x, r, z, p, A p, D + Σ and M, the three scalars and
     // the 1.0.
-    let shifted: Vec<f64> = dens.iter().map(|d| d + shift.sigma(*d)).collect();
+    let shifted: Vec<f64> = system.dens.iter().map(|d| d + shift.sigma(*d)).collect();
     let least = shifted
         .iter()
         .fold(f64::INFINITY, |a: f64, d| a.min(d.abs()));
     let inverse: Vec<f64> = shifted.iter().map(|d| 1.0 / d).collect();
     let (mut x, mut rest) = split_at_mut(&mut vectors, m);
     let (mut r, mut rest) = split_at_mut(&mut rest, m);
-    let (mut z, mut rest) = split_at_mut(&mut rest, m);
-    let (mut p, mut rest) = split_at_mut(&mut rest, m);
-    let (mut q, mut rest) = split_at_mut(&mut rest, m);
+    let (z, mut rest) = split_at_mut(&mut rest, m);
+    let (p, mut rest) = split_at_mut(&mut rest, m);
+    let (q, mut rest) = split_at_mut(&mut rest, m);
     let (mut dsh, mut rest) = split_at_mut(&mut rest, m);
     let (mut minv, mut rest) = split_at_mut(&mut rest, m);
-    let (mut scalars, mut one) = split_at_mut(&mut rest, 3);
+    let (scalars, mut one) = split_at_mut(&mut rest, 3);
     let mut one = part_mut(&mut one, 0, 1);
     up(gpu, host, &mut one, &[1.0])?;
     up(gpu, host, &mut dsh, &shifted)?;
     up(gpu, host, &mut minv, &inverse)?;
-    let minus_v: Vec<f64> = rhs.iter().map(|v| -v).collect();
+    let minus_v: Vec<f64> = system.rhs.iter().map(|v| -v).collect();
     up(gpu, host, &mut r, &minus_v)?;
-    let on = gpu.stream();
-    on.zero(&mut x)?;
+    gpu.stream().zero(&mut x)?;
 
-    let solved: Vec<Solved> = slots.iter().map(|s| s.solved.clone()).collect();
-    let mut solution = Solution {
-        classes: solved,
-        amplitudes: Vec::new(),
-        e_shift: 0.0,
-        e2: 0.0,
-        norm: 0.0,
-        iterations: 0,
-        residual: 0.0,
-        least_denominator: least,
-    };
+    let mut solution = Solution::before(&slots, least);
     if m == 0 {
         return Ok(solution);
     }
-    let mi = blas_extent("caspt2 solve: the amplitudes", m)?;
     let op = Operator {
         gpu,
         inputs,
         slots: &slots,
-        u: std::array::from_fn(|k| part(&u_all, u_at[k], slots[k].solved.u.len())),
-        s: std::array::from_fn(|k| part(&s_all, s_at[k], l.s[k])),
-        factors: std::array::from_fn(|k| part(&f_all, f_at[k], l.factors[k])),
+        u: std::array::from_fn(|k| part(&regions.u, places.u[k], slots[k].solved.u.len())),
+        s: std::array::from_fn(|k| part(&regions.s, places.s[k], l.s[k])),
+        factors: std::array::from_fn(|k| part(&regions.factors, places.factors[k], l.factors[k])),
         shifted: part(&dsh, 0, m),
         shifted_host: &shifted,
+        inverse: part(&minv, 0, m),
+        one: part(&one, 0, 1),
         coupled,
     };
-    let one = part(&one, 0, 1);
-    let minv = part(&minv, 0, m);
-    // Each scalar `a·b` into its slot, read after the turn's last enqueue.
-    let dot = |a: &PartMut<'_, f64>, b: &PartMut<'_, f64>, to: &mut PartMut<'_, f64>| {
-        gpu.gemm(OP_T, OP_N, 1, 1, mi, 1.0, a, mi, b, mi, 0.0, to, 1)
+    let mut it = Iterates {
+        x,
+        r,
+        z,
+        p,
+        q,
+        scalars,
     };
-    let read = |host: &mut Option<H>, scalars: &PartMut<'_, f64>| -> Result<[f64; 3]> {
-        let v = down(gpu, host, &part(scalars, 0, 3))?;
-        Ok([v[0], v[1], v[2]])
-    };
-    gpu.dgmm(LEFT, mi, 1, &r, mi, &minv, &mut z, mi)?;
-    on.copy_device(&mut p, &z)?;
-    dot(&r, &r, &mut part_mut(&mut scalars, 1, 1))?;
-    dot(&r, &z, &mut part_mut(&mut scalars, 2, 1))?;
-    let [_, mut rr, mut rz] = read(host, &scalars)?;
-    let mut iterations = 0;
-    while rr.sqrt() > options.tolerance {
-        if iterations == options.max_iterations {
-            return Err(Error::numerical(format!(
-                "caspt2 solve: the residual is {:.3e} after {iterations} sweeps, above the {:.1e} \
-                 it stops at",
-                rr.sqrt(),
-                options.tolerance
-            )));
-        }
-        iterations += 1;
-        op.apply(&p, &mut q, (&mut tin, &mut tout), &mut work, host)?;
-        dot(&p, &q, &mut part_mut(&mut scalars, 0, 1))?;
-        let [pq, _, _] = read(host, &scalars)?;
-        if pq == 0.0 || !pq.is_finite() {
-            return Err(Error::numerical(format!(
-                "caspt2 solve: a direction's p·Ap is {pq:e} at sweep {iterations}"
-            )));
-        }
-        let alpha = rz / pq;
-        gpu.gemm(
-            OP_N, OP_N, mi, 1, 1, alpha, &p, mi, &one, 1, 1.0, &mut x, mi,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, mi, 1, 1, -alpha, &q, mi, &one, 1, 1.0, &mut r, mi,
-        )?;
-        gpu.dgmm(LEFT, mi, 1, &r, mi, &minv, &mut z, mi)?;
-        dot(&r, &r, &mut part_mut(&mut scalars, 1, 1))?;
-        dot(&r, &z, &mut part_mut(&mut scalars, 2, 1))?;
-        let [_, next_rr, next_rz] = read(host, &scalars)?;
-        rr = next_rr;
-        if rr.sqrt() <= options.tolerance {
-            break;
-        }
-        let beta = next_rz / rz;
-        rz = next_rz;
-        gpu.gemm(OP_N, OP_N, mi, 1, 1, 1.0, &z, mi, &one, 1, beta, &mut p, mi)?;
-    }
-
-    // One product more: the Hylleraas value and the true residual.
-    op.apply(&x, &mut q, (&mut tin, &mut tout), &mut work, host)?;
-    let xs = down(gpu, host, &x)?;
-    let ax = down(gpu, host, &q)?;
-    let residual = ax
-        .iter()
-        .zip(&rhs)
-        .map(|(a, v)| (a + v) * (a + v))
-        .sum::<f64>()
-        .sqrt();
-    for (slot, solved) in slots.iter().zip(&mut solution.classes) {
-        let range = slot.solved.at..slot.solved.at + slot.solved.len;
-        solved.contribution = range.map(|k| 2.0 * xs[k] * rhs[k] + xs[k] * ax[k]).sum();
-    }
-    solution.e_shift = solution.classes.iter().map(|s| s.contribution).sum();
-    let correction: f64 = xs
-        .iter()
-        .zip(&dens)
-        .map(|(x, d)| shift.sigma(*d) * x * x)
-        .sum();
-    solution.e2 = solution.e_shift - correction;
-    solution.norm = xs.iter().map(|x| x * x).sum();
-    solution.iterations = iterations;
-    solution.residual = residual;
-    solution.amplitudes = xs;
+    let scratch = &mut regions.scratch;
+    solution.iterations = op.recurrence(&mut it, scratch, options, host)?;
+    op.hylleraas(&system, shift, &mut it, scratch, host, &mut solution)?;
     Ok(solution)
 }

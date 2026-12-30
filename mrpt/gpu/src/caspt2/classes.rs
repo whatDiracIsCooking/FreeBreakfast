@@ -127,13 +127,13 @@ mod pairs;
 
 pub use self::block::class_block;
 pub(crate) use self::block::fill_rows;
-pub(crate) use self::energy::run;
+pub(crate) use self::energy::{Held, Level, run};
 pub use self::energy::{class_energy, shifted_class_energy};
 pub(super) use self::layout::labels;
 pub use self::layout::{block_scratch, class_scratch};
 pub(crate) use self::layout::{front_len, rows_len, rows_scratch, zeros_len};
+pub(crate) use self::pairs::{OrbitalEnergies, paired_shifted, pairs_up, tuple_delta};
 pub use self::pairs::{Paired, paired};
-pub(crate) use self::pairs::{paired_shifted, pairs_up, tuple_delta};
 #[cfg(doc)]
 use super::Inputs;
 use super::ipea;
