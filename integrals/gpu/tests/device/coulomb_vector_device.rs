@@ -76,7 +76,7 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    EriDims, EriManager, GradientInto, ResidentScratch, Store, pair_columns,
+    EriDims, EriManager, GradientAt, GradientInto, ResidentScratch, Store, pair_columns,
 };
 
 /// The occupied columns of C.
@@ -491,10 +491,12 @@ impl Step<Run> for HfProbe {
             (&s.basis, &s.aux),
             held,
             scratch,
-            part(&out.on.matrices[0], 0, n * n),
-            &[(part(&out.c, 0, n * N_OCC), N_OCC, -1.0)],
-            None,
-            &mut out.pairs,
+            GradientAt {
+                coulomb: part(&out.on.matrices[0], 0, n * n),
+                exchange: &[(part(&out.c, 0, n * N_OCC), N_OCC, -1.0)],
+                occupied: None,
+                pairs: &mut out.pairs,
+            },
             GradientInto {
                 three_center,
                 w,

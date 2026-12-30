@@ -30,13 +30,13 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceBuf, Kind, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{part, part_mut, wwr_blas_operation};
+use fb_core_gpu::device::{OP_N, OP_T, part, part_mut};
 use fb_core_gpu::flow::{
     Bus, Dag, Demands, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing;
 use fb_integrals::df_eri::{
-    Density, EriDims, EriManager, GradientInto, JkSum, ResidentScratch, Store,
+    Density, EriDims, EriManager, GradientAt, GradientInto, JkSum, ResidentScratch, Store,
 };
 use fb_integrals_host::df_metric_gradient::metric_gradient;
 
@@ -333,11 +333,9 @@ impl Step<Run> for Probe {
         let gpu = held.gpu(0);
         let up = gpu.stream().upload(&mut out.c, h_c)?;
         out.h_c = Some(up.sync()?);
-        let op_n = wwr_blas_operation::WWR_BLAS_OP_N;
-        let op_t = wwr_blas_operation::WWR_BLAS_OP_T;
         gpu.gemm(
-            op_n,
-            op_t,
+            OP_N,
+            OP_T,
             ni,
             ni,
             N_OCC as i32,
@@ -450,10 +448,12 @@ fn fused_or_split(
         (&s.basis, &s.aux),
         held,
         scratch,
-        part(&out.d, 0, n * n),
-        &[(part(&out.c, 0, n * N_OCC), N_OCC, -1.0)],
-        occupied,
-        &mut out.pairs,
+        GradientAt {
+            coulomb: part(&out.d, 0, n * n),
+            exchange: &[(part(&out.c, 0, n * N_OCC), N_OCC, -1.0)],
+            occupied,
+            pairs: &mut out.pairs,
+        },
         GradientInto {
             three_center,
             w,

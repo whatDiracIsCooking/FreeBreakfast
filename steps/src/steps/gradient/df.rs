@@ -32,7 +32,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, Claim, DeviceBuf, HeapBuf, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::{CrossSide, DEFAULT_MEM_PER_GPU, EriManager, GradientInto};
+use fb_integrals::df_eri::{CrossSide, DEFAULT_MEM_PER_GPU, EriManager, GradientAt, GradientInto};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -316,11 +316,9 @@ impl Step<MainBus> for DfGradient<Scf> {
         scratch: &Lease<'_>,
     ) -> Status {
         let shared = view.shared();
-        let dims = &shared.dims;
+        let (dims, aux) = (&shared.dims, aux_basis::<Self>(shared)?);
         let (n, n_occ) = (dims.n_ao, dims.n_beta);
-        let aux = aux_basis::<Self>(shared)?;
-        let scf = view.read(ScfStep);
-        let manager = view.read(EriStep);
+        let (scf, manager) = (view.read(ScfStep), view.read(EriStep));
         let manager = manager.fitted()?;
         // The store, where another step had it planned, is the closed
         // shell's at this C, whose D is `2 C Cᵀ`: its occupied block is
@@ -333,10 +331,12 @@ impl Step<MainBus> for DfGradient<Scf> {
             (&shared.basis, aux),
             held,
             scratch,
-            part(scf.d_device(), 0, n * n),
-            &[(part(scf.c_device(), 0, n * n_occ), n_occ, -1.0)],
-            occupied,
-            &mut out.store[..],
+            GradientAt {
+                coulomb: part(scf.d_device(), 0, n * n),
+                exchange: &[(part(scf.c_device(), 0, n * n_occ), n_occ, -1.0)],
+                occupied,
+                pairs: &mut out.store[..],
+            },
             GradientInto {
                 three_center: &mut out.three_center[..],
                 w: &mut out.w[..],

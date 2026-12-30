@@ -43,6 +43,24 @@ const GRADIENT_CELL_FIELDS: usize = FB_THREE_CENTER_GRADIENT_CELL_FIELDS as usiz
 /// The densities one `ssgeri3` launch takes at most.
 const MAX_DENSITIES: usize = FB_THREE_CENTER_GRADIENT_MAX_DENSITIES as usize;
 
+/// What a gradient pass ([`EriManager::gradient`]) is taken at: its
+/// densities and the host's store of its fitted pairs.
+pub struct GradientAt<'a> {
+    /// The Coulomb density D, `n_ao²` on gpu0.
+    pub coulomb: Part<'a, f64>,
+    /// The exchange factors.
+    pub exchange: &'a [ExchangeFactor<'a>],
+    /// Where the caller has it, the MO store's occupied block `(ij|Q)` at
+    /// the one factor's C ([`EriManager::mo_store`]'s first block, `n_aux ×
+    /// k (k + 1) / 2`): the pass then takes A from it and u from its trace
+    /// and runs no pass one, which holds only for a closed shell's one
+    /// factor whose D is `2 C Cᵀ`.
+    pub occupied: Option<&'a [f64]>,
+    /// The host's store of the fitted occupied pairs, `n_aux × Σ_f k_f²`,
+    /// the caller's, written and read back by the pass.
+    pub pairs: &'a mut [f64],
+}
+
 /// Where a gradient pass ([`EriManager::gradient`]) leaves its terms, on
 /// the host: the caller's slices, which the pass only writes.
 pub struct GradientInto<'a> {
