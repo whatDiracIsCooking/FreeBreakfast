@@ -8,19 +8,18 @@ mod frame;
 use std::ops::DerefMut;
 
 use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::budget::widest;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, PartMut, part, part_mut,
-    split_at_mut, syevd_lwork,
+    split_at_mut,
 };
 
 use self::bars::{After, StackBars};
 use self::batch::{Batches, Hooks, Sums, Tally};
-use self::checks::check_held;
-use self::frame::{energies_from_frame, h_from_frame};
+use self::checks::{check_held, walk_plan};
+use self::frame::{energies_from_frame, h_from_frame, multipliers_in_frame};
 use super::held::{Held, HeldField, Report};
 use super::one_class::none;
-use super::uniform::{UniformRows, uniform_adjoint_plan};
+use super::uniform::UniformRows;
 use crate::class::{Batch, Class, n1, shares, sizes, t_dims, t1_dims, tuples};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
 use crate::nevpt2::pc::{ClassEnergy, Poles, Solved, Walk, dispatch, frame, right_sides, stack};
@@ -145,52 +144,12 @@ where
     if let Some(held) = held {
         check_held(class, counts, roots, big, total, held, rows_of.is_some())?;
     }
-    let lwork = syevd_lwork(1..=big, |k| gpu.syevd_lwork(k))?;
     let host_len = host.as_ref().map_or(0, HostSlice::len);
-    let plan_at = |w: usize| uniform_adjoint_plan(class, counts, roots, w, lwork);
-    let width = match batch {
-        Batch::Width(w) => w,
-        Batch::Budget => {
-            let widths: Vec<usize> = (1..=extent.max(1)).collect();
-            let bytes = |x: usize| x.saturating_mul(size_of::<f64>());
-            let room = (bytes(scratch.len()) as u64, bytes(host_len) as u64);
-            widest(&widths, room, |w| {
-                plan_at(w).map_or((usize::MAX, usize::MAX), |p| {
-                    (bytes(p.device), bytes(p.pinned))
-                })
-            })
-            .unwrap_or(1)
-        }
-    };
-    let plan = plan_at(width)?;
-    if scratch.len() < plan.device || host_len < plan.pinned {
-        return Err(Error::config(format!(
-            "nevpt2 PC {class:?} uniform reverse: its scratch is {} doubles and its host end {}, \
-             under the {} and {} it takes",
-            scratch.len(),
-            host_len,
-            plan.device,
-            plan.pinned
-        )));
-    }
-    let step = plan.step;
+    let step = walk_plan(gpu, class, counts, roots, batch, scratch.len(), host_len)?;
     let (bigi, di) = (dispatch(class, big)?, dispatch(class, d)?);
     let (hc, e, v) = frame(h, roots);
-    // V_MN, column-major: column N the eigenvector of e_N.
-    let vv = |m: usize, k: usize| v[k * roots + m];
-    // C̄′ = Vᵀ W̄ V, the multipliers on the eigenframe's C′.
     let mut cb = vec![0.0; roots * roots];
-    for p in 0..roots {
-        for q in 0..roots {
-            let mut sum = 0.0;
-            for i in 0..roots {
-                for j in 0..roots {
-                    sum += vv(i, p) * w_bar[i * roots + j] * vv(j, q);
-                }
-            }
-            cb[p * roots + q] = sum;
-        }
-    }
+    multipliers_in_frame(roots, &v, w_bar, &mut cb);
     let (ts, mut rest) = split_at_mut(scratch, roots * d * big);
     let (t1s, mut rest) = split_at_mut(&mut rest, roots * n1 * big);
     let (t_bars, mut rest) = split_at_mut(&mut rest, roots * d * big);
