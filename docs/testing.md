@@ -627,8 +627,9 @@ the CMake project for the backend of the gate's preset
 crates that link the library: each changed file's crate and its reverse
 dependents, read from `cargo metadata`, less those whose graph declares
 no `links` (their tests are tier 3's). A module's `kernels/`
-select its own binding crate and that crate's dependents, `docs/` none, and any other
-workspace file outside every crate selects them all, `Cargo.lock` and `data/`, `clippy.toml` and the
+select its own binding crate and that crate's dependents, `docs/` and `clippy.toml` none,
+`tests/data/` the crates that read it and `Cargo.lock` those a moved package reaches ("Selection"), and any other
+workspace file outside every crate selects them all, `data/` and the
 workspace `Cargo.toml` (its `[workspace.lints]`) among them; `pr --all`
 does too. Their clippy and rustdoc are CI's (`cargo-lint` and `link-free`,
 above and below), so tier 4 is their tests alone. First the test
@@ -713,10 +714,10 @@ neither, it tests in full.
 whose change would select it by the rules above (its own directory's,
 those of every crate it depends on through any edge, the kernel sources of
 the libraries they link, and every workspace path in no crate:
-`Cargo.lock`, the workspace `Cargo.toml`, `.cargo/`, `clippy.toml`,
-`data/`, `tests/data/`, the CMake project; `examples/` only for
-`fb-steps`, `docs/` for none that links), read as git object ids from the
-pushed commit's tree (`git ls-tree`, no file read), each submodule's
+the workspace `Cargo.toml`, `.cargo/`,
+`data/`, the CMake project; `examples/` only for
+`fb-steps`, `tests/data/` for the crates that read it, `docs/` and `clippy.toml` for none that links), read as git object ids from the
+pushed commit's tree (`git ls-tree`, no file read but `Cargo.lock`, of which a crate's key holds the entries of its own tree), each submodule's
 checked-out commit, the backend, the card's name and driver, the
 toolchain the push record reads, `rustc -vV`, and
 `FREE_BREAKFAST_FAST_TESTS`. A crate whose key holds a pass younger than
@@ -1750,8 +1751,8 @@ a module's `kernels/` affect the crate beside them that links them
 (`<module>/sys/`, or `<module>/gpu/` for `fb-recipes`, `fb-mp2`, `fb-cc`,
 `fb-ci` and `fb-core-gpu`, which have no `-sys` crate) and so that crate's reverse dependents, `docs/` and
 `README.md` only `fb-doc-check`, `examples/` only `fb-steps`
-(whose tests run them through the binary), and any other file outside
-every crate the whole workspace (`clippy.toml` and `Cargo.toml` among
+(whose tests run them through the binary), `clippy.toml` only `fb-doc-check`, `tests/data/` and `Cargo.lock` the crates "Selection" reads from the tree, and any other file outside
+every crate the whole workspace (`data/` and `Cargo.toml` among
 them). `pr --all`
 runs every crate's tier 4.
 
