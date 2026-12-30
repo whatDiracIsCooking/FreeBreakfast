@@ -129,7 +129,7 @@ pub fn relaxed_mo(
 /// failure.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the guard, the step, the dimensions, C, z's two, X⁰'s three, the outputs and the work"
+    reason = "its callers are outside this file group"
 )]
 pub fn relaxed_densities<C: DeviceSlice<f64>>(
     gpu: &GpuResources,

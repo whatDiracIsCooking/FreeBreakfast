@@ -15,7 +15,7 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::scope;
 
-use crate::pair_energies;
+use crate::{BlockPair, pair_energies};
 
 /// The pair phase of a closed-shell DF-MP2 energy on one GPU, cut from the
 /// device bytes its caller grants: the occupied block width and which of
@@ -216,7 +216,10 @@ impl PairPhase {
     ///
     /// # Errors
     /// [`run_share`](PairPhase::run_share)'s.
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn run<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
         gpu: &GpuResources,
@@ -300,7 +303,10 @@ impl PairPhase {
             && le!(2 * self.n_occ * self.n_occ, pairs.len()),
         "the scratch, the staging and the pair energies hold what the phase declared"
     )]
-    #[expect(clippy::too_many_arguments, reason = "the phase's inputs and buffers")]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "its callers are outside this file group"
+    )]
     pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         &self,
         share: (usize, usize),
@@ -380,8 +386,17 @@ impl PairPhase {
                 clippy::cast_possible_wrap,
                 reason = "PairPhase::new's contract, and its width's cut at i32::MAX / n_vir"
             )]
-            let (ld_i, block_i, block_j) =
-                (ld as i32, (i0 as i32, ni as i32), (j0 as i32, nj as i32));
+            let (ld_i, pair) = (
+                ld as i32,
+                BlockPair {
+                    n_occ: oi,
+                    n_vir: vi,
+                    i0: i0 as i32,
+                    ni: ni as i32,
+                    j0: j0 as i32,
+                    nj: nj as i32,
+                },
+            );
             let mut v_ij = part_mut(&mut v_buf, 0, ld * nj * v);
             // An off-diagonal block pair is one gemm. A diagonal one is a
             // gemm an orbital j, B_i for the block's i ≥ j against B_j,
@@ -415,9 +430,7 @@ impl PairPhase {
             }
             stage.end([gpu.stream()])?;
             let stage = scope!(trace, "energies");
-            pair_energies(
-                gpu, oi, vi, block_i, block_j, &v_ij, eps_occ, eps_vir, pairs,
-            )?;
+            pair_energies(gpu, pair, &v_ij, eps_occ, eps_vir, pairs)?;
             stage.end([gpu.stream()])?;
         }
         staging.home()
