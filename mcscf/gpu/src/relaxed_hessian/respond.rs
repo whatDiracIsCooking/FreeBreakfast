@@ -10,13 +10,13 @@
 
 use contracts::debug_requires;
 use fb_ci::sigma::{Layout as CiLayout, pack, unpack};
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core::le;
-use fb_core_gpu::device::{DeviceSlice, Part, PartMut, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_recipes::pcg::Deflation;
 
-use super::solve::Solve;
+use super::solve::{Projector, Solve, SolveTenants, Vector};
 use super::{Deflating, GPU0, RelaxedHessian, Responding};
 use crate::{OP_N, OP_T, as_i32};
 
@@ -45,10 +45,6 @@ impl RelaxedHessian<'_, '_> {
         "g and into hold k columns of the roots' full layout"
     )]
     #[debug_requires(tolerance > 0.0, "a positive tolerance")]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one projected solve: its right-hand side, its iteration and its norms share the layout"
-    )]
     pub fn respond(
         &mut self,
         held: &mut Held<'_>,
@@ -58,18 +54,105 @@ impl RelaxedHessian<'_, '_> {
         tolerance: f64,
     ) -> Status {
         let s = self.t.shape;
-        let (m, a, l, r) = (s.n_mo, s.n_act, s.length, s.roots);
+        let (l, r) = (s.length, s.roots);
+        let vectors = r * k;
+        let stop = tolerance / (self.at.iter().filter(|w| **w > 0.0).count() as f64).sqrt();
+
+        // P g in the layout, through b's place; x_c through δ's.
+        self.rows_off_roots(held.gpu(GPU0), k, g)?;
+        held.gpu(GPU0)
+            .stream()
+            .zero(&mut part_mut(&mut self.t.delta, 0, l * vectors))?;
+        let solved = self.solve_rows(held, k, stop)?;
+        let Responding { delta, x, .. } = &mut *self.t;
+        let gpu = held.gpu(GPU0);
+        for (
+            at,
+            &Vector {
+                column: j, root, ..
+            },
+        ) in solved.iter().enumerate()
+        {
+            gpu.stream().copy_device(
+                &mut part_mut(delta, (j * r + root) * l, l),
+                &part(x, at * l, l),
+            )?;
+        }
+        let gpu = held.gpu(GPU0);
+        let full = s.full() * vectors;
+        match s.layout {
+            CiLayout::Symmetric => {
+                unpack(gpu, s.strings, vectors, &part(delta, 0, l * vectors), into)
+            }
+            CiLayout::Full => gpu
+                .stream()
+                .copy_device(&mut part_mut(into, 0, full), &part(delta, 0, full)),
+        }
+    }
+
+    /// Takes `g`'s `k` columns to the roots' layout in b's place and off every root there.
+    fn rows_off_roots(&mut self, gpu: &GpuResources, k: usize, g: &Part<'_, f64>) -> Status {
+        let s = self.t.shape;
+        let (l, r) = (s.length, s.roots);
         let vectors = r * k;
         // The extents the BLAS takes, each within `new`'s contracts' i32.
         let (li, ri, vi) = (as_i32(l)?, as_i32(r)?, as_i32(vectors)?);
-        let (alpha, beta) = self.sets;
-        let (sigma, layout) = (self.sigma, s.layout);
-        let (at, energies) = (self.at, self.energies);
-        let stop = tolerance / (at.iter().filter(|w| **w > 0.0).count() as f64).sqrt();
+        let Responding {
+            c, b, projection, ..
+        } = &mut *self.t;
+        let mut packed = part_mut(b, 0, l * vectors);
+        match s.layout {
+            CiLayout::Symmetric => pack(gpu, s.strings, vectors, g, &mut packed)?,
+            CiLayout::Full => gpu
+                .stream()
+                .copy_device(&mut packed, &part(g, 0, l * vectors))?,
+        }
+        let mut overlaps = part_mut(projection, 0, r * vectors);
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            ri,
+            vi,
+            li,
+            1.0,
+            &*c,
+            li,
+            &packed,
+            li,
+            0.0,
+            &mut overlaps,
+            ri,
+        )?;
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            li,
+            vi,
+            ri,
+            -1.0,
+            &*c,
+            li,
+            &overlaps,
+            ri,
+            1.0,
+            &mut packed,
+            li,
+        )
+    }
+
+    /// Solves the `k` columns' vectors of the roots of weight from b's place into x's head, each to
+    /// `stop` on its true residual.
+    ///
+    /// It returns the vectors solved, in x's order.
+    fn solve_rows(&mut self, held: &mut Held<'_>, k: usize, stop: f64) -> Result<Vec<Vector>> {
+        let s = self.t.shape;
+        let (m, a, l, r) = (s.n_mo, s.n_act, s.length, s.roots);
+        let vectors = r * k;
+        let at = self.at;
+        let operator = self.operator();
         let Responding {
             c,
             b,
-            delta,
             rhs,
             x,
             projection,
@@ -83,73 +166,39 @@ impl RelaxedHessian<'_, '_> {
         } = &mut *self.t;
         // The residuals' place past the norms', as the product's.
         let residuals = &mut h_work[2 * m * m + a * a + 3 * a.pow(4) + s.k..][..vectors];
-
-        // P g in the layout, through b's place; x_c through δ's.
-        let gpu = held.gpu(GPU0);
-        {
-            let mut packed = part_mut(b, 0, l * vectors);
-            match layout {
-                CiLayout::Symmetric => pack(gpu, s.strings, vectors, g, &mut packed)?,
-                CiLayout::Full => gpu
-                    .stream()
-                    .copy_device(&mut packed, &part(g, 0, l * vectors))?,
-            }
-            let mut overlaps = part_mut(projection, 0, r * vectors);
-            gpu.gemm(
-                OP_T,
-                OP_N,
-                ri,
-                vi,
-                li,
-                1.0,
-                &*c,
-                li,
-                &packed,
-                li,
-                0.0,
-                &mut overlaps,
-                ri,
-            )?;
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                li,
-                vi,
-                ri,
-                -1.0,
-                &*c,
-                li,
-                &overlaps,
-                ri,
-                1.0,
-                &mut packed,
-                li,
-            )?;
-        }
-        gpu.stream().zero(&mut part_mut(delta, 0, l * vectors))?;
         #[expect(
             clippy::disallowed_methods,
             reason = "the block's vectors of the roots of weight, at most R k"
         )]
         let mut solved = Vec::with_capacity(vectors);
         for root in (0..r).filter(|&root| at[root] > 0.0) {
-            solved.extend((0..k).map(|j| (j, root, 1.0)));
+            solved.extend((0..k).map(|j| Vector {
+                column: j,
+                root,
+                scale: 1.0,
+            }));
         }
         if !solved.is_empty() {
             let solve = Solve {
                 step: "the CI-relaxed Hessian's CI rows",
-                sigma: (sigma, alpha, beta, layout, s.penalized),
-                energies,
+                operator,
+                length: l,
+                roots: r,
                 tolerance: stop,
             };
-            let tenants = (
-                &*b,
-                &mut *rhs,
-                &mut *x,
-                (&*c, &*drift, &*precondition),
-                (&mut *projection, &mut *sigma_scratch),
-                &mut *solver,
-            );
+            let tenants = SolveTenants {
+                b: &*b,
+                rhs: &mut *rhs,
+                x: &mut *x,
+                precondition: &*precondition,
+                off: Projector {
+                    c: &*c,
+                    drift: &*drift,
+                    projection: &mut *projection,
+                    sigma_scratch: &mut *sigma_scratch,
+                },
+                solver: &mut *solver,
+            };
             let spaces = deflated
                 .as_ref()
                 .filter(|_| self.deflation == Deflating::Ready)
@@ -157,31 +206,12 @@ impl RelaxedHessian<'_, '_> {
             solve.run(
                 held,
                 &solved,
-                (l, r),
                 tenants,
-                (
-                    &mut residuals[..solved.len()],
-                    spaces.as_ref().map(|(w, aw)| Deflation::By(w, aw)),
-                ),
+                &mut residuals[..solved.len()],
+                spaces.as_ref().map(|(w, aw)| Deflation::By(w, aw)),
                 &mut self.counts,
             )?;
         }
-        let gpu = held.gpu(GPU0);
-        for (at, &(j, root, _)) in solved.iter().enumerate() {
-            gpu.stream().copy_device(
-                &mut part_mut(delta, (j * r + root) * l, l),
-                &part(x, at * l, l),
-            )?;
-        }
-        let gpu = held.gpu(GPU0);
-        let full = s.full() * vectors;
-        match layout {
-            CiLayout::Symmetric => {
-                unpack(gpu, s.strings, vectors, &part(delta, 0, l * vectors), into)
-            }
-            CiLayout::Full => gpu
-                .stream()
-                .copy_device(&mut part_mut(into, 0, full), &part(delta, 0, full)),
-        }
+        Ok(solved)
     }
 }

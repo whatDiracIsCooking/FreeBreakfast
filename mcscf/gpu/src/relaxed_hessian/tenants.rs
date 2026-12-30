@@ -30,6 +30,19 @@ fn dots_len(roots: usize, k: usize) -> usize {
     roots * roots * k + 2 * roots * k
 }
 
+/// The orbitals, the roots and the block [`Response::over`] lays its tenants out for.
+struct Sizes {
+    n_mo: usize,
+    n_core: usize,
+    /// The active subspaces' sizes in order, trailing ones 0.
+    active: [usize; 3],
+    /// Whether the pairs leave RAS1's out.
+    holds_ras1: bool,
+    roots: usize,
+    /// The most columns a product takes.
+    k: usize,
+}
+
 impl Response {
     /// The response's tenants for the roots `n_roots` of the sector over
     /// `alpha` and `beta` that `sigma` is over, at `n_mo` orbitals of which
@@ -61,14 +74,15 @@ impl Response {
         (n_mo, n_core, n_act): (usize, usize, usize),
         (n_roots, k): (usize, usize),
     ) -> Self {
-        Self::over(
-            (device, pinned),
-            sigma,
-            (alpha, beta),
-            None,
-            (n_mo, n_core, [n_act, 0, 0], false),
-            (n_roots, k),
-        )
+        let sizes = Sizes {
+            n_mo,
+            n_core,
+            active: [n_act, 0, 0],
+            holds_ras1: false,
+            roots: n_roots,
+            k,
+        };
+        Self::over(device, pinned, sigma, alpha, beta, None, sizes)
     }
 
     /// [`Response::new`]'s tenants over a restricted space
@@ -105,32 +119,37 @@ impl Response {
         // space is a CAS's one block.
         let cas = alpha.classes().len() == 1 && beta.classes().len() == 1;
         let rows = (!(cas && space.blocks().len() == 1)).then(|| extended.dimension());
-        Self::over(
-            (device, pinned),
-            sigma,
-            (alpha, beta),
-            rows,
-            (
-                pairs.nmo(),
-                pairs.ncore(),
-                pairs.active(),
-                pairs.holds_ras1(),
-            ),
-            (n_roots, k),
-        )
+        let sizes = Sizes {
+            n_mo: pairs.nmo(),
+            n_core: pairs.ncore(),
+            active: pairs.active(),
+            holds_ras1: pairs.holds_ras1(),
+            roots: n_roots,
+            k,
+        };
+        Self::over(device, pinned, sigma, alpha, beta, rows, sizes)
     }
 
     /// The tenants of [`Response::new`] and [`Response::restricted`]:
     /// `extended`, D's rows over a restricted space, `None` for a CAS's
     /// plain sigma.
     fn over(
-        (device, pinned): (&mut Layout, &mut Layout),
+        device: &mut Layout,
+        pinned: &mut Layout,
         sigma: &SigmaSpans,
-        (alpha, beta): (&StringSet, &StringSet),
+        alpha: &StringSet,
+        beta: &StringSet,
         extended: Option<usize>,
-        (n_mo, n_core, active, holds_ras1): (usize, usize, [usize; 3], bool),
-        (n_roots, k): (usize, usize),
+        sizes: Sizes,
     ) -> Self {
+        let Sizes {
+            n_mo,
+            n_core,
+            active,
+            holds_ras1,
+            roots: n_roots,
+            k,
+        } = sizes;
         let n_act = active.iter().sum();
         let layout = match extended.is_none() && alpha.n_electrons() == beta.n_electrons() {
             true => CiLayout::Symmetric,

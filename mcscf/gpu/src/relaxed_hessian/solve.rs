@@ -15,51 +15,78 @@ use fb_recipes::pcg::{Deflation, Solver};
 use super::{DENOMINATOR_FLOOR, GPU0, MAX_SWEEPS, Responding, ResponseCounts};
 use crate::{OP_N, OP_T, as_i32};
 
+/// `H₀ − E_r` of the response: H₀'s sigma over its sets in the roots' layout, and the roots' energies.
+#[derive(Clone, Copy)]
+pub(super) struct Operator<'s> {
+    pub(super) sigma: &'s Sigma<'s>,
+    pub(super) alpha: &'s DeviceStringSet<'s>,
+    pub(super) beta: &'s DeviceStringSet<'s>,
+    pub(super) layout: CiLayout,
+    /// Whether the solver's spin penalty is added to H₀.
+    pub(super) penalized: bool,
+    pub(super) energies: &'s [f64],
+}
+
+/// The extents of a product over CI vectors.
+#[derive(Clone, Copy)]
+pub(super) struct Extents {
+    /// A CI vector's length in the layout.
+    pub(super) length: usize,
+    pub(super) roots: usize,
+    /// The vectors the product is over.
+    pub(super) vectors: usize,
+}
+
+/// The roots a product is taken off, and the device scratch it takes.
+pub(super) struct Projector<'t, 'a> {
+    /// The roots, `L R`.
+    pub(super) c: &'t DeviceScratch<'a, f64>,
+    /// The roots' residuals off them, which the operator takes as zero.
+    pub(super) drift: &'t DeviceScratch<'a, f64>,
+    /// The roots' overlaps' place.
+    pub(super) projection: &'t mut DeviceScratch<'a, f64>,
+    pub(super) sigma_scratch: &'t mut DeviceScratch<'a, f64>,
+}
+
+/// One vector of a block's solve: column `column`'s root-`root` vector of b, at `(column R + root) L`.
+#[derive(Clone, Copy)]
+pub(super) struct Vector {
+    pub(super) column: usize,
+    pub(super) root: usize,
+    /// What its right-hand side is b's vector scaled by.
+    pub(super) scale: f64,
+}
+
 /// The response's one solve over a block's vectors (the module's step
-/// 3): each listed `(j, r, scale)`, column j's root-r vector of `b` (at
-/// `(j R + r) L`) scaled by `scale`, is the right-hand side of `P (H₀ −
-/// E_r) P x = P b`, preconditioned by root r's diagonal, and every
+/// 3): each listed [`Vector`] of `b`, scaled by its `scale`, is the
+/// right-hand side of `P (H₀ − E_r) P x = P b`, preconditioned by root r's diagonal, and every
 /// vector's recurrence runs in one `pcg` ([`Solver::solve_grouped`]), so
 /// a sweep's two reads and each H₀ product are the block's, not a root's.
 pub(super) struct Solve<'s> {
     pub(super) step: &'s str,
-    /// H₀, its sets and layout, and whether the penalty is added.
-    pub(super) sigma: (
-        &'s Sigma<'s>,
-        &'s DeviceStringSet<'s>,
-        &'s DeviceStringSet<'s>,
-        CiLayout,
-        bool,
-    ),
-    pub(super) energies: &'s [f64],
+    pub(super) operator: Operator<'s>,
+    /// A CI vector's length in the layout.
+    pub(super) length: usize,
+    pub(super) roots: usize,
     /// The stop on each vector's true residual.
     pub(super) tolerance: f64,
 }
 
 /// The tenants [`Solve::run`] takes: b, the right-hand sides and
-/// solutions, the roots with their residuals off them, the
-/// preconditioners, the projections and the sigma's scratch, and the
+/// solutions, the preconditioners, the roots with their scratch, and the
 /// solver.
-type SolveTenants<'t, 'a> = (
-    &'t DeviceScratch<'a, f64>,
-    &'t mut DeviceScratch<'a, f64>,
-    &'t mut DeviceScratch<'a, f64>,
-    (
-        &'t DeviceScratch<'a, f64>,
-        &'t DeviceScratch<'a, f64>,
-        &'t DeviceScratch<'a, f64>,
-    ),
-    (
-        &'t mut DeviceScratch<'a, f64>,
-        &'t mut DeviceScratch<'a, f64>,
-    ),
-    &'t mut Solver<'a>,
-);
+pub(super) struct SolveTenants<'t, 'a> {
+    pub(super) b: &'t DeviceScratch<'a, f64>,
+    pub(super) rhs: &'t mut DeviceScratch<'a, f64>,
+    pub(super) x: &'t mut DeviceScratch<'a, f64>,
+    pub(super) precondition: &'t DeviceScratch<'a, f64>,
+    pub(super) off: Projector<'t, 'a>,
+    pub(super) solver: &'t mut Solver<'a>,
+}
 
 impl Solve<'_> {
-    /// The solve of the `vectors` listed, `(j, r, scale)` each, of CI
-    /// vectors `l` long over `r` roots, into the head of `x`, vector i's
-    /// at `i l`, off every root; their true residuals into `residuals`,
+    /// The solve of the `vectors` listed, into the head of `x`, vector i's
+    /// at `i L`, off every root; their true residuals into `residuals`,
     /// and its solve, sweeps and sigmas onto `counts`.
     ///
     /// # Errors
@@ -68,21 +95,35 @@ impl Solve<'_> {
     pub(super) fn run(
         &self,
         held: &mut Held<'_>,
-        vectors: &[(usize, usize, f64)],
-        (l, r): (usize, usize),
-        (b, rhs, x, (c, drift, precondition), (projection, sigma_scratch), solver): SolveTenants<
-            '_,
-            '_,
-        >,
-        (residuals, deflation): (&mut [f64], Option<Deflation<'_, '_>>),
+        vectors: &[Vector],
+        tenants: SolveTenants<'_, '_>,
+        residuals: &mut [f64],
+        deflation: Option<Deflation<'_, '_>>,
         counts: &mut ResponseCounts,
     ) -> Status {
+        let SolveTenants {
+            b,
+            rhs,
+            x,
+            precondition,
+            mut off,
+            solver,
+        } = tenants;
+        let (l, r) = (self.length, self.roots);
         let n = vectors.len();
         // The extents the BLAS takes, each within `RelaxedHessian::new`'s
         // contracts' i32.
         let li = as_i32(l)?;
         let gpu = held.gpu(GPU0);
-        for (at, &(j, root, scale)) in vectors.iter().enumerate() {
+        for (
+            at,
+            &Vector {
+                column: j,
+                root,
+                scale,
+            },
+        ) in vectors.iter().enumerate()
+        {
             let from = part(b, (j * r + root) * l, l);
             gpu.geam(
                 OP_N,
@@ -99,9 +140,8 @@ impl Solve<'_> {
                 li,
             )?;
         }
-        let root_of = |at: usize| vectors[at].1;
+        let root_of = |at: usize| vectors[at].root;
         let mut solve_sigmas = 0;
-        let energies = self.energies;
         let mut op = |held: &mut Held<'_>,
                       block: &[usize],
                       input: &Part<'_, f64>,
@@ -109,14 +149,18 @@ impl Solve<'_> {
                       _: bool|
          -> Status {
             solve_sigmas += block.len();
-            let shift = (&mut *projection, &mut *sigma_scratch);
+            let extents = Extents {
+                length: l,
+                roots: r,
+                vectors: block.len(),
+            };
+            let root = |i: usize| root_of(block[i]);
             shifted(
                 held.gpu(GPU0),
-                self.sigma,
-                (c, drift),
-                shift,
-                (energies, &|i| root_of(block[i])),
-                (l, r, block.len()),
+                &self.operator,
+                &mut off,
+                &root,
+                extents,
                 input,
                 output,
             )
@@ -140,19 +184,25 @@ impl Solve<'_> {
         counts.solve_sigmas += solve_sigmas;
         // The preconditioner moves x along the roots, where `P (H₀ − E_r)`
         // is null; off them it is the solution.
+        let extents = Extents {
+            length: l,
+            roots: r,
+            vectors: n,
+        };
         off_roots(
             held.gpu(GPU0),
-            (c, projection),
-            (l, r, n),
+            off.c,
+            off.projection,
+            extents,
             &mut part_mut(x, 0, l * n),
         )
     }
 }
 
-/// `P (H₀ − E_r) P` on the `n` CI vectors `input` (`l` each, in `layout`)
-/// into `output`, P off the `r` roots `c`, E_r for input i
+/// `P (H₀ − E_r) P` on the CI vectors `input` (`extents`', in the layout)
+/// into `output`, P off the roots `c`, E_r for input i
 /// `energies[root(i)]`: the response's operator (the module's step 3),
-/// over `sigma`'s H₀ on `alpha` and `beta`. The roots
+/// over `op`'s H₀. The roots
 /// are taken as exact, their residuals off them, `drift`, subtracted
 /// along the input's part on them, so that the preconditioner's steps
 /// along the roots leave the product as it is. E_r joins the sigma's
@@ -161,26 +211,26 @@ impl Solve<'_> {
 /// the solver's spin penalty λ (S² − S(S+1)) joins H₀ after the sigma
 /// ([`penalize`]), as it joins the roots' residuals. `projection` is the
 /// roots' overlaps' place.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "H₀, its tenants, E_r and the extents"
-)]
 pub(super) fn shifted(
     gpu: &GpuResources,
-    (sigma, alpha, beta, layout, penalized): (
-        &Sigma<'_>,
-        &DeviceStringSet<'_>,
-        &DeviceStringSet<'_>,
-        CiLayout,
-        bool,
-    ),
-    (c, drift): (&DeviceScratch<'_, f64>, &DeviceScratch<'_, f64>),
-    (projection, scratch): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
-    (energies, root): (&[f64], &dyn Fn(usize) -> usize),
-    (l, r, n): (usize, usize, usize),
+    op: &Operator<'_>,
+    at: &mut Projector<'_, '_>,
+    root: &dyn Fn(usize) -> usize,
+    extents: Extents,
     input: &Part<'_, f64>,
     output: &mut PartMut<'_, f64>,
 ) -> Status {
+    let Operator {
+        sigma,
+        alpha,
+        beta,
+        layout,
+        penalized,
+        energies,
+    } = *op;
+    let (c, drift) = (at.c, at.drift);
+    let (projection, scratch) = (&mut *at.projection, &mut *at.sigma_scratch);
+    let (l, r, n) = (extents.length, extents.roots, extents.vectors);
     // The extents the BLAS takes, each within `RelaxedHessian::new`'s
     // contracts' i32.
     let (li, ri, ni) = (as_i32(l)?, as_i32(r)?, as_i32(n)?);
@@ -221,17 +271,19 @@ pub(super) fn shifted(
         output,
         li,
     )?;
-    off_roots(gpu, (c, projection), (l, r, n), output)
+    off_roots(gpu, c, projection, extents, output)
 }
 
-/// The `n` CI vectors `v` (`l` each) off the `r` roots `c`, `v − c cᵀ v`,
-/// the overlaps through `projection` (`r n`), on gpu0's stream.
+/// The CI vectors `v` (`extents`') off the roots `c`, `v − c cᵀ v`,
+/// the overlaps through `projection` (`R n`), on gpu0's stream.
 pub(super) fn off_roots(
     gpu: &GpuResources,
-    (c, projection): (&DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
-    (l, r, n): (usize, usize, usize),
+    c: &DeviceScratch<'_, f64>,
+    projection: &mut DeviceScratch<'_, f64>,
+    extents: Extents,
     v: &mut PartMut<'_, f64>,
 ) -> Status {
+    let (l, r, n) = (extents.length, extents.roots, extents.vectors);
     // The extents the BLAS takes, each within `RelaxedHessian::new`'s
     // contracts' i32.
     let (li, ri, ni) = (as_i32(l)?, as_i32(r)?, as_i32(n)?);
@@ -270,7 +322,8 @@ pub(super) fn off_roots(
 pub(super) fn precondition(
     gpu: &GpuResources,
     sigma: &Sigma<'_>,
-    (alpha, beta): (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
+    alpha: &DeviceStringSet<'_>,
+    beta: &DeviceStringSet<'_>,
     energies: &[f64],
     t: &mut Responding<'_>,
 ) -> Status {

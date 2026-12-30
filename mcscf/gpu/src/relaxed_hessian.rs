@@ -114,7 +114,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::LinearOperator;
 use fb_recipes::pcg::{Pcg, Solver};
 
-use self::solve::{off_roots, precondition};
+use self::solve::{Extents, off_roots, precondition};
 use self::tenants::work_len;
 use crate::hessian::Hessian;
 use crate::orbital_pairs::Pairs;
@@ -417,7 +417,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         io[..s.length].fill(1.0);
         io = turn_read!(gpu.stream().upload(&mut t.ones, io)?)?;
         t.h_io = Some(io);
-        precondition(gpu, sigma, (alpha, beta), energies, t)?;
+        precondition(gpu, sigma, alpha, beta, energies, t)?;
         sigma.apply_shifted(
             gpu,
             alpha,
@@ -431,10 +431,16 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         if s.penalized {
             penalize(gpu, sigma, (alpha, beta), s.layout, &t.c, &mut t.drift)?;
         }
+        let extents = Extents {
+            length: s.length,
+            roots: s.roots,
+            vectors: s.roots,
+        };
         off_roots(
             gpu,
-            (&t.c, &mut t.projection),
-            (s.length, s.roots, s.roots),
+            &t.c,
+            &mut t.projection,
+            extents,
             &mut part_mut(&mut t.drift, 0, s.length * s.roots),
         )?;
         let [fi, pp, pa] = t.h_integrals.take().expect("the host ends are home");
