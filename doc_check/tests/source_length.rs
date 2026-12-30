@@ -91,7 +91,6 @@ mp2/gpu/src/hessian.rs 1170
 mrpt/gpu/src/caspt2/classes.rs 2057
 mrpt/gpu/src/integrals.rs 2217
 mrpt/gpu/src/intermediates.rs 1859
-mrpt/gpu/src/nevpt2/adjoint.rs 3745
 mrpt/gpu/src/nevpt2/cubic/qd_body/casscf.rs 1160
 mrpt/gpu/src/nevpt2/cubic_product.rs 2766
 mrpt/gpu/src/nevpt2/hessian.rs 1827
