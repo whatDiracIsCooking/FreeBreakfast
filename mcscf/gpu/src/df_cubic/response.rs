@@ -86,11 +86,12 @@ pub fn response_least(
     (a.0.max(b.0), a.1.max(b.1))
 }
 
-/// [`response`]'s scratch on gpu0: [`K2Spans`] first, then [`K10Spans`]
-/// past it; past an equal-weight pair, the padded columns and eq. elim's
-/// tenants ([`Self::averaged`]) past those. A caller's
-/// own tenants go past [`Self::bytes`], and at an average before
-/// [`Self::averaged`]'s too.
+/// Holds the layout of the scratch of [`response`] on gpu0.
+///
+/// In order: [`K2Spans`] first, then [`K10Spans`] past it; past an
+/// equal-weight pair, the padded columns and eq. elim's tenants
+/// ([`Self::averaged`]) past those. A caller's own tenants go past
+/// [`Self::bytes`], and at an average before [`Self::averaged`]'s too.
 pub struct ResponseSpans {
     k2: K2Spans,
     k10: K10Spans,
@@ -389,12 +390,13 @@ impl ResponseSpans {
     }
 }
 
-/// The groups k = 2, 1 and 0 (the module's) added into `groups`, each
-/// `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`, on gpu0 under the
-/// manager's lock and every GPU's, `sigma` and `sets` the root's CI tables.
-/// k = 1 and k = 0 read h, C, the root and M¹ from `input`'s point and fit.
-/// The manager is made at a least holding [`response_least`], the spans
-/// [`ResponseSpans::new`]'s.
+/// Adds the groups k = 2, 1 and 0 (the module's) into `groups`, each `(3
+/// n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`.
+///
+/// It runs on gpu0 under the manager's lock and every GPU's, `sigma` and
+/// `sets` the root's CI tables. k = 1 and k = 0 read h, C, the root and M¹
+/// from `input`'s point and fit. The manager is made at a least holding
+/// [`response_least`], the spans [`ResponseSpans::new`]'s.
 ///
 /// # Errors
 /// [`k2`](k2())'s, [`k1`](k1())'s and [`k0`](k0())'s, `Unsupported` for a
@@ -425,15 +427,16 @@ pub fn response(
     )
 }
 
-/// [`response`] at root I of a state average at fixed weights (the
+/// Runs [`response`] at root I of a state average at fixed weights (the
 /// module's), its terms `average`'s, z^x solved by
-/// [`crate::cubic::response::solve`]; `sigma` and `sets` the average's
-/// CI tables and the spans [`ResponseSpans::averaged`]'s. `block` is the
-/// solve's ℍ^x and φ^x ([`crate::cubic::response::Response`]'s
-/// `coupling` and `phi`) when root I's pair is equal-weight
-/// ([`ResponseSpans::holds_block`]), for eq. elim, with the rows its
-/// ℍ^xy_Is is written into ([`rotation::coupling`]'s, zero at the roots
-/// outside the block), for the pair bound's χ.
+/// [`crate::cubic::response::solve`].
+///
+/// `sigma` and `sets` are the average's CI tables and the spans
+/// [`ResponseSpans::averaged`]'s. `block` is the solve's ℍ^x and φ^x
+/// ([`crate::cubic::response::Response`]'s `coupling` and `phi`) when root
+/// I's pair is equal-weight ([`ResponseSpans::holds_block`]), for eq. elim,
+/// with the rows its ℍ^xy_Is is written into ([`rotation::coupling`]'s, zero
+/// at the roots outside the block), for the pair bound's χ.
 ///
 /// # Errors
 /// As [`response`]'s and [`rotation::second`]'s.
@@ -584,21 +587,21 @@ fn body(
     Ok(())
 }
 
-/// The groups k = 2, 1 and 0 of E_ρ = Σ_s ρ_s E_s added into `groups`,
-/// each `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`, with every pair's
-/// rotation a parameter, the equal pairs' too (`docs/nevpt2_cubic.md`, "A
-/// QD state"): Σ_s ρ_s of root s's D_xyz E_s past k = 3 at z = 0, each
-/// root's own terms at its one-hot weights, so ρ may hold entries of
-/// either sign. `roots[s]` is root s's [`K2Inputs`], its point at s's
-/// one-hot weights and its RDMs s's, its λ^x at [`Rotations::Every`] (the
-/// packed pairs, every root's CI rows, then Θ at every pair r < s), the
-/// same columns at every root. Each group runs over `coordinates`, the
-/// entries whose three indices are all in it; a root with ρ_s = 0 runs
-/// nothing. On gpu0 under the
-/// manager's lock and every GPU's, `sigma` and `sets` the roots' CI
-/// tables, the spans [`ResponseSpans::mixture`]'s; with the `df_cubic`
-/// step's [`k3`](super::k3()) at each root, Σ_s ρ_s of it, the whole of
-/// D_xyz E_ρ.
+/// Adds the groups k = 2, 1 and 0 of E_ρ = Σ_s ρ_s E_s into `groups`, with
+/// every pair's rotation a parameter, the equal pairs' too
+/// (`docs/nevpt2_cubic.md`, "A QD state").
+///
+/// Each group is `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`: Σ_s ρ_s
+/// of root s's D_xyz E_s past k = 3 at z = 0, each root's own terms at its
+/// one-hot weights, so ρ may hold entries of either sign. `roots[s]` is root
+/// s's [`K2Inputs`], its point at s's one-hot weights and its RDMs s's, its
+/// λ^x at [`Rotations::Every`] (the packed pairs, every root's CI rows, then
+/// Θ at every pair r < s), the same columns at every root. Each group runs
+/// over `coordinates`, the entries whose three indices are all in it; a root
+/// with ρ_s = 0 runs nothing. On gpu0 under the manager's lock and every
+/// GPU's, `sigma` and `sets` the roots' CI tables, the spans
+/// [`ResponseSpans::mixture`]'s; with the `df_cubic` step's
+/// [`k3`](super::k3()) at each root, Σ_s ρ_s of it, the whole of D_xyz E_ρ.
 ///
 /// # Errors
 /// As [`response`]'s.

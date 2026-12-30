@@ -43,13 +43,14 @@ use crate::df_hessian::{CpInputs, CpOutput, CpTenants, Cubic, Mode, cp_pass};
 use crate::root_rotation::gaps;
 use crate::zvector::Lambda;
 
-/// What [`solve`] writes, every coordinate's column: b^x in the energy's
-/// rows, over the pairs, the CI rows (`R L`) and the rotating pairs, as
-/// [`crate::derivative::Stacks`] holds a right-hand side; z^x in the
-/// solve's, with each column's products and unreduced residual; and the
-/// equal-weight block's ℍ^x and φ^x, `R²` a coordinate each in
-/// [`crate::root_rotation::Block`]'s layouts, zero but on its pairs; and
-/// with dynamic weights eq. bdw's per-root scalars, `R` a coordinate at
+/// Holds what [`solve`] writes, every coordinate's column.
+///
+/// That is b^x in the energy's rows, over the pairs, the CI rows (`R L`) and
+/// the rotating pairs, as [`crate::derivative::Stacks`] holds a right-hand
+/// side; z^x in the solve's, with each column's products and unreduced
+/// residual; and the equal-weight block's ℍ^x and φ^x, `R²` a coordinate
+/// each in [`crate::root_rotation::Block`]'s layouts, zero but on its pairs;
+/// and with dynamic weights eq. bdw's per-root scalars, `R` a coordinate at
 /// `s + R x`, zero at fixed weights.
 pub struct Response<'s> {
     /// b^x's three stacks.
@@ -66,19 +67,21 @@ pub struct Response<'s> {
     pub moved: &'s mut [f64],
 }
 
-/// b^x and z^x (the module's) for the CP columns `lambda` (λ_o, λ_c, Θ as
-/// [`crate::zvector::BlockTenants::solve`] leaves them, a coordinate a
-/// column), in batches of `k`, at `x`'s point, z and root I's stacks:
-/// z^x's columns to `x.tolerance` as λ^x's are, H̃'s CI responses at
+/// Builds b^x and solves for z^x (the module's) over the CP columns
+/// `lambda`, in batches of `k`, at `x`'s point, z and root I's stacks.
+///
+/// `lambda` is (λ_o, λ_c, Θ as [`crate::zvector::BlockTenants::solve`]
+/// leaves them, a coordinate a column); z^x's columns to `x.tolerance` as
+/// λ^x's are, H̃'s CI responses at
 /// [`crate::zvector::response_tolerance_for`] it; into `out`, the block
 /// solve's probe ρ back (0 for one root). `t` is
-/// [`crate::df_hessian::cp_layout`]'s at the weights, fixed, and batches
-/// of `k` columns, carved from its lease; `first` fills M¹, S^x, h^x and
-/// V^x's host ends ([`crate::df_hessian::Sa::first_derivatives`]) before
-/// L_xλ. With dynamic weights `t` is laid out dynamic, `x.stacks` holds
-/// E_s^(x) + V_nn^x, z·g_r^(x) and the mix's own right-hand sides, and
-/// `x.z` the mix and the roots' slabs; with `x.corrections` off (the
-/// control, W′ = W″ = 0) the mix is read as e_I and z^x is z^x_0.
+/// [`crate::df_hessian::cp_layout`]'s at the weights, fixed, and batches of
+/// `k` columns, carved from its lease; `first` fills M¹, S^x, h^x and V^x's
+/// host ends ([`crate::df_hessian::Sa::first_derivatives`]) before L_xλ.
+/// With dynamic weights `t` is laid out dynamic, `x.stacks` holds E_s^(x) +
+/// V_nn^x, z·g_r^(x) and the mix's own right-hand sides, and `x.z` the mix
+/// and the roots' slabs; with `x.corrections` off (the control, W′ = W″ = 0)
+/// the mix is read as e_I and z^x is z^x_0.
 ///
 /// # Errors
 /// `Numerical` for a pair of equal weights under 1e-8 hartree apart,

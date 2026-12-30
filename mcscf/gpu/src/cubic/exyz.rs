@@ -1,9 +1,10 @@
-//! Eq. exyz's connection terms (`docs/casscf_cubic.md`, "The
-//! state-specific cubic"), at a density 𝔡 = (γ, Γ, ω) handed in: a
-//! root's, or the relaxed one. Each is `(3 n_atom)³` at `(x 3 n_atom + y)
-//! 3 n_atom + z`, hartree/bohr³, symmetric in (x, y, z); every matrix
-//! below is in the MO basis of C, 𝒲 = sym F, Φ^z = sym F\[I^(z)\], and C
-//! Cᵀ = S⁻¹ as `exy`'s rotation takes it:
+//! Computes the connection terms of eq. exyz (`docs/casscf_cubic.md`, "The
+//! state-specific cubic") at a density 𝔡 = (γ, Γ, ω) handed in, a root's or
+//! the relaxed one.
+//!
+//! Each is `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`, hartree/bohr³,
+//! symmetric in (x, y, z); every matrix below is in the MO basis of C, 𝒲 =
+//! sym F, Φ^z = sym F\[I^(z)\], and C Cᵀ = S⁻¹ as `exy`'s rotation takes it:
 //!
 //! | Piece | Form | Through |
 //! |---|---|---|

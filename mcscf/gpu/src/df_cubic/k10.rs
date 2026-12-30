@@ -51,10 +51,12 @@ const GPU0: usize = 0;
 /// root's one-hot weights and the average's.
 const ROTATIONS: Rotations = Rotations::Every;
 
-/// The `(device, pinned)` bytes of the ERI buffer [`k1`](k1()) and
-/// [`k0`](k0())'s manager calls take at their least, at `n_mo` orbitals:
-/// the operator's transform of C by C ([`EriManager::transform_least`])
-/// and the walk's derivative transform
+/// Returns the `(device, pinned)` bytes of the ERI buffer that the manager
+/// calls of [`k1`](k1()) and [`k0`](k0()) need at the least, at `n_mo`
+/// orbitals.
+///
+/// They are the operator's transform of C by C
+/// ([`EriManager::transform_least`]) and the walk's derivative transform
 /// ([`EriManager::transform_derivative_least`]), both at `(n_mo, n_mo)`.
 /// What the `eri` step makes the buffer at for a plan that calls them.
 ///
@@ -91,14 +93,15 @@ struct Shape {
     size: usize,
 }
 
-/// [`k1`](k1()) and [`k0`](k0())'s scratch on gpu0, one layout for
-/// `mem_budget`'s declaration and the body's carving: [`k1::Spans`] at
-/// runs of `most` atoms, its operator's ([`third_derivative::Spans`]) and
-/// its walk's ([`derivative::Spans`]); [`k0::Spans`] at `3 n_atom`
-/// columns; then λ on the device, and pinned λ's upload and the products
-/// `P[z, x, y]`, `(3 n_atom)³`. At an average's root, then 𝒬's
-/// ([`ParameterSpans`]) and z and z^x on the device. A caller's own
-/// tenants go past [`Self::bytes`].
+/// Holds the layout of the scratch of [`k1`](k1()) and [`k0`](k0()) on gpu0,
+/// one layout for `mem_budget`'s declaration and the body's carving.
+///
+/// In order: [`k1::Spans`] at runs of `most` atoms, its operator's
+/// ([`third_derivative::Spans`]) and its walk's ([`derivative::Spans`]);
+/// [`k0::Spans`] at `3 n_atom` columns; then λ on the device, and pinned λ's
+/// upload and the products `P[z, x, y]`, `(3 n_atom)³`. At an average's
+/// root, then 𝒬's ([`ParameterSpans`]) and z and z^x on the device. A
+/// caller's own tenants go past [`Self::bytes`].
 pub struct K10Spans {
     shape: Shape,
     bytes: (usize, usize),
@@ -345,13 +348,14 @@ pub struct K10Inputs<'a> {
     pub z: Option<(&'a [f64], &'a [f64])>,
 }
 
-/// The group k = 1 (the module's) added into `into` at the entries whose
-/// three indices are all in `coordinates`, the others left as they are,
-/// the whole tensor at every coordinate's `0..3 n_atom`; on gpu0 under the
-/// manager's lock and every GPU's, `sets` the roots' strings on gpu0. It
-/// applies the operator along λ^y of the set's coordinates alone, a
-/// maximal run of consecutive ones a call. The manager is made at a least
-/// holding [`k10_least`].
+/// Adds the group k = 1 (the module's) into `into` at the entries whose
+/// three indices are all in `coordinates`, the others left as they are.
+///
+/// `into` is the whole tensor at every coordinate's `0..3 n_atom`. It runs
+/// on gpu0 under the manager's lock and every GPU's, `sets` the roots'
+/// strings on gpu0. It applies the operator along λ^y of the set's
+/// coordinates alone, a maximal run of consecutive ones a call. The manager
+/// is made at a least holding [`k10_least`].
 ///
 /// # Errors
 /// The walk's (`Unsupported` for a basis past the derivative kernels,
@@ -413,11 +417,13 @@ pub fn k1(
     )
 }
 
-/// [`k1`](k1())'s z terms alone, at the caller's z and z^x over
-/// [`K10Spans::new`]'s spans at an average (one root of weight 1
-/// included): `Σ_(xy|z) [λ^x·𝒯^z(z, ·, ·) λ^y + z^x·A^z λ^y + z^y·A^z
-/// λ^x]`, no root's own `λ^x·𝒜_I^z λ^y`. An all-zero z or z^x adds
-/// nothing and runs no pass, so a caller takes z's terms and z^x's apart.
+/// Computes the z terms of [`k1`](k1()) alone, at the caller's z and z^x
+/// over [`K10Spans::new`]'s spans at an average (one root of weight 1
+/// included).
+///
+/// They are `Σ_(xy|z) [λ^x·𝒯^z(z, ·, ·) λ^y + z^x·A^z λ^y + z^y·A^z λ^x]`,
+/// no root's own `λ^x·𝒜_I^z λ^y`. An all-zero z or z^x adds nothing and runs
+/// no pass, so a caller takes z's terms and z^x's apart.
 ///
 /// # Errors
 /// As [`k1`](k1())'s.
@@ -585,13 +591,14 @@ fn one(
     Ok(())
 }
 
-/// The group k = 0 (the module's) added into `into` at the entries whose
-/// three indices are all in `coordinates`, the others left as they are,
-/// the whole tensor at every coordinate's `0..3 n_atom`; on gpu0 under the
-/// manager's lock and every GPU's, `sets` the roots' strings on gpu0; of
-/// `input`'s first derivatives it reads none. It builds one operator a
-/// coordinate of the set. The manager is made at a
-/// least holding [`k10_least`].
+/// Adds the group k = 0 (the module's) into `into` at the entries whose
+/// three indices are all in `coordinates`, the others left as they are.
+///
+/// `into` is the whole tensor at every coordinate's `0..3 n_atom`. It runs
+/// on gpu0 under the manager's lock and every GPU's, `sets` the roots'
+/// strings on gpu0; of `input`'s first derivatives it reads none. It builds
+/// one operator a coordinate of the set. The manager is made at a least
+/// holding [`k10_least`].
 ///
 /// # Errors
 /// The operators', an enqueue's, a gemm's or a read's failure.
@@ -645,11 +652,12 @@ pub fn k0(
     )
 }
 
-/// [`k0`](k0())'s z terms alone, at the caller's z and z^x over
-/// [`K10Spans::new`]'s spans at an average (one root of weight 1
-/// included): `𝒬(z, λ^x, λ^y, λ^z) + Σ_(xy|z) 𝒯(z^z, λ^x, λ^y)`, no
-/// root's own `𝒯_I(λ^x, λ^y, λ^z)`. An all-zero z or z^x adds nothing and
-/// runs no pass.
+/// Computes the z terms of [`k0`](k0()) alone, at the caller's z and z^x
+/// over [`K10Spans::new`]'s spans at an average (one root of weight 1
+/// included).
+///
+/// They are `𝒬(z, λ^x, λ^y, λ^z) + Σ_(xy|z) 𝒯(z^z, λ^x, λ^y)`, no root's own
+/// `𝒯_I(λ^x, λ^y, λ^z)`. An all-zero z or z^x adds nothing and runs no pass.
 ///
 /// # Errors
 /// As [`k0`](k0())'s.

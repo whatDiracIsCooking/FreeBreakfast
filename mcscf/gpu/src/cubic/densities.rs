@@ -1,8 +1,10 @@
-//! The cubic's first-order densities 𝔡^z (`docs/casscf_cubic.md`, "A
-//! state average's root", each group by its densities), held in the
-//! Hessian's generator-plus-base form, never as a store: one [`FirstOrder`] is a generator M acting on
-//! every index of base RDMs at ω = 1, along C → C (1 + ε M), plus
-//! transition RDMs at fixed orbitals and ω = 0.
+//! Holds the cubic's first-order densities 𝔡^z (`docs/casscf_cubic.md`, "A
+//! state average's root", each group by its densities).
+//!
+//! They are held in the Hessian's generator-plus-base form, never as a
+//! store: one [`FirstOrder`] is a generator M acting on every index of base
+//! RDMs at ω = 1, along C → C (1 + ε M), plus transition RDMs at fixed
+//! orbitals and ω = 0.
 //!
 //! | Density | Generator | Base | Transition |
 //! |---|---|---|---|
@@ -56,10 +58,12 @@ use crate::OP_N;
 use crate::as_i32;
 use crate::hessian_explicit::{self, Pieces};
 
-/// The second-order parts' points (the module's), each `(k, explicit
-/// weight, connection weight)` at s_k = k h, the weights times h: the
-/// five-point derivative's on the explicit pass, exact to degree four, and
-/// the nine-point one's on the connection terms, exact to degree eight.
+/// Lists the points of the second-order parts (the module's), each `(k,
+/// explicit weight, connection weight)` at s_k = k h, the weights times h.
+///
+/// The weights are the five-point derivative's on the explicit pass, exact
+/// to degree four, and the nine-point one's on the connection terms, exact
+/// to degree eight.
 pub const STENCIL: [(f64, f64, f64); 8] = [
     (-4.0, 0.0, 1.0 / 280.0),
     (-3.0, 0.0, -4.0 / 105.0),
@@ -71,10 +75,11 @@ pub const STENCIL: [(f64, f64, f64); 8] = [
     (4.0, 0.0, -1.0 / 280.0),
 ];
 
-/// One first-order density, every array the caller's: the orbitals and the
-/// generator on gpu0, the RDMs on the host in `make_rdm12`'s spin-summed
-/// convention (`γ_tu` at `t + n_act u`, `Γ_tuvw` at
-/// `t + n_act (u + n_act (v + n_act w))`).
+/// Holds one first-order density, every array the caller's.
+///
+/// The arrays are the orbitals and the generator on gpu0, the RDMs on the
+/// host in `make_rdm12`'s spin-summed convention (`γ_tu` at `t + n_act u`,
+/// `Γ_tuvw` at `t + n_act (u + n_act (v + n_act w))`).
 #[derive(Clone, Copy)]
 pub struct FirstOrder<'a> {
     /// The orbitals it is at, `n_ao × n_mo` column-major: C, or a
