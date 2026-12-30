@@ -61,7 +61,8 @@ mcscf/gpu/src/solve.rs 94
 mcscf/gpu/src/third_derivative.rs 83
 mcscf/gpu/src/zeta_terms.rs 85
 mcscf/gpu/src/zeta_terms/xx.rs 63
-mcscf/gpu/src/zvector.rs 229
+mcscf/gpu/src/zvector.rs 101
+mcscf/gpu/src/zvector/block.rs 130
 mcscf/gpu/tests/device/cubic_explicit_device.rs 78
 mcscf/gpu/tests/device/nac_device.rs 75
 mcscf/gpu/tests/device/rotation_device.rs 65
