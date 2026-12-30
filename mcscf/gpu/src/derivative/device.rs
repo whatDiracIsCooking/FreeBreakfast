@@ -1,0 +1,107 @@
+//! Holds the device pieces the derivative's entries share: a derivative J/K's
+//! carry into the MO basis, a read-back and its host end, and an active
+//! pair's symmetrization.
+
+use std::ops::Range;
+
+use fb_core::error_handling::Status;
+use fb_core_gpu::budget::PinnedScratch;
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core_gpu::turn_read;
+
+use crate::{OP_N, OP_T, as_i32};
+
+/// The carry of a derivative J/K: each coordinate's `Cᵀ (J − ½ K) C` into
+/// its block of `into`, added to it at `beta` 1.
+pub(super) fn fock_carry<'r>(
+    (c, n, m, first): (Part<'r, f64>, usize, usize, usize),
+    into: &'r mut impl DeviceSliceMut<f64>,
+    (square, half): (
+        &'r mut impl DeviceSliceMut<f64>,
+        &'r mut impl DeviceSliceMut<f64>,
+    ),
+    beta: f64,
+) -> impl FnMut(&GpuResources, Range<usize>, Part<'_, f64>, Part<'_, f64>) -> Status + 'r {
+    let (n2, m2) = (n * n, m * m);
+    move |gpu, run, j, k| {
+        let ni = as_i32(n)?;
+        for local in 0..3 * run.len() {
+            let x = 3 * (run.start - first) + local;
+            gpu.geam(
+                OP_N,
+                OP_N,
+                ni,
+                ni,
+                1.0,
+                &part(&j, local * n2, n2),
+                ni,
+                -0.5,
+                &part(&k, local * n2, n2),
+                ni,
+                &mut *square,
+                ni,
+            )?;
+            fb_recipes::congruence(
+                gpu,
+                (m, n, n, m),
+                (OP_T, &c),
+                &*square,
+                (OP_N, &c),
+                (1.0, beta),
+                &mut *half,
+                &mut part_mut(&mut *into, x * m2, m2),
+            )?;
+        }
+        Ok(())
+    }
+}
+
+/// `len` elements of `from` read back into the host end `end`, on `gpu`'s
+/// stream.
+pub(super) fn read(
+    gpu: &GpuResources,
+    end: &mut Option<PinnedScratch<'_, f64>>,
+    from: &impl DeviceSlice<f64>,
+    len: usize,
+) -> Status {
+    let host = crate::home(end, "read's");
+    *end = Some(turn_read!(
+        gpu.stream().download(host, &part(from, 0, len))?
+    )?);
+    Ok(())
+}
+
+/// `into[Q, u + a v] = from[Q, u + a v] + from[Q, v + a u]` for the `q ×
+/// a²` active block `from`, `(n_aux, n_act)` = `(q, a)`: each pair's
+/// transpose added, a column v at a time.
+pub(super) fn pair_symmetrized(
+    gpu: &GpuResources,
+    (q, a): (usize, usize),
+    from: &impl DeviceSlice<f64>,
+    into: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (qi, ai) = (as_i32(q)?, as_i32(a)?);
+    for v in 0..a {
+        gpu.geam(
+            OP_N,
+            OP_N,
+            qi,
+            ai,
+            1.0,
+            &part(from, q * a * v, q * a),
+            qi,
+            1.0,
+            &part(from, q * v, q * a * (a - 1) + q),
+            as_i32(q * a)?,
+            &mut part_mut(into, q * a * v, q * a),
+            qi,
+        )?;
+    }
+    Ok(())
+}
+
+/// A host end read into, whole.
+pub(super) fn host<'h>(end: &'h Option<PinnedScratch<'_, f64>>) -> &'h [f64] {
+    end.as_deref()
+        .unwrap_or_else(|| panic!("the read's host end is home: no earlier read failed"))
+}
