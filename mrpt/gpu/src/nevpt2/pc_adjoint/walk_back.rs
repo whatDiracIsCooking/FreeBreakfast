@@ -41,6 +41,7 @@
 //! energy alone returned).
 
 mod bars;
+mod bras;
 mod checks;
 
 use std::ops::DerefMut;
@@ -55,6 +56,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
 use self::bars::{After, Scratch, SeedBars};
+use self::bras::BrasT;
 use self::checks::{batch_plan, refuse_held, refuse_walk};
 use super::held::{Held, HeldField, Report, Rows, matrices_len, transition_matrices_len};
 use super::matrices::rebuilt;
@@ -329,64 +331,31 @@ where
         Some((_, Some(x))) if x.len() == own_len + nbra * bra_len => Some(x),
         _ => None,
     };
-    let mut keep_bras = keep.filter(|k| fixed.is_none() && k.len() >= own_len + nbra * bra_len);
-    for (b, bra) in ket.bras.iter().enumerate() {
-        let mut tmade = part_mut(&mut b_made, b * tmade_len, tmade_len);
-        build(
-            gpu,
-            n,
-            bra.inputs,
-            (tbuilt, &tlens, true),
-            &mut tmade,
-            &mut region,
-        )?;
-        let tmade = part(&tmade, 0, tmade_len);
-        let tget = |which: Intermediate| -> Part<'_, f64> {
-            let j = tbuilt.iter().position(|&x| x == which).unwrap_or(0);
-            part(&tmade, toffs[j], tlens[j])
-        };
-        let (mut s, mut rest) = split_at_mut(&mut region, d * d);
-        let (mut no_k, mut rest) = split_at_mut(&mut rest, 0);
-        let (mut tmp, mut rest) = split_at_mut(&mut rest, d * d);
-        let (mut s1, mut work) = split_at_mut(&mut rest, d * n1);
-        let of_bra = Walk {
-            gpu,
-            counts,
-            inputs: bra.inputs,
-            host: &mut *walk.host,
-            host_info: &mut *walk.host_info,
-        };
-        let at = own_len + b * bra_len;
-        let (s, s1) = if let Some(x) = held_bras {
-            (part(x, at, d * d), part(x, at + d * d, d * n1))
-        } else {
-            of_bra.regroup(
-                class,
-                &tget,
-                false,
-                (&mut s, &mut no_k, &mut s1),
-                &mut tmp,
-                &mut work,
-            )?;
-            if let Some(k) = keep_bras.as_deref_mut() {
-                let on = gpu.stream();
-                on.copy_device(&mut part_mut(k, at, d * d), &part(&s, 0, d * d))?;
-                on.copy_device(&mut part_mut(k, at + d * d, d * n1), &part(&s1, 0, d * n1))?;
-            }
-            (part(&s, 0, d * d), part(&s1, 0, d * n1))
-        };
-        let mut tb = part_mut(&mut b_t, b * d * d, d * m);
-        gpu.gemm(
-            OP_T, OP_T, mi, di, di, 1.0, &u, di, &s, di, 0.0, &mut tb, mi,
-        )?;
-        if n1 > 0 {
-            let n1i = dispatch(class, n1)?;
-            let mut t1b = part_mut(&mut b_t1, b * d * n1, n1 * m);
-            gpu.gemm(
-                OP_T, OP_T, mi, n1i, di, 1.0, &u, di, &s1, n1i, 0.0, &mut t1b, mi,
-            )?;
-        }
+    let keep_bras = keep.filter(|k| fixed.is_none() && k.len() >= own_len + nbra * bra_len);
+    BrasT {
+        gpu,
+        class,
+        counts,
+        ket,
+        tbuilt,
+        tlens: &tlens,
+        toffs: &toffs,
+        own_len,
+        bra_len,
+        held_bras,
+        u,
+        m,
+        di,
+        mi,
     }
+    .form(
+        &mut walk,
+        keep_bras,
+        &mut b_made,
+        &mut b_t,
+        &mut b_t1,
+        &mut region,
+    )?;
     let b_t = part(&b_t, 0, nbra * d * d);
     let b_t1 = part(&b_t1, 0, nbra * d * n1);
 
