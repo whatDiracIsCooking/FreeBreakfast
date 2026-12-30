@@ -277,8 +277,8 @@ mod roothaan;
 pub mod stability;
 mod turn;
 
-use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::device::{LEFT, OP_N, OP_T, RIGHT};
+use fb_core::error_handling::Result;
+use fb_core_gpu::device::{LEFT, OP_N, OP_T, RIGHT, blas_extent};
 use fb_orbital_opt::follow::Follow;
 use fb_orbital_opt::gdm::Algorithm;
 use serde::Deserialize;
@@ -297,16 +297,15 @@ pub use roothaan::closed_density;
 /// The GPU the loop runs on, but for its J/K calls: the privileged one.
 const GPU0: usize = 0;
 
-/// `extents` as the `i32`s a BLAS call takes its dimensions in.
+/// `extents` as the `i32`s a BLAS call takes its dimensions in, each by
+/// [`blas_extent`].
 ///
 /// # Errors
 /// `Unsupported` for an extent past the `i32`.
 fn blas_dims<const K: usize>(extents: [usize; K]) -> Result<[i32; K]> {
     let mut dims = [0; K];
     for (dim, extent) in dims.iter_mut().zip(extents) {
-        *dim = i32::try_from(extent).map_err(|_| {
-            Error::unsupported(format!("scf: an extent of {extent} is past the BLAS's i32"))
-        })?;
+        *dim = blas_extent("scf: an extent", extent)?;
     }
     Ok(dims)
 }
