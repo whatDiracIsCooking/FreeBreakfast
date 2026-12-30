@@ -306,10 +306,6 @@ fn distinct_exponents(
     "m is nao_sphe × nao_sphe"
 )]
 #[must_use]
-#[expect(
-    clippy::too_many_lines,
-    reason = "one loop nest over the shell pairs, whose innermost sums read every level's factors"
-)]
 pub fn potential_en_hessian(basis: &BasisSet, charges: &[PointCharge], m: &[f64]) -> Vec<f64> {
     let n = basis.nao_sphe() as usize;
     let views = SolidHarmonics::through(basis);
@@ -320,7 +316,21 @@ pub fn potential_en_hessian(basis: &BasisSet, charges: &[PointCharge], m: &[f64]
     let all = terms();
     let charge_sum = charge_sum(charges);
     let n3 = 3 * atoms.len();
-    let slot = |row: [usize; 2], col: [usize; 2]| (3 * row[0] + row[1]) * n3 + 3 * col[0] + col[1];
+    let walk = Walk {
+        m,
+        n,
+        shells: &shells,
+        atoms: &atoms,
+        exponents: &exponents,
+        places: &places,
+        views: &views,
+        l,
+        classes,
+        all: &all,
+        charges,
+        charge_sum,
+        n3,
+    };
     let mut h = vec![0.0; n3 * n3];
     per_atom(
         &shells,
@@ -328,222 +338,7 @@ pub fn potential_en_hessian(basis: &BasisSet, charges: &[PointCharge], m: &[f64]
         true,
         n3 * n3,
         || Scratch::new(l, charges.len()),
-        |scratch, g, first_a, first_b| {
-            // The pair of atoms at its first shell pair; the rest add
-            // nothing of their own.
-            let (ca, cb) = (first_a.atom, first_b.atom);
-            if !std::ptr::eq(first_a, &shells[atoms[ca].start])
-                || !std::ptr::eq(first_b, &shells[atoms[cb].start])
-            {
-                return;
-            }
-            let (exps_a, exps_b) = (&exponents[ca], &exponents[cb]);
-            let nb = exps_b.len();
-            // Both orders of a pair of two atoms; of an atom with itself,
-            // every ordered shell pair once.
-            let weight = if ca == cb { 1.0 } else { 2.0 };
-            let (at_a, at_b) = (first_a.center, first_b.center);
-            let ab2 = norm2(sub(at_a, at_b));
-
-            // Each distinct primitive pair's classes, the shell pairs'
-            // blocks summed in.
-            scratch.index.clear();
-            scratch.index.resize(exps_a.len() * nb * classes, NONE);
-            scratch.blocks.clear();
-            for sa in atoms[ca].clone() {
-                for sb in atoms[cb].clone() {
-                    let (a, b) = (&shells[sa], &shells[sb]);
-                    let (va, vb) = (&views[a.l], &views[b.l]);
-                    cartesian_block(m, n, (a, va), (b, vb), &mut scratch.block);
-                    let size = va.ncart() * vb.ncart();
-                    let block = &scratch.block[..size];
-                    for (&(_, c_a), &i) in a.primitives.iter().zip(&places[sa]) {
-                        for (&(_, c_b), &j) in b.primitives.iter().zip(&places[sb]) {
-                            let at = ((i * nb + j) * (l + 1) + a.l) * (l + 1) + b.l;
-                            if scratch.index[at] == NONE {
-                                scratch.index[at] = scratch.blocks.len();
-                                scratch.blocks.resize(scratch.blocks.len() + size, 0.0);
-                            }
-                            let c = weight * c_a * c_b;
-                            let to = &mut scratch.blocks[scratch.index[at]..][..size];
-                            for (o, &v) in to.iter_mut().zip(block) {
-                                *o = c.mul_add(v, *o);
-                            }
-                        }
-                    }
-                }
-            }
-
-            let mut ab = [0.0; TERMS];
-            scratch.nuclei.fill(0.0);
-            for (i, &ea) in exps_a.iter().enumerate() {
-                for (j, &eb) in exps_b.iter().enumerate() {
-                    let held = &scratch.index[(i * nb + j) * classes..][..classes];
-                    // The classes held, their highest momenta and the
-                    // largest value of their blocks.
-                    let (mut top_a, mut top_b, mut order, mut largest) = (0, 0, None, 0.0_f64);
-                    for (class, &at) in held.iter().enumerate() {
-                        if at == NONE {
-                            continue;
-                        }
-                        let (la, lb) = (class / (l + 1), class % (l + 1));
-                        top_a = top_a.max(la);
-                        top_b = top_b.max(lb);
-                        order = Some(order.map_or(la + lb, |o: usize| o.max(la + lb)));
-                        let size = views[la].ncart() * views[lb].ncart();
-                        largest = largest.max(max_abs(&scratch.blocks[at..at + size]));
-                    }
-                    let Some(order) = order else { continue };
-                    let p = ea + eb;
-                    // The energy's bound, two orders up and raised by the
-                    // most two derivatives by a center multiply a term by.
-                    let reach = 2.0 * ea.max(eb) + (top_a + top_b) as f64;
-                    let scale = charge_sum * 2.0 * PI / p * largest * reach * reach;
-                    if is_negligible(ea * eb / p, ab2, order + 2, scale) {
-                        continue;
-                    }
-                    let pc = [0, 1, 2].map(|k| (ea * at_a[k] + eb * at_b[k]) / p);
-                    let kab = (-ea * eb / p * ab2).exp();
-                    let (side, w, plane) = expand(
-                        (&mut scratch.e, &mut scratch.kinds),
-                        (ea, at_a, top_a),
-                        (eb, at_b, top_b),
-                        pc,
-                    );
-                    let lr = order + 2;
-                    let dr = lr + 1;
-                    let cube = dr * dr * dr;
-                    let kinds = &scratch.kinds;
-                    let x = &mut scratch.x[..TERMS * cube];
-                    x.fill(0.0);
-                    for (class, &at) in held.iter().enumerate() {
-                        if at == NONE {
-                            continue;
-                        }
-                        let (va, vb) = (&views[class / (l + 1)], &views[class % (l + 1)]);
-                        let ncb = vb.ncart();
-                        for (ma, pa) in va.powers().iter().enumerate() {
-                            for (mb, pb) in vb.powers().iter().enumerate() {
-                                let mv = scratch.blocks[at + ma * ncb + mb];
-                                if mv == 0.0 {
-                                    continue;
-                                }
-                                for (term, out) in all.iter().zip(x.chunks_exact_mut(cube)) {
-                                    // One axis's factor, to the last t it reaches.
-                                    let line = |q: usize| {
-                                        let kind = term.kinds[q];
-                                        let at =
-                                            ((q * plane + pa[q] * w + pb[q]) * KINDS + kind) * side;
-                                        &kinds[at..=at + pa[q] + pb[q] + ORDER[kind]]
-                                    };
-                                    let (fx, fy, fz) = (line(0), line(1), line(2));
-                                    for (t, &ft) in fx.iter().enumerate() {
-                                        if ft == 0.0 {
-                                            continue;
-                                        }
-                                        for (u, &fu) in fy.iter().enumerate() {
-                                            let wv = mv * ft * fu;
-                                            if wv == 0.0 {
-                                                continue;
-                                            }
-                                            let row = &mut out[(t * dr + u) * dr..][..fz.len()];
-                                            for (o, &fv) in row.iter_mut().zip(fz) {
-                                                *o = wv.mul_add(fv, *o);
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    // Interleave the cubes for the nuclei's walk.
-                    let mut walked = 0;
-                    for t in 0..=lr {
-                        for u in 0..=lr - t {
-                            for v in 0..=lr - t - u {
-                                let at = (t * dr + u) * dr + v;
-                                let to = &mut scratch.lanes[LANES * walked..][..TERMS];
-                                for (term, o) in to.iter_mut().enumerate() {
-                                    *o = x[term * cube + at];
-                                }
-                                walked += 1;
-                            }
-                        }
-                    }
-                    let lanes = &scratch.lanes.as_chunks::<LANES>().0[..walked];
-                    let nuclei = &mut scratch.nuclei;
-                    for (charge, mine) in charges.iter().zip(nuclei.as_chunks_mut::<27>().0) {
-                        let r = sub(pc, charge.position);
-                        if is_far(p * norm2(r), lr) {
-                            scratch.table.fill_far(lr, 0.5 * (PI / p).sqrt(), r);
-                        } else {
-                            scratch.table.fill(lr, p, r);
-                        }
-                        let r = scratch.table.cube();
-                        // The 21 dot products in one walk over order lr and
-                        // below: past it x is zero and r is another fill's.
-                        let mut dots = [0.0; LANES];
-                        let mut next = lanes.iter();
-                        for t in 0..=lr {
-                            for u in 0..=lr - t {
-                                let at = (t * dr + u) * dr;
-                                for &rv in &r[at..=at + lr - t - u] {
-                                    let Some(xs) = next.next() else { break };
-                                    for (dot, &xv) in dots.iter_mut().zip(xs) {
-                                        *dot = xv.mul_add(rv, *dot);
-                                    }
-                                }
-                            }
-                        }
-                        let pref = -charge.charge * 2.0 * PI / p * kab;
-                        // f[(side, k)][(side, l)]: the basis centers' second
-                        // derivatives at this nucleus.
-                        let mut f = [[0.0; 6]; 6];
-                        for (term, dot) in all.iter().zip(dots) {
-                            let row = 3 * term.sides[0] + term.axes[0];
-                            let col = 3 * term.sides[1] + term.axes[1];
-                            f[row][col] = pref * dot;
-                            f[col][row] = pref * dot;
-                        }
-                        for (it, term) in all.iter().enumerate() {
-                            ab[it] += f[3 * term.sides[0] + term.axes[0]]
-                                [3 * term.sides[1] + term.axes[1]];
-                        }
-                        for (row, fr) in f.iter().enumerate() {
-                            for l in 0..3 {
-                                let both = fr[l] + fr[3 + l];
-                                mine[3 * row + l] -= both;
-                                mine[18 + 3 * (row % 3) + l] += both;
-                            }
-                        }
-                    }
-                }
-            }
-            let centers = [ca, cb];
-            for (term, v) in all.iter().zip(ab) {
-                let row = [centers[term.sides[0]], term.axes[0]];
-                let col = [centers[term.sides[1]], term.axes[1]];
-                g[slot(row, col)] += v;
-                if term.sides[0] != term.sides[1] || term.axes[0] != term.axes[1] {
-                    g[slot(col, row)] += v;
-                }
-            }
-            for (c, mine) in scratch.nuclei.as_chunks::<27>().0.iter().enumerate() {
-                for row in 0..6 {
-                    let center = [centers[row / 3], row % 3];
-                    for l in 0..3 {
-                        let v = mine[3 * row + l];
-                        g[slot(center, [c, l])] += v;
-                        g[slot([c, l], center)] += v;
-                    }
-                }
-                for k in 0..3 {
-                    for l in 0..3 {
-                        g[slot([c, k], [c, l])] += mine[18 + 3 * k + l];
-                    }
-                }
-            }
-        },
+        |scratch, g, first_a, first_b| atom_pair(&walk, scratch, g, first_a, first_b),
         |_, g| {
             for (to, from) in h.iter_mut().zip(g) {
                 *to += from;
@@ -551,6 +346,429 @@ pub fn potential_en_hessian(basis: &BasisSet, charges: &[PointCharge], m: &[f64]
         },
     );
     h
+}
+
+/// What every pair of atoms reads.
+#[derive(Clone, Copy)]
+struct Walk<'a> {
+    /// The matrix, `n × n`.
+    m: &'a [f64],
+    /// How many solid harmonics the basis has.
+    n: usize,
+    /// The basis's shells, by atom.
+    shells: &'a [GradientShell],
+    /// Each atom's shells.
+    atoms: &'a [Range<usize>],
+    /// Each atom's distinct exponents.
+    exponents: &'a [Vec<f64>],
+    /// Each shell's primitives' places among its atom's exponents.
+    places: &'a [Vec<usize>],
+    /// The harmonics of every momentum through `l`.
+    views: &'a [SolidHarmonics],
+    /// The basis's highest momentum.
+    l: usize,
+    /// How many classes `(la, lb)` there are, `(l + 1)²`.
+    classes: usize,
+    /// The [`TERMS`] second derivatives.
+    all: &'a [Term],
+    /// The nuclei.
+    charges: &'a [PointCharge],
+    /// The nuclei's charges' sum, [`charge_sum`]'s.
+    charge_sum: f64,
+    /// The Hessian's side, three per atom.
+    n3: usize,
+}
+
+/// What a distinct primitive pair's held classes reach.
+struct Held {
+    /// The bra's highest momentum.
+    top_a: usize,
+    /// The ket's highest momentum.
+    top_b: usize,
+    /// The highest `la + lb`, or `None` when no class is held.
+    order: Option<usize>,
+    /// The largest value of the classes' blocks.
+    largest: f64,
+}
+
+/// A primitive pair's cubes' extents.
+#[derive(Clone, Copy)]
+struct Extents {
+    /// The order `R_tuv` reaches, the held classes' highest `la + lb`, two up.
+    lr: usize,
+    /// A cube's side, `lr + 1`.
+    dr: usize,
+    /// A cube's length, `dr³`.
+    cube: usize,
+}
+
+/// A primitive pair's axis factors by kind, as [`expand`] lays them out.
+#[derive(Clone, Copy)]
+struct Factors<'a> {
+    /// The factors.
+    kinds: &'a [f64],
+    /// One line's length over `t`.
+    side: usize,
+    /// The stride over the bra's power.
+    w: usize,
+    /// One axis's lines.
+    plane: usize,
+}
+
+/// A primitive pair's Gaussian product.
+#[derive(Clone, Copy)]
+struct Product {
+    /// The exponents' sum.
+    p: f64,
+    /// The product's center.
+    pc: [f64; 3],
+    /// The pair's overlap factor, `exp(−μ |A − B|²)`.
+    kab: f64,
+}
+
+/// Adds what the pair of atoms of `first_a` and `first_b` gives into the
+/// task's Hessian `g`, at the pair's first shell pair; its other shell
+/// pairs add nothing of their own.
+fn atom_pair(
+    walk: &Walk,
+    scratch: &mut Scratch,
+    g: &mut [f64],
+    first_a: &GradientShell,
+    first_b: &GradientShell,
+) {
+    let Walk {
+        shells,
+        atoms,
+        exponents,
+        classes,
+        all,
+        charge_sum,
+        n3,
+        ..
+    } = *walk;
+    // The pair of atoms at its first shell pair; the rest add
+    // nothing of their own.
+    let (ca, cb) = (first_a.atom, first_b.atom);
+    if !std::ptr::eq(first_a, &shells[atoms[ca].start])
+        || !std::ptr::eq(first_b, &shells[atoms[cb].start])
+    {
+        return;
+    }
+    let (exps_a, exps_b) = (&exponents[ca], &exponents[cb]);
+    let nb = exps_b.len();
+    // Both orders of a pair of two atoms; of an atom with itself,
+    // every ordered shell pair once.
+    let weight = if ca == cb { 1.0 } else { 2.0 };
+    let (at_a, at_b) = (first_a.center, first_b.center);
+    let ab2 = norm2(sub(at_a, at_b));
+
+    scratch.sum_classes(walk, [ca, cb], weight);
+
+    let mut ab = [0.0; TERMS];
+    scratch.nuclei.fill(0.0);
+    for (i, &ea) in exps_a.iter().enumerate() {
+        for (j, &eb) in exps_b.iter().enumerate() {
+            let held = &scratch.index[(i * nb + j) * classes..][..classes];
+            let Held {
+                top_a,
+                top_b,
+                order,
+                largest,
+            } = held_top(walk, held, &scratch.blocks);
+            let Some(order) = order else { continue };
+            let p = ea + eb;
+            // The energy's bound, two orders up and raised by the
+            // most two derivatives by a center multiply a term by.
+            let reach = 2.0 * ea.max(eb) + (top_a + top_b) as f64;
+            let scale = charge_sum * 2.0 * PI / p * largest * reach * reach;
+            if is_negligible(ea * eb / p, ab2, order + 2, scale) {
+                continue;
+            }
+            let pc = [0, 1, 2].map(|k| (ea * at_a[k] + eb * at_b[k]) / p);
+            let kab = (-ea * eb / p * ab2).exp();
+            let (side, w, plane) = expand(
+                (&mut scratch.e, &mut scratch.kinds),
+                (ea, at_a, top_a),
+                (eb, at_b, top_b),
+                pc,
+            );
+            let lr = order + 2;
+            let dr = lr + 1;
+            let cube = dr * dr * dr;
+            let ext = Extents { lr, dr, cube };
+            let factors = Factors {
+                kinds: &scratch.kinds,
+                side,
+                w,
+                plane,
+            };
+            let x = &mut scratch.x[..TERMS * cube];
+            x.fill(0.0);
+            held_cubes(walk, factors, ext, held, &scratch.blocks, x);
+            let walked = interleave(x, ext, &mut scratch.lanes);
+            let lanes = &scratch.lanes.as_chunks::<LANES>().0[..walked];
+            let nuclei = &mut scratch.nuclei;
+            let product = Product { p, pc, kab };
+            nuclei_terms(
+                walk,
+                ext,
+                product,
+                lanes,
+                &mut scratch.table,
+                nuclei,
+                &mut ab,
+            );
+        }
+    }
+    fold_pair(all, [ca, cb], n3, ab, &scratch.nuclei, g);
+}
+
+impl Scratch {
+    /// Sums the shell pairs' blocks of the atoms `centers` into each
+    /// distinct primitive pair's classes, `index` and `blocks`.
+    ///
+    /// `weight` is the pair of atoms' count of its two orders.
+    fn sum_classes(&mut self, walk: &Walk, centers: [usize; 2], weight: f64) {
+        let Walk {
+            m,
+            n,
+            shells,
+            atoms,
+            exponents,
+            places,
+            views,
+            l,
+            classes,
+            ..
+        } = *walk;
+        let [ca, cb] = centers;
+        let (na, nb) = (exponents[ca].len(), exponents[cb].len());
+        self.index.clear();
+        self.index.resize(na * nb * classes, NONE);
+        self.blocks.clear();
+        for sa in atoms[ca].clone() {
+            for sb in atoms[cb].clone() {
+                let (a, b) = (&shells[sa], &shells[sb]);
+                let (va, vb) = (&views[a.l], &views[b.l]);
+                cartesian_block(m, n, (a, va), (b, vb), &mut self.block);
+                let size = va.ncart() * vb.ncart();
+                let block = &self.block[..size];
+                for (&(_, c_a), &i) in a.primitives.iter().zip(&places[sa]) {
+                    for (&(_, c_b), &j) in b.primitives.iter().zip(&places[sb]) {
+                        let at = ((i * nb + j) * (l + 1) + a.l) * (l + 1) + b.l;
+                        if self.index[at] == NONE {
+                            self.index[at] = self.blocks.len();
+                            self.blocks.resize(self.blocks.len() + size, 0.0);
+                        }
+                        let c = weight * c_a * c_b;
+                        let to = &mut self.blocks[self.index[at]..][..size];
+                        for (o, &v) in to.iter_mut().zip(block) {
+                            *o = c.mul_add(v, *o);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The classes a distinct primitive pair holds, `held` of them into
+/// `blocks`: their highest momenta and the largest value of their blocks.
+fn held_top(walk: &Walk, held: &[usize], blocks: &[f64]) -> Held {
+    let Walk { views, l, .. } = *walk;
+    let (mut top_a, mut top_b, mut order, mut largest) = (0, 0, None, 0.0_f64);
+    for (class, &at) in held.iter().enumerate() {
+        if at == NONE {
+            continue;
+        }
+        let (la, lb) = (class / (l + 1), class % (l + 1));
+        top_a = top_a.max(la);
+        top_b = top_b.max(lb);
+        order = Some(order.map_or(la + lb, |o: usize| o.max(la + lb)));
+        let size = views[la].ncart() * views[lb].ncart();
+        largest = largest.max(max_abs(&blocks[at..at + size]));
+    }
+    Held {
+        top_a,
+        top_b,
+        order,
+        largest,
+    }
+}
+
+/// Adds a primitive pair's held classes' blocks, each value times its
+/// Hermite coefficients under every term, into the terms' cubes `x`.
+fn held_cubes(
+    walk: &Walk,
+    factors: Factors,
+    ext: Extents,
+    held: &[usize],
+    blocks: &[f64],
+    x: &mut [f64],
+) {
+    let Walk { views, l, all, .. } = *walk;
+    let Factors {
+        kinds,
+        side,
+        w,
+        plane,
+    } = factors;
+    let Extents { dr, cube, .. } = ext;
+    for (class, &at) in held.iter().enumerate() {
+        if at == NONE {
+            continue;
+        }
+        let (va, vb) = (&views[class / (l + 1)], &views[class % (l + 1)]);
+        let ncb = vb.ncart();
+        for (ma, pa) in va.powers().iter().enumerate() {
+            for (mb, pb) in vb.powers().iter().enumerate() {
+                let mv = blocks[at + ma * ncb + mb];
+                if mv == 0.0 {
+                    continue;
+                }
+                for (term, out) in all.iter().zip(x.chunks_exact_mut(cube)) {
+                    // One axis's factor, to the last t it reaches.
+                    let line = |q: usize| {
+                        let kind = term.kinds[q];
+                        let at = ((q * plane + pa[q] * w + pb[q]) * KINDS + kind) * side;
+                        &kinds[at..=at + pa[q] + pb[q] + ORDER[kind]]
+                    };
+                    let (fx, fy, fz) = (line(0), line(1), line(2));
+                    for (t, &ft) in fx.iter().enumerate() {
+                        if ft == 0.0 {
+                            continue;
+                        }
+                        for (u, &fu) in fy.iter().enumerate() {
+                            let wv = mv * ft * fu;
+                            if wv == 0.0 {
+                                continue;
+                            }
+                            let row = &mut out[(t * dr + u) * dr..][..fz.len()];
+                            for (o, &fv) in row.iter_mut().zip(fz) {
+                                *o = wv.mul_add(fv, *o);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Interleaves the terms' cubes `x` into `lanes` for the nuclei's walk;
+/// returns how many `tuv` it holds.
+fn interleave(x: &[f64], ext: Extents, lanes: &mut [f64]) -> usize {
+    let Extents { lr, dr, cube } = ext;
+    let mut walked = 0;
+    for t in 0..=lr {
+        for u in 0..=lr - t {
+            for v in 0..=lr - t - u {
+                let at = (t * dr + u) * dr + v;
+                let to = &mut lanes[LANES * walked..][..TERMS];
+                for (term, o) in to.iter_mut().enumerate() {
+                    *o = x[term * cube + at];
+                }
+                walked += 1;
+            }
+        }
+    }
+    walked
+}
+
+/// Adds each nucleus's terms of a primitive pair, the dots of `lanes` with
+/// its `R_tuv`, into `ab` and its own motion's into its 27 of `nuclei`.
+fn nuclei_terms(
+    walk: &Walk,
+    ext: Extents,
+    product: Product,
+    lanes: &[[f64; LANES]],
+    table: &mut HermiteCoulomb,
+    nuclei: &mut [f64],
+    ab: &mut [f64; TERMS],
+) {
+    let Walk { all, charges, .. } = *walk;
+    let Extents { lr, dr, .. } = ext;
+    let Product { p, pc, kab } = product;
+    for (charge, mine) in charges.iter().zip(nuclei.as_chunks_mut::<27>().0) {
+        let r = sub(pc, charge.position);
+        if is_far(p * norm2(r), lr) {
+            table.fill_far(lr, 0.5 * (PI / p).sqrt(), r);
+        } else {
+            table.fill(lr, p, r);
+        }
+        let r = table.cube();
+        // The 21 dot products in one walk over order lr and
+        // below: past it x is zero and r is another fill's.
+        let mut dots = [0.0; LANES];
+        let mut next = lanes.iter();
+        for t in 0..=lr {
+            for u in 0..=lr - t {
+                let at = (t * dr + u) * dr;
+                for &rv in &r[at..=at + lr - t - u] {
+                    let Some(xs) = next.next() else { break };
+                    for (dot, &xv) in dots.iter_mut().zip(xs) {
+                        *dot = xv.mul_add(rv, *dot);
+                    }
+                }
+            }
+        }
+        let pref = -charge.charge * 2.0 * PI / p * kab;
+        // f[(side, k)][(side, l)]: the basis centers' second
+        // derivatives at this nucleus.
+        let mut f = [[0.0; 6]; 6];
+        for (term, dot) in all.iter().zip(dots) {
+            let row = 3 * term.sides[0] + term.axes[0];
+            let col = 3 * term.sides[1] + term.axes[1];
+            f[row][col] = pref * dot;
+            f[col][row] = pref * dot;
+        }
+        for (it, term) in all.iter().enumerate() {
+            ab[it] += f[3 * term.sides[0] + term.axes[0]][3 * term.sides[1] + term.axes[1]];
+        }
+        for (row, fr) in f.iter().enumerate() {
+            for l in 0..3 {
+                let both = fr[l] + fr[3 + l];
+                mine[3 * row + l] -= both;
+                mine[18 + 3 * (row % 3) + l] += both;
+            }
+        }
+    }
+}
+
+/// Adds a pair of atoms' terms `ab` and its nuclei's values `nuclei` into
+/// the Hessian `g`, `n3 × n3`, the pair's two atoms `centers`.
+fn fold_pair(
+    all: &[Term],
+    centers: [usize; 2],
+    n3: usize,
+    ab: [f64; TERMS],
+    nuclei: &[f64],
+    g: &mut [f64],
+) {
+    let slot = |row: [usize; 2], col: [usize; 2]| (3 * row[0] + row[1]) * n3 + 3 * col[0] + col[1];
+    for (term, v) in all.iter().zip(ab) {
+        let row = [centers[term.sides[0]], term.axes[0]];
+        let col = [centers[term.sides[1]], term.axes[1]];
+        g[slot(row, col)] += v;
+        if term.sides[0] != term.sides[1] || term.axes[0] != term.axes[1] {
+            g[slot(col, row)] += v;
+        }
+    }
+    for (c, mine) in nuclei.as_chunks::<27>().0.iter().enumerate() {
+        for row in 0..6 {
+            let center = [centers[row / 3], row % 3];
+            for l in 0..3 {
+                let v = mine[3 * row + l];
+                g[slot(center, [c, l])] += v;
+                g[slot([c, l], center)] += v;
+            }
+        }
+        for k in 0..3 {
+            for l in 0..3 {
+                g[slot([c, k], [c, l])] += mine[18 + 3 * k + l];
+            }
+        }
+    }
 }
 
 /// What one shell pair's uncontracted block is built in
