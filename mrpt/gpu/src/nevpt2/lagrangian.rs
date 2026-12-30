@@ -31,12 +31,14 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Error;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, Part, part};
+use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::coupled;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, ResponseCounts};
 use fb_mcscf::zvector::{BlockTenants, Dynamic};
 
-use super::adjoint::{Functional, LambdaAt};
+use super::adjoint::{BRead, Functional, LambdaAt};
+use super::qd_adjoint::QdAdjoint;
 use super::sc::ClassEnergies;
 use super::zc;
 
@@ -163,8 +165,9 @@ struct Point<'p> {
     energies: &'p [f64],
 }
 
-/// The multipliers the rest writes: Z, z, Θ and ζ.
+/// The multipliers a Lagrangian writes: z^c, Z, z, Θ and ζ.
 struct Solved<'o> {
+    inactive: &'o mut [f64],
     z_o: &'o mut [f64],
     z_c: &'o mut [f64],
     theta: &'o mut [f64],
@@ -172,13 +175,33 @@ struct Solved<'o> {
 }
 
 /// The Z-vector's solve: H̃, diag(H) over the pairs, the tolerance, the
-/// dynamic weights' term and the start.
+/// dynamic weights' term, the start, and the folded solve's (e, s).
 struct Response<'r, 'h, 'i, 'd> {
     relaxed: &'r mut RelaxedHessian<'h, 'i>,
     diagonal: &'r [f64],
     tolerance: f64,
     dynamic: Option<&'r Dynamic<'d>>,
     start: Option<(&'r [f64], &'r [f64], &'r [f64])>,
+    extra: Option<(&'r [f64], f64)>,
+}
+
+/// What a QD Lagrangian is taken at: the GPUs' hold, the point, B over
+/// every orbital and W.
+struct QdGiven<'g, 'h, 'p, 'r, 'b, 'a> {
+    held: &'g mut Held<'h>,
+    point: Point<'p>,
+    b: BRead<'r, 'b, PinnedScratch<'a, f64>>,
+    w: &'p [f64],
+}
+
+/// The seed a QD Lagrangian's rest is taken at: its place among the walk's
+/// seeds, E\[W\] backwards there, ω = tr W, and whether its pairs are the
+/// uniform perturber space's.
+struct Seed<T> {
+    at: usize,
+    backwards: QdAdjoint<T>,
+    omega: f64,
+    uniform: bool,
 }
 
 /// The streamed walk's four stage slots on gpu0, the source's two then
