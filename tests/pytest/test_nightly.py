@@ -1,7 +1,7 @@
 """devtools/test.py nightly: its arguments, the clean checkout (in throwaway
-repositories under tmp_path), the record's host identity, the card wait, and
-the systemd units. Nothing here builds, needs a GPU, or reads this checkout's
-history."""
+repositories under tmp_path), the record's host identity, the card wait, the
+systemd units, and a reduced run. Nothing here builds, needs a GPU, or reads
+this checkout's history."""
 
 from __future__ import annotations
 

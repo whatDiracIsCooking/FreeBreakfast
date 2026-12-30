@@ -976,7 +976,8 @@ three for the HIP leg over the weekend.
 2. **Run that checkout's own `test.py`**, so what runs is the code under test,
    not whatever the primary checkout has. Everything below is that run.
 3. **Run the whole pytest suite**, `slow` included, with no
-   `FREE_BREAKFAST_FAST_TESTS`. Its PySCF generator reruns take turns,
+   `FREE_BREAKFAST_FAST_TESTS`, beside the cargo half ("Beside the cargo
+   half", below). Its PySCF generator reruns take turns,
    each bounded and timed ("The generator reruns", below). A hung case
    fails the night by name, never eats it (#3900):
    - **Each case has a timeout of its own**, `pyproject.toml`'s `timeout`,
@@ -1038,7 +1039,8 @@ three for the HIP leg over the weekend.
    headroom a binary was split to is 1.3 times (the same PR).
 5. **Compile the other backend**, `devtools/cross-backend-check.sh` with
    `CROSS_CHECK_BACKEND` the backend the night's card is not (HIP on the
-   CUDA night), whatever the cargo half's result: the kernel libraries
+   CUDA night), after pytest and beside the cargo half as it is, whatever
+   that half's result: the kernel libraries
    through the other front end, the hole no single-backend run sees
    ("Gates"). Its verdict is a `cross-backend=` field of the summary line
    and a case of the record, `devtools/cross-backend-check.sh::HIP`, with
@@ -1067,7 +1069,8 @@ three for the HIP leg over the weekend.
    opens or comments on it, a pass closes it.
 
 It logs to `<primary>/.slow-tier-reports/nightly-<stamp>-<rev>-default.log`,
-with pytest's report in `<log>.results/`, and appends
+with pytest's report, and the logs of the legs run beside the cargo half
+while they run, in `<log>.results/`, and appends
 `test.py nightly PASS  rev=…  preset=default  mode=nightly  stamp=…  cargo=P/F/I  cargo-skipped=N  cross-backend=HIP:pass  kernel-tidy=pass  coverage=NN.N%  coverage-floor=pass  coverage-metrics=…  metrics=…`
 to `summary.log`, with `issue=…` after it when the night filed one.
 A night still running, or killed partway, has its log, with each case
@@ -1099,6 +1102,50 @@ when there are none. The exit status is the first failing phase's. `devtools/tes
 what each runs, and fetches and runs nothing. A `--rev` run's summary line
 carries `ref=REF`, so it is never mistaken for the timer's night.
 
+### Beside the cargo half
+
+Steps 3 to 5 start together (#7653): the cargo half in the night's own
+thread, and beside it, in one thread of their own, pytest and then the
+cross-backend compile, which need no card. Run in turn, the card idled
+for the whole pytest phase. Coverage (step 6) waits for both sides: it
+takes the card after the cargo half, and every core.
+
+- **The card is the cargo half's.** Its tier 4 takes the card's lock
+  as ever; neither leg beside it takes one, since no pytest case and
+  no compile runs anything on a card.
+- **Cores apart.** The cores the night may use are cut in two by whole
+  physical cores (`split_cores`), no core with a thread on each side:
+  the first half, the larger of an odd count, is the cargo half's, the
+  rest the legs' beside it. Each side's thread is pinned
+  (`sched_setaffinity`, as `taskset` does), and every process it
+  starts with it, so tier 4's case times stay those of a run with its
+  cores to itself, which the slow-case check and the timing page read.
+  A thread that cannot be pinned says so in the log and runs on.
+- **The job counts are split, not doubled.** Each side's are held to
+  its cores: the cargo half's `-j` and the cross-backend compile's are
+  the night's (`BUILD_JOBS`, or `--jobs`) or their side's core count,
+  whichever is smaller, and pytest's workers are `JOBS` or half its
+  side's cores, the other half left to the one generator rerun whose
+  pools run beside the workers ("The generator reruns"); a rerun keeps
+  its eight threads a pool, the count its file was written at. The
+  split's line in the log names each side's cores and counts.
+- **A log each.** The cargo half writes the night's log as it comes.
+  Each leg beside it writes one of its own, `<log>.results/pytest.log`
+  and `<log>.results/cross-backend.log`, since two writers' lines would
+  interleave and each leg's report is read back from its own; both are
+  appended whole to the night's log, each under a line naming it, once
+  the legs are over. Until then a night still running, or killed
+  partway, has its pytest cases in `pytest.log`.
+- **The results are the night's as before**: each leg's fields on the
+  summary line in the night's order, its cases in the record, its
+  failure the night's, and the exit status the first failing phase's
+  in that order, whichever ended first. A failed or killed pytest
+  phase leaves the cargo half whole, and a failed cargo half the legs
+  beside it.
+- **One side alone is not split.** The HIP leg, and a reduced run
+  that selects phases of one side only, pin nothing and keep their job
+  counts.
+
 ### A reduced run
 
 `devtools/test.py nightly --only PHASE[,PHASE…]` runs some of the night's
@@ -1106,8 +1153,9 @@ phases and nothing else, by hand: `--only coverage,timing` refreshes the
 README's two badges, the coverage leg's and the timing page's, without the
 hours of the rest. The phases are `pytest` (step 3), `cargo` (step 4),
 `cross-backend` (step 5), `coverage` (step 6) and `timing` (the timing
-page, "Metrics"), run in the night's order whatever order they are named
-in; the HIP leg takes `cargo` alone, and any other phase on it is refused,
+page, "Metrics"), run as the night runs them (`pytest` and
+`cross-backend` beside `cargo`, the rest in its order) whatever order
+they are named in; the HIP leg takes `cargo` alone, and any other phase on it is refused,
 exit 2. An unknown phase is argparse's error, exit 2.
 
 - **The outer half is the night's.** Steps 1 and 2 run as ever: the fetch,
