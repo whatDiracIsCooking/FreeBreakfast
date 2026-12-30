@@ -80,8 +80,8 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, Part, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 
 use super::pc::{Walk, dispatch, relative_cut};
@@ -95,7 +95,7 @@ mod transition;
 mod uniform;
 
 pub use self::schur::schur_overlap;
-use self::schur::{Schur, products_len};
+use self::schur::{Cut, Dims, Lifted, Moved, Schur, products_len};
 use self::transition::{transition_metric, transition_scratch};
 pub use self::uniform::{class_uniform_lift, uniform_lift_scratch};
 
@@ -214,9 +214,9 @@ pub fn lift_scratch(class: Class, counts: &Counts, lwork: usize) -> Result<(usiz
 #[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the class, its point and path, the base walk and the tenants"
+    clippy::type_complexity,
+    reason = "its callers are outside this file group"
 )]
-#[expect(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
 #[track_caller]
 pub fn class_lift<B, H, I>(
     gpu: &GpuResources,
@@ -237,16 +237,29 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    let (lift, _) = lift_on(
-        gpu,
-        (class, counts),
-        (inputs, &[]),
-        path,
-        (base, floor, None),
-        (host, host_info),
-        scratch,
-        info,
-    )?;
+    let ((dm1, dm2, dm3), second) = path;
+    let ket = Ket {
+        class,
+        counts,
+        inputs,
+        bras: &[],
+        first: EnergyInputs {
+            dm1,
+            dm2,
+            dm3,
+            ..*inputs
+        },
+        second: EnergyInputs {
+            dm1: second.0,
+            dm2: second.1,
+            dm3: second.2,
+            ..*inputs
+        },
+        base,
+        floor,
+        state: None,
+    };
+    let (lift, _) = lift_on(gpu, &ket, host, host_info, scratch, info)?;
     Ok(lift)
 }
 
@@ -291,9 +304,9 @@ where
 #[debug_requires(eq!(inputs.e_virt.len(), counts.virt), "e_virt is n_virt long")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "class_lift's, the bras and the state"
+    clippy::type_complexity,
+    reason = "its callers are outside this file group"
 )]
-#[expect(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
 #[track_caller]
 pub fn class_couplings_lift<B, H, I>(
     gpu: &GpuResources,
@@ -313,16 +326,29 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    lift_on(
-        gpu,
-        (class, counts),
-        (inputs, bras),
-        path,
-        (base, floor, Some(state)),
-        (host, host_info),
-        scratch,
-        info,
-    )
+    let ((dm1, dm2, dm3), second) = path;
+    let ket = Ket {
+        class,
+        counts,
+        inputs,
+        bras,
+        first: EnergyInputs {
+            dm1,
+            dm2,
+            dm3,
+            ..*inputs
+        },
+        second: EnergyInputs {
+            dm1: second.0,
+            dm2: second.1,
+            dm3: second.2,
+            ..*inputs
+        },
+        base,
+        floor,
+        state: Some(state),
+    };
+    lift_on(gpu, &ket, host, host_info, scratch, info)
 }
 
 /// `class`'s refusal of a ket kept below [`KEPT`] of its metric's largest
@@ -360,33 +386,59 @@ fn kept_below(class: Class, sigma: &[f64], m: usize, of: &str) -> Status {
     )))
 }
 
+/// A ket's lift's inputs: its class and point, its bras, the point at its
+/// path's derivatives and its base walk.
+struct Ket<'a, 'e, B> {
+    class: Class,
+    counts: &'a Counts,
+    /// The state's own entry.
+    inputs: &'a EnergyInputs<'e>,
+    /// Per bra, the pair's transition entry and its tangent along the path.
+    bras: &'a [(&'a EnergyInputs<'e>, &'a EnergyInputs<'e>)],
+    /// `inputs` at the RDMs' first derivatives along the path.
+    first: EnergyInputs<'e>,
+    /// `inputs` at their second derivatives.
+    second: EnergyInputs<'e>,
+    base: &'a Held<B>,
+    floor: f64,
+    /// The ket, named in the kept refusal.
+    state: Option<usize>,
+}
+
+/// The base walk's spectrum as a lift reads it.
+struct Spectrum {
+    /// S's largest eigenvalue.
+    s_max: f64,
+    /// Its smallest kept eigenvalue over `s_max`.
+    kept: f64,
+    /// Its cut, relative too.
+    cut: f64,
+    /// Its null modes.
+    null: usize,
+}
+
+/// Where a lift's builds land: the zero RDMs, two builds of S, K and S₁
+/// (then a bra's A and A′), and the builds' scratch.
+struct Builds<'a> {
+    zeros: PartMut<'a, f64>,
+    at_zero: PartMut<'a, f64>,
+    at_path: PartMut<'a, f64>,
+    region: PartMut<'a, f64>,
+}
+
 /// [`class_lift`]'s and [`class_couplings_lift`]'s body: the lift, then
 /// per bra its pair's A and A′ built where the path's builds were and its
-/// overlap. `state` names the ket in the kept refusal.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the class, its point and path, its bras, the base walk and the tenants"
-)]
-#[expect(clippy::type_complexity, reason = "the path's two sets of three RDMs")]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the builds, then L, then the bras, in order"
-)]
+/// overlap.
 #[expect(
     clippy::disallowed_macros,
-    reason = "small scratch: an overlap per bra and a bra's two parts"
+    reason = "small scratch: an overlap per bra"
 )]
 #[track_caller]
 fn lift_on<B, H, I>(
     gpu: &GpuResources,
-    (class, counts): (Class, &Counts),
-    (inputs, bras): (&EnergyInputs<'_>, &[(&EnergyInputs<'_>, &EnergyInputs<'_>)]),
-    path: (
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-        (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    ),
-    (base, floor, state): (&Held<B>, f64, Option<usize>),
-    (host, host_info): (&mut Option<H>, &mut Option<I>),
+    ket: &Ket<'_, '_, B>,
+    host: &mut Option<H>,
+    host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
 ) -> Result<(Lift, Vec<f64>)>
@@ -395,10 +447,119 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
+    let (class, counts, base) = (ket.class, ket.counts, ket.base);
+    let d = sizes(class, counts).0;
+    let m = base.lambda.len();
+    let room = host.as_ref().map_or(0, HostSlice::len);
+    let Spectrum {
+        s_max,
+        kept,
+        cut,
+        null,
+    } = base_spectrum(gpu, ket, room, scratch, info)?;
+    let none = vec![0.0; ket.bras.len()];
+    if null == 0 {
+        return Ok((NO_LIFT, none));
+    }
+
+    let n = counts.act;
+    let mats = matrices_len(class, counts);
+    let d2 = d * d;
+    let (zeros, mut rest) = split_at_mut(scratch, n.pow(2) + n.pow(4) + n.pow(6));
+    let (at_zero, mut rest) = split_at_mut(&mut rest, mats);
+    let (at_path, mut rest) = split_at_mut(&mut rest, mats);
+    let (mut s1, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut s2, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut v_n, mut rest) = split_at_mut(&mut rest, d2);
+    let (mut u, mut rest) = split_at_mut(&mut rest, d2);
+    let (w, mut rest) = split_at_mut(&mut rest, d2);
+    let (l, mut rest) = split_at_mut(&mut rest, d2);
+    let (eig, region) = split_at_mut(&mut rest, d);
+    let mut builds = Builds {
+        zeros,
+        at_zero,
+        at_path,
+        region,
+    };
+    let mut on = Schur {
+        gpu,
+        class,
+        dims: Dims { d, null, m },
+        host,
+        host_info,
+    };
+    path_metrics(&mut on, ket, &mut builds, &mut s1, &mut s2)?;
+
+    // V_n, V's first `null` columns, and U, d × m column-major.
+    {
+        let mut walk = Walk {
+            gpu,
+            counts,
+            inputs: ket.inputs,
+            host: &mut *on.host,
+            host_info: &mut *on.host_info,
+        };
+        let mut v_n = part_mut(&mut v_n, 0, d * null);
+        walk.put(&mut v_n, base.v[..d * null].iter().copied())?;
+        let mut u = part_mut(&mut u, 0, d * m);
+        walk.put(&mut u, base.u.iter().copied())?;
+    }
+    let moved = Moved {
+        s1: part(&s1, 0, d2),
+        s2: part(&s2, 0, d2),
+        v_n: part(&v_n, 0, d * null),
+        u: part(&u, 0, d * m),
+    };
+    let mut lifted = Lifted { w, l, eig };
+    let lifts = on.lifts(&moved, &mut lifted, &mut builds.region, info)?;
+    let relative: Vec<f64> = lifts.iter().map(|x| x / s_max).collect();
+    let lift = relative[null - 1];
+    let mut overlaps = none;
+    let at = Cut {
+        relative: &relative,
+        kept,
+        cut,
+    };
+    bra_overlaps(
+        &mut on,
+        ket,
+        &moved,
+        &lifted,
+        &at,
+        &mut builds,
+        &mut overlaps,
+    )?;
+    Ok((
+        Lift {
+            null,
+            lift,
+            step: if lift > 0.0 {
+                (2.0 * cut / lift).sqrt()
+            } else {
+                f64::INFINITY
+            },
+        },
+        overlaps,
+    ))
+}
+
+/// Checks `ket`'s scratch and its base walk's sizes, refuses a metric with
+/// no positive eigenvalue or kept below [`KEPT`], and reads the walk's
+/// spectrum; `room` is the host end's doubles.
+fn base_spectrum<B>(
+    gpu: &GpuResources,
+    ket: &Ket<'_, '_, B>,
+    room: usize,
+    scratch: &impl DeviceSlice<f64>,
+    info: &impl DeviceSlice<i32>,
+) -> Result<Spectrum>
+where
+    B: Deref<Target = [f64]>,
+{
+    let (class, counts, base) = (ket.class, ket.counts, ket.base);
     let d = sizes(class, counts).0;
     let lwork = gpu.syevd_lwork(d)?;
     let (need, pinned) = lift_scratch(class, counts, lwork)?;
-    let room = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || room < pinned || info.is_empty() {
         return Err(Error::config(format!(
             "nevpt2 PC {class:?} Schur lift: the scratch is {} doubles, the host end {room} \
@@ -425,64 +586,76 @@ where
              {s_max:e})"
         )));
     }
-    kept_refusal(class, base, state)?;
-    let none = vec![0.0; bras.len()];
+    kept_refusal(class, base, ket.state)?;
     let kept = base.sigma[d - m] / s_max;
-    let cut = relative_cut(d, floor);
+    let cut = relative_cut(d, ket.floor);
     let round_off = NULL_MODES * f64::EPSILON * (d as f64).sqrt() * s_max;
     let null = base.sigma[..d - m]
         .iter()
         .take_while(|&&e| e <= round_off)
         .count();
-    if null == 0 {
-        return Ok((NO_LIFT, none));
-    }
+    Ok(Spectrum {
+        s_max,
+        kept,
+        cut,
+        null,
+    })
+}
 
-    let n = counts.act;
-    let mats = matrices_len(class, counts);
+/// Builds S′ into `s1` and S″ into `s2`: the class's S at each of the
+/// path's derivatives less its build at zero RDMs, which `builds` keeps.
+#[track_caller]
+fn path_metrics<'p, B, H, I>(
+    on: &mut Schur<'_, H, I>,
+    ket: &Ket<'_, '_, B>,
+    builds: &mut Builds<'_>,
+    s1: &mut PartMut<'p, f64>,
+    s2: &mut PartMut<'p, f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (gpu, class, counts, inputs) = (on.gpu, ket.class, ket.counts, ket.inputs);
+    let (host, host_info) = (&mut *on.host, &mut *on.host_info);
+    let (n, d) = (counts.act, on.dims.d);
     let d2 = d * d;
-    let (mut zeros, mut rest) = split_at_mut(scratch, n.pow(2) + n.pow(4) + n.pow(6));
-    let (mut at_zero, mut rest) = split_at_mut(&mut rest, mats);
-    let (mut at_path, mut rest) = split_at_mut(&mut rest, mats);
-    let (mut s1, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut s2, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut v_n, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut u, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut w, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut l, mut rest) = split_at_mut(&mut rest, d2);
-    let (mut eig, mut region) = split_at_mut(&mut rest, d);
-    gpu.stream().zero(&mut zeros)?;
-    let (dm1, mut rest) = split_at_mut(&mut zeros, n.pow(2));
+    let Builds {
+        zeros,
+        at_zero,
+        at_path,
+        region,
+    } = builds;
+    gpu.stream().zero(zeros)?;
+    let (dm1, mut rest) = split_at_mut(zeros, n.pow(2));
     let (dm2, dm3) = split_at_mut(&mut rest, n.pow(4));
     let di = dispatch(class, d)?;
-    let zero = with_rdms(
-        inputs,
-        (
-            part(&dm1, 0, dm1.len()),
-            part(&dm2, 0, dm2.len()),
-            part(&dm3, 0, dm3.len()),
-        ),
-    );
+    let zero = EnergyInputs {
+        dm1: part(&dm1, 0, dm1.len()),
+        dm2: part(&dm2, 0, dm2.len()),
+        dm3: part(&dm3, 0, dm3.len()),
+        ..*inputs
+    };
     class_matrices(
         gpu,
         class,
         counts,
         &zero,
         (host, host_info),
-        &mut at_zero,
-        &mut region,
+        at_zero,
+        region,
     )?;
     // S′ and S″: each derivative's build less the zero RDMs' (δ's
     // constants), S the builds' first d².
-    for (along, into) in [(path.0, &mut s1), (path.1, &mut s2)] {
+    for (along, into) in [(&ket.first, s1), (&ket.second, s2)] {
         class_matrices(
             gpu,
             class,
             counts,
-            &with_rdms(inputs, along),
+            along,
             (host, host_info),
-            &mut at_path,
-            &mut region,
+            at_path,
+            region,
         )?;
         gpu.geam(
             OP_N,
@@ -490,99 +663,72 @@ where
             di,
             di,
             1.0,
-            &part(&at_path, 0, d2),
+            &part(at_path, 0, d2),
             di,
             -1.0,
-            &part(&at_zero, 0, d2),
+            &part(at_zero, 0, d2),
             di,
             into,
             di,
         )?;
     }
+    Ok(())
+}
 
-    // V_n, V's first `null` columns, and U, d × m column-major.
-    {
-        let mut walk = Walk {
-            gpu,
-            counts,
-            inputs,
-            host: &mut *host,
-            host_info: &mut *host_info,
-        };
-        let mut v_n = part_mut(&mut v_n, 0, d * null);
-        walk.put(&mut v_n, base.v[..d * null].iter().copied())?;
-        let mut u = part_mut(&mut u, 0, d * m);
-        walk.put(&mut u, base.u.iter().copied())?;
-    }
-    let (v_n, u) = (part(&v_n, 0, d * null), part(&u, 0, d * m));
-    let mut on = Schur {
-        gpu,
-        class,
-        dims: (d, null, m),
-        host,
-        host_info,
-    };
-    let lifts = on.lifts(
-        (&s1, &s2),
-        (&v_n, &u),
-        (&mut w, &mut l, &mut eig),
-        &mut region,
-        info,
-    )?;
-    let relative: Vec<f64> = lifts.iter().map(|x| x / s_max).collect();
-    let lift = relative[null - 1];
-    let mut overlaps = none;
-    let cols = n1(class, n);
-    for (&(pair, dot), overlap) in bras.iter().zip(&mut overlaps) {
+/// Fills `overlaps`, per bra of `ket` its overlap with the lifted modes
+/// (the module's "The overlap with a bra"), the pair's A and A′ built in
+/// `builds` in turn.
+#[expect(clippy::disallowed_macros, reason = "small scratch: a bra's two parts")]
+#[track_caller]
+fn bra_overlaps<B, H, I>(
+    on: &mut Schur<'_, H, I>,
+    ket: &Ket<'_, '_, B>,
+    moved: &Moved<'_>,
+    lifted: &Lifted<'_>,
+    at: &Cut<'_>,
+    builds: &mut Builds<'_>,
+    overlaps: &mut [f64],
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    let (gpu, class, counts) = (on.gpu, ket.class, ket.counts);
+    let d = on.dims.d;
+    let d2 = d * d;
+    let (at_zero, at_path, region) = (&mut builds.at_zero, &mut builds.at_path, &mut builds.region);
+    let cols = n1(class, counts.act);
+    for (&(pair, dot), overlap) in ket.bras.iter().zip(overlaps) {
         // A at the pair, A′ along its tangent: a transition entry's build
         // reads the RDMs alone, linearly.
-        for (at, into) in [
-            (*pair, &mut at_zero),
-            (with_rdms(pair, (dot.dm1, dot.dm2, dot.dm3)), &mut at_path),
+        for (entry, into) in [
+            (*pair, &mut *at_zero),
+            (with_rdms(pair, dot), &mut *at_path),
         ] {
             let walk = Walk {
                 gpu,
                 counts,
-                inputs: &at,
+                inputs: &entry,
                 host: &mut *on.host,
                 host_info: &mut *on.host_info,
             };
-            transition_metric(&walk, class, into, &mut region)?;
+            transition_metric(&walk, class, into, region)?;
         }
-        let mut parts = vec![(part(&at_zero, 0, d2), part(&at_path, 0, d2))];
+        let mut parts = vec![(part(at_zero, 0, d2), part(at_path, 0, d2))];
         if cols > 0 {
-            parts.push((part(&at_zero, d2, d * cols), part(&at_path, d2, d * cols)));
+            parts.push((part(at_zero, d2, d * cols), part(at_path, d2, d * cols)));
         }
-        *overlap = on.overlap(
-            (&v_n, &u, &w, &l),
-            &parts,
-            (&relative, kept, cut),
-            &mut region,
-        )?;
+        *overlap = on.overlap(moved, lifted, &parts, at, region)?;
     }
-    Ok((
-        Lift {
-            null,
-            lift,
-            step: if lift > 0.0 {
-                (2.0 * cut / lift).sqrt()
-            } else {
-                f64::INFINITY
-            },
-        },
-        overlaps,
-    ))
+    Ok(())
 }
 
-/// `inputs` with its dm1, dm2 and dm3 replaced by `rdms`'.
-fn with_rdms<'a>(
-    inputs: &EnergyInputs<'a>,
-    (dm1, dm2, dm3): (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>),
-) -> EnergyInputs<'a> {
+/// `inputs` with its dm1, dm2 and dm3 replaced by `from`'s.
+fn with_rdms<'a>(inputs: &EnergyInputs<'a>, from: &EnergyInputs<'a>) -> EnergyInputs<'a> {
     EnergyInputs {
-        dm1,
-        dm2,
-        dm3,
+        dm1: from.dm1,
+        dm2: from.dm2,
+        dm3: from.dm3,
         ..*inputs
     }
 }
