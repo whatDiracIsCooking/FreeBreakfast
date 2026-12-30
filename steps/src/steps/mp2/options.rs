@@ -16,18 +16,19 @@ use crate::steps::mp2::Mp2Step;
 use crate::steps::mp2::gradient::Mp2ResponseStep;
 
 /// `[mp2]`: the closed-shell DF-MP2 correlation energy at the converged
-/// DF-RHF, over the SCF's own fitted ERI, every key at its default when
-/// absent (`docs/mp2.md`, "Config"). There is no aux basis of its own: the
-/// steps read the `eri` step's manager. Setup refuses, each at its line: an
-/// open shell, `Unsupported` at `[molecule]`'s spin; `[eri] mode =
-/// "conventional"`, `Unsupported` naming that key; a frozen count at or
-/// past the occupied orbitals, a basis with no virtual orbital and a
-/// `mem_per_gpu` under the pair phase's least, `InvalidConfig` naming the
-/// key. An unknown key is refused as parsing refuses one, naming it and
-/// its line; `response_tolerance` by name, the message saying it is
-/// `[mp2_response] tolerance` now. `[scf]` keeps its defaults: the MP2 energy is first order in
-/// the orbitals' error, so a run that wants it tight sets the SCF's
-/// tolerances.
+/// DF-RHF, over the SCF's own fitted ERI.
+///
+/// Every key is at its default when absent (`docs/mp2.md`, "Config"). There
+/// is no aux basis of its own: the steps read the `eri` step's manager. Setup
+/// refuses, each at its line: an open shell, `Unsupported` at `[molecule]`'s
+/// spin; `[eri] mode = "conventional"`, `Unsupported` naming that key; a
+/// frozen count at or past the occupied orbitals, a basis with no virtual
+/// orbital and a `mem_per_gpu` under the pair phase's least, `InvalidConfig`
+/// naming the key. An unknown key is refused as parsing refuses one, naming
+/// it and its line; `response_tolerance` by name, the message saying it is
+/// `[mp2_response] tolerance` now. `[scf]` keeps its defaults: the MP2 energy
+/// is first order in the orbitals' error, so a run that wants it tight sets
+/// the SCF's tolerances.
 ///
 /// ```
 /// use std::path::Path;
@@ -226,10 +227,11 @@ impl Table for Mp2Table {
 }
 
 /// `[mp2_response]`: the DF-MP2 gradient's Z-vector, the `mp2_response`
-/// step's options ([`Mp2ResponseStep`](crate::Mp2ResponseStep)), every key
-/// at its default when absent (`docs/mp2_gradient.md`, "Config"). A
-/// tolerance that is not a positive finite number is refused by setup,
-/// `InvalidConfig` naming the key.
+/// step's options ([`Mp2ResponseStep`](crate::Mp2ResponseStep)).
+///
+/// Every key is at its default when absent (`docs/mp2_gradient.md`,
+/// "Config"). A tolerance that is not a positive finite number is refused by
+/// setup, `InvalidConfig` naming the key.
 ///
 /// ```
 /// use std::path::Path;

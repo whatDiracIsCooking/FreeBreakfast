@@ -9,15 +9,15 @@ use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::ccsd::options::CcsdTable;
 
-/// `[ccsd_hessian_amplitudes]`: the DF-CCSD Hessian's first-order
-/// amplitudes, the `ccsd_hessian_amplitudes` step's options
-/// ([`CcsdHessianAmplitudesStep`](crate::CcsdHessianAmplitudesStep)),
-/// every key at its default when absent (`docs/ccsd_hessian.md`,
+/// `[ccsd_hessian_amplitudes]`: the DF-CCSD Hessian's first-order amplitudes,
+/// the `ccsd_hessian_amplitudes` step's options
+/// ([`CcsdHessianAmplitudesStep`](crate::CcsdHessianAmplitudesStep)).
+///
+/// Every key is at its default when absent (`docs/ccsd_hessian.md`,
 /// "Config"). Its grant is `[ccsd] mem_per_gpu` and its ring `[ccsd]
-/// diis_space`. Setup refuses, `InvalidConfig` naming the key: a
-/// tolerance that is not a positive finite number and a `max_iterations`
-/// of 0. An unknown key is refused as parsing refuses one, naming it and
-/// its line.
+/// diis_space`. Setup refuses, `InvalidConfig` naming the key: a tolerance
+/// that is not a positive finite number and a `max_iterations` of 0. An
+/// unknown key is refused as parsing refuses one, naming it and its line.
 ///
 /// ```
 /// use std::path::Path;

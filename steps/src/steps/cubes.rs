@@ -52,20 +52,20 @@ pub(crate) const REQUEST: ResponseRequest = ResponseRequest {
     tolerance: Some(1e-10),
 };
 
-/// `[cubic]`: the analytic cubic force constants of the closed-shell
-/// DF-RHF or of one root of the DF-CASSCF, after the Hessian
-/// (`docs/cubic.md`, "Config"; `docs/casscf_cubic.md`, "Config"), every key
-/// at its default when absent. It requests the cubic of the run's method,
-/// whose plan holds the Hessian; under the SCF its steps request the
-/// response's first-order stacks and a tighter tolerance
-/// ([`ResponseRequest`]). Setup refuses, `Unsupported`: an
-/// open shell, at `[molecule]`'s spin line, in the one shape of a property's
-/// refusal; a basis past the cubic
-/// kernels' reach
-/// ([`EriManager::cubic_reach`](crate::EriManager::cubic_reach)); and `[df_hessian] cross_pair_threshold`,
-/// whose localized pairs the first-order stores do not take. Beside
-/// `[casscf]`, the CASSCF's refusals of `root` and of a state average
-/// (`casscf::cubic::sum`'s `refused`).
+/// `[cubic]`: the analytic cubic force constants of the closed-shell DF-RHF
+/// or of one root of the DF-CASSCF, after the Hessian (`docs/cubic.md`,
+/// "Config"; `docs/casscf_cubic.md`, "Config").
+///
+/// Every key is at its default when absent. It requests the cubic of the
+/// run's method, whose plan holds the Hessian; under the SCF its steps
+/// request the response's first-order stacks and a tighter tolerance
+/// ([`ResponseRequest`]). Setup refuses, `Unsupported`: an open shell, at
+/// `[molecule]`'s spin line, in the one shape of a property's refusal; a
+/// basis past the cubic kernels' reach
+/// ([`EriManager::cubic_reach`](crate::EriManager::cubic_reach)); and
+/// `[df_hessian] cross_pair_threshold`, whose localized pairs the first-order
+/// stores do not take. Beside `[casscf]`, the CASSCF's refusals of `root` and
+/// of a state average (`casscf::cubic::sum`'s `refused`).
 ///
 /// ```
 /// use std::path::Path;

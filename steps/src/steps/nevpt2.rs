@@ -39,24 +39,19 @@ use options::{Contraction, Perturbers};
 use record::{RECORD, record, report, set_record};
 use tenants::{layout, reference, space};
 
-/// The state-specific NEVPT2 (`[nevpt2]`), the run's method over a
-/// `[casscf]`: `nevpt2`, an all-GPU step that reaches the other GPUs
-/// through the [`EriManager`] alone, under its lock and every GPU's, the
-/// rest on gpu0 (`docs/nevpt2.md`, "Where it runs and what it holds").
-/// At the CASSCF's canonical orbitals, the active-space integrals and F^I
-/// once; then per root r its γ and Γ, its Fock F^I + F^A(γ_r), the core
-/// and the virtuals canonicalized over it
-/// ([`fb_mcscf::canonical::canonicalize`], the active orbitals untouched),
-/// the one-electron blocks of F^I in those orbitals, the MO blocks of B
-/// over them ([`fb_mrpt::integrals::mo_blocks`], no (Q|vv)
-/// block) and h2e, dm2 as ⟨E_pq E_rs⟩, dm3, f3ca and f3ac by
-/// [`fb_ci::rdm::rdm3`] (folded at `N_α = N_β`, [`Reference::parity_of`]),
-/// and `[nevpt2] contraction`'s eight classes
-/// ([`fb_mrpt::nevpt2::sc::class_energies`] or
-/// [`fb_mrpt::nevpt2::pc::class_energies`] at no floor). Root r's total
-/// is the CASSCF's `energies[r]` plus the classes' sum. A class PC refuses
-/// is the step's error: a run asks for one contraction, and there is no
-/// other to stand in for it.
+/// The state-specific NEVPT2 (`[nevpt2]`), the run's method over a `[casscf]`.
+///
+/// It is `nevpt2`, an all-GPU step that reaches the other GPUs through the [`EriManager`] alone,
+/// under its lock and every GPU's, the rest on gpu0 (`docs/nevpt2.md`, "Where it runs and what it
+/// holds"). At the CASSCF's canonical orbitals, the active-space integrals and F^I once; then per
+/// root r its γ and Γ, its Fock F^I + F^A(γ_r), the core and the virtuals canonicalized over it
+/// ([`fb_mcscf::canonical::canonicalize`], the active orbitals untouched), the one-electron blocks
+/// of F^I in those orbitals, the MO blocks of B over them ([`fb_mrpt::integrals::mo_blocks`], no
+/// (Q|vv) block) and h2e, dm2 as ⟨E_pq E_rs⟩, dm3, f3ca and f3ac by [`fb_ci::rdm::rdm3`] (folded at
+/// `N_α = N_β`, [`Reference::parity_of`]), and `[nevpt2] contraction`'s eight classes
+/// ([`fb_mrpt::nevpt2::sc::class_energies`] or [`fb_mrpt::nevpt2::pc::class_energies`] at no
+/// floor). Root r's total is the CASSCF's `energies[r]` plus the classes' sum. A class PC refuses
+/// is the step's error: a run asks for one contraction, and there is no other to stand in for it.
 ///
 /// Its energies are PySCF's `mrpt.NEVPT` (SC) and block2's `WickICNEVPT2`
 /// (PC) over the SCF's density fit (`docs/nevpt2.md`, "The bars").

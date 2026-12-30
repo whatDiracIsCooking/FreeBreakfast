@@ -9,14 +9,15 @@ use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::scf::stability::StabilityStep;
 
-/// `[scf.stability]`: the RHF solution's stability check after the SCF, the
-/// lowest eigenvalues of the real singlet orbital Hessian (RHF → RHF), the
-/// triplet one (RHF → UHF), or both, at the converged orbitals
-/// ([`StabilityStep`](crate::StabilityStep)), every key at its default
-/// when absent. Its presence plans the `stability` step under any run's
-/// method, and makes `[scf]`. At an open shell `kind = "singlet"` is ROHF
-/// → ROHF and `"triplet"` ROHF → UHF. A key out of range is
-/// `InvalidConfig`, naming it.
+/// `[scf.stability]`: the RHF solution's stability check after the SCF
+/// ([`StabilityStep`](crate::StabilityStep)).
+///
+/// It finds the lowest eigenvalues of the real singlet orbital Hessian (RHF →
+/// RHF), the triplet one (RHF → UHF), or both, at the converged orbitals
+/// ([`StabilityStep`](crate::StabilityStep)), every key at its default when
+/// absent. Its presence plans the `stability` step under any run's method,
+/// and makes `[scf]`. At an open shell `kind = "singlet"` is ROHF → ROHF and
+/// `"triplet"` ROHF → UHF. A key out of range is `InvalidConfig`, naming it.
 ///
 /// ```
 /// use std::path::Path;
@@ -125,10 +126,11 @@ impl Table for StabilityTable {
 }
 
 /// `[scf.stability] kind`: which real orbital Hessian of the RHF solution the
-/// check diagonalizes, at the same `roots`, `tolerance` and
-/// `max_iterations` (`fb_scf::OrbitalHessian`, its singlet product and
-/// its triplet mode; at an open shell its open and external modes).
-/// Another value is refused `InvalidConfig` at the key.
+/// check diagonalizes, at the same `roots`, `tolerance` and `max_iterations`.
+///
+/// The Hessians are `fb_scf::OrbitalHessian`, its singlet product and its
+/// triplet mode; at an open shell its open and external modes. Another value
+/// is refused `InvalidConfig` at the key.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StabilityKind {

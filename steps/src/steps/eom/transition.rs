@@ -45,13 +45,14 @@ const ORIGIN: [f64; 3] = [0.0; 3];
 #[derive(Clone, Copy)]
 pub struct EomTransitionStep;
 
-/// Each root's transition properties (`docs/eom_ccsd.md`, "The moments
-/// and the strength"): the electrons' dipole moments of its two
-/// transition densities at the coordinate origin, `M_0k,x = −Σ_pq
-/// D^{0k}_pq r_x,pq` and `M_k0,x` of `D^{k0}`, in atomic units; its
-/// oscillator strength `f_k = (2/3) ω_k Σ_x M_0k,x M_k0,x`; and its
-/// reference coefficient `r0 = η·R_k / ω_k`. Neither normalisation of
-/// `L_k` or `R_k` enters f.
+/// Each root's transition properties (`docs/eom_ccsd.md`, "The moments and
+/// the strength").
+///
+/// They are the electrons' dipole moments of its two transition densities at
+/// the coordinate origin, `M_0k,x = −Σ_pq D^{0k}_pq r_x,pq` and `M_k0,x` of
+/// `D^{k0}`, in atomic units; its oscillator strength `f_k = (2/3) ω_k Σ_x
+/// M_0k,x M_k0,x`; and its reference coefficient `r0 = η·R_k / ω_k`. Neither
+/// normalisation of `L_k` or `R_k` enters f.
 pub struct EomTransitionOutput {
     omega: HeapBuf<f64>,
     m0k: HeapBuf<f64>,

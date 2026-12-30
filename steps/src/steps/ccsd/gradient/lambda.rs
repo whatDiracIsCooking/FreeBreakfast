@@ -44,12 +44,13 @@ const L2_FILE: &str = "ccsd_lambda_l2.npy";
 #[derive(Clone, Copy)]
 pub struct CcsdLambdaStep;
 
-/// The CCSD multipliers at the converged amplitudes
-/// (`docs/ccsd_gradient.md`, "Λ"): `λ_ia` and `λ_ij^ab` over the active
-/// occupied orbitals i, j and the virtuals a, b, the stationary point of
-/// `L = E + Σ λ1·Ω1 + Σ λ2·Ω2` in t, with `λ_ij^ab = λ_ji^ba`; and the
-/// iteration's record. PySCF's are `l1 = ½ λ1` and `l2 = (2 λ2 + λ2ᵀ) /
-/// 3`, `ᵀ` exchanging a and b.
+/// The CCSD multipliers at the converged amplitudes (`docs/ccsd_gradient.md`,
+/// "Λ"), and the iteration's record.
+///
+/// The multipliers are `λ_ia` and `λ_ij^ab` over the active occupied orbitals
+/// i, j and the virtuals a, b, the stationary point of `L = E + Σ λ1·Ω1 + Σ
+/// λ2·Ω2` in t, with `λ_ij^ab = λ_ji^ba`; and the iteration's record. PySCF's
+/// are `l1 = ½ λ1` and `l2 = (2 λ2 + λ2ᵀ) / 3`, `ᵀ` exchanging a and b.
 pub struct CcsdLambdaOutput {
     l1: HeapBuf<f64>,
     l2: HeapBuf<f64>,

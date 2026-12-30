@@ -46,12 +46,14 @@ use super::{
 #[derive(Clone, Copy)]
 pub struct Gradient<M>(pub PhantomData<M>);
 
-/// The method's part of [`Gradient<M>`]'s body (`docs/derivatives.md`,
-/// "What a method implements with its own body"): `gradient.json`'s fields
-/// past the SCF's `residual`, read from its view, whose `Reads` holds each
-/// method's steps as optional reads. None by default, the SCF's; MP2's is
-/// `mp2_response`'s residual, CCSD's `ccsd_lambda`'s last update and
-/// `ccsd_response`'s residual, and their names, which a load requires.
+/// The method's part of [`Gradient<M>`]'s body (`docs/derivatives.md`, "What
+/// a method implements with its own body").
+///
+/// It is `gradient.json`'s fields past the SCF's `residual`, read from its
+/// view, whose `Reads` holds each method's steps as optional reads. None by
+/// default, the SCF's; MP2's is `mp2_response`'s residual, CCSD's
+/// `ccsd_lambda`'s last update and `ccsd_response`'s residual, and their
+/// names, which a load requires.
 pub trait GradientHook: Method {
     /// The names of the fields [`GradientHook::fields`] fills, in the
     /// record's order: each one a load of `gradient.json` under the method
@@ -130,11 +132,13 @@ impl GradientHook for Ccsd {
     }
 }
 
-/// The gradient on the host, `n_atom × 3` at `3 A + k`, hartree/bohr; its
-/// terms under `[gradient] terms`; the SCF's final commutator, which
-/// `gradient.json` records beside it; and the method's hook's fields,
-/// each where the method has it; of `Gradient<Casscf>`, the CASSCF's
-/// record in their place ([`CasscfGradientRecord`]).
+/// The gradient on the host, `n_atom × 3` at `3 A + k`, hartree/bohr, with
+/// its terms and the method's record.
+///
+/// Beside it are its terms under `[gradient] terms`; the SCF's final
+/// commutator, which `gradient.json` records beside it; and the method's
+/// hook's fields, each where the method has it; of `Gradient<Casscf>`, the
+/// CASSCF's record in their place ([`CasscfGradientRecord`]).
 pub struct GradientOutput {
     pub(crate) total: HeapBuf<f64>,
     pub(crate) terms: Option<HeapBuf<f64>>,

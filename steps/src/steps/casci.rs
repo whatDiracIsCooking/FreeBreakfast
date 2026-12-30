@@ -41,13 +41,15 @@ pub use options::KeepReference;
 use options::{CasciStart, RDM1, RECORD, record, report, set_record};
 pub use rasci::RasciStep;
 
-/// The CASCI (`[casci]`), the run's method: `casci`, after the SCF, RHF or
-/// ROHF, an all-GPU step that reaches the other GPUs through the
-/// [`EriManager`](fb_integrals::df_eri::EriManager) alone, under its lock and every GPU's. At the SCF's
-/// orbitals, or with `[casci] start = "input"` a `[casscf]` run's written
-/// `casscf_orbitals.npy` ([`CasciStart`](options::CasciStart)), put in the
-/// active space's order (`[casci] ncas`, `nelecas` and `active`, PySCF's
-/// `sort_mo`, 0-based):
+/// The CASCI (`[casci]`), the run's method, after the SCF, RHF or ROHF.
+///
+/// It is `casci`, after the SCF, RHF or ROHF, an all-GPU step that reaches
+/// the other GPUs through the
+/// [`EriManager`](fb_integrals::df_eri::EriManager) alone, under its lock and
+/// every GPU's. At the SCF's orbitals, or with `[casci] start = "input"` a
+/// `[casscf]` run's written `casscf_orbitals.npy`
+/// ([`CasciStart`](options::CasciStart)), put in the active space's order
+/// (`[casci] ncas`, `nelecas` and `active`, PySCF's `sort_mo`, 0-based):
 ///
 /// 1. E_core, h_eff and (tu|vw) by [`EriManager::active_space`](fb_integrals::df_eri::EriManager::active_space), the SCF's
 ///    fit, on gpu0, read on the host once, the CI's first turn;

@@ -43,36 +43,35 @@ use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu};
 pub mod options;
 mod say;
 
-/// The `eri` step: all-GPU, reading the metric, with [`Eri`] as its
-/// `Output`. Its `mem_budget` reads `[eri]`'s keys, which setup has
-/// checked ([`EriTable`](crate::EriTable)), allocates all of the manager
-/// `[eri] mode` asks for ([`EriManager::new`], or
-/// [`ConventionalManager::new`] holding [`Slab::X`] exactly when the plan
-/// has an open shell) and declares the manager's lock and every GPU's.
-/// The density-fitted manager is made at the least batch of every call
-/// the plan makes of it, the planned readers' folded demand
-/// ([`Budget::demand`]): each reader declares its own calls' least, and
-/// this step imports no reader's module. A set `[eri] mem_per_gpu` under
-/// that least is refused there, `Unsupported` naming the key, its value,
-/// the bytes and the reader whose demand set them, before the manager is
-/// made.
-/// Its body builds it: the density-fitted manager from the metric and
-/// the aux basis, [`EriManager::build`] factoring the metric on every GPU
-/// and building the fitted tensor B, and that page is the build's spec;
-/// or, with `[eri] load`, `b.npy` from `input` and the metric:
-/// [`EriManager::load`]. It writes `b.npy` at its end with `[eri] write`.
-/// The conventional manager's slabs by [`ConventionalManager::build`], or
-/// with `[eri] load` from `g.npy` and `x.npy` by
-/// [`ConventionalManager::load`], the metric unread; it writes them at its
-/// end with `[eri] write`.
-/// One stream per buffer of the build's ring.
+/// The `eri` step: all-GPU, reading the metric, with [`Eri`] as its `Output`.
+///
+/// Its `mem_budget` reads `[eri]`'s keys, which setup has checked
+/// ([`EriTable`](crate::EriTable)), allocates all of the manager `[eri] mode`
+/// asks for ([`EriManager::new`], or [`ConventionalManager::new`] holding
+/// [`Slab::X`] exactly when the plan has an open shell) and declares the
+/// manager's lock and every GPU's. The density-fitted manager is made at the
+/// least batch of every call the plan makes of it, the planned readers'
+/// folded demand ([`Budget::demand`]): each reader declares its own calls'
+/// least, and this step imports no reader's module. A set `[eri] mem_per_gpu`
+/// under that least is refused there, `Unsupported` naming the key, its
+/// value, the bytes and the reader whose demand set them, before the manager
+/// is made. Its body builds it: the density-fitted manager from the metric
+/// and the aux basis, [`EriManager::build`] factoring the metric on every GPU
+/// and building the fitted tensor B, and that page is the build's spec; or,
+/// with `[eri] load`, `b.npy` from `input` and the metric:
+/// [`EriManager::load`]. It writes `b.npy` at its end with `[eri] write`. The
+/// conventional manager's slabs by [`ConventionalManager::build`], or with
+/// `[eri] load` from `g.npy` and `x.npy` by [`ConventionalManager::load`],
+/// the metric unread; it writes them at its end with `[eri] write`. One
+/// stream per buffer of the build's ring.
 #[derive(Clone, Copy)]
 pub struct EriStep;
 
-/// The `eri` step's `Output`: the manager `[eri] mode` asks for. The SCF's
-/// J/K calls go through [`Eri::build_jk`], one call in either mode; a step
-/// that needs the fitted tensor's derivatives reads
-/// [`Eri::fitted`], and its `mem_budget` refuses the conventional mode.
+/// The `eri` step's `Output`: the manager `[eri] mode` asks for.
+///
+/// The SCF's J/K calls go through [`Eri::build_jk`], one call in either mode;
+/// a step that needs the fitted tensor's derivatives reads [`Eri::fitted`],
+/// and its `mem_budget` refuses the conventional mode.
 pub enum Eri {
     /// `mode = "df"`, the default.
     Df(EriManager),

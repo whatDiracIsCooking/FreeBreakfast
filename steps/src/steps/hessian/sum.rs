@@ -51,16 +51,17 @@ pub use hook::HessianHook;
 pub use output::HessianOutput;
 
 /// The `hessian` step of method `M`, on gpu0, one blanket impl over its
-/// [`HessianHook`] (`docs/hessian.md`, "Steps", "Frequencies", "What a
-/// run writes"; `docs/mp2_hessian.md`, "The Hessian"): `Σ W d²(P|Q)` at
-/// each W of the gradient pass in the host pool, the method's terms
-/// summed into H, H's asymmetry, its symmetrized form `(H + Hᵀ) / 2`,
-/// exactly symmetric, and the translational sum rule over the first
-/// index; the method's moment or dipole derivatives on the host; then the
-/// harmonic analysis of that form with the IR intensities, its one
-/// `3 n_atom` eigensolve gpu0's. The run warns when the gradient's
-/// largest component is above 1e-4 hartree/bohr, since the frequencies
-/// are then not those of a stationary point; they are written always.
+/// [`HessianHook`] (`docs/hessian.md`, "Steps", "Frequencies", "What a run
+/// writes"; `docs/mp2_hessian.md`, "The Hessian").
+///
+/// It forms `Σ W d²(P|Q)` at each W of the gradient pass in the host pool,
+/// the method's terms summed into H, H's asymmetry, its symmetrized form
+/// `(H + Hᵀ) / 2`, exactly symmetric, and the translational sum rule over the
+/// first index; the method's moment or dipole derivatives on the host; then
+/// the harmonic analysis of that form with the IR intensities, its one `3
+/// n_atom` eigensolve gpu0's. The run warns when the gradient's largest
+/// component is above 1e-4 hartree/bohr, since the frequencies are then not
+/// those of a stationary point; they are written always.
 #[derive(Clone, Copy)]
 pub struct Hessian<M>(pub PhantomData<M>);
 

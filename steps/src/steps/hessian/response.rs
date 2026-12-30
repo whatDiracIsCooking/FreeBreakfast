@@ -23,11 +23,13 @@ use crate::steps::{Entry, GPU0};
 use super::eri_limit;
 
 /// The response part of the closed-shell DF-RHF Hessian, H_resp
-/// (`docs/hessian.md`, "The equations"): `response_hessian`, on gpu0 under
-/// its lock, after `hessian_response`, the closing products over its U,
-/// `B̃` and MO stacks on the host heap ([`ProductSpans::run`]), in scratch of
-/// its own. It is the SCF's group 0 term (`docs/derivatives.md`, "The
-/// layout"); only the `hessian` step reads it.
+/// (`docs/hessian.md`, "The equations").
+///
+/// The step is `response_hessian`, on gpu0 under its lock, after
+/// `hessian_response`, the closing products over its U, `B̃` and MO stacks on
+/// the host heap ([`ProductSpans::run`]), in scratch of its own. It is the
+/// SCF's group 0 term (`docs/derivatives.md`, "The layout"); only the
+/// `hessian` step reads it.
 ///
 /// **A batch of atoms at a time.** Column and row batches of `s` atoms,
 /// the widest whose scratch is within the Hessian's limit (`[eri]

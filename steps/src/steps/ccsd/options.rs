@@ -17,18 +17,19 @@ use crate::steps::eri::EriStep;
 use crate::steps::mp2::Mp2Step;
 
 /// `[ccsd]`: the closed-shell DF-CCSD correlation energy at the converged
-/// DF-RHF, over the SCF's own fitted ERI through the MO store, every key
-/// at its default when absent (`docs/ccsd.md`, "Config"). There is no aux
-/// basis of its own. Setup refuses, each before anything is allocated: an
-/// open shell, `Unsupported` at `[molecule]`'s spin line; `[eri] mode =
-/// "conventional"`, `Unsupported` naming that key; `[ccsd]` beside
-/// `[mp2]`, `[casci]` or `[casscf]`, `InvalidConfig` naming both; a
+/// DF-RHF, over the SCF's own fitted ERI through the MO store.
+///
+/// Every key is at its default when absent (`docs/ccsd.md`, "Config"). There
+/// is no aux basis of its own. Setup refuses, each before anything is
+/// allocated: an open shell, `Unsupported` at `[molecule]`'s spin line;
+/// `[eri] mode = "conventional"`, `Unsupported` naming that key; `[ccsd]`
+/// beside `[mp2]`, `[casci]` or `[casscf]`, `InvalidConfig` naming both; a
 /// frozen count at or past the occupied orbitals, a basis with no virtual
-/// orbital, a tolerance that is not a positive finite number, a
-/// `diis_space` of 0 or past the solve's bound and a `mem_per_gpu` under
-/// the least, `InvalidConfig` naming the key; dimensions past the 32-bit
-/// extents the phases and the DIIS ring take, `Unsupported`. An unknown
-/// key is refused as parsing refuses one, naming it and its line.
+/// orbital, a tolerance that is not a positive finite number, a `diis_space`
+/// of 0 or past the solve's bound and a `mem_per_gpu` under the least,
+/// `InvalidConfig` naming the key; dimensions past the 32-bit extents the
+/// phases and the DIIS ring take, `Unsupported`. An unknown key is refused as
+/// parsing refuses one, naming it and its line.
 ///
 /// ```
 /// use std::path::Path;
@@ -229,14 +230,14 @@ impl Table for CcsdTable {
     }
 }
 
-/// `[ccsd_lambda]`: the DF-CCSD gradient's Λ iteration, the
-/// `ccsd_lambda` step's options
-/// ([`CcsdLambdaStep`](crate::CcsdLambdaStep)), every key at its default
-/// when absent (`docs/ccsd_gradient.md`, "Config"). Its grant is `[ccsd]
-/// mem_per_gpu` and its ring `[ccsd] diis_space`. A tolerance that is not
-/// a positive finite number and a `max_iterations` of 0 are refused by
-/// setup, `InvalidConfig` naming the key; an unknown key as parsing
-/// refuses one, naming it and its line.
+/// `[ccsd_lambda]`: the DF-CCSD gradient's Λ iteration, the `ccsd_lambda`
+/// step's options ([`CcsdLambdaStep`](crate::CcsdLambdaStep)).
+///
+/// Every key is at its default when absent (`docs/ccsd_gradient.md`,
+/// "Config"). Its grant is `[ccsd] mem_per_gpu` and its ring `[ccsd]
+/// diis_space`. A tolerance that is not a positive finite number and a
+/// `max_iterations` of 0 are refused by setup, `InvalidConfig` naming the
+/// key; an unknown key as parsing refuses one, naming it and its line.
 ///
 /// ```
 /// use std::path::Path;
@@ -311,13 +312,13 @@ impl Table for CcsdLambdaTable {
     }
 }
 
-/// `[ccsd_response]`: the DF-CCSD gradient's Z-vector, the
-/// `ccsd_response` step's options
-/// ([`CcsdResponseStep`](crate::CcsdResponseStep)), every key at its
-/// default when absent (`docs/ccsd_gradient.md`, "Config"). A tolerance
-/// that is not a positive finite number is refused by setup,
-/// `InvalidConfig` naming the key; an unknown key as parsing refuses one,
-/// naming it and its line.
+/// `[ccsd_response]`: the DF-CCSD gradient's Z-vector, the `ccsd_response`
+/// step's options ([`CcsdResponseStep`](crate::CcsdResponseStep)).
+///
+/// Every key is at its default when absent (`docs/ccsd_gradient.md`,
+/// "Config"). A tolerance that is not a positive finite number is refused by
+/// setup, `InvalidConfig` naming the key; an unknown key as parsing refuses
+/// one, naming it and its line.
 ///
 /// ```
 /// use std::path::Path;

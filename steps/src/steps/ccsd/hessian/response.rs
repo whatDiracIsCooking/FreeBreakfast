@@ -43,12 +43,14 @@ use body::tenants;
 /// order.
 const RESPONSE_FILE: &str = "ccsd_hessian_response.npy";
 
-/// The `ccsd_hessian_response` step: all-GPU under the manager's lock,
-/// its work on gpu0, reading the manager, the SCF, the overlap, the core
-/// Hamiltonian, `hessian_response`'s U and whole stacks, `ccsd_response`'s
-/// D_rel and W, CCSD's `df_gradient` store `L⁻ᵀ S⁰` (`S⁰ = −½ Γ3_rel`)
-/// and `ccsd_hessian_amplitudes`' stacks Y^(x) and K^x. It solves no
-/// linear system.
+/// The `ccsd_hessian_response` step: all-GPU under the manager's lock, its
+/// work on gpu0.
+///
+/// It reads the manager, the SCF, the overlap, the core Hamiltonian,
+/// `hessian_response`'s U and whole stacks, `ccsd_response`'s D_rel and W,
+/// CCSD's `df_gradient` store `L⁻ᵀ S⁰` (`S⁰ = −½ Γ3_rel`) and
+/// `ccsd_hessian_amplitudes`' stacks Y^(x) and K^x. It solves no linear
+/// system.
 ///
 /// With x and y nuclear coordinates `3 A + k`, U^x over every orbital pair
 /// (`docs/mp2_hessian.md`, "The first-order response", the frozen-active
@@ -89,10 +91,11 @@ const RESPONSE_FILE: &str = "ccsd_hessian_response.npy";
 #[derive(Clone, Copy)]
 pub struct CcsdHessianResponseStep;
 
-/// The response part's terms over the coordinates and the field's
-/// components, `X = 3 n_atom + 3` with the field last, each `X × X` at `x
-/// X + y`; the part, `3 n_atom × 3 n_atom`, and the field's block; and
-/// the stacks the traces read.
+/// The response part's terms over the coordinates and the field's components,
+/// the part and the field's block, and the stacks the traces read.
+///
+/// The terms are over `X = 3 n_atom + 3` with the field last, each `X × X` at
+/// `x X + y`; the part is `3 n_atom × 3 n_atom`.
 pub struct CcsdHessianResponseOutput {
     /// U^x, `F^[x]` and `S^[x]`, `n_mo² × X` each, row-major a
     /// perturbation.

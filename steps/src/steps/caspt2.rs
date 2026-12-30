@@ -45,28 +45,29 @@ use tenants::{Body, Over, layout, space};
 
 /// The state-specific CASPT2 (`[caspt2]`), the run's method over a
 /// `[casscf]`, a `[casci]`, a `[rasscf]` or a `[rasci]` (`docs/caspt2.md`,
-/// "The four references"), RASPT2 over a RAS reference:
-/// `caspt2`, an all-GPU step that reaches the other GPUs through the
+/// "The four references"), RASPT2 over a RAS reference.
+///
+/// It is `caspt2`, an all-GPU step that reaches the other GPUs through the
 /// [`EriManager`] alone, under its lock and every GPU's, the rest on gpu0
 /// (`docs/caspt2.md`, "Where it runs and what it holds"). It builds the
-/// reference's `(h, B)` in its orbitals once, `Cᵀ h C` by two gemms and B by one [`EriManager::transform`] of
-/// C by C, and hands them with the CI vectors and `frozen_core`'s count
-/// to [`fb_mrpt::caspt2::state`], over a RAS reference with its spec, its
-/// CI vectors in block order and the α strings carrying the space's
-/// tables ([`fb_mrpt::caspt2::state::Spans::restricted`]), which per root builds its RDMs, its
-/// Fock with the core and the virtuals canonical over it, its MO blocks,
-/// dm4f, the classes at `ipea` and the coupled solve at the shifts, the
-/// lowest canonical core orbitals frozen (`docs/caspt2.md`, "Frozen
+/// reference's `(h, B)` in its orbitals once, `Cᵀ h C` by two gemms and B by
+/// one [`EriManager::transform`] of C by C, and hands them with the CI
+/// vectors and `frozen_core`'s count to [`fb_mrpt::caspt2::state`], over a
+/// RAS reference with its spec, its CI vectors in block order and the α
+/// strings carrying the space's tables
+/// ([`fb_mrpt::caspt2::state::Spans::restricted`]), which per root builds its
+/// RDMs, its Fock with the core and the virtuals canonical over it, its MO
+/// blocks, dm4f, the classes at `ipea` and the coupled solve at the shifts,
+/// the lowest canonical core orbitals frozen (`docs/caspt2.md`, "Frozen
 /// core"). Root r's total is the reference's `energies[r]` plus E2. With
-/// `multistate` the body is [`fb_mrpt::caspt2::multistate`]'s instead,
-/// over a RAS reference with its spec
-/// ([`fb_mrpt::caspt2::multistate::Spans::restricted`]): the roots
-/// rotated by XMS's U, each rotated state solved in its frame, XMS's
-/// average at the `[casscf]`'s or the `[rasscf]`'s weights, fixed or
-/// dynamic, or a `[casci]`'s or a `[rasci]`'s equal ones, or XDW's or
-/// RMS's own, and H_eff over them (`docs/caspt2.md`, "The multistate
-/// forms"). A class's refusal is the
-/// step's error, naming the root or the rotated state.
+/// `multistate` the body is [`fb_mrpt::caspt2::multistate`]'s instead, over a
+/// RAS reference with its spec
+/// ([`fb_mrpt::caspt2::multistate::Spans::restricted`]): the roots rotated by
+/// XMS's U, each rotated state solved in its frame, XMS's average at the
+/// `[casscf]`'s or the `[rasscf]`'s weights, fixed or dynamic, or a
+/// `[casci]`'s or a `[rasci]`'s equal ones, or XDW's or RMS's own, and H_eff
+/// over them (`docs/caspt2.md`, "The multistate forms"). A class's refusal is
+/// the step's error, naming the root or the rotated state.
 ///
 /// | Exploit | Answer |
 /// |---|---|

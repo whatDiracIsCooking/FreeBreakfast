@@ -15,15 +15,17 @@ use crate::bus::{Config, Dims, Shared};
 use crate::registry::{Entry, Table};
 use crate::steps::hessian_response::HessianResponseStep;
 
-/// `[scf.response]`: the CPHF of the closed-shell DF-RHF Hessian's
-/// response ([`HessianResponseStep`](crate::HessianResponseStep)), every
-/// key at its default when absent (`docs/hessian.md`, "Config"). The
+/// `[scf.response]`: the CPHF of the closed-shell DF-RHF Hessian's response
+/// ([`HessianResponseStep`](crate::HessianResponseStep)).
+///
+/// Every key is at its default when absent (`docs/hessian.md`, "Config"). The
 /// response is bound to the SCF's solution, so its table is dotted under
 /// `[scf]` (`docs/step.md`, "A key lives with its step"); it is an
 /// intermediate, so the table tunes and plans nothing: it is read where
-/// `[hessian]` or `[cubic]` plans the response, under the SCF or MP2,, and refused where nothing does. A key out of range is
-/// `InvalidConfig` naming it; an unknown key is refused as parsing refuses
-/// one, naming it and its line.
+/// `[hessian]` or `[cubic]` plans the response, under the SCF or MP2, and
+/// refused where nothing does. A key out of range is `InvalidConfig` naming
+/// it; an unknown key is refused as parsing refuses one, naming it and its
+/// line.
 ///
 /// ```
 /// use std::path::Path;

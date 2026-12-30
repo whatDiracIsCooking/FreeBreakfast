@@ -15,17 +15,19 @@ use crate::steps::eri::EriStep;
 
 /// `[eom]`: the singlet excitation energies of closed-shell DF-CCSD by
 /// EOM-EE-CCSD, the run's method, above `[ccsd]` (`docs/eom_ccsd.md`,
-/// "Config"): the plan holds `ccsd` by closure, `[ccsd]` written or not,
-/// and a `[ccsd]` beside it tunes. Every key but `roots` at its default
-/// when absent. Setup refuses, each before anything is allocated:
-/// `roots` absent, 0 or past `o v`, a `tolerance` that is not a positive
-/// finite number, a `max_iterations` of 0, a `space` under 2 and a
-/// subspace past `FB_HESSENBERG_QR_MAX_ORDER`, `InvalidConfig` naming the
-/// key; what `[ccsd]` refuses, its own check wherever the plan holds it,
-/// and where it is not an open shell and `[eri] mode = "conventional"`,
-/// `Unsupported` as `[ccsd]`'s; a `[ccsd] mem_per_gpu` the amplitudes take but a sigma does
-/// not, `InvalidConfig` naming it and the bytes. An unknown key is refused
-/// as parsing refuses one, naming it and its line.
+/// "Config").
+///
+/// The plan holds `ccsd` by closure, `[ccsd]` written or not, and a `[ccsd]`
+/// beside it tunes. Every key but `roots` at its default when absent. Setup
+/// refuses, each before anything is allocated: `roots` absent, 0 or past `o
+/// v`, a `tolerance` that is not a positive finite number, a `max_iterations`
+/// of 0, a `space` under 2 and a subspace past `FB_HESSENBERG_QR_MAX_ORDER`,
+/// `InvalidConfig` naming the key; what `[ccsd]` refuses, its own check
+/// wherever the plan holds it, and where it is not an open shell and `[eri]
+/// mode = "conventional"`, `Unsupported` as `[ccsd]`'s; a `[ccsd]
+/// mem_per_gpu` the amplitudes take but a sigma does not, `InvalidConfig`
+/// naming it and the bytes. An unknown key is refused as parsing refuses one,
+/// naming it and its line.
 ///
 /// ```
 /// use std::path::Path;

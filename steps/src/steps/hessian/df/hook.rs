@@ -23,10 +23,11 @@ use crate::steps::overlap::OverlapStep;
 use crate::steps::scf::ScfStep;
 
 /// The method's hook of [`DfHessian<M>`] (`docs/derivatives.md`, "The
-/// Hessian's steps"): what its explicit pass takes, the Coulomb pairs,
-/// the store and the cross terms' two sides, or none where the method's
-/// cross terms are its own (CCSD's), filled from the method's reads of
-/// the step's `Reads`.
+/// Hessian's steps").
+///
+/// It is what its explicit pass takes, the Coulomb pairs, the store and the
+/// cross terms' two sides, or none where the method's cross terms are its own
+/// (CCSD's), filled from the method's reads of the step's `Reads`.
 pub trait HessianSides: Method {
     /// The Coulomb pairs the method's pass takes, at which the pass's
     /// scratch is sized ([`EriManager::hessian_scratch`]).

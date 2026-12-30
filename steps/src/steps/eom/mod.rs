@@ -47,11 +47,13 @@ const R2_FILE: &str = "eom_r2.npy";
 pub struct EomStep;
 
 /// The lowest singlet roots of EOM-EE-CCSD (`docs/eom_ccsd.md`, "The
-/// eigenproblem"): `A R_k = ω_k R_k`, A the Jacobian of the CCSD residuals
-/// at the converged amplitudes, `R_k = [R1, R2]` over the active occupied
-/// orbitals i, j and the virtuals a, b, `R_ij^ab = R_ji^ba`, of unit 2-norm
-/// over every element; ω ascending, in hartree; each root's residual
-/// `‖A R − ω R‖` and the solve's iterations.
+/// eigenproblem").
+///
+/// They solve `A R_k = ω_k R_k`, A the Jacobian of the CCSD residuals at the
+/// converged amplitudes, `R_k = [R1, R2]` over the active occupied orbitals
+/// i, j and the virtuals a, b, `R_ij^ab = R_ji^ba`, of unit 2-norm over every
+/// element; ω ascending, in hartree; each root's residual `‖A R − ω R‖` and
+/// the solve's iterations.
 pub struct EomOutput {
     omega: HeapBuf<f64>,
     residuals: HeapBuf<f64>,

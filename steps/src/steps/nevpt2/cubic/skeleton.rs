@@ -27,11 +27,13 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 const FILE: &str = "nevpt2_cubic_skeleton.npy";
 
 /// The `nevpt2_cubic_skeleton` step: on gpu0 under the manager's lock and
-/// every GPU's, at the CASSCF's C, [`fb_mcscf::adjoint_xyz::Tenants::build`]
-/// at `nevpt2_response`'s adjoint (h̄, Λ, X), the device's terms and the
-/// host's cubics and Hessians of the one-electron integrals and the metric
-/// summed by the body. A step of its own: its passes lay their tenants
-/// from the region's start, as `nevpt2_hessian_skeleton`'s do.
+/// every GPU's, at the CASSCF's C.
+///
+/// It is [`fb_mcscf::adjoint_xyz::Tenants::build`] at `nevpt2_response`'s
+/// adjoint (h̄, Λ, X), the device's terms and the host's cubics and Hessians
+/// of the one-electron integrals and the metric summed by the body. A step of
+/// its own: its passes lay their tenants from the region's start, as
+/// `nevpt2_hessian_skeleton`'s do.
 ///
 /// | Exploit | Answer |
 /// |---|---|

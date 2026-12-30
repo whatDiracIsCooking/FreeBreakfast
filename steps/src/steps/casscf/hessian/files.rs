@@ -223,16 +223,18 @@ pub(super) const DW_TERMS: [&str; 7] = [
     DYNAMIC_TERMS[1],
 ];
 
-/// The CASSCF's part of [`HessianOutput`], `Hessian<Casscf>`'s: the root
-/// and the weights, with dynamic weights β and the mix v, of a state
-/// average z's record, the root's energy, the CASSCF's ‖g‖ and the CP
-/// columns' record, which `hessian.json` records beside the total in place
-/// of the CPHF's. The total, its parts under `[hessian] terms`
-/// ([`HessianOutput::terms`](crate::HessianOutput::terms)), its checks, the root's dipole derivative
-/// (`docs/casscf_hessian.md`, "The dipole derivative": `∂μ_c/∂x = Z_A
-/// δ_kc − d²E/dx dF_c`, E_xF at `DfHessian<Casscf>`'s D^AO and its field
-/// connection plus `casscf_hessian_response`'s field block), the
-/// frequencies and the intensities are the output's own.
+/// The CASSCF's part of [`HessianOutput`], `Hessian<Casscf>`'s.
+///
+/// It is the root and the weights, with dynamic weights β and the mix v, of a
+/// state average z's record, the root's energy, the CASSCF's ‖g‖ and the CP
+/// columns' record, which `hessian.json` records beside the total in place of
+/// the CPHF's. The total, its parts under `[hessian] terms`
+/// ([`HessianOutput::terms`](crate::HessianOutput::terms)), its checks, the
+/// root's dipole derivative (`docs/casscf_hessian.md`, "The dipole
+/// derivative": `∂μ_c/∂x = Z_A δ_kc − d²E/dx dF_c`, E_xF at
+/// `DfHessian<Casscf>`'s D^AO and its field connection plus
+/// `casscf_hessian_response`'s field block), the frequencies and the
+/// intensities are the output's own.
 ///
 /// [`HessianOutput`]: crate::HessianOutput
 pub struct CasscfHessianRecord {

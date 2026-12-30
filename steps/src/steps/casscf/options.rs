@@ -21,12 +21,13 @@ use crate::steps::selection::Space;
 use crate::{Hessian, Scf};
 use fb_core::primitives::triangle_len;
 
-/// `[casscf]`: the state-averaged DF-CASSCF from the SCF's orbitals, RHF
-/// or ROHF, an active space named by index
-/// ([`CasscfStep`](crate::CasscfStep)), the run's method. `ncas` and
-/// `nelecas` are required; every other key has its default, the loop's
-/// the C++ tree's ([`Options`]). A key out of range is `InvalidConfig` at
-/// setup, naming it.
+/// `[casscf]`: the state-averaged DF-CASSCF from the SCF's orbitals, RHF or
+/// ROHF, an active space named by index ([`CasscfStep`](crate::CasscfStep)),
+/// the run's method.
+///
+/// `ncas` and `nelecas` are required; every other key has its default, the
+/// loop's the C++ tree's ([`Options`]). A key out of range is `InvalidConfig`
+/// at setup, naming it.
 ///
 /// ```
 /// use std::path::Path;
