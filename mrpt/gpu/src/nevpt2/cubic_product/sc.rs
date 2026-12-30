@@ -38,11 +38,12 @@ use contracts::debug_requires;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Result};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut};
+use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part};
 
-use super::line::{At, line_product, line_scratch};
+use super::line::{At, Inputs, LineWalks, Room, line_product, line_scratch};
 use crate::class::{Batch, Class};
+use crate::integrals::Counts;
 #[cfg(doc)]
 use crate::nevpt2::adjoint::sc_adjoint;
 use crate::nevpt2::adjoint::{Built, Functional};
@@ -50,9 +51,7 @@ use crate::nevpt2::hessian_product::product_len;
 #[cfg(doc)]
 use crate::nevpt2::hessian_product::{adjoint_tangent, phi_tangent};
 use crate::nevpt2::sc::ClassEnergies;
-use crate::nevpt2::sc_adjoint::{
-    EnergyBars, class_energies_adjoint, class_energies_adjoint_scratch,
-};
+use crate::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
 use crate::nevpt2::sc_hvp::{
     EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch,
 };
@@ -123,7 +122,7 @@ pub fn sc_cubic_product_scratch(
         let (cd, cp) = second_scratch(class, &f.counts, batch)?;
         Ok::<_, Error>((d.max(cd), p.max(cp)))
     })?;
-    line_scratch(f, sigma, (ad.max(hd), ap.max(hp)), second)
+    line_scratch(f, sigma, ad.max(hd), ap.max(hp), second.0, second.1)
 }
 
 /// Returns SC-NEVPT2's second line tangent of E_corr + Φ's adjoint in (h,
@@ -199,84 +198,121 @@ pub fn sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<ScCubicProduct> {
-    let counts = f.counts;
-    let mut empty: [Vec<(usize, f64)>; 8] = std::array::from_fn(|_| vec![]);
-    let (energies, phi, report) = line_product(
+    let mut walks = ScLineWalks {
+        gpu,
+        counts: f.counts,
+        batch,
+        empty: std::array::from_fn(|_| vec![]),
+    };
+    let (h_dot, b_dot, c_dot) = line;
+    let inputs = Inputs {
         gpu,
         f,
-        (h_mo, b_mo),
-        (sigma, strings),
-        (vector, z, WHO),
-        line,
-        product,
-        (host, work),
-        scratch,
-        (
-            |x: &Built<'_>, bars: &mut EnergyBars<'_>, lambda, host: &mut Option<H>, scratch| {
-                class_energies_adjoint(
-                    gpu,
-                    &counts,
-                    &x.blocks(),
-                    &x.inputs(),
-                    batch,
-                    bars,
-                    lambda,
-                    host,
-                    scratch,
-                )
-            },
-            |x: &Built<'_>,
-             dot: &Built<'_>,
-             _: Option<Part<'_, f64>>,
-             bars: &mut EnergyBars<'_>,
-             lambda,
-             host: &mut Option<H>,
-             scratch| {
-                class_energies_hvp_partnered(
-                    gpu,
-                    &counts,
-                    &x.blocks(),
-                    &x.inputs(),
-                    (&dot.blocks(), &dot.inputs()),
-                    &[],
-                    batch,
-                    bars,
-                    lambda,
-                    host,
-                    scratch,
-                )
-                .map(|(_, report)| report)
-            },
-            |(blocks, inputs): At<'_, '_>,
-             line,
-             bars: &mut EnergyBars<'_>,
-             lambda: (&mut PartMut<'_, f64>, usize),
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                for (k, &class) in Class::ALL.iter().enumerate() {
-                    let (_, got) = class_energy_second(
-                        gpu,
-                        class,
-                        &counts,
-                        blocks,
-                        inputs,
-                        line,
-                        batch,
-                        bars,
-                        (&mut *lambda.0, lambda.1),
-                        host,
-                        scratch,
-                    )?;
-                    empty[k] = got;
-                }
-                Ok(())
-            },
-        ),
-    )?;
+        h_mo,
+        b_mo,
+        strings,
+        vector,
+        z,
+        h_dot,
+        b_dot,
+        c_dot,
+        who: WHO,
+    };
+    let (energies, phi, report) =
+        line_product(inputs, sigma, product, host, work, scratch, &mut walks)?;
     Ok(ScCubicProduct {
         energies,
         phi,
         report,
-        empty,
+        empty: walks.empty,
     })
+}
+
+/// What SC's walks read, and each class's empty perturbers' N̈ along the
+/// line, kept from the bars' second tangent.
+struct ScLineWalks<'r> {
+    gpu: &'r GpuResources,
+    counts: Counts,
+    batch: Batch,
+    empty: [Vec<(usize, f64)>; 8],
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> LineWalks<H> for ScLineWalks<'_> {
+    type Report = EmptyReport;
+
+    /// Every class's walk backwards at the value `x`.
+    #[track_caller]
+    fn walk_back(
+        &mut self,
+        x: &Built<'_>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Result<ClassEnergies> {
+        class_energies_adjoint(
+            self.gpu,
+            &self.counts,
+            &x.blocks(),
+            &x.inputs(),
+            self.batch,
+            room.bars,
+            (&mut *room.lambda, room.frozen),
+            room.host,
+            room.scratch,
+        )
+    }
+
+    /// Every class's second order along `dot`, with no partner; it returns
+    /// the walk's report of its empty perturbers.
+    #[track_caller]
+    fn second_order(
+        &mut self,
+        x: &Built<'_>,
+        dot: &Built<'_>,
+        _: Option<Part<'_, f64>>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Result<EmptyReport> {
+        class_energies_hvp_partnered(
+            self.gpu,
+            &self.counts,
+            &x.blocks(),
+            &x.inputs(),
+            (&dot.blocks(), &dot.inputs()),
+            &[],
+            self.batch,
+            room.bars,
+            (&mut *room.lambda, room.frozen),
+            room.host,
+            room.scratch,
+        )
+        .map(|(_, report)| report)
+    }
+
+    /// Every class's bars' second tangent at the value `at` along `first`
+    /// and `second`, its empty perturbers' N̈ kept.
+    #[track_caller]
+    fn bars_second(
+        &mut self,
+        at: At<'_, '_>,
+        first: At<'_, '_>,
+        second: At<'_, '_>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Status {
+        let ((blocks, inputs), line) = (at, (first, second));
+        for (k, &class) in Class::ALL.iter().enumerate() {
+            let (_, got) = class_energy_second(
+                self.gpu,
+                class,
+                &self.counts,
+                blocks,
+                inputs,
+                line,
+                self.batch,
+                room.bars,
+                (&mut *room.lambda, room.frozen),
+                room.host,
+                room.scratch,
+            )?;
+            self.empty[k] = got;
+        }
+        Ok(())
+    }
 }

@@ -1,6 +1,7 @@
 //! Holds the stages of a single state's second line tangent, in the
 //! body's order, each a method of [`Line`] over the held head.
 
+use std::cell::RefCell;
 use std::ops::DerefMut;
 
 use fb_ci::rdm::Parity;
@@ -10,7 +11,9 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use super::{At, Carved, Ends, Extents, Hosts, Line, Out, UNIT, WEIGHTS, keep, runs, seed};
+use super::{
+    Carved, Ends, Extents, Hosts, Line, LineWalks, Out, Room, UNIT, WEIGHTS, keep, runs, seed,
+};
 use crate::nevpt2::adjoint::{Built, cut, sc_adjoint, symmetrize};
 use crate::nevpt2::hessian_product::{adjoint_tangent, phi_tangent, source_tangent};
 use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
@@ -23,36 +26,13 @@ impl Line<'_> {
     /// curve, the first tangents, Φ's, the bars' second tangent, the
     /// passes, the curve's first tangent, X and A, and the sphere's terms.
     #[track_caller]
-    pub(super) fn run<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
+    pub(super) fn run<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, W: LineWalks<H>>(
         &self,
         c: &mut Carved<'_>,
         e: &mut Ends<'_, '_, H>,
         product: &mut impl DeviceSliceMut<f64>,
-        walk: impl FnOnce(
-            &Built<'_>,
-            &mut EnergyBars<'_>,
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<ClassEnergies>,
-        hvp: impl FnMut(
-            &Built<'_>,
-            &Built<'_>,
-            Option<Part<'_, f64>>,
-            &mut EnergyBars<'_>,
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<R>,
-        second: impl FnMut(
-            At<'_, '_>,
-            (At<'_, '_>, At<'_, '_>),
-            &mut EnergyBars<'_>,
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Status,
-    ) -> Result<(ClassEnergies, f64, R)> {
+        walks: &mut W,
+    ) -> Result<(ClassEnergies, f64, W::Report)> {
         let Extents { m2, bq, n_det, .. } = self.x;
         let (alpha, uu) = self.curve(c, e)?;
         #[expect(
@@ -60,7 +40,7 @@ impl Line<'_> {
             reason = "the orbital energies' bars, a double an orbital"
         )]
         let mut hosts: Hosts = [0, 1, 2].map(|_| (vec![0.0; self.s.c], vec![0.0; self.s.v]));
-        let (energies, along) = self.first_tangents(c, e, &mut hosts, walk, hvp)?;
+        let (energies, along) = self.first_tangents(c, e, &mut hosts, walks)?;
         let phi = self.phi_share(c, e)?;
         let (h_out, mut rest) = split_at_mut(product, m2);
         let (lambda_out, mut rest) = split_at_mut(&mut rest, bq);
@@ -73,7 +53,7 @@ impl Line<'_> {
             x_out,
             a_out,
         };
-        self.second_tangent(c, e, &mut o, &mut hosts, second)?;
+        self.second_tangent(c, e, &mut o, &mut hosts, walks)?;
         self.passes(c, e, &mut o, &hosts, uu)?;
         self.curve_tangent(c, &mut o)?;
         self.source(c, &mut o)?;
@@ -93,7 +73,7 @@ impl Line<'_> {
         c: &mut Carved<'_>,
         e: &mut Ends<'_, '_, H>,
     ) -> Result<(f64, f64)> {
-        let (gpu, vector, who) = (self.gpu, self.vector, self.who);
+        let (gpu, vector, who) = (self.i.gpu, self.i.vector, self.i.who);
         let Extents {
             m2, bq, n_det, ni, ..
         } = self.x;
@@ -104,15 +84,15 @@ impl Line<'_> {
                 "{who}: |c|² is {norm2:.17}: the vector must be a unit vector within {UNIT:e}"
             )));
         }
-        let alpha = e.inner(gpu, &vector, &self.c_dot, ni)?;
+        let alpha = e.inner(gpu, &vector, &self.i.c_dot, ni)?;
         let whole_c = Block::whole(&[n_det]);
         stream.zero(&mut c.h2)?;
         stream.zero(&mut c.b2)?;
-        stream.copy_device(&mut part_mut(&mut c.h2, 0, m2), &self.h_dot)?;
-        stream.copy_device(&mut part_mut(&mut c.b2, 0, bq), &self.b_dot)?;
+        stream.copy_device(&mut part_mut(&mut c.h2, 0, m2), &self.i.h_dot)?;
+        stream.copy_device(&mut part_mut(&mut c.b2, 0, bq), &self.i.b_dot)?;
         {
             let (mut u, mut curve) = split_at_mut(&mut c.c2, n_det);
-            stream.copy_device(&mut u, &self.c_dot)?;
+            stream.copy_device(&mut u, &self.i.c_dot)?;
             permute(gpu, -alpha, (&vector, &whole_c), 1.0, (&mut u, &whole_c))?;
             stream.zero(&mut curve)?;
             permute(
@@ -136,42 +116,29 @@ impl Line<'_> {
     /// walk's bars Ē and the line's Ė kept as they are handed over. It
     /// returns the walk's energies and the second order's along the line.
     #[track_caller]
-    fn first_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
+    fn first_tangents<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, W: LineWalks<H>>(
         &self,
         c: &mut Carved<'_>,
         e: &mut Ends<'_, '_, H>,
         hosts: &mut Hosts,
-        walk: impl FnOnce(
-            &Built<'_>,
-            &mut EnergyBars<'_>,
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<ClassEnergies>,
-        mut hvp: impl FnMut(
-            &Built<'_>,
-            &Built<'_>,
-            Option<Part<'_, f64>>,
-            &mut EnergyBars<'_>,
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<R>,
-    ) -> Result<(ClassEnergies, R)> {
-        let (gpu, s, who) = (self.gpu, self.s, self.who);
+        walks: &mut W,
+    ) -> Result<(ClassEnergies, W::Report)> {
+        let (gpu, s, who) = (self.i.gpu, self.s, self.i.who);
         let Extents { m2, bq, n_det, .. } = self.x;
         let u = part(&c.c2, 0, n_det);
         let (e0, e1) = (&mut c.e0, &mut c.e1);
         let mut next = 0;
         let mut along = None;
+        // Both walks are handed over at once, and run in turn.
+        let walks = RefCell::new(walks);
         let (energies, _) = {
             let [h0, h1, _] = hosts;
             adjoint_tangent(
                 gpu,
-                self.f,
-                (self.h_mo, self.b_mo),
-                self.strings,
-                &self.vector,
+                self.i.f,
+                (self.i.h_mo, self.i.b_mo),
+                self.i.strings,
+                &self.i.vector,
                 (
                     part(&c.h2, 0, 2 * m2),
                     part(&c.b2, 0, 2 * bq),
@@ -180,24 +147,39 @@ impl Line<'_> {
                 (
                     |x: &Built<'_>,
                      bars: &mut EnergyBars<'_>,
-                     lambda,
+                     (lambda, frozen): (&mut PartMut<'_, f64>, usize),
                      host: &mut Option<H>,
                      scratch: &mut PartMut<'_, f64>| {
-                        let energies = walk(x, bars, lambda, host, scratch)?;
-                        keep(gpu, s, bars, e0, h0)?;
+                        let mut room = Room {
+                            bars,
+                            lambda,
+                            frozen,
+                            host,
+                            scratch,
+                        };
+                        let energies = walks.borrow_mut().walk_back(x, &mut room)?;
+                        keep(gpu, s, room.bars, e0, &mut h0.0, &mut h0.1)?;
                         Ok(energies)
                     },
                     |x: &Built<'_>,
                      dot: &Built<'_>,
                      bars: &mut EnergyBars<'_>,
-                     lambda,
+                     (lambda, frozen): (&mut PartMut<'_, f64>, usize),
                      host: &mut Option<H>,
                      scratch: &mut PartMut<'_, f64>| {
                         let first = next == 0;
                         next += 1;
-                        let got = hvp(x, dot, first.then_some(u), bars, lambda, host, scratch)?;
+                        let mut room = Room {
+                            bars,
+                            lambda,
+                            frozen,
+                            host,
+                            scratch,
+                        };
+                        let mut walks = walks.borrow_mut();
+                        let got = walks.second_order(x, dot, first.then_some(u), &mut room)?;
                         if first {
-                            keep(gpu, s, bars, e1, h1)?;
+                            keep(gpu, s, room.bars, e1, &mut h1.0, &mut h1.1)?;
                             along = Some(got);
                         }
                         Ok(())
@@ -222,13 +204,13 @@ impl Line<'_> {
         c: &mut Carved<'_>,
         e: &mut Ends<'_, '_, H>,
     ) -> Result<f64> {
-        let (gpu, f, vector, z) = (self.gpu, self.f, self.vector, self.z);
+        let (gpu, f, vector, z) = (self.i.gpu, self.i.f, self.i.vector, self.i.z);
         let Extents { bq, n_det, .. } = self.x;
         let phi = zc::adjoint(
             gpu,
             f,
-            (self.h_mo, self.b_mo),
-            (&mut *e.sigma, self.strings),
+            (self.i.h_mo, self.i.b_mo),
+            (&mut *e.sigma, self.i.strings),
             (&[1.0], vector),
             z,
             (&mut c.h_bar, &mut c.lambda, &mut c.y, &mut c.w_act),
@@ -238,8 +220,8 @@ impl Line<'_> {
         phi_tangent(
             gpu,
             f,
-            (self.h_mo, self.b_mo),
-            (&mut *e.sigma, self.strings),
+            (self.i.h_mo, self.i.b_mo),
+            (&mut *e.sigma, self.i.strings),
             vector,
             z,
             (part(&c.b2, 0, 2 * bq), part(&c.c2, 0, 2 * n_det)),
@@ -254,23 +236,16 @@ impl Line<'_> {
     /// along the builders' first and second tangents, its blocks' onto Λ̈
     /// symmetrized.
     #[track_caller]
-    fn second_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    fn second_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, W: LineWalks<H>>(
         &self,
         c: &mut Carved<'_>,
         e: &mut Ends<'_, '_, H>,
         o: &mut Out<'_>,
         hosts: &mut Hosts,
-        mut second: impl FnMut(
-            At<'_, '_>,
-            (At<'_, '_>, At<'_, '_>),
-            &mut EnergyBars<'_>,
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Status,
+        walks: &mut W,
     ) -> Status {
-        let (gpu, f, s, vector) = (self.gpu, self.f, self.s, self.vector);
-        let (h_mo, b_mo, strings) = (self.h_mo, self.b_mo, self.strings);
+        let (gpu, f, s, vector) = (self.i.gpu, self.i.f, self.s, self.i.vector);
+        let (h_mo, b_mo, strings) = (self.i.h_mo, self.i.b_mo, self.i.strings);
         let Extents {
             m,
             q,
@@ -332,13 +307,18 @@ impl Line<'_> {
                 e_core: core,
                 e_virt: virt,
             };
-            second(
+            let mut room = Room {
+                bars: &mut bars2,
+                lambda: &mut o.lambda_out,
+                frozen: f.frozen,
+                host: &mut *e.host,
+                scratch: &mut e.work_d,
+            };
+            walks.bars_second(
                 (&blocks, &inputs),
-                ((&dot_blocks, &dot_inputs), (&ddot_blocks, &ddot_inputs)),
-                &mut bars2,
-                (&mut o.lambda_out, f.frozen),
-                &mut *e.host,
-                &mut e.work_d,
+                (&dot_blocks, &dot_inputs),
+                (&ddot_blocks, &ddot_inputs),
+                &mut room,
             )?;
         }
         symmetrize(gpu, &mut o.lambda_out, (m, q), &mut e.work_d, f.tile_bytes)
@@ -356,7 +336,7 @@ impl Line<'_> {
         hosts: &Hosts,
         uu: f64,
     ) -> Status {
-        let stream = self.gpu.stream();
+        let stream = self.i.gpu.stream();
         stream.zero(&mut o.h_out)?;
         stream.zero(&mut o.y_out)?;
         if let Some(t) = self.step(e, uu)? {
@@ -385,7 +365,7 @@ impl Line<'_> {
         e: &mut Ends<'_, '_, H>,
         uu: f64,
     ) -> Result<Option<f64>> {
-        let gpu = self.gpu;
+        let gpu = self.i.gpu;
         let mut ratio = |d: &Part<'_, f64>, x: &Part<'_, f64>, n: i32| -> Result<f64> {
             let dd = e.inner(gpu, d, d, n)?;
             Ok(match dd {
@@ -393,8 +373,8 @@ impl Line<'_> {
                 _ => (dd / e.inner(gpu, x, x, n)?).sqrt(),
             })
         };
-        let r = ratio(&self.h_dot, &self.h_mo, self.x.mi)?
-            .max(ratio(&self.b_dot, &self.b_mo, self.x.bqi)?)
+        let r = ratio(&self.i.h_dot, &self.i.h_mo, self.x.mi)?
+            .max(ratio(&self.i.b_dot, &self.i.b_mo, self.x.bqi)?)
             .max(uu.sqrt());
         Ok((r > 0.0).then(|| (1.0 / (8.0 * r)).log2().round().exp2()))
     }
@@ -412,8 +392,8 @@ impl Line<'_> {
         at: f64,
         weight: f64,
     ) -> Status {
-        let (gpu, f, s, vector) = (self.gpu, self.f, self.s, self.vector);
-        let (h_mo, b_mo, strings) = (self.h_mo, self.b_mo, self.strings);
+        let (gpu, f, s, vector) = (self.i.gpu, self.i.f, self.s, self.i.vector);
+        let (h_mo, b_mo, strings) = (self.i.h_mo, self.i.b_mo, self.i.strings);
         let Extents {
             m2,
             bq,
@@ -428,7 +408,7 @@ impl Line<'_> {
         permute(
             gpu,
             at,
-            (&self.h_dot, &whole_m),
+            (&self.i.h_dot, &whole_m),
             1.0,
             (&mut c.h_s, &whole_m),
         )?;
@@ -436,7 +416,7 @@ impl Line<'_> {
         permute(
             gpu,
             at,
-            (&self.b_dot, &whole_b),
+            (&self.i.b_dot, &whole_b),
             1.0,
             (&mut c.b_s, &whole_b),
         )?;
@@ -491,7 +471,7 @@ impl Line<'_> {
         permute(
             gpu,
             weight,
-            (&self.z, &whole_m),
+            (&self.i.z, &whole_m),
             0.0,
             (&mut c.z_s, &whole_m),
         )?;
@@ -521,7 +501,7 @@ impl Line<'_> {
     /// The curve's raw first tangent along (0, 0, ĉ″), onto ḧ̄, Λ̈ and ỹ″.
     #[track_caller]
     fn curve_tangent(&self, c: &Carved<'_>, o: &mut Out<'_>) -> Status {
-        let gpu = self.gpu;
+        let gpu = self.i.gpu;
         let Extents { m2, bq, n_det, .. } = self.x;
         let (whole_m, whole_b, whole_c) = self.wholes();
         permute(
@@ -551,7 +531,7 @@ impl Line<'_> {
     /// module's "X and A").
     #[track_caller]
     fn source(&self, c: &mut Carved<'_>, o: &mut Out<'_>) -> Status {
-        let gpu = self.gpu;
+        let gpu = self.i.gpu;
         let Extents { m2, bq, .. } = self.x;
         let (whole_m, whole_b, _) = self.wholes();
         permute(
@@ -570,10 +550,10 @@ impl Line<'_> {
         )?;
         source_tangent(
             gpu,
-            self.f,
-            (self.h_mo, self.b_mo),
+            self.i.f,
+            (self.i.h_mo, self.i.b_mo),
             (part(&c.h_p, 0, m2), part(&c.lambda_p, 0, bq)),
-            (self.h_dot, self.b_dot),
+            (self.i.h_dot, self.i.b_dot),
             (part(&o.h_out, 0, m2), part(&o.lambda_out, 0, bq)),
             (&mut o.x_out, &mut o.a_out),
         )
@@ -590,7 +570,7 @@ impl Line<'_> {
         alpha: f64,
         uu: f64,
     ) -> Status {
-        let (gpu, vector) = (self.gpu, self.vector);
+        let (gpu, vector) = (self.i.gpu, self.i.vector);
         let Extents { n_det, ni, .. } = self.x;
         let whole_c = Block::whole(&[n_det]);
         let u = part(&c.c2, 0, n_det);

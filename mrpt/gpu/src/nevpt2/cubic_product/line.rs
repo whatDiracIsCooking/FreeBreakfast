@@ -136,26 +136,28 @@ fn held_len(f: &Functional, n_det: usize) -> usize {
 
 /// The `(device, pinned, host work)` doubles of the line's scratch at `f`'s
 /// shape over the sigma `sigma` lays out: the held head beside the most of
-/// [`adjoint_tangent`]'s at the walks' `walks`, [`builders_tangent`]'s, the
-/// bars' second tangent's `second`, [`sc_adjoint`]'s, [`zc::adjoint`]'s and
+/// [`adjoint_tangent`]'s at the walks' `(walks_device, walks_pinned)`, [`builders_tangent`]'s, the
+/// bars' second tangent's `(second_device, second_pinned)`, [`sc_adjoint`]'s, [`zc::adjoint`]'s and
 /// [`phi_tangent`]'s, which take the rest in turn; the host end the most of
 /// theirs, and the host work [`zc::adjoint`]'s.
 pub(super) fn line_scratch(
     f: &Functional,
     sigma: &SigmaSpans,
-    walks: (usize, usize),
-    second: (usize, usize),
+    walks_device: usize,
+    walks_pinned: usize,
+    second_device: usize,
+    second_pinned: usize,
 ) -> Result<(usize, usize, usize)> {
     let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
-    let at = f.adjoint_tangent_scratch(n_det, walks)?;
+    let at = f.adjoint_tangent_scratch(n_det, (walks_device, walks_pinned))?;
     let tangent = f.tangent_scratch(n_det)?;
     let adjoint = f.adjoint_scratch(n_det)?;
     let zc = zc::adjoint_scratch(f, 1, sigma);
     let phi = phi_tangent_scratch(f, sigma);
-    let device = [at.0, tangent.0, second.0, adjoint.0, zc.0, phi.0]
+    let device = [at.0, tangent.0, second_device, adjoint.0, zc.0, phi.0]
         .into_iter()
         .fold(0, usize::max);
-    let pinned = [at.1, tangent.1, second.1, adjoint.1, zc.1, phi.1]
+    let pinned = [at.1, tangent.1, second_pinned, adjoint.1, zc.1, phi.1]
         .into_iter()
         .fold(0, usize::max);
     Ok((held_len(f, n_det) + device, pinned, zc.2.max(phi.2)))
@@ -175,57 +177,77 @@ pub(super) struct Room<'r, 'b, 'l, 's, H> {
     pub(super) scratch: &'r mut PartMut<'s, f64>,
 }
 
+/// What the line's body reads from its caller: the guard, the functional,
+/// the point, the string sets, the root, z, the line and the product's
+/// name in its errors.
+#[derive(Clone, Copy)]
+pub(super) struct Inputs<'a> {
+    pub(super) gpu: &'a GpuResources,
+    pub(super) f: &'a Functional,
+    pub(super) h_mo: Part<'a, f64>,
+    pub(super) b_mo: Part<'a, f64>,
+    pub(super) strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
+    pub(super) vector: Part<'a, f64>,
+    pub(super) z: Part<'a, f64>,
+    pub(super) h_dot: Part<'a, f64>,
+    pub(super) b_dot: Part<'a, f64>,
+    pub(super) c_dot: Part<'a, f64>,
+    pub(super) who: &'a str,
+}
+
+/// The walks a line's body runs, SC's or PC's, each given what it writes.
+pub(super) trait LineWalks<H> {
+    /// What the second order reports along a direction.
+    type Report;
+
+    /// The class walk backwards at the value `x`; it returns the walk's
+    /// energies.
+    fn walk_back(
+        &mut self,
+        x: &Built<'_>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Result<ClassEnergies>;
+
+    /// The walk's second order at `x` along `dot`, given the line's CI
+    /// part `u` along the line and none along the curve's (0, 0, ĉ″).
+    fn second_order(
+        &mut self,
+        x: &Built<'_>,
+        dot: &Built<'_>,
+        u: Option<Part<'_, f64>>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Result<Self::Report>;
+
+    /// Every class's bars' second tangent at the value `at` along the
+    /// builders' first and second tangents `first` and `second`, onto the
+    /// bars and Λ̈.
+    fn bars_second(
+        &mut self,
+        at: At<'_, '_>,
+        first: At<'_, '_>,
+        second: At<'_, '_>,
+        room: &mut Room<'_, '_, '_, '_, H>,
+    ) -> Status;
+}
+
 /// The second line tangent's one body over the walks `walks` (the module's
-/// "The line on the bars"): the class walk backwards, its second order
-/// (given the line's CI part u along the line, none along the curve's
-/// (0, 0, ĉ″)) and every class's bars' second tangent along the builders'
-/// first and second tangents, onto the bars and Λ̈. It returns the walk's
-/// energies, Φ and the second order's along the line; `who` names the
-/// product in its errors.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the public products', and the walks"
-)]
+/// "The line on the bars"), onto `product`.
+///
+/// It returns the walk's energies, Φ and the second order's report along
+/// the line.
 #[track_caller]
-pub(super) fn line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
-    gpu: &GpuResources,
-    f: &Functional,
-    (h_mo, b_mo): (Part<'_, f64>, Part<'_, f64>),
-    (sigma, strings): (&mut Sigma<'_>, (&DeviceStringSet, &DeviceStringSet)),
-    (vector, z, who): (Part<'_, f64>, Part<'_, f64>, &str),
-    line: (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
+pub(super) fn line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, W: LineWalks<H>>(
+    inputs: Inputs<'_>,
+    sigma: &mut Sigma<'_>,
     product: &mut impl DeviceSliceMut<f64>,
-    (host, work): (&mut Option<H>, &mut [f64]),
+    host: &mut Option<H>,
+    work: &mut [f64],
     scratch: &mut impl DeviceSliceMut<f64>,
-    (walk, hvp, second): (
-        impl FnOnce(
-            &Built<'_>,
-            &mut EnergyBars<'_>,
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<ClassEnergies>,
-        impl FnMut(
-            &Built<'_>,
-            &Built<'_>,
-            Option<Part<'_, f64>>,
-            &mut EnergyBars<'_>,
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Result<R>,
-        impl FnMut(
-            At<'_, '_>,
-            (At<'_, '_>, At<'_, '_>),
-            &mut EnergyBars<'_>,
-            (&mut PartMut<'_, f64>, usize),
-            &mut Option<H>,
-            &mut PartMut<'_, f64>,
-        ) -> Status,
-    ),
-) -> Result<(ClassEnergies, f64, R)> {
+    walks: &mut W,
+) -> Result<(ClassEnergies, f64, W::Report)> {
+    let (f, who) = (inputs.f, inputs.who);
     let s = Shape::of(f);
-    let n_det = vector.len();
+    let n_det = inputs.vector.len();
     let held = held_len(f, n_det);
     if scratch.len() < held {
         return Err(Error::config(format!(
@@ -297,23 +319,12 @@ pub(super) fn line_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>, R>(
         dot,
         work_d,
     };
-    let (h_dot, b_dot, c_dot) = line;
     let line = Line {
-        gpu,
-        f,
+        i: inputs,
         s: &s,
         x,
-        h_mo,
-        b_mo,
-        strings,
-        vector,
-        z,
-        h_dot,
-        b_dot,
-        c_dot,
-        who,
     };
-    line.run(&mut carved, &mut ends, product, walk, hvp, second)
+    line.run(&mut carved, &mut ends, product, walks)
 }
 
 /// The line's extents: the orbitals, the auxiliaries and the active
@@ -421,7 +432,7 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Ends<'_, '_, H> {
         v: &Part<'_, f64>,
         n: i32,
     ) -> Result<f64> {
-        inner_product(gpu, (x, v, n), &mut self.dot, self.host)
+        inner_product(gpu, x, v, n, &mut self.dot, self.host)
     }
 }
 
@@ -438,29 +449,20 @@ pub(super) struct Out<'o> {
 /// and Ë's.
 type Hosts = [(Vec<f64>, Vec<f64>); 3];
 
-/// What the line's stages read: the guard, the functional, its shape and
-/// extents, the point, the string sets, the root, z, the line and the
-/// product's name in its errors.
+/// What the line's stages read: the caller's inputs, the functional's
+/// shape and the extents.
 struct Line<'a> {
-    gpu: &'a GpuResources,
-    f: &'a Functional,
+    i: Inputs<'a>,
     s: &'a Shape,
     x: Extents,
-    h_mo: Part<'a, f64>,
-    b_mo: Part<'a, f64>,
-    strings: (&'a DeviceStringSet<'a>, &'a DeviceStringSet<'a>),
-    vector: Part<'a, f64>,
-    z: Part<'a, f64>,
-    h_dot: Part<'a, f64>,
-    b_dot: Part<'a, f64>,
-    c_dot: Part<'a, f64>,
-    who: &'a str,
 }
 
 /// ⟨x, v⟩ over `n` doubles, through `dot` and the host end.
 pub(super) fn inner_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     gpu: &GpuResources,
-    (x, v, n): (&Part<'_, f64>, &Part<'_, f64>, i32),
+    x: &Part<'_, f64>,
+    v: &Part<'_, f64>,
+    n: i32,
     dot: &mut PartMut<'_, f64>,
     host: &mut Option<H>,
 ) -> Result<f64> {
@@ -470,13 +472,14 @@ pub(super) fn inner_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 }
 
 /// The walk's bars `bars` into one set `to` laid out by [`runs`], the
-/// orbital energies' into `host`.
+/// orbital energies' into `core` and `virt`.
 fn keep(
     gpu: &GpuResources,
     s: &Shape,
     bars: &EnergyBars<'_>,
     to: &mut PartMut<'_, f64>,
-    host: &mut (Vec<f64>, Vec<f64>),
+    core: &mut [f64],
+    virt: &mut [f64],
 ) -> Status {
     let from = [
         &bars.h1e,
@@ -495,8 +498,8 @@ fn keep(
             gpu.stream().copy_device(&mut part_mut(to, at, len), from)?;
         }
     }
-    host.0.copy_from_slice(bars.e_core);
-    host.1.copy_from_slice(bars.e_virt);
+    core.copy_from_slice(bars.e_core);
+    virt.copy_from_slice(bars.e_virt);
     Ok(())
 }
 

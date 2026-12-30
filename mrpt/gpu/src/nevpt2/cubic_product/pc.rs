@@ -21,7 +21,6 @@
 //! as the Hessian's product reports a direction, each class's Schur lift
 //! along the line's CI part u, and PC has no empty perturbers.
 
-use std::cell::RefCell;
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
@@ -34,7 +33,7 @@ use fb_core_gpu::device::{
     split_at_mut,
 };
 
-use super::line::{At, Room, line_product, line_scratch};
+use super::line::{At, Inputs, LineWalks, Room, line_product, line_scratch};
 #[cfg(doc)]
 use super::sc::sc_cubic_product_scratch;
 use crate::class::{Batch, Class};
@@ -49,7 +48,6 @@ use crate::nevpt2::pc_adjoint::{
 use crate::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at};
 use crate::nevpt2::pc_lift::{Lift, kept_refusal};
 use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
-use crate::nevpt2::sc_adjoint::EnergyBars;
 use crate::nevpt2::sc_second::{class_energy_second, second_scratch};
 use crate::nevpt2::{pc, pc_adjoint, pc_second, sc_hvp};
 
@@ -112,7 +110,7 @@ pub fn pc_cubic_product_scratch(
     let n_det = sigma.dim(fb_ci::sigma::Layout::Full);
     let walks = pc_walks(&f.counts, n_det, batch, lwork)?;
     let second = second_scratch(Class::Sijrs, &f.counts, batch)?;
-    let (device, pinned, work) = line_scratch(f, sigma, walks, second)?;
+    let (device, pinned, work) = line_scratch(f, sigma, walks.0, walks.1, second.0, second.1)?;
     Ok((store_len(&f.counts, 1) + device, pinned, work))
 }
 
@@ -217,7 +215,7 @@ where
     let (store, mut rest) = split_at_mut(scratch, held);
     #[expect(clippy::disallowed_methods, reason = "eight classes' base walks")]
     let bases = Vec::with_capacity(Class::ALL.len());
-    let walks = RefCell::new(PcLineWalks {
+    let mut walks = PcLineWalks {
         gpu,
         counts,
         strings,
@@ -229,66 +227,23 @@ where
         energies: None,
         info: part_mut(info, 0, 1),
         host_info,
-    });
-    let (_, phi, lifts) = line_product(
+    };
+    let (h_dot, b_dot, c_dot) = line;
+    let inputs = Inputs {
         gpu,
         f,
-        (h_mo, b_mo),
-        (sigma, strings),
-        (vector, z, PC_WHO),
-        line,
-        product,
-        (host, work),
-        &mut rest,
-        (
-            |x: &Built<'_>,
-             bars: &mut EnergyBars<'_>,
-             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                let mut room = Room {
-                    bars,
-                    lambda,
-                    frozen,
-                    host,
-                    scratch,
-                };
-                walks.borrow_mut().walk_back(x, &mut room)
-            },
-            |x: &Built<'_>,
-             dot: &Built<'_>,
-             u: Option<Part<'_, f64>>,
-             bars: &mut EnergyBars<'_>,
-             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                let mut room = Room {
-                    bars,
-                    lambda,
-                    frozen,
-                    host,
-                    scratch,
-                };
-                walks.borrow_mut().second_order(x, dot, u, &mut room)
-            },
-            |at: At<'_, '_>,
-             (first, second): (At<'_, '_>, At<'_, '_>),
-             bars: &mut EnergyBars<'_>,
-             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                let mut room = Room {
-                    bars,
-                    lambda,
-                    frozen,
-                    host,
-                    scratch,
-                };
-                walks.borrow_mut().bars_second(at, first, second, &mut room)
-            },
-        ),
-    )?;
-    match (walks.into_inner().energies, lifts) {
+        h_mo,
+        b_mo,
+        strings,
+        vector,
+        z,
+        h_dot,
+        b_dot,
+        c_dot,
+        who: PC_WHO,
+    };
+    let (_, phi, lifts) = line_product(inputs, sigma, product, host, work, &mut rest, &mut walks)?;
+    match (walks.energies, lifts) {
         (Some(energies), Some(lifts)) => Ok(PcCubicProduct {
             energies,
             phi,
@@ -315,14 +270,20 @@ struct PcLineWalks<'r, 's, I> {
     host_info: &'s mut Option<I>,
 }
 
-impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcLineWalks<'_, '_, I> {
+impl<H, I> LineWalks<H> for PcLineWalks<'_, '_, I>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    type Report = Option<[Lift; 8]>;
+
     /// Every class's walk backwards at the value `x`, a class with a solve
     /// walked with its report on the pool and its matrices in the store,
     /// Sijrs's SC's.
     ///
     /// A class kept too thin is refused right after its own walk.
     #[track_caller]
-    fn walk_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    fn walk_back(
         &mut self,
         x: &Built<'_>,
         room: &mut Room<'_, '_, '_, '_, H>,
@@ -393,7 +354,7 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcLineWalks<'_, '_, I> {
     /// matrices, Sijrs's SC's, then, given the line's CI part `u`, each
     /// class's Schur lift along it.
     #[track_caller]
-    fn second_order<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    fn second_order(
         &mut self,
         x: &Built<'_>,
         dot: &Built<'_>,
@@ -456,7 +417,7 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcLineWalks<'_, '_, I> {
     /// builders' first and second tangents `first` and `second`, at its
     /// base walk and its matrices, Sijrs's SC's.
     #[track_caller]
-    fn bars_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    fn bars_second(
         &mut self,
         at: At<'_, '_>,
         first: At<'_, '_>,
