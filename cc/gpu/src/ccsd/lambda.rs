@@ -33,7 +33,9 @@ pub use cut::{
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::chunk_ranges;
 use fb_core::{eq, le, lt};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, Part, part, part_mut,
+};
 use fb_recipes::einsum::{Block, permute};
 pub use turn::{Context, Converged, Options, iterate};
 
@@ -189,6 +191,68 @@ pub(crate) struct Partners<'a> {
     pub(crate) vv_x: &'a [f64],
 }
 
+/// What a run of the phase reads on its GPU, each tensor whole, and the
+/// host slab of `B̃_vv`, in the layouts
+/// [`run_share`](LambdaPhase::run_share) states.
+pub(crate) struct Operands<'a> {
+    /// `t2`.
+    pub(crate) t2: Part<'a, f64>,
+    /// `u = 2 t2 − t2ᵀ`.
+    pub(crate) u: Part<'a, f64>,
+    /// `λ1`.
+    pub(crate) l1: Part<'a, f64>,
+    /// `λ2`.
+    pub(crate) l2: Part<'a, f64>,
+    /// The undressed `(ia|jb)`.
+    pub(crate) g: Part<'a, f64>,
+    /// `B̃_oo`.
+    pub(crate) oo: Part<'a, f64>,
+    /// `B_ov`.
+    pub(crate) ov: Part<'a, f64>,
+    /// `B̃_vo`.
+    pub(crate) vo: Part<'a, f64>,
+    /// `F̃_ov`.
+    pub(crate) f_ov: Part<'a, f64>,
+    /// `F′_oo`.
+    pub(crate) fp_oo: Part<'a, f64>,
+    /// `F′_vv`.
+    pub(crate) fp_vv: Part<'a, f64>,
+    /// The host slab of `B̃_vv`.
+    pub(crate) vv: &'a [f64],
+}
+
+/// One GPU's share of the phase's tasks, and where it is enqueued.
+pub(crate) struct Share<'a> {
+    /// The GPU's index among those the phase is dealt over.
+    pub(crate) k: usize,
+    /// How many GPUs the phase is dealt over.
+    pub(crate) n_gpus: usize,
+    /// The GPU the share is enqueued on.
+    pub(crate) gpu: &'a GpuResources,
+    /// The stream the staging's copies run on.
+    pub(crate) ring: &'a ForkStream,
+}
+
+/// The phase's dimensions.
+#[derive(Clone, Copy)]
+pub(crate) struct Dims {
+    /// The auxiliary functions.
+    pub(crate) n_aux: usize,
+    /// The active occupied orbitals.
+    pub(crate) n_act: usize,
+    /// The virtuals.
+    pub(crate) n_vir: usize,
+}
+
+/// A block of orbitals, occupied or virtual.
+#[derive(Clone, Copy)]
+struct Span {
+    /// Its first orbital.
+    first: usize,
+    /// How many orbitals it holds.
+    count: usize,
+}
+
 /// What a run of the phase forms: its rows, their tangent in their
 /// integrals at their first-order partners, or their tangent in t2 at
 /// fixed integrals and λ.
@@ -228,7 +292,12 @@ impl LambdaPhase {
         width: usize,
         vir_width: usize,
     ) -> usize {
-        Self::sized((n_aux, n_act, n_vir), width, vir_width, false)
+        let dims = Dims {
+            n_aux,
+            n_act,
+            n_vir,
+        };
+        Self::sized(dims, width, vir_width, false)
     }
 
     /// [`bytes`](LambdaPhase::bytes) of the phase
@@ -245,21 +314,21 @@ impl LambdaPhase {
         width: usize,
         vir_width: usize,
     ) -> usize {
-        Self::sized((n_aux, n_act, n_vir), width, vir_width, true)
+        let dims = Dims {
+            n_aux,
+            n_act,
+            n_vir,
+        };
+        Self::sized(dims, width, vir_width, true)
     }
 
     /// The scratch bytes of the phase at these widths, for the tangent's
     /// cut or the plain one's.
-    fn sized(
-        (n_aux, n_act, n_vir): (usize, usize, usize),
-        width: usize,
-        vir_width: usize,
-        tangent: bool,
-    ) -> usize {
+    fn sized(dims: Dims, width: usize, vir_width: usize, tangent: bool) -> usize {
         Self {
-            n_aux,
-            n_act,
-            n_vir,
+            n_aux: dims.n_aux,
+            n_act: dims.n_act,
+            n_vir: dims.n_vir,
             width,
             vir_width,
             homogeneous: false,
@@ -287,7 +356,12 @@ impl LambdaPhase {
         "an aux function, an active occupied orbital and a virtual"
     )]
     pub fn new(n_aux: usize, n_act: usize, n_vir: usize, device_bytes: usize) -> Result<Self> {
-        Self::cut((n_aux, n_act, n_vir), device_bytes, false)
+        let dims = Dims {
+            n_aux,
+            n_act,
+            n_vir,
+        };
+        Self::cut(dims, device_bytes, false)
     }
 
     /// The phase for g2's tangent in its integrals
@@ -317,17 +391,22 @@ impl LambdaPhase {
         "an aux function, an active occupied orbital and a virtual"
     )]
     pub fn tangent(n_aux: usize, n_act: usize, n_vir: usize, device_bytes: usize) -> Result<Self> {
-        Self::cut((n_aux, n_act, n_vir), device_bytes, true)
+        let dims = Dims {
+            n_aux,
+            n_act,
+            n_vir,
+        };
+        Self::cut(dims, device_bytes, true)
     }
 
     /// [`new`](LambdaPhase::new)'s and [`tangent`](LambdaPhase::tangent)'s
     /// cut.
-    fn cut(
-        (n_aux, n_act, n_vir): (usize, usize, usize),
-        device_bytes: usize,
-        tangent: bool,
-    ) -> Result<Self> {
-        let dims = (n_aux, n_act, n_vir);
+    fn cut(dims: Dims, device_bytes: usize, tangent: bool) -> Result<Self> {
+        let Dims {
+            n_aux,
+            n_act,
+            n_vir,
+        } = dims;
         let resident = Self::resident_len(n_act, n_vir).saturating_mul(size_of::<f64>());
         let fits =
             |w, nv| resident.saturating_add(Self::sized(dims, w, nv, tangent)) <= device_bytes;
@@ -408,9 +487,13 @@ impl LambdaPhase {
         self.tangent
     }
 
-    /// `(n_aux, n_act, n_vir)`.
-    pub(crate) fn dims(&self) -> (usize, usize, usize) {
-        (self.n_aux, self.n_act, self.n_vir)
+    /// The phase's dimensions.
+    pub(crate) fn dims(&self) -> Dims {
+        Dims {
+            n_aux: self.n_aux,
+            n_act: self.n_act,
+            n_vir: self.n_vir,
+        }
     }
 
     /// `n_act² n_vir²`, the doubles' amplitudes.
@@ -433,8 +516,15 @@ impl LambdaPhase {
             self.vir_width,
         );
         let product = |xs: &[usize]| xs.iter().fold(1usize, |n, &x| n.saturating_mul(x));
-        let specs: Vec<Spec> = (self.setup_specs((0, nv)).into_iter())
-            .chain(self.task_specs((0, w), (0, nv)))
+        let (block_k, block_a) = (
+            Span { first: 0, count: w },
+            Span {
+                first: 0,
+                count: nv,
+            },
+        );
+        let specs: Vec<Spec> = (self.setup_specs(block_a).into_iter())
+            .chain(self.task_specs(block_k, block_a))
             .collect();
         let first = usize::from(self.tangent);
         [
@@ -488,17 +578,21 @@ impl LambdaPhase {
     }
 
     /// The tasks, K ascending, each with its index in that order, the one
-    /// a deal goes by, and its block's first orbital and width: one walk
+    /// a deal goes by, and its block of occupied orbitals: one walk
     /// for [`run_share`](LambdaPhase::run_share) and
     /// [`gather`](LambdaPhase::gather).
-    fn tasks(&self) -> impl Iterator<Item = (usize, (usize, usize))> {
+    fn tasks(&self) -> impl Iterator<Item = (usize, Span)> {
         chunk_ranges(0..self.n_act, self.width)
-            .map(|block| (block.start, block.len()))
+            .map(|block| Span {
+                first: block.start,
+                count: block.len(),
+            })
             .enumerate()
     }
 
-    /// The virtual block A `(a0, na)` of `B̃_vv` as the scratch holds it.
-    fn vv_block(&self, (a0, na): (usize, usize)) -> Block {
+    /// The virtual block A of `B̃_vv` as the scratch holds it.
+    fn vv_block(&self, block_a: Span) -> Block {
+        let (a0, na) = (block_a.first, block_a.count);
         let (q, v) = (self.n_aux, self.n_vir);
         if self.resident() {
             Block::of(&[v, v, q], &[a0, 0, 0], &[na, v, q])
@@ -509,8 +603,9 @@ impl LambdaPhase {
 
     /// The adjoints' contractions, formed once a share, in the order
     /// [`run_share`](LambdaPhase::run_share) runs them; the last, `Z̄`'s,
-    /// over the virtual block A `(a0, na)` of `B̃_vv`.
-    fn setup_specs(&self, (a0, na): (usize, usize)) -> [Spec; 8] {
+    /// over the virtual block A of `B̃_vv`.
+    fn setup_specs(&self, block_a: Span) -> [Spec; 8] {
+        let (a0, na) = (block_a.first, block_a.count);
         let (q, o, v) = (self.n_aux, self.n_act, self.n_vir);
         let whole = Block::whole;
         let t4 = whole(&[o, o, v, v]);
@@ -536,16 +631,18 @@ impl LambdaPhase {
             (
                 "ia,adQ->idQ",
                 Block::of(&[o, v], &[0, a0], &[o, na]),
-                self.vv_block((a0, na)),
+                self.vv_block(block_a),
                 whole(&[o, v, q]),
             ),
         ]
     }
 
-    /// The contractions of the task over block K `(k0, nk)`, the first over
-    /// the virtual block A `(a0, na)` of `B̃_vv`, in the order
+    /// The contractions of the task over block K, the first over the
+    /// virtual block A of `B̃_vv`, in the order
     /// [`run_share`](LambdaPhase::run_share) runs them.
-    fn task_specs(&self, (k0, nk): (usize, usize), (a0, na): (usize, usize)) -> [Spec; 22] {
+    fn task_specs(&self, block_k: Span, block_a: Span) -> [Spec; 22] {
+        let (k0, nk) = (block_k.first, block_k.count);
+        let (a0, na) = (block_a.first, block_a.count);
         let (q, o, v) = (self.n_aux, self.n_act, self.n_vir);
         let t4 = [o, o, v, v];
         let whole = Block::whole;
@@ -564,7 +661,7 @@ impl LambdaPhase {
             (
                 "ikQ,acQ->kiac",
                 oo_k,
-                self.vv_block((a0, na)),
+                self.vv_block(block_a),
                 Block::of(&[nk, o, v, v], &[0, 0, a0, 0], &[nk, o, na, v]),
             ),
             // X: t2, (kd|lc) rows K.
@@ -681,7 +778,8 @@ impl LambdaPhase {
     )]
     pub fn gather<S: AsRef<[f64]>>(&self, shares: &[S], out: &mut [f64]) {
         let row = self.n_act * self.n_vir * self.n_vir;
-        for (p, (k0, nk)) in self.tasks() {
+        for (p, block_k) in self.tasks() {
+            let (k0, nk) = (block_k.first, block_k.count);
             let from = shares[p % shares.len()].as_ref();
             let (at, len) = (row * k0, row * nk);
             out[at..at + len].copy_from_slice(&from[at..at + len]);
@@ -711,7 +809,8 @@ impl LambdaPhase {
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
         let row = self.n_act * self.n_vir * self.n_vir;
-        for (p, (k0, nk)) in self.tasks() {
+        for (p, block_k) in self.tasks() {
+            let (k0, nk) = (block_k.first, block_k.count);
             if p % n == 0 {
                 continue;
             }

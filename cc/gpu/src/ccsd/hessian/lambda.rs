@@ -47,7 +47,7 @@ use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, part};
 use fb_recipes::einsum::{Block, permute};
 
-use crate::ccsd::lambda::{Along, LambdaPhase, Partners};
+use crate::ccsd::lambda::{Along, LambdaPhase, Operands, Partners, Share};
 
 /// Enqueues one GPU's share of g2's tangent on `gpu`'s stream.
 ///
@@ -94,13 +94,13 @@ use crate::ccsd::lambda::{Along, LambdaPhase, Partners};
 #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
 #[debug_requires(
     vv.iter().all(|s| {
-        let (q, _, v) = phase.dims();
-        s.len() == v * v * q
+        let dims = phase.dims();
+        s.len() == dims.n_vir * dims.n_vir * dims.n_aux
     }),
     "both virtual slabs are n_vir × n_vir × n_aux"
 )]
 #[debug_requires(
-    eq!(first_order.0.len(), phase.out_len() - phase.dims().1 * phase.dims().2)
+    eq!(first_order.0.len(), phase.out_len() - phase.dims().n_act * phase.dims().n_vir)
         && eq!(first_order.1.len(), integrals.0.len())
         && eq!(first_order.2.len(), integrals.1.len())
         && eq!(first_order.3.len(), integrals.2.len()),
@@ -114,7 +114,7 @@ use crate::ccsd::lambda::{Along, LambdaPhase, Partners};
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the phase's operands and buffers"
+    reason = "its callers are outside this file group"
 )]
 pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     phase: &LambdaPhase,
@@ -152,18 +152,28 @@ pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         vo_x: part(vo_x, 0, vo_x.len()),
         vv_x: vv[1],
     };
-    phase.run(
-        (share, gpu, ring),
-        staging,
-        vv[0],
-        amplitudes,
-        lambda,
-        (g_x, oo, ov, vo),
-        fock_x,
-        Along::Integrals(partners),
-        scratch,
-        out,
-    )
+    let share = Share {
+        k: share.0,
+        n_gpus: share.1,
+        gpu,
+        ring,
+    };
+    let operands = Operands {
+        t2: part(amplitudes.0, 0, amplitudes.0.len()),
+        u: part(amplitudes.1, 0, amplitudes.1.len()),
+        l1: part(lambda.0, 0, lambda.0.len()),
+        l2: part(lambda.1, 0, lambda.1.len()),
+        g: part(g_x, 0, g_x.len()),
+        oo: part(oo, 0, oo.len()),
+        ov: part(ov, 0, ov.len()),
+        vo: part(vo, 0, vo.len()),
+        f_ov: part(fock_x.0, 0, fock_x.0.len()),
+        fp_oo: part(fock_x.1, 0, fock_x.1.len()),
+        fp_vv: part(fock_x.2, 0, fock_x.2.len()),
+        vv: vv[0],
+    };
+    let along = Along::Integrals(partners);
+    phase.run(&share, staging, &operands, along, scratch, out)
 }
 
 /// Enqueues one GPU's share of g2's tangent in t2 at fixed integrals, t1 and
@@ -199,7 +209,7 @@ pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     eq!(amplitudes_x.0.len(), g.len())
         && eq!(amplitudes_x.1.len(), g.len())
         && eq!(lambda.1.len(), g.len())
-        && eq!(g.len(), phase.out_len() - phase.dims().1 * phase.dims().2),
+        && eq!(g.len(), phase.out_len() - phase.dims().n_act * phase.dims().n_vir),
     "t2ˣ, uˣ, λ2 and (ia|jb) are n_act² n_vir²"
 )]
 #[debug_requires(
@@ -210,7 +220,7 @@ pub fn run_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the phase's operands and buffers"
+    reason = "its callers are outside this file group"
 )]
 pub fn run_t2_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     phase: &LambdaPhase,
@@ -227,18 +237,27 @@ pub fn run_t2_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
 ) -> Result<H> {
     // Along t2 neither the blocks, F̃_ov nor the slab is read.
     let whole = part(g, 0, g.len());
-    phase.run(
-        (share, gpu, ring),
-        staging,
-        &[],
-        amplitudes_x,
-        lambda,
-        (g, &whole, &whole, &whole),
-        (&whole, phi_x.0, phi_x.1),
-        Along::Amplitudes,
-        scratch,
-        out,
-    )
+    let share = Share {
+        k: share.0,
+        n_gpus: share.1,
+        gpu,
+        ring,
+    };
+    let operands = Operands {
+        t2: part(amplitudes_x.0, 0, amplitudes_x.0.len()),
+        u: part(amplitudes_x.1, 0, amplitudes_x.1.len()),
+        l1: part(lambda.0, 0, lambda.0.len()),
+        l2: part(lambda.1, 0, lambda.1.len()),
+        g: whole,
+        oo: whole,
+        ov: whole,
+        vo: whole,
+        f_ov: whole,
+        fp_oo: part(phi_x.0, 0, phi_x.0.len()),
+        fp_vv: part(phi_x.1, 0, phi_x.1.len()),
+        vv: &[],
+    };
+    phase.run(&share, staging, &operands, Along::Amplitudes, scratch, out)
 }
 
 /// Enqueues one GPU's share of ζˣ's g2 rows on `gpu`'s stream, g2's tangent
@@ -267,8 +286,8 @@ pub fn run_t2_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
 #[debug_requires(lt!(share.0, share.1), "the share is GPU k of n, k under n")]
 #[debug_requires(
     vv.iter().all(|s| {
-        let (q, _, v) = phase.dims();
-        s.len() == v * v * q
+        let dims = phase.dims();
+        s.len() == dims.n_vir * dims.n_vir * dims.n_aux
     }),
     "both virtual slabs are n_vir × n_vir × n_aux"
 )]
@@ -277,7 +296,7 @@ pub fn run_t2_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
         && eq!(first_order.1.len(), integrals.1.len())
         && eq!(first_order.2.len(), integrals.2.len())
         && eq!(first_order.3.len(), integrals.3.len())
-        && eq!(integrals.0.len(), phase.out_len() - phase.dims().1 * phase.dims().2),
+        && eq!(integrals.0.len(), phase.out_len() - phase.dims().n_act * phase.dims().n_vir),
     "(ia|jb) and (ia|jb)ˣ are n_act² n_vir², each first-order block its block's shape"
 )]
 #[debug_requires(
@@ -293,7 +312,7 @@ pub fn run_t2_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the phase's operands and buffers"
+    reason = "its callers are outside this file group"
 )]
 pub fn run_zeta_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     phase: &LambdaPhase,
@@ -346,19 +365,28 @@ pub fn run_zeta_share<H: HostSlice<f64> + DerefMut<Target = [f64]>>(
     // The tangent phase's scratch holds the plain walk's parts, so the
     // t2 half runs on it, reading neither the blocks, F̃_ov nor a slab.
     let whole = part(g, 0, g.len());
-    let staging = phase.run(
-        (share, gpu, ring),
-        staging,
-        &[],
-        amplitudes_x,
-        lambda,
-        (g, &whole, &whole, &whole),
-        (&whole, phi_x.0, phi_x.1),
-        Along::Amplitudes,
-        scratch,
-        rows,
-    )?;
-    let (_, o, v) = phase.dims();
+    let dealt = Share {
+        k: share.0,
+        n_gpus: share.1,
+        gpu,
+        ring,
+    };
+    let operands = Operands {
+        t2: part(amplitudes_x.0, 0, amplitudes_x.0.len()),
+        u: part(amplitudes_x.1, 0, amplitudes_x.1.len()),
+        l1: part(lambda.0, 0, lambda.0.len()),
+        l2: part(lambda.1, 0, lambda.1.len()),
+        g: whole,
+        oo: whole,
+        ov: whole,
+        vo: whole,
+        f_ov: whole,
+        fp_oo: part(phi_x.0, 0, phi_x.0.len()),
+        fp_vv: part(phi_x.1, 0, phi_x.1.len()),
+        vv: &[],
+    };
+    let staging = phase.run(&dealt, staging, &operands, Along::Amplitudes, scratch, rows)?;
+    let (o, v) = (phase.dims().n_act, phase.dims().n_vir);
     let (k, n) = share;
     let t4 = [o, o, v, v];
     let mine = (0..o).step_by(phase.width()).enumerate();
