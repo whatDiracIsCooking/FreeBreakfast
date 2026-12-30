@@ -80,7 +80,6 @@ mrpt/gpu/src/intermediates.rs 95
 mrpt/gpu/src/nevpt2/adjoint.rs 146
 mrpt/gpu/src/nevpt2/cubic_product.rs 175
 mrpt/gpu/src/nevpt2/hessian.rs 167
-mrpt/gpu/src/nevpt2/hessian_product.rs 323
 mrpt/gpu/src/nevpt2/hessian_tangents.rs 122
 mrpt/gpu/src/nevpt2/lagrangian.rs 193
 mrpt/gpu/src/nevpt2/mod.rs 122
