@@ -314,26 +314,35 @@ pub(super) struct Over<'s> {
     pub(super) theta: &'s [f64],
 }
 
-/// The gate's RDM tenants: one vector, one pair of RDMs and `rdm12`'s
-/// scratch, onto which [`add_rdms`] adds into a sum.
-type RdmTenants<'x, 'a> = (
-    &'x mut DeviceScratch<'a, f64>,
-    &'x mut DeviceScratch<'a, f64>,
-    &'x mut DeviceScratch<'a, f64>,
-    &'x mut DeviceScratch<'a, f64>,
-);
+/// The gate's RDM tenants: one vector, one pair of RDMs, `aa` and `a4`
+/// long, and `rdm12`'s scratch, and the sums [`add_rdms`] adds them onto.
+struct RdmTenants<'x, 'a> {
+    shifted: &'x mut DeviceScratch<'a, f64>,
+    tmp: &'x mut DeviceScratch<'a, f64>,
+    tmp2: &'x mut DeviceScratch<'a, f64>,
+    rdm_scratch: &'x mut DeviceScratch<'a, f64>,
+    gamma_l: &'x mut DeviceScratch<'a, f64>,
+    gamma2_l: &'x mut DeviceScratch<'a, f64>,
+    aa: usize,
+    a4: usize,
+}
 
 /// `scale` times the RDMs of the vector `set` writes into the tenants'
-/// vector, added onto `gamma_l` and `gamma2_l`.
+/// vector, `dim` long over the string sets `alpha` and `beta`, added onto
+/// the tenants' sums.
 fn add_rdms(
     gpu: &GpuResources,
-    strings: (&DeviceStringSet, &DeviceStringSet),
-    (shifted, tmp, tmp2, rdm_scratch): RdmTenants<'_, '_>,
-    (gamma_l, gamma2_l): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
-    (dim, aa, a4): (usize, usize, usize),
+    alpha: &DeviceStringSet,
+    beta: &DeviceStringSet,
+    t: &mut RdmTenants<'_, '_>,
+    dim: usize,
     set: impl FnOnce(&mut DeviceScratch<'_, f64>) -> Status,
     scale: f64,
 ) -> Status {
+    let (strings, aa, a4) = ((alpha, beta), t.aa, t.a4);
+    let (shifted, tmp, tmp2) = (&mut *t.shifted, &mut *t.tmp, &mut *t.tmp2);
+    let (rdm_scratch, gamma_l) = (&mut *t.rdm_scratch, &mut *t.gamma_l);
+    let gamma2_l = &mut *t.gamma2_l;
     set(shifted)?;
     rdm::rdm12(
         gpu,
@@ -358,30 +367,29 @@ fn add_rdms(
 
 /// The mix's and ζ's RDMs, Σ ρ_r γ_r + Σ ζ_sr γ^(sr) and Γ alike, the pair's
 /// symmetrized transition RDMs ¼ (γ(c_r + c_s) − γ(c_r − c_s)), into
-/// `gamma_l` and `gamma2_l`, zeroed first.
+/// the tenants' sums, zeroed first.
 fn mix_rdms(
     gpu: &GpuResources,
-    strings: (&DeviceStringSet, &DeviceStringSet),
-    rdms: RdmTenants<'_, '_>,
-    (gamma_l, gamma2_l): (&mut DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
+    alpha: &DeviceStringSet,
+    beta: &DeviceStringSet,
+    t: &mut RdmTenants<'_, '_>,
     over: &Over<'_>,
-    (aa, a4): (usize, usize),
 ) -> Status {
-    let (shifted, tmp, tmp2, rdm_scratch) = rdms;
     let (dim, n) = (over.dim, over.mix.len());
+    let (aa, a4) = (t.aa, t.a4);
     let stream = gpu.stream();
-    stream.zero(&mut part_mut(gamma_l, 0, aa))?;
-    stream.zero(&mut part_mut(gamma2_l, 0, a4))?;
+    stream.zero(&mut part_mut(t.gamma_l, 0, aa))?;
+    stream.zero(&mut part_mut(t.gamma2_l, 0, a4))?;
     let one = Block::whole(&[dim]);
     for (r, &rho) in over.mix.iter().enumerate() {
         if rho != 0.0 {
             let root = part(&over.roots, r * dim, dim);
             add_rdms(
                 gpu,
-                strings,
-                (&mut *shifted, &mut *tmp, &mut *tmp2, &mut *rdm_scratch),
-                (&mut *gamma_l, &mut *gamma2_l),
-                (dim, aa, a4),
+                alpha,
+                beta,
+                t,
+                dim,
                 |v| stream.copy_device(v, &root),
                 rho,
             )?;
@@ -399,10 +407,10 @@ fn mix_rdms(
         for sign in [1.0, -1.0] {
             add_rdms(
                 gpu,
-                strings,
-                (&mut *shifted, &mut *tmp, &mut *tmp2, &mut *rdm_scratch),
-                (&mut *gamma_l, &mut *gamma2_l),
-                (dim, aa, a4),
+                alpha,
+                beta,
+                t,
+                dim,
                 |v| {
                     stream.copy_device(v, &cr)?;
                     permute(gpu, sign, (&cs, &one), 1.0, (v, &one))
@@ -724,14 +732,17 @@ impl Gate<'_> {
         ] = device;
         let (f_host, rest) = host.split_at_mut(mm);
         let g0 = &mut rest[..into.len()];
-        mix_rdms(
-            held.gpu(GPU0),
-            strings,
-            (&mut *shifted, &mut *tmp, &mut *tmp2, &mut *rdm_scratch),
-            (&mut *gamma_l, &mut *gamma2_l),
-            over,
-            (aa, a4),
-        )?;
+        let rdms = &mut RdmTenants {
+            shifted,
+            tmp: &mut *tmp,
+            tmp2: &mut *tmp2,
+            rdm_scratch,
+            gamma_l: &mut *gamma_l,
+            gamma2_l: &mut *gamma2_l,
+            aa,
+            a4,
+        };
+        mix_rdms(held.gpu(GPU0), strings.0, strings.1, rdms, over)?;
         let mut at = FockPoint {
             manager,
             dims,

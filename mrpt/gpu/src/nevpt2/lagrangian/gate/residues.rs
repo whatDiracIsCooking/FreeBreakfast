@@ -16,7 +16,7 @@ use fb_mcscf::zvector::rotating_pairs;
 use fb_recipes::einsum::{Block, permute};
 
 use super::super::GPU0;
-use super::{BLOCKS, FockPoint, Named, Over, REACH, Rows, add_rdms, mix_rdms};
+use super::{BLOCKS, FockPoint, Named, Over, REACH, RdmTenants, Rows, add_rdms, mix_rdms};
 use crate::nevpt2::adjoint::Functional;
 
 /// z up with Θ folded in, z_r += Θ_sr c_s and z_s −= Θ_sr c_r over the
@@ -62,28 +62,28 @@ pub(super) fn lagrangian_rdms(
     aa: usize,
     a4: usize,
 ) -> Status {
-    let (strings, dim, stream) = ((alpha, beta), over.dim, gpu.stream());
-    let (shifted, tmp, tmp2) = (&mut *t.shifted, &mut *t.tmp, &mut *t.tmp2);
-    let (rdm_scratch, dz_c) = (&mut *t.rdm_scratch, &*t.dz_c);
-    let (gamma_l, gamma2_l) = (&mut *t.gamma_l, &mut *t.gamma2_l);
-    mix_rdms(
-        gpu,
-        strings,
-        (&mut *shifted, &mut *tmp, &mut *tmp2, &mut *rdm_scratch),
-        (&mut *gamma_l, &mut *gamma2_l),
-        over,
-        (aa, a4),
-    )?;
+    let (dim, stream, dz_c) = (over.dim, gpu.stream(), &*t.dz_c);
+    let rdms = &mut RdmTenants {
+        shifted: &mut *t.shifted,
+        tmp: &mut *t.tmp,
+        tmp2: &mut *t.tmp2,
+        rdm_scratch: &mut *t.rdm_scratch,
+        gamma_l: &mut *t.gamma_l,
+        gamma2_l: &mut *t.gamma2_l,
+        aa,
+        a4,
+    };
+    mix_rdms(gpu, alpha, beta, rdms, over)?;
     let one = Block::whole(&[dim]);
     for (r, &w) in over.weights.iter().enumerate() {
         let (cr, zr) = (part(&over.roots, r * dim, dim), part(dz_c, r * dim, dim));
         for sign in [1.0, -1.0] {
             add_rdms(
                 gpu,
-                strings,
-                (&mut *shifted, &mut *tmp, &mut *tmp2, &mut *rdm_scratch),
-                (&mut *gamma_l, &mut *gamma2_l),
-                (dim, aa, a4),
+                alpha,
+                beta,
+                rdms,
+                dim,
                 |v| {
                     stream.copy_device(v, &cr)?;
                     permute(gpu, sign, (&zr, &one), 1.0, (v, &one))
