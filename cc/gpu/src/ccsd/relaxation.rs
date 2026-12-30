@@ -27,7 +27,9 @@ use contracts::debug_requires;
 use fb_core::error_handling::Status;
 use fb_core::primitives::{lower_index, triangle_len};
 use fb_core::{eq, le};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, blas_extent, part, part_mut,
+};
 
 /// W's part that holds no z and the relaxed density's that the solve does
 /// not move, both `n × n` column-major and symmetric:
@@ -224,8 +226,11 @@ pub fn frozen_left(
     (c_frz, x): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
     left: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: the caller's cut holds n² to i32.
-    let (dn, d_frz, d_act) = (n as i32, n_frz as i32, n_act as i32);
+    let (dn, d_frz, d_act) = (
+        blas_extent("n", n)?,
+        blas_extent("n_frz", n_frz)?,
+        blas_extent("n_act", n_act)?,
+    );
     gpu.stream().zero(left)?;
     let mut active = part_mut(left, n * n_frz, n * n_act);
     gpu.gemm(
@@ -265,8 +270,11 @@ pub fn frozen_rhs(
     c_g: &mut impl DeviceSliceMut<f64>,
     l: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: the caller's cut holds n² to i32.
-    let (dn, d_occ, d_vir) = (n as i32, n_occ as i32, n_vir as i32);
+    let (dn, d_occ, d_vir) = (
+        blas_extent("n", n)?,
+        blas_extent("n_occ", n_occ)?,
+        blas_extent("n_vir", n_vir)?,
+    );
     let mut c_g = part_mut(c_g, 0, n * n_occ);
     gpu.gemm(
         OP_N, OP_N, dn, d_occ, dn, 1.0, g_x, dn, c_o, dn, 0.0, &mut c_g, dn,

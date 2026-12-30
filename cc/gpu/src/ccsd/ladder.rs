@@ -16,7 +16,7 @@ use fb_core::{eq, fits_i32, le, lt};
 use fb_core_gpu::budget::HeapBuf;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T,
-    Part, PartMut, Ring, part, part_mut, split_at_mut,
+    Part, PartMut, Ring, blas_extent, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, contract, permute};
@@ -903,9 +903,7 @@ impl LadderPhase {
             Vv::Host(host) => host,
             Vv::Device(_) => &[],
         };
-        // In range: `new`'s contract holds the dimensions to i32, and it
-        // cut the width so a block's rows fit one.
-        let qi = q as i32;
+        let qi = blas_extent("q", q)?;
         let (tile_len, laid_len) = self.tile_len();
         let (mut b, mut rest) = split_at_mut(scratch, self.b_len());
         let (mut tile, mut rest) = split_at_mut(&mut rest, tile_len);
@@ -970,7 +968,8 @@ impl LadderPhase {
             // sigma, first slab 1's tile with itself, contracted with R2,
             // then the mixed tile's contraction with x added to it.
             let len = na * nb * v * v;
-            let ld = (nb * v) as i32;
+            let ld = blas_extent("nb v", nb * v)?;
+            let columns = blas_extent("na v", na * v)?;
             let slice = o * o * na * nb;
             let whole = Block::whole(&[o, o, na, nb]);
             let (mut head, mut mirror) = split_at_mut(&mut slices, slice);
@@ -986,7 +985,7 @@ impl LadderPhase {
                         OP_T,
                         OP_N,
                         ld,
-                        (na * v) as i32,
+                        columns,
                         qi,
                         1.0,
                         &rows(s_b, b0, nb, true),

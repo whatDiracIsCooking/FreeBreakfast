@@ -36,11 +36,6 @@
 //! (`experimental/ccsd/src/gpu.rs`), are `fb-recipes`' now.
 
 #![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
-    reason = "style milestone: casts not yet converted"
-)]
-#![expect(
     clippy::too_long_first_doc_paragraph,
     reason = "style milestone: not yet converted"
 )]
