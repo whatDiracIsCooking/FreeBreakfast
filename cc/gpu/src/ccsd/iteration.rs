@@ -28,8 +28,10 @@
 use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{
-    ForkStream, GpuResources, OP_N, OP_T, blas_extent, part, part_mut, split_at_mut,
+    ForkStream, GpuResources, OP_N, OP_T, PartMut, Pending, blas_extent, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::flow::{Scope, fan_out};
 use fb_core_gpu::{scope, turn_read};
@@ -114,7 +116,7 @@ pub fn iterate(
         let first = iteration == 1;
         ctx.turn((&mut *gpus, rings), on, zero, work, first, (&*t1, &*t2))?;
         everywhere(stage, gpus, rings)?;
-        let energy = ctx.update(gpus, on, zero, &mut diis, (&mut *t1, &mut *t2))?;
+        let energy = ctx.update(gpus, on, zero, &mut diis, t1, t2)?;
         last = ((energy.0 - previous).abs(), energy.1);
         previous = energy.0;
         log::debug!(
@@ -173,6 +175,172 @@ pub struct Context<'a> {
     pub store: [&'a [f64]; 3],
 }
 
+/// What one GPU's share of a turn reads besides its tenants: the cut, its
+/// phases and the deal, the last update's amplitudes and the turn's host
+/// slabs.
+struct Share<'a> {
+    /// The dimensions.
+    c: &'a Cut,
+    /// The phases cut from the grant.
+    p: &'a Phases,
+    /// The GPUs the turn is dealt over.
+    n: usize,
+    /// Whether this is the first turn, whose amplitudes every GPU holds.
+    first: bool,
+    /// The singles.
+    t1: &'a [f64],
+    /// The doubles.
+    t2: &'a [f64],
+    /// `B̃_oo`.
+    oo: &'a [f64],
+    /// `B̃_vo`.
+    vo: &'a [f64],
+    /// `B̃_vv`'s host slab.
+    vv: &'a [f64],
+    /// F̃.
+    fock: &'a [f64],
+    /// Φ.
+    phi: &'a [f64],
+}
+
+/// A pinned buffer's copy on its GPU's stream.
+type Up<'s, 'l> = Pending<'s, PinnedScratch<'l, f64>>;
+
+impl Share<'_> {
+    /// Uploads the turn's F̃ blocks and slabs, and on another GPU than gpu0
+    /// past the first turn the amplitudes, whose `u` it forms; the copies
+    /// are returned unread.
+    fn upload<'s, 'l>(
+        &self,
+        gpu: &'s GpuResources,
+        on: &mut OnGpu<'l>,
+    ) -> Result<(Up<'s, 'l>, Option<Up<'s, 'l>>)> {
+        let (c, p, l2) = (self.c, self.p, self.c.l2());
+        let (at, turn_len) = (up_at(c), c.up_lens().0);
+        let stage = scope!("upload");
+        let mut h = home(&mut on.h_up)?;
+        fill_fock(c, self.fock, self.phi, &mut h);
+        h[at[4].0..][..at[4].1].copy_from_slice(self.oo);
+        h[at[5].0..][..at[5].1].copy_from_slice(self.vo);
+        let up = gpu
+            .stream()
+            .upload(&mut part_mut(&mut on.up, 0, turn_len), h)?;
+        let amps = if gpu.gpu() > GPU0 && !self.first {
+            let mut h = home(&mut on.h_amps)?;
+            h[..l2].copy_from_slice(self.t2);
+            h[l2..].copy_from_slice(self.t1);
+            let copy = gpu.stream().upload(&mut on.amps, h)?;
+            p.residual.form_u(gpu, &part(&on.amps, 0, l2), &mut on.u)?;
+            Some(copy)
+        } else {
+            None
+        };
+        stage.end([gpu.stream()])?;
+        Ok((up, amps))
+    }
+
+    /// Runs the GPU's ladder share: into `to`, Ω's head on gpu0, or down
+    /// into `tasks`.
+    fn ladder(
+        &self,
+        gpu: &GpuResources,
+        ring: &ForkStream,
+        on: &mut OnGpu<'_>,
+        tasks: &mut [&mut [f64]],
+        to: Option<PartMut<'_, f64>>,
+    ) -> Status {
+        let (p, k, n) = (self.p, gpu.gpu(), self.n);
+        let stage = scope!("ladder");
+        let x = part(&on.amps, 0, self.c.l2());
+        let b_vv = b_vv(p.held, &on.vv, self.vv);
+        let staging = home(&mut on.h_ladder)?;
+        on.h_ladder = Some(if let Some(mut omega) = to {
+            (p.ladder).run_share_into(
+                (k, n),
+                gpu,
+                ring,
+                staging,
+                b_vv,
+                &x,
+                &mut on.phases,
+                &mut omega,
+            )?
+        } else {
+            let (staging, landing) = (p.ladder).run_share(
+                (k, n),
+                gpu,
+                ring,
+                staging,
+                home(&mut on.h_landing)?,
+                b_vv,
+                &x,
+                &mut on.phases,
+                tasks,
+            )?;
+            on.h_landing = Some(landing);
+            staging
+        });
+        stage.end([gpu.stream(), ring.stream()])
+    }
+
+    /// Runs the GPU's residual share into its rows.
+    fn residual(&self, gpu: &GpuResources, ring: &ForkStream, on: &mut OnGpu<'_>) -> Status {
+        let (p, k, n) = (self.p, gpu.gpu(), self.n);
+        let at = up_at(self.c);
+        let x = part(&on.amps, 0, self.c.l2());
+        let b_vv = b_vv(p.held, &on.vv, self.vv);
+        let stage = scope!("residual");
+        let block = |i: usize| part(&on.up, at[i].0, at[i].1);
+        let staging = (p.residual).run_share(
+            (k, n),
+            gpu,
+            ring,
+            home(&mut on.h_residual)?,
+            b_vv,
+            (&x, &on.u),
+            (&on.g, &block(4), &block(7), &block(5)),
+            (&block(0), &block(1), &block(2), &block(3)),
+            &mut on.phases,
+            &mut on.out,
+        )?;
+        on.h_residual = Some(staging);
+        stage.end([gpu.stream(), ring.stream()])
+    }
+
+    /// Reads the turn's copies `up` and `amps`, and on another GPU than
+    /// gpu0 brings its rows down: gpu0's stay where Ω is summed.
+    fn download<'l>(
+        &self,
+        gpu: &GpuResources,
+        on: &mut OnGpu<'l>,
+        up: Up<'_, 'l>,
+        amps: Option<Up<'_, 'l>>,
+    ) -> Status {
+        // gpu0's rows stay where Ω is summed; the rest come down.
+        let stage = scope!("download");
+        let h_up = if gpu.gpu() == GPU0 {
+            turn_read!(up)?
+        } else {
+            let down = gpu
+                .stream()
+                .download(home(&mut on.h_out)?, &on.out)?
+                .join(up)?;
+            let (h_out, h_up) = match amps {
+                Some(copy) => {
+                    let (read, h_amps) = turn_read!(down.join(copy)?)?;
+                    on.h_amps = Some(h_amps);
+                    read
+                }
+                None => turn_read!(down)?,
+            };
+            on.h_out = Some(h_out);
+            h_up
+        };
+        on.h_up = Some(h_up);
+        stage.end([gpu.stream()])
+    }
+}
+
 impl Context<'_> {
     /// The ladder and residual phases on every GPU, each with the turn's
     /// F̃ blocks and slabs up first, and on another GPU than gpu0 past the
@@ -187,10 +355,6 @@ impl Context<'_> {
     ///
     /// # Errors
     /// A phase's or a copy's failure.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one turn's order of uploads, phases and downloads, which the overlaps between them rest on"
-    )]
     pub fn turn(
         &self,
         (gpus, rings): (&mut [&mut GpuResources], &[&ForkStream]),
@@ -201,7 +365,7 @@ impl Context<'_> {
         (t1, t2): (&[f64], &[f64]),
     ) -> Status {
         let (c, p, n) = (&self.cut, &self.phases, gpus.len());
-        let (l2, at, turn_len) = (c.l2(), up_at(c), c.up_lens().0);
+        let l2 = c.l2();
         let Gpu0 {
             omega,
             star,
@@ -219,7 +383,19 @@ impl Context<'_> {
             slices,
             ..
         } = work;
-        let (oo, vo, vv, fock): (&[f64], &[f64], &[f64], &[f64]) = (oo, vo, vv, fock);
+        let share = Share {
+            c,
+            p,
+            n,
+            first,
+            t1,
+            t2,
+            oo,
+            vo,
+            vv,
+            fock,
+            phi,
+        };
         let dealt = p.ladder.deal(n, slices);
         // gpu0's ladder share lands in Ω's head.
         let mut lands = Some(part_mut(omega, 0, l2));
@@ -237,95 +413,11 @@ impl Context<'_> {
             })
             .collect();
         fan_out(items, |(((gpu, ring), on), mut tasks, to)| {
-            let k = gpu.gpu();
-            let stage = scope!("upload");
-            let mut h = home(&mut on.h_up)?;
-            fill_fock(c, fock, phi, &mut h);
-            h[at[4].0..][..at[4].1].copy_from_slice(oo);
-            h[at[5].0..][..at[5].1].copy_from_slice(vo);
-            let up = gpu
-                .stream()
-                .upload(&mut part_mut(&mut on.up, 0, turn_len), h)?;
-            let amps = if k > GPU0 && !first {
-                let mut h = home(&mut on.h_amps)?;
-                h[..l2].copy_from_slice(t2);
-                h[l2..].copy_from_slice(t1);
-                let copy = gpu.stream().upload(&mut on.amps, h)?;
-                p.residual.form_u(gpu, &part(&on.amps, 0, l2), &mut on.u)?;
-                Some(copy)
-            } else {
-                None
-            };
-            stage.end([gpu.stream()])?;
-            let stage = scope!("ladder");
-            let x = part(&on.amps, 0, l2);
-            let b_vv = b_vv(p.held, &on.vv, vv);
-            let staging = home(&mut on.h_ladder)?;
-            on.h_ladder = Some(if let Some(mut omega) = to {
-                (p.ladder).run_share_into(
-                    (k, n),
-                    gpu,
-                    ring,
-                    staging,
-                    b_vv,
-                    &x,
-                    &mut on.phases,
-                    &mut omega,
-                )?
-            } else {
-                let (staging, landing) = (p.ladder).run_share(
-                    (k, n),
-                    gpu,
-                    ring,
-                    staging,
-                    home(&mut on.h_landing)?,
-                    b_vv,
-                    &x,
-                    &mut on.phases,
-                    &mut tasks,
-                )?;
-                on.h_landing = Some(landing);
-                staging
-            });
-            stage.end([gpu.stream(), ring.stream()])?;
-            let stage = scope!("residual");
-            let block = |i: usize| part(&on.up, at[i].0, at[i].1);
-            let staging = (p.residual).run_share(
-                (k, n),
-                gpu,
-                ring,
-                home(&mut on.h_residual)?,
-                b_vv,
-                (&x, &on.u),
-                (&on.g, &block(4), &block(7), &block(5)),
-                (&block(0), &block(1), &block(2), &block(3)),
-                &mut on.phases,
-                &mut on.out,
-            )?;
-            on.h_residual = Some(staging);
-            stage.end([gpu.stream(), ring.stream()])?;
-            // gpu0's rows stay where Ω is summed; the rest come down.
-            let stage = scope!("download");
-            let h_up = if k == GPU0 {
-                turn_read!(up)?
-            } else {
-                let down = gpu
-                    .stream()
-                    .download(home(&mut on.h_out)?, &on.out)?
-                    .join(up)?;
-                let (h_out, h_up) = match amps {
-                    Some(copy) => {
-                        let (read, h_amps) = turn_read!(down.join(copy)?)?;
-                        on.h_amps = Some(h_amps);
-                        read
-                    }
-                    None => turn_read!(down)?,
-                };
-                on.h_out = Some(h_out);
-                h_up
-            };
-            on.h_up = Some(h_up);
-            stage.end([gpu.stream()])
+            let gpu = &*gpu;
+            let (up, amps) = share.upload(gpu, on)?;
+            share.ladder(gpu, ring, on, &mut tasks, to)?;
+            share.residual(gpu, ring, on)?;
+            share.download(gpu, on, up, amps)
         })?;
         let stage = scope!("sum");
         let gpu = &*gpus[GPU0];
@@ -344,7 +436,8 @@ impl Context<'_> {
         on: &mut [OnGpu<'_>],
         zero: &mut Gpu0<'_>,
         diis: &mut Diis,
-        (t1, t2): (&mut [f64], &mut [f64]),
+        t1: &mut [f64],
+        t2: &mut [f64],
     ) -> Result<(f64, f64)> {
         let (c, p) = (&self.cut, &self.phases);
         let (o, v, l2, column) = (c.o, c.v, c.l2(), c.column());
