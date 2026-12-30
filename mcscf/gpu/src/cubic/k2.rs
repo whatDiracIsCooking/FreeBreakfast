@@ -35,10 +35,10 @@
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, fits_i32, lt};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_integrals::df_eri::{EriDims, EriManager};
@@ -178,7 +178,7 @@ impl Spans {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the manager's transform, the spaces, the integrals, the density and where its pieces go"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn connection(
@@ -313,7 +313,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager's passes, the two parts, the integrals, the fit, the store, the run and where e^xy goes"
+        reason = "its callers are outside this file group"
     )]
     #[track_caller]
     pub fn build(
@@ -411,10 +411,6 @@ impl Tenants<'_> {
 
     /// `density`'s D^AO (the module's Y form), times `scale`, added to
     /// `into` (`n_ao²`), on gpu0's stream.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "a chain of products for one density, each on the slots the one before filled"
-    )]
     fn density(
         &mut self,
         held: &mut Held<'_>,
@@ -422,10 +418,30 @@ impl Tenants<'_> {
         scale: f64,
         into: &mut [f64],
     ) -> Status {
-        let Shape { n, m, nc, a, .. } = self.shape;
-        let o = nc + a;
-        let (o2, n2) = (o * o, n * n);
+        let n2 = self.shape.n * self.shape.n;
         let gpu = held.gpu(GPU0);
+        let io = self.blocks(gpu, density)?;
+        self.ao(gpu, density)?;
+        let io = turn_read!(gpu.stream().download(io, &part(&self.d_ao, 0, n2))?)?;
+        for (to, from) in into.iter_mut().zip(&io[..n2]) {
+            *to += scale * from;
+        }
+        self.h_io = Some(io);
+        Ok(())
+    }
+}
+
+impl<'a> Tenants<'a> {
+    /// Uploads `density`'s D and ½ D_T over the occupied orbitals, and
+    /// returns the copies' host end.
+    fn blocks(
+        &mut self,
+        gpu: &GpuResources,
+        density: &FirstOrder<'_>,
+    ) -> Result<PinnedScratch<'a, f64>> {
+        let Shape { nc, a, .. } = self.shape;
+        let o = nc + a;
+        let o2 = o * o;
         let mut io = home(&mut self.h_io, "density's");
         io[..2 * o2].fill(0.0);
         let sym = |g: &[f64], t: usize, u: usize| 0.5 * (g[t + a * u] + g[u + a * t]);
@@ -441,10 +457,18 @@ impl Tenants<'_> {
                 }
             }
         }
-        let io = turn_read!(
+        turn_read!(
             gpu.stream()
                 .upload(&mut part_mut(&mut self.d, 0, 2 * o2), io)?
-        )?;
+        )
+    }
+
+    /// Forms `density`'s D^AO (the module's Y form) on gpu0 from the
+    /// uploaded D and ½ D_T.
+    fn ao(&mut self, gpu: &GpuResources, density: &FirstOrder<'_>) -> Status {
+        let Shape { n, m, nc, a, .. } = self.shape;
+        let o = nc + a;
+        let o2 = o * o;
         let (ni, oi, mi) = (as_i32(n)?, as_i32(o)?, as_i32(m)?);
         let c = density.orbitals;
         let generator = part(&density.generator, 0, m * o);
@@ -524,13 +548,7 @@ impl Tenants<'_> {
             1.0,
             &mut self.d_ao,
             ni,
-        )?;
-        let io = turn_read!(gpu.stream().download(io, &part(&self.d_ao, 0, n2))?)?;
-        for (to, from) in into.iter_mut().zip(&io[..n2]) {
-            *to += scale * from;
-        }
-        self.h_io = Some(io);
-        Ok(())
+        )
     }
 }
 
