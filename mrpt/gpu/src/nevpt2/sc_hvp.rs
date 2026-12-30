@@ -505,16 +505,19 @@ mod tests {
         reason = "a test builds its inputs on the plain heap and reads its results back on the host: the harness allocates and waits, not a step's body"
     )]
 
+    use std::ops::DerefMut;
+
     use fb_core::testing::{Seeded, bits};
-    use fb_core_gpu::budget::{Backing, Caps, Ledger};
-    use fb_core_gpu::device::GpuResources;
+    use fb_core_gpu::budget::{Backing, Budget, Caps, DeviceBuf, Ledger};
+    use fb_core_gpu::device::{DeviceSliceMut, GpuResources, HostSliceMut, Part};
 
     use super::{
         LINE, Line, Multipliers, Pair, STEP_DIVISOR, Seconds, class_energies_hvp_scratch,
         partner_scores, partner_scores_into, rungs, rungs_into,
     };
     use crate::class::{Batch, Class};
-    use crate::nevpt2::sc::{perturbers, walked};
+    use crate::integrals::MoBlocks;
+    use crate::nevpt2::sc::{EnergyInputs, perturbers, walked};
     use crate::nevpt2::sc_adjoint::tests::{COUNTS, Point, with_bars};
     use crate::nevpt2::sc_adjoint::{Report, Seed, fixed};
     use crate::nevpt2::sc_second::{Along, Pass, Stencil};
@@ -582,6 +585,298 @@ mod tests {
         }
     }
 
+    /// The rungs' step in [`the_rows_forms_are_the_vec_forms_to_the_bit`].
+    const STEP: f64 = 1e-2;
+
+    /// A row of `n` NaN, so a row form that skips a perturber shows.
+    fn nan_row(n: usize) -> Vec<f64> {
+        vec![f64::NAN; n]
+    }
+
+    /// Asserts the reads `a` and `b` of `what` are the same to the bit.
+    fn same_reads(a: &Report, b: &Report, what: &str) {
+        assert_eq!(bits(&a.norm), bits(&b.norm), "{what}'s N");
+        assert_eq!(bits(&a.h), bits(&b.h), "{what}'s H");
+        assert_eq!(bits(&a.delta), bits(&b.delta), "{what}'s Δ");
+        assert_eq!(
+            a.eta.map(|(x, y)| (x.to_bits(), y.to_bits())),
+            b.eta.map(|(x, y)| (x.to_bits(), y.to_bits())),
+            "{what}'s ⟨X, Y⟩ and ⟨Y, Y⟩"
+        );
+    }
+
+    /// The card's handles, the seeded point every stage of
+    /// [`the_rows_forms_are_the_vec_forms_to_the_bit`] walks from, and the
+    /// walk's scratch.
+    struct Bench<'a, 'b, H, W> {
+        budget: &'a Budget<'b>,
+        gpu: &'a GpuResources,
+        blocks: &'a MoBlocks<Part<'a, f64>>,
+        inputs: &'a EnergyInputs<'a>,
+        host: Option<H>,
+        work: W,
+    }
+
+    impl<H, W> Bench<'_, '_, H, W>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        W: DeviceSliceMut<f64>,
+    {
+        /// Zeroed bars and Λ as a pass of `class` at the point, `run`
+        /// handed it and the scratch.
+        fn with_pass<R>(
+            &mut self,
+            class: Class,
+            run: impl FnOnce(&mut Pass<'_, '_, '_, Part<'_, f64>, DeviceBuf<f64>, H>, &mut W) -> R,
+        ) -> R {
+            let (gpu, blocks, inputs) = (self.gpu, self.blocks, self.inputs);
+            let (host, work) = (&mut self.host, &mut self.work);
+            with_bars(self.budget, gpu.stream(), |bars, lambda| {
+                let mut pass = Pass {
+                    gpu,
+                    class,
+                    counts: &COUNTS,
+                    blocks,
+                    inputs,
+                    batch: Batch::Budget,
+                    bars,
+                    lambda,
+                    frozen: 0,
+                    host,
+                };
+                run(&mut pass, work)
+            })
+        }
+
+        /// The rungs of `class` along `direction` at the multipliers `p`,
+        /// `q` and (0.4, −0.3): [`rungs_into`]'s rows against [`rungs`]',
+        /// which it returns.
+        fn rungs_both(
+            &mut self,
+            class: Class,
+            direction: &Along<'_, '_, Part<'_, f64>>,
+            p: &[f64],
+            q: &[f64],
+        ) -> Vec<Report> {
+            let count = perturbers(class, &COUNTS);
+            let multipliers = Some((p, q, (0.4, -0.3)));
+            let reads = self.with_pass(class, |pass, work| {
+                rungs(pass, direction, STEP, multipliers, work).unwrap()
+            });
+            let mut rows: Vec<Report> = (0..2 * LINE.len())
+                .map(|_| Report {
+                    norm: nan_row(count),
+                    h: nan_row(count),
+                    delta: nan_row(count),
+                    eta: None,
+                })
+                .collect();
+            let (mut p_row, mut q_row) = (nan_row(count), nan_row(count));
+            let along = [((direction.blocks, direction.inputs), 1.0)];
+            self.with_pass(class, |pass, work| {
+                rungs_into(
+                    pass.gpu,
+                    class,
+                    pass.counts,
+                    (pass.blocks, pass.inputs),
+                    &along,
+                    (Batch::Budget, STEP),
+                    multipliers,
+                    (&mut rows, (&mut p_row, &mut q_row)),
+                    pass.bars,
+                    (&mut *pass.lambda, 0),
+                    pass.host,
+                    work,
+                )
+                .unwrap();
+            });
+            for (rung, (a, b)) in rows.iter().zip(&reads).enumerate() {
+                same_reads(a, b, &format!("{class:?}'s rung {rung}"));
+            }
+            reads
+        }
+
+        /// The line of `class` over the rungs' `reads` and the base
+        /// point's, its second tables' rows against [`Line::second`]'s.
+        fn line_both(&mut self, class: Class, reads: Vec<Report>) -> Line {
+            let count = perturbers(class, &COUNTS);
+            let none = Seed::Fixed {
+                p: &[],
+                q: &[],
+                r: &[],
+                eta: (0.0, 0.0),
+                one: None,
+            };
+            let base = self.with_pass(class, |pass, work| {
+                fixed(
+                    pass.gpu,
+                    class,
+                    pass.counts,
+                    pass.blocks,
+                    pass.inputs,
+                    Batch::Budget,
+                    none,
+                    pass.bars,
+                    (&mut *pass.lambda, 0),
+                    pass.host,
+                    work,
+                )
+                .unwrap()
+            });
+            let line = Line {
+                base,
+                rungs: reads,
+                step: STEP,
+            };
+            let (n, h) = line.second();
+            let (mut n_row, mut h_row) = (nan_row(count), nan_row(count));
+            line.second_into((&mut n_row, &mut h_row));
+            assert_eq!(bits(&n_row), bits(&n), "{class:?}'s N second");
+            assert_eq!(bits(&h_row), bits(&h), "{class:?}'s H second");
+            line
+        }
+
+        /// The partner's scores against `direction` over `lines`, every
+        /// other perturber of a class but a one-function one guarded:
+        /// [`partner_scores_into`]'s rows against [`partner_scores`]'.
+        fn partner_both(
+            &mut self,
+            direction: &Along<'_, '_, Part<'_, f64>>,
+            partner: &Along<'_, '_, Part<'_, f64>>,
+            lines: &mut [(Class, Line)],
+        ) {
+            for (_, l) in lines.iter_mut() {
+                if l.base.eta.is_none() {
+                    l.base.norm.iter_mut().step_by(2).for_each(|n| *n = 0.0);
+                }
+            }
+            let lines = &*lines;
+            let n_u: Vec<Vec<f64>> = lines
+                .iter()
+                .map(|(_, l)| vec![1.0; l.base.norm.len()])
+                .collect();
+            let h_u: Vec<Vec<f64>> = (lines.iter().zip(0_u64..))
+                .map(|((_, l), k)| Seeded::splitmix64(7863 + k).uniform(l.base.norm.len()))
+                .collect();
+            let scale = 1e-6;
+            let pair = (
+                (direction.blocks, direction.inputs),
+                (partner.blocks, partner.inputs),
+            );
+            let scores = self.with_pass(Class::ALL[0], |pass, work| {
+                let of = Seconds {
+                    lines,
+                    n: &n_u,
+                    h: &h_u,
+                    scale,
+                };
+                partner_scores(pass, direction, partner, &of, work)
+                    .unwrap()
+                    .expect("the partner moves the point")
+            });
+            let lens: Vec<usize> = lines.iter().map(|(_, l)| l.base.norm.len()).collect();
+            let most = lens.iter().copied().max().unwrap_or(0);
+            let mut tables: Vec<[Vec<f64>; 4]> = lens
+                .iter()
+                .map(|&n| std::array::from_fn(|_| nan_row(n)))
+                .collect();
+            let mut score_rows: Vec<[Vec<f64>; 5]> = lens
+                .iter()
+                .map(|&n| std::array::from_fn(|_| nan_row(n)))
+                .collect();
+            let mut rung: Vec<Report> = (0..2 * LINE.len())
+                .map(|_| Report {
+                    norm: nan_row(most),
+                    h: nan_row(most),
+                    delta: nan_row(most),
+                    eta: None,
+                })
+                .collect();
+            let n_u_rows: Vec<&[f64]> = n_u.iter().map(Vec::as_slice).collect();
+            let h_u_rows: Vec<&[f64]> = h_u.iter().map(Vec::as_slice).collect();
+            let moved = self.with_pass(Class::ALL[0], |pass, work| {
+                partner_scores_into(
+                    pass.gpu,
+                    pass.counts,
+                    (pass.blocks, pass.inputs),
+                    pair,
+                    Batch::Budget,
+                    (lines, &n_u_rows, &h_u_rows, scale),
+                    (&mut tables, &mut score_rows, &mut rung),
+                    pass.bars,
+                    (&mut *pass.lambda, 0),
+                    pass.host,
+                    work,
+                )
+                .unwrap()
+            });
+            assert!(moved, "the partner moves the point");
+            let mut scored = 0;
+            for (((class, _), got), [flag, rho, weighted, _, eta_v]) in
+                lines.iter().zip(&scores).zip(&score_rows)
+            {
+                for (t, score) in got.iter().enumerate() {
+                    match score {
+                        Some(sc) => {
+                            scored += 1;
+                            assert_eq!(flag[t], 1.0, "{class:?} perturber {t} is scored");
+                            assert_eq!(
+                                [rho[t], weighted[t], eta_v[t]].map(f64::to_bits),
+                                [sc.rho, sc.weighted, sc.eta_v].map(f64::to_bits),
+                                "{class:?} perturber {t}'s score"
+                            );
+                        }
+                        None => assert_eq!(flag[t], 0.0, "{class:?} perturber {t} is not scored"),
+                    }
+                }
+            }
+            assert!(scored > 0, "some perturber both populate is scored");
+        }
+    }
+
+    /// [`Multipliers`]' rows and their tangent's along the first rung's
+    /// reads of `class`'s `line`, against the `Vec` forms.
+    fn multipliers_both(class: Class, line: &Line) {
+        let count = perturbers(class, &COUNTS);
+        let m = Multipliers::at(&line.base, std::array::from_fn(|_| vec![0.0; count]));
+        let mut m_rows: [Vec<f64>; 4] = std::array::from_fn(|_| nan_row(count));
+        let [mp, mq, mr, ma] = &mut m_rows;
+        let into = Multipliers::at(&line.base, [&mut mp[..], mq, mr, ma]);
+        for (what, a, b) in [
+            ("P", &into.p[..], &m.p[..]),
+            ("Q", &into.q[..], &m.q[..]),
+            ("R", &into.r[..], &m.r[..]),
+            ("the amplitudes", &into.amplitudes[..], &m.amplitudes[..]),
+        ] {
+            assert_eq!(bits(a), bits(b), "{class:?}'s multipliers' {what}");
+        }
+        assert_eq!(
+            [into.eta.0, into.eta.1, into.norm, into.energy].map(f64::to_bits),
+            [m.eta.0, m.eta.1, m.norm, m.energy].map(f64::to_bits),
+            "{class:?}'s (a, b), norm and energy"
+        );
+        let t = m.tangent(
+            &line.base,
+            &line.rungs[0],
+            std::array::from_fn(|_| vec![0.0; count]),
+        );
+        let mut t_rows: [Vec<f64>; 3] = std::array::from_fn(|_| nan_row(count));
+        let [tp, tq, tr] = &mut t_rows;
+        let t_into = m.tangent(&line.base, &line.rungs[0], [&mut tp[..], tq, tr]);
+        for (what, a, b) in [
+            ("P", &t_into.p[..], &t.p[..]),
+            ("Q", &t_into.q[..], &t.q[..]),
+            ("R", &t_into.r[..], &t.r[..]),
+        ] {
+            assert_eq!(bits(a), bits(b), "{class:?}'s tangent's {what}");
+        }
+        assert_eq!(
+            [t_into.eta.0, t_into.eta.1].map(f64::to_bits),
+            [t.eta.0, t.eta.1].map(f64::to_bits),
+            "{class:?}'s tangent's (a, b)"
+        );
+    }
+
     /// The rows forms against the `Vec` forms at one seeded random point
     /// over every class but Sijrs: [`rungs_into`] along a direction at
     /// random multipliers, [`Line::second_into`], [`Multipliers`]' rows,
@@ -591,10 +886,6 @@ mod tests {
     /// in the one order: any difference is a bug, not rounding.
     #[test]
     #[ignore = "tier 4: needs a GPU"]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "each stage's two forms along one line, a stage reading the rows of the one before"
-    )]
     fn the_rows_forms_are_the_vec_forms_to_the_bit() {
         fb_core_gpu::check_library().unwrap();
         fb_recipes::check_library().unwrap();
@@ -614,24 +905,21 @@ mod tests {
         let (dot_blocks, dot_inputs) = (dot.blocks(), dot.inputs());
         let (v_blocks, v_inputs) = (partner.blocks(), partner.inputs());
         let (dev, pinned) = class_energies_hvp_scratch(c, Batch::Budget).unwrap();
-        let mut work = budget.device::<f64>(0, dev.max(1));
-        let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
-        let s = 1e-2;
-        let along = [((&dot_blocks, &dot_inputs), 1.0)];
+        let mut bench = Bench {
+            budget: &budget,
+            gpu: &gpu,
+            blocks: &blocks,
+            inputs: &inputs,
+            host: Some(budget.pinned::<f64>(0, pinned.max(1))),
+            work: budget.device::<f64>(0, dev.max(1)),
+        };
         let direction = Along {
             blocks: &dot_blocks,
             inputs: &dot_inputs,
         };
-        let nan = |n: usize| vec![f64::NAN; n];
-        let same = |a: &Report, b: &Report, what: &str| {
-            assert_eq!(bits(&a.norm), bits(&b.norm), "{what}'s N");
-            assert_eq!(bits(&a.h), bits(&b.h), "{what}'s H");
-            assert_eq!(bits(&a.delta), bits(&b.delta), "{what}'s Δ");
-            assert_eq!(
-                a.eta.map(|(x, y)| (x.to_bits(), y.to_bits())),
-                b.eta.map(|(x, y)| (x.to_bits(), y.to_bits())),
-                "{what}'s ⟨X, Y⟩ and ⟨Y, Y⟩"
-            );
+        let partner = Along {
+            blocks: &v_blocks,
+            inputs: &v_inputs,
         };
 
         let classes = Class::ALL
@@ -642,230 +930,13 @@ mod tests {
             let count = perturbers(class, c);
             let at = |j: u64| Seeded::splitmix64(4863 + 100 * (k + 1) + j).uniform(count);
             let (p, q) = (at(0), at(1));
-            let multipliers = Some((&p[..], &q[..], (0.4, -0.3)));
-
-            // The rungs.
-            let reads = with_bars(&budget, stream, |bars, lambda| {
-                let mut pass = Pass {
-                    gpu: &gpu,
-                    class,
-                    counts: c,
-                    blocks: &blocks,
-                    inputs: &inputs,
-                    batch: Batch::Budget,
-                    bars,
-                    lambda,
-                    frozen: 0,
-                    host: &mut host,
-                };
-                rungs(&mut pass, &direction, s, multipliers, &mut work).unwrap()
-            });
-            let mut rows: Vec<Report> = (0..2 * LINE.len())
-                .map(|_| Report {
-                    norm: nan(count),
-                    h: nan(count),
-                    delta: nan(count),
-                    eta: None,
-                })
-                .collect();
-            let (mut p_row, mut q_row) = (nan(count), nan(count));
-            with_bars(&budget, stream, |bars, lambda| {
-                rungs_into(
-                    &gpu,
-                    class,
-                    c,
-                    (&blocks, &inputs),
-                    &along,
-                    (Batch::Budget, s),
-                    multipliers,
-                    (&mut rows, (&mut p_row, &mut q_row)),
-                    bars,
-                    (lambda, 0),
-                    &mut host,
-                    &mut work,
-                )
-                .unwrap();
-            });
-            for (rung, (a, b)) in rows.iter().zip(&reads).enumerate() {
-                same(a, b, &format!("{class:?}'s rung {rung}"));
-            }
-
-            // The line's second tables.
-            let none = Seed::Fixed {
-                p: &[],
-                q: &[],
-                r: &[],
-                eta: (0.0, 0.0),
-                one: None,
-            };
-            let base = with_bars(&budget, stream, |bars, lambda| {
-                fixed(
-                    &gpu,
-                    class,
-                    c,
-                    &blocks,
-                    &inputs,
-                    Batch::Budget,
-                    none,
-                    bars,
-                    (lambda, 0),
-                    &mut host,
-                    &mut work,
-                )
-                .unwrap()
-            });
-            let line = Line {
-                base,
-                rungs: reads,
-                step: s,
-            };
-            let (n, h) = line.second();
-            let (mut n_row, mut h_row) = (nan(count), nan(count));
-            line.second_into((&mut n_row, &mut h_row));
-            assert_eq!(bits(&n_row), bits(&n), "{class:?}'s N second");
-            assert_eq!(bits(&h_row), bits(&h), "{class:?}'s H second");
-
-            // The multipliers and their tangent along the first rung's reads.
-            let m = Multipliers::at(&line.base, std::array::from_fn(|_| vec![0.0; count]));
-            let mut m_rows: [Vec<f64>; 4] = std::array::from_fn(|_| nan(count));
-            let [mp, mq, mr, ma] = &mut m_rows;
-            let into = Multipliers::at(&line.base, [&mut mp[..], mq, mr, ma]);
-            for (what, a, b) in [
-                ("P", &into.p[..], &m.p[..]),
-                ("Q", &into.q[..], &m.q[..]),
-                ("R", &into.r[..], &m.r[..]),
-                ("the amplitudes", &into.amplitudes[..], &m.amplitudes[..]),
-            ] {
-                assert_eq!(bits(a), bits(b), "{class:?}'s multipliers' {what}");
-            }
-            assert_eq!(
-                [into.eta.0, into.eta.1, into.norm, into.energy].map(f64::to_bits),
-                [m.eta.0, m.eta.1, m.norm, m.energy].map(f64::to_bits),
-                "{class:?}'s (a, b), norm and energy"
-            );
-            let t = m.tangent(
-                &line.base,
-                &line.rungs[0],
-                std::array::from_fn(|_| vec![0.0; count]),
-            );
-            let mut t_rows: [Vec<f64>; 3] = std::array::from_fn(|_| nan(count));
-            let [tp, tq, tr] = &mut t_rows;
-            let t_into = m.tangent(&line.base, &line.rungs[0], [&mut tp[..], tq, tr]);
-            for (what, a, b) in [
-                ("P", &t_into.p[..], &t.p[..]),
-                ("Q", &t_into.q[..], &t.q[..]),
-                ("R", &t_into.r[..], &t.r[..]),
-            ] {
-                assert_eq!(bits(a), bits(b), "{class:?}'s tangent's {what}");
-            }
-            assert_eq!(
-                [t_into.eta.0, t_into.eta.1].map(f64::to_bits),
-                [t.eta.0, t.eta.1].map(f64::to_bits),
-                "{class:?}'s tangent's (a, b)"
-            );
+            let reads = bench.rungs_both(class, &direction, &p, &q);
+            let line = bench.line_both(class, reads);
+            multipliers_both(class, &line);
             lines.push((class, line));
         }
         assert_eq!(lines.len(), 7, "every class but Sijrs is checked");
-
-        // The partner's scores, every other perturber guarded.
-        for (_, l) in &mut lines {
-            if l.base.eta.is_none() {
-                l.base.norm.iter_mut().step_by(2).for_each(|n| *n = 0.0);
-            }
-        }
-        let n_u: Vec<Vec<f64>> = lines
-            .iter()
-            .map(|(_, l)| vec![1.0; l.base.norm.len()])
-            .collect();
-        let h_u: Vec<Vec<f64>> = (lines.iter().zip(0_u64..))
-            .map(|((_, l), k)| Seeded::splitmix64(7863 + k).uniform(l.base.norm.len()))
-            .collect();
-        let scale = 1e-6;
-        let pair = ((&dot_blocks, &dot_inputs), (&v_blocks, &v_inputs));
-        let scores = with_bars(&budget, stream, |bars, lambda| {
-            let mut pass = Pass {
-                gpu: &gpu,
-                class: Class::ALL[0],
-                counts: c,
-                blocks: &blocks,
-                inputs: &inputs,
-                batch: Batch::Budget,
-                bars,
-                lambda,
-                frozen: 0,
-                host: &mut host,
-            };
-            let partner = Along {
-                blocks: &v_blocks,
-                inputs: &v_inputs,
-            };
-            let of = Seconds {
-                lines: &lines,
-                n: &n_u,
-                h: &h_u,
-                scale,
-            };
-            partner_scores(&mut pass, &direction, &partner, &of, &mut work)
-                .unwrap()
-                .expect("the partner moves the point")
-        });
-        let lens: Vec<usize> = lines.iter().map(|(_, l)| l.base.norm.len()).collect();
-        let most = lens.iter().copied().max().unwrap_or(0);
-        let mut tables: Vec<[Vec<f64>; 4]> = lens
-            .iter()
-            .map(|&n| std::array::from_fn(|_| nan(n)))
-            .collect();
-        let mut score_rows: Vec<[Vec<f64>; 5]> = lens
-            .iter()
-            .map(|&n| std::array::from_fn(|_| nan(n)))
-            .collect();
-        let mut rung: Vec<Report> = (0..2 * LINE.len())
-            .map(|_| Report {
-                norm: nan(most),
-                h: nan(most),
-                delta: nan(most),
-                eta: None,
-            })
-            .collect();
-        let n_u_rows: Vec<&[f64]> = n_u.iter().map(Vec::as_slice).collect();
-        let h_u_rows: Vec<&[f64]> = h_u.iter().map(Vec::as_slice).collect();
-        let moved = with_bars(&budget, stream, |bars, lambda| {
-            partner_scores_into(
-                &gpu,
-                c,
-                (&blocks, &inputs),
-                pair,
-                Batch::Budget,
-                (&lines, &n_u_rows, &h_u_rows, scale),
-                (&mut tables, &mut score_rows, &mut rung),
-                bars,
-                (lambda, 0),
-                &mut host,
-                &mut work,
-            )
-            .unwrap()
-        });
-        assert!(moved, "the partner moves the point");
-        let mut scored = 0;
-        for (((class, _), got), [flag, rho, weighted, _, eta_v]) in
-            lines.iter().zip(&scores).zip(&score_rows)
-        {
-            for (t, score) in got.iter().enumerate() {
-                match score {
-                    Some(sc) => {
-                        scored += 1;
-                        assert_eq!(flag[t], 1.0, "{class:?} perturber {t} is scored");
-                        assert_eq!(
-                            [rho[t], weighted[t], eta_v[t]].map(f64::to_bits),
-                            [sc.rho, sc.weighted, sc.eta_v].map(f64::to_bits),
-                            "{class:?} perturber {t}'s score"
-                        );
-                    }
-                    None => assert_eq!(flag[t], 0.0, "{class:?} perturber {t} is not scored"),
-                }
-            }
-        }
-        assert!(scored > 0, "some perturber both populate is scored");
+        bench.partner_both(&direction, &partner, &mut lines);
     }
 
     /// The tables of (u, k u): N and H scale by k² along k u and by k
