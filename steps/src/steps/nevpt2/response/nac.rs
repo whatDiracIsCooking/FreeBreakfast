@@ -7,16 +7,11 @@
 //! side, under either perturber space; and its scratch ([`Spans`]). Its
 //! part of the `Output` and its record are `coupling`'s.
 
-use fb_basis::BasisSet;
-use fb_ci::rdm::Parity;
-use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{ActiveSpaceInto, EriDims, EriManager};
-use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mrpt::nevpt2::adjoint::{BRead, Functional};
+use fb_integrals::df_eri::ActiveSpaceInto;
+use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::lagrangian::Tenants;
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
@@ -98,23 +93,56 @@ impl Spans {
     }
 }
 
+/// A coupling's solves among the step's: the coupling's tenants, the QD
+/// point they are taken at, and the step's ends they write.
+pub(super) struct Pairing<'s, 'p, 'l> {
+    /// The coupling's tenants of the step's scratch, and the lease.
+    pub(super) spans: Spans,
+    pub(super) scratch: &'s Lease<'s>,
+    /// The core and active counts.
+    pub(super) space: (usize, usize),
+    /// E_core and the manager's active-space integrals.
+    pub(super) e_core: (f64, &'s ActiveSpaceInto<'s>),
+    /// The functional, the uniform perturber space's walk's.
+    pub(super) f: &'s Functional,
+    /// `[nac] mult_ediff`.
+    pub(super) mult_ediff: bool,
+    /// With dynamic weights, the roots and the point's space.
+    pub(super) dynamic: &'s mut Option<Weighted<'l, 'p>>,
+    /// E\[W\]'s elements and H_eff's eigenpairs (`qd::spectrum`'s).
+    pub(super) spectrum: &'s (Elements, Vec<f64>, Vec<f64>),
+    /// Whether a state's solve came first, and took the roots' solve.
+    pub(super) solves_state: bool,
+    /// h_PQ's answer of E\[W\] backwards over both seeds (`qd::solve`'s).
+    pub(super) walked: Option<QdAdjoint<()>>,
+    /// h_PQ's h̄ and X, on gpu0, for the caller to keep.
+    pub(super) h_bar: &'s mut DeviceScratch<'l, f64>,
+    pub(super) x: &'s mut DeviceScratch<'l, f64>,
+    /// h_PQ's multipliers' host ends.
+    pub(super) z_o: &'s mut [f64],
+    pub(super) z_c: &'s mut [f64],
+    /// The host end the pieces' basis-motion matrices come down through.
+    pub(super) end: PinnedScratch<'s, f64>,
+}
+
 /// QD states P and Q's Z-vectors into `out` (`docs/nevpt2_gradient.md`,
-/// "The coupling", "Steps") at the QD point's `spectrum`, E\[W\]'s elements
-/// and H_eff's eigenpairs (`qd::spectrum`'s, which the caller runs once and
-/// a state's solve shares), the roots' solve here and each stage after it
+/// "The coupling", "Steps") at the `reference` and the QD point's spectrum
+/// (`qd::spectrum`'s, which the caller runs once and a state's solve
+/// shares), the roots' solve here and each stage after it
 /// [`stages::solves`]'. First the pair ([`pair`](fb_mrpt::nevpt2::nac::pair))
-/// and D^PT2 at T^PQ ([`super::uniform::density`] over `f`). Then h_PQ's Z-vector by
-/// [`numerator`] at the coupling's pair (each in `out`'s perturber space),
-/// its Z and z into the host ends `z_o` and `z_c`, its z^c, Λ, mix, ζ's
-/// pair matrix and Θ into the coupling's [`HPq`] (h̄ and X into `adjoint`,
-/// for the caller to keep there), its Φ, z^c's largest, the smallest
-/// inactive gap and the gate's blocks into the coupling's report, and of a
-/// coupling alone (not `solves_state`) the step's report and the QD state's
-/// spectrum by [`set`].
+/// and D^PT2 at T^PQ ([`super::uniform::density`] over `own`'s functional).
+/// Then h_PQ's Z-vector by [`numerator()`] at the coupling's pair (each in
+/// `out`'s perturber space), its Z and z into `own`'s host ends, its z^c, Λ,
+/// mix, ζ's pair matrix and Θ into the coupling's
+/// [`HPq`](super::coupling::HPq) (h̄ and X into `own`'s, for the caller to
+/// keep there), its Φ, z^c's largest, the smallest inactive gap and the
+/// gate's blocks into the coupling's report, and of a coupling alone (no
+/// state's solve first) the step's report and the QD state's spectrum by
+/// [`set`].
 ///
 /// With `[nac] pieces`, d^CAS's combination at T^PQ and d^PT2's at T = 0
 /// and D^X = D^PT2 are then solved, each at `fb_mcscf::nac::tolerance` of
-/// the root gap, into the coupling's own, with `dynamic` weights each
+/// the root gap, into the coupling's own, with dynamic weights each
 /// moved by its own u ([`Roots::correct`](super::dynamic::Roots::correct)).
 /// Without, their sum's right-hand side, the one combination at T^PQ and
 /// D^X = D^PT2 ([`fb_mcscf::nac::Tenants::combination_rhs`]), comes first
@@ -122,66 +150,27 @@ impl Spans {
 /// tolerances (the fold): its multipliers, Θ and u are h_PQ's, the pieces'
 /// zeros, h_PQ's gate is skipped, and the sum's P joins ζ's pair matrix at
 /// E_Q − E_P (`Nac<Nevpt2>`'s combine divides the pass by it), P and the
-/// basis motion d^CAS's place's. With `dynamic` weights the roots' G and
+/// basis motion d^CAS's place's. With dynamic weights the roots' G and
 /// Z-vectors come first, unless a state's solve took them
 /// ([`Roots::solve`](super::dynamic::Roots::solve)), and h_PQ's q and u
-/// are its Lagrangian's. The pieces' basis-motion matrices come down
-/// through `end`. With `walked`, h_PQ's answer of E\[W\] backwards over
-/// both seeds (`qd::solve`'s), h_PQ's Lagrangian is its rest alone
-/// ([`numerator::seeded`]), its h̄ in the Lagrangian's tenants; h_PQ's solve from `start`.
+/// are its Lagrangian's. With a walked answer, h_PQ's of E\[W\] backwards
+/// over both seeds, h_PQ's Lagrangian is its rest alone
+/// ([`numerator::seeded`]), its h̄ in the Lagrangian's tenants; h_PQ's
+/// solve is `to`'s, from its start.
 ///
 /// # Errors
-/// [`numerator`]'s, the walk's, the root gap's, the
+/// [`numerator()`]'s, the walk's, the root gap's, the
 /// combinations' and the dynamic weights'; a copy's or a read's failure.
-#[expect(
-    clippy::too_many_arguments,
-    clippy::type_complexity,
-    reason = "its callers are outside this file group"
-)]
 pub(super) fn solve<'a: 'r, 'r, 'l>(
     out: &mut Nevpt2ResponseOutput,
-    (lagrange, (spans, scratch)): (&mut Tenants<'a>, (Spans, &Lease<'_>)),
-    (manager, at): (&EriManager, (&EriDims, &BasisSet)),
+    lagrange: &mut Tenants<'a>,
     held: &mut Held<'_>,
-    ((c, h), (h_mo, b), (strings, (vectors, parity)), (weights, energies)): (
-        (Part<'_, f64>, Part<'_, f64>),
-        (
-            Part<'_, f64>,
-            impl Into<BRead<'r, 'r, PinnedScratch<'a, f64>>>,
-        ),
-        (
-            (&DeviceStringSet, &DeviceStringSet),
-            (Part<'_, f64>, Parity),
-        ),
-        (&[f64], &[f64]),
-    ),
-    (space, e_core): ((usize, usize), (f64, &ActiveSpaceInto<'_>)),
-    (pc, f, mult_ediff, dynamic): (
-        Option<f64>,
-        &Functional,
-        bool,
-        &mut Option<Weighted<'_, '_>>,
-    ),
-    ((elements, eigenvalues, eigenvectors), solves_state, walked): (
-        &(Elements, Vec<f64>, Vec<f64>),
-        bool,
-        Option<QdAdjoint<()>>,
-    ),
-    (relaxed, diagonal, tolerance, start): (
-        &mut RelaxedHessian<'_, '_>,
-        &[f64],
-        f64,
-        Option<(&[f64], &[f64], &[f64])>,
-    ),
-    adjoint: (&mut DeviceScratch<'l, f64>, &mut DeviceScratch<'l, f64>),
-    (z_o, z_c, end): (&mut [f64], &mut [f64], PinnedScratch<'_, f64>),
-    (host_info, info, perturbers): (
-        &mut Option<PinnedScratch<'l, i32>>,
-        &mut DeviceScratch<'l, i32>,
-        &mut [f64],
-    ),
+    reference: Reference<'_, 'r, 'r, 'a>,
+    walk: Walk<'_, 'l>,
+    to: Solve<'_, '_, '_>,
+    own: Pairing<'_, '_, 'l>,
 ) -> Status {
-    let uniform = (!out.perturbers.is_state_specific()).then_some(f);
+    let (solves_state, dynamic) = (own.solves_state, own.dynamic);
     let Nevpt2ResponseOutput {
         qd: Some(_),
         coupling: Some(k),
@@ -193,65 +182,41 @@ pub(super) fn solve<'a: 'r, 'r, 'l>(
             "nevpt2_response: a coupling's solve without the QD state's or the coupling's part",
         ));
     };
+    let (ci, weights, energies) = (reference.ci, reference.weights, reference.energies);
     if let Some((roots, space)) = dynamic.as_mut().filter(|_| !solves_state) {
         roots.solve(
-            (manager, at),
+            (reference.manager, (reference.dims, reference.basis)),
             held,
-            ((c, h), (strings, &vectors), *space),
-            relaxed,
-            (diagonal, tolerance),
+            (
+                (reference.c, reference.h),
+                (ci.strings, &ci.vectors),
+                *space,
+            ),
+            to.relaxed,
+            (to.diagonal, to.tolerance),
             residuals,
         )?;
     }
-    let reference = Reference {
-        manager,
-        dims: at.0,
-        basis: at.1,
-        c,
-        h,
-        h_mo,
-        b: b.into(),
-        ci: Ci {
-            strings,
-            vectors,
-            parity,
-        },
-        weights,
-        energies,
-    };
-    let walk = Walk {
-        pc,
-        counts: &f.counts,
-        uniform: uniform.is_some(),
-        host_info,
-        info,
-        perturbers,
-    };
-    let to = Solve {
-        relaxed,
-        diagonal,
-        tolerance,
-        start,
-        dynamic: None,
-    };
-    let own = Coupled {
-        spans,
-        scratch,
-        space,
-        e_core,
-        uniform,
+    let (elements, eigenvalues, eigenvectors) = own.spectrum;
+    let coupled = Coupled {
+        spans: own.spans,
+        scratch: own.scratch,
+        space: own.space,
+        e_core: own.e_core,
+        uniform: walk.uniform.then_some(own.f),
         roots: dynamic.as_mut().map(|(roots, _)| roots),
         eigenvalues,
         eigenvectors,
-        mult_ediff,
-        walked,
-        h_bar: adjoint.0,
-        x: adjoint.1,
-        z_o,
-        z_c,
-        end,
+        mult_ediff: own.mult_ediff,
+        walked: own.walked,
+        h_bar: own.h_bar,
+        x: own.x,
+        z_o: own.z_o,
+        z_c: own.z_c,
+        end: own.end,
     };
-    let Solved { got, zeta, pq } = stages::solves(k, lagrange, held, reference, walk, to, own)?;
+    let solved = stages::solves(k, lagrange, held, reference, walk, to, coupled)?;
+    let Solved { got, zeta, pq } = solved;
     // Beside a state's solve the step's report is the state's.
     if !solves_state {
         let of = Reported {
