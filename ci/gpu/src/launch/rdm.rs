@@ -28,41 +28,77 @@ pub(crate) use adjoint::{
     gather_phi_adjoint, mirror, rebuild_adjoint, traced_dm2_adjoint,
 };
 
-/// `D` of rows `[row_begin, row_begin + row_count)` of `c`, column
-/// `p n + q` of row K `⟨c|E_pq|K⟩`, added into `d`, `row_count × n²` at
-/// leading dimension `row_count` (`fb_ci_rdm_gather_d`). In the symmetric
+/// The string sets and the stretch of their determinants one gather walks.
+///
+/// `[begin, begin + count)` is in the gather's own units, which its doc
+/// names: a vector's rows, determinants, or over a fold the triangle's
+/// elements.
+#[derive(Clone, Copy)]
+pub(crate) struct Span<'a> {
+    /// The orbitals both sets span.
+    pub(crate) n: usize,
+    /// The α strings' set, which carries a restricted space's tables.
+    pub(crate) alpha: &'a DeviceStringSet<'a>,
+    /// The β strings' set.
+    pub(crate) beta: &'a DeviceStringSet<'a>,
+    /// Over a restricted space, the sigma family's pair: the α copy's space
+    /// the gather's rows are over, then the one its vector or Φ is over, 0
+    /// the space and 1 the extended space. `None` is the plain layout, the
+    /// only one a transpose takes.
+    pub(crate) space: Option<(usize, usize)>,
+    /// The first row, determinant or triangle element.
+    pub(crate) begin: usize,
+    /// How many the gather walks from `begin`.
+    pub(crate) count: usize,
+}
+
+/// The two sets' pair indices, [`pair_index`]'s, which the one-hop L2 and
+/// its transpose read.
+#[derive(Clone, Copy)]
+pub(crate) struct PairIndex<'a, A, B> {
+    /// The α set's, `n²` doubles a string.
+    pub(crate) alpha: &'a A,
+    /// The β set's, `n²` doubles a string.
+    pub(crate) beta: &'a B,
+}
+
+/// `D` of rows `[begin, begin + count)` of `span`, of `c`, column
+/// `p n + q` of row K `⟨c|E_pq|K⟩`, added into `d`, `count × n²` at
+/// leading dimension `count` (`fb_ci_rdm_gather_d`). In the symmetric
 /// layout each off-diagonal row is scaled by √2. Over a restricted space
-/// (`space`, the sigma family's: the α copy's spaces the rows and `c` are
-/// over, 0 the space and 1 the extended space; `None` the plain layout) a
-/// link to a determinant the read space does not hold reads zero.
+/// (`span.space`) a link to a determinant the read space does not hold reads zero.
 /// Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (a symmetric layout over two sets
 /// of different counts or over a space, rows past the vector's); a fault
 /// inside the kernel surfaces at the next sync.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(le!(1, span.n) && le!(span.n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    fits_i32!(row_begin.checked_add(row_count)),
+    fits_i32!(span.begin.checked_add(span.count)),
     "the rows' end fits a 32-bit index"
 )]
 #[requires(
-    le!(rows_over(symmetric, alpha, beta, space.map(|s| s.1)), c.len()),
+    le!(rows_over(symmetric, span.alpha, span.beta, span.space.map(|s| s.1)), c.len()),
     "c holds the vector"
 )]
-#[requires(le!(row_count * n * n, d.len()), "d holds the rows' D")]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[requires(le!(span.count * span.n * span.n, d.len()), "d holds the rows' D")]
 #[track_caller]
 pub(crate) fn gather_pairs(
     gpu: &GpuResources,
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
     symmetric: bool,
-    space: Option<(usize, usize)>,
-    (row_begin, row_count): (usize, usize),
+    span: &Span<'_>,
     c: &impl DeviceSlice<f64>,
     d: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Span {
+        n,
+        alpha,
+        beta,
+        space,
+        begin: row_begin,
+        count: row_count,
+    } = *span;
     let _current = ScopedDevice::new(gpu.physical());
     let d = write_address(d);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
@@ -140,14 +176,14 @@ pub(crate) fn assemble(
     launch_status("fb_ci_rdm_assemble", launch)
 }
 
-/// R and L2 of determinants `[begin, begin + width)` between the
+/// R and L2 of `span`'s determinants `[begin, begin + count)` between the
 /// full-layout vectors `bra` ⟨I| and `ket` |J⟩: `R[tu, K] = ⟨K|E_tu|J⟩` into
-/// `r`, `n² × width`, and `L2[pqrs, K] = ⟨I|E_pq E_rs|K⟩` into `l2` over
-/// the pair wedge's rows `(pq) ≥ (rs)` alone, [`wedge_rows`]` × width`
+/// `r`, `n² × count`, and `L2[pqrs, K] = ⟨I|E_pq E_rs|K⟩` into `l2` over
+/// the pair wedge's rows `(pq) ≥ (rs)` alone, [`wedge_rows`]` × count`
 /// (Out's columns' order), both row-major and overwritten
 /// (`fb_ci_rdm3_gather`). One
 /// vector's are `bra` and `ket` the same. `folded`, over one set for both
-/// spins, takes `[begin, begin + width)` as triangle elements `(a, b)`,
+/// spins, takes `[begin, begin + count)` as triangle elements `(a, b)`,
 /// `a ≥ b`, each off-diagonal column scaled by √2, the vectors still in the
 /// full layout. Enqueue-only.
 ///
@@ -155,31 +191,37 @@ pub(crate) fn assemble(
 /// The launch's failure, or its refusal (determinants or triangle elements
 /// past the vectors', a fold over two sets of different counts); a fault
 /// inside the kernel surfaces at the next sync.
-#[requires(le!(1, n) && le!(n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(le!(1, span.n) && le!(span.n, MAX_ORBITALS), "one to 64 orbitals")]
 #[requires(
-    fits_i32!(begin.checked_add(width)),
+    fits_i32!(span.begin.checked_add(span.count)),
     "the determinants' end fits a 32-bit index"
 )]
 #[requires(
-    le!(rows(false, alpha, beta), bra.len()) && le!(rows(false, alpha, beta), ket.len()),
+    le!(rows(false, span.alpha, span.beta), bra.len()) && le!(rows(false, span.alpha, span.beta), ket.len()),
     "bra and ket hold the vectors"
 )]
 #[requires(
-    le!(width * n * n, r.len()) && le!(width * wedge_rows(n), l2.len()),
+    le!(span.count * span.n * span.n, r.len()) && le!(span.count * wedge_rows(span.n), l2.len()),
     "r and l2 hold the tile's R and L2"
 )]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_r_l2(
     gpu: &GpuResources,
     folded: bool,
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    (begin, width): (usize, usize),
-    (bra, ket): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    span: &Span<'_>,
+    bra: &impl DeviceSlice<f64>,
+    ket: &impl DeviceSlice<f64>,
     r: &mut impl DeviceSliceMut<f64>,
     l2: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Span {
+        n,
+        alpha,
+        beta,
+        space: _,
+        begin,
+        count: width,
+    } = *span;
     let _current = ScopedDevice::new(gpu.physical());
     let (r, l2) = (write_address(r), write_address(l2));
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
@@ -225,7 +267,7 @@ pub(crate) const ONE_HOP_MAX_ORBITALS: usize = 16;
 /// `Φ[J, pq] = ⟨c|E_pq|J⟩` of every determinant of the full-layout `c` into
 /// `phi`, `n_det × n²` row-major, or `folded`, the triangle's rows alone,
 /// overwritten (`fb_ci_rdm3_gather_phi`). Over a restricted space (`space`,
-/// [`gather_pairs`]'s), J runs over the rows of space `space.0` of
+/// [`Span::space`]'s pair), J runs over the rows of space `space.0` of
 /// `alpha`'s tables and `c` is over space `space.1`. Enqueue-only.
 ///
 /// # Errors
@@ -340,53 +382,59 @@ pub(crate) fn pair_index(
     launch_status("fb_ci_rdm3_pair_index", launch)
 }
 
-/// The one-hop B of columns `[begin, begin + width)` into `b`, `width` rows
-/// row-major, overwritten (`fb_ci_rdm3_gather_b`): with `with_w`,
+/// The one-hop B of `span`'s columns `[begin, begin + count)` into `b`,
+/// `count` rows row-major, overwritten (`fb_ci_rdm3_gather_b`): with `with_w`,
 /// `[R | W_ca | W_ac]`, `3 n²` a row, through `phi_tilde`,
 /// `Φ̃ = Φ consumeᵀ` (`n_det × n²`), and without, R alone, `n²`, of the
 /// full-layout `c`, `phi_tilde` unread. `parity` 0 walks every
 /// determinant; 1 or −1, the vectors' swap parity, folds as
 /// [`gather_r_l2`] does, over a folded Φ̃ ([`gather_phi`]'s). Over a
-/// restricted space (`space`, [`gather_pairs`]'s), R alone, the columns are
-/// the rows of space `space.0` of `alpha`'s tables and `c` is over space
-/// `space.1`. Enqueue-only.
+/// restricted space (`span.space`), R alone, the columns are the rows of
+/// its first space of `alpha`'s tables and `c` is over its second.
+/// Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (columns past the vector's, a fold
 /// over two sets of different counts, W or a fold over a space); a fault
 /// inside the kernel surfaces at the next sync.
 #[requires(
-    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    le!(1, span.n) && le!(span.n, ONE_HOP_MAX_ORBITALS),
     "one to 16 orbitals"
 )]
 #[requires(
-    fits_i32!(begin.checked_add(width)),
+    fits_i32!(span.begin.checked_add(span.count)),
     "the columns' end fits a 32-bit index"
 )]
 #[requires(
-    le!(rows_over(false, alpha, beta, space.map(|s| s.1)), c.len()),
+    le!(rows_over(false, span.alpha, span.beta, span.space.map(|s| s.1)), c.len()),
     "c holds the vector"
 )]
 #[requires(
-    le!(rows_over(parity != 0, alpha, beta, space.map(|s| s.0)) * n * n, phi_tilde.len()),
+    le!(rows_over(parity != 0, span.alpha, span.beta, span.space.map(|s| s.0)) * span.n * span.n, phi_tilde.len()),
     "phi_tilde holds Φ̃ over the columns' rows"
 )]
 #[requires(
-    le!(width * n * n * if with_w { 3 } else { 1 }, b.len()),
+    le!(span.count * span.n * span.n * if with_w { 3 } else { 1 }, b.len()),
     "b holds the tile's B"
 )]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
 #[track_caller]
 pub(crate) fn gather_b(
     gpu: &GpuResources,
-    (parity, with_w): (i32, bool),
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    space: Option<(usize, usize)>,
-    (begin, width): (usize, usize),
-    (c, phi_tilde): (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    parity: i32,
+    with_w: bool,
+    span: &Span<'_>,
+    c: &impl DeviceSlice<f64>,
+    phi_tilde: &impl DeviceSlice<f64>,
     b: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Span {
+        n,
+        alpha,
+        beta,
+        space,
+        begin,
+        count: width,
+    } = *span;
     let _current = ScopedDevice::new(gpu.physical());
     let b = write_address(b);
     let (links_a, links_b) = (alpha.replacements(), beta.replacements());
@@ -429,50 +477,55 @@ pub(crate) fn gather_b(
     launch_status("fb_ci_rdm3_gather_b", launch)
 }
 
-/// The one-hop L2 of columns `[begin, begin + width)` into `l2`, `width`
-/// rows of [`l2_rows`]`(n, wedge)` row-major, overwritten: with `wedge` the
+/// The one-hop L2 of `span`'s columns `[begin, begin + count)` into `l2`,
+/// `count` rows of [`l2_rows`]`(n, wedge)` row-major, overwritten: with `wedge` the
 /// pair wedge's rows `(pq) ≥ (rs)`, rs-major within a column, and without
 /// every pair's, pq-major, from `phi` ([`gather_phi`]'s) through the two
 /// sets' pair indices ([`pair_index`]'s) (`fb_ci_rdm3_gather_l2`). `parity`
-/// as [`gather_b`]'s. Over a restricted space (`space`, [`gather_pairs`]'s)
-/// the columns are the rows of space `space.0` of `alpha`'s tables and Φ is
-/// over space `space.1`'s. Enqueue-only.
+/// as [`gather_b`]'s. Over a restricted space (`span.space`) the columns are
+/// the rows of its first space of `alpha`'s tables and Φ is over its
+/// second's. Enqueue-only.
 ///
 /// # Errors
 /// The launch's failure, or its refusal (columns past the vector's, a fold
 /// over two sets of different counts or over a space); a fault inside the
 /// kernel surfaces at the next sync.
 #[requires(
-    le!(1, n) && le!(n, ONE_HOP_MAX_ORBITALS),
+    le!(1, span.n) && le!(span.n, ONE_HOP_MAX_ORBITALS),
     "one to 16 orbitals"
 )]
 #[requires(
-    fits_i32!(begin.checked_add(width)),
+    fits_i32!(span.begin.checked_add(span.count)),
     "the columns' end fits a 32-bit index"
 )]
 #[requires(
-    le!(alpha.strings().len() * n * n, index.0.len())
-        && le!(beta.strings().len() * n * n, index.1.len()),
+    le!(span.alpha.strings().len() * span.n * span.n, index.alpha.len())
+        && le!(span.beta.strings().len() * span.n * span.n, index.beta.len()),
     "the indices hold the sets'"
 )]
 #[requires(
-    le!(rows_over(parity != 0, alpha, beta, space.map(|s| s.1)) * n * n, phi.len()),
+    le!(rows_over(parity != 0, span.alpha, span.beta, span.space.map(|s| s.1)) * span.n * span.n, phi.len()),
     "phi holds Φ"
 )]
-#[requires(le!(width * l2_rows(n, wedge), l2.len()), "l2 holds the tile's L2")]
-#[expect(clippy::too_many_arguments, reason = "the launch wrapper's signature")]
+#[requires(le!(span.count * l2_rows(span.n, wedge), l2.len()), "l2 holds the tile's L2")]
 #[track_caller]
 pub(crate) fn gather_l2(
     gpu: &GpuResources,
-    (parity, wedge): (i32, bool),
-    n: usize,
-    (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
-    space: Option<(usize, usize)>,
-    (begin, width): (usize, usize),
-    index: (&impl DeviceSlice<f64>, &impl DeviceSlice<f64>),
+    parity: i32,
+    wedge: bool,
+    span: &Span<'_>,
+    index: &PairIndex<'_, impl DeviceSlice<f64>, impl DeviceSlice<f64>>,
     phi: &impl DeviceSlice<f64>,
     l2: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let Span {
+        n,
+        alpha,
+        beta,
+        space,
+        begin,
+        count: width,
+    } = *span;
     let _current = ScopedDevice::new(gpu.physical());
     let l2 = write_address(l2);
     let tables = space.and_then(|(rows, read)| alpha.space(beta, rows, read));
@@ -498,8 +551,8 @@ pub(crate) fn gather_l2(
             n,
             string_count(alpha),
             string_count(beta),
-            index.0.as_ptr(),
-            index.1.as_ptr(),
+            index.alpha.as_ptr(),
+            index.beta.as_ptr(),
             at,
             begin,
             width,
@@ -547,7 +600,8 @@ pub(crate) fn l2_rows(n: usize, wedge: bool) -> usize {
 pub(crate) fn rebuild(
     gpu: &GpuResources,
     n: usize,
-    (tensors, block): (usize, usize),
+    tensors: usize,
+    block: usize,
     out: &impl DeviceSlice<f64>,
     y: &impl DeviceSlice<f64>,
     x: &mut impl DeviceSliceMut<f64>,
@@ -603,7 +657,8 @@ pub(crate) fn rebuild(
 pub(crate) fn traced_dm2(
     gpu: &GpuResources,
     n: usize,
-    (electrons, tensors): (usize, usize),
+    electrons: usize,
+    tensors: usize,
     out: &impl DeviceSlice<f64>,
     dm1: &impl DeviceSlice<f64>,
     dm2: &mut impl DeviceSliceMut<f64>,
@@ -680,7 +735,8 @@ pub(crate) fn consume_eri(
 #[track_caller]
 pub(crate) fn fdm2(
     gpu: &GpuResources,
-    (ac, transition): (bool, bool),
+    ac: bool,
+    transition: bool,
     n: usize,
     eri: &impl DeviceSlice<f64>,
     dm3: &impl DeviceSlice<f64>,
