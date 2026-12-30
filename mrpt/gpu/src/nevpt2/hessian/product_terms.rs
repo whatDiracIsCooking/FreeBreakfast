@@ -24,8 +24,8 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_T, Part, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_T, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 
 use super::super::adjoint::{Functional, read};
@@ -141,6 +141,122 @@ fn terms_held(f: &Functional, n_det: usize, k: usize) -> usize {
     k * len + 4 * (m2 + bq + n_det) + 2 * len + k * k
 }
 
+/// The coordinates' stacks a product is paired with: ḣ, Ḃ and ċ.
+#[derive(Clone, Copy)]
+pub(super) struct Stacks<'a> {
+    pub(super) t_h: Part<'a, f64>,
+    pub(super) t_b: Part<'a, f64>,
+    pub(super) t_c: Part<'a, f64>,
+}
+
+/// The lengths a pairing reads its stacks and a product by, and the
+/// extents it hands the BLAS.
+pub(super) struct Extents {
+    pub(super) m2: usize,
+    pub(super) bq: usize,
+    pub(super) n_det: usize,
+    pub(super) k: usize,
+    pub(super) m2i: i32,
+    pub(super) bqi: i32,
+    pub(super) ni: i32,
+    pub(super) ki: i32,
+}
+
+/// Narrows the extents of `k` coordinates of `m2`, `bq` and `n_det`
+/// doubles, one past the BLAS's 32-bit dispatch refused `InvalidConfig`.
+fn pairing_extents(m2: usize, bq: usize, n_det: usize, k: usize) -> Result<Extents> {
+    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
+    let blas = |what: &str, extent: usize| {
+        i32::try_from(extent).map_err(|_| {
+            Error::config(format!(
+                "nevpt2 SC Hessian: {what} of {extent} is past the BLAS's 32-bit dispatch"
+            ))
+        })
+    };
+    let (m2i, bqi, ni, ki) = (
+        blas("n_mo²", m2)?,
+        blas("n_aux n_mo²", bq)?,
+        blas("n_det", n_det)?,
+        blas("k", k)?,
+    );
+    Ok(Extents {
+        m2,
+        bq,
+        n_det,
+        k,
+        m2i,
+        bqi,
+        ni,
+        ki,
+    })
+}
+
+/// Pairs each of the k directions of `product` with every t_i into `hvp`,
+/// a column a direction, each down through the host end.
+#[track_caller]
+fn paired_columns<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    gpu: &GpuResources,
+    stacks: &Stacks<'_>,
+    e: &Extents,
+    product: &Part<'_, f64>,
+    paired: &mut PartMut<'_, f64>,
+    host: &mut Option<H>,
+    hvp: &mut [f64],
+) -> Status {
+    let k = e.k;
+    for j in 0..k {
+        let mut column = part_mut(paired, 0, k);
+        pair_with(gpu, stacks, e, product, j, k, &mut column)?;
+        let got = read(gpu, host, &column)?;
+        hvp[k * j..k * (j + 1)].copy_from_slice(&got);
+    }
+    Ok(())
+}
+
+/// Lays the pair's directions (t_j, t_i) into `two` and its partners
+/// (t_i, t_j) into `swap`, each field by field.
+fn lay_pair(
+    gpu: &GpuResources,
+    stacks: &Stacks<'_>,
+    e: &Extents,
+    i: usize,
+    j: usize,
+    two: &mut PartMut<'_, f64>,
+    swap: &mut PartMut<'_, f64>,
+) -> Status {
+    let &Extents { m2, bq, n_det, .. } = e;
+    let (mut th, mut rest) = split_at_mut(two, 2 * m2);
+    let (mut tb, mut tc) = split_at_mut(&mut rest, 2 * bq);
+    let (mut sh, mut rest) = split_at_mut(swap, 2 * m2);
+    let (mut sb, mut sc) = split_at_mut(&mut rest, 2 * bq);
+    let stream = gpu.stream();
+    for (stack, l, t, s) in [
+        (&stacks.t_h, m2, &mut th, &mut sh),
+        (&stacks.t_b, bq, &mut tb, &mut sb),
+        (&stacks.t_c, n_det, &mut tc, &mut sc),
+    ] {
+        stream.copy_device(&mut part_mut(t, 0, l), &part(stack, j * l, l))?;
+        stream.copy_device(&mut part_mut(t, l, l), &part(stack, i * l, l))?;
+        stream.copy_device(&mut part_mut(s, 0, l), &part(stack, i * l, l))?;
+        stream.copy_device(&mut part_mut(s, l, l), &part(stack, j * l, l))?;
+    }
+    Ok(())
+}
+
+/// Returns the ḣ, Ḃ and ċ fields of two directions laid field by field in
+/// `two`.
+fn laid_fields<'a>(
+    two: &'a PartMut<'_, f64>,
+    e: &Extents,
+) -> (Part<'a, f64>, Part<'a, f64>, Part<'a, f64>) {
+    let &Extents { m2, bq, n_det, .. } = e;
+    (
+        part(two, 0, 2 * m2),
+        part(two, 2 * m2, 2 * bq),
+        part(two, 2 * (m2 + bq), 2 * n_det),
+    )
+}
+
 /// Returns the pairings Σ ⟨t_i, product(t_j)⟩ over the k coordinates'
 /// tangents (the module's "Σ ⟨t_A, product(t_B)⟩ and the partnered
 /// pairs").
@@ -168,11 +284,7 @@ fn terms_held(f: &Functional, n_det: usize, k: usize) -> usize {
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "sc_hessian_product's, the stacks in place of the directions"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the products, their pairing, and the pairs, in order"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
@@ -201,20 +313,7 @@ pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
             k * k
         )));
     }
-    // Not blas_extent: this refusal is InvalidConfig, blas_extent's Unsupported.
-    let blas = |what: &str, extent: usize| {
-        i32::try_from(extent).map_err(|_| {
-            Error::config(format!(
-                "nevpt2 SC Hessian: {what} of {extent} is past the BLAS's 32-bit dispatch"
-            ))
-        })
-    };
-    let (m2i, bqi, ni, ki) = (
-        blas("n_mo²", m2)?,
-        blas("n_aux n_mo²", bq)?,
-        blas("n_det", n_det)?,
-        blas("k", k)?,
-    );
+    let e = pairing_extents(m2, bq, n_det, k)?;
     let len = product_len(f, n_det);
     let (mut all, mut rest) = split_at_mut(scratch, k * len);
     let (mut two, mut rest) = split_at_mut(&mut rest, 2 * (m2 + bq + n_det));
@@ -222,8 +321,8 @@ pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let (mut pair_product, mut rest) = split_at_mut(&mut rest, 2 * len);
     let (mut paired, mut work_d) = split_at_mut(&mut rest, k * k);
     let none = part(&stacks.0, 0, 0);
-
-    let sizes = ((m2, bq, n_det), (m2i, bqi, ni, ki));
+    let (t_h, t_b, t_c) = stacks;
+    let t = Stacks { t_h, t_b, t_c };
 
     // Every coordinate's product, paired.
     let whole = sc_hessian_product(
@@ -242,18 +341,8 @@ pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     )?;
     #[expect(clippy::disallowed_macros, reason = "the k × k pairing on the host")]
     let mut hvp = vec![0.0; k * k];
-    for j in 0..k {
-        let mut column = part_mut(&mut paired, 0, k);
-        pair_with(
-            gpu,
-            &stacks,
-            sizes,
-            (&part(&all, 0, k * len), (j, k)),
-            &mut column,
-        )?;
-        let got = read(gpu, host, &column)?;
-        hvp[k * j..k * (j + 1)].copy_from_slice(&got);
-    }
+    let products = part(&all, 0, k * len);
+    paired_columns(gpu, &t, &e, &products, &mut paired, host, &mut hvp)?;
 
     // The pairs, as each other's partners: directions (t_j, t_i), partners
     // (t_i, t_j).
@@ -261,33 +350,8 @@ pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     let mut defect = 0.0_f64;
     let mut refused = String::new();
     for &(i, j) in &pairs {
-        {
-            let (mut th, mut rest) = split_at_mut(&mut two, 2 * m2);
-            let (mut tb, mut tc) = split_at_mut(&mut rest, 2 * bq);
-            let (mut sh, mut rest) = split_at_mut(&mut swap, 2 * m2);
-            let (mut sb, mut sc) = split_at_mut(&mut rest, 2 * bq);
-            let stream = gpu.stream();
-            for (stack, l, t, s) in [
-                (&stacks.0, m2, &mut th, &mut sh),
-                (&stacks.1, bq, &mut tb, &mut sb),
-                (&stacks.2, n_det, &mut tc, &mut sc),
-            ] {
-                stream.copy_device(&mut part_mut(t, 0, l), &part(stack, j * l, l))?;
-                stream.copy_device(&mut part_mut(t, l, l), &part(stack, i * l, l))?;
-                stream.copy_device(&mut part_mut(s, 0, l), &part(stack, i * l, l))?;
-                stream.copy_device(&mut part_mut(s, l, l), &part(stack, j * l, l))?;
-            }
-        }
-        let directions = (
-            part(&two, 0, 2 * m2),
-            part(&two, 2 * m2, 2 * bq),
-            part(&two, 2 * (m2 + bq), 2 * n_det),
-        );
-        let partners = (
-            part(&swap, 0, 2 * m2),
-            part(&swap, 2 * m2, 2 * bq),
-            part(&swap, 2 * (m2 + bq), 2 * n_det),
-        );
+        lay_pair(gpu, &t, &e, i, j, &mut two, &mut swap)?;
+        let (directions, partners) = (laid_fields(&two, &e), laid_fields(&swap, &e));
         let got = sc_hessian_product(
             gpu,
             f,
@@ -316,7 +380,7 @@ pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         let product = part(&pair_product, 0, 2 * len);
         for (u, (row, column)) in [(0, (i, j)), (1, (j, i))] {
             let mut col = part_mut(&mut paired, 0, k);
-            pair_with(gpu, &stacks, sizes, (&product, (u, 2)), &mut col)?;
+            pair_with(gpu, &t, &e, &product, u, 2, &mut col)?;
             hvp[row + k * column] = read(gpu, host, &col)?[row];
         }
     }
@@ -337,24 +401,32 @@ pub fn sc_product_terms<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// `column` = ⟨t_i, P_j⟩ over every coordinate i: three gemvs over the
 /// `stacks` of ḣ, Ḃ and ċ against direction `j`'s h̄, Λ and y of a product
 /// of `count` directions laid out field by field.
-#[expect(
-    clippy::type_complexity,
-    reason = "the stacks, their sizes and the product, each spelled out once"
-)]
 pub(super) fn pair_with(
     gpu: &GpuResources,
-    stacks: &(Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-    ((m2, bq, n_det), (m2i, bqi, ni, ki)): ((usize, usize, usize), (i32, i32, i32, i32)),
-    (product, (j, count)): (&Part<'_, f64>, (usize, usize)),
+    stacks: &Stacks<'_>,
+    e: &Extents,
+    product: &Part<'_, f64>,
+    j: usize,
+    count: usize,
     column: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
+    let &Extents {
+        m2,
+        bq,
+        n_det,
+        m2i,
+        bqi,
+        ni,
+        ki,
+        ..
+    } = e;
     let (h_at, l_at, y_at) = (j * m2, count * m2 + j * bq, count * (m2 + bq) + j * n_det);
     gpu.gemv(
         OP_T,
         m2i,
         ki,
         1.0,
-        &stacks.0,
+        &stacks.t_h,
         m2i,
         &part(product, h_at, m2),
         0.0,
@@ -365,7 +437,7 @@ pub(super) fn pair_with(
         bqi,
         ki,
         1.0,
-        &stacks.1,
+        &stacks.t_b,
         bqi,
         &part(product, l_at, bq),
         1.0,
@@ -376,7 +448,7 @@ pub(super) fn pair_with(
         ni,
         ki,
         1.0,
-        &stacks.2,
+        &stacks.t_c,
         ni,
         &part(product, y_at, n_det),
         1.0,
