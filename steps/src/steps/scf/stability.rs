@@ -18,7 +18,7 @@
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_scf::stability::{self, Kinds, Reference, layout, mode};
 
 use crate::bus::{Config, Dims, MainBus, Shared};
@@ -209,7 +209,7 @@ fn width(shared: &Shared, n_gpus: usize, roots: usize) -> usize {
     let fits = EriManager::jk_densities(
         &dims.eri,
         (Some(dims.n_alpha), 1),
-        (densities(dims), eri.ring),
+        PassSize::new(densities(dims), eri.ring),
         eri.mem_per_gpu,
         (0, 0),
         n_gpus,

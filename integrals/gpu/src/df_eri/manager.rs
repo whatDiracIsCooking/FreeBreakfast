@@ -13,7 +13,7 @@ use fb_core_gpu::device::ForkStream;
 
 use super::dims::{ClassDim, EriDims};
 use super::layout::{
-    PassShape, batches, jk_layout, ring_layout, scratch_layout, share, staging_layout,
+    PassShape, PassSize, batches, jk_layout, ring_layout, scratch_layout, share, staging_layout,
 };
 use super::slab::{Slab, row_bytes};
 use super::{BUILD_STAGING_BYTES, DEFAULT_MEM_PER_GPU, Density, PASS_STAGING_BYTES};
@@ -482,7 +482,7 @@ impl EriManager {
     pub fn jk_densities(
         dims: &EriDims,
         (factor, each): (Option<usize>, usize),
-        (densities, ring): (usize, usize),
+        PassSize { densities, ring }: PassSize,
         mem_per_gpu: Option<u64>,
         least: (usize, usize),
         n_gpus: usize,
@@ -899,8 +899,14 @@ mod tests {
                 // D with its J and K apart, and left factors of five columns
                 // (water's occupied) against a shared one, each with a sum.
                 for (factor, each) in [(None, 2), (Some(5), 1)] {
-                    let most =
-                        EriManager::jk_densities(d, (factor, each), (densities, 2), mem, later, 1);
+                    let most = EriManager::jk_densities(
+                        d,
+                        (factor, each),
+                        PassSize::new(densities, 2),
+                        mem,
+                        later,
+                        1,
+                    );
                     let what = format!("{what}, {factor:?} x {each}");
                     if factor.is_none() {
                         assert!(most >= densities, "{what}: {most}");
@@ -924,10 +930,12 @@ mod tests {
         let d = &water();
         let least = EriManager::least_mem_per_gpu(d, 1, 2);
         for mem in [Some(least), None] {
-            let alone = EriManager::jk_densities(d, (Some(5), 1), (1, 2), mem, (0, 0), 1);
+            let alone =
+                EriManager::jk_densities(d, (Some(5), 1), PassSize::new(1, 2), mem, (0, 0), 1);
             for k in [1, alone + 1, 4 * alone] {
                 let later = EriManager::jk_least(d, (Some(5), 1), (k, 2));
-                let most = EriManager::jk_densities(d, (Some(5), 1), (1, 2), mem, later, 1);
+                let most =
+                    EriManager::jk_densities(d, (Some(5), 1), PassSize::new(1, 2), mem, later, 1);
                 assert!(most >= k, "mem_per_gpu {mem:?}: {k} densities, {most} held");
             }
         }

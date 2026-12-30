@@ -55,7 +55,7 @@ pub(crate) mod stability;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, HeapBuf, Kind, Lease};
 use fb_core_gpu::flow::{Held, Placement, ScopeTime, Slot, Step, StepStreams, View};
-use fb_integrals::df_eri::EriManager;
+use fb_integrals::df_eri::{EriManager, PassSize};
 use fb_orbital_opt::follow::{Follow, MAX_FOLLOWS};
 use serde::{Deserialize, Serialize};
 
@@ -670,7 +670,7 @@ fn pass_width(shared: &Shared, n_gpus: usize, most: usize, what: &str) -> Result
     let width = most.min(EriManager::jk_densities(
         &dims.eri,
         (Some(dims.n_beta), 1),
-        (densities(dims), eri.ring),
+        PassSize::new(densities(dims), eri.ring),
         eri.mem_per_gpu,
         (0, 0),
         n_gpus,

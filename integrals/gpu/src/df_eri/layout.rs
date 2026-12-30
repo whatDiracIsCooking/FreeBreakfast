@@ -136,6 +136,23 @@ pub(crate) fn build_slot(
     .unwrap_or(0)
 }
 
+/// What a pass is sized at: its densities and the depth of its ring.
+#[derive(Clone, Copy)]
+pub struct PassSize {
+    /// The densities of the pass, each D with its J and K apart.
+    pub densities: usize,
+    /// The depth of the pass's ring, one or two.
+    pub ring: usize,
+}
+
+impl PassSize {
+    /// A pass of `densities` densities at a ring of `ring`.
+    #[must_use]
+    pub const fn new(densities: usize, ring: usize) -> Self {
+        Self { densities, ring }
+    }
+}
+
 /// What a J/K call's layout is sized by: each density's matrix, in
 /// doubles, copied to a GPU past gpu0; the most columns a density's
 /// half-transform of an aux row has, `n_ao` from D; the shared right

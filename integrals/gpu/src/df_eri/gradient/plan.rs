@@ -14,7 +14,8 @@ use fb_integrals_sys::{
 use super::second_pass::Kernel;
 use super::{GRADIENT_CELL_FIELDS, MAX_DENSITIES};
 use crate::df_eri::layout::{
-    Regions, ScratchLayout, jk_layout, ring_layout, scratch_layout, scratch_layout_past, share,
+    PassSize, Regions, ScratchLayout, jk_layout, ring_layout, scratch_layout, scratch_layout_past,
+    share,
 };
 use crate::df_eri::manager::{GpuState, batch_widths, sized};
 use crate::df_eri::split::{histogram, sub_cells};
@@ -601,7 +602,7 @@ impl EriManager {
     pub fn gradient_fits(
         dims: &EriDims,
         aux: &BasisSet,
-        (densities, ring): (usize, usize),
+        PassSize { densities, ring }: PassSize,
         mem_per_gpu: Option<u64>,
         ks: &[usize],
         n_gpus: usize,

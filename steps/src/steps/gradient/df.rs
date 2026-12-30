@@ -261,7 +261,7 @@ impl Step<MainBus> for DfGradient<Scf> {
         if !EriManager::gradient_fits(
             &dims.eri,
             aux,
-            (densities(dims), eri.ring),
+            fb_integrals::df_eri::PassSize::new(densities(dims), eri.ring),
             eri.mem_per_gpu,
             &[dims.n_beta],
             budget.gpus(),
