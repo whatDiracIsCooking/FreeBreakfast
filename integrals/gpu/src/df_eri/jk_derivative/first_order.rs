@@ -17,8 +17,8 @@ use fb_core_gpu::flow::Held;
 use fb_recipes::Parity;
 
 use super::blocks::{
-    CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_on, kept_pairs,
-    walk_blocks,
+    BlockSizes, CELL_FIELDS, Sizing, WalkBlock, atom_blocks, block_sizes, bra_work,
+    derivative_block, kept_on, kept_pairs, walk_blocks,
 };
 use super::contract::contract_block;
 use super::fit::fit_block;
@@ -286,13 +286,17 @@ impl EriManager {
             let slab = 3 * s * nk;
             let rows = orbital[run.start].start..orbital[run.end - 1].end;
             let run_kept = kept_on(&kept, &rows);
-            let outside = (nb_max * n / rows.len().max(1), cells_max, h_max);
-            let walk = walk_blocks(aux, &blocks, &run, (&run_kept, &bra_recs), outside);
+            let outside = BlockSizes {
+                nb: nb_max * n / rows.len().max(1),
+                cells: cells_max,
+                h_cells: h_max,
+            };
+            let walk = walk_blocks(aux, &blocks, &run, &run_kept, &bra_recs, outside);
             gpu.stream().zero(&mut jh)?;
             for cut in chunk_ranges(0..m, mb) {
                 let (y0, yb) = (cut.start, cut.len());
                 gpu.stream().zero(&mut part_mut(&mut v, 0, yb * slab))?;
-                for (own, shells, funcs) in &walk {
+                for WalkBlock { own, shells, funcs } in &walk {
                     let whole = own.is_some();
                     let (bk, br, r0, n_row) = if whole {
                         (&kept, 0..n, 0, n)

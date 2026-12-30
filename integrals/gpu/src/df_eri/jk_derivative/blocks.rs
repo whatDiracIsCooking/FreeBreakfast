@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 use fb_basis::BasisSet;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSliceMut, ForkStream, GpuResources, blas_extent, part_mut};
 use fb_integrals_sys::{
@@ -14,8 +14,8 @@ use fb_integrals_sys::{
     three_center_derivative_class, three_center_derivative_stack,
 };
 
-use crate::df_eri::gradient::{aux_funcs, launches};
-use crate::df_eri::layout::Regions;
+use crate::df_eri::gradient::{Carved, GpuRecords, ResidentScratch, aux_funcs, launches, records};
+use crate::df_eri::layout::{Regions, scratch_layout_past};
 use crate::df_eri::split::Split;
 use crate::df_eri::{EriDims, for_each_pair};
 use crate::records::{BraRecords, class_of};
@@ -132,6 +132,39 @@ fn sub_launches(
     }
 }
 
+/// The transform's records in `scratch`, which every call of the walk
+/// reads.
+///
+/// The scratch's first call forms them on `gpu`'s stream, the screen at
+/// `threshold` with them; `call` names the caller where another kind of
+/// call carved the scratch.
+pub(super) fn walk_records<'c, 's>(
+    call: &str,
+    d: &EriDims,
+    basis: &BasisSet,
+    aux: &BasisSet,
+    threshold: f64,
+    gpu: &GpuResources,
+    scratch: &'c mut ResidentScratch<'s>,
+) -> Result<&'c GpuRecords<'s>> {
+    let (lease, past, carved) = scratch.parts(call, |c| matches!(c, Carved::Transform(_)));
+    if matches!(carved, Carved::Nothing) {
+        let at = scratch_layout_past(d, past);
+        let (bra, (aux_dev, aux_rec, aux_sph)) =
+            records(d, (basis, aux), threshold, gpu, lease, at)?;
+        *carved = Carved::Transform(Box::new(GpuRecords {
+            bra,
+            aux_dev,
+            aux_rec,
+            aux_sph,
+        }));
+    }
+    let Carved::Transform(recs) = carved else {
+        unreachable!("the scratch holds the records")
+    };
+    Ok(&**recs)
+}
+
 /// Each class's kept shell pairs as `ssxeri3`'s cells read them: the
 /// pair's record range and its two shells' first spherical functions.
 pub(in crate::df_eri) fn kept_pairs(
@@ -197,7 +230,10 @@ pub(in crate::df_eri) fn kept_on(
 /// rows.len() n_ao nb` at `P + nb (n + n_ao (m − rows.start + rows.len()
 /// k))`, the kernel's row window, so a block over many more aux functions
 /// fits the same room; `rows` must then cut no shell.
-#[expect(clippy::too_many_arguments, reason = "the block's inputs spelled out")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "its callers are outside this file group"
+)]
 pub(in crate::df_eri) fn derivative_block(
     gpu: &GpuResources,
     ring: &ForkStream,
@@ -233,7 +269,7 @@ pub(in crate::df_eri) fn derivative_block(
             let stack = three_center_derivative_stack(up.physical(), (class.la, class.lb, lp))?;
             Ok((stack, (cl, lp, n_cell), span))
         })
-        .collect::<fb_core::error_handling::Result<Vec<_>>>()?;
+        .collect::<Result<Vec<_>>>()?;
     order.sort_by_key(|&(stack, ..)| std::cmp::Reverse(stack));
     let mut flights = Vec::new();
     for (_, (cl, lp, n_cell), span) in order {
@@ -290,47 +326,85 @@ pub(in crate::df_eri) fn derivative_block(
     Ok(())
 }
 
-/// One run's walk over the aux atoms' blocks, `(atom, shells, funcs)`:
-/// each run atom's block whole, with its atom; and the atoms outside the
+/// What sizes a derivative J/K besides its widths, [`block_sizes`]' three
+/// by name.
+#[derive(Clone, Copy)]
+pub(super) struct BlockSizes {
+    /// The largest aux atom's functions.
+    pub(super) nb: usize,
+    /// The largest launch's sub-cells.
+    pub(super) cells: usize,
+    /// The largest block's cell bytes.
+    pub(super) h_cells: usize,
+}
+
+impl From<(usize, usize, usize)> for BlockSizes {
+    fn from((nb, cells, h_cells): (usize, usize, usize)) -> Self {
+        Self { nb, cells, h_cells }
+    }
+}
+
+/// One block of a run's walk over the aux atoms.
+pub(super) struct WalkBlock {
+    /// The block's atom when it is in the run, which reads the block
+    /// whole; `None` for atoms outside the run, joined.
+    pub(super) own: Option<usize>,
+    /// The block's aux shells.
+    pub(super) shells: Range<usize>,
+    /// The block's aux functions.
+    pub(super) funcs: Range<usize>,
+}
+
+/// One run's walk over the aux atoms' blocks.
+///
+/// Each run atom's block whole, with its atom; and the atoms outside the
 /// run in order, consecutive ones joined into one block (no atom) while it
-/// holds at most `nb` functions and its launches over `kept`, the run's
-/// pairs, split over `work` ([`Sizing::Kept`]), fit `cells` sub-cells a
-/// launch and `h_cells` bytes a block: the room the call sized for the
-/// largest atom's block, its X held on the run's rows alone (the caller's
-/// `nb`, `n_ao / rows` times the largest atom's functions). A block outside
-/// the run is read only on the run's rows, which are linear in its aux
-/// functions, so a joined block is its atoms' blocks side by side, launched
-/// once a class and aux momentum over the row window.
+/// holds at most `room.nb` functions and its launches over `kept`, the
+/// run's pairs, split over `work` ([`Sizing::Kept`]), fit `room.cells`
+/// sub-cells a launch and `room.h_cells` bytes a block: the room the call
+/// sized for the largest atom's block, its X held on the run's rows alone
+/// (the caller's `nb`, `n_ao / rows` times the largest atom's functions).
+/// A block outside the run is read only on the run's rows, which are
+/// linear in its aux functions, so a joined block is its atoms' blocks
+/// side by side, launched once a class and aux momentum over the row
+/// window.
 pub(super) fn walk_blocks(
     aux: &BasisSet,
     blocks: &[(Range<usize>, Range<usize>)],
     run: &Range<usize>,
-    (kept, work): (&[Vec<[i32; 4]>], &[usize]),
-    (nb, cells, h_cells): (usize, usize, usize),
-) -> Vec<(Option<usize>, Range<usize>, Range<usize>)> {
+    kept: &[Vec<[i32; 4]>],
+    work: &[usize],
+    room: BlockSizes,
+) -> Vec<WalkBlock> {
     let fits = |shells: &Range<usize>, funcs: usize| {
         let ls = sub_launches(aux, &Sizing::Kept(kept, work), shells);
-        funcs <= nb && ls.iter().all(|l| l.2 <= cells) && cell_bytes(&ls) <= h_cells
+        funcs <= room.nb && ls.iter().all(|l| l.2 <= room.cells) && cell_bytes(&ls) <= room.h_cells
     };
-    let mut out: Vec<(Option<usize>, Range<usize>, Range<usize>)> = Vec::new();
+    let mut out: Vec<WalkBlock> = Vec::new();
     for (a, (shells, funcs)) in blocks.iter().enumerate() {
         if funcs.is_empty() {
             continue;
         }
-        if run.contains(&a) {
-            out.push((Some(a), shells.clone(), funcs.clone()));
-            continue;
-        }
-        if let Some((None, s, f)) = out.last_mut() {
-            let joined = s.start..shells.end;
-            if s.end == shells.start && f.end == funcs.start && fits(&joined, f.len() + funcs.len())
+        let own = run.contains(&a).then_some(a);
+        if own.is_none()
+            && let Some(last) = out.last_mut()
+            && last.own.is_none()
+        {
+            let joined = last.shells.start..shells.end;
+            if last.shells.end == shells.start
+                && last.funcs.end == funcs.start
+                && fits(&joined, last.funcs.len() + funcs.len())
             {
-                *s = joined;
-                f.end = funcs.end;
+                last.shells = joined;
+                last.funcs.end = funcs.end;
                 continue;
             }
         }
-        out.push((None, shells.clone(), funcs.clone()));
+        out.push(WalkBlock {
+            own,
+            shells: shells.clone(),
+            funcs: funcs.clone(),
+        });
     }
     out
 }
@@ -391,27 +465,36 @@ mod tests {
         });
         let blocks = atom_blocks(&aux);
         let orbital: Vec<Range<usize>> = atom_blocks(&basis).into_iter().map(|b| b.1).collect();
-        let walk = |run: Range<usize>, room: (usize, usize, usize)| {
+        let walk = |run: Range<usize>, room: BlockSizes| {
             let rows = orbital[run.start].start..orbital[run.end - 1].end;
             let run_kept = kept_on(&kept, &rows);
-            let w = walk_blocks(&aux, &blocks, &run, (&run_kept, &bra_work(&kept)), room);
-            let funcs: Vec<usize> = w.iter().flat_map(|b| b.2.clone()).collect();
+            let w = walk_blocks(&aux, &blocks, &run, &run_kept, &bra_work(&kept), room);
+            let funcs: Vec<usize> = w.iter().flat_map(|b| b.funcs.clone()).collect();
             assert_eq!(
                 funcs,
                 (0..d.n_aux).collect::<Vec<_>>(),
                 "each function once"
             );
             w.into_iter()
-                .map(|(a, _, f)| (a, f.len()))
+                .map(|b| (b.own, b.funcs.len()))
                 .collect::<Vec<_>>()
         };
-        let sizes = block_sizes(&aux, &Sizing::Kept(&kept, &bra_work(&kept)));
-        assert_eq!(sizes.0, 70, "O's block is the largest");
+        let sizes = BlockSizes::from(block_sizes(&aux, &Sizing::Kept(&kept, &bra_work(&kept))));
+        assert_eq!(sizes.nb, 70, "O's block is the largest");
         assert_eq!(walk(0..1, sizes), [(Some(0), 70), (None, 46)]);
         assert_eq!(walk(1..2, sizes), [(None, 70), (Some(1), 23), (None, 23)]);
         let apart = [(Some(0), 70), (None, 23), (None, 23)];
-        assert_eq!(walk(0..1, (40, sizes.1, sizes.2)), apart);
-        assert_eq!(walk(0..1, (sizes.0, 0, sizes.2)), apart);
-        assert_eq!(walk(0..1, (sizes.0, sizes.1, 0)), apart);
+        assert_eq!(walk(0..1, BlockSizes { nb: 40, ..sizes }), apart);
+        assert_eq!(walk(0..1, BlockSizes { cells: 0, ..sizes }), apart);
+        assert_eq!(
+            walk(
+                0..1,
+                BlockSizes {
+                    h_cells: 0,
+                    ..sizes
+                }
+            ),
+            apart
+        );
     }
 }

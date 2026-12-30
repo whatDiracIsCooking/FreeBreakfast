@@ -17,8 +17,8 @@ use fb_core_gpu::scope;
 use fb_recipes::Parity;
 
 use super::blocks::{
-    CELL_FIELDS, Sizing, atom_blocks, block_sizes, bra_work, derivative_block, kept_on, kept_pairs,
-    walk_blocks,
+    BlockSizes, CELL_FIELDS, Sizing, WalkBlock, atom_blocks, block_sizes, bra_work,
+    derivative_block, kept_on, kept_pairs, walk_blocks,
 };
 use super::contract::contract_block;
 use super::fit::{fit_block, sum_onto_gpu0, walk_b};
@@ -385,9 +385,13 @@ impl EriManager {
                     // X's room holds `n_ao / rows` times the largest atom's
                     // functions of it.
                     let (nb_max, cells_max, h_max) = sizes;
-                    let outside = (nb_max * n / rows.len().max(1), cells_max, h_max);
-                    let walk = walk_blocks(aux, &blocks, &run, (&run_kept, &bra_recs), outside);
-                    for (own, shells, funcs) in &walk {
+                    let outside = BlockSizes {
+                        nb: nb_max * n / rows.len().max(1),
+                        cells: cells_max,
+                        h_cells: h_max,
+                    };
+                    let walk = walk_blocks(aux, &blocks, &run, &run_kept, &bra_recs, outside);
+                    for WalkBlock { own, shells, funcs } in &walk {
                         // [P on A] reads B's whole block, when B's atom is in
                         // the run; otherwise only the run's rows are read, of
                         // consecutive atoms' blocks joined.
