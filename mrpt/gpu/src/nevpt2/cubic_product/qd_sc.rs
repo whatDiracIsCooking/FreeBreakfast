@@ -45,15 +45,16 @@ use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part};
 
-use super::qd_line::{qd_line_product, qd_line_scratch};
+use super::qd_line::{QdInputs, QdLineWalks, QdRoom, qd_line_product, qd_line_scratch};
 use crate::class::Batch;
+use crate::integrals::Counts;
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::hessian_product::product_len;
 #[cfg(doc)]
 use crate::nevpt2::hessian_product::{qd_adjoint_tangent, qd_adjoint_tangent_scratch};
-use crate::nevpt2::qd_adjoint::{Handoff, QdAdjoint, QdBuilt};
+use crate::nevpt2::qd_adjoint::{QdAdjoint, QdBuilt};
 use crate::nevpt2::qd_hvp::{
     QdEmptyReport, sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_scratch,
 };
@@ -62,7 +63,7 @@ use crate::nevpt2::qd_second::{
 };
 use crate::nevpt2::sc::ClassEnergies;
 use crate::nevpt2::sc_adjoint::{
-    EnergyBars, sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
+    sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
 };
 #[cfg(doc)]
 use crate::nevpt2::tangent::{qd_builders_second, qd_builders_tangent};
@@ -235,92 +236,30 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     (host, work): (&mut Option<H>, &mut [f64]),
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdScCubicProduct> {
-    let counts = f.counts;
-    let (adjoint, phi, p_ddot, report, empty) = qd_line_product(
+    let mut walks = ScQdLineWalks {
+        gpu,
+        counts: f.counts,
+        w,
+        batch,
+    };
+    let (h_dot, b_dot, c_dot, w_dot) = line;
+    let inputs = QdInputs {
         gpu,
         f,
-        (h_mo, b_mo),
-        (sigma, strings),
-        (weights, vectors),
-        (z, QD_WHO),
-        line,
-        product,
-        (host, work),
-        scratch,
-        (
-            |qd: &QdBuilt<'_>,
-             sets: &mut [EnergyBars<'_>],
-             lambda: (&mut PartMut<'_, f64>, usize),
-             transition: &mut Handoff<'_>,
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                sc_effective_hamiltonian_adjoint(
-                    gpu,
-                    &counts,
-                    &qd.blocks(),
-                    &qd.pairs(),
-                    w,
-                    batch,
-                    sets,
-                    lambda,
-                    |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| transition(bra, ket, got),
-                    host,
-                    scratch,
-                )
-            },
-            |x: &QdBuilt<'_>,
-             along: &QdBuilt<'_>,
-             sets: &mut [EnergyBars<'_>],
-             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-             transition: &mut Handoff<'_>,
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                let (blocks, pairs) = (along.blocks(), along.pairs());
-                let (_, mut got) = sc_effective_hamiltonian_hvp_partnered(
-                    gpu,
-                    &counts,
-                    &x.blocks(),
-                    &x.pairs(),
-                    w,
-                    batch,
-                    &[(&blocks, &pairs[..])],
-                    &[],
-                    sets,
-                    (std::slice::from_mut(lambda), frozen),
-                    |_, bra, ket, got| transition(bra, ket, got),
-                    host,
-                    scratch,
-                )?;
-                got.pop()
-                    .ok_or_else(|| Error::config(format!("{QD_WHO}: the walk reported no line")))
-            },
-            |v: &QdBuilt<'_>,
-             (first, second): (&QdBuilt<'_>, &QdBuilt<'_>),
-             sets: &mut [EnergyBars<'_>],
-             lambda: (&mut PartMut<'_, f64>, usize),
-             transition: &mut Handoff<'_>,
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                let (dot_blocks, dot_pairs) = (first.blocks(), first.pairs());
-                let (ddot_blocks, ddot_pairs) = (second.blocks(), second.pairs());
-                sc_effective_hamiltonian_second(
-                    gpu,
-                    &counts,
-                    &v.blocks(),
-                    &v.pairs(),
-                    w,
-                    batch,
-                    ((&dot_blocks, &dot_pairs), (&ddot_blocks, &ddot_pairs)),
-                    sets,
-                    lambda,
-                    transition,
-                    host,
-                    scratch,
-                )
-                .map(|(_, empty)| empty)
-            },
-        ),
-    )?;
+        h_mo,
+        b_mo,
+        strings,
+        weights,
+        vectors,
+        z,
+        h_dot,
+        b_dot,
+        c_dot,
+        w_dot,
+        who: QD_WHO,
+    };
+    let (adjoint, phi, p_ddot, report, empty) =
+        qd_line_product(inputs, sigma, product, host, work, scratch, &mut walks)?;
     Ok(QdScCubicProduct {
         adjoint,
         phi,
@@ -328,4 +267,102 @@ pub fn qd_sc_cubic_product<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         report,
         empty,
     })
+}
+
+/// What SC-QD's pair walks read.
+struct ScQdLineWalks<'r> {
+    gpu: &'r GpuResources,
+    counts: Counts,
+    /// H̄ = W.
+    w: &'r [f64],
+    batch: Batch,
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> QdLineWalks<H> for ScQdLineWalks<'_> {
+    type Walked = Vec<ClassEnergies>;
+    type Report = QdEmptyReport;
+    type Second = QdSecondEmpty;
+
+    /// SC's pair walk backwards at the value `qd`; it returns the n²
+    /// elements.
+    #[track_caller]
+    fn walk_back(
+        &mut self,
+        qd: &QdBuilt<'_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<Vec<ClassEnergies>> {
+        let transition = room.transition;
+        sc_effective_hamiltonian_adjoint(
+            self.gpu,
+            &self.counts,
+            &qd.blocks(),
+            &qd.pairs(),
+            self.w,
+            self.batch,
+            room.sets,
+            (room.lambda, room.frozen),
+            |bra: usize, ket: usize, got: [Part<'_, f64>; 3]| transition(bra, ket, got),
+            room.host,
+            room.scratch,
+        )
+    }
+
+    /// The pair walks' second order along `along`, with no partner; it
+    /// returns the walk's report of its empty tuples.
+    #[track_caller]
+    fn second_order(
+        &mut self,
+        x: &QdBuilt<'_>,
+        along: &QdBuilt<'_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<QdEmptyReport> {
+        let (blocks, pairs) = (along.blocks(), along.pairs());
+        let transition = room.transition;
+        let (_, mut got) = sc_effective_hamiltonian_hvp_partnered(
+            self.gpu,
+            &self.counts,
+            &x.blocks(),
+            &x.pairs(),
+            self.w,
+            self.batch,
+            &[(&blocks, &pairs[..])],
+            &[],
+            room.sets,
+            (std::slice::from_mut(room.lambda), room.frozen),
+            |_, bra, ket, got| transition(bra, ket, got),
+            room.host,
+            room.scratch,
+        )?;
+        got.pop()
+            .ok_or_else(|| Error::config(format!("{QD_WHO}: the walk reported no line")))
+    }
+
+    /// The pair walks' bars' second tangent at the value `v` along `first`
+    /// and `second`; it returns its empty perturbers.
+    #[track_caller]
+    fn bars_second(
+        &mut self,
+        v: &QdBuilt<'_>,
+        first: &QdBuilt<'_>,
+        second: &QdBuilt<'_>,
+        room: QdRoom<'_, '_, '_, '_, '_, H>,
+    ) -> Result<QdSecondEmpty> {
+        let (dot_blocks, dot_pairs) = (first.blocks(), first.pairs());
+        let (ddot_blocks, ddot_pairs) = (second.blocks(), second.pairs());
+        sc_effective_hamiltonian_second(
+            self.gpu,
+            &self.counts,
+            &v.blocks(),
+            &v.pairs(),
+            self.w,
+            self.batch,
+            ((&dot_blocks, &dot_pairs), (&ddot_blocks, &ddot_pairs)),
+            room.sets,
+            (room.lambda, room.frozen),
+            room.transition,
+            room.host,
+            room.scratch,
+        )
+        .map(|(_, empty)| empty)
+    }
 }

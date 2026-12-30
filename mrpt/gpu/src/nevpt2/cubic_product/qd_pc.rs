@@ -30,7 +30,6 @@
 //! not see, yet it lifts the raw line's kets (0.08–0.30 at the water point
 //! against 1e-15 along u).
 
-use std::cell::RefCell;
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
@@ -45,7 +44,7 @@ use fb_core_gpu::device::{
 
 #[cfg(doc)]
 use super::pc::pc_cubic_product_pool;
-use super::qd_line::{QdRoom, qd_line_product, qd_line_scratch};
+use super::qd_line::{QdInputs, QdLineWalks, QdRoom, qd_line_product, qd_line_scratch};
 #[cfg(doc)]
 use super::qd_sc::{QdScCubicProduct, qd_sc_cubic_product_scratch};
 use crate::class::Batch;
@@ -57,7 +56,7 @@ use crate::nevpt2::hessian_product::{
 use crate::nevpt2::pc;
 use crate::nevpt2::pc_adjoint::{Held, HeldPool, Pooled, pc_effective_hamiltonian_adjoint_scratch};
 use crate::nevpt2::pc_lift::LIFT_OVERLAP;
-use crate::nevpt2::qd_adjoint::{Handoff, QdAdjoint, QdBuilt};
+use crate::nevpt2::qd_adjoint::{QdAdjoint, QdBuilt};
 use crate::nevpt2::qd_hvp::{
     PcQdLifts, pc_effective_hamiltonian_hvp, pc_effective_hamiltonian_hvp_scratch,
     pc_effective_hamiltonian_lifts, pc_effective_hamiltonian_lifts_scratch,
@@ -65,7 +64,6 @@ use crate::nevpt2::qd_hvp::{
 use crate::nevpt2::qd_second::{
     pc_effective_hamiltonian_second, pc_effective_hamiltonian_second_scratch,
 };
-use crate::nevpt2::sc_adjoint::EnergyBars;
 
 /// What [`qd_pc_cubic_product`] returns beside the product.
 #[derive(Clone, Debug)]
@@ -277,7 +275,7 @@ where
         )));
     }
     let (store, mut rest) = split_at_mut(scratch, held);
-    let walks = RefCell::new(PcQdLineWalks {
+    let mut walks = PcQdLineWalks {
         gpu,
         counts,
         strings,
@@ -291,71 +289,25 @@ where
         bases: Vec::new(),
         info: part_mut(info, 0, 1),
         host_info,
-    });
-    let (adjoint, phi, p_ddot, lifts, ()) = qd_line_product(
+    };
+    let (h_dot, b_dot, c_dot, w_dot) = line;
+    let inputs = QdInputs {
         gpu,
         f,
-        (h_mo, b_mo),
-        (sigma, strings),
-        (weights, vectors),
-        (z, QD_PC_WHO),
-        line,
-        product,
-        (host, work),
-        &mut rest,
-        (
-            |qd: &QdBuilt<'_>,
-             sets: &mut [EnergyBars<'_>],
-             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-             transition: &mut Handoff<'_>,
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                let room = QdRoom {
-                    sets,
-                    lambda,
-                    frozen,
-                    transition,
-                    host,
-                    scratch,
-                };
-                walks.borrow_mut().walk_back(qd, room)
-            },
-            |x: &QdBuilt<'_>,
-             along: &QdBuilt<'_>,
-             sets: &mut [EnergyBars<'_>],
-             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-             transition: &mut Handoff<'_>,
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                let room = QdRoom {
-                    sets,
-                    lambda,
-                    frozen,
-                    transition,
-                    host,
-                    scratch,
-                };
-                walks.borrow_mut().second_order(x, along, room)
-            },
-            |v: &QdBuilt<'_>,
-             (first, second): (&QdBuilt<'_>, &QdBuilt<'_>),
-             sets: &mut [EnergyBars<'_>],
-             (lambda, frozen): (&mut PartMut<'_, f64>, usize),
-             transition: &mut Handoff<'_>,
-             host: &mut Option<H>,
-             scratch: &mut PartMut<'_, f64>| {
-                let room = QdRoom {
-                    sets,
-                    lambda,
-                    frozen,
-                    transition,
-                    host,
-                    scratch,
-                };
-                walks.borrow_mut().bars_second(v, first, second, room)
-            },
-        ),
-    )?;
+        h_mo,
+        b_mo,
+        strings,
+        weights,
+        vectors,
+        z,
+        h_dot,
+        b_dot,
+        c_dot,
+        w_dot,
+        who: QD_PC_WHO,
+    };
+    let (adjoint, phi, p_ddot, lifts, ()) =
+        qd_line_product(inputs, sigma, product, host, work, &mut rest, &mut walks)?;
     Ok(QdPcCubicProduct {
         adjoint,
         phi,
@@ -386,11 +338,19 @@ struct PcQdLineWalks<'r, 's, I> {
     host_info: &'s mut Option<I>,
 }
 
-impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcQdLineWalks<'_, '_, I> {
+impl<H, I> QdLineWalks<H> for PcQdLineWalks<'_, '_, I>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+{
+    type Walked = Vec<pc::ClassEnergies>;
+    type Report = PcQdLifts;
+    type Second = ();
+
     /// PC's pair walk backwards at the value `qd`, its base walks filling
     /// the store; it returns the n² elements.
     #[track_caller]
-    fn walk_back<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    fn walk_back(
         &mut self,
         qd: &QdBuilt<'_>,
         room: QdRoom<'_, '_, '_, '_, '_, H>,
@@ -415,7 +375,7 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcQdLineWalks<'_, '_, I> {
     /// has no cubic, then the pair walks' second order along `along` at
     /// the base walks.
     #[track_caller]
-    fn second_order<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    fn second_order(
         &mut self,
         x: &QdBuilt<'_>,
         along: &QdBuilt<'_>,
@@ -480,7 +440,7 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcQdLineWalks<'_, '_, I> {
     /// builders' first and second tangents `first` and `second`, at the
     /// base walks.
     #[track_caller]
-    fn bars_second<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+    fn bars_second(
         &mut self,
         v: &QdBuilt<'_>,
         first: &QdBuilt<'_>,
