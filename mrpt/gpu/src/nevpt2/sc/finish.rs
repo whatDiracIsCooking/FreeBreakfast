@@ -41,36 +41,68 @@ pub(in crate::nevpt2) fn sijrs_nearest(e_core: &[f64], e_virt: &[f64]) -> f64 {
     nearest
 }
 
+/// One read's norm and H tables and where they sit in the class.
+#[derive(Clone, Copy)]
+pub(super) struct Tables<'t> {
+    pub(super) class: Class,
+    /// The state's own entry, or a transition's.
+    pub(super) own: bool,
+    /// The batch `[b0, b1)` of the class's batch axis the tables cover.
+    pub(super) b0: usize,
+    pub(super) b1: usize,
+    pub(super) norm: &'t [f64],
+    pub(super) h: &'t [f64],
+    /// A one-function class's η, or none.
+    pub(super) eta: Option<f64>,
+}
+
+/// What a class's finish sums into over its reads.
+pub(super) struct Tally<'t> {
+    /// `Σ_k N_k`.
+    pub(super) norm: f64,
+    /// `Σ_k N_k c_k`, a transition entry's 0.
+    pub(super) energy: f64,
+    /// The smallest denominator of the kept perturbers so far.
+    pub(super) nearest: f64,
+    /// Each perturber's amplitude, a transition entry's packed norm.
+    pub(super) amplitudes: &'t mut [f64],
+    /// How many of them are written.
+    pub(super) written: usize,
+}
+
 /// One read's share of a class: its tables packed into perturbers
 /// (Sijr's over `(r, j ≤ i)`, Srsi's over `(r ≤ s, i)`, each the sum of a
 /// pair, the diagonal halved; Sir's `(i, r)` tables read over `(r, i)`),
-/// each one's Δ over the batch `[b0, b1)` from the orbital energies, and PySCF's `_norm_to_energy`
-/// summed into `sums`, each amplitude appended and each kept perturber's
-/// `|Δ + H / N|` (a one-function class's `|Δ + η|`) taken into `nearest`,
-/// the smallest, a NaN kept; of a transition entry (not `own`), each
+/// each one's Δ over the batch `[b0, b1)` from the orbital energies `ec`
+/// and `ev`, and PySCF's `_norm_to_energy` summed into `tally`, each
+/// amplitude appended and each kept perturber's `|Δ + H / N|` (a
+/// one-function class's `|Δ + η|`) taken into its `nearest`, the
+/// smallest, a NaN kept; of a transition entry (not `own`), each
 /// packed norm appended and summed alone.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the class, its read and what it sums into"
-)]
 pub(super) fn finish(
     counts: &Counts,
-    (ec, ev): (&[f64], &[f64]),
-    (class, own): (Class, bool),
-    (b0, b1): (usize, usize),
-    (norm, h): (&[f64], &[f64]),
-    eta: Option<f64>,
-    (sums, nearest): (&mut (f64, f64), &mut f64),
-    (amplitudes, at): (&mut [f64], &mut usize),
+    ec: &[f64],
+    ev: &[f64],
+    read: &Tables<'_>,
+    tally: &mut Tally<'_>,
 ) {
     let (nc, nv) = (counts.core, counts.virt);
+    let Tables {
+        class,
+        own,
+        b0,
+        b1,
+        norm,
+        h,
+        eta,
+    } = *read;
     let mut add = |a: usize, b: usize, scale: f64, d: f64| {
         let n_k = scale * (norm[a] + norm[b]);
-        sums.0 += n_k;
-        let k = *at;
-        *at += 1;
+        tally.norm += n_k;
+        let k = tally.written;
+        tally.written += 1;
         if !own {
-            amplitudes[k] = n_k;
+            tally.amplitudes[k] = n_k;
             return;
         }
         let h_k = scale * (h[a] + h[b]);
@@ -80,11 +112,11 @@ pub(super) fn finish(
             None => None,
         };
         if let Some(den) = den {
-            *nearest = nearer(*nearest, den.abs());
+            tally.nearest = nearer(tally.nearest, den.abs());
         }
         let c = den.map_or(0.0, |den| -1.0 / den);
-        sums.1 += n_k * c;
-        amplitudes[k] = c;
+        tally.energy += n_k * c;
+        tally.amplitudes[k] = c;
     };
     let half = |same: bool| if same { 0.5 } else { 1.0 };
     match class {
@@ -153,7 +185,7 @@ pub(super) fn finish(
 mod tests {
     use fb_core::testing::Seeded;
 
-    use super::{Class, Counts, finish, nearer, sijrs_nearest};
+    use super::{Class, Counts, Tables, Tally, finish, nearer, sijrs_nearest};
 
     /// A constructed spread of `len` values in `[lo, lo + width)`, the
     /// same every run.
@@ -162,6 +194,17 @@ mod tests {
         (0..len)
             .map(|_| lo + width * (0.5 * (x.next_f64() + 1.0)))
             .collect()
+    }
+
+    /// A finish's sums before its first read, over `amplitudes`.
+    fn fresh(amplitudes: &mut [f64]) -> Tally<'_> {
+        Tally {
+            norm: 0.0,
+            energy: 0.0,
+            nearest: f64::INFINITY,
+            amplitudes,
+            written: 0,
+        }
     }
 
     fn relative(got: f64, want: f64) -> f64 {
@@ -188,22 +231,19 @@ mod tests {
         let mut norm = spread(count, 3, (0.01, 0.2));
         let h = spread(count, 4, (-0.3, 0.6));
         norm[5] = 1e-15;
-        let (mut sums, mut nearest) = ((0.0, 0.0), f64::INFINITY);
         let mut amplitudes = [0.0; 16];
-        let tables = (&norm[..], &h[..]);
-        let at = (0, counts.virt);
-        let sir = (Class::Sir, true);
-        let into = (&mut sums, &mut nearest);
-        finish(
-            &counts,
-            (&ec, &ev),
-            sir,
-            at,
-            tables,
-            None,
-            into,
-            (&mut amplitudes, &mut 0),
-        );
+        let mut tally = fresh(&mut amplitudes);
+        let sir = Tables {
+            class: Class::Sir,
+            own: true,
+            b0: 0,
+            b1: counts.virt,
+            norm: &norm,
+            h: &h,
+            eta: None,
+        };
+        finish(&counts, &ec, &ev, &sir, &mut tally);
+        let nearest = tally.nearest;
         let mut want = f64::INFINITY;
         for (r, e_r) in ev.iter().enumerate() {
             for (i, e_i) in ec.iter().enumerate() {
@@ -221,22 +261,20 @@ mod tests {
         // its norm zero and below the guard.
         let count = counts.virt * counts.virt;
         let (norm, h) = (spread(count, 7, (0.0, 0.0)), spread(count, 8, (0.0, 0.0)));
-        let (mut sums, mut nearest) = ((0.0, 0.0), f64::INFINITY);
         let mut amplitudes = [0.0; 16];
+        let mut tally = fresh(&mut amplitudes);
         let eta = -0.37;
-        let tables = (&norm[..], &h[..]);
-        let into = (&mut sums, &mut nearest);
-        let srs = (Class::Srs, true);
-        finish(
-            &counts,
-            (&ec, &ev),
-            srs,
-            at,
-            tables,
-            Some(eta),
-            into,
-            (&mut amplitudes, &mut 0),
-        );
+        let srs = Tables {
+            class: Class::Srs,
+            own: true,
+            b0: 0,
+            b1: counts.virt,
+            norm: &norm,
+            h: &h,
+            eta: Some(eta),
+        };
+        finish(&counts, &ec, &ev, &srs, &mut tally);
+        let nearest = tally.nearest;
         let want = (ev.iter())
             .flat_map(|e_r| ev.iter().map(move |e_s| (e_r + e_s + eta).abs()))
             .fold(f64::INFINITY, f64::min);
