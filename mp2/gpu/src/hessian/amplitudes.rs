@@ -4,11 +4,13 @@
 //! layout ([`tenants`], [`Tenants`]), its inputs ([`Inputs`]) and host buffers ([`Buffers`]). The
 //! `fb-steps` step `mp2_hessian_amplitudes` calls it.
 
+mod field;
+
 use std::ops::Range;
 
 use fb_basis::BasisSet;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{DeviceBuf, HeapBuf, Layout, Lease, Span};
+use fb_core_gpu::budget::{DeviceBuf, HeapBuf, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
     ForkStream, LEFT, LOWER, NON_UNIT, OP_N, OP_T, blas_extent, part, part_mut,
 };
@@ -20,10 +22,11 @@ use fb_integrals_host::df_metric_hessian::metric_first_gather;
 use fb_integrals_host::pool::HostPool;
 
 use super::{
-    GEMM, OnGpu, carry_back, first_order_y, fit_coordinate, fock_block, orbital_response, respond,
-    shares_len,
+    Batch, Extents, FirstOrder, GEMM, OnGpu, OnGpu0, Orbitals, Responses, carry_back,
+    first_order_y, fit_coordinate, fock_block, orbital_response, respond, shares_len,
 };
 use crate::ResponsePhase;
+use crate::lagrangian::Integrals;
 
 /// gpu0, where the fit runs.
 const GPU0: usize = 0;
@@ -108,7 +111,7 @@ pub struct Buffers {
 ///
 /// A batch of atoms at a time, `B^[x]`, the rotations, the rotated stack and F̃^x's blocks; the
 /// response phase on every GPU ([`respond`]); each coordinate's Γ^(x), its first-order Y
-/// ([`first_order_y`]), its fit ([`fit_coordinate`]) and its row; pass two over the batch; then the
+/// (`first_order_y`), its fit ([`fit_coordinate`]) and its row; pass two over the batch; then the
 /// field's three components. `held` holds every GPU's lock and the manager's, `rings` each GPU's
 /// ring stream, gpu0 first; `scratch` is the lease [`tenants`] laid out on every GPU at `sizing`;
 /// `(nf, a, v)` the frozen, active and virtual orbitals; `pool` runs the host's metric terms. Into
@@ -123,9 +126,8 @@ pub struct Buffers {
 /// never leaves, or with no gpu0 among the tenants.
 #[expect(
     clippy::too_many_arguments,
-    reason = "the part's manager, GPUs, lease and arrays"
+    reason = "its callers are outside this file group"
 )]
-#[expect(clippy::too_many_lines, reason = "the loop, in its order")]
 pub fn amplitudes_part(
     manager: &EriManager,
     (eri, basis, aux): (&EriDims, &BasisSet, &BasisSet),
@@ -139,27 +141,158 @@ pub fn amplitudes_part(
     let sizing = *sizing;
     let (n, q, n_atom) = (eri.n_ao, eri.n_aux, aux.natoms() as usize);
     let o = nf + a;
-    let (qav, x_all) = (q * a * v, 3 * n_atom);
-    let (c, eps, c_device) = (inp.c, inp.eps, inp.c_device);
-    let [s_stack, f_stack, g_stack] = inp.stacks;
-    let (b_ia, gamma) = (inp.b_ia, inp.gamma);
-    let c_act = part(c_device, n * nf, n * a);
-    let c_vir = part(c_device, n * o, n * v);
+    let cx = Context {
+        eri: Integrals {
+            manager,
+            dims: eri,
+            basis,
+        },
+        aux,
+        pool,
+        inp,
+        nf,
+        o,
+        n,
+        q,
+        qav: q * a * v,
+        x_all: 3 * n_atom,
+        orb: Orbitals {
+            c: inp.c,
+            c_act: part(inp.c_device, n * nf, n * a),
+            c_vir: part(inp.c_device, n * o, n * v),
+            a,
+            v,
+        },
+        ext: Extents {
+            dn: blas_extent(GEMM, n)?,
+            dq: blas_extent(GEMM, q)?,
+            dav: blas_extent(GEMM, a * v)?,
+        },
+    };
     let s = sizing.atoms;
-    let (dn, dq, dav) = (
-        blas_extent(GEMM, n)?,
-        blas_extent(GEMM, q)?,
-        blas_extent(GEMM, a * v)?,
-    );
+    let (mut t, staged) = carve(&cx, scratch, &sizing, held.all_gpus().len());
+    let mut pass_scratch = ResidentScratch::new(scratch, (0, 0));
+    let mut transform_scratch = ResidentScratch::new(scratch, t.pass_past);
+    let aux_rows = constants(&cx, held, staged, &mut t, out)?;
 
-    // The tenants, carved once.
-    let gpus_n = held.all_gpus().len();
+    let batches = n_atom.div_ceil(s);
+    for batch in 0..batches {
+        let atoms = batch * s..((batch + 1) * s).min(n_atom);
+        let (x0, k) = (3 * atoms.start, 3 * atoms.len());
+        let phase = sizing.phases[usize::from(atoms.len() < s)];
+
+        // 1. B^[x] of the batch's coordinates, carried to the host.
+        let stage = scope!("first-order B_ia");
+        first_order_b(
+            &cx,
+            held,
+            &mut transform_scratch,
+            atoms.clone(),
+            s,
+            &mut t.zero,
+            out,
+        )?;
+        // 2. The rotations, the rotated stack and F̃^x's blocks.
+        for c_at in 0..k {
+            rotation(&cx, held, x0 + c_at, c_at, k, &mut t.zero, out)?;
+        }
+        drop(stage);
+
+        // 3. The response phase on every GPU.
+        let stage = scope!("response phase");
+        respond(
+            &mut held.all_gpus(),
+            rings,
+            &mut t.ons,
+            &phase,
+            &Batch {
+                a,
+                v,
+                b_ia: inp.b_ia,
+                b_x: &out.b_tilde[..k * cx.qav],
+                fock: &out.fock[..k * (a * a + v * v)],
+            },
+            Responses {
+                gamma_x: &mut out.gamma_x[..k * cx.qav],
+                shares: &mut out.shares[..],
+                p_ij: &mut out.p_ij[a * a * x0..][..a * a * k],
+                p_ab: &mut out.p_ab[v * v * x0..][..v * v * k],
+            },
+        )?;
+        drop(stage);
+
+        // 4. Each coordinate's Γ^(x), its Y, its fit and its row.
+        for c_at in 0..k {
+            coordinate(&cx, held, &aux_rows, x0 + c_at, c_at, &mut t.zero, out)?;
+        }
+        // 5. Pass two once over the batch's k fitted Γ^(x), the
+        // derivative integrals shared by its densities.
+        pass_two(&cx, held, &mut pass_scratch, x0, k, out)?;
+    }
+    field::field(&cx, held, rings, &sizing.phases[2], &mut t, out)
+}
+
+/// What every stage of the part reads: the manager, the aux basis, the host pool, the inputs, the
+/// orbitals and the dimensions.
+struct Context<'a> {
+    /// The manager at the ERI's dimensions and the orbital basis.
+    eri: Integrals<'a>,
+    /// The aux basis.
+    aux: &'a BasisSet,
+    /// The host pool of the metric's terms.
+    pool: &'a HostPool,
+    /// The part's inputs.
+    inp: &'a Inputs<'a>,
+    /// The frozen orbitals.
+    nf: usize,
+    /// The occupied orbitals, frozen and active.
+    o: usize,
+    /// The AOs.
+    n: usize,
+    /// The aux functions.
+    q: usize,
+    /// `n_aux n_act n_vir`.
+    qav: usize,
+    /// The nuclear coordinates, `3 n_atom`.
+    x_all: usize,
+    /// C on the host and its active and virtual columns on gpu0.
+    orb: Orbitals<'a>,
+    /// The dimensions as a gemm takes them.
+    ext: Extents,
+}
+
+/// The part's tenants, carved once: every GPU's of the phase, and gpu0's past them.
+struct Carved<'l> {
+    /// Every GPU's tenants of the phase.
+    ons: Vec<OnGpu<'l>>,
+    /// gpu0's tenants.
+    zero: OnGpu0<'l>,
+    /// The `past` of the transform.
+    pass_past: (usize, usize),
+}
+
+/// The host ends the constants go up from, each written once.
+struct Staged<'l> {
+    /// The orbital energies' host end, one a GPU.
+    h_eps: Vec<PinnedScratch<'l, f64>>,
+    /// M¹'s host end.
+    h_m1: PinnedScratch<'l, f64>,
+}
+
+/// Every GPU's tenants carved from `scratch`, as [`tenants`] laid them out at `sizing`.
+fn carve<'l>(
+    cx: &Context<'_>,
+    scratch: &'l Lease<'_>,
+    sizing: &Sizing,
+    gpus_n: usize,
+) -> (Carved<'l>, Staged<'l>) {
+    let n_atom = cx.x_all / 3;
     let mut layouts: Vec<Tenants> = (0..gpus_n)
-        .map(|g| tenants((eri, n_atom), (a, v), &sizing, g))
+        .map(|g| tenants((cx.eri.dims, n_atom), (cx.orb.a, cx.orb.v), sizing, g))
         .collect();
     let pass_past = layouts[GPU0].pass;
     let g0 = layouts[GPU0].gpu0.take().expect("gpu0's tenants");
-    let (h_eps, mut ons): (Vec<_>, Vec<OnGpu<'_>>) = layouts
+    let (h_eps, ons): (Vec<_>, Vec<OnGpu<'_>>) = layouts
         .into_iter()
         .enumerate()
         .map(|(g, t)| {
@@ -174,47 +307,69 @@ pub fn amplitudes_part(
             (scratch.pinned(g, t.h_eps), on)
         })
         .unzip();
-    let mut m1 = scratch.device(GPU0, g0.m1);
-    let mut l = scratch.device(GPU0, g0.l);
-    let mut tile = scratch.device(GPU0, g0.tile);
-    let mut flag = scratch.device(GPU0, g0.flag);
-    let mut c_gamma = scratch.device(GPU0, g0.c_gamma);
-    let mut z = scratch.device(GPU0, g0.z);
-    let mut u = scratch.device(GPU0, g0.u);
-    let mut factors = scratch.device(GPU0, g0.factors);
-    let mut slab = scratch.device(GPU0, g0.slab);
-    let mut product = scratch.device(GPU0, g0.product);
-    let mut h_z = Some(scratch.pinned(GPU0, g0.h_z));
-    let mut h_u = Some(scratch.pinned(GPU0, g0.h_u));
-    let mut h_slab = Some(scratch.pinned(GPU0, g0.h_slab));
-    let mut h_y = Some(scratch.pinned(GPU0, g0.h_y));
-    let mut h_m1 = scratch.pinned(GPU0, g0.h_m1);
-    let mut pass_scratch = ResidentScratch::new(scratch, (0, 0));
-    let mut transform_scratch = ResidentScratch::new(scratch, pass_past);
+    let zero = OnGpu0 {
+        m1: scratch.device(GPU0, g0.m1),
+        l: scratch.device(GPU0, g0.l),
+        tile: scratch.device(GPU0, g0.tile),
+        flag: scratch.device(GPU0, g0.flag),
+        c_gamma: scratch.device(GPU0, g0.c_gamma),
+        z: scratch.device(GPU0, g0.z),
+        u: scratch.device(GPU0, g0.u),
+        factors: scratch.device(GPU0, g0.factors),
+        slab: scratch.device(GPU0, g0.slab),
+        product: scratch.device(GPU0, g0.product),
+        h_z: Some(scratch.pinned(GPU0, g0.h_z)),
+        h_u: Some(scratch.pinned(GPU0, g0.h_u)),
+        h_slab: Some(scratch.pinned(GPU0, g0.h_slab)),
+        h_y: Some(scratch.pinned(GPU0, g0.h_y)),
+    };
+    let h_m1 = scratch.pinned(GPU0, g0.h_m1);
+    (
+        Carved {
+            ons,
+            zero,
+            pass_past,
+        },
+        Staged { h_eps, h_m1 },
+    )
+}
 
-    // The constants: the active energies on every GPU, M¹ on gpu0, L
-    // and c_Γ = L⁻ᵀ Γ; Γ with its indices exchanged on the host.
+/// The constants, and each aux atom's functions: the active energies on every GPU, M¹ on gpu0, L
+/// and `c_Γ = L⁻ᵀ Γ`; Γ with its indices exchanged on the host.
+fn constants(
+    cx: &Context<'_>,
+    held: &mut Held<'_>,
+    staged: Staged<'_>,
+    t: &mut Carved<'_>,
+    out: &mut Buffers,
+) -> Result<Vec<Range<usize>>> {
     let stage = scope!("constants");
+    let (q, a, v) = (cx.q, cx.orb.a, cx.orb.v);
+    let (dq, dav) = (cx.ext.dq, cx.ext.dav);
+    let (inp, aux, gamma) = (cx.inp, cx.aux, cx.inp.gamma);
+    let Staged { h_eps, mut h_m1 } = staged;
     {
         let mut gpus = held.all_gpus();
-        for ((gpu, on), mut h) in gpus.iter_mut().zip(ons.iter_mut()).zip(h_eps) {
-            h.copy_from_slice(&eps[nf..n]);
+        for ((gpu, on), mut h) in gpus.iter_mut().zip(t.ons.iter_mut()).zip(h_eps) {
+            h.copy_from_slice(&inp.eps[cx.nf..cx.n]);
             // Nothing rewrites the host end: the `Pending` is dropped,
             // its bytes carved to the step's end.
             drop(gpu.stream().upload(&mut on.eps, h)?);
         }
     }
-    pool.install(|| metric_first_gather(aux, inp.metric_first, &mut h_m1));
-    let mut staged = h_z.take().expect("Z's host end is home");
+    cx.pool
+        .install(|| metric_first_gather(aux, inp.metric_first, &mut h_m1));
+    let zero = &mut t.zero;
+    let mut staged = zero.h_z.take().expect("Z's host end is home");
     staged.copy_from_slice(gamma);
     {
         let gpu = held.gpu(GPU0);
-        drop(gpu.stream().upload(&mut m1, h_m1)?);
-        let up = gpu.stream().upload(&mut c_gamma, staged)?;
-        gpu.stream().copy_device(&mut l, inp.metric)?;
+        drop(gpu.stream().upload(&mut zero.m1, h_m1)?);
+        let up = gpu.stream().upload(&mut zero.c_gamma, staged)?;
+        gpu.stream().copy_device(&mut zero.l, inp.metric)?;
         // The manager factored this metric at its build and refused one
         // not positive definite: the flag is not read again.
-        fb_recipes::cholesky(gpu, q, &mut l, &mut tile, &mut flag)?;
+        fb_recipes::cholesky(gpu, q, &mut zero.l, &mut zero.tile, &mut zero.flag)?;
         fb_recipes::trsm(
             gpu,
             LEFT,
@@ -224,12 +379,12 @@ pub fn amplitudes_part(
             dq,
             dav,
             1.0,
-            &l,
+            &zero.l,
             dq,
-            &mut c_gamma,
+            &mut zero.c_gamma,
             dq,
         )?;
-        h_z = Some(turn_read!(up)?);
+        zero.h_z = Some(turn_read!(up)?);
     }
     for i in 0..a {
         for b in 0..v {
@@ -253,349 +408,290 @@ pub fn amplitudes_part(
         })
         .collect();
     drop(stage);
+    Ok(aux_rows)
+}
 
-    let batches = n_atom.div_ceil(s);
-    for batch in 0..batches {
-        let atoms = batch * s..((batch + 1) * s).min(n_atom);
-        let (x0, k) = (3 * atoms.start, 3 * atoms.len());
-        let phase = sizing.phases[usize::from(atoms.len() < s)];
-
-        // 1. B^[x] of the batch's coordinates, carried to the host.
-        let stage = scope!("first-order B_ia");
-        let blocks = &mut out.b_tilde[..];
-        manager.transform_derivative(
-            eri,
-            (basis, aux),
-            held,
-            &mut transform_scratch,
-            atoms.clone(),
-            (c_act, a),
-            (c_vir, v),
-            part(&m1, 0, 3 * q * q),
-            (&mut slab, s),
-            |gpu, run, of| {
-                let len = 3 * run.len() * qav;
-                let at = 3 * (run.start - atoms.start) * qav;
-                let h = h_slab.take().expect("the slab's host end is home");
-                let h = turn_read!(gpu.stream().download(h, &of)?)?;
-                blocks[at..at + len].copy_from_slice(&h[..len]);
-                h_slab = Some(h);
-                Ok(())
-            },
-        )?;
-        // 2. The rotations, the rotated stack and F̃^x's blocks.
-        for c_at in 0..k {
-            let x = x0 + c_at;
-            let mut staged = h_u.take().expect("U's host end is home");
-            orbital_response(
-                (n, o, nf),
-                x,
-                inp.u,
-                s_stack,
-                inp.frozen_active,
-                &mut staged,
-            );
-            let (f_x, g_x) = (
-                &f_stack[n * n * x..][..n * n],
-                &g_stack[n * n * x..][..n * n],
-            );
-            let (oo, vv) = out.fock.split_at_mut(k * a * a);
-            fock_block(
-                n,
-                (f_x, g_x, &staged),
-                eps,
-                nf..o,
-                &mut oo[a * a * c_at..][..a * a],
-            );
-            fock_block(
-                n,
-                (f_x, g_x, &staged),
-                eps,
-                o..n,
-                &mut vv[v * v * c_at..][..v * v],
-            );
-            {
-                let gpu = held.gpu(GPU0);
-                let up = gpu.stream().upload(&mut u, staged)?;
-                // C U^x over the active and the virtual columns.
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    dn,
-                    blas_extent(GEMM, a + v)?,
-                    dn,
-                    1.0,
-                    c_device,
-                    dn,
-                    &part(&u, n * nf, n * (a + v)),
-                    dn,
-                    0.0,
-                    &mut part_mut(&mut factors, 0, n * (a + v)),
-                    dn,
-                )?;
-                h_u = Some(turn_read!(up)?);
-            }
-            let factor_o = part(&factors, 0, n * a);
-            let factor_v = part(&factors, n * a, n * v);
-            let (one, rest) = out.partner.split_at_mut(qav);
-            manager.transform(eri, basis, held, (factor_o, a), (c_vir, v), (None, one))?;
-            manager.transform(
-                eri,
-                basis,
-                held,
-                (c_act, a),
-                (factor_v, v),
-                (None, &mut rest[..qav]),
-            )?;
-            let bt = &mut out.b_tilde[qav * c_at..][..qav];
-            for ((b, r1), r2) in bt.iter_mut().zip(&*one).zip(&rest[..qav]) {
-                *b += r1 + r2;
-            }
-            manager.lambda(
-                eri,
-                basis,
-                held,
-                ((None, &out.gamma_t[..]), v),
-                (factor_o, a),
-                &mut out.lambda[..n * v],
-            )?;
-            carry_back(
-                n,
-                &c[..n * n],
-                &out.lambda[..n * v],
-                &mut out.rotated[n * v * x..][..n * v],
-            );
-        }
-        drop(stage);
-
-        // 3. The response phase on every GPU.
-        let stage = scope!("response phase");
-        respond(
-            (&mut held.all_gpus(), rings),
-            &mut ons,
-            &phase,
-            (a, v),
-            (b_ia, &out.b_tilde[..k * qav]),
-            &out.fock[..k * (a * a + v * v)],
-            (&mut out.gamma_x[..k * qav], &mut out.shares[..]),
-            (
-                &mut out.p_ij[a * a * x0..][..a * a * k],
-                &mut out.p_ab[v * v * x0..][..v * v * k],
-            ),
-        )?;
-        drop(stage);
-
-        // 4. Each coordinate's Γ^(x), its Y, its fit and its row.
-        for c_at in 0..k {
-            let x = x0 + c_at;
-            let (atom, axis) = (x / 3, x % 3);
-            let rows = aux_rows[atom].clone();
-            let stage = scope!("metric response");
-            {
-                let gpu = held.gpu(GPU0);
-                gpu.stream().zero(&mut z)?;
-                if !rows.is_empty() {
-                    let (p0, na) = (rows.start, blas_extent(GEMM, rows.len())?);
-                    let m1_rows = part(&m1, axis * q * q + p0, q * q - p0);
-                    // Z's rows on A += M¹_k[A, :] c_Γ, then Z += M¹_k[A, :]ᵀ c_Γ[A, :].
-                    gpu.gemm(
-                        OP_N,
-                        OP_N,
-                        na,
-                        dav,
-                        dq,
-                        1.0,
-                        &m1_rows,
-                        dq,
-                        &c_gamma,
-                        dq,
-                        1.0,
-                        &mut part_mut(&mut z, p0, qav - p0),
-                        dq,
-                    )?;
-                    gpu.gemm(
-                        OP_T,
-                        OP_N,
-                        dq,
-                        dav,
-                        na,
-                        1.0,
-                        &m1_rows,
-                        dq,
-                        &part(&c_gamma, p0, qav - p0),
-                        dq,
-                        1.0,
-                        &mut z,
-                        dq,
-                    )?;
-                }
-                fb_recipes::trsm(
-                    gpu, LEFT, LOWER, OP_N, NON_UNIT, dq, dav, 1.0, &l, dq, &mut z, dq,
-                )?;
-                let h = h_z.take().expect("Z's host end is home");
-                let mut h = turn_read!(gpu.stream().download(h, &z)?)?;
-                // Γ^(x) = R − ½ m^x Γ, and in Z's host end the fit's
-                // left factor P = 2 m^x Γ − 2 R.
-                let r = &out.gamma_x[qav * c_at..][..qav];
-                for ((g, r), z) in out.store.iter_mut().zip(r).zip(h.iter_mut()) {
-                    *g = r - 0.5 * *z;
-                    *z = 2.0 * (*z - r);
-                }
-                h_z = Some(h);
-            }
-            drop(stage);
-            // The first-order Y: Γ^(x) as it lies and exchanged.
-            let stage = scope!("first-order Y");
-            first_order_y(
-                manager,
-                (eri, basis),
-                held,
-                (c, c_act, c_vir),
-                (q, a, v),
-                &out.store[..qav],
-                (&mut out.gamma_x_t[..], &mut out.lambda[..]),
-                &mut out.y[n * (a + v) * x..][..n * (a + v)],
-            )?;
-            drop(stage);
-            // The fit, L⁻ᵀ Γ^(x) and Ω^(x); pass two over L⁻ᵀ Γ^(x).
-            let stage = scope!("fit");
-            {
-                let gpu = held.gpu(GPU0);
-                fit_coordinate(
-                    gpu,
-                    (dq, dav),
-                    (&l, &mut z, &mut slab, &mut product),
-                    (&mut h_z, &mut h_slab, &mut h_y),
-                    (c_at == 0).then_some((b_ia, gamma)),
-                    &out.b_tilde[qav * c_at..][..qav],
-                    &mut out.store[..],
-                    &mut out.omega[..],
-                )?;
-            }
-            drop(stage);
-            // L⁻ᵀ Γ^(x) kept in the coordinate's slab of R^x, which
-            // the phase left and Γ^(x) has read, for the batch's pass
-            // two; the metric's term into the row meanwhile.
-            out.gamma_x[qav * c_at..][..qav].copy_from_slice(&out.store[..qav]);
-            let stage = scope!("metric");
-            let weight = pool.install(|| metric_gradient(aux, &out.omega));
-            out.rows[x_all * x..][..x_all].copy_from_slice(&weight);
-            drop(stage);
-        }
-        // 5. Pass two once over the batch's k fitted Γ^(x), the
-        // derivative integrals shared by its densities.
-        let pairs: [CoulombPair<'_>; 1] = [(&out.zeros[..], part(inp.d_device, 0, n * n))];
-        let terms = &mut out.term[..k * x_all];
-        manager.three_center(
-            eri,
-            (basis, aux),
-            held,
-            &mut pass_scratch,
-            &pairs,
-            fb_integrals::df_eri::Store::new(&out.gamma_x[..k * qav], c_vir, c_act, 2.0),
-            terms,
-            None,
-        )?;
-        for (row, t) in out.rows[x_all * x0..][..k * x_all].iter_mut().zip(&*terms) {
-            *row += t;
-        }
-    }
-
-    // The field's three components (`docs/mp2_hessian.md`, "The
-    // polarizability"): at `hessian_response`'s U^F, `F^[F] = μ_c` and
-    // G(D^F), the rotated stack K^F, `B̃^F = U^Fᵀ B + B U^F` and F̃^F's
-    // blocks; then one response phase over the three, and each one's Y
-    // at Γ^(F) = R^F, `T^[F]` and `M^F` being zero.
-    let stage = scope!("the field's first-order amplitudes");
-    let [u_field, mu_field, g_field] = inp.field;
-    for component in 0..DIPOLE {
-        let at = n * n * component;
-        let mut staged = h_u.take().expect("U's host end is home");
-        staged.copy_from_slice(&u_field[at..][..n * n]);
-        let (oo, vv) = out.fock.split_at_mut(DIPOLE * a * a);
-        for (range, block) in [
-            (nf..o, &mut oo[a * a * component..][..a * a]),
-            (o..n, &mut vv[v * v * component..][..v * v]),
-        ] {
-            fock_block(
-                n,
-                (&mu_field[at..][..n * n], &g_field[at..][..n * n], &staged),
-                eps,
-                range,
-                block,
-            );
-        }
-        {
-            let gpu = held.gpu(GPU0);
-            let up = gpu.stream().upload(&mut u, staged)?;
-            // C U^F over the active and the virtual columns.
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                dn,
-                blas_extent(GEMM, a + v)?,
-                dn,
-                1.0,
-                c_device,
-                dn,
-                &part(&u, n * nf, n * (a + v)),
-                dn,
-                0.0,
-                &mut part_mut(&mut factors, 0, n * (a + v)),
-                dn,
-            )?;
-            h_u = Some(turn_read!(up)?);
-        }
-        let factor_o = part(&factors, 0, n * a);
-        let factor_v = part(&factors, n * a, n * v);
-        let bt = &mut out.b_tilde[qav * component..][..qav];
-        manager.transform(eri, basis, held, (factor_o, a), (c_vir, v), (None, bt))?;
-        let rest = &mut out.partner[..qav];
-        manager.transform(eri, basis, held, (c_act, a), (factor_v, v), (None, rest))?;
-        for (b, r) in bt.iter_mut().zip(&*rest) {
-            *b += r;
-        }
-        manager.lambda(
-            eri,
-            basis,
-            held,
-            ((None, &out.gamma_t[..]), v),
-            (factor_o, a),
-            &mut out.lambda[..n * v],
-        )?;
-        carry_back(
-            n,
-            &c[..n * n],
-            &out.lambda[..n * v],
-            &mut out.rotated[n * v * (x_all + component)..][..n * v],
-        );
-    }
-    respond(
-        (&mut held.all_gpus(), rings),
-        &mut ons,
-        &sizing.phases[2],
-        (a, v),
-        (b_ia, &out.b_tilde[..DIPOLE * qav]),
-        &out.fock[..DIPOLE * (a * a + v * v)],
-        (&mut out.gamma_x[..DIPOLE * qav], &mut out.shares[..]),
-        (
-            &mut out.p_ij[a * a * x_all..],
-            &mut out.p_ab[v * v * x_all..],
-        ),
+/// `B^[x]` of the coordinates of the batch `atoms`, of `s` atoms at most, carried to the host
+/// into `out.b_tilde`.
+fn first_order_b(
+    cx: &Context<'_>,
+    held: &mut Held<'_>,
+    transform_scratch: &mut ResidentScratch<'_>,
+    atoms: Range<usize>,
+    s: usize,
+    zero: &mut OnGpu0<'_>,
+    out: &mut Buffers,
+) -> Status {
+    let (q, qav) = (cx.q, cx.qav);
+    let (a, v) = (cx.orb.a, cx.orb.v);
+    let blocks = &mut out.b_tilde[..];
+    let OnGpu0 {
+        m1, slab, h_slab, ..
+    } = zero;
+    cx.eri.manager.transform_derivative(
+        cx.eri.dims,
+        (cx.eri.basis, cx.aux),
+        held,
+        transform_scratch,
+        atoms.clone(),
+        (cx.orb.c_act, a),
+        (cx.orb.c_vir, v),
+        part(&*m1, 0, 3 * q * q),
+        (slab, s),
+        |gpu, run, of| {
+            let len = 3 * run.len() * qav;
+            let at = 3 * (run.start - atoms.start) * qav;
+            let h = h_slab.take().expect("the slab's host end is home");
+            let h = turn_read!(gpu.stream().download(h, &of)?)?;
+            blocks[at..at + len].copy_from_slice(&h[..len]);
+            *h_slab = Some(h);
+            Ok(())
+        },
     )?;
-    for component in 0..DIPOLE {
-        first_order_y(
-            manager,
-            (eri, basis),
-            held,
-            (c, c_act, c_vir),
-            (q, a, v),
-            &out.gamma_x[qav * component..][..qav],
-            (&mut out.gamma_x_t[..], &mut out.lambda[..]),
-            &mut out.y[n * (a + v) * (x_all + component)..][..n * (a + v)],
+    Ok(())
+}
+
+/// Coordinate `x`'s rotations, the `c_at`-th of its batch of `k`: U^x and F̃^x's blocks, `C U^x`,
+/// the two rotations added into its `B^[x]`, and its column of the rotated stack.
+fn rotation(
+    cx: &Context<'_>,
+    held: &mut Held<'_>,
+    x: usize,
+    c_at: usize,
+    k: usize,
+    zero: &mut OnGpu0<'_>,
+    out: &mut Buffers,
+) -> Status {
+    let (manager, eri, basis) = (cx.eri.manager, cx.eri.dims, cx.eri.basis);
+    let (c, c_act, c_vir) = (cx.orb.c, cx.orb.c_act, cx.orb.c_vir);
+    let (a, v) = (cx.orb.a, cx.orb.v);
+    let (n, o, nf, qav, dn) = (cx.n, cx.o, cx.nf, cx.qav, cx.ext.dn);
+    let (inp, eps) = (cx.inp, cx.inp.eps);
+    let [s_stack, f_stack, g_stack] = inp.stacks;
+    let mut staged = zero.h_u.take().expect("U's host end is home");
+    orbital_response(
+        (n, o, nf),
+        x,
+        inp.u,
+        s_stack,
+        inp.frozen_active,
+        &mut staged,
+    );
+    let of = FirstOrder {
+        f: &f_stack[n * n * x..][..n * n],
+        g: &g_stack[n * n * x..][..n * n],
+        u: &staged,
+    };
+    let (oo, vv) = out.fock.split_at_mut(k * a * a);
+    fock_block(n, &of, eps, nf..o, &mut oo[a * a * c_at..][..a * a]);
+    fock_block(n, &of, eps, o..n, &mut vv[v * v * c_at..][..v * v]);
+    {
+        let gpu = held.gpu(GPU0);
+        let up = gpu.stream().upload(&mut zero.u, staged)?;
+        // C U^x over the active and the virtual columns.
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            dn,
+            blas_extent(GEMM, a + v)?,
+            dn,
+            1.0,
+            inp.c_device,
+            dn,
+            &part(&zero.u, n * nf, n * (a + v)),
+            dn,
+            0.0,
+            &mut part_mut(&mut zero.factors, 0, n * (a + v)),
+            dn,
+        )?;
+        zero.h_u = Some(turn_read!(up)?);
+    }
+    let factor_o = part(&zero.factors, 0, n * a);
+    let factor_v = part(&zero.factors, n * a, n * v);
+    let (one, rest) = out.partner.split_at_mut(qav);
+    manager.transform(eri, basis, held, (factor_o, a), (c_vir, v), (None, one))?;
+    manager.transform(
+        eri,
+        basis,
+        held,
+        (c_act, a),
+        (factor_v, v),
+        (None, &mut rest[..qav]),
+    )?;
+    let bt = &mut out.b_tilde[qav * c_at..][..qav];
+    for ((b, r1), r2) in bt.iter_mut().zip(&*one).zip(&rest[..qav]) {
+        *b += r1 + r2;
+    }
+    manager.lambda(
+        eri,
+        basis,
+        held,
+        ((None, &out.gamma_t[..]), v),
+        (factor_o, a),
+        &mut out.lambda[..n * v],
+    )?;
+    carry_back(
+        n,
+        &c[..n * n],
+        &out.lambda[..n * v],
+        &mut out.rotated[n * v * x..][..n * v],
+    );
+    Ok(())
+}
+
+/// Γ^(x) of the `c_at`-th coordinate of its batch into `out.store`, and the fit's left factor
+/// `P = 2 m^x Γ − 2 R` into Z's host end: `m^x Γ` over the aux atom's functions `rows` along
+/// `axis`.
+fn metric_response(
+    cx: &Context<'_>,
+    held: &mut Held<'_>,
+    rows: &Range<usize>,
+    axis: usize,
+    c_at: usize,
+    zero: &mut OnGpu0<'_>,
+    out: &mut Buffers,
+) -> Status {
+    let (q, qav) = (cx.q, cx.qav);
+    let (dq, dav) = (cx.ext.dq, cx.ext.dav);
+    let OnGpu0 {
+        m1,
+        l,
+        c_gamma,
+        z,
+        h_z,
+        ..
+    } = zero;
+    let gpu = held.gpu(GPU0);
+    gpu.stream().zero(z)?;
+    if !rows.is_empty() {
+        let (p0, na) = (rows.start, blas_extent(GEMM, rows.len())?);
+        let m1_rows = part(&*m1, axis * q * q + p0, q * q - p0);
+        // Z's rows on A += M¹_k[A, :] c_Γ, then Z += M¹_k[A, :]ᵀ c_Γ[A, :].
+        gpu.gemm(
+            OP_N,
+            OP_N,
+            na,
+            dav,
+            dq,
+            1.0,
+            &m1_rows,
+            dq,
+            &*c_gamma,
+            dq,
+            1.0,
+            &mut part_mut(z, p0, qav - p0),
+            dq,
+        )?;
+        gpu.gemm(
+            OP_T,
+            OP_N,
+            dq,
+            dav,
+            na,
+            1.0,
+            &m1_rows,
+            dq,
+            &part(&*c_gamma, p0, qav - p0),
+            dq,
+            1.0,
+            z,
+            dq,
         )?;
     }
+    fb_recipes::trsm(
+        gpu, LEFT, LOWER, OP_N, NON_UNIT, dq, dav, 1.0, &*l, dq, z, dq,
+    )?;
+    let h = h_z.take().expect("Z's host end is home");
+    let mut h = turn_read!(gpu.stream().download(h, &*z)?)?;
+    // Γ^(x) = R − ½ m^x Γ, and in Z's host end the fit's
+    // left factor P = 2 m^x Γ − 2 R.
+    let r = &out.gamma_x[qav * c_at..][..qav];
+    for ((g, r), z) in out.store.iter_mut().zip(r).zip(h.iter_mut()) {
+        *g = r - 0.5 * *z;
+        *z = 2.0 * (*z - r);
+    }
+    *h_z = Some(h);
+    Ok(())
+}
+
+/// Coordinate `x`, the `c_at`-th of its batch: its Γ^(x), its first-order Y, its fit and the
+/// metric's term of its row.
+fn coordinate(
+    cx: &Context<'_>,
+    held: &mut Held<'_>,
+    aux_rows: &[Range<usize>],
+    x: usize,
+    c_at: usize,
+    zero: &mut OnGpu0<'_>,
+    out: &mut Buffers,
+) -> Status {
+    let (n, qav, x_all) = (cx.n, cx.qav, cx.x_all);
+    let (a, v) = (cx.orb.a, cx.orb.v);
+    let (atom, axis) = (x / 3, x % 3);
+    let stage = scope!("metric response");
+    metric_response(cx, held, &aux_rows[atom], axis, c_at, zero, out)?;
     drop(stage);
+    // The first-order Y: Γ^(x) as it lies and exchanged.
+    let stage = scope!("first-order Y");
+    first_order_y(
+        &cx.eri,
+        held,
+        &cx.orb,
+        &out.store[..qav],
+        &mut out.gamma_x_t[..],
+        &mut out.lambda[..],
+        &mut out.y[n * (a + v) * x..][..n * (a + v)],
+    )?;
+    drop(stage);
+    // The fit, L⁻ᵀ Γ^(x) and Ω^(x); pass two over L⁻ᵀ Γ^(x).
+    let stage = scope!("fit");
+    fit_coordinate(
+        held.gpu(GPU0),
+        &cx.ext,
+        zero,
+        (c_at == 0).then_some((cx.inp.b_ia, cx.inp.gamma)),
+        &out.b_tilde[qav * c_at..][..qav],
+        &mut out.store[..],
+        &mut out.omega[..],
+    )?;
+    drop(stage);
+    // L⁻ᵀ Γ^(x) kept in the coordinate's slab of R^x, which
+    // the phase left and Γ^(x) has read, for the batch's pass
+    // two; the metric's term into the row meanwhile.
+    out.gamma_x[qav * c_at..][..qav].copy_from_slice(&out.store[..qav]);
+    let stage = scope!("metric");
+    let weight = cx.pool.install(|| metric_gradient(cx.aux, &out.omega));
+    out.rows[x_all * x..][..x_all].copy_from_slice(&weight);
+    drop(stage);
+    Ok(())
+}
+
+/// Pass two once over the `k` fitted Γ^(x) of the batch from coordinate `x0`, the derivative
+/// integrals shared by its densities, added into its rows.
+fn pass_two(
+    cx: &Context<'_>,
+    held: &mut Held<'_>,
+    pass_scratch: &mut ResidentScratch<'_>,
+    x0: usize,
+    k: usize,
+    out: &mut Buffers,
+) -> Status {
+    let (n, qav, x_all) = (cx.n, cx.qav, cx.x_all);
+    let pairs: [CoulombPair<'_>; 1] = [(&out.zeros[..], part(cx.inp.d_device, 0, n * n))];
+    let terms = &mut out.term[..k * x_all];
+    cx.eri.manager.three_center(
+        cx.eri.dims,
+        (cx.eri.basis, cx.aux),
+        held,
+        pass_scratch,
+        &pairs,
+        fb_integrals::df_eri::Store::new(&out.gamma_x[..k * qav], cx.orb.c_vir, cx.orb.c_act, 2.0),
+        terms,
+        None,
+    )?;
+    for (row, t) in out.rows[x_all * x0..][..k * x_all].iter_mut().zip(&*terms) {
+        *row += t;
+    }
     Ok(())
 }
 

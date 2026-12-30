@@ -63,7 +63,7 @@ core/host code 0 0 0 2
 core/host tests 0 0 0 1
 core/kernel_abi code 0 0 0 2
 doc_check tests 5 0 1 1
-integrals/gpu code 33 40 22 411
+integrals/gpu code 36 41 23 430
 integrals/gpu tests 18 1 1 46
 integrals/host code 4 1 0 43
 integrals/host tests 0 0 0 6
@@ -71,9 +71,9 @@ integrals/sys code 0 8 0 50
 integrals/sys tests 2 0 0 5
 localization/gpu code 3 3 0 15
 localization/sys code 0 2 0 2
-mcscf/gpu code 51 84 11 887
+mcscf/gpu code 54 86 15 938
 mcscf/gpu tests 80 2 1 112
-mp2/gpu code 6 15 1 62
+mp2/gpu code 0 9 1 37
 mp2/gpu tests 1 0 0 1
 mrpt/gpu code 108 247 84 1344
 mrpt/gpu tests 184 35 29 583
