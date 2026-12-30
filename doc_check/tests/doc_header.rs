@@ -57,7 +57,7 @@ mcscf/gpu/src/cubic/explicit.rs 67
 mcscf/gpu/src/cubic/exyz.rs 65
 mcscf/gpu/src/fourth_derivative.rs 66
 mcscf/gpu/src/hessian.rs 92
-mcscf/gpu/src/relaxed_hessian.rs 135
+mcscf/gpu/src/relaxed_hessian.rs 101
 mcscf/gpu/src/root_rotation.rs 71
 mcscf/gpu/src/sa_terms.rs 115
 mcscf/gpu/src/solve.rs 94
