@@ -57,6 +57,11 @@ impl GpuResources {
     #[track_caller]
     pub fn syevd_lwork(&self, n: usize) -> Result<usize> {
         let _current = self.current();
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "syevd_lwork's contract"
+        )]
         let n = n as i32;
         let mut lwork = 0;
         // SAFETY: a size query on a live handle: it reads the dimensions and
@@ -108,6 +113,11 @@ impl GpuResources {
         check_work("syevd", n, work.len(), need);
         let _current = self.current();
         let lwork = i32::try_from(need).unwrap_or(i32::MAX);
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_possible_wrap,
+            reason = "syevd's contract"
+        )]
         let n = n as i32;
         let (a, w, work, info) = (
             write_address(a),

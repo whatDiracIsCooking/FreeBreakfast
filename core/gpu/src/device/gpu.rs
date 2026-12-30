@@ -87,12 +87,18 @@ fn solver_status(what: &str, make: impl FnOnce() -> wwr_solver_status) -> Status
 /// The elements a column-major `rows × cols` matrix at leading dimension
 /// `ld` spans, 0 for an empty one, widened so two `i32`s cannot overflow:
 /// what a checked call holds its operand's slice to.
+///
+/// A negative `ld` under a matrix that is not empty spans `u64::MAX`, which
+/// no slice holds.
 #[must_use]
 pub fn extent(rows: i32, cols: i32, ld: i32) -> u64 {
     if rows <= 0 || cols <= 0 {
         return 0;
     }
-    ld as u64 * (cols as u64 - 1) + rows as u64
+    let Ok(ld) = u64::try_from(ld) else {
+        return u64::MAX;
+    };
+    ld * (u64::from(cols.unsigned_abs()) - 1) + u64::from(rows.unsigned_abs())
 }
 
 /// The order of a triangular solve's A: m on the left, n on the right.

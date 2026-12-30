@@ -638,9 +638,9 @@ impl Stream {
         let _current = ScopedDevice::new(self.physical);
         // No overflow: each is an `i32` times an element's size, and the
         // width's bytes are within the slices' memory.
-        let size = size_of::<T>();
-        let (width, height) = (rows as usize * size, cols as usize);
-        let (pitch_dst, pitch_src) = (ld_dst as usize * size, ld_src as usize * size);
+        let (size, u) = (size_of::<T>(), |x: i32| x.unsigned_abs() as usize);
+        let (width, height) = (u(rows) * size, u(cols));
+        let (pitch_dst, pitch_src) = (u(ld_dst) * size, u(ld_src) * size);
         // SAFETY: `src` holds the matrix's extent of device memory nothing
         // writes, and `dst` the extent at its own leading dimension with no
         // other user, so apart from `src`, both until the work enqueued
@@ -710,9 +710,9 @@ impl Stream {
             let _current = ScopedDevice::new(self.physical);
             // No overflow: each is an `i32` times an element's size, and the
             // width's bytes are within the slices' memory.
-            let size = size_of::<T>();
-            let (width, height) = (rows as usize * size, cols as usize);
-            let (pitch_dst, pitch_src) = (ld_dst as usize * size, ld_src as usize * size);
+            let (size, u) = (size_of::<T>(), |x: i32| x.unsigned_abs() as usize);
+            let (width, height) = (u(rows) * size, u(cols));
+            let (pitch_dst, pitch_src) = (u(ld_dst) * size, u(ld_src) * size);
             // In bounds: `at` is within `src` (the contract).
             let from = src.as_ptr().wrapping_add(at).cast();
             // SAFETY: `src` holds the matrix's extent from `at` of host

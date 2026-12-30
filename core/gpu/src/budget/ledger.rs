@@ -712,8 +712,9 @@ impl Ledger {
             for gpu in 0..self.gpus() {
                 // A host-backed plan has no handle to give a workspace.
                 workspaces.push((self.backing == Backing::Real).then(|| {
-                    let raw = self.take(self.mem(gpu, Kind::Device), WORKSPACE as usize);
-                    DeviceBuf::new(Some(raw), WORKSPACE as usize)
+                    let bytes = crate::device::HANDLE_WORKSPACE_BYTES;
+                    let raw = self.take(self.mem(gpu, Kind::Device), bytes);
+                    DeviceBuf::new(Some(raw), bytes)
                 }));
             }
         }
@@ -725,8 +726,10 @@ impl Ledger {
             let Some(cell) = claim.grant.take().and_then(|g| g.upgrade()) else {
                 continue;
             };
-            // Fits: `Budget::claim` checked the units' bytes against an
-            // allocation's.
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "Budget::claim checked the units' bytes against an allocation's"
+            )]
             let bytes = claim.bytes() as usize;
             let buf = (make && bytes > 0).then(|| {
                 let raw = self.take(self.mem(claim.gpu, Kind::Device), bytes);
@@ -808,12 +811,16 @@ impl Ledger {
                 .as_ref()
                 .expect("a lease is made on an accepted budget with real bytes");
             let (gpu, kind) = pool.column.gpu_kind();
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "finish checked every region against its pool"
+            )]
+            let (offset, bytes) = (offset as usize, bytes as usize);
             regions.push(LeaseRegion {
                 gpu,
                 kind,
-                // In range: `finish` checked every region against its pool.
-                ptr: buf.ptr.wrapping_add(offset as usize),
-                bytes: bytes as usize,
+                ptr: buf.ptr.wrapping_add(offset),
+                bytes,
                 host: buf.is_host(),
             });
         }

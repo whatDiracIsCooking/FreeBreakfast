@@ -4,6 +4,11 @@
 //! against host references; and [`blas_extent`]'s bound, on the host.
 
 #![expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_possible_wrap,
+    reason = "test sizes are literals"
+)]
+#![expect(
     clippy::disallowed_methods,
     reason = "a test reads its result back on the host: the harness waits, not a task"
 )]

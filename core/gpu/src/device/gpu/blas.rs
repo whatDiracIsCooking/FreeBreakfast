@@ -250,11 +250,12 @@ const WIDE: i32 = 1 << 20;
 /// Where column `j` of `op(X)`, `X` stored at `ld`, begins: column `j` of
 /// X under `WWR_BLAS_OP_N`, its row `j` transposed.
 fn column_at(op: wwr_blas_operation, j: i32, ld: i32) -> usize {
-    if op == OP_N {
-        j as usize * ld as usize
-    } else {
-        j as usize
-    }
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "the caller steps j up from 0, at a leading dimension its operand checks held to one or more"
+    )]
+    let (j, ld) = (j as usize, ld as usize);
+    if op == OP_N { j * ld } else { j }
 }
 
 /// Panic unless `batch` operands of [`check_matrix`]'s shape, the `i`-th
@@ -285,14 +286,14 @@ fn check_batch(
     if batch == 0 || one == 0 {
         return;
     }
-    let stride_ok = stride >= 0 && (!apart || stride as u64 >= one);
+    let stride_ok = stride >= 0 && (!apart || stride.unsigned_abs() >= one);
     assert!(
         stride_ok,
         "{routine}: {name}'s stride {stride} is negative or, for an operand written, under \
          one operand's {one} elements"
     );
-    let need = (batch as u64 - 1)
-        .checked_mul(stride as u64)
+    let need = (u64::from(batch.unsigned_abs()) - 1)
+        .checked_mul(stride.unsigned_abs())
         .and_then(|s| s.checked_add(one));
     assert!(
         need.is_some_and(|need| need <= len as u64),
@@ -381,10 +382,20 @@ impl GpuResources {
         (a, b, (lda, ldb)): (&impl DeviceSlice<T>, &impl DeviceSlice<T>, (i32, i32)),
         (beta, c, ldc): (T, &mut impl DeviceSliceMut<T>, i32),
     ) -> Status {
-        let (m_u, k_u) = (m as usize, k as usize);
-        for j in 0..n as usize {
-            let b_j = part(b, j * ldb as usize, k_u);
-            let mut c_j = part_mut(c, j * ldc as usize, m_u);
+        #[expect(
+            clippy::cast_sign_loss,
+            reason = "the caller's operand checks held each to zero or more"
+        )]
+        let (m_u, k_u, n_u, ldb_u, ldc_u) = (
+            m as usize,
+            k as usize,
+            n as usize,
+            ldb as usize,
+            ldc as usize,
+        );
+        for j in 0..n_u {
+            let b_j = part(b, j * ldb_u, k_u);
+            let mut c_j = part_mut(c, j * ldc_u, m_u);
             self.gemv(OP_T, k, m, alpha, a, lda, &b_j, beta, &mut c_j)?;
         }
         Ok(())
@@ -526,6 +537,11 @@ impl GpuResources {
         if alpha == zero && beta == zero && ldc == m && i64::from(m) * i64::from(n) == stride_c {
             // The batch's C is `batch · stride_c` elements from its first,
             // within the slice, checked above.
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "check_batch above held the batch's reach within c"
+            )]
             let len = batch as usize * stride_c as usize;
             return self.stream().zero(&mut part_mut(c, 0, len));
         }
@@ -561,8 +577,13 @@ impl GpuResources {
         {
             // Each operand i of each batch lies `i · stride` in, its extent
             // within the slice, checked above.
-            let at = |i: usize, stride: i64| i * stride as usize;
-            for i in 0..batch as usize {
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "check_batch above held each operand's reach within its slice"
+            )]
+            let (at, count) = (|i: usize, stride: i64| i * stride as usize, batch as usize);
+            for i in 0..count {
                 let a_i = part(a, at(i, stride_a), a.len() - at(i, stride_a));
                 let b_i = part(b, at(i, stride_b), b.len() - at(i, stride_b));
                 let rest = c.len() - at(i, stride_c);
