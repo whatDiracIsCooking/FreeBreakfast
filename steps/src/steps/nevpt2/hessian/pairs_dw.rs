@@ -158,7 +158,12 @@ impl<'a> Keep<'a> {
     /// slot `slot`, and where its rows go.
     pub(super) fn state<'s>(&'s mut self, slot: Option<&'s [f64]>) -> (Of<'s>, &'s mut [f64]) {
         let adjoint = self.lagrangian.adjoint(0);
-        let of = (&self.w[..], &self.lagrangian.zc[..], adjoint, slot);
+        let of = Of {
+            w: &self.w[..],
+            z_core: &self.lagrangian.zc[..],
+            adjoint,
+            slot,
+        };
         (of, &mut self.kept.state[1][..])
     }
 

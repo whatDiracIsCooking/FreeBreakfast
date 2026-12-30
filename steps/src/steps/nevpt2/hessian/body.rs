@@ -250,6 +250,7 @@ pub(super) fn compute(
         records: &records[..],
         q: &q_rows,
         keyed,
+        x,
         point_mo,
         strings,
         weights,
@@ -257,7 +258,7 @@ pub(super) fn compute(
         stacks,
         rotating,
     };
-    let run = product::Run {
+    let mut run = product::Run {
         sigma: &mut sigma,
         pool: &out.pool,
         end: &mut end,
@@ -276,10 +277,13 @@ pub(super) fn compute(
                 z: z_c,
                 w_dot: slot.as_deref(),
             };
-            let terms = qd_state(held, &at, wz, &mut carve, run)?;
+            let terms = qd_state(held, &at, wz, &mut carve, run.again())?;
             (Product::Qd(terms), Some(carve))
         }
-        None => (product(held, &at, t.pc_tenants, scratch, z_c, run)?, None),
+        None => (
+            product(held, &at, t.pc_tenants, scratch, z_c, run.again())?,
+            None,
+        ),
     };
     drop(stage);
     let stage = scope!(info, "rotation terms");
@@ -291,7 +295,7 @@ pub(super) fn compute(
         (&mut h_bar, &mut lambda),
         (&mut io, &mut b_end),
         rotating,
-        (&mut end, &mut work),
+        (&mut *run.end, &mut *run.work),
     )?;
     // Each coupling pair's, at its W^PQ and kept z^c and adjoint.
     if let (Some(carve), Some(into), Some(ev)) = (
@@ -299,14 +303,16 @@ pub(super) fn compute(
         out.product_pairs.as_deref_mut(),
         ev.as_deref(),
     ) {
-        let (bufs, tenants) = ((&mut zc, &mut h_bar, &mut lambda), (carve, &out.pool));
-        let (ends, ios) = (
-            (&mut end, &mut h_work[..], &mut work),
-            (&mut io, &mut b_end),
-        );
+        let tenants = qd_pairs::PairTenants {
+            carve,
+            zc: &mut zc,
+            h_bar: &mut h_bar,
+            lambda: &mut lambda,
+            io: &mut io,
+            b_end: &mut b_end,
+        };
         let dw = Keep::of(view, (dynamic.as_ref(), &product), ev, out.dynamic.as_mut())?;
-        let into = (ev, (into, x), dw);
-        qd_pairs::each_pair(held, &at, &mut sigma, bufs, tenants, ios, ends, into)?;
+        qd_pairs::each_pair(held, &at, tenants, run, ev, into, dw)?;
     }
     out.keep_records(records);
     drop(stage);
