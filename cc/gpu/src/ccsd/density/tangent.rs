@@ -15,9 +15,9 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_recipes::identity;
 
-use super::{
-    At, BLOCKS, BT, DensityPhase, G, H, IN, Op, SLOTS, XM, Z, download, exec, scratch_len, slot,
-};
+use super::DensityPhase;
+use super::lists::{BLOCKS, BT, G, H, IN, SLOTS, XM, Z};
+use super::ops::{At, Op, download, exec, scratch_len, slot};
 
 /// Slot `s`'s twin, its tangent, is slot `s + TWIN`; the contractions'
 /// scratch is slot `2 TWIN`.
