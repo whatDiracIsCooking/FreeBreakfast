@@ -9,13 +9,11 @@
 //! at dynamic weights each pair's product with the state's weight slot,
 //! its ṗ and corrections kept ([`super::pairs_dw`]).
 
-use fb_ci::sigma::Sigma;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part};
 use fb_core_gpu::flow::Held;
 use fb_mcscf::gradient::MoAdjoint;
-use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 
 use super::coordinates::to_cartesian;
 use super::eigenvector::Nevpt2EigenvectorResponseOutput;
@@ -64,54 +62,61 @@ impl<'l> QdCarve<'l> {
     }
 }
 
-/// What one pair's product and rotation rows are taken at: its W, its
-/// z^c on the host, its MO adjoint and the weight slot (`None` at fixed
-/// weights).
-pub(super) type Of<'a> = (&'a [f64], &'a [f64], MoAdjoint<'a>, Option<&'a [f64]>);
+/// What one pair's product and rotation rows are taken at.
+pub(super) struct Of<'a> {
+    /// Its W, `n × n`.
+    pub(super) w: &'a [f64],
+    /// Its z^c on the host.
+    pub(super) z_core: &'a [f64],
+    /// Its MO adjoint.
+    pub(super) adjoint: MoAdjoint<'a>,
+    /// The weight slot, `None` at fixed weights.
+    pub(super) slot: Option<&'a [f64]>,
+}
 
-/// Each coupling pair P < Q's product at W^PQ = (R_P R_Qᵀ + R_Q R_Pᵀ)/2,
-/// trace 0, and its kept z^c (up into `zc`), and its rotation rows at its
-/// kept MO adjoint (up into `(h_bar, lambda)`), `ev`'s, into `into`, a
-/// pair's [`BLOCKS`] `x × x` blocks after another's in row order
-/// ([`rows`]' layout, in Cartesians), by [`one`]; over `carve`'s tenants
-/// and `pool`'s slabs, `io`, `b_end`, `end`, `h_work` and `work` the
-/// step's host ends, host work and device scratch. At dynamic weights
-/// (`into`'s [`Keep`]) each pair's product takes the state's weight slot, its ṗ
+/// What a pair's product and rotation rows run in, beside [`Run`].
+///
+/// The product's tenants carved once, the multipliers' device buffers a
+/// pair's kept quantities go up into, and the copies' host ends.
+pub(super) struct PairTenants<'s, 'l, 'h, 'b> {
+    pub(super) carve: &'s mut QdCarve<'l>,
+    /// z^c on gpu0.
+    pub(super) zc: &'s mut DeviceScratch<'l, f64>,
+    pub(super) h_bar: &'s mut DeviceScratch<'l, f64>,
+    pub(super) lambda: &'s mut DeviceScratch<'l, f64>,
+    /// The copies' host end.
+    pub(super) io: &'s mut Option<PinnedScratch<'h, f64>>,
+    /// B's host end.
+    pub(super) b_end: &'s mut Option<PinnedScratch<'b, f64>>,
+}
+
+/// Each coupling pair P < Q's product and rotation rows, `ev`'s, into
+/// `into`.
+///
+/// The product is at W^PQ = (R_P R_Qᵀ + R_Q R_Pᵀ)/2, trace 0, and the
+/// pair's kept z^c, the rotation rows at its kept MO adjoint; a pair's
+/// [`BLOCKS`] `x × x` blocks, `x` `at`'s, go after another's in row order
+/// ([`rows`]' layout, in Cartesians), by [`one`]. At dynamic weights
+/// (`dynamic`) each pair's product takes the state's weight slot, its ṗ
 /// and corrections kept ([`Keep::after`]), and then the state's own at
 /// (P, P) through the same path.
 ///
 /// # Errors
 /// `InvalidConfig` where `ev` keeps no pair; [`one`]'s and
 /// [`Keep::after`]'s.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the point, the sigma, the pairs, their buffers, the tenants, the ends and into"
-)]
 pub(super) fn each_pair<'h, D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     at: &At<'_>,
-    sigma: &mut Sigma<'_>,
-    bufs: (
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-        &mut DeviceScratch<'_, f64>,
-    ),
-    tenants: (&mut QdCarve<'_>, &HeldPool),
-    ios: (
-        &mut Option<PinnedScratch<'h, f64>>,
-        &mut Option<PinnedScratch<'_, f64>>,
-    ),
-    ends: (&mut Option<PinnedScratch<'h, f64>>, &mut [f64], &mut D),
-    (ev, (into, x), mut dynamic): (
-        &Nevpt2EigenvectorResponseOutput,
-        (&mut [f64], usize),
-        Option<Keep<'_>>,
-    ),
+    tenants: PairTenants<'_, '_, 'h, '_>,
+    run: Run<'_, '_, 'h, D>,
+    ev: &Nevpt2EigenvectorResponseOutput,
+    into: &mut [f64],
+    dynamic: Option<Keep<'_>>,
 ) -> Status {
-    let (mut bufs, mut tenants, mut ios, mut ends) = (bufs, tenants, ios, ends);
+    let (mut tenants, mut run, mut dynamic) = (tenants, run, dynamic);
     let (_, vectors) = ev.spectrum();
     let r = at.weights.len();
-    let (q, keyed) = (at.q, at.keyed);
+    let (q, keyed, x) = (at.q, at.keyed, at.x);
     let slot = dynamic.as_ref().and_then(|keep| keep.slot(q));
     let at_pairs = (0..r).flat_map(|p| (p + 1..r).map(move |q| (p, q)));
     for ((pair_at, (p, q_root)), into) in at_pairs
@@ -132,9 +137,13 @@ pub(super) fn each_pair<'h, D: DeviceSliceMut<f64>>(
             lambda: ([None, None], pair.lambda),
             x: pair.x,
         };
-        let of = (&w[..], pair.z_core, adjoint, slot.as_deref());
-        let args = (&mut bufs, &mut tenants, &mut ios, &mut ends);
-        let terms = one(held, at, &mut *sigma, args, of, (into, x))?;
+        let of = Of {
+            w: &w[..],
+            z_core: pair.z_core,
+            adjoint,
+            slot: slot.as_deref(),
+        };
+        let terms = one(held, at, &mut tenants, run.again(), &of, into)?;
         if let Some(keep) = dynamic.as_mut() {
             keep.after((q, keyed), Some(pair_at), &terms)?;
         }
@@ -143,15 +152,16 @@ pub(super) fn each_pair<'h, D: DeviceSliceMut<f64>>(
         return Ok(());
     };
     let (of, into) = keep.state(slot.as_deref());
-    let args = (&mut bufs, &mut tenants, &mut ios, &mut ends);
-    let terms = one(held, at, &mut *sigma, args, of, (into, x))?;
+    let terms = one(held, at, &mut tenants, run, &of, into)?;
     keep.after((q, keyed), None, &terms)
 }
 
-/// One pair's product at `of`'s W, z^c (up into `zc`) and weight slot,
-/// and its rotation rows at `of`'s adjoint (up into `(h_bar, lambda)`),
-/// into `into`'s [`BLOCKS`] `x × x` blocks ([`rows`]' layout, in
-/// Cartesians); the product's terms handed back.
+/// One pair's product and rotation rows at `of`, into `into`'s
+/// [`BLOCKS`] `x × x` blocks ([`rows`]' layout, in Cartesians).
+///
+/// The product is at `of`'s W, z^c (up into `tenants`' `zc`) and weight
+/// slot, the rotation rows at its adjoint (up into `h_bar` and `lambda`);
+/// the product's terms are handed back.
 ///
 /// # Errors
 /// [`qd_state`]'s and [`rotation`]'s.
@@ -159,58 +169,36 @@ pub(super) fn each_pair<'h, D: DeviceSliceMut<f64>>(
 /// # Panics
 /// If the copies' host end is not home: an earlier copy failed and took
 /// it.
-#[expect(
-    clippy::type_complexity,
-    reason = "the buffers and ends, as the calls take them"
-)]
 fn one<'h, D: DeviceSliceMut<f64>>(
     held: &mut Held<'_>,
     at: &At<'_>,
-    sigma: &mut Sigma<'_>,
-    ((zc, h_bar, lambda), (carve, pool), (io, b_end), (end, h_work, work)): (
-        &mut (
-            &mut DeviceScratch<'_, f64>,
-            &mut DeviceScratch<'_, f64>,
-            &mut DeviceScratch<'_, f64>,
-        ),
-        &mut (&mut QdCarve<'_>, &HeldPool),
-        &mut (
-            &mut Option<PinnedScratch<'h, f64>>,
-            &mut Option<PinnedScratch<'_, f64>>,
-        ),
-        &mut (&mut Option<PinnedScratch<'h, f64>>, &mut [f64], &mut D),
-    ),
-    (w, z_core, adjoint, slot): Of<'_>,
-    (into, x): (&mut [f64], usize),
+    tenants: &mut PairTenants<'_, '_, 'h, '_>,
+    run: Run<'_, '_, 'h, D>,
+    of: &Of<'_>,
+    into: &mut [f64],
 ) -> Result<QdTerms> {
+    let mut run = run;
     let (q, keyed) = (at.q, at.keyed);
     let ((h_dot, _, _), rotating) = (at.stacks, at.rotating);
     let m2 = at.f.n_mo() * at.f.n_mo();
     let k = h_dot.len() / m2.max(1);
-    let host = io.take().expect("the copies' host end is home");
-    **io = Some(copy_up(held, host, z_core, &mut **zc)?);
+    let host = (tenants.io.take()).expect("the copies' host end is home");
+    *tenants.io = Some(copy_up(held, host, of.z_core, &mut *tenants.zc)?);
     let wz = Wz {
-        w,
-        z: part(&**zc, 0, m2),
-        w_dot: slot,
+        w: of.w,
+        z: part(&*tenants.zc, 0, m2),
+        w_dot: of.slot,
     };
-    let run = Run {
-        sigma: &mut *sigma,
-        pool,
-        end,
-        h_work,
-        work: &mut **work,
-    };
-    let terms = qd_state(held, at, wz, carve, run)?;
+    let terms = qd_state(held, at, wz, &mut *tenants.carve, run.again())?;
     let turned = rotation(
         held,
         at.f,
         at.point_mo,
-        &adjoint,
-        (&mut **h_bar, &mut **lambda),
-        (&mut **io, &mut **b_end),
+        &of.adjoint,
+        (&mut *tenants.h_bar, &mut *tenants.lambda),
+        (&mut *tenants.io, &mut *tenants.b_end),
         rotating,
-        (&mut **end, &mut **work),
+        (run.end, run.work),
     )?;
     let four = [
         &turned.tau[..],
@@ -218,7 +206,7 @@ fn one<'h, D: DeviceSliceMut<f64>>(
         &turned.kappa_oo,
         &terms.degenerate,
     ];
-    rows(into, (&terms.hvp[..k * k], four), x);
+    rows(into, (&terms.hvp[..k * k], four), at.x);
     if keyed {
         to_cartesian(q, into);
     }

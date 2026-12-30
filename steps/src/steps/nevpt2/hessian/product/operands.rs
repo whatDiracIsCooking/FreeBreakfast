@@ -28,6 +28,8 @@ pub(in crate::steps::nevpt2::hessian) struct At<'a> {
     /// Whether `[hessian] coordinates` is written, the rows brought back
     /// to Cartesians.
     pub(in crate::steps::nevpt2::hessian) keyed: bool,
+    /// The Cartesians, `3 n_atom`: the side of a pair's blocks.
+    pub(in crate::steps::nevpt2::hessian) x: usize,
     /// The point `(h_mo, b_mo)`.
     pub(in crate::steps::nevpt2::hessian) point_mo: (Part<'a, f64>, Part<'a, f64>),
     pub(in crate::steps::nevpt2::hessian) strings:
