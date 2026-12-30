@@ -227,11 +227,11 @@ use crate::integrals::{Counts, MoBlocks};
 )]
 #[expect(
     clippy::too_many_arguments,
-    reason = "class_energy_hvp_at's, the line in the direction's place"
+    reason = "its callers are outside this file group"
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the line's two tangents, each as class_energy_hvp's direction"
+    reason = "its callers are outside this file group"
 )]
 #[track_caller]
 pub fn class_energy_second<B, D, H, I>(
