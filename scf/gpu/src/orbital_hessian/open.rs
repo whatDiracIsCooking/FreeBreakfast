@@ -13,7 +13,7 @@ use fb_integrals::df_eri::{Density, JkSum};
 use fb_recipes::congruence;
 
 use super::{Diagonal, OrbitalHessian};
-use crate::{GPU0, OP_N, OP_T};
+use crate::{GPU0, OP_N, OP_T, blas_dims};
 
 /// `of` from element `at` on: a block of a column-major matrix whose
 /// first element is `at`, as far as `of` goes.
@@ -199,6 +199,7 @@ impl<'a> OrbitalHessian<'a> {
     /// `n²` each, are the caller's scratch.
     ///
     /// # Errors
+    /// `Unsupported` for an extent past the BLAS's `i32`;
     /// `jk`'s or an enqueue's failure.
     #[debug_requires(
         le!(1, n_beta) && le!(n_beta + 1, n_alpha) && le!(n_alpha + 1, n)
@@ -227,8 +228,7 @@ impl<'a> OrbitalHessian<'a> {
             into: part_mut(delta, 0, n2),
         }];
         jk(held, (&[Density::Shared(c_s, c_s, s)], false), &mut into)?;
-        // In range: the caller's layout held n² to i32.
-        let (ni, ci, si, vi) = (n as i32, n_beta as i32, s as i32, v as i32);
+        let [ni, ci, si, vi] = blas_dims([n, n_beta, s, v])?;
         let gpu = held.gpu(GPU0);
         // t = δ C, then delta = F_R C, δ read, and fa = Cᵀ F_R C.
         gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, delta, ni, c, ni, 0.0, t, ni)?;
@@ -321,8 +321,7 @@ impl<'a> OrbitalHessian<'a> {
         let (n, a) = (self.n, self.o);
         let (s, v, u) = (a - c, n - a, n - c);
         let (na, size) = (n * a, self.order());
-        // In range: the caller's layout held each block of m columns to i32.
-        let (ni, ai, ci, si, vi, ui) = (n as i32, a as i32, c as i32, s as i32, v as i32, u as i32);
+        let [ni, ai, ci, si, vi, ui] = blas_dims([n, a, c, s, v, u])?;
         let c_c = part(&self.c_o, 0, n * c);
         // A column's x^β, x^α's closed columns (x^β's rows from s on), κ_at,
         // and their leading dimension; externally x^α's closed and open

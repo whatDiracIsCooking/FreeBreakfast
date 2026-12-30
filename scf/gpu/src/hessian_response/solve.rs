@@ -18,7 +18,7 @@ use fb_integrals_host::r_moment::{components, moment_into};
 use fb_recipes::congruence_strided;
 
 use super::{DIPOLE, ResponseTenants, columns, right_hand_sides};
-use crate::{GPU0, OP_N, OP_T, Product};
+use crate::{GPU0, OP_N, OP_T, Product, blas_dims};
 
 /// The host stacks [`ResponseTenants::solve`] reads and fills, the
 /// caller's heap, each over every coordinate `x = 3 A + k`, the slowest
@@ -72,7 +72,8 @@ impl ResponseTenants<'_> {
     /// `F^[F]`, `n_ao² × 3`. `c` is the SCF's C on gpu0.
     ///
     /// # Errors
-    /// An enqueue's or a read's failure.
+    /// `Unsupported` for an extent past the BLAS's `i32`;
+    /// an enqueue's or a read's failure.
     ///
     /// # Panics
     /// If a staging slot is empty: a phase kept its block.
@@ -87,13 +88,14 @@ impl ResponseTenants<'_> {
         let (n, o) = (self.n, self.o);
         let (v, n2, no) = (n - o, n * n, n * o);
         let vo = v * o;
-        // In range: the layout's batch held its extents to i32.
-        let (ni, oi, vi) = (n as i32, o as i32, v as i32);
+        let [ni, vi, three] = blas_dims([n, v, DIPOLE])?;
+        let n2_stride = i64::from(ni) * i64::from(ni);
         let keep = !dipole.is_empty();
         let mut h_mu = self.stage[0].take().expect("staged");
         let mut at = 0;
         for order in 1..=self.highest {
             let nc = components(order).len();
+            let [onc] = blas_dims([o * nc])?;
             pool.install(|| moment_into(basis, origin, order, &mut h_mu[..nc * n2]));
             let gpu = held.gpu(GPU0);
             side.fork_from(gpu.stream())?;
@@ -117,7 +119,7 @@ impl ResponseTenants<'_> {
                 OP_N,
                 OP_N,
                 vi,
-                oi * nc as i32,
+                onc,
                 1.0,
                 &blocks,
                 ni,
@@ -134,7 +136,6 @@ impl ResponseTenants<'_> {
             let field = keep && order == 1;
             if field {
                 // Not `fb_recipes::congruence_strided`: the stack is carried in place.
-                let three = DIPOLE as i32;
                 gpu.gemm_strided_batched(
                     OP_N,
                     OP_N,
@@ -144,14 +145,14 @@ impl ResponseTenants<'_> {
                     1.0,
                     &self.sx,
                     ni,
-                    n2 as i64,
+                    n2_stride,
                     &c,
                     ni,
                     0,
                     0.0,
                     &mut self.hx,
                     ni,
-                    n2 as i64,
+                    n2_stride,
                     three,
                 )?;
                 gpu.gemm(
@@ -219,6 +220,7 @@ impl ResponseTenants<'_> {
     /// fp32, and the products M's solves took ([`System::products`]).
     ///
     /// # Errors
+    /// `Unsupported` for an extent past the BLAS's `i32`;
     /// `InvalidConfig` for a block wider than the batch where `heap`
     /// keeps the whole stacks or the first-order pair. The CPHF's
     /// `MaxIterationsExceeded`, and its `Divergence` for a direction with
@@ -250,8 +252,8 @@ impl ResponseTenants<'_> {
         let (n, o, m) = (self.n, self.o, columns(self.highest));
         let (v, n2, no) = (n - o, n * n, n * o);
         let vo = v * o;
-        // In range: the layout's batch held its extents to i32.
-        let (ni, oi, vi) = (n as i32, o as i32, v as i32);
+        let [ni, oi, vi, three] = blas_dims([n, o, v, DIPOLE])?;
+        let (no_stride, vo_stride) = (i64::from(ni) * i64::from(oi), i64::from(vi) * i64::from(oi));
         let c_o = part(&c, 0, no);
         let c_v = part(&c, no, n * v);
         let orbitals = (c_o, c_v, weights);
@@ -288,7 +290,7 @@ impl ResponseTenants<'_> {
             let g_and_b = scope!("G and B");
             let (x0, len) = (3 * atoms.start, 3 * atoms.len());
             let nob = len * no;
-            let li = len as i32;
+            let [li] = blas_dims([len])?;
             let d_eps = part(&self.small, 0, o * 3 * self.atoms);
             right_hand_sides(
                 held,
@@ -351,11 +353,11 @@ impl ResponseTenants<'_> {
                     0,
                     &self.s_mo,
                     ni,
-                    no as i64,
+                    no_stride,
                     0.0,
                     &mut self.cphf.left,
                     ni,
-                    no as i64,
+                    no_stride,
                     li,
                 )?;
                 gpu.gemm_strided_batched(
@@ -370,11 +372,11 @@ impl ResponseTenants<'_> {
                     0,
                     &self.u,
                     vi,
-                    vo as i64,
+                    vo_stride,
                     1.0,
                     &mut self.cphf.left,
                     ni,
-                    no as i64,
+                    no_stride,
                     li,
                 )?;
                 // The field's densities, the dipole's alone, join the pass
@@ -395,12 +397,12 @@ impl ResponseTenants<'_> {
                         0,
                         &part(&self.u, vob, DIPOLE * vo),
                         vi,
-                        vo as i64,
+                        vo_stride,
                         0.0,
                         &mut part_mut(&mut self.cphf.left, len * no, DIPOLE * no),
                         ni,
-                        no as i64,
-                        DIPOLE as i32,
+                        no_stride,
+                        three,
                     )?;
                 }
                 self.cphf
@@ -474,7 +476,7 @@ impl ResponseTenants<'_> {
                         OP_T,
                         OP_N,
                         ni,
-                        ni * DIPOLE as i32,
+                        ni * three,
                         ni,
                         1.0,
                         &c,
@@ -599,7 +601,8 @@ impl ResponseTenants<'_> {
     ) -> Result<(usize, usize)> {
         let (n, o, m) = (self.n, self.o, columns(self.highest));
         let vo = (n - o) * o;
-        let (vob, vo_i, li) = (len * vo, vo as i32, len as i32);
+        let vob = len * vo;
+        let [vo_i, li] = blas_dims([vo, len])?;
         // The last block solves the moments' columns beside its own.
         let k = if last { len + m } else { len };
         let _cphf = scope!("cphf");

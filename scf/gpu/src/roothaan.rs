@@ -6,7 +6,7 @@ use fb_core::error_handling::Status;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources};
 use fb_recipes::congruence;
 
-use crate::{OP_N, OP_T};
+use crate::{OP_N, OP_T, blas_dims};
 
 /// The Roothaan step's matrices: the operator and X it reads, the scratch
 /// it writes through, and the orbitals it leaves.
@@ -38,7 +38,11 @@ where
     I: DeviceSliceMut<i32>,
     C: DeviceSliceMut<f64>,
 {
-    // In range: the layout refused an n² past i32.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "layout's refusal of an n² past the i32"
+    )]
     let ni = n as i32;
     // X is symmetric, so Xᵀ F X is X (F X).
     let x = (OP_N, r.x);
@@ -67,7 +71,8 @@ where
 /// caller forms a density from orbitals by.
 ///
 /// # Errors
-/// An enqueue's failure.
+/// `Unsupported` for an extent past the BLAS's `i32`;
+/// an enqueue's failure.
 pub fn closed_density(
     gpu: &GpuResources,
     n: usize,
@@ -75,7 +80,6 @@ pub fn closed_density(
     c: &impl DeviceSlice<f64>,
     d: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    // In range: the layout refused an n² past i32.
-    let (ni, occ) = (n as i32, n_occ as i32);
+    let [ni, occ] = blas_dims([n, n_occ])?;
     gpu.gemm(OP_N, OP_T, ni, ni, occ, 2.0, c, ni, c, ni, 0.0, d, ni)
 }

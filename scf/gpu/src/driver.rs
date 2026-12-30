@@ -1042,7 +1042,11 @@ fn first_spin_densities(
     n: usize,
     occ: (usize, usize),
 ) -> Status {
-    // In range: mem_budget refused an n² past i32.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "layout's refusal of an n² past the i32"
+    )]
     let ni = n as i32;
     let gpu = held.gpu(GPU0);
     let Some(o) = lp.open.as_mut() else {
