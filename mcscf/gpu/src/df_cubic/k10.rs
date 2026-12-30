@@ -406,11 +406,15 @@ pub fn k1(
     into: &mut [f64],
 ) -> Status {
     one(
-        manager,
-        dims,
-        held,
-        (tenants, sets),
-        (input, coordinates),
+        Call {
+            manager,
+            dims,
+            held,
+            tenants,
+            sets,
+            input,
+        },
+        coordinates,
         into,
         true,
     )
@@ -468,30 +472,41 @@ pub fn k1_z(
 ) -> Status {
     let n = 3 * tenants.shape.atoms;
     one(
-        manager,
-        dims,
-        held,
-        (tenants, sets),
-        (input, 0..n),
+        Call {
+            manager,
+            dims,
+            held,
+            tenants,
+            sets,
+            input,
+        },
+        0..n,
         into,
         false,
     )
 }
 
+/// What the entries hand [`one`] and [`zero`]: the manager and its
+/// guards, the tenants, the roots' strings and the inputs.
+struct Call<'p, 'h, 't, 'd, 'i> {
+    manager: &'p EriManager,
+    dims: &'p EriDims,
+    held: &'p mut Held<'h>,
+    tenants: &'p mut K10Tenants<'t>,
+    sets: (&'p DeviceStringSet<'d>, &'p DeviceStringSet<'d>),
+    input: &'p K10Inputs<'i>,
+}
+
 /// [`k1`](k1())'s and [`k1_z`]'s body, the root's own term with `own`.
 #[track_caller]
 fn one(
-    manager: &EriManager,
-    dims: &EriDims,
-    held: &mut Held<'_>,
-    (tenants, sets): (
-        &mut K10Tenants<'_>,
-        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
-    ),
-    (input, coordinates): (&K10Inputs<'_>, impl Iterator<Item = usize> + Clone),
+    call: Call<'_, '_, '_, '_, '_>,
+    coordinates: impl Iterator<Item = usize> + Clone,
     into: &mut [f64],
     own: bool,
 ) -> Status {
+    let (manager, dims, held) = (call.manager, call.dims, call.held);
+    let (tenants, sets, input) = (call.tenants, call.sets, call.input);
     let K10Inputs {
         basis,
         h_c: (h, c),
@@ -641,11 +656,15 @@ pub fn k0(
     into: &mut [f64],
 ) -> Status {
     zero(
-        manager,
-        dims,
-        held,
-        (tenants, sets),
-        (input, coordinates),
+        Call {
+            manager,
+            dims,
+            held,
+            tenants,
+            sets,
+            input,
+        },
+        coordinates,
         into,
         true,
     )
@@ -694,11 +713,15 @@ pub fn k0_z(
 ) -> Status {
     let n = 3 * tenants.shape.atoms;
     zero(
-        manager,
-        dims,
-        held,
-        (tenants, sets),
-        (input, 0..n),
+        Call {
+            manager,
+            dims,
+            held,
+            tenants,
+            sets,
+            input,
+        },
+        0..n,
         into,
         false,
     )
@@ -707,17 +730,13 @@ pub fn k0_z(
 /// [`k0`](k0())'s and [`k0_z`]'s body, the root's own term with `own`.
 #[track_caller]
 fn zero(
-    manager: &EriManager,
-    dims: &EriDims,
-    held: &mut Held<'_>,
-    (tenants, sets): (
-        &mut K10Tenants<'_>,
-        (&DeviceStringSet<'_>, &DeviceStringSet<'_>),
-    ),
-    (input, coordinates): (&K10Inputs<'_>, impl Iterator<Item = usize> + Clone),
+    call: Call<'_, '_, '_, '_, '_>,
+    coordinates: impl Iterator<Item = usize> + Clone,
     into: &mut [f64],
     own: bool,
 ) -> Status {
+    let (manager, dims, held) = (call.manager, call.dims, call.held);
+    let (tenants, sets, input) = (call.tenants, call.sets, call.input);
     let K10Inputs {
         basis: (basis, _),
         h_c: (h, c),
