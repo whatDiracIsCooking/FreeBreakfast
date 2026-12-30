@@ -12,7 +12,7 @@ use fb_core_gpu::device::{
 use super::super::super::pc_adjoint::{HeldField, class_matrices};
 use super::super::super::pc_hvp::{Rotation, add};
 use super::super::super::sc_hvp::{metric_step, moved, shift};
-use super::super::span::{self, Turned};
+use super::super::span::{self, AtBase, By, Metric, Moving, Raw, TurnOut, Turned};
 use super::{Extents, Pass, Walk};
 
 impl<K, D, B, P, L, H, I, N> Pass<'_, '_, '_, '_, '_, K, D, B, P, L, H, I, N>
@@ -139,24 +139,31 @@ where
                 gpu,
                 class,
                 sinks.host,
-                (part(&sd, 0, d2), part(&kd, 0, d2), part(&sdd, 0, d2)),
-                (vb, ub, mb, k0),
-                &base.sigma,
+                &Raw {
+                    s_dot: part(&sd, 0, d2),
+                    k_dot: part(&kd, 0, d2),
+                    s_ddot: part(&sdd, 0, d2),
+                },
+                &AtBase {
+                    v: vb,
+                    u: ub,
+                    mb,
+                    k0,
+                    sigma: &base.sigma,
+                },
                 [
                     &mut part_mut(&mut t4, 0, d2),
                     &mut part_mut(&mut t5, 0, d2),
                     &mut part_mut(&mut slots.rm, 0, d2),
                     &mut part_mut(&mut slots.rmd, 0, d2),
                 ],
-                (
-                    &mut part_mut(&mut slots.m1, 0, d2),
-                    &mut part_mut(&mut slots.md1, 0, d2),
-                    &mut part_mut(&mut slots.m2, 0, d2),
-                ),
-                (
-                    &mut part_mut(&mut slots.md2, 0, d2),
-                    &mut part_mut(&mut t6, 0, d2),
-                ),
+                TurnOut {
+                    e: &mut part_mut(&mut slots.m1, 0, d2),
+                    theta: &mut part_mut(&mut slots.md1, 0, d2),
+                    theta_u: &mut part_mut(&mut slots.m2, 0, d2),
+                    u_dot: &mut part_mut(&mut slots.md2, 0, d2),
+                    u_ddot: &mut part_mut(&mut t6, 0, d2),
+                },
             )?)
         } else {
             None
@@ -189,6 +196,12 @@ where
         let moving = turned
             .is_some()
             .then(|| (part(&slots.md2, 0, d * m), part(&t6, 0, d * m)));
+        let by = By {
+            di,
+            mi,
+            u: ub,
+            moving: moving.map(|(u_dot, u_ddot)| Moving { u_dot, u_ddot }),
+        };
         for (a0, a1, a2, to1, to2) in [
             (
                 s0,
@@ -207,16 +220,16 @@ where
         ] {
             span::sandwich(
                 gpu,
-                (di, mi),
-                (ub, moving),
-                (a0, a1, a2),
+                &by,
+                &Metric { a0, a1, a2 },
                 [
                     &mut part_mut(&mut t4, 0, d2),
                     &mut part_mut(&mut t5, 0, d2),
                     &mut part_mut(&mut slots.rm, 0, d2),
                     &mut part_mut(&mut slots.rmd, 0, d2),
                 ],
-                (&mut part_mut(to1, 0, d2), &mut part_mut(to2, 0, d2)),
+                &mut part_mut(to1, 0, d2),
+                &mut part_mut(to2, 0, d2),
             )?;
         }
         Ok(())

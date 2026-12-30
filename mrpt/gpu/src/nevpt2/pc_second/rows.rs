@@ -20,7 +20,8 @@ use crate::integrals::Counts;
 pub(super) fn fill(
     class: Class,
     counts: &Counts,
-    (ts, m): (Range<usize>, usize),
+    ts: Range<usize>,
+    m: usize,
     x: &mut [f64],
     f: &dyn Fn(usize, Pair, usize) -> f64,
 ) {
@@ -36,8 +37,11 @@ pub(super) fn fill(
 /// index in `y`'s layout), by its pairing, `m` modes and `rows` a share.
 pub(super) fn w_of(
     g: &dyn Fn(usize) -> f64,
-    (t, pair, k): (usize, Pair, usize),
-    (m, rows): (usize, usize),
+    t: usize,
+    pair: Pair,
+    k: usize,
+    m: usize,
+    rows: usize,
 ) -> f64 {
     let at = t * m + k;
     match pair {
@@ -47,22 +51,29 @@ pub(super) fn w_of(
     }
 }
 
-/// A rung's rows: its `ȳ` the base walk's, the ket's and each bra's
-/// (`bars`), scaled by `c`, and what it reads added onto each of `reads`'
-/// slabs at its coefficient, laid as [`rows_len`](super::super::pc_hvp)'s rows,
-/// `m` modes over `count` tuples.
+/// One slab a rung's reads are added onto, each at the coefficient `c`.
+pub(super) struct Read<'r> {
+    pub(super) c: f64,
+    pub(super) slab: Option<&'r mut [f64]>,
+}
+
+/// A rung's rows: its `ȳ` the base walk's, the ket's (`y_bar`) and each
+/// bra's (`ys_bar`), scaled by `c`, and what it reads added onto each of
+/// `reads`' slabs, laid as [`rows_len`](super::super::pc_hvp)'s rows, `m`
+/// modes over `count` tuples.
 pub(super) struct Rung<'r> {
     pub(super) c: f64,
-    pub(super) bars: (&'r [f64], &'r [f64]),
+    pub(super) y_bar: &'r [f64],
+    pub(super) ys_bar: &'r [f64],
     pub(super) m: usize,
     pub(super) count: usize,
-    pub(super) reads: [(f64, Option<&'r mut [f64]>); 2],
+    pub(super) reads: [Read<'r>; 2],
 }
 
 impl<H> Rows<H> for Rung<'_> {
     fn bars(&mut self, ts: Range<usize>, y_bar: &mut [f64], ys_bar: &mut [f64]) {
         let (rows, nb) = (self.count * self.m, ts.len() * self.m);
-        for (from, to) in [(self.bars.0, y_bar), (self.bars.1, ys_bar)] {
+        for (from, to) in [(self.y_bar, y_bar), (self.ys_bar, ys_bar)] {
             if from.is_empty() || nb == 0 {
                 to.fill(0.0);
                 continue;
@@ -81,7 +92,7 @@ impl<H> Rows<H> for Rung<'_> {
             return;
         }
         let (own, theirs) = (y.len() / nb, ys.len() / nb);
-        for (c, slab) in &mut self.reads {
+        for Read { c, slab } in &mut self.reads {
             let Some(slab) = slab.as_deref_mut() else {
                 continue;
             };
@@ -101,16 +112,21 @@ impl<H> Rows<H> for Rung<'_> {
     }
 }
 
-/// A walk's rows at the multipliers `g.1` (the ket's rows and then each
-/// bra's, laid as [`rows_len`](super::super::pc_hvp)'s) scaled by `g.0`: the
-/// ket's `ȳ` by the energy's pairing at its weight `weights.0` and each
-/// bra's coupling's at its `weights.1`, each bra's `ȳ` `−W̄_IJ w` (the
-/// module's "PC-QD"); plus `base.1`'s and `base.2`'s `ȳ`, the ket's and the
-/// bras', scaled by `base.0`. It reads nothing.
+/// A walk's rows at the multipliers `g` (the ket's rows and then each
+/// bra's, laid as [`rows_len`](super::super::pc_hvp)'s) scaled by `scale`.
+///
+/// The ket's `ȳ` is by the energy's pairing at its `weight` and each
+/// bra's coupling's at its own of `weights`, each bra's `ȳ` `−W̄_IJ w` (the
+/// module's "PC-QD"); plus `y_bar` and `ys_bar`, the base walk's `ȳ` of
+/// the ket and the bras, scaled by `centre`. It reads nothing.
 pub(super) struct Multiplied<'r> {
-    pub(super) g: (f64, &'r [f64]),
-    pub(super) base: (f64, &'r [f64], &'r [f64]),
-    pub(super) weights: (f64, &'r [f64]),
+    pub(super) scale: f64,
+    pub(super) g: &'r [f64],
+    pub(super) centre: f64,
+    pub(super) y_bar: &'r [f64],
+    pub(super) ys_bar: &'r [f64],
+    pub(super) weight: f64,
+    pub(super) weights: &'r [f64],
     pub(super) class: Class,
     pub(super) counts: &'r Counts,
     pub(super) m: usize,
@@ -119,8 +135,8 @@ pub(super) struct Multiplied<'r> {
 impl<H> Rows<H> for Multiplied<'_> {
     fn bars(&mut self, ts: Range<usize>, y_bar: &mut [f64], ys_bar: &mut [f64]) {
         let m = self.m;
-        let (c, g) = self.g;
-        let (weight, bras) = self.weights;
+        let (c, g) = (self.scale, self.g);
+        let (weight, bras) = (self.weight, self.weights);
         let rows = tuples(self.class, self.counts, sizes(self.class, self.counts).1) * m;
         let own = shares(self.class) * rows;
         let (t0, nb) = (ts.start, ts.len() * m);
@@ -140,7 +156,7 @@ impl<H> Rows<H> for Multiplied<'_> {
                 }
                 // Each bra's coupling −Σ y_I w: its ȳ on y_I, its share of
                 // the ket's ȳ. A partner row is in the batch.
-                let w = w_of(&|i| g[i], (t, pair, k), (m, rows));
+                let w = w_of(&|i| g[i], t, pair, k, m, rows);
                 for (r, &wb) in bras.iter().enumerate() {
                     let gb = c * wb * g[own + r * rows + at];
                     ys_bar[r * nb + here] -= c * wb * w;
@@ -158,7 +174,7 @@ impl<H> Rows<H> for Multiplied<'_> {
                 }
             }
         });
-        let (c0, ket, theirs) = self.base;
+        let (c0, ket, theirs) = (self.centre, self.y_bar, self.ys_bar);
         if c0 != 0.0 && nb > 0 {
             for (from, to) in [(ket, &mut *y_bar), (theirs, &mut *ys_bar)] {
                 for (whole, here) in runs(to.len() / nb, rows, (&ts, m)) {
