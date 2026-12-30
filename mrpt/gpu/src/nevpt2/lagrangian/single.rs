@@ -59,6 +59,36 @@ use crate::nevpt2::sc::ClassEnergies;
 use crate::nevpt2::sc_adjoint::EnergyBars;
 use crate::nevpt2::zc;
 
+/// The manager's call: the manager and what its calls take beside it.
+#[derive(Clone, Copy)]
+struct Call<'e> {
+    manager: &'e EriManager,
+    dims: &'e EriDims,
+    basis: &'e BasisSet,
+}
+
+/// The point on gpu0: the orbitals, the core Hamiltonian and Cᵀ h C.
+#[derive(Clone, Copy)]
+struct At<'p> {
+    c: Part<'p, f64>,
+    h_ao: Part<'p, f64>,
+    h_mo: Part<'p, f64>,
+}
+
+/// The root: its string sets, its vector and the vector's parity.
+struct Root<'s> {
+    strings: (&'s DeviceStringSet<'s>, &'s DeviceStringSet<'s>),
+    vector: Part<'s, f64>,
+    parity: Parity,
+}
+
+/// The sums the steps add onto: h̄, Λ and X.
+struct Adjoints<'s, 'l, H, X> {
+    h_bar: &'s mut H,
+    lambda: LambdaAt<'l>,
+    x: &'s mut X,
+}
+
 impl<'a> Tenants<'a> {
     /// The single-state Lagrangian (the module's steps) at the orbitals `c`
     /// (`n_ao × n_mo` column-major), the core Hamiltonian `h_ao` (`n_ao²`),
@@ -309,7 +339,6 @@ impl<'a> Tenants<'a> {
         clippy::too_many_arguments,
         reason = "the manager's call, the point, the walk, the solve and the sums"
     )]
-    #[expect(clippy::too_many_lines, reason = "the module's steps, in order")]
     #[track_caller]
     fn single(
         &mut self,
@@ -341,7 +370,7 @@ impl<'a> Tenants<'a> {
             &[f64],
             f64,
         ),
-        (h_bar, mut lambda, x): (
+        (h_bar, lambda, x): (
             &mut impl DeviceSliceMut<f64>,
             LambdaAt<'_>,
             &mut impl DeviceSliceMut<f64>,
@@ -351,97 +380,30 @@ impl<'a> Tenants<'a> {
         let f = self.f;
         let (m, nc) = (f.n_mo(), f.frozen + f.counts.core);
         let (mm, dim, count) = (m * m, self.dim, self.count);
+        let call = Call {
+            manager,
+            dims,
+            basis,
+        };
+        let at = At { c, h_ao, h_mo };
+        let root = Root {
+            strings,
+            vector,
+            parity,
+        };
+        let mut sums = Adjoints { h_bar, lambda, x };
 
         // 1. E_corr backwards: h̄, Λ and y, its builders over the arrays.
         self.forward = None;
-        let (energies, epsilon) = {
-            let gpu: &GpuResources = held.gpu(GPU0);
-            match self.stage.as_mut() {
-                None => reverse(
-                    gpu,
-                    &f,
-                    (
-                        h_mo,
-                        match &b {
-                            BRead::Lent(b_mo) => *b_mo,
-                            BRead::Owned(_) => return Err(on_the_host()),
-                        },
-                    ),
-                    strings,
-                    (&vector, parity),
-                    |built, bars, onto, host, scratch| {
-                        walk(gpu, built, None, bars, onto, host, scratch)
-                    },
-                    (&mut self.arrays, &mut self.bars),
-                    (h_bar, lambda.reborrow(), &mut part_mut(&mut self.y, 0, dim)),
-                    &mut self.host,
-                    &mut self.scratch,
-                )?,
-                Some(stage) => {
-                    let (BRead::Owned(b), LambdaAt::Rows(at)) = (b.reborrow(), lambda.reborrow())
-                    else {
-                        return Err(on_the_host());
-                    };
-                    let slots = stage.slots.len();
-                    sc_adjoint_streamed(
-                        gpu,
-                        &f,
-                        (h_mo, b),
-                        strings,
-                        (&vector, parity),
-                        |built, source, bars, target, host, scratch| {
-                            let onto = WalkOnto::Streamed(target);
-                            walk(gpu, built, Some(source), bars, onto, host, scratch)
-                        },
-                        (&mut self.arrays, &mut self.bars),
-                        (h_bar, at, &mut part_mut(&mut self.y, 0, dim)),
-                        &mut self.host,
-                        (
-                            &mut part_mut(&mut stage.slots, 0, slots),
-                            stage.ends.each_mut(),
-                        ),
-                        &mut self.scratch,
-                    )?
-                }
-            }
-        };
+        let gpu = held.gpu(GPU0);
+        let (energies, epsilon) = self.corr_backwards(gpu, h_mo, &mut b, &root, walk, &mut sums)?;
 
         // 2. A^corr, and z^c from it and ε.
-        orbital_source(
-            manager,
-            (dims, basis),
-            held,
-            &f,
-            c,
-            (h_mo, part(h_bar, 0, mm), lambda.read()),
-            (&mut part_mut(x, 0, mm), &mut self.a),
-            &mut self.host,
-            &mut self.scratch,
-        )?;
-        let stream = held.gpu(GPU0).stream();
-        let end = home(&mut self.host, "nevpt2 Lagrangian's");
-        let mut end = turn_read!(stream.download(end, &part(&self.a, 0, mm))?)?;
-        let multipliers = zc::multipliers(&f, &end[..mm], &epsilon, inactive)?;
-        end[..mm].copy_from_slice(inactive);
-        self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
+        let multipliers =
+            self.inactive_multipliers(call, held, at, &mut sums, &epsilon, inactive)?;
 
         // 3. Φ backwards, added onto E_corr's: corr + Φ field by field.
-        let phi = zc::adjoint_batched(
-            held.gpu(GPU0),
-            &f,
-            (h_mo, b),
-            (&mut self.sigma, strings),
-            (&[1.0], vector),
-            part(&self.z, 0, mm),
-            (
-                h_bar,
-                lambda.reborrow(),
-                &mut part_mut(&mut self.y, 0, dim),
-                &mut self.w_act,
-            ),
-            (&mut self.host, &mut self.work[..]),
-            &mut self.scratch,
-        )?;
+        let phi = self.phi_backwards(held.gpu(GPU0), h_mo, b, &root, &mut sums)?;
 
         // 4. X and A of E_corr + Φ.
         orbital_source(
@@ -450,8 +412,8 @@ impl<'a> Tenants<'a> {
             held,
             &f,
             c,
-            (h_mo, part(h_bar, 0, mm), lambda.read()),
-            (&mut part_mut(x, 0, mm), &mut self.a),
+            (h_mo, part(sums.h_bar, 0, mm), sums.lambda.read()),
+            (&mut part_mut(sums.x, 0, mm), &mut self.a),
             &mut self.host,
             &mut self.scratch,
         )?;
@@ -506,6 +468,188 @@ impl<'a> Tenants<'a> {
         }
 
         // 7. The gate, on the summed A.
+        let asymmetry = self.gate_on_sums(call, held, at, &root, z_o, z_c)?;
+        Ok(Lagrangian {
+            energies,
+            epsilon,
+            multipliers,
+            phi,
+            products: products[0],
+            residual,
+            asymmetry,
+        })
+    }
+
+    /// Step 1, E_corr backwards over the walk: h̄, Λ and y into the sums and
+    /// the tenants' y, the class energies and ε.
+    #[track_caller]
+    fn corr_backwards<H: DeviceSliceMut<f64>, X>(
+        &mut self,
+        gpu: &GpuResources,
+        h_mo: Part<'_, f64>,
+        b: &mut BRead<'_, '_, PinnedScratch<'a, f64>>,
+        root: &Root<'_>,
+        walk: impl FnOnce(
+            &GpuResources,
+            &Built<'_>,
+            Option<&Streamed<'_, PinnedScratch<'a, f64>>>,
+            &mut EnergyBars<'_>,
+            WalkOnto<'_, '_, PinnedScratch<'a, f64>>,
+            &mut Option<PinnedScratch<'a, f64>>,
+            &mut PartMut<'_, f64>,
+        ) -> Result<ClassEnergies>,
+        sums: &mut Adjoints<'_, '_, H, X>,
+    ) -> Result<(ClassEnergies, Vec<f64>)> {
+        let (f, dim) = (self.f, self.dim);
+        let Root {
+            strings,
+            vector,
+            parity,
+        } = root;
+        let (strings, parity) = (*strings, *parity);
+        let (h_bar, lambda) = (&mut *sums.h_bar, &mut sums.lambda);
+
+        let got = match self.stage.as_mut() {
+            None => reverse(
+                gpu,
+                &f,
+                (
+                    h_mo,
+                    match &*b {
+                        BRead::Lent(b_mo) => *b_mo,
+                        BRead::Owned(_) => return Err(on_the_host()),
+                    },
+                ),
+                strings,
+                (vector, parity),
+                |built, bars, onto, host, scratch| {
+                    walk(gpu, built, None, bars, onto, host, scratch)
+                },
+                (&mut self.arrays, &mut self.bars),
+                (h_bar, lambda.reborrow(), &mut part_mut(&mut self.y, 0, dim)),
+                &mut self.host,
+                &mut self.scratch,
+            )?,
+            Some(stage) => {
+                let (BRead::Owned(b), LambdaAt::Rows(at)) = (b.reborrow(), lambda.reborrow())
+                else {
+                    return Err(on_the_host());
+                };
+                let slots = stage.slots.len();
+                sc_adjoint_streamed(
+                    gpu,
+                    &f,
+                    (h_mo, b),
+                    strings,
+                    (vector, parity),
+                    |built, source, bars, target, host, scratch| {
+                        let onto = WalkOnto::Streamed(target);
+                        walk(gpu, built, Some(source), bars, onto, host, scratch)
+                    },
+                    (&mut self.arrays, &mut self.bars),
+                    (h_bar, at, &mut part_mut(&mut self.y, 0, dim)),
+                    &mut self.host,
+                    (
+                        &mut part_mut(&mut stage.slots, 0, slots),
+                        stage.ends.each_mut(),
+                    ),
+                    &mut self.scratch,
+                )?
+            }
+        };
+        Ok(got)
+    }
+
+    /// Step 2, A^corr of the sums so far into the tenants' A, and z^c from
+    /// it and `epsilon`, into `inactive` and up into the tenants' z.
+    #[track_caller]
+    fn inactive_multipliers<H: DeviceSliceMut<f64>, X: DeviceSliceMut<f64>>(
+        &mut self,
+        call: Call<'_>,
+        held: &mut Held<'_>,
+        at: At<'_>,
+        sums: &mut Adjoints<'_, '_, H, X>,
+        epsilon: &[f64],
+        inactive: &mut [f64],
+    ) -> Result<zc::Multipliers> {
+        let f = self.f;
+        let mm = f.n_mo() * f.n_mo();
+        let (manager, dims, basis) = (call.manager, call.dims, call.basis);
+        let (c, h_mo) = (at.c, at.h_mo);
+        let Adjoints { h_bar, lambda, x } = sums;
+
+        orbital_source(
+            manager,
+            (dims, basis),
+            held,
+            &f,
+            c,
+            (h_mo, part(*h_bar, 0, mm), lambda.read()),
+            (&mut part_mut(*x, 0, mm), &mut self.a),
+            &mut self.host,
+            &mut self.scratch,
+        )?;
+        let stream = held.gpu(GPU0).stream();
+        let end = home(&mut self.host, "nevpt2 Lagrangian's");
+        let mut end = turn_read!(stream.download(end, &part(&self.a, 0, mm))?)?;
+        let multipliers = zc::multipliers(&f, &end[..mm], epsilon, inactive)?;
+        end[..mm].copy_from_slice(inactive);
+        self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
+        Ok(multipliers)
+    }
+
+    /// Step 3, Φ = ⟨z^c, f⟩ backwards at the root's weight 1, added onto
+    /// the sums' h̄ and Λ and the tenants' y: Φ.
+    #[track_caller]
+    fn phi_backwards<H: DeviceSliceMut<f64>, X>(
+        &mut self,
+        gpu: &GpuResources,
+        h_mo: Part<'_, f64>,
+        b: BRead<'_, '_, PinnedScratch<'a, f64>>,
+        root: &Root<'_>,
+        sums: &mut Adjoints<'_, '_, H, X>,
+    ) -> Result<f64> {
+        let (f, dim) = (self.f, self.dim);
+        let mm = f.n_mo() * f.n_mo();
+        let (strings, vector) = (root.strings, root.vector);
+        let (h_bar, lambda) = (&mut *sums.h_bar, &mut sums.lambda);
+
+        zc::adjoint_batched(
+            gpu,
+            &f,
+            (h_mo, b),
+            (&mut self.sigma, strings),
+            (&[1.0], vector),
+            part(&self.z, 0, mm),
+            (
+                h_bar,
+                lambda.reborrow(),
+                &mut part_mut(&mut self.y, 0, dim),
+                &mut self.w_act,
+            ),
+            (&mut self.host, &mut self.work[..]),
+            &mut self.scratch,
+        )
+    }
+
+    /// Step 7, the gate on the summed A at the multipliers `z_o` and `z_c`:
+    /// its six blocks, refused past the bar, zeros with the gate off.
+    #[track_caller]
+    fn gate_on_sums(
+        &mut self,
+        call: Call<'_>,
+        held: &mut Held<'_>,
+        at: At<'_>,
+        root: &Root<'_>,
+        z_o: &[f64],
+        z_c: &[f64],
+    ) -> Result<[f64; 6]> {
+        let (f, dim) = (self.f, self.dim);
+        let mm = f.n_mo() * f.n_mo();
+        let (manager, dims, basis) = (call.manager, call.dims, call.basis);
+        let (c, h_ao) = (at.c, at.h_ao);
+        let (strings, vector) = (root.strings, root.vector);
+
         let over = Over {
             roots: vector,
             dim,
@@ -530,15 +674,6 @@ impl<'a> Tenants<'a> {
             )?,
             _ => [0.0; 6],
         };
-        let asymmetry = refuse(&worst)?;
-        Ok(Lagrangian {
-            energies,
-            epsilon,
-            multipliers,
-            phi,
-            products: products[0],
-            residual,
-            asymmetry,
-        })
+        refuse(&worst)
     }
 }
