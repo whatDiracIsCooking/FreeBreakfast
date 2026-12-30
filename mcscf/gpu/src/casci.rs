@@ -85,7 +85,7 @@ const CI_ITERATIONS: usize = 100;
 )]
 #[expect(
     clippy::type_complexity,
-    reason = "the two sets and the two spaces, as fb-ci's sigma and uploads take them"
+    reason = "its callers are outside this file group"
 )]
 pub fn determinants(
     n_act: usize,
@@ -315,7 +315,7 @@ impl Tenants<'_> {
     )]
     #[expect(
         clippy::too_many_arguments,
-        reason = "the manager, the orbitals, the CI's sigma and sets, and the outputs"
+        reason = "its callers are outside this file group"
     )]
     pub fn solve(
         &mut self,

@@ -98,7 +98,7 @@ pub fn scratch_len(
 #[debug_requires(eq!(energies.len(), n_mo), "an energy an orbital")]
 #[expect(
     clippy::too_many_arguments,
-    reason = "the canonicalization's operands, each its own"
+    reason = "its callers are outside this file group"
 )]
 pub fn canonicalize<'g, H, I>(
     gpu: &'g GpuResources,
