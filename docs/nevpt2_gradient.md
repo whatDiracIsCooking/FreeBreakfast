@@ -979,7 +979,7 @@ function of the counts declared in `mem_budget`'s scratch layout:
 
 | Step | On gpu0 | On the host |
 |---|---|---|
-| `nevpt2_response` | the builders' blocks B_aa, B_ca and B_va and the δs, B_cv, B_vc and B_cc never (their terms forward and back a run of the whole core's rows at a time, each run under the cap below, B_cc's diagonal resident), and the walk's four stage slots and their two pinned ends, B_cv's and B_vc's rows coming up from B's host end through two and the walk's bars on them going down onto Λ's host rows through the other two, a run of their rows at a time (`fb_mrpt::nevpt2::lagrangian::Spans::streamed`, `fb_mrpt::integrals::StreamedBars`): no `n_aux n_core n_virt` run on gpu0; a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; B_aa's, B_ca's and B_va's bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end, its corners and B whole on gpu0 too under two claims (below); Λ, `n_aux n_mo²` a seed, in the `Output`, the rows past its two claims' (on gpu0, below); h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
+| `nevpt2_response` | the builders' blocks B_aa, B_ca and B_va and the δs, B_cv, B_vc and B_cc never (their terms forward and back a run of the whole core's rows at a time, each run under the cap below, B_cc's diagonal resident), and the walk's four stage slots and their two pinned ends, B_cv's and B_vc's rows coming up from B's host end through two and the walk's bars on them going down onto Λ's host rows through the other two, a run of their rows at a time, beside the gemms (`fb_mrpt::nevpt2::lagrangian::Spans::streamed`, `fb_mrpt::integrals::StreamedBars`): no `n_aux n_core n_virt` run on gpu0; a batch of B's orbital rows for the builders and of its aux rows for z^c, a run of Λ's orbital rows on its way down and a batch of Λ^Φ's aux rows, each under the cap below, Λ̃ for X, `n_aux n_ao n_mo`; B_aa's, B_ca's and B_va's bars; dm3's, f3ca's and f3ac's bars, `n_act⁶` each, a root's (every root's for QD), and SC one pair's transition bars at a time, PC every ordered pair's dm3 bar after its walk; the tile of determinants `rdm3`, its adjoint and the transition one's take, under the cap below; the block solve's tenants at one column (`fb_mcscf::zvector::BlockSpans`), with dynamic weights every root's Z-vector | B in the MO basis, `n_aux n_mo²`, on its host end, its corners and B whole on gpu0 too under two claims (below); Λ, `n_aux n_mo²` a seed, in the `Output`, the rows past its two claims' (on gpu0, below); h̄, X, A, `n_mo²`; z^c; the amplitudes; ȳ every root's |
 | `df_gradient` | As the CASSCF gradient's | The store and its partner `n_aux n_mo²` each, charged and refused past the host cap |
 
 **B in the MO basis is on its host end, its rows resident where granted**
@@ -1023,7 +1023,16 @@ time through its staging, and `load` uploads them. Every writer adds onto it
 and `qd_lagrangian_rows`; #4066). The class walks add their bars on
 B_cv and B_vc onto Λ's host rows through the stage's two bar slots, a
 run of the block's rows at a time, each slot flushed when a run leaves
-its rows and both after the walk (`StreamedBars`, #4098); their bars on
+its rows and both after the walk (`StreamedBars`, #4098).
+**The copies run beside the walks' gemms** (`adjoint::WalkStage`): the
+step's two streams carry B's next run up and the last drained slot down,
+the source's two slots cut in three and the bars' 2k at k seeds in
+2k + 1, the same doubles, so the runs are shorter and the plan is not
+larger. The two waits a slot's reuse takes are the modules'
+(`fb_mrpt::integrals`' `source` and `bars`): the copy is forked from the
+kernels' stream behind the slot's last gemm, and the host waits for the
+copy before the slot's next user. A block a slot holds whole moves once,
+with nothing beside. Their bars on
 B_aa, B_ca and B_va, and h2e's adjoint, add onto the builders' block bars
 ("The reverse pass and the orbital source term"), which reach Λ a run of
 its orbital rows at a time: the run zeroed on gpu0, the bars in it added

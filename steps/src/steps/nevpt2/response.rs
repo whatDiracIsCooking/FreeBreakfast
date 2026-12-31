@@ -103,7 +103,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// |---|---|
 /// | Other steps beside it | declined: it reads the CASSCF's solution, so it runs after it |
 /// | Host compute beside its device work | declined: the host work is the walks' finish and z^c's division, each reading what was just walked |
-/// | Transfers beside compute | declined: B's transform and Λ's half-transform are the manager's, which ring their own |
+/// | Transfers beside compute | taken: a streamed walk's next run of B up and its last run of Λ's bars down on the step's two streams beside its gemms (`docs/nevpt2_gradient.md`, "What it holds"); B's transform and Λ's half-transform are the manager's, which ring their own |
 /// | More cards | the manager's passes span every GPU; the walks are gpu0's, a later milestone's split (`docs/nevpt2_gradient.md`, "The decisions") |
 /// | Lower precision | declined: fp64 alone, as the gradient it feeds |
 /// | An inner graph | the manager's |
@@ -115,6 +115,8 @@ impl Step<MainBus> for Nevpt2ResponseStep {
     type Output = Nevpt2ResponseOutput;
     type Reads = (EriStep, CoreHamiltonianStep, CasscfStep, OverlapStep);
     type Request = ();
+    /// B's rows up and Λ's bars down beside the streamed walks' gemms.
+    const STREAMS: usize = 2;
 
     fn slot(bus: &MainBus) -> &Slot<Nevpt2ResponseOutput> {
         &bus.nevpt2_response
@@ -181,7 +183,7 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         out: &mut Nevpt2ResponseOutput,
         view: &View<'_, MainBus, Self>,
         held: &mut Held<'_>,
-        _: &StepStreams,
+        streams: &StepStreams,
         scratch: &Lease<'_>,
     ) -> Status {
         let (shared, _lowerings) = (view.shared(), Lowerings::scope());
@@ -210,6 +212,10 @@ impl Step<MainBus> for Nevpt2ResponseStep {
         let given = Given {
             view,
             scratch,
+            streams: streams.gpus().first().and_then(|on| match on.streams() {
+                [up, down, ..] => Some([up, down]),
+                _ => None,
+            }),
             manager,
             f: &f,
             sets: &sets,

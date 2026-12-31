@@ -48,7 +48,7 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_m
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Batch;
 use fb_mrpt::integrals::{
-    BHost, BlockSource, Counts, ExtBlock, HostBlock, LambdaTarget, MoBlocks, Streamed,
+    BHost, BlockSource, Counts, Drains, ExtBlock, HostBlock, LambdaTarget, MoBlocks, Streamed,
     StreamedBars, h2e_adjoint, h2e_scratch, mo_blocks_adjoint, slab_adjoint, streamed_scratch,
 };
 use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
@@ -239,6 +239,7 @@ fn onto_streamed(
     let (mut aa, mut ca, mut va) = (zeros(lens.aa), zeros(lens.ca), zeros(lens.va));
     {
         let (slots, host) = staging.parts();
+        let drains = Drains::new(vec![(&mut lambda[..]).into()], frozen, host);
         let mut bars = StreamedBars::new(
             *c,
             [
@@ -247,8 +248,8 @@ fn onto_streamed(
                 part_mut(&mut va, 0, lens.va),
             ],
             slots,
-            ((&mut lambda[..]).into(), frozen),
-            std::cell::Cell::from_mut(host),
+            &drains,
+            0,
         );
         backward(budget, gpu, on, blocks, which, &mut bars);
         bars.flush(gpu).unwrap();
@@ -396,6 +397,7 @@ fn a_run_wider_than_its_slot_is_refused_naming_the_cap() {
     let (mut aa, mut ca, mut va) = (zeros(lens.aa), zeros(lens.ca), zeros(lens.va));
     let mut lambda = vec![0.0; c.aux * (c.core + c.act + c.virt).pow(2)];
     let (slots, host) = staging.parts();
+    let drains = Drains::new(vec![(&mut lambda[..]).into()], 0, host);
     let mut bars = StreamedBars::new(
         c,
         [
@@ -404,8 +406,8 @@ fn a_run_wider_than_its_slot_is_refused_naming_the_cap() {
             part_mut(&mut va, 0, lens.va),
         ],
         slots,
-        ((&mut lambda[..]).into(), 0),
-        std::cell::Cell::from_mut(host),
+        &drains,
+        0,
     );
     // Sijrs over one core row: Ȳ's gemm writes every core row of B_cv.
     let block = ExtBlock::Sijrs;

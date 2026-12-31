@@ -5,7 +5,6 @@
 //! [`builders_backward`] is steps 1 to 6 of `reverse`'s "The reverse
 //! pass", for the SC adjoint and the QD one alike.
 
-use std::cell::Cell;
 use std::ops::DerefMut;
 
 use fb_core::error_handling::{Result, Status};
@@ -23,7 +22,7 @@ use super::layout::{Built, Dims, put};
 use super::reverse::{read_write, symmetrize, whole};
 use super::runs::{runs_backward, terms};
 use super::table::{BUILDS, Field, Field as F, From};
-use crate::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
+use crate::integrals::{Counts, Drains, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
 use crate::nevpt2::sc_adjoint::{einsum_adjoint, term_adjoint};
 
 /// The builders backwards after the walk, for [`sc_adjoint`] and
@@ -284,20 +283,18 @@ impl Backward<'_, '_> {
                 scratch,
             )?,
             // Streamed, B_cv's and B_vc's runs are empty: no slot.
-            LambdaAt::Rows(lambda) if streamed => h2e_adjoint(
-                gpu,
-                &f.counts,
-                &built.blocks(),
-                &h2e_b,
-                &mut frame_streamed(
-                    &s,
-                    [aa_b, ca_b, va_b],
-                    [whole(cv_b), whole(vc_b)],
-                    lambda.reborrow(),
-                    Cell::from_mut(host),
-                ),
-                scratch,
-            )?,
+            LambdaAt::Rows(lambda) if streamed => {
+                let drains = Drains::new(Vec::from([lambda.reborrow()]), s.f, host);
+                let slots = [whole(cv_b), whole(vc_b)];
+                h2e_adjoint(
+                    gpu,
+                    &f.counts,
+                    &built.blocks(),
+                    &h2e_b,
+                    &mut frame_streamed(&s, [aa_b, ca_b, va_b], slots, &drains, 0),
+                    scratch,
+                )?;
+            }
             LambdaAt::Rows(_) => h2e_adjoint(
                 gpu,
                 &f.counts,

@@ -27,22 +27,41 @@
 //! - **A slot that holds its block whole takes it whole, once.** It keeps
 //!   it, so at a small molecule's sizes each block is one upload and the
 //!   walks are the resident walks.
+//! - **The next run comes up beside this one's gemms** where the source
+//!   has a third slot and a stream for it ([`Streamed::beside`]).
 //!
 //! The forward gemm's sums over the aux index are unchanged, so a slab
 //! comes out the same. The adjoint's are regrouped over the slab's runs
 //! and tiles, as a walk's batches already regroup them.
+//!
+//! # What a slot's reuse waits for
+//!
+//! A slot has two users: a copy up, on the kernels' stream or on the side
+//! stream, and the gemms that read it, on the kernels' stream. With the
+//! side stream, two waits order them, and each is enough:
+//!
+//! - **A copy into a slot waits for the last gemm that read it**: the side
+//!   stream is forked from the kernels' stream just before the copy, so
+//!   behind every gemm enqueued so far. This tile's are not among them, and
+//!   none of them reads the slot: it is neither operand's.
+//! - **A gemm waits for its operand's copy on the host**, by the copy's
+//!   [`Pending`]: a slot is recorded as holding a run only once the copy
+//!   has landed, and [`BlockSource::operands`] lands it before it looks for
+//!   its own. The wait costs nothing more: B's pinned end is one, and the
+//!   next copy needs it home.
 
 use std::cell::RefCell;
 use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
+    DeviceSlice, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, PartMut, Pending, Stream,
+    part, part_mut,
 };
 use fb_core_gpu::{scope, turn_read};
 
-use super::{Counts, Mo, MoBlocks, Run};
+use super::{Counts, Mo, MoBlocks, Run, left_out};
 #[cfg(doc)]
 use super::{LambdaTarget, StreamedBars, h2e, h2e_adjoint, slab, slab_adjoint};
 
@@ -77,7 +96,9 @@ pub trait BlockSource {
     /// `f` of the run `x` of one block and the run `y` of another on
     /// gpu0, each `[x][y][Q]` over its rows: views of the blocks
     /// where they are resident, else of the staging they were uploaded
-    /// into on `gpu`'s stream.
+    /// into. `next` is the pair the next call takes, `None` at the last of
+    /// a sweep: a source may bring a run of it up beside what `f`
+    /// enqueues, and holds B's host end until the next call then.
     ///
     /// # Errors
     /// An upload's failure, and `f`'s.
@@ -85,8 +106,8 @@ pub trait BlockSource {
         &self,
         gpu: &GpuResources,
         counts: &Counts,
-        x: Run,
-        y: Run,
+        pair: [Run; 2],
+        next: Option<&[Run; 2]>,
         f: impl FnOnce(Part<'_, f64>, Part<'_, f64>) -> Result<R>,
     ) -> Result<R>;
 }
@@ -104,8 +125,8 @@ impl<D: DeviceSlice<f64>> BlockSource for MoBlocks<D> {
         &self,
         _: &GpuResources,
         counts: &Counts,
-        x: Run,
-        y: Run,
+        [x, y]: [Run; 2],
+        _: Option<&[Run; 2]>,
         f: impl FnOnce(Part<'_, f64>, Part<'_, f64>) -> Result<R>,
     ) -> Result<R> {
         let rows = |m: Mo, r: Range<usize>| {
@@ -150,9 +171,9 @@ pub enum BHost<'a, H> {
 /// block source").
 ///
 /// It holds B_aa, B_ca and B_va whole on gpu0, and B_cv's and B_vc's rows
-/// uploaded a run at a time into two device slots through a pinned host
-/// end, each slot [`streamed_scratch`]'s doubles and the end as long. A
-/// slot that holds its block whole takes it whole, once, and keeps it. A
+/// uploaded a run at a time into two device slots, or three where a run
+/// comes up beside the gemms (the module's "What a slot's reuse waits
+/// for"), through a pinned host end at least a slot long. A slot that holds its block whole takes it whole, once, and keeps it. A
 /// run or tile it hands a gemm is capped at a [`StreamedBars`] slot's rows
 /// ([`Self::runs_within`]), so the source's runs fit a bar slot.
 pub struct Streamed<'a, H> {
@@ -161,21 +182,72 @@ pub struct Streamed<'a, H> {
     stage: RefCell<Stage<'a, H>>,
 }
 
-/// A [`Streamed`]'s staging: B's host doubles, its two slots, what each
-/// holds, the host end, and the doubles of a bar slot its runs and tiles
-/// are capped at, the slots' own unless [`Streamed::runs_within`] narrows
-/// it.
+/// A [`Streamed`]'s staging.
 struct Stage<'a, H> {
+    /// B's host doubles.
     b: BHost<'a, H>,
-    slots: [PartMut<'a, f64>; 2],
-    held: [Option<(Mo, Range<usize>)>; 2],
+    slots: Slots<'a>,
+    /// The run each slot holds, once its copy has landed.
+    held: [Option<Run>; 3],
+    /// The slots, the one read longest ago first.
+    order: [usize; 3],
+    /// The host end.
     host: &'a mut Option<H>,
+    /// The doubles of a bar slot its runs and tiles are capped at, the
+    /// slots' own unless [`Streamed::runs_within`] narrows it.
     cap: usize,
+    /// B's corners store on gpu0.
     corners: Option<Part<'a, f64>>,
+    /// The stream the next run comes up on.
+    side: Option<&'a ForkStream>,
+    /// The next run on its way up.
+    flying: Option<Flight<'a, H>>,
+}
+
+/// The device slots, one length: two apart, or three end to end.
+struct Slots<'a> {
+    runs: Vec<PartMut<'a, f64>>,
+    /// The slots a run of `runs` holds.
+    per: usize,
+    /// A slot's doubles.
+    each: usize,
+}
+
+impl Slots<'_> {
+    /// How many there are.
+    fn count(&self) -> usize {
+        self.runs.len() * self.per
+    }
+
+    /// Slot `k`'s `len` doubles from `at` on, to read.
+    fn read(&self, k: usize, at: usize, len: usize) -> Part<'_, f64> {
+        part(&self.runs[k / self.per], k % self.per * self.each + at, len)
+    }
+
+    /// Slot `k`'s first `len` doubles, to write.
+    fn write(&mut self, k: usize, len: usize) -> PartMut<'_, f64> {
+        let at = k % self.per * self.each;
+        part_mut(&mut self.runs[k / self.per], at, len)
+    }
+}
+
+/// A run of B on its way into a slot on the side stream.
+struct Flight<'a, H> {
+    copy: Up<'a, H>,
+    slot: usize,
+    run: Run,
+}
+
+/// A copy up and the host end it holds: the stage's own, which a gather
+/// filled, or B's.
+struct Up<'s, H> {
+    copy: Pending<'s, H>,
+    gathered: bool,
 }
 
 /// Returns the doubles of each of a [`Streamed`]'s two device slots and of
-/// its pinned host end.
+/// its pinned host end; a third slot, where one is cut, is of the same
+/// doubles as the two.
 ///
 /// A [`StreamedBars`]' are the same at one seed (at k seeds each bar slot
 /// is a k-th of one, [`Streamed::runs_within`]'s cap), under the tile cap
@@ -204,6 +276,21 @@ pub fn streamed_scratch(counts: &Counts, cap: usize) -> usize {
     whole.min(half.max(row)).max(row)
 }
 
+/// Returns the doubles of each of `2 seeds + 1` slots cut from the `len` that `2
+/// seeds` take, the odd one the spare that lets a copy run beside the
+/// gemms: a [`Streamed`]'s third at one seed, and k seeds' bars'
+/// ([`StreamedBars`]).
+///
+/// `None` where the `2 seeds` hold B_cv whole, which then moves once, and
+/// where the smaller slots would not hold a row of B_cv's and of B_vc's.
+/// The slots lie end to end and each holds its run's rows with no gap, so
+/// a bar's batch stays the one gemm (the adjoints' module).
+pub(crate) fn with_spare(counts: &Counts, len: usize, seeds: usize) -> Option<usize> {
+    let row = counts.aux * counts.core.max(counts.virt);
+    let (slot, smaller) = (len / (2 * seeds), len / (2 * seeds + 1));
+    (slot < counts.lens().cv && row <= smaller).then_some(smaller)
+}
+
 impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
     /// B_aa, B_ca and B_va resident on gpu0, B_cv and B_vc on the host in
     /// `b`, over the two `slots` and the host end `host`, each
@@ -220,17 +307,59 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
         slots: [PartMut<'a, f64>; 2],
         host: &'a mut Option<H>,
     ) -> Self {
-        let cap = slots[0].len();
+        let slots = Slots {
+            each: slots[0].len(),
+            per: 1,
+            runs: Vec::from(slots),
+        };
+        Self::over([aa, ca, va], (b, [cv, vc]), slots, None, host)
+    }
+
+    /// [`Self::new`] over the doubles of its two slots end to end, `slots`,
+    /// and the step's stream `side`, the source's own while it lives: in
+    /// three slots, the run a next call takes on its way up on `side`
+    /// beside this call's gemms, where [`with_spare`] cuts them; else in
+    /// two, with nothing beside.
+    #[must_use]
+    pub(crate) fn beside(
+        counts: &Counts,
+        resident: [Part<'a, f64>; 3],
+        blocks: (BHost<'a, H>, [HostBlock; 2]),
+        slots: PartMut<'a, f64>,
+        side: Option<&'a ForkStream>,
+        host: &'a mut Option<H>,
+    ) -> Self {
+        let third = side.and_then(|_| with_spare(counts, slots.len(), 1));
+        let (per, each) = third.map_or((2, slots.len() / 2), |each| (3, each));
+        let slots = Slots {
+            runs: Vec::from([slots]),
+            per,
+            each,
+        };
+        Self::over(resident, blocks, slots, side, host)
+    }
+
+    /// The source over `slots`, nothing held.
+    fn over(
+        resident: [Part<'a, f64>; 3],
+        (b, blocks): (BHost<'a, H>, [HostBlock; 2]),
+        slots: Slots<'a>,
+        side: Option<&'a ForkStream>,
+        host: &'a mut Option<H>,
+    ) -> Self {
         Streamed {
-            resident: [aa, ca, va],
-            host: [cv, vc],
+            resident,
+            host: blocks,
             stage: RefCell::new(Stage {
                 b,
+                cap: slots.each,
+                side: side.filter(|_| slots.count() > 2),
                 slots,
-                held: [None, None],
+                held: [None, None, None],
+                order: [0, 1, 2],
                 host,
-                cap,
                 corners: None,
+                flying: None,
             }),
         }
     }
@@ -238,7 +367,7 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
     /// The source with each run of X's rows and tile of Y's it hands a
     /// gemm capped at the rows a bar slot of `len` doubles holds (a
     /// [`StreamedBars`] slot carved k ways at k seeds), never past its own
-    /// slots' and never under one row. Its two slots keep their length, so
+    /// slots' and never under one row. Its slots keep their length, so
     /// a block they hold whole is uploaded once and read a run at a time.
     #[must_use]
     pub fn runs_within(self, len: usize) -> Self {
@@ -275,66 +404,178 @@ impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Streamed<'a, H> {
     }
 }
 
-impl<H> Stage<'_, H>
+impl<'a, H> Stage<'a, H>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
-    /// The slot holding rows `r` of the host block `b`, block `m`, and
-    /// the doubles before them there: a slot holding them already, else
-    /// slot `k`, into which they are uploaded, the whole block where the
-    /// slot holds it.
+    /// The slot that holds `run`, now the last one read, and its rows'
+    /// place there in rows.
+    fn holding(&mut self, run: &Run) -> Option<(usize, usize)> {
+        let at = self.held.iter().position(|held| {
+            held.as_ref().is_some_and(|h| {
+                h.block == run.block && h.rows.start <= run.rows.start && run.rows.end <= h.rows.end
+            })
+        })?;
+        let first = self.held[at].as_ref().map_or(0, |h| h.rows.start);
+        self.order.sort_by_key(|&k| k == at);
+        Some((at, run.rows.start - first))
+    }
+
+    /// The slot read longest ago, but for those of `keep`.
+    fn free(&self, keep: [Option<usize>; 2]) -> Option<usize> {
+        let mut order = self.order.into_iter();
+        order.find(|&k| k < self.slots.count() && !keep.contains(&Some(k)))
+    }
+
+    /// The run a slot takes for `run`: the whole block where a slot holds
+    /// it.
+    fn taken(&self, counts: &Counts, run: &Run) -> Result<Run> {
+        let [nx, ny] = run.block.extents(counts);
+        let (line, room) = (ny * counts.aux, self.slots.each);
+        let rows = if nx * line <= room {
+            0..nx
+        } else {
+            run.rows.clone()
+        };
+        if rows.len() * line > room {
+            return Err(Error::config(format!(
+                "nevpt2 streamed blocks: {} rows of {line} doubles are past a slot of {room}",
+                rows.len(),
+            )));
+        }
+        Ok(Run {
+            block: run.block,
+            rows,
+        })
+    }
+
+    /// Where `run`'s doubles start in B's corners store on gpu0, B_cv's
+    /// rows then B_vc's, if they all lie in it.
+    fn in_corners(&self, counts: &Counts, run: &Run) -> Option<(Part<'a, f64>, usize)> {
+        let corners = self.corners?;
+        let line = run.block.extents(counts)[1] * counts.aux;
+        let base = match run.block {
+            Mo::Vc => counts.lens().cv,
+            _ => 0,
+        };
+        let from = base + run.rows.start * line;
+        (from + run.rows.len() * line <= corners.len()).then_some((corners, from))
+    }
+
+    /// The slot holding `run` of the host block `b`, and the doubles before
+    /// it there: a slot holding it already, else the slot read longest ago
+    /// but for `keep`, into which it is copied on `gpu`'s stream and waited
+    /// for.
     #[track_caller]
     fn fetch(
         &mut self,
         gpu: &GpuResources,
         counts: &Counts,
-        m: Mo,
         b: HostBlock,
-        r: &Range<usize>,
-        k: usize,
+        run: &Run,
+        keep: Option<usize>,
     ) -> Result<(usize, usize)> {
-        let [nx, ny] = m.extents(counts);
-        let q = counts.aux;
-        let line = ny * q;
-        for (j, held) in self.held.iter().enumerate() {
-            if let Some((hm, hr)) = held
-                && *hm == m
-                && hr.start <= r.start
-                && r.end <= hr.end
-            {
-                return Ok((j, (r.start - hr.start) * line));
-            }
+        let line = run.block.extents(counts)[1] * counts.aux;
+        if let Some((k, row)) = self.holding(run) {
+            return Ok((k, row * line));
         }
-        let run = if nx * line <= self.slots[k].len() {
-            0..nx
-        } else {
-            r.clone()
-        };
-        let len = run.len() * line;
-        if len > self.slots[k].len() {
-            return Err(Error::config(format!(
-                "nevpt2 streamed blocks: {} rows of {line} doubles are past a slot of {}",
-                run.len(),
-                self.slots[k].len()
-            )));
-        }
+        let k = self.free([keep, None]).ok_or_else(|| {
+            Error::config("nevpt2 streamed blocks: no slot beside the other operand's")
+        })?;
+        let taken = self.taken(counts, run)?;
         let _fetch = scope!(trace, "block fetch");
         self.held[k] = None;
-        let [sx, sy] = b.strides;
-        let mut dst = part_mut(&mut self.slots[k], 0, len);
-        // The run's doubles in the corners store: B_cv's rows, then B_vc's.
-        let base = match m {
-            Mo::Vc => counts.core * counts.virt * q,
-            _ => 0,
+        if let Some((corners, from)) = self.in_corners(counts, &taken) {
+            let _copy = scope!(trace, "block copy on gpu0");
+            let len = taken.rows.len() * line;
+            gpu.stream()
+                .copy_device(&mut self.slots.write(k, len), &part(&corners, from, len))?;
+        } else {
+            let up = self.up(gpu.stream(), counts, b, &taken, k)?;
+            self.home(up)?;
+        }
+        self.held[k] = Some(taken);
+        let (k, row) = self.holding(run).unwrap_or((k, 0));
+        Ok((k, row * line))
+    }
+
+    /// `run` of the host block `b` on its way into the slot free beside
+    /// `keep`, on the side stream: the module's first wait. Nothing where
+    /// there is no side stream or no free slot, or where the run is on gpu0
+    /// already.
+    #[track_caller]
+    fn ahead(
+        &mut self,
+        gpu: &GpuResources,
+        counts: &Counts,
+        b: HostBlock,
+        run: &Run,
+        keep: [Option<usize>; 2],
+    ) -> Status {
+        let (Some(side), Some(slot)) = (self.side, self.free(keep)) else {
+            return Ok(());
         };
-        let from = base + run.start * line;
-        match (&mut self.b, self.corners) {
-            (_, Some(corners)) if from + len <= corners.len() => {
-                let _copy = scope!(trace, "block copy on gpu0");
-                gpu.stream()
-                    .copy_device(&mut dst, &part(&corners, from, len))?;
-            }
-            (BHost::Owned(owner), _) if sy == q => {
+        let run = self.taken(counts, run)?;
+        if self.in_corners(counts, &run).is_some() {
+            return Ok(());
+        }
+        let _ahead = scope!(trace, "block fetch ahead");
+        self.held[slot] = None;
+        // Behind the slot's last reader: every gemm enqueued so far.
+        if !left_out::fork() {
+            side.fork_from(gpu.stream())?;
+        }
+        let each = self.slots.each;
+        left_out::poison(side.stream(), &mut self.slots.write(slot, each))?;
+        if left_out::landing() {
+            self.held[slot] = Some(run);
+            return Ok(());
+        }
+        let copy = self.up(side.stream(), counts, b, &run, slot)?;
+        self.flying = Some(Flight { copy, slot, run });
+        Ok(())
+    }
+
+    /// The run on its way up landed, its slot holding it and its host end
+    /// home: the module's second wait.
+    #[track_caller]
+    fn land(&mut self) -> Status {
+        if let Some(Flight { copy, slot, run }) = self.flying.take() {
+            let _land = scope!(trace, "block landing");
+            self.home(copy)?;
+            self.held[slot] = Some(run);
+        }
+        Ok(())
+    }
+
+    /// `up`'s host end home once its copy has run.
+    #[track_caller]
+    fn home(&mut self, up: Up<'_, H>) -> Status {
+        let end = Some(turn_read!(up.copy)?);
+        match &mut self.b {
+            BHost::Owned(owner) if !up.gathered => **owner = end,
+            _ => *self.host = end,
+        }
+        Ok(())
+    }
+
+    /// `run` of the host block `b` copied into slot `k` on `on`'s stream:
+    /// from B's pinned owner in one copy, or gathered into the host end.
+    #[track_caller]
+    fn up<'s>(
+        &mut self,
+        on: &'s Stream,
+        counts: &Counts,
+        b: HostBlock,
+        run: &Run,
+        k: usize,
+    ) -> Result<Up<'s, H>> {
+        let (q, ny) = (counts.aux, run.block.extents(counts)[1]);
+        let (line, rows) = (ny * q, &run.rows);
+        let [sx, sy] = b.strides;
+        let mut dst = self.slots.write(k, rows.len() * line);
+        let data: &[f64] = match &mut self.b {
+            BHost::Owned(owner) if sy == q => {
                 // The run's rows, `line` doubles `sx` apart, in one copy.
                 let extent = |what: &str, n: usize| {
                     i32::try_from(n).map_err(|_| {
@@ -345,43 +586,40 @@ where
                     })
                 };
                 let (width, pitch) = (extent("a row", line)?, extent("B's row pitch", sx)?);
-                let rows = extent("a run", run.len())?;
+                let count = extent("a run", rows.len())?;
                 let from = (
                     fb_mcscf::home(owner, "nevpt2 streamed blocks' B"),
-                    b.at + run.start * sx,
+                    b.at + rows.start * sx,
                 );
-                let copy = gpu
-                    .stream()
-                    .upload_2d(&mut dst, width, from, pitch, (width, rows))?;
-                **owner = Some(turn_read!(copy)?);
+                return Ok(Up {
+                    copy: on.upload_2d(&mut dst, width, from, pitch, (width, count))?,
+                    gathered: false,
+                });
             }
-            (source, _) => {
-                let gather = scope!(trace, "gather");
-                let data: &[f64] = match source {
-                    BHost::Lent(data) => data,
-                    BHost::Owned(owner) => owner.as_deref().expect("B's host end is home"),
-                };
-                let mut end = fb_mcscf::home(self.host, "nevpt2 streamed blocks'");
-                let mut to = 0;
-                for x in run.clone() {
-                    if sy == q {
-                        let from = b.at + x * sx;
-                        end[to..to + line].copy_from_slice(&data[from..from + line]);
-                        to += line;
-                    } else {
-                        for y in 0..ny {
-                            let from = b.at + x * sx + y * sy;
-                            end[to..to + q].copy_from_slice(&data[from..from + q]);
-                            to += q;
-                        }
-                    }
+            BHost::Lent(data) => data,
+            BHost::Owned(owner) => owner.as_deref().expect("B's host end is home"),
+        };
+        let gather = scope!(trace, "gather");
+        let mut end = fb_mcscf::home(self.host, "nevpt2 streamed blocks'");
+        let mut to = 0;
+        for x in rows.clone() {
+            if sy == q {
+                let from = b.at + x * sx;
+                end[to..to + line].copy_from_slice(&data[from..from + line]);
+                to += line;
+            } else {
+                for y in 0..ny {
+                    let from = b.at + x * sx + y * sy;
+                    end[to..to + q].copy_from_slice(&data[from..from + q]);
+                    to += q;
                 }
-                drop(gather);
-                *self.host = Some(turn_read!(gpu.stream().upload(&mut dst, end)?)?);
             }
         }
-        self.held[k] = Some((m, run.clone()));
-        Ok((k, (r.start - run.start) * line))
+        drop(gather);
+        Ok(Up {
+            copy: on.upload(&mut dst, end)?,
+            gathered: true,
+        })
     }
 }
 
@@ -415,28 +653,36 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> BlockSource for Streamed<'
         &self,
         gpu: &GpuResources,
         counts: &Counts,
-        x: Run,
-        y: Run,
+        [x, y]: [Run; 2],
+        next: Option<&[Run; 2]>,
         f: impl FnOnce(Part<'_, f64>, Part<'_, f64>) -> Result<R>,
     ) -> Result<R> {
         let mut stage = self.stage.borrow_mut();
+        stage.land()?;
         let line = |m: Mo| m.extents(counts)[1] * counts.aux;
         // Each a slot and an offset, or resident.
         let mut at = [None, None];
         for (k, run) in [&x, &y].into_iter().enumerate() {
             if let Some(b) = self.on_host(run.block) {
-                // Y's upload goes into the slot X is not read from.
-                let slot = match at[0] {
-                    Some((j, _)) if k == 1 => 1 - j,
-                    _ => k,
-                };
-                at[k] = Some(stage.fetch(gpu, counts, run.block, b, &run.rows, slot)?);
+                // The slot the other is read from, held already or not yet.
+                let other = if k == 0 { stage.holding(&y) } else { at[0] };
+                let keep = other.map(|(j, _)| j);
+                at[k] = Some(stage.fetch(gpu, counts, b, run, keep)?);
+            }
+        }
+        // The first run the next call will miss, in time for it.
+        for run in next.into_iter().flatten() {
+            if let Some(b) = self.on_host(run.block)
+                && stage.flying.is_none()
+                && stage.holding(run).is_none()
+            {
+                stage.ahead(gpu, counts, b, run, at.map(|a| a.map(|(j, _)| j)))?;
             }
         }
         let view = |k: usize, m: Mo, r: &Range<usize>| -> Part<'_, f64> {
             let len = r.len() * line(m);
             match (at[k], m) {
-                (Some((j, off)), _) => part(&stage.slots[j], off, len),
+                (Some((j, off)), _) => stage.slots.read(j, off, len),
                 (None, Mo::Aa) => part(&self.resident[0], r.start * line(m), len),
                 (None, Mo::Ca) => part(&self.resident[1], r.start * line(m), len),
                 (None, _) => part(&self.resident[2], r.start * line(m), len),

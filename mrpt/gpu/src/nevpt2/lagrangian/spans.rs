@@ -453,6 +453,7 @@ impl Spans {
             stage: self.stage.map(|(slots, ends)| Stage {
                 slots: dev(slots),
                 ends: ends.map(|end| Some(scratch.pinned(GPU0, end))),
+                beside: None,
             }),
             without_q_and_u: false,
             forward: None,

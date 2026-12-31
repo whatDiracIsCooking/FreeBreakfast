@@ -92,8 +92,11 @@
 
 mod adjoint;
 mod bars;
+#[cfg(test)]
+mod beside_tests;
 mod build;
 mod ext;
+mod left_out;
 mod rows;
 mod source;
 mod target;
@@ -104,11 +107,12 @@ use fb_core::primitives::chunk_ranges;
 use fb_core_gpu::device::{DeviceSliceMut, PartMut, part_mut};
 
 pub use self::adjoint::{h2e_adjoint, mo_blocks_adjoint, mo_blocks_adjoint_rows, slab_adjoint};
-pub use self::bars::StreamedBars;
+pub use self::bars::{Drains, StreamedBars};
 pub use self::build::{h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch, slab};
 pub use self::ext::ExtBlock;
 pub use self::rows::LambdaRows;
 pub(crate) use self::rows::meet;
+pub(crate) use self::source::with_spare;
 pub use self::source::{BHost, BlockSource, HostBlock, Streamed, streamed_scratch};
 pub use self::target::LambdaTarget;
 
@@ -264,8 +268,9 @@ struct Batch {
 }
 
 /// Every run of X's rows in `range` and tile of Y's `n_z` rows that one
-/// [`BlockSource::operands`] call takes, the runs outer: one pair where
-/// both are resident or their staging holds them whole.
+/// [`BlockSource::operands`] call takes, the runs outer, in the order of
+/// the calls: one pair where both are resident or their staging holds them
+/// whole.
 fn tiles(
     blocks: &impl BlockSource,
     counts: &Counts,
@@ -273,10 +278,11 @@ fn tiles(
     y: Mo,
     range: &Range<usize>,
     nz: usize,
-) -> Vec<(Range<usize>, Range<usize>)> {
+) -> Vec<[Run; 2]> {
     let cut = |r: Range<usize>, w: usize| chunk_ranges(r, w.max(1));
+    let pair = |xr: Range<usize>, zr| [Run { block: x, rows: xr }, Run { block: y, rows: zr }];
     cut(range.clone(), blocks.run(counts, x))
-        .flat_map(|xr| cut(0..nz, blocks.run(counts, y)).map(move |zr| (xr.clone(), zr)))
+        .flat_map(|xr| cut(0..nz, blocks.run(counts, y)).map(move |zr| pair(xr.clone(), zr)))
         .collect()
 }
 

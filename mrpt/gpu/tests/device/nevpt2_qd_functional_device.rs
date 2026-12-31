@@ -56,7 +56,7 @@
 //!   `qd_adjoint_streamed` calls, under a tile cap at which
 //!   each seed's bar sub-slot, half a stage slot, holds one of B_cv's 2–3
 //!   rows and 5–8 of B_vc's 17, so the bars move and flush in 2–4 runs a
-//!   block, the one-seed calls' in runs of a whole slot: the adds regroup.
+//!   block, the one-seed calls' in thirds, their copies beside the gemms.
 //!   Measured on the H100: 2.4e-16 of the largest element at worst.
 //! - **The step and the bar**: 3.90625e-6, `nevpt2_adjoint_device.rs`'s;
 //!   the bar, 1e-7 of the largest term, is the difference's truncation `h⁴
@@ -89,7 +89,7 @@ use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf,
 };
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut, syevd_lwork};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
@@ -97,7 +97,7 @@ use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
 use fb_mrpt::class::Batch;
 use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES, sc_adjoint};
+use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES, WalkStage, sc_adjoint};
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{
     self, pc_effective_hamiltonian_adjoint, pc_effective_hamiltonian_adjoint_scratch,
@@ -1128,28 +1128,26 @@ fn seeded(
                 ));
             }
             let [end, bars_end] = &mut out.ends;
-            {
-                let f = &Functional {
-                    tile_bytes: streamed_cap(f),
-                    ..*f
-                };
-                qd_adjoint_streamed_seeds(
-                    gpu,
-                    f,
-                    &WEIGHTS,
-                    (integrals.0, &mut out.b_end),
-                    sets,
-                    (&vectors, Parity::None),
-                    |qd, source, bars, targets, handoff, host, scratch| {
-                        walked!(source, qd, bars, targets, &mut *handoff, host, scratch)
-                    },
-                    buffers,
-                    &mut outs,
-                    &mut out.staging,
-                    (&mut part_mut(&mut out.stage, 0, 4 * slot), [end, bars_end]),
-                    &mut out.scratch,
-                )
-            }?
+            let f = &Functional {
+                tile_bytes: streamed_cap(f),
+                ..*f
+            };
+            qd_adjoint_streamed_seeds(
+                gpu,
+                f,
+                &WEIGHTS,
+                (integrals.0, &mut out.b_end),
+                sets,
+                (&vectors, Parity::None),
+                |qd, source, bars, targets, handoff, host, scratch| {
+                    walked!(source, qd, bars, targets, &mut *handoff, host, scratch)
+                },
+                buffers,
+                &mut outs,
+                &mut out.staging,
+                (&mut part_mut(&mut out.stage, 0, 4 * slot), [end, bars_end]).into(),
+                &mut out.scratch,
+            )?
         }
     };
     let mut each = Vec::new();
@@ -1175,7 +1173,7 @@ fn seeded(
 
 /// `qd_adjoint_streamed` at one seed `w` over every root at `WEIGHTS`,
 /// under [`streamed_cap`]: its h̄, Λ, ȳ, weight bars and elements' totals,
-/// the streamed seeds' reference.
+/// the streamed seeds' reference, its copies beside its gemms.
 fn streamed_one(
     held: &mut Held<'_>,
     s: &Shared,
@@ -1186,73 +1184,75 @@ fn streamed_one(
     out: &mut ProbeOutput,
 ) -> Result<[Vec<f64>; 5]> {
     let gpu = held.gpu(0);
+    let f = &Functional {
+        tile_bytes: streamed_cap(f),
+        ..*f
+    };
     let (m, q, dim) = (f.n_mo(), f.counts.aux, s.dim());
     let (m2, bq, vl) = (m * m, m * m * q, ROOTS * dim);
-    let (qa, qb) = streamed_lens(f, ROOTS);
-    let counts = f.counts;
+    let ((qa, qb), counts) = (streamed_lens(f, ROOTS), f.counts);
     let vectors = part(&out.vectors, 0, vl);
     let mut lambda = vec![0.0; bq];
     let (host_info, info) = (&mut out.host_info, &mut out.info);
-    let slot = fb_mrpt::integrals::streamed_scratch(&counts, streamed_cap(f));
+    let slot = fb_mrpt::integrals::streamed_scratch(&counts, f.tile_bytes);
+    let beside = [ForkStream::new(0), ForkStream::new(0)];
     let [end, bars_end] = &mut out.ends;
-    let got = {
-        let f = &Functional {
-            tile_bytes: streamed_cap(f),
-            ..*f
-        };
-        qd_adjoint_streamed(
-            gpu,
-            f,
-            &WEIGHTS,
-            (part(&out.h_mo, 0, m2), &mut out.b_end),
-            sets,
-            (&vectors, Parity::None),
-            |qd, source, bars, target, transition, host, scratch| match walk {
-                Walk::Sc => sc_effective_hamiltonian_adjoint(
-                    gpu,
-                    &counts,
-                    source,
-                    &qd.pairs(),
-                    w,
-                    BATCH,
-                    bars,
-                    target,
-                    transition,
-                    host,
-                    scratch,
-                )
-                .map(|e| sc_totals(&e)),
-                Walk::Pc => pc_effective_hamiltonian_adjoint(
-                    gpu,
-                    &counts,
-                    source,
-                    &qd.pairs(),
-                    w,
-                    BATCH,
-                    FLOOR,
-                    bars,
-                    target,
-                    transition,
-                    (host, host_info),
-                    scratch,
-                    info,
-                )
-                .map(|e| pc_totals(&e)),
-            },
-            (
-                &mut part_mut(&mut out.arrays, 0, qa),
-                &mut part_mut(&mut out.bars, 0, qb),
-            ),
-            (
-                &mut part_mut(&mut out.h_bar, 0, m2),
-                &mut lambda[..],
-                &mut part_mut(&mut out.y, 0, vl),
-            ),
-            &mut out.staging,
-            (&mut part_mut(&mut out.stage, 0, 4 * slot), [end, bars_end]),
-            &mut out.scratch,
-        )
-    }?;
+    let got = qd_adjoint_streamed(
+        gpu,
+        f,
+        &WEIGHTS,
+        (part(&out.h_mo, 0, m2), &mut out.b_end),
+        sets,
+        (&vectors, Parity::None),
+        |qd, source, bars, target, transition, host, scratch| match walk {
+            Walk::Sc => sc_effective_hamiltonian_adjoint(
+                gpu,
+                &counts,
+                source,
+                &qd.pairs(),
+                w,
+                BATCH,
+                bars,
+                target,
+                transition,
+                host,
+                scratch,
+            )
+            .map(|e| sc_totals(&e)),
+            Walk::Pc => pc_effective_hamiltonian_adjoint(
+                gpu,
+                &counts,
+                source,
+                &qd.pairs(),
+                w,
+                BATCH,
+                FLOOR,
+                bars,
+                target,
+                transition,
+                (host, host_info),
+                scratch,
+                info,
+            )
+            .map(|e| pc_totals(&e)),
+        },
+        (
+            &mut part_mut(&mut out.arrays, 0, qa),
+            &mut part_mut(&mut out.bars, 0, qb),
+        ),
+        (
+            &mut part_mut(&mut out.h_bar, 0, m2),
+            &mut lambda[..],
+            &mut part_mut(&mut out.y, 0, vl),
+        ),
+        &mut out.staging,
+        WalkStage {
+            slots: &mut part_mut(&mut out.stage, 0, 4 * slot),
+            ends: [end, bars_end],
+            beside: Some(beside.each_ref()),
+        },
+        &mut out.scratch,
+    )?;
     Ok([
         download(held, &out.h_bar, m2, &mut out.staging)?,
         lambda,

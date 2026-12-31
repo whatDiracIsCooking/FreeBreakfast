@@ -31,7 +31,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
-use super::{Batch, BlockSource, Counts, ExtBlock, IDENTITY, Mo, MoBlocks, Run, from, tiles};
+use super::{Batch, BlockSource, Counts, ExtBlock, IDENTITY, Mo, MoBlocks, from, tiles};
 #[cfg(doc)]
 use super::{HostBlock, Streamed};
 
@@ -379,12 +379,13 @@ fn build(
             part_mut(scratch, 0, len)
         };
         let ld = k.max(1);
-        for (xr, zr) in tiles(blocks, counts, x, y, &range, nz) {
+        let tiles = tiles(blocks, counts, x, y, &range, nz);
+        for (t, pair) in tiles.iter().enumerate() {
+            let [xr, zr] = pair.each_ref().map(|run| &run.rows);
             let tm = dispatch("n_z n_w", zr.len() * nw)?;
             let tn = dispatch("n_b n_y", xr.len() * ny)?;
             let at = (xr.start - range.start) * ny * cols + zr.start * nw;
-            let (x_run, y_run) = (Run { block: x, rows: xr }, Run { block: y, rows: zr });
-            blocks.operands(gpu, counts, x_run, y_run, |x_b, y_t| {
+            blocks.operands(gpu, counts, pair.clone(), tiles.get(t + 1), |x_b, y_t| {
                 gpu.gemm(
                     OP_T,
                     OP_N,

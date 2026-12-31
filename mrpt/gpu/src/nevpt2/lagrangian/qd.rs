@@ -74,7 +74,7 @@ use super::{
 };
 use crate::integrals::{Streamed, StreamedBars};
 use crate::nevpt2::adjoint::{
-    BMo, BPieces, BRead, LambdaAt, LambdaMo, WalkOnto, lent, other_target,
+    BMo, BPieces, BRead, LambdaAt, LambdaMo, WalkOnto, WalkStage, lent, other_target,
 };
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdBuilt};
 use crate::nevpt2::sc::EnergyInputs;
@@ -730,7 +730,6 @@ impl<'a> Tenants<'a> {
         let stage = self.stage.as_mut().ok_or_else(not_streamed)?;
         let slot = crate::integrals::streamed_scratch(&f.counts, f.tile_bytes);
         let mut slots = part_mut(&mut stage.slots, 0, 4 * slot);
-        let [first, second] = &mut stage.ends;
         let len = weights.len() * self.dim;
         let backwards = {
             let _backwards = scope!("E[W] backwards");
@@ -748,7 +747,11 @@ impl<'a> Tenants<'a> {
                 (&mut self.arrays, &mut self.bars),
                 (&mut *h_bar, lambda.at(), &mut part_mut(&mut self.y, 0, len)),
                 &mut self.host,
-                (&mut slots, [first, second]),
+                WalkStage {
+                    slots: &mut slots,
+                    ends: stage.ends.each_mut(),
+                    beside: stage.beside,
+                },
                 &mut self.scratch,
             )?
         };

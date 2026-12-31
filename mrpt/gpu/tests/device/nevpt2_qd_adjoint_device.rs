@@ -1541,6 +1541,7 @@ fn the_streamed_qd_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_spli
                 (k1 > 0).then(|| part_mut(&mut d0, 0, k1 * row)),
                 (k2 > 0).then(|| part_mut(&mut d1, 0, k2 * row)),
             ];
+            let ends = [&mut stage_host, &mut bars_host];
             qd_adjoint_streamed(
                 gpu,
                 &f,
@@ -1570,10 +1571,7 @@ fn the_streamed_qd_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_spli
                     &mut y,
                 ),
                 &mut host,
-                (
-                    &mut part_mut(&mut stage, 0, 4 * slot),
-                    [&mut stage_host, &mut bars_host],
-                ),
+                (&mut part_mut(&mut stage, 0, 4 * slot), ends).into(),
                 &mut scratch,
             )
             .unwrap();

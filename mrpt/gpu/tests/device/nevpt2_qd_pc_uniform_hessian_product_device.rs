@@ -611,7 +611,7 @@ fn symmetric_and_the_difference_of_its_gradient(write: Option<&mut BTreeMap<Stri
             (&mut arrays, &mut bars),
             (&mut h_bar, &mut lambda[..], &mut y),
             &mut host,
-            (&mut part_mut(&mut stage, 0, 4 * slot), [end, bars_end]),
+            (&mut part_mut(&mut stage, 0, 4 * slot), [end, bars_end]).into(),
             &mut scratch,
         )?;
         // Φ^SA's adjoint onto zeroed bars, then summed on the host.

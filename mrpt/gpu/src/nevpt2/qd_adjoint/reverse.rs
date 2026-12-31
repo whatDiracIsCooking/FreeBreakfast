@@ -1,7 +1,6 @@
 //! Runs the reverse pass over built arrays: the walk with its hand-off,
 //! then each seed's builders backwards onto h̄, Λ and ȳ.
 
-use std::cell::Cell;
 use std::ops::DerefMut;
 
 use fb_ci::rdm::{Parity, rdm3_adjoint, rdm3_adjoint_scratch_len, trans_rdm3_adjoint};
@@ -12,13 +11,12 @@ use fb_core_gpu::device::{
     split_at_mut,
 };
 use fb_core_gpu::scope;
-use fb_mcscf::cut;
 use fb_recipes::einsum::{Block, permute};
 
 use super::super::sc_adjoint::{EnergyBars, transition_len};
 use super::adjoint::{
-    BPieces, Field, Functional, LambdaAt, WalkOnto, builders_backward, frame_bars, frame_streamed,
-    lent, other_target, read, source, tile_of, whole,
+    BPieces, Field, Functional, LambdaAt, StreamedSeed, WalkOnto, WalkStage, builders_backward,
+    frame_bars, lent, other_target, over_stage, read, tile_of, whole,
 };
 use super::body::{Out, SeedsBack};
 use super::dm3_traces::traces_adjoint;
@@ -53,14 +51,10 @@ pub(super) struct Reverse<'r, 'a, 'd, V> {
     pub(super) handoff: usize,
 }
 
-/// A streamed reverse's stage: four device slots, the two pinned ends, and
-/// B's pinned host end, B over every orbital from its head, which the
-/// walk's fetches hand to their copies by value, with its resident pieces.
-pub(super) type Stage<'s, 'p, H> = (
-    &'s mut PartMut<'p, f64>,
-    [&'s mut Option<H>; 2],
-    BPieces<'s, 's, H>,
-);
+/// A streamed reverse's stage, and B's pinned host end, B over every
+/// orbital from its head, which the walk's fetches hand to their copies by
+/// value, with its resident pieces.
+pub(super) type Stage<'s, 'p, H> = (WalkStage<'s, 'p, H>, BPieces<'s, 's, H>);
 
 /// A transition pair a walk handed over, of seed `seed`.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -70,19 +64,12 @@ struct Held {
     ket: usize,
 }
 
-/// A streamed seed's Λ target before its bar sub-slots are carved: its
-/// B_aa, B_ca and B_va bars and its Λ.
-struct StreamedSeed<'s, 'p, 'o> {
-    resident: [&'s mut PartMut<'p, f64>; 3],
-    lambda: &'s mut LambdaAt<'o>,
-}
-
 /// Every seed's side of the walk: its bar sets, its ȳ and its Λ target,
 /// streamed, whole on gpu0 (with the frozen count) or by the block bars.
 struct Seeds<'s, 'p, 'o> {
     sets: Vec<Vec<EnergyBars<'s>>>,
     ys: Vec<&'s mut PartMut<'o, f64>>,
-    streamed_at: Vec<StreamedSeed<'s, 'p, 'o>>,
+    streamed_at: Vec<StreamedSeed<'s, 'p>>,
     blocks_of: Vec<MoBlocks<PartMut<'s, f64>>>,
     wholes: Vec<(PartMut<'s, f64>, usize)>,
 }
@@ -374,7 +361,7 @@ impl<V: DeviceSlice<f64>> Reverse<'_, '_, '_, V> {
         // `rdm3_adjoint`'s gathers), B home again from the walk's fetches.
         let b_len = f.counts.aux * f.n_mo() * f.n_mo();
         let b_host = match &stage {
-            Some((_, _, b)) => Some(lent(b.end, b_len)?),
+            Some((_, b)) => Some(lent(b.end, b_len)?),
             None => None,
         };
         let mut got = Vec::new();
@@ -453,10 +440,11 @@ impl<V: DeviceSlice<f64>> Reverse<'_, '_, '_, V> {
             let (_, lambda, y) = out;
             ys.push(y);
             match lambda {
-                _ if streamed => streamed_at.push(StreamedSeed {
+                LambdaAt::Rows(lambda) if streamed => streamed_at.push(StreamedSeed {
                     resident: [aa_b, ca_b, va_b],
-                    lambda,
+                    lambda: lambda.reborrow(),
                 }),
+                LambdaAt::Device(_) if streamed => return Err(other_target()),
                 LambdaAt::Device(lambda) => {
                     let len = lambda.len();
                     wholes.push((part_mut(lambda, 0, len), self.f.frozen));
@@ -475,63 +463,27 @@ impl<V: DeviceSlice<f64>> Reverse<'_, '_, '_, V> {
         })
     }
 
-    /// The streamed walk: each of the stage's two bar slots carved into a
-    /// sub-slot a seed, seed i's the i-th of each, the source's runs
-    /// capped at one, `run` over the source and the seeds' targets, then
-    /// each target's bars flushed.
+    /// The streamed walk: `run` over the source and the seeds' targets in
+    /// the stage's slots ([`over_stage`]).
     fn walk_streamed<H, T>(
         &self,
         run: impl FnOnce(Option<&Streamed<'_, H>>, Vec<WalkOnto<'_, '_, H>>) -> Result<T>,
-        stage: &mut Stage<'_, '_, H>,
-        seeds: Vec<StreamedSeed<'_, '_, '_>>,
+        (stage, b): &mut Stage<'_, '_, H>,
+        seeds: Vec<StreamedSeed<'_, '_>>,
     ) -> Result<T>
     where
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     {
-        let Reverse { gpu, qd, .. } = *self;
-        let s = qd.built.shape;
-        let k = seeds.len();
-        let (slots, [end, bars_end], b) = stage;
-        let slot = slots.len() / 4;
-        let sub = slot / k;
-        let (mut from, onto) = split_at_mut(*slots, 2 * slot);
-        let source = source(&s, &qd.built, b.reborrow(), &mut from, end).runs_within(sub);
-        let bars_end = Cell::from_mut(&mut **bars_end);
-        let lens: Vec<usize> = std::iter::repeat_n(sub, k)
-            .chain(std::iter::once(slot - k * sub))
-            .chain(std::iter::repeat_n(sub, k))
-            .collect();
-        cut(
-            onto,
-            &lens,
-            Vec::new(),
-            |subs: &mut [PartMut<'_, f64>]| {
-                let (cvs, vcs) = subs.split_at_mut(k);
-                let mut targets = Vec::new();
-                for (seed, (cv, vc)) in seeds
-                    .into_iter()
-                    .zip(cvs.iter_mut().zip(vcs[1..].iter_mut()))
-                {
-                    let LambdaAt::Rows(lambda) = seed.lambda else {
-                        return Err(other_target());
-                    };
-                    targets.push(frame_streamed(
-                        &s,
-                        seed.resident,
-                        [whole(cv), whole(vc)],
-                        lambda.reborrow(),
-                        bars_end,
-                    ));
-                }
-                let got = run(
-                    Some(&source),
-                    targets.iter_mut().map(WalkOnto::Streamed).collect(),
-                )?;
-                let _flush = scope!("bars flush");
-                for target in &mut targets {
-                    target.flush(gpu)?;
-                }
-                Ok(got)
+        let built = &self.qd.built;
+        over_stage(
+            self.gpu,
+            built,
+            stage,
+            b.reborrow(),
+            seeds,
+            |source, targets| {
+                let targets = targets.iter_mut().map(WalkOnto::Streamed).collect();
+                run(Some(source), targets)
             },
         )
     }

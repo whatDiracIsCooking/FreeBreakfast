@@ -54,8 +54,8 @@ use super::{
 };
 use crate::integrals::{Streamed, StreamedBars};
 use crate::nevpt2::adjoint::{
-    BMo, BPieces, BRead, Built, LambdaAt, LambdaMo, WalkOnto, orbital_source, other_target,
-    reverse, sc_adjoint_streamed,
+    BMo, BPieces, BRead, Built, LambdaAt, LambdaMo, WalkOnto, WalkStage, orbital_source,
+    other_target, reverse, sc_adjoint_streamed,
 };
 use crate::nevpt2::sc::ClassEnergies;
 use crate::nevpt2::sc_adjoint::EnergyBars;
@@ -586,10 +586,11 @@ impl<'a> Tenants<'a> {
                     (&mut self.arrays, &mut self.bars),
                     (h_bar, at, &mut part_mut(&mut self.y, 0, dim)),
                     &mut self.host,
-                    (
-                        &mut part_mut(&mut stage.slots, 0, slots),
-                        stage.ends.each_mut(),
-                    ),
+                    WalkStage {
+                        slots: &mut part_mut(&mut stage.slots, 0, slots),
+                        ends: stage.ends.each_mut(),
+                        beside: stage.beside,
+                    },
                     &mut self.scratch,
                 )?
             }

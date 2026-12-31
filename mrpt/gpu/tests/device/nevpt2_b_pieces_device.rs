@@ -201,6 +201,7 @@ fn the_streamed_adjoints_over_bs_pieces_are_the_host_routes_bit_for_bit() {
                 },
                 None => (&mut b_end).into(),
             };
+            let ends = [&mut stage_host, &mut bars_host];
             let energies = sc_adjoint_streamed(
                 gpu,
                 &f,
@@ -223,10 +224,7 @@ fn the_streamed_adjoints_over_bs_pieces_are_the_host_routes_bit_for_bit() {
                 (&mut arrays, &mut bars),
                 (&mut h_bar, &mut lambda[..], &mut y),
                 &mut host,
-                (
-                    &mut part_mut(&mut stage, 0, 4 * slot),
-                    [&mut stage_host, &mut bars_host],
-                ),
+                (&mut part_mut(&mut stage, 0, 4 * slot), ends).into(),
                 &mut scratch,
             )
             .unwrap();
@@ -270,6 +268,7 @@ fn the_streamed_adjoints_over_bs_pieces_are_the_host_routes_bit_for_bit() {
                 },
                 None => (&mut b_end).into(),
             };
+            let ends = [&mut stage_host, &mut bars_host];
             let got = qd_adjoint_streamed(
                 gpu,
                 &f,
@@ -295,10 +294,7 @@ fn the_streamed_adjoints_over_bs_pieces_are_the_host_routes_bit_for_bit() {
                 (&mut arrays, &mut bars),
                 (&mut h_bar, &mut lambda[..], &mut y),
                 &mut host,
-                (
-                    &mut part_mut(&mut stage, 0, 4 * slot),
-                    [&mut stage_host, &mut bars_host],
-                ),
+                (&mut part_mut(&mut stage, 0, 4 * slot), ends).into(),
                 &mut scratch,
             )
             .unwrap();
