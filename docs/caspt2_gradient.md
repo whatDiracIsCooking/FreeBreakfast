@@ -57,7 +57,7 @@ The gradient adds:
 | dm1 and dm2 as traces of dm3, backwards | `nevpt2::qd_adjoint`'s `traces_adjoint` |
 | dm3's bar onto the CI vectors | `fb_ci::rdm::trans_rdm3_adjoint`, at bra = ket for a state's own |
 | Slab bars onto Λ; the MO blocks' | `integrals::LambdaTarget`, `slab_adjoint`, `mo_blocks_adjoint` |
-| X, A and f̄'s share; z^c; Φ's adjoint | `nevpt2::lagrangian`'s `Tenants::inactive` |
+| X, A and f̄'s share; z^c; Φ's adjoint | `nevpt2::lagrangian`'s `Tenants::inactive`, in a state's own frame `OwnFocks::inactive`, and `Tenants::phi` with no z^c |
 | The rows, the solve, the gate, q, u and the mix | `Tenants::respond` there, on `Spans::downstream` |
 | d^CAS and d^PT2 | `fb_mcscf::nac`'s combination |
 

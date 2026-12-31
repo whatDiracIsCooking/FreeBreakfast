@@ -7,9 +7,13 @@
 //! other fields; the ones before it and the gate after it are
 //! [`Tenants`]' own.
 
+use std::ops::DerefMut;
+
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::{DeviceSliceMut, GpuResources, Part, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_mcscf::orbital_pairs::Pairs;
@@ -153,31 +157,13 @@ impl<'a> Tenants<'a> {
         terms: &FockTerms<'_>,
         inactive: &mut [f64],
     ) -> Result<zc::Multipliers> {
-        let f = self.f;
-        let mm = f.n_mo() * f.n_mo();
-        let zc_scope = scope!("z^c");
-        let gpu = held.gpu(GPU0);
-        if let Some(seed) = &terms.seed {
-            zc::add_seed_source(gpu, &f, &seed.fock, &seed.bar, &mut self.a, &mut self.z)?;
-        }
-        let stream = gpu.stream();
-        let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
-        let mut end = turn_read!(stream.download(end, &part(&self.a, 0, mm))?)?;
-        let multipliers =
-            zc::multipliers(&f, &end[..mm], terms.epsilon, inactive).map_err(|e| {
-                match terms.seed {
-                    Some(_) => e.with_context(format!("{} Lagrangian", self.method)),
-                    None => e,
-                }
-            })?;
-        end[..mm].copy_from_slice(inactive);
-        self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
-        if let Some(seed) = &terms.seed {
-            let whole = Block::whole(&[mm]);
-            permute(gpu, 1.0, (&seed.bar, &whole), 1.0, (&mut self.z, &whole))?;
-        }
-        drop(zc_scope);
-        Ok(multipliers)
+        let mm = self.f.n_mo().pow(2);
+        let into = [
+            &mut part_mut(&mut self.a, 0, mm),
+            &mut part_mut(&mut self.z, 0, mm),
+        ];
+        let (gpu, method) = (held.gpu(GPU0), self.method);
+        seeded_multipliers(gpu, method, &self.f, terms, into, &mut self.host, inactive)
     }
 
     /// Φ^SA backwards at the point's weights ([`zc::adjoint_batched`]), added
@@ -317,6 +303,44 @@ impl<'a> Tenants<'a> {
         };
         Ok(asymmetry)
     }
+}
+
+/// z^c of `method`'s functional over A, the first of `into`, a Fock seed's
+/// own share added there, and `terms`' ε, into `inactive`; z = f̄ + z^c up
+/// into the second. `host` holds `n_mo²`.
+#[track_caller]
+pub(super) fn seeded_multipliers<H>(
+    gpu: &GpuResources,
+    method: &str,
+    f: &Functional,
+    terms: &FockTerms<'_>,
+    into: [&mut PartMut<'_, f64>; 2],
+    host: &mut Option<H>,
+    inactive: &mut [f64],
+) -> Result<zc::Multipliers>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let _zc = scope!("z^c");
+    let (mm, [a, z]) = (f.n_mo().pow(2), into);
+    if let Some(seed) = &terms.seed {
+        zc::add_seed_source(gpu, f, &seed.fock, &seed.bar, a, z)?;
+    }
+    let stream = gpu.stream();
+    let end = home(host, "nevpt2 QD Lagrangian's");
+    let mut end = turn_read!(stream.download(end, &part(a, 0, mm))?)?;
+    let multipliers =
+        zc::multipliers(f, &end[..mm], terms.epsilon, inactive).map_err(|e| match terms.seed {
+            Some(_) => e.with_context(format!("{method} Lagrangian")),
+            None => e,
+        })?;
+    end[..mm].copy_from_slice(inactive);
+    *host = Some(turn_read!(stream.upload(z, end)?)?);
+    if let Some(seed) = &terms.seed {
+        let whole = Block::whole(&[mm]);
+        permute(gpu, 1.0, (&seed.bar, &whole), 1.0, (z, &whole))?;
+    }
+    Ok(multipliers)
 }
 
 impl Beside<'_, '_> {
