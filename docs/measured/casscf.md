@@ -101,6 +101,35 @@ cc-pVDZ, `conv_tol_grad` 1e-9, the RTX 3080, CUDA):
 | β = 3 Eh⁻¹, w → (0.550, 0.450) | 9 | 25 | 108 |
 | β = 10 Eh⁻¹, w → (0.892, 0.108) | 17 | 60 | 223 |
 
+## The CI kept in the singlets
+
+`fb_ci::solver`'s solve, which puts each new direction back in the
+singlets and averages the diagonal over each spatial configuration,
+against the penalty's alone, the path of every other solve; and the
+response's CG by the two diagonals. Two roots at converged CASSCF
+orbitals, the Davidson to 1e-12 of `max |H̃_ii|` and the CG to 1e-10,
+`experimental/zvector_solves`' `averaged`, one process, medians of three
+alternated rounds, each at the same counts, on a GH200 (CUDA). "Warm" is
+from the roots at an h_eff scaled by 1 + 1e-3.
+
+| Solve | Iterations | Seconds |
+|---|---|---|
+| Decapentaene, CAS(10,10): the Davidson, cold | 132 → 72 | 0.2074 → 0.1112 |
+| warm | 78 → 47 | 0.0855 → 0.0485 |
+| the CG, the coupling's direction | 53 → 50 | 0.0216 → 0.0208 |
+| the CG, deflated | 48 → 45 | 0.0214 → 0.0201 |
+| L-RSB, CAS(12,12): the Davidson, cold | 141 → 72 | 1.0195 → 0.5263 |
+| warm | 105 → 63 | 0.4008 → 0.2426 |
+| the CG, the coupling's direction | 57 → 56 | 0.1257 → 0.1243 |
+| the CG, deflated | 48 → 47 | 0.1057 → 0.1030 |
+
+A put-back of four vectors is 0.022 ms at CAS(10,10) and 0.079 ms at
+CAS(12,12), beside a sigma of four at 0.31 and 4.0 ms. The energies agree
+to 3.2e-11 and 9.3e-11 hartree and every root's ⟨S²⟩ is under 1e-15. The
+averaged diagonal alone, nothing put back, leaves the Davidson's cold counts
+from singlets at 103 and 125: the rest of the gain is the directions put
+back. The CG gains by its diagonal and puts nothing back.
+
 ## Measured
 
 The C++ tree's macro iterations on its five DF cases beside this loop's,

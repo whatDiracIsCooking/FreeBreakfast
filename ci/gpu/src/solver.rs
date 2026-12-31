@@ -1,9 +1,8 @@
 //! The lowest roots of one spin of the CI Hamiltonian on gpu0, through
 //! `fb-recipes`' Davidson over the sigma, with S² on a vector.
 //!
-//! The port of
-//! `cpp-final:src/ci/solver`, in fp64 alone (`docs/casscf.md`, "The
-//! decisions", "The CI").
+//! The port of `cpp-final:src/ci/solver`, in fp64 alone
+//! (`docs/casscf.md`, "The decisions", "The CI").
 //!
 //! **The spin is held by a penalty.** The Davidson runs on
 //!
@@ -43,6 +42,8 @@
 //! **The Davidson** is [`fb_recipes::davidson`]'s, k = `min(length,
 //! 2 nroots)` wide, its subspace `min(length, 16 nroots)`:
 //!
+//! - at a singlet sector it is **kept in the singlets** where it can be
+//!   (`Solving::within_singlets`), its diagonal and start their own;
 //! - its preconditioner is Davidson's own, per root, the C++ tree's:
 //!   `(H̃_ii − θ_j)⁻¹` at each pair's Ritz value of the iteration, each
 //!   denominator held at least 1e-3 from zero with its sign kept (a root
@@ -66,29 +67,30 @@
 //! shifted preconditioner's corrections wait for θ), and one for ⟨S²⟩
 //! after, those are a solve's host waits.
 //!
-//! **Not ported** from the C++ solver: the single-precision first stage
-//! (`docs/casscf.md`, "The decisions"), Olsen's correction, the P-space, the spin-averaged diagonal and the restart
-//! from `[X, X_prev]`, each an option the C++ tree shipped off by default.
+//! **Not ported**, each off by default in the C++ tree: the fp32 first stage
+//! (`docs/casscf.md`, "The decisions"), Olsen's correction, the P-space and the
+//! restart from `[X, X_prev]`.
 //!
 //! **Its tenants are the caller's step scratch**, laid out by
-//! [`Solver::new`] in `mem_budget` and carved once a run
-//! ([`Solver::carve`]), as the Davidson's are.
+//! [`Solver::new`] in `mem_budget` and carved once a run ([`Solver::carve`]).
 
 #![forbid(unsafe_code)]
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout as Scratch, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
+    split_at_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
-use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start};
+use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start, Within};
 
 use crate::launch::solver as launch;
 use crate::sigma::{Layout, Sigma, SigmaSpans, pack, unpack};
+use crate::singlets::{DeviceSinglets, SingletSpans};
 use crate::strings::{DeviceStringSet, StringSet};
 
 /// The GPU the solver runs on: the privileged one.
@@ -99,6 +101,9 @@ const PENALTY: f64 = 1.0;
 
 /// The floor on a preconditioner's denominator, `H̃_ii − θ_j` or the start's `H̃_ii − σ`.
 const FLOOR: f64 = 1e-3;
+
+/// The Davidson's subspace, in vectors a root.
+const SUBSPACE: usize = 16;
 
 /// How far a root's ⟨S²⟩ may be from S(S+1).
 pub const SPIN_SLACK: f64 = 1e-6;
@@ -130,6 +135,8 @@ pub struct Solver {
     scratch: Span<f64>,
     h_diagonal: Span<f64>,
     h_dots: Span<f64>,
+    /// The singlets' tables, where the solve keeps to them.
+    singlets: Option<SingletSpans>,
 }
 
 /// What a solve is over: the orbitals, the layout, the lengths and the
@@ -169,22 +176,29 @@ impl Shape {
     }
 }
 
+/// The block [`Solving::spin_dots`] is over.
+#[derive(Clone, Copy)]
+enum Of {
+    /// The Davidson's Ritz vectors.
+    Roots,
+    /// The packed start.
+    Start,
+}
+
 /// When a solve's Davidson stops.
 #[derive(Clone, Copy)]
 struct Stop {
-    /// The residual's bar, relative to `max |H̃_ii|`.
-    tolerance: f64,
+    /// The residual's bar, the caller's relative one times `max |H̃_ii|`.
+    residual: f64,
     /// The most iterations.
     max_iterations: usize,
 }
 
 /// What the host reads off the penalized diagonal for the Davidson's start
-/// and its bar.
+/// off the singlets.
 struct Seed {
     /// σ, the lowest `H̃_ii`.
     lowest: f64,
-    /// `max |H̃_ii|`.
-    largest: f64,
     /// The start's unit vectors, the elements of lowest `H̃_ii`.
     units: Vec<usize>,
     /// The squared norm of the start's column, `1 / max(H̃_ii − σ, FLOOR)`
@@ -195,11 +209,7 @@ struct Seed {
 impl Seed {
     /// The seed of the penalized diagonal `h`, with `units` unit vectors.
     fn of(h: &[f64], units: usize) -> Self {
-        let (mut lowest, mut largest) = (f64::INFINITY, 0.0_f64);
-        for &d in h {
-            lowest = lowest.min(d);
-            largest = largest.max(d.abs());
-        }
+        let lowest = h.iter().copied().fold(f64::INFINITY, f64::min);
         let units = Start::lowest(h, units);
         let norm: f64 = h
             .iter()
@@ -209,7 +219,6 @@ impl Seed {
             .sum();
         Self {
             lowest,
-            largest,
             units,
             norm,
         }
@@ -233,6 +242,8 @@ pub struct Solving<'a> {
     /// which ends the solver.
     h_diagonal: Option<PinnedScratch<'a, f64>>,
     h_dots: Option<PinnedScratch<'a, f64>>,
+    /// The singlets' tables, where the solve keeps to them.
+    singlets: Option<DeviceSinglets<'a>>,
 }
 
 impl Solver {
@@ -240,11 +251,12 @@ impl Solver {
     /// `beta` through `sigma`, after what `device` and `pinned` already
     /// hold: on gpu0 diag(H), the penalized diagonal and the start's
     /// column, the Davidson's block of Ritz vectors, the packed start (the
-    /// symmetric layout's), S² X and its dots with X, the sigma's scratch
-    /// ([`SigmaSpans::scratch_len`]) and the Davidson's own
+    /// symmetric layout's), the singlets' tables ([`SingletSpans::new`])
+    /// where the solve keeps to them, S² X and its dots with X, the sigma's
+    /// scratch ([`SigmaSpans::scratch_len`]) and the Davidson's own
     /// ([`Davidson::new`], `lwork` its `syevd` query, and
     /// [`Davidson::shifted`]'s); pinned, the diagonal's and the dots' host
-    /// ends. Over a restricted space, which
+    /// ends and the tables'. Over a restricted space, which
     /// `sigma` is over when made by [`SigmaSpans::restricted`] from sets of
     /// more than one class, the solve is over the space's dimension in the
     /// full layout, whatever the sector.
@@ -294,13 +306,22 @@ impl Solver {
             constant,
             target,
         };
-        let subspace = length.min(16 * n_roots);
+        let subspace = length.min(SUBSPACE * n_roots);
         let davidson = Davidson::new(device, pinned, length, shape.k, subspace, lwork)?
             .shifted(device, pinned);
         let r = n_roots;
-        let packed = match layout {
-            Layout::Symmetric => length * r,
-            Layout::Full => 0,
+        // The singlets hold the whole subspace, and the start a
+        // configuration a vector.
+        let singlets = match layout {
+            Layout::Symmetric => alpha
+                .singlets()
+                .filter(|of| of.dim() >= SUBSPACE * r && of.configurations() >= shape.k),
+            Layout::Full => None,
+        };
+        let packed = match (layout, singlets) {
+            (Layout::Symmetric, Some(_)) => length * shape.k,
+            (Layout::Symmetric, None) => length * r,
+            (Layout::Full, _) => 0,
         };
         Ok(Self {
             shape,
@@ -315,6 +336,7 @@ impl Solver {
             scratch: device.span(sigma.scratch_len(layout)),
             h_diagonal: pinned.span(length),
             h_dots: pinned.span(r * r),
+            singlets: singlets.map(|of| SingletSpans::new(device, pinned, of)),
         })
     }
 
@@ -339,6 +361,7 @@ impl Solver {
             scratch: dev(self.scratch),
             h_diagonal: Some(scratch.pinned(GPU0, self.h_diagonal)),
             h_dots: Some(scratch.pinned(GPU0, self.h_dots)),
+            singlets: self.singlets.map(|spans| spans.carve(scratch, GPU0)),
         }
     }
 }
@@ -398,18 +421,23 @@ impl<'a> Solving<'a> {
             symmetric: shape.layout == Layout::Symmetric,
         };
         let h = self.penalized_diagonal(&*held.gpu(GPU0), sigma, of)?;
-        // From here to the Davidson's end the host diagonal is its shifted
-        // preconditioner's, so a failure on the way hands it home first.
+        let largest = (h[..shape.length].iter()).fold(0.0_f64, |m, d| m.max(d.abs()));
         let stop = Stop {
-            tolerance,
+            residual: tolerance * largest,
             max_iterations,
         };
-        let solved = self.davidson(held, sigma, of, &h[..shape.length], stop, start);
+        // Through the Davidson the host diagonal is its shifted
+        // preconditioner's, so a failure there hands it home first.
+        let (h, within) = self.within_singlets(&*held.gpu(GPU0), of, h, start)?;
+        let solved = match within {
+            Some(width) => self.singlets_davidson(held, sigma, of, &h[..shape.length], stop, width),
+            None => self.davidson(held, sigma, of, &h[..shape.length], stop, start),
+        };
         self.h_diagonal = Some(h);
         let (iterations, theta) = solved?;
 
         let gpu = &*held.gpu(GPU0);
-        self.spin_dots(gpu, of)?;
+        self.spin_dots(gpu, of, Of::Roots)?;
         self.full_layout(gpu, vectors)?;
         let spin_squares = self.spin_squares(gpu)?;
         roots(&theta, spin_squares, shape.target, iterations)
@@ -460,20 +488,13 @@ impl<'a> Solving<'a> {
         } = self;
         let shape = *shape;
         let (length, r, k) = (shape.length, shape.roots, shape.k);
-        // σ, the bar and the start's lowest elements on the host; the
+        // σ and the start's lowest elements on the host; the
         // start's column, 1 / max(H̃_ii − σ, FLOOR), on gpu0 from the same
         // values, its norm on the host by the same formula.
         let seed = Seed::of(h, k - 1);
         let gpu = &*held.gpu(GPU0);
         let start = first_block(gpu, shape, &seed, start, shifted, preconditioner, packed)?;
 
-        // H̃ X: the sigma, then the penalty added into its output.
-        let (alpha, beta) = (of.alpha, of.beta);
-        let op = |held: &mut Held<'_>, input: &Part<'_, f64>, output: &mut PartMut<'_, f64>| {
-            let gpu = &*held.gpu(GPU0);
-            sigma.apply(gpu, alpha, beta, shape.layout, input, output, scratch)?;
-            penalize(gpu, sigma, (alpha, beta), shape.layout, input, output)
-        };
         #[expect(
             clippy::disallowed_macros,
             reason = "the roots' values and residuals, 2 nroots doubles"
@@ -484,24 +505,137 @@ impl<'a> Solving<'a> {
             "ci solve",
             Preconditioner::Shifted(h, FLOOR),
             start,
-            (
-                stop.tolerance * seed.largest,
-                stop.max_iterations,
-                f64::NEG_INFINITY,
-            ),
+            (stop.residual, stop.max_iterations, f64::NEG_INFINITY),
             (&mut theta, &mut residuals),
             &mut part_mut(block, 0, length * k),
-            op,
+            penalized_sigma(sigma, of, shape.layout, scratch),
         )?;
         Ok((iterations, theta))
     }
 
-    /// `S² X` for the roots' block and the dots `Xᵀ S² X`, whose diagonal
-    /// is ⟨S²⟩ per root.
-    fn spin_dots(&mut self, gpu: &GpuResources, of: launch::Sector<'_>) -> Result<()> {
+    /// The solve kept in the singlets readied: the start in the head of
+    /// the packed block, its width returned, and `h` averaged over each
+    /// spatial configuration, which keeps a singlet one
+    /// ([`crate::singlets`]). Each new direction is then put back in them
+    /// before it joins the subspace ([`Eigensolver::solve_within`]): unkept,
+    /// rounding's share of the higher spins costs near twice the iterations
+    /// (`docs/measured/casscf.md`, "The CI kept in the singlets").
+    ///
+    /// `None`, `h` as it was, is the penalty's solve: of a sector with no
+    /// tables (no singlet one of a CAS, over 14 open orbitals, or fewer
+    /// singlets than the subspace), and from a start one of whose vectors
+    /// has ⟨S²⟩ past [`SPIN_SLACK`], a root's own test. That one is of
+    /// another spin, which the singlets' pivots would misread.
+    ///
+    /// Cold, the start is a singlet of each of the k − 1 lowest
+    /// configurations and one over them all, `(H̄_ii − σ)⁻¹` at every pivot,
+    /// its denominators held at least the k-th configuration's, so that no
+    /// one of the k − 1 dominates it.
+    fn within_singlets(
+        &mut self,
+        gpu: &GpuResources,
+        of: launch::Sector<'_>,
+        mut h: PinnedScratch<'a, f64>,
+        start: Option<Part<'_, f64>>,
+    ) -> Result<(PinnedScratch<'a, f64>, Option<usize>)> {
+        let shape = self.shape;
+        let (length, r, k) = (shape.length, shape.roots, shape.k);
+        let Some(singlets) = self.singlets.as_mut() else {
+            return Ok((h, None));
+        };
+        singlets.upload(gpu)?;
+        let width = if start.is_some() { r } else { k };
+        if let Some(roots) = start {
+            let packed = &mut part_mut(&mut self.packed, 0, length * r);
+            pack(gpu, shape.strings, r, &roots, packed)?;
+            self.spin_dots(gpu, of, Of::Start)?;
+            let spin_squares = self.spin_squares(gpu)?;
+            // A NaN is no singlet's either.
+            if !spin_squares.iter().all(|s2| s2.abs() <= SPIN_SLACK) {
+                return Ok((h, None));
+            }
+        }
+        let singlets = (self.singlets.as_ref()).expect("the tables just uploaded");
+        singlets.host().average(&mut h[..length]);
+        if start.is_none() {
+            let lowest = singlets.host().lowest(&h[..length], k);
+            let sigma = h[lowest[0]];
+            let floor = (h[lowest[k - 1]] - sigma).max(FLOOR);
+            h = turn_read!(gpu.stream().upload(&mut self.shifted, h)?)?;
+            let column = &mut self.preconditioner;
+            launch::precondition(gpu, length, sigma, floor, &self.shifted, column)?;
+            let (mut units, mut dense) = split_at_mut(&mut self.packed, length * (k - 1));
+            gpu.stream().zero(&mut units)?;
+            for (j, &i) in lowest[..k - 1].iter().enumerate() {
+                // Any positive value: the Davidson normalizes its start.
+                let to = &mut part_mut(&mut units, length * j + i, 1);
+                gpu.stream().copy_device(to, &part(&*column, i, 1))?;
+            }
+            let to = &mut part_mut(&mut dense, 0, length);
+            gpu.stream().copy_device(to, &part(&*column, 0, length))?;
+        }
+        singlets.put_back(gpu, &mut part_mut(&mut self.packed, 0, length * width))?;
+        Ok((h, Some(width)))
+    }
+
+    /// The Davidson on H̃ kept in the singlets, from the packed block's
+    /// first `width` vectors and the averaged diagonal `h`
+    /// ([`Self::within_singlets`]): [`Self::davidson`]'s results.
+    fn singlets_davidson(
+        &mut self,
+        held: &mut Held<'_>,
+        sigma: &Sigma,
+        of: launch::Sector<'_>,
+        h: &[f64],
+        stop: Stop,
+        width: usize,
+    ) -> Result<(usize, Vec<f64>)> {
+        let Solving {
+            shape,
+            eigensolver,
+            block,
+            packed,
+            scratch,
+            singlets,
+            ..
+        } = self;
+        let (length, r, k) = (shape.length, shape.roots, shape.k);
+        let singlets = singlets.as_ref().expect("within_singlets readied them");
+        #[expect(
+            clippy::disallowed_macros,
+            reason = "the roots' values and residuals, 2 nroots doubles"
+        )]
+        let (mut theta, mut residuals) = (vec![0.0; r], vec![0.0; r]);
+        let keep = |gpu: &GpuResources, block: &mut PartMut<'_, f64>| singlets.put_back(gpu, block);
+        let within = Within {
+            step: "ci solve",
+            diagonal: h,
+            floor: FLOOR,
+            keep: &keep,
+            start: part(&*packed, 0, length * width),
+            tolerance: stop.residual,
+            max_iterations: stop.max_iterations,
+        };
+        let iterations = eigensolver.solve_within(
+            held,
+            &within,
+            &mut theta,
+            &mut residuals,
+            &mut part_mut(block, 0, length * k),
+            penalized_sigma(sigma, of, shape.layout, scratch),
+        )?;
+        Ok((iterations, theta))
+    }
+
+    /// `S² X` for the head of `block`, a vector a root, and the dots
+    /// `Xᵀ S² X`, whose diagonal is ⟨S²⟩ per vector.
+    fn spin_dots(&mut self, gpu: &GpuResources, of: launch::Sector<'_>, block: Of) -> Status {
         let shape = self.shape;
         let (length, r) = (shape.length, shape.roots);
-        let x = part(&self.block, 0, length * r);
+        let x = match block {
+            Of::Roots => part(&self.block, 0, length * r),
+            Of::Start => part(&self.packed, 0, length * r),
+        };
         launch::spin_square(gpu, shape.spin(of, 0.0, 1.0), false, r, &x, &mut self.spin)?;
         #[expect(
             clippy::cast_possible_truncation,
@@ -572,7 +706,7 @@ impl<'a> Solving<'a> {
         (alpha, beta): (&DeviceStringSet, &DeviceStringSet),
         x: &impl DeviceSlice<f64>,
         y: &mut impl DeviceSliceMut<f64>,
-    ) -> fb_core::error_handling::Status {
+    ) -> Status {
         let shape = self.shape;
         let of = launch::Sector {
             n: shape.n,
@@ -582,6 +716,22 @@ impl<'a> Solving<'a> {
         };
         let k = x.len() / shape.length;
         launch::spin_square(gpu, shape.spin(of, 0.0, 1.0), false, k, x, y)
+    }
+}
+
+/// The Davidson's operator H̃ X: the sigma, then the penalty added into its
+/// output.
+fn penalized_sigma(
+    sigma: &Sigma,
+    of: launch::Sector<'_>,
+    layout: Layout,
+    scratch: &mut DeviceScratch<'_, f64>,
+) -> impl FnMut(&mut Held<'_>, &Part<'_, f64>, &mut PartMut<'_, f64>) -> Status {
+    let (alpha, beta) = (of.alpha, of.beta);
+    move |held, input, output| {
+        let gpu = &*held.gpu(GPU0);
+        sigma.apply(gpu, alpha, beta, layout, input, output, scratch)?;
+        penalize(gpu, sigma, (alpha, beta), layout, input, output)
     }
 }
 
@@ -674,7 +824,7 @@ pub fn penalize(
     layout: Layout,
     x: &impl DeviceSlice<f64>,
     y: &mut impl DeviceSliceMut<f64>,
-) -> fb_core::error_handling::Status {
+) -> Status {
     let (constant, target) = spin(alpha.n_electrons(), beta.n_electrons());
     let penalty = launch::SpinOperator {
         sector: launch::Sector {

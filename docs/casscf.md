@@ -146,6 +146,17 @@ so at least as tight a bar as the C++ tree's max(|θ|, ‖H‖₂), and the
 scale the loop's schedule and its floor are relative to. A `start` warm-starts it: a
 solve from its own converged roots takes no iteration.
 
+**A singlet's solve is kept in the singlets** (`fb_ci::singlets`). A CAS
+at N_α = N_β runs on the vectors symmetric under the swap of the two
+strings, which hold every even spin. There each new direction is rewritten
+from its pivots, the determinants that fix a singlet over each spatial
+configuration, and the preconditioner's diagonal is its mean over each
+configuration, which keeps a singlet one; a cold start is made of
+singlets. The penalty stays. Each other solve is by the penalty alone: of
+another spin or of N_α ≠ N_β, over a restricted space, over more than 14
+open orbitals or of fewer singlets than the subspace, and one whose
+start has a vector of ⟨S²⟩ past 1e-6.
+
 ## The loop
 
 `fb-mcscf`'s `solve`. Each macro iteration, at the current C:

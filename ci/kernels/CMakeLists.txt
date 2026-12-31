@@ -10,5 +10,5 @@
 # Built from these forked sources and device_headers alone: nothing of the C++
 # tree is compiled or included. What every kernel library shares is
 # ../../CMakeLists.txt's fb_add_kernel_library.
-fb_add_kernel_library(ci rdm/rdm.cu sigma/sigma.cu solver/solver.cu
-  srsi/srsi.cu)
+fb_add_kernel_library(ci rdm/rdm.cu sigma/sigma.cu
+  singlets/singlets.cu solver/solver.cu srsi/srsi.cu)

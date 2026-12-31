@@ -1,7 +1,7 @@
 //! `fb_ci::solver` on GPU 0 (tier 4), in a step of its own, since the
 //! Davidson runs on a step's guards: the roots of `direct_spin1.json`'s
 //! cases against PySCF's `fci.direct_spin1`, singlets and triplets, a warm
-//! start from a solve's own roots, and S² on a vector against the host
+//! start from a solve's own roots and one of other spins, and S² on a vector against the host
 //! oracle (`oracles/`); and over a restricted space (`docs/rasscf.md`,
 //! "The CI"), the roots of `ras_direct_spin1.json`'s cases against the
 //! masked `fci.direct_spin1`, those at one hole at least against a dense
@@ -62,6 +62,12 @@ use oracles::space::host_spin_square_space;
 /// The solves' relative tolerance, the C++ tree's.
 const TOLERANCE: f64 = 1e-12;
 
+/// A CAS root's ⟨S²⟩ from S(S+1). Another spin's share q of a root is
+/// under the residual over the penalty's gap, `1e-10 / 2`, and enters as
+/// `6 q²`, ~1e-20: what is left is the roundoff of `xᵀ S² x`, at most
+/// 36 links' terms of order one an element, under 100 ε, ~2e-14.
+const SPIN: f64 = 1e-12;
+
 /// One solve, or one S² product, over a sector.
 struct Job {
     name: String,
@@ -72,6 +78,9 @@ struct Job {
     roots: usize,
     /// For an S² job, the block in the solver's layout.
     x: Option<Vec<f64>>,
+    /// The warm solve's start in the full layout, or `None` for the cold
+    /// solve's roots.
+    start: Option<Vec<f64>>,
     /// A restricted space and its extended space over the two sets, or
     /// `None` for the CAS.
     spaces: Option<(Space, Space)>,
@@ -258,6 +267,11 @@ impl Step<Run> for Probe {
                     None,
                     &mut h.cold,
                 )?);
+                if let Some(start) = &job.start {
+                    staging[..start.len()].copy_from_slice(start);
+                    let stream = held.gpu(0).stream();
+                    staging = stream.upload(&mut h.cold, staging)?.sync()?;
+                }
                 let start = part(&h.cold, 0, h.cold.len());
                 result.warm = Some(solving.solve(
                     held,
@@ -368,6 +382,7 @@ fn job(case: &serde_json::Value, shift: usize, roots: usize) -> (Job, Vec<f64>) 
         ),
         roots,
         x: None,
+        start: None,
         spaces: None,
     };
     (job, want)
@@ -405,13 +420,52 @@ fn the_roots_match_pyscfs_singlets_and_triplets() {
                     roots.energies[r]
                 );
                 let off = (roots.spin_squares[r] - s2).abs();
-                assert!(off < 1e-6, "{name}, {what} root {r}: <S^2> off by {off:e}");
+                assert!(off < SPIN, "{name}, {what} root {r}: <S^2> off by {off:e}");
             }
         }
         assert_eq!(
             warm.iterations, 1,
             "{name}: a start from converged roots iterated"
         );
+    }
+}
+
+/// Two singlets of each singlet sector, the CAS(6,6)s kept in the
+/// singlets and the CAS(4,4)s too small to be: started from seeded
+/// symmetric vectors, of every even spin, a solve takes the penalty's path
+/// and gives the cold solve's roots, neither a quintet nor a missed one.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_start_of_other_spins_gives_the_singlets() {
+    let (mut jobs, mut wants) = (Vec::new(), Vec::new());
+    for case in cases() {
+        let (mut job, want) = job(&case, 0, 2);
+        let m = job.alpha.count();
+        let mut state = Seeded::splitmix64(7429);
+        let mut start = Vec::new();
+        for _ in 0..2 {
+            // Of both signs: a positive one is nearly the closed shells'.
+            let a: Vec<f64> = (0..m * m).map(|_| state.next_f64() - 0.5).collect();
+            let x: Vec<f64> = (0..m * m).map(|e| a[e] + a[e % m * m + e / m]).collect();
+            let spin = host_spin_square(&job.alpha, &job.beta, &x);
+            let norm: f64 = x.iter().map(|v| v * v).sum();
+            let s2: f64 = x.iter().zip(&spin).map(|(x, y)| x * y).sum::<f64>() / norm;
+            assert!(s2 > 1e-3, "{}: the start's <S^2> is {s2}", job.name);
+            start.extend(x.iter().map(|v| v / norm.sqrt()));
+        }
+        job.start = Some(start);
+        jobs.push(job);
+        wants.push(want);
+    }
+    let names: Vec<String> = jobs.iter().map(|j| j.name.clone()).collect();
+    for ((name, want), result) in names.iter().zip(&wants).zip(run(jobs)) {
+        let warm = result.warm.unwrap();
+        for (r, w) in want.iter().enumerate() {
+            let error = (warm.energies[r] - w).abs();
+            assert!(error < 1e-10, "{name}, root {r}: off {error:e}");
+            let s2 = warm.spin_squares[r].abs();
+            assert!(s2 < SPIN, "{name}, root {r}: <S^2> is {s2:e}");
+        }
     }
 }
 
@@ -496,6 +550,7 @@ fn s2_on_a_vector_matches_the_host_oracle() {
             integrals: (0.0, Vec::new(), Vec::new()),
             roots: 1,
             x: Some(x),
+            start: None,
             spaces: None,
         });
     }
@@ -606,6 +661,7 @@ fn ras_jobs(lower: bool) -> Vec<(Job, Vec<f64>, f64)> {
                 ),
                 roots: want.len(),
                 x: None,
+                start: None,
                 spaces: Some(spaces),
             };
             (job, want, case["target_s2"].as_f64().unwrap())
@@ -701,6 +757,7 @@ fn s2_over_a_space_matches_the_host_oracle() {
             integrals: (0.0, Vec::new(), Vec::new()),
             roots: 1,
             x: None,
+            start: None,
             spaces: Some(spaces),
         });
     }

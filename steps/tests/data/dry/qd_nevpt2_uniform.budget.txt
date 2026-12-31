@@ -21,7 +21,7 @@ cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 306.89 MiB, plain sum 361.41 MiB, lower bound 306.89 MiB (nevpt2)
-  casscf                  25.90 MiB at offset 0 B
+  casscf                  25.91 MiB at offset 0 B
   core_hamiltonian        60.75 KiB at offset 24.06 MiB
   eri                     24.06 MiB at offset 0 B
   metric                   1.39 MiB at offset 0 B

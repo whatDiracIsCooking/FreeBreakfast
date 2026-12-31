@@ -60,10 +60,14 @@
 
 #![forbid(unsafe_code)]
 
+use std::sync::{Arc, OnceLock};
+
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Stream, part, part_mut};
+
+use crate::singlets::Singlets;
 
 mod device;
 
@@ -151,6 +155,8 @@ pub struct StringSet {
     classes: Vec<Class>,
     strings: Vec<u64>,
     replacements: Vec<Replacement>,
+    /// [`StringSet::singlets`], once asked.
+    singlets: OnceLock<Option<Arc<Singlets>>>,
 }
 
 impl StringSet {
@@ -292,6 +298,7 @@ impl StringSet {
             classes,
             strings,
             replacements: Vec::new(),
+            singlets: OnceLock::new(),
         };
         set.replacements = set.lists();
         Ok(set)
@@ -348,6 +355,16 @@ impl StringSet {
             }
         }
         out
+    }
+
+    /// The singlets over this set for both spins, built at the first call
+    /// and kept: `None` for a restricted set, and for one whose
+    /// determinants open more than 14 orbitals.
+    #[must_use]
+    pub fn singlets(&self) -> Option<&Arc<Singlets>> {
+        self.singlets
+            .get_or_init(|| Singlets::new(self).map(Arc::new))
+            .as_ref()
     }
 
     /// n, the orbitals a string spans.
