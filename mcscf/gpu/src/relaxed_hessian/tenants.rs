@@ -7,6 +7,7 @@
 use contracts::debug_requires;
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
+use fb_ci::singlets::SingletSpans;
 use fb_ci::strings::{Space, StringSet};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{Layout, Lease};
@@ -54,7 +55,8 @@ impl Response {
     /// projections and dots, the packed responses, a vector of ones, the
     /// solves' preconditioners (`L R`, at least the full layout's length,
     /// which diag(H₀) passes through), the roots' residuals (`L R`), the
-    /// sigma's scratch and `rdm12`'s,
+    /// sigma's scratch and `rdm12`'s, a singlet's pivot tables
+    /// ([`SingletSpans::new`]'s, pinned too),
     /// then [`Pcg::new`]'s at order L and `R k` columns. Pinned: F^I, ppaa
     /// and papa (`n_mo² (1 + 2 n_act²)`), the reads' host end, the block's
     /// columns, the host's work and diag(H₀) (the full layout's length).
@@ -170,7 +172,7 @@ impl Response {
             k,
         };
         let singlets = match layout {
-            CiLayout::Symmetric => alpha.singlets().cloned(),
+            CiLayout::Symmetric => (alpha.singlets()).map(|s| SingletSpans::new(device, pinned, s)),
             CiLayout::Full => None,
         };
         let (m, a, r) = (n_mo, n_act, n_roots);
@@ -260,7 +262,7 @@ impl Response {
             sigma_scratch: dev(self.sigma_scratch),
             rdm_scratch: dev(self.rdm_scratch),
             solver: self.pcg.carve(scratch),
-            singlets: self.singlets,
+            singlets: self.singlets.map(|s| s.carve(scratch, GPU0)),
             #[expect(
                 clippy::disallowed_macros,
                 reason = "the harvest's counts, a root each"

@@ -10,7 +10,7 @@
 
 use std::path::{Path, PathBuf};
 
-use fb_zvector_solves::averaged::{Averaged, CG_TOLERANCE, SOLVES, STARTS, Solve, run};
+use fb_zvector_solves::averaged::{Averaged, CG_TOLERANCE, PUTS, Ran, SOLVES, STARTS, Solve, run};
 use fb_zvector_solves::{Spec, converge, install_logger};
 
 /// ‖a − b‖ of root `root`, `b` taken at a's sign.
@@ -52,6 +52,61 @@ fn table(what: &str, names: &[&str; 3], solves: &[[Solve; 2]; 3], sigma: f64, l:
         );
     }
     println!();
+}
+
+/// The CGs by what each puts back, over both products; whether today's
+/// product with everything put back takes no more sigmas than with nothing,
+/// and every solve with everything put back is within `bar` of today's.
+fn put_backs(name: &str, a: &Averaged, bar: f64) -> bool {
+    println!(
+        "| Product | Put back | The CG | Sweeps | Sigmas | ‖Δx‖ from nothing put back | Outside \
+         the singlets, the most of a vector's norm / of b's |"
+    );
+    println!("|---|---|---|---|---|---|---|");
+    let l = a.length;
+    let apart = |x: &Ran, at: usize| match (x, &a.put_backs[0][0][at]) {
+        (Ok(x), Ok(y)) => distance(x, y, 0, l).max(distance(x, y, 1, l)),
+        _ => f64::INFINITY,
+    };
+    for (product, rows) in ["today's", "the pivots alone"].iter().zip(&a.put_backs) {
+        for (put, row) in PUTS.iter().zip(rows) {
+            for (at, (solve, ran)) in SOLVES.iter().zip(row).enumerate() {
+                match ran {
+                    Ok(s) => println!(
+                        "| {product} | {put:?} | {solve} | {} | {} | {:.1e} | {:.0e} / {:.0e} |",
+                        s.sweeps,
+                        s.sigmas,
+                        apart(ran, at),
+                        s.outside[0],
+                        s.outside[1]
+                    ),
+                    Err(e) => println!("| {product} | {put:?} | {solve} | {e} | | | |"),
+                }
+            }
+        }
+    }
+    println!();
+    let sigmas = |ran: &Ran| ran.as_ref().map_or(f64::INFINITY, |s| s.sigmas as f64);
+    let mut ok = true;
+    for (at, solve) in SOLVES.iter().enumerate() {
+        let [today, kept] = [0, 2].map(|put| &a.put_backs[0][put][at]);
+        ok &= holds(
+            &format!("{name}: put back, {solve}: sigmas"),
+            sigmas(kept),
+            sigmas(today),
+        );
+        ok &= holds(
+            &format!("{name}: put back, {solve}: solutions apart"),
+            apart(kept, at),
+            bar,
+        );
+        ok &= holds(
+            &format!("{name}: put back, the pivots alone, {solve}: solutions apart"),
+            apart(&a.put_backs[1][2][at], at),
+            bar,
+        );
+    }
+    ok
 }
 
 /// One acceptance line: whether `value` is at or under `bar`.
@@ -109,6 +164,7 @@ fn checks(name: &str, a: &Averaged) -> bool {
         apart(&a.cg),
         2.0 * 1.01 * CG_TOLERANCE / above,
     );
+    ok &= put_backs(name, a, 2.0 * 1.01 * CG_TOLERANCE / above);
     ok &= holds(
         &format!("{name}: a singlet over the averaged diagonal, <S^2>"),
         a.divided[1],

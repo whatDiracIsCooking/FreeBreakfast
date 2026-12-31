@@ -27,7 +27,7 @@ passes and host waits.
 | [`extrapolated.md`](extrapolated.md), "On a Verlet path" | #5982 | The same rows, and the coupled PCG from the extrapolated λ₀, with x₂ one position-Verlet step on root 1's PC-QD-NEVPT2 gradient at x₁ (`verlet.py`, `extrapolated --verlet`) |
 | [`fp32_jk.md`](fp32_jk.md) | #6024 | The coupled PCG with fp32 J/K in its early sweeps, then fp64 from a restart, beside `coupled_carried` from the same carried (x, δ), and an fp32 sigma's bound (`src/fp32_jk.rs`, `fp32_jk`) |
 | [`recycled.md`](recycled.md) | #7707 | The carried step's three solves deflated by the last step's Ritz vectors, by a patch over `BlockTenants::solve` (`recycled.patch`, `recycled.py`): no port |
-| [`../sigma_split/averaged.md`](../sigma_split/averaged.md) | #7429 | The CI Davidson and the response's CG by a diagonal averaged over each configuration, beside today's (`src/averaged.rs`, `src/configurations.rs`, `averaged`) |
+| [`../sigma_split/averaged.md`](../sigma_split/averaged.md) | #7429 | The CI Davidson and the response's CG by a diagonal averaged over each configuration, beside today's, and what the CG puts back in the singlets (#7755; `src/averaged.rs`, `src/configurations.rs`, `averaged`) |
 
 ## The harness (`src/lib.rs`)
 

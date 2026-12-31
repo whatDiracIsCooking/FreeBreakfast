@@ -24,7 +24,7 @@ overlap                   11.28 KiB            -            -
 scf                       22.86 KiB            -    22.86 KiB
 outputs (sum)              9.02 MiB     3.64 MiB    53.35 MiB
 scratch (packed)           1.03 GiB   148.75 MiB            -
-  plain sum                1.92 GiB   337.04 MiB            -
+  plain sum                1.92 GiB   337.05 MiB            -
   lower bound              1.03 GiB   148.75 MiB            -
 blas workspace           128.00 MiB            -            -
 remainder                  1.11 MiB            -            -
@@ -33,7 +33,7 @@ cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 1.03 GiB, plain sum 1.92 GiB, lower bound 1.03 GiB (nevpt2_cubic_response)
-  casscf                 989.50 KiB at offset 0 B
+  casscf                 989.75 KiB at offset 0 B
   casscf_cubic_roots     556.00 MiB at offset 0 B
   casscf_hessian_response    38.52 MiB at offset 0 B
   core_hamiltonian         6.00 KiB at offset 1.11 MiB
@@ -52,7 +52,7 @@ scratch device 0: packed 1.03 GiB, plain sum 1.92 GiB, lower bound 1.03 GiB (nev
   orthogonalizer          23.00 KiB at offset 136.00 KiB
   overlap                  6.00 KiB at offset 1.12 MiB
   scf                    271.75 KiB at offset 0 B
-scratch pinned 0: packed 148.75 MiB, plain sum 337.04 MiB, lower bound 148.75 MiB (casscf_cubic_roots)
+scratch pinned 0: packed 148.75 MiB, plain sum 337.05 MiB, lower bound 148.75 MiB (casscf_cubic_roots)
   casscf                 444.25 KiB at offset 0 B
   casscf_cubic_roots     148.75 MiB at offset 0 B
   casscf_hessian_response     5.38 MiB at offset 0 B

@@ -40,10 +40,10 @@
 //!    roots taken as exact (their residuals off them, `P H₀ c_s`, one
 //!    sigma at [`RelaxedHessian::new`], subtracted along the input's part
 //!    on them), preconditioned by `1 / max(|diag(H₀)_i − E_r|, 1e-3)`,
-//!    a singlet's diag(H₀) its mean over each spatial configuration
-//!    ([`fb_ci::singlets`]), x projected off the roots after,
-//!    where the preconditioner moves it and the operator is null;
-//!    deflated for a Z-vector's products from its first on, and for
+//!    a singlet's solve kept in the singlets ([`fb_ci::singlets`]), its
+//!    diag(H₀) the mean over each spatial configuration, x projected off
+//!    the roots after, where the preconditioner moves it and the operator
+//!    is null; deflated for a Z-vector's products from its first on, and for
 //!    the CASSCF step's from each macro iteration's first, in
 //!    [`Response::deflating`]'s tenants (`RelaxedHessian::deflate`,
 //!    `crate::zvector`, "Deflation"); each
@@ -100,11 +100,9 @@
 //! (`crate::zvector`, "Inexact products"), still under the block solve's
 //! bound.
 
-use std::sync::Arc;
-
 use contracts::debug_requires;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, pack, unpack};
-use fb_ci::singlets::Singlets;
+use fb_ci::singlets::{DeviceSinglets, SingletSpans};
 use fb_ci::solver::penalize;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
@@ -117,7 +115,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::LinearOperator;
 use fb_recipes::pcg::{Pcg, Solver};
 
-use self::solve::{Extents, off_roots, precondition};
+use self::solve::{Extents, Operator, off_roots, precondition};
 use self::tenants::work_len;
 use crate::hessian::Hessian;
 use crate::orbital_pairs::Pairs;
@@ -236,9 +234,9 @@ pub struct Response {
     pcg: Pcg,
     /// A deflated response's m, W and AW ([`Response::deflating`]).
     deflation: Option<(usize, Span<f64>, Span<f64>)>,
-    /// The singlets the solves' diagonal is averaged by, on the host: the
-    /// symmetric layout's, where the set has them.
-    singlets: Option<Arc<Singlets>>,
+    /// The singlets the solves are kept in: the symmetric layout's, where
+    /// the set has them.
+    singlets: Option<SingletSpans>,
     h_integrals: [Span<f64>; 3],
     h_io: Span<f64>,
     h_columns: Span<f64>,
@@ -274,7 +272,7 @@ pub struct Responding<'a> {
     /// harvest's counts, a root each.
     deflation: Option<Deflated<'a>>,
     /// [`Response`]'s.
-    singlets: Option<Arc<Singlets>>,
+    singlets: Option<DeviceSinglets<'a>>,
     /// F^I, ppaa and papa's host ends, which [`RelaxedHessian::new`]
     /// reads them into and keeps.
     h_integrals: Option<[PinnedScratch<'a, f64>; 3]>,
@@ -417,40 +415,15 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             pairs = pairs.holding_ras1();
         }
         let gpu = held.gpu(GPU0);
-        match s.layout {
-            CiLayout::Symmetric => pack(gpu, s.strings, s.roots, &roots, &mut t.c)?,
-            CiLayout::Full => gpu.stream().copy_device(&mut t.c, &roots)?,
-        }
-        let mut io = t.h_io.take().expect("the host end is home");
-        io[..s.length].fill(1.0);
-        io = turn_read!(gpu.stream().upload(&mut t.ones, io)?)?;
-        t.h_io = Some(io);
-        precondition(gpu, sigma, alpha, beta, energies, t)?;
-        sigma.apply_shifted(
-            gpu,
+        let operator = Operator {
+            sigma,
             alpha,
             beta,
-            s.layout,
-            &t.c,
-            &mut t.drift,
-            &mut t.sigma_scratch,
+            layout: s.layout,
+            penalized: s.penalized,
             energies,
-        )?;
-        if s.penalized {
-            penalize(gpu, sigma, (alpha, beta), s.layout, &t.c, &mut t.drift)?;
-        }
-        let extents = Extents {
-            length: s.length,
-            roots: s.roots,
-            vectors: s.roots,
         };
-        off_roots(
-            gpu,
-            &t.c,
-            &mut t.projection,
-            extents,
-            &mut part_mut(&mut t.drift, 0, s.length * s.roots),
-        )?;
+        settle(gpu, &operator, &roots, t)?;
         let [fi, pp, pa] = t.h_integrals.take().expect("the host ends are home");
         let fi = turn_read!(gpu.stream().download(fi, &inactive)?)?;
         let pp = turn_read!(gpu.stream().download(pp, &ppaa)?)?;
@@ -652,6 +625,68 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             ..self
         }
     }
+}
+
+/// What `op`'s solves rest on: the roots `roots`, in the full layout, into `t` in its own, the vector
+/// of ones and a singlet's tables up, each root's solve's preconditioner,
+/// and the roots' residuals off them, one sigma (the module's step 3).
+///
+/// # Errors
+/// An enqueue's, a launch's or a read's failure.
+///
+/// # Panics
+/// If an earlier read through `t` failed, which took a host end with it.
+fn settle(
+    gpu: &GpuResources,
+    op: &Operator<'_>,
+    roots: &Part<'_, f64>,
+    t: &mut Responding<'_>,
+) -> Status {
+    let s = t.shape;
+    let Operator {
+        sigma,
+        alpha,
+        beta,
+        energies,
+        ..
+    } = *op;
+    match s.layout {
+        CiLayout::Symmetric => pack(gpu, s.strings, s.roots, roots, &mut t.c)?,
+        CiLayout::Full => gpu.stream().copy_device(&mut t.c, roots)?,
+    }
+    let mut io = t.h_io.take().expect("the host end is home");
+    io[..s.length].fill(1.0);
+    io = turn_read!(gpu.stream().upload(&mut t.ones, io)?)?;
+    t.h_io = Some(io);
+    if let Some(singlets) = &mut t.singlets {
+        singlets.upload(gpu)?;
+    }
+    precondition(gpu, sigma, alpha, beta, energies, t)?;
+    sigma.apply_shifted(
+        gpu,
+        alpha,
+        beta,
+        s.layout,
+        &t.c,
+        &mut t.drift,
+        &mut t.sigma_scratch,
+        energies,
+    )?;
+    if s.penalized {
+        penalize(gpu, sigma, (alpha, beta), s.layout, &t.c, &mut t.drift)?;
+    }
+    let extents = Extents {
+        length: s.length,
+        roots: s.roots,
+        vectors: s.roots,
+    };
+    off_roots(
+        gpu,
+        &t.c,
+        &mut t.projection,
+        extents,
+        &mut part_mut(&mut t.drift, 0, s.length * s.roots),
+    )
 }
 
 /// A deflated response's carved tenants: m, W and AW, and the harvest's
