@@ -222,6 +222,9 @@ fn chain_at(
         casscf.energies(),
         casscf.weights()
     );
+    for line in ran.report() {
+        println!("{line}");
+    }
     for (r, (e, w)) in casscf.energies().iter().zip(&want).enumerate() {
         assert!((e - w).abs() <= ENERGY_GUARD, "root {r}: E {e} against {w}");
     }
@@ -439,38 +442,11 @@ fn the_dw_sc_qd_hessian_matches_the_differences_at_state_two() {
     let _ = the_state_matches("sc", 2);
 }
 
-/// The module's doc: without the corrections (W′ = W″ = 0) state 0
-/// misses by more than ten bars, both corrections' parts zero.
-///
-/// Slow: as state 0's.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn without_the_corrections_it_misses() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let _card = common::hold_the_card();
-    let _off = Control::on(&DYNAMIC_CORRECTIONS_OFF);
-    let (ran, _) = chain(0, "sc", "nevpt2_dw_hessian_corrections_off");
-    let out = ran.plan.output(Hessian::<Casscf>(PhantomData));
-    for (name, part) in out.terms() {
-        if name.starts_with("dynamic_") {
-            assert_eq!(max_abs(part), 0.0, "{name} is zero in the control");
-        }
-    }
-    let (ratio, at) = worst_ratio(out.total(), "sc", 0, 0.0);
-    println!("corrections off: worst {ratio:.3e} bars at {at}");
-    assert!(
-        ratio > TEN,
-        "the corrections off miss by {ratio} bars alone"
-    );
-}
-
 /// The module's doc: without the corrections (W′ = W″ = 0) state 0 is
 /// the fixed-weight Hessian at the control's converged weights, started
 /// from the control's CASSCF, within 1e-8, each part and the total; the
-/// corrections' parts, which the fixed-weight chain does not have, zero.
+/// corrections' parts, which the fixed-weight chain does not have, exactly
+/// zero; and the control misses the reference by more than ten bars.
 ///
 /// Slow: two cc-pVDZ chains to the Hessian;
 /// `nevpt2_hessian_device.rs`'s
@@ -496,6 +472,12 @@ fn without_the_corrections_it_is_the_fixed_weight_hessian() {
         control.plan.output(Hessian::<Casscf>(PhantomData)),
         fixed.plan.output(Hessian::<Casscf>(PhantomData)),
     );
+    let (ratio, at) = worst_ratio(control.total(), "sc", 0, 0.0);
+    println!("corrections off: worst {ratio:.3e} bars at {at}");
+    assert!(
+        ratio > TEN,
+        "the corrections off miss by {ratio} bars alone"
+    );
     let parts: Vec<(&str, &[f64])> = fixed.terms().collect();
     let mut worst = (0.0_f64, "");
     for (name, part) in control.terms() {
@@ -505,7 +487,10 @@ fn without_the_corrections_it_is_the_fixed_weight_hessian() {
                 assert!(part.iter().all(|v| v.is_finite()), "{name}: finite");
                 common::max_abs_difference(part, want)
             }
-            None if name.starts_with("dynamic_") => max_abs(part),
+            None if name.starts_with("dynamic_") => {
+                assert_eq!(max_abs(part), 0.0, "{name} is zero in the control");
+                0.0
+            }
             None => panic!("{name}: no part of the fixed-weight chain's"),
         };
         println!(
