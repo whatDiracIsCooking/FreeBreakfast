@@ -102,7 +102,7 @@ pub(in crate::nevpt2) fn whole<'s>(run: &'s mut PartMut<'_, f64>) -> PartMut<'s,
 /// `copy`'s head, a batch of the last axis at a time, as many as `copy`
 /// holds and [`rows`] admits under `cap` bytes: exactly symmetric, each
 /// pair the same two products summed, so the batches change no element.
-pub(in crate::nevpt2) fn symmetrize(
+pub(crate) fn symmetrize(
     gpu: &GpuResources,
     x: &mut impl DeviceSliceMut<f64>,
     (n, rest): (usize, usize),

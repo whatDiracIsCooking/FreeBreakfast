@@ -86,7 +86,7 @@ struct Value {
 }
 
 /// `call` at `raw`'s `(h, B)` and roots on the card, at `shift`.
-fn at_raw<T>(
+pub(crate) fn at_raw<T>(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     raw: &Raw,

@@ -146,13 +146,12 @@ impl Operator<'_, '_> {
         let (tin, tout) = (&mut scratch.tin, &mut scratch.tout);
         let mut pm_host: Vec<Vec<f64>> = Vec::with_capacity(self.slots.len());
         for slot in self.slots {
-            let Some(pm) = &slot.solved.paired else {
+            if slot.solved.paired.is_none() {
                 pm_host.push(Vec::new());
                 continue;
-            };
+            }
             let z = down(gpu, host, &part(p, slot.solved.at, slot.solved.len))?;
-            let plus = pm.pairs(0) * pm.lambda[0].len();
-            let y = pm.to_tuples([&z[..plus], &z[plus..]]);
+            let y = slot.solved.per_tuple(&z);
             up(gpu, host, &mut part_mut(tin, slot.tin, y.len()), &y)?;
             gpu.stream()
                 .zero(&mut part_mut(tout, slot.tin, slot.tuple_len()))?;
