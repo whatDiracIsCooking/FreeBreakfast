@@ -234,7 +234,9 @@ the device cases over 300 s that the nightly leaves to it (`docs/testing.md`,
 "Heavy cases"): compute-sanitizer memcheck
 over tier 4 but `fb-steps`, ASan and LSan over tier 4 on the pinned
 nightly, the property tests at `PROPTEST_CASES=100000`, Miri over the
-link-free crates it can finish, and the mutant round. CUDA only; each
+link-free crates it can finish, every PySCF generator rerun, whatever the
+nightly's store of their passes holds (`docs/testing.md`, "The generator
+reruns"), and the mutant round. CUDA only; each
 sanitizer leg proves itself on a planted case first. The C++ tree's runs
 are at the `cpp-final` tag.
 

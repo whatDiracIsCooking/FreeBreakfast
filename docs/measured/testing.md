@@ -210,6 +210,14 @@ that one on a box at load 30):
 Together 2,524 s at four threads a pool, 42 minutes, at 5.6 cores on
 average (233 CPU-minutes).
 
+The store of their passes (#7673, 2026-12-31, a GH200, aarch64, 64 cores,
+no other box): the nightly's pytest phase, the whole suite under
+`python_half` with eight workers, 3,617 s with the store empty, and 488 s
+right after with it. The first ran 25 reruns, 3,617 s of case time, one
+after the other the whole phase; the second answered 24 of them, 2 s
+together, and ran the one that fails there (#7722), which is never stored.
+What is left of the phase is the kernel emitters' cases, 193 s the slowest.
+
 ## The mutant rounds
 
 **The first round** (2026-12-03, this box, eight threads), every link-free
@@ -353,6 +361,13 @@ minutes on the card (446 cases, 0 errors; 13 cases unwrapped, all
 The week, as the page summed it: memcheck's 29 minutes beside the ASan
 leg's five, the property leg's two, the Miri leg's eight (#3922) and the
 mutant round's three hours and twenty, about four hours.
+
+The generator leg (#7673): not timed as a leg. Its reruns are the nightly's,
+about 3,000 s of serial work by its records of 2026-12-28 (the RTX 3080's
+box), and 3,617 s on a GH200 ("The generator reruns", above). Its 1 h 30
+deadline is 1.8 times the first and 1.5 times the second. It was made from
+memcheck's 2 h to 1 h (2.06 times its 1,749 s, its binaries built by the
+heavy leg before it) and ASan's 1 h to 30 min (6 times its 300 s).
 
 The coverage leg (#7674, 2026-12-30): not timed as a leg when it joined
 the week. Its run was the nightly's until then: 4,693 s of tests at

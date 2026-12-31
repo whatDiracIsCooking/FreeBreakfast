@@ -64,7 +64,8 @@ pr: a hand tool, no gate: push's tier 4 over origin/main...HEAD and the
 
 nightly: what the timer runs (docs/testing.md "The nightly"). Fetch origin,
   check REF (default origin/main) out clean in NIGHTLY_WORKTREE, and run that
-  checkout's own test.py there: the whole pytest suite, then the cargo half,
+  checkout's own test.py there: the whole pytest suite (a generator rerun
+  whose inputs already passed answered from a store), then the cargo half,
   `link-free`'s tiers 1 to 3 and `pr --all`'s tier 4, with the slow cases (no
   FREE_BREAKFAST_FAST_TESTS; tier 4 under the card lock), and a `nightly`
   record appended to `metrics`; then devtools/cross-backend-check.sh for
@@ -139,7 +140,9 @@ weekly: what the weekly timer runs (docs/testing.md "Sanitizers"). The
   cases listed, then, built with
   FB_RUST_DOC_ONLY=1, the host-only cases of the crates that link
   MIRI_LINKED names (fb-core-gpu's budget). Every case Miri did not run is
-  listed with its reason. Then the mutant round: cargo mutants
+  listed with its reason. Then the generator leg: pytest over every module
+  that reruns a PySCF generator, none answered from the store of their
+  passes. Then the mutant round: cargo mutants
   over every link-free crate (devtools/mutants.py), each crate's kill
   matrix appended to `metrics` as mutants/YYYY-MM.jsonl. A surviving
   mutant is measured, not failed.

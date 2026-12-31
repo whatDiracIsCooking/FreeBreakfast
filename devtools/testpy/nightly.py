@@ -424,7 +424,8 @@ def night_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         " own test.py",
         f"preset={preset}  card={backend}",
         "every case, unskipped (no FREE_BREAKFAST_FAST_TESTS)",
-        "1. pytest: the whole suite, slow included, each case under its timeout"
+        "1. pytest: the whole suite, slow included, a generator rerun whose"
+        " inputs already passed answered from the store, each case under its timeout"
         f" and the phase under its {PYTEST_DEADLINE:g} s deadline; beside the"
         " cargo half, which starts with it, on cores apart from that half's,"
         " to a log of its own appended to the night's",
