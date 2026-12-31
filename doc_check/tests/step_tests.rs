@@ -127,6 +127,12 @@ const STAYS: &[(&str, &str)] = &[
         "its number is a doublet's NEVPT2 cubic chain's sum, from the config (#5256)",
     ),
     (
+        "caspt2_root_gradient_device",
+        "its subject is what `caspt2_response` hands the derivative pass at each kind of \
+         weights, ζ, Θ or the roots' solves and the mix: one chain run a kind, the dynamic \
+         one a slow case; the Lagrangian's numbers are fb-mrpt's",
+    ),
+    (
         "nevpt2_empty_core_gradient_device",
         "its subject is the NEVPT2 gradient chain from the config on a space with no core, \
          whose stage the chain lays (#6068), against a committed difference of the chain's \

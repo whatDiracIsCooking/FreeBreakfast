@@ -8,14 +8,14 @@ file a CASSCF (`cases`), over cc-pVDZ-JKFIT:
 - `h2co_skew_ccpvdz_sa3`: the skew H2CO, CAS(4,3), cc-pVDZ, three roots at
   equal weights: `xdw` (zeta = 50) and `rms`, each state's energy.
 - `h2co_skew_ccpvdz_sa3_dw`: that at `dynamic_weights_beta = 3`: `xms`,
-  `xdw` and `rms`.
+  `xdw`, `rms` and `ss`, each root's state-specific energy, unshifted.
 - `h2o_skew_cation_sto3g`: the skew water cation, a doublet, CAS(5,4),
   STO-3G, one root: `ss`, unshifted.
 - `h2o_skew_cation_sto3g_sa3`: its three lowest doublets at equal weights:
   `xms`.
 
 They are the points of `mrpt/gpu/tests/common/caspt2_point.rs` but the one
-root. **Every average's states are taken at `shift = 0.2`**, that file's
+root. **Every average's rotated states are taken at `shift = 0.2`**, that file's
 `SHIFT`: unshifted, the H2CO's third XMS state has an Si denominator near
 zero, refused as an intruder at equal weights.
 
@@ -189,7 +189,7 @@ def cases() -> list[Case]:
             atoms=h2co,
             basis="cc-pvdz",
             casscf=f"{sa3}dynamic_weights_beta = {BETA!r}\n",
-            methods=forms,
+            methods={**forms, "ss": ""},
         ),
         replace(
             cation_sa3,
