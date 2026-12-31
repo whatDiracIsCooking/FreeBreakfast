@@ -53,10 +53,10 @@
 //!   formed once and scaled per seed, and the host Λ's own sums and
 //!   symmetrization: a few roundings; 1e-10 is the split's bar.
 //!   `qd_adjoint_streamed_seeds` the same against two one-seed
-//!   `qd_adjoint_streamed` calls, under a tile cap at which
-//!   each seed's bar sub-slot, half a stage slot, holds one of B_cv's 2–3
-//!   rows and 5–8 of B_vc's 17, so the bars move and flush in 2–4 runs a
-//!   block, the one-seed calls' in thirds, their copies beside the gemms.
+//!   `qd_adjoint_streamed` calls, under a tile cap at which each seed's bar
+//!   sub-slot holds one of B_cv's 2–3 rows and 5–8 of B_vc's 17, so the bars
+//!   move and flush, the one-seed calls' copies beside the gemms; and, the
+//!   seeds' beside them, against `qd_adjoint`, all-electron.
 //!   Measured on the H100: 2.4e-16 of the largest element at worst.
 //! - **The step and the bar**: 3.90625e-6, `nevpt2_adjoint_device.rs`'s;
 //!   the bar, 1e-7 of the largest term, is the difference's truncation `h⁴
@@ -165,16 +165,29 @@ const SEEDS: f64 = 1e-10;
 
 /// Where two seeds' Λ is taken: whole on gpu0 (`qd_adjoint_seeds`), on
 /// the host (`qd_adjoint_rows_seeds`), or on the host with B_cv and B_vc
-/// streamed from B's host end (`qd_adjoint_streamed_seeds`).
+/// streamed from B's host end (`qd_adjoint_streamed_seeds`), its copies
+/// waited for where they are made or beside its gemms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
     Gpu0,
     Rows,
     Streamed,
+    Beside,
 }
 
 impl Target {
-    const ALL: [Self; 3] = [Self::Gpu0, Self::Rows, Self::Streamed];
+    const ALL: [Self; 4] = [Self::Gpu0, Self::Rows, Self::Streamed, Self::Beside];
+
+    /// The tile cap its two seeds stream under: [`streamed_cap`], or
+    /// beside, stage slots of two and a half rows, so that the source's
+    /// two in thirds and the bars' two in fifths each hold a row.
+    fn cap(self, f: &Functional) -> usize {
+        let c = &f.counts;
+        match self {
+            Self::Beside => (5 * c.core.max(c.virt)).div_ceil(2) * 2 * c.aux * size_of::<f64>(),
+            _ => streamed_cap(f),
+        }
+    }
 }
 
 /// The tile cap, bytes, the streamed seeds run under: the stage's slots
@@ -952,7 +965,7 @@ fn traceless() -> Vec<f64> {
 }
 
 /// `qd_adjoint_seeds`, `qd_adjoint_rows_seeds` or, under
-/// [`streamed_cap`], `qd_adjoint_streamed_seeds`, by `target`, over every
+/// [`Target::cap`], `qd_adjoint_streamed_seeds`, by `target`, over every
 /// root at `WEIGHTS` and the seeds `ws`, two: each seed's h̄, Λ, ȳ,
 /// weight bars and elements' totals.
 #[expect(
@@ -977,7 +990,7 @@ fn seeded(
     let (m, q, dim) = (f.n_mo(), f.counts.aux, s.dim());
     let (m2, bq, vl) = (m * m, m * m * q, ROOTS * dim);
     let (qa, qb) = match target {
-        Target::Streamed => streamed_lens(f, ROOTS),
+        Target::Streamed | Target::Beside => streamed_lens(f, ROOTS),
         _ => arrays_len(f, ROOTS),
     };
     let counts = f.counts;
@@ -1010,7 +1023,7 @@ fn seeded(
                     BATCH,
                     $sets,
                     $targets,
-                    $handoff,
+                    &mut *$handoff,
                     &mut vec![
                         0.0;
                         sc_effective_hamiltonian_adjoint_seeds_host(
@@ -1033,7 +1046,7 @@ fn seeded(
                     FLOOR,
                     $sets,
                     $targets,
-                    $handoff,
+                    &mut *$handoff,
                     ($host, &mut *host_info),
                     $scratch,
                     &mut *info,
@@ -1057,15 +1070,7 @@ fn seeded(
                 sets,
                 (&vectors, Parity::None),
                 |qd, bars, targets, handoff, host, scratch| {
-                    walked!(
-                        &qd.blocks(),
-                        qd,
-                        bars,
-                        targets,
-                        &mut *handoff,
-                        host,
-                        scratch
-                    )
+                    walked!(&qd.blocks(), qd, bars, targets, handoff, host, scratch)
                 },
                 buffers,
                 &mut outs,
@@ -1087,15 +1092,7 @@ fn seeded(
                 sets,
                 (&vectors, Parity::None),
                 |qd, bars, targets, handoff, host, scratch| {
-                    walked!(
-                        &qd.blocks(),
-                        qd,
-                        bars,
-                        targets,
-                        &mut *handoff,
-                        host,
-                        scratch
-                    )
+                    walked!(&qd.blocks(), qd, bars, targets, handoff, host, scratch)
                 },
                 buffers,
                 &mut outs,
@@ -1103,33 +1100,36 @@ fn seeded(
                 &mut out.scratch,
             )?
         }
-        Target::Streamed => {
+        Target::Streamed | Target::Beside => {
             let mut outs: Vec<_> = firsts
                 .into_iter()
                 .zip(hosts.iter_mut())
                 .map(|((h, y), l)| (h, l.as_mut_slice(), y))
                 .collect();
-            let slot = fb_mrpt::integrals::streamed_scratch(&counts, streamed_cap(f));
-            // Each seed's bar sub-slot, half a slot, holds fewer rows than
-            // B_cv or B_vc has, so the bars' runs move and flush.
-            let sub = slot / ws.len();
+            let slot = fb_mrpt::integrals::streamed_scratch(&counts, target.cap(f));
+            let streams = [ForkStream::new(0), ForkStream::new(0)];
+            let beside = (target == Target::Beside).then(|| streams.each_ref());
+            // Each seed's bar sub-slot, half a slot, or a fifth of the two
+            // slots with one spare, holds a row and fewer than B_cv or
+            // B_vc has, so the bars' runs move and flush.
+            let sub = 2 * slot / (2 * ws.len() + usize::from(beside.is_some()));
             let (nc, nv) = (counts.core, counts.virt);
             let (cv, vc) = (sub / (nv * q), sub / (nc * q));
             println!(
-                "{walk:?} frozen {}: a seed's bar sub-slot holds {cv} of B_cv's {nc} rows \
+                "{walk:?} frozen {} {target:?}: a seed's bar sub-slot holds {cv} of B_cv's {nc} rows \
                  ({} runs) and {vc} of B_vc's {nv} ({} runs)",
                 f.frozen,
                 nc.div_ceil(cv.max(1)),
                 nv.div_ceil(vc.max(1))
             );
-            if cv >= nc && vc >= nv {
+            if cv.min(vc) == 0 || (cv >= nc && vc >= nv) {
                 return Err(Error::config(
-                    "the streamed seeds' bar sub-slots hold B_cv and B_vc whole",
+                    "the streamed seeds' bar sub-slots hold no row, or B_cv and B_vc whole",
                 ));
             }
             let [end, bars_end] = &mut out.ends;
             let f = &Functional {
-                tile_bytes: streamed_cap(f),
+                tile_bytes: target.cap(f),
                 ..*f
             };
             qd_adjoint_streamed_seeds(
@@ -1140,12 +1140,16 @@ fn seeded(
                 sets,
                 (&vectors, Parity::None),
                 |qd, source, bars, targets, handoff, host, scratch| {
-                    walked!(source, qd, bars, targets, &mut *handoff, host, scratch)
+                    walked!(source, qd, bars, targets, handoff, host, scratch)
                 },
                 buffers,
                 &mut outs,
                 &mut out.staging,
-                (&mut part_mut(&mut out.stage, 0, 4 * slot), [end, bars_end]).into(),
+                WalkStage {
+                    slots: &mut part_mut(&mut out.stage, 0, 4 * slot),
+                    ends: [end, bars_end],
+                    beside,
+                },
                 &mut out.scratch,
             )?
         }
@@ -1396,31 +1400,23 @@ impl Step<Run> for Probe {
             let (qa, qb) = arrays_len(&f, ROOTS);
             arrays = arrays.max(qa).max(f.arrays_len());
             bars = bars.max(2 * qb).max(f.arrays_len());
-            // Streamed under the cap, one seed and two.
-            {
+            // Streamed under each cap, one seed and two.
+            for target in [Target::Streamed, Target::Beside] {
                 let f = Functional {
-                    tile_bytes: streamed_cap(&f),
+                    tile_bytes: target.cap(&f),
                     ..f
                 };
                 for seeds in [1, 2] {
-                    more(streamed_scratch(
-                        &f,
-                        ROOTS,
-                        seeds,
-                        (dim, Parity::None),
-                        sc_effective_hamiltonian_adjoint_seeds_scratch(c, BATCH, seeds)?,
-                    )?);
-                    more(streamed_scratch(
-                        &f,
-                        ROOTS,
-                        seeds,
-                        (dim, Parity::None),
-                        pc_effective_hamiltonian_adjoint_seeds_scratch(
-                            c, ROOTS, BATCH, s.lwork, seeds,
-                        )?,
-                    )?);
+                    let sc = sc_effective_hamiltonian_adjoint_seeds_scratch(c, BATCH, seeds)?;
+                    let pc = pc_effective_hamiltonian_adjoint_seeds_scratch(
+                        c, ROOTS, BATCH, s.lwork, seeds,
+                    )?;
+                    for walk in [sc, pc] {
+                        let with = (dim, Parity::None);
+                        more(streamed_scratch(&f, ROOTS, seeds, with, walk)?);
+                    }
                 }
-                slot = slot.max(fb_mrpt::integrals::streamed_scratch(c, streamed_cap(&f)));
+                slot = slot.max(fb_mrpt::integrals::streamed_scratch(c, f.tile_bytes));
             }
             let (sa, sb) = streamed_lens(&f, ROOTS);
             arrays = arrays.max(sa);
@@ -1599,7 +1595,8 @@ impl Step<Run> for Probe {
 
                 // Two seeds, W and a traceless W, against two one-seed
                 // calls, Λ on gpu0, on the host, and on the host streamed
-                // (against two streamed one-seed calls).
+                // (against two streamed one-seed calls, and beside its
+                // gemms against the resident ones).
                 if s.seeds {
                     let ws = [wm.clone(), traceless()];
                     let mut want = Vec::new();
@@ -1618,7 +1615,10 @@ impl Step<Run> for Probe {
                     for w in &ws {
                         streamed.push(streamed_one(held, s, &f, sets, walk, w, out)?);
                     }
-                    for target in Target::ALL {
+                    // Beside, the bars' two slots hold five rows, and a slot
+                    // is never past B_cv's: a core of three.
+                    let over = |t: &Target| *t != Target::Beside || f.counts.core > 2;
+                    for target in Target::ALL.into_iter().filter(over) {
                         let got = seeded(held, s, &f, sets, walk, &ws, target, out)?;
                         let want = match target {
                             Target::Streamed => streamed.clone(),
@@ -1995,8 +1995,8 @@ fn at_two_seeds_it_is_two_one_seed_calls() {
     let probe = plan.output(Probe);
     assert_eq!(
         probe.seeded.len(),
-        Target::ALL.len() * Walk::ALL.len() * FROZEN.len(),
-        "every walk, frozen core and Λ target"
+        Walk::ALL.len() * (3 * FROZEN.len() + 1),
+        "every walk, frozen core and Λ target, beside the gemms all-electron"
     );
     for one in &probe.seeded {
         let (walk, fr, rows) = (one.walk, one.frozen, one.target);
