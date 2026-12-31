@@ -70,6 +70,17 @@ ones. After, the block no longer moves with the draw; what is left of it
 at root 1 has not been traced. E2 still moves by 2.6e-12 to 5.1e-12 hartree over
 the draws, the kept span's conditioning.
 
+XMS's two W's whose block crossed 1e-8 before, over the same thirteen
+draws, refined:
+
+| Weights | W | The block, least to most |
+|---|---|---|
+| equal | coupling of 1 and 2 | 2.497e-11 to 2.505e-11 |
+| (0.5, 0.3, 0.2) | state 1 | 7.500e-11 to 7.567e-11 |
+
+With the gate on, h_12 is within 2.1e-10 hartree/bohr of the differences,
+and state 1's gradient within 1.3e-9.
+
 ## L's stationarity along a thin root's own vector
 
 |dL| over the source's norm along root 1's own seeded CI direction, by the

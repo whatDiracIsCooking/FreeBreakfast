@@ -14,10 +14,8 @@
 //! - **The gate**: the six blocks at most 1e-8, the Z-vector at
 //!   [`Pair::tolerance`](fb_mrpt::caspt2::nac::Pair::tolerance).
 //!
-//! **States 1 and 2 of the H₂CO are held by the gradient, the gate off.**
-//! Root 1 keeps a metric mode near 1e-7 of its class's largest, whose
-//! rounding moves the active block there from 2.9e-10 to 4.7e-8, across the
-//! gate's 1e-8 (`docs/measured/caspt2_gradient.md`).
+//! Root 1 of the H₂CO keeps a metric mode near 1e-7 of its class's largest,
+//! which the pair of states 1 and 2 reads; its gate's bar is the others'.
 
 use common::caspt2_point::{DOUBLET, EQUAL, Reference, run};
 use fb_basis::molecule::nuclear_repulsion_gradient;
@@ -142,16 +140,13 @@ fn the_ground_states_numerators_pass_the_gate_and_are_the_differences() {
     is_symmetric(&h[1], &h[2]);
 }
 
-/// The gate is off (the module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_thin_pairs_numerator_is_the_difference() {
+fn the_thin_pairs_numerator_passes_the_gate_and_is_the_difference() {
     if fast_tests() {
         return;
     }
     let at = &[Of::Coupling(1, 2)];
-    let mut ungated = gated(at);
-    ungated.gate = false;
-    let (h, vectors) = numerators(&EQUAL, at, ungated);
+    let (h, vectors) = numerators(&EQUAL, at, gated(at));
     is_the_difference(&h[0], 1, 2, &vectors);
 }
