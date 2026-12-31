@@ -46,6 +46,8 @@
 //!   one breaking coordinate has no pair for the Hessian to refuse, and the
 //!   step refuses, `Numerical`, naming it and not the A′ one, before its
 //!   solves (`docs/nevpt2_cubic.md`, "Where there is no cubic").
+//! - **The round trip** through the step's files is the ammonia's too,
+//!   along the A′ coordinate alone.
 //!
 //! The plan's budget holds at its peak: the ledger's own check, on every
 //! run.
@@ -60,6 +62,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+use fb_core::primitives::max_abs;
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Dag, Executor, Plan};
@@ -146,23 +149,12 @@ fn plane() -> Vec<Vec<f64>> {
     rows
 }
 
-/// The case's tables under `contraction`, `[hessian] coordinates` the rows
-/// where given,
-/// the step's table holding `files` (`write = true`, `load = true` or
-/// none).
-fn config(rows: Option<&[Vec<f64>]>, files: &str, contraction: &str) -> Config {
-    let coordinates = rows.map_or(String::new(), |rows| {
-        let each: Vec<String> = (rows.iter())
-            .map(|r| {
-                let values: Vec<String> = r.iter().map(|v| format!("{v:?}")).collect();
-                format!("[{}]", values.join(", "))
-            })
-            .collect();
-        format!("coordinates = [{}]\n", each.join(", "))
-    });
+/// The case's tables under `contraction`, `[hessian] coordinates` the
+/// `rows`.
+fn config(rows: &[Vec<f64>], contraction: &str) -> Config {
     let tables = format!(
         "[casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\n\
-         [nevpt2]\ncontraction = \"{contraction}\"\n[nevpt2_cubic_response]\n{files}[hessian]\n{coordinates}"
+         [nevpt2]\ncontraction = \"{contraction}\"\n[hessian]\ncoordinates = {rows:?}\n"
     );
     common::loaded(CASE, &tables)
 }
@@ -428,7 +420,7 @@ fn the_responses_and_the_parts_at_the_harness_point_are_its_arrays_sc_and_pc() {
             "sc" => plane(),
             _ => cartesians.clone(),
         };
-        let config = config(Some(&q), "", contraction);
+        let config = config(&q, contraction);
         let tau = config.options::<CasscfStep>().response_tolerance;
         let plan = ran(config).expect("the chain runs");
         let seconds = start.elapsed().as_secs_f64();
@@ -584,18 +576,13 @@ fn the_responses_are_its_arrays(
     );
 }
 
-/// The SC refusal (the module's doc).
+/// The Cs ammonia's SC chain along the rows `at` of its golden's
+/// symmetry-adapted coordinates, 0 its first A′ one and 8 an A″ one, with
+/// `tables` after its own.
 // FULL CHAIN: the ammonia's SCF and CASSCF in STO-3G take a fraction of a
-// second, and it has this one case here: a run directory's guard, about
+// second, and two cases here read it: a run directory's guard, about
 // 0.6 s, costs what it would save.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn sc_refuses_the_ammonias_a2_coordinate_and_names_it_alone() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let _card = common::hold_the_card();
+fn ammonia(at: &[usize], tables: &str) -> Config {
     let dir = common::data("nevpt2_hessian");
     let golden: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
@@ -610,19 +597,26 @@ fn sc_refuses_the_ammonias_a2_coordinate_and_names_it_alone() {
         (irreps[0].as_str(), irreps[8].as_str()),
         (Some("A'"), Some("A''"))
     );
-    let vectors = &golden["coordinates"]["vectors"];
-    let row = |i: usize| -> Vec<f64> {
-        (vectors[i].as_array().unwrap().iter())
-            .map(|v| v.as_f64().unwrap())
-            .collect()
-    };
+    let vectors: Vec<Vec<f64>> =
+        serde_json::from_value(golden["coordinates"]["vectors"].clone()).unwrap();
+    let rows: Vec<&Vec<f64>> = at.iter().map(|&i| &vectors[i]).collect();
     let text = std::fs::read_to_string(dir.join("nh3_cs_sto3g.toml")).unwrap();
-    let text = format!(
-        "{text}[hessian]\ncoordinates = [{:?}, {:?}]\n",
-        row(0),
-        row(8)
-    );
+    let text = format!("{text}[hessian]\ncoordinates = {rows:?}\n{tables}");
     let mut config = Config::parse(&text, &dir).unwrap();
+    config.resources.nan_fill = true;
+    config
+}
+
+/// The SC refusal (the module's doc).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn sc_refuses_the_ammonias_a2_coordinate_and_names_it_alone() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let _card = common::hold_the_card();
+    let mut config = ammonia(&[0, 8], "");
     config.output = Some(common::fresh_output("nevpt2_cubic_response_refusal"));
     let Err(message) = ran(config) else {
         panic!("SC refuses the A″ coordinate");
@@ -653,10 +647,12 @@ const FILES: [&str; 12] = [
     "nevpt2_cubic_response_multiplier_zc.npy",
 ];
 
-/// The round trip (`docs/step_files.md`, "The round-trip tests"): the
-/// first run writes the step's files, a second plan loads it from them
-/// beside the run directory's, and each loaded array and scalar is the
-/// writer's bitwise.
+/// The round trip (`docs/step_files.md`, "The round-trip tests") on the
+/// Cs ammonia under SC along its first A′ coordinate: the first run writes
+/// the step's files beside the SCF's and the CASSCF's, a second plan loads
+/// all three from them, and each loaded array and scalar is the writer's
+/// bitwise. Every array and part it writes holds an element past the
+/// solve's tolerance, so none is compared as zeros or round-off.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn b_the_responses_and_the_parts_round_trip_through_their_files() {
@@ -665,11 +661,13 @@ fn b_the_responses_and_the_parts_round_trip_through_their_files() {
         return;
     }
     let _card = common::hold_the_card();
-    let q = plane();
     let first = common::fresh_output("nevpt2_cubic_response_ran");
-    let mut writing = config(Some(&q), "write = true\n", "sc");
+    let mut writing = ammonia(&[0], "[nevpt2_cubic_response]\nwrite = true\n");
     writing.output = Some(first.clone());
+    let tau = writing.options::<CasscfStep>().response_tolerance;
+    let start = Instant::now();
     let plan = ran(writing).expect("the writing chain runs");
+    println!("the writing chain {:.1} s", start.elapsed().as_secs_f64());
     let held = |plan: &Plan<MainBus>| {
         let out = plan.output(Nevpt2CubicResponseStep);
         let (residuals, products) = out.residuals();
@@ -690,19 +688,34 @@ fn b_the_responses_and_the_parts_round_trip_through_their_files() {
         )
     };
     let written = held(&plan);
-    drop(plan);
-    let input = common::fresh_output("nevpt2_cubic_response_input");
-    std::fs::create_dir_all(&input).unwrap();
-    for entry in std::fs::read_dir(common::runs().join(CASE)).unwrap() {
-        let path = entry.unwrap().path();
-        std::fs::copy(&path, input.join(path.file_name().unwrap())).unwrap();
+    {
+        let out = plan.output(Nevpt2CubicResponseStep);
+        let largest: Vec<(&str, f64)> = [("b", out.b()), ("zc", out.zc()), ("z", out.z())]
+            .into_iter()
+            .chain(out.parts())
+            .map(|(name, v)| (name, max_abs(v)))
+            .collect();
+        println!(
+            "residuals and products {:?}, asymmetry {:.3e}",
+            out.residuals(),
+            out.asymmetry()
+        );
+        for (name, v) in &largest {
+            println!("{name}'s largest element {v:.3e}");
+        }
+        for (name, v) in largest {
+            assert!(v > tau, "{name} is zero to the solve's tolerance: {v:e}");
+        }
     }
+    drop(plan);
     for file in FILES {
         assert!(first.join(file).is_file(), "{file} written");
-        std::fs::copy(first.join(file), input.join(file)).unwrap();
     }
-    let mut loading = config(Some(&q), "load = true\n", "sc");
-    loading.input = Some(input);
+    let mut loading = ammonia(&[0], "[nevpt2_cubic_response]\nload = true\n");
+    loading.output = None;
+    loading.input = Some(first);
+    loading.options_mut::<ScfStep>().load = true;
+    loading.options_mut::<CasscfStep>().load = true;
     let plan = ran(loading).expect("the loading chain runs");
     assert!(held(&plan) == written, "the loaded step is the writer's");
 }

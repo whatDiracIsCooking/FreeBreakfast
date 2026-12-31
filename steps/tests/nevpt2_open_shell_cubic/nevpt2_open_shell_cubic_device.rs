@@ -17,7 +17,7 @@
 //!   aᵀ R(v) b along `doublet_total.json`'s directions of the contraction,
 //!   every pair it lists and its v, within twice the reference's error bar
 //!   plus S, under PC plus the record's ε / kept, as
-//!   `nevpt2_cubic_device.rs`' check (a) at the closed shell: SC's along
+//!   `common/nevpt2_cubic.rs`' `the_one_root_total` at the closed shell: SC's along
 //!   the cation's six in-plane coordinates (the harness's SC directions
 //!   and v in the plane), PC's over the nine Cartesians at `[hessian]
 //!   pc_floor`'s 1e-10, where the Schur lift does not fire on the spin-null
@@ -157,18 +157,32 @@ fn along_cube(t: &[f64], (a, b, c): (&[f64], &[f64], &[f64])) -> f64 {
     sum
 }
 
-/// The state and check (a) (the module's doc), SC's then PC's.
+/// The state and check (a) (the module's doc) under SC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_doublets_sc_and_pc_cubics_are_their_directional_totals() {
+fn the_doublets_sc_cubic_is_its_directional_total() {
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
     let _card = common::hold_the_card();
-    for contraction in ["sc", "pc"] {
-        check_a("doublet", contraction);
+    check_a("doublet", "sc");
+}
+
+/// The state and check (a) (the module's doc) under PC. Heavy
+/// (`docs/testing.md`, "Heavy cases"): a second whole chain at the
+/// doublet's point beside SC's, where every night `examples.rs`'
+/// `nevpt2_pc_cubic_example` holds a PC chain at the closed shell, and
+/// nothing in the equations reads the spin (`docs/nevpt2_cubic.md`,
+/// "Open shells").
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_doublets_pc_cubic_is_its_directional_total() {
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
+        return;
     }
+    let _card = common::hold_the_card();
+    check_a("doublet", "pc");
 }
 
 /// The QD state and its check (a) (the module's doc). Slow.

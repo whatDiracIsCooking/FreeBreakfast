@@ -24,3 +24,4 @@ mod common;
 
 mod nevpt2_cubic_device;
 mod nevpt2_dw_cubic_device;
+mod nevpt2_pc_cubic_device;
