@@ -197,16 +197,18 @@ impl<'a> Eigensolver<'a> {
         let problem = Problem {
             step,
             diagonal: diagonal.into(),
+            start: &start,
             tolerance,
             max_iterations,
             below: f64::NEG_INFINITY,
             want: values.len(),
+            keep: None,
         };
         let mut ends = self.take_ends(true);
         let mut turn = Turn::new(self.k, true);
         // The 1.0 and the start, as the symmetric solve's.
         self.upload_one(&*held.gpu(GPU0))?;
-        ends = self.start_block(held, &problem, start, &mut turn, ends, &mut op)?;
+        ends = self.start_block(held, &problem, &mut turn, ends, &mut op)?;
         loop {
             let gpu = &*held.gpu(GPU0);
             let Ends { scalars, z, info } = ends;
@@ -224,13 +226,11 @@ impl<'a> Eigensolver<'a> {
             }
             // 2'. The shifted preconditioner's corrections at the real
             // parts, in a turn of their own, as the symmetric solve's.
-            if let Preconditioner::Shifted(d, floor) = problem.diagonal {
-                ends.scalars = self.shifted_corrections(gpu, &mut turn, d, floor, ends.scalars)?;
-            }
+            ends.scalars = self.shifted_corrections(gpu, &problem, &mut turn, ends.scalars)?;
             // 3. The new block, as the symmetric solve's; YᵀY kept before
             // a residual turn reuses the read's host end.
             turn.read_ritz(&ends.scalars);
-            ends = self.next_block(gpu, tolerance, &mut turn, ends)?;
+            ends = self.next_block(gpu, &problem, &mut turn, ends)?;
             if turn.m + turn.kept > self.subspace {
                 self.collapse_to_ritz(gpu, tolerance, &mut turn, &*vectors, &mut ends.z)?;
             }
