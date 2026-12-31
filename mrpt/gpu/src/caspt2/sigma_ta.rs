@@ -93,6 +93,15 @@ pub enum TaPair {
     SijrSijrs,
 }
 
+/// Every pair f_ta couples.
+pub(super) const PAIRS: [TaPair; 5] = [
+    TaPair::SiSir,
+    TaPair::SrSrs,
+    TaPair::SijSijr,
+    TaPair::SirSrsi,
+    TaPair::SijrSijrs,
+];
+
 impl TaPair {
     /// The lower class and the upper, which holds one virtual more.
     ///
@@ -295,6 +304,12 @@ fn lower_paired(pair: TaPair, c: &Counts) -> Option<(Block, [usize; 4], f64, f64
     }
 }
 
+/// The doubles of a paired lower class's V z ([`partner_sum`]).
+pub(super) fn paired_len(pair: TaPair, c: &Counts) -> usize {
+    let [(t_lo, d_lo), _] = shapes(pair, c);
+    lower_paired(pair, c).map_or(0, |_| t_lo * d_lo)
+}
+
 /// The doubles of the δ terms' g (or h): Sr–Srs's `n_virt × n_act`.
 pub(super) fn delta_len(pair: TaPair, c: &Counts) -> usize {
     match pair {
@@ -365,13 +380,9 @@ pub fn sigma_ta_scratch(
             }))
             .chain(delta.into_iter().flatten()),
     )?;
-    let lowers = if lower_paired(pair, counts).is_some() {
-        3
-    } else {
-        2
-    };
     Ok(t_up * d_up
-        + lowers * t_lo * d_lo
+        + 2 * t_lo * d_lo
+        + paired_len(pair, counts)
         + delta_len(pair, counts)
         + most.div_ceil(size_of::<f64>()))
 }
@@ -438,15 +449,10 @@ pub fn sigma_ta(
     if t_lo * d_lo * t_up * d_up == 0 {
         return Ok(());
     }
-    let paired_len = if lower_paired(pair, &c).is_some() {
-        t_lo * d_lo
-    } else {
-        0
-    };
     let (x, mut rest) = split_at_mut(scratch, t_up * d_up);
     let (z, mut rest) = split_at_mut(&mut rest, t_lo * d_lo);
     let (w, mut rest) = split_at_mut(&mut rest, t_lo * d_lo);
-    let (v, mut rest) = split_at_mut(&mut rest, paired_len);
+    let (v, mut rest) = split_at_mut(&mut rest, paired_len(pair, &c));
     let (g, work) = split_at_mut(&mut rest, delta_len(pair, &c));
     let laid = Laid::of(pair, &inputs.space);
     let of = Coupling {
@@ -707,7 +713,7 @@ fn onto_upper(
 impl Raw<'_> {
     /// The lower class's covariant `w` of its raw amplitudes `z` over its
     /// whole per-tuple `metric`: `S z` a tuple, or a paired lower class's
-    /// `S (α z_t + β z_t′)` ([`lower_paired`]), the sum formed in `v`.
+    /// `S V z` ([`partner_sum`]), V z formed in `v`.
     #[track_caller]
     pub(super) fn covariant(
         &mut self,
@@ -715,36 +721,36 @@ impl Raw<'_> {
         laid: &Laid,
         metric: &impl DeviceSlice<f64>,
     ) -> Result<()> {
-        let (s, zb) = (&laid.s, &laid.zb);
-        let Some((tuples, partner, own, other)) = lower_paired(laid.pair, &laid.counts) else {
-            return contract(
-                gpu,
-                1.0,
-                "ab,ib->ia",
-                (metric, s),
-                (&self.z, zb),
-                0.0,
-                (&mut self.w, zb),
-                &mut self.work,
-            );
-        };
-        permute(gpu, own, (&self.z, &tuples), 0.0, (&mut self.v, &tuples))?;
-        permute(
-            gpu,
-            other,
-            (&self.z, &tuples.permuted(&partner)),
-            1.0,
-            (&mut self.v, &tuples),
-        )?;
+        let paired = partner_sum(gpu, laid, &self.z, &mut self.v)?;
+        let z = if paired { &self.v } else { &self.z };
         contract(
             gpu,
             1.0,
             "ab,ib->ia",
-            (metric, s),
-            (&self.v, zb),
+            (metric, &laid.s),
+            (z, &laid.zb),
             0.0,
-            (&mut self.w, zb),
+            (&mut self.w, &laid.zb),
             &mut self.work,
         )
     }
+}
+
+/// A paired lower class's `V z = α z_t + β z_t′` ([`lower_paired`]) of the
+/// raw `z` into `v`, and whether it has one: any other's is z itself, and
+/// nothing is written.
+#[track_caller]
+pub(super) fn partner_sum(
+    gpu: &GpuResources,
+    laid: &Laid,
+    z: &impl DeviceSlice<f64>,
+    v: &mut impl DeviceSliceMut<f64>,
+) -> Result<bool> {
+    let Some((tuples, partner, own, other)) = lower_paired(laid.pair, &laid.counts) else {
+        return Ok(false);
+    };
+    permute(gpu, own, (z, &tuples), 0.0, (v, &tuples))?;
+    let exchanged = tuples.permuted(&partner);
+    permute(gpu, other, (z, &exchanged), 1.0, (v, &tuples))?;
+    Ok(true)
 }
