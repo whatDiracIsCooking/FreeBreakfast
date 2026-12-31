@@ -29,7 +29,8 @@ within 8.4e-8 relative, against 1e-6.
 stand-ins of [`workstation.md`](workstation.md) (#7110), milestone 146's
 harness, `ledger.py`'s `--system`. Full L-RSB is only planned there.
 That milestone's levers, a verdict each, are in "The workstation round"
-below (#7125).
+below (#7125), and milestone 153's in "The second workstation round"
+(#7709).
 
 | File | What |
 |---|---|
@@ -1004,3 +1005,143 @@ any stand-in on the target's card. HIP ran #7110's, #7115's, #7111's,
 #7121's, #7112's, #7114's, #7117's and #7118's rows; the gfx1200 was down
 for #7161, #7123 and #7124, #7116's GH200 has no HIP, and the other
 pages ran CUDA alone.
+
+## The second workstation round (milestone 153, #7709)
+
+Milestone 153 asked whether the carried step can compute less: only what a
+dynamics scheme asks of it, over smaller spaces, or with fp32 in its class
+walks. This section reads the milestone's merged pages and names the
+ports. Nothing new was run for it, and every number is its page's.
+
+- **The cards.** "3080" is one RTX 3080 (10 GB, CUDA) and "gfx1200" one
+  RX 9060 XT (16 GB, HIP), both on the workstation. Each row's seconds are
+  its card's alone. None is compared with 120 s, and none stands in for an
+  H100's or a GH200's.
+- **The stand-ins** are the last round's: "decapentaene" is its
+  SA2-CAS(10,10), "PSB3" its SA3-CAS(6,6), and "the L-RSB geometry"
+  C24H36N+ at SA2-CAS(10,10), in cc-pVDZ over cc-pVDZ-JKFIT unless a row
+  says otherwise. Full L-RSB, SA2-CAS(12,12), appears as plans and as a
+  count of functions, never as a run.
+- **"Of the GH200's step, computed"** is a stand-in's measured ratio applied
+  to the stages of the 51.0 s step ("The measured state" above). No changed
+  step was run on a GH200.
+
+### A row an issue, second round
+
+| Issue | Page | Verdict | Counted or measured | Stand-in | Card | Port |
+|---|---|---|---|---|---|---|
+| #7697, a smaller orbital set | [`../step_basis/`](../step_basis/README.md) | Port, on the user's decision: cc-pVDZ without hydrogen's p shell<br>No port: 6-31G* | 422 functions against 530 on L-RSB. The L-RSB geometry's `cold` run takes 642 s against 1040, 38 % less, at the same solver counts. The gap moves by at most 8.9 meV, the coupling by at most 2 %, and a gradient component by up to 4.4e-3 hartree/bohr, mostly the C-H and N-H stretches. 6-31G* costs the same and moves the L-RSB geometry's gap by 30 meV. Of the GH200's step, computed: 27 % | PSB3, decapentaene, the L-RSB geometry; full L-RSB's plans | gfx1200; the 3080 made plans alone | #7731 |
+| #7698, what a dynamics mode asks for | [`../step_modes/`](../step_modes/README.md) | Port to the caller: one gradient and the coupling, or two gradients<br>Port to the caller, on the user's decision: one gradient alone, and a frozen core in it<br>Not settled here: a frozen core beside the coupling, which setup refuses | Off the step of the two CAS(10,10) systems: 28 to 30 % with one gradient and the coupling, 21 to 28 % with two gradients, 51 to 52 % with one gradient. A frozen core takes a further 17 to 19 % of what is left on the L-RSB geometry and 7 to 8 % on decapentaene. Of the GH200's step, computed: 18.6 to 19.8 %, 15.0 to 18.1 % and 33.5 to 35.4 % | PSB3, decapentaene, the L-RSB geometry | 3080 | #7729; #7730 for one gradient alone |
+| #7699, the states' overlap across a step | [`../step_state_overlap/`](../step_state_overlap/README.md) | Port, for a scheme that needs no coupling vector<br>No port: the antisymmetric part alone, or the average of two vectors, at an intersection<br>Not settled here: a hop's direction without a vector | The coupling is 1.28 s of PSB3's 6.47 s step, 20 %, and 7.53 s of decapentaene's 27.79 s, 27 %; an overlap is 0.01 and 0.10 s on the host. Of the GH200's step, computed: 10.6 %, the coupling's own rows alone | PSB3, decapentaene | 3080, the overlap on the host | #7728 |
+| #7700, the walks' gemms in fp32, on seeded blocks | [`../step_fp32_walks/`](../step_fp32_walks/README.md) | The gemms pass their bar of 1.3× on both cards, so #7701 ran them in the step | With the casts counted, the L-RSB geometry's gemms take 4.7 s against 141.1 on the 3080, 30×, and 10.4 against 141.5 on the gfx1200, 14×. The walks as a stage would be 1.96× faster (computed, 3080). Each bar is off by at most 8.3e-7 and 1.1e-6 of its norm | Seeded blocks at the shapes of decapentaene, the L-RSB geometry and full L-RSB | 3080; gfx1200 | |
+| #7701, the fp32 walks in the step | [`../step_fp32_walks/`](../step_fp32_walks/README.md), "The step" | No port as it stands<br>No port on a GH200 (computed)<br>Not settled here: a run of gradients alone<br>Port, unchanged by the page: the one fp64 gemm | 128.3 s, 15.5 %, off the L-RSB geometry's `cold` run of 827.3 s, 6.0 % off decapentaene's step and 3.5 % off PSB3's, each against the one fp64 gemm. Gradients within 2.8e-7 hartree/bohr. The L-RSB geometry's coupling is off by 2.9e-6 relative, against a bar of 1e-6. On a GH200 it would save under 4.6 % of the step (computed) | PSB3, decapentaene, the L-RSB geometry | 3080 | #7424 for the one gemm, open since the last round |
+| #7702, fewer virtuals: the highest canonical ones left out | [`../step_virtuals/`](../step_virtuals/README.md) | No port | Leaving out 5 % moves the gap by +19.5, +1.1 and −2.2 meV on PSB3, decapentaene and the L-RSB geometry, against a bar of 1 meV, and saves 11 % of the walks forward on the last | PSB3, decapentaene, the L-RSB geometry; the energy alone | gfx1200 | |
+| #7703, fewer virtuals: the least occupied natural ones left out | [`../step_virtuals/`](../step_virtuals/README.md) | No port<br>Not settled here: a cut under 5 %, and a density that sees the classes with one virtual index | Leaving out 5 % moves the gap by +6.0, +0.8 and +2.6 meV, for the same 11 %. Of the GH200's step, computed: 2.1 %, less the response a gradient would need | The same | gfx1200 | |
+| #7704, the NEVPT2 correction every k steps | [`mts.md`](../step_trajectory/mts.md) | Port at k = 2, as an option on the user's decision, for one state above a gap of 0.076 hartree; k = 3 is its upper end<br>No port: k = 4, surface hopping<br>Not settled here: L-RSB, whose geometry's gaps are under that line | A step's mean falls from 31.8 s to 26.0, 18 %, at k = 2 and to 21.4, 33 %, at k = 3. The energy swings by 74 µhartree rms at k = 2 against plain Verlet's 78, and by 113 against 84 at k = 3. The J/K passes rise at k = 2, from 216 a step to 273. Of the GH200's step, computed: 27 % and 40 %, above the gap only | Decapentaene, 40 to 42 steps of 0.5 fs; PSB3's single points | 3080 | #7732 |
+| #7705, natural auxiliary functions, counted | [`../step_naf/`](../step_naf/README.md) | Under the bar of 70 %, so #7706 ran the energy<br>No port: over every orbital pair; one projection a class | At a threshold of 1e-3, over the pairs the classes read, the L-RSB geometry keeps 1336 of JKFIT's 2578 functions, 51.8 %; full L-RSB 1341. Over every pair it keeps 86.2 % | PSB3, decapentaene, the L-RSB geometry, full L-RSB | none, on the host | |
+| #7706, the NEVPT2 energy over them | [`energy.md`](../step_naf/energy.md) | Port for the energy, at 1e-3 over JKFIT, off by default<br>No port: on top of acCD at 1e-4<br>Not settled here: the carried step, whose gradients need the projection's response | At 1e-3 the gap moves by at most 0.063 meV and a state by at most 0.065 mhartree, against bars of 1 and 0.1. The L-RSB geometry's walks forward and the projection take 65 % of the walks before. Of the GH200's step, computed: at most about 7 % once a gradient exists | PSB3, decapentaene, the L-RSB geometry; the energy alone | gfx1200 | #7733 |
+| #7707, the Z-vector solves with the last step's Ritz vectors | [`recycled.md`](../zvector_solves/recycled.md) | No port | With images one step old, 1 to 4 of a step's 40 to 42 products fewer at four trajectory points, and 11 to 25 more on PSB3's long step, which takes 81. Making the images again costs decapentaene what it saves or more. The carried start has already taken most of it | Decapentaene, PSB3 | 3080 | |
+| #7708, the CASSCF stopped early | [`early.md`](../step_trajectory/early.md) | No port, and no trajectory at a stop<br>Not settled here: `conv_tol` 1e-7 with `conv_tol_grad` 1e-5 on another molecule | One macro iteration early is off by at most 1.5e-7 hartree/bohr, but the looser tolerances of [`tolerances.md`](../step_trajectory/tolerances.md) already end there. Two early is off by up to 2.1e-6 on decapentaene and 4.0e-5 on PSB3, against 1e-6 | Decapentaene, PSB3, four points each | gfx1200 | |
+
+**The rows:**
+
+- **Three acceptance lines were missed,** and the pages say so.
+  - #7701's L-RSB coupling, 2.9e-6 against 1e-6. It is why there is no port.
+  - #7701's bar of 1e-12 for the patched step with its switch off, on PSB3:
+    7.8e-12 on the gradients. Two unpatched runs there already differ by
+    2.2e-12. The patched walks give the crate's bars bit for bit.
+  - #7699's symmetric part, which should fall by 4 when PSB3's step is
+    halved. The first point lies on an intersection of the QD states, which
+    turn by about 19 degrees however short the step.
+- **#7707's accuracy bar has two readings.** It passes as
+  [`../step_tolerances/`](../step_tolerances/README.md) defines it. Read with
+  each column's own right-hand side it is exceeded by up to 2.1 times, and
+  a space of no vectors exceeds it too.
+- **#7698 corrects its issue's text.** The recommended spawning mode, `Crude`,
+  needs the coupling at every trajectory basis function. Its step is one
+  gradient and the coupling. Only mode `Overlap` can use one gradient alone,
+  or a frozen core.
+- **#7698's shares may be too high for the target card.** A GH200 measured
+  two gradients at 9.6 % under the joint step on the L-RSB geometry, where
+  the shares above give 15.0 to 18.1 % for full L-RSB.
+- **#7698's frozen core has one check missing.** On the L-RSB geometry its one
+  run is the `cold` itself, so no carried gradient was compared with it there.
+  On PSB3 and decapentaene that check passes.
+
+### Which savings add up
+
+**None of these may be added unless a page ran the levers together.** The
+smaller basis, the mode, the frozen core, the auxiliary functions, the virtual
+cuts and fp32 all shrink the same class walks. Each saving below is against
+the unchanged step or energy, unless its row names another base.
+
+| Lever | The L-RSB geometry's class walks | Card | Of the GH200's step, computed |
+|---|---|---|---:|
+| No p on hydrogen | Backwards, 365 → 215 s | gfx1200 | 27 % |
+| One gradient and the coupling | Backwards, 340.6 → 194.0 s | 3080 | 18.6 to 19.8 % |
+| One gradient | Backwards, 340.6 → 126.0 s | 3080 | 33.5 to 35.4 % |
+| One gradient with a frozen core | Backwards, 340.6 → 76.5 s | 3080 | 36.4 to 37.3 % |
+| Natural auxiliary functions at 1e-3 | Forward, 69.4 → 42.7 s, and 2.1 s for the projection; backwards not run | gfx1200 | 7.1 %, no gradient yet |
+| 5 % of the virtuals left out (no port) | Forward, 69.6 → 62.2 s; backwards not run | gfx1200 | 2.1 %, no gradient yet |
+| fp32 (no port) | Backwards, 274.7 → 146.4 s, from the one fp64 gemm | 3080 | under 4.6 % |
+
+Three pairs were run together:
+
+- **One gradient and a frozen core stack:** 438.0 s falls to 364.6 on the
+  L-RSB geometry. The table's fourth row is the pair.
+- **fp32 stacks on the one fp64 gemm** (#7424) on decapentaene: the walks
+  backwards go from 7.17 s to 5.74 and then to 4.14.
+- **The auxiliary functions do not stack on acCD at 1e-4** (#7430). From
+  either set the walks forward end at 43 s and about 1340 functions.
+
+Multiple time-stepping (#7732) was run with none of these. The coupling that
+#7728 makes unnecessary is part of what #7730's step leaves out, so those two
+savings overlap and are not added either.
+
+### The ports of the second round, in order
+
+First the three that wait on no decision, then the three that do. #7728 leads
+because #7729 and #7730 need it. #7733 can start today, and is third because
+it saves nothing of the carried step yet. Of the last three, #7731 needs the
+decision and no other port, and #7732 is not offered for L-RSB.
+
+| # | Port | Saves | Read on | Needs before it is believed | After |
+|---|---|---|---|---|---|
+| 1 | #7728, H_eff's eigenvectors written without `[nac]`, and the QD states' overlap | The coupling: 20 % of PSB3's step, 27 % of decapentaene's | PSB3, decapentaene; 3080 | A scheme that asks for no vector anywhere. The overlap timed at CAS(12,12) | #6760, #6761 |
+| 2 | #7729, a dynamics backend that asks for no more than its mode needs | 28 to 30 % of the step with one gradient and the coupling, 21 to 28 % with two gradients | Decapentaene, the L-RSB geometry; 3080 | One evaluation of each kind on the target card | #6764, #7728 |
+| 3 | #7733, natural auxiliary functions for the NEVPT2 energy | 35 % of the walks forward, the projection counted; nothing of the carried step yet | The L-RSB geometry, gfx1200 | One energy at CAS(12,12): a state's error is 0.065 of the 0.1 mhartree allowed, and grows with the molecule | — |
+| 4 | #7731, no p shell on hydrogen | 38 % of the `cold` run | The L-RSB geometry, gfx1200 | The user's decision. The C-H bond lengths, and what the unmatched auxiliary set costs. One `cold` run over each set on the target card | the decision |
+| 5 | #7730, mode `Overlap`'s step, one gradient without a coupling | 51 to 52 % of the step, more with a frozen core | Decapentaene, the L-RSB geometry; 3080 | The user's decision: on a model of pyrazine the mode's populations are about four times further from the grid's than `Crude`'s are | the decision, #7728, #7729 |
+| 6 | #7732, the NEVPT2 correction every second step | 18 % of a step's mean | Decapentaene, 3080 | The user's decision. For L-RSB, a trajectory of its own: its gaps are under the 0.076 hartree tested | the decision, #7427 |
+
+- **#7424 stays where the last round put it.** #7701 ran its one fp64 gemm
+  again, and it took 1.43 s off decapentaene's walks and 0.48 s off PSB3's.
+- **#7427 gains a second reader.** #7704 found that without its turn of the
+  active orbitals the starts of the two kinds of step feed back on each other.
+  Its prototype, `predictors.patch`, no longer applies to e30e0c360 (#7708),
+  so that port starts from its page.
+- **#7731 and #7430 both change a basis,** and were not run together.
+
+### What stayed unsettled in the second round
+
+Each with the run that would settle it.
+
+| From | Open | The run |
+|---|---|---|
+| #7697 | Vibrations, barriers, where an intersection lies, CAS(12,12), and the cost of the unmatched auxiliary set | #7731's own checks for the bond lengths and the auxiliary set; the others have no run named |
+| #7698 | A frozen core beside the coupling | None today: a frozen-core QD coupling would have to be written first |
+| #7698 | The coupling alone, for a spawn's direction, and two couplings at three states | One run of each on decapentaene and PSB3; one plan does not give two couplings today |
+| #7699 | A hop's momentum direction without a vector | None named: the overlap is a number along the step |
+| #7699 | A scheme that reads the whole overlap at an intersection | A propagation across PSB3's intersection by the whole matrix |
+| #7701 | fp32 walks where no coupling is asked: every gradient held 1e-6 | One L-RSB geometry run without `[nac]`, with the one gemm and with fp32 |
+| #7701 | fp32 on a GH200: under 1.3× on the gemms, computed from a nominal fp32 rate | `Sgemm` timed there at the walks' shapes |
+| #7702, #7703 | A cut under 5 % of the virtuals, worth under 11 % of the walks | The energy with 1 to 20 virtuals left out |
+| #7703 | Natural virtuals from a density that sees the classes with one virtual index | The same runs over such a density |
+| #7704 | Multiple time-stepping on L-RSB | The correction along five or more carried steps of the L-RSB geometry, then a trajectory at k = 2 |
+| #7706 | Natural auxiliary functions in the carried step | Once the response is written: a gradient on decapentaene against finite differences, then a `cold` run of the L-RSB geometry |
+| #7708 | `conv_tol` 1e-7 with `conv_tol_grad` 1e-5 on another molecule. On PSB3 the gradients hold, at 1.5e-7, but the coupling is off by up to 7.2e-6 of its largest component | One L-RSB step against its `cold` run |
+
+Not run in this milestone: full L-RSB as a step or an energy, any stand-in
+on a GH200 or an H100, and any trajectory but decapentaene's. HIP did not run
+the rows of #7698, #7699, #7701, #7704 and #7707. CUDA did not run those of
+#7702, #7703, #7706 and #7708, and made plans alone for #7697.
