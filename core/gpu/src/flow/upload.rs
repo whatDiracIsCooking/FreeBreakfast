@@ -78,9 +78,11 @@ fn by_stream<'s, 'd>(
 /// in turn, on the step's stream there, under one `Pending` ([`upload_each`]),
 /// so one staging serves every GPU.
 ///
-/// The `Pending` is dropped: the staged bytes are a
-/// tenant of the step's lease, carved until the lease drops after the
-/// wrapper's step-end sync, so its leak costs nothing. On a host-backed
+/// The `Pending` is dropped: the staged bytes are scratch of the step's
+/// lease, carved until the body returns, and no other step's until the
+/// wrapper's step-end sync, so its leak costs nothing; the step's own
+/// `write` waits for the copy before the host writes there
+/// ([`PinnedScratch`]). On a host-backed
 /// plan, with no device behind the GPUs, the bytes go straight into each
 /// buffer's host memory.
 ///
