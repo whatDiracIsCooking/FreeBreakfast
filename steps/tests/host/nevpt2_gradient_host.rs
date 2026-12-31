@@ -263,6 +263,17 @@ fn each_refusal_names_its_key() {
             format!("{CASSCF}[nevpt2]\n[gradient]\nroot = 1\n"),
             ["[gradient] root", "root"],
         ),
+        (
+            format!("{CASSCF}[nevpt2]\n[gradient]\n[nevpt2_response]\nload = true\n"),
+            ["[nevpt2_response] load", "[casscf] load"],
+        ),
+        (
+            format!(
+                "{sa2}[nevpt2]\nquasi_degenerate = true\n[nac]\nstates = [0, 1]\n\
+                 [nevpt2_response]\nload = true\n"
+            ),
+            ["[nevpt2_response] load", "[casscf] load"],
+        ),
     ] {
         let error = refused(&tables, dry(&tables));
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");

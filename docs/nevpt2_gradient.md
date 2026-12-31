@@ -973,7 +973,9 @@ last QD state, without `quasi_degenerate`, beside `[hessian]` or at
 dynamic weights; `[nac]` with `frozen_core`; `[nac] states`
 missing, equal or past the last QD state; `[nac] pieces` under `[casscf]`
 alone (and `[nac]` beside `[gradient]` there, which beside `[nevpt2]
-quasi_degenerate` plans both, "Steps");
+quasi_degenerate` plans both, "Steps"); `[nevpt2_response] load` beside a
+`[casscf]` that does not load, the multipliers being in the CI phases and
+orbitals of the CASSCF they were solved at;
 and the energy's own refusals, fewer than two roots with
 `quasi_degenerate` among them ([`nevpt2.md`](nevpt2.md), "Config"). `gradient.json` gains
 `contraction`, `e_casscf`, `e_corr`, `max_zc`, `min_inactive_gap`, the
