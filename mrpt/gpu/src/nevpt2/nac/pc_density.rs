@@ -31,7 +31,7 @@ use crate::intermediates::{einsum, einsum_scratch};
 
 /// A PC class's basis size `d`, its S₁'s columns and its tuples, from
 /// `pc`'s tables.
-pub(super) fn pc_shape(class: Class, c: &Counts) -> (usize, usize, usize) {
+pub(crate) fn pc_shape(class: Class, c: &Counts) -> (usize, usize, usize) {
     let (d, extent) = class::sizes(class, c);
     let (rows, cols) = block(class, c);
     let tuples = if class == Class::Sir {
@@ -102,7 +102,7 @@ pub fn pc_scratch(counts: &Counts) -> Result<(usize, usize)> {
 
 /// The scratch a PC class's S₁ over ρ takes: S₁, `d × n1`, and its
 /// einsum's.
-fn s1_len(class: Class, c: &Counts) -> Result<usize> {
+pub(crate) fn s1_len(class: Class, c: &Counts) -> Result<usize> {
     let (d, n1, _) = pc_shape(class, c);
     let four = [c.act; 4];
     let work = if class == Class::Sir {
@@ -410,7 +410,7 @@ where
 /// row-major, as pc's regrouping builds it over a state's RDMs (the
 /// module's table). Enqueue-only.
 #[track_caller]
-pub(super) fn s1_of(
+pub(crate) fn s1_of(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,

@@ -34,6 +34,7 @@ mod caspt2_hexs_device;
 mod caspt2_ipea_device;
 mod caspt2_multipliers_device;
 mod caspt2_multistate_device;
+mod caspt2_nac_device;
 mod caspt2_open_shell_device;
 mod caspt2_outside_device;
 mod caspt2_point_device;

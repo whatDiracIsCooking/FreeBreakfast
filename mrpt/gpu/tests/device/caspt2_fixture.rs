@@ -77,6 +77,9 @@ pub(crate) const HEXS_CASES: [&str; 4] = [
 /// The core-excited goldens' manifest, under `tests/data/caspt2/`.
 pub(crate) const HEXS_MANIFEST: &str = "hexs/hexs.json";
 
+/// The PT2 transition density's goldens, under `tests/data/`.
+pub(crate) const DENSITY: &str = "caspt2_nac/pt2_transition_density/";
+
 /// The oracle's manifest.
 pub(crate) fn manifest() -> serde_json::Value {
     manifest_of("caspt2_cases.json")
@@ -226,7 +229,7 @@ impl Case {
         let dir = format!("caspt2/hexs/{name}");
         let e0 = c["e0"].as_f64();
         Self::of(
-            (name, "hexs/"),
+            (name, "caspt2/hexs/"),
             &c,
             npy(&dir, "fock"),
             npy(&dir, "ci"),
@@ -260,7 +263,14 @@ impl Case {
         let inputs = format!("caspt2/{under}{}", c["inputs_of"].as_str().unwrap_or(name));
         let fock = npy(&format!("caspt2/{under}{name}"), "fock");
         let e0 = c["e0"].as_f64().expect("e0");
-        Self::of((name, under), c, fock, npy(&inputs, "ci"), Some(e0), None)
+        Self::of(
+            (name, &format!("caspt2/{under}")),
+            c,
+            fock,
+            npy(&inputs, "ci"),
+            Some(e0),
+            None,
+        )
     }
 
     /// A multistate case's rotated state, `ci` its vector in the npy's
@@ -277,7 +287,7 @@ impl Case {
         // fock_xms is (root, p, q) in Fortran order, the one average's.
         let all = npy(&format!("caspt2/{name}"), "fock_xms");
         let fock = (0..m * m).map(|pq| all[roots * pq]).collect();
-        Self::of((name, ""), c, fock, ci, None, None)
+        Self::of((name, "caspt2/"), c, fock, ci, None, None)
     }
 
     /// A multistate case's rotated state in its own frame (XDW's, RMS's):
@@ -292,11 +302,23 @@ impl Case {
         fock: Vec<f64>,
         turn: &[f64],
     ) -> Self {
-        Self::of((name, ""), c, fock, ci, None, Some(turn))
+        Self::of((name, "caspt2/"), c, fock, ci, None, Some(turn))
     }
 
-    /// A case `name` of record `c`, its arrays under `caspt2/` and
-    /// `under`, over the Fock `fock` (`n_mo²`, canonical
+    /// The transition density's case `name` ([`DENSITY`]) of record `c`, a
+    /// rotated state's vector `ci` in the npy's order over the Fock
+    /// `fock`, its E0 ⟨Ĩ|F̂|Ĩ⟩.
+    pub(crate) fn density(
+        name: &'static str,
+        c: &serde_json::Value,
+        ci: Vec<f64>,
+        fock: Vec<f64>,
+    ) -> Self {
+        Self::of((name, DENSITY), c, fock, ci, None, None)
+    }
+
+    /// A case `name` of record `c`, its arrays under `under`
+    /// of `tests/data/`, over the Fock `fock` (`n_mo²`, canonical
     /// blocks) and the CI vector `ci_npy` in the npy's order, its E0 `e0`
     /// or, with none, Σ f D of its own dm1, h and B over the orbitals
     /// `turn` makes of the case's ([`Case::framed`]) or the case's own.
@@ -327,7 +349,7 @@ impl Case {
             frozen,
         };
         let m = space.n_mo();
-        let inputs = format!("caspt2/{under}{}", c["inputs_of"].as_str().unwrap_or(name));
+        let inputs = format!("{under}{}", c["inputs_of"].as_str().unwrap_or(name));
         let electrons: Vec<usize> = (c["nelecas"].as_array().expect("nelecas").iter())
             .map(|x| x.as_u64().expect("a count") as usize)
             .collect();
@@ -380,7 +402,7 @@ impl Case {
         let e0 = e0.unwrap_or_else(|| canonical.e0(&rdms[0]));
         Self {
             name,
-            dir: format!("caspt2/{under}{name}"),
+            dir: format!("{under}{name}"),
             ras,
             refilling: Refilling::default(),
             space,

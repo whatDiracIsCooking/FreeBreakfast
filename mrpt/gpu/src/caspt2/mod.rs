@@ -111,6 +111,7 @@ pub mod classes;
 pub mod classes_adjoint;
 pub mod ipea;
 pub mod multistate;
+pub mod nac;
 mod shift;
 pub mod sigma_ia;
 pub mod sigma_ia_adjoint;
