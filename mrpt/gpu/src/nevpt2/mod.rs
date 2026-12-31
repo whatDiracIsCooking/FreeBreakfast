@@ -21,9 +21,9 @@
 //! - **The QD functional E\[W\]** ([`qd_adjoint`]): every pair's inputs
 //!   over a state average's roots, ε the state-averaged Fock's diagonal,
 //!   and E\[W\]'s adjoint around either QD walk backwards, for the gradient.
-//! - **SC-QD-NEVPT2's couplings** ([`qd`]): ⟨I|V|Ψ_J⁽¹⁾⟩ of every
-//!   class over n states' pair inputs, the diagonal SC's own classes and
-//!   each transition entry's norms walked as SC's.
+//! - **SC-QD-NEVPT2's couplings** ([`qd`]): ⟨I|V|Ψ_J⁽¹⁾⟩ of every class
+//!   over n states' pair inputs, the diagonal SC's own classes and each
+//!   transition entry's norms walked as SC's; two points' states' overlap.
 //! - **Partially contracted NEVPT2** ([`pc`]): a class's metric and Dyall
 //!   block solved once into the eigenbasis of the one over the other's
 //!   kept range, then walked over its slabs as SC's, each tuple finished

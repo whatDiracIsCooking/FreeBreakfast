@@ -349,3 +349,14 @@ relative in the coupling.
 `cold` takes 17 products for each of the three. The three Z-vectors end at
 unreduced residuals of 5.74e-6, 4.53e-6 and 8.53e-7, the first two under
 1e-5 and the coupling's under its gap-scaled 1.65e-6.
+
+## The states' overlap across a step at CAS(12,12)
+
+`qd::state_overlaps` over `followed_overlaps` on seeded vectors, two roots
+of 853776 determinants (924 strings a spin), gly5 in cc-pVDZ (379 AOs, 74
+core orbitals), the release build on one RTX 3080 under the card's lock,
+one run, 2026-12-31, at #7760's change: **0.123 s an overlap**, and
+0.029 s for both points' S^½ C (0.065 s at the process's first call). On
+decapentaene SA2-CAS(10,10) the overlap is 0.009 s and both points'
+S^½ C 0.016 s; `experimental/step_state_overlap/`'s host evaluation of
+the two is 0.10 s.
