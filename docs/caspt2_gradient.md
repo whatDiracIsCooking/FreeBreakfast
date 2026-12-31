@@ -580,7 +580,7 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 | U's adjoint; ω's | the difference | 1e-7; 1e-8 relative | not polynomial |
 | The gate's six blocks | zero | 1e-8 | the solves' residuals |
 | max \|τ\| at equal weights | zero | `conv_tol_grad` of the largest \|ȳ\| element | the CASSCF's convergence |
-| A Lagrangian's stationarity | a generated reference along seeded directions | 1e-7 of the source | the difference's |
+| A Lagrangian's stationarity | a generated reference along seeded directions | 1e-7 of the source; along a direction that moves c_r, d ε / σ_k of it if larger | the difference's; ȳ_r's conditioning, below |
 | The gradient, every component | the difference of this tree's energy | max(1e-6 hartree/bohr, twice the reference's error bar) | energies converged to 1e-10 over 2.5e-3 bohr, and the solves |
 | Its sum over atoms | zero | 1e-8 | translation |
 | h_PQ and d^XMS | the difference of H_eff and U | max(1e-6, twice the error bar), up to the states' signs | as the gradient |
@@ -588,9 +588,14 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 | The fold | the pieces' sum | 1e-8 | the solves' tolerances |
 | d_PQ + d_QP | zero | 1e-10 of its norm | one algorithm |
 
-A mode kept near 1e-8 of its metric's largest eigenvalue moves the gate's
-active block past 1e-8 by rounding, whatever the solves' tolerances
-([`measured/caspt2_gradient.md`](measured/caspt2_gradient.md)).
+A mode kept at σ_k near 1e-8 of its metric's largest eigenvalue does not
+move the gate past its bar: the forms read Srs and Sij through both U and
+U_±, which agree to rounding and not to ε / σ_k because K_± is refined
+([`caspt2.md`](caspt2.md), "The classes";
+[`measured/caspt2_gradient.md`](measured/caspt2_gradient.md)). What is left
+is the kept span's conditioning, as PC's ([`nevpt2_gradient.md`](nevpt2_gradient.md),
+"The bars"): the d × d eigensolve gives 1 / σ_k, and so ȳ_r, to d ε / σ_k
+relatively, which no tolerance tightens.
 
 ## Out of scope
 

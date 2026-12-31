@@ -788,6 +788,11 @@ where
 /// Each solved ± block's `K = Uᵀ S U_±`, `m × m_±` column-major, U_± and
 /// λ_± into `out`: `u` PC's U, `d × m`, and `s_host` S, symmetrized
 /// here.
+///
+/// A second pass adds `Uᵀ S (U_± − U K)`. S's rounding is ε σ_max / σ_k of
+/// a mode kept at σ_k, so the first pass alone leaves U K that far off
+/// U_±, and the forms read one function through either; the second leaves
+/// the square of it.
 #[expect(
     clippy::disallowed_macros,
     reason = "the class's ± T, returned whole as ClassEnergy's U is; sized once"
@@ -805,16 +810,18 @@ fn overlaps(
         .collect();
     for (b, one) in solved.into_iter().enumerate() {
         let Some(one) = one else { continue };
-        let mb = one.lambda.len();
-        // K = Uᵀ S U_±, m × m_± column-major.
-        let mut k = vec![0.0; m * mb];
-        for l in 0..mb {
-            let ul = &one.u[l * d..(l + 1) * d];
-            let su: Vec<f64> = (0..d)
-                .map(|p| (0..d).map(|q| s_sym[p * d + q] * ul[q]).sum())
-                .collect();
-            for (row, to) in k[l * m..(l + 1) * m].iter_mut().enumerate() {
-                *to = (0..d).map(|p| u[p + d * row] * su[p]).sum();
+        let mut k = vec![0.0; m * one.lambda.len()];
+        for (ul, k) in one.u.chunks(d).zip(k.chunks_mut(m)) {
+            for _ in 0..2 {
+                let rest: Vec<f64> = (0..d)
+                    .map(|p| ul[p] - (0..m).map(|j| u[p + d * j] * k[j]).sum::<f64>())
+                    .collect();
+                let s_rest: Vec<f64> = (0..d)
+                    .map(|p| (0..d).map(|q| s_sym[p * d + q] * rest[q]).sum())
+                    .collect();
+                for (row, to) in k.iter_mut().enumerate() {
+                    *to += (0..d).map(|p| u[p + d * row] * s_rest[p]).sum::<f64>();
+                }
             }
         }
         out.t[b] = k;
@@ -850,5 +857,80 @@ fn amplitudes(rhs: &[f64], of: &EnergyInputs<'_>, out: &mut Paired) {
             }
         }
         out.g[b] = g;
+    }
+}
+
+#[cfg(test)]
+#[expect(
+    clippy::disallowed_macros,
+    reason = "a test's own 4 × 4 matrices, on the host"
+)]
+mod tests {
+    use fb_core::dense::{jacobi, matmul};
+    use fb_core::testing::max_abs_diff;
+
+    use super::{Class, Paired, Solved, overlaps};
+
+    /// U K_± is U_± over a metric that keeps a mode at σ = 1e-8 of its
+    /// largest: within 3 (d + 1) √d ε max|U|, the rounding of three sums
+    /// of d terms, the residual's, K's and the product's, over a unit
+    /// column of K. One pass alone is some 1e-6 off.
+    #[test]
+    fn a_blocks_functions_are_pcs_through_its_overlap_at_a_thin_mode() {
+        let d = 4;
+        let turn = |angle: f64| {
+            let (s, c) = angle.sin_cos();
+            let near = [
+                c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, c, s, 0.0, 0.0, -s, c,
+            ];
+            let far = [
+                c, 0.0, s, 0.0, 0.0, c, 0.0, s, -s, 0.0, c, 0.0, 0.0, -s, 0.0, c,
+            ];
+            matmul(&near, &far, d, d, d)
+        };
+        let v = turn(0.7);
+        let sigma = [1.0, 0.4, 0.1, 1e-8];
+        let metric: Vec<f64> = (0..d * d)
+            .map(|k| {
+                (0..d)
+                    .map(|j| v[k % d + d * j] * sigma[j] * v[k / d + d * j])
+                    .sum()
+            })
+            .collect();
+        let (mut values, mut vectors) = (metric.clone(), vec![0.0; d * d]);
+        jacobi(&mut values, &mut vectors, d);
+        let u: Vec<f64> = (0..d * d)
+            .map(|k| vectors[k] / values[k / d * (d + 1)].sqrt())
+            .collect();
+        let own = matmul(&u, &turn(0.4), d, d, d);
+        let block = |u: &[f64]| {
+            Some(Solved {
+                lambda: vec![1.0; 2],
+                dropped: 0,
+                cut: 0.0,
+                kept: 0.0,
+                u: u.to_vec(),
+            })
+        };
+        let mut out = Paired {
+            class: Class::Srs,
+            m: d,
+            u: [Vec::new(), Vec::new()],
+            lambda: [Vec::new(), Vec::new()],
+            t: [Vec::new(), Vec::new()],
+            g: [Vec::new(), Vec::new()],
+            energy: 0.0,
+            core: 0,
+            virt: 1,
+        };
+        let solved = vec![block(&own[..2 * d]), block(&own[2 * d..])];
+        overlaps(&u, &metric, d, d, solved, &mut out);
+        let largest = u.iter().fold(0.0_f64, |l, u| l.max(u.abs()));
+        let bar = 3.0 * (d as f64 + 1.0) * (d as f64).sqrt() * f64::EPSILON * largest;
+        for (k, own) in out.t.iter().zip(&out.u) {
+            let off = max_abs_diff(&matmul(&u, k, d, d, 2), own);
+            println!("U K is {off:.1e} off U_±, bar {bar:.1e}");
+            assert!(off <= bar, "U K is {off:e} off U_±");
+        }
     }
 }

@@ -29,10 +29,9 @@ are [`nevpt2_gradient.md`](../nevpt2_gradient.md)'s, "The bars".
 | dynamic, β = 3 | 2 | 1.8e-2, 1.1e-2 | 3.1e-13 to 3.2e-13 |
 
 A change of c at its last bit moves root 1's block across the gate's 1e-8,
-so there it is rounding, under the kept span's conditioning, as
-NEVPT2's PC gradient of the same root repeats less closely. The amplitudes' and λ's residual tolerances at 1e-10, 1e-12
-and 1e-13 leave it where it is, so no solve is behind it, and no mode the
-cut drops is over 6e-16. Over the draws the gate takes, root 1's ‖Z‖ and
+so there it is rounding; the next section has where. The amplitudes' and
+λ's residual tolerances at 1e-10, 1e-12 and 1e-13 leave it where it is, so
+no solve is behind it, and no mode the cut drops is over 6e-16. Over the draws the gate takes, root 1's ‖Z‖ and
 ‖z‖ repeat to 1.5e-8 relative and its E2 to 6e-12 hartree.
 
 XMS's Lagrangian (#7263) there, at the real shift of 0.2, over the same
@@ -50,3 +49,41 @@ draws of the input roots: root 1 is all but state 1.
 With the gate off, state 1's nuclear gradient at (0.5, 0.3, 0.2) is within
 1.0e-8 hartree/bohr of the energy's five-point differences, whose error
 estimate is 4.1e-8.
+
+## The gate at a thin kept mode, K_± refined
+
+The same draws, box and day, before and after Srs's and Sij's
+K_± = Uᵀ S U_± is refined once ([`caspt2.md`](../caspt2.md), "The
+classes"), root 1 alone, beside the largest move of a component of its
+nuclear gradient over the draws, hartree/bohr. The before column's gate
+was made not to refuse.
+
+| Weights | The block, before | after | The gradient's move, before | after |
+|---|---|---|---|---|
+| equal | 1.1e-11 to 9.9e-11 | 4.6e-12 to 4.7e-12 | 6.2e-11 | 1.4e-10 |
+| (0.5, 0.3, 0.2) | 5.1e-10 to 1.3e-8 | 3.096e-10 to 3.098e-10 | 7.1e-9 | 3.8e-10 |
+| dynamic, β = 3 | 4.5e-9 to 8.9e-8 | 1.714e-10 to 1.716e-10 | 3.4e-8 | 3.0e-10 |
+
+PC-QD-NEVPT2's gate, whose classes have one U, has 2.9e-12 on the active
+block for its state 1 at the dynamic weights and 2.8e-13 at the unequal
+ones. After, the block no longer moves with the draw; what is left of it
+at root 1 has not been traced. E2 still moves by 2.6e-12 to 5.1e-12 hartree over
+the draws, the kept span's conditioning.
+
+## L's stationarity along a thin root's own vector
+
+|dL| over the source's norm along root 1's own seeded CI direction, by the
+eleven-point difference at four steps, K_± refined; each step's run solves
+its point anew. Same box and day.
+
+| Weights | d ε / σ_k | h = 2⁻⁵ | 2⁻⁶ | 2⁻⁷ | 2⁻⁸ |
+|---|---|---|---|---|---|
+| equal | 3.1e-8 | +2.1e-8 | −1.0e-8 | +1.4e-8 | +1.5e-8 |
+| (0.5, 0.3, 0.2) | 2.7e-7 | −1.1e-7 | −4.8e-8 | +1.8e-7 | +3.6e-8 |
+| dynamic, β = 3 | 4.7e-7 | +1.3e-7 | +1.2e-7 | −1.6e-7 | +4.7e-8 |
+
+It does not fall with h and changes sign from run to run, so it is the
+multipliers' own error and not the difference's. Along the orbitals and
+every direction that leaves c_1 it is at most 3.5e-9, and at the other
+roots at most 5.5e-9, at 2⁻⁸. The five-point difference at 2⁻⁹ to 2⁻¹³
+scatters between 2e-9 and 1.2e-6 there.

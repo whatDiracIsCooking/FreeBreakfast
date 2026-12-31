@@ -2,8 +2,7 @@
 //! average on GPU 0 (tier 4; `docs/caspt2_gradient.md`, "One root of a
 //! state average", "The bars"), E_r + E2_r over the root's own Fock,
 //! unshifted, at `common::caspt2_point`'s skew H₂CO SA-3, CAS(4,3),
-//! cc-pVDZ, at equal, unequal and dynamic weights: every root at equal
-//! weights, roots 0 and 2 at the other two ("the thin root", below).
+//! cc-pVDZ, every root at equal, unequal and dynamic weights.
 //!
 //! - **The gate and the Z-vector**: the six blocks of A^L at most 1e-8 and
 //!   the solve's unreduced residual at most `water::TOLERANCE`.
@@ -25,11 +24,12 @@
 //! ```
 //!
 //!   rebuilt at a moved point by [`QdMoved::root_lagrangian`], which has
-//!   nothing of the multipliers' code: its committed five-point difference
+//!   nothing of the multipliers' code: its committed eleven-point difference
 //!   (`tests/data/caspt2_root_lagrangian_device_fd.json`, the generator
 //!   below) at or under 1e-7 of the source's norm ‖(b_o, b_c, b_Θ)‖ along a
 //!   random rotation of every orbital pair, each root's singlet CI
-//!   direction and each pair of roots' rotation. At dynamic weights
+//!   direction and each pair of roots' rotation, but along those that move
+//!   c_r at a thin kept mode ("The thin root", below). At dynamic weights
 //!   **the control**, the orbitals' difference at the fixed-weight
 //!   multipliers, without u, is over 100 bars.
 //!
@@ -37,20 +37,25 @@
 //! E_r + E2_r within 1e-7 hartree of the stored ones, and ‖Z‖, ‖z‖, ‖z^c‖
 //! and ‖(Θ, ζ)‖ within 1e-6 of theirs, relatively: the point stops at a
 //! gradient of at most 1e-8, so its orbitals are known to about 1e-7 and
-//! the multipliers to about that times an inverse gap.
+//! the multipliers to about that times an inverse gap; or, if larger,
+//! within the thin root's d ε / σ_k (below) of all of them together, which
+//! the solve carries from ȳ_r to each.
 //!
-//! **The step** is NEVPT2's (`nevpt2_qd_lagrangian_stationarity_device.rs`),
-//! h = 2⁻¹²: L's rounding, about 1e-12 hartree, over h is under 1e-8, and
-//! E2's truncation at h⁴ is under it.
+//! **The step** is h = 2⁻⁸ over eleven points: the truncation goes as h¹⁰,
+//! and L's rounding at a moved point, 1e-12 hartree and up to 1e-10 where a
+//! metric's mode thins to nothing on the way, over h is under 1e-7 of the
+//! source.
 //!
-//! **The thin root.** Root 1's Sijr and Sir metrics keep a mode whose
-//! eigenvalue σ, relative to the largest, is 8e-8 or more at equal weights
-//! and 6e-9 to 1e-8 at the other two, where every other root's is over
-//! 5e-5. The rounding of S's sums, some 1e-16, turns such a mode by
-//! 1e-16 / σ, and the gate's active block with it, by more than its 1e-8 at
-//! those two (`docs/measured/caspt2_gradient.md`): rounding, not this
-//! library, would say whether a case of root 1 passes, so there is none
-//! there.
+//! **The thin root.** Root 1's Srs, Sir and Sijr metrics keep a mode whose
+//! eigenvalue σ_k, relative to the largest, is 4e-9 to 1e-8 at unequal and
+//! dynamic weights, where every other root's is over 3e-7. S's d × d
+//! eigensolve is backward stable to d ε of its largest eigenvalue, so 1 / σ_k,
+//! and with it the root's bar ȳ_r, is known to d ε / σ_k relatively
+//! ([`conditioning`], from the solve's own U). A direction that moves c_r
+//! meets that error at first order, so there the bar is the larger of 1e-7
+//! and d ε / σ_k of the source's norm. No other direction reads ȳ_r's
+//! thin part, and the gate's bar stays 1e-8
+//! (`docs/measured/caspt2_gradient.md`).
 
 #![expect(
     clippy::disallowed_macros,
@@ -71,10 +76,10 @@ use common::nevpt2_water::{
 use common::pass::download_part;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::dense::matmul;
+use fb_core::dense::{jacobi, matmul};
 use fb_core::error_handling::Result;
 use fb_core::primitives::permuted;
-use fb_core::stencil::FIRST_5;
+use fb_core::stencil::FIRST_11;
 use fb_core::testing::{fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part};
@@ -86,7 +91,8 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 use fb_mrpt::caspt2::adjoint::{self, Ends, Functional, energy};
 use fb_mrpt::caspt2::lagrangian::{Given, Lagrangian, RESPONSE, Root, Shape, Spans, Tenants};
-use fb_mrpt::caspt2::{Shift, Space};
+use fb_mrpt::caspt2::{Shift, Solution, Solved as ClassSolved, Space};
+use fb_mrpt::class::Class;
 use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Solved};
 
 use crate::caspt2_fixture::{numbers, state};
@@ -99,7 +105,7 @@ const TEST: &str = "caspt2_root_lagrangian_device";
 /// The step, and the seeds of κ and of root 0's CI direction, root s's `s`
 /// past it.
 const TAKEN: fd::Taken = fd::Taken {
-    h: 0.000_244_140_625,
+    h: 0.003_906_25,
     seed: 0,
     directions: [72_620, 72_621],
 };
@@ -109,6 +115,8 @@ const STATIONARY: f64 = 1e-7;
 const CONTROL: f64 = 100.0;
 /// The guard on an energy, hartree, and on a multiplier's norm, relative.
 const GUARD: [f64; 2] = [1e-7, 1e-6];
+/// The point's active orbitals.
+const ACTIVE: usize = 3;
 /// A block of the gate.
 const GATE: f64 = 1e-8;
 /// E2 against `caspt2::state`'s, hartree, and at one root every bar and
@@ -496,12 +504,12 @@ struct Moving<'m> {
 }
 
 /// L's terms at the point, the directions' names, the control's last at
-/// dynamic weights, and, under the generator, L's terms at −2h, −h, h and
-/// 2h along each.
+/// dynamic weights, and, under the generator, L's terms at −5h to 5h along
+/// each.
 struct Differences {
     base: QdTerms,
     names: Vec<String>,
-    stencil: Vec<[[f64; 7]; 4]>,
+    stencil: Vec<Vec<[f64; 7]>>,
 }
 
 /// [`Differences`] at `left`'s multipliers, then the control's along the
@@ -554,10 +562,10 @@ fn differences(
     let mut stencil = Vec::new();
     if let Some(h) = s.extra.method.step {
         for (along, left) in &directions {
-            let mut at = [[0.0; 7]; 4];
-            for (slot, o) in [-2.0, -1.0, 1.0, 2.0].into_iter().enumerate() {
-                let (c, roots) = along.at(s, (&host.c, &host.roots), o * h);
-                at[slot] = terms(held, &c, &roots, left)?.all();
+            let mut at = Vec::new();
+            for &(o, _) in FIRST_11.points() {
+                let (c, roots) = along.at(s, (&host.c, &host.roots), f64::from(o) * h);
+                at.push(terms(held, &c, &roots, left)?.all());
             }
             stencil.push(at);
         }
@@ -792,11 +800,42 @@ fn holds(key: &str, reference: &'static Reference, method: Roots) -> Vec<Vec<f64
     gradients
 }
 
+/// The most d ε / σ_k of `solution`'s classes (the module's "The thin
+/// root"): σ_k a class's least kept eigenvalue over its largest, the
+/// eigenvalues of `UᵀU = Wᵀ σ⁻¹ W` inverted.
+fn conditioning(solution: &Solution, n: usize) -> f64 {
+    let of = |c: &ClassSolved| {
+        let d = match c.class {
+            Class::Sijrs => return 0.0,
+            Class::Sijr | Class::Srsi => n,
+            Class::Srs | Class::Sij => n * n,
+            Class::Sir => 2 * n * n,
+            Class::Sr | Class::Si => n * n * n,
+        };
+        let m = c.u.len() / d;
+        let mut gram = matmul(&permuted(&c.u, &[d, m], &[1, 0]), &c.u, m, d, m);
+        jacobi(&mut gram, &mut vec![0.0; m * m], m);
+        let inverse = gram.iter().step_by(m + 1);
+        let (least, most) =
+            inverse.fold((f64::INFINITY, 0.0_f64), |(l, u), &x| (l.min(x), u.max(x)));
+        d as f64 * f64::EPSILON * most / least
+    };
+    solution.classes.iter().map(of).fold(0.0, f64::max)
+}
+
 /// The stored differences of `g`'s L under its guard (the module's doc).
 fn stationary(key: &str, reference: &Reference, g: &Got) {
     let stored = fd::read(TEST, &TAKEN, key);
+    let relative = conditioning(&g.lagrangian.solution, ACTIVE);
+    let solved = relative * norm(&g.value[2..]);
     let bars: Vec<f64> = (g.value.iter().enumerate())
-        .map(|(k, v)| if k < 2 { GUARD[0] } else { GUARD[1] * v })
+        .map(|(k, v)| {
+            if k < 2 {
+                GUARD[0]
+            } else {
+                solved.max(GUARD[1] * v)
+            }
+        })
         .collect();
     let moved = fd::guard_each(TEST, &stored, &g.value, &bars);
     println!("{key}: the guard {:?} moved by {moved:.1e}", g.value);
@@ -805,10 +844,20 @@ fn stationary(key: &str, reference: &Reference, g: &Got) {
         g.along.names.len(),
         "{key}: directions"
     );
+    let n = g.lagrangian.responded.mix.len();
     let bar = STATIONARY * g.norm;
+    let thin = relative.max(STATIONARY) * g.norm;
+    println!("{key}: d ε / σ_k {relative:.1e}");
+    let every = (0..n).flat_map(|r| (r + 1..n).map(move |s| [r, s]));
+    let turned = (0..n).map(|r| [r, r]).chain(every);
+    // The orbitals, then each root's CI and each pair: whether c_r moves.
+    let own: Vec<bool> = std::iter::once(false)
+        .chain(turned.map(|of| of.contains(&g.root)))
+        .collect();
     let tested = g.along.names.len() - usize::from(reference.beta.is_some());
     for (k, (name, diff)) in g.along.names.iter().zip(&stored.difference).enumerate() {
         let off = diff[0].abs();
+        let bar = if k < tested && own[k] { thin } else { bar };
         println!(
             "{key}: dL along {name} {off:.3e} (bar {bar:.3e}); terms {:?}",
             &diff[1..]
@@ -898,6 +947,17 @@ fn a_root_of_dynamic_weights_passes_the_gate_and_is_stationary() {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+fn root_1_of_unequal_and_dynamic_weights_passes_the_gate_and_is_stationary() {
+    if fast_tests() {
+        println!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    holds("unequal", &UNEQUAL, only(&[1], None));
+    holds("dynamic", &DYNAMIC, only(&[1], None));
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
 fn root_2_of_unequal_and_dynamic_weights_passes_the_gate_and_is_stationary() {
     if fast_tests() {
         println!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
@@ -915,8 +975,8 @@ fn at_one_root_it_is_the_one_root_lagrangian() {
     assert!(apart <= SAME, "the two Lagrangians are {apart:e} apart");
 }
 
-/// The generator: L's terms at ±h and ±2h along each direction, their
-/// five-point differences, and the guard's values.
+/// The generator: L's terms at ±h to ±5h along each direction, their
+/// eleven-point differences, and the guard's values.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn writes_the_difference_references() {
@@ -927,8 +987,8 @@ fn writes_the_difference_references() {
     let mut cases = BTreeMap::new();
     let every: [(_, _, &[usize]); 3] = [
         ("equal", &EQUAL, &[0, 1, 2]),
-        ("unequal", &UNEQUAL, &[0, 2]),
-        ("dynamic", &DYNAMIC, &[0, 2]),
+        ("unequal", &UNEQUAL, &[0, 1, 2]),
+        ("dynamic", &DYNAMIC, &[0, 1, 2]),
     ];
     for (key, reference, roots) in every {
         let started = std::time::Instant::now();
@@ -937,12 +997,8 @@ fn writes_the_difference_references() {
         for g in report.got {
             let difference: Vec<Vec<f64>> = (g.along.stencil.iter())
                 .map(|e| {
-                    FIRST_5.accumulate(h, |k| match k {
-                        -2 => e[0],
-                        -1 => e[1],
-                        1 => e[2],
-                        _ => e[3],
-                    })
+                    let mut at = e.iter();
+                    FIRST_11.accumulate(h, |_| at.next().expect("a point each"))
                 })
                 .collect();
             for (name, diff) in g.along.names.iter().zip(&difference) {

@@ -187,7 +187,10 @@ T): each like pair p ≤ q, p < q for −, has the blocks (Ω_t ± Ω_t′)/√2
 metric S_± = S_d ± S_x (`caspt2.tex`, "The classes") and basis
 U_±ᵀ S_± U_± = 1, cut where PC cuts S (at ε ≠ 0 OpenMolcas's, "IPEA"); Sijrs's pairs run (i ≤ j) outer,
 (r ≤ s) inner, + then −. T maps them to PC's per-tuple coordinates, so a
-per-tuple σ wraps as σ_± = Tᵀ σ T.
+per-tuple σ wraps as σ_± = Tᵀ σ T. Its block K_± = Uᵀ S U_± is **refined
+once**, K_± += Uᵀ S (U_± − U K_±): S's rounding leaves U K_± off U_± by
+ε / σ_k at a mode kept at σ_k of the largest, and the refinement by the
+square of that.
 **A class's Fock block** (`caspt2.tex`, "The Fock block of a class") is
 
 ```text
