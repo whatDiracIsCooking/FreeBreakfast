@@ -5,8 +5,9 @@
 //! `zeta_third` at each contraction's inputs and again at each [`Bare`]
 //! asked for; ζ^C along a direction and the CI chart's shift of it
 //! ([`zeta_along`], [`shifted`], [`combined`], [`zeta_shifts`],
-//! [`chart_inputs`]); E_ρ's X_ρ ([`x_rho`]); and a third's recorded
-//! visibility ([`third_seen`], [`seen_in`]).
+//! [`chart_inputs`]); E_ρ's X_ρ ([`x_rho`]); a third's recorded
+//! visibility ([`third_seen`], [`seen_in`]); and the committed k = 3 along
+//! the unequal total's rows ([`k3_along_totals`]).
 //!
 //! **Inputs**, plain stacks along the fixtures' own at each point
 //! (`<qd_unequal|qd_equal>`): the CP columns x^A, Θ at every pair
@@ -39,7 +40,7 @@ use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::Point as DerivativePoint;
-use fb_mcscf::df_cubic::{self, K2Inputs};
+use fb_mcscf::df_cubic::{self, K2Inputs, K2Spans, K10Spans};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::orbital_pairs::Pairs;
@@ -55,10 +56,11 @@ use super::super::super::nevpt2_water::{
 use super::super::super::pass::{download, upload};
 use super::super::assembly::split;
 use super::super::multiplier::Along;
+use super::super::straight::PAIRS;
 use super::super::{Manifest, read_in};
 use super::body_probe::tag;
 use super::point::Point;
-use super::share;
+use super::{share, skeleton};
 
 /// One contraction's W and multipliers: W^P (`n_roots²`), the
 /// Lagrangian's (Z, {z_r}, Θ) packed and its ζ, (Z, {z_r}, Θ)^C, ζ^C
@@ -89,7 +91,8 @@ struct Extra {
     bare: Vec<Bare>,
 }
 
-/// A further call of `casscf` at one contraction's inputs.
+/// A further call at one contraction's inputs, `casscf`'s but
+/// [`Bare::Still`]'s.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Bare {
     /// (Z, {z_r}, Θ)^C zero and ζ^C less `cas_parts::zeta_shifts`, so that
@@ -98,8 +101,8 @@ pub(crate) enum Bare {
     /// (Z, {z_r}, Θ)^C and ζ^C zero: what the Lagrangian's multipliers
     /// leave.
     Lagrangian,
-    /// [`Bare::Lagrangian`] with every equal pair's θ^x zero in the CP
-    /// columns.
+    /// `z_terms` alone, by `cas_parts::groups` as `casscf` calls it, with
+    /// every equal pair's θ^x zero in the CP columns; the other parts zero.
     Still,
 }
 
@@ -131,6 +134,8 @@ struct Bufs {
 struct ProbeOutput {
     sa: Sa,
     spans: Option<Spans>,
+    /// [`Bare::Still`]'s own, where it is asked for.
+    groups: Option<(K2Spans, K10Spans)>,
     bufs: Bufs,
     got: Mutex<Option<Got>>,
 }
@@ -189,6 +194,24 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             weights,
             n_atom,
         )?;
+        let before = device.bytes();
+        let groups = (s.extra.bare.contains(&Bare::Still))
+            .then(|| {
+                cas_parts::spans(
+                    (&mut device, &mut pinned),
+                    (&s.dims, n_atom),
+                    (m, w.n_core, a),
+                    &sets,
+                    weights,
+                    n_atom,
+                )
+            })
+            .transpose()?;
+        println!(
+            "the probe's scratch on gpu0: {:.1} MiB, {:.1} MiB of it z_terms' own",
+            device.bytes() as f64 / f64::from(1 << 20),
+            (device.bytes() - before) as f64 / f64::from(1 << 20)
+        );
         budget.scratch(0, Kind::Device, device.bytes());
         budget.scratch(0, Kind::Pinned, pinned.bytes());
         crate::common::lock_eri_and_every_gpu(budget);
@@ -199,6 +222,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         Ok(ProbeOutput {
             sa,
             spans: Some(spans),
+            groups,
             bufs: Bufs {
                 metric: dev(q * q),
                 m1: dev(3 * q * q),
@@ -237,6 +261,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let ProbeOutput {
             sa,
             spans,
+            groups,
             bufs,
             got,
         } = out;
@@ -398,16 +423,40 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     *t *= f64::from(u8::from(rotates));
                 }
             }
-            let each_still: Vec<K2Inputs<'_>> = (points.iter().zip(&host_rdms))
-                .map(|(point, (g1, g2))| inputs!(point, (g1, g2), &still))
-                .collect();
             let average_still = inputs!(&average_point, (&p.gamma_sa, &gamma2_sa), &still);
+            let zero = vec![0.0; still.len()];
+            let mut groups = (groups.take()).map(|(k2, k10)| (k2.carve(lease), k10.carve(lease)));
             let mut bare: [Vec<[Vec<f64>; 8]>; 2] = Default::default();
             for &k in &e.run {
                 let (side, bare) = (&e.sides[k], &mut bare[k]);
                 for &call in &e.bare {
+                    let start = Instant::now();
                     let mut parts: [Vec<f64>; 8] = std::array::from_fn(|_| vec![0.0; x.pow(3)]);
                     let [e2, e1, e0, z_terms, koo, mz, zeta, _] = &mut parts;
+                    if call == Bare::Still {
+                        let (k2, k10) = groups.as_mut().expect("laid out for it");
+                        // z at every pair's rotation, Θ zero at an equal pair.
+                        let (head, theta) = side.z.split_at(count + lr);
+                        let mut theta = theta.iter();
+                        let padded: Vec<f64> = (head.iter().copied())
+                            .chain(rotating_pairs(&e.weights).map(|rotates| match rotates {
+                                true => *theta.next().expect("a Θ a rotating pair"),
+                                false => 0.0,
+                            }))
+                            .collect();
+                        cas_parts::groups(
+                            manager,
+                            &s.dims,
+                            held,
+                            (k2, k10, &mut *p.spare, p.sets),
+                            &average_still,
+                            (&padded, &zero),
+                            [e2, z_terms],
+                        )?;
+                        println!("z_terms alone: {:.1} s", start.elapsed().as_secs_f64());
+                        bare.push(parts);
+                        continue;
+                    }
                     let lambdas = vec![0.0; side.lambdas.len()];
                     let mut zetas = vec![0.0; side.zetas.len()];
                     if call == Bare::Zeta {
@@ -417,16 +466,12 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                             .zip(given)
                             .for_each(|(t, (z, s))| *t = z - s);
                     }
-                    let (average, each) = match call {
-                        Bare::Still => (&average_still, &each_still),
-                        Bare::Zeta | Bare::Lagrangian => (&average, &each),
-                    };
                     casscf::casscf(
                         manager,
                         &s.dims,
                         held,
                         (&mut tenants, &mut *p.relaxed, p.sets),
-                        (average, each, &columns),
+                        (&average, &each, &columns),
                         (&side.w, &side.z),
                         (
                             &lambdas,
@@ -437,6 +482,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                         ),
                         [e2, e1, e0, z_terms, koo, mz, zeta],
                     )?;
+                    println!("one bare call: {:.1} s", start.elapsed().as_secs_f64());
                     bare.push(parts);
                 }
             }
@@ -660,4 +706,22 @@ pub(crate) fn seen_in(set: &str, t: &str, term: &str, triple: [usize; 3]) -> f64
         .find(|v| v["triple"] == serde_json::json!(triple) && v["term"] == term)
         .and_then(|v| v["over_error"].as_f64())
         .unwrap_or(0.0)
+}
+
+/// `array`'s k = 3 under `t` along `qd_unequal_total`'s rows, (a, b, v)
+/// over `straight::PAIRS`, each its R(h) and bar: `qd_unequal_skeleton`'s
+/// own rows with v (`skeleton::TRIPLES`).
+pub(crate) fn k3_along_totals(array: &str, t: &str) -> [(f64, f64); PAIRS.len()] {
+    let (shape, v) = read_in(
+        "qd_unequal_skeleton",
+        &format!("qd_unequal_skeleton_{array}_{t}.npy"),
+    );
+    let rows = skeleton::TRIPLES.len();
+    assert_eq!(shape, [5, rows], "the skeleton set's layout");
+    PAIRS.map(|(i, j)| {
+        let row = (skeleton::TRIPLES.iter())
+            .position(|triple| *triple == [i, j, 3])
+            .expect("a row a pair, with v");
+        (v[row], v[rows + row])
+    })
 }
