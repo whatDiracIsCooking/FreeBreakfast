@@ -43,8 +43,7 @@
 //! 2 nroots)` wide, its subspace `min(length, 16 nroots)`:
 //!
 //! - at a singlet sector it is **kept in the singlets** where it can be
-//!   (`Solving::within_singlets`), its diagonal, with no penalty in it,
-//!   its start and its σ their own;
+//!   (`Solving::within_singlets`), its unpenalized diagonal, start and σ its own;
 //! - its preconditioner is Davidson's own, per root, the C++ tree's:
 //!   `(H̃_ii − θ_j)⁻¹` at each pair's Ritz value of the iteration, each
 //!   denominator held at least 1e-3 from zero with its sign kept (a root

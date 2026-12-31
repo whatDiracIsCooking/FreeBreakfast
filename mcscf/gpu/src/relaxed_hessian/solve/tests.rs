@@ -15,7 +15,7 @@
 use std::sync::Arc;
 
 use fb_ci::sigma::SigmaSpans;
-use fb_ci::solver::{Solver as CiSolver, Solving};
+use fb_ci::solver::{MAX_ITERATIONS, Solver as CiSolver, Solving};
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core::testing::{Seeded, relative_diff};
@@ -431,8 +431,10 @@ impl Step<Run> for Probe {
         let (h, eri) = integrals(case.exchange);
         let io = out.staging.take().expect("home");
         let io = (sigma.set_integrals(held.gpu(0).stream(), 0.0, &h, &eri, io)?).sync()?;
+        // Hund's exchange of 1 slows the Davidson's mean diagonal, so the cap is every solve's.
+        let limits = (1e-12, MAX_ITERATIONS);
         let energies = ci
-            .solve(held, &sigma, (&on, &on), (1e-12, 100), None, &mut out.roots)?
+            .solve(held, &sigma, (&on, &on), limits, None, &mut out.roots)?
             .energies;
         let operator = Operator {
             sigma: &sigma,
