@@ -4,7 +4,6 @@
 
 use fb_core::error_handling::{Error, Result};
 
-use super::Nevpt2ResponseStep;
 use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
@@ -28,8 +27,7 @@ use crate::steps::nevpt2::Nevpt2Step;
 /// `[nevpt2]`'s refusal and a K past them `[gradient]`'s. `frozen_core` is
 /// taken. Where it asks for `[nac]` beside `[nevpt2] quasi_degenerate`, at
 /// fixed or dynamic weights: a `frozen_core` other than none, naming the key,
-/// since the coupling is all-electron. `load` is refused beside a
-/// `[casscf]` that does not load, as `[casscf_response]`'s is.
+/// since the coupling is all-electron.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Nevpt2ResponseTable {
@@ -100,19 +98,11 @@ impl Table for Nevpt2ResponseTable {
     }
 
     /// [`Nevpt2ResponseStart::Input`]'s refusals, `write_lambda`'s
-    /// ([`super::files::check_lambda`]), `load`'s beside the CASSCF, then
-    /// those of the table's doc, in its order.
+    /// ([`super::files::check_lambda`]), then those of the table's doc, in
+    /// its order.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
         super::start::check(config, dims)?;
         super::files::check_lambda(config, dims)?;
-        if self.load && !config.options::<CasscfStep>().load {
-            return Err(Error::config(format!(
-                "[{}] load = true beside a [casscf] that does not load: the multipliers are in \
-                 the CI phases and orbitals of the run that wrote them, which another CASSCF \
-                 need not share; set [casscf] load = true from the same run",
-                Nevpt2ResponseStep::TABLE
-            )));
-        }
         if super::nac::states(config).is_some() {
             coupling(config, dims)?;
         }

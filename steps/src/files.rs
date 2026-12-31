@@ -38,7 +38,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::registry::Entry;
+use crate::registry::{self, Entry};
 use crate::steps::{GPU0, check_file};
 use crate::write::write_json;
 
@@ -320,17 +320,44 @@ pub(crate) fn staging_bytes<S: Entry>(shared: &Shared) -> usize {
 }
 
 /// Setup's refusals of step `S`'s load, each `InvalidConfig` naming the
-/// step's table (`docs/step_files.md`, "Config", "Loading"): a load with
-/// no `input`, a file of its list missing from `input`, and an array of
-/// the wrong shape, read from its header alone. Nothing beyond the sizes
-/// is checked. A step that does not load passes, and a file
+/// step's table (`docs/step_files.md`, "Config", "Loading"): a load beside
+/// a step of its gauge that does not ([`check_gauge`]), one with no
+/// `input`, a file of its list missing from `input`, and an array of the
+/// wrong shape, read from its header alone. Nothing beyond the sizes is
+/// checked. A step that does not load passes, and a file
 /// [kept](File::kept) at a request is [`check_kept`]'s.
 ///
 /// # Errors
 /// Those refusals.
 pub(crate) fn check_load<S: Entry>(config: &Config, dims: &Dims) -> Result<()> {
+    check_gauge::<S>(config)?;
     let files = S::files(config, dims);
     check::<S>(config, files.iter().filter(|f| f.held.is_none()))
+}
+
+/// The refusal of step `S`'s load beside a step of its gauge
+/// ([`Entry::gauge`]) that does not load. [`check_load`] calls it for every
+/// planned step; a step also added to a DAG by hand calls it in its
+/// `mem_budget`.
+///
+/// # Errors
+/// `InvalidConfig` naming both tables.
+pub(crate) fn check_gauge<S: Entry>(config: &Config) -> Result<()> {
+    if !config.loads(S::NAME) {
+        return Ok(());
+    }
+    match S::gauge(config).iter().find(|step| !config.loads(step)) {
+        None => Ok(()),
+        Some(step) => {
+            let from = registry::named(step).map_or(*step, |r| r.table);
+            Err(Error::config(format!(
+                "[{}] load = true beside a [{from}] that does not load: its files are in the \
+                 signs of the run that wrote them (its orbitals', CI vectors' or roots'), which \
+                 another [{from}] need not share; set [{from}] load = true from the same run",
+                S::TABLE
+            )))
+        }
+    }
 }
 
 /// [`check_load`]'s refusals of the files step `S` keeps at a reader's

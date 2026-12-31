@@ -228,7 +228,7 @@ and fields.
 | `gradient` under `[casscf]` | `gradient.json`, `gradient.npy` | yes | C; of several `[gradient] roots` `gradient.npy` `k × n_atom × 3`, the states leading in their order, the record their `roots` and each state's field a list, a load at other `roots` refused | `casscf/gradient/sum.rs`, `casscf/gradient/record.rs` |
 | `nac` under `[casscf]` | `nac.json`, `nac.npy` | under `[casscf]` with `[nac]` | C | `casscf/gradient/nac.rs` |
 | `nac` under `[nevpt2]` | `nac.json`, `nac.npy` | beside `[nevpt2] quasi_degenerate` with `[nac]` | C | `nevpt2/nac.rs` |
-| `mo_store` | `mo_store_oo.npy`, `mo_store_vo.npy`, `mo_store_vv.npy` | no | Fortran | `mo_store.rs`; the `[scf] load` refusal in `scf/options.rs` |
+| `mo_store` | `mo_store_oo.npy`, `mo_store_vo.npy`, `mo_store_vv.npy` | no | Fortran | `mo_store.rs` |
 
 - **Each `.npy` is in the order its `Output` holds it**, the table's
   column: Fortran order, written by `fb_io::npy::write_npy`, for the
@@ -379,6 +379,33 @@ load.
   loads stale products. A changed `schwarz_threshold` is one such case the
   size check cannot see: B's shape is the same, and the gradient forms its
   screen again at the current threshold.
+- **A load beside the solve it was made at.** The sign of an orbital, of
+  a CI vector or of a root, and the rotation of a degenerate set, are one
+  solve's own: the same step solved again need not repeat them, and arrays
+  of the two solves read together give a wrong result with no error. A
+  step whose files are in such signs names the steps that set them, its
+  `Entry::gauge`, and setup refuses its load beside one of those that does
+  not load, `InvalidConfig` naming both tables and the key to set:
+  - on `[scf]`: `[mo_store]`; `[mp2_pairs]`, `[mp2_density]`,
+    `[mp2_lagrangian]` and `[mp2_hessian_amplitudes]`; `[ccsd]`,
+    `[ccsd_lambda]`, `[ccsd_density]`, `[ccsd_response]` and
+    `[ccsd_hessian_amplitudes]`; `[eom]`, and `[eom_left]`, which needs
+    `[eom] load` too;
+  - on `[casscf]`: `[casscf_response]`, `[nevpt2_response]` and
+    `[caspt2_response]`; `[df_hessian]` and `[casscf_hessian_response]`;
+    `[nevpt2_eigenvector_response]`;
+  - by the plan, where the load alone is right in others: on `[scf]`, the
+    SCF's `[df_gradient]` under `[hessian]` or `[cubic]` and
+    `[scf.response]` under `[mp2]`, `[ccsd]` or `[cubic]`, and either
+    where it writes; on `[casscf]`, beside a QD `[nevpt2]`,
+    `[df_gradient]` with `[nac]`, `[one_electron_gradient]` with `[nac]`
+    and `[gradient]`, and `[nevpt2_hessian_skeleton]` under `[cubic]`.
+
+  A load whose own result is all the plan uses, `[ccsd]`'s for its energy
+  or `[mp2_pairs]`' for MP2's, is refused as the rest are: setup has no
+  list of which step reads which array, and a loaded step that writes, as
+  `ccsd` does by default, would leave its files beside another solve's
+  orbitals.
 - **A loaded SCF is a converged one.** An SCF that does not converge is an
   error, so its step never finishes and writes nothing.
 - **First execute only.** When a plan is executed again (`Run::replay`),

@@ -352,6 +352,10 @@ impl Step<MainBus> for Mp2DensityStep {
 /// The phase's blocks and the two traces; the energy is `mp2`'s report.
 impl Entry for Mp2DensityStep {
     type Options = crate::StepTable;
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<Mp2DensityOutput>> {
         let (_, o, v) = orbitals(config, dims).unwrap_or_default();
         let blocks: [(&str, Vec<usize>, HostArray<Mp2DensityOutput>); 3] = [

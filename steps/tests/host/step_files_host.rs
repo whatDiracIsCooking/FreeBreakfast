@@ -7,6 +7,7 @@
 //! wrote, read back with no arithmetic between them, and its packed
 //! triangle is the build's own, S being exactly symmetric.
 
+use fb_core::error_handling::{Error, ErrorKind};
 use fb_core::testing::bits;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
@@ -167,4 +168,154 @@ fn a_load_that_does_not_write_holds_no_host_copy() {
         }
     }
     std::fs::remove_dir_all(&input).unwrap();
+}
+
+/// Water's tables over its fitted ERI in cc-pVDZ, `tables` after them.
+fn water(tables: &str) -> Config {
+    let text = format!(
+        "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n[eri]\naux_basis = \
+         \"cc-pvdz-jkfit\"\n{tables}"
+    );
+    let mut config = Config::parse(&text, &common::geometry("")).unwrap();
+    config.output = None;
+    config
+}
+
+/// Setup's refusal of `tables` on a dry budget with no `input`.
+fn refused(tables: &str) -> Error {
+    let Err(error) = run(water(tables), Backing::Dry) else {
+        panic!("{tables} is refused");
+    };
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{tables}{error}");
+    error
+}
+
+const MP2: &str = "[mp2]\n[gradient]\n";
+const MP2_HESSIAN: &str = "[mp2]\n[hessian]\n";
+const CCSD: &str = "[ccsd]\n[gradient]\n";
+const CCSD_HESSIAN: &str = "[ccsd]\n[hessian]\n";
+const CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\n";
+/// Two roots at unequal weights, for the QD plans.
+const SA2: &str = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\nweights = [0.6, 0.4]\n";
+const QD: &str = "[nevpt2]\nquasi_degenerate = true\ncontraction = \"sc\"\n";
+const NAC: &str = "[nac]\nstates = [0, 1]\n";
+
+/// The load of a step whose files are in the signs of another step's
+/// solve, beside that step solved again: `InvalidConfig` naming both
+/// tables, before a file is looked for, in every plan that reads the two
+/// together. Rule: a step's files load beside the solve they were made at.
+/// Each row is the plan, the table that loads and the table it needs.
+#[test]
+fn a_load_in_another_solves_signs_is_refused_naming_both_tables() {
+    let store = "[hessian]\n[scf.response]\nexplicit_orbital_hessian = true\n";
+    let rows: [(&[&str], &str, &str); 26] = [
+        (&[MP2_HESSIAN], "scf.response", "scf"),
+        (&[CCSD_HESSIAN], "scf.response", "scf"),
+        (&["[scf]\n[cubic]\n"], "scf.response", "scf"),
+        (&["[scf]\n[hessian]\n"], "df_gradient", "scf"),
+        (&["[scf]\n[cubic]\n"], "df_gradient", "scf"),
+        (&["[scf]\n", store], "mo_store", "scf"),
+        (&["[mp2]\n"], "mp2_pairs", "scf"),
+        (&[MP2], "mp2_density", "scf"),
+        (&[MP2], "mp2_lagrangian", "scf"),
+        (&[MP2_HESSIAN], "mp2_hessian_amplitudes", "scf"),
+        (&["[ccsd]\n"], "ccsd", "scf"),
+        (&[CCSD], "ccsd_lambda", "scf"),
+        (&[CCSD], "ccsd_density", "scf"),
+        (&[CCSD], "ccsd_response", "scf"),
+        (&[CCSD_HESSIAN], "ccsd_hessian_amplitudes", "scf"),
+        (&["[eom]\nroots = 2\n"], "eom", "scf"),
+        (
+            &["[eom]\nroots = 2\nproperties = true\n"],
+            "eom_left",
+            "scf",
+        ),
+        (&[CASSCF, "[hessian]\n"], "df_hessian", "casscf"),
+        (
+            &[CASSCF, "[hessian]\n"],
+            "casscf_hessian_response",
+            "casscf",
+        ),
+        (&[SA2, "[gradient]\n"], "casscf_response", "casscf"),
+        (
+            &[CASSCF, "[nevpt2]\n[gradient]\n"],
+            "nevpt2_response",
+            "casscf",
+        ),
+        (
+            &[CASSCF, "[caspt2]\n[gradient]\n"],
+            "caspt2_response",
+            "casscf",
+        ),
+        (
+            &[SA2, QD, "[hessian]\n"],
+            "nevpt2_eigenvector_response",
+            "casscf",
+        ),
+        (&[SA2, QD, NAC], "df_gradient", "casscf"),
+        (
+            &[SA2, QD, "[gradient]\n", NAC],
+            "one_electron_gradient",
+            "casscf",
+        ),
+        (&[SA2, QD, "[cubic]\n"], "nevpt2_hessian_skeleton", "casscf"),
+    ];
+    for (plan, table, upstream) in rows {
+        let plan = plan.concat();
+        // The table's own keys where the plan has it.
+        let text = match plan.contains(&format!("[{table}]\n")) {
+            true => plan.replace(
+                &format!("[{table}]\n"),
+                &format!("[{table}]\nload = true\n"),
+            ),
+            false => format!("{plan}[{table}]\nload = true\n"),
+        };
+        let message = refused(&text).message;
+        let start = format!("[{table}] load = true beside a [{upstream}] that does not load");
+        let fix = format!("set [{upstream}] load = true");
+        assert!(message.starts_with(&start), "{text}{message}");
+        assert!(message.contains(&fix), "{text}{message}");
+    }
+}
+
+/// `[eom_left] load` needs `[eom] load` beside `[scf]`'s, L being
+/// biorthonormal to that run's R: with the SCF's files there and loaded,
+/// `InvalidConfig` naming `[eom]`.
+#[test]
+fn an_eom_left_load_needs_the_eoms_too() {
+    let input = common::water_scf_input("step_files_host_eom_left");
+    let mut config =
+        water("[scf]\nload = true\n[eom]\nroots = 2\nproperties = true\n[eom_left]\nload = true\n");
+    assert_eq!(config.gauge("eom_left"), ["scf", "eom"]);
+    config.input = Some(input);
+    let Err(error) = run(config, Backing::Dry) else {
+        panic!("L beside another run's R is refused");
+    };
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    let start = "[eom_left] load = true beside a [eom] that does not load";
+    assert!(error.message.starts_with(start), "{error}");
+}
+
+/// Where no step of the plan reads a file's arrays beside the solve they
+/// are in, the load alone is taken as far as its missing `input`; the
+/// SCF's two are refused again where they write, which would leave them
+/// beside another solve's orbitals.
+#[test]
+fn a_load_no_step_reads_in_its_signs_is_taken_alone() {
+    let cphf = ["[scf]\n[hessian]\n[scf.response]\n"];
+    let pass = ["[scf]\n[gradient]\n[df_gradient]\n"];
+    let casscf = [CASSCF, "[gradient]\n[df_gradient]\n"];
+    let coupling = [SA2, NAC, "[df_gradient]\n"];
+    let swept = [SA2, QD, "[gradient]\n[one_electron_gradient]\n"];
+    let skeleton = [SA2, QD, "[hessian]\n[nevpt2_hessian_skeleton]\n"];
+    for plan in [&cphf[..], &pass, &casscf, &coupling, &swept, &skeleton] {
+        let text = format!("{}load = true\n", plan.concat());
+        let message = refused(&text).message;
+        assert!(message.contains("no input is set"), "{text}{message}");
+    }
+    for plan in [cphf, pass] {
+        let text = format!("{}load = true\nwrite = true\n", plan.concat());
+        let message = refused(&text).message;
+        assert!(message.contains("set [scf] load = true"), "{text}{message}");
+    }
 }

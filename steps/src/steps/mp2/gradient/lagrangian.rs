@@ -303,6 +303,10 @@ impl Step<MainBus> for Mp2LagrangianStep {
 /// The passes' batches and ℓ's largest element.
 impl Entry for Mp2LagrangianStep {
     type Options = crate::StepTable;
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<Mp2LagrangianOutput>> {
         let (_, a, v) = orbitals(config, dims).unwrap_or_default();
         let (n, o) = (dims.n_ao, dims.n_beta);

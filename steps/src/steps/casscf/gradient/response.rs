@@ -21,7 +21,7 @@
 //! budgeted without it: the multipliers are in that run's CI phases and
 //! orbitals, which another CASSCF need not share.
 
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::part;
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -101,17 +101,7 @@ impl Step<MainBus> for CasscfResponseStep {
     /// with no `[eri]`, and `[casscf]`'s refusals
     /// ([`fb_ci::sigma::SigmaSpans::new`]'s).
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfResponseOutput> {
-        // z_c is in the writing run's CI phases and z_o in its orbitals,
-        // which another CASSCF need not reproduce: only that run's CASSCF,
-        // loaded beside it, is sure to share them.
-        if shared.options::<Self>().load && !shared.options::<CasscfStep>().load {
-            return Err(Error::config(format!(
-                "[{}] load = true beside a [casscf] that does not load: the multipliers are in \
-                 the CI phases and orbitals of the run that wrote them, which another CASSCF \
-                 need not share; set [casscf] load = true from the same run",
-                Self::TABLE
-            )));
-        }
+        files::check_gauge::<Self>(&shared.config)?;
         shared.config.refuse_conventional(Self::NAME)?;
         aux_basis::<Self>(shared)?;
         let (space, sets) = space_of(shared)?;
@@ -287,6 +277,10 @@ impl Step<MainBus> for CasscfResponseStep {
 /// (the module doc's "Its files").
 impl Entry for CasscfResponseStep {
     type Options = crate::StepTable;
+
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[CasscfStep::NAME]
+    }
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<CasscfResponseOutput>> {
         response_files(config, dims)

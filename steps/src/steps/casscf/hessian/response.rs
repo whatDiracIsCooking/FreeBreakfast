@@ -144,16 +144,7 @@ impl Step<MainBus> for CasscfHessianResponseStep {
     /// `[eri] mem_per_gpu` under a call's least, naming the key), and
     /// [`CouplingPairs`] beside no QD `[nevpt2]` or at fixed weights.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfHessianResponseOutput> {
-        // λ_c is in the writing run's CI phases and λ_o in its orbitals,
-        // which another CASSCF need not reproduce.
-        if shared.options::<Self>().load && !shared.options::<CasscfStep>().load {
-            return Err(Error::config(format!(
-                "[{}] load = true beside a [casscf] that does not load: λ is in the CI phases \
-                 and orbitals of the run that wrote it, which another CASSCF need not share; \
-                 set [casscf] load = true from the same run",
-                Self::TABLE
-            )));
-        }
+        files::check_gauge::<Self>(&shared.config)?;
         shared.config.refuse_conventional(Self::NAME)?;
         let aux = aux_basis::<Self>(shared)?;
         let (space, sets) = space_of(shared)?;
@@ -324,6 +315,10 @@ impl Step<MainBus> for CasscfHessianResponseStep {
 /// The module doc's "Its files".
 impl Entry for CasscfHessianResponseStep {
     type Options = crate::StepTable;
+
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[CasscfStep::NAME]
+    }
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<CasscfHessianResponseOutput>> {
         response_files(config, dims)

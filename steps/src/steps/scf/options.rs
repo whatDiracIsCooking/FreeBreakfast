@@ -176,25 +176,13 @@ impl Table for ScfTable {
         self.write
     }
 
-    /// Refuse an `[mo_store]` load beside an `[scf]` that does not load;
-    /// where the config asks for the SCF, a value out of range,
+    /// Where the config asks for the SCF, refuse a value out of range,
     /// `InvalidConfig` naming the key, and GDM or TRAH beside `[eri]
     /// fp32_copy` or at an open shell (`dims`), and TRAH and
     /// `follow_instability` at an open shell or beside `[eri] mode =
     /// "conventional"`, `Unsupported` naming the key and, for the spin,
     /// `[molecule]`'s line.
     fn check(&self, config: &Config, dims: &Dims) -> Result<()> {
-        // The MO store's blocks are in the writing run's orbitals, whose
-        // signs another SCF need not share: a reader that multiplies them
-        // into its own orbitals' vectors (the explicit orbital Hessian)
-        // needs that SCF.
-        if config.loads("mo_store") && !config.loads("scf") {
-            return Err(Error::config(
-                "[mo_store] load = true beside an [scf] that does not load: the MO store \
-                 is in the orbitals of the run that wrote it, whose signs another SCF need \
-                 not share; load [scf] from the same run",
-            ));
-        }
         if config.method().is_none() {
             return Ok(());
         }

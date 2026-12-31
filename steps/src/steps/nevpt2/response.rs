@@ -267,6 +267,10 @@ impl Step<MainBus> for Nevpt2ResponseStep {
 /// `nevpt2_response.json`, the multipliers and the extra adjoint (`files`').
 impl Entry for Nevpt2ResponseStep {
     type Options = Nevpt2ResponseTable;
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[CasscfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2ResponseOutput>> {
         files(config, dims)
     }

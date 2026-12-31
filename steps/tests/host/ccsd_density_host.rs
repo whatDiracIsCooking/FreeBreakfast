@@ -61,17 +61,16 @@ fn waters_gradient_plans_to_ccsd_density() {
     assert!(ledger.heap_total() >= 8 * 116 * (576 + 361));
 }
 
-/// A load over an empty input is refused at setup, naming the table and
-/// the record.
+/// A load over an input of the SCF's files alone is refused at setup,
+/// naming the table and the record.
 #[test]
 fn a_load_without_its_files_is_refused() {
-    let input = common::fresh_output("ccsd_density_host_empty");
-    std::fs::create_dir_all(&input).unwrap();
+    let input = common::water_scf_input("ccsd_density_host_scf");
     let text = text(
         "h2o.xyz",
         "cc-pvdz",
         "cc-pvdz-jkfit",
-        "[ccsd_density]\nload = true\n",
+        "[scf]\nload = true\n[ccsd_density]\nload = true\n",
     );
     let Err(error) = dry(&text, Some(input)) else {
         panic!("a load with no files is refused");

@@ -252,6 +252,10 @@ fn solve<'l>(
 impl Entry for Caspt2ResponseStep {
     type Options = Caspt2ResponseTable;
 
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[CasscfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutput>> {
         files(config, dims)
     }

@@ -26,6 +26,8 @@ use crate::files::{self, File, HostArray};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::beside_qd;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
+use crate::steps::cubic::Cubic;
+use crate::steps::densities::Scf;
 use crate::steps::eri::EriStep;
 use crate::steps::hessian_shell::HessianShellStep;
 use crate::steps::metric::MetricStep;
@@ -312,6 +314,14 @@ fn host_terms(
 /// `nevpt2_hessian_skeleton.npy` (the parent module's "Its files").
 impl Entry for Nevpt2HessianSkeletonStep {
     type Options = crate::StepTable;
+
+    /// The CASSCF beside a QD cubic, which sums the pairs with others.
+    fn gauge(config: &Config) -> &'static [&'static str] {
+        match beside_qd(config) && config.written::<Cubic<Scf>>() {
+            true => &[CasscfStep::NAME],
+            false => &[],
+        }
+    }
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2HessianSkeletonOutput>> {
         skeleton_files(config, dims)

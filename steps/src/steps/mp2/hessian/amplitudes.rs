@@ -324,6 +324,10 @@ impl Step<MainBus> for Mp2HessianAmplitudesStep {
 /// The batch, the phase's regime and the part's largest element.
 impl Entry for Mp2HessianAmplitudesStep {
     type Options = crate::StepTable;
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<Mp2HessianAmplitudesOutput>> {
         let (_, a, v) = orbitals(config, dims).unwrap_or_default();
         let (n, x) = (dims.n_ao, 3 * dims.n_atom);

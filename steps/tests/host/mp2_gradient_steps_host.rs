@@ -165,23 +165,24 @@ fn a_write_beside_the_terms_is_refused() {
 
 /// `[mp2] load = true` is the chain's `mp2`'s load: setup refuses it over
 /// an empty input for its `mp2.json`, naming the key. `[mp2_density] load =
-/// true` asks for its own three files, never the energy's.
+/// true` beside the SCF's asks for its own three files, never the
+/// energy's.
 #[test]
 fn an_mp2_load_is_mp2s() {
     let input = common::fresh_output("mp2_gradient_steps_host_empty");
     std::fs::create_dir_all(&input).unwrap();
     let spelled = text("h2o.xyz", "", "", "[mp2]\nload = true\n");
     let mut loads = config(&spelled).unwrap();
-    loads.input = Some(input.clone());
+    loads.input = Some(input);
     let error = refused("an [mp2] load", dry(loads));
     assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
     assert!(
         error.message.starts_with("[mp2] load = true") && error.message.contains("mp2.json"),
         "{error}"
     );
-    let spelled = text("h2o.xyz", "", "", "[mp2_density]\nload = true\n");
-    let mut loads = config(&spelled).unwrap();
-    loads.input = Some(input);
+    let tables = "[scf]\nload = true\n[mp2_density]\nload = true\n";
+    let mut loads = config(&text("h2o.xyz", "", "", tables)).unwrap();
+    loads.input = Some(common::water_scf_input("mp2_gradient_steps_host_scf"));
     let error = refused("an [mp2_density] load", dry(loads));
     assert!(
         error.message.starts_with("[mp2_density] load = true")

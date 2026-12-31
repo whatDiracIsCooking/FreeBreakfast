@@ -42,6 +42,7 @@ use fb_integrals_host::df_gradient::one_electron_sweep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
 use crate::steps::Entry;
+use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::passes::{after_state, states};
 use crate::steps::densities::{Densities, DensitiesOutput, Method};
 use crate::steps::hessian_shell::{HessianShellStep, holds_first_derivatives};
@@ -232,6 +233,14 @@ where
 {
     const METHOD: Option<&'static str> = Some(M::ENERGY);
     type Options = crate::StepTable;
+    /// The CASSCF where the coupling's passes are swept here.
+    fn gauge(config: &Config) -> &'static [&'static str] {
+        match after_state(config) > 0 {
+            true => &[CasscfStep::NAME],
+            false => &[],
+        }
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<OneElectronGradientOutput>> {
         let shape = Vec::from([dims.n_atom, 3]);
         let k = states(config);

@@ -4,7 +4,6 @@
 
 use fb_core::error_handling::{Error, Result};
 
-use super::Caspt2ResponseStep;
 use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
@@ -23,9 +22,7 @@ use crate::steps::gradient::sum::Gradient;
 /// reference; `multistate` other than `"none"`; and a `[casscf]` of two or
 /// more roots. A `[rasscf]` and a `[rasci]` refuse `[gradient]` themselves,
 /// and `[hessian]`, `[cubic]` and `[nac]` are refused as properties CASPT2
-/// has not. `frozen_core`, `shift` and `imaginary_shift` are taken. `load`
-/// is refused beside a `[casscf]` that does not load, as
-/// `[casscf_response]`'s is.
+/// has not. `frozen_core`, `shift` and `imaginary_shift` are taken.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Caspt2ResponseTable {
@@ -101,14 +98,6 @@ impl Table for Caspt2ResponseTable {
             Some(why) => Err(Error::config(format!(
                 "{at}: [gradient] beside [caspt2] {why}"
             ))),
-            None if self.load && !config.options::<CasscfStep>().load => {
-                Err(Error::config(format!(
-                    "[{}] load = true beside a [casscf] that does not load: the multipliers \
-                     are in the CI phases and orbitals of the run that wrote them, which \
-                     another CASSCF need not share; set [casscf] load = true from the same run",
-                    Caspt2ResponseStep::TABLE
-                )))
-            }
             None => Ok(()),
         }
     }

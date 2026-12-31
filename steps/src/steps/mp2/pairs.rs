@@ -195,6 +195,10 @@ impl Step<MainBus> for Mp2PairsStep {
 /// files").
 impl Entry for Mp2PairsStep {
     type Options = crate::StepTable;
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<Mp2PairsOutput>> {
         let b: HostArray<Mp2PairsOutput> = (|out| &out.b, |out| &mut out.b);
         Vec::from([

@@ -51,7 +51,7 @@ use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::densities::{Casscf, Method};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::{DfGradient, DfGradientOutput};
-use crate::steps::nevpt2::response::Nevpt2ResponseStep;
+use crate::steps::nevpt2::response::{Nevpt2ResponseStep, coupling_states};
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod pass;
@@ -304,6 +304,15 @@ impl Entry for DfGradient<Casscf> {
     /// `caspt2_response`.
     fn requests(shared: &Shared) -> Vec<&'static str> {
         Vec::from_iter(multipliers(shared))
+    }
+
+    /// The CASSCF beside a QD coupling, whose `nac` adds the response's
+    /// basis motion to the passes.
+    fn gauge(config: &Config) -> &'static [&'static str] {
+        match coupling_states(config).is_some() {
+            true => &[CasscfStep::NAME],
+            false => &[],
+        }
     }
 
     fn files(config: &Config, dims: &Dims) -> Vec<File<DfGradientOutput>> {

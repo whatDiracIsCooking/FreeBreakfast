@@ -322,6 +322,10 @@ impl Entry for CcsdStep {
     type Options = options::CcsdTable;
     const KIND: StepKind = StepKind::Energy;
 
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<CcsdOutput>> {
         let f = config.options::<Self>().frozen(dims);
         let (o, v) = (

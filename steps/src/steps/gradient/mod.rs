@@ -22,6 +22,7 @@
 pub(crate) mod df;
 pub(crate) mod sum;
 
+use df::DfGradientOutput;
 use fb_core::error_handling::{Error, Result};
 use fb_core::primitives::max_abs;
 use serde::Deserialize;
@@ -379,6 +380,21 @@ pub(crate) fn record<'a>(
         record["terms"] = terms.into();
     }
     record
+}
+
+/// Every method's report: the widest batch and whether the terms are
+/// apart.
+pub(crate) fn report(out: &DfGradientOutput, shared: &Shared) -> Vec<String> {
+    Vec::from([format!(
+        "df_gradient: aux batches of at most {} of {} rows, {}",
+        out.width,
+        shared.dims.eri.n_aux,
+        if out.exchange.is_some() {
+            "Coulomb and exchange apart"
+        } else {
+            "fused"
+        }
+    )])
 }
 
 #[cfg(test)]
