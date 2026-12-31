@@ -253,6 +253,16 @@ emit/caspt2_nac_reference.py
                   --pt2-density the PT2 transition density by
                   caspt2_reference.py's determinants, on no card. Needs
                   PySCF.
+emit/caspt2_gradient_reference_dw.py
+                  Write mrpt/gpu/tests/data/caspt2_gradient_dw/: the CASPT2
+                  gradient's references at dynamic weights, of the XDW and
+                  RMS forms and of a doublet, five-point differences of
+                  this tree's own [caspt2] energy along every Cartesian
+                  component at two steps: the skew H2CO SA-3's XDW and RMS
+                  states at equal weights, its XMS, XDW and RMS ones at
+                  beta = 3, and the skew water cation's one root and XMS
+                  states. Drives the fbf binary, so it holds the card, in
+                  several holds if asked (--runs, --seconds). Needs PySCF.
 emit/frozen_core_reference.py
                   Write basis/tests/data/frozen_core.json: PySCF's
                   chemcore_atm, the chemical-core orbital count by atomic

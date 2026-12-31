@@ -192,7 +192,8 @@ const TAG: &str = "cpp-final:";
 /// file of its own beside them, listed with the port's path, and
 /// so does a whole-calculation generator new to the tree whose references
 /// are no test's `_fd.json` (the dynamically weighted NEVPT2 Hessian's,
-/// the doublet's, and the uniform space's).
+/// the doublet's, and the uniform space's; and the CASPT2 gradient's at
+/// dynamic weights, of XDW and RMS and of a doublet).
 const CARRIED: &[(&str, &str)] = &[
     (
         "mrpt/gpu/tests/data/nevpt2_gradient/nevpt2_gradient.json",
@@ -385,6 +386,22 @@ const CARRIED: &[(&str, &str)] = &[
     (
         "mcscf/gpu/tests/data/nevpt2_hessian_uniform/h2o_skew_cation_sto3g_sa3.json",
         "tools/emit/open_shell_nevpt2_hessian_reference.py",
+    ),
+    (
+        "mrpt/gpu/tests/data/caspt2_gradient_dw/h2co_skew_ccpvdz_sa3.json",
+        "tools/emit/caspt2_gradient_reference_dw.py",
+    ),
+    (
+        "mrpt/gpu/tests/data/caspt2_gradient_dw/h2co_skew_ccpvdz_sa3_dw.json",
+        "tools/emit/caspt2_gradient_reference_dw.py",
+    ),
+    (
+        "mrpt/gpu/tests/data/caspt2_gradient_dw/h2o_skew_cation_sto3g.json",
+        "tools/emit/caspt2_gradient_reference_dw.py",
+    ),
+    (
+        "mrpt/gpu/tests/data/caspt2_gradient_dw/h2o_skew_cation_sto3g_sa3.json",
+        "tools/emit/caspt2_gradient_reference_dw.py",
     ),
 ];
 
