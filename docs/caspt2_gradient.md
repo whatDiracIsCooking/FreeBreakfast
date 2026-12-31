@@ -192,9 +192,11 @@ Each class pair P, R of [`caspt2.md`](caspt2.md), "The couplings", enters
 Q as L_P·C^{PR} T_R + L_R·C^{RP} T_P, with C^{RP} the transpose of C^{PR}:
 one call of the pair's adjoint with the matrix L_P T_Rᵀ + T_P L_Rᵀ in
 place of y_P y_Rᵀ. Its outputs are the rectangular bar F̄_it, F̄_ta or
-F̄_ia (½ to each triangle of f̄), the RDMs' bars at the order of that
-page's table, and σ, both ways, for "The kept span". C reads the pair
-(λ, w y) alone, never the shift's second pair.
+F̄_ia (½ to each triangle of f̄), and the RDMs' bars at the order of that
+page's table. Sij's and Sijr's metrics have a part no RDM enters, so for
+Sij–Sijr and Sijr–Sijrs the RDMs' bars against the RDMs give Q less that
+part's share. σ, both ways, for "The kept span", is the forward's at
+U_P = 1. C reads the pair (λ, w y) alone, never the shift's second pair.
 
 ### The kept span
 
@@ -292,8 +294,10 @@ C_JJ  = E2_J           C_IJ = ⟨Ĩ|H|Ψ¹_J̃⟩ = y_J · V^(IJ)      V^(IJ) = 
 ```
 
 R is a function of (h, B, c), never read as diag(E): its off-diagonal part
-is zero at the roots, its derivative is not. C is not symmetrized, W being
-symmetric. V^(IJ) is `trans_rdm3`'s at **bra J̃, ket Ĩ**, over J's bases
+is zero at the roots, its derivative is not. It leaves out the nuclear
+repulsion, the caller's to add to H_eff's diagonal, and at vectors that are
+not orthonormal its core energy goes with ⟨I|J⟩. C is not symmetrized, W
+being symmetric. V^(IJ) is `trans_rdm3`'s at **bra J̃, ket Ĩ**, over J's bases
 and frame; Sijrs has no share for I ≠ J.
 
 **A state's solve** is "The amplitudes' multiplier" at
