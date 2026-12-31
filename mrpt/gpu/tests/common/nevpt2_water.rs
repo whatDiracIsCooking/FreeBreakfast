@@ -9,7 +9,7 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, PinnedBuf};
-use fb_core_gpu::device::{GpuResources, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::testing::upload_at;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
@@ -640,6 +640,18 @@ impl QdTerms {
     }
 }
 
+/// The CASSCF's terms at a point ([`QdMoved::cas_terms`]).
+pub(crate) struct CasTerms {
+    /// The roots' energies, V_nn included.
+    pub energies: Vec<f64>,
+    /// g_SA over the packed pairs.
+    pub gradient: Vec<f64>,
+    /// f^SA, `n_mo²` column-major.
+    pub fock: Vec<f64>,
+    /// H c_r, side by side.
+    pub sigma: Vec<f64>,
+}
+
 /// L_QD's evaluation at a moved point, the multipliers held (the
 /// QD sibling of [`Moved`]): at orbitals C′ and unit roots c′_r, every term
 /// rebuilt there. h and B over C′ on the host and up; the couplings C_MN by
@@ -815,6 +827,91 @@ impl QdMoved {
         let (f_a, end) = read(held, &matrices.active, m * m, end)?;
         self.host = Some(end);
         Ok((e_core, g, f_i, f_a))
+    }
+
+    /// γ_SA at `weights` over the uploaded roots into `self.gamma` and
+    /// `self.gamma2`, what [`QdMoved::fock`] reads.
+    fn average(&mut self, held: &mut Held<'_>, p: &SaPoint<'_, '_, '_>, weights: &[f64]) -> Status {
+        let (dim, a) = (self.sigma.len(), self.gamma.len().isqrt());
+        rdm::rdm12(
+            held.gpu(0),
+            p.sets,
+            CiLayout::Full,
+            weights,
+            &part(&self.vectors, 0, self.roots * dim),
+            &mut part_mut(&mut self.gamma, 0, a * a),
+            &mut part_mut(&mut self.gamma2, 0, a.pow(4)),
+            &mut self.scratch,
+        )
+    }
+
+    /// H c′_r of the uploaded roots, side by side, over the active space
+    /// [`QdMoved::fock`] left and its `e_core`.
+    fn sigmas(
+        &mut self,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        e_core: f64,
+    ) -> Result<Vec<f64>> {
+        let (nr, dim) = (self.roots, self.sigma.len());
+        let a = self.gamma.len().isqrt();
+        let end = self.host.take().expect("the host end is home");
+        let (h_eff, end) = read(held, &self.integrals[0], a * a, end)?;
+        let (eri, end) = read(held, &self.integrals[1], a.pow(4), end)?;
+        let mut end = p
+            .spare
+            .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, end)?
+            .sync()?;
+        let mut h_c = Vec::with_capacity(nr * dim);
+        for r in 0..nr {
+            p.spare.apply(
+                held.gpu(0),
+                p.sets.0,
+                p.sets.1,
+                CiLayout::Full,
+                &part(&self.vectors, r * dim, dim),
+                &mut part_mut(&mut self.sigma, 0, dim),
+                &mut self.scratch,
+            )?;
+            let (hc, back) = read(held, &self.sigma, dim, end)?;
+            end = back;
+            h_c.extend(hc);
+        }
+        self.host = Some(end);
+        Ok(h_c)
+    }
+
+    /// The CASSCF's own terms at the orbitals and the unit roots `at`, both
+    /// on the host, at `p`'s weights: what an L of any method is made of
+    /// beside its correlation energy. h, B and the roots there are left up
+    /// ([`QdMoved::uploaded`]).
+    pub(crate) fn cas_terms<E>(
+        &mut self,
+        s: &Shared<E>,
+        manager: &EriManager,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        b_rows: &[f64],
+        at: [&[f64]; 2],
+    ) -> Result<CasTerms> {
+        self.upload(s, held, b_rows, at[0], at[1])?;
+        self.average(held, p, p.weights)?;
+        let (e_core, gradient, f_i, f_a) = self.fock(s, manager, held, p)?;
+        let sigma = self.sigmas(held, p, e_core)?;
+        let columns = at[1].chunks(s.dim()).zip(sigma.chunks(s.dim()));
+        Ok(CasTerms {
+            energies: columns
+                .map(|(c, h)| c.iter().zip(h).map(|(c, h)| c * h).sum())
+                .collect(),
+            gradient,
+            fock: f_i.iter().zip(&f_a).map(|(i, a)| i + a).collect(),
+            sigma,
+        })
+    }
+
+    /// h, B and the roots of the last moved point, on gpu0.
+    pub(crate) fn uploaded(&self) -> [&DeviceBuf<f64>; 3] {
+        [&self.h_mo, &self.b_mo, &self.vectors]
     }
 
     /// The orbital gradient of `Σ_M mix_M E_M + Σ_{r<s} zeta_sr ⟨c_s|H|c_r⟩`
@@ -1045,58 +1142,18 @@ impl QdMoved {
     ) -> Result<(QdTerms, Vec<usize>)> {
         use fb_mrpt::nevpt2::{qd, qd_adjoint};
         let f = s.functional();
-        let (m, a, q) = (f.n_mo(), f.counts.act, f.counts.aux);
+        let (m, q) = (f.n_mo(), f.counts.aux);
         let (dim, nr) = (s.dim(), self.roots);
         let mut weights = p.weights.to_vec();
         self.upload(s, held, b_rows, c, roots)?;
         let root = |r: usize| &roots[r * dim..(r + 1) * dim];
         let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
 
-        // γ_SA at `weights` into `self.gamma` and `self.gamma2`, then the
-        // active space and the Fock at C′ there: g_SA and f^SA.
-        let fock_at = |this: &mut Self,
-                       held: &mut Held<'_>,
-                       p: &mut SaPoint<'_, '_, '_>,
-                       weights: &[f64]|
-         -> Result<_> {
-            rdm::rdm12(
-                held.gpu(0),
-                p.sets,
-                CiLayout::Full,
-                weights,
-                &part(&this.vectors, 0, nr * dim),
-                &mut part_mut(&mut this.gamma, 0, a * a),
-                &mut part_mut(&mut this.gamma2, 0, a.pow(4)),
-                &mut this.scratch,
-            )?;
-            this.fock(s, manager, held, p)
-        };
-        let (e_core, mut g, mut f_i, mut f_a) = fock_at(self, held, p, &weights)?;
+        self.average(held, p, &weights)?;
+        let (e_core, mut g, mut f_i, mut f_a) = self.fock(s, manager, held, p)?;
 
         // H₀ c′_r over C′'s active space: E_r, the CI terms and the pairs'.
-        let end = self.host.take().expect("the host end is home");
-        let (h_eff, end) = read(held, &self.integrals[0], a * a, end)?;
-        let (eri, end) = read(held, &self.integrals[1], a.pow(4), end)?;
-        let mut end = p
-            .spare
-            .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, end)?
-            .sync()?;
-        let mut h_c = Vec::with_capacity(nr * dim);
-        for r in 0..nr {
-            p.spare.apply(
-                held.gpu(0),
-                p.sets.0,
-                p.sets.1,
-                CiLayout::Full,
-                &part(&self.vectors, r * dim, dim),
-                &mut part_mut(&mut self.sigma, 0, dim),
-                &mut self.scratch,
-            )?;
-            let (hc, back) = read(held, &self.sigma, dim, end)?;
-            end = back;
-            h_c.extend(hc);
-        }
-        self.host = Some(end);
+        let h_c = self.sigmas(held, p, e_core)?;
         let hc = |r: usize| &h_c[r * dim..(r + 1) * dim];
         let energies: Vec<f64> = (0..nr).map(|r| dot(root(r), hc(r))).collect();
 
@@ -1104,7 +1161,8 @@ impl QdMoved {
         // f^SA again at them.
         if let Some(dynamic) = dynamic {
             weights = dynamic.weights(&energies);
-            (_, g, f_i, f_a) = fock_at(self, held, p, &weights)?;
+            self.average(held, p, &weights)?;
+            (_, g, f_i, f_a) = self.fock(s, manager, held, p)?;
         }
         let orbital: f64 = g.iter().zip(mult.z_o).map(|(g, z)| g * z).sum();
         let phi: f64 = f_i
