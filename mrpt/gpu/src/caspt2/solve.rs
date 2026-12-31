@@ -58,7 +58,7 @@ use fb_core_gpu::turn_read;
 
 use super::classes::{Level, OrbitalEnergies, Paired, block_scratch, class_scratch, pairs_up};
 use super::sigma_it::{basis, tuples};
-use super::sigma_ta::{TaPair, sigma_ta_scratch};
+use super::sigma_ta::{PAIRS as TA, sigma_ta_scratch};
 use super::{Inputs, Shift, Space, sigma_ia, sigma_it};
 use crate::class::{Batch, Class};
 use crate::integrals::Counts;
@@ -80,15 +80,6 @@ pub const CLASSES: [Class; 8] = [
     Class::Srs,
     Class::Sij,
     Class::Sir,
-];
-
-/// The f_ta pairs.
-const TA: [TaPair; 5] = [
-    TaPair::SiSir,
-    TaPair::SrSrs,
-    TaPair::SijSijr,
-    TaPair::SirSrsi,
-    TaPair::SijrSijrs,
 ];
 
 /// The f_ia pairs, the smaller class first.

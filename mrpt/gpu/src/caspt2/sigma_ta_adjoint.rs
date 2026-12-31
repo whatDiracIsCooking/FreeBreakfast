@@ -2,59 +2,59 @@
 //! sets.
 //!
 //! It is the adjoint of [`super::sigma_ta`]'s [`sigma_ta`] onto the Fock and
-//! the RDMs ([`sigma_ta_adjoint`] over [`sigma_ta_adjoint_scratch`]'s doubles),
-//! over its dm3 pairs, Si–Sir and Sr–Srs; every other pair is refused.
+//! the RDMs ([`sigma_ta_adjoint`] over [`sigma_ta_adjoint_scratch`]'s
+//! doubles), at each of its five pairs.
 //!
 //! # The form
 //!
-//! For a pair (P, Q), P the lower class and Q the upper, and each class's
-//! two amplitude sets L and T, the scalar differentiated is
+//! For a pair (P, Q), P the lower class and Q the upper, the scalar
+//! differentiated is [`super::sigma_it_adjoint`]'s ("The form"), at the
+//! same amplitudes, a paired class's ± ones through T:
 //!
 //! ```text
 //! Q(L, T) = L_P · σ_P(T_Q) + L_Q · σ_Q(T_P)
 //! ```
 //!
-//! σ the forward's, both ways, its sign and factors the forward's and no ½
-//! or 2 of this module's. The bases U and the amplitudes are held fixed.
-//! Q(L, T) = Q(T, L), so a state's `w E2(y) + λ · (M y + b)` passes
-//! `L = w y + λ` and `T = y`, in either place, and at `L = T` it is
-//! `2 T_P · σ_P(T_Q)`, one array passed as both.
-//!
-//! **Amplitudes** are the forward's: PC's per-tuple coordinates, every
-//! ordered tuple its own, `m` modes last. A paired class's ± coordinates z
-//! go through T first, `L = T z_L`
-//! ([`Paired::to_tuples`](super::classes::Paired::to_tuples)), as they do
-//! for the forward: `z_L · Tᵀ σ(T z_T) = (T z_L) · σ(T z_T)`, T held as U
-//! is, and nothing comes back through Tᵀ.
-//!
 //! # The reverse
 //!
 //! With the forward's raw amplitudes `z = U_P y_P` and `x = U_Q y_Q`, its
-//! label swaps M(f), S the lower class's metric and Sr–Srs's δ factors
-//! `g(x)` and `h(z)`, Q is, over (y_P, y_Q) = (L_P, T_Q) and (T_P, L_Q),
+//! label swaps M(f), S the lower class's metric, V a paired lower class's
+//! sum over the exchange partner (`α z_t + β z_t′`, Sij's and Sijr's; 1 for
+//! the rest) and Sr–Srs's δ factors `g(x)` and `h(z)`, Q is, over
+//! (y_P, y_Q) = (L_P, T_Q) and (T_P, L_Q),
 //!
 //! ```text
-//! Q      = Σ ⟨z, S M(f) x⟩ − ⟨Γ, z ⊗ g(x)⟩          ⟨Γ, z ⊗ g(x)⟩ = ⟨h(z), g(x)⟩
-//! F̄[y, r] += Σ (S z)[…y…] x[…r…]                    each swap's, less h(z)'s with x
-//! S̄[a, b] += Σ_t (z_L[t, a] (M x_T)[t, b] + (M x_L)[t, a] z_T[t, b])
+//! Q      = Σ ⟨z, S V M(f) x⟩ − ⟨Γ, z ⊗ g(x)⟩          ⟨Γ, z ⊗ g(x)⟩ = ⟨h(z), g(x)⟩
+//! F̄[y, r] += Σ (S V z)[…y…] x[…r…]                    each swap's, less h(z)'s with x
+//! S̄[a, b] += Σ_t (z_L[t, a] (V M x_T)[t, b] + (M x_L)[t, a] (V z_T)[t, b])
 //! Γ̄[r, p, q, t] −= Σ_b z[b, p, q, r] g[b, t]
 //! ```
 //!
 //! and S̄ goes back through the metric's regrouping and intermediates onto
-//! dm3 (Sr's) or dm2 and dm3 (Si's), Γ̄ being dm2's; neither reads dm1.
-//! S is built here from the state's RDMs, as [`super::classes::class_block`] builds it.
+//! the RDMs it is built of, Γ̄ being dm2's:
 //!
-//! **The bars** ([`Bars`]) are raw partial derivatives at the index order
-//! the forward reads, with no permutational symmetry imposed on the RDMs'.
-//! F̄ reads S symmetric, as a state's is. The Fock's is the
-//! **rectangular** `F̄[w, a] = ∂Q/∂f_wa`, whole, at the entries of f that
+//! | Pair | Its metric reads | S⁰ |
+//! |---|---|---|
+//! | Si–Sir | dm2, dm3 | 0 |
+//! | Sr–Srs | dm3 | 0 |
+//! | Sij–Sijr | dm1, dm2 | `4 δ_ik δ_jl − 2 δ_il δ_jk` at `[ij, kl]` |
+//! | Sir–Srsi | dm1, dm2 | 0 |
+//! | Sijr–Sijrs | dm1 | `2 δ_pq` |
+//!
+//! S is built here from the state's RDMs, as
+//! [`super::classes::class_block`] builds it.
+//!
+//! **The constant's share.** Sij's and Sijr's hole metrics are affine in
+//! the RDMs, S⁰ what they are at none. S⁰ has no bar, so there
+//! `Σ_n ⟨dmn‾, dmn⟩ = Q − ⟨S̄, S⁰⟩`, the second Q at RDMs of zero; for the
+//! other pairs it is Q. `⟨F̄, f⟩ = Q` at every pair.
+//!
+//! **The bars** ([`Bars`]) are [`super::sigma_it_adjoint`]'s ("The bars"),
+//! raw at the index order the forward reads, U held. The Fock's is the
+//! **rectangular** `F̄[w, a] = ∂Q/∂f_wa` at the entries
 //! [`FockBlock::ActiveVirtual`](super::FockBlock::ActiveVirtual) names,
-//! nothing at `(a, w)`: the symmetric bar, which pairs with a symmetric df
-//! over every ordered pair, is `f̄_wa = f̄_aw = ½ F̄[w, a]`, so the caller
-//! takes `½ (F̄ + F̄ᵀ)` once over every contribution to the array.
-//!
-//! **Where a class's cut drops a mode** its U turns with S, and neither
-//! bar holds that rotation: U is held.
+//! nothing at `(a, w)`: the caller takes `½ (F̄ + F̄ᵀ)` once. F̄ reads S
+//! symmetric, and under both labels' exchange, as a state's is.
 
 use std::ops::DerefMut;
 
@@ -71,15 +71,13 @@ pub use super::sigma_it_adjoint::{Bars, Side};
 #[cfg(doc)]
 use super::sigma_ta::sigma_ta;
 use super::sigma_ta::{
-    DELTA_G, DELTA_GAMMA, DELTA_H, Laid, Raw, TaPair, delta_len, shapes, sigma_ta_scratch,
+    DELTA_G, DELTA_GAMMA, DELTA_H, Laid, PAIRS, Raw, TaPair, delta_len, paired_len, partner_sum,
+    shapes, sigma_ta_scratch,
 };
 use super::{Inputs, Space};
 use crate::class::Class;
 use crate::nevpt2::pc_adjoint::swapped;
 use crate::nevpt2::sc_adjoint::whole_mut;
-
-/// The pairs this module takes: the dm3 pairs.
-const TAKEN: [TaPair; 2] = [TaPair::SiSir, TaPair::SrSrs];
 
 /// The contraction onto S̄ of the raw amplitudes its two labels index.
 const ONTO_METRIC: &str = "ta,tb->ab";
@@ -88,17 +86,15 @@ const ONTO_METRIC: &str = "ta,tb->ab";
 /// class.
 ///
 /// # Errors
-/// `InvalidConfig` naming the classes for a pair this module does not
-/// take.
-fn taken(first: Class, second: Class) -> Result<(TaPair, bool)> {
-    let is = |a, b| TAKEN.into_iter().find(|p| p.classes() == (a, b));
+/// `InvalidConfig` naming the classes for a pair f_ta does not couple.
+fn pair_of(first: Class, second: Class) -> Result<(TaPair, bool)> {
+    let is = |a, b| PAIRS.into_iter().find(|p| p.classes() == (a, b));
     is(first, second)
         .map(|p| (p, false))
         .or_else(|| is(second, first).map(|p| (p, true)))
         .ok_or_else(|| {
             Error::config(format!(
-                "caspt2 sigma_ta_adjoint: {first:?} and {second:?} are not a dm3 pair, the only \
-                 ones whose coupling runs backwards"
+                "caspt2 sigma_ta_adjoint: f_ta does not couple {first:?} and {second:?}"
             ))
         })
 }
@@ -133,7 +129,7 @@ fn lens(pair: TaPair, space: &Space) -> Result<Lens> {
             most = most.max(most_bytes([(&*back, &laid.gb, &upper, &laid.f)])?);
         }
     }
-    let raw = t_up * d_up + 2 * t_lo * d_lo + delta_len(pair, c);
+    let raw = t_up * d_up + 2 * t_lo * d_lo + paired_len(pair, c) + delta_len(pair, c);
     // The forward's own holds the same tenants and its contractions'.
     let amplitudes =
         (raw + most.div_ceil(size_of::<f64>())).max(sigma_ta_scratch(pair, space, (d_lo, d_up))?);
@@ -149,8 +145,8 @@ fn lens(pair: TaPair, space: &Space) -> Result<Lens> {
 ///
 /// They are δ, the lower class's metric S with its intermediates and its
 /// bar, and the larger of S's build or way back and the amplitudes' share:
-/// both classes' raw amplitudes, the lower's twice, Sr–Srs's δ factor and
-/// the most a contraction takes.
+/// both classes' raw amplitudes, the lower's twice, a paired lower class's
+/// sum, Sr–Srs's δ factor and the most a contraction takes.
 ///
 /// ```
 /// use fb_mrpt::caspt2::Space;
@@ -163,14 +159,14 @@ fn lens(pair: TaPair, space: &Space) -> Result<Lens> {
 ///     // S and its bar are n_act⁶ each.
 ///     assert!(sigma_ta_adjoint_scratch(pair.0, pair.1, &space).unwrap() > 2 * 3_usize.pow(6));
 /// }
-/// assert!(sigma_ta_adjoint_scratch(Class::Sij, Class::Sijr, &space).is_err());
+/// assert!(sigma_ta_adjoint_scratch(Class::Si, Class::Sr, &space).is_err());
 /// ```
 ///
 /// # Errors
-/// `InvalidConfig` naming the classes for a pair this module does not
-/// take, or for a contraction past the BLAS's 32-bit dispatch.
+/// `InvalidConfig` naming the classes for a pair f_ta does not couple, or
+/// for a contraction past the BLAS's 32-bit dispatch.
 pub fn sigma_ta_adjoint_scratch(first: Class, second: Class, space: &Space) -> Result<usize> {
-    let (pair, _) = taken(first, second)?;
+    let (pair, _) = pair_of(first, second)?;
     let lens = lens(pair, space)?;
     Ok(space.counts.act.pow(2) + lens.made + 2 * lens.metric + lens.rest)
 }
@@ -199,8 +195,8 @@ pub fn sigma_ta_adjoint_scratch(first: Class, second: Class, space: &Space) -> R
 /// ```
 ///
 /// # Errors
-/// `InvalidConfig` naming the classes for a pair this module does not
-/// take, or for `scratch` under [`sigma_ta_adjoint_scratch`]'s; `Unsupported`
+/// `InvalidConfig` naming the classes for a pair f_ta does not couple, or
+/// for `scratch` under [`sigma_ta_adjoint_scratch`]'s; `Unsupported`
 /// for inputs whose core-refilling functions are struck; a copy's, an
 /// einsum's or a contraction's failure.
 ///
@@ -209,7 +205,7 @@ pub fn sigma_ta_adjoint_scratch(first: Class, second: Class, space: &Space) -> R
 #[debug_requires(
     sides.iter().all(|s| {
         let c = &inputs.space.counts;
-        TAKEN.iter().all(|&pair| {
+        PAIRS.iter().all(|&pair| {
             let (lo, up) = pair.classes();
             let [(t_lo, d_lo), (t_up, d_up)] = shapes(pair, c);
             [(lo, t_lo, d_lo), (up, t_up, d_up)].iter().all(|&(class, t, d)| {
@@ -243,7 +239,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
     let [first, second] = sides;
-    let (pair, upper_first) = taken(first.class, second.class)?;
+    let (pair, upper_first) = pair_of(first.class, second.class)?;
     let (lower, upper) = if upper_first {
         (second, first)
     } else {
@@ -289,7 +285,7 @@ where
         let (x, mut rest) = split_at_mut(&mut rest, t_up * d_up);
         let (z, mut rest) = split_at_mut(&mut rest, t_lo * d_lo);
         let (w, mut rest) = split_at_mut(&mut rest, t_lo * d_lo);
-        let (v, mut rest) = split_at_mut(&mut rest, 0);
+        let (v, mut rest) = split_at_mut(&mut rest, paired_len(pair, &c));
         let (g, work) = split_at_mut(&mut rest, delta_len(pair, &c));
         let mut held = Raw {
             x,
@@ -358,7 +354,7 @@ impl Reverse<'_, '_> {
                 &mut held.work,
             )?;
         }
-        // F̄ = (S z) x over each swap's labels.
+        // F̄ = (S V z) x over each swap's labels.
         held.covariant(gpu, laid, &self.s)?;
         for swap in laid.steps() {
             contract(
@@ -372,7 +368,8 @@ impl Reverse<'_, '_> {
                 &mut held.work,
             )?;
         }
-        // M x in the covariant's place, then S̄, the σ's own class first.
+        // M x in the covariant's place, then S̄: the row the σ's own class,
+        // the column's partner sum the forward's.
         gpu.stream().zero(&mut held.w)?;
         for swap in laid.steps() {
             contract(
@@ -389,6 +386,11 @@ impl Reverse<'_, '_> {
         let (row, column) = match way {
             Way::OntoLower => (&held.z, &held.w),
             Way::OntoUpper => (&held.w, &held.z),
+        };
+        let column = if partner_sum(gpu, laid, column, &mut held.v)? {
+            &held.v
+        } else {
+            column
         };
         contract(
             gpu,

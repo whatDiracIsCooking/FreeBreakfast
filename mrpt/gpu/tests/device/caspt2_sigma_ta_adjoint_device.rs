@@ -1,7 +1,6 @@
 //! `fb_mrpt::caspt2::sigma_ta_adjoint` on GPU 0 (tier 4;
 //! `docs/caspt2_gradient.md`, "The couplings' adjoint"): the f_ta couplings
-//! backwards at the dm3 pairs, Si–Sir and Sr–Srs, over the oracle's water
-//! CAS(4,4) with a seeded random CI vector and with a frozen core, each
+//! backwards at every pair, over the oracle's water CAS(4,4) with a seeded random CI vector and with a frozen core, each
 //! class's basis its own (a paired class's ± blocks its `paired`'s), f
 //! seeded over every orbital, and the amplitudes seeded in the classes'
 //! orthonormal coordinates, a paired class's ± ones through T.
@@ -11,18 +10,19 @@
 //!   alone and all four together, against the five-point difference of
 //!   `L_P · σ_P(T_Q) + L_Q · σ_Q(T_P)` rebuilt by the forward's `class_block`
 //!   and `sigma_ta` at the same U's and amplitudes. The scalar is linear in
-//!   f and in the RDMs, so quadratic along the line and the stencil exact at
+//!   f and affine in the RDMs, so quadratic along the line and the stencil exact at
 //!   any step; at the step 1 both sides are the same sums in another order,
 //!   under 1e5 terms deep, and ε of those over the sums' own cancellation is
 //!   under 1e-10 of the derivative. The RDMs' directions have no symmetry,
 //!   so each bar is held to the index order the forward reads.
 //! - **At L = T** (`at_equal_sets_the_bars_give_twice_the_coupling`): the
 //!   scalar is `2 T_P · σ_P(T_Q)` by the forward's symmetry, and by Euler's
-//!   theorem over the same linearity `⟨F̄, f⟩` and `Σ_n ⟨dmn‾, dmn⟩` are each
-//!   the scalar. The forward's scalar and the first are held within 1e-12
+//!   theorem over the same linearity so are `⟨F̄, f⟩` and `Σ_n ⟨dmn‾, dmn⟩`
+//!   with the forward's scalar at RDMs of zero, the share of the constant in
+//!   Sij's and Sijr's hole metrics. The forward's scalar and the first are held within 1e-12
 //!   of `2 ‖T_P‖ ‖σ_P(T_Q)‖`, the bound the forward's own symmetry is held
-//!   to. The second within 1e-12 of `Σ_n Σ |dmn‾ dmn|`, what the inner
-//!   product rounds at: S̄ is over the raw labels, where a metric's small
+//!   to. The second within 1e-12 of `Σ_n Σ |dmn‾ dmn|` and the
+//!   constant's share, what their sum rounds at: S̄ is over the raw labels, where a metric's small
 //!   eigenvalue s puts 1/√s in U, and its terms cancel.
 //!
 //! One run each, the bars by that analysis (`docs/testing.md`,
@@ -64,6 +64,8 @@ struct Pair<'a> {
     gpu: &'a GpuResources,
     inputs: Inputs<'a>,
     of: TaPair,
+    /// The RDMs it reads.
+    reads: &'static [usize],
     /// The lower class's basis and the upper's.
     bases: [&'a Solved; 2],
 }
@@ -158,7 +160,17 @@ impl Pair<'_> {
     }
 }
 
-/// `check` at each dm3 pair of each case: its name, the pair, its fields
+/// Each pair and the RDMs its metric and δ terms read, by [`FIELDS`]'
+/// place.
+const PAIRS: [(TaPair, &[usize]); 5] = [
+    (TaPair::SiSir, &[2, 3]),
+    (TaPair::SrSrs, &[2, 3]),
+    (TaPair::SijSijr, &[1, 2]),
+    (TaPair::SirSrsi, &[1, 2]),
+    (TaPair::SijrSijrs, &[1]),
+];
+
+/// `check` at each pair of each case: its name, the pair, its fields
 /// (f seeded) and two seeded sets.
 fn each_pair(seed: u64, mut check: impl FnMut(&str, &Pair<'_>, &Fields, Sets)) {
     let ledger = ledger();
@@ -176,7 +188,7 @@ fn each_pair(seed: u64, mut check: impl FnMut(&str, &Pair<'_>, &Fields, Sets)) {
             host(&inputs.dm2),
             host(&inputs.dm3),
         ];
-        for (k, of) in [TaPair::SiSir, TaPair::SrSrs].into_iter().enumerate() {
+        for (k, (of, reads)) in PAIRS.into_iter().enumerate() {
             let (lo, up) = of.classes();
             let (lo, up) = (
                 solved(&budget, &gpu, lo, &inputs),
@@ -187,6 +199,7 @@ fn each_pair(seed: u64, mut check: impl FnMut(&str, &Pair<'_>, &Fields, Sets)) {
                 gpu: &gpu,
                 inputs,
                 of,
+                reads,
                 bases: [&lo, &up],
             };
             let set = |at: u64| {
@@ -212,9 +225,15 @@ fn the_bars_match_the_scalars_difference() {
         let directions: Fields = [0, 1, 2, 3].map(|k| seeded(9246 + k as u64, fields[k].len()));
         let analytic = [0, 1, 2, 3].map(|k| 0.5 * dot(&bars[k], &directions[k]));
         let all = (0..4).collect::<Vec<_>>();
-        // Neither pair reads dm1: no bar, and no difference to hold it to.
-        assert!(bars[1].iter().all(|&x| x == 0.0), "{name}: dm1's bar");
-        for along in [&all[..], &[0], &[2], &[3]] {
+        // An RDM the pair does not read has no bar, and no difference to
+        // hold it to.
+        for k in 1..4 {
+            let none = bars[k].iter().all(|&x| x == 0.0);
+            let (of, field) = (pair.of, FIELDS[k]);
+            assert_eq!(none, !pair.reads.contains(&k), "{name}: {of:?}: {field}");
+        }
+        let alone = std::iter::once(&all[..1]).chain(pair.reads.chunks(1));
+        for along in std::iter::once(&all[..]).chain(alone) {
             let want = FIRST_5.accumulate(1.0, |x| {
                 let mut at = fields.clone();
                 for &k in along {
@@ -254,6 +273,9 @@ fn at_equal_sets_the_bars_give_twice_the_coupling() {
             pair.sigma(inputs, &s, Toward::Lower, &sets.right[1])
         });
         let forward = pair.scalar(fields, &sets);
+        let [f, rdms @ ..] = fields;
+        let [dm1, dm2, dm3] = rdms.each_ref().map(|x| x.iter().map(|_| 0.0).collect());
+        let constant = pair.scalar(&[f.clone(), dm1, dm2, dm3], &sets);
         let y = &sets.right[0];
         let want = 2.0 * dot(y, &sigma);
         let bound = 2.0 * norm(y) * norm(&sigma);
@@ -267,7 +289,7 @@ fn at_equal_sets_the_bars_give_twice_the_coupling() {
         for (by, got, bound) in [
             ("the forward", forward, bound),
             ("f", through_f, bound),
-            ("the RDMs", through_rdms, terms),
+            ("the RDMs", through_rdms + constant, terms + constant.abs()),
         ] {
             let miss = (got - want).abs();
             println!(
