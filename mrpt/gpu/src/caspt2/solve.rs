@@ -315,7 +315,7 @@ impl Slot {
 }
 
 /// `src` read back through `host`.
-fn down<H>(
+pub(super) fn down<H>(
     gpu: &GpuResources,
     host: &mut Option<H>,
     src: &impl DeviceSlice<f64>,

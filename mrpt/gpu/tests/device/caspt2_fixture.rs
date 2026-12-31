@@ -21,6 +21,7 @@
 use fb_ci::rdm::{Parity, rdm4_f, rdm4_f_scratch_len};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
+use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scratch, Ledger};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, syevd_lwork};
 use fb_core_gpu::testing;
@@ -870,6 +871,74 @@ impl Raw {
             ..*self
         }
     }
+
+    /// The one-root CAS(2,2) reference with its two active orbitals turned
+    /// by `theta`, h, B and the CI vector together: the same state.
+    pub(crate) fn active_turn(&self, theta: f64) -> Self {
+        let (m, nc) = (self.space.n_mo(), self.space.n_core());
+        assert_eq!(self.space.counts.act, 2, "two active orbitals");
+        // W: a turn by θ of the two active orbitals; one electron of each spin
+        // over two orbitals, so the CI matrix c[α][β] turns as Wᵀ c W.
+        let (cos, sin) = (theta.cos(), theta.sin());
+        let mut w = vec![0.0; m * m];
+        for k in 0..m {
+            w[k * m + k] = 1.0;
+        }
+        let (t, u) = (nc, nc + 1);
+        (w[t * m + t], w[t * m + u], w[u * m + t], w[u * m + u]) = (cos, -sin, sin, cos);
+        let mut turned = self.turned(&w);
+        let small = [[cos, -sin], [sin, cos]];
+        let c = &self.ci;
+        turned.ci = (0..4)
+            .map(|k| {
+                let (p, s) = (k / 2, k % 2);
+                (0..2)
+                    .flat_map(|x| (0..2).map(move |y| (x, y)))
+                    .map(|(x, y)| small[x][p] * c[x * 2 + y] * small[y][s])
+                    .sum()
+            })
+            .collect();
+        turned
+    }
+}
+
+/// A seeded orthogonal W (`n_mo²` row-major) turning within the core and
+/// within the virtuals, the active orbitals fixed: Gram–Schmidt over a
+/// seeded block.
+pub(crate) fn core_and_virtual_turn(space: &Space, seed: u64) -> Vec<f64> {
+    let (m, nc, a) = (space.n_mo(), space.n_core(), space.counts.act);
+    let mut state = Seeded::lcg64(seed);
+    let mut next = || 0.5 * state.next_f64();
+    let mut w = vec![0.0; m * m];
+    for k in nc..nc + a {
+        w[k * m + k] = 1.0;
+    }
+    for (at, len) in [(0, nc), (nc + a, m - nc - a)] {
+        // Columns of I + a seeded block, made orthonormal in turn.
+        let mut columns: Vec<Vec<f64>> = (0..len)
+            .map(|j| {
+                (0..len)
+                    .map(|i| f64::from(u8::from(i == j)) + next())
+                    .collect()
+            })
+            .collect();
+        for j in 0..len {
+            let (done, rest) = columns.split_at_mut(j);
+            let column = &mut rest[0];
+            for k in done.iter() {
+                let dot: f64 = column.iter().zip(k).map(|(x, y)| x * y).sum();
+                column.iter_mut().zip(k).for_each(|(x, y)| *x -= dot * y);
+            }
+            let norm = columns[j].iter().map(|x| x * x).sum::<f64>().sqrt();
+            columns[j].iter_mut().for_each(|x| *x /= norm);
+        }
+        for (j, column) in columns.iter().enumerate() {
+            for (i, x) in column.iter().enumerate() {
+                w[(at + i) * m + at + j] = *x;
+            }
+        }
+    }
+    w
 }
 
 /// `fb_mrpt::caspt2::state`'s body over `raw`'s committed `(h, B)` and
