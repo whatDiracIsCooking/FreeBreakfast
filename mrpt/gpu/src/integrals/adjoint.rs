@@ -7,7 +7,8 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
+    wwr_blas_operation,
 };
 use fb_recipes::einsum::{Block, permute};
 
@@ -298,53 +299,33 @@ impl<'a> Gemms<'a> {
         y_t: &Part<'_, f64>,
         c_t: &Part<'_, f64>,
     ) -> Status {
-        let (gpu, counts) = (self.gpu, self.counts);
-        lambda.open(gpu, counts, x.block, x.rows.clone())?;
+        let counts = self.counts;
+        lambda.open(self.gpu, counts, x.block, x.rows.clone())?;
         let (mut onto, line, swapped) = lambda.seat(counts, x.block, [x.rows.start, 0]);
         let line = stride(line)?;
         if swapped {
             // B_vc's (r, i) lies at B_cv's (i, r): over i, the run's
             // r a run of rows n_aux apart.
-            gpu.gemm_strided_batched(
-                OP_N,
-                OP_N,
-                self.q,
-                tile.x,
-                tile.k,
-                1.0,
-                y_t,
-                self.q,
-                0,
-                c_t,
-                self.run,
-                i64::from(self.cols),
-                1.0,
-                &mut onto,
-                self.q,
-                line,
-                self.ny,
-            )
+            let members = Members {
+                op: OP_N,
+                n: tile.x,
+                k: tile.k,
+                batch: self.ny,
+                ldc: self.run,
+                apart: i64::from(self.cols),
+            };
+            self.shared(&members, y_t, c_t, &mut onto, line)
         } else {
             // Over x, its y a run of rows n_aux apart.
-            gpu.gemm_strided_batched(
-                OP_N,
-                OP_N,
-                self.q,
-                self.ny,
-                tile.k,
-                1.0,
-                y_t,
-                self.q,
-                0,
-                c_t,
-                self.cols,
-                i64::from(self.run),
-                1.0,
-                &mut onto,
-                self.q,
-                line,
-                tile.x,
-            )
+            let members = Members {
+                op: OP_N,
+                n: self.ny,
+                k: tile.k,
+                batch: tile.x,
+                ldc: self.cols,
+                apart: i64::from(self.run),
+            };
+            self.shared(&members, y_t, c_t, &mut onto, line)
         }
     }
 
@@ -359,29 +340,84 @@ impl<'a> Gemms<'a> {
         x_b: &Part<'_, f64>,
         c_t: &Part<'_, f64>,
     ) -> Status {
-        let (gpu, counts) = (self.gpu, self.counts);
-        lambda.open(gpu, counts, y.block, y.rows.clone())?;
+        let counts = self.counts;
+        lambda.open(self.gpu, counts, y.block, y.rows.clone())?;
         let (mut onto, line, _) = lambda.seat(counts, y.block, [y.rows.start, 0]);
         let line = stride(line)?;
+        let members = Members {
+            op: OP_T,
+            n: self.nw,
+            k: tile.xy,
+            batch: tile.z,
+            ldc: self.cols,
+            apart: i64::from(self.nw),
+        };
+        self.shared(&members, x_b, c_t, &mut onto, line)
+    }
+
+    /// `onto_b += a op(C̄_b)` over `members`, which share `a`, `n_aux × k`:
+    /// each one's target, `n_aux × n`, starts `line` doubles after the
+    /// last's. One gemm where they are one ([`Members::one_gemm`]), else
+    /// the batch.
+    fn shared(
+        &self,
+        members: &Members,
+        a: &Part<'_, f64>,
+        c: &Part<'_, f64>,
+        onto: &mut PartMut<'_, f64>,
+        line: i64,
+    ) -> Status {
+        let (gpu, q) = (self.gpu, self.q);
+        let &Members {
+            op,
+            n,
+            k,
+            batch,
+            ldc,
+            apart,
+        } = members;
+        if let Some(columns) = members.one_gemm(q, line) {
+            return gpu.gemm(OP_N, op, q, columns, k, 1.0, a, q, c, ldc, 1.0, onto, q);
+        }
         gpu.gemm_strided_batched(
-            OP_N,
-            OP_T,
-            self.q,
-            self.nw,
-            tile.xy,
-            1.0,
-            x_b,
-            self.q,
-            0,
-            c_t,
-            self.cols,
-            i64::from(self.nw),
-            1.0,
-            &mut onto,
-            self.q,
-            line,
-            tile.z,
+            OP_N, op, q, n, k, 1.0, a, q, 0, c, ldc, apart, 1.0, onto, q, line, batch,
         )
+    }
+}
+
+/// The members of a batch of gemms that share their left factor, as they
+/// lie in C̄.
+struct Members {
+    /// C̄'s operation: a member is `op(C̄_b)`, `k × n`.
+    op: wwr_blas_operation,
+    /// The columns a member.
+    n: i32,
+    /// The rows a member, the extent summed over.
+    k: i32,
+    /// How many.
+    batch: i32,
+    /// C̄'s leading dimension.
+    ldc: i32,
+    /// The doubles from one member's start to the next's.
+    apart: i64,
+}
+
+impl Members {
+    /// The columns, `n · batch`, of the one gemm the batch is onto targets
+    /// of `q` rows `line` doubles apart.
+    ///
+    /// It is one where each member starts where the last one's `n` columns
+    /// end, in the target and in `op(C̄)`. `None` where it is not, or past
+    /// the BLAS's 32-bit dispatch.
+    fn one_gemm(&self, q: i32, line: i64) -> Option<i32> {
+        // op(C̄)'s columns are C̄'s, or its rows, a double apart.
+        let column = if self.op == OP_N { self.ldc } else { 1 };
+        let run = |column: i32| i64::from(column) * i64::from(self.n);
+        if line == run(q) && self.apart == run(column) {
+            self.n.checked_mul(self.batch)
+        } else {
+            None
+        }
     }
 }
 
@@ -536,4 +572,52 @@ pub fn mo_blocks_adjoint_rows(
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Members, OP_N, OP_T};
+
+    /// The batch is one gemm exactly where every member's every column, the
+    /// target's and `op(C̄)`'s, lies where the one gemm reads it, and never
+    /// past 32 bits.
+    #[test]
+    fn a_batch_is_one_gemm_where_every_column_lies_in_its_run() {
+        let (q, ldc) = (7, 6);
+        for (n, batch) in [(1, 2), (3, 2), (2, 5)] {
+            for (op, column) in [(OP_N, ldc), (OP_T, 1)] {
+                let lies = |column: i32, member: i64| {
+                    (0..batch).all(|b| {
+                        (0..n).all(|j| {
+                            i64::from(b) * member + i64::from(j * column)
+                                == i64::from((b * n + j) * column)
+                        })
+                    })
+                };
+                for line in 1..=i64::from(2 * n * q) {
+                    for apart in 1..=i64::from(2 * n * ldc) {
+                        let members = Members {
+                            op,
+                            n,
+                            k: 4,
+                            batch,
+                            ldc,
+                            apart,
+                        };
+                        let want = (lies(q, line) && lies(column, apart)).then_some(n * batch);
+                        assert_eq!(members.one_gemm(q, line), want);
+                    }
+                }
+            }
+        }
+        let past = Members {
+            op: OP_T,
+            n: 1 << 16,
+            k: 4,
+            batch: 1 << 15,
+            ldc,
+            apart: 1 << 16,
+        };
+        assert_eq!(past.one_gemm(1, 1 << 16), None);
+    }
 }

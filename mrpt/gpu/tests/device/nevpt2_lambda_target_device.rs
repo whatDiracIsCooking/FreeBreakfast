@@ -25,8 +25,10 @@
 //!   B_vv's diagonal's, in three runs against `mo_blocks_adjoint` whole.
 //! - **The bar** is 1e-13 of Λ's largest element (`docs/nevpt2_gradient.md`,
 //!   "The bars", its row "A walk in batches, an adjoint in tiles"): each element gets the same
-//!   products in the same order, stored densely first, and x + 0 is exact,
-//!   but for B_vc's bar as a slab's X, which the whole Λ adds at B_cv's
+//!   products, stored densely first, and x + 0 is exact. A gemm onto a
+//!   block bar is one gemm where onto the whole Λ it is a batch
+//!   (`fb_mrpt::integrals`, "The adjoints"), so this holds the two forms
+//!   to each other. B_vc's bar as a slab's X the whole Λ adds at B_cv's
 //!   corner in turn with B_cv's, and a block bar adds after.
 //!
 //! Measured on the RTX 3080 (CUDA): the block bars by rows within 3.5e-16

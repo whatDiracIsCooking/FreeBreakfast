@@ -62,19 +62,19 @@
 //! the slab bar permuted back into the scratch (none for Sijrs),
 //!
 //! ```text
-//! X̄_b += C̄ Y        one strided-batched gemm, over x (over y for B_vc)
-//! Ȳ   += C̄ᵀ X_b     one strided-batched gemm, over z
+//! X̄_b += C̄ Y        a batch over x (over y for B_vc), Y shared
+//! Ȳ   += C̄ᵀ X_b     a batch over z, X_b shared
 //! ```
 //!
-//! at `beta = 1` **straight into Λ**: a block's rows of `n_aux` lie in Λ
-//! at a fixed stride over one orbital and `n_aux` apart over the other,
-//! so each gemm's batch reaches its corner and no bar on a block is
-//! formed. X's batch is one contiguous run of its rows, so it is read in
-//! place. Where Y is B_vc (SrsiT) it is taken as B_cv with `C`'s last two
-//! axes swapped, so Ȳ lands plainly at B_cv's corner. Where X and Y are
-//! one block (Sijrs, Srs, Sij, `h2e`) the two gemms add into one corner in
-//! turn on the stream. The slab is quadratic in B, and the adjoint is its
-//! derivative at `blocks`' B, both terms.
+//! at `beta = 1` **straight into the target**, no bar on a block formed:
+//! its rows of `n_aux` lie at a fixed stride over one orbital and `n_aux`
+//! apart over the other. Each batch is **one gemm** where its members'
+//! columns run on (a block's bar, a streamed slot), one strided-batched
+//! gemm onto the whole Λ. X's rows are read in place. Where Y is B_vc
+//! (SrsiT) it is taken as B_cv with `C`'s last two axes swapped, so Ȳ
+//! lands plainly at B_cv's corner. Where X and Y are one block (Sijrs,
+//! Srs, Sij, `h2e`) the two add in turn on the stream. The adjoint is the
+//! quadratic slab's derivative at `blocks`' B, both terms.
 //!
 //! [`mo_blocks_adjoint`] adds bars on the five blocks, B_vc's through its
 //! pair swapped onto B_cv's corner, and the bars on what the builders
