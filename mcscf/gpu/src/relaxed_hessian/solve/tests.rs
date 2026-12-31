@@ -71,6 +71,8 @@ struct Case {
     exchange: f64,
     /// Whether the right-hand sides are singlets.
     singlets: bool,
+    /// The part outside the singlets root 1 is given, once the right-hand sides are off it.
+    outside: f64,
 }
 
 /// What one solve left.
@@ -250,6 +252,21 @@ impl Bench<'_, '_> {
         Ok(())
     }
 
+    /// A unit vector of the other even spins alone, packed: S² of a seeded one.
+    fn other_spins(&mut self, gpu: &GpuResources) -> Result<Vec<f64>> {
+        let l = self.t.shape.length;
+        let seeded = Seeded::splitmix64(7787).uniform(l);
+        let io = self.meter.io.take().expect("home");
+        self.meter.io = Some(upload_at(gpu.stream(), &seeded, &mut self.t.x, 0, io)?);
+        let (v, mut image) = (part(&self.t.x, 0, l), part_mut(self.product, 0, l));
+        let sets = (self.meter.set, self.meter.set);
+        self.meter.ci.spin_square(gpu, sets, &v, &mut image)?;
+        let mut other = self.meter.down(gpu, &image)?;
+        let size = norm(&other);
+        other.iter_mut().for_each(|v| *v /= size);
+        Ok(other)
+    }
+
     /// The harvested W made ready with AW, and root 0's spins.
     fn space(&mut self, gpu: &GpuResources) -> Result<[f64; 2]> {
         let l = self.t.shape.length;
@@ -261,7 +278,7 @@ impl Bench<'_, '_> {
                 drift: &t.drift,
                 projection: &mut t.projection,
                 sigma_scratch: &mut t.sigma_scratch,
-                singlets: t.singlets.as_ref(),
+                singlets: t.singlets.as_ref().filter(|_| t.singlet_roots),
             };
             let (mut w, mut aw) = (
                 part_mut(&mut w, root * m * l, m * l),
@@ -317,7 +334,8 @@ impl Bench<'_, '_> {
                 drift: &t.drift,
                 projection: &mut t.projection,
                 sigma_scratch: &mut t.sigma_scratch,
-                singlets: t.singlets.as_ref().filter(|_| which != Which::Plain),
+                singlets: (t.singlets.as_ref())
+                    .filter(|_| t.singlet_roots && which != Which::Plain),
             },
             solver: &mut t.solver,
             h_io: &mut t.h_io,
@@ -426,7 +444,7 @@ impl Step<Run> for Probe {
         };
         let whole = part(&out.roots, 0, out.roots.len());
         settle(held.gpu(0), &operator, &whole, &mut t)?;
-        let l = t.shape.length;
+        let (l, strings) = (t.shape.length, t.shape.strings);
         let [product, image] = &mut out.vectors;
         let mut bench = Bench {
             operator,
@@ -447,6 +465,21 @@ impl Step<Run> for Probe {
         let host = set.singlets().expect("a CAS's");
         averaged.chunks_mut(l).for_each(|d| host.average(d));
         bench.seed(gpu, case.singlets)?;
+        if case.outside > 0.0 {
+            let gpu = held.gpu(0);
+            let other = bench.other_spins(gpu)?;
+            let mut roots = bench.meter.down(gpu, &out.roots)?;
+            let (m, full) = (strings, roots.len() / R);
+            for (at, v) in roots[full..].iter_mut().enumerate() {
+                let (ia, ib) = (at / m, at % m);
+                let whole = if ia == ib { 1.0 } else { 0.5_f64.sqrt() };
+                *v += case.outside * whole * other[lower_index(ia.max(ib), ia.min(ib))];
+            }
+            let io = bench.meter.io.take().expect("home");
+            bench.meter.io = Some(upload_at(gpu.stream(), &roots, &mut out.roots, 0, io)?);
+            let whole = part(&out.roots, 0, out.roots.len());
+            settle(gpu, &operator, &whole, bench.t)?;
+        }
         let harvesting = bench.solve(held, Which::Harvesting);
         let space = bench.space(held.gpu(0))?;
         let deflated = bench.solve(held, Which::Deflated);
@@ -525,6 +558,7 @@ fn a_solve_over_a_quintet_stays_in_the_singlets() {
     let found = run(Case {
         exchange: 1.0,
         singlets: true,
+        outside: 0.0,
     });
     let [harvesting, deflated, plain] = &found.solved;
     within("harvesting", harvesting, SPIN);
@@ -545,6 +579,7 @@ fn a_right_hand_side_outside_the_singlets_is_not_put_back() {
     let found = run(Case {
         exchange: 0.0,
         singlets: false,
+        outside: 0.0,
     });
     let what = ["harvesting", "deflated", "plain"];
     for (what, solved) in what.iter().zip(&found.solved) {
@@ -556,6 +591,25 @@ fn a_right_hand_side_outside_the_singlets_is_not_put_back() {
     assert_eq!(sweeps(0), sweeps(2), "a solve of its own");
 }
 
+/// A root 1e-7 outside the singlets, as the CI's penalized solve leaves one at a loose stop, takes
+/// no put-back at its point: put back, the residual stops falling at a few times 1e-7, a thousand
+/// times the stop, and then grows. The right-hand sides are singlets, so that only the root tells.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_root_outside_the_singlets_takes_no_put_back() {
+    let found = run(Case {
+        exchange: 0.0,
+        singlets: true,
+        outside: 1e-7,
+    });
+    for (what, solved) in ["harvesting", "deflated", "plain"]
+        .iter()
+        .zip(&found.solved)
+    {
+        within(what, solved, f64::INFINITY);
+    }
+}
+
 /// A root's preconditioner is one value over each spatial configuration, to the mean's rounding:
 /// it maps a singlet to one.
 #[test]
@@ -564,6 +618,7 @@ fn the_preconditioner_is_averaged_over_each_configuration() {
     let found = run(Case {
         exchange: 0.0,
         singlets: true,
+        outside: 0.0,
     });
     let [own, averaged] = &found.precondition;
     let off = relative_diff(own, averaged);

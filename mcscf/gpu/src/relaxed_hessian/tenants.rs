@@ -263,6 +263,7 @@ impl Response {
             rdm_scratch: dev(self.rdm_scratch),
             solver: self.pcg.carve(scratch),
             singlets: self.singlets.map(|s| s.carve(scratch, GPU0)),
+            singlet_roots: false,
             #[expect(
                 clippy::disallowed_macros,
                 reason = "the harvest's counts, a root each"
