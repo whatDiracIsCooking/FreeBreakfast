@@ -52,8 +52,8 @@ use fb_core_gpu::device::Stream;
 pub(crate) use fb_core_gpu::device::hold_the_card;
 use fb_core_gpu::flow::{Bus, Executor, Plan, ScopeTime, Step};
 use fb_steps::{
-    CasscfStart, CasscfStep, CcsdStep, Columns, Config, EriManager, EriStep, HessianResponseStep,
-    MainBus, Mp2Step, PassSize, Run, ScfStep, plan, run,
+    CasscfStart, CasscfStep, CcsdStep, Columns, Config, EomStep, EriManager, EriStep,
+    HessianResponseStep, MainBus, Mp2Step, PassSize, Run, ScfStep, plan, run,
 };
 
 #[path = "../../../integrals/gpu/tests/common/centres.rs"]
@@ -298,8 +298,8 @@ fn fixture_whole(case: &str) -> Config {
 /// frozen count (`h2o_ccpvdz_fc`'s beside `h2o_ccpvdz`'s), spelled in
 /// `tables`, or runs the chain under a `FULL CHAIN` reason.
 fn loads_ccsd(case: &str, config: &Config) -> bool {
-    let reads = config.written::<fb_steps::Gradient<fb_steps::Scf>>()
-        || config.written::<fb_steps::EomStep>();
+    let reads =
+        config.written::<fb_steps::Gradient<fb_steps::Scf>>() || config.written::<EomStep>();
     if !(config.written::<CcsdStep>() && reads && runs().join(case).join("ccsd_t1.npy").is_file()) {
         return false;
     }
@@ -780,6 +780,7 @@ pub(crate) fn round_trip_reporting<S: Step<MainBus>>(
             match *upstream {
                 ScfStep::NAME => config.options_mut::<ScfStep>().load = true,
                 CasscfStep::NAME => config.options_mut::<CasscfStep>().load = true,
+                EomStep::NAME => config.options_mut::<EomStep>().load = true,
                 other => panic!("{step}'s load needs {other}'s, which no round trip sets"),
             }
         }
