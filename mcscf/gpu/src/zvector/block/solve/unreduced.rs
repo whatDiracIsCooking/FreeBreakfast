@@ -9,7 +9,7 @@ use fb_core_gpu::turn_read;
 
 use super::super::super::GPU0;
 use super::super::{BlockTenants, Dynamic, Lambda};
-use super::{Batch, Extents, Largest, Parts, Rows, UNREDUCED_CEILING};
+use super::{Batch, Extents, Largest, Parts, Rows};
 use crate::relaxed_hessian::RelaxedHessian;
 use crate::{OP_N, OP_T, as_i32, as_i64, home};
 
@@ -256,14 +256,14 @@ impl<'a> BlockTenants<'a> {
     /// host end, still out, and the largest column back.
     ///
     /// # Errors
-    /// `Divergence` naming a column whose residual is above 1e-6 (or NaN),
-    /// but a start's, of any size; the read's failure.
+    /// `Divergence` naming a column whose residual is above `ceiling` or
+    /// NaN; the read's failure.
     pub(super) fn judge(
         &mut self,
         held: &mut Held<'_>,
         at: Extents,
         batch: Batch,
-        started: bool,
+        ceiling: f64,
         into: &mut Lambda<'_>,
     ) -> Result<(PinnedScratch<'a, f64>, Largest)> {
         let Parts {
@@ -299,13 +299,16 @@ impl<'a> BlockTenants<'a> {
                 };
             }
             into.residuals[first + j] = residual;
-            // A start's residual is r₀, the correction's right-hand
-            // side, of any size.
-            if residual.is_nan() || (!started && residual > UNREDUCED_CEILING) {
+            if residual.is_nan() || residual > ceiling {
                 *h_io = Some(host);
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    reason = "f32's digits print a tolerance's sum as 1.1e-5"
+                )]
+                let ceiling = ceiling as f32;
                 return Err(Error::divergence(format!(
                     "mcscf: the CP-CASSCF's column {}: its unreduced residual {residual:.3e} \
-                 is above {UNREDUCED_CEILING:.0e}, H̃'s true residual {:.3e} (a saddle \
+                 is above {ceiling:e}, H̃'s true residual {:.3e} (a saddle \
                  an inner CI solve stopped on, or a singular H̃)",
                     first + j,
                     residuals[j]

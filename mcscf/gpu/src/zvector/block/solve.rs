@@ -19,10 +19,10 @@ mod dynamic;
 mod schur;
 mod unreduced;
 
-/// A column's unreduced residual above this is refused: the inner CI
-/// solves inside H̃ can stop on a direction `H₀ − E_r` is not positive
-/// along, and the CP equations are checked on what nothing inner stands
-/// in for.
+/// A column's unreduced residual above this is refused at a tolerance at
+/// or under it: the inner CI solves inside H̃ can stop on a direction
+/// `H₀ − E_r` is not positive along, and the CP equations are checked on
+/// what nothing inner stands in for.
 const UNREDUCED_CEILING: f64 = 1e-6;
 /// The share of the block solve's tolerance t that each of its two solves,
 /// the CI rows' w and H̃'s λ_o, stops at. A column's unreduced residual is
@@ -52,6 +52,27 @@ const INNER_SHARE: f64 = 0.366_025_403_784_438_6;
 /// roots at 1e-7); the rest are for a residual the first leaves above the
 /// tolerance.
 const REFINEMENTS: usize = 3;
+
+/// The unreduced residual above which a pass's column solved to
+/// `tolerance` t is refused, `last` when no refinement is left:
+///
+/// - at a t at or under [`UNREDUCED_CEILING`], that ceiling, at every pass;
+/// - past it, `t + UNREDUCED_CEILING` at the last pass and none before. The
+///   stops hold a pass's own rows under t ([`UNREDUCED_SHARE`],
+///   [`INNER_SHARE`]), factor 1. What they do not hold can grow with t (the
+///   roots' Z-vectors, solved to the same t, through `W′ᵀ a`), so a first
+///   pass can stand past any fixed room, and each refinement shrinks it
+///   ([`REFINEMENTS`]): the ceiling's own room is for what is left. A
+///   residual past the sum is one the refinements do not reduce.
+fn unreduced_ceiling(tolerance: f64, last: bool) -> f64 {
+    if tolerance <= UNREDUCED_CEILING {
+        UNREDUCED_CEILING
+    } else if last {
+        tolerance + UNREDUCED_CEILING
+    } else {
+        f64::INFINITY
+    }
+}
 
 /// The pairs r < s of `weights`' roots, in [`rotating_pairs`]' order, with
 /// their place among every pair: (place, r, s) for each rotating one.
@@ -186,7 +207,8 @@ impl BlockTenants<'_> {
     /// max diag(H), or its solve meeting a direction H̃ is not positive
     /// along or 200 products), for a column's solve meeting such a
     /// direction (a saddle), or for a column whose unreduced residual is
-    /// above 1e-6, naming it; `MaxIterationsExceeded` for a column past 200
+    /// above 1e-6, or for a `tolerance` past 1e-6 above `tolerance` + 1e-6
+    /// once the refinements are spent, naming it; `MaxIterationsExceeded` for a column past 200
     /// products; `Numerical` naming β for a singular `1 + M W′`; a
     /// product's, an enqueue's or a read's failure.
     ///
@@ -411,7 +433,14 @@ impl<'a> BlockTenants<'a> {
 
                 self.unreduced(held, relaxed, system.dynamic, at, batch)?;
                 self.norms(held, at, batch)?;
-                let (host, largest) = self.judge(held, at, batch, started, into)?;
+                // A start's residual is r₀, the correction's right-hand
+                // side, of any size.
+                let ceiling = if started {
+                    f64::INFINITY
+                } else {
+                    unreduced_ceiling(tolerance, pass == passes)
+                };
+                let (host, largest) = self.judge(held, at, batch, ceiling, into)?;
                 self.lambda_down(held, host, at, batch, into)?;
                 let Largest {
                     column,
@@ -581,5 +610,29 @@ impl<'a> BlockTenants<'a> {
             h_io,
         };
         probe_column(solver, held, relaxed, column, &diagonal[..n], tolerance)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// At or under 1e-6 the ceiling is 1e-6 at every pass, the default's;
+    /// past it, the tolerance plus 1e-6 at the last pass alone, over the
+    /// tolerance and of its order.
+    #[test]
+    fn the_unreduced_ceiling_follows_a_tolerance_past_it() {
+        for tolerance in [1e-12, 1e-10, 5e-7, 1e-6] {
+            for last in [false, true] {
+                let ceiling = unreduced_ceiling(tolerance, last);
+                assert_eq!(ceiling.to_bits(), 1e-6_f64.to_bits());
+            }
+        }
+        for tolerance in [1.1e-6, 1e-5, 1e-4] {
+            assert!(unreduced_ceiling(tolerance, false).is_infinite());
+            let ceiling = unreduced_ceiling(tolerance, true);
+            assert!((ceiling - tolerance - 1e-6).abs() < 1e-18);
+            assert!(tolerance < ceiling && ceiling < 2.1 * tolerance);
+        }
     }
 }

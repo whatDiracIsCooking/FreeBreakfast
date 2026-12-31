@@ -334,6 +334,26 @@ average's root the CI rows' share sits near τ. Each stops at τ/2, so
 ‖r‖ ≤ τ while ‖e_δ‖ ≤ ε = (√3 − 1) τ / 2, about 0.37 τ:
 τ²/4 + (τ/2 + ε)² = τ².
 
+**The ceiling follows τ past 1e-6.** A column whose unreduced residual
+is above the ceiling is refused `Divergence`, naming a saddle an inner CI
+solve stopped on or a singular H̃. At a τ at or under 1e-6 the ceiling is
+1e-6, at every pass. Past it, it is **τ + 1e-6, read once the refinements
+are spent**:
+
+- **τ, with factor 1**, is what the stops above hold of a pass's own
+  solve.
+- **What they do not hold can follow τ too**, so no fixed room covers it
+  on a first pass: the roots' Z-vectors, solved to the same τ, reach a
+  column as E_Z W′ b, a factor of the molecule's and β's, and H̃'s inexact
+  products leave a gap in r_o in proportion to their stop.
+- **A refinement makes each of these second order**: it solves for the
+  residual r, so they scale with r in place of the right-hand side, E_Z
+  W′ b_Δ and r_Θ's (P H₀ c_s) · Δ_c among them. The 1e-6, the ceiling's at
+  any smaller τ, is the room for what is left.
+
+So a column that stops where a loose τ told it to is not refused, and a
+residual past the sum is one three refinements did not reduce.
+
 **Θ's part along the roots is left out of the CI rows, by definition.**
 Θ_sr joins root r's CI part as Θ_sr c_s, and the CI rows take
 P (H₀ − E_r) of it. At the solution, (H₀ − E_r) c_s = (E_s − E_r) c_s,
@@ -634,7 +654,7 @@ MO basis; that is a new manager call, not built.
 |---|---|---|
 | `[hessian]` beside `[casscf]` | | The Hessian of one root, `Hessian<Casscf>`'s table: `load` and `write` its files, `hessian.npy` and `hessian.json`, written by default ([`step_files.md`](step_files.md), "Files"); `[casscf_hessian]`, folded into it, is refused by name ([`derivatives.md`](derivatives.md), "One registry row an instantiation"; #4392), as the gradient's folded into `[gradient]` (#3936) |
 | `[hessian] root` | 0 | The root; past the last, or other than a `[gradient] root` beside it (`casscf_response` solves one root's z), is `InvalidConfig` at its line, and so is the key beside any method but `[casscf]`. `casscf_response`, the CASSCF's `df_hessian` and its `hessian` read it |
-| `[casscf] response_tolerance` | 1e-10 | The Z-vector's and every CP column's bound on its unreduced true residual ("The bound on the response tolerance"); not positive is `InvalidConfig` |
+| `[casscf] response_tolerance` | 1e-10 | The Z-vector's and every CP column's bound on its unreduced true residual, refused above 1e-6, or above the key + 1e-6 at a key past 1e-6 ("The bound on the response tolerance"); not positive is `InvalidConfig` |
 | `[hessian] terms` | | As the DF-RHF Hessian reads it ([`hessian.md`](hessian.md), "Config"): which terms `hessian.json` lists |
 | `[df_hessian]` beside `[casscf]` | | The CASSCF's `df_hessian`'s table: `load` and `write` its files, off by default ([`step_files.md`](step_files.md), "Files"); `cross_pair_threshold`, the SCF's screen, is refused `InvalidConfig` naming `[casscf]`; `[casscf_df_hessian]`, folded into it, is refused by name ([`derivatives.md`](derivatives.md), "One registry row an instantiation"; #3939) |
 
