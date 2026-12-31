@@ -7,6 +7,8 @@
 //!   `casscf_response`, and budgets dry: every electron, with the core
 //!   frozen, at either shift, with the symmetry gate off, and the water
 //!   cation's CAS(3,4).
+//! - The step declares less scratch with the gate off, and with the core
+//!   frozen.
 //! - Refused at setup, each `InvalidConfig` naming its key: what
 //!   `[gradient]` beside `[caspt2]` does not take, and the properties
 //!   CASPT2 has not.
@@ -76,25 +78,39 @@ fn the_gradient_beside_caspt2_plans_caspt2_response_and_the_derivative_pass() {
     }
 }
 
+/// The bytes `caspt2_response` declares, device and pinned, with `keys`
+/// after `[caspt2]` and `response` after its own table.
+fn declared(keys: &str, response: &str) -> [u64; 2] {
+    let tables = format!("{CASSCF}[caspt2]\n{keys}[gradient]\n[caspt2_response]\n{response}");
+    let run = dry("", &tables).unwrap();
+    let regions = run.plan.bus().ledger().regions();
+    [Kind::Device, Kind::Pinned].map(|kind| {
+        (regions.iter())
+            .filter(|r| r.step == "caspt2_response" && r.kind == kind)
+            .map(|r| r.bytes)
+            .sum()
+    })
+}
+
 /// `symmetry_gate = false` declares less device scratch for the step than
 /// the gate on, and no more pinned.
 #[test]
 fn with_the_gate_off_the_step_declares_less_scratch() {
-    let declared = |gate: bool| {
-        let tables =
-            format!("{CASSCF}[caspt2]\n[gradient]\n[caspt2_response]\nsymmetry_gate = {gate}\n");
-        let run = dry("", &tables).unwrap();
-        let regions = run.plan.bus().ledger().regions();
-        [Kind::Device, Kind::Pinned].map(|kind| {
-            (regions.iter())
-                .filter(|r| r.step == "caspt2_response" && r.kind == kind)
-                .map(|r| r.bytes)
-                .sum::<u64>()
-        })
-    };
-    let (on, off) = (declared(true), declared(false));
+    let (on, off) = (declared("", ""), declared("", "symmetry_gate = false\n"));
     println!("device and pinned bytes: on {on:?}, off {off:?}");
     assert!(off[0] < on[0] && off[1] <= on[1], "on {on:?}, off {off:?}");
+}
+
+/// The walk's scratch is the correlated frame's: with O's 1s frozen the
+/// step declares less device scratch than all-electron, and no more pinned.
+#[test]
+fn a_frozen_core_declares_the_correlated_frames_scratch() {
+    let (all, frozen) = (declared("", ""), declared("frozen_core = true\n", ""));
+    println!("device and pinned bytes: all-electron {all:?}, frozen {frozen:?}");
+    assert!(
+        frozen[0] < all[0] && frozen[1] <= all[1],
+        "all-electron {all:?}, frozen {frozen:?}"
+    );
 }
 
 /// Each combination CASPT2 has no gradient or property for, refused when

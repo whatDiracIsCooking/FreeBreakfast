@@ -27,13 +27,13 @@ use serde_json::Value;
 
 use crate::common;
 
-/// The committed differences' `ss` record.
-fn reference() -> Value {
+/// The committed differences' record of `method`.
+fn reference(method: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../mrpt/gpu/tests/data/caspt2_gradient/h2o_skew_ccpvdz.json");
     let text = std::fs::read_to_string(path).expect("the committed reference");
     let mut json: Value = serde_json::from_str(&text).expect("the reference parses");
-    json["methods"]["ss"].take()
+    json["methods"][method].take()
 }
 
 /// `gradient`, `n_atom × 3` at `3 A + k`, held to `reference`'s root 0 and
@@ -60,30 +60,41 @@ fn hold(gradient: &[f64], reference: &Value) {
     }
 }
 
-/// The gradient, its energy and the response's diagnostics at the module's
-/// bars.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn waters_gradient_is_the_reference_and_its_energy_is_caspt2s() {
+/// `keys` after `[caspt2]` against the reference's `method`: the gradient,
+/// its energy and the response's diagnostics at the module's bars, and the
+/// two records' `frozen_core`, `shift` and `imaginary_shift`, `settings`.
+fn holds(method: &str, keys: &str, settings: [f64; 3]) {
     let config = |last: &str| {
         let tables = format!(
             "[casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\n\
-             conv_tol = 1e-12\nconv_tol_grad = 1e-10\n[caspt2]\n{last}"
+             conv_tol = 1e-12\nconv_tol_grad = 1e-10\n[caspt2]\n{keys}{last}"
         );
         common::loaded("h2o_skew_ccpvdz", &tables)
     };
-    let (config, energy_alone) = (config("[gradient]\n"), config(""));
+    let (mut config, energy_alone) = (
+        config("[gradient]\n[caspt2_response]\nwrite = true\n"),
+        config(""),
+    );
+    let output = common::fresh_output(&format!("caspt2_gradient_{method}"));
+    config.output = Some(output.clone());
     let tolerance = config.options::<CasscfStep>().response_tolerance;
     let ran = run(config, Backing::Real).expect("the gradient's run");
     assert!(ran.loaded("scf") && ran.loaded("casscf"));
-    let reference = reference();
+    let reference = reference(method);
 
     let response = ran.plan.output(Caspt2ResponseStep);
     let report = response.report();
-    println!("{report:?}");
+    println!("{method}: {report:?}");
     assert!(report.residual <= tolerance && report.products > 0);
     assert!(report.solves.iter().all(|r| *r <= 1e-10), "{report:?}");
     assert!(report.asymmetry.iter().all(|b| *b < 1e-8), "{report:?}");
+    for file in ["caspt2_response.json", "gradient.json"] {
+        let text = std::fs::read_to_string(output.join(file)).expect(file);
+        let json: Value = serde_json::from_str(&text).expect(file);
+        let said =
+            ["frozen_core", "shift", "imaginary_shift"].map(|key| json[key].as_f64().expect(key));
+        assert!(said == settings, "{file}: {said:?}, not {settings:?}");
+    }
 
     let gradient = ran
         .plan
@@ -100,6 +111,28 @@ fn waters_gradient_is_the_reference_and_its_energy_is_caspt2s() {
     let miss = (energy - want).abs();
     println!("E against [caspt2]'s {want:.12}, |d| {miss:.1e}");
     assert!(miss <= 1e-10, "|d| = {miss:e}");
+}
+
+/// Each key the step takes, one run a key at its own reference
+/// ([`holds`]): every electron and no shift, O's 1s frozen by
+/// `frozen_core = true`, `shift = 0.2` and `imaginary_shift = 0.2`.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_gradient_is_the_reference_and_its_energy_is_caspt2s() {
+    for (method, keys, settings) in [
+        ("ss", "", [0.0, 0.0, 0.0]),
+        ("frozen_core", "frozen_core = true\n", [1.0, 0.0, 0.0]),
+        ("shift", "shift = 0.2\n", [0.0, 0.2, 0.0]),
+        (
+            "imaginary_shift",
+            "imaginary_shift = 0.2\n",
+            [0.0, 0.0, 0.2],
+        ),
+    ] {
+        let started = std::time::Instant::now();
+        holds(method, keys, settings);
+        println!("{method}: {:.2} s", started.elapsed().as_secs_f64());
+    }
 }
 
 /// `caspt2_response`'s files, written, then loaded beside the CASSCF they
@@ -214,7 +247,7 @@ fn caspt2_gradient_example() {
     let energy = number(&record["energy"]);
     let sum = number(&record["e_casscf"]) + number(&record["e2"]);
     assert!((energy - sum).abs() <= 1e-12, "{energy} against {sum}");
-    let reference = reference();
+    let reference = reference("ss");
     let miss = (energy - number(&reference["energies"][0])).abs();
     assert!(miss <= 1e-8, "|dE| = {miss:e}");
     let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
