@@ -36,6 +36,11 @@
 //! `residual_term`, S, the fit's rounding and the run's asymmetry, past
 //! which symmetrizing moves no entry.
 //!
+//! **The record** at dynamic weights: `cubic.json`'s `root`, `beta` and the
+//! converged weights, distinct and summing to 1, its `response_residual`
+//! within `[casscf] response_tolerance`, and its asymmetry and sum rule
+//! under `residual_estimate`.
+//!
 //! Slow, the nightly's (`docs/testing.md`, "Slow cases"): the chain holds
 //! k = 2 at a nonzero z over every coordinate.
 
@@ -132,7 +137,7 @@ fn config_of(case: &serde_json::Value) -> Config {
         .set_table("cubic", &format!("root = {root}\n"))
         .unwrap();
     config.input = Some(start(case));
-    config.output = None;
+    config.output = Some(common::fresh_output("casscf_dw_cubic_term"));
     config
 }
 
@@ -192,6 +197,35 @@ fn root_is_term_matches_the_harness(beta: f64) {
     each_roots_third_matches_the_harness(&run, &case, s);
     each_roots_path_matches_the_harness(&run, &case, s);
     the_total_matches_the_harness(&run, &case, s);
+    the_record_is_the_dynamic_weights(&run, &case);
+}
+
+/// `cubic.json` at `case`'s root and β (the module's record).
+fn the_record_is_the_dynamic_weights(run: &Run, case: &serde_json::Value) {
+    let config = &run.plan.bus().shared().config;
+    let dir = config.output.as_deref().unwrap();
+    let text = std::fs::read_to_string(dir.join("cubic.json")).unwrap();
+    println!("cubic.json: {text}");
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let number = |key: &str| json[key].as_f64().unwrap_or_else(|| panic!("{key}"));
+    assert_eq!(json["root"], case["root"]);
+    assert_eq!(number("beta"), case["beta"].as_f64().unwrap());
+    let weights: Vec<f64> = serde_json::from_value(json["weights"].clone()).unwrap();
+    assert!(
+        weights.len() == 2
+            && weights[0] != weights[1]
+            && (weights[0] + weights[1] - 1.0).abs() < 1e-12,
+        "{weights:?}"
+    );
+    let residual = number("response_residual");
+    let tolerance = config.options::<CasscfStep>().response_tolerance;
+    assert!(residual > 0.0 && residual <= tolerance, "{residual:e}");
+    let s = number("residual_estimate");
+    let (asymmetry, sum_rule) = (number("asymmetry"), number("sum_rule"));
+    assert!(
+        asymmetry <= s && sum_rule <= s,
+        "asymmetry {asymmetry:e}, sum rule {sum_rule:e}, S {s:e}"
+    );
 }
 
 /// `cubic`'s total, eq. dw's sum, against the harness's `cubic` at
