@@ -1,0 +1,28 @@
+# The state-specific CASPT2 of common::caspt2_point's `one_root` through
+# the step; one_root/caspt2.json is this run's:
+#   fbf mrpt/gpu/tests/data/caspt2_point/one_root.toml
+output = "one_root"
+[molecule]
+xyz = "../../../../../mcscf/gpu/tests/data/h2o_skew.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "cc-pvdz"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-13
+commutator_tolerance = 1e-11
+write = false
+[casscf]
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+conv_tol = 1e-13
+conv_tol_grad = 1e-11
+max_cycle = 200
+write = false
+[caspt2]
+multistate = "none"

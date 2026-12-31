@@ -1,0 +1,29 @@
+# The XMS-CASPT2 of common::caspt2_point's `doublet_sa3` through
+# the step; doublet_sa3_xms/caspt2.json is this run's:
+#   fbf mrpt/gpu/tests/data/caspt2_point/doublet_sa3_xms.toml
+output = "doublet_sa3_xms"
+[molecule]
+xyz = "../../../../../mcscf/gpu/tests/data/water_cation_skew.xyz"
+charge = 1
+multiplicity = 2
+[basis]
+name = "sto-3g"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-13
+commutator_tolerance = 1e-11
+write = false
+[casscf]
+ncas = 4
+nelecas = 5
+nroots = 3
+conv_tol = 1e-13
+conv_tol_grad = 1e-11
+max_cycle = 200
+write = false
+[caspt2]
+multistate = "xms"
+shift = 0.2

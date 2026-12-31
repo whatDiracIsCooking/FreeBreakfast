@@ -1,0 +1,29 @@
+# The state-specific CASPT2 of common::caspt2_point's `sa3_dynamic` through
+# the step; sa3_dynamic/caspt2.json is this run's:
+#   fbf mrpt/gpu/tests/data/caspt2_point/sa3_dynamic.toml
+output = "sa3_dynamic"
+[molecule]
+xyz = "../../../../../mcscf/gpu/tests/data/h2co_skew.xyz"
+charge = 0
+multiplicity = 1
+[basis]
+name = "cc-pvdz"
+[eri]
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0
+[scf]
+max_iterations = 200
+energy_tolerance = 1e-13
+commutator_tolerance = 1e-11
+write = false
+[casscf]
+ncas = 3
+nelecas = 4
+nroots = 3
+dynamic_weights_beta = 3.0
+conv_tol = 1e-13
+conv_tol_grad = 1e-11
+max_cycle = 200
+write = false
+[caspt2]
+multistate = "none"
