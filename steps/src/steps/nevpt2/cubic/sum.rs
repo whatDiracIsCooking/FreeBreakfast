@@ -32,7 +32,7 @@ use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
 use crate::steps::cubic::{Cubic, CubicOutput, budgeted, modes};
 use crate::steps::densities::Casscf;
 use crate::steps::df_cubic::DfCubic;
-use crate::steps::hessian::sum::{Hessian, HessianOutput};
+use crate::steps::hessian::sum::Hessian;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::hessian::coordinates::projector;
 use crate::steps::nevpt2::hessian::eigenvector::{Nevpt2EigenvectorResponseStep, PairRequest};
@@ -80,9 +80,9 @@ pub(crate) fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CubicOu
 /// `nevpt2_cubic_response`'s parts, projected there already; each
 /// `(3 n_atom)³` at `(x 3 n_atom + y) 3 n_atom + z`, hartree/bohr³. The
 /// sum's asymmetry, its symmetrized form and its sum rule; "The
-/// residuals"' τ and S (at the CASSCF cubic's ‖A⁻¹‖), and `hessian.json`'s
-/// NEVPT2 keys, SC's or PC's, with `max_zc_response`; then the normal-mode constants on
-/// gpu0 at the `hessian` step's (the NEVPT2 Hessian's) analysis.
+/// residuals"' τ and S, and `hessian.json`'s NEVPT2 keys, SC's or PC's,
+/// with `max_zc_response`; then the normal-mode constants on gpu0 at the
+/// `hessian` step's (the NEVPT2 Hessian's) analysis.
 ///
 /// # Errors
 /// `InvalidConfig` with a plan without the NEVPT2 cubic's steps; the
@@ -170,7 +170,7 @@ fn sum(out: &mut CubicOutput, view: CubicView<'_, '_>) -> Status {
             "the cubic step beside [nevpt2]: the hessian step holds no NEVPT2 record",
         ));
     };
-    out.residuals = Some(residuals(view, &response, &hessian, n.multipliers.2));
+    out.residuals = Some(residuals(view, &response, n, &out.total));
     out.nevpt2 = Some(records(n, &response, eigenvalue.as_ref()));
     Ok(())
 }
@@ -228,19 +228,28 @@ fn total(
     Ok(eigenvalue)
 }
 
-/// The cubic's residuals: τ, the largest of the solves', and the bound s
-/// on what it leaves in the constants.
+/// "The residuals"' τ, the largest of the solves', and estimate S of what
+/// they and the converged point leave in `total`, `n` the Hessian's record:
+/// the first-order solves through the second-order responses, on the
+/// Hessian's scale, and the CASSCF's ‖g‖ and the Z-vector's residual,
+/// which stay on every derivative, through the third-order ones, on
+/// `total`'s.
 fn residuals(
     view: CubicView<'_, '_>,
     response: &Nevpt2CubicResponseOutput,
-    hessian: &HessianOutput,
-    residual: f64,
+    n: &Nevpt2HessianRecord,
+    total: &[f64],
 ) -> [f64; 2] {
+    let (_, _, point, rho) = n.multipliers;
+    let hessian = view.read(Hessian::<Casscf>(PhantomData));
     let cp = max_abs(view.read(CasscfHessianResponseStep).residuals());
-    let tau = cp.max(max_abs(response.residuals().0)).max(residual);
+    let tau = cp.max(max_abs(response.residuals().0)).max(point);
     let g = view.read(CasscfStep).gradient_norm();
-    let s = 3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + response.z_norm()) * max_abs(hessian.total());
-    [tau, s]
+    // 1/ρ is under ‖A⁻¹‖: the worked value stays its floor.
+    let inverse = rho.map_or(A_INVERSE_NORM, |r| A_INVERSE_NORM.max(1.0 / r));
+    let first = 3.0 * (tau + g) * max_abs(hessian.total());
+    let third = (point + g) * max_abs(total);
+    [tau, inverse * (2.0 + response.z_norm()) * (first + third)]
 }
 
 /// `cubic.json`'s `nevpt2` record: the Hessian's keys, the response's
@@ -250,7 +259,7 @@ fn records(
     response: &Nevpt2CubicResponseOutput,
     eigenvalue: Option<&EigenvalueThird>,
 ) -> Map<String, Value> {
-    let (max_zc, gap, _) = n.multipliers;
+    let (max_zc, gap, ..) = n.multipliers;
     let mut keys = Map::new();
     for (key, value) in [
         ("contraction", json!(n.contraction)),
