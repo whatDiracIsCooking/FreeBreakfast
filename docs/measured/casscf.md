@@ -103,34 +103,71 @@ cc-pVDZ, `conv_tol_grad` 1e-9, the RTX 3080, CUDA):
 
 ## The CI kept in the singlets
 
-`fb_ci::solver`'s solve, which puts each new direction back in the
-singlets and averages the diagonal over each spatial configuration,
-against the penalty's alone, the path of every other solve; and the
-response's CG by the two diagonals. Two roots at converged CASSCF
-orbitals, the Davidson to 1e-12 of `max |H̃_ii|` and the CG to 1e-10,
-`experimental/zvector_solves`' `averaged`, one process, medians of three
-alternated rounds, each at the same counts, on a GH200 (CUDA). "Warm" is
-from the roots at an h_eff scaled by 1 + 1e-3.
+`fb_ci::solver`'s solve of singlets, which puts each new direction back in
+them, against the penalty's alone, the path of every other solve; and its
+preconditioner's diagonal three ways. Two roots at converged CASSCF
+orbitals, to 1e-12 of `max |H̃_ii|`, `experimental/zvector_solves`'
+`averaged`, one process, medians of three alternated rounds, each at the
+same counts, on a GH200 (CUDA). "Warm" is from the roots at an h_eff scaled
+by 1 + 1e-3.
 
-| Solve | Iterations | Seconds |
-|---|---|---|
-| Decapentaene, CAS(10,10): the Davidson, cold | 132 → 72 | 0.2074 → 0.1112 |
-| warm | 78 → 47 | 0.0855 → 0.0485 |
-| the CG, the coupling's direction | 53 → 50 | 0.0216 → 0.0208 |
-| the CG, deflated | 48 → 45 | 0.0214 → 0.0201 |
-| L-RSB, CAS(12,12): the Davidson, cold | 141 → 72 | 1.0195 → 0.5263 |
-| warm | 105 → 63 | 0.4008 → 0.2426 |
-| the CG, the coupling's direction | 57 → 56 | 0.1257 → 0.1243 |
-| the CG, deflated | 48 → 47 | 0.1057 → 0.1030 |
+| The Davidson | Decapentaene, CAS(10,10), cold | warm | L-RSB, CAS(12,12), cold | warm |
+|---|---|---|---|---|
+| The penalty's path, iterations | 137 | 78 | 141 | 105 |
+| Kept, the mean of diag(H̃) | 72 | 47 | 72 | 62 |
+| **Kept, the mean of diag(H)**, the solver's | 63 | 35 | 49 | 39 |
+| Kept, the mean over the singlets | 69 | 35 | 47 | 39 |
+| The penalty's path, seconds | 0.2169 | 0.0861 | 1.0161 | 0.4003 |
+| Kept, the mean of diag(H̃) | 0.1135 | 0.0493 | 0.5218 | 0.2366 |
+| **Kept, the mean of diag(H)** | 0.0986 | 0.0351 | 0.3514 | 0.1528 |
+| Kept, the mean over the singlets | 0.1078 | 0.0350 | 0.3413 | 0.1523 |
 
-A put-back of four vectors is 0.022 ms at CAS(10,10) and 0.079 ms at
-CAS(12,12), beside a sigma of four at 0.31 and 4.0 ms. The energies agree
-to 3.2e-11 and 9.3e-11 hartree and every root's ⟨S²⟩ is under 1e-15. The
-averaged diagonal alone, nothing put back, leaves the Davidson's cold counts
-from singlets at 103 and 125: the rest of the gain is the directions put
-back. The CG's rows are of its diagonal alone, nothing put back; kept in
-the singlets, as it now is, it takes the same sweeps and sigmas (decapentaene's
-three solves, a gfx1200).
+- **The penalty in the diagonal** adds λ/2 an open orbital to a
+  configuration's mean, though S² is zero on its singlets. Without it the
+  sigmas fall from 255 and 73 to 222 and 56 at CAS(10,10), and from 273 and
+  102 to 185 and 66 at CAS(12,12). The kept solves' energies agree to
+  4.2e-11 hartree and with the penalty's path to 1.3e-10; every root's ⟨S²⟩
+  is under 1e-15.
+- **The mean over the singlets** of a configuration of k open orbitals is
+  the determinants' plus `Σ_{p<q} (pq|qp) / (k − 1)`. It is not the
+  solver's: it needs the exchange integrals on the host and gains nothing
+  steady here. On seeded model Hamiltonians with exchange of 0.3 hartree
+  and more between the active orbitals the determinants' mean is the
+  poorer: on the host, up to 236 iterations where the singlets' mean took
+  29 and the mean of diag(H̃) 43. Over the 33 spaces below the two means
+  took 5339 and 5275 iterations in all.
+- **A put-back** of four vectors is 0.022 ms at CAS(10,10) and 0.080 ms at
+  CAS(12,12), beside a sigma of four at 0.31 and 4.0 ms. The averaged
+  diagonal alone, the penalty in it and nothing put back, leaves the cold
+  counts from singlets at 106 and 125.
+
+**No root is missed at a tolerance a caller passes.** A host model of the
+solve over 33 active spaces of at most 8 orbitals (atoms, diatomics, rings
+and chains, FeO, TiO), one to eight roots cold, 208 solves a tolerance,
+against exact diagonalization:
+
+| Relative tolerance | Missed: the penalty's path | the mean of diag(H̃) | of diag(H) | Iterations in all |
+|---|---|---|---|---|
+| 1e-4 | 2 | 3 | 9 | 4733, 3246, 1777 |
+| 1e-5 | 0 | 0 | 3 | 6093, 4123, 2379 |
+| 3e-6 | 0 | 0 | 1 | 6815, 4593, 2696 |
+| 1e-6 | 0 | 0 | 0 | 7550, 5016, 2979 |
+| 1e-7 | 0 | 0 | 0 | 9199, 5930, 3599 |
+| 1e-8, the CASSCF's loosest | 0 | 0 | 0 | 10878, 6897, 4184 |
+| 1e-12 | 0 | 0 | 0 | over 17223, 11098, 6854 |
+
+So the solver refuses a tolerance looser than 1e-7. At 1e-12 seven of the
+penalty's solves had not converged in the model's 300 iterations.
+
+**The response's CG** by its diagonal averaged over each configuration,
+against each determinant's own, to 1e-10. The rows are of the diagonal
+alone, nothing put back; kept in the singlets, as it now is, the CG takes
+the same sweeps and sigmas (decapentaene's three solves, a gfx1200).
+
+| The CG | Decapentaene: sweeps | Seconds | L-RSB: sweeps | Seconds |
+|---|---|---|---|---|
+| The coupling's direction | 53 → 50 | 0.0225 → 0.0216 | 57 → 56 | 0.1246 → 0.1236 |
+| Deflated | 48 → 45 | 0.0219 → 0.0205 | 48 → 47 | 0.1049 → 0.1026 |
 
 ## The CI's sigma over the pivots
 

@@ -43,7 +43,8 @@
 //! 2 nroots)` wide, its subspace `min(length, 16 nroots)`:
 //!
 //! - at a singlet sector it is **kept in the singlets** where it can be
-//!   (`Solving::within_singlets`), its diagonal, start and σ their own;
+//!   (`Solving::within_singlets`), its diagonal, with no penalty in it,
+//!   its start and its σ their own;
 //! - its preconditioner is Davidson's own, per root, the C++ tree's:
 //!   `(H̃_ii − θ_j)⁻¹` at each pair's Ritz value of the iteration, each
 //!   denominator held at least 1e-3 from zero with its sign kept (a root
@@ -104,6 +105,12 @@ const FLOOR: f64 = 1e-3;
 
 /// The Davidson's subspace, in vectors a root.
 const SUBSPACE: usize = 16;
+
+/// The loosest relative tolerance a solve takes. A block stopped sooner can
+/// stop on a state above a root it never held: from 3e-6 on in the
+/// singlets and 1e-4 by the penalty, over small active spaces
+/// (`docs/measured/casscf.md`, "The CI kept in the singlets").
+const LOOSEST: f64 = 1e-7;
 
 /// How far a root's ⟨S²⟩ may be from S(S+1).
 pub const SPIN_SLACK: f64 = 1e-6;
@@ -412,6 +419,7 @@ impl<'a> Solving<'a> {
         !self.shape.restricted || alpha.dimensions().is_some_and(|d| d[0] == self.shape.dim),
         "over a restricted space, alpha carries its tables"
     )]
+    #[debug_requires(le!(tolerance, LOOSEST), "a looser stop can miss a root")]
     pub fn solve(
         &mut self,
         held: &mut Held<'_>,
@@ -524,11 +532,14 @@ impl<'a> Solving<'a> {
     }
 
     /// The solve kept in the singlets readied: the start in the head of
-    /// the packed block, its width returned, and `h` averaged over each
-    /// spatial configuration, which keeps a singlet one
-    /// ([`crate::singlets`]). Each new direction is then put back in them
-    /// before it joins the subspace ([`Eigensolver::solve_within`]): unkept,
-    /// rounding's share of the higher spins costs near twice the iterations
+    /// the packed block, its width returned, and `h` made diag(H)'s mean
+    /// over each spatial configuration, which keeps a singlet one
+    /// ([`crate::singlets`]). The penalty is out of it: S² is zero on a
+    /// singlet and its diagonal is not, so left in it would part the
+    /// preconditioner from the operator by λ/2 an open orbital. Each new
+    /// direction is then put back in them before it joins the subspace
+    /// ([`Eigensolver::solve_within`]): unkept, rounding's share of the
+    /// higher spins costs near twice the iterations
     /// (`docs/measured/casscf.md`, "The CI kept in the singlets").
     ///
     /// `None`, `h` as it was, is the penalty's solve: of a sector with no
@@ -566,6 +577,7 @@ impl<'a> Solving<'a> {
             }
         }
         let singlets = (self.singlets.as_ref()).expect("the tables just uploaded");
+        singlets.host().less_spin_square(&mut h[..length], PENALTY);
         singlets.host().average(&mut h[..length]);
         if start.is_none() {
             let lowest = singlets.host().lowest(&h[..length], k);

@@ -28,6 +28,7 @@ passes and host waits.
 | [`fp32_jk.md`](fp32_jk.md) | #6024 | The coupled PCG with fp32 J/K in its early sweeps, then fp64 from a restart, beside `coupled_carried` from the same carried (x, δ), and an fp32 sigma's bound (`src/fp32_jk.rs`, `fp32_jk`) |
 | [`recycled.md`](recycled.md) | #7707 | The carried step's three solves deflated by the last step's Ritz vectors, by a patch over `BlockTenants::solve` (`recycled.patch`, `recycled.py`): no port |
 | [`../sigma_split/averaged.md`](../sigma_split/averaged.md) | #7429 | The CI Davidson and the response's CG by a diagonal averaged over each configuration, beside today's, and what the CG puts back in the singlets (#7755; `src/averaged.rs`, `src/configurations.rs`, `averaged`) |
+| [`../../docs/measured/casscf.md`](../../docs/measured/casscf.md), "The CI kept in the singlets" | #7775 | The kept Davidson by three diagonals, beside those (`averaged`) |
 
 ## The harness (`src/lib.rs`)
 
