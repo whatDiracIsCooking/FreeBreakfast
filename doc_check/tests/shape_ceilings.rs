@@ -83,7 +83,7 @@ scf/gpu code 0 0 0 30
 scf/gpu tests 2 0 0 7
 stamps tests 1 0 0 0
 steps code 1 0 7 209
-steps tests 26 0 0 71
+steps tests 25 0 0 71
 ";
 
 /// One side of one member, read.

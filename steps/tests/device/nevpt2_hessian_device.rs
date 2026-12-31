@@ -62,7 +62,7 @@
 )]
 
 use std::marker::PhantomData;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fb_core::primitives::{max_abs, symmetrize};
 use fb_core_gpu::budget::Backing;
@@ -209,6 +209,9 @@ fn the_hessian_within(
     let output = common::fresh_output(output);
     config.output = Some(output.clone());
     let ran = run(config, Backing::Real).expect("the Hessian's run");
+    for line in ran.report() {
+        println!("{line}");
+    }
     let casscf = ran.plan.output(CasscfStep).energy();
     if let Some(e_casscf) = want["energies"]["casscf"].as_f64() {
         println!("E_CASSCF {casscf:.12} against {e_casscf:.12}");
@@ -1067,7 +1070,7 @@ fn the_qd_divisions_are_refused_before_the_lagrangian_and_any_cp_solve() {
     let e = refused_with(&text, &written, "nevpt2_qd_divisions_qd", |e| {
         e[1] += h(0, 0) - h(1, 1);
     });
-    at(&e, "lagrangian.rs", "states 0 and 1 of H_eff");
+    at(&e, "w_checks.rs", "states 0 and 1 of H_eff");
 }
 
 /// The fragment over `tests/data`'s geometries, as [`common::round_trip`]
@@ -1190,14 +1193,16 @@ fn quarter_turn(n_atom: usize) -> Vec<Vec<f64>> {
 /// A QD case: `name`'s golden ([`reference`]'s), its
 /// config `<dir>/<toml>.toml` of `tests/data/`, and the `weights` line
 /// `[casscf]` takes beside its own (empty at the config's equal weights),
-/// and `run`, the run directory whose SCF and CASSCF it loads, where one
-/// holds its shape.
+/// `run`, the run directory whose SCF and CASSCF it loads, where one
+/// holds its shape, and `write`, the tables its run spells `write = true`
+/// in.
 struct QdCase<'a> {
     name: &'a str,
     dir: &'a str,
     toml: &'a str,
     weights: &'a str,
     run: Option<&'a str>,
+    write: &'a [&'a str],
 }
 
 /// `h2co_skew_ccpvdz_sa3`, three equal weights.
@@ -1207,6 +1212,7 @@ const SKEW: QdCase = QdCase {
     toml: "h2co_skew_ccpvdz_sa3",
     weights: "",
     run: Some("h2co_skew_ccpvdz_sa3"),
+    write: &[],
 };
 
 /// `h2co_skew_ccpvdz_sa3_w424`, the same at 0.4/0.2/0.4: a zeta pair
@@ -1217,6 +1223,7 @@ const SKEW_W424: QdCase = QdCase {
     toml: "h2co_skew_ccpvdz_sa3",
     weights: "weights = [0.4, 0.2, 0.4]\n",
     run: None,
+    write: &[],
 };
 
 /// `h2co_skew_ccpvdz_sa3_weighted`, the same at 0.4/0.4/0.2: (0, 1) an
@@ -1227,6 +1234,7 @@ const SKEW_WEIGHTED: QdCase = QdCase {
     toml: "h2co_skew_ccpvdz_sa3",
     weights: "weights = [0.4, 0.4, 0.2]\n",
     run: None,
+    write: &[],
 };
 
 /// `h4_631g_sa2`, two equal weights.
@@ -1236,6 +1244,7 @@ const H4: QdCase = QdCase {
     toml: "h4_631g_sa2",
     weights: "",
     run: None,
+    write: &[],
 };
 
 /// `h3p_skew_631g_sa2`, the light QD fixture (skew H₃⁺ in 6-31G, CAS(2,2),
@@ -1246,6 +1255,7 @@ const H3P: QdCase = QdCase {
     toml: "h3p_skew_631g_sa2",
     weights: "",
     run: None,
+    write: &[],
 };
 
 /// QD state `state` of `case` under `contraction` (PC at `pc_floor = 0`)
@@ -1263,6 +1273,7 @@ const H3P: QdCase = QdCase {
 /// largest share it sums (each is symmetric to its solves' residuals,
 /// times what they multiply), ζ's the report's `zeta_shares`. Prints
 /// the run's seconds and the worst element over `block`'s Cartesians.
+/// Hands back the run and its output directory.
 #[expect(
     clippy::too_many_lines,
     reason = "every check of one run against its golden, under bars built from the same case"
@@ -1276,7 +1287,7 @@ fn the_qd_state_matches(
     state: usize,
     (q, block): (Option<&[Vec<f64>]>, &[usize]),
     output: &str,
-) {
+) -> (Run, PathBuf) {
     let golden = reference(case.name);
     let want = &golden[contraction]["states"][state];
     assert_eq!(
@@ -1304,6 +1315,9 @@ fn the_qd_state_matches(
     };
     let output = common::fresh_output(output);
     config.output = Some(output.clone());
+    for table in case.write {
+        config.set_table(table, "write = true\n").unwrap();
+    }
     let started = std::time::Instant::now();
     let ran = run(config, Backing::Real).expect("the QD state's run");
     if case.run.is_some() {
@@ -1470,12 +1484,82 @@ fn the_qd_state_matches(
             "{part}: asymmetry {skew:e} of its shares' {shares:e}"
         );
     }
+    drop((out, response));
+    (ran, output)
+}
+
+/// `DfHessian<Casscf>` and `casscf_hessian_response` beside a QD
+/// `[nevpt2]`, both written into `output` by `ran`, a QD state's run. The
+/// body runs at `nevpt2_response`'s mix ρ and multipliers, E_ρ's E_xy with
+/// the Z terms' L_AB folded in, ζ's shares from the same pass, the root's Θ
+/// stack over every pair, and the CP step solves the columns alone. Each
+/// written file, the seven E_xy pieces, the root's Θ stack at ρ, ζ's two
+/// shares and the three λ stacks, within 1e-12 of its largest element of
+/// the step's `Output`, the library's numbers (an `.npy` holds them
+/// exactly, so the bar is round-off's margin only); ρ sums to 1 within
+/// 1e-12 (a diagonal of W = u uᵀ, u a unit eigenvector, to the
+/// eigensolver's rounding); ζ's shares finite and not zero; the CP step's
+/// response and its four terms zero, no root's terms being its beside
+/// `[nevpt2]`; every column's residual under 1e-10, `[casscf]
+/// response_tolerance`.
+fn the_casscf_hessian_steps_ran_at_rho(ran: &Run, output: &Path) {
+    let (df, cp) = (
+        ran.plan.output(DfHessian::<Casscf>(PhantomData)),
+        ran.plan.output(CasscfHessianResponseStep),
+    );
+    let rho = df.one_hot();
+    let sum: f64 = rho.iter().sum();
+    println!("ρ {rho:?}, Σ ρ − 1 = {:.1e}", sum - 1.0);
+    assert!((sum - 1.0).abs() <= 1e-12, "ρ {rho:?} sums to {sum}");
+    let [skeleton, mixed] = df.zeta();
+    for (name, share) in [("∂²T/∂R∂R", skeleton), ("∂²T/∂R∂λ", mixed)] {
+        let top = max_abs(share);
+        println!("ζ's {name}: max {top:.6e}");
+        assert!(top.is_finite() && top > 0.0, "ζ's {name}: max {top:e}");
+    }
+    let pieces: Vec<f64> = df.terms().flat_map(|(_, t)| t.iter().copied()).collect();
+    let (orbital, ci, theta) = cp.lambda();
+    for (file, held) in [
+        ("casscf_explicit_hessian.npy", &pieces[..]),
+        ("casscf_root_rhs_theta.npy", df.root_rhs()[2]),
+        ("casscf_zeta_skeleton.npy", skeleton),
+        ("casscf_zeta_mixed.npy", mixed),
+        ("casscf_lambda_orbital.npy", orbital),
+        ("casscf_lambda_ci.npy", ci),
+        ("casscf_lambda_theta.npy", theta),
+    ] {
+        // The C-order files read back in their own order, as the step's
+        // load reads them.
+        let path = output.join(file);
+        let shape = fb_io::npy::read_npy_shape(&path).unwrap();
+        let mut read = vec![0.0; shape.iter().product()];
+        assert_eq!(read.len(), held.len(), "{file}: its length");
+        if file == "casscf_explicit_hessian.npy" || file == "casscf_zeta_skeleton.npy" {
+            fb_io::npy::read_npy_c_into(&path, &shape, &mut read).unwrap();
+        } else {
+            fb_io::npy::read_npy_into(&path, &shape, &mut read).unwrap();
+        }
+        let (off, top) = (common::max_abs_difference(&read, held), max_abs(held));
+        println!("{file}: {off:.1e} of max {top:.6e}");
+        assert!(off <= 1e-12 * top, "{file}: off by {off:e} of {top:e}");
+    }
+    let terms = cp.terms().flat_map(|(_, t)| t.iter());
+    let largest = (cp.response().iter().chain(terms)).fold(0.0_f64, |l, x| l.max(x.abs()));
+    assert!(
+        largest == 0.0,
+        "the CP step's response or terms: {largest:e}"
+    );
+    for (x, r) in cp.residuals().iter().enumerate() {
+        assert!(*r < 1e-10, "column {x}: residual {r:e}");
+    }
 }
 
 /// QD state 0 of `h2co_skew_ccpvdz_sa3` in the quarter-turned coordinates
 /// ([`the_qd_state_matches`]; the golden's frame is the Cartesians, which
 /// the Hessian is reported in, so Q and Qᵀ are not swapped anywhere a QD
-/// state's product or rotation terms take them). A slow case: a cc-pVDZ
+/// state's product or rotation terms take them), and the same run's
+/// CASSCF Hessian steps, both written
+/// ([`the_casscf_hessian_steps_ran_at_rho`]). A slow case: a cc-pVDZ
 /// state average's CP solve, the QD product over twelve coordinates and
 /// term (ii)'s three couplings.
 #[test]
@@ -1486,12 +1570,17 @@ fn the_first_qd_states_hessian_of_skew_formaldehyde_matches_the_reference() {
         return;
     }
     let q = quarter_turn(4);
-    the_qd_state_matches(
-        (&SKEW, "sc"),
+    let case = QdCase {
+        write: &["df_hessian", "casscf_hessian_response"],
+        ..SKEW
+    };
+    let (ran, output) = the_qd_state_matches(
+        (&case, "sc"),
         0,
         (Some(&q), &[]),
         "nevpt2_hessian_qd_state0",
     );
+    the_casscf_hessian_steps_ran_at_rho(&ran, &output);
 }
 
 /// QD state 1 of `h2co_skew_ccpvdz_sa3` in Cartesians
@@ -1844,98 +1933,6 @@ fn a_pc_qd_ket_kept_under_1e_10_is_refused() {
     assert!(m.contains("a pc_floor of 1e-10 or more cuts it"), "{m}");
     let kept = after(m, "it keeps ").unwrap_or_else(|| panic!("no kept: {m}"));
     assert!(kept < KEPT, "keeps {kept}");
-}
-
-/// `DfHessian<Casscf>` and `casscf_hessian_response` beside a QD
-/// `[nevpt2]`: QD state 0 of `h2co_skew_ccpvdz_sa3` as the case
-/// above, both steps writing. The body runs at `nevpt2_response`'s mix ρ
-/// and multipliers, E_ρ's E_xy with the Z terms' L_AB folded in, ζ's
-/// shares from the same pass, the root's Θ stack over every pair, and the
-/// CP step solves the columns alone. Each written file, the seven E_xy
-/// pieces, the root's Θ stack at ρ, ζ's two shares and the three λ
-/// stacks, within 1e-12 of its largest element of the step's `Output`,
-/// the library's numbers (an `.npy` holds them exactly, so the bar is
-/// round-off's margin only); ρ sums to 1 within 1e-12 (a diagonal of
-/// W = u uᵀ, u a unit eigenvector, to the eigensolver's rounding); ζ's
-/// shares finite and not zero; the CP step's response and its four terms
-/// zero, no root's terms being its beside `[nevpt2]`; every column's
-/// residual under `[casscf] response_tolerance`'s 1e-10. A slow case: a
-/// cc-pVDZ state average's CP solve and the QD product, as the case
-/// above.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_states_casscf_hessian_steps_run_at_rho_and_write_zetas_shares() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let dir = common::data("nevpt2_gradient");
-    let text = std::fs::read_to_string(dir.join("h2co_skew_ccpvdz_sa3.toml")).unwrap();
-    let text = format!("{text}contraction = \"sc\"\n[hessian]\nroot = 0\n");
-    let mut config = common::loaded("h2co_skew_ccpvdz_sa3", common::from_casscf(&text));
-    let output = common::fresh_output("nevpt2_hessian_qd_casscf_steps");
-    config.output = Some(output.clone());
-    for table in ["df_hessian", "casscf_hessian_response"] {
-        config.set_table(table, "write = true\n").unwrap();
-    }
-    let started = std::time::Instant::now();
-    let ran = run(config, Backing::Real).expect("the QD state's run");
-    println!(
-        "the QD state's chain ran in {:.1} s",
-        started.elapsed().as_secs_f64()
-    );
-    for line in ran.report() {
-        println!("{line}");
-    }
-    let (df, cp) = (
-        ran.plan.output(DfHessian::<Casscf>(PhantomData)),
-        ran.plan.output(CasscfHessianResponseStep),
-    );
-    let rho = df.one_hot();
-    let sum: f64 = rho.iter().sum();
-    println!("ρ {rho:?}, Σ ρ − 1 = {:.1e}", sum - 1.0);
-    assert!((sum - 1.0).abs() <= 1e-12, "ρ {rho:?} sums to {sum}");
-    let [skeleton, mixed] = df.zeta();
-    for (name, share) in [("∂²T/∂R∂R", skeleton), ("∂²T/∂R∂λ", mixed)] {
-        let top = max_abs(share);
-        println!("ζ's {name}: max {top:.6e}");
-        assert!(top.is_finite() && top > 0.0, "ζ's {name}: max {top:e}");
-    }
-    let pieces: Vec<f64> = df.terms().flat_map(|(_, t)| t.iter().copied()).collect();
-    let (orbital, ci, theta) = cp.lambda();
-    for (file, held) in [
-        ("casscf_explicit_hessian.npy", &pieces[..]),
-        ("casscf_root_rhs_theta.npy", df.root_rhs()[2]),
-        ("casscf_zeta_skeleton.npy", skeleton),
-        ("casscf_zeta_mixed.npy", mixed),
-        ("casscf_lambda_orbital.npy", orbital),
-        ("casscf_lambda_ci.npy", ci),
-        ("casscf_lambda_theta.npy", theta),
-    ] {
-        // The C-order files read back in their own order, as the step's
-        // load reads them.
-        let path = output.join(file);
-        let shape = fb_io::npy::read_npy_shape(&path).unwrap();
-        let mut read = vec![0.0; shape.iter().product()];
-        assert_eq!(read.len(), held.len(), "{file}: its length");
-        if file == "casscf_explicit_hessian.npy" || file == "casscf_zeta_skeleton.npy" {
-            fb_io::npy::read_npy_c_into(&path, &shape, &mut read).unwrap();
-        } else {
-            fb_io::npy::read_npy_into(&path, &shape, &mut read).unwrap();
-        }
-        let (off, top) = (common::max_abs_difference(&read, held), max_abs(held));
-        println!("{file}: {off:.1e} of max {top:.6e}");
-        assert!(off <= 1e-12 * top, "{file}: off by {off:e} of {top:e}");
-    }
-    let terms = cp.terms().flat_map(|(_, t)| t.iter());
-    let largest = (cp.response().iter().chain(terms)).fold(0.0_f64, |l, x| l.max(x.abs()));
-    assert!(
-        largest == 0.0,
-        "the CP step's response or terms: {largest:e}"
-    );
-    for (x, r) in cp.residuals().iter().enumerate() {
-        assert!(*r < 1e-10, "column {x}: residual {r:e}");
-    }
 }
 
 /// The ladder's bar factor on `h2nb_sto3g_sa2_hessian`'s elements,
@@ -2318,26 +2315,17 @@ fn the_coupled_pc_qd_states_of_h2nb_refuse_the_expected_blocks() {
     }
 }
 
-/// QD `states` of `h2nb_sto3g_sa2` under PC (`pc_floor = 0`) in the rows
-/// `only` of its golden's symmetry-adapted coordinates, every one of
-/// `h2nb_sto3g_sa2_hessian`'s PC rows where `only` is empty: the rows the
-/// coupling record's refused blocks leave (all but B2 1 and B2 2, along
-/// which the reference's sampler refuses PC), a subset of
-/// `[hessian] coordinates`, so nothing is taken along a refused
+/// QD states 0 and 1 of `h2nb_sto3g_sa2` under PC (`pc_floor = 0`) in
+/// `h2nb_sto3g_sa2_hessian`'s PC rows of its golden's symmetry-adapted
+/// coordinates: the rows the coupling record's refused blocks leave (all
+/// but B2 1 and B2 2, along which the reference's sampler refuses PC), a
+/// subset of `[hessian] coordinates`, so nothing is taken along a refused
 /// block. Each state's run, its reported Cartesian Hessian taken into the
 /// rows, Q H Qᵀ, every element within twice the ladder's bar
 /// (`H2NB_BARS`), the asymmetry under 1e-9 of max |H|, and
 /// `hessian.json`'s `coordinates` the key's rows; `cpp-final`'s
 /// `expect_a1b2_off_the_refused`.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one run and its frame, then each state's bar over the same rows"
-)]
-fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
-    states: &[usize],
-    only: &[&str],
-    output: &str,
-) {
+fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(output: &str) {
     let name = "h2nb_sto3g_sa2";
     let (golden, whole) = (reference(name), reference(&format!("{name}_hessian")));
     assert_eq!(golden["coordinates"], whole["coordinates"], "one frame");
@@ -2348,7 +2336,7 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
     };
     let vectors = rows(&whole["coordinates"]["vectors"]);
     let labels = strings(&whole["coordinates"]["labels"]);
-    let laddered = strings(&whole["steps"]["pc"]["coordinates"]);
+    let taken = strings(&whole["steps"]["pc"]["coordinates"]);
     // The reference's PC rows are every coordinate but the refused blocks'.
     let refused: Vec<String> = (golden["expected_refusals"]["pc"].as_array().unwrap().iter())
         .flat_map(|block| strings(&block["coordinates"]))
@@ -2358,17 +2346,9 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
         .cloned()
         .collect();
     assert_eq!(
-        laddered, others,
+        taken, others,
         "the ladder's rows are off the refused blocks"
     );
-    let taken: Vec<String> = match only {
-        [] => laddered.clone(),
-        only => only.iter().map(|&l| l.to_owned()).collect(),
-    };
-    // Each taken row's place among the ladder's, and its vector.
-    let in_ladder: Vec<usize> = (taken.iter())
-        .map(|l| laddered.iter().position(|m| m == l).unwrap())
-        .collect();
     let q: Vec<Vec<f64>> = (taken.iter())
         .map(|l| vectors[labels.iter().position(|m| m == l).unwrap()].clone())
         .collect();
@@ -2376,7 +2356,7 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
     assert!(k < x, "a subset of the coordinates");
     let dir = common::data("nevpt2_hessian");
     let text = std::fs::read_to_string(dir.join(format!("{name}.toml"))).unwrap();
-    for &state in states {
+    for state in 0..2 {
         let text = format!(
             "{text}contraction = \"pc\"\n[hessian]\nroot = {state}\npc_floor = 0\n{}",
             key(&q)
@@ -2406,10 +2386,10 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
             "the golden's state"
         );
         let (hessian, bar) = (rows(&want["hessian"]), rows(&want["bar"]));
-        assert_eq!(hessian.len(), laddered.len(), "the ladder's block");
+        assert_eq!(hessian.len(), k, "the ladder's block");
         let (mut worst, mut worst_at) = (0.0_f64, 0);
         for (e, got) in h.iter().enumerate() {
-            let (a, b) = (in_ladder[e / k], in_ladder[e % k]);
+            let (a, b) = (e / k, e % k);
             let miss = (got - hessian[a][b]).abs() / bar[a][b];
             if miss > worst {
                 (worst, worst_at) = (miss, e);
@@ -2424,8 +2404,8 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
             taken[i],
             taken[j],
             h[worst_at],
-            hessian[in_ladder[i]][in_ladder[j]],
-            bar[in_ladder[i]][in_ladder[j]],
+            hessian[i][j],
+            bar[i][j],
             out.asymmetry()
         );
         assert!(
@@ -2452,7 +2432,8 @@ fn the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
 /// QD states 0 and 1 of `h2nb_sto3g_sa2` under PC in the ten coordinates
 /// off the golden's refused blocks ([`the_coupled_pc_qd_states_of_h2nb_match_their_ladder`];
 /// the golden's PC bars 8.9e-9 and 2.6e-8 hartree/bohr²), `cpp-final`'s
-/// `CoupledA1B2MatchesOffTheRefusedCoordinates`.
+/// `CoupledA1B2MatchesOffTheRefusedCoordinates`, the A1 vibrations of its
+/// PC `CoupledA1B2StateZeroMatchesAlongTheA1Vibrations` among the ten.
 /// Slow:
 /// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
 /// is its fast representative.
@@ -2463,32 +2444,7 @@ fn the_coupled_pc_qd_states_of_h2nb_match_off_the_refused_coordinates() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
-        &[0, 1],
-        &[],
-        "nevpt2_hessian_pc_qd_h2nb_off",
-    );
-}
-
-/// QD state 0 of `h2nb_sto3g_sa2` under PC along its three totally
-/// symmetric vibrations alone, A1 1, A1 2 and A1 3
-/// ([`the_coupled_pc_qd_states_of_h2nb_match_their_ladder`]),
-/// `cpp-final`'s PC `CoupledA1B2StateZeroMatchesAlongTheA1Vibrations`.
-/// Slow:
-/// `the_pc_qd_hessian_of_skew_h3_plus_over_a_span_matches_the_reference_at_state_zero`
-/// is its fast representative.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_coupled_pc_qd_state_zero_of_h2nb_matches_along_the_a1_vibrations() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    the_coupled_pc_qd_states_of_h2nb_match_their_ladder(
-        &[0],
-        &["A1 1", "A1 2", "A1 3"],
-        "nevpt2_hessian_pc_qd_h2nb_a1",
-    );
+    the_coupled_pc_qd_states_of_h2nb_match_their_ladder("nevpt2_hessian_pc_qd_h2nb_off");
 }
 
 /// A PC-QD state's run of `[hessian] root = state` from `text` (a QD
