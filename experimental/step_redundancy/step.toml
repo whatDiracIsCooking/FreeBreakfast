@@ -27,6 +27,7 @@ nelecas = 10
 nroots = 2
 start = "input"
 earlier_input = "runs/earlier"   # #4967's extrapolated start, orth(2 C1' - C0')
+conv_tol = 1e-9                  # #7426; conv_tol_grad bounds the gradient's error
 response_tolerance = 1e-6        # #4969's carried step
 
 [nevpt2]

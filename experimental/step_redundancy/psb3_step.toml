@@ -20,6 +20,7 @@ ncas = 6
 nelecas = 6
 nroots = 3
 start = "input"
+conv_tol = 1e-9
 conv_tol_grad = 1e-7
 max_cycle = 100
 response_tolerance = 1e-6

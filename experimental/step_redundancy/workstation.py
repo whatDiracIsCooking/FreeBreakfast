@@ -159,7 +159,7 @@ def carried_tables() -> dict:
     """The solver settings and requests of ../step_tolerances/carried_step.toml."""
     c = tomllib.loads(ledger.CARRIED.read_text())
     return {k: c[k] for k in ("gradient", "nac", "nevpt2_response")} | {
-        "casscf": {"response_tolerance": c["casscf"]["response_tolerance"]}
+        "casscf": {k: c["casscf"][k] for k in ("conv_tol", "response_tolerance")}
     }
 
 
