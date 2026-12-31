@@ -25,6 +25,7 @@ mod davidson_nonsymmetric;
 mod davidson_residual;
 mod davidson_shift;
 mod davidson_start;
+mod davidson_within;
 mod diis_ring;
 mod diis_solve;
 mod einsum;

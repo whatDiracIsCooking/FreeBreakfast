@@ -122,7 +122,11 @@ use crate::JACOBI_MAX_ORDER;
 use crate::pcg::dots;
 
 mod nonsymmetric;
+mod shifted;
 mod solve;
+mod within;
+
+pub use within::{Keep, Within};
 
 /// The GPU the solver runs on: the privileged one.
 const GPU0: usize = 0;
@@ -537,12 +541,16 @@ impl Davidson {
 struct Problem<'s> {
     step: &'s str,
     diagonal: Preconditioner<'s>,
+    start: &'s Start<'s>,
     tolerance: f64,
     max_iterations: usize,
     /// The bar on the lowest Ritz value, `f64::NEG_INFINITY` for none.
     below: f64,
     /// The pairs reported, at most the block.
     want: usize,
+    /// What puts new directions back in the caller's subspace
+    /// ([`Eigensolver::solve_within`]).
+    keep: Option<&'s Keep<'s>>,
 }
 
 /// The host ends a solve holds while it runs, each handed to a read and

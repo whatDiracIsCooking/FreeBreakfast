@@ -16,7 +16,9 @@ use fb_core_gpu::device::{
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 
-use super::{Directions, Eigensolver, Ends, GPU0, Preconditioner, Problem, Start, Turn, new_block};
+use super::{
+    Directions, Eigensolver, Ends, GPU0, Keep, Preconditioner, Problem, Start, Turn, new_block,
+};
 use crate::pcg::dots;
 
 impl<'a> Eigensolver<'a> {
@@ -86,46 +88,60 @@ impl<'a> Eigensolver<'a> {
         (tolerance, max_iterations, below): (f64, usize, f64),
         (values, residuals): (&mut [f64], &mut [f64]),
         vectors: &mut impl DeviceSliceMut<f64>,
-        mut op: impl FnMut(&mut Held<'_>, &Part<'_, f64>, &mut PartMut<'_, f64>) -> Status,
+        op: impl FnMut(&mut Held<'_>, &Part<'_, f64>, &mut PartMut<'_, f64>) -> Status,
     ) -> Result<usize> {
         let problem = Problem {
             step,
             diagonal: diagonal.into(),
+            start: &start,
             tolerance,
             max_iterations,
             below,
             want: values.len(),
+            keep: None,
         };
+        self.run(held, &problem, values, residuals, vectors, op)
+    }
+
+    /// The iteration of [`Eigensolver::solve`] and
+    /// [`Eigensolver::solve_within`].
+    pub(super) fn run(
+        &mut self,
+        held: &mut Held<'_>,
+        problem: &Problem<'_>,
+        values: &mut [f64],
+        residuals: &mut [f64],
+        vectors: &mut impl DeviceSliceMut<f64>,
+        mut op: impl FnMut(&mut Held<'_>, &Part<'_, f64>, &mut PartMut<'_, f64>) -> Status,
+    ) -> Result<usize> {
         let mut ends = self.take_ends(self.vendor.is_some());
         let mut turn = Turn::new(self.k, false);
         self.upload_one(&*held.gpu(GPU0))?;
-        ends = self.start_block(held, &problem, start, &mut turn, ends, &mut op)?;
+        ends = self.start_block(held, problem, &mut turn, ends, &mut op)?;
         loop {
             let gpu = &*held.gpu(GPU0);
             let Ends { scalars, z, info } = ends;
             let staged = self.diagonalize(gpu, &mut turn, z)?;
             self.ritz_pairs(gpu, &turn, problem.diagonal, vectors)?;
-            ends = self.read_pairs(gpu, &problem, &mut turn, staged, scalars, info)?;
-            turn.report(&problem, values, residuals);
+            ends = self.read_pairs(gpu, problem, &mut turn, staged, scalars, info)?;
+            turn.report(problem, values, residuals);
             if turn.open == 0 || turn.lambda[0] < problem.below {
                 self.home(ends);
                 return Ok(turn.iterations);
             }
-            if turn.iterations == max_iterations {
+            if turn.iterations == problem.max_iterations {
                 self.home(ends);
-                return Err(turn.exhausted(&problem, residuals));
+                return Err(turn.exhausted(problem, residuals));
             }
-            if let Preconditioner::Shifted(d, floor) = problem.diagonal {
-                ends.scalars = self.shifted_corrections(gpu, &mut turn, d, floor, ends.scalars)?;
-            }
-            ends = self.next_block(gpu, tolerance, &mut turn, ends)?;
+            ends.scalars = self.shifted_corrections(gpu, problem, &mut turn, ends.scalars)?;
+            ends = self.next_block(gpu, problem, &mut turn, ends)?;
             if turn.m + turn.kept > self.subspace {
                 self.collapse(gpu, &mut turn, &*vectors)?;
             }
             (turn.c, turn.b) = (turn.candidates.len(), turn.kept.min(self.subspace - turn.m));
             if turn.b == 0 {
                 self.home(ends);
-                return Err(turn.stagnated(&problem));
+                return Err(turn.stagnated(problem));
             }
             self.gather(gpu, &turn)?;
             let (n, c) = (self.n, turn.c);
@@ -188,13 +204,12 @@ impl<'a> Eigensolver<'a> {
         &mut self,
         held: &mut Held<'_>,
         problem: &Problem<'_>,
-        start: Start<'_>,
         turn: &mut Turn,
         mut ends: Ends<'a>,
         op: &mut impl FnMut(&mut Held<'_>, &Part<'_, f64>, &mut PartMut<'_, f64>) -> Status,
     ) -> Result<Ends<'a>> {
-        match start {
-            Start::Units(..) | Start::Dense(..) => {
+        match problem.start {
+            start @ (Start::Units(..) | Start::Dense(..)) => {
                 // V = the unit vectors and the dense column; their
                 // products.
                 let gpu = &*held.gpu(GPU0);
@@ -210,7 +225,7 @@ impl<'a> Eigensolver<'a> {
                 (turn.k, turn.m, turn.c, turn.b) = (k, k, 0, 0);
             }
             Start::Vectors(block) => {
-                ends = self.vector_start(held, problem, &block, turn, ends, op)?;
+                ends = self.vector_start(held, problem, block, turn, ends, op)?;
             }
         }
         turn.pairs();
@@ -550,70 +565,6 @@ impl<'a> Eigensolver<'a> {
         Ok(ends)
     }
 
-    /// Step 2': the shifted preconditioner's corrections, at this
-    /// iteration's θ, in a turn of their own.
-    ///
-    /// `(d − θ_j)⁻¹`, held off zero at `floor`, is formed on the host,
-    /// uploaded and applied a column a pair, and the corrections' norms
-    /// and Gram matrix are read with the upload.
-    ///
-    /// # Panics
-    /// If the layout has no shifted tenants (the solve's contract), or an
-    /// earlier solve's read failed, which took the shift's host end.
-    pub(super) fn shifted_corrections(
-        &mut self,
-        gpu: &GpuResources,
-        turn: &mut Turn,
-        d: &[f64],
-        floor: f64,
-        h: PinnedScratch<'a, f64>,
-    ) -> Result<PinnedScratch<'a, f64>> {
-        let (n, k, at_t) = (self.n, turn.k, turn.at_t);
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "Davidson::new's contracts, or Davidson::nonsymmetric's"
-        )]
-        let ni = n as i32;
-        let p = self
-            .shift
-            .as_mut()
-            .expect("a shifted solve has the layout's shifted tenants");
-        let mut h_p = self
-            .h_shift
-            .take()
-            .expect("the shift's host end is home: no earlier read failed");
-        for j in 0..k {
-            for (to, &di) in h_p[n * j..n * (j + 1)].iter_mut().zip(&d[..n]) {
-                let e = di - turn.lambda[j];
-                *to = 1.0 / e.abs().max(floor).copysign(e);
-            }
-        }
-        let up = gpu.stream().upload(&mut part_mut(p, 0, n * k), h_p)?;
-        for j in 0..k {
-            gpu.dgmm(
-                LEFT,
-                ni,
-                1,
-                &part(&self.t, n * j, n),
-                ni,
-                &part(&*p, n * j, n),
-                &mut part_mut(&mut self.w, n * j, n),
-                ni,
-            )?;
-        }
-        self.corrections(gpu, turn)?;
-        let read = gpu
-            .stream()
-            .download(h, &part(&self.scalars, 0, turn.at_l))?
-            .join(up)?;
-        let (h, h_p) = turn_read!(read)?;
-        self.h_shift = Some(h_p);
-        turn.t2.copy_from_slice(&h[at_t..at_t + k]);
-        turn.read_gram(&h);
-        Ok(h)
-    }
-
     /// Step 3's new block: the unconverged corrections orthonormalized on
     /// the host into Z, kept in its host end for the next iteration's
     /// upload.
@@ -623,7 +574,7 @@ impl<'a> Eigensolver<'a> {
     pub(super) fn next_block(
         &mut self,
         gpu: &GpuResources,
-        tolerance: f64,
+        problem: &Problem<'_>,
         turn: &mut Turn,
         mut ends: Ends<'a>,
     ) -> Result<Ends<'a>> {
@@ -636,21 +587,25 @@ impl<'a> Eigensolver<'a> {
         };
         (turn.candidates, turn.kept) = new_block(
             &corrections,
-            tolerance,
+            problem.tolerance,
             &mut turn.basis,
             &mut ends.z[..k * k],
         );
         turn.residual = turn.kept == 0;
         if turn.residual {
-            ends.scalars = self.project_residuals(gpu, turn, ends.scalars)?;
+            ends.scalars = self.project_residuals(gpu, problem.keep, turn, ends.scalars)?;
             let residuals = Directions {
                 gram: &turn.gram,
                 before: &turn.r2,
                 residuals: &turn.norms,
                 k,
             };
-            (turn.candidates, turn.kept) =
-                new_block(&residuals, tolerance, &mut turn.basis, &mut ends.z[..k * k]);
+            (turn.candidates, turn.kept) = new_block(
+                &residuals,
+                problem.tolerance,
+                &mut turn.basis,
+                &mut ends.z[..k * k],
+            );
         }
         Ok(ends)
     }
@@ -660,6 +615,7 @@ impl<'a> Eigensolver<'a> {
     fn project_residuals(
         &mut self,
         gpu: &GpuResources,
+        keep: Option<&Keep<'_>>,
         turn: &mut Turn,
         h: PinnedScratch<'a, f64>,
     ) -> Result<PinnedScratch<'a, f64>> {
@@ -671,6 +627,9 @@ impl<'a> Eigensolver<'a> {
             reason = "Davidson::new's contracts or Davidson::nonsymmetric's: each is at most the subspace"
         )]
         let (ni, ki, mi) = (n as i32, k as i32, m as i32);
+        if let Some(keep) = keep {
+            keep(gpu, &mut part_mut(&mut self.t, 0, nk))?;
+        }
         let v_m = part(&self.v, 0, n * m);
         for _ in 0..2 {
             gpu.gemm(
