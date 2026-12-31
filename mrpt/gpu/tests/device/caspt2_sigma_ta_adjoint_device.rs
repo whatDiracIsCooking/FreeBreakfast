@@ -33,7 +33,7 @@ use fb_core_gpu::budget::Budget;
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_mrpt::caspt2::Inputs;
 use fb_mrpt::caspt2::sigma_ta::{TaPair, Toward};
-use fb_mrpt::caspt2::sigma_ta_adjoint::{Bars, Side, sigma_adjoint, sigma_adjoint_scratch};
+use fb_mrpt::caspt2::sigma_ta_adjoint::{Bars, Side, sigma_ta_adjoint, sigma_ta_adjoint_scratch};
 
 use crate::caspt2_fixture::{Case, OnCard, device, ledger, read};
 use crate::caspt2_sigma_ta_device::{
@@ -131,7 +131,7 @@ impl Pair<'_> {
                 right: part(&right[k], 0, right[k].len()),
             };
             let classes = (self.bases[0].class, self.bases[1].class);
-            let need = sigma_adjoint_scratch(classes.0, classes.1, &inputs.space).unwrap();
+            let need = sigma_ta_adjoint_scratch(classes.0, classes.1, &inputs.space).unwrap();
             let mut work = self.budget.device::<f64>(0, need);
             let mut host = Some(self.budget.pinned::<f64>(0, inputs.space.counts.act.pow(2)));
             let mut out = fields.each_ref().map(|x| {
@@ -150,7 +150,7 @@ impl Pair<'_> {
             for &swapped in orders {
                 let sides = if swapped { [1, 0] } else { [0, 1] }.map(side);
                 let sides = sides.each_ref();
-                sigma_adjoint(self.gpu, inputs, sides, &mut bars, &mut host, &mut work)
+                sigma_ta_adjoint(self.gpu, inputs, sides, &mut bars, &mut host, &mut work)
                     .unwrap_or_else(|e| panic!("{classes:?}: {e}"));
             }
             out.each_ref().map(|d| read(self.budget, on, d))
