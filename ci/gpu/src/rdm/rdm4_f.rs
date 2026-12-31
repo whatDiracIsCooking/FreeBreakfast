@@ -24,6 +24,12 @@
 //! `docs/caspt2.md`, "The zeroth-order Hamiltonian"), which maps the space
 //! into itself; for f_tu whole it drops F|c⟩'s part outside the space,
 //! which would need +2, and is not that dm4f. Nothing folds there.
+//!
+//! **Its adjoint**, [`rdm4_f_adjoint`], takes dm4f's bar through
+//! [`trans_rdm3_adjoint`](super::trans_rdm3_adjoint) between ⟨c| and F|c⟩
+//! onto the vector's bar, the ket's carried back through F, and f's
+//! (`docs/caspt2_gradient.md`, "The adjoint's operands"). It is not built
+//! over a space.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
@@ -37,6 +43,10 @@ use super::rdm3::{Parity, folds, sigma, trans_fixed, trans_rdm3, walked};
 use crate::launch::rdm as launch;
 use crate::launch::rdm::{ONE_HOP_MAX_ORBITALS, wedge_rows};
 use crate::strings::DeviceStringSet;
+
+mod adjoint;
+
+pub use adjoint::{Rdm4FInputs, rdm4_f_adjoint, rdm4_f_adjoint_scratch_len};
 
 /// The doubles of scratch [`rdm4_f`] takes over `n` orbitals and `n_det`
 /// determinants of a vector declared `parity`, at a tile of `width`.
