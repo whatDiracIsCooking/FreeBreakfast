@@ -151,6 +151,7 @@ def _week(
         "weekly_asan": gates.AsanLeg(0, zero, [], []),
         "weekly_props": gates.PropsLeg(0, zero, []),
         "weekly_miri": gates.MiriLeg(0, zero, [], []),
+        "weekly_generators": gates.GeneratorsLeg(0, 40, 24, []),
         "weekly_mutants": gates.MutantsLeg(0, [0, 0, 0, 0], [], None),
     }.items():
         monkeypatch.setattr(gates, name, leg(name.removeprefix("weekly_"), got))
@@ -199,6 +200,7 @@ def test_the_week_runs_its_coverage_leg_after_asan_and_records_it(
         "coverage",
         "props",
         "miri",
+        "generators",
         "mutants",
     ]
     assert week.deadlines == {"coverage": ("coverage", 7 * 3600.0)}
@@ -230,7 +232,7 @@ def test_a_number_under_the_least_fails_the_week_and_is_named_in_its_issue(
     ]
     # The number is the series' all the same, and every later leg ran.
     assert len(week.metrics.coverage) == 1
-    assert week.order[-3:] == ["props", "miri", "mutants"]
+    assert week.order[-4:] == ["props", "miri", "generators", "mutants"]
 
 
 def test_a_number_under_its_mark_alone_warns_and_the_week_passes(
@@ -297,7 +299,7 @@ def test_a_coverage_leg_cut_at_its_deadline_is_named_and_records_nothing(
     assert failed.startswith("coverage (rc=124: past its deadline of 0.3 s, still")
     assert week.metrics.coverage == [] and week.metrics.badges == []
     # The next leg runs as usual.
-    assert week.order[-3:] == ["props", "miri", "mutants"]
+    assert week.order[-4:] == ["props", "miri", "generators", "mutants"]
 
 
 def test_the_plan_names_the_coverage_leg_and_its_deadline(
@@ -309,7 +311,7 @@ def test_the_plan_names_the_coverage_leg_and_its_deadline(
     assert "4. coverage: cargo llvm-cov over tiers 1 to 3 and every crate's" in out
     assert "the heavy ones with them (FREE_BREAKFAST_HEAVY_TESTS=1)" in out
     assert "a number under 95 % fails the week, one under its mark warns" in out
-    assert "coverage 25200 s" in out and "8. the week's issue" in out
+    assert "coverage 25200 s" in out and "9. the week's issue" in out
 
 
 def _clock(unit: str) -> tuple[str, float]:

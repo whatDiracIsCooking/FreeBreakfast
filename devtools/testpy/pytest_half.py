@@ -4,9 +4,14 @@ from __future__ import annotations
 
 import os
 import re
+import subprocess
+from contextlib import suppress
 from pathlib import Path
 from typing import NamedTuple
 
+from .gate_store import (
+    gate_store,
+)
 from .shared import (
     REPO_ROOT,
     find_pytest,
@@ -30,9 +35,20 @@ PYTEST_PLUGINS = REPO_ROOT / "devtools" / "pytest_plugins"
 
 PYTEST_LINE = re.compile(
     r"pytest: (?:(?P<started>started)|finished (?P<outcome>\w+) (?P<seconds>[0-9.]+)s"
-    r"(?: waited (?P<wait>[0-9.]+)s)?)"
+    r"(?: waited (?P<wait>[0-9.]+)s)?(?: \[(?P<store>[^\]]+)\])?)"
     r" (?P<node>.+)$"
 )
+
+
+# The store of generator reruns' passes (docs/testing.md, "The generator
+# reruns"): a directory beside the push gate's, which every worktree of the
+# box shares. tests/pytest/rerun_store.py reads and writes it where
+# FB_RERUN_STORE names it, and answers nothing from it under FB_RERUN_ALL.
+RERUN_STORE = "fb-rerun-passes"
+
+
+# What a case's line says of a case the store answered, up to the commit.
+ANSWERED = "answered from the store: passed at "
 
 
 PYTEST_SECTIONS = re.compile(r"=+ (?:FAILURES|ERRORS|warnings summary) =+$")
@@ -43,11 +59,21 @@ class PytestLines(NamedTuple):
     outcome and seconds, by node id, and the cases started and never
     finished, in the order they started; and `waits`, the seconds a
     case's generator reruns waited for their lock, which its seconds leave
-    out."""
+    out; and `stores`, what the store of reruns' passes said of each case
+    that asked it."""
 
     finished: dict[str, tuple[str, float]]
     unfinished: list[str]
     waits: dict[str, float]
+    stores: dict[str, str] = {}  # noqa: RUF012 -- never written
+
+    def answered(self) -> dict[str, str]:
+        """The cases the store answered, each with its pass's commit."""
+        return {
+            n: said.removeprefix(ANSWERED)
+            for n, said in self.stores.items()
+            if said.startswith(ANSWERED)
+        }
 
     def named(self, outcome: str) -> list[str]:
         return [n for n, (o, _) in self.finished.items() if o == outcome]
@@ -56,6 +82,7 @@ class PytestLines(NamedTuple):
         """The record's pytest cases from the lines alone, for a phase that
         wrote no JUnit report: a case in flight is `fail`, untimed."""
         status = {"passed": "pass", "skipped": "skip"}
+        answered = self.answered()
         out = [
             {
                 "name": n,
@@ -63,6 +90,7 @@ class PytestLines(NamedTuple):
                 "status": status.get(o, "fail"),
                 "seconds": s if o != "skipped" else None,
                 **({"wait": self.waits[n]} if n in self.waits else {}),
+                **({"answered": answered[n]} if n in answered else {}),
             }
             for n, (o, s) in self.finished.items()
         ]
@@ -77,6 +105,7 @@ def pytest_lines(log: Path, offset: int = 0) -> PytestLines:
     pytest's end-of-run sections."""
     finished: dict[str, tuple[str, float]] = {}
     waits: dict[str, float] = {}
+    stores: dict[str, str] = {}
     started: list[str] = []
     try:
         with log.open("rb") as f:
@@ -98,8 +127,10 @@ def pytest_lines(log: Path, offset: int = 0) -> PytestLines:
             finished[m["node"]] = (m["outcome"], float(m["seconds"]))
             if m["wait"]:
                 waits[m["node"]] = float(m["wait"])
+            if m["store"]:
+                stores[m["node"]] = m["store"]
     unfinished = [n for n in dict.fromkeys(started) if n not in finished]
-    return PytestLines(finished, unfinished, waits)
+    return PytestLines(finished, unfinished, waits, stores)
 
 
 def pytest_report(tag: str, lines: PytestLines, log: Path) -> tuple[str, list[str]]:
@@ -116,16 +147,51 @@ def pytest_report(tag: str, lines: PytestLines, log: Path) -> tuple[str, list[st
         failed += [f"pytest: {n} started and never finished" for n in lines.unfinished]
     for f in failed:
         say(f"{tag}: {f}", log=log)
+    if lines.stores:
+        answered = len(lines.answered())
+        say(
+            f"{tag}: generator reruns: {answered} case(s) answered from the"
+            f" store, {len(lines.stores) - answered} run; each case's line says why",
+            log=log,
+        )
     return field, failed
 
 
+def pytest_command(cfg: dict[str, str], pytest: str, *args: str) -> list[str]:
+    """The pytest command of the nightly and the weekly: JOBS workers, -rs
+    so the skips are listed, no .pytest_cache written, each case's timeout
+    and its started and finished lines (PYTEST_PLUGINS), and `args`."""
+    workers = ["-n", cfg["JOBS"]] if cfg["JOBS"] else []
+    plugins = ["-p", "no:cacheprovider", "-p", "case_lines", "-p", "timeout"]
+    return [pytest, *workers, "-q", "-rs", *plugins, *args]
+
+
+def pytest_env(*, answer: bool) -> dict[str, str]:
+    """pytest_command's environment: its plugins' directory, and the store
+    of generator reruns' passes, which answers a case only with `answer`. A
+    checkout whose git directory cannot be told has no store, so every
+    generator runs. Each worker's thread pools are at one by
+    pyproject.toml's own `-p worker_pools`, as in any launch."""
+    path = os.environ.get("PYTHONPATH")
+    env = dict(
+        os.environ,
+        PYTHONPATH=os.pathsep.join([str(PYTEST_PLUGINS), *([path] if path else [])]),
+    )
+    env.pop("FB_RERUN_STORE", None)
+    env.pop("FB_RERUN_ALL", None)
+    with suppress(OSError, subprocess.SubprocessError):
+        env["FB_RERUN_STORE"] = str(gate_store().with_name(RERUN_STORE))
+    if not answer:
+        env["FB_RERUN_ALL"] = "1"
+    return env
+
+
 def python_half(tag: str, cfg: dict[str, str], log: Path, junit: Path) -> int:
-    """The nightly's pytest: the whole suite, JOBS workers, -rs so the skips
-    are listed, no .pytest_cache written, and a JUnit report at `junit`
-    (xunit1, which names each case's file). Each case has its timeout and
-    its started and finished lines (PYTEST_PLUGINS), and the phase its
-    deadline, PYTEST_DEADLINE. The fast set is CI's `test` job's, and no
-    local gate runs it."""
+    """The nightly's pytest: the whole suite (pytest_command) and a JUnit
+    report at `junit` (xunit1, which names each case's file), a generator
+    rerun whose inputs already passed answered from the store (pytest_env).
+    The phase has its deadline, PYTEST_DEADLINE. The fast set is
+    CI's `test` job's, and no local gate runs it."""
     pytest = find_pytest(cfg)
     if pytest is None:
         say(f"{tag}: no pytest found in {cfg['VENV_PATHS']} or on PATH", err=True)
@@ -135,17 +201,7 @@ def python_half(tag: str, cfg: dict[str, str], log: Path, junit: Path) -> int:
             err=True,
         )
         return 1
-    cmd = [pytest]
-    if cfg["JOBS"]:
-        cmd += ["-n", cfg["JOBS"]]
-    cmd += ["-q", "-rs", "-p", "no:cacheprovider", "-p", "case_lines", "-p", "timeout"]
-    cmd += [f"--junitxml={junit}", "-o", "junit_family=xunit1"]
-    path = os.environ.get("PYTHONPATH")
-    # Each worker's thread pools are at one by pyproject.toml's own
-    # `-p worker_pools`, as in any launch (docs/testing.md, "The
-    # generator reruns").
-    env = dict(
-        os.environ,
-        PYTHONPATH=os.pathsep.join([str(PYTEST_PLUGINS), *([path] if path else [])]),
-    )
+    report = [f"--junitxml={junit}", "-o", "junit_family=xunit1"]
+    cmd = pytest_command(cfg, pytest, *report)
+    env = pytest_env(answer=True)
     return run_phase("pytest", cmd, log, env=env, deadline=PYTEST_DEADLINE)

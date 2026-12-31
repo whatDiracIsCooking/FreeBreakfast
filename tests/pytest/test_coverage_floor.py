@@ -382,6 +382,7 @@ def _week(
         "weekly_asan": gates.AsanLeg(0, zero, [], []),
         "weekly_props": gates.PropsLeg(0, zero, []),
         "weekly_miri": gates.MiriLeg(0, zero, [], []),
+        "weekly_generators": gates.GeneratorsLeg(0, 40, 24, []),
         "weekly_mutants": gates.MutantsLeg(0, [0, 0, 0, 0], [], None),
     }.items():
         monkeypatch.setattr(gates, name, lambda *a, got=got: got)

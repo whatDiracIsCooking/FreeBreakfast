@@ -1179,7 +1179,9 @@ def _week(
     monkeypatch.setattr(gates, "weekly_props", lambda *a: props_result)
     miri_result = miri_result or gates.MiriLeg(0, [9, 0, 1], [], ["a: b -- miri: c"])
     monkeypatch.setattr(gates, "weekly_miri", lambda *a: miri_result)
-    # The mutant round is test_mutants.py's; here it is a result.
+    # test_rerun_store.py's leg and test_mutants.py's; here each is a result.
+    gen = gates.GeneratorsLeg(0, 40, 24, [])
+    monkeypatch.setattr(gates, "weekly_generators", lambda *a: gen)
     mutants_result = mutants_result or gates.MutantsLeg(0, [5, 1, 0, 2], [], None)
     monkeypatch.setattr(gates, "weekly_mutants", lambda *a: mutants_result)
     # A leg a test runs for real rather than as a result.
@@ -1526,8 +1528,8 @@ def test_the_dry_run_names_each_legs_deadline(
     assert gates.main(["weekly", "--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "each leg under its deadline" in out
-    assert "memcheck 7200 s, asan 3600 s, coverage 25200 s, properties 1800 s" in out
-    assert "miri 1800 s, mutants 21600 s" in out
+    assert "memcheck 3600 s, asan 1800 s, coverage 25200 s, properties 1800 s" in out
+    assert "miri 1800 s, generators 5400 s, mutants 21600 s" in out
     assert "the week under its own, 68400 s from its start" in out
 
 
@@ -1612,7 +1614,8 @@ def test_a_week_that_waits_out_its_deadline_on_the_card_still_writes_its_summary
     # One summary line, every leg on it with nothing run, and the issue.
     assert summary.count("test.py weekly FAIL(rc=124)") == 1
     assert "memcheck=0/0/0" in summary and "mutants=0/0/0/0" in summary
-    assert "deadline=memcheck,asan,coverage,properties,miri,mutants" in summary
+    cut = "deadline=memcheck,asan,coverage,properties,miri,generators,mutants"
+    assert cut in summary
     assert "issue=opened#77" in summary
     body = gh.bodies[-1]
     assert (

@@ -27,9 +27,14 @@ thread count and under a timeout:
   `timeout`, a SIGALRM timer): stopped while the rerun waits its turn, and
   once it has the lock, at least the child's `seconds` and GRACE, so the
   child's timeout is the one that fires and names the command.
+- **The store.** Where the run names one (rerun_store.py: the nightly and
+  the weekly), a case whose generator and everything it read are as they
+  were at its last pass ends at its first rerun as a pass, no child run. A
+  case is stored once it passed whole, its teardown too. STORED on its
+  report says which: answered, or why its generator ran.
 
 Not a test module (its name has no `test_`); the reference tests import
-it from their own directory, and conftest.py takes its hook.
+it from their own directory, and conftest.py takes its hooks.
 """
 
 from __future__ import annotations
@@ -47,6 +52,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
+import rerun_store
 
 ROOT = Path(__file__).resolve().parents[2]
 # Each pool's threads: the generators' own (each module docstring's
@@ -62,6 +68,11 @@ GRACE = 120.0
 # <property>): the seconds its reruns waited for LOCK. devtools/metrics.py's
 # junit_cases and devtools/pytest_plugins/case_lines.py read it by name.
 WAIT = "rerun_wait"
+# Another, where the run has a store: `answered from the store: passed at
+# <commit>`, or `ran: <why>`, with `not stored: <why>` where its pass could
+# not be. devtools/pytest_plugins/case_lines.py and devtools/metrics.py's
+# junit_cases read it by name.
+STORED = "rerun_store"
 
 
 class Times(NamedTuple):
@@ -76,21 +87,115 @@ class Times(NamedTuple):
 TIMES: list[Times] = []
 
 
+class Answered(Exception):
+    """The store answered the case: rerun() raises it to end the case, and
+    the hook below makes that a pass."""
+
+
+class Case:
+    """The running case, in a run with a store: its reruns so far and what
+    the store said of it. A plain class, as testpy's LegDeadline."""
+
+    def __init__(self, store: Path, item: pytest.Item) -> None:
+        self.store = store
+        self.scratch = tempfile.TemporaryDirectory(prefix="rerun-trace-")
+        self.name = item.nodeid
+        self.module = Path(item.path)
+        self.commands: list[list[str]] = []
+        self.traces: list[Path] = []
+        self.context: dict = {}
+        self.said = ""
+        self.unkeyed = False
+
+    def start(self, args: tuple[object, ...]) -> Path:
+        """One rerun of the case about to run, and the file its trace goes
+        to. The case's first asks the store, which may answer the whole
+        case (Answered)."""
+        command = rerun_store.command_of(args)
+        if not self.commands:
+            self.context = rerun_store.context(THREADS, POOLS)
+            answer = rerun_store.lookup(self.store, self.name, command, self.context)
+            if answer.commit is not None:
+                self.said = answer.why
+                raise Answered(self.name)
+            self.said = f"ran: {answer.why}"
+        self.commands.append(command)
+        self.traces.append(Path(self.scratch.name) / f"{len(self.traces)}")
+        return self.traces[-1]
+
+    def entry(self) -> dict | None:
+        """The entry to store of the case, its call passed; None, and why
+        in `said`, where an input of it is not known."""
+        try:
+            if self.unkeyed:
+                raise rerun_store.Unstorable("a generator outside the checkout ran")
+            return rerun_store.entry_of(
+                self.name, self.module, self.commands, self.traces, self.context
+            )
+        except (rerun_store.Unstorable, OSError) as e:
+            self.said += f"; not stored: {e}"
+            return None
+
+
+# The case whose call is running, in a run with a store; and the entry of
+# the one whose call passed, until its teardown has too.
+CASE: Case | None = None
+PASSED: dict | None = None
+
+
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_call(item: pytest.Item) -> Generator[None, object, object]:
-    """A case's reruns' wait, summed, on its report as WAIT; a case that
-    ran no rerun gets none."""
+    """A case's reruns' wait, summed, on its report as WAIT, and what the
+    store said of it as STORED; a case that ran no rerun gets neither. A
+    case the store answered (Answered) passes."""
+    global CASE, PASSED
     TIMES.clear()
+    PASSED = None
+    store = rerun_store.store_dir()
+    CASE = case = None if store is None else Case(store, item)
     try:
-        return (yield)
+        result = yield
+        if case is not None and case.commands:
+            PASSED = case.entry()
+        return result
+    except Answered:
+        return None
     finally:
+        CASE = None
         if TIMES:
             item.user_properties.append((WAIT, round(sum(t.wait for t in TIMES), 3)))
+        if case is not None:
+            case.scratch.cleanup()
+        if case is not None and case.said:
+            item.user_properties.append((STORED, case.said))
 
 
-def env() -> dict[str, str]:
-    """The child's environment: this one, each pool at THREADS."""
-    return {**os.environ, **dict.fromkeys(POOLS, str(THREADS))}
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    """The passed case's entry stored once its teardown has passed; any
+    other outcome of any phase stores nothing."""
+    global PASSED
+    entry = PASSED
+    if entry is None or report.nodeid != entry["case"]:
+        return
+    if report.outcome != "passed":
+        PASSED = None
+    elif report.when == "teardown":
+        PASSED = None
+        try:
+            rerun_store.save(rerun_store.store_dir(), entry)
+        except OSError as e:
+            print(f"rerun: {report.nodeid}: not stored: {e}", file=sys.stderr)
+
+
+def env(trace: Path | None = None) -> dict[str, str]:
+    """The child's environment: this one, each pool at THREADS; with
+    `trace`, what it reads recorded there (rerun_trace/)."""
+    child = {**os.environ, **dict.fromkeys(POOLS, str(THREADS))}
+    if trace is not None:
+        path = [str(rerun_store.TRACER), child.get("PYTHONPATH")]
+        child["PYTHONPATH"] = os.pathsep.join(filter(None, path))
+        child[rerun_store.trace.TRACE] = str(trace)
+    return child
 
 
 def rerun(*args: str, seconds: float, **kwargs) -> subprocess.CompletedProcess:
@@ -98,7 +203,16 @@ def rerun(*args: str, seconds: float, **kwargs) -> subprocess.CompletedProcess:
     LOCK, at THREADS a pool, and killed past `seconds`; check=True, so a
     failure or a timeout fails the caller. The case's own timer, when one
     runs, stops for the wait and then covers `seconds` and GRACE. The wait
-    and the child's seconds are appended to TIMES, however it ends."""
+    and the child's seconds are appended to TIMES, however it ends. In a
+    run with a store, a generator of the checkout asks it first, and an
+    answered case ends here, before the lock."""
+    # A generator outside the checkout (a test's own script) has no key.
+    trace = None
+    if CASE is not None:
+        if rerun_store.tree_path(str(args[0])) is None:
+            CASE.unkeyed = True
+        else:
+            trace = CASE.start(args)
     # pytest-timeout's timer, in the main thread alone (where its signal
     # lands): stopped for the wait, then given the child's time.
     timed = threading.current_thread() is threading.main_thread()
@@ -114,7 +228,7 @@ def rerun(*args: str, seconds: float, **kwargs) -> subprocess.CompletedProcess:
                 [sys.executable, *map(str, args)],
                 check=True,
                 cwd=ROOT,
-                env=env(),
+                env=env(trace),
                 timeout=seconds,
                 **kwargs,
             )

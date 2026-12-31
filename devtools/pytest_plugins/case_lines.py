@@ -14,6 +14,11 @@ whose generator reruns waited for their lock (tests/pytest/rerun.py's
 
     pytest: finished <outcome> <seconds>s waited <seconds>s <node id>
 
+and one whose run has a store of reruns' passes says what it answered, or
+why the generator ran (its `rerun_store` property), before the node id:
+
+    pytest: finished <outcome> <seconds>s [<what the store said>] <node id>
+
 `<outcome>` is `passed`, `failed`, `skipped`, or `timeout`: a case
 pytest-timeout ended at its timeout. Under xdist the hooks run in the
 controller, which hears of each case from its worker as it starts and
@@ -31,6 +36,8 @@ TIMEOUT = "from pytest-timeout"
 # A report's property: the seconds the case's generator reruns waited for
 # their lock (tests/pytest/rerun.py's WAIT).
 RERUN_WAIT = "rerun_wait"
+# Another: what the store of reruns' passes said of the case (its STORED).
+RERUN_STORE = "rerun_store"
 
 
 class CaseLines:
@@ -69,7 +76,10 @@ class CaseLines:
             waits = [float(v) for k, v in report.user_properties if k == RERUN_WAIT]
             work = max(seconds - sum(waits), 0.0)
             waited = f" waited {sum(waits):.2f}s" if waits else ""
-            self.say(f"{FINISHED} {outcome} {work:.2f}s{waited} {report.nodeid}")
+            said = [str(v) for k, v in report.user_properties if k == RERUN_STORE]
+            store = f" [{said[0]}]" if said else ""
+            line = f"{FINISHED} {outcome} {work:.2f}s{waited}{store}"
+            self.say(f"{line} {report.nodeid}")
 
 
 def pytest_configure(config: pytest.Config) -> None:

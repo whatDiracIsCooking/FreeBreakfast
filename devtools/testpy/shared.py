@@ -508,19 +508,21 @@ def _git(cwd: Path, *args: str) -> str:
 
 # Each weekly leg's deadline: the seconds its commands may run, summed over
 # the leg, its builds included; a wait on the card lock is no command and
-# is not counted. Each of the sanitizer legs and the round keeps 1.8 times
-# its measured time or more ("The weekly run": memcheck 29 min, ASan 5, the
-# properties 2, Miri 8 over the crates that hold unsafe, the mutant round
-# 3 h 20), room for a cold build; the coverage leg's is 1.26 times the
+# is not counted. Each of the sanitizer legs, the generators and the round
+# keeps 1.8 times its measured time or more ("The weekly run": memcheck
+# 29 min over the binaries the heavy leg built, ASan 5, the properties 2,
+# Miri 8 over the crates that hold unsafe, the generators 50, the mutant
+# round 3 h 20), room for a cold build; the coverage leg's is 1.26 times the
 # 20,000 s its run is reckoned at from the nightly's case times, the most
 # the week has for it; together 19 h.
 WEEKLY_DEADLINES: dict[str, float] = {
     "heavy": 2 * 3600.0,
-    "memcheck": 2 * 3600.0,
-    "asan": 3600.0,
+    "memcheck": 3600.0,
+    "asan": 1800.0,
     "coverage": 7 * 3600.0,
     "properties": 1800.0,
     "miri": 1800.0,
+    "generators": 5400.0,
     "mutants": 6 * 3600.0,
 }
 
