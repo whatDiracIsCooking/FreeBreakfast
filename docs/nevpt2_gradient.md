@@ -64,6 +64,7 @@ edges"). The gradient adds:
 - **`nac`** (#3317, #3332, #3569, #3570, #3336): the PT2 transition
   density and the coupling's three functionals, h_PQ (#3332), d^CAS and
   d^PT2 (#3569).
+- **`qd`'s `state_overlaps`**: the QD states' overlap across a step.
 
 What it reads of other crates and modules: `fb_ci::rdm`'s adjoints of
 `rdm3` (#3311) and `trans_rdm3` (#3313); `fb_mcscf::zvector`'s block
@@ -634,6 +635,26 @@ Sr, Si and Sir walks its stacked span once at the model space's h whole,
 each amplitude added into its block's row t as the walk forms it. The
 pieces, the fold and the dynamic weights are as above.
 
+### The states' overlap across a step
+
+```text
+S_IJ = Σ_MN R_MI(x₀) ⟨M(x₀)|N(x₁)⟩ R_NJ(x₁)
+```
+
+`qd::state_overlaps`, on the host, over the CASSCF roots' overlaps with
+orbitals that follow the nuclei ([`casscf_gradient.md`](casscf_gradient.md),
+"The overlaps of orbitals that follow the nuclei") and the two points' R,
+which `nevpt2_response.json` carries without `[nac]`. It takes the
+coupling's place in a scheme that asks for no vector anywhere, since S is a
+number along the step.
+
+- **The states are the model functions** Ψ⁽⁰⁾_I: Ψ⁽¹⁾'s share, d^PT2's, is
+  0.7 % of the coupling on decapentaene and 2 % on PSB3
+  (`experimental/step_state_overlap/`).
+- **A caller reads the whole S.** Where the states turn by a finite angle,
+  as near an intersection, (S − Sᵀ)/2 alone is unsound: S's symmetric part
+  is then of first order in the step.
+
 ## Frozen core
 
 The gradients take `[nevpt2] frozen_core` ([`nevpt2.md`](nevpt2.md),
@@ -1168,6 +1189,7 @@ keeps a factor over that.
 | The coupling's pieces, `pieces = true` | the carried brute force and differences; #3310's; #3761's (#3337) | max(1e-6, twice the error bar), up to s_P s_Q | above |
 | D^PT2, every ordered pair | the carried brute force's ⟨Ψ⁽¹⁾_M\|E_xy\|N⟩ (`qd_nevpt2_nac/`) | 1e-6 | the input shift: the brute force was written on `cpp-final`'s fixture states, which differ from this tree's goldens by up to 8e-6 relative in an input; D is first order in them, times its largest element, 7e-2: 5.6e-7 |
 | `pieces = false` | the sum of the pieces | 1e-8 | the solves' tolerances: one folded against three apart |
+| The states' overlap across a step; of a point with itself | the followed overlap of Σ_M \|M⟩ R_MI as CI vectors; the identity | 1e-12 | the same sums in another order |
 | d_PQ = −d_QP, every piece | itself | 1e-10 of its norm | the passes' sums |
 | q and u | their sums | 1e-12 | W′'s rows and columns |
 | At W′ = 0 | the fixed-weight result | 1e-10 (layer), 1e-8 (step) | the same arithmetic; one solve against another |

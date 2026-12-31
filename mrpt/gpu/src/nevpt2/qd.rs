@@ -29,9 +29,13 @@
 //! H_IJ = E_I δ_IJ + ½ (C_IJ + C_JI) and its eigenpairs on the host are
 //! [`heff`], which the gradient's `nevpt2_response` step calls over its
 //! forward walk's totals.
+//!
+//! The overlap of two points' QD states is [`state_overlaps`], on the host
+//! over the CASSCF roots' (`docs/nevpt2_gradient.md`, "The states' overlap
+//! across a step").
 
 use contracts::debug_requires;
-use fb_core::dense::{ascending, jacobi};
+use fb_core::dense::{ascending, jacobi, matmul};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::device::{DeviceSlice, Part};
@@ -186,4 +190,52 @@ pub fn heff(energies: &[f64], totals: &[f64]) -> (Vec<f64>, Vec<f64>) {
         })
         .collect();
     (values, sorted)
+}
+
+/// Returns `S_IJ = Σ_MN R_MI ⟨M|N⟩ R_NJ` at `I + n J`, the overlap of the
+/// bra point's QD state I and the ket point's J.
+///
+/// `overlaps` is the CASSCF roots' ⟨M(bra)|N(ket)⟩ at `M + n N`, in any
+/// frame, as [`fb_mcscf::followed::Tenants::followed_overlaps`] writes it.
+/// `bra` and `ket` are the points' eigenvectors as [`heff`] returns them and
+/// `nevpt2_response.json` carries them.
+///
+/// **A state here is its model function** `Σ_M |M⟩ R_MI`, with the
+/// first-order wavefunction left out: what is lost is of the size of
+/// d^PT2, 0.7 % of decapentaene's coupling and 2 % of PSB3's.
+///
+/// **Read the whole matrix.** `(S − Sᵀ)/2` is the coupling along the step
+/// only where the states turn by a small angle. Near an intersection they
+/// turn by a finite one, and the symmetric part is then of first order in
+/// the step. S is a number along the step, no direction for a momentum. No
+/// phase is fixed: a state's sign at either point is its eigenvector's and
+/// its roots'.
+///
+/// ```
+/// use fb_mrpt::nevpt2::qd::state_overlaps;
+///
+/// // The roots carried exactly, the bra's states turned by 0.6435 radians.
+/// let one = [1.0, 0.0, 0.0, 1.0];
+/// let s = state_overlaps(&one, &[0.8, 0.6, -0.6, 0.8], &one);
+/// // (S − Sᵀ)/2 is that angle's sine, 0.6; S has its cosine too.
+/// assert_eq!(s, [0.8, -0.6, 0.6, 0.8]);
+/// ```
+#[debug_requires(
+    !overlaps.is_empty() && eq!(overlaps.len().isqrt().pow(2), overlaps.len()),
+    "the roots' overlaps are square"
+)]
+#[debug_requires(
+    eq!(bra.len(), overlaps.len()) && eq!(ket.len(), overlaps.len()),
+    "each point's eigenvectors are over the same count of roots"
+)]
+#[must_use]
+pub fn state_overlaps(overlaps: &[f64], bra: &[f64], ket: &[f64]) -> Vec<f64> {
+    let n = overlaps.len().isqrt();
+    let half = matmul(overlaps, ket, n, n, n);
+    (half.chunks_exact(n))
+        .flat_map(|h| {
+            let dot = move |r: &[f64]| r.iter().zip(h).map(|(r, h)| r * h).sum();
+            bra.chunks_exact(n).map(dot)
+        })
+        .collect()
 }
