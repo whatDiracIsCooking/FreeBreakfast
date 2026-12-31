@@ -1965,7 +1965,7 @@ doc comment's:
 - `mrpt/gpu/tests/device/nevpt2_cubic_qd_n_share_device.rs`: `qd_n_share_is_the_harnesss_n_part_sc_and_pc`, `qd_rho_share_is_the_harnesss_rho_part_sc_and_pc`; representatives `qd_n_share_packs_the_products_rows`.
 - `mrpt/gpu/tests/device/nevpt2_cubic_qd_pairs_share_device.rs`: `qd_pairs_share_is_the_harnesss_pairs_part_sc_and_pc`; representatives `qd_pairs_share_is_linear_in_p`.
 - `mrpt/gpu/tests/device/nevpt2_cubic_qd_dynamic_driver_device.rs`: `the_dynamic_qd_response_meets_the_committed_responses_and_the_energies_sc`; representatives `the_committed_qd_dynamic_responses_hold_and_the_guard_fails_on_a_changed_input`.
-- `mrpt/gpu/tests/device/nevpt2_cubic_qd_response_device.rs`: `the_qd_response_meets_the_committed_responses_and_the_energies_at_unequal_weights_sc`, `the_qd_response_meets_the_committed_responses_and_the_energies_at_unequal_weights_pc`, `the_qd_response_meets_the_committed_responses_and_the_energies_at_equal_weights_pc`; representatives `the_committed_qd_unequal_responses_hold_and_the_guard_fails_on_a_changed_input`.
+- `mrpt/gpu/tests/device/nevpt2_cubic_qd_response_device.rs`: `the_qd_response_meets_the_committed_responses_and_the_energies_at_equal_weights_pc`; representatives `the_committed_qd_equal_responses_hold_and_the_guard_fails_on_a_changed_input`.
 - `mrpt/gpu/tests/device/nevpt2_cubic_qd_solve_device.rs`: `the_qd_solve_at_unequal_weights_is_the_harnesss_sc_and_pc`, `the_qd_solve_at_equal_weights_is_the_harnesss_with_zeta_sc_and_pc`; representatives `the_committed_qd_unequal_responses_hold_and_the_guard_fails_on_a_changed_input`, `the_committed_qd_equal_responses_hold_and_the_guard_fails_on_a_changed_input`.
 - `mrpt/gpu/tests/device/nevpt2_cubic_qd_source_device.rs`: `qd_source_is_qd_unequal_b_sc_and_pc`, `qd_source_is_qd_equal_b_sc_and_pc`; representatives `the_qd_unequal_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`.
 - `mrpt/gpu/tests/device/nevpt2_cubic_qd_unequal_b_device.rs`: `the_qd_lagrangian_gradient_is_the_difference_at_the_check_geometries`; representatives `the_qd_unequal_b_guard_fails_on_a_changed_point`.
@@ -2333,6 +2333,7 @@ statement and add its name to its file's line below. The list names every
 case that calls `heavy_tests()` and nothing else, one line a file, which
 `fb-doc-check`'s `doc_lists.rs` holds both ways; it ends the section:
 
+- `mrpt/gpu/tests/device/nevpt2_cubic_qd_response_device.rs`: `the_qd_response_meets_the_committed_responses_and_the_energies_at_equal_weights_pc`.
 - `steps/tests/device/examples.rs`: `casscf_dw_cubic_example`, `nevpt2_cubic_example`.
 - `steps/tests/device/qd_nevpt2_carried_start_device.rs`: `a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene`, `a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene_pc`.
 - `steps/tests/device/qd_nevpt2_extrapolated_start_device.rs`: `an_extrapolated_start_is_the_carried_steps_in_no_more_products_decapentaene`.
