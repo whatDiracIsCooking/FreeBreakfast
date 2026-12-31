@@ -68,7 +68,7 @@ pub const PAIRS: [(Class, Class); 5] = [
 
 /// What a term of G reads.
 #[derive(Clone, Copy, PartialEq)]
-enum Src {
+pub(super) enum Src {
     Dm1,
     Dm2,
     Dm3,
@@ -78,30 +78,35 @@ enum Src {
 
 /// `α δ[delta] src[letters]`, added into a piece of G at its factor's
 /// letters; no `delta`, a permute.
-struct Term(f64, Src, &'static str, &'static str);
+pub(super) struct Term(
+    pub(super) f64,
+    pub(super) Src,
+    pub(super) &'static str,
+    pub(super) &'static str,
+);
 
 /// One active tensor G of a pair: its letters over G's axes, and its
 /// terms a piece (Sir's two spin couplings, where G splits).
-struct Factor {
-    out: &'static str,
-    pieces: &'static [&'static [Term]],
+pub(super) struct Factor {
+    pub(super) out: &'static str,
+    pub(super) pieces: &'static [&'static [Term]],
 }
 
 /// A pair's coupling: the factor, α, and the contraction of f_it with
 /// `W[t_Q, k, w]` into `σ_P[t_P, k]`.
-struct Coupling(usize, f64, &'static str);
+pub(super) struct Coupling(pub(super) usize, pub(super) f64, pub(super) &'static str);
 
 /// A pair of [`PAIRS`]: G's rank and the axis its pieces split (each
 /// piece `n_act` of a `2 n_act` axis), its factors and its couplings.
-struct Pair {
+pub(super) struct Pair {
     rank: usize,
     split: Option<usize>,
-    factors: &'static [Factor],
-    couplings: &'static [Coupling],
+    pub(super) factors: &'static [Factor],
+    pub(super) couplings: &'static [Coupling],
 }
 
 /// Q's terms, over `uxyz`.
-const Q: &[Term] = &[
+pub(super) const Q: &[Term] = &[
     Term(2.0, Src::Dm1, "yz", "ux"),
     Term(-1.0, Src::Dm2, "xuyz", ""),
 ];
@@ -145,7 +150,7 @@ const SRSI_SIJRS: &[Term] = &[Term(1.0, Src::Dm1, "wx", "")];
 
 /// The pairs' couplings (the page's "The couplings through f_it"), in
 /// [`PAIRS`]' order.
-const TABLE: [Pair; 5] = [
+pub(super) const TABLE: [Pair; 5] = [
     Pair {
         rank: 6,
         split: Some(0),
@@ -226,7 +231,7 @@ const TABLE: [Pair; 5] = [
 ];
 
 /// Whether a pair's terms read Q.
-fn reads_q(pair: &Pair) -> bool {
+pub(super) fn reads_q(pair: &Pair) -> bool {
     pair.factors
         .iter()
         .flat_map(|f| f.pieces.iter().flat_map(|p| p.iter()))
@@ -238,7 +243,7 @@ fn reads_q(pair: &Pair) -> bool {
 ///
 /// # Errors
 /// `InvalidConfig` naming the classes for a pair f_it does not couple.
-fn find(first: Class, second: Class) -> Result<(usize, bool)> {
+pub(super) fn find(first: Class, second: Class) -> Result<(usize, bool)> {
     PAIRS
         .iter()
         .enumerate()
@@ -301,12 +306,12 @@ fn tuple_block(class: Class, c: &Counts, tail: &[usize]) -> Block {
 }
 
 /// `rank` copies of `n`.
-fn cube(n: usize, rank: usize) -> ([usize; 6], usize) {
+pub(super) fn cube(n: usize, rank: usize) -> ([usize; 6], usize) {
     ([n; 6], rank)
 }
 
 /// The rank of what a term reads.
-fn src_rank(src: Src) -> usize {
+pub(super) fn src_rank(src: Src) -> usize {
     match src {
         Src::Dm1 => 2,
         Src::Dm2 | Src::Q => 4,
@@ -315,7 +320,7 @@ fn src_rank(src: Src) -> usize {
 }
 
 /// The block of G a piece writes, `slot` its place along the split axis.
-fn piece_block(pair: &Pair, n: usize, slot: usize) -> Block {
+pub(super) fn piece_block(pair: &Pair, n: usize, slot: usize) -> Block {
     let mut whole = [n; 6];
     let mut at = [0; 6];
     if let Some(axis) = pair.split {
@@ -327,7 +332,7 @@ fn piece_block(pair: &Pair, n: usize, slot: usize) -> Block {
 }
 
 /// G's doubles: P's basis, w and Q's basis.
-fn g_len(p: Class, q: Class, n: usize) -> usize {
+pub(super) fn g_len(p: Class, q: Class, n: usize) -> usize {
     basis(p, n) * n * basis(q, n)
 }
 
@@ -372,7 +377,7 @@ fn term_scratch(pair: &Pair, factor: &Factor, term: &Term, n: usize) -> Result<u
 /// The contraction of f_it against `W` (`reverse`: against `y_P`) of a
 /// coupling of the pair `p`, `q`, at `m_p` modes of P: its spec and its
 /// three blocks.
-fn coupling_blocks(
+pub(super) fn coupling_blocks(
     p: Class,
     q: Class,
     c: &Counts,
@@ -513,11 +518,7 @@ where
     let (mut qq, mut rest) = split_at_mut(&mut rest, q_len);
     let (mut gg, mut rest) = split_at_mut(&mut rest, g);
     let (mut x, mut work) = split_at_mut(&mut rest, g);
-    let mut end = fb_mcscf::home(host, "caspt2 sigma_it's");
-    for (at, to) in end[..n * n].iter_mut().enumerate() {
-        *to = f64::from(u8::from(at % (n + 1) == 0));
-    }
-    *host = Some(turn_read!(on.upload(&mut delta, end)?)?);
+    delta_up(gpu, n, host, &mut delta)?;
     let delta = part(&delta, 0, n * n);
     if q_len > 0 {
         on.zero(&mut qq)?;
@@ -578,6 +579,25 @@ where
             ni * mi_q,
         )?;
     }
+    Ok(())
+}
+
+/// δ over `n` active orbitals into `delta`, `n²`, through `host`.
+#[track_caller]
+pub(super) fn delta_up<H>(
+    gpu: &GpuResources,
+    n: usize,
+    host: &mut Option<H>,
+    delta: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let mut end = fb_mcscf::home(host, "caspt2 sigma_it's");
+    for (at, to) in end[..n * n].iter_mut().enumerate() {
+        *to = f64::from(u8::from(at % (n + 1) == 0));
+    }
+    *host = Some(turn_read!(gpu.stream().upload(delta, end)?)?);
     Ok(())
 }
 
@@ -751,6 +771,6 @@ pub fn sigma(
 }
 
 /// `buf` zeroed on `gpu`'s stream.
-fn on_zero(gpu: &GpuResources, buf: &mut impl DeviceSliceMut<f64>) -> Status {
+pub(super) fn on_zero(gpu: &GpuResources, buf: &mut impl DeviceSliceMut<f64>) -> Status {
     gpu.stream().zero(buf)
 }
