@@ -57,7 +57,7 @@ FORMS = {
 # `caspt2_point/` whose CASSCF it is (none, the doublet's one root).
 FILES = {
     "h2co_skew_ccpvdz_sa3": (4, 3, ["xdw", "rms"], "sa3_equal"),
-    "h2co_skew_ccpvdz_sa3_dw": (4, 3, ["xms", "xdw", "rms"], "sa3_dynamic"),
+    "h2co_skew_ccpvdz_sa3_dw": (4, 3, ["xms", "xdw", "rms", "ss"], "sa3_dynamic"),
     "h2o_skew_cation_sto3g": (3, 1, ["ss"], None),
     "h2o_skew_cation_sto3g_sa3": (3, 3, ["xms"], "doublet_sa3"),
 }

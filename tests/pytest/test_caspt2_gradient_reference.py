@@ -61,7 +61,12 @@ FILES = {
         "h2co_skew_ccpvdz_sa3",
         {"ss": "", "xms_shift": XMS},
     ),
-    "h2co_skew_ccpvdz_sa3_w532": (4, [0.5, 0.3, 0.2], None, {"xms_shift": XMS}),
+    "h2co_skew_ccpvdz_sa3_w532": (
+        4,
+        [0.5, 0.3, 0.2],
+        None,
+        {"ss": "", "xms_shift": XMS},
+    ),
 }
 
 

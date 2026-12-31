@@ -238,9 +238,8 @@ emit/caspt2_gradient_reference.py
                   tree's own [caspt2] energy along every Cartesian
                   component at two steps: the skew water's one root
                   (all-electron, frozen core, each shift), the skew
-                  H2CO SA-3's roots at equal weights, and its XMS states
-                  at a real shift of 0.2, at equal weights and at
-                  (0.5, 0.3, 0.2). Drives the
+                  H2CO SA-3's roots, and its XMS states at a real shift
+                  of 0.2, each at equal weights and at (0.5, 0.3, 0.2). Drives the
                   fbf binary, so it holds the card, in several holds if
                   asked (--runs, --seconds). Needs PySCF.
 emit/caspt2_nac_reference.py
@@ -262,8 +261,8 @@ emit/caspt2_gradient_reference_dw.py
                   RMS forms and of a doublet, five-point differences of
                   this tree's own [caspt2] energy along every Cartesian
                   component at two steps: the skew H2CO SA-3's XDW and RMS
-                  states at equal weights, its XMS, XDW and RMS ones at
-                  beta = 3, and the skew water cation's one root and XMS
+                  states at equal weights, its XMS, XDW and RMS ones and
+                  its roots at beta = 3, and the skew water cation's one root and XMS
                   states. Drives the fbf binary, so it holds the card, in
                   several holds if asked (--runs, --seconds). Needs PySCF.
 emit/caspt2_nac_reference_dw.py

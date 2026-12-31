@@ -1,7 +1,9 @@
 //! `[gradient]` beside `[caspt2]` for one root of a state average, on a
 //! card (tier 4), from the config on skewed H₂CO (cc-pVDZ / cc-pVDZ-JKFIT,
-//! CAS(4,3), three roots) at equal weights, and its files at dynamic ones
-//! (`docs/caspt2_gradient.md`, "One root of a state average"). The Lagrangian's own numbers are `fb-mrpt`'s
+//! CAS(4,3), three roots) at each kind of weights: equal, where ζ turns the
+//! roots, fixed and unequal, where Θ does, and dynamic, where every root's
+//! Z-vector joins the mix (`docs/caspt2_gradient.md`, "One root of a state
+//! average"). The Lagrangian's own numbers are `fb-mrpt`'s
 //! (`mrpt/gpu/tests/device/caspt2_root_lagrangian_device.rs`); these hold
 //! what the step hands the derivative pass and its files.
 //!
@@ -24,18 +26,26 @@ use crate::common;
 /// over the run directory `case`, against that root of `file`'s
 /// state-specific differences: the gradient, the energy, the `[caspt2]`
 /// step's total of the root and the diagnostics at the module's bars, with
-/// the record's `root`; each run's response report back.
+/// the record's `root`; each run's response report back. At `beta` the
+/// CASSCF at those dynamic weights is iterated from the loaded SCF, its
+/// files in no run directory.
 fn roots_hold(
     file: &str,
     case: &str,
     keys: &str,
+    beta: Option<f64>,
     roots: &[usize],
 ) -> Vec<(Caspt2ResponseReport, Value)> {
     let reference = reference(file, "ss");
     let config = |last: &str| {
         let casscf = "[casscf]\nncas = 3\nnelecas = 4\nnroots = 3\nconv_tol = 1e-12\n\
                       conv_tol_grad = 1e-10\n";
-        common::loaded(case, &format!("{casscf}{keys}[caspt2]\n{last}"))
+        let mut config = common::loaded(case, &format!("{casscf}{keys}[caspt2]\n{last}"));
+        if beta.is_some() {
+            let options = config.options_mut::<CasscfStep>();
+            (options.dynamic_weights_beta, options.load) = (beta, false);
+        }
+        config
     };
     let alone = run(config(""), Backing::Real).expect("the energy's run");
     let alone = alone.plan.output(Caspt2Step);
@@ -81,9 +91,53 @@ fn roots_hold(
 #[ignore = "tier 4: needs a GPU"]
 fn each_root_of_an_equal_average_is_the_reference_and_its_energy_is_caspt2s() {
     let file = "caspt2_gradient/h2co_skew_ccpvdz_sa3";
-    for (report, record) in roots_hold(file, "h2co_skew_ccpvdz_sa3", "", &[0, 1, 2]) {
+    for (report, record) in roots_hold(file, "h2co_skew_ccpvdz_sa3", "", None, &[0, 1, 2]) {
         assert!(report.max_zeta > Some(0.0) && report.root_gap > Some(0.0));
         assert!(record.get("mix").is_none(), "no mix at fixed weights");
+    }
+}
+
+/// Roots 0 and 2 at weights (0.5, 0.3, 0.2), whose pairs Θ rotates. Root 1
+/// keeps a metric mode at 1e-8 of its largest, which carries rounding to
+/// the gate's bar (`docs/measured/caspt2_gradient.md`).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_root_at_fixed_weights_is_the_reference_and_its_energy_is_caspt2s() {
+    let file = "caspt2_gradient/h2co_skew_ccpvdz_sa3_w532";
+    let keys = "weights = [0.5, 0.3, 0.2]\n";
+    for (report, _) in roots_hold(file, "h2co_skew_ccpvdz_sa3_weighted", keys, None, &[0, 2]) {
+        assert_eq!(report.max_zeta, Some(0.0), "no pair of equal weights");
+    }
+}
+
+/// Roots 0 and 2 at β = 3, root 1 left out as at the fixed weights: the
+/// record's mix summing to 1, its u to 0, and each root's Z-vector's
+/// residual at or under the tolerance.
+///
+/// Slow: `a_root_at_fixed_weights_is_the_reference_and_its_energy_is_caspt2s` is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+// FULL CHAIN: the CASSCF at β = 3 is in no run directory.
+fn a_root_at_dynamic_weights_is_the_reference_and_its_energy_is_caspt2s() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    let file = "caspt2_gradient_dw/h2co_skew_ccpvdz_sa3_dw";
+    for (_, record) in roots_hold(file, "h2co_skew_ccpvdz_sa3", "", Some(3.0), &[0, 2]) {
+        assert_eq!(record["dynamic_weights_beta"], 3.0);
+        let doubles = |key: &str| -> Vec<f64> {
+            (record[key].as_array().expect(key).iter())
+                .map(|v| v.as_f64().expect(key))
+                .collect()
+        };
+        let (mix, residuals) = (doubles("mix"), doubles("response_residuals"));
+        println!("mix {mix:?}, the roots' residuals {residuals:?}");
+        assert!((mix.iter().sum::<f64>() - 1.0).abs() <= 1e-12, "{mix:?}");
+        let root = record["root"].as_u64().map(|r| r as usize);
+        let moved = (mix.iter().enumerate()).any(|(r, v)| (Some(r) != root) && v.abs() > 1e-6);
+        assert!(moved, "u is in the mix: {mix:?}");
+        assert!(residuals.len() == 3 && residuals.iter().all(|r| *r <= 1e-10));
     }
 }
 

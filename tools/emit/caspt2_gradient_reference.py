@@ -10,8 +10,8 @@ cc-pVDZ-JKFIT, all-electron and unshifted unless a method says otherwise:
 - `h2co_skew_ccpvdz_sa3`: the skew H2CO, CAS(4,3), three roots at equal
   weights: `ss`, each root's state-specific energy, unshifted, and
   `xms_shift`, each XMS state's at `shift = 0.2`.
-- `h2co_skew_ccpvdz_sa3_w532`: the same at weights (0.5, 0.3, 0.2):
-  `xms_shift`.
+- `h2co_skew_ccpvdz_sa3_w532`: the same at weights (0.5, 0.3, 0.2): `ss`
+  and `xms_shift`.
 
 The geometries are the NEVPT2 gradient's, `qd_nevpt2_gradient/`'s
 `single_state_h2o_skew_ccpvdz.json` and `h2co_skew_ccpvdz_sa3.json`.
@@ -179,7 +179,7 @@ def cases() -> list[Case]:
             name="h2co_skew_ccpvdz_sa3_w532",
             atoms=atoms_of(h2co),
             casscf=sa3 + "weights = [0.5, 0.3, 0.2]\n",
-            methods=xms,
+            methods={"ss": "", **xms},
         ),
     ]
 
