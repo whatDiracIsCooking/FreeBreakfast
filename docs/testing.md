@@ -404,7 +404,8 @@ build and timings are the finished shape. Of the weekly row,
 `devtools/test.py weekly` (#2291) runs the heavy cases ("Heavy cases",
 below) and the memcheck, ASan (#2296) and Miri
 legs today ("Sanitizers", below), the coverage leg ("Coverage", below) and the mutant round over tier 3 (#2298; "The mutant round",
-below); the rest of the row is the finished shape. Rules that go with the
+below); and it reruns every reference generator ("The generator reruns",
+below). The rest of the row is the finished shape. Rules that go with the
 table:
 
 - **The push gate keeps the C++ rule: five minutes, 300 s, of tier 4's
@@ -503,7 +504,7 @@ being minutes. A `DIR` that is no directory is exit 2.
 | tiers 1 to 3 (`cargo test` over the link-free crates), and `cargo doc -D warnings` over every member (`FB_RUST_DOC_ONLY=1`) | | | ✓ `link-free` |
 | tier 4 (every test of the affected crates that link, on a card) | | ✓ | |
 | fast pytest, the `numeric` group (numpy) synced, so its cases run | | | ✓ `test` |
-| the pytest cases that need the `tools` group (PySCF) | | | the nightly (`test.py nightly`, whose virtualenv carries the group); CI skips them |
+| the pytest cases that need the `tools` group (PySCF) | | | the nightly (`test.py nightly`, whose virtualenv carries the group), a generator rerun from its store of passes where one answers ("The generator reruns"), and every generator again in the weekly; CI skips them |
 | slow pytest, the slow cargo cases | | | the nightly (`test.py nightly` on this box); `ci.yml`'s `slow` runs the slow pytest tier by hand alone (`workflow_dispatch`), the fallback for a night the box is down |
 | coverage and its floors | | | the weekly (`test.py weekly` on this box) |
 | the kernel libraries compile for the other backend (`devtools/cross-backend-check.sh`) | | | the nightly (`test.py nightly` on this box) |
@@ -986,7 +987,8 @@ three for the HIP leg over the weekend.
 3. **Run the whole pytest suite**, `slow` included, with no
    `FREE_BREAKFAST_FAST_TESTS`, beside the cargo half ("Beside the cargo
    half", below). Its PySCF generator reruns take turns,
-   each bounded and timed ("The generator reruns", below). A hung case
+   each bounded and timed, and one whose inputs already passed is answered
+   from a store ("The generator reruns", below). A hung case
    fails the night by name, never eats it (#3900):
    - **Each case has a timeout of its own**, `pyproject.toml`'s `timeout`,
      pytest-timeout's: 1,200 s, about twice the slowest case that is no
@@ -1222,8 +1224,8 @@ nights (#3900; [a record](measured/testing.md), "The generator reruns"): a
 generator's small matrices with every core's BLAS and OpenMP threads,
 several of them at once under pytest's eight workers.
 
-So each runs through `tests/pytest/rerun.py`, and none moves to the
-weekly run or to a hand check:
+So each runs through `tests/pytest/rerun.py`, and none is left to a hand
+check:
 
 - **One at a time.** The reruns of a pytest run take turns on a lock in
   the temporary directory, whatever the worker count.
@@ -1269,6 +1271,48 @@ weekly run or to a hand check:
   are the suite's parallelism: eight at one core and the one rerun's
   fifteen fit the box.
 
+**A rerun with nothing changed is answered from a store of passes.** A
+generator is deterministic to its test's bar and no Rust or device code
+feeds it, so a night after a night that changed nothing it reads would
+prove nothing new. Where the run names a store (`FB_RERUN_STORE`,
+`fb-rerun-passes/` in the common git directory, beside the push gate's), a
+case's first rerun asks it (`tests/pytest/rerun_store.py`), and an answered
+case passes there, no child run, before it waits for the lock.
+
+- **The key is what the case read, recorded and never listed by hand.** The
+  child and each Python process it starts, forked or spawned, report every
+  file they open and directory they list
+  (`tests/pytest/rerun_trace/sitecustomize.py`, Python's audit events): the
+  generator, the modules it imports, its inputs, and a file it looked for
+  and did without. The pytest process reports what the test module opened,
+  the committed files. To these go the test module and the test files it
+  imports, the runner, the store and `uv.lock`. Each is held by its git
+  blob id. What is no file is held by value: the command, the thread
+  count, the Python version, the machine, the installed distributions'
+  versions, the variables a numeric library reads, and PySCF's
+  configuration files. A module that would newly shadow an import, which
+  no read shows, is the weekly's to find.
+- **Only a whole pass is stored**, once the case's teardown has passed: a
+  failure, a skip or a timeout stores nothing. Neither does a pass with an
+  input that is not known: a child that left no trace, one that started a
+  program that is no Python, or a file changed while the case ran. An
+  entry is one file a case, renamed into place, and one that cannot be
+  read answers nothing.
+- **A pass answers for seven days**, from its own run: an answer does not
+  renew it.
+- **The weekly reruns every generator** (`FB_RERUN_ALL`, its generator leg,
+  "The weekly run"), whatever the store holds, and stores the passes the
+  next nights are answered from. A week that does not run leaves the
+  entries to expire, and the night after reruns them.
+- **The line says which.** The case's finished line has `[answered from the
+  store: passed at <commit>]`, or `[ran: <why>]`, the first part of the key
+  that differed, with `not stored: <why>` where its pass could not be; the
+  night's log counts the two. An answered case of the record has
+  `answered`, the pass's commit ("Metrics"), and its `seconds` are no time
+  of a generator.
+- **The two timers' runs alone have a store.** CI skips these cases, and a
+  run by hand sets no `FB_RERUN_STORE`, so it runs each generator.
+
 Each rerun's timeout, set from its times ([a record](measured/testing.md),
 "The generator reruns"), a timeout under a minute a minute:
 
@@ -1295,7 +1339,9 @@ QD-NEVPT2 cases are `slow`, and all need the `tools` group, so CI skips
 every one.
 
 `tests/pytest/test_rerun.py` holds the runner to this, and fails a PySCF
-test module that starts a process of its own. A generator regenerates
+test module that starts a process of its own;
+`tests/pytest/test_rerun_store.py` holds the store, over a planted
+checkout. A generator regenerates
 its committed file by its module docstring's command, by hand; the
 rerun is that command into a scratch directory.
 
@@ -1543,7 +1589,7 @@ also has no `peak_rss` or `peak_device` and no cargo case's time):
 | `toolchain` | `clang`, `cmake`, and `nvcc` or `hipcc`: versions, the compilers' read from `build-<backend>`'s own configure |
 | `build` | tier 4's build: `mode` (`clean` when cargo reported no unit fresh, else `incremental`; a push's is incremental, and so is the nightly's, whose checkout keeps its build directories warm), `wrapper` (the `RUSTC_WRAPPER` the crates compiled through, `sccache`, or `null` for none: a cached compile's seconds are not an uncached one's), `cmake_seconds` (the CMake project's build), `cargo_seconds` (`cargo test --no-run`), `compiled` and `fresh` (packages, from cargo's compiler-artifact messages), `crates` (each compiled crate's seconds, the sum of its units' durations in `--timings`' report; `{}` when nothing compiled, `null` when the report could not be read); `null` where tier 4 did not build. Schema 2's is `null`; the C++ tree's records carried its build here: `mode`, `launcher`, `jobs`, `seconds`, and a clean build's per-file `files` |
 | `tier4` | tier 4's test run: `crates` (the crates it ran), `path` (the first path that selected them, as the gate's line names it; `null` for every crate's, the nightly's), `seconds` (the device run's, under the card lock, the budget's clock), `binaries` (each test binary that printed libtest's result line: `binary` as `cases` names it, `package`, a doc-test's its crate, `cases` it ran, passed or failed, and `seconds`, libtest's `finished in`), `skipped` (every case that did not run, `<binary>: <case> -- <reason>` as the gate printed it), `cached` (each crate the push gate's store answered instead of a run, "Gates": `crate`, and the `commit`, `date`, `passed` and `ignored` of the stored pass; empty when the store answered none, and always the nightly's); `null` where tier 4's tests did not run and the store answered no crate |
-| `cases` | per test case (a push record's is empty): `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`, or the nightly's other-backend compile's `devtools/cross-backend-check.sh`, named `devtools/cross-backend-check.sh::<backend>`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time; a pytest case's is its own, less `wait`), `wait` (on a pytest case that ran a generator rerun alone: the seconds its reruns queued for their lock, "The generator reruns"). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
+| `cases` | per test case (a push record's is empty): `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`, or the nightly's other-backend compile's `devtools/cross-backend-check.sh`, named `devtools/cross-backend-check.sh::<backend>`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time; a pytest case's is its own, less `wait`), `wait` (on a pytest case that ran a generator rerun alone: the seconds its reruns queued for their lock, "The generator reruns"), `answered` (on a pytest case the store of reruns' passes answered alone: the commit of the pass; its `seconds` time no generator). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
 | `peak_rss` | the largest peak resident set of any cargo test process, with what it spawned and reaped: `mib`, and `binary`, the test binary (its executable's name less cargo's hash, or `doc-tests`); `null` when the runner measured none |
 | `peak_device` | per card of the backend, by vendor index: `index`, `name`, `peak_mib` (the most memory in use on the card in any sample while tier 4's tests ran), `total_mib`; `null` when no sample read a card |
 | `result` | `pass` or `fail` |
@@ -3268,7 +3314,7 @@ the card lock is the gates', so the two runs take the card in turn.
    under 95 % is a case of the week's issue; a number under its floor, the
    crate's high-water mark, is a warning in the log and on the summary
    line, and fails nothing. It is the last of the card's legs and before
-   the three that need none, so the card is free for the gates once it
+   the four that need none, so the card is free for the gates once it
    ends.
 8. **The property leg**, with no card: each property test file
    (`PROPERTY_TESTS`, every file on the runner, "Fuzzing" above) by
@@ -3310,7 +3356,14 @@ the card lock is the gates', so the two runs take the card in turn.
    (a case that re-runs its own binary as a child, which Miri cannot spawn,
    or one that reaches wwr), the doc-tests, each case of a crate left out,
    and each case of a crate that links that its selections do not reach.
-10. **The mutant round**, with the card free again: `cargo mutants` over
+10. **The generator leg**, with no card: pytest over every test module that
+   reruns a PySCF generator, none answered from the store ("The generator
+   reruns", above), as the nightly runs them, each pass stored. It is the
+   one run that reruns every generator whatever is stored. A case that
+   failed, or was skipped (a virtualenv without the `tools` group), and a
+   module none of whose cases ran its generator, is named and fails the
+   leg: a generator that did not run is never a pass.
+11. **The mutant round**, with the card free again: `cargo mutants` over
    every link-free crate, each crate's kill matrix a `metrics` record
    ("The mutant round", under "Redundancy" below). A surviving mutant is
    measured, not failed; the leg fails when a crate's unmutated tree
@@ -3319,19 +3372,19 @@ the card lock is the gates', so the two runs take the card in turn.
    `no mutants` line and no record, never a failure to record. Past the
    leg's deadline the crate under way is recorded as far as it got
    (`partial`), and the crates after it are named as not run, none started.
-11. **The week's issue**, as the nightly's ("Failures open an issue",
+12. **The week's issue**, as the nightly's ("Failures open an issue",
    above), labelled `nightly` and titled `Weekly fails on origin/main`: a
    failure opens or comments on it, the next green week closes it. Each
    heavy case that failed or did not run, each
    binary with memcheck errors or lost coverage, each ASan or LSan report, each
    coverage number under 95 %, each failing
-   property, each Miri finding, and what each leg past its deadline was
+   property, each Miri finding, each generator that failed or did not run, and what each leg past its deadline was
    still running, is a failing case in its body.
 
 **Each leg has a deadline** (#3912), `WEEKLY_DEADLINES`: the heavy leg 2 h,
-memcheck 2 h, ASan 1 h, coverage 7 h, the properties 30 min, Miri 30 min and the mutant round 6 h, 1.8
+memcheck 1 h, ASan 30 min, coverage 7 h, the properties 30 min, Miri 30 min, the generators 1 h 30 and the mutant round 6 h, 1.8
 times each leg's measured time or more ([a record](measured/testing.md), "The
-weekly's legs") with room for a cold build (the heavy leg's is a bound on its list, which
+weekly's legs") with room for a cold build, memcheck's binaries the heavy leg's already (the heavy leg's is a bound on its list, which
 grows only inside it), 19 h together, so a hung leg is
 named. The coverage leg's 7 h is the most the week has for it, 1.26 times
 the 20,000 s its run is reckoned at from the nightly's case times
@@ -3356,9 +3409,9 @@ update), shared with the nightly, are each held to 30 min (`GIT_DEADLINE`),
 past which the run fails at its checkout and files its issue. The nightly's
 #3900 protections, the generator reruns' turns and timeouts, pytest-timeout,
 the pytest phase's deadline and `devtools/case_runner.py`, are its inner
-half's ("The nightly", above): the weekly shares only the outer half,
-`test.py nightly`'s fetch and checkout, and runs no pytest and no cargo test
-under `case_runner.py`, so its legs' deadlines are its counterpart.
+half's ("The nightly", above): the weekly shares the outer half,
+`test.py nightly`'s fetch and checkout, and its generator leg pytest's
+turns and timeouts; for the rest its legs' deadlines are the counterpart.
 
 **The week has a deadline of its own**, `WEEK_DEADLINE`, 19 h of wall time
 from the inner half's start, a wait on the card counted. The legs'
@@ -3400,8 +3453,8 @@ logs to `<primary>/.slow-tier-reports/weekly-<stamp>-<rev>-default.log` and
 appends `test.py weekly PASS  rev=…  preset=default  mode=weekly  stamp=…  heavy=P/F/I  heavy-failed=N
 memcheck=P/F/I  memcheck-errors=N  memcheck-lost=N  unwrapped=N  asan=P/F/I  asan-findings=N
 asan-unrun=N  coverage=NN.N%  coverage-floor=pass  coverage-metrics=…  props=P/F/I  miri=P/F/I  miri-findings=N
-miri-unrun=N  mutants=C/M/T/U  metrics=…`
-to `summary.log`, the `coverage…=` fields the coverage leg's ("Coverage"), `mutants=` the round's caught, missed, timed-out and
+miri-unrun=N  generators=P/F  generators-ran=N  mutants=C/M/T/U  metrics=…`
+to `summary.log`, the `coverage…=` fields the coverage leg's ("Coverage"), `generators=` its cases passed and its failures, `generators-ran=` the cases that ran a generator, `mutants=` the round's caught, missed, timed-out and
 unviable mutants over every crate and `metrics=` its last record's commit;
 `deadline=<leg>,…`, before `metrics=`, names each leg its deadline or the
 week's cut or kept from starting, and is left out when there is none.
