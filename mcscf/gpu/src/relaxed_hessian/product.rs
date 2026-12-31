@@ -168,12 +168,13 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         let s = self.t.shape;
         let (m, l, r) = (s.n_mo, s.length, s.roots);
         let count = self.pairs.count();
-        let (alpha, beta) = self.sets;
-        let layout = s.layout;
+        let operator = self.operator();
         let Responding {
             c,
             b,
             sigma_scratch,
+            singlets,
+            singlet_roots,
             h_integrals,
             h_io,
             h_columns,
@@ -229,8 +230,14 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                 .response
                 .set_integrals(gpu.stream(), 0.0, h1, eri1, io)?;
             *h_io = Some(turn_read!(pending)?);
-            self.response
-                .apply(gpu, alpha, beta, layout, &*c, &mut bj, sigma_scratch)?;
+            // H′ keeps the spin, so it runs over the roots' pivots where
+            // they are singlets.
+            let derivative = Operator {
+                sigma: &*self.response,
+                ..operator
+            };
+            let within = singlets.as_ref().filter(|_| *singlet_roots);
+            derivative.image(gpu, within, &*c, &mut bj, sigma_scratch, |_| 0.0)?;
             self.counts.derivative_sigmas += r;
         }
         self.counts.columns += k;

@@ -55,8 +55,10 @@ impl Response {
     /// projections and dots, the packed responses, a vector of ones, the
     /// solves' preconditioners (`L R`, at least the full layout's length,
     /// which diag(H₀) passes through), the roots' residuals (`L R`), the
-    /// sigma's scratch and `rdm12`'s, a singlet's pivot tables
-    /// ([`SingletSpans::new`]'s, pinned too),
+    /// sigma's scratch ([`SigmaSpans::scratch_len`], or where the set has
+    /// singlets [`SigmaSpans::singlets_scratch_len`], in which a vector that
+    /// is none takes its G a block of strings at a time) and `rdm12`'s, a
+    /// singlet's pivot tables ([`SingletSpans::new`]'s, pinned too),
     /// then [`Pcg::new`]'s at order L and `R k` columns. Pinned: F^I, ppaa
     /// and papa (`n_mo² (1 + 2 n_act²)`), the reads' host end, the block's
     /// columns, the host's work and diag(H₀) (the full layout's length).
@@ -171,10 +173,18 @@ impl Response {
             roots: n_roots,
             k,
         };
-        let singlets = match layout {
-            CiLayout::Symmetric => (alpha.singlets()).map(|s| SingletSpans::new(device, pinned, s)),
+        let tables = match layout {
+            CiLayout::Symmetric => alpha.singlets(),
             CiLayout::Full => None,
         };
+        // Whether a point's roots and right-hand sides are singlets is known
+        // at the solve alone, so the pivots' scratch holds the whole G's
+        // product too, by blocks.
+        let sigma_scratch = match tables {
+            Some(of) => (sigma.singlets_scratch_len(of)).max(sigma.block_scratch_len(layout, 1)),
+            None => sigma.scratch_len(layout),
+        };
+        let singlets = tables.map(|of| SingletSpans::new(device, pinned, of));
         let (m, a, r) = (n_mo, n_act, n_roots);
         let (a2, a4) = (a * a, a.pow(4));
         let count = shape.count();
@@ -203,7 +213,7 @@ impl Response {
             ones: device.span(length),
             precondition: device.span((length * r).max(shape.full())),
             drift: device.span(length * r),
-            sigma_scratch: device.span(sigma.scratch_len(layout)),
+            sigma_scratch: device.span(sigma_scratch),
             rdm_scratch: device.span(rdm::scratch_len(a, extended.unwrap_or(length))),
             pcg: Pcg::new(device, pinned, length, r * k),
             deflation: None,

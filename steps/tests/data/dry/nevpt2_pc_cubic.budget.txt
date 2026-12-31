@@ -31,8 +31,8 @@ cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 62.44 MiB, plain sum 100.11 MiB, lower bound 62.44 MiB (nevpt2_cubic_response)
-  casscf                 278.75 KiB at offset 0 B
-  casscf_hessian_response   372.50 KiB at offset 0 B
+  casscf                 278.50 KiB at offset 0 B
+  casscf_hessian_response   372.25 KiB at offset 0 B
   core_hamiltonian            768 B at offset 147.75 KiB
   cubic                   26.75 KiB at offset 0 B
   df_cubic                11.94 MiB at offset 0 B

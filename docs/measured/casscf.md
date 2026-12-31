@@ -188,6 +188,21 @@ The energies agree to 5.9e-12 and 4.2e-12 hartree and the vectors to 5.8e-10
 and 1.7e-11, under `2 bar / gap` of 1.9e-8 and 4.6e-8; every ⟨S²⟩ is under
 1.3e-15. The gfx1200 was not run.
 
+**The response's CG** the same way, kept in the singlets under each product,
+at decapentaene's SA(2)-CAS(10,10), each right-hand side to 1e-10
+(`experimental/zvector_solves`' point, the RTX 3080, CUDA):
+
+| The CG | Sweeps | Sigmas | Seconds | Ratio | Solutions apart |
+|---|---|---|---|---|---|
+| Root 1's direction | 49 → 49 | 84 → 84 | 0.0760 → 0.0640 | 1.19× | 5.4e-14 |
+| The coupling's direction | 50 → 50 | 86 → 86 | 0.0778 → 0.0655 | 1.19× | 3.4e-13 |
+
+The bar on the solutions is `2 bar / gap`, 5.0e-9. The put-back moves the
+CASSCF's roots by at most 1.2e-16 there and at each macro iteration of L-RSB's
+SA(2)-CAS(12,12), against the 1e-13 past which a solve is not kept. A vector
+that is no singlet takes `Sigma::apply` by blocks in the pivots' scratch,
+1.95 ms for the whole scratch's 0.82 at CAS(10,10).
+
 ## The CI's iterations
 
 A cold solve's, to 1e-12 of `max |H̃_ii|`: `[casci]` and `[rasci]` through

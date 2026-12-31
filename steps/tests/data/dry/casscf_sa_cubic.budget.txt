@@ -28,7 +28,7 @@ cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 12.71 MiB, plain sum 33.09 MiB, lower bound 12.71 MiB (casscf_cubic_response)
-  casscf                 291.25 KiB at offset 0 B
+  casscf                 291.00 KiB at offset 0 B
   casscf_cubic_response    12.71 MiB at offset 0 B
   casscf_hessian_response     3.88 MiB at offset 0 B
   casscf_response        234.50 KiB at offset 0 B
