@@ -122,18 +122,27 @@ impl Pair {
     /// "The coupling").
     #[debug_requires(eq!(self.t.len(), energies.len() * energies.len()), "an energy a root")]
     pub fn root_gap(&self, energies: &[f64]) -> Result<f64> {
+        self.coupled_gap(&self.t, energies, "nevpt2 QD coupling")
+    }
+
+    /// [`Pair::root_gap`] at any T `t` of the pair over the CASSCF roots, in
+    /// a message that opens with `who`.
+    ///
+    /// # Errors
+    /// [`Pair::root_gap`]'s.
+    pub(crate) fn coupled_gap(&self, t: &[f64], energies: &[f64], who: &str) -> Result<f64> {
         let n = energies.len();
         let mut smallest = f64::INFINITY;
         for m in 0..n {
             for k in m + 1..n {
-                if self.t[m + n * k] == 0.0 && self.t[k + n * m] == 0.0 {
+                if t[m + n * k] == 0.0 && t[k + n * m] == 0.0 {
                     continue;
                 }
                 let gap = (energies[k] - energies[m]).abs();
                 if !gap.is_finite() || gap < ROOT_GAP_FLOOR {
                     return Err(Error::numerical(format!(
-                        "nevpt2 coupling: CASSCF roots {m} and {k}, which T^PQ of QD states {} \
-                         and {} couples, are {gap:.3e} hartree apart, under {ROOT_GAP_FLOOR:.0e}",
+                        "{who}: CASSCF roots {m} and {k}, which T^PQ of states {} and {} \
+                         couples, are {gap:.3e} hartree apart, under {ROOT_GAP_FLOOR:.0e}",
                         self.states.0, self.states.1
                     )));
                 }

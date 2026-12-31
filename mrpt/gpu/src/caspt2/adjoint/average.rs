@@ -82,6 +82,12 @@ impl XmsEnergy {
             inputs_of(space, arrays, &self.canonical, 0.0).fock,
         )
     }
+
+    /// What the model Fock was built from: f^SA's f_tu and every γ^IJ, in
+    /// [`ModelFock`](crate::caspt2::xms_adjoint::ModelFock)'s layouts.
+    pub(in crate::caspt2) fn model_inputs(&self) -> (&[f64], &[f64]) {
+        (&self.canonical.f_act, &self.gammas)
+    }
 }
 
 impl Functional {

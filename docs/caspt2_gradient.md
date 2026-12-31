@@ -467,9 +467,13 @@ Bra P, ket Q: d_PQ = −d_QP, h_PQ = h_QP, up to the states' signs.
   τ_sr = −2 T_sr for d^XMS, so its ζ_sr = 2 T_sr / (E_s − E_r) and d^CAS's
   pair term 2 T_rs / (E_s − E_r) sum to zero: the sum is of the rotated
   states' overlaps, which no rotation of the roots moves. Each alone
-  diverges at a CASSCF intersection. Two roots within 1e-8 that T couples
-  are refused all the same, `Numerical` naming them, since the
-  combination refuses them.
+  diverges at a CASSCF intersection, and so does the sum at unequal
+  weights, where the rotation moves γ_SA. So two roots within 1e-8 that T
+  couples are refused, `Numerical` naming them, wherever a term divides by
+  their gap: with `pieces`, and at unequal weights. **Without `pieces` at
+  equal weights they are taken**: the fold leaves both pair terms out, its
+  combination at T = 0 with γ^T = Σ T_MN γ^MN added to D^X's active block,
+  which is d^CAS's CSF part.
 - **d^PT2** is the combination at T = 0 with D^X = D^PT2, nonzero on
   (t, i) from Si, (a, t) from Sr and (a, i) from Sir alone. **For XDW and
   RMS each bra's Ψ¹_M̃ is in its frame R_M**: its block's core and virtual
