@@ -3,10 +3,13 @@
 //! cases compare against: the parts each probe produces ([`cas_probe`],
 //! [`n_probe`], [`z_probe`], [`zc_probe`], one plan each at the point),
 //! by name ([`assembly_parts`]) or all summed by `cubic::accumulate`
-//! ([`assembly`]), and the stacks the one-root body takes.
+//! ([`assembly`]), and the stacks the one-root body takes. The body's
+//! cases read the parts committed ([`stored`]); `assembly` alone computes
+//! them.
 
 pub(crate) mod cas_probe;
 pub(crate) mod n_probe;
+pub(crate) mod stored;
 pub(crate) mod z_probe;
 pub(crate) mod zc_probe;
 
@@ -14,6 +17,7 @@ use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::{read, total};
 use common::nevpt2_water::{self as water, Contraction};
 use fb_ci::strings::StringSet;
+use fb_core::dense::jacobi;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::nevpt2::cubic::{accumulate, cas_parts};
 
@@ -64,18 +68,27 @@ pub(crate) fn projected(t: &[f64], proj: &[f64], n: usize) -> Vec<f64> {
     out
 }
 
-/// `p`'s contraction as the committed arrays' names spell it.
-fn scheme(p: &Point) -> &'static str {
-    match p.contraction {
+/// `contraction` as the committed arrays' names spell it.
+pub(crate) fn scheme(contraction: Contraction) -> &'static str {
+    match contraction {
         Contraction::Sc => "sc",
         Contraction::Pc => "pc",
     }
 }
 
+/// The condition number of the symmetric positive `n × n` `a`.
+pub(crate) fn condition(a: &[f64], n: usize) -> f64 {
+    let (mut d, mut vectors) = (a.to_vec(), vec![0.0; n * n]);
+    jacobi(&mut d, &mut vectors, n);
+    let spectrum = d.iter().step_by(n + 1);
+    let largest = spectrum.clone().fold(0.0_f64, |l, v| l.max(*v));
+    largest / spectrum.fold(f64::INFINITY, |l, v| l.min(*v))
+}
+
 /// The committed k = 3 array `set` at `p`'s contraction: its values and
 /// their bar.
 fn k3(p: &Point, set: &str) -> (Vec<f64>, Vec<f64>) {
-    let (n, tag) = (p.coordinates(), scheme(p));
+    let (n, tag) = (p.coordinates(), scheme(p.contraction));
     let n3 = n.pow(3);
     let (shape, v) = read(&format!("{set}_{tag}.npy"));
     assert_eq!(shape, [5, n, n, n], "{set}_{tag}.npy's shape");
@@ -84,7 +97,7 @@ fn k3(p: &Point, set: &str) -> (Vec<f64>, Vec<f64>) {
 
 /// The plane's projector at `p`, `n × n`: column x is `total::in_plane`
 /// of the unit Cartesian x.
-fn plane_projector(p: &Point) -> Vec<f64> {
+pub(crate) fn plane_projector(p: &Point) -> Vec<f64> {
     let n = p.coordinates();
     let mut proj = vec![0.0; n * n];
     for x in 0..n {
@@ -121,7 +134,7 @@ fn n_probe_parts(p: &Point) -> [Vec<f64>; 3] {
 /// `z_probe`'s parts at `p`, each from its own plan and only if asked for:
 /// `koo_rows`, off the plan at λ^C, and `multiplier_z`, the plan at λ̃^C.
 fn z_parts(p: &Point, koo_rows: bool, multiplier_z: bool) -> [Option<Vec<f64>>; 2] {
-    let tag = scheme(p);
+    let tag = scheme(p.contraction);
     let w = &p.water;
     let (m, nc, a) = (w.n_mo, w.n_core, w.n_act);
     let pairs = Pairs::new(m, nc, a).expect("the pairs");
@@ -216,7 +229,7 @@ pub(crate) fn assembly_parts(p: &Point, wanted: &[&str]) -> Vec<Vec<f64>> {
     parts[at("koo_rows")] = koo;
     parts[at("multiplier_z")] = at_tilde;
     if wants("multiplier_zc") {
-        let (_, zcx) = read(&format!("zcx_{}.npy", scheme(p)));
+        let (_, zcx) = read(&format!("zcx_{}.npy", scheme(p.contraction)));
         parts[at("multiplier_zc")] = Some(zc_probe::probe_at(p, &zcx).a);
     }
 
@@ -239,8 +252,12 @@ pub(crate) fn assembly_parts(p: &Point, wanted: &[&str]) -> Vec<Vec<f64>> {
 /// # Panics
 /// If a probe's plan fails or a committed array is missing or misshapen.
 pub(crate) fn assembly(p: &Point) -> Assembly {
+    summed(p, assembly_parts(p, &PARTS))
+}
+
+/// `parts`, [`PARTS`]' in order, summed at `p`.
+fn summed(p: &Point, parts: Vec<Vec<f64>>) -> Assembly {
     let n = p.coordinates();
-    let parts = assembly_parts(p, &PARTS);
     let mut bars = [k3(p, "k3_relaxed").1, k3(p, "k3_adjoint").1];
     if p.contraction == Contraction::Sc {
         // A bar through |P| on every index bounds the projected array's.

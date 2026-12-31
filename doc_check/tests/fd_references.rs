@@ -21,6 +21,9 @@
 //! `rocm-smi`): a reference's `card` is the runtime's name of the card the
 //! run used.
 //!
+//! And a second analytic path that is committed ([`SECOND_PATHS`]) is
+//! computed only where it is defined, written and guarded.
+//!
 //! A reference carried from the retired C++ tree, whose generator is no
 //! test case, is listed with that generator cited at the tag instead, and
 //! every file beside it is listed too.
@@ -31,7 +34,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use fb_doc_check::{code_only, fn_items, line_of, workspace_root};
+use fb_doc_check::{code_only, fn_items, line_of, words, workspace_root};
 
 /// The string value of `key` in `json`'s text, the first one.
 fn string_value<'a>(json: &'a str, key: &str) -> Option<&'a str> {
@@ -893,4 +896,57 @@ fn a_card_named_by_a_vendor_tool_fails() {
     let runtime = "\"card\": fb_core_gpu::device::name(0).unwrap(),\n";
     assert_eq!(vendor_tools("t.rs", runtime), [] as [String; 0]);
     assert_eq!(vendor_tools(PROCESS_READING, &tool), [] as [String; 0]);
+}
+
+/// The second analytic paths that are committed references: the functions
+/// that compute each, and the files that may call them, its definition, its
+/// generator and its guard's case.
+const SECOND_PATHS: &[(&[&str], &[&str])] = &[(
+    &["assembly", "assembly_parts"],
+    &[
+        "mrpt/gpu/tests/common/nevpt2_cubic/assembly/mod.rs",
+        "mrpt/gpu/tests/common/nevpt2_cubic/assembly/stored.rs",
+        "mrpt/gpu/tests/nevpt2_cubic_assembly/nevpt2_cubic_assembly_device.rs",
+    ],
+)];
+
+/// Each call in `text` of a [`SECOND_PATHS`] function outside its files,
+/// as `name:line: function`.
+fn second_paths_run(name: &str, text: &str) -> Vec<String> {
+    let code = code_only(text);
+    let banned: Vec<&str> = (SECOND_PATHS.iter())
+        .filter(|(_, files)| !files.contains(&name))
+        .flat_map(|(functions, _)| functions.iter().copied())
+        .collect();
+    (words(&code).into_iter())
+        .filter(|(at, w)| banned.contains(w) && code[at + w.len()..].starts_with('('))
+        .map(|(at, w)| format!("{name}:{}: {w}", line_of(&code, at)))
+        .collect()
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "miri: over 60 s interpreted: scans the tree's sources")]
+fn a_committed_second_path_runs_only_where_it_is_guarded() {
+    let sources = fb_doc_check::workspace_sources();
+    for file in SECOND_PATHS.iter().flat_map(|(_, files)| *files) {
+        assert!(
+            sources.iter().any(|(n, _)| n == file),
+            "{file} is not there"
+        );
+    }
+    let failures: Vec<String> = (sources.iter())
+        .filter(|(name, _)| name.starts_with("mrpt/"))
+        .flat_map(|(name, text)| second_paths_run(name, text))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "a committed second path computed again, not read:\n{}",
+        failures.join("\n")
+    );
+    let call = "// assembly(p)\nlet want = assembly(p);\n";
+    assert_eq!(second_paths_run("t.rs", call), ["t.rs:2: assembly"]);
+    assert_eq!(
+        second_paths_run(SECOND_PATHS[0].1[2], call),
+        [] as [String; 0]
+    );
 }

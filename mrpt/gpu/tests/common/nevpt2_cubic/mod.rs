@@ -55,9 +55,14 @@ pub(crate) fn root() -> PathBuf {
         .to_path_buf()
 }
 
-/// The command that writes `set`: its generator case ([`fd::command`]).
+/// The command that writes `set`: its generator case ([`fd::command`]),
+/// the assembly's in the binary of that name.
 pub(crate) fn command(set: &str) -> String {
-    fd::command(&format!("nevpt2_cubic_{set}_device"))
+    let command = fd::command(&format!("nevpt2_cubic_{set}_device"));
+    match set {
+        assembly::stored::SET => command.replace("--test device", "--test nevpt2_cubic_assembly"),
+        _ => command,
+    }
 }
 
 /// The committed `file`, its shape and its values in C order, a missing
