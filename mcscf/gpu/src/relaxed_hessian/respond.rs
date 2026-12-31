@@ -163,6 +163,7 @@ impl RelaxedHessian<'_, '_> {
             h_work,
             deflation: deflated,
             singlets,
+            singlet_roots,
             h_io,
             ..
         } = &mut *self.t;
@@ -198,7 +199,7 @@ impl RelaxedHessian<'_, '_> {
                     drift: &*drift,
                     projection: &mut *projection,
                     sigma_scratch: &mut *sigma_scratch,
-                    singlets: singlets.as_ref(),
+                    singlets: singlets.as_ref().filter(|_| *singlet_roots),
                 },
                 solver: &mut *solver,
                 h_io: &mut *h_io,

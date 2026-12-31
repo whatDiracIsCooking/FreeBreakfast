@@ -407,6 +407,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             h_work,
             deflation: deflated,
             singlets,
+            singlet_roots,
             h_io,
             ..
         } = &mut *self.t;
@@ -428,7 +429,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                 drift: &*drift,
                 projection: &mut *projection,
                 sigma_scratch: &mut *sigma_scratch,
-                singlets: singlets.as_ref(),
+                singlets: singlets.as_ref().filter(|_| *singlet_roots),
             },
             solver: &mut *solver,
             h_io: &mut *h_io,
@@ -470,6 +471,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             sigma_scratch,
             deflation: deflated,
             singlets,
+            singlet_roots,
             ..
         } = &mut *self.t;
         let Some((m, w, aw, harvested)) = deflated.as_mut() else {
@@ -493,7 +495,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                     drift: &*drift,
                     projection: &mut *projection,
                     sigma_scratch: &mut *sigma_scratch,
-                    singlets: singlets.as_ref(),
+                    singlets: singlets.as_ref().filter(|_| *singlet_roots),
                 };
                 let place = root * *m * l;
                 images(

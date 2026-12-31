@@ -252,8 +252,9 @@ product of H̃ is H's plus, per column:
   ([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
   Lagrangian"). A singlet's solve is kept in the singlets as the CI's is:
   the right-hand sides, each product and the Ritz vectors are put back, so
-  a quintet below a root leaves its operator positive. A right-hand side
-  outside the singlets is solved with nothing put back. The other roots'
+  a quintet below a root leaves its operator positive. Where a root or
+  a right-hand side is outside the singlets nothing is put back: the
+  put-back and P do not commute there, and the residual stalls. The other roots'
   part is exact, −(c_s · b_r) / (E_s − E_r) c_s: it is
   what makes H̃ the Hessian of Σ_r w_r E_r at unequal weights, and cancels
   at equal ones.

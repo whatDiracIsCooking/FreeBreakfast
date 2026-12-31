@@ -5,7 +5,7 @@ use fb_ci::sigma::{Layout as CiLayout, Sigma};
 use fb_ci::singlets::DeviceSinglets;
 use fb_ci::solver::penalize;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::lower_index;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
@@ -53,7 +53,7 @@ pub(super) struct Projector<'t, 'a> {
     pub(super) projection: &'t mut DeviceScratch<'a, f64>,
     pub(super) sigma_scratch: &'t mut DeviceScratch<'a, f64>,
     /// The tables a product is put back by, where the layout has them and
-    /// what it is of is a singlet.
+    /// the roots and what it is of are singlets.
     pub(super) singlets: Option<&'t DeviceSinglets<'a>>,
 }
 
@@ -88,6 +88,12 @@ pub(super) struct Vector {
 ///   W left as harvested ends the deflated solve at `p · A p < 0`.
 /// - **A quintet below the root** makes H₀ − E_r indefinite over the
 ///   layout, not over the singlets, so a kept solve does not see it.
+/// - **A root outside the singlets** leaves every solve at its point to
+///   the plain one. P then takes a vector out of them and Q puts it back
+///   along another direction, so Q A is off symmetric by the root's part
+///   outside and the residual stops there, then grows. The CI's penalized solve,
+///   that of a space of fewer singlets than its subspace, leaves a root
+///   up to its own stop outside.
 /// - **A right-hand side outside the singlets** leaves the whole block to
 ///   the plain solve, nothing put back: a put-back would solve for another
 ///   right-hand side.
@@ -217,9 +223,9 @@ impl Solve<'_> {
         t: &mut SolveTenants<'_, '_>,
     ) -> Status {
         let (l, r, n) = (self.length, self.roots, vectors.len());
-        // The extents the BLAS takes, each within `RelaxedHessian::new`'s
+        // The extent the BLAS takes, within `RelaxedHessian::new`'s
         // contracts' i32.
-        let (li, ni, stride) = (as_i32(l)?, as_i32(n)?, as_i64(l)?);
+        let li = as_i32(l)?;
         for (
             at,
             &Vector {
@@ -248,35 +254,12 @@ impl Solve<'_> {
         let Some(singlets) = t.off.singlets else {
             return Ok(());
         };
-        let given = part(t.rhs, 0, l * n);
-        let mut moved = part_mut(t.x, 0, l * n);
-        gpu.stream().copy_device(&mut moved, &given)?;
-        singlets.put_back(gpu, &mut moved)?;
-        axpy(gpu, -1.0, &given, &mut moved)?;
-        let mut squares = part_mut(t.off.projection, 0, n);
-        gpu.gemm_strided_batched(
-            OP_T,
-            OP_N,
-            1,
-            1,
-            li,
-            1.0,
-            &moved,
-            li,
-            stride,
-            &moved,
-            li,
-            stride,
-            0.0,
-            &mut squares,
-            1,
-            1,
-            ni,
-        )?;
-        let io = t.h_io.take().expect("the host end is home");
-        let io = turn_read!(gpu.stream().download(io, &squares)?)?;
-        let most = io[..n].iter().copied().fold(0.0, f64::max).sqrt();
-        *t.h_io = Some(io);
+        let mut at = Moved {
+            x: &mut *t.x,
+            squares: &mut *t.off.projection,
+            h_io: &mut *t.h_io,
+        };
+        let most = moved(gpu, singlets, &part(t.rhs, 0, l * n), l, &mut at)?;
         if most > MOVED * self.tolerance {
             t.off.singlets = None;
             log::debug!(
@@ -289,6 +272,70 @@ impl Solve<'_> {
         }
         singlets.put_back(gpu, &mut part_mut(t.rhs, 0, l * n))
     }
+}
+
+/// The places [`moved`] works in.
+pub(super) struct Moved<'t, 'a> {
+    /// The vectors put back.
+    pub(super) x: &'t mut DeviceScratch<'a, f64>,
+    /// A square a vector.
+    pub(super) squares: &'t mut DeviceScratch<'a, f64>,
+    /// Their host end, home.
+    pub(super) h_io: &'t mut Option<PinnedScratch<'a, f64>>,
+}
+
+/// The largest ‖v − Q v‖ of the vectors `given`, `l` long side by side, Q
+/// the put-back: none for a singlet. One read.
+///
+/// # Errors
+/// A launch's, an enqueue's or the read's failure.
+///
+/// # Panics
+/// If an earlier read through `h_io` failed, which took it.
+pub(super) fn moved(
+    gpu: &GpuResources,
+    singlets: &DeviceSinglets<'_>,
+    given: &Part<'_, f64>,
+    l: usize,
+    at: &mut Moved<'_, '_>,
+) -> Result<f64> {
+    let n = given.len() / l;
+    // The extents the BLAS takes, each within `RelaxedHessian::new`'s
+    // contracts' i32.
+    let (li, ni, stride) = (as_i32(l)?, as_i32(n)?, as_i64(l)?);
+    let mut x = part_mut(at.x, 0, l * n);
+    gpu.stream().copy_device(&mut x, given)?;
+    singlets.put_back(gpu, &mut x)?;
+    axpy(gpu, -1.0, given, &mut x)?;
+    let mut squares = part_mut(at.squares, 0, n);
+    gpu.gemm_strided_batched(
+        OP_T,
+        OP_N,
+        1,
+        1,
+        li,
+        1.0,
+        &x,
+        li,
+        stride,
+        &x,
+        li,
+        stride,
+        0.0,
+        &mut squares,
+        1,
+        1,
+        ni,
+    )?;
+    let io = at.h_io.take().expect("the host end is home");
+    let io = turn_read!(gpu.stream().download(io, &squares)?)?;
+    // A NaN is no singlet's.
+    let most = io[..n].iter().fold(0.0_f64, |most, &v| match v.is_nan() {
+        true => f64::INFINITY,
+        false => most.max(v),
+    });
+    *at.h_io = Some(io);
+    Ok(most.sqrt())
 }
 
 /// `P (H₀ − E_r) P` on the CI vectors `input` (`extents`', in the layout)

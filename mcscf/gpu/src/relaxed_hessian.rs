@@ -40,7 +40,7 @@
 //!    roots taken as exact (their residuals off them, `P H₀ c_s`, one
 //!    sigma at [`RelaxedHessian::new`], subtracted along the input's part
 //!    on them), preconditioned by `1 / max(|diag(H₀)_i − E_r|, 1e-3)`,
-//!    a singlet's solve kept in the singlets ([`fb_ci::singlets`]), its
+//!    a singlet's solve kept in the singlets ([`fb_ci::singlets`]) at roots in them, its
 //!    diag(H₀) the mean over each spatial configuration, x projected off
 //!    the roots after, where the preconditioner moves it and the operator
 //!    is null; deflated for a Z-vector's products from its first on, and for
@@ -115,7 +115,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::LinearOperator;
 use fb_recipes::pcg::{Pcg, Solver};
 
-use self::solve::{Extents, Operator, off_roots, precondition};
+use self::solve::{Extents, Moved, Operator, moved, off_roots, precondition};
 use self::tenants::work_len;
 use crate::hessian::Hessian;
 use crate::orbital_pairs::Pairs;
@@ -140,6 +140,11 @@ const GPU0: usize = 0;
 const TOLERANCE: f64 = 1e-8;
 /// Its stop at rounding, relative to the whole right-hand side.
 const ROUNDOFF: f64 = 1e-12;
+/// The most a put-back may move a root, a unit vector, for the solves to
+/// be kept in the singlets: a tenth of the tightest relative stop,
+/// [`ROUNDOFF`]. A solve's residual stops falling at a few times what it
+/// moves a root by.
+const ROOTS_MOVED: f64 = 0.1 * ROUNDOFF;
 /// The vectors a root a deflated response harvests and deflates by
 /// ([`Response::deflating`]): a round bound, the few lowest of `M A`'s
 /// graded low spectrum (L-RSB's root 1, 0.0595 0.0991 0.127 0.149
@@ -273,6 +278,9 @@ pub struct Responding<'a> {
     deflation: Option<Deflated<'a>>,
     /// [`Response`]'s.
     singlets: Option<DeviceSinglets<'a>>,
+    /// Whether the roots at the point are singlets, to [`ROOTS_MOVED`]:
+    /// only then are its solves kept in them.
+    singlet_roots: bool,
     /// F^I, ppaa and papa's host ends, which [`RelaxedHessian::new`]
     /// reads them into and keeps.
     h_integrals: Option<[PinnedScratch<'a, f64>; 3]>,
@@ -628,7 +636,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
 }
 
 /// What `op`'s solves rest on: the roots `roots`, in the full layout, into `t` in its own, the vector
-/// of ones and a singlet's tables up, each root's solve's preconditioner,
+/// of ones and a singlet's tables up, whether the roots are singlets, each root's solve's preconditioner,
 /// and the roots' residuals off them, one sigma (the module's step 3).
 ///
 /// # Errors
@@ -661,6 +669,25 @@ fn settle(
     if let Some(singlets) = &mut t.singlets {
         singlets.upload(gpu)?;
     }
+    t.singlet_roots = match &t.singlets {
+        Some(singlets) => {
+            let (l, r) = (s.length, s.roots);
+            let mut at = Moved {
+                x: &mut t.x,
+                squares: &mut t.projection,
+                h_io: &mut t.h_io,
+            };
+            let most = moved(gpu, singlets, &part(&t.c, 0, l * r), l, &mut at)?;
+            if most > ROOTS_MOVED {
+                log::debug!(
+                    "the CI-relaxed Hessian's response: a root {most:.1e} outside the singlets: \
+                     nothing put back"
+                );
+            }
+            most <= ROOTS_MOVED
+        }
+        None => false,
+    };
     precondition(gpu, sigma, alpha, beta, energies, t)?;
     sigma.apply_shifted(
         gpu,
