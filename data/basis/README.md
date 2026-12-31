@@ -143,11 +143,17 @@ two states' values, with cc-pVDZ-JKFIT as the auxiliary set of both
 | The L-RSB geometry, CAS(10,10) | +2.6 | 3.2e-3 | -2.9e-3 | 0.6 % |
 
 - **Keep one set for a whole trajectory**, and never pool its runs with
-  cc-pVDZ's: it is a different surface, with C-H and N-H bonds slightly
-  longer, and the two sets' absolute energies differ by up to 0.35 hartree.
-- **The table holds for cc-pVDZ-JKFIT**, which is fitted to full cc-pVDZ. What
-  that mismatch costs was not measured, nor were vibrations, barriers or where
-  an intersection lies.
+  cc-pVDZ's: it is a different surface, and the two sets' absolute energies
+  differ by up to 0.35 hartree. At PSB3's ground-state minimum its C-H bonds
+  are up to 0.0054 Å longer, its N-H bonds up to 0.0069 Å and the others up to
+  0.0021 Å
+  ([measured](../../experimental/step_basis/README.md#bond-lengths)).
+- **cc-pVDZ-JKFIT serves its RHF energy and its gaps as well as cc-pVDZ's**,
+  which it was made for: on PSB3 the RHF energy's fit error is 322 µhartree against 364, and
+  def2-universal-JKFIT in its place moves the gap by 0.26 meV against 0.23. The total
+  NEVPT2 energy moves 1.9 times as far
+  ([measured](../../experimental/step_basis/README.md#the-unmatched-auxiliary-set)).
+- **Not measured:** vibrations, barriers and where an intersection lies.
 
 It is written from `cc-pVDZ.json`, from the repository root, by
 
