@@ -8,16 +8,18 @@
 //! the packed pairs, every root's CI rows and every pair's Θ.
 //!
 //! **Against the five-point central difference of `Tenants::lxl` · x^C**
-//! along three seeded unit directions u_b, at R₀ + s h u_b, s = ±1, ±2,
-//! the orbitals on the Löwdin path C₀ (C₀ᵀ S(R) C₀)^−½ and the roots and
-//! parameters fixed, every displaced point its own plan. `lxl` at R′
-//! differentiates along the connection that starts at C′ = C(R′), which
-//! leaves the Löwdin path from C₀ by the rotation κ = ⅛ [A_x, A(R′)] to
-//! first order in x (`zeta_terms_xyz_device.rs`, A(R) = C₀ᵀ S(R) C₀ − 1),
-//! so the difference D(a, b) = u_aᵀ (d (lxl · x^C) / dt along u_b) is
-//! e(a, b) = ∂³T(a, b, x^C) plus T's second derivative along κ_ab =
-//! ⅛ [A_a, A_b] and x^C, and κ_ab is antisymmetric in (a, b) where e is
-//! symmetric. So the check is
+//! along three seeded unit directions u_b, the committed reference
+//! `zeta_terms_xxl_device_fd.json` (`docs/testing.md`, "Finite-difference
+//! references are generated, not recomputed"), taken at R₀ + s h u_b,
+//! s = ±1, ±2, the orbitals on the Löwdin path C₀ (C₀ᵀ S(R) C₀)^−½ and
+//! the roots and parameters fixed, every displaced point its own plan.
+//! `lxl` at R′ differentiates along the connection that starts at C′ =
+//! C(R′), which leaves the Löwdin path from C₀ by the rotation κ = ⅛
+//! [A_x, A(R′)] to first order in x (`zeta_terms_xyz_device.rs`, A(R) =
+//! C₀ᵀ S(R) C₀ − 1), so the difference D(a, b) = u_aᵀ (d (lxl · x^C) /
+//! dt along u_b) is e(a, b) = ∂³T(a, b, x^C) plus T's second derivative
+//! along κ_ab = ⅛ [A_a, A_b] and x^C, and κ_ab is antisymmetric in (a,
+//! b) where e is symmetric. So the check is
 //!
 //! ```text
 //! ½ (D(a, b) + D(b, a)) = e(a, b),   e(a, b) = u_aᵀ e^xy[𝔡(x^C)] u_b
@@ -29,6 +31,9 @@
 //! e^xy is read from `lxxl` at x^C on coordinate 0 alone, the group's
 //! entries `(x, y, 0)` over their splits. D's own antisymmetry, the
 //! rotation's share, and e^xy's asymmetry are printed and not gated.
+//!
+//! **The guard**: `lxl · x^C` over the coordinates at R₀, from the plan
+//! `lxxl` runs in, is the reference's copy within [`GUARD_BAR`].
 
 #![expect(
     clippy::disallowed_macros,
@@ -93,6 +98,10 @@ const TAKEN: fd::Taken = fd::Taken {
 };
 /// The check's bar, of the largest |e(a, b)|.
 const BAR: f64 = 1e-7;
+/// `lxl · x^C` at R₀ against the reference's, hartree/bohr: the fit's
+/// rounding of each of the two runs, ε κ(M) = 4.4e-10 at the JKFIT
+/// metric's κ(M) = 2e6, over the walk's terms of order one.
+const GUARD_BAR: f64 = 1e-9;
 /// The ring of the manager's passes.
 const RING: usize = 2;
 /// The derivative's run, in atoms.
@@ -172,8 +181,8 @@ struct Shared {
     zeta: Vec<f64>,
     /// x^C, a column in `lxl`'s layout.
     column: Vec<f64>,
-    /// Whether this plan is the undisplaced one, which runs `lxxl` in
-    /// place of `lxl`.
+    /// Whether this plan runs `lxxl` past `lxl`: the check's, not the
+    /// generator's.
     center: bool,
 }
 
@@ -328,9 +337,9 @@ fn one_electron(s: &Shared) -> (Vec<f64>, Vec<f64>) {
 
 /// The undisplaced plan's own layout: the share's.
 struct Probe {
-    /// Away from the center, `lxl · x^C` a coordinate (`3 n_atom`); at it,
-    /// `lxxl` at x^C on coordinate 0 (`(3 n_atom)³`).
+    /// `lxl · x^C` a coordinate (`3 n_atom`).
     lxl: Vec<f64>,
+    /// The check's `lxxl` at x^C on coordinate 0 (`(3 n_atom)³`).
     lxxl: Vec<f64>,
     integrals: [DeviceBuf<f64>; 4],
     matrices: [DeviceBuf<f64>; 4],
@@ -471,7 +480,7 @@ impl Step<Run> for ProbeS {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "the point, the polarized halves, then the share or its difference's term"
+        reason = "the point, the polarized halves, the share's first derivative, then the share"
     )]
     fn compute(
         out: &mut Probe,
@@ -600,23 +609,23 @@ impl Step<Run> for ProbeS {
             &mut polarized,
         )?;
         let size = s.column.len();
+        let mut lxl = vec![f64::NAN; n3 * size];
+        share.lxl(
+            manager,
+            (&s.dims, (&s.basis, &s.aux)),
+            held,
+            (&mut walk, &mut response, (&sets.0, &sets.1)),
+            (&sx, &hx),
+            m1,
+            &point,
+            &s.zeta,
+            &polarized,
+            &mut lxl,
+        )?;
+        out.lxl = (lxl.chunks(size))
+            .map(|row| row.iter().zip(&s.column).map(|(p, x)| p * x).sum())
+            .collect();
         let Some(along) = along else {
-            let mut lxl = vec![f64::NAN; n3 * size];
-            share.lxl(
-                manager,
-                (&s.dims, (&s.basis, &s.aux)),
-                held,
-                (&mut walk, &mut response, (&sets.0, &sets.1)),
-                (&sx, &hx),
-                m1,
-                &point,
-                &s.zeta,
-                &polarized,
-                &mut lxl,
-            )?;
-            out.lxl = (lxl.chunks(size))
-                .map(|row| row.iter().zip(&s.column).map(|(p, x)| p * x).sum())
-                .collect();
             return Ok(());
         };
         let mut along = along.carve(lease);
@@ -762,7 +771,7 @@ fn place(molecule: &Molecule) -> (BasisSet, BasisSet) {
 }
 
 /// The plan at the fixture's geometry moved by `by`, C₀ carried there by
-/// Löwdin, budgeted and run; `center` runs `lxxl` in place of `lxl`.
+/// Löwdin, budgeted and run; `center` runs `lxxl` past `lxl`.
 fn run(f: &Fixture, (zeta, column): (&[f64], &[f64]), by: &[f64], center: bool) -> Plan<Run> {
     let molecule = molecule(&f.atoms, by);
     let (basis, aux) = place(&molecule);
@@ -825,8 +834,9 @@ fn seeded(f: &Fixture) -> (Vec<f64>, Vec<f64>) {
     (draws(ZETA_SEED, n_pairs), fd::direction(COLUMN_SEED, size))
 }
 
-/// Slow: the push gate's `zeta_lxy_on_sa2_is_ts_mixed_difference` holds
-/// the share it differences.
+/// Slow (`docs/testing.md`, "Slow cases"): the push gate's
+/// `zeta_lxy_on_sa2_is_ts_mixed_difference` holds the share its reference
+/// differences.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn lxxl_is_the_symmetrized_five_point_difference_of_lxl_on_the_lowdin_path() {
@@ -837,8 +847,10 @@ fn lxxl_is_the_symmetrized_five_point_difference_of_lxl_on_the_lowdin_path() {
     let f = fixture();
     let (zeta, column) = seeded(&f);
     let center = run(&f, (&zeta, &column), &[], true);
-    let s = center.bus().shared();
-    let n3 = 3 * s.n_atom();
+    let n3 = 3 * center.bus().shared().n_atom();
+    let reference = fd::read(TEST, &TAKEN, CASE);
+    let moved = fd::guard(TEST, &reference, &center.output(ProbeS).lxl, GUARD_BAR);
+    println!("{CASE} lxl · x^C off the reference's by {moved:.2e} (bar {GUARD_BAR:.1e})");
     // e^xy[𝔡(x^C)] from the group's (x, y, 0) over their splits.
     let t = &center.output(ProbeS).lxxl;
     let e: Vec<f64> = (0..n3 * n3)
@@ -854,22 +866,8 @@ fn lxxl_is_the_symmetrized_five_point_difference_of_lxl_on_the_lowdin_path() {
         .map(|i| (e[i] - e[(i % n3) * n3 + i / n3]).abs())
         .fold(0.0_f64, f64::max);
     let us: Vec<Vec<f64>> = SEEDS.iter().map(|&seed| fd::direction(seed, n3)).collect();
-    // v_b = d (lxl · x^C) / dt along u_b, five points.
-    let differences: Vec<Vec<f64>> = (us.iter())
-        .map(|u| {
-            let at = |k: f64| {
-                let by: Vec<f64> = u.iter().map(|x| k * STEP * x).collect();
-                run(&f, (&zeta, &column), &by, false)
-                    .output(ProbeS)
-                    .lxl
-                    .clone()
-            };
-            let (m2, m1, p1, p2) = (at(-2.0), at(-1.0), at(1.0), at(2.0));
-            (0..n3)
-                .map(|i| (m2[i] - 8.0 * m1[i] + 8.0 * p1[i] - p2[i]) / (12.0 * STEP))
-                .collect()
-        })
-        .collect();
+    // v_b = d (lxl · x^C) / dt along u_b.
+    let differences = &reference.difference;
     let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(p, q)| p * q).sum::<f64>();
     let quadratic =
         |x: &[f64], y: &[f64]| -> f64 { (0..n3 * n3).map(|i| e[i] * x[i / n3] * y[i % n3]).sum() };
