@@ -220,7 +220,7 @@ const STAYS: &[(&str, &str)] = &[
     ),
     (
         "casscf_start_device",
-        "its subject is the CASSCF step's own start, its extrapolation over two runs' orbitals \
+        "its subject is the CASSCF step's own start, its extrapolation over two and four runs \
          (`fb_steps`' carry), no method crate's",
     ),
     (
@@ -232,7 +232,7 @@ const STAYS: &[(&str, &str)] = &[
     (
         "qd_nevpt2_extrapolated_start_device",
         "its subject is `nevpt2_response`'s own start = \"input\" beside `[casscf] \
-         earlier_input`, the start extrapolated over two points (`fb_steps`' response start), \
+         earlier_input`, the start extrapolated over two and four points (`fb_steps`' response start), \
          no method crate's; decapentaene a heavy case beside the water",
     ),
     (

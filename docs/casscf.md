@@ -450,7 +450,8 @@ and `start`, `"scf"` by default or `"input"`, an earlier run's
 orbitals and CI vectors read from `input` as the loop's start, the
 orbitals carried into this run's overlap by Löwdin, the core, active and
 virtual blocks apart, so the earlier run may be at another geometry in
-the same basis ([`step_files.md`](step_files.md), "The CASSCF's
+the same basis, or extrapolated with `earlier_input` over up to four
+points ([`step_files.md`](step_files.md), "The CASSCF's
 start"). `[casci]`
 takes `start` too, `"input"` a `[casscf]` run's orbitals in the SCF's
 place, with no CI. The defaults of `conv_tol`, `conv_tol_grad` and

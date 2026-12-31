@@ -13,7 +13,9 @@
 //!   missing, each `InvalidConfig` naming the key.
 //! - `earlier_input` without `start = "input"`, and with orbitals of
 //!   another basis or CI of other roots than `input`'s, each
-//!   `InvalidConfig` naming the key and both files.
+//!   `InvalidConfig` naming the key and both files; of four directories,
+//!   or with a file missing or of another active space in `input` or at
+//!   any of three.
 //! - `[eri] mode = "conventional"`, `Unsupported` naming the key.
 //! - A property table under `[casscf]` it does not implement, its
 //!   multipoles, `InvalidConfig` naming the property and the method.
@@ -186,7 +188,7 @@ fn an_earlier_input_of_another_frame_is_refused() {
     let mut config = Config::parse(&text("", FITTED, &relative), &common::geometry("")).unwrap();
     assert_eq!(
         config.options_mut::<CasscfStep>().earlier_input,
-        Some(common::geometry("").join("k0")),
+        [common::geometry("").join("k0")],
         "a relative path is the config directory's"
     );
     let start = format!(
@@ -210,6 +212,82 @@ fn an_earlier_input_of_another_frame_is_refused() {
     write("k0", "casscf_orbitals.npy", &[24, 24]);
     write("k0", "casscf_ci.npy", &[36, 2]);
     refused_beside("casscf_ci.npy");
+}
+
+/// Four points: a start whose `input` or whose any one of three earlier
+/// runs is of another active space, by its CI's shape or, where that is
+/// the config's, its record, or misses its CI, is refused naming the key
+/// and the file; and a fourth earlier run by its count.
+#[test]
+fn four_points_are_each_refused_in_another_active_space() {
+    let root = common::fresh_output("casscf_four_points");
+    let zeros = |len: usize| -> Vec<f64> { std::iter::repeat_n(0.0, len).collect() };
+    let vectors = |k: usize, dim: usize| {
+        let at = root.join(format!("k{k}/casscf_ci.npy"));
+        fb_io::npy::write_npy(&at, &[dim, 1], &zeros(dim)).unwrap();
+    };
+    for k in 0..4 {
+        std::fs::create_dir_all(root.join(format!("k{k}"))).unwrap();
+        let at = root.join(format!("k{k}/casscf_orbitals.npy"));
+        fb_io::npy::write_npy(&at, &[24, 24], &zeros(24 * 24)).unwrap();
+        vectors(k, 36);
+    }
+    // k3 is `input`, k2, k1 and k0 the runs before it.
+    let ran = |earlier: &[&str]| {
+        let dirs: Vec<_> = earlier.iter().map(|k| root.join(k)).collect();
+        let start = format!(
+            "[casscf]\nncas = 4\nnelecas = 4\nstart = \"input\"\nearlier_input = {dirs:?}\n"
+        );
+        let mut config = Config::parse(&text("", FITTED, &start), &common::geometry("")).unwrap();
+        assert_eq!(config.options_mut::<CasscfStep>().earlier_input, dirs);
+        (config.output, config.input) = (None, Some(root.join("k3")));
+        run(config, Backing::Dry)
+    };
+    let three = ["k2", "k1", "k0"];
+    ran(&three).unwrap();
+    ran(&[]).unwrap();
+    let error = refused("four", ran(&["k2", "k1", "k0", "k0"]));
+    assert!(
+        error
+            .message
+            .contains("[casscf] earlier_input: 4 directories"),
+        "{error}"
+    );
+    for k in 0..4 {
+        let names = |what: &str, file: &str| {
+            let error = refused(what, ran(&three));
+            let key = if k == 3 {
+                "start = \"input\""
+            } else {
+                "earlier_input"
+            };
+            let path = root.join(format!("k{k}")).join(file);
+            assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+            assert!(
+                error.message.contains(&format!("[casscf] {key}"))
+                    && error.message.contains(&*path.to_string_lossy()),
+                "{what} at k{k}: {error}"
+            );
+        };
+        // CAS(4, 3)'s nine determinants, then no CI.
+        vectors(k, 9);
+        names("another space's CI", "casscf_ci.npy");
+        std::fs::remove_file(root.join(format!("k{k}/casscf_ci.npy"))).unwrap();
+        names("no CI", "casscf_ci.npy");
+        vectors(k, 36);
+        // The step holds `input`'s own record where it starts
+        // (`a_start_refuses_another_spaces_record`).
+        if k < 3 {
+            let record = root.join(format!("k{k}/casscf.json"));
+            let other = r#"{"ncas": 4, "nelecas": 4, "n_core": 2, "energy": 0.0,
+                "energies": [0.0], "spin_squares": [0.0], "weights": [1.0],
+                "gradient_norm": 0.0, "macro_iterations": 2, "hessian_products": 0,
+                "jk_passes": 0}"#;
+            std::fs::write(&record, other).unwrap();
+            names("another core's record", "casscf.json");
+            std::fs::remove_file(record).unwrap();
+        }
+    }
 }
 
 /// `[eri] mode = "conventional"` is refused `Unsupported`, naming the key:

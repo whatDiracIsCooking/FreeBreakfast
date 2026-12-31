@@ -10,9 +10,9 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::solve::{Options, resolved};
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mcscf::{casci, ras};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
-use super::CasscfStep;
+use super::{CasscfStep, start};
 use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
 use crate::steps::check_file;
@@ -77,19 +77,21 @@ pub struct CasscfTable {
     /// Where the orbitals and the CI start ([`CasscfStart`]). Default
     /// `"scf"`.
     pub start: CasscfStart,
-    /// Beside `start = "input"`, the directory of the run before
-    /// `input`'s, a dynamics step's two back, a relative path the config's
-    /// directory's: the loop starts from orbitals extrapolated over the
-    /// two, C = orth(2 C₁′ − C₀′) in this run's overlap, C₁ `input`'s
-    /// `casscf_orbitals.npy` and C₀ this directory's, each rotated into
-    /// C₁'s frame carried to this geometry (`docs/step_files.md`, "The
-    /// CASSCF's start"); the CI is still `input`'s. Beside
-    /// `[nevpt2_response] start = "input"`, where this directory holds a
-    /// `nevpt2_response.json`, each QD column's start is extrapolated over
-    /// the two too, 2 T(λ₁) − T(λ₀), λ₁ `input`'s and λ₀ this directory's,
-    /// each carried straight to this geometry (`docs/nevpt2_gradient.md`,
-    /// "Config"). Absent, the default, the start is `input`'s alone.
-    pub earlier_input: Option<PathBuf>,
+    /// Beside `start = "input"`, the runs before `input`'s, a dynamics
+    /// step's two to four back: a directory, or an array of up to three,
+    /// the later run's first, each a relative path the config's
+    /// directory's. The loop starts from orbitals extrapolated over
+    /// `input` and them, taken as one time step apart, C = orth(2 C₁′ − C₀′)
+    /// from one and the polynomial through every point from more
+    /// (`docs/step_files.md`, "The CASSCF's start"). From one the CI is
+    /// `input`'s; from two or three it is extrapolated too, and the active
+    /// orbitals are turned back to `input`'s. Beside `[nevpt2_response]
+    /// start = "input"` each QD column's start is extrapolated the same
+    /// way over the directories that hold a `nevpt2_response.json`, up to
+    /// the first that does not (`docs/nevpt2_gradient.md`, "Config").
+    /// Empty, the default, the start is `input`'s alone.
+    #[serde(deserialize_with = "one_or_more")]
+    pub earlier_input: Vec<PathBuf>,
     /// The Z-vector's absolute bound on its true residual, above 0, where a
     /// state average's gradient takes one (`casscf_response`,
     /// `docs/casscf_gradient.md`, "Config"). Default 1e-10.
@@ -104,6 +106,20 @@ pub struct CasscfTable {
     /// Whether the `casscf` step writes its files at its end; absent, the
     /// step's default, true ([`Config::writes`]).
     pub write: Option<bool>,
+}
+
+/// `earlier_input`'s value: a directory, or an array of them.
+fn one_or_more<'de, D: Deserializer<'de>>(from: D) -> std::result::Result<Vec<PathBuf>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged, expecting = "a directory, or an array of them")]
+    enum Value {
+        One(PathBuf),
+        More(Vec<PathBuf>),
+    }
+    Ok(match Value::deserialize(from)? {
+        Value::One(dir) => Vec::from([dir]),
+        Value::More(dirs) => dirs,
+    })
 }
 
 /// `[casscf] start`: where the loop's orbitals and CI start.
@@ -123,7 +139,7 @@ pub enum CasscfStart {
     /// with the blocks before it projected out, so a file from a nearby
     /// geometry in the same basis starts the loop there; with
     /// [`CasscfTable::earlier_input`], from orbitals extrapolated over the
-    /// file and an earlier run's. A start, not a
+    /// file and the earlier runs'. A start, not a
     /// load: the loop runs from it. Setup refuses it with no `input`, and
     /// with either file missing or of another shape; the step, where it
     /// starts, beside a `casscf.json` in `input` whose `ncas`, `nelecas`
@@ -162,7 +178,7 @@ impl Default for CasscfTable {
             conv_tol_grad: loop_options.conv_tol_grad,
             max_cycle: loop_options.max_cycle,
             start: CasscfStart::Scf,
-            earlier_input: None,
+            earlier_input: Vec::new(),
             response_tolerance: RESPONSE_TOLERANCE,
             response_solve: ResponseSolve::Block,
             load: false,
@@ -248,8 +264,9 @@ impl Table for CasscfTable {
     /// `response_solve = "coupled"` where [`ResponseSolve::Coupled`] says, `start =
     /// "input"` beside `load`, with no
     /// `input` or with a file of it missing or of another shape, and
-    /// `earlier_input` without `start = "input"`, or with its orbitals
-    /// missing, or its orbitals, CI or record (where it holds them) not
+    /// `earlier_input` without `start = "input"`, of more than three
+    /// directories, or of one whose orbitals are missing (its CI too where
+    /// the CI is extrapolated), or whose orbitals, CI or record are not of
     /// `input`'s frame: another basis, space or roots;
     /// `InvalidConfig` naming the key. A carried record of another space
     /// is the step's own refusal, `carried`, where it starts.
@@ -314,26 +331,8 @@ impl Table for CasscfTable {
             };
             check_file(input, ORBITALS, &[dims.n_ao, dims.n_ao], refused)?;
             check_file(input, CI, &[dim(&space, None)?, self.nroots], refused)?;
-            if let Some(earlier) = &self.earlier_input {
-                let refused =
-                    |why: String| Error::config(format!("{at}: [casscf] earlier_input: {why}"));
-                let beside = |file: &'static str| {
-                    move |why: String| {
-                        refused(format!(
-                            "{why}, beside '{}': the two runs' frames differ",
-                            input.join(file).display()
-                        ))
-                    }
-                };
-                check_file(earlier, ORBITALS, &[dims.n_ao, dims.n_ao], beside(ORBITALS))?;
-                if earlier.join(CI).is_file() {
-                    check_file(earlier, CI, &[dim(&space, None)?, self.nroots], beside(CI))?;
-                }
-                let over = (None, self.nroots);
-                super::record::held(CasscfStep::TABLE, &earlier.join(RECORD), &space, over)
-                    .map_err(|e| beside(RECORD)(e.message))?;
-            }
-        } else if self.earlier_input.is_some() {
+            start::check_earlier(self, at, input, (dims.n_ao, &space))?;
+        } else if !self.earlier_input.is_empty() {
             return Err(refused(
                 "earlier_input",
                 " is refused without start = \"input\", whose orbitals it extrapolates with"

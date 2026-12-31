@@ -601,9 +601,8 @@ impl Config {
         {
             *path = dir.join(&*path);
         }
-        if let Some(earlier) =
-            (self.options_mut::<CasscfStep>().earlier_input.as_mut()).filter(|p| p.is_relative())
-        {
+        for earlier in &mut self.options_mut::<CasscfStep>().earlier_input {
+            // An absolute path stays itself.
             *earlier = dir.join(&*earlier);
         }
         // A compiled-in name, and `[eri] aux_basis = "acCD"`, are passed

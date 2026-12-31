@@ -8,9 +8,10 @@
 //! it (`[casscf]` and `[nevpt2_response] start = "input"`), written; then
 //! x₂ carried from x₁, and x₂ from x₁ with `earlier_input` x₀, each QD
 //! column started from 2 T(λ₁) − T(λ₀) and the CASSCF from orbitals
-//! extrapolated over the two, in one process.
+//! extrapolated over the two, in one process. And over four points: x₄
+//! from x₃ and x₂, and from x₃, x₂, x₁ and x₀.
 //!
-//! **The bars, by analysis, one run.** The two runs at x₂ solve the same
+//! **The bars, by analysis, one run.** The two runs at the last x solve the same
 //! systems at the same point to the same stops from different starts, the
 //! CASSCF's included, so they differ by the solves' stops alone:
 //! - **Each column's unreduced residual at or under its tolerance t**, the
@@ -23,7 +24,8 @@
 //!   CASSCF within its `conv_tol_grad`.
 //! - **No more products of H̃** from the extrapolated start, the solves'
 //!   own: its error is second order in the step, the carried one's first
-//!   (`experimental/zvector_solves/extrapolated.md`).
+//!   (`experimental/zvector_solves/extrapolated.md`), and over four points
+//!   fourth.
 
 use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
@@ -48,9 +50,11 @@ struct Case<'a> {
     xyz: PathBuf,
     line: usize,
     casscf: &'a str,
+    /// The points behind the last x that its two starts are taken over.
+    points: [usize; 2],
 }
 
-/// What a run at x₂ says: the gradients, the coupling, `nevpt2_response`'s
+/// What a run at the last x says: the gradients, the coupling, `nevpt2_response`'s
 /// products, and each column's residual and tolerance.
 #[derive(Debug)]
 struct Step {
@@ -65,11 +69,12 @@ fn worst(a: &[f64], b: &[f64]) -> f64 {
     (a.iter().zip(b)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
 }
 
-/// `case`'s path: x₀ and x₁ written, then x₂ carried and extrapolated;
-/// the bars (the module's).
+/// `case`'s path: every x before the last written, each carried from the
+/// one before, then the last from each of `case.points`; the bars (the
+/// module's).
 #[expect(
     clippy::too_many_lines,
-    reason = "three runs, each started from the files of the one before, then their bars"
+    reason = "a path of runs, each started from the files of the one before, then their bars"
 )]
 // FULL CHAIN: x₀ runs from its SCF; each later CASSCF starts from the
 // point before's files.
@@ -90,9 +95,10 @@ fn extrapolates(case: &Case<'_>) {
     let tables = "[nevpt2]\ncontraction = \"pc\"\nquasi_degenerate = true\nfrozen_core = false\n\
                   [gradient]\nroots = [0, 1]\n[nac]\nstates = [0, 1]\n";
     let carried = "start = \"input\"\n";
-    // x_k's config: from x_{k−1}'s directory past x₀, with `earlier` its
-    // `earlier_input`, and its `nevpt2_response` files written or not.
-    let point = |k: usize, earlier: Option<&Path>, write: bool| {
+    // x_k's config over `points` points: from x_{k−1}'s directory past x₀,
+    // those before it its `earlier_input`, and its `nevpt2_response` files
+    // written or not.
+    let point = |k: usize, points: usize, write: bool| {
         let from = if k > 0 { carried } else { "" };
         let mut config = common::chain_with(
             &xyz(k),
@@ -106,7 +112,9 @@ fn extrapolates(case: &Case<'_>) {
         if k > 0 {
             config.options_mut::<CasscfStep>().active.clear();
             config.input = Some(dir.join(format!("x{}", k - 1)));
-            config.options_mut::<CasscfStep>().earlier_input = earlier.map(Path::to_path_buf);
+            config.options_mut::<CasscfStep>().earlier_input = (2..=points)
+                .map(|back| dir.join(format!("x{}", k - back)))
+                .collect();
         }
         config
     };
@@ -121,13 +129,15 @@ fn extrapolates(case: &Case<'_>) {
         );
         ran
     };
-    for k in 0..2 {
-        let mut config = point(k, None, true);
+    let last = case.points[1];
+    for k in 0..last {
+        let mut config = point(k, 1, true);
         config.output = Some(dir.join(format!("x{k}")));
         go(&format!("x{k}"), config).write().unwrap();
     }
-    let at_x2 = |label: &str, earlier: Option<&Path>| {
-        let ran = go(label, point(2, earlier, false));
+    let at_last = |points: usize| {
+        let label = format!("x{last} over {points}");
+        let ran = go(&label, point(last, points, false));
         let response = ran.plan.output(Nevpt2ResponseStep);
         let tolerance = TOLERANCE;
         let (_, _, _, _, [residuals, tolerances]) =
@@ -143,8 +153,8 @@ fn extrapolates(case: &Case<'_>) {
             residuals: each,
         }
     };
-    let carried = at_x2("x2 carried", None);
-    let extrapolated = at_x2("x2 extrapolated", Some(&dir.join("x0")));
+    // Named as the first pair of points is: carried alone, extrapolated.
+    let [carried, extrapolated] = case.points.map(at_last);
     println!(
         "{}: carried {carried:?}; extrapolated {extrapolated:?}",
         case.name
@@ -200,6 +210,26 @@ fn an_extrapolated_start_is_the_carried_steps_in_no_more_products_water() {
         xyz: Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_cs.xyz"),
         line: 3,
         casscf: "ncas = 4\nnelecas = 4\nnroots = 3\nweights = [0.5, 0.3, 0.2]\n",
+        points: [1, 2],
+    });
+}
+
+/// The same water and step from four points against two: [`extrapolates`].
+/// A slow case (`docs/testing.md`, "Slow cases"), the carried start's
+/// water its representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_four_point_start_is_the_two_point_steps_in_no_more_products_water() {
+    if fb_core::testing::fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    extrapolates(&Case {
+        name: "water_four",
+        xyz: Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_cs.xyz"),
+        line: 3,
+        casscf: "ncas = 4\nnelecas = 4\nnroots = 3\nweights = [0.5, 0.3, 0.2]\n",
+        points: [2, 4],
     });
 }
 
@@ -222,5 +252,6 @@ fn an_extrapolated_start_is_the_carried_steps_in_no_more_products_decapentaene()
         line: 2,
         casscf: "ncas = 10\nnelecas = 10\nactive = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47]\n\
                  nroots = 2\n",
+        points: [1, 2],
     });
 }
