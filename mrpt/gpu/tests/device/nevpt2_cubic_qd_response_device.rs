@@ -1,28 +1,32 @@
 //! `fb_mrpt::nevpt2::cubic::qd_response` (tier 4; `docs/nevpt2_cubic.md`,
 //! "A QD state", "The bars"): the QD pieces in order, from the Hessian's
-//! kept tangents to the body's parts, at the harness's points, unequal
-//! weights under SC and PC and equal ones under PC (at
-//! `point::PC_FLOOR`), every Cartesian a coordinate, in one plan each. The
-//! sets are `qd_<unequal|equal>_*_<sc|pc>`'s.
+//! kept tangents to the body's parts, at the harness's equal-weight point
+//! under PC (at `point::PC_FLOOR`), every Cartesian a coordinate, in one
+//! plan. The sets are `qd_equal_*_pc`'s.
+//!
+//! `nevpt2_cubic_qd_dynamic_driver_device` runs this plan ([`run`]) at
+//! dynamic weights under SC. The other fixed-weight compositions, unequal
+//! weights under SC and PC and equal ones under SC, are `fb-steps`'
+//! `qd_nevpt2_cubic` and `qd_nevpt2_cubic_pc` binaries', whole chains to
+//! the directional total.
 //!
 //! - **b^A** against `_b` within twice its bar, every row.
 //! - **The multiplier responses**: z^c,A against `_responses_zcx_from_b`
-//!   and at equal weights ζ^A against `_responses_zetax`, each within twice
-//!   its bar, and (Z, {z_r}, Θ)^A against `_responses_zx` within twice its
-//!   bar plus ‖A⁻¹‖ τ, `nevpt2_cubic_qd_solve_device`'s bars; every
-//!   column's unreduced residual under τ.
-//! - **Check (a)**, along `_total`'s two rows: the parts'
-//!   sum, at the function's own b^A and responses, and k = 3 against aᵀ
-//!   R(v) b less eq. qd3's terms, within twice R(v)'s bar and the pair
-//!   bound, plus S and under PC the kept span's, the row's `extra` and
-//!   ε / kept of the total's largest element, as
-//!   `nevpt2_cubic_qd_body_device`'s. N's k = 3 is the library's (`adjoint_xyz`), which has
-//!   no bar; the relaxed density's is the committed row, `df_cubic`'s
+//!   and ζ^A against `_responses_zetax`, each within twice its bar, and
+//!   (Z, {z_r}, Θ)^A against `_responses_zx` within twice its bar plus
+//!   ‖A⁻¹‖ τ, `nevpt2_cubic_qd_solve_device`'s bars; every column's
+//!   unreduced residual under τ.
+//! - **Check (a)**, along `_total`'s two rows: the parts' sum, at the
+//!   function's own b^A and responses, and k = 3 against aᵀ R(v) b less
+//!   eq. qd3's terms, within twice R(v)'s bar and the pair bound, plus S
+//!   and the kept span's, the row's `extra` and ε / kept of the total's
+//!   largest element. N's k = 3 is the library's (`adjoint_xyz`), which
+//!   has no bar; the relaxed density's is the committed row, `df_cubic`'s
 //!   being the skeleton step's, its bar added.
-//!   `nevpt2_cubic_qd_body_device` runs the body at the committed
-//!   responses.
+//!   `nevpt2_cubic_qd_body_<unequal|equal>_<sc|pc>` run the body at the
+//!   committed responses.
 //!
-//! Slow (`docs/testing.md`, "Slow cases"): the harness's fixtures' fast
+//! Heavy (`docs/testing.md`, "Heavy cases"); the harness's fixtures' fast
 //! cases are this set's.
 
 #![expect(
@@ -449,7 +453,7 @@ pub(crate) fn check_responses(p: &Point, got: &Got, (at, t): (&str, &str), norm:
     );
 }
 
-/// Check (a) (the module's doc).
+/// Check (a) (the module's doc), under PC.
 fn check_total(p: &Point, (at, t): (&str, &str), qd: &Qd, got: &Got) {
     let n = p.coordinates();
     let k3 = k3_at(p, qd);
@@ -458,10 +462,7 @@ fn check_total(p: &Point, (at, t): (&str, &str), qd: &Qd, got: &Got) {
     accumulate(&own, &mut total, n);
     let reference = Reference::read_case(&format!("{at}_"), qd.contraction);
     let (dirs, v) = (directions(p), reference.direction);
-    let kept = match qd.contraction {
-        Contraction::Sc => 0.0,
-        Contraction::Pc => f64::EPSILON / reference.least_kept.expect("PC's kept span"),
-    };
+    let kept = f64::EPSILON / reference.least_kept.expect("PC's kept span");
     let largest = total.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
     let one = |x: &[f64]| x.iter().map(|v| v.abs()).sum::<f64>();
     let set = format!("{at}_total");
@@ -530,48 +531,25 @@ pub(crate) fn run(p: &Point, qd: Qd, rates: Option<Rates>) -> Got {
     got
 }
 
-/// The module's three checks at `p`, its fixtures' prefix `at`, under
-/// `contraction`: one plan and N's k = 3's.
-fn check(p: &Point, at: &str, contraction: Contraction) {
-    let start = Instant::now();
-    let t = match contraction {
-        Contraction::Sc => "sc",
-        Contraction::Pc => "pc",
-    };
-    let qd = (p.qd.iter().find(|q| q.contraction == contraction)).expect("the state");
-    println!("{at} {t}");
-    let got = run(p, qd.clone(), None);
-    check_responses(p, &got, (at, t), "inverse_norm");
-    check_total(p, (at, t), qd, &got);
-    println!("{at} {t}: done in {:.1} s", start.elapsed().as_secs_f64());
-}
-
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_response_meets_the_committed_responses_and_the_energies_at_unequal_weights_sc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    check(&Point::unequal(), "qd_unequal", Contraction::Sc);
-}
-
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_response_meets_the_committed_responses_and_the_energies_at_unequal_weights_pc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    check(&Point::unequal(), "qd_unequal", Contraction::Pc);
-}
-
+/// The module's three checks at equal weights under PC: one plan and N's
+/// k = 3's. Heavy (`docs/testing.md`, "Heavy cases"): the parts past the
+/// solve are nearly all of it. Every night the family's representative is
+/// `nevpt2_cubic_qd_dynamic_driver_device`'s case, the pieces in order at
+/// rotating pairs under SC, and `fb-steps`'
+/// `the_equal_weight_pc_qd_cubic_example_is_its_directional_total` holds
+/// this composition's total, ζ^A's term among its controls.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_response_meets_the_committed_responses_and_the_energies_at_equal_weights_pc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
         return;
     }
-    check(&Point::equal(), "qd_equal", Contraction::Pc);
+    let start = Instant::now();
+    let p = &Point::equal();
+    let at = ("qd_equal", "pc");
+    let qd = (p.qd.iter().find(|q| q.contraction == Contraction::Pc)).expect("the state");
+    let got = run(p, qd.clone(), None);
+    check_responses(p, &got, at, "inverse_norm");
+    check_total(p, at, qd, &got);
+    println!("done in {:.1} s", start.elapsed().as_secs_f64());
 }
