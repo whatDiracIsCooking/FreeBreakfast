@@ -18,8 +18,8 @@ first points, then the step and the two runs it is read against:
 - `coupled`: the step with `[casscf] response_solve = "coupled"` (#4985),
   which refuses a carried response, so cold.
 - `cold`: #4981's settings at x₁ in one run: the CASSCF from the converged
-  run, `response_tolerance` 1e-10, the gate on, the block solve, cold. The
-  reference the step's gradients and coupling are held to.
+  run, `conv_tol` and `response_tolerance` 1e-10, the gate on, the block
+  solve, cold. The reference the step's gradients and coupling are held to.
 
 `table` reads their `timing.json` and logs into `redundancy.md`: one row a
 stage, its calls and seconds a run, beside #4981's two-run step
@@ -192,7 +192,7 @@ def path_configs(carried: dict, converged: Path, x0: Path, x1: Path, into: Path)
         ),
         at(x1, converged, "cold", nevpt2_response=None),
     ]
-    drop(configs[-1][1], "casscf", "response_tolerance", "response_solve")
+    drop(configs[-1][1], "casscf", "conv_tol", "response_tolerance", "response_solve")
     return configs
 
 

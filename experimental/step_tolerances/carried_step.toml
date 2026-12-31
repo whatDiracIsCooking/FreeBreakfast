@@ -10,6 +10,10 @@
 #   under the 1e-6 bars, 156 products of H~ against 205 at the default 1e-10.
 #   The gate refuses a looser solve's X^L past its 1e-8, so 1e-6 needs it off;
 #   with the gate on, 1e-7 is the loosest (170 products).
+# - [casscf] conv_tol = 1e-9 (#7426; the default is 1e-10): it spares a last
+#   macro iteration that |dE| alone asks for. The gradient's error is bounded
+#   by conv_tol_grad, unchanged here: it follows |g|, not |dE|
+#   (../step_trajectory/tolerances.md, "Which test ends the CASSCF").
 # - [casscf] earlier_input (#4967): the start from orth(2 C1' - C0'), the
 #   orbitals extrapolated over the last two steps.
 # - [nevpt2_response] start = "input" (#4983): each QD column started from the
@@ -44,6 +48,7 @@ ncas = 12
 nelecas = 12
 nroots = 2
 start = "input"
+conv_tol = 1e-9           # the carried step's; the default is 1e-10
 conv_tol_grad = 1e-7
 max_cycle = 100
 earlier_input = "../step_redundancy/runs/lrsb/earlier"
