@@ -106,6 +106,7 @@ use fb_recipes::einsum::Block;
 
 use crate::integrals::{Counts, MoBlocks};
 
+pub mod adjoint;
 pub mod classes;
 pub mod ipea;
 pub mod multistate;

@@ -24,17 +24,10 @@
 //! One run, the bars by that analysis (`docs/testing.md`, "Acceptance
 //! criteria: one run, a bar from analysis").
 
-#![expect(
-    clippy::disallowed_macros,
-    reason = "a test's host arrays, and it reads its result back on the host: the harness waits, \
-              not a task"
-)]
-
-use fb_core::testing::Seeded;
 use fb_core_gpu::device::GpuResources;
-use fb_mrpt::caspt2::{Shift, Space};
+use fb_mrpt::caspt2::Shift;
 
-use crate::caspt2_fixture::{Case, Raw, state};
+use crate::caspt2_fixture::{Case, Raw, core_and_virtual_turn, state};
 
 /// The goldens' cases.
 const CASES: [&str; 4] = [
@@ -51,45 +44,6 @@ const TOTAL: f64 = 1e-8;
 const RESIDUAL: f64 = 1e-10;
 /// A root alone against beside another, and the active rotation.
 const SAME: f64 = 1e-10;
-
-/// A seeded orthogonal W (`n_mo²` row-major) turning within the core and
-/// within the virtuals, the active orbitals fixed: Gram–Schmidt over a
-/// seeded block.
-fn core_and_virtual_turn(space: &Space, seed: u64) -> Vec<f64> {
-    let (m, nc, a) = (space.n_mo(), space.n_core(), space.counts.act);
-    let mut state = Seeded::lcg64(seed);
-    let mut next = || 0.5 * state.next_f64();
-    let mut w = vec![0.0; m * m];
-    for k in nc..nc + a {
-        w[k * m + k] = 1.0;
-    }
-    for (at, len) in [(0, nc), (nc + a, m - nc - a)] {
-        // Columns of I + a seeded block, made orthonormal in turn.
-        let mut columns: Vec<Vec<f64>> = (0..len)
-            .map(|j| {
-                (0..len)
-                    .map(|i| f64::from(u8::from(i == j)) + next())
-                    .collect()
-            })
-            .collect();
-        for j in 0..len {
-            let (done, rest) = columns.split_at_mut(j);
-            let column = &mut rest[0];
-            for k in done.iter() {
-                let dot: f64 = column.iter().zip(k).map(|(x, y)| x * y).sum();
-                column.iter_mut().zip(k).for_each(|(x, y)| *x -= dot * y);
-            }
-            let norm = columns[j].iter().map(|x| x * x).sum::<f64>().sqrt();
-            columns[j].iter_mut().for_each(|x| *x /= norm);
-        }
-        for (j, column) in columns.iter().enumerate() {
-            for (i, x) in column.iter().enumerate() {
-                w[(at + i) * m + at + j] = *x;
-            }
-        }
-    }
-    w
-}
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -180,29 +134,7 @@ fn an_active_rotation_leaves_the_energy() {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     let raw = Raw::of(&Case::read("h2o_631g_cas22_casscf"));
-    let (m, nc) = (raw.space.n_mo(), raw.space.n_core());
-    assert_eq!(raw.space.counts.act, 2, "two active orbitals");
-    // W: a turn by θ of the two active orbitals; one electron of each spin
-    // over two orbitals, so the CI matrix c[α][β] turns as Wᵀ c W.
-    let (cos, sin) = (0.3_f64.cos(), 0.3_f64.sin());
-    let mut w = vec![0.0; m * m];
-    for k in 0..m {
-        w[k * m + k] = 1.0;
-    }
-    let (t, u) = (nc, nc + 1);
-    (w[t * m + t], w[t * m + u], w[u * m + t], w[u * m + u]) = (cos, -sin, sin, cos);
-    let mut turned = raw.turned(&w);
-    let small = [[cos, -sin], [sin, cos]];
-    let c = &raw.ci;
-    turned.ci = (0..4)
-        .map(|k| {
-            let (p, s) = (k / 2, k % 2);
-            (0..2)
-                .flat_map(|x| (0..2).map(move |y| (x, y)))
-                .map(|(x, y)| small[x][p] * c[x * 2 + y] * small[y][s])
-                .sum()
-        })
-        .collect();
+    let turned = raw.active_turn(0.3);
     let plain = state(&gpu, &raw, (Shift::None, 0.0), RESIDUAL).unwrap()[0];
     let rotated = state(&gpu, &turned, (Shift::None, 0.0), RESIDUAL).unwrap()[0];
     for (what, x, y) in [

@@ -60,7 +60,8 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut, syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, blas_extent, part, part_mut,
+    syevd_lwork,
 };
 use fb_core_gpu::{scope, turn_read};
 use fb_mcscf::{casci, ras};
@@ -266,23 +267,12 @@ impl Spans {
             ..
         } = at;
         let (m, q, a) = (space.n_mo(), space.counts.aux, space.counts.act);
-        let largest = CLASSES.iter().map(|&k| basis(k, a)).max().unwrap_or(1);
-        let (solve_device, solve_pinned) =
-            solve_scratch(&space, syevd_lwork(1..=largest, &mut lwork)?)?;
-        if i32::try_from(m * q).is_err() {
-            return Err(Error::config(format!(
-                "caspt2: B's {m} × {m} × {q} rows are past the BLAS's 32-bit dimension"
-            )));
-        }
         // The RDMs' rows: every determinant, or the extended space's.
         let rows = ras.map_or(dim, |(_, extended)| extended);
-        let width = width.clamp(1, rows.max(1));
-        let work = solve_device
+        let (stages, host) = stages_scratch(&space, rows, width, &mut lwork)?;
+        let work = stages
             .max(canonicalize_scratch(&space, m, &mut lwork)?)
-            .max(fock_scratch(&space, 1))
             .max(m * m * q)
-            .max(rdm3_scratch_len(a, rows, width, Parity::None))
-            .max(rdm4_f_scratch_len(a, rows, width, Parity::None))
             .max(at.work);
         let lens = space.counts.lens();
         Ok(Self {
@@ -297,14 +287,7 @@ impl Spans {
             rdms: [a * a, a.pow(4), a.pow(6), a.pow(6), a * a].map(|len| device.span(len)),
             work: device.span(work),
             info: device.span(2),
-            host: pinned.span(
-                solve_pinned
-                    .max(fock_host_len(&space))
-                    .max(m * a.max(1))
-                    .max(m * m)
-                    .max(a.pow(4))
-                    .max(at.host),
-            ),
+            host: pinned.span(host.max(m * a.max(1)).max(a.pow(4)).max(at.host)),
             host_info: pinned.span(2),
             host_gamma: pinned.span(a * a),
         })
@@ -443,6 +426,73 @@ impl Tenants<'_> {
         }
         Ok(())
     }
+}
+
+/// The `(device, pinned)` doubles of scratch a state's Fock, RDMs, dm4f
+/// and solve take in turn over `space`, in whatever orbitals they run: the
+/// largest of [`fock_scratch`]'s, `rdm3`'s and `rdm4_f`'s over `rows`
+/// determinants at tiles `width` wide (clamped to `[1, rows]`) and
+/// [`solve_scratch`]'s; pinned, of the Fock's host end, the solve's and f
+/// whole, `n_mo²`. `lwork` is syevd's work at an order.
+///
+/// # Errors
+/// `lwork`'s, [`solve_scratch`]'s refusals at these counts, and
+/// `InvalidConfig` for an `n_mo n_aux` past the BLAS's 32-bit dimension.
+pub(super) fn stages_scratch(
+    space: &Space,
+    rows: usize,
+    width: usize,
+    lwork: impl FnMut(usize) -> Result<usize>,
+) -> Result<(usize, usize)> {
+    let (m, q, a) = (space.n_mo(), space.counts.aux, space.counts.act);
+    let largest = CLASSES.iter().map(|&k| basis(k, a)).max().unwrap_or(1);
+    let (device, pinned) = solve_scratch(space, syevd_lwork(1..=largest, lwork)?)?;
+    if i32::try_from(m * q).is_err() {
+        return Err(Error::config(format!(
+            "caspt2: B's {m} × {m} × {q} rows are past the BLAS's 32-bit dimension"
+        )));
+    }
+    let width = width.clamp(1, rows.max(1));
+    let device = device
+        .max(fock_scratch(space, 1))
+        .max(rdm3_scratch_len(a, rows, width, Parity::None))
+        .max(rdm4_f_scratch_len(a, rows, width, Parity::None));
+    Ok((device, pinned.max(fock_host_len(space)).max(m * m)))
+}
+
+/// B's MO blocks over the correlated core, B_aa, B_ca, B_va, B_cv and
+/// B_vc in `blocks`, each a permute out of `b`, `[p][q][Q]` over every
+/// orbital of `space`; an empty one is left alone.
+///
+/// # Errors
+/// An enqueue's failure.
+pub(super) fn slice_blocks(
+    gpu: &GpuResources,
+    space: &Space,
+    b: &impl DeviceSlice<f64>,
+    blocks: [&mut impl DeviceSliceMut<f64>; 5],
+) -> Status {
+    let (m, q) = (space.n_mo(), space.counts.aux);
+    let (nc, nf) = (space.n_core(), space.frozen);
+    let core = (nf, nc - nf);
+    let act = (nc, space.counts.act);
+    let virt = (nc + space.counts.act, space.counts.virt);
+    let pairs = [
+        (act, act),
+        (core, act),
+        (virt, act),
+        (core, virt),
+        (virt, core),
+    ];
+    for ((x, y), to) in pairs.into_iter().zip(blocks) {
+        if to.is_empty() {
+            continue;
+        }
+        let from = Block::of(&[m, m, q], &[x.0, y.0, 0], &[x.1, y.1, q]);
+        let into = Block::whole(&[x.1, y.1, q]);
+        permute(gpu, 1.0, (b, &from), 0.0, (to, &into))?;
+    }
+    Ok(())
 }
 
 /// The dimensions of `spec`'s space and of its extended space, the rows
@@ -728,9 +778,7 @@ impl<'a> Body<'a> {
         b: &impl DeviceSlice<f64>,
         extents: &Extents,
     ) -> Status {
-        let space = self.space;
-        let (m, q, a) = (space.n_mo(), space.counts.aux, space.counts.act);
-        let (nc, nf, v) = (space.n_core(), space.frozen, space.counts.virt);
+        let (m, q) = (self.space.n_mo(), self.space.counts.aux);
         let (mi, qi, mq) = (extents.m, extents.q, extents.mq);
         let stage = scope!(info, "mo blocks");
         gpu.gemm(
@@ -768,22 +816,7 @@ impl<'a> Body<'a> {
             i64::from(mq),
             mi,
         )?;
-        let (core, act, virt) = ((nf, nc - nf), (nc, a), (nc + a, v));
-        let [aa, ca, va, cv, vc] = &mut self.blocks;
-        for ((x, y), to) in [
-            ((act, act), aa),
-            ((core, act), ca),
-            ((virt, act), va),
-            ((core, virt), cv),
-            ((virt, core), vc),
-        ] {
-            if to.is_empty() {
-                continue;
-            }
-            let from = Block::of(&[m, m, q], &[x.0, y.0, 0], &[x.1, y.1, q]);
-            let into = Block::whole(&[x.1, y.1, q]);
-            permute(gpu, 1.0, (&rows, &from), 0.0, (to, &into))?;
-        }
+        slice_blocks(gpu, &self.space, &rows, self.blocks.each_mut())?;
         stage.end([gpu.stream()])
     }
 
