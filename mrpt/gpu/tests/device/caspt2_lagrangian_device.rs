@@ -52,13 +52,22 @@ const TRANSLATION: f64 = 1e-8;
 /// The Lagrangian of E2 with the lowest `frozen` core orbitals frozen, at a
 /// shift.
 #[derive(Clone, Copy)]
-struct OneRoot {
-    frozen: usize,
-    shift: Shift,
+pub(crate) struct OneRoot {
+    pub frozen: usize,
+    pub shift: Shift,
+}
+
+/// What [`OneRoot`] leaves on the host: the adjoint the derivative pass
+/// takes, z^c (`n_mo²`), and the root z is orthogonal to.
+pub(crate) struct Left {
+    pub lagrangian: Lagrangian,
+    pub adjoint: Adjoint,
+    pub inactive: Vec<f64>,
+    pub root: Vec<f64>,
 }
 
 impl OneRoot {
-    fn functional(&self, s: &Shared<Ask<Self>>) -> Functional {
+    pub(crate) fn functional<E>(&self, s: &Shared<E>) -> Functional {
         let mut counts = s.functional().counts;
         counts.core -= self.frozen;
         Functional {
@@ -72,14 +81,14 @@ impl OneRoot {
 }
 
 /// The library's spans and the sums' h̄, Λ and X on gpu0.
-struct Tenants {
+pub(crate) struct Tenants {
     spans: Option<Spans>,
     sums: [DeviceBuf<f64>; 3],
 }
 
 impl Method for OneRoot {
     type Tenants = Tenants;
-    type Report = Lagrangian;
+    type Report = Left;
 
     fn lay_out(
         s: &Shared<Ask<Self>>,
@@ -110,7 +119,7 @@ impl Method for OneRoot {
         held: &mut Held<'_>,
         lease: &Lease<'_>,
         p: &mut SaPoint<'_, '_, '_>,
-    ) -> Result<(Vec<Adjoint>, Lagrangian)> {
+    ) -> Result<(Vec<Adjoint>, Left)> {
         let s = on.shared;
         let mm = s.water.n_mo.pow(2);
         let spans = tenants.spans.take().expect("laid out once");
@@ -172,7 +181,13 @@ impl Method for OneRoot {
             lambda: down(lambda)?,
             x: down(x)?,
         };
-        Ok((vec![adjoint], got))
+        let left = Left {
+            lagrangian: got,
+            adjoint: adjoint.clone(),
+            inactive,
+            root: download_part(held, p.staging, &p.roots, s.dim())?,
+        };
+        Ok((vec![adjoint], left))
     }
 }
 
@@ -180,7 +195,8 @@ impl Method for OneRoot {
 /// against the reference's `key`.
 fn holds(key: &str, method: OneRoot) {
     let started = std::time::Instant::now();
-    let (gradients, got) = run(&ONE_ROOT, method);
+    let (gradients, left) = run(&ONE_ROOT, method);
+    let got = left.lagrangian;
     println!(
         "{key}: one evaluation {:.2} s",
         started.elapsed().as_secs_f64()

@@ -164,6 +164,7 @@ impl Point {
 
 /// What a Lagrangian over n roots leaves for the derivative pass
 /// (`gradient::Tenants::with_adjoint`'s inputs).
+#[derive(Clone)]
 pub(crate) struct Adjoint {
     /// The mix, a root each, and ζ's pair matrix (`n²`), none without ζ.
     pub mix: Vec<f64>,
