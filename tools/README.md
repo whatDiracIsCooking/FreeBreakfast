@@ -232,6 +232,17 @@ emit/dw_qd_nevpt2_derivative_reference.py
                   Drives the fbf binary at six displaced
                   geometries along a random direction, so it holds the
                   card. Needs PySCF.
+emit/caspt2_gradient_reference.py
+                  Write mrpt/gpu/tests/data/caspt2_gradient/: the CASPT2
+                  gradient's references, five-point differences of this
+                  tree's own [caspt2] energy along every Cartesian
+                  component at two steps: the skew water's one root
+                  (all-electron, frozen core, each shift), the skew
+                  H2CO SA-3's roots at equal weights, and its XMS states
+                  at a real shift of 0.2, at equal weights and at
+                  (0.5, 0.3, 0.2). Drives the
+                  fbf binary, so it holds the card, in several holds if
+                  asked (--runs, --seconds). Needs PySCF.
 emit/frozen_core_reference.py
                   Write basis/tests/data/frozen_core.json: PySCF's
                   chemcore_atm, the chemical-core orbital count by atomic
