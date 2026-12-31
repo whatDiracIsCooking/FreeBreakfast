@@ -1,6 +1,8 @@
 //! The coupled first-order equation over every class's amplitudes and the
 //! total (`docs/caspt2.md`, "The coupled solve"): [`solve`] over the
-//! scratch [`solve_scratch`] sizes.
+//! scratch [`solve_scratch`] sizes, and [`multipliers`], the same
+//! operator's solve at a caller's right-hand side over a solved state's
+//! bases (`docs/caspt2_gradient.md`, "The amplitudes' multiplier").
 //!
 //! **The coordinates** are each class's orthonormal ones, one vector over
 //! the eight in [`CLASSES`]' order: Sr's, Si's and Sir's PC's per-tuple
@@ -36,6 +38,10 @@
 //! the Hylleraas value, quadratic in the residual, and the unshifted one at
 //! the shifted amplitudes ("The shifts").
 //!
+//! The operator is symmetric, so an adjoint of the amplitudes is one more
+//! solve with it: [`multipliers`] runs the recurrence from r = s in the
+//! place of −V.
+//!
 //! Safe Rust, as the rest of the crate: every step is a BLAS call, a
 //! recipe or a class's function on the caller's stream and scratch.
 
@@ -43,25 +49,25 @@ use std::ops::DerefMut;
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core::le;
+use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, PartMut, part, part_mut,
     split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 
-use super::classes::{
-    Held, Level, OrbitalEnergies, Paired, block_scratch, class_block, class_scratch,
-    paired_shifted, pairs_up, run, tuple_delta,
-};
+use super::classes::{Level, OrbitalEnergies, Paired, block_scratch, class_scratch, pairs_up};
 use super::sigma_it::{basis, tuples};
 use super::sigma_ta::{TaPair, sigma_ta_scratch};
 use super::{Inputs, Shift, Space, sigma_ia, sigma_it};
 use crate::class::{Batch, Class};
+use crate::integrals::Counts;
 
 mod operator;
+mod walks;
 
 use operator::{Iterates, Operator, Scratch, at};
+use walks::{Stages, System};
 
 /// The classes in PySCF's order, the order of the amplitudes and of
 /// [`Solution::classes`].
@@ -143,11 +149,21 @@ pub struct Solved {
 /// The coupled solve's result.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Solution {
+    /// The denominators' shift it was solved at.
+    pub shift: Shift,
     /// Each class in [`CLASSES`]' order.
     pub classes: Vec<Solved>,
     /// The first-order amplitudes x in the orthonormal coordinates, every
     /// class's (the module's "The coordinates"); uncoupled, −g.
     pub amplitudes: Vec<f64>,
+    /// Each coordinate's unshifted denominator D = λ_k + Δ_t.
+    pub denominators: Vec<f64>,
+    /// Each coordinate's V = Uᵀb, what E2 = 2 y·V + y·(D + C) y reads
+    /// beside the operator.
+    pub rhs: Vec<f64>,
+    /// Each class's S in [`CLASSES`]' order, `d × d` row-major, of those
+    /// the f_ta couplings read it of; empty for the rest.
+    pub metrics: Vec<Vec<f64>>,
     /// ⟨0|H|Ψ1⟩ at the shifted amplitudes, the Hylleraas value, hartree.
     pub e_shift: f64,
     /// The unshifted Hylleraas value there, the reported E2.
@@ -213,6 +229,7 @@ fn lens(space: &Space, lwork: usize) -> Result<Lens> {
         }
         if lower(class) && n > 0 {
             l.s[k] = d * d;
+            l.pinned = l.pinned.max(d * d);
             l.work = l.work.max(d * d + block_scratch(class, c)?);
         }
     }
@@ -291,9 +308,10 @@ pub fn solve_scratch(space: &Space, lwork: usize) -> Result<(usize, usize)> {
     Ok((l.device(), l.pinned))
 }
 
-/// A class while it is solved: its [`Solved`] and what the product reads.
-struct Slot {
-    solved: Solved,
+/// A solved class as the product reads it: its [`Solved`] and where its
+/// per-tuple coordinates lie.
+struct Slot<'a> {
+    solved: &'a Solved,
     /// PC's modes a tuple, U's columns; Sijrs's 1.
     m: usize,
     /// Its per-tuple coordinates' place in the paired classes' region.
@@ -302,7 +320,25 @@ struct Slot {
     tuples: usize,
 }
 
-impl Slot {
+impl<'a> Slot<'a> {
+    /// The slot of [`CLASSES`]' class `k`, `solved`, over `counts`.
+    fn of(k: usize, solved: &'a Solved, counts: &Counts, places: &Places) -> Self {
+        let class = solved.class;
+        let m = match &solved.paired {
+            _ if class == Class::Sijrs => 1,
+            Some(pm) => pm.m,
+            None => (solved.u.len())
+                .checked_div(basis(class, counts.act))
+                .unwrap_or(0),
+        };
+        Self {
+            solved,
+            m,
+            tin: places.tuples[k],
+            tuples: tuples(class, counts),
+        }
+    }
+
     /// Its per-tuple coordinates' doubles.
     fn tuple_len(&self) -> usize {
         self.tuples * self.m
@@ -361,7 +397,31 @@ struct Regions<'a> {
     s: PartMut<'a, f64>,
     /// The f_it factors.
     factors: PartMut<'a, f64>,
+    /// PCG's vectors and scalars.
+    vectors: PartMut<'a, f64>,
     scratch: Scratch<'a>,
+}
+
+/// Lends `run` the regions of `scratch`, cut to `l`'s lengths.
+fn with_regions<R>(
+    l: &Lens,
+    scratch: &mut impl DeviceSliceMut<f64>,
+    run: impl FnOnce(&mut Regions<'_>) -> Result<R>,
+) -> Result<R> {
+    let sum = |a: &[usize]| a.iter().sum::<usize>();
+    let (u, mut rest) = split_at_mut(scratch, sum(&l.u));
+    let (s, mut rest) = split_at_mut(&mut rest, sum(&l.s));
+    let (factors, mut rest) = split_at_mut(&mut rest, sum(&l.factors));
+    let (tin, mut rest) = split_at_mut(&mut rest, sum(&l.tuples));
+    let (tout, mut rest) = split_at_mut(&mut rest, sum(&l.tuples));
+    let (vectors, work) = split_at_mut(&mut rest, 7 * l.m + 4);
+    run(&mut Regions {
+        u,
+        s,
+        factors,
+        vectors,
+        scratch: Scratch { tin, tout, work },
+    })
 }
 
 /// Where each class's or pair's share of a region starts.
@@ -392,151 +452,38 @@ impl Places {
     }
 }
 
-/// The system's host side: each coordinate's unshifted denominator and
-/// its right-hand side V.
-struct System {
-    dens: Vec<f64>,
-    rhs: Vec<f64>,
+/// What a solve with the coupled operator ends at.
+struct Ended {
+    /// The solution x.
+    x: Vec<f64>,
+    /// `(D + Σ + C) x`, one product more.
+    product: Vec<f64>,
+    /// The true residual norm against the right-hand side.
+    residual: f64,
+    /// The sweeps run.
+    iterations: usize,
 }
 
-/// What the stages before the recurrence read: the state, its level and
-/// the solve's layout.
-struct Stages<'a, 'i> {
+/// A state and the solve's layout over it: what [`solve`] and
+/// [`multipliers`] both run on.
+struct Laid<'a, 'i> {
     gpu: &'a GpuResources,
     inputs: &'a Inputs<'i>,
-    at: Level,
-    /// The correlated core's and the virtuals' orbital energies.
-    energies: OrbitalEnergies<'a>,
     lens: &'a Lens,
     places: &'a Places,
+    /// The function an error names.
+    what: &'static str,
 }
 
-impl Stages<'_, '_> {
-    /// Every class's walk at the shift, in [`CLASSES`]' order: its slot,
-    /// and the system's denominators and right-hand side laid class by
-    /// class.
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "the classes' slots and the system's host side, sized once"
-    )]
-    #[track_caller]
-    fn walks<H, I>(
-        &self,
-        regions: &mut Regions<'_>,
-        host: &mut Option<H>,
-        host_info: &mut Option<I>,
-        info: &mut impl DeviceSliceMut<i32>,
-    ) -> Result<(Vec<Slot>, System)>
-    where
-        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
-        I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
-    {
-        let m = self.lens.m;
-        let mut slots = Vec::with_capacity(CLASSES.len());
-        let (mut dens, mut rhs) = (Vec::with_capacity(m), Vec::with_capacity(m));
-        for k in 0..CLASSES.len() {
-            let (slot, d, v) = self.class_walk(k, dens.len(), regions, host, host_info, info)?;
-            slots.push(slot);
-            dens.extend(d);
-            rhs.extend(v);
-        }
-        Ok((slots, System { dens, rhs }))
-    }
-
-    /// The walk of [`CLASSES`]' class `k` at the shift, its coordinates
-    /// from `first` of the amplitudes: its U up, its S built where σ reads
-    /// it, and beside its slot its coordinates' unshifted denominators and
-    /// its right-hand side V.
-    #[expect(
-        clippy::disallowed_macros,
-        reason = "the class's basis, returned whole as ClassEnergy's is; sized once"
-    )]
-    #[track_caller]
-    fn class_walk<H, I>(
-        &self,
-        k: usize,
-        first: usize,
-        regions: &mut Regions<'_>,
-        host: &mut Option<H>,
-        host_info: &mut Option<I>,
-        info: &mut impl DeviceSliceMut<i32>,
-    ) -> Result<(Slot, Vec<f64>, Vec<f64>)>
-    where
-        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
-        I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
-    {
-        let (gpu, inputs, energies) = (self.gpu, self.inputs, self.energies);
-        let (class, c, shift) = (CLASSES[k], inputs.space.counts, self.at.shift);
-        let work = &mut regions.scratch.work;
-        let batch = Batch::Budget;
-        let held = Held {
-            host: &mut *host,
-            host_info,
-            scratch: &mut *work,
-            info,
-        };
-        let (energy, corrected, pm, m, d) = if pairs_up(class) {
-            let (energy, corrected, pm) = paired_shifted(gpu, class, inputs, batch, self.at, held)?;
-            let [dp, dm] = pm.denominators(energies);
-            let d: Vec<f64> = dp.into_iter().chain(dm).collect();
-            let (m, pm) = (pm.m, Some(pm));
-            (energy, corrected, pm, m, d)
-        } else {
-            let (energy, corrected, lambda) = run(gpu, class, inputs, batch, self.at, held)?;
-            let m = lambda.len();
-            let d: Vec<f64> = (0..energy.g.len())
-                .map(|x| lambda[x % m] + tuple_delta(class, energies, x / m))
-                .collect();
-            (energy, corrected, None, m, d)
-        };
-        // V = g D: the classes' g over the unshifted denominators, the
-        // per-tuple ones over the shifted.
-        let g: Vec<f64> = match &pm {
-            Some(pm) => pm.g[0].iter().chain(&pm.g[1]).copied().collect(),
-            None => energy.g.clone(),
-        };
-        let v: Vec<f64> = if pm.is_some() {
-            g.iter().zip(&d).map(|(g, d)| g * d).collect()
-        } else {
-            g.iter()
-                .zip(&d)
-                .map(|(g, d)| g * (d + shift.sigma(*d)))
-                .collect()
-        };
-        let u = if class == Class::Sijrs {
-            vec![1.0]
-        } else {
-            energy.u.clone()
-        };
-        let mut to = part_mut(&mut regions.u, self.places.u[k], u.len());
-        up(gpu, host, &mut to, &u)?;
-        if self.lens.s[k] > 0 && !d.is_empty() {
-            let dd = basis(class, c.act).pow(2);
-            let (mut a, mut rest) = split_at_mut(work, dd);
-            let mut s = part_mut(&mut regions.s, self.places.s[k], dd);
-            class_block(gpu, class, inputs, host, &mut s, &mut a, &mut rest)?;
-        }
-        let slot = Slot {
-            solved: Solved {
-                class,
-                at: first,
-                len: d.len(),
-                u,
-                paired: pm,
-                uncoupled: energy.energy,
-                corrected,
-                contribution: 0.0,
-            },
-            m: if class == Class::Sijrs { 1 } else { m },
-            tin: self.places.tuples[k],
-            tuples: tuples(class, &c),
-        };
-        Ok((slot, d, v))
-    }
-
+impl Laid<'_, '_> {
     /// The f_it factors of the classes `slots` solved, once a state.
     #[track_caller]
-    fn factors<H>(&self, slots: &[Slot], regions: &mut Regions<'_>, host: &mut Option<H>) -> Status
+    fn factors<H>(
+        &self,
+        slots: &[Slot<'_>],
+        regions: &mut Regions<'_>,
+        host: &mut Option<H>,
+    ) -> Status
     where
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     {
@@ -564,15 +511,107 @@ impl Stages<'_, '_> {
         }
         Ok(())
     }
+
+    /// Solves `(D + Σ + C) x = rhs` from zero to `options`' tolerance over
+    /// `classes`, whose U and S `regions` hold, at the shifted denominators
+    /// `shifted`; it builds the f_it factors, once a call.
+    #[track_caller]
+    fn run<H>(
+        &self,
+        classes: &[Solved],
+        shifted: &[f64],
+        rhs: &[f64],
+        regions: &mut Regions<'_>,
+        options: &Options,
+        host: &mut Option<H>,
+    ) -> Result<Ended>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    {
+        let (gpu, l, places) = (self.gpu, self.lens, self.places);
+        let (m, counts) = (rhs.len(), &self.inputs.space.counts);
+        let slots: Vec<Slot<'_>> = (classes.iter().enumerate())
+            .map(|(k, solved)| Slot::of(k, solved, counts, places))
+            .collect();
+        let coupled = counts.act > 0;
+        if coupled {
+            self.factors(&slots, regions, host)?;
+        }
+
+        // PCG's vectors: x, r, z, p, A p, D + Σ and M, the three scalars
+        // and the 1.0.
+        let inverse: Vec<f64> = shifted.iter().map(|d| 1.0 / d).collect();
+        let (mut x, mut rest) = split_at_mut(&mut regions.vectors, m);
+        let (mut r, mut rest) = split_at_mut(&mut rest, m);
+        let (z, mut rest) = split_at_mut(&mut rest, m);
+        let (p, mut rest) = split_at_mut(&mut rest, m);
+        let (q, mut rest) = split_at_mut(&mut rest, m);
+        let (mut dsh, mut rest) = split_at_mut(&mut rest, m);
+        let (mut minv, mut rest) = split_at_mut(&mut rest, m);
+        let (scalars, mut one) = split_at_mut(&mut rest, 3);
+        let mut one = part_mut(&mut one, 0, 1);
+        up(gpu, host, &mut one, &[1.0])?;
+        up(gpu, host, &mut dsh, shifted)?;
+        up(gpu, host, &mut minv, &inverse)?;
+        up(gpu, host, &mut r, rhs)?;
+        gpu.stream().zero(&mut x)?;
+
+        let op = Operator {
+            what: self.what,
+            gpu,
+            inputs: self.inputs,
+            slots: &slots,
+            u: std::array::from_fn(|k| part(&regions.u, places.u[k], classes[k].u.len())),
+            s: std::array::from_fn(|k| part(&regions.s, places.s[k], l.s[k])),
+            factors: std::array::from_fn(|k| {
+                part(&regions.factors, places.factors[k], l.factors[k])
+            }),
+            shifted: part(&dsh, 0, m),
+            shifted_host: shifted,
+            inverse: part(&minv, 0, m),
+            one: part(&one, 0, 1),
+            coupled,
+        };
+        let mut it = Iterates {
+            x,
+            r,
+            z,
+            p,
+            q,
+            scalars,
+        };
+        let scratch = &mut regions.scratch;
+        let iterations = op.recurrence(&mut it, scratch, options, host)?;
+        op.apply(&it.x, &mut it.q, scratch, host)?;
+        let x = down(gpu, host, &it.x)?;
+        let product = down(gpu, host, &it.q)?;
+        let residual = (product.iter().zip(rhs))
+            .map(|(a, b)| (a - b) * (a - b))
+            .sum::<f64>()
+            .sqrt();
+        Ok(Ended {
+            x,
+            product,
+            residual,
+            iterations,
+        })
+    }
 }
 
 impl Solution {
-    /// The solution before the recurrence: `slots`' classes, nothing
-    /// solved, at the least shifted denominator `least`.
-    fn before(slots: &[Slot], least: f64) -> Self {
+    /// The solution of `system` at `shift` before the recurrence, nothing
+    /// solved.
+    fn before(system: System, shift: Shift) -> Self {
+        let least = (system.dens.iter())
+            .map(|d| d + shift.sigma(*d))
+            .fold(f64::INFINITY, |a: f64, d| a.min(d.abs()));
         Self {
-            classes: slots.iter().map(|s| s.solved.clone()).collect(),
+            shift,
+            classes: system.classes,
             amplitudes: Vec::new(),
+            denominators: system.dens,
+            rhs: system.rhs,
+            metrics: system.metrics,
             e_shift: 0.0,
             e2: 0.0,
             norm: 0.0,
@@ -581,6 +620,52 @@ impl Solution {
             least_denominator: least,
         }
     }
+
+    /// The shifted denominators D + σ(D).
+    fn shifted(&self) -> Vec<f64> {
+        (self.denominators.iter())
+            .map(|d| d + self.shift.sigma(*d))
+            .collect()
+    }
+
+    /// Takes the amplitudes `ended` and, from them and V, the Hylleraas
+    /// value, each class's share of it and E2.
+    fn close(&mut self, ended: Ended) {
+        let (xs, ax, rhs) = (ended.x, ended.product, &self.rhs);
+        for solved in &mut self.classes {
+            let range = solved.at..solved.at + solved.len;
+            solved.contribution = range.map(|k| 2.0 * xs[k] * rhs[k] + xs[k] * ax[k]).sum();
+        }
+        self.e_shift = self.classes.iter().map(|s| s.contribution).sum();
+        let correction: f64 = (xs.iter().zip(&self.denominators))
+            .map(|(x, d)| self.shift.sigma(*d) * x * x)
+            .sum();
+        self.e2 = self.e_shift - correction;
+        self.norm = xs.iter().map(|x| x * x).sum();
+        self.residual = ended.residual;
+        self.iterations = ended.iterations;
+        self.amplitudes = xs;
+    }
+}
+
+/// Refuses a device scratch of `scratch` doubles or a host end `host`
+/// under [`solve_scratch`]'s over `space` at `lwork`, naming `what`.
+fn check_scratch<H: HostSliceMut<f64>>(
+    what: &str,
+    space: &Space,
+    lwork: usize,
+    scratch: usize,
+    host: Option<&H>,
+) -> Status {
+    let (device, pinned) = solve_scratch(space, lwork)?;
+    let host = host.map_or(0, HostSlice::len);
+    if scratch < device || host < pinned {
+        return Err(Error::config(format!(
+            "{what}: its scratch is {scratch} doubles and its host end {host}, under the {device} \
+             and {pinned} it takes"
+        )));
+    }
+    Ok(())
 }
 
 /// Runs the coupled first-order solve of the state `inputs` at `shift` and
@@ -645,100 +730,133 @@ where
     let largest = CLASSES.iter().map(|&k| basis(k, c.act)).max().unwrap_or(1);
     let lwork = syevd_lwork(1..=largest, |k| gpu.syevd_lwork(k))?;
     let l = lens(&space, lwork)?;
-    let (device, pinned) = solve_scratch(&space, lwork)?;
-    let host_len = host.as_ref().map_or(0, HostSlice::len);
-    if scratch.len() < device || host_len < pinned {
-        return Err(Error::config(format!(
-            "caspt2 solve: its scratch is {} doubles and its host end {host_len}, under the \
-             {device} and {pinned} it takes",
-            scratch.len()
-        )));
-    }
-    let sum = |a: &[usize]| a.iter().sum::<usize>();
-    let (u, mut rest) = split_at_mut(scratch, sum(&l.u));
-    let (s, mut rest) = split_at_mut(&mut rest, sum(&l.s));
-    let (factors, mut rest) = split_at_mut(&mut rest, sum(&l.factors));
-    let (tin, mut rest) = split_at_mut(&mut rest, sum(&l.tuples));
-    let (tout, mut rest) = split_at_mut(&mut rest, sum(&l.tuples));
-    let (mut vectors, work) = split_at_mut(&mut rest, 7 * l.m + 4);
-    let scratch = Scratch { tin, tout, work };
-    let mut regions = Regions {
-        u,
-        s,
-        factors,
-        scratch,
-    };
-    let places = Places::of(&l);
-    let energies = OrbitalEnergies {
-        core: &inputs.canonical.e_core[space.frozen..],
-        virt: &inputs.canonical.e_virt[..],
+    let what = "caspt2 solve";
+    check_scratch(what, &space, lwork, scratch.len(), host.as_ref())?;
+    let laid = Laid {
+        gpu,
+        inputs,
+        lens: &l,
+        places: &Places::of(&l),
+        what,
     };
     let stages = Stages {
-        gpu,
-        inputs,
+        laid: &laid,
         at: Level { shift, ipea },
-        energies,
-        lens: &l,
-        places: &places,
+        energies: OrbitalEnergies {
+            core: &inputs.canonical.e_core[space.frozen..],
+            virt: &inputs.canonical.e_virt[..],
+        },
     };
+    with_regions(&l, scratch, |regions| {
+        let system = stages.walks(regions, host, host_info, info)?;
+        let mut solution = Solution::before(system, shift);
+        if solution.rhs.is_empty() {
+            return Ok(solution);
+        }
+        let minus_v: Vec<f64> = solution.rhs.iter().map(|v| -v).collect();
+        let shifted = solution.shifted();
+        let ended = laid.run(
+            &solution.classes,
+            &shifted,
+            &minus_v,
+            regions,
+            options,
+            host,
+        )?;
+        solution.close(ended);
+        Ok(solution)
+    })
+}
 
-    let (slots, system) = stages.walks(&mut regions, host, host_info, info)?;
-    let m = system.dens.len();
-    let coupled = c.act > 0;
-    if coupled {
-        stages.factors(&slots, &mut regions, host)?;
+/// The amplitudes' multipliers λ of [`multipliers`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Multipliers {
+    /// λ over [`Solution::amplitudes`]' coordinates.
+    pub lambda: Vec<f64>,
+    /// The sweeps run.
+    pub iterations: usize,
+    /// The true residual norm `‖(D + Σ + C) λ − s‖`.
+    pub residual: f64,
+}
+
+/// Solves `(D + Σ + C) λ = s` for a caller's `seed` s over the amplitudes
+/// of `solution`, one state's solve over `inputs`.
+///
+/// It is [`solve`]'s recurrence, `options` and refusals on that solve's
+/// bases, denominators, metrics and shift: no class's block is built and
+/// no eigensolve runs, the f_it factors aside. s is the equation's whole
+/// right-hand side, sign included: a functional `w E2(y) + s̄·y` of the
+/// amplitudes takes `s = 2 w Σ y − s̄` ([`Solution::multiplier_seed`]). A
+/// seed of zeros returns zeros without a sweep, nothing enqueued.
+///
+/// The bars of a derivative are first order in the residual, so its caller
+/// sets a tolerance under the default's (`docs/caspt2_gradient.md`, "The
+/// amplitudes' multiplier"). `scratch` and `host` hold [`solve_scratch`]'s
+/// doubles, at any syevd work: the regions are the solve's own, free once
+/// it returned.
+///
+/// # Errors
+/// `InvalidConfig` for `scratch` or `host` under [`solve_scratch`]'s;
+/// `Numerical` for a direction with `p·Ap` zero or not finite, a seed that
+/// is not finite among them, or a solve still above the tolerance after
+/// [`Options::max_iterations`] sweeps; an enqueue's or a read's failure.
+///
+/// # Panics
+/// If `host` is not home: an earlier read failed and took it.
+#[debug_requires(
+    eq!(seed.len(), solution.amplitudes.len()) && eq!(solution.classes.len(), CLASSES.len()),
+    "the seed is over the amplitudes, the solve every class's"
+)]
+#[debug_requires(
+    inputs.dm1.len() == inputs.space.counts.act.pow(2)
+        && inputs.dm2.len() == inputs.space.counts.act.pow(4)
+        && inputs.dm3.len() == inputs.space.counts.act.pow(6),
+    "dm1 is n_act², dm2 n_act⁴ and dm3 n_act⁶"
+)]
+#[track_caller]
+pub fn multipliers<H>(
+    gpu: &GpuResources,
+    inputs: &Inputs<'_>,
+    solution: &Solution,
+    seed: &[f64],
+    options: &Options,
+    host: &mut Option<H>,
+    scratch: &mut impl DeviceSliceMut<f64>,
+) -> Result<Multipliers>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    if seed.iter().all(|s| *s == 0.0) {
+        return Ok(Multipliers {
+            lambda: seed.iter().map(|_| 0.0).collect(),
+            iterations: 0,
+            residual: 0.0,
+        });
     }
-
-    // PCG's vectors: x, r, z, p, A p, D + Σ and M, the three scalars and
-    // the 1.0.
-    let shifted: Vec<f64> = system.dens.iter().map(|d| d + shift.sigma(*d)).collect();
-    let least = shifted
-        .iter()
-        .fold(f64::INFINITY, |a: f64, d| a.min(d.abs()));
-    let inverse: Vec<f64> = shifted.iter().map(|d| 1.0 / d).collect();
-    let (mut x, mut rest) = split_at_mut(&mut vectors, m);
-    let (mut r, mut rest) = split_at_mut(&mut rest, m);
-    let (z, mut rest) = split_at_mut(&mut rest, m);
-    let (p, mut rest) = split_at_mut(&mut rest, m);
-    let (q, mut rest) = split_at_mut(&mut rest, m);
-    let (mut dsh, mut rest) = split_at_mut(&mut rest, m);
-    let (mut minv, mut rest) = split_at_mut(&mut rest, m);
-    let (scalars, mut one) = split_at_mut(&mut rest, 3);
-    let mut one = part_mut(&mut one, 0, 1);
-    up(gpu, host, &mut one, &[1.0])?;
-    up(gpu, host, &mut dsh, &shifted)?;
-    up(gpu, host, &mut minv, &inverse)?;
-    let minus_v: Vec<f64> = system.rhs.iter().map(|v| -v).collect();
-    up(gpu, host, &mut r, &minus_v)?;
-    gpu.stream().zero(&mut x)?;
-
-    let mut solution = Solution::before(&slots, least);
-    if m == 0 {
-        return Ok(solution);
-    }
-    let op = Operator {
+    let l = lens(&inputs.space, 0)?;
+    let what = "caspt2 multipliers";
+    check_scratch(what, &inputs.space, 0, scratch.len(), host.as_ref())?;
+    let laid = Laid {
         gpu,
         inputs,
-        slots: &slots,
-        u: std::array::from_fn(|k| part(&regions.u, places.u[k], slots[k].solved.u.len())),
-        s: std::array::from_fn(|k| part(&regions.s, places.s[k], l.s[k])),
-        factors: std::array::from_fn(|k| part(&regions.factors, places.factors[k], l.factors[k])),
-        shifted: part(&dsh, 0, m),
-        shifted_host: &shifted,
-        inverse: part(&minv, 0, m),
-        one: part(&one, 0, 1),
-        coupled,
+        lens: &l,
+        places: &Places::of(&l),
+        what,
     };
-    let mut it = Iterates {
-        x,
-        r,
-        z,
-        p,
-        q,
-        scalars,
-    };
-    let scratch = &mut regions.scratch;
-    solution.iterations = op.recurrence(&mut it, scratch, options, host)?;
-    op.hylleraas(&system, shift, &mut it, scratch, host, &mut solution)?;
-    Ok(solution)
+    with_regions(&l, scratch, |regions| {
+        for (k, solved) in solution.classes.iter().enumerate() {
+            let (u, s) = (&solved.u, &solution.metrics[k]);
+            let mut to = part_mut(&mut regions.u, laid.places.u[k], u.len());
+            up(gpu, host, &mut to, u)?;
+            let mut to = part_mut(&mut regions.s, laid.places.s[k], s.len());
+            up(gpu, host, &mut to, s)?;
+        }
+        let shifted = solution.shifted();
+        let ended = laid.run(&solution.classes, &shifted, seed, regions, options, host)?;
+        Ok(Multipliers {
+            lambda: ended.x,
+            iterations: ended.iterations,
+            residual: ended.residual,
+        })
+    })
 }

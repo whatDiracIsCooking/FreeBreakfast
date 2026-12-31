@@ -31,8 +31,8 @@
 //!   in the classes' bases, and its adjoint ([`sigma_ta_adjoint`]).
 //! - **The coupled solve** ([`solve`], [`solve_scratch`]): PCG over
 //!   every class's amplitudes in their orthonormal coordinates, the three
-//!   coupling families both ways, and E_shift and E2 by the Hylleraas
-//!   functional.
+//!   coupling families both ways, E_shift and E2 by the Hylleraas
+//!   functional; [`multipliers`] solves it at a caller's right-hand side.
 //! - **The state-specific result** ([`state`]): every root of a
 //!   reference through the stages above, the body of `[caspt2]`.
 //! - **XMS's model space** ([`model_dm1`], [`average_dm1`],
@@ -122,8 +122,10 @@ pub mod state;
 pub mod xdw;
 mod xms;
 
-pub use shift::Shift;
-pub use solve::{CLASSES, Options, Solution, Solved, solve, solve_scratch};
+pub use shift::{Shift, ShiftPairs};
+pub use solve::{
+    CLASSES, Multipliers, Options, Solution, Solved, multipliers, solve, solve_scratch,
+};
 pub use xms::{
     EffectiveHamiltonian, average_dm1, couplings, couplings_scratch, effective_hamiltonian,
     model_dm1, model_dm1_len, model_fock, rotate, rotation,

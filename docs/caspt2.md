@@ -356,8 +356,11 @@ config key, and a solve that has not met it within its iteration cap
 Hylleraas value at the solution, 2 y·Uᵀb + y·(Λ + Σ + C) y, quadratic in
 the residual, and E2 = E_shift − Σ_k σ(D_k) y_k² ("The shifts"). The
 amplitudes, every class's y, are returned with its bases, its uncoupled
-energy and its share of E_shift. With C = 0 the solve's first iterate
-is the uncoupled one and E2 the eight uncoupled energies' sum.
+energy and its share of E_shift, and with what the operator is over
+them: the unshifted D, the shift, Uᵀb and the metrics the f_ta
+couplings read, so an adjoint's solve builds no class again. With C = 0 the
+solve's first iterate is the uncoupled one and E2 the eight uncoupled
+energies' sum.
 
 **Poles, not signs**, as PC's ([`nevpt2.md`](nevpt2.md), "SC and PC"): a
 denominator λ_k + Δ_t + shift may be negative; a class is refused only at
