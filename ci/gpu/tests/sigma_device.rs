@@ -1,7 +1,8 @@
 //! `fb_ci::sigma::Sigma` on GPU 0 (tier 4): σ, diag(H) and the 1-RDM
 //! against the host oracles (`oracles/`) on random integrals over shapes
 //! of either layout, and σ and the 1-RDM against PySCF's
-//! `fci.direct_spin1` on `direct_spin1.json`'s roots.
+//! `fci.direct_spin1` on `direct_spin1.json`'s roots; and a singlet's σ
+//! over its pivots against the symmetric layout's.
 //!
 //! The bars, by analysis (`docs/casscf.md`, "The bars"): against the
 //! oracles, 1e-12 of the largest element, since both sum the same terms of
@@ -24,12 +25,14 @@ mod oracles;
 
 use std::f64::consts::FRAC_1_SQRT_2;
 
-use fb_ci::sigma::{Layout, SigmaSpans, pack, unpack};
+use fb_ci::sigma::{Layout, SigmaSpans, SingletLayout, pack, unpack};
+use fb_ci::singlets::SingletSpans;
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::error_handling::ErrorKind;
 use fb_core::primitives::{max_abs, triangle_len};
 use fb_core::testing::{Seeded, fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch, Ledger};
-use fb_core_gpu::device::{GpuResources, Stream};
+use fb_core_gpu::device::{GpuResources, Stream, part_mut};
 use fb_core_gpu::testing::{download, upload};
 use oracles::{host_diagonal, host_rdm1, host_sigma};
 
@@ -525,4 +528,115 @@ fn sigma_and_rdm1_match_pyscfs_roots() {
         }
     }
     assert!(checked >= 5, "every case's roots: {checked}");
+}
+
+/// σ of `k` seeded singlets of each `(n, N, k)` over their pivots, each
+/// vector less its own shift, within 1e-12 of the largest element of
+/// `Sigma::apply_shifted`'s in the symmetric layout: the same terms of order
+/// one, those of G off the pivots split by R's small integers. The singlets
+/// are a uniform draw put back from its pivots, which
+/// `singlets_device.rs` holds to the oracle's S².
+fn over_the_pivots(shapes: &[(usize, usize, usize)]) {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let stream = gpu.stream();
+    for &(n, e, k) in shapes {
+        let set = StringSet::new(n, e).unwrap();
+        let of = set.singlets().unwrap();
+        let (mut at, mut pinned) = (Scratch::new(), Scratch::new());
+        let span = at.span(DeviceStringSet::staging_len(&set));
+        let spans = SigmaSpans::new(&mut at, &set, &set).unwrap();
+        let table = SingletSpans::new(&mut at, &mut pinned, of);
+        let lens = [
+            spans.scratch_len(Layout::Symmetric),
+            spans.singlets_scratch_len(of),
+        ];
+        let tables = self::ledger();
+        let step = tables.budget("tables");
+        step.scratch(0, Kind::Device, at.bytes());
+        step.scratch(0, Kind::Pinned, pinned.bytes());
+        tables.finish(&["tables"], &[vec![]]).unwrap();
+        let lease = tables.lease("tables");
+        let copy = strings(&budget, stream, lease.device(0, span), &set);
+        let mut singlets = table.carve(&lease, 0);
+        singlets.upload(&gpu).unwrap();
+        let mut sigma = spans.carve(&lease, 0);
+        let (h, eri) = integrals(n, 7756 + n as u64);
+        let staging = budget.pinned::<f64>(0, sigma.staging_len());
+        let set_up = sigma.set_integrals(stream, 3.5, &h, &eri, staging);
+        drop(set_up.unwrap().sync().unwrap());
+
+        let dim = sigma.dim(Layout::Symmetric);
+        let draw = unit_block(dim, k, &mut Seeded::splitmix64(7756 + dim as u64));
+        let mut x = upload(&budget, 0, stream, &draw).unwrap();
+        singlets.put_back(&gpu, &mut x).unwrap();
+        let of = SingletLayout::new(&copy, &singlets);
+        let shifts: Vec<f64> = (0..k).map(|j| 1.25 - 2.0 * j as f64).collect();
+        let [mut whole, mut short] = lens.map(|len| budget.device::<f64>(0, len));
+        let mut y = budget.device::<f64>(0, k * dim);
+        sigma
+            .apply_shifted(
+                &gpu,
+                &copy,
+                &copy,
+                Layout::Symmetric,
+                &x,
+                &mut y,
+                &mut whole,
+                &shifts,
+            )
+            .unwrap();
+        let want = download(&budget, 0, stream, &y).unwrap();
+        stream.zero(&mut y).unwrap();
+        sigma
+            .apply_singlets(&gpu, of, &x, &mut y, &mut short, |j| shifts[j])
+            .unwrap();
+        let got = download(&budget, 0, stream, &y).unwrap();
+        for (j, (got, want)) in got.chunks(dim).zip(want.chunks(dim)).enumerate() {
+            let err = relative(got, want);
+            assert!(err < 1e-12, "n {n}, N {e}, column {j}: off by {err:e}");
+        }
+        // One double short of the least is refused.
+        let mut under = part_mut(&mut short, 0, lens[1] - 1);
+        let refused = sigma
+            .apply_singlets(&gpu, of, &x, &mut y, &mut under, |_| 0.0)
+            .unwrap_err();
+        assert_eq!(refused.kind, ErrorKind::Unsupported, "{refused}");
+    }
+}
+
+/// [`over_the_pivots`] at a single orbital, an empty set and a full one,
+/// one electron a spin, CAS(4,4) to CAS(8,8), and CAS(10,10) at one root and
+/// two.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_singlets_sigma_over_its_pivots_is_the_symmetric_layouts() {
+    over_the_pivots(&[
+        (1, 1, 1),
+        (5, 0, 1),
+        (5, 5, 1),
+        (5, 1, 2),
+        (4, 2, 2),
+        (6, 3, 3),
+        (7, 4, 1),
+        (8, 4, 2),
+        (10, 5, 1),
+        (10, 5, 2),
+    ]);
+}
+
+/// [`over_the_pivots`] at CAS(12,12), one root and two, whose 226,512 pivots
+/// span three chunks of D. Slow (`docs/testing.md`, "Slow cases"): its
+/// tables and draws over 427,350 determinants on the host;
+/// `a_singlets_sigma_over_its_pivots_is_the_symmetric_layouts` is its
+/// family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_singlets_sigma_over_three_chunks_is_the_symmetric_layouts() {
+    if fast_tests() {
+        return;
+    }
+    over_the_pivots(&[(12, 6, 1), (12, 6, 2)]);
 }

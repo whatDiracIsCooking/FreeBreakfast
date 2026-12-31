@@ -7,6 +7,7 @@
 use fb_ci::sigma::{Layout, SigmaSpans};
 use fb_ci::strings::{Space, StringSet};
 use fb_core::error_handling::ErrorKind;
+use fb_core::primitives::triangle_len;
 use fb_core_gpu::budget::Layout as Scratch;
 
 /// Two sets over different orbital counts, sets over no orbitals, and
@@ -45,6 +46,31 @@ fn the_sizes_are_the_layouts() {
     assert_eq!(sigma.scratch_len(Layout::Full), 400 * 22 + 400 * 21);
     assert_eq!(sigma.scratch_len(Layout::Symmetric), 210 * 22 + 210 * 21);
     assert_eq!(sigma.staging_len(), 21 * 22 + 6 + 2 * 36);
+}
+
+/// Over a singlet's pivots a vector's gemm, D's rows by P by P + 1, takes
+/// 1.643 times fewer flops than the symmetric layout's at CAS(10,10) and
+/// 1.887 at CAS(12,12), by the two layouts' row counts, and the scratch is G
+/// and a chunk of D over the pivots, less than the symmetric layout's.
+#[test]
+fn a_singlets_gemm_is_shorter_by_its_rows() {
+    // The rows of each, their ratio, and those of one 64 MiB chunk of D.
+    for (n, packed, pivots, ratio, chunk) in [
+        (10, 31_878, 19_404, "1.643", 19_404),
+        (12, 427_350, 226_512, "1.887", 107_546),
+    ] {
+        let set = StringSet::new(n, n / 2).unwrap();
+        let sigma = SigmaSpans::new(&mut Scratch::new(), &set, &set).unwrap();
+        let singlets = set.singlets().unwrap();
+        let rows = [sigma.dim(Layout::Symmetric), singlets.dim()];
+        assert_eq!(rows, [packed, pivots]);
+        let p = triangle_len(n);
+        let [today, short] = rows.map(|rows| (2 * rows * p * (p + 1)) as f64);
+        assert_eq!(format!("{:.3}", today / short), ratio);
+        let scratch = sigma.singlets_scratch_len(singlets);
+        assert_eq!(scratch, pivots * (p + 1) + chunk * p);
+        assert!(scratch < sigma.scratch_len(Layout::Symmetric));
+    }
 }
 
 /// Over a restricted space the dimension is the space's and G and D run

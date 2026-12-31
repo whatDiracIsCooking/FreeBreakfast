@@ -1,5 +1,6 @@
-// The determinant CI's sigma: its two gathers, the diagonal of H, the
-// 1-RDM's unpacking, and the symmetric layout's pack and unpack. Forked from
+// The determinant CI's sigma: its two gathers, whole, by string blocks and
+// over a singlet's pivots, the diagonal of H, the 1-RDM's unpacking, and the
+// symmetric layout's pack and unpack. Forked from
 // cpp-final:src/ci/sigma/ci_sigma.cu; sigma.cu defines them, fb_ci.h
 // includes this, and devtools/rust-bindings.py reads it into fb-ci. Plain C:
 // no templates, no vendor types.
@@ -194,6 +195,51 @@ fb_launch_status fb_ci_sigma_from_g_strings(wwr_stream stream, bool symmetric, b
                                             const uint64_t *beta_links, int32_t beta_per,
                                             int32_t first, int32_t count, double e_core,
                                             const double *c, const double *g, double *sigma);
+
+/// The packed D of pivots row_begin to row_begin + rows - 1 of a singlet c,
+/// on stream, in doubles: fb_ci_gather_d's row at each pivot's determinant,
+/// times the pivot's parity. c is in the symmetric layout over one set of
+/// n_strings = m for both spins, m (m + 1) / 2 doubles; links is the set's
+/// table, m per words; pivots is singlets.h's table, n_pivots words, a pivot
+/// whose element is past c's rows skipped. d is rows x n_pairs, column-major
+/// at leading dimension rows, and is added to. One thread a row. Every
+/// pointer is a device pointer, and d overlaps none of the others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n below 1
+/// or past 64, an n_strings below 1 or whose triangle passes 2^31 - 1, a
+/// negative per, n_pivots, row_begin or rows, rows that end past the
+/// pivots, or a null pointer; nothing for no rows; otherwise the launch's
+/// status. Launch errors only.
+fb_launch_status fb_ci_gather_d_pivots(wwr_stream stream, int32_t n, int32_t n_strings,
+                                       const uint64_t *links, int32_t per, int32_t n_pivots,
+                                       const uint64_t *pivots, int32_t row_begin, int32_t rows,
+                                       const double *c, double *d);
+
+/// sigma = H c of a singlet c at its pivots, from G there, on stream, in
+/// doubles: fb_ci_sigma_from_g's sum at each pivot's determinant, written at
+/// the pivot's element of sigma and nowhere else (fb_ci_put_back gives the
+/// rest). g is n_pivots x (n_pairs + 1), column-major at leading dimension
+/// n_pivots, its columns fb_ci_sigma_from_g's and its rows
+/// fb_ci_gather_d_pivots's, each times its pivot's parity; G at a link's
+/// determinant is the sum over its pattern's entries of the coefficient
+/// times G at the pivot, times the determinant's parity. That holds for a
+/// singlet c alone: for any other vector sigma is wrong. c, links and per
+/// are as fb_ci_gather_d_pivots's, sigma has c's layout and length, and the
+/// tables are singlets.h's, an index outside its table skipped. One thread a
+/// pivot. Every pointer is a device pointer, and sigma overlaps none of the
+/// others.
+///
+/// Returns FB_LAUNCH_INVALID_ARGUMENT, enqueueing nothing, for an n, an
+/// n_strings or a per as fb_ci_gather_d_pivots refuses, an n_rows other than
+/// the triangle's, a negative count, or a null pointer; nothing for no
+/// pivots; otherwise the launch's status. Launch errors only.
+fb_launch_status fb_ci_sigma_from_g_pivots(wwr_stream stream, int32_t n, int32_t n_strings,
+                                           const uint64_t *links, int32_t per, int32_t n_rows,
+                                           const uint64_t *rows, int32_t n_pivots,
+                                           const uint64_t *pivots, int32_t n_patterns,
+                                           const uint64_t *patterns, int32_t n_entries,
+                                           const uint64_t *entries, double e_core, const double *c,
+                                           const double *g, double *sigma);
 
 /// diag(H) of the n_alpha n_beta determinants, on stream, in doubles, by
 /// Slater-Condon's rule over each determinant's occupied spin orbitals,

@@ -116,13 +116,17 @@ use fb_core::primitives::{lower_index, triangle_len};
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{DeviceScratch, Layout as Scratch, Lease, Span, rows_under, widest_in};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, OP_N, OP_T, Pending, Stream, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, OP_N, OP_T, PartMut, Pending, Stream,
+    part, part_mut, split_at_mut,
 };
 
 use crate::launch::sigma as launch;
 pub use crate::launch::sigma::{pack, unpack};
 use crate::strings::{DeviceStringSet, MAX_CLASSES, Space, StringSet};
+
+mod singlets;
+
+pub use singlets::SingletLayout;
 
 /// The bytes of D one chunk of determinants may take: big enough that the
 /// gemm over a chunk is a wide one, small enough that G dominates the
@@ -690,49 +694,13 @@ impl Sigma<'_> {
         if scratch.len() < scratch_doubles(n, extended) {
             return self.blocked(gpu, sets, x, y, scratch, shift);
         }
-        let chunk = chunk(n, extended);
-        let contraction = part(&self.table, 0, p * (p + 1));
         let (mut g, mut d) = split_at_mut(scratch, extended * (p + 1));
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "SigmaSpans::over refuses the rows of two sets past an i32, Space::new a dimension, and apply's contract holds the symmetric layout's triangle under them; p is 2080 at most"
-        )]
-        let (pi, ldg) = (p as i32, extended as i32);
         for j in 0..x.len() / rows {
             let xj = part(x, j * rows, rows);
             let mut yj = part_mut(y, j * rows, rows);
-            for begin in (0..extended).step_by(chunk) {
-                let count = chunk.min(extended - begin);
-                let mut dc = part_mut(&mut d, 0, count * p);
-                gpu.stream().zero(&mut dc)?;
-                let filled = launch::Rows { begin, count };
-                launch::gather_d(gpu, of, self.over(1, 0), filled, false, &xj, &mut dc)?;
-                // G's rows [begin, begin + count) of every column, at
-                // leading dimension `extended`.
-                let mut gc = part_mut(&mut g, begin, extended * p + count);
-                #[expect(
-                    clippy::cast_possible_truncation,
-                    clippy::cast_possible_wrap,
-                    reason = "gather_d's contract on the rows' end"
-                )]
-                let ci = count as i32;
-                gpu.gemm(
-                    OP_N,
-                    OP_N,
-                    ci,
-                    pi + 1,
-                    pi,
-                    1.0,
-                    &dc,
-                    ci,
-                    &contraction,
-                    pi,
-                    0.0,
-                    &mut gc,
-                    ldg,
-                )?;
-            }
+            self.contract(gpu, extended, &mut g, &mut d, |filled, dc| {
+                launch::gather_d(gpu, of, self.over(1, 0), filled, false, &xj, dc)
+            })?;
             let e_core = self.e_core - shift(j);
             launch::sigma_from_g(gpu, of, self.over(0, 1), e_core, &xj, &g, &mut yj)?;
         }
@@ -776,13 +744,6 @@ impl Sigma<'_> {
                 )));
             }
         }
-        let contraction = part(&self.table, 0, p * (p + 1));
-        #[expect(
-            clippy::cast_possible_truncation,
-            clippy::cast_possible_wrap,
-            reason = "a StringSet spans 64 orbitals at most, so p is 2080 at most"
-        )]
-        let pi = p as i32;
         for j in 0..x.len() / rows {
             let xj = part(x, j * rows, rows);
             let mut yj = part_mut(y, j * rows, rows);
@@ -796,43 +757,60 @@ impl Sigma<'_> {
                         first,
                         count: strings,
                     };
-                    let chunk = chunk(n, block);
                     let (mut g, mut d) = split_at_mut(scratch, block * (p + 1));
-                    for begin in (0..block).step_by(chunk) {
-                        let count = chunk.min(block - begin);
-                        let mut dc = part_mut(&mut d, 0, count * p);
-                        gpu.stream().zero(&mut dc)?;
-                        let filled = launch::Rows { begin, count };
-                        launch::gather_d_strings(gpu, of, string_block, filled, &xj, &mut dc)?;
-                        // The block's G rows [begin, begin + count) of every
-                        // column, at leading dimension `block`.
-                        let mut gc = part_mut(&mut g, begin, block * p + count);
-                        #[expect(
-                            clippy::cast_possible_truncation,
-                            clippy::cast_possible_wrap,
-                            reason = "a block is at most the two sets' determinants, which SigmaSpans::over refuses past an i32, and its rows are within it"
-                        )]
-                        let (ci, ldg) = (count as i32, block as i32);
-                        gpu.gemm(
-                            OP_N,
-                            OP_N,
-                            ci,
-                            pi + 1,
-                            pi,
-                            1.0,
-                            &dc,
-                            ci,
-                            &contraction,
-                            pi,
-                            0.0,
-                            &mut gc,
-                            ldg,
-                        )?;
-                    }
+                    self.contract(gpu, block, &mut g, &mut d, |filled, dc| {
+                        launch::gather_d_strings(gpu, of, string_block, filled, &xj, dc)
+                    })?;
                     let e_core = self.e_core - shift(j);
                     launch::sigma_from_g_strings(gpu, of, string_block, e_core, &xj, &g, &mut yj)?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// `G = D [½ (tu|vw) | k]` over `rows` rows into `g`, `rows × (P + 1)`,
+    /// a [`chunk`] of D in `d` at a time, zeroed and filled by `gather`.
+    fn contract(
+        &self,
+        gpu: &GpuResources,
+        rows: usize,
+        g: &mut impl DeviceSliceMut<f64>,
+        d: &mut impl DeviceSliceMut<f64>,
+        gather: impl Fn(launch::Rows, &mut PartMut<'_, f64>) -> Status,
+    ) -> Status {
+        let p = triangle_len(self.n);
+        let contraction = part(&self.table, 0, p * (p + 1));
+        let chunk = chunk(self.n, rows);
+        for begin in (0..rows).step_by(chunk) {
+            let count = chunk.min(rows - begin);
+            let mut dc = part_mut(d, 0, count * p);
+            gpu.stream().zero(&mut dc)?;
+            gather(launch::Rows { begin, count }, &mut dc)?;
+            // G's rows [begin, begin + count) of every column, at leading
+            // dimension `rows`.
+            let mut gc = part_mut(g, begin, rows * p + count);
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_possible_wrap,
+                reason = "SigmaSpans::over refuses the rows of two sets past an i32 and Space::new a dimension, a block's and the pivots are within the sets', and p is 2080 at most, a StringSet spanning 64 orbitals"
+            )]
+            let (ci, pi, ldg) = (count as i32, p as i32, rows as i32);
+            gpu.gemm(
+                OP_N,
+                OP_N,
+                ci,
+                pi + 1,
+                pi,
+                1.0,
+                &dc,
+                ci,
+                &contraction,
+                pi,
+                0.0,
+                &mut gc,
+                ldg,
+            )?;
         }
         Ok(())
     }

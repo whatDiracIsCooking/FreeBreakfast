@@ -25,6 +25,8 @@
 //!   one, whose pivots carry the other spins too.
 //! - [`Singlets::average`] makes a diagonal equal over each configuration,
 //!   its mean there, so that scaling by it keeps a singlet one.
+//! - [`Sigma::apply_singlets`](crate::sigma::Sigma::apply_singlets) is σ
+//!   of a singlet with its gemm over the pivots alone.
 //!
 //! The scale √2 of an element off the diagonal is the same over a
 //! configuration (the diagonal's have no open orbital), so neither sees it.
@@ -142,6 +144,11 @@ impl Singlets {
     #[must_use]
     pub fn dim(&self) -> usize {
         self.counts[1]
+    }
+
+    /// The packed determinants, a symmetric-layout vector's elements.
+    pub(crate) fn rows(&self) -> usize {
+        self.counts[0]
     }
 
     /// The spatial configurations.
@@ -412,14 +419,19 @@ impl DeviceSinglets<'_> {
     /// # Errors
     /// The launch's failure.
     #[debug_requires(eq!(x.len() % self.of.counts[0], 0), "x is a block of whole vectors")]
-    #[requires(self.staging.is_none(), "upload before")]
+    #[requires(self.uploaded(), "upload before")]
     pub fn put_back(&self, gpu: &GpuResources, x: &mut impl DeviceSliceMut<f64>) -> Status {
         let vectors = x.len() / self.of.counts[0];
         launch::put_back(gpu, self.tables(), vectors, x)
     }
 
+    /// Whether [`DeviceSinglets::upload`] has enqueued the tables.
+    pub(crate) fn uploaded(&self) -> bool {
+        self.staging.is_none()
+    }
+
     /// The tables a launch reads.
-    fn tables(&self) -> launch::Tables<'_> {
+    pub(crate) fn tables(&self) -> launch::Tables<'_> {
         let [rows, pivots, patterns, entries] = self.of.counts;
         let of = |at, len| -> Part<'_, u64> { part(&self.words, at, len) };
         launch::Tables {
