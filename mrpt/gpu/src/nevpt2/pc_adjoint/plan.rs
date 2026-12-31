@@ -45,7 +45,7 @@ pub(crate) fn swapped(spec: &str, k: usize) -> Result<String> {
 
 /// The scratch of the einsum `spec` over operands of extents `a` and `b`
 /// into `out`, and of each operand's bar.
-pub(super) fn contraction_scratch(
+pub(crate) fn contraction_scratch(
     spec: &str,
     a: &[usize],
     b: &[usize],

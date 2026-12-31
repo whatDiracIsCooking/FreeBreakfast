@@ -16,7 +16,7 @@ use crate::nevpt2::{pc, sc};
 /// The metric's intermediates of a class, each after those it reads: the
 /// last is S itself, or (Srs's) S's regrouping source; Srsi's S is dm1,
 /// Sr's dm3 and Sir's dm1 and dm2, regrouped.
-pub(super) fn metric(class: Class) -> &'static [Intermediate] {
+pub(in crate::caspt2) fn metric(class: Class) -> &'static [Intermediate] {
     match class {
         Class::Sijr => &[Intermediate::Hdm1],
         Class::Srs => &[Intermediate::Rm2],
@@ -59,7 +59,7 @@ pub(in crate::caspt2) fn labels(class: Class) -> &'static [f64] {
 /// where the class strikes none. Each label changes RAS1's holes by its
 /// sign, −1 created into and +1 annihilated from, and a function that
 /// leaves fewer is struck.
-pub(super) fn struck(class: Class, inputs: &Inputs<'_>) -> Option<Vec<bool>> {
+pub(in crate::caspt2) fn struck(class: Class, inputs: &Inputs<'_>) -> Option<Vec<bool>> {
     let spec = inputs.ras.filter(|s| s.min_holes() > 0)?;
     if inputs.refilling == Refilling::Keep {
         return None;
@@ -87,7 +87,7 @@ pub(super) fn kept(struck: Option<&[bool]>, d: usize) -> Vec<f64> {
 }
 
 /// Whether A reads d2′, dm3f less E0^act dm2.
-pub(super) fn reads_dm3(class: Class) -> bool {
+pub(in crate::caspt2) fn reads_dm3(class: Class) -> bool {
     matches!(class, Class::Srs | Class::Sij | Class::Si | Class::Sir)
 }
 
@@ -172,7 +172,7 @@ pub(crate) fn zeros_len(c: &Counts) -> usize {
 }
 
 /// The metric's intermediates' doubles.
-pub(super) fn made_len(class: Class, n: usize) -> usize {
+pub(in crate::caspt2) fn made_len(class: Class, n: usize) -> usize {
     metric(class).iter().map(|m| m.len(n)).sum()
 }
 
@@ -229,7 +229,7 @@ pub(super) struct Plan {
 
 /// Whether `class` has no perturber over `c`, or (Sijrs) none but its
 /// own.
-pub(super) fn empty(class: Class, c: &Counts) -> bool {
+pub(in crate::caspt2) fn empty(class: Class, c: &Counts) -> bool {
     let (d, extent) = class::sizes(class, c);
     class != Class::Sijrs && (d == 0 || class::tuples(class, c, extent) == 0)
 }

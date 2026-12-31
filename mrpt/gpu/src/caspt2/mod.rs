@@ -17,7 +17,7 @@
 //!   reference's spec.
 //! - **The classes** ([`classes`]): the eight, each one's metric and Fock
 //!   block and its uncoupled energy, and the paired classes' ± coordinates
-//!   beside PC's per-tuple ones.
+//!   beside PC's per-tuple ones; [`classes_adjoint`] the paired backwards.
 //! - **The couplings through f_ia** ([`sigma_ia`]): Si–Sijr, Sr–Srsi
 //!   and Sir–Sijrs, each block on one class's amplitudes into the
 //!   other's σ.
@@ -108,6 +108,7 @@ use crate::integrals::{Counts, MoBlocks};
 
 pub mod adjoint;
 pub mod classes;
+pub mod classes_adjoint;
 pub mod ipea;
 pub mod multistate;
 mod shift;

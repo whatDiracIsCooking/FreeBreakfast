@@ -334,7 +334,7 @@ where
 }
 
 /// `values` up into the head of `dst` through `host`.
-fn up<H>(
+pub(super) fn up<H>(
     gpu: &GpuResources,
     host: &mut Option<H>,
     dst: &mut impl DeviceSliceMut<f64>,

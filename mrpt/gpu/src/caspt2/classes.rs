@@ -127,16 +127,17 @@ mod metric;
 mod pairs;
 
 pub use self::block::class_block;
-pub(super) use self::block::delta_up;
 pub(crate) use self::block::fill_rows;
+pub(super) use self::block::{delta_up, read_front};
 pub(crate) use self::energy::{Held, Level, run};
 pub use self::energy::{class_energy, shifted_class_energy};
-pub(super) use self::layout::labels;
 pub use self::layout::{block_scratch, class_scratch};
+pub(super) use self::layout::{empty, labels, made_len, metric, reads_dm3, struck};
 pub(crate) use self::layout::{front_len, rows_len, rows_scratch, zeros_len};
 pub(super) use self::metric::Metric;
 pub(crate) use self::pairs::{OrbitalEnergies, paired_shifted, pairs_up, tuple_delta};
 pub use self::pairs::{Paired, paired};
+pub(super) use self::pairs::{exchanged, tuple_orbitals};
 #[cfg(doc)]
 use super::Inputs;
 use super::ipea;

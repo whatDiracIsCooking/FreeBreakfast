@@ -56,13 +56,13 @@ pub use effective_hamiltonian::{
 pub use energies::{class_energies_adjoint, class_energies_adjoint_scratch};
 pub use held::{Held, HeldField, HeldPool, Pooled, matrices_len, transition_matrices_len};
 pub(super) use held::{Report, Rows};
-pub(crate) use matrices::{MetricBack, metric_back};
+pub(crate) use matrices::{Basis, MetricBack, matrix_bars, metric_back};
 pub(super) use matrices::{class_matrices, class_matrices_scratch};
 pub(super) use one_class::couplings_walk;
 pub use one_class::{
     class_couplings_walk, class_couplings_walk_pooled, class_energy_adjoint, class_energy_walk,
 };
 pub use plan::adjoint_scratch;
-pub(crate) use plan::{back_scratch, swapped};
+pub(crate) use plan::{back_scratch, contraction_scratch, swapped};
 pub use uniform::{uniform_adjoint_scratch, uniform_class_adjoint, uniform_class_walk};
 pub(super) use uniform_walk::uniform_walk;

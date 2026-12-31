@@ -199,7 +199,7 @@ pub(crate) fn fill_rows(
 /// built from: dm1, dm2 and dm3 the state's, δ the identity, the
 /// correlated core's and the virtuals' canonical energies, the class's
 /// one-body rows, and every field nothing here reads the front's zeros.
-pub(super) fn read_front<'f>(
+pub(in crate::caspt2) fn read_front<'f>(
     class: Class,
     inputs: &Inputs<'f>,
     front: &'f impl DeviceSlice<f64>,
@@ -276,8 +276,8 @@ pub(super) fn make_list(
 /// What S and A are built from, on gpu0: f_tu (`n_act²`), d1′ (`n_act²`),
 /// d2′ (`n_act⁴`) and d3′ (`n_act⁶`), each empty where A reads none.
 #[derive(Clone, Copy)]
-pub(super) struct Connected<'a> {
-    f_act: Part<'a, f64>,
+pub(in crate::caspt2) struct Connected<'a> {
+    pub(in crate::caspt2) f_act: Part<'a, f64>,
     d1: Part<'a, f64>,
     d2: Part<'a, f64>,
     d3: Part<'a, f64>,

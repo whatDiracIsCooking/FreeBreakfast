@@ -129,7 +129,7 @@ pub(crate) fn apply(
 /// dm1, dm2 and dm3 of `ci`, `⟨E_pq⟩`, `⟨E_pq E_rs⟩` and
 /// `⟨E_pq E_rs E_tu⟩` row-major: `⟨c| E_pq = (E_qp |c⟩)ᵀ` against
 /// `E_rs E_tu |c⟩`.
-fn rdms(n: usize, electrons: (usize, usize), ci: &[f64]) -> [Vec<f64>; 3] {
+pub(crate) fn rdms(n: usize, electrons: (usize, usize), ci: &[f64]) -> [Vec<f64>; 3] {
     if n == 0 {
         return [vec![], vec![], vec![]];
     }
