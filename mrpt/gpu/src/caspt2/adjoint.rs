@@ -45,6 +45,7 @@
 mod average;
 mod average_reverse;
 mod dynamic;
+mod dynamic_reverse;
 mod reverse;
 mod stages;
 
@@ -54,6 +55,7 @@ pub use average::{XmsEnergy, xms_energy};
 pub use average_reverse::{AverageBars, AverageForward, AverageReversed, AverageWork, xms_adjoint};
 use contracts::debug_requires;
 pub use dynamic::{Dynamic, Frames, xdw_energy};
+pub use dynamic_reverse::{DynamicForward, DynamicState, xdw_adjoint};
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;

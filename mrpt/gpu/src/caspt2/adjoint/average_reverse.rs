@@ -134,7 +134,7 @@ impl Functional {
 
     /// [`xms_adjoint_scratch`](Self::xms_adjoint_scratch)'s, U's
     /// adjoint taking the `[device, pinned]` doubles `of_u`.
-    fn average_scratch(
+    pub(super) fn average_scratch(
         &self,
         roots: usize,
         n_det: usize,
@@ -155,41 +155,51 @@ impl Functional {
     }
 }
 
+/// The `[device, pinned]` doubles `model_fock_adjoint` takes over `roots`
+/// roots of `sigma`, as [`model_fock_adjoint_scratch`]'s.
+pub(super) fn of_u(f: &Functional, roots: usize, sigma: &Sigma<'_>) -> [usize; 2] {
+    let small = roots.max(f.space.counts.act).pow(2);
+    [
+        roots * sigma.dim(Layout::Full) + sigma.scratch_len(Layout::Full).max(small),
+        sigma.staging_len().max(small),
+    ]
+}
+
 /// One ket J̃ of E\[W\]'s couplings and its own solve, over the frame whose
 /// orbitals' arrays the call is given.
-struct Ket<'a> {
-    gpu: &'a GpuResources,
-    f: &'a Functional,
-    options: &'a Options,
+pub(super) struct Ket<'a> {
+    pub(super) gpu: &'a GpuResources,
+    pub(super) f: &'a Functional,
+    pub(super) options: &'a Options,
     /// The frame's `(h, B)`; its vectors are not read.
-    at: Point<'a>,
+    pub(super) at: Point<'a>,
     /// The frame's Fock's diagonal and f_tu.
-    canonical: &'a Canonical,
+    pub(super) canonical: &'a Canonical,
     /// The rotated states' CI vectors side by side.
-    rotated: Part<'a, f64>,
+    pub(super) rotated: Part<'a, f64>,
     /// W, `n²`.
-    weights: &'a [f64],
+    pub(super) weights: &'a [f64],
     /// J.
-    ket: usize,
-    solution: &'a Solution,
+    pub(super) ket: usize,
+    pub(super) solution: &'a Solution,
 }
 
 /// The bars a [`Ket`] adds onto: its frame's h̄, Λ and f̄, and its frame's
 /// F^I's from the couplings, raw, which the caller takes down
 /// ([`inactive_adjoint`]); and ỹ̄ of every rotated state.
-struct KetBars<'a> {
-    h: PartMut<'a, f64>,
-    lambda: PartMut<'a, f64>,
-    fock: PartMut<'a, f64>,
-    inactive: PartMut<'a, f64>,
-    rotated: PartMut<'a, f64>,
+pub(super) struct KetBars<'a> {
+    pub(super) h: PartMut<'a, f64>,
+    pub(super) lambda: PartMut<'a, f64>,
+    pub(super) fock: PartMut<'a, f64>,
+    pub(super) inactive: PartMut<'a, f64>,
+    pub(super) rotated: PartMut<'a, f64>,
 }
 
 impl Ket<'_> {
     /// The bars of `W_JJ C_JJ + Σ_{I≠J} W_IJ C_IJ`, `arrays` holding the
     /// frame's orbitals' run and lending the state's.
     #[track_caller]
-    fn adjoint<H>(
+    pub(super) fn adjoint<H>(
         &self,
         arrays: &mut impl DeviceSliceMut<f64>,
         mut bars: KetBars<'_>,
@@ -271,18 +281,18 @@ impl Ket<'_> {
 
 /// The rotation's and the reference block's way back, at the symmetric
 /// `weights` over H_ĨJ̃.
-struct Roots<'a> {
-    gpu: &'a GpuResources,
-    f: &'a Functional,
-    state: &'a AverageForward<'a>,
-    /// `n²`, W of XMS.
-    weights: &'a [f64],
+pub(super) struct Roots<'a> {
+    pub(super) gpu: &'a GpuResources,
+    pub(super) f: &'a Functional,
+    pub(super) state: &'a AverageForward<'a>,
+    /// `n²`: W, and with H̄ on its diagonal where ω is differentiated.
+    pub(super) weights: &'a [f64],
 }
 
 impl Roots<'_> {
     /// `rotated_bar`, ỹ̄, onto ȳ, and Ū's F̄ onto f^SA's f̄ and ȳ; returns V.
     #[track_caller]
-    fn adjoint<H>(
+    pub(super) fn adjoint<H>(
         &self,
         rotated_bar: &impl DeviceSlice<f64>,
         fock: &mut PartMut<'_, f64>,
@@ -401,12 +411,7 @@ where
         host,
         scratch,
     } = work;
-    let small = (n * n).max(space.counts.act.pow(2));
-    let of_u = [
-        all + sigma.scratch_len(Layout::Full).max(small),
-        sigma.staging_len().max(small),
-    ];
-    let (need, pinned) = f.average_scratch(n, all / n, 1, of_u)?;
+    let (need, pinned) = f.average_scratch(n, all / n, 1, of_u(f, n, sigma))?;
     let end = host.as_ref().map_or(0, HostSlice::len);
     if scratch.len() < need || end < pinned {
         return Err(Error::config(format!(
