@@ -64,6 +64,7 @@ mod dw_solve_ras_device;
 mod dynamic_response_device;
 mod exy_device;
 mod fock_device;
+mod followed_device;
 mod fourth_derivative_device;
 mod fourth_derivative_q_device;
 mod gradient_adjoints_device;

@@ -445,6 +445,40 @@ strings, B as A over β's.
 - **No basis is needed** past S_pq: `determinant_overlaps` takes any
   overlap of two orbital sets, `state_overlaps` forms it from the bases.
 
+### The overlaps of orbitals that follow the nuclei
+
+```text
+O_IJ = S_IJ's determinants at  C_aᵀ S_a^½ D(w)ᵀ S_b^½ C_b
+d^F_IJ = h_IJ / (E_J − E_I) + Σ W_μν ∂S_μν − Σ_k ∂w_k τ_k
+W = −¼ u (f ∘ uᵀ M u) uᵀ,   f_ab = (r_a − r_b) / (r_a + r_b),   S = u r² uᵀ
+τ_k = −½ Σ_μν (G_k)_μν (S^½ M S^½)_μν,   ∂w/∂R_A = I⁻¹ m_A (R_A − R_cm) ×
+```
+
+S_IJ falls as two geometries part whatever the states do, a core orbital
+sitting on its nucleus. `fb_mcscf::followed` compares each point's
+orbitals over its own Löwdin-orthonormal AOs instead, those taken as one
+set, with no integral between the two bases; section 6 of
+`experimental/aims/note.md` derives it.
+
+- **The turn.** w is the rotation vector (axis times angle, right-handed)
+  of the mass-weighted best fit of the bra's nuclei onto the ket's, and
+  D(w) = exp(Σ_k w_k G_k) turns every shell's real harmonics, G_k the
+  matrix of −(r × ∇)_k in them, so S(R(w) x) = D(w) S(x) D(w)ᵀ. It is an
+  argument:
+  `best_fit` gives it, and zeros keep the laboratory's axes. Where several
+  turns fit as well, as about a linear molecule's axis, it is the least.
+- **O is a function of the two shapes.** O(a, a) = 1, O(b, a) = O(a, b)ᵀ,
+  and neither point's translation or rotation changes O. Phases and cores
+  are "The overlaps of two solutions"'.
+- **The term** stands in d^CSF's place: d^F is ∂O_IJ(R₀, R)/∂R at R = R₀,
+  M = C_a (γᵀ − γ) C_aᵀ `csf_matrix`'s, I the inertia tensor. No response
+  equation and no gap enters it. Σ_A d^F_A = 0 and Σ_A R_A × d^F_A = 0;
+  the first holds of the term alone, the second only with the orbitals'
+  rotation in h_IJ / (E_J − E_I).
+- **S^½ is a point's own**, `Lowdin::orbitals`, kept by a caller that
+  compares it with several. A basis whose S has an eigenvalue not positive
+  is `Numerical`.
+
 ## Steps
 
 What these steps share with every method's derivatives, the property
@@ -543,6 +577,8 @@ a difference over its own outer loop, generated and committed.
 | h_IJ, d^CSF and d_IJ against PySCF's couplings, up to the phase s_I s_J; d_IJ = −d_JI; the transition terms against `grad_elec_active`; g^(IJ) against `gen_g_hop_active` | 1e-8 relative to the total's largest; 1e-9 relative; 1e-9; 1e-8 | the loop's first order; two solves at the scaled tolerance; no solve; the CASSCF's convergence | #3089, #3091 |
 | The coupling at unequal weights against the overlap difference | twice the reference's error estimate | PySCF refuses unequal weights | #3091 |
 | The overlaps of two solutions against every determinant's; of one solution with itself against the identity; of the two orders against each other's transpose | 1e-12 | the same sums in another order | #6760 |
+| The followed overlap of a point with itself against the identity; the two orders against each other's transpose; either point moved or turned rigidly against it still | 1e-12 | the same sums in another order | #6761 |
+| The followed term, both orders, against the central difference of O(R₀, R₀ ± h v) at seeded orbitals and vectors; its sum over the atoms; its Σ R × with the orbitals' rotation's | the difference's spread between h and 2h, three times its truncation, plus ε / h, h = 2e-4 bohr; 1e-12 of its largest, both | the orbitals carried and the CI held, the term is the whole derivative | #6761 |
 | d_IJ, both orders, against the central difference of S(R₀, R) at equal and unequal weights, every coordinate; that difference along three against PySCF's d_IJ | 1e-5 of its largest, the difference's Richardson estimate under a tenth of that | the difference's h² truncation, δ = 1e-3 bohr, 2e-4 on the skew SA-3 | #6760 |
 
 ## What the equations were checked against

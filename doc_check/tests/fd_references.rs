@@ -678,6 +678,13 @@ const EXEMPT: &[(&str, &str, &str)] = &[
          and the overlaps are what the case tests (#6760)",
     ),
     (
+        "mcscf/gpu/tests/device/followed_device.rs",
+        "the_term_is_the_followed_overlaps_difference",
+        "the followed overlap at R ± h v and R ± 2h v of seeded orbitals and vectors on \
+         water, four calls a direction in milliseconds; no CASSCF is solved, and the \
+         overlap is what the case tests (#6761)",
+    ),
+    (
         "mrpt/gpu/tests/device/nevpt2_dyall_offroot_derivatives_device.rs",
         "every_class_tangent_is_the_difference_and_its_adjoint_the_transpose",
         "make_transition's off-root chains at x ± s v on seeded active arrays over four \

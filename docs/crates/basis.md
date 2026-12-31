@@ -10,7 +10,7 @@ it is its own. The reference is each item's doc comment.
 
 | Crate or module | What |
 |---|---|
-| `fb_basis` | The Gaussian basis, the shells and their two AO layouts; its own crate because the integrals and the atomic SCF need it without `fb-io`'s compiled-in sets |
+| `fb_basis` | The Gaussian basis, the shells, their two AO layouts and the rotation of their axes; its own crate because the integrals and the atomic SCF need it without `fb-io`'s compiled-in sets |
 | `fb_basis::molecule` | A geometry as host data and the nuclear repulsion with its derivatives |
 | `fb_basis::molecule::atom` | The element and one positioned atom |
 | `fb_io` | The file formats and the compiled-in data; its own crate because only the two binaries build those in, every other reader taking them as a test fixture |

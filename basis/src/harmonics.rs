@@ -77,7 +77,7 @@ pub fn solid_harmonic_block(l: i32) -> Vec<f64> {
 /// The angular Gaussian-moment inner product of two same-degree monomials;
 /// zero unless every per-axis sum is even (an odd moment of a centered
 /// Gaussian vanishes by parity).
-fn monomial_gram(p: [i32; 3], q: [i32; 3]) -> f64 {
+pub(crate) fn monomial_gram(p: [i32; 3], q: [i32; 3]) -> f64 {
     let (sx, sy, sz) = (p[0] + q[0], p[1] + q[1], p[2] + q[2]);
     if sx % 2 != 0 || sy % 2 != 0 || sz % 2 != 0 {
         return 0.0;
