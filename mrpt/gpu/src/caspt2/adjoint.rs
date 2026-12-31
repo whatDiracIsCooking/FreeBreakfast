@@ -44,6 +44,7 @@
 
 mod average;
 mod dynamic;
+mod reverse;
 mod stages;
 
 use std::ops::DerefMut;
@@ -56,6 +57,7 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
 use fb_core::{eq, le};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part};
+pub use reverse::{EnergyBars, Forward, Reversed, Seed, energy_adjoint};
 use stages::{Stages, inputs_of, orbital_lens, state_lens};
 
 use super::state::stages_scratch;

@@ -81,7 +81,8 @@ The gradient adds:
   D = λ_k + Δ_t, unshifted; Σ the shift's diagonal, ε (real) or ε² / D
   (imaginary); C the couplings; M = D + Σ + C the solve's operator.
 - **ȳ_r = ∂E/∂c_r** is a root's CI bar, raw and unprojected; it is not
-  an amplitude. The roots' own are ȳ, the rotated states' ỹ̄.
+  an amplitude. It is a derivative among the unit vectors of c_r's spin
+  alone: off them a zero function gains a norm and E jumps. The roots' own are ȳ, the rotated states' ỹ̄.
 - **U_JI** with two state indices is XMS's rotation, \|Ĩ⟩ = Σ_J \|J⟩ U_JI.
 - **ζ** alone is XDW's exponent; ζ_sr is a root pair's multiplier.
 - γ^(IJ)_tu = ⟨I\|E_tu\|J⟩, bra first.
@@ -217,6 +218,12 @@ ones, C^{PR} the covariant block before U_Pᵀ. The imaginary shift's second
 pair is in the first sum, and **the last term is s̄'s own right-hand
 sides**: b^s̄ = Σ_{I≠J} W_IJ ⟨Ω^J̃\|H\|Ĩ⟩, a multistate state's.
 `nevpt2::pc_adjoint`'s `span_basis` gives V_n, σ_n.
+
+A dropped function may be zero as a wavefunction: a class's basis can
+outnumber the active determinants it reaches, as Sr's 64 do at
+CAS(4,4). It has no residual, its row of V_nᵀ Ū is zero, and Y owes it
+nothing. `Reversed::dropped` counts it all the same, so a count above
+zero is no sign that Y is owed.
 
 ### f̄, z^c and Φ
 

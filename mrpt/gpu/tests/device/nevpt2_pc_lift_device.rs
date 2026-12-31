@@ -157,7 +157,7 @@ fn upload(
 
 /// `Σ_pq x_pq E_pq c` over the strings' replacement lists, `x` row-major
 /// `n × n`, `E_pq` the sum of its two spins'.
-fn excited(sets: (&StringSet, &StringSet), n: usize, x: &[f64], c: &[f64]) -> Vec<f64> {
+pub(crate) fn excited(sets: (&StringSet, &StringSet), n: usize, x: &[f64], c: &[f64]) -> Vec<f64> {
     let (alpha, beta) = sets;
     let nb = beta.count();
     let mut out = vec![0.0; c.len()];

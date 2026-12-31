@@ -45,6 +45,7 @@
 //! Safe Rust, as the rest of the crate: every step is a BLAS call, a
 //! recipe or a class's function on the caller's stream and scratch.
 
+use std::borrow::Cow;
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
@@ -83,7 +84,7 @@ pub const CLASSES: [Class; 8] = [
 ];
 
 /// The f_ia pairs, the smaller class first.
-const IA: [(Class, Class); 3] = [
+pub(super) const IA: [(Class, Class); 3] = [
     (Class::Si, Class::Sijr),
     (Class::Sr, Class::Srsi),
     (Class::Sir, Class::Sijrs),
@@ -135,6 +136,32 @@ pub struct Solved {
     /// Its share of the coupled E_shift, `2 x·V + x·(A x)` over its own
     /// coordinates.
     pub contribution: f64,
+}
+
+impl Solved {
+    /// The modes a tuple of its per-tuple coordinates, U's columns over `n`
+    /// active orbitals; Sijrs's 1.
+    pub(super) fn modes(&self, n: usize) -> usize {
+        match &self.paired {
+            _ if self.class == Class::Sijrs => 1,
+            Some(pm) => pm.m,
+            None => (self.u.len())
+                .checked_div(basis(self.class, n))
+                .unwrap_or(0),
+        }
+    }
+
+    /// Its coordinates `own` as the couplings read them, one a tuple and
+    /// mode: a paired class's ± ones through T.
+    pub(super) fn per_tuple<'a>(&self, own: &'a [f64]) -> Cow<'a, [f64]> {
+        match &self.paired {
+            Some(pm) => {
+                let (plus, minus) = own.split_at(pm.pairs(0) * pm.lambda[0].len());
+                Cow::Owned(pm.to_tuples([plus, minus]))
+            }
+            None => Cow::Borrowed(own),
+        }
+    }
 }
 
 /// The coupled solve's result.
@@ -315,16 +342,9 @@ impl<'a> Slot<'a> {
     /// The slot of [`CLASSES`]' class `k`, `solved`, over `counts`.
     fn of(k: usize, solved: &'a Solved, counts: &Counts, places: &Places) -> Self {
         let class = solved.class;
-        let m = match &solved.paired {
-            _ if class == Class::Sijrs => 1,
-            Some(pm) => pm.m,
-            None => (solved.u.len())
-                .checked_div(basis(class, counts.act))
-                .unwrap_or(0),
-        };
         Self {
             solved,
-            m,
+            m: solved.modes(counts.act),
             tin: places.tuples[k],
             tuples: tuples(class, counts),
         }
