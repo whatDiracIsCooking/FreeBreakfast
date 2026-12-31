@@ -53,9 +53,11 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response, ResponseCounts};
 use fb_mcscf::zvector::{BlockSpans, BlockTenants, Lambda, response_tolerance_for};
 
+pub mod averaged;
 pub mod batched;
 pub mod carried;
 pub mod casscf_start;
+pub mod configurations;
 pub mod coupled;
 pub mod coupled_carried;
 pub mod extrapolated;

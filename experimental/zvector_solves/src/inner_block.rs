@@ -164,7 +164,7 @@ fn ritz(vectors: usize) -> Vec<f64> {
 
 /// The CI layout H̃'s response runs in (`Response::new`'s): the symmetric
 /// one at N_α = N_β over a CAS.
-fn layout_of(s: &Shared) -> CiLayout {
+pub(crate) fn layout_of(s: &Shared) -> CiLayout {
     match s.point.electrons.0 == s.point.electrons.1 {
         true => CiLayout::Symmetric,
         false => CiLayout::Full,
@@ -309,7 +309,7 @@ fn laid(s: &Shared) -> Result<((usize, usize), Spans, (usize, usize), Sizes)> {
 }
 
 /// H₀, its sets and layout: the inner operator's sigma.
-type H0<'s> = (
+pub(crate) type H0<'s> = (
     &'s Sigma<'s>,
     &'s DeviceStringSet<'s>,
     &'s DeviceStringSet<'s>,
@@ -318,7 +318,7 @@ type H0<'s> = (
 
 /// The `n` vectors `v` (`l` each) off the `r` roots `c`, `v − c cᵀ v`,
 /// the overlaps through `projection`.
-fn off_roots(
+pub(crate) fn off_roots(
     gpu: &GpuResources,
     (c, projection): (&DeviceScratch<'_, f64>, &mut DeviceScratch<'_, f64>),
     (l, r, n): (usize, usize, usize),
@@ -355,7 +355,7 @@ fn off_roots(
     clippy::too_many_arguments,
     reason = "H₀, the tenants, the extents and the shifts"
 )]
-fn shifted(
+pub(crate) fn shifted(
     gpu: &GpuResources,
     (sigma, alpha, beta, layout): H0<'_>,
     (c, projection, projected, scratch): (
