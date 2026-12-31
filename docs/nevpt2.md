@@ -425,6 +425,28 @@ index (Si, Sijrs, Sijr, Srsi, Sij, Sir); **Sr and Srs are unchanged**.
   a count past the reference's core, `true` resolving past it among them
   (a 1s active), `InvalidConfig` naming `[nevpt2] frozen_core`.
 
+## Natural auxiliary functions
+
+`naf_threshold = t` walks the classes over fewer auxiliary functions, for
+an energy alone:
+
+- **W_PQ = Σ_pq B^P_pq B^Q_pq**, over the pairs the classes read: active
+  and active, core and active, active and virtual, core and virtual, each
+  pair in both its orders. It is unscaled, its eigenvalues in hartree.
+- **Each block becomes VᵀB**, V the eigenvectors of W at t or above: one
+  projection for every class, made once the blocks stand, for QD once and
+  state-specific once a root. At t = 0 every function is kept and the
+  blocks only turn, so the energies are the whole set's.
+- **What stays over the whole set**: the CASSCF, every J and K, F^I and
+  h2e, the Hamiltonian the CI vectors, f3ca and f3ac are made with. Every
+  perturber integral is over the projected B, `h1e_v_sr`'s Σ_b (rb|ba)
+  among them.
+- **The threshold**: 1e-3 is the one measured, 1e-4 the cautious one
+  ([`measured/nevpt2.md`](measured/nevpt2.md), "Natural auxiliary
+  functions"). The error grows with the molecule.
+- **It has no response**, so it is refused beside every derivative, and a
+  threshold that keeps no function is the step's `InvalidConfig`.
+
 ## Open shells
 
 Every root of the reference has the molecule's spin, N_α − N_β = 2S
@@ -499,6 +521,7 @@ scratch layout ([`memory.md`](memory.md), "Step scratch"):
 | The intermediates | n_act⁶ at most two at once, and their n_act⁴ |
 | A class's walk | its slabs at its width (two for Sir and Srsi), the gemm's product and the tables; Srsi's whole (v, v, c) tables |
 | PC's solve | d × d S, K, V, X, U and T, d at most n_act³, through its class's walk |
+| With `naf_threshold` | W, n_aux², and its eigensolve's work. The count kept is not known when the plan is made, so nothing else shrinks |
 | With QD | every root's dm3, f3ca and f3ac (3 n n_act⁶), one pair's transition dm3s (2 n_act⁶), and PC's kets U_J, d × m_J a class and root |
 
 The host holds the amplitudes: one double a perturber for SC. PC holds
@@ -520,6 +543,7 @@ what is left of a cap ([`memory.md`](memory.md), "Adaptive widths").
 | `quasi_degenerate` | `false` | The QD-NEVPT2 effective Hamiltonian of the reference's roots, over a `[casscf]` of two or more roots |
 | `perturbers` | `"state_specific"` | QD's perturber space: `"state_specific"`, each root's own, or `"uniform"`, one for every root ("The uniform perturber space") |
 | `frozen_core` | `false` | As `[mp2] frozen_core` ([`mp2.md`](mp2.md), "Config"): `true` the chemical core, `false` none, a count the lowest that many core orbitals |
+| `naf_threshold` | unset | The least eigenvalue, in hartree, of the natural auxiliary functions the classes keep ("Natural auxiliary functions"); unset, the whole fitting set |
 | `tile_mib` | 256 | The tile cap in MiB of every NEVPT2 step's RDM tiles, aux batches and streamed slots ([`nevpt2_gradient.md`](nevpt2_gradient.md), "What it holds"); a card's measured value is set here |
 
 Setup refuses, before anything is allocated: `[eri] mode =
@@ -528,7 +552,9 @@ and before any SCF runs; both `[casscf]` and `[casci]`, or neither; an
 unknown `contraction`; `quasi_degenerate` beside `[casci]`, naming both
 keys, or over fewer than two roots; `perturbers = "uniform"` with
 `contraction = "sc"` or without `quasi_degenerate`, naming both keys; an unknown `perturbers`; a `frozen_core` past the
-reference's core; a `tile_mib` of zero; and an unknown key.
+reference's core; a `naf_threshold` that is negative or not finite, or
+beside `[gradient]`, `[hessian]`, `[cubic]`, `[nac]` or `load = true`,
+naming both; a `tile_mib` of zero; and an unknown key.
 
 ## What a run writes
 
@@ -543,7 +569,8 @@ classes on the shared orbitals, and `quasi_degenerate` beside them holds
 and `vectors` (its eigenvectors, one list over the roots each, signed so
 its largest-magnitude component is positive). With `perturbers =
 "uniform"` the record says so, `"perturbers": "uniform"`, and a load
-refuses a record of the other space.
+refuses a record of the other space. With `naf_threshold` the record holds
+it, and every load refuses that record.
 
 **The step** is `fb_steps::Nevpt2Step`, the run's method over a
 `[casscf]`: it reads the manager, H and the CASSCF's canonical C and CI
@@ -575,7 +602,8 @@ Each stage is one of the step's own scopes, named in the first column of
 `root` at the top, and with QD `couplings`; under a root its stages,
 each a `Scope::end` over gpu0's stream, `rdms` (`rdm12`, then dm2 and
 `rdm3`), `fock` (F, the canonicalization and the one-electron blocks),
-`mo blocks` (the MO blocks, h2e and the `h1e_v_sr` contraction) and,
+`mo blocks` (the MO blocks, h2e and the `h1e_v_sr` contraction, and with
+`naf_threshold` the projection's `naf`) and,
 state-specific, `classes`; under `couplings` the `diagonal` and the
 `pairs`, a pair's `transition rdms` and `transition walks`; and PC's
 `solve` of each class under the walk that calls it. With `perturbers =

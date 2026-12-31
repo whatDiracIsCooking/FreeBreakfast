@@ -18,7 +18,9 @@
 //!    C_r = C R and the orbital energies, the active orbitals untouched;
 //! 4. Rᵀ F^I R, sliced into h1e and the `h1e_v_*` blocks, Σ_b (rb|ba)
 //!    subtracted from `h1e_v_sr` by one contraction over B_va and B_aa;
-//! 5. the MO blocks over C_r ([`mo_blocks`]) and h2e;
+//! 5. the MO blocks over C_r ([`mo_blocks`]) and h2e, then, with
+//!    [`Spans::natural`], the blocks projected (`docs/nevpt2.md`, "Natural
+//!    auxiliary functions");
 //! 6. dm2 = Γ + δ_qr γ_ps, and dm3, f3ca and f3ac by `rdm3` over (tu|vw),
 //!    which the canonicalization leaves as it was, folded over the
 //!    spin-swap triangle where the reference declares its roots' parity
@@ -72,6 +74,7 @@ use crate::intermediates::reversed_f3_scratch;
 mod body;
 mod coupled;
 mod couplings;
+mod naf;
 mod root;
 mod run;
 
@@ -175,6 +178,8 @@ pub struct Spans {
     /// QD's tenants ([`Spans::quasi_degenerate`]), `None` for the
     /// state-specific result.
     qd: Option<QdSpans>,
+    /// The projection's ([`Spans::natural`]), `None` for the whole set.
+    naf: Option<naf::NafSpans>,
 }
 
 /// QD-NEVPT2's tenants beside the state-specific ones (the module's
@@ -326,7 +331,37 @@ impl Spans {
             h_walk_info: pinned.span(1),
             h_delta: pinned.span(a2),
             qd: None,
+            naf: None,
         })
+    }
+
+    /// The same tenants with the classes' B projected onto its natural
+    /// auxiliary functions of `threshold` hartree or more
+    /// (`docs/nevpt2.md`, "Natural auxiliary functions").
+    ///
+    /// It adds, after what `device` and `pinned` already hold, W's
+    /// `n_aux²`, its eigenvalues, `syevd`'s work at `lwork(n_aux)` and its
+    /// flag; pinned, the eigenvalues' and the flag's host ends. The
+    /// functions kept are known only in the body, so no other tenant
+    /// shrinks.
+    ///
+    /// # Errors
+    /// `Unsupported` where `n_aux²` is past the solver's 32 bits, and
+    /// `lwork`'s.
+    #[debug_requires(
+        threshold.is_finite() && le!(0.0, threshold),
+        "the threshold is a finite number, 0 or more"
+    )]
+    pub fn natural(
+        mut self,
+        device: &mut Layout,
+        pinned: &mut Layout,
+        threshold: f64,
+        lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<Self> {
+        let q = self.shape.q;
+        self.naf = Some(naf::NafSpans::new(device, pinned, q, threshold, lwork)?);
+        Ok(self)
     }
 
     /// The same tenants for QD-NEVPT2 ([`Tenants::quasi_degenerate`]),

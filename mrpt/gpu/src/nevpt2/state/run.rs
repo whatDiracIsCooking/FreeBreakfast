@@ -119,9 +119,10 @@ impl Tenants<'_> {
         results: &mut Results<'_>,
         qd: Option<Qd<'_, '_>>,
     ) -> Status {
-        let (scratch, me) = (self.scratch, self.spans);
+        let (scratch, mut me) = (self.scratch, self.spans);
+        let mut naf = me.naf.take().map(|spans| spans.carve(scratch));
         let (m, a, roots) = (me.shape.n, me.shape.a, me.shape.roots);
-        let ctx = Ctx {
+        let mut ctx = Ctx {
             scratch,
             shape: me.shape,
             counts: me.shape.counts(),
@@ -154,7 +155,7 @@ impl Tenants<'_> {
             fock_rdms(&ctx, held, &mut body, average, r)?;
             if shared {
                 canonical_fock(&ctx, held, &mut body, ai, mm)?;
-                mo_blocks_and_h2e(&ctx, held, &mut body)?;
+                ctx.counts = mo_blocks_and_h2e(&ctx, held, &mut body, naf.as_mut())?;
             }
             let at = Root {
                 r,

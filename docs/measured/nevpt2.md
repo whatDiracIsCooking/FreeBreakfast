@@ -376,3 +376,45 @@ The walk's 13 s is unconfirmed: the change does not touch it, its
 blocked time is the same 9.2 s, so the extra time is on the host, and
 the box's load average was about 13 during this run against about 5
 during the first.
+
+## Natural auxiliary functions
+
+`[nevpt2] naf_threshold` (#7733), 2026-12-31, on an RTX 3080 (10 GiB,
+CUDA 13.0, driver 580.126.20), the card's lock held, the release binary
+at 281f7f22d with the change, `sync_stages = true`, six host threads:
+PC-QD-NEVPT2 with state-specific perturbers, all-electron, cc-pVDZ /
+cc-pVDZ-JKFIT, over one loaded SA2-CASSCF(10,10) a system, one run
+without the key and one at 1e-3. The L-RSB geometry's runs are at
+`device_cap_mib = 8000`.
+
+| | Decapentaene, whole | 1e-3 | L-RSB geometry, whole | 1e-3 |
+|---|---|---|---|---|
+| Functions | 976 | 519 | 2578 | 1336 |
+| ΔE of the two states, mhartree | | −0.0013, −0.0036 | | −0.0650, −0.0646 |
+| Δgap, meV | | −0.062 | | +0.011 |
+| The walks forward, s | 2.07 | 1.34 | 66.5 | 38.8 |
+| of which block fetches: calls, s | 4, 0.03 | 4, 0.01 | 550, 50.5 | 402, 26.9 |
+| The projection, s | | 0.09 | | 2.04 |
+| of which W, its eigensolve, the products, s | | 0.03, 0.04, 0.03 | | 0.96, 0.29, 0.79 |
+| **Walks and projection, of the whole set's walks** | | **0.69** | | **0.61** |
+| The step's `run`, s | 2.99 | 2.35 | 71.4 | 45.5 |
+| The run, s | 6.0 | 4.7 | 96.5 | 67.3 |
+| Declared on gpu0, GiB | 2.02 | 2.05 | 6.35 | 6.60 |
+| The box's load average at the run's end | 46 | 38 | 17 | 3.5 |
+
+The walks forward are the `couplings` scope less its `transition rdms`.
+**The two L-RSB runs did not share the box alike**: other work ran
+beside the first and little beside the second, and the fetches gather on
+the host, so part of the 0.61 may be the load's. The functions, the
+fetches and the errors do not depend on it. The same pair on a gfx1200
+(HIP) gave 0.65, the same functions and the same errors to four digits;
+its other thresholds and systems are `experimental/step_naf/energy.md`'s:
+
+| Threshold, over JKFIT | Functions kept, L-RSB geometry | Largest ΔE over three systems, mhartree | Largest Δgap, meV |
+|---|---|---|---|
+| 1e-4 | 1719 | 0.0008 | 0.003 |
+| 1e-3 | 1336 | 0.065 | 0.062 |
+| 1e-2 | 910 | 2.4 | 3.1 |
+
+At 1e-3 the L-RSB geometry leaves a third of a 0.1 mhartree bar where the
+two smaller systems leave over nine tenths, and nothing larger was run.
