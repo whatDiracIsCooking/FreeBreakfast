@@ -1,0 +1,40 @@
+diff --git a/mcscf/gpu/src/solve/tenants/run.rs b/mcscf/gpu/src/solve/tenants/run.rs
+index ef6f4b803..34b2b778f 100644
+--- a/mcscf/gpu/src/solve/tenants/run.rs
++++ b/mcscf/gpu/src/solve/tenants/run.rs
+@@ -246,7 +246,12 @@ impl<'t> Tenants<'t> {
+                 && moved < WEIGHTS_TOL
+         };
+         let mut moved = run.over.weights_change(&point.roots.energies);
+-        let mut done = converged(&point, change, moved);
++        // #7708: FB_CASSCF_CAP ends the loop at that macro iteration, converged
++        // or not, its CI solved to the floor below.
++        let cap = std::env::var("FB_CASSCF_CAP").map_or(usize::MAX, |k| {
++            k.parse().expect("FB_CASSCF_CAP counts macro iterations")
++        });
++        let mut done = converged(&point, change, moved) || cycle >= cap;
+         // The final CI: converged on a looser CI than the floor, the CI
+         // again at these orbitals to the floor, warm from these roots.
+         if done && tolerance > ci_floor {
+@@ -255,7 +260,7 @@ impl<'t> Tenants<'t> {
+             ci_iterations += point.roots.iterations;
+             change = accepted.map_or(0.0, |e| point.energy - e);
+             moved = run.over.weights_change(&point.roots.energies);
+-            done = converged(&point, change, moved);
++            done = converged(&point, change, moved) || cycle >= cap;
+             log::debug!(
+                 "mcscf: macro {cycle}: the final CI from {tolerance:.1e} to {ci_floor:.1e}: \
+                  E {:.12} |g| {:.3e}",
+@@ -263,6 +268,12 @@ impl<'t> Tenants<'t> {
+                 point.norm
+             );
+         }
++        if done && !converged(&point, change, moved) {
++            log::warn!(
++                "mcscf: STOPPED UNCONVERGED at macro {cycle} by FB_CASSCF_CAP: |g| = {:.3e}",
++                point.norm
++            );
++        }
+         Ok(Trial {
+             point,
+             change,
