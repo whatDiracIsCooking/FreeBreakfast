@@ -2,7 +2,7 @@
 //! sets.
 //!
 //! It is the adjoint of [`super::sigma_ta`]'s [`sigma_ta`] onto the Fock and
-//! the RDMs ([`sigma_adjoint`] over [`sigma_adjoint_scratch`]'s doubles),
+//! the RDMs ([`sigma_ta_adjoint`] over [`sigma_ta_adjoint_scratch`]'s doubles),
 //! over its dm3 pairs, Si–Sir and Sr–Srs; every other pair is refused.
 //!
 //! # The form
@@ -174,7 +174,7 @@ fn lens(pair: TaPair, space: &Space) -> Result<Lens> {
     })
 }
 
-/// Returns the doubles of scratch [`sigma_adjoint`] takes for the pair of
+/// Returns the doubles of scratch [`sigma_ta_adjoint`] takes for the pair of
 /// `first` and `second`, either first, over `space`, at every mode kept.
 ///
 /// They are δ, the lower class's metric S with its intermediates and its
@@ -184,22 +184,22 @@ fn lens(pair: TaPair, space: &Space) -> Result<Lens> {
 ///
 /// ```
 /// use fb_mrpt::caspt2::Space;
-/// use fb_mrpt::caspt2::sigma_ta_adjoint::sigma_adjoint_scratch;
+/// use fb_mrpt::caspt2::sigma_ta_adjoint::sigma_ta_adjoint_scratch;
 /// use fb_mrpt::class::Class;
 /// use fb_mrpt::integrals::Counts;
 ///
 /// let space = Space { counts: Counts { aux: 10, core: 2, act: 3, virt: 4 }, frozen: 0 };
 /// for pair in [(Class::Si, Class::Sir), (Class::Srs, Class::Sr)] {
 ///     // S and its bar are n_act⁶ each.
-///     assert!(sigma_adjoint_scratch(pair.0, pair.1, &space).unwrap() > 2 * 3_usize.pow(6));
+///     assert!(sigma_ta_adjoint_scratch(pair.0, pair.1, &space).unwrap() > 2 * 3_usize.pow(6));
 /// }
-/// assert!(sigma_adjoint_scratch(Class::Sij, Class::Sijr, &space).is_err());
+/// assert!(sigma_ta_adjoint_scratch(Class::Sij, Class::Sijr, &space).is_err());
 /// ```
 ///
 /// # Errors
 /// `InvalidConfig` naming the classes for a pair this module does not
 /// take, or for a contraction past the BLAS's 32-bit dispatch.
-pub fn sigma_adjoint_scratch(first: Class, second: Class, space: &Space) -> Result<usize> {
+pub fn sigma_ta_adjoint_scratch(first: Class, second: Class, space: &Space) -> Result<usize> {
     let (pair, _) = taken(first, second)?;
     let lens = lens(pair, space)?;
     Ok(space.counts.act.pow(2) + lens.made + 2 * lens.metric + lens.rest)
@@ -210,13 +210,13 @@ pub fn sigma_adjoint_scratch(first: Class, second: Class, space: &Space) -> Resu
 ///
 /// `sides` are the pair's two classes, either first. δ goes up through
 /// `host`, at least `n_act²` doubles; `scratch` holds
-/// [`sigma_adjoint_scratch`]'s doubles.
+/// [`sigma_ta_adjoint_scratch`]'s doubles.
 ///
 /// ```no_run
 /// # use fb_core_gpu::budget::PinnedBuf;
 /// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
 /// # use fb_mrpt::caspt2::Inputs;
-/// # use fb_mrpt::caspt2::sigma_ta_adjoint::{Bars, Side, sigma_adjoint};
+/// # use fb_mrpt::caspt2::sigma_ta_adjoint::{Bars, Side, sigma_ta_adjoint};
 /// # use fb_mrpt::class::Class;
 /// # fn go(gpu: &GpuResources, inputs: &Inputs<'_>, u: [Part<'_, f64>; 2], kept: [usize; 2],
 /// #       lambda: [Part<'_, f64>; 2], y: [Part<'_, f64>; 2], bars: &mut Bars<'_>,
@@ -224,13 +224,13 @@ pub fn sigma_adjoint_scratch(first: Class, second: Class, space: &Space) -> Resu
 /// // λ · C y over Si and Sir, both ways: λ the one set, y the other.
 /// let side = |k: usize, class| Side { class, u: u[k], kept: kept[k], left: lambda[k], right: y[k] };
 /// let sides = [&side(0, Class::Si), &side(1, Class::Sir)];
-/// sigma_adjoint(gpu, inputs, sides, bars, host, &mut work).unwrap();
+/// sigma_ta_adjoint(gpu, inputs, sides, bars, host, &mut work).unwrap();
 /// # }
 /// ```
 ///
 /// # Errors
 /// `InvalidConfig` naming the classes for a pair this module does not
-/// take, or for `scratch` under [`sigma_adjoint_scratch`]'s; `Unsupported`
+/// take, or for `scratch` under [`sigma_ta_adjoint_scratch`]'s; `Unsupported`
 /// for inputs whose core-refilling functions are struck; a copy's, an
 /// einsum's or a contraction's failure.
 ///
@@ -261,7 +261,7 @@ pub fn sigma_adjoint_scratch(first: Class, second: Class, space: &Space) -> Resu
     "each bar is its input's length"
 )]
 #[track_caller]
-pub fn sigma_adjoint<H>(
+pub fn sigma_ta_adjoint<H>(
     gpu: &GpuResources,
     inputs: &Inputs<'_>,
     sides: [&Side<'_>; 2],
@@ -280,7 +280,7 @@ where
         (first, second)
     };
     let c = inputs.space.counts;
-    let need = sigma_adjoint_scratch(lower.class, upper.class, &inputs.space)?;
+    let need = sigma_ta_adjoint_scratch(lower.class, upper.class, &inputs.space)?;
     if scratch.len() < need {
         return Err(Error::config(format!(
             "caspt2 sigma_ta_adjoint {pair:?}: its scratch is {} doubles, under the {need} it takes",
