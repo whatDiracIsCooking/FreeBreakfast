@@ -1,9 +1,10 @@
 //! `nevpt2_response`'s files (`docs/step_files.md`, "Files"), of its
 //! `Output` ([`Nevpt2ResponseOutput`]): `nevpt2_response.json`, the
 //! diagnostics and the class energies, which a load reads, and of a QD
-//! state its `quasi_degenerate` record (the state, H_eff's eigenvalues, the
-//! mix ρ, with dynamic weights ρ + q + u, ζ's pair matrix, Θ, the gaps
-//! and under the uniform perturber space max |τ|, [`super::qd_record`]'s)
+//! state its `quasi_degenerate` record (the state, H_eff's eigenvalues and
+//! eigenvectors R, the mix ρ, with dynamic weights ρ + q + u, ζ's pair
+//! matrix, Θ, the gaps and under the uniform perturber space max |τ|,
+//! [`super::qd_record`]'s)
 //! and `"perturbers": "uniform"`, and with dynamic weights
 //! `response_residuals`, each root's Z-vector's true residual; the
 //! multipliers Z (`nevpt2_z_orbital.npy`, over the packed pairs), z
@@ -94,7 +95,7 @@ struct Record {
 /// The fields a record of several states holds once, by their path; each
 /// other holds a list, a state each in `[gradient] roots`' order, and
 /// `quasi_degenerate` an object of such lists.
-const ONCE: [&str; 9] = [
+const ONCE: [&str; 10] = [
     "states",
     "rho",
     "contraction",
@@ -104,6 +105,7 @@ const ONCE: [&str; 9] = [
     "coupling",
     "dynamic",
     "quasi_degenerate.eigenvalues",
+    "quasi_degenerate.eigenvectors",
 ];
 
 /// The record of state `k` of `out`'s, without `states`.

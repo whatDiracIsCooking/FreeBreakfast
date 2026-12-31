@@ -159,6 +159,7 @@ pub(super) fn solve<'a: 'r, 'r, 'l>(
         energies,
         zeta: &zeta,
         eigenvalues,
+        eigenvectors,
         heff_gap,
         elements,
     };
@@ -227,6 +228,9 @@ pub(crate) struct Qd {
     pub(super) states: Vec<usize>,
     /// H_eff's eigenvalues, ascending, hartree.
     pub(super) eigenvalues: HeapBuf<f64>,
+    /// R, H_eff's eigenvectors over the CASSCF roots, `n²`, R_MI (root M,
+    /// QD state I) at `M + n I`, once whatever the states.
+    pub(super) eigenvectors: HeapBuf<f64>,
     /// The mix ρ = diag W, the derivative pass's; it, ζ's pair matrix, Θ
     /// and the report one a state, side by side.
     pub(super) mix: HeapBuf<f64>,

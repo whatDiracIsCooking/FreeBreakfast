@@ -13,10 +13,10 @@ use crate::steps::gradient::sum::Gradient;
 use crate::steps::hessian::sum::Hessian;
 
 /// `[casscf] nroots`, and past one root the QD states' part of the
-/// `Output` on the heap ([`states`]): H_eff's eigenvalues, and a state
-/// each the mix and Θ a root or pair each and ζ's pair matrix `nroots²`,
-/// the last three empty of a coupling alone (h_PQ's are its own,
-/// [`super::super::solves_state`]).
+/// `Output` on the heap ([`states`]): H_eff's eigenvalues and
+/// eigenvectors, and a state each the mix and Θ a root or pair each and
+/// ζ's pair matrix `nroots²`, the last three empty of a coupling alone
+/// (h_PQ's are its own, [`super::super::solves_state`]).
 pub(in crate::steps::nevpt2::response) fn budget(
     shared: &Shared,
     budget: &Budget<'_>,
@@ -27,6 +27,7 @@ pub(in crate::steps::nevpt2::response) fn budget(
     let solved = usize::from(super::super::nac::solves_state(&shared.config)) * states.len();
     let qd = (r > 1).then(|| Qd {
         eigenvalues: budget.heap(r),
+        eigenvectors: budget.heap(r * r),
         mix: budget.heap(solved * r),
         pairs: budget.heap(solved * r * r),
         theta: budget.heap(solved * r * (r - 1) / 2),
