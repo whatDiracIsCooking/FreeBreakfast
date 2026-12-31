@@ -1,7 +1,7 @@
 //! What the cases over `fb_mrpt::nevpt2::cubic::qd_body::functional`'s
 //! parts share (`docs/nevpt2_cubic.md`, "A QD state", "One root,
 //! assembled"), each a device binary's or more: the plan at a QD point and
-//! a contraction ([`probe`], [`parts`], [`run`]: the skeleton's tenants at
+//! a contraction ([`parts`], [`run`]: the skeleton's tenants at
 //! the region's start, the CASCI's, then `functional::Spans`), every unit
 //! Cartesian's [`stacks`], N's adjoint ([`n_adjoint`]) and a cubic's
 //! contraction along three directions ([`contract`]). The checks over
@@ -848,15 +848,11 @@ pub(crate) fn contract(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
 
 /// The plan at `p`'s state `qd` over `stacks` ([`stacks`]'), z^c,C
 /// `prefix`'s: `skeleton_second`, `rotation`, `product` and
-/// `multiplier_zc`, each `n³` (the module's "The inputs").
+/// `multiplier_zc`, each `n³` (the module's "The inputs"), and the weight
+/// slot's control at dynamic weights.
 ///
 /// # Panics
 /// If the plan fails.
-pub(crate) fn probe(p: &Point, qd: &Qd, prefix: &str, stacks: &[Vec<f64>; 5]) -> [Vec<f64>; 4] {
-    parts(p, qd, prefix, stacks).0
-}
-
-/// [`probe`]'s parts, and the weight slot's control at dynamic weights.
 pub(crate) fn parts(
     p: &Point,
     qd: &Qd,
@@ -869,7 +865,7 @@ pub(crate) fn parts(
     }
 }
 
-/// The plan of `task` at `p`'s state `qd` ([`probe`]'s arguments).
+/// The plan of `task` at `p`'s state `qd` ([`parts`]' arguments).
 pub(crate) fn run(p: &Point, qd: &Qd, prefix: &str, stacks: &[Vec<f64>; 5], task: Task) -> Got {
     let n = p.coordinates();
     let tag = match qd.contraction {

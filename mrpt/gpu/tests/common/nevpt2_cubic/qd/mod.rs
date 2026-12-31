@@ -12,6 +12,7 @@ pub(crate) mod body_probe;
 pub(crate) mod card;
 pub(crate) mod couplings;
 pub(crate) mod dynamic_side;
+pub(crate) mod invariant_n;
 pub(crate) mod lx;
 pub(crate) mod multiplier;
 pub(crate) mod point;

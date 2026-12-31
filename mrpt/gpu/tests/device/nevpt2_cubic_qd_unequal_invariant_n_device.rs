@@ -1,5 +1,5 @@
-//! `fb_mrpt::nevpt2::cubic::qd_body::functional`'s N side at the
-//! unequal-weight QD point (tier 4; `docs/nevpt2_cubic.md`, "A QD
+//! The k = 3 array of `fb_mrpt::nevpt2::cubic::qd_body::functional`'s N
+//! side at the unequal-weight QD point (tier 4; `docs/nevpt2_cubic.md`, "A QD
 //! state", "One root, assembled", "The bars"), SC and PC, along
 //! `qd_unequal_total`'s rows (a, b, v) and (b, c, v), its set
 //! `qd_unequal_invariant_n` over `qd_unequal_point.json`:
@@ -16,13 +16,6 @@
 //!   every corner R₀ ± 4h (a ± b ± v) stays within [`REACH`]. The record
 //!   holds σ's table, each row's longest step, c, whether it resolved,
 //!   and h.
-//! - **Check (a)** (the slow case): `skeleton_second` + `rotation` +
-//!   `product` (`nevpt2_cubic_qd_body_functional_device`'s probe)
-//!   contracted along the row, plus the array's R, against the harness's
-//!   `e_corr` + `phi`, `qd_unequal_total.json`'s ladders of the row,
-//!   within twice their bars plus the array's. Each row prints its miss
-//!   in bars, and beside it, under PC, ε / kept of the parts' largest
-//!   through ‖a‖₁ ‖b‖₁ ‖v‖₁, which the bar does not take.
 //! - **The fast case**, on the committed arrays: R and its bar recomputed
 //!   from the ladder are the committed ones, the ratio within 4 ± 0.8
 //!   wherever a row's spread is resolved, and every bar at most
@@ -30,38 +23,30 @@
 //!   rounding there, 1.375 σ / h³, is itself past it, so that no step
 //!   within the reach reaches the target; the guard
 //!   (`nevpt2_cubic::Manifest`) fails on a changed `qd_unequal_point.json`.
-//!   The slow case holds the adjoint at R₀
-//!   within [`BARS`].
 //!
-//! Slow: `the_committed_n_adjoint_holds_and_the_guard_fails_on_a_changed_point`
-//! is its fast representative.
+//! What the array is for, the N side's rows, and the guard's adjoint at
+//! R₀ are `qd::invariant_n`'s checks, which
+//! `nevpt2_cubic_qd_body_functional_device`'s unequal-weight cases make.
 
 #![expect(
     clippy::disallowed_macros,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::collections::BTreeMap;
 use std::time::Instant;
 
 use common::fd;
-use common::nevpt2_cubic::qd::body_functional::{contract, probe, stacks};
+use common::nevpt2_cubic::qd::body_probe::tag;
+use common::nevpt2_cubic::qd::invariant_n::{SET, guarded, lines, triple};
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::skeleton::{Functionals, Grid, NOISE_POINTS};
-use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::skeleton::{Ladder, RATIO, RESOLVED, RUNGS};
 use common::nevpt2_cubic::straight::PAIRS;
-use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{self, Manifest, read_in};
-use common::nevpt2_water::Contraction;
 use serde_json::{Value, json};
 
 use crate::common;
 
-/// The set, the rows' set and the point's prefix.
-const SET: &str = "qd_unequal_invariant_n";
-const ROWS: &str = "qd_unequal_total";
-const PREFIX: &str = "qd_unequal_";
 /// The reach past which a corner is not taken, bohr: the doublet's, kept
 /// here so the two points' steps answer one rule.
 const REACH: f64 = 6.25e-3;
@@ -73,21 +58,6 @@ const ORDERS: std::ops::RangeInclusive<usize> = 5..=7;
 const PLATEAU: f64 = 2.0;
 /// The bar the array's rows are to meet.
 const TARGET: f64 = 1e-4;
-/// The guard's bars: `qd_unequal_skeleton`'s on the adjoint.
-const BARS: [(&str, f64); 2] = [("adjoint_pc", 1e-8), ("adjoint_sc", 1e-8)];
-
-fn tag(c: Contraction) -> &'static str {
-    match c {
-        Contraction::Sc => "sc",
-        Contraction::Pc => "pc",
-    }
-}
-
-fn floats(v: &Value) -> Vec<f64> {
-    (v.as_array().expect("an array").iter())
-        .map(|x| x.as_f64().expect("a number"))
-        .collect()
-}
 
 /// The point, timed.
 fn point() -> Point {
@@ -95,34 +65,6 @@ fn point() -> Point {
     let p = Point::unequal();
     println!("the QD point: {:.1} s", start.elapsed().as_secs_f64());
     p
-}
-
-/// a, b, c and v under `c`, a, b and c the rows' set's directions and v
-/// its v, each checked against `qd_unequal_total.json`'s record.
-fn lines(p: &Point, c: Contraction) -> [Vec<f64>; 4] {
-    let [a, b, x] = directions(p);
-    let v = Reference::read_case(PREFIX, c).direction;
-    let at = &Manifest::read(ROWS).doc["record"][tag(c)];
-    let committed: Vec<Vec<f64>> = (at["directions"].as_array().expect("the directions").iter())
-        .map(floats)
-        .collect();
-    let off = (committed
-        .iter()
-        .flatten()
-        .zip([&a, &b, &x].into_iter().flatten()))
-    .chain(floats(&at["v"]).iter().zip(&v))
-    .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()));
-    assert!(
-        off <= 1e-15,
-        "{c:?}: the rows' directions are off {ROWS}'s by {off:e}"
-    );
-    [a, b, x, v]
-}
-
-/// Row `r`'s triple over `lines`: `PAIRS[r]`, then v.
-fn triple(lines: &[Vec<f64>; 4], r: usize) -> [&[f64]; 3] {
-    let (i, j) = PAIRS[r];
-    [&lines[i], &lines[j], &lines[3]]
 }
 
 /// The longest step whose every corner ±4h (a ± b ± c) of `t` stays within
@@ -241,14 +183,6 @@ fn the_committed_n_adjoint_holds_and_the_guard_fails_on_a_changed_point() {
     );
 }
 
-/// The guard: each contraction's adjoint at R₀.
-fn guarded(grid: &mut Grid<'_, '_>, n: usize) -> BTreeMap<String, Vec<f64>> {
-    let at = grid.values(&vec![0.0; n]);
-    (CONTRACTIONS.iter().enumerate())
-        .map(|(k, &c)| (format!("adjoint_{}", tag(c)), vec![at[k]]))
-        .collect()
-}
-
 /// The generator: σ, each row's step and ladder, refused off the ratio,
 /// into `qd_unequal_invariant_n_adjoint_<sc|pc>.npy`, and the manifest.
 #[test]
@@ -343,98 +277,4 @@ fn writes_the_difference_references() {
     let guard = guarded(&mut grid, p.coordinates());
     Manifest::write(SET, &files, &guard, Value::Object(record));
     println!("the generator: {:.1} s", start.elapsed().as_secs_f64());
-}
-
-/// The harness's `e_corr` + `phi` along row `row` under `t`, and the sum
-/// of their bars, from `qd_unequal_total.json`'s ladders.
-fn harness(record: &Value, t: &str, row: usize) -> (f64, f64) {
-    let ladders = record[t]["rows"][row]["ladders"]
-        .as_array()
-        .expect("the row's ladders");
-    ["e_corr", "phi"].iter().fold((0.0, 0.0), |(v, e), name| {
-        let at = (ladders.iter())
-            .find(|l| l["term"] == *name)
-            .unwrap_or_else(|| panic!("{t} row {row}: no {name} ladder"));
-        let d = floats(&at["d"]);
-        let l = Ladder {
-            h: at["h"].as_f64().expect("h"),
-            d: [0, 1, 2].map(|i| vec![d[i]]),
-            sigma: at["sigma"].as_f64().expect("σ"),
-        };
-        let (r, b) = l.richardson();
-        (v + r[0], e + b[0])
-    })
-}
-
-/// Check (a) (the module's doc), SC and PC, and the guard.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_n_side_meets_the_harnesss_e_corr_and_phi_sc_and_pc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let start = Instant::now();
-    let manifest = Manifest::read(SET);
-    let p = point();
-    {
-        let f = Functionals::new(&p);
-        let mut grid = Grid::new(&f);
-        let moved = manifest.hold(&guarded(&mut grid, p.coordinates()), &BARS);
-        println!("the guard moved {moved:.2e}");
-    }
-    let rows = Manifest::read(ROWS).doc["record"].clone();
-    let tangents = stacks(&p);
-    let one = |x: &[f64]| x.iter().map(|v| v.abs()).sum::<f64>();
-    let largest = |t: &[f64]| t.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
-    let mut past = Vec::new();
-    for (qd, c) in p.qd.iter().zip(CONTRACTIONS) {
-        let t = tag(c);
-        let lines = lines(&p, c);
-        let [skeleton, rotation, product, _] = probe(&p, qd, PREFIX, &tangents);
-        println!("{t}: the plan, {:.1} s", start.elapsed().as_secs_f64());
-        let (_, k3) = read_in(SET, &format!("{SET}_adjoint_{t}.npy"));
-        let kept = match c {
-            Contraction::Sc => 0.0,
-            Contraction::Pc => {
-                let least = Reference::read_case(PREFIX, c)
-                    .least_kept
-                    .expect("PC's kept span");
-                let parts = [&skeleton, &rotation, &product]
-                    .iter()
-                    .map(|x| largest(x))
-                    .sum::<f64>();
-                f64::EPSILON / least * parts
-            }
-        };
-        for row in 0..PAIRS.len() {
-            let tr = triple(&lines, row);
-            let parts = [&skeleton, &rotation, &product].map(|x| contract(x, tr));
-            let (adjoint, adjoint_bar) = (k3[row], k3[PAIRS.len() + row]);
-            let mine = parts.iter().sum::<f64>() + adjoint;
-            let (want, want_bar) = harness(&rows, t, row);
-            let bar = 2.0 * want_bar + adjoint_bar;
-            let miss = mine - want;
-            let beside = kept * one(tr[0]) * one(tr[1]) * one(tr[2]);
-            println!(
-                "{t} row {row}: the N side {mine:+.10e} (skeleton_second {:+.6e}, rotation \
-                 {:+.6e}, product {:+.6e}, adjoint k3 {adjoint:+.10e} ± {adjoint_bar:.2e}) \
-                 against e_corr + phi {want:+.10e} ± {want_bar:.2e}; miss {miss:+.3e}, {:.3} \
-                 bars of {bar:.3e}; the kept span's {beside:.2e} beside",
-                parts[0],
-                parts[1],
-                parts[2],
-                miss.abs() / bar,
-            );
-            if miss.abs() > bar {
-                past.push(format!(
-                    "{t} row {row}: the N side {mine:e} against e_corr + phi {want:e}, off \
-                     {miss:e}, {:.2} bars of {bar:e}",
-                    miss.abs() / bar
-                ));
-            }
-        }
-    }
-    println!("done in {:.1} s", start.elapsed().as_secs_f64());
-    assert!(past.is_empty(), "past their bars: {past:#?}");
 }
