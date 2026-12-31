@@ -32,6 +32,9 @@
 //!   The functional reads no weight, so at dynamic weights q = 0 and the
 //!   mix is one-hot + u.
 //!
+//! The multistate functional's, over a state average, is the child `xms`'s,
+//! [`Tenants::xms_lagrangian`].
+//!
 //! The arrays, f̄ and the eigensolves' flags are this module's tenants, and
 //! with [`Shape::turned`] a frame's C, h and B; the rest
 //! [`Spans::downstream`](nevpt2::lagrangian::Spans::downstream)'s, whose
@@ -54,13 +57,17 @@ use super::adjoint::{
     turn,
 };
 use super::state::Turn;
-use super::{Options, Solution};
+use super::{Canonical, Options, Solution};
 use crate::nevpt2;
 use crate::nevpt2::adjoint::{BMo, BRead, TILE_BYTES, symmetrize as symmetrize_pairs};
 use crate::nevpt2::lagrangian::{
     Adjoints, CasPart, FockSeed, FockTerms, Inactive, PairRule, Point, Responded, Response, Solved,
     Tenants as Downstream,
 };
+
+mod xms;
+
+pub use xms::{Multistate, MultistateLagrangian, state};
 
 /// The GPU the Lagrangian runs on: the privileged one.
 const GPU0: usize = 0;
@@ -147,6 +154,23 @@ impl Spans {
             false => (0, 0),
         };
         let back = f.energy_adjoint_scratch(dim, shape.width)?;
+        let adjoint = [
+            forward.0.max(back.0).max(frame.0),
+            forward.1.max(back.1).max(frame.1),
+        ];
+        Self::laid(device, pinned, f, shape, f.arrays_len(), adjoint)
+    }
+
+    /// The tenants over `arrays` doubles of the functional's and the
+    /// device and pinned scratch `adjoint` of its two passes.
+    fn laid(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        f: &Functional,
+        shape: &Shape<'_>,
+        arrays: usize,
+        adjoint: [usize; 2],
+    ) -> Result<Self> {
         let orbitals = nevpt2::adjoint::Functional {
             counts: f.space.counts,
             frozen: f.space.frozen,
@@ -159,10 +183,7 @@ impl Spans {
             beta: shape.beta,
             dims: shape.dims,
             roots: shape.roots,
-            adjoint: (
-                forward.0.max(back.0).max(frame.0),
-                forward.1.max(back.1).max(frame.1),
-            ),
+            adjoint: adjoint.into(),
             gate: shape.gate,
         };
         let mm = f.space.n_mo().pow(2);
@@ -179,7 +200,7 @@ impl Spans {
                 &orbitals,
                 &downstream,
             )?,
-            arrays: device.span(f.arrays_len()),
+            arrays: device.span(arrays),
             fock: device.span(mm),
             frame: shape.turned.then(|| own.map(|len| device.span(len))),
             info: device.span(2),
@@ -607,12 +628,7 @@ impl<'a> Tenants<'a> {
 
         let _stage = scope!(info, "inactive multipliers");
         let inputs = built.inputs();
-        let canonical = inputs.canonical;
-        let active = std::iter::repeat_n(0.0, self.f.space.counts.act);
-        let epsilon: Vec<f64> = (canonical.e_core.iter().copied())
-            .chain(active)
-            .chain(canonical.e_virt.iter().copied())
-            .collect();
+        let epsilon = diagonal(inputs.canonical, self.f.space.counts.act);
         let terms = FockTerms {
             epsilon: &epsilon,
             seed: Some(FockSeed {
@@ -654,4 +670,12 @@ fn functionals<'p>(point: &Point<'p>, given: &Given<'p>) -> adjoint::Point<'p> {
         alpha: point.strings.0,
         beta: point.strings.1,
     }
+}
+
+/// ε over every orbital, `canonical`'s, 0 over the `act` active ones.
+fn diagonal(canonical: &Canonical, act: usize) -> Vec<f64> {
+    (canonical.e_core.iter().copied())
+        .chain(std::iter::repeat_n(0.0, act))
+        .chain(canonical.e_virt.iter().copied())
+        .collect()
 }

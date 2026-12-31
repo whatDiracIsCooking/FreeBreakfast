@@ -28,7 +28,7 @@ use fb_ci::sigma::Layout;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, blas_extent, part,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, blas_extent, part,
     part_mut, split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
@@ -38,8 +38,9 @@ use super::{Ends, Functional, Point};
 use crate::caspt2::solve::down;
 use crate::caspt2::xms::class_orders;
 use crate::caspt2::{
-    Canonical, EffectiveHamiltonian, Options, Solution, average_dm1, couplings, couplings_scratch,
-    effective_hamiltonian, model_dm1, model_dm1_len, model_fock, rotate, rotation,
+    Canonical, EffectiveHamiltonian, Options, Solution, Space, average_dm1, couplings,
+    couplings_scratch, effective_hamiltonian, model_dm1, model_dm1_len, model_fock, rotate,
+    rotation,
 };
 
 /// XMS's functional at a point, on the host, with what its adjoint reads
@@ -67,6 +68,19 @@ impl XmsEnergy {
     #[must_use]
     pub fn value(&self, w: &[f64]) -> f64 {
         w.iter().zip(&self.unsymmetrized).map(|(w, h)| w * h).sum()
+    }
+
+    /// f^SA over every orbital, `n_mo²` of the `arrays` [`xms_energy`]
+    /// wrote, with its diagonal and f_tu.
+    pub(in crate::caspt2) fn fock<'a>(
+        &'a self,
+        space: &Space,
+        arrays: &'a impl DeviceSlice<f64>,
+    ) -> (&'a Canonical, Part<'a, f64>) {
+        (
+            &self.canonical,
+            inputs_of(space, arrays, &self.canonical, 0.0).fock,
+        )
     }
 }
 

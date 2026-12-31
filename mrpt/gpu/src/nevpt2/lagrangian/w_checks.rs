@@ -51,7 +51,7 @@ pub fn state(eigenvalues: &[f64], eigenvectors: &[f64], k: usize) -> Result<(Vec
             let near = !d.is_finite() || d < STATE_GAP;
             if near && (i == k || j == k) {
                 return Err(Error::numerical(format!(
-                    "nevpt2 QD state: states {i} and {j} of H_eff are {d:.3e} hartree apart, \
+                    "states {i} and {j} of H_eff are {d:.3e} hartree apart, \
                      under {STATE_GAP:e}: the state's eigenvector has no derivative there"
                 )));
             }
@@ -63,11 +63,12 @@ pub fn state(eigenvalues: &[f64], eigenvectors: &[f64], k: usize) -> Result<(Vec
     Ok((w, gap))
 }
 
-/// W's and the weights' refusal before a QD Lagrangian (the module's "The
-/// QD Lagrangian in the W form", step 1): ω = tr W, 1 or 0.
-pub(super) fn check_w(w: &[f64], weights: &[f64]) -> Result<f64> {
+/// W's and the weights' refusal before a multistate Lagrangian (the
+/// module's "The QD Lagrangian in the W form", step 1), CASPT2's too:
+/// ω = tr W, 1 or 0.
+pub(crate) fn check_w(w: &[f64], weights: &[f64]) -> Result<f64> {
     let n = weights.len();
-    let refuse = |why: String| Err(Error::config(format!("nevpt2 QD Lagrangian: {why}")));
+    let refuse = |why: String| Err(Error::config(format!("a multistate Lagrangian: {why}")));
     if w.len() != n * n {
         return refuse(format!(
             "W holds {} elements, not the {n} × {n} of the roots",

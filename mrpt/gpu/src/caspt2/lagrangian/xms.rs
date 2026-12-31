@@ -1,0 +1,297 @@
+//! Builds the Lagrangian of XMS-CASPT2's E\[W\] over a state average at
+//! fixed weights (`docs/caspt2_gradient.md`, "The multistate functional",
+//! "XMS").
+//!
+//! [`Tenants::xms_forward`] is H_eff once, on tenants [`Spans::xms`] lays
+//! out; [`Tenants::xms_lagrangian`] then takes any number of W over its
+//! rotated states, a state's ([`state()`]) or a coupling's, each in order:
+//!
+//! 1. **E\[W\] backwards** ([`xms_adjoint`]): h̄, Λ, f̄ over f^SA and every
+//!    root's ȳ, with V = U W Uᵀ.
+//! 2. **One z^c and one Φ** ([`Downstream::inactive`]), over f^SA at the
+//!    average's roots and weights, at z = f̄ + z^c.
+//! 3. **The multipliers** ([`Downstream::respond`]) at V, ω = tr W and
+//!    [`PairRule::Whole`]: V turns with the input roots whatever W is, so
+//!    no pair divides by a CASSCF gap.
+//!
+//! The point is the CASSCF's in its canonical orbitals, f^SA's own frame.
+
+use contracts::debug_requires;
+use fb_ci::sigma::SigmaSpans;
+use fb_core::error_handling::{Error, Result};
+use fb_core::{eq, lt};
+use fb_core_gpu::budget::Layout;
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::scope;
+
+use super::super::EffectiveHamiltonian;
+use super::super::adjoint::{
+    AverageBars, AverageForward, AverageWork, Ends, Functional, Reversed, XmsEnergy, xms_adjoint,
+    xms_energy,
+};
+#[cfg(doc)]
+use super::Downstream;
+use super::{GPU0, Given, Shape, Spans, Tenants, diagonal, functionals};
+use crate::nevpt2::adjoint::{BMo, BRead};
+use crate::nevpt2::lagrangian::{
+    self as downstream, Adjoints, CasPart, FockSeed, FockTerms, Inactive, PairRule, Point,
+    Responded, Response, Solved, check_w,
+};
+
+/// Returns state `k`'s W = R_k R_kᵀ over the rotated states, `n²`, as
+/// [`Tenants::xms_lagrangian`] takes it, and H_eff's smallest gap.
+///
+/// ```
+/// use fb_mrpt::caspt2::effective_hamiltonian;
+/// use fb_mrpt::caspt2::lagrangian::state;
+///
+/// // Two uncoupled states, the upper first.
+/// let heff = effective_hamiltonian(&[-1.0, 0.0, 0.0, -1.5], &[1.0, 0.0, 0.0, 1.0], &[0.0; 4]);
+/// let (w, gap) = state(&heff, 0).unwrap();
+/// assert_eq!((w, gap), (vec![0.0, 0.0, 0.0, 1.0], 0.5));
+/// ```
+///
+/// # Errors
+/// `Numerical` naming both states for a state within 1e-8 hartree of
+/// another.
+#[debug_requires(lt!(k, heff.energies.len()), "one of the states")]
+pub fn state(heff: &EffectiveHamiltonian, k: usize) -> Result<(Vec<f64>, f64)> {
+    let n = heff.energies.len();
+    let columns: Vec<f64> = (0..n * n)
+        .map(|at| heff.vectors[at % n * n + at / n])
+        .collect();
+    downstream::state(&heff.energies, &columns, k)
+}
+
+/// The functional E\[W\] [`Tenants::xms_lagrangian`] is taken of.
+#[derive(Clone, Copy)]
+pub struct Multistate<'g> {
+    /// What the forward was given.
+    pub given: Given<'g>,
+    /// What it returned, the last on these tenants.
+    pub energy: &'g XmsEnergy,
+    /// W over the rotated states, `n²`, symmetric, of trace 1 or 0.
+    pub w: &'g [f64],
+}
+
+/// What [`Tenants::xms_lagrangian`] returns beside the sums and the
+/// multipliers it leaves.
+#[derive(Clone, Debug)]
+pub struct MultistateLagrangian {
+    /// V = U W Uᵀ over the input roots, `n²`.
+    pub v: Vec<f64>,
+    /// tr W, 1 or 0: the core's weight in the mix.
+    pub omega: f64,
+    /// Each rotated state's amplitudes' multiplier.
+    pub reversed: Vec<Reversed>,
+    /// ε over every orbital, f^SA's diagonal; the active ones 0.
+    pub epsilon: Vec<f64>,
+    /// max |z^c|, the smallest inactive gap, and Φ.
+    pub inactive: Inactive,
+    /// The mix the derivative pass takes, the Z-vector's products and
+    /// residual, the gate's blocks, and [`Responded::tau`], zero in exact
+    /// arithmetic.
+    pub responded: Responded,
+}
+
+impl Spans {
+    /// [`Spans::new`]'s, for [`Tenants::xms_forward`] and
+    /// [`Tenants::xms_lagrangian`] over `shape`'s roots.
+    ///
+    /// # Errors
+    /// [`Spans::new`]'s.
+    #[debug_requires(
+        eq!(shape.alpha.n_orbitals(), f.space.counts.act)
+            && eq!(shape.beta.n_orbitals(), f.space.counts.act),
+        "the strings are over the active orbitals"
+    )]
+    #[debug_requires(!shape.turned, "f^SA is canonical in the point's own orbitals")]
+    pub fn xms(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        f: &Functional,
+        shape: &Shape<'_>,
+        lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<Self> {
+        let dim = shape.alpha.count() * shape.beta.count();
+        // The downstream's sigma, sized alone.
+        let sigma = SigmaSpans::new(&mut Layout::new(), shape.alpha, shape.beta)?;
+        let forward = f.xms_scratch(shape.roots, dim, shape.width, lwork)?;
+        let back = f.xms_adjoint_scratch(shape.roots, dim, shape.width, &sigma)?;
+        let adjoint = [forward.0.max(back.0), forward.1.max(back.1)];
+        let arrays = f.xms_arrays_len(shape.roots, dim);
+        Self::laid(device, pinned, f, shape, arrays, adjoint)
+    }
+}
+
+impl Tenants<'_> {
+    /// H_eff of the CASSCF `point`'s roots at its weights and its
+    /// eigenpairs, each rotated state's solve stopped at `given`'s options,
+    /// without the nuclear repulsion.
+    ///
+    /// # Errors
+    /// [`xms_energy`]'s, a degenerate pair of the model Fock's among them.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took a host end
+    /// with it.
+    #[track_caller]
+    pub fn xms_forward(
+        &mut self,
+        held: &mut Held<'_>,
+        point: &Point<'_>,
+        given: &Given<'_>,
+    ) -> Result<XmsEnergy> {
+        let _stage = scope!(info, "states");
+        let lent = self.downstream.lend();
+        let ends = Ends {
+            host: lent.host,
+            host_info: &mut self.host_info,
+            scratch: lent.scratch,
+            info: &mut self.info,
+        };
+        xms_energy(
+            held.gpu(GPU0),
+            &self.f,
+            &functionals(point, given),
+            point.weights,
+            given.options,
+            &mut self.arrays,
+            ends,
+        )
+    }
+
+    /// E\[W\]'s Lagrangian at the CASSCF `point` of fixed weights, in its
+    /// canonical orbitals (the module's steps), after
+    /// [`Tenants::xms_forward`] there.
+    ///
+    /// [`Tenants::lagrangian`]'s outputs: `solved` holds every root's z, Θ
+    /// a rotating pair and ζ a pair. Any number of W follow one forward.
+    ///
+    /// # Errors
+    /// Before anything is enqueued, `InvalidConfig` for a W whose trace is
+    /// neither 1 nor 0, or that is not symmetric to 1e-12 or not finite, for
+    /// a root of no weight, and for dynamic weights. Then [`xms_adjoint`]'s,
+    /// and [`Tenants::lagrangian`]'s from z^c on.
+    ///
+    /// # Panics
+    /// If an earlier read through the tenants failed, which took a host end
+    /// with it.
+    #[debug_requires(
+        eq!(of.energy.model.len(), point.weights.len()),
+        "the forward is of the point's roots"
+    )]
+    #[debug_requires(
+        eq!(of.given.b.len(), self.f.space.counts.aux * self.f.space.n_mo().pow(2)),
+        "B is n_mo² n_aux"
+    )]
+    #[debug_requires(
+        eq!(sums.h_bar.len(), self.f.space.n_mo().pow(2))
+            && eq!(DeviceSlice::len(&*sums.lambda), of.given.b.len())
+            && eq!(sums.x.len(), self.f.space.n_mo().pow(2)),
+        "h̄ and X are n_mo², Λ B's length"
+    )]
+    #[track_caller]
+    pub fn xms_lagrangian<
+        H: DeviceSliceMut<f64>,
+        L: DeviceSliceMut<f64>,
+        X: DeviceSliceMut<f64>,
+    >(
+        &mut self,
+        held: &mut Held<'_>,
+        point: &Point<'_>,
+        of: &Multistate<'_>,
+        response: Response<'_, '_, '_, '_>,
+        sums: &mut Adjoints<'_, H, &mut L, X>,
+        solved: &mut Solved<'_>,
+    ) -> Result<MultistateLagrangian> {
+        let omega = check_w(of.w, point.weights)?;
+        if response.dynamic.is_some() {
+            return Err(Error::config(
+                "caspt2 Lagrangian: a multistate functional's at dynamic weights is not built \
+                 (#7269)",
+            ));
+        }
+        let at = functionals(point, &of.given);
+        let (mm, all, ci) = (at.h.len(), at.b.len(), at.vectors.len());
+        self.zero(held, sums)?;
+        let gpu = held.gpu(GPU0);
+        gpu.stream().zero(&mut self.fock)?;
+        let mut lent = self.downstream.lend();
+
+        let stage = scope!(info, "states adjoint");
+        let mut bars = AverageBars {
+            h: part_mut(sums.h_bar, 0, mm),
+            lambda: part_mut(sums.lambda, 0, all),
+            fock: part_mut(&mut self.fock, 0, mm),
+            vectors: part_mut(&mut lent.y, 0, ci),
+        };
+        let forward = AverageForward {
+            at: &at,
+            energy: of.energy,
+        };
+        let work = AverageWork {
+            arrays: &mut self.arrays,
+            sigma: lent.sigma,
+            host: lent.host,
+            scratch: lent.scratch,
+        };
+        let options = of.given.options;
+        let reversed = xms_adjoint(gpu, &self.f, &forward, of.w, options, &mut bars, work)?;
+        drop(stage);
+
+        let stage = scope!(info, "inactive multipliers");
+        let (canonical, fock) = of.energy.fock(&self.f.space, &self.arrays);
+        let epsilon = diagonal(canonical, self.f.space.counts.act);
+        let terms = FockTerms {
+            epsilon: &epsilon,
+            seed: Some(FockSeed {
+                fock,
+                bar: part(&self.fock, 0, mm),
+            }),
+            column: 0,
+            weighted: false,
+        };
+        let b = BRead::Lent(BMo::Device(of.given.b));
+        let inactive = (self.downstream).inactive(held, point, b, &terms, sums, solved.inactive)?;
+        drop(stage);
+
+        let cas = CasPart {
+            v: &reversed.mix,
+            omega,
+            pairs: PairRule::Whole,
+            p: &inactive.p,
+            column: 0,
+        };
+        let responded = (self.downstream).respond(held, point, &cas, response, sums, solved)?;
+        Ok(MultistateLagrangian {
+            v: reversed.mix,
+            omega,
+            reversed: reversed.states,
+            epsilon,
+            inactive,
+            responded,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_core::error_handling::ErrorKind;
+
+    /// A state within 1e-8 hartree of another is refused, naming both, and
+    /// a third is not (`docs/caspt2_gradient.md`, "XMS").
+    #[test]
+    fn a_state_within_the_floor_of_another_is_refused_naming_both() {
+        let r = [-1.0, 0.0, 0.0, 0.0, -1.0 + 5e-9, 0.0, 0.0, 0.0, -0.5];
+        let u = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let heff = crate::caspt2::effective_hamiltonian(&r, &u, &[0.0; 9]);
+        for k in [0, 1] {
+            let e = super::state(&heff, k).expect_err("a degenerate pair");
+            assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+            assert!(e.to_string().contains("states 0 and 1"), "{e}");
+        }
+        assert!(super::state(&heff, 2).is_ok());
+    }
+}
