@@ -64,7 +64,7 @@ be under NOISE.
 <Psi1_M|E_xy|N>, bra M, ket N, both XMS rotated states, E_xy spin summed,
 every ordered pair with M = N, x and y over all n_mo orbitals: from
 `caspt2_reference.py`'s determinant-space first-order functions, no RDM
-(`pt2_transition_density` there). Its case, `DENSITY_CASE`, is the oracle's
+(`caspt2_transition_density.py`). Its case, `DENSITY_CASE`, is the oracle's
 size: the skew water's SA-3 CAS(4,4) in 6-31G over cc-pVDZ-JKFIT at equal
 weights, unshifted. Under `pt2_transition_density/`, `'<f8'`, Fortran
 order:
@@ -104,8 +104,10 @@ several holds of the card, by the same command until it exits 0. `--time`
 runs R0 alone and prints the set's estimate. `--check` makes one component
 of one pair (CHECKED) again and holds it to the committed one, writing
 nothing. `--pt2-density --committed --out DIR` makes the density again
-from the committed inputs. Re-run it to regenerate; the files are never
-hand-edited.
+from the committed inputs, bitwise on one machine; without `--committed` the
+state average runs anew and its orbitals take other signs, so the inputs and
+the density are replaced together. Re-run it to regenerate; the files are
+never hand-edited.
 """
 
 from __future__ import annotations
@@ -574,7 +576,8 @@ def density_inputs() -> tuple[dict, dict]:
         "weights": [1 / 3, 1 / 3, 1 / 3],
         "nfrozen": 0,
     }
-    ref, cis, _, w, record, checks = oracle.state_average(DENSITY_CASE, case)
+    # Past the cache, which cannot key a dict.
+    ref, cis, _, w, record, checks = oracle.sa_reference.__wrapped__(DENSITY_CASE, case)
     average = sum(
         x * oracle.density(c, ref["ncore"], ref["nact"], len(ref["h"]), ref["nelecas"])
         for x, c in zip(w, cis, strict=True)
@@ -587,9 +590,10 @@ def density_inputs() -> tuple[dict, dict]:
 def density_of(ref: dict, cis: list, w: list) -> tuple:
     """XMS over `cis` and its transition density by class."""
     import caspt2_reference as oracle
+    from caspt2_transition_density import pt2_transition_density
 
     result = oracle.multistate(ref, cis, w, {"xms": oracle.FORMS["xms"]})
-    return result, oracle.pt2_transition_density(ref, result)
+    return result, pt2_transition_density(ref, result)
 
 
 def density_gates(ref: dict, cis: list, w: list) -> tuple:
