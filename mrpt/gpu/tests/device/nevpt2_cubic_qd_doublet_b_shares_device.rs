@@ -14,6 +14,11 @@
 //! - **The rows across the irreps** (`qd::b::cross_irrep`) are zero in
 //!   every part, so the parts sum to the committed b^A, whose rows there
 //!   are zero too.
+//! - **b^A's own checks** (`qd_doublet_b`'s, its module's doc): the slow
+//!   case holds L_x at the point (`qd_equal_b_shares`'
+//!   `stationary_at_the_point`, one evaluation more), and from the
+//!   evaluations at the check geometries fresh L_x·v to
+//!   `qd_doublet_b.json`'s differences and that set's guard.
 //!
 //! Slow: `the_qd_doublet_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
@@ -26,29 +31,31 @@
 use std::collections::BTreeMap;
 
 use common::fd;
-use common::nevpt2_cubic::qd::b::{self as qd_b, cross_irrep, in_plane};
+use common::nevpt2_cubic::qd::b::{self as qd_b, cross_irrep};
 use common::nevpt2_cubic::qd::b_shares::{self, PARTS, TERMS};
 use common::nevpt2_cubic::qd::lx;
-use common::nevpt2_cubic::qd::point::{Point, Qd};
+use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::{self, Manifest};
 use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
 use serde_json::{Value, json};
 
 use crate::common;
+use crate::nevpt2_cubic_qd_doublet_b_device::{kept_directions, line, sc};
 use crate::nevpt2_cubic_qd_equal_b_device::{steps_v, theta_rows};
+use crate::nevpt2_cubic_qd_equal_b_shares_device::stationary_at_the_point;
 use crate::nevpt2_cubic_qd_unequal_b_device::{
-    BAR, KS, RATIO_WINDOW, check_coordinates, check_moves, dot, epsilon, numbers, unit,
+    BAR, KS, RATIO_WINDOW, check_coordinates, check_moves, epsilon, numbers,
 };
-use crate::nevpt2_cubic_qd_unequal_b_shares_device::{TERM_NAMES, check_a, held, sum_off};
-use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, directions};
+use crate::nevpt2_cubic_qd_unequal_b_shares_device::{
+    TERM_NAMES, check_a, fresh, held, hold_both, sum_off,
+};
+use crate::nevpt2_cubic_qd_unequal_lx_device::DIRECTIONS;
 
 /// The set.
 const SET: &str = "qd_doublet_b_shares";
 /// b^A's set, whose ladder this one takes.
 const B: &str = "qd_doublet_b";
-/// The guard's bar: the same arithmetic at the same inputs.
-const GUARD: [(&str, f64); 1] = [("parts_sc", 1e-9)];
 
 /// The point, timed.
 fn point() -> Point {
@@ -59,35 +66,6 @@ fn point() -> Point {
         start.elapsed().as_secs_f64()
     );
     p
-}
-
-/// SC's state, the set's one.
-fn sc(p: &Point) -> &Qd {
-    let qd = &p.qd[0];
-    assert_eq!(qd.contraction, Contraction::Sc, "SC is the point's first");
-    qd
-}
-
-/// Coordinate `x`'s line: e_x's in-plane part.
-fn line(p: &Point, x: usize) -> Vec<f64> {
-    in_plane(p, &unit(p.coordinates(), x))
-}
-
-/// Check (a)'s unit directions, `qd_unequal_lx`'s with their rows across
-/// the irreps zeroed (`qd_doublet_b`'s).
-fn kept_directions(p: &Point) -> Vec<Vec<f64>> {
-    let cross = cross_irrep(p);
-    directions(p)
-        .into_iter()
-        .map(|mut v| {
-            v.iter_mut()
-                .zip(&cross)
-                .filter(|(_, c)| **c)
-                .for_each(|(x, _)| *x = 0.0);
-            let norm = dot(&v, &v).sqrt();
-            v.into_iter().map(|x| x / norm).collect()
-        })
-        .collect()
 }
 
 /// A committed `[n_param, 3 n_atom]` array of b^A's set.
@@ -106,8 +84,8 @@ fn committed_b(file: &str) -> Vec<f64> {
     v
 }
 
-/// Check (a) fresh at R₀ ± h A for each check coordinate, at
-/// `qd_doublet_b`'s steps `hs` along the in-plane lines, and the guard (the
+/// L_x at the point, check (a) and L_x·v's difference fresh at the check
+/// geometries along the in-plane lines, and both sets' guards (the
 /// module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -118,32 +96,13 @@ fn the_qd_doublet_shares_are_their_terms_differences_and_hold_the_guard() {
     }
     let p = point();
     let qd = sc(&p);
-    let manifest = Manifest::read(SET);
-    let hs = numbers(&manifest.doc["record"]["h"]["sc"]);
+    let (b, shares) = (Manifest::read(B), Manifest::read(SET));
+    let sets = [&b, &shares];
+    stationary_at_the_point(&p, qd, "qd_doublet_");
     let vs = kept_directions(&p);
-    let (all, of, _) = steps_v(Contraction::Sc);
-    let moves = check_moves(&vs, all);
-    let (mut worst, mut values) = (0.0_f64, Vec::new());
-    for x in check_coordinates(p.coordinates()) {
-        for sign in [1.0, -1.0] {
-            let start = std::time::Instant::now();
-            let got = qd_b::evaluate(&p, qd, (sign * hs[x], &line(&p, x)), &moves);
-            let (w, _) = check_a(&got, &vs, (all, of));
-            println!(
-                "sc: coordinate {x} at {:+.3e}: check (a)'s worst miss {w:.3} of its bar ({:.1} s)",
-                sign * hs[x],
-                start.elapsed().as_secs_f64()
-            );
-            worst = worst.max(w);
-            if sign > 0.0 {
-                values.extend(held(&got, &vs));
-            }
-        }
-    }
-    assert!(worst <= 1.0, "sc: check (a) misses by {worst} of its bar");
-    let guard = BTreeMap::from([("parts_sc".to_owned(), values)]);
-    let moved = manifest.hold(&guard, &GUARD);
-    println!("the guard moved {moved:.2e}");
+    let (all, of, _) = steps_v(qd.contraction);
+    let got = fresh(&p, qd, sets, &vs, |x| line(&p, x), all, of);
+    hold_both(sets, &[(qd.contraction, got)]);
 }
 
 /// The guard holds the committed manifest and fails it on a changed

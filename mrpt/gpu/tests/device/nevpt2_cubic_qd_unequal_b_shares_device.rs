@@ -25,6 +25,9 @@
 //!   under SC and 2⁻¹⁰ under PC, the rest 2⁻¹¹), within 1e-7 of the
 //!   largest term's difference ([`BAR`]): in the generator and, fresh, in
 //!   the slow case.
+//! - **b^A's own checks** (`qd_unequal_b`'s, its module's doc): the slow
+//!   case's evaluations hold L_x beside its shares, so it holds fresh L_x·v
+//!   to `qd_unequal_b.json`'s differences and that set's guard too.
 //! - **The guard** (`qd_unequal_b_shares.json`, `nevpt2_cubic::Manifest`):
 //!   `qd_unequal_point.json`, `qd_unequal_b.json`, b^A's arrays and the
 //!   shares' by SHA-256, and each part's share of L_x at R₀ + h A for each
@@ -47,6 +50,7 @@ use common::nevpt2_cubic::qd::b_shares::{self, PARTS, TERMS};
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
 use common::nevpt2_cubic::qd::{b as qd_b, lx};
 use common::nevpt2_cubic::{self, Manifest};
+use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 use fb_core::testing::fd::extrapolated;
@@ -54,7 +58,8 @@ use serde_json::{Value, json};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::{
-    BAR, KS, RATIO_WINDOW, check_coordinates, check_moves, dot, epsilon, numbers, steps_v, unit,
+    BAR, KS, RATIO_WINDOW, bars as b_bars, check_coordinates, check_moves, dot, epsilon,
+    meets_the_difference, named, numbers, steps_v, unit,
 };
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, directions, key};
 
@@ -147,44 +152,94 @@ pub(crate) fn held(got: &lx::Evaluated, vs: &[Vec<f64>]) -> Vec<f64> {
 }
 
 /// The guard's bars by name.
-pub(crate) fn bars() -> Vec<(String, f64)> {
+fn bars() -> Vec<(String, f64)> {
     CONTRACTIONS
         .iter()
         .map(|c| (format!("parts_{}", key(*c)), GUARD))
         .collect()
 }
 
-/// Check (a) and the guard's values at R₀ ± h A for each check
-/// coordinate, fresh, under `qd`'s contraction at `qd_unequal_b`'s steps
-/// `hs`: the worst check over its bar, printed, and the guard's values.
-fn fresh(p: &Point, qd: &Qd, hs: &[f64], vs: &[Vec<f64>]) -> (f64, Vec<f64>) {
-    let n3 = p.coordinates();
+/// Check (a)'s coordinates and the steps along every coordinate under the
+/// contraction `at`, the same in a b^A set, `b`, and its `shares`' set.
+///
+/// # Panics
+/// If the two sets' steps differ, or `b`'s coordinates are not
+/// [`check_coordinates`]'.
+pub(crate) fn check_steps([b, shares]: [&Manifest; 2], at: &str) -> ([usize; 2], Vec<f64>) {
+    let (b, shares) = (&b.doc["record"], &shares.doc["record"]);
+    let hs = numbers(&shares["h"][at]);
+    assert_eq!(hs, numbers(&b["h"][at]), "{at}: both sets' steps");
+    let checks = check_coordinates(hs.len());
+    assert_eq!(
+        checks.map(|x| x as f64)[..],
+        numbers(&b["check_a"]["coordinates"])[..],
+        "check (a)'s coordinates are the generator's"
+    );
+    (checks, hs)
+}
+
+/// Both sets' checks under `qd`'s contraction at R₀ ± h along each check
+/// coordinate's `line`, one evaluation a geometry, its moves the directions
+/// `vs` at the steps `all`, term t's `all[of[t]]`: L_x·v against b^A's
+/// set's committed difference ([`meets_the_difference`]) and check (a) over
+/// the shares. The two guards' values, b^A's then the shares'.
+///
+/// # Panics
+/// If a check misses, or [`check_steps`]'s.
+pub(crate) fn fresh(
+    p: &Point,
+    qd: &Qd,
+    sets: [&Manifest; 2],
+    vs: &[Vec<f64>],
+    line: impl Fn(usize) -> Vec<f64>,
+    all: &'static [f64],
+    of: [usize; 6],
+) -> [Vec<f64>; 2] {
     let at = key(qd.contraction);
-    let (all, of, _) = steps_v(qd.contraction);
+    let (checks, hs) = check_steps(sets, at);
     let moves = check_moves(vs, all);
-    let (mut worst, mut guard) = (0.0_f64, Vec::new());
-    for x in check_coordinates(n3) {
-        for sign in [1.0, -1.0] {
+    let (mut worst, mut guards) = (0.0_f64, [Vec::new(), Vec::new()]);
+    for (c, &x) in checks.iter().enumerate() {
+        for (side, sign) in [1.0, -1.0].into_iter().enumerate() {
             let start = std::time::Instant::now();
-            let got = qd_b::evaluate(p, qd, (sign * hs[x], &unit(n3, x)), &moves);
+            let got = qd_b::evaluate(p, qd, (sign * hs[x], &line(x)), &moves);
             let (w, _) = check_a(&got, vs, (all, of));
+            let here = format!("{at}: coordinate {x} at {:+.3e}", sign * hs[x]);
             println!(
-                "{at}: coordinate {x} at {:+.3e}: check (a)'s worst miss {w:.3} of its bar ({:.1} \
-                 s)",
-                sign * hs[x],
+                "{here}: check (a)'s worst miss {w:.3} of its bar ({:.1} s)",
                 start.elapsed().as_secs_f64()
             );
             worst = worst.max(w);
-            if sign > 0.0 {
-                guard.extend(held(&got, vs));
+            let differences = &sets[0].doc["record"]["check_a"][at][c]["at_h"][side];
+            let along = meets_the_difference(&here, differences, &got.gradient, vs);
+            if side == 0 {
+                guards[0].extend(along);
+                guards[1].extend(held(&got, vs));
             }
         }
     }
-    (worst, guard)
+    assert!(worst <= 1.0, "{at}: check (a) misses by {worst} of its bar");
+    guards
 }
 
-/// Check (a) fresh at the check geometries, and the guard (the module's
-/// doc).
+/// Both sets' guards, b^A's then its shares', over each contraction's
+/// values, [`fresh`]'s.
+///
+/// # Panics
+/// If either fails, with its message.
+pub(crate) fn hold_both(sets: [&Manifest; 2], got: &[(Contraction, [Vec<f64>; 2])]) {
+    let names = [("directional", b_bars()), ("parts", bars())];
+    for (k, (manifest, (name, all))) in sets.into_iter().zip(names).enumerate() {
+        let guard: BTreeMap<String, Vec<f64>> = (got.iter())
+            .map(|(c, values)| (format!("{name}_{}", key(*c)), values[k].clone()))
+            .collect();
+        let moved = manifest.hold(&guard, &named(&all));
+        println!("{}'s guard moved {moved:.2e}", manifest.set);
+    }
+}
+
+/// Check (a) and L_x·v's difference fresh at the check geometries, and
+/// both sets' guards (the module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_unequal_shares_are_their_terms_differences_and_hold_the_guard() {
@@ -193,20 +248,16 @@ fn the_qd_unequal_shares_are_their_terms_differences_and_hold_the_guard() {
         return;
     }
     let p = point();
-    let manifest = Manifest::read(SET);
-    let steps = &manifest.doc["record"]["h"];
+    let (b, shares) = (Manifest::read(B), Manifest::read(SET));
+    let sets = [&b, &shares];
     let vs = directions(&p);
-    let mut guard = BTreeMap::new();
+    let mut got = Vec::new();
     for qd in &p.qd {
-        let at = key(qd.contraction);
-        let (worst, values) = fresh(&p, qd, &numbers(&steps[at]), &vs);
-        assert!(worst <= 1.0, "{at}: check (a) misses by {worst} of its bar");
-        guard.insert(format!("parts_{at}"), values);
+        let line = |x| unit(p.coordinates(), x);
+        let (all, of, _) = steps_v(qd.contraction);
+        got.push((qd.contraction, fresh(&p, qd, sets, &vs, line, all, of)));
     }
-    let all = bars();
-    let named: Vec<(&str, f64)> = all.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-    let moved = manifest.hold(&guard, &named);
-    println!("the guard moved {moved:.2e}");
+    hold_both(sets, &got);
 }
 
 /// The guard holds the committed manifest and fails it on a changed

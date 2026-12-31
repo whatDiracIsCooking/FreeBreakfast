@@ -39,8 +39,9 @@
 //!   2⁻¹¹, `qd_equal_b`'s, and the dropped counts are the point's at every
 //!   displacement up to 4 h = 2⁻⁹.
 //!
-//! Slow: `the_qd_dynamic_b_guard_fails_on_a_changed_point` is its fast
-//! representative.
+//! L_x at the point, fresh L_x·v and the guard are `qd_dynamic_b_shares`' slow
+//! case's, whose evaluations hold L_x too
+//! (`nevpt2_cubic_qd_dynamic_b_shares_device.rs`).
 
 #![expect(
     clippy::disallowed_macros,
@@ -53,7 +54,7 @@ use common::fd;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::{b as qd_b, lx};
 use common::nevpt2_cubic::{self, Manifest};
-use common::nevpt2_water::{self as water, Contraction};
+use common::nevpt2_water::Contraction;
 use fb_ci::strings::StringSet;
 use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
@@ -62,8 +63,8 @@ use serde_json::{Value, json};
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_device::{
-    BAR, CHECK, DELTA, KS, Ladder, RATIO_WINDOW, bars, check_coordinates, coordinate_widths,
-    direction_widths, dot, epsilon, named, numbers, sc_step, unit,
+    BAR, CHECK, DELTA, KS, Ladder, RATIO_WINDOW, check_coordinates, coordinate_widths,
+    direction_widths, dot, epsilon, numbers, sc_step, unit,
 };
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, key};
 
@@ -195,92 +196,6 @@ fn check_a(
         "rhs_spread": spread,
         "e_cas_ladder": e_cas_ladder,
     })
-}
-
-/// L_x at the point, L_x·v at check (a)'s ±h geometries against the
-/// committed difference of L there, and the guard (the module's doc).
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_dynamic_lagrangian_gradient_is_the_difference_at_the_check_geometries() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let p = point();
-    let manifest = Manifest::read(SET);
-    let record = &manifest.doc["record"];
-    let n3 = p.coordinates();
-    let checks = check_coordinates(n3);
-    assert_eq!(
-        checks.iter().map(|&x| x as f64).collect::<Vec<f64>>(),
-        numbers(&record["check_a"]["coordinates"]),
-        "check (a)'s coordinates are the generator's"
-    );
-    let vs = directions(&p);
-    let mut guard = BTreeMap::new();
-    for qd in &p.qd {
-        let at = key(qd.contraction);
-        assert!(
-            qd.residual <= water::TOLERANCE,
-            "{at}: the Z-vector's residual is {:e}",
-            qd.residual
-        );
-        let e = qd_b::evaluate_dynamic(&p, qd, (0.0, &unit(n3, 0)), &[]);
-        let mut from = 0;
-        for (k, &len) in lx::blocks_dynamic(&p).iter().enumerate() {
-            let b = &e.evaluated.gradient[from..from + len];
-            from += len;
-            let norm = dot(b, b).sqrt();
-            let limit = qd.residual + (len as f64).sqrt() * epsilon(qd.contraction);
-            println!(
-                "{at}: L_x at the point, block {k}: ‖‖ {norm:.3e}, against {limit:.3e} (the \
-                 residual {:.3e})",
-                qd.residual
-            );
-            assert!(
-                norm <= limit,
-                "{at}: L_x's block {k} at the point is {norm:e}, past {limit:e}"
-            );
-        }
-        let hs = numbers(&record["h"][at]);
-        let mut held = Vec::new();
-        for (c, &x) in checks.iter().enumerate() {
-            let (h, e) = (hs[x], unit(n3, x));
-            for (side, sign) in [1.0, -1.0].into_iter().enumerate() {
-                let gradient = qd_b::evaluate_dynamic(&p, qd, (sign * h, &e), &[])
-                    .evaluated
-                    .gradient;
-                for (j, v) in vs.iter().enumerate() {
-                    let got = dot(&gradient, v);
-                    if side == 0 {
-                        held.push(got);
-                    }
-                    let terms = numbers(&record["check_a"][at][c]["at_h"][side][j]);
-                    let want: f64 = terms.iter().sum();
-                    let limit = BAR * max_abs(&terms);
-                    println!(
-                        "{at}: coordinate {x} at {:+.3e}, direction {}: L_x·v {got:.10e}, the \
-                         difference {want:.10e}, off {:.2e} (bar {limit:.2e})",
-                        sign * h,
-                        DIRECTIONS[j],
-                        (got - want).abs()
-                    );
-                    assert!(
-                        (got - want).abs() <= limit,
-                        "{at}: coordinate {x} at {:+e}, direction {}: L_x·v misses the \
-                         difference by {:e}",
-                        sign * h,
-                        DIRECTIONS[j],
-                        (got - want).abs()
-                    );
-                }
-            }
-        }
-        guard.insert(format!("directional_{at}"), held);
-    }
-    let all = bars();
-    let moved = manifest.hold(&guard, &named(&all));
-    println!("the guard moved {moved:.2e}");
 }
 
 /// The guard holds the committed manifest, fails it on a changed

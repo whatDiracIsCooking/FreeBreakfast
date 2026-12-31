@@ -21,6 +21,10 @@
 //!   rows and each of L's seven terms' own step along each v
 //!   (`nevpt2_cubic_qd_dynamic_b_device`'s `steps_v`), check (a) over the
 //!   seven, the weights' term the seventh.
+//! - **b^A's own checks** (`qd_dynamic_b`'s, its module's doc): the slow
+//!   case holds L_x at the point ([`stationary_at_the_point`], one
+//!   evaluation more), and from the evaluations at the check geometries
+//!   fresh L_x·v to `qd_dynamic_b.json`'s differences and that set's guard.
 //!
 //! Slow: `the_qd_dynamic_shares_sum_to_b_and_the_guard_fails_on_a_changed_input`
 //! is its fast representative.
@@ -32,12 +36,12 @@
 
 use std::collections::BTreeMap;
 
-use common::fd;
 use common::nevpt2_cubic::qd::b as qd_b;
 use common::nevpt2_cubic::qd::b_shares::{self, PARTS_DYNAMIC as PARTS, TERMS_DYNAMIC as TERMS};
 use common::nevpt2_cubic::qd::lx::{self, EvaluatedDynamic};
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
 use common::nevpt2_cubic::{self, Manifest};
+use common::{fd, nevpt2_water as water};
 use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 use fb_core::testing::fd::extrapolated;
@@ -48,17 +52,15 @@ use crate::nevpt2_cubic_qd_dynamic_b_device::{
     TERMS as TERM_NAMES, check_moves, directions, steps_v,
 };
 use crate::nevpt2_cubic_qd_unequal_b_device::{
-    BAR, KS, RATIO_WINDOW, check_coordinates, dot, epsilon, numbers, unit,
+    BAR, KS, RATIO_WINDOW, check_coordinates, dot, epsilon, meets_the_difference, numbers, unit,
 };
-use crate::nevpt2_cubic_qd_unequal_b_shares_device::committed_b;
+use crate::nevpt2_cubic_qd_unequal_b_shares_device::{check_steps, committed_b, hold_both};
 use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, key};
 
 /// The set.
 const SET: &str = "qd_dynamic_b_shares";
 /// b^A's set, whose ladder this one takes.
 const B: &str = "qd_dynamic_b";
-/// The guard's bar: the same arithmetic at the same inputs.
-const GUARD: f64 = 1e-9;
 
 /// The point, timed.
 fn point() -> Point {
@@ -141,45 +143,73 @@ fn held(got: &EvaluatedDynamic, vs: &[Vec<f64>]) -> Vec<f64> {
         .collect()
 }
 
-/// The guard's bars by name.
-fn bars() -> Vec<(String, f64)> {
-    CONTRACTIONS
-        .iter()
-        .map(|c| (format!("parts_{}", key(*c)), GUARD))
-        .collect()
+/// L_x at the point is the Lagrangian's residual under `qd`'s contraction:
+/// the Z-vector's residual at or under `water::TOLERANCE`, and every
+/// block's norm of L_x at R₀, ω's among them, at or under it plus √len ε
+/// (`qd_dynamic_b`'s module doc).
+fn stationary_at_the_point(p: &Point, qd: &Qd) {
+    let at = key(qd.contraction);
+    assert!(
+        qd.residual <= water::TOLERANCE,
+        "{at}: the Z-vector's residual is {:e}",
+        qd.residual
+    );
+    let e = qd_b::evaluate_dynamic(p, qd, (0.0, &unit(p.coordinates(), 0)), &[]);
+    let mut from = 0;
+    for (k, len) in lx::blocks_dynamic(p).into_iter().enumerate() {
+        let b = &e.evaluated.gradient[from..from + len];
+        from += len;
+        let norm = dot(b, b).sqrt();
+        let limit = qd.residual + (len as f64).sqrt() * epsilon(qd.contraction);
+        println!(
+            "{at}: L_x at the point, block {k}: ‖‖ {norm:.3e}, against {limit:.3e} (the residual \
+             {:.3e})",
+            qd.residual
+        );
+        assert!(
+            norm <= limit,
+            "{at}: L_x's block {k} at the point is {norm:e}, past {limit:e}"
+        );
+    }
 }
 
-/// Check (a) and the guard's values at R₀ ± h A for each check
-/// coordinate, fresh, under `qd`'s contraction at `qd_dynamic_b`'s steps
-/// `hs`: the worst check over its bar, printed, and the guard's values.
-fn fresh(p: &Point, qd: &Qd, hs: &[f64], vs: &[Vec<f64>]) -> (f64, Vec<f64>) {
-    let n3 = p.coordinates();
+/// `qd_unequal_b_shares`' `fresh` over [`evaluate_dynamic`]'s rows and
+/// L's seven terms: L_x·v against `qd_dynamic_b`'s committed difference and
+/// check (a) over the shares, one evaluation a geometry; the two guards'
+/// values, b^A's then the shares'.
+///
+/// [`evaluate_dynamic`]: qd_b::evaluate_dynamic
+fn fresh(p: &Point, qd: &Qd, sets: [&Manifest; 2], vs: &[Vec<f64>]) -> [Vec<f64>; 2] {
     let at = key(qd.contraction);
+    let (checks, hs) = check_steps(sets, at);
     let (all, of, _) = steps_v(qd.contraction);
     let moves = check_moves(vs, all);
-    let (mut worst, mut guard) = (0.0_f64, Vec::new());
-    for x in check_coordinates(n3) {
-        for sign in [1.0, -1.0] {
+    let (mut worst, mut guards) = (0.0_f64, [Vec::new(), Vec::new()]);
+    for (c, &x) in checks.iter().enumerate() {
+        for (side, sign) in [1.0, -1.0].into_iter().enumerate() {
             let start = std::time::Instant::now();
-            let got = qd_b::evaluate_dynamic(p, qd, (sign * hs[x], &unit(n3, x)), &moves);
+            let got = qd_b::evaluate_dynamic(p, qd, (sign * hs[x], &unit(hs.len(), x)), &moves);
             let (w, _) = check_a(&got, vs, (all, of));
+            let here = format!("{at}: coordinate {x} at {:+.3e}", sign * hs[x]);
             println!(
-                "{at}: coordinate {x} at {:+.3e}: check (a)'s worst miss {w:.3} of its bar ({:.1} \
-                 s)",
-                sign * hs[x],
+                "{here}: check (a)'s worst miss {w:.3} of its bar ({:.1} s)",
                 start.elapsed().as_secs_f64()
             );
             worst = worst.max(w);
-            if sign > 0.0 {
-                guard.extend(held(&got, vs));
+            let differences = &sets[0].doc["record"]["check_a"][at][c]["at_h"][side];
+            let along = meets_the_difference(&here, differences, &got.evaluated.gradient, vs);
+            if side == 0 {
+                guards[0].extend(along);
+                guards[1].extend(held(&got, vs));
             }
         }
     }
-    (worst, guard)
+    assert!(worst <= 1.0, "{at}: check (a) misses by {worst} of its bar");
+    guards
 }
 
-/// Check (a) fresh at the check geometries, and the guard (the module's
-/// doc).
+/// L_x at the point, check (a) and L_x·v's difference fresh at the check
+/// geometries, and both sets' guards (the module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_dynamic_shares_are_their_terms_differences_and_hold_the_guard() {
@@ -188,20 +218,15 @@ fn the_qd_dynamic_shares_are_their_terms_differences_and_hold_the_guard() {
         return;
     }
     let p = point();
-    let manifest = Manifest::read(SET);
-    let steps = &manifest.doc["record"]["h"];
+    let (b, shares) = (Manifest::read(B), Manifest::read(SET));
+    let sets = [&b, &shares];
     let vs = directions(&p);
-    let mut guard = BTreeMap::new();
+    let mut got = Vec::new();
     for qd in &p.qd {
-        let at = key(qd.contraction);
-        let (worst, values) = fresh(&p, qd, &numbers(&steps[at]), &vs);
-        assert!(worst <= 1.0, "{at}: check (a) misses by {worst} of its bar");
-        guard.insert(format!("parts_{at}"), values);
+        stationary_at_the_point(&p, qd);
+        got.push((qd.contraction, fresh(&p, qd, sets, &vs)));
     }
-    let all = bars();
-    let named: Vec<(&str, f64)> = all.iter().map(|(k, v)| (k.as_str(), *v)).collect();
-    let moved = manifest.hold(&guard, &named);
-    println!("the guard moved {moved:.2e}");
+    hold_both(sets, &got);
 }
 
 /// The guard holds the committed manifest and fails it on a changed
