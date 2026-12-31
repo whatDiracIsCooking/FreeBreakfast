@@ -25,12 +25,16 @@
 //!   in the same plan, after the body's on the same tenants, their parts
 //!   summed by the same `accumulate`. The product's lines are the
 //!   caller's, so the second call is handed the first's, kept on the host.
-//!   The bar is the parts' bars added, as `one_root`'s: `z_terms`' the
-//!   summation bound 2 N u Σ|summands| at the largest, N = n_ao² n_aux,
-//!   its k = 2, 1 and 0 groups' magnitudes and `k2_z`'s stencil's
-//!   (`df_cubic::k2_z_magnitude`); each other part's 1e-10 of its largest
-//!   element; under PC each part adds ε / kept of it, far over the
-//!   summation bound, which the PC cases leave out.
+//!   The bar is the parts' bars added, as `one_root`'s: `z_terms`' is
+//!   ε (N + κ(M)) Σ|summands| at the largest, two evaluations each within
+//!   half of it: N = n_ao² n_aux the longest reduction's, κ(M) the aux
+//!   metric's condition number, by which each stencil point's solve moves
+//!   a fitted coefficient, ε κ(M) of itself, the summands its k = 2, 1 and
+//!   0 groups' magnitudes and `k2_z`'s stencil's
+//!   (`df_cubic::k2_z_magnitude`; `nevpt2_cubic_one_root_casscf_device`,
+//!   "`z_terms`' bar"); each other part's 1e-10 of its largest element;
+//!   under PC each part adds ε / kept of it, and `z_terms`' is that alone,
+//!   the tighter bar.
 //! - **Printed, not gated**: every part along the rows, the sum's
 //!   asymmetry, and its sum over the atoms on each index, k = 3's absent.
 
@@ -42,7 +46,7 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use common::nevpt2_cubic::assembly::split;
+use common::nevpt2_cubic::assembly::{condition, split};
 use common::nevpt2_cubic::point::PC_FLOOR;
 use common::nevpt2_cubic::qd::body_functional::{contract, n_adjoint, stacks};
 use common::nevpt2_cubic::qd::body_probe::{self, Side, tag};
@@ -60,6 +64,7 @@ use common::pass::{download, download_part, upload};
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -170,8 +175,8 @@ pub(crate) struct Extra {
 }
 
 /// What the plan saw: the roots, the body's parts, total and returned
-/// asymmetries and sum rule, the sides' own parts, and `z_terms`' summands
-/// elementwise.
+/// asymmetries and sum rule, the sides' own parts, `z_terms`' summands
+/// elementwise, and the aux metric's condition number κ(M).
 pub(crate) struct Got {
     pub roots: Vec<f64>,
     pub parts: [Vec<f64>; 12],
@@ -179,6 +184,7 @@ pub(crate) struct Got {
     pub sums: (f64, f64, f64),
     pub apart: [Vec<f64>; 12],
     pub summands: Vec<f64>,
+    pub condition: f64,
     /// At dynamic weights, the parts and total of the body at zero rates,
     /// then `qd_body`'s.
     pub still: Vec<([Vec<f64>; 12], Vec<f64>)>,
@@ -873,6 +879,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                     sums,
                     apart,
                     summands: Vec::new(),
+                    condition: 0.0,
                     still: vec![(held_still, its_total), (fixed, fixed_total)],
                 });
             }
@@ -1041,6 +1048,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 sums,
                 apart,
                 summands,
+                condition: condition(&s.metric, q),
                 still: Vec::new(),
             })
         })?;
@@ -1300,9 +1308,21 @@ pub(crate) fn check(p: &Point, at: &str, k: usize) {
         let off = (part.iter().zip(own)).fold(0.0_f64, |l, (u, v)| l.max((u - v).abs()));
         println!("{at} {t}: {name} {size:.6e} at its largest, the side's own off by {off:.3e}");
     }
-    let bar = |e: usize| reduction * f64::EPSILON * got.summands[e] + constant;
+    // z_terms' ε (N + κ(M)) Σ|summands|, zero under PC (the module's doc).
+    let summand = largest(&got.summands);
+    let z_bar = f64::EPSILON * (reduction + got.condition) * summand;
+    if c == Contraction::Sc {
+        let z_miss = max_abs_diff(&got.parts[Z_TERMS], &got.apart[Z_TERMS]);
+        println!(
+            "{at} {t}: z_terms off by {z_miss:.3e}, {:.3} of its own bar {z_bar:.3e}: Σ|summands| \
+             at its largest {summand:.3e}, N = n_ao² n_aux = {reduction:.0}, κ(M) = {:.3e}",
+            z_miss / z_bar,
+            got.condition
+        );
+    }
+    let bar = z_bar + constant;
     let worst = (0..n.pow(3))
-        .map(|e| ((got.total[e] - apart[e]).abs() / bar(e), e))
+        .map(|e| ((got.total[e] - apart[e]).abs() / bar, e))
         .fold((0.0_f64, 0), |l, x| if x.0 > l.0 { x } else { l });
     let (asymmetry, body_asymmetry, body_rule) = got.sums;
     println!(
@@ -1312,7 +1332,7 @@ pub(crate) fn check(p: &Point, at: &str, k: usize) {
          k = 3 {body_rule:.3e} ({sum_rule:.3e})",
         (got.total[worst.1] - apart[worst.1]).abs(),
         worst.0,
-        bar(worst.1),
+        bar,
         largest(&got.total)
     );
     if worst.0 > 1.0 {
