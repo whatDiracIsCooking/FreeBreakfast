@@ -370,7 +370,10 @@ and, under `terms`, `terms`, as the DF-RHF cubic's
 ([`cubic.md`](cubic.md), "What a run writes"), with `root`,
 `response_residual` (the CP columns' and z^x's largest unreduced
 residual), `residual_estimate` ("The residuals"' S), the weights, z^x's
-products, and the block's φ and χ beside an eliminated pair.
+products, and the block's φ and χ beside an eliminated pair. What it
+says of z^x and z a state average's response keeps in
+`casscf_cubic_response.json`, so past `[casscf_cubic_response] load` the
+record is the writing run's.
 
 ## What it holds
 

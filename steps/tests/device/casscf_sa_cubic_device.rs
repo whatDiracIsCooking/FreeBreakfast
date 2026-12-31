@@ -15,7 +15,9 @@
 //!   max|E^xyz|]`, ‖A⁻¹‖ the larger of 20 and the probe's 1/ρ, with the
 //!   root and the weights. A second run loads every step past
 //!   the SCF from the first's files (`docs/step_files.md`, "The
-//!   round-trip tests"), and its tensor is the writer's bitwise.
+//!   round-trip tests"), and its tensor is the writer's bitwise and its
+//!   `response_residual`, `residual_estimate` and `response_products` the
+//!   first's.
 //! - **Check (a) at the harness**, slow: `casscf_cubic.json`'s
 //!   `h2o_631g_sa2`, root 1 at (0.5, 0.5), an equal pair, 6-31G /
 //!   cc-pVDZ-JKFIT CAS(4,4) with the CASSCF started from the fixture's
@@ -212,13 +214,30 @@ fn the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_tr
     let total = cubic(&first).total().to_vec();
     drop(first);
 
-    let second = run(gate_config(&output, true), Backing::Real).unwrap();
+    let again = common::fresh_output("casscf_sa_cubic_loaded");
+    let mut loads = gate_config(&output, true);
+    loads.output = Some(again.clone());
+    let second = run(loads, Backing::Real).unwrap();
     let loaded = cubic(&second);
     let bitwise = (loaded.total().iter().zip(&total)).all(|(a, b)| a.to_bits() == b.to_bits());
     assert!(
         loaded.total().len() == total.len() && bitwise,
         "the loaded tensor is the writer's"
     );
+    let text = std::fs::read_to_string(again.join("cubic.json")).unwrap();
+    let after: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let keys = [
+        "response_residual",
+        "residual_estimate",
+        "response_products",
+    ];
+    for key in keys {
+        println!("{key}: {}, loaded {}", record[key], after[key]);
+    }
+    for key in keys {
+        assert!(record[key].is_number(), "{key} is written");
+        assert_eq!(after[key], record[key], "{key} past the loaded response");
+    }
 }
 
 /// Check (a) at the harness (the module's second item).
