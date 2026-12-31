@@ -102,7 +102,6 @@ mrpt/gpu/tests/device/nevpt2_qd_lagrangian_dynamic_device.rs 64
 mrpt/gpu/tests/device/nevpt2_qd_lagrangian_stationarity_device.rs 66
 mrpt/gpu/tests/device/nevpt2_reference/gradient.rs 99
 mrpt/gpu/tests/device/nevpt2_tangent_device.rs 75
-mrpt/gpu/tests/nevpt2_cubic_qd_body_casscf/nevpt2_cubic_qd_body_casscf_device.rs 66
 orbital_opt/gpu/src/trah.rs 71
 recipes/gpu/src/davidson.rs 108
 recipes/gpu/src/pcg.rs 110

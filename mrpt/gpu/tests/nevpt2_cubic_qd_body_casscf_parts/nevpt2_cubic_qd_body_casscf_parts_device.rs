@@ -1,9 +1,10 @@
-//! `fb_mrpt::nevpt2::cubic::qd_body::casscf`'s parts in three groups
-//! (tier 4; `docs/nevpt2_cubic.md`, "A QD state", "The κ_oo rows at third
-//! order", "The bars"), SC and PC, at the harness's unequal-weight QD
-//! point (`qd::point::Point::unequal`), along the straight set's
-//! `TRIPLES`: `nevpt2_cubic_qd_body_casscf_device`'s probe and inputs,
-//! with each root's generalized Fock F_s read back.
+//! `fb_mrpt::nevpt2::cubic::qd_body::casscf`'s parts in three groups and
+//! whole (tier 4; `docs/nevpt2_cubic.md`, "A QD state", "The κ_oo rows at
+//! third order", "The bars"), SC and PC, at the harness's unequal-weight QD
+//! point (`qd::point::Point::unequal`), along the straight set's `TRIPLES`,
+//! and E_ρ's and the Lagrangian's groups along `qd_unequal_total`'s rows
+//! too: `qd::body_casscf`'s inputs, with each root's generalized Fock F_s
+//! read back.
 //!
 //! **E_ρ alone.** E_ρ is invariant under κ_oo as E_cas is, so eq. koo3
 //! holds for it on its own, at its own G_ρ = ∇_K E_ρ over every block
@@ -38,6 +39,17 @@
 //! relaxed functional's k = 3 less the root's, against the orbital, ci
 //! and pairs rows.
 //!
+//! **The whole side**, the seven parts at λ^C (`zeta_hessian` zero, every
+//! ζ^C zero) and the relaxed functional's k = 3, against the e_rho,
+//! orbital, ci and pairs rows and the g_cas share, the multiplier row at
+//! its `difference_error`: the parts take the same committed multipliers.
+//! A contraction with no visible triple fails.
+//!
+//! **Along the total's rows**, (a, b, v) over `PAIRS`: E_ρ's group and the
+//! Lagrangian's against `qd_unequal_total.json`'s ladders, k = 3
+//! `qd_unequal_skeleton`'s rows with v, every row held. Under PC ε / kept
+//! is of the parts' largest through ‖a‖₁ ‖b‖₁ ‖v‖₁, in both.
+//!
 //! **The bars**, each group's from its differences: twice its rows'
 //! recorded bars, plus its k = 3 rows' bars, plus its b^A shares' bars
 //! through `rows` (`qd::rows_bar`); the multiplier term's twice its g_cas
@@ -56,12 +68,13 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use common::nevpt2_cubic::assembly::split;
-use common::nevpt2_cubic::qd::body_casscf::{third_seen, x_rho};
+use common::nevpt2_cubic::qd::body_casscf::{k3_along_totals, third_seen, x_rho};
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::rows_bar::rows_bar;
 use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::qd::{b_shares, share};
-use common::nevpt2_cubic::straight::TRIPLES;
+use common::nevpt2_cubic::skeleton::Ladder;
+use common::nevpt2_cubic::straight::{PAIRS, TRIPLES};
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{Manifest, read_in};
 use common::nevpt2_reference_point::{self as reference_point, GAUGE};
@@ -98,6 +111,8 @@ const COLUMNS: usize = 6;
 /// `qd_unequal_multiplier`'s row: its g_cas share, that share's bar, and
 /// the row's length.
 const CAS: (usize, usize, usize) = (3, 4, 11);
+/// That row's `difference_error`.
+const DIFFERENCE: usize = 2;
 /// The b^A shares' set, and E_ρ's part (`b_shares::PARTS`' index).
 const SHARES: &str = "qd_unequal_b_shares";
 const RHO: usize = 1;
@@ -536,12 +551,30 @@ fn along(t: &[f64], [a, b, c]: [&[f64]; 3]) -> f64 {
         / 6.0
 }
 
-/// The three groups (the module's doc), SC and PC.
+/// The harness's term `name` along the total's row `row` of `of`, a
+/// contraction's record of `qd_unequal_total`: R(h) and its bar.
+fn total_term(of: &serde_json::Value, row: usize, name: &str) -> (f64, f64) {
+    let ladder = (of["rows"][row]["ladders"].as_array())
+        .expect("the row's ladders")
+        .iter()
+        .find(|l| l["term"] == name)
+        .unwrap_or_else(|| panic!("row {row}: no {name} ladder"));
+    let number = |v: &serde_json::Value| v.as_f64().expect("a number");
+    let (r, e) = Ladder {
+        h: number(&ladder["h"]),
+        d: [0, 1, 2].map(|k| vec![number(&ladder["d"][k])]),
+        sigma: number(&ladder["sigma"]),
+    }
+    .richardson();
+    (r[0], e[0])
+}
+
+/// The three groups and the whole side (the module's doc), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 #[expect(
     clippy::too_many_lines,
-    reason = "the fixtures, then each triple's three groups"
+    reason = "the fixtures, then each triple's groups and sum, then the total's rows"
 )]
 fn each_group_of_the_casscf_side_closes_at_unequal_weights_sc_and_pc() {
     if fb_core::testing::fast_tests() {
@@ -571,6 +604,8 @@ fn each_group_of_the_casscf_side_closes_at_unequal_weights_sc_and_pc() {
             .expect("‖A⁻¹‖");
     let multiplier_doc = Manifest::read("qd_unequal_multiplier").doc["record"].clone();
     let dirs = directions(&p);
+    let totals = Manifest::read("qd_unequal_total").doc["record"].clone();
+    let v = Reference::read_case("qd_unequal_", Contraction::Sc).direction;
     let mut past = Vec::new();
     for (k, contraction) in CONTRACTIONS.into_iter().enumerate() {
         let t = tag(contraction);
@@ -611,6 +646,7 @@ fn each_group_of_the_casscf_side_closes_at_unequal_weights_sc_and_pc() {
         let rest_bar = rows_bar(SHARES, &p, k, RHO + 1..4);
         let calls = &got.parts[CALLS * k..CALLS * (k + 1)];
         let (whole, bare) = (&calls[0], &calls[1]);
+        let mut counted = 0;
         for (row, triple) in TRIPLES.iter().enumerate() {
             let d = triple.map(|i| &dirs[i][..]);
             let abs_d = triple.map(|i| dirs[i].iter().map(|v| v.abs()).collect::<Vec<f64>>());
@@ -691,6 +727,82 @@ fn each_group_of_the_casscf_side_closes_at_unequal_weights_sc_and_pc() {
                 .into_iter()
                 .fold(f64::INFINITY, f64::min);
             hold("the Lagrangian's multipliers", (analytic, want, bar), seen);
+            // The whole side.
+            let parts: Vec<f64> = whole.iter().map(|part| along(part, d)).collect();
+            let side = k3 + parts.iter().sum::<f64>();
+            let rows_error = at(E_RHO, 1) + REST.iter().map(|&t| at(t, 1)).sum::<f64>();
+            let difference_error = multiplier[row * CAS.2 + DIFFERENCE];
+            let summands = (parts.iter().copied())
+                .chain([k3, at(E_RHO, 0), cas])
+                .chain(REST.iter().map(|&t| at(t, 0)))
+                .fold(0.0_f64, |l, v| l.max(v.abs()));
+            let bar = 2.0 * (rows_error + difference_error)
+                + k3_bar
+                + along(&rho_bar, abs_d)
+                + along(&rest_bar, abs_d)
+                + inverse_norm * TAU * mz.abs().max(cas.abs())
+                + least_kept.map_or(0.0, |kept| f64::EPSILON / kept * summands);
+            let seen = (multiplier_doc[t]["visibility"][row][0].as_f64())
+                .into_iter()
+                .chain([seen, third_seen(t, "e_rho", *triple)])
+                .fold(f64::INFINITY, f64::min);
+            hold(
+                "the whole side",
+                (side, want + at(E_RHO, 0) + cas, bar),
+                seen,
+            );
+            counted += usize::from(seen > 1.0);
+        }
+        assert!(counted > 0, "{contraction:?}: no triple is visible");
+        // Along the total's rows.
+        let (relaxed, root) = (k3_along_totals("relaxed", t), k3_along_totals("root", t));
+        let kept = least_kept.map_or(0.0, |least| {
+            let largest = |t: &[f64]| t.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
+            f64::EPSILON / least * whole.iter().map(|t| largest(t)).sum::<f64>()
+        });
+        for (row, &(i, j)) in PAIRS.iter().enumerate() {
+            let d = [&dirs[i][..], &dirs[j][..], &v[..]];
+            let abs_d = d.map(|x| x.iter().map(|v| v.abs()).collect::<Vec<f64>>());
+            let through: f64 = abs_d.iter().map(|x| x.iter().sum::<f64>()).product();
+            let abs_d = [&abs_d[0][..], &abs_d[1][..], &abs_d[2][..]];
+            let [e2, e1, e0, z_terms] = std::array::from_fn(|i| along(&whole[i], d));
+            let [koo_bare, mz_bare] = [4, 5].map(|i| along(&bare[i], d));
+            let koo_rho = along(&rho_minus, d);
+            let ((k3, k3_bar), (r3, r3_bar)) = (relaxed[row], root[row]);
+            let term = |name: &str| total_term(&totals[t], row, name);
+            let (e_rho, e_rho_bar) = term("e_rho");
+            let rest = ["orbital", "ci", "pairs"].map(term);
+            for (group, side, want, bar) in [
+                (
+                    "E_ρ",
+                    e2 + e1 + e0 + r3 + koo_rho,
+                    e_rho,
+                    2.0 * (e_rho_bar + r3_bar) + along(&rho_bar, abs_d) + kept * through,
+                ),
+                (
+                    "the Lagrangian's multipliers",
+                    z_terms + (koo_bare - koo_rho) + mz_bare + (k3 - r3),
+                    rest.iter().map(|r| r.0).sum::<f64>(),
+                    2.0 * rest.iter().map(|r| r.1).sum::<f64>()
+                        + k3_bar
+                        + r3_bar
+                        + along(&rest_bar, abs_d)
+                        + kept * through,
+                ),
+            ] {
+                let miss = (side - want).abs();
+                println!(
+                    "{contraction:?} the total's row {row}: {group}: {side:+.10e} against \
+                     {want:+.10e}, off {:+.3e}, {:.3} of the bar {bar:.3e}",
+                    side - want,
+                    miss / bar
+                );
+                if miss > bar {
+                    past.push(format!(
+                        "{contraction:?} the total's row {row} {group}: {miss:e} past {bar:e}"
+                    ));
+                }
+            }
         }
     }
     println!("done in {:.1} s", start.elapsed().as_secs_f64());

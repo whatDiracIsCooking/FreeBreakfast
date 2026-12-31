@@ -1,32 +1,13 @@
 //! `fb_mrpt::nevpt2::cubic::qd_body::casscf` (tier 4;
 //! `docs/nevpt2_cubic.md`, "A QD state", "The κ_oo rows at third order",
 //! "One root, assembled", "The bars"), SC and PC, at the harness's
-//! unequal-weight QD point (`qd::point::Point::unequal`), every pair
-//! rotating, and at its equal-weight one (`Point::equal`), every pair an
-//! equal one, both contractions' W in one plan at each.
+//! equal-weight QD point (`qd::point::Point::equal`), every pair an equal
+//! one, both contractions' W in one plan, along the straight set's seeded
+//! triples (its `SEEDS` and `TRIPLES`, full directions: the skew H₂CO is
+//! C₁). `nevpt2_cubic_qd_body_casscf_parts_device` is its sibling at
+//! unequal weights.
 //!
-//! **Check (a) at unequal weights**, along the straight set's seeded triples (its `SEEDS`
-//! and `TRIPLES`, full directions: the skew H₂CO is C₁): the six parts,
-//! E_ρ's k = 2, 1 and 0 at ρ = diag W^P, `z_terms`, `koo_rows` and
-//! `multiplier_z`, symmetrized and contracted along the triple, plus the
-//! k = 3 of the relaxed functional (`qd_unequal_skeleton_relaxed_<sc|pc>`,
-//! its moved term taken out as `df_cubic`'s k = 3 leaves it), against
-//! `qd_unequal_third_<sc|pc>`'s e_rho, orbital, ci and pairs rows plus
-//! `qd_unequal_multiplier_<sc|pc>`'s g_cas share (`cas`). The bar, the
-//! differences' own: twice the rows' recorded bars and the multiplier
-//! row's `difference_error` summed (the parts take the same committed
-//! multipliers, so their bars are no part of it), plus the k = 3 row's
-//! bar, plus b^A's shares' bars through the κ_oo rows (`qd::rows_bar`),
-//! plus S = ‖A⁻¹‖ τ of the larger of the multiplier term's two sides
-//! (‖A⁻¹‖ `qd_unequal_responses.json`'s), under PC plus ε / kept of the
-//! largest summand (`directional.json`'s `qd_unequal_pc` kept span). A
-//! triple with a compared term the fixtures record within its own error
-//! (visibility at most 1) is reported and not counted.
-//! Each part's share is printed, not held: the κ_oo rows span the third
-//! terms and the multiplier term, so the side is checked as a sum.
-//! `zeta_hessian` is zero there, every ζ^C zero.
-//!
-//! **Check (a) at equal weights**, along the same triples: `zeta_hessian`
+//! **Check (a) of ζ's Hessian share**: `zeta_hessian`
 //! contracted along the triple against the harness's multiplier term at
 //! λ^C zero but its pairs' rows ζ^C (`qd_equal_responses_zetax_<sc|pc>`):
 //! `qd::second`'s committed D_ab g, each pair's row ⟨c_s|H|c_r⟩, by
@@ -38,19 +19,18 @@
 //! term's Richardson bar, plus ζ^C's bars through |R_ab g|. A triple
 //! whose term is within its bar is printed and not counted.
 //!
-//! **The whole side at equal weights**, in that check's case, from its
-//! probe and D_ab g: the parts with `zeta_third` (T's moved term and k = 2,
-//! 1 and 0 at the Lagrangian's ζ) and
+//! **The whole side**: the parts with `zeta_third` (T's moved term and
+//! k = 2, 1 and 0 at the Lagrangian's ζ) and
 //! `qd_equal_skeleton_relaxed_<sc|pc>`'s k = 3, against
 //! `qd_equal_third_<sc|pc>`'s e_rho, orbital, ci and pairs rows (the pairs
-//! row ζ's) and `qd_equal_multiplier_<sc|pc>`'s `cas`, at the unequal
-//! case's bar over these fixtures, S of `multiplier_z` and `zeta_hessian`
-//! together. **The Lagrangian's group** alone: the side at λ^C and ζ^C
-//! zero less E_ρ's parts and its κ_oo rows (`qd_equal_skeleton_root`'s
-//! k = 3), against the orbital, ci and pairs rows, at the parts file's
-//! third group's bar. A triple with a compared row the fixtures record
-//! within its error (the multiplier row's within its `difference_error`)
-//! is printed and not counted. **The controls**, each from the same calls:
+//! row ζ's) and `qd_equal_multiplier_<sc|pc>`'s `cas`, at the parts file's
+//! whole side's bar over these fixtures, S of `multiplier_z` and
+//! `zeta_hessian` together. **The Lagrangian's group** alone: the side at
+//! λ^C and ζ^C zero less E_ρ's parts and its κ_oo rows
+//! (`qd_equal_skeleton_root`'s k = 3), against the orbital, ci and pairs
+//! rows, at the parts file's third group's bar. A triple with a compared
+//! row the fixtures record within its error (the multiplier row's within
+//! its `difference_error`) is printed and not counted. **The controls**:
 //! - the side less ζ's shares, `zeta_third` and what ζ^C moves of
 //!   `zeta_hessian`, misses past the bar, and by more than ten times the
 //!   side's own miss, at every counted triple;
@@ -63,7 +43,7 @@
 //!
 //! **Inputs**: the probe's, `qd::body_casscf`'s.
 //!
-//! Slow: each weighting's point's plan and this one, once for SC and PC.
+//! Slow: the point's plan and this one, once for SC and PC.
 
 #![expect(
     clippy::disallowed_macros,
@@ -76,8 +56,7 @@ use common::nevpt2_cubic::assembly::split;
 use common::nevpt2_cubic::multiplier::{Along, Term};
 use common::nevpt2_cubic::qd::b_shares;
 use common::nevpt2_cubic::qd::body_casscf::{
-    Bare, chart_inputs, combined, probe_at, seen_in, shifted, third_seen, x_rho, zeta_along,
-    zeta_shifts,
+    Bare, chart_inputs, combined, probe_at, seen_in, shifted, x_rho, zeta_along, zeta_shifts,
 };
 use common::nevpt2_cubic::qd::body_probe::{along, tag};
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
@@ -105,12 +84,12 @@ const NAMES: [&str; 8] = [
     "zeta_hessian",
     "zeta_third",
 ];
-/// `qd_unequal_third`'s rows the parts are: e_rho, orbital, ci and pairs,
+/// `qd_equal_third`'s rows the parts are: e_rho, orbital, ci and pairs,
 /// of its seven terms, each value then its bar.
 const ROWS: [usize; 4] = [1, 3, 4, 5];
 const TERMS: usize = 7;
 const COLUMNS: usize = 6;
-/// `qd_unequal_multiplier`'s row: its g_cas share, the difference's own
+/// `qd_equal_multiplier`'s row: its g_cas share, the difference's own
 /// error, and the row's length.
 const CAS: (usize, usize, usize) = (3, 2, 11);
 /// The response's residual τ, every column's (the one-root
@@ -123,125 +102,9 @@ const TAU: f64 = 1e-10;
 /// 4/3 of it in R, against 1e-7 of `qd_equal_third`'s rows and 1e-10 from
 /// run to run. The floor is 2.7 of that; the least term out is 9.6e-6.
 const GROUP_FLOOR: f64 = 4e-6;
-/// Check (a) (the module's doc), SC and PC.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the fixtures, then each triple's sum"
-)]
-fn the_qd_casscf_side_is_the_whole_paths_at_unequal_weights_sc_and_pc() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let start = Instant::now();
-    let p = Point::unequal();
-    println!("the QD point: {:.1} s", start.elapsed().as_secs_f64());
-    let got = probe_at(&p, "qd_unequal", &[]);
-    println!("the probe: {:.1} s", start.elapsed().as_secs_f64());
-    let dim = p.roots.len() / p.weights.len();
-    for (k, (mine, theirs)) in got.roots.chunks(dim).zip(p.roots.chunks(dim)).enumerate() {
-        let overlap: f64 = mine.iter().zip(theirs).map(|(u, v)| u * v).sum();
-        assert!(
-            (overlap - 1.0).abs() < 1e-8,
-            "root {k}: the plan's is not the point's, overlap {overlap}"
-        );
-    }
-    let inverse_norm =
-        Manifest::read("qd_unequal_responses").doc["record"]["operator"]["inverse_norm"]
-            .as_f64()
-            .expect("‖A⁻¹‖");
-    let multiplier_doc = Manifest::read("qd_unequal_multiplier").doc["record"].clone();
-    let dirs = directions(&p);
-    let mut past = Vec::new();
-    for (k, contraction) in CONTRACTIONS.into_iter().enumerate() {
-        let t = tag(contraction);
-        let (_, third) = read_in("qd_unequal_third", &format!("qd_unequal_third_{t}.npy"));
-        let (_, multiplier) = read_in(
-            "qd_unequal_multiplier",
-            &format!("qd_unequal_multiplier_{t}.npy"),
-        );
-        let skeleton = |array: &str| {
-            let (shape, v) = read_in(
-                "qd_unequal_skeleton",
-                &format!("qd_unequal_skeleton_{array}_{t}.npy"),
-            );
-            assert_eq!(shape[0], 5, "the skeleton set's columns");
-            (shape[1], v)
-        };
-        let (rows, relaxed) = skeleton("relaxed");
-        let (_, moved) = skeleton("relaxed_moved");
-        // b^A's E_ρ, Z and pairs shares (`b_shares::PARTS`).
-        let shares_bar = rows_bar("qd_unequal_b_shares", &p, k, 1..4);
-        let mut counted = 0;
-        let least_kept = match contraction {
-            Contraction::Sc => None,
-            Contraction::Pc => Reference::read_case("qd_unequal_", contraction).least_kept,
-        };
-        for (row, triple) in TRIPLES.iter().enumerate() {
-            let d = triple.map(|i| &dirs[i][..]);
-            let parts: Vec<f64> = got.parts[k].iter().map(|part| along(part, d)).collect();
-            let (k3, k3_bar) = (relaxed[row], relaxed[rows + row]);
-            let at = |term: usize, column: usize| third[(row * TERMS + term) * COLUMNS + column];
-            let (cas, difference_error) = (
-                multiplier[row * CAS.2 + CAS.0],
-                multiplier[row * CAS.2 + CAS.1],
-            );
-            let want = ROWS.iter().map(|&t| at(t, 0)).sum::<f64>() + cas;
-            let analytic = k3 + parts.iter().sum::<f64>();
-            let summands = (parts.iter().chain([&k3]))
-                .chain(ROWS.iter().map(|&t| &third[(row * TERMS + t) * COLUMNS]))
-                .fold(cas.abs(), |l, v| l.max(v.abs()));
-            let s = inverse_norm * TAU * parts[5].abs().max(cas.abs());
-            let kept = least_kept.map_or(0.0, |kept| f64::EPSILON / kept * summands);
-            let rows_error = ROWS.iter().map(|&t| at(t, 1)).sum::<f64>();
-            let abs_d = d.map(|v| v.iter().map(|x| x.abs()).collect::<Vec<f64>>());
-            let koo_bar = along(&shares_bar, [&abs_d[0][..], &abs_d[1][..], &abs_d[2][..]]);
-            let bar = 2.0 * (rows_error + difference_error) + k3_bar + koo_bar + s + kept;
-            let miss = (analytic - want).abs();
-            println!(
-                "{contraction:?} {triple:?}: k3 {k3:+.8e} (its moved term {:+.3e}), {}; sum \
-                 {analytic:+.10e} against {want:+.10e} (e_rho {:+.6e}, orbital {:+.6e}, ci \
-                 {:+.6e}, pairs {:+.6e}, cas {cas:+.6e}); miss {miss:.3e}, {:.3} of the bar \
-                 {bar:.3e} (rows {rows_error:.1e}, difference_error {difference_error:.1e}, k3 \
-                 {k3_bar:.1e}, S {s:.1e}, kept {kept:.1e})",
-                moved[row],
-                (NAMES.iter().zip(&parts))
-                    .map(|(name, v)| format!("{name} {v:+.6e}"))
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                at(1, 0),
-                at(3, 0),
-                at(4, 0),
-                at(5, 0),
-                miss / bar
-            );
-            println!("{contraction:?} {triple:?}: the κ_oo rows' bar {koo_bar:.3e}");
-            let seen = (["e_rho", "orbital", "ci", "pairs"].iter())
-                .map(|term| third_seen(t, term, *triple))
-                .chain(multiplier_doc[t]["visibility"][row][0].as_f64())
-                .fold(f64::INFINITY, f64::min);
-            if seen <= 1.0 {
-                println!("{contraction:?} {triple:?}: visibility {seen:.1}, not counted");
-                continue;
-            }
-            counted += 1;
-            if miss > bar {
-                past.push(format!(
-                    "{contraction:?} {triple:?}: the CASSCF side {analytic:e} against {want:e}, \
-                     off {miss:e}, past {bar:e}"
-                ));
-            }
-        }
-        assert!(counted > 0, "{contraction:?}: no triple is visible");
-    }
-    println!("done in {:.1} s", start.elapsed().as_secs_f64());
-    assert!(past.is_empty(), "past their bars: {past:#?}");
-}
 
 /// Check (a) of ζ's Hessian share, of the whole side and of the
-/// Lagrangian's group at equal weights, with their controls (the module's
+/// Lagrangian's group, with their controls (the module's
 /// doc), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
