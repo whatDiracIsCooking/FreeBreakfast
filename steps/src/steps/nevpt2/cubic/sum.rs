@@ -231,9 +231,9 @@ fn total(
 /// "The residuals"' τ, the largest of the solves', and estimate S of what
 /// they and the converged point leave in `total`, `n` the Hessian's record:
 /// the first-order solves through the second-order responses, on the
-/// Hessian's scale, and the CASSCF's ‖g‖ and the Z-vector's residual,
-/// which stay on every derivative, through the third-order ones, on
-/// `total`'s.
+/// Hessian's scale, and the CASSCF's ‖g‖, at dynamic weights with the held
+/// weights' residual, and the Z-vector's residual, which stay on every
+/// derivative, through the third-order ones, on `total`'s.
 fn residuals(
     view: CubicView<'_, '_>,
     response: &Nevpt2CubicResponseOutput,
@@ -244,7 +244,7 @@ fn residuals(
     let hessian = view.read(Hessian::<Casscf>(PhantomData));
     let cp = max_abs(view.read(CasscfHessianResponseStep).residuals());
     let tau = cp.max(max_abs(response.residuals().0)).max(point);
-    let g = view.read(CasscfStep).gradient_norm();
+    let g = view.read(CasscfStep).gradient_norm() + response.weights_residual();
     // 1/ρ is under ‖A⁻¹‖: the worked value stays its floor.
     let inverse = rho.map_or(A_INVERSE_NORM, |r| A_INVERSE_NORM.max(1.0 / r));
     let first = 3.0 * (tau + g) * max_abs(hessian.total());

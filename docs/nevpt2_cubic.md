@@ -605,7 +605,22 @@ S = ‖A⁻¹‖ (2 + ‖(Z, z)‖) [ 3 (τ + ‖g‖) max|H| + (‖ρ_z‖ + �
 ```
 
 τ the largest residual of the solves, max|H| the run's NEVPT2 Hessian's
-largest element. ‖A⁻¹‖ is the larger of the CASSCF cubic's worked 20 and
+largest element. At dynamic weights ω = w(E) is a constraint too, and the CASSCF
+stops with the held weights up to 1e-8 off the energies' own
+([`casscf.md`](casscf.md), "Dynamic weights"), whatever its
+`conv_tol_grad`. That residual, δ_r = w_r(E) − w_r, stands against
+−μ_r = a_r + p_r:
+
+```text
+δE_ABC = Σ_r δ_r D_ABC (z·g_r + p_r)
+```
+
+The first part is a gradient's, so ‖g‖ in S is `‖g‖ + ‖Σ_r δ_r g_r‖`, as
+in the CASSCF cubic. S leaves out p_r's part, and that δ_r is constant on
+the path and g_r is not, so z^AB meets Σ_r δ_r D_C g_r too: at a least
+weight of 6.4e-4 S is 3 % short of the difference
+([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md), "The converged
+point's share"). ‖A⁻¹‖ is the larger of the CASSCF cubic's worked 20 and
 1/ρ, ρ the probe column's Rayleigh quotient on H̃ (`fb_mcscf::zvector`,
 "The block solve"): A⁻¹'s orbital block is H̃⁻¹, so 1/ρ is under ‖A⁻¹‖, and
 where it passes 20 the worked value is short. At skew H₃⁺ under a least

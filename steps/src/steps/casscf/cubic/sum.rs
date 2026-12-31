@@ -220,6 +220,22 @@ fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Casscf>>) -> Status
 /// its estimate takes.
 pub(crate) const A_INVERSE_NORM: f64 = 20.0;
 
+/// `‖Σ_r (a_r − w_r) g_r‖`, `at` the weights a and `held` w, every root's
+/// g_r in `gradients`, a root after another.
+pub(crate) fn weights_residual(at: &[f64], held: &[f64], gradients: &[f64]) -> f64 {
+    let count = gradients.len() / held.len();
+    (0..count)
+        .map(|i| {
+            let roots = at.iter().zip(held).enumerate();
+            let sum: f64 = roots
+                .map(|(r, (a, w))| (a - w) * gradients[r * count + i])
+                .sum();
+            sum * sum
+        })
+        .sum::<f64>()
+        .sqrt()
+}
+
 /// "The residuals"' τ, the largest unreduced residual of the CP columns
 /// and at a state average's root of z^x, and estimate S of what the solves
 /// and the converged point leave in `total`: the first-order solves

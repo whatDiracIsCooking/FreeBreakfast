@@ -399,8 +399,8 @@ hartree/bohr³, each run at the product's step of an eighth (#7181):
 
 Skew H₃⁺ (`nevpt2_hessian_light/h3p_skew_631g_sa2.toml`: 6-31G /
 cc-pVDZ-JKFIT, CAS(2,2)) at three fixed weights, SC, the debug binary on a
-GH200, 2026-12-31 (#7747), one run each, about 90 s a chain. No run here
-has a dynamic weight. Each total against the same point's at the smallest
+GH200, 2026-12-31 (#7747), one run each, about 90 s a chain. No run of this
+table has a dynamic weight. Each total against the same point's at the smallest
 ‖g‖; "solves" is `residual_estimate` with the solves' share alone at
 ‖A⁻¹‖ = 20, "whole" the estimate of [`nevpt2_cubic.md`](../nevpt2_cubic.md),
 "The residuals", at the 1/ρ measured where it is given and at 20
@@ -427,3 +427,21 @@ elsewhere, computed from the looser run's own numbers.
   2.2e-7 apart on 21.9, `multiplier_z` 1.0e-7 and `multiplier_zc` 5.2e-8,
   the other terms the dynamic path forms under 6.2e-9; the two solves'
   shares sum to 5.1e-8, the two estimates to 7.0e-7.
+
+At dynamic weights, β = 3, on the same card and day (#7772), one run each
+from the SCF: the default `conv_tol_grad` against 1e-11, whose ‖g‖ is
+under 1e-11. "Held" is ‖Σ_r (w_r(E) − w_r) g_r‖, "without" S at ‖g‖
+alone.
+
+| Roots, state; span | 1/ρ | ‖g‖ | Held | Largest difference, of | Without | Whole |
+|---|---:|---:|---:|---:|---:|---:|
+| 2, 1; Cartesians | 40.1 | 2.5e-10 | 2.7e-9 | 1.4e-6, 4.6 | 2.8e-7 | 3.3e-6 |
+| 2, 1; two Cartesians | 40.1 | 2.5e-10 | 2.7e-9 | 1.2e-6, 1.4 | 1.3e-7 | 1.5e-6 |
+| 3, 2; Cartesians | 41.0 | 3.6e-10 | 3.9e-9 | **1.43e-4**, 69 | 1.2e-5 | 1.39e-4 |
+
+- The default run's held weights are 5.4e-9 off the energies' own at two
+  roots, those of the 1e-11 run 1.5e-10.
+- Over a span of two Cartesians max\|E\| is the span's, and the whole
+  estimate is 1.3 times the difference.
+- At three roots, the least weight 6.4e-4, the whole estimate is 3 % short,
+  and the two runs' sum, 1.41e-4, 1 %: S is an estimate, not a bound.

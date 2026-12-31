@@ -26,17 +26,25 @@ use fb_steps::{Casscf, CasscfStep, Config, Cubic, run};
 
 use crate::common;
 
+/// The tight run's `[casscf]` keys.
+pub(crate) const TIGHT: &str = "conv_tol = 1e-12\nconv_tol_grad = 1e-11\n";
+
 /// The cubic of `root` of `average`, `[casscf]`'s roots and weights, at the
-/// `[casscf]` keys `converged`: its total, τ, S and the ‖g‖ the CASSCF
-/// stopped at.
+/// `[casscf]` keys `converged`, beside the tables `method`: its total, τ, S
+/// and the ‖g‖ the CASSCF stopped at.
 // FULL CHAIN: the CASSCF's own convergence is the case's subject.
-fn at(root: usize, average: &str, converged: &str) -> (Vec<f64>, f64, f64, f64) {
+pub(crate) fn at(
+    root: usize,
+    average: &str,
+    converged: &str,
+    method: &str,
+) -> (Vec<f64>, f64, f64, f64) {
     let data = common::data("nevpt2_hessian_light");
     let text = std::fs::read_to_string(data.join("h3p_skew_631g_sa2.toml")).unwrap();
     let (scf, _) = text.split_once("[casscf]\n").expect("the fixture's tables");
     let text = format!(
         "{scf}[casscf]\nncas = 2\nnelecas = 2\n{average}response_tolerance = 1e-11\n\
-         {converged}[cubic]\nroot = {root}\nwrite = false\n"
+         {converged}{method}[cubic]\nroot = {root}\nwrite = false\n"
     );
     let mut config = Config::parse(&text, &data).unwrap();
     config.output = None;
@@ -65,8 +73,9 @@ fn the_cubic_moves_within_its_estimate_between_two_converged_points() {
         (2, "nroots = 3\nweights = [0.5, 0.3, 0.2]\n"),
         (1, "nroots = 2\ndynamic_weights_beta = 3.0\n"),
     ] {
-        let (tight, _, s_tight, _) = at(root, average, "conv_tol = 1e-12\nconv_tol_grad = 1e-11\n");
-        let (loose, tau, s_loose, g) = at(root, average, "conv_tol = 1e-6\nconv_tol_grad = 1e-6\n");
+        let (tight, _, s_tight, _) = at(root, average, TIGHT, "");
+        let (loose, tau, s_loose, g) =
+            at(root, average, "conv_tol = 1e-6\nconv_tol_grad = 1e-6\n", "");
         assert!(
             g >= 100.0 * tau,
             "the loose run's point moves it, ‖g‖ {g:e}, not τ {tau:e}"
