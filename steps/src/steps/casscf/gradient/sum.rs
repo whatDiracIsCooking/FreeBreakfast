@@ -26,7 +26,7 @@
 //! roots`, `gradient.npy` is `k × n_atom × 3`, the states leading in the
 //! list's order, and `gradient.json` gains `roots` and holds each state's
 //! field as a list in that order, `gradient_norm`, `weights`,
-//! `contraction` and `eigenvalues` once; a load of a record of other
+//! `contraction`, `eigenvalues` and CASPT2's settings once; a load of a record of other
 //! states is refused naming the key and the file.
 
 use std::marker::PhantomData;
@@ -59,8 +59,8 @@ use crate::steps::{Entry, StepKind, aux_basis};
 
 /// Holds the CASSCF's part of [`GradientOutput`], `Gradient<Casscf>`'s.
 ///
-/// It is the gradient of the CASSCF's root `[gradient] root`, or of each QD
-/// state of `[gradient] roots`, one after another in the output's total
+/// It is the gradient of the CASSCF's root `[gradient] root`, or of each
+/// multistate state of `[gradient] roots`, one after another in the output's total
 /// (`docs/casscf_gradient.md`, "The gradient"), `n_atom × 3` at `3 A + k`,
 /// hartree/bohr,
 ///
@@ -91,9 +91,9 @@ pub struct CasscfGradientRecord {
     /// `nevpt2_response`'s scalars, which `gradient.json` holds beside the
     /// CASSCF's; empty otherwise.
     pub(super) nevpt2: Vec<Nevpt2Record>,
-    /// Beside `[caspt2]`, the CASPT2 gradient's, `caspt2_response`'s
-    /// scalars; none otherwise.
-    pub(super) caspt2: Option<Caspt2Record>,
+    /// Beside `[caspt2]`, the CASPT2 gradient's a state,
+    /// `caspt2_response`'s scalars; empty otherwise.
+    pub(super) caspt2: Vec<Caspt2Record>,
 }
 
 impl CasscfGradientRecord {
@@ -189,7 +189,7 @@ impl Step<MainBus> for Gradient<Casscf> {
                 mix: budget.heap(dynamic),
                 residuals: budget.heap(dynamic),
                 nevpt2: Vec::new(),
-                caspt2: None,
+                caspt2: Vec::new(),
             }),
         })
     }
@@ -246,12 +246,16 @@ impl Step<MainBus> for Gradient<Casscf> {
             (record.mix.iter_mut().zip(nevpt2.mix(0))).for_each(|(to, v)| *to = *v);
         }
         if let Some(caspt2) = view.read_optional(Caspt2ResponseStep) {
-            let r = Caspt2Record::of(&caspt2);
-            record.energies.fill(r.e_casscf + r.e2);
-            record.caspt2 = Some(r);
+            record.caspt2 = (record.roots.iter().enumerate())
+                .map(|(k, &root)| Caspt2Record::of(&caspt2, k, root))
+                .collect();
+            for (energy, r) in record.energies.iter_mut().zip(&record.caspt2) {
+                *energy = r.e_casscf + r.e2;
+            }
             record.residuals.copy_from_slice(caspt2.residuals());
-            let mix = caspt2.pass().mix;
-            (record.mix.iter_mut().zip(mix)).for_each(|(to, v)| *to = *v);
+            // Dynamic weights hold one state's.
+            let passes = caspt2.passes();
+            (record.mix.iter_mut().zip(passes[0].mix)).for_each(|(to, v)| *to = *v);
         }
         record.gradient_norm = casscf.gradient_norm();
         record.weights.copy_from_slice(casscf.weights());

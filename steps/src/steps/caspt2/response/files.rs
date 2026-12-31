@@ -1,15 +1,18 @@
 //! `caspt2_response`'s files (`docs/step_files.md`, "Files"), of its
 //! `Output`: `caspt2_response.json` ([`Record`]), the energies, the
-//! diagnostics, of a root of an average its mix, ζ and Θ, and the arrays'
-//! names; the multipliers Z
+//! diagnostics, over an average the root's or the state's mix, ζ and Θ,
+//! and the arrays' names; the multipliers Z
 //! (`caspt2_z_orbital.npy`, over the packed pairs), z (`caspt2_z_ci.npy`,
 //! every root's full layout, root r's from `r dim`) and z^c (`caspt2_inactive.npy`, `n_mo × n_mo`);
 //! and the extra MO adjoint, h̄ (`caspt2_adjoint_h.npy`, `n_mo × n_mo`), Λ
 //! (`caspt2_adjoint_lambda.npy`, `n_aux × n_mo × n_mo` in Fortran order,
 //! the aux index fastest) and X (`caspt2_adjoint_x.npy`, `n_mo × n_mo`).
+//! Of several `[gradient] roots`, each array has a trailing axis over them,
+//! and the record their `states` beside each state's field as a list, but
+//! [`ONCE`]'s.
 
 use fb_ci::strings::StringSet;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::caspt2::CLASSES;
 use serde::{Deserialize, Serialize};
@@ -19,7 +22,11 @@ use super::{Caspt2ResponseOutput, Caspt2ResponseReport, Caspt2ResponseStep};
 use crate::bus::{Config, Dims, Shared};
 use crate::files::{File, HostArray, read_back};
 use crate::registry::Entry;
+use crate::steps::caspt2::options::Multistate;
 use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::gradient::record::{joined, state_of};
+use crate::steps::densities::Scf;
+use crate::steps::gradient::sum::Gradient;
 
 /// The record's name.
 pub(super) const RECORD: &str = "caspt2_response.json";
@@ -60,9 +67,21 @@ struct Record {
     residual: f64,
     products: usize,
     asymmetry: [f64; 6],
-    /// `[gradient] root`, of an average alone, as the rest to `arrays`.
+    /// Of an average alone, as the rest to `arrays`: `[gradient] root`,
+    /// under a multistate form `state` with the form, H_eff's eigenvalues
+    /// and gap and max |τ|.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     root: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    multistate: Option<Multistate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    eigenvalues: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heff_gap: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tau: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     max_zeta: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,9 +101,35 @@ struct Record {
     arrays: Vec<String>,
 }
 
-/// `caspt2_response.json` from `out`.
+/// The fields a record of several states holds once ([`joined`]).
+const ONCE: [&str; 8] = [
+    "states",
+    "frozen_core",
+    "shift",
+    "imaginary_shift",
+    "multistate",
+    "eigenvalues",
+    "response_residuals",
+    "arrays",
+];
+
+/// `caspt2_response.json` from `out`: of several states, each one's record
+/// joined beside `states`.
 fn record(out: &Caspt2ResponseOutput, _: &Shared) -> serde_json::Value {
-    let r = &out.report;
+    let mut parts: Vec<_> = (0..out.report.len()).map(|k| of(out, k)).collect();
+    if parts.len() == 1 {
+        return parts.remove(0);
+    }
+    let mut record = joined(&parts, &ONCE);
+    record["states"] = (out.average.as_ref())
+        .map_or(Vec::new(), |a| a.states.clone())
+        .into();
+    record
+}
+
+/// The record of state `k` of `out`'s, without `states`.
+fn of(out: &Caspt2ResponseOutput, k: usize) -> serde_json::Value {
+    let r = &out.report[k];
     let (frozen_core, shift, imaginary_shift) = out.settings;
     let classes = (CLASSES.iter().zip(r.classes))
         .zip(r.dropped)
@@ -95,7 +140,11 @@ fn record(out: &Caspt2ResponseOutput, _: &Shared) -> serde_json::Value {
         })
         .collect();
     let average = out.average.as_ref();
-    let of = |slab: fn(&Average) -> &[f64]| average.map_or(Vec::new(), |a| slab(a).to_vec());
+    let multistate = average.filter(|a| a.form != Multistate::None);
+    let whole = |slab: fn(&Average) -> &[f64]| average.map_or(Vec::new(), |a| slab(a).to_vec());
+    let slab = |slab: fn(&Average) -> &[f64]| {
+        average.map_or(Vec::new(), |a| slab(a)[a.at(slab(a), k)].to_vec())
+    };
     let record = Record {
         frozen_core,
         shift,
@@ -113,13 +162,21 @@ fn record(out: &Caspt2ResponseOutput, _: &Shared) -> serde_json::Value {
         residual: r.residual,
         products: r.products,
         asymmetry: r.asymmetry,
-        root: average.map(|a| a.root),
+        root: match multistate {
+            None => average.map(|a| a.states[k]),
+            Some(_) => None,
+        },
+        multistate: multistate.map(|a| a.form),
+        state: multistate.map(|a| a.states[k]),
+        eigenvalues: whole(|a| &a.eigenvalues),
+        heff_gap: r.heff_gap,
+        tau: r.tau,
         max_zeta: r.max_zeta,
         root_gap: r.root_gap,
-        mix: of(|a| &a.mix),
-        pairs: of(|a| &a.pairs),
-        theta: of(|a| &a.theta),
-        response_residuals: of(|a| &a.residuals),
+        mix: slab(|a| &a.mix),
+        pairs: slab(|a| &a.pairs),
+        theta: slab(|a| &a.theta),
+        response_residuals: whole(|a| &a.residuals),
         arrays: ARRAYS.map(str::to_owned).to_vec(),
     };
     serde_json::to_value(record).expect("the record is plain numbers")
@@ -127,43 +184,79 @@ fn record(out: &Caspt2ResponseOutput, _: &Shared) -> serde_json::Value {
 
 /// `caspt2_response.json` read back into `out`: refused, `InvalidConfig`
 /// naming the step's table and the file, where its frozen core or shifts
-/// are not the config's, its classes are not eight or it is another root's
-/// ([`Average::read_back`]).
+/// are not the config's, its classes are not eight or it is of another
+/// root, form or list of states ([`Average::check`]).
 fn set_record(out: &mut Caspt2ResponseOutput, _: &Shared, value: serde_json::Value) -> Status {
-    let r: Record = read_back::<Caspt2ResponseStep, _>(RECORD, value)?;
-    let settings = (r.frozen_core, r.shift, r.imaginary_shift);
-    if settings != out.settings || r.classes.len() != CLASSES.len() {
-        return Err(Error::config(format!(
-            "[{}] load = true: '{RECORD}' is the record of {} classes at (frozen_core, shift, \
-             imaginary_shift) = {settings:?}, not of eight at [caspt2]'s {:?}",
-            Caspt2ResponseStep::TABLE,
-            r.classes.len(),
-            out.settings
-        )));
-    }
-    let slabs = [&r.mix, &r.pairs, &r.theta, &r.response_residuals];
-    Average::read_back(out.average.as_mut(), r.root, slabs)?;
-    out.report = Caspt2ResponseReport {
-        e_casscf: r.e_casscf,
-        e_shift: r.e_shift,
-        e2: r.e2,
-        classes: std::array::from_fn(|k| r.classes[k].energy),
-        dropped: std::array::from_fn(|k| r.classes[k].dropped),
-        solves: [r.amplitude_residual, r.multiplier_residual],
-        least_denominator: r.least_denominator,
-        phi: r.phi,
-        max_zc: r.max_zc,
-        min_inactive_gap: r.min_inactive_gap,
-        residual: r.residual,
-        products: r.products,
-        asymmetry: r.asymmetry,
-        max_zeta: r.max_zeta,
-        root_gap: r.root_gap,
+    let states = value.get("states").cloned().unwrap_or_default();
+    let states: Option<Vec<usize>> = read_back::<Caspt2ResponseStep, _>(RECORD, states)?;
+    let records: Vec<Record> = match &states {
+        None => Vec::from([read_back::<Caspt2ResponseStep, _>(RECORD, value)?]),
+        Some(states) => (0..states.len())
+            .map(|k| read_back::<Caspt2ResponseStep, _>(RECORD, state_of(&value, k, &ONCE)))
+            .collect::<Result<_>>()?,
     };
+    for r in &records {
+        let settings = (r.frozen_core, r.shift, r.imaginary_shift);
+        if settings != out.settings || r.classes.len() != CLASSES.len() {
+            return Err(Error::config(format!(
+                "[{}] load = true: '{RECORD}' is the record of {} classes at (frozen_core, \
+                 shift, imaginary_shift) = {settings:?}, not of eight at [caspt2]'s {:?}",
+                Caspt2ResponseStep::TABLE,
+                r.classes.len(),
+                out.settings
+            )));
+        }
+        let lens = [
+            &r.mix,
+            &r.pairs,
+            &r.theta,
+            &r.response_residuals,
+            &r.eigenvalues,
+        ];
+        let one = r.state.or(r.root).unwrap_or(0);
+        let got = (
+            r.multistate.unwrap_or_default(),
+            states.clone().unwrap_or_else(|| Vec::from([one])),
+            lens.map(Vec::len),
+        );
+        Average::check(&got, out.average.as_ref())?;
+    }
+    for (k, r) in records.into_iter().enumerate() {
+        if let Some(average) = out.average.as_mut() {
+            let slabs = [
+                &r.mix[..],
+                &r.pairs,
+                &r.theta,
+                &r.response_residuals,
+                &r.eigenvalues,
+            ];
+            average.read_back(k, slabs);
+        }
+        out.report[k] = Caspt2ResponseReport {
+            e_casscf: r.e_casscf,
+            e_shift: r.e_shift,
+            e2: r.e2,
+            classes: std::array::from_fn(|k| r.classes[k].energy),
+            dropped: std::array::from_fn(|k| r.classes[k].dropped),
+            solves: [r.amplitude_residual, r.multiplier_residual],
+            least_denominator: r.least_denominator,
+            phi: r.phi,
+            max_zc: r.max_zc,
+            min_inactive_gap: r.min_inactive_gap,
+            residual: r.residual,
+            products: r.products,
+            asymmetry: r.asymmetry,
+            max_zeta: r.max_zeta,
+            root_gap: r.root_gap,
+            tau: r.tau,
+            heff_gap: r.heff_gap,
+        };
+    }
     Ok(())
 }
 
-/// The record, the multipliers and the extra adjoint (the module doc).
+/// The record, the multipliers and the extra adjoint (the module doc), of
+/// several states a trailing axis over them.
 pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutput>> {
     let space = config.options::<CasscfStep>().space(config, dims).ok();
     let (m, q) = (dims.n_ao, dims.eri.n_aux);
@@ -175,20 +268,25 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutp
         set(s.electrons.0) * set(s.electrons.1)
     }) * config.options::<CasscfStep>().nroots;
     let [z_o, z_c, zc, h_bar, lambda, x] = ARRAYS;
+    let states = (config.options::<Gradient<Scf>>().roots.as_ref()).map_or(1, Vec::len);
+    let each = |shape: &[usize]| {
+        let axis = (states > 1).then_some(states);
+        shape.iter().copied().chain(axis).collect::<Vec<_>>()
+    };
     let host = |name, shape: &[usize], array: HostArray<Caspt2ResponseOutput>| {
-        File::host(name, shape.to_vec(), false, array)
+        File::host(name, each(shape), false, array)
     };
     Vec::from([
         File::record(RECORD, record, set_record),
         File::device(
             z_o,
-            Vec::from([count]),
+            each(&[count]),
             |out| std::slice::from_ref(&out.z_o),
             |out| std::slice::from_mut(&mut out.z_o),
         ),
         File::device(
             z_c,
-            Vec::from([dim]),
+            each(&[dim]),
             |out| std::slice::from_ref(&out.z_c),
             |out| std::slice::from_mut(&mut out.z_c),
         ),
@@ -203,21 +301,22 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutp
     ])
 }
 
-/// The step's lines: the energies and the solves, then the diagnostics.
+/// The step's lines, a state's: the energies and the solves, the
+/// diagnostics, and over an average its own.
 pub(super) fn report(out: &Caspt2ResponseOutput) -> Vec<String> {
-    let r = &out.report;
-    let mut lines = Vec::from([
-        format!(
+    let mut lines = Vec::new();
+    for (k, r) in out.report.iter().enumerate() {
+        lines.push(format!(
             "caspt2_response: E2 = {:.10} Eh over the CASSCF's {:.10}; the amplitudes at {:.1e}, \
              their multiplier at {:.1e}, the Z-vector at {:.3e} in {} products",
             r.e2, r.e_casscf, r.solves[0], r.solves[1], r.residual, r.products
-        ),
-        format!(
+        ));
+        lines.push(format!(
             "caspt2_response: max |z^c| {:.3e}, min inactive gap {:.3e}, Φ {:.3e}; the gate's \
              blocks {:?}",
             r.max_zc, r.min_inactive_gap, r.phi, r.asymmetry
-        ),
-    ]);
-    lines.extend(out.average.as_ref().map(|a| a.line(r)));
+        ));
+        lines.extend(out.average.as_ref().map(|a| a.line(k, r)));
+    }
     lines
 }

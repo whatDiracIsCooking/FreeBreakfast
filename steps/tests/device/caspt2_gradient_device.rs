@@ -99,7 +99,7 @@ fn holds(method: &str, keys: &str, settings: [f64; 3]) {
     let reference = reference(WATER, method);
 
     let response = ran.plan.output(Caspt2ResponseStep);
-    let report = response.report();
+    let report = response.report(0);
     println!("{method}: {report:?}");
     assert!(report.residual <= tolerance && report.products > 0);
     assert!(report.solves.iter().all(|r| *r <= 1e-10), "{report:?}");

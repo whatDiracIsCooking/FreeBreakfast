@@ -133,6 +133,12 @@ const STAYS: &[(&str, &str)] = &[
          one a slow case; the Lagrangian's numbers are fb-mrpt's",
     ),
     (
+        "caspt2_xms_gradient_device",
+        "its subject is what `caspt2_response` hands the one derivative pass of several XMS \
+         states, each against its own run's: one chain run a kind of weights; the Lagrangian's \
+         numbers are fb-mrpt's",
+    ),
+    (
         "nevpt2_empty_core_gradient_device",
         "its subject is the NEVPT2 gradient chain from the config on a space with no core, \
          whose stage the chain lays (#6068), against a committed difference of the chain's \

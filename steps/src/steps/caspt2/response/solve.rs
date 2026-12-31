@@ -1,0 +1,219 @@
+//! `caspt2_response`'s second stage ([`solve`]): the Lagrangian of the
+//! CASSCF's root, or XMS's forward and each state's
+//! (`docs/caspt2_gradient.md`, "The Lagrangians"), each one's multipliers,
+//! extra adjoint and diagnostics into the `Output` ([`Answer`]).
+
+use fb_core::error_handling::{Result, Status};
+use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
+use fb_core_gpu::device::{DeviceSlice, part, part_mut};
+use fb_core_gpu::flow::Held;
+use fb_core_gpu::{scope, turn_read};
+use fb_mcscf::zvector::rotating_pairs;
+use fb_mrpt::caspt2::lagrangian::{self, Given, Multistate, RESPONSE, Root};
+use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Solved};
+
+use super::average::root_gap;
+use super::output::{Caspt2ResponseOutput, Caspt2ResponseReport};
+use super::tenants::Spans;
+use crate::steps::GPU0;
+use crate::steps::caspt2::options::Multistate as Form;
+use crate::steps::nevpt2::response::prelude::Point;
+
+/// The CASSCF's solution, and what the solve reads beside it.
+pub(super) struct On<'a> {
+    pub(super) at: At<'a>,
+    /// The Z-vector's, `[casscf] response_tolerance`.
+    pub(super) tolerance: f64,
+    /// The nuclear repulsion, which H_eff leaves out.
+    pub(super) e_nuc: f64,
+}
+
+/// One Lagrangian's sums and multipliers until they are in the `Output`.
+struct Answer<'l> {
+    /// h̄, Λ and X on gpu0.
+    sums: [DeviceScratch<'l, f64>; 3],
+    /// Z's and z's host ends.
+    multipliers: [PinnedScratch<'l, f64>; 2],
+    /// The adjoint's way down, B's free host end.
+    end: PinnedScratch<'l, f64>,
+    /// Θ the rotating pairs' and ζ every pair's.
+    rotations: [Vec<f64>; 2],
+}
+
+/// [`Answer`]'s sums as a Lagrangian writes them.
+type Sums<'s, 'l> =
+    Adjoints<'s, DeviceScratch<'l, f64>, &'s mut DeviceScratch<'l, f64>, DeviceScratch<'l, f64>>;
+
+impl<'l> Answer<'l> {
+    /// The parts a Lagrangian writes, z^c into `inactive`.
+    fn parts<'s>(&'s mut self, inactive: &'s mut [f64]) -> (Sums<'s, 'l>, Solved<'s>) {
+        let [h_bar, lambda, x] = &mut self.sums;
+        let [z_o, z_c] = &mut self.multipliers;
+        let [theta, zeta] = &mut self.rotations;
+        let solved = Solved {
+            inactive,
+            z_o,
+            z_c,
+            theta,
+            zeta,
+        };
+        (Adjoints { h_bar, lambda, x }, solved)
+    }
+
+    /// State `k`'s Z and z up into `out`'s, its h̄, Λ and X down, and with
+    /// the diagnostics `report` its `mix`, ζ and Θ over an average at the
+    /// CASSCF `on`; the host ends home again.
+    ///
+    /// # Errors
+    /// A copy's or a read's failure.
+    fn leave(
+        self,
+        out: &mut Caspt2ResponseOutput,
+        held: &mut Held<'_>,
+        on: &On<'_>,
+        k: usize,
+        mix: &[f64],
+        report: Caspt2ResponseReport,
+    ) -> Result<Self> {
+        let Self {
+            sums,
+            multipliers: [z_o, z_c],
+            mut end,
+            rotations,
+        } = self;
+        let stream = held.gpu(GPU0).stream();
+        let (o, c) = (z_o.len(), z_c.len());
+        let up = stream
+            .upload(&mut part_mut(&mut out.z_o, k * o, o), z_o)?
+            .join(stream.upload(&mut part_mut(&mut out.z_c, k * c, c), z_c)?)?;
+        let (z_o, z_c) = turn_read!(up)?;
+        for (from, to) in (sums.iter()).zip([&mut out.h_bar, &mut out.lambda, &mut out.x]) {
+            let len = from.len();
+            end = turn_read!(stream.download(end, &part(from, 0, len))?)?;
+            to[k * len..(k + 1) * len].copy_from_slice(&end[..len]);
+        }
+        out.report[k] = report;
+        if let Some(to) = &mut out.average {
+            let [theta, zeta] = &rotations;
+            let largest = to.set(k, mix, on.at.weights, zeta, theta);
+            out.report[k].max_zeta = Some(largest);
+            out.report[k].root_gap = Some(root_gap(on.at.energies));
+        }
+        Ok(Self {
+            sums,
+            multipliers: [z_o, z_c],
+            end,
+            rotations,
+        })
+    }
+}
+
+/// The Lagrangians at `on`, `point`'s, under the scope `lagrangian`: of
+/// the CASSCF's root, or of a multistate form ([`states`]) each state's.
+///
+/// # Errors
+/// The Lagrangian's, and at dynamic weights the roots' solves'; a copy's or
+/// a read's failure.
+pub(super) fn solve<'l>(
+    out: &mut Caspt2ResponseOutput,
+    held: &mut Held<'_>,
+    t: Spans,
+    scratch: &'l Lease<'_>,
+    on: &On<'_>,
+    mut point: Point<'_, 'l>,
+) -> Status {
+    let _stage = scope!(info, "lagrangian");
+    let given = Given {
+        b: point.integrals.1,
+        parity: point.roots.1.1,
+        options: &RESPONSE,
+    };
+    let at = &on.at;
+    let mut lagrange = t.lagrangian.carve(scratch);
+    let mut average = t.average.map(|spans| spans.carve(scratch, &point));
+    let mut root = 0;
+    if let (Some(turned), Some(to)) = (&mut average, &mut out.average) {
+        root = to.states[0];
+        lagrange.root_frame(held, at, &given, root, &mut turned.frame)?;
+        turned.solve(held, at, &mut point, on.tolerance, &mut to.residuals)?;
+    }
+    let n = at.weights.len();
+    let rotating = rotating_pairs(at.weights).filter(|&p| p).count();
+    let mut answer = Answer {
+        sums: t.adjoint.map(|span| scratch.device(GPU0, span)),
+        multipliers: t.multipliers.map(|span| scratch.pinned(GPU0, span)),
+        end: point.h_b,
+        rotations: [rotating, n * (n - 1) / 2].map(|len| std::iter::repeat_n(0.0, len).collect()),
+    };
+    let mut response = Response {
+        relaxed: &mut point.relaxed,
+        diagonal: point.diagonal,
+        tolerance: on.tolerance,
+        dynamic: None,
+        start: None,
+        extra: None,
+    };
+    if out.form() != Form::None {
+        return states(out, held, &mut lagrange, on, &given, response, answer);
+    }
+    let weighted = average.as_ref().and_then(|on| on.weighted.as_ref());
+    let dynamic = weighted.map(|(roots, _)| roots.dynamic(at.energies));
+    response.dynamic = dynamic.as_ref();
+    let (mut sums, mut solved) = answer.parts(&mut out.zc);
+    let got = match &average {
+        None => lagrange.lagrangian(held, at, &given, response, &mut sums, &mut solved)?,
+        Some(turned) => {
+            let frame = part(&turned.frame, 0, turned.frame.len());
+            let of = Root { given, root, frame };
+            lagrange.root_lagrangian(held, at, &of, response, &mut sums, &mut solved)?
+        }
+    };
+    let report = Caspt2ResponseReport::new(&got, at.energies[root]);
+    answer.leave(out, held, on, 0, &got.responded.mix, report)?;
+    Ok(())
+}
+
+/// XMS's forward once, H_eff's eigenvalues into `out`, then each of its
+/// states' Lagrangian in their order over the forward's arrays
+/// (`docs/caspt2_gradient.md`, "Steps").
+///
+/// # Errors
+/// The forward's; `Numerical` for a state within 1e-8 hartree of another;
+/// each Lagrangian's, naming the state; a copy's or a read's failure.
+fn states(
+    out: &mut Caspt2ResponseOutput,
+    held: &mut Held<'_>,
+    lagrange: &mut lagrangian::Tenants<'_>,
+    on: &On<'_>,
+    given: &Given<'_>,
+    response: Response<'_, '_, '_, '_>,
+    mut answer: Answer<'_>,
+) -> Status {
+    let at = &on.at;
+    let energy = lagrange.xms_forward(held, at, given)?;
+    let states = (out.average.as_mut()).map_or(Vec::new(), |average| {
+        average.set_eigenvalues(&energy, on.e_nuc);
+        average.states.clone()
+    });
+    for (k, state) in states.into_iter().enumerate() {
+        let (w, gap) = lagrangian::state(&energy.heff, state)?;
+        let of = Multistate {
+            given: *given,
+            energy: &energy,
+            w: &w,
+        };
+        let zc = out.zc.len() / out.report.len();
+        let (mut sums, mut solved) = answer.parts(&mut out.zc[k * zc..(k + 1) * zc]);
+        let response = Response {
+            relaxed: &mut *response.relaxed,
+            ..response
+        };
+        let got = lagrange
+            .xms_lagrangian(held, at, &of, response, &mut sums, &mut solved)
+            .map_err(|e| e.with_context(format!("caspt2_response: state {state}")))?;
+        let mut report = Caspt2ResponseReport::state(&got, &energy, &w, on.e_nuc);
+        report.heff_gap = Some(gap);
+        answer = answer.leave(out, held, on, k, &got.responded.mix, report)?;
+    }
+    Ok(())
+}
