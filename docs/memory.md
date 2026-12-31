@@ -511,7 +511,9 @@ leaked, every reach of the whole (the pinned slice, the device pointer a
 call takes) panics. A device buffer split at a byte offset
 (`DeviceBuf::split_at`) is two buffers of one allocation, each reached
 whole and carved apart from the other: a reach panics only while a carve
-meets its own bytes.
+meets its own bytes. A part starts where the cut is, not on a `Layout`'s
+64 bytes, so a tenant that would not start aligned to its element type is
+refused, always on.
 
 **Every record is a run of the allocation's bytes**, never empty, an
 invariant of the records checked around each carve, reach and release in

@@ -101,6 +101,10 @@ impl<T: Plain> DeviceBuf<T> {
         le!(span.end(), self.len() * size_of::<T>()),
         "the span is inside the buffer's bytes"
     )]
+    #[requires(
+        eq!((self.offset + span.offset) % align_of::<U>(), 0),
+        "the tenant starts aligned to its element type"
+    )]
     #[track_caller]
     pub fn tenant<U: Plain>(&mut self, span: &Span<U>) -> DeviceTenant<U> {
         let t = self
