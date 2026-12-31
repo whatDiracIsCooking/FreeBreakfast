@@ -7,7 +7,8 @@
 //! the contraction.
 //!
 //! - **The array** (`qd_equal_multiplier_term.npy`, `[path][pair][rung]
-//!   [row]`): along each [`Path`], for each of `multiplier::pairs`, D(k h)
+//!   [row]`): along each path, the CP path with κ_oo in it, then (κ_nr, c)
+//!   alone, κ_oo zero, for each of `multiplier::pairs`, D(k h)
 //!   at k in `RUNGS` from h = [`H`]: g's rows over the packed pairs, the
 //!   roots' CI rows and the pairs' ⟨c_s|H|c_r⟩, f^SA, then the energy's
 //!   difference and one evaluation's rounding.
@@ -65,15 +66,6 @@ const BARS: [(&str, f64); 5] = [
     ("pairs", 3e-10),
 ];
 
-/// A path through the point's inputs, the array's first axis.
-#[derive(Clone, Copy)]
-pub(crate) enum Path {
-    /// The CP path, κ_oo in it.
-    Whole,
-    /// (κ_nr, c) alone, κ_oo zero.
-    Turnless,
-}
-
 /// `run` at `p` with the tangents' (κ, ċ) `moved` in place of its own.
 fn along<T>(p: &mut Point, moved: [Vec<f64>; 2], run: impl FnOnce(&Point) -> T) -> T {
     let [kappa, c_dot] = moved;
@@ -84,7 +76,7 @@ fn along<T>(p: &mut Point, moved: [Vec<f64>; 2], run: impl FnOnce(&Point) -> T) 
     out
 }
 
-/// [`Path::Turnless`]'s tangents at `p`.
+/// The tangents at `p` with κ_oo out.
 fn turnless(p: &Point) -> [Vec<f64>; 2] {
     let w = &p.water;
     let pairs = Pairs::new(w.n_mo, w.n_core, w.n_act).expect("the pairs");
@@ -103,7 +95,7 @@ fn extents(p: &Point) -> [usize; 3] {
 }
 
 /// The guard's values at `p` (the module's "The guard"), each name's at
-/// R₀, then at R₀ + r with the parameters held and along each [`Path`].
+/// R₀, then at R₀ + r with the parameters held and along each path.
 ///
 /// # Panics
 /// If a plan fails.
@@ -146,14 +138,14 @@ fn taken() -> Value {
     json!({"h": H, "rungs": RUNGS, "seeds": SEEDS, "pairs": pairs()})
 }
 
-/// The committed D_ab g along `path` by its pair of directions, the guard
-/// held at `p`: the inputs unchanged and g within its bars, and the guard
+/// The committed D_ab g along each path, the whole one then the one with
+/// κ_oo out, by its pair of directions, the guard held at `p`: the inputs unchanged and g within its bars, and the guard
 /// told from one whose whole path lost κ_oo.
 ///
 /// # Panics
 /// If the set is missing, was taken at another step, seed or point, or is
 /// stale, naming the command that writes it again; if a plan fails.
-pub(crate) fn read(p: &mut Point, path: Path) -> HashMap<(usize, usize), Second> {
+pub(crate) fn read(p: &mut Point) -> [HashMap<(usize, usize), Second>; 2] {
     let start = Instant::now();
     let manifest = Manifest::read(SET);
     let mut got = held(p);
@@ -182,22 +174,24 @@ pub(crate) fn read(p: &mut Point, path: Path) -> HashMap<(usize, usize), Second>
     assert_eq!(shape, [2, pairs().len(), RUNGS.len(), rows], "{SET}.npy");
     let size = v.len() / 2;
     let [orbital, ci, _] = extents;
-    (pairs().into_iter())
-        .zip(v[path as usize * size..][..size].chunks(RUNGS.len() * rows))
-        .map(|(pair, v)| {
-            let d = [0, 1, 2].map(|k| {
-                let row = &v[k * rows..(k + 1) * rows];
-                Constraint {
-                    orbital: row[..orbital].to_vec(),
-                    ci: row[orbital..orbital + ci].to_vec(),
-                    f: row[orbital + ci..rows - 2].to_vec(),
-                    energy: row[rows - 2],
-                    rounding: row[rows - 1],
-                }
-            });
-            (pair, Second { h: H, d })
-        })
-        .collect()
+    [0, 1].map(|path| {
+        (pairs().into_iter())
+            .zip(v[path * size..][..size].chunks(RUNGS.len() * rows))
+            .map(|(pair, v)| {
+                let d = [0, 1, 2].map(|k| {
+                    let row = &v[k * rows..(k + 1) * rows];
+                    Constraint {
+                        orbital: row[..orbital].to_vec(),
+                        ci: row[orbital..orbital + ci].to_vec(),
+                        f: row[orbital + ci..rows - 2].to_vec(),
+                        energy: row[rows - 2],
+                        rounding: row[rows - 1],
+                    }
+                });
+                (pair, Second { h: H, d })
+            })
+            .collect()
+    })
 }
 
 /// The generator's body: the point, D_ab g along each path, and the guard,

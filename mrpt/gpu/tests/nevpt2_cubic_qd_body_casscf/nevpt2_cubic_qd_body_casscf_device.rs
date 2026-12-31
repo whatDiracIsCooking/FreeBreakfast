@@ -2,46 +2,44 @@
 //! `docs/nevpt2_cubic.md`, "A QD state", "The κ_oo rows at third order",
 //! "One root, assembled", "The bars"), SC and PC, at the harness's
 //! equal-weight QD point (`qd::point::Point::equal`), every pair an equal
-//! one, both contractions' W in one plan, along the straight set's seeded
-//! triples (its `SEEDS` and `TRIPLES`, full directions: the skew H₂CO is
-//! C₁). `nevpt2_cubic_qd_body_casscf_parts_device` is its sibling at
-//! unequal weights.
+//! one, along the straight set's seeded `TRIPLES`, full directions: the
+//! skew H₂CO is C₁. One plan runs both contractions
+//! (`qd::body_casscf`'s probe), each at (λ^C, ζ^C) and at (0, ζ^C − s), s
+//! `cas_parts::zeta_shifts`, which `casscf` adds to the ζ^C it is given.
+//! Its parts are affine in (λ^C, ζ^C), so the two give the call at zero:
+//! `z_terms` takes neither, `koo_rows` is `cas_parts::rows` at b^A's
+//! shares alone, `multiplier_z` the second call's, and `zeta_hessian` at s
+//! the first's less the second's.
 //!
-//! **Check (a) of ζ's Hessian share**: `zeta_hessian`
-//! contracted along the triple against the harness's multiplier term at
-//! λ^C zero but its pairs' rows ζ^C (`qd_equal_responses_zetax_<sc|pc>`):
-//! `qd::second`'s committed D_ab g, each pair's row ⟨c_s|H|c_r⟩, by
-//! `Second::term` summed over the triple's three pairings, at ζ^C
-//! with `cas_parts::zeta_shifts`' shift, as the part takes it. Its path
-//! is `Path::Turnless`, κ_oo out of the tangents: the side's ζ is
-//! unturned, so its share is D_AB (ζ^C·T) along (κ_nr, c) alone, and the
-//! κ_oo products of T are `koo_rows`' through G. The bar: twice the
-//! term's Richardson bar, plus ζ^C's bars through |R_ab g|. A triple
-//! whose term is within its bar is printed and not counted.
+//! **ζ's Hessian share**: `zeta_hessian` against the harness's multiplier
+//! term at λ^C zero but its pairs' rows ζ^C + s: `qd::second`'s committed
+//! D_ab g by `Second::term` over the triple's three pairings, κ_oo out of
+//! the path: the side's ζ is unturned, so its share is along (κ_nr, c)
+//! alone, and the κ_oo products of T are `koo_rows`' through G. The bar:
+//! twice the term's Richardson bar, plus ζ^C's bars through |R_ab g|.
+//! **The multiplier term**: ζ^C − s's share, `zeta_hessian` and what it
+//! moves of `koo_rows`, against that term along the whole path, at the
+//! same bar; and all λ^C and ζ^C move against
+//! `qd_equal_multiplier_<sc|pc>`'s `cas`, at twice its difference error
+//! plus b^A's shares' bars (`qd::rows_bar`), S = ‖A⁻¹‖ τ of the larger
+//! side and under PC ε / kept of it. Both sides take the committed λ^C and
+//! ζ^C, so their own bars cancel.
 //!
-//! **The whole side**: the parts with `zeta_third` (T's moved term and
-//! k = 2, 1 and 0 at the Lagrangian's ζ) and
-//! `qd_equal_skeleton_relaxed_<sc|pc>`'s k = 3, against
-//! `qd_equal_third_<sc|pc>`'s e_rho, orbital, ci and pairs rows (the pairs
-//! row ζ's) and `qd_equal_multiplier_<sc|pc>`'s `cas`, at the parts file's
-//! whole side's bar over these fixtures, S of `multiplier_z` and
-//! `zeta_hessian` together. **The Lagrangian's group** alone: the side at
-//! λ^C and ζ^C zero less E_ρ's parts and its κ_oo rows
-//! (`qd_equal_skeleton_root`'s k = 3), against the orbital, ci and pairs
-//! rows, at the parts file's third group's bar. A triple with a compared
-//! row the fixtures record within its error (the multiplier row's within
-//! its `difference_error`) is printed and not counted. **The controls**:
-//! - the side less ζ's shares, `zeta_third` and what ζ^C moves of
-//!   `zeta_hessian`, misses past the bar, and by more than ten times the
-//!   side's own miss, at every counted triple;
-//! - the group with `z_terms` at a zero equal pair's θ^x, and that less
-//!   the CI chart's multipliers too (`zeta_shifts`' part of `zeta_hessian`,
-//!   and `chart_multipliers`' term by `Second::term`), and with those
-//!   multipliers alone out: each term is under the bar, so the three are
-//!   told from the whole at [`GROUP_FLOOR`]: the group is within it and
-//!   each of the three past it, at every counted triple.
+//! **The whole side**: the parts with `zeta_third` and the relaxed
+//! functional's k = 3 (`qd_equal_skeleton`), against `qd_equal_third`'s
+//! e_rho, orbital, ci and pairs rows and `cas`, at the parts file's whole
+//! side's bar, S of `multiplier_z` and `zeta_hessian` together. **The
+//! Lagrangian's group**: the side at λ^C and ζ^C zero less E_ρ's parts,
+//! κ_oo rows and k = 3, against the orbital, ci and pairs rows, at the
+//! parts file's third group's bar. **The controls**: the side less ζ's
+//! shares misses past the bar and by ten times its own miss; and the group
+//! with `z_terms` at a zero equal pair's θ^x, without the CI chart's
+//! multipliers (`zeta_shifts`' part and `chart_multipliers`' term), and
+//! with neither, each a term under the bar, is told from the whole at
+//! [`GROUP_FLOOR`]: the group within it and each of the three past it.
 //!
-//! **Inputs**: the probe's, `qd::body_casscf`'s.
+//! A triple with a term or a compared row within its own error is printed
+//! and not counted, and each check counts one at least.
 //!
 //! Slow: the point's plan and this one, once for SC and PC.
 
@@ -50,19 +48,19 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use std::collections::HashMap;
 use std::time::Instant;
 
 use common::nevpt2_cubic::assembly::split;
-use common::nevpt2_cubic::multiplier::{Along, Term};
-use common::nevpt2_cubic::qd::b_shares;
+use common::nevpt2_cubic::multiplier::{Along, Second, Term};
 use common::nevpt2_cubic::qd::body_casscf::{
     Bare, chart_inputs, combined, probe_at, seen_in, shifted, x_rho, zeta_along, zeta_shifts,
 };
 use common::nevpt2_cubic::qd::body_probe::{along, tag};
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::rows_bar::rows_bar;
-use common::nevpt2_cubic::qd::second::{self as qd_second, Path};
 use common::nevpt2_cubic::qd::straight::directions;
+use common::nevpt2_cubic::qd::{b_shares, second as qd_second};
 use common::nevpt2_cubic::straight::TRIPLES;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{Manifest, read_in};
@@ -102,9 +100,134 @@ const TAU: f64 = 1e-10;
 /// 4/3 of it in R, against 1e-7 of `qd_equal_third`'s rows and 1e-10 from
 /// run to run. The floor is 2.7 of that; the least term out is 9.6e-6.
 const GROUP_FLOOR: f64 = 4e-6;
+/// `casscf`'s `koo_rows`, `multiplier_z` and `zeta_hessian`.
+const KOO: usize = 4;
+const MZ: usize = 5;
+const ZETA: usize = 6;
 
-/// Check (a) of ζ's Hessian share, of the whole side and of the
-/// Lagrangian's group, with their controls (the module's
+/// What [`multiplier_term`] reads at one contraction.
+struct TermInputs<'a> {
+    contraction: Contraction,
+    /// The triples' directions.
+    dirs: &'a [Vec<f64>],
+    /// The parts at (λ^C, ζ^C) and at (0, ζ^C − s).
+    whole: &'a [Vec<f64>; 8],
+    zeta: &'a [Vec<f64>; 8],
+    /// `cas_parts::rows` at b^A's shares alone.
+    alone: &'a [f64],
+    /// D_ab g along the whole path, and ζ^C − s along each direction.
+    seconds: &'a HashMap<(usize, usize), Second>,
+    along_d: Vec<Along>,
+    /// `qd_equal_multiplier`'s rows, and each one's visibility.
+    multiplier: &'a [f64],
+    visibility: &'a serde_json::Value,
+    /// b^A's shares' bars through the rows, ‖A⁻¹‖ and PC's least kept.
+    shares_bar: &'a [f64],
+    inverse_norm: f64,
+    least_kept: Option<f64>,
+}
+
+/// The multiplier term's two checks (the module's doc) along every triple:
+/// what is past its bar.
+fn multiplier_term(of: &TermInputs<'_>) -> Vec<String> {
+    let (contraction, dirs) = (of.contraction, of.dirs);
+    let mut past = Vec::new();
+    let (mut counted, mut whole_counted) = (0, 0);
+    for (row, triple) in TRIPLES.iter().enumerate() {
+        let at = format!("{contraction:?} {triple:?}");
+        let d = triple.map(|i| &dirs[i][..]);
+        let abs_d = triple.map(|i| dirs[i].iter().map(|v| v.abs()).collect::<Vec<f64>>());
+        let abs_d = [&abs_d[0][..], &abs_d[1][..], &abs_d[2][..]];
+        let koo_alone = along(of.alone, d);
+        // ζ^C's share against the whole path's.
+        let at_zeta = along(&of.zeta[ZETA], d);
+        let (koo_zeta, zeta) = (
+            along(&of.zeta[KOO], d) - koo_alone,
+            2.0 * at_zeta - along(&of.whole[ZETA], d),
+        );
+        let [i, j, l] = *triple;
+        let term = [(i, j, l), (j, l, i), (i, l, j)]
+            .iter()
+            .map(|&(a, b, c)| {
+                let l = &of.along_d[c];
+                of.seconds[&(a.min(b), a.max(b))].term(&l.value(), Some(&l.bar()))
+            })
+            .fold(Term::default(), |s, t| s.plus(&t));
+        let (want, richardson) = term.richardson(2);
+        let propagated = term.propagated.iter().sum::<f64>();
+        let bar = 2.0 * (richardson - propagated) + propagated;
+        let analytic = koo_zeta + zeta;
+        let (miss, visible) = ((analytic - want).abs(), want.abs() > bar);
+        println!(
+            "{at}: ζ^C's share {analytic:+.10e} (κ_oo rows \
+             {koo_zeta:+.6e}, zeta_hessian {zeta:+.6e}) against {want:+.10e} ± {bar:.3e}; miss \
+             {miss:.3e}, {:.3} of the bar{}",
+            miss / bar,
+            if visible {
+                ""
+            } else {
+                "; within its bar, not counted"
+            }
+        );
+        if visible {
+            counted += 1;
+            if miss > bar {
+                past.push(format!(
+                    "{at}: ζ^C's share {analytic:e} against {want:e}, off \
+                     {miss:e}, past {bar:e}"
+                ));
+            }
+        }
+        // The whole term.
+        let (koo, mz) = (
+            along(&of.whole[KOO], d) - koo_alone,
+            along(&of.whole[MZ], d) - along(&of.zeta[MZ], d),
+        );
+        let analytic = koo + mz + at_zeta;
+        let (cas, difference) = (
+            of.multiplier[row * CAS.2 + CAS.0],
+            of.multiplier[row * CAS.2 + CAS.1],
+        );
+        let larger = analytic.abs().max(cas.abs());
+        let kept = (of.least_kept).map_or(0.0, |kept| f64::EPSILON / kept * larger);
+        let bar =
+            2.0 * difference + along(of.shares_bar, abs_d) + of.inverse_norm * TAU * larger + kept;
+        let (miss, seen) = (
+            (analytic - cas).abs(),
+            of.visibility[row][1].as_f64().unwrap_or(0.0),
+        );
+        println!(
+            "{at}: the whole term {analytic:+.10e} (κ_oo rows {koo:+.6e}, \
+             multiplier_z {mz:+.6e}) against cas {cas:+.10e}, off {:+.3e}, {:.3} of the bar \
+             {bar:.3e}; visibility {seen:.1}",
+            analytic - cas,
+            miss / bar
+        );
+        if seen <= 1.0 {
+            println!("{at}: within its difference error, not counted");
+            continue;
+        }
+        whole_counted += 1;
+        if miss > bar {
+            past.push(format!(
+                "{at}: the whole term {analytic:e} against {cas:e}, off \
+                 {miss:e}, past {bar:e}"
+            ));
+        }
+    }
+    if whole_counted == 0 {
+        past.push(format!(
+            "{contraction:?}: no triple's whole term is visible"
+        ));
+    }
+    if counted == 0 {
+        past.push(format!("{contraction:?}: no triple's ζ^C share is visible"));
+    }
+    past
+}
+
+/// Check (a) of ζ's Hessian share, of the multiplier term, of the whole
+/// side and of the Lagrangian's group, with their controls (the module's
 /// doc), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -124,10 +247,11 @@ fn the_qd_casscf_side_is_the_whole_paths_at_equal_weights_sc_and_pc() {
         "every pair is an equal one"
     );
     println!("the QD point: {:.1} s", start.elapsed().as_secs_f64());
-    // D_ab g along (κ_nr, c) alone, the path `multiplier_z` takes, ahead of
-    // the probe, so that a stale set fails first.
-    let seconds = qd_second::read(&mut p, Path::Turnless);
-    let got = probe_at(&p, "qd_equal", &[Bare::Lagrangian, Bare::Still]);
+    // D_ab g along the whole path and along (κ_nr, c) alone, the path
+    // `multiplier_z` takes, ahead of the probe, so that a stale set fails
+    // first.
+    let [whole_path, seconds] = qd_second::read(&mut p);
+    let got = probe_at(&p, "qd_equal", &[Bare::Zeta, Bare::Still]);
     println!("the probe: {:.1} s", start.elapsed().as_secs_f64());
     let dim = p.roots.len() / p.weights.len();
     for (k, (mine, theirs)) in got.roots.chunks(dim).zip(p.roots.chunks(dim)).enumerate() {
@@ -186,6 +310,21 @@ fn the_qd_casscf_side_is_the_whole_paths_at_equal_weights_sc_and_pc() {
             (&kappa.0, &kappa.1),
             (&rho_share, &zero),
         );
+        // The side's κ_oo rows at λ^C and ζ^C zero.
+        let summed: Vec<f64> = (0..n * count)
+            .map(|e| {
+                (1..4)
+                    .map(|q| shares.value[q][(e % count) * n + e / count])
+                    .sum()
+            })
+            .collect();
+        let alone = cas_parts::rows(
+            &orbital_pairs,
+            m,
+            &p.qd[k].x,
+            (&kappa.0, &kappa.1),
+            (&summed, &zero),
+        );
         // The CI chart's rows along each direction.
         let (extents, columns, z) = chart_inputs(&p, k);
         let chart = cas_parts::chart_multipliers(extents, &columns, &z, &p.weights);
@@ -212,9 +351,25 @@ fn the_qd_casscf_side_is_the_whole_paths_at_equal_weights_sc_and_pc() {
             .map(|d| shifted(zeta_along(&p, &zetax, d), 1.0, &combined(&shifts, d)))
             .collect();
         let whole = &got.parts[k];
-        let [lagrangian, still] = &got.bare[k][..] else {
+        let [zeta_alone, still] = &got.bare[k][..] else {
             panic!("the two bare calls");
         };
+        past.extend(multiplier_term(&TermInputs {
+            contraction,
+            dirs: &dirs,
+            whole,
+            zeta: zeta_alone,
+            alone: &alone,
+            seconds: &whole_path,
+            along_d: (dirs.iter())
+                .map(|d| shifted(zeta_along(&p, &zetax, d), -1.0, &combined(&shifts, d)))
+                .collect(),
+            multiplier: &multiplier,
+            visibility: &multiplier_doc[t]["visibility"],
+            shares_bar: &bars[k][0],
+            inverse_norm,
+            least_kept,
+        }));
         let (mut counted, mut control_least) = (0, f64::INFINITY);
         let mut zeta_counted = 0;
         for (row, triple) in TRIPLES.iter().enumerate() {
@@ -223,7 +378,11 @@ fn the_qd_casscf_side_is_the_whole_paths_at_equal_weights_sc_and_pc() {
             let abs_d = [&abs_d[0][..], &abs_d[1][..], &abs_d[2][..]];
             let at = |term: usize, column: usize| third[(row * TERMS + term) * COLUMNS + column];
             let parts: Vec<f64> = whole.iter().map(|part| along(part, d)).collect();
-            let bare: Vec<f64> = lagrangian.iter().map(|part| along(part, d)).collect();
+            // The call at λ^C and ζ^C zero, from the two (the module's doc).
+            let koo_bare = along(&alone, d);
+            let mz_bare = along(&zeta_alone[MZ], d);
+            let zeta_of_c = along(&zeta_alone[ZETA], d);
+            let shift = parts[ZETA] - zeta_of_c;
             let (k3, k3_bar) = (relaxed[row], relaxed[rows + row]);
             let (r3, r3_bar) = (root[row], root[rows + row]);
             let (difference_error, cas) = (
@@ -275,23 +434,23 @@ fn the_qd_casscf_side_is_the_whole_paths_at_equal_weights_sc_and_pc() {
                 least_kept.map_or(0.0, |kept| f64::EPSILON / kept * largest)
             };
             // The Lagrangian's group.
-            let koo = bare[4] - along(&rho_rows, d);
+            let koo = koo_bare - along(&rho_rows, d);
             let rest = [3, 4, 5];
             let want: f64 = rest.iter().map(|&t| at(t, 0)).sum();
-            let group = bare[3] + koo + bare[5] + bare[6] + parts[7] + (k3 - r3);
+            let group = parts[3] + koo + mz_bare + shift + parts[7] + (k3 - r3);
             let bar = 2.0 * rest.iter().map(|&t| at(t, 1)).sum::<f64>()
                 + k3_bar
                 + r3_bar
                 + along(&bars[k][1], abs_d)
-                + rounding(&[bare[3], koo, bare[5], bare[6], parts[7], k3, r3, want]);
-            let still_group = group - bare[3] + along(&still[3], d);
+                + rounding(&[parts[3], koo, mz_bare, shift, parts[7], k3, r3, want]);
+            let still_group = group - parts[3] + along(&still[3], d);
             let (rows_term, _) = [(i, j, l), (j, l, i), (i, l, j)]
                 .iter()
                 .map(|&(a, b, c)| second(a, b).term(&chart_d[c].value(), None))
                 .fold(Term::default(), |s, t| s.plus(&t))
                 .richardson(2);
-            let neither = still_group - bare[6] - rows_term;
-            let unshifted = group - bare[6] - rows_term;
+            let neither = still_group - shift - rows_term;
+            let unshifted = group - shift - rows_term;
             println!(
                 "{contraction:?} {triple:?}: the Lagrangian's group against {want:+.10e} \
                  (orbital {:+.4e}, ci {:+.4e}, pairs {:+.4e}), bar {bar:.3e}: off {:+.3e}; with \
@@ -305,16 +464,16 @@ fn the_qd_casscf_side_is_the_whole_paths_at_equal_weights_sc_and_pc() {
                 still_group - want,
                 unshifted - want,
                 neither - want,
-                bare[6]
+                shift
             );
             println!(
                 "{contraction:?} {triple:?}: the group's parts: z_terms {:+.6e} (still {:+.6e}), \
                  κ_oo rows {koo:+.6e}, multiplier_z {:+.6e}, zeta_hessian {:+.6e}, zeta_third \
                  {:+.6e}, k3 {:+.6e}",
-                bare[3],
+                parts[3],
                 along(&still[3], d),
-                bare[5],
-                bare[6],
+                mz_bare,
+                shift,
                 parts[7],
                 k3 - r3
             );
@@ -327,7 +486,7 @@ fn the_qd_casscf_side_is_the_whole_paths_at_equal_weights_sc_and_pc() {
                 + inverse_norm * TAU * (parts[5] + parts[6]).abs().max(cas.abs())
                 + rounding(&[&parts[..], &[k3, at(1, 0), want, cas]].concat());
             let miss = (side - side_want).abs();
-            let control = (side - parts[7] - (parts[6] - bare[6]) - side_want).abs();
+            let control = (side - parts[7] - zeta_of_c - side_want).abs();
             let seen = (["e_rho", "orbital", "ci", "pairs"].iter())
                 .map(|term| seen_in("qd_equal_third", t, term, *triple))
                 .chain(multiplier_doc[t]["visibility"][row][1].as_f64())

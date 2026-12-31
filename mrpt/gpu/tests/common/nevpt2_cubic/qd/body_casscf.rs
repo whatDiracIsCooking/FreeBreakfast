@@ -98,9 +98,6 @@ pub(crate) enum Bare {
     /// (Z, {z_r}, Θ)^C zero and ζ^C less `cas_parts::zeta_shifts`, so that
     /// `zeta_hessian` is at ζ^C itself.
     Zeta,
-    /// (Z, {z_r}, Θ)^C and ζ^C zero: what the Lagrangian's multipliers
-    /// leave.
-    Lagrangian,
     /// `z_terms` alone, by `cas_parts::groups` as `casscf` calls it, with
     /// every equal pair's θ^x zero in the CP columns; the other parts zero.
     Still,
@@ -458,14 +455,9 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                         continue;
                     }
                     let lambdas = vec![0.0; side.lambdas.len()];
-                    let mut zetas = vec![0.0; side.zetas.len()];
-                    if call == Bare::Zeta {
-                        let given = side.zetas.iter().zip(&side.shifts);
-                        zetas
-                            .iter_mut()
-                            .zip(given)
-                            .for_each(|(t, (z, s))| *t = z - s);
-                    }
+                    let zetas: Vec<f64> = (side.zetas.iter().zip(&side.shifts))
+                        .map(|(z, s)| z - s)
+                        .collect();
                     casscf::casscf(
                         manager,
                         &s.dims,
