@@ -92,7 +92,7 @@ use fb_ci::solver::{Solver as CiSolver, Solving};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::{max_abs, unpack_lower};
-use fb_core::testing::{Seeded, fast_tests};
+use fb_core::testing::{Seeded, fast_tests, max_abs_diff};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{
     Budget, DeviceBuf, Kind, Layout, Lease, Ledger, LockId, ManagerId, PinnedBuf, Span,
@@ -209,23 +209,15 @@ fn atoms(v: &serde_json::Value) -> Vec<Atom> {
         .collect()
 }
 
-/// The largest |a_i − b_i|.
-fn off(a: &[f64], b: &[f64]) -> f64 {
-    assert_eq!(a.len(), b.len());
-    a.iter()
-        .zip(b)
-        .fold(0.0_f64, |l, (x, y)| l.max((x - y).abs()))
-}
-
 /// One ordered pair of the file: bra I, ket J.
-struct Coupling {
-    bra: usize,
-    ket: usize,
+pub(crate) struct Coupling {
+    pub(crate) bra: usize,
+    pub(crate) ket: usize,
     /// `n_atom × 3`, at `3 A + k`.
     hellmann_feynman: Vec<f64>,
     h: Vec<f64>,
     csf: Vec<f64>,
-    total: Vec<f64>,
+    pub(crate) total: Vec<f64>,
     /// PySCF's `trans_1[p][q] = ⟨I|q†p|J⟩`, row-major.
     trans_1: Vec<f64>,
     /// `gen_g_hop_active`'s orbital vector over the file's `pairs`.
@@ -233,27 +225,27 @@ struct Coupling {
 }
 
 /// One state average of `casscf_nac.json`.
-struct Reference {
+pub(crate) struct Reference {
     name: String,
-    molecule: Molecule,
+    pub(crate) molecule: Molecule,
     n_mo: usize,
-    n_core: usize,
-    n_act: usize,
-    electrons: (usize, usize),
-    weights: Vec<f64>,
+    pub(crate) n_core: usize,
+    pub(crate) n_act: usize,
+    pub(crate) electrons: (usize, usize),
+    pub(crate) weights: Vec<f64>,
     energies: Vec<f64>,
     core_energies: Vec<f64>,
     virtual_energies: Vec<f64>,
     occupations: Vec<f64>,
     /// The start the CASSCF is solved from, in the tree's AO order.
-    start: Vec<f64>,
+    pub(crate) start: Vec<f64>,
     /// Whether the active space is put in the averaged natural orbitals,
     /// PySCF's `cas_natorb`; without, the CI stays in the start's active
     /// orbitals, where the file's CI is.
     natural: bool,
     /// The (p, q) of `b`'s elements.
     pairs: Vec<(usize, usize)>,
-    couplings: Vec<Coupling>,
+    pub(crate) couplings: Vec<Coupling>,
 }
 
 /// The case `name`, solved from `start`.
@@ -308,7 +300,7 @@ fn reference(name: &str, start: Vec<f64>) -> Reference {
 }
 
 /// H₂CO SA-2, from `casscf_start.json`'s orbitals.
-fn formaldehyde() -> Reference {
+pub(crate) fn formaldehyde() -> Reference {
     let start = &json("casscf_start.json")["cases"]["h2co_ccpvdz_sa2"];
     reference(
         "h2co_ccpvdz_sa2",
@@ -318,7 +310,7 @@ fn formaldehyde() -> Reference {
 
 /// The skew H₂CO SA-3 at equal weights, from the same geometry's
 /// converged orbitals at (0.5, 0.3, 0.2), the file's unequal case.
-fn skew() -> Reference {
+pub(crate) fn skew() -> Reference {
     let doc = json("casscf_nac.json");
     let cases = doc["cases"].as_array().expect("cases");
     let find = |name: &str| cases.iter().find(|c| c["name"] == name).expect(name);
@@ -331,8 +323,8 @@ fn skew() -> Reference {
 }
 
 /// What every step of the plan reads.
-struct Shared {
-    basis: BasisSet,
+pub(crate) struct Shared {
+    pub(crate) basis: BasisSet,
     aux: BasisSet,
     dims: EriDims,
     /// The metric (P|Q), square, column-major.
@@ -340,16 +332,16 @@ struct Shared {
     /// `T + V`, square.
     h: Vec<f64>,
     e_nuc: f64,
-    reference: Reference,
-    alpha: StringSet,
-    beta: StringSet,
+    pub(crate) reference: Reference,
+    pub(crate) alpha: StringSet,
+    pub(crate) beta: StringSet,
     /// syevd's work, the largest over the CASSCF's orders.
     lwork: usize,
     /// Whether the probe also builds the combinations of couplings.
     combination: bool,
 }
 
-struct Run {
+pub(crate) struct Run {
     ledger: Ledger,
     locks: Locks,
     shared: Shared,
@@ -480,7 +472,7 @@ struct Evaluated {
 
 /// What the probe read back for one ordered pair, in the file's order.
 #[derive(Clone)]
-struct GotPair {
+pub(crate) struct GotPair {
     /// The gap E_J − E_I at this tree's roots.
     gap: f64,
     /// g^(IJ) over this tree's packed pairs.
@@ -491,22 +483,24 @@ struct GotPair {
     /// The Lagrangian at no multipliers, then at the pair's Z-vector.
     bare: Evaluated,
     relaxed: Evaluated,
-    residual: f64,
-    tolerance: f64,
+    pub(crate) residual: f64,
+    pub(crate) tolerance: f64,
 }
 
 /// What the probe read back.
 #[derive(Clone, Default)]
-struct Got {
+pub(crate) struct Got {
     energies: Vec<f64>,
     /// The canonical orbitals' energies and the natural occupations.
     orbital_energies: Vec<f64>,
     occupations: Vec<f64>,
     /// The active orbitals, `n_ao × n_act`.
     c_act: Vec<f64>,
+    /// Every orbital, `n_ao × n_mo`.
+    pub(crate) c: Vec<f64>,
     /// The CI's roots, `dim × n_roots` column-major.
-    roots: Vec<f64>,
-    pairs: Vec<GotPair>,
+    pub(crate) roots: Vec<f64>,
+    pub(crate) pairs: Vec<GotPair>,
     /// Per z (zero, then arbitrary) and root: the root's Lagrangian and the
     /// core-off call at its own RDMs.
     selves: Vec<(Evaluated, Evaluated)>,
@@ -1026,6 +1020,12 @@ impl Step<Run> for Probe {
             (0, dim * r.weights.len()),
             staging,
         )?;
+
+        (got.c, staging) = download_at(held.gpu(0).stream(), &out.c, (0, n * m), staging)?;
+        if r.couplings.is_empty() {
+            (out.staging, out.got) = (Some(staging), got);
+            return Ok(());
+        }
 
         // Each ordered pair's g^(IJ), its CSF matrix and trans_rdm1.
         let len = out.rdm_scratch.len();
@@ -1549,7 +1549,7 @@ impl Evaluated {
 
 /// The plan over `reference` on gpu0, budgeted and run, with the
 /// combinations of couplings when `combination`.
-fn run(reference: Reference, combination: bool) -> Plan<Run> {
+pub(crate) fn run(reference: Reference, combination: bool) -> Plan<Run> {
     fb_core_gpu::check_library().unwrap();
     let place = |stamp: fb_basis::BasisStamp| {
         stamp
@@ -1650,7 +1650,7 @@ fn check(Kept { shared: s, got }: &Kept) {
             &r.occupations[..],
         ),
     ] {
-        let missed = off(mine, want);
+        let missed = max_abs_diff(mine, want);
         println!("{name}: {what} off {missed:.2e}");
         assert!(missed <= ORBITAL_BAR, "{name}: {what}");
     }
@@ -1667,7 +1667,7 @@ fn check(Kept { shared: s, got }: &Kept) {
             .sum();
         let sign = if dot < 0.0 { -1.0 } else { 1.0 };
         let signed = |v: &[f64]| v.iter().map(|x| sign * x).collect::<Vec<f64>>();
-        let missed = off(&bare, &signed(&coupling.hellmann_feynman));
+        let missed = max_abs_diff(&bare, &signed(&coupling.hellmann_feynman));
         println!(
             "{label}: transition terms off grad_elec_active {missed:.2e} (max {:.2e}, sign {sign})",
             max_abs(&coupling.hellmann_feynman)
@@ -1694,7 +1694,7 @@ fn check(Kept { shared: s, got }: &Kept) {
         );
         assert!(pair.residual <= pair.tolerance, "{label}: the residual");
         let h = total(s, &pair.relaxed);
-        let missed = off(&h, &signed(&coupling.h));
+        let missed = max_abs_diff(&h, &signed(&coupling.h));
         println!(
             "{label}: h_IJ off the file's {missed:.2e} (max {:.2e})",
             max_abs(&coupling.h)
@@ -1722,7 +1722,7 @@ fn check(Kept { shared: s, got }: &Kept) {
                 host[mu + n * nu] = sum;
             }
         }
-        let missed = off(&pair.csf_matrix, &host);
+        let missed = max_abs_diff(&pair.csf_matrix, &host);
         println!(
             "{label}: CSF matrix off the host's {missed:.2e} (max {:.2e})",
             max_abs(&host)
@@ -1735,11 +1735,11 @@ fn check(Kept { shared: s, got }: &Kept) {
         let transposed: Vec<f64> = (0..a * a)
             .map(|at| coupling.trans_1[(at % a) * a + at / a])
             .collect();
-        let missed = off(&magnitudes(gamma), &magnitudes(&transposed));
+        let missed = max_abs_diff(&magnitudes(gamma), &magnitudes(&transposed));
         println!("{label}: trans_rdm1 off the file's in magnitude {missed:.2e}");
         assert!(missed <= RDM_BAR, "{label}: trans_rdm1");
         let csf = half_gradient(s, &pair.csf_matrix);
-        let missed = off(&csf, &signed(&coupling.csf));
+        let missed = max_abs_diff(&csf, &signed(&coupling.csf));
         println!(
             "{label}: d^CSF off PySCF's {missed:.2e} (max {:.2e}, total's {:.2e})",
             max_abs(&coupling.csf),
@@ -1760,7 +1760,7 @@ fn check(Kept { shared: s, got }: &Kept) {
         .collect();
     let first = &differences[0];
     for (at, difference) in differences.iter().enumerate() {
-        let missed = off(difference, first);
+        let missed = max_abs_diff(difference, first);
         println!(
             "{name}: root {} at z {}: the core's own part off the first's {missed:.2e} (max {:.2e})",
             at % r.weights.len(),
@@ -1776,15 +1776,15 @@ fn check(Kept { shared: s, got }: &Kept) {
 
 /// A run's host side: what a case reads of it, the plan and its device
 /// memory dropped.
-struct Kept {
-    shared: Shared,
-    got: Got,
+pub(crate) struct Kept {
+    pub(crate) shared: Shared,
+    pub(crate) got: Got,
 }
 
 impl Kept {
     /// # Panics
     /// If the bus outlives `plan`.
-    fn of(plan: Plan<Run>) -> Self {
+    pub(crate) fn of(plan: Plan<Run>) -> Self {
         let got = plan.output(Probe).got.clone();
         let bus = Arc::clone(plan.bus());
         drop(plan);
@@ -1837,7 +1837,7 @@ fn skew_formaldehyde_sa3_coupling_densities_match_pyscf() {
 /// [`nac::numerator`] at the pair's relaxed Lagrangian, d^CSF by
 /// [`nac::csf_term`] at its CSF matrix, and d_IJ by [`nac::combine`] at
 /// its gap, neither option set: `(h, csf, total)`.
-fn coupling(s: &Shared, pair: &GotPair) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
+pub(crate) fn coupling(s: &Shared, pair: &GotPair) -> (Vec<f64>, Vec<f64>, Vec<f64>) {
     let h = total(s, &pair.relaxed);
     let csf = half_gradient(s, &pair.csf_matrix);
     let mut d = vec![f64::NAN; h.len()];
@@ -1891,7 +1891,7 @@ fn skew_formaldehyde_upper_pair_matches_pyscfs() {
         ("the total", &d, &want.total),
     ] {
         let signed: Vec<f64> = got.iter().map(|x| sign * x).collect();
-        let missed = off(&signed, want);
+        let missed = max_abs_diff(&signed, want);
         println!(
             "(1, 2) at s_I s_J = {sign}: {what:13} off {missed:.2e} (max {:.2e}, the total's \
              {size:.2e})",
@@ -2009,7 +2009,7 @@ fn check_combination(Kept { shared: s, got }: &Kept) {
             Combined::Pair(k) => {
                 let pair = &got.pairs[k];
                 let scaled: Vec<f64> = combined.rhs.iter().map(|x| x * pair.gap).collect();
-                let missed = off(&scaled, &pair.g);
+                let missed = max_abs_diff(&scaled, &pair.g);
                 println!(
                     "{label}: right-hand side times the gap off g^(IJ) {missed:.2e} (max {:.2e})",
                     max_abs(&pair.g)
@@ -2018,11 +2018,11 @@ fn check_combination(Kept { shared: s, got }: &Kept) {
                     missed <= RHS_BAR * max_abs(&pair.g),
                     "{label}: the right-hand side"
                 );
-                let missed = off(&motion, &pairs[k].1);
+                let missed = max_abs_diff(&motion, &pairs[k].1);
                 println!("{label}: basis motion off d^CSF {missed:.2e}");
                 assert!(missed <= DENSITY_BAR, "{label}: the CSF term");
-                let missed = off(&d, &pairs[k].0);
-                let file = off(&d, &r.couplings[k].total);
+                let missed = max_abs_diff(&d, &pairs[k].0);
+                let file = max_abs_diff(&d, &r.couplings[k].total);
                 println!(
                     "{label}: off the pair's d_IJ {missed:.2e} (max {:.2e}; off PySCF's total {file:.2e} \
                      up to the phases)",
@@ -2038,7 +2038,7 @@ fn check_combination(Kept { shared: s, got }: &Kept) {
                         *w += t * x;
                     }
                 }
-                let missed = off(&d, &want);
+                let missed = max_abs_diff(&d, &want);
                 println!(
                     "{label}: off Σ T_MN d_MN {missed:.2e} (max {:.2e})",
                     max_abs(&want)
@@ -2051,7 +2051,7 @@ fn check_combination(Kept { shared: s, got }: &Kept) {
                     combined.rhs.iter().all(|x| *x == 0.0),
                     "{label}: the active block has no rotation rows"
                 );
-                let missed = off(&d, &pairs[0].1);
+                let missed = max_abs_diff(&d, &pairs[0].1);
                 println!(
                     "{label}: d[γ^IJ] off d^CSF_IJ {missed:.2e} (max {:.2e})",
                     max_abs(&pairs[0].1)
@@ -2061,13 +2061,13 @@ fn check_combination(Kept { shared: s, got }: &Kept) {
             Combined::Lower => {
                 let first = &got.pairs[0];
                 let want: Vec<f64> = first.g.iter().map(|x| x / first.gap).collect();
-                let missed = off(&combined.rhs, &want);
+                let missed = max_abs_diff(&combined.rhs, &want);
                 println!("{label}: right-hand side off g^(IJ) / gap {missed:.2e}");
                 assert!(
                     missed <= RHS_BAR * max_abs(&want),
                     "{label}: the right-hand side"
                 );
-                let missed = off(&response, &pairs[0].2);
+                let missed = max_abs_diff(&response, &pairs[0].2);
                 println!(
                     "{label}: D^X's response off the pair's over its gap {missed:.2e} (max {:.2e})",
                     max_abs(&pairs[0].2)
@@ -2102,7 +2102,7 @@ fn formaldehyde_sa2_combination_rhs_is_its_tangent() {
         let difference: Vec<f64> = (plus.iter().zip(minus))
             .map(|(p, m)| (p - m) / (2.0 * TANGENT_STEP))
             .collect();
-        let missed = off(tangent, &difference);
+        let missed = max_abs_diff(tangent, &difference);
         println!(
             "{name}: the {what}'s tangent off its central difference {missed:.2e} (max {:.2e})",
             max_abs(tangent)
