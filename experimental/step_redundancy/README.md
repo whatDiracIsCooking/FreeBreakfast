@@ -909,7 +909,7 @@ page's.
 | #7116, frozen core | [`../step_frozen_core/`](../step_frozen_core/README.md) | Not settled here: with the coupling, which refuses a frozen core<br>No port now: in the gradients, as a speed lever<br>No port: to fit full L-RSB on a card | 6.5 s of a 33.9 s step on the L-RSB geometry, at equal counts, at most 0.9 s of it the box's load; each gradient moves by 6.4e-4 to 7.1e-4 hartree/bohr, the two gradients' difference by under 5e-5, the gap by 0.4 to 0.9 meV; full L-RSB's plan falls by 0.41 GiB of 43.39 | PSB3, decapentaene, the L-RSB geometry; full L-RSB's plans | GH200 | |
 | #7118, towards the intersection | [`../step_gap/`](../step_gap/README.md) | Not settled here: the perturber space near a CASSCF degeneracy (#7167)<br>No port: the counts' growth, the carried Z-vector start, the extrapolated start, which is today's step | State-specific gradients miss 1e-6 hartree/bohr from a CASSCF gap of 6.2e-5 hartree down, by up to 3.2e-4, in runs that report success; the uniform space is within 1.4e-7 at every gap to 2.4e-7; a halving of the gap adds 1 to 5 products; the carried Z-vector start saves 11 to 20 % of the products (2 % in the state-specific space at 1.6e-5), and 24 to 28 % at the L-RSB geometry's gaps of 3.5e-2 and 1.7e-2, where both spaces pass at 5.1e-8 | PSB3; the L-RSB geometry | gfx1200 (PSB3), GH200 (the L-RSB geometry); one central difference on the 3080 | |
 | #7119, a Verlet trajectory | [`../step_trajectory/`](../step_trajectory/README.md) | No port: the extrapolated starts hold | 40 steps of 0.5 fs: 9 to 15 Z-vector products a column against `cold`'s 23 to 36, 4 or 5 macro iterations, 73 to 109 CASSCF J/K passes; gradients a `cold` run's within 1.3e-7 hartree/bohr; the shadow energy within 1.6 µhartree | Decapentaene | 3080 | |
-| #7123, the tolerances against the drift | [`tolerances.md`](../step_trajectory/tolerances.md) | Port: `conv_tol` 1e-9, a config line<br>Keep: `response_tolerance` 1e-6<br>No port: 1e-5 and 1e-4, which the program refuses; `conv_tol_grad` alone<br>Not settled here: 1e-5 behind a ceiling that follows the key; `conv_tol` 1e-7 with `conv_tol_grad` 1e-5 on another molecule | `conv_tol` 1e-9 saves the fifth macro iteration at 8 of 39 steps, about 26 J/K passes each, with the gradient's error unchanged at 9.2e-8 hartree/bohr; three trajectories drift alike within 5e-10 hartree a step; the looser pair takes 17 % fewer CASSCF J/K passes | Decapentaene | 3080 | #7426; #7431 for the ceiling |
+| #7123, the tolerances against the drift | [`tolerances.md`](../step_trajectory/tolerances.md) | Port: `conv_tol` 1e-9, a config line<br>Keep: `response_tolerance` 1e-6<br>No port: 1e-5, which misses the 1e-6 bars, and 1e-4; `conv_tol_grad` alone<br>Not settled here: `conv_tol` 1e-7 with `conv_tol_grad` 1e-5 on another molecule | `conv_tol` 1e-9 saves the fifth macro iteration at 8 of 39 steps, about 26 J/K passes each, with the gradient's error unchanged at 9.2e-8 hartree/bohr; three trajectories drift alike within 5e-10 hartree a step; the looser pair takes 17 % fewer CASSCF J/K passes | Decapentaene | 3080 | #7426; #7431 for the ceiling |
 | #7124, higher-order starts | [`predictors.md`](../step_trajectory/predictors.md) | Port: four points, with the guess's active orbitals turned to the last step's<br>No port: the five-point fits and the always-stable form | 7 to 10 of a step's 31 to 41 Z-vector products fewer in four whole steps, 1.2 to 1.7 s of about 31 s; mostly no macro iteration; 12 to 18 s of the L-RSB geometry's 734 s step (computed, not run) | Decapentaene | 3080 | #7427 |
 
 **The rows:**
@@ -953,10 +953,10 @@ page's.
   switch moves every reference made over JKFIT by up to 7e-5 hartree/bohr,
   past the step's 1e-6 bars, so #7430 carries the decision and is labelled
   for it.
-- **#7123's ceiling is a fault, not a lever.** `UNREDUCED_CEILING` in
-  `mcscf/gpu/src/zvector.rs` is 1e-6 whatever the key asks, so a
-  `response_tolerance` of 1e-5 fails late with a message that names a
-  saddle. #7431 holds it; the 1e-5 row cannot be run before it.
+- **#7123's ceiling is a fault, not a lever.** The unreduced ceiling
+  follows the key (#7431), so a `response_tolerance` past 1e-6 runs; at 1e-5
+  the step misses the 1e-6 bars
+  ([`tolerances.md`](../step_trajectory/tolerances.md)).
 - **#7116's speed lever is real and has no taker.** The walks backwards
   lose 40 % on the L-RSB geometry, but a step with a coupling cannot
   freeze its core, and the gradients move by ten times what the fit
@@ -990,8 +990,8 @@ says what a run on the target card must confirm.
   all four steps scored, 1.1 to 1.3 s each.
 - **#7424 is the one measured in the step itself.** Everything below it
   is computed or read on a prototype's own loop.
-- **#7431, the ceiling, is no port** and can land at any time. It opens
-  the `response_tolerance` 1e-5 row below.
+- **#7431, the ceiling, is no port**: it lets a looser key run, and saves
+  nothing at the step's 1e-6.
 - **The ports share** `mrpt/gpu/src/integrals.rs` (#7424, #7425), the
   step's two configs here (#7426, #7430) and `docs/nevpt2_gradient.md`
   (#7426, #7427), and nothing else.
@@ -1006,7 +1006,6 @@ Each with the run that would settle it.
 | #7116 | Frozen core in the step as it is | None today: a frozen-core QD coupling does not exist. With one, the three variants of `../step_frozen_core/` again, the coupling compared |
 | #7116 | A measured pair of full L-RSB steps, frozen and not | Six runs of `frozen.py run --system lrsb` on a card that holds the plan's 43.39 GiB |
 | #7120 | The shed order of `BMoCorners`, `BMoWhole`, `GammaStores` and `LambdaRest` at L-RSB's size | The L-RSB geometry on an 80 GB card at caps of 53319, 39497, 17397, 11872 and 10377 MiB, two runs each |
-| #7123 | `response_tolerance` 1e-5: about 8 products a step, 1.4 s of 32 (computed) | After #7431, the decapentaene trajectory at 1e-5; single steps first |
 | #7123 | `conv_tol` 1e-7 with `conv_tol_grad` 1e-5 on another molecule: 17 % fewer CASSCF J/K passes here | One L-RSB step against its `cold` run |
 | #7124 | The four-point start's saving on L-RSB, and the solvers' error fed back | #7427's own runs |
 | #7114 | One walk backwards over three seeds: 33 s, 4.6 %, and 29 s, 3.4 % (computed) | A plan and one walk at three seeds: a third seed cuts each bar slot to a third, so it drains more often |

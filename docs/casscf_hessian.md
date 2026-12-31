@@ -354,6 +354,13 @@ are spent**:
 So a column that stops where a loose τ told it to is not refused, and a
 residual past the sum is one three refinements did not reduce.
 
+**A τ past 1e-6 is run, not held to the bars**, which belong to τ at or
+under 1e-6: a looser key gives the looser answer it asks for.
+Decapentaene's carried NEVPT2 step at 1e-5 misses its 1e-6 bars, by
+1.5e-6 hartree/bohr on a gradient and 1.4e-6 of the coupling (GH200,
+[`measured/nevpt2_gradient.md`](measured/nevpt2_gradient.md), "The
+carried step at a response tolerance of 1e-5").
+
 **Θ's part along the roots is left out of the CI rows, by definition.**
 Θ_sr joins root r's CI part as Θ_sr c_s, and the CI rows take
 P (H₀ − E_r) of it. At the solution, (H₀ − E_r) c_s = (E_s − E_r) c_s,

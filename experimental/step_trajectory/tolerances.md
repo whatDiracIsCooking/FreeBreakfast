@@ -12,8 +12,9 @@ they share, 5e-9, is below what 40 steps resolve.
 
 | Row | Verdict |
 |---|---|
-| `response_tolerance` 1e-6, today's | **Keep.** It is the loosest tried that runs. Its drift is 1e-8's, for 34.5 products a step against 52.9 |
-| `response_tolerance` 1e-5 and 1e-4 | **No port: the program refuses both**, at a fixed ceiling of 1e-6 on the residual. 1e-4 would also miss the 1e-6 hartree/bohr bar on the gradient. 1e-5 is not settled here ([below](#the-response-tolerance)) |
+| `response_tolerance` 1e-6, today's | **Keep.** It is the loosest tried that holds the 1e-6 hartree/bohr bar on the gradient. Its drift is 1e-8's, for 34.5 products a step against 52.9 |
+| `response_tolerance` 1e-5 | **No port: it misses the 1e-6 bars**, 1.50e-6 hartree/bohr on a gradient and 1.36e-6 of the coupling on a single carried step, for 14 products against 20 (GH200, [below](#the-response-tolerance)) |
+| `response_tolerance` 1e-4 | No port: not run on a step, and computed to miss the bar by more |
 | `conv_tol` 1e-9, from 1e-10 | **Port, a config line.** It saves the fifth macro iteration at 8 of 39 steps, about 26 J/K passes each, and does not move the gradient's error. `conv_tol_grad` still bounds that error |
 | `conv_tol` 1e-7 with `conv_tol_grad` 1e-5 | No drift either, for 17 % fewer CASSCF J/K passes. **Not settled for another molecule**: its margin was measured on this one. One L-RSB step against its `cold` run would settle it |
 | `conv_tol_grad` 1e-5 or 1e-7 alone | No port: it changes no macro iteration, only 2 to 8 J/K passes a step |
@@ -34,8 +35,8 @@ and second half. The tightest trajectory is `response_tolerance` 1e-8.
 | `response_tolerance` 1e-8, the floor | 40 | 2.36e-7 | 5.30e-9 (−1.1e-8, 6.1e-8) | 6.0e-7 |
 | 1e-6, today's (#7119's own run) | 40 | 2.36e-7 | 5.44e-9 (−1.1e-8, 6.2e-8) | 6.0e-7 |
 | 1e-6, `conv_tol` 1e-7, `conv_tol_grad` 1e-5 | 40 | 2.36e-7 | 5.38e-9 (−1.1e-8, 6.2e-8) | 6.0e-7 |
-| 1e-5 | 0 | – | – | refused at step 0: residual 3.9e-6 |
-| 1e-4 | 0 | – | – | refused at step 0: residual 4.4e-5 |
+| 1e-5 | 0 | – | – | refused by this binary at step 0: residual 3.9e-6 |
+| 1e-4 | 0 | – | – | refused by this binary at step 0: residual 4.4e-5 |
 
 **The noise floor of one slope is several 1e-8.** The 0.6 µhartree residue
 gives a standard error of 8.6e-9 if its points were independent. They are not:
@@ -110,22 +111,40 @@ run.
 
 ## The response tolerance
 
-`UNREDUCED_CEILING` in `mcscf/gpu/src/zvector.rs` is 1e-6 whatever
-`response_tolerance` asks. A solve that stops where it was told to is then
-refused, with a message that names a saddle or a singular H̃. At 1e-5 this
-happens from a fresh start (step 0) and from a carried one (today's step 21,
-residual 4.7e-6). It was not patched here.
+**The ceiling follows the key.** A Z-vector's unreduced residual is refused
+above 1e-6, or, at a `response_tolerance` past 1e-6, above the key + 1e-6
+once the refinements are spent (`unreduced_ceiling`,
+`mcscf/gpu/src/zvector/block/solve.rs`; `docs/casscf_hessian.md`, "The bound
+on the response tolerance"). The binary of the trajectories here, #7119's,
+holds a fixed ceiling of 1e-6 and so refuses 1e-5 and 1e-4: at 1e-5 from a
+fresh start (step 0, residual 3.9e-6) and from a carried one (today's step
+21, 4.7e-6), with a message that names a saddle or a singular H̃.
 
-What 1e-5 might be worth, computed and not run:
+**1e-5 misses the bars.** `../step_redundancy/`'s carried `step` on
+decapentaene, not this trajectory's, its symmetry gate off, against its
+`cold` (1e-10), on a GH200 480GB, one run each, at b39f63ad4 (0dae2f130's
+change). The 1e-6 column is that step on an RTX 3080
+(`../step_redundancy/workstation.md`) against its own `cold`; the two `cold`
+runs agree to 3.8e-12 in the gradients and 2.1e-11 relative in the coupling.
 
-- **The saving:** about 8 products a step, some 1.4 s of 32, at `predictors.md`'s
-  2.2, 2.2 and 2.6 a product and 0.17 s each.
-- **The error:** it is about 100 times larger at 1e-6 than at 1e-8, so in line
-  with the tolerance. At 1e-5 the largest component would be near 5e-7 hartree/bohr,
-  half the bar, and at 1e-4 near 5e-6, past it.
+| | Bar | 1e-5, GH200 | 1e-6, RTX 3080 |
+|---|---|---:|---:|
+| Gradient, state 0, largest error, hartree/bohr | 1e-6 | **1.50e-6** | 1.46e-7 |
+| Gradient, state 1, the upper, largest error | 1e-6 | 2.43e-7 | 3.69e-8 |
+| Coupling, largest error over its largest element | 1e-6 | **1.36e-6** | 8.21e-8 |
+| Products: state 0, state 1, coupling | | 4, 5, 5 | 6, 7, 7 |
 
-A ceiling that follows the tolerance, then this trajectory at 1e-5, would
-settle it.
+- **No solve is refused.** The three end at unreduced residuals of 5.74e-6,
+  4.53e-6 and 8.53e-7, each under its solve's tolerance (the coupling's is
+  the key times its gap, 1.65e-6).
+- **The saving is 6 products of 20**, about 1 s at 0.17 s each (computed, at
+  the RTX 3080's rate).
+- **The error is about ten times 1e-6's.** A proportion from 1e-8 and 1e-6
+  puts the upper state's largest component near 5e-7 at 1e-5. This step's
+  upper state is under that; its lower state is three times past it, over
+  the bar.
+- **1e-4 is not run on a step.** The same proportion puts it near 5e-6, past
+  the bar.
 
 ## The bound
 
@@ -159,7 +178,8 @@ against `cold` at the same geometry:
 
 ## Not run
 
-- **`response_tolerance` 1e-5 and 1e-4 past step 0:** refused.
+- **Whole trajectories at `response_tolerance` 1e-5 and 1e-4:** a single step
+  at 1e-5 misses the bars, so none is owed; 1e-4 is not run on a step.
 - **Whole trajectories at `conv_tol_grad` 1e-5 and 1e-7 alone:** the logs and
   the two steps above show no macro iteration changes. The card time went to
   the pair with `conv_tol`, which is looser than either.

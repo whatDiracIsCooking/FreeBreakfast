@@ -329,3 +329,23 @@ fourth, so each start is fed its own answers:
 
 The two end 2.9e-7 bohr apart, their total energies within 1.1e-8 hartree
 throughout.
+
+## The carried step at a response tolerance of 1e-5
+
+`experimental/step_redundancy/`'s `step` on decapentaene SA2-CAS(10,10),
+its symmetry gate off, at `[casscf] response_tolerance` 1e-5, against its
+`cold` (1e-10), on a GH200 480GB, one run each, 2026-12-31, at b39f63ad4.
+The 1e-6 column is the same step on an RTX 3080 against that run's own
+`cold`; the two `cold` runs agree to 3.8e-12 in the gradients and 2.1e-11
+relative in the coupling.
+
+| | Bar | 1e-5, GH200 | 1e-6, RTX 3080 |
+|---|---|---:|---:|
+| Gradient, state 0, largest error, hartree/bohr | 1e-6 | 1.50e-6 | 1.46e-7 |
+| Gradient, state 1, largest error, hartree/bohr | 1e-6 | 2.43e-7 | 3.69e-8 |
+| Coupling, largest error over its largest element | 1e-6 | 1.36e-6 | 8.21e-8 |
+| Z-vector products: state 0, state 1, coupling | | 4, 5, 5 | 6, 7, 7 |
+
+`cold` takes 17 products for each of the three. The three Z-vectors end at
+unreduced residuals of 5.74e-6, 4.53e-6 and 8.53e-7, the first two under
+1e-5 and the coupling's under its gap-scaled 1.65e-6.
