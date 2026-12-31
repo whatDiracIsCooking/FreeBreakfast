@@ -253,6 +253,9 @@ emit/caspt2_nac_reference.py
                   --pt2-density the PT2 transition density by
                   caspt2_reference.py's determinants, on no card. Needs
                   PySCF.
+emit/caspt2_transition_density.py
+                  That density as a function of caspt2_reference.py's
+                  oracle; writes nothing.
 emit/caspt2_gradient_reference_dw.py
                   Write mrpt/gpu/tests/data/caspt2_gradient_dw/: the CASPT2
                   gradient's references at dynamic weights, of the XDW and
