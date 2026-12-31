@@ -16,8 +16,12 @@
 //!   stencil's Σ|w| and σ the adjoint's noise, the largest element's by
 //!   its eighth difference over i s, i = −4..4. The generators'
 //!   image of the raw ẏ, K* formed densely on the host (`hessian_product`'s
-//!   "The QD product"), is the product's own ẏ within [`ROUNDOFF`] of its
-//!   largest, and the raw one is not: they part by more than ten bars.
+//!   "The QD product"), is the product's own ẏ, and the raw one is not:
+//!   they part by more than ten bars. The image is linear in N's adjoint
+//!   ȳ, which the product computes for itself and the case takes from a
+//!   call of its own, two evaluations each within ȳ's noise σ of one
+//!   value. So the bar is 2 σ L, L the largest Σ_e |∂image_i/∂ȳ_e| at the
+//!   direction (0.580), plus [`ROUNDOFF`] of the largest of ẏ and its image.
 //! - **Check (a)**, along each of the straight set's seeded triples
 //!   (`SEEDS`, `TRIPLES`):
 //!   - (i) `skeleton_second` + `rotation` + `product` contracted, plus
@@ -80,7 +84,8 @@ const VISIBLE: f64 = 10.0;
 /// The raw ẏ's stencil steps, SC and PC: PC's adjoint along the direction
 /// is analytic over a shorter radius, its small kept eigenvalues'.
 const STEPS: (f64, f64) = (1.0 / 16384.0, 1.0 / 131_072.0);
-/// The image's round-off, relative to its largest element.
+/// The image's own round-off, relative to the largest element of the raw ẏ
+/// and its image.
 const ROUNDOFF: f64 = 1e-12;
 
 /// The third's recorded |R| over its bar for `term` at triple `t`.
@@ -352,7 +357,23 @@ fn image([c, c_dot, y, y_dot]: [&[f64]; 4], dim: usize) -> Vec<f64> {
     out
 }
 
-/// The QD Hessian products' raw ẏ (the module's "The raw ẏ"), SC and PC.
+/// The most an element of [`image`] moves by where every element of ȳ moves
+/// by at most one: the largest row sum of |∂image/∂ȳ| at `c_dot`.
+fn image_per_adjoint(c: &[f64], c_dot: &[f64], dim: usize) -> f64 {
+    let none = vec![0.0; c.len()];
+    let mut rows = none.clone();
+    for e in 0..c.len() {
+        let mut unit = none.clone();
+        unit[e] = 1.0;
+        let column = image([c, c_dot, &unit, &none], dim);
+        (rows.iter_mut().zip(&column)).for_each(|(sum, v)| *sum += v.abs());
+    }
+    rows.into_iter().fold(0.0, f64::max)
+}
+
+/// The QD Hessian products' raw ẏ (the module's "The raw ẏ"), SC and PC. The
+/// image's bar takes the stencil's σ, an estimate from the run's nine samples
+/// of ȳ and no bound: under SC it is 8.5e-12 to 4.3e-11 from run to run.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_hessian_products_raw_y_is_the_adjoints_difference_sc_and_pc() {
@@ -379,7 +400,7 @@ fn the_qd_hessian_products_raw_y_is_the_adjoints_difference_sc_and_pc() {
             unreachable!("the task is the raw ẏ");
         };
         println!("{at}: the plan in {:.1} s", start.elapsed().as_secs_f64());
-        let mut y_bar = 0.0;
+        let (mut y_bar, mut noise) = (0.0, 0.0);
         for (i, name) in ["ḣ̄", "Λ̇", "the raw ẏ"].into_iter().enumerate() {
             let along = |e: usize| got.samples.iter().map(move |f| f[i][e]);
             // D(s) and D(2s), and σ the largest element's by its eighth
@@ -419,7 +440,7 @@ fn the_qd_hessian_products_raw_y_is_the_adjoints_difference_sc_and_pc() {
                 miss <= bar,
                 "{at}: {name} is off the adjoint's difference by {miss:e}, past {bar:e}"
             );
-            y_bar = bar;
+            (y_bar, noise) = (bar, sigma);
         }
         let raw = &got.product[2];
         let mine = image([&p.roots, &c_dot, &got.y, raw], dim);
@@ -428,12 +449,16 @@ fn the_qd_hessian_products_raw_y_is_the_adjoints_difference_sc_and_pc() {
             largest(&got.image).max(largest(raw)),
         );
         let parted = off(raw, &got.image);
+        let per_adjoint = image_per_adjoint(&p.roots, &c_dot, dim);
+        let bar = 2.0 * noise * per_adjoint + ROUNDOFF * scale;
         println!(
-            "{at}: the image off the product's ẏ by {miss:.3e} of {scale:.3e}, the raw ẏ by {parted:.3e}"
+            "{at}: the image off the product's ẏ by {miss:.3e} of {scale:.3e}, {:.3} of the bar \
+             {bar:.3e} (σ {noise:.1e}, L {per_adjoint:.3}), the raw ẏ by {parted:.3e}",
+            miss / bar
         );
         assert!(
-            miss <= ROUNDOFF * scale,
-            "{at}: the raw ẏ's image is off the product's ẏ by {miss:e}"
+            miss <= bar,
+            "{at}: the raw ẏ's image is off the product's ẏ by {miss:e}, past {bar:e}"
         );
         assert!(
             parted > 10.0 * y_bar,
