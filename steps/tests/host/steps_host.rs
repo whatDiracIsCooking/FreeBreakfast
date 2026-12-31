@@ -310,8 +310,8 @@ fn a_relative_basis_path_is_read_against_the_configs_directory() {
 /// exponent within 1e-12 relative of the committed one's, and each
 /// contracted function within 1e-8 of the committed one in the Coulomb norm
 /// (`fb_stamps::accd::coulomb_distance`), the bar
-/// `every_committed_set_is_the_generator_at_its_defaults` holds every
-/// element of the seven carried sets to, by analysis. On the machine
+/// `every_committed_set_is_the_generator_at_its_thresholds` holds every
+/// element of the carried sets to, by analysis. On the machine
 /// that wrote the set the two are the same bytes; elsewhere the libm's
 /// rounding moves them, and the ill-conditioned contraction moves a
 /// coefficient by more than its function (2e-9 relative in O's first s on

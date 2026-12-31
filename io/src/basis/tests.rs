@@ -546,17 +546,18 @@ fn covers(aux: &BasisStamp, orbital: &str, lmax: i32) {
 }
 
 /// `IoBasisAux.EveryAccdSixSixSetCoversItsOrbitalSetAndStopsAtI`, its cap
-/// raised from i: `tools/stamps`' `fbf-accd` at its defaults, the
-/// thresholds 1e-6 and 1e-6 and the target l capped at the energy's aux
-/// ceiling, l = 8. `cc-pVDZ-acCD`, the one set
-/// at another setting, was retired: no name resolves to it.
+/// raised from i: `tools/stamps`' `fbf-accd` with the target l capped at
+/// the energy's aux ceiling, l = 8, at both thresholds 1e-6 (the `6-6`
+/// sets) or 1e-4 (cc-pVDZ's `4-4`). A name without its thresholds,
+/// `cc-pVDZ-acCD`, resolves to none.
 #[test]
 #[cfg_attr(
     miri,
     ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
 )]
-fn every_accd_six_six_set_covers_its_orbital_set_and_stops_at_l8() {
+fn every_accd_set_covers_its_orbital_set_and_stops_at_l8() {
     for (aux_name, orbital) in [
+        ("cc-pVDZ-acCD-4-4", "cc-pVDZ"),
         ("cc-pVDZ-acCD-6-6", "cc-pVDZ"),
         ("cc-pVTZ-acCD-6-6", "cc-pVTZ"),
         ("cc-pCVDZ-acCD-6-6", "cc-pCVDZ"),

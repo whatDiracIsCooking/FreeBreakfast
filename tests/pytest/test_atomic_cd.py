@@ -1,4 +1,4 @@
-"""The committed acCD sets, `data/aux_basis/*-acCD-6-6.json`, which
+"""The committed acCD sets, `data/aux_basis/*-acCD-*.json`, which
 `tools/stamps`' `fbf-accd` writes, checked against PySCF: what
 the generator promises of its output, read back through PySCF's integrals
 over this tree's own documents (`tools/atomic_cd`'s ``eri_quartet`` and
@@ -33,8 +33,9 @@ from tools.atomic_cd import df_check, eri_quartet  # noqa: E402
 _ORIGIN = (0.0, 0.0, 0.0)
 
 # Each committed set's file stem, its orbital set's, and the spherical
-# function count it puts on carbon (data/aux_basis/README.md's table).
+# function count it puts on carbon (data/aux_basis/README.md).
 SETS = [
+    ("cc-pVDZ-acCD-4-4", "cc-pVDZ", 64),
     ("cc-pVDZ-acCD-6-6", "cc-pVDZ", 79),
     ("cc-pVTZ-acCD-6-6", "cc-pVTZ", 199),
     ("cc-pCVDZ-acCD-6-6", "cc-pCVDZ", 105),
@@ -70,8 +71,9 @@ def test_each_set_covers_its_orbital_set_and_stops_at_l8(stem, orbital, on_carbo
         _document("basis", orbital)["elements"], key=int
     )
     assert "fbf-accd" in document["revision_description"]
+    tau = f"1e-{stem[-1]}"  # the name's `<first>-<second>`, equal in every set
     assert (
-        "threshold 1e-6, contraction threshold 1e-6"
+        f"threshold {tau}, contraction threshold {tau}"
         in (document["revision_description"])
     )
     for element in document["elements"].values():
