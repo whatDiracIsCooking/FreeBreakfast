@@ -619,7 +619,9 @@ with `multistate` `rotation` before the states and `couplings` in each
 
 ## What a gradient will read
 
-No reverse pass or tangent is written, but:
+The gradient and the coupling are designed in
+[`caspt2_gradient.md`](caspt2_gradient.md) and not built. What they read
+of the energy:
 
 - **The energy is a function of (h, B, c)**: every input from the
   one-electron integrals, B and the CI vector, with no hidden state.
@@ -685,7 +687,8 @@ bar above. A comparison at a tighter bar has to put it in.
 
 ## Out of scope
 
-Every derivative; the conventional ERI; multi-GPU and streamed
+The gradient and the coupling, [`caspt2_gradient.md`](caspt2_gradient.md)'s;
+the Hessian and the cubic; the conventional ERI; multi-GPU and streamed
 amplitudes; the original MS-CASPT2 and the g1 to g3 open-shell
 corrections; a rotation of the active orbitals to natural orbitals under
 IPEA; spin-orbit coupling; a mixed-spin effective Hamiltonian. Over a

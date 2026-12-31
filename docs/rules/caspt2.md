@@ -69,3 +69,44 @@ The rows of [`caspt2.md`](../caspt2.md).
 | XMS over a core-excited reference has one F_IJ over f and over F̂′ and one set of struck labels for every state and coupling, held to the HEXS goldens | [`caspt2.md`](../caspt2.md), "The multistate forms", "The bars" | `mrpt/gpu/tests/device/caspt2_hexs_device.rs::one_model_fock_over_f_and_over_its_blocks`; `mrpt/gpu/tests/device/caspt2_hexs_device.rs::hexs_xms_matches_the_goldens` |
 | `[caspt2]` refuses a reference with 0 < `min_holes` < `max_holes`, `Unsupported` naming both keys | [`caspt2.md`](../caspt2.md), "The classes", "Config" | `mrpt/gpu/tests/host/caspt2_core_excited_refusal.rs::a_min_holes_below_max_holes_is_refused` |
 | OpenMolcas's RASPT2 over ammonia's HEXS average is held at 2e-4 hartree with the refilling functions kept | [`caspt2.md`](../caspt2.md), "The bars" | `mrpt/gpu/tests/device/caspt2_hexs_device.rs::the_core_excited_rows_match_openmolcas` |
+
+## The CASPT2 gradient and coupling
+
+The rows of [`caspt2_gradient.md`](../caspt2_gradient.md).
+
+| Rule | Stated | Checked by |
+|---|---|---|
+| The CASPT2 gradient and coupling are modules of `fb_mrpt::caspt2`, safe Rust, allocating nothing, reusing NEVPT2's adjoints, z^c and downstream without a copy | [`caspt2_gradient.md`](../caspt2_gradient.md), "The decisions", "The module and its edges" | **unenforced** (not built: #7250, #7258) |
+| `[gradient]` beside `[caspt2]` refuses, `InvalidConfig` naming the keys, `ipea` other than 0 and a `[casci]`, `[rasscf]` or `[rasci]`; `[hessian]` and `[cubic]` beside `[caspt2]` are refused | [`caspt2_gradient.md`](../caspt2_gradient.md), "Config" | **unenforced** (not built: #7261) |
+| `[nac]` beside `[caspt2]` refuses `frozen_core`, `multistate = "none"`, and `states` missing, equal or past the last | [`caspt2_gradient.md`](../caspt2_gradient.md), "Config" | **unenforced** (not built: #7276) |
+| `[gradient] roots` is refused with `multistate = "none"` and at dynamic weights | [`caspt2_gradient.md`](../caspt2_gradient.md), "Config" | **unenforced** (not built: #7268, #7272) |
+| f is rebuilt from (h, B, γ) at every point and never canonicalized, ε its diagonal, f_ij and f_ab unread, and the energy the reported one | [`caspt2_gradient.md`](../caspt2_gradient.md), "The functional" | **unenforced** (not built: #7241) |
+| λ solves M λ = 2 w Σ y − s̄, none solved where the right-hand side is zero | [`caspt2_gradient.md`](../caspt2_gradient.md), "The amplitudes' multiplier" | **unenforced** (not built: #7249) |
+| The response's coupled solves stop at 1e-10, a layer option and no config key | [`caspt2_gradient.md`](../caspt2_gradient.md), "The amplitudes' multiplier" | **unenforced** (not built: #7258) |
+| A class's adjoint takes pairs on Ĥ, pairs on Ŝ and the linear set 2 w y + λ, the shifts' terms bilinear and never a weight per mode | [`caspt2_gradient.md`](../caspt2_gradient.md), "The adjoint's operands" | **unenforced** (not built: #7242, #7243, #7249) |
+| dm4f's bar goes back as `trans_rdm3`'s between ⟨c∣ and F∣c⟩, onto the CI vector and f_tu | [`caspt2_gradient.md`](../caspt2_gradient.md), "The adjoint's operands" | **unenforced** (not built: #7235) |
+| Each coupling's adjoint is one call at L_P T_Rᵀ + T_P L_Rᵀ | [`caspt2_gradient.md`](../caspt2_gradient.md), "The couplings' adjoint" | **unenforced** (not built: #7244, #7245, #7246, #7247, #7248) |
+| Where a cut drops a mode, S's bar takes the kept span's rotation over the coupled residuals, the imaginary shift's second pair and a multistate state's right-hand sides in them | [`caspt2_gradient.md`](../caspt2_gradient.md), "The kept span" | **unenforced** (not built: #7257, #7259) |
+| z^c is formed from A with 2 (f f̄ − f̄ f) in it, and Φ's adjoint runs once at z = f̄ + z^c | [`caspt2_gradient.md`](../caspt2_gradient.md), "f̄, z^c and Φ" | **unenforced** (not built: #7250, #7255) |
+| One root of an average runs in its own frame R_r, Φ over γ_r at weight 1, its bars rotated back, q = 0 at dynamic weights | [`caspt2_gradient.md`](../caspt2_gradient.md), "One root of a state average" | **unenforced** (not built: #7262) |
+| A state-specific equal-weight pair takes ζ_sr = −τ_sr / (E_s − E_r), two such roots under 1e-8 hartree refused `Numerical` naming both | [`caspt2_gradient.md`](../caspt2_gradient.md), "One root of a state average" | **unenforced** (not built: #7262) |
+| E[W]'s state J is solved at w = W_JJ and s̄_J = Σ W_IJ V^(IJ), V^(IJ) over the transition from ket Ĩ to bra J̃ | [`caspt2_gradient.md`](../caspt2_gradient.md), "The multistate functional" | **unenforced** (not built: #7253, #7259) |
+| U is differentiated by the symmetric eigenvector's adjoint, a pair of φ the energy refuses refused by the same test | [`caspt2_gradient.md`](../caspt2_gradient.md), "XMS" | **unenforced** (not built: #7251) |
+| Every pair of roots takes ζ_sr = 2 V_rs, at equal weights nothing more for any W, max ∣τ∣ reported; an unequal pair is a rotation row | [`caspt2_gradient.md`](../caspt2_gradient.md), "XMS" | **unenforced** (not built: #7263) |
+| A W of trace neither 1 nor 0, not symmetric to 1e-12 or not finite is `InvalidConfig`, the check on W and never on V; a state within 1e-8 of another is `Numerical` | [`caspt2_gradient.md`](../caspt2_gradient.md), "XMS" | **unenforced** (not built: #7263, #7268, #7271) |
+| At dynamic weights p_r = ⟨𝒲, γ_r⟩ alone, no γ̄_SA added | [`caspt2_gradient.md`](../caspt2_gradient.md), "Dynamic weights" | **unenforced** (not built: #7269) |
+| XDW's and RMS's states each take their own frame, z^c and Φ over D_I | [`caspt2_gradient.md`](../caspt2_gradient.md), "XDW and RMS" | **unenforced** (not built: #7264, #7271) |
+| ω's bar reaches H_ĨĨ as W + diag H̄ in V and Ū, Σ H̄ = 0; RMS has none | [`caspt2_gradient.md`](../caspt2_gradient.md), "XDW and RMS" | **unenforced** (not built: #7256, #7264) |
+| d_PQ = h_PQ / (E_Q − E_P) + d^CAS + d^XMS + d^PT2, antisymmetric in the pair | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7273, #7276) |
+| d^XMS is ⟨F̄, ∇F⟩ at F̄ = U (T̃ ∘ G) Uᵀ, with rows and Φ of its own, no reference-block term and no CSF part | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7273) |
+| Two CASSCF roots within 1e-8 that T couples are refused `Numerical`, folded or not | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7273) |
+| D^PT2 is nonzero on (t, i), (a, t) and (a, i) alone, each XDW or RMS bra's block rotated back from its frame | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7254, #7277) |
+| The fold is one solve and one pass over the pieces' sum | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7273) |
+| At dynamic weights h_PQ and d^XMS take q and u, d^CAS and d^PT2 u alone | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7277) |
+| f̄'s frozen rows are zero and z^c covers the frozen–correlated pairs | [`caspt2_gradient.md`](../caspt2_gradient.md), "Frozen core" | **unenforced** (not built: #7255, #7265) |
+| An open shell changes no equation and is taken by the step | [`caspt2_gradient.md`](../caspt2_gradient.md), "Open shells" | **unenforced** (not built: #7274) |
+| `caspt2_response` stands in `nevpt2_response`'s place, no `caspt2` energy step planned beside it, its energy the energy step's | [`caspt2_gradient.md`](../caspt2_gradient.md), "Steps" | **unenforced** (not built: #7261) |
+| `gradient.json` and `caspt2_response.json` hold the fields of the page | [`caspt2_gradient.md`](../caspt2_gradient.md), "Config" | **unenforced** (not built: #7261, #7266, #7268, #7272, #7275) |
+| Each adjoint is held to a five-point difference of its forward | [`caspt2_gradient.md`](../caspt2_gradient.md), "The bars" | **unenforced** (not built: #7242, #7255, #7259, #7264) |
+| The gate's six blocks are at most 1e-8, and each Lagrangian is stationary against a generated reference | [`caspt2_gradient.md`](../caspt2_gradient.md), "The bars" | **unenforced** (not built: #7258, #7260, #7267) |
+| The gradient and the coupling's h_PQ and d^XMS are held to committed differences of the energy, H_eff and U | [`caspt2_gradient.md`](../caspt2_gradient.md), "The decisions", "The bars" | **unenforced** (not built: #7236, #7237, #7238, #7239, #7261, #7276) |
