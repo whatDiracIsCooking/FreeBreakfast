@@ -24,13 +24,14 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use common::fd;
 use common::nevpt2_cubic::multiplier::{Along, RUNGS, Second, pairs};
-use common::nevpt2_cubic::qd::multiplier::{self as qd_multiplier, as_multipliers};
+use common::nevpt2_cubic::qd::multiplier::{self as qd_multiplier, BARS, as_multipliers};
 use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::qd::responses;
+use common::nevpt2_cubic::qd::second::fails_on_a_changed_share;
 use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
 use common::nevpt2_cubic::{self, Manifest, read_in};
@@ -38,7 +39,7 @@ use common::nevpt2_water::Multipliers;
 use serde_json::json;
 
 use crate::common;
-use crate::nevpt2_cubic_multiplier_device::{BARS, COLUMNS, SCHEMES, guarded, row, settled};
+use crate::nevpt2_cubic_multiplier_device::{COLUMNS, SCHEMES, row, settled};
 use crate::nevpt2_cubic_qd_unequal_multiplier_device::{
     H, stationary, tag, the_rows_are_the_terms, triples,
 };
@@ -115,11 +116,12 @@ fn weights_part(seconds: &HashMap<(usize, usize), Second>, along: &[Along], nr: 
 }
 
 /// The committed arrays: their shapes and every row's term past ten times
-/// the difference's own bar; the guard against a changed input.
+/// the difference's own bar; the guard against a changed block of g
+/// (`qd::second::fails_on_a_changed_share`) and a changed input.
 #[test]
 fn the_committed_qd_dynamic_terms_hold_and_the_guard_fails_on_a_changed_input() {
     let manifest = Manifest::read(SET);
-    manifest.stale().unwrap();
+    fails_on_a_changed_share(&manifest, &BARS);
     for (_, tag) in SCHEMES {
         let (shape, v) = read_in(SET, &format!("{SET}_{tag}.npy"));
         assert_eq!(shape, [TRIPLES.len(), COLUMNS.len()], "{tag}'s shape");
@@ -152,8 +154,8 @@ fn the_committed_qd_dynamic_terms_hold_and_the_guard_fails_on_a_changed_input() 
     }
 }
 
-/// The guard: the point rebuilt and each contraction's own term along (0,
-/// 1) against the recorded one.
+/// The guard: the point rebuilt and g's blocks at R₀ and at the corner
+/// (`qd::multiplier::guard`) against the recorded ones.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_dynamic_terms_hold_their_guard() {
@@ -162,23 +164,31 @@ fn the_qd_dynamic_terms_hold_their_guard() {
         return;
     }
     let manifest = Manifest::read(SET);
-    let p = point();
+    let mut p = point();
     let dirs = directions(&p);
     let start = std::time::Instant::now();
-    let second = qd_multiplier::second(&p, (&dirs[0], &dirs[1]), H);
+    let guard = qd_multiplier::guard(&mut p, [&dirs[0], &dirs[1]], H);
     println!(
-        "the guard's pair (0, 1): {:.1} s",
+        "g at the guard's points: {:.1} s",
         start.elapsed().as_secs_f64()
     );
-    let guard: BTreeMap<String, Vec<f64>> = (p.qd.iter())
-        .map(|qd| {
-            let own = qd_multiplier::own(&p, qd);
-            let t = second.term(&as_multipliers(&own), None);
-            (tag(qd.contraction).to_owned(), guarded(&t))
-        })
-        .collect();
     let moved = manifest.hold(&guard, &BARS);
     println!("the guard moved {moved:.2e}");
+}
+
+/// The guard alone, over the committed arrays
+/// (`qd::multiplier::write_guard`).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_guard() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let mut p = point();
+    let dirs = directions(&p);
+    let guard = qd_multiplier::guard(&mut p, [&dirs[0], &dirs[1]], H);
+    qd_multiplier::write_guard(SET, &guard);
 }
 
 /// The generator: D_ab g once, each contraction's triples, refused off the
@@ -193,7 +203,7 @@ fn writes_the_difference_references() {
         return;
     }
     let start = std::time::Instant::now();
-    let p = point();
+    let mut p = point();
     let dirs = directions(&p);
     let begun = std::time::Instant::now();
     let at = qd_multiplier::constraints_at(&p, &[vec![0.0; p.coordinates()]]);
@@ -222,7 +232,6 @@ fn writes_the_difference_references() {
     .iter())
     .map(|f| nevpt2_cubic::path(f))
     .collect();
-    let mut guard = BTreeMap::new();
     let mut record = serde_json::Map::new();
     for qd in &p.qd {
         let t = tag(qd.contraction);
@@ -274,10 +283,6 @@ fn writes_the_difference_references() {
                 stationary(g, (&as_multipliers(&own), &value), scale, (t, a))
             })
             .collect();
-        guard.insert(
-            t.to_owned(),
-            guarded(&seconds[&(0, 1)].term(&as_multipliers(&own), None)),
-        );
         record.insert(
             t.to_owned(),
             json!({"h": H, "visibility": seen, "path_over_bar": path, "weights_part": weights}),
@@ -291,9 +296,10 @@ fn writes_the_difference_references() {
             "seeds": SEEDS,
             "triples": TRIPLES,
             "rungs": RUNGS,
-            "guard": "each contraction's own multipliers along the pair (0, 1): g_cas's share, f's",
+            "guard": qd_multiplier::GUARD,
         }),
     );
+    let guard = qd_multiplier::guard(&mut p, [&dirs[0], &dirs[1]], H);
     Manifest::write(SET, &files, &guard, serde_json::Value::Object(record));
     println!("the generator: {:.1} s", start.elapsed().as_secs_f64());
 }

@@ -1,13 +1,50 @@
 {
   "guard": {
-    "pc": [
-      -0.06656475795107471,
-      0.010131982555299531
+    "ci": [
+      -1.26322832471209e-14,
+      8.549651658595832e-15,
+      -0.00029082335198103097,
+      -0.0000856194435922001,
+      5.307071329685395e-6,
+      2.1841461406968227e-6
     ],
-    "sc": [
-      -0.08922901485611495,
-      0.0042117377035654265
+    "energy": [
+      -113.76645907113084,
+      -113.76551826245503,
+      -113.76606053904179
+    ],
+    "f": [
+      -0.13390721938475975,
+      -0.8844164285769206,
+      -0.13453958181782466,
+      -0.8823342282817517,
+      -0.13401920541486165,
+      -0.8844253558625333
+    ],
+    "orbital": [
+      -1.8262878309314455e-15,
+      -1.833426177076415e-14,
+      -0.0030995921116226664,
+      -0.002719019059921896,
+      -0.0008388411866671284,
+      -0.0006192071173396084
+    ],
+    "pairs": [
+      2.0007521444745043e-15,
+      7.421700219816951e-15,
+      2.2737528725532874e-15,
+      -1.1466080463957034e-6,
+      -0.00009548619610228076,
+      -4.819784116272385e-6,
+      -1.4065800318038382e-6,
+      -0.00001776632870053511,
+      6.819995514826114e-8
     ]
+  },
+  "guard_provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mrpt --test device -- --include-ignored --exact nevpt2_cubic_qd_unequal_multiplier_device::writes_the_guard --test-threads=1",
+    "revision": "edb3ddb79572-dirty"
   },
   "inputs": {
     "tests/data/nevpt2_cubic_point/qd_unequal_multiplier_pc.npy": "86e07b6499255927b2d03c833811e9a334a9f0cd35618f4583b3009b1d644144",
@@ -40,7 +77,7 @@
         "d_2h",
         "d_4h"
       ],
-      "guard": "each contraction's own multipliers along the pair (0, 1): g_cas's share, f's",
+      "guard": "g by blocks at R0, then at R0 + 4h (a + b) with the parameters held and along the path; ci, f and orbital projected on qd_equal_multiplier_term's seeds",
       "rows": "the straight set's triples",
       "rungs": [
         1.0,

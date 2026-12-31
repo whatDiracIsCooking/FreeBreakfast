@@ -71,10 +71,10 @@ integrals/sys code 0 8 0 33
 integrals/sys tests 2 0 0 5
 localization/gpu code 0 2 0 13
 mcscf/gpu code 4 65 7 677
-mcscf/gpu tests 80 2 1 109
+mcscf/gpu tests 80 2 1 112
 mp2/gpu tests 1 0 0 1
 mrpt/gpu code 2 175 51 863
-mrpt/gpu tests 178 35 28 583
+mrpt/gpu tests 179 35 28 583
 orbital_opt/gpu code 0 1 0 13
 orbital_opt/gpu tests 1 0 0 0
 recipes/gpu code 0 12 0 44
@@ -83,7 +83,7 @@ scf/gpu code 0 0 0 30
 scf/gpu tests 2 0 0 7
 stamps tests 1 0 0 0
 steps code 1 0 7 209
-steps tests 25 0 0 71
+steps tests 26 0 0 71
 ";
 
 /// One side of one member, read.

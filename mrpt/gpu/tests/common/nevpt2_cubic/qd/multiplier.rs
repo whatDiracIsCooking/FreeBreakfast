@@ -30,6 +30,16 @@
 //!   E the roots' energies at the corner (`Constraint::energy`), follows
 //!   the pairs' rows in `ci`, its multiplier μ after the pairs' in [`own`],
 //!   so ⟨λ, g⟩'s first share takes L's weights' term too.
+//! - **The sets' guard** ([`guard`]): the `qd_*_multiplier` sets hold g
+//!   itself, not its difference: its rows, a block a name
+//!   (`qd::second::named`), at R₀, then at the generator's farthest corner
+//!   along its first pair of directions, R₀ + 4h (a + b), with the
+//!   parameters held and with them moved along the path. At R₀ g_SA, the
+//!   CI rows, the pairs' and the weights' are zero whatever their scale;
+//!   with the parameters held they are first order in the corner, so a
+//!   change of a row shows at its size, and along the path second order,
+//!   so a change of a CP column stands clear of them. The multipliers are
+//!   the points' and the responses' sets' to hold.
 
 #![expect(
     clippy::disallowed_macros,
@@ -37,12 +47,47 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
+use serde_json::json;
+
+use super::super::super::fd;
+use super::super::super::nevpt2_reference_point::Tangent;
 use super::super::super::nevpt2_water::{self as water, Multipliers};
 use super::super::multiplier::{Constraint, Probe, RUNGS, Second};
+use super::super::{Manifest, command, path};
 use super::b as qd_b;
 use super::point::{CONTRACTIONS, Point, Qd};
+use super::second::named;
+
+/// What [`guard`] holds, a record's `layout`'s words for it.
+pub(crate) const GUARD: &str = "g by blocks at R0, then at R0 + 4h (a + b) with the parameters \
+                                held and along the path; ci, f and orbital projected on \
+                                qd_equal_multiplier_term's seeds";
+/// [`guard`]'s bars by name at the three H₂CO points, two evaluations'
+/// distance, `qd::second::BARS`' analysis at the largest of the points'
+/// ‖A⁻¹‖, 50 (their `qd_*_responses.json`'s `inverse_norm` and
+/// `j_inverse_norm`: 50, 36 and 46.5): the solves' and the CP columns'
+/// 3e-11 leave the state off by 1.5e-9.
+///
+/// - `orbital`, `ci` and `pairs`: 3e-11 itself, 1.5e-10 by A's change over
+///   the corner, under 0.1 Eh, and the rows' rounding, at most 4e-11 an
+///   evaluation.
+/// - `f`: 1.5e-9 times 2 ‖f^SA‖ = 52 Eh, 7.8e-8, and along the path 2.8e-8
+///   more: the 7.8e-8 over an inactive pair's gap turns its κ_oo, at most
+///   37 a bohr, by its own size over the corner's 9.6e-3 bohr, and the gap
+///   takes the turn back into f.
+/// - `energy`: the points' guards'.
+/// - `weights`: ω and w(E) each follow the roots' energies, 1e-9 of them,
+///   by at most W′'s largest row sum, 1.53 Eh⁻¹ at β = 3.
+pub(crate) const BARS: [(&str, f64); 6] = [
+    ("ci", 3e-10),
+    ("energy", 1e-9),
+    ("f", 1.1e-7),
+    ("orbital", 3e-10),
+    ("pairs", 3e-10),
+    ("weights", 3e-9),
+];
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
@@ -196,4 +241,72 @@ pub(crate) fn first(p: &Point, a: &[f64], h: f64) -> [Constraint; 2] {
         let w = 0.5 / s;
         Constraint::combined(&[(w, &g[i]), (-w, &g[i + 1])])
     })
+}
+
+/// A set's guard at `p` (the module's "The sets' guard"), `h` its step and
+/// `[a, b]` its first pair of directions: each block's values at R₀, at
+/// the corner with the parameters held, and along the path.
+///
+/// # Panics
+/// [`constraints_at`]'s.
+pub(crate) fn guard(p: &mut Point, [a, b]: [&[f64]; 2], h: f64) -> BTreeMap<String, Vec<f64>> {
+    let corner: Vec<f64> = (a.iter().zip(b))
+        .map(|(a, b)| RUNGS[2] * h * (a + b))
+        .collect();
+    println!(
+        "the guard's corner {:.3e} bohr, ‖f^SA‖ {:.2} Eh",
+        dot(&corner, &corner).sqrt(),
+        dot(&p.f_sa, &p.f_sa).sqrt()
+    );
+    let mut at = constraints_at(p, &[vec![0.0; corner.len()], corner.clone()]);
+    let zero = |v: &[f64]| vec![0.0; v.len()];
+    let still = Tangent {
+        kappa: zero(&p.tangents.kappa),
+        c_dot: zero(&p.tangents.c_dot),
+        w_dot: zero(&p.tangents.w_dot),
+        ..Tangent::default()
+    };
+    let moving = std::mem::replace(&mut p.tangents, still);
+    let held = constraints_at(p, &[corner]);
+    p.tangents = moving;
+    at.splice(1..1, held);
+    let mut out = named(p, &at);
+    if p.dynamic.is_some() {
+        let n = p.weights.len();
+        let rows = out.remove("pairs").expect("the rows past the roots'");
+        let (mut pairs, mut weights) = (Vec::new(), Vec::new());
+        for at in rows.chunks(rows.len() / 3) {
+            let (pair, weight) = at.split_at(at.len() - n);
+            pairs.extend_from_slice(pair);
+            weights.extend_from_slice(weight);
+        }
+        out.insert("pairs".to_owned(), pairs);
+        out.insert("weights".to_owned(), weights);
+    }
+    out
+}
+
+/// Writes `guard` alone into `set`'s manifest, its command, revision and
+/// card beside it (`guard_provenance`), the arrays and their provenance as
+/// they are: for a guard that changes what it holds over arrays that this
+/// tree still computes.
+///
+/// # Panics
+/// If the set is stale or the manifest cannot be written.
+pub(crate) fn write_guard(set: &str, guard: &BTreeMap<String, Vec<f64>>) {
+    let manifest = Manifest::read(set);
+    if let Err(e) = manifest.stale() {
+        panic!("{e}");
+    }
+    let mut doc = manifest.doc;
+    doc["guard"] = json!(guard);
+    doc["guard_provenance"] = json!({
+        "command": command(set).replace("writes_the_difference_references", "writes_the_guard"),
+        "revision": fd::revision(),
+        "card": fb_core_gpu::device::name(0).unwrap(),
+    });
+    doc["record"]["layout"]["guard"] = json!(GUARD);
+    let at = path(&format!("{set}.json"));
+    std::fs::write(&at, serde_json::to_string_pretty(&doc).unwrap() + "\n").unwrap();
+    println!("wrote {}: {}", at.display(), json!(guard));
 }
