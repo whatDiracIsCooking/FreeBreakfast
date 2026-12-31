@@ -69,9 +69,12 @@ use crate::zvector::response_tolerance_for;
 pub const MIXED_SEEDS: [u64; 2] = [777, 778];
 /// The active electrons of each spin.
 pub const ELECTRONS: (usize, usize) = (2, 2);
-/// The CASCI's relative residual (7.6e-13 Eh on water) and its iterations.
-const CI_TOLERANCE: f64 = 1e-14;
+/// The CASCI's relative residual and its iterations.
+const CI_TOLERANCE: f64 = 1e-12;
 const CI_ITERATIONS: usize = 200;
+/// [`Cas::tight`]'s relative residual, 6.9e-13 Eh: about 900 roundings of
+/// the active space's H, which is at most 6.9 Eh with the core's −69 Eh out.
+const TIGHT_CI_TOLERANCE: f64 = 1e-13;
 /// `[casscf] response_tolerance`'s default, H̃'s response built for it.
 pub const TOLERANCE: f64 = 1e-10;
 /// The ring of the manager's passes.
@@ -596,6 +599,21 @@ fn flip_active<E>(
     Ok(staging)
 }
 
+/// f = F^I + F^A, `m²`, into `into`.
+fn fock_sum(
+    gpu: &GpuResources,
+    m: usize,
+    matrices: &Matrices<'_>,
+    into: &mut DeviceBuf<f64>,
+) -> Status {
+    let square = Block::whole(&[m * m]);
+    for (from, kept) in [(&matrices.inactive, 0.0), (&matrices.active, 1.0)] {
+        let from = part(from, 0, m * m);
+        permute(gpu, 1.0, (&from, &square), kept, (&mut *into, &square))?;
+    }
+    Ok(())
+}
+
 /// The point's buffers on gpu0 and the tenants it carves: the
 /// probe's `mem_budget` makes it ([`Cas::new`]) and its body runs it
 /// ([`Cas::run`]).
@@ -625,6 +643,7 @@ pub struct Cas {
     pub staging: Option<PinnedBuf<f64>>,
     strings: Option<PinnedBuf<u64>>,
     slab: Vec<f64>,
+    tight: bool,
     layouts: Option<(Tables, CiSolver, Response, SigmaSpans)>,
 }
 
@@ -743,8 +762,18 @@ impl Cas {
             staging: Some(budget.pinned(0, staging)),
             strings: Some(budget.pinned(0, strings)),
             slab: vec![f64::NAN; q * a * m],
+            tight: false,
             layouts: Some((tables, ci, response, spare)),
         })
+    }
+
+    /// The point with its root solved to [`TIGHT_CI_TOLERANCE`] over H
+    /// without E_core, whose rounding is then the active space's alone: for
+    /// a guard that divides the root's error by a small gap.
+    #[must_use]
+    pub fn tight(mut self) -> Self {
+        self.tight = true;
+        self
     }
 
     /// The manager's `(device, pinned)` bytes the point takes beside
@@ -812,9 +841,14 @@ impl Cas {
         )?;
         let (h_eff, back) = read(held, &into.h_eff, a * a, staging)?;
         let (eri, back) = read(held, &into.eri, a.pow(4), back)?;
+        let (constant, tolerance) = if self.tight {
+            (0.0, TIGHT_CI_TOLERANCE)
+        } else {
+            (e_core, CI_TOLERANCE)
+        };
         staging = t
             .sigma
-            .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, back)?
+            .set_integrals(held.gpu(0).stream(), constant, &h_eff, &eri, back)?
             .sync()?;
         let mut solving = ci.carve(lease);
         let started = std::time::Instant::now();
@@ -822,12 +856,18 @@ impl Cas {
             held,
             &t.sigma,
             (&t.sets.0, &t.sets.1),
-            (CI_TOLERANCE, CI_ITERATIONS),
+            (tolerance, CI_ITERATIONS),
             None,
             &mut part_mut(&mut self.vector, 0, dim),
         )?;
         println!("the CASCI solve: {:.2} s", started.elapsed().as_secs_f64());
-        let energies = roots.energies.clone();
+        let energies = [roots.energies[0] + (e_core - constant)];
+        if self.tight {
+            staging = t
+                .sigma
+                .set_integrals(held.gpu(0).stream(), e_core, &h_eff, &eri, staging)?
+                .sync()?;
+        }
 
         // Its RDMs, the Fock and g, and H.
         rdm::rdm12(
@@ -862,21 +902,7 @@ impl Cas {
         // The core and the virtuals canonical over f = F^I + F^A.
         {
             let gpu = held.gpu(0);
-            let square = Block::whole(&[m * m]);
-            permute(
-                gpu,
-                1.0,
-                (&part(&matrices.inactive, 0, m * m), &square),
-                0.0,
-                (&mut self.fsum, &square),
-            )?;
-            permute(
-                gpu,
-                1.0,
-                (&part(&matrices.active, 0, m * m), &square),
-                1.0,
-                (&mut self.fsum, &square),
-            )?;
+            fock_sum(gpu, m, &matrices, &mut self.fsum)?;
             let mut orbital = vec![0.0; m];
             let (up, host_info) = canonical::canonicalize(
                 gpu,
@@ -1395,13 +1421,7 @@ impl Sa {
                     root.iter_mut().for_each(|v| *v = -*v);
                 }
             }
-            staging = back;
-            staging[..nr * dim].copy_from_slice(&host);
-            staging = held
-                .gpu(0)
-                .stream()
-                .upload(&mut part_mut(&mut self.roots, 0, nr * dim), staging)?
-                .sync()?;
+            staging = upload_at(held.gpu(0).stream(), &host, &mut self.roots, 0, back)?;
         }
         let energies = solution.roots.energies.clone();
         if let Some(dynamic) = self.dynamic {
@@ -1479,21 +1499,7 @@ impl Sa {
                 &mut matrices,
             )?;
             let gpu = held.gpu(0);
-            let square = Block::whole(&[m * m]);
-            permute(
-                gpu,
-                1.0,
-                (&part(&matrices.inactive, 0, m * m), &square),
-                0.0,
-                (&mut self.fsum, &square),
-            )?;
-            permute(
-                gpu,
-                1.0,
-                (&part(&matrices.active, 0, m * m), &square),
-                1.0,
-                (&mut self.fsum, &square),
-            )?;
+            fock_sum(gpu, m, &matrices, &mut self.fsum)?;
             if pass == 1 {
                 break;
             }
@@ -1526,13 +1532,7 @@ impl Sa {
                         }
                     }
                 }
-                staging = back;
-                staging[..n * m].copy_from_slice(&host);
-                staging = held
-                    .gpu(0)
-                    .stream()
-                    .upload(&mut part_mut(&mut self.c, 0, n * m), staging)?
-                    .sync()?;
+                staging = upload_at(held.gpu(0).stream(), &host, &mut self.c, 0, back)?;
                 if flipped != 0 {
                     staging = flip_active(
                         s,
