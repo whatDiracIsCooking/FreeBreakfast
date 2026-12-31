@@ -9,7 +9,8 @@
 //!   c), within 1e-10 hartree.
 //! - **The gate and the Z-vector**, at a state's W and a coupling's: the six
 //!   blocks of A^L at most 1e-8 and the solve's unreduced residual at most
-//!   `water::TOLERANCE`; the amplitudes' multipliers at `RESPONSE`'s 1e-10.
+//!   `water::TOLERANCE`, a coupling's times its gap (`nac::Pair`); the
+//!   amplitudes' multipliers at `RESPONSE`'s 1e-10.
 //! - **At equal weights τ is zero** at either W: max |τ_sr|, of the
 //!   largest |ȳ| element, at most `water::SA_POINT_TOL_GRAD`, 1e-11, the
 //!   CASSCF's own stop.
@@ -27,7 +28,7 @@
 //! moves the gate's active block across its 1e-8 at state 1's W at the
 //! unequal weights and at the coupling of states 1 and 2 at the equal ones
 //! (`docs/measured/caspt2_gradient.md`). The first is held by its gradient,
-//! the gate off; there is no case of the second.
+//! the gate off, and the second in `caspt2_coupling_device.rs`.
 
 #![expect(
     clippy::disallowed_macros,
@@ -55,6 +56,7 @@ use fb_mrpt::caspt2::adjoint::{Functional, XmsEnergy};
 use fb_mrpt::caspt2::lagrangian::{
     self, Given, Multistate, MultistateLagrangian, RESPONSE, Shape, Spans, Tenants,
 };
+use fb_mrpt::caspt2::nac::pair;
 use fb_mrpt::caspt2::{Options, Shift, Space};
 use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Solved};
 
@@ -84,7 +86,7 @@ const TRANSLATION: f64 = 1e-8;
 
 /// [`gated`]'s for [`is_the_sum`], each solve's residual too small
 /// for [`LINEAR`] to see (the module's doc).
-const fn tight(at: &'static [Of]) -> Xms {
+pub(crate) const fn tight(at: &'static [Of]) -> Xms {
     Xms {
         stops: [0.01 * RESPONSE.tolerance, 0.1 * TOLERANCE],
         ..gated(at)
@@ -102,21 +104,22 @@ pub(crate) enum Of {
 
 impl Of {
     fn w(self, energy: &XmsEnergy) -> Vec<f64> {
-        let (n, v) = (energy.model.len(), &energy.heff.vectors);
-        let pair = |p: usize, q: usize| -> Vec<f64> {
-            (0..n * n)
-                .map(|at| {
-                    let (i, j) = (at / n * n, at % n * n);
-                    0.5 * (v[i + p] * v[j + q] + v[i + q] * v[j + p])
-                })
-                .collect()
-        };
+        let heff = &energy.heff;
         match self {
-            Self::State(k) => lagrangian::state(&energy.heff, k).unwrap().0,
-            Self::Coupling(p, q) => pair(p, q),
-            Self::Both(p, q) => (pair(p, p).iter().zip(pair(p, q)))
+            Self::State(k) => lagrangian::state(heff, k).unwrap().0,
+            Self::Coupling(p, q) => pair(heff, p, q).unwrap().w,
+            Self::Both(p, q) => (Self::State(p).w(energy).iter())
+                .zip(Self::Coupling(p, q).w(energy))
                 .map(|(a, b)| a + b)
                 .collect(),
+        }
+    }
+
+    /// The Z-vector's tolerance at a state's `tolerance`.
+    fn tolerance(self, energy: &XmsEnergy, tolerance: f64) -> f64 {
+        match self {
+            Self::Coupling(p, q) => pair(&energy.heff, p, q).unwrap().tolerance(tolerance),
+            _ => tolerance,
         }
     }
 }
@@ -161,6 +164,8 @@ pub(crate) struct Got {
     pub lagrangian: MultistateLagrangian,
     /// z^c, Z, z, Θ and ζ.
     pub multipliers: [Vec<f64>; 5],
+    /// The Z-vector's.
+    pub tolerance: f64,
     /// ‖(b_o, b_c, b_Θ)‖, where it is asked for.
     pub norm: Option<f64>,
 }
@@ -168,6 +173,8 @@ pub(crate) struct Got {
 /// What a run reports.
 pub(crate) struct Report {
     pub energies: Vec<f64>,
+    /// H_eff's eigenvectors, a row a rotated state.
+    pub vectors: Vec<f64>,
     /// The point as the bodies' reference, and V_nn.
     pub raw: Raw,
     pub weights: Vec<f64>,
@@ -271,6 +278,7 @@ impl Method for Xms {
         let mut got = Vec::new();
         for of in s.extra.method.at {
             let w = of.w(&energy);
+            let tolerance = of.tolerance(&energy, s.extra.method.stops[1]);
             let of = Multistate {
                 given,
                 energy: &energy,
@@ -278,7 +286,9 @@ impl Method for Xms {
             };
             for &beta in s.extra.method.betas {
                 let dynamic = beta.map(at_beta).transpose()?;
-                let (adjoint, mut one) = solved(on, held, p, &mut working, &of, dynamic.as_ref())?;
+                let dynamic = dynamic.as_ref();
+                let (adjoint, mut one) =
+                    solved(on, held, p, &mut working, &of, dynamic, tolerance)?;
                 if s.extra.method.source {
                     one.norm = Some(source(on, held, p, &host, &mut working, &one)?);
                 }
@@ -292,7 +302,7 @@ impl Method for Xms {
             energy: &energy,
             w: &twice,
         };
-        let refused = solved(on, held, p, &mut working, &of, None).err();
+        let refused = solved(on, held, p, &mut working, &of, None, TOLERANCE).err();
         let raw = Raw {
             space: Space {
                 counts: s.functional().counts,
@@ -307,6 +317,7 @@ impl Method for Xms {
         };
         let report = Report {
             energies: energy.heff.energies,
+            vectors: energy.heff.vectors,
             raw,
             weights: p.weights.to_vec(),
             e_nuc: s.water.e_nuc,
@@ -368,7 +379,8 @@ fn source(
     Ok(source_norm(p.weights, &host.roots, &pairs, b_o, &a, &y))
 }
 
-/// `of`'s Lagrangian at `p`, and what the derivative pass takes of it.
+/// `of`'s Lagrangian at `p`, its Z-vector to `tolerance`, and what the
+/// derivative pass takes of it.
 fn solved(
     on: &On<'_, Xms>,
     held: &mut Held<'_>,
@@ -376,6 +388,7 @@ fn solved(
     working: &mut Working<'_, '_>,
     of: &Multistate<'_>,
     dynamic: Option<&Dynamic<'_>>,
+    tolerance: f64,
 ) -> Result<(Adjoint, Got)> {
     let s = on.shared;
     let n = p.weights.len();
@@ -395,7 +408,7 @@ fn solved(
     let response = Response {
         relaxed: &mut *p.relaxed,
         diagonal: &p.diagonal,
-        tolerance: s.extra.method.stops[1],
+        tolerance,
         dynamic,
         start: None,
         extra: None,
@@ -435,6 +448,7 @@ fn solved(
     let got = Got {
         lagrangian,
         multipliers,
+        tolerance,
         norm: None,
     };
     Ok((adjoint, got))
@@ -453,8 +467,8 @@ pub(crate) fn holds(what: &str, got: &Got, equal: bool) {
         got.multipliers[3],
     );
     println!(
-        "{what}: residual {:.1e} in {} products; the gate {:?}; τ {:.1e}; ‖b‖ {:?}",
-        answer.residual, answer.products, answer.asymmetry, answer.tau, got.norm
+        "{what}: residual {:.1e} of {:.1e} in {} products; the gate {:?}; τ {:.1e}; ‖b‖ {:?}",
+        answer.residual, got.tolerance, answer.products, answer.asymmetry, answer.tau, got.norm
     );
     for state in &l.reversed {
         let residual = state.multipliers.residual;
@@ -464,7 +478,7 @@ pub(crate) fn holds(what: &str, got: &Got, equal: bool) {
         );
     }
     assert!(
-        answer.residual <= TOLERANCE,
+        answer.residual <= got.tolerance,
         "{what}: the Z-vector is at {:e}",
         answer.residual
     );

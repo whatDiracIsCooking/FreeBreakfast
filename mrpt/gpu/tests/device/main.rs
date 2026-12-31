@@ -28,6 +28,7 @@ mod caspt2_adjoint_device;
 mod caspt2_average_adjoint_device;
 mod caspt2_classes_adjoint_device;
 mod caspt2_classes_device;
+mod caspt2_coupling_device;
 mod caspt2_couplings_device;
 mod caspt2_energy_adjoint_device;
 mod caspt2_fock_device;
