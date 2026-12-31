@@ -25,10 +25,11 @@ use super::{
 /// onto Λ; or **the streamed bars**, a [`StreamedBars`], B_cv's and B_vc's
 /// a run of rows at a time flushed onto Λ's rows ([`LambdaRows`]). A
 /// `&mut` of any is one too, so a walk lends its target on. Each element
-/// gets the same products in the same order every way, but for B_vc's as
-/// X, which the whole Λ adds at B_cv's corner in turn with B_cv's, and for
-/// a streamed slot that moves, whose flushes regroup the adds a walk makes
-/// onto an element.
+/// gets the same products every way, a gemm's own summed in the order its
+/// shape gives them: one gemm onto the bars, a batch onto the whole Λ. The
+/// gemms add in the same order, but for B_vc's as X, which the whole Λ
+/// adds at B_cv's corner in turn with B_cv's, and for a streamed slot that
+/// moves, whose flushes regroup the adds a walk makes onto an element.
 ///
 /// ```
 /// use fb_core_gpu::budget::DeviceBuf;

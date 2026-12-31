@@ -13,15 +13,15 @@
 //!   byte (`with_tile_cap`), one row of B_cv (six runs) and four of B_vc
 //!   (eight), over a `Streamed` source of the same slot length, so every
 //!   run and tile the source hands a gemm is rows a slot holds; the whole
-//!   Λ's walk reads the same source, so each gemm's products and its own
-//!   sums are the same in both.
+//!   Λ's walk reads the same source, so each gemm's products are the same
+//!   in both.
 //! - **The bar** is 1e-13 of Λ's largest element in both
 //!   (`docs/nevpt2_gradient.md`, "The bars", its row "A walk in batches,
 //!   an adjoint in tiles": the same sums). One slot a block is the block
 //!   bars' own sums (`nevpt2_lambda_target_device.rs`): each element the
-//!   same products in the same order, but for B_vc's bar as X, which the
-//!   whole Λ adds at B_cv's corner in turn with B_cv's and a slot adds
-//!   after. In three runs or more the flushes regroup a walk's adds onto
+//!   same products, by one gemm onto a slot where the whole Λ takes a
+//!   batch, but for B_vc's bar as X, which the whole Λ adds at B_cv's
+//!   corner in turn with B_cv's and a slot adds after. In three runs or more the flushes regroup a walk's adds onto
 //!   an element, whole gemms' outputs summed in the slot then added onto
 //!   Λ, as a walk's batches and a streamed source's tiles regroup them
 //!   (`nevpt2_streamed_device.rs`, at the same bar).
