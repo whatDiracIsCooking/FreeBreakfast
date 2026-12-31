@@ -243,6 +243,16 @@ emit/caspt2_gradient_reference.py
                   (0.5, 0.3, 0.2). Drives the
                   fbf binary, so it holds the card, in several holds if
                   asked (--runs, --seconds). Needs PySCF.
+emit/caspt2_nac_reference.py
+                  Write mrpt/gpu/tests/data/caspt2_nac/: the CASPT2
+                  coupling's references: h_PQ and U^T dU of the skew H2CO
+                  SA-3's XMS states by five-point differences of this
+                  tree's own H_eff and U along every Cartesian component,
+                  which drives the fbf binary, so it holds the card, in
+                  several holds if asked (--runs, --seconds); and with
+                  --pt2-density the PT2 transition density by
+                  caspt2_reference.py's determinants, on no card. Needs
+                  PySCF.
 emit/frozen_core_reference.py
                   Write basis/tests/data/frozen_core.json: PySCF's
                   chemcore_atm, the chemical-core orbital count by atomic
