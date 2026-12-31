@@ -10,9 +10,8 @@
 //! carries d shells, whose third derivatives this chain reaches at a state
 //! average. Check (a): `Σ_z E^xyz v_z` along the case's `direction`
 //! against the committed Richardson value within twice its `bound` plus
-//! "The residuals"' S, `3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|` at the page's
-//! worked ‖A⁻¹‖ = 20 and the run's ‖z‖: τ the CP columns' and z^x's
-//! largest unreduced residual.
+//! the run's own S ("The residuals"), whose formula is
+//! `casscf_sa_cubic_device.rs`' check.
 //!
 //! Slow, the nightly's (`docs/testing.md`, "Slow cases"), the chain from
 //! the SCF in cc-pVDZ; `casscf_cubic_device.rs`'
@@ -24,15 +23,9 @@ use std::path::Path;
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
-use fb_steps::{
-    Casscf, CasscfCubicResponseStep, CasscfHessianResponseStep, CasscfStep, Config, Cubic, Hessian,
-    run,
-};
+use fb_steps::{Casscf, Config, Cubic, run};
 
 use crate::common;
-
-/// "The residuals"' worked ‖A⁻¹‖.
-const A_INVERSE_NORM: f64 = 20.0;
 
 /// Check (a) (the module doc).
 // FULL CHAIN: the end-to-end check is the chain's: the reference's CASSCF
@@ -70,13 +63,6 @@ fn along_the_direction(case_name: &str) {
         "{case_name}: the chain in {:.2} s",
         started.elapsed().as_secs_f64()
     );
-    let cp = max_abs(ran.plan.output(CasscfHessianResponseStep).residuals());
-    let response = ran.plan.output(CasscfCubicResponseStep);
-    let (tau, z) = (cp.max(max_abs(response.zx_residuals())), response.z_norm());
-    drop(response);
-    let g = ran.plan.output(CasscfStep).gradient_norm();
-    let h = max_abs(ran.plan.output(Hessian::<Casscf>(PhantomData)).total());
-    let s = 3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + z) * h;
     let v: Vec<f64> = (case["direction"].as_array().unwrap().iter())
         .map(|d| d.as_f64().unwrap())
         .collect();
@@ -86,6 +72,7 @@ fn along_the_direction(case_name: &str) {
             .unwrap()
             .data;
     let out = ran.plan.output(Cubic::<Casscf>(PhantomData));
+    let [tau, s] = out.residuals().expect("the run's residuals");
     let total = out.total();
     assert_eq!(total.len(), n3.pow(3), "the direction's coordinates");
     let mut gap = 0.0_f64;

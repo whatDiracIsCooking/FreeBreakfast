@@ -11,8 +11,7 @@
 //! **Check (a)**: the sum, unsymmetrized, against the harness's `dw_d +
 //! dw_a` (`tools/emit/casscf_cubic_prototype.py`), each entry within twice
 //! the two arrays' error bars plus the harness's `residual_term`, this
-//! run's S ("The residuals", at "The residuals"' ‖A⁻¹‖ and the run's τ,
-//! ‖g‖, ‖z‖ and max|H|), and the fit's rounding ε κ(M) max|term|, κ(M) =
+//! run's S ("The residuals"), and the fit's rounding ε κ(M) max|term|, κ(M) =
 //! 2e6 for the JKFIT metric: `fb-mcscf`'s `root_i_dynamic_device.rs` bar,
 //! plus the re-converged point's.
 //!
@@ -52,7 +51,7 @@ use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::Bus;
 use fb_steps::{
     Casscf, CasscfCubicResponseStep, CasscfCubicRootsStep, CasscfHessianResponseStep, CasscfStep,
-    Config, Cubic, DfCubic, DfHessian, Hessian, Run, run,
+    Config, Cubic, DfCubic, DfHessian, Run, run,
 };
 
 use crate::common;
@@ -63,8 +62,6 @@ const HARNESS: &str = "dw_casscf_cubic.json";
 const POINT: &str = "dw_casscf_derivatives.json";
 /// The fit's rounding, ε κ(M), κ(M) = 2e6 for the JKFIT metric.
 const FIT: f64 = f64::EPSILON * 2e6;
-/// "The residuals"' worked ‖A⁻¹‖.
-const A_INVERSE_NORM: f64 = 20.0;
 
 fn data() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../mcscf/gpu/tests/data")
@@ -141,17 +138,6 @@ fn config_of(case: &serde_json::Value) -> Config {
     config
 }
 
-/// The run's S ("The residuals") at its τ, the CP columns' and z^x's
-/// largest unreduced residual.
-fn residual_estimate(run: &Run) -> f64 {
-    let cp = max_abs(run.plan.output(CasscfHessianResponseStep).residuals());
-    let response = run.plan.output(CasscfCubicResponseStep);
-    let tau = cp.max(max_abs(response.zx_residuals()));
-    let g = run.plan.output(CasscfStep).gradient_norm();
-    let h = max_abs(run.plan.output(Hessian::<Casscf>(PhantomData)).total());
-    3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + response.z_norm()) * h
-}
-
 /// T_I at `beta` against the harness's `dw_d + dw_a`, then each root's
 /// D_xyz E_s against its `de_xyz[s]`.
 fn root_is_term_matches_the_harness(beta: f64) {
@@ -180,7 +166,9 @@ fn root_is_term_matches_the_harness(beta: f64) {
     drop((k3, response));
     let ((d, d_bar), (a, a_bar)) = (array(&case, "dw_d"), array(&case, "dw_a"));
     let want: Vec<f64> = d.iter().zip(&a).map(|(d, a)| d + a).collect();
-    let s = residual_estimate(&run);
+    let cubic = run.plan.output(Cubic::<Casscf>(PhantomData));
+    let [_, s] = cubic.residuals().expect("the run's residuals");
+    drop(cubic);
     let bar =
         2.0 * (d_bar + a_bar) + case["residual_term"].as_f64().unwrap() + s + FIT * max_abs(&want);
     // The harness's x + n (y + n z) against the run's (x n + y) n + z.

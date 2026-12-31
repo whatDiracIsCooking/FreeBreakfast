@@ -84,6 +84,7 @@ pub struct CasscfCubicResponseOutput {
     g_lambda: HeapBuf<f64>,
     moved: HeapBuf<f64>,
     z_norm: f64,
+    weights_residual: f64,
     phi: Option<f64>,
     chi: Option<f64>,
 }
@@ -147,6 +148,15 @@ impl CasscfCubicResponseOutput {
     #[must_use]
     pub fn z_norm(&self) -> f64 {
         self.z_norm
+    }
+
+    /// At dynamic weights `‖Σ_r (w_r(E) − w_r) g_r‖`, what the weights the
+    /// CASSCF held, `w_r`, leave of the orbital gradient at its energies'
+    /// own, `w_r(E)` (`docs/casscf_cubic.md`, "The residuals"); 0 at fixed
+    /// weights and loaded.
+    #[must_use]
+    pub fn weights_residual(&self) -> f64 {
+        self.weights_residual
     }
 
     /// z^x's columns' products of H̃, empty for one root and loaded.
@@ -283,6 +293,7 @@ impl Step<MainBus> for CasscfCubicResponseStep {
             g_lambda: budget.heap(solved * roots),
             moved: budget.heap(solved * roots),
             z_norm: 0.0,
+            weights_residual: 0.0,
             phi: None,
             chi: None,
         })

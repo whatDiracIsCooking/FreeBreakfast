@@ -110,3 +110,46 @@ under the card's lock, and once under `nsys profile -t cuda`.
   `b derivative` 0.13 s; of 24 `run`s and 12 `fock_rotated`s a
   coordinate, ten of the latter are k = 2's second-order stencil, each
   point its own orbitals, so no two share a walk's densities.
+
+## The converged point's share
+
+Skew H₃⁺ (`nevpt2_hessian_light/h3p_skew_631g_sa2.toml`: 6-31G /
+cc-pVDZ-JKFIT, CAS(2,2)), the debug `fbf` on a GH200, 2026-12-31 (#7753),
+one run each from the SCF, 1 s a state-specific chain, 8 s a fixed
+average's and 16 s a dynamic one's. Each total against the same point's
+at `conv_tol_grad` 1e-11 and τ under 2e-14, whose ‖g‖ is 2e-13 to 7e-12.
+"Solves" is the solves' share alone at ‖A⁻¹‖ = 20, 3 (τ + ‖g‖) · 20 ·
+(2 + ‖z‖) max|H|, and "whole" the estimate of
+[`casscf_cubic.md`](../casscf_cubic.md), "The residuals", both from the
+looser run's own numbers; bold, a difference past the solves' share.
+
+| Average; root | 1/ρ | ‖g‖ | τ | Largest difference, of | Solves | Whole |
+|---|---:|---:|---:|---:|---:|---:|
+| One root | 237 | 1.6e-9 | 1.6e-15 | 4.9e-9, 0.74 | 3.5e-8 | 9.6e-7 |
+| | | 3.2e-8 | 2.0e-15 | 1.1e-7 | 7.2e-7 | 2.0e-5 |
+| | | 4.2e-6 | 1.5e-15 | **1.2e-4** | 9.4e-5 | 2.6e-3 |
+| (0.7, 0.3); 0 | 20.9 | 6.6e-13 | 3.9e-9 | 4.1e-9, 0.61 | 9.6e-8 | 1.7e-7 |
+| | | 3.2e-10 | 1.3e-15 | 7.8e-9 | 7.8e-9 | 1.7e-8 |
+| | | 3.2e-8 | 9.7e-16 | 7.2e-8 | 7.8e-7 | 1.7e-6 |
+| (0.7, 0.3); 1 | 20.9 | 6.5e-13 | 4.6e-9 | 9.7e-9, 1.9 | 1.6e-7 | 7.2e-7 |
+| | | 3.2e-10 | 1.3e-15 | **1.8e-8** | 1.1e-8 | 3.9e-8 |
+| | | 3.2e-8 | 9.7e-16 | 1.7e-7 | 1.1e-6 | 3.9e-6 |
+| | | 8.3e-5 | 1.3e-15 | **3.2e-3** | 2.8e-3 | 1.0e-2 |
+| (0.5, 0.3, 0.2); 2 | 40.4 | 9.8e-13 | 4.6e-9 | 5.9e-7, 267 | 6.2e-6 | 2.3e-4 |
+| | | 1.1e-9 | 6.5e-15 | 1.4e-6 | 1.5e-6 | 3.4e-5 |
+| | | 5.7e-8 | 7.3e-15 | **8.6e-4** | 7.6e-5 | 1.8e-3 |
+| | | 7.3e-6 | 1.0e-14 | **1.0e-2** | 9.8e-3 | 0.22 |
+| β = 3; 1 | 40.1 | 7.1e-12 | 3.9e-9 | 2.2e-8, 10 | 4.2e-6 | 1.3e-5 |
+| | | 2.5e-10 | 8.2e-15 | **7.4e-6** | 2.7e-7 | 1.7e-5 |
+
+- The solves' share is short at every point but (0.7, 0.3)'s root 0, by up to 11
+  times at fixed weights and 27 at dynamic ones; the whole estimate holds
+  every row, at the tightest by 2.0 times.
+- At (0.5, 0.3, 0.2) and ‖g‖ 5.7e-8 the point's share at ‖A⁻¹‖ = 20 is
+  8.6e-4, the difference itself: 1/ρ is what covers it.
+- At β = 3 ‖g‖ is not what the difference follows: the held weights are
+  5.4e-9 off the energies' own, a gradient of 2.7e-9 at the roots' g_r,
+  ten times ‖g‖. Without it the whole estimate is 1.4e-6, five times
+  short. `conv_tol_grad` 1e-6 and 1e-8 stopped at the same iteration.
+- At one root 1/ρ, 237, makes the whole estimate 20 to 200 times the
+  difference.

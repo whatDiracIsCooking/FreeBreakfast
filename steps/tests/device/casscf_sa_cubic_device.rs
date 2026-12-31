@@ -11,8 +11,9 @@
 //!   looser than the cubic's 1e-10 ceiling, at 1e-8: the planner keeps it,
 //!   every z^x column's unreduced residual is under it, and `cubic.json`
 //!   records the CP columns' and z^x's largest as `response_residual`
-//!   beside S at it, `3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|`, ‖A⁻¹‖ = 20,
-//!   with the root and the weights. A second run loads every step past
+//!   beside S, `‖A⁻¹‖ (2 + ‖z‖) [3 (τ + ‖g‖) max|H| + (‖ρ_z‖ + ‖g‖)
+//!   max|E^xyz|]`, ‖A⁻¹‖ the larger of 20 and the probe's 1/ρ, with the
+//!   root and the weights. A second run loads every step past
 //!   the SCF from the first's files (`docs/step_files.md`, "The
 //!   round-trip tests"), and its tensor is the writer's bitwise.
 //! - **Check (a) at the harness**, slow: `casscf_cubic.json`'s
@@ -20,8 +21,9 @@
 //!   cc-pVDZ-JKFIT CAS(4,4) with the CASSCF started from the fixture's
 //!   orbitals and CI: the total against the harness's `cubic` within twice
 //!   its error bar, the fit's rounding `ε κ(M) max|e|` (κ(M) = 2e6) and the
-//!   convergence term, the harness's `residual_term` plus this run's S at
-//!   the harness's ‖A⁻¹‖ and the root's Hessian.
+//!   convergence term, the harness's `residual_term` plus the solves' share
+//!   of this run's S, its max|H| term, at the harness's ‖A⁻¹‖ and the
+//!   root's Hessian.
 //! - **Check (a) of the examples' totals**, no device: the harness's
 //!   other two averages, `h2o_631g_sa2_unequal`, root 1 at (0.7, 0.3), and
 //!   `h2o_631g_sa3_mixed`, root 0 at (0.4, 0.4, 0.2), an equal-weight
@@ -55,15 +57,15 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
 use fb_core_gpu::flow::{Bus, Read};
 use fb_steps::{
-    Casscf, CasscfCubicResponseStep, CasscfHessianResponseStep, CasscfStep, Config, Cubic,
-    CubicOutput, Hessian, Run, run,
+    Casscf, CasscfCubicResponseStep, CasscfHessianResponseStep, CasscfResponseStep, CasscfStep,
+    Config, Cubic, CubicOutput, Hessian, Run, run,
 };
 
 use crate::common;
 
 /// The JKFIT set's metric conditioning, which a fitted term's rounding carries.
 const KAPPA: f64 = 2e6;
-/// "The residuals"' worked ‖A⁻¹‖.
+/// "The residuals"' worked ‖A⁻¹‖, its least.
 const A_INVERSE_NORM: f64 = 20.0;
 /// The gate case's `[casscf] response_tolerance`, looser than the ceiling.
 const LOOSE: f64 = 1e-8;
@@ -98,14 +100,18 @@ fn cubic(run: &Run) -> Read<'_, CubicOutput> {
 }
 
 /// The run's τ, the CP columns' and z^x's largest unreduced residual, and
-/// S at it ("The residuals").
+/// S ("The residuals").
 fn residuals(run: &Run) -> (f64, f64) {
     let cp = max_abs(run.plan.output(CasscfHessianResponseStep).residuals());
     let response = run.plan.output(CasscfCubicResponseStep);
     let tau = cp.max(max_abs(response.zx_residuals()));
     let g = run.plan.output(CasscfStep).gradient_norm();
     let h = max_abs(run.plan.output(Hessian::<Casscf>(PhantomData)).total());
-    let s = 3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + response.z_norm()) * h;
+    let e = max_abs(cubic(run).total());
+    let rho_z = max_abs(run.plan.output(CasscfResponseStep).residuals());
+    let probe = run.plan.output(CasscfHessianResponseStep).rho();
+    let inverse = A_INVERSE_NORM.max(1.0 / probe);
+    let s = inverse * (2.0 + response.z_norm()) * (3.0 * (tau + g) * h + (rho_z + g) * e);
     (tau, s)
 }
 
@@ -201,7 +207,7 @@ fn the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_tr
     assert!(tau <= LOOSE, "τ {tau:e} under the set tolerance");
     assert!(
         (number("residual_estimate") - s).abs() <= 1e-12 * s,
-        "S at the run's τ, ‖g‖, ‖z‖ and max|H|"
+        "S at the run's residuals, ρ, ‖z‖, max|H| and max|E^xyz|"
     );
     let total = cubic(&first).total().to_vec();
     drop(first);

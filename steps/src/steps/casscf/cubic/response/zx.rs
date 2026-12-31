@@ -112,6 +112,22 @@ pub(super) fn layout(
 /// The host M¹, S^x, h^x and V^x the right-hand sides are built from.
 type First<'a> = (&'a [f64], &'a [f64], &'a [f64], &'a [f64]);
 
+/// `‖Σ_r (a_r − w_r) g_r‖`, `at` the weights a and `held` w, every root's
+/// g_r in `gradients`, a root after another.
+fn weights_residual(at: &[f64], held: &[f64], gradients: &[f64]) -> f64 {
+    let count = gradients.len() / held.len();
+    (0..count)
+        .map(|i| {
+            let roots = at.iter().zip(held).enumerate();
+            let sum: f64 = roots
+                .map(|(r, (a, w))| (a - w) * gradients[r * count + i])
+                .sum();
+            sum * sum
+        })
+        .sum::<f64>()
+        .sqrt()
+}
+
 /// z^x into `out`'s columns, their products and unreduced residuals, at
 /// `average`'s root, `first` the host's M¹, S^x, h^x and V^x the step
 /// filled, `ends` the solve's own host ends, ℍ^x and φ^x left in them.
@@ -139,6 +155,14 @@ pub(super) fn solve(
         .as_deref()
         .ok_or_else(|| super::no_z(<CasscfCubicResponseStep as Step<MainBus>>::NAME))?;
     let (z_o, z_c) = z.z();
+    if let Some(weights) = average.dynamic {
+        let [.., gradients] = z.roots();
+        out.weights_residual = weights_residual(
+            &weights.weights(casscf.energies()),
+            &average.weights,
+            gradients,
+        );
+    }
     let lambda = view.read(CasscfHessianResponseStep);
     let (l_o, l_c, l_t) = lambda.lambda();
     let [o, c, theta] = &mut out.zx;

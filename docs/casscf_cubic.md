@@ -260,19 +260,44 @@ The first-order equations solved to residuals ρ_F^x (the CP columns') and
 
 λ^yz and z^yz the second-order responses, never formed; state-specific,
 `3 τ max ‖λ^yz‖`. Each is `A⁻¹` of a right-hand side of the Hessian's
-scale, so the estimate (not a proven bound) is
-`S = 3 τ ‖A⁻¹‖ (2 + ‖z‖) max|H|`, max|H| the run's Hessian's largest
-element: with ‖A⁻¹‖ = 20, ‖z‖ = 1 and max|H| = 1, `180 τ`, 1.8e-8 at
+scale, max|H| the run's Hessian's largest element: with ‖A⁻¹‖ = 20,
+‖z‖ = 1 and max|H| = 1 the solves leave `180 τ`, 1.8e-8 at
 1e-10, under bars of 1e-7 on elements of order one, and 1.8e-4 at 1e-6.
 Hence the ceiling of the decisions, a reader's request folded by the
 planner ([`step.md`](step.md), "Demands and requests"): unset,
 `[casscf] response_tolerance` is already 1e-10, and a set value is kept.
-The CASSCF's own residual ‖g‖ and the Z-vector's move the point (λ, z) at
-first order and enter the cubic at first order too, as the SCF's
-commutator does in the DF-RHF cubic: S takes `τ + ‖g‖`, ‖g‖ the run's
-converged orbital gradient, and the device cases run `[casscf]
-conv_tol_grad` at 1e-9. The examples run a decade tighter, `conv_tol_grad`
-1e-10 and τ 1e-11, for their chain run's bar ("The bars").
+
+**The converged point's residuals enter one order higher.** The CASSCF
+stops at F = g, not zero, and the Z-vector at a residual ρ_z. The CP
+columns and z^x are exact at the point it stops at, so g and ρ_z stay
+constant along the path, and each is paired with a third-order response:
+
+```text
+δE_I^xyz = −z^xyz·g − ρ_z·λ^xyz + O(g²),   state-specific −λ^xyz·g
+```
+
+each `A⁻¹` of a right-hand side of the cubic's scale. So the estimate
+(not a proven bound) is
+
+```text
+S = ‖A⁻¹‖ (2 + ‖z‖) [ 3 (τ + ‖g‖) max|H| + (‖ρ_z‖ + ‖g‖) max|E_I^xyz| ]
+```
+
+‖g‖ the run's converged orbital gradient, z = ρ_z = 0 state-specific. At
+dynamic weights F's weights are the energies' own, w_r(E), and the CASSCF
+stops with the held ones up to 1e-8 off them ([`casscf.md`](casscf.md),
+"Dynamic weights"), whatever its `conv_tol_grad`, so ‖g‖ there is
+`‖g‖ + ‖Σ_r (w_r(E) − w_r) g_r‖`, the second no
+smaller for a tight `conv_tol_grad`.
+‖A⁻¹‖ is the larger of the worked 20 and 1/ρ, ρ the CP solve's probe
+column's Rayleigh quotient on H̃ (`fb_mcscf::zvector`, "The block
+solve"): A⁻¹'s orbital block is H̃⁻¹, so 1/ρ is under ‖A⁻¹‖, and where it
+passes 20 the worked value is short
+([`measured/casscf_cubic.md`](measured/casscf_cubic.md), "The converged
+point's share"). No step requests a `conv_tol_grad`: S is what says a
+loose one shows. The device cases run `[casscf] conv_tol_grad` at 1e-9,
+the examples a decade tighter, `conv_tol_grad` 1e-10 and τ 1e-11, for
+their chain run's bar ("The bars").
 
 ## Steps
 
@@ -344,7 +369,7 @@ converged dynamic weights that agree, and the Hessian's own refusals.
 and, under `terms`, `terms`, as the DF-RHF cubic's
 ([`cubic.md`](cubic.md), "What a run writes"), with `root`,
 `response_residual` (the CP columns' and z^x's largest unreduced
-residual), `residual_estimate` (S at it, ‖A⁻¹‖ = 20), the weights, z^x's
+residual), `residual_estimate` ("The residuals"' S), the weights, z^x's
 products, and the block's φ and χ beside an eliminated pair.
 
 ## What it holds
@@ -365,9 +390,9 @@ Measured: [`measured/casscf_cubic.md`](measured/casscf_cubic.md).
 
 Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 "Acceptance criteria: one run, a bar from analysis"); each issue's own
-row is its Acceptance. S is "The residuals"' estimate at the case's τ,
-‖g‖ and ‖A⁻¹‖, the last the harness's dense A or the reference
-generator's record.
+row is its Acceptance. S is "The residuals"' estimate: at a directional
+reference the run's own, and at the harness the solves' share alone, its
+max|H| term, at the case's τ and ‖g‖ and the harness's dense A's ‖A⁻¹‖.
 
 | Held | Bar | From | Issue |
 |---|---|---|---|
