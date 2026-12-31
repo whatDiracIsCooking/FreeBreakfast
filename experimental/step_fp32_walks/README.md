@@ -4,11 +4,25 @@ The class walks backwards are the carried step's largest stage and keep a gemm
 running for most of their seconds (#7114). This page times those gemms in fp32
 on seeded blocks, against the one fp64 gemm a product that
 [`../step_one_gemm/`](../step_one_gemm/README.md) found (#7161), and measures
-the bars' error (#7700, milestone 153). The change is a patch; no crate on
-main is touched, and no fp32 step was run.
+the bars' error (#7700, milestone 153). It then runs the fp32 walks in the
+carried step itself (#7701). The changes are patches; no crate on main is
+touched.
 
-**The answer: yes, the patched step (#7701) is worth running.** On the RTX 3080,
-at the L-RSB geometry's CAS(10,10) shapes, with the conversion counted:
+**The answer: the saving is real, and the coupling misses its bar, so no port
+as it stands.** In the step, on the RTX 3080, fp32 against the one fp64 gemm:
+
+| | Walks, one gemm | fp32 | Saved | Computed | Gradients, largest error | Coupling, largest relative error |
+|---|---:|---:|---:|---:|---:|---:|
+| The L-RSB geometry, CAS(10,10), `cold` | 274.7 s | 146.4 s | **128.3 s**, 15.5 % of 827.3 s | 136.4 s | 1.4e-7 | **2.9e-6** |
+| Decapentaene, CAS(10,10), `step` | 5.74 s | 4.14 s | 1.60 s, 6.0 % of 26.5 s | 1.65 s | 1.4e-7 | 1.5e-7 |
+| PSB3, CAS(6,6), `step` | 1.18 s | 0.97 s | 0.21 s, 3.5 % of 5.97 s | none | 2.8e-7 | 6.8e-7 |
+
+The bars are 1e-6 hartree/bohr on a gradient and 1e-6 relative on the coupling.
+Every gradient holds. The coupling fails on the largest molecule, by 2.9 times
+("The step").
+
+On the seeded blocks, at the L-RSB geometry's shapes, with the conversion
+counted:
 
 | | RTX 3080 | gfx1200 |
 |---|---:|---:|
@@ -23,7 +37,8 @@ at the L-RSB geometry's CAS(10,10) shapes, with the conversion counted:
   are not in these gemms.
 - **The bars' error** is at most 8.3e-7 of their norm on the 3080 and 1.1e-6
   on the gfx1200, every element within 3 % of the rounding bound.
-- **On decapentaene's gradients** that is about 2e-8 hartree/bohr, computed.
+- **On decapentaene's gradients** that is about 2e-8 hartree/bohr, computed; the
+  step measured up to 2.4e-7, as norms ("The answers").
 - **The gain belongs to these two cards.** Their fp64 runs at a small fraction
   of fp32. A GH200's does not, and there the gain is computed at under 1.3×
   ("The target cards").
@@ -269,7 +284,7 @@ the largest ‖Δ‖ / ‖bar‖ of decapentaene's walks above.
 norms over every component, against the 1e-6 the carried step is held to. It is
 an estimate and no bound: it scales the walks' part by one relative error,
 where the real error has its own direction and the bars' relative error is the
-seeded arrays'. The patched step (#7701) measures it.
+seeded arrays'. **The step's error is larger** ("The answers").
 
 Both runs took 3 macro iterations, 9 orbital Hessian products and 544 CASSCF
 sigmas. Times 1 took 6, 7 and 7 Z-vector products (state 0, state 1, h_PQ),
@@ -288,6 +303,178 @@ checked two ways over the bars of all 33 walks (three systems, eleven walks):
 
 The gfx1200 ran the second check alone, and passed it.
 
+## The step
+
+One binary, two switches: `FB_ONE_GEMM` is the one fp64 gemm and
+`FB_FP32_WALKS` the fp32 form, so that fp32 is not credited with the one gemm's
+saving. In the tables `batched` is both off, today's crate. Every run is one
+run on the RTX 3080, the meter on, from the same starts within a system.
+
+- **The L-RSB geometry ran `one` and `fp32` alone**, 14 and 12 minutes. That
+  pair is what isolates fp32. The third leg, batches to one gemm, is #7161's on
+  this geometry's `step`: 61.1 s. The walks are the same in `cold` and in
+  `step`, by calls and within 1 s.
+- **Calls** are the device layer's, a gemm or a kernel each. An fp32 product
+  makes three in place of one, and each slab one more for C̄.
+- **The fp32 form takes the slabs alone.** `h2e`'s adjoint is outside the eight
+  scopes and stays one fp64 gemm.
+
+<!-- ledger.py: lrsb-cas10 cold -->
+
+### The L-RSB geometry at SA2-CAS(10,10), `cold`
+
+| Walk backwards | Calls, one | Calls, fp32 | s, one | s, fp32 | one − fp32, s | Computed, s |
+|---|---:|---:|---:|---:|---:|---:|
+| sr backwards | 1192 | 1222 | 1.28 | 1.25 | 0.03 | 0.08 |
+| si backwards | 1824 | 1854 | 1.11 | 1.13 | -0.02 | 0.00 |
+| sij backwards | 1560 | 1590 | 0.78 | 0.27 | 0.51 | 0.12 |
+| sir backwards | 2248 | 2524 | 4.25 | 2.87 | 1.38 | 1.25 |
+| srs backwards | 894 | 974 | 4.88 | 2.58 | 2.30 | 2.79 |
+| srsi backwards | 9248 | 16160 | 107.38 | 56.74 | 50.65 | 52.48 |
+| sijr backwards | 1177 | 1505 | 12.43 | 7.40 | 5.04 | 5.18 |
+| sijrs backwards | 4061 | 7397 | 142.56 | 74.11 | 68.45 | 74.54 |
+| **all eight** | 22204 | 33226 | 274.67 | 146.35 | 128.32 | 136.43 |
+| **the step** | 499518 | 510342 | 827.34 | 698.48 | 128.86 |  |
+
+- The plan's peak: 7.79 GiB one, 7.78 GiB fp32
+- Its scratch region: 3.49 GiB one, 3.67 GiB fp32
+- The card's sampled peak, MiB: 9425 one, 9412 fp32
+- Syncs: 214906 one, 214980 fp32
+- Rows the claims were granted, one gemm and fp32: EriRows 2578 and 2578 of 2578, LambdaCore 11 and 5 of 88, BMoCorners 0 and 0 of 520, BMoWhole 0 and 0 of 1, GammaStores 0 and 0 of 530, LambdaRest 0 and 0 of 442
+- one. Counts: 5 CASSCF macro iterations, 25 orbital Hessian products, 522 J/K passes, 1461 sigmas in the CASSCF's CI-response solves and 7567 in the Z-vectors', 31, 31, 34 Z-vector products (state 0, state 1, h_PQ), 499518 calls, 214906 syncs. Load average at the start 2.3.
+- fp32. Counts: 5 CASSCF macro iterations, 25 orbital Hessian products, 522 J/K passes, 1461 sigmas in the CASSCF's CI-response solves and 7567 in the Z-vectors', 31, 31, 34 Z-vector products (state 0, state 1, h_PQ), 510342 calls, 214980 syncs. Load average at the start 1.1.
+
+<!-- end: lrsb-cas10 cold -->
+
+<!-- ledger.py: decapentaene step -->
+
+### Decapentaene SA2-CAS(10,10), `step`
+
+| Walk backwards | Calls, batched | Calls, one | Calls, fp32 | s, batched | s, one | s, fp32 | one − fp32, s | Computed, s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| sr backwards | 1192 | 1192 | 1222 | 1.05 | 1.05 | 1.10 | -0.05 | 0.01 |
+| si backwards | 1824 | 1824 | 1854 | 1.07 | 1.08 | 1.09 | -0.01 | 0.00 |
+| sij backwards | 1560 | 1560 | 1590 | 0.43 | 0.23 | 0.13 | 0.10 | 0.01 |
+| sir backwards | 2080 | 2080 | 2172 | 0.44 | 0.34 | 0.27 | 0.07 | 0.06 |
+| srs backwards | 648 | 648 | 678 | 0.39 | 0.29 | 0.25 | 0.04 | 0.14 |
+| srsi backwards | 772 | 772 | 972 | 2.64 | 1.62 | 0.64 | 0.98 | 0.89 |
+| sijr backwards | 514 | 514 | 576 | 0.35 | 0.32 | 0.29 | 0.03 | 0.10 |
+| sijrs backwards | 72 | 72 | 114 | 0.80 | 0.82 | 0.37 | 0.45 | 0.45 |
+| **all eight** | 8662 | 8662 | 9178 | 7.17 | 5.74 | 4.14 | 1.60 | 1.65 |
+| **the step** | 68512 | 68495 | 69069 | 27.96 | 26.53 | 25.02 | 1.51 |  |
+
+- The plan's peak: 4.91 GiB batched, 4.91 GiB one, 4.89 GiB fp32
+- Its scratch region: 1.94 GiB batched, 1.94 GiB one, 2.05 GiB fp32
+- The card's sampled peak, MiB: 6413 batched, 6413 one, 6418 fp32
+- Syncs: 9487 batched, 9485 one, 9494 fp32
+- Rows the claims were granted, one gemm and fp32: EriRows 976 and 976 of 976, LambdaCore 31 and 31 of 31, BMoCorners 190 and 190 of 190, BMoWhole 1 and 1 of 1, GammaStores 200 and 182 of 200, LambdaRest 4 and 0 of 169
+- batched. Counts: 3 CASSCF macro iterations, 9 orbital Hessian products, 150 J/K passes, 544 sigmas in the CASSCF's CI-response solves and 1500 in the Z-vectors', 6, 7, 7 Z-vector products (state 0, state 1, h_PQ), 68512 calls, 9487 syncs. Load average at the start 1.9.
+- one. Counts: 3 CASSCF macro iterations, 9 orbital Hessian products, 150 J/K passes, 544 sigmas in the CASSCF's CI-response solves and 1499 in the Z-vectors', 6, 7, 7 Z-vector products (state 0, state 1, h_PQ), 68495 calls, 9485 syncs. Load average at the start 2.1.
+- fp32. Counts: 3 CASSCF macro iterations, 9 orbital Hessian products, 150 J/K passes, 544 sigmas in the CASSCF's CI-response solves and 1499 in the Z-vectors', 6, 7, 7 Z-vector products (state 0, state 1, h_PQ), 69069 calls, 9494 syncs. Load average at the start 1.3.
+
+<!-- end: decapentaene step -->
+
+<!-- ledger.py: psb3 step -->
+
+### PSB3 SA3-CAS(6,6), QD states 0 and 1, `step`
+
+| Walk backwards | Calls, batched | Calls, one | Calls, fp32 | s, batched | s, one | s, fp32 | one − fp32, s | Computed, s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| sr backwards | 1971 | 1971 | 2016 | 0.18 | 0.18 | 0.22 | -0.04 |  |
+| si backwards | 3024 | 3024 | 3069 | 0.20 | 0.20 | 0.20 | -0.00 |  |
+| sij backwards | 2712 | 2712 | 2757 | 0.12 | 0.06 | 0.05 | 0.01 |  |
+| sir backwards | 3624 | 3624 | 3762 | 0.16 | 0.14 | 0.12 | 0.01 |  |
+| srs backwards | 1122 | 1122 | 1167 | 0.10 | 0.08 | 0.07 | 0.01 |  |
+| srsi backwards | 889 | 889 | 1075 | 0.65 | 0.32 | 0.17 | 0.15 |  |
+| sijr backwards | 907 | 907 | 1000 | 0.10 | 0.09 | 0.09 | 0.00 |  |
+| sijrs backwards | 103 | 103 | 182 | 0.14 | 0.11 | 0.05 | 0.07 |  |
+| **all eight** | 14352 | 14352 | 15028 | 1.66 | 1.18 | 0.97 | 0.21 |  |
+| **the step** | 131024 | 131024 | 131700 | 6.45 | 5.97 | 5.85 | 0.12 |  |
+
+- The plan's peak: 1.30 GiB batched, 1.30 GiB one, 1.32 GiB fp32
+- Its scratch region: 292.74 MiB batched, 292.74 MiB one, 310.34 MiB fp32
+- The card's sampled peak, MiB: 2764 batched, 2749 one, 2783 fp32
+- Syncs: 13187 batched, 13187 one, 13187 fp32
+- Rows the claims were granted, one gemm and fp32: EriRows 604 and 604 of 604, LambdaCore 19 and 19 of 19, BMoCorners 118 and 118 of 118, BMoWhole 1 and 1 of 1, GammaStores 124 and 124 of 124, LambdaRest 105 and 105 of 105
+- batched. Counts: 6 CASSCF macro iterations, 48 orbital Hessian products, 371 J/K passes, 2809 sigmas in the CASSCF's CI-response solves and 4625 in the Z-vectors', 25, 25, 31 Z-vector products (state 0, state 1, h_PQ), 131024 calls, 13187 syncs. Load average at the start 2.0.
+- one. Counts: 6 CASSCF macro iterations, 48 orbital Hessian products, 371 J/K passes, 2809 sigmas in the CASSCF's CI-response solves and 4625 in the Z-vectors', 25, 25, 31 Z-vector products (state 0, state 1, h_PQ), 131024 calls, 13187 syncs. Load average at the start 2.1.
+- fp32. Counts: 6 CASSCF macro iterations, 48 orbital Hessian products, 371 J/K passes, 2809 sigmas in the CASSCF's CI-response solves and 4625 in the Z-vectors', 25, 25, 31 Z-vector products (state 0, state 1, h_PQ), 131700 calls, 13187 syncs. Load average at the start 2.2.
+
+<!-- end: psb3 step -->
+
+**The saving is the computed one**, 6 % under it on the L-RSB geometry and 3 %
+under on decapentaene, both inside the issue's quarter. It is nearly all of the
+step's gain too: the L-RSB run fell by 128.9 s, 0.5 s more than its walks. The
+counts of iterations, products, passes and sigmas are equal in each pair.
+
+What is left of the L-RSB walks is mostly not gemms onto the bars: 96 s of the
+146 s are in the `block fetch` scopes and 37 s in the `bars drain` ones, which
+hold the waits for the bus and for the slabs' own fp64 gemms.
+
+### The plan
+
+The fp32 scratch is counted in the plan, not allocated beside it. It is the
+tail of `nevpt2_response`'s walk scratch, sized by the class that needs most at
+the batch width its fp64 scratch fits. It comes on top of the walk's 1 GiB cap,
+so no batch is narrower for it.
+
+| | Scratch region, one gemm | fp32 | Rows given up | Plan's peak, one gemm | fp32 |
+|---|---:|---:|---|---:|---:|
+| The L-RSB geometry | 3.49 GiB | 3.67 GiB | 6 of Λ's 11 core rows on the card (188 MiB) | 7.79 GiB | 7.78 GiB |
+| Decapentaene | 1.94 GiB | 2.05 GiB | 18 of 200 Γ stores, and Λ's 4 other rows | 4.91 GiB | 4.89 GiB |
+| PSB3 | 293 MiB | 310 MiB | none | 1.30 GiB | 1.32 GiB |
+
+On the L-RSB geometry the lost rows send 15.8 GB more down in the walks, 247.9 GB
+against 232.1. That cost is inside the measured saving.
+
+### The answers
+
+Largest component and norm of each difference: hartree/bohr for a gradient, and
+relative to the coupling's own largest component and norm for the coupling.
+
+<!-- ledger.py: answers -->
+
+| Run | Compared | Root 0, largest | Root 1, largest | Coupling, largest | Root 0, norm | Root 1, norm | Coupling, norm |
+|---|---|---:|---:|---:|---:|---:|---:|
+| PSB3 SA3-CAS(6,6), QD states 0 and 1, `step` | unpatched twice | 1.7e-12 | 2.2e-12 | 7.0e-10 | 3.3e-12 | 3.9e-12 | 6.2e-10 |
+| PSB3 SA3-CAS(6,6), QD states 0 and 1, `step` | switch off against unpatched | 2.6e-12 | 7.8e-12 | 9.7e-10 | 5.6e-12 | 1.4e-11 | 1.0e-09 |
+| PSB3 SA3-CAS(6,6), QD states 0 and 1, `step` | one gemm against batches | 1.2e-12 | 1.3e-11 | 3.4e-10 | 2.2e-12 | 2.7e-11 | 3.0e-10 |
+| PSB3 SA3-CAS(6,6), QD states 0 and 1, `step` | fp32 against one gemm | 2.8e-07 | 5.2e-08 | 6.8e-07 | 3.7e-07 | 9.5e-08 | 5.2e-07 |
+| Decapentaene SA2-CAS(10,10), `step` | unpatched twice | 7.4e-13 | 7.6e-13 | 4.7e-12 | 1.3e-12 | 1.4e-12 | 4.1e-12 |
+| Decapentaene SA2-CAS(10,10), `step` | switch off against unpatched | 3.8e-13 | 4.8e-13 | 3.2e-12 | 8.4e-13 | 8.6e-13 | 3.1e-12 |
+| Decapentaene SA2-CAS(10,10), `step` | one gemm against batches | 2.2e-13 | 3.8e-13 | 3.5e-12 | 6.8e-13 | 8.3e-13 | 3.2e-12 |
+| Decapentaene SA2-CAS(10,10), `step` | fp32 against one gemm | 1.4e-07 | 8.0e-08 | 1.5e-07 | 2.4e-07 | 1.6e-07 | 1.5e-07 |
+| The L-RSB geometry at SA2-CAS(10,10), `cold` | fp32 against one gemm | 1.4e-07 | 6.0e-08 | 2.9e-06 | 2.7e-07 | 1.4e-07 | 2.3e-06 |
+
+<!-- end: answers -->
+
+**fp32 holds the gradients and misses the coupling.** The L-RSB coupling is off
+by 1.15e-6 of its 0.393 largest component. PSB3's passes with a third of its
+bar to spare.
+
+**The seeded estimate was low.** On decapentaene it gave gradient norms of 2e-8
+and they are 2.4e-7 and 1.6e-7. For the coupling it gave 6.5e-8, 9e-8 relative,
+and the norm is off by 1.5e-7. The cause was not settled. Two things the
+estimate leaves out would each raise it:
+
+- The walks' part of an answer is a net sum. Where the classes' bars cancel,
+  each one's rounding is larger against the sum than against itself.
+- z^c divides by the inactive orbital gaps, whose smallest are 6.8e-5 hartree
+  here, 1.4e-4 on decapentaene and 2.5e-3 on PSB3. On PSB3 fp32 moves z^c by
+  5.6e-6 of its norm and the orbital Z-vector by 1.1e-6.
+
+Summed over the atoms every error is under 5e-12, so fp32 leaves the answers'
+translational invariance as it was.
+
+**The switch off misses its bar of 1e-12 on PSB3, and so does the unpatched
+binary against itself.** Switched off, the patched step is within 4.8e-13
+hartree/bohr of the unpatched on decapentaene's gradients and 7.8e-12 on
+PSB3's. Two runs of the unpatched binary differ by 7.6e-13 and 2.2e-12. The
+couplings, relative, are within 3.2e-12 and 9.7e-10, where the unpatched pair
+gives 4.7e-12 and 7.0e-10. PSB3's 7.8e-12 is 3.5 times its one unpatched pair,
+so that pair does not prove it is only the run-to-run spread. The walks' own
+products are bitwise the crate's with the switch off ("The switch off").
+
 ## The target cards
 
 The 3080 runs `Sgemm` 40 to 51 times as fast as `Dgemm` at the step's shapes and
@@ -297,17 +484,19 @@ the gfx1200 16 to 22 times. A data-centre card runs fp64 gemms on tensor cores:
 there. By those numbers fp32 is at most 1.1 to 1.4× before a cast is paid, and
 the casts and the add take about a fifth of the fp32 form or more on the
 3080. So the gain
-on the target card is computed at **under 1.3×**, and its walks backwards,
-20.0 % of the 51.0 s step, stay about as they are.
+on the target card is computed at **under 1.3×** on the gemms. Its walks
+backwards are 20.0 % of the 51.0 s step, so even if they were nothing but these
+gemms, fp32 would save under 4.6 % of it, 2.4 s, computed.
 
 ## Verdict
 
 | Row | RTX 3080 | gfx1200 | Verdict |
 |---|---:|---:|---|
-| Is the patched step (#7701) worth running? 1.3× with the conversion counted | 30× on the gemms, 1.96× on the stage | 14× on the gemms | **Yes** |
-| `reverse`'s gemms in fp32, on a card with slow fp64 | 136.4 s, 20.4 % of the L-RSB CAS(10,10) step; 1.7 s, 6.2 % of decapentaene's; computed | 131.2 s, computed | **Not settled here:** #7701's step, its gradients against 1e-6 and its plan with the scratch in it |
+| The slabs' products in fp32, on a card with slow fp64, a run that asks for the coupling | 128.3 s, 15.5 % of the L-RSB `cold` run; coupling off by 2.9e-6 relative | 131.2 s, computed; no step run | **No port as it stands:** the coupling is past 1e-6 |
+| The same, gradients alone | not run alone; gradients within 2.8e-7 on all three systems | no step run | **Not settled here:** the bar holds, but every run here also walked the coupling's seed. An L-RSB run without `[nac]`, one gemm and fp32, would settle its saving |
 | The same on a GH200 or its like | under 1.3× on the gemms, computed from a measured `Dgemm` and a nominal fp32 rate | | **No port** by those numbers; an `Sgemm` timed there would settle it |
-| Sr, Si and Sij | 0.2 s of 3.2 s, computed | 0.2 s | **No gain either way**; one form for all is simpler |
+| Sr, Si and Sij | 0.5 s of 3.2 s on the L-RSB geometry | not run | **No gain worth its own form** |
+| The one fp64 gemm (#7161, #7424) | 1.43 s on decapentaene, 0.48 s on PSB3; 61.1 s on the L-RSB `step`, #7161's | not run | **Port**, unchanged by this page: it moves no answer and needs no scratch |
 
 ## Running it
 
@@ -326,6 +515,22 @@ python3 fp32_walks.py share --binary <fbf> --starts <decapentaene's runs>
 python3 fp32_walks.py table                      # exits 1 on a failed check
 ```
 
+The step, `fp32_walks.patch` applied, on the RTX 3080:
+
+```bash
+git apply experimental/step_efficiency/meter.patch \
+  experimental/step_fp32_walks/fp32_step.patch    # then build `fbf` as above
+cd experimental/step_redundancy                   # an unpatched `fbf`'s path
+python3 ledger.py run --system decapentaene --binary <unpatched>  # and psb3
+cd ../step_fp32_walks
+python3 fp32_step.py run --system decapentaene --form fp32 --binary <patched>
+python3 fp32_step.py run --system lrsb-cas10 --form fp32 --name cold \
+  --binary <patched> --lrsb ../../.temp/nevpt2/rsb/sim
+python3 fp32_step.py table                        # exits 1 past a bar, as here
+```
+
+The L-RSB runs start from milestone 146's `converged` run on the same card.
+
 `run` and `share` take the card's lock themselves. For the crate's own bits,
 apply the patch's `mrpt/gpu/Cargo.toml` alone and build the example without
 the feature.
@@ -336,3 +541,6 @@ the feature.
 | `seeded.rs` | The seeded walks and products, `fb-mrpt`'s example `fp32_walks` under the patch |
 | `fp32_walks.py` | The runs and the tables, over `../step_efficiency/efficiency.py` |
 | `fp32_walks.json` | The rows the tables are written from |
+| `fp32_step.patch` | Over `fp32_walks.patch`: the slabs' products in fp32 at `FB_FP32_WALKS=1`, and their scratch in the PC-QD walk's plan. Any other walk refuses the switch |
+| `fp32_step.py` | The step's runs in each form and their tables, over `../step_redundancy/`'s harness |
+| `fp32_step.json` | The rows those tables are written from |

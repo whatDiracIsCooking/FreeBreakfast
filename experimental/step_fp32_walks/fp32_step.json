@@ -1,0 +1,1974 @@
+{
+ "psb3": {
+  "step": {
+   "batched": {
+    "walks": {
+     "sr": {
+      "s": 0.1849,
+      "syncs": 87.0,
+      "calls": 1971.0
+     },
+     "si": {
+      "s": 0.1971,
+      "syncs": 87.0,
+      "calls": 3024.0
+     },
+     "sij": {
+      "s": 0.1212,
+      "syncs": 63.0,
+      "calls": 2712.0
+     },
+     "sir": {
+      "s": 0.1631,
+      "syncs": 87.0,
+      "calls": 3624.0
+     },
+     "srs": {
+      "s": 0.1049,
+      "syncs": 63.0,
+      "calls": 1122.0
+     },
+     "srsi": {
+      "s": 0.6539,
+      "syncs": 57.0,
+      "calls": 889.0
+     },
+     "sijr": {
+      "s": 0.0967,
+      "syncs": 63.0,
+      "calls": 907.0
+     },
+     "sijrs": {
+      "s": 0.137,
+      "syncs": 10.0,
+      "calls": 103.0
+     }
+    },
+    "shapes": [],
+    "execute": 6.4501,
+    "calls": 131024,
+    "syncs": 13187,
+    "peak": "1.30 GiB",
+    "scratch": "292.74 MiB",
+    "claims": [
+     [
+      "EriRows",
+      604,
+      604
+     ],
+     [
+      "LambdaCore",
+      19,
+      19
+     ],
+     [
+      "BMoCorners",
+      118,
+      118
+     ],
+     [
+      "BMoWhole",
+      1,
+      1
+     ],
+     [
+      "GammaStores",
+      124,
+      124
+     ],
+     [
+      "LambdaRest",
+      105,
+      105
+     ]
+    ],
+    "sampled_mib": 2764,
+    "counts": "Counts: 6 CASSCF macro iterations, 48 orbital Hessian products, 371 J/K passes, 2809 sigmas in the CASSCF's CI-response solves and 4625 in the Z-vectors', 25, 25, 31 Z-vector products (state 0, state 1, h_PQ), 131024 calls, 13187 syncs. Load average at the start 2.0."
+   },
+   "fp32": {
+    "walks": {
+     "sr": {
+      "s": 0.2235,
+      "syncs": 87.0,
+      "calls": 2016.0
+     },
+     "si": {
+      "s": 0.2004,
+      "syncs": 87.0,
+      "calls": 3069.0
+     },
+     "sij": {
+      "s": 0.0465,
+      "syncs": 63.0,
+      "calls": 2757.0
+     },
+     "sir": {
+      "s": 0.1236,
+      "syncs": 87.0,
+      "calls": 3762.0
+     },
+     "srs": {
+      "s": 0.07,
+      "syncs": 63.0,
+      "calls": 1167.0
+     },
+     "srsi": {
+      "s": 0.1734,
+      "syncs": 57.0,
+      "calls": 1075.0
+     },
+     "sijr": {
+      "s": 0.0868,
+      "syncs": 63.0,
+      "calls": 1000.0
+     },
+     "sijrs": {
+      "s": 0.0452,
+      "syncs": 10.0,
+      "calls": 182.0
+     }
+    },
+    "shapes": [],
+    "execute": 5.8452,
+    "calls": 131700,
+    "syncs": 13187,
+    "peak": "1.32 GiB",
+    "scratch": "310.34 MiB",
+    "claims": [
+     [
+      "EriRows",
+      604,
+      604
+     ],
+     [
+      "LambdaCore",
+      19,
+      19
+     ],
+     [
+      "BMoCorners",
+      118,
+      118
+     ],
+     [
+      "BMoWhole",
+      1,
+      1
+     ],
+     [
+      "GammaStores",
+      124,
+      124
+     ],
+     [
+      "LambdaRest",
+      105,
+      105
+     ]
+    ],
+    "sampled_mib": 2783,
+    "counts": "Counts: 6 CASSCF macro iterations, 48 orbital Hessian products, 371 J/K passes, 2809 sigmas in the CASSCF's CI-response solves and 4625 in the Z-vectors', 25, 25, 31 Z-vector products (state 0, state 1, h_PQ), 131700 calls, 13187 syncs. Load average at the start 2.2."
+   },
+   "one": {
+    "walks": {
+     "sr": {
+      "s": 0.1806,
+      "syncs": 87.0,
+      "calls": 1971.0
+     },
+     "si": {
+      "s": 0.1982,
+      "syncs": 87.0,
+      "calls": 3024.0
+     },
+     "sij": {
+      "s": 0.0611,
+      "syncs": 63.0,
+      "calls": 2712.0
+     },
+     "sir": {
+      "s": 0.138,
+      "syncs": 87.0,
+      "calls": 3624.0
+     },
+     "srs": {
+      "s": 0.0761,
+      "syncs": 63.0,
+      "calls": 1122.0
+     },
+     "srsi": {
+      "s": 0.325,
+      "syncs": 57.0,
+      "calls": 889.0
+     },
+     "sijr": {
+      "s": 0.0874,
+      "syncs": 63.0,
+      "calls": 907.0
+     },
+     "sijrs": {
+      "s": 0.1143,
+      "syncs": 10.0,
+      "calls": 103.0
+     }
+    },
+    "shapes": [],
+    "execute": 5.9661,
+    "calls": 131024,
+    "syncs": 13187,
+    "peak": "1.30 GiB",
+    "scratch": "292.74 MiB",
+    "claims": [
+     [
+      "EriRows",
+      604,
+      604
+     ],
+     [
+      "LambdaCore",
+      19,
+      19
+     ],
+     [
+      "BMoCorners",
+      118,
+      118
+     ],
+     [
+      "BMoWhole",
+      1,
+      1
+     ],
+     [
+      "GammaStores",
+      124,
+      124
+     ],
+     [
+      "LambdaRest",
+      105,
+      105
+     ]
+    ],
+    "sampled_mib": 2749,
+    "counts": "Counts: 6 CASSCF macro iterations, 48 orbital Hessian products, 371 J/K passes, 2809 sigmas in the CASSCF's CI-response solves and 4625 in the Z-vectors', 25, 25, 31 Z-vector products (state 0, state 1, h_PQ), 131024 calls, 13187 syncs. Load average at the start 2.1."
+   },
+   "answers": {
+    "unpatched twice": {
+     "root 0": [
+      0.0,
+      0.0
+     ],
+     "root 1": [
+      0.0,
+      0.0
+     ],
+     "coupling": [
+      0.0,
+      0.0
+     ]
+    },
+    "switch off against unpatched": {
+     "root 0": [
+      0.0,
+      0.0
+     ],
+     "root 1": [
+      0.0,
+      0.0
+     ],
+     "coupling": [
+      0.0,
+      0.0
+     ]
+    },
+    "one gemm against batches": {
+     "root 0": [
+      0.0,
+      0.0
+     ],
+     "root 1": [
+      0.0,
+      0.0
+     ],
+     "coupling": [
+      0.0,
+      0.0
+     ]
+    },
+    "fp32 against one gemm": {
+     "root 0": [
+      0.0,
+      0.0
+     ],
+     "root 1": [
+      0.0,
+      0.0
+     ],
+     "coupling": [
+      0.0,
+      0.0
+     ]
+    }
+   }
+  }
+ },
+ "decapentaene": {
+  "step": {
+   "batched": {
+    "walks": {
+     "sr": {
+      "s": 1.0457,
+      "syncs": 58.0,
+      "calls": 1192.0
+     },
+     "si": {
+      "s": 1.0665,
+      "syncs": 58.0,
+      "calls": 1824.0
+     },
+     "sij": {
+      "s": 0.4315,
+      "syncs": 42.0,
+      "calls": 1560.0
+     },
+     "sir": {
+      "s": 0.441,
+      "syncs": 58.0,
+      "calls": 2080.0
+     },
+     "srs": {
+      "s": 0.3903,
+      "syncs": 42.0,
+      "calls": 648.0
+     },
+     "srsi": {
+      "s": 2.6408,
+      "syncs": 48.0,
+      "calls": 772.0
+     },
+     "sijr": {
+      "s": 0.355,
+      "syncs": 42.0,
+      "calls": 514.0
+     },
+     "sijrs": {
+      "s": 0.7969,
+      "syncs": 10.0,
+      "calls": 72.0
+     }
+    },
+    "shapes": [],
+    "execute": 27.961,
+    "calls": 68512,
+    "syncs": 9487,
+    "peak": "4.91 GiB",
+    "scratch": "1.94 GiB",
+    "claims": [
+     [
+      "EriRows",
+      976,
+      976
+     ],
+     [
+      "LambdaCore",
+      31,
+      31
+     ],
+     [
+      "BMoCorners",
+      190,
+      190
+     ],
+     [
+      "BMoWhole",
+      1,
+      1
+     ],
+     [
+      "GammaStores",
+      200,
+      200
+     ],
+     [
+      "LambdaRest",
+      4,
+      169
+     ]
+    ],
+    "sampled_mib": 6413,
+    "counts": "Counts: 3 CASSCF macro iterations, 9 orbital Hessian products, 150 J/K passes, 544 sigmas in the CASSCF's CI-response solves and 1500 in the Z-vectors', 6, 7, 7 Z-vector products (state 0, state 1, h_PQ), 68512 calls, 9487 syncs. Load average at the start 1.9."
+   },
+   "fp32": {
+    "walks": {
+     "sr": {
+      "s": 1.1028,
+      "syncs": 58.0,
+      "calls": 1222.0
+     },
+     "si": {
+      "s": 1.0888,
+      "syncs": 58.0,
+      "calls": 1854.0
+     },
+     "sij": {
+      "s": 0.1276,
+      "syncs": 42.0,
+      "calls": 1590.0
+     },
+     "sir": {
+      "s": 0.2704,
+      "syncs": 58.0,
+      "calls": 2172.0
+     },
+     "srs": {
+      "s": 0.249,
+      "syncs": 42.0,
+      "calls": 678.0
+     },
+     "srsi": {
+      "s": 0.6386,
+      "syncs": 48.0,
+      "calls": 972.0
+     },
+     "sijr": {
+      "s": 0.287,
+      "syncs": 42.0,
+      "calls": 576.0
+     },
+     "sijrs": {
+      "s": 0.3725,
+      "syncs": 10.0,
+      "calls": 114.0
+     }
+    },
+    "shapes": [
+     [
+      "si",
+      100,
+      310,
+      6
+     ],
+     [
+      "si",
+      310,
+      100,
+      6
+     ],
+     [
+      "sij",
+      310,
+      310,
+      12
+     ],
+     [
+      "sijr",
+      31,
+      310,
+      4
+     ],
+     [
+      "sijr",
+      310,
+      31,
+      4
+     ],
+     [
+      "sijr",
+      310,
+      2449,
+      8
+     ],
+     [
+      "sijr",
+      310,
+      4929,
+      2
+     ],
+     [
+      "sijr",
+      2449,
+      310,
+      8
+     ],
+     [
+      "sijr",
+      4929,
+      310,
+      2
+     ],
+     [
+      "sijrs",
+      159,
+      159,
+      2
+     ],
+     [
+      "sijrs",
+      159,
+      2385,
+      4
+     ],
+     [
+      "sijrs",
+      2385,
+      159,
+      4
+     ],
+     [
+      "sijrs",
+      2385,
+      2385,
+      8
+     ],
+     [
+      "sijrs",
+      4929,
+      4929,
+      2
+     ],
+     [
+      "sir",
+      31,
+      100,
+      4
+     ],
+     [
+      "sir",
+      100,
+      31,
+      4
+     ],
+     [
+      "sir",
+      100,
+      2449,
+      8
+     ],
+     [
+      "sir",
+      100,
+      4929,
+      2
+     ],
+     [
+      "sir",
+      310,
+      1590,
+      6
+     ],
+     [
+      "sir",
+      1590,
+      310,
+      6
+     ],
+     [
+      "sir",
+      2449,
+      100,
+      8
+     ],
+     [
+      "sir",
+      4929,
+      100,
+      2
+     ],
+     [
+      "sr",
+      100,
+      1590,
+      6
+     ],
+     [
+      "sr",
+      1590,
+      100,
+      6
+     ],
+     [
+      "srs",
+      1590,
+      1590,
+      12
+     ],
+     [
+      "srsi",
+      159,
+      190,
+      4
+     ],
+     [
+      "srsi",
+      159,
+      1400,
+      4
+     ],
+     [
+      "srsi",
+      160,
+      4929,
+      2
+     ],
+     [
+      "srsi",
+      190,
+      159,
+      4
+     ],
+     [
+      "srsi",
+      190,
+      2385,
+      8
+     ],
+     [
+      "srsi",
+      496,
+      1590,
+      2
+     ],
+     [
+      "srsi",
+      589,
+      1590,
+      4
+     ],
+     [
+      "srsi",
+      1400,
+      159,
+      4
+     ],
+     [
+      "srsi",
+      1400,
+      2385,
+      8
+     ],
+     [
+      "srsi",
+      1430,
+      4929,
+      2
+     ],
+     [
+      "srsi",
+      1590,
+      496,
+      2
+     ],
+     [
+      "srsi",
+      1590,
+      589,
+      4
+     ],
+     [
+      "srsi",
+      1590,
+      1891,
+      4
+     ],
+     [
+      "srsi",
+      1590,
+      2449,
+      4
+     ],
+     [
+      "srsi",
+      1590,
+      4433,
+      2
+     ],
+     [
+      "srsi",
+      1891,
+      1590,
+      4
+     ],
+     [
+      "srsi",
+      2385,
+      190,
+      8
+     ],
+     [
+      "srsi",
+      2385,
+      1400,
+      8
+     ],
+     [
+      "srsi",
+      2449,
+      1590,
+      4
+     ],
+     [
+      "srsi",
+      4433,
+      1590,
+      2
+     ],
+     [
+      "srsi",
+      4929,
+      160,
+      2
+     ],
+     [
+      "srsi",
+      4929,
+      1430,
+      2
+     ]
+    ],
+    "execute": 25.0211,
+    "calls": 69069,
+    "syncs": 9494,
+    "peak": "4.89 GiB",
+    "scratch": "2.05 GiB",
+    "claims": [
+     [
+      "EriRows",
+      976,
+      976
+     ],
+     [
+      "LambdaCore",
+      31,
+      31
+     ],
+     [
+      "BMoCorners",
+      190,
+      190
+     ],
+     [
+      "BMoWhole",
+      1,
+      1
+     ],
+     [
+      "GammaStores",
+      182,
+      200
+     ],
+     [
+      "LambdaRest",
+      0,
+      169
+     ]
+    ],
+    "sampled_mib": 6418,
+    "counts": "Counts: 3 CASSCF macro iterations, 9 orbital Hessian products, 150 J/K passes, 544 sigmas in the CASSCF's CI-response solves and 1499 in the Z-vectors', 6, 7, 7 Z-vector products (state 0, state 1, h_PQ), 69069 calls, 9494 syncs. Load average at the start 1.3."
+   },
+   "one": {
+    "walks": {
+     "sr": {
+      "s": 1.0516,
+      "syncs": 58.0,
+      "calls": 1192.0
+     },
+     "si": {
+      "s": 1.0775,
+      "syncs": 58.0,
+      "calls": 1824.0
+     },
+     "sij": {
+      "s": 0.2253,
+      "syncs": 42.0,
+      "calls": 1560.0
+     },
+     "sir": {
+      "s": 0.3389,
+      "syncs": 58.0,
+      "calls": 2080.0
+     },
+     "srs": {
+      "s": 0.2905,
+      "syncs": 42.0,
+      "calls": 648.0
+     },
+     "srsi": {
+      "s": 1.616,
+      "syncs": 48.0,
+      "calls": 772.0
+     },
+     "sijr": {
+      "s": 0.3206,
+      "syncs": 42.0,
+      "calls": 514.0
+     },
+     "sijrs": {
+      "s": 0.8192,
+      "syncs": 10.0,
+      "calls": 72.0
+     }
+    },
+    "shapes": [
+     [
+      "si",
+      100,
+      310,
+      6
+     ],
+     [
+      "si",
+      310,
+      100,
+      6
+     ],
+     [
+      "sij",
+      310,
+      310,
+      12
+     ],
+     [
+      "sijr",
+      31,
+      310,
+      4
+     ],
+     [
+      "sijr",
+      310,
+      31,
+      4
+     ],
+     [
+      "sijr",
+      310,
+      2449,
+      8
+     ],
+     [
+      "sijr",
+      310,
+      4929,
+      2
+     ],
+     [
+      "sijr",
+      2449,
+      310,
+      8
+     ],
+     [
+      "sijr",
+      4929,
+      310,
+      2
+     ],
+     [
+      "sijrs",
+      159,
+      159,
+      2
+     ],
+     [
+      "sijrs",
+      159,
+      2385,
+      4
+     ],
+     [
+      "sijrs",
+      2385,
+      159,
+      4
+     ],
+     [
+      "sijrs",
+      2385,
+      2385,
+      8
+     ],
+     [
+      "sijrs",
+      4929,
+      4929,
+      2
+     ],
+     [
+      "sir",
+      31,
+      100,
+      4
+     ],
+     [
+      "sir",
+      100,
+      31,
+      4
+     ],
+     [
+      "sir",
+      100,
+      2449,
+      8
+     ],
+     [
+      "sir",
+      100,
+      4929,
+      2
+     ],
+     [
+      "sir",
+      310,
+      1590,
+      6
+     ],
+     [
+      "sir",
+      1590,
+      310,
+      6
+     ],
+     [
+      "sir",
+      2449,
+      100,
+      8
+     ],
+     [
+      "sir",
+      4929,
+      100,
+      2
+     ],
+     [
+      "sr",
+      100,
+      1590,
+      6
+     ],
+     [
+      "sr",
+      1590,
+      100,
+      6
+     ],
+     [
+      "srs",
+      1590,
+      1590,
+      12
+     ],
+     [
+      "srsi",
+      159,
+      190,
+      4
+     ],
+     [
+      "srsi",
+      159,
+      1400,
+      4
+     ],
+     [
+      "srsi",
+      160,
+      4929,
+      2
+     ],
+     [
+      "srsi",
+      190,
+      159,
+      4
+     ],
+     [
+      "srsi",
+      190,
+      2385,
+      8
+     ],
+     [
+      "srsi",
+      496,
+      1590,
+      2
+     ],
+     [
+      "srsi",
+      589,
+      1590,
+      4
+     ],
+     [
+      "srsi",
+      1400,
+      159,
+      4
+     ],
+     [
+      "srsi",
+      1400,
+      2385,
+      8
+     ],
+     [
+      "srsi",
+      1430,
+      4929,
+      2
+     ],
+     [
+      "srsi",
+      1590,
+      496,
+      2
+     ],
+     [
+      "srsi",
+      1590,
+      589,
+      4
+     ],
+     [
+      "srsi",
+      1590,
+      1891,
+      4
+     ],
+     [
+      "srsi",
+      1590,
+      2449,
+      4
+     ],
+     [
+      "srsi",
+      1590,
+      4433,
+      2
+     ],
+     [
+      "srsi",
+      1891,
+      1590,
+      4
+     ],
+     [
+      "srsi",
+      2385,
+      190,
+      8
+     ],
+     [
+      "srsi",
+      2385,
+      1400,
+      8
+     ],
+     [
+      "srsi",
+      2449,
+      1590,
+      4
+     ],
+     [
+      "srsi",
+      4433,
+      1590,
+      2
+     ],
+     [
+      "srsi",
+      4929,
+      160,
+      2
+     ],
+     [
+      "srsi",
+      4929,
+      1430,
+      2
+     ]
+    ],
+    "execute": 26.5293,
+    "calls": 68495,
+    "syncs": 9485,
+    "peak": "4.91 GiB",
+    "scratch": "1.94 GiB",
+    "claims": [
+     [
+      "EriRows",
+      976,
+      976
+     ],
+     [
+      "LambdaCore",
+      31,
+      31
+     ],
+     [
+      "BMoCorners",
+      190,
+      190
+     ],
+     [
+      "BMoWhole",
+      1,
+      1
+     ],
+     [
+      "GammaStores",
+      200,
+      200
+     ],
+     [
+      "LambdaRest",
+      4,
+      169
+     ]
+    ],
+    "sampled_mib": 6413,
+    "counts": "Counts: 3 CASSCF macro iterations, 9 orbital Hessian products, 150 J/K passes, 544 sigmas in the CASSCF's CI-response solves and 1499 in the Z-vectors', 6, 7, 7 Z-vector products (state 0, state 1, h_PQ), 68495 calls, 9485 syncs. Load average at the start 2.1."
+   },
+   "answers": {
+    "unpatched twice": {
+     "root 0": [
+      0.0,
+      0.0
+     ],
+     "root 1": [
+      0.0,
+      0.0
+     ],
+     "coupling": [
+      0.0,
+      0.0
+     ]
+    },
+    "switch off against unpatched": {
+     "root 0": [
+      0.0,
+      0.0
+     ],
+     "root 1": [
+      0.0,
+      0.0
+     ],
+     "coupling": [
+      0.0,
+      0.0
+     ]
+    },
+    "one gemm against batches": {
+     "root 0": [
+      0.0,
+      0.0
+     ],
+     "root 1": [
+      0.0,
+      0.0
+     ],
+     "coupling": [
+      0.0,
+      0.0
+     ]
+    },
+    "fp32 against one gemm": {
+     "root 0": [
+      0.0,
+      0.0
+     ],
+     "root 1": [
+      0.0,
+      0.0
+     ],
+     "coupling": [
+      0.0,
+      0.0
+     ]
+    }
+   }
+  }
+ },
+ "lrsb-cas10": {
+  "cold": {
+   "fp32": {
+    "walks": {
+     "sr": {
+      "s": 1.2534,
+      "syncs": 58.0,
+      "calls": 1222.0
+     },
+     "si": {
+      "s": 1.1297,
+      "syncs": 58.0,
+      "calls": 1854.0
+     },
+     "sij": {
+      "s": 0.2745,
+      "syncs": 42.0,
+      "calls": 1590.0
+     },
+     "sir": {
+      "s": 2.868,
+      "syncs": 214.0,
+      "calls": 2524.0
+     },
+     "srs": {
+      "s": 2.5839,
+      "syncs": 88.0,
+      "calls": 974.0
+     },
+     "srsi": {
+      "s": 56.7357,
+      "syncs": 4357.0,
+      "calls": 16160.0
+     },
+     "sijr": {
+      "s": 7.3965,
+      "syncs": 327.0,
+      "calls": 1505.0
+     },
+     "sijrs": {
+      "s": 74.1086,
+      "syncs": 3328.0,
+      "calls": 7397.0
+     }
+    },
+    "shapes": [
+     [
+      "si",
+      100,
+      880,
+      6
+     ],
+     [
+      "si",
+      880,
+      100,
+      6
+     ],
+     [
+      "sij",
+      880,
+      880,
+      12
+     ],
+     [
+      "sijr",
+      440,
+      880,
+      12
+     ],
+     [
+      "sijr",
+      880,
+      440,
+      12
+     ],
+     [
+      "sijr",
+      880,
+      1232,
+      2
+     ],
+     [
+      "sijr",
+      880,
+      1848,
+      4
+     ],
+     [
+      "sijr",
+      880,
+      3168,
+      44
+     ],
+     [
+      "sijr",
+      880,
+      3696,
+      6
+     ],
+     [
+      "sijr",
+      880,
+      6424,
+      8
+     ],
+     [
+      "sijr",
+      1232,
+      880,
+      2
+     ],
+     [
+      "sijr",
+      1848,
+      880,
+      4
+     ],
+     [
+      "sijr",
+      3168,
+      880,
+      44
+     ],
+     [
+      "sijr",
+      3696,
+      880,
+      6
+     ],
+     [
+      "sijr",
+      6424,
+      880,
+      8
+     ],
+     [
+      "sijrs",
+      864,
+      1728,
+      44
+     ],
+     [
+      "sijrs",
+      864,
+      3024,
+      528
+     ],
+     [
+      "sijrs",
+      864,
+      5616,
+      44
+     ],
+     [
+      "sijrs",
+      864,
+      6480,
+      220
+     ],
+     [
+      "sijrs",
+      1728,
+      864,
+      44
+     ],
+     [
+      "sijrs",
+      3024,
+      864,
+      528
+     ],
+     [
+      "sijrs",
+      5616,
+      864,
+      44
+     ],
+     [
+      "sijrs",
+      6480,
+      864,
+      220
+     ],
+     [
+      "sir",
+      100,
+      3168,
+      48
+     ],
+     [
+      "sir",
+      100,
+      5896,
+      2
+     ],
+     [
+      "sir",
+      100,
+      6424,
+      10
+     ],
+     [
+      "sir",
+      880,
+      4320,
+      6
+     ],
+     [
+      "sir",
+      3168,
+      100,
+      48
+     ],
+     [
+      "sir",
+      4320,
+      880,
+      6
+     ],
+     [
+      "sir",
+      5896,
+      100,
+      2
+     ],
+     [
+      "sir",
+      6424,
+      100,
+      10
+     ],
+     [
+      "sr",
+      100,
+      4320,
+      6
+     ],
+     [
+      "sr",
+      4320,
+      100,
+      6
+     ],
+     [
+      "srs",
+      60,
+      4320,
+      4
+     ],
+     [
+      "srs",
+      2130,
+      4320,
+      10
+     ],
+     [
+      "srs",
+      2190,
+      4320,
+      2
+     ],
+     [
+      "srs",
+      4320,
+      60,
+      4
+     ],
+     [
+      "srs",
+      4320,
+      2130,
+      10
+     ],
+     [
+      "srs",
+      4320,
+      2190,
+      2
+     ],
+     [
+      "srsi",
+      180,
+      1728,
+      96
+     ],
+     [
+      "srsi",
+      180,
+      3024,
+      1152
+     ],
+     [
+      "srsi",
+      180,
+      5616,
+      48
+     ],
+     [
+      "srsi",
+      180,
+      6480,
+      240
+     ],
+     [
+      "srsi",
+      1584,
+      4320,
+      144
+     ],
+     [
+      "srsi",
+      1728,
+      180,
+      96
+     ],
+     [
+      "srsi",
+      3024,
+      180,
+      1152
+     ],
+     [
+      "srsi",
+      4320,
+      1584,
+      144
+     ],
+     [
+      "srsi",
+      5616,
+      180,
+      48
+     ],
+     [
+      "srsi",
+      6480,
+      180,
+      240
+     ]
+    ],
+    "execute": 698.4784,
+    "calls": 510342,
+    "syncs": 214980,
+    "peak": "7.78 GiB",
+    "scratch": "3.67 GiB",
+    "claims": [
+     [
+      "EriRows",
+      2578,
+      2578
+     ],
+     [
+      "LambdaCore",
+      5,
+      88
+     ],
+     [
+      "BMoCorners",
+      0,
+      520
+     ],
+     [
+      "BMoWhole",
+      0,
+      1
+     ],
+     [
+      "GammaStores",
+      0,
+      530
+     ],
+     [
+      "LambdaRest",
+      0,
+      442
+     ]
+    ],
+    "sampled_mib": 9412,
+    "counts": "Counts: 5 CASSCF macro iterations, 25 orbital Hessian products, 522 J/K passes, 1461 sigmas in the CASSCF's CI-response solves and 7567 in the Z-vectors', 31, 31, 34 Z-vector products (state 0, state 1, h_PQ), 510342 calls, 214980 syncs. Load average at the start 1.1."
+   },
+   "one": {
+    "walks": {
+     "sr": {
+      "s": 1.2814,
+      "syncs": 58.0,
+      "calls": 1192.0
+     },
+     "si": {
+      "s": 1.1127,
+      "syncs": 58.0,
+      "calls": 1824.0
+     },
+     "sij": {
+      "s": 0.7797,
+      "syncs": 42.0,
+      "calls": 1560.0
+     },
+     "sir": {
+      "s": 4.2454,
+      "syncs": 214.0,
+      "calls": 2248.0
+     },
+     "srs": {
+      "s": 4.8833,
+      "syncs": 88.0,
+      "calls": 894.0
+     },
+     "srsi": {
+      "s": 107.3844,
+      "syncs": 4261.0,
+      "calls": 9248.0
+     },
+     "sijr": {
+      "s": 12.4326,
+      "syncs": 327.0,
+      "calls": 1177.0
+     },
+     "sijrs": {
+      "s": 142.5552,
+      "syncs": 3249.0,
+      "calls": 4061.0
+     }
+    },
+    "shapes": [
+     [
+      "si",
+      100,
+      880,
+      6
+     ],
+     [
+      "si",
+      880,
+      100,
+      6
+     ],
+     [
+      "sij",
+      880,
+      880,
+      12
+     ],
+     [
+      "sijr",
+      440,
+      880,
+      12
+     ],
+     [
+      "sijr",
+      880,
+      440,
+      12
+     ],
+     [
+      "sijr",
+      880,
+      1232,
+      2
+     ],
+     [
+      "sijr",
+      880,
+      1848,
+      4
+     ],
+     [
+      "sijr",
+      880,
+      3168,
+      44
+     ],
+     [
+      "sijr",
+      880,
+      3696,
+      6
+     ],
+     [
+      "sijr",
+      880,
+      6424,
+      8
+     ],
+     [
+      "sijr",
+      1232,
+      880,
+      2
+     ],
+     [
+      "sijr",
+      1848,
+      880,
+      4
+     ],
+     [
+      "sijr",
+      3168,
+      880,
+      44
+     ],
+     [
+      "sijr",
+      3696,
+      880,
+      6
+     ],
+     [
+      "sijr",
+      6424,
+      880,
+      8
+     ],
+     [
+      "sijrs",
+      864,
+      1728,
+      44
+     ],
+     [
+      "sijrs",
+      864,
+      3024,
+      528
+     ],
+     [
+      "sijrs",
+      864,
+      5616,
+      44
+     ],
+     [
+      "sijrs",
+      864,
+      6480,
+      220
+     ],
+     [
+      "sijrs",
+      1728,
+      864,
+      44
+     ],
+     [
+      "sijrs",
+      3024,
+      864,
+      528
+     ],
+     [
+      "sijrs",
+      5616,
+      864,
+      44
+     ],
+     [
+      "sijrs",
+      6480,
+      864,
+      220
+     ],
+     [
+      "sir",
+      100,
+      3168,
+      48
+     ],
+     [
+      "sir",
+      100,
+      5896,
+      2
+     ],
+     [
+      "sir",
+      100,
+      6424,
+      10
+     ],
+     [
+      "sir",
+      880,
+      4320,
+      6
+     ],
+     [
+      "sir",
+      3168,
+      100,
+      48
+     ],
+     [
+      "sir",
+      4320,
+      880,
+      6
+     ],
+     [
+      "sir",
+      5896,
+      100,
+      2
+     ],
+     [
+      "sir",
+      6424,
+      100,
+      10
+     ],
+     [
+      "sr",
+      100,
+      4320,
+      6
+     ],
+     [
+      "sr",
+      4320,
+      100,
+      6
+     ],
+     [
+      "srs",
+      60,
+      4320,
+      4
+     ],
+     [
+      "srs",
+      2130,
+      4320,
+      10
+     ],
+     [
+      "srs",
+      2190,
+      4320,
+      2
+     ],
+     [
+      "srs",
+      4320,
+      60,
+      4
+     ],
+     [
+      "srs",
+      4320,
+      2130,
+      10
+     ],
+     [
+      "srs",
+      4320,
+      2190,
+      2
+     ],
+     [
+      "srsi",
+      180,
+      1728,
+      96
+     ],
+     [
+      "srsi",
+      180,
+      3024,
+      1152
+     ],
+     [
+      "srsi",
+      180,
+      5616,
+      48
+     ],
+     [
+      "srsi",
+      180,
+      6480,
+      240
+     ],
+     [
+      "srsi",
+      1584,
+      4320,
+      144
+     ],
+     [
+      "srsi",
+      1728,
+      180,
+      96
+     ],
+     [
+      "srsi",
+      3024,
+      180,
+      1152
+     ],
+     [
+      "srsi",
+      4320,
+      1584,
+      144
+     ],
+     [
+      "srsi",
+      5616,
+      180,
+      48
+     ],
+     [
+      "srsi",
+      6480,
+      180,
+      240
+     ]
+    ],
+    "execute": 827.3383,
+    "calls": 499518,
+    "syncs": 214906,
+    "peak": "7.79 GiB",
+    "scratch": "3.49 GiB",
+    "claims": [
+     [
+      "EriRows",
+      2578,
+      2578
+     ],
+     [
+      "LambdaCore",
+      11,
+      88
+     ],
+     [
+      "BMoCorners",
+      0,
+      520
+     ],
+     [
+      "BMoWhole",
+      0,
+      1
+     ],
+     [
+      "GammaStores",
+      0,
+      530
+     ],
+     [
+      "LambdaRest",
+      0,
+      442
+     ]
+    ],
+    "sampled_mib": 9425,
+    "counts": "Counts: 5 CASSCF macro iterations, 25 orbital Hessian products, 522 J/K passes, 1461 sigmas in the CASSCF's CI-response solves and 7567 in the Z-vectors', 31, 31, 34 Z-vector products (state 0, state 1, h_PQ), 499518 calls, 214906 syncs. Load average at the start 2.3."
+   },
+   "answers": {
+    "fp32 against one gemm": {
+     "root 0": [
+      0.0,
+      0.0
+     ],
+     "root 1": [
+      0.0,
+      0.0
+     ],
+     "coupling": [
+      0.0,
+      0.0
+     ]
+    }
+   }
+  }
+ }
+}
