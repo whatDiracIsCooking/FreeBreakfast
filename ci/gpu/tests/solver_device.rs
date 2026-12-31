@@ -2,11 +2,13 @@
 //! Davidson runs on a step's guards: the roots of `direct_spin1.json`'s
 //! cases against PySCF's `fci.direct_spin1`, singlets and triplets, a warm
 //! start from a solve's own roots and one of other spins, the singlets of an
-//! exchange that puts quintets past the penalty's reach below them, and S²
-//! on a vector against the host oracle (`oracles/`); and over a restricted space (`docs/rasscf.md`,
-//! "The CI"), the roots of `ras_direct_spin1.json`'s cases against the
-//! masked `fci.direct_spin1`, those at one hole at least against a dense
-//! P H P, and S² against the oracle over the space.
+//! exchange that puts quintets past the penalty's reach below them, those of
+//! seeded sectors against the dense spectrum and by their iterations, and S²
+//! on a vector against the host oracle (`oracles/`); and over a restricted
+//! space (`docs/rasscf.md`, "The CI"), the roots of
+//! `ras_direct_spin1.json`'s cases against the masked `fci.direct_spin1`,
+//! those at one hole at least against a dense P H P, and S² against the
+//! oracle over the space.
 //!
 //! The bars, by analysis (`docs/casscf.md`, "The bars"):
 //!
@@ -46,6 +48,7 @@ use std::sync::Arc;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::{Roots, Solver};
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
+use fb_core::dense::{ascending, jacobi};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::{lower_index, max_abs, triangle_len};
 use fb_core::testing::{Seeded, max_abs_diff};
@@ -57,11 +60,14 @@ use fb_core_gpu::flow::{
     Bus, Dag, Executor, Held, Locks, Placement, Slot, Step, StepStreams, View,
 };
 use fb_core_gpu::testing::ledger;
-use oracles::host_spin_square;
 use oracles::space::host_spin_square_space;
+use oracles::{host_sigma, host_spin_square};
 
 /// The solves' relative tolerance, the C++ tree's.
 const TOLERANCE: f64 = 1e-12;
+
+/// The solves' limits but where a case takes its own.
+const LIMITS: (f64, usize) = (TOLERANCE, 100);
 
 /// A CAS root's ⟨S²⟩ from S(S+1). Another spin's share q of a root is
 /// under the residual over the penalty's gap, `1e-10 / 2`, and enters as
@@ -85,6 +91,8 @@ struct Job {
     /// A restricted space and its extended space over the two sets, or
     /// `None` for the CAS.
     spaces: Option<(Space, Space)>,
+    /// The relative tolerance and the most iterations.
+    limits: (f64, usize),
 }
 
 impl Job {
@@ -264,7 +272,7 @@ impl Step<Run> for Probe {
                     held,
                     &sigma,
                     (alpha, beta),
-                    (TOLERANCE, 100),
+                    job.limits,
                     None,
                     &mut h.cold,
                 )?);
@@ -278,7 +286,7 @@ impl Step<Run> for Probe {
                     held,
                     &sigma,
                     (alpha, beta),
-                    (TOLERANCE, 100),
+                    job.limits,
                     Some(start),
                     &mut h.warm,
                 )?);
@@ -315,6 +323,11 @@ fn part_of(buf: &mut DeviceBuf<f64>, len: usize) -> fb_core_gpu::device::PartMut
 
 /// Every job run in one step on GPU 0, its results in order.
 fn run(jobs: Vec<Job>) -> Vec<Outcome> {
+    try_run(jobs).unwrap()
+}
+
+/// [`run`], or the first solve's error.
+fn try_run(jobs: Vec<Job>) -> Result<Vec<Outcome>> {
     fb_core_gpu::check_library().unwrap();
     fb_recipes::check_library().unwrap();
     fb_ci::check_library().unwrap();
@@ -329,8 +342,8 @@ fn run(jobs: Vec<Job>) -> Vec<Outcome> {
     let plan = dag.build(bus).unwrap();
     let executor = Executor::new(2);
     plan.budget(&executor).unwrap();
-    plan.execute(&executor).unwrap();
-    plan.output(Probe).results.clone()
+    plan.execute(&executor)?;
+    Ok(plan.output(Probe).results.clone())
 }
 
 /// The cases of `direct_spin1.json`.
@@ -385,6 +398,7 @@ fn job(case: &serde_json::Value, shift: usize, roots: usize) -> (Job, Vec<f64>) 
         x: None,
         start: None,
         spaces: None,
+        limits: LIMITS,
     };
     (job, want)
 }
@@ -513,6 +527,7 @@ fn a_quintet_past_the_penaltys_reach_leaves_the_singlets() {
         x: None,
         start: None,
         spaces: None,
+        limits: LIMITS,
     }]);
     let (cold, warm) = (&results[0].cold, &results[0].warm);
     for roots in [cold.as_ref().unwrap(), warm.as_ref().unwrap()] {
@@ -526,6 +541,161 @@ fn a_quintet_past_the_penaltys_reach_leaves_the_singlets() {
             let s2 = roots.spin_squares[r].abs();
             assert!(s2 < SPIN, "root {r}: <S^2> is {s2:e}");
         }
+    }
+}
+
+/// A singlet sector of levels from −1 to 1 hartree with `(pp|pp) = 4` and
+/// `(pp|qq) = 0.3`, its hops and its exchange seeded.
+#[derive(Clone, Copy, Debug)]
+struct Model {
+    /// The active orbitals.
+    n: usize,
+    /// The electrons of each spin.
+    electrons: usize,
+    seed: u64,
+    /// The most `(pq|pq) = (pq|qp)`, each at least half of it.
+    exchange: f64,
+    /// The most `h_pq`.
+    hop: f64,
+}
+
+/// `model`'s solve for its lowest `roots` roots at `tolerance`.
+fn model_job(model: &Model, roots: usize, tolerance: f64) -> Job {
+    let &Model {
+        n,
+        electrons,
+        seed,
+        exchange,
+        hop,
+    } = model;
+    let mut state = Seeded::splitmix64(seed);
+    let (mut h, mut eri) = (vec![0.0; n * n], vec![0.0; n.pow(4)]);
+    let at = |t: usize, u: usize, v: usize, w: usize| ((t * n + u) * n + v) * n + w;
+    for p in 0..n {
+        h[p * n + p] = 2.0 * p as f64 / (n - 1) as f64 - 1.0;
+        eri[at(p, p, p, p)] = 4.0;
+        for q in 0..p {
+            let v = hop * state.next_f64();
+            (h[p * n + q], h[q * n + p]) = (v, v);
+            let k = 0.5 * exchange * (1.0 + state.next_f64());
+            (eri[at(p, p, q, q)], eri[at(q, q, p, p)]) = (0.3, 0.3);
+            for on in [
+                at(p, q, p, q),
+                at(p, q, q, p),
+                at(q, p, p, q),
+                at(q, p, q, p),
+            ] {
+                eri[on] = k;
+            }
+        }
+    }
+    Job {
+        name: format!("({electrons}, {electrons}) in {n}, seed {seed}, K {exchange}, {roots}"),
+        alpha: StringSet::new(n, electrons).unwrap(),
+        beta: StringSet::new(n, electrons).unwrap(),
+        integrals: (0.0, h, eri),
+        roots,
+        x: None,
+        start: None,
+        spaces: None,
+        limits: (tolerance, 200),
+    }
+}
+
+/// The lowest singlets' energies by the dense spectrum of `H + 100 S²`
+/// over the packed vectors, both by the host oracles: S² is zero on a
+/// singlet and lifts every other spin of the layout by 600.
+fn dense_singlets(job: &Job) -> Vec<f64> {
+    let (m, length) = (job.alpha.count(), triangle_len(job.alpha.count()));
+    let (e_core, h, eri) = &job.integrals;
+    let mut a = vec![0.0; length * length];
+    for (j, column) in a.chunks_mut(length).enumerate() {
+        let mut unit = vec![0.0; length];
+        unit[j] = 1.0;
+        let x = host_unpack(m, &unit);
+        let mut y = host_sigma(&job.alpha, &job.beta, *e_core, h, eri, &x);
+        let s2 = host_spin_square(&job.alpha, &job.beta, &x);
+        y.iter_mut().zip(&s2).for_each(|(y, s)| *y += 100.0 * s);
+        column.copy_from_slice(&host_pack(m, &y));
+    }
+    let mut vectors = vec![0.0; length * length];
+    jacobi(&mut a, &mut vectors, length);
+    (ascending(&a, length).iter())
+        .map(|&i| a[i * (length + 1)])
+        .collect()
+}
+
+/// The lowest singlets of seeded sectors of 105 of them, at weak and at
+/// strong exchange, are the dense spectrum's, none missed: at the solves'
+/// tolerance within 1e-10, and at the loosest one a solve takes within the
+/// residual's bar, which is how far a Ritz value may be from an eigenvalue.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn no_singlet_is_missed_at_the_loosest_tolerance() {
+    const LOOSEST: f64 = 1e-7;
+    let mut jobs = Vec::new();
+    for (seed, exchange) in [(7775, 0.1), (7776, 1.0)] {
+        for roots in [1, 2, 3] {
+            for tolerance in [TOLERANCE, LOOSEST] {
+                let model = Model {
+                    n: 6,
+                    electrons: 2,
+                    seed,
+                    exchange,
+                    hop: 0.1,
+                };
+                jobs.push(model_job(&model, roots, tolerance));
+            }
+        }
+    }
+    // Six jobs a Hamiltonian.
+    let dense: Vec<Vec<f64>> = jobs.iter().step_by(6).map(dense_singlets).collect();
+    let of: Vec<(String, f64)> = (jobs.iter())
+        .map(|j| (j.name.clone(), j.limits.0))
+        .collect();
+    for (at, ((name, tolerance), result)) in of.iter().zip(run(jobs)).enumerate() {
+        let cold = result.cold.unwrap();
+        // `max |H̃_ii|` is under 16: (pp|pp) twice, six of the rest and λ.
+        let bar = (16.0 * tolerance).max(1e-10);
+        let off = max_abs_diff(&cold.energies, &dense[at / 6][..cold.energies.len()]);
+        println!(
+            "{name} at {tolerance:e}: {} iterations, {off:.1e}",
+            cold.iterations
+        );
+        assert!(
+            off <= bar,
+            "{name} at {tolerance:e}: off {off:e} of {bar:e}"
+        );
+    }
+}
+
+/// The singlets' solve takes the iterations of its own diagonal: diag(H)'s
+/// mean over each spatial configuration, no penalty in it. At weak exchange
+/// it takes 30, and 129 with the penalty left in; at strong exchange 65,
+/// and over 200 with each determinant's own element in the mean's place.
+/// Each bound is twice the first and at most two thirds of the second, so
+/// rounding's few iterations do not reach it.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_singlets_diagonal_is_the_mean_without_the_penalty() {
+    let cases = [(7776, 0.05, 60), (7771, 1.0, 130)].map(|(seed, exchange, most)| {
+        let model = Model {
+            n: 7,
+            electrons: 3,
+            seed,
+            exchange,
+            hop: 0.1,
+        };
+        (model, most)
+    });
+    let jobs = cases
+        .iter()
+        .map(|(model, _)| model_job(model, 1, TOLERANCE));
+    let results = run(jobs.collect());
+    for ((model, most), result) in cases.into_iter().zip(results) {
+        let cold = result.cold.unwrap().iterations;
+        println!("{model:?}: {cold} iterations");
+        assert!(cold <= most, "{model:?}: {cold} iterations, over {most}");
     }
 }
 
@@ -612,6 +782,7 @@ fn s2_on_a_vector_matches_the_host_oracle() {
             x: Some(x),
             start: None,
             spaces: None,
+            limits: LIMITS,
         });
     }
     let shapes: Vec<(String, StringSet, StringSet)> = jobs
@@ -723,6 +894,7 @@ fn ras_jobs(lower: bool) -> Vec<(Job, Vec<f64>, f64)> {
                 x: None,
                 start: None,
                 spaces: Some(spaces),
+                limits: LIMITS,
             };
             (job, want, case["target_s2"].as_f64().unwrap())
         })
@@ -819,6 +991,7 @@ fn s2_over_a_space_matches_the_host_oracle() {
             x: None,
             start: None,
             spaces: Some(spaces),
+            limits: LIMITS,
         });
     }
     for job in &mut jobs {

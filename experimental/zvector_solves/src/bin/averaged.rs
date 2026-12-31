@@ -10,7 +10,9 @@
 
 use std::path::{Path, PathBuf};
 
-use fb_zvector_solves::averaged::{Averaged, CG_TOLERANCE, PUTS, Ran, SOLVES, STARTS, Solve, run};
+use fb_zvector_solves::averaged::{
+    Averaged, CG_TOLERANCE, KEPT, PUTS, Ran, SOLVES, STARTS, Solve, run,
+};
 use fb_zvector_solves::{Spec, converge, install_logger};
 
 /// ‖a − b‖ of root `root`, `b` taken at a's sign.
@@ -191,25 +193,34 @@ fn checks(name: &str, a: &Averaged) -> bool {
         ("cold", &a.davidson[0][0], &a.within[0], cold),
         ("warm", &a.davidson[2][0], &a.within[1], warm),
     ] {
+        // The crate's solve is this module's by the second diagonal.
+        let same = within[1].sweeps == kept.sweeps;
+        ok &= same;
         println!(
-            "{name}: kept, {what}: {} iterations here, {} in the crate; sigmas {} -> {}",
-            within.sweeps, kept.sweeps, own.sigmas, within.sigmas
+            "acceptance: {name}: kept, {what}: {} iterations here, {} in the crate: {}",
+            within[1].sweeps,
+            kept.sweeps,
+            if same { "ok" } else { "FAIL" }
         );
-        ok &= holds(
-            &format!("{name}: kept, {what}: sigmas over today's"),
-            within.sigmas as f64 / own.sigmas as f64,
-            1.05,
-        );
-        ok &= holds(
-            &format!("{name}: kept, {what}: residuals"),
-            most(&within.residuals),
-            a.bar,
-        );
-        ok &= holds(
-            &format!("{name}: kept, {what}: vectors apart"),
-            distance(own, within, 0, a.length).max(distance(own, within, 1, a.length)),
-            2.0 * a.bar / below.min(above),
-        );
+        for (by, solve) in KEPT.iter().zip(within) {
+            let line = format!("{name}: kept, {what}, {by}");
+            ok &= holds(
+                &format!("{line}: sigmas over the penalty path's"),
+                solve.sigmas as f64 / own.sigmas as f64,
+                1.05,
+            );
+            ok &= holds(&format!("{line}: residuals"), most(&solve.residuals), a.bar);
+            ok &= holds(
+                &format!("{line}: vectors apart"),
+                distance(own, solve, 0, a.length).max(distance(own, solve, 1, a.length)),
+                2.0 * a.bar / below.min(above),
+            );
+            ok &= holds(
+                &format!("{line}: energies apart from the first diagonal's"),
+                off(solve, &within[0]),
+                1e-9,
+            );
+        }
     }
     println!(
         "{name}: a put-back of four vectors {:.4} ms, a sigma of four {:.4} ms",
@@ -243,9 +254,10 @@ fn checks(name: &str, a: &Averaged) -> bool {
         if near { "ok" } else { "FAIL" }
     );
     let moved = (a.davidson.iter().chain(&a.cg).flatten().chain(&a.kept))
+        .chain(a.within.iter().flatten())
         .filter(|s| s.moved)
         .count();
-    println!("{name}: {moved} of 14 solves took another count in a later round");
+    println!("{name}: {moved} of 20 solves took another count in a later round");
     ok & near
 }
 
@@ -314,6 +326,20 @@ fn main() {
                 own.median(),
                 kept.median()
             );
+        }
+        println!(
+            "\n| The kept Davidson | By | Iterations | Sigmas | Seconds |\n|---|---|---|---|---|"
+        );
+        for (name, solves) in ["cold", "warm"].iter().zip(&a.within) {
+            for (by, solve) in KEPT.iter().zip(solves) {
+                println!(
+                    "| {name} | {by} | {} | {} | {:.4} {:.4?} |",
+                    solve.sweeps,
+                    solve.sigmas,
+                    solve.median(),
+                    solve.seconds
+                );
+            }
         }
         println!();
         table("The CG", &SOLVES, &a.cg, a.sigma, a.length);

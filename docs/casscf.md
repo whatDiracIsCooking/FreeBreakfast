@@ -150,16 +150,23 @@ solve from its own converged roots takes no iteration.
 at N_α = N_β runs on the vectors symmetric under the swap of the two
 strings, which hold every even spin. There each new direction is rewritten
 from its pivots, the determinants that fix a singlet over each spatial
-configuration, and the preconditioner's diagonal is its mean over each
-configuration, which keeps a singlet one; a cold start is made of
+configuration, and the preconditioner's diagonal is diag(H)'s mean over
+each configuration, which keeps a singlet one; a cold start is made of
 singlets. Its σ is `Sigma::apply_singlets`, over the pivots alone and right
-on singlets alone, with no penalty, S² being zero there; ⟨S²⟩ still
-refuses a root. Each other solve is by the penalty and `Sigma::apply`: of
+on singlets alone. Neither has the penalty: S² is zero on a singlet, but
+its diagonal is half the open orbitals. ⟨S²⟩ still refuses a root. Each
+other solve is by the penalty and `Sigma::apply`: of
 another spin or of N_α ≠ N_β, over a restricted space, over more than 14
 open orbitals or of fewer singlets than the subspace, and one whose
 start has a vector of ⟨S²⟩ past 1e-6. The last is known at the solve
 alone, so it runs in the singlets' smaller scratch, G a block of strings
 at a time.
+
+**A solve takes no tolerance looser than 1e-7.** The Davidson knows of no
+root its block has not met, so one stopped early can return a state above
+one: the loop's loosest is 1e-8, and the misses begin at 3e-6
+([`measured/casscf.md`](measured/casscf.md), "The CI kept in the
+singlets").
 
 ## The loop
 

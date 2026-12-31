@@ -15,6 +15,15 @@
 //! the same rounds, and the response's, checked against the CG's count
 //! here at the averaged diagonal, its own.
 //!
+//! The kept Davidson is called here too, from the crate's start, by three
+//! diagonals ([`KEPT`], #7775): the mean with the spin penalty in it, the
+//! mean of diag(H) alone, the crate's, and that of diag(H) over the
+//! configuration's singlets. With K the sum of the exchange integrals over
+//! the pairs of its k open orbitals, a configuration's determinants of
+//! M_s = 0 hold `−K (k − 2) / (2 (k − 1))` of exchange on average and its
+//! singlets `−K (k − 4) / (2 (k − 1))`, so the last is the second plus
+//! `K / (k − 1)`.
+//!
 //! - **The Davidson**, two roots at the point's H₀, to 1e-12 of
 //!   `max |H̃_ii|`: cold from the crate's start (unit vectors and
 //!   `(H̃_ii − σ)⁻¹`), which is no singlet; cold from singlets, one of each
@@ -110,6 +119,8 @@ pub const STARTS: [&str; 3] = ["cold, the crate's start", "cold, from singlets",
 pub const PUTS: [Put; 3] = [Put::No, Put::Output, Put::Every];
 /// One of [`Averaged::put_backs`]' solves, or its refusal.
 pub type Ran = std::result::Result<Solve, String>;
+/// The kept Davidson's diagonals, in [`Averaged::within`]'s order.
+pub const KEPT: [&str; 3] = ["with the penalty", "without", "the singlets' mean"];
 /// The CG's solves, in [`Averaged::cg`]'s order.
 pub const SOLVES: [&str; 3] = [
     "root 1's direction, harvesting",
@@ -174,9 +185,9 @@ pub struct Averaged {
     /// `fb_ci::solver`'s solves, cold and warm: their iterations, seconds,
     /// energies and ⟨S²⟩, no sigmas, residuals or vectors.
     pub kept: [Solve; 2],
-    /// The crate's Davidson as this module calls it, cold and warm: its
-    /// sigmas, residuals and vectors.
-    pub within: [Solve; 2],
+    /// The crate's Davidson as this module calls it, cold and warm by each
+    /// of [`KEPT`]: its sigmas, residuals and vectors.
+    pub within: [[Solve; 3]; 2],
     /// The put-back of a block of four vectors, synced, the median of 21,
     /// in seconds.
     pub put_back: f64,
@@ -371,6 +382,38 @@ fn singlets(of: &Configurations, h: &[f64]) -> Vec<f64> {
             1.0 / (values[id] - lowest).max(FLOOR)
         }
     }));
+    block
+}
+
+/// The crate's cold start in the singlets on the averaged `h`, before its
+/// put-back: a unit vector at the first pivot of each of the three lowest
+/// configurations, and `1 / max(h − σ, h₄ − σ)`. A configuration's first
+/// pivot holds the lower half of its open orbitals' α.
+fn kept_start(strings: &[u64], h: &[f64]) -> Vec<f64> {
+    let half = |a: u64, b: u64| {
+        let (mut open, mut low) = (a ^ b, 0);
+        for _ in 0..open.count_ones() / 2 {
+            low |= open & open.wrapping_neg();
+            open &= open - 1;
+        }
+        low
+    };
+    let mut firsts: Vec<usize> = (strings.iter().enumerate())
+        .flat_map(|(ia, &a)| strings[..=ia].iter().map(move |&b| (a, b)))
+        .enumerate()
+        .filter(|&(_, (a, b))| [a, b].contains(&((a & b) | half(a, b))))
+        .map(|(i, _)| i)
+        .collect();
+    firsts.sort_by(|&i, &j| h[i].total_cmp(&h[j]));
+    let sigma = h[firsts[0]];
+    let floor = (h[firsts[BLOCK - 1]] - sigma).max(FLOOR);
+    let mut block = vec![0.0; BLOCK * h.len()];
+    for (j, &i) in firsts[..BLOCK - 1].iter().enumerate() {
+        block[j * h.len() + i] = 1.0;
+    }
+    for (x, d) in block[(BLOCK - 1) * h.len()..].iter_mut().zip(h) {
+        *x = 1.0 / (d - sigma).max(floor);
+    }
     block
 }
 
@@ -875,7 +918,33 @@ impl Step<Run> for AveragedS {
             &part(&u.pairs[0], 0, l * R),
             &mut rows_c,
         )?;
+        // The kept Davidson's diagonals, and its cold start by each.
+        let strings = s.alpha.strings();
+        let mean = of.averaged(&diagonal);
+        let over_singlets: Vec<f64> = (0..ns)
+            .flat_map(|ia| (0..=ia).map(move |ib| strings[ia] ^ strings[ib]))
+            .zip(&mean)
+            .map(|(open, d)| {
+                let on: Vec<usize> = (0..a).filter(|p| open >> p & 1 == 1).collect();
+                let pairs = on.iter().flat_map(|&p| on.iter().map(move |&q| (p, q)));
+                let k: f64 = pairs
+                    .filter(|(p, q)| p < q)
+                    .map(|(p, q)| eri[((p * a + q) * a + p) * a + q])
+                    .sum();
+                d + k / (on.len().max(2) - 1) as f64
+            })
+            .collect();
+        let kept_diagonals = [penalized[1].clone(), mean, over_singlets];
+        let kept_starts = kept_diagonals.each_ref().map(|h| kept_start(strings, h));
         for _ in 0..ROUNDS {
+            let warm_at = &starts[2];
+            for which in 0..KEPT.len() {
+                let h = (&kept_diagonals[which][..], result.bar, R);
+                let cold = From::Vectors(&kept_starts[which]);
+                for (solves, from) in result.within.iter_mut().zip([&cold, warm_at]) {
+                    solves[which].round(davidson(&mut u, held, h0, h, from, Some(&kept))?);
+                }
+            }
             let warm = part(&rows_c, 0, rows);
             for (solve, start) in result.kept.iter_mut().zip([None, Some(warm)]) {
                 let clock = Instant::now();
@@ -895,12 +964,6 @@ impl Step<Run> for AveragedS {
                     spin: found.spin_squares.iter().map(|s2| s2.abs()).collect(),
                     ..Solve::default()
                 });
-            }
-            // Not the crate's cold start to the vector: its column is held
-            // at the next configuration's distance, not zeroed at the three.
-            for (solve, from) in result.within.iter_mut().zip(&starts[1..]) {
-                let h = (&penalized[1][..], result.bar, R);
-                solve.round(davidson(&mut u, held, h0, h, from, Some(&kept))?);
             }
             for (solves, from) in result.davidson.iter_mut().zip(&starts) {
                 for (solve, h) in solves.iter_mut().zip(&penalized) {
@@ -1206,7 +1269,7 @@ impl Step<Run> for AveragedS {
         }
         println!("{}: the CGs", p.name);
         let solves = result.davidson.iter_mut().chain(&mut result.cg).flatten();
-        for solve in solves.chain(&mut result.within) {
+        for solve in solves.chain(result.within.iter_mut().flatten()) {
             solve.spin = solve.x.chunks(l).map(|x| of.spin_square(x)).collect();
         }
         *RESULTS.lock().unwrap() = Some(result);

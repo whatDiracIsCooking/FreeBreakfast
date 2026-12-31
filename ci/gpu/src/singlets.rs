@@ -176,6 +176,16 @@ impl Singlets {
         kept
     }
 
+    /// Takes `scale` times S²'s diagonal, half the open orbitals an
+    /// element, out of `diagonal`, packed as the symmetric layout is, in
+    /// place.
+    #[debug_requires(eq!(diagonal.len(), self.counts[0]), "an element a determinant")]
+    pub(crate) fn less_spin_square(&self, diagonal: &mut [f64], scale: f64) {
+        for (d, &row) in diagonal.iter_mut().zip(&self.words) {
+            *d -= scale * 0.5 * self.open_orbitals(row) as f64;
+        }
+    }
+
     /// Makes `diagonal`, packed as the symmetric layout is, its mean over
     /// each configuration, in place.
     #[requires(eq!(diagonal.len(), self.counts[0]), "an element a determinant")]
@@ -191,7 +201,7 @@ impl Singlets {
         }
         for (i, &row) in rows.iter().enumerate() {
             if first(pivots, row) == i {
-                let k = usize::from(self.open[(row >> 32 & 0xffff) as usize]);
+                let k = self.open_orbitals(row);
                 // C(k, k/2) spin words, two a triangle element.
                 let words: usize = (1..=k / 2).fold(1, |c, j| c * (k / 2 + j) / j);
                 diagonal[i] /= words.div_ceil(2) as f64;
@@ -200,6 +210,11 @@ impl Singlets {
         for (i, &row) in rows.iter().enumerate() {
             diagonal[i] = diagonal[first(pivots, row)];
         }
+    }
+
+    /// The open orbitals of `row`'s configuration.
+    fn open_orbitals(&self, row: u64) -> usize {
+        usize::from(self.open[(row >> 32 & 0xffff) as usize])
     }
 }
 
