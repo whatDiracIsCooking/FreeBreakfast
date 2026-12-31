@@ -36,6 +36,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -74,6 +75,8 @@ use crate::common;
 
 /// The case of `casscf_hessian.json`.
 const CASE: &str = "h2o_631g_sa2";
+/// This file's references, `zeta_terms_xxl_device_fd.json`.
+const TEST: &str = "zeta_terms_xxl_device";
 /// The difference's step, bohr.
 const STEP: f64 = 2e-3;
 /// The three directions' seeds, then ζ's, the roots' and x^C's.
@@ -81,6 +84,13 @@ const SEEDS: [u64; 3] = [5390, 5391, 5392];
 const ZETA_SEED: u64 = 5393;
 const ROOTS_SEED: u64 = 5394;
 const COLUMN_SEED: u64 = 5395;
+/// What the reference was taken at: the step, ζ's seed, and the first and
+/// the last of the three directions' seeds.
+const TAKEN: fd::Taken = fd::Taken {
+    h: STEP,
+    seed: ZETA_SEED,
+    directions: [SEEDS[0], SEEDS[2]],
+};
 /// The check's bar, of the largest |e(a, b)|.
 const BAR: f64 = 1e-7;
 /// The ring of the manager's passes.
@@ -805,6 +815,16 @@ fn run(f: &Fixture, (zeta, column): (&[f64], &[f64]), by: &[f64], center: bool) 
     plan
 }
 
+/// ζ, a value a pair of the roots, and the unit column x^C.
+fn seeded(f: &Fixture) -> (Vec<f64>, Vec<f64>) {
+    let nr = f.weights.len();
+    let (m, nc, a) = f.orbitals;
+    let count = Pairs::new(m, nc, a).expect("the pairs").count();
+    let n_pairs = nr * (nr - 1) / 2;
+    let size = count + f.roots.len() + n_pairs;
+    (draws(ZETA_SEED, n_pairs), fd::direction(COLUMN_SEED, size))
+}
+
 /// Slow: the push gate's `zeta_lxy_on_sa2_is_ts_mixed_difference` holds
 /// the share it differences.
 #[test]
@@ -815,12 +835,7 @@ fn lxxl_is_the_symmetrized_five_point_difference_of_lxl_on_the_lowdin_path() {
         return;
     }
     let f = fixture();
-    let nr = f.weights.len();
-    let (m, nc, a) = f.orbitals;
-    let count = Pairs::new(m, nc, a).expect("the pairs").count();
-    let size = count + f.roots.len() + nr * (nr - 1) / 2;
-    let zeta = draws(ZETA_SEED, nr * (nr - 1) / 2);
-    let column = fd::direction(COLUMN_SEED, size);
+    let (zeta, column) = seeded(&f);
     let center = run(&f, (&zeta, &column), &[], true);
     let s = center.bus().shared();
     let n3 = 3 * s.n_atom();
@@ -880,4 +895,43 @@ fn lxxl_is_the_symmetrized_five_point_difference_of_lxl_on_the_lowdin_path() {
         top > 0.0 && gap <= BAR * top,
         "{CASE} ∂³T/∂R∂R∂λ: off by {gap:e}"
     );
+}
+
+/// Writes `zeta_terms_xxl_device_fd.json`: the five-point difference of
+/// `lxl · x^C` over the coordinates along each of [`SEEDS`]' directions,
+/// and `lxl · x^C` at the undisplaced geometry, its guard.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let f = fixture();
+    let (zeta, column) = seeded(&f);
+    let n3 = 3 * f.atoms.len();
+    let at = |by: &[f64]| {
+        run(&f, (&zeta, &column), by, false)
+            .output(ProbeS)
+            .lxl
+            .clone()
+    };
+    let difference = (SEEDS.iter())
+        .map(|&seed| {
+            let u = fd::direction(seed, n3);
+            let [m2, m1, p1, p2] = [-2.0, -1.0, 1.0, 2.0]
+                .map(|k| at(&u.iter().map(|x| k * STEP * x).collect::<Vec<_>>()));
+            (0..n3)
+                .map(|i| (m2[i] - 8.0 * m1[i] + 8.0 * p1[i] - p2[i]) / (12.0 * STEP))
+                .collect()
+        })
+        .collect();
+    let cases = BTreeMap::from([(
+        CASE.to_owned(),
+        fd::Case {
+            value: at(&[]),
+            difference,
+        },
+    )]);
+    fd::write(TEST, &TAKEN, &cases);
 }
