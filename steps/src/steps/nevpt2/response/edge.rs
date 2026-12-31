@@ -8,7 +8,7 @@
 //! Lagrangian or any CP solve; in a module of its own beside the step.
 
 use fb_ci::sigma::{Sigma, SigmaSpans};
-use fb_ci::solver::{Solver, Solving};
+use fb_ci::solver::{MAX_ITERATIONS, Solver, Solving};
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
@@ -25,7 +25,7 @@ use crate::steps::hessian::sum::Hessian;
 
 /// The edge's Davidson: `fb_mcscf::casci`'s relative residual and
 /// iterations, the CASCI at fixed orbitals this solve is.
-const LIMITS: (f64, usize) = (1e-12, 100);
+const LIMITS: (f64, usize) = (1e-12, MAX_ITERATIONS);
 
 /// The highest derivative the run divides for: the cubic's beside
 /// `[cubic]`, else the Hessian's beside `[hessian]`; none outside both.

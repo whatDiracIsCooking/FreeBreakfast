@@ -29,6 +29,7 @@ passes and host waits.
 | [`recycled.md`](recycled.md) | #7707 | The carried step's three solves deflated by the last step's Ritz vectors, by a patch over `BlockTenants::solve` (`recycled.patch`, `recycled.py`): no port |
 | [`../sigma_split/averaged.md`](../sigma_split/averaged.md) | #7429 | The CI Davidson and the response's CG by a diagonal averaged over each configuration, beside today's, and what the CG puts back in the singlets (#7755; `src/averaged.rs`, `src/configurations.rs`, `averaged`) |
 | [`../../docs/measured/casscf.md`](../../docs/measured/casscf.md), "The CI kept in the singlets" | #7775 | The kept Davidson by three diagonals, beside those (`averaged`) |
+| [`../../docs/measured/casscf.md`](../../docs/measured/casscf.md), "The CI's iterations" | #7750 | A cold CASCI's iterations, by space, spin and roots (`casci_cap`) |
 
 ## The harness (`src/lib.rs`)
 

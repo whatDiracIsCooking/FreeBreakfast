@@ -54,7 +54,7 @@ use crate::steps::{Entry, StepKind};
 ///    fit, on gpu0, read on the host once, the CI's first turn;
 /// 2. the lowest `[casci] nroots` roots of spin S, `N_α − N_β = 2S` the
 ///    molecule's, by [`fb_ci::solver`]'s Davidson over the sigma on gpu0
-///    in fp64, at a relative residual of 1e-12 and at most 100 iterations;
+///    in fp64, at a relative residual of 1e-12;
 /// 3. each root's spin-summed 1-RDM γ ([`Sigma::rdm1`](fb_ci::sigma::Sigma::rdm1)), and its natural
 ///    occupations, γ's eigenvalues by one `syevd` a root on gpu0,
 ///    descending, read with γ after the step's last enqueue.

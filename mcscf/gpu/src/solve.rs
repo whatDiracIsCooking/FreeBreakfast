@@ -139,9 +139,6 @@ const CI_FLOOR: f64 = 1e-12;
 const CI_PER_GRADIENT_BAR: f64 = 1e-2;
 const CI_ROUNDOFF: f64 = 1e-14;
 
-/// The CI's most Davidson iterations a solve, the C++ tree's.
-const CI_ITERATIONS: usize = 100;
-
 /// The preconditioner's denominator, |diag(H) − θ| at the Davidson's Ritz
 /// value θ, held off zero at this.
 const DIAGONAL_FLOOR: f64 = 1e-8;

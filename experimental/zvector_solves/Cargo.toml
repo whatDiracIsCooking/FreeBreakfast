@@ -14,6 +14,10 @@ name = "averaged"
 path = "src/bin/averaged.rs"
 
 [[bin]]
+name = "casci_cap"
+path = "src/bin/casci_cap.rs"
+
+[[bin]]
 name = "shared_probe"
 path = "src/bin/shared_probe.rs"
 

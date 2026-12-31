@@ -112,6 +112,11 @@ const SUBSPACE: usize = 16;
 /// (`docs/measured/casscf.md`, "The CI kept in the singlets").
 const LOOSEST: f64 = 1e-7;
 
+/// The most iterations a caller of this workspace gives a solve, past which
+/// it fails: twice the most a measured one converged in
+/// (`docs/measured/casscf.md`, "The CI's iterations").
+pub const MAX_ITERATIONS: usize = 3500;
+
 /// How far a root's ⟨S²⟩ may be from S(S+1).
 pub const SPIN_SLACK: f64 = 1e-6;
 

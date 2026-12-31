@@ -49,7 +49,7 @@ use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::solver::{Roots, Solver};
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::dense::{ascending, jacobi};
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Error, ErrorKind, Result, Status};
 use fb_core::primitives::{lower_index, max_abs, triangle_len};
 use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{
@@ -696,6 +696,27 @@ fn the_singlets_diagonal_is_the_mean_without_the_penalty() {
         let cold = result.cold.unwrap().iterations;
         println!("{model:?}: {cold} iterations");
         assert!(cold <= most, "{model:?}: {cold} iterations, over {most}");
+    }
+}
+
+/// A solve that reaches its cap, kept in the singlets or by the penalty
+/// alone, fails naming the cap and the largest residual.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_solve_at_its_cap_names_it_and_the_residual() {
+    let case = &cases()[1];
+    for shift in [0, 1] {
+        let (mut job, _) = job(case, shift, 1);
+        job.limits = (TOLERANCE, 3);
+        let name = job.name.clone();
+        let error = try_run(vec![job]).map(|_| name).unwrap_err();
+        assert_eq!(error.kind, ErrorKind::MaxIterationsExceeded);
+        let text = error.to_string();
+        println!("{text}");
+        assert!(
+            text.contains("ci solve") && text.contains("after 3 iterations, the largest |r| "),
+            "{text}"
+        );
     }
 }
 

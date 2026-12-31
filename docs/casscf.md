@@ -168,6 +168,13 @@ one: the loop's loosest is 1e-8, and the misses begin at 3e-6
 ([`measured/casscf.md`](measured/casscf.md), "The CI kept in the
 singlets").
 
+**A solve takes at most 3500 iterations** (`fb_ci::solver::MAX_ITERATIONS`:
+`[casci]`'s, the loop's and the NEVPT2 edge's), twice the most a measured
+one converged in, and one that reaches them fails, naming them and its
+largest residual. What takes hundreds is a cluster of near-degenerate
+roots cut by `nroots`: ask for the whole cluster
+([`measured/casscf.md`](measured/casscf.md), "The CI's iterations").
+
 ## The loop
 
 `fb-mcscf`'s `solve`. Each macro iteration, at the current C:
@@ -184,8 +191,8 @@ singlets").
    trial, `|μ| ‖x‖` (TRAH's level shift μ and the step's length), is the
    larger, it is the ‖g‖ the schedule takes: a step along negative
    curvature leaves a near-converged point for one whose ‖g‖ is far above
-   the last, and a CI asked to the floor there from the old roots does
-   not converge in its 100 iterations (#3235). A step TRAH solved to its
+   the last, and a CI asked to the floor there from the old roots took
+   over 100 iterations (#3235). A step TRAH solved to its
    tolerance has `|μ| = |gᵀx| ≤ ‖g‖ ‖x‖`, under the last ‖g‖ inside the
    largest radius of 1, so only such a step moves the schedule.
 3. **The RDMs, the energy and the gradient** at the weights.
