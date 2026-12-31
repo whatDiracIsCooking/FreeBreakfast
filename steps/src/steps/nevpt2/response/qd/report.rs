@@ -104,7 +104,7 @@ pub(in crate::steps::nevpt2::response) fn set<T>(
 /// (`fb_mcscf::gradient::Tenants::with_adjoint`): ζ's pair matrix into
 /// `pairs`, `n²`, ζ_sr at `r + n s` for r < s and 0 elsewhere, and Θ every
 /// pair r < s into `theta_into`, 0 at a pair of equal weights.
-pub(in crate::steps::nevpt2) fn multipliers(
+pub(in crate::steps) fn multipliers(
     weights: &[f64],
     zeta: &[f64],
     theta: &[f64],

@@ -521,9 +521,11 @@ multistate run solves the forward once, then each state's W in the list's
 order on the same tenants, `df_gradient` taking every state's adjoint in
 one pass; beside `[gradient]` a coupling adds its own.
 
-Built is the gradient over a one-root `[casscf]`: `[casscf] nroots` past
-one and `multistate` other than `"none"` are refused beside `[gradient]`,
-naming the key, and `[nac]` as a property CASPT2 has not.
+Built is the gradient of a `[casscf]`'s root, the only one or one of an
+average at equal, fixed or dynamic weights: `multistate` other than
+`"none"` is refused beside `[gradient]`, naming the key, and `[nac]` as a
+property CASPT2 has not. At dynamic weights the step solves every root's
+Z-vector first, as `nevpt2_response` does.
 `[caspt2_response] load` needs `[casscf] load` from the same run: the
 multipliers are in that CASSCF's CI phases and orbitals.
 
@@ -544,7 +546,8 @@ multipliers are in that CASSCF's CI phases and orbitals.
 last; `roots` with `"none"` or at dynamic weights; `[hessian]` and
 `[cubic]` beside `[caspt2]` whatever else is asked.
 
-`caspt2_response.json` holds the diagnostics and names the arrays;
+`caspt2_response.json` holds the diagnostics and names the arrays, and of
+a root of an average `root`, the mix, ζ's pair matrix and Θ;
 `gradient.json` gains `e_casscf`, `e2`, the frozen core, the shifts,
 `max_zc`, `min_inactive_gap`, `asymmetry` and `dropped`; of a root of an average
 `max_zeta` and `root_gap`; of a multistate state `state`, `eigenvalues`,

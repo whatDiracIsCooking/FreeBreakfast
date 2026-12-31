@@ -20,34 +20,34 @@ use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
 /// The CASSCF roots' CI on gpu0.
 #[derive(Clone, Copy)]
-pub(in crate::steps::nevpt2) struct Ci<'p> {
+pub(in crate::steps) struct Ci<'p> {
     /// The α and β string sets.
-    pub(in crate::steps::nevpt2) strings: (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
+    pub(in crate::steps) strings: (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
     /// The roots' vectors, side by side.
-    pub(in crate::steps::nevpt2) vectors: Part<'p, f64>,
+    pub(in crate::steps) vectors: Part<'p, f64>,
     /// The roots' declared parity.
-    pub(in crate::steps::nevpt2) parity: Parity,
+    pub(in crate::steps) parity: Parity,
 }
 
 /// The reference a QD Lagrangian is taken at: the manager and its extents,
 /// the CASSCF's orbitals, h and B, its roots and their weights.
-pub(in crate::steps::nevpt2) struct Reference<'p, 'r, 'b, 'a> {
-    pub(in crate::steps::nevpt2) manager: &'p EriManager,
-    pub(in crate::steps::nevpt2) dims: &'p EriDims,
-    pub(in crate::steps::nevpt2) basis: &'p BasisSet,
+pub(in crate::steps) struct Reference<'p, 'r, 'b, 'a> {
+    pub(in crate::steps) manager: &'p EriManager,
+    pub(in crate::steps) dims: &'p EriDims,
+    pub(in crate::steps) basis: &'p BasisSet,
     /// The CASSCF's orbitals, on gpu0.
-    pub(in crate::steps::nevpt2) c: Part<'p, f64>,
+    pub(in crate::steps) c: Part<'p, f64>,
     /// The core Hamiltonian over the AOs, on gpu0.
-    pub(in crate::steps::nevpt2) h: Part<'p, f64>,
+    pub(in crate::steps) h: Part<'p, f64>,
     /// h over the orbitals, on gpu0.
-    pub(in crate::steps::nevpt2) h_mo: Part<'p, f64>,
+    pub(in crate::steps) h_mo: Part<'p, f64>,
     /// B over the orbitals, lent on gpu0 or owned on its host end.
-    pub(in crate::steps::nevpt2) b: BRead<'r, 'b, PinnedScratch<'a, f64>>,
-    pub(in crate::steps::nevpt2) ci: Ci<'p>,
+    pub(in crate::steps) b: BRead<'r, 'b, PinnedScratch<'a, f64>>,
+    pub(in crate::steps) ci: Ci<'p>,
     /// The roots' weights.
-    pub(in crate::steps::nevpt2) weights: &'p [f64],
+    pub(in crate::steps) weights: &'p [f64],
     /// The roots' energies, hartree.
-    pub(in crate::steps::nevpt2) energies: &'p [f64],
+    pub(in crate::steps) energies: &'p [f64],
 }
 
 impl<'p, 'b, 'a> Reference<'p, '_, 'b, 'a> {
@@ -98,15 +98,15 @@ impl<'l> Walk<'_, 'l> {
 }
 
 /// The Lagrangian's Z-vector solve.
-pub(in crate::steps::nevpt2) struct Solve<'s, 'p, 't> {
-    pub(in crate::steps::nevpt2) relaxed: &'s mut RelaxedHessian<'p, 't>,
+pub(in crate::steps) struct Solve<'s, 'p, 't> {
+    pub(in crate::steps) relaxed: &'s mut RelaxedHessian<'p, 't>,
     /// The preconditioner's diagonal.
-    pub(in crate::steps::nevpt2) diagonal: &'s [f64],
-    pub(in crate::steps::nevpt2) tolerance: f64,
+    pub(in crate::steps) diagonal: &'s [f64],
+    pub(in crate::steps) tolerance: f64,
     /// The column's (Z, z, Θ) the solve starts from.
-    pub(in crate::steps::nevpt2) start: Option<(&'s [f64], &'s [f64], &'s [f64])>,
+    pub(in crate::steps) start: Option<(&'s [f64], &'s [f64], &'s [f64])>,
     /// With dynamic weights, the roots' solve.
-    pub(in crate::steps::nevpt2) dynamic: Option<&'s Dynamic<'s>>,
+    pub(in crate::steps) dynamic: Option<&'s Dynamic<'s>>,
 }
 
 impl<'p, 't> Solve<'_, 'p, 't> {

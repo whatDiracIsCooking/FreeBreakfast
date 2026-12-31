@@ -27,22 +27,38 @@ use serde_json::Value;
 
 use crate::common;
 
-/// The committed differences' record of `method`.
-fn reference(method: &str) -> Value {
+/// The skewed water's one-root references.
+const WATER: &str = "caspt2_gradient/h2o_skew_ccpvdz";
+
+/// `caspt2_response`'s files.
+pub(super) const RESPONSE_FILES: [&str; 7] = [
+    "caspt2_response.json",
+    "caspt2_z_orbital.npy",
+    "caspt2_z_ci.npy",
+    "caspt2_inactive.npy",
+    "caspt2_adjoint_h.npy",
+    "caspt2_adjoint_lambda.npy",
+    "caspt2_adjoint_x.npy",
+];
+
+/// The committed differences' record of `method` in `case`, a file under
+/// `mrpt/gpu/tests/data/`.
+pub(super) fn reference(case: &str, method: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../mrpt/gpu/tests/data/caspt2_gradient/h2o_skew_ccpvdz.json");
+        .join("../mrpt/gpu/tests/data")
+        .join(format!("{case}.json"));
     let text = std::fs::read_to_string(path).expect("the committed reference");
     let mut json: Value = serde_json::from_str(&text).expect("the reference parses");
     json["methods"][method].take()
 }
 
-/// `gradient`, `n_atom × 3` at `3 A + k`, held to `reference`'s root 0 and
-/// to a zero sum over the atoms (the module's bars).
-fn hold(gradient: &[f64], reference: &Value) {
+/// `gradient`, `n_atom × 3` at `3 A + k`, held to `reference`'s root `root`
+/// and to a zero sum over the atoms (the module's bars).
+pub(super) fn hold(gradient: &[f64], reference: &Value, root: usize) {
     let mut worst = (0.0_f64, 0.0);
     for (at, got) in gradient.iter().enumerate() {
         let of = |key: &str| {
-            (reference[key][0][at / 3][at % 3].as_f64()).expect("a component of root 0")
+            (reference[key][root][at / 3][at % 3].as_f64()).expect("a component of the root")
         };
         let (miss, bar) = ((got - of("gradient")).abs(), 2.0 * of("error_estimate"));
         let bar = bar.max(1e-6);
@@ -80,7 +96,7 @@ fn holds(method: &str, keys: &str, settings: [f64; 3]) {
     let tolerance = config.options::<CasscfStep>().response_tolerance;
     let ran = run(config, Backing::Real).expect("the gradient's run");
     assert!(ran.loaded("scf") && ran.loaded("casscf"));
-    let reference = reference(method);
+    let reference = reference(WATER, method);
 
     let response = ran.plan.output(Caspt2ResponseStep);
     let report = response.report();
@@ -99,7 +115,7 @@ fn holds(method: &str, keys: &str, settings: [f64; 3]) {
     let gradient = ran
         .plan
         .output(Gradient::<Casscf>(std::marker::PhantomData));
-    hold(gradient.total(), &reference);
+    hold(gradient.total(), &reference, 0);
     let energy = gradient.casscf().expect("the CASSCF's record").energy(0);
     let golden = reference["energies"][0].as_f64().expect("root 0's energy");
     let miss = (energy - golden).abs();
@@ -161,15 +177,7 @@ fn the_response_and_the_gradient_round_trip_through_their_files() {
         &format!("{text}[caspt2_response]\n"),
         Backing::Real,
         "caspt2_response",
-        &[
-            "caspt2_response.json",
-            "caspt2_z_orbital.npy",
-            "caspt2_z_ci.npy",
-            "caspt2_inactive.npy",
-            "caspt2_adjoint_h.npy",
-            "caspt2_adjoint_lambda.npy",
-            "caspt2_adjoint_x.npy",
-        ],
+        &RESPONSE_FILES,
     );
     let miss = fb_core::testing::max_abs_diff(&gradient(&ran), &gradient(&loaded));
     println!("the gradient past the loaded response: |d| {miss:.1e}");
@@ -200,7 +208,13 @@ fn caspt2_gradient_example() {
     if fb_core::testing::fast_tests() {
         return;
     }
-    let dir = common::examples::ran("example_caspt2_gradient", "caspt2_gradient.toml");
+    an_example_holds("caspt2_gradient", WATER, 0);
+}
+
+/// `examples/<name>.toml` held to root `root` of `case`'s `ss` as
+/// [`caspt2_gradient_example`] says; its two records.
+pub(super) fn an_example_holds(name: &str, case: &str, root: usize) -> [Value; 2] {
+    let dir = common::examples::ran(&format!("example_{name}"), &format!("{name}.toml"));
     let json = |file: &str| -> Value {
         let text = std::fs::read_to_string(dir.join(file)).unwrap();
         println!("{file}: {text}");
@@ -230,11 +244,15 @@ fn caspt2_gradient_example() {
     let energy = number(&record["energy"]);
     let sum = number(&record["e_casscf"]) + number(&record["e2"]);
     assert!((energy - sum).abs() <= 1e-12, "{energy} against {sum}");
-    let reference = reference("ss");
-    let miss = (energy - number(&reference["energies"][0])).abs();
+    let reference = reference(case, "ss");
+    let miss = (energy - number(&reference["energies"][root])).abs();
     assert!(miss <= 1e-8, "|dE| = {miss:e}");
     let g = fb_io::npy::read_npy(&dir.join("gradient.npy")).unwrap();
-    assert_eq!(g.shape, [3, 3], "water's atoms by axes");
-    let rows: Vec<f64> = (0..9).map(|at| g.data[at / 3 + 3 * (at % 3)]).collect();
-    hold(&rows, &reference);
+    let atoms = (reference["gradient"][root].as_array()).map_or(0, Vec::len);
+    assert_eq!(g.shape, [atoms, 3], "the atoms by axes");
+    let rows: Vec<f64> = (0..3 * atoms)
+        .map(|at| g.data[at / 3 + atoms * (at % 3)])
+        .collect();
+    hold(&rows, &reference, root);
+    [response, record]
 }

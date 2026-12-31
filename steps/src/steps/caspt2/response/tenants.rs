@@ -1,7 +1,7 @@
-//! `caspt2_response`'s scratch on gpu0 ([`layout`]): the point's, laid as
+//! `caspt2_response`'s scratch on gpu0 ([`lay`]): the point's, laid as
 //! `nevpt2_response` lays it with B on gpu0, then the sums' h̄, Λ and X, the
-//! Lagrangian's and the multipliers' host ends (`docs/caspt2_gradient.md`,
-//! "What it holds").
+//! Lagrangian's, the multipliers' host ends and a state average's
+//! (`docs/caspt2_gradient.md`, "What it holds").
 
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Span};
@@ -12,11 +12,10 @@ use fb_mrpt::caspt2::adjoint::Functional;
 use fb_mrpt::caspt2::lagrangian::{Shape, Spans as LagrangianSpans};
 use fb_mrpt::integrals::Counts;
 
-use super::Caspt2ResponseStep;
+use super::{Caspt2ResponseStep, average};
 use crate::bus::Shared;
 use crate::steps::caspt2::Caspt2Step;
 use crate::steps::caspt2::tenants::{Over, tile};
-use crate::steps::casscf::CasscfStep;
 use crate::steps::nevpt2::response::tenants::{self as point, PreludeSpans, point_layout};
 
 /// The step's tenants of its scratch on gpu0, and their host ends.
@@ -34,19 +33,22 @@ pub(super) struct Spans {
     pub(super) adjoint: [Span<f64>; 3],
     /// Z's and z's host ends, on their way up.
     pub(super) multipliers: [Span<f64>; 2],
+    /// Of a state average, the root's frame and the dynamic weights'.
+    pub(super) average: Option<average::Spans>,
 }
 
 /// [`Tenants`] over the reference's space and strings, `lwork` syevd's work at
 /// an order on gpu0.
 ///
 /// # Errors
-/// [`point_layout`]'s, the shifts' refusal, [`Pairs::new`]'s and
-/// [`LagrangianSpans::new`]'s.
-pub(super) fn layout(
+/// [`point_layout`]'s, the shifts' refusal, [`Pairs::new`]'s,
+/// [`LagrangianSpans::new`]'s and [`average::Spans::new`]'s.
+pub(super) fn lay(
     shared: &Shared,
-    Over { space, sets, .. }: &Over,
+    over: &Over,
     lwork: impl FnMut(usize) -> Result<usize>,
 ) -> Result<Tenants> {
+    let (space, sets, roots) = (&over.space, &over.sets, over.roots);
     let (point, (mut device, mut pinned)) = point_layout(
         Caspt2ResponseStep::NAME,
         point::Over {
@@ -57,10 +59,7 @@ pub(super) fn layout(
     )?;
     let (dims, options) = (&shared.dims, shared.options::<Caspt2Step>());
     let (m, q, nc, a) = (dims.n_ao, dims.eri.n_aux, space.n_core, space.n_act);
-    let (dim, roots) = (
-        sets.0.count() * sets.1.count(),
-        shared.options::<CasscfStep>().nroots,
-    );
+    let dim = over.dim();
     let adjoint = [m * m, q * m * m, m * m].map(|len| device.span(len));
     // `Caspt2Table::check` refuses a count past the reference's core.
     let frozen = options.frozen(dims).min(nc);
@@ -82,12 +81,13 @@ pub(super) fn layout(
         dims: &dims.eri,
         roots,
         width: tile(a, dim),
+        turned: roots > 1,
         gate: shared.options::<Caspt2ResponseStep>().symmetry_gate,
-        turned: false,
     };
     let lagrangian = LagrangianSpans::new(&mut device, &mut pinned, &functional, &shape, lwork)?;
     let count = Pairs::new(m, nc, a)?.count();
     let multipliers = [count, roots * dim].map(|len| pinned.span(len));
+    let average = average::Spans::new(shared, &mut device, &mut pinned, over, count)?;
     Ok(Tenants {
         device,
         pinned,
@@ -96,6 +96,7 @@ pub(super) fn layout(
             lagrangian,
             adjoint,
             multipliers,
+            average,
         },
     })
 }

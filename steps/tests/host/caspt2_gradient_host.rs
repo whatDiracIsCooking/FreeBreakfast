@@ -6,7 +6,8 @@
 //!   CASSCF's derivative steps, and neither the `caspt2` energy step nor
 //!   `casscf_response`, and budgets dry: every electron, with the core
 //!   frozen, at either shift, with the symmetry gate off, and the water
-//!   cation's CAS(3,4).
+//!   cation's CAS(3,4); and a root of two at equal, fixed and dynamic
+//!   weights.
 //! - The step declares less scratch with the gate off, and with the core
 //!   frozen.
 //! - Refused at setup, each `InvalidConfig` naming its key: what
@@ -55,6 +56,21 @@ fn the_gradient_beside_caspt2_plans_caspt2_response_and_the_derivative_pass() {
         (
             doublet,
             "[casscf]\nncas = 4\nnelecas = 3\n[caspt2]\n[gradient]\n".to_owned(),
+        ),
+        (
+            "",
+            format!("{CASSCF}nroots = 2\n[caspt2]\n[gradient]\nroot = 1\n"),
+        ),
+        (
+            "",
+            format!("{CASSCF}nroots = 2\nweights = [0.7, 0.3]\n[caspt2]\n[gradient]\n"),
+        ),
+        (
+            "",
+            format!(
+                "{CASSCF}nroots = 2\ndynamic_weights_beta = 3.0\n[caspt2]\n\
+                 frozen_core = true\n[gradient]\nroot = 1\n"
+            ),
         ),
     ] {
         let run = dry(molecule, &tables).unwrap();
@@ -134,7 +150,10 @@ fn each_refusal_names_its_key() {
             gradient(&format!("[rasci]\n{ras}"), ""),
             ["[gradient]", "[rasci]"],
         ),
-        (gradient(&sa2, ""), ["[caspt2]", "nroots"]),
+        (
+            format!("{}root = 2\n", gradient(&sa2, "")),
+            ["[gradient] root", "roots"],
+        ),
         (
             gradient(&sa2, "multistate = \"xms\"\n"),
             ["[caspt2]", "multistate"],

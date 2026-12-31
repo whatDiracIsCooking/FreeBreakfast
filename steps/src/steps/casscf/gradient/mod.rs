@@ -37,7 +37,7 @@ pub(in crate::steps) mod shared;
 pub(crate) mod sum;
 pub(in crate::steps) mod tenants;
 
-pub(in crate::steps::casscf) use files::root;
+pub(in crate::steps) use files::root;
 
 /// Switches a test build's pass, for the crate's own device case alone
 /// (feature `test-support`, `qd_nevpt2_shared_pass_device.rs`).
