@@ -7,8 +7,10 @@
 //! ([`nevpt2_reference_point`]), the NEVPT2 Lagrangian's point
 //! ([`point_lagrangian`]), E_cas's one-root Hessian at the reference point
 //! ([`point_casscf_hessian`]), the QD-NEVPT2 couplings' points
-//! ([`qd_point`]), and the NEVPT2 cubic's physical-point harness
-//! ([`nevpt2_cubic`]).
+//! ([`qd_point`]), the NEVPT2 cubic's physical-point harness
+//! ([`nevpt2_cubic`]), and the CASPT2 gradient's converged CASSCF points
+//! with the entry from a Lagrangian to a nuclear gradient
+//! ([`caspt2_point`]).
 
 #![expect(
     dead_code,
@@ -28,6 +30,7 @@ pub(crate) use fb_mcscf::testing::{
     spin_square, water,
 };
 
+pub(crate) mod caspt2_point;
 // `fb-mcscf`'s dynamic-weights plan, a source file of its device binary
 // that cases here are built on too ([`nevpt2_cubic::qd::dynamic_side`]):
 // no crate holds it, so each binary compiles it, over its own `common`.
