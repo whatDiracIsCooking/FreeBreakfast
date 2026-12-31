@@ -753,6 +753,10 @@ def oracle(
         "v_raw": v_raw,
         "counts": {k: int(numpy.prod(labels[k])) for k in CLASSES},
         "others": coupling_rhs,
+        "space": space,
+        # Phi, a function a column over the determinants `rows` (`flat`'s).
+        "functions": phi_m,
+        "rows": rows_all,
         "checks": {
             "e0_determinants": abs(e0_det - e0),
             "h0_symmetry": peak(h_raw - h_raw.T),
@@ -1478,13 +1482,17 @@ def dynamic_omega(zeta: float | None, h_diag) -> numpy.ndarray:
 
 @functools.cache
 def sa_reference(name: str) -> tuple:
+    """`state_average` of a multistate case by name."""
+    return state_average(name, (MULTI_CASES | OPEN_MULTI_CASES)[name])
+
+
+def state_average(name: str, case: dict) -> tuple:
     """A multistate case's state average over the DF-RHF, its weights
     fixed or dynamic (the fixed-weight solve from the last orbitals, the
     weights reset from its roots until none moves by dw.WEIGHTS_MOVE); the
     reference (in the SA-CASSCF's orbitals), its roots by a dense solve,
     each signed by its largest component, their energies, the weights and
-    the record."""
-    case = (MULTI_CASES | OPEN_MULTI_CASES)[name]
+    the record. `case` is laid out as MULTI_CASES'."""
     nelecas, ncas = case["cas"]
     mol, _auxbasis, mf = scf_of(case["molecule"], case["basis"], case["aux"])
     nelec = ((nelecas + mol.spin) // 2, (nelecas - mol.spin) // 2)
@@ -1680,6 +1688,37 @@ def assemble(states: list, omega, zeta, u) -> dict:
             "vectors": vectors.tolist(),
             "vectors_original": (u @ vectors).tolist(),
         }
+    return out
+
+
+def pt2_transition_density(ref: dict, result: dict) -> numpy.ndarray:
+    """<Psi1_M|E_xy|N> of `multistate`'s `result`, one form's, unshifted:
+    (class, n, n, nmo, nmo), the class of the first-order functions in
+    CLASSES' order, bra M, ket N, both the rotated states, E_xy spin summed,
+    x and y over every one of ref's orbitals (a frozen one's rows and
+    columns zero). Psi1_M = Phi t is taken in determinants against E_xy|N>
+    there, no RDM, over the canonical core and virtuals M was solved in, and
+    rotated back to ref's."""
+    n, nmo, nf = len(result["rotated"]), ref["h"].shape[0], ref["nfrozen"]
+    assert len(result["passes"]) == n, "one form's passes"
+    out = numpy.zeros((len(CLASSES), n, n, nmo, nmo))
+    for m, (ref_m, state) in enumerate(result["passes"]):
+        space, rows = state["space"], state["rows"]
+        raw = state["solutions"]["none"]["raw"]
+        psi = numpy.stack(
+            [state["functions"][:, x] @ raw[x] for x in state["slices"].values()]
+        )
+        kets = [
+            embed(space, c, nc_of(ref), ref["nact"], nelec_of(ref))
+            for c in result["rotated"]
+        ]
+        for j, x, y in itertools.product(range(n), range(space.m), range(space.m)):
+            idx, val = flat(space.apply(x, y, kets[j]), space.n)
+            pos = numpy.minimum(numpy.searchsorted(rows, idx), rows.size - 1)
+            on = rows[pos] == idx
+            out[:, m, j, nf + x, nf + y] = psi[:, pos[on]] @ val[on]
+        frame = numpy.linalg.solve(ref["mo"], ref_m["mo"])
+        out[:, m] = frame @ out[:, m] @ frame.T
     return out
 
 
