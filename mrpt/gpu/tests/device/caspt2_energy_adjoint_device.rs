@@ -22,7 +22,14 @@
 //!   2⁻¹⁰ and 16 times less at each halving. The solves stop at 1e-13,
 //!   whose rounding over h is 1e-9.
 //!
-//! A function these cases drop is zero as a wavefunction.
+//! A function these cases drop is zero as a wavefunction. **Where the cut
+//! drops one that is not**, the kept span turns: the CAS(4,4) again, its
+//! metrics' cut raised to [`FLOOR`] of their largest eigenvalue. Every
+//! spectrum has a gap there, from 8.1e-3 at the most to 0.0999 at the
+//! least, so no step crosses the cut. These take a third functional,
+//! `w E2 + b·(U y)` at a seeded b held over the raw functions, whose
+//! s̄ = Uᵀ b turns with the bases as a multistate coupling's does. b has no
+//! row on a function that is zero, as no matrix element with one has.
 
 #![expect(clippy::disallowed_macros, reason = "a test's host arrays")]
 
@@ -53,6 +60,10 @@ const RESIDUAL: f64 = 1e-13;
 const STEP: f64 = 1.0 / 4096.0;
 /// w beside an outside seed.
 const WEIGHT: f64 = 0.6;
+
+/// The metrics' cut where it drops functions that are not zero, relative to
+/// each one's largest eigenvalue.
+const FLOOR: f64 = 0.03;
 
 /// `a · b`.
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -90,6 +101,7 @@ fn forward<T>(
     gpu: &GpuResources,
     f: &Functional,
     point: &Point<'_>,
+    floor: f64,
     then: impl FnOnce(&Built<'_>, &Solution) -> T,
 ) -> T {
     let n_det = point.vectors.len();
@@ -101,14 +113,22 @@ fn forward<T>(
         scratch: &mut budget.device::<f64>(0, len),
         info: &mut budget.device::<i32>(0, 1),
     };
-    let (solution, built) = energy(gpu, f, point, &options(), &mut arrays, ends).unwrap();
+    let (solution, built) = energy(gpu, f, point, &options(floor), &mut arrays, ends).unwrap();
     then(&built, &solution)
 }
 
-/// Every solve's options.
-fn options() -> Options {
+/// What a case solves at: its shift, and the metrics' floor.
+#[derive(Clone, Copy)]
+struct Level {
+    shift: Shift,
+    floor: f64,
+}
+
+/// Every solve's options, at the metrics' `floor`.
+fn options(floor: f64) -> Options {
     Options {
         tolerance: RESIDUAL,
+        floor,
         ..Options::default()
     }
 }
@@ -129,6 +149,91 @@ fn per_tuple(solved: &Solved, x: &[f64]) -> Vec<f64> {
 /// base point and a seed over its tuples.
 struct Outside {
     classes: Vec<(Vec<f64>, Vec<f64>)>,
+}
+
+/// A linear functional b·(U y) of the raw functions' coefficients, each
+/// class's b, `d` a tuple; Sijrs's over its amplitudes.
+struct Turning(Vec<Vec<f64>>);
+
+/// `aᵀ b`, `a` `d × m` and `b` `d × t` column-major, so `m × t`.
+fn against(d: usize, a: &[f64], b: &[f64]) -> Vec<f64> {
+    (b.chunks(d))
+        .flat_map(|b| a.chunks(d).map(move |a| dot(a, b)))
+        .collect()
+}
+
+/// A class's U, one element for Sijrs, which has none.
+fn modes(solved: &Solved) -> &[f64] {
+    match solved.class {
+        Class::Sijrs => &[1.0],
+        _ => &solved.u,
+    }
+}
+
+impl Turning {
+    /// Seeded over `solution`'s raw functions, s̄ over its coordinates and
+    /// `V_nᵀ b yᵀ` over each span's dropped modes.
+    fn seeded(solution: &Solution, n: usize) -> (Self, Vec<f64>, Vec<f64>) {
+        let mut seeded = Seeded::splitmix64(7257);
+        let (mut bar, mut dropped) = (Vec::new(), Vec::new());
+        let of = (solution.classes.iter())
+            .map(|s| {
+                let d = functions(s.class, n);
+                let (u, y) = (modes(s), per_tuple(s, &solution.amplitudes));
+                let m = u.len() / d;
+                let mut of: Vec<f64> = (seeded.uniform(y.len() / m * d).iter())
+                    .map(|x| 0.1 * x)
+                    .collect();
+                if let Some(span) = &s.span {
+                    // Off the null modes: V Vᵀ b.
+                    let rows = against(d, &span.v, &of);
+                    of = (rows.chunks(span.sigma.len()))
+                        .flat_map(|row| {
+                            (0..d).map(move |x| {
+                                let v = span.v.iter().skip(x).step_by(d);
+                                v.zip(row).map(|(v, r)| v * r).sum()
+                            })
+                        })
+                        .collect();
+                }
+                let over = against(d, u, &of);
+                match &s.paired {
+                    Some(pm) => bar.extend(pm.to_pm(&over).concat()),
+                    None => bar.extend(&over),
+                }
+                if let Some(span) = &s.span {
+                    let k = span.dropped;
+                    let rows = against(d, &span.v[..k * d], &of);
+                    dropped.extend((0..k * m).map(|at| {
+                        let pairs = rows.chunks(k).zip(y.chunks(m));
+                        pairs.map(|(r, y)| r[at % k] * y[at / k]).sum::<f64>()
+                    }));
+                }
+                of
+            })
+            .collect();
+        (Self(of), bar, dropped)
+    }
+
+    /// Its value at `solution`.
+    fn value(&self, solution: &Solution, n: usize) -> f64 {
+        let term = |(s, of): (&Solved, &Vec<f64>)| {
+            let over = against(functions(s.class, n), modes(s), of);
+            dot(&over, &per_tuple(s, &solution.amplitudes))
+        };
+        solution.classes.iter().zip(&self.0).map(term).sum()
+    }
+}
+
+/// The functions of `class` a tuple, over `n` active orbitals.
+fn functions(class: Class, n: usize) -> usize {
+    match class {
+        Class::Sijrs => 1,
+        Class::Sijr | Class::Srsi => n,
+        Class::Srs | Class::Sij => n * n,
+        Class::Sir => 2 * n * n,
+        _ => n.pow(3),
+    }
 }
 
 impl Outside {
@@ -165,13 +270,7 @@ impl Outside {
         for (s, (u, seed)) in solution.classes.iter().zip(&self.classes) {
             let mut y = per_tuple(s, &solution.amplitudes);
             if s.class != Class::Sijrs && s.len > 0 {
-                let n = c.act;
-                let d = match s.class {
-                    Class::Sijr | Class::Srsi => n,
-                    Class::Srs | Class::Sij => n * n,
-                    Class::Sir => 2 * n * n,
-                    _ => n.pow(3),
-                };
+                let d = functions(s.class, c.act);
                 let m = u.len() / d;
                 assert_eq!(s.u.len(), u.len(), "{:?} keeps its modes", s.class);
                 let mut block = budget.device::<f64>(0, d * d);
@@ -237,6 +336,7 @@ struct Held<'a> {
     gpu: &'a GpuResources,
     f: &'a Functional,
     electrons: usize,
+    floor: f64,
     state: Forward<'a>,
 }
 
@@ -261,7 +361,7 @@ impl Held<'_> {
             gpu,
             &self.state,
             seed,
-            &options(),
+            &options(self.floor),
             &mut onto,
             &mut Some(budget.pinned::<f64>(0, pinned)),
             &mut budget.device::<f64>(0, len),
@@ -318,9 +418,9 @@ impl Held<'_> {
     }
 }
 
-/// The bars at `raw` of E2 and of a seeded functional beside it, and that
-/// functional.
-fn reversed(gpu: &GpuResources, raw: &Raw, shift: Shift) -> ([Got; 2], Outside) {
+/// The bars at `raw` of E2 and of a seeded functional beside it, with a
+/// span of a turning one's too, and those functionals.
+fn reversed(gpu: &GpuResources, raw: &Raw, at: Level) -> (Vec<Got>, Outside, Turning) {
     let ledger = ledger();
     let budget = &ledger.budget("t");
     let sets = strings_of(raw);
@@ -340,14 +440,21 @@ fn reversed(gpu: &GpuResources, raw: &Raw, shift: Shift) -> ([Got; 2], Outside) 
     };
     let phi = zc::adjoint_scratch(&orbitals, 1, &spans).into();
     let mut sigma = spans.carve(&lease, 0);
-    at_raw(budget, gpu, raw, shift, |f, point| {
-        forward(budget, gpu, f, point, |built, solution| {
+    at_raw(budget, gpu, raw, at.shift, |f, point| {
+        forward(budget, gpu, f, point, at.floor, |built, solution| {
+            let turning = solution.classes.iter().filter(|s| s.span.is_some());
+            assert_eq!(
+                turning.count(),
+                if at.floor > 0.0 { 7 } else { 0 },
+                "the floor drops a mode that is not null of every class but Sijrs, PC's cut none"
+            );
             let (outside, bar) = Outside::seeded(solution);
             let held = Held {
                 budget,
                 gpu,
                 f,
                 electrons,
+                floor: at.floor,
                 state: Forward {
                     at: point,
                     built,
@@ -357,21 +464,40 @@ fn reversed(gpu: &GpuResources, raw: &Raw, shift: Shift) -> ([Got; 2], Outside) 
             let seeded = Seed {
                 weight: WEIGHT,
                 outside: Some(&bar),
+                dropped: None,
             };
-            let got = [Seed::default(), seeded].map(|seed| held.bars(&seed, &mut sigma, phi));
-            (got, outside)
+            let (turning, bar, dropped) = Turning::seeded(solution, raw.space.counts.act);
+            let turned = Seed {
+                weight: WEIGHT,
+                outside: Some(&bar),
+                dropped: Some(&dropped),
+            };
+            let seeds = [Seed::default(), seeded, turned];
+            let owed = if at.floor > 0.0 { 3 } else { 2 };
+            let got = (seeds[..owed].iter())
+                .map(|seed| held.bars(seed, &mut sigma, phi))
+                .collect();
+            (got, outside, turning)
         })
     })
 }
 
-/// E2 at `raw`, and `outside`'s functional beside w E2.
-fn values(gpu: &GpuResources, raw: &Raw, shift: Shift, outside: &Outside) -> [f64; 2] {
+/// E2 at `raw`, and each functional of `beside` beside w E2.
+fn values(
+    gpu: &GpuResources,
+    raw: &Raw,
+    at: Level,
+    outside: &Outside,
+    turning: &Turning,
+) -> [f64; 3] {
     let ledger = ledger();
     let budget = &ledger.budget("t");
-    at_raw(budget, gpu, raw, shift, |f, point| {
-        forward(budget, gpu, f, point, |built, solution| {
-            let beside = outside.value(budget, gpu, built, solution);
-            [solution.e2, WEIGHT * solution.e2 + beside]
+    at_raw(budget, gpu, raw, at.shift, |f, point| {
+        forward(budget, gpu, f, point, at.floor, |built, solution| {
+            let held = outside.value(budget, gpu, built, solution);
+            let turned = turning.value(solution, raw.space.counts.act);
+            let e2 = solution.e2;
+            [e2, WEIGHT * e2 + held, WEIGHT * e2 + turned]
         })
     })
 }
@@ -408,8 +534,8 @@ fn directions(raw: &Raw) -> [Vec<f64>; 3] {
 }
 
 /// The bars of `name`, `frozen` of its core orbitals frozen, at the shift
-/// `key` against the difference, E2's and a seeded functional's.
-fn are_the_derivative(name: &'static str, frozen: usize, key: &str) {
+/// `key` against the difference, E2's and each seeded functional's.
+fn are_the_derivative(name: &'static str, frozen: usize, key: &str, floor: f64) {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     fb_ci::check_library().unwrap();
@@ -422,7 +548,7 @@ fn are_the_derivative(name: &'static str, frozen: usize, key: &str) {
     let (_, shift, _) = (runs(&case.record).into_iter())
         .find(|(k, ..)| *k == key)
         .unwrap();
-    let (got, outside) = reversed(&gpu, &raw, shift);
+    let (got, outside, turning) = reversed(&gpu, &raw, Level { shift, floor });
     let m = raw.space.n_mo();
     for got in &got {
         for (pq, x) in got.fock.iter().enumerate() {
@@ -434,13 +560,18 @@ fn are_the_derivative(name: &'static str, frozen: usize, key: &str) {
             assert_eq!(*x, got.fock[q * m + p], "{name} {key}: f̄ is symmetric");
         }
     }
-    let terms = (got.each_ref()).map(|got| [0, 1, 2].map(|k| dot(&got.bars[k], &along[k])));
+    let terms: Vec<_> = (got.iter())
+        .map(|got| [0, 1, 2].map(|k| dot(&got.bars[k], &along[k])))
+        .collect();
     for (which, what) in ["h", "B", "c"].into_iter().enumerate() {
         let want = FIRST_5.accumulate(STEP, |k| {
             let there = moved(&raw, &along, which, f64::from(k) * STEP);
-            values(&gpu, &there, shift, &outside)
+            values(&gpu, &there, Level { shift, floor }, &outside, &turning)
         });
-        for (of, (terms, want)) in ["E2", "w E2 + s̄·y"].iter().zip(terms.iter().zip(&want)) {
+        for (of, (terms, want)) in ["E2", "w E2 + s̄·y", "w E2 + b·(U y)"]
+            .iter()
+            .zip(terms.iter().zip(&want))
+        {
             let largest = terms.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
             let miss = (terms[which] - want).abs() / largest;
             println!(
@@ -459,29 +590,47 @@ fn are_the_derivative(name: &'static str, frozen: usize, key: &str) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_bars_and_phi_are_the_derivative_unshifted() {
-    are_the_derivative("h2o_631g_cas22_random", 0, "none");
+    are_the_derivative("h2o_631g_cas22_random", 0, "none", 0.0);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_bars_and_phi_are_the_derivative_at_a_real_shift() {
-    are_the_derivative("h2o_631g_cas22_random", 0, "real");
+    are_the_derivative("h2o_631g_cas22_random", 0, "real", 0.0);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_bars_and_phi_are_the_derivative_at_an_imaginary_shift() {
-    are_the_derivative("h2o_631g_cas22_random", 0, "imaginary");
+    are_the_derivative("h2o_631g_cas22_random", 0, "imaginary", 0.0);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_bars_and_phi_are_the_derivative_frozen() {
-    are_the_derivative("h2o_631g_cas44_random", 1, "none");
+    are_the_derivative("h2o_631g_cas44_random", 1, "none", 0.0);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_bars_and_phi_are_the_derivative_frozen_at_an_imaginary_shift() {
-    are_the_derivative("h2o_631g_cas44_random", 1, "imaginary");
+    are_the_derivative("h2o_631g_cas44_random", 1, "imaginary", 0.0);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_kept_spans_turn_is_in_the_bars_unshifted() {
+    are_the_derivative("h2o_631g_cas44_random", 0, "none", FLOOR);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_kept_spans_turn_is_in_the_bars_at_a_real_shift() {
+    are_the_derivative("h2o_631g_cas44_random", 0, "real", FLOOR);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_kept_spans_turn_is_in_the_bars_at_an_imaginary_shift() {
+    are_the_derivative("h2o_631g_cas44_random", 0, "imaginary", FLOOR);
 }

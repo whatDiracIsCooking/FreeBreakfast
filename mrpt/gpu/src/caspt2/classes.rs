@@ -54,7 +54,7 @@
 //! **The denominators** are `λ_k + Δ_t`, λ A's eigenvalues over S's kept
 //! range and Δ_t the tuple's virtual less its core orbital energies, the
 //! canonical ones of [`Inputs::canonical`]. The cut is PC's,
-//! `max(1e-13, 100 ε √d)` of S's largest eigenvalue, no further floor.
+//! `max(1e-13, 100 ε √d)` of S's largest eigenvalue, or a solve's floor.
 //! At an IPEA ε ≠ 0, A carries [`super::ipea`]'s term before the solve,
 //! Sir's on the solve's K, whose regrouping from Z and W cannot hold it,
 //! and the cut is OpenMolcas's (`pc::Cut::Scaled`; `docs/caspt2.md`,

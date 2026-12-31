@@ -18,7 +18,7 @@
 //! held; Φ's, at z = f̄ and the average's γ; and that Φ's on the weights,
 //! `p_r = ⟨𝒲, γ_r⟩`, since E\[W\] reads them through γ_SA alone.
 //!
-//! The bases are held, as [`energy_adjoint`]'s.
+//! The bases turn with their metrics as [`energy_adjoint`]'s do.
 
 use std::ops::DerefMut;
 
@@ -253,7 +253,7 @@ impl Ket<'_> {
             inactive: &mut bars.inactive,
         };
         let lambda = (&mut bars.lambda, space.frozen);
-        let outside = couplings_adjoint(self.gpu, &couplings, onto, lambda, host, scratch)?;
+        let seed = couplings_adjoint(self.gpu, &couplings, onto, lambda, host, scratch)?;
 
         energy_adjoint(
             self.gpu,
@@ -264,7 +264,8 @@ impl Ket<'_> {
             },
             &Seed {
                 weight: self.weights[self.ket * (n + 1)],
-                outside: (n > 1).then_some(&outside),
+                outside: (n > 1).then_some(&seed.amplitudes),
+                dropped: Some(&seed.dropped),
             },
             self.options,
             &mut EnergyBars {

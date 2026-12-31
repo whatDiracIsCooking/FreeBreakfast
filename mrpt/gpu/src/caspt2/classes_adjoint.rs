@@ -53,6 +53,7 @@
 mod dressing;
 mod pairs;
 mod transition;
+mod turn;
 mod walk;
 
 use std::ops::DerefMut;
@@ -62,8 +63,8 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{PinnedBuf, widest};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, PartMut, part, part_mut,
+    split_at_mut,
 };
 use fb_recipes::Parity;
 
@@ -72,6 +73,7 @@ use self::pairs::{Pairs, linear_rows};
 pub(super) use self::transition::{
     Transition, TransitionBars, transition_adjoint, transition_adjoint_scratch,
 };
+use self::turn::turned;
 use self::walk::{Linear, Reverse, SR_DIAGONAL};
 #[cfg(doc)]
 use super::classes::Paired;
@@ -105,10 +107,11 @@ pub struct Form<'a> {
     pub metric: &'a [AmplitudePair<'a>],
     /// M_b, V's.
     pub linear: &'a [f64],
-    /// A further bar on S as [`super::classes::class_block`] builds it,
-    /// row-major `d × d`, taken back with S̄ (the kept span's turn's); none
-    /// for Sijrs, which has no S.
-    pub metric_bar: Option<Part<'a, f64>>,
+    /// Where the basis has a [`Solved::span`], the residuals of what reads
+    /// U beside the class's own blocks, over the span's dropped modes:
+    /// [`Span::residuals`](super::Span::residuals) doubles, `V_nᵀ Ū`'s
+    /// share. None is zero, and is all a basis without a span takes.
+    pub outside: Option<&'a [f64]>,
 }
 
 /// Two amplitude sets a matrix is taken between, `left · X right`.
@@ -128,8 +131,8 @@ pub struct AmplitudePair<'a> {
 /// caller takes them onto dm2, dm3, the CI vector, γ and f_tu. A's E0^act stands beside the
 /// connected RDMs alone (`dm2f − E0^act dm1`): a metric's constant terms
 /// carry none, their ⟨F⟩ and their E0^act cancelled in the forward. The
-/// bases are held: where a cut drops a mode, the kept span's rotation is in
-/// no bar.
+/// bases are held, but for the turn of a [`Solved::span`] with S, which S's
+/// bar takes.
 pub struct Bars<'a> {
     /// On dm1, `n_act²`.
     pub dm1: PartMut<'a, f64>,
@@ -345,6 +348,12 @@ pub fn class_adjoint_scratch(
     "each set is the class's coordinates"
 )]
 #[debug_requires(
+    of.outside.is_none_or(
+        |r| of.basis.span.as_ref().is_some_and(|s| s.residuals() == r.len())
+    ),
+    "the outside residuals are over a span's dropped modes"
+)]
+#[debug_requires(
     eq!(bars.dm1.len(), inputs.space.counts.act.pow(2))
         && eq!(bars.dm2.len(), inputs.space.counts.act.pow(4))
         && eq!(bars.dm3.len(), inputs.space.counts.act.pow(6))
@@ -402,16 +411,16 @@ where
     fill_rows(gpu, class, inputs, &mut front, &mut rest)?;
     let (energy_inputs, connected) = read_front(class, inputs, &front);
     let one = n1(class, n);
-    let (u, mut rest) = split_at_mut(&mut rest, d * m);
-    let (t_bar, mut rest) = split_at_mut(&mut rest, d * m);
+    let (mut u, mut rest) = split_at_mut(&mut rest, d * m);
+    let (mut t_bar, mut rest) = split_at_mut(&mut rest, d * m);
     let (mut a_bar, mut rest) = split_at_mut(&mut rest, d * d);
-    let (s_bar, mut rest) = split_at_mut(&mut rest, d * d);
+    let (mut s_bar, mut rest) = split_at_mut(&mut rest, d * d);
     let (mut w_a, mut rest) = split_at_mut(&mut rest, d * d);
     let (mut w_s, mut rest) = split_at_mut(&mut rest, d * d);
     let (mut s1, mut rest) = split_at_mut(&mut rest, d * one);
-    let (s1_bar, mut rest) = split_at_mut(&mut rest, d * one);
+    let (mut s1_bar, mut rest) = split_at_mut(&mut rest, d * one);
     let (t1, mut rest) = split_at_mut(&mut rest, m * one);
-    let (t1_bar, mut rest) = split_at_mut(&mut rest, m * one);
+    let (mut t1_bar, mut rest) = split_at_mut(&mut rest, m * one);
     let (rows_bar, mut rest) = split_at_mut(&mut rest, rows_len(class, &c));
     if one > 0 {
         let to = [&mut s, &mut s1];
@@ -436,27 +445,31 @@ where
             front.len() - rows_len(class, &c),
             rows_len(class, &c),
         ),
-        u,
-        t: part_mut(&mut a, 0, d * m),
-        t_bar,
-        s_bar,
+        u: part_mut(&mut u, 0, d * m),
+        t: part_mut(&mut a_bar, 0, d * m),
+        t_bar: part_mut(&mut t_bar, 0, d * m),
+        s_bar: part_mut(&mut s_bar, 0, d * d),
         t1,
-        t1_bar,
-        s1_bar,
+        t1_bar: part_mut(&mut t1_bar, 0, m * one),
+        s1_bar: part_mut(&mut s1_bar, 0, d * one),
         rows_bar,
         transition: None,
     };
     reverse.linear(&mut walk, &mut at, &mut bars.inactive, lambda, &mut rest)?;
-    let Linear {
-        mut s_bar, s1_bar, ..
-    } = at;
     gpu.stream().copy_device(&mut w_s, &s_bar)?;
     gpu.stream().zero(&mut w_a)?;
-    let room = tuples(class, &c, plan.step) * d;
-    pairs.quadratic(&mut walk, room, [&mut w_a, &mut w_s], &mut rest)?;
+    pairs.quadratic(
+        &mut walk,
+        tuples(class, &c, plan.step) * d,
+        [&mut w_a, &mut w_s],
+        &mut rest,
+    )?;
     fb_recipes::symmetrize(gpu, d, (0.5, Parity::Symmetric), &w_a, &mut a_bar)?;
+    let [a_bar, a, u, s1, t_bar, t1_bar] =
+        [&a_bar, &a, &u, &s1, &t_bar, &t1_bar].map(|x| part(x, 0, x.len()));
+    let b = [s, s1, t_bar, t1_bar];
+    turned(&mut walk, of, [u, a, a_bar], b, &mut w_s, &mut rest)?;
     fb_recipes::symmetrize(gpu, d, (0.5, Parity::Symmetric), &w_s, &mut s_bar)?;
-    let a_bar = part(&a_bar, 0, d * d);
     let back = Back {
         gpu,
         class,
@@ -465,9 +478,6 @@ where
         e0_act: inputs.e0 - 2.0 * inputs.canonical.e_core.iter().sum::<f64>(),
     };
     back.dressing([s, a_bar, connected.f_act], &mut s_bar, bars, &mut rest)?;
-    if let Some(more) = of.metric_bar {
-        back.metric(more, None, bars, &mut rest)?;
-    }
     let s1_bar = part(&s1_bar, 0, s1_bar.len());
     back.metric(part(&s_bar, 0, d * d), Some(s1_bar), bars, &mut rest)?;
     back.connected(&mut walk, a_bar, bars, &mut rest)

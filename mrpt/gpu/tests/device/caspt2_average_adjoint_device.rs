@@ -19,6 +19,9 @@
 //!   its frame, the frames those canonical at the base, held.
 //! - **At ζ = 0 and equal weights, in the orbitals as they are, XDW's are
 //!   XMS's**, 1e-10 relative.
+//! - **The kept spans turn**, XMS's and XDW's: the metrics' cut raised to
+//!   [`FLOOR`], where every class but Sijrs drops functions that are not
+//!   zero, well clear of the cut on both sides, so s̄ turns with its bases.
 //! - **They are linear in W**, 1e-10 relative.
 //! - **One root through it is `energy_adjoint`'s**, 1e-12 relative.
 //!
@@ -43,6 +46,7 @@ use fb_mrpt::caspt2::adjoint::{
     xdw_adjoint, xdw_energy, xms_adjoint, xms_energy,
 };
 use fb_mrpt::caspt2::{Options, Shift};
+use fb_mrpt::class::Class;
 use fb_mrpt::nevpt2::adjoint::{Functional as Orbitals, TILE_BYTES};
 use fb_mrpt::nevpt2::zc;
 
@@ -66,9 +70,15 @@ const TOGETHER: [&[usize]; 1] = [&[0, 1, 2, 3]];
 /// The seed of the roots, the directions and the W's.
 const SEED: u64 = 7259;
 
-fn options() -> Options {
+/// The metrics' cut where it drops functions that are not zero, relative to
+/// each one's largest eigenvalue.
+const FLOOR: f64 = 0.168;
+
+/// Every solve's options, at the metrics' `floor`.
+fn options(floor: f64) -> Options {
     Options {
         tolerance: RESIDUAL,
+        floor,
         ..Options::default()
     }
 }
@@ -87,6 +97,8 @@ struct At {
     form: Form,
     raw: Raw,
     weights: Vec<f64>,
+    /// The floor of the metrics' cut.
+    floor: f64,
 }
 
 impl At {
@@ -109,6 +121,7 @@ impl At {
         let mut at = Self {
             form,
             weights: vec![0.0; n],
+            floor: 0.0,
             raw: raw.root(0),
         };
         let moved = at.excited(&mut seeded, &raw.ci, n);
@@ -151,6 +164,7 @@ impl At {
                 ..self.raw
             },
             weights: self.weights.clone(),
+            floor: self.floor,
         };
         let n = to.roots();
         let onto = [
@@ -258,7 +272,7 @@ fn forward<T>(
             scratch: &mut budget.device::<f64>(0, len),
             info: &mut budget.device::<i32>(0, 2),
         };
-        let (w, options) = (&at.weights, options());
+        let (w, options) = (&at.weights, options(at.floor));
         let (omega, energy) = match &at.form {
             Form::Xms => {
                 let got = xms_energy(gpu, f, point, w, &options, &mut arrays, ends);
@@ -305,6 +319,7 @@ struct Held<'a, 'b> {
     f: &'a Functional,
     at: &'a Point<'a>,
     weights: &'a [f64],
+    floor: f64,
     sigma: Sigma<'b>,
     form: &'a Form,
     /// The reverse's device and pinned doubles.
@@ -341,10 +356,11 @@ impl Held<'_, '_> {
             scratch: &mut self.budget.device::<f64>(0, len),
         };
         let (gpu, functional, energy) = (self.gpu, self.f, &got.energy);
+        let options = options(self.floor);
         let of = match self.form {
             Form::Xms => {
                 let state = AverageForward { at, energy };
-                xms_adjoint(gpu, functional, &state, w, &options(), &mut onto, work)
+                xms_adjoint(gpu, functional, &state, w, &options, &mut onto, work)
             }
             Form::Dynamic(zeta, _) => {
                 let state = DynamicForward {
@@ -355,7 +371,7 @@ impl Held<'_, '_> {
                     energy,
                 };
                 let (budget, (orbitals, (.., work_len))) = (self.budget, self.phi);
-                xdw_adjoint(gpu, &state, w, &options(), &mut onto, work, |mut of| {
+                xdw_adjoint(gpu, &state, w, &options, &mut onto, work, |mut of| {
                     let len = functional.space.counts.act.pow(2);
                     let mut w_act = device(budget, gpu.stream(), &vec![0.0; len]);
                     zc::adjoint(
@@ -457,6 +473,7 @@ fn over<T>(
             at: point,
             weights: &at.weights,
             form: &at.form,
+            floor: at.floor,
             sigma,
             adjoint,
             phi,
@@ -515,10 +532,21 @@ fn are_the_derivative<const N: usize>(
     traces: [f64; N],
     along: &[&[usize]],
 ) {
+    hold_at(At::seeded(name, form), name, key, traces, along);
+}
+
+/// [`are_the_derivative`] at `at`, a point of golden `name`.
+fn hold_at<const N: usize>(
+    mut at: At,
+    name: &str,
+    key: &str,
+    traces: [f64; N],
+    along: &[&[usize]],
+) {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     fb_ci::check_library().unwrap();
-    let mut at = At::seeded(name, form);
+    let floor = at.floor;
     let (n, frozen, m) = (at.roots(), at.raw.space.frozen, at.raw.space.n_mo());
     let record = &manifest_of(MULTISTATE)["cases"][name];
     let (_, shift, _) = (runs(record).into_iter())
@@ -542,6 +570,21 @@ fn are_the_derivative<const N: usize>(
             n * m * m,
         );
         let frames = held.read(&frames);
+        let mut clear = true;
+        for s in energy.states.iter().flat_map(|s| &s.classes) {
+            let turns = floor > 0.0 && s.class != Class::Sijrs;
+            assert_eq!(s.span.is_some(), turns, "{:?}: a mode is dropped", s.class);
+            let Some(span) = &s.span else { continue };
+            let (below, above) = span.sigma.split_at(span.dropped);
+            let gap = [below[below.len() - 1], above[0]].map(|x| x / above[above.len() - 1]);
+            println!(
+                "{:?}: {:.4} below the cut, {:.4} above",
+                s.class, gap[0], gap[1]
+            );
+            // Some 40 steps, a metric moving by a few of them at the most.
+            clear &= gap[0] < floor - 0.01 && gap[1] > floor + 0.01;
+        }
+        assert!(clear, "every eigenvalue is clear of the cut");
         let got = ws.each_ref().map(|w| {
             let mut got = held.bars(forwarded, arrays, w);
             for (pq, x) in got.fock.iter().enumerate() {
@@ -774,6 +817,29 @@ fn at_zeta_zero_and_equal_weights_xdws_bars_are_xmss() {
     }
 }
 
+/// The bars of `form` at [`FLOOR`] against the difference, along the four
+/// directions at once.
+fn hold_at_the_floor(form: Form) {
+    let name = "h2o_skew_631g_cas44_sa2_fc";
+    let at = At {
+        floor: FLOOR,
+        ..At::seeded(name, form)
+    };
+    hold_at(at, name, "imaginary", [1.0], &TOGETHER);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_kept_spans_turn_is_in_the_bars() {
+    hold_at_the_floor(Form::Xms);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_kept_spans_turn_is_in_xdws_bars() {
+    hold_at_the_floor(Form::Dynamic(50.0, None));
+}
+
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_bars_are_linear_in_w() {
@@ -813,6 +879,7 @@ fn one_root_through_it_is_energy_adjoints() {
         form: Form::Xms,
         raw: seeded.raw.root(0),
         weights: vec![1.0],
+        floor: 0.0,
     };
     let shift = Shift::new(0.0, 0.2).unwrap();
     let [got, want] = over(&gpu, &at, shift, |held, energy, arrays| {
@@ -842,7 +909,7 @@ fn alone(held: &Held<'_, '_>) -> [Vec<f64>; 4] {
         scratch: &mut budget.device::<f64>(0, len),
         info: &mut budget.device::<i32>(0, 1),
     };
-    let (solution, built) = energy(gpu, f, at, &options(), &mut arrays, ends).unwrap();
+    let (solution, built) = energy(gpu, f, at, &options(held.floor), &mut arrays, ends).unwrap();
     let (mm, all) = (at.h.len(), at.b.len());
     let [mut h, mut lambda, mut fock, mut vector] = [mm, all, mm, n_det].map(|k| held.zeros(k));
     let (len, pinned) = f.energy_adjoint_scratch(n_det, n_det).unwrap();
@@ -854,7 +921,7 @@ fn alone(held: &Held<'_, '_>) -> [Vec<f64>; 4] {
             solution: &solution,
         },
         &Seed::default(),
-        &options(),
+        &options(held.floor),
         &mut EnergyBars {
             h: part_mut(&mut h, 0, mm),
             lambda: part_mut(&mut lambda, 0, all),

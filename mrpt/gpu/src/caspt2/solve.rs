@@ -105,6 +105,10 @@ pub struct Options {
     pub tolerance: f64,
     /// The sweeps after which a solve still above it is refused.
     pub max_iterations: usize,
+    /// A floor under the cut of each class's metric, relative to its
+    /// largest eigenvalue; at 0 the cut is PC's own
+    /// (`docs/caspt2.md`, "The classes"). An IPEA ε ≠ 0 reads none.
+    pub floor: f64,
 }
 
 impl Default for Options {
@@ -112,8 +116,21 @@ impl Default for Options {
         Self {
             tolerance: 1e-8,
             max_iterations: 200,
+            floor: 0.0,
         }
     }
+}
+
+/// The eigenbasis of a class's metric without its null modes, which no
+/// residual reaches: the modes a cut dropped, then the kept ones.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Span {
+    /// The dropped modes among [`Span::sigma`], the first.
+    pub dropped: usize,
+    /// S's eigenvalues, ascending.
+    pub sigma: Vec<f64>,
+    /// Their eigenvectors, a column each, `d` long.
+    pub v: Vec<f64>,
 }
 
 /// One class of a [`Solution`]: where its coordinates lie and its bases.
@@ -129,6 +146,9 @@ pub struct Solved {
     pub u: Vec<f64>,
     /// A paired class's ± blocks, which its coordinates are over.
     pub paired: Option<Paired>,
+    /// The eigenbasis of S its U spans the kept part of, where the cut
+    /// dropped a mode that is not null; at an IPEA ε ≠ 0 none.
+    pub span: Option<Span>,
     /// Its uncoupled energy at the shift, E_shift's, hartree.
     pub uncoupled: f64,
     /// Its uncoupled E2, the shift's correction taken.
@@ -245,10 +265,12 @@ fn lens(space: &Space, lwork: usize) -> Result<Lens> {
             l.tuples[k] = t * d;
             l.pinned = l.pinned.max(t * d);
         }
+        // S, A and their build, then S's eigensolve over the two.
+        let block = 2 * d * d + block_scratch(class, c)?;
+        l.work = l.work.max(block).max(2 * d * d + d + lwork);
+        l.pinned = l.pinned.max(d * d);
         if lower(class) && n > 0 {
             l.s[k] = d * d;
-            l.pinned = l.pinned.max(d * d);
-            l.work = l.work.max(d * d + block_scratch(class, c)?);
         }
     }
     l.pinned = l.pinned.max(l.m);
@@ -752,7 +774,11 @@ where
     };
     let stages = Stages {
         laid: &laid,
-        at: Level { shift, ipea },
+        at: Level {
+            shift,
+            ipea,
+            floor: options.floor,
+        },
         energies: OrbitalEnergies {
             core: &inputs.canonical.e_core[space.frozen..],
             virt: &inputs.canonical.e_virt[..],

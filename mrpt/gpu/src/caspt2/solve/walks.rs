@@ -3,14 +3,18 @@
 
 use std::ops::DerefMut;
 
-use fb_core::error_handling::Result;
-use fb_core_gpu::device::{DeviceSliceMut, HostSliceMut, part_mut, split_at_mut};
+use fb_core::error_handling::{Error, Result};
+use fb_core_gpu::device::{DeviceSliceMut, HostSliceMut, part, part_mut, split_at_mut};
+use fb_core_gpu::turn_read;
+use fb_recipes::{Parity, symmetrize};
 
 use super::super::classes::{
     Held, Level, OrbitalEnergies, class_block, paired_shifted, pairs_up, run, tuple_delta,
 };
-use super::{CLASSES, Laid, Regions, Solved, down, up};
-use crate::class::{Batch, Class};
+use super::{CLASSES, Laid, Regions, Solved, Span, down, up};
+use crate::class::{Batch, Class, sizes};
+use crate::nevpt2::pc::ClassEnergy;
+use crate::nevpt2::pc_lift::NULL_MODES;
 
 /// Every class's bases and the system's host side: each coordinate's
 /// unshifted denominator and its right-hand side V.
@@ -154,6 +158,11 @@ impl Stages<'_, '_> {
             class_block(gpu, class, inputs, host, &mut s, &mut a, &mut rest)?;
             metric = down(gpu, host, &s)?;
         }
+        let span = if self.at.ipea == 0.0 {
+            self.span(class, &energy, regions, host, host_info, info)?
+        } else {
+            None
+        };
         Ok(Walked {
             solved: Solved {
                 class,
@@ -161,6 +170,7 @@ impl Stages<'_, '_> {
                 len: d.len(),
                 u,
                 paired: pm,
+                span,
                 uncoupled: energy.energy,
                 corrected,
                 contribution: 0.0,
@@ -169,5 +179,54 @@ impl Stages<'_, '_> {
             dens: d,
             rhs: v,
         })
+    }
+
+    /// [`Solved::span`] of `class`, whose walk ended at `energy`: S built
+    /// and diagonalized again, none where every dropped mode is null.
+    #[track_caller]
+    fn span<H, I>(
+        &self,
+        class: Class,
+        energy: &ClassEnergy,
+        regions: &mut Regions<'_>,
+        host: &mut Option<H>,
+        host_info: &mut Option<I>,
+        info: &mut impl DeviceSliceMut<i32>,
+    ) -> Result<Option<Span>>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    {
+        let Laid { gpu, inputs, .. } = *self.laid;
+        let counts = &inputs.space.counts;
+        let d = sizes(class, counts).0;
+        let null = NULL_MODES * f64::EPSILON * (d as f64).sqrt();
+        if energy.dropped == 0 || energy.cut <= null || energy.u.is_empty() {
+            return Ok(None);
+        }
+        let dd = d * d;
+        let (mut s, mut rest) = split_at_mut(&mut regions.scratch.work, dd);
+        let (mut v, mut rest) = split_at_mut(&mut rest, dd);
+        class_block(gpu, class, inputs, host, &mut s, &mut v, &mut rest)?;
+        symmetrize(gpu, d, (0.5, Parity::Symmetric), &s, &mut v)?;
+        let (mut sigma, mut work) = split_at_mut(&mut rest, d);
+        gpu.syevd(d, &mut v, &mut sigma, &mut work, info)?;
+        let flag = fb_mcscf::home(host_info, "caspt2 solve's flag");
+        let flag = turn_read!(gpu.stream().download(flag, &part(info, 0, 1))?)?;
+        let failed = flag[0];
+        *host_info = Some(flag);
+        if failed != 0 {
+            return Err(Error::numerical(format!(
+                "caspt2 {class:?}: the syevd of its metric returned flag {failed}"
+            )));
+        }
+        let sigma = down(gpu, host, &sigma)?;
+        let v = down(gpu, host, &v)?;
+        let first = sigma.partition_point(|x| *x <= null * sigma[d - 1]);
+        Ok(Some(Span {
+            dropped: energy.dropped - first,
+            sigma: sigma[first..].to_vec(),
+            v: v[first * d..].to_vec(),
+        }))
     }
 }

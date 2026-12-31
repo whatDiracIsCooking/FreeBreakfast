@@ -42,7 +42,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
 pub use self::couplings::{
-    KetCouplings, KetCouplingsBars, couplings_adjoint, couplings_adjoint_scratch,
+    KetCouplings, KetCouplingsBars, KetSeed, couplings_adjoint, couplings_adjoint_scratch,
 };
 use super::solve::{down, up};
 use super::xms::check_gaps;

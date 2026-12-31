@@ -408,6 +408,11 @@ impl Tenants<'_> {
         let once = scope!(info, "integrals");
         body.inactive(gpu, reference)?;
         drop(once);
+        let level = Level {
+            shift,
+            ipea,
+            floor: options.floor,
+        };
         for (k, out) in results.iter_mut().enumerate() {
             let root = scope!(info, "root");
             let vector = part(&reference.vectors, k * dim, dim);
@@ -419,7 +424,7 @@ impl Tenants<'_> {
                 density: None,
             };
             *out = body
-                .state(gpu, reference, &state, Level { shift, ipea }, options)
+                .state(gpu, reference, &state, level, options)
                 .map(|(r, ..)| r)
                 .map_err(|e: Error| e.with_context(format!("caspt2 root {k}")))?;
             drop(root);

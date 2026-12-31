@@ -83,6 +83,7 @@ const TURNED: &str = "the tenants are laid out with a frame, Shape::turned";
 pub const RESPONSE: Options = Options {
     tolerance: 1e-10,
     max_iterations: 200,
+    floor: 0.0,
 };
 
 /// What [`Spans::new`] is laid out for.

@@ -158,15 +158,22 @@ where
         scratch,
         info,
     };
-    run(gpu, class, inputs, batch, Level { shift, ipea }, held)
-        .map(|(energy, corrected, _)| (energy, corrected))
+    let level = Level {
+        shift,
+        ipea,
+        floor: 0.0,
+    };
+    run(gpu, class, inputs, batch, level, held).map(|(energy, corrected, _)| (energy, corrected))
 }
 
-/// The level shift and the IPEA ε a class's walk runs at.
+/// The level shift, the IPEA ε and the metric cut's floor a class's walk
+/// runs at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Level {
     pub(crate) shift: Shift,
     pub(crate) ipea: f64,
+    /// [`Options::floor`](super::super::Options::floor).
+    pub(crate) floor: f64,
 }
 
 /// A walk's four tenants: the pinned ends and the device's scratch and
@@ -213,7 +220,7 @@ where
     S: DeviceSliceMut<f64>,
     N: DeviceSliceMut<i32>,
 {
-    let Level { shift, ipea } = at;
+    let Level { shift, ipea, floor } = at;
     let Held {
         host,
         host_info,
@@ -282,6 +289,7 @@ where
     let solving = Solving {
         class,
         ipea,
+        floor,
         struck: out.as_deref(),
         k_diagonal: k_diagonal.as_deref(),
         made: part(&made, 0, made.len()),
@@ -392,6 +400,8 @@ struct Solving<'s> {
     class: Class,
     /// The IPEA ε, which picks the cut.
     ipea: f64,
+    /// The cut's floor.
+    floor: f64,
     /// The functions struck from S and A.
     struck: Option<&'s [bool]>,
     /// Sir's IPEA term, on K's diagonal.
@@ -435,9 +445,9 @@ where
     let cut = if ipea != 0.0 && !scaled_pm(class, ipea) {
         Cut::Scaled(&once)
     } else if of.struck.is_some() {
-        Cut::Projected(0.0, &once)
+        Cut::Projected(of.floor, &once)
     } else {
-        Cut::Relative(0.0)
+        Cut::Relative(of.floor)
     };
     walk.solve_class_dressed(
         class,

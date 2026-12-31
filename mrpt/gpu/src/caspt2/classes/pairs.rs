@@ -340,6 +340,7 @@ where
     let at = Level {
         shift: Shift::None,
         ipea,
+        floor: 0.0,
     };
     let held = Held {
         host,
@@ -371,7 +372,7 @@ where
     S: DeviceSliceMut<f64>,
     N: DeviceSliceMut<i32>,
 {
-    let Level { shift, ipea } = at;
+    let Level { shift, ipea, floor } = at;
     let Held {
         host,
         host_info,
@@ -429,6 +430,7 @@ where
             class,
             inputs,
             ipea,
+            floor,
             u: &pc_energy.u,
             m: lambda.len(),
         };
@@ -591,6 +593,8 @@ struct Swapped<'s> {
     inputs: &'s Inputs<'s>,
     /// The IPEA ε, which picks the cut.
     ipea: f64,
+    /// The cut's floor, relative to the larger block's largest eigenvalue.
+    floor: f64,
     /// PC's U, `d × m` column-major.
     u: &'s [f64],
     /// PC's modes a tuple.
@@ -723,7 +727,7 @@ where
     let whole = Block::whole(&[n; 4]);
     let swapped = whole.permuted(&[0, 1, 3, 2]);
     let joint = largest[0].max(largest[1]);
-    let base = pc::relative_cut(d, 0.0);
+    let base = pc::relative_cut(d, of.floor);
     // At an IPEA ε ≠ 0 OpenMolcas's cut of each block over its
     // distinct functions: (p, q) and (q, p) are one at p ≠ q.
     let out_of = struck(class, of.inputs);

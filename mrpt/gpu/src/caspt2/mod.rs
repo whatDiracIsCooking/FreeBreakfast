@@ -128,7 +128,7 @@ pub mod xms_adjoint;
 
 pub use shift::{Shift, ShiftPairs};
 pub use solve::{
-    CLASSES, Multipliers, Options, Solution, Solved, multipliers, solve, solve_scratch,
+    CLASSES, Multipliers, Options, Solution, Solved, Span, multipliers, solve, solve_scratch,
 };
 pub use xms::{
     EffectiveHamiltonian, average_dm1, couplings, couplings_scratch, effective_hamiltonian,
