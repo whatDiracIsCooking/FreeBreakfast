@@ -45,7 +45,7 @@ use fb_basis::molecule::atom::Atom;
 use fb_basis::molecule::{Molecule, nuclear_repulsion_energy};
 use fb_core::dense::{jacobi, matmul};
 use fb_core::error_handling::{Result, Status};
-use fb_core::primitives::{permuted, unpack_lower};
+use fb_core::primitives::{permuted, symmetrize, unpack_lower};
 use fb_core::types::Double3;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, Span};
 use fb_core_gpu::device::{part, part_mut};
@@ -334,9 +334,13 @@ fn mul(a: &[f64], (rows, inner): (usize, usize), t: bool, b: &[f64], cols: usize
     }
 }
 
-/// `a^{-1/2}` of the symmetric positive `n × n` `a`.
+/// `a^{-1/2}` of the positive `n × n` `a`, symmetric to rounding (a
+/// congruence as [`mul`] leaves it), taken as its symmetric half: a rotation
+/// of [`jacobi`] zeroes `a[p, q]` only when `a[q, p]` is its equal, so over
+/// an asymmetry the sweeps may never meet their stop.
 fn inverse_sqrt(a: &[f64], n: usize) -> Vec<f64> {
     let mut d = a.to_vec();
+    symmetrize(&mut d, n);
     let mut u = vec![0.0; n * n];
     jacobi(&mut d, &mut u, n);
     let mut scaled = u.clone();
