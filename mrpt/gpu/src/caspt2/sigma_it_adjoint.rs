@@ -3,8 +3,9 @@
 //!
 //! It is the adjoint of [`super::sigma_it`]'s [`factor`] and
 //! [`sigma`](super::sigma_it::sigma) onto the Fock and the RDMs
-//! ([`sigma_adjoint`] over [`sigma_adjoint_scratch`]'s doubles), over its
-//! dm3 pairs, Sr–Sir and Si–Sij; every other pair is refused.
+//! ([`sigma_adjoint`] over [`sigma_adjoint_scratch`]'s doubles), for each
+//! of its five pairs. Sr–Sir bars dm3 and dm2, Si–Sij those and dm1,
+//! Sir–Sijr and Srs–Srsi dm2 and dm1, and Srsi–Sijrs dm1 alone.
 //!
 //! # The form
 //!
@@ -79,10 +80,6 @@ use crate::integrals::Counts;
 use crate::nevpt2::pc_adjoint::swapped;
 use crate::nevpt2::sc_adjoint::whole_mut;
 
-/// The pairs of [`PAIRS`] this module takes, its first ones: the dm3
-/// pairs.
-const TAKEN: usize = 2;
-
 /// One class of a coupled pair, as a coupling's reverse reads it.
 ///
 /// Its amplitudes are per tuple, `n_tuples × kept` row-major in
@@ -91,7 +88,8 @@ const TAKEN: usize = 2;
 pub struct Side<'a> {
     /// The class.
     pub class: Class,
-    /// Its U, `d × kept` column-major, held fixed.
+    /// Its U, `d × kept` column-major, held fixed; Sijrs's is unread, its
+    /// functions their own and its `kept` 1.
     pub u: Part<'a, f64>,
     /// U's columns, the modes a tuple.
     pub kept: usize,
@@ -112,22 +110,6 @@ pub struct Bars<'a> {
     pub dm2: PartMut<'a, f64>,
     /// On dm3, `n_act⁶`.
     pub dm3: PartMut<'a, f64>,
-}
-
-/// [`find`] over the pairs this module takes.
-///
-/// # Errors
-/// `InvalidConfig` naming the classes for a pair f_it does not couple or
-/// this module does not take.
-fn taken(first: Class, second: Class) -> Result<(usize, bool)> {
-    let (k, swapped) = find(first, second)?;
-    if k >= TAKEN {
-        return Err(Error::config(format!(
-            "caspt2 sigma_it_adjoint: {first:?} and {second:?} are not a dm3 pair, the only ones \
-             whose coupling runs backwards"
-        )));
-    }
-    Ok((k, swapped))
 }
 
 /// The contraction of δ with a piece of G onto what `term` reads.
@@ -177,24 +159,24 @@ fn terms_scratch(table: &Pair, n: usize) -> Result<usize> {
 /// most a term's does.
 ///
 /// ```
-/// use fb_mrpt::caspt2::sigma_it::factor_len;
+/// use fb_mrpt::caspt2::sigma_it::{PAIRS, factor_len};
 /// use fb_mrpt::caspt2::sigma_it_adjoint::sigma_adjoint_scratch;
 /// use fb_mrpt::class::Class;
 /// use fb_mrpt::integrals::Counts;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
-/// for pair in [(Class::Sir, Class::Sr), (Class::Si, Class::Sij)] {
+/// for pair in PAIRS {
 ///     let held = factor_len(pair, &counts).unwrap();
 ///     assert!(sigma_adjoint_scratch(pair.0, pair.1, &counts).unwrap() > held);
 /// }
-/// assert!(sigma_adjoint_scratch(Class::Sijr, Class::Sir, &counts).is_err());
+/// assert!(sigma_adjoint_scratch(Class::Sr, Class::Srs, &counts).is_err());
 /// ```
 ///
 /// # Errors
-/// `InvalidConfig` naming the classes for a pair this module does not
-/// take, or for a contraction past the BLAS's 32-bit dispatch.
+/// `InvalidConfig` naming the classes for a pair f_it does not couple,
+/// or for a contraction past the BLAS's 32-bit dispatch.
 pub fn sigma_adjoint_scratch(first: Class, second: Class, counts: &Counts) -> Result<usize> {
-    let (k, _) = taken(first, second)?;
+    let (k, _) = find(first, second)?;
     let (p, q) = PAIRS[k];
     let table = &TABLE[k];
     let n = counts.act;
@@ -243,8 +225,8 @@ pub fn sigma_adjoint_scratch(first: Class, second: Class, counts: &Counts) -> Re
 /// ```
 ///
 /// # Errors
-/// `InvalidConfig` naming the classes for a pair this module does not
-/// take, or for `scratch` under [`sigma_adjoint_scratch`]'s; a copy's, a
+/// `InvalidConfig` naming the classes for a pair f_it does not couple,
+/// or for `scratch` under [`sigma_adjoint_scratch`]'s; a copy's, a
 /// permute's, a contraction's or a gemm's failure.
 ///
 /// # Panics
@@ -281,7 +263,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
     let [first, second] = sides;
-    let (k, swapped) = taken(first.class, second.class)?;
+    let (k, swapped) = find(first.class, second.class)?;
     let (p, q) = if swapped {
         (second, first)
     } else {
@@ -456,7 +438,13 @@ impl Reverse<'_, '_> {
         let (mp, mq, wm) = (extent(p.kept)?, extent(q.kept)?, extent(n * q.kept)?);
         let (dp, dq, rows) = (extent(d_p)?, extent(d_q)?, extent(d_p * n)?);
         // The forward's two gemms transposed: column-major X̄ᶜ = H̄ᶜ U_Pᵀ,
-        // `[(w, m), R]`, then Ḡᶜ = U_Q X̄ᶜ, `[S, (R, w)]`.
+        // `[(w, m), R]`, then Ḡᶜ = U_Q X̄ᶜ, `[S, (R, w)]`. Sijrs, always P,
+        // has one mode and no U: X̄ is H̄.
+        if p.class == Class::Sijrs {
+            return gpu.gemm(
+                OP_N, OP_N, dq, rows, mq, 1.0, &q.u, dq, h_bar, mq, 0.0, g_bar, dq,
+            );
+        }
         gpu.gemm(
             OP_N, OP_T, wm, dp, mp, 1.0, h_bar, wm, &p.u, dp, 0.0, x_bar, wm,
         )?;

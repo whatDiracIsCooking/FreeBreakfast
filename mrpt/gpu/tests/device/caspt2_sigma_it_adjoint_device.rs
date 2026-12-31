@@ -1,12 +1,15 @@
 //! `fb_mrpt::caspt2::sigma_it_adjoint` on GPU 0 (tier 4;
 //! `docs/caspt2.md`, "The couplings through f_it"): the f_it couplings
-//! backwards at the dm3 pairs, Sr–Sir and Si–Sij, over the oracle's
+//! backwards at each of the five pairs, over the oracle's
 //! water CAS(4,4) with a seeded random CI vector and with a frozen core,
 //! each class's basis its own (a paired class's ± blocks its `paired`'s),
 //! f seeded over every orbital, and the amplitudes seeded in the classes'
-//! orthonormal coordinates, a paired class's ± ones through T.
+//! orthonormal coordinates, a paired class's ± ones through T. Sijrs has
+//! no U: its side carries a NaN there, which no bar may take up.
 //!
-//! - **Against the difference** (`the_bars_match_the_scalars_difference`):
+//! - **Against the difference** (`the_bars_match_the_scalars_difference`
+//!   at the dm3 pairs, `the_lower_pairs_bars_match_the_scalars_difference`
+//!   at the dm2 and dm1 ones, where a bar the pair does not read stays 0):
 //!   `⟨bars, direction⟩` along seeded directions of f and of each RDM, each
 //!   alone and all four together, against the five-point difference of
 //!   `L_P · σ_P(T_Q) + L_Q · σ_Q(T_P)` rebuilt by the forward's
@@ -27,6 +30,8 @@
 //! One run each, the bars by that analysis (`docs/testing.md`,
 //! "Acceptance criteria: one run, a bar from analysis").
 
+use std::ops::Range;
+
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
@@ -46,6 +51,14 @@ const CASES: [&str; 2] = ["h2o_631g_cas44_random", "h2o_631g_cas44_casscf_fc"];
 const DIFFERENCE: f64 = 1e-10;
 /// The scalar at L = T, relative to its inner product's bound.
 const EQUAL: f64 = 1e-12;
+/// Which of dm1, dm2 and dm3 each pair of [`PAIRS`] reads.
+const READS: [[bool; 3]; 5] = [
+    [false, true, true],
+    [true, true, true],
+    [true, true, false],
+    [true, true, false],
+    [true, false, false],
+];
 /// The four inputs' names, f, dm1, dm2 and dm3.
 const FIELDS: [&str; 4] = ["f", "dm1", "dm2", "dm3"];
 
@@ -71,6 +84,8 @@ struct Pair<'a> {
     bases: [&'a Basis; 2],
     /// Each class's tuples.
     tuples: [usize; 2],
+    /// Whether it reads f and each RDM.
+    reads: [bool; 4],
 }
 
 impl Pair<'_> {
@@ -121,7 +136,10 @@ impl Pair<'_> {
         self.at(fields, |inputs| {
             let on = self.gpu.stream();
             let up = |x: &[f64]| device(self.budget, on, x);
-            let u = self.bases.map(|b| up(&b.u));
+            let u = self.bases.map(|b| match b.class {
+                Class::Sijrs => up(&[f64::NAN]),
+                _ => up(&b.u),
+            });
             let on_card =
                 |set: &[Vec<f64>; 2]| [0, 1].map(|k| up(&to_tuples(self.bases[k], &set[k])));
             let (left, right) = (on_card(&sets.left), on_card(&sets.right));
@@ -161,9 +179,13 @@ impl Pair<'_> {
     }
 }
 
-/// `check` at each dm3 pair of each case: its name, the pair, its fields
-/// (f seeded) and two seeded sets.
-fn each_pair(seed: u64, mut check: impl FnMut(&str, &Pair<'_>, &Fields, Sets)) {
+/// `check` at each pair of [`PAIRS`]' `range` at each case: its name, the
+/// pair, its fields (f seeded) and two seeded sets.
+fn each_pair(
+    range: Range<usize>,
+    seed: u64,
+    mut check: impl FnMut(&str, &Pair<'_>, &Fields, Sets),
+) {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -179,7 +201,9 @@ fn each_pair(seed: u64, mut check: impl FnMut(&str, &Pair<'_>, &Fields, Sets)) {
             host(&inputs.dm2),
             host(&inputs.dm3),
         ];
-        for (k, (p, q)) in PAIRS.into_iter().take(2).enumerate() {
+        for k in range.clone() {
+            let (p, q) = PAIRS[k];
+            let [dm1, dm2, dm3] = READS[k];
             let (bp, bq) = (
                 basis(&budget, &gpu, p, &inputs),
                 basis(&budget, &gpu, q, &inputs),
@@ -190,6 +214,7 @@ fn each_pair(seed: u64, mut check: impl FnMut(&str, &Pair<'_>, &Fields, Sets)) {
                 inputs,
                 bases: [&bp, &bq],
                 tuples: [&bp, &bq].map(|b| tuples(&case, b)),
+                reads: [true, dm1, dm2, dm3],
             };
             let set = |at: u64| {
                 let at = seed + 1 + 4 * k as u64 + 2 * at;
@@ -204,26 +229,26 @@ fn each_pair(seed: u64, mut check: impl FnMut(&str, &Pair<'_>, &Fields, Sets)) {
     }
 }
 
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_bars_match_the_scalars_difference() {
-    each_pair(7244, |name, pair, fields, sets| {
+/// ⟨bars, direction⟩ against the five-point difference of the scalar at
+/// each pair of `range`.
+fn against_the_difference(range: Range<usize>) {
+    each_pair(range, 7244, |name, pair, fields, sets| {
         // Once with each side first: the bars add, to twice the scalar's.
         let bars = pair.bars(fields, &sets, &[false, true]);
         let directions: Fields = [0, 1, 2, 3].map(|k| seeded(9244 + k as u64, fields[k].len()));
         let analytic = [0, 1, 2, 3].map(|k| 0.5 * dot(&bars[k], &directions[k]));
-        let all = (0..4).collect::<Vec<_>>();
-        // Sr–Sir reads no dm1: no bar, and no difference to hold it to.
-        let no_dm1 = pair.bases[0].class == Class::Sir;
-        assert_eq!(
-            no_dm1,
-            bars[1].iter().all(|&x| x == 0.0),
-            "{name}: dm1's bar"
-        );
-        for along in [&all[..], &[0], &[1], &[2], &[3]] {
-            if no_dm1 && along == [1] {
-                continue;
-            }
+        let all = [0, 1, 2, 3];
+        let classes = pair.bases.map(|b| b.class);
+        for k in 0..4 {
+            assert_eq!(
+                pair.reads[k],
+                bars[k].iter().any(|&x| x != 0.0),
+                "{name}: {classes:?}: whether {}'s bar is nonzero",
+                FIELDS[k]
+            );
+        }
+        let read = (0..4).filter(|&k| pair.reads[k]);
+        for along in read.map(|k| &all[k..=k]).chain([&all[..]]) {
             let want = FIRST_5.accumulate(1.0, |x| {
                 let mut at = fields.clone();
                 for &k in along {
@@ -236,7 +261,6 @@ fn the_bars_match_the_scalars_difference() {
             let got: f64 = along.iter().map(|&k| analytic[k]).sum();
             let miss = (got - want).abs();
             let names: Vec<&str> = along.iter().map(|&k| FIELDS[k]).collect();
-            let classes = pair.bases.map(|b| b.class);
             println!(
                 "{name}: {classes:?} along {names:?}: {got:e}, off by {:e}",
                 miss / want.abs()
@@ -251,8 +275,20 @@ fn the_bars_match_the_scalars_difference() {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
+fn the_bars_match_the_scalars_difference() {
+    against_the_difference(0..2);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_lower_pairs_bars_match_the_scalars_difference() {
+    against_the_difference(2..5);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
 fn at_equal_sets_the_bars_give_twice_the_coupling() {
-    each_pair(8244, |name, pair, fields, sets| {
+    each_pair(0..PAIRS.len(), 8244, |name, pair, fields, sets| {
         let sets = Sets {
             left: sets.right.clone(),
             right: sets.right,
