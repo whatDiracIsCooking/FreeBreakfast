@@ -103,6 +103,7 @@ impl Method for OneRoot {
             dims: &s.dims,
             roots: 1,
             width: s.dim(),
+            turned: false,
             gate: true,
         };
         let mm = f.space.n_mo().pow(2);

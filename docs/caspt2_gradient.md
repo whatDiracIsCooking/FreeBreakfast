@@ -575,6 +575,10 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 | The fold | the pieces' sum | 1e-8 | the solves' tolerances |
 | d_PQ + d_QP | zero | 1e-10 of its norm | one algorithm |
 
+A mode kept near 1e-8 of its metric's largest eigenvalue moves the gate's
+active block past 1e-8 by rounding, whatever the solves' tolerances
+([`measured/caspt2_gradient.md`](measured/caspt2_gradient.md)).
+
 ## Out of scope
 
 IPEA's gradient; a `[casci]`, `[rasscf]` or `[rasci]` reference's;

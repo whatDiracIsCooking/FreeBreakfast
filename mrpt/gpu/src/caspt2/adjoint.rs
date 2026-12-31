@@ -56,6 +56,7 @@ pub use average::{XmsEnergy, xms_energy};
 pub use average_reverse::{AverageBars, AverageForward, AverageReversed, AverageWork, xms_adjoint};
 use contracts::debug_requires;
 pub use dynamic::{Dynamic, Frames, xdw_energy};
+pub(super) use dynamic::{own_frame, turn};
 pub use dynamic_reverse::{DynamicForward, DynamicState, xdw_adjoint};
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;

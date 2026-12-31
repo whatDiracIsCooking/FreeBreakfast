@@ -460,9 +460,18 @@ pub(super) fn stages_scratch(
     Ok((device, pinned.max(fock_host_len(space)).max(m * m)))
 }
 
-/// B'_Q = Rᵀ B_Q R into the head of `out` from `b`, `[p][q][Q]` over every
-/// orbital of `space`, and the column-major `r`, by way of `half`, each
-/// `n_mo² n_aux`.
+/// Which way a frame R turns a matrix x.
+#[derive(Clone, Copy)]
+pub(super) enum Turn {
+    /// Rᵀ x R, into the frame.
+    Into,
+    /// R x Rᵀ, back out of it, onto what is there: a bar's way.
+    Back,
+}
+
+/// B'_Q = Rᵀ B_Q R into the head of `out`, or at [`Turn::Back`] onto it
+/// B'_Q += R B_Q Rᵀ, from `b`, `[p][q][Q]` over every orbital of `space`, and the
+/// column-major `r`, by way of `half`, each `n_mo² n_aux`.
 ///
 /// # Errors
 /// `InvalidConfig` past the BLAS's 32-bit dimension; a gemm's refusal.
@@ -471,17 +480,22 @@ pub(super) fn turn_b(
     space: &Space,
     b: &impl DeviceSlice<f64>,
     r: &impl DeviceSlice<f64>,
+    turn: Turn,
     half: &mut impl DeviceSliceMut<f64>,
     out: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
     let (m, q) = (space.n_mo(), space.counts.aux);
+    let (op, keep) = match turn {
+        Turn::Into => (OP_N, 0.0),
+        Turn::Back => (OP_T, 1.0),
+    };
     let mi = blas_extent("caspt2 state: n_mo", m)?;
     let qi = blas_extent("caspt2 state: n_aux", q)?;
     let mq = blas_extent("caspt2 state: n_mo n_aux", m * q)?;
-    gpu.gemm(OP_N, OP_N, mq, mi, mi, 1.0, b, mq, r, mi, 0.0, half, mq)?;
+    gpu.gemm(OP_N, op, mq, mi, mi, 1.0, b, mq, r, mi, 0.0, half, mq)?;
     gpu.gemm_strided_batched(
         OP_N,
-        OP_N,
+        op,
         qi,
         mi,
         mi,
@@ -492,7 +506,7 @@ pub(super) fn turn_b(
         r,
         mi,
         0,
-        0.0,
+        keep,
         out,
         qi,
         i64::from(mq),
@@ -805,6 +819,7 @@ impl<'a> Body<'a> {
             &self.space,
             b,
             &self.r,
+            Turn::Into,
             &mut self.rotated,
             &mut self.work,
         )?;
