@@ -299,7 +299,7 @@ impl Average {
         let what = match self.form {
             Multistate::None => format!("root {state} of {}", self.mix.len()),
             _ => format!(
-                "state {state} of {:?}, {:.3e} from the next, max |τ| {:.1e}",
+                "state {state} of {:?}, their least gap {:.3e}, max |τ| {:.1e}",
                 &self.eigenvalues[..],
                 report.heff_gap.unwrap_or(f64::INFINITY),
                 report.tau.unwrap_or(0.0)
