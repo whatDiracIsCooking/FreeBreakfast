@@ -79,7 +79,7 @@ pub(super) fn check_orbitals(shared: &Shared, n: usize) -> Result<()> {
 /// and D formed by the SCF's routine at the config's occupations.
 ///
 /// # Errors
-/// The read's, the carry's ([`Carry::run`]) or an enqueue's failure.
+/// The read's, the carry's ([`Carrier::run`](crate::steps::carry::Carrier::run)) or an enqueue's failure.
 pub(super) fn orbitals_density(
     out: &mut GuessOutput,
     (shared, s): (&Shared, &impl DeviceSlice<f64>),
@@ -96,7 +96,7 @@ pub(super) fn orbitals_density(
     // C's copy is dropped: its host end is a tenant of the lease, and the
     // carry after it is on the same stream.
     drop(gpu.stream().upload(&mut c, h_c)?);
-    l.carry.run(gpu, scratch, s, &mut c)?;
+    l.carry.carve(scratch).run(gpu, s, &mut c)?;
     // An open shell's C, kept for the SCF.
     if let Some(keep) = out.c.as_mut() {
         gpu.stream().copy_device(keep, &c)?;

@@ -103,6 +103,7 @@ pub(super) fn mem_budget<S: Step<MainBus> + Entry>(
         start,
         earlier,
         start_gradient_norm: None,
+        start_ci_iterations: None,
     };
     let l = layout(shared, &out, |k| shared.syevd_lwork(budget, k))?;
     budget.scratch(GPU0, Kind::Device, l.device.bytes());
@@ -183,6 +184,7 @@ pub(super) fn compute<S: Step<MainBus, Output = CasscfOutput, Reads = CasscfRead
     (out.energy, out.gradient_norm) = (solution.energy, solution.gradient_norm);
     let records = &solution.iterations;
     out.start_gradient_norm = records.first().map(|i| i.gradient_norm);
+    out.start_ci_iterations = records.first().map(|i| i.ci_iterations);
     out.counts = (
         records.len(),
         records.iter().map(|i| i.hessian_products).sum(),

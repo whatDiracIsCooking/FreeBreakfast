@@ -1,13 +1,13 @@
 //! The fit of a start extrapolated over a trajectory's last steps
 //! (`docs/step_files.md`, "The CASSCF's start"): the [`weights`], the CI
 //! vectors' sum ([`add_roots`]), any other's ([`add`]), the active orbitals' order
-//! ([`signed_permutation`]) and their turn ([`polar`], [`asymmetry`]), on
-//! the host: a few vectors just read from files and
+//! ([`signed_permutation`]), their turn ([`polar`], [`asymmetry`]) and the
+//! points a fit can use ([`over_usable`]), on the host: a few vectors just read from files and
 //! matrices of the active space's order.
 
 use contracts::debug_requires;
 use fb_core::eq;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, ErrorKind, Result};
 
 /// The most points a start is fitted over: `input` and three before it.
 pub(crate) const POINTS_MOST: usize = 4;
@@ -17,7 +17,7 @@ pub(crate) const POINTS_MOST: usize = 4;
 pub(crate) const TURNED_FROM: usize = 3;
 
 /// The turn left once the active orbitals are turned back, radians, past
-/// which the start is refused.
+/// which the fit is not used.
 pub(crate) const TURN_MOST: f64 = 1e-5;
 
 /// [`polar`]'s most iterations: each multiplies a small cosine by 1.5, so
@@ -34,6 +34,33 @@ pub(crate) fn weights(points: usize) -> impl Iterator<Item = f64> {
         *w = *w * (j - 1.0 - most) / j;
         Some(*w)
     })
+}
+
+/// `fit` over the most of `points` points, the last step's first, that it
+/// can use. A `Numerical` error it returns with a point past the first is
+/// that point's, which is then left out with every older one, each time by
+/// one call of `dropped` with the point and the error, and the newer ones
+/// are fitted at their own count's weights. `None` where only the first is
+/// left: there is nothing to fit.
+///
+/// # Errors
+/// `fit`'s of the first point, and any other than `Numerical`.
+pub(crate) fn over_usable<T>(
+    mut points: usize,
+    mut fit: impl FnMut(usize) -> std::result::Result<T, (usize, Error)>,
+    mut dropped: impl FnMut(usize, &Error),
+) -> Result<Option<T>> {
+    while points > 1 {
+        match fit(points) {
+            Ok(fitted) => return Ok(Some(fitted)),
+            Err((at, e)) if (1..points).contains(&at) && e.kind == ErrorKind::Numerical => {
+                dropped(at, &e);
+                points = at;
+            }
+            Err((_, e)) => return Err(e),
+        }
+    }
+    Ok(None)
 }
 
 /// `sum` += `w` `x`, `x` one point's `roots` CI vectors side by side, each
@@ -210,6 +237,59 @@ mod tests {
         signed_permutation(&mut [0.9, 0.1, 0.8, 0.2], 2).unwrap_err();
     }
 
+    /// A point the fit cannot use goes with every older one and the newer
+    /// ones are fitted at their own count: two of F's active orbitals over
+    /// one of a file's, and a sum with a direction orthogonal to F's, which
+    /// is no one point's, so the oldest goes. An error of the first point,
+    /// or of another kind, is returned.
+    #[test]
+    fn a_poor_point_is_left_out_with_every_older_one() {
+        const NEAR: [f64; 4] = [0.99, 0.01, -0.02, 0.98];
+        const TWICE: [f64; 4] = [0.9, 0.1, 0.8, 0.2];
+        // 3 NEAR - 3 NEAR + this: its second cosine is 0.
+        const FLAT: [f64; 4] = [1.0, 0.0, 0.0, 1e-12];
+        // `files`' fit is over `count` points, each of `gone` left out.
+        let fits = |files: &[[f64; 4]], count: usize, gone: &[usize]| {
+            let mut left_out = Vec::new();
+            let fitted = over_usable(
+                files.len(),
+                |points| {
+                    let mut sum = [0.0; 4];
+                    for (j, w) in weights(points).enumerate() {
+                        signed_permutation(&mut files[j].clone(), 2).map_err(|e| (j, e))?;
+                        add(&mut sum, w, &files[j]);
+                    }
+                    if points >= TURNED_FROM {
+                        polar(&sum.map(|x| x / 15.0), 2).map_err(|e| (points - 1, e))?;
+                    }
+                    Ok(points)
+                },
+                |at, _| left_out.push(at),
+            );
+            assert_eq!(fitted.unwrap().unwrap_or(1), count, "{files:?}");
+            assert_eq!(left_out, gone, "{files:?}");
+        };
+        fits(&[NEAR; 4], 4, &[]);
+        fits(&[NEAR, NEAR, NEAR, TWICE], 3, &[3]);
+        fits(&[NEAR, NEAR, TWICE, NEAR], 2, &[2]);
+        fits(&[NEAR, TWICE, NEAR, NEAR], 1, &[1]);
+        fits(&[NEAR, NEAR, FLAT], 2, &[2]);
+        fits(&[NEAR, TWICE], 1, &[1]);
+        fits(&[NEAR], 1, &[]);
+
+        let failing = |at: usize, error: fn(&'static str) -> Error| {
+            over_usable(3, |_| Err::<(), _>((at, error("planted"))), |_, _| ())
+        };
+        assert_eq!(
+            failing(0, Error::numerical).unwrap_err().kind,
+            ErrorKind::Numerical
+        );
+        assert_eq!(
+            failing(1, Error::config).unwrap_err().kind,
+            ErrorKind::InvalidConfig
+        );
+    }
+
     /// A seeded rotation among the active orbitals is undone: from
     /// U = Rᵀ H, H symmetric with cosines down to 0.3, Q is R's, Qᵀ U is
     /// symmetric to rounding, and a U with a zero cosine is `Numerical`.
@@ -244,7 +324,7 @@ mod tests {
             }
             let flat = sandwich(&v, &|k| f64::from(u8::from(k > 0)), &v);
             let error = polar(&flat, n).unwrap_err();
-            assert_eq!(error.kind, fb_core::error_handling::ErrorKind::Numerical);
+            assert_eq!(error.kind, ErrorKind::Numerical);
         }
     }
 }

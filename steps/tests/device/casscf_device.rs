@@ -229,6 +229,7 @@ fn the_casscf_files_round_trip() {
     assert_eq!(ran.orbital_energies(), loaded.orbital_energies());
     assert_eq!(ran.macro_iterations(), loaded.macro_iterations());
     assert_eq!(ran.start_gradient_norm(), loaded.start_gradient_norm());
+    assert_eq!(ran.start_ci_iterations(), loaded.start_ci_iterations());
     an_extra_root_is_refused(text, "casscf", "casscf.json");
 }
 

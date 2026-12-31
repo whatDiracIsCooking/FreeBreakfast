@@ -15,8 +15,8 @@ use crate::steps::selection::Space;
 use crate::steps::{input, read_json};
 
 /// `casscf.json`: the space, the weighted energy, each root's energy and
-/// ⟨S²⟩, the weights, ‖g‖ at the end and at the start, and the loop's
-/// counts; a load reads all but
+/// ⟨S²⟩, the weights, ‖g‖ at the end and at the start, the first CI's
+/// iterations, and the loop's counts; a load reads all but
 /// the space, which it checks against `[casscf]`. `rasscf.json` is the
 /// same record with the spec beside the space ([`Limits`]), which a load
 /// checks against `[rasscf]`, a start its `ras` alone.
@@ -34,6 +34,8 @@ pub(crate) struct Record {
     gradient_norm: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start_gradient_norm: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    start_ci_iterations: Option<usize>,
     macro_iterations: usize,
     hessian_products: usize,
     jk_passes: usize,
@@ -53,6 +55,7 @@ pub(super) fn record(out: &CasscfOutput, _: &Shared) -> serde_json::Value {
         weights: out.weights.to_vec(),
         gradient_norm: out.gradient_norm,
         start_gradient_norm: out.start_gradient_norm,
+        start_ci_iterations: out.start_ci_iterations,
         macro_iterations: out.counts.0,
         hessian_products: out.counts.1,
         jk_passes: out.counts.2,
@@ -201,6 +204,7 @@ pub(super) fn set_record<S: Entry>(
     out.weights.copy_from_slice(&r.weights);
     (out.energy, out.gradient_norm) = (r.energy, r.gradient_norm);
     out.start_gradient_norm = r.start_gradient_norm;
+    out.start_ci_iterations = r.start_ci_iterations;
     out.counts = (r.macro_iterations, r.hessian_products, r.jk_passes);
     Ok(())
 }
@@ -258,6 +262,7 @@ mod tests {
             weights: Vec::from([1.0]),
             gradient_norm: 0.0,
             start_gradient_norm: None,
+            start_ci_iterations: None,
             macro_iterations: 2,
             hessian_products: 0,
             jk_passes: 0,

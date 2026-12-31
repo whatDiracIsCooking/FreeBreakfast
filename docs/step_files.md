@@ -479,9 +479,12 @@ load: the loop runs from it, and the step writes its own files.
   C = orth(Σ_j w_j C_j′) in this run's S, C₁ `input`'s orbitals, C₂ the
   run's before it, w_j = (−1)^(j+1) C(p, j) over p points: 2 C₁′ − C₂′,
   3 C₁′ − 3 C₂′ + C₃′ or 4 C₁′ − 6 C₂′ + 4 C₃′ − C₄′, the polynomial
-  through them one step on. The points are taken as one time step apart
-  in the order given, which nothing checks: other points are a worse
-  start, not another answer. The frame is F, C₁ carried as above. Each C_k is
+  through them one step on. The points are to be the last consecutive
+  steps, one time step apart, the newest first; nothing checks their order
+  or spacing. The loop converges from others too, to the same `conv_tol`
+  and `conv_tol_grad`, but in more iterations or, since the energy has
+  more than one minimum in the orbitals, to another solution, as from any
+  other start. The frame is F, C₁ carried as above. Each C_k is
   rotated into it by its MO overlap U_k = C_kᵀ S F: the core and the
   virtuals by the polar factor of their block of U_k, since a rotation
   within either is redundant, and the active orbitals by the permutation
@@ -498,11 +501,18 @@ load: the loop runs from it, and the step writes its own files.
   a start's turn and a higher order's extrapolation makes it grow, as the
   cube of the step count over four points. The turn left, the norm of
   that overlap's antisymmetric part, is read back, and over 1e-5 radians
-  the step stops, `Numerical`. The CI is then Σ_j w_j c_j too, every
+  the fit is not used (below). The CI is then Σ_j w_j c_j too, every
   root's c_j at the sign of its overlap with `input`'s, its file required
   of each run; where a run's active orbitals are not F's in order and
   sign its CI is over other determinants, and the guess is `input`'s
   alone, in one line of the log.
+- **A point the fit cannot use is left out with every older one**, and the
+  newer ones are fitted at their own count's weights, down to `input`
+  alone: a file on one of whose active orbitals two of F's have their
+  largest |U_k|, and, the oldest going, a sum whose active orbitals'
+  turn is not determined (a direction orthogonal to F's) or not undone.
+  One warning names its directory and why. The response's columns still
+  read it. Only `input` itself stops the step.
 - **A carried record holds the space**: where `input` holds a
   `casscf.json`, the step refuses, where it starts and before it reads
   the files, a config error naming `[casscf] start = "input"`, a record

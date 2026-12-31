@@ -122,6 +122,8 @@ pub struct CasscfOutput {
     /// ‖g‖ at the start, the first macro iteration's; `None` from a
     /// record that does not hold it.
     start_gradient_norm: Option<f64>,
+    /// The first macro iteration's CI's iterations; `None` as above.
+    start_ci_iterations: Option<usize>,
 }
 
 impl CasscfOutput {
@@ -170,6 +172,14 @@ impl CasscfOutput {
     #[must_use]
     pub fn start_gradient_norm(&self) -> Option<f64> {
         self.start_gradient_norm
+    }
+
+    /// The Davidson iterations of the first macro iteration's CI, which
+    /// starts from the guess: `None` from a loaded `casscf.json` written
+    /// without them.
+    #[must_use]
+    pub fn start_ci_iterations(&self) -> Option<usize> {
+        self.start_ci_iterations
     }
 
     /// The macro iterations run, rejected ones included.
