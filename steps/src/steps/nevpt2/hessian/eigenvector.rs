@@ -340,6 +340,10 @@ fn report(out: &Nevpt2EigenvectorResponseOutput) -> Vec<String> {
 impl Entry for Nevpt2EigenvectorResponseStep {
     type Options = crate::StepTable;
 
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[CasscfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<Nevpt2EigenvectorResponseOutput>> {
         let n = config.options::<CasscfStep>().nroots;
         let mut files = files::files(config, dims, n * n.saturating_sub(1) / 2);

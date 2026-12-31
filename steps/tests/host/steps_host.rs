@@ -2235,14 +2235,14 @@ fn helium_in_sto_3g_has_no_virtual_orbital_for_mp2_or_the_mo_store() {
     }
 }
 
-/// Each MP2 step that loads, its `load = true` beside an empty `input`,
+/// Each MP2 step that loads, beside an `input` of the SCF's files alone,
 /// refused at setup, `InvalidConfig` naming its table and the first of its
 /// files the directory lacks (`docs/step_files.md`, "Loading"): the four
 /// of the MP2 gradient's chain under `[mp2]` with `[gradient]`, and the
 /// three of the MP2 Hessian's under `[mp2]` with `[hessian]`.
 #[test]
-fn an_mp2_steps_load_from_an_empty_input_names_its_missing_file() {
-    let input = input_dir("mp2_load_empty", &[]);
+fn an_mp2_steps_load_from_an_scfs_input_names_its_missing_file() {
+    let input = common::water_scf_input("mp2_load_scf_alone");
     for (calculation, table, file) in [
         ("[mp2]\n[gradient]\n", "mp2_density", "mp2_gamma.npy"),
         (
@@ -2272,7 +2272,7 @@ fn an_mp2_steps_load_from_an_empty_input_names_its_missing_file() {
             &format!("h2o_{table}_load_empty.toml"),
             calculation,
             Some(&input),
-            &format!("[{table}]\nload = true\n"),
+            &format!("[scf]\nload = true\n[{table}]\nload = true\n"),
         );
         refused_naming(
             table,

@@ -11,9 +11,8 @@
 //! - **`DfGradient<Mp2>`** (`mp2/gradient/df.rs`,
 //!   `docs/mp2_gradient.md`, "Steps"): two transforms and Γ, then the
 //!   stores-form twin.
-//! - **`DfGradient<Ccsd>`** (`ccsd/gradient/df.rs`,
-//!   `docs/ccsd_gradient.md`, "Steps"): one
-//!   [`EriManager::gradient_stores`] call.
+//! - **`DfGradient<Ccsd>`** (`ccsd/gradient/df.rs`, `docs/ccsd_gradient.md`,
+//!   "Steps"): one [`EriManager::gradient_stores`] call.
 //!
 //! **The SCF's files** (the parent module's "Their files"), off by
 //! default: `three_center_gradient.npy`, `n_atom × 3`;
@@ -36,11 +35,13 @@ use fb_integrals::df_eri::{CrossSide, DEFAULT_MEM_PER_GPU, EriManager, GradientA
 use serde::Deserialize;
 use serde_json::json;
 
-use super::{Terms, check_record};
+use super::{Terms, check_record, report};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray, read_back};
+use crate::steps::cubic::Cubic;
 use crate::steps::densities::{Method, Scf};
 use crate::steps::eri::{EriStep, densities};
+use crate::steps::hessian::sum::Hessian;
 use crate::steps::mo_store::MoStoreStep;
 use crate::steps::scf::ScfStep;
 use crate::steps::{Entry, aux_basis, lock_eri_and_every_gpu, log_widths};
@@ -186,21 +187,6 @@ pub(crate) fn files_of(
         File::host(three_center, Vec::from([dims.n_atom, 3]), true, term),
         File::host(w, Vec::from([q, q]), false, weight),
     ]
-}
-
-/// Every method's report: the widest batch and whether the terms are
-/// apart.
-pub(crate) fn report(out: &DfGradientOutput, shared: &Shared) -> Vec<String> {
-    Vec::from([format!(
-        "df_gradient: aux batches of at most {} of {} rows, {}",
-        out.width,
-        shared.dims.eri.n_aux,
-        if out.exchange.is_some() {
-            "Coulomb and exchange apart"
-        } else {
-            "fused"
-        }
-    )])
 }
 
 /// `df_gradient.json`'s name.
@@ -378,6 +364,15 @@ impl Step<MainBus> for DfGradient<Scf> {
 impl Entry for DfGradient<Scf> {
     type Options = crate::StepTable;
     const METHOD: Option<&'static str> = Some(Scf::ENERGY);
+    /// The SCF where a later step reads the fitted pairs or this one writes them.
+    fn gauge(config: &Config) -> &'static [&'static str] {
+        let read = config.written::<Hessian<Scf>>() || config.written::<Cubic<Scf>>();
+        match read || config.writes(Self::NAME) {
+            true => &[ScfStep::NAME],
+            false => &[],
+        }
+    }
+
     fn files(_: &Config, dims: &Dims) -> Vec<File<DfGradientOutput>> {
         let (q, n_occ) = (dims.eri.n_aux, dims.n_beta);
         let pairs: HostArray<DfGradientOutput> = (|out| &out.store, |out| &mut out.store);
@@ -390,8 +385,12 @@ impl Entry for DfGradient<Scf> {
             },
         )]);
         files.extend(files_of(FILES, dims));
-        let pairs = File::host(PAIRS, Vec::from([q, n_occ, n_occ]), false, pairs);
-        files.push(pairs);
+        files.push(File::host(
+            PAIRS,
+            Vec::from([q, n_occ, n_occ]),
+            false,
+            pairs,
+        ));
         files
     }
 

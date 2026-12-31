@@ -295,6 +295,10 @@ impl Entry for EomStep {
     type Options = options::EomTable;
     const KIND: StepKind = StepKind::Energy;
 
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<EomOutput>> {
         let f = config.options::<CcsdStep>().frozen(dims);
         let roots = config.options::<Self>().roots.unwrap_or(1);

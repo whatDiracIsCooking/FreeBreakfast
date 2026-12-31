@@ -259,6 +259,10 @@ impl Entry for CcsdLambdaStep {
     type Options = CcsdLambdaTable;
     const KIND: StepKind = StepKind::Intermediate;
 
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<CcsdLambdaOutput>> {
         let f = config.options::<CcsdStep>().frozen(dims);
         let (o, v) = (

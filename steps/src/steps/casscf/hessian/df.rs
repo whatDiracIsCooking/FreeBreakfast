@@ -318,6 +318,10 @@ impl Entry for DfHessian<Casscf> {
         Vec::from_iter(wanted.then_some(CasscfResponseStep::NAME))
     }
 
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[CasscfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<DfHessianOutput>> {
         hessian_files(config, dims)
     }

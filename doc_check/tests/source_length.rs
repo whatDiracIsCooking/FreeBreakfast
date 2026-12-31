@@ -69,7 +69,6 @@ mrpt/gpu/tests/device/nevpt2_tangent_device.rs 1582
 mrpt/gpu/tests/device/nevpt2_zc_device.rs 1702
 scf/gpu/tests/cphf_device.rs 2616
 steps/src/steps/casscf/rasscf.rs 402
-steps/src/steps/gradient/df.rs 401
 steps/src/steps/hessian/mod.rs 401
 steps/src/steps/nevpt2.rs 401
 steps/src/steps/nevpt2/hessian/files.rs 402

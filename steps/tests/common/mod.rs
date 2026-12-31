@@ -687,6 +687,23 @@ pub(crate) fn hexs_input_with(name: &str, edit: impl FnOnce(&mut serde_json::Val
     dir
 }
 
+/// A fresh `input` ([`fresh_output`]) holding water's SCF in cc-pVDZ, 24
+/// orbitals, its arrays zeros and its record empty, for a dry budget,
+/// which reads the arrays' headers alone.
+pub(crate) fn water_scf_input(name: &str) -> PathBuf {
+    let input = fresh_output(name);
+    std::fs::create_dir_all(&input).unwrap();
+    std::fs::write(input.join("scf.json"), "{}").unwrap();
+    for (file, shape) in [
+        ("orbitals.npy", &[24, 24][..]),
+        ("orbital_energies.npy", &[24]),
+    ] {
+        let zeros = vec![0.0; shape.iter().product()];
+        fb_io::npy::write_npy(&input.join(file), shape, &zeros).unwrap();
+    }
+    input
+}
+
 /// The round trip of step `S` through its `files` (`docs/step_files.md`,
 /// "The round-trip tests"), the helper every step's round-trip test calls.
 /// `text` is a config over `tests/data`'s geometries whose last table is
@@ -700,8 +717,8 @@ pub(crate) fn hexs_input_with(name: &str, edit: impl FnOnce(&mut serde_json::Val
 ///    loaded `S` and no other step, in [`Run::loaded`] and in
 ///    `timing.json`'s `loaded`, where the first run says none did; and it
 ///    writes like a step that ran, each of `files` the first run's bytes.
-///    A NEVPT2 or CASPT2 response's load takes the CASSCF's beside it, in
-///    whose phases and orbitals it is: the run says it loaded the two.
+///    The steps the load needs beside it ([`Config::gauge`]) load too, from
+///    the same directory: the run says it loaded those and `S`.
 /// 3. **The refusals**, each `InvalidConfig` naming `[<S>]` at setup,
 ///    under a dry budget: the load with no `input`, each file missing from
 ///    `input`, and each `.npy` of the wrong shape (one more row).
@@ -755,15 +772,16 @@ pub(crate) fn round_trip_reporting<S: Step<MainBus>>(
         config.output = None;
         config
     };
-    let beside = match step {
-        "nevpt2_response" | "caspt2_response" => Some(CasscfStep::NAME),
-        _ => None,
-    };
+    let beside = parse("load = true\nwrite = true\n").gauge(step);
     let loading = |input: Option<&PathBuf>| {
         let mut config = parse("load = true\nwrite = true\n");
         config.input = input.cloned();
-        if beside.is_some() {
-            config.options_mut::<CasscfStep>().load = true;
+        for upstream in beside {
+            match *upstream {
+                ScfStep::NAME => config.options_mut::<ScfStep>().load = true,
+                CasscfStep::NAME => config.options_mut::<CasscfStep>().load = true,
+                other => panic!("{step}'s load needs {other}'s, which no round trip sets"),
+            }
         }
         config
     };
@@ -790,7 +808,7 @@ pub(crate) fn round_trip_reporting<S: Step<MainBus>>(
         assert!(steps.iter().any(|s| s["name"] == step), "{step} is timed");
         for s in steps {
             let at = s["name"].as_str().unwrap();
-            let want = which.is_some_and(|w| w == at || beside == Some(at));
+            let want = which.is_some_and(|w| w == at || beside.contains(&at));
             assert_eq!(s["loaded"], want, "{}: {at}'s loaded", dir.display());
             assert_eq!(run.loaded(at), want, "{}: Run::loaded({at})", dir.display());
         }
@@ -821,13 +839,13 @@ pub(crate) fn round_trip_reporting<S: Step<MainBus>>(
             "{message}"
         );
     };
-    let table = beside.map_or(header.clone(), |b| format!("[{b}]"));
+    let table = (beside.first()).map_or(header.clone(), |b| format!("[{b}]"));
     named(&refused(loading(None), "a load with no input"), &table);
     let upstream: Vec<PathBuf> = (std::fs::read_dir(&ran_dir).unwrap())
         .map(|e| e.unwrap().path())
         .filter(|p| {
             let file = p.file_name().unwrap().to_string_lossy().into_owned();
-            beside.is_some_and(|b| file.starts_with(b))
+            !beside.is_empty() && p.is_file() && !files.contains(&&*file)
         })
         .collect();
     for file in files {

@@ -91,6 +91,17 @@ pub trait Entry: Step<MainBus> {
     /// one.
     const TABLE: &'static str = Self::NAME;
 
+    /// The steps this step's files take their signs from, its gauge
+    /// (`docs/step_files.md`, "Loading"): an orbital's, a CI vector's or a
+    /// root's sign, or a degenerate set's rotation, which that step solved
+    /// again need not repeat. A load of this step is refused beside one of
+    /// them that does not load ([`check_gauge`](crate::files::check_gauge)).
+    /// By `config` where only some plans read the arrays beside those
+    /// steps' own; none by default, for files in no such gauge.
+    fn gauge(_config: &Config) -> &'static [&'static str] {
+        &[]
+    }
+
     /// The step's files under `config` (`docs/step_files.md`, "Files";
     /// `docs/step.md`, "The file list"), each its name, its shape
     /// and the part of the `Output` it holds ([`File`]): what it writes
@@ -289,6 +300,8 @@ pub(crate) struct Row {
     pub(crate) write: fn(&Config) -> Option<bool>,
     /// Its table's [`Table::check`] in a config.
     pub(crate) check: fn(&Config, &Dims) -> Result<()>,
+    /// Its [`Entry::gauge`].
+    pub(crate) gauge: fn(&Config) -> &'static [&'static str],
     /// Its [`Entry::KIND`].
     pub(crate) kind: StepKind,
     /// Its [`Entry::METHOD`].
@@ -340,6 +353,7 @@ macro_rules! row {
             load: |c| c.tables.get::<$step>().load(),
             write: |c| c.tables.get::<$step>().write(),
             check: |c, d| c.tables.get::<$step>().check(c, d),
+            gauge: <$step as Entry>::gauge,
             kind: <$step as Entry>::KIND,
             method: <$step as Entry>::METHOD,
             reads: <<$step as Step<MainBus>>::Reads as ReadSet<MainBus>>::names,

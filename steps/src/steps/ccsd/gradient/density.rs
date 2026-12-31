@@ -304,6 +304,10 @@ impl Entry for CcsdDensityStep {
     type Options = crate::StepTable;
     const KIND: StepKind = StepKind::Intermediate;
 
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<CcsdDensityOutput>> {
         let f = config.options::<CcsdStep>().frozen(dims);
         let (n_occ, n, q) = (dims.n_beta, dims.n_ao, dims.eri.n_aux);

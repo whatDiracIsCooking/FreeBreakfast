@@ -316,6 +316,10 @@ impl Entry for EomLeftStep {
     type Options = StepTable;
     const KIND: StepKind = StepKind::Intermediate;
 
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME, EomStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<EomLeftOutput>> {
         let f = config.options::<CcsdStep>().frozen(dims);
         let roots = config.options::<EomStep>().roots.unwrap_or(1);

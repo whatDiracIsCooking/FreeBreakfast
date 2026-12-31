@@ -414,6 +414,14 @@ impl Config {
         registry::named(step).is_some_and(|row| (row.load)(self))
     }
 
+    /// The steps that must load beside a load of the step named `step`
+    /// (its `NAME`), whose files are in the signs of their solve
+    /// (`docs/step_files.md`, "Loading"); empty where there is none.
+    #[must_use]
+    pub fn gauge(&self, step: &str) -> &'static [&'static str] {
+        registry::named(step).map_or(&[], |row| (row.gauge)(self))
+    }
+
     /// Whether the document wrote step `S`'s table, which the registry
     /// parses; its options are their defaults where it did not.
     pub fn written<S: Entry>(&self) -> bool {

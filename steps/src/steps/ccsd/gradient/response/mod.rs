@@ -295,6 +295,10 @@ impl Entry for CcsdResponseStep {
     type Options = CcsdResponseTable;
     const KIND: StepKind = StepKind::Intermediate;
 
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME]
+    }
+
     fn files(_: &Config, dims: &Dims) -> Vec<File<CcsdResponseOutput>> {
         record::files(dims)
     }

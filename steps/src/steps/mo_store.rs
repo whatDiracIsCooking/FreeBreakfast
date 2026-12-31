@@ -327,6 +327,10 @@ impl Step<MainBus> for MoStoreStep {
 /// The blocks' files (the module doc's "Its files").
 impl Entry for MoStoreStep {
     type Options = crate::StepTable;
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME]
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<MoStoreOutput>> {
         if !wanted(config) {
             return Vec::new();

@@ -326,6 +326,10 @@ impl Step<MainBus> for CcsdHessianAmplitudesStep {
 impl Entry for CcsdHessianAmplitudesStep {
     type Options = CcsdHessianAmplitudesTable;
 
+    fn gauge(_: &Config) -> &'static [&'static str] {
+        &[ScfStep::NAME]
+    }
+
     fn files(_: &Config, dims: &Dims) -> Vec<File<CcsdHessianAmplitudesOutput>> {
         let (x, n) = (3 * dims.n_atom, dims.n_ao);
         let square = || Vec::from([x, x]);

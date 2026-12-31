@@ -56,6 +56,7 @@
 //! `tolerance` and `max_iterations` only bound the solve; the cubic's
 //! request adds its two files beside the rest.
 
+use fb_core_gpu::flow::Step;
 use fb_scf::hessian_response::columns;
 use serde_json::json;
 
@@ -63,8 +64,25 @@ use super::record::{MOMENTS, RECORD, Record};
 use super::{DIPOLE, HessianResponseOutput, HessianResponseStep, kept};
 use crate::bus::{Config, Dims, Shared};
 use crate::files::{File, HostArray, read_back};
+use crate::steps::ccsd::CcsdStep;
+use crate::steps::cubic::Cubic;
+use crate::steps::densities::Scf;
 #[cfg(doc)]
 use crate::steps::hessian::ResponseRequest;
+use crate::steps::mp2::Mp2Step;
+use crate::steps::scf::ScfStep;
+
+/// The SCF where the MP2's or the CCSD's Hessian or the cubic reads U
+/// beside C, or the step writes; the SCF's Hessian reads products alone.
+pub(super) fn gauge(config: &Config) -> &'static [&'static str] {
+    let read = config.written::<Mp2Step>()
+        || config.written::<CcsdStep>()
+        || config.written::<Cubic<Scf>>();
+    match read || config.writes(HessianResponseStep::NAME) {
+        true => &[ScfStep::NAME],
+        false => &[],
+    }
+}
 
 /// `hessian_response.json` and the arrays' files, each in C order as the
 /// `Output` holds it (the module doc's "Its files"): the seven of every
@@ -165,7 +183,7 @@ fn named_shapes(config: &Config, dims: &Dims) -> [(&'static str, Vec<usize>); 15
     let (n, o, x) = (dims.n_ao, dims.n_beta, 3 * dims.n_atom);
     let (v, nf) = (
         n.saturating_sub(o),
-        config.options::<crate::Mp2Step>().frozen(dims),
+        config.options::<Mp2Step>().frozen(dims),
     );
     [
         ("orbital_response.npy", Vec::from([x, o, v])),

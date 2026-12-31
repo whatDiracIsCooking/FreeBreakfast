@@ -370,6 +370,10 @@ pub(crate) fn side<'s>(streams: &'s StepStreams, step: &str) -> Result<&'s ForkS
 impl Entry for HessianResponseStep {
     type Options = options::HessianResponseTable;
     const TABLE: &'static str = "scf.response";
+    fn gauge(config: &Config) -> &'static [&'static str] {
+        entry::gauge(config)
+    }
+
     fn files(config: &Config, dims: &Dims) -> Vec<File<HessianResponseOutput>> {
         entry::files(config, dims)
     }
