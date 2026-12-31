@@ -29,10 +29,10 @@
 //! **Check (a) at equal weights**, along the same triples: `zeta_hessian`
 //! contracted along the triple against the harness's multiplier term at
 //! λ^C zero but its pairs' rows ζ^C (`qd_equal_responses_zetax_<sc|pc>`):
-//! `qd::multiplier::second`'s D_ab g, each pair's row ⟨c_s|H|c_r⟩, by
-//! `Second::term` summed over the triple's three pairings, live, at ζ^C
+//! `qd::second`'s committed D_ab g, each pair's row ⟨c_s|H|c_r⟩, by
+//! `Second::term` summed over the triple's three pairings, at ζ^C
 //! with `cas_parts::zeta_shifts`' shift, as the part takes it. Its path
-//! is the point's with κ_oo taken out of the tangents: the side's ζ is
+//! is `Path::Turnless`, κ_oo out of the tangents: the side's ζ is
 //! unturned, so its share is D_AB (ζ^C·T) along (κ_nr, c) alone, and the
 //! κ_oo products of T are `koo_rows`' through G. The bar: twice the
 //! term's Richardson bar, plus ζ^C's bars through |R_ab g|. A triple
@@ -70,20 +70,20 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::collections::HashMap;
 use std::time::Instant;
 
 use common::nevpt2_cubic::assembly::split;
-use common::nevpt2_cubic::multiplier::{Along, Second, Term, pairs};
+use common::nevpt2_cubic::multiplier::{Along, Term};
+use common::nevpt2_cubic::qd::b_shares;
 use common::nevpt2_cubic::qd::body_casscf::{
-    Bare, H, chart_inputs, combined, probe_at, seen_in, shifted, third_seen, x_rho, zeta_along,
+    Bare, chart_inputs, combined, probe_at, seen_in, shifted, third_seen, x_rho, zeta_along,
     zeta_shifts,
 };
 use common::nevpt2_cubic::qd::body_probe::{along, tag};
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point};
 use common::nevpt2_cubic::qd::rows_bar::rows_bar;
+use common::nevpt2_cubic::qd::second::{self as qd_second, Path};
 use common::nevpt2_cubic::qd::straight::directions;
-use common::nevpt2_cubic::qd::{b_shares, multiplier as qd_multiplier};
 use common::nevpt2_cubic::straight::TRIPLES;
 use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{Manifest, read_in};
@@ -261,6 +261,9 @@ fn the_qd_casscf_side_is_the_whole_paths_at_equal_weights_sc_and_pc() {
         "every pair is an equal one"
     );
     println!("the QD point: {:.1} s", start.elapsed().as_secs_f64());
+    // D_ab g along (κ_nr, c) alone, the path `multiplier_z` takes, ahead of
+    // the probe, so that a stale set fails first.
+    let seconds = qd_second::read(&mut p, Path::Turnless);
     let got = probe_at(&p, "qd_equal", &[Bare::Lagrangian, Bare::Still]);
     println!("the probe: {:.1} s", start.elapsed().as_secs_f64());
     let dim = p.roots.len() / p.weights.len();
@@ -281,16 +284,9 @@ fn the_qd_casscf_side_is_the_whole_paths_at_equal_weights_sc_and_pc() {
     let orbital_pairs = Pairs::new(m, p.water.n_core, p.water.n_act).expect("the pairs");
     let count = orbital_pairs.count();
     let kappa = split(&p.tangents.kappa, &orbital_pairs, m);
-    // Before κ_oo leaves the tangents: the rows' bars read both halves.
     let bars =
         [0, 1].map(|k| [1..4, 2..4].map(|parts| rows_bar("qd_equal_b_shares", &p, k, parts)));
-    // D_ab g along (κ_nr, c) alone, the path `multiplier_z` takes.
-    p.tangents.kappa = kappa.0.clone();
-    let seconds: HashMap<(usize, usize), Second> = (pairs().into_iter())
-        .map(|(i, j)| ((i, j), qd_multiplier::second(&p, (&dirs[i], &dirs[j]), H)))
-        .collect();
     let second = |i: usize, j: usize| &seconds[&(i.min(j), i.max(j))];
-    println!("D_ab g: {:.1} s", start.elapsed().as_secs_f64());
     let mut past = Vec::new();
     for (k, contraction) in CONTRACTIONS.into_iter().enumerate() {
         let t = tag(contraction);

@@ -60,10 +60,6 @@ use super::body_probe::tag;
 use super::point::Point;
 use super::share;
 
-/// The harness's step at equal weights, bohr: `qd_equal_multiplier`'s,
-/// 2⁻⁹.
-pub(crate) const H: f64 = 1.0 / 512.0;
-
 /// One contraction's W and multipliers: W^P (`n_roots²`), the
 /// Lagrangian's (Z, {z_r}, Θ) packed and its ζ, (Z, {z_r}, Θ)^C, ζ^C
 /// and the CI chart's shift of it, b^A's shares and X_N.
