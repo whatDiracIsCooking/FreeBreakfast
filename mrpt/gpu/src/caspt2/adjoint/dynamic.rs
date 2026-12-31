@@ -234,11 +234,17 @@ where
         (*self.ends.host, *self.ends.host_info) = (Some(host), Some(host_info));
         Ok(())
     }
+}
 
+impl<H, I, S, N> Stages<'_, H, I, S, N>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    S: DeviceSliceMut<f64>,
+{
     /// Rᵀ h R into `h` and Rᵀ B_L R into `b`, of `at`'s `(h, B)` and `r`,
     /// column-major.
     #[track_caller]
-    fn turn(
+    pub(super) fn turn(
         &mut self,
         at: &Point<'_>,
         r: &impl DeviceSlice<f64>,

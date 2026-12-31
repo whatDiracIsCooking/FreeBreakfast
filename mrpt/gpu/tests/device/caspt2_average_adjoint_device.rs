@@ -1,18 +1,24 @@
-//! `fb_mrpt::caspt2::adjoint::xms_adjoint` on GPU 0 (tier 4;
-//! `docs/caspt2_gradient.md`, "The multistate functional", "XMS"), over the
-//! multistate goldens' `(h, B)`, the core and the virtuals turned off the
-//! canonical point, and seeded orthonormal roots of their roots' spin.
+//! `fb_mrpt::caspt2::adjoint`'s `xms_adjoint` and `xdw_adjoint` on GPU 0
+//! (tier 4; `docs/caspt2_gradient.md`, "The multistate functional", "XMS",
+//! "XDW and RMS"), over the multistate goldens' `(h, B)`, the core and the
+//! virtuals turned off the canonical point, and seeded orthonormal roots of
+//! their roots' spin.
 //!
 //! - **The bars are E\[W\]'s derivative.** Along a seeded direction of unit
 //!   norm in h, in B, in the roots and in the weights, ⟨bars, direction⟩
 //!   with Φ's own at z = f̄ added (`nevpt2::zc::adjoint`) is the five-point
-//!   difference of `xms_energy` within 1e-7 of the largest term
+//!   difference of the forward within 1e-7 of the largest term
 //!   (`docs/caspt2_gradient.md`, "The bars"), at a seeded symmetric W of
 //!   trace 1 and at one of trace 0. The reference block's derivative at V
 //!   held is the caller's, so the difference is that of
 //!   `E[W] − Σ_IJ V_IJ R_IJ`, R each point's own. Unshifted, at a real
 //!   shift over three roots, and at an imaginary one with the O 1s frozen;
-//!   the gate runs the last two along the four directions at once.
+//!   the gate runs the last two at the first W, along the four directions
+//!   at once.
+//! - **XDW at ζ = 50 and RMS too**, each state's Φ_I at z = f̄_I added in
+//!   its frame, the frames those canonical at the base, held.
+//! - **At ζ = 0 and equal weights, in the orbitals as they are, XDW's are
+//!   XMS's**, 1e-10 relative.
 //! - **They are linear in W**, 1e-10 relative.
 //! - **One root through it is `energy_adjoint`'s**, 1e-12 relative.
 //!
@@ -32,8 +38,9 @@ use fb_core::testing::{Seeded, fast_tests, max_abs_diff, relative_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout as Scratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
 use fb_mrpt::caspt2::adjoint::{
-    AverageBars, AverageForward, AverageReversed, AverageWork, Ends, EnergyBars, Forward,
-    Functional, Point, Seed, XmsEnergy, energy, energy_adjoint, xms_adjoint, xms_energy,
+    AverageBars, AverageForward, AverageReversed, AverageWork, Dynamic, DynamicForward, Ends,
+    EnergyBars, Forward, Frames, Functional, Point, Seed, XmsEnergy, energy, energy_adjoint,
+    xdw_adjoint, xdw_energy, xms_adjoint, xms_energy,
 };
 use fb_mrpt::caspt2::{Options, Shift};
 use fb_mrpt::nevpt2::adjoint::{Functional as Orbitals, TILE_BYTES};
@@ -66,8 +73,18 @@ fn options() -> Options {
     }
 }
 
+/// Whose E\[W\].
+#[derive(Clone)]
+enum Form {
+    Xms,
+    /// XDW's at ζ, RMS's at infinity, over these frames, one a state
+    /// column-major, or each state's canonical one with none.
+    Dynamic(f64, Option<Vec<f64>>),
+}
+
 /// Where E\[W\] is evaluated.
 struct At {
+    form: Form,
     raw: Raw,
     weights: Vec<f64>,
 }
@@ -84,12 +101,13 @@ impl At {
 
     /// Golden `name`'s `(h, B)` in turned core and virtual orbitals, with
     /// seeded roots of its roots' spin and unequal weights.
-    fn seeded(name: &str) -> Self {
+    fn seeded(name: &str, form: Form) -> Self {
         let raw = Raw::multistate(MULTISTATE, name);
         let mut raw = raw.turned(&core_and_virtual_turn(&raw.space, SEED));
         let n = raw.energies.len();
         let mut seeded = Seeded::splitmix64(SEED);
         let mut at = Self {
+            form,
             weights: vec![0.0; n],
             raw: raw.root(0),
         };
@@ -124,6 +142,7 @@ impl At {
     /// `which`.
     fn moved(&self, d: &[Vec<f64>; 4], which: &[usize], t: f64) -> Self {
         let mut to = Self {
+            form: self.form.clone(),
             raw: Raw {
                 h: self.raw.h.clone(),
                 b: self.raw.b.clone(),
@@ -217,29 +236,58 @@ fn conjugated(u: &[f64], x: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-/// `xms_energy` at `at`, with its arrays on the card, handed to `then`.
+/// E\[W\] at `at`, with ω, none XMS's, and the arrays on the card, handed
+/// to `then`.
 fn forward<T>(
     gpu: &GpuResources,
     at: &At,
     shift: Shift,
-    then: impl FnOnce(&Budget<'_>, &Functional, &Point<'_>, (&XmsEnergy, &mut DeviceBuf<f64>)) -> T,
+    then: impl FnOnce(&Budget<'_>, &Functional, &Point<'_>, (&Forwarded, &mut DeviceBuf<f64>)) -> T,
 ) -> T {
     let ledger = ledger();
     let budget = &ledger.budget("t");
     at_raw(budget, gpu, &at.raw, shift, |f, point| {
         let n = at.roots();
         let n_det = point.vectors.len() / n;
-        let (len, pinned) = (f.xms_scratch(n, n_det, n_det, |k| gpu.syevd_lwork(k))).unwrap();
-        let mut arrays = budget.device::<f64>(0, f.xms_arrays_len(n, n_det));
+        // XDW's cover XMS's.
+        let (len, pinned) = (f.xdw_scratch(n, n_det, n_det, |k| gpu.syevd_lwork(k))).unwrap();
+        let mut arrays = budget.device::<f64>(0, f.xdw_arrays_len(n, n_det));
         let ends = Ends {
             host: &mut Some(budget.pinned::<f64>(0, pinned)),
-            host_info: &mut Some(budget.pinned::<i32>(0, 1)),
+            host_info: &mut Some(budget.pinned::<i32>(0, 2)),
             scratch: &mut budget.device::<f64>(0, len),
-            info: &mut budget.device::<i32>(0, 1),
+            info: &mut budget.device::<i32>(0, 2),
         };
-        let energy = xms_energy(gpu, f, point, &at.weights, &options(), &mut arrays, ends).unwrap();
-        then(budget, f, point, (&energy, &mut arrays))
+        let (w, options) = (&at.weights, options());
+        let (omega, energy) = match &at.form {
+            Form::Xms => {
+                let got = xms_energy(gpu, f, point, w, &options, &mut arrays, ends);
+                (Vec::new(), got.unwrap())
+            }
+            Form::Dynamic(zeta, frames) => {
+                let given = (frames.as_ref()).map(|r| device(budget, gpu.stream(), r));
+                let form = Dynamic {
+                    weights: w,
+                    zeta: *zeta,
+                    frames: (given.as_ref())
+                        .map_or(Frames::Canonical, |r| Frames::Fixed(part(r, 0, r.len()))),
+                };
+                xdw_energy(gpu, f, point, form, &options, &mut arrays, ends).unwrap()
+            }
+        };
+        then(
+            budget,
+            f,
+            point,
+            (&Forwarded { omega, energy }, &mut arrays),
+        )
     })
+}
+
+/// What the forward returned.
+struct Forwarded {
+    omega: Vec<f64>,
+    energy: XmsEnergy,
 }
 
 /// E\[W\]'s bars on h, B and the roots, its f̄ and what the reverse
@@ -258,7 +306,8 @@ struct Held<'a, 'b> {
     at: &'a Point<'a>,
     weights: &'a [f64],
     sigma: Sigma<'b>,
-    /// `xms_adjoint`'s device and pinned doubles.
+    form: &'a Form,
+    /// The reverse's device and pinned doubles.
     adjoint: (usize, usize),
     /// Φ's shape, and its adjoint's device, pinned and host doubles.
     phi: (Orbitals, (usize, usize, usize)),
@@ -273,8 +322,8 @@ impl Held<'_, '_> {
         read(self.budget, self.gpu.stream(), x)
     }
 
-    /// `xms_adjoint`'s at `w` alone.
-    fn bars(&mut self, energy: &XmsEnergy, arrays: &mut DeviceBuf<f64>, w: &[f64]) -> Got {
+    /// The reverse's at `w`, with XDW's and RMS's Φ_I at z = f̄_I.
+    fn bars(&mut self, got: &Forwarded, arrays: &mut DeviceBuf<f64>, w: &[f64]) -> Got {
         let at = self.at;
         let (mm, all, ci) = (at.h.len(), at.b.len(), at.vectors.len());
         let [mut h, mut lambda, mut fock, mut vectors] = [mm, all, mm, ci].map(|k| self.zeros(k));
@@ -291,8 +340,45 @@ impl Held<'_, '_> {
             host: &mut Some(self.budget.pinned::<f64>(0, pinned)),
             scratch: &mut self.budget.device::<f64>(0, len),
         };
-        let state = AverageForward { at, energy };
-        let of = xms_adjoint(self.gpu, self.f, &state, w, &options(), &mut onto, work).unwrap();
+        let (gpu, functional, energy) = (self.gpu, self.f, &got.energy);
+        let of = match self.form {
+            Form::Xms => {
+                let state = AverageForward { at, energy };
+                xms_adjoint(gpu, functional, &state, w, &options(), &mut onto, work)
+            }
+            Form::Dynamic(zeta, _) => {
+                let state = DynamicForward {
+                    functional,
+                    at,
+                    zeta: *zeta,
+                    omega: &got.omega,
+                    energy,
+                };
+                let (budget, (orbitals, (.., work_len))) = (self.budget, self.phi);
+                xdw_adjoint(gpu, &state, w, &options(), &mut onto, work, |mut of| {
+                    let len = functional.space.counts.act.pow(2);
+                    let mut w_act = device(budget, gpu.stream(), &vec![0.0; len]);
+                    zc::adjoint(
+                        gpu,
+                        &orbitals,
+                        (of.at.h, of.at.b),
+                        (of.sigma, (of.at.alpha, of.at.beta)),
+                        (of.weights, of.at.vectors),
+                        part(&of.bars.fock, 0, of.bars.fock.len()),
+                        (
+                            &mut of.bars.h,
+                            &mut of.bars.lambda,
+                            &mut of.bars.vectors,
+                            &mut w_act,
+                        ),
+                        (of.host, &mut vec![0.0; work_len]),
+                        &mut of.scratch,
+                    )?;
+                    Ok(read(budget, gpu.stream(), &w_act))
+                })
+            }
+        }
+        .unwrap();
         Got {
             bars: [&h, &lambda, &vectors].map(|x| self.read(x)),
             fock: self.read(&fock),
@@ -336,7 +422,7 @@ fn over<T>(
     gpu: &GpuResources,
     at: &At,
     shift: Shift,
-    call: impl FnOnce(&mut Held<'_, '_>, &XmsEnergy, &mut DeviceBuf<f64>) -> T,
+    call: impl FnOnce(&mut Held<'_, '_>, &Forwarded, &mut DeviceBuf<f64>) -> T,
 ) -> T {
     let sets = at.sets();
     let mut tables = Scratch::new();
@@ -344,7 +430,6 @@ fn over<T>(
     let (space, n) = (at.raw.space, at.roots());
     let n_det = at.raw.ci.len() / n;
     let f = Functional { space, shift };
-    let adjoint = f.xms_adjoint_scratch(n, n_det, n_det, &spans).unwrap();
     let orbitals = Orbitals {
         counts: space.counts,
         frozen: space.frozen,
@@ -352,24 +437,31 @@ fn over<T>(
         tile_bytes: TILE_BYTES,
     };
     let phi = (orbitals, zc::adjoint_scratch(&orbitals, n, &spans));
+    let own = [phi.1.0, phi.1.1];
+    let adjoint = match at.form {
+        Form::Xms => f.xms_adjoint_scratch(n, n_det, n_det, &spans),
+        Form::Dynamic(..) => f.xdw_adjoint_scratch(n, n_det, n_det, &spans, own),
+    }
+    .unwrap();
     let held = ledger();
     held.budget("tables")
         .scratch(0, Kind::Device, tables.bytes());
     held.finish(&["tables"], &[vec![]]).unwrap();
     let lease = held.lease("tables");
     let sigma = spans.carve(&lease, 0);
-    forward(gpu, at, shift, |budget, f, point, (energy, arrays)| {
+    forward(gpu, at, shift, |budget, f, point, (got, arrays)| {
         let mut held = Held {
             budget,
             gpu,
             f,
             at: point,
             weights: &at.weights,
+            form: &at.form,
             sigma,
             adjoint,
             phi,
         };
-        call(&mut held, energy, arrays)
+        call(&mut held, got, arrays)
     })
 }
 
@@ -379,14 +471,14 @@ fn over<T>(
 /// It is `Σ W C + Σ (U W Uᵀ − V) R`, and R's mean, taken off, is no part of
 /// it, U W Uᵀ − V being of trace 0: so no digit goes to the reference's own
 /// energy.
-fn values(
+fn values<const N: usize>(
     gpu: &GpuResources,
     at: &At,
     shift: Shift,
     u: &[f64],
-    of: [(&[f64], &[f64]); 2],
-) -> [f64; 2] {
-    forward(gpu, at, shift, |_, _, _, (energy, _)| {
+    of: [(&[f64], &[f64]); N],
+) -> [f64; N] {
+    forward(gpu, at, shift, |_, _, _, (Forwarded { energy, .. }, _)| {
         let n = at.roots();
         let sign = |i: usize| -> f64 {
             let along: f64 = (0..n)
@@ -414,37 +506,60 @@ fn values(
 }
 
 /// The bars at golden `name`'s seeded point and the shift `key` against
-/// the difference, at a W of trace 1 and one of trace 0, along the
+/// the difference, at a seeded W of each of `traces`, along the
 /// sums `along` of the directions in h, B, the roots and the weights.
-fn are_the_derivative(name: &str, key: &str, along: &[&[usize]]) {
+fn are_the_derivative<const N: usize>(
+    form: Form,
+    name: &str,
+    key: &str,
+    traces: [f64; N],
+    along: &[&[usize]],
+) {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     fb_ci::check_library().unwrap();
-    let at = At::seeded(name);
+    let mut at = At::seeded(name, form);
     let (n, frozen, m) = (at.roots(), at.raw.space.frozen, at.raw.space.n_mo());
     let record = &manifest_of(MULTISTATE)["cases"][name];
     let (_, shift, _) = (runs(record).into_iter())
         .find(|(k, ..)| *k == key)
         .unwrap();
     let mut seeded = Seeded::splitmix64(SEED + 2);
-    let ws = [1.0, 0.0].map(|trace| weighting(&mut seeded, n, trace));
+    let ws = traces.map(|trace| weighting(&mut seeded, n, trace));
     let d = at.directions();
     let (sets, a) = (at.sets(), at.raw.space.counts.act);
 
-    let (u, got) = over(&gpu, &at, shift, |held, energy, arrays| {
+    let (u, frames, got) = over(&gpu, &at, shift, |held, forwarded, arrays| {
+        let Forwarded { omega, energy } = forwarded;
         println!(
-            "{name} {key}: phi {:?}, U {:?}",
+            "{name} {key}: phi {:?}, U {:?}, omega {omega:?}",
             energy.model, energy.rotation
         );
+        // The states' frames, which the displaced points hold.
+        let frames = part(
+            arrays,
+            held.f.xms_arrays_len(n, at.raw.ci.len() / n),
+            n * m * m,
+        );
+        let frames = held.read(&frames);
         let got = ws.each_ref().map(|w| {
-            let mut got = held.bars(energy, arrays, w);
+            let mut got = held.bars(forwarded, arrays, w);
             for (pq, x) in got.fock.iter().enumerate() {
                 let (p, q) = (pq / m, pq % m);
                 assert!(p.min(q) >= frozen || *x == 0.0, "{name}: f̄'s frozen rows");
                 assert_eq!(*x, got.fock[q * m + p], "{name}: f̄ is symmetric");
             }
+            // H̄ is in V where ω moves, and has no trace.
             let mix = max_abs_diff(&got.of.mix, &conjugated(&energy.rotation, w));
-            assert!(mix <= 1e-14, "{name}: V is U W Uᵀ, off by {mix:e}");
+            let moves = matches!(at.form, Form::Dynamic(zeta, _) if zeta.is_finite());
+            println!("{name} {key}: V is off U W Uᵀ by {mix:.1e}");
+            assert!(moves || mix <= 1e-14, "{name}: V is U W Uᵀ, off by {mix:e}");
+            assert!(!moves || mix > 1e-6, "{name}: H̄ is of no size, {mix:e}");
+            let [own, want] = [&got.of.mix, w].map(|x| x.iter().step_by(n + 1).sum::<f64>());
+            assert!(
+                (own - want).abs() <= 1e-12,
+                "{name}: tr V is {own}, not {want}"
+            );
             let phi = held.phi(&got.fock, &mut got.bars);
             // p_r = ⟨𝒲, γ_r⟩.
             let p: Vec<f64> = (at.raw.ci.chunks(at.raw.ci.len() / n))
@@ -453,9 +568,12 @@ fn are_the_derivative(name: &str, key: &str, along: &[&[usize]]) {
             let of = [0, 1, 2].map(|k| dot(&got.bars[k], &d[k]));
             ([of[0], of[1], of[2], dot(&p, &d[3])], got.of)
         });
-        (energy.rotation.clone(), got)
+        (energy.rotation.clone(), frames, got)
     });
-    let of = [0, 1].map(|k| (ws[k].as_slice(), got[k].1.mix.as_slice()));
+    if let Form::Dynamic(_, held) = &mut at.form {
+        *held = Some(frames);
+    }
+    let of = std::array::from_fn::<_, N, _>(|k| (ws[k].as_slice(), got[k].1.mix.as_slice()));
     for which in along {
         let want = FIRST_5.accumulate(STEP, |k| {
             values(
@@ -466,7 +584,7 @@ fn are_the_derivative(name: &str, key: &str, along: &[&[usize]]) {
                 of,
             )
         });
-        for (trace, ((terms, _), want)) in [1, 0].iter().zip(got.iter().zip(want)) {
+        for (trace, ((terms, _), want)) in traces.iter().zip(got.iter().zip(want)) {
             let largest = terms.iter().fold(0.0_f64, |a, x| a.max(x.abs()));
             let got: f64 = which.iter().map(|&k| terms[k]).sum();
             let miss = (got - want).abs() / largest;
@@ -488,13 +606,19 @@ fn are_the_derivative(name: &str, key: &str, along: &[&[usize]]) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_bars_and_phi_are_the_derivative_over_three_roots() {
-    are_the_derivative("lih_631g_cas22_sa3", "real", &TOGETHER);
+    are_the_derivative(Form::Xms, "lih_631g_cas22_sa3", "real", [1.0], &TOGETHER);
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_bars_and_phi_are_the_derivative_frozen() {
-    are_the_derivative("h2o_skew_631g_cas44_sa2_fc", "imaginary", &TOGETHER);
+    are_the_derivative(
+        Form::Xms,
+        "h2o_skew_631g_cas44_sa2_fc",
+        "imaginary",
+        [1.0],
+        &TOGETHER,
+    );
 }
 
 #[test]
@@ -503,7 +627,13 @@ fn each_bar_and_phi_are_the_derivative_unshifted() {
     if fast_tests() {
         return;
     }
-    are_the_derivative("h2o_skew_631g_cas44_sa2", "none", &EACH);
+    are_the_derivative(
+        Form::Xms,
+        "h2o_skew_631g_cas44_sa2",
+        "none",
+        [1.0, 0.0],
+        &EACH,
+    );
 }
 
 #[test]
@@ -512,7 +642,7 @@ fn each_bar_and_phi_are_the_derivative_over_three_roots() {
     if fast_tests() {
         return;
     }
-    are_the_derivative("lih_631g_cas22_sa3", "real", &EACH);
+    are_the_derivative(Form::Xms, "lih_631g_cas22_sa3", "real", [1.0, 0.0], &EACH);
 }
 
 #[test]
@@ -521,7 +651,127 @@ fn each_bar_and_phi_are_the_derivative_frozen() {
     if fast_tests() {
         return;
     }
-    are_the_derivative("h2o_skew_631g_cas44_sa2_fc", "imaginary", &EACH);
+    are_the_derivative(
+        Form::Xms,
+        "h2o_skew_631g_cas44_sa2_fc",
+        "imaginary",
+        [1.0, 0.0],
+        &EACH,
+    );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn xdws_bars_and_phis_are_the_derivative() {
+    are_the_derivative(
+        Form::Dynamic(50.0, None),
+        "lih_631g_cas22_sa3",
+        "real",
+        [1.0],
+        &TOGETHER,
+    );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn rms_bars_and_phis_are_the_derivative() {
+    are_the_derivative(
+        Form::Dynamic(f64::INFINITY, None),
+        "lih_631g_cas22_sa3",
+        "none",
+        [1.0],
+        &TOGETHER,
+    );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn each_xdw_bar_and_phi_are_the_derivative() {
+    if fast_tests() {
+        return;
+    }
+    are_the_derivative(
+        Form::Dynamic(50.0, None),
+        "lih_631g_cas22_sa3",
+        "real",
+        [1.0, 0.0],
+        &EACH,
+    );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn each_xdw_bar_and_phi_are_the_derivative_frozen() {
+    if fast_tests() {
+        return;
+    }
+    are_the_derivative(
+        Form::Dynamic(50.0, None),
+        "h2o_skew_631g_cas44_sa2_fc",
+        "imaginary",
+        [1.0, 0.0],
+        &EACH,
+    );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn each_rms_bar_and_phi_are_the_derivative() {
+    if fast_tests() {
+        return;
+    }
+    are_the_derivative(
+        Form::Dynamic(f64::INFINITY, None),
+        "lih_631g_cas22_sa3",
+        "none",
+        [1.0, 0.0],
+        &EACH,
+    );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn each_rms_bar_and_phi_are_the_derivative_frozen() {
+    if fast_tests() {
+        return;
+    }
+    are_the_derivative(
+        Form::Dynamic(f64::INFINITY, None),
+        "h2o_skew_631g_cas44_sa2_fc",
+        "imaginary",
+        [1.0, 0.0],
+        &EACH,
+    );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_zeta_zero_and_equal_weights_xdws_bars_are_xmss() {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    fb_ci::check_library().unwrap();
+    let mut at = At::seeded("lih_631g_cas22_sa3", Form::Xms);
+    let (n, m) = (at.roots(), at.raw.space.n_mo());
+    at.weights = vec![1.0 / n as f64; n];
+    let w = weighting(&mut Seeded::splitmix64(SEED + 4), n, 1.0);
+    let shift = Shift::new(0.0, 0.2).unwrap();
+    let identity: Vec<f64> = (0..n * m * m)
+        .map(|k| f64::from(u8::from(k % (m * m) % (m + 1) == 0)))
+        .collect();
+    let [want, got] = [Form::Xms, Form::Dynamic(0.0, Some(identity))].map(|form| {
+        at.form = form;
+        over(&gpu, &at, shift, |held, forwarded, arrays| {
+            let mut got = held.bars(forwarded, arrays, &w);
+            held.phi(&got.fock, &mut got.bars);
+            let [h, lambda, vectors] = got.bars;
+            [h, lambda, vectors, got.of.mix]
+        })
+    });
+    for (k, what) in ["h", "B", "the roots", "V"].into_iter().enumerate() {
+        let miss = relative_diff(&got[k], &want[k]);
+        println!("{what}: {miss:.1e}");
+        assert!(miss <= 1e-10, "{what}'s bar is off XMS's by {miss:e}");
+    }
 }
 
 #[test]
@@ -530,7 +780,7 @@ fn the_bars_are_linear_in_w() {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     fb_ci::check_library().unwrap();
-    let at = At::seeded("lih_631g_cas22_sa3");
+    let at = At::seeded("lih_631g_cas22_sa3", Form::Xms);
     let mut seeded = Seeded::splitmix64(SEED + 3);
     let [one, two] = [1.0, 0.0].map(|trace| weighting(&mut seeded, at.roots(), trace));
     let sum: Vec<f64> = one.iter().zip(&two).map(|(x, y)| x + y).collect();
@@ -558,8 +808,9 @@ fn one_root_through_it_is_energy_adjoints() {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     fb_ci::check_library().unwrap();
-    let seeded = At::seeded("lih_631g_cas22_sa3");
+    let seeded = At::seeded("lih_631g_cas22_sa3", Form::Xms);
     let at = At {
+        form: Form::Xms,
         raw: seeded.raw.root(0),
         weights: vec![1.0],
     };
