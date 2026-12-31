@@ -23,8 +23,8 @@ cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 1.04 MiB, plain sum 2.79 MiB, lower bound 1.04 MiB (df_gradient)
-  casscf                 644.50 KiB at offset 0 B
-  casscf_response        561.75 KiB at offset 0 B
+  casscf                 644.25 KiB at offset 0 B
+  casscf_response        561.50 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   df_gradient              1.04 MiB at offset 0 B
   eri                    405.25 KiB at offset 0 B

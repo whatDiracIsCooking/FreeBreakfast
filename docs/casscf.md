@@ -256,7 +256,8 @@ product of H̃ is H's plus, per column:
   it takes has two active indices. E_core′ is left out, since it
   multiplies c_r, which the projector removes.
 - **b_r = H′ c_r**: a second sigma, its integrals set to (0, h_eff′,
-  (tu|vw)′), applied to the roots.
+  (tu|vw)′), applied to the roots, over their pivots where they are
+  singlets.
 - **δ_r** by `fb-recipes`' conjugate gradients on H₀ − E_r off every
   root (the projector 1 − Σ_s c_s c_sᵀ), preconditioned by
   1 / max(|diag(H₀) − E_r|, 1e-3), a singlet's diag(H₀) its mean over
@@ -270,9 +271,12 @@ product of H̃ is H's plus, per column:
   ([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
   Lagrangian"). A singlet's solve is kept in the singlets as the CI's is:
   the right-hand sides, each product and the Ritz vectors are put back, so
-  a quintet below a root leaves its operator positive. Where a root or
+  a quintet below a root leaves its operator positive, and each sigma is
+  `Sigma::apply_singlets`. Where a root or
   a right-hand side is outside the singlets nothing is put back: the
-  put-back and P do not commute there, and the residual stalls. The other roots'
+  put-back and P do not commute there, and the residual stalls. That
+  solve, and the coupled product's CI rows, take `Sigma::apply` in the
+  pivots' smaller scratch, G a block of strings at a time. The other roots'
   part is exact, −(c_s · b_r) / (E_s − E_r) c_s: it is
   what makes H̃ the Hessian of Σ_r w_r E_r at unequal weights, and cancels
   at equal ones.

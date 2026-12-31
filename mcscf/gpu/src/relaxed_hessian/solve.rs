@@ -1,14 +1,16 @@
 //! Solves a block's CI responses off the roots in one `pcg`, with its operator and its
 //! preconditioner.
 
-use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::sigma::{Layout as CiLayout, Sigma, SingletLayout};
 use fb_ci::singlets::DeviceSinglets;
 use fb_ci::solver::penalize;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
 use fb_core::primitives::lower_index;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
 use fb_recipes::axpy;
@@ -33,6 +35,53 @@ pub(super) struct Operator<'s> {
     pub(super) energies: &'s [f64],
 }
 
+impl Operator<'_> {
+    /// `Y_j = (H₀ − shift(j)) X_j` of the vectors `x` into `y`, with no penalty and no projection.
+    ///
+    /// With `singlets` it is the product over their pivots alone
+    /// ([`Sigma::apply_singlets`]), whose image of any other vector is wrong: hand the tables only
+    /// where `x` is known to hold singlets. With `None` it is [`Sigma::apply_shifted`], right on
+    /// every vector, a block of strings at a time where `scratch` is the pivots'.
+    ///
+    /// # Errors
+    /// The sigma's.
+    pub(super) fn image(
+        &self,
+        gpu: &GpuResources,
+        singlets: Option<&DeviceSinglets<'_>>,
+        x: &impl DeviceSlice<f64>,
+        y: &mut impl DeviceSliceMut<f64>,
+        scratch: &mut DeviceScratch<'_, f64>,
+        shift: impl Fn(usize) -> f64,
+    ) -> Status {
+        let Operator {
+            sigma,
+            alpha,
+            beta,
+            layout,
+            ..
+        } = *self;
+        if let Some(singlets) = singlets {
+            let of = SingletLayout::new(alpha, singlets);
+            return sigma.apply_singlets(gpu, of, x, y, scratch, shift);
+        }
+        let l = sigma.dim(layout);
+        for j in 0..x.len() / l {
+            sigma.apply_shifted(
+                gpu,
+                alpha,
+                beta,
+                layout,
+                &part(x, j * l, l),
+                &mut part_mut(y, j * l, l),
+                scratch,
+                &[shift(j)],
+            )?;
+        }
+        Ok(())
+    }
+}
+
 /// The extents of a product over CI vectors.
 #[derive(Clone, Copy)]
 pub(super) struct Extents {
@@ -52,8 +101,9 @@ pub(super) struct Projector<'t, 'a> {
     /// The roots' overlaps' place.
     pub(super) projection: &'t mut DeviceScratch<'a, f64>,
     pub(super) sigma_scratch: &'t mut DeviceScratch<'a, f64>,
-    /// The tables a product is put back by, where the layout has them and
-    /// the roots and what it is of are singlets.
+    /// The tables a product runs over the pivots of and is put back by,
+    /// where the layout has them and the roots and what it is of are
+    /// singlets.
     pub(super) singlets: Option<&'t DeviceSinglets<'a>>,
 }
 
@@ -78,7 +128,9 @@ pub(super) struct Vector {
 /// are the deflation's W and AW where they are made. A diagonal averaged
 /// over each spatial configuration maps singlets to singlets, so every
 /// vector of the recurrence is a combination of singlets, and what
-/// rounding adds outside them stays at the rounding of b.
+/// rounding adds outside them stays at the rounding of b. So each H₀ product
+/// is the one over the pivots ([`Operator::image`]), and every solve that is
+/// not kept takes the product right on any vector.
 ///
 /// - **All of them, or none.** The put-back Q is an oblique projection, so
 ///   on `v = s + n`, s a singlet and n orthogonal to them all, Q A is not
@@ -345,11 +397,12 @@ pub(super) fn moved(
 /// are taken as exact, their residuals off them, `drift`, subtracted
 /// along the input's part on them, so that the preconditioner's steps
 /// along the roots leave the product as it is. E_r joins the sigma's
-/// constant ([`Sigma::apply_shifted`]), so the product rounds at the
+/// constant ([`Operator::image`]), so the product rounds at the
 /// shifted operator's size, not the total energy's. With `penalized`
 /// the solver's spin penalty λ (S² − S(S+1)) joins H₀ after the sigma
 /// ([`penalize`]), as it joins the roots' residuals. With the singlets'
-/// tables the product is put back by them. `projection` is the roots'
+/// tables H₀'s product is over their pivots, which is right on singlets
+/// alone, and the whole is put back by them. `projection` is the roots'
 /// overlaps' place.
 pub(super) fn shifted(
     gpu: &GpuResources,
@@ -374,19 +427,9 @@ pub(super) fn shifted(
     // The extents the BLAS takes, each within `RelaxedHessian::new`'s
     // contracts' i32.
     let (li, ri, ni) = (as_i32(l)?, as_i32(r)?, as_i32(n)?);
-    // E_r inside the sigma's constant, a vector at a time.
-    for i in 0..n {
-        sigma.apply_shifted(
-            gpu,
-            alpha,
-            beta,
-            layout,
-            &part(input, i * l, l),
-            &mut part_mut(output, i * l, l),
-            scratch,
-            &[energies[root(i)]],
-        )?;
-    }
+    // E_r inside the sigma's constant.
+    let shift = |i: usize| energies[root(i)];
+    op.image(gpu, at.singlets, input, output, scratch, shift)?;
     // The solver's spin penalty, which the full layout over a restricted
     // space needs to stay positive off the roots.
     if penalized {

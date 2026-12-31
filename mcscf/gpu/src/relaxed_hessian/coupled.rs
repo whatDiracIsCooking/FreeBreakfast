@@ -36,6 +36,7 @@ use fb_recipes::{LinearOperator, axpy};
 
 use super::integrals::Integrals;
 use super::product::Work;
+use super::solve::Operator;
 use super::{GPU0, RelaxedHessian, Responding};
 #[cfg(doc)]
 use crate::hessian::Hessian;
@@ -206,7 +207,8 @@ impl<'t> RelaxedHessian<'_, 't> {
                 .copy_device(&mut xc, &part(x_c, 0, l * vectors))?,
         }
         let mut y = part_mut(b, 0, l * vectors);
-        // E_r inside the sigma's constant, a vector at a time.
+        // E_r inside the sigma's constant, a vector at a time. The product
+        // right on any vector: X is the caller's, a singlet or not.
         for v in 0..vectors {
             sigma.apply_shifted(
                 gpu,
@@ -323,13 +325,14 @@ impl<'t> RelaxedHessian<'_, 't> {
         let s = self.t.shape;
         let (m, l, r) = (s.n_mo, s.length, s.roots);
         let count = self.pairs.count();
-        let (alpha, beta) = self.sets;
-        let layout = s.layout;
+        let operator = self.operator();
         let Responding {
             c,
             b,
             plus_minus,
             sigma_scratch,
+            singlets,
+            singlet_roots,
             h_integrals,
             h_io,
             h_columns,
@@ -374,8 +377,12 @@ impl<'t> RelaxedHessian<'_, 't> {
                 .response
                 .set_integrals(gpu.stream(), 0.0, h1, eri1, io)?;
             *h_io = Some(turn_read!(pending)?);
-            self.response
-                .apply(gpu, alpha, beta, layout, &*c, plus_minus, sigma_scratch)?;
+            let derivative = Operator {
+                sigma: &*self.response,
+                ..operator
+            };
+            let within = singlets.as_ref().filter(|_| *singlet_roots);
+            derivative.image(gpu, within, &*c, plus_minus, sigma_scratch, |_| 0.0)?;
             axpy(
                 gpu,
                 1.0,

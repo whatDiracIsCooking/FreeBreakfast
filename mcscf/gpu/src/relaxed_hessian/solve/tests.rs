@@ -573,6 +573,50 @@ fn a_solve_over_a_quintet_stays_in_the_singlets() {
     assert_eq!(refused.kind, ErrorKind::Divergence);
 }
 
+/// A solve over the pivots' product takes the sweeps of one over the product right on any vector, to
+/// within one, and solves that one's equation: the residual here is by that product.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_solve_over_the_pivots_takes_the_whole_products_sweeps() {
+    let found = run(Case {
+        exchange: 0.0,
+        singlets: true,
+        outside: 0.0,
+    });
+    let what = ["harvesting", "deflated", "plain"];
+    for (what, solved) in what.iter().zip(&found.solved) {
+        within(what, solved, SPIN);
+    }
+    let sweeps = |at: usize| found.solved[at].as_ref().expect("solved").sweeps;
+    let (kept, plain) = (sweeps(0), sweeps(2));
+    assert!(kept.abs_diff(plain) <= 1, "{kept} sweeps, {plain} plain");
+}
+
+/// The response over N orbitals plans the sigma's scratch over the pivots at N_α = N_β, one string's
+/// block in it for a vector that is no singlet, and the whole G's at another spin.
+#[test]
+fn each_spin_plans_its_own_sigma_scratch() {
+    let planned = |na: usize, nb: usize| {
+        let (alpha, beta) = (
+            StringSet::new(N, na).expect("the strings"),
+            StringSet::new(N, nb).expect("the strings"),
+        );
+        let (mut device, mut pinned) = (Layout::new(), Layout::new());
+        let sigma = SigmaSpans::new(&mut device, &alpha, &beta).expect("a sigma");
+        let (sets, sizes) = ((&alpha, &beta), (N, 0, N));
+        let response = Response::new(&mut device, &mut pinned, &sigma, sets, sizes, (R, 1));
+        (response.sigma_scratch.len(), sigma)
+    };
+    let (scratch, sigma) = planned(ELECTRONS, ELECTRONS);
+    let set = StringSet::new(N, ELECTRONS).expect("the strings");
+    let singlets = set.singlets().expect("a CAS's");
+    assert_eq!(scratch, sigma.singlets_scratch_len(singlets));
+    assert!(scratch < sigma.scratch_len(CiLayout::Symmetric));
+    assert!(scratch >= sigma.block_scratch_len(CiLayout::Symmetric, 1));
+    let (scratch, sigma) = planned(ELECTRONS + 1, ELECTRONS - 1);
+    assert_eq!(scratch, sigma.scratch_len(CiLayout::Full));
+}
+
 /// A right-hand side of every even spin is solved as it was given, by the solve with nothing put
 /// back: the same sweeps, its true residual against the side itself, and the other spins in x.
 #[test]
