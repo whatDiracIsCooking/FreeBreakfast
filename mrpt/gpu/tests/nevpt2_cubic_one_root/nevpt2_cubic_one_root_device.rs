@@ -51,10 +51,8 @@ use common::nevpt2_cubic::assembly::{
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::total::Reference;
-use common::nevpt2_reference_point::{self as reference_point, GAUGE};
-use common::nevpt2_water::{
-    self as water, BATCH, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
-};
+use common::nevpt2_reference_point as reference_point;
+use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Sa, Shared};
 use common::pass::{download_part, upload};
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
@@ -224,9 +222,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let _: Span<u8> = device.span(skeleton.gpu0().0);
         let _: Span<u8> = pinned.span(skeleton.gpu0().1);
         let sa = Sa::new(s, budget, (&mut device, &mut pinned), &WEIGHTS)?
-            .started_at(s.extra.c.clone())
-            .converged_to(SA_POINT_TOL_GRAD)
-            .gauged(GAUGE);
+            .taken_at(s.extra.c.clone(), s.extra.root.clone());
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let (hessian, cubic) = match s.extra.contraction {
             Contraction::Sc => (

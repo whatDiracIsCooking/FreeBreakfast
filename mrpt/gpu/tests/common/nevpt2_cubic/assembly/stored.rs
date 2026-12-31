@@ -14,10 +14,14 @@
 //!   harness's point with every solved quantity and every array over it
 //!   the generator's own bytes, among them the orbitals' signs, the root's
 //!   phase and the active orbitals' rotation among themselves, which the
-//!   solve leaves where its start had it. The parts and what a case
-//!   compares with them then take one point, one (Z, z) and one set of
-//!   columns, as two plans of one process do, and differ by their
-//!   arithmetic alone.
+//!   solve leaves where its start had it. A plan that needs the CASSCF's
+//!   own operators, H̃ and the Fock among them, builds them at those
+//!   orbitals and that root (`Sa::taken_at`), never at a solve's: one from
+//!   the stored orbitals turns two virtuals 3.0e-3 Eh apart by what its
+//!   ‖g‖ leaves over that gap. The parts and what a case compares with
+//!   them then take one point, one (Z, z) and one set of columns, and
+//!   differ by their arithmetic, the metric's factor and PC's kept span
+//!   included, which the bars hold.
 //! - **The files**: `assembly_parts_<sc|pc>.npy`, `[8][3 n_atom]³` in
 //!   [`NAMES`]' order, over the assembly's coordinates;
 //!   `assembly_point.npy`, one after the other C, the root, h_MO, B_MO,
@@ -30,6 +34,10 @@
 //!   part. `nevpt2_cubic_assembly_device` computes every part at the
 //!   stored point and holds it to the committed one ([`Parts::miss`]), so
 //!   a change of what the probes compute fails there.
+//! - **Some parts alone.** Under [`ONLY`], a comma-separated list of
+//!   [`NAMES`], the generator keeps the committed point, its guard and the
+//!   record, computes those parts at that point and replaces their rows,
+//!   the provenance's `parts_written` naming them and their run.
 //! - **A part's bar** ([`Parts::bar`]), two evaluations at one point:
 //!   1e-10 of its largest element, the same terms through the device's
 //!   reductions; `z_terms`' ε (N + κ(M)) times the largest of its k = 2
@@ -46,7 +54,7 @@ use std::sync::OnceLock;
 use common::fd;
 use common::nevpt2_cubic::point::{self, Point, WATER};
 use common::nevpt2_cubic::total::Reference;
-use common::nevpt2_cubic::{Manifest, command, path, read_in};
+use common::nevpt2_cubic::{Manifest, command, path, read_in, relative};
 use common::nevpt2_reference_point::Inputs;
 use common::nevpt2_water::Contraction;
 use fb_core::primitives::triangle_len;
@@ -57,6 +65,9 @@ use crate::common;
 
 /// The set.
 pub(crate) const SET: &str = "assembly";
+/// The variable naming the parts the generator writes alone, at the
+/// committed point.
+const ONLY: &str = "FB_ASSEMBLY_PARTS";
 /// The committed parts, in their array's order; k = 3's two are the
 /// `skeleton` set's.
 pub(crate) const NAMES: [&str; 8] = [
@@ -345,13 +356,63 @@ fn write_file(file: &str, shape: &[usize], v: &[f64]) -> PathBuf {
     at
 }
 
+/// The manifest's `text` with `doc`'s inputs and provenance in place of its
+/// own, the guard's and the record's numbers left as they are written: read
+/// and printed again, a number moves by its last bit.
+fn resourced(text: &str, doc: &serde_json::Value) -> String {
+    let (head, rest) = text.split_once("  \"inputs\": ").expect("the inputs");
+    let (_, tail) = rest.split_once("  \"record\": ").expect("the record");
+    let between = json!({"inputs": doc["inputs"], "provenance": doc["provenance"]});
+    let between = serde_json::to_string_pretty(&between).unwrap();
+    let between = between.trim_start_matches("{\n").trim_end_matches("\n}");
+    format!("{head}{between},\n  \"record\": {tail}")
+}
+
+/// The generator's body under [`ONLY`]: the parts `names` at the committed
+/// point, their rows of the parts' files, and those files' digests.
+///
+/// # Panics
+/// If a name is none of [`NAMES`], a plan fails or a file cannot be written.
+fn write_parts(names: &[&str]) {
+    let of = |name: &str| NAMES.iter().position(|n| *n == name);
+    let rows: Vec<usize> = (names.iter())
+        .map(|name| of(name).unwrap_or_else(|| panic!("{name} is no committed part")))
+        .collect();
+    let mut manifest = Manifest::read(SET);
+    for contraction in SCHEMES {
+        let committed = stored(contraction);
+        let n = committed.point.coordinates();
+        let mut parts = committed.parts.parts.clone();
+        for (&row, part) in rows.iter().zip(assembly_parts(&committed.point, names)) {
+            parts[row] = part;
+        }
+        let file = format!("assembly_parts_{}.npy", scheme(contraction));
+        let at = write_file(&file, &[NAMES.len(), n, n, n], &parts.concat());
+        let digest = fd::sha256(&std::fs::read(&at).unwrap());
+        manifest.doc["inputs"][relative(&at)] = json!(digest);
+    }
+    manifest.doc["provenance"]["parts_written"] = json!({
+        "parts": names,
+        "command": format!("{ONLY}={} {}", names.join(","), command(SET)),
+        "revision": fd::revision(),
+        "card": fb_core_gpu::device::name(0).unwrap(),
+    });
+    let at = path(&format!("{SET}.json"));
+    let text = resourced(&std::fs::read_to_string(&at).unwrap(), &manifest.doc);
+    std::fs::write(at, text).unwrap();
+}
+
 /// The generator's body: the point under each contraction and its files,
-/// then each part at the point read back from them, and the manifest.
+/// then each part at the point read back from them, and the manifest; under
+/// [`ONLY`], those parts at the committed point.
 ///
 /// # Panics
 /// If a plan fails, Ḃ is not symmetric to rounding or a file cannot be
 /// written.
 pub(crate) fn write() {
+    if let Ok(names) = std::env::var(ONLY) {
+        return write_parts(&names.split(',').collect::<Vec<_>>());
+    }
     let start = std::time::Instant::now();
     let mut fresh = solved();
     let values = guard(fresh.each_mut());
@@ -448,7 +509,7 @@ pub(crate) fn write() {
 
 /// The fast check of the committed set: its inputs are unchanged, and a
 /// changed input, a changed guard value and a changed part each fail,
-/// naming the command.
+/// naming the command; and [`resourced`] keeps the rest of the manifest.
 ///
 /// # Panics
 /// If one does not hold.
@@ -456,6 +517,8 @@ pub(crate) fn the_guard_fails_on_a_changed_part() {
     let again = command(SET);
     let mut manifest = Manifest::read(SET);
     manifest.stale().unwrap();
+    let text = std::fs::read_to_string(path(&format!("{SET}.json"))).unwrap();
+    assert_eq!(resourced(&text, &manifest.doc), text);
     let recorded: BTreeMap<String, Vec<f64>> =
         serde_json::from_value(manifest.doc["guard"].clone()).unwrap();
     assert_eq!(manifest.moved(&recorded, &BARS), Ok(0.0));

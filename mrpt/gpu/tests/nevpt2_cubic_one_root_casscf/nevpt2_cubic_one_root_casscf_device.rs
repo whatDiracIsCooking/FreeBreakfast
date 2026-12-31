@@ -34,9 +34,9 @@
 //!   evaluation's rounding"; `sa_terms_transition_device.rs` takes the same
 //!   stencil's bar from it). κ(M) is computed here from the metric.
 //!
-//! Each plan solves its CASSCF point again, to `SA_POINT_TOL_GRAD`. That
-//! moves every stencil point alike, so the share by first order in the
-//! tolerance, not h⁻¹ times it, and the bar leaves it out.
+//! The plan takes the committed point's orbitals and root as they are
+//! (`Sa::taken_at`), as the assembly's plans do, so the bar holds no
+//! solve's end point.
 //!
 //! Slow: this plan, SC and PC.
 
@@ -53,10 +53,8 @@ use common::nevpt2_cubic::assembly::{condition, in_plane_stack, projected, split
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::total::{self, Reference};
-use common::nevpt2_reference_point::{self as reference_point, GAUGE};
-use common::nevpt2_water::{
-    self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
-};
+use common::nevpt2_reference_point as reference_point;
+use common::nevpt2_water::{self as water, Cas, Contraction, EriS, Run, Sa, Shared};
 use common::pass::{download_part, upload};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
@@ -85,11 +83,12 @@ const NAMES: [&str; 4] = ["cas", "z_terms", "koo_rows", "multiplier_z"];
 /// another order.
 const SAME: f64 = 1e-10;
 
-/// What the probe takes, every stack a column a coordinate: C₀; the CP
+/// What the probe takes, every stack a column a coordinate: C₀ and the root; the CP
 /// columns, apart and packed; the Lagrangian's (Z, z), packed; (Z, z)^C;
 /// (κ_nr, κ_oo); b^A's E_cas and Z shares summed; X_N.
 struct Extra {
     c: Vec<f64>,
+    root: Vec<f64>,
     columns: (Vec<f64>, Vec<f64>),
     lambda: Vec<f64>,
     z: Vec<f64>,
@@ -167,9 +166,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let n_atom = w.molecule.natoms() as usize;
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let sa = Sa::new(s, budget, (&mut device, &mut pinned), &WEIGHTS)?
-            .started_at(s.extra.c.clone())
-            .converged_to(SA_POINT_TOL_GRAD)
-            .gauged(GAUGE);
+            .taken_at(s.extra.c.clone(), s.extra.root.clone());
         let sets = (s.alpha.clone(), s.beta.clone());
         let spans = Spans::new(
             (&mut device, &mut pinned),
@@ -407,6 +404,7 @@ fn probe_at(p: &Point) -> Got {
     }
     let extra = Extra {
         c: p.water.c.clone(),
+        root: p.root.clone(),
         lambda,
         columns: (z_o, z_c),
         z: [&p.multipliers.z_o[..], &p.multipliers.z_c[..]].concat(),
