@@ -26,7 +26,9 @@ _spec.loader.exec_module(gates)
 # device cases ignored; `-- --ignored` runs them alone, less the tier-5 one
 # under `--skip`. Each test call goes to PLANT_CALLS as `held` or `free`,
 # whether PLANT_HELD exists (the stand-in card's), and its libtest
-# arguments. PLANT_FAIL, `host` or `device`, fails one case of that run.
+# arguments. PLANT_FAIL, `host` or `device`, fails one case of that run;
+# PLANT_ASKS makes `parses::b` ask for a device, as `device::syncs` always
+# does: either fails where the backend's variable hides the card.
 _CARGO = """
 import json, os, sys
 args = sys.argv[1:]
@@ -46,6 +48,9 @@ for exe in (lib, host):
                       "package_id": "path+file:///ws/core/gpu#fb-core-gpu@0.1.0"}))
 device = "--ignored" in tail
 bad = os.environ.get("PLANT_FAIL") == ("device" if device else "host")
+backend = "CUDA" if "target/cuda" in args else "HIP"
+if device or "PLANT_ASKS" in os.environ:
+    bad = bad or os.environ.get(f"{backend}_VISIBLE_DEVICES") == "-1"
 how = "FAILED" if bad else "ok"
 if device:
     tier5 = "--skip" not in tail
@@ -107,13 +112,18 @@ def calls(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return log
 
 
-def _tier4(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, devices: int):
+def _tier4(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    devices: int,
+    preset: str = "hip",
+) -> gates.Tier4Result:
     seen = f"{devices} device(s) visible" if devices else "no device visible: why"
     monkeypatch.setattr(gates, "device_probe", lambda _build: (devices, seen))
     return gates.cargo_tier4(
         "push",
         {"GPU_HIP_PRESETS": "hip"},
-        "hip",
+        preset,
         ["core/gpu/src/lib.rs"],
         "4",
         tmp_path / "t4.log",
@@ -253,6 +263,28 @@ def test_a_failure_in_either_run_fails_the_gate(
     assert f"push:   failed {failed}" in err
 
 
+@pytest.mark.parametrize("preset", ["default", "hip"])
+def test_a_host_case_that_asks_for_a_device_fails_the_gate(
+    calls: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    preset: str,
+) -> None:
+    """The host run sees no card, though the caller's environment names one,
+    so a case that is not ignored and asks for a device fails it; the device
+    run sees the card as the caller does."""
+    for variable in ("CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"):
+        monkeypatch.setenv(variable, "0")
+    assert _tier4(monkeypatch, tmp_path, devices=1, preset=preset).rc == 0
+    monkeypatch.setenv("PLANT_ASKS", "1")
+    result = _tier4(monkeypatch, tmp_path, devices=1, preset=preset)
+    assert result.rc == 101
+    assert result.counts == (3, 1, 0)
+    err = capsys.readouterr().err
+    assert "push:   failed fb-core-gpu tests/host/main.rs::parses::b" in err
+
+
 def test_the_budgets_warning_is_the_device_runs(
     calls: Path,
     tmp_path: Path,
@@ -302,6 +334,8 @@ target = head[head.index("--test"):] if "--test" in head else []
 with open(os.environ["PLANT_CALLS"], "a") as f:
     held = "held" if os.path.exists(os.environ["PLANT_HELD"]) else "free"
     f.write(" ".join([held, *target, *tail]) + "\\n")
+if held == "free" and os.environ.get("HIP_VISIBLE_DEVICES") != "-1":
+    sys.exit("the card is visible with no card held")
 alone, slow = os.environ["PLANT_ALONE"], os.environ["PLANT_SLOW"]
 one = "--test-threads=1" in tail
 fast = "FREE_BREAKFAST_FAST_TESTS" in os.environ

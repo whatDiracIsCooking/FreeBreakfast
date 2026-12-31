@@ -89,6 +89,13 @@ from .slow_cases import (
 TIER5_PREFIX = "tier5_"
 
 
+# Tier 4's host run sees no card, on either backend (CUDA and HIP each stop
+# their list at an index that is no device): a case that is not ignored and
+# asks for a device fails there, and none touches a card another run holds
+# (docs/testing.md, "Gates").
+NO_CARD = {"CUDA_VISIBLE_DEVICES": "-1", "HIP_VISIBLE_DEVICES": "-1"}
+
+
 # The push gate's budget, seconds of tier 4's test run on an idle card, its
 # build apart (docs/testing.md, "Gates"); a run past it is warned of, naming
 # the BUDGET_NAMES slowest test binaries.
@@ -359,7 +366,8 @@ def cargo_tier4(
     counts = say_counts(tag, lines, crates, log, fast=options.fast)
     judged = options.baseline is not False
     reads = options.cases or (judged and run.rc == 0)
-    alone = retime_host(tag, calls.listing, calls.env, lines, log) if reads else None
+    hidden = calls.env | NO_CARD
+    alone = retime_host(tag, calls.listing, hidden, lines, log) if reads else None
     run = run._replace(host_times=alone)
     cases = with_host_times(cargo_cases(lines), run.host_times) if options.cases else []
     result = Tier4Result(run.rc, counts, cases, stats=stats)
@@ -654,10 +662,11 @@ def tier4_tests(
     judge: Callable[[list[str]], list[dict]] | None = None,
 ) -> Tier4Run:
     """Tier 4's test runs, the gates' and the coverage run's. With
-    `calls.host`, first the host run, with no card held: that command as
-    it is, which runs every case that is not ignored on libtest's
-    threads and reports each device case ignored. Then `calls.test` (a
-    cargo test command with its crates, no `--` yet) with one test thread on the
+    `calls.host`, first the host run, with no card held and none visible
+    (NO_CARD): that command as it is, which runs every case that is not
+    ignored on libtest's threads and reports each device case ignored.
+    Then `calls.test` (a cargo test command with its crates, no `--` yet)
+    with one test thread on the
     `backend` card, held whole: after a host run the device cases alone
     (`--ignored`), and only when wwr sees a device there; with no host
     run every case, device cases included (`--include-ignored`) when it
@@ -756,11 +765,14 @@ def tier4_tests(
 def host_run(
     tag: str, cmd: list[str], env: dict[str, str], log: Path
 ) -> tuple[int, list[str], float]:
-    """Tier 4's host run, `cmd`, with no card held: its exit status, said,
-    its lines and its seconds."""
+    """Tier 4's host run, `cmd`, with no card held and none visible
+    (NO_CARD): its exit status, said, its lines and its seconds."""
     start = time.monotonic()
     rc, lines = run_captured(
-        cmd, env, log, f"--- tier 4 host run, no card held: {' '.join(cmd)} ---"
+        cmd,
+        env | NO_CARD,
+        log,
+        f"--- tier 4 host run, no card held: {' '.join(cmd)} ---",
     )
     seconds = time.monotonic() - start
     _, totals = cargo_counts(lines)

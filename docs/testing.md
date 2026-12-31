@@ -643,7 +643,9 @@ the compiler's tail, and a failure runs no test. Then two runs over the
 same crates. A device case is
 declared on the case, `#[ignore = "tier 4: needs a GPU"]`, so the host
 run, a plain `cargo test` with no card held, lists it as ignored with that
-reason and prints `tier 4 host run, no card held: ok`. The gate then takes
+reason and prints `tier 4 host run, no card held: ok`. The host run hides
+every card (`NO_CARD` in `devtools/testpy/tier4.py`), so a case that is not
+ignored and asks for a device fails the gate. The gate then takes
 the card, asks wwr
 (`wwr_get_device_count`, in a child, under the lock) whether it sees a
 device, and only if it does makes the device run, `--ignored` on one test
