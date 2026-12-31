@@ -266,6 +266,15 @@ emit/caspt2_gradient_reference_dw.py
                   beta = 3, and the skew water cation's one root and XMS
                   states. Drives the fbf binary, so it holds the card, in
                   several holds if asked (--runs, --seconds). Needs PySCF.
+emit/caspt2_nac_reference_dw.py
+                  Write mrpt/gpu/tests/data/caspt2_nac_dw/: the CASPT2
+                  coupling's second set, h_PQ and U^T dU by five-point
+                  differences of this tree's own [caspt2] H_eff and U at
+                  a real shift of 0.2: the skew H2CO SA-3's XMS at
+                  dynamic weights, its XDW and its RMS, and the skew water
+                  cation's XMS of doublets, by caspt2_nac_reference.py's
+                  functions. Drives the fbf binary, so it holds the
+                  card. Needs PySCF.
 emit/frozen_core_reference.py
                   Write basis/tests/data/frozen_core.json: PySCF's
                   chemcore_atm, the chemical-core orbital count by atomic
