@@ -73,7 +73,9 @@ The gradient adds:
   **full** Frobenius sum: dE = Σ_pq f̄_pq df_pq over every ordered pair.
   So a rectangular block read once, F̄_it = ∂E/∂f_it, is
   f̄_it = f̄_ti = ½ F̄_it, and f_ta and f_ia the same; an ε_p's bar is
-  f̄_pp whole; f_tu's is symmetrized.
+  f̄_pp whole. f_tu's is raw while the pieces add onto it, and the
+  caller symmetrizes it once, after dm2f's and dm3f's bars have gone onto
+  it.
 - **y** is a state's amplitudes in each class's orthonormal coordinates,
   `Solution::amplitudes`; U the classes' bases, UᵀSU = 1; V = Uᵀb;
   D = λ_k + Δ_t, unshifted; Σ the shift's diagonal, ε (real) or ε² / D
@@ -163,14 +165,18 @@ summed over the tuples, onto what the class reads:
 
 - **dm1 to dm3, dm2f, dm3f, dm4f**: A's and S's einsums backwards, and b's
   as PC-NEVPT2's.
-- **E0^act**, through A's −E0^act S and its RDM constants, with the
-  quadratic part's total Ē0 = −Σ_p L_p·T_p over every class but Sijrs,
-  whose A is 0. Then f̄_tu += Ē0 γ_tu, γ̄_tu += Ē0 f_tu.
+- **E0^act**, which A reads beside the connected RDMs alone, dm2f − E0^act
+  dm1 and the like: a metric's constant terms carry ⟨F⟩ − E0^act, which is
+  0 and is never formed. So Ē0 is −⟨Ā, S less its constants⟩ of each class:
+  −Σ_p L_p·T_p for Srsi, Srs, Sr, Si and Sir, not for Sijr and Sij, whose S
+  has constants, and 0 for Sijrs, whose A is 0. `Bars::e0_act` holds it.
+  Then f̄_tu += Ē0 γ_tu, γ̄_tu += Ē0 f_tu.
 - **f_tu**, through A's Σ_λ s_λ f_{q_λ w} S.
 - **ε**, through Δ_t: with n_t = Σ_p Σ_k L_p,tk T_p,tk, ε̄_a += n_t for
   each virtual label of tuple t and ε̄_i −= n_t for each core one, Sijrs
   among them.
-- **the slabs**, by M_b alone, onto a `LambdaTarget`.
+- **the slabs**, by M_b alone, onto a `LambdaTarget`, and Sr's, Si's and
+  Sir's one-body rows onto F^I's block, as f's rectangular bars are.
 
 The f-contracted RDMs go back last. dm4f is `trans_rdm3`'s between ⟨c\| and
 F\|c⟩: `trans_rdm3_adjoint` of dm4f's bar gives a bra bar b and a ket bar

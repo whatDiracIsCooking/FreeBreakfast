@@ -1,53 +1,54 @@
 //! Runs a class's metric, Fock block and right-hand side backwards, bilinear
 //! in the amplitudes.
 //!
-//! It is the adjoint of [`super::classes`]' S, A and b for the five paired
-//! classes, Sijrs, Sijr, Srsi, Srs and Sij ([`class_adjoint`] over
-//! [`class_adjoint_scratch`]'s doubles), on the structure of the NEVPT2
-//! gradient's class walks (`docs/nevpt2_gradient.md`, "The module and its
-//! edges").
+//! It is the adjoint of [`super::classes`]' S, A and b for the eight
+//! classes ([`class_adjoint`] over [`class_adjoint_scratch`]'s doubles), on
+//! the structure of the NEVPT2 gradient's class walks
+//! (`docs/caspt2_gradient.md`, "The adjoint's operands").
 //!
 //! # The form
 //!
-//! At a class's ± bases held fixed, over the ± tuples t of each block, k its
-//! kept modes, and Δ_t the tuple's virtual less its core orbital energies,
+//! At a class's bases held fixed, over its tuples t (a paired class's ±
+//! ones, each block its own U; the others' PC's), k the kept modes, and Δ_t
+//! the tuple's virtual less its core orbital energies,
 //!
 //! ```text
-//! Q = Σ_(L,T) L·Ĥ T + Σ_(P,R) P·Ŝ R + M_b·V        V = U_±ᵀ b_±
-//! Ĥ = U_±ᵀ (A_± + Δ_t S_±) U_±        Ŝ = U_±ᵀ S_± U_±
+//! Q = Σ_(L,T) L·Ĥ T + Σ_(P,R) P·Ŝ R + M_b·V        V = Uᵀ b
+//! Ĥ = Uᵀ (A + Δ_t S) U        Ŝ = Uᵀ S U
 //! ```
 //!
-//! ([`Form`]): any number of pairs on Ĥ and on Ŝ, and a set M_b of its
-//! own, the energy weighing b apart from Ĥ. At a solution y of `Ĥ y = −V`
-//! the class's Hylleraas value is Q at the one Ĥ pair (y, y) and
-//! `M_b = 2 y`. Ĥ is diagonal, λ_k + Δ_t, and Ŝ is 1 only at the
-//! point itself: the bars keep the elements between two modes.
+//! ([`Form`]). At a solution y of `Ĥ y = −V` the class's Hylleraas value is
+//! Q at the one Ĥ pair (y, y) and `M_b = 2 y`. Ĥ is diagonal, λ_k + Δ_t, and
+//! Ŝ is 1 only at the point itself: the bars keep the elements between two
+//! modes.
 //!
-//! - **S_± and A_±** ([`super::classes`], "The ± coordinates") enter
-//!   through the class's S and A alone, each symmetrized as the solve's:
-//!   `U_±ᵀ X_± U_± = c_± U_±ᵀ X U_±`, `c_± = (1, 3)` for Sijr and Srsi,
-//!   and `(2, 2)` for Srs and Sij, whose U_± has the swap P's own sign.
-//! - **V** is the solve's: PC's walk's rows `y_t = (S U)ᵀ x_t` over the
-//!   slab x, taken to their exchange partners' covariant (`2 y_t − y_t′`
-//!   for Sijr and Srsi, `y_t′` for Srs and Sij, `4 x_t − 2 x_t′` for
-//!   Sijrs) and to ± by [`Paired::to_pm`], whose `K_± = Uᵀ S U_±` is held
-//!   with the bases: `K_±ᵀ Uᵀ = U_±ᵀ`.
+//! - **A ± block's S_± and A_±** ([`super::classes`], "The ± coordinates")
+//!   are the class's S and A, each symmetrized as the solve's:
+//!   `U_±ᵀ X_± U_± = c U_±ᵀ X U_±`, `c = (1, 3)` for Sijr and Srsi, `(2, 2)`
+//!   for Srs and Sij, whose U_± has the swap P's own sign, and 1 elsewhere.
+//! - **V** is the solve's: PC's walk's rows `y_t = (S U)ᵀ x_t + (S₁ U)ᵀ h1_t`
+//!   over the slabs x and Sr's, Si's and Sir's one-body rows h1. A paired
+//!   class's go to their exchange partners' covariant (`2 y_t − y_t′` for
+//!   Sijr and Srsi, `y_t′` for Srs and Sij, `4 x_t − 2 x_t′` for Sijrs) and
+//!   to ± by [`Paired::to_pm`], whose `K_± = Uᵀ S U_±` is held with the
+//!   bases: `K_±ᵀ Uᵀ = U_±ᵀ`.
 //! - **Sijrs** has no U: `Ĥ = Δ_t`, `Ŝ = 1`, its bars Δ's and the slab's.
 //!
 //! # The bars
 //!
-//! With `W[X] = Σ_± c_± U_± X_± U_±ᵀ`, z the transpose of V's map on M_b
-//! (PC's rows' bar, a row a tuple) and `[·]` the symmetric part,
+//! With `W[X] = Σ c U X Uᵀ` over the blocks, z the transpose of V's map on
+//! M_b (a row a tuple) and `[·]` the symmetric part, summed over the pairs,
 //!
 //! ```text
-//! Ā = [W[Σ_t T_t L_tᵀ]]      x̄_t = S U z_t      Δ̄_t = L_t · T_t
+//! Ā = [W[Σ_t T_t L_tᵀ]]      x̄_t = S U z_t      h̄1_t = S₁ U z_t      Δ̄_t = L_t · T_t
 //! S̄ = [W[Σ_t (Δ_t T_t L_tᵀ + R_t P_tᵀ)] + Σ_t (x_t z_tᵀ) Uᵀ] + the dressing's
+//! S̄₁ = Σ_t (h1_t z_tᵀ) Uᵀ
 //! ```
 //!
-//! summed over the pairs. Δ̄_t reads `Ŝ = 1`, so the inputs are the ones
-//! the bases were solved at. x̄ goes onto Λ, Δ̄ onto the orbital energies,
-//! `+` a virtual's and `−` a core's, Ā and S̄ onto what the blocks read.
-//! What stays the caller's is [`Bars`]'.
+//! Δ̄_t reads `Ŝ = 1`, so the inputs are the ones the bases were solved at.
+//! x̄ and Sr's exchange in h1 go onto Λ, the rest of h̄1 onto F^I, Δ̄ onto the
+//! orbital energies, `+` a virtual's and `−` a core's, Ā, S̄ and S̄₁ onto what
+//! the blocks read. What stays the caller's is [`Bars`]'.
 
 mod dressing;
 mod pairs;
@@ -60,34 +61,37 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{PinnedBuf, widest};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, PartMut, part, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
+    split_at_mut,
 };
 use fb_recipes::Parity;
 
 use self::dressing::Back;
 use self::pairs::Pairs;
-use self::walk::Reverse;
+use self::walk::{Linear, Reverse, SR_DIAGONAL};
 #[cfg(doc)]
 use super::classes::Paired;
 use super::classes::{
-    block_scratch, class_block, empty, front_len, labels, made_len, metric, pairs_up, read_front,
-    reads_dm3, struck,
+    Metric, build_len, class_block, empty, fill_rows, front_len, labels, made_len, pairs_up,
+    read_front, reads_dm3, reads_dm4f, regroup, rows_block, rows_len, rows_scratch, struck,
 };
 use super::{Inputs, Solved};
-use crate::class::{Batch, Class, sizes, slab_dims, t_dims, tuples, walked, y_dims};
+use crate::class::{
+    Batch, Class, n1, one_body, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
+};
 use crate::integrals::{Counts, LambdaTarget};
 use crate::intermediates::einsum_scratch;
 use crate::nevpt2::pc::Walk;
-use crate::nevpt2::pc_adjoint::{back_scratch, contraction_scratch};
-use crate::nevpt2::sc_adjoint::rows_adjoint_scratch;
+use crate::nevpt2::pc_adjoint::contraction_scratch;
 
 /// The bilinear form Q one class is differentiated at (the module's "The
 /// form").
 ///
 /// Each amplitude set is the class's coordinates laid as
-/// [`Solution::amplitudes`](super::Solution::amplitudes)' share of it: the
-/// + block's pairs, `m_+` a pair, then the − block's.
-#[derive(Clone, Copy, Debug)]
+/// [`Solution::amplitudes`](super::Solution::amplitudes)' share of it: `m` a
+/// tuple in PC's order, or a paired class's + block's pairs, `m_+` a pair,
+/// then the − block's.
+#[derive(Clone, Copy)]
 pub struct Form<'a> {
     /// The class and its bases, held fixed.
     pub basis: &'a Solved,
@@ -97,6 +101,10 @@ pub struct Form<'a> {
     pub metric: &'a [AmplitudePair<'a>],
     /// M_b, V's.
     pub linear: &'a [f64],
+    /// A further bar on S as [`super::classes::class_block`] builds it,
+    /// row-major `d × d`, taken back with S̄ (the kept span's turn's); none
+    /// for Sijrs, which has no S.
+    pub metric_bar: Option<Part<'a, f64>>,
 }
 
 /// Two amplitude sets a matrix is taken between, `left · X right`.
@@ -111,9 +119,9 @@ pub struct AmplitudePair<'a> {
 /// The bars one class's reverse adds onto, each its field's layout and
 /// length (the module's "The bars"); the caller zeroes them.
 ///
-/// dm2f = dm2 · f, dm3f = dm3 · f and `E0^act = Σ_tu f_tu γ_tu` are inputs
-/// of their own here, their bars summed over the classes before the caller
-/// takes them onto dm2, dm3, γ and f_tu. A's E0^act stands beside the
+/// dm2f = dm2 · f, dm3f = dm3 · f, dm4f and `E0^act = Σ_tu f_tu γ_tu` are
+/// inputs of their own here, their bars summed over the classes before the
+/// caller takes them onto dm2, dm3, the CI vector, γ and f_tu. A's E0^act stands beside the
 /// connected RDMs alone (`dm2f − E0^act dm1`): a metric's constant terms
 /// carry none, their ⟨F⟩ and their E0^act cancelled in the forward. The
 /// bases are held: where a cut drops a mode, the kept span's rotation is in
@@ -123,15 +131,20 @@ pub struct Bars<'a> {
     pub dm1: PartMut<'a, f64>,
     /// On dm2, `n_act⁴`.
     pub dm2: PartMut<'a, f64>,
-    /// On dm3, `n_act⁶`: what a metric reads of it, which no paired class's
-    /// does; dm3f's bar goes onto it by the caller.
+    /// On dm3, `n_act⁶`.
     pub dm3: PartMut<'a, f64>,
     /// On dm2f = ⟨E_pq F⟩, `n_act²`.
     pub dm2f: PartMut<'a, f64>,
     /// On dm3f = ⟨E_pq E_rs F⟩, `n_act⁴`.
     pub dm3f: PartMut<'a, f64>,
-    /// On f_tu through the label dressing, `n_act²`, raw.
+    /// On dm4f = ⟨E_pq E_rs E_tu F⟩, `n_act⁶`: Sr's and Si's.
+    pub dm4f: PartMut<'a, f64>,
+    /// On f_tu through the label dressing, `n_act²`, raw: the caller
+    /// symmetrizes once, after dm2f's and dm3f's bars have gone onto it.
     pub f_act: PartMut<'a, f64>,
+    /// On F^I, `n_mo²`: the rectangular bar at the block Sr (f_ta's place),
+    /// Si (f_it's) or Sir (f_ia's) reads, whole there.
+    pub inactive: PartMut<'a, f64>,
     /// On E0^act, host.
     pub e0_act: &'a mut f64,
     /// On the correlated core orbital energies, host.
@@ -166,10 +179,10 @@ fn label_dims(class: Class, n: usize, d: usize) -> impl Iterator<Item = (f64, [u
 }
 
 /// `class`'s reverse over `c` at a batch of `width` of its batch axis, 0
-/// the whole extent: the device doubles S and A and their front, U, T, T̄,
-/// the three `d²` bars, the intermediates' bars, d̄1′ and d̄2′ and a scalar,
-/// then the most of the block's build, the quadratic form's, the walk's
-/// and the metric's reverse; pinned, a batch's rows, a `d²` or δ.
+/// the whole extent: the device doubles S and A and their front, then the
+/// more of the block's build and [`held_len`]'s with the most of the
+/// one-body rows' and S₁'s build, the walk, the quadratic form's and the
+/// blocks' way back; pinned, a batch's rows, a `d²` or δ.
 fn plan(class: Class, c: &Counts, width: usize) -> Result<Plan> {
     let n = c.act;
     let (d, extent) = sizes(class, c);
@@ -194,47 +207,66 @@ fn plan(class: Class, c: &Counts, width: usize) -> Result<Plan> {
             pinned: 0,
         });
     }
-    let d2 = d * d;
+    let (d2, two) = (d * d, [n, n]);
     let rows = tuples(class, c, step) * d;
-    let (block, spec, ..) = walked(class)[0];
-    let dims = slab_dims(block, c, step);
-    let slabs = 2 * dims.iter().product::<usize>();
-    let contraction = contraction_scratch(
-        spec,
-        &dims,
-        &t_dims(class, n, d),
-        &y_dims(class, c, step, d),
-    )?;
-    let walk = rows + slabs + contraction.max(block.scratch(c, step));
-    let mut back = back_scratch(class, n)?;
-    for &which in metric(class) {
-        back = back.max(rows_adjoint_scratch(which, n)?);
-    }
+    let made = made_len(class, n);
+    let build = build_len(class, c)?;
+    let connected: usize = connected_lens(class, n).iter().sum();
+    let mut back = 1 + connected + Metric::back_scratch(class, n, d)?;
     for (_, cube) in label_dims(class, n, d) {
-        let two = [n, n];
         back = back
             .max(einsum_scratch(DRESSING[0], &[&cube, &cube], &two)?)
             .max(einsum_scratch(DRESSING[1], &[&cube, &two], &cube)?);
     }
-    let held = front_len(class, c) + made_len(class, n);
-    let block = block_scratch(class, c)? - held;
-    let after = bars_len(class, n, d) + (2 * rows + 4 * d2).max(walk).max(d2 + back);
+    let stages = (2 * rows + 4 * d2)
+        .max(rows + walk_len(class, c, step, d)?)
+        .max(back)
+        .max(rows_scratch(class, c)?)
+        .max(build - made);
+    let after = held_len(class, c) + stages;
     Ok(Plan {
         step,
-        device: 2 * d2 + held + block.max(after),
+        device: 2 * d2 + front_len(class, c) + made + build.max(after),
         pinned: d2.max(rows).max(n * n),
     })
 }
 
-/// The tenants every stage after the block's build shares: U, T, T̄, W,
-/// W_Δ and S̄'s `d²`, the intermediates' bars, d̄1′, d̄2′ and the scalar.
-fn bars_len(class: Class, n: usize, d: usize) -> usize {
-    6 * d * d + made_len(class, n) + n * n + d2_len(class, n) + 1
+/// A batch of `step`'s one-body rows and their bar, and its slabs, their
+/// bars and contractions, over `d` modes.
+fn walk_len(class: Class, c: &Counts, step: usize, d: usize) -> Result<usize> {
+    let (n, y) = (c.act, y_dims(class, c, step, d));
+    let row = rows_block(class, c, 0, step).dims().to_vec();
+    let (mut held, mut most) = (0, 0);
+    if let Some(spec) = one_body(class) {
+        held = 2 * row.iter().product::<usize>();
+        most = contraction_scratch(spec, &row, &t1_dims(class, n, d), &y)?;
+    }
+    for &(block, spec, ..) in walked(class).iter().filter(|w| w.2 == 0) {
+        let dims = slab_dims(block, c, step);
+        let mut work = contraction_scratch(spec, &dims, &t_dims(class, n, d), &y)?;
+        if class == Class::Sr {
+            work = work.max(einsum_scratch(SR_DIAGONAL, &[&[n, n], &row], &dims)?);
+        }
+        let slabs = 2 * dims.iter().product::<usize>();
+        most = most.max(slabs + work.max(block.scratch(c, step)));
+    }
+    Ok(held + most)
 }
 
-/// d̄2′'s doubles, where A reads dm3.
-fn d2_len(class: Class, n: usize) -> usize {
-    usize::from(reads_dm3(class)) * n.pow(4)
+/// The tenants every stage after the block's build shares: U, T̄, Ā, S̄, W
+/// and W_Δ (`d²` each), S₁, S̄₁, t1 and t̄1 (`d n1` each) and h1's bar.
+fn held_len(class: Class, c: &Counts) -> usize {
+    let d = sizes(class, c).0;
+    6 * d * d + 4 * d * n1(class, c.act) + rows_len(class, c)
+}
+
+/// d̄1′'s, d̄2′'s and d̄3′'s doubles, each where A reads it.
+fn connected_lens(class: Class, n: usize) -> [usize; 3] {
+    [
+        n * n,
+        usize::from(reads_dm3(class)) * n.pow(4),
+        usize::from(reads_dm4f(class)) * n.pow(6),
+    ]
 }
 
 /// PC's tuples over `nb` of `class`'s batch axis, Sijrs's a slab's
@@ -264,7 +296,6 @@ fn tuples_of(class: Class, c: &Counts, nb: usize) -> usize {
 ///
 /// # Errors
 /// `InvalidConfig` for a contraction past the BLAS's 32-bit dispatch.
-#[debug_requires(pairs_up(class), "the class pairs: Sijrs, Sijr, Srsi, Srs or Sij")]
 pub fn class_adjoint_scratch(
     class: Class,
     counts: &Counts,
@@ -288,17 +319,19 @@ pub fn class_adjoint_scratch(
 /// upload a batch and a read of E0^act's bar.
 ///
 /// # Errors
+/// `InvalidConfig` for Sr or Si over inputs with no dm4f;
 /// `Unsupported` for inputs whose core-refilling functions are struck, or
 /// an extent past the BLAS's 32-bit index; `InvalidConfig` for `scratch`
-/// or `host` under a batch of one's, or a contraction past that dispatch; an intermediate's, a
-/// slab's, a contraction's, a copy's or a gemm's failure, the bars then
-/// unspecified.
+/// or `host` under a batch of one's, or a contraction past that dispatch;
+/// an intermediate's, a slab's, a contraction's, a copy's or a gemm's
+/// failure, the bars then unspecified.
 ///
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
 #[debug_requires(
-    of.basis.paired.as_ref().is_some_and(|p| pairs_up(p.class) && p.class == of.basis.class),
-    "the class pairs and its ± bases are its own"
+    of.basis.paired.as_ref().map(|p| p.class)
+        == pairs_up(of.basis.class).then_some(of.basis.class),
+    "a paired class's ± bases are its own"
 )]
 #[debug_requires(
     eq!(of.linear.len(), of.basis.len)
@@ -313,6 +346,8 @@ pub fn class_adjoint_scratch(
         && eq!(bars.dm3.len(), inputs.space.counts.act.pow(6))
         && eq!(bars.dm2f.len(), inputs.space.counts.act.pow(2))
         && eq!(bars.dm3f.len(), inputs.space.counts.act.pow(4))
+        && eq!(bars.dm4f.len(), inputs.space.counts.act.pow(6))
+        && eq!(bars.inactive.len(), inputs.inactive.len())
         && eq!(bars.f_act.len(), inputs.space.counts.act.pow(2))
         && eq!(bars.e_core.len(), inputs.space.counts.core)
         && eq!(bars.e_virt.len(), inputs.space.counts.virt),
@@ -333,11 +368,6 @@ where
 {
     let class = of.basis.class;
     let c = inputs.space.counts;
-    let Some(paired) = &of.basis.paired else {
-        return Err(Error::config(format!(
-            "caspt2 {class:?} reverse: its basis holds no ± blocks"
-        )));
-    };
     if of.basis.len == 0 {
         return Ok(());
     }
@@ -347,7 +377,7 @@ where
         )));
     }
     let plan = fit(class, &c, scratch.len(), host.as_ref().map_or(0, H::len))?;
-    let pairs = Pairs::new(inputs, of, paired);
+    let pairs = Pairs::new(inputs, of);
     pairs.onto_energies(bars);
     let reverse = Reverse {
         gpu,
@@ -361,13 +391,32 @@ where
     }
 
     let (n, d) = (c.act, sizes(class, &c).0);
+    let m = of.basis.u.len() / d;
     let (mut s, mut rest) = split_at_mut(scratch, d * d);
     let (mut a, mut rest) = split_at_mut(&mut rest, d * d);
     class_block(gpu, class, inputs, host, &mut s, &mut a, &mut rest)?;
-    // The block's front and its made intermediates stand where it left them.
-    let (front, mut rest) = split_at_mut(&mut rest, front_len(class, &c));
+    // The block's front and its made intermediates stand where it left
+    // them; the one-body rows go in beside.
+    let (mut front, mut rest) = split_at_mut(&mut rest, front_len(class, &c));
     let (made, mut rest) = split_at_mut(&mut rest, made_len(class, n));
+    fill_rows(gpu, class, inputs, &mut front, &mut rest)?;
     let (energy_inputs, connected) = read_front(class, inputs, &front);
+    let one = n1(class, n);
+    let (u, mut rest) = split_at_mut(&mut rest, d * m);
+    let (t_bar, mut rest) = split_at_mut(&mut rest, d * m);
+    let (mut a_bar, mut rest) = split_at_mut(&mut rest, d * d);
+    let (s_bar, mut rest) = split_at_mut(&mut rest, d * d);
+    let (mut w_a, mut rest) = split_at_mut(&mut rest, d * d);
+    let (mut w_s, mut rest) = split_at_mut(&mut rest, d * d);
+    let (mut s1, mut rest) = split_at_mut(&mut rest, d * one);
+    let (s1_bar, mut rest) = split_at_mut(&mut rest, d * one);
+    let (t1, mut rest) = split_at_mut(&mut rest, m * one);
+    let (t1_bar, mut rest) = split_at_mut(&mut rest, m * one);
+    let (rows_bar, mut rest) = split_at_mut(&mut rest, rows_len(class, &c));
+    if one > 0 {
+        let to = [&mut s, &mut s1];
+        regroup(gpu, class, &c, &energy_inputs, &made, to, &mut rest)?;
+    }
     let mut no_flag = None::<PinnedBuf<i32>>;
     let mut walk = Walk {
         gpu,
@@ -376,43 +425,50 @@ where
         host,
         host_info: &mut no_flag,
     };
-    let (mut u, mut rest) = split_at_mut(&mut rest, d * d);
-    let (mut t_bar, mut rest) = split_at_mut(&mut rest, d * d);
-    let (mut a_bar, mut rest) = split_at_mut(&mut rest, d * d);
-    let (mut s_bar, mut rest) = split_at_mut(&mut rest, d * d);
-    let (mut w, mut rest) = split_at_mut(&mut rest, 2 * d * d);
-    // S̄ of b, then the quadratic form's on S and on A, symmetrized.
+    // S̄ of V, then the quadratic form's on S and on A, symmetrized.
     let s = part(&s, 0, d * d);
-    reverse.linear(
-        &mut walk,
-        of.basis,
+    let mut at = Linear {
+        basis: &of.basis.u,
         s,
-        [&mut u, &mut a, &mut t_bar, &mut s_bar],
-        lambda,
-        &mut rest,
-    )?;
-    let (mut w_a, mut w_s) = split_at_mut(&mut w, d * d);
+        s1: part(&s1, 0, d * one),
+        h1: part(
+            &front,
+            front.len() - rows_len(class, &c),
+            rows_len(class, &c),
+        ),
+        u,
+        t: part_mut(&mut a, 0, d * m),
+        t_bar,
+        s_bar,
+        t1,
+        t1_bar,
+        s1_bar,
+        rows_bar,
+    };
+    reverse.linear(&mut walk, &mut at, &mut bars.inactive, lambda, &mut rest)?;
+    let Linear {
+        mut s_bar, s1_bar, ..
+    } = at;
     gpu.stream().copy_device(&mut w_s, &s_bar)?;
     gpu.stream().zero(&mut w_a)?;
-    pairs.quadratic(
-        &mut walk,
-        tuples(class, &c, plan.step) * d,
-        [&mut w_a, &mut w_s],
-        &mut rest,
-    )?;
-    let half = (0.5, Parity::Symmetric);
-    fb_recipes::symmetrize(gpu, d, half, &w_a, &mut a_bar)?;
-    fb_recipes::symmetrize(gpu, d, half, &w_s, &mut s_bar)?;
+    let room = tuples(class, &c, plan.step) * d;
+    pairs.quadratic(&mut walk, room, [&mut w_a, &mut w_s], &mut rest)?;
+    fb_recipes::symmetrize(gpu, d, (0.5, Parity::Symmetric), &w_a, &mut a_bar)?;
+    fb_recipes::symmetrize(gpu, d, (0.5, Parity::Symmetric), &w_s, &mut s_bar)?;
     let a_bar = part(&a_bar, 0, d * d);
     let back = Back {
         gpu,
         class,
         inputs: &energy_inputs,
-        made: part(&made, 0, made.len()),
+        metric: Metric::held(gpu, class, energy_inputs, part(&made, 0, made.len())),
         e0_act: inputs.e0 - 2.0 * inputs.canonical.e_core.iter().sum::<f64>(),
     };
     back.dressing([s, a_bar, connected.f_act], &mut s_bar, bars, &mut rest)?;
-    back.metric(part(&s_bar, 0, d * d), bars, &mut rest)?;
+    if let Some(more) = of.metric_bar {
+        back.metric(more, None, bars, &mut rest)?;
+    }
+    let s1_bar = part(&s1_bar, 0, s1_bar.len());
+    back.metric(part(&s_bar, 0, d * d), Some(s1_bar), bars, &mut rest)?;
     back.connected(&mut walk, a_bar, bars, &mut rest)
 }
 

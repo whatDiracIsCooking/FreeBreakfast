@@ -289,8 +289,8 @@ pub(crate) fn metric_back(
 ///
 /// The class over `n` active orbitals, the state's inputs, the two bars,
 /// `sym` on S (row-major `d × d`, as the matrix it is the bar of was
-/// built) and `s1_bar` on S₁, and the intermediates `built` (`made`, of
-/// `lens`).
+/// built) and `s1_bar` on S₁, empty where none is, and the intermediates
+/// `built` (`made`, of `lens`).
 pub(crate) struct MetricBack<'a, 'i> {
     pub(crate) gpu: &'a GpuResources,
     pub(crate) class: Class,
@@ -333,6 +333,9 @@ impl MetricBack<'_, '_> {
             1.0,
             work,
         )?;
+        if self.s1_bar.is_empty() {
+            return Ok(());
+        }
         let ops = [(inputs.dm2, &all[..4])];
         einsum_adjoint(
             gpu,
@@ -364,6 +367,9 @@ impl MetricBack<'_, '_> {
             (Intermediate::Dm3H, S3_METRIC, 6, self.sym),
             (Intermediate::Dm2H, S3_ONE_BODY, 4, self.s1_bar),
         ] {
+            if from.is_empty() {
+                continue;
+            }
             let j = self.at(built, which)?;
             let mut to = part_mut(made_bar, offs[j], lens[j]);
             let ops = [(part(&made, offs[j], lens[j]), &all[..rank])];
@@ -428,6 +434,9 @@ impl MetricBack<'_, '_> {
                 let to = &mut bars.dm2;
                 einsum_adjoint(gpu, spec, &ops, 0, to, s22, inputs.delta, alpha, work)?;
             }
+        }
+        if self.s1_bar.is_empty() {
+            return Ok(());
         }
         // S₁ = [2 dm1[q,p]; −dm1[q,p]].
         let dm1_t = Block::whole(&[n, n]).permuted(&[1, 0]);

@@ -7,13 +7,13 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::budget::PinnedBuf;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, blas_extent, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    blas_extent, part, part_mut, split_at_mut,
 };
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, contract, permute};
 
-use super::super::{FockBlock, Inputs};
+use super::super::{FockBlock, Inputs, Space};
 use super::layout::{
     SR_EXCHANGE, block_scratch, front_len, held, labels, made_len, metric, needs_dm3, reads_dm3,
     reads_dm4f, rows_blocks, rows_len, struck, zeros_len,
@@ -144,6 +144,18 @@ where
     Ok(())
 }
 
+/// Where `class`'s one-body rows stand in F^I, and the rows' extents. F^I
+/// is symmetric: each block is read as its transpose's.
+pub(in crate::caspt2) fn rows_of(class: Class, space: &Space) -> (Block, [usize; 2]) {
+    let c = space.counts;
+    let (from, dims) = match class {
+        Class::Sr => (FockBlock::ActiveVirtual, [c.virt, c.act]),
+        Class::Si => (FockBlock::CoreActive, [c.act, c.core]),
+        _ => (FockBlock::CoreVirtual, [c.virt, c.core]),
+    };
+    (space.block(from).permuted(&[1, 0]), dims)
+}
+
 /// The one-body rows at the end of a filled `front`, PC's `h1e_v_*` of
 /// `class` out of F^I (the module's "S, b and the walk"); `work` Sr's
 /// contraction's scratch ([`rows_scratch`]).
@@ -162,14 +174,7 @@ pub(crate) fn fill_rows(
     }
     let at = front_len(class, &c) - len;
     let mut rows = part_mut(front, at, len);
-    let space = inputs.space;
-    // F^I is symmetric: each block read as its transpose's.
-    let (from, dims) = match class {
-        Class::Sr => (FockBlock::ActiveVirtual, [c.virt, c.act]),
-        Class::Si => (FockBlock::CoreActive, [c.act, c.core]),
-        _ => (FockBlock::CoreVirtual, [c.virt, c.core]),
-    };
-    let from = space.block(from).permuted(&[1, 0]);
+    let (from, dims) = rows_of(class, &inputs.space);
     permute(
         gpu,
         1.0,
@@ -417,8 +422,20 @@ pub(super) fn matrix(
     let n = counts.act;
     let len = metric(class).last().map_or(0, |m| m.len(n));
     let last = part(from, made_len(class, n) - len, len);
+    let d = class::sizes(class, counts).0;
     match class {
-        Class::Sr | Class::Si | Class::Sir => regroup(gpu, class, counts, inputs, from, to, work),
+        Class::Sr | Class::Si | Class::Sir => {
+            let (mut s1, mut work) = split_at_mut(work, d * class::n1(class, n));
+            regroup(
+                gpu,
+                class,
+                counts,
+                inputs,
+                from,
+                [&mut part_mut(to, 0, d * d), &mut s1],
+                &mut work,
+            )
+        }
         Class::Srsi => gpu.stream().copy_device(to, &inputs.dm1),
         Class::Srs => {
             // S[pq, ab] = rm2[p, q, b, a].
@@ -436,25 +453,23 @@ pub(super) fn matrix(
     }
 }
 
-/// S of `class` by PC's regrouping over `inputs` and the metric's
-/// intermediates `from` (laid as [`metric`]'s), row-major `d × d` into
-/// `to`; `work` S₁'s `d n1`, Sir's `n_act⁴` of S₂₂ and the regrouping's
-/// own ([`build_len`]).
+/// S (row-major `d × d`) and S₁ (row-major `d × n1`) of `class`, one of
+/// Sr, Si and Sir, into `to`'s two, by PC's regrouping over `inputs` and
+/// the metric's intermediates `from` (laid as [`metric`]'s); `work` Sir's
+/// `n_act⁴` of S₂₂ and the regrouping's own ([`build_len`]).
 #[track_caller]
-fn regroup(
+pub(in crate::caspt2) fn regroup(
     gpu: &GpuResources,
     class: Class,
     counts: &Counts,
     inputs: &EnergyInputs<'_>,
     from: &impl DeviceSlice<f64>,
-    to: &mut impl DeviceSliceMut<f64>,
+    to: [&mut PartMut<'_, f64>; 2],
     work: &mut impl DeviceSliceMut<f64>,
-) -> Result<()> {
+) -> Status {
     let n = counts.act;
-    let d = class::sizes(class, counts).0;
     let s22 = usize::from(class == Class::Sir) * n.pow(4);
     let (mut empty, mut rest) = split_at_mut(work, 0);
-    let (mut s1, mut rest) = split_at_mut(&mut rest, d * class::n1(class, n));
     let (mut tmp, mut rest) = split_at_mut(&mut rest, s22);
     let (mut no_host, mut no_info) = (None::<PinnedBuf<f64>>, None::<PinnedBuf<i32>>);
     let walk = Walk {
@@ -466,14 +481,8 @@ fn regroup(
     };
     let list = metric(class);
     let get = |which: Intermediate| made_part(list, n, from, which);
-    walk.regroup(
-        class,
-        &get,
-        false,
-        (&mut part_mut(to, 0, d * d), &mut empty, &mut s1),
-        &mut tmp,
-        &mut rest,
-    )
+    let [s, s1] = to;
+    walk.regroup(class, &get, false, (s, &mut empty, s1), &mut tmp, &mut rest)
 }
 
 /// Builds the metric S and the Fock block A of `class` for the state

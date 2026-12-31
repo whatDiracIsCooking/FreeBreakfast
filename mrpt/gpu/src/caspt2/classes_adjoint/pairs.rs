@@ -1,4 +1,4 @@
-//! The form over its ± tuples: Δ̄, V's rows' bar and the `d × d` W of each
+//! The form over its tuples: Δ̄, V's rows' bar and the `d × d` W of each
 //! block.
 
 use std::ops::DerefMut;
@@ -9,67 +9,75 @@ use fb_core_gpu::device::{
 };
 
 use super::super::Inputs;
-use super::super::classes::{OrbitalEnergies, Paired, exchanged, tuple_delta, tuple_orbitals};
+use super::super::classes::{OrbitalEnergies, exchanged, tuple_delta, tuple_orbitals};
 use super::{BASIS, Bars, Form};
 use crate::class::{Class, sizes};
 use crate::integrals::Counts;
 use crate::nevpt2::pc::Walk;
 
-/// c_± of the module's "The form".
-fn block_scales(class: Class) -> [f64; 2] {
-    match class {
-        Class::Sijr | Class::Srsi => [1.0, 3.0],
-        _ => [2.0, 2.0],
-    }
-}
-
-/// The form over its ± tuples, on the host.
+/// The form over its tuples, on the host: a paired class's two ± blocks,
+/// or the one block of a class with none, over PC's U and its tuples.
 pub(super) struct Pairs<'a> {
     of: &'a Form<'a>,
-    paired: &'a Paired,
-    /// Each block's ± tuples' first of PC's.
+    class: Class,
+    /// Each block's U, `d × m` column-major, over its `modes`.
+    u: [&'a [f64]; 2],
+    modes: [usize; 2],
+    /// c of the module's "The form", each block's.
+    scales: [f64; 2],
+    /// Each block's tuples' first of PC's.
     firsts: [Vec<usize>; 2],
-    /// Each block's ± tuples' Δ.
+    /// Each block's tuples' Δ.
     deltas: [Vec<f64>; 2],
 }
 
 impl<'a> Pairs<'a> {
-    pub(super) fn new(inputs: &Inputs<'_>, of: &'a Form<'a>, paired: &'a Paired) -> Self {
+    pub(super) fn new(inputs: &Inputs<'_>, of: &'a Form<'a>) -> Self {
+        let class = of.basis.class;
         let energies = OrbitalEnergies {
             core: &inputs.canonical.e_core[inputs.space.frozen..],
             virt: &inputs.canonical.e_virt,
         };
-        let firsts = [0, 1].map(|b| paired.firsts(b));
-        let deltas = firsts.each_ref().map(|f| {
-            f.iter()
-                .map(|&t| tuple_delta(paired.class, energies, t))
-                .collect()
-        });
+        let (u, modes, scales, firsts) = if let Some(paired) = &of.basis.paired {
+            let scales = match class {
+                Class::Sijr | Class::Srsi => [1.0, 3.0],
+                _ => [2.0, 2.0],
+            };
+            let modes = paired.lambda.each_ref().map(Vec::len);
+            let u = paired.u.each_ref().map(Vec::as_slice);
+            (u, modes, scales, [0, 1].map(|b| paired.firsts(b)))
+        } else {
+            let m = of.basis.u.len() / sizes(class, &inputs.space.counts).0;
+            let tuples = 0..of.basis.len / m;
+            let u: [&[f64]; 2] = [&of.basis.u, &[]];
+            (u, [m, 0], [1.0, 1.0], [tuples.collect(), Vec::new()])
+        };
+        let deltas = firsts
+            .each_ref()
+            .map(|f| f.iter().map(|&t| tuple_delta(class, energies, t)).collect());
         Self {
             of,
-            paired,
+            class,
+            u,
+            modes,
+            scales,
             firsts,
             deltas,
         }
     }
 
-    /// Block `b`'s kept modes a ± tuple.
-    fn modes(&self, b: usize) -> usize {
-        self.paired.lambda[b].len()
-    }
-
     /// Block `b`'s share of the class's coordinates `x`.
     fn block<'x>(&self, b: usize, x: &'x [f64]) -> &'x [f64] {
-        let plus = self.firsts[0].len() * self.modes(0);
-        if b == 0 { &x[..plus] } else { &x[plus..] }
+        let first = self.firsts[0].len() * self.modes[0];
+        if b == 0 { &x[..first] } else { &x[first..] }
     }
 
-    /// Each ± tuple's Δ̄ (the module's "The bars") onto the orbital
+    /// Each tuple's Δ̄ (the module's "The bars") onto the orbital
     /// energies' bars.
     pub(super) fn onto_energies(&self, bars: &mut Bars<'_>) {
         let extents = [bars.e_core.len(), bars.e_virt.len()];
         for (b, firsts) in self.firsts.iter().enumerate() {
-            let m = self.modes(b);
+            let m = self.modes[b];
             if m == 0 {
                 continue;
             }
@@ -77,7 +85,7 @@ impl<'a> Pairs<'a> {
                 let (left, right) = (self.block(b, pair.left), self.block(b, pair.right));
                 for ((l, t), &first) in left.chunks(m).zip(right.chunks(m)).zip(firsts) {
                     let bar: f64 = l.iter().zip(t).map(|(l, t)| l * t).sum();
-                    let [virt, core] = tuple_orbitals(self.paired.class, extents, first);
+                    let [virt, core] = tuple_orbitals(self.class, extents, first);
                     for &r in virt.iter().flatten() {
                         bars.e_virt[r] += bar;
                     }
@@ -89,20 +97,19 @@ impl<'a> Pairs<'a> {
         }
     }
 
-    /// V's map's transpose on M_b: PC's walk's rows' bar z, `m` a tuple.
+    /// V's map's transpose on M_b: PC's walk's rows' bar z, `m` a tuple,
+    /// M_b itself where the class has no ± blocks.
     pub(super) fn linear_rows(&self, c: &Counts) -> Vec<f64> {
+        let Some(paired) = &self.of.basis.paired else {
+            return self.of.linear.to_vec();
+        };
         let m_b = [0, 1].map(|b| self.block(b, self.of.linear));
-        exchanged(
-            self.paired.class,
-            c,
-            self.paired.m,
-            &self.paired.to_tuples(m_b),
-        )
+        exchanged(self.class, c, paired.m, &paired.to_tuples(m_b))
     }
 
     /// The pairs' `W[Σ_t T_t L_tᵀ]` and `W[Σ_t (Δ_t T_t L_tᵀ + R_t P_tᵀ)]`
     /// (the module's "The bars"), `d × d` column-major, added onto `onto`'s
-    /// two; the ± tuples go up `room` doubles of their coordinates at a
+    /// two; the tuples go up `room` doubles of their coordinates at a
     /// time, `scratch` two of those and four `d²`.
     #[track_caller]
     pub(super) fn quadratic<H, I>(
@@ -116,7 +123,7 @@ impl<'a> Pairs<'a> {
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
         I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
     {
-        let (gpu, class) = (walk.gpu, self.paired.class);
+        let (gpu, class) = (walk.gpu, self.class);
         let d = sizes(class, walk.counts).0;
         let di = blas_extent(BASIS, d)?;
         let (mut left, mut rest) = split_at_mut(scratch, room);
@@ -125,14 +132,14 @@ impl<'a> Pairs<'a> {
         let (mut w_a, mut rest) = split_at_mut(&mut rest, d * d);
         let (mut w_s, mut z) = split_at_mut(&mut rest, d * d);
         let [onto_a, onto_s] = onto;
-        for (b, scale) in block_scales(class).into_iter().enumerate() {
-            let m = self.modes(b);
+        for (b, scale) in self.scales.into_iter().enumerate() {
+            let m = self.modes[b];
             if m == 0 {
                 continue;
             }
             let mi = blas_extent(BASIS, m)?;
             let mut u = part_mut(&mut u, 0, d * m);
-            walk.put(&mut u, self.paired.u[b].iter().copied())?;
+            walk.put(&mut u, self.u[b].iter().copied())?;
             let (mut w_a, mut w_s) = (part_mut(&mut w_a, 0, m * m), part_mut(&mut w_s, 0, m * m));
             gpu.stream().zero(&mut w_a)?;
             gpu.stream().zero(&mut w_s)?;
@@ -141,7 +148,7 @@ impl<'a> Pairs<'a> {
                 let (l, t) = (self.block(b, pair.left), self.block(b, pair.right));
                 let tuples = room / m;
                 for (k, (l, t)) in l.chunks(tuples * m).zip(t.chunks(tuples * m)).enumerate() {
-                    let ti = blas_extent("caspt2 reverse: a run of ± tuples", l.len() / m)?;
+                    let ti = blas_extent("caspt2 reverse: a run of tuples", l.len() / m)?;
                     let mut left = part_mut(&mut left, 0, l.len());
                     let mut right = part_mut(&mut right, 0, t.len());
                     walk.put(&mut left, l.iter().copied())?;
