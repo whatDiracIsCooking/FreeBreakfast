@@ -69,7 +69,7 @@ const ORBIT_MEAN: f64 = 5.0 / 6.0;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 81] = [
+const EXAMPLES: [&str; 82] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -136,6 +136,7 @@ const EXAMPLES: [&str; 81] = [
     "qd_nevpt2_uniform_nac.toml",
     "qd_nevpt2_uniform_hessian.toml",
     "qd_nevpt2_dw_uniform.toml",
+    "qd_nevpt2_naf.toml",
     "nevpt2_hessian.toml",
     "nevpt2_cubic.toml",
     "nevpt2_pc_cubic.toml",
@@ -1750,15 +1751,13 @@ fn nevpt2_casci_example() {
     }
 }
 
-/// The QD-NEVPT2 examples, fixed and dynamic weights, the second also
-/// over the uniform perturber space (`"perturbers": "uniform"` in its
-/// record alone): each SCF energy at
-/// the DF-RHF's bar, and `nevpt2.json`'s effective Hamiltonian over the two
-/// roots: symmetric exactly (it is ½ (C + Cᵀ) plus the diagonal), its
-/// eigenvalues ascending and their sum its trace (1e-12, the
-/// eigensolve's rounding), its eigenvectors unit columns (1e-12), each
-/// with its largest-magnitude component positive; the roots' diagonal
-/// classes beside it, their sum each root's correlation energy (1e-12).
+/// The QD-NEVPT2 examples, fixed and dynamic weights, the second also over
+/// the uniform perturber space (its record alone says so), the first also over
+/// natural auxiliary functions: each SCF energy at the DF-RHF's bar, and
+/// `nevpt2.json`'s H_eff over the two roots: symmetric exactly (½ (C + Cᵀ)
+/// plus the diagonal), and, at 1e-12 for rounding, its eigenvalues ascending
+/// and summing to its trace, its eigenvectors unit columns with the largest
+/// component positive, and each root's classes summing to its correlation energy.
 /// The values are `nevpt2_qd_device.rs`'s to check.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
@@ -1775,6 +1774,7 @@ fn qd_nevpt2_examples() {
         ("qd_nevpt2.toml", "sc", 1, None),
         ("qd_nevpt2_dw.toml", "pc", 0, None),
         ("qd_nevpt2_dw_uniform.toml", "pc", 0, Some("uniform")),
+        ("qd_nevpt2_naf.toml", "pc", 0, None),
     ] {
         let dir = ran(&format!("example_{file}"), file);
         energy_at_bar(&dir, WATER_ENERGY);

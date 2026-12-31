@@ -18,7 +18,8 @@ pub(super) struct Ctx<'a, 'l> {
     pub(super) scratch: &'l Lease<'l>,
     /// What the roots are over.
     pub(super) shape: Shape,
-    /// The class walks' counts.
+    /// The class walks' counts, `aux` the functions kept once the blocks
+    /// are projected.
     pub(super) counts: Counts,
     /// Whether the walks are PC's, else SC's.
     pub(super) pc: bool,
@@ -166,8 +167,8 @@ impl<'l> Body<'l> {
     }
 }
 
-/// The walks' source over the shared blocks ([`Streamed`]): B_aa, B_ca
-/// and B_va whole on gpu0, B_cv on the transforms' host end `h_mo`, where
+/// The walks' source over the shared blocks ([`Streamed`]), each the head
+/// of its tenant at `counts`: B_aa, B_ca and B_va whole on gpu0, B_cv on the transforms' host end `h_mo`, where
 /// [`mo_blocks`] left it, and B_vc the same doubles with its pair
 /// swapped, streamed through `slots` and `h_stage`.
 pub(super) fn source<'s, 'l>(
@@ -177,14 +178,18 @@ pub(super) fn source<'s, 'l>(
     slots: &'s mut [DeviceScratch<'_, f64>; 2],
     h_stage: &'s mut Option<PinnedScratch<'l, f64>>,
 ) -> Streamed<'s, PinnedScratch<'l, f64>> {
-    let (q, nv) = (counts.aux, counts.virt);
+    let (q, nv, lens) = (counts.aux, counts.virt, counts.lens());
     let data = h_mo.as_deref().expect("the transforms' host end is home");
-    let data = &data[..counts.lens().cv];
+    let data = &data[..lens.cv];
     let [aa, ca, va] = resident;
     let [s0, s1] = slots;
     let (l0, l1) = (s0.len(), s1.len());
     Streamed::new(
-        [whole(aa), whole(ca), whole(va)],
+        [
+            part(aa, 0, lens.aa),
+            part(ca, 0, lens.ca),
+            part(va, 0, lens.va),
+        ],
         (
             BHost::Lent(data),
             [

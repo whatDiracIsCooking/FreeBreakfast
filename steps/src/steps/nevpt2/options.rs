@@ -17,6 +17,8 @@ use crate::steps::casscf::cubic::sum::refused;
 use crate::steps::cubic::Cubic;
 use crate::steps::densities::{Nevpt2, Scf};
 use crate::steps::eri::EriStep;
+use crate::steps::gradient::sum::Gradient;
+use crate::steps::hessian::sum::Hessian;
 use crate::steps::nac::Nac;
 
 /// The `[nevpt2]` table configures the state-specific strongly (SC) or
@@ -38,6 +40,9 @@ use crate::steps::nac::Nac;
 /// past it among them (a 1s active), `InvalidConfig` naming `[nevpt2]
 /// frozen_core`; and, `[cubic]` beside it, the cubic's refusals as the config
 /// is read (`docs/nevpt2_cubic.md`, "Config"), and past them `Unsupported`;
+/// a `naf_threshold` that is negative or no finite number, or beside
+/// `[gradient]`, `[hessian]`, `[cubic]`, `[nac]` or `load = true`,
+/// `InvalidConfig` naming both;
 /// and, as parsing refuses them, an unknown `contraction`, an unknown
 /// `perturbers`, a `tile_mib` of zero and an unknown key, each naming it and
 /// its line. `[hessian]` beside it is [`HessianTable`](crate::HessianTable)'s
@@ -89,6 +94,14 @@ pub struct Nevpt2Table {
     /// past the reference's core is refused.
     #[serde(deserialize_with = "crate::steps::mp2::options::frozen_core")]
     pub frozen_core: Option<usize>,
+    /// The least eigenvalue, in hartree, of the natural auxiliary functions
+    /// the perturbers' integrals keep (`docs/nevpt2.md`, "Natural auxiliary
+    /// functions"), for an energy alone. Absent, the default, the whole
+    /// fitting set; 0 keeps every function and only rotates them. 1e-3 is
+    /// the threshold measured, about half of a JKFIT set at under 0.1
+    /// mhartree a state; 1e-4 is the cautious one. The error grows with the
+    /// molecule.
+    pub naf_threshold: Option<f64>,
     /// The tile cap in MiB: every NEVPT2 step's RDM tiles of determinants,
     /// its `n_aux n_mo²` batches and its streamed blocks' slots are each
     /// declared and built under it, the energy's, the response's and the
@@ -114,6 +127,7 @@ impl Default for Nevpt2Table {
             quasi_degenerate: false,
             perturbers: Perturbers::StateSpecific,
             frozen_core: Some(0),
+            naf_threshold: None,
             tile_mib: None,
             load: false,
             write: None,
@@ -256,11 +270,36 @@ impl Table for Nevpt2Table {
                 space.n_core
             ));
         }
+        if let Some(why) = self.naf_threshold.and_then(|t| self.unprojected(t, config)) {
+            return refused(&why);
+        }
         self.cubic(config)
     }
 }
 
 impl Nevpt2Table {
+    /// Why `naf_threshold = t` is refused, `None` where it is taken: the
+    /// projection has no response, and a load does no work.
+    fn unprojected(&self, t: f64, config: &Config) -> Option<String> {
+        if !(t.is_finite() && t >= 0.0) {
+            return Some(format!(
+                "naf_threshold = {t}: a finite number of hartree, 0 or more"
+            ));
+        }
+        let beside = [
+            (config.written::<Gradient<Scf>>(), "[gradient]"),
+            (config.written::<Hessian<Scf>>(), "[hessian]"),
+            (config.written::<Cubic<Scf>>(), "[cubic]"),
+            (config.written::<Nac<Nevpt2>>(), "[nac]"),
+            (self.load, "load = true"),
+        ];
+        let (_, what) = beside.into_iter().find(|(written, _)| *written)?;
+        Some(format!(
+            "naf_threshold = {t} beside {what}: natural auxiliary functions are the computed \
+             energy's alone; remove the key"
+        ))
+    }
+
     /// `[cubic]` beside it (`docs/nevpt2_cubic.md`, "Config"), at
     /// `[cubic]`'s line, `InvalidConfig` naming the keys: a `[casci]`
     /// reference; `frozen_core` other than `false` or 0; a state average

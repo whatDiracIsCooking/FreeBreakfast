@@ -1,7 +1,7 @@
 //! The `nevpt2` step's scratch on gpu0 ([`layout`]): the strings, then
 //! [`fb_mrpt::nevpt2::state::Spans`]', QD's among them with
-//! `quasi_degenerate` and the uniform perturber space's with `perturbers
-//! = "uniform"`; and the reference's space ([`space`]).
+//! `quasi_degenerate`, the uniform perturber space's with `perturbers
+//! = "uniform"` and the projection's with `naf_threshold`; and the reference's space ([`space`]).
 
 use fb_ci::strings::{StringSet, StringSpans};
 use fb_core::error_handling::Result;
@@ -84,6 +84,10 @@ pub(super) fn layout(
     let body = match options.perturbers {
         Perturbers::Uniform => body.uniform(&mut device, &mut pinned, &mut lwork)?,
         Perturbers::StateSpecific => body,
+    };
+    let body = match options.naf_threshold {
+        Some(t) => body.natural(&mut device, &mut pinned, t, &mut lwork)?,
+        None => body,
     };
     Ok(Tenants {
         device,

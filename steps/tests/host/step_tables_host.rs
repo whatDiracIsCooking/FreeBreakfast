@@ -923,6 +923,7 @@ fn a_run_is_its_tables() {
             "qd_nevpt2_nac",
             format!("{scf} casscf nevpt2_response df_gradient nac"),
         ),
+        ("qd_nevpt2_naf", format!("{scf} casscf nevpt2")),
         (
             "qd_nevpt2_pc_cubic",
             format!(

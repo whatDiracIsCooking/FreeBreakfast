@@ -3,7 +3,7 @@
 
 use fb_ci::rdm::{self, rdm3, rdm3_scratch_len};
 use fb_ci::sigma::Layout as CiLayout;
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::device::{DeviceSlice, OP_N, OP_T, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
@@ -15,9 +15,10 @@ use fb_recipes::congruence;
 use fb_recipes::einsum::{Block, contract, permute};
 
 use super::body::{Body, Ctx, Once, source, whole};
+use super::naf::Naf;
 use super::{GPU0, Results, Shape};
 use crate::class::Batch;
-use crate::integrals::{MoBlocks, h2e, mo_blocks};
+use crate::integrals::{Counts, MoBlocks, h2e, mo_blocks};
 use crate::nevpt2::adjoint::tile_of;
 use crate::nevpt2::sc::EnergyInputs;
 use crate::nevpt2::{pc, sc};
@@ -225,14 +226,18 @@ pub(super) fn canonical_fock(
     Ok(())
 }
 
-/// 5: the MO blocks over C_r, h2e, and Σ_b (rb|ba) off `h1e_v_sr`.
+/// 5: the MO blocks over C_r, h2e, the blocks projected where `naf` is
+/// given, and Σ_b (rb|ba) off `h1e_v_sr`; the counts the blocks are left
+/// over.
 pub(super) fn mo_blocks_and_h2e(
     ctx: &Ctx<'_, '_>,
     held: &mut Held<'_>,
     body: &mut Body<'_>,
-) -> Status {
+    naf: Option<&mut Naf<'_>>,
+) -> Result<Counts> {
     let Shape { n, nf, a, v, .. } = ctx.shape;
-    let (m, counts, reference) = (n, &ctx.counts, ctx.reference);
+    // The whole set's, though an earlier root's blocks were projected.
+    let (m, counts, reference) = (n, &ctx.shape.counts(), ctx.reference);
     let stage = scope!(info, "mo blocks");
     {
         // B_cv and B_vc empty: left on the host end.
@@ -267,6 +272,11 @@ pub(super) fn mo_blocks_and_h2e(
         vc: part(aa, 0, 0),
     };
     h2e(gpu, counts, &blocks, &mut body.h2e, &mut body.h2e_scratch)?;
+    let counts = match naf {
+        Some(naf) => naf.project(gpu, body, counts)?,
+        None => *counts,
+    };
+    let [aa, _, va] = &body.resident;
     if v > 0 {
         contract(
             gpu,
@@ -280,7 +290,7 @@ pub(super) fn mo_blocks_and_h2e(
         )?;
     }
     stage.end([gpu.stream()])?;
-    Ok(())
+    Ok(counts)
 }
 
 /// Which root a stage is at, and whether under QD.

@@ -39,7 +39,8 @@ struct RootRecord {
 /// `perturbers` where it is `"uniform"`; a load reads it all back,
 /// refusing a record of another contraction, perturber space, frozen
 /// count or root count, or one without or with `quasi_degenerate` where
-/// the config differs.
+/// the config differs. `naf_threshold` is there where the config set it,
+/// and a load, which the key is refused beside, refuses its record.
 #[derive(Serialize, Deserialize)]
 struct Record {
     contraction: Contraction,
@@ -49,6 +50,8 @@ struct Record {
     quasi_degenerate: Option<QdRecord>,
     #[serde(default, skip_serializing_if = "Perturbers::is_state_specific")]
     perturbers: Perturbers,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    naf_threshold: Option<f64>,
 }
 
 /// QD's part of `nevpt2.json`: H_eff by rows, its eigenvalues ascending
@@ -61,7 +64,7 @@ struct QdRecord {
 }
 
 /// `nevpt2.json` built from `out`.
-pub(super) fn record(out: &Nevpt2Output, _: &Shared) -> serde_json::Value {
+pub(super) fn record(out: &Nevpt2Output, shared: &Shared) -> serde_json::Value {
     let sc = out.contraction == Contraction::Sc;
     let roots = (0..out.references.len())
         .map(|r| RootRecord {
@@ -90,6 +93,7 @@ pub(super) fn record(out: &Nevpt2Output, _: &Shared) -> serde_json::Value {
             vectors: rows(&q.eigenvectors),
         }),
         perturbers: out.perturbers,
+        naf_threshold: shared.options::<Nevpt2Step>().naf_threshold,
     };
     serde_json::to_value(record).expect("the record is plain numbers")
 }
@@ -99,6 +103,12 @@ pub(super) fn record(out: &Nevpt2Output, _: &Shared) -> serde_json::Value {
 /// the config's.
 pub(super) fn set_record(out: &mut Nevpt2Output, _: &Shared, value: serde_json::Value) -> Status {
     let r: Record = crate::files::read_back::<Nevpt2Step, _>(RECORD, value)?;
+    if let Some(t) = r.naf_threshold {
+        return Err(Error::config(format!(
+            "[nevpt2] load = true: '{RECORD}' is the energy at naf_threshold = {t}, not the whole \
+             fitting set's"
+        )));
+    }
     let roots = out.references.len();
     let shaped = r.roots.iter().all(|root| root.classes.len() == 8);
     let same = (r.contraction, r.frozen_core, r.perturbers)

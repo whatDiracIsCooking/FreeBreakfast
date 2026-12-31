@@ -22,6 +22,8 @@
 //!   them, over `[casscf]` and over `[casci]`.
 //! - `frozen_core` resolved to a count the run reports, and a count past
 //!   the `[casscf]` core refused, `true` resolving past it among them.
+//! - `naf_threshold` planned, its tenants charged; beside a derivative or
+//!   `load = true`, negative or not finite, refused naming the key.
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
@@ -353,5 +355,65 @@ fn a_doublet_plans_and_budgets_at_either_contraction() {
             run.plan.output(Nevpt2Step).correlation_energies(),
             [] as [f64; 0]
         );
+    }
+}
+
+/// `naf_threshold` charges its projection to the step's device and pinned
+/// scratch, the same at 0 as at 1e-3, state-specific and QD.
+#[test]
+fn naf_threshold_charges_the_projection_whatever_it_keeps() {
+    let sa2 = "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n";
+    for qd in [false, true] {
+        // The step's rows of the scratch's packing, the device's then the
+        // host's.
+        let scratch = |key: &str| {
+            let keys = format!("{sa2}[nevpt2]\nquasi_degenerate = {qd}\n{key}");
+            let table = dry("", FITTED, &keys).unwrap().table;
+            let rows: Vec<String> = (table.lines())
+                .filter(|l| l.starts_with("  nevpt2 "))
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(rows.len(), 2, "{table}");
+            rows
+        };
+        let (absent, every, some) = (
+            scratch(""),
+            scratch("naf_threshold = 0.0\n"),
+            scratch("naf_threshold = 1e-3\n"),
+        );
+        assert_ne!(absent[0], every[0], "W and its work are charged");
+        assert_ne!(absent[1], every[1], "its eigenvalues' host end is");
+        assert_eq!(every, some, "the count kept is not known at planning");
+    }
+}
+
+/// `naf_threshold` is refused at the table's line beside each derivative
+/// and `load = true`, naming both, and where it is no threshold: negative,
+/// NaN or infinite.
+#[test]
+fn naf_threshold_is_refused_beside_a_derivative_or_a_load() {
+    let at = |t: &str| {
+        format!(
+            "[casscf]\nncas = 4\nnelecas = 4\nnroots = 2\n\
+             [nevpt2]\nquasi_degenerate = true\nnaf_threshold = {t}\n"
+        )
+    };
+    for (t, beside, names) in [
+        ("1e-3", "[gradient]\nroot = 0\n", "[gradient]"),
+        ("0.0", "[gradient]\nroot = 0\n", "[gradient]"),
+        ("1e-3", "[hessian]\nroot = 0\n", "[hessian]"),
+        ("1e-3", "[cubic]\nroot = 0\n", "[cubic]"),
+        ("1e-3", "[nac]\nstates = [0, 1]\n", "[nac]"),
+        ("1e-3", "load = true\n", "load = true"),
+        ("-1e-3", "", "0 or more"),
+        ("nan", "", "0 or more"),
+        ("inf", "", "0 or more"),
+    ] {
+        let tables = format!("{}{beside}", at(t));
+        let error = refused(&tables, dry("", FITTED, &tables));
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        for name in ["[nevpt2] naf_threshold", names, "config:"] {
+            assert!(error.message.contains(name), "{name}: {error}");
+        }
     }
 }
