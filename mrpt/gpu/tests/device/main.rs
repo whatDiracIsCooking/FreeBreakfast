@@ -33,6 +33,7 @@ mod caspt2_fock_device;
 mod caspt2_heff_device;
 mod caspt2_hexs_device;
 mod caspt2_ipea_device;
+mod caspt2_lagrangian_device;
 mod caspt2_multipliers_device;
 mod caspt2_multistate_device;
 mod caspt2_nac_device;

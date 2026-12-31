@@ -110,6 +110,7 @@ pub mod adjoint;
 pub mod classes;
 pub mod classes_adjoint;
 pub mod ipea;
+pub mod lagrangian;
 pub mod multistate;
 pub mod nac;
 mod shift;

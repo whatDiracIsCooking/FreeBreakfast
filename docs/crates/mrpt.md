@@ -15,4 +15,4 @@ it is its own. The reference is each item's doc comment.
 | `fb_mrpt::intermediates` | The classes' RDM-only intermediates and the einsum they are written in |
 | `fb_mrpt::class` | The eight excitation classes, a walk's batch, and a class's layout |
 | `fb_mrpt::nevpt2` | The DF-NEVPT2, strongly and partially contracted and quasi-degenerate: the energy, and the gradient's, coupling's, Hessian's and cubic's pieces |
-| `fb_mrpt::caspt2` | The DF-CASPT2 energy, safe Rust over `integrals`, `class` and `fb-mcscf`'s `canonical`: a state's or an average's Fock and E0, the coupled solve, the state-specific and multistate results, one state's adjoint, and the coupling's transition density |
+| `fb_mrpt::caspt2` | The DF-CASPT2 energy, safe Rust over `integrals`, `class` and `fb-mcscf`'s `canonical`: a state's or an average's Fock and E0, the coupled solve, the state-specific and multistate results, one state's adjoint, the Lagrangian over a one-root CASSCF, and the coupling's transition density |
