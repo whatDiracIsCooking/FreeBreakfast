@@ -1,5 +1,5 @@
 diff --git a/mrpt/gpu/src/nevpt2/state.rs b/mrpt/gpu/src/nevpt2/state.rs
-index 59f6f19..124f126 100644
+index 59f6f195c..124f12612 100644
 --- a/mrpt/gpu/src/nevpt2/state.rs
 +++ b/mrpt/gpu/src/nevpt2/state.rs
 @@ -74,6 +74,9 @@ mod coupled;
@@ -73,7 +73,7 @@ index 59f6f19..124f126 100644
              roots,
              tile,
 diff --git a/mrpt/gpu/src/nevpt2/state/couplings.rs b/mrpt/gpu/src/nevpt2/state/couplings.rs
-index bc00048..4f94dc0 100644
+index bc00048c0..4f94dc0fd 100644
 --- a/mrpt/gpu/src/nevpt2/state/couplings.rs
 +++ b/mrpt/gpu/src/nevpt2/state/couplings.rs
 @@ -88,10 +88,10 @@ fn couplings(
@@ -98,10 +98,18 @@ index bc00048..4f94dc0 100644
      let mut pairs: Vec<Option<EnergyInputs<'_>>> = (0..n_roots * n_roots).map(|_| None).collect();
      for (k, o) in own.iter().enumerate() {
 diff --git a/mrpt/gpu/src/nevpt2/state/root.rs b/mrpt/gpu/src/nevpt2/state/root.rs
-index 332b9a6..e0c108a 100644
+index 332b9a6c4..5ace80494 100644
 --- a/mrpt/gpu/src/nevpt2/state/root.rs
 +++ b/mrpt/gpu/src/nevpt2/state/root.rs
-@@ -146,7 +146,13 @@ pub(super) fn canonical_fock(
+@@ -15,6 +15,7 @@ use fb_recipes::congruence;
+ use fb_recipes::einsum::{Block, contract, permute};
+
+ use super::body::{Body, Ctx, Once, source, whole};
++use super::virtuals::leading;
+ use super::{GPU0, Results, Shape};
+ use crate::class::Batch;
+ use crate::integrals::{MoBlocks, h2e, mo_blocks};
+@@ -146,7 +147,13 @@ pub(super) fn canonical_fock(
      mm: i32,
  ) -> Status {
      let Shape {
@@ -116,15 +124,42 @@ index 332b9a6..e0c108a 100644
      } = ctx.shape;
      let m = n;
      let stage = scope!(info, "fock");
-@@ -193,6 +199,7 @@ pub(super) fn canonical_fock(
+@@ -176,11 +183,15 @@ pub(super) fn canonical_fock(
+         &mut body.f,
+     )?;
+     on.copy_device(&mut body.c_r, &ctx.reference.c)?;
++    // Over the cut's frame: every orbital, or all but a natural cut's
++    // dropped ones, C's last columns.
++    let m = cut.frame(n);
++    leading(on, n, m, &body.f, &mut body.t)?;
+     let (up, back) = canonical::canonicalize(
+         gpu,
+         n,
+         (m, nc, a),
+-        &body.f,
++        &body.t,
+         &mut body.c_r,
+         &mut body.rot,
+         &mut body.canonical,
+@@ -193,13 +204,15 @@ pub(super) fn canonical_fock(
      )?;
      body.h_info = Some(back);
      body.h_canonical = Some(turn_read!(up)?);
-+    cut.apply(&body.epsilon[nc + a..m]);
++    cut.log(&body.epsilon[nc + a..m]);
 
-     // 4: Rᵀ F^I R and the one-electron blocks.
+-    // 4: Rᵀ F^I R and the one-electron blocks.
++    // 4: Rᵀ F^I R and the one-electron blocks, F's tenant F^I's frame.
++    leading(gpu.stream(), n, m, &body.inactive, &mut body.f)?;
      congruence(
-@@ -231,8 +238,10 @@ pub(super) fn mo_blocks_and_h2e(
+         gpu,
+         (m, m, m, m),
+         (OP_T, &body.rot),
+-        &body.inactive,
++        &body.f,
+         (OP_N, &body.rot),
+         (1.0, 0.0),
+         &mut body.t,
+@@ -231,8 +244,10 @@ pub(super) fn mo_blocks_and_h2e(
      held: &mut Held<'_>,
      body: &mut Body<'_>,
  ) -> Status {
@@ -137,7 +172,7 @@ index 332b9a6..e0c108a 100644
      let stage = scope!(info, "mo blocks");
      {
          // B_cv and B_vc empty: left on the host end.
-@@ -250,7 +259,7 @@ pub(super) fn mo_blocks_and_h2e(
+@@ -250,7 +265,7 @@ pub(super) fn mo_blocks_and_h2e(
              reference.manager,
              (reference.dims, reference.basis),
              held,
@@ -146,7 +181,7 @@ index 332b9a6..e0c108a 100644
              counts,
              &mut body.h_mo,
              &mut body.mo,
-@@ -356,9 +365,7 @@ pub(super) fn classes(
+@@ -356,9 +371,7 @@ pub(super) fn classes(
      results: &mut Results<'_>,
      r: usize,
  ) -> Status {
@@ -157,7 +192,7 @@ index 332b9a6..e0c108a 100644
      let (counts, gpu) = (&ctx.counts, held.gpu(GPU0));
      let inputs = EnergyInputs {
          h1e: whole(&body.h1e),
-@@ -373,7 +380,7 @@ pub(super) fn classes(
+@@ -373,7 +386,7 @@ pub(super) fn classes(
          f3ac: whole(&body.f3ac),
          delta: whole(&body.delta),
          e_core: &body.epsilon[nf..nc],
@@ -168,23 +203,31 @@ index 332b9a6..e0c108a 100644
          counts,
 diff --git a/mrpt/gpu/src/nevpt2/state/virtuals.rs b/mrpt/gpu/src/nevpt2/state/virtuals.rs
 new file mode 100644
-index 0000000..f60e3dd
+index 000000000..9f5f2621f
 --- /dev/null
 +++ b/mrpt/gpu/src/nevpt2/state/virtuals.rs
-@@ -0,0 +1,40 @@
-+//! Which virtual orbitals the classes run over (#7702): a frozen core's
-+//! mirror, the dropped ones left out of every external index.
+@@ -0,0 +1,79 @@
++//! Which virtual orbitals the classes run over: a frozen core's mirror, the
++//! dropped ones left out of every external index. By orbital energy (#7702),
++//! or by the reference's own order, natural virtuals' (#7703).
 +//!
-+//! The canonicalization is over every virtual whatever the cut. A cut then
-+//! leaves the kept virtuals in C_r's columns, R's columns and the orbital
-+//! energies from `n_core + n_act` on, `Shape::v` of them, canonical over
-+//! F's block of the kept space; the slices after it read those alone.
++//! Either way the kept virtuals end in C_r's columns, R's columns and the
++//! orbital energies from `n_core + n_act` on, `Shape::v` of them, canonical
++//! over F's block of the kept space; the slices after it read those alone.
++
++use contracts::requires;
++use fb_core::error_handling::Status;
++use fb_core::fits_i32;
++use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Stream};
 +
 +/// The virtuals left out of the perturber space.
 +#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 +pub enum VirtualCut {
 +    /// The highest this many canonical virtuals.
 +    Canonical(usize),
++    /// The last this many of the reference's virtuals, natural orbitals by
++    /// falling occupation; the kept ones are canonicalized among themselves.
++    Natural(usize),
 +}
 +
 +impl VirtualCut {
@@ -192,28 +235,59 @@ index 0000000..f60e3dd
 +    #[must_use]
 +    pub fn dropped(self) -> usize {
 +        match self {
-+            Self::Canonical(k) => k,
++            Self::Canonical(k) | Self::Natural(k) => k,
 +        }
 +    }
 +
-+    /// Leaves the kept virtuals where the module says, of the `whole`
-+    /// canonical ones' energies `epsilon`, ascending; and logs the edge.
-+    pub(super) fn apply(self, epsilon: &[f64]) {
-+        let whole = epsilon.len();
++    /// The leading orbitals of `n` the canonicalization is over: all of
++    /// them where the cut is by its energies, else the kept ones.
++    pub(super) fn frame(self, n: usize) -> usize {
 +        match self {
-+            // The kept ones lead the canonical order already.
++            Self::Canonical(_) => n,
++            Self::Natural(k) => n - k,
++        }
++    }
++
++    /// Logs the edge, of the frame's virtual energies `epsilon`, ascending.
++    pub(super) fn log(self, epsilon: &[f64]) {
++        match self {
 +            Self::Canonical(k) => log::info!(
-+                "nevpt2: the canonical cut keeps {} of {whole} virtuals: the last kept {:?} Eh, \
++                "nevpt2: the canonical cut keeps {} of {} virtuals: the last kept {:?} Eh, \
 +                 the first dropped {:?} Eh",
-+                whole - k,
-+                epsilon[..whole - k].last(),
-+                epsilon.get(whole - k)
++                epsilon.len() - k,
++                epsilon.len(),
++                epsilon[..epsilon.len() - k].last(),
++                epsilon.get(epsilon.len() - k)
++            ),
++            Self::Natural(k) => log::info!(
++                "nevpt2: the natural cut keeps {} of {} virtuals, up to {:?} Eh",
++                epsilon.len(),
++                epsilon.len() + k,
++                epsilon.last()
 +            ),
 +        }
 +    }
 +}
++
++/// The leading `m × m` block of `from`, `n × n`, into `to`, contiguous.
++#[requires(fits_i32!(n) && fits_i32!(m), "the orders fit the copy's index")]
++pub(super) fn leading(
++    on: &Stream,
++    n: usize,
++    m: usize,
++    from: &impl DeviceSlice<f64>,
++    to: &mut impl DeviceSliceMut<f64>,
++) -> Status {
++    #[expect(
++        clippy::cast_possible_truncation,
++        clippy::cast_possible_wrap,
++        reason = "leading's contract"
++    )]
++    let (n, m) = (n as i32, m as i32);
++    on.copy_2d(to, m, from, n, m, m)
++}
 diff --git a/steps/src/steps/nevpt2.rs b/steps/src/steps/nevpt2.rs
-index 1b7f9a7..cfebc42 100644
+index 1b7f9a751..cfebc4203 100644
 --- a/steps/src/steps/nevpt2.rs
 +++ b/steps/src/steps/nevpt2.rs
 @@ -207,7 +207,7 @@ impl Step<MainBus> for Nevpt2Step {
@@ -226,7 +300,7 @@ index 1b7f9a7..cfebc42 100644
              let calls = [
                  EriManager::active_space_least(d, (n, a), eri.ring),
 diff --git a/steps/src/steps/nevpt2/options.rs b/steps/src/steps/nevpt2/options.rs
-index 69f5f00..955933d 100644
+index 69f5f0049..bd416e851 100644
 --- a/steps/src/steps/nevpt2/options.rs
 +++ b/steps/src/steps/nevpt2/options.rs
 @@ -17,6 +17,8 @@ use crate::steps::casscf::cubic::sum::refused;
@@ -238,25 +312,31 @@ index 69f5f00..955933d 100644
  use crate::steps::nac::Nac;
 
  /// The `[nevpt2]` table configures the state-specific strongly (SC) or
-@@ -89,6 +91,9 @@ pub struct Nevpt2Table {
+@@ -89,6 +91,14 @@ pub struct Nevpt2Table {
      /// past the reference's core is refused.
      #[serde(deserialize_with = "crate::steps::mp2::options::frozen_core")]
      pub frozen_core: Option<usize>,
 +    /// The highest canonical virtuals left out of every class (#7702), the
 +    /// energy's alone: refused beside a derivative. Default 0.
 +    pub cut_virtuals: usize,
++    /// `cut_virtuals` leaves out the reference's last virtuals in place of
++    /// the highest canonical ones (#7703): with `[casscf] load = true`, over
++    /// a file whose virtuals are natural orbitals, by falling occupation.
++    /// Default false.
++    pub natural_virtuals: bool,
      /// The tile cap in MiB: every NEVPT2 step's RDM tiles of determinants,
      /// its `n_aux n_mo²` batches and its streamed blocks' slots are each
      /// declared and built under it, the energy's, the response's and the
-@@ -114,6 +119,7 @@ impl Default for Nevpt2Table {
+@@ -114,6 +124,8 @@ impl Default for Nevpt2Table {
              quasi_degenerate: false,
              perturbers: Perturbers::StateSpecific,
              frozen_core: Some(0),
 +            cut_virtuals: 0,
++            natural_virtuals: false,
              tile_mib: None,
              load: false,
              write: None,
-@@ -256,6 +262,26 @@ impl Table for Nevpt2Table {
+@@ -256,6 +268,26 @@ impl Table for Nevpt2Table {
                  space.n_core
              ));
          }
@@ -284,7 +364,7 @@ index 69f5f00..955933d 100644
      }
  }
 diff --git a/steps/src/steps/nevpt2/tenants.rs b/steps/src/steps/nevpt2/tenants.rs
-index 0befa2e..7f28aa3 100644
+index 0befa2ec2..91b78e85b 100644
 --- a/steps/src/steps/nevpt2/tenants.rs
 +++ b/steps/src/steps/nevpt2/tenants.rs
 @@ -6,7 +6,7 @@
@@ -296,17 +376,22 @@ index 0befa2e..7f28aa3 100644
 
  use super::Nevpt2Step;
  use super::options::{Contraction, Perturbers};
-@@ -68,11 +68,12 @@ pub(super) fn layout(
+@@ -68,11 +68,17 @@ pub(super) fn layout(
      let strings = StringSpans::new(&mut device, &mut pinned, sets, na != nb);
      let (_, roots) = reference(&shared.config, &shared.dims)?;
      let options = shared.options::<Nevpt2Step>();
 -    let body = Spans::new(
++    let cut = if options.natural_virtuals {
++        VirtualCut::Natural
++    } else {
++        VirtualCut::Canonical
++    };
 +    let body = Spans::with_cut(
          &mut device,
          &mut pinned,
          &shared.dims.eri,
          (options.frozen(&shared.dims), space.n_core, space.n_act),
-+        VirtualCut::Canonical(options.cut_virtuals),
++        cut(options.cut_virtuals),
          (sets.0.count() * sets.1.count(), roots, options.tile_bytes()),
          options.contraction == Contraction::Pc,
          &mut lwork,
