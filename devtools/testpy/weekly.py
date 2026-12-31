@@ -47,6 +47,11 @@ from .coverage import (
     coverage_summary,
     members_dirs,
 )
+from .generators import (
+    GeneratorsLeg,
+    rerun_modules,
+    weekly_generators,
+)
 from .libtest import (
     CARGO_RUNNING,
     cargo_binary,
@@ -523,7 +528,11 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         ),
         "   left out: doc-tests, cfg_attr(miri, ignore) cases, each link-free"
         " crate whose every root forbids unsafe_code; each listed",
-        "7. mutants: cargo mutants "
+        "7. generators: pytest, no card, over every module that reruns a PySCF"
+        f" generator ({len(rerun_modules())}), none answered from the store of"
+        " their passes (FB_RERUN_ALL=1), each pass stored for the nights"
+        " after; a skipped case fails the leg",
+        "8. mutants: cargo mutants "
         + " ".join(load_mutants().ROUND_ARGS)
         + " over every link-free crate, no card; each crate's kill matrix"
         " appended to metrics (mutants/YYYY-MM.jsonl)",
@@ -535,7 +544,7 @@ def weekly_plan(args: argparse.Namespace, cfg: dict[str, str]) -> list[str]:
         " the card counted: past it the leg under way is cut and named, the"
         " legs after it are not started, and the summary line, the record and"
         " the issue are still written",
-        "8. the week's issue",
+        "9. the week's issue",
     ]
 
 
@@ -548,6 +557,7 @@ class Week(NamedTuple):
     coverage: CoverageLeg
     props: PropsLeg
     miri: MiriLeg
+    generators: GeneratorsLeg
     mutants: MutantsLeg
     # One `<leg> (rc=…)` per leg that failed.
     failed: list[str]
@@ -560,8 +570,8 @@ def weekly_legs(
 ) -> Week:
     """The week's legs, each under its deadline and the week's, in the
     plan's order (weekly_plan): the heavy leg, the memcheck leg, the ASan
-    leg, the coverage leg, the property leg, the Miri leg, the mutant
-    round."""
+    leg, the coverage leg, the property leg, the Miri leg, the generator
+    leg, the mutant round."""
     failed: list[str] = []
     killed: list[LegDeadline] = []
     week_end = time.monotonic() + WEEK_DEADLINE
@@ -625,7 +635,7 @@ def weekly_legs(
         CoverageLeg(1, "  coverage=none", []),
         lambda: weekly_coverage(tag, cfg, preset, jobs, log),
     )
-    # The card is free again: the properties, Miri and the round need none.
+    # The card is free again: no leg from here needs one.
     props = under_deadline(
         "properties",
         PropsLeg(1, Counts(), []),
@@ -633,6 +643,11 @@ def weekly_legs(
     )
     miri = under_deadline(
         "miri", MiriLeg(1, Counts(), [], []), lambda: weekly_miri(tag, jobs, log)
+    )
+    generators = under_deadline(
+        "generators",
+        GeneratorsLeg(1, 0, 0, []),
+        lambda: weekly_generators(tag, cfg, log),
     )
     mut = under_deadline(
         "mutants",
@@ -646,6 +661,7 @@ def weekly_legs(
         coverage=coverage,
         props=props,
         miri=miri,
+        generators=generators,
         mutants=mut,
         failed=failed,
         killed=killed,
@@ -676,6 +692,10 @@ def weekly_body(tag: str, week: dict, legs: Week, log: Path) -> str:
     ]
     cases += [{"name": f, "binary": "miri", "status": "fail"} for f in miri.findings]
     cases += [
+        {"name": f, "binary": "generators", "status": "fail"}
+        for f in legs.generators.failed
+    ]
+    cases += [
         {
             "name": f"still running at its deadline: {d.running}",
             "binary": d.leg,
@@ -689,7 +709,7 @@ def weekly_body(tag: str, week: dict, legs: Week, log: Path) -> str:
 def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     """The inner half, in the weekly checkout: the heavy leg, the memcheck
     leg, the ASan leg, the coverage leg, the property leg, the Miri leg,
-    the mutant round, then the issue."""
+    the generator leg, the mutant round, then the issue."""
     tag = "weekly"
     preset = args.preset or "default"
     jobs = args.jobs or cfg["BUILD_JOBS"]
@@ -707,8 +727,9 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
     legs = weekly_legs(tag, cfg, preset, jobs, log)
     leg, asan, props, miri = legs.memcheck, legs.asan, legs.props, legs.miri
     mut, killed = legs.mutants, legs.killed
-    heavy, cov = legs.heavy, legs.coverage
-    rc = heavy.rc or leg.rc or asan.rc or cov.rc or props.rc or miri.rc or mut.rc
+    heavy, cov, gen = legs.heavy, legs.coverage, legs.generators
+    rc = heavy.rc or leg.rc or asan.rc or cov.rc or props.rc or miri.rc
+    rc = rc or gen.rc or mut.rc
     verdict = "PASS" if rc == 0 else f"FAIL(rc={rc})"
     summary = (
         f"test.py weekly {verdict}  rev={rev}  preset={preset}  mode=weekly"
@@ -724,6 +745,7 @@ def weekly_run(args: argparse.Namespace, cfg: dict[str, str]) -> int:
         f"  props={'/'.join(map(str, props.counts))}"
         f"  miri={'/'.join(map(str, miri.counts))}"
         f"  miri-findings={len(miri.findings)}  miri-unrun={len(miri.unrun)}"
+        f"  generators={gen.passed}/{len(gen.failed)}  generators-ran={gen.reran}"
         f"  mutants={'/'.join(map(str, mut.counts))}"
     )
     if killed:

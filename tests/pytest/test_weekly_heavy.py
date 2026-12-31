@@ -260,6 +260,7 @@ def test_a_failed_heavy_leg_fails_the_week_and_is_named_in_its_issue(
         "weekly_coverage": gates.CoverageLeg(0, "  coverage=96.0%", []),
         "weekly_props": gates.PropsLeg(0, [6, 0, 0], []),
         "weekly_miri": gates.MiriLeg(0, [9, 0, 1], [], []),
+        "weekly_generators": gates.GeneratorsLeg(0, 40, 24, []),
         "weekly_mutants": gates.MutantsLeg(0, [5, 1, 0, 2], [], None),
     }
     for name, result in results.items():
@@ -311,7 +312,8 @@ def test_the_nightlys_tiers_1_to_3_clear_the_heavy_switch(
 
 
 def test_every_leg_has_a_deadline_inside_the_services_backstop() -> None:
-    legs = ["heavy", "memcheck", "asan", "coverage", "properties", "miri", "mutants"]
+    legs = ["heavy", "memcheck", "asan", "coverage", "properties", "miri"]
+    legs += ["generators", "mutants"]
     assert list(gates.WEEKLY_DEADLINES) == legs
     unit = (_UNITS / "free-breakfast-weekly@.service").read_text()
     backstop = int(unit.split("TimeoutStartSec=", 1)[1].split("h", 1)[0]) * 3600

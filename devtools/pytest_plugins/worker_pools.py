@@ -21,16 +21,22 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import sys
 from pathlib import Path
 
 _RERUN = Path(__file__).resolve().parents[2] / "tests" / "pytest" / "rerun.py"
 
 
 def _pools() -> tuple[str, ...]:
-    """rerun.py's POOLS, the one list of the variables a pool reads."""
+    """rerun.py's POOLS, the one list of the variables a pool reads. Its
+    directory is on sys.path while it loads, for the module it imports."""
     spec = importlib.util.spec_from_file_location("fbf_rerun_pools", _RERUN)
     rerun = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(rerun)
+    sys.path.insert(0, str(_RERUN.parent))
+    try:
+        spec.loader.exec_module(rerun)
+    finally:
+        sys.path.remove(str(_RERUN.parent))
     return rerun.POOLS
 
 

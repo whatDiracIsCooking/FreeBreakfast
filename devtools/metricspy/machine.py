@@ -17,6 +17,9 @@ from pathlib import Path
 # The property a pytest case's report carries when its generator reruns
 # waited for their lock, in seconds (tests/pytest/rerun.py's WAIT).
 RERUN_WAIT = "rerun_wait"
+# Its STORED, and what that says of a case the store answered.
+RERUN_STORE = "rerun_store"
+ANSWERED = "answered from the store: passed at "
 
 
 def _seconds(value: object) -> float:
@@ -41,7 +44,9 @@ def junit_cases(path: Path) -> list[dict]:
     the `file` attribute junit_family=xunit1 writes), with binary `pytest`.
     <failure> or <error> is `fail`; <skipped> is `skip`. A case whose
     generator reruns waited for their lock (its RERUN_WAIT property,
-    tests/pytest/rerun.py's) has that `wait`, taken out of its `seconds`."""
+    tests/pytest/rerun.py's) has that `wait`, taken out of its `seconds`;
+    one the store of their passes answered has `answered`, the commit of
+    the pass."""
     root = ET.parse(path).getroot()
     cases = []
     for case in root.iter("testcase"):
@@ -65,6 +70,10 @@ def junit_cases(path: Path) -> list[dict]:
         entry["seconds"] = round(max(seconds - sum(waits), 0.0), 6)
         if waits:
             entry["wait"] = round(sum(waits), 6)
+        for p in case.iter("property"):
+            said = p.get("value", "")
+            if p.get("name") == RERUN_STORE and said.startswith(ANSWERED):
+                entry["answered"] = said.removeprefix(ANSWERED)
         cases.append(entry)
     return cases
 
