@@ -127,6 +127,7 @@ mod metric;
 mod pairs;
 
 pub use self::block::class_block;
+pub(super) use self::block::delta_up;
 pub(crate) use self::block::fill_rows;
 pub(crate) use self::energy::{Held, Level, run};
 pub use self::energy::{class_energy, shifted_class_energy};

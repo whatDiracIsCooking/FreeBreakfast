@@ -58,7 +58,7 @@ fn strike(
 
 /// δ over `n` active orbitals into `delta`, `n²`, through `host`.
 #[track_caller]
-pub(super) fn delta_up<H>(
+pub(in crate::caspt2) fn delta_up<H>(
     gpu: &GpuResources,
     n: usize,
     host: &mut Option<H>,

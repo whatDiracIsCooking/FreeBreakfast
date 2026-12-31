@@ -68,13 +68,15 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
+use super::classes::delta_up;
 use super::sigma_it::{
-    PAIRS, Pair, Q, Src, TABLE, Term, basis, coupling_blocks, cube, delta_up, factor, factor_len,
-    find, g_len, on_zero, piece_block, reads_q, scratch as forward_scratch, src_rank, tuples,
+    PAIRS, Pair, Q, Src, TABLE, Term, basis, coupling_blocks, cube, factor, factor_len, find,
+    g_len, on_zero, piece_block, reads_q, scratch as forward_scratch, src_rank, tuples,
 };
 use super::{FockBlock, Inputs};
 use crate::class::Class;
 use crate::integrals::Counts;
+use crate::nevpt2::pc_adjoint::swapped;
 use crate::nevpt2::sc_adjoint::whole_mut;
 
 /// The pairs of [`PAIRS`] this module takes, its first ones: the dm3
@@ -126,13 +128,6 @@ fn taken(first: Class, second: Class) -> Result<(usize, bool)> {
         )));
     }
     Ok((k, swapped))
-}
-
-/// The contraction of `y_P` with `W` onto f of a coupling's `spec`.
-fn onto_fock(spec: &str) -> String {
-    let (ops, out) = spec.split_once("->").unwrap_or((spec, ""));
-    let (f, w) = ops.split_once(',').unwrap_or((ops, ""));
-    format!("{out},{w}->{f}")
 }
 
 /// The contraction of δ with a piece of G onto what `term` reads.
@@ -211,7 +206,7 @@ pub fn sigma_adjoint_scratch(first: Class, second: Class, counts: &Counts) -> Re
         let (back, [y, w]) = coupling_blocks(p, q, counts, coupling.2, m_p, true);
         for bytes in [
             contract_bytes(&back, &fock, &y, &w)?,
-            contract_bytes(&onto_fock(coupling.2), &y, &w, &fock)?,
+            contract_bytes(&swapped(coupling.2, 0)?, &y, &w, &fock)?,
         ] {
             most = most.max(bytes.div_ceil(size_of::<f64>()));
         }
@@ -434,7 +429,7 @@ impl Reverse<'_, '_> {
                 contract(
                     gpu,
                     coupling.1,
-                    &onto_fock(coupling.2),
+                    &swapped(coupling.2, 0)?,
                     (y_p, &y),
                     (&w, &v),
                     1.0,
