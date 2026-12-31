@@ -25,8 +25,11 @@
 //!   against `e2 + elim_second`, e1 against `e1 + elim_block +
 //!   elim_diagonal` and e0 against `e0`, each within the sum of twice its
 //!   arrays' error bars plus the fit's rounding. The control (rule row
-//!   "Equal weights without eq. elim's terms"): with ℍ^x and φ^x zero the
-//!   groups' sum misses the harness's by more than ten times its bar.
+//!   "Equal weights without eq. elim's terms"): at (0.5, 0.5), with ℍ^x
+//!   and φ^x zero, the groups' sum misses the harness's by more than ten
+//!   times its bar; and at both points eq. elim's own arrays sum past
+//!   eleven times it, so groups within the bar of the harness's e2, e1 and
+//!   e0 alone miss by more than ten.
 //!
 //! Measured on the A100 (CUDA): path agreement within 4.7e-14 of the
 //! groups' largest 0.30, 2.3 s state-specific and 7.2 s averaged; check
@@ -35,7 +38,7 @@
 //! 1.2e-10 (e2, bar 7.6e-8), 2.6e-11 (e1, bar 1.1e-8) and 7.8e-10 (e0,
 //! bar 6.6e-8), and (0.4, 0.4, 0.2) within 3.1e-10, 6.8e-11 and 1.1e-7
 //! (bars 4.2e-7, 6.5e-8, 4.3e-6); without eq. elim 7.7e-2 and 8.9e-2 off,
-//! the harness's own misses; 21 s a run, four runs.
+//! the harness's own misses; 21 s a run, three runs.
 //!
 //! The total with k = 3 and the directional reference are the steps':
 //! the body is `casscf_cubic_response`'s alone.
@@ -836,15 +839,16 @@ const WITH_ELIM: [(&str, &[&str]); 3] = [
 /// slow ("Slow cases"): at `h2o_631g_sa2` root 1 and `h2o_631g_sa3_mixed`
 /// root 0, each group with eq. elim's terms within the sum of twice its
 /// arrays' error bars plus the fit's rounding ε κ(M) max|e|; with the
-/// block's ℍ^x and φ^x zero, the groups' sum misses the harness's by more
-/// than ten times its bar.
+/// block's ℍ^x and φ^x zero, at the first alone, the groups' sum misses the
+/// harness's by more than ten times its bar, and at both eq. elim's arrays
+/// sum past eleven times it.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn an_equal_weight_blocks_groups_are_the_harness_with_eq_elim() {
     if fb_core::testing::fast_tests() {
         return;
     }
-    for name in ["h2o_631g_sa2", "h2o_631g_sa3_mixed"] {
+    for (name, control) in [("h2o_631g_sa2", true), ("h2o_631g_sa3_mixed", false)] {
         let (case, point) = cases(name);
         let at = |zero: bool| {
             let started = Instant::now();
@@ -864,6 +868,7 @@ fn an_equal_weight_blocks_groups_are_the_harness_with_eq_elim() {
         let plan = at(false);
         let got = plan.output(ProbeS).got.clone();
         let mut totals = (vec![0.0; got[0].len()], 0.0_f64);
+        let mut elim = vec![0.0; got[0].len()];
         for ((group, keys), got) in WITH_ELIM.iter().zip(&got) {
             let mut want = vec![0.0; got.len()];
             let mut bar = 0.0;
@@ -871,6 +876,9 @@ fn an_equal_weight_blocks_groups_are_the_harness_with_eq_elim() {
                 let entry = &case["arrays"][*key];
                 let array = read(entry["file"].as_str().expect("the array's file"));
                 want.iter_mut().zip(&array).for_each(|(w, a)| *w += a);
+                if key.starts_with("elim_") {
+                    elim.iter_mut().zip(&array).for_each(|(e, a)| *e += a);
+                }
                 bar += 2.0 * entry["error_bar"].as_f64().expect("the error bar");
             }
             // The arrays are [x][y][z] in Fortran order; they are symmetric.
@@ -892,6 +900,18 @@ fn an_equal_weight_blocks_groups_are_the_harness_with_eq_elim() {
         }
         drop(plan);
         let (want, bar) = totals;
+        println!(
+            "{name} eq. elim's terms sum to {:.2e} (bar {bar:.2e})",
+            max_abs(&elim)
+        );
+        assert!(
+            max_abs(&elim) > 11.0 * bar,
+            "{name}: eq. elim's terms sum to only {:e}",
+            max_abs(&elim)
+        );
+        if !control {
+            continue;
+        }
         let plan = at(true);
         let mut without = vec![0.0; want.len()];
         for got in &plan.output(ProbeS).got {
