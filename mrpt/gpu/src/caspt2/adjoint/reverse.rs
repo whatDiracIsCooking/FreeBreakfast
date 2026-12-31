@@ -624,62 +624,66 @@ impl Reverse<'_> {
         symmetrize(gpu, m, (0.5, Parity::Symmetric), &t.bars.fock, &mut whole)?;
         axpy(gpu, 1.0, &whole, fock)
     }
+}
 
-    /// F^I's raw bar, symmetrized to z, onto `h`, and through g_L B^L and
-    /// ½ B^L D B^L onto `lambda`, which it leaves symmetric.
-    #[track_caller]
-    fn inactive<H>(
-        &self,
-        t: &mut Tenants<'_>,
-        h: &mut PartMut<'_, f64>,
-        lambda: &mut PartMut<'_, f64>,
-        host: &mut Option<H>,
-    ) -> Status
-    where
-        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
-    {
-        let (gpu, space, b) = (self.gpu, &self.inputs.space, &self.state.at.b);
-        let (m, q) = (space.n_mo(), space.counts.aux);
-        let qi = blas_extent("caspt2 energy_adjoint: n_aux", q)?;
-        let mm = blas_extent("caspt2 energy_adjoint: n_mo²", m * m)?;
-        let (mut z, mut rest) = split_at_mut(&mut t.work, m * m);
-        let (mut d, mut rest) = split_at_mut(&mut rest, m * m);
-        let (mut g, mut rest) = split_at_mut(&mut rest, q);
-        let (mut w, mut rest) = split_at_mut(&mut rest, q);
-        symmetrize(gpu, m, (0.5, Parity::Symmetric), &t.bars.inactive, &mut z)?;
-        axpy(gpu, 1.0, &z, h)?;
-        let density: Vec<f64> = (0..m * m)
-            .map(|pq| {
-                if pq % (m + 1) == 0 && pq / m < space.n_core() {
-                    2.0
-                } else {
-                    0.0
-                }
-            })
-            .collect();
-        up(gpu, host, &mut d, &density)?;
-        // g_L = Σ B^L D and w_L = Σ B^L z, then Λ += g z + w D.
-        gpu.gemv(OP_N, qi, mm, 1.0, b, qi, &d, 0.0, &mut g)?;
-        gpu.gemv(OP_N, qi, mm, 1.0, b, qi, &z, 0.0, &mut w)?;
-        for (x, y) in [(&g, &z), (&w, &d)] {
-            gpu.gemm(OP_N, OP_N, qi, mm, 1, 1.0, x, qi, y, 1, 1.0, lambda, qi)?;
-        }
-        // −z B^L D on the core's columns, the whole of ½ (z B^L D + its
-        // transpose) once symmetrized.
-        let (square, columns) = (Block::whole(&[m, m]), core_columns(space));
-        let onto = (&mut *lambda, &columns);
-        contract(
-            gpu,
-            -2.0,
-            EXCHANGE,
-            (&z, &square),
-            (b, &columns),
-            1.0,
-            onto,
-            &mut rest,
-        )?;
-        symmetrize_pairs(gpu, lambda, (m, q), &mut rest, TILE_BYTES)
+/// F^I's bar `raw`, symmetrized to z, onto `bars`' h̄, and through g_L B^L
+/// and ½ B^L D B^L onto its Λ, which it leaves symmetric: `b` is B over
+/// `space`, and `work` holds [`Lens::fock_work`]'s doubles, which
+/// [`Functional::energy_adjoint_scratch`]'s cover.
+#[track_caller]
+pub(super) fn inactive_adjoint<H>(
+    gpu: &GpuResources,
+    space: &Space,
+    b: &Part<'_, f64>,
+    raw: &impl DeviceSlice<f64>,
+    bars: &mut EnergyBars<'_>,
+    host: &mut Option<H>,
+    work: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let (h, lambda) = (&mut bars.h, &mut bars.lambda);
+    let (m, q) = (space.n_mo(), space.counts.aux);
+    let qi = blas_extent("caspt2 energy_adjoint: n_aux", q)?;
+    let mm = blas_extent("caspt2 energy_adjoint: n_mo²", m * m)?;
+    let (mut z, mut rest) = split_at_mut(work, m * m);
+    let (mut d, mut rest) = split_at_mut(&mut rest, m * m);
+    let (mut g, mut rest) = split_at_mut(&mut rest, q);
+    let (mut w, mut rest) = split_at_mut(&mut rest, q);
+    symmetrize(gpu, m, (0.5, Parity::Symmetric), raw, &mut z)?;
+    axpy(gpu, 1.0, &z, h)?;
+    let density: Vec<f64> = (0..m * m)
+        .map(|pq| {
+            if pq % (m + 1) == 0 && pq / m < space.n_core() {
+                2.0
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    up(gpu, host, &mut d, &density)?;
+    // g_L = Σ B^L D and w_L = Σ B^L z, then Λ += g z + w D.
+    gpu.gemv(OP_N, qi, mm, 1.0, b, qi, &d, 0.0, &mut g)?;
+    gpu.gemv(OP_N, qi, mm, 1.0, b, qi, &z, 0.0, &mut w)?;
+    for (x, y) in [(&g, &z), (&w, &d)] {
+        gpu.gemm(OP_N, OP_N, qi, mm, 1, 1.0, x, qi, y, 1, 1.0, lambda, qi)?;
     }
+    // −z B^L D on the core's columns, the whole of ½ (z B^L D + its
+    // transpose) once symmetrized.
+    let (square, columns) = (Block::whole(&[m, m]), core_columns(space));
+    let onto = (&mut *lambda, &columns);
+    contract(
+        gpu,
+        -2.0,
+        EXCHANGE,
+        (&z, &square),
+        (b, &columns),
+        1.0,
+        onto,
+        &mut rest,
+    )?;
+    symmetrize_pairs(gpu, lambda, (m, q), &mut rest, TILE_BYTES)
 }
 
 /// Adds the bars of `w E2(y) + s̄·y`, the functional `seed` of the state
@@ -763,7 +767,8 @@ where
         reverse.couplings(t, host)?;
         reverse.rdms(t, &mut bars.vector, host)?;
         reverse.fock(t, &mut bars.fock)?;
-        reverse.inactive(t, &mut bars.h, &mut bars.lambda, host)
+        let (raw, b) = (&t.bars.inactive, &state.at.b);
+        inactive_adjoint(gpu, &space, b, raw, bars, host, &mut t.work)
     })?;
     Ok(Reversed {
         multipliers,

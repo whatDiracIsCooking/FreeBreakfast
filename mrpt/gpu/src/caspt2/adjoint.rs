@@ -43,6 +43,7 @@
 //! first correlated one.
 
 mod average;
+mod average_reverse;
 mod dynamic;
 mod reverse;
 mod stages;
@@ -50,6 +51,7 @@ mod stages;
 use std::ops::DerefMut;
 
 pub use average::{XmsEnergy, xms_energy};
+pub use average_reverse::{AverageBars, AverageForward, AverageReversed, AverageWork, xms_adjoint};
 use contracts::debug_requires;
 pub use dynamic::{Dynamic, Frames, xdw_energy};
 use fb_ci::rdm::Parity;
