@@ -85,7 +85,8 @@ pub struct CasscfTable {
     /// from one and the polynomial through every point from more
     /// (`docs/step_files.md`, "The CASSCF's start"). From one the CI is
     /// `input`'s; from two or three it is extrapolated too, and the active
-    /// orbitals are turned back to `input`'s. Beside `[nevpt2_response]
+    /// orbitals are turned back to `input`'s. One the fit cannot use is
+    /// left out with every older one, with a warning. Beside `[nevpt2_response]
     /// start = "input"` each QD column's start is extrapolated the same
     /// way over the directories that hold a `nevpt2_response.json`, up to
     /// the first that does not (`docs/nevpt2_gradient.md`, "Config").

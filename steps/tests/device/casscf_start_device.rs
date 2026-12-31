@@ -19,20 +19,36 @@
 //!   `casscf_start.md`): under 1e-3 and fewer macro iterations.
 //! - **Over four points it is fourth order**, two orders of a 0.02 bohr
 //!   step past two points': under a tenth of their first ‖g‖, in no more
-//!   macro iterations. The step itself refuses a start whose active
-//!   orbitals are turned over 1e-5 radians from the last point's.
+//!   macro iterations. Its first CI starts from a guess fourth order in
+//!   the step where two points' is `input`'s, first order: two orders and
+//!   more nearer, at least two Davidson iterations at under a tenth each.
+//! - **Its active orbitals end where the last point's are.** A turn θ
+//!   planted in the second point, at weight −6, is 6 √2 θ = 8.5e-3 of the
+//!   sum's in [`turn`], and no macro iteration undoes one. Turned back, what the
+//!   answer holds is second order in the loop's rotations (6 θ times a
+//!   step's overlap error, under 1e-4, squared) and the last orbitals'
+//!   own non-orthonormality in this S, third order in the step (8e-6).
+//! - **A poor third point leaves the two-point start**: the same
+//!   arithmetic on the same files, its first ‖g‖ the two-point's to 1e-6
+//!   relative, five orders over the J/K's rounding.
 
+use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, run};
+use fb_steps::{CasscfStep, Config, run};
 
 use crate::common;
 
 /// The extrapolated start's energy against the carried start's, hartree.
 const RESTART_BAR: f64 = 1e-10;
 
-/// `[casscf]`'s lines for each point of [`along`].
+/// The turn planted in the second point's active orbitals, radians, and the
+/// bar on what is left of it in the answer.
+const TURN: f64 = 1e-3;
+const TURN_BAR: f64 = 1e-4;
+
+/// `[casscf]`'s lines for each point of [`walk`].
 struct Along<'a> {
     name: &'a str,
     /// `tests/data/` or `examples/` geometry, Angstrom.
@@ -44,91 +60,155 @@ struct Along<'a> {
     points: [usize; 2],
 }
 
+/// A walked [`Along`]: its case, its directory, and its last point's
+/// index, past the most of `case.points`.
+struct Walked<'a> {
+    case: &'a Along<'a>,
+    dir: PathBuf,
+    last: usize,
+}
+
 /// One start's CASSCF at the step's last point: its weighted energy,
-/// its macro iterations, and ‖g‖ at its start and at its end.
+/// its macro iterations, its first CI's iterations, ‖g‖ at its start and
+/// at its end, and the turn of its active orbitals among themselves from
+/// the last step's, radians ([`turn`]).
 #[derive(Debug)]
 struct Started {
     energy: f64,
     macro_iterations: usize,
+    ci_iterations: usize,
     start: f64,
     gradient_norm: f64,
+    turn: f64,
 }
 
-/// `case`'s points x_k = x₀ + k (x₁ − x₀), x₁ its atom at `line` moved
-/// +0.02 bohr along x, each a CASSCF in cc-pVDZ over cc-pVDZ-JKFIT, k ≥ 1
-/// started from k − 1's files (`start = "input"`, `active` dropped: the
-/// files are in the CASSCF's own order); and the last, past the most
-/// points of `case.points`, from each of the two counts of points behind
-/// it (`earlier_input` from two on). The last's two runs.
-// FULL CHAIN: each point's CASSCF starts from the files the point before
-// wrote, and its SCF is that geometry's alone.
-fn along(case: &Along<'_>) -> (Started, Started) {
-    let dir = common::fresh_output(&format!("casscf_extrapolated_{}", case.name));
-    std::fs::create_dir_all(&dir).unwrap();
-    let text = std::fs::read_to_string(&case.xyz).unwrap();
-    let xyz = |k: usize| {
+impl Walked<'_> {
+    /// Point `k`'s files.
+    fn at(&self, k: usize) -> PathBuf {
+        self.dir.join(format!("k{k}"))
+    }
+
+    /// Point `k`'s config, its `[casscf]` with `start`'s line, from
+    /// `input` into `output`.
+    // FULL CHAIN: each point's CASSCF starts from the files the point before
+    // wrote, and its SCF is that geometry's alone.
+    fn point(&self, k: usize, input: Option<PathBuf>, output: PathBuf) -> Config {
+        let case = self.case;
+        let text = std::fs::read_to_string(&case.xyz).unwrap();
         let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
         let fields: Vec<&str> = lines[case.line].split_whitespace().collect();
         let x: f64 = fields[1].parse().unwrap();
         let moved = x + k as f64 * 0.02 / fb_core::constants::BOHR_PER_ANGSTROM;
         lines[case.line] = format!("{} {moved:.12} {} {}", fields[0], fields[2], fields[3]);
-        let at = dir.join(format!("x{k}.xyz"));
+        let at = self.dir.join(format!("x{k}.xyz"));
         std::fs::write(&at, lines.join("\n") + "\n").unwrap();
-        at.display().to_string()
-    };
-    let point = |k: usize, start: &str, input: Option<PathBuf>, output: Option<PathBuf>| {
-        let mut config = common::chain_with(&xyz(k), &format!("[casscf]\n{}{start}", case.casscf));
+        let start = input.as_ref().map_or("", |_| "start = \"input\"\n");
+        let tables = format!("[overlap]\nwrite = true\n[casscf]\n{}{start}", case.casscf);
+        let mut config = common::chain_with(&at.display().to_string(), &tables);
         if input.is_some() {
             config.options_mut::<CasscfStep>().active.clear();
         }
-        (config.input, config.output) = (input, output);
+        (config.input, config.output) = (input, Some(output));
         config
-    };
-    let from = "start = \"input\"\n";
-    let last = case.points[1];
-    for k in 0..last {
-        let (start, input) = match k {
-            0 => ("", None),
-            _ => (from, Some(dir.join(format!("k{}", k - 1)))),
-        };
-        let ran = run(
-            point(k, start, input, Some(dir.join(format!("k{k}")))),
-            Backing::Real,
-        )
-        .unwrap_or_else(|e| panic!("{} k = {k}: {e}", case.name));
-        ran.write().unwrap();
     }
-    let started = |points: usize| {
-        let at = |back: usize| dir.join(format!("k{}", last - back));
-        let mut config = point(last, from, Some(at(1)), None);
-        config.options_mut::<CasscfStep>().earlier_input = (2..=points).map(at).collect();
-        let ran = run(config, Backing::Real).unwrap_or_else(|e| panic!("{}: {e}", case.name));
+
+    /// The last point's CASSCF from the files of `from`, the last step's
+    /// first.
+    fn start(&self, from: &[PathBuf]) -> Started {
+        let into = common::fresh_output(&format!("casscf_extrapolated_{}_last", self.case.name));
+        let mut config = self.point(self.last, Some(from[0].clone()), into.clone());
+        config.options_mut::<CasscfStep>().earlier_input = from[1..].to_vec();
+        let ran = run(config, Backing::Real).unwrap_or_else(|e| panic!("{}: {e}", self.case.name));
+        ran.write().unwrap();
         let out = ran.plan.output(CasscfStep);
-        Started {
+        let (n_core, n_act) = out.split();
+        let started = Started {
             energy: out.energy(),
             macro_iterations: out.macro_iterations(),
+            ci_iterations: out.start_ci_iterations().expect("a run's start"),
             start: out.start_gradient_norm().expect("a run's start"),
             gradient_norm: out.gradient_norm(),
-        }
-    };
-    let [fewer, more] = case.points.map(started);
-    println!(
-        "{} k = {last}: over {} points {fewer:?}; over {} {more:?}; |dE| = {:.1e}",
-        case.name,
-        case.points[0],
-        case.points[1],
-        (more.energy - fewer.energy).abs()
-    );
-    (fewer, more)
+            turn: turn(&into, &from[0], n_core, n_act),
+        };
+        println!(
+            "{} k = {} from {from:?}: {started:?}",
+            self.case.name, self.last
+        );
+        started
+    }
+
+    /// The `points` points behind the last, the last step's first.
+    fn behind(&self, points: usize) -> Vec<PathBuf> {
+        (1..=points).map(|back| self.at(self.last - back)).collect()
+    }
 }
 
-/// [`along`]'s two runs, held to one weighted energy at [`RESTART_BAR`],
-/// each converged under `conv_tol_grad`.
-fn converged_alike(case: &Along<'_>, conv_tol_grad: f64) -> (Started, Started) {
-    let (fewer, more) = along(case);
+/// A copy of the point `at` in `into`, its orbital columns `i` and `j`
+/// turned into each other by `angle`, radians, one pair after another.
+fn planted(at: &Path, into: PathBuf, turns: &[(usize, usize, f64)]) -> PathBuf {
+    std::fs::create_dir_all(&into).unwrap();
+    for file in ["casscf_ci.npy", "casscf.json"] {
+        std::fs::copy(at.join(file), into.join(file)).unwrap();
+    }
+    let mut c = fb_io::npy::read_npy(&at.join("casscf_orbitals.npy")).unwrap();
+    let n = c.shape[0];
+    for &(i, j, angle) in turns {
+        let (sin, cos) = angle.sin_cos();
+        for row in 0..n {
+            let (x, y) = (c.data[row + n * i], c.data[row + n * j]);
+            c.data[row + n * i] = cos * x + sin * y;
+            c.data[row + n * j] = cos * y - sin * x;
+        }
+    }
+    fb_io::npy::write_npy(&into.join("casscf_orbitals.npy"), &c.shape, &c.data).unwrap();
+    into
+}
+
+/// The turn of `into`'s active orbitals among themselves from `last`'s:
+/// ‖(U − Uᵀ) / 2‖_F of their overlap U in `into`'s S.
+fn turn(into: &Path, last: &Path, n_core: usize, n_act: usize) -> f64 {
+    let read = |dir: &Path, file: &str| fb_io::npy::read_npy(&dir.join(file)).unwrap().data;
+    let (s, c) = (read(into, "overlap.npy"), read(into, "casscf_orbitals.npy"));
+    let f = read(last, "casscf_orbitals.npy");
+    let n = s.len().isqrt();
+    let u = |i: usize, j: usize| -> f64 {
+        let (x, y) = (&c[(n_core + i) * n..][..n], &f[(n_core + j) * n..][..n]);
+        (0..n * n).map(|at| x[at % n] * s[at] * y[at / n]).sum()
+    };
+    (0..n_act * n_act)
+        .map(|at| (at % n_act, at / n_act))
+        .map(|(i, j)| ((u(i, j) - u(j, i)) / 2.0).powi(2))
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// `case`'s points x_k = x₀ + k (x₁ − x₀), x₁ its atom at `line` moved
+/// +0.02 bohr along x, each a CASSCF in cc-pVDZ over cc-pVDZ-JKFIT, k ≥ 1
+/// started from k − 1's files (`start = "input"`, `active` dropped: the
+/// files are in the CASSCF's own order), all but the last run.
+fn walk<'a>(case: &'a Along<'a>) -> Walked<'a> {
+    let dir = common::fresh_output(&format!("casscf_extrapolated_{}", case.name));
+    std::fs::create_dir_all(&dir).unwrap();
+    let last = case.points[1];
+    let walked = Walked { case, dir, last };
+    for k in 0..last {
+        let input = k.checked_sub(1).map(|before| walked.at(before));
+        let ran = run(walked.point(k, input, walked.at(k)), Backing::Real)
+            .unwrap_or_else(|e| panic!("{} k = {k}: {e}", case.name));
+        ran.write().unwrap();
+    }
+    walked
+}
+
+/// `walked`'s last point from each of its case's two counts of points,
+/// held to one weighted energy at [`RESTART_BAR`], each converged under
+/// `conv_tol_grad`.
+fn converged_alike(walked: &Walked<'_>, conv_tol_grad: f64) -> (Started, Started) {
+    let points = walked.case.points;
+    let [fewer, more] = points.map(|points| walked.start(&walked.behind(points)));
     let miss = (more.energy - fewer.energy).abs();
     assert!(miss <= RESTART_BAR, "|dE| = {miss:e} over {RESTART_BAR:e}");
-    for (points, run) in case.points.iter().zip([&fewer, &more]) {
+    for (points, run) in points.iter().zip([&fewer, &more]) {
         assert!(
             run.gradient_norm < conv_tol_grad,
             "over {points}: |g| {}",
@@ -142,7 +222,7 @@ fn converged_alike(case: &Along<'_>, conv_tol_grad: f64) -> (Started, Started) {
 /// from a first ‖g‖ at or under 1e-3, in at most `most` macro
 /// iterations, fewer than the carried start's.
 fn starts_closer(case: &Along<'_>, conv_tol_grad: f64, most: usize) {
-    let (carried, extrapolated) = converged_alike(case, conv_tol_grad);
+    let (carried, extrapolated) = converged_alike(&walk(case), conv_tol_grad);
     assert!(
         extrapolated.start <= 1e-3,
         "first |g| {:e}",
@@ -176,7 +256,9 @@ fn waters_extrapolated_start_starts_closer() {
 
 /// The same water and step, the start at k = 4 from two points and from
 /// four, its CI fitted and its active orbitals turned back: a first ‖g‖
-/// under a tenth of two points', in no more macro iterations.
+/// under a tenth of two points', in no more macro iterations, and a first
+/// CI in fewer iterations. A turn planted in one point is not in the
+/// answer, and a point the fit cannot use leaves the start over two.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn waters_four_point_start_starts_closer_than_two() {
@@ -187,7 +269,8 @@ fn waters_four_point_start_starts_closer_than_two() {
         casscf: "ncas = 4\nnelecas = 4\nnroots = 3\nconv_tol_grad = 1e-8\n",
         points: [2, 4],
     };
-    let (two, four) = converged_alike(&case, 1e-8);
+    let walked = walk(&case);
+    let (two, four) = converged_alike(&walked, 1e-8);
     assert!(
         four.start <= two.start / 10.0,
         "first |g| {:e} over four points, {:e} over two",
@@ -199,6 +282,36 @@ fn waters_four_point_start_starts_closer_than_two() {
         "{} macro iterations over four points, {} over two",
         four.macro_iterations,
         two.macro_iterations
+    );
+    assert!(
+        four.ci_iterations + 2 <= two.ci_iterations,
+        "the first CI in {} iterations over four points, {} over two",
+        four.ci_iterations,
+        two.ci_iterations
+    );
+    // From files of which one is planted, water's active orbitals 3 to 6.
+    let from = |back: usize, name: &str, turns: &[(usize, usize, f64)]| {
+        let mut behind = walked.behind(4);
+        behind[back] = planted(&behind[back], walked.dir.join(name), turns);
+        let started = walked.start(&behind);
+        let miss = (started.energy - two.energy).abs();
+        assert!(miss <= RESTART_BAR, "{name}: |dE| = {miss:e}");
+        started
+    };
+    let turned = from(1, "turned", &[(3, 4, TURN)]);
+    assert!(
+        turned.turn <= TURN_BAR,
+        "the active orbitals end {:e} radians from the last step's",
+        turned.turn
+    );
+    // Two of the active orbitals over one of the file's, the other's place
+    // a virtual's: the third point and the fourth are left out.
+    let poor = [(3, 4, FRAC_PI_4), (4, 7, FRAC_PI_2)];
+    let left = from(2, "poor", &poor);
+    assert!(
+        (left.start - two.start).abs() <= 1e-6 * two.start
+            && left.ci_iterations == two.ci_iterations,
+        "with a poor third point {left:?}, over two {two:?}"
     );
 }
 

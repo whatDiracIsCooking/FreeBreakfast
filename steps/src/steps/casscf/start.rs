@@ -12,13 +12,14 @@ use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Layout, Lease, Span};
 use fb_core_gpu::device::GpuResources;
 use fb_core_gpu::flow::Step;
 use fb_core_gpu::turn_read;
+use fb_mcscf::home;
 
 use super::options::{CI, CasscfTable, ORBITALS, RECORD, dim};
 use super::{CasscfOutput, CasscfStep, record};
 use crate::bus::{MainBus, Shared};
 use crate::steps::carry::{Carry, Extrapolation, fit};
 use crate::steps::selection::Space;
-use crate::steps::{Entry, GPU0, check_file, read_file, read_file_in};
+use crate::steps::{Entry, GPU0, check_file, input, read_file, read_file_in};
 
 /// [`Table::check`](crate::registry::Table::check)'s refusals of `table`'s `earlier_input` beside
 /// `input`'s files, over `n` AOs and `space`, at the table's line `at`:
@@ -60,7 +61,7 @@ pub(super) fn check_earlier(
 }
 
 /// The start's tenants of gpu0's step scratch: a file's orbitals' and the
-/// CI's host ends and device copies, the orbitals' carry, and with
+/// CI's host ends and device copies, the orbitals' [`Carry`], and with
 /// `[casscf] earlier_input` the [`Earlier`] points'.
 pub(super) struct StartSpans {
     c: Span<f64>,
@@ -91,7 +92,7 @@ impl StartSpans {
         pinned: &mut Layout,
         n: usize,
         out: &CasscfOutput,
-        mut lwork: impl FnMut(usize) -> Result<usize>,
+        lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Self> {
         let block = out.dim() * out.nroots;
         let blocks = (n, out.space.n_core, out.space.n_act);
@@ -101,14 +102,14 @@ impl StartSpans {
             ci: device.span(block),
             h_c: pinned.span(n * n),
             h_ci: pinned.span(block),
-            carry: Carry::new((&mut *device, &mut *pinned), blocks, &mut lwork)?,
+            carry: Carry::new((&mut *device, &mut *pinned), blocks, lwork)?,
             earlier: match points {
                 1 => None,
                 _ => Some(Earlier {
                     ordered: device.span(n * n),
                     vectors: (points >= fit::TURNED_FROM)
                         .then(|| [pinned.span(block), pinned.span(block)]),
-                    extrapolation: Extrapolation::new((device, pinned), blocks, points, lwork)?,
+                    extrapolation: Extrapolation::new(device, pinned, n, blocks.2, points),
                 }),
             },
         })
@@ -117,12 +118,15 @@ impl StartSpans {
     /// The start's orbitals into `out`'s C, from the orbitals' and the
     /// CI's `files` of `input` and of each earlier directory, in the
     /// overlap `s`; and the CI's guess, `dim × nroots`, where `input`'s
-    /// record lets its CI be taken ([`record::carried`]). A file whose
+    /// record lets its CI be taken ([`record::carried`]). An earlier point
+    /// the fit cannot use is left out with every older one, in one line of
+    /// its directory and why ([`Extrapolation::run`]). A file whose
     /// active orbitals are not the last step's in order and sign holds its
     /// CI over other determinants: the guess is then `input`'s alone.
     ///
     /// # Errors
-    /// The record's refusal, a read's failure, [`Carry::run`]'s and
+    /// The record's refusal, a read's failure,
+    /// [`Carrier::run`](crate::steps::carry::Carrier::run)'s and
     /// [`Extrapolation::run`]'s.
     pub(super) fn run<'s, S: Step<MainBus> + Entry>(
         self,
@@ -142,35 +146,48 @@ impl StartSpans {
         let mut h_c = Some(turn_read!(stream.upload(&mut c, h_c)?)?);
         let (space, earlier) = (&out.space, &out.earlier);
         space.rotate(stream, n, &c, &mut out.c)?;
-        self.carry.run(gpu, scratch, s, &mut out.c)?;
-        let mut vectors = None;
+        let mut carrier = self.carry.carve(scratch);
+        carrier.run(gpu, s, &mut out.c)?;
+        let (mut vectors, mut fitted) = (None, 1);
         if let Some(points) = self.earlier {
             let mut ordered = scratch.device(GPU0, points.ordered);
-            // The last file's orbitals are in `c` already.
-            let own = points.extrapolation.run(
-                gpu,
-                scratch,
+            let input = input::<S>(shared)?;
+            let dir = |j: usize| j.checked_sub(1).map_or(input, |j| &earlier[j]);
+            // The point whose orbitals `c` holds.
+            let mut held = 0;
+            let (points_fitted, own) = points.extrapolation.run(
+                (gpu, scratch),
+                &mut carrier,
                 s,
-                &mut ordered,
-                &mut out.c,
+                (&mut ordered, &mut out.c),
                 |j, ordered| {
-                    if let Some(dir) = j.checked_sub(1).map(|j| &earlier[j])
-                        && let Some(mut host) = h_c.take()
-                    {
-                        read_file_in(dir, orbitals, &[n, n], &mut host)?;
+                    if held != j {
+                        let mut host = home(&mut h_c, "file's orbitals");
+                        read_file_in(dir(j), orbitals, &[n, n], &mut host)?;
                         h_c = Some(turn_read!(stream.upload(&mut c, host)?)?);
+                        held = j;
                     }
                     space.rotate(stream, n, &c, ordered)
                 },
+                |j, why| {
+                    log::warn!(
+                        "{}: earlier_input '{}' is left out of the start, with any run before it: \
+                         {}",
+                        S::NAME,
+                        dir(j).display(),
+                        why.message
+                    );
+                },
             )?;
-            if points.vectors.is_some() && !own {
+            fitted = points_fitted;
+            if fitted >= fit::TURNED_FROM && !own {
                 log::info!(
                     "{}: an earlier point's active orbitals are not the last step's in order and \
                      sign: the CI starts from input's alone",
                     S::NAME
                 );
             }
-            vectors = points.vectors.filter(|_| own);
+            vectors = (points.vectors).filter(|_| fitted >= fit::TURNED_FROM && own);
         }
         if !carries_ci {
             return Ok(None);
@@ -180,7 +197,7 @@ impl StartSpans {
         if let Some([sum, read]) = vectors {
             let (mut sum, mut read) = (scratch.pinned(GPU0, sum), scratch.pinned(GPU0, read));
             sum.fill(0.0);
-            let mut weights = fit::weights(1 + earlier.len());
+            let mut weights = fit::weights(fitted);
             if let Some(w) = weights.next() {
                 fit::add_roots(&mut sum, w, &h_ci, &h_ci, r);
             }
