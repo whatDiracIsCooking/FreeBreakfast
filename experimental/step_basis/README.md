@@ -12,12 +12,14 @@ functions, costs the same and is further off (#7697).
 | cc-pVDZ, no p on H | 422 | 323 | Port, if its change of model chemistry is accepted: about 27 % of the GH200's step, computed |
 | 6-31G* (5D) | 422 | 323 | No port: no cheaper than the row above, with the L-RSB geometry's gap 30 meV and its coupling 10 % off |
 
-Every table is in [`tables.md`](tables.md).
+Every table is in [`tables.md`](tables.md), and the bonds' and the fit's are in
+[`bonds_fit.md`](bonds_fit.md).
 
 **No number here is an error against a complete basis.** Each is the distance
 from cc-pVDZ, which is itself a small set. The auxiliary set is
 cc-pVDZ-JKFIT throughout, so for the two smaller sets the fit is no longer
-matched to the orbital set. What that mismatch costs was not measured.
+matched to the orbital set. That costs no more than the fit costs cc-pVDZ
+itself ([below](#the-unmatched-auxiliary-set)).
 
 ## What ran
 
@@ -30,7 +32,8 @@ matched to the orbital set. What that mismatch costs was not measured.
   release binary at e30e0c360. The RTX 3080 made only plans. Seconds are the
   gfx1200's, on a shared box.
 - **The cut set** is `cc-pVDZ-no-H-p.json`: cc-pVDZ's H, C and N with
-  hydrogen's p shell deleted, read by path. It is not in `data/basis/`.
+  hydrogen's p shell deleted, read by path. `data/basis/` has since carried it
+  by name (#7731), and the bonds and the fit below read it so.
 - **Its SAD guess is computed,** since only a carried set has stamps. The
   `guess` step takes 1.8 ms at most on the small systems, and no longer than
   the others' on the L-RSB geometry.
@@ -72,9 +75,9 @@ Against cc-pVDZ, the larger of the two states' values:
 
 - **Without hydrogen's p, the gradient's change is the C-H and N-H stretches',**
   88 to 97 % of its square (6-31G*: 11 to 70 %). It is nearly the same on both
-  states: the two gradients' difference moves 5 to 7 times less. The sign lengthens the bonds. At a typical stretching force
-  constant of 0.33 hartree/bohr², 3e-3 is about 0.005 Å (an estimate, not an
-  optimization).
+  states: the two gradients' difference moves 5 to 7 times less. The sign lengthens
+  the bonds, by 0.004 to 0.005 Å for PSB3's C-H
+  ([below](#bond-lengths)).
 - **That is still a large gradient change by the step's other measures:** about
   60 times what the auxiliary set moves it
   ([`../step_aux/`](../step_aux/README.md)).
@@ -86,6 +89,52 @@ Against cc-pVDZ, the larger of the two states' values:
   differ by up to 0.35 hartree.
 - **Not measured:** vibrations, barriers, where an intersection lies, and
   anything at full L-RSB's CAS(12,12).
+
+## Bond lengths
+
+PSB3's PC-QD-NEVPT2 state 0, optimized over each set by `bonds_fit.py`
+(#7757), cc-pVDZ-JKFIT for both. **Without hydrogen's p every bond is longer:
+C-H by up to 0.0054 Å, N-H by up to 0.0069 Å, any other by up to 0.0021 Å.**
+
+| Bonds | cc-pVDZ, Å | No p on H, Å | Change, Å |
+|---|---:|---:|---:|
+| The six C-H | 1.0930 to 1.0984 | 1.0984 to 1.1020 | +0.0037 to +0.0054 |
+| The two N-H | 1.0189, 1.0206 | 1.0256, 1.0275 | +0.0067, +0.0069 |
+| C-N | 1.3176 | 1.3197 | +0.0021 |
+| The four C-C | 1.3623 to 1.4400 | 1.3631 to 1.4406 | +0.0004 to +0.0008 |
+
+- **The two runs are alike:** the same start, the planar all-trans chain
+  optimized by RHF, each atom then put 0.01 Å off the plane, the same optimizer, 11 gradients
+  each. The largest gradient component ends at 3.3e-5 hartree/bohr, under the
+  1e-4 asked for. One more Newton step would change no bond by more than
+  7e-5 Å.
+- **Both minima are planar,** to 0.0006 Å. The QD gap there is 4.252 eV over
+  cc-pVDZ and 4.261 eV without the p shell, each at its own minimum.
+
+## The unmatched auxiliary set
+
+cc-pVDZ-JKFIT was made for the set with the p shell. **By the RHF energy, the
+only one with an exact reference here, the smaller set's fit error is not
+larger than cc-pVDZ's: it is 42 µhartree smaller, 322 against 364.** PSB3 at
+the page's geometry, `close1`:
+
+| | cc-pVDZ | No p on H |
+|---|---:|---:|
+| RHF energy less the exact ERI's, cc-pVDZ-JKFIT, µhartree | +364 | +322 |
+| The same, def2-universal-JKFIT, µhartree | +57 | +46 |
+| QD gap, universal less cc-pVDZ-JKFIT, meV | +0.23 | +0.26 |
+| Largest gradient difference between the two, hartree/bohr | 7.3e-5 | 6.8e-5 |
+| QD energies' difference between the two, states 0, 1, hartree | -2.6e-4, -2.5e-4 | -4.9e-4, -4.8e-4 |
+
+- **The set's own effect does not rest on the fit:** leaving the p shell out
+  moves the gap by -5.14 meV with cc-pVDZ-JKFIT and -5.10 meV with
+  def2-universal-JKFIT, and the gradient by 4.4e-3 hartree/bohr with either.
+- **One number is worse without the p shell:** the total QD-NEVPT2 energy
+  moves 1.9 times as far between the two auxiliary sets. It is nearly the same
+  shift on both states, so the gap and the gradients do not show it.
+- **The last three rows are a difference of two fits, not an error.** The
+  CASSCF and NEVPT2 refuse the exact ERI (`docs/casscf.md`), so which set is
+  nearer to it there is not known.
 
 ## What it saves
 
@@ -124,11 +173,11 @@ The two smaller sets' plans are equal.
 | Λ's core rows held on the gfx1200, default cap, of 87 | 48 | 87 |
 | Host memory at 8000 MiB, GiB | 48.4 | 30.7 |
 
-## What a port would need
+## The port
 
-No crate code: `[basis] name` takes the file's path. Carrying the set by name
-would add it to `data/basis/` and its stamps to `data/sad/`. Every reference
-made over cc-pVDZ would be a different model's.
+The set is carried by name, `cc-pVDZ-no-H-p`, by request only (#7731,
+[`data/basis/`](../../data/basis/README.md)). Every reference made over
+cc-pVDZ is a different model's.
 
 ## Running it
 
@@ -149,3 +198,15 @@ $B page                                       # tables.md
 wrap them. A system's four runs take 8 to 40 s each on the small systems. On
 the L-RSB geometry `converged` is about 3 minutes and `cold` 11 to 18. PySCF
 gives the overlaps between two sets.
+
+The bonds and the fit are on the RTX 3080, with `target/cuda`'s binary (built
+at 282181187), one run each: 3 to 4 s a gradient, 22 of them.
+
+```bash
+F="uv run --group tools python experimental/step_basis/bonds_fit.py"
+$F start                                      # psb3_start.xyz, PySCF, no card
+$F optimize --set dz
+$F optimize --set dz-no-hp
+$F fit
+$F read && $F page                            # bonds_fit.json, bonds_fit.md
+```
