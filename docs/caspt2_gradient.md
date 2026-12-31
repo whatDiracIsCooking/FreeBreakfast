@@ -448,6 +448,8 @@ Bra P, ket Q: d_PQ = −d_QP, h_PQ = h_QP, up to the states' signs.
 - **h_PQ** is the multistate Lagrangian at W^PQ, trace 0, the core off.
   At equal weights its pairs take 2 V_rs alone. Its Z-vector is held to
   `response_tolerance` times the H_eff gap clamped to [1e-2, 1] hartree.
+  P or Q within 1e-8 hartree of another state is refused, `Numerical`
+  naming both; two close CASSCF roots are not, no term dividing by their gap.
 - **d^CAS** is `fb_mcscf::nac`'s combination at T, its CSF term in it.
 - **d^XMS** is linear in dF: Σ T̃_IJ K_IJ = ⟨F̄, dF⟩ at
 

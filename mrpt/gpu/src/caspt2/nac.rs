@@ -1,5 +1,21 @@
-//! The PT2 transition density of the multistate coupling
-//! (`docs/caspt2_gradient.md`, "The coupling").
+//! The multistate coupling's matrices over the rotated states and its PT2
+//! transition density (`docs/caspt2_gradient.md`, "The coupling").
+//!
+//! # The numerator h_PQ
+//!
+//! ```text
+//! h_PQ = R_Pᵀ (∇H_eff) R_Q = E[W^PQ]'s derivative      W^PQ = ½ (R_P R_Qᵀ + R_Q R_Pᵀ)
+//! ```
+//!
+//! [`pair`] gives W^PQ, of trace 0, so
+//! [`Tenants::xms_lagrangian`](super::lagrangian::Tenants::xms_lagrangian)
+//! at it leaves the core off (ω = 0) and h_PQ's multipliers, its Z-vector
+//! solved at [`Pair::tolerance`]. Its pairs take ζ_rs = 2 V_rs and no
+//! CASSCF gap, at equal weights as at others, so two close roots are not
+//! refused here. h_PQ is not divided by E_Q − E_P, is h_QP, and carries
+//! R_P's sign times R_Q's, as T̃ does: both come from one [`Pair`].
+//!
+//! # D^PT2
 //!
 //! ```text
 //! D^PT2_xy = Σ_MN T_MN ⟨Ψ¹_M̃|E_xy|Ñ⟩        T = −Tᵀ, over the rotated states
@@ -22,8 +38,8 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm3};
 use fb_ci::strings::DeviceStringSet;
-use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
+use fb_core::{eq, lt};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part,
     blas_extent, part, split_at_mut,
@@ -32,10 +48,50 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::classes::delta_up;
 use super::solve::up;
-use super::{Solution, Solved, Space};
+use super::{EffectiveHamiltonian, Solution, Solved, Space};
 use crate::class::Class;
 use crate::integrals::Counts;
-use crate::nevpt2::nac::{dm2_hole, pc_shape, rho_work, s1_len, s1_of, weights};
+pub use crate::nevpt2::nac::Pair;
+use crate::nevpt2::nac::{
+    self as downstream, dm2_hole, pc_shape, rho_work, s1_len, s1_of, weights,
+};
+
+/// Returns the [`Pair`] of `heff`'s states `p` and `q`, bra and ket: W^PQ,
+/// T̃^PQ = ½ (R_P R_Qᵀ − R_Q R_Pᵀ) and the gap E_Q − E_P.
+///
+/// Both matrices are over the **rotated** states, column-major: W^PQ is
+/// what the Lagrangian takes and T̃^PQ [`pt2_transition_density`]'s `t`.
+/// [`Pair::root_gap`] reads its T over the input roots, so it is U T̃ Uᵀ's
+/// and not this pair's own.
+///
+/// ```
+/// use fb_mrpt::caspt2::{effective_hamiltonian, nac::pair};
+///
+/// // Two uncoupled states, the upper first.
+/// let heff = effective_hamiltonian(&[-1.0, 0.0, 0.0, -1.5], &[1.0, 0.0, 0.0, 1.0], &[0.0; 4]);
+/// let one = pair(&heff, 0, 1).unwrap();
+/// assert_eq!(one.w[0] + one.w[3], 0.0); // the core is off
+/// assert_eq!((one.w[1].abs(), one.t[1]), (0.5, -one.t[2]));
+/// assert_eq!((one.ediff, one.tolerance(1e-10)), (0.5, 0.5e-10));
+/// ```
+///
+/// # Errors
+/// `Numerical` naming both states for P or Q within 1e-8 hartree of
+/// another.
+#[debug_requires(
+    lt!(p, heff.energies.len()) && lt!(q, heff.energies.len()),
+    "two of the states"
+)]
+pub fn pair(heff: &EffectiveHamiltonian, p: usize, q: usize) -> Result<Pair> {
+    let n = heff.energies.len();
+    // R by rows here, by columns there.
+    let columns: Vec<f64> = (0..n * n)
+        .map(|at| heff.vectors[at % n * n + at / n])
+        .collect();
+    // `mult_ediff`: a close pair is the eigenvector's `Numerical`, whatever
+    // h_PQ is divided by.
+    downstream::pair(&heff.energies, &columns, (p, q), true)
+}
 
 /// The rotated states and their solves, all in one frame.
 #[derive(Clone, Copy)]
@@ -291,4 +347,27 @@ where
         (onto.permuted(&[1, 0]), [x.1, z.1])
     };
     permute(gpu, 1.0, (&block, &Block::whole(&dims)), 1.0, (out, &onto))
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_core::error_handling::ErrorKind;
+
+    use crate::caspt2::effective_hamiltonian;
+
+    /// P or Q within 1e-8 hartree of any state is refused, naming both,
+    /// under 1e-10 as over it (`docs/caspt2_gradient.md`, "The coupling").
+    #[test]
+    fn a_state_of_the_pair_within_the_floor_of_another_is_refused_naming_both() {
+        let u = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        for gap in [5e-9, 5e-11] {
+            let r = [-1.0, 0.0, 0.0, 0.0, -1.0 + gap, 0.0, 0.0, 0.0, -0.5];
+            let heff = effective_hamiltonian(&r, &u, &[0.0; 9]);
+            for (p, q) in [(0, 1), (1, 0), (1, 2)] {
+                let e = super::pair(&heff, p, q).expect_err("a degenerate pair");
+                assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+                assert!(e.to_string().contains("states 0 and 1"), "{e}");
+            }
+        }
+    }
 }
