@@ -11,11 +11,8 @@ Davidson kept in the singlets, today's product under it, take 72
 iterations cold at both molecules, 47 and 63 warm, in 0.52 to 0.61 of the
 seconds ([`casscf.md`](../../docs/measured/casscf.md), "The CI kept in the
 singlets"). So the fall the model below shows is real on a card. The CG
-takes the averaged diagonal alone. A prototype that put back only its
-operator's output gained no sweep, and met p·Ap < 0 in the deflated solve
-at CAS(10,10) and in one at CAS(12,12). Why was not traced; it left r, b and
-the deflation vectors as they were, which the CG over the compressed
-product has to settle first. "Today's" below is the
+takes the averaged diagonal, and since #7755 it is kept in the singlets
+too ("The CG's put-back", below). "Today's" below is the
 penalty's path before that.
 
 ## The verdict
@@ -123,6 +120,55 @@ two runs, whose threads round differently; the CG's counts were equal.
   → 68 sweeps in the model. It is one molecule on the host, its counts are not
   the crate's, and no kernel ran it.
 
+## The CG's put-back
+
+What a CG has to put back for every vector it hands the product to be a
+singlet, over today's product and over one that reads its input's pivots
+alone (#7755). The gfx1200, one process, the averaged diagonal, decapentaene's
+SA(2)-CAS(10,10), to 1e-10. "Every" is the operator's output, the
+right-hand sides, and W and AW: what the crate does. A cell is sweeps /
+sigmas.
+
+| Product | Put back | Root 1's direction, harvesting | The coupling's | The coupling's, deflated |
+|---|---|---|---|---|
+| Today's | Nothing | 53 / 88 | 50 / 86 | 45 / 78 |
+| Today's | The output alone | 53 / 88 | 50 / 86 | p·Ap < 0 at sweep 66 |
+| Today's | Every | 53 / 88 | 50 / 86 | 45 / 78 |
+| The pivots alone | Nothing | ‖r‖ 1.0e-7 after 400 | 220 / 303 | ‖r‖ 4.7e10 after 400 |
+| The pivots alone | The output alone | 53 / 88 | 50 / 86 | p·Ap < 0 at sweep 32 |
+| The pivots alone | Every | 53 / 88 | 50 / 86 | 45 / 78 |
+
+L-RSB's SA(2)-CAS(12,12) says the same. Every put back, over either
+product, and today's product with nothing put back take 55 / 101, 56 / 102
+and 47 / 88. The output alone fails in the deflated solve over both
+products, and the pivots alone with nothing put back converge in none of
+the three.
+
+- **The prototype's p·Ap < 0 was W.** The last vectors of a harvest's
+  window are the residual's at 1e-10, whose part outside the singlets is
+  rounding of b, not of them: the first deflated direction was 1e-9
+  outside, against 2e-17 with W put back. With the output
+  alone put back, no product reaches that part, so the recurrence never
+  takes it out of r. Each direction keeps it while the rest falls, and the
+  put-back, an oblique projection, makes `p · Q A p` of it a term of either
+  sign. W put back, and AW taken of it, there is nothing to keep.
+- **No sweep is gained** with today's product, and none is lost. The
+  solutions with every put-back are within 3.1e-13 of those with none
+  over today's product, and 5.1e-12 over the pivots alone, at
+  CAS(10,10); 7.6e-13 and 4.2e-13 at CAS(12,12).
+- **To rounding of b, not of the vector.** The part outside is at most 8e-15
+  of b's, and up to 1e-6 of a late direction's own norm. What a product
+  over the pivots gets wrong there, at most the put-back's norm times it
+  (43 at ten open orbitals), is under the stop by two orders.
+- **The determinants' own diagonal cannot be kept.** With every
+  put-back it does not converge in 400 sweeps: each division takes the
+  direction out by far more than rounding.
+- **Its use today is a quintet below a root**, where H₀ − E_r is indefinite
+  over the layout. A singlet's solve with nothing put back meets it at sweep
+  10 of the gate's CAS(6,6) case, from rounding alone, and the one kept in
+  the singlets converges
+  (`solve/tests.rs::a_solve_over_a_quintet_stays_in_the_singlets`).
+
 ## Where a CI vector is divided
 
 What a compressed product would sit behind, and what each needs.
@@ -131,7 +177,7 @@ What a compressed product would sit behind, and what each needs.
 |---|---|---|
 | `ci/gpu/src/solver.rs:485`, done at `recipes/gpu/src/davidson/solve.rs:588` | The Davidson's corrections, by the penalized diagonal less θ | The averaged diagonal, and the new block put back |
 | `ci/gpu/src/solver.rs:203`, `:601` | The cold start: three unit determinants, and `1 / (H̃_ii − σ)` | A start made of singlets. An averaged diagonal does not make this one: equal coefficients over a configuration are no singlet |
-| `mcscf/gpu/src/relaxed_hessian/solve.rs:354` | The response's CG, by `\|diag − E_r\|` | The averaged diagonal, and the residual put back. Its deflation vectors come from the same solve |
+| `mcscf/gpu/src/relaxed_hessian/solve.rs:354` | The response's CG, by `\|diag − E_r\|` | Done (#7755): the averaged diagonal, and its products, right-hand sides, W and AW put back |
 | `mcscf/gpu/src/coupled.rs:389` | The coupled orbital–CI solve, full layout | The averaged diagonal, if its product (`relaxed_hessian/coupled.rs:211`) is moved |
 
 - **The Davidson's callers** are the CASCI (`casci.rs:366`), the CASSCF

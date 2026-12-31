@@ -25,9 +25,9 @@ cap used                       none            -            -
 cap as written              default            -            -
 heap, unbudgeted: not measured (no execute yet, or no allocation record)
 scratch device 0: packed 9.54 MiB, plain sum 17.65 MiB, lower bound 9.54 MiB (casscf_hessian_response)
-  casscf                 644.00 KiB at offset 0 B
+  casscf                 644.50 KiB at offset 0 B
   casscf_hessian_response     9.54 MiB at offset 0 B
-  casscf_response        550.50 KiB at offset 0 B
+  casscf_response        551.00 KiB at offset 0 B
   core_hamiltonian         2.50 KiB at offset 405.25 KiB
   df_hessian               6.37 MiB at offset 0 B
   eri                    405.25 KiB at offset 0 B
@@ -37,9 +37,9 @@ scratch device 0: packed 9.54 MiB, plain sum 17.65 MiB, lower bound 9.54 MiB (ca
   overlap                  2.50 KiB at offset 407.75 KiB
   scf                    108.75 KiB at offset 0 B
 scratch pinned 0: packed 2.39 MiB, plain sum 4.96 MiB, lower bound 2.39 MiB (df_hessian)
-  casscf                 289.25 KiB at offset 0 B
+  casscf                 289.75 KiB at offset 0 B
   casscf_hessian_response     1.92 MiB at offset 0 B
-  casscf_response        276.50 KiB at offset 0 B
+  casscf_response        277.00 KiB at offset 0 B
   core_hamiltonian         4.75 KiB at offset 53.25 KiB
   df_hessian               2.39 MiB at offset 0 B
   eri                     22.00 KiB at offset 0 B

@@ -162,6 +162,8 @@ impl RelaxedHessian<'_, '_> {
             solver,
             h_work,
             deflation: deflated,
+            singlets,
+            h_io,
             ..
         } = &mut *self.t;
         // The residuals' place past the norms', as the product's.
@@ -196,8 +198,10 @@ impl RelaxedHessian<'_, '_> {
                     drift: &*drift,
                     projection: &mut *projection,
                     sigma_scratch: &mut *sigma_scratch,
+                    singlets: singlets.as_ref(),
                 },
                 solver: &mut *solver,
+                h_io: &mut *h_io,
             };
             let spaces = deflated
                 .as_ref()

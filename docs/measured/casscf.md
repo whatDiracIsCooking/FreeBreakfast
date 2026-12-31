@@ -128,7 +128,9 @@ CAS(12,12), beside a sigma of four at 0.31 and 4.0 ms. The energies agree
 to 3.2e-11 and 9.3e-11 hartree and every root's ⟨S²⟩ is under 1e-15. The
 averaged diagonal alone, nothing put back, leaves the Davidson's cold counts
 from singlets at 103 and 125: the rest of the gain is the directions put
-back. The CG gains by its diagonal and puts nothing back.
+back. The CG's rows are of its diagonal alone, nothing put back; kept in
+the singlets, as it now is, it takes the same sweeps and sigmas (decapentaene's
+three solves, a gfx1200).
 
 ## Measured
 

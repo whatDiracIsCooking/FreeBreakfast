@@ -250,7 +250,11 @@ product of H̃ is H's plus, per column:
   side, the loop's unless it is given a share of ‖g‖ ("The response's
   stop"); the Z-vector builds H̃ at its own, 1e-2 of its tolerance
   ([`casscf_gradient.md`](casscf_gradient.md), "The state-averaged
-  Lagrangian"). The other roots' part is exact, −(c_s · b_r) / (E_s − E_r) c_s: it is
+  Lagrangian"). A singlet's solve is kept in the singlets as the CI's is:
+  the right-hand sides, each product and the Ritz vectors are put back, so
+  a quintet below a root leaves its operator positive. A right-hand side
+  outside the singlets is solved with nothing put back. The other roots'
+  part is exact, −(c_s · b_r) / (E_s − E_r) c_s: it is
   what makes H̃ the Hessian of Σ_r w_r E_r at unequal weights, and cancels
   at equal ones.
 - **H_oc δ** is the gradient in x of h_eff′·γ_T + ½ (tu|vw)′·Γ_T,

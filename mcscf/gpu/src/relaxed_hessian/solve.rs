@@ -2,18 +2,24 @@
 //! preconditioner.
 
 use fb_ci::sigma::{Layout as CiLayout, Sigma};
+use fb_ci::singlets::DeviceSinglets;
 use fb_ci::solver::penalize;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Status;
 use fb_core::primitives::lower_index;
-use fb_core_gpu::budget::DeviceScratch;
-use fb_core_gpu::device::{GpuResources, Part, PartMut, part, part_mut};
+use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
+use fb_recipes::axpy;
 use fb_recipes::pcg::{Deflation, Solver};
 
 use super::{DENOMINATOR_FLOOR, GPU0, MAX_SWEEPS, Responding, ResponseCounts};
-use crate::{OP_N, OP_T, as_i32};
+use crate::{OP_N, OP_T, as_i32, as_i64};
+
+/// The most a put-back may move a right-hand side, of the solve's stop: it moves the solution by
+/// that share of what the stop allows.
+const MOVED: f64 = 0.1;
 
 /// `H₀ − E_r` of the response: H₀'s sigma over its sets in the roots' layout, and the roots' energies.
 #[derive(Clone, Copy)]
@@ -37,7 +43,7 @@ pub(super) struct Extents {
     pub(super) vectors: usize,
 }
 
-/// The roots a product is taken off, and the device scratch it takes.
+/// The roots a product is taken off, the singlets it is kept in, and the device scratch it takes.
 pub(super) struct Projector<'t, 'a> {
     /// The roots, `L R`.
     pub(super) c: &'t DeviceScratch<'a, f64>,
@@ -46,6 +52,9 @@ pub(super) struct Projector<'t, 'a> {
     /// The roots' overlaps' place.
     pub(super) projection: &'t mut DeviceScratch<'a, f64>,
     pub(super) sigma_scratch: &'t mut DeviceScratch<'a, f64>,
+    /// The tables a product is put back by, where the layout has them and
+    /// what it is of is a singlet.
+    pub(super) singlets: Option<&'t DeviceSinglets<'a>>,
 }
 
 /// One vector of a block's solve: column `column`'s root-`root` vector of b, at `(column R + root) L`.
@@ -62,6 +71,26 @@ pub(super) struct Vector {
 /// right-hand side of `P (H₀ − E_r) P x = P b`, preconditioned by root r's diagonal, and every
 /// vector's recurrence runs in one `pcg` ([`Solver::solve_grouped`]), so
 /// a sweep's two reads and each H₀ product are the block's, not a root's.
+///
+/// **Kept in the singlets** where the layout has their tables
+/// ([`fb_ci::singlets`]) and every right-hand side is one, to a tenth of
+/// the stop. The right-hand sides and each product are put back, and so
+/// are the deflation's W and AW where they are made. A diagonal averaged
+/// over each spatial configuration maps singlets to singlets, so every
+/// vector of the recurrence is a combination of singlets, and what
+/// rounding adds outside them stays at the rounding of b.
+///
+/// - **All of them, or none.** The put-back Q is an oblique projection, so
+///   on `v = s + n`, s a singlet and n orthogonal to them all, Q A is not
+///   symmetric: `p · Q A p = s · A s + s · Q A n`, whose second term has no
+///   sign. Nor does r lose a part that b, W or AW brought in, since no
+///   product reaches it. While n is rounding's the first term rules; a
+///   W left as harvested ends the deflated solve at `p · A p < 0`.
+/// - **A quintet below the root** makes H₀ − E_r indefinite over the
+///   layout, not over the singlets, so a kept solve does not see it.
+/// - **A right-hand side outside the singlets** leaves the whole block to
+///   the plain solve, nothing put back: a put-back would solve for another
+///   right-hand side.
 pub(super) struct Solve<'s> {
     pub(super) step: &'s str,
     pub(super) operator: Operator<'s>,
@@ -73,8 +102,8 @@ pub(super) struct Solve<'s> {
 }
 
 /// The tenants [`Solve::run`] takes: b, the right-hand sides and
-/// solutions, the preconditioners, the roots with their scratch, and the
-/// solver.
+/// solutions, the preconditioners, the roots with their scratch, the
+/// solver, and a read's host end.
 pub(super) struct SolveTenants<'t, 'a> {
     pub(super) b: &'t DeviceScratch<'a, f64>,
     pub(super) rhs: &'t mut DeviceScratch<'a, f64>,
@@ -82,6 +111,8 @@ pub(super) struct SolveTenants<'t, 'a> {
     pub(super) precondition: &'t DeviceScratch<'a, f64>,
     pub(super) off: Projector<'t, 'a>,
     pub(super) solver: &'t mut Solver<'a>,
+    /// A host end of `n` at least, home.
+    pub(super) h_io: &'t mut Option<PinnedScratch<'a, f64>>,
 }
 
 impl Solve<'_> {
@@ -90,8 +121,11 @@ impl Solve<'_> {
     /// and its solve, sweeps and sigmas onto `counts`.
     ///
     /// # Errors
-    /// `pcg`'s `Divergence` or `MaxIterationsExceeded`, an enqueue's or a
-    /// launch's failure.
+    /// `pcg`'s `Divergence` or `MaxIterationsExceeded`, an enqueue's, a
+    /// read's or a launch's failure.
+    ///
+    /// # Panics
+    /// If an earlier read through `h_io` failed, which took it.
     pub(super) fn run(
         &self,
         held: &mut Held<'_>,
@@ -101,45 +135,18 @@ impl Solve<'_> {
         deflation: Option<Deflation<'_, '_>>,
         counts: &mut ResponseCounts,
     ) -> Status {
+        let mut tenants = tenants;
+        let (l, r, n) = (self.length, self.roots, vectors.len());
+        let gpu = held.gpu(GPU0);
+        self.right_hand_sides(gpu, vectors, &mut tenants)?;
         let SolveTenants {
-            b,
             rhs,
             x,
             precondition,
             mut off,
             solver,
+            ..
         } = tenants;
-        let (l, r) = (self.length, self.roots);
-        let n = vectors.len();
-        // The extents the BLAS takes, each within `RelaxedHessian::new`'s
-        // contracts' i32.
-        let li = as_i32(l)?;
-        let gpu = held.gpu(GPU0);
-        for (
-            at,
-            &Vector {
-                column: j,
-                root,
-                scale,
-            },
-        ) in vectors.iter().enumerate()
-        {
-            let from = part(b, (j * r + root) * l, l);
-            gpu.geam(
-                OP_N,
-                OP_N,
-                li,
-                1,
-                scale,
-                &from,
-                li,
-                0.0,
-                &from,
-                li,
-                &mut part_mut(rhs, at * l, l),
-                li,
-            )?;
-        }
         let root_of = |at: usize| vectors[at].root;
         let mut solve_sigmas = 0;
         let mut op = |held: &mut Held<'_>,
@@ -197,6 +204,91 @@ impl Solve<'_> {
             &mut part_mut(x, 0, l * n),
         )
     }
+
+    /// The listed `vectors` of b, each by its scale, side by side into the
+    /// right-hand sides, and put back when each is a singlet: moved by it
+    /// by at most [`MOVED`] of the stop. Otherwise none is, and the products
+    /// lose their tables. One read, x and the roots' overlaps' place its
+    /// scratch.
+    fn right_hand_sides(
+        &self,
+        gpu: &GpuResources,
+        vectors: &[Vector],
+        t: &mut SolveTenants<'_, '_>,
+    ) -> Status {
+        let (l, r, n) = (self.length, self.roots, vectors.len());
+        // The extents the BLAS takes, each within `RelaxedHessian::new`'s
+        // contracts' i32.
+        let (li, ni, stride) = (as_i32(l)?, as_i32(n)?, as_i64(l)?);
+        for (
+            at,
+            &Vector {
+                column: j,
+                root,
+                scale,
+            },
+        ) in vectors.iter().enumerate()
+        {
+            let from = part(t.b, (j * r + root) * l, l);
+            gpu.geam(
+                OP_N,
+                OP_N,
+                li,
+                1,
+                scale,
+                &from,
+                li,
+                0.0,
+                &from,
+                li,
+                &mut part_mut(t.rhs, at * l, l),
+                li,
+            )?;
+        }
+        let Some(singlets) = t.off.singlets else {
+            return Ok(());
+        };
+        let given = part(t.rhs, 0, l * n);
+        let mut moved = part_mut(t.x, 0, l * n);
+        gpu.stream().copy_device(&mut moved, &given)?;
+        singlets.put_back(gpu, &mut moved)?;
+        axpy(gpu, -1.0, &given, &mut moved)?;
+        let mut squares = part_mut(t.off.projection, 0, n);
+        gpu.gemm_strided_batched(
+            OP_T,
+            OP_N,
+            1,
+            1,
+            li,
+            1.0,
+            &moved,
+            li,
+            stride,
+            &moved,
+            li,
+            stride,
+            0.0,
+            &mut squares,
+            1,
+            1,
+            ni,
+        )?;
+        let io = t.h_io.take().expect("the host end is home");
+        let io = turn_read!(gpu.stream().download(io, &squares)?)?;
+        let most = io[..n].iter().copied().fold(0.0, f64::max).sqrt();
+        *t.h_io = Some(io);
+        if most > MOVED * self.tolerance {
+            t.off.singlets = None;
+            log::debug!(
+                "{}: a right-hand side {most:.1e} outside the singlets, a stop of {:.1e}: \
+                 nothing put back",
+                self.step,
+                self.tolerance
+            );
+            return Ok(());
+        }
+        singlets.put_back(gpu, &mut part_mut(t.rhs, 0, l * n))
+    }
 }
 
 /// `P (H₀ − E_r) P` on the CI vectors `input` (`extents`', in the layout)
@@ -209,8 +301,9 @@ impl Solve<'_> {
 /// constant ([`Sigma::apply_shifted`]), so the product rounds at the
 /// shifted operator's size, not the total energy's. With `penalized`
 /// the solver's spin penalty λ (S² − S(S+1)) joins H₀ after the sigma
-/// ([`penalize`]), as it joins the roots' residuals. `projection` is the
-/// roots' overlaps' place.
+/// ([`penalize`]), as it joins the roots' residuals. With the singlets'
+/// tables the product is put back by them. `projection` is the roots'
+/// overlaps' place.
 pub(super) fn shifted(
     gpu: &GpuResources,
     op: &Operator<'_>,
@@ -271,7 +364,41 @@ pub(super) fn shifted(
         output,
         li,
     )?;
-    off_roots(gpu, c, projection, extents, output)
+    off_roots(gpu, c, projection, extents, output)?;
+    match at.singlets {
+        Some(singlets) => singlets.put_back(gpu, output),
+        None => Ok(()),
+    }
+}
+
+/// Root `root`'s deflation space made ready: each vector of `w`, `one`'s
+/// long, taken off the roots and put back in the singlets where the layout
+/// has them, and `aw` the operator on it, a sigma each. A
+/// harvest's window holds vectors as late as the solve's last, whose part
+/// outside the singlets is rounding of b and not of them.
+///
+/// # Errors
+/// A launch's failure.
+pub(super) fn images(
+    gpu: &GpuResources,
+    op: &Operator<'_>,
+    off: &mut Projector<'_, '_>,
+    root: usize,
+    one: Extents,
+    w: &mut PartMut<'_, f64>,
+    aw: &mut PartMut<'_, f64>,
+) -> Status {
+    let l = one.length;
+    for place in (0..w.len()).step_by(l) {
+        let mut on = part_mut(w, place, l);
+        off_roots(gpu, off.c, off.projection, one, &mut on)?;
+        if let Some(singlets) = off.singlets {
+            singlets.put_back(gpu, &mut on)?;
+        }
+        let mut image = part_mut(aw, place, l);
+        shifted(gpu, op, off, &|_| root, one, &part(&on, 0, l), &mut image)?;
+    }
+    Ok(())
 }
 
 /// The CI vectors `v` (`extents`') off the roots `c`, `v − c cᵀ v`,
@@ -313,7 +440,8 @@ pub(super) fn off_roots(
 /// the symmetric layout's triangle `I_α ≥ I_β` on the host when the roots
 /// are in it (the two determinants of a packed element share their
 /// diagonal) and there averaged over each spatial configuration
-/// ([`fb_ci::singlets::Singlets::average`]), then up a root at a time
+/// ([`fb_ci::singlets::Singlets::average`]), which a solve kept in the
+/// singlets rests on, then up a root at a time
 /// through the reads' host end.
 ///
 /// # Errors
@@ -350,7 +478,7 @@ pub(super) fn precondition(
             }
         }
         if let Some(singlets) = &t.singlets {
-            singlets.average(&mut d[..l]);
+            singlets.host().average(&mut d[..l]);
         }
     }
     for (root, e) in energies.iter().enumerate() {
@@ -365,3 +493,6 @@ pub(super) fn precondition(
     t.h_diagonal = Some(d);
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

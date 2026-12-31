@@ -27,6 +27,11 @@
 //!   four vectors a root that a solve at root 1's gradient's direction
 //!   harvested, each diagonal its own.
 //!
+//! - **The CG's put-back** (#7755): the same three solves at the averaged
+//!   diagonal with nothing put back, the operator's output alone, and the
+//!   right-hand sides, W and AW too, as the response's own; each over today's
+//!   product and over one that reads its input's pivots alone.
+//!
 //! The point step is the harness's (`crate::PointS`), its body copied up
 //! to H̃.
 
@@ -56,11 +61,12 @@ use fb_mcscf::nac;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_mcscf::zvector::BlockSpans;
+use fb_recipes::axpy;
 use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start, Within};
 use fb_recipes::pcg::{Deflation, Pcg, Solver};
 
 use crate::configurations::{Configurations, Pairing};
-use crate::inner_block::{H0, off_roots, shifted};
+use crate::inner_block::{H0, off_roots};
 use crate::{
     EriS, Point, PointOutput, PointS, RING, Run, Shared, Tables, download, norm, random, upload,
 };
@@ -100,6 +106,10 @@ static RESULTS: Mutex<Option<Averaged>> = Mutex::new(None);
 
 /// The Davidson's starts, in [`Averaged::davidson`]'s order.
 pub const STARTS: [&str; 3] = ["cold, the crate's start", "cold, from singlets", "warm"];
+/// The put-backs of [`Averaged::put_backs`], in its order.
+pub const PUTS: [Put; 3] = [Put::No, Put::Output, Put::Every];
+/// One of [`Averaged::put_backs`]' solves, or its refusal.
+pub type Ran = std::result::Result<Solve, String>;
 /// The CG's solves, in [`Averaged::cg`]'s order.
 pub const SOLVES: [&str; 3] = [
     "root 1's direction, harvesting",
@@ -122,6 +132,9 @@ pub struct Solve {
     /// Whether a later round took another count than the first's, which is
     /// the one kept.
     pub moved: bool,
+    /// The largest part outside the singlets of the vectors a followed CG's
+    /// product took, over the vector's norm and itself.
+    pub outside: [f64; 2],
     /// The Davidson's Ritz values.
     pub values: Vec<f64>,
 }
@@ -171,6 +184,9 @@ pub struct Averaged {
     /// even spin, today's diagonal and the averaged one: ⟨S²⟩ of the
     /// right-hand sides, and each solve or its refusal.
     pub outside: (f64, Vec<std::result::Result<Solve, String>>),
+    /// The CG at the averaged diagonal by [`PUTS`], over today's product and
+    /// over one that reads its input's pivots alone.
+    pub put_backs: [[Vec<Ran>; 3]; 2],
     /// The response's own CG's sweeps and sigmas at the coupling's
     /// direction.
     pub library: (usize, usize),
@@ -449,11 +465,45 @@ fn davidson(
 }
 
 /// What a CG does past its recurrence.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Space {
     Harvest,
     Plain,
     Deflated,
+}
+
+/// What a CG puts back in the singlets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Put {
+    /// Nothing.
+    No,
+    /// The operator's output alone.
+    Output,
+    /// The right-hand sides, W and AW too.
+    Every,
+}
+
+/// A CG: its right-hand sides, whether its diagonal is averaged, its
+/// deflation, what it puts back, and whether its product reads its input's
+/// pivots alone, the shift aside, as `compressed.md`'s does.
+#[derive(Clone, Copy)]
+struct Cg<'c> {
+    rhs: usize,
+    averaged: bool,
+    space: Space,
+    put: Put,
+    blind: bool,
+    singlets: &'c DeviceSinglets<'c>,
+    /// `E_core`, which the blind product's shift takes with it.
+    e_core: f64,
+    /// Follow each direction's part outside the singlets.
+    follow: Option<&'c Configurations>,
+}
+
+/// The part of `x` outside the singlets over its norm, to within the
+/// factor S(S + 1) / 6 of a quintet's.
+fn outside(of: &Configurations, x: &[f64]) -> f64 {
+    (of.spin_square(x) / 6.0).sqrt()
 }
 
 /// `fb_mcscf::relaxed_hessian`'s response solve: `P (H₀ − E_r) P x = b_r`
@@ -469,10 +519,21 @@ fn cg(
     held: &mut Held<'_>,
     h0: H0<'_>,
     (l, energies): (usize, &[f64]),
-    (rhs, averaged, space): (usize, bool, Space),
+    cg: Cg<'_>,
 ) -> Result<Solve> {
+    let Cg {
+        rhs,
+        averaged,
+        space,
+        put,
+        blind,
+        singlets,
+        e_core,
+        follow,
+    } = cg;
     let Tenants {
         solver,
+        blocks: [read, _],
         pairs: [roots, own, mean, b0, b1, x, projected],
         deflation: [w, aw],
         projection,
@@ -482,8 +543,54 @@ fn cg(
     } = u;
     let b = if rhs == 0 { b0 } else { b1 };
     let precondition = if averaged { mean } else { own };
+    if put == Put::Every {
+        singlets.put_back(held.gpu(0), &mut part_mut(b, 0, l * R))?;
+    }
+    let mut apply = |gpu: &GpuResources,
+                     projection: &mut DeviceScratch<'_, f64>,
+                     shifts: &[f64],
+                     input: &Part<'_, f64>,
+                     output: &mut PartMut<'_, f64>|
+     -> Status {
+        let n = shifts.len();
+        let (sigma, alpha, beta, layout) = h0;
+        let mut from = part_mut(projected, 0, l * n);
+        gpu.stream()
+            .copy_device(&mut from, &part(input, 0, l * n))?;
+        off_roots(gpu, (&*roots, projection), (l, R, n), &mut from)?;
+        let mut off = part_mut(read, 0, l * n);
+        if blind {
+            gpu.stream().copy_device(&mut off, &from)?;
+            singlets.put_back(gpu, &mut from)?;
+        }
+        let mut to = part_mut(output, 0, l * n);
+        sigma.apply_shifted(
+            gpu,
+            alpha,
+            beta,
+            layout,
+            &from,
+            &mut to,
+            sigma_scratch,
+            shifts,
+        )?;
+        if blind {
+            for (i, e) in shifts.iter().enumerate() {
+                let mut to = part_mut(output, i * l, l);
+                axpy(gpu, e_core - e, &part(&off, i * l, l), &mut to)?;
+                axpy(gpu, e - e_core, &part(&from, i * l, l), &mut to)?;
+            }
+        }
+        let mut to = part_mut(output, 0, l * n);
+        off_roots(gpu, (&*roots, projection), (l, R, n), &mut to)?;
+        if put != Put::No {
+            singlets.put_back(gpu, &mut to)?;
+        }
+        Ok(())
+    };
     let mut sigmas = 0;
     let mut residuals = vec![0.0; R];
+    let mut followed = [0.0_f64; 2];
     let mut harvested = [0; R];
     let mut op = |held: &mut Held<'_>,
                   block: &[usize],
@@ -493,13 +600,16 @@ fn cg(
      -> Status {
         sigmas += block.len();
         let shifts: Vec<f64> = block.iter().map(|&i| energies[i]).collect();
-        let tenants = (
-            &*roots,
-            &mut *projection,
-            &mut *projected,
-            &mut *sigma_scratch,
-        );
-        shifted(held.gpu(0), h0, tenants, (l, R), &shifts, input, output)
+        apply(held.gpu(0), projection, &shifts, input, output)?;
+        if let Some(of) = follow {
+            let p = down(held, h_io, input, l * block.len())?;
+            for p in p.chunks(l) {
+                let relative = outside(of, p);
+                followed[0] = followed[0].max(relative);
+                followed[1] = followed[1].max(relative * norm(p));
+            }
+        }
+        Ok(())
     };
     let clock = Instant::now();
     let sweeps = {
@@ -528,7 +638,7 @@ fn cg(
     };
     let seconds = vec![clock.elapsed().as_secs_f64()];
     println!(
-        "  CG {rhs}, averaged {averaged}: {sweeps} sweeps, {sigmas} sigmas, {seconds:?} s, \
+        "  CG {rhs}, {put:?}, blind {blind}, averaged {averaged}: {sweeps} sweeps, {sigmas} sigmas, {seconds:?} s, \
          {residuals:?}"
     );
     off_roots(
@@ -547,18 +657,12 @@ fn cg(
         let gpu = held.gpu(0);
         for at in 0..M * R {
             let mut one = part_mut(w, at * l, l);
-            off_roots(gpu, (&*roots, &mut *projection), (l, R, 1), &mut one)?;
-            let tenants = (
-                &*roots,
-                &mut *projection,
-                &mut *projected,
-                &mut *sigma_scratch,
-            );
-            shifted(
+            if put == Put::Every {
+                singlets.put_back(gpu, &mut one)?;
+            }
+            apply(
                 gpu,
-                h0,
-                tenants,
-                (l, R),
+                projection,
                 &energies[at / M..=at / M],
                 &part(&*w, at * l, l),
                 &mut part_mut(aw, at * l, l),
@@ -571,6 +675,7 @@ fn cg(
         seconds,
         residuals,
         x,
+        outside: followed,
         ..Solve::default()
     })
 }
@@ -1021,10 +1126,52 @@ impl Step<Run> for AveragedS {
         result.library.0 = now.sweeps - before.sweeps;
         result.library.1 = now.solve_sigmas - before.solve_sigmas;
         let solves = [(0, Space::Harvest), (1, Space::Plain), (1, Space::Deflated)];
+        let today = Cg {
+            rhs: 0,
+            averaged: false,
+            space: Space::Plain,
+            put: Put::No,
+            blind: false,
+            singlets: &kept,
+            e_core,
+            follow: None,
+        };
+        let given = [
+            down(held, &mut u.h_io, &u.pairs[3], l * R)?,
+            down(held, &mut u.h_io, &u.pairs[4], l * R)?,
+        ];
+        for (blind, ran) in [false, true].into_iter().zip(&mut result.put_backs) {
+            for (put, ran) in PUTS.into_iter().zip(ran) {
+                for (at, b) in given.iter().enumerate() {
+                    up(held, &mut u.h_io, b, &mut u.pairs[3 + at])?;
+                }
+                for (rhs, space) in solves {
+                    let which = Cg {
+                        rhs,
+                        averaged: true,
+                        space,
+                        put,
+                        blind,
+                        follow: Some(&of),
+                        ..today
+                    };
+                    let solve = cg(&mut u, held, h0, (l, &p.energies), which);
+                    ran.push(solve.map_err(|e| e.to_string()));
+                }
+            }
+        }
+        for (at, b) in given.iter().enumerate() {
+            up(held, &mut u.h_io, b, &mut u.pairs[3 + at])?;
+        }
         for _ in 0..ROUNDS {
             for averaged in [false, true] {
                 for (into, (rhs, space)) in result.cg.iter_mut().zip(solves) {
-                    let which = (rhs, averaged, space);
+                    let which = Cg {
+                        rhs,
+                        averaged,
+                        space,
+                        ..today
+                    };
                     into[usize::from(averaged)].round(cg(
                         &mut u,
                         held,
@@ -1048,7 +1195,12 @@ impl Step<Run> for AveragedS {
         let b = down(held, &mut u.h_io, &u.pairs[4], l * R)?;
         result.outside.0 = most_spin(&of, &b, l);
         for averaged in [false, true] {
-            let which = (1, averaged, Space::Plain);
+            let which = Cg {
+                rhs: 1,
+                averaged,
+                space: Space::Plain,
+                ..today
+            };
             let solve = cg(&mut u, held, h0, (l, &p.energies), which);
             result.outside.1.push(solve.map_err(|e| e.to_string()));
         }

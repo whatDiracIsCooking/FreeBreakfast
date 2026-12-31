@@ -10,7 +10,7 @@ use fb_recipes::pcg::Deflation;
 use fb_recipes::{LinearOperator, axpy};
 
 use super::integrals::Integrals;
-use super::solve::{Extents, Operator, Projector, Solve, SolveTenants, Vector, off_roots, shifted};
+use super::solve::{Extents, Operator, Projector, Solve, SolveTenants, Vector, images};
 use super::tenants::work_len;
 use super::{Deflating, GAP_FLOOR, GPU0, ROUNDOFF, RelaxedHessian, Responding, Shape};
 use crate::{OP_N, OP_T, as_i32, as_i64};
@@ -406,6 +406,8 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             solver,
             h_work,
             deflation: deflated,
+            singlets,
+            h_io,
             ..
         } = &mut *self.t;
         let Work { residuals, .. } = Work::carve(h_work, &s, k);
@@ -426,8 +428,10 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
                 drift: &*drift,
                 projection: &mut *projection,
                 sigma_scratch: &mut *sigma_scratch,
+                singlets: singlets.as_ref(),
             },
             solver: &mut *solver,
+            h_io: &mut *h_io,
         };
         let state = self.deflation;
         let (mut w_out, w_in, aw_in);
@@ -453,7 +457,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         Ok(())
     }
 
-    /// Takes AW by the operator on each harvested vector off the roots, or leaves the response
+    /// Takes AW by the operator on each harvested vector off the roots ([`images`]), or leaves the response
     /// undeflated when a root of weight harvested short.
     fn harvest(&mut self, held: &mut Held<'_>) -> Status {
         let s = self.t.shape;
@@ -465,6 +469,7 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
             drift,
             sigma_scratch,
             deflation: deflated,
+            singlets,
             ..
         } = &mut *self.t;
         let Some((m, w, aw, harvested)) = deflated.as_mut() else {
@@ -477,32 +482,30 @@ impl<'a, 't> RelaxedHessian<'a, 't> {
         let every = (0..r).all(|root| at[root] <= 0.0 || harvested[root] == *m);
         self.deflation = if every {
             let gpu = held.gpu(GPU0);
+            let one = Extents {
+                length: l,
+                roots: r,
+                vectors: 1,
+            };
             for root in (0..r).filter(|&root| at[root] > 0.0) {
-                for i in 0..*m {
-                    let place = (root * *m + i) * l;
-                    let one = Extents {
-                        length: l,
-                        roots: r,
-                        vectors: 1,
-                    };
-                    off_roots(gpu, &*c, &mut *projection, one, &mut part_mut(w, place, l))?;
-                    let mut off = Projector {
-                        c: &*c,
-                        drift: &*drift,
-                        projection: &mut *projection,
-                        sigma_scratch: &mut *sigma_scratch,
-                    };
-                    shifted(
-                        gpu,
-                        &operator,
-                        &mut off,
-                        &|_| root,
-                        one,
-                        &part(w, place, l),
-                        &mut part_mut(aw, place, l),
-                    )?;
-                    self.counts.solve_sigmas += 1;
-                }
+                let mut off = Projector {
+                    c: &*c,
+                    drift: &*drift,
+                    projection: &mut *projection,
+                    sigma_scratch: &mut *sigma_scratch,
+                    singlets: singlets.as_ref(),
+                };
+                let place = root * *m * l;
+                images(
+                    gpu,
+                    &operator,
+                    &mut off,
+                    root,
+                    one,
+                    &mut part_mut(w, place, *m * l),
+                    &mut part_mut(aw, place, *m * l),
+                )?;
+                self.counts.solve_sigmas += *m;
             }
             log::debug!(
                 "the CI-relaxed Hessian's response: deflated from here by {m} harvested \

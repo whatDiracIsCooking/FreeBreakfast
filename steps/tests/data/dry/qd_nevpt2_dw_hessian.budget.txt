@@ -18,9 +18,9 @@ orthogonalizer                512 B            -            -
 overlap                       512 B            -            -
 scf                        1.06 KiB            -     1.06 KiB
 outputs (sum)            570.32 KiB   256.22 KiB   367.29 KiB
-scratch (packed)           4.01 MiB   782.00 KiB            -
+scratch (packed)           4.01 MiB   782.25 KiB            -
   plain sum                8.66 MiB     2.75 MiB            -
-  lower bound              4.01 MiB   782.00 KiB            -
+  lower bound              4.01 MiB   782.25 KiB            -
 blas workspace           128.00 MiB            -            -
 remainder                 25.88 KiB            -            -
 total                    132.59 MiB     1.01 MiB   367.29 KiB
@@ -35,15 +35,15 @@ scratch device 0: packed 4.01 MiB, plain sum 8.66 MiB, lower bound 4.01 MiB (nev
   eri                    105.75 KiB at offset 0 B
   hessian                  4.00 KiB at offset 0 B
   metric                  33.50 KiB at offset 0 B
-  nevpt2_eigenvector_response   504.50 KiB at offset 0 B
+  nevpt2_eigenvector_response   504.75 KiB at offset 0 B
   nevpt2_hessian_response     4.01 MiB at offset 0 B
   nevpt2_hessian_skeleton     1.11 MiB at offset 0 B
-  nevpt2_response        209.75 KiB at offset 0 B
+  nevpt2_response        210.00 KiB at offset 0 B
   orthogonalizer           1.25 KiB at offset 33.50 KiB
   overlap                     512 B at offset 106.25 KiB
   scf                     12.75 KiB at offset 0 B
-scratch pinned 0: packed 782.00 KiB, plain sum 2.75 MiB, lower bound 782.00 KiB (nevpt2_hessian_response)
-  casscf                  24.50 KiB at offset 0 B
+scratch pinned 0: packed 782.25 KiB, plain sum 2.75 MiB, lower bound 782.25 KiB (nevpt2_hessian_response)
+  casscf                  24.75 KiB at offset 0 B
   casscf_hessian_response   384.00 KiB at offset 0 B
   core_hamiltonian            768 B at offset 33.50 KiB
   df_hessian             661.25 KiB at offset 0 B
@@ -51,10 +51,10 @@ scratch pinned 0: packed 782.00 KiB, plain sum 2.75 MiB, lower bound 782.00 KiB 
   guess                       512 B at offset 34.25 KiB
   hessian                  3.25 KiB at offset 0 B
   metric                  33.50 KiB at offset 0 B
-  nevpt2_eigenvector_response   408.50 KiB at offset 0 B
-  nevpt2_hessian_response   782.00 KiB at offset 0 B
+  nevpt2_eigenvector_response   408.75 KiB at offset 0 B
+  nevpt2_hessian_response   782.25 KiB at offset 0 B
   nevpt2_hessian_skeleton   377.00 KiB at offset 0 B
-  nevpt2_response        137.00 KiB at offset 0 B
+  nevpt2_response        137.25 KiB at offset 0 B
   orthogonalizer              256 B at offset 34.75 KiB
   overlap                     512 B at offset 34.25 KiB
   scf                      1.50 KiB at offset 0 B
