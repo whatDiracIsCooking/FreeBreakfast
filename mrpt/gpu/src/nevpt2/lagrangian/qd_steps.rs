@@ -45,7 +45,7 @@ use super::{
     Adjoints, GPU0, QdGiven, QdLagrangian, Response, Seed, Solved, States, Tenants, on_the_host,
 };
 use crate::integrals::Streamed;
-use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo, WalkOnto, other_target};
+use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo, WalkOnto, WalkStage, other_target};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
 use crate::nevpt2::sc_adjoint::EnergyBars;
 
@@ -188,12 +188,12 @@ impl<'a> Tenants<'a> {
             })
             .collect();
         let gpu: &GpuResources = held.gpu(GPU0);
-        let (mut slots, ends) = match self.stage.as_mut() {
+        let (mut slots, rest) = match self.stage.as_mut() {
             Some(stage) => {
                 let len = stage.slots.len();
                 (
                     Some(part_mut(&mut stage.slots, 0, len)),
-                    Some(stage.ends.each_mut()),
+                    Some((stage.ends.each_mut(), stage.beside)),
                 )
             }
             None => (None, None),
@@ -204,9 +204,16 @@ impl<'a> Tenants<'a> {
         };
         let stage = slots
             .as_mut()
-            .zip(ends)
+            .zip(rest)
             .zip(owner)
-            .map(|((s, e), b)| (s, e, b));
+            .map(|((slots, (ends, beside)), b)| {
+                let stage = WalkStage {
+                    slots,
+                    ends,
+                    beside,
+                };
+                (stage, b)
+            });
         qd_adjoint::adjoint_in_seeds(
             gpu,
             &f,

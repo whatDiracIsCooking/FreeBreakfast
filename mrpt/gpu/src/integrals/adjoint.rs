@@ -164,7 +164,10 @@ fn reverse(
 
     // Over each run of X's rows and tile of Y's (Y's whole where it is
     // resident): C̄'s block there, at C̄'s leading dimension, from `at`.
-    for (xr, zr) in tiles(blocks, counts, x, y, &range, nz) {
+    let tiles = tiles(blocks, counts, x, y, &range, nz);
+    for (t, pair) in tiles.iter().enumerate() {
+        let [x_run, y_run] = pair;
+        let (xr, zr) = (&x_run.rows, &y_run.rows);
         let at = (xr.start - range.start) * run + zr.start * nw;
         let tile = Tile {
             x: gemm_extent("n_b", xr.len())?,
@@ -173,11 +176,9 @@ fn reverse(
             z: gemm_extent("n_z", zr.len())?,
         };
         let c_t = part(&c_bar, at, c_bar.len() - at);
-        let x_run = Run { block: x, rows: xr };
-        let y_run = Run { block: y, rows: zr };
-        blocks.operands(gpu, counts, x_run.clone(), y_run.clone(), |x_b, y_t| {
-            gemms.x_bar(&mut lambda, &x_run, &tile, &y_t, &c_t)?;
-            gemms.y_bar(&mut lambda, &y_run, &tile, &x_b, &c_t)
+        blocks.operands(gpu, counts, pair.clone(), tiles.get(t + 1), |x_b, y_t| {
+            gemms.x_bar(&mut lambda, x_run, &tile, &y_t, &c_t)?;
+            gemms.y_bar(&mut lambda, y_run, &tile, &x_b, &c_t)
         })?;
     }
     Ok(())

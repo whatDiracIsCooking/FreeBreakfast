@@ -19,7 +19,7 @@ use fb_core_gpu::turn_read;
 use super::functional::Functional;
 use super::runs::dims_of;
 use super::table::{Field, Field as F, Space};
-use crate::integrals::MoBlocks;
+use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::sc::EnergyInputs;
 
 /// An array's extents, at most six.
@@ -61,6 +61,16 @@ pub(in crate::nevpt2) enum Holds {
 }
 
 impl Shape {
+    /// The correlated frame's counts.
+    pub(in crate::nevpt2) fn counts(&self) -> Counts {
+        Counts {
+            aux: self.q,
+            core: self.c,
+            act: self.a,
+            virt: self.v,
+        }
+    }
+
     pub(in crate::nevpt2) fn of(fun: &Functional) -> Self {
         let k = &fun.counts;
         Self {

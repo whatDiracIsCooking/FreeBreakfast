@@ -667,7 +667,7 @@ single GPU.
   the manager's, span every GPU, and dealing the walks over the GPUs is a
   later milestone's. Its `n_act⁶` arrays, dm3, f3ca and f3ac and their
   bars, are kept whole. Everything O(N³) is batched as above: B_cv and
-  B_vc on the host, streamed through two slots, and B_aa, B_ca and B_va
+  B_vc on the host, streamed through two slots or their thirds, and B_aa, B_ca and B_va
   whole on gpu0, `n_aux n_act` times an orbital count; its O(N⁴) slabs a
   batch at a time, never required whole ([`nevpt2.md`](nevpt2.md), "Where
   it runs and what it holds"). Its gradient holds B in the MO basis on

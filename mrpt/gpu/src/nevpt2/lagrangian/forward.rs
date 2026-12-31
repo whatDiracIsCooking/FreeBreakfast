@@ -226,11 +226,12 @@ impl<'a> Tenants<'a> {
             });
             qd
         };
-        // The source's two slots, the stage's first half.
+        // The source's slots, the stage's first half.
         let len = stage.slots.len() / 2;
         let mut slots = part_mut(&mut stage.slots, 0, len);
         let [end, _] = &mut stage.ends;
-        let source = source(&qd.built.shape, &qd.built, b, &mut slots, end);
+        let side = stage.beside.map(|[up, _]| up);
+        let source = source(&qd.built.shape, &qd.built, b, &mut slots, end, side);
         let _walk = scope!("walk forward");
         let len = self.scratch.len();
         walk(

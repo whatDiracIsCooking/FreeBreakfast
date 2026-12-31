@@ -45,7 +45,6 @@
 //! [`h2e_adjoint`]: crate::integrals::h2e_adjoint
 //! [`mo_blocks_adjoint`]: crate::integrals::mo_blocks_adjoint
 
-use std::cell::Cell;
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
@@ -54,8 +53,8 @@ use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, PartMut,
+    part, part_mut, split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
 
@@ -63,8 +62,9 @@ use super::b_read::{BMo, BPieces};
 use super::backward::builders_backward;
 use super::forward::build;
 use super::functional::Functional;
-use super::lambda::{LambdaAt, LambdaMo, WalkOnto, frame_bars, frame_streamed, other_target};
+use super::lambda::{LambdaAt, LambdaMo, WalkOnto, frame_bars, other_target};
 use super::layout::{Built, Holds, Shape, cut};
+use super::stage::{StreamedSeed, WalkStage, over_stage};
 use super::table::{Field, Field as F};
 use super::tile::{rows, tile_of};
 use crate::integrals::{BHost, HostBlock, MoBlocks, Streamed, StreamedBars, streamed_scratch};
@@ -408,9 +408,9 @@ pub fn sc_adjoint_rows<'b, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     "arrays and bars hold the streamed layout's"
 )]
 #[debug_requires(
-    eq!(stage.0.len(), 4 * streamed_scratch(&f.counts, f.tile_bytes))
-        && le!(streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, HostSlice::len))
-        && le!(streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, HostSlice::len)),
+    eq!(stage.slots.len(), 4 * streamed_scratch(&f.counts, f.tile_bytes))
+        && le!(streamed_scratch(&f.counts, f.tile_bytes), stage.ends[0].as_ref().map_or(0, HostSlice::len))
+        && le!(streamed_scratch(&f.counts, f.tile_bytes), stage.ends[1].as_ref().map_or(0, HostSlice::len)),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[expect(
@@ -439,7 +439,7 @@ pub fn sc_adjoint_streamed<'r, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64
         &mut impl DeviceSliceMut<f64>,
     ),
     host: &mut Option<H>,
-    stage: (&mut PartMut<'_, f64>, [&mut Option<H>; 2]),
+    stage: WalkStage<'_, '_, H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<(ClassEnergies, Vec<f64>)> {
     reverse_in(
@@ -470,11 +470,7 @@ pub fn sc_adjoint_streamed<'r, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64
         },
         Work {
             host,
-            stage: Some(Stage {
-                slots: stage.0,
-                ends: stage.1,
-                b: b.into(),
-            }),
+            stage: Some((stage, b.into())),
             scratch,
         },
     )
@@ -482,25 +478,25 @@ pub fn sc_adjoint_streamed<'r, 'b, H: HostSliceMut<f64> + DerefMut<Target = [f64
 
 /// The streamed walk's source over `built`'s B_aa, B_ca (past the frozen
 /// core) and B_va, B_cv and B_vc at their corners of the host B `b`, or of
-/// its corners store where it holds a run, and the two halves of `slots`
-/// with the pinned end `end`.
+/// its corners store where it holds a run, and two slots' doubles `slots`
+/// with the pinned end `end`, the next run on its way up on `side`.
 pub(in crate::nevpt2) fn source<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     s: &Shape,
     built: &'a Built<'_>,
     b: BPieces<'a, 'a, H>,
     slots: &'a mut PartMut<'_, f64>,
     end: &'a mut Option<H>,
+    side: Option<&'a ForkStream>,
 ) -> Streamed<'a, H> {
     let (q, m, a) = (s.q, s.m(), s.a);
     let get = |field: Field, skip: usize| {
         let (at, len) = s.run(field);
         part(&built.arrays, at + skip, len - skip)
     };
-    let half = slots.len() / 2;
-    let (s0, s1) = split_at_mut(slots, half);
     let line = m * q;
     let corners = b.resident[0];
-    Streamed::new(
+    Streamed::beside(
+        &s.counts(),
         [get(F::Aa, 0), get(F::Ca, s.f * a * q), get(F::Va, 0)],
         (
             BHost::Owned(b.end),
@@ -515,7 +511,8 @@ pub(in crate::nevpt2) fn source<'a, H: HostSliceMut<f64> + DerefMut<Target = [f6
                 },
             ],
         ),
-        [s0, s1],
+        whole(slots),
+        side,
         end,
     )
     .with_corners(corners)
@@ -670,7 +667,7 @@ fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     // The forward, and the walk backwards onto the frame's bars.
     let b_mo = match (b_in, &stage) {
         (Some(b_mo), _) => b_mo,
-        (None, Some(Stage { b, .. })) => BMo::Host(lent(b.end, b_len)?),
+        (None, Some((_, b))) => BMo::Host(lent(b.end, b_len)?),
         (None, None) => return Err(Error::config("nevpt2 builders backwards: no B")),
     };
     let built = build(
@@ -701,7 +698,7 @@ fn reverse_in<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     // The builders backwards; the RDMs' bars onto y and (tu|vw)'s, B
     // home again from the walk's fetches.
     let b_host = match &stage {
-        Some(Stage { b, .. }) => Some(lent(b.end, b_len)?),
+        Some((_, b)) => Some(lent(b.end, b_len)?),
         None => None,
     };
     builders_backward(
@@ -743,16 +740,8 @@ struct Outputs<'a, 'l, A, R, X, Y> {
 /// stage where B is streamed, and the device scratch.
 struct Work<'a, 's, 'p, 'b, H, S> {
     host: &'a mut Option<H>,
-    stage: Option<Stage<'s, 'p, 'b, H>>,
+    stage: Option<(WalkStage<'s, 'p, H>, BPieces<'s, 'b, H>)>,
     scratch: &'a mut S,
-}
-
-/// The streamed walk's stage: the device slots its sources and bars
-/// share, B's and the bars' pinned ends, and B's pieces.
-struct Stage<'s, 'p, 'b, H> {
-    slots: &'s mut PartMut<'p, f64>,
-    ends: [&'s mut Option<H>; 2],
-    b: BPieces<'s, 'b, H>,
 }
 
 /// The CI vector over its strings, of its swap parity.
@@ -854,7 +843,7 @@ impl WalkBack<'_, '_, '_> {
             &mut Option<H>,
             &mut PartMut<'_, f64>,
         ) -> Result<ClassEnergies>,
-        stage: &mut Option<Stage<'_, '_, '_, H>>,
+        stage: &mut Option<(WalkStage<'_, '_, H>, BPieces<'_, '_, H>)>,
         lambda: &mut LambdaAt<'_>,
         host: &mut Option<H>,
         scratch: &mut impl DeviceSliceMut<f64>,
@@ -911,31 +900,23 @@ impl WalkBack<'_, '_, '_> {
         };
         let mut work = part_mut(scratch, 0, scratch.len());
         Ok(match (stage, lambda) {
-            (
-                Some(Stage {
-                    slots,
-                    ends: [end, bars_end],
-                    b,
-                }),
-                LambdaAt::Rows(lambda),
-            ) => {
-                let slot = slots.len() / 4;
-                let (mut from, mut onto) = split_at_mut(*slots, 2 * slot);
-                let source = source(&s, built, b.reborrow(), &mut from, end);
-                let (cv, vc) = split_at_mut(&mut onto, slot);
-                let bars_end = Cell::from_mut(&mut **bars_end);
-                let lambda = lambda.reborrow();
-                let mut target = frame_streamed(&s, [aa_b, ca_b, va_b], [cv, vc], lambda, bars_end);
-                let energies = walk(
-                    built,
-                    Some(&source),
-                    &mut energy_bars,
-                    WalkOnto::Streamed(&mut target),
-                    host,
-                    &mut work,
-                )?;
-                target.flush(gpu)?;
-                energies
+            (Some((stage, b)), LambdaAt::Rows(lambda)) => {
+                let seed = StreamedSeed {
+                    resident: [aa_b, ca_b, va_b],
+                    lambda: lambda.reborrow(),
+                };
+                let seeds = Vec::from([seed]);
+                over_stage(gpu, built, stage, b.reborrow(), seeds, |source, targets| {
+                    let target = targets.first_mut().ok_or_else(other_target)?;
+                    walk(
+                        built,
+                        Some(source),
+                        &mut energy_bars,
+                        WalkOnto::Streamed(target),
+                        host,
+                        &mut work,
+                    )
+                })?
             }
             (_, LambdaAt::Device(lambda)) => {
                 let mut whole_lambda = part_mut(lambda, 0, m * m * q);

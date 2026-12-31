@@ -22,6 +22,7 @@
 //! | `b_read` | | B's readers: [`BMo`], [`BPieces`], [`BRead`] |
 //! | `lambda` | | Λ's targets and readers, [`LambdaMo`], and Λ by its rows |
 //! | `runs` | "Streamed" | the streamed terms over B_cv and B_cc, a run of core rows at a time |
+//! | `stage` | | the streamed walk's slots and ends, [`WalkStage`] |
 //! | `forward` | | [`builders`], [`builders_streamed`], [`sc_energy`] |
 //! | `reverse` | "The reverse pass" | [`sc_adjoint`] and its forms by Λ's and B's place |
 //! | `backward` | | the builders backwards after the walk |
@@ -36,6 +37,7 @@ mod layout;
 mod orbital;
 mod reverse;
 mod runs;
+mod stage;
 mod table;
 mod tile;
 
@@ -44,7 +46,7 @@ pub(super) use backward::builders_backward;
 pub(super) use forward::build;
 pub use forward::{builders, builders_streamed, sc_energy};
 pub use functional::Functional;
-pub(super) use lambda::{LambdaAt, WalkOnto, frame_bars, frame_streamed, other_target};
+pub(super) use lambda::{LambdaAt, WalkOnto, frame_bars, other_target};
 pub use lambda::{LambdaMo, LambdaRead};
 pub use layout::Built;
 pub(super) use layout::{Dims, Holds, Shape, cut, put, read, split};
@@ -52,6 +54,8 @@ pub use orbital::orbital_source;
 pub(super) use reverse::{lent, read_write, reverse, source, symmetrize, whole};
 pub use reverse::{sc_adjoint, sc_adjoint_rows, sc_adjoint_streamed};
 pub(super) use runs::{runs_forward, terms};
+pub use stage::WalkStage;
+pub(super) use stage::{StreamedSeed, over_stage};
 pub(super) use table::{BUILDS, Build, Field, From, Space, Term};
 pub use tile::TILE_BYTES;
 pub(crate) use tile::rows;

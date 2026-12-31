@@ -4,7 +4,7 @@
 use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Status};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::le;
 use fb_core_gpu::device::{
     DeviceSlice, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
@@ -128,10 +128,9 @@ impl<'a> LambdaRows<'a> {
 
     /// `src`, `[n][line]` over Λ's rows `rows` from its column `x0`, of an
     /// `n_mo × n_mo × n_aux` Λ (`(m, q)`), added onto Λ, or written over
-    /// it where `add` is false: onto a device piece's rows by a permute on
-    /// `gpu`'s stream, `1·src + 1·Λ`, one rounded add an element as the
-    /// host's; onto the host's rows down through the host end `end`, the
-    /// host rows' run of `src` alone.
+    /// it where `add` is false: its device rows by
+    /// [`Self::onto_device`], its host rows' run of `src` alone down
+    /// through the host end `end` and by [`Self::onto_host`].
     ///
     /// # Errors
     /// `InvalidConfig` for an end away or under the host rows' run; a
@@ -145,33 +144,11 @@ impl<'a> LambdaRows<'a> {
         end: &mut Option<H>,
         add: bool,
     ) -> Status {
-        let (n, row) = (rows.len(), m * q);
-        if n == 0 {
-            return Ok(());
-        }
-        let line = src.len() / n;
-        let beta = if add { 1.0 } else { 0.0 };
-        for j in 0..2 {
-            let Some((at, mut piece)) = self.piece(j, row) else {
-                continue;
-            };
-            let on = meet(&rows, &at);
-            if on.is_empty() {
-                continue;
-            }
-            let from = Block::of(&[n, line], &[on.start - rows.start, 0], &[on.len(), line]);
-            let to = Block::of(
-                &[at.len(), row],
-                &[on.start - at.start, x0 * q],
-                &[on.len(), line],
-            );
-            permute(gpu, 1.0, (src, &from), beta, (&mut piece, &to))?;
-        }
-        let k = self.on_device(row);
-        let on = meet(&rows, &(k..usize::MAX));
+        let on = self.onto_device(gpu, [m, q], src, &rows, x0, add)?;
         if on.is_empty() {
             return Ok(());
         }
+        let line = src.len() / rows.len();
         let len = on.len() * line;
         let have = end.as_ref().map_or(0, HostSlice::len);
         if have < len {
@@ -184,6 +161,62 @@ impl<'a> LambdaRows<'a> {
             gpu.stream()
                 .download(down, &part(src, (on.start - rows.start) * line, len))?
         )?;
+        self.onto_host([m, q], on, x0, &down[..len], add);
+        *end = Some(down);
+        Ok(())
+    }
+
+    /// [`Self::add_rows`]' rows on gpu0, by a permute on `gpu`'s stream,
+    /// `1·src + 1·Λ`, one rounded add an element as the host's; what of
+    /// `rows` is on the host.
+    ///
+    /// # Errors
+    /// A permute's failure.
+    pub(crate) fn onto_device(
+        &mut self,
+        gpu: &GpuResources,
+        [m, q]: [usize; 2],
+        src: &Part<'_, f64>,
+        rows: &Range<usize>,
+        x0: usize,
+        add: bool,
+    ) -> Result<Range<usize>> {
+        let (n, row) = (rows.len(), m * q);
+        if n == 0 {
+            return Ok(0..0);
+        }
+        let line = src.len() / n;
+        let beta = if add { 1.0 } else { 0.0 };
+        for j in 0..2 {
+            let Some((at, mut piece)) = self.piece(j, row) else {
+                continue;
+            };
+            let on = meet(rows, &at);
+            if on.is_empty() {
+                continue;
+            }
+            let from = Block::of(&[n, line], &[on.start - rows.start, 0], &[on.len(), line]);
+            let to = Block::of(
+                &[at.len(), row],
+                &[on.start - at.start, x0 * q],
+                &[on.len(), line],
+            );
+            permute(gpu, 1.0, (src, &from), beta, (&mut piece, &to))?;
+        }
+        Ok(meet(rows, &(self.on_device(row)..usize::MAX)))
+    }
+
+    /// `down`, `[on.len()][line]`, onto Λ's host rows `on` from its column
+    /// `x0`, on the host: [`Self::add_rows`]' rows there.
+    pub(crate) fn onto_host(
+        &mut self,
+        [m, q]: [usize; 2],
+        on: Range<usize>,
+        x0: usize,
+        down: &[f64],
+        add: bool,
+    ) {
+        let line = down.len() / on.len().max(1);
         for (i, p) in on.enumerate() {
             let at = (p * m + x0) * q;
             let to = &mut self.host[at..at + line];
@@ -193,8 +226,6 @@ impl<'a> LambdaRows<'a> {
                 false => to.copy_from_slice(from),
             }
         }
-        *end = Some(down);
-        Ok(())
     }
 }
 

@@ -1,19 +1,40 @@
 //! Carries a walk's bars with B_cv's and B_vc's a run of rows at a time,
 //! flushed onto Λ's rows.
+//!
+//! # What a slot's reuse waits for
+//!
+//! With a spare slot and a side stream ([`Drains::beside`]) a drained slot
+//! goes down beside the gemms, which run on in the spare. The slot has
+//! three users: the gemms that add onto it and the permutes that add it
+//! onto Λ's rows on gpu0, B_cv's as it lies and B_vc's with its pair
+//! swapped, both on the kernels' stream, and the copy down on the side
+//! stream. Two waits order them, and each is enough:
+//!
+//! - **The copy down waits for the last gemm**: the side stream is forked
+//!   from the kernels' stream just before the copy, so behind everything
+//!   enqueued on the slot so far, and nothing is enqueued on it after.
+//! - **The slot's next user waits for the copy on the host**, by its
+//!   [`Pending`]: a drain lands the one before it, and only then hands its
+//!   slot back as the spare, so whoever takes it, any seed's either block,
+//!   takes one whose copy has run. The permutes need no wait of the
+//!   spare's: its next user is enqueued on their stream behind them. The
+//!   wait costs nothing more: the pinned end is one, and the next copy
+//!   needs it home.
 
-use std::cell::Cell;
+use std::cell::RefCell;
 use std::ops::{DerefMut, Range};
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
+    DeviceSlice, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, PartMut, Pending, part,
+    part_mut,
 };
 use fb_core_gpu::{scope, turn_read};
 use fb_recipes::einsum::{Block, permute};
 
 use super::rows::meet;
-use super::{Counts, LambdaRows, LambdaTarget, Mo, from, lambda_len};
+use super::{Counts, LambdaRows, LambdaTarget, Mo, from, lambda_len, left_out};
 #[cfg(doc)]
 use super::{MoBlocks, Streamed, mo_blocks_adjoint_rows, streamed_scratch};
 
@@ -26,7 +47,7 @@ use super::{MoBlocks, Streamed, mo_blocks_adjoint_rows, streamed_scratch};
 /// the slot holds the block, else as many as it holds from the first row a
 /// run opens. A run outside the slot's rows flushes the slot onto Λ's rows
 /// ([`LambdaRows`]: its device rows on gpu0, its host rows down through
-/// the host end), B_vc's onto B_cv's corner with its pair swapped back,
+/// the host end of its [`Drains`]), B_vc's onto B_cv's corner with its pair swapped back,
 /// and moves it there, zeroed; a run wider than the slot is refused. The
 /// flush adds, so a run returning to rows already flushed adds onto them
 /// again. [`Self::flush`] drains both slots, the owner's call after the
@@ -34,10 +55,10 @@ use super::{MoBlocks, Streamed, mo_blocks_adjoint_rows, streamed_scratch};
 /// ([`mo_blocks_adjoint_rows`]).
 ///
 /// The source's runs fit a bar slot: each slot is [`streamed_scratch`]'s
-/// doubles at one seed, a k-th of them at k seeds, and the rows a
-/// [`Streamed`] source hands a gemm, a run of X's or a tile of Y's, are
-/// capped at a slot's ([`Streamed::runs_within`]). The pinned host end is
-/// shared: k seeds' bars flush through one, in turn.
+/// doubles at one seed, a k-th of them at k seeds, less a spare's share
+/// where there is one, and the rows a [`Streamed`] source hands a gemm, a
+/// run of X's or a tile of Y's, are capped at a slot's
+/// ([`Streamed::runs_within`]).
 ///
 /// ```
 /// use fb_core_gpu::budget::PinnedBuf;
@@ -53,143 +74,244 @@ pub struct StreamedBars<'a, H> {
     resident: [PartMut<'a, f64>; 3],
     slots: [PartMut<'a, f64>; 2],
     held: [Option<Range<usize>>; 2],
-    lambda: LambdaRows<'a>,
+    drains: &'a Drains<'a, H>,
+    seed: usize,
+}
+
+/// Drains the bars of every seed of one walk ([`StreamedBars`]) onto Λ's
+/// rows, a seed's Λ each, through the one pinned host end they share.
+///
+/// One copy down is in flight among them at most, and only beside a spare
+/// slot (the module's "What a slot's reuse waits for"); else each drain
+/// waits for its own.
+pub struct Drains<'a, H>(RefCell<Shared<'a, H>>);
+
+/// What the seeds' bars share.
+struct Shared<'a, H> {
+    /// Each seed's Λ, over `frozen` orbitals before the frame.
+    lambdas: Vec<LambdaRows<'a>>,
     frozen: usize,
-    host: &'a Cell<Option<H>>,
+    host: &'a mut Option<H>,
+    /// The spare slot and the stream a drained one goes down on.
+    spare: Option<(PartMut<'a, f64>, &'a ForkStream)>,
+    /// The copy on its way down and whose rows it holds.
+    flying: Option<(Pending<'a, H, false>, Owed)>,
+}
+
+/// A drained slot's rows, owed to a seed's Λ on the host.
+struct Owed {
+    seed: usize,
+    /// B_vc's, else B_cv's.
+    swapped: bool,
+    /// The block's rows the slot held.
+    rows: Range<usize>,
+}
+
+impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Drains<'a, H> {
+    /// The seeds' `lambdas`, each Λ by its rows over every orbital,
+    /// `frozen` of them before the frame, through the host end `host`.
+    #[must_use]
+    pub fn new(lambdas: Vec<LambdaRows<'a>>, frozen: usize, host: &'a mut Option<H>) -> Self {
+        Drains(RefCell::new(Shared {
+            lambdas,
+            frozen,
+            host,
+            spare: None,
+            flying: None,
+        }))
+    }
+
+    /// The same drains beside the gemms, on `side`, the step's stream and
+    /// these drains' own while they live, with `spare` in turn with the
+    /// bars' slots, their length.
+    #[must_use]
+    pub fn beside(mut self, spare: PartMut<'a, f64>, side: &'a ForkStream) -> Self {
+        self.0.get_mut().spare = Some((spare, side));
+        self
+    }
+}
+
+impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Shared<'_, H> {
+    /// The copy on its way down landed: its rows onto their seed's Λ, the
+    /// host end home and the spare slot free.
+    #[track_caller]
+    fn land(&mut self, counts: &Counts) -> Status {
+        if let Some((copy, owed)) = self.flying.take() {
+            let down = turn_read!(copy)?;
+            self.add(counts, &owed, &down);
+            *self.host = Some(down);
+        }
+        Ok(())
+    }
+
+    /// `down`, the rows `owed` names, onto Λ's host rows.
+    fn add(&mut self, c: &Counts, owed: &Owed, down: &[f64]) {
+        let _scatter = scope!(trace, "scatter");
+        let shape = [self.frozen + c.core + c.act + c.virt, c.aux];
+        let lambda = &mut self.lambdas[owed.seed];
+        let on_device = lambda.on_device(shape[0] * shape[1]);
+        let m = if owed.swapped { Mo::Vc } else { Mo::Cv };
+        let ny = m.extents(c)[1];
+        let ([x0, y0], _) = m.corner(c, self.frozen);
+        if owed.swapped {
+            swapped_onto_host(lambda, shape, down, owed.rows.clone(), [x0, y0, ny]);
+        } else {
+            let on = meet(
+                &(x0 + owed.rows.start..x0 + owed.rows.end),
+                &(on_device..usize::MAX),
+            );
+            let len = on.len() * ny * c.aux;
+            lambda.onto_host(shape, on, y0, &down[..len], true);
+        }
+    }
 }
 
 impl<'a, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> StreamedBars<'a, H> {
-    /// The bars over the frame `counts` counts: B_aa's, B_ca's and B_va's
-    /// whole on gpu0, each its block's layout and [`Counts::lens`]'
-    /// length, which the walk adds onto; B_cv's and B_vc's through the two
-    /// `slots` and the host end `host`, which other seeds' bars may share
-    /// (`Cell::from_mut` of one seed's), onto `lambda`, Λ by its rows over
-    /// every orbital, `frozen` of them before the frame.
+    /// Seed `seed` of `drains`' bars over the frame `counts` counts:
+    /// B_aa's, B_ca's and B_va's whole on gpu0, each its block's layout
+    /// and [`Counts::lens`]' length, which the walk adds onto; B_cv's and
+    /// B_vc's through the two `slots`.
     #[debug_requires(
         slots.iter().all(|s| s.len() == slots[0].len()),
         "the slots are one length"
     )]
+    #[debug_requires(
+        drains.0.borrow().spare.as_ref().is_none_or(|(s, _)| s.len() == slots[0].len()),
+        "the spare is a slot's length"
+    )]
+    #[debug_requires(
+        seed < drains.0.borrow().lambdas.len(),
+        "the seed is one of the drains'"
+    )]
     #[must_use]
     pub fn new(
         counts: Counts,
-        [aa, ca, va]: [PartMut<'a, f64>; 3],
+        resident: [PartMut<'a, f64>; 3],
         slots: [PartMut<'a, f64>; 2],
-        (lambda, frozen): (LambdaRows<'a>, usize),
-        host: &'a Cell<Option<H>>,
+        drains: &'a Drains<'a, H>,
+        seed: usize,
     ) -> Self {
         StreamedBars {
             counts,
-            resident: [aa, ca, va],
+            resident,
             slots,
             held: [None, None],
-            lambda,
-            frozen,
-            host,
+            drains,
+            seed,
         }
     }
 
-    /// Both slots onto Λ's rows, on `gpu`'s stream, then empty: what the
-    /// walk added onto B_cv's and B_vc's bars since their last flush.
-    /// Waits for the stream where a slot holds host rows.
+    /// Both slots onto Λ's rows, on `gpu`'s stream, then empty, and no
+    /// copy in flight: what the walk added onto B_cv's and B_vc's bars
+    /// since their last flush, and the drain any seed's bars left. Waits
+    /// for the stream where a slot holds host rows.
     ///
     /// # Errors
     /// `InvalidConfig` for a host end under a slot's run, and a read's
     /// failure.
     pub fn flush(&mut self, gpu: &GpuResources) -> Status {
         self.drain(gpu, 0)?;
-        self.drain(gpu, 1)
+        self.drain(gpu, 1)?;
+        self.drains.0.borrow_mut().land(&self.counts)
     }
 
     /// Slot `k`, B_cv's or B_vc's, added onto Λ's rows, then empty: onto
     /// its device rows on gpu0 by a permute, `1·slot + 1·Λ`, one rounded
-    /// add an element as the host's; onto its host rows down through the
-    /// host end.
+    /// add an element as the host's; its host rows down through the host
+    /// end, beside what is enqueued next where there is a spare slot,
+    /// which takes this one's place.
     fn drain(&mut self, gpu: &GpuResources, k: usize) -> Status {
         let Some(rows) = self.held[k].take() else {
             return Ok(());
         };
         let c = self.counts;
         let m = [Mo::Cv, Mo::Vc][k];
-        let q = c.aux;
-        let [_, ny] = m.extents(&c);
-        let len = rows.len() * ny * q;
-        if len == 0 {
+        let line = m.extents(&c)[1] * c.aux;
+        if rows.len() * line == 0 {
             return Ok(());
         }
         let _drain = scope!(trace, "bars drain");
-        let n_mo = self.frozen + c.core + c.act + c.virt;
-        let ([x0, y0], swapped) = m.corner(&c, self.frozen);
-        let slot = part(&self.slots[k], 0, len);
-        let mut end = self.host.take();
-        let got = match swapped {
-            false => self.lambda.add_rows(
-                gpu,
-                (n_mo, q),
-                &slot,
-                (x0 + rows.start..x0 + rows.end, y0),
-                &mut end,
-                true,
-            ),
-            true => add_swapped(
-                gpu,
-                &mut self.lambda,
-                n_mo,
-                q,
-                &slot,
-                VcRun {
-                    rows,
-                    ny,
-                    corner: [x0, y0],
-                },
-                &mut end,
-            ),
+        let shared = &mut *self.drains.0.borrow_mut();
+        shared.land(&c)?;
+        let shape = [shared.frozen + c.core + c.act + c.virt, c.aux];
+        let ([x0, y0], swapped) = m.corner(&c, shared.frozen);
+        let held = rows.len() * line;
+        let slot = part(&self.slots[k], 0, held);
+        let lambda = &mut shared.lambdas[self.seed];
+        // The slot's rows with an element on the host.
+        let down = if swapped {
+            let core = x0..x0 + c.core;
+            swapped_onto_device(gpu, lambda, shape, &slot, &rows, [y0, core.start, core.end])?;
+            let all = core.end <= lambda.on_device(shape[0] * shape[1]);
+            if all { 0..0 } else { 0..rows.len() }
+        } else {
+            let at = x0 + rows.start..x0 + rows.end;
+            let on = lambda.onto_device(gpu, shape, &slot, &at, y0, true)?;
+            on.start - at.start..on.end - at.start
         };
-        self.host.set(end);
-        got
+        if down.is_empty() {
+            return Ok(());
+        }
+        let from = part(&slot, down.start * line, down.len() * line);
+        let have = shared.host.as_ref().map_or(0, HostSlice::len);
+        if have < from.len() {
+            return Err(Error::config(format!(
+                "nevpt2 streamed bars: the host end holds {have} doubles, under the slot's {}",
+                from.len()
+            )));
+        }
+        let end = fb_mcscf::home(shared.host, "nevpt2 streamed bars'");
+        let owed = Owed {
+            seed: self.seed,
+            swapped,
+            rows,
+        };
+        if let Some((spare, side)) = &mut shared.spare {
+            let side: &'a ForkStream = side;
+            // Behind the slot's last gemm: everything enqueued so far.
+            if !left_out::fork() {
+                side.fork_from(gpu.stream())?;
+            }
+            if left_out::landing() {
+                let mut slot = part_mut(&mut self.slots[k], 0, held);
+                left_out::poison(side.stream(), &mut slot)?;
+            }
+            let from = part(&self.slots[k], down.start * line, down.len() * line);
+            shared.flying = Some((side.stream().download(end, &from)?, owed));
+            std::mem::swap(spare, &mut self.slots[k]);
+        } else {
+            let end = turn_read!(gpu.stream().download(end, &from)?)?;
+            shared.add(&c, &owed, &end);
+            *shared.host = Some(end);
+        }
+        Ok(())
     }
 }
 
-/// The run of B_vc's rows a slot holds, and where it lands in Λ.
-struct VcRun {
-    /// The slot's rows of x, B_vc's first orbital.
-    rows: Range<usize>,
-    /// B_vc's second extent, every y of which the slot holds.
-    ny: usize,
-    /// B_cv's corner of Λ, `[x0, y0]`.
-    corner: [usize; 2],
-}
-
-/// Adds B_vc's slot onto Λ at B_cv's corner with its pair swapped back.
+/// B_vc's slot added onto Λ's rows on gpu0 at B_cv's corner with its pair
+/// swapped back, by a permute a piece.
 ///
-/// `slot` is `[x][y][Q]` over `run`'s rows of x and every y, and Λ is
-/// `m × m × q` (`n_mo × n_mo × n_aux`); the slot lands in Λ's rows
-/// `x0 + y`: onto a device piece's rows by a permute, onto the host's
-/// down through `end`.
-fn add_swapped<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
+/// `slot` is `[x][y][Q]` over `rows` of x and every y, and Λ is
+/// `m × m × q` (`n_mo × n_mo × n_aux`); y is Λ's row, `[start, end)` over
+/// them, and x its column, from `y0` on.
+fn swapped_onto_device(
     gpu: &GpuResources,
     lambda: &mut LambdaRows<'_>,
-    m: usize,
-    q: usize,
+    [m, q]: [usize; 2],
     slot: &Part<'_, f64>,
-    run: VcRun,
-    end: &mut Option<H>,
+    rows: &Range<usize>,
+    [y0, start, end]: [usize; 3],
 ) -> Status {
-    let VcRun {
-        rows,
-        ny,
-        corner: [x0, y0],
-    } = run;
-    let (nx, row) = (rows.len(), m * q);
-    let core = x0..x0 + ny;
+    let (nx, ny) = (rows.len(), end - start);
     for j in 0..2 {
-        let Some((at, mut piece)) = lambda.piece(j, row) else {
+        let Some((at, mut piece)) = lambda.piece(j, m * q) else {
             continue;
         };
-        let on = meet(&core, &at);
+        let on = meet(&(start..end), &at);
         if on.is_empty() {
             continue;
         }
-        let from = Block::of(&[nx, ny, q], &[0, on.start - x0, 0], &[nx, on.len(), q])
+        let from = Block::of(&[nx, ny, q], &[0, on.start - start, 0], &[nx, on.len(), q])
             .permuted(&[1, 0, 2]);
         let to = Block::of(
             &[at.len(), m, q],
@@ -198,31 +320,28 @@ fn add_swapped<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         );
         permute(gpu, 1.0, (slot, &from), 1.0, (&mut piece, &to))?;
     }
-    let k = lambda.on_device(row);
-    if core.end <= k {
-        return Ok(());
-    }
-    let have = end.as_ref().map_or(0, HostSlice::len);
-    if have < slot.len() {
-        return Err(Error::config(format!(
-            "nevpt2 streamed bars: the host end holds {have} doubles, under the slot's {}",
-            slot.len()
-        )));
-    }
-    let down = fb_mcscf::home(end, "nevpt2 streamed bars'");
-    let down = turn_read!(gpu.stream().download(down, slot)?)?;
-    let _scatter = scope!(trace, "scatter");
+    Ok(())
+}
+
+/// [`swapped_onto_device`]'s rows of Λ on the host, `down` the slot there:
+/// its `ny` rows from `x0` on, its columns from `y0`.
+fn swapped_onto_host(
+    lambda: &mut LambdaRows<'_>,
+    [m, q]: [usize; 2],
+    down: &[f64],
+    rows: Range<usize>,
+    [x0, y0, ny]: [usize; 3],
+) {
+    let first = lambda.on_device(m * q).max(x0) - x0;
     let host = lambda.host();
     for (i, x) in rows.enumerate() {
-        for y in (k.max(x0) - x0)..ny {
+        for y in first..ny {
             let (to, from) = (((x0 + y) * m + y0 + x) * q, (i * ny + y) * q);
             for (l, b) in host[to..to + q].iter_mut().zip(&down[from..from + q]) {
                 *l += b;
             }
         }
     }
-    *end = Some(down);
-    Ok(())
 }
 
 impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> LambdaTarget for StreamedBars<'_, H> {
@@ -233,7 +352,10 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> LambdaTarget for StreamedB
                 .iter()
                 .zip(&self.resident)
                 .all(|(&len, bar)| bar.len() == len)
-            && self.lambda.len() == lambda_len(counts, self.frozen)
+            && {
+                let shared = self.drains.0.borrow();
+                shared.lambdas[self.seed].len() == lambda_len(counts, shared.frozen)
+            }
     }
 
     fn seat(

@@ -31,7 +31,7 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Error;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::{DeviceSlice, Part, part};
+use fb_core_gpu::device::{DeviceSlice, ForkStream, Part, part};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::coupled;
@@ -216,10 +216,12 @@ struct Seed<T> {
 }
 
 /// The streamed walk's four stage slots on gpu0, the source's two then
-/// the bars' two, and their two pinned ends, the source's then the bars'.
+/// the bars' two, their two pinned ends, the source's then the bars', and
+/// the streams their copies run beside the walk on ([`Tenants::copies_beside`]).
 struct Stage<'a> {
     slots: DeviceScratch<'a, f64>,
     ends: [Option<PinnedScratch<'a, f64>>; 2],
+    beside: Option<[&'a ForkStream; 2]>,
 }
 
 /// The Lagrangian's tenants carved from a lease for one body
@@ -284,7 +286,18 @@ struct Forward {
     held: bool,
 }
 
-impl Tenants<'_> {
+impl<'a> Tenants<'a> {
+    /// The streamed walk's copies on `streams`, B's up then the bars'
+    /// down, beside its gemms ([`WalkStage`]): the step's own streams, on
+    /// gpu0 and otherwise idle. Nothing of the resident layout's changes.
+    ///
+    /// [`WalkStage`]: super::adjoint::WalkStage
+    pub fn copies_beside(&mut self, streams: [&'a ForkStream; 2]) {
+        if let Some(stage) = &mut self.stage {
+            stage.beside = Some(streams);
+        }
+    }
+
     /// A of E_corr + Φ, `n_mo²` column-major on gpu0, A_pq at
     /// `p + n_mo q`, after [`Self::lagrangian`].
     #[must_use]

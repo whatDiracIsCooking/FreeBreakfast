@@ -8,7 +8,6 @@
 //! [`onto_rows`] carries the builders' block bars onto Λ's rows a run at
 //! a time, and [`symmetrize_rows`] symmetrizes each Λ_L over them.
 
-use std::cell::Cell;
 use std::ops::{DerefMut, Range};
 
 use fb_core::error_handling::{Error, Status};
@@ -25,7 +24,9 @@ use super::layout::Shape;
 use super::reverse::whole;
 use super::table::{Field, Field as F};
 use super::tile::rows;
-use crate::integrals::{Counts, LambdaRows, MoBlocks, StreamedBars, meet, mo_blocks_adjoint_rows};
+use crate::integrals::{
+    Counts, Drains, LambdaRows, MoBlocks, StreamedBars, meet, mo_blocks_adjoint_rows,
+};
 
 /// Where Λ lies, public in a private module so [`LambdaMo`] is this
 /// module's own to implement.
@@ -252,30 +253,22 @@ pub(in crate::nevpt2) fn frame_bars<'r>(
 
 /// The frame's bars streamed ([`StreamedBars`]): B_aa's and B_va's whole
 /// and B_ca's rows past the frozen core on gpu0, over the builders' own;
-/// B_cv's and B_vc's through `slots` (the stage's, a k-th of them a seed
-/// at k seeds, or none where nothing adds onto them) onto Λ's rows
-/// `lambda` (its host rows through the host end `end`, which the seeds
-/// share).
+/// B_cv's and B_vc's through `slots` (the stage's, or none where nothing
+/// adds onto them) onto the rows of seed `seed`'s Λ among `drains`'.
 pub(in crate::nevpt2) fn frame_streamed<'r, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     s: &Shape,
     [aa, ca, va]: [&'r mut PartMut<'_, f64>; 3],
     slots: [PartMut<'r, f64>; 2],
-    lambda: LambdaRows<'r>,
-    end: &'r Cell<Option<H>>,
+    drains: &'r Drains<'r, H>,
+    seed: usize,
 ) -> StreamedBars<'r, H> {
     let (q, a, c) = (s.q, s.a, s.c);
-    let counts = Counts {
-        aux: q,
-        core: c,
-        act: a,
-        virt: s.v,
-    };
     StreamedBars::new(
-        counts,
+        s.counts(),
         [whole(aa), part_mut(ca, s.f * a * q, c * a * q), whole(va)],
         slots,
-        (lambda, s.f),
-        end,
+        drains,
+        seed,
     )
 }
 

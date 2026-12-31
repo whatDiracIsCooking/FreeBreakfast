@@ -459,7 +459,7 @@ fn e_w_bars(at: std::ops::Range<usize>) {
                 (&mut arrays, &mut bars),
                 (&mut h_bar, &mut lambda[..], &mut y),
                 &mut host,
-                (&mut part_mut(&mut stage, 0, 4 * slot), [end, bars_end]),
+                (&mut part_mut(&mut stage, 0, 4 * slot), [end, bars_end]).into(),
                 &mut scratch,
             )?;
             let h_bar = download(&budget, 0, stream, &part(&h_bar, 0, m2)).unwrap();

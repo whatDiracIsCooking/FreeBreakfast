@@ -57,7 +57,9 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::sc::EnergyInputs;
 use super::super::sc_adjoint::EnergyBars;
-use super::adjoint::{BPieces, Field, Functional, LambdaMo, capped, other_target, tile_of, whole};
+use super::adjoint::{
+    BPieces, Field, Functional, LambdaMo, WalkStage, capped, other_target, tile_of, whole,
+};
 use super::dm3_traces::traces_adjoint;
 use super::entries::{QdAdjoint, qd_adjoint_streamed};
 use super::forward::{Inputs, QdBuilt};
@@ -455,7 +457,7 @@ pub fn qd_adjoint_uniform_streamed<'r, 'b, H, T>(
         &mut impl DeviceSliceMut<f64>,
     ),
     host: &mut Option<H>,
-    stage: (&mut PartMut<'_, f64>, [&mut Option<H>; 2]),
+    stage: WalkStage<'_, '_, H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdAdjoint<T>>
 where

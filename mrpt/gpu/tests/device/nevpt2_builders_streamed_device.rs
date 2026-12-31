@@ -338,6 +338,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 tile_bytes: cap,
                 ..f
             };
+            let ends = [&mut stage_host, &mut bars_host];
             sc_adjoint_streamed(
                 gpu,
                 &f,
@@ -360,10 +361,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                 (&mut arrays, &mut bars),
                 (&mut h_bar, &mut streamed[..], &mut y),
                 &mut host,
-                (
-                    &mut part_mut(&mut stage, 0, 4 * slot),
-                    [&mut stage_host, &mut bars_host],
-                ),
+                (&mut part_mut(&mut stage, 0, 4 * slot), ends).into(),
                 &mut scratch,
             )
         }
@@ -531,6 +529,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                     tile_bytes: cap,
                     ..f
                 };
+                let ends = [&mut stage_host, &mut bars_host];
                 qd_adjoint_streamed(
                     gpu,
                     &f,
@@ -556,10 +555,7 @@ fn builders_by_core_rows_are_the_resident_builders() {
                     (&mut arrays, &mut bars),
                     (&mut h_bar, &mut streamed[..], &mut y),
                     &mut host,
-                    (
-                        &mut part_mut(&mut stage, 0, 4 * slot),
-                        [&mut stage_host, &mut bars_host],
-                    ),
+                    (&mut part_mut(&mut stage, 0, 4 * slot), ends).into(),
                     &mut scratch,
                 )
             }

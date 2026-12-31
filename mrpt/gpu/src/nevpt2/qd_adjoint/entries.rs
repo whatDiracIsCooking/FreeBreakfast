@@ -45,7 +45,9 @@ use fb_core_gpu::device::{
 };
 
 use super::super::sc_adjoint::EnergyBars;
-use super::adjoint::{BMo, BPieces, Functional, LambdaAt, LambdaMo, WalkOnto, other_target};
+use super::adjoint::{
+    BMo, BPieces, Functional, LambdaAt, LambdaMo, WalkOnto, WalkStage, other_target,
+};
 use super::body::{Out, Rooms, Seeded, Targets, adjoint_at, adjoint_in, adjoint_in_seeds};
 use super::forward::{Inputs, QdBuilt};
 #[cfg(doc)]
@@ -528,9 +530,9 @@ fn each_seed<T: Clone>(got: Seeded<T>) -> Vec<QdAdjoint<T>> {
 #[debug_requires(eq!(h_bar.len(), f.n_mo() * f.n_mo()), "h̄ is n_mo²")]
 #[debug_requires(eq!(lambda.len(), f.n_mo() * f.n_mo() * f.counts.aux), "Λ is n_aux n_mo²")]
 #[debug_requires(
-    eq!(stage.0.len(), 4 * crate::integrals::streamed_scratch(&f.counts, f.tile_bytes))
-        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, HostSlice::len))
-        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, HostSlice::len)),
+    eq!(stage.slots.len(), 4 * crate::integrals::streamed_scratch(&f.counts, f.tile_bytes))
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.ends[0].as_ref().map_or(0, HostSlice::len))
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.ends[1].as_ref().map_or(0, HostSlice::len)),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[expect(
@@ -561,7 +563,7 @@ pub fn qd_adjoint_streamed<'r, 'b, H, T>(
         &mut impl DeviceSliceMut<f64>,
     ),
     host: &mut Option<H>,
-    stage: (&mut PartMut<'_, f64>, [&mut Option<H>; 2]),
+    stage: WalkStage<'_, '_, H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<QdAdjoint<T>>
 where
@@ -596,7 +598,7 @@ where
             lambda: lambda.at(),
             y,
         },
-        Some((stage.0, stage.1, b.into())),
+        Some((stage, b.into())),
         None,
     )
 }
@@ -632,9 +634,9 @@ where
     "each seed's h̄ is n_mo² and its Λ n_aux n_mo²"
 )]
 #[debug_requires(
-    eq!(stage.0.len(), 4 * crate::integrals::streamed_scratch(&f.counts, f.tile_bytes))
-        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[0].as_ref().map_or(0, HostSlice::len))
-        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.1[1].as_ref().map_or(0, HostSlice::len)),
+    eq!(stage.slots.len(), 4 * crate::integrals::streamed_scratch(&f.counts, f.tile_bytes))
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.ends[0].as_ref().map_or(0, HostSlice::len))
+        && le!(crate::integrals::streamed_scratch(&f.counts, f.tile_bytes), stage.ends[1].as_ref().map_or(0, HostSlice::len)),
     "the stage is four slots of streamed_scratch's and each end holds one"
 )]
 #[expect(
@@ -661,7 +663,7 @@ pub fn qd_adjoint_streamed_seeds<'r, 'b, H, T: Clone, L: LambdaMo>(
     buffers: (&mut impl DeviceSliceMut<f64>, &mut impl DeviceSliceMut<f64>),
     outs: &mut [(PartMut<'_, f64>, L, PartMut<'_, f64>)],
     host: &mut Option<H>,
-    stage: (&mut PartMut<'_, f64>, [&mut Option<H>; 2]),
+    stage: WalkStage<'_, '_, H>,
     scratch: &mut impl DeviceSliceMut<f64>,
 ) -> Result<Vec<QdAdjoint<T>>>
 where
@@ -695,7 +697,7 @@ where
         buffers,
         &mut seats,
         host,
-        Some((stage.0, stage.1, b.into())),
+        Some((stage, b.into())),
         scratch,
         None,
     )?;

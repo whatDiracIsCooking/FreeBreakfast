@@ -210,7 +210,7 @@ where
     let n = weights.len();
     let a = f.counts.act;
     let n_det = at.n_det();
-    let slots = stage.as_ref().map(|(slots, ..)| slots.len());
+    let slots = stage.as_ref().map(|(stage, _)| stage.slots.len());
     let room = host.as_ref().map_or(0, HostSlice::len);
     let (bars_len, handoff) = checked(&at, outs, slots, bars.len(), scratch.len(), room)?;
     zeroed(gpu, f, outs, streamed)?;
@@ -222,7 +222,7 @@ where
         let _builders = scope!("qd builders");
         let b_mo = match (b_in, &stage) {
             (Some(b_mo), _) => b_mo,
-            (None, Some((_, _, b))) => BMo::Host(lent(b.end, b_len)?),
+            (None, Some((_, b))) => BMo::Host(lent(b.end, b_len)?),
             (None, None) => return Err(Error::config("nevpt2 QD adjoint: no B")),
         };
         build(&at, streamed, b_mo, arrays, host, scratch)?

@@ -13,7 +13,7 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::{DeviceBuf, DeviceScratch, Lease, PinnedScratch, Span};
-use fb_core_gpu::device::{Part, part};
+use fb_core_gpu::device::{ForkStream, Part, part};
 use fb_core_gpu::flow::{Held, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
@@ -37,6 +37,8 @@ use crate::steps::GPU0;
 pub(super) struct Given<'g, 'l> {
     pub(super) view: &'g View<'g, MainBus, Nevpt2ResponseStep>,
     pub(super) scratch: &'l Lease<'l>,
+    /// The step's two streams on gpu0, none on a plan with no device.
+    pub(super) streams: Option<[&'l ForkStream; 2]>,
     pub(super) manager: &'g EriManager,
     pub(super) f: &'g Functional,
     pub(super) sets: &'g (StringSet, StringSet),
@@ -197,7 +199,10 @@ pub(super) fn lagrangian<'l>(
     let mut end = Some(point.h_b);
     let mut b = b_mo::fill(held, g.f, &mut end, b_pieces)?;
     let solve = scope!(info, "lagrangian");
-    let lagrange = (spans.lagrangian).carve_lent(scratch, point.active_space);
+    let mut lagrange = (spans.lagrangian).carve_lent(scratch, point.active_space);
+    if let Some(streams) = g.streams {
+        lagrange.copies_beside(streams);
+    }
     let info = scratch.device(GPU0, spans.walk_info);
     let host_info = Some(scratch.pinned(GPU0, spans.h_walk_info));
     let perturbers = scratch.pinned(GPU0, spans.perturbers);
