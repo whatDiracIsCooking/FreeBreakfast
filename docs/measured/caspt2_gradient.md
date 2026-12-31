@@ -120,3 +120,27 @@ config, and of a `roots` run from a `root` run:
 | (0.5, 0.3, 0.2) | 2 | 4.3e-10 | 3.3e-10 |
 
 A list adds nothing to the spread. The energies repeat to 1.4e-13 hartree.
+
+## Where the CI solve stops, in XMS's references
+
+`caspt2_xms_lagrangian_stationarity_device_fd.json` holds differences at the
+CASSCF's own point, so a CI solve that stops elsewhere gives another file.
+Each was generated again at a changed CI solve and contracted with a run's
+multipliers. The most that L's derivative moves over the W's and directions
+of the skew H₂CO's two points, and its largest value, of the bar (1e-7 of
+the source):
+
+| The reference | Moves by | Largest |
+|---|---|---|
+| as committed | | 0.038 |
+| the same, the test run again | 0.008 | 0.042 |
+| generated again | 0.036 | 0.029 |
+| the CI's residual bound 100 times looser | 0.036 | 0.052 |
+| 1000 times looser | 0.034 | 0.020 |
+| the spin penalty in the preconditioner's diagonal | 0.052 | 0.036 |
+
+The water cation's doublets move by at most 0.042. Of them, state 1 and its
+coupling with state 2 miss the bar along root 1's own CI direction, |dL|
+1.5e-8 and 3.9e-8 against 4.3e-9 and 3.8e-8, each the same to 2 % in all
+six; every other direction is at most 0.05 of it. σ_k there, and so
+d ε / σ_k, is not measured.
