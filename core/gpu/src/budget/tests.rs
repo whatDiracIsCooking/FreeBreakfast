@@ -1161,6 +1161,20 @@ fn a_remainder_split_in_two_precisions_is_charged_and_released_once() {
     assert!(message.contains("each part starts aligned"), "{message}");
 }
 
+/// The second part of a split starts where the cut is, so a layout's span
+/// over it is aligned only to that: an `f64` tenant 4 bytes into the
+/// allocation is refused, and an `f32` one of the same part is carved.
+#[test]
+fn a_tenant_of_a_split_part_starts_aligned_to_its_type() {
+    let ledger = ledger(ROOMY, ROOMY);
+    let whole = ledger.budget("a").device::<u8>(0, 256);
+    let (_first, mut second) = whole.split_at::<f32, f32>(4);
+    let (message, _) = panic_at(|| drop(second.tenant(&Layout::new().span::<f64>(4))));
+    assert!(message.contains("the tenant starts aligned"), "{message}");
+    let tenant = second.tenant(&Layout::new().span::<f32>(4));
+    assert_eq!(crate::device::DeviceSlice::len(&tenant), 4);
+}
+
 /// A range released that starts and ends inside a page: the whole pages
 /// inside it read zero, and the pages at its ends and the rest of the
 /// buffer keep their values. A buffer of 64 KiB, so Miri runs it through
