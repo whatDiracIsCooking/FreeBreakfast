@@ -198,8 +198,9 @@ at decapentaene's SA(2)-CAS(10,10), each right-hand side to 1e-10
 | The coupling's direction | 50 → 50 | 86 → 86 | 0.0778 → 0.0655 | 1.19× | 3.4e-13 |
 
 The bar on the solutions is `2 bar / gap`, 5.0e-9. The put-back moves the
-CASSCF's roots by at most 1.2e-16 there and at each macro iteration of L-RSB's
-SA(2)-CAS(12,12), against the 1e-13 past which a solve is not kept. A vector
+CASSCF's roots by at most 1.5e-16 there, and by 1.2e-16 at the four steps of
+L-RSB's SA(2)-CAS(12,12) CASSCF carried one MD step, against the 1e-13 past
+which a solve is not kept. A vector
 that is no singlet takes `Sigma::apply` by blocks in the pivots' scratch,
 1.95 ms for the whole scratch's 0.82 at CAS(10,10).
 
