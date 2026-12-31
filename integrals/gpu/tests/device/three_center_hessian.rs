@@ -1,10 +1,10 @@
 //! `fb_integrals_sys::three_center_hessian_class`, the three-center
 //! integrals' second derivative `Σ Γ_mnP d²(mn|P)/dR_x dR_y` (tier 4), on a
 //! skew water (no symmetry to hide a sign) in cc-pVDZ / cc-pVDZ-JKFIT, and
-//! on a skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, whose ladder holds every
-//! class the kernels have, the f classes and Zn's g orbital and l = 7, 8
-//! aux ones, at a fixed random `Γ`,
-//! spherical on all three indices.
+//! on a skew ZnH2 in Zn's cc-pVTZ / cc-pVTZ-acCD-6-6 trimmed to a shell of
+//! each momentum (`common/sets.rs`), whose ladder holds every class the
+//! kernels have, the f classes and Zn's g orbital and l = 7, 8 aux ones,
+//! at a fixed random `Γ`, spherical on all three indices.
 //!
 //! The finite-difference references are committed (`docs/testing.md`,
 //! "Finite-difference references are generated, not recomputed"):
@@ -22,10 +22,8 @@
 //!   cc-pVTZ (the gradient's own test found the energy's third derivative
 //!   about 500 there), so the bar holds the fourth-order difference, whose
 //!   truncation `h⁴ g⁽⁵⁾ / 30` is far below it, as is its rounding, about
-//!   `ε |g| / h`, and the analytic side's. Measured: 3.4e-10
-//!   (water), 8.5e-8 (ZnH2, its derivatives larger by Zn's tight
-//!   primitives), the latter the analytic Hessian's and the difference's
-//!   own disagreement: it was the same over whole cells.
+//!   `ε |g| / h`, and the analytic side's. Measured on
+//!   the GH200: 9.8e-10 (water), 1.8e-9 (ZnH2).
 //! - Each row's sum over the atoms, per axis: `Σ_A H[3 A + k][y]`. No
 //!   centre of (mn|P) is inferred from the others (`docs/hessian.md`, "What
 //!   the gradient's rules become"), so the sum is zero only to the kernel's
@@ -34,10 +32,13 @@
 //!   `N = n_ao² n_aux` products of an element. That term `t` is read off the
 //!   one launch, which sends each centre's terms to an atom of its own (the
 //!   bra's at `A`, the ket's at `n_atom + A`, the aux shell's at
-//!   `2 n_atom + A`), H the sum of each pair of centres' blocks. The bar is `4 ε √N t`, the gradient's formula, one for
-//!   both cases, printed with the sum in units of `ε √N t`: water 0.05
-//!   (2.1e-13), ZnH2 1.38, passing with a factor of 2.9. It is the kernel's own check of its aux centre, which
-//!   the difference sees only through the gradient's.
+//!   `2 n_atom + A`), H the sum of each pair of centres' blocks. The bar is
+//!   `4 ε √N t`, the gradient's formula, one for both cases, printed with
+//!   the sum in units of `ε √N t`: water 0.06, ZnH2 0.47 on the GH200. `t`
+//!   bounds the terms a cell adds only where a shell's primitives do not
+//!   cancel far below them, which the trimmed set's choice of aux shells
+//!   holds (`common/sets.rs`). It is the kernel's own check of its aux
+//!   centre, which the difference sees only through the gradient's.
 //! - The guard: the gradient at the undisplaced geometry against the
 //!   committed one, each element at the sum's bar, `4 ε √N t` with `t` the
 //!   gradient's own largest centre's term: the same sums on another run or
@@ -47,10 +48,8 @@
 //!
 //! Each launch's cells are cut toward its kernel's target as the steps cut
 //! them (`common/cut.rs`). The ZnH2 case is a slow case (`docs/testing.md`,
-//! "Slow cases"), 109 s in release on the RTX 3080, most of it the
-//! Hessian's `ssd2eri3`, which a split speeds only about threefold
-//! (`docs/measured/hessian.md`, "Deep contractions"); the water's, 0.6 s, is its
-//! family's representative.
+//! "Slow cases"), 10 s in debug on the GH200; the water's is its family's
+//! representative.
 
 #![expect(
     clippy::disallowed_macros,
@@ -58,6 +57,7 @@
     reason = "a test's own ledger and host arrays, outside any step's body; it reads its result back, the harness waits"
 )]
 
+use common::sets::Named;
 use common::{cut, fd};
 use fb_basis::BasisSet;
 use fb_basis::molecule::Molecule;
@@ -108,7 +108,7 @@ fn water() -> Molecule {
 /// A zinc dihydride with no symmetry, bohr: the water's frame stretched to
 /// Zn–H bonds of about 2.9 bohr. Zn's cc-pVTZ shells reach g and its
 /// cc-pVTZ-acCD-6-6 shells l = 8, so its ladder holds every class the
-/// kernels have, the f classes and the new ones.
+/// kernels have, with a few shells kept ([`ZINC`]).
 fn zinc_hydride() -> Molecule {
     let m = fb_io::xyz::parse_xyz("3\n\nZn 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
     moved(
@@ -134,22 +134,6 @@ fn moved(m: &Molecule, at: &[[f64; 3]]) -> Molecule {
         })
         .collect();
     Molecule::new(atoms, m.charge(), m.multiplicity())
-}
-
-/// The orbital and aux sets `names` on `m`, primitive-normalized as the
-/// steps place them.
-fn bases(m: &Molecule, (orbital, aux): (&str, &str)) -> (BasisSet, BasisSet) {
-    let orbital = fb_io::basis::resolve_basis(orbital)
-        .expect("a carried basis")
-        .primitive_normalized()
-        .place(m)
-        .expect("the basis covers the molecule");
-    let aux = fb_io::basis::resolve_aux_basis(aux)
-        .expect("a carried aux basis")
-        .primitive_normalized()
-        .place(m)
-        .expect("the aux basis covers the molecule");
-    (orbital, aux)
 }
 
 /// Each shell's atom.
@@ -205,8 +189,8 @@ impl Geometry {
         clippy::too_many_lines,
         reason = "the launch's records, built in one numbering of the shells and their pairs"
     )]
-    fn new(budget: &Budget<'_>, stream: &Stream, m: &Molecule, names: (&str, &str)) -> Self {
-        let (basis, aux) = bases(m, names);
+    fn new(budget: &Budget<'_>, stream: &Stream, m: &Molecule, sets: Named) -> Self {
+        let (basis, aux) = sets.place(m);
         let shells = basis.shells();
         let n_shell = shells.len();
         let n_prim: usize = shells.iter().map(|s| s.nprimitives() as usize).sum();
@@ -501,11 +485,17 @@ const TAKEN: fd::Taken = fd::Taken {
 };
 
 /// The cases, each a key into the reference, its molecule and its sets.
-type Case = (&'static str, fn() -> Molecule, (&'static str, &'static str));
+type Case = (&'static str, fn() -> Molecule, Named);
 const CASES: [Case; 2] = [
-    ("water", water, ("cc-pvdz", "cc-pvdz-jkfit")),
-    ("znh2", zinc_hydride, ("cc-pvtz", "cc-pvtz-accd-6-6")),
+    ("water", water, Named::Whole("cc-pvdz", "cc-pvdz-jkfit")),
+    ("znh2", zinc_hydride, ZINC),
 ];
+/// The ZnH2's sets: Zn's cc-pVTZ / cc-pVTZ-acCD-6-6 trimmed
+/// (`common/sets.rs`), the hydrogens' cc-pVDZ / cc-pVDZ-acCD-6-6.
+const ZINC: Named = Named::Trimmed {
+    heavy: ("cc-pvtz", "cc-pvtz-accd-6-6"),
+    hydrogen: ("cc-pvdz", "cc-pvdz-accd-6-6"),
+};
 
 /// `label`'s case.
 fn case(label: &str) -> Case {
@@ -513,7 +503,8 @@ fn case(label: &str) -> Case {
 }
 
 /// A case's key in the reference: its label and sets.
-fn key((label, _, names): Case) -> String {
+fn key((label, _, sets): Case) -> String {
+    let names = sets.names();
     format!("{label}/{}/{}", names.0, names.1)
 }
 
@@ -537,13 +528,24 @@ fn displaced(m: &Molecule, by: f64, v: &[f64]) -> Molecule {
 fn check(label: &str) {
     check_library().expect("the library is the bindings'");
     let case = case(label);
-    let (_, molecule, names) = case;
+    let (_, molecule, sets) = case;
+    let names = sets.names();
     let reference = fd::read(TEST, &TAKEN, &key(case));
     let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let m = molecule();
-    let here = Geometry::new(&budget, &stream, &m, names);
+    let classes = sets.classes(&m);
+    println!(
+        "{label} classes launched, {}",
+        common::sets::listed(&classes)
+    );
+    assert_eq!(
+        classes,
+        sets.untrimmed().classes(&m),
+        "the trimmed sets reach the whole sets' classes"
+    );
+    let here = Geometry::new(&budget, &stream, &m, sets);
     let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
     let d_gamma = testing::upload(&budget, 0, &stream, &gamma).unwrap();
     let terms = (here.n_ao * here.n_ao * here.n_aux) as f64;
@@ -618,8 +620,9 @@ fn matches_the_difference_of_the_gradient_and_sums_to_zero_in_cc_pvdz() {
     check("water");
 }
 
-/// A skew ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, the whole ladder through
-/// `(gg|8)`, against its committed difference of the gradient.
+/// A skew ZnH2 in its trimmed cc-pVTZ / cc-pVTZ-acCD-6-6 ([`ZINC`]), the
+/// whole ladder through `(gg|8)`, against its committed difference of the
+/// gradient.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn matches_the_difference_of_the_gradient_and_sums_to_zero_at_g_and_l_8() {
@@ -651,13 +654,13 @@ fn writes_the_difference_references() {
     let stream = Stream::new(0);
     let mut cases = std::collections::BTreeMap::new();
     for case in CASES {
-        let (_, molecule, names) = case;
+        let (_, molecule, sets) = case;
         let m = molecule();
-        let here = Geometry::new(&budget, &stream, &m, names);
+        let here = Geometry::new(&budget, &stream, &m, sets);
         let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
         let d_gamma = testing::upload(&budget, 0, &stream, &gamma).unwrap();
         let value = |by: f64, v: &[f64]| {
-            Geometry::new(&budget, &stream, &displaced(&m, by, v), names)
+            Geometry::new(&budget, &stream, &displaced(&m, by, v), sets)
                 .gradient(&budget, &stream, &d_gamma, false)
         };
         let n = 3 * here.n_atom;
@@ -695,7 +698,7 @@ fn a_stray_atom_is_refused_before_anything_is_enqueued() {
     let ledger = testing::ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
-    let here = Geometry::new(&budget, &stream, &water(), ("cc-pvdz", "cc-pvdz-jkfit"));
+    let here = Geometry::new(&budget, &stream, &water(), CASES[0].2);
     let class = &here.classes[0];
     // The class's first cell alone, its last field, the aux shell's atom,
     // one past the molecule's.
