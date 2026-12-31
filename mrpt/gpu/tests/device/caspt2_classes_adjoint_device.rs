@@ -9,9 +9,8 @@
 //!   against the five-point difference of Q along a seeded direction of
 //!   each input in turn, dm1, dm2, dm3, dm4f, f_tu (symmetric), E0^act, the
 //!   core and the virtual orbital energies, F^I and each B block, over two
-//!   seeded pairs on Ĥ and two on Ŝ, no set equal to another, a seeded M_b
-//!   and a seeded symmetric bar on S, at the widest batch and at a batch of
-//!   one. Q is rebuilt on the host from `class_block`'s S and A, the
+//!   seeded pairs on Ĥ and two on Ŝ, no set equal to another, and a seeded M_b,
+//!   at the widest batch and at a batch of one. Q is rebuilt on the host from `class_block`'s S and A, the
 //!   class's slabs and one-body rows as sums over B, S₁ out of dm1 and dm2,
 //!   and `Paired::to_pm`, over S_± and A_± as direct ± exchange, so neither
 //!   the forms' ± factors nor the walk's contraction is the reverse's own.
@@ -218,7 +217,7 @@ impl OnCard {
 }
 
 /// `class`'s basis size.
-fn basis(class: Class) -> usize {
+pub(crate) fn basis(class: Class) -> usize {
     let n = COUNTS.act;
     match class {
         Class::Sijr | Class::Srsi => n,
@@ -281,6 +280,7 @@ pub(crate) fn solved(
         corrected: pc.energy,
         contribution: pc.energy,
         paired,
+        span: None,
     };
     (at, g.iter().map(|g| -g).collect())
 }
@@ -514,8 +514,6 @@ struct Seeds {
     fock: Vec<[Vec<f64>; 2]>,
     metric: Vec<[Vec<f64>; 2]>,
     linear: Vec<f64>,
-    /// `d × d`, symmetric.
-    metric_bar: Vec<f64>,
 }
 
 /// `pairs` as [`Form`] borrows them.
@@ -546,7 +544,7 @@ fn form(budget: &Budget<'_>, gpu: &GpuResources, p: &Point, at: &Solved, x: &See
         Some(pm) => pm.lambda.each_ref().map(Vec::len),
         None => [at.u.len() / d, 0],
     };
-    let mut q: f64 = x.metric_bar.iter().zip(&s).map(|(y, s)| y * s).sum();
+    let mut q = 0.0;
     let mut k0 = 0;
     for (block, sign) in [(0, 1.0), (1, -1.0)] {
         let m = modes[block];
@@ -701,16 +699,14 @@ fn class_bars_are_the_forms_derivative() {
                 .map(|_| [0; 2].map(|_| seeded.uniform(at.len)))
                 .collect(),
             linear: seeded.uniform(at.len),
-            metric_bar: seeded.symmetric(basis(class)),
         };
         let (fock, metric) = (borrowed(&x.fock), borrowed(&x.metric));
-        let metric_bar = device(&budget, gpu.stream(), &x.metric_bar);
         let of = Form {
             basis: &at,
             fock: &fock,
             metric: &metric,
             linear: &x.linear,
-            metric_bar: (class != Class::Sijrs).then(|| part(&metric_bar, 0, x.metric_bar.len())),
+            outside: None,
         };
         let got = [Batch::Width(0), Batch::Budget].map(|b| bars(&budget, &gpu, &p, &of, b));
         let between: f64 = (x.fock.iter())
@@ -757,7 +753,6 @@ fn the_form_at_the_amplitudes_is_the_energy() {
             linear: y.iter().map(|y| 2.0 * y).collect(),
             fock: vec![[y.clone(), y]],
             metric: vec![],
-            metric_bar: vec![],
         };
         let got = form(&budget, &gpu, &p, &at, &x);
         let miss = ((got - at.uncoupled) / at.uncoupled).abs();

@@ -15,6 +15,7 @@ use fb_core_gpu::device::{
 };
 
 use super::pairs::{coordinates, linear_rows};
+use super::turn::LinearResidual;
 use super::walk::{Linear, Reverse};
 use super::{Plan, ends, fit, walk_len};
 use crate::caspt2::classes::{Metric, empty, one_body_rows, rows_len, rows_scratch};
@@ -43,6 +44,10 @@ pub(in crate::caspt2) struct TransitionBars<'a, 'b> {
     pub(in crate::caspt2) inactive: &'a mut PartMut<'b, f64>,
     /// On the class's amplitudes: `weight · V`.
     pub(in crate::caspt2) amplitudes: &'a mut [f64],
+    /// Where the basis has a span, `weight V_nᵀ b yᵀ` over its dropped
+    /// modes, [`Span::residuals`](crate::caspt2::Span::residuals) doubles;
+    /// else empty.
+    pub(in crate::caspt2) dropped: &'a mut [f64],
 }
 
 /// The `(device, pinned)` doubles of scratch [`transition_adjoint`] takes
@@ -60,7 +65,8 @@ pub(in crate::caspt2) fn transition_adjoint_scratch(
 /// The scratch at a batch of `width`: δ, the metric's intermediates, S, S̄,
 /// U, T and T̄ (`d²` each), S₁, S̄₁, t1 and t̄1 (`d n1` each), the one-body
 /// rows and their bar, then the most of the metric's builds and way back,
-/// the rows' contraction and a batch's two rows and walk; pinned, a batch's
+/// the rows' contraction, a batch's two rows and walk and the residual
+/// over a span's dropped modes; pinned, a batch's
 /// rows, U or δ. Nothing for Sijrs or a class of no perturber.
 fn transition_plan(class: Class, c: &Counts, width: usize) -> Result<Plan> {
     let (d, extent) = sizes(class, c);
@@ -77,7 +83,8 @@ fn transition_plan(class: Class, c: &Counts, width: usize) -> Result<Plan> {
     let (made, metric) = Metric::scratch(class, c)?;
     let stages = metric
         .max(rows_scratch(class, c)?)
-        .max(2 * rows + walk_len(class, c, step, d)?);
+        .max(2 * rows + walk_len(class, c, step, d)?)
+        .max(3 * d * d);
     let held = n * n + made + 5 * d * d + 4 * d * n1(class, n) + 2 * rows_len(class, c);
     Ok(Plan {
         step,
@@ -172,6 +179,18 @@ where
         transition: Some(&mut y),
     };
     reverse.linear(&mut walk, &mut at, bars.inactive, lambda, &mut rest)?;
+    let Linear { t_bar, t1_bar, .. } = at;
+    if let Some(span) = &basis.span {
+        let n_d = span.dropped;
+        let (mut v_n, mut rest) = split_at_mut(&mut rest, d * n_d);
+        let (mut r, mut work) = split_at_mut(&mut rest, n_d * m);
+        walk.put(&mut v_n, span.v.iter().copied())?;
+        let [s, s1, t_bar, t1_bar] = [&s, &s1, &t_bar, &t1_bar].map(|x| part(x, 0, x.len()));
+        let linear = LinearResidual([s, s1, t_bar, t1_bar]);
+        linear.over(gpu, [d, m], part(&v_n, 0, d * n_d), &mut r, &mut work)?;
+        let to = bars.dropped;
+        walk.read(&r, |r| to.iter_mut().zip(r).for_each(|(to, r)| *to += r))?;
+    }
     let onto = bars.rdms.map(|b| {
         let len = b.len();
         part_mut(b, 0, len)

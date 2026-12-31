@@ -38,7 +38,7 @@ holds, and the issue's PR amends the page if the code proves it wrong.
 | Spin | Every root has the molecule's spin; spin-free classes over spin-summed RDMs, the Fock spin-averaged | OpenMolcas's open-shell CASPT2, with no g1 to g3 correction |
 | A RAS reference | `[caspt2]` beside a `[rasci]` or a `[rasscf]`, the same eight classes over the RAS root, **the internal space omitted**: no function is built for the CAS-sector determinants outside the RAS space ("The four references") | OpenMolcas's RASPT2, which omits it; what it is worth is reported, not built (−9.4e-5 to −1.9e-3 hartree on the prototype's cases, its least denominator 0.25, no intruder) |
 | A core-excited reference | `min_holes` above 0: the class functions that refill the core, those whose determinants have fewer than `min_holes` holes in RAS1, are **projected out** of the first-order space ("The classes") | The CI has no element between the core-open and the core-full determinants, so the first-order space has none either. Kept, they move an averaged root by 0.4 to 1.4 millihartree and are intruders at IPEA 0.25, down to 0.0025 hartree (`experimental/ras/hexs`, its README's "The verdict"). OpenMolcas keeps them: its CASPT2 does not know of HEXS |
-| What is built | The energy; of its reverse one state's, the kept span held | The shapes a gradient reads are kept ("What a gradient will read") |
+| What is built | The energy; of its reverse one state's | The shapes a gradient reads are kept ("What a gradient will read") |
 | Layouts | Row-major, the last index fastest, everywhere | The tree's tensor convention, and `fb_mrpt::integrals`' |
 
 ## The module and its edges
@@ -201,7 +201,8 @@ own RDM expression with each ⟨X⟩ replaced by ⟨X F⟩ and each constant by
 E0^act: dm1 → dm2f, dm2 → dm3f, dm3 → dm4f. Sijrs's A is 0.
 
 **Each class block is solved once**, PC's solve with K replaced by A,
-cut at max(1e-13, 100 ε √d) of S's largest eigenvalue (at an IPEA
+cut at max(1e-13, 100 ε √d, `Options::floor`) of S's largest eigenvalue,
+the floor 0 unless a caller raises it (at an IPEA
 ε ≠ 0 OpenMolcas's cut, "IPEA"), U A's eigenbasis
 there, H0 − E0 there λ_k + Δ_t. A class whose S is exactly 0, one with
 no functions at its particle count (Srs over one active electron), is

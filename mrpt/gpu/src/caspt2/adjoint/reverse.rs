@@ -26,10 +26,14 @@
 //! `crate::nevpt2::zc::adjoint` at z = f̄, which a caller runs once at f̄ +
 //! z^c. The bars and Φ's together are the functional's derivative.
 //!
-//! **The bases are held.** Where a class's cut drops a function of
-//! nonzero norm, the kept span turns with S and no bar holds the turn. A
-//! function that is zero as a wavefunction has no residual, and dropping
-//! it leaves the bars whole; [`Reversed::dropped`] counts both.
+//! **The kept span turns with S** where a class's cut drops a function of
+//! nonzero norm ([`Solved::span`](crate::caspt2::Solved::span)): before
+//! step 2 `residuals` takes the couplings' residuals over its dropped
+//! modes, and the class's adjoint the turn onto S's bar. A function that is
+//! zero as a wavefunction has no residual, and dropping it leaves the bars
+//! whole; [`Reversed::dropped`] counts both.
+
+mod residuals;
 
 use std::ops::{DerefMut, Range};
 
@@ -47,6 +51,7 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, contract, most_bytes, permute};
 use fb_recipes::{Parity, axpy, symmetrize};
 
+use self::residuals::residuals_len;
 use super::stages::orbital_lens;
 use super::{Built, Functional, Point};
 use crate::caspt2::classes::delta_up;
@@ -57,8 +62,9 @@ use crate::caspt2::sigma_it::{basis, tuples};
 use crate::caspt2::sigma_it_adjoint::Side;
 use crate::caspt2::solve::{IA, up};
 use crate::caspt2::{
-    CLASSES, FockBlock, Inputs, Multipliers, Options, ShiftPairs, Solution, Space, multipliers,
-    sigma_ia_adjoint, sigma_it, sigma_it_adjoint, sigma_ta, sigma_ta_adjoint, solve_scratch,
+    CLASSES, FockBlock, Inputs, Multipliers, Options, ShiftPairs, Solution, Space, Span,
+    multipliers, sigma_ia_adjoint, sigma_it, sigma_it_adjoint, sigma_ta, sigma_ta_adjoint,
+    solve_scratch,
 };
 use crate::class::{Batch, Class};
 use crate::nevpt2::adjoint::{TILE_BYTES, symmetrize as symmetrize_pairs};
@@ -84,7 +90,7 @@ pub struct Forward<'a> {
 /// use fb_mrpt::caspt2::adjoint::Seed;
 ///
 /// // The state's own energy.
-/// assert_eq!(Seed::default(), Seed { weight: 1.0, outside: None });
+/// assert_eq!(Seed::default(), Seed { weight: 1.0, outside: None, dropped: None });
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Seed<'a> {
@@ -94,6 +100,11 @@ pub struct Seed<'a> {
     /// which stands for a functional of the first-order function: what s̄
     /// itself reads of h, B and c is the caller's to differentiate.
     pub outside: Option<&'a [f64]>,
+    /// What s̄ reads through the bases, `V_nᵀ b^s̄ yᵀ` where `s̄ = Uᵀ b^s̄`
+    /// (`xms_adjoint::KetSeed::dropped`, its layout): read where a class
+    /// has a [`Solved::span`](crate::caspt2::Solved::span), and none for an
+    /// s̄ that does not turn with them.
+    pub dropped: Option<&'a [f64]>,
 }
 
 impl Default for Seed<'_> {
@@ -101,6 +112,7 @@ impl Default for Seed<'_> {
         Self {
             weight: 1.0,
             outside: None,
+            dropped: None,
         }
     }
 }
@@ -170,6 +182,7 @@ impl Lens {
         let [n2, n4, n6] = [2, 4, 6].map(|k| n.pow(k));
         let mut pinned = mm;
         let mut work = Self::rdms_work(n, n_det, width)?.max(Self::fock_work(space)?);
+        work = work.max(residuals_len(space)?);
         for class in CLASSES {
             let (device, host) = class_adjoint_scratch(class, c, Batch::Budget)?;
             work = work.max(device);
@@ -378,6 +391,15 @@ fn on<'a>(pairs: &'a [[Vec<f64>; 2]], range: &Range<usize>) -> Vec<AmplitudePair
         .collect()
 }
 
+/// The index of `class` in [`CLASSES`].
+fn index(class: Class) -> usize {
+    CLASSES.iter().position(|&c| c == class).unwrap_or(0)
+}
+
+/// Each class's place among the tenants' U's and among their sides, its
+/// modes and its sides' length.
+struct Laid([[usize; 4]; 8]);
+
 /// One state's reverse at its operands.
 struct Reverse<'a> {
     gpu: &'a GpuResources,
@@ -394,6 +416,7 @@ impl Reverse<'_> {
     fn classes<H>(
         &self,
         t: &mut Tenants<'_>,
+        residuals: &[Option<Vec<f64>>; 8],
         lambda: &mut PartMut<'_, f64>,
         host: &mut Option<H>,
     ) -> Status
@@ -418,7 +441,7 @@ impl Reverse<'_> {
             e_core: core,
             e_virt: &mut rest[c.act..],
         };
-        for solved in &self.state.solution.classes {
+        for (solved, residual) in self.state.solution.classes.iter().zip(residuals) {
             let range = solved.at..solved.at + solved.len;
             let mut fock = on(&self.of.shift.fock, &range);
             fock.push(AmplitudePair {
@@ -430,7 +453,7 @@ impl Reverse<'_> {
                 fock: &fock,
                 metric: &on(&self.of.shift.metric, &range),
                 linear: &self.of.linear[range],
-                metric_bar: None,
+                outside: residual.as_deref(),
             };
             let onto = (&mut *lambda, space.frozen);
             class_adjoint(
@@ -464,47 +487,41 @@ impl Reverse<'_> {
         part(&self.state.built.arrays, inactive + fock, active)
     }
 
-    /// Each coupling's bars at (L, y), over the per-tuple coordinates.
+    /// Each class's U, L and y over the per-tuple coordinates, up.
     #[track_caller]
-    fn couplings<H>(&self, t: &mut Tenants<'_>, host: &mut Option<H>) -> Status
+    fn lay<H>(&self, t: &mut Tenants<'_>, host: &mut Option<H>) -> Result<Laid>
     where
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     {
         let (gpu, n) = (self.gpu, self.inputs.space.counts.act);
-        let y = &self.state.solution.amplitudes;
-        // Each class's place among the U's and among the sides, its modes
-        // and its sides' length.
         let mut places = [[0; 4]; 8];
         let mut at = [0; 2];
         for (k, solved) in self.state.solution.classes.iter().enumerate() {
             let range = solved.at..solved.at + solved.len;
             let left = solved.per_tuple(&self.of.left[range.clone()]);
-            let right = solved.per_tuple(&y[range]);
+            let right = solved.per_tuple(&self.state.solution.amplitudes[range]);
             let modes = if solved.len == 0 { 0 } else { solved.modes(n) };
             places[k] = [at[0], at[1], modes, left.len()];
-            up(
-                gpu,
-                host,
-                &mut part_mut(&mut t.u, at[0], solved.u.len()),
-                &solved.u,
-            )?;
-            up(
-                gpu,
-                host,
-                &mut part_mut(&mut t.left, at[1], left.len()),
-                &left,
-            )?;
-            up(
-                gpu,
-                host,
-                &mut part_mut(&mut t.right, at[1], right.len()),
-                &right,
-            )?;
+            let mut u = part_mut(&mut t.u, at[0], solved.u.len());
+            up(gpu, host, &mut u, &solved.u)?;
+            for (to, x) in [(&mut t.left, &left), (&mut t.right, &right)] {
+                up(gpu, host, &mut part_mut(to, at[1], x.len()), x)?;
+            }
             at = [at[0] + self.lens.u[k], at[1] + self.lens.sides[k]];
         }
+        Ok(Laid(places))
+    }
+
+    /// Each coupling's bars at (L, y), over the per-tuple coordinates.
+    #[track_caller]
+    fn couplings<H>(&self, t: &mut Tenants<'_>, laid: &Laid, host: &mut Option<H>) -> Status
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    {
+        let gpu = self.gpu;
         let side = |class: Class| {
-            let k = CLASSES.iter().position(|&c| c == class).unwrap_or(0);
-            let [u, at, kept, len] = places[k];
+            let k = index(class);
+            let [u, at, kept, len] = laid.0[k];
             Side {
                 class,
                 u: part(&t.u, u, self.state.solution.classes[k].u.len()),
@@ -719,6 +736,13 @@ where
     seed.outside.is_none_or(|s| s.len() == state.solution.amplitudes.len()),
     "the outside gradient is over the amplitudes"
 )]
+#[debug_requires(
+    seed.dropped.is_none_or(|s| {
+        let spans = state.solution.classes.iter().filter_map(|c| c.span.as_ref());
+        s.len() == spans.map(Span::residuals).sum::<usize>()
+    }),
+    "its share over the dropped modes is every span's"
+)]
 #[debug_requires(eq!(state.solution.classes.len(), CLASSES.len()), "the solve is every class's")]
 #[debug_requires(
     state.at.alpha.n_electrons() + state.at.beta.n_electrons() > 0,
@@ -763,8 +787,10 @@ where
         of: Operands::new(solution, seed.weight, &multipliers.lambda),
     };
     with_tenants(gpu, &lens, scratch, |t| {
-        reverse.classes(t, &mut bars.lambda, host)?;
-        reverse.couplings(t, host)?;
+        let laid = reverse.lay(t, host)?;
+        let residuals = reverse.residuals(t, &laid, seed.dropped, host)?;
+        reverse.classes(t, &residuals, &mut bars.lambda, host)?;
+        reverse.couplings(t, &laid, host)?;
         reverse.rdms(t, &mut bars.vector, host)?;
         reverse.fock(t, &mut bars.fock)?;
         let (raw, b) = (&t.bars.inactive, &state.at.b);

@@ -19,6 +19,10 @@
 //!   the class's basis that cancels where it is small. s̄_J·y_J at the
 //!   seeded y_J, every coordinate at once, against the same sum, relative to
 //!   its terms' magnitudes.
+//! - **Its share over the dropped modes** (`a_kets_seed_turns_with_its_bases`):
+//!   the couplings are linear in a class's U, so at V_n Θ in its place, V_n
+//!   two seeded columns of a span and Θ seeded, Σ_I W_IJ C_IJ is Θ against
+//!   the seed's `dropped`, each class's, relative to its terms' magnitudes.
 
 #![expect(
     clippy::disallowed_macros,
@@ -33,12 +37,15 @@ use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Budget, Kind, Layout as Scratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, syevd_lwork};
 use fb_mrpt::caspt2::xms_adjoint::{
-    KetCouplings, KetCouplingsBars, couplings_adjoint, couplings_adjoint_scratch,
+    KetCouplings, KetCouplingsBars, KetSeed, couplings_adjoint, couplings_adjoint_scratch,
 };
-use fb_mrpt::caspt2::{Inputs, Shift, Solution, couplings, couplings_scratch};
+use fb_mrpt::caspt2::{Inputs, Shift, Solution, Span, couplings, couplings_scratch};
+use fb_mrpt::class::Class;
 use fb_mrpt::integrals::MoBlocks;
 
-use crate::caspt2_classes_adjoint_device::{COUNTS, N_MO, OnCard, Point, dm4f, point, solved};
+use crate::caspt2_classes_adjoint_device::{
+    COUNTS, N_MO, OnCard, Point, basis, dm4f, point, solved,
+};
 use crate::caspt2_fixture::{device, largest_basis, ledger, rdms, read, strings};
 
 /// The bars against the exact difference, relative.
@@ -136,7 +143,7 @@ impl Card<'_> {
 
     /// Every ket's bars, less what they started from, and its seed, on a
     /// scratch `more` doubles above the least.
-    fn bars(&self, more: usize) -> (At, Vec<Vec<f64>>) {
+    fn bars(&self, more: usize) -> (At, Vec<KetSeed>) {
         let (gpu, budget, stream) = (self.gpu, self.budget, self.gpu.stream());
         let n_det = self.at[0].len() / ROOTS;
         let frame = OnCard::new(budget, gpu, &with(&self.base, &self.at));
@@ -315,7 +322,7 @@ fn a_kets_seed_is_its_couplings() {
         for ((seed, solution), terms) in seeds.iter().zip(&card.solutions).zip(&whole) {
             for (k, class) in solution.classes.iter().enumerate() {
                 let share = class.at..class.at + class.len;
-                let (s, y) = (&seed[share.clone()], &solution.amplitudes[share]);
+                let (s, y) = (&seed.amplitudes[share.clone()], &solution.amplitudes[share]);
                 let (got, want) = (dot(s, y), sum(terms, k));
                 let scale: f64 = s.iter().zip(y).map(|(s, y)| (s * y).abs()).sum();
                 assert!(
@@ -349,9 +356,9 @@ fn a_kets_seed_is_its_couplings() {
             let terms = card.couplings(&card.at, &units);
             for (ket, terms) in terms.iter().enumerate() {
                 for (k, class) in units[ket].classes.iter().enumerate() {
-                    let share = &seeds[ket][class.at..class.at + class.len];
+                    let share = &seeds[ket].amplitudes[class.at..class.at + class.len];
                     let scale = share.iter().fold(0.0_f64, |b, x| b.max(x.abs()));
-                    let (got, want) = (seeds[ket][draws[ket][k]], sum(terms, k));
+                    let (got, want) = (seeds[ket].amplitudes[draws[ket][k]], sum(terms, k));
                     assert!(
                         (got - want).abs() <= SEED * scale,
                         "{:?} at ket {ket}: s̄ {got:e} against {want:e}, of {scale:e}",
@@ -362,5 +369,75 @@ fn a_kets_seed_is_its_couplings() {
             }
         }
         println!("s̄ off the couplings at a unit amplitude by {worst:.1e} at the most");
+    });
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_kets_seed_turns_with_its_bases() {
+    const DROPPED: usize = 2;
+    over_the_states(|card, seeded| {
+        let mut turned = card.solutions.clone();
+        let mut thetas = Vec::new();
+        let mut solutions = card.solutions.clone();
+        for (solution, turned) in solutions.iter_mut().zip(&mut turned) {
+            for (class, turned) in solution.classes.iter_mut().zip(&mut turned.classes) {
+                if class.class == Class::Sijrs || class.len == 0 {
+                    continue;
+                }
+                let d = basis(class.class);
+                let m = class.u.len() / d;
+                let v = seeded.uniform(d * (DROPPED + m));
+                let theta = seeded.uniform(DROPPED * m);
+                turned.u = (0..d * m)
+                    .map(|k| {
+                        let (l, x) = (k / d, k % d);
+                        (0..DROPPED)
+                            .map(|n| v[n * d + x] * theta[l * DROPPED + n])
+                            .sum()
+                    })
+                    .collect();
+                class.span = Some(Span {
+                    dropped: DROPPED,
+                    sigma: vec![1.0; DROPPED + m],
+                    v,
+                });
+                thetas.push(theta);
+            }
+        }
+        let terms = card.couplings(&card.at, &turned);
+        let spanned = Card {
+            solutions,
+            weights: card.weights.clone(),
+            base: card.base.clone(),
+            at: card.at.clone(),
+            ..*card
+        };
+        let mut thetas = thetas.iter();
+        let mut worst = 0.0_f64;
+        for ((seed, solution), terms) in spanned
+            .bars(1 << 16)
+            .1
+            .iter()
+            .zip(&spanned.solutions)
+            .zip(&terms)
+        {
+            let mut from = &seed.dropped[..];
+            for (k, class) in solution.classes.iter().enumerate() {
+                if class.span.is_none() {
+                    continue;
+                }
+                let theta = thetas.next().unwrap();
+                let (own, rest) = from.split_at(theta.len());
+                from = rest;
+                let want: f64 = terms.iter().map(|c| c[k]).sum();
+                let scale: f64 = own.iter().zip(theta).map(|(a, b)| (a * b).abs()).sum();
+                let miss = (dot(own, theta) - want).abs() / scale;
+                assert!(miss <= SEED, "{:?}: off {want:e} by {miss:e}", class.class);
+                worst = worst.max(miss);
+            }
+            assert!(from.is_empty(), "every span's share, and no more");
+        }
+        println!("the seed over the dropped modes off the couplings by {worst:.1e} at the most");
     });
 }

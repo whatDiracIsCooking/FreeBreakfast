@@ -196,15 +196,15 @@ place of y_P y_Rᵀ. Its outputs are the rectangular bar F̄_it, F̄_ta or
 F̄_ia (½ to each triangle of f̄), and the RDMs' bars at the order of that
 page's table. Sij's and Sijr's metrics have a part no RDM enters, so for
 Sij–Sijr and Sijr–Sijrs the RDMs' bars against the RDMs give Q less that
-part's share. σ, both ways, for "The kept span", is the forward's at
-U_P = 1. C reads the pair (λ, w y) alone, never the shift's second pair.
+part's share. The residuals of "The kept span" are the forward's σ at
+V_n in U_P's place. C reads the pair (λ, w y) alone, never the shift's second pair.
 
 ### The kept span
 
 U spans S's kept range, and where the cut drops a mode the range turns
 with S. A change of basis inside it changes nothing, Ŝ being carried
-explicitly. With V_k, σ_k the kept eigenpairs of one class's S (each ±
-block its own S_±), V_n, σ_n the dropped ones, and
+explicitly. With V_k, σ_k the kept eigenpairs of a class's S, V_n, σ_n the
+dropped ones, and
 
 ```text
 Ū = ∂Q/∂U = Σ_p (A + Δ_t S) U (T_p L_pᵀ + L_p T_pᵀ) + b M_bᵀ
@@ -217,7 +217,14 @@ pairs give nothing, V_nᵀ S U being 0. The residuals are the **coupled**
 ones, C^{PR} the covariant block before U_Pᵀ. The imaginary shift's second
 pair is in the first sum, and **the last term is s̄'s own right-hand
 sides**: b^s̄ = Σ_{I≠J} W_IJ ⟨Ω^J̃\|H\|Ĩ⟩, a multistate state's.
-`nevpt2::pc_adjoint`'s `span_basis` gives V_n, σ_n.
+The ± blocks share S: S_± is c S for Sijr and Srsi, and Srs's and Sij's
+commutes with the swap.
+
+The solve keeps S's eigenbasis (`Solved::span`) of a class whose cut
+dropped a mode above round-off; no other class pays. The couplings' part
+is σ toward P with V_n for U_P, at T and at L: two products and those
+pairs' f_it factors, against d rows of a σ before U_Pᵀ. V_nᵀ b^s̄ yᵀ comes
+with s̄ (`Seed::dropped`).
 
 A dropped function may be zero as a wavefunction: a class's basis can
 outnumber the active determinants it reaches, as Sr's 64 do at
@@ -549,7 +556,8 @@ last; `roots` with `"none"` or at dynamic weights; `[hessian]` and
 Beside [`caspt2.md`](caspt2.md)'s ("Where it runs and what it holds") and
 the CASSCF gradient's, on gpu0: a state's λ, m, and the solver's vectors
 again in the energy's place; dm3's and dm4f's bars, n_act⁶ each, one
-state's at a time; a dropped class's V_n; B and Λ whole, n_aux n_mo² each;
+state's at a time; on the host, S's
+eigenbasis of a class with a dropped mode; B and Λ whole, n_aux n_mo² each;
 f̄, z and h̄, n_mo²; ȳ and ỹ̄, n_roots n_det. A multistate run holds every
 state's amplitudes, as its H_eff does. Every tenant is sized from the
 counts, a walk's scratch once at its largest.

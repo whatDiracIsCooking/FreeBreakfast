@@ -18,7 +18,7 @@ use crate::caspt2::classes::delta_up;
 use crate::caspt2::classes_adjoint::{
     Transition, TransitionBars, transition_adjoint, transition_adjoint_scratch,
 };
-use crate::caspt2::{CLASSES, Inputs, Solution, Space};
+use crate::caspt2::{CLASSES, Inputs, Solution, Space, Span};
 use crate::integrals::LambdaTarget;
 use crate::nevpt2::qd_adjoint::{trace_scratch, traces_adjoint};
 
@@ -51,6 +51,33 @@ pub struct KetCouplingsBars<'a, V, F> {
     pub rotated: &'a mut V,
     /// On the frame's F^I, `n_mo²`, at the blocks the one-body rows read.
     pub inactive: &'a mut F,
+}
+
+/// The sum's gradient on the ket's amplitudes, what its state's reverse
+/// takes as the functional beside E2.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KetSeed {
+    /// s̄_J = Σ_{I≠J} W_IJ V^(IJ) over [`Solution::amplitudes`]' coordinates,
+    /// zero at Sijrs's and free of the amplitudes: the `outside` of
+    /// [`Solution::multiplier_seed`], which subtracts it.
+    pub amplitudes: Vec<f64>,
+    /// `V_nᵀ b^s̄ yᵀ`, s̄_J before U against y_J, over the dropped modes of
+    /// each class with a [`Solved::span`](super::super::Solved::span) in
+    /// turn, [`Span::residuals`](super::super::Span::residuals) doubles
+    /// each; empty where none has one.
+    pub dropped: Vec<f64>,
+}
+
+impl KetSeed {
+    /// No coupling's, over `solution`'s lengths.
+    fn zeros(solution: &Solution) -> Self {
+        let spans = solution.classes.iter().filter_map(|s| s.span.as_ref());
+        let dropped = spans.map(Span::residuals).sum();
+        Self {
+            amplitudes: solution.amplitudes.iter().map(|_| 0.0).collect(),
+            dropped: std::iter::repeat_n(0.0, dropped).collect(),
+        }
+    }
 }
 
 /// The `(device, pinned)` doubles of scratch [`couplings_adjoint`] takes at
@@ -99,13 +126,11 @@ pub fn couplings_adjoint_scratch(
 
 /// The adjoint of [`couplings`](super::super::couplings) at the ket J̃ of
 /// `of`: the bars of `Σ_{I≠J} W_IJ C_IJ` added onto `bars` and `lambda`,
-/// and s̄_J returned.
+/// and its seed s̄_J returned.
 ///
-/// J̃'s amplitudes y_J and bases are held. s̄_J = Σ_{I≠J} W_IJ V^(IJ) is the
-/// sum's gradient on y_J, over [`Solution::amplitudes`]' coordinates (zero
-/// at Sijrs's) and free of them: the `outside` of
-/// [`Solution::multiplier_seed`], which subtracts it. No bar is taken onto
-/// the bases, whose cut's rotation is the caller's.
+/// J̃'s amplitudes y_J and bases are held. Where a cut dropped a mode that
+/// is not null, the turn of the kept span is in no bar here: the seed's
+/// `dropped` is what the state's own reverse takes it from.
 ///
 /// A call a ket covers every ordered pair; one ket's bars on the slabs and
 /// on F^I are its frame's. `lambda` is as
@@ -146,12 +171,12 @@ pub fn couplings_adjoint<H>(
     mut lambda: impl LambdaTarget,
     host: &mut Option<H>,
     scratch: &mut impl DeviceSliceMut<f64>,
-) -> Result<Vec<f64>>
+) -> Result<KetSeed>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {
     let solution = of.solution;
-    let mut seed: Vec<f64> = solution.amplitudes.iter().map(|_| 0.0).collect();
+    let mut seed = KetSeed::zeros(solution);
     let (roots, a) = (of.weights.len().isqrt(), of.frame.space.counts.act);
     if a == 0 || roots == 1 {
         return Ok(seed);
@@ -202,7 +227,11 @@ where
             dm4f: None,
             ..*of.frame
         };
+        let mut dropped = &mut seed.dropped[..];
         for basis in &solution.classes {
+            let of_span = basis.span.as_ref().map_or(0, Span::residuals);
+            let (own, rest) = std::mem::take(&mut dropped).split_at_mut(of_span);
+            dropped = rest;
             let share = basis.at..basis.at + basis.len;
             transition_adjoint(
                 gpu,
@@ -215,7 +244,8 @@ where
                 TransitionBars {
                     rdms: [&mut dm1_bar, &mut dm2_bar, &mut dm3_bar],
                     inactive: &mut inactive,
-                    amplitudes: &mut seed[share],
+                    amplitudes: &mut seed.amplitudes[share],
+                    dropped: own,
                 },
                 &mut lambda,
                 host,

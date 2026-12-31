@@ -262,6 +262,11 @@ impl Tenants<'_> {
         let omega = zeta.map(|z| xdw::weights(&h_diag, z));
         stage.end([gpu.stream()])?;
 
+        let level = Level {
+            shift,
+            ipea,
+            floor: options.floor,
+        };
         // 2: each rotated state in its own frame, then its column of C.
         #[expect(
             clippy::disallowed_methods,
@@ -285,7 +290,7 @@ impl Tenants<'_> {
             };
             let mut one = || -> Result<state::Results> {
                 let (results, solved, canonical) =
-                    body.state(gpu, reference, &ket, Level { shift, ipea }, options)?;
+                    body.state(gpu, reference, &ket, level, options)?;
                 c[j * n + j] = solved.e2;
                 let stage = scope!(info, "couplings");
                 for i in (0..n).filter(|&i| i != j) {
