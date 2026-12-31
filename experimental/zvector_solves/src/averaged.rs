@@ -5,11 +5,15 @@
 //! Both solvers divide a CI vector by a shifted diag(H), each
 //! determinant's own, which takes a singlet out of the singlets. The mean
 //! over each configuration ([`Configurations::averaged`]) keeps it one.
-//! No crate is changed: the Davidson here is `fb_ci::solver`'s call of
-//! `fb_recipes::davidson`, same block, subspace, bar, floor and penalty,
-//! and the CG `fb_mcscf::relaxed_hessian`'s call of `fb_recipes::pcg`,
-//! same operator, floor and stop. Each is checked against the crate's own
-//! count at today's diagonal.
+//! The Davidson here is `fb_ci::solver`'s penalty path, its call of
+//! `fb_recipes::davidson` with the same block, subspace, bar, floor and
+//! penalty, and the CG `fb_mcscf::relaxed_hessian`'s call of
+//! `fb_recipes::pcg`, same operator, floor and stop.
+//!
+//! The crates' own solves run beside them: `fb_ci::solver`'s, which keeps
+//! its Davidson in the singlets, cold and from the warm start's roots in
+//! the same rounds, and the response's, checked against the CG's count
+//! here at the averaged diagonal, its own.
 //!
 //! - **The Davidson**, two roots at the point's H₀, to 1e-12 of
 //!   `max |H̃_ii|`: cold from the crate's start (unit vectors and
@@ -31,14 +35,17 @@ use std::time::Instant;
 
 use fb_basis::molecule::nuclear_repulsion_energy;
 use fb_ci::rdm;
-use fb_ci::sigma::{Layout as CiLayout, pack};
+use fb_ci::sigma::{Layout as CiLayout, pack, unpack};
+use fb_ci::singlets::{DeviceSinglets, SingletSpans};
 use fb_ci::solver::{Solver as CiSolver, penalize};
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{
     Backing, Budget, Caps, DeviceScratch, Kind, Layout, Lease, Ledger, PinnedScratch, Span,
 };
-use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, Part, PartMut, part, part_mut};
+use fb_core_gpu::device::{
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part, part_mut,
+};
 use fb_core_gpu::flow::{
     Dag, Demands, Executor, Held, Locks, Placement, Plan, Slot, Step, StepStreams, View,
 };
@@ -49,7 +56,7 @@ use fb_mcscf::nac;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Response};
 use fb_mcscf::zvector::BlockSpans;
-use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start};
+use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start, Within};
 use fb_recipes::pcg::{Deflation, Pcg, Solver};
 
 use crate::configurations::{Configurations, Pairing};
@@ -151,10 +158,22 @@ pub struct Averaged {
     pub bar: f64,
     /// The gaps the solutions' bars divide by: `E_1 − E_0`, `E_2 − E_1`.
     pub gaps: [f64; 2],
-    /// The crate's own counts at today's diagonal: the Davidson's cold
-    /// iterations, and the CG's sweeps and sigmas at the coupling's
+    /// `fb_ci::solver`'s solves, cold and warm: their iterations, seconds,
+    /// energies and ⟨S²⟩, no sigmas, residuals or vectors.
+    pub kept: [Solve; 2],
+    /// The crate's Davidson as this module calls it, cold and warm: its
+    /// sigmas, residuals and vectors.
+    pub within: [Solve; 2],
+    /// The put-back of a block of four vectors, synced, the median of 21,
+    /// in seconds.
+    pub put_back: f64,
+    /// The CG at the coupling's right-hand sides with a seeded part of every
+    /// even spin, today's diagonal and the averaged one: ⟨S²⟩ of the
+    /// right-hand sides, and each solve or its refusal.
+    pub outside: (f64, Vec<std::result::Result<Solve, String>>),
+    /// The response's own CG's sweeps and sigmas at the coupling's
     /// direction.
-    pub library: (usize, usize, usize),
+    pub library: (usize, usize),
     /// ⟨S²⟩ of a seeded singlet divided once by each diagonal.
     pub divided: [f64; 2],
     /// ⟨S²⟩ of the coupling's right-hand sides.
@@ -167,6 +186,7 @@ pub struct Averaged {
 struct Spans {
     davidson: Davidson,
     library: CiSolver,
+    singlets: SingletSpans,
     pcg: Pcg,
     /// A block of four packed vectors each: the Davidson's start and its
     /// Ritz vectors.
@@ -237,6 +257,13 @@ fn laid(s: &Shared) -> Result<((usize, usize), Spans, (usize, usize))> {
             R,
             no_vendor,
         )?,
+        singlets: SingletSpans::new(
+            &mut device,
+            &mut pinned,
+            s.alpha
+                .singlets()
+                .expect("a CAS of at most 14 open orbitals"),
+        ),
         pcg: Pcg::new(&mut device, &mut pinned, l, R).deflating(&mut device, &mut pinned, M, R),
         blocks: [(); 2].map(|()| device.span(l * BLOCK)),
         pairs: [(); 7].map(|()| device.span(l * R)),
@@ -342,6 +369,7 @@ fn davidson(
     (sigma, alpha, beta, layout): H0<'_>,
     (h, bar, want): (&[f64], f64, usize),
     from: &From<'_>,
+    kept: Option<&DeviceSinglets<'_>>,
 ) -> Result<Solve> {
     let l = h.len();
     let Tenants {
@@ -358,27 +386,55 @@ fn davidson(
         }
         From::Vectors(block) => {
             up(held, h_io, block, start)?;
+            // As the crate does: a kept solve's start is in the singlets.
+            if let Some(singlets) = kept {
+                singlets.put_back(&*held.gpu(0), &mut part_mut(start, 0, block.len()))?;
+            }
             Start::Vectors(part(&*start, 0, block.len()))
         }
     };
     let mut sigmas = 0;
+    let mut op = |held: &mut Held<'_>, input: &Part<'_, f64>, output: &mut PartMut<'_, f64>| {
+        sigmas += input.len() / l;
+        let gpu = held.gpu(0);
+        sigma.apply(gpu, alpha, beta, layout, input, output, sigma_scratch)?;
+        penalize(gpu, sigma, (alpha, beta), layout, input, output)
+    };
     let (mut values, mut residuals) = (vec![0.0; want], vec![0.0; want]);
     let clock = Instant::now();
-    let sweeps = eigensolver.solve(
-        held,
-        "averaged's Davidson",
-        Preconditioner::Shifted(h, FLOOR),
-        start,
-        (bar, MAX_ITERATIONS, f64::NEG_INFINITY),
-        (&mut values, &mut residuals),
-        &mut part_mut(ritz, 0, l * BLOCK),
-        |held: &mut Held<'_>, input: &Part<'_, f64>, output: &mut PartMut<'_, f64>| {
-            sigmas += input.len() / l;
-            let gpu = held.gpu(0);
-            sigma.apply(gpu, alpha, beta, layout, input, output, sigma_scratch)?;
-            penalize(gpu, sigma, (alpha, beta), layout, input, output)
-        },
-    )?;
+    let sweeps = if let Some(singlets) = kept {
+        let keep = |gpu: &GpuResources, x: &mut PartMut<'_, f64>| singlets.put_back(gpu, x);
+        let Start::Vectors(start) = start else {
+            return Err(Error::config("averaged: a kept solve starts from vectors"));
+        };
+        eigensolver.solve_within(
+            held,
+            &Within {
+                step: "averaged's Davidson",
+                diagonal: h,
+                floor: FLOOR,
+                keep: &keep,
+                start,
+                tolerance: bar,
+                max_iterations: MAX_ITERATIONS,
+            },
+            &mut values,
+            &mut residuals,
+            &mut part_mut(ritz, 0, l * BLOCK),
+            &mut op,
+        )?
+    } else {
+        eigensolver.solve(
+            held,
+            "averaged's Davidson",
+            Preconditioner::Shifted(h, FLOOR),
+            start,
+            (bar, MAX_ITERATIONS, f64::NEG_INFINITY),
+            (&mut values, &mut residuals),
+            &mut part_mut(ritz, 0, l * BLOCK),
+            &mut op,
+        )?
+    };
     let seconds = vec![clock.elapsed().as_secs_f64()];
     println!("  Davidson: {sweeps} iterations, {sigmas} sigmas, {seconds:?} s, {residuals:?}");
     Ok(Solve {
@@ -519,6 +575,11 @@ fn cg(
     })
 }
 
+/// The largest ⟨S²⟩ of `x`'s vectors.
+fn most_spin(of: &Configurations, x: &[f64], l: usize) -> f64 {
+    x.chunks(l).map(|x| of.spin_square(x)).fold(0.0, f64::max)
+}
+
 /// The harness's point step, then this module's solves on its H₀.
 #[derive(Clone, Copy)]
 struct AveragedS;
@@ -611,6 +672,8 @@ impl Step<Run> for AveragedS {
         let (_, spans, _) = laid(s)?;
         let dev = |span| lease.device(0, span);
         let mut library = spans.library.carve(lease);
+        let mut kept = spans.singlets.carve(lease, 0);
+        kept.upload(&*held.gpu(0))?;
         let [mut rows_c, mut answer] = spans.full.map(dev);
         let [mut x_o, mut y_o] = spans.orbital.map(dev);
         let mut u = Tenants {
@@ -668,7 +731,7 @@ impl Step<Run> for AveragedS {
                 let h0: H0<'_> = (&t.sigma, &t.sets.0, &t.sets.1, CiLayout::Symmetric);
                 let (units, scale, column) = dense(&own);
                 let from = From::Dense(&units, scale, &column);
-                warm = davidson(&mut u, held, h0, (&own, LOOSE, R), &from)?.x;
+                warm = davidson(&mut u, held, h0, (&own, LOOSE, R), &from, None)?.x;
             }
             let mean = of.averaged(&own);
             penalized = [own, mean];
@@ -687,30 +750,56 @@ impl Step<Run> for AveragedS {
         }
         println!("{}: H0 and the diagonals", p.name);
 
-        // The Davidson: the crate's count, a third root for the gaps, then
-        // the starts by the diagonals, alternated.
-        let found = library.solve(
-            held,
-            &t.sigma,
-            (&t.sets.0, &t.sets.1),
-            (DAVIDSON_TOLERANCE, MAX_ITERATIONS),
-            None,
-            &mut part_mut(&mut answer, 0, rows),
-        )?;
-        result.library.0 = found.iterations;
+        // The Davidson: a third root for the gaps, then the starts by the
+        // diagonals and the crate's solves, alternated.
         let (units, scale, column) = dense(&penalized[0]);
         let crates = From::Dense(&units, scale, &column);
-        let third = davidson(&mut u, held, h0, (&penalized[0], LOOSE, 3), &crates)?;
+        let third = davidson(&mut u, held, h0, (&penalized[0], LOOSE, 3), &crates, None)?;
         result.gaps = [
             third.values[1] - third.values[0],
             third.values[2] - third.values[1],
         ];
         let start = singlets(&of, &penalized[1]);
         let starts = [crates, From::Vectors(&start), From::Vectors(&warm)];
+        up(held, &mut u.h_io, &warm, &mut u.pairs[0])?;
+        let ns = s.alpha.count();
+        unpack(
+            held.gpu(0),
+            ns,
+            R,
+            &part(&u.pairs[0], 0, l * R),
+            &mut rows_c,
+        )?;
         for _ in 0..ROUNDS {
+            let warm = part(&rows_c, 0, rows);
+            for (solve, start) in result.kept.iter_mut().zip([None, Some(warm)]) {
+                let clock = Instant::now();
+                let found = library.solve(
+                    held,
+                    &t.sigma,
+                    (&t.sets.0, &t.sets.1),
+                    (DAVIDSON_TOLERANCE, MAX_ITERATIONS),
+                    start,
+                    &mut part_mut(&mut answer, 0, rows),
+                )?;
+                held.gpu(0).stream().sync()?;
+                solve.round(Solve {
+                    sweeps: found.iterations,
+                    seconds: vec![clock.elapsed().as_secs_f64()],
+                    values: found.energies,
+                    spin: found.spin_squares.iter().map(|s2| s2.abs()).collect(),
+                    ..Solve::default()
+                });
+            }
+            // Not the crate's cold start to the vector: its column is held
+            // at the next configuration's distance, not zeroed at the three.
+            for (solve, from) in result.within.iter_mut().zip(&starts[1..]) {
+                let h = (&penalized[1][..], result.bar, R);
+                solve.round(davidson(&mut u, held, h0, h, from, Some(&kept))?);
+            }
             for (solves, from) in result.davidson.iter_mut().zip(&starts) {
                 for (solve, h) in solves.iter_mut().zip(&penalized) {
-                    solve.round(davidson(&mut u, held, h0, (h, result.bar, R), from)?);
+                    solve.round(davidson(&mut u, held, h0, (h, result.bar, R), from, None)?);
                 }
             }
         }
@@ -734,6 +823,15 @@ impl Step<Run> for AveragedS {
         }
         times.sort_by(f64::total_cmp);
         result.sigma = times[times.len() / 2];
+        times.clear();
+        for _ in 0..21 {
+            let clock = Instant::now();
+            kept.put_back(&*held.gpu(0), &mut part_mut(&mut u.blocks[0], 0, l * BLOCK))?;
+            held.gpu(0).stream().sync()?;
+            times.push(clock.elapsed().as_secs_f64());
+        }
+        times.sort_by(f64::total_cmp);
+        result.put_back = times[times.len() / 2];
 
         // g_1 at root 1's RDMs, g^(01) at the pair's symmetrized transition
         // RDMs, then the Fock at the weighted RDMs, H's.
@@ -920,8 +1018,8 @@ impl Step<Run> for AveragedS {
             CG_TOLERANCE * (R as f64).sqrt(),
         )?;
         let now = relaxed.counts();
-        result.library.1 = now.sweeps - before.sweeps;
-        result.library.2 = now.solve_sigmas - before.solve_sigmas;
+        result.library.0 = now.sweeps - before.sweeps;
+        result.library.1 = now.solve_sigmas - before.solve_sigmas;
         let solves = [(0, Space::Harvest), (1, Space::Plain), (1, Space::Deflated)];
         for _ in 0..ROUNDS {
             for averaged in [false, true] {
@@ -937,8 +1035,26 @@ impl Step<Run> for AveragedS {
                 }
             }
         }
+        // A right-hand side outside the singlets, off the roots.
+        let mut b = down(held, &mut u.h_io, &u.pairs[4], l * R)?;
+        let mut seeded = vec![0.0; l * R];
+        random(7755, &mut seeded);
+        let size = norm(&seeded[..l]);
+        (b.iter_mut().zip(&seeded)).for_each(|(b, v)| *b += 0.1 * v / size);
+        up(held, &mut u.h_io, &b, &mut u.pairs[4])?;
+        let [c, _, _, _, b1, ..] = &mut u.pairs;
+        let b1 = &mut part_mut(b1, 0, l * R);
+        off_roots(held.gpu(0), (&*c, &mut u.projection), (l, R, R), b1)?;
+        let b = down(held, &mut u.h_io, &u.pairs[4], l * R)?;
+        result.outside.0 = most_spin(&of, &b, l);
+        for averaged in [false, true] {
+            let which = (1, averaged, Space::Plain);
+            let solve = cg(&mut u, held, h0, (l, &p.energies), which);
+            result.outside.1.push(solve.map_err(|e| e.to_string()));
+        }
         println!("{}: the CGs", p.name);
-        for solve in result.davidson.iter_mut().chain(&mut result.cg).flatten() {
+        let solves = result.davidson.iter_mut().chain(&mut result.cg).flatten();
+        for solve in solves.chain(&mut result.within) {
             solve.spin = solve.x.chunks(l).map(|x| of.spin_square(x)).collect();
         }
         *RESULTS.lock().unwrap() = Some(result);

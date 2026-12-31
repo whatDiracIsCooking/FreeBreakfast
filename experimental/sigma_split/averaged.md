@@ -4,8 +4,19 @@
 the CI Davidson and the response's CG divide by each determinant's own
 diagonal, which takes a singlet out of the singlets. The mean of that
 diagonal over each spatial configuration keeps it one. This page counts what
-the mean costs in sweeps and sigmas (#7429, its first piece). Nothing of it
-is in a workspace crate.
+the mean costs in sweeps and sigmas (#7429, its first piece).
+
+**Piece 2's first item is in the crates**: `fb_ci::singlets` and the
+Davidson kept in the singlets, today's product under it, take 72
+iterations cold at both molecules, 47 and 63 warm, in 0.52 to 0.61 of the
+seconds ([`casscf.md`](../../docs/measured/casscf.md), "The CI kept in the
+singlets"). So the fall the model below shows is real on a card. The CG
+takes the averaged diagonal alone. A prototype that put back only its
+operator's output gained no sweep, and met p·Ap < 0 in the deflated solve
+at CAS(10,10) and in one at CAS(12,12). Why was not traced; it left r, b and
+the deflation vectors as they were, which the CG over the compressed
+product has to settle first. "Today's" below is the
+penalty's path before that.
 
 ## The verdict
 
@@ -65,8 +76,8 @@ today's diagonal → the averaged one.
 | CG, the coupling's direction | 57 → 56 | 103 → 102 | 0.1248 → 0.1237 | 1.8e-10 |
 | CG, the coupling's, deflated | 48 → 47 | 90 → 88 | 0.1050 → 0.1026 | 1.8e-10 |
 
-- **The solves are the crates'.** At today's diagonal the crate's own
-  Davidson and CG take the harness's counts exactly: 129 iterations, and 53
+- **The solves were the crates'** before piece 2: at today's diagonal the
+  crate's own Davidson and CG took the harness's counts exactly: 129 iterations, and 53
   sweeps and 89 sigmas; 140, and 57 and 103. Both solve two roots, to
   1e-12 of `max |H̃_ii|` and to 1e-10, their tightest stops.
 - **‖Δx‖** is the two solutions' distance, the larger root's. Two solutions

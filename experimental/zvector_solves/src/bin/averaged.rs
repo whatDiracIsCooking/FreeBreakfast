@@ -114,25 +114,82 @@ fn checks(name: &str, a: &Averaged) -> bool {
         a.divided[1],
         1e-24,
     );
-    let own = (a.davidson[0][0].sweeps, a.cg[1][0].sweeps);
-    // Within 5 %: a block's kept directions can turn on rounding.
-    let close = |a: usize, b: usize| 20 * a.abs_diff(b) <= b;
-    let near = close(own.0, a.library.0) && close(own.1, a.library.1);
+    // Two energies at their residuals' bar are within `bar² / gap`, under
+    // 1e-14 here: what is left is the products' roundoff over a few
+    // hundred thousand elements of |E|, up to 1e3 hartree.
+    let off = |kept: &Solve, own: &Solve| {
+        (kept.values.iter().zip(&own.values)).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
+    };
+    let [cold, warm] = &a.kept;
+    ok &= holds(
+        &format!("{name}: the crate's energies against the penalty path's"),
+        off(cold, &a.davidson[0][0]).max(off(warm, &a.davidson[2][0])),
+        1e-9,
+    );
+    ok &= holds(
+        &format!("{name}: the crate's roots, <S^2>"),
+        most(&cold.spin).max(most(&warm.spin)),
+        1e-12,
+    );
+    for (what, own, within, kept) in [
+        ("cold", &a.davidson[0][0], &a.within[0], cold),
+        ("warm", &a.davidson[2][0], &a.within[1], warm),
+    ] {
+        println!(
+            "{name}: kept, {what}: {} iterations here, {} in the crate; sigmas {} -> {}",
+            within.sweeps, kept.sweeps, own.sigmas, within.sigmas
+        );
+        ok &= holds(
+            &format!("{name}: kept, {what}: sigmas over today's"),
+            within.sigmas as f64 / own.sigmas as f64,
+            1.05,
+        );
+        ok &= holds(
+            &format!("{name}: kept, {what}: residuals"),
+            most(&within.residuals),
+            a.bar,
+        );
+        ok &= holds(
+            &format!("{name}: kept, {what}: vectors apart"),
+            distance(own, within, 0, a.length).max(distance(own, within, 1, a.length)),
+            2.0 * a.bar / below.min(above),
+        );
+    }
     println!(
-        "acceptance: {name}: the crates' own counts: the Davidson {} iterations against {} here, \
-         the CG {} sweeps and {} sigmas against {} and {}: {}",
+        "{name}: a put-back of four vectors {:.4} ms, a sigma of four {:.4} ms",
+        1e3 * a.put_back,
+        4e3 * a.sigma
+    );
+    println!("{name}: a right-hand side of <S^2> {:.2e}:", a.outside.0);
+    for (what, solve) in ["today's", "averaged"].iter().zip(&a.outside.1) {
+        match solve {
+            Ok(s) => println!("  {what}: {} sweeps, residuals {:?}", s.sweeps, s.residuals),
+            Err(e) => println!("  {what}: refused: {e}"),
+        }
+    }
+    if let [Ok(own), Ok(mean)] = &a.outside.1[..] {
+        let l = a.length;
+        println!(
+            "  apart {:.2e}",
+            distance(own, mean, 0, l).max(distance(own, mean, 1, l))
+        );
+    }
+    let mean = &a.cg[1][1];
+    // Within 5 %: a block's kept directions can turn on rounding.
+    let near = 20 * mean.sweeps.abs_diff(a.library.0) <= a.library.0;
+    println!(
+        "acceptance: {name}: the crate's CG's {} sweeps and {} sigmas against {} and {} at the \
+         averaged diagonal: {}",
         a.library.0,
-        own.0,
         a.library.1,
-        a.library.2,
-        own.1,
-        a.cg[1][0].sigmas,
+        mean.sweeps,
+        mean.sigmas,
         if near { "ok" } else { "FAIL" }
     );
-    let moved = (a.davidson.iter().chain(&a.cg).flatten())
+    let moved = (a.davidson.iter().chain(&a.cg).flatten().chain(&a.kept))
         .filter(|s| s.moved)
         .count();
-    println!("{name}: {moved} of 12 solves took another count in a later round");
+    println!("{name}: {moved} of 14 solves took another count in a later round");
     ok & near
 }
 
@@ -191,6 +248,18 @@ fn main() {
             most(&a.rhs_spin)
         );
         table("The Davidson", &STARTS, &a.davidson, a.sigma, a.length);
+        println!("| The Davidson | Iterations, today → the crate's | Seconds |\n|---|---|---|");
+        for (name, own, kept) in [("cold", 0, 0), ("warm", 2, 1)] {
+            let (own, kept) = (&a.davidson[own][0], &a.kept[kept]);
+            println!(
+                "| {name} | {} → {} | {:.4} → {:.4} |",
+                own.sweeps,
+                kept.sweeps,
+                own.median(),
+                kept.median()
+            );
+        }
+        println!();
         table("The CG", &SOLVES, &a.cg, a.sigma, a.length);
         ok &= checks(&spec.name, &a);
     }
