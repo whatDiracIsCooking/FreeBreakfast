@@ -190,6 +190,10 @@ pub(super) struct Report {
     /// otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) mu: Option<Vec<f64>>,
+    /// [`Nevpt2CubicResponseOutput::weights_residual`]; none where it is 0
+    /// by its definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) weights_residual: Option<f64>,
 }
 
 impl Nevpt2CubicResponseOutput {
@@ -267,5 +271,14 @@ impl Nevpt2CubicResponseOutput {
     #[must_use]
     pub fn z_norm(&self) -> f64 {
         self.report.z_norm
+    }
+
+    /// At a QD state at dynamic weights `‖Σ_r (w_r(E) − w_r) g_r‖`, what
+    /// the weights the CASSCF held, `w_r`, leave of the orbital gradient at
+    /// its energies' own, `w_r(E)` (`docs/nevpt2_cubic.md`, "The
+    /// residuals"); 0 at fixed weights.
+    #[must_use]
+    pub fn weights_residual(&self) -> f64 {
+        self.report.weights_residual.unwrap_or(0.0)
     }
 }

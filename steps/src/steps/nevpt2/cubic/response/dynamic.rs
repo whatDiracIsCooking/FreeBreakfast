@@ -11,8 +11,9 @@ use fb_mrpt::nevpt2::cubic::qd_response::Dynamic;
 
 use super::Nevpt2CubicResponseStep;
 use crate::bus::{MainBus, Shared};
-use crate::steps::casscf::CasscfStep;
+use crate::steps::casscf::cubic::sum::weights_residual;
 use crate::steps::casscf::hessian::corrections_off;
+use crate::steps::casscf::{CasscfOutput, CasscfStep};
 use crate::{CasscfCubicRootsOutput, Nevpt2ResponseOutput};
 
 /// The run's per-root scalars.
@@ -55,6 +56,13 @@ impl<'a> Scalars<'a> {
             b,
             gradients: lagrangian.roots()[3],
         }))
+    }
+
+    /// [`weights_residual`] of the weights `casscf` held against its
+    /// energies' own.
+    pub(super) fn weights_residual(&self, casscf: &CasscfOutput) -> f64 {
+        let own = self.weights.weights(casscf.energies());
+        weights_residual(&own, casscf.weights(), self.gradients)
     }
 
     /// The method crate's, over these.

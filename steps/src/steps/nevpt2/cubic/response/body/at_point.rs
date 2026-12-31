@@ -138,6 +138,7 @@ fn one_root(
         max_theta: None,
         max_zeta: None,
         mu: None,
+        weights_residual: None,
     })
 }
 
@@ -227,5 +228,6 @@ fn qd_state(
         max_theta: of(true).then_some(got.max_theta),
         max_zeta: of(false).then_some(got.max_zeta),
         mu: dynamic.is_some().then_some(got.mu),
+        weights_residual: r.dynamic.map(|d| d.weights_residual(r.casscf)),
     })
 }
