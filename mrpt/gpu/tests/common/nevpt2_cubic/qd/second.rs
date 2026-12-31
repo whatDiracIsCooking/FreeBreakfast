@@ -114,6 +114,12 @@ fn held(p: &mut Point) -> BTreeMap<String, Vec<f64>> {
     }
     // R₀, the whole path, the parameters held, κ_oo out: in the doc's order.
     at.swap(1, 2);
+    named(p, &at)
+}
+
+/// `at`'s rows as a guard holds them (the module's "The guard"), each
+/// name's at every one of `at` in turn.
+pub(crate) fn named(p: &Point, at: &[Constraint]) -> BTreeMap<String, Vec<f64>> {
     let roots = p.roots.len();
     let projected = |v: &[f64]| {
         PROJECTIONS.map(|seed| {
@@ -255,19 +261,27 @@ pub(crate) fn write() {
 /// # Panics
 /// If either does not hold.
 pub(crate) fn the_guard_fails_on_a_changed_share() {
-    let manifest = Manifest::read(SET);
+    fails_on_a_changed_share(&Manifest::read(SET), &BARS);
+}
+
+/// Whether `manifest`'s inputs are unchanged and its guard, within `bars`,
+/// fails on a ten-thousandth's change of any one of its names.
+///
+/// # Panics
+/// If either does not hold.
+pub(crate) fn fails_on_a_changed_share(manifest: &Manifest, bars: &[(&str, f64)]) {
     manifest.stale().unwrap();
     let recorded: BTreeMap<String, Vec<f64>> =
         serde_json::from_value(manifest.doc["guard"].clone()).unwrap();
-    assert_eq!(manifest.moved(&recorded, &BARS), Ok(0.0));
+    assert_eq!(manifest.moved(&recorded, bars), Ok(0.0));
     for name in recorded.keys() {
         let mut changed = recorded.clone();
         for v in changed.get_mut(name).unwrap() {
             *v *= 1.0 + 1e-4;
         }
-        let e = manifest.moved(&changed, &BARS).expect_err(name);
+        let e = manifest.moved(&changed, bars).expect_err(name);
         assert!(
-            e.contains(name) && e.contains(&command(SET)),
+            e.contains(name) && e.contains(&command(&manifest.set)),
             "the message names {name} and the command: {e}"
         );
     }

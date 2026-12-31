@@ -1,9 +1,50 @@
 {
   "guard": {
-    "sc": [
-      0.18160477000451072,
-      -0.00001608856370599268
+    "ci": [
+      8.336936404109648e-16,
+      -1.9419632072839672e-15,
+      -0.000049190948393666865,
+      -0.000059335056718208865,
+      -2.356205342059979e-7,
+      4.6386208401815066e-7
+    ],
+    "energy": [
+      -74.53857025683523,
+      -74.5389016233153,
+      -74.53890334262881
+    ],
+    "f": [
+      1.9683383076343903,
+      -4.951673886146307,
+      1.9682619430406125,
+      -4.951935925183292,
+      1.968354819064288,
+      -4.951729924705268
+    ],
+    "orbital": [
+      -1.8885453230304335e-14,
+      -6.421661959684314e-15,
+      0.003940976216621155,
+      0.001604588313646363,
+      1.738170639458545e-6,
+      3.677374286557373e-7
+    ],
+    "pairs": [
+      -8.525491038933517e-15,
+      5.430670245126017e-16,
+      1.0207170970495272e-14,
+      -8.740375436780586e-15,
+      3.5149140879894336e-16,
+      0.00003909817025548824,
+      -9.207105352853546e-15,
+      4.3088301910623643e-16,
+      -2.7867548824597524e-7
     ]
+  },
+  "guard_provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mrpt --test device -- --include-ignored --exact nevpt2_cubic_qd_doublet_multiplier_device::writes_the_guard --test-threads=1",
+    "revision": "edb3ddb79572-dirty"
   },
   "inputs": {
     "tests/data/nevpt2_cubic_point/qd_doublet_multiplier_sc.npy": "dc3c20c0b79f226845f006d8b7a9387355accc586c1251b60026de4d82a15a99",
@@ -34,7 +75,7 @@
         "d_2h",
         "d_4h"
       ],
-      "guard": "SC's own multipliers along the pair (0, 1): g_cas's share, f's",
+      "guard": "g by blocks at R0, then at R0 + 4h (a + b) with the parameters held and along the path; ci, f and orbital projected on qd_equal_multiplier_term's seeds",
       "rows": "the straight set's triples",
       "rungs": [
         1.0,

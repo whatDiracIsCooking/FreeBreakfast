@@ -23,7 +23,7 @@
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use common::fd;
 use common::nevpt2_cubic::multiplier::{Along, RUNGS, Second, Term, pairs};
@@ -31,6 +31,7 @@ use common::nevpt2_cubic::qd::b::in_plane;
 use common::nevpt2_cubic::qd::multiplier::{self as qd_multiplier, as_multipliers};
 use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::qd::responses;
+use common::nevpt2_cubic::qd::second::fails_on_a_changed_share;
 use common::nevpt2_cubic::straight::{SEEDS, TRIPLES};
 use common::nevpt2_cubic::{self, Manifest, read_in};
 use common::nevpt2_water::{Contraction, Multipliers};
@@ -38,14 +39,27 @@ use fb_core::testing::fd::extrapolated;
 use serde_json::json;
 
 use crate::common;
-use crate::nevpt2_cubic_multiplier_device::{COLUMNS, STATIONARY, guarded, row, settled};
+use crate::nevpt2_cubic_multiplier_device::{COLUMNS, STATIONARY, row, settled};
 
 /// The set.
 const SET: &str = "qd_doublet_multiplier";
 /// The one contraction.
 const TAG: &str = "sc";
-/// The guard's bar: `qd_equal_multiplier`'s SC one.
-const BARS: [(&str, f64); 1] = [("sc", 1e-6)];
+/// The guard's bars by name, `qd::multiplier::BARS`' analysis at this point's
+/// ‖A⁻¹‖ = 210 (`qd_doublet_responses.json`'s `inverse_norm`): the solves'
+/// and the columns' 3e-11 leave the state off by 6.3e-9.
+///
+/// - `orbital`, `ci` and `pairs`: 3e-11 itself, and the 6.3e-9 through A's
+///   change over the corner, within [`REACH`], under 0.05 Eh: 3.2e-10.
+/// - `f`: 6.3e-9 times 2 ‖f^SA‖ = 42 Eh.
+/// - `energy`: `qd_doublet_point`'s guard's.
+const BARS: [(&str, f64); 5] = [
+    ("ci", 4e-10),
+    ("energy", 1e-9),
+    ("f", 3e-7),
+    ("orbital", 4e-10),
+    ("pairs", 4e-10),
+];
 /// The reach past which the SA-3 nears another minimum, bohr.
 const REACH: f64 = 6.25e-3;
 /// The steps are 2⁻ⁿ from n = 9 down (the module's doc).
@@ -151,11 +165,12 @@ fn triples(seconds: &HashMap<(usize, usize), Second>, along: &[Along]) -> Vec<Te
 }
 
 /// The committed arrays: their shapes and every row's term past ten times
-/// the difference's own bar; the guard against a changed input.
+/// the difference's own bar; the guard against a changed block of g
+/// (`qd::second::fails_on_a_changed_share`) and a changed input.
 #[test]
 fn the_committed_qd_doublet_terms_hold_and_the_guard_fails_on_a_changed_input() {
     let manifest = Manifest::read(SET);
-    manifest.stale().unwrap();
+    fails_on_a_changed_share(&manifest, &BARS);
     let (shape, v) = read_in(SET, &format!("{SET}_{TAG}.npy"));
     assert_eq!(shape, [TRIPLES.len(), COLUMNS.len()], "{TAG}'s shape");
     let resolved = (v.chunks(COLUMNS.len()))
@@ -186,8 +201,8 @@ fn the_committed_qd_doublet_terms_hold_and_the_guard_fails_on_a_changed_input() 
     }
 }
 
-/// The guard: the point rebuilt and each contraction's own term along (0,
-/// 1) against the recorded one.
+/// The guard: the point rebuilt and g's blocks at R₀ and at the corner
+/// (`qd::multiplier::guard`) against the recorded ones.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_qd_doublet_terms_hold_their_guard() {
@@ -196,22 +211,35 @@ fn the_qd_doublet_terms_hold_their_guard() {
         return;
     }
     let manifest = Manifest::read(SET);
-    let p = point();
+    let mut p = point();
     let dirs = directions(&p);
     let h = manifest.doc["record"][TAG]["h"]
         .as_f64()
         .expect("the recorded step");
     let start = std::time::Instant::now();
-    let second = qd_multiplier::second(&p, (&dirs[0], &dirs[1]), h);
+    let guard = qd_multiplier::guard(&mut p, [&dirs[0], &dirs[1]], h);
     println!(
-        "the guard's pair (0, 1): {:.1} s",
+        "g at the guard's points: {:.1} s",
         start.elapsed().as_secs_f64()
     );
-    let own = qd_multiplier::own(&p, sc(&p));
-    let t = second.term(&as_multipliers(&own), None);
-    let guard = BTreeMap::from([(TAG.to_owned(), guarded(&t))]);
     let moved = manifest.hold(&guard, &BARS);
     println!("the guard moved {moved:.2e}");
+}
+
+/// The guard alone, over the committed arrays
+/// (`qd::multiplier::write_guard`).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_guard() {
+    if !fd::writing() {
+        eprintln!("skipped: writes its references only under {}=1", fd::WRITE);
+        return;
+    }
+    let mut p = point();
+    let dirs = directions(&p);
+    let h = step(&dirs).0;
+    let guard = qd_multiplier::guard(&mut p, [&dirs[0], &dirs[1]], h);
+    qd_multiplier::write_guard(SET, &guard);
 }
 
 /// The path's first difference `g` contracted with each of `multipliers`,
@@ -280,7 +308,7 @@ fn writes_the_difference_references() {
         return;
     }
     let start = std::time::Instant::now();
-    let p = point();
+    let mut p = point();
     let dirs = directions(&p);
     let (h, reach) = step(&dirs);
     println!("h {h:e}, the farthest corner {reach:.3e} bohr");
@@ -309,7 +337,6 @@ fn writes_the_difference_references() {
     .iter())
     .map(|f| nevpt2_cubic::path(f))
     .collect();
-    let mut guard = BTreeMap::new();
     let mut record = serde_json::Map::new();
     for qd in [sc(&p)] {
         let t = TAG;
@@ -358,10 +385,6 @@ fn writes_the_difference_references() {
                 stationary(g, (&as_multipliers(&own), &l.value()), (scale, h), (t, a))
             })
             .collect();
-        guard.insert(
-            t.to_owned(),
-            guarded(&seconds[&(0, 1)].term(&as_multipliers(&own), None)),
-        );
         record.insert(
             t.to_owned(),
             json!({"h": h, "reach": {"bar": REACH, "largest": reach}, "visibility": seen, "path_over_bar": path}),
@@ -375,9 +398,10 @@ fn writes_the_difference_references() {
             "seeds": SEEDS,
             "triples": TRIPLES,
             "rungs": RUNGS,
-            "guard": "SC's own multipliers along the pair (0, 1): g_cas's share, f's",
+            "guard": qd_multiplier::GUARD,
         }),
     );
+    let guard = qd_multiplier::guard(&mut p, [&dirs[0], &dirs[1]], h);
     Manifest::write(SET, &files, &guard, serde_json::Value::Object(record));
     println!("the generator: {:.1} s", start.elapsed().as_secs_f64());
 }
