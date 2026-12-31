@@ -34,6 +34,16 @@
 //!   response_tolerance`'s default, the τ that bound holds the Hessian to
 //!   its bar by. With the roots at 1e-7 it was 7.1e-9 before the solve
 //!   refined, 71 bars.
+//! - `the_ceiling_refuses_what_the_refinements_do_not_reduce`: the
+//!   ceiling's own refusal (`docs/casscf_hessian.md`, "The bound on the
+//!   response tolerance"), on roots' Z-vectors scaled by s, whose residual
+//!   is (s − 1) of G at the same H̃, so nothing but the unreduced equations
+//!   sees them. In the eigenvalue q of M W′ᵀ a pass leaves q (s − 1) /
+//!   (1 + s q) of its right-hand side: under 1e-2 at [`NEAR`], about 1 at
+//!   [`FAR`]. At the default tolerance the first pass at [`NEAR`] is
+//!   refused, past both ceilings; at [`LOOSE`] it is refined under the
+//!   tolerance; at [`FAR`] it is refused at [`LOOSE`] too, its refinements
+//!   spent.
 
 #![expect(
     clippy::disallowed_macros,
@@ -46,7 +56,7 @@ use std::sync::OnceLock;
 use common::nevpt2_water::{
     self as water, Cas, EriS, QdMoved, Run, SA_PC_FLOOR, Sa, Shared, TOLERANCE,
 };
-use fb_core::error_handling::{Result, Status};
+use fb_core::error_handling::{ErrorKind, Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -62,6 +72,13 @@ const ROOTS: usize = 3;
 /// The roots' Z-vectors' tolerance, a thousand times the solve's
 /// [`TOLERANCE`]: their residual stands far above the bar.
 const ROOTS_TOLERANCE: f64 = 1e-7;
+/// A tolerance past the fixed ceiling, 1e-6, and the scales of the roots'
+/// Z-vectors the ceiling is read at.
+const LOOSE: f64 = 1e-5;
+const NEAR: f64 = 1.01;
+const FAR: f64 = 1e3;
+/// The ceiling's solves, each a scale and a tolerance.
+const SCALED: [(f64, f64); 3] = [(NEAR, TOLERANCE), (NEAR, LOOSE), (FAR, LOOSE)];
 /// The right-hand sides: the orbital gradients of these roots.
 const COLUMNS: [usize; 2] = [0, 1];
 
@@ -73,6 +90,9 @@ struct Got {
     products: Vec<usize>,
     tolerance: f64,
     cp: (Vec<f64>, Vec<usize>),
+    /// The solves on scaled roots' Z-vectors: each one's residuals, or its
+    /// refusal's text.
+    scaled: Vec<std::result::Result<Vec<f64>, String>>,
 }
 
 /// The probe's own buffers on gpu0.
@@ -269,11 +289,66 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                     residuals: &mut cp_residuals,
                 },
             )?;
+            // The roots' Z-vectors scaled, the ceiling's cases.
+            let mut scaled = Vec::new();
+            let mut at = 1.0;
+            for (scale, tolerance) in SCALED {
+                let by = scale / at;
+                at = scale;
+                for (buf, len) in [(&mut bufs.z_o, count * nr), (&mut bufs.z_c, nr * nr * dim)] {
+                    let mut end = bufs.host.take().expect("the staging is home");
+                    end = (held.gpu(0).stream())
+                        .download(end, &part(buf, 0, len))?
+                        .sync()?;
+                    for v in &mut end[..len] {
+                        *v *= by;
+                    }
+                    end = (held.gpu(0).stream())
+                        .upload(&mut part_mut(buf, 0, len), end)?
+                        .sync()?;
+                    bufs.host = Some(end);
+                }
+                for v in &mut root_theta {
+                    *v *= by;
+                }
+                let dynamic = Dynamic {
+                    weights: (DynamicWeights::new(BETA)?, &energies),
+                    gradients: part(&bufs.gradients, 0, count * nr),
+                    z: (
+                        part(&bufs.z_o, 0, count * nr),
+                        part(&bufs.z_c, 0, nr * nr * dim),
+                        &root_theta,
+                    ),
+                };
+                let mut residuals = vec![0.0; k];
+                let solved = block.solve_transposed(
+                    held,
+                    &mut *p.relaxed,
+                    (&b_o, &b_c, &b_theta),
+                    &p.diagonal,
+                    tolerance,
+                    &dynamic,
+                    None,
+                    &mut Lambda {
+                        orbital: &mut l_o,
+                        ci: &mut l_c,
+                        theta: &mut l_theta,
+                        products: &mut vec![0; k],
+                        residuals: &mut residuals,
+                    },
+                );
+                scaled.push(match solved {
+                    Ok(_) => Ok(residuals),
+                    Err(e) if e.kind == ErrorKind::Divergence => Err(e.message),
+                    Err(e) => return Err(e),
+                });
+            }
             *got = Got {
                 residuals,
                 products,
                 tolerance,
                 cp: (cp_residuals, cp_products),
+                scaled,
             };
             Ok(())
         })
@@ -346,4 +421,42 @@ fn the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors() {
              tolerance {TOLERANCE:e}"
         );
     }
+}
+
+/// The unreduced residual a refusal's text names, and that the text is the
+/// ceiling's, `above`.
+fn refused(solved: &std::result::Result<Vec<f64>, String>, above: &str) -> f64 {
+    let message = solved.as_ref().expect_err("the ceiling refuses it");
+    println!("refused: {message}");
+    assert!(
+        message.contains(&format!("is above {above},")) && message.contains("a saddle"),
+        "another refusal's text: {message}"
+    );
+    let (_, rest) = message
+        .split_once("its unreduced residual ")
+        .expect("the residual is named");
+    rest.split(' ')
+        .next()
+        .and_then(|r| r.parse().ok())
+        .expect("a number")
+}
+
+/// A pass left above the ceiling by the roots' Z-vectors is refused at the
+/// default tolerance, refined at a tolerance past 1e-6, and refused there
+/// too when the refinements do not reduce it.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_ceiling_refuses_what_the_refinements_do_not_reduce() {
+    let [near, loose, far] = &got().scaled[..] else {
+        panic!("three solves");
+    };
+    let first = refused(near, "1e-6");
+    assert!(
+        first > 2.0 * (LOOSE + 1e-6),
+        "the first pass's {first:e} is not past the loose tolerance's ceiling"
+    );
+    let residuals = loose.as_ref().expect("the refinements reach it");
+    println!("scaled by {NEAR}, at {LOOSE:e}: the unreduced residuals {residuals:?}");
+    assert!(residuals.iter().all(|r| *r <= LOOSE), "{residuals:?}");
+    refused(far, "1.1e-5");
 }

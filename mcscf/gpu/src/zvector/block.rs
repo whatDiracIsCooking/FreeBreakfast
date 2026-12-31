@@ -76,10 +76,10 @@
 //!    `u = W′ᵀ a`, which a caller reads off λ_o.
 //! 5. **The unreduced equations**, one coupled product at λ a batch (plus
 //!    `G W′ Gᵀ λ_o`, or `G W′ᵀ Gᵀ λ_o`, with dynamic weights): each column's residual over
-//!    every row, the solve's coordinates, back in [`Lambda`]; above 1e-6
-//!    it is a `Divergence` naming the column: an inner CI solve can stop
-//!    on a direction `H₀ − E_r` is not positive along, and the rows are
-//!    what nothing else checks.
+//!    every row, the solve's coordinates, back in [`Lambda`]; above the
+//!    ceiling (`docs/casscf_hessian.md`, "The bound on the response
+//!    tolerance") it is a `Divergence` naming the column: an inner CI solve
+//!    can stop on a direction `H₀ − E_r` is not positive along.
 //! 6. **Refinement**, at fixed weights and with dynamic weights in either
 //!    orientation. The rotation rows of step 5's coupled product take
 //!    `c_s · (H₀ − E_r) λ_c,r = (P H₀ c_s) · λ_c,r`, the roots' own

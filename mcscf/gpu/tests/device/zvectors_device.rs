@@ -203,6 +203,8 @@ struct Reference {
     n_core: usize,
     n_act: usize,
     electrons: (usize, usize),
+    /// Each column's tolerance and every unreduced residual's bar.
+    tolerance: f64,
     cases: Vec<Case>,
 }
 
@@ -327,6 +329,7 @@ fn water() -> Reference {
         n_core: nc,
         n_act: a,
         electrons: (electrons[0] as usize, electrons[1] as usize),
+        tolerance: TOLERANCE,
         cases,
     }
 }
@@ -355,6 +358,7 @@ fn family() -> Reference {
         n_core: nc,
         n_act: a,
         electrons: half,
+        tolerance: TOLERANCE,
         cases: vec![Case {
             name: "hf_ccpvdz_sa2".to_owned(),
             weights: vec![0.5, 0.5],
@@ -844,7 +848,7 @@ impl Step<Run> for Probe {
                 ),
                 &mut responding,
             )?
-            .response_tolerance(response_tolerance_for(TOLERANCE));
+            .response_tolerance(response_tolerance_for(r.tolerance));
             let columns = case.rhs.0.len() / count;
             got.orbital = vec![0.0; case.rhs.0.len()];
             got.ci = vec![0.0; case.rhs.1.len()];
@@ -866,7 +870,7 @@ impl Step<Run> for Probe {
                 &mut relaxed,
                 (&case.rhs.0, &case.rhs.1, &case.rhs.2),
                 &diagonal,
-                TOLERANCE,
+                r.tolerance,
                 None,
                 None,
                 &mut lambda,
@@ -897,7 +901,7 @@ impl Step<Run> for Probe {
                     &mut relaxed,
                     (&case.rhs.0, &case.rhs.1, &case.rhs.2),
                     &diagonal,
-                    TOLERANCE,
+                    r.tolerance,
                     None,
                     None,
                     &mut Lambda {
@@ -1096,7 +1100,7 @@ fn check(what: &str, got: &[f64], want: &[f64], bar: f64) {
 /// A second solve on one H̃ (the module's list): ρ the first's, each
 /// column's unreduced residual under the tolerance, and its products of
 /// H̃ only its columns', the first's probe's fewer.
-fn check_again(name: &str, got: &Got) {
+fn check_again(name: &str, got: &Got, tolerance: f64) {
     let again = got.again.as_ref().expect("a second solve");
     let columns = |products: &[usize]| products.iter().sum::<usize>();
     let probe = got.applied - columns(&got.products);
@@ -1114,7 +1118,7 @@ fn check_again(name: &str, got: &Got) {
     );
     for (x, residual) in again.residuals.iter().enumerate() {
         assert!(
-            *residual < TOLERANCE,
+            *residual < tolerance,
             "{name} again, column {x}: {residual:e}"
         );
     }
@@ -1158,7 +1162,11 @@ fn check_all(plan: &Plan<Run>) {
         );
         assert!(got.rho > RHO_FLOOR, "{name}: ρ {:e}", got.rho);
         for (x, residual) in got.residuals.iter().enumerate() {
-            assert!(*residual < TOLERANCE, "{name} column {x}: {residual:e}");
+            assert!(*residual < r.tolerance, "{name} column {x}: {residual:e}");
+        }
+        // The fixture's bars are the default tolerance's.
+        if r.tolerance > TOLERANCE {
+            continue;
         }
         check(
             &format!("{name} λ_o"),
@@ -1176,7 +1184,7 @@ fn check_all(plan: &Plan<Run>) {
         if let Some(theta) = theta {
             check(&format!("{name} Θ"), &got.theta, theta, FIXTURE_BAR);
         }
-        check_again(name, got);
+        check_again(name, got, r.tolerance);
         if let Some(coupling) = &got.coupling {
             // Θ_sr = −(t_sr + c_s · H′(λ_o) c_r) / (E_s − E_r).
             let (w, e) = (&case.weights, &got.energies);
@@ -1236,4 +1244,42 @@ fn a_second_solve_on_one_h_reuses_the_probe() {
 #[ignore = "tier 4: needs a GPU"]
 fn hf_continuous_family_is_refused_as_singular() {
     check_all(&run(family()));
+}
+
+/// At a tolerance past the fixed ceiling, 1e-5 and 1e-4
+/// (`docs/casscf_hessian.md`, "The bound on the response tolerance"), the
+/// three unequal weights' columns solve under it, some column above 1e-6,
+/// and the excited root and HF's family are refused as at the default, by
+/// the probe, whose stop and bar no tolerance that loose reaches.
+///
+/// Slow (`docs/testing.md`, "Slow cases"): four plans;
+/// `hf_continuous_family_is_refused_as_singular` is its family's
+/// representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_tolerance_past_the_ceiling_solves_under_it_and_the_refusals_stand() {
+    if fb_core::testing::fast_tests() {
+        return;
+    }
+    for tolerance in [1e-5, 1e-4] {
+        let mut reference = water();
+        reference.tolerance = tolerance;
+        reference
+            .cases
+            .retain(|c| c.name == BY_HAND || matches!(c.want, Want::Refused));
+        let plan = run(reference);
+        check_all(&plan);
+        let largest = plan.output(Probe).got[0]
+            .residuals
+            .iter()
+            .fold(0.0_f64, |a, r| a.max(*r));
+        println!("tolerance {tolerance:e}: the largest unreduced residual {largest:.3e}");
+        assert!(
+            largest > 1e-6,
+            "tolerance {tolerance:e}: no column stands above the fixed ceiling, {largest:e}"
+        );
+        let mut reference = family();
+        reference.tolerance = tolerance;
+        check_all(&run(reference));
+    }
 }
