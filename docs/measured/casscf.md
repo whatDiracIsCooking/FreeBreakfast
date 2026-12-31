@@ -132,6 +132,25 @@ back. The CG's rows are of its diagonal alone, nothing put back; kept in
 the singlets, as it now is, it takes the same sweeps and sigmas (decapentaene's
 three solves, a gfx1200).
 
+## The CI's sigma over the pivots
+
+The same solves, kept in the singlets both ways: under `Sigma::apply` with
+the penalty, and under `Sigma::apply_singlets` without it, the solver's
+since #7758. One process a molecule, medians of five alternated and synced
+rounds, each at the same counts, on the RTX 3080 (CUDA), by a throwaway
+switch in the solver.
+
+| Solve | Iterations | Sigmas | Seconds | Ratio |
+|---|---|---|---|---|
+| Decapentaene, CAS(10,10), cold | 71 → 72 | 252 → 255 | 0.3450 → 0.3031 | 1.14× |
+| warm | 47 → 47 | 73 → 73 | 0.1243 → 0.1136 | 1.09× |
+| L-RSB, CAS(12,12), cold | 72 → 72 | 273 → 273 | 5.706 → 3.741 | 1.53× |
+| warm | 63 → 63 | 103 → 103 | 2.271 → 1.522 | 1.49× |
+
+The energies agree to 5.9e-12 and 4.2e-12 hartree and the vectors to 5.8e-10
+and 1.7e-11, under `2 bar / gap` of 1.9e-8 and 4.6e-8; every ⟨S²⟩ is under
+1.3e-15. The gfx1200 was not run.
+
 ## Measured
 
 The C++ tree's macro iterations on its five DF cases beside this loop's,

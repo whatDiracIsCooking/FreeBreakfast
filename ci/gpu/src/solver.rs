@@ -17,11 +17,11 @@
 //! whose ⟨S²⟩ is more than 1e-6 off S(S+1) is refused: a state of another
 //! spin lay too far below for λ to lift. S² is one gather a row over the
 //! row's α links and each one's β partner, read by its position in the β
-//! list ([`crate::strings`] fixes that order), so it needs no table of its
-//! own ([`Solving::spin_square`]). The penalty is [`penalize`], added
-//! after each sigma, the one place λ is applied: an operator over the same
-//! sector outside the solve takes it there too (`docs/rasscf.md`, "The
-//! decisions", the response over a restricted space).
+//! list ([`crate::strings`] fixes that order), with no table of its own
+//! ([`Solving::spin_square`]). The penalty is [`penalize`], added after each
+//! sigma but those over the singlets, where it is zero, the one place λ is
+//! applied: an operator over the same sector outside the solve takes it
+//! there too (`docs/rasscf.md`, "The decisions", a restricted response).
 //!
 //! **A singlet sector runs on [`Layout::Symmetric`]**, `N_α = N_β` over
 //! one set for both spins: every vector of even S is symmetric under the
@@ -43,7 +43,7 @@
 //! 2 nroots)` wide, its subspace `min(length, 16 nroots)`:
 //!
 //! - at a singlet sector it is **kept in the singlets** where it can be
-//!   (`Solving::within_singlets`), its diagonal and start their own;
+//!   (`Solving::within_singlets`), its diagonal, start and σ their own;
 //! - its preconditioner is Davidson's own, per root, the C++ tree's:
 //!   `(H̃_ii − θ_j)⁻¹` at each pair's Ritz value of the iteration, each
 //!   denominator held at least 1e-3 from zero with its sign kept (a root
@@ -89,7 +89,7 @@ use fb_core_gpu::turn_read;
 use fb_recipes::davidson::{Davidson, Eigensolver, Preconditioner, Start, Within};
 
 use crate::launch::solver as launch;
-use crate::sigma::{Layout, Sigma, SigmaSpans, pack, unpack};
+use crate::sigma::{Layout, Sigma, SigmaSpans, SingletLayout, pack, unpack};
 use crate::singlets::{DeviceSinglets, SingletSpans};
 use crate::strings::{DeviceStringSet, StringSet};
 
@@ -253,7 +253,9 @@ impl Solver {
     /// column, the Davidson's block of Ritz vectors, the packed start (the
     /// symmetric layout's), the singlets' tables ([`SingletSpans::new`])
     /// where the solve keeps to them, S² X and its dots with X, the sigma's
-    /// scratch ([`SigmaSpans::scratch_len`]) and the Davidson's own
+    /// scratch ([`SigmaSpans::scratch_len`], or over those tables
+    /// [`SigmaSpans::singlets_scratch_len`], in which a start of another
+    /// spin is solved with G a block of strings at a time) and the Davidson's own
     /// ([`Davidson::new`], `lwork` its `syevd` query, and
     /// [`Davidson::shifted`]'s); pinned, the diagonal's and the dots' host
     /// ends and the tables'. Over a restricted space, which
@@ -323,6 +325,12 @@ impl Solver {
             (Layout::Symmetric, None) => length * r,
             (Layout::Full, _) => 0,
         };
+        // Which path a warm start takes is known at the solve alone, so
+        // the singlets' scratch holds the penalty's G too, by blocks.
+        let scratch = match singlets {
+            Some(of) => (sigma.singlets_scratch_len(of)).max(sigma.block_scratch_len(layout, 1)),
+            None => sigma.scratch_len(layout),
+        };
         Ok(Self {
             shape,
             davidson,
@@ -333,7 +341,7 @@ impl Solver {
             packed: device.span(packed),
             spin: device.span(length * r),
             dots: device.span(r * r),
-            scratch: device.span(sigma.scratch_len(layout)),
+            scratch: device.span(scratch),
             h_diagonal: pinned.span(length),
             h_dots: pinned.span(r * r),
             singlets: singlets.map(|of| SingletSpans::new(device, pinned, of)),
@@ -429,6 +437,8 @@ impl<'a> Solving<'a> {
         // Through the Davidson the host diagonal is its shifted
         // preconditioner's, so a failure there hands it home first.
         let (h, within) = self.within_singlets(&*held.gpu(GPU0), of, h, start)?;
+        // The penalty in the Ritz values: none over the singlets.
+        let penalty = if within.is_some() { 0.0 } else { PENALTY };
         let solved = match within {
             Some(width) => self.singlets_davidson(held, sigma, of, &h[..shape.length], stop, width),
             None => self.davidson(held, sigma, of, &h[..shape.length], stop, start),
@@ -440,7 +450,7 @@ impl<'a> Solving<'a> {
         self.spin_dots(gpu, of, Of::Roots)?;
         self.full_layout(gpu, vectors)?;
         let spin_squares = self.spin_squares(gpu)?;
-        roots(&theta, spin_squares, shape.target, iterations)
+        roots(&theta, spin_squares, penalty, shape.target, iterations)
     }
 
     /// diag(H), penalized in the layout, and down to the host.
@@ -578,9 +588,11 @@ impl<'a> Solving<'a> {
         Ok((h, Some(width)))
     }
 
-    /// The Davidson on H̃ kept in the singlets, from the packed block's
+    /// The Davidson on H kept in the singlets, from the packed block's
     /// first `width` vectors and the averaged diagonal `h`
-    /// ([`Self::within_singlets`]): [`Self::davidson`]'s results.
+    /// ([`Self::within_singlets`]): [`Self::davidson`]'s results. Its σ is
+    /// [`Sigma::apply_singlets`]', right on singlets alone: every block it
+    /// is given was put back this iteration.
     fn singlets_davidson(
         &mut self,
         held: &mut Held<'_>,
@@ -607,6 +619,7 @@ impl<'a> Solving<'a> {
         )]
         let (mut theta, mut residuals) = (vec![0.0; r], vec![0.0; r]);
         let keep = |gpu: &GpuResources, block: &mut PartMut<'_, f64>| singlets.put_back(gpu, block);
+        let over = SingletLayout::new(of.alpha, singlets);
         let within = Within {
             step: "ci solve",
             diagonal: h,
@@ -622,7 +635,9 @@ impl<'a> Solving<'a> {
             &mut theta,
             &mut residuals,
             &mut part_mut(block, 0, length * k),
-            penalized_sigma(sigma, of, shape.layout, scratch),
+            |held: &mut Held<'_>, x: &Part<'_, f64>, y: &mut PartMut<'_, f64>| {
+                sigma.apply_singlets(&*held.gpu(GPU0), over, x, y, scratch, |_| 0.0)
+            },
         )?;
         Ok((iterations, theta))
     }
@@ -765,13 +780,19 @@ fn first_block<'s>(
 }
 
 /// The roots of Ritz values `theta` and ⟨S²⟩ `spin_squares`: each energy
-/// its Ritz value less its penalty, and a root off S(S+1) = `target`
-/// refused.
-fn roots(theta: &[f64], spin_squares: Vec<f64>, target: f64, iterations: usize) -> Result<Roots> {
+/// its Ritz value less the `penalty` the solve was under, and a root off
+/// S(S+1) = `target` refused.
+fn roots(
+    theta: &[f64],
+    spin_squares: Vec<f64>,
+    penalty: f64,
+    target: f64,
+    iterations: usize,
+) -> Result<Roots> {
     let energies = theta
         .iter()
         .zip(&spin_squares)
-        .map(|(t, s2)| t - PENALTY * (s2 - target))
+        .map(|(t, s2)| t - penalty * (s2 - target))
         .collect();
     if let Some((j, s2)) = spin_squares
         .iter()
@@ -850,4 +871,46 @@ fn spin(na: usize, nb: usize) -> (f64, f64) {
         0.25 * two_sz * (two_sz + 2.0) + nb as f64,
         0.25 * two_s * (two_s + 2.0),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_core::error_handling::Error;
+    use fb_core_gpu::budget::Layout as Scratch;
+
+    use super::Solver;
+    use crate::sigma::{Layout, SigmaSpans};
+    use crate::strings::StringSet;
+
+    /// The sigma's scratch a solve of two roots plans over `n` orbitals, and
+    /// the sigma's sizes.
+    fn planned(n: usize, na: usize, nb: usize) -> (usize, SigmaSpans) {
+        let alpha = StringSet::new(n, na).unwrap();
+        let beta = StringSet::new(n, nb).unwrap();
+        let (mut device, mut pinned) = (Scratch::new(), Scratch::new());
+        let sigma = SigmaSpans::new(&mut device, &alpha, &beta).unwrap();
+        let sets = (&alpha, &beta);
+        let solver = Solver::new(&mut device, &mut pinned, &sigma, sets, 2, |_| {
+            Err(Error::config("no syevd".to_owned()))
+        })
+        .unwrap();
+        assert_eq!(solver.singlets.is_some(), n == 6 && na == nb);
+        (solver.scratch.len(), sigma)
+    }
+
+    /// A singlet solve plans the pivots' scratch, one string's block in it
+    /// for a start of another spin; a triplet's, and a singlet sector too
+    /// small to keep to, the whole G's.
+    #[test]
+    fn each_path_plans_its_own_sigma_scratch() {
+        let (scratch, sigma) = planned(6, 3, 3);
+        let set = StringSet::new(6, 3).unwrap();
+        assert_eq!(scratch, sigma.singlets_scratch_len(set.singlets().unwrap()));
+        assert!(scratch < sigma.scratch_len(Layout::Symmetric));
+        assert!(scratch >= sigma.block_scratch_len(Layout::Symmetric, 1));
+        let (scratch, sigma) = planned(6, 4, 2);
+        assert_eq!(scratch, sigma.scratch_len(Layout::Full));
+        let (scratch, sigma) = planned(4, 2, 2);
+        assert_eq!(scratch, sigma.scratch_len(Layout::Symmetric));
+    }
 }

@@ -9,19 +9,21 @@ an exact integer interpolation (milestone 146, #7121).
 
 **The kernel pays: at CAS(12,12) a sigma is 1.61× faster on the RTX 3080 and
 1.74× on the gfx1200, from 1.887× fewer gemm flops, with σ within 1.3e-15 of
-the library's. It is not a drop-in for the CI solvers, whose vectors are not
-singlets today.**
+the library's. It is right on singlets alone, so a solver over it keeps its
+vectors there, as the CI's Davidson does.**
 
 | What | Verdict |
 |---|---|
 | The product, on a vector that is a singlet | Port: 5.267 → 2.792 Gflop a vector at CAS(12,12), 18.34 → 11.41 ms on the 3080 and 20.68 → 11.92 ms on the gfx1200, scratch 322 → 202 MiB |
-| The product inside the Davidson and the response's CG | Not settled here; [`averaged.md`](averaged.md) counts the sweeps, a go, and says what the crates now average. Both preconditioned by each determinant's own diagonal (`ci/gpu/src/solver.rs`, `mcscf/gpu/src/relaxed_hessian.rs`), which takes a singlet out of the singlets, and there this product is wrong, not approximate. It needs a preconditioner equal over a spatial configuration. What settles it: the sweeps a solve takes with the diagonal averaged over each configuration, against today's. At CAS(12,12) the port loses once they grow by more than the ratios above |
+| The product inside the Davidson | In the crates (#7758): 1.53× cold and 1.49× warm at CAS(12,12) on the 3080, 1.14× and 1.09× at CAS(10,10), within a sweep of today's count ([`casscf.md`](../../docs/measured/casscf.md), "The CI's sigma over the pivots") |
+| The product inside the response's CG | Not settled here; [`averaged.md`](averaged.md) counts the sweeps, a go, and says what the crates now average. Both solvers preconditioned by each determinant's own diagonal (`ci/gpu/src/solver.rs`, `mcscf/gpu/src/relaxed_hessian.rs`), which takes a singlet out of the singlets, and there this product is wrong, not approximate. It needs a preconditioner equal over a spatial configuration. What settles it: the sweeps a solve takes with the diagonal averaged over each configuration, against today's. At CAS(12,12) the port loses once they grow by more than the ratios above |
 | An orthonormal CSF transform each side of the gemm | No port: its own flops take the saving to 1.37× at CAS(12,12) and 1.30× at CAS(10,10), counted, not built |
 
 ## The port
 
 `Sigma::apply_singlets` (`ci/gpu/src/sigma.rs`, #7756) is the product over
-`fb_ci::singlets`' tables. No solver calls it yet. It differs from the
+`fb_ci::singlets`' tables, which `fb_ci::solver`'s Davidson applies to a
+solve kept in the singlets (#7758). It differs from the
 prototype in one place: σ at the pivots goes straight to their elements of σ,
 and `fb_ci_put_back` gives the rest, so there is no expansion kernel and no
 column for σ at the pivots.
