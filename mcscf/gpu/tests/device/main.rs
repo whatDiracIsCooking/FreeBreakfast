@@ -93,6 +93,7 @@ mod sa_terms_z_c_every_device;
 mod solve_device;
 mod solve_hexs_device;
 mod solve_ras_device;
+mod state_overlap_device;
 mod third_derivative_device;
 mod third_derivative_z_device;
 mod transition_dipoles_device;

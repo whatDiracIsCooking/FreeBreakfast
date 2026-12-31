@@ -34,7 +34,9 @@
 //! `fb-steps`' `[casci]`, so the steps hold their wiring alone; and the
 //! spec of a restricted active space and its refusals ([`ras`]), whose
 //! subspaces the pairs pack across; and the dipoles between two sets of
-//! roots over one set of orbitals ([`transition_dipoles`]).
+//! roots over one set of orbitals ([`transition_dipoles`]), and the
+//! overlaps between the roots of two solutions, each over its own
+//! orbitals and basis ([`state_overlap`]).
 //! It ports `cpp-final:src/response` and `cpp-final:src/mcscf`, one
 //! module at a time; the perturbation theories over its references are
 //! `fb-mrpt`'s.
@@ -79,6 +81,7 @@ pub mod root_rotation;
 pub mod rotation;
 pub mod sa_terms;
 pub mod solve;
+pub mod state_overlap;
 #[cfg(feature = "test-support")]
 pub mod testing;
 pub mod third_derivative;

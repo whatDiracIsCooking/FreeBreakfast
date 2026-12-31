@@ -671,6 +671,13 @@ const EXEMPT: &[(&str, &str, &str)] = &[
          parameter difference at one point, nothing displaced (#5028)",
     ),
     (
+        "mcscf/gpu/tests/device/state_overlap_device.rs",
+        "the_overlaps_difference_is_pyscfs_coupling_along_three_coordinates",
+        "the overlaps of committed solutions at R0 and R0 ± h along three coordinates, six \
+         calls in milliseconds; the displaced CASSCFs are the generator's, none is solved here, \
+         and the overlaps are what the case tests (#6760)",
+    ),
+    (
         "mrpt/gpu/tests/device/nevpt2_dyall_offroot_derivatives_device.rs",
         "every_class_tangent_is_the_difference_and_its_adjoint_the_transpose",
         "make_transition's off-root chains at x ± s v on seeded active arrays over four \

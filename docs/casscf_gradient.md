@@ -418,6 +418,33 @@ d_IJ = ⟨I|∂J/∂R⟩ = h_IJ / (E_J − E_I) + d^CSF_IJ
 Without `mult_ediff` a gap under 1e-10 hartree is `Unsupported`, refused
 by `casscf_response` before its solve.
 
+### The overlaps of two solutions
+
+```text
+S_IJ = ⟨I(R)|J(R′)⟩ = det(S_cc)² Σ c^I_ab A_aa′ B_bb′ c^J_a′b′
+A_aa′ = det S̃[a, a′],   S̃ = S_aa − S_ac S_cc⁻¹ S_ca
+```
+
+`fb_mcscf::state_overlap`, for tracking roots between two geometries and
+for differencing d_IJ. S_pq = C_braᵀ S^AO C_ket over the core (c) and
+active (a) orbitals, S^AO between the two bases; a and b are the α and β
+strings, B as A over β's.
+
+- **Bra and ket.** I is the bra solution's root, at the first basis, and
+  J the ket's, at the second, so S(ket, bra) = S(bra, ket)ᵀ, and
+  ∂S_IJ(R₀, R)/∂R at R = R₀ is d_IJ with the CSF term in
+  (`use_etfs = false`).
+- **No phase is fixed.** S_IJ changes sign with either root's CI phase;
+  an orbital's sign or a rotation within the core or the active space,
+  its CI turned with it, leaves S. Which root is which, and its sign, is
+  the caller's to read from S.
+- **The core is eliminated once**, by the Schur complement above. A
+  |det S_cc| under 1e-6 is `Unsupported`: the core orbitals are not
+  carried into each other, a core and an active orbital swapped say, and
+  S̃ is ill-conditioned.
+- **No basis is needed** past S_pq: `determinant_overlaps` takes any
+  overlap of two orbital sets, `state_overlaps` forms it from the bases.
+
 ## Steps
 
 What these steps share with every method's derivatives, the property
@@ -515,6 +542,8 @@ a difference over its own outer loop, generated and committed.
 | The dynamically weighted gradient and coupling along the reference's displacement, against its difference; the same at u = 0 | twice the reference's error estimate, plus 1e-8 (over the gap for the coupling); misses by more than ten times that | the difference's own error; the correction is what the case tests | #3090, #3092 |
 | h_IJ, d^CSF and d_IJ against PySCF's couplings, up to the phase s_I s_J; d_IJ = −d_JI; the transition terms against `grad_elec_active`; g^(IJ) against `gen_g_hop_active` | 1e-8 relative to the total's largest; 1e-9 relative; 1e-9; 1e-8 | the loop's first order; two solves at the scaled tolerance; no solve; the CASSCF's convergence | #3089, #3091 |
 | The coupling at unequal weights against the overlap difference | twice the reference's error estimate | PySCF refuses unequal weights | #3091 |
+| The overlaps of two solutions against every determinant's; of one solution with itself against the identity; of the two orders against each other's transpose | 1e-12 | the same sums in another order | #6760 |
+| d_IJ, both orders, against the central difference of S(R₀, R) at equal and unequal weights, every coordinate; that difference along three against PySCF's d_IJ | 1e-5 of its largest, the difference's Richardson estimate under a tenth of that | the difference's h² truncation, δ = 1e-3 bohr, 2e-4 on the skew SA-3 | #6760 |
 
 ## What the equations were checked against
 
