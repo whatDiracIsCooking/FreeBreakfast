@@ -67,7 +67,11 @@ def here(config: Path, into: Path) -> dict:
     c = tomllib.loads(config.read_text())
     c["input"] = str(config.parent / Path(c["input"]).name)
     if earlier := c["casscf"].get("earlier_input"):
-        c["casscf"]["earlier_input"] = str(config.parent / Path(earlier).name)
+        one = isinstance(earlier, str)
+        beside = [
+            str(config.parent / Path(d).name) for d in ([earlier] if one else earlier)
+        ]
+        c["casscf"]["earlier_input"] = beside[0] if one else beside
     xyz = c["molecule"]["xyz"]
     if "/worktrees/" in xyz:
         inside = xyz.split("/worktrees/", 1)[1].split("/", 1)[1]
