@@ -2464,7 +2464,8 @@ fn qd_nevpt2_dw_gradient_example() {
 /// three mixes (h_PQ's ρ^PQ + q + u, d^CAS's and d^PT2's u) each summing
 /// to 0 at 1e-12, the three solves' residuals under `[casscf]
 /// response_tolerance`'s default 1e-10, and four pieces of water's three
-/// atoms; `nac.npy` water's atoms by axes. The values are
+/// atoms; `nac.npy` water's atoms by axes; R bitwise in both records
+/// (`common::examples::qd_nac_json`). The values are
 /// `fb-mrpt`'s `nevpt2_coupling_device.rs`'s to check.
 ///
 /// On the gate, beside [`rhf_example`]: the one example that runs
@@ -2475,9 +2476,8 @@ fn qd_nevpt2_dw_gradient_example() {
 fn qd_nevpt2_dw_nac_example() {
     let dir = ran("example_qd_nevpt2_dw_nac", "qd_nevpt2_dw_nac.toml");
     scf_json(&dir);
-    let text = std::fs::read_to_string(dir.join("nac.json")).unwrap();
+    let text = common::examples::qd_nac_json(&dir);
     let record: serde_json::Value = serde_json::from_str(&text).expect("nac.json");
-    println!("nac.json: {text}");
     let number = |v: &serde_json::Value| v.as_f64().unwrap();
     let numbers =
         |v: &serde_json::Value| -> Vec<f64> { v.as_array().unwrap().iter().map(number).collect() };

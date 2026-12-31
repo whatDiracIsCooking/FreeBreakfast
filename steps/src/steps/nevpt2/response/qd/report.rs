@@ -14,14 +14,15 @@ use super::super::walks::Elements;
 use super::QdReport;
 
 /// What [`set`] reports a Lagrangian's answer at: its W over the roots'
-/// `weights` and `energies`, its ζ (every pair), H_eff's `eigenvalues` and
-/// gap `heff_gap`, and E\[W\]'s `elements`.
+/// `weights` and `energies`, its ζ (every pair), H_eff's `eigenvalues`,
+/// `eigenvectors` and gap `heff_gap`, and E\[W\]'s `elements`.
 pub(in crate::steps::nevpt2::response) struct Reported<'s> {
     pub(in crate::steps::nevpt2::response) w: &'s [f64],
     pub(in crate::steps::nevpt2::response) weights: &'s [f64],
     pub(in crate::steps::nevpt2::response) energies: &'s [f64],
     pub(in crate::steps::nevpt2::response) zeta: &'s [f64],
     pub(in crate::steps::nevpt2::response) eigenvalues: &'s [f64],
+    pub(in crate::steps::nevpt2::response) eigenvectors: &'s [f64],
     pub(in crate::steps::nevpt2::response) heff_gap: f64,
     pub(in crate::steps::nevpt2::response) elements: &'s Elements,
 }
@@ -30,7 +31,7 @@ pub(in crate::steps::nevpt2::response) struct Reported<'s> {
 /// answer `got`, the `at`-th state's.
 ///
 /// At `of`: every pair's ζ (its largest), the CASSCF roots' energies (their
-/// smallest gap), H_eff's eigenvalues and its gap, the elements (the
+/// smallest gap), H_eff's eigenpairs and its gap, the elements (the
 /// state's classes Σ_MN W_MN C^k_MN, each class's most dropped modes over
 /// the elements and their smallest perturber denominator), Σ_M ρ_M E_M as
 /// `e_casscf` and the classes' sum as `e_corr`. The mix, ζ's pair matrix
@@ -48,6 +49,7 @@ pub(in crate::steps::nevpt2::response) fn set<T>(
         energies,
         zeta,
         eigenvalues,
+        eigenvectors,
         heff_gap,
         elements,
     } = *of;
@@ -87,6 +89,7 @@ pub(in crate::steps::nevpt2::response) fn set<T>(
         return;
     };
     q.eigenvalues.copy_from_slice(eigenvalues);
+    q.eigenvectors.copy_from_slice(eigenvectors);
     q.report[at] = QdReport {
         max_zeta: max_abs(zeta),
         root_gap,

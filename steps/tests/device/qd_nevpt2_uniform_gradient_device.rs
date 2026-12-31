@@ -17,7 +17,10 @@
 //! - **`nevpt2_response.json`** says `"perturbers": "uniform"` and each
 //!   state's max |τ|, which the report prints; a second run loading it
 //!   gives each gradient again within [`LOADED_BAR`], and a
-//!   state-specific config's load of it is refused naming the space.
+//!   state-specific config's load of it is refused naming the space. Its
+//!   `eigenvectors` R, held once for the three states, are orthonormal
+//!   within [`ORTHONORMAL_BAR`], state K's column squared its `mix` within
+//!   [`MIX_BAR`], and the loading run writes the record again byte for byte.
 //!
 //! **The bars, by analysis, one run** (`docs/nevpt2_gradient.md`, "The
 //! bars"):
@@ -30,6 +33,9 @@
 //! - **The loaded gradient at 1e-10 hartree/bohr**: the same multipliers
 //!   and adjoint read back at full precision, the derivative pass's
 //!   reduction order on the card its only difference.
+//! - **R's orthonormality at 1e-12 and R_MK² against the mix at 1e-14**:
+//!   Jacobi rotations of a 3 × 3 matrix leave a few ε each, and at fixed
+//!   weights the mix is diag u_K u_Kᵀ of the same doubles.
 
 use std::marker::PhantomData;
 use std::path::Path;
@@ -47,6 +53,10 @@ const GRADIENT_BAR: f64 = 1e-6;
 const ENERGY_BAR: f64 = 1e-7;
 /// A loaded run's gradient against the run's, hartree/bohr.
 const LOADED_BAR: f64 = 1e-10;
+/// RᵀR against the identity.
+const ORTHONORMAL_BAR: f64 = 1e-12;
+/// R_MK² against state K's mix at root M.
+const MIX_BAR: f64 = 1e-14;
 
 /// The JSON array `v` as doubles, flattened.
 fn doubles(v: &serde_json::Value) -> Vec<f64> {
@@ -75,6 +85,26 @@ fn config(perturbers: &str, (input, output): (Option<&Path>, &Path)) -> Config {
     config.output = Some(output.to_path_buf());
     config.options_mut::<Nevpt2ResponseStep>().write = Some(true);
     config
+}
+
+/// `qd`'s `eigenvectors`, R_MI at `M + 3 I`, orthonormal and their squares
+/// each state's `mix` (the module's bars).
+fn eigenvectors_are_the_states(qd: &serde_json::Value) {
+    let (r, mix) = (doubles(&qd["eigenvectors"]), doubles(&qd["mix"]));
+    assert_eq!((r.len(), mix.len()), (9, 9), "R once, a mix a state: {qd}");
+    let (mut identity, mut squares) = (0.0_f64, 0.0_f64);
+    for i in 0..3 {
+        for j in 0..3 {
+            let dot: f64 = (0..3).map(|m| r[m + 3 * i] * r[m + 3 * j]).sum();
+            identity = identity.max((dot - f64::from(u8::from(i == j))).abs());
+        }
+    }
+    for (x, rho) in r.iter().zip(&mix) {
+        squares = squares.max((x * x - rho).abs());
+    }
+    println!("R: RᵀR − 1 at most {identity:.1e}, R² against the mix {squares:.1e}");
+    assert!(identity <= ORTHONORMAL_BAR, "RᵀR − 1 = {identity:e}");
+    assert!(squares <= MIX_BAR, "R² misses the mix by {squares:e}");
 }
 
 /// Every uniform state's gradient against the reference, its record and
@@ -133,6 +163,7 @@ fn the_uniform_states_gradients_are_the_references_and_load_back() {
     assert_eq!(record["perturbers"], "uniform", "{text}");
     let tau = doubles(&record["quasi_degenerate"]["tau"]);
     assert_eq!(tau.len(), 3, "a state's max |τ| each: {text}");
+    eigenvectors_are_the_states(&record["quasi_degenerate"]);
 
     let loaded = run(
         config("uniform", (Some(&base.join("ran")), &base.join("loaded"))),
@@ -152,6 +183,11 @@ fn the_uniform_states_gradients_are_the_references_and_load_back() {
         "the loaded gradients miss by {worst:e}"
     );
     drop(loaded);
+    let bytes = |dir: &str| std::fs::read(base.join(dir).join("nevpt2_response.json")).unwrap();
+    assert!(
+        bytes("ran") == bytes("loaded"),
+        "the record loaded and written again"
+    );
 
     let other = config(
         "state_specific",

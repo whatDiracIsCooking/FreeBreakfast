@@ -214,6 +214,7 @@ pub(super) fn solve<'a: 'r, 'r, 'l>(
             energies,
             zeta: &zeta,
             eigenvalues,
+            eigenvectors,
             heff_gap: pq.heff_gap,
             elements,
         };

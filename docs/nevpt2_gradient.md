@@ -779,7 +779,12 @@ builders and the QD walk **forward** on the Lagrangian's own tenants
 functional's own, at the orbitals as they are, and its eigenpairs
 (`fb_mrpt::nevpt2::qd::heff`, on the host) give
 W = u_K u_Kᵀ (`lagrangian::state`), the state and its gap refused within
-1e-8. Then `lagrangian::Tenants::qd_lagrangian` at W. Its `Output` adds
+1e-8. `nevpt2_response.json`'s `quasi_degenerate` holds the eigenpairs once
+for the run, with `[nac]` or without: `eigenvalues` ascending, and
+`eigenvectors`, R_MI (CASSCF root M, QD state I) at `M + n I`, column I
+u_I, its largest component positive: `nac.json`'s to the bit, and at fixed
+weights R_MK² state K's `mix`.
+Then `lagrangian::Tenants::qd_lagrangian` at W. Its `Output` adds
 the mix ρ, ζ's pair matrix and Θ over every pair, which
 the CASSCF's `df_gradient` passes to `with_adjoint` with z over every root, ζ's
 symmetric combination in the same pass; `gradient.json`'s `energy` is

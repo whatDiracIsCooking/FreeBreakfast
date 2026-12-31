@@ -85,3 +85,23 @@ pub(crate) fn ran_in(name: &str, cwd: &Path, config: &Path) -> (PathBuf, Output)
     );
     (dir, out)
 }
+
+/// `nac.json` of a QD-NEVPT2 coupling's run in `dir`, printed: its
+/// `eigenvectors`, H_eff's R over the roots, `nevpt2_response.json`'s
+/// bitwise, one run's numbers in both.
+pub(crate) fn qd_nac_json(dir: &Path) -> String {
+    let read = |file: &str| {
+        let text = std::fs::read_to_string(dir.join(file)).unwrap();
+        println!("{file}: {text}");
+        let json: serde_json::Value = serde_json::from_str(&text).expect(file);
+        (text, json)
+    };
+    let ((_, response), (text, nac)) = (read("nevpt2_response.json"), read("nac.json"));
+    let count = |key: &str| nac[key].as_array().expect(key).len();
+    assert_eq!(count("eigenvectors"), count("eigenvalues").pow(2), "{text}");
+    assert_eq!(
+        response["quasi_degenerate"]["eigenvectors"], nac["eigenvectors"],
+        "H_eff's eigenvectors"
+    );
+    text
+}
