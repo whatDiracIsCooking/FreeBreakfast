@@ -1,7 +1,8 @@
 % caspt2.tex -- the fully internally contracted DF-CASPT2 energy of
 % fb_mrpt::caspt2: state-specific, XMS, XDW and RMS, with the real,
-% imaginary and IPEA shifts. docs/caspt2.md is the design page; this is the
-% derivation it names. Where the two disagree, the page holds.
+% imaginary and IPEA shifts, its gradient and its derivative coupling.
+% docs/caspt2.md and docs/caspt2_gradient.md are the design pages; this is
+% the derivation they name. Where they disagree, the page holds.
 %
 % Build: pdflatex caspt2.tex, twice (cross-references).
 \documentclass[11pt]{article}
@@ -22,7 +23,7 @@
 \newcommand{\ket}[1]{| #1 \rangle}
 \newcommand{\ev}[1]{\langle #1 \rangle}
 
-\title{The CASPT2 energy in \code{fb\_mcscf::caspt2}}
+\title{The CASPT2 energy and its derivatives in \code{fb\_mrpt::caspt2}}
 \date{}
 
 \begin{document}
@@ -426,5 +427,134 @@ XMS's density at equal weights; rows of $\omega$ sum to 1.
 
 \paragraph{RMS.} The limit $\zeta\to\infty$: $\omega$ the identity, each rotated
 state's Fock from its own density.
+
+\section{The gradient}\label{sec:gradient}
+
+A bar is a raw partial derivative at fixed everything else, $\bar f$
+symmetric and paired with $df$ by the full sum $\sum_{pq}\bar f_{pq}df_{pq}$.
+In the orthonormal coordinates of section~\ref{sec:shifts}, with
+$V = U^\T b$, $D = \lambda_k + \Delta_t$ and $M = D + \Sigma + C$, the
+reported energy is
+\begin{equation}
+  E_2(y) = 2\,y\cdot V + y\cdot(D + C)\,y, \qquad My = -V,
+\end{equation}
+so $\partial E_2/\partial y = 2V + 2(D + C)y = -2\Sigma y$ at the solution:
+stationary only unshifted. For a functional $wE_2(y) + \bar s\cdot y$,
+\begin{equation}
+  L = wE_2(y) + \bar s\cdot y + \lambda\cdot(My + V), \qquad
+  M\lambda = 2w\Sigma y - \bar s . \label{eq:lambda}
+\end{equation}
+
+\paragraph{The operands.} Collecting $D$, $C$ and $V$ in $L$,
+\begin{equation}
+  L = L_y\cdot(D + C)\,y + (2wy + \lambda)\cdot V + \lambda\cdot\Sigma y
+    + \bar s\cdot y, \qquad L_y = wy + \lambda . \label{eq:operands}
+\end{equation}
+At fixed $U$ a change of the inputs moves $D$ and $1$ to the matrices
+$\hat H = U^\T(A + \Delta_tS)U$ and $\hat S = U^\T SU$, and the shift is
+covariant in them: the real one adds $\eps S$ to $H_0 - E_0$, and the
+imaginary one is $\eps^2$ times the inverse of $H_0 - E_0$ in the metric,
+\begin{equation}
+  \Sigma = \eps\hat S \quad\text{(real)}, \qquad
+  \Sigma = \eps^2\hat S\hat H^{-1}\hat S \quad\text{(imaginary)}.
+\end{equation}
+Hence, at $\hat H = D$ and $\hat S = 1$, $d(\lambda\cdot\Sigma y)$ is
+$\eps\,\lambda\cdot d\hat S\,y$ for the real shift and
+\begin{equation}
+  \eps^2\left[\lambda\cdot d\hat S\,\frac yD + \frac\lambda D\cdot d\hat S\,y
+  - \frac\lambda D\cdot d\hat H\,\frac yD\right] \label{eq:imag}
+\end{equation}
+for the imaginary one. The last term has every element between two kept
+modes, so it is no weight on $\hat H$'s diagonal.
+
+\paragraph{The kept span.} $L$ is invariant to a change of basis within
+$S$'s kept range, $\hat S$ being explicit, so $U$ moves only by its part
+outside: $dU = V_n\,[V_n^\T dS\,V_k/(\sigma_k - \sigma_n)]\,V_k^\T U$ to
+first order. With $\bar U = \partial L/\partial U$ at fixed amplitudes,
+\begin{equation}
+  \bar S \mathrel{+}= \mathrm{sym}\; V_n\left[
+  \frac{(V_n^\T\bar UU^\T V_k)_{nl}}{\sigma_l - \sigma_n}\right]V_k^\T .
+\end{equation}
+
+\paragraph{The Fock's bar and the inactive multipliers.} $L$ reads $f$ in
+$A$, $C$, $E_0$ and $\Delta_t$, which gives $\bar f$; the conditions
+$f_{ij} = f_{ab} = 0$ take $z^c$. Both are one functional
+$\Phi = \langle z, f(h, B, \gamma)\rangle$, $z = \bar f + z^c$. Along
+$C\exp\kappa$ with $\kappa$ inside the core or the virtuals,
+$df = [f, \kappa]$, so $\langle\bar f, df\rangle =
+\sum_{pq}\kappa_{pq}(f\bar f - \bar ff)_{pq}$ and $\bar f$'s share of the
+antisymmetrized source is
+\begin{equation}
+  A_{pq} \mathrel{+}= 2\,(f\bar f - \bar ff)_{pq}, \qquad
+  z^c_{pq} = -\frac{A_{pq}}{2(\eps_p - \eps_q)} . \label{eq:zc}
+\end{equation}
+
+\section{The multistate gradient}\label{sec:msgradient}
+
+For a symmetric $W$ over the rotated states,
+\begin{equation}
+  E[W] = \mathrm{tr}(WU^\T RU) + \sum_{IJ}W_{IJ}C_{IJ}, \qquad
+  R_{IJ} = \bra IH\ket J, \quad C_{JJ} = E_2^J, \quad
+  C_{IJ} = y_J\cdot V^{(IJ)},
+\end{equation}
+$V^{(IJ)} = U_J^\T\bra{\Omega^J\tilde J}H\ket{\tilde I}$. State $J$'s
+multiplier is eq.~\ref{eq:lambda} at $w = W_{JJ}$ and
+$\bar s_J = \sum_{I\ne J}W_{IJ}V^{(IJ)}$.
+
+\paragraph{The rotation.} With $F = U\phi U^\T$, $dU = UK$,
+$K_{IJ} = (U^\T dFU)_{IJ}/(\phi_J - \phi_I)$, so a bar $\bar U$ gives
+\begin{equation}
+  \bar F = \mathrm{sym}\;U\left[(U^\T\bar U)\circ G\right]U^\T, \qquad
+  G_{IJ} = \frac1{\phi_J - \phi_I},\; G_{II} = 0 . \label{eq:Fbar}
+\end{equation}
+The roots enter $\tilde c = cU$ and $R$, so with $\bar{\tilde c}$ the
+rotated states' bars, $\bar c = \bar{\tilde c}\,U^\T$ and
+$\bar U = 2RUW + c^\T\bar{\tilde c}$. The reference block over the input
+roots is $\mathrm{tr}(VR)$, $V = UWU^\T$.
+
+\paragraph{The pairs of roots.} Under $c \to c\exp X$, $X$
+antisymmetric, at a $\gamma_{\mathrm{SA}}$ that does not move (equal
+weights), $U \to \exp(-X)U$ and $\tilde c$ is unchanged, so $E[W]$ is, for
+every $W$: $\tau_{sr} = 0$. The pairs then take $2V_{rs}$, from
+$\mathrm{tr}(VR)$, and nothing else.
+
+\paragraph{Dynamic weights.} $w_r$ enters through $f^{\mathrm{SA}}$ alone,
+whose whole bar is $z$: $p_r = \langle\mathcal W, \gamma_r\rangle$,
+$\mathcal W = \partial\Phi/\partial\gamma$.
+
+\paragraph{XDW.} With $d_{IJ} = H_{\tilde I\tilde I} -
+H_{\tilde J\tilde J}$ and $\bar\omega_{IJ} = \langle\mathcal W_I,
+\gamma^{\tilde J}\rangle$, $d\ln\omega_{IJ} = -2\zeta(d_{IJ}\,dd_{IJ} -
+\sum_K\omega_{IK}d_{IK}\,dd_{IK})$ gives
+\begin{equation}
+  q_{IJ} = \omega_{IJ}\Bigl(\bar\omega_{IJ} - \sum_K\omega_{IK}\bar\omega_{IK}\Bigr),
+  \qquad
+  \bar H_I = 2\zeta\sum_J\left(d_{JI}q_{JI} - d_{IJ}q_{IJ}\right),
+\end{equation}
+and $\bar H$ is a bar on the diagonal of $U^\T RU$, so $W$ becomes
+$W + \mathrm{diag}\,\bar H$ in $V$ and in $\bar U$'s first term.
+
+\section{The derivative coupling}\label{sec:coupling}
+
+With $\Psi^0_P = \sum_M\ket M(UR)_{MP}$, here $R$ the eigenvectors of
+$H^{\mathrm{eff}}$,
+\begin{equation}
+  \tfrac12\sum_{IJ}(R_{IP}R_{JQ} - R_{IQ}R_{JP})\,\bra{\tilde I}\nabla\tilde J\rangle
+  = \sum_{MN}T_{MN}\bra M\nabla N\rangle + \sum_{IJ}\tilde T_{IJ}(U^\T\nabla U)_{IJ},
+\end{equation}
+$T = U\tilde TU^\T$: the first term is $d^{\mathrm{CAS}}$ and the second
+$d^{\mathrm{XMS}}$. By eq.~\ref{eq:Fbar}'s $K$,
+\begin{equation}
+  d^{\mathrm{XMS}} = \langle\bar F, \nabla F\rangle, \qquad
+  \bar F = U(\tilde T\circ G)U^\T .
+\end{equation}
+Under $c \to c\exp X$ at equal weights $U^\T dU = -U^\T XU$, so
+$d^{\mathrm{XMS}}$'s derivative along $X_{sr} = -X_{rs} = 1$ is
+$\tau_{sr} = -2T_{sr}$ and its multiplier
+$\zeta_{sr} = 2T_{sr}/(E_s - E_r)$, which cancels $d^{\mathrm{CAS}}$'s
+$2T_{rs}/(E_s - E_r)$: the sum has no pole where two roots cross.
+$h_{PQ}$ is $E[W]$'s derivative at
+$W^{PQ} = \frac12(R_PR_Q^\T + R_QR_P^\T)$, and $d^{\mathrm{PT2}}$ is
+NEVPT2's, over these first-order functions.
 
 \end{document}

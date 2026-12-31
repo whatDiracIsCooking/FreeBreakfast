@@ -5,6 +5,7 @@
 
 "build.md" = 3578
 "caspt2.md" = 7900
+"caspt2_gradient.md" = 5200
 "casscf.md" = 5600
 "casscf_cubic.md" = 4200
 "casscf_gradient.md" = 6165
@@ -47,7 +48,7 @@
 "programming_model.md" = 3100
 "rasscf.md" = 7000
 "rules.md" = 1020
-"rules/caspt2.md" = 2200
+"rules/caspt2.md" = 3400
 "rules/cc.md" = 2600
 "rules/core.md" = 8816
 "rules/devtools.md" = 4660
