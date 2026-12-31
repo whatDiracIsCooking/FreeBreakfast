@@ -5,11 +5,10 @@
 use std::ops::Range;
 use std::sync::Mutex;
 
-use common::fd;
 use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_reference_point::{self as reference_point, GAUGE};
 use common::pass::{download, download_part, upload};
-use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
+use common::water::{self, Cas, EriS, Run, Sa, Shared};
+use common::{fd, nevpt2_reference_point as reference_point};
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
@@ -34,10 +33,11 @@ const WEIGHTS: [f64; 1] = [1.0];
 pub(crate) const RUN: Range<usize> = 2..4;
 const SEEDS: [u64; 2] = [52_360, 52_361];
 
-/// What the probe takes: C₀, the CP columns, the committed λ^C (each in
+/// What the probe takes: C₀, the root, the CP columns, the committed λ^C (each in
 /// the operator's layout) and check (b)'s seeded multipliers.
 struct Extra {
     c: Vec<f64>,
+    root: Vec<f64>,
     z_o: Vec<f64>,
     z_c: Vec<f64>,
     lambdas: Vec<Vec<f64>>,
@@ -131,9 +131,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let _: Span<u8> = device.span(explicit.gpu0().0);
         let _: Span<u8> = pinned.span(explicit.gpu0().1);
         let sa = Sa::new(s, budget, (&mut device, &mut pinned), &WEIGHTS)?
-            .started_at(s.extra.c.clone())
-            .converged_to(SA_POINT_TOL_GRAD)
-            .gauged(GAUGE);
+            .taken_at(s.extra.c.clone(), s.extra.root.clone());
         let sizing = SigmaSpans::new(&mut Layout::new(), &s.alpha, &s.beta)?;
         let walk = derivative::Spans::new(
             (&mut device, &mut pinned),
@@ -458,6 +456,7 @@ pub(crate) fn probe_at(p: &Point, zx: &[f64]) -> Got {
     );
     let extra = Extra {
         c: p.water.c.clone(),
+        root: p.root.clone(),
         z_o: r.z_o.clone(),
         z_c: r.z_c.clone(),
         lambdas: zx[..x * size].chunks(size).map(<[f64]>::to_vec).collect(),

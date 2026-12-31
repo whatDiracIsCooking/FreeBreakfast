@@ -5,9 +5,9 @@
 use std::sync::Mutex;
 
 use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_reference_point::{self as reference_point, GAUGE};
+use common::nevpt2_reference_point as reference_point;
 use common::pass::{download_part, upload};
-use common::water::{self, Cas, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared};
+use common::water::{self, Cas, EriS, Run, Sa, Shared};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
@@ -26,11 +26,12 @@ use crate::common;
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];
 
-/// What the probe takes: C₀, the CP columns in the operator's layout and
+/// What the probe takes: C₀, the root, the CP columns in the operator's layout and
 /// the Lagrangian's multiplier, the packed pairs then the root's part, and
 /// whether it takes [`Got::magnitudes`].
 struct Extra {
     c: Vec<f64>,
+    root: Vec<f64>,
     lambda: Vec<f64>,
     z: Vec<f64>,
     magnitudes: bool,
@@ -109,9 +110,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
         let n_atom = w.molecule.natoms() as usize;
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
         let sa = Sa::new(s, budget, (&mut device, &mut pinned), &WEIGHTS)?
-            .started_at(s.extra.c.clone())
-            .converged_to(SA_POINT_TOL_GRAD)
-            .gauged(GAUGE);
+            .taken_at(s.extra.c.clone(), s.extra.root.clone());
         let spans = cas_parts::spans(
             (&mut device, &mut pinned),
             (&s.dims, n_atom),
@@ -287,6 +286,7 @@ pub(crate) fn probe_with(p: &Point, magnitudes: bool) -> Got {
     let z = [&p.multipliers.z_o[..], &p.multipliers.z_c[..]].concat();
     let extra = Extra {
         c: p.water.c.clone(),
+        root: p.root.clone(),
         lambda,
         z,
         magnitudes,

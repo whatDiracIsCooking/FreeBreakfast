@@ -92,7 +92,7 @@ pub(crate) struct Manifest {
 }
 
 /// `path` relative to the crate, as a manifest names it.
-fn relative(path: &Path) -> String {
+pub(crate) fn relative(path: &Path) -> String {
     let root = root();
     let canonical = |p: &Path| {
         p.canonicalize()

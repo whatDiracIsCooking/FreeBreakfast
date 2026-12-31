@@ -56,6 +56,9 @@ use fb_integrals::df_eri::{
 };
 use fb_recipes::einsum::{Block, permute};
 
+use self::gauge::flip_active;
+pub use self::gauge::{GAUGE_MARGIN, gauge_sign};
+use self::taken::{off_diagonal, on_roots};
 use super::{Carved, Tables, fd};
 use crate::canonical;
 use crate::dynamic_weights::DynamicWeights;
@@ -64,6 +67,9 @@ use crate::hessian::{Hessian, host_len, store_len};
 use crate::orbital_pairs::Pairs;
 use crate::relaxed_hessian::{RelaxedHessian, Response};
 use crate::zvector::response_tolerance_for;
+
+mod gauge;
+mod taken;
 
 /// The seeds of the correlated core's and the virtuals' rotations.
 pub const MIXED_SEEDS: [u64; 2] = [777, 778];
@@ -515,90 +521,6 @@ pub fn read(
     Ok((end[..len].to_vec(), end))
 }
 
-/// The least projection a gauge's sign is read from: rounding moves one
-/// by about 1e-13, so a projection past this cannot change sign between
-/// cards.
-pub const GAUGE_MARGIN: f64 = 1e-6;
-
-/// The sign of `v`'s projection on the fixed random vector of `seed`
-/// ([`fd::direction`]), a gauge's choice.
-///
-/// # Panics
-/// If the projection is under [`GAUGE_MARGIN`], where it reads no sign.
-pub fn gauge_sign(seed: u64, v: &[f64]) -> f64 {
-    let along: f64 = fd::direction(seed, v.len())
-        .iter()
-        .zip(v)
-        .map(|(r, x)| r * x)
-        .sum();
-    assert!(
-        along.abs() >= GAUGE_MARGIN,
-        "a projection of {along:e} reads no sign"
-    );
-    along.signum()
-}
-
-/// The active orbitals of `flipped` (bit i the active orbital i)
-/// negated in the `nr` roots and the RDMs, where [`Sa::gauged`] negated their
-/// columns of C: a determinant's coefficient by the parity of its
-/// flipped occupations, α's and β's (`CiLayout::Full`), each root then
-/// in its gauge of `roots` again, and γ_pq and Γ_pqrs by the product of
-/// their indices' signs. The energy, F and g are then those of the
-/// solve, in the new orbitals.
-fn flip_active<E>(
-    s: &Shared<E>,
-    held: &mut Held<'_>,
-    (flipped, roots, nr): (u64, u64, usize),
-    [ci, gamma_dev, gamma2_dev]: [&mut DeviceBuf<f64>; 3],
-    staging: PinnedBuf<f64>,
-) -> Result<PinnedBuf<f64>> {
-    let (a, dim) = (s.water.n_act, s.dim());
-    let parity = |set: &StringSet| -> Vec<f64> {
-        (set.strings().iter())
-            .map(|&i| {
-                if (i & flipped).count_ones() % 2 == 1 {
-                    -1.0
-                } else {
-                    1.0
-                }
-            })
-            .collect()
-    };
-    let (alpha, beta) = (parity(&s.alpha), parity(&s.beta));
-    assert_eq!(
-        alpha.len() * beta.len(),
-        dim,
-        "the roots are CiLayout::Full"
-    );
-    let sign = |p: usize| if flipped >> p & 1 == 1 { -1.0 } else { 1.0 };
-    let (mut host, mut staging) = read(held, &*ci, nr * dim, staging)?;
-    for root in host.chunks_exact_mut(dim) {
-        for (i, v) in root.iter_mut().enumerate() {
-            *v *= alpha[i / beta.len()] * beta[i % beta.len()];
-        }
-        if gauge_sign(roots, root) < 0.0 {
-            root.iter_mut().for_each(|v| *v = -*v);
-        }
-    }
-    let (mut gamma, back) = read(held, &*gamma_dev, a * a, staging)?;
-    let (mut gamma2, back) = read(held, &*gamma2_dev, a.pow(4), back)?;
-    staging = back;
-    for (i, v) in gamma.iter_mut().enumerate() {
-        *v *= sign(i / a) * sign(i % a);
-    }
-    for (i, v) in gamma2.iter_mut().enumerate() {
-        *v *= sign(i / a.pow(3)) * sign(i / (a * a) % a) * sign(i / a % a) * sign(i % a);
-    }
-    for (from, to) in [
-        (&host[..nr * dim], ci),
-        (&gamma[..], gamma_dev),
-        (&gamma2[..], gamma2_dev),
-    ] {
-        staging = upload_at(held.gpu(0).stream(), from, to, 0, staging)?;
-    }
-    Ok(staging)
-}
-
 /// f = F^I + F^A, `m²`, into `into`.
 fn fock_sum(
     gpu: &GpuResources,
@@ -1037,10 +959,14 @@ pub struct Sa {
     /// The solve's start in place of the committed point, set by
     /// [`Sa::started_at`]: C alone, the CI the solver's own guesses.
     start: Option<Vec<f64>>,
+    /// The canonical orbitals and the roots the point is, set by
+    /// [`Sa::taken_at`], in place of a solve.
+    taken: Option<(Vec<f64>, Vec<f64>)>,
     /// The gauge's seeds, set by [`Sa::gauged`]: the orbitals' and the
     /// roots' reference vectors.
     gauge: Option<[u64; 2]>,
-    /// The committed point's roots, the solve's CI guess.
+    /// The committed point's roots, the solve's CI guess, or H on
+    /// [`Sa::taken_at`]'s.
     guess: DeviceBuf<f64>,
     c: DeviceBuf<f64>,
     h: DeviceBuf<f64>,
@@ -1228,6 +1154,7 @@ impl Sa {
             dynamic: None,
             from_one_root: false,
             start: None,
+            taken: None,
             gauge: None,
             guess: dev(nr * dim),
             c: dev(n * m),
@@ -1241,7 +1168,7 @@ impl Sa {
             fock_scratch: dev(fock::scratch_len(n, m, a)),
             store: dev(store_len(n, m, nc, a)),
             roots: dev(nr * dim),
-            rdm_scratch: dev(rdm::scratch_len(a, dim)),
+            rdm_scratch: dev(rdm::scratch_len(a, dim).max(sizing.scratch_len(CiLayout::Full))),
             fsum: dev(m * m),
             r: dev(m * m),
             canonical: dev(canonical::scratch_len(n, (m, nc, a), |o| s.lwork(o))?),
@@ -1288,6 +1215,15 @@ impl Sa {
     #[must_use]
     pub fn started_at(mut self, c: Vec<f64>) -> Self {
         self.start = Some(c);
+        self
+    }
+
+    /// The point at the canonical orbitals `c` (`n_ao × n_mo`) and the unit
+    /// `roots` as they are, neither solved nor canonicalized nor gauged, so
+    /// two plans at them take one point.
+    #[must_use]
+    pub fn taken_at(mut self, c: Vec<f64>, roots: Vec<f64>) -> Self {
+        self.taken = Some((c, roots));
         self
     }
 
@@ -1371,83 +1307,97 @@ impl Sa {
         }
         self.strings = Some(strings);
         let mut staging = self.staging.take().expect("the staging is home");
-        let committed = (!self.from_one_root && self.start.is_none())
-            .then(|| self.committed((n * m, nr * dim)));
-        let (c0, ci0) = match (&committed, &self.start) {
-            (Some((c, ci)), _) => (&c[..], &ci[..]),
-            (None, Some(c)) => (&c[..], &[][..]),
-            (None, None) => (&w.c[..], &[][..]),
-        };
-        for (host, device) in [
-            (c0, &mut self.c),
-            (&w.h[..], &mut self.h),
-            (ci0, &mut self.guess),
-        ] {
-            if host.is_empty() {
-                continue;
+        let (c_solved, mut energies) = if let Some((c, roots)) = &self.taken {
+            assert!(self.dynamic.is_none(), "a taken point's weights are given");
+            for (host, device) in [
+                (c, &mut self.c),
+                (&w.h, &mut self.h),
+                (roots, &mut self.roots),
+            ] {
+                staging = upload_at(held.gpu(0).stream(), host, device, 0, staging)?;
             }
-            staging = upload_at(held.gpu(0).stream(), host, device, 0, staging)?;
-        }
-        let guess = committed.is_some().then(|| part(&self.guess, 0, nr * dim));
-
-        // The state average, converged from the committed point or the
-        // mixed orbitals.
-        let options = crate::solve::Options {
-            conv_tol_grad: self.conv_tol_grad,
-            max_cycle: SA_MAX_CYCLE,
-            dynamic_weights: self.dynamic,
-            ..crate::solve::Options::default()
-        };
-        let started = std::time::Instant::now();
-        let solution = solve.carve(lease).solve(
-            manager,
-            (&s.dims, &s.basis),
-            held,
-            (part(&self.h, 0, n * n), w.e_nuc),
-            (&mut t.sigma, &mut t.response),
-            (&t.sets.0, &t.sets.1),
-            (&given, &options),
-            guess,
-            (&mut self.c, &mut self.roots),
-        )?;
-        println!("the CASSCF solve: {:.2} s", started.elapsed().as_secs_f64());
-        let (c_solved, back) = read(held, &self.c, n * m, staging)?;
-        staging = back;
-        // The roots' signs in the gauge.
-        if let Some([_, roots]) = self.gauge {
-            let (mut host, back) = read(held, &self.roots, nr * dim, staging)?;
-            for root in host.chunks_exact_mut(dim) {
-                if gauge_sign(roots, root) < 0.0 {
-                    root.iter_mut().for_each(|v| *v = -*v);
+            (c.clone(), Vec::new())
+        } else {
+            let committed = (!self.from_one_root && self.start.is_none())
+                .then(|| self.committed((n * m, nr * dim)));
+            let (c0, ci0) = match (&committed, &self.start) {
+                (Some((c, ci)), _) => (&c[..], &ci[..]),
+                (None, Some(c)) => (&c[..], &[][..]),
+                (None, None) => (&w.c[..], &[][..]),
+            };
+            for (host, device) in [
+                (c0, &mut self.c),
+                (&w.h[..], &mut self.h),
+                (ci0, &mut self.guess),
+            ] {
+                if host.is_empty() {
+                    continue;
                 }
+                staging = upload_at(held.gpu(0).stream(), host, device, 0, staging)?;
             }
-            staging = upload_at(held.gpu(0).stream(), &host, &mut self.roots, 0, back)?;
-        }
-        let energies = solution.roots.energies.clone();
-        if let Some(dynamic) = self.dynamic {
-            self.weights = dynamic.weights(&energies);
-            let off = self
-                .weights
-                .iter()
-                .zip(&solution.weights)
-                .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
+            let guess = committed.is_some().then(|| part(&self.guess, 0, nr * dim));
+
+            // The state average, converged from the committed point or the
+            // mixed orbitals.
+            let options = crate::solve::Options {
+                conv_tol_grad: self.conv_tol_grad,
+                max_cycle: SA_MAX_CYCLE,
+                dynamic_weights: self.dynamic,
+                ..crate::solve::Options::default()
+            };
+            let started = std::time::Instant::now();
+            let solution = solve.carve(lease).solve(
+                manager,
+                (&s.dims, &s.basis),
+                held,
+                (part(&self.h, 0, n * n), w.e_nuc),
+                (&mut t.sigma, &mut t.response),
+                (&t.sets.0, &t.sets.1),
+                (&given, &options),
+                guess,
+                (&mut self.c, &mut self.roots),
+            )?;
+            println!("the CASSCF solve: {:.2} s", started.elapsed().as_secs_f64());
+            let (c_solved, back) = read(held, &self.c, n * m, staging)?;
+            staging = back;
+            // The roots' signs in the gauge.
+            if let Some([_, roots]) = self.gauge {
+                let (mut host, back) = read(held, &self.roots, nr * dim, staging)?;
+                for root in host.chunks_exact_mut(dim) {
+                    if gauge_sign(roots, root) < 0.0 {
+                        root.iter_mut().for_each(|v| *v = -*v);
+                    }
+                }
+                staging = upload_at(held.gpu(0).stream(), &host, &mut self.roots, 0, back)?;
+            }
+            let energies = solution.roots.energies.clone();
+            if let Some(dynamic) = self.dynamic {
+                self.weights = dynamic.weights(&energies);
+                let off = self
+                    .weights
+                    .iter()
+                    .zip(&solution.weights)
+                    .fold(0.0_f64, |l, (a, b)| l.max((a - b).abs()));
+                println!(
+                    "the dynamic weights at β {}: w(E) {:?}, the solve's off by {off:.1e}",
+                    dynamic.beta(),
+                    self.weights
+                );
+            }
+            let weights = self.weights.clone();
             println!(
-                "the dynamic weights at β {}: w(E) {:?}, the solve's off by {off:.1e}",
-                dynamic.beta(),
-                self.weights
+                "the SA solve at {weights:?}: E {energies:?}, |g| {:.1e} in {} macro iterations",
+                solution.gradient_norm,
+                solution.iterations.len()
             );
-        }
+            assert!(
+                solution.gradient_norm < self.conv_tol_grad,
+                "the SA solve stopped at |g| {:.1e}",
+                solution.gradient_norm
+            );
+            (c_solved, energies)
+        };
         let weights = self.weights.clone();
-        println!(
-            "the SA solve at {weights:?}: E {energies:?}, |g| {:.1e} in {} macro iterations",
-            solution.gradient_norm,
-            solution.iterations.len()
-        );
-        assert!(
-            solution.gradient_norm < self.conv_tol_grad,
-            "the SA solve stopped at |g| {:.1e}",
-            solution.gradient_norm
-        );
 
         // γ_SA, the active space and the Fock at the solve's C, f^SA, and
         // the core and the virtuals canonical over it.
@@ -1476,7 +1426,7 @@ impl Sa {
             gradient: part_mut(gradient, 0, count),
         };
         let mut e_core = 0.0;
-        for pass in 0..2 {
+        for pass in usize::from(self.taken.is_some())..2 {
             e_core = manager.active_space(
                 &s.dims,
                 &s.basis,
@@ -1561,7 +1511,25 @@ impl Sa {
         for (host, device) in [(&host_h[..], &mut self.h_mo), (&host_b[..], &mut self.b_mo)] {
             staging = upload_at(held.gpu(0).stream(), host, device, 0, staging)?;
         }
-        let (g, back) = read(held, &matrices.gradient, count, staging)?;
+        let (g, mut back) = read(held, &matrices.gradient, count, staging)?;
+        if self.taken.is_some() {
+            let left;
+            (energies, left, back) = on_roots(
+                held,
+                &t,
+                &self.roots,
+                nr,
+                &mut self.guess,
+                &mut self.rdm_scratch,
+                back,
+            )?;
+            println!(
+                "the taken point: E {energies:?}, |g| {:.2e}, |Hc − Ec| {left:.2e}, f's largest \
+                 off-diagonal {:.2e}",
+                g.iter().map(|v| v * v).sum::<f64>().sqrt(),
+                off_diagonal(&f_sa, m, nc, a)
+            );
+        }
         let (hessian, host) = Hessian::new(
             manager,
             (&s.dims, &s.basis),

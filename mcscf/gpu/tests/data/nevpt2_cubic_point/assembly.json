@@ -60,8 +60,8 @@
     "../../data/aux_basis/cc-pVDZ-JKFIT.json": "9bd0ad8ffdcadc0c08bacbee8f288e4765bb2426c0ea81465238806e2a18457c",
     "../../data/basis/cc-pVDZ.json": "a3c0ea7ff628750e17f939c5ea885bcd488523b860ded2aaddd7df086f4f6da6",
     "tests/data/h2o_skew.xyz": "8c32ab52c1ff147df52b255b8f7989a720f3136f903fb1b3aa4630181ee01db4",
-    "tests/data/nevpt2_cubic_point/assembly_parts_pc.npy": "1853a68c7bc594f5f60d7def318614b3ea47c09c93ac29b4b0bd0b494d9afaad",
-    "tests/data/nevpt2_cubic_point/assembly_parts_sc.npy": "a60667795f88c539f288e313f977954907ad3706a4d24a79e37c894e036a5a6a",
+    "tests/data/nevpt2_cubic_point/assembly_parts_pc.npy": "02ac01012a84f784065d3aef3ae3362bc6561c07f3f8e5d3e55beb3dc55495af",
+    "tests/data/nevpt2_cubic_point/assembly_parts_sc.npy": "d5a9fb211ed57f278bd950d5d0dfebe1b4e18351c152ac8e5f1ce139e13fe42c",
     "tests/data/nevpt2_cubic_point/assembly_point.npy": "b3a5e8a7a1f02808cd6e0f039ee32928c51bed743ed7a0474fa759b8662d521f",
     "tests/data/nevpt2_cubic_point/assembly_point_b_dot.npy": "a3a592fe84273280bb94dd7e7a5ec672613a7a077ad2ec5637b68bfe85756d97",
     "tests/data/nevpt2_cubic_point/assembly_point_pc.npy": "89dc01bcf54d00b4d7a4327fdacc94e82b05d6d0f60e639bc535cff17d7d259e",
@@ -79,6 +79,17 @@
   "provenance": {
     "card": "NVIDIA GH200 480GB",
     "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mrpt --test nevpt2_cubic_assembly -- --include-ignored --exact nevpt2_cubic_assembly_device::writes_the_difference_references --test-threads=1",
+    "parts_written": {
+      "card": "NVIDIA GH200 480GB",
+      "command": "FB_ASSEMBLY_PARTS=cas,z_terms,koo_rows,multiplier_z FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mrpt --test nevpt2_cubic_assembly -- --include-ignored --exact nevpt2_cubic_assembly_device::writes_the_difference_references --test-threads=1",
+      "parts": [
+        "cas",
+        "z_terms",
+        "koo_rows",
+        "multiplier_z"
+      ],
+      "revision": "e5b9169d4d12-dirty"
+    },
     "revision": "38f3722bc4e7-dirty"
   },
   "record": {
