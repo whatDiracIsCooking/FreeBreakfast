@@ -31,6 +31,7 @@ mod one_electron_hessian;
 mod overlap;
 mod overlap_half_gradient;
 mod overlap_mixed;
+mod overlap_rotated;
 mod plane_wave;
 mod potential_en;
 mod r_moment;

@@ -268,7 +268,7 @@ fn the_eliminated_core_is_every_determinants_overlap() {
 }
 
 /// The largest |S − 1|.
-fn off_identity(s: &[f64], n: usize) -> f64 {
+pub(crate) fn off_identity(s: &[f64], n: usize) -> f64 {
     let one: Vec<f64> = (0..n * n)
         .map(|at| f64::from(u8::from(at % n == at / n)))
         .collect();
@@ -301,7 +301,7 @@ fn displaced(molecule: &Molecule, x: usize, by: f64) -> Molecule {
 }
 
 /// cc-pVDZ on `molecule`.
-fn placed(molecule: &Molecule) -> BasisSet {
+pub(crate) fn placed(molecule: &Molecule) -> BasisSet {
     fb_io::basis::resolve_basis("cc-pvdz")
         .unwrap()
         .primitive_normalized()
@@ -487,7 +487,7 @@ fn unequal_skew_formaldehyde_sa3_couplings_are_the_overlaps_difference() {
 
 /// `c`, orthonormal at its own geometry, made so over `basis`:
 /// `C (Cᵀ S C)^−½`.
-fn carried(c: &[f64], basis: &BasisSet) -> Vec<f64> {
+pub(crate) fn carried(c: &[f64], basis: &BasisSet) -> Vec<f64> {
     let n = basis.nao_sphe() as usize;
     let m = c.len() / n;
     let transposed = |a: &[f64], rows: usize| -> Vec<f64> {

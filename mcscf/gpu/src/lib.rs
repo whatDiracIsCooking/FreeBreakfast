@@ -36,7 +36,8 @@
 //! subspaces the pairs pack across; and the dipoles between two sets of
 //! roots over one set of orbitals ([`transition_dipoles`]), and the
 //! overlaps between the roots of two solutions, each over its own
-//! orbitals and basis ([`state_overlap`]).
+//! orbitals and basis ([`state_overlap`]), or over orbitals that follow
+//! the nuclei ([`followed`]).
 //! It ports `cpp-final:src/response` and `cpp-final:src/mcscf`, one
 //! module at a time; the perturbation theories over its references are
 //! `fb-mrpt`'s.
@@ -68,6 +69,7 @@ pub mod dynamic_response;
 pub mod dynamic_weights;
 pub mod exy;
 pub mod fock;
+pub mod followed;
 pub mod fourth_derivative;
 pub mod gradient;
 pub mod hessian;

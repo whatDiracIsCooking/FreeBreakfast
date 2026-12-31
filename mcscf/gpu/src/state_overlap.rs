@@ -58,7 +58,7 @@ pub struct Space<'a> {
 
 impl Space<'_> {
     /// The core and active orbitals.
-    fn occupied(&self) -> usize {
+    pub(crate) fn occupied(&self) -> usize {
         self.n_core + self.alpha.n_orbitals()
     }
 
