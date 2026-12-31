@@ -16,13 +16,19 @@ from .cargo import (
     cargo_messages,
     recorded_binary,
 )
+from .case_runner import (
+    case_runner_env,
+)
 from .libtest import (
     CARGO_RUNNING,
+    DEVICE_RUN,
+    libtest_outcomes,
 )
 from .shared import (
     REPO_ROOT,
     _git,
     load_metrics,
+    run_captured,
     say,
 )
 
@@ -145,6 +151,65 @@ def slow_judge(
     return judge
 
 
+def retime_host(
+    tag: str, base: list[str], env: dict[str, str], lines: list[str], log: Path
+) -> dict[str, float]:
+    """The host cases' seconds on one thread, by their recorded names, of
+    each test binary whose gate-set cases sum over its budget in a tier 4
+    run's `lines` (docs/testing.md, "Slow cases"). The host run times a case
+    beside its neighbours, which reads long, so a sum within the budget
+    needs no second reading, and one over it is read again: the binary's
+    host cases, the slow ones returning at once, under `base` (the run's
+    cargo test, its crates selected) with the binary's target and
+    `--test-threads=1`, with no card held. A case the re-time gives no time
+    keeps the run's, so one that fails or dies clears nothing."""
+    metrics = load_metrics()
+    text = (REPO_ROOT / "docs" / "testing.md").read_text()
+    slow = metrics.slow_case_list(text)[0]
+    host = lines[: lines.index(DEVICE_RUN)] if DEVICE_RUN in lines else lines
+    timed = {c["binary"] for c in cargo_cases(host) if c["seconds"] is not None}
+    packages, targets = cargo_messages(host)[0], binary_targets(host)
+    started = {
+        recorded_binary(m, packages): line.strip()
+        for line in host
+        if (m := CARGO_RUNNING.match(line))
+    }
+    env = env | case_runner_env() | {"FREE_BREAKFAST_FAST_TESTS": "1"}
+    alone: dict[str, float] = {}
+    for b in metrics.over_budget({"cases": cargo_cases(lines)}, text):
+        binary = b["binary"]
+        if binary not in timed or binary not in targets:
+            continue
+        cmd = [*base, *targets[binary], "--", "--test-threads=1"]
+        header = f"--- tier 4 re-time, no card held: {' '.join(cmd)} ---"
+        rc, again = run_captured(cmd, env, log, header)
+        # The target's name can be another selected crate's too (`host`):
+        # only the binary's own block is read.
+        mine, times = False, {}
+        for line, out in libtest_outcomes(again):
+            if CARGO_RUNNING.match(line):
+                mine = line.strip() == started[binary]
+            elif mine and out and out[0].rsplit("::", 1)[-1] not in slow:
+                times[f"{binary.removeprefix('cargo ')}::{out[0]}"] = out[2]
+        times = {name: took for name, took in times.items() if took is not None}
+        say(
+            f"{tag}:   tier 4 re-time: {binary}: {len(times)} host case(s) took"
+            f" {sum(times.values()):.0f}s on one thread; the run's gate-set"
+            f" cases read {b['seconds']:.0f}s, the host ones beside each other"
+            + (f"; the re-time exited {rc}" if rc else ""),
+            log=log,
+        )
+        alone |= times
+    return alone
+
+
+def with_host_times(cases: list[dict], alone: dict[str, float] | None) -> list[dict]:
+    """`cases` (cargo_cases), each that `alone` (retime_host) times with
+    those seconds."""
+    alone = alone or {}
+    return [{**c, "seconds": alone.get(c["name"], c["seconds"])} for c in cases]
+
+
 def push_baseline(cfg: dict[str, str], preset: str, tag: str) -> dict | None:
     """The nightly record the push gate's slow-case check judges new cases
     against: the newer of this host's latest of `preset`'s leg and of the
@@ -192,7 +257,8 @@ def slow_verdict(
     and passes; one it does not add is a warning, never re-timed; each
     test binary whose
     gate-set cases sum over its budget (metrics.over_budget, over this run's
-    times) is a warning. `stats` gets `slow`, the failing cases and the
+    times, a re-timed host case's its one-thread time: retime_host) is a
+    warning. `stats` gets `slow`, the failing cases and the
     binaries over budget, for the `tier4` status. How many cases fail."""
     metrics = load_metrics()
     text = (REPO_ROOT / "docs" / "testing.md").read_text()
@@ -220,7 +286,8 @@ def slow_verdict(
             err=c in failing,
             log=log,
         )
-    over = metrics.over_budget({"cases": cargo_cases(lines)}, text)
+    cases = with_host_times(cargo_cases(lines), run.host_times)
+    over = metrics.over_budget({"cases": cases}, text)
     for b in over:
         say(
             f"{tag}: WARNING tier 4: {b['binary']}'s gate-set cases took"

@@ -513,6 +513,9 @@ class Tier4Run(NamedTuple):
     retimed: tuple[dict, ...] = ()
     # The host run's wall time, outside the card lock; 0 with none.
     host_seconds: float = 0.0
+    # The one-thread seconds of the host cases of a binary over its budget,
+    # by recorded name (retime_host).
+    host_times: dict[str, float] | None = None
 
 
 FMT_NO_PIN = "docker/Dockerfile.base names no ARG RUST_NIGHTLY, the format's toolchain"
