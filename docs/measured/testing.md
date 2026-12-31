@@ -551,3 +551,275 @@ after the fourth:
 
 The driver lists the process under the id the container sees, so the
 row is found by `std::process::id`.
+
+## The QD cubic harness cases
+
+The cases of `fb-mrpt`'s `device` binary that no night had reached
+(#7659), run once each on 2026-12-30 and 31 at `e7d876f8d` on the
+**GH200** (NVIDIA GH200 480GB, CUDA, driver 580.126.20, aarch64), not the
+RTX 3080 the nightly's records are from. HIP was not run. About a fifth of
+the card's memory was in use by others as each hold began. Each hold of the
+card, under its lock, was
+
+```bash
+cargo test --locked -j 8 --target-dir target/cuda -p fb-mrpt --test device -- \
+  --include-ignored --test-threads=1 --skip tier5 --nocapture <modules>
+```
+
+with `FB_RUST_BUILD_DIR` the worktree's `build-cuda`, `OMP_NUM_THREADS=8`,
+`FREE_BREAKFAST_FAST_TESTS` unset and libtest's `--report-time`. A hold was
+cut at its limit, 1,800 s at most, and what it had not reached ran in a
+last hold with a limit for each group. **The table is not whole**: five
+cases were cut, one failed, and 109 modules were never held; each is named
+below. Three of the cut or failed cases (`unequal_lx_device`, the unequal
+SC response, the unequal invariant's energies) ran with a stack sampler
+preloaded, 10 samples a CPU second.
+
+`Point` is what the harness prints for `Point::equal`, `unequal`,
+`dynamic` or the doublets' point, blank where the case prints none. "Card
+idle" is the share of `nvidia-smi`'s 2 s readings at 0 % utilization while
+the case ran, blank where none was taken.
+
+| Family | Modules | Cases | Cut | Finished cases, s | Cut cases, s | `Point`, s (prints) |
+|---|---:|---:|---:|---:|---:|---:|
+| equal weights | 13 | 36 | 0 | 1,883.1 |  | 35.6 (12) |
+| unequal weights | 14 | 42 | 3 | 578.9 | over 2,359 | 43.4 (15) |
+| dynamic weights | 14 | 40 | 0 | 1,540.3 |  | 63.3 (14) |
+| SA-3 of doublets | 11 | 33 | 0 | 125.6 |  | 11.6 (10) |
+| shares, source, solve, response | 8 | 15 | 2 | 1,796.8 | over 600 | 26.3 (9) |
+| **All** | 60 | 166 | 5 | 5,924.8 | over 2,959 | 180.2 (60) |
+
+The slow cases, those of a second or more:
+
+| Module, less `nevpt2_cubic_qd_` | Case | s | `Point`, s | Card idle |
+|---|---|---|---:|---:|
+| `response_device` | `the_qd_response_meets_the_committed_responses_and_the_energies_at_equal_weights_pc` | 1,600.2 |  | 0 % |
+| `unequal_invariant_device` | `the_casscf_side_and_its_cas_share_close_by_group_along_the_totals_rows_sc_and_pc` | over 1,459, cut at the hold's limit | 2.7 |  |
+| `equal_multiplier_term_device` | `the_qd_multiplier_term_and_its_zeta_share_close_at_equal_weights_sc_and_pc` | 970.7 |  |  |
+| `dynamic_driver_device` | `the_dynamic_qd_response_meets_the_committed_responses_and_the_energies_sc` | 636.0 | 18.5 | 0 % |
+| `unequal_invariant_device` | `the_qd_body_meets_the_energies_at_unequal_weights_sc_and_pc` | over 600, cut at the hold's limit | 3.2 |  |
+| `unequal_invariant_n_device` | `the_n_side_meets_the_harnesss_e_corr_and_phi_sc_and_pc` | over 300, cut at the hold's limit | 3.4 |  |
+| `response_device` | `the_qd_response_meets_the_committed_responses_and_the_energies_at_unequal_weights_pc` | over 300, cut at the hold's limit |  |  |
+| `response_device` | `the_qd_response_meets_the_committed_responses_and_the_energies_at_unequal_weights_sc` | over 300, cut at the hold's limit |  |  |
+| `dynamic_casscf_device` | `the_qd_casscf_side_is_the_whole_paths_at_dynamic_weights_sc` | 215.3 | 3.4 | 0 % |
+| `dynamic_b_shares_device` | `the_qd_dynamic_shares_are_their_terms_differences_and_hold_the_guard` | 196.7 | 3.4 | 68 % |
+| `equal_b_shares_device` | `the_qd_equal_shares_are_their_terms_differences_and_hold_the_guard` | 194.1 | 2.9 |  |
+| `unequal_b_shares_device` | `the_qd_unequal_shares_are_their_terms_differences_and_hold_the_guard` | 184.8 | 2.7 |  |
+| `equal_share_device` | `the_mixtures_theta_rows_are_the_shares_difference_along_v` | 181.5 |  |  |
+| `dynamic_b_device` | `the_qd_dynamic_lagrangian_gradient_is_the_difference_at_the_check_geometries` | 174.1 | 4.0 | 85 % |
+| `equal_b_device` | `the_qd_lagrangian_gradient_is_the_difference_at_the_check_geometries` | 171.9 | 3.5 |  |
+| `equal_responses_device` | `the_qd_equal_operator_is_the_hessian_and_the_solve_holds` | 136.4 | 2.9 |  |
+| `unequal_b_device` | `the_qd_lagrangian_gradient_is_the_difference_at_the_check_geometries` | 133.7 | 3.3 |  |
+| `dynamic_multiplier_device` | `the_qd_dynamic_terms_hold_their_guard` | 79.0 | 3.4 | 77 % |
+| `unequal_multiplier_device` | `the_qd_unequal_terms_hold_their_guard` | 78.6 | 3.3 | 85 % |
+| `equal_multiplier_device` | `the_qd_equal_terms_hold_their_guard` | 78.2 | 2.9 |  |
+| `dynamic_scalars_device` | `the_qd_dynamic_scalars_hold_their_guard` | 50.7 | 3.4 | 92 % |
+| `dynamic_couplings_device` | `the_qd_dynamic_couplings_are_the_numerators` | 44.1 | 3.4 | 77 % |
+| `source_device` | `qd_source_is_qd_equal_b_sc_and_pc` | 43.2 | 2.8 | 0 % |
+| `source_device` | `qd_source_is_qd_unequal_b_sc_and_pc` | 42.7 | 2.6 | 5 % |
+| `n_share_device` | `qd_n_share_is_the_harnesss_n_part_sc_and_pc` | 41.0 | 2.7 | 0 % |
+| `dynamic_third_device` | `the_qd_dynamic_terms_at_the_point_hold_the_guard` | 40.2 | 3.4 | 80 % |
+| `unequal_third_device` | `the_qd_unequal_terms_at_the_point_hold_the_guard` | 39.1 | 2.7 | 95 % |
+| `equal_third_device` | `the_qd_equal_terms_at_the_point_hold_the_guard` | 39.0 | 2.8 | 84 % |
+| `doublet_multiplier_device` | `the_qd_doublet_terms_hold_their_guard` | 34.9 | 1.1 | 88 % |
+| `dynamic_responses_device` | `the_qd_dynamic_operator_is_the_hessian_and_the_solve_holds` | 30.2 | 3.4 | 40 % |
+| `coupling_share_device` | `a_couplings_share_is_the_polarization_of_its_states_mixtures` | 29.8 | 3.4 | 27 % |
+| `unequal_responses_device` | `the_qd_unequal_operator_is_the_hessian_and_the_solve_holds` | 28.9 | 2.7 | 29 % |
+| `dynamic_straight_device` | `qd_dynamic_straight_thirds_are_the_difference_of_the_raw_hessian` | 22.7 | 3.4 | 8 % |
+| `equal_couplings_device` | `the_qd_equal_couplings_are_the_numerators` | 22.5 | 2.9 |  |
+| `unequal_couplings_device` | `the_qd_unequal_couplings_are_the_numerators` | 22.2 | 2.6 |  |
+| `unequal_straight_device` | `qd_unequal_straight_thirds_are_the_difference_of_the_raw_hessian` | 22.0 | 2.7 | 0 % |
+| `equal_straight_device` | `qd_equal_straight_thirds_are_the_difference_of_the_raw_hessian` | 21.5 | 2.8 | 9 % |
+| `unequal_lx_device` | `the_qd_lagrangian_gradient_is_the_difference_term_by_term` | failed at its first PC bar after 21.3, #7737; its length untimed | 3.3 | 90 % |
+| `equal_skeleton_device` | `the_qd_equal_functionals_at_the_point_hold_the_guard` | 19.9 | 3.5 | 90 % |
+| `dynamic_skeleton_device` | `the_qd_dynamic_functionals_at_the_point_hold_the_guard` | 19.8 | 3.4 | 100 % |
+| `doublet_b_device` | `the_qd_doublet_lagrangian_gradient_is_the_difference_at_the_check_geometries` | 19.7 | 1.7 | 80 % |
+| `dynamic_point_device` | `the_qd_dynamic_point_is_stationary_and_its_tangents_are_the_difference` | 19.2 | 3.4 | 90 % |
+| `doublet_b_shares_device` | `the_qd_doublet_shares_are_their_terms_differences_and_hold_the_guard` | 19.1 | 1.1 | 67 % |
+| `unequal_skeleton_device` | `the_qd_unequal_functionals_at_the_point_hold_the_guard` | 19.0 | 2.7 | 80 % |
+| `equal_point_device` | `the_qd_equal_point_is_stationary_and_its_tangents_are_the_difference` | 18.8 | 2.9 |  |
+| `unequal_point_device` | `the_qd_unequal_point_is_stationary_and_its_tangents_are_the_difference` | 18.6 | 2.7 | 100 % |
+| `equal_share_device` | `the_equal_points_share_is_symmetric_the_roots_response_at_one_hot_and_moves` | 17.6 | 2.9 |  |
+| `weight_rows_device` | `the_weights_rows_are_the_harnesss_and_the_solve_holds_over_them_sc` | 16.9 | 3.4 | 25 % |
+| `doublet_responses_device` | `the_qd_doublet_operator_is_the_hessian_and_the_solve_holds` | 13.8 | 1.1 | 86 % |
+| `doublet_straight_device` | `qd_doublet_straight_thirds_are_the_difference_of_the_raw_hessian` | 10.6 | 1.1 | 0 % |
+| `dynamic_zc_device` | `the_qd_dynamic_closed_form_at_the_point_is_the_lagrangians` | 8.7 | 3.4 | 75 % |
+| `equal_zc_device` | `the_qd_equal_closed_form_at_the_point_is_the_lagrangians` | 8.1 | 2.8 | 100 % |
+| `unequal_zc_device` | `the_qd_unequal_closed_form_at_the_point_is_the_lagrangians` | 8.0 | 2.7 | 100 % |
+| `doublet_couplings_device` | `the_qd_doublet_couplings_are_the_numerators` | 6.8 | 1.1 | 25 % |
+| `pairs_share_device` | `qd_pairs_share_is_the_harnesss_pairs_part_sc_and_pc` | 5.8 | 2.7 | 33 % |
+| `doublet_third_device` | `the_qd_doublet_terms_at_the_point_hold_the_guard` | 5.3 | 1.1 | 33 % |
+| `solve_device` | `the_qd_solve_at_equal_weights_is_the_harnesss_with_zeta_sc_and_pc` | 5.1 | 3.4 | 0 % |
+| `doublet_skeleton_device` | `the_qd_doublet_functionals_at_the_point_hold_the_guard` | 5.1 | 1.1 | 67 % |
+| `doublet_point_device` | `the_qd_doublet_point_is_a_stationary_minimum_and_its_tangents_are_the_difference` | 5.1 |  | 100 % |
+| `n_share_device` | `qd_rho_share_is_the_harnesss_rho_part_sc_and_pc` | 4.6 | 2.7 |  |
+| `solve_device` | `the_qd_solve_at_unequal_weights_is_the_harnesss_sc_and_pc` | 4.3 | 2.6 |  |
+| `doublet_zc_device` | `the_qd_doublet_closed_form_at_the_point_is_the_lagrangians` | 4.0 | 1.1 |  |
+| `dynamic_total_device` | `the_qd_dynamic_total_guard_holds` | 3.4 | 3.4 |  |
+| `z_share_device` | `qd_z_share_is_the_harnesss_z_part_sc_and_pc` | 3.1 |  |  |
+| `equal_total_device` | `the_qd_equal_total_guard_holds` | 2.8 | 2.8 |  |
+| `unequal_total_device` | `the_qd_unequal_total_guard_holds` | 2.7 | 2.7 |  |
+| `doublet_total_device` | `the_qd_doublet_total_guard_holds` | 1.1 | 1.1 |  |
+
+The rest:
+
+| Module, less `nevpt2_cubic_qd_` | Case | s |
+|---|---|---:|
+| `equal_b_device` | `the_qd_equal_b_guard_fails_on_a_changed_point` | 0.017 |
+| `equal_b_shares_device` | `the_qd_equal_shares_sum_to_b_and_the_guard_fails_on_a_changed_input` | 0.035 |
+| `equal_couplings_device` | `the_qd_equal_couplings_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.001 |
+| `equal_multiplier_device` | `the_committed_qd_equal_terms_hold_and_the_guard_fails_on_a_changed_input` | 0.008 |
+| `equal_point_device` | `the_qd_equal_guard_fails_on_a_changed_input` | 0.057 |
+| `equal_responses_device` | `the_committed_qd_equal_responses_hold_and_the_guard_fails_on_a_changed_input` | 0.035 |
+| `equal_skeleton_device` | `the_qd_equal_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.003 |
+| `equal_straight_device` | `the_qd_equal_straight_guard_fails_on_a_changed_point` | 0.000 |
+| `equal_third_device` | `the_qd_equal_third_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.001 |
+| `equal_total_device` | `the_committed_qd_equal_total_meets_the_reference_and_the_guard_fails_on_a_changed_input` | 0.019 |
+| `equal_zc_device` | `the_qd_equal_committed_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.032 |
+| `unequal_b_device` | `the_qd_unequal_b_guard_fails_on_a_changed_point` | 0.016 |
+| `unequal_b_shares_device` | `the_qd_unequal_shares_sum_to_b_and_the_guard_fails_on_a_changed_input` | 0.036 |
+| `unequal_couplings_device` | `the_qd_unequal_couplings_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.001 |
+| `unequal_invariant_n_device` | `the_committed_n_adjoint_holds_and_the_guard_fails_on_a_changed_point` | 0.003 |
+| `unequal_lx_device` | `the_qd_unequal_lx_guard_fails_on_a_changed_term` | 0.005 |
+| `unequal_multiplier_device` | `the_committed_qd_unequal_terms_hold_and_the_guard_fails_on_a_changed_input` | 0.008 |
+| `unequal_point_device` | `the_qd_unequal_guard_fails_on_a_changed_input` | 0.057 |
+| `unequal_point_device` | `writes_the_start` | 0.000 |
+| `unequal_responses_device` | `the_committed_qd_unequal_responses_hold_and_the_guard_fails_on_a_changed_input` | 0.035 |
+| `unequal_skeleton_device` | `the_qd_unequal_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.003 |
+| `unequal_straight_device` | `the_qd_unequal_straight_guard_fails_on_a_changed_point` | 0.000 |
+| `unequal_third_device` | `the_qd_unequal_third_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.001 |
+| `unequal_total_device` | `the_committed_qd_unequal_total_meets_the_reference_and_the_guard_fails_on_a_changed_input` | 0.019 |
+| `unequal_zc_device` | `the_qd_unequal_committed_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.032 |
+| `dynamic_b_device` | `the_qd_dynamic_b_guard_fails_on_a_changed_point` | 0.017 |
+| `dynamic_b_shares_device` | `the_qd_dynamic_shares_sum_to_b_and_the_guard_fails_on_a_changed_input` | 0.043 |
+| `dynamic_couplings_device` | `appends_the_row` | 0.000 |
+| `dynamic_couplings_device` | `the_qd_dynamic_couplings_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.005 |
+| `dynamic_multiplier_device` | `the_committed_qd_dynamic_terms_hold_and_the_guard_fails_on_a_changed_input` | 0.008 |
+| `dynamic_point_device` | `the_qd_dynamic_guard_fails_on_a_changed_input` | 0.058 |
+| `dynamic_responses_device` | `the_committed_qd_dynamic_responses_hold_and_the_guard_fails_on_a_changed_input` | 0.035 |
+| `dynamic_scalars_device` | `the_qd_dynamic_scalars_guard_fails_on_a_changed_point` | 0.010 |
+| `dynamic_skeleton_device` | `the_qd_dynamic_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.003 |
+| `dynamic_straight_device` | `the_qd_dynamic_straight_guard_fails_on_a_changed_point` | 0.001 |
+| `dynamic_third_device` | `the_qd_dynamic_third_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.001 |
+| `dynamic_total_device` | `appends_the_row` | 0.000 |
+| `dynamic_total_device` | `the_committed_qd_dynamic_total_meets_the_reference_and_the_guard_fails_on_a_changed_input` | 0.020 |
+| `dynamic_zc_device` | `the_qd_dynamic_committed_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.032 |
+| `doublet_b_device` | `the_qd_doublet_b_guard_fails_on_a_changed_point` | 0.008 |
+| `doublet_b_shares_device` | `the_qd_doublet_shares_sum_to_b_and_the_guard_fails_on_a_changed_input` | 0.003 |
+| `doublet_couplings_device` | `the_qd_doublet_couplings_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.001 |
+| `doublet_multiplier_device` | `the_committed_qd_doublet_terms_hold_and_the_guard_fails_on_a_changed_input` | 0.001 |
+| `doublet_point_device` | `the_qd_doublet_guard_fails_on_a_changed_input` | 0.008 |
+| `doublet_responses_device` | `the_committed_qd_doublet_responses_hold_and_the_guard_fails_on_a_changed_input` | 0.003 |
+| `doublet_skeleton_device` | `the_qd_doublet_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.003 |
+| `doublet_straight_device` | `the_qd_doublet_straight_guard_fails_on_a_changed_point` | 0.000 |
+| `doublet_third_device` | `the_qd_doublet_third_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.001 |
+| `doublet_total_device` | `the_committed_qd_doublet_total_meets_the_reference_and_the_guard_fails_on_a_changed_input` | 0.008 |
+| `doublet_zc_device` | `the_qd_doublet_committed_ladder_holds_and_the_guard_fails_on_a_changed_point` | 0.001 |
+| `n_share_device` | `qd_n_share_packs_the_products_rows` | 0.014 |
+| `pairs_share_device` | `qd_pairs_share_is_linear_in_p` | 0.037 |
+
+Every module of these but the shares, source, solve and response ones and
+`equal_multiplier_term`, `equal_share`, `unequal_invariant`,
+`unequal_invariant_n`, `dynamic_casscf` and `dynamic_driver` also holds a
+`writes_the_difference_references`, which returns at once without
+`FB_WRITE_FD_REFERENCES`, 0.0 s. `unequal_invariant_n_device`'s was not
+reached.
+
+Where the long cases' seconds go, from what they print:
+
+- `equal_multiplier_term_device`: the probe 697.2 s, four CASSCF-side calls
+  of which the two whole ones are 187.1 and 186.3 s; the rest, 273.5 s, is
+  nearly all g's second differences.
+- `unequal_invariant_device` by group: the CASSCF side 626.3 s (four calls
+  of 156 s), g's second differences done by 1,066.8 s, then over 390 s in
+  the k = 3 differences, one host thread busy and the card at 0 %.
+- `unequal_invariant_device`'s energies: the CASSCF side 313.6 s (two calls
+  of 155 s), cut in what follows.
+- `response_device` at equal weights: the plan 1,595.1 s.
+  `dynamic_driver_device`: the plan 616.2 s.
+- The `multiplier_device` guards at the skew H2CO: 75.3 to 75.6 s of 78 to
+  79 s is the guard's one pair.
+- The `skeleton_device` guards at the skew H2CO: 16.0 s of 19 to 20 s is one
+  geometry's functionals.
+
+**The point is not where the time is.** The audit's reading was that the
+points reconverge per case and that SC and PC pay for the point twice. The
+points do converge again in each case, at 1.1 to 4.0 s: 180 s of the 5,925 s
+finished, 3 %, and less with the cut cases counted. Most cases take SC and
+PC over one point already.
+
+What the time is instead: the CASSCF side called again on inputs another
+case holds, g's second differences, and host work with the card idle. In
+`unequal_lx_device`'s samples 47 % are in `fb_core::dense::jacobi`, the
+polar factor of the 186 x 186 aux metric on one host thread, `fb-core`
+built at opt-level 0. That call timed alone on synthetic matrices, seconds:
+
+| Matrix | opt-level 0 | opt-level 3 |
+|---|---:|---:|
+| Identity plus 1e-4, symmetric | 1.33 | 0.06 |
+| Identity plus 1e-14 noise, 1e-14 asymmetric (the sweep cap) | 14.7 | 0.67 |
+
+Not timed, no hold having reached them:
+
+- 14 modules, 35 cases: `nevpt2_cubic_responses_device`,
+  `nevpt2_cubic_rotation_device`, `nevpt2_cubic_skeleton_device`,
+  `nevpt2_cubic_skeleton_second_device`, `nevpt2_cubic_solve_device`,
+  `nevpt2_cubic_source_device`, `nevpt2_cubic_straight_device`,
+  `nevpt2_cubic_third_device`, `nevpt2_cubic_third_nr_device`,
+  `nevpt2_cubic_third_nr_own_device`, `nevpt2_cubic_total_device`,
+  `nevpt2_cubic_z_share_device`, `nevpt2_cubic_zc_device`,
+  `nevpt2_cubic_zc_response_device`.
+- 17 modules, 51 cases: `nevpt2_device`,
+  `nevpt2_dyall_offroot_derivatives_device`, `nevpt2_dyall_offroot_device`,
+  `nevpt2_gradient_device`, `nevpt2_hessian_product_device`,
+  `nevpt2_hessian_tangents_device`, `nevpt2_integrals_adjoint_device`,
+  `nevpt2_integrals_device`, `nevpt2_integrals_mo_blocks_device`,
+  `nevpt2_lagrangian_device`, `nevpt2_lagrangian_stationarity_device`,
+  `nevpt2_lambda_host_device`, `nevpt2_lambda_target_device`,
+  `nevpt2_line_step_device`, `nevpt2_nac_antisymmetry_device`,
+  `nevpt2_nac_device`, `nevpt2_open_shell_device`.
+- 21 modules, 59 cases: `nevpt2_pc_adjoint_device`,
+  `nevpt2_pc_couplings_hvp_device`, `nevpt2_pc_couplings_second_device`,
+  `nevpt2_pc_couplings_walk_device`, `nevpt2_pc_cubic_product_device`,
+  `nevpt2_pc_device`, `nevpt2_pc_held_pool_device`,
+  `nevpt2_pc_hessian_product_chunks_device`,
+  `nevpt2_pc_hessian_product_device`, `nevpt2_pc_hvp_device`,
+  `nevpt2_pc_hvp_turning_device`, `nevpt2_pc_hvp_walk_device`,
+  `nevpt2_pc_lift_device`, `nevpt2_pc_qd_degenerate_weight_slot_device`,
+  `nevpt2_pc_qd_hvp_device`, `nevpt2_pc_qd_lift_device`,
+  `nevpt2_pc_qd_product_symmetry_device`, `nevpt2_pc_qd_second_device`,
+  `nevpt2_pc_second_device`, `nevpt2_pc_second_span_device`,
+  `nevpt2_pc_uniform_lift_device`.
+- 11 modules, 67 cases: `nevpt2_qd_adjoint_device`,
+  `nevpt2_qd_adjoint_tangent_device`, `nevpt2_qd_coupling_device`,
+  `nevpt2_qd_coupling_hessian_product_fd_device`, `nevpt2_qd_device`,
+  `nevpt2_qd_functional_device`, `nevpt2_qd_hessian_product_device`,
+  `nevpt2_qd_hessian_product_fd_device`,
+  `nevpt2_qd_hessian_tangents_device`, `nevpt2_qd_hvp_device`,
+  `nevpt2_qd_hvp_empty_device`.
+- 20 modules, 76 cases: `nevpt2_qd_lagrangian_device`,
+  `nevpt2_qd_lagrangian_dynamic_device`,
+  `nevpt2_qd_lagrangian_dynamic_stationarity_device`,
+  `nevpt2_qd_lagrangian_stationarity_device`, `nevpt2_qd_pairs_device`,
+  `nevpt2_qd_partner_weight_device`, `nevpt2_qd_pc_cubic_product_device`,
+  `nevpt2_qd_pc_cubic_weight_device`,
+  `nevpt2_qd_pc_hessian_product_fd_device`,
+  `nevpt2_qd_pc_uniform_hessian_product_device`,
+  `nevpt2_qd_sc_cubic_product_device`, `nevpt2_qd_sc_cubic_weight_device`,
+  `nevpt2_qd_second_device`, `nevpt2_qd_tangent_uniform_device`,
+  `nevpt2_qd_uniform_adjoint_device`, `nevpt2_qd_uniform_gradient_device`,
+  `nevpt2_qd_uniform_hvp_device`, `nevpt2_qd_uniform_lifts_device`,
+  `nevpt2_qd_uniform_point_device`, `nevpt2_qd_uniform_tangent_device`.
+- 26 modules, 70 cases: `nevpt2_point_casscf_hessian_device`,
+  `nevpt2_point_lagrangian_device`, `nevpt2_reference_point_device`,
+  `nevpt2_reference_point_hcn_device`, `nevpt2_reversed_f3_device`,
+  `nevpt2_sc_adjoint_device`, `nevpt2_sc_cubic_product_device`,
+  `nevpt2_sc_device`, `nevpt2_sc_empty_nh3_device`, `nevpt2_sc_hvp_device`,
+  `nevpt2_sc_hvp_empty_device`, `nevpt2_sc_nh3_rows_device`,
+  `nevpt2_sc_second_device`, `nevpt2_streamed_bars_device`,
+  `nevpt2_streamed_device`, `nevpt2_tangent_device`,
+  `nevpt2_uniform_adjoint_device`, `nevpt2_uniform_hvp_device`,
+  `nevpt2_uniform_hvp_frame_device`, `nevpt2_uniform_pair_fold_device`,
+  `nevpt2_uniform_properties_device`, `nevpt2_weight_tangents_device`,
+  `nevpt2_zc`, `nevpt2_zc_device`, `root_path_three_roots_device`,
+  `zvector_woodbury_device`.
