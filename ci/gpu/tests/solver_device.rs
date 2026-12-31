@@ -1,8 +1,9 @@
 //! `fb_ci::solver` on GPU 0 (tier 4), in a step of its own, since the
 //! Davidson runs on a step's guards: the roots of `direct_spin1.json`'s
 //! cases against PySCF's `fci.direct_spin1`, singlets and triplets, a warm
-//! start from a solve's own roots and one of other spins, and S² on a vector against the host
-//! oracle (`oracles/`); and over a restricted space (`docs/rasscf.md`,
+//! start from a solve's own roots and one of other spins, the singlets of an
+//! exchange that puts quintets past the penalty's reach below them, and S²
+//! on a vector against the host oracle (`oracles/`); and over a restricted space (`docs/rasscf.md`,
 //! "The CI"), the roots of `ras_direct_spin1.json`'s cases against the
 //! masked `fci.direct_spin1`, those at one hole at least against a dense
 //! P H P, and S² against the oracle over the space.
@@ -465,6 +466,65 @@ fn a_start_of_other_spins_gives_the_singlets() {
             assert!(error < 1e-10, "{name}, root {r}: off {error:e}");
             let s2 = warm.spin_squares[r].abs();
             assert!(s2 < SPIN, "{name}, root {r}: <S^2> is {s2:e}");
+        }
+    }
+}
+
+/// Hund's exchange over five orbitals, `(pq|pq) = (pq|qp) = 1.5` hartree
+/// and `(pp|pp) = 15`, in orbitals turned by a seeded rotation, two
+/// electrons of each spin. Before the turn four singly occupied orbitals
+/// are closed under H, at `Σ ε − 1.5 S(S + 1)`: the lowest singlets are the
+/// two of the lowest four orbitals and one of the next choice, and the
+/// quintets lie 9 below them, past the 6 the penalty lifts. So the penalty
+/// alone refuses its roots, and so does a solve whose directions are not
+/// put back, whose rounding grows into a quintet.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_quintet_past_the_penaltys_reach_leaves_the_singlets() {
+    const N: usize = 5;
+    let levels = [-1.0, -0.8, -0.5, -0.3, 0.1];
+    let (exchange, repulsion) = (1.5, 15.0);
+    let turn = Seeded::splitmix64(7429).orthogonal(N);
+    let turn: Vec<&[f64]> = turn.chunks(N).collect();
+    let mut h = vec![0.0; N * N];
+    for (e, h) in h.iter_mut().enumerate() {
+        let (a, b) = (e / N, e % N);
+        *h = (0..N).map(|p| levels[p] * turn[p][a] * turn[p][b]).sum();
+    }
+    let mut eri = vec![0.0; N.pow(4)];
+    for (e, v) in eri.iter_mut().enumerate() {
+        let [a, b, c, d] = [e / N.pow(3), e / N.pow(2) % N, e / N % N, e % N];
+        for p in 0..N {
+            for q in 0..N {
+                let (on_p, on_q) = (turn[p], turn[q]);
+                *v += match p == q {
+                    true => repulsion * on_p[a] * on_p[b] * on_p[c] * on_p[d],
+                    false => exchange * on_p[a] * on_q[b] * (on_p[c] * on_q[d] + on_q[c] * on_p[d]),
+                };
+            }
+        }
+    }
+    let results = run(vec![Job {
+        name: "Hund".to_owned(),
+        alpha: StringSet::new(N, 2).unwrap(),
+        beta: StringSet::new(N, 2).unwrap(),
+        integrals: (0.0, h, eri),
+        roots: 3,
+        x: None,
+        start: None,
+        spaces: None,
+    }]);
+    let (cold, warm) = (&results[0].cold, &results[0].warm);
+    for roots in [cold.as_ref().unwrap(), warm.as_ref().unwrap()] {
+        for (r, want) in [-2.6, -2.6, -2.2].into_iter().enumerate() {
+            let error = (roots.energies[r] - want).abs();
+            assert!(
+                error < 1e-10,
+                "root {r}: {}, off {error:e}",
+                roots.energies[r]
+            );
+            let s2 = roots.spin_squares[r].abs();
+            assert!(s2 < SPIN, "root {r}: <S^2> is {s2:e}");
         }
     }
 }
