@@ -117,14 +117,15 @@ impl CasscfCubicResponseOutput {
 
     /// z^x, a column a coordinate in λ^x's parts, the packed pairs, every
     /// root's CI part and Θ at the rotating pairs; empty for one root, and
-    /// unread when loaded.
+    /// in no file: at dynamic weights, where `casscf_cubic_roots` reads it,
+    /// the step's load is refused.
     #[must_use]
     pub fn zx(&self) -> [&[f64]; 3] {
         self.zx.each_ref().map(|part| &part[..])
     }
 
     /// Each root's g_s·λ^x at `s + nroots x`, from z^x's solve; empty for
-    /// one root, and unread when loaded.
+    /// one root, and in no file, as [`Self::zx`] is.
     #[must_use]
     pub fn g_lambda(&self) -> &[f64] {
         &self.g_lambda
@@ -132,7 +133,7 @@ impl CasscfCubicResponseOutput {
 
     /// Each root's D_x a_s at `s + nroots x`, a_s = z·g_s's derivative
     /// along the path (`docs/casscf_cubic.md`, "Dynamic weights"), from
-    /// z^x's solve; empty for one root, and unread when loaded.
+    /// z^x's solve; empty for one root, and in no file, as [`Self::zx`] is.
     #[must_use]
     pub fn moved(&self) -> &[f64] {
         &self.moved

@@ -352,7 +352,7 @@ State-specific no z^x is solved, no `casscf_response` is planned, and
 | `[cubic]` beside `[casscf]` | | The cubic of one root, `Cubic<Casscf>`'s table: `load` and `write` its files, `cubic.npy` and `cubic.json`, written by default ([`step_files.md`](step_files.md), "Files") |
 | `[cubic] root` | 0 | The root; past the last, or other than a `[hessian] root` or `[gradient] root` beside it, is `InvalidConfig` at its line, and so is the key beside any method but `[casscf]` |
 | `[cubic] terms` | `false` | Write the four groups beside their sum, `cubic_e3.npy` to `cubic_e0.npy`, and their norms in `cubic.json`'s `terms` |
-| `[df_cubic]`, `[casscf_cubic_response]` | | Each step's table, `load` and `write` alone, its files off by default |
+| `[df_cubic]`, `[casscf_cubic_response]` | | Each step's table, `load` and `write` alone, its files off by default; at dynamic weights `[casscf_cubic_response] load`, whose z^x no file holds, is refused, and so is `[casscf_cubic_roots] load`, a step with no files, each `InvalidConfig` naming its key |
 
 The chain is the Hessian's with its products kept: the cubic's steps
 request of `casscf_hessian_response` its λ^x and of `df_hessian` its

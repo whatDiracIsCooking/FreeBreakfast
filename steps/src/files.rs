@@ -321,17 +321,24 @@ pub(crate) fn staging_bytes<S: Entry>(shared: &Shared) -> usize {
 
 /// Setup's refusals of step `S`'s load, each `InvalidConfig` naming the
 /// step's table (`docs/step_files.md`, "Config", "Loading"): a load beside
-/// a step of its gauge that does not ([`check_gauge`]), one with no
-/// `input`, a file of its list missing from `input`, and an array of the
-/// wrong shape, read from its header alone. Nothing beyond the sizes is
-/// checked. A step that does not load passes, and a file
-/// [kept](File::kept) at a request is [`check_kept`]'s.
+/// a step of its gauge that does not ([`check_gauge`]), one of a step with
+/// no files, which would leave its `Output` unfilled, one with no `input`,
+/// a file of its list missing from `input`, and an array of the wrong
+/// shape, read from its header alone. Nothing beyond the sizes is checked.
+/// A step that does not load passes, and a file [kept](File::kept) at a
+/// request is [`check_kept`]'s.
 ///
 /// # Errors
 /// Those refusals.
 pub(crate) fn check_load<S: Entry>(config: &Config, dims: &Dims) -> Result<()> {
     check_gauge::<S>(config)?;
     let files = S::files(config, dims);
+    if config.loads(S::NAME) && files.is_empty() {
+        return Err(Error::config(format!(
+            "[{}] load = true: the step writes no file to load; remove the key",
+            S::TABLE
+        )));
+    }
     check::<S>(config, files.iter().filter(|f| f.held.is_none()))
 }
 

@@ -20,7 +20,9 @@
 //!   `Unsupported`; `[rasscf]`, which
 //!   implements no cubic, `InvalidConfig` in the one shape (`[nevpt2]`'s
 //!   are `nevpt2_cubic_host`'s); an aux shell
-//!   past the cubic kernels' l = 8, `Unsupported` naming the momentum.
+//!   past the cubic kernels' l = 8, `Unsupported` naming the momentum; and
+//!   at dynamic weights the two loads that would leave an array a later
+//!   step reads unfilled, `InvalidConfig` naming the key.
 
 use fb_core::error_handling::{Error, ErrorKind, Result};
 use fb_core_gpu::budget::Backing;
@@ -291,4 +293,36 @@ fn a_basis_past_the_cubic_kernels_reach_is_refused() {
         "{error}"
     );
     assert!(error.to_string().ends_with("[cubic]]"), "{error}");
+}
+
+/// At dynamic weights `[casscf_cubic_roots] load`, a step with no files,
+/// and `[casscf_cubic_response] load`, whose z^x `casscf_cubic_roots`
+/// reads and no file holds, each `InvalidConfig` naming its key, the
+/// files the second has all there; at fixed weights the second is taken.
+/// Water's arrays are zeros of the right shapes, whose headers alone a dry
+/// budget reads.
+#[test]
+fn a_load_that_would_leave_an_array_unfilled_is_refused_at_dynamic_weights() {
+    let input = common::fresh_output("casscf_cubic_host_unfilled");
+    std::fs::create_dir(&input).unwrap();
+    for group in ["e2", "e1", "e0"] {
+        let file = input.join(format!("casscf_cubic_response_{group}.npy"));
+        fb_io::npy::write_npy_c(&file, &[9; 3], &[0.0; 729]).unwrap();
+    }
+    let dry = |weights: &str, table: &str| {
+        let tables = format!("{CASSCF}nroots = 2\n{weights}[cubic]\n[{table}]\nload = true\n");
+        let mut config = Config::parse(&text("", &tables), &common::geometry("")).unwrap();
+        (config.output, config.input) = (None, Some(input.clone()));
+        run(config, Backing::Dry)
+    };
+    for table in ["casscf_cubic_roots", "casscf_cubic_response"] {
+        let Err(error) = dry("dynamic_weights_beta = 3.0\n", table) else {
+            panic!("[{table}] load is refused");
+        };
+        println!("{error}");
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        let start = format!("[{table}] load = true: ");
+        assert!(error.message.starts_with(&start), "{error}");
+    }
+    dry("weights = [0.6, 0.4]\n", "casscf_cubic_response").expect("fixed weights take the load");
 }
