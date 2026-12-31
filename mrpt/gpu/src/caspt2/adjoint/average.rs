@@ -170,40 +170,54 @@ where
     let (mut arrays, mut rest) = split_at_mut(arrays, f.arrays_len());
     let mut rotated = part_mut(&mut rest, 0, n * n_det);
 
-    // The average's orbitals' arrays, U and the rotated roots, and R.
-    let gammas = stages.gammas(at, n)?;
-    let canonical = stages.orbitals(at, &average_dm1(&gammas, weights), &mut arrays)?;
-    let (model, u) = rotation(&model_fock(&canonical, &gammas, n), n)?;
-    let end = fb_mcscf::home(stages.ends.host, "caspt2 functional's");
-    let up = rotate(
-        gpu,
-        (n, n_det),
-        &u,
-        end,
-        stages.ends.scratch,
-        &at.vectors,
-        &mut rotated,
-    )?;
-    *stages.ends.host = Some(turn_read!(up)?);
-    let r = stages.reference(at, &gammas, n, &arrays)?;
+    let average = stages.average(at, weights, &mut arrays, &mut rotated)?;
 
     // Each rotated state's solve, then its column of C.
     let mut c: Vec<f64> = std::iter::repeat_n(0.0, n * n).collect();
     let states = (0..n)
         .map(|j| {
             stages
-                .state(at, &rotated, j, &canonical, &mut arrays, &mut c)
+                .state(at, &rotated, j, &average.canonical, &mut arrays, &mut c)
                 .map_err(|e: Error| e.with_context(format!("caspt2 state {j}")))
         })
         .collect::<Result<Vec<_>>>()?;
-    let heff = effective_hamiltonian(&r, &u, &c);
-    Ok(XmsEnergy {
-        model,
-        rotation: u,
-        states,
-        unsymmetrized: heff.reference.iter().zip(&c).map(|(r, c)| r + c).collect(),
-        heff,
-    })
+    Ok(average.energy(states, &c))
+}
+
+/// What the average's orbitals give before any state is solved.
+pub(super) struct Average {
+    /// f^SA's diagonal and f_tu.
+    canonical: Canonical,
+    /// φ.
+    model: Vec<f64>,
+    /// U.
+    u: Vec<f64>,
+    /// R over the input roots.
+    r: Vec<f64>,
+}
+
+impl Average {
+    /// H_ĨĨ = (Uᵀ R U)_II.
+    pub(super) fn diagonal(&self) -> Vec<f64> {
+        let n = self.model.len();
+        let of =
+            |i: usize, jk: usize| self.u[(jk / n) * n + i] * self.r[jk] * self.u[(jk % n) * n + i];
+        (0..n)
+            .map(|i| (0..n * n).map(|jk| of(i, jk)).sum())
+            .collect()
+    }
+
+    /// The functional's value from the rotated states' solves and `c`, C.
+    pub(super) fn energy(self, states: Vec<Solution>, c: &[f64]) -> XmsEnergy {
+        let heff = effective_hamiltonian(&self.r, &self.u, c);
+        XmsEnergy {
+            model: self.model,
+            rotation: self.u,
+            states,
+            unsymmetrized: heff.reference.iter().zip(c).map(|(r, c)| r + c).collect(),
+            heff,
+        }
+    }
 }
 
 impl<H, I, S, N> Stages<'_, H, I, S, N>
@@ -213,9 +227,42 @@ where
     S: DeviceSliceMut<f64>,
     N: DeviceSliceMut<i32>,
 {
+    /// The average's orbitals' arrays at `at` and `weights` into `arrays`,
+    /// U and R, and the rotated roots into `rotated`.
+    #[track_caller]
+    pub(super) fn average(
+        &mut self,
+        at: &Point<'_>,
+        weights: &[f64],
+        arrays: &mut impl DeviceSliceMut<f64>,
+        rotated: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<Average> {
+        let n = weights.len();
+        let gammas = self.gammas(at, n)?;
+        let canonical = self.orbitals(at, &average_dm1(&gammas, weights), arrays)?;
+        let (model, u) = rotation(&model_fock(&canonical, &gammas, n), n)?;
+        let up = rotate(
+            self.gpu,
+            (n, at.vectors.len() / n),
+            &u,
+            fb_mcscf::home(self.ends.host, "caspt2 functional's"),
+            self.ends.scratch,
+            &at.vectors,
+            rotated,
+        )?;
+        *self.ends.host = Some(turn_read!(up)?);
+        let r = self.reference(at, &gammas, n, arrays)?;
+        Ok(Average {
+            canonical,
+            model,
+            u,
+            r,
+        })
+    }
+
     /// Every γ^IJ of `at`'s `n` roots, [`model_dm1`]'s.
     #[track_caller]
-    fn gammas(&mut self, at: &Point<'_>, n: usize) -> Result<Vec<f64>> {
+    pub(super) fn gammas(&mut self, at: &Point<'_>, n: usize) -> Result<Vec<f64>> {
         let len = model_dm1_len(n, self.f.space.counts.act);
         let (mut dm1, mut work) = split_at_mut(self.ends.scratch, len);
         let (gammas, end) = model_dm1(
@@ -232,10 +279,11 @@ where
         Ok(gammas)
     }
 
-    /// Rotated state `j`'s RDMs and solve over the average's orbitals'
-    /// arrays, and column `j` of C into `c`.
+    /// Rotated state `j`'s RDMs and solve over the orbitals' run of
+    /// `arrays`, whose Fock's diagonal and f_tu are `canonical`, and column
+    /// `j` of C into `c`.
     #[track_caller]
-    fn state(
+    pub(super) fn state(
         &mut self,
         at: &Point<'_>,
         rotated: &impl DeviceSlice<f64>,
