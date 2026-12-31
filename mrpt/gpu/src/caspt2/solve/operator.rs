@@ -10,16 +10,18 @@ use fb_core_gpu::device::{
 };
 
 use super::super::sigma_ta::{Toward, sigma_ta};
-use super::super::{Inputs, Shift, sigma_ia, sigma_it};
-use super::{CLASSES, IA, Options, Slot, Solution, System, TA, down, up};
+use super::super::{Inputs, sigma_ia, sigma_it};
+use super::{CLASSES, IA, Options, Slot, TA, down, up};
 use crate::caspt2::classes::pairs_up;
 use crate::class::Class;
 
 /// What the product and the recurrence read, fixed for the solve.
 pub(super) struct Operator<'a, 'i> {
+    /// The function an error names.
+    pub(super) what: &'static str,
     pub(super) gpu: &'a GpuResources,
     pub(super) inputs: &'a Inputs<'i>,
-    pub(super) slots: &'a [Slot],
+    pub(super) slots: &'a [Slot<'a>],
     /// Each class's U, `d × m`.
     pub(super) u: [Part<'a, f64>; 8],
     /// Each lower class's S.
@@ -64,7 +66,7 @@ pub(super) fn at(class: Class) -> usize {
 /// The class `k`'s per-tuple amplitudes: `p`'s own, or the paired
 /// region's.
 fn input<'a>(
-    slot: &Slot,
+    slot: &Slot<'_>,
     p: &'a impl DeviceSlice<f64>,
     tin: &'a impl DeviceSlice<f64>,
 ) -> Part<'a, f64> {
@@ -77,7 +79,7 @@ fn input<'a>(
 
 /// The class `k`'s per-tuple σ: `q`'s own, or the paired region's.
 fn output<'a>(
-    slot: &Slot,
+    slot: &Slot<'_>,
     q: &'a mut impl DeviceSliceMut<f64>,
     tout: &'a mut impl DeviceSliceMut<f64>,
 ) -> PartMut<'a, f64> {
@@ -90,7 +92,7 @@ fn output<'a>(
 
 impl Operator<'_, '_> {
     /// The slot of `class`.
-    fn slot(&self, class: Class) -> &Slot {
+    fn slot(&self, class: Class) -> &Slot<'_> {
         &self.slots[at(class)]
     }
 
@@ -305,8 +307,8 @@ impl Operator<'_, '_> {
         Ok(())
     }
 
-    /// PCG's recurrence over `it` to `options`' tolerance, r = −V and x = 0
-    /// as it starts; it returns the sweeps run.
+    /// PCG's recurrence over `it` to `options`' tolerance, r the right-hand
+    /// side and x = 0 as it starts; it returns the sweeps run.
     pub(super) fn recurrence<H>(
         &self,
         it: &mut Iterates<'_>,
@@ -334,11 +336,13 @@ impl Operator<'_, '_> {
         dot(&it.r, &it.z, &mut part_mut(&mut it.scalars, 2, 1))?;
         let [_, mut rr, mut rz] = read(host, &it.scalars)?;
         let mut iterations = 0;
-        while rr.sqrt() > options.tolerance {
+        // A residual that is not a number goes on to its refusal below.
+        while rr.is_nan() || rr.sqrt() > options.tolerance {
             if iterations == options.max_iterations {
                 return Err(Error::numerical(format!(
-                    "caspt2 solve: the residual is {:.3e} after {iterations} sweeps, above the \
-                     {:.1e} it stops at",
+                    "{}: the residual is {:.3e} after {iterations} sweeps, above the {:.1e} it \
+                     stops at",
+                    self.what,
                     rr.sqrt(),
                     options.tolerance
                 )));
@@ -349,7 +353,8 @@ impl Operator<'_, '_> {
             let [pq, _, _] = read(host, &it.scalars)?;
             if pq == 0.0 || !pq.is_finite() {
                 return Err(Error::numerical(format!(
-                    "caspt2 solve: a direction's p·Ap is {pq:e} at sweep {iterations}"
+                    "{}: a direction's p·Ap is {pq:e} at sweep {iterations}",
+                    self.what
                 )));
             }
             let alpha = rz / pq;
@@ -374,46 +379,5 @@ impl Operator<'_, '_> {
             )?;
         }
         Ok(iterations)
-    }
-
-    /// One product more, at `it`'s x: the Hylleraas value, each class's
-    /// share of it and the true residual into `solution`.
-    pub(super) fn hylleraas<H>(
-        &self,
-        system: &System,
-        shift: Shift,
-        it: &mut Iterates<'_>,
-        scratch: &mut Scratch<'_>,
-        host: &mut Option<H>,
-        solution: &mut Solution,
-    ) -> Status
-    where
-        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
-    {
-        let (gpu, rhs) = (self.gpu, &system.rhs);
-        self.apply(&it.x, &mut it.q, scratch, host)?;
-        let xs = down(gpu, host, &it.x)?;
-        let ax = down(gpu, host, &it.q)?;
-        let residual = ax
-            .iter()
-            .zip(rhs)
-            .map(|(a, v)| (a + v) * (a + v))
-            .sum::<f64>()
-            .sqrt();
-        for (slot, solved) in self.slots.iter().zip(&mut solution.classes) {
-            let range = slot.solved.at..slot.solved.at + slot.solved.len;
-            solved.contribution = range.map(|k| 2.0 * xs[k] * rhs[k] + xs[k] * ax[k]).sum();
-        }
-        solution.e_shift = solution.classes.iter().map(|s| s.contribution).sum();
-        let correction: f64 = xs
-            .iter()
-            .zip(&system.dens)
-            .map(|(x, d)| shift.sigma(*d) * x * x)
-            .sum();
-        solution.e2 = solution.e_shift - correction;
-        solution.norm = xs.iter().map(|x| x * x).sum();
-        solution.residual = residual;
-        solution.amplitudes = xs;
-        Ok(())
     }
 }
