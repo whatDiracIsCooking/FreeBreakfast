@@ -36,12 +36,13 @@ use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::hessian::response::CasscfHessianResponseStep;
+use crate::steps::casscf::hessian::sum::CasscfHessianRecord;
 use crate::steps::cubes::CubicTable;
 use crate::steps::cubic::{Cubic, CubicOutput, GROUPS, budgeted, cubic_files, cubic_lines, modes};
 use crate::steps::densities::{Casscf, Method, Scf};
 use crate::steps::df_cubic::DfCubic;
 use crate::steps::gradient::sum::Gradient;
-use crate::steps::hessian::sum::Hessian;
+use crate::steps::hessian::sum::{Hessian, HessianOutput};
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::cubic::response::Nevpt2CubicResponseStep;
 use crate::steps::nevpt2::cubic::skeleton::Nevpt2CubicSkeletonStep;
@@ -132,7 +133,7 @@ impl Step<MainBus> for Cubic<Casscf> {
         }
         let _modes = scope!(info, "normal modes");
         let hessian = view.read(Hessian::<Casscf>(PhantomData));
-        out.residuals = Some(residuals(view, hessian.total())?);
+        out.residuals = Some(residuals(view, &hessian, &out.total)?);
         let response = cubic_response(view)?;
         out.averaged = (!response.zx_products().is_empty()).then(|| {
             (
@@ -215,25 +216,32 @@ fn sum(out: &mut CubicOutput, view: &View<'_, MainBus, Cubic<Casscf>>) -> Status
     Ok(())
 }
 
-/// "The residuals"' worked `‖A⁻¹‖` (`docs/casscf_cubic.md`): the chain
-/// solves no system that would bound it.
+/// "The residuals"' worked `‖A⁻¹‖` (`docs/casscf_cubic.md`), the least
+/// its estimate takes.
 pub(crate) const A_INVERSE_NORM: f64 = 20.0;
 
-/// The largest unreduced residual τ of the solves the cubic is first order
-/// in, the CP columns' and at a state average's root z^x's too, and "The
-/// residuals"' estimate `S = 3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|` at it,
-/// ‖g‖ the CASSCF's, z = 0 state-specific and max|H| `hessian`'s largest
-/// element.
-fn residuals(view: &View<'_, MainBus, Cubic<Casscf>>, hessian: &[f64]) -> Result<[f64; 2]> {
+/// "The residuals"' τ, the largest unreduced residual of the CP columns
+/// and at a state average's root of z^x, and estimate S of what the solves
+/// and the converged point leave in `total`: the first-order solves
+/// through the second-order responses, on `hessian`'s scale, and the
+/// CASSCF's ‖g‖, at dynamic weights with the held weights' residual, and
+/// the Z-vector's residual, which stay on every derivative, through the
+/// third-order ones, on `total`'s.
+fn residuals(
+    view: &View<'_, MainBus, Cubic<Casscf>>,
+    hessian: &HessianOutput,
+    total: &[f64],
+) -> Result<[f64; 2]> {
     let response = cubic_response(view)?;
-    let cp = max_abs(view.read(CasscfHessianResponseStep).residuals());
-    let tau = cp.max(max_abs(response.zx_residuals()));
-    let g = view.read(CasscfStep).gradient_norm();
-    let z = response.z_norm();
-    Ok([
-        tau,
-        3.0 * (tau + g) * A_INVERSE_NORM * (2.0 + z) * max_abs(hessian),
-    ])
+    let columns = view.read(CasscfHessianResponseStep);
+    let tau = max_abs(columns.residuals()).max(max_abs(response.zx_residuals()));
+    let g = view.read(CasscfStep).gradient_norm() + response.weights_residual();
+    let point = (hessian.casscf().and_then(CasscfHessianRecord::z)).map_or(0.0, |z| z.0);
+    // 1/ρ is under ‖A⁻¹‖: the worked value stays its floor.
+    let inverse = A_INVERSE_NORM.max(1.0 / columns.rho());
+    let first = 3.0 * (tau + g) * max_abs(hessian.total());
+    let third = (point + g) * max_abs(total);
+    Ok([tau, inverse * (2.0 + response.z_norm()) * (first + third)])
 }
 
 /// `casscf_cubic_response`, which `[cubic]` beside `[casscf]` alone

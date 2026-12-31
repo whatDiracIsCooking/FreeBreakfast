@@ -91,11 +91,7 @@ pub struct CubicOutput {
     pub(crate) parts: Option<[[f64; 2]; 3]>,
     /// Beside `[casscf]`, the root (`[cubic] root`), `cubic.json`'s `root`.
     pub(crate) root: Option<usize>,
-    /// Beside `[casscf]`, the largest unreduced residual of the solves the
-    /// cubic is first order in and "The residuals"' estimate S at it,
-    /// `docs/casscf_cubic.md`'s or beside `[nevpt2]` `docs/nevpt2_cubic.md`'s,
-    /// `cubic.json`'s `response_residual` and `residual_estimate`; `None`
-    /// loaded.
+    /// [`Self::residuals`].
     pub(crate) residuals: Option<[f64; 2]>,
     /// At a state average's root, z^x's products, `cubic.json`'s
     /// `response_products`, and beside an eliminated pair the block's φ
@@ -127,6 +123,17 @@ impl CubicOutput {
     #[must_use]
     pub fn sum_rule(&self) -> f64 {
         self.sum_rule
+    }
+
+    /// Beside `[casscf]`, the largest unreduced residual of the solves the
+    /// cubic is first order in, and the estimate S of what they and the
+    /// converged point leave in [`Self::total`], hartree/bohr³
+    /// (`docs/casscf_cubic.md`, "The residuals"; beside `[nevpt2]`
+    /// `docs/nevpt2_cubic.md`'s): `cubic.json`'s `response_residual` and
+    /// `residual_estimate`. `None` beside `[scf]` alone and loaded.
+    #[must_use]
+    pub fn residuals(&self) -> Option<[f64; 2]> {
+        self.residuals
     }
 
     /// The internal modes' wavenumbers, cm⁻¹, ascending, an imaginary one

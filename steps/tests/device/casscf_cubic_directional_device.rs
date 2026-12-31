@@ -9,11 +9,9 @@
 //!   the case's `energies`, and the Hessian within its `epsilon`, the
 //!   centre's error at the run's tolerances, of the case's `hessian`.
 //! - **Check (a)**: `Σ_z E^xyz v_z` along the case's `direction` against
-//!   the committed Richardson value within twice its `bound` plus "The
-//!   residuals"' S, `3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|` at the page's
-//!   worked `‖A⁻¹‖ = 20` and `‖z‖ = 1`, `180 (τ + ‖g‖) max|H|`: τ the CP
-//!   columns' largest unreduced residual, ‖g‖ the CASSCF's, max|H| the
-//!   run's Hessian's largest element. The chain reports no ‖A⁻¹‖.
+//!   the committed Richardson value within twice its `bound` plus the
+//!   run's own S ("The residuals"), whose formula is
+//!   `casscf_sa_cubic_device.rs`' check.
 //!
 //! Slow, the nightly's (`docs/testing.md`, "Slow cases"): about 35 s on
 //! the A100, the chain from the SCF in cc-pVDZ; `casscf_cubic_device.rs`'
@@ -25,7 +23,7 @@ use std::path::Path;
 
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Casscf, CasscfHessianResponseStep, CasscfStep, Config, Cubic, Hessian, run};
+use fb_steps::{Casscf, CasscfStep, Config, Cubic, Hessian, run};
 
 use crate::common;
 
@@ -34,8 +32,6 @@ const CASE: &str = "ss";
 /// The root's energy against the case's, hartree: the CASSCF converged to
 /// `conv_tol` 1e-12, an energy second order in ‖g‖.
 const ENERGY_BAR: f64 = 1e-8;
-/// "The residuals"' worked `3 ‖A⁻¹‖ (2 + ‖z‖)`, at ‖A⁻¹‖ = 20, ‖z‖ = 1.
-const WORKED: f64 = 180.0;
 
 /// Check (a) after the point (the module's list).
 // FULL CHAIN: the end-to-end check is the chain's: the reference's CASSCF
@@ -94,8 +90,6 @@ fn the_skew_formaldehydes_cubic_is_the_directional_difference() {
     assert!(off <= epsilon, "the Hessian: {off:e} against {epsilon:e}");
 
     // Check (a).
-    let tau = max_abs(ran.plan.output(CasscfHessianResponseStep).residuals());
-    let s = WORKED * (tau + g) * max_abs(&h);
     let v: Vec<f64> = (case["direction"].as_array().unwrap().iter())
         .map(|d| d.as_f64().unwrap())
         .collect();
@@ -104,6 +98,7 @@ fn the_skew_formaldehydes_cubic_is_the_directional_difference() {
         .unwrap()
         .data;
     let cubic = ran.plan.output(Cubic::<Casscf>(PhantomData));
+    let [tau, s] = cubic.residuals().expect("the run's residuals");
     let total = cubic.total();
     let mut gap = 0.0_f64;
     for x in 0..n3 {

@@ -2110,6 +2110,7 @@ doc comment's:
 - `steps/tests/cubic_directional/nevpt2_cubic_response_device.rs`: `the_responses_and_the_parts_at_the_harness_point_are_its_arrays_sc_and_pc`, `sc_refuses_the_ammonias_a2_coordinate_and_names_it_alone`, `b_the_responses_and_the_parts_round_trip_through_their_files`; representatives `every_coordinate_that_populates_an_empty_perturber_is_named`, `a_cartesian_record_is_each_coordinate_that_takes_it`, `k2_over_two_coordinates_is_the_single_builds_and_the_rotations_difference`.
 - `steps/tests/device/caspt2_outside_ras_device.rs`: `the_ras_rows_match_openmolcas`; representatives `the_raspt2_example_is_the_goldens`.
 - `steps/tests/device/caspt2_ras_xms_device.rs`: `the_xms_raspt2_example_is_the_goldens`; representatives `the_xms_raspt2_example_from_the_references_minimum_is_the_goldens`.
+- `steps/tests/device/casscf_cubic_converged_point_device.rs`: `the_cubic_moves_within_its_estimate_between_two_converged_points`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.
 - `steps/tests/device/casscf_cubic_directional_device.rs`: `the_skew_formaldehydes_cubic_is_the_directional_difference`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.
 - `steps/tests/device/casscf_cubic_response_device.rs`: `the_groups_match_the_harness_and_round_trip`; representatives `the_planned_cubic_is_the_harnesss_and_round_trips`.
 - `steps/tests/device/casscf_cubic_roots_qd_dynamic_device.rs`: `each_roots_scalars_at_the_lagrangians_z_are_the_harnesss`; representatives `at_dynamic_weights_alone_cubic_reads_each_roots_third`.
