@@ -19,6 +19,7 @@
 
 pub(crate) mod options;
 mod record;
+pub(crate) mod response;
 mod tenants;
 
 use fb_core::error_handling::{Error, Result, Status};

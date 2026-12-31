@@ -35,7 +35,7 @@ own, and a Hessian's.
 | D and W | `Densities<Scf>` reads the SCF's D and builds W | `Densities<Mp2>` forms D_rel and reads W from `mp2_response` | `Densities<Ccsd>` reads them from `ccsd_response` | `Densities<Casscf>` copies `DfGradient<Casscf>`'s, which its pass builds on gpu0 with the store |
 | One-electron terms | `OneElectronGradient<Scf>`, a host step | `OneElectronGradient<Mp2>` | `OneElectronGradient<Ccsd>` | `OneElectronGradient<Casscf>` |
 | The fitted half | `DfGradient<Scf>`: `EriManager::gradient` at the occupied factor | `DfGradient<Mp2>`: two transforms and Γ, then `three_center` | `DfGradient<Ccsd>`: `gradient_stores` | `DfGradient<Casscf>`: `EriManager::active_space`, then `gradient_stores` |
-| Metric term, sum, files | `Gradient<Scf>` | `Gradient<Mp2>`, its hook the response residual | `Gradient<Ccsd>`, its hook Λ's last update and the response residual | `Gradient<Casscf>`, an impl of its own; NEVPT2's the same behind `nevpt2_response` |
+| Metric term, sum, files | `Gradient<Scf>` | `Gradient<Mp2>`, its hook the response residual | `Gradient<Ccsd>`, its hook Λ's last update and the response residual | `Gradient<Casscf>`, an impl of its own; NEVPT2's the same behind `nevpt2_response`, CASPT2's behind `caspt2_response` |
 
 The Hessian's are `one_electron_hessian`, `df_hessian` and `hessian` over
 the SCF and MP2 (`Hessian<M>`), and
@@ -123,14 +123,15 @@ every method), and the report and `of` look a row up the same way; with
 no method table the SCF's (`densities` and
 `one_electron_gradient` under the SCF, MP2 and CCSD). A run of NEVPT2,
 which has no gradient, Hessian or cubic rows of its own, takes the
-CASSCF's (`registry::over`).
+CASSCF's (`registry::over`), and a run of CASPT2 the CASSCF's gradient's.
 
 **The run's method picks the row.** A flat property table requests the
 instantiation of the run's method, which replaces the `match` on the
 method in `requests` ([`step.md`](step.md), "Targets and
 intermediates"). NEVPT2's gradient, Hessian and cubic are
 `Gradient<Casscf>`, `Hessian<Casscf>` and `Cubic<Casscf>` behind
-`nevpt2_response`; NEVPT2's coupling is `Nac<Nevpt2>`.
+`nevpt2_response`; NEVPT2's coupling is `Nac<Nevpt2>`. CASPT2's gradient
+is `Gradient<Casscf>` behind `caspt2_response`.
 
 **The tables fold.** `[mp2_gradient]`, `[ccsd_gradient]` and
 `[casscf_gradient]` fold into `[gradient]`, `[mp2_df_gradient]`,
@@ -246,7 +247,7 @@ not the general contract's.
 
 | Item | SCF | MP2 | CCSD | CASSCF |
 |---|---|---|---|---|
-| D, W | the SCF's D; W = 2 C_occ diag(ε_occ) C_occᵀ | D_rel = D + P_AO and W from `mp2_response` | D_rel,AO and W_AO from `ccsd_response` | from the CASSCF's RDMs and generalized Fock, at `casscf_response`'s or `nevpt2_response`'s multipliers where planned, built by `DfGradient<Casscf>`'s pass with its store and copied by `Densities<Casscf>` |
+| D, W | the SCF's D; W = 2 C_occ diag(ε_occ) C_occᵀ | D_rel = D + P_AO and W from `mp2_response` | D_rel,AO and W_AO from `ccsd_response` | from the CASSCF's RDMs and generalized Fock, at `casscf_response`'s, `nevpt2_response`'s or `caspt2_response`'s multipliers where planned, built by `DfGradient<Casscf>`'s pass with its store and copied by `Densities<Casscf>` |
 | Coulomb pairs | one, built by the manager | two: (d, D_rel) and (d_rel − d, D) | none | the pairs of [`casscf_gradient.md`](casscf_gradient.md), "The store and the pairs" |
 | Non-Coulomb part | factors: C_occ, scale −1 | a store: Γ at (C_occ, C), its separable exchange folded in | a store: `S⁰ = −½ Γ3_rel` at (C, C), its partner B | a store at (C_occ, C) |
 | Cross sides | the fitted occupied pairs, twice, or localized | the plain fit at (C_occ, C) and the separable one at (C_occ, C D̄) | no Hessian | its own pass ("What a method implements with its own body", below) |

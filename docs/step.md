@@ -488,7 +488,8 @@ wanted it, its readers testing for an empty `Output`.
   `casscf_response` from `[casscf] nroots` past one (#3088, #3380), so
   a state average's gradient and Hessian plan its z, and the steps after
   them read it as an optional read. Beside `[nevpt2]` the gradient asks for
-  `nevpt2_response` in its place, and beside a QD `[nevpt2]` the Hessian
+  `nevpt2_response` in its place, beside `[caspt2]` for
+  `caspt2_response`, and beside a QD `[nevpt2]` the Hessian
   asks for neither, the NEVPT2 Hessian's own steps reading
   `nevpt2_response` (#4464).
 - **A table for an optional step no reader requested is refused**, by

@@ -12,10 +12,9 @@
 //! representative, the device case that holds its chain's numbers, or a
 //! heavy one, the weekly's ("Heavy cases"), naming the nightly's.
 //!
-//! Each example runs in a copy of `examples/`, a directory of its own
-//! under cargo's `CARGO_TARGET_TMPDIR`, its products in the copy's
-//! `fbf_output` (`docs/step_files.md`, "Config"), so no run writes into
-//! the tree.
+//! Each example runs in its own copy of `examples/` under cargo's
+//! `CARGO_TARGET_TMPDIR`, its products in the copy's `fbf_output`
+//! (`docs/step_files.md`, "Config"), so no run writes into the tree.
 //!
 //! **The bars, by analysis, one run, each the steps' own test's**, on
 //! each case's doc comment. The DF-RHF's, which most cases hold their SCF
@@ -69,7 +68,7 @@ const ORBIT_MEAN: f64 = 5.0 / 6.0;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 82] = [
+const EXAMPLES: [&str; 83] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -113,6 +112,7 @@ const EXAMPLES: [&str; 82] = [
     "nevpt2.toml",
     "caspt2.toml",
     "caspt2_casci.toml",
+    "caspt2_gradient.toml",
     "xms_caspt2.toml",
     "xdw_caspt2_dw.toml",
     "caspt2_doublet.toml",

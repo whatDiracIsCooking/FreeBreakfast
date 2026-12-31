@@ -95,6 +95,9 @@ pub use steps::casci::options::{CasciStart, CasciTable};
 pub use steps::casci::rasci::RasciTable;
 pub use steps::casci::{CasciOutput, CasciStep, KeepReference, RasciStep};
 pub use steps::caspt2::options::{Caspt2Table, Multistate};
+pub use steps::caspt2::response::{
+    Caspt2ResponseOutput, Caspt2ResponseReport, Caspt2ResponseStep, Caspt2ResponseTable,
+};
 pub use steps::caspt2::{Caspt2Output, Caspt2Step};
 pub use steps::casscf::cubic::response::{CasscfCubicResponseOutput, CasscfCubicResponseStep};
 pub use steps::casscf::cubic::roots::{CasscfCubicRootsOutput, CasscfCubicRootsStep};
@@ -294,7 +297,8 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// and each flat property table's target, the run's method's:
 /// the property's row of the run's method, [`Gradient<Scf>`](Gradient),
 /// `Gradient<Mp2>`, `Gradient<Ccsd>` or `Gradient<Casscf>` for
-/// `[gradient]`, NEVPT2's the CASSCF's behind `nevpt2_response`,
+/// `[gradient]`, NEVPT2's the CASSCF's behind `nevpt2_response` and CASPT2's
+/// behind `caspt2_response`,
 /// [`Multipoles<Scf>`](Multipoles) or `Multipoles<Mp2>` for
 /// `[multipoles]`, [`Nac<Casscf>`](Nac) or `Nac<Nevpt2>` for `[nac]`,
 /// [`Hessian<Scf>`](Hessian), `Hessian<Mp2>`, `Hessian<Ccsd>` or `Hessian<Casscf>` for
@@ -342,10 +346,13 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
             || config.tables.at(<Hessian<Scf> as Entry>::TABLE).is_some()
             || config.tables.at(<Cubic<Scf> as Entry>::TABLE).is_some()
             || steps::nevpt2::response::coupling_states(config).is_some());
+    // CASPT2's gradient the same way (`docs/caspt2_gradient.md`, "Steps").
+    let caspt2_gradient = method.name == Caspt2Step::NAME
+        && config.tables.at(<Gradient<Scf> as Entry>::TABLE).is_some();
     let mut out = Vec::new();
     let mut held = Vec::new();
-    match nevpt2_gradient {
-        true => held.push(Nevpt2Step::TABLE),
+    match nevpt2_gradient || caspt2_gradient {
+        true => held.push(method.table),
         false => out.push(method),
     }
     // `[eom] properties` plans the transition step after `eom`, and
@@ -370,7 +377,10 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
                 r.kind == StepKind::Property && r.table == table && r.method == Some(method)
             })
         };
-        of(method).or_else(|| registry::over(method).and_then(of))
+        // CASPT2 implements the CASSCF's gradient alone.
+        let gradient = table == <Gradient<Scf> as Entry>::TABLE;
+        let over = registry::over(method).filter(|_| gradient || method != Caspt2Step::NAME);
+        of(method).or_else(|| over.and_then(of))
     };
     let properties = [
         (<Multipoles<Scf> as Entry>::TABLE, "multipoles"),

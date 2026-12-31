@@ -17,6 +17,7 @@ use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::lagrangian::Spans;
 use fb_recipes::congruence;
 use lay::{Given, lay};
+pub(in crate::steps) use lay::{Over, point_layout};
 
 use crate::bus::Shared;
 use crate::steps::GPU0;

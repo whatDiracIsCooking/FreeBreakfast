@@ -505,12 +505,20 @@ coupling:  scf ─ … ─ casscf ─ caspt2_response ─ df_gradient ─ nac
 
 `fb_steps::Caspt2ResponseStep` is an intermediate, asked for by the
 CASSCF's `df_gradient` beside `[caspt2]`. **No `caspt2` energy step is
-planned beside it**: the adjoint's forward pass is the energy. Its
-`Output` has `nevpt2_response`'s shape (Z, z, Θ, ζ's pair matrix, the
-mix, z^c, the extra MO adjoint), so `df_gradient` takes it unchanged. A
+planned beside it**: the adjoint's forward pass is the energy. It builds
+its point by `nevpt2_response`'s prelude, B and Λ whole on gpu0. Its
+`Output` gives what `nevpt2_response`'s gives (Z, z, Θ, ζ's pair matrix,
+the mix, the extra MO adjoint), one `PassAdjoint` a functional, so
+`df_gradient` takes it unchanged. A
 multistate run solves the forward once, then each state's W in the list's
 order on the same tenants, `df_gradient` taking every state's adjoint in
 one pass; beside `[gradient]` a coupling adds its own.
+
+Built is the gradient over a one-root `[casscf]`: `[casscf] nroots` past
+one and `multistate` other than `"none"` are refused beside `[gradient]`,
+naming the key, and `[nac]` as a property CASPT2 has not.
+`[caspt2_response] load` needs `[casscf] load` from the same run: the
+multipliers are in that CASSCF's CI phases and orbitals.
 
 ## Config
 
@@ -530,8 +538,8 @@ last; `roots` with `"none"` or at dynamic weights; `[hessian]` and
 `[cubic]` beside `[caspt2]` whatever else is asked.
 
 `caspt2_response.json` holds the diagnostics and names the arrays;
-`gradient.json` gains `e_casscf`, `e2`, the shift, `max_zc`,
-`min_inactive_gap`, `asymmetry` and `dropped`; of a root of an average
+`gradient.json` gains `e_casscf`, `e2`, the frozen core, the shifts,
+`max_zc`, `min_inactive_gap`, `asymmetry` and `dropped`; of a root of an average
 `max_zeta` and `root_gap`; of a multistate state `state`, `eigenvalues`,
 `tau`, `heff_gap` and, for XDW and RMS, ω; at dynamic weights
 `dynamic_weights_beta`, `weights`, `mix` and the solves' residuals.

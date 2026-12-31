@@ -60,12 +60,13 @@ pub(in crate::steps) struct Point<'p, 'l> {
     pub(in crate::steps) active_space: ActiveSpaceScratch<DeviceScratch<'l, f64>>,
 }
 
-/// `nevpt2_response`'s calls' least of the ERI buffer, device and pinned:
+/// The point's calls' and its Lagrangian's least of the ERI buffer,
+/// `nevpt2_response`'s and `caspt2_response`'s, device and pinned:
 /// the active-space integrals', the pass of two densities over the occupied
 /// orbitals (F^I's, H's and the gate's), B's transform of C by C and Λ's
 /// half-transform over every orbital; none without an active space or an
 /// aux basis.
-pub(super) fn least(shared: &Shared) -> Option<(usize, usize)> {
+pub(in crate::steps) fn least(shared: &Shared) -> Option<(usize, usize)> {
     let (Ok((space, _)), Some(_)) = (crate::steps::nevpt2::space(shared), &shared.aux) else {
         return None;
     };

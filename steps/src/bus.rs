@@ -29,6 +29,7 @@ use fb_stamps::accd::{CONTRACTION_THRESHOLD, PRIMITIVE_CANDIDATE_THRESHOLD, cont
 use crate::registry::{Entry, STEPS};
 use crate::steps::casci::{CasciOutput, CasciStep};
 use crate::steps::caspt2::Caspt2Output;
+use crate::steps::caspt2::response::Caspt2ResponseOutput;
 use crate::steps::casscf::cubic::response::CasscfCubicResponseOutput;
 use crate::steps::casscf::cubic::roots::CasscfCubicRootsOutput;
 use crate::steps::casscf::gradient::response::CasscfResponseOutput;
@@ -287,6 +288,7 @@ pub struct MainBus {
     pub(crate) nevpt2: Slot<Nevpt2Output>,
     pub(crate) caspt2: Slot<Caspt2Output>,
     pub(crate) nevpt2_response: Slot<Nevpt2ResponseOutput>,
+    pub(crate) caspt2_response: Slot<Caspt2ResponseOutput>,
     pub(crate) ccsd_lambda: Slot<CcsdLambdaOutput>,
     pub(crate) ccsd_density: Slot<CcsdDensityOutput>,
     pub(crate) ccsd_response: Slot<CcsdResponseOutput>,
@@ -514,6 +516,7 @@ impl MainBus {
             nevpt2: Slot::new(),
             caspt2: Slot::new(),
             nevpt2_response: Slot::new(),
+            caspt2_response: Slot::new(),
             ccsd_lambda: Slot::new(),
             ccsd_density: Slot::new(),
             ccsd_response: Slot::new(),

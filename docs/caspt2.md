@@ -625,8 +625,8 @@ with `multistate` `rotation` before the states and `couplings` in each
 ## What a gradient will read
 
 The gradient and the coupling are designed in
-[`caspt2_gradient.md`](caspt2_gradient.md) and not built, but for the
-pieces its rules rows name. What they read of the energy:
+[`caspt2_gradient.md`](caspt2_gradient.md), whose "Steps" says what is
+built. What they read of the energy:
 
 - **The energy is a function of (h, B, c)**: every input from the
   one-electron integrals, B and the CI vector, with no hidden state.

@@ -1,7 +1,7 @@
-//! `DfGradient<Casscf>`'s with-adjoint passes beside `nevpt2_response`
-//! (`docs/nevpt2_gradient.md`, "The derivative pass", "Steps"): every QD
-//! state's and h_PQ's in one [`gradient::Tenants::with_adjoints`] call
-//! ([`adjoint_passes`]), the stores' and partner's leading orbital rows on
+//! `DfGradient<Casscf>`'s with-adjoint passes beside `nevpt2_response` or
+//! `caspt2_response` (`docs/nevpt2_gradient.md`, "The derivative pass",
+//! "Steps"): every state's and h_PQ's ([`PassAdjoint`]) in one
+//! [`gradient::Tenants::with_adjoints`] call ([`adjoint_passes`]), the stores' and partner's leading orbital rows on
 //! gpu0 under the step's claim ([`claim`], `docs/memory.md`, "Batched
 //! only"), in a module of its own beside the step and its passes, which
 //! would pass their length's cap with it.
@@ -13,21 +13,20 @@ use fb_core_gpu::budget::{Budget, Claim, DeviceBuf, DeviceScratch, PinnedScratch
 use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager, GradientInto};
-use fb_mcscf::gradient;
-use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::gradient::{self, MoAdjoint};
 
 use super::passes::{download, pieces};
 use super::tenants::extra;
 use crate::bus::Shared;
 use crate::steps::GPU0;
-use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
+use crate::steps::nevpt2::response::Coupling;
 use crate::steps::nevpt2::response::lambda::on_host;
 
 /// The claim on gpu0 of the `k` stores' and their partner's leading
 /// orbital rows over `q` aux functions and `m` orbitals, [`Rank::GammaStores`]: a unit an orbital
 /// row p, one row of each store and of the partner, `(k + 1) q m`
-/// doubles, `m` units. None where the pass is not the shared one beside
-/// `nevpt2_response` ([`extra`]) or where Λ's claims ask for none
+/// doubles, `m` units. None where the pass is not the shared one
+/// ([`extra`]) or where Λ's claims ask for none
 /// ([`on_host`]). No unit makes an element of the step's heap buffers
 /// resident: the stores and the partner stay whole on the heap, the
 /// rows past the grant the pass's host part.
@@ -125,6 +124,21 @@ impl<'a> Solution<'a> {
     }
 }
 
+/// One functional's multipliers and extra MO adjoint as the shared pass
+/// takes them, a response step's `Output`'s: a state's or a coupling's
+/// h_PQ's.
+pub(in crate::steps) struct PassAdjoint<'a> {
+    /// The mix over the roots.
+    pub(in crate::steps) mix: &'a [f64],
+    /// ζ's pair matrix; none at one root.
+    pub(in crate::steps) pairs: Option<&'a [f64]>,
+    /// Z over the packed pairs and z every root's, on gpu0.
+    pub(in crate::steps) z: (Part<'a, f64>, Part<'a, f64>),
+    /// Θ every pair of roots; empty at one root.
+    pub(in crate::steps) theta: &'a [f64],
+    pub(in crate::steps) extra: MoAdjoint<'a>,
+}
+
 /// Where the with-adjoint passes write and what they overwrite: the k
 /// stores and the partner on the host, their leading orbital rows on
 /// gpu0, D and W on gpu0 and their pinned ends, and the `Output`'s
@@ -142,15 +156,12 @@ pub(super) struct Stores<'a, 'l, 's> {
     pub(super) densities: &'a mut [f64],
 }
 
-/// The k with-adjoint passes beside `nevpt2_response` (`response`, k
-/// [`adjoints`]), in one [`gradient::Tenants::with_adjoints`] call.
+/// The k with-adjoint passes at a response's `given`, in one
+/// [`gradient::Tenants::with_adjoints`] call.
 ///
-/// Of the `states` of `[gradient] roots` each one's in order at its
-/// multipliers, mix, pairs, Θ and adjoint, then beside a coupling h_PQ's
-/// (of a coupling alone h_PQ's alone), adjoint j's D and W the j-th
-/// `n_ao²` of `into`'s `d` and `w` and its terms the j-th blocks of its
-/// `three_center`, `w_pq` and `densities`; then the [`pieces`] into the
-/// blocks after them. `into`'s `store` holds k stores, `partner` one, on
+/// Adjoint j's D and W are the j-th `n_ao²` of `into`'s `d` and `w` and its
+/// terms the j-th blocks of its `three_center`, `w_pq` and `densities`; then
+/// of a `coupling` with pieces the [`pieces`] into the blocks after them. `into`'s `store` holds k stores, `partner` one, on
 /// the host; `rows` the leading orbital rows on gpu0 the shared call
 /// reads there in their place ([`rows`]), the k stores' then the
 /// partner's. `on` is the step's first pass's.
@@ -161,8 +172,8 @@ pub(super) fn adjoint_passes<'s>(
     on: &Solution<'_>,
     body: &mut gradient::Tenants<'_>,
     held: &mut Held<'_>,
-    response: &Nevpt2ResponseOutput,
-    states: usize,
+    given: &[PassAdjoint<'_>],
+    coupling: Option<&Coupling>,
     into: Stores<'_, '_, 's>,
 ) -> Result<(PinnedScratch<'s, f64>, PinnedScratch<'s, f64>)> {
     let (manager, c, m, nc, a) = (on.manager, on.c, on.m, on.nc, on.a);
@@ -170,29 +181,11 @@ pub(super) fn adjoint_passes<'s>(
     let (store, partner, d, w) = (into.store, into.partner, into.d, into.w);
     let (three_center, w_pq, densities) = (into.three_center, into.w_pq, into.densities);
     let mut ends = (into.h_d, into.h_w);
-    let (count, full) = (Pairs::new(m, nc, a)?.count(), solution.1.len());
-    let (z_o, z_c) = response.multipliers();
-    let coupling = response.coupling();
     let blocks = densities.len() / (2 * m * m);
     let size = (three_center.len() / blocks, w_pq.len() / blocks, 2 * m * m);
     let (n2, big) = (m * m, partner.len());
-    // Each state's MO adjoint, then h_PQ's, held for the call's borrows.
-    let extras: Vec<_> = (0..states)
-        .map(|j| response.adjoint(j))
-        .chain(coupling.map(|q| q.h_pq.adjoint()))
-        .collect();
-    let adjoints: Vec<_> = (extras.iter().enumerate())
-        .map(|(j, extra)| {
-            if let Some(q) = coupling.filter(|_| j == states) {
-                let h = &q.h_pq;
-                let z = (part(&h.z_o, 0, count), part(&h.z_c, 0, full), &h.theta[..]);
-                ((&h.mix[..], Some(&h.pairs[..])), z, extra)
-            } else {
-                let z = (part(z_o, j * count, count), part(z_c, j * full, full));
-                let mix = (response.mix(j), response.pairs(j));
-                (mix, (z.0, z.1, response.theta(j)), extra)
-            }
-        })
+    let adjoints: Vec<_> = (given.iter())
+        .map(|g| ((g.mix, g.pairs), (g.z.0, g.z.1, g.theta), &g.extra))
         .collect();
     let k = adjoints.len();
     let (t_ones, t_pieces) = three_center.split_at_mut(k * size.0);

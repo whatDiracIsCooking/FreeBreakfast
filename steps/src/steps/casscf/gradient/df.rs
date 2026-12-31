@@ -6,8 +6,8 @@
 //! [`fb_mcscf::gradient::Tenants::lagrangian`]'s at `casscf_response`'s
 //! multipliers and the root's one-hot mix in their place (v = e_I + u with
 //! dynamic weights, "Dynamic weights"), the store `n_occ × n_mo`; beside
-//! `[nevpt2]` `nevpt2_response`'s, of a QD state at its ρ, ζ and Θ, of a
-//! QD coupling at h_PQ's (its `Coupling::h_pq`); a state each of
+//! `[caspt2]` `caspt2_response`'s, and beside `[nevpt2]`
+//! `nevpt2_response`'s, of a QD state at its ρ, ζ and Θ, of a QD coupling at h_PQ's (its `Coupling::h_pq`); a state each of
 //! `[gradient] roots`, in its order, at the state's multipliers, adjoint
 //! and mix; with `[gradient]` beside the coupling the states' first and
 //! the coupling's after them, every one of these in one shared
@@ -45,12 +45,13 @@ use super::shared::{Solution, adjoint_passes};
 use super::tenants::{df_least, extra, layout, multipliers, pass_store_len, space_of};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File};
+use crate::steps::caspt2::response::Caspt2ResponseStep;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::densities::{Casscf, Method};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::{DfGradient, DfGradientOutput};
-use crate::steps::nevpt2::response::{Nevpt2ResponseStep, solves_state};
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod pass;
@@ -58,8 +59,8 @@ use pass::{By, functional_mix, host_rdms, state_pass, stores};
 
 /// The CASSCF's `df_gradient`: all-GPU under the manager's lock and every
 /// GPU's, reading the manager, H and the CASSCF's solution, and the
-/// multipliers of `casscf_response` or `nevpt2_response`, each an optional
-/// read it asks for.
+/// multipliers of `casscf_response`, `nevpt2_response` or `caspt2_response`,
+/// each an optional read it asks for.
 impl Step<MainBus> for DfGradient<Casscf> {
     const NAME: &'static str = "df_gradient";
     type Output = DfGradientOutput;
@@ -69,6 +70,7 @@ impl Step<MainBus> for DfGradient<Casscf> {
         CasscfStep,
         Option<CasscfResponseStep>,
         Option<Nevpt2ResponseStep>,
+        Option<Caspt2ResponseStep>,
     );
     type Request = ();
 
@@ -91,7 +93,7 @@ impl Step<MainBus> for DfGradient<Casscf> {
     }
 
     /// On the heap the terms, W_PQ, D and W, the store and its partner;
-    /// beside `nevpt2_response` the claim on gpu0 of their leading orbital
+    /// beside an extra MO adjoint the claim on gpu0 of their leading orbital
     /// rows (`shared::claim`).
     /// Its scratch on gpu0 (the `tenants` module's layout, the strings and
     /// [`EriManager::active_space`](fb_integrals::df_eri::EriManager::active_space)'s among it), the manager's tenants
@@ -201,17 +203,14 @@ impl Step<MainBus> for DfGradient<Casscf> {
             (sets, part(casscf.vectors(), root * dim, dim)),
         )?;
         let response = view.read_optional(CasscfResponseStep);
-        let state = solves_state(&shared.config);
-        let multipliers = (response.as_deref(), nevpt2.as_deref());
-        functional_mix(
-            &mut out.mix,
-            multipliers.0,
-            multipliers.1,
-            state,
-            pair,
-            root,
-        );
-        let gammas = if response.is_some() || nevpt2.is_some() {
+        let caspt2 = view.read_optional(Caspt2ResponseStep);
+        let given = match (&nevpt2, &caspt2) {
+            (Some(o), _) => o.passes(),
+            (None, Some(o)) => Vec::from([o.pass()]),
+            (None, None) => Vec::new(),
+        };
+        functional_mix(&mut out.mix, response.as_deref(), given.first(), pair, root);
+        let gammas = if response.is_some() || !given.is_empty() {
             None
         } else {
             let ends = [t.h_gamma, t.h_gamma2];
@@ -238,18 +237,21 @@ impl Step<MainBus> for DfGradient<Casscf> {
             ppaa: part(&ppaa, 0, m * m * a * a),
             papa: part(&papa, 0, m * m * a * a),
         };
-        // Beside `nevpt2_response` every with-adjoint pass in one call,
-        // then the pieces'.
-        if let (None, Some(nevpt2)) = (&response, &nevpt2) {
+        // Every with-adjoint pass in one call, then the pieces'.
+        if response.is_none() && !given.is_empty() {
             let mut body = t.body.carve(scratch)?;
-            let states = usize::from(state || nevpt2.coupling().is_none());
-            let states = states * passes::states(&shared.config);
+            let coupling = nevpt2.as_ref().and_then(|o| o.coupling());
             let (into, _) = stores(out, &mut d, &mut w, ends, true);
-            adjoint_passes(&at, &mut body, held, nevpt2, states, into)?;
+            adjoint_passes(&at, &mut body, held, &given, coupling, into)?;
             drop(pass);
             return Ok(());
         }
-        let by = By::new(multipliers.0, pair, gammas, part(&generalized, 0, m * m));
+        let by = By::new(
+            response.as_deref(),
+            pair,
+            gammas,
+            part(&generalized, 0, m * m),
+        );
         let (into, mix) = stores(out, &mut d, &mut w, ends, false);
         let (h_d, _) = state_pass(&at, held, scratch, t.body, by, mix, into)?;
         drop(pass);
@@ -282,8 +284,8 @@ impl Step<MainBus> for DfGradient<Casscf> {
     }
 }
 
-/// The adjoints `DfGradient<Casscf>`'s one shared pass takes: beside
-/// `nevpt2_response` ([`extra`]) every pass but the pieces'
+/// The adjoints `DfGradient<Casscf>`'s one shared pass takes: beside an
+/// extra MO adjoint ([`extra`]) every pass but the pieces'
 /// ([`passes::adjoints`]), else one.
 fn adjoints(shared: &Shared) -> usize {
     match extra(shared) {
@@ -298,7 +300,8 @@ impl Entry for DfGradient<Casscf> {
     type Options = crate::StepTable;
     const METHOD: Option<&'static str> = Some(Casscf::ENERGY);
 
-    /// The step whose multipliers the pass takes, `casscf_response` or `nevpt2_response`.
+    /// The step whose multipliers the pass takes, `casscf_response`, `nevpt2_response` or
+    /// `caspt2_response`.
     fn requests(shared: &Shared) -> Vec<&'static str> {
         Vec::from_iter(multipliers(shared))
     }

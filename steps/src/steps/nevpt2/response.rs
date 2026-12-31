@@ -17,6 +17,7 @@ pub(in crate::steps::nevpt2) mod nac;
 pub(crate) mod options;
 mod output;
 mod parts;
+mod passes;
 mod pc_u;
 pub(in crate::steps) mod prelude;
 mod qd;

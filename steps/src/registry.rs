@@ -415,6 +415,7 @@ steps! {
     casci::CasciStep,
     casscf::CasscfStep,
     nevpt2::response::Nevpt2ResponseStep,
+    caspt2::response::Caspt2ResponseStep,
     casscf::gradient::response::CasscfResponseStep,
     gradient::df::DfGradient<Casscf>,
     densities::Densities<Casscf>,
@@ -450,11 +451,15 @@ fn run_method(shared: &Shared) -> &'static str {
 }
 
 /// The method whose property rows a run of method `method` takes where
-/// it has none of its own: NEVPT2's the CASSCF's, whose gradient NEVPT2's
-/// is behind `nevpt2_response` (`docs/derivatives.md`, "One registry row
-/// an instantiation"); none for every other.
+/// it has none of its own: NEVPT2's and CASPT2's the CASSCF's, whose
+/// gradient theirs is behind their response (`docs/derivatives.md`, "One
+/// registry row an instantiation"); none for every other.
 pub(crate) fn over(method: &str) -> Option<&'static str> {
-    (method == <nevpt2::Nevpt2Step as Step<MainBus>>::NAME).then_some(Casscf::ENERGY)
+    let names = [
+        <nevpt2::Nevpt2Step as Step<MainBus>>::NAME,
+        <caspt2::Caspt2Step as Step<MainBus>>::NAME,
+    ];
+    names.contains(&method).then_some(Casscf::ENERGY)
 }
 
 /// The row of the step named `name` the run of method `method` plans: a
@@ -636,7 +641,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 83, "the steps");
+        assert_eq!(steps, 84, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -703,7 +708,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 83, "the step tables the registry parses");
+        assert_eq!(parsed, 84, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),
