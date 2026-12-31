@@ -17,17 +17,25 @@
 //! integral derivatives are over the unit Cartesians. Agreement with the
 //! directional reference is the assembly's check (a).
 //!
-//! **`z_terms`' bar** is the summation bound instead. Its k = 2 group's
-//! second-order values are a central difference at step h, the stencil's
-//! points weighted w_k / h, so they cancel at about h⁻¹ times the share,
-//! and the device's reductions reorder from plan to plan: 1e-10 of its
-//! own largest is no round-off bound. Two runs of a sum of N terms are
-//! within 2 N u Σ|terms| (u = 2⁻⁵³, the worst-case recursive bound, each
-//! run's), N = n_ao² n_aux, the longest reduction (a value's over the AO
-//! pairs and the aux functions), and Σ|terms| the three groups'
-//! magnitudes plus the stencil's, Σ_k |w_k / h| |V_k|
-//! (`df_cubic::k2_z_magnitude`), all from the same plan, at the largest;
-//! under SC through |P| on every index.
+//! **`z_terms`' bar** is ε (N + κ(M)) Σ|summands| at the largest: two
+//! evaluations, each within half of it, compared at one (Z, z) and one set
+//! of columns. The summands are its three groups' magnitudes and k = 2's
+//! stencil's, Σ_k |w_k / h| |V_k| (`df_cubic::k2_z_magnitude`), all from
+//! this plan, under SC through |P| on every index: the group's
+//! second-order values are a central difference at step h, whose points
+//! cancel at about h⁻¹ times the share. The two factors:
+//! - **N, the reductions'**, `n_ao² n_aux`: the longest, a value's over the
+//!   AO pairs and the aux functions, N u of its terms' magnitudes in any
+//!   order (u = ε / 2).
+//! - **κ(M), the fit's**: every point V_k solves against the aux metric's
+//!   factor again, and a solve moves each fitted coefficient by about
+//!   ε κ(M) of itself (`fb-mcscf`'s `cubic_explicit_fit_device.rs`, "One
+//!   evaluation's rounding"; `sa_terms_transition_device.rs` takes the same
+//!   stencil's bar from it). κ(M) is computed here from the metric.
+//!
+//! Each plan solves its CASSCF point again, to `SA_POINT_TOL_GRAD`. That
+//! moves every stencil point alike, so the share by first order in the
+//! tolerance, not h⁻¹ times it, and the bar leaves it out.
 //!
 //! Slow: the assembly's three plans and this one.
 
@@ -48,6 +56,7 @@ use common::nevpt2_water::{
     self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
 };
 use common::pass::{download_part, upload};
+use fb_core::dense::jacobi;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
@@ -90,14 +99,16 @@ struct Extra {
 }
 
 /// What the probe saw: the root, the four parts, and `z_terms`' three
-/// groups (k = 2, 1, 0) apart, each from its own accumulator, and k =
-/// 2's stencil's magnitudes (`k2_z_magnitude`).
+/// groups (k = 2, 1, 0) apart, each from its own accumulator, k = 2's
+/// stencil's magnitudes (`k2_z_magnitude`), and the aux metric's
+/// condition number κ(M).
 #[derive(Default)]
 struct Got {
     root: Vec<f64>,
     parts: [Vec<f64>; 4],
     groups: [Vec<f64>; 3],
     stencil: Vec<f64>,
+    condition: f64,
 }
 
 /// gpu0's buffers: the metric and M¹, the active space's four, and the
@@ -332,6 +343,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 parts,
                 groups,
                 stencil,
+                condition: condition(&s.metric, q),
             })
         })?;
         *got.get_mut().expect("unpoisoned") = Some(seen);
@@ -357,6 +369,15 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     ) -> Status {
         Ok(())
     }
+}
+
+/// The condition number of the symmetric positive `n × n` `a`.
+fn condition(a: &[f64], n: usize) -> f64 {
+    let (mut d, mut vectors) = (a.to_vec(), vec![0.0; n * n]);
+    jacobi(&mut d, &mut vectors, n);
+    let spectrum = d.iter().step_by(n + 1);
+    let largest = spectrum.clone().fold(0.0_f64, |l, v| l.max(*v));
+    largest / spectrum.fold(f64::INFINITY, |l, v| l.min(*v))
 }
 
 /// The probe's plan at the point `p` (the module's inputs).
@@ -456,14 +477,12 @@ fn the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc() {
             let abs: Vec<f64> = proj.iter().map(|x| x.abs()).collect();
             summands = projected(&summands, &abs, n);
         }
-        // The summation bound (the module's doc): two runs of the longest
-        // reduction, N = n_ao² n_aux terms, each within N u of its terms'
-        // magnitudes, so 2 N u Σ|summands| apart, at the largest.
+        // ε (N + κ(M)) Σ|summands| (the module's doc), at the largest.
         let w = &p.water;
         let (n_ao, n_aux) = (w.c.len() / w.n_mo, p.b_mo.len() / (w.n_mo * w.n_mo));
         let reduction = (n_ao * n_ao * n_aux) as f64;
         let largest_summand = summands.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
-        let z_bar = 2.0 * reduction * f64::EPSILON / 2.0 * largest_summand;
+        let z_bar = f64::EPSILON * (reduction + got.condition) * largest_summand;
         let want = assembly_parts(p, &NAMES);
         println!(
             "{contraction:?}: the assembly, {:.1} s",
@@ -486,8 +505,9 @@ fn the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc() {
                 println!(
                     "{contraction:?} z_terms: Σ|summands| at its largest {largest_summand:.3e} \
                      (k = 2's stencil's {stencil_largest:.3e}), N = n_ao² n_aux = {reduction:.0}, \
-                     the miss {:.3e} u Σ|summands|",
-                    miss / (f64::EPSILON / 2.0 * largest_summand)
+                     κ(M) = {:.3e}, the miss {:.3e} ε Σ|summands|",
+                    got.condition,
+                    miss / (f64::EPSILON * largest_summand)
                 );
             }
             println!(
