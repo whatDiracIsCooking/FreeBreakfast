@@ -97,20 +97,25 @@ fn each_root_of_an_equal_average_is_the_reference_and_its_energy_is_caspt2s() {
     }
 }
 
-/// Roots 0 and 2 at weights (0.5, 0.3, 0.2), whose pairs Θ rotates. Root 1
-/// keeps a metric mode at 1e-8 of its largest, which carries rounding to
-/// the gate's bar (`docs/measured/caspt2_gradient.md`).
+/// Every root at weights (0.5, 0.3, 0.2), whose pairs Θ rotates; root 1
+/// keeps a metric mode at 1e-8 of its largest.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_root_at_fixed_weights_is_the_reference_and_its_energy_is_caspt2s() {
     let file = "caspt2_gradient/h2co_skew_ccpvdz_sa3_w532";
     let keys = "weights = [0.5, 0.3, 0.2]\n";
-    for (report, _) in roots_hold(file, "h2co_skew_ccpvdz_sa3_weighted", keys, None, &[0, 2]) {
+    for (report, _) in roots_hold(
+        file,
+        "h2co_skew_ccpvdz_sa3_weighted",
+        keys,
+        None,
+        &[0, 1, 2],
+    ) {
         assert_eq!(report.max_zeta, Some(0.0), "no pair of equal weights");
     }
 }
 
-/// Roots 0 and 2 at β = 3, root 1 left out as at the fixed weights: the
+/// Every root at β = 3: the
 /// record's mix summing to 1, its u to 0, and each root's Z-vector's
 /// residual at or under the tolerance.
 ///
@@ -124,7 +129,7 @@ fn a_root_at_dynamic_weights_is_the_reference_and_its_energy_is_caspt2s() {
         return;
     }
     let file = "caspt2_gradient_dw/h2co_skew_ccpvdz_sa3_dw";
-    for (_, record) in roots_hold(file, "h2co_skew_ccpvdz_sa3", "", Some(3.0), &[0, 2]) {
+    for (_, record) in roots_hold(file, "h2co_skew_ccpvdz_sa3", "", Some(3.0), &[0, 1, 2]) {
         assert_eq!(record["dynamic_weights_beta"], 3.0);
         let doubles = |key: &str| -> Vec<f64> {
             (record[key].as_array().expect(key).iter())
