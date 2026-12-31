@@ -50,6 +50,7 @@ use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, 
 use crate::nevpt2::sc_adjoint::EnergyBars;
 
 pub(super) mod downstream;
+pub(super) mod own_fock;
 mod stages;
 
 impl<'a> Tenants<'a> {

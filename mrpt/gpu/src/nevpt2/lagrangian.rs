@@ -57,6 +57,7 @@ use gate::Gate;
 pub use qd_steps::downstream::{
     CasPart, FockSeed, FockTerms, Inactive, Lent, PairRule, Responded, Shape,
 };
+pub use qd_steps::own_fock::{OwnBars, OwnFock, OwnFocks, OwnInactive};
 pub use spans::Spans;
 pub(crate) use w_checks::check_w;
 pub use w_checks::state;

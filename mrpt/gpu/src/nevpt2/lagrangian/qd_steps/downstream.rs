@@ -21,6 +21,7 @@
 //! |---|---|---|
 //! | One root | at weight 1 | V = \[1\] |
 //! | The W form over an average | at the average's roots and weights | V, every pair [`PairRule::Whole`] |
+//! | Each state over a Fock of its own | in the caller's adjoint, by [`Lent::own`]; f^SA's bar by [`Tenants::phi`], with no z^c | V, every pair [`PairRule::Whole`] |
 //! | Root r of an average | at C R_r, h and B there, root r alone at weight 1, `column` r | V one-hot at r, [`PairRule::Divided`] |
 //!
 //! In the last the caller turns h̄ and Λ back between the two. NEVPT2's
@@ -43,8 +44,9 @@ use fb_mcscf::zvector::rotating_pairs;
 use super::super::Spans;
 use super::super::w_checks::uniform_pairs;
 use super::super::{Adjoints, GPU0, Point, Response, Solved, Tenants};
+use super::own_fock::OwnFocks;
 use super::stages::{Rows, WeightTerms};
-use crate::nevpt2::adjoint::{BRead, LambdaMo};
+use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo};
 use crate::nevpt2::zc;
 
 /// A functional's bar on the Fock it reads, and that Fock, each `n_mo²` on
@@ -157,6 +159,9 @@ pub struct Lent<'t, 'a> {
     pub host: &'t mut Option<PinnedScratch<'a, f64>>,
     /// The sigma over the roots' strings; the downstream sets its operator.
     pub sigma: &'t mut Sigma<'a>,
+    /// What a Fock beside the point's takes for its z^c and Φ inside the
+    /// caller's adjoint; the downstream writes over it.
+    pub own: OwnFocks<'t, 'a>,
 }
 
 /// What [`Spans::downstream`] is laid out for.
@@ -190,6 +195,14 @@ impl<'a> Tenants<'a> {
             scratch: &mut self.scratch,
             host: &mut self.host,
             sigma: &mut self.sigma,
+            own: OwnFocks {
+                method: self.method,
+                f: self.f,
+                a: part_mut(&mut self.a, 0, self.f.n_mo().pow(2)),
+                z: part_mut(&mut self.z, 0, self.f.n_mo().pow(2)),
+                w_act: part_mut(&mut self.w_act, 0, self.f.counts.act.pow(2)),
+                work: &mut self.work,
+            },
         }
     }
 
@@ -252,25 +265,87 @@ impl<'a> Tenants<'a> {
         };
         self.source(point, held, &mut sums)?;
         let multipliers = self.qd_inactive(held, terms, inactive)?;
-        // ⟨𝒲, γ_r⟩ off ⟨c_r, y^c_r⟩ = 2 w_r ⟨𝒲, γ_r⟩, c_r · ȳ_r taken before
-        // y^c joins ȳ and after.
-        let n = point.weights.len();
-        let along = |tenants: &mut Self, held: &mut Held<'_>| match terms.weighted {
-            true => tenants.overlaps(held, &point.roots, terms.column),
-            false => Ok(Vec::new()),
-        };
-        let before = along(self, held)?;
-        let phi = self.qd_phi(held.gpu(GPU0), point, b, terms.column, &mut sums)?;
-        let after = along(self, held)?;
-        let p = (before.iter().zip(&after).step_by(n + 1))
-            .zip(point.weights)
-            .map(|((before, after), w)| 0.5 * (after - before) / w)
-            .collect();
+        let (phi, p) = self.phi_and_p(held, point, b, terms.column, terms.weighted, &mut sums)?;
         Ok(Inactive {
             multipliers,
             phi,
             p,
         })
+    }
+
+    /// Φ = ⟨f̄, f⟩ alone backwards, over a functional that owes f no
+    /// inactive condition: [`Tenants::inactive`] without its z^c, at any
+    /// `point` whose h and B are given, and so at no A and no ε.
+    ///
+    /// `bar` is f̄, `n_mo²` symmetric on gpu0. h̄ gains it, Λ gains Λ^Φ and ȳ
+    /// from root 0 y^c, raw. Φ is returned, and with `weighted` ⟨𝒲, γ_r⟩ a
+    /// root, else none.
+    ///
+    /// # Errors
+    /// [`zc::adjoint_batched`]'s; a read's or an enqueue's failure.
+    ///
+    /// # Panics
+    /// [`Tenants::inactive`]'s.
+    #[debug_requires(
+        eq!(bar.len(), self.f.n_mo().pow(2)) && eq!(point.h_mo.len(), self.f.n_mo().pow(2)),
+        "f̄ and h are n_mo²"
+    )]
+    #[debug_requires(
+        eq!(point.roots.len(), point.weights.len() * self.dim)
+            && point.weights.len() <= self.seeds * self.roots,
+        "a CI vector a weight, among the tenants' ȳ"
+    )]
+    #[debug_requires(
+        !weighted || point.weights.iter().all(|&w| w > 0.0),
+        "p divides by each weight"
+    )]
+    #[track_caller]
+    pub fn phi<H: DeviceSliceMut<f64>, L: LambdaMo, X: DeviceSliceMut<f64>>(
+        &mut self,
+        held: &mut Held<'_>,
+        point: &Point<'_>,
+        b: BRead<'_, '_, PinnedScratch<'a, f64>>,
+        bar: &Part<'_, f64>,
+        weighted: bool,
+        sums: &mut Adjoints<'_, H, L, X>,
+    ) -> Result<(f64, Vec<f64>)> {
+        let mut sums = Adjoints {
+            h_bar: &mut *sums.h_bar,
+            lambda: sums.lambda.at(),
+            x: &mut *sums.x,
+        };
+        let mut z = part_mut(&mut self.z, 0, bar.len());
+        held.gpu(GPU0).stream().copy_device(&mut z, bar)?;
+        self.phi_and_p(held, point, b, 0, weighted, &mut sums)
+    }
+
+    /// Φ backwards at the tenants' z onto `sums` and ȳ from root `column`,
+    /// and with `weighted` ⟨𝒲, γ_r⟩ a root.
+    #[track_caller]
+    fn phi_and_p<H: DeviceSliceMut<f64>, X>(
+        &mut self,
+        held: &mut Held<'_>,
+        point: &Point<'_>,
+        b: BRead<'_, '_, PinnedScratch<'a, f64>>,
+        column: usize,
+        weighted: bool,
+        sums: &mut Adjoints<'_, H, LambdaAt<'_>, X>,
+    ) -> Result<(f64, Vec<f64>)> {
+        // ⟨𝒲, γ_r⟩ off ⟨c_r, y^c_r⟩ = 2 w_r ⟨𝒲, γ_r⟩, c_r · ȳ_r taken before
+        // y^c joins ȳ and after.
+        let n = point.weights.len();
+        let along = |tenants: &mut Self, held: &mut Held<'_>| match weighted {
+            true => tenants.overlaps(held, &point.roots, column),
+            false => Ok(Vec::new()),
+        };
+        let before = along(self, held)?;
+        let phi = self.qd_phi(held.gpu(GPU0), point, b, column, sums)?;
+        let after = along(self, held)?;
+        let p = (before.iter().zip(&after).step_by(n + 1))
+            .zip(point.weights)
+            .map(|((before, after), w)| 0.5 * (after - before) / w)
+            .collect();
+        Ok((phi, p))
     }
 
     /// The multipliers of the Lagrangian of a functional whose h̄, Λ and ȳ
