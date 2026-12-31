@@ -15,6 +15,9 @@
 //!   shift over three roots, and at an imaginary one with the O 1s frozen;
 //!   the gate runs the last two at the first W, along the four directions
 //!   at once.
+//! - **p_r = ⟨𝒲, γ_r⟩ alone is XMS's derivative in w_r**, 𝒲 Φ's at z = f̄,
+//!   each weight by itself, within 1e-8 of the largest: no γ̄_SA beside it
+//!   (`docs/caspt2_gradient.md`, "Dynamic weights").
 //! - **XDW at ζ = 50 and RMS too**, each state's Φ_I at z = f̄_I added in
 //!   its frame, the frames those canonical at the base, held.
 //! - **At ζ = 0 and equal weights, in the orbitals as they are, XDW's are
@@ -58,6 +61,8 @@ use crate::nevpt2_pc_lift_device::excited;
 
 /// The bars against the difference, of the largest term.
 const DIFFERENCE: f64 = 1e-7;
+/// p_r against the difference in w_r, of the largest p.
+const EXPLICIT: f64 = 1e-8;
 /// Every solve's stop.
 const RESIDUAL: f64 = 1e-13;
 /// The step along a direction of unit norm.
@@ -132,6 +137,14 @@ impl At {
         let total = triangle_len(n) as f64;
         at.weights = (0..n).map(|r| (n - r) as f64 / total).collect();
         at
+    }
+
+    /// p_r = ⟨𝒲, γ_r⟩ a root, `w_act` [`Held::phi`]'s 𝒲.
+    fn explicit(&self, w_act: &[f64]) -> Vec<f64> {
+        let (sets, a) = (self.sets(), self.raw.space.counts.act);
+        (self.raw.ci.chunks(self.raw.ci.len() / self.roots()))
+            .map(|c| dot(c, &excited((&sets[0], &sets[1]), a, w_act, c)))
+            .collect()
     }
 
     /// `(K₁ K₂ + K₃) c` of each of the `n` vectors of `c`, a seeded
@@ -544,7 +557,6 @@ fn hold_at<const N: usize>(
     let mut seeded = Seeded::splitmix64(SEED + 2);
     let ws = traces.map(|trace| weighting(&mut seeded, n, trace));
     let d = at.directions();
-    let (sets, a) = (at.sets(), at.raw.space.counts.act);
 
     let (u, frames, got) = over(&gpu, &at, shift, |held, forwarded, arrays| {
         let Forwarded { omega, energy } = forwarded;
@@ -593,10 +605,7 @@ fn hold_at<const N: usize>(
                 "{name}: tr V is {own}, not {want}"
             );
             let phi = held.phi(&got.fock, &mut got.bars);
-            // p_r = ⟨𝒲, γ_r⟩.
-            let p: Vec<f64> = (at.raw.ci.chunks(at.raw.ci.len() / n))
-                .map(|c| dot(c, &excited((&sets[0], &sets[1]), a, &phi, c)))
-                .collect();
+            let p = at.explicit(&phi);
             let of = [0, 1, 2].map(|k| dot(&got.bars[k], &d[k]));
             ([of[0], of[1], of[2], dot(&p, &d[3])], got.of)
         });
@@ -827,6 +836,40 @@ fn the_kept_spans_turn_is_in_the_bars() {
 #[ignore = "tier 4: needs a GPU"]
 fn the_kept_spans_turn_is_in_xdws_bars() {
     hold_at_the_floor(Form::Dynamic(50.0, None));
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_explicit_derivative_in_each_weight_is_w_over_gamma_r_alone() {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    fb_ci::check_library().unwrap();
+    let at = At::seeded("lih_631g_cas22_sa3", Form::Xms);
+    let n = at.roots();
+    let w = weighting(&mut Seeded::splitmix64(SEED + 5), n, 1.0);
+    let shift = Shift::new(0.0, 0.2).unwrap();
+    let (u, v, p) = over(&gpu, &at, shift, |held, forwarded, arrays| {
+        let mut got = held.bars(forwarded, arrays, &w);
+        let w_act = held.phi(&got.fock, &mut got.bars);
+        let p = at.explicit(&w_act);
+        (forwarded.energy.rotation.clone(), got.of.mix, p)
+    });
+    let largest = p.iter().fold(0.0_f64, |most, p| most.max(p.abs()));
+    for (r, p) in p.iter().enumerate() {
+        let mut alone = vec![0.0; n];
+        alone[r] = 1.0;
+        let d = [Vec::new(), Vec::new(), Vec::new(), alone];
+        let want = FIRST_5.accumulate(STEP, |k| {
+            let moved = at.moved(&d, &[3], f64::from(k) * STEP);
+            values(&gpu, &moved, shift, &u, [(&w, &v)])
+        })[0];
+        let miss = (p - want).abs() / largest;
+        println!("root {r}: p {p:.9e} against {want:.9e}, {miss:.1e} of {largest:.1e}");
+        assert!(
+            miss <= EXPLICIT,
+            "root {r}: p is {p}, off the difference {want} by {miss:e} of the largest"
+        );
+    }
 }
 
 #[test]
