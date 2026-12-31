@@ -47,7 +47,8 @@ fn the_guess_round_trips_through_guess_npy() {
 /// The guess writes `guess.npy` at its own end, in execute mode: after
 /// [`run`] and before [`Run::write`](fb_steps::Run::write), the file is
 /// there and `timing.json`, the run's end, is not; no temporary is left
-/// beside it, and no `d.npy`, its old name.
+/// beside it, and no `d.npy`, its old name. The run took no card, and
+/// `timing.json`'s `cards` is empty.
 #[test]
 fn guess_npy_is_written_at_the_steps_end() {
     let dir = common::fresh_output("guess_files_host_end");
@@ -58,6 +59,10 @@ fn guess_npy_is_written_at_the_steps_end() {
     assert!(!dir.join("timing.json").exists(), "before the run's end");
     assert!(!dir.join("guess.npy.tmp").exists(), "renamed");
     ran.write().unwrap();
+    let text = std::fs::read_to_string(dir.join("timing.json")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let cards = record["cards"].as_array().unwrap();
+    assert!(cards.is_empty(), "no card taken: {cards:?}");
     assert!(!dir.join("d.npy").exists(), "the old name");
     std::fs::remove_dir_all(&dir).unwrap();
 }
