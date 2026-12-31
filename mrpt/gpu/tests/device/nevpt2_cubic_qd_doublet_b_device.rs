@@ -33,8 +33,9 @@
 //!   changed `qd_doublet_point.json`; the record names the θ rows and how
 //!   many are ten bars clear.
 //!
-//! Slow: `the_qd_doublet_b_guard_fails_on_a_changed_point` is its fast
-//! representative.
+//! L_x at the point, fresh L_x·v and the guard are `qd_doublet_b_shares`' slow
+//! case's, whose evaluations hold L_x too
+//! (`nevpt2_cubic_qd_doublet_b_shares_device.rs`).
 
 #![expect(
     clippy::disallowed_macros,
@@ -48,7 +49,7 @@ use common::nevpt2_cubic::qd::b::{self as qd_b, cross_irrep, in_plane};
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{Point, Qd};
 use common::nevpt2_cubic::{self, Manifest};
-use common::nevpt2_water::{self as water, Contraction};
+use common::nevpt2_water::Contraction;
 use fb_core::primitives::max_abs;
 use fb_core::stencil::FIRST_5;
 use serde_json::{Value, json};
@@ -60,7 +61,7 @@ use crate::nevpt2_cubic_qd_unequal_b_device::{
     BAR, CHECK, DELTA, KS, Ladder, RATIO_WINDOW, check_a, check_coordinates, check_moves,
     direction_widths, dot, epsilon, numbers, unit,
 };
-use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, directions, vanishes_at_the_point};
+use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, directions};
 
 /// The set.
 const SET: &str = "qd_doublet_b";
@@ -68,8 +69,6 @@ const SET: &str = "qd_doublet_b";
 const REACH: f64 = 6.25e-3;
 /// SC's steps are 2⁻ⁿ from n = 10 down (the module's doc).
 const SC_FROM: i32 = 10;
-/// The guard's bar on L_x·v: the same arithmetic at the same inputs.
-const GUARD: [(&str, f64); 1] = [("directional_sc", 1e-9)];
 
 /// The point, timed.
 fn point() -> Point {
@@ -83,7 +82,7 @@ fn point() -> Point {
 }
 
 /// SC's state, the set's one.
-fn sc(p: &Point) -> &Qd {
+pub(crate) fn sc(p: &Point) -> &Qd {
     let qd = &p.qd[0];
     assert_eq!(qd.contraction, Contraction::Sc, "SC is the point's first");
     qd
@@ -100,13 +99,13 @@ fn sc_step(w: f64) -> f64 {
 }
 
 /// Coordinate `x`'s line: e_x's in-plane part.
-fn line(p: &Point, x: usize) -> Vec<f64> {
+pub(crate) fn line(p: &Point, x: usize) -> Vec<f64> {
     in_plane(p, &unit(p.coordinates(), x))
 }
 
 /// Check (a)'s unit directions, `qd_unequal_lx`'s with their rows across
 /// the irreps zeroed.
-fn kept_directions(p: &Point) -> Vec<Vec<f64>> {
+pub(crate) fn kept_directions(p: &Point) -> Vec<Vec<f64>> {
     let cross = cross_irrep(p);
     directions(p)
         .into_iter()
@@ -135,71 +134,6 @@ fn array(file: &str) -> (Vec<usize>, Vec<f64>) {
     let mut v = vec![0.0; shape.iter().product()];
     fb_io::npy::read_npy_c_into(&at, &shape, &mut v).unwrap_or_else(|e| again(&e));
     (shape, v)
-}
-
-/// L_x at the point, L_x·v at check (a)'s ±h geometries against the
-/// committed difference of L there, and the guard (the module's doc).
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_doublet_lagrangian_gradient_is_the_difference_at_the_check_geometries() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let p = point();
-    let manifest = Manifest::read(SET);
-    let record = &manifest.doc["record"];
-    let n3 = p.coordinates();
-    let checks = check_coordinates(n3);
-    assert_eq!(
-        checks.iter().map(|&x| x as f64).collect::<Vec<f64>>(),
-        numbers(&record["check_a"]["coordinates"]),
-        "check (a)'s coordinates are the generator's"
-    );
-    let vs = kept_directions(&p);
-    let qd = sc(&p);
-    assert!(
-        qd.residual <= water::TOLERANCE,
-        "sc: the Z-vector's residual is {:e}",
-        qd.residual
-    );
-    let e = qd_b::evaluate(&p, qd, (0.0, &line(&p, 0)), &[]);
-    vanishes_at_the_point(&p, qd, &e, "qd_doublet_");
-    let hs = numbers(&record["h"]["sc"]);
-    let mut held = Vec::new();
-    for (c, &x) in checks.iter().enumerate() {
-        let (h, e) = (hs[x], line(&p, x));
-        for (side, sign) in [1.0, -1.0].into_iter().enumerate() {
-            let gradient = qd_b::evaluate(&p, qd, (sign * h, &e), &[]).gradient;
-            for (j, v) in vs.iter().enumerate() {
-                let got = dot(&gradient, v);
-                if side == 0 {
-                    held.push(got);
-                }
-                let terms = numbers(&record["check_a"]["sc"][c]["at_h"][side][j]);
-                let want: f64 = terms.iter().sum();
-                let limit = BAR * max_abs(&terms);
-                println!(
-                    "sc: coordinate {x} at {:+.3e}, direction {}: L_x·v {got:.10e}, the \
-                     difference {want:.10e}, off {:.2e} (bar {limit:.2e})",
-                    sign * h,
-                    DIRECTIONS[j],
-                    (got - want).abs()
-                );
-                assert!(
-                    (got - want).abs() <= limit,
-                    "sc: coordinate {x} at {:+e}, direction {}: L_x·v misses the difference by \
-                     {:e}",
-                    sign * h,
-                    DIRECTIONS[j],
-                    (got - want).abs()
-                );
-            }
-        }
-    }
-    let guard = BTreeMap::from([("directional_sc".to_owned(), held)]);
-    let moved = manifest.hold(&guard, &GUARD);
-    println!("the guard moved {moved:.2e}");
 }
 
 /// The guard holds the committed manifest, fails it on a changed

@@ -29,18 +29,19 @@
 //!   recorded beside it; the rest 2⁻¹¹), within b^A's error bar
 //!   Σ_i |v_i| bar_i plus 1e-7 of the largest term's difference
 //!   ([`BAR`]). The generator holds it on its own array, under SC with
-//!   2t under the least w along each v at every ±k geometry. The slow case
-//!   holds fresh L_x·v at each check coordinate's ±h to the committed sum
-//!   of L's terms' differences there, within 1e-7 of the largest term's
-//!   (b^A being their difference, taken only by the generator).
+//!   2t under the least w along each v at every ±k geometry. Fresh
+//!   L_x·v at each check coordinate's ±h is held to the committed sum of
+//!   L's terms' differences there, within 1e-7 of the largest term's
+//!   ([`meets_the_difference`]; b^A being their difference, taken only by
+//!   the generator).
 //! - **The guard** (`qd_unequal_b.json`, `nevpt2_cubic::Manifest`):
 //!   `qd_unequal_point.json` and the arrays by SHA-256, and L_x·v at R₀ +
 //!   h A for each check coordinate and direction within [`GUARD`]; its fast
 //!   case fails it on a changed `qd_unequal_point.json`, the message naming
 //!   the command, and holds the arrays above ten bars in some component.
 //!
-//! Slow: `the_qd_unequal_b_guard_fails_on_a_changed_point` is its fast
-//! representative.
+//! Fresh L_x·v and the guard are `qd_unequal_b_shares`' slow case's, whose
+//! evaluations hold L_x too (`nevpt2_cubic_qd_unequal_b_shares_device.rs`).
 
 #![expect(
     clippy::disallowed_macros,
@@ -244,67 +245,36 @@ fn array(file: &str) -> (Vec<usize>, Vec<f64>) {
     (shape, v)
 }
 
-/// L_x·v at check (a)'s ±h geometries against the committed difference of
-/// L there, and the guard (the module's doc).
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_qd_lagrangian_gradient_is_the_difference_at_the_check_geometries() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
-        return;
-    }
-    let p = point();
-    let manifest = Manifest::read(SET);
-    let record = &manifest.doc["record"];
-    let n3 = p.coordinates();
-    let checks = check_coordinates(n3);
-    let vs = directions(&p);
-    let mut guard = BTreeMap::new();
-    for qd in &p.qd {
-        let at = key(qd.contraction);
-        let hs = numbers(&record["h"][at]);
-        let mut held = Vec::new();
-        for (c, &x) in checks.iter().enumerate() {
-            let (h, e) = (hs[x], unit(n3, x));
-            for (side, sign) in [1.0, -1.0].into_iter().enumerate() {
-                let start = std::time::Instant::now();
-                let gradient = qd_b::evaluate(&p, qd, (sign * h, &e), &[]).gradient;
-                println!(
-                    "{at}: coordinate {x}: L_x at {:+.3e}: {:.1} s",
-                    sign * h,
-                    start.elapsed().as_secs_f64()
-                );
-                for (j, v) in vs.iter().enumerate() {
-                    let got = dot(&gradient, v);
-                    if side == 0 {
-                        held.push(got);
-                    }
-                    let terms = numbers(&record["check_a"][at][c]["at_h"][side][j]);
-                    let want: f64 = terms.iter().sum();
-                    let limit = BAR * max_abs(&terms);
-                    println!(
-                        "{at}: coordinate {x} at {:+.3e}, direction {}: L_x·v {got:.10e}, the \
-                         difference {want:.10e}, off {:.2e} (bar {limit:.2e})",
-                        sign * h,
-                        DIRECTIONS[j],
-                        (got - want).abs()
-                    );
-                    assert!(
-                        (got - want).abs() <= limit,
-                        "{at}: coordinate {x} at {:+e}, direction {}: L_x·v misses the \
-                         difference by {:e}",
-                        sign * h,
-                        DIRECTIONS[j],
-                        (got - want).abs()
-                    );
-                }
-            }
-        }
-        guard.insert(format!("directional_{at}"), held);
-    }
-    let all = bars();
-    let moved = manifest.hold(&guard, &named(&all));
-    println!("the guard moved {moved:.2e}");
+/// L_x·v for each of `vs`, `gradient` L_x at one of check (a)'s
+/// geometries, held to the committed sum of L's terms' differences along v
+/// there (`differences`, that side of a b^A set's `at_h`) within [`BAR`] of
+/// the largest term's; the products. `at` names the geometry.
+///
+/// # Panics
+/// If one is past it.
+pub(crate) fn meets_the_difference(
+    at: &str,
+    differences: &Value,
+    gradient: &[f64],
+    vs: &[Vec<f64>],
+) -> Vec<f64> {
+    (vs.iter().zip(DIRECTIONS).enumerate())
+        .map(|(j, (v, seed))| {
+            let got = dot(gradient, v);
+            let terms = numbers(&differences[j]);
+            let want: f64 = terms.iter().sum();
+            let (off, limit) = ((got - want).abs(), BAR * max_abs(&terms));
+            println!(
+                "{at}, direction {seed}: L_x·v {got:.10e}, the difference {want:.10e}, off \
+                 {off:.2e} (bar {limit:.2e})"
+            );
+            assert!(
+                off <= limit,
+                "{at}, direction {seed}: L_x·v misses the difference by {off:e} (bar {limit:e})"
+            );
+            got
+        })
+        .collect()
 }
 
 /// The guard holds the committed manifest, fails it on a changed
