@@ -1,0 +1,460 @@
+diff --git a/mrpt/gpu/src/nevpt2/state.rs b/mrpt/gpu/src/nevpt2/state.rs
+index 59f6f195c..a219ca307 100644
+--- a/mrpt/gpu/src/nevpt2/state.rs
++++ b/mrpt/gpu/src/nevpt2/state.rs
+@@ -72,6 +72,7 @@ use crate::intermediates::reversed_f3_scratch;
+ mod body;
+ mod coupled;
+ mod couplings;
++mod naf;
+ mod root;
+ mod run;
+
+@@ -175,6 +176,8 @@ pub struct Spans {
+     /// QD's tenants ([`Spans::quasi_degenerate`]), `None` for the
+     /// state-specific result.
+     qd: Option<QdSpans>,
++    /// The projection's ([`Spans::natural`]), `None` for the whole set.
++    naf: Option<naf::NafSpans>,
+ }
+
+ /// QD-NEVPT2's tenants beside the state-specific ones (the module's
+@@ -326,9 +329,28 @@ impl Spans {
+             h_walk_info: pinned.span(1),
+             h_delta: pinned.span(a2),
+             qd: None,
++            naf: None,
+         })
+     }
+
++    /// The same tenants with the classes' B projected onto the natural
++    /// auxiliary functions of `threshold` hartree or more (`state/naf.rs`),
++    /// W's and its eigensolve's after what `device` and `pinned` hold.
++    ///
++    /// # Errors
++    /// `lwork`'s.
++    pub fn natural(
++        mut self,
++        device: &mut Layout,
++        pinned: &mut Layout,
++        threshold: f64,
++        lwork: impl FnMut(usize) -> Result<usize>,
++    ) -> Result<Self> {
++        let q = self.shape.q;
++        self.naf = Some(naf::NafSpans::new(device, pinned, q, threshold, lwork)?);
++        Ok(self)
++    }
++
+     /// The same tenants for QD-NEVPT2 ([`Tenants::quasi_degenerate`]),
+     /// with QD's after what `device` and `pinned` already hold: on gpu0
+     /// every root's dm1, dm2, dm3, f3ca and f3ac, one pair's transition
+diff --git a/mrpt/gpu/src/nevpt2/state/body.rs b/mrpt/gpu/src/nevpt2/state/body.rs
+index f7c850bbd..679883d93 100644
+--- a/mrpt/gpu/src/nevpt2/state/body.rs
++++ b/mrpt/gpu/src/nevpt2/state/body.rs
+@@ -184,7 +184,11 @@ pub(super) fn source<'s, 'l>(
+     let [s0, s1] = slots;
+     let (l0, l1) = (s0.len(), s1.len());
+     Streamed::new(
+-        [whole(aa), whole(ca), whole(va)],
++        [
++            part(aa, 0, counts.lens().aa),
++            part(ca, 0, counts.lens().ca),
++            part(va, 0, counts.lens().va),
++        ],
+         (
+             BHost::Lent(data),
+             [
+diff --git a/mrpt/gpu/src/nevpt2/state/naf.rs b/mrpt/gpu/src/nevpt2/state/naf.rs
+new file mode 100644
+index 000000000..00c19ad18
+--- /dev/null
++++ b/mrpt/gpu/src/nevpt2/state/naf.rs
+@@ -0,0 +1,224 @@
++//! Natural auxiliary functions (#7706): the classes' B projected onto the
++//! eigenvectors of W kept by a threshold.
++//!
++//! `W_PQ = Σ_pq B^P_pq B^Q_pq` over the pairs the classes read, B_aa's as
++//! they are stored, both orders of a pair of B_ca, B_va and B_cv, so those
++//! three count twice. Its eigenvectors with an eigenvalue of at least the
++//! threshold, in hartree and unscaled, are kept, V; each block becomes
++//! `Vᵀ B`, `[x][y][k]` over the kept functions alone, in the head of the
++//! tenant it was built in. At a threshold of 0 every one is kept, W being
++//! positive semidefinite, and the projection is a rotation.
++//!
++//! h2e is built before it, over the whole set: it is the active
++//! Hamiltonian the CASSCF's CI vectors, f3ca and f3ac are over.
++
++use fb_core::error_handling::{Error, Result, Status};
++use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
++use fb_core_gpu::device::{
++    DeviceSlice, DeviceSliceMut, GpuResources, LOWER, OP_N, OP_T, Part, PartMut, blas_extent, part,
++    part_mut, split_at_mut,
++};
++use fb_core_gpu::{scope, turn_read};
++
++use super::GPU0;
++use super::body::Body;
++use crate::integrals::Counts;
++
++/// The projection's tenants and its threshold, hartree.
++pub(super) struct NafSpans {
++    threshold: f64,
++    /// W, then its eigenvectors in place.
++    w: Span<f64>,
++    values: Span<f64>,
++    work: Span<f64>,
++    info: Span<i32>,
++    h_values: Span<f64>,
++    h_info: Span<i32>,
++}
++
++impl NafSpans {
++    /// W over `q` functions, its eigensolve and the read of its values.
++    ///
++    /// # Errors
++    /// `lwork`'s.
++    pub(super) fn new(
++        device: &mut Layout,
++        pinned: &mut Layout,
++        q: usize,
++        threshold: f64,
++        mut lwork: impl FnMut(usize) -> Result<usize>,
++    ) -> Result<Self> {
++        Ok(Self {
++            threshold,
++            w: device.span(q * q),
++            values: device.span(q),
++            work: device.span(lwork(q)?),
++            info: device.span(1),
++            h_values: pinned.span(q),
++            h_info: pinned.span(1),
++        })
++    }
++
++    /// The tenants of `scratch`.
++    pub(super) fn carve<'l>(self, scratch: &'l Lease<'l>) -> Naf<'l> {
++        Naf {
++            threshold: self.threshold,
++            w: scratch.device(GPU0, self.w),
++            values: scratch.device(GPU0, self.values),
++            work: scratch.device(GPU0, self.work),
++            info: scratch.device(GPU0, self.info),
++            h_values: Some(scratch.pinned(GPU0, self.h_values)),
++            h_info: Some(scratch.pinned(GPU0, self.h_info)),
++        }
++    }
++}
++
++/// [`NafSpans`] carved.
++pub(super) struct Naf<'l> {
++    threshold: f64,
++    w: DeviceScratch<'l, f64>,
++    values: DeviceScratch<'l, f64>,
++    work: DeviceScratch<'l, f64>,
++    info: DeviceScratch<'l, i32>,
++    h_values: Option<PinnedScratch<'l, f64>>,
++    h_info: Option<PinnedScratch<'l, i32>>,
++}
++
++impl Naf<'_> {
++    /// Projects `body`'s four blocks of `counts`, and returns the counts
++    /// they are then over, `aux` the functions kept. The transforms'
++    /// scratch and the streamed source's host end stage B_cv.
++    ///
++    /// # Errors
++    /// An enqueue's or a read's failure, `Numerical` for the eigensolve's
++    /// flag, and `InvalidConfig` where the threshold keeps nothing.
++    pub(super) fn project(
++        &mut self,
++        gpu: &GpuResources,
++        body: &mut Body<'_>,
++        counts: &Counts,
++    ) -> Result<Counts> {
++        let q = counts.aux;
++        let lens = counts.lens();
++        let stage = scope!(info, "naf");
++        let on = gpu.stream();
++        let qi = blas_extent("nevpt2 naf: n_aux", q)?;
++        let pairs = |len: usize| blas_extent("nevpt2 naf: a run of pairs", len / q);
++
++        let gram = scope!(info, "naf w");
++        on.zero(&mut self.w)?;
++        for (block, weight) in body.resident.iter().zip([1.0, 2.0, 2.0]) {
++            let k = pairs(block.len())?;
++            gpu.syrk(LOWER, OP_N, qi, k, weight, block, qi, 1.0, &mut self.w, qi)?;
++        }
++        let run = body.mo.len() / q;
++        for at in (0..lens.cv / q).step_by(run) {
++            let count = run.min(lens.cv / q - at);
++            let mut up = part_mut(&mut body.mo, 0, count * q);
++            upload_run(gpu, &mut up, &mut body.h_mo, (at, count), q)?;
++            let k = pairs(count * q)?;
++            gpu.syrk(LOWER, OP_N, qi, k, 2.0, &up, qi, 1.0, &mut self.w, qi)?;
++        }
++        gram.end([on])?;
++
++        let eigen = scope!(info, "naf eigensolve");
++        gpu.syevd(
++            q,
++            &mut self.w,
++            &mut self.values,
++            &mut self.work,
++            &mut self.info,
++        )?;
++        let values = fb_mcscf::home(&mut self.h_values, "nevpt2 naf's values'");
++        let flag = fb_mcscf::home(&mut self.h_info, "nevpt2 naf's flag's");
++        let read = on
++            .download(values, &self.values)?
++            .join(on.download(flag, &self.info)?)?;
++        let (values, flag) = turn_read!(read)?;
++        if flag[0] != 0 {
++            return Err(Error::numerical(format!(
++                "nevpt2: W's eigensolve returned flag {}",
++                flag[0]
++            )));
++        }
++        let dropped = match self.threshold > 0.0 {
++            true => values.partition_point(|&x| x < self.threshold),
++            false => 0,
++        };
++        let kept = q - dropped;
++        log::info!(
++            "nevpt2: natural auxiliary functions: {kept} of {q} kept at {:e} Eh, the discarded \
++             weight {:e} of {:e} Eh",
++            self.threshold,
++            values[..dropped].iter().sum::<f64>(),
++            values.iter().sum::<f64>()
++        );
++        (self.h_values, self.h_info) = (Some(values), Some(flag));
++        drop(eigen);
++        if kept == 0 {
++            return Err(Error::config(format!(
++                "nevpt2: naf_threshold = {:e} keeps no auxiliary function",
++                self.threshold
++            )));
++        }
++
++        let projection = scope!(info, "naf project");
++        let v = part(&self.w, dropped * q, kept * q);
++        let ki = blas_extent("nevpt2 naf: the kept functions", kept)?;
++        let apply = |b: &Part<'_, f64>, to: &mut PartMut<'_, f64>| {
++            let n = pairs(b.len())?;
++            gpu.gemm(OP_T, OP_N, ki, n, qi, 1.0, &v, qi, b, qi, 0.0, to, ki)
++        };
++        // Each resident block through the transforms' scratch, which holds
++        // B_ca, B_aa and B_va side by side.
++        for block in &mut body.resident {
++            let len = block.len() / q * kept;
++            apply(
++                &part(block, 0, block.len()),
++                &mut part_mut(&mut body.mo, 0, len),
++            )?;
++            on.copy_device(&mut part_mut(block, 0, len), &part(&body.mo, 0, len))?;
++        }
++        // B_cv a run at a time, down over its own head: the runs before
++        // this one end at or before it.
++        let staged = body.h_stage.as_ref().map_or(0, |h| h.len());
++        let run = (body.mo.len() / (2 * q)).min(staged / kept);
++        for at in (0..lens.cv / q).step_by(run) {
++            let count = run.min(lens.cv / q - at);
++            let (mut up, mut down) = split_at_mut(&mut body.mo, count * q);
++            upload_run(gpu, &mut up, &mut body.h_mo, (at, count), q)?;
++            apply(&part(&up, 0, count * q), &mut down)?;
++            let end = fb_mcscf::home(&mut body.h_stage, "nevpt2 streamed blocks'");
++            let end = turn_read!(on.download(end, &part(&down, 0, count * kept))?)?;
++            let host = body
++                .h_mo
++                .as_mut()
++                .expect("the transforms' host end is home");
++            host[at * kept..][..count * kept].copy_from_slice(&end[..count * kept]);
++            body.h_stage = Some(end);
++        }
++        projection.end([on])?;
++        stage.end([on])?;
++        Ok(Counts {
++            aux: kept,
++            ..*counts
++        })
++    }
++}
++
++/// B_cv's `count` pairs from `at` on, `q` doubles each, from the host end
++/// into `to`, waited on.
++fn upload_run(
++    gpu: &GpuResources,
++    to: &mut impl DeviceSliceMut<f64>,
++    host: &mut Option<PinnedScratch<'_, f64>>,
++    (at, count): (usize, usize),
++    q: usize,
++) -> Status {
++    let qi = blas_extent("nevpt2 naf: n_aux", q)?;
++    let n = blas_extent("nevpt2 naf: a run of pairs", count)?;
++    let end = fb_mcscf::home(host, "transform's");
++    let copy = gpu.stream().upload_2d(to, qi, (end, at * q), qi, (qi, n))?;
++    *host = Some(turn_read!(copy)?);
++    Ok(())
++}
+diff --git a/mrpt/gpu/src/nevpt2/state/root.rs b/mrpt/gpu/src/nevpt2/state/root.rs
+index 332b9a6c4..c58431e69 100644
+--- a/mrpt/gpu/src/nevpt2/state/root.rs
++++ b/mrpt/gpu/src/nevpt2/state/root.rs
+@@ -3,7 +3,7 @@
+
+ use fb_ci::rdm::{self, rdm3, rdm3_scratch_len};
+ use fb_ci::sigma::Layout as CiLayout;
+-use fb_core::error_handling::Status;
++use fb_core::error_handling::{Result, Status};
+ use fb_core_gpu::budget::DeviceScratch;
+ use fb_core_gpu::device::{DeviceSlice, OP_N, OP_T, part, part_mut, split_at_mut};
+ use fb_core_gpu::flow::Held;
+@@ -15,9 +15,10 @@ use fb_recipes::congruence;
+ use fb_recipes::einsum::{Block, contract, permute};
+
+ use super::body::{Body, Ctx, Once, source, whole};
++use super::naf::Naf;
+ use super::{GPU0, Results, Shape};
+ use crate::class::Batch;
+-use crate::integrals::{MoBlocks, h2e, mo_blocks};
++use crate::integrals::{Counts, MoBlocks, h2e, mo_blocks};
+ use crate::nevpt2::adjoint::tile_of;
+ use crate::nevpt2::sc::EnergyInputs;
+ use crate::nevpt2::{pc, sc};
+@@ -225,14 +226,16 @@ pub(super) fn canonical_fock(
+     Ok(())
+ }
+
+-/// 5: the MO blocks over C_r, h2e, and Σ_b (rb|ba) off `h1e_v_sr`.
++/// 5: the MO blocks over C_r, h2e, the blocks projected where `naf` is
++/// given, and Σ_b (rb|ba) off `h1e_v_sr`; the counts the blocks are over.
+ pub(super) fn mo_blocks_and_h2e(
+     ctx: &Ctx<'_, '_>,
+     held: &mut Held<'_>,
+     body: &mut Body<'_>,
+-) -> Status {
++    naf: Option<&mut Naf<'_>>,
++) -> Result<Counts> {
+     let Shape { n, nf, a, v, .. } = ctx.shape;
+-    let (m, counts, reference) = (n, &ctx.counts, ctx.reference);
++    let (m, counts, reference) = (n, &ctx.shape.counts(), ctx.reference);
+     let stage = scope!(info, "mo blocks");
+     {
+         // B_cv and B_vc empty: left on the host end.
+@@ -267,6 +270,11 @@ pub(super) fn mo_blocks_and_h2e(
+         vc: part(aa, 0, 0),
+     };
+     h2e(gpu, counts, &blocks, &mut body.h2e, &mut body.h2e_scratch)?;
++    let counts = match naf {
++        Some(naf) => naf.project(gpu, body, counts)?,
++        None => *counts,
++    };
++    let [aa, _, va] = &body.resident;
+     if v > 0 {
+         contract(
+             gpu,
+@@ -280,7 +288,7 @@ pub(super) fn mo_blocks_and_h2e(
+         )?;
+     }
+     stage.end([gpu.stream()])?;
+-    Ok(())
++    Ok(counts)
+ }
+
+ /// Which root a stage is at, and whether under QD.
+diff --git a/mrpt/gpu/src/nevpt2/state/run.rs b/mrpt/gpu/src/nevpt2/state/run.rs
+index 4accb4cca..d15cf2851 100644
+--- a/mrpt/gpu/src/nevpt2/state/run.rs
++++ b/mrpt/gpu/src/nevpt2/state/run.rs
+@@ -119,9 +119,10 @@ impl Tenants<'_> {
+         results: &mut Results<'_>,
+         qd: Option<Qd<'_, '_>>,
+     ) -> Status {
+-        let (scratch, me) = (self.scratch, self.spans);
++        let (scratch, mut me) = (self.scratch, self.spans);
++        let mut naf = me.naf.take().map(|spans| spans.carve(scratch));
+         let (m, a, roots) = (me.shape.n, me.shape.a, me.shape.roots);
+-        let ctx = Ctx {
++        let mut ctx = Ctx {
+             scratch,
+             shape: me.shape,
+             counts: me.shape.counts(),
+@@ -154,7 +155,7 @@ impl Tenants<'_> {
+             fock_rdms(&ctx, held, &mut body, average, r)?;
+             if shared {
+                 canonical_fock(&ctx, held, &mut body, ai, mm)?;
+-                mo_blocks_and_h2e(&ctx, held, &mut body)?;
++                ctx.counts = mo_blocks_and_h2e(&ctx, held, &mut body, naf.as_mut())?;
+             }
+             let at = Root {
+                 r,
+diff --git a/steps/src/steps/nevpt2/options.rs b/steps/src/steps/nevpt2/options.rs
+index 69f5f0049..dfe951482 100644
+--- a/steps/src/steps/nevpt2/options.rs
++++ b/steps/src/steps/nevpt2/options.rs
+@@ -17,6 +17,8 @@ use crate::steps::casscf::cubic::sum::refused;
+ use crate::steps::cubic::Cubic;
+ use crate::steps::densities::{Nevpt2, Scf};
+ use crate::steps::eri::EriStep;
++use crate::steps::gradient::sum::Gradient;
++use crate::steps::hessian::sum::Hessian;
+ use crate::steps::nac::Nac;
+
+ /// The `[nevpt2]` table configures the state-specific strongly (SC) or
+@@ -89,6 +91,11 @@ pub struct Nevpt2Table {
+     /// past the reference's core is refused.
+     #[serde(deserialize_with = "crate::steps::mp2::options::frozen_core")]
+     pub frozen_core: Option<usize>,
++    /// The classes' B projected onto its natural auxiliary functions of
++    /// this eigenvalue or more, in hartree (#7706), the energy's alone:
++    /// refused beside a derivative. 0 keeps every one, a rotation. Absent,
++    /// the default, no projection.
++    pub naf_threshold: Option<f64>,
+     /// The tile cap in MiB: every NEVPT2 step's RDM tiles of determinants,
+     /// its `n_aux n_mo²` batches and its streamed blocks' slots are each
+     /// declared and built under it, the energy's, the response's and the
+@@ -114,6 +121,7 @@ impl Default for Nevpt2Table {
+             quasi_degenerate: false,
+             perturbers: Perturbers::StateSpecific,
+             frozen_core: Some(0),
++            naf_threshold: None,
+             tile_mib: None,
+             load: false,
+             write: None,
+@@ -256,6 +264,22 @@ impl Table for Nevpt2Table {
+                 space.n_core
+             ));
+         }
++        if let Some(t) = self.naf_threshold {
++            if !(t.is_finite() && t >= 0.0) {
++                return refused(&format!("naf_threshold = {t}: a finite number, 0 or more"));
++            }
++            if self.load
++                || config.written::<Gradient<Scf>>()
++                || config.written::<Hessian<Scf>>()
++                || config.written::<Cubic<Scf>>()
++                || config.written::<Nac<Nevpt2>>()
++            {
++                return refused(&format!(
++                    "naf_threshold = {t} beside a derivative or load = true: the projection is \
++                     the computed energy's alone"
++                ));
++            }
++        }
+         self.cubic(config)
+     }
+ }
+diff --git a/steps/src/steps/nevpt2/tenants.rs b/steps/src/steps/nevpt2/tenants.rs
+index 0befa2ec2..96c26c19e 100644
+--- a/steps/src/steps/nevpt2/tenants.rs
++++ b/steps/src/steps/nevpt2/tenants.rs
+@@ -85,6 +85,10 @@ pub(super) fn layout(
+         Perturbers::Uniform => body.uniform(&mut device, &mut pinned, &mut lwork)?,
+         Perturbers::StateSpecific => body,
+     };
++    let body = match options.naf_threshold {
++        Some(t) => body.natural(&mut device, &mut pinned, t, &mut lwork)?,
++        None => body,
++    };
+     Ok(Tenants {
+         device,
+         pinned,

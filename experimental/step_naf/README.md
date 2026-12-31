@@ -1,13 +1,15 @@
 # `step_naf`: natural auxiliary functions for the perturbation theory, counted
 
-**The energy check (#7706) runs.** On the L-RSB geometry, a threshold of 1e-3
-over the pairs the NEVPT2 classes read keeps 51.8 % of cc-pVDZ-JKFIT's
-functions and 64.1 % of the acCD 1e-4 set's, both under the 70 % the check
-asks for. At 1e-4 JKFIT keeps 66.7 % and acCD 82.7 %. Over every orbital pair
-no threshold of 1e-3 or tighter gets under 70 %.
+**A threshold of 1e-3 keeps half of JKFIT and holds the energy.** On the L-RSB
+geometry, over the pairs the NEVPT2 classes read, it keeps 51.8 % of
+cc-pVDZ-JKFIT's functions and 64.1 % of the acCD 1e-4 set's. At 1e-4 JKFIT
+keeps 66.7 % and acCD 82.7 %. Over every orbital pair no threshold of 1e-3 or
+tighter gets under 70 %.
 
-This page counts functions. It does not say what dropping them does to an
-energy: no NEVPT2 energy was computed.
+This page counts functions, on the host. What dropping them does to the
+NEVPT2 energy and its time is [`energy.md`](energy.md) (#7706): at 1e-3 the
+gap moves by at most 0.063 meV and each state by at most 0.065 mhartree over
+JKFIT, and the class walks forward take 35 % less time, the projection included.
 
 ## What is counted
 
@@ -115,8 +117,8 @@ four blocks. The other classes' and sets' rows are in [`tables.md`](tables.md).
 and 48.2 % of the functions are gone. At 1e-4 it is 6.7 %. Both suppose
 every second of those walks scales with the number of functions, which is the
 most that can be saved there. The forward walks, the projection's own cost and
-the response a gradient would need are left out. Nothing
-was timed on a card.
+the response a gradient would need are left out. [`energy.md`](energy.md)
+times the forward walks on a card.
 
 ## Checks
 
@@ -130,10 +132,10 @@ was timed on a card.
 
 | Question | Verdict |
 |---|---|
-| Does the energy check run? | Yes: 51.8 % (JKFIT) and 64.1 % (acCD 1e-4) at 1e-3, and 66.7 % (JKFIT) at 1e-4 |
+| Does the count pass the 70 % bar? | Yes: 51.8 % (JKFIT) and 64.1 % (acCD 1e-4) at 1e-3, and 66.7 % (JKFIT) at 1e-4 |
 | Over every pair | No port: 86.2 % at 1e-3 over JKFIT, and all but one function over acCD |
-| Over the pairs the classes read | Not settled here: the count passes. The energies at 1e-3 and 1e-4 settle it (#7706) |
-| On top of acCD 1e-4 rather than JKFIT | Not settled here: both end at about 1340 functions at 1e-3, so the energies over each choose |
+| Over the pairs the classes read | Port of the energy at 1e-3 over JKFIT; the carried step needs the gradient's response ([`energy.md`](energy.md)) |
+| On top of acCD 1e-4 rather than JKFIT | No port for the walks: both end at about 1340 functions at 1e-3, at the same time and the same error |
 | One projection for each class | No port: the classes with core–virtual pairs, where the L-RSB geometry's walks spend most of their time, keep within 3 points of the shared one's 51.8 % |
 
 ## Running it
