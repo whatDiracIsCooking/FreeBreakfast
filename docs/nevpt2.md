@@ -245,8 +245,9 @@ the one-body part enters through S₁ h1_t alone. Sijrs is SC's.
 **The cut** drops S's modes at or below **max(1e-13, 100 ε √d, `pc_floor`)**
 of its largest eigenvalue, ε = 2.2e-16 and d the class's basis size: 100
 ε √d sits at least 13 times above the largest mode round-off decides, and
-the modes above it are real and run continuously through the cut on the
-C++ tree's hard cases, carrying no energy, so there is **no gap test**.
+the modes above it are real and run on continuously, and a small one
+still carries energy, 1.1e-6 hartree for Sir's at 8.5e-8 of the largest
+in `h2co_skew_ccpvdz_sa3`'s second root, so there is **no gap test**.
 `pc_floor` is 0 here, with no key: a raised floor is the Hessian's
 (the conditioning floor of `cpp-final:src/nevpt2/energy`'s README).
 
