@@ -409,7 +409,7 @@ pub fn rdm3(
 /// tables: over a space [`trans_rdm3`] alone is built, the f3s reaching
 /// past its extended space's one more hole and electron, and no adjoint
 /// built over one.
-fn not_over_a_space(what: &str, alpha: &DeviceStringSet) -> Status {
+pub(super) fn not_over_a_space(what: &str, alpha: &DeviceStringSet) -> Status {
     match alpha.dimensions() {
         Some([dim, _]) => Err(Error::unsupported(format!(
             "{what}: over a restricted space of {dim} determinants, which only trans_rdm3 is \

@@ -100,11 +100,11 @@
 //! and `(tu|vw)`'s, [`trans_rdm3_adjoint`] [`trans_rdm3`]'s dm3 run
 //! backwards onto the bra's and the ket's apart, and
 //! [`trans_rdm3_f3_adjoint`] [`trans_rdm3_f3`] run backwards onto the bra's,
-//! the ket's and `(tu|vw)`'s. Their own conventions are
-//! in their own docs. [`rdm4_f`] is one vector's 4-RDM contracted with a
-//! symmetric one-body f in its last generator, CASPT2's dm4f
-//! (`docs/caspt2.md`, "Conventions and layouts"): [`trans_rdm3`]'s dm3
-//! between the vector and F|c⟩, tiled as it is ([`rdm4_f_scratch_len`]).
+//! the ket's and `(tu|vw)`'s. Their own conventions are in their own docs.
+//! [`rdm4_f`] is one vector's 4-RDM contracted with a symmetric one-body f in
+//! its last generator, CASPT2's dm4f (`docs/caspt2.md`, "Conventions and
+//! layouts"): [`trans_rdm3`]'s dm3 between the vector and F|c⟩, tiled as it is
+//! ([`rdm4_f_scratch_len`]), and [`rdm4_f_adjoint`] its adjoint.
 
 #![forbid(unsafe_code)]
 
@@ -122,7 +122,9 @@ use fb_core_gpu::budget::rows_under;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, part, part_mut, split_at_mut,
 };
-pub use rdm4_f::{rdm4_f, rdm4_f_scratch_len};
+pub use rdm4_f::{
+    Rdm4FInputs, rdm4_f, rdm4_f_adjoint, rdm4_f_adjoint_scratch_len, rdm4_f_scratch_len,
+};
 
 use crate::launch::rdm as launch;
 use crate::launch::sigma::rows;
