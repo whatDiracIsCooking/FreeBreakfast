@@ -19,11 +19,22 @@
 //! method's own L reads. [`contracted`] pairs them with a run's
 //! multipliers, whatever sign its roots have.
 //!
+//! **Every direction keeps a molecule's plane** ([`Mirror`]), as the water
+//! cation's: across it H_eff's difference is no derivative. A turn by t that
+//! mixes the two reflections gives a rotated state a part ∝ t of the other,
+//! and a null mode of its metric an eigenvalue ∝ t²: the cut drops the mode
+//! at the point and keeps it beside. **So L's derivative across a plane is
+//! not tested**: κ between the reflections, a root's CI towards the other
+//! one, and the pairs of roots across. At a W within the reflections, a
+//! state's or a coupling's of one, it is zero by symmetry. A point with no
+//! plane, the skew H₂CO's, holds every direction.
+//!
 //! The method is a [`Forward`], XMS's here ([`XmsForward`]). The couplings
 //! are of first order in what an amplitude solve leaves, so each stops at a
 //! residual of 1e-13: over the step of 2⁻¹² under 1e-9.
 
 use fb_ci::rdm::Parity;
+use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf};
@@ -70,6 +81,95 @@ pub(crate) fn ci_direction<E>(s: &Shared<E>, seed: u64, roots: &[f64], dim: usiz
     }
     let norm = d.iter().map(|x| x * x).sum::<f64>().sqrt();
     d.into_iter().map(|x| x / norm).collect()
+}
+
+/// The reflection in a planar molecule's plane, of a point none keeps the
+/// identity: which active orbitals, and so which determinants, are odd.
+pub(crate) struct Mirror {
+    orbitals: Vec<bool>,
+    determinants: Vec<bool>,
+}
+
+impl Mirror {
+    /// The odd orbitals are those `h` couples to no other: `n_mo²` over
+    /// `space`, whose active electrons' strings are `sets`.
+    ///
+    /// # Panics
+    /// If such an orbital is not active.
+    pub(crate) fn of(h: &[f64], space: &Space, sets: [&StringSet; 2]) -> Self {
+        let (m, first) = (space.n_mo(), space.n_core());
+        let alone = |p: usize| (0..m).all(|q| q == p || h[p + m * q].abs() < 1e-10);
+        let orbitals: Vec<bool> = (0..m).map(alone).collect();
+        let mut mask = 0;
+        for p in (0..m).filter(|&p| orbitals[p]) {
+            assert!(
+                (first..first + space.counts.act).contains(&p),
+                "the odd orbital {p} is active"
+            );
+            mask |= 1_u64 << (p - first);
+        }
+        let [alpha, beta] = sets.map(StringSet::strings);
+        let odd = |a: &u64, b: &u64| ((a ^ b) & mask).count_ones() % 2 == 1;
+        let determinants = (alpha.iter())
+            .flat_map(|a| beta.iter().map(move |b| odd(a, b)))
+            .collect();
+        Self {
+            orbitals,
+            determinants,
+        }
+    }
+
+    /// κ within the reflections, unit.
+    fn turn(&self, mut kappa: Vec<f64>) -> Vec<f64> {
+        let m = self.orbitals.len();
+        for (at, k) in kappa.iter_mut().enumerate() {
+            if self.orbitals[at / m] != self.orbitals[at % m] {
+                *k = 0.0;
+            }
+        }
+        unit(kappa)
+    }
+
+    /// Whether `root` is odd, by its largest component.
+    fn is_odd(&self, root: &[f64]) -> bool {
+        let parts = root.iter().zip(&self.determinants);
+        let largest = parts.max_by(|(a, _), (b, _)| a.abs().total_cmp(&b.abs()));
+        *largest.expect("a determinant").1
+    }
+
+    /// `d`'s part of `root`'s reflection, unit.
+    fn beside(&self, root: &[f64], mut d: Vec<f64>) -> Vec<f64> {
+        let odd = self.is_odd(root);
+        for (d, own) in d.iter_mut().zip(&self.determinants) {
+            if *own != odd {
+                *d = 0.0;
+            }
+        }
+        unit(d)
+    }
+
+    /// The pairs of `roots`, side by side, of one reflection.
+    fn pairs(&self, roots: &[f64]) -> impl Iterator<Item = (usize, usize)> {
+        let odd: Vec<bool> = (roots.chunks(self.determinants.len()))
+            .map(|root| self.is_odd(root))
+            .collect();
+        pairs(odd.len()).filter(move |&(r, s)| odd[r] == odd[s])
+    }
+
+    /// The names of [`generated`]'s directions at `roots`, in their order.
+    pub(crate) fn names(&self, roots: &[f64]) -> Vec<String> {
+        let n = roots.len() / self.determinants.len();
+        std::iter::once("the orbitals".to_owned())
+            .chain((0..n).map(|r| format!("root {r}'s CI")))
+            .chain((self.pairs(roots)).map(|(r, s)| format!("the pair ({r}, {s})")))
+            .collect()
+    }
+}
+
+/// `x` over its norm.
+fn unit(x: Vec<f64>) -> Vec<f64> {
+    let norm = inner(&x, &x).sqrt();
+    x.into_iter().map(|x| x / norm).collect()
 }
 
 /// One moved point: the orbitals and the roots.
@@ -440,16 +540,21 @@ impl<F: Forward> Method for Differences<F> {
             let sign = orientation(root);
             root.iter_mut().for_each(|c| *c *= sign);
         }
+        let space = &forwards.functional.space;
+        let mirror = Mirror::of(p.host_h, space, [&s.alpha, &s.beta]);
         let mut at = |held: &mut Held<'_>, c: &[f64], roots: &[f64], u: Option<&[f64]>| {
             let b_rows = &b_rows;
             forwards.parts(on, held, p, &MovedTo { c, roots, b_rows }, u)
         };
         let (base, u) = at(held, &c0, &roots, None)?;
         let [orbitals, ci] = s.extra.method.taken.directions;
-        let mut directions = vec![Along::Orbitals(kappa(orbitals, s.water.n_mo))];
-        directions
-            .extend((0..n).map(|r| Along::Ci(r, ci_direction(s, ci + r as u64, &roots, dim))));
-        directions.extend(pairs(n).map(|(r, s)| Along::Pair(r, s)));
+        let turn = mirror.turn(kappa(orbitals, s.water.n_mo));
+        let mut directions = vec![Along::Orbitals(turn)];
+        directions.extend((0..n).map(|r| {
+            let d = ci_direction(s, ci + r as u64, &roots, dim);
+            Along::Ci(r, mirror.beside(&roots[r * dim..(r + 1) * dim], d))
+        }));
+        directions.extend(mirror.pairs(&roots).map(|(r, s)| Along::Pair(r, s)));
         let mut stencils = Vec::new();
         for along in directions {
             let mut stencil: [Parts; 4] = Default::default();
@@ -465,7 +570,7 @@ impl<F: Forward> Method for Differences<F> {
 
 /// `forward`'s case at `reference` under the generator: the guard's values
 /// and the five-point difference of L's parts along the orbitals, each
-/// root's CI and each pair in turn.
+/// root's CI and each pair in turn ([`Mirror::names`]).
 ///
 /// # Panics
 /// If a stencil gains or loses a mode.
