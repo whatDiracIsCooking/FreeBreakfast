@@ -205,7 +205,7 @@ fn signed_w(w: &[f64], roots: &[f64], dim: usize) -> Vec<f64> {
 }
 
 /// κ: `seed`'s antisymmetric `m × m`, column-major, of unit Frobenius norm.
-fn kappa(seed: u64, m: usize) -> Vec<f64> {
+pub(crate) fn kappa(seed: u64, m: usize) -> Vec<f64> {
     let v = fd::direction(seed, m * m);
     let mut k = vec![0.0; m * m];
     for q in 0..m {
@@ -220,7 +220,7 @@ fn kappa(seed: u64, m: usize) -> Vec<f64> {
 
 /// d: `seed`'s singlet direction orthogonal to every root of `roots`
 /// (side by side, `dim` each), unit.
-fn ci_direction(s: &Shared<Step_>, seed: u64, roots: &[f64], dim: usize) -> Vec<f64> {
+pub(crate) fn ci_direction<E>(s: &Shared<E>, seed: u64, roots: &[f64], dim: usize) -> Vec<f64> {
     let mut d = singlet(&s.alpha, &s.beta, &fd::direction(seed, dim));
     for c in roots.chunks(dim) {
         let along: f64 = d.iter().zip(c).map(|(d, c)| d * c).sum();
@@ -233,7 +233,7 @@ fn ci_direction(s: &Shared<Step_>, seed: u64, roots: &[f64], dim: usize) -> Vec<
 }
 
 /// One moved point: the orbitals and the roots.
-enum Along {
+pub(crate) enum Along {
     Orbitals(Vec<f64>),
     Ci(usize, Vec<f64>),
     Pair(usize, usize),
@@ -242,7 +242,12 @@ enum Along {
 impl Along {
     /// The orbitals and the roots at `t` along the direction from `(c0,
     /// roots)`.
-    fn at(&self, s: &Shared<Step_>, (c0, roots): (&[f64], &[f64]), t: f64) -> (Vec<f64>, Vec<f64>) {
+    pub(crate) fn at<E>(
+        &self,
+        s: &Shared<E>,
+        (c0, roots): (&[f64], &[f64]),
+        t: f64,
+    ) -> (Vec<f64>, Vec<f64>) {
         let (n, m, dim) = (s.dims.n_ao, s.water.n_mo, s.dim());
         match self {
             Self::Orbitals(k) => (rotated(c0, n, m, k, t), roots.to_vec()),
@@ -271,7 +276,7 @@ impl Along {
         }
     }
 
-    fn name(&self) -> String {
+    pub(crate) fn name(&self) -> String {
         match self {
             Self::Orbitals(_) => "the orbitals".to_owned(),
             Self::Ci(r, _) => format!("root {r}'s CI"),

@@ -9,7 +9,7 @@ use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, PinnedBuf};
-use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut};
+use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::testing::upload_at;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
@@ -652,6 +652,50 @@ pub(crate) struct CasTerms {
     pub sigma: Vec<f64>,
 }
 
+/// What [`QdMoved`] evaluates over the roots at a moved point: the weights,
+/// every root's energy, the orbital, CI and pair terms, and f^SA at the
+/// weights, `n_mo²`.
+struct CasSide {
+    weights: Vec<f64>,
+    energies: Vec<f64>,
+    orbital: f64,
+    ci: f64,
+    pairs: f64,
+    fock: Vec<f64>,
+}
+
+/// The Fock at one density over a moved point's orbitals: E_core, the
+/// orbital gradient and f = F^I + F^A, `n_mo²`.
+struct FockAt {
+    e_core: f64,
+    gradient: Vec<f64>,
+    fock: Vec<f64>,
+}
+
+/// The bus's shared inputs and its manager.
+pub(crate) struct Bus<'v, E> {
+    pub shared: &'v Shared<E>,
+    pub manager: &'v EriManager,
+}
+
+/// A moved point on the host: the orbitals C′ (`n_ao × n_mo`), the unit
+/// roots side by side, and the manager's B read back whole.
+pub(crate) struct MovedTo<'c> {
+    pub c: &'c [f64],
+    pub roots: &'c [f64],
+    pub b_rows: &'c [f64],
+}
+
+/// The root [`QdMoved::root_lagrangian`] is of: r, its frame R (`n_mo²`
+/// column-major) and its multipliers, held, and the weights' function at
+/// dynamic weights.
+pub(crate) struct OwnRoot<'r> {
+    pub root: usize,
+    pub frame: &'r [f64],
+    pub multipliers: QdMultipliers<'r>,
+    pub dynamic: Option<DynamicWeights>,
+}
+
 /// L_QD's evaluation at a moved point, the multipliers held (the
 /// QD sibling of [`Moved`]): at orbitals C′ and unit roots c′_r, every term
 /// rebuilt there. h and B over C′ on the host and up; the couplings C_MN by
@@ -1126,7 +1170,6 @@ impl QdMoved {
         clippy::too_many_arguments,
         reason = "the point, its walk, W, the multipliers and the weights' function"
     )]
-    #[expect(clippy::too_many_lines, reason = "L, term by term")]
     fn lagrangian_at<E>(
         &mut self,
         s: &Shared<E>,
@@ -1144,33 +1187,10 @@ impl QdMoved {
         let f = s.functional();
         let (m, q) = (f.n_mo(), f.counts.aux);
         let (dim, nr) = (s.dim(), self.roots);
-        let mut weights = p.weights.to_vec();
         self.upload(s, held, b_rows, c, roots)?;
-        let root = |r: usize| &roots[r * dim..(r + 1) * dim];
-        let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
-
-        self.average(held, p, &weights)?;
-        let (e_core, mut g, mut f_i, mut f_a) = self.fock(s, manager, held, p)?;
-
-        // H₀ c′_r over C′'s active space: E_r, the CI terms and the pairs'.
-        let h_c = self.sigmas(held, p, e_core)?;
-        let hc = |r: usize| &h_c[r * dim..(r + 1) * dim];
-        let energies: Vec<f64> = (0..nr).map(|r| dot(root(r), hc(r))).collect();
-
-        // The weights moving with the roots: w(E) at C′, and γ_SA, g_SA and
-        // f^SA again at them.
-        if let Some(dynamic) = dynamic {
-            weights = dynamic.weights(&energies);
-            self.average(held, p, &weights)?;
-            (_, g, f_i, f_a) = self.fock(s, manager, held, p)?;
-        }
-        let orbital: f64 = g.iter().zip(mult.z_o).map(|(g, z)| g * z).sum();
-        let phi: f64 = f_i
-            .iter()
-            .zip(&f_a)
-            .zip(mult.zc)
-            .map(|((i, a), z)| (i + a) * z)
-            .sum();
+        let side = self.cas_side(&Bus { shared: s, manager }, held, p, roots, mult, dynamic)?;
+        let (weights, energies) = (&side.weights, &side.energies);
+        let phi: f64 = side.fock.iter().zip(mult.zc).map(|(f, z)| f * z).sum();
 
         // Σ_MN W_MN C_MN over E(h, B, c_1 … c_n), ε at γ_SA rebuilt.
         let (couplings, dropped) = {
@@ -1178,7 +1198,7 @@ impl QdMoved {
             let built = qd_adjoint::builders(
                 gpu,
                 &f,
-                &weights,
+                weights,
                 (part(&self.h_mo, 0, m * m), part(&self.b_mo, 0, q * m * m)),
                 p.sets,
                 (&part(&self.vectors, 0, nr * dim), Parity::None),
@@ -1242,6 +1262,51 @@ impl QdMoved {
             .sum();
 
         let e_cas: f64 = (0..nr).map(|r| w[r + nr * r] * energies[r]).sum();
+        Ok((
+            QdTerms {
+                e_cas,
+                e_corr,
+                orbital: side.orbital,
+                ci: side.ci,
+                pairs: side.pairs,
+                phi,
+            },
+            dropped,
+        ))
+    }
+
+    /// L's terms over the roots alone at the uploaded C′ and `roots`, at
+    /// `p`'s weights, or at w(E) of the roots' energies there under
+    /// `dynamic`.
+    fn cas_side<E>(
+        &mut self,
+        bus: &Bus<'_, E>,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        roots: &[f64],
+        mult: &QdMultipliers<'_>,
+        dynamic: Option<DynamicWeights>,
+    ) -> Result<CasSide> {
+        let s = bus.shared;
+        let (dim, nr) = (s.dim(), self.roots);
+        let mut weights = p.weights.to_vec();
+        let root = |r: usize| &roots[r * dim..(r + 1) * dim];
+        let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
+
+        let mut at = self.fock_at(bus, held, p, &weights)?;
+
+        // H₀ c′_r over C′'s active space: E_r, the CI terms and the pairs'.
+        let h_c = self.sigmas(held, p, at.e_core)?;
+        let hc = |r: usize| &h_c[r * dim..(r + 1) * dim];
+        let energies: Vec<f64> = (0..nr).map(|r| dot(root(r), hc(r))).collect();
+
+        // The weights moving with the roots: w(E) at C′, and γ_SA, g_SA and
+        // f^SA again at them.
+        if let Some(dynamic) = dynamic {
+            weights = dynamic.weights(&energies);
+            at = self.fock_at(bus, held, p, &weights)?;
+        }
+        let orbital: f64 = at.gradient.iter().zip(mult.z_o).map(|(g, z)| g * z).sum();
         let ci: f64 = (0..nr)
             .map(|r| {
                 let z = &mult.z_c[r * dim..(r + 1) * dim];
@@ -1269,17 +1334,74 @@ impl QdMoved {
                 k += 1;
             }
         }
-        Ok((
-            QdTerms {
-                e_cas,
-                e_corr,
-                orbital,
-                ci,
-                pairs,
-                phi,
-            },
-            dropped,
-        ))
+        Ok(CasSide {
+            weights,
+            energies,
+            orbital,
+            ci,
+            pairs,
+            fock: at.fock,
+        })
+    }
+
+    /// Σ_r w_r γ_r at `weights` into `self.gamma` and `self.gamma2`, then
+    /// the active space and the Fock at the uploaded C′ there.
+    fn fock_at<E>(
+        &mut self,
+        bus: &Bus<'_, E>,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        weights: &[f64],
+    ) -> Result<FockAt> {
+        self.average(held, p, weights)?;
+        let (e_core, gradient, f_i, f_a) = self.fock(bus.shared, bus.manager, held, p)?;
+        let fock = f_i.iter().zip(&f_a).map(|(i, a)| i + a).collect();
+        Ok(FockAt {
+            e_core,
+            gradient,
+            fock,
+        })
+    }
+
+    /// Root `of.root`'s own-Fock Lagrangian's terms
+    /// (`docs/caspt2_gradient.md`, "One root of a state average") at `at`:
+    /// E_r, then `correlation` over `[h, B, c_r]` in the frame C′ R for the
+    /// correlation energy, and ⟨z^c, f(γ_r)⟩ there; the weights w(E) of the
+    /// roots' energies under `of.dynamic`.
+    pub(crate) fn root_lagrangian<E>(
+        &mut self,
+        bus: &Bus<'_, E>,
+        held: &mut Held<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+        at: &MovedTo<'_>,
+        of: &OwnRoot<'_>,
+        correlation: impl FnOnce(&GpuResources, [Part<'_, f64>; 3]) -> Result<f64>,
+    ) -> Result<QdTerms> {
+        let s = bus.shared;
+        let (m, dim) = (s.water.n_mo, s.dim());
+        self.upload(s, held, at.b_rows, at.c, at.roots)?;
+        let side = self.cas_side(bus, held, p, at.roots, &of.multipliers, of.dynamic)?;
+        let own = fb_core::dense::matmul(at.c, of.frame, s.dims.n_ao, m, m);
+        self.upload(s, held, at.b_rows, &own, at.roots)?;
+        let mut alone = vec![0.0; self.roots];
+        alone[of.root] = 1.0;
+        let own = self.fock_at(bus, held, p, &alone)?;
+        let phi = (own.fock.iter().zip(of.multipliers.zc))
+            .map(|(f, z)| f * z)
+            .sum();
+        let at = [
+            part(&self.h_mo, 0, m * m),
+            part(&self.b_mo, 0, s.dims.n_aux * m * m),
+            part(&self.vectors, of.root * dim, dim),
+        ];
+        Ok(QdTerms {
+            e_cas: side.energies[of.root],
+            e_corr: correlation(held.gpu(0), at)?,
+            orbital: side.orbital,
+            ci: side.ci,
+            pairs: side.pairs,
+            phi,
+        })
     }
 }
 

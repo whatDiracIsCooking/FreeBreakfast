@@ -25,15 +25,17 @@ use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 
 use super::average::XmsEnergy;
 use super::stages::Stages;
 use super::{Ends, Functional, Point};
-use crate::caspt2::state::turn_b;
-use crate::caspt2::{Options, Solution, average_dm1, canonicalize, canonicalize_scratch, xdw};
+use crate::caspt2::state::{Turn, turn_b};
+use crate::caspt2::{
+    Options, Solution, Space, average_dm1, canonicalize, canonicalize_scratch, xdw,
+};
 
 /// XDW's form, or RMS's: the average, and each state's own density and
 /// frame.
@@ -83,11 +85,23 @@ impl Functional {
         width: usize,
         mut lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<(usize, usize)> {
-        let mm = self.space.n_mo().pow(2);
         let (device, pinned) = self.xms_scratch(roots, n_det, width, &mut lwork)?;
+        let (frame, frame_pinned) = self.frame_scratch(lwork)?;
+        Ok((device.max(frame), pinned.max(frame_pinned)))
+    }
+
+    /// The `(device, pinned)` doubles of scratch a state's frame takes:
+    /// [`own_frame`]'s eigensolves past the Fock's, and [`turn`]'s half.
+    ///
+    /// # Errors
+    /// `lwork`'s.
+    pub(in crate::caspt2) fn frame_scratch(
+        &self,
+        lwork: impl FnMut(usize) -> Result<usize>,
+    ) -> Result<(usize, usize)> {
+        let mm = self.space.n_mo().pow(2);
         let canonical = 2 * mm + canonicalize_scratch(&self.space, self.space.n_mo(), lwork)?;
-        let device = device.max(canonical).max(mm * self.space.counts.aux);
-        Ok((device, pinned.max(mm)))
+        Ok((canonical.max(mm * self.space.counts.aux), mm))
     }
 }
 
@@ -181,7 +195,16 @@ where
                 .stream()
                 .copy_device(&mut r, &part(&given, j * mm, mm))?,
         }
-        stages.turn(at, &r, &mut h, &mut b)?;
+        let onto = [&mut h, &mut b];
+        turn(
+            gpu,
+            &f.space,
+            &r,
+            Turn::Into,
+            [&at.h, &at.b],
+            stages.ends.scratch,
+            onto,
+        )?;
         let there = Point {
             h: part(&h, 0, mm),
             b: part(&b, 0, b.len()),
@@ -236,32 +259,69 @@ where
     }
 }
 
-impl<H, I, S, N> Stages<'_, H, I, S, N>
+/// The core and virtual rotation R that makes canonical the Fock of `at`'s
+/// one state over its own γ, into `r`, column-major; `arrays` (at least
+/// [`Functional::arrays_len`]) holds the state's RDMs and `fock` the Fock
+/// after. `ends` holds [`Functional::energy_scratch`]'s and
+/// [`Functional::frame_scratch`]'s, the flags' two `i32` each.
+///
+/// # Errors
+/// A failed eigensolve's `Numerical`; an enqueue's or a read's failure.
+#[track_caller]
+pub(in crate::caspt2) fn own_frame<H, I>(
+    gpu: &GpuResources,
+    f: &Functional,
+    at: &Point<'_>,
+    arrays: &mut impl DeviceSliceMut<f64>,
+    fock: &mut impl DeviceSliceMut<f64>,
+    r: &mut impl DeviceSliceMut<f64>,
+    ends: Ends<'_, H, I, impl DeviceSliceMut<f64>, impl DeviceSliceMut<i32>>,
+) -> Status
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
-    S: DeviceSliceMut<f64>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    /// Rᵀ h R into `h` and Rᵀ B_L R into `b`, of `at`'s `(h, B)` and `r`,
-    /// column-major.
-    #[track_caller]
-    pub(super) fn turn(
-        &mut self,
-        at: &Point<'_>,
-        r: &impl DeviceSlice<f64>,
-        h: &mut impl DeviceSliceMut<f64>,
-        b: &mut impl DeviceSliceMut<f64>,
-    ) -> Status {
-        let m = self.f.space.n_mo();
-        fb_recipes::congruence(
-            self.gpu,
-            (m, m, m, m),
-            (OP_T, r),
-            &at.h,
-            (OP_N, r),
-            (1.0, 0.0),
-            &mut part_mut(self.ends.scratch, 0, m * m),
-            h,
-        )?;
-        turn_b(self.gpu, &self.f.space, &at.b, r, self.ends.scratch, b)
-    }
+    let mut stages = Stages {
+        gpu,
+        f,
+        options: &Options::default(),
+        ends,
+    };
+    let gamma = stages.rdms(at, arrays)?;
+    stages.canonical_frame(at, &gamma, fock, r)
+}
+
+/// Rᵀ x R into `onto`, or at [`Turn::Back`] R x Rᵀ added onto it, of `from`'s
+/// two, an `n_mo²` matrix and an `n_mo² n_aux` stack in B's layout, `r`
+/// column-major. `half` holds `n_mo² n_aux`.
+///
+/// # Errors
+/// [`turn_b`]'s and [`congruence`](fb_recipes::congruence)'s.
+#[track_caller]
+pub(in crate::caspt2) fn turn(
+    gpu: &GpuResources,
+    space: &Space,
+    r: &impl DeviceSlice<f64>,
+    way: Turn,
+    from: [&Part<'_, f64>; 2],
+    half: &mut impl DeviceSliceMut<f64>,
+    onto: [&mut PartMut<'_, f64>; 2],
+) -> Status {
+    let m = space.n_mo();
+    let [matrix, stack] = onto;
+    let (left, right, keep) = match way {
+        Turn::Into => (OP_T, OP_N, 0.0),
+        Turn::Back => (OP_N, OP_T, 1.0),
+    };
+    fb_recipes::congruence(
+        gpu,
+        (m, m, m, m),
+        (left, r),
+        from[0],
+        (right, r),
+        (1.0, keep),
+        &mut part_mut(half, 0, m * m),
+        matrix,
+    )?;
+    turn_b(gpu, space, from[1], r, way, half, stack)
 }

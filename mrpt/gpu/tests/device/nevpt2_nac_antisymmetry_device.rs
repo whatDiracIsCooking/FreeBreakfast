@@ -196,7 +196,7 @@ fn walks(s: &Shared<Contraction>) -> Result<(usize, usize)> {
 
 /// ζ every pair r < s (`qd_lagrangian`'s order) as the pass's pair matrix,
 /// `ζ_sr` at `r + n s`; Θ every pair from the rotating ones'.
-fn matrices(weights: &[f64], zeta: &[f64], theta: &[f64]) -> (Vec<f64>, Vec<f64>) {
+pub(crate) fn matrices(weights: &[f64], zeta: &[f64], theta: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let n = weights.len();
     let mut pairs = vec![0.0; n * n];
     let mut at = 0;

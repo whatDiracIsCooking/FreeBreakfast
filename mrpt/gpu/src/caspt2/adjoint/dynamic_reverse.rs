@@ -25,17 +25,19 @@ use fb_ci::sigma::{Layout, Sigma, SigmaSpans};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, PartMut,
-    blas_extent, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 
 use super::average_reverse::{Ket, KetBars, Roots, of_u};
+use super::dynamic::turn;
 use super::reverse::inactive_adjoint;
 use super::stages::{Stages, orbital_lens};
 use super::{
     AverageBars, AverageForward, AverageReversed, AverageWork, Ends, EnergyBars, Functional, Point,
     XmsEnergy,
 };
+use crate::caspt2::state::Turn;
 use crate::caspt2::xms_adjoint::model_fock_adjoint_scratch;
 use crate::caspt2::{Options, xdw};
 
@@ -128,43 +130,6 @@ fn rotated_dm1(energy: &XmsEnergy) -> Vec<f64> {
                 .sum()
         })
         .collect()
-}
-
-/// `Λ_L += R Λ_I,L Rᵀ` for every L, both in B's layout and `r` column-major,
-/// by way of `half`: the adjoint of B's turn into a frame.
-fn turn_back(
-    gpu: &GpuResources,
-    counts: [usize; 2],
-    framed: &impl DeviceSlice<f64>,
-    r: &impl DeviceSlice<f64>,
-    lambda: &mut impl DeviceSliceMut<f64>,
-    half: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let [m, q] = counts;
-    let extent = |x| blas_extent("caspt2 xdw_adjoint: Λ", x);
-    let (mi, qi, mq) = (extent(m)?, extent(q)?, extent(m * q)?);
-    gpu.gemm(
-        OP_N, OP_T, mq, mi, mi, 1.0, framed, mq, r, mi, 0.0, half, mq,
-    )?;
-    gpu.gemm_strided_batched(
-        OP_N,
-        OP_T,
-        qi,
-        mi,
-        mi,
-        1.0,
-        &*half,
-        qi,
-        i64::from(mq),
-        r,
-        mi,
-        0,
-        1.0,
-        lambda,
-        qi,
-        i64::from(mq),
-        mi,
-    )
 }
 
 /// The arrays [`xdw_energy`](super::xdw_energy) wrote, in order.
@@ -268,7 +233,9 @@ impl States<'_> {
             },
         };
         let r = part(&arrays.frames, i * mm, mm);
-        stages.turn(at, &r, &mut arrays.h, &mut arrays.b)?;
+        let onto = [&mut arrays.h, &mut arrays.b];
+        let half = &mut *stages.ends.scratch;
+        turn(gpu, &f.space, &r, Turn::Into, [&at.h, &at.b], half, onto)?;
         let there = Point {
             h: part(&arrays.h, 0, mm),
             b: part(&arrays.b, 0, at.b.len()),
@@ -318,18 +285,10 @@ impl States<'_> {
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
         let space = &self.state.functional.space;
-        let (m, q) = (space.n_mo(), space.counts.aux);
-        fb_recipes::congruence(
-            self.gpu,
-            (m, m, m, m),
-            (OP_N, r),
-            &framed.h,
-            (OP_T, r),
-            (1.0, 1.0),
-            &mut part_mut(scratch, 0, m * m),
-            h,
-        )?;
-        turn_back(self.gpu, [m, q], &framed.lambda, r, lambda, scratch)
+        let (mm, all) = (framed.h.len(), framed.lambda.len());
+        let from = [&part(&framed.h, 0, mm), &part(&framed.lambda, 0, all)];
+        let onto = [&mut part_mut(h, 0, mm), &mut part_mut(lambda, 0, all)];
+        turn(self.gpu, space, r, Turn::Back, from, scratch, onto)
     }
 }
 
