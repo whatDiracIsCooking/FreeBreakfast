@@ -305,7 +305,7 @@ emit/casscf_cubic_reference.py
                   Write mcscf/gpu/tests/data/casscf_cubic_directional.json
                   and its .npy arrays: the CASSCF cubic's end-to-end
                   references, the skew H2CO CAS(4,3) state-specific, at
-                  unequal and equal weights and at dynamic weights, each
+                  unequal weights and at dynamic weights, each
                   E^xyz along one seeded direction by a Richardson
                   difference of the fbf binary's analytic
                   DF-CASSCF Hessian, reconverged at each point, with its

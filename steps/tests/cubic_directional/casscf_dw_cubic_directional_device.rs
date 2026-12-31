@@ -2,17 +2,22 @@
 //! `docs/casscf_cubic.md`, "Dynamic weights", "The bars"): one chain from
 //! the SCF at the directional reference's case `dw` (`fb-mcscf`'s
 //! `casscf_cubic_directional.json`, `tools/emit/casscf_cubic_reference.py`),
-//! the skew formaldehyde, cc-pVDZ / cc-pVDZ-JKFIT SA-2 CAS(4,3) at
+//! the skew formaldehyde, 6-31G / cc-pVDZ-JKFIT SA-2 CAS(4,3) at
 //! `dynamic_weights_beta = 3`, root 1, at the case's own `xyz` and
 //! `config` with `[cubic] root = 1` beside them: eq. dw's sum through the
-//! binary's steps. Check (a): `Σ_z E^xyz v_z` along the case's `direction`
-//! against the committed Richardson value within twice its `bound` plus
+//! binary's steps. The basis is the small one, eq. dw's terms the roots'
+//! densities' and energies' whatever it is; the d shells' third
+//! derivatives through the steps are
+//! `casscf_sa_cubic_directional_device.rs`' and
+//! `casscf_cubic_directional_device.rs`' in cc-pVDZ. Check (a):
+//! `Σ_z E^xyz v_z` along the case's `direction` against the committed
+//! Richardson value within twice its `bound` plus
 //! "The residuals"' S, `3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|` at the page's
 //! worked ‖A⁻¹‖ = 20 and the run's ‖z‖: τ the CP columns' and z^x's
 //! largest unreduced residual.
 //!
 //! Slow, the nightly's (`docs/testing.md`, "Slow cases"), the chain from
-//! the SCF in cc-pVDZ; `casscf_cubic_host.rs`'
+//! the SCF; `casscf_cubic_host.rs`'
 //! `at_dynamic_weights_alone_cubic_reads_each_roots_third` is its fast
 //! representative.
 

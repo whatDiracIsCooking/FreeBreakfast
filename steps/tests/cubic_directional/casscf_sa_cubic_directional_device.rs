@@ -1,11 +1,14 @@
 //! A state average's CASSCF cubic end to end (tier 4,
-//! `docs/casscf_cubic.md`, "The bars"): one chain from the SCF at each of
-//! the directional reference's cases `sa_unequal` and `sa_equal`
-//! (`fb-mcscf`'s `casscf_cubic_directional.json`,
+//! `docs/casscf_cubic.md`, "The bars"): one chain from the SCF at the
+//! directional reference's case `sa_unequal` (`fb-mcscf`'s
+//! `casscf_cubic_directional.json`,
 //! `tools/emit/casscf_cubic_reference.py`), the skew formaldehyde, cc-pVDZ
-//! / cc-pVDZ-JKFIT SA-2 CAS(4,3) at (0.7, 0.3) and at (0.5, 0.5), an
-//! eliminated pair, root 1, at the case's own `xyz` and `config` with
-//! `[cubic] root = 1` beside them. Check (a): `Σ_z E^xyz v_z` along the case's `direction`
+//! / cc-pVDZ-JKFIT SA-2 CAS(4,3) at (0.7, 0.3), root 1, at the case's own
+//! `xyz` and `config` with `[cubic] root = 1` beside them. An eliminated
+//! pair's total through the steps is `casscf_sa_cubic_device.rs`' at the
+//! harness and `examples.rs`' `casscf_sa_equal_cubic_example`. The basis
+//! carries d shells, whose third derivatives this chain reaches at a state
+//! average. Check (a): `Σ_z E^xyz v_z` along the case's `direction`
 //! against the committed Richardson value within twice its `bound` plus
 //! "The residuals"' S, `3 (τ + ‖g‖) ‖A⁻¹‖ (2 + ‖z‖) max|H|` at the page's
 //! worked ‖A⁻¹‖ = 20 and the run's ‖z‖: τ the CP columns' and z^x's
@@ -41,9 +44,7 @@ fn the_skew_formaldehydes_averaged_cubic_is_the_directional_difference() {
         return;
     }
     let _card = common::hold_the_card();
-    for case in ["sa_unequal", "sa_equal"] {
-        along_the_direction(case);
-    }
+    along_the_direction("sa_unequal");
 }
 
 /// Check (a) at the directional reference's case `case_name`.
