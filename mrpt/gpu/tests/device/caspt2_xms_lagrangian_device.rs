@@ -103,7 +103,8 @@ pub(crate) enum Of {
 }
 
 impl Of {
-    fn w(self, energy: &XmsEnergy) -> Vec<f64> {
+    /// It, over `energy`'s rotated states.
+    pub(crate) fn w(self, energy: &XmsEnergy) -> Vec<f64> {
         let heff = &energy.heff;
         match self {
             Self::State(k) => lagrangian::state(heff, k).unwrap().0,

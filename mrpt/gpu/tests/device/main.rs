@@ -55,6 +55,8 @@ mod caspt2_sigma_ta_device;
 mod caspt2_solve_device;
 mod caspt2_state_device;
 mod caspt2_xdw_device;
+mod caspt2_xdw_lagrangian_device;
+mod caspt2_xdw_lagrangian_stationarity_device;
 mod caspt2_xms_adjoint_device;
 mod caspt2_xms_couplings_adjoint_device;
 mod caspt2_xms_device;

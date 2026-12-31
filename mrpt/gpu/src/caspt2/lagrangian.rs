@@ -32,8 +32,9 @@
 //!   The functional reads no weight, so at dynamic weights q = 0 and the
 //!   mix is one-hot + u.
 //!
-//! The multistate functional's, over a state average, is the child `xms`'s,
-//! [`Tenants::xms_lagrangian`].
+//! The multistate functional's, over a state average, are the children
+//! `xms`'s, [`Tenants::xms_lagrangian`], and `xdw`'s,
+//! [`Tenants::xdw_lagrangian`], XDW's and RMS's.
 //!
 //! The arrays, f̄ and the eigensolves' flags are this module's tenants, and
 //! with [`Shape::turned`] a frame's C, h and B; the rest
@@ -65,8 +66,10 @@ use crate::nevpt2::lagrangian::{
     Tenants as Downstream,
 };
 
+mod xdw;
 mod xms;
 
+pub use xdw::{FramedInactive, FramedLagrangian, FramedMultistate};
 pub use xms::{Multistate, MultistateLagrangian, state};
 
 /// The GPU the Lagrangian runs on: the privileged one.
@@ -161,6 +164,16 @@ impl Spans {
         Self::laid(device, pinned, f, shape, f.arrays_len(), adjoint)
     }
 
+    /// `f`'s orbitals as the downstream counts them.
+    fn orbitals(f: &Functional, shape: &Shape<'_>) -> nevpt2::adjoint::Functional {
+        nevpt2::adjoint::Functional {
+            counts: f.space.counts,
+            frozen: f.space.frozen,
+            electrons: shape.alpha.n_electrons() + shape.beta.n_electrons(),
+            tile_bytes: TILE_BYTES,
+        }
+    }
+
     /// The tenants over `arrays` doubles of the functional's and the
     /// device and pinned scratch `adjoint` of its two passes.
     fn laid(
@@ -171,12 +184,7 @@ impl Spans {
         arrays: usize,
         adjoint: [usize; 2],
     ) -> Result<Self> {
-        let orbitals = nevpt2::adjoint::Functional {
-            counts: f.space.counts,
-            frozen: f.space.frozen,
-            electrons: shape.alpha.n_electrons() + shape.beta.n_electrons(),
-            tile_bytes: TILE_BYTES,
-        };
+        let orbitals = Self::orbitals(f, shape);
         let downstream = nevpt2::lagrangian::Shape {
             method: "caspt2",
             alpha: shape.alpha,
