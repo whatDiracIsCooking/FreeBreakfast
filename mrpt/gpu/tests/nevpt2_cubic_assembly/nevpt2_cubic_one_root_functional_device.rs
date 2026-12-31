@@ -18,14 +18,15 @@
 //!   `multiplier_zc` projected on every index, as the assembly projects
 //!   its own: its skeleton's A and B are the integrals' nuclear
 //!   Cartesians) against
-//!   `common::nevpt2_cubic::assembly::assembly_parts`' `skeleton_second`,
-//!   `rotation`, `product` and `multiplier_zc` (`n_probe`'s plan and
-//!   `zc_probe`'s, the plans those four come from), the same terms in another
-//!   order, within [`SAME`] of each part's largest, under PC plus ε / kept
-//!   of it (the reference's least kept eigenvalue, the kept span's
-//!   repeatability across plans).
+//!   the assembly's `skeleton_second`, `rotation`, `product` and
+//!   `multiplier_zc`, committed with the point this plan takes
+//!   (`common::nevpt2_cubic::assembly::stored`; `n_probe`'s plan and
+//!   `zc_probe`'s, which `nevpt2_cubic_assembly_device` runs), the same
+//!   terms in another order, within [`SAME`] of each part's largest, under
+//!   PC plus ε / kept of it (the reference's least kept eigenvalue, the
+//!   kept span's repeatability across plans).
 //!
-//! Slow (`docs/testing.md`, "Slow cases"): the assembly's two plans and this.
+//! Slow (`docs/testing.md`, "Slow cases"): this plan, SC and PC.
 
 #![expect(
     clippy::disallowed_macros,
@@ -34,10 +35,10 @@
 
 use std::sync::Mutex;
 
-use common::nevpt2_cubic::assembly::{assembly_parts, inputs, projected};
-use common::nevpt2_cubic::point::{self, Point};
-use common::nevpt2_cubic::read;
+use common::nevpt2_cubic::assembly::stored::stored;
+use common::nevpt2_cubic::assembly::{inputs, projected};
 use common::nevpt2_cubic::total::{self, Reference};
+use common::nevpt2_cubic::{point, read};
 use common::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};
 use common::pass::upload;
 use common::reference_point;
@@ -514,10 +515,10 @@ fn the_functional_side_is_the_assemblys_parts_sc_and_pc() {
     }
     for (contraction, tag) in [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")] {
         let start = std::time::Instant::now();
-        let p = Point::build(contraction);
-        let want = assembly_parts(p, &NAMES);
+        let committed = stored(contraction);
+        let p = &committed.point;
         println!(
-            "{contraction:?}: the assembly, {:.1} s",
+            "{contraction:?}: the committed parts and their point, {:.1} s",
             start.elapsed().as_secs_f64()
         );
         let (_, zcx) = read(&format!("zcx_{tag}.npy"));
@@ -536,7 +537,7 @@ fn the_functional_side_is_the_assemblys_parts_sc_and_pc() {
         let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
         let got = got.expect("the probe ran");
         println!(
-            "{contraction:?}: the assembly and the body in {:.1} s",
+            "{contraction:?}: the body in {:.1} s",
             start.elapsed().as_secs_f64()
         );
         let least_kept = Reference::read(contraction).least_kept;
@@ -549,7 +550,8 @@ fn the_functional_side_is_the_assemblys_parts_sc_and_pc() {
                 proj[y * n + x] = v;
             }
         }
-        for ((mine, name), theirs) in got.iter().zip(NAMES).zip(&want) {
+        for (mine, name) in got.iter().zip(NAMES) {
+            let theirs = committed.parts.part(name);
             // Under SC the skeletons' integral indices are the nuclear
             // Cartesians: projected on every index, as the assembly's.
             let mine = match (contraction, name) {

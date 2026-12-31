@@ -26,14 +26,22 @@
 //!   (`total::residual_estimate`), under PC plus ε / kept of R(v)'s
 //!   largest. The sum's asymmetry and its sum over the atoms on each index
 //!   are printed, not gated.
+//! - **The committed parts** (`assembly::stored`, the set `assembly`,
+//!   which the one-root body's cases compare against): the point is the
+//!   one stored with them, and each part computed here is the committed
+//!   one within `Parts::bar`, the guard that fails when what a probe
+//!   computes moves. [`writes_the_difference_references`] writes them.
 //!
-//! Slow (`docs/testing.md`, "Slow cases"): the four probes' plans.
+//! Slow (`docs/testing.md`, "Slow cases"): the four probes' plans;
+//! [`the_committed_parts_hold_and_the_guard_fails_on_a_changed_part`] is
+//! the fast representative.
 
 use std::time::Instant;
 
+use common::fd;
 use common::nevpt2_cubic::Manifest;
+use common::nevpt2_cubic::assembly::stored::{self, stored};
 use common::nevpt2_cubic::assembly::{PARTS, assembly};
-use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::straight::{PAIRS, directions};
 use common::nevpt2_cubic::total::{self, Reference};
 use common::nevpt2_water::Contraction;
@@ -54,7 +62,25 @@ fn along(t: &[f64], (a, b, c): (&[f64], &[f64], &[f64])) -> f64 {
     sum
 }
 
-/// Check (a) (the module's doc), SC and PC.
+/// The set is the files it was written with, and its guard fails on a
+/// changed input, point or part.
+#[test]
+fn the_committed_parts_hold_and_the_guard_fails_on_a_changed_part() {
+    stored::the_guard_fails_on_a_changed_part();
+}
+
+/// The generator: the point, the parts at it and the manifest
+/// (`assembly::stored`).
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn writes_the_difference_references() {
+    if !fd::writing() {
+        return;
+    }
+    stored::write();
+}
+
+/// Check (a) and the committed parts' (the module's doc), SC and PC.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_assembled_parts_are_the_directional_reference_sc_and_pc() {
@@ -65,7 +91,8 @@ fn the_assembled_parts_are_the_directional_reference_sc_and_pc() {
     let responses = Manifest::read("responses").doc;
     for (contraction, tag) in [(Contraction::Sc, "sc"), (Contraction::Pc, "pc")] {
         let start = Instant::now();
-        let p = Point::build(contraction);
+        let committed = stored(contraction);
+        let p = &committed.point;
         let got = assembly(p);
         let n = p.coordinates();
         let largest = got.total.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
@@ -112,6 +139,22 @@ fn the_assembled_parts_are_the_directional_reference_sc_and_pc() {
                 "{contraction:?} ({i}, {j}): the assembly {value:e} against the reference \
                  {want:e}, off {miss:e}, past {allowance:e}"
             );
+        }
+        // Every part's miss printed before the first past its bar fails.
+        let misses: Vec<Result<f64, String>> = (stored::NAMES.iter())
+            .map(|name| {
+                let at = PARTS.iter().position(|part| part == name);
+                let part = &got.parts[at.expect("a part of the assembly")];
+                let miss = committed.parts.miss(name, part);
+                println!(
+                    "{contraction:?} {name}: the committed part, off {miss:?}, bar {:.3e}",
+                    committed.parts.bar(name)
+                );
+                miss
+            })
+            .collect();
+        for miss in misses {
+            miss.unwrap_or_else(|e| panic!("{e}"));
         }
         println!(
             "{contraction:?}: done in {:.1} s over {n} coordinates",

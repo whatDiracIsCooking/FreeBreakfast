@@ -1,0 +1,149 @@
+{
+  "guard": {
+    "e_cas": [
+      -76.07782489318673
+    ],
+    "e_corr": [
+      -0.14940095292834182,
+      -0.14973730916227704
+    ],
+    "multipliers": [
+      -0.00020517062606418253,
+      -0.02391847317128199,
+      0.003556929952715682,
+      0.007036583932518129,
+      -0.00022290402803552343,
+      -0.02434687312227394,
+      0.0031275982040497342,
+      0.004683773169853612
+    ],
+    "tangents": [
+      2.913746664585063,
+      0.08899442407994254,
+      -0.8602145344789589,
+      -0.19076928012974909,
+      -0.3941900137800246,
+      1.5689862851470153,
+      -2.722977384386188,
+      0.3051955897368666,
+      -0.7087717506691166,
+      -0.154462475691071,
+      -0.023966456689910424,
+      -0.11466543492261835,
+      -0.19700126947125643,
+      -0.04796788150135292,
+      -0.026030275426318923,
+      0.35146374514824524,
+      0.07193433818275535,
+      0.14069571035242223,
+      0.6917203700952717,
+      0.3277477942944771,
+      0.21969105110215112,
+      -1.4871299669301028,
+      -0.15751358318085978,
+      0.1471916053500751,
+      0.7954095967424925,
+      -0.17023421116930734,
+      -0.3668826564386827,
+      0.04612739798188377,
+      0.015792093848728362,
+      -0.06964035154242411,
+      -0.01618238862217008,
+      0.0019400308211251457,
+      -0.004704031554477629,
+      -0.02994500936344031,
+      -0.017732124673165765,
+      0.07434438309735329
+    ]
+  },
+  "inputs": {
+    "../../data/aux_basis/cc-pVDZ-JKFIT.json": "9bd0ad8ffdcadc0c08bacbee8f288e4765bb2426c0ea81465238806e2a18457c",
+    "../../data/basis/cc-pVDZ.json": "a3c0ea7ff628750e17f939c5ea885bcd488523b860ded2aaddd7df086f4f6da6",
+    "tests/data/h2o_skew.xyz": "8c32ab52c1ff147df52b255b8f7989a720f3136f903fb1b3aa4630181ee01db4",
+    "tests/data/nevpt2_cubic_point/assembly_parts_pc.npy": "1853a68c7bc594f5f60d7def318614b3ea47c09c93ac29b4b0bd0b494d9afaad",
+    "tests/data/nevpt2_cubic_point/assembly_parts_sc.npy": "a60667795f88c539f288e313f977954907ad3706a4d24a79e37c894e036a5a6a",
+    "tests/data/nevpt2_cubic_point/assembly_point.npy": "b3a5e8a7a1f02808cd6e0f039ee32928c51bed743ed7a0474fa759b8662d521f",
+    "tests/data/nevpt2_cubic_point/assembly_point_b_dot.npy": "a3a592fe84273280bb94dd7e7a5ec672613a7a077ad2ec5637b68bfe85756d97",
+    "tests/data/nevpt2_cubic_point/assembly_point_pc.npy": "89dc01bcf54d00b4d7a4327fdacc94e82b05d6d0f60e639bc535cff17d7d259e",
+    "tests/data/nevpt2_cubic_point/assembly_point_sc.npy": "9766dace5265b7dcd2f607115fe8c28e804b131c6865d306f73ba509bc5ec98f",
+    "tests/data/nevpt2_cubic_point/b_shares_pc.npy": "e9741858aed44fe2742622e7d0f6a0c579786b440b7848755fd4c5c9bd6b0349",
+    "tests/data/nevpt2_cubic_point/b_shares_sc.npy": "76d1e13091cfb7f12d216ca864ff5e76541ef3f6d6562b9a6fe8e45e94a7fd3d",
+    "tests/data/nevpt2_cubic_point/point.json": "c1e8319a6e68fb6d85cbe7a54e28e2724b25f601518ace13643771fd7579ff8d",
+    "tests/data/nevpt2_cubic_point/responses_zx_pc.npy": "8202a4749c5ecf25c820778bc38ba741ae15f86aca0ea4ee9cb817e9c246ef2e",
+    "tests/data/nevpt2_cubic_point/responses_zx_sc.npy": "d91f869b58431865487e431491eaafdea5cc194dd602ed03abe2da5ab013353d",
+    "tests/data/nevpt2_cubic_point/zcx_pc.npy": "71c498d1a1b1576188f95984dff2233bd06ad9dd31ff0d91eeaae0c6f6fd14bf",
+    "tests/data/nevpt2_cubic_point/zcx_sc.npy": "73da9bbb6c23e0afccac2b0d8778efa52c57c3920bd99b03cc3f9474c92e08ad",
+    "tests/data/nevpt2_points/scf_h2o_skew_ccpvdz_core3_cas4_2a2b_orbitals2-3-5-6_w1_c.npy": "c07a37702bcc7086f941da8643dabca89361ec999518c99f38f1aa7b5cda0b17",
+    "tests/data/nevpt2_points/scf_h2o_skew_ccpvdz_core3_cas4_2a2b_orbitals2-3-5-6_w1_ci.npy": "55e5fa0f2daab0534807ac3499fa859b41c39072b6ca9fb20801bce778a5599a"
+  },
+  "provenance": {
+    "card": "NVIDIA GH200 480GB",
+    "command": "FB_WRITE_FD_REFERENCES=1 cargo test --profile fd --locked -p fb-mrpt --test nevpt2_cubic_assembly -- --include-ignored --exact nevpt2_cubic_assembly_device::writes_the_difference_references --test-threads=1",
+    "revision": "38f3722bc4e7-dirty"
+  },
+  "record": {
+    "gradient_norm": 6.451903754109341e-12,
+    "layout": {
+      "multipliers": {
+        "of": [
+          "zc",
+          "Z",
+          "z",
+          "X_N"
+        ],
+        "seed": 76750
+      },
+      "parts": [
+        "cas",
+        "z_terms",
+        "skeleton_second",
+        "rotation",
+        "product",
+        "koo_rows",
+        "multiplier_z",
+        "multiplier_zc"
+      ],
+      "point": [
+        "c",
+        "root",
+        "h_mo",
+        "b_mo",
+        "z_o",
+        "z_c",
+        "h_dot",
+        "kappa",
+        "c_dot"
+      ],
+      "point_<scheme>": [
+        "zc",
+        "Z",
+        "z",
+        "X_N"
+      ],
+      "tangents": {
+        "of": [
+          "h_dot",
+          "b_dot",
+          "kappa",
+          "c_dot"
+        ],
+        "seed": 52082
+      }
+    },
+    "pc_floor": 1e-10,
+    "z_terms_bar": {
+      "pc": {
+        "bar": 5.419185801081722e-8,
+        "condition": 2433852.0233255536,
+        "reduction": 66816.0,
+        "stencil": 97.5972937101288
+      },
+      "sc": {
+        "bar": 4.171719402580077e-8,
+        "condition": 2433852.0233255536,
+        "reduction": 66816.0,
+        "stencil": 75.13094009963268
+      }
+    }
+  }
+}

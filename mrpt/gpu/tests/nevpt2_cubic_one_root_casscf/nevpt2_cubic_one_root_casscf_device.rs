@@ -3,9 +3,10 @@
 //! at the harness's one-root point, in one plan there.
 //!
 //! **The reordering identity**: the four parts, `cas`, `z_terms`,
-//! `koo_rows` and `multiplier_z`, against
-//! `common::nevpt2_cubic::assembly::assembly_parts`' (`cas_probe`'s plan
-//! and `z_probe`'s two, the plans those four come from), within
+//! `koo_rows` and `multiplier_z`, against the assembly's, committed with
+//! the point this plan takes (`common::nevpt2_cubic::assembly::stored`;
+//! `cas_probe`'s plan and `z_probe`'s two, which
+//! `nevpt2_cubic_assembly_device` runs), within
 //! 1e-10 of the part's largest element, under PC plus ε / kept of it: the
 //! same terms in another order through the device's reductions, and the
 //! kept span's repeatability across plans. Its inputs are the assembly's:
@@ -37,7 +38,7 @@
 //! moves every stencil point alike, so the share by first order in the
 //! tolerance, not h⁻¹ times it, and the bar leaves it out.
 //!
-//! Slow: the assembly's three plans and this one.
+//! Slow: this plan, SC and PC.
 
 #![expect(
     clippy::disallowed_macros,
@@ -47,7 +48,8 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use common::nevpt2_cubic::assembly::{assembly_parts, in_plane_stack, projected, split};
+use common::nevpt2_cubic::assembly::stored::stored;
+use common::nevpt2_cubic::assembly::{condition, in_plane_stack, projected, split};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::total::{self, Reference};
@@ -56,7 +58,6 @@ use common::nevpt2_water::{
     self as water, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
 };
 use common::pass::{download_part, upload};
-use fb_core::dense::jacobi;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{part, part_mut};
@@ -371,15 +372,6 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
     }
 }
 
-/// The condition number of the symmetric positive `n × n` `a`.
-fn condition(a: &[f64], n: usize) -> f64 {
-    let (mut d, mut vectors) = (a.to_vec(), vec![0.0; n * n]);
-    jacobi(&mut d, &mut vectors, n);
-    let spectrum = d.iter().step_by(n + 1);
-    let largest = spectrum.clone().fold(0.0_f64, |l, v| l.max(*v));
-    largest / spectrum.fold(f64::INFINITY, |l, v| l.min(*v))
-}
-
 /// The probe's plan at the point `p` (the module's inputs).
 fn probe_at(p: &Point) -> Got {
     let tag = match p.contraction {
@@ -439,7 +431,8 @@ fn the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc() {
     }
     for contraction in [Contraction::Sc, Contraction::Pc] {
         let start = Instant::now();
-        let p = Point::build(contraction);
+        let committed = stored(contraction);
+        let p = &committed.point;
         let n = p.coordinates();
         let mut got = probe_at(p);
         let overlap: f64 = got.root.iter().zip(&p.root).map(|(u, v)| u * v).sum();
@@ -483,18 +476,14 @@ fn the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc() {
         let reduction = (n_ao * n_ao * n_aux) as f64;
         let largest_summand = summands.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         let z_bar = f64::EPSILON * (reduction + got.condition) * largest_summand;
-        let want = assembly_parts(p, &NAMES);
-        println!(
-            "{contraction:?}: the assembly, {:.1} s",
-            start.elapsed().as_secs_f64()
-        );
         let kept = match contraction {
             Contraction::Sc => 0.0,
             Contraction::Pc => {
                 (Reference::read(contraction).least_kept).map_or(0.0, |k| f64::EPSILON / k)
             }
         };
-        for ((name, part), reference) in NAMES.iter().zip(&got.parts).zip(&want) {
+        for (name, part) in NAMES.iter().zip(&got.parts) {
+            let reference = committed.parts.part(name);
             let largest = reference.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
             let miss = (part.iter().zip(reference)).fold(0.0_f64, |l, (u, v)| l.max((u - v).abs()));
             let bar = match *name {

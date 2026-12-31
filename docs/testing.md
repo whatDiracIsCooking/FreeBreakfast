@@ -2083,10 +2083,10 @@ doc comment's:
 - `mrpt/gpu/tests/device/zvector_woodbury_device.rs`: `reaches_the_gap_scaled_bar_past_the_roots_z_vectors`; representatives `the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors`.
 - `mcscf/gpu/tests/device/zvectors_device.rs`: `stretched_water_lambda_matches_the_fixture`, `a_second_solve_on_one_h_reuses_the_probe`, `a_tolerance_past_the_ceiling_solves_under_it_and_the_refusals_stand`; representatives `a_state_averages_root_matches_the_fixture`, `a_step_on_the_carried_rho_and_lambda_runs_no_probe_and_fewer_products`, `the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors`, `hf_continuous_family_is_refused_as_singular`.
 - `mrpt/gpu/tests/host/nevpt2_cubic_koo.rs`: `the_rows_close_the_third_difference_of_the_invariant_model`; representatives `the_rows_close_the_third_difference_at_one_seed`.
-- `mrpt/gpu/tests/nevpt2_cubic_assembly/nevpt2_cubic_assembly_device.rs`: `the_assembled_parts_are_the_directional_reference_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
-- `mrpt/gpu/tests/nevpt2_cubic_assembly/nevpt2_cubic_one_root_functional_device.rs`: `the_functional_side_is_the_assemblys_parts_sc_and_pc`; representatives `the_ci_lines_second_tangent_matches_the_differences`.
-- `mrpt/gpu/tests/nevpt2_cubic_one_root/nevpt2_cubic_one_root_device.rs`: `the_one_root_bodys_total_is_the_assemblys_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
-- `mrpt/gpu/tests/nevpt2_cubic_one_root_casscf/nevpt2_cubic_one_root_casscf_device.rs`: `the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`.
+- `mrpt/gpu/tests/nevpt2_cubic_assembly/nevpt2_cubic_assembly_device.rs`: `the_assembled_parts_are_the_directional_reference_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`, `the_committed_parts_hold_and_the_guard_fails_on_a_changed_part`.
+- `mrpt/gpu/tests/nevpt2_cubic_assembly/nevpt2_cubic_one_root_functional_device.rs`: `the_functional_side_is_the_assemblys_parts_sc_and_pc`; representatives `the_ci_lines_second_tangent_matches_the_differences`, `the_committed_parts_hold_and_the_guard_fails_on_a_changed_part`.
+- `mrpt/gpu/tests/nevpt2_cubic_one_root/nevpt2_cubic_one_root_device.rs`: `the_one_root_bodys_total_is_the_assemblys_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`, `the_committed_parts_hold_and_the_guard_fails_on_a_changed_part`.
+- `mrpt/gpu/tests/nevpt2_cubic_one_root_casscf/nevpt2_cubic_one_root_casscf_device.rs`: `the_one_plans_casscf_parts_are_the_assemblys_sc_and_pc`; representatives `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input`, `the_committed_parts_hold_and_the_guard_fails_on_a_changed_part`.
 - `mrpt/gpu/tests/nevpt2_cubic_parts/nevpt2_cubic_cas_parts_device.rs`: `cas_parts_are_the_nr_paths_third_the_frame_and_the_whole_paths_sc_and_pc`; representatives `the_nr_ladders_hold_and_the_guard_fails_on_a_changed_point`.
 - `mrpt/gpu/tests/nevpt2_cubic_parts/nevpt2_cubic_multiplier_z_device.rs`: `the_multiplier_z_terms_are_the_fixtures_share_and_the_hessians_z_terms_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
 - `mrpt/gpu/tests/nevpt2_cubic_parts/nevpt2_cubic_multiplier_zc_device.rs`: `the_phi_parts_are_the_fixtures_f_share_and_the_hessians_phi_parts_sc_and_pc`; representatives `the_committed_terms_hold_and_the_guard_fails_on_a_changed_input`.
@@ -2871,6 +2871,17 @@ hold it:
    adds that move's bound, from the value's derivative computed at the
    point (`fd::conditioned`, #7189), never from a move observed, and a
    control in the case holds that a changed input is still caught.
+
+A second analytic path that is run only as a reference, the same terms
+summed in other plans, is committed the same way: its generator writes it
+under `FB_WRITE_FD_REFERENCES=1`, the cases that compared with it read
+it, and one case computes it afresh and holds it to the committed copy at
+the bar of its arithmetic, which is its guard. Where two solves of its
+point differ by more than the cases' bars, the solved point is committed
+beside it and both sides take that one, so no bar has to hold a solver's
+tolerance. The NEVPT2 cubic's one-root assembly is one
+(`mrpt/gpu/tests/common/nevpt2_cubic/assembly/stored.rs`), guarded by
+`nevpt2_cubic_assembly_device.rs`.
 
 Each crate whose tests take differences keeps the helper in its own
 `tests/common/fd.rs`: `fb-integrals`' kernel tests

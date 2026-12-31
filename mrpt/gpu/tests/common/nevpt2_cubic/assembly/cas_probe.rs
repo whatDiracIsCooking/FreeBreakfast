@@ -16,21 +16,24 @@ use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::derivative::Point as DerivativePoint;
-use fb_mcscf::df_cubic::{self, K2Inputs, K2Spans, K10Spans};
+use fb_mcscf::df_cubic::{self, K2Average, K2Inputs, K2Spans, K10Spans, k2_z_magnitude};
 use fb_mcscf::hessian_response::Columns;
 use fb_mrpt::nevpt2::cubic::cas_parts;
 
+use super::condition;
 use crate::common;
 
 /// The one root's weight.
 const WEIGHTS: [f64; 1] = [1.0];
 
 /// What the probe takes: C₀, the CP columns in the operator's layout and
-/// the Lagrangian's multiplier, the packed pairs then the root's part.
+/// the Lagrangian's multiplier, the packed pairs then the root's part, and
+/// whether it takes [`Got::magnitudes`].
 struct Extra {
     c: Vec<f64>,
     lambda: Vec<f64>,
     z: Vec<f64>,
+    magnitudes: bool,
 }
 
 /// What the probe saw: the root, `cas` and `z_terms`.
@@ -38,6 +41,10 @@ struct Extra {
 pub(crate) struct Got {
     pub root: Vec<f64>,
     pub parts: [Vec<f64>; 2],
+    /// What `z_terms`' rounding is bounded by, if asked for: k = 2's
+    /// stencil's magnitudes (`k2_z_magnitude`) and the aux metric's
+    /// condition number κ(M).
+    pub magnitudes: Option<(Vec<f64>, f64)>,
 }
 
 /// gpu0's buffers: the metric and M¹, the active space's four, and the
@@ -47,6 +54,17 @@ struct Bufs {
     m1: DeviceBuf<f64>,
     active: [DeviceBuf<f64>; 4],
     host: Option<PinnedBuf<f64>>,
+}
+
+/// The active space's four in `bufs`, over `m` orbitals, `a` active.
+fn active_into(bufs: &mut [DeviceBuf<f64>; 4], m: usize, a: usize) -> ActiveSpaceInto<'_> {
+    let [h_eff, eri, ppaa, papa] = bufs;
+    ActiveSpaceInto {
+        h_eff: part_mut(h_eff, 0, a * a),
+        eri: part_mut(eri, 0, a.pow(4)),
+        ppaa: part_mut(ppaa, 0, m * m * a * a),
+        papa: part_mut(papa, 0, m * m * a * a),
+    }
 }
 
 struct ProbeOutput {
@@ -153,15 +171,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
             upload(held, &mut bufs.host, &s.metric, &mut bufs.metric)?;
             upload(held, &mut bufs.host, &m1, &mut bufs.m1)?;
             let fit = (part(&bufs.metric, 0, q * q), part(&bufs.m1, 0, 3 * q * q));
-            let mut into = {
-                let [h_eff, eri, ppaa, papa] = &mut bufs.active;
-                ActiveSpaceInto {
-                    h_eff: part_mut(h_eff, 0, a * a),
-                    eri: part_mut(eri, 0, a.pow(4)),
-                    ppaa: part_mut(ppaa, 0, m * m * a * a),
-                    papa: part_mut(papa, 0, m * m * a * a),
-                }
-            };
+            let mut into = active_into(&mut bufs.active, m, a);
             let e_core = manager.active_space(
                 &s.dims,
                 &s.basis,
@@ -205,7 +215,34 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 (&e.z, &zero),
                 [cas, z_terms],
             )?;
-            Ok(Got { root, parts })
+            let magnitudes = match e.magnitudes {
+                true => {
+                    let average = K2Average {
+                        point: &point,
+                        rdms: (&gamma, &gamma2),
+                        z: &e.z,
+                        zx: &zero,
+                    };
+                    let mut stencil = vec![0.0; n3];
+                    k2_z_magnitude(
+                        manager,
+                        &s.dims,
+                        held,
+                        (&mut k2, &mut *p.spare, p.sets),
+                        &input,
+                        &average,
+                        0..3 * w.molecule.natoms() as usize,
+                        &mut stencil,
+                    )?;
+                    Some((stencil, condition(&s.metric, q)))
+                }
+                false => None,
+            };
+            Ok(Got {
+                root,
+                parts,
+                magnitudes,
+            })
         })?;
         *got.get_mut().expect("unpoisoned") = Some(seen);
         Ok(())
@@ -234,6 +271,11 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
 
 /// The probe's plan at the point `p`.
 pub(crate) fn probe_at(p: &Point) -> Got {
+    probe_with(p, false)
+}
+
+/// [`probe_at`], with [`Got::magnitudes`] when `magnitudes`.
+pub(crate) fn probe_with(p: &Point, magnitudes: bool) -> Got {
     let r = &p.responses;
     let (x, count, dim) = (p.coordinates(), p.multipliers.z_o.len(), p.root.len());
     let size = count + dim;
@@ -247,6 +289,7 @@ pub(crate) fn probe_at(p: &Point) -> Got {
         c: p.water.c.clone(),
         lambda,
         z,
+        magnitudes,
     };
     let water = p.water_at(&vec![0.0; x], p.water.c.clone());
     let plan = water::run_on(water, point::BASES, Probe, extra);

@@ -13,8 +13,10 @@
 //!   Under SC every stack is over the unit Cartesians projected into the
 //!   plane.
 //! - **The reordering identity**: the body's total against
-//!   `common::nevpt2_cubic::assembly::assembly`'s, the same ten parts
-//!   computed in other plans and summed by the same `accumulate`. Under
+//!   the assembly's, the same ten parts committed with the point this plan
+//!   takes (`common::nevpt2_cubic::assembly::stored`), computed in the
+//!   plans `nevpt2_cubic_assembly_device` runs, and summed here by the same
+//!   `accumulate`. Under
 //!   SC both are projected on every index (`total::in_plane`'s P), since
 //!   the parts' integral indices are the nuclear Cartesians. The bar is
 //!   the parts' bars added: k = 3's arrays are the same bytes; `z_terms`'
@@ -27,7 +29,7 @@
 //! - **Printed, not gated**: the sum's asymmetry and its sum over the
 //!   atoms on each index.
 //!
-//! Slow (`docs/testing.md`, "Slow cases"): the assembly's plans and this.
+//! Slow (`docs/testing.md`, "Slow cases"): this plan, SC and PC.
 
 #![expect(
     clippy::disallowed_macros,
@@ -37,7 +39,8 @@
 use std::sync::Mutex;
 use std::time::Instant;
 
-use common::nevpt2_cubic::assembly::{PARTS, assembly, in_plane_stack, inputs, projected, split};
+use common::nevpt2_cubic::assembly::stored::stored;
+use common::nevpt2_cubic::assembly::{PARTS, in_plane_stack, inputs, projected, split};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::read;
 use common::nevpt2_cubic::total::{self, Reference};
@@ -752,7 +755,8 @@ fn the_one_root_bodys_total_is_the_assemblys_sc_and_pc() {
     }
     for contraction in [Contraction::Sc, Contraction::Pc] {
         let start = Instant::now();
-        let p = Point::build(contraction);
+        let committed = stored(contraction);
+        let p = &committed.point;
         let n = p.coordinates();
         let water = p.water_at(&vec![0.0; n], p.water.c.clone());
         let plan = water::run_on(water, point::BASES, Probe, extra(p));
@@ -767,11 +771,7 @@ fn the_one_root_bodys_total_is_the_assemblys_sc_and_pc() {
             (overlap - 1.0).abs() < 1e-8,
             "{contraction:?}: the plan's root is not the point's, overlap {overlap}"
         );
-        let want = assembly(p);
-        println!(
-            "{contraction:?}: the assembly, {:.1} s",
-            start.elapsed().as_secs_f64()
-        );
+        let want = committed.summed();
 
         // The bar elementwise (the module's doc), then through |P| under SC.
         let w = &p.water;
