@@ -26,6 +26,7 @@ passes and host waits.
 | [`extrapolated.md`](extrapolated.md) | #5414 | The block solve's start extrapolated over two points, 2 λ₁′ − λ₀′, beside the carried start at 1e-6 (`src/extrapolated.rs`, `extrapolated`) |
 | [`extrapolated.md`](extrapolated.md), "On a Verlet path" | #5982 | The same rows, and the coupled PCG from the extrapolated λ₀, with x₂ one position-Verlet step on root 1's PC-QD-NEVPT2 gradient at x₁ (`verlet.py`, `extrapolated --verlet`) |
 | [`fp32_jk.md`](fp32_jk.md) | #6024 | The coupled PCG with fp32 J/K in its early sweeps, then fp64 from a restart, beside `coupled_carried` from the same carried (x, δ), and an fp32 sigma's bound (`src/fp32_jk.rs`, `fp32_jk`) |
+| [`recycled.md`](recycled.md) | #7707 | The carried step's three solves deflated by the last step's Ritz vectors, by a patch over `BlockTenants::solve` (`recycled.patch`, `recycled.py`): no port |
 
 ## The harness (`src/lib.rs`)
 
