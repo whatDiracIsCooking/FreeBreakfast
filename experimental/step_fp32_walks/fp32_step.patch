@@ -1,0 +1,414 @@
+diff --git a/core/gpu/src/device/slice.rs b/core/gpu/src/device/slice.rs
+index bfa5506..eaee9a7 100644
+--- a/core/gpu/src/device/slice.rs
++++ b/core/gpu/src/device/slice.rs
+@@ -296,6 +296,17 @@ pub fn part_mut<T>(of: &mut impl DeviceSliceMut<T>, offset: usize, len: usize) -
+     }
+ }
+
++/// `of`'s bytes as `f32`s, twice its elements, to write: #7701's fp32
++/// scratch in a tenant counted in doubles.
++#[must_use]
++pub fn floats(of: PartMut<'_, f64>) -> PartMut<'_, f32> {
++    PartMut {
++        ptr: of.ptr.cast(),
++        len: 2 * of.len,
++        life: PhantomData,
++    }
++}
++
+ /// `of` cut at element `mid` into two writable parts, `[0, mid)` and
+ /// `[mid, len)`, which do not meet, as `<[T]>::split_at_mut`: how a
+ /// recipe reaches two panels of one matrix at once.
+diff --git a/core/gpu/src/device.rs b/core/gpu/src/device.rs
+index 9ab697b..f3acb4a 100644
+--- a/core/gpu/src/device.rs
++++ b/core/gpu/src/device.rs
+@@ -91,7 +91,7 @@ pub use gpu::{
+ pub use range::Range;
+ pub use ring::Ring;
+ pub use slice::{
+-    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
++    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, floats, part, part_mut,
+     split_at_mut, write_address,
+ };
+ #[cfg(feature = "test-support")]
+diff --git a/mrpt/gpu/src/integrals/adjoint.rs b/mrpt/gpu/src/integrals/adjoint.rs
+index 4fb82ee..c017fb8 100644
+--- a/mrpt/gpu/src/integrals/adjoint.rs
++++ b/mrpt/gpu/src/integrals/adjoint.rs
+@@ -7,14 +7,15 @@ use contracts::debug_requires;
+ use fb_core::error_handling::{Error, Result, Status};
+ use fb_core::{eq, le};
+ use fb_core_gpu::device::{
+-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, part, part_mut,
++    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, floats, part, part_mut,
++    split_at_mut,
+ };
+ use fb_recipes::einsum::{Block, permute};
+ use fb_recipes::{axpy, cast};
+
+ use super::{
+-    Batch, BlockSource, Counts, ExtBlock, IDENTITY, LambdaTarget, Mo, MoBlocks, Run, h2e_scratch,
+-    lambda_len, tiles,
++    Batch, BlockSource, Counts, ExtBlock, IDENTITY, LambdaTarget, Mo, MoBlocks, Run, fp32,
++    fp32_walks, h2e_scratch, lambda_len, tiles,
+ };
+ #[cfg(doc)]
+ use super::{h2e, slab};
+@@ -134,18 +135,58 @@ pub fn slab_adjoint(
+         axes: block.axes(),
+         range,
+     };
+-    reverse(
+-        gpu,
+-        counts,
+-        blocks,
+-        batch,
+-        bar,
+-        lambda,
+-        scratch,
+-        &mut switched(),
+-    )
++    if !fp32_walks() {
++        return reverse(
++            gpu,
++            counts,
++            blocks,
++            batch,
++            bar,
++            lambda,
++            scratch,
++            &mut switched(),
++        );
++    }
++    // The fp32 scratch is the tail, past C̄'s permuted copy.
++    let (c, b) = narrow_runs(blocks, counts, &batch);
++    if c == 0 || b == 0 {
++        return Ok(());
++    }
++    let (have, take) = (scratch.len(), fp32(c, b));
++    let copy = block.scratch(counts, batch.range.len());
++    if have < copy + take {
++        return Err(Error::config(format!(
++            "nevpt2 slab adjoint: {block:?}'s fp32 scratch of {take} doubles is past the \
++             {have} it is given, {copy} of them C̄'s copy (#7701 plans the PC-QD walk's alone)"
++        )));
++    }
++    let (mut head, tail) = split_at_mut(scratch, have - take);
++    let mut tail = floats(tail);
++    let (c_n, mut rest) = split_at_mut(&mut tail, c);
++    let (b_n, mut rest) = split_at_mut(&mut rest, b);
++    let mut form = Form::Fp32(Narrow {
++        c: c_n,
++        b: b_n,
++        out: part_mut(&mut rest, 0, b),
++    });
++    reverse(gpu, counts, blocks, batch, bar, lambda, &mut head, &mut form)
+ }
+
++/// The elements of `batch`'s C̄ and of the longest run of B one of its
++/// products reads or adds onto.
++fn narrow_runs(blocks: &impl BlockSource, counts: &Counts, batch: &Batch) -> (usize, usize) {
++    let (x, range) = (batch.x, &batch.range);
++    let y = if batch.y == Mo::Vc { Mo::Cv } else { batch.y };
++    let [_, ny] = x.extents(counts);
++    let [nz, nw] = y.extents(counts);
++    let longest = tiles(blocks, counts, x, y, range, nz)
++        .iter()
++        .map(|(xr, zr)| (xr.len() * ny).max(zr.len() * nw) * counts.aux)
++        .max();
++    (range.len() * ny * nz * nw, longest.unwrap_or(0))
++}
++
++
+ /// The two gemms of [`slab_adjoint`] and [`h2e_adjoint`], over `batch`'s X
+ /// and Y and its axes, `x` in its range.
+ #[expect(clippy::too_many_arguments, reason = "slab_adjoint's, and the form")]
+@@ -399,9 +440,10 @@ pub struct Narrow<'a> {
+     pub out: PartMut<'a, f32>,
+ }
+
+-/// The form the environment asks for: `FB_ONE_GEMM=1` is [`Form::One`].
++/// The fp64 form the environment asks for: [`Form::One`] at
++/// `FB_ONE_GEMM=1`, and where the slabs are in fp32 (`h2e`'s stay fp64).
+ fn switched() -> Form<'static> {
+-    if std::env::var_os("FB_ONE_GEMM").is_some_and(|v| v == "1") {
++    if fp32_walks() || std::env::var_os("FB_ONE_GEMM").is_some_and(|v| v == "1") {
+         Form::One
+     } else {
+         Form::Batched
+diff --git a/mrpt/gpu/src/integrals/narrow.rs b/mrpt/gpu/src/integrals/narrow.rs
+new file mode 100644
+index 0000000..4931d0d
+--- /dev/null
++++ b/mrpt/gpu/src/integrals/narrow.rs
+@@ -0,0 +1,64 @@
++//! #7701's switch and count: the walks backwards' products in fp32
++//! (`FB_FP32_WALKS=1`), their scratch the tail of the walk's own, planned
++//! beside its fp64 tenants so that no batch is narrower for it.
++
++use std::sync::OnceLock;
++use std::sync::atomic::{AtomicUsize, Ordering};
++
++use super::{Counts, ExtBlock, Mo, streamed_scratch};
++use crate::nevpt2::adjoint::TILE_BYTES;
++
++/// Whether `FB_FP32_WALKS=1`: each slab's two products in fp32.
++pub fn fp32_walks() -> bool {
++    static ON: OnceLock<bool> = OnceLock::new();
++    *ON.get_or_init(|| std::env::var_os("FB_FP32_WALKS").is_some_and(|v| v == "1"))
++}
++
++/// The doubles the plan set aside for the fp32 scratch, at the tail of a
++/// walk's: one plan a process.
++static ROOM: AtomicUsize = AtomicUsize::new(0);
++
++/// Sets [`narrow_room`]: the plan's call, before any walk.
++pub fn set_narrow_room(doubles: usize) {
++    ROOM.store(doubles, Ordering::Relaxed);
++}
++
++/// The doubles of a walk's scratch its fp64 tenants leave to the fp32 ones.
++pub(crate) fn narrow_room() -> usize {
++    ROOM.load(Ordering::Relaxed)
++}
++
++/// `scratch` doubles less [`narrow_room`]: what a walk's fp64 tenants are
++/// fitted to.
++pub fn narrow_kept(scratch: usize) -> usize {
++    scratch.saturating_sub(narrow_room())
++}
++
++/// The doubles of fp32 scratch `block`'s adjoint takes over a batch of
++/// `width` of a walk over `seeds` seeds, 0 with the switch off: C̄, and
++/// twice the longest run of B a product reads or adds onto, in floats. A
++/// streamed run is a bar slot's at the default tile cap.
++pub(crate) fn narrow_len(block: ExtBlock, counts: &Counts, width: usize, seeds: usize) -> usize {
++    if !fp32_walks() {
++        return 0;
++    }
++    let slot = streamed_scratch(counts, TILE_BYTES) / seeds.max(1);
++    let [x, y] = block.pair();
++    let y = if y == Mo::Vc { Mo::Cv } else { y };
++    let run = |m: Mo, rows: usize| {
++        let line = m.extents(counts)[1] * counts.aux;
++        let most = match m {
++            Mo::Cv | Mo::Vc => (slot / line.max(1)).max(1),
++            _ => usize::MAX,
++        };
++        rows.min(most) * line
++    };
++    let c: usize = block.c_dims(counts, Some(width)).iter().product();
++    let b = run(x, width).max(run(y, y.extents(counts)[0]));
++    fp32(c, b)
++}
++
++/// The doubles holding C̄'s `c` floats and two runs' of `b`.
++pub(crate) fn fp32(c: usize, b: usize) -> usize {
++    (c + 2 * b).div_ceil(2)
++}
+diff --git a/mrpt/gpu/src/integrals.rs b/mrpt/gpu/src/integrals.rs
+index 742050b..376e5b0 100644
+--- a/mrpt/gpu/src/integrals.rs
++++ b/mrpt/gpu/src/integrals.rs
+@@ -91,6 +91,7 @@
+ //! nothing; `n_aux = 0` writes zeros.
+
+ mod adjoint;
++mod narrow;
+ mod bars;
+ mod build;
+ mod ext;
+@@ -107,6 +108,8 @@ pub use self::adjoint::{Form, Narrow, adjoint_as, h2e_adjoint, mo_blocks_adjoint
+ pub use self::bars::StreamedBars;
+ pub use self::build::{h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch, slab};
+ pub use self::ext::ExtBlock;
++pub(crate) use self::narrow::{fp32, narrow_len, narrow_room};
++pub use self::narrow::{fp32_walks, narrow_kept, set_narrow_room};
+ pub use self::rows::LambdaRows;
+ pub(crate) use self::rows::meet;
+ pub use self::source::{BHost, BlockSource, HostBlock, Streamed, streamed_scratch};
+diff --git a/mrpt/gpu/src/nevpt2/pc/plan.rs b/mrpt/gpu/src/nevpt2/pc/plan.rs
+index 6e76e28..2bdc65d 100644
+--- a/mrpt/gpu/src/nevpt2/pc/plan.rs
++++ b/mrpt/gpu/src/nevpt2/pc/plan.rs
+@@ -201,6 +201,7 @@ pub(super) fn fit(
+     room: (usize, usize),
+ ) -> Result<usize> {
+     let extent = sizes(class, counts).1;
++    let room = (crate::integrals::narrow_kept(room.0), room.1);
+     let fits = widest_in(1, extent.max(1), |w| {
+         plan(class, counts, w, lwork, bras).is_ok_and(|p| p.device <= room.0 && p.pinned <= room.1)
+     });
+diff --git a/mrpt/gpu/src/nevpt2/pc_adjoint/plan.rs b/mrpt/gpu/src/nevpt2/pc_adjoint/plan.rs
+index 722eae7..c72f8ba 100644
+--- a/mrpt/gpu/src/nevpt2/pc_adjoint/plan.rs
++++ b/mrpt/gpu/src/nevpt2/pc_adjoint/plan.rs
+@@ -10,7 +10,7 @@ use super::span::span_len;
+ use crate::class::{
+     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
+ };
+-use crate::integrals::Counts;
++use crate::integrals::{Counts, narrow_len};
+ use crate::intermediates::einsum_scratch;
+ use crate::nevpt2::pc::{
+     S3_METRIC, S3_ONE_BODY, SIR_S22, h1e_v_dims, matrices, regroup_scratch, transition_matrices,
+@@ -286,3 +286,48 @@ pub(super) fn reverse_plan(
+     });
+     Ok(plan)
+ }
++
++/// The most fp32 scratch, in doubles, a slab of `class` takes at a batch of
++/// `width` over `seeds` seeds (#7701).
++pub(super) fn narrow_most(
++    class: Class,
++    counts: &Counts,
++    width: usize,
++    seeds: usize,
++) -> usize {
++    walked(class)
++        .iter()
++        .map(|w| narrow_len(w.0, counts, width, seeds))
++        .max()
++        .unwrap_or(0)
++}
++
++/// The fp32 scratch, in doubles, of the PC-QD walk backwards whose fp64
++/// tenants have `room` doubles, device and pinned: each class's at the
++/// width that room fits, the most of them. `lwork`, `states` and `seeds`
++/// are [`with_bras`]' sizes.
++///
++/// # Errors
++/// [`adjoint_scratch`]'s.
++pub fn narrow_scratch(
++    counts: &Counts,
++    states: usize,
++    lwork: usize,
++    seeds: usize,
++    room: (usize, usize),
++) -> Result<usize> {
++    let bras = states.saturating_sub(1);
++    let held = seeds * bras * sc_adjoint::transition_len(counts.act);
++    Class::ALL.iter().try_fold(0, |most, &class| {
++        let mut width = 0;
++        for w in 1..=sizes(class, counts).1 {
++            let (device, pinned) =
++                with_bras(class, counts, Batch::Width(w), lwork, bras, seeds)?;
++            if device + held > room.0 || pinned > room.1 {
++                break;
++            }
++            width = w;
++        }
++        Ok(most.max(narrow_most(class, counts, width, seeds)))
++    })
++}
+diff --git a/mrpt/gpu/src/nevpt2/pc_adjoint/walk_back/checks.rs b/mrpt/gpu/src/nevpt2/pc_adjoint/walk_back/checks.rs
+index e53ca72..fe50a55 100644
+--- a/mrpt/gpu/src/nevpt2/pc_adjoint/walk_back/checks.rs
++++ b/mrpt/gpu/src/nevpt2/pc_adjoint/walk_back/checks.rs
+@@ -6,7 +6,8 @@ use fb_core_gpu::device::{GpuResources, syevd_lwork};
+
+ use super::super::held::{Held, HeldField};
+ use super::super::one_class::Ket;
+-use super::super::plan::{Plan, reverse_plan};
++use super::super::plan::{Plan, narrow_most, reverse_plan};
++use crate::integrals::{narrow_kept, narrow_room};
+ use crate::class::{Batch, Class, sizes, tuples};
+ use crate::integrals::Counts;
+
+@@ -77,6 +78,7 @@ pub(super) fn batch_plan(
+ ) -> Result<Plan> {
+     let (d, extent) = sizes(class, counts);
+     let (nbra, k) = (ket.bras.len(), ket.weights.len());
++    let scratch = narrow_kept(scratch);
+     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
+     // The widest batch whose plan fits the scratch and the host end.
+     let width = match batch {
+@@ -88,6 +90,8 @@ pub(super) fn batch_plan(
+             let room = (bytes(scratch) as u64, bytes(host_len) as u64);
+             widest(&widths, room, |w| {
+                 reverse_plan(class, counts, w, lwork, nbra, k)
++                    .ok()
++                    .filter(|_| narrow_most(class, counts, w, k) <= narrow_room())
+                     .map_or((usize::MAX, usize::MAX), |p| {
+                         (bytes(p.device), bytes(p.pinned))
+                     })
+diff --git a/mrpt/gpu/src/nevpt2/pc_adjoint.rs b/mrpt/gpu/src/nevpt2/pc_adjoint.rs
+index 8f19062..36c016c 100644
+--- a/mrpt/gpu/src/nevpt2/pc_adjoint.rs
++++ b/mrpt/gpu/src/nevpt2/pc_adjoint.rs
+@@ -61,6 +61,6 @@ pub(super) use one_class::couplings_walk;
+ pub use one_class::{
+     class_couplings_walk, class_couplings_walk_pooled, class_energy_adjoint, class_energy_walk,
+ };
+-pub use plan::adjoint_scratch;
++pub use plan::{adjoint_scratch, narrow_scratch};
+ pub use uniform::{uniform_adjoint_scratch, uniform_class_adjoint, uniform_class_walk};
+ pub(super) use uniform_walk::uniform_walk;
+diff --git a/mrpt/gpu/src/nevpt2/sc_adjoint/back.rs b/mrpt/gpu/src/nevpt2/sc_adjoint/back.rs
+index 2744fea..f4b82a7 100644
+--- a/mrpt/gpu/src/nevpt2/sc_adjoint/back.rs
++++ b/mrpt/gpu/src/nevpt2/sc_adjoint/back.rs
+@@ -407,7 +407,7 @@ impl<B: BlockSource, H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Back<'_, '
+                 b0..b1,
+                 &bar,
+                 lambda,
+-                &mut part_mut(&mut room.sum_ab, 0, 0),
++                &mut room.e_dot,
+             )?;
+         }
+         // P = g ⊙ θ / D², laid [j][i][a][b].
+diff --git a/mrpt/gpu/src/nevpt2/sc_adjoint/classes.rs b/mrpt/gpu/src/nevpt2/sc_adjoint/classes.rs
+index 0045c04..3ebf143 100644
+--- a/mrpt/gpu/src/nevpt2/sc_adjoint/classes.rs
++++ b/mrpt/gpu/src/nevpt2/sc_adjoint/classes.rs
+@@ -26,7 +26,7 @@ use super::sc::{
+ };
+ use super::sweep::rows_adjoint_scratch;
+ use crate::class::{Batch, Class};
+-use crate::integrals::{BlockSource, Counts, ExtBlock, LambdaTarget};
++use crate::integrals::{BlockSource, Counts, ExtBlock, LambdaTarget, narrow_kept};
+ use crate::intermediates::quadratic_scratch;
+
+ /// Returns the `(device, pinned)` doubles of scratch
+@@ -623,7 +623,7 @@ where
+     let host_len = back.host.as_ref().map_or(0, HostSlice::len);
+     let width = match batch {
+         Batch::Width(w) => w,
+-        Batch::Budget => fit(class, counts, (scratch.len(), host_len), |w| {
++        Batch::Budget => fit(class, counts, (narrow_kept(scratch.len()), host_len), |w| {
+             reverse_plan(class, counts, w, k)
+         })?,
+     };
+diff --git a/steps/src/steps/nevpt2/response/scratch.rs b/steps/src/steps/nevpt2/response/scratch.rs
+index acc0723..c155825 100644
+--- a/steps/src/steps/nevpt2/response/scratch.rs
++++ b/steps/src/steps/nevpt2/response/scratch.rs
+@@ -6,7 +6,7 @@ use fb_ci::rdm::Parity;
+ use fb_core::error_handling::Result;
+ use fb_core_gpu::device::syevd_lwork;
+ use fb_mrpt::class::Batch;
+-use fb_mrpt::integrals::Counts;
++use fb_mrpt::integrals::{Counts, fp32_walks, set_narrow_room};
+ use fb_mrpt::nevpt2::adjoint::Functional;
+ use fb_mrpt::nevpt2::{nac, pc, pc_adjoint, qd_adjoint, sc, sc_adjoint};
+
+@@ -88,7 +88,16 @@ fn contraction(
+     let (whole, least) = (of(Batch::Width(0))?, of(Batch::Budget)?);
+     let cap = WALK_BYTES / size_of::<f64>();
+     let bound = |whole: usize, least: usize| whole.min(least.max(cap));
+-    Ok((bound(whole.0, least.0), bound(whole.1, least.1)))
++    let (device, pinned) = (bound(whole.0, least.0), bound(whole.1, least.1));
++    // #7701: the fp32 products' scratch, past the walk's own cap, so its
++    // batches are the fp64 walk's.
++    let narrow = if pc && roots > 1 && fp32_walks() {
++        pc_adjoint::narrow_scratch(counts, roots, work, seeds, (device, pinned))?
++    } else {
++        0
++    };
++    set_narrow_room(narrow);
++    Ok((device + narrow, pinned))
+ }
+
+ /// The `(device, pinned)` doubles of the uniform perturber space's walks
