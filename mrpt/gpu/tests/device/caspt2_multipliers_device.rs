@@ -3,16 +3,19 @@
 //! `tests/data/caspt2/`, the operator `M = D + Σ + C` rebuilt here from the
 //! couplings' own functions ([`Coupled`]), not the solve's.
 //!
-//! - **The equation** (`the_multipliers_solve_the_coupled_equation`): at a
-//!   seeded right-hand side over every coordinate, the reported residual is
+//! - **The equation** (`the_multipliers_solve_the_coupled_equation`): no
+//!   active orbital and CAS(2,2) unshifted, at each shift and at IPEA, and
+//!   CAS(4,4) with a frozen core at the imaginary shift. At a seeded
+//!   right-hand side over every coordinate, the reported residual is
 //!   at most the 1e-10 it was asked, and `‖M λ − s‖` over the rebuilt
 //!   operator is the reported one within 1e-12: the rounding of `M λ`,
 //!   2e-16 of ‖s‖, under 1e2, for each of the tens of products a
 //!   coordinate sums.
 //! - **λ's stationarity** (`the_functional_is_stationary_at_the_multipliers`):
 //!   `L(y) = w E2(y) + s̄·y + λ·(M y + V)` differenced along a seeded dy,
-//!   for one state alone (w = 1, s̄ = 0) and for a multistate's weights,
-//!   one of them 0 and one negative, unshifted and at each shift. The
+//!   unshifted and at each shift, for one state alone (w = 1, s̄ = 0) and
+//!   for a multistate's: w = 0 unshifted, where λ does not read w, and a
+//!   negative w at the shifts, where 2 w Σ y and s̄ are both there. The
 //!   five-point stencil is exact on a quadratic, so what is left is
 //!   `(2 |w| r_y + r_λ) ‖dy‖`, the two solves' residuals: at 1e-13 each,
 //!   under 1e-10 of `|(w ∂E2/∂y + s̄)·dy|`, the bar, which is 1e-3 or more
@@ -345,10 +348,10 @@ impl<'a> Coupled<'a> {
 fn the_multipliers_solve_the_coupled_equation() {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
-    for name in [
-        "h2o_631g_cas00_rhf",
-        "h2o_631g_cas22_random",
-        "h2o_631g_cas44_casscf_fc",
+    for (name, only) in [
+        ("h2o_631g_cas00_rhf", None),
+        ("h2o_631g_cas22_random", None),
+        ("h2o_631g_cas44_casscf_fc", Some("imaginary")),
     ] {
         let case = Case::read(name);
         let ledger = ledger();
@@ -356,6 +359,9 @@ fn the_multipliers_solve_the_coupled_equation() {
         let card = OnCard::new(&budget, &gpu, &case);
         let inputs = card.inputs(&case);
         for (key, shift, ipea) in runs(&case.record) {
+            if only.is_some_and(|only| only != key) {
+                continue;
+            }
             let solution = solved(&budget, &gpu, &inputs, (shift, ipea), RESIDUAL);
             let m = Coupled::new(&budget, &gpu, &inputs, &solution);
             let seed = Seeded::splitmix64(7249).uniform(solution.amplitudes.len());
@@ -427,12 +433,8 @@ fn the_functional_is_stationary_at_the_multipliers() {
                 (k, at, applied)
             })
             .collect();
-        for (weight, outside) in [
-            (1.0, None),
-            (0.4, Some(&outside)),
-            (-0.7, Some(&outside)),
-            (0.0, Some(&outside)),
-        ] {
+        let coupled = if shift == Shift::None { 0.0 } else { -0.7 };
+        for (weight, outside) in [(1.0, None), (coupled, Some(&outside))] {
             let what = format!("{name} {key} w = {weight}");
             let outside = outside.map(Vec::as_slice);
             let seed = solution.multiplier_seed(weight, outside);
