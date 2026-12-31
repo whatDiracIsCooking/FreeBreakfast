@@ -44,6 +44,10 @@ SEPARABILITY_FILES = {
     "B_aa", "B_ca", "B_va", "B_cv", "h1e", "h2e", "e_core", "e_virt",
     "h1e_v_Sr", "h1e_v_Si", "h1e_v_Sir", "ci", "casci_energies", "weights",
 }  # fmt: skip
+# The density-fitting factors among them, (L, p, q) each. Their rows are the
+# integral matrix's scaled eigenvectors (`factored_integrals`), so a row's
+# sign, one over all four blocks, is the eigensolver's choice.
+FACTORS = ("B_aa", "B_ca", "B_cv", "B_va")
 PAIR_FILES = {"dm1", "dm2", "dm3", "f3ca", "f3ac"}
 RERUN = "h8_sto3g_sa3_polished"
 # A rerun's bar: the same arithmetic over the same committed arrays, so
@@ -148,14 +152,65 @@ def test_the_properties_met_their_gates():
         assert counts["kept_union"] <= n * counts["dim"], key
 
 
+def factor_miss(numpy, old: dict, new: dict) -> float:
+    """The largest difference of two factors' integrals, sum_L B_Lpq B_Lrs
+    over every pair of FACTORS' blocks: what B is written for, and what no
+    row's sign, nor a rotation among rows, moves."""
+    for key in FACTORS:
+        assert old[key].shape == new[key].shape, key
+
+    def integrals(blocks: dict):
+        rows = numpy.hstack([blocks[k].reshape(len(blocks[k]), -1) for k in FACTORS])
+        return rows.T @ rows
+
+    return float(numpy.abs(integrals(old) - integrals(new)).max())
+
+
+def committed_factors(numpy) -> dict:
+    return {key: numpy.load(SEPARABILITY / f"{key}.npy") for key in FACTORS}
+
+
+def test_the_factors_compare_whatever_their_rows_signs():
+    """`factor_miss` under what the eigensolver is free to choose: a row's
+    sign, and a rotation of two rows."""
+    numpy = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
+    old = committed_factors(numpy)
+    turn = numpy.diag((-1.0) ** numpy.arange(len(old["B_aa"])))
+    assert abs(old["B_aa"] - numpy.einsum("LK,Kpq", turn, old["B_aa"])).max() > 0.1
+    c, s = 0.6, 0.8
+    turn[:2, :2] = [[c, -s], [s, c]]
+    new = {key: numpy.einsum("LK,Kpq->Lpq", turn, b) for key, b in old.items()}
+    assert factor_miss(numpy, old, new) < 1e-14
+
+
+@pytest.mark.parametrize("key", FACTORS)
+def test_the_factors_compare_fails_a_changed_block(key):
+    """`factor_miss` over RERUN_BAR where one block's largest element moves
+    by ten bars, and where one row's sign turns in that block alone."""
+    numpy = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
+    old = committed_factors(numpy)
+    at = numpy.unravel_index(numpy.abs(old[key]).argmax(), old[key].shape)
+    moved = old[key].copy()
+    moved[at] += 10 * RERUN_BAR
+    assert factor_miss(numpy, old, old | {key: moved}) > RERUN_BAR
+    turned = old[key].copy()
+    turned[at[0]] *= -1.0
+    assert factor_miss(numpy, old, old | {key: turned}) > RERUN_BAR
+
+
 def test_the_generator_reproduces_the_properties(tmp_path):
     """The generator rerun on the properties against the
-    committed separability inputs and manifest entries."""
+    committed separability inputs, the factors by their integrals
+    (`factor_miss`), and manifest entries."""
     pytest.importorskip("pyscf", reason="needs the `tools` dependency group")
     numpy = pytest.importorskip("numpy", reason="needs the `numeric` dependency group")
     rerun(EMIT, "--only", "properties", "--out", tmp_path, seconds=120)
-    worst = 0.0
+    fresh = tmp_path / SEPARABILITY.relative_to(OUT)
+    factors = {key: numpy.load(fresh / f"{key}.npy") for key in FACTORS}
+    worst = factor_miss(numpy, committed_factors(numpy), factors)
     for path in SEPARABILITY.rglob("*.npy"):
+        if path.stem in FACTORS:
+            continue
         new = numpy.load(tmp_path / path.relative_to(OUT))
         worst = max(worst, float(numpy.abs(numpy.load(path) - new).max()))
     doc = json.loads((tmp_path / "qd_nevpt2_uniform.json").read_text())
