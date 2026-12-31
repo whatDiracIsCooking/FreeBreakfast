@@ -40,7 +40,9 @@ card it holds, and prints every case that did not run.
 
 The debug build is not wholly unoptimized: the root `Cargo.toml`'s
 `[profile.dev.package.*]` sections build `fb-stamps` at opt-level 3, for
-its atomic SCF, and the method crates (`fb-scf`, `fb-mp2`, `fb-cc`,
+its atomic SCF, `fb-core` at 3, for the host Jacobi and product the tests'
+references run on, `fb-core-gpu` at 1, for its wrappers' checks (both
+below), and the method crates (`fb-scf`, `fb-mp2`, `fb-cc`,
 `fb-mcscf`, `fb-mrpt`, `fb-ci`, `fb-integrals`, `fb-integrals-host`,
 `fb-recipes`,
 `fb-orbital-opt`) at 1, for the host-side numerics every push gate runs:
@@ -50,6 +52,16 @@ one-crate edit's relink costs what it did. Only `opt-level` moves:
 `debug-assertions` and `overflow-checks` stay the profile's, so every
 contract is on, and since Rust neither contracts nor reassociates at any
 opt-level, no tolerance moves with it.
+
+`fb-core` at 3 rather than 1: `fb_core::dense::jacobi` over the 186 × 186
+metric of the skew H₂CO's fitting set takes 1.45 s at 0, 0.61 s at 1 and
+0.066 s at 3, its eigenpairs the same to the bit (NVIDIA GH200's CPU,
+aarch64). `fb-core-gpu` at 1 takes two cases of `fb-steps`'
+`nevpt2_hessian_device` from 6.8 to 5.7 s on that box, one run each;
+`fb-basis` at 1 beside it gave 5.8 s, and `fb-integrals-sys` at 1 nothing on `fb-mrpt`'s cubic harness, so
+both stay at 0. A one-line edit of `fb-core`, `fb-core-gpu` or `fb-basis`
+rebuilds `fb-mrpt`'s `device` binary in 15 to 16 s and `fb-steps`' test
+binaries in 16 to 19 s, at these levels as at 0, at `-j 16`, uncached.
 
 The profile's debug info is the default, full (`debug = 2`), and nothing
 names a linker. On x86-64 Linux rustc already links with its bundled

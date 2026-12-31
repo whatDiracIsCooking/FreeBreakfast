@@ -212,6 +212,18 @@ debug-assertions = true
 [profile.dev.package.fb-stamps]
 opt-level = 3
 
+# fb-core at 3 for the same reason, contracts still on: its dense::jacobi and
+# dense::matmul are the host references' eigensolver and product, and the
+# Jacobi takes twenty times as long at 0 and nine at 1 (docs/build.md,
+# "Build and test").
+[profile.dev.package.fb-core]
+opt-level = 3
+
+# fb-core-gpu at 1, contracts still on: its wrappers' always-on checks are
+# host time in every device case (docs/build.md, "Build and test").
+[profile.dev.package.fb-core-gpu]
+opt-level = 1
+
 # The method crates at opt-level 1 in the debug build, contracts still on
 # (debug-assertions and overflow-checks are the profile's, untouched): their
 # host-side numerics run on every push gate, and unoptimized
