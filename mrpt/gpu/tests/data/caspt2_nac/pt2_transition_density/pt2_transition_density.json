@@ -1,0 +1,153 @@
+{
+ "description": "The PT2 transition density <Psi1_M|E_xy|N> of XMS's rotated states by the determinant-space oracle (tools/emit/caspt2_reference.py): per case the directory of h1, b, ci (its inputs) and pt2_density, [M, N, x, y], bra M, ket N, and here its space, U by rows, each state's E2, H_eff (hartree) and the gates' misses; tools/emit/caspt2_nac_reference.py's docstring has the layouts",
+ "provenance": {
+  "pyscf": "2.14.0",
+  "numpy": "2.5.4",
+  "scipy": "1.18.1",
+  "command": "OMP_NUM_THREADS=8 uv run --frozen --group tools python tools/emit/caspt2_nac_reference.py --pt2-density"
+ },
+ "geometry_bohr": {
+  "water_skew": [
+   [
+    "O",
+    [
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   [
+    "H",
+    [
+     1.43,
+     0.21,
+     -1.07
+    ]
+   ],
+   [
+    "H",
+    [
+     -1.38,
+     0.35,
+     -1.12
+    ]
+   ]
+  ]
+ },
+ "tolerances": {
+  "e0_determinants": 1e-12,
+  "h0_symmetry": 1e-12,
+  "cross_class_metric": 1e-14,
+  "uncoupled_h0": 1e-14,
+  "cas_projection": 1e-14,
+  "reference_energy": 1e-10,
+  "coupled_residual": 1e-11,
+  "outside": 1e-12,
+  "rotation": 1e-10,
+  "active_rotation": 1e-10
+ },
+ "cases": {
+  "h2o_skew_631g_cas44_sa3": {
+   "molecule": "water_skew",
+   "basis": "6-31g",
+   "aux_basis": "cc-pVDZ-JKFIT",
+   "ncore": 3,
+   "nact": 4,
+   "nelecas": [
+    2,
+    2
+   ],
+   "nvirt": 6,
+   "naux": 116,
+   "nroots": 3,
+   "e_nuc": 9.220395019202632,
+   "weights": [
+    0.3333333333333333,
+    0.3333333333333333,
+    0.3333333333333333
+   ],
+   "casscf_energies": [
+    -75.97801763608052,
+    -75.69466356744738,
+    -75.61085061933237
+   ],
+   "nfrozen": 0,
+   "casscf_checks": {
+    "casscf_roots": 2.4158453015843406e-13
+   },
+   "rotation": [
+    [
+     1.0,
+     -0.0,
+     0.0
+    ],
+    [
+     0.0,
+     0.9967977766599213,
+     0.07996369454844869
+    ],
+    [
+     0.0,
+     -0.07996369454844898,
+     0.9967977766599212
+    ]
+   ],
+   "model_fock_eigenvalues": [
+    -47.96527196510526,
+    -47.44352611669153,
+    -47.3495158320402
+   ],
+   "e2": [
+    -0.14039004656869647,
+    -0.11016277155025175,
+    -0.10874558926428748
+   ],
+   "heff": [
+    [
+     -76.11840768264925,
+     -6.731593153515359e-15,
+     2.343896825271517e-15
+    ],
+    [
+     -6.731593153515359e-15,
+     -75.80429042287804,
+     -0.003194213846306405
+    ],
+    [
+     2.343896825271517e-15,
+     -0.003194213846306405,
+     -75.72013212471634
+    ]
+   ],
+   "largest": [
+    [
+     0.07959544278454678,
+     0.06738190442372037,
+     0.06753029106184923
+    ],
+    [
+     0.015285264291063824,
+     0.04601737971554416,
+     0.04107913737148789
+    ],
+    [
+     0.026448879665552965,
+     0.041756129769611114,
+     0.03473585672647646
+    ]
+   ],
+   "checks": {
+    "e0_determinants": 5.684341886080802e-14,
+    "h0_symmetry": 1.7053025658242404e-13,
+    "cross_class_metric": 0.0,
+    "uncoupled_h0": 0.0,
+    "cas_projection": 0.0,
+    "reference_energy": 8.526512829121202e-14,
+    "coupled_residual": 1.4712928775570764e-15,
+    "outside": 0.0,
+    "rotation": 5.033196082138147e-13,
+    "active_rotation": 6.387251838546604e-14
+   }
+  }
+ }
+}
