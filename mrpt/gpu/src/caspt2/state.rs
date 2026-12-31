@@ -460,6 +460,46 @@ pub(super) fn stages_scratch(
     Ok((device, pinned.max(fock_host_len(space)).max(m * m)))
 }
 
+/// B'_Q = Rᵀ B_Q R into the head of `out` from `b`, `[p][q][Q]` over every
+/// orbital of `space`, and the column-major `r`, by way of `half`, each
+/// `n_mo² n_aux`.
+///
+/// # Errors
+/// `InvalidConfig` past the BLAS's 32-bit dimension; a gemm's refusal.
+pub(super) fn turn_b(
+    gpu: &GpuResources,
+    space: &Space,
+    b: &impl DeviceSlice<f64>,
+    r: &impl DeviceSlice<f64>,
+    half: &mut impl DeviceSliceMut<f64>,
+    out: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (m, q) = (space.n_mo(), space.counts.aux);
+    let mi = blas_extent("caspt2 state: n_mo", m)?;
+    let qi = blas_extent("caspt2 state: n_aux", q)?;
+    let mq = blas_extent("caspt2 state: n_mo n_aux", m * q)?;
+    gpu.gemm(OP_N, OP_N, mq, mi, mi, 1.0, b, mq, r, mi, 0.0, half, mq)?;
+    gpu.gemm_strided_batched(
+        OP_N,
+        OP_N,
+        qi,
+        mi,
+        mi,
+        1.0,
+        &*half,
+        qi,
+        i64::from(mq),
+        r,
+        mi,
+        0,
+        0.0,
+        out,
+        qi,
+        i64::from(mq),
+        mi,
+    )
+}
+
 /// B's MO blocks over the correlated core, B_aa, B_ca, B_va, B_cv and
 /// B_vc in `blocks`, each a permute out of `b`, `[p][q][Q]` over every
 /// orbital of `space`; an empty one is left alone.
@@ -561,13 +601,6 @@ pub(super) struct One<'v, 's, V> {
     pub(super) density: Option<&'v [f64]>,
 }
 
-/// B's extents as the BLAS takes them: `n_mo`, `n_aux` and their product.
-struct Extents {
-    m: i32,
-    q: i32,
-    mq: i32,
-}
-
 impl<'a> Body<'a> {
     /// F^I, the Fock at γ = 0, once a body over `reference`'s `(h, B)`.
     ///
@@ -661,21 +694,14 @@ impl<'a> Body<'a> {
         level: Level,
         options: &Options,
     ) -> Result<(Results, Solution, Canonical)> {
-        let space = self.space;
-        let (m, q) = (space.n_mo(), space.counts.aux);
         // The active electrons and the molecule's S(S+1), the sets'.
         let (na, nb) = (state.sets.0.n_electrons(), state.sets.1.n_electrons());
         let electrons = na + nb;
         let two_s = na.abs_diff(nb) as f64;
         let target = two_s / 2.0 * (two_s / 2.0 + 1.0);
-        let extents = Extents {
-            m: blas_extent("caspt2 state: n_mo", m)?,
-            q: blas_extent("caspt2 state: n_aux", q)?,
-            mq: blas_extent("caspt2 state: n_mo n_aux", m * q)?,
-        };
         let g = self.densities(gpu, state, electrons, target)?;
         let (fock_c, e0) = self.own_frame(gpu, reference, state.density, g)?;
-        self.mo_blocks(gpu, &reference.b, &extents)?;
+        self.mo_blocks(gpu, &reference.b)?;
         self.contracted(gpu, state)?;
         let solved = self.solved(gpu, &fock_c, e0, level, options)?;
         let mut classes = [0.0; 8];
@@ -772,51 +798,17 @@ impl<'a> Body<'a> {
     }
 
     /// Stage 3: B'_Q = Rᵀ B_Q R of `b`, then its blocks.
-    fn mo_blocks(
-        &mut self,
-        gpu: &GpuResources,
-        b: &impl DeviceSlice<f64>,
-        extents: &Extents,
-    ) -> Status {
-        let (m, q) = (self.space.n_mo(), self.space.counts.aux);
-        let (mi, qi, mq) = (extents.m, extents.q, extents.mq);
+    fn mo_blocks(&mut self, gpu: &GpuResources, b: &impl DeviceSlice<f64>) -> Status {
         let stage = scope!(info, "mo blocks");
-        gpu.gemm(
-            OP_N,
-            OP_N,
-            mq,
-            mi,
-            mi,
-            1.0,
+        turn_b(
+            gpu,
+            &self.space,
             b,
-            mq,
             &self.r,
-            mi,
-            0.0,
             &mut self.rotated,
-            mq,
+            &mut self.work,
         )?;
-        let mut rows = part_mut(&mut self.work, 0, m * m * q);
-        gpu.gemm_strided_batched(
-            OP_N,
-            OP_N,
-            qi,
-            mi,
-            mi,
-            1.0,
-            &self.rotated,
-            qi,
-            i64::from(mq),
-            &self.r,
-            mi,
-            0,
-            0.0,
-            &mut rows,
-            qi,
-            i64::from(mq),
-            mi,
-        )?;
-        slice_blocks(gpu, &self.space, &rows, self.blocks.each_mut())?;
+        slice_blocks(gpu, &self.space, &self.work, self.blocks.each_mut())?;
         stage.end([gpu.stream()])
     }
 

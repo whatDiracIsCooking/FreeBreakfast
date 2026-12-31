@@ -1863,6 +1863,7 @@ doc comment's:
 - `integrals/sys/tests/device/conventional.rs`: `the_passes_build_g_of_water_in_cc_pvqz_in_the_g_shells_rows`; representatives `the_passes_build_x_and_g_of_hydrogen_fluoride_in_one_batch_and_several`.
 - `mcscf/gpu/tests/device/adjoint_xy_device.rs`: `the_skeleton_is_the_second_difference_of_its_functional`; representatives `at_the_casscf_adjoint_the_skeleton_is_e_xy_less_its_curvature`.
 - `mcscf/gpu/tests/device/adjoint_xyz_device.rs`: `the_third_derivative_is_the_third_difference_of_its_functional`; representatives `at_the_casscf_adjoint_the_skeleton_is_e_xy_less_its_curvature`.
+- `mrpt/gpu/tests/device/caspt2_adjoint_device.rs`: `at_canonical_frames_every_xdw_and_rms_is_the_multistate_energy`; representatives `at_canonical_frames_lih_xdw_and_rms_are_the_multistate_energies`.
 - `mrpt/gpu/tests/device/caspt2_classes_device.rs`: `t_is_the_projection_onto_the_kept_range`; representatives `t_is_the_projection_onto_the_kept_range_at_two_cases`.
 - `mrpt/gpu/tests/device/caspt2_heff_device.rs`: `water_heff_matches_the_oracle`, `heff_is_invariant_to_a_rotation_of_the_roots`; representatives `lih_heff_matches_the_oracle`.
 - `mrpt/gpu/tests/device/caspt2_hexs_device.rs`: `the_core_excited_rows_match_openmolcas`, `hexs_averaged_roots_totals_match_the_goldens`, `ammonias_hexs_xms_matches_the_goldens`; representatives `keeping_adds_the_struck_functions_own_energy`, `hexs_state_totals_match_the_goldens`, `hexs_xms_matches_the_goldens`.

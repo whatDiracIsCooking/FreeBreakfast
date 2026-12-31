@@ -29,6 +29,13 @@
 //!   orbitals: φ, H_eff up to its states' signs and its eigenvalues are
 //!   within 1e-10 of the unturned roots', where R is far from diagonal.
 //!
+//! - **XDW and RMS, each state's own Fock and frame** ("XDW and RMS"): at
+//!   the states' canonical frames H_eff and its eigenvalues are
+//!   `multistate`'s at ζ = 50 and RMS within 1e-10. At ζ = 0 and equal
+//!   weights they are XMS's: at the canonical frames, and at frames all one
+//!   seeded turn those of XMS over `(h, B)` turned by it, far from the
+//!   canonical value, so a frame read as another or not at all would show.
+//!
 //! Each compares two solves stopped at a residual r of 1e-10, whose energy
 //! is off by r²/D, under 1e-19 at the least denominator here, so 1e-10 is
 //! the rounding of two orders of one sum, the Fock's bar (`docs/testing.md`,
@@ -46,10 +53,12 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
-use fb_core::testing::max_abs_diff;
+use fb_core::testing::{fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, Kind, Layout as Scratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part};
-use fb_mrpt::caspt2::adjoint::{Ends, Functional, Point, XmsEnergy, energy, xms_energy};
+use fb_mrpt::caspt2::adjoint::{
+    Dynamic, Ends, Frames, Functional, Point, XmsEnergy, energy, xdw_energy, xms_energy,
+};
 use fb_mrpt::caspt2::{Options, Shift, Solution, Space};
 
 use crate::caspt2_fixture::{
@@ -65,6 +74,8 @@ const SAME: f64 = 1e-10;
 const RESIDUAL: f64 = 1e-10;
 /// The multistate goldens' manifest.
 const MULTISTATE: &str = "caspt2_multistate.json";
+/// The shifts the gate runs XDW and RMS at.
+const GATE: [&str; 2] = ["none", "imaginary"];
 /// The seed of the core's and the virtuals' turn.
 const TURN: u64 = 7241;
 
@@ -418,6 +429,152 @@ fn at_equal_weights_a_turn_of_the_roots_leaves_xms_off_canonical_orbitals() {
             let miss = max_abs_diff(&x, &y);
             println!("{key}: {what} moves by {miss:.1e}");
             assert!(miss <= SAME, "{key}: {what} moves by {miss:e}");
+        }
+    }
+}
+
+/// `xdw_energy` at `raw`'s `(h, B)` and roots, at `weights`, `zeta` and
+/// `shift`: the states' frames all `frame`, row-major with the frame's
+/// orbitals its columns, or each state's canonical one with none.
+fn dynamic(
+    gpu: &GpuResources,
+    raw: &Raw,
+    weights: &[f64],
+    zeta: f64,
+    frame: Option<&[f64]>,
+    shift: Shift,
+) -> XmsEnergy {
+    let ledger = ledger();
+    let budget = &ledger.budget("t");
+    at_raw(budget, gpu, raw, shift, |f, point| {
+        let (n, m) = (weights.len(), raw.space.n_mo());
+        let n_det = raw.ci.len() / n;
+        // Column-major, one a state.
+        let given = frame.map(|w| {
+            let frames: Vec<f64> = (0..n * m * m)
+                .map(|k| w[(k % m) * m + (k % (m * m)) / m])
+                .collect();
+            device(budget, gpu.stream(), &frames)
+        });
+        let frames =
+            (given.as_ref()).map_or(Frames::Canonical, |r| Frames::Fixed(part(r, 0, r.len())));
+        let (len, pinned) = (f.xdw_scratch(n, n_det, n_det, |k| gpu.syevd_lwork(k))).unwrap();
+        let mut arrays = budget.device::<f64>(0, f.xdw_arrays_len(n, n_det));
+        let ends = Ends {
+            host: &mut Some(budget.pinned::<f64>(0, pinned)),
+            host_info: &mut Some(budget.pinned::<i32>(0, 2)),
+            scratch: &mut budget.device::<f64>(0, len),
+            info: &mut budget.device::<i32>(0, 2),
+        };
+        let form = Dynamic {
+            weights,
+            zeta,
+            frames,
+        };
+        let (_, got) = xdw_energy(gpu, f, point, form, &options(), &mut arrays, ends).unwrap();
+        got
+    })
+}
+
+/// XDW at ζ = 50 and RMS at `cases` and the shifts `keys` against
+/// `multistate`'s.
+fn each_states_own_fock_is_the_multistate_energy(cases: &[&str], keys: &[&str]) {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for &name in cases {
+        let record = &manifest_of(MULTISTATE)["cases"][name];
+        let raw = Raw::multistate(MULTISTATE, name);
+        let (weights, n) = (numbers(&record["weights"]), raw.energies.len());
+        let e_nuc = record["e_nuc"].as_f64().unwrap();
+        for (form, zeta) in [("XDW", 50.0), ("RMS", f64::INFINITY)] {
+            for (key, shift, ipea) in runs(record) {
+                if ipea != 0.0 || !keys.contains(&key) {
+                    continue;
+                }
+                let want = run_at(&gpu, &raw, (&weights, Some(zeta)), (shift, 0.0)).heff;
+                let started = std::time::Instant::now();
+                let got = dynamic(&gpu, &raw, &weights, zeta, None, shift).heff;
+                let seconds = started.elapsed().as_secs_f64();
+                let total: Vec<f64> = (0..n * n)
+                    .map(|ij| got.heff[ij] + if ij % (n + 1) == 0 { e_nuc } else { 0.0 })
+                    .collect();
+                let energies: Vec<f64> = got.energies.iter().map(|e| e + e_nuc).collect();
+                for (what, x, y) in [
+                    ("H_eff", &total, &want.heff),
+                    ("the eigenvalues", &energies, &want.energies),
+                ] {
+                    let miss = max_abs_diff(x, y);
+                    println!("{name} {form} {key}: {what} off by {miss:.1e}, {seconds:.3} s");
+                    assert!(
+                        miss <= SAME,
+                        "{name} {form} {key}: {what} is off by {miss:e}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_canonical_frames_lih_xdw_and_rms_are_the_multistate_energies() {
+    each_states_own_fock_is_the_multistate_energy(&["lih_631g_cas22_sa3_dw"], &GATE);
+}
+
+/// Slow (`docs/testing.md`, "Slow cases"): the same forms at every case and
+/// shift;
+/// `at_canonical_frames_lih_xdw_and_rms_are_the_multistate_energies` is its
+/// family's representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_canonical_frames_every_xdw_and_rms_is_the_multistate_energy() {
+    if fast_tests() {
+        return;
+    }
+    each_states_own_fock_is_the_multistate_energy(
+        &[
+            "lih_631g_cas22_sa3",
+            "lih_631g_cas22_sa3_dw",
+            "h2o_skew_631g_cas44_sa2",
+            "h2o_skew_631g_cas44_sa2_dw",
+            "h2o_skew_631g_cas44_sa2_fc",
+        ],
+        &["none", "real", "imaginary"],
+    );
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_zeta_zero_and_equal_weights_xdw_is_xms_in_any_frame() {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let name = "lih_631g_cas22_sa3";
+    let record = &manifest_of(MULTISTATE)["cases"][name];
+    let raw = Raw::multistate(MULTISTATE, name);
+    let weights = numbers(&record["weights"]);
+    let w = turn(&raw.space);
+    let turned = raw.turned(&w);
+    for (key, shift, ipea) in runs(record) {
+        if ipea != 0.0 || !GATE.contains(&key) {
+            continue;
+        }
+        let canonical = averaged(&gpu, &raw, &weights, shift);
+        let there = averaged(&gpu, &turned, &weights, shift);
+        let moved = max_abs_diff(&canonical.heff.energies, &there.heff.energies);
+        assert!(moved > 1e4 * SAME, "{key}: the turn moves XMS, {moved:e}");
+        for (what, frame, want) in [
+            ("canonical frames", None, &canonical),
+            ("turned frames", Some(&w[..]), &there),
+        ] {
+            let got = dynamic(&gpu, &raw, &weights, 0.0, frame, shift);
+            for (of, x, y) in [
+                ("H_eff", &got.unsymmetrized, &want.unsymmetrized),
+                ("the eigenvalues", &got.heff.energies, &want.heff.energies),
+            ] {
+                let miss = max_abs_diff(x, y);
+                println!("{key}, {what}: {of} off XMS's by {miss:.1e}, {moved:.1e} moved");
+                assert!(miss <= SAME, "{key}, {what}: {of} is off by {miss:e}");
+            }
         }
     }
 }

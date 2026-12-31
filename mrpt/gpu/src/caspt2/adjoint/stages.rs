@@ -185,7 +185,7 @@ where
     /// [`fock`] of `gamma` at `at` into `out`, its density's host end home
     /// again.
     #[track_caller]
-    fn fock(
+    pub(super) fn fock(
         &mut self,
         at: &Point<'_>,
         gamma: &[f64],

@@ -1,9 +1,10 @@
 //! Computes the CASPT2 energy as a function of the MO-basis integrals and
 //! the CI vectors, the orbitals taken as they are.
 //!
-//! It is one state's E2(h, B, c) ([`energy`]) or XMS's E\[W\] over a state
-//! average ([`xms_energy`]); `docs/caspt2_gradient.md`, "The functional"
-//! and "The multistate functional".
+//! It is one state's E2(h, B, c) ([`energy`]) or a state average's E\[W\],
+//! XMS's ([`xms_energy`]), XDW's or RMS's ([`xdw_energy`]);
+//! `docs/caspt2_gradient.md`, "The functional", "The multistate functional"
+//! and "XDW and RMS".
 //!
 //! [`energy`] builds every array the classes read from `(h, B, c)` into
 //! the caller's `arrays`, runs the classes and the coupled solve over them
@@ -42,12 +43,14 @@
 //! first correlated one.
 
 mod average;
+mod dynamic;
 mod stages;
 
 use std::ops::DerefMut;
 
 pub use average::{XmsEnergy, xms_energy};
 use contracts::debug_requires;
+pub use dynamic::{Dynamic, Frames, xdw_energy};
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Result;
@@ -142,11 +145,11 @@ pub struct Point<'a> {
 pub struct Ends<'a, H, I, S, N> {
     /// The pinned doubles.
     pub host: &'a mut Option<H>,
-    /// The eigensolves' flag, pinned: one `i32`.
+    /// The eigensolves' flag, pinned: one `i32`, [`xdw_energy`]'s two.
     pub host_info: &'a mut Option<I>,
     /// The device doubles.
     pub scratch: &'a mut S,
-    /// The eigensolves' flag on the device: one `i32`.
+    /// The eigensolves' flag on the device: as many.
     pub info: &'a mut N,
 }
 
