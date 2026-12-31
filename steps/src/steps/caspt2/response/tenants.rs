@@ -83,6 +83,7 @@ pub(super) fn layout(
         roots,
         width: tile(a, dim),
         gate: shared.options::<Caspt2ResponseStep>().symmetry_gate,
+        turned: false,
     };
     let lagrangian = LagrangianSpans::new(&mut device, &mut pinned, &functional, &shape, lwork)?;
     let count = Pairs::new(m, nc, a)?.count();
