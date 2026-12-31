@@ -67,6 +67,7 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, contract, most_bytes};
 
 use super::classes::Metric;
+pub use super::sigma_it_adjoint::{Bars, Side};
 #[cfg(doc)]
 use super::sigma_ta::sigma_ta;
 use super::sigma_ta::{
@@ -82,37 +83,6 @@ const TAKEN: [TaPair; 2] = [TaPair::SiSir, TaPair::SrSrs];
 
 /// The contraction onto S̄ of the raw amplitudes its two labels index.
 const ONTO_METRIC: &str = "ta,tb->ab";
-
-/// One class of a coupled pair, as a coupling's reverse reads it.
-///
-/// Its amplitudes are per tuple, `n_tuples × kept` row-major in
-/// [`super::sigma_ta`]'s order.
-#[derive(Clone, Copy)]
-pub struct Side<'a> {
-    /// The class.
-    pub class: Class,
-    /// Its U, `d × kept` column-major, held fixed.
-    pub u: Part<'a, f64>,
-    /// U's columns, the modes a tuple.
-    pub kept: usize,
-    /// L.
-    pub left: Part<'a, f64>,
-    /// T.
-    pub right: Part<'a, f64>,
-}
-
-/// The bars a coupling's reverse **adds onto**, each its input's layout
-/// and length (the module's "The bars"); the caller zeroes them.
-pub struct Bars<'a> {
-    /// On f, `n_mo²`: the rectangular F̄ at the coupling's own block of it.
-    pub fock: PartMut<'a, f64>,
-    /// On dm1, `n_act²`: no dm3 pair's metric reads it.
-    pub dm1: PartMut<'a, f64>,
-    /// On dm2, `n_act⁴`.
-    pub dm2: PartMut<'a, f64>,
-    /// On dm3, `n_act⁶`.
-    pub dm3: PartMut<'a, f64>,
-}
 
 /// The pair of `first` and `second`, and whether `first` is its upper
 /// class.

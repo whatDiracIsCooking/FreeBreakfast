@@ -50,9 +50,9 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, blas_extent, part,
     part_mut, split_at_mut,
 };
-use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, contract, contract_bytes, permute};
 
+use super::classes::delta_up;
 use super::{FockBlock, Inputs};
 use crate::class::Class;
 use crate::integrals::Counts;
@@ -579,25 +579,6 @@ where
             ni * mi_q,
         )?;
     }
-    Ok(())
-}
-
-/// δ over `n` active orbitals into `delta`, `n²`, through `host`.
-#[track_caller]
-pub(super) fn delta_up<H>(
-    gpu: &GpuResources,
-    n: usize,
-    host: &mut Option<H>,
-    delta: &mut impl DeviceSliceMut<f64>,
-) -> Status
-where
-    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
-{
-    let mut end = fb_mcscf::home(host, "caspt2 sigma_it's");
-    for (at, to) in end[..n * n].iter_mut().enumerate() {
-        *to = f64::from(u8::from(at % (n + 1) == 0));
-    }
-    *host = Some(turn_read!(gpu.stream().upload(delta, end)?)?);
     Ok(())
 }
 
