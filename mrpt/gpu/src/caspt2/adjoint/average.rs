@@ -42,7 +42,8 @@ use crate::caspt2::{
     effective_hamiltonian, model_dm1, model_dm1_len, model_fock, rotate, rotation,
 };
 
-/// XMS's functional at a point, on the host.
+/// XMS's functional at a point, on the host, with what its adjoint reads
+/// of the average.
 pub struct XmsEnergy {
     /// The model Fock's eigenvalues φ, ascending.
     pub model: Vec<f64>,
@@ -54,6 +55,10 @@ pub struct XmsEnergy {
     pub unsymmetrized: Vec<f64>,
     /// H_eff, C symmetrized, with its eigenpairs.
     pub heff: EffectiveHamiltonian,
+    /// f^SA's diagonal and f_tu.
+    pub(super) canonical: Canonical,
+    /// Every γ^IJ of the input roots, [`model_dm1`]'s.
+    pub(super) gammas: Vec<f64>,
 }
 
 impl XmsEnergy {
@@ -188,6 +193,8 @@ where
 pub(super) struct Average {
     /// f^SA's diagonal and f_tu.
     canonical: Canonical,
+    /// Every γ^IJ.
+    gammas: Vec<f64>,
     /// φ.
     model: Vec<f64>,
     /// U.
@@ -216,6 +223,8 @@ impl Average {
             states,
             unsymmetrized: heff.reference.iter().zip(c).map(|(r, c)| r + c).collect(),
             heff,
+            canonical: self.canonical,
+            gammas: self.gammas,
         }
     }
 }
@@ -254,6 +263,7 @@ where
         let r = self.reference(at, &gammas, n, arrays)?;
         Ok(Average {
             canonical,
+            gammas,
             model,
             u,
             r,

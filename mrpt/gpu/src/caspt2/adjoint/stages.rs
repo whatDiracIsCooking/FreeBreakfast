@@ -82,12 +82,12 @@ pub(super) struct Stages<'a, H, I, S, N> {
     pub(super) ends: Ends<'a, H, I, S, N>,
 }
 
+// The stages with no eigensolve, which a reverse pass runs with no flags'
+// ends.
 impl<H, I, S, N> Stages<'_, H, I, S, N>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
-    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
     S: DeviceSliceMut<f64>,
-    N: DeviceSliceMut<i32>,
 {
     /// The dm1, dm2 and dm3 of `at`'s one vector into `arrays`; returns γ.
     #[track_caller]
@@ -145,41 +145,27 @@ where
     }
 
     /// dm4f of `at`'s one vector over f_tu into `arrays`, which hold the
-    /// orbitals' run and the state's RDMs, and the coupled solve over them
-    /// at `e0`.
+    /// orbitals' run.
     #[track_caller]
-    pub(super) fn solve(
+    pub(super) fn contracted(
         &mut self,
         at: &Point<'_>,
-        canonical: &Canonical,
-        e0: f64,
         arrays: &mut impl DeviceSliceMut<f64>,
-    ) -> Result<Solution> {
+    ) -> Status {
         let space = &self.f.space;
         let [li, lf, lt, ..] = orbital_lens(space);
         let [l1, l2, l3, l4] = state_lens(space);
         let begin = orbital_lens(space).iter().sum::<usize>() + l1 + l2 + l3;
-        {
-            let (orbitals, mut rest) = split_at_mut(arrays, begin);
-            rdm4_f(
-                self.gpu,
-                (at.alpha, at.beta),
-                (&at.vectors, at.parity),
-                &part(&orbitals, li + lf, lt),
-                &mut part_mut(&mut rest, 0, l4),
-                self.ends.scratch,
-            )?;
-        }
-        solve(
+        let (orbitals, mut rest) = split_at_mut(arrays, begin);
+        rdm4_f(
             self.gpu,
-            &inputs_of(space, arrays, canonical, e0),
-            (self.f.shift, 0.0),
-            self.options,
-            self.ends.host,
-            self.ends.host_info,
+            (at.alpha, at.beta),
+            (&at.vectors, at.parity),
+            &part(&orbitals, li + lf, lt),
+            &mut part_mut(&mut rest, 0, l4),
             self.ends.scratch,
-            self.ends.info,
-        )
+        )?;
+        Ok(())
     }
 
     /// [`fock`] of `gamma` at `at` into `out`, its density's host end home
@@ -204,6 +190,37 @@ where
         )?;
         *self.ends.host = Some(turn_read!(up)?);
         Ok(())
+    }
+}
+
+impl<H, I, S, N> Stages<'_, H, I, S, N>
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    S: DeviceSliceMut<f64>,
+    N: DeviceSliceMut<i32>,
+{
+    /// [`contracted`](Self::contracted), and the coupled solve over
+    /// `arrays`, which hold the state's RDMs too, at `e0`.
+    #[track_caller]
+    pub(super) fn solve(
+        &mut self,
+        at: &Point<'_>,
+        canonical: &Canonical,
+        e0: f64,
+        arrays: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<Solution> {
+        self.contracted(at, arrays)?;
+        solve(
+            self.gpu,
+            &inputs_of(&self.f.space, arrays, canonical, e0),
+            (self.f.shift, 0.0),
+            self.options,
+            self.ends.host,
+            self.ends.host_info,
+            self.ends.scratch,
+            self.ends.info,
+        )
     }
 }
 
