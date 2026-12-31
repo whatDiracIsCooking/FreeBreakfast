@@ -58,16 +58,21 @@ const SYMMETRY: f64 = 1e-12;
 /// A class's basis in the oracle's run: its basis size `d`, S row-major
 /// `d × d`, U `d × m` column-major and `m`, and a paired class's ± blocks;
 /// Sijrs's `1`, `[1]`, `[1]`, 1, its functions their own.
-struct Basis {
-    class: Class,
+pub(crate) struct Basis {
+    pub(crate) class: Class,
     d: usize,
     s: Vec<f64>,
-    u: Vec<f64>,
-    m: usize,
+    pub(crate) u: Vec<f64>,
+    pub(crate) m: usize,
     pm: Option<Paired>,
 }
 
-fn basis(budget: &Budget<'_>, gpu: &GpuResources, class: Class, inputs: &Inputs<'_>) -> Basis {
+pub(crate) fn basis(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    class: Class,
+    inputs: &Inputs<'_>,
+) -> Basis {
     let c = inputs.space.counts;
     let d = pc_basis(class, c.act);
     let s = if class == Class::Sijrs {
@@ -276,7 +281,7 @@ fn covariant(b: &Basis, c: &Counts, x: &[f64]) -> Vec<f64> {
 
 /// A paired class's per-tuple covariant as its ± one, the two blocks one
 /// after the other; any other's as it is.
-fn to_pm(b: &Basis, s: &[f64]) -> Vec<f64> {
+pub(crate) fn to_pm(b: &Basis, s: &[f64]) -> Vec<f64> {
     match &b.pm {
         Some(pm) => pm.to_pm(s).concat(),
         None => s.to_vec(),
@@ -285,7 +290,7 @@ fn to_pm(b: &Basis, s: &[f64]) -> Vec<f64> {
 
 /// A paired class's ± coordinates as per-tuple ones; any other's as they
 /// are.
-fn to_tuples(b: &Basis, z: &[f64]) -> Vec<f64> {
+pub(crate) fn to_tuples(b: &Basis, z: &[f64]) -> Vec<f64> {
     match &b.pm {
         Some(pm) => {
             let plus = pm.pairs(0) * pm.lambda[0].len();
@@ -306,7 +311,7 @@ fn up(budget: &Budget<'_>, on: &Stream, data: &[f64]) -> DeviceBuf<f64> {
 }
 
 /// A pair's factors on GPU 0 over the bases `(P, Q)`.
-fn factors(
+pub(crate) fn factors(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     pair: (Class, Class),
@@ -338,7 +343,7 @@ fn factors(
     clippy::too_many_arguments,
     reason = "the pair, its state, factors and vectors"
 )]
-fn apply(
+pub(crate) fn apply(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     pair: (Class, Class),
@@ -533,7 +538,7 @@ fn pm_sigma_matches_the_oracle() {
 }
 
 /// `len` numbers in ±½ from `seed` (splitmix64).
-fn seeded(seed: u64, len: usize) -> Vec<f64> {
+pub(crate) fn seeded(seed: u64, len: usize) -> Vec<f64> {
     // ±½, the references' scale: half the shared draw, exactly.
     Seeded::splitmix64(seed)
         .uniform(len)
@@ -543,7 +548,7 @@ fn seeded(seed: u64, len: usize) -> Vec<f64> {
 }
 
 /// A class's tuples in the case.
-fn tuples(case: &Case, b: &Basis) -> usize {
+pub(crate) fn tuples(case: &Case, b: &Basis) -> usize {
     let labels = &case.record["labels"][format!("{:?}", b.class)];
     let all: usize = (labels.as_array().expect("labels").iter())
         .map(|x| x.as_u64().expect("an extent") as usize)
@@ -552,7 +557,7 @@ fn tuples(case: &Case, b: &Basis) -> usize {
 }
 
 /// A class's coordinates: `m` a tuple, or a paired class's ± ones (`pm`).
-fn coordinates(case: &Case, b: &Basis, pm: bool) -> usize {
+pub(crate) fn coordinates(case: &Case, b: &Basis, pm: bool) -> usize {
     match (&b.pm, pm) {
         (Some(p), true) => (0..2).map(|k| p.pairs(k) * p.lambda[k].len()).sum(),
         _ => tuples(case, b) * b.m,
