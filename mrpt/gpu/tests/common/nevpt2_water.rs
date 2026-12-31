@@ -642,8 +642,9 @@ impl QdTerms {
 
 /// The CASSCF's terms at a point ([`QdMoved::cas_terms`]).
 pub(crate) struct CasTerms {
-    /// The roots' energies, V_nn included.
+    /// The roots' energies, V_nn included, and their weights.
     pub energies: Vec<f64>,
+    pub weights: Vec<f64>,
     /// g_SA over the packed pairs.
     pub gradient: Vec<f64>,
     /// f^SA, `n_mo²` column-major.
@@ -926,29 +927,35 @@ impl QdMoved {
     }
 
     /// The CASSCF's own terms at the orbitals and the unit roots `at`, both
-    /// on the host, at `p`'s weights: what an L of any method is made of
-    /// beside its correlation energy. h, B and the roots there are left up
+    /// on the host, at `p`'s weights, or at w(E) of the roots' energies there
+    /// under `dynamic`: what an L of any method is made of beside its
+    /// correlation energy. h, B and the roots there are left up
     /// ([`QdMoved::uploaded`]).
     pub(crate) fn cas_terms<E>(
         &mut self,
-        s: &Shared<E>,
-        manager: &EriManager,
+        bus: &Bus<'_, E>,
         held: &mut Held<'_>,
         p: &mut SaPoint<'_, '_, '_>,
-        b_rows: &[f64],
-        at: [&[f64]; 2],
+        at: &MovedTo<'_>,
+        dynamic: Option<DynamicWeights>,
     ) -> Result<CasTerms> {
-        self.upload(s, held, b_rows, at[0], at[1])?;
-        self.average(held, p, p.weights)?;
-        let (e_core, gradient, f_i, f_a) = self.fock(s, manager, held, p)?;
-        let sigma = self.sigmas(held, p, e_core)?;
-        let columns = at[1].chunks(s.dim()).zip(sigma.chunks(s.dim()));
+        let (s, mut weights) = (bus.shared, p.weights.to_vec());
+        self.upload(s, held, at.b_rows, at.c, at.roots)?;
+        let mut of = self.fock_at(bus, held, p, &weights)?;
+        let sigma = self.sigmas(held, p, of.e_core)?;
+        let columns = at.roots.chunks(s.dim()).zip(sigma.chunks(s.dim()));
+        let energies: Vec<f64> = columns
+            .map(|(c, h)| c.iter().zip(h).map(|(c, h)| c * h).sum())
+            .collect();
+        if let Some(dynamic) = dynamic {
+            weights = dynamic.weights(&energies);
+            of = self.fock_at(bus, held, p, &weights)?;
+        }
         Ok(CasTerms {
-            energies: columns
-                .map(|(c, h)| c.iter().zip(h).map(|(c, h)| c * h).sum())
-                .collect(),
-            gradient,
-            fock: f_i.iter().zip(&f_a).map(|(i, a)| i + a).collect(),
+            energies,
+            weights,
+            gradient: of.gradient,
+            fock: of.fock,
             sigma,
         })
     }

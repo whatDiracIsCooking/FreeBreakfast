@@ -53,6 +53,7 @@ use fb_mrpt::nevpt2::zc;
 use crate::caspt2_adjoint_device::at_raw;
 use crate::caspt2_fixture::{Raw, core_and_virtual_turn, device, ledger, manifest_of, read, runs};
 use crate::caspt2_sigma_ta_device::{dot, norm};
+use crate::common::caspt2_stationarity::conjugated;
 use crate::nevpt2_pc_lift_device::excited;
 
 /// The bars against the difference, of the largest term.
@@ -236,18 +237,6 @@ fn weighting(seeded: &mut Seeded, n: usize, trace: f64) -> Vec<f64> {
     let shift = (trace - own) / n as f64;
     w.iter_mut().step_by(n + 1).for_each(|x| *x += shift);
     w
-}
-
-/// `u x uᵀ`.
-fn conjugated(u: &[f64], x: &[f64]) -> Vec<f64> {
-    let n = u.len().isqrt();
-    (0..n * n)
-        .map(|kl| {
-            (0..n * n)
-                .map(|ij| u[kl / n * n + ij / n] * x[ij] * u[kl % n * n + ij % n])
-                .sum()
-        })
-        .collect()
 }
 
 /// E\[W\] at `at`, with ω, none XMS's, and the arrays on the card, handed
