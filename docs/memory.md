@@ -169,9 +169,12 @@ the host too. A copy takes one by value and returns a `Pending` holding it
 until its wait on the event recorded after the copy, so the host cannot
 touch the bytes meanwhile. Only a host end has one: device buffers are
 borrowed by the calls that use them and kept alive by the step-end sync.
-A `Pending` dropped unsynced leaks its host end: a
-`PinnedScratch`'s bytes stay carved until the lease drops after the step-end
-sync, and an owned buffer is never freed. A host slice longer than its
+A `Pending` dropped unsynced leaks its host end: an owned buffer is never
+freed, and a `PinnedScratch`'s bytes stay carved until its lease drops,
+which for the body's is when the body returns, before the step-end sync.
+No other step has them before that sync, and the step's own `write`, which
+leases them again, waits before the host writes there
+([`step.md`](step.md), "compute, load and write"). A host slice longer than its
 pinned end goes through it a piece of the end's length at a time,
 `Ring::upload_chunked` and `Ring::download_chunked`, each rewrite of the
 end after `Ring::home`'s wait.

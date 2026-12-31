@@ -616,6 +616,10 @@ nothing. A replay computes again and writes again.
   carved. What the body enqueued may still be in flight, so a write's
   device read first joins every stream of the step on that GPU into the
   one it reads on (the generic write's `end_stream`).
+- **A `write` joins the step's streams on a GPU and waits before the host
+  writes to pinned scratch there.** The body's lease ended with the body,
+  and a copy whose `Pending` it dropped may still be reading those bytes.
+  The generic write waits for its download into them.
 - **The GPUs are held through the write.** The default writes are n²
   arrays and small JSON; the big stores (`b.npy`, the MO store, the
   fitted pairs, the MP2 Γ) write only when asked.

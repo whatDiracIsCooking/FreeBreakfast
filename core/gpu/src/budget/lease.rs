@@ -341,9 +341,11 @@ unsafe impl<T> DeviceSliceMut<T> for DeviceScratch<'_, T> {
 /// host slice, and the host end of a copy, taken by value as a
 /// [`PinnedBuf`](crate::budget::PinnedBuf) is.
 ///
-/// A copy's `Pending` dropped
-/// unsynced leaks it at no cost: its bytes stay carved, so no scratch meets them,
-/// until the lease drops after the step-end sync.
+/// A copy's `Pending` dropped unsynced leaks it at no cost: its bytes stay
+/// carved until the lease drops, which is when the body returns, before
+/// the step-end sync. Only the step's own `write` leases the region again
+/// before that sync, and it waits for the step's work on the GPU before
+/// the host writes there (`docs/step.md`, "compute, load and write").
 pub struct PinnedScratch<'a, T> {
     ptr: *mut T,
     len: usize,
@@ -374,9 +376,12 @@ impl<T: Plain> DerefMut for PinnedScratch<'_, T> {
 // SAFETY: `len` elements of host memory, live while the lease is and
 // reached only through this scratch (`Lease::carve` hands its bytes out
 // once). One never dropped leaves them carved, so reached by no one, until
-// the lease drops, which the step wrapper does only after its step-end
-// sync has finished the step's device work (`docs/memory.md`, "Step
-// scratch").
+// the lease drops. The body's drops when the body returns, its copies
+// perhaps still in flight: until the step-end sync has finished them no
+// other step leases these bytes (the closure and the locks), and the
+// step's own `write`, which may, joins its streams on the GPU and waits
+// before the host writes there (`docs/step.md`, "compute, load and
+// write").
 unsafe impl<T: Plain> HostSlice<T> for PinnedScratch<'_, T> {
     fn as_ptr(&self) -> *const T {
         self.ptr
