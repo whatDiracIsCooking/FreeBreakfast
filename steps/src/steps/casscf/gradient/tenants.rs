@@ -18,9 +18,11 @@ use fb_mcscf::{fock, gradient, nac, zvector};
 
 use super::dynamic::{self, Solves};
 use crate::bus::{Dims, Shared};
+use crate::steps::caspt2::Caspt2Step;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::options::ResponseSolve;
 use crate::steps::eri::EriStep;
+use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::selection::Space;
 
 /// The step's scratch on gpu0, one layout for `mem_budget`'s declaration
@@ -281,7 +283,7 @@ pub(super) fn columns(roots: usize, dynamic: bool, coupling: bool) -> usize {
 /// on the heap: `n_aux × n_occ × n_occ` for one root, `n_aux × n_occ ×
 /// n_mo` for a state average's Lagrangian, `n_occ` the `occupied`, and
 /// `n_aux × n_mo × n_mo` beside an extra MO adjoint where `adjoint`
-/// (the gradient's pass beside `[nevpt2]`, [`extra`];
+/// (the gradient's pass beside `[nevpt2]` or `[caspt2]`, [`extra`];
 /// [`gradient::adjoint_fits`]'s refusals at the store k times over beside
 /// its one partner, k the shared pass's adjoints, `passes::adjoints`): the
 /// CASSCF Hessian's one-root pass takes none, `[nevpt2]` or not.
@@ -355,21 +357,28 @@ pub(super) fn df_least(shared: &Shared, gpus: usize) -> Option<(usize, usize)> {
     Some((calls.into_iter()).fold((0, 0), |l, call| (l.0.max(call.0), l.1.max(call.1))))
 }
 
-/// Whether `DfGradient<Casscf>`'s pass takes `nevpt2_response`'s extra MO
-/// adjoint: `[gradient]` beside `[nevpt2]` (`docs/nevpt2_gradient.md`,
-/// "The derivative pass"), its store then `n_aux × n_mo × n_mo`.
+/// Whether `DfGradient<Casscf>`'s pass takes an extra MO adjoint,
+/// `nevpt2_response`'s or `caspt2_response`'s: `[gradient]` beside
+/// `[nevpt2]` or `[caspt2]` (`docs/nevpt2_gradient.md`, "The derivative
+/// pass"), its store then `n_aux × n_mo × n_mo`.
 pub(in crate::steps::casscf) fn extra(shared: &Shared) -> bool {
-    shared.config.written::<crate::steps::nevpt2::Nevpt2Step>()
+    let config = &shared.config;
+    config.written::<Nevpt2Step>() || config.written::<Caspt2Step>()
 }
 
 /// The step whose multipliers `DfGradient<Casscf>`'s pass takes, an
-/// optional read it asks for: `nevpt2_response`'s beside `[nevpt2]`
-/// ([`extra`]), `casscf_response`'s of a state average, none at one root.
+/// optional read it asks for: `nevpt2_response`'s beside `[nevpt2]`,
+/// `caspt2_response`'s beside `[caspt2]` ([`extra`]), `casscf_response`'s
+/// of a state average, none at one root.
 pub(super) fn multipliers(shared: &Shared) -> Option<&'static str> {
     let response = (shared.options::<CasscfStep>().nroots > 1).then_some("casscf_response");
-    match extra(shared) {
-        true => Some("nevpt2_response"),
-        false => response,
+    match (
+        shared.config.written::<Nevpt2Step>(),
+        shared.config.written::<Caspt2Step>(),
+    ) {
+        (true, _) => Some("nevpt2_response"),
+        (false, true) => Some("caspt2_response"),
+        (false, false) => response,
     }
 }
 

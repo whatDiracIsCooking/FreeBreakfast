@@ -12,27 +12,22 @@ use fb_mcscf::orbital_pairs::Pairs;
 
 use super::super::files::CasscfResponseOutput;
 use super::super::passes;
-use super::super::shared::{Solution, Stores, rows};
+use super::super::shared::{PassAdjoint, Solution, Stores, rows};
 use crate::steps::GPU0;
 use crate::steps::gradient::df::DfGradientOutput;
-use crate::steps::nevpt2::response::Nevpt2ResponseOutput;
 
 /// The functional's mix into `mix`: root I's one-hot, a coupling's u
-/// (zero at fixed weights), `response`'s v, or `nevpt2`'s ρ, of a NEVPT2
-/// coupling alone (`state` false) h_PQ's, else the state's.
+/// (zero at fixed weights), `response`'s v, or the `first` functional's of
+/// the shared pass.
 pub(super) fn functional_mix(
     mix: &mut [f64],
     response: Option<&CasscfResponseOutput>,
-    nevpt2: Option<&Nevpt2ResponseOutput>,
-    state: bool,
+    first: Option<&PassAdjoint<'_>>,
     pair: Option<(usize, usize)>,
     root: usize,
 ) {
     mix.fill(0.0);
-    let rho = nevpt2.map(|o| match o.coupling().filter(|_| !state) {
-        Some(k) => &k.h_pq.mix[..],
-        None => o.mix(0),
-    });
+    let rho = first.map(|p| p.mix);
     match (response
         .map(CasscfResponseOutput::mix)
         .filter(|v| !v.is_empty()))

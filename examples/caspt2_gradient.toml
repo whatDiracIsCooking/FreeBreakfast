@@ -1,0 +1,46 @@
+# The state-specific CASPT2 nuclear gradient of a skewed water in cc-pVDZ
+# over its one-root DF-CASSCF, CAS(4,4) over the two lone pairs and the two
+# O-H antibonding orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT. Writes
+# the SCF's and the CASSCF's files, as casscf.toml does;
+# caspt2_response.json (E2, the class shares, the solves' residuals, z^c's
+# diagnostics and the symmetry gate's six blocks) and the multipliers and
+# the extra MO adjoint as .npy; and gradient.json and gradient.npy
+# (n_atom x 3, hartree/bohr), the record holding e_casscf, e2, the frozen
+# core, the shifts and the response's diagnostics beside the CASSCF
+# gradient's; beside budget.txt and timing.json.
+
+[molecule]
+xyz = "water_c1.xyz"   # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: CASPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0
+
+[scf]
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[casscf]               # the reference: one root; a [casci], a [rasscf] or a [rasci] is refused beside [gradient]
+ncas = 4
+nelecas = 4
+active = [2, 3, 5, 6]
+conv_tol = 1e-12
+conv_tol_grad = 1e-10  # the Lagrangian's orbital gradient is the CASSCF's: tighten it
+max_cycle = 200
+
+[caspt2]               # the run's method; with [gradient] no caspt2 energy step runs
+multistate = "none"    # beside [gradient] any other form is refused
+shift = 0.0            # default 0.0: the real shift, hartree
+imaginary_shift = 0.0  # default 0.0: the imaginary shift, hartree; not both nonzero
+ipea = 0.0             # beside [gradient] any other value is refused
+frozen_core = false    # default false: all-electron; true, the chemical core (O's 1s); a count, the lowest N
+
+[gradient]             # the CASPT2 gradient: caspt2_response, then the CASSCF's derivative steps
+
+[caspt2_response]      # load: read its files from the input; write: them, off by default
+load = false
+write = true
+symmetry_gate = true   # default true: false skips the check of the Lagrangian's symmetry

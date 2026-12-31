@@ -102,7 +102,7 @@ pub(super) fn space(config: &Config, dims: &Dims) -> Result<Over> {
 /// The widest RDM tile, in determinants of `dim`, whose `rdm3` and
 /// `rdm4_f` scratch each fit [`TILE_BYTES`] over `a` active orbitals; one
 /// determinant where none does.
-fn tile(a: usize, dim: usize) -> usize {
+pub(super) fn tile(a: usize, dim: usize) -> usize {
     let fits = |w: usize| {
         let len = rdm3_scratch_len(a, dim, w, Parity::None).max(rdm4_f_scratch_len(
             a,

@@ -7,7 +7,8 @@
 //! of the one-electron terms `OneElectronGradient<Casscf>` takes at
 //! `Densities<Casscf>`' D and W. `[casscf]` with `[gradient]` plans the
 //! four after `casscf`, and not the DF-RHF gradient's. NEVPT2's gradient
-//! is the same four behind `nevpt2_response`. `[casscf]` with `[nac]`
+//! is the same four behind `nevpt2_response`, CASPT2's behind
+//! `caspt2_response`. `[casscf]` with `[nac]`
 //! plans `casscf_response`, `df_gradient` and `Nac<Casscf>` ([`nac`]): the
 //! two shared steps build the coupling's numerator in place of a root's
 //! functional, by the plan ([`nac`]'s `[nac] states`), not by a key of
@@ -32,7 +33,7 @@ pub(crate) mod nac;
 pub(in crate::steps) mod passes;
 mod record;
 pub(crate) mod response;
-mod shared;
+pub(in crate::steps) mod shared;
 pub(crate) mod sum;
 pub(in crate::steps) mod tenants;
 

@@ -21,6 +21,7 @@
 mod common;
 
 mod casci_host;
+mod caspt2_gradient_host;
 mod caspt2_host;
 mod casscf_coupled_host;
 mod casscf_cubic_host;

@@ -1,7 +1,8 @@
 //! `Gradient<Casscf>`'s `gradient.json` (its module's "Its files"): the
 //! record ([`record`]), what its load reads ([`set`]) and the fields the
 //! run's plan writes, which it requires: of a state average
-//! `casscf_response`'s, beside `[nevpt2]` the NEVPT2 record's ([`read`]);
+//! `casscf_response`'s, beside `[nevpt2]` or `[caspt2]` its record's
+//! ([`read`]);
 //! of several `[gradient] roots`, each state's record joined, a field a
 //! list over them, but [`ONCE`]'s. In a module of their own beside the
 //! step, which would pass its length's cap with them.
@@ -16,6 +17,7 @@ use super::tenants::multipliers;
 use crate::bus::Shared;
 use crate::files::read_back;
 use crate::steps::Entry;
+use crate::steps::caspt2::response::{Caspt2ResponseOutput, Caspt2ResponseStep};
 use crate::steps::densities::Scf;
 use crate::steps::gradient::sum::{Gradient, GradientOutput};
 use crate::steps::gradient::{RECORD, record as summed, require_fields};
@@ -51,8 +53,10 @@ pub(super) fn record(out: &GradientOutput) -> Value {
             record["response_residual"] = residual.into();
             record["response_products"] = products.into();
         }
-        if let Some(nevpt2) = c.nevpt2.get(k) {
-            let fields = serde_json::to_value(nevpt2).expect("plain numbers");
+        let nevpt2 = (c.nevpt2.get(k)).map(serde_json::to_value);
+        let caspt2 = c.caspt2.as_ref().map(serde_json::to_value);
+        for fields in nevpt2.into_iter().chain(caspt2) {
+            let fields = fields.expect("plain numbers");
             for (key, value) in fields.as_object().into_iter().flatten() {
                 record[key] = value.clone();
             }
@@ -116,6 +120,7 @@ pub(super) fn set<S: Entry>(out: &mut GradientOutput, shared: &Shared, value: Va
         c.weights.copy_from_slice(&r.weights);
         c.response = r.response_residual.zip(r.response_products);
         c.nevpt2.extend(r.nevpt2);
+        c.caspt2 = r.caspt2;
     }
     Ok(())
 }
@@ -149,6 +154,43 @@ pub(super) struct Nevpt2Record {
     pub(super) heff_gap: Option<f64>,
 }
 
+/// What `gradient.json` holds of the CASPT2 gradient beside `[caspt2]`
+/// (`docs/caspt2_gradient.md`, "Config"): the CASSCF's root energy
+/// `e_casscf` and `e2` (their sum is the record's `energy`), the frozen core
+/// as a count and the two shifts, z^c's `max_zc` and `min_inactive_gap`, the
+/// gate's six `asymmetry` blocks and what each class's cut `dropped`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(super) struct Caspt2Record {
+    pub(super) e_casscf: f64,
+    pub(super) e2: f64,
+    frozen_core: usize,
+    shift: f64,
+    imaginary_shift: f64,
+    max_zc: f64,
+    min_inactive_gap: f64,
+    asymmetry: [f64; 6],
+    dropped: [usize; 8],
+}
+
+impl Caspt2Record {
+    /// `response`'s.
+    pub(super) fn of(response: &Caspt2ResponseOutput) -> Self {
+        let (frozen_core, shift, imaginary_shift) = response.settings();
+        let r = response.report();
+        Self {
+            e_casscf: r.e_casscf,
+            e2: r.e2,
+            frozen_core,
+            shift,
+            imaginary_shift,
+            max_zc: r.max_zc,
+            min_inactive_gap: r.min_inactive_gap,
+            asymmetry: r.asymmetry,
+            dropped: r.dropped,
+        }
+    }
+}
+
 /// The fields of `gradient.json` a load reads.
 #[derive(Deserialize)]
 pub(super) struct GradientRecord {
@@ -165,13 +207,17 @@ pub(super) struct GradientRecord {
     pub(super) response_residuals: Vec<f64>,
     #[serde(default, flatten)]
     pub(super) nevpt2: Option<Nevpt2Record>,
+    /// Set where the plan writes it alone ([`read`]).
+    #[serde(skip)]
+    pub(super) caspt2: Option<Caspt2Record>,
 }
 
 /// `record` as step `S`'s load reads it, a state each, requiring the
 /// fields the run's plan writes: where the pass takes `casscf_response`'s
 /// multipliers, a state average's, `response_residual` and
 /// `response_products`; where it takes `nevpt2_response`'s, beside
-/// `[nevpt2]`, the NEVPT2 record ([`Nevpt2Record`]); at one root none.
+/// `[nevpt2]`, the NEVPT2 record ([`Nevpt2Record`]), and where
+/// `caspt2_response`'s the CASPT2 one ([`Caspt2Record`]); at one root none.
 ///
 /// # Errors
 /// `InvalidConfig` naming `S`'s table and the file where its `roots` are
@@ -211,6 +257,9 @@ pub(super) fn read<S: Entry>(shared: &Shared, record: Value) -> Result<Vec<Gradi
             match multipliers(shared) {
                 Some(name) if name == Nevpt2ResponseStep::NAME => {
                     r.nevpt2 = Some(read_back::<S, Nevpt2Record>(RECORD, record)?);
+                }
+                Some(name) if name == Caspt2ResponseStep::NAME => {
+                    r.caspt2 = Some(read_back::<S, Caspt2Record>(RECORD, record)?);
                 }
                 Some(name) if name == CasscfResponseStep::NAME => require_fields::<S>([
                     ("response_residual", r.response_residual.is_none()),

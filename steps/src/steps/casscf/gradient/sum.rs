@@ -4,8 +4,9 @@
 //! one-electron terms of `OneElectronGradient<Casscf>`, at `densities`' D
 //! and W, the metric's `Σ W_PQ d(P|Q)/dR` at `DfGradient<Casscf>`'s W_PQ,
 //! its three-center term and the sum, with the root, the weights, a state
-//! average's response, the dynamic weights and NEVPT2's record. NEVPT2's
-//! gradient is this step behind `nevpt2_response`.
+//! average's response, the dynamic weights and NEVPT2's or CASPT2's record.
+//! NEVPT2's gradient is this step behind `nevpt2_response`, CASPT2's behind
+//! `caspt2_response`.
 //!
 //! **Its files** (the parent's "Their files"), on by default where
 //! planned: `gradient.npy`, `n_atom × 3` in C order, and `gradient.json`
@@ -18,7 +19,7 @@
 //! `response_residuals` (each root's solve's) a load reads, and whose
 //! `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's. A load
 //! requires the fields the run's plan writes, of a state average the
-//! response's and beside `[nevpt2]` the NEVPT2 record's, a record without
+//! response's and beside `[nevpt2]` or `[caspt2]` its record's, a record without
 //! one refused at setup ([`record::read`](super::record::read)); a load
 //! beside `[gradient] terms` is refused there too. Of several `[gradient]
 //! roots`, `gradient.npy` is `k × n_atom × 3`, the states leading in the
@@ -41,10 +42,11 @@ use serde_json::Value;
 
 use super::TERMS;
 use super::files::root;
-use super::record::{Nevpt2Record, read, record, set};
+use super::record::{Caspt2Record, Nevpt2Record, read, record, set};
 use super::response::CasscfResponseStep;
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self, File, HostArray};
+use crate::steps::caspt2::response::Caspt2ResponseStep;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::{Casscf, Method};
 use crate::steps::gradient::df::DfGradient;
@@ -88,6 +90,9 @@ pub struct CasscfGradientRecord {
     /// `nevpt2_response`'s scalars, which `gradient.json` holds beside the
     /// CASSCF's; empty otherwise.
     pub(super) nevpt2: Vec<Nevpt2Record>,
+    /// Beside `[caspt2]`, the CASPT2 gradient's, `caspt2_response`'s
+    /// scalars; none otherwise.
+    pub(super) caspt2: Option<Caspt2Record>,
 }
 
 impl CasscfGradientRecord {
@@ -129,6 +134,7 @@ impl Step<MainBus> for Gradient<Casscf> {
         OneElectronGradient<Casscf>,
         DfGradient<Casscf>,
         Option<Nevpt2ResponseStep>,
+        Option<Caspt2ResponseStep>,
     );
     type Request = ();
 
@@ -182,6 +188,7 @@ impl Step<MainBus> for Gradient<Casscf> {
                 mix: budget.heap(dynamic),
                 residuals: budget.heap(dynamic),
                 nevpt2: Vec::new(),
+                caspt2: None,
             }),
         })
     }
@@ -236,6 +243,11 @@ impl Step<MainBus> for Gradient<Casscf> {
             }
             record.residuals.copy_from_slice(nevpt2.residuals());
             (record.mix.iter_mut().zip(nevpt2.mix(0))).for_each(|(to, v)| *to = *v);
+        }
+        if let Some(caspt2) = view.read_optional(Caspt2ResponseStep) {
+            let r = Caspt2Record::of(&caspt2);
+            record.energies.fill(r.e_casscf + r.e2);
+            record.caspt2 = Some(r);
         }
         record.gradient_norm = casscf.gradient_norm();
         record.weights.copy_from_slice(casscf.weights());
