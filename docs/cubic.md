@@ -380,11 +380,11 @@ the accumulator holds the full tensor, symmetric under every permutation
 of its indices. The aux centre is inferred, so the sum over the atoms on
 an index is zero by construction; the check is the difference of the
 Hessian (`integrals/gpu/tests/device/three_center_cubic.rs`, a skew water's f
-classes and a skew ZnH2's every class through `(gg|8)`, cc-pVTZ /
-cc-pVTZ-acCD-6-6). Its parameter block is `ssd2eri3`'s with `H` replaced
-by `T`, its cells the Hessian's, and a launch's cells are cut toward the
-Hessian's target (`FB_THREE_CENTER_HESSIAN_CELL_TARGET`), the same one warp
-a cell. Its limits are `FB_THREE_CENTER_CUBIC_MAX_MOMENTUM` (g) and
+classes and a skew ZnH2's every class through `(gg|8)`, its zinc's
+cc-pVTZ / cc-pVTZ-acCD-6-6 trimmed to a few shells a set). Its parameter
+block is `ssd2eri3`'s with `H` replaced by `T`, its cells the Hessian's,
+and a launch's cells are cut toward the Hessian's target
+(`FB_THREE_CENTER_HESSIAN_CELL_TARGET`), the same one warp a cell. Its limits are `FB_THREE_CENTER_CUBIC_MAX_MOMENTUM` (g) and
 `FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM` (l = 8), FelizJueves's
 `DN_ERI3_L_MAX` and `DN_ERI3_AUX_L_MAX`, which the emitter asserts and
 `cubic_launch.cu` holds its table to, the gradient's and the Hessian's

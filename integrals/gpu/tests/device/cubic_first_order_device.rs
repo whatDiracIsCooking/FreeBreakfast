@@ -1,10 +1,10 @@
 //! `EriManager::cubic_first_order`, the cubic's first-order explicit pass
 //! and cross terms (tier 4), on a skew water in STO-3G and in cc-pVDZ,
 //! each over cc-pVDZ-JKFIT, and a skew ZnH2 in def2-SVP /
-//! def2-universal-JKFIT, whose zinc carries occupied d shells and an aux
-//! ladder well past the water's, unscreened. The STO-3G water is the
-//! family's representative; the other two are slow (`docs/testing.md`,
-//! "Slow cases").
+//! def2-universal-JKFIT, Zn's shells trimmed (`common/sets.rs`), whose
+//! zinc carries d and f shells and an aux ladder through l = 6, past the
+//! water's, unscreened. The STO-3G water is the family's representative;
+//! the other two are slow (`docs/testing.md`, "Slow cases").
 //! Each run is a plan of two steps on GPU 0, as the steps run them: one
 //! that builds the manager's B from the host's metric, and a probe.
 //!
@@ -50,9 +50,9 @@
 //!
 //! Taken at the generator's commit on the RTX 3080 (debug): the water's
 //! three terms against the difference 1.0e-6, 2.3e-4 and 1.0e-4 against
-//! bars of 6.1e-4, 8.2e-4 and 4.9e-4; ZnH2's 4.7e-6, 3.1e-3 and 4.6e-4
-//! against 4.5e-2, 1.0e-1 and 2.6e-2, each off by its truncation estimate
-//! to two digits, the rounding term the pessimistic one.
+//! bars of 6.1e-4, 8.2e-4 and 4.9e-4; on the GH200 (debug), ZnH2's
+//! 6.0e-7, 7.0e-7 and 9.7e-8 against 1.2e-4, 1.0e-4 and 1.3e-5, each about
+//! its truncation estimate, the rounding term the pessimistic one.
 //!
 //! **The run's width.** Every coordinate a run of its own against one run
 //! of every coordinate, in one step, at 1e-10 of each term's largest
@@ -100,6 +100,7 @@ use fb_integrals::df_eri::{
 use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 
 use crate::common::fd;
+use crate::common::sets::{self, Named};
 
 /// The difference's step and the third difference's, bohr.
 const H: f64 = 1e-4;
@@ -110,7 +111,7 @@ const SEED: u64 = 0x2799;
 /// One molecule's case.
 struct Case {
     molecule: Molecule,
-    sets: (&'static str, &'static str),
+    sets: Named,
     n_occ: usize,
     /// The coordinate the difference is taken along.
     z: usize,
@@ -119,7 +120,7 @@ struct Case {
 /// A water with no symmetry, bohr: `fb-integrals`' kernel tests' own.
 fn water() -> Case {
     Case {
-        sets: ("cc-pvdz", "cc-pvdz-jkfit"),
+        sets: Named::Whole("cc-pvdz", "cc-pvdz-jkfit"),
         n_occ: 5,
         ..small_water()
     }
@@ -134,22 +135,27 @@ fn small_water() -> Case {
             "3\n\nO 0 0 0\nH 0 0 1\nH 0 1 0\n",
             &[[0.0, 0.0, 0.0], [1.43, 0.21, -1.07], [-1.38, 0.35, -1.12]],
         ),
-        sets: ("sto-3g", "cc-pvdz-jkfit"),
+        sets: Named::Whole("sto-3g", "cc-pvdz-jkfit"),
         n_occ: 3,
         z: 4,
     }
 }
 
-/// A zinc dihydride with no symmetry, bohr, as the kernel tests' own: Zn's
-/// 3d shells occupied.
+/// A zinc dihydride with no symmetry, bohr, as the kernel tests' own, Zn's
+/// def2-SVP / def2-universal-JKFIT shells trimmed (`common/sets.rs`) and
+/// the hydrogens' whole, at 13 seeded orbitals, the most the call takes of
+/// 27 AOs (`2 n_occ ≤ n_ao`).
 fn zinc_hydride() -> Case {
     Case {
         molecule: placed(
             "3\n\nZn 0 0 0\nH 0 0 1\nH 0 1 0\n",
             &[[0.0, 0.0, 0.0], [2.29, 0.34, -1.71], [-2.21, 0.56, -1.79]],
         ),
-        sets: ("def2-svp", "def2-universal-jkfit"),
-        n_occ: 16,
+        sets: Named::Trimmed {
+            heavy: ("def2-svp", "def2-universal-jkfit"),
+            hydrogen: ("def2-svp", "def2-universal-jkfit"),
+        },
+        n_occ: 13,
         z: 2,
     }
 }
@@ -182,20 +188,6 @@ fn displaced(m: &Molecule, z: usize, delta: f64) -> Molecule {
         .collect();
     at[z / 3][z % 3] += delta;
     moved(m, &at)
-}
-
-fn bases(m: &Molecule, (orbital, aux): (&str, &str)) -> (BasisSet, BasisSet) {
-    let basis = fb_io::basis::resolve_basis(orbital)
-        .unwrap()
-        .primitive_normalized()
-        .place(m)
-        .unwrap();
-    let aux = fb_io::basis::resolve_aux_basis(aux)
-        .unwrap()
-        .primitive_normalized()
-        .place(m)
-        .unwrap();
-    (basis, aux)
 }
 
 /// The metric (P|Q), square, column-major.
@@ -665,7 +657,7 @@ fn plan(
     orbitals: &[f64],
     reference: Option<(&[f64], Vec<Vec<Range<usize>>>, Stores)>,
 ) -> (Vec<f64>, Vec<[Vec<f64>; 3]>, Vec<[Vec<f64>; 3]>) {
-    let (basis, aux) = bases(m, case.sets);
+    let (basis, aux) = case.sets.place(m);
     let dims = EriDims::count(&basis, Some(&aux));
     let o = case.n_occ;
     let least = [
@@ -732,7 +724,7 @@ fn taken() -> fd::Taken {
 
 /// A case's dimensions, κ(L), C₀ and every coordinate's `C^z`.
 fn setup(case: &Case) -> (EriDims, f64, Vec<f64>, Vec<f64>) {
-    let (basis, aux) = bases(&case.molecule, case.sets);
+    let (basis, aux) = case.sets.place(&case.molecule);
     let dims = EriDims::count(&basis, Some(&aux));
     let (n, o) = (dims.n_ao, case.n_occ);
     let n3 = 3 * case.molecule.atoms().len();
@@ -820,6 +812,13 @@ fn check(case: &Case, key: &str) {
     );
     println!("the plan: {:.1} s", start.elapsed().as_secs_f64());
     println!("n_ao {n}, n_aux {q}, n_occ {o}, κ(L) {kappa:.3e}");
+    let classes = case.sets.classes(m);
+    println!("{key} classes launched, {}", sets::listed(&classes));
+    assert_eq!(
+        classes,
+        case.sets.untrimmed().classes(m),
+        "the trimmed sets reach the whole sets' classes"
+    );
 
     // The shared launches: Coulomb's and exchange's terms of one run of
     // every coordinate against a coordinate a run, and their sum against
@@ -916,9 +915,9 @@ fn water_in_cc_pvdz_first_order_slices_match_the_hessians_difference_at_any_run_
     check(&water(), "water");
 }
 
-/// ZnH2, its 3d shells occupied: the same. A slow case (`docs/testing.md`,
-/// "Slow cases"), 121 s in debug on the RTX 3080, most of it the explicit
-/// passes' `ssd2eri3` over Zn's shells.
+/// ZnH2, Zn's d and f shells among its shells: the same. A slow case
+/// (`docs/testing.md`, "Slow cases"), 44 s in debug on the GH200, most of
+/// it the explicit passes' `ssd2eri3`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn zinc_hydride_first_order_slices_match_the_hessians_difference_at_any_run_width() {

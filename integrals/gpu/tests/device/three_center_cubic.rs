@@ -5,9 +5,10 @@
 //! cc-pVDZ-acCD-6-6, whose oxygen carries orbital shells through d and aux
 //! shells through g, and in cc-pVTZ / cc-pVTZ-acCD-6-6, through f and i
 //! and its hydrogens d and g, so its cells reach the f classes; and a skew
-//! ZnH2 in cc-pVTZ / cc-pVTZ-acCD-6-6, whose zinc carries g orbital shells
-//! and aux shells through l = 8, so its cells reach every class the
-//! kernels have, `la ≤ lb ≤ 4` against `lP ≤ 8`, 135 of them.
+//! ZnH2 in Zn's cc-pVTZ / cc-pVTZ-acCD-6-6 trimmed to a few shells
+//! (`common/sets.rs`), a g orbital shell and aux shells through l = 8 among
+//! them, so its cells reach every class the kernels have,
+//! `la ≤ lb ≤ 4` against `lP ≤ 8`, 135 of them.
 //!
 //! **Against a central difference** of the Hessian `three_center_hessian_class`
 //! leaves at the same `Γ`, along two seeded unit directions `v` of all the
@@ -18,9 +19,8 @@
 //! and committed, with the Hessian at the undisplaced geometry beside them,
 //! to `tests/data/three_center_cubic_fd.json` (`docs/testing.md`,
 //! "Finite-difference references are generated, not recomputed"). Two
-//! directions, not every coordinate: one ZnH2 direction is four Hessians,
-//! each about 100 s on the RTX 3080 (`three_center_hessian.rs`), so every
-//! coordinate's would be an hour.
+//! directions, not every coordinate: each moves every atom along a skew
+//! line, so every element of the tensor enters, at four Hessians each.
 //!
 //! **Rounding.** An element of the Hessian or the tensor sums the
 //! `N = n_ao² n_aux` products of `Γ` with its integrals' derivatives, each
@@ -90,14 +90,12 @@
 //!
 //! Taken on the RTX 3080: the water within 4.1e-8 of a bar of 2.8e-5, its
 //! asymmetry 0.26 and its sums 0.78 `ε √n_cell t_T` (2.4e-13 and 7.1e-13
-//! of max |T|, 75.5); the ZnH2 (`κ` 1,666, `√N` 2,503, `t_T` 1.6e5 against
-//! max |T| 20) within 2.4e-7 of a bar of 1.8e-2, its asymmetry 0.04 and its
-//! sums 0.20 `ε √n_cell t_T`, the tensor over three times the Hessian's time
-//! and the reference's four Hessians a direction over the tensor's. On the
-//! GH200 (debug), the cc-pVDZ water within 1.4e-8 of a bar of 4.8e-7 (`κ`
-//! 20.7, `√N` 251). With `κ` over every triple, on the RTX 3080 (debug): the
-//! water within 4.1e-8 of a bar of 6.2e-5 (`κ` 462); the ZnH2 within 2.4e-7
-//! of 7.2e-2 (`κ` 6,629, Zn g, Zn g and Zn l = 8). The cc-pVDZ water is the
+//! of max |T|, 75.5), and with `κ` over every triple within the same of
+//! 6.2e-5 (`κ` 462). On the GH200 (debug), the cc-pVDZ water within 3.6e-8
+//! of a bar of 4.8e-7 (`κ` 20.7, `√N` 251), and the ZnH2 (`κ` 6,629, Zn g,
+//! Zn g and Zn l = 8, `√N` 379, `t_T` 2.5e3 against max |T| 2.1) within
+//! 2.6e-8 of 8.7e-4, its asymmetry 0.01 and its sums 0.08
+//! `ε √n_add t_T`. The cc-pVDZ water is the
 //! family's representative; the cc-pVTZ water and the ZnH2 are slow cases
 //! (`docs/testing.md`, "Slow cases").
 
@@ -109,6 +107,7 @@
 
 use std::time::Instant;
 
+use common::sets::Named;
 use common::{cut, fd};
 use fb_basis::molecule::Molecule;
 use fb_basis::{BasisSet, SolidHarmonics};
@@ -144,20 +143,30 @@ const DIRECTIONS: [u64; 2] = [0x2798_0001, 0x2798_0002];
 /// docs).
 #[derive(Clone, Copy)]
 struct Sets {
-    names: (&'static str, &'static str),
+    pair: Named,
     mu: f64,
 }
 
 /// cc-pVDZ / cc-pVDZ-acCD-6-6: the oxygen's orbital shells through d and
 /// aux through g, the hydrogens' p and d.
 const DZ: Sets = Sets {
-    names: ("cc-pvdz", "cc-pvdz-accd-6-6"),
+    pair: Named::Whole("cc-pvdz", "cc-pvdz-accd-6-6"),
     mu: 26.02,
 };
 /// cc-pVTZ / cc-pVTZ-acCD-6-6 (module docs).
 const TZ: Sets = Sets {
-    names: ("cc-pvtz", "cc-pvtz-accd-6-6"),
+    pair: Named::Whole("cc-pvtz", "cc-pvtz-accd-6-6"),
     mu: 67.74,
+};
+/// The ZnH2's sets: Zn's cc-pVTZ / cc-pVTZ-acCD-6-6 trimmed
+/// (`common/sets.rs`), the hydrogens' cc-pVDZ / cc-pVDZ-acCD-6-6, so `μ`
+/// is [`DZ`]'s.
+const ZINC: Sets = Sets {
+    pair: Named::Trimmed {
+        heavy: ("cc-pvtz", "cc-pvtz-accd-6-6"),
+        hydrogen: ("cc-pvdz", "cc-pvdz-accd-6-6"),
+    },
+    mu: DZ.mu,
 };
 /// This file's reference, `tests/data/three_center_cubic_fd.json`.
 const TEST: &str = "three_center_cubic";
@@ -182,7 +191,8 @@ fn water() -> Molecule {
 
 /// A zinc dihydride with no symmetry, bohr: `three_center_hessian.rs`'s,
 /// the water's frame stretched to Zn–H bonds of about 2.9 bohr. Zn's
-/// cc-pVTZ shells reach g and its cc-pVTZ-acCD-6-6 shells l = 8.
+/// cc-pVTZ shells reach g and its cc-pVTZ-acCD-6-6 shells l = 8, a few of
+/// them kept ([`ZINC`]).
 fn zinc_hydride() -> Molecule {
     let m = fb_io::xyz::parse_xyz("3\n\nZn 0 0 0\nH 0 0 1\nH 0 1 0\n", 0, 1).expect("an XYZ");
     moved(
@@ -197,12 +207,13 @@ type Case = (&'static str, fn() -> Molecule, Sets);
 const CASES: [Case; 3] = [
     ("water", water, DZ),
     ("water", water, TZ),
-    ("znh2", zinc_hydride, TZ),
+    ("znh2", zinc_hydride, ZINC),
 ];
 
 /// A case's key in the reference: its label and sets.
 fn key((label, _, sets): &Case) -> String {
-    format!("{label}/{}/{}", sets.names.0, sets.names.1)
+    let names = sets.pair.names();
+    format!("{label}/{}/{}", names.0, names.1)
 }
 
 /// `m` with its atoms at `at`, bohr.
@@ -222,22 +233,6 @@ fn moved(m: &Molecule, at: &[[f64; 3]]) -> Molecule {
         })
         .collect();
     Molecule::new(atoms, m.charge(), m.multiplicity())
-}
-
-/// The orbital and aux sets `names` on `m`, primitive-normalized as the
-/// steps place them.
-fn bases(m: &Molecule, (orbital, aux): (&str, &str)) -> (BasisSet, BasisSet) {
-    let orbital = fb_io::basis::resolve_basis(orbital)
-        .expect("a carried basis")
-        .primitive_normalized()
-        .place(m)
-        .expect("the basis covers the molecule");
-    let aux = fb_io::basis::resolve_aux_basis(aux)
-        .expect("a carried aux basis")
-        .primitive_normalized()
-        .place(m)
-        .expect("the aux basis covers the molecule");
-    (orbital, aux)
 }
 
 /// Each shell's atom.
@@ -293,8 +288,8 @@ impl Geometry {
         clippy::too_many_lines,
         reason = "the launch's records, built in one numbering of the shells and their pairs"
     )]
-    fn new(budget: &Budget<'_>, stream: &Stream, m: &Molecule, names: (&str, &str)) -> Self {
-        let (basis, aux) = bases(m, names);
+    fn new(budget: &Budget<'_>, stream: &Stream, m: &Molecule, sets: Named) -> Self {
+        let (basis, aux) = sets.place(m);
         let shells = basis.shells();
         let n_shell = shells.len();
         let n_prim: usize = shells.iter().map(|s| s.nprimitives() as usize).sum();
@@ -614,8 +609,8 @@ fn highest(basis: &BasisSet) -> Vec<i32> {
 
 /// `κ`, the largest `κ_la κ_lb κ_lP` over every triple of atoms (module
 /// docs).
-fn harmonic_growth(m: &Molecule, names: (&str, &str)) -> f64 {
-    let (orbital, aux) = bases(m, names);
+fn harmonic_growth(m: &Molecule, sets: Named) -> f64 {
+    let (orbital, aux) = sets.place(m);
     let (lo, lx) = (highest(&orbital), highest(&aux));
     let n = lo.len();
     let mut growth = 0.0_f64;
@@ -668,13 +663,24 @@ fn check(case: Case) {
     let budget = ledger.budget("test");
     let stream = Stream::new(0);
     let (label, molecule, sets) = case;
-    let names = sets.names;
+    let pair = sets.pair;
+    let names = pair.names();
     let m = molecule();
-    let here = Geometry::new(&budget, &stream, &m, names);
+    let classes = pair.classes(&m);
+    println!(
+        "{label} classes launched, {}",
+        common::sets::listed(&classes)
+    );
+    assert_eq!(
+        classes,
+        pair.untrimmed().classes(&m),
+        "the trimmed sets reach the whole sets' classes"
+    );
+    let here = Geometry::new(&budget, &stream, &m, pair);
     let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
     let d_gamma = testing::upload(&budget, 0, &stream, &gamma).unwrap();
     let root_n = ((here.n_ao * here.n_ao * here.n_aux) as f64).sqrt();
-    let growth = harmonic_growth(&m, names);
+    let growth = harmonic_growth(&m, pair);
     let kappas: Vec<f64> = (0..=FB_THREE_CENTER_CUBIC_AUX_MAX_MOMENTUM)
         .map(kappa)
         .collect();
@@ -845,13 +851,13 @@ fn writes_the_difference_references() {
     let stream = Stream::new(0);
     let mut cases = std::collections::BTreeMap::new();
     for case in CASES {
-        let (label, molecule, Sets { names, .. }) = case;
+        let (label, molecule, Sets { pair, .. }) = case;
         let m = molecule();
-        let here = Geometry::new(&budget, &stream, &m, names);
+        let here = Geometry::new(&budget, &stream, &m, pair);
         let gamma = gamma(here.n_ao * here.n_ao * here.n_aux);
         let d_gamma = testing::upload(&budget, 0, &stream, &gamma).unwrap();
         let value = |by: f64, v: &[f64]| {
-            Geometry::new(&budget, &stream, &displaced(&m, by, v), names)
+            Geometry::new(&budget, &stream, &displaced(&m, by, v), pair)
                 .derivative(&budget, &stream, &d_gamma, 2, false)
         };
         let n = 3 * here.n_atom;
