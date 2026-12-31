@@ -205,8 +205,7 @@ const BINARIES: &[(&str, &[(&str, &str)])] = &[
             (
                 "nevpt2_open_shell_cubic",
                 "the open-shell NEVPT2 cubic: beside device's cases, the nightly run passes a \
-                 binary's deadline on both cards, and one of its two cases has finished on no \
-                 night",
+                 binary's deadline on both cards",
             ),
             (
                 "qd_nevpt2_cubic",
