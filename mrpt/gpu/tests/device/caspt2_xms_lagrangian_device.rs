@@ -24,11 +24,10 @@
 //!   these stop at 1e-12 and 1e-11.
 //!
 //! **The thin root.** Root 1 of the H₂CO keeps a metric mode near 1e-8 of
-//! its class's largest (`caspt2_root_lagrangian_device.rs`), whose rounding
-//! moves the gate's active block across its 1e-8 at state 1's W at the
-//! unequal weights and at the coupling of states 1 and 2 at the equal ones
-//! (`docs/measured/caspt2_gradient.md`). The first is held by its gradient,
-//! the gate off, and the second in `caspt2_coupling_device.rs`.
+//! its class's largest (`caspt2_root_lagrangian_device.rs`), and state 1's W
+//! at the unequal weights and the coupling of states 1 and 2 at the equal
+//! ones read it. Both are held to the gate's 1e-8 as every W is, the second
+//! in `caspt2_coupling_device.rs`.
 
 #![expect(
     clippy::disallowed_macros,
@@ -131,8 +130,6 @@ pub(crate) struct Xms {
     pub at: &'static [Of],
     /// The β of the W′ each W is taken at in turn; `None`, fixed weights.
     pub betas: &'static [Option<f64>],
-    /// Whether the gate runs.
-    pub gate: bool,
     /// Whether [`Got::norm`] is taken.
     pub source: bool,
     /// Where the amplitudes' solves and the Z-vector's stop.
@@ -144,7 +141,6 @@ pub(crate) const fn gated(at: &'static [Of]) -> Xms {
     Xms {
         at,
         betas: &[None],
-        gate: true,
         source: false,
         stops: [RESPONSE.tolerance, TOLERANCE],
     }
@@ -210,7 +206,7 @@ impl Method for Xms {
             roots: n,
             width: s.dim(),
             turned: false,
-            gate: s.extra.method.gate,
+            gate: true,
         };
         let (mm, count) = (f.space.n_mo().pow(2), s.count());
         let spans = Spans::xms(device, pinned, &f, &shape, |k| s.lwork(k))?;
@@ -619,13 +615,9 @@ fn states_0_and_2_of_unequal_weights_pass_the_gate_and_give_their_gradients() {
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn the_thin_state_of_unequal_weights_gives_its_gradient() {
+fn the_thin_state_of_unequal_weights_passes_the_gate_and_gives_its_gradient() {
     if fast_tests() {
         return;
     }
-    let ungated = Xms {
-        gate: false,
-        ..gated(&[Of::State(1)])
-    };
-    at_each(&UNEQUAL, Some(W532), ungated);
+    at_each(&UNEQUAL, Some(W532), gated(&[Of::State(1)]));
 }
