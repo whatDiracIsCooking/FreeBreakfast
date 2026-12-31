@@ -188,6 +188,43 @@ The energies agree to 5.9e-12 and 4.2e-12 hartree and the vectors to 5.8e-10
 and 1.7e-11, under `2 bar / gap` of 1.9e-8 and 4.6e-8; every ⟨S²⟩ is under
 1.3e-15. The gfx1200 was not run.
 
+## The CI's iterations
+
+A cold solve's, to 1e-12 of `max |H̃_ii|`: `[casci]` and `[rasci]` through
+`fb-steps` in cc-pVDZ, by `experimental/zvector_solves`' `casci_cap`, on a
+GH200 (CUDA). The singlets of a CAS run in the singlets, every other row by
+the penalty alone. At converged SA(2)-CASSCF orbitals:
+
+| Solve | Decapentaene, CAS(10,10) | L-RSB, CAS(12,12) |
+|---|---|---|
+| Two singlets | 63 | 49 |
+| Two triplets | 94 | 150 |
+| Two doublets of the cation | 97 | 165 |
+| Two RAS singlets, two holes and two electrons | 99 to 113 | 96 |
+| One and four singlets | 34, 66 | — |
+| Four triplets, two quintets | 96, 85 | — |
+
+The two singlets are the CASSCF's to 2.6e-11 and 4.1e-11 hartree. By the
+penalty alone they take 137 and 141.
+
+N₂ at 3 Å, CAS(6,6), at its SCF's orbitals, over four runs or five, since
+rounding moves a long solve's count (two RAS singlets took 203 to 300):
+
+| Roots | Singlets | Triplets | Doublets of the cation |
+|---|---|---|---|
+| 1 | 54 to 58 | 96 to 103 | 227 to 235 |
+| 2 | 500 to 757 | 1315, 1743, over 1000, stagnated | 144 to 163 |
+| 3 | 485 to 549 | 666 to 803 | 117 to 120 |
+| 6 | 240 to 265 | 88 to 90 | 122 to 124 |
+
+Its second to sixth triplets lie within 6.1e-4 hartree, the second 5.1e-5
+under the third. A solve for two carries four vectors, fewer than the
+cluster, and converges by that gap; one for six takes 90. In one run of
+four the two-root solve stopped at iteration 7492 with nothing left to add
+to its subspace, an error that says so. So the cap is **3500**, twice the
+1743 of the slowest solve that converged. At CAS(12,12) an iteration by the
+penalty is 7.2 ms, and a solve that reaches the cap fails after about 25 s.
+
 ## Measured
 
 The C++ tree's macro iterations on its five DF cases beside this loop's,

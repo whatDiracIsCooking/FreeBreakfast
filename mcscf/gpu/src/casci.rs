@@ -10,7 +10,7 @@
 //!    the host once into the sigma;
 //! 2. the lowest roots of the sets' spin by `fb_ci::solver`'s Davidson
 //!    over the sigma on gpu0 in fp64, at the CI's floor, a relative
-//!    residual of 1e-12, and at most 100 iterations;
+//!    residual of 1e-12, and at most [`MAX_ITERATIONS`];
 //! 3. each root's spin-summed 1-RDM γ ([`Sigma::rdm1`]), and its natural
 //!    occupations, γ's eigenvalues by one `syevd` a root on gpu0,
 //!    descending, read with γ after the last enqueue.
@@ -30,7 +30,7 @@
 use contracts::debug_requires;
 use fb_basis::BasisSet;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, SigmaSpans};
-use fb_ci::solver::{Roots, Solver, Solving};
+use fb_ci::solver::{MAX_ITERATIONS, Roots, Solver, Solving};
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
@@ -48,8 +48,6 @@ const GPU0: usize = 0;
 /// The CI's relative residual tolerance: its floor, at which a CASCI's one
 /// solve is made (`docs/casscf.md`, "The loop").
 const CI_TOLERANCE: f64 = 1e-12;
-/// The CI's most Davidson iterations, the C++ tree's.
-const CI_ITERATIONS: usize = 100;
 
 /// Returns the CI's determinants over `n_act` active orbitals holding
 /// `nelec = (N_α, N_β)` electrons, of a CAS or of the restricted space
@@ -361,7 +359,7 @@ impl Tenants<'_> {
         self.h_integrals = Some(host);
 
         // The roots.
-        let limits = (CI_TOLERANCE, CI_ITERATIONS);
+        let limits = (CI_TOLERANCE, MAX_ITERATIONS);
         let vectors = &mut self.vectors;
         let roots = (self.solving).solve(held, sigma, (alpha, beta), limits, None, vectors)?;
 

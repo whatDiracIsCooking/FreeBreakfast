@@ -88,11 +88,9 @@ today's diagonal → the averaged one.
 - **⟨S²⟩ of a seeded singlet** divided once by today's shifted diagonal is
   1.5e-5 and 1.0e-4, and by the averaged one 0. A host test holds that
   (`the_averaged_diagonal_keeps_a_singlet`).
-- **A cold solve here is over the crates' 100 iterations** (`CI_ITERATIONS`
-  in `mcscf/gpu/src/casci.rs` and `solve.rs`), at either diagonal: 129 and
-  140 at converged CASSCF orbitals. A CASSCF starts its later solves warm
-  and looser, and both converged here; a CASCI restarted at such orbitals
-  was not run.
+- **A cold solve here is over 100 iterations** at either diagonal: 129 and
+  140 at converged CASSCF orbitals. The crates' cap is set from such counts
+  (`docs/measured/casscf.md`, "The CI's iterations").
 
 ## The rounding a compressed product cannot see
 

@@ -3,7 +3,7 @@
 
 use fb_ci::rdm;
 use fb_ci::sigma::{Layout as CiLayout, Sigma};
-use fb_ci::solver::Roots;
+use fb_ci::solver::{MAX_ITERATIONS, Roots};
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::DeviceScratch;
 use fb_core_gpu::device::{
@@ -23,8 +23,8 @@ use crate::fock::{self, Matrices};
 use crate::hessian::Hessian;
 use crate::relaxed_hessian::{RelaxedHessian, ResponseCounts};
 use crate::solve::{
-    CI_ITERATIONS, CURVATURE_DOMINANCE, CUT_FRACTION, DIAGONAL_FLOOR, GPU0, Iteration, Solution,
-    micro_norm, response_tolerance_for,
+    CURVATURE_DOMINANCE, CUT_FRACTION, DIAGONAL_FLOOR, GPU0, Iteration, Solution, micro_norm,
+    response_tolerance_for,
 };
 use crate::{OP_N, as_i32, home, rotation};
 
@@ -113,7 +113,7 @@ impl<'t> Tenants<'t> {
             run.held,
             run.sigma,
             run.over.sets,
-            (tolerance, CI_ITERATIONS),
+            (tolerance, MAX_ITERATIONS),
             start,
             &mut part_mut(&mut *run.vectors, 0, block),
         )?;
