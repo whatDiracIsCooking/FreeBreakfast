@@ -569,9 +569,9 @@ cargo test --locked -j 8 --target-dir target/cuda -p fb-mrpt --test device -- \
 with `FB_RUST_BUILD_DIR` the worktree's `build-cuda`, `OMP_NUM_THREADS=8`,
 `FREE_BREAKFAST_FAST_TESTS` unset and libtest's `--report-time`. A hold was
 cut at its limit, 1,800 s at most, and what it had not reached ran in a
-last hold with a limit for each group. **The table is not whole**: five
-cases were cut, one failed, and 109 modules were never held; each is named
-below. Three of the cut or failed cases (`unequal_lx_device`, the unequal
+last hold with a limit for each group. Five cases were cut, one failed,
+and 109 modules were not held; "The rest of the list", below, has those
+and the later runs of the cut and the failed. Three of the cut or failed cases (`unequal_lx_device`, the unequal
 SC response, the unequal invariant's energies) ran with a stack sampler
 preloaded, 10 samples a CPU second.
 
@@ -759,67 +759,424 @@ built at opt-level 0. That call timed alone on synthetic matrices, seconds:
 | Identity plus 1e-4, symmetric | 1.33 | 0.06 |
 | Identity plus 1e-14 noise, 1e-14 asymmetric (the sweep cap) | 14.7 | 0.67 |
 
-Not timed, no hold having reached them:
+### The rest of the list
 
-- 14 modules, 35 cases: `nevpt2_cubic_responses_device`,
-  `nevpt2_cubic_rotation_device`, `nevpt2_cubic_skeleton_device`,
-  `nevpt2_cubic_skeleton_second_device`, `nevpt2_cubic_solve_device`,
-  `nevpt2_cubic_source_device`, `nevpt2_cubic_straight_device`,
-  `nevpt2_cubic_third_device`, `nevpt2_cubic_third_nr_device`,
-  `nevpt2_cubic_third_nr_own_device`, `nevpt2_cubic_total_device`,
-  `nevpt2_cubic_z_share_device`, `nevpt2_cubic_zc_device`,
-  `nevpt2_cubic_zc_response_device`.
-- 17 modules, 51 cases: `nevpt2_device`,
-  `nevpt2_dyall_offroot_derivatives_device`, `nevpt2_dyall_offroot_device`,
-  `nevpt2_gradient_device`, `nevpt2_hessian_product_device`,
-  `nevpt2_hessian_tangents_device`, `nevpt2_integrals_adjoint_device`,
-  `nevpt2_integrals_device`, `nevpt2_integrals_mo_blocks_device`,
-  `nevpt2_lagrangian_device`, `nevpt2_lagrangian_stationarity_device`,
-  `nevpt2_lambda_host_device`, `nevpt2_lambda_target_device`,
-  `nevpt2_line_step_device`, `nevpt2_nac_antisymmetry_device`,
-  `nevpt2_nac_device`, `nevpt2_open_shell_device`.
-- 21 modules, 59 cases: `nevpt2_pc_adjoint_device`,
-  `nevpt2_pc_couplings_hvp_device`, `nevpt2_pc_couplings_second_device`,
-  `nevpt2_pc_couplings_walk_device`, `nevpt2_pc_cubic_product_device`,
-  `nevpt2_pc_device`, `nevpt2_pc_held_pool_device`,
-  `nevpt2_pc_hessian_product_chunks_device`,
-  `nevpt2_pc_hessian_product_device`, `nevpt2_pc_hvp_device`,
-  `nevpt2_pc_hvp_turning_device`, `nevpt2_pc_hvp_walk_device`,
-  `nevpt2_pc_lift_device`, `nevpt2_pc_qd_degenerate_weight_slot_device`,
-  `nevpt2_pc_qd_hvp_device`, `nevpt2_pc_qd_lift_device`,
-  `nevpt2_pc_qd_product_symmetry_device`, `nevpt2_pc_qd_second_device`,
-  `nevpt2_pc_second_device`, `nevpt2_pc_second_span_device`,
-  `nevpt2_pc_uniform_lift_device`.
-- 11 modules, 67 cases: `nevpt2_qd_adjoint_device`,
-  `nevpt2_qd_adjoint_tangent_device`, `nevpt2_qd_coupling_device`,
-  `nevpt2_qd_coupling_hessian_product_fd_device`, `nevpt2_qd_device`,
-  `nevpt2_qd_functional_device`, `nevpt2_qd_hessian_product_device`,
-  `nevpt2_qd_hessian_product_fd_device`,
-  `nevpt2_qd_hessian_tangents_device`, `nevpt2_qd_hvp_device`,
-  `nevpt2_qd_hvp_empty_device`.
-- 20 modules, 76 cases: `nevpt2_qd_lagrangian_device`,
-  `nevpt2_qd_lagrangian_dynamic_device`,
-  `nevpt2_qd_lagrangian_dynamic_stationarity_device`,
-  `nevpt2_qd_lagrangian_stationarity_device`, `nevpt2_qd_pairs_device`,
-  `nevpt2_qd_partner_weight_device`, `nevpt2_qd_pc_cubic_product_device`,
-  `nevpt2_qd_pc_cubic_weight_device`,
-  `nevpt2_qd_pc_hessian_product_fd_device`,
-  `nevpt2_qd_pc_uniform_hessian_product_device`,
-  `nevpt2_qd_sc_cubic_product_device`, `nevpt2_qd_sc_cubic_weight_device`,
-  `nevpt2_qd_second_device`, `nevpt2_qd_tangent_uniform_device`,
-  `nevpt2_qd_uniform_adjoint_device`, `nevpt2_qd_uniform_gradient_device`,
-  `nevpt2_qd_uniform_hvp_device`, `nevpt2_qd_uniform_lifts_device`,
-  `nevpt2_qd_uniform_point_device`, `nevpt2_qd_uniform_tangent_device`.
-- 26 modules, 70 cases: `nevpt2_point_casscf_hessian_device`,
-  `nevpt2_point_lagrangian_device`, `nevpt2_reference_point_device`,
-  `nevpt2_reference_point_hcn_device`, `nevpt2_reversed_f3_device`,
-  `nevpt2_sc_adjoint_device`, `nevpt2_sc_cubic_product_device`,
-  `nevpt2_sc_device`, `nevpt2_sc_empty_nh3_device`, `nevpt2_sc_hvp_device`,
-  `nevpt2_sc_hvp_empty_device`, `nevpt2_sc_nh3_rows_device`,
-  `nevpt2_sc_second_device`, `nevpt2_streamed_bars_device`,
-  `nevpt2_streamed_device`, `nevpt2_tangent_device`,
-  `nevpt2_uniform_adjoint_device`, `nevpt2_uniform_hvp_device`,
-  `nevpt2_uniform_hvp_frame_device`, `nevpt2_uniform_pair_fold_device`,
-  `nevpt2_uniform_properties_device`, `nevpt2_weight_tangents_device`,
-  `nevpt2_zc`, `nevpt2_zc_device`, `root_path_three_roots_device`,
-  `zvector_woodbury_device`.
+The 109 modules no hold above had reached, and the cut and failed cases
+still in the tree, run once each on 2026-12-31 at `281f7f22d` on the same
+**GH200** (CUDA, driver 580.126.20), under the card's lock; HIP was not
+run. The test binary was built first (`cargo test --locked -p fb-mrpt
+--test device --no-run`) and copied, and each module ran as a process of
+its own from `mrpt/gpu`, limited to 600 s:
+
+```bash
+RUSTC_BOOTSTRAP=1 OMP_NUM_THREADS=10 <the copy> --include-ignored \
+  --test-threads=1 --nocapture -Z unstable-options --report-time \
+  --exact <the module's cases>
+```
+
+with `FREE_BREAKFAST_FAST_TESTS`, `FREE_BREAKFAST_HEAVY_TESTS` and
+`FB_WRITE_FD_REFERENCES` unset. Four holds; about 27 GB of the card's 480 was in
+use by others as each began. The modules' cases are the binary's own
+`--list`. **All 362 passed, in 475 s.** None of them is a heavy case.
+
+| Family | Modules | Cases | s | SC and PC points, s (prints) |
+|---|---:|---:|---:|---:|
+| the rest of `nevpt2_cubic_*` | 14 | 35 | 65.9 | 20.5 (14) |
+| `nevpt2_device` to `nevpt2_open_shell` | 17 | 50 | 57.8 |  |
+| `nevpt2_pc_*` | 21 | 60 | 70.7 |  |
+| `nevpt2_qd_a*` to `_hvp_*` | 11 | 67 | 79.0 |  |
+| `nevpt2_qd_l*` to `_uniform_*` | 20 | 78 | 111.5 |  |
+| `nevpt2_point_*`, `_r*` to `_z*`, two more | 26 | 72 | 90.2 |  |
+| **All** | 109 | 362 | 475.1 | 20.5 (14) |
+
+The cases of the first table that were cut or failed:
+
+| Module, less `nevpt2_cubic_qd_` | Case | s |
+|---|---|---|
+| `unequal_lx_device` | `the_qd_lagrangian_gradient_is_the_difference_term_by_term` | 13.9, passed (#7737) |
+| `unequal_invariant_n_device` | `the_n_side_meets_the_harnesss_e_corr_and_phi_sc_and_pc` | over 600, cut at its limit |
+| `unequal_invariant_device` | `the_qd_body_meets_the_energies_at_unequal_weights_sc_and_pc` | over 600, cut at its limit |
+| `unequal_invariant_n_device` | `writes_the_difference_references` | 0.0, run with no card |
+
+Listed cases that are no longer in the binary, so have no later time:
+
+- `nevpt2_cubic_qd_{equal,unequal,dynamic,doublet}_b_device`'s slow case
+  each: folded into its `_b_shares_device` (#7739).
+- `nevpt2_cubic_qd_equal_multiplier_term_device`'s slow case: folded into
+  `nevpt2_cubic_qd_body_casscf_device` (#7742).
+- `nevpt2_cubic_qd_unequal_invariant_device`'s case by group: folded into
+  `nevpt2_cubic_qd_body_casscf_parts_device` (#7685).
+- `nevpt2_cubic_qd_response_device`'s unequal SC and PC cases: removed
+  (#7741). Its equal PC case is heavy, so it was not run again; the first
+  table's 1,600.2 s is its time.
+- `nevpt2_nac_antisymmetry_device`'s
+  `sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_pc`:
+  removed as a duplicate (#7672), of the 358 cases the 109 modules had.
+
+The first table's other rows were not run again. #7738, #7739 and #7740
+changed the work behind some of them, so their seconds are `e7d876f8d`'s.
+
+The cases of a second or more:
+
+| Module | Case | s |
+|---|---|---:|
+| `nevpt2_qd_uniform_gradient_device` | `psb3_at_its_intersection_is_the_reference` | 19.9 |
+| `nevpt2_pc_couplings_second_device` | `a_kets_second_tangent_with_its_bras_matches_the_difference_of_its_first` | 14.1 |
+| `root_path_three_roots_device` | `each_of_three_roots_path_hessian_is_the_scalars_second_difference` | 12.9 |
+| `nevpt2_line_step_device` | `the_pair_walks_products_are_the_same_at_a_shorter_step` | 11.5 |
+| `nevpt2_streamed_device` | `every_walk_over_streamed_cv_and_vc_is_the_resident_walk` | 9.6 |
+| `nevpt2_pc_second_span_device` | `the_kept_spans_rotation_at_second_order_matches_the_difference` | 9.2 |
+| `nevpt2_cubic_straight_device` | `straight_thirds_are_the_difference_of_the_hessian_product` | 9.1 |
+| `nevpt2_nac_antisymmetry_device` | `sa3_water_s_coupling_pieces_are_antisymmetric_through_the_pass_sc_and_pc` | 8.5 |
+| `nevpt2_cubic_solve_device` | `the_solve_is_the_harnesss_dense_solve_sc_and_pc` | 8.1 |
+| `nevpt2_line_step_device` | `each_sc_class_products_are_the_same_at_half_the_step` | 7.7 |
+| `nevpt2_sc_empty_nh3_device` | `the_a2_coordinates_populate_the_goldens_empty_perturbers` | 7.4 |
+| `nevpt2_cubic_source_device` | `source_is_the_harnesss_b_sc_and_pc` | 6.9 |
+| `nevpt2_qd_second_device` | `the_second_tangent_matches_the_differences` | 6.7 |
+| `nevpt2_cubic_zc_response_device` | `zc_response_is_the_harnesss_zcx_sc_and_pc` | 6.3 |
+| `nevpt2_pc_qd_degenerate_weight_slot_device` | `the_degenerate_pairs_weight_slot_is_the_products_other_way_round` | 6.1 |
+| `nevpt2_sc_second_device` | `each_classs_second_tangent_matches_the_differences` | 5.9 |
+| `nevpt2_cubic_responses_device` | `the_operator_is_the_hessian_and_the_solve_holds` | 5.7 |
+| `nevpt2_qd_hessian_product_device` | `the_qd_pc_product_is_symmetric_follows_the_root_signs_and_one_root_is_pcs` | 5.3 |
+| `nevpt2_qd_pc_uniform_hessian_product_device` | `the_uniform_qd_product_is_symmetric_and_the_difference_of_its_gradient` | 5.2 |
+| `nevpt2_qd_pc_cubic_product_device` | `the_qd_pc_whole_lines_second_tangent_matches_the_differences` | 5.1 |
+| `nevpt2_qd_lagrangian_device` | `a_start_takes_no_product_from_its_own_lambda_and_fewer_moved_sc_and_pc` | 5.0 |
+| `nevpt2_qd_adjoint_tangent_device` | `the_qd_adjoint_tangent_is_linear_in_w_and_one_root_is_the_single_states` | 4.9 |
+| `nevpt2_qd_uniform_tangent_device` | `the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint` | 4.8 |
+| `nevpt2_qd_lagrangian_device` | `a_start_takes_no_product_from_its_own_lambda_and_fewer_moved_pc` | 4.8 |
+| `nevpt2_uniform_hvp_device` | `the_kept_spans_rotation_is_symmetric_and_the_second_difference_at_a_raised_floor` | 4.3 |
+| `nevpt2_nac_device` | `sa3_water_s_d_cas_and_d_pt2_solve_under_the_root_gaps_tolerance_pc` | 4.2 |
+| `nevpt2_nac_device` | `sa3_water_s_d_cas_and_d_pt2_solve_under_the_root_gaps_tolerance_sc_and_pc` | 4.1 |
+| `nevpt2_qd_coupling_hessian_product_fd_device` | `at_a_couplings_w_the_qd_pc_product_is_the_difference_of_the_adjoint` | 4.1 |
+| `nevpt2_sc_hvp_device` | `each_classs_product_matches_the_difference_of_its_bars` | 4.1 |
+| `nevpt2_cubic_skeleton_second_device` | `k2_over_every_coordinate_is_the_single_builds_and_the_rotations_difference` | 4.0 |
+| `nevpt2_uniform_hvp_frame_device` | `at_a_turning_frame_every_classs_uniform_product_is_symmetric_and_the_second_difference` | 3.9 |
+| `nevpt2_qd_device` | `dynamically_weighted_states_at_beta_10_are_the_differences_and_the_control_misses` | 3.9 |
+| `nevpt2_uniform_hvp_device` | `at_the_cation_every_classs_uniform_product_is_symmetric_and_the_second_difference` | 3.8 |
+| `nevpt2_uniform_hvp_device` | `every_classs_uniform_product_is_symmetric_and_the_second_difference` | 3.8 |
+| `nevpt2_qd_hessian_product_device` | `the_qd_product_is_symmetric_and_its_weight_slot_the_difference` | 3.8 |
+| `nevpt2_cubic_total_device` | `the_totals_guard_holds` | 3.7 |
+| `nevpt2_cubic_third_nr_own_device` | `the_own_terms_at_the_points_hold_the_guard` | 3.6 |
+| `nevpt2_cubic_third_nr_device` | `the_nr_terms_at_the_points_hold_the_guard` | 3.6 |
+| `nevpt2_cubic_third_device` | `the_terms_at_the_points_hold_the_guard` | 3.6 |
+| `nevpt2_qd_uniform_lifts_device` | `the_null_block_rises_as_half_t_squared_l` | 3.5 |
+| `nevpt2_qd_coupling_hessian_product_fd_device` | `at_a_couplings_w_the_qd_product_is_the_difference_of_the_adjoint` | 3.4 |
+| `nevpt2_qd_uniform_point_device` | `psb3_at_its_intersection_is_the_reference` | 3.4 |
+| `nevpt2_qd_coupling_device` | `h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_sc_and_pc` | 3.4 |
+| `nevpt2_cubic_z_share_device` | `z_share_is_the_harnesss_b_z_sc_and_pc` | 3.3 |
+| `nevpt2_uniform_hvp_device` | `at_floor_0_the_kept_spans_rotation_is_the_product_without_it` | 3.3 |
+| `nevpt2_qd_uniform_hvp_device` | `the_uniform_product_moving_the_rdms_is_symmetric_and_the_second_difference` | 3.3 |
+| `nevpt2_cubic_skeleton_device` | `the_functionals_at_the_point_hold_the_guard` | 3.2 |
+| `nevpt2_cubic_zc_device` | `the_closed_form_at_the_point_is_the_lagrangians` | 3.1 |
+| `nevpt2_pc_hessian_product_chunks_device` | `every_qd_chunk_reads_one_store` | 3.1 |
+| `nevpt2_qd_sc_cubic_weight_device` | `the_qd_whole_lines_weight_slot_matches_the_differences` | 2.9 |
+| `nevpt2_pc_qd_product_symmetry_device` | `the_qd_pc_product_is_symmetric_at_unequal_weights_and_a_thin_kept` | 2.9 |
+| `nevpt2_qd_uniform_hvp_device` | `at_the_cation_the_uniform_product_is_symmetric_and_the_second_difference` | 2.8 |
+| `nevpt2_qd_uniform_hvp_device` | `the_uniform_product_is_symmetric_and_the_second_difference` | 2.8 |
+| `nevpt2_line_step_device` | `each_pc_class_products_are_the_same_at_half_the_step` | 2.8 |
+| `nevpt2_qd_pc_cubic_weight_device` | `the_qd_pc_whole_lines_weight_slot_matches_the_differences` | 2.7 |
+| `nevpt2_sc_nh3_rows_device` | `nh3_sc_hessians_a1_rows_match_the_golden_and_its_a1_a2_block_is_zero` | 2.7 |
+| `nevpt2_qd_lagrangian_dynamic_device` | `at_beta_to_zero_it_is_the_fixed_weight_lagrangian_pc` | 2.5 |
+| `nevpt2_pc_qd_second_device` | `the_pc_pair_walks_second_tangent_matches_the_difference_of_its_first` | 2.5 |
+| `nevpt2_qd_hvp_empty_device` | `the_pooled_product_is_the_vec_products_to_the_bit` | 2.5 |
+| `nevpt2_streamed_bars_device` | `the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs` | 2.4 |
+| `nevpt2_qd_lagrangian_dynamic_device` | `at_beta_to_zero_it_is_the_fixed_weight_lagrangian_sc_and_pc` | 2.3 |
+| `nevpt2_qd_adjoint_device` | `pc_at_two_seeds_it_is_two_one_seed_calls` | 2.3 |
+| `nevpt2_qd_functional_device` | `at_two_seeds_it_is_two_one_seed_calls` | 2.3 |
+| `nevpt2_pc_second_device` | `each_classs_second_tangent_matches_the_differences` | 2.3 |
+| `nevpt2_pc_hessian_product_device` | `pcs_product_is_the_difference_of_its_adjoint_and_symmetric` | 2.2 |
+| `nevpt2_qd_pc_hessian_product_fd_device` | `the_qd_pc_product_is_the_difference_of_the_adjoint` | 2.2 |
+| `nevpt2_qd_adjoint_device` | `at_two_seeds_it_is_two_one_seed_calls` | 2.2 |
+| `nevpt2_qd_partner_weight_device` | `at_the_symmetric_point_the_weight_slot_is_the_difference_with_partners_in_play` | 2.2 |
+| `nevpt2_qd_coupling_device` | `h_pq_s_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc` | 2.1 |
+| `nevpt2_qd_hessian_product_fd_device` | `the_qd_product_is_the_difference_of_the_adjoint` | 2.0 |
+| `nevpt2_pc_couplings_hvp_device` | `a_kets_product_with_its_bra_matches_the_difference_of_its_bars` | 2.0 |
+| `nevpt2_qd_lagrangian_dynamic_stationarity_device` | `the_dynamic_qd_lagrangian_is_stationary_with_the_weights_moving_sc_and_pc` | 1.9 |
+| `nevpt2_qd_device` | `dynamically_weighted_states_at_beta_3_are_the_differences` | 1.9 |
+| `zvector_woodbury_device` | `reaches_the_gap_scaled_bar_past_the_roots_z_vectors` | 1.9 |
+| `nevpt2_pc_hvp_walk_device` | `the_kept_spans_rotation_matches_the_difference_at_a_raised_floor` | 1.9 |
+| `nevpt2_qd_uniform_hvp_device` | `along_one_direction_the_uniform_product_is_the_second_difference` | 1.8 |
+| `nevpt2_qd_hvp_empty_device` | `the_product_is_linear_in_w` | 1.8 |
+| `nevpt2_qd_device` | `every_pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` | 1.8 |
+| `nevpt2_pc_hessian_product_chunks_device` | `every_chunk_reads_one_store` | 1.8 |
+| `nevpt2_qd_device` | `skew_formaldehyde_sa3_states_are_the_richardson_values` | 1.8 |
+| `nevpt2_qd_device` | `frozen_core_states_are_the_differences` | 1.7 |
+| `nevpt2_qd_sc_cubic_weight_device` | `the_qd_ci_lines_weight_slot_matches_the_differences` | 1.7 |
+| `nevpt2_qd_sc_cubic_product_device` | `the_qd_ci_lines_second_tangent_matches_the_differences` | 1.7 |
+| `nevpt2_qd_uniform_adjoint_device` | `uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_the_roots` | 1.7 |
+| `nevpt2_qd_uniform_gradient_device` | `h2co_at_beta_3_couples_as_the_reference` | 1.7 |
+| `nevpt2_qd_pc_cubic_product_device` | `the_qd_pc_ci_lines_second_tangent_matches_the_differences` | 1.7 |
+| `nevpt2_qd_lagrangian_stationarity_device` | `the_qd_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_sc_and_pc` | 1.7 |
+| `nevpt2_sc_hvp_empty_device` | `the_qd_walk_at_one_root_scores_its_partners_as_the_one_state_walk` | 1.6 |
+| `nevpt2_qd_pc_cubic_weight_device` | `the_qd_pc_ci_lines_weight_slot_matches_the_differences` | 1.6 |
+| `nevpt2_hessian_product_device` | `the_product_on_the_sphere_is_the_rayleigh_functionals_hessian` | 1.6 |
+| `nevpt2_qd_hvp_device` | `the_products_match_the_difference_of_the_bars_and_are_symmetric` | 1.5 |
+| `nevpt2_sc_hvp_device` | `each_classs_product_is_symmetric` | 1.5 |
+| `nevpt2_qd_sc_cubic_product_device` | `the_qd_whole_lines_second_tangent_matches_the_differences` | 1.5 |
+| `nevpt2_pc_device` | `eight_classes_are_block2s_whole_and_in_batches_of_three` | 1.4 |
+| `nevpt2_qd_adjoint_device` | `pc_couplings_bars_match_the_difference_along_the_shared_fields_and_each_root` | 1.4 |
+| `nevpt2_pc_qd_hvp_device` | `at_one_root_and_unit_weight_it_is_the_class_product` | 1.4 |
+| `nevpt2_qd_hvp_device` | `at_one_root_and_unit_weight_it_is_class_energies_hvp` | 1.4 |
+| `nevpt2_qd_lagrangian_stationarity_device` | `the_qd_lagrangian_is_stationary_along_the_orbitals_the_ci_and_the_root_pairs_pc` | 1.4 |
+| `nevpt2_pc_qd_hvp_device` | `the_products_match_the_difference_of_the_bars_and_are_symmetric` | 1.3 |
+| `nevpt2_uniform_hvp_device` | `at_floor_0_the_kept_spans_rotation_is_the_product_without_it_at_three_classes` | 1.3 |
+| `nevpt2_lambda_host_device` | `lambda_on_the_host_by_row_runs_is_lambda_whole_on_gpu0` | 1.3 |
+| `nevpt2_qd_device` | `every_sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` | 1.3 |
+| `nevpt2_streamed_bars_device` | `the_streamed_bars_are_the_whole_lambda_in_one_slot_and_in_runs_frozen_1` | 1.3 |
+| `nevpt2_pc_adjoint_device` | `each_class_in_batches_of_three_is_itself_whole` | 1.3 |
+| `nevpt2_sc_device` | `eight_classes_are_pyscfs_whole_and_in_batches_of_three` | 1.3 |
+| `nevpt2_pc_uniform_lift_device` | `the_null_block_rises_as_half_t_squared_l` | 1.3 |
+| `nevpt2_sc_adjoint_device` | `each_class_in_batches_of_three_is_itself_whole` | 1.2 |
+| `nevpt2_qd_device` | `the_diagonal_then_each_pair_is_the_whole_call` | 1.2 |
+| `nevpt2_qd_hvp_device` | `with_no_empty_tuple_the_partnered_call_is_the_call` | 1.2 |
+| `nevpt2_qd_uniform_gradient_device` | `h2co_at_beta_3_is_the_reference` | 1.2 |
+| `nevpt2_pc_cubic_product_device` | `the_ci_lines_second_tangent_matches_the_differences` | 1.2 |
+| `nevpt2_qd_hvp_device` | `the_product_is_linear_in_w` | 1.2 |
+| `nevpt2_qd_uniform_gradient_device` | `h2co_at_equal_weights_has_the_references_gradient` | 1.2 |
+| `nevpt2_qd_uniform_gradient_device` | `h2co_at_equal_weights_couples_as_the_reference` | 1.1 |
+| `nevpt2_qd_uniform_gradient_device` | `h2co_with_a_frozen_core_is_the_reference` | 1.1 |
+| `nevpt2_integrals_device` | `h2e_and_every_slab_are_the_goldens_whole_and_in_batches` | 1.1 |
+| `nevpt2_pc_adjoint_device` | `the_fixed_walk_at_its_own_multipliers_is_the_reverse` | 1.1 |
+| `nevpt2_qd_uniform_gradient_device` | `h2co_with_a_frozen_core_couples_as_the_reference` | 1.1 |
+| `nevpt2_hessian_product_device` | `the_adjoints_tangent_is_the_difference_of_the_adjoint` | 1.1 |
+| `nevpt2_sc_hvp_empty_device` | `a_proportional_partner_is_accepted_and_a_generic_one_scored` | 1.1 |
+| `nevpt2_pc_qd_lift_device` | `a_thin_kept_ket_is_refused_naming_its_state` | 1.1 |
+| `nevpt2_uniform_adjoint_device` | `every_classs_uniform_bars_are_the_five_point_difference_of_its_couplings` | 1.1 |
+| `nevpt2_qd_device` | `the_uniform_solves_block_restriction_is_pc_effective_hamiltonian` | 1.1 |
+| `nevpt2_qd_device` | `weighted_formaldehyde_sa2_states_are_the_richardson_values` | 1.1 |
+| `nevpt2_qd_uniform_adjoint_device` | `at_h8_uniform_e_w_bars_are_the_five_point_difference_and_its_eigenvalues_turn_with_the_roots` | 1.0 |
+| `nevpt2_gradient_device` | `formaldehyde_sc_and_pc_gradients_are_the_richardson_values` | 1.0 |
+| `nevpt2_qd_adjoint_device` | `the_streamed_qd_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits` | 1.0 |
+| `nevpt2_pc_qd_hvp_device` | `the_product_is_linear_in_w` | 1.0 |
+| `nevpt2_qd_hessian_product_device` | `along_w_alone_the_qd_product_is_the_difference` | 1.0 |
+
+The rest:
+
+| Module | Case | s |
+|---|---|---:|
+| `nevpt2_cubic_responses_device` | `the_committed_responses_hold_and_the_guard_fails_on_a_changed_input` | 0.012 |
+| `nevpt2_cubic_rotation_device` | `the_rotation_terms_at_one_root_are_the_pairings_third_derivative` | 0.271 |
+| `nevpt2_cubic_rotation_device` | `the_rotation_terms_over_two_roots_are_the_pairings_third_derivative` | 0.019 |
+| `nevpt2_cubic_skeleton_device` | `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.008 |
+| `nevpt2_cubic_skeleton_second_device` | `k2_over_two_coordinates_is_the_single_builds_and_the_rotations_difference` | 0.817 |
+| `nevpt2_cubic_straight_device` | `the_guard_fails_on_a_changed_point` | 0.000 |
+| `nevpt2_cubic_third_device` | `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.001 |
+| `nevpt2_cubic_third_nr_device` | `the_nr_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.001 |
+| `nevpt2_cubic_third_nr_own_device` | `the_own_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.001 |
+| `nevpt2_cubic_total_device` | `every_sets_arrays_are_visible_and_named_and_guarded` | 0.505 |
+| `nevpt2_cubic_total_device` | `the_committed_totals_meet_the_reference_and_the_guard_fails_on_a_changed_input` | 0.013 |
+| `nevpt2_cubic_zc_device` | `the_committed_ladders_hold_and_the_guard_fails_on_a_changed_point` | 0.008 |
+| `nevpt2_cubic_zc_response_device` | `a_planted_degenerate_pair_is_refused_under_each_contraction` | 0.000 |
+| `nevpt2_device` | `formaldehyde_frozen_core_is_pyscfs_and_block2s` | 0.702 |
+| `nevpt2_device` | `over_the_casci_sc_is_pyscfs_and_pc_block2s` | 0.107 |
+| `nevpt2_device` | `pc_over_the_casscf_is_block2s` | 0.098 |
+| `nevpt2_device` | `sc_over_the_casscf_is_pyscfs` | 0.098 |
+| `nevpt2_device` | `water_frozen_core_is_pyscfs_and_block2s` | 0.247 |
+| `nevpt2_device` | `water_sc_and_pc_are_pyscfs_and_block2s` | 0.248 |
+| `nevpt2_dyall_offroot_derivatives_device` | `every_class_tangent_is_the_difference_and_its_adjoint_the_transpose` | 0.318 |
+| `nevpt2_dyall_offroot_device` | `a25_has_no_transition_form` | 0.243 |
+| `nevpt2_dyall_offroot_device` | `every_class_is_the_inner_products_over_every_ordered_pair` | 0.261 |
+| `nevpt2_gradient_device` | `formaldehyde_s_casscf_reaches_its_committed_point` | 0.809 |
+| `nevpt2_gradient_device` | `water_sc_and_pc_gradients_are_the_richardson_values` | 0.467 |
+| `nevpt2_gradient_device` | `water_sc_and_pc_gradients_with_a_frozen_core_are_the_richardson_values` | 0.460 |
+| `nevpt2_hessian_product_device` | `the_assembly_is_symmetric_and_its_rotation_terms_are_the_hosts` | 0.743 |
+| `nevpt2_hessian_tangents_device` | `fs_off_diagonal_blocks_are_stationary_along_the_tangent` | 0.484 |
+| `nevpt2_integrals_adjoint_device` | `each_adjoint_is_its_forwards_dual` | 0.358 |
+| `nevpt2_integrals_adjoint_device` | `every_adjoint_onto_one_lambda_is_the_sum_of_each_alone` | 0.049 |
+| `nevpt2_integrals_adjoint_device` | `every_slab_adjoint_in_batches_of_three_is_the_slab_whole` | 0.055 |
+| `nevpt2_integrals_mo_blocks_device` | `the_blocks_are_b_carried_to_the_orbitals_with_and_without_a_frozen_core` | 0.392 |
+| `nevpt2_lagrangian_device` | `the_gates_six_blocks_are_under_1e_8_sc_and_pc` | 0.646 |
+| `nevpt2_lagrangian_device` | `the_summed_fields_are_e_corrs_and_phis_sc_and_pc` | 0.317 |
+| `nevpt2_lagrangian_device` | `the_zvectors_residual_is_under_the_response_tolerance_sc_and_pc` | 0.316 |
+| `nevpt2_lagrangian_device` | `with_the_gate_off_z_c_halved_is_not_refused_and_the_log_says_so_sc_and_pc` | 0.318 |
+| `nevpt2_lagrangian_device` | `z_c_halved_is_refused_naming_the_core_core_block_sc_and_pc` | 0.318 |
+| `nevpt2_lagrangian_stationarity_device` | `the_lagrangian_is_stationary_along_the_orbitals_and_the_ci_sc_and_pc` | 0.683 |
+| `nevpt2_lambda_target_device` | `each_adjoint_onto_the_block_bars_is_onto_the_whole_lambda_and_its_forwards_dual` | 0.499 |
+| `nevpt2_lambda_target_device` | `every_walk_onto_the_block_bars_by_rows_is_onto_the_whole_lambda` | 0.733 |
+| `nevpt2_line_step_device` | `a_one_function_class_keeps_its_form_where_the_rungs_move_its_count` | 0.458 |
+| `nevpt2_nac_device` | `a_malformed_t_or_ket_set_is_an_invalid_config_error` | 0.303 |
+| `nevpt2_nac_device` | `an_antisymmetric_t_is_the_brute_forces_sum_and_a_batch_is_the_whole_walk` | 0.307 |
+| `nevpt2_nac_device` | `each_ordered_pair_is_the_brute_force_and_zero_off_its_blocks_sc_and_pc` | 0.358 |
+| `nevpt2_nac_device` | `uniform_a_malformed_t_h_or_pair_set_is_an_invalid_config_error` | 0.035 |
+| `nevpt2_nac_device` | `uniform_each_pair_and_an_antisymmetric_t_are_the_union_brute_force` | 0.513 |
+| `nevpt2_open_shell_device` | `the_doublets_qd_energies_and_states_are_the_goldens` | 0.423 |
+| `nevpt2_open_shell_device` | `the_doublets_sc_and_pc_are_pyscfs_and_block2s` | 0.176 |
+| `nevpt2_open_shell_device` | `the_triplets_qd_energies_and_states_are_the_goldens` | 0.174 |
+| `nevpt2_open_shell_device` | `the_triplets_sc_and_pc_are_pyscfs_and_block2s` | 0.122 |
+| `nevpt2_pc_adjoint_device` | `an_inactive_pair_at_equal_orbital_energies_takes_no_rotation` | 0.541 |
+| `nevpt2_pc_adjoint_device` | `each_classs_bars_match_the_difference_of_its_energy` | 0.164 |
+| `nevpt2_pc_adjoint_device` | `the_energys_refusals_come_back_unchanged` | 0.097 |
+| `nevpt2_pc_adjoint_device` | `the_whole_calls_bars_match_the_difference_of_the_energy` | 0.650 |
+| `nevpt2_pc_couplings_walk_device` | `at_the_own_walks_multipliers_it_is_the_couplings_adjoint` | 0.495 |
+| `nevpt2_pc_cubic_product_device` | `the_whole_lines_second_tangent_matches_the_differences` | 0.935 |
+| `nevpt2_pc_device` | `a_zeroed_states_rdms_are_refused_naming_sr` | 0.297 |
+| `nevpt2_pc_device` | `an_active_rotation_gives_every_class_back` | 0.748 |
+| `nevpt2_pc_device` | `eight_classes_cut_the_qd_goldens_dropped_counts` | 0.695 |
+| `nevpt2_pc_device` | `poles_are_refused_and_signs_are_not` | 0.048 |
+| `nevpt2_pc_held_pool_device` | `the_pooled_report_is_the_vec_report_to_the_bit` | 0.398 |
+| `nevpt2_pc_hvp_device` | `each_classs_product_is_symmetric` | 0.696 |
+| `nevpt2_pc_hvp_device` | `each_classs_product_matches_the_difference_of_its_bars` | 0.667 |
+| `nevpt2_pc_hvp_turning_device` | `the_kept_spans_rotation_is_symmetric_and_the_second_difference_along_turning_lines` | 0.654 |
+| `nevpt2_pc_hvp_walk_device` | `sir_sr_and_si_match_the_difference_of_their_bars` | 0.917 |
+| `nevpt2_pc_hvp_walk_device` | `the_whole_walk_is_symmetric` | 0.735 |
+| `nevpt2_pc_hvp_walk_device` | `the_whole_walks_curvature_matches_the_second_difference` | 0.788 |
+| `nevpt2_pc_lift_device` | `a_breaking_direction_lifts_sirs_null_modes` | 0.417 |
+| `nevpt2_pc_lift_device` | `the_symmetric_direction_lifts_nothing` | 0.140 |
+| `nevpt2_pc_qd_hvp_device` | `at_root_0_and_unit_weight_it_is_the_class_product` | 0.589 |
+| `nevpt2_pc_qd_lift_device` | `a_block_is_refused_exactly_when_both_directions_pass` | 0.000 |
+| `nevpt2_pc_qd_lift_device` | `a_block_past_the_bar_in_several_classes_names_the_first` | 0.000 |
+| `nevpt2_pc_qd_lift_device` | `at_one_root_it_is_the_one_state_lift` | 0.000 |
+| `nevpt2_pc_qd_lift_device` | `on_ket_zero_alone_it_is_the_one_state_lift` | 0.000 |
+| `nevpt2_pc_qd_lift_device` | `the_overlap_matches_its_closed_form` | 0.000 |
+| `nevpt2_pc_qd_lift_device` | `the_symmetric_direction_lifts_nothing_on_any_ket` | 0.000 |
+| `nevpt2_pc_uniform_lift_device` | `at_one_root_it_is_class_lift` | 0.483 |
+| `nevpt2_pc_uniform_lift_device` | `the_doublets_spin_null_modes_do_not_lift` | 0.217 |
+| `nevpt2_qd_adjoint_device` | `at_one_root_and_unit_weight_it_is_class_energies_adjoint` | 0.389 |
+| `nevpt2_qd_adjoint_device` | `pc_at_one_root_and_unit_weight_it_is_class_energies_adjoint` | 0.331 |
+| `nevpt2_qd_adjoint_device` | `the_couplings_bars_match_the_difference_of_the_functional` | 0.342 |
+| `nevpt2_qd_device` | `a_frozen_core_leaves_the_diagonals_sr_and_srs` | 0.609 |
+| `nevpt2_qd_device` | `a_malformed_pair_set_is_an_invalid_config_error` | 0.050 |
+| `nevpt2_qd_device` | `a_pc_state_with_zeroed_rdms_is_refused_naming_sr_and_the_state` | 0.088 |
+| `nevpt2_qd_device` | `doublet_one_root_sc_and_pc_are_the_differences` | 0.487 |
+| `nevpt2_qd_device` | `doublet_sa3_states_are_the_differences` | 0.950 |
+| `nevpt2_qd_device` | `doublet_sa3_states_are_the_differences_pc` | 0.442 |
+| `nevpt2_qd_device` | `frozen_core_states_are_the_differences_pc` | 0.806 |
+| `nevpt2_qd_device` | `h6_sa2_states_are_the_richardson_values` | 0.541 |
+| `nevpt2_qd_device` | `h8_ring_sa3_states_are_the_richardson_values` | 0.942 |
+| `nevpt2_qd_device` | `pc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` | 0.863 |
+| `nevpt2_qd_device` | `sc_qd_couplings_are_the_goldens_and_the_diagonal_is_class_energies` | 0.624 |
+| `nevpt2_qd_device` | `the_dynamically_weighted_qd_energies_and_states_are_the_goldens` | 0.196 |
+| `nevpt2_qd_device` | `the_h8_rings_qd_energies_and_states_are_the_goldens` | 0.139 |
+| `nevpt2_qd_device` | `the_skew_formaldehydes_qd_energies_and_states_are_the_goldens` | 0.197 |
+| `nevpt2_qd_device` | `the_uniform_eigenvalues_hold_under_a_rotation_of_two_roots` | 0.252 |
+| `nevpt2_qd_device` | `the_uniform_heff_is_the_generators` | 0.819 |
+| `nevpt2_qd_device` | `the_uniform_steps_trace_holds_under_a_turn_of_two_roots` | 0.150 |
+| `nevpt2_qd_functional_device` | `at_one_root_of_weight_one_it_is_sc_adjoint_over_either_walk` | 0.894 |
+| `nevpt2_qd_functional_device` | `each_weight_bar_is_the_difference_of_e_w_in_that_weight` | 0.549 |
+| `nevpt2_qd_functional_device` | `pc_bars_match_the_difference_of_e_w_along_the_integrals_and_each_root` | 0.552 |
+| `nevpt2_qd_functional_device` | `sc_bars_match_the_difference_of_e_w_with_and_without_a_frozen_core` | 0.557 |
+| `nevpt2_qd_hessian_tangents_device` | `at_one_root_the_qd_tangent_is_the_single_state_one` | 0.447 |
+| `nevpt2_qd_hessian_tangents_device` | `defining_conditions_at_equal_weights` | 0.190 |
+| `nevpt2_qd_hessian_tangents_device` | `defining_conditions_at_unequal_weights` | 0.667 |
+| `nevpt2_qd_hessian_tangents_device` | `kappa_oo_takes_the_weight_slot` | 0.684 |
+| `nevpt2_qd_hessian_tangents_device` | `refusals` | 0.000 |
+| `nevpt2_qd_hvp_empty_device` | `the_rays_limit_through_the_couplings_matches_the_second_difference` | 0.651 |
+| `nevpt2_qd_lagrangian_device` | `a_zero_extra_is_no_extra_but_the_gate_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_device` | `at_one_root_it_is_the_single_state_lagrangian_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_device` | `at_one_root_it_is_the_single_state_lagrangian_sc_and_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_device` | `at_one_root_the_gate_is_the_single_states` | 0.000 |
+| `nevpt2_qd_lagrangian_device` | `at_sa2_and_one_root_the_qd_lagrangian_is_solved_linear_and_the_single_states_pc` | 0.968 |
+| `nevpt2_qd_lagrangian_device` | `the_coupled_solve_is_the_block_solves_pc` | 0.001 |
+| `nevpt2_qd_lagrangian_device` | `the_coupled_solve_is_the_block_solves_sc_and_pc` | 0.001 |
+| `nevpt2_qd_lagrangian_device` | `the_coupled_solve_refuses_a_start_dynamic_weights_and_rotations_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_device` | `the_folded_solve_is_the_sum_of_its_two_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_device` | `the_folded_solve_is_the_sum_of_its_two_sc_and_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_device` | `the_gate_holds_at_every_qd_state_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_device` | `the_gate_holds_at_every_qd_state_sc_and_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_device` | `the_outputs_are_linear_in_w_pc` | 0.001 |
+| `nevpt2_qd_lagrangian_device` | `the_outputs_are_linear_in_w_sc_and_pc` | 0.002 |
+| `nevpt2_qd_lagrangian_device` | `the_qd_zvectors_residual_is_under_the_tolerance_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_device` | `the_qd_zvectors_residual_is_under_the_tolerance_sc_and_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_dynamic_device` | `from_its_own_lambda_the_dynamic_call_takes_no_product_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_dynamic_device` | `from_its_own_lambda_the_dynamic_call_takes_no_product_sc_and_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_dynamic_device` | `q_and_u_each_sum_to_zero_at_beta_3_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_dynamic_device` | `q_and_u_each_sum_to_zero_at_beta_3_sc_and_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_dynamic_device` | `the_folded_solve_is_the_sum_of_its_two_at_beta_3_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_dynamic_device` | `the_folded_solve_is_the_sum_of_its_two_at_beta_3_sc_and_pc` | 0.000 |
+| `nevpt2_qd_lagrangian_dynamic_device` | `the_transposed_solves_u_is_the_casscf_gradients` | 0.000 |
+| `nevpt2_qd_pairs_device` | `each_reversed_pair_is_the_directly_built_one` | 0.290 |
+| `nevpt2_qd_tangent_uniform_device` | `the_uniform_tangent_is_the_central_difference` | 0.323 |
+| `nevpt2_qd_uniform_gradient_device` | `the_water_cation_couples_as_the_reference` | 0.630 |
+| `nevpt2_qd_uniform_gradient_device` | `the_water_cation_is_the_reference` | 0.682 |
+| `nevpt2_qd_uniform_lifts_device` | `the_cations_quintet_modes_do_not_lift_along_its_spin` | 0.415 |
+| `nevpt2_qd_uniform_point_device` | `h2co_at_beta_3_is_the_reference` | 0.519 |
+| `nevpt2_qd_uniform_point_device` | `h2co_at_equal_weights_is_the_reference` | 0.176 |
+| `nevpt2_qd_uniform_point_device` | `h2co_with_a_frozen_core_is_the_reference` | 0.174 |
+| `nevpt2_qd_uniform_point_device` | `the_water_cation_is_the_reference` | 0.113 |
+| `nevpt2_point_casscf_hessian_device` | `the_points_casscf_hessian_is_the_goldens` | 0.850 |
+| `nevpt2_point_lagrangian_device` | `nh3_sc_gradient_at_the_point_matches_the_golden` | 0.562 |
+| `nevpt2_reference_point_device` | `the_reference_points_tangents_hold` | 0.700 |
+| `nevpt2_reference_point_hcn_device` | `hcn_sto3gs_point_is_canonical_and_takes_its_tangents` | 0.765 |
+| `nevpt2_reversed_f3_device` | `the_tangent_is_the_central_difference_and_the_adjoint_its_transpose` | 0.272 |
+| `nevpt2_sc_adjoint_device` | `each_classs_bars_match_the_difference_of_its_energy` | 0.611 |
+| `nevpt2_sc_adjoint_device` | `the_whole_calls_bars_match_the_difference_of_the_energy` | 0.469 |
+| `nevpt2_sc_cubic_product_device` | `the_ci_lines_second_tangent_matches_the_differences` | 0.996 |
+| `nevpt2_sc_cubic_product_device` | `the_whole_lines_second_tangent_matches_the_differences` | 0.645 |
+| `nevpt2_sc_device` | `the_footprint_bounds_the_peak_and_the_budget_gives_the_whole_runs_energies` | 0.167 |
+| `nevpt2_sc_hvp_device` | `the_whole_walk_is_symmetric_and_matches_the_second_difference` | 0.647 |
+| `nevpt2_sc_hvp_empty_device` | `the_qd_walk_at_one_root_takes_the_rays_limit_as_the_one_state_walk` | 0.434 |
+| `nevpt2_sc_hvp_empty_device` | `the_rays_limit_matches_the_second_difference` | 0.355 |
+| `nevpt2_sc_hvp_empty_device` | `with_no_empty_perturber_a_partner_changes_nothing` | 0.611 |
+| `nevpt2_streamed_bars_device` | `a_run_wider_than_its_slot_is_refused_naming_the_cap` | 0.404 |
+| `nevpt2_tangent_device` | `at_one_root_the_state_averages_tangent_is_the_single_states` | 0.479 |
+| `nevpt2_tangent_device` | `each_outputs_tangent_matches_the_difference_of_the_value` | 0.159 |
+| `nevpt2_tangent_device` | `each_state_averages_tangent_matches_the_difference_of_the_value` | 0.160 |
+| `nevpt2_tangent_device` | `the_tangent_is_linear_in_the_direction` | 0.156 |
+| `nevpt2_tangent_device` | `the_value_is_the_builders_and_its_f_blocks_are_the_hosts` | 0.171 |
+| `nevpt2_tangent_device` | `the_weight_tangent_is_the_difference_in_the_weights` | 0.159 |
+| `nevpt2_uniform_adjoint_device` | `at_one_root_make_and_make_transition_move_alike_along_h` | 0.358 |
+| `nevpt2_uniform_adjoint_device` | `at_one_root_the_uniform_couplings_are_the_conventional_class_energies` | 0.096 |
+| `nevpt2_uniform_adjoint_device` | `at_one_root_the_uniform_reverse_is_the_conventional_one_to_its_metrics_conditioning` | 0.258 |
+| `nevpt2_uniform_hvp_device` | `at_one_root_the_uniform_walk_is_the_class_energy` | 0.826 |
+| `nevpt2_uniform_hvp_device` | `the_uniform_product_refuses_what_it_does_not_take` | 0.180 |
+| `nevpt2_uniform_hvp_frame_device` | `a_degenerate_pair_the_frame_turns_between_is_refused` | 0.401 |
+| `nevpt2_uniform_pair_fold_device` | `the_uniform_pair_folds_tangent_is_the_five_point_stencil` | 0.397 |
+| `nevpt2_uniform_properties_device` | `a_roots_state_specific_energy_is_at_or_above_its_uniform_one` | 0.477 |
+| `nevpt2_uniform_properties_device` | `the_union_metric_keeps_at_least_each_roots_modes` | 0.212 |
+| `nevpt2_uniform_properties_device` | `two_non_interacting_fragments_are_separable` | 0.061 |
+| `nevpt2_weight_tangents_device` | `the_weight_tangent_is_the_difference_of_the_weights` | 0.000 |
+| `nevpt2_zc` | `off_the_floor_each_inactive_pair_is_one_division_and_nothing_else_is_written` | 0.000 |
+| `nevpt2_zc` | `under_the_gap_floor_a_pair_is_refused_zeroed_or_divided_by_its_a` | 0.000 |
+| `nevpt2_zc_device` | `each_inactive_pair_of_phi_cancels_its_a_at_the_canonical_point` | 0.499 |
+| `nevpt2_zc_device` | `phis_adjoint_in_aux_batches_is_the_whole_ones_at_one_and_three_roots` | 0.182 |
+| `nevpt2_zc_device` | `phis_adjoint_matches_the_difference_of_phi_at_one_and_three_roots` | 0.183 |
+| `zvector_woodbury_device` | `the_ceiling_refuses_what_the_refinements_do_not_reduce` | 0.000 |
+| `zvector_woodbury_device` | `the_cp_orientation_reaches_its_bar_past_the_roots_z_vectors` | 0.000 |
+
+A `writes_the_difference_references` returns at once without
+`FB_WRITE_FD_REFERENCES`, 0.0 s, in each of these 55 modules:
+
+`nevpt2_cubic_responses_device`, `nevpt2_cubic_rotation_device`,
+`nevpt2_cubic_skeleton_device`, `nevpt2_cubic_straight_device`,
+`nevpt2_cubic_third_device`, `nevpt2_cubic_third_nr_device`,
+`nevpt2_cubic_third_nr_own_device`, `nevpt2_cubic_total_device`,
+`nevpt2_cubic_zc_device`, `nevpt2_hessian_product_device`,
+`nevpt2_hessian_tangents_device`, `nevpt2_lagrangian_stationarity_device`,
+`nevpt2_pc_adjoint_device`, `nevpt2_pc_couplings_hvp_device`,
+`nevpt2_pc_couplings_second_device`, `nevpt2_pc_cubic_product_device`,
+`nevpt2_pc_hessian_product_device`, `nevpt2_pc_hvp_device`,
+`nevpt2_pc_hvp_turning_device`, `nevpt2_pc_hvp_walk_device`,
+`nevpt2_pc_qd_hvp_device`, `nevpt2_pc_qd_second_device`,
+`nevpt2_pc_second_device`, `nevpt2_pc_second_span_device`,
+`nevpt2_qd_adjoint_device`, `nevpt2_qd_coupling_device`,
+`nevpt2_qd_coupling_hessian_product_fd_device`,
+`nevpt2_qd_functional_device`, `nevpt2_qd_hessian_product_device`,
+`nevpt2_qd_hessian_product_fd_device`, `nevpt2_qd_hvp_device`,
+`nevpt2_qd_hvp_empty_device`,
+`nevpt2_qd_lagrangian_dynamic_stationarity_device`,
+`nevpt2_qd_lagrangian_stationarity_device`,
+`nevpt2_qd_partner_weight_device`, `nevpt2_qd_pc_cubic_product_device`,
+`nevpt2_qd_pc_cubic_weight_device`,
+`nevpt2_qd_pc_hessian_product_fd_device`,
+`nevpt2_qd_pc_uniform_hessian_product_device`,
+`nevpt2_qd_sc_cubic_product_device`, `nevpt2_qd_sc_cubic_weight_device`,
+`nevpt2_qd_second_device`, `nevpt2_qd_uniform_hvp_device`,
+`nevpt2_reference_point_device`, `nevpt2_sc_adjoint_device`,
+`nevpt2_sc_cubic_product_device`, `nevpt2_sc_empty_nh3_device`,
+`nevpt2_sc_hvp_device`, `nevpt2_sc_hvp_empty_device`,
+`nevpt2_sc_second_device`, `nevpt2_tangent_device`,
+`nevpt2_uniform_hvp_frame_device`, `nevpt2_weight_tangents_device`,
+`nevpt2_zc_device`, `root_path_three_roots_device`.
+
+**The tail holds no time worth a change of its own**: its longest case is
+19.9 s, four pass 10 s, and all of it is a third of the longest case of the
+first table. The one-root cubic modules' SC and PC points are 20.5 s of
+their 65.9 s, a larger share than the QD points' 3 %, and still 20.5 s.
+
+What is left over 300 s in the list is the two cut cases and the heavy one.
+From what the two print:
+
+- `unequal_invariant_n_device`: SC done at 371.6 s, 358.5 s of it the
+  library's `functional` call, and PC's the same call again, cut inside it.
+- `unequal_invariant_device`: the CASSCF side 289.5 s, two calls of 143 s,
+  then SC's `functional`, cut inside it, with PC's to come.
