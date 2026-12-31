@@ -30,7 +30,7 @@ use fb_io::sad::builtin_sad_density;
 use fb_stamps::{SadStampLookup, sad_density};
 
 /// The canonical names, as `BasisSet::name` holds them: `kCompiledInSets`.
-const COMPILED_IN_SETS: [&str; 19] = [
+const COMPILED_IN_SETS: [&str; 20] = [
     "STO-3G",
     "6-31G",
     "6-31G*",
@@ -43,6 +43,7 @@ const COMPILED_IN_SETS: [&str; 19] = [
     "def2-SVPD",
     "def2-TZVP",
     "cc-pVDZ",
+    "cc-pVDZ-no-H-p",
     "cc-pVTZ",
     "cc-pCVDZ",
     "cc-pCVTZ",

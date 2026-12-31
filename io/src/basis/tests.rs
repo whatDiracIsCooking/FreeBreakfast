@@ -185,6 +185,7 @@ fn every_compiled_in_set_parses_and_covers_its_elements() {
         ("def2-SVPD", 36),
         ("def2-TZVP", 36),
         ("cc-pVDZ", 35),
+        ("cc-pVDZ-no-H-p", 35),
         ("cc-pVTZ", 35),
         ("cc-pCVDZ", 19),
         ("cc-pCVTZ", 19),
@@ -286,6 +287,22 @@ fn every_compiled_in_set_parses_and_covers_its_elements() {
     for (z, count) in [(1, 1), (6, 5), (20, 10), (26, 15), (36, 18)] {
         assert_eq!(functions(&minao, z), count, "Z={z}");
     }
+}
+
+/// `cc-pVDZ-no-H-p` is cc-pVDZ shell for shell on every element but
+/// hydrogen, and on hydrogen cc-pVDZ's s shells alone.
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "miri: over 60 s interpreted: reads compiled-in basis sets"
+)]
+fn the_set_without_hydrogens_p_is_cc_pvdz_elsewhere() {
+    let mut expected = resolve_basis("cc-pvdz").unwrap().element_shells().clone();
+    let hydrogen = expected.get_mut(&1).unwrap();
+    hydrogen.retain(|shell| shell.angular_momentum() == 0);
+    assert_eq!(hydrogen.len(), 2);
+    let cut = resolve_basis("cc-pvdz-no-h-p").unwrap();
+    assert_eq!(*cut.element_shells(), expected);
 }
 
 /// What the C++ build gets by construction: each name in `table` is its
