@@ -3,8 +3,10 @@
 //! PC, its set `qd_unequal_lx`.
 //!
 //! - **L_x at the point is the Z-vector's residual**: at R₀, every
-//!   block's norm (κ_nr, the roots, Θ, κ_oo) at or under the recorded
-//!   unreduced residual plus [`AT_POINT`].
+//!   block's norm (κ_nr, the roots, Θ, κ_oo) at or under this solve's
+//!   unreduced residual plus the evaluation's own rounding
+//!   ([`rounding`]), under PC E_corr's adjoint through the class metrics'
+//!   inverses among it.
 //! - **L_x at a moved point is the difference** (check (a)), term by
 //!   term: at R = 2⁻¹² d (d the seeded coordinate [`COORDINATE`]'s unit
 //!   direction, the inputs moved along (d, x^d)), along two seeded unit
@@ -39,6 +41,7 @@ use std::collections::BTreeMap;
 use common::fd;
 use common::nevpt2_cubic::qd::lx;
 use common::nevpt2_cubic::qd::point::{CONTRACTIONS, Point, Qd};
+use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_cubic::{self, Manifest};
 use common::nevpt2_water::Contraction;
 use fb_ci::strings::StringSet;
@@ -72,9 +75,8 @@ const BAR: f64 = 1e-7;
 /// The shares' sum against L_x, of the shares' largest row: the same
 /// terms added otherwise.
 const SUM: f64 = 1e-12;
-/// L_x at the point past the residual: the rows' rounding, ε over the
-/// Fock builds' sums of about n_mo² terms of order the core's 20 Eh.
-pub(crate) const AT_POINT: f64 = 1e-11;
+/// `lx`'s stencil's reach, max |s K(Z)|.
+const REACH: f64 = 0.1;
 /// The guard's bars: L's terms at R, Eh.
 const GUARD: f64 = 1e-9;
 /// SC's near-null feature at the point along 56074
@@ -160,6 +162,64 @@ fn at_r(p: &Point, qd: &Qd) -> (lx::Evaluated, [f64; 7]) {
     (e, terms)
 }
 
+/// The rounding of one evaluation of L_x's block at the point, a bound on
+/// its norm, `corr` the block of E_corr's share:
+///
+/// - The Fock builds', ε |F| a row for every √(terms summed) and for the
+///   stencil's amplification, over the block's √rows independent rows:
+///   |F| = 2 max |f^SA|, the generalized Fock's core columns; √(n_mo²)
+///   the atomic sums' (`docs/testing.md`, "Acceptance criteria"); and
+///   Σ|w_k| / (12 s) = 1.5 max |Z| / [`REACH`], G′_Z's and H′_Z's
+///   five points at step s.
+/// - Under PC ε / kept of ‖`corr`‖, `kept` the least kept metric
+///   eigenvalue over its largest: a rounding of ε in a class metric moves
+///   the amplitudes of a mode kept at σ by ε / σ, in the evaluation apart
+///   from the solve's right-hand side. SC inverts no metric.
+fn rounding(p: &Point, qd: &Qd, corr: &[f64], kept: Option<f64>) -> f64 {
+    let fock = 2.0 * max_abs(&p.f_sa);
+    let sums = p.water.n_mo as f64;
+    let stencil = 1.5 * max_abs(&qd.z_o) / REACH;
+    let builds = f64::EPSILON * fock * (sums + stencil) * (corr.len() as f64).sqrt();
+    builds + kept.map_or(0.0, |kept| f64::EPSILON / kept * dot(corr, corr).sqrt())
+}
+
+/// Holds every block of L_x in `e`, evaluated at the point, to `qd`'s
+/// unreduced residual plus [`rounding`], PC's kept eigenvalue the
+/// directional reference `prefix`'s.
+///
+/// # Panics
+/// If a block's norm is past it.
+pub(crate) fn vanishes_at_the_point(p: &Point, qd: &Qd, e: &lx::Evaluated, prefix: &str) {
+    let at = key(qd.contraction);
+    let kept = match qd.contraction {
+        Contraction::Sc => None,
+        Contraction::Pc => {
+            Some((Reference::read_case(prefix, qd.contraction).least_kept).expect("PC's kept span"))
+        }
+    };
+    let mut from = 0;
+    for (k, len) in lx::blocks(p).into_iter().enumerate() {
+        let rows = from..from + len;
+        from += len;
+        let b = &e.gradient[rows.clone()];
+        let norm = dot(b, b).sqrt();
+        // The shares' order is `TERMS`' less L: E_corr's is the second.
+        let rounding = rounding(p, qd, &e.shares[1][rows], kept);
+        let limit = qd.residual + rounding;
+        println!(
+            "{at}: L_x at the point, block {k}: ‖‖ {norm:.3e}, against {limit:.3e} (the \
+             residual {:.3e}, the rounding {rounding:.3e})",
+            qd.residual
+        );
+        assert!(
+            norm <= limit,
+            "{at}: L_x's block {k} at the point is {norm:e}, past the residual {:e} and the \
+             rounding {rounding:e}",
+            qd.residual
+        );
+    }
+}
+
 /// Every check over L_x (the module's doc).
 #[test]
 #[ignore = "tier 4: needs a GPU"]
@@ -171,7 +231,6 @@ fn the_qd_lagrangian_gradient_is_the_difference_term_by_term() {
     let p = point();
     let manifest = Manifest::read(SET);
     let vs = directions(&p);
-    let blocks = lx::blocks(&p);
     let mut terms = Vec::new();
     for qd in &p.qd {
         let at = key(qd.contraction);
@@ -184,21 +243,7 @@ fn the_qd_lagrangian_gradient_is_the_difference_term_by_term() {
             (&p.water.c, &p.roots),
             &[],
         );
-        let mut from = 0;
-        for (k, len) in blocks.iter().enumerate() {
-            let b = &e.gradient[from..from + len];
-            from += len;
-            let norm = dot(b, b).sqrt();
-            println!(
-                "{at}: L_x at the point, block {k}: ‖‖ {norm:.3e}, against the residual {:.3e}",
-                qd.residual
-            );
-            assert!(
-                norm <= qd.residual + AT_POINT,
-                "{at}: L_x's block {k} at the point is {norm:e}, past the residual {:e}",
-                qd.residual
-            );
-        }
+        vanishes_at_the_point(&p, qd, &e, "qd_unequal_");
 
         // At R: each term's share against its difference.
         let (e, t) = at_r(&p, qd);

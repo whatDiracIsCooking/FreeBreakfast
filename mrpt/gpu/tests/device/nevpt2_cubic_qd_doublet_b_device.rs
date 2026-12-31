@@ -22,7 +22,7 @@
 //!   (`steps_v`), E_corr's 2t under the least w along each v at every ±k
 //!   geometry, which the generator holds.
 //! - **L_x at the point is the Lagrangian's residual**: every block's norm
-//!   at or under the recorded Z-vector residual plus `qd_unequal_lx`'s
+//!   at or under this solve's Z-vector residual plus `qd_unequal_lx`'s
 //!   rounding; the Z-vector residual at or under `water::TOLERANCE`.
 //! - **Check (a)**: L_x·v at each check coordinate's ±h against the
 //!   committed sum of L's terms' five-point differences along v there,
@@ -60,7 +60,7 @@ use crate::nevpt2_cubic_qd_unequal_b_device::{
     BAR, CHECK, DELTA, KS, Ladder, RATIO_WINDOW, check_a, check_coordinates, check_moves,
     direction_widths, dot, epsilon, numbers, unit,
 };
-use crate::nevpt2_cubic_qd_unequal_lx_device::{AT_POINT, DIRECTIONS, directions};
+use crate::nevpt2_cubic_qd_unequal_lx_device::{DIRECTIONS, directions, vanishes_at_the_point};
 
 /// The set.
 const SET: &str = "qd_doublet_b";
@@ -164,21 +164,7 @@ fn the_qd_doublet_lagrangian_gradient_is_the_difference_at_the_check_geometries(
         qd.residual
     );
     let e = qd_b::evaluate(&p, qd, (0.0, &line(&p, 0)), &[]);
-    let mut from = 0;
-    for (k, len) in lx::blocks(&p).iter().enumerate() {
-        let b = &e.gradient[from..from + len];
-        from += len;
-        let norm = dot(b, b).sqrt();
-        println!(
-            "sc: L_x at the point, block {k}: ‖‖ {norm:.3e}, against the residual {:.3e}",
-            qd.residual
-        );
-        assert!(
-            norm <= qd.residual + AT_POINT,
-            "sc: L_x's block {k} at the point is {norm:e}, past the residual {:e}",
-            qd.residual
-        );
-    }
+    vanishes_at_the_point(&p, qd, &e, "qd_doublet_");
     let hs = numbers(&record["h"]["sc"]);
     let mut held = Vec::new();
     for (c, &x) in checks.iter().enumerate() {
