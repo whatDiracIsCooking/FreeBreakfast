@@ -39,9 +39,9 @@
 //!    `P (H₀ − E_r) P`, `P = 1 − Σ_s c_s c_sᵀ`, the
 //!    roots taken as exact (their residuals off them, `P H₀ c_s`, one
 //!    sigma at [`RelaxedHessian::new`], subtracted along the input's part
-//!    on them), preconditioned by `1 / max(|diag(H₀)_i − E_r|, 1e-3)`
-//!    (the C++ tree's loops were unpreconditioned and took ~95
-//!    sweeps a solve at CAS(12,12)), x projected off the roots after,
+//!    on them), preconditioned by `1 / max(|diag(H₀)_i − E_r|, 1e-3)`,
+//!    a singlet's diag(H₀) its mean over each spatial configuration
+//!    ([`fb_ci::singlets`]), x projected off the roots after,
 //!    where the preconditioner moves it and the operator is null;
 //!    deflated for a Z-vector's products from its first on, and for
 //!    the CASSCF step's from each macro iteration's first, in
@@ -100,8 +100,11 @@
 //! (`crate::zvector`, "Inexact products"), still under the block solve's
 //! bound.
 
+use std::sync::Arc;
+
 use contracts::debug_requires;
 use fb_ci::sigma::{Layout as CiLayout, Sigma, pack, unpack};
+use fb_ci::singlets::Singlets;
 use fb_ci::solver::penalize;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::{Result, Status};
@@ -233,6 +236,9 @@ pub struct Response {
     pcg: Pcg,
     /// A deflated response's m, W and AW ([`Response::deflating`]).
     deflation: Option<(usize, Span<f64>, Span<f64>)>,
+    /// The singlets the solves' diagonal is averaged by, on the host: the
+    /// symmetric layout's, where the set has them.
+    singlets: Option<Arc<Singlets>>,
     h_integrals: [Span<f64>; 3],
     h_io: Span<f64>,
     h_columns: Span<f64>,
@@ -267,6 +273,8 @@ pub struct Responding<'a> {
     /// A deflated response's m, W and AW, L m a root each, and the
     /// harvest's counts, a root each.
     deflation: Option<Deflated<'a>>,
+    /// [`Response`]'s.
+    singlets: Option<Arc<Singlets>>,
     /// F^I, ppaa and papa's host ends, which [`RelaxedHessian::new`]
     /// reads them into and keeps.
     h_integrals: Option<[PinnedScratch<'a, f64>; 3]>,

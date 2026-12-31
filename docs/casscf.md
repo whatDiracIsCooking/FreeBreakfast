@@ -241,7 +241,8 @@ product of H̃ is H's plus, per column:
   (tu|vw)′), applied to the roots.
 - **δ_r** by `fb-recipes`' conjugate gradients on H₀ − E_r off every
   root (the projector 1 − Σ_s c_s c_sᵀ), preconditioned by
-  1 / max(|diag(H₀) − E_r|, 1e-3), every root of weight in one solve over
+  1 / max(|diag(H₀) − E_r|, 1e-3), a singlet's diag(H₀) its mean over
+  each spatial configuration ("The CI"), every root of weight in one solve over
   the product's columns (#4188: a diagonal and a shift a root, so a
   sweep's two host reads are the product's, not a root's), deflated
   from a step's second product on by the Ritz vectors its first

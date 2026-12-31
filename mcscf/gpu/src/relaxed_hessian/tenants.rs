@@ -169,6 +169,10 @@ impl Response {
             roots: n_roots,
             k,
         };
+        let singlets = match layout {
+            CiLayout::Symmetric => alpha.singlets().cloned(),
+            CiLayout::Full => None,
+        };
         let (m, a, r) = (n_mo, n_act, n_roots);
         let (a2, a4) = (a * a, a.pow(4));
         let count = shape.count();
@@ -201,6 +205,7 @@ impl Response {
             rdm_scratch: device.span(rdm::scratch_len(a, extended.unwrap_or(length))),
             pcg: Pcg::new(device, pinned, length, r * k),
             deflation: None,
+            singlets,
             h_integrals: [m * m, m * m * a2, m * m * a2].map(|len| pinned.span(len)),
             h_io: pinned.span(io),
             h_columns: pinned.span(count * k),
@@ -255,6 +260,7 @@ impl Response {
             sigma_scratch: dev(self.sigma_scratch),
             rdm_scratch: dev(self.rdm_scratch),
             solver: self.pcg.carve(scratch),
+            singlets: self.singlets,
             #[expect(
                 clippy::disallowed_macros,
                 reason = "the harvest's counts, a root each"

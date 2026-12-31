@@ -312,7 +312,9 @@ pub(super) fn off_roots(
 /// `sigma` over `alpha` and `beta` in the full layout, down once, taken to
 /// the symmetric layout's triangle `I_α ≥ I_β` on the host when the roots
 /// are in it (the two determinants of a packed element share their
-/// diagonal), then up a root at a time through the reads' host end.
+/// diagonal) and there averaged over each spatial configuration
+/// ([`fb_ci::singlets::Singlets::average`]), then up a root at a time
+/// through the reads' host end.
 ///
 /// # Errors
 /// The launch's, an enqueue's or a read's failure.
@@ -346,6 +348,9 @@ pub(super) fn precondition(
             for ib in 0..=ia {
                 d[lower_index(ia, ib)] = d[ia * m + ib];
             }
+        }
+        if let Some(singlets) = &t.singlets {
+            singlets.average(&mut d[..l]);
         }
     }
     for (root, e) in energies.iter().enumerate() {
