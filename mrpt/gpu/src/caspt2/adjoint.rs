@@ -25,10 +25,11 @@
 //!   f_ta and f_ia are read whole, and f_ij and f_ab off the diagonal are
 //!   read by nothing. A core or virtual rotation moves the value off the
 //!   canonical point, where it is [`super::state`]'s.
-//! - **c is taken as it is**: any vector over the string sets, of any norm
-//!   and spin, since a difference along a CI direction leaves both. The
-//!   RDMs are quadratic in it, and the constants of S, A and b stay 1 and
-//!   E0^act. A root of another spin is its caller's to refuse.
+//! - **c is taken as it is**, any vector over the string sets: the RDMs are
+//!   quadratic in it, and the constants of S, A and b stay 1 and E0^act.
+//!   **E2 is smooth in c only among the unit vectors of its spin**: off
+//!   them a function that is zero as a wavefunction gains a norm and
+//!   passes the cut. A root of another spin is its caller's to refuse.
 //! - **dm1 and dm2 are `trans_rdm3`'s own**, which equal dm3's traces over
 //!   N at every c of N electrons, normalized or not: a reverse pass may
 //!   take either.

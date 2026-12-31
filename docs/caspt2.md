@@ -406,11 +406,13 @@ S_PP ≤ 1e-10 (`ThrsHN`) dropped, the scaled eigenvalues ≤ 1e-8
 (`ThrsHS`) cut. The term is diagonal in a non-orthogonal basis, so it
 is no multiple of S: a near-null direction σ of S carries about
 ½ ε s_P S_PP / σ, coupled to the kept range by about 1/√σ, and whether
-the cut keeps it moves the energy at first order. At ε = 0 the cut moves
-it only with the dropped norm. Singly occupied actives make such
-directions (Sij's two electrons into the open orbital), where PC's cut
-missed OpenMolcas by 3.4e-4 hartree at NH₂ and 2.3e-3 at ethylene's
-π¹π*¹ state. ε = 0 keeps PC's cut and every result there, so the energy
+the cut keeps it moves the energy at first order. At ε = 0 a mode's
+share is bounded as its σ goes to zero but does not vanish with it: at
+water's CAS(4,4) two of Sir's at 1e-8 of the largest carry 6e-6 hartree,
+so a kept mode is real however small its σ, and a raised cut moves the
+energy. Singly occupied actives make such directions at ε ≠ 0 (Sij's two
+electrons into the open orbital), where PC's cut missed OpenMolcas by
+3.4e-4 hartree at NH₂ and 2.3e-3 at ethylene's π¹π*¹ state. ε = 0 keeps PC's cut and every result there, so the energy
 steps by about 1e-7 hartree between ε → 0 and ε = 0.
 
 Over a RAS reference the convention is the same, s_P from the RAS root's

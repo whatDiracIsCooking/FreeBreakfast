@@ -8,7 +8,8 @@
 //! against the five-point difference of `energy`, within 1e-7 of the
 //! largest term (`docs/caspt2_gradient.md`, "The bars"): of E2, and of
 //! `w E2(y) + s̄·y` at a seeded s̄. All-electron at no shift and at each,
-//! and with the O 1s frozen, whose rows of f̄ are zero.
+//! and with the first core orbital frozen, after the turn a mixture of the
+//! core, whose rows of f̄ are zero.
 //!
 //! - **s̄ stands for a functional of the first-order function**, so at a
 //!   displaced point y is taken in the point's own bases,
