@@ -343,7 +343,8 @@ load.
 ## Loading
 
 - **All or nothing.** A loading step needs every one of its files, or
-  setup refuses.
+  setup refuses. It refuses too the load of a step with no files, and one
+  whose arrays that no file holds a later step reads.
 - **A record without a field its `Output` holds is refused**,
   `InvalidConfig` naming the file and the field: a run from before the
   field was added is run again, unless the record's type gives the field's

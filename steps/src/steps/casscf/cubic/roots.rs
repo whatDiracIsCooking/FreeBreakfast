@@ -195,6 +195,13 @@ impl Step<MainBus> for CasscfCubicRootsStep {
     /// `InvalidConfig` with no `[eri]` and `[casscf]`'s refusals.
     fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<CasscfCubicRootsOutput> {
         shared.config.refuse_conventional(Self::NAME)?;
+        if shared.options::<CasscfCubicResponseStep>().load {
+            return Err(Error::config(format!(
+                "[casscf_cubic_response] load = true: the {} step reads z^x and its products \
+                 with each root's gradient, which no file holds; remove the key",
+                Self::NAME
+            )));
+        }
         let aux = aux_basis::<Self>(shared)?;
         let average = dynamic(shared, None)?;
         let dims = &shared.dims;
@@ -298,7 +305,7 @@ impl Step<MainBus> for CasscfCubicRootsStep {
     }
 }
 
-/// No files: the per-root sums are `cubic`'s to record.
+/// No files, so no load: the per-root sums are `cubic`'s to record.
 impl Entry for CasscfCubicRootsStep {
     type Options = crate::StepTable;
 
