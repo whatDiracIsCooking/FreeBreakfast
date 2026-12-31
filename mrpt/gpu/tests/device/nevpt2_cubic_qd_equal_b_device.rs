@@ -17,7 +17,7 @@
 //!   are checked. SC's steps are `qd_unequal_b`'s rule over this point's
 //!   widths, 2⁻¹³ on every coordinate, where three components resolve.
 //! - **L_x at the point is the Lagrangian's residual**: at R₀, every
-//!   block's norm (κ_nr, the roots, θ, κ_oo) at or under the recorded
+//!   block's norm (κ_nr, the roots, θ, κ_oo) at or under this solve's
 //!   Z-vector residual plus `qd_unequal_lx`'s rounding, the θ block ζ's
 //!   closed form at the point; the Z-vector residual at or under
 //!   `water::TOLERANCE`.
@@ -59,7 +59,9 @@ use crate::nevpt2_cubic_qd_unequal_b_device::{
     BAR, CHECK, DELTA, KS, Ladder, RATIO_WINDOW, bars, check_a, check_coordinates, check_moves,
     coordinate_widths, direction_widths, dot, epsilon, named, numbers, sc_step, unit,
 };
-use crate::nevpt2_cubic_qd_unequal_lx_device::{AT_POINT, DIRECTIONS, directions, key};
+use crate::nevpt2_cubic_qd_unequal_lx_device::{
+    DIRECTIONS, directions, key, vanishes_at_the_point,
+};
 
 /// The set.
 const SET: &str = "qd_equal_b";
@@ -137,21 +139,7 @@ fn the_qd_lagrangian_gradient_is_the_difference_at_the_check_geometries() {
             qd.residual
         );
         let e = qd_b::evaluate(&p, qd, (0.0, &unit(n3, 0)), &[]);
-        let mut from = 0;
-        for (k, len) in lx::blocks(&p).iter().enumerate() {
-            let b = &e.gradient[from..from + len];
-            from += len;
-            let norm = dot(b, b).sqrt();
-            println!(
-                "{at}: L_x at the point, block {k}: ‖‖ {norm:.3e}, against the residual {:.3e}",
-                qd.residual
-            );
-            assert!(
-                norm <= qd.residual + AT_POINT,
-                "{at}: L_x's block {k} at the point is {norm:e}, past the residual {:e}",
-                qd.residual
-            );
-        }
+        vanishes_at_the_point(&p, qd, &e, "qd_equal_");
         let hs = numbers(&record["h"][at]);
         let mut held = Vec::new();
         for (c, &x) in checks.iter().enumerate() {

@@ -788,6 +788,7 @@ record.
 | The references' ladders | the ratio settles at 4 within the policy's tolerance | the stencil's order | #5202, #5208, #5209, #5221, #5224 |
 | A refusal | its message, at a planted point, running no CP solve where the plan orders it before them | the plan's order | #5218, #5226, #5231, #5250, #5253, #5257 |
 | L[W^P]_x at a moved QD point, term by term, each share against its term's five-point difference | 1e-7 of the term's largest share; under SC at 2t under the point's least w | the truncation (below) and the rounding of the term alone | #5986 |
+| L[W^P]_x at a fixed-weight QD point, a block's norm | the Z-vector's unreduced residual, the same solve's, plus √rows ε \|F\| (n_mo + 1.5 max\|Z\| / 0.1), \|F\| = 2 max\|f^SA\|; under PC plus ε / kept of the norm of E_corr's share of the block | the solve's stop; the Fock builds' sums of n_mo² terms and the stencil of Z's share at reach 0.1; E_corr's adjoint is evaluated apart from the solve's right-hand side, and the metric's inverse carries a rounding of ε to ε / kept | #7737 |
 
 **The skew water point is Cs**, its plane a symmetry. SC is not
 differentiable along a coordinate out of it ("Where there is no cubic"),

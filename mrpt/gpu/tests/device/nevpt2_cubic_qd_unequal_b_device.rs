@@ -94,8 +94,8 @@ pub(crate) fn steps_v(c: Contraction) -> (&'static [f64], [usize; 6], usize) {
         Contraction::Pc => (&[T11, T15, 0.000_976_562_5], [2, 1, 0, 0, 0, 0], 0),
     }
 }
-/// L_x's own rounding, hartree: under SC `qd_unequal_lx`'s bound on L_x's
-/// rows at the point, ε over the Fock builds' sums of about n_mo² terms of
+/// L_x's own rounding, hartree: under SC a bound on L_x's
+/// rows, ε over the Fock builds' sums of about n_mo² terms of
 /// order the core's 20 Eh (two plans at one geometry agree within 2e-13);
 /// under PC ten times it, the roots' rows carrying PC-QD's adjoint through
 /// kept modes down to its floor (two plans agree within 1.6e-11 there).
