@@ -16,21 +16,30 @@
 //!   the SCF from the first's files (`docs/step_files.md`, "The
 //!   round-trip tests"), and its tensor is the writer's bitwise.
 //! - **Check (a) at the harness**, slow: `casscf_cubic.json`'s
-//!   `h2o_631g_sa2_unequal`, root 1 at (0.7, 0.3), `h2o_631g_sa2`, root 1
-//!   at (0.5, 0.5), an equal pair, and `h2o_631g_sa3_mixed`, root 0 at
-//!   (0.4, 0.4, 0.2), an equal-weight block beside a rotating root, each
-//!   6-31G / cc-pVDZ-JKFIT CAS(4,4) with the CASSCF started from the
-//!   fixture's orbitals and CI:
-//!   the total against the harness's `cubic` within twice its error bar,
-//!   the fit's rounding `ε κ(M) max|e|` (κ(M) = 2e6) and the convergence
-//!   term, the harness's `residual_term` plus this run's S at the
-//!   harness's ‖A⁻¹‖ and the root's Hessian.
+//!   `h2o_631g_sa2`, root 1 at (0.5, 0.5), an equal pair, 6-31G /
+//!   cc-pVDZ-JKFIT CAS(4,4) with the CASSCF started from the fixture's
+//!   orbitals and CI: the total against the harness's `cubic` within twice
+//!   its error bar, the fit's rounding `ε κ(M) max|e|` (κ(M) = 2e6) and the
+//!   convergence term, the harness's `residual_term` plus this run's S at
+//!   the harness's ‖A⁻¹‖ and the root's Hessian.
+//! - **Check (a) of the examples' totals**, no device: the harness's
+//!   other two averages, `h2o_631g_sa2_unequal`, root 1 at (0.7, 0.3), and
+//!   `h2o_631g_sa3_mixed`, root 0 at (0.4, 0.4, 0.2), an equal-weight
+//!   block beside a rotating root, are the points of
+//!   `examples/casscf_sa_cubic.toml` and `casscf_sa_equal_cubic.toml`,
+//!   whose chains `examples.rs` runs in the nightly and holds to their
+//!   committed totals (`tests/data/casscf_sa_cubic_example.npy`,
+//!   `casscf_sa_equal_cubic_example.npy`) within 1e-9 of the largest
+//!   element. Each committed total is held to the harness's `cubic` at the
+//!   bar above less S and less that 1e-9 of the largest element, so an
+//!   example's chain, its gap at most the two gaps' sum, is within the bar
+//!   above.
 //!
-//! Both are the nightly's (`docs/testing.md`, "Slow cases"): k = 2 at a
-//! nonzero z holds eight active-space builds and Fock walks a coordinate,
-//! and it and the record's two chains are each over the bar's 1.5 s on the
-//! GH200. The state-specific `casscf_cubic_device.rs`' case is the
-//! cubic chain's fast representative.
+//! The first two are the nightly's (`docs/testing.md`, "Slow cases"):
+//! k = 2 at a nonzero z holds eight active-space builds and Fock walks a
+//! coordinate, and it and the record's two chains are each over the bar's
+//! 1.5 s on the GH200. The state-specific `casscf_cubic_device.rs`' case is
+//! the cubic chain's fast representative.
 //! `casscf_sa_cubic_directional_device.rs` holds the total against the
 //! directional reference.
 
@@ -206,7 +215,7 @@ fn the_averaged_cubic_records_its_residuals_against_a_set_tolerance_and_round_tr
     );
 }
 
-/// Check (a) at the harness (the module's second item), at each case.
+/// Check (a) at the harness (the module's second item).
 // FULL CHAIN: a warm start: the stretched water's CASSCF starts from the
 // fixture's orbitals and CI, the start the harness's point took.
 #[test]
@@ -217,22 +226,55 @@ fn the_averaged_cubic_is_the_harnesss() {
     }
     let _card = common::hold_the_card();
     let (hessian, harness) = (json("casscf_hessian.json"), json("casscf_cubic.json"));
-    for case in CASES {
-        at_the_harness(case, (&hessian, &harness));
-    }
+    at_the_harness(EQUAL_PAIR, (&hessian, &harness));
 }
 
-/// The harness's cases at a state average, its name and its `[casscf]`
-/// roots and weights: weights that differ, an equal pair, and an
-/// equal-weight block beside a rotating root.
-const CASES: [(&str, &str); 3] = [
-    ("h2o_631g_sa2_unequal", "nroots = 2\nweights = [0.7, 0.3]\n"),
-    ("h2o_631g_sa2", "nroots = 2\nweights = [0.5, 0.5]\n"),
-    (
-        "h2o_631g_sa3_mixed",
-        "nroots = 3\nweights = [0.4, 0.4, 0.2]\n",
-    ),
+/// The harness's equal pair, its name and its `[casscf]` roots and
+/// weights.
+const EQUAL_PAIR: (&str, &str) = ("h2o_631g_sa2", "nroots = 2\nweights = [0.5, 0.5]\n");
+
+/// The harness's averages an example runs, each beside the example's
+/// committed total.
+const EXAMPLES: [(&str, &str); 2] = [
+    ("h2o_631g_sa2_unequal", "casscf_sa_cubic_example.npy"),
+    ("h2o_631g_sa3_mixed", "casscf_sa_equal_cubic_example.npy"),
 ];
+
+/// `examples.rs`' bar on an example's chain against its committed total,
+/// of the total's largest element.
+const EXAMPLE_BAR: f64 = 1e-9;
+
+/// Check (a) of the examples' totals (the module's third item).
+#[test]
+fn the_examples_committed_totals_are_the_harnesss() {
+    let harness = json("casscf_cubic.json");
+    for (name, example) in EXAMPLES {
+        let case = (harness["cases"].as_array().unwrap().iter())
+            .find(|c| c["name"] == name)
+            .expect("the case");
+        let entry = &case["arrays"]["cubic"];
+        let want = read(entry["file"].as_str().unwrap());
+        let error_bar = entry["error_bar"].as_f64().unwrap();
+        let term = case["residual_term"].as_f64().unwrap();
+        let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/data")
+            .join(example);
+        let got = fb_io::npy::read_npy(&file).unwrap();
+        assert_eq!(got.data.len(), want.len(), "{name}: the coordinates cubed");
+        let bar = 2.0 * error_bar + f64::EPSILON * KAPPA * max_abs(&want) + term
+            - EXAMPLE_BAR * max_abs(&got.data);
+        // The example's total is symmetric bitwise, so its order is either.
+        let gap = (got.data.iter().zip(&want)).fold(0.0_f64, |l, (g, w)| l.max((g - w).abs()));
+        println!(
+            "{name} against {example}: {gap:.2e} of max {:.3e} (bar {bar:.2e})",
+            max_abs(&want)
+        );
+        assert!(
+            max_abs(&want) > 0.0 && gap <= bar,
+            "{name}: check (a): off by {gap:e} (bar {bar:e})"
+        );
+    }
+}
 
 /// Check (a) at the harness's case `name` of `casscf_hessian.json` and
 /// `casscf_cubic.json` (`files`), its `[casscf]` roots and weights
