@@ -64,7 +64,7 @@ const BLOCK: f64 = 1e-10;
 const SYMMETRY: f64 = 1e-12;
 
 /// `len` numbers in ±½ from `seed` (splitmix64).
-fn seeded(seed: u64, len: usize) -> Vec<f64> {
+pub(crate) fn seeded(seed: u64, len: usize) -> Vec<f64> {
     // ±½, the references' scale: half the shared draw, exactly.
     Seeded::splitmix64(seed)
         .uniform(len)
@@ -83,11 +83,11 @@ fn upload(budget: &Budget<'_>, stream: &Stream, data: &[f64]) -> DeviceBuf<f64> 
     d
 }
 
-fn norm(x: &[f64]) -> f64 {
+pub(crate) fn norm(x: &[f64]) -> f64 {
     x.iter().map(|v| v * v).sum::<f64>().sqrt()
 }
 
-fn dot(x: &[f64], y: &[f64]) -> f64 {
+pub(crate) fn dot(x: &[f64], y: &[f64]) -> f64 {
     x.iter().zip(y).map(|(a, b)| a * b).sum()
 }
 
@@ -120,28 +120,44 @@ fn tuples(class: Class, c: &Counts) -> usize {
 /// A class's S, `d × d` row-major, its U, `d × m` column-major, of the
 /// state, on the host, and a paired class's ± blocks: Sijrs's S and U the
 /// 1 × 1 identity, its amplitudes over its functions.
-struct Solved {
-    class: Class,
+pub(crate) struct Solved {
+    pub(crate) class: Class,
     d: usize,
-    m: usize,
+    pub(crate) m: usize,
     s: Vec<f64>,
-    u: Vec<f64>,
+    pub(crate) u: Vec<f64>,
     pm: Option<Paired>,
 }
 
-fn solved(budget: &Budget<'_>, gpu: &GpuResources, class: Class, inputs: &Inputs<'_>) -> Solved {
+/// A class's S of the state, `d × d` row-major, on the host; Sijrs's `[1]`.
+pub(crate) fn metric(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    class: Class,
+    inputs: &Inputs<'_>,
+) -> Vec<f64> {
     let c = inputs.space.counts;
     let d = basis(class, c.act);
-    let s = if class == Class::Sijrs {
-        vec![1.0]
-    } else {
-        let mut s = budget.device::<f64>(0, d * d);
-        let mut a = budget.device::<f64>(0, d * d);
-        let mut work = budget.device::<f64>(0, block_scratch(class, &c).unwrap().max(1));
-        let mut host = Some(budget.pinned::<f64>(0, d * d));
-        class_block(gpu, class, inputs, &mut host, &mut s, &mut a, &mut work).unwrap();
-        read(budget, gpu.stream(), &s)
-    };
+    if class == Class::Sijrs {
+        return vec![1.0];
+    }
+    let mut s = budget.device::<f64>(0, d * d);
+    let mut a = budget.device::<f64>(0, d * d);
+    let mut work = budget.device::<f64>(0, block_scratch(class, &c).unwrap().max(1));
+    let mut host = Some(budget.pinned::<f64>(0, d * d));
+    class_block(gpu, class, inputs, &mut host, &mut s, &mut a, &mut work).unwrap();
+    read(budget, gpu.stream(), &s)
+}
+
+pub(crate) fn solved(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    class: Class,
+    inputs: &Inputs<'_>,
+) -> Solved {
+    let c = inputs.space.counts;
+    let d = basis(class, c.act);
+    let s = metric(budget, gpu, class, inputs);
     let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k)).unwrap();
     let (device, pinned) = class_scratch(class, &c, Batch::Width(0), lwork).unwrap();
     let mut work = budget.device::<f64>(0, device.max(1));
@@ -335,7 +351,7 @@ fn sijrs_covariant(c: &Counts, x: &[f64]) -> Vec<f64> {
 
 /// A paired class's per-tuple covariant as its ± one, the two blocks one
 /// after the other; any other's as it is.
-fn to_pm(b: &Solved, s: &[f64]) -> Vec<f64> {
+pub(crate) fn to_pm(b: &Solved, s: &[f64]) -> Vec<f64> {
     match &b.pm {
         Some(pm) => pm.to_pm(s).concat(),
         None => s.to_vec(),
@@ -344,7 +360,7 @@ fn to_pm(b: &Solved, s: &[f64]) -> Vec<f64> {
 
 /// A paired class's ± coordinates as per-tuple ones; any other's as they
 /// are.
-fn to_tuples(b: &Solved, z: &[f64]) -> Vec<f64> {
+pub(crate) fn to_tuples(b: &Solved, z: &[f64]) -> Vec<f64> {
     match &b.pm {
         Some(pm) => {
             let plus = pm.pairs(0) * pm.lambda[0].len();
@@ -355,7 +371,7 @@ fn to_tuples(b: &Solved, z: &[f64]) -> Vec<f64> {
 }
 
 /// A class's coordinates: `m` a tuple, or a paired class's ± ones (`pm`).
-fn coordinates(c: &Counts, b: &Solved, pm: bool) -> usize {
+pub(crate) fn coordinates(c: &Counts, b: &Solved, pm: bool) -> usize {
     match (&b.pm, pm) {
         (Some(p), true) => (0..2).map(|k| p.pairs(k) * p.lambda[k].len()).sum(),
         _ => tuples(b.class, c) * b.m,
@@ -368,7 +384,7 @@ fn coordinates(c: &Counts, b: &Solved, pm: bool) -> usize {
     clippy::too_many_arguments,
     reason = "the pair, its way and both bases"
 )]
-fn apply(
+pub(crate) fn apply(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     inputs: &Inputs<'_>,

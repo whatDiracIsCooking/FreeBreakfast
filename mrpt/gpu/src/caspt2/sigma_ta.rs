@@ -128,7 +128,7 @@ pub enum Toward {
 
 /// `(tuples, d)` of the lower class and of the upper over `c`: the
 /// external tuples in PC's order and the basis of each.
-fn shapes(pair: TaPair, c: &Counts) -> [(usize, usize); 2] {
+pub(super) fn shapes(pair: TaPair, c: &Counts) -> [(usize, usize); 2] {
     let (n, nc, nv) = (c.act, c.core, c.virt);
     match pair {
         TaPair::SiSir => [(nc, n.pow(3)), (nv * nc, 2 * n * n)],
@@ -154,10 +154,10 @@ fn lens(pair: TaPair, c: &Counts, toward: Toward, m_lo: usize, m_up: usize) -> (
 /// and of the lower's it joins, and its contractions of f_ta with the
 /// upper's down into the lower's and with the lower's back up.
 #[derive(Clone, Copy)]
-struct Swap {
-    upper: Block,
-    lower: Block,
-    down: &'static str,
+pub(super) struct Swap {
+    pub(super) upper: Block,
+    pub(super) lower: Block,
+    pub(super) down: &'static str,
     up: &'static str,
 }
 
@@ -277,9 +277,9 @@ fn swaps(pair: TaPair, c: &Counts) -> (Block, [Swap; 2], usize) {
 /// Sr–Srs's δ terms: g of Srs's raw amplitudes, its Γ term into Sr's
 /// covariant, and the transposes (h of Sr's raw amplitudes, its terms
 /// into Srs's).
-const DELTA_G: [&str; 2] = ["ua,abtu->bt", "tb,abtu->au"];
-const DELTA_GAMMA: &str = "rpqt,bt->bpqr";
-const DELTA_H: &str = "rpqt,bpqr->bt";
+pub(super) const DELTA_G: [&str; 2] = ["ua,abtu->bt", "tb,abtu->au"];
+pub(super) const DELTA_GAMMA: &str = "rpqt,bt->bpqr";
+pub(super) const DELTA_H: &str = "rpqt,bpqr->bt";
 const DELTA_UP: [&str; 2] = ["ua,bt->abtu", "tb,au->abtu"];
 
 /// A paired lower class's per-tuple metric, `S (α z_t + β z_t′)` over
@@ -296,7 +296,7 @@ fn lower_paired(pair: TaPair, c: &Counts) -> Option<(Block, [usize; 4], f64, f64
 }
 
 /// The doubles of the δ terms' g (or h): Sr–Srs's `n_virt × n_act`.
-fn delta_len(pair: TaPair, c: &Counts) -> usize {
+pub(super) fn delta_len(pair: TaPair, c: &Counts) -> usize {
     match pair {
         TaPair::SrSrs => c.virt * c.act,
         _ => 0,
@@ -486,31 +486,31 @@ struct Coupling<'a, 'i, M, L, U> {
 }
 
 /// One coupling's blocks, laid once for both ways.
-struct Laid {
+pub(super) struct Laid {
     pair: TaPair,
     counts: Counts,
     /// f_ta within the Fock.
-    f: Block,
+    pub(super) f: Block,
     /// The lower class's raw labels, tuples then PC's basis.
-    raw: Block,
+    pub(super) raw: Block,
     /// The pair's label swaps, [`Laid::steps`]' the first `count`.
     swaps: [Swap; 2],
     count: usize,
     /// The δ terms' g, `n_virt × n_act`.
-    gb: Block,
+    pub(super) gb: Block,
     /// dm2, `n_act⁴`.
-    gamma: Block,
+    pub(super) gamma: Block,
     /// The upper class's raw amplitudes, tuples × d.
-    xb: Block,
+    pub(super) xb: Block,
     /// The lower class's raw amplitudes, tuples × d.
-    zb: Block,
+    pub(super) zb: Block,
     /// The lower class's metric, `d × d`.
-    s: Block,
+    pub(super) s: Block,
 }
 
 impl Laid {
     /// The blocks of `pair` over `space`.
-    fn of(pair: TaPair, space: &Space) -> Self {
+    pub(super) fn of(pair: TaPair, space: &Space) -> Self {
         let c = &space.counts;
         let [(t_lo, d_lo), (t_up, d_up)] = shapes(pair, c);
         let f = space.block(FockBlock::ActiveVirtual);
@@ -533,7 +533,7 @@ impl Laid {
     }
 
     /// The pair's label swaps.
-    fn steps(&self) -> &[Swap] {
+    pub(super) fn steps(&self) -> &[Swap] {
         &self.swaps[..self.count]
     }
 }
@@ -541,13 +541,13 @@ impl Laid {
 /// The scratch's tenants: the upper class's raw amplitudes `x`, the
 /// lower's `z`, its covariant `w`, a paired lower class's sum `v`, the δ
 /// terms' `g`, and the contractions' `work`.
-struct Raw<'a> {
-    x: PartMut<'a, f64>,
-    z: PartMut<'a, f64>,
-    w: PartMut<'a, f64>,
-    v: PartMut<'a, f64>,
-    g: PartMut<'a, f64>,
-    work: PartMut<'a, f64>,
+pub(super) struct Raw<'a> {
+    pub(super) x: PartMut<'a, f64>,
+    pub(super) z: PartMut<'a, f64>,
+    pub(super) w: PartMut<'a, f64>,
+    pub(super) v: PartMut<'a, f64>,
+    pub(super) g: PartMut<'a, f64>,
+    pub(super) work: PartMut<'a, f64>,
 }
 
 /// σ of the lower class from the upper's amplitudes `y`: x = U_up y over
@@ -709,7 +709,7 @@ impl Raw<'_> {
     /// whole per-tuple `metric`: `S z` a tuple, or a paired lower class's
     /// `S (α z_t + β z_t′)` ([`lower_paired`]), the sum formed in `v`.
     #[track_caller]
-    fn covariant(
+    pub(super) fn covariant(
         &mut self,
         gpu: &GpuResources,
         laid: &Laid,

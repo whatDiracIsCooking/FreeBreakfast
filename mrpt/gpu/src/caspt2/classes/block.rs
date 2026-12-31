@@ -56,6 +56,25 @@ fn strike(
     Ok(())
 }
 
+/// δ over `n` active orbitals into `delta`, `n²`, through `host`.
+#[track_caller]
+pub(super) fn delta_up<H>(
+    gpu: &GpuResources,
+    n: usize,
+    host: &mut Option<H>,
+    delta: &mut impl DeviceSliceMut<f64>,
+) -> Status
+where
+    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+{
+    let mut end = fb_mcscf::home(host, "caspt2's");
+    for (k, to) in end[..n * n].iter_mut().enumerate() {
+        *to = f64::from(u8::from(k % (n + 1) == 0));
+    }
+    *host = Some(turn_read!(gpu.stream().upload(delta, end)?)?);
+    Ok(())
+}
+
 /// The front of `scratch` ([`front_len`]) filled for the state `inputs`,
 /// but its one-body rows ([`fill_rows`]): the zeros, δ up through `host`
 /// (at least `n_act²` doubles), f_tu out of the state's f, and d1′, d2′
@@ -81,11 +100,7 @@ where
     let (mut d2, mut rest) = split_at_mut(&mut rest, usize::from(reads_dm3(class)) * n.pow(4));
     let mut d3 = part_mut(&mut rest, 0, usize::from(reads_dm4f(class)) * n.pow(6));
     on.zero(&mut zeros)?;
-    let mut end = fb_mcscf::home(host, "caspt2's");
-    for (k, to) in end[..n * n].iter_mut().enumerate() {
-        *to = f64::from(u8::from(k % (n + 1) == 0));
-    }
-    *host = Some(turn_read!(on.upload(&mut delta, end)?)?);
+    delta_up(gpu, n, host, &mut delta)?;
     if n == 0 {
         return Ok(());
     }
@@ -228,7 +243,7 @@ pub(super) fn read_front<'f>(
 /// those it reads: [`make`]'s, or with `connected` [`make_transition`]'s
 /// at overlap 0 over d1′ and d2′; `work` their builds' scratch.
 #[track_caller]
-fn make_list(
+pub(super) fn make_list(
     gpu: &GpuResources,
     list: &[Intermediate],
     n: usize,
@@ -331,11 +346,8 @@ where
     let Tenants { made, s, a, work } = into;
     let f_act = connected.f_act;
     let n = counts.act;
-    let on = gpu.stream();
     let list = metric(class);
-    let made_len: usize = list.iter().map(|m| m.len(n)).sum();
-    let last = list.last().map_or(0, |m| m.len(n));
-    let (mut primed, mut rest) = split_at_mut(work, made_len);
+    let (mut primed, mut rest) = split_at_mut(work, made_len(class, n));
     let over = EnergyInputs {
         dm1: connected.d1,
         dm2: if connected.d2.is_empty() {
@@ -353,35 +365,8 @@ where
     make_list(gpu, list, n, of, false, made, &mut rest)?;
     make_list(gpu, list, n, &over, true, &mut primed, &mut rest)?;
     // S and A's first two terms, regrouped as PC's solve regroups.
-    match class {
-        Class::Sr | Class::Si | Class::Sir => {
-            regroup(gpu, class, counts, of, &*made, s, &mut rest)?;
-            regroup(gpu, class, counts, &over, &primed, a, &mut rest)?;
-        }
-        Class::Srsi => {
-            on.copy_device(s, &of.dm1)?;
-            on.copy_device(a, &connected.d1)?;
-        }
-        Class::Srs => {
-            let (made, primed) = (
-                part(&*made, made_len - last, last),
-                part(&primed, made_len - last, last),
-            );
-            // S[pq, ab] = rm2[p, q, b, a].
-            let from = Block::whole(&[n; 4]).permuted(&[0, 1, 3, 2]);
-            let to = Block::whole(&[n; 4]);
-            permute(gpu, 1.0, (&made, &from), 0.0, (s, &to))?;
-            permute(gpu, 1.0, (&primed, &from), 0.0, (a, &to))?;
-        }
-        _ => {
-            let (made, primed) = (
-                part(&*made, made_len - last, last),
-                part(&primed, made_len - last, last),
-            );
-            on.copy_device(s, &made)?;
-            on.copy_device(a, &primed)?;
-        }
-    }
+    matrix(gpu, class, counts, of, &*made, s, &mut rest)?;
+    matrix(gpu, class, counts, &over, &primed, a, &mut rest)?;
     // The dressing over S's columns, a label at a time, `inner` the
     // columns after it. The last: row-major A[·, b] += s Σ_w S[·, w]
     // f[w, b], column-major f Sᶜ over S's d² / n_act rows. Any other: per
@@ -413,6 +398,42 @@ where
         strike(gpu, n, out, &of.h2e, a)?;
     }
     Ok(())
+}
+
+/// S of `class` over `inputs`' RDMs and the metric's intermediates `from`
+/// (laid as [`metric`]'s), row-major `d × d` into `to`, regrouped as PC's
+/// solve regroups; over d1′ to d3′, A's terms but the dressing. `work` is
+/// [`build_len`]'s past the intermediates. Sijrs has none.
+#[track_caller]
+pub(super) fn matrix(
+    gpu: &GpuResources,
+    class: Class,
+    counts: &Counts,
+    inputs: &EnergyInputs<'_>,
+    from: &impl DeviceSlice<f64>,
+    to: &mut impl DeviceSliceMut<f64>,
+    work: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let n = counts.act;
+    let len = metric(class).last().map_or(0, |m| m.len(n));
+    let last = part(from, made_len(class, n) - len, len);
+    match class {
+        Class::Sr | Class::Si | Class::Sir => regroup(gpu, class, counts, inputs, from, to, work),
+        Class::Srsi => gpu.stream().copy_device(to, &inputs.dm1),
+        Class::Srs => {
+            // S[pq, ab] = rm2[p, q, b, a].
+            let swapped = Block::whole(&[n; 4]).permuted(&[0, 1, 3, 2]);
+            permute(
+                gpu,
+                1.0,
+                (&last, &swapped),
+                0.0,
+                (to, &Block::whole(&[n; 4])),
+            )
+        }
+        Class::Sijr | Class::Sij => gpu.stream().copy_device(to, &last),
+        Class::Sijrs => Ok(()),
+    }
 }
 
 /// S of `class` by PC's regrouping over `inputs` and the metric's

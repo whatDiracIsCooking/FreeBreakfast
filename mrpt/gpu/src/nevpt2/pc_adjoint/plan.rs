@@ -32,7 +32,7 @@ pub(super) struct Plan {
 ///
 /// # Errors
 /// `InvalidConfig` for a string of another shape.
-pub(super) fn swapped(spec: &str, k: usize) -> Result<String> {
+pub(crate) fn swapped(spec: &str, k: usize) -> Result<String> {
     let shape = || Error::config(format!("nevpt2 PC reverse: {spec} is not \"A,B->O\""));
     let (ins, out) = spec.split_once("->").ok_or_else(shape)?;
     let (a, b) = ins.split_once(',').ok_or_else(shape)?;
@@ -58,7 +58,7 @@ pub(super) fn contraction_scratch(
 
 /// The scratch the bars on a class's S and S₁ take on their way back
 /// through the regrouping that built them.
-pub(super) fn back_scratch(class: Class, n: usize) -> Result<usize> {
+pub(crate) fn back_scratch(class: Class, n: usize) -> Result<usize> {
     let all = [n; 6];
     Ok(match class {
         Class::Sr | Class::Si => einsum_adjoint_scratch(S3_METRIC, &[&all], 0, &all)?.max(
