@@ -2863,7 +2863,7 @@ test hashes the script's inputs against the reference's
 QD-NEVPT2 energy for `fb-mcscf`'s gradient tests, the frozen-core case's
 by `--case frozen_core` (#3794), the test's guard each state's energy at
 R0 against the reference's; the CASSCF cubic's by
-`tools/emit/casscf_cubic_reference.py`, 95 s (#4729); the NEVPT2
+`tools/emit/casscf_cubic_reference.py`, 54 s (#4729); the NEVPT2
 cubic's one-root SC and PC, a QD state's at equal, unequal and dynamic
 weights, and a doublet's by `tools/emit/nevpt2_cubic_reference.py`,
 1511 s (#5202, #5209, #5224). Where

@@ -6,15 +6,16 @@ DF-CASSCF Hessian, the `fbf` binary's `[casscf]` with
 `[hessian]` at displaced geometries, the CASSCF reconverged from the
 SCF's orbitals at every one.
 
-Four cases of the skew formaldehyde (`casscf_nac_reference.
-FORMALDEHYDE_SKEW`, C1, so no element vanishes by symmetry), cc-pVDZ /
+Three cases of the skew formaldehyde (`casscf_nac_reference.
+FORMALDEHYDE_SKEW`, C1, so no element vanishes by symmetry), over
 cc-pVDZ-JKFIT, CAS(4,3) frontier, unscreened (`[eri] schwarz_threshold =
 0`, so no shell pair enters or leaves between displacements):
 
-- `ss`: state-specific, root 0;
-- `sa_unequal`: SA-2 at weights [0.7, 0.3], root 1;
-- `sa_equal`: SA-2 at [0.5, 0.5], root 1, the eliminated pair's case;
-- `dw`: dynamic weights at beta = 3, root 1.
+- `ss`: state-specific, root 0, cc-pVDZ;
+- `sa_unequal`: SA-2 at weights [0.7, 0.3], root 1, cc-pVDZ;
+- `dw`: dynamic weights at beta = 3, root 1, 6-31G: the weights' terms
+  are the roots' densities' and energies', whatever the basis, and the
+  d shells' third derivatives are the other cases'.
 
 Each is directional: `Σ_z E[x, y, z] v_z` along one seeded unit
 direction v of all the atoms at once (DIRECTION_SEED, the same for every
@@ -75,6 +76,12 @@ writes `mcscf/gpu/tests/data/casscf_cubic_directional.json`, and per
 case `casscf_cubic_directional_<case>.npy`, R(h), and
 `casscf_cubic_directional_<case>_differences.npy`, D(h), D(2h) and D(4h)
 on its first axis. Hartree and bohr throughout; x = 3 A + k.
+
+`--case dw` runs that case alone and keeps the committed file's others,
+each with the card and revision that ran it: refused unless the committed
+hash is that of HEAD's inputs, the basis files are HEAD's, and this script
+writes each kept case's inputs as committed. A change to the difference
+itself is no input it can see: such a change writes every case.
 """
 
 from __future__ import annotations
@@ -91,6 +98,7 @@ import pathlib  # noqa: E402
 import subprocess  # noqa: E402
 import tempfile  # noqa: E402
 import time  # noqa: E402
+from collections.abc import Callable  # noqa: E402
 
 import numpy  # noqa: E402
 from casscf_nac_reference import FORMALDEHYDE_SKEW  # noqa: E402
@@ -104,7 +112,12 @@ COMMAND = (
     "--group tools python tools/emit/casscf_cubic_reference.py{binary}'"
 )
 
-BASIS = ("cc-pvdz", "data/basis/cc-pVDZ.json")
+# A case's orbital basis is its `basis`, a key of BASES, or BASIS.
+BASIS = "cc-pvdz"
+BASES = {
+    "cc-pvdz": "data/basis/cc-pVDZ.json",
+    "6-31g": "data/basis/6-31g.json",
+}
 AUX_BASIS = ("cc-pvdz-jkfit", "data/aux_basis/cc-pVDZ-JKFIT.json")
 # The run's tolerances: the SCF's commutator, the CASSCF's |g| and every
 # Z-vector's and CP column's residual, and how much tighter the centre's
@@ -120,8 +133,7 @@ DIRECTION_SEED = 0x4729_0001
 RATIO_WINDOW = (0.8 * 4.0, 1.2 * 4.0)
 
 CASES = {
-    "dw": {"nroots": 2, "beta": 3.0, "root": 1},
-    "sa_equal": {"nroots": 2, "weights": [0.5, 0.5], "root": 1},
+    "dw": {"nroots": 2, "beta": 3.0, "root": 1, "basis": "6-31g"},
     "sa_unequal": {"nroots": 2, "weights": [0.7, 0.3], "root": 1},
     "ss": {"nroots": 1, "root": 0},
 }
@@ -148,7 +160,7 @@ def config_text(case: dict, scale: float = 1.0) -> str:
     return (
         'output = "fbf_output"\n\n'
         '[molecule]\nxyz = "molecule.xyz"\n\n'
-        f'[basis]\nname = "{BASIS[0]}"\n\n'
+        f'[basis]\nname = "{case.get("basis", BASIS)}"\n\n'
         f'[eri]\naux_basis = "{AUX_BASIS[0]}"\nschwarz_threshold = 0.0\n\n'
         f"[scf]\ncommutator_tolerance = {SCF_TOLERANCE / scale!r}\n"
         f"energy_tolerance = {1e-12 / scale!r}\nmax_iterations = 200\n\n"
@@ -266,7 +278,7 @@ def reference(runner: Runner, name: str, case: dict) -> tuple[dict, numpy.ndarra
     assert noise <= 2.0 * epsilon, f"{name}: noise {noise:.3e} over 2 ε {epsilon:.3e}"
     entry = {
         "atoms": [[s, list(p)] for s, p in atoms],
-        "basis": BASIS[0],
+        "basis": case.get("basis", BASIS),
         "aux_basis": AUX_BASIS[0],
         "root": case["root"],
         "xyz": xyz_text(atoms),
@@ -291,17 +303,66 @@ def reference(runner: Runner, name: str, case: dict) -> tuple[dict, numpy.ndarra
     return entry, d
 
 
-def inputs_hash(cases: dict) -> tuple[list[str], str]:
+def working(path: str) -> bytes:
+    """The checkout's file at `path`."""
+    return (ROOT / path).read_bytes()
+
+
+def at_head(path: str) -> bytes:
+    """HEAD's file at `path`."""
+    return subprocess.run(
+        ["git", "show", f"HEAD:{path}"], cwd=ROOT, check=True, capture_output=True
+    ).stdout
+
+
+def inputs_hash(
+    cases: dict, read: Callable[[str], bytes] = working
+) -> tuple[list[str], str]:
     """The files the hash reads and the hash, the guard test's order."""
     files = [str(pathlib.Path(__file__).resolve().relative_to(ROOT))]
-    chunks = [(ROOT / files[0]).read_bytes()]
+    chunks = [read(files[0])]
     for name in sorted(cases):
-        for path in (BASIS[1], AUX_BASIS[1]):
+        for path in (BASES[cases[name]["basis"]], AUX_BASIS[1]):
             files.append(path)
-            chunks.append((ROOT / path).read_bytes())
+            chunks.append(read(path))
         chunks.append(cases[name]["xyz"].encode())
         chunks.append(cases[name]["config"].encode())
     return files, fnv1a64(chunks)
+
+
+def committed(names: list[str]) -> dict:
+    """The committed file's entries of `names`, their inputs unmoved (the
+    module doc, `--case`)."""
+    old = json.loads((DATA / f"{STEM}.json").read_text())
+    files, digest = inputs_hash(old["cases"], at_head)
+    if digest != old["inputs"]["hash"]:
+        raise SystemExit("the committed hash is not HEAD's inputs': write every case")
+    moved_files = [path for path in files[1:] if working(path) != at_head(path)]
+    if moved_files:
+        raise SystemExit(f"{moved_files} differ from HEAD's: write every case")
+    kept = {}
+    for name in names:
+        case, entry = CASES[name], old["cases"][name]
+        now = {
+            "basis": case.get("basis", BASIS),
+            "aux_basis": AUX_BASIS[0],
+            "root": case["root"],
+            "xyz": xyz_text(FORMALDEHYDE_SKEW),
+            "config": config_text(case),
+            "h": STEP,
+            "seed": DIRECTION_SEED,
+            "ratio_window": list(RATIO_WINDOW),
+        }
+        differ = [key for key, value in now.items() if entry[key] != value]
+        # Its norm's last bit is the BLAS's.
+        v = direction(3 * len(FORMALDEHYDE_SKEW))
+        if numpy.abs(v - entry["direction"]).max() > 1e-15:
+            differ.append("direction")
+        if differ:
+            raise SystemExit(f"{name}: {differ} differ from the committed: write it")
+        ran = {key: old["provenance"][key] for key in ("card", "revision")}
+        kept[name] = {"provenance": ran, **entry}
+    return kept
 
 
 def main() -> None:
@@ -314,13 +375,21 @@ def main() -> None:
         action="store_true",
         help="time one Hessian of each case and write nothing",
     )
+    parser.add_argument(
+        "--case",
+        action="append",
+        choices=sorted(CASES),
+        help="run these cases and keep the committed others",
+    )
     args = parser.parse_args()
-    out: dict = {"cases": {}}
+    names = sorted(set(args.case or CASES))
+    revision = git("rev-parse", "--short=12", "HEAD")
+    rest = sorted(set(CASES) - set(names))
+    out: dict = {"cases": committed(rest) if rest else {}}
     card = None
     arrays = {}
-    total = 0.0
     with tempfile.TemporaryDirectory(prefix="casscf_cubic_") as scratch:
-        for name in sorted(CASES):
+        for name in names:
             runner = Runner(args.binary, pathlib.Path(scratch))
             if args.time:
                 runner.hessian(CASES[name], FORMALDEHYDE_SKEW)
@@ -332,7 +401,7 @@ def main() -> None:
             entry["gradient_norm"] = runner.gradient
             entry["response_residual"] = runner.response
             card = runner.card
-            total += runner.seconds
+            entry["provenance"] = {"card": card, "revision": revision}
             out["cases"][name] = entry
             arrays[name] = d
             print(
@@ -357,8 +426,8 @@ def main() -> None:
             else f" --binary {args.binary.resolve().relative_to(ROOT)}",
         ),
         "card": card,
-        "revision": git("rev-parse", "--short=12", "HEAD"),
-        "seconds": round(total, 1),
+        "revision": revision,
+        "seconds": round(sum(c["seconds"] for c in out["cases"].values()), 1),
     }
     (DATA / f"{STEM}.json").write_text(json.dumps(out, indent=2, sort_keys=True) + "\n")
 

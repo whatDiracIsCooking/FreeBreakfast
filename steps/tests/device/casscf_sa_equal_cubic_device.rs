@@ -8,12 +8,10 @@
 //! `cubic.json` records the block's φ, under the cubic's bound of 1 per
 //! bohr, its χ, and z^x's products beside the root and the residuals.
 //!
-//! The harness's arrays at the block are `casscf_sa_cubic_device.rs`'
-//! nightly check, the directional reference's `sa_equal`
-//! `casscf_sa_cubic_directional_device.rs`', and this case too is the
-//! nightly's (`docs/testing.md`, "Slow cases"): its chain is over the
-//! bar's 1.5 s on the GH200. The state-specific
-//! `casscf_cubic_device.rs`' case is the cubic chain's fast
+//! The harness's total at an equal pair is `casscf_sa_cubic_device.rs`'
+//! nightly check, and this case too is the nightly's (`docs/testing.md`,
+//! "Slow cases"): its chain is over the bar's 1.5 s on the GH200. The
+//! state-specific `casscf_cubic_device.rs`' case is the cubic chain's fast
 //! representative.
 
 #![expect(
