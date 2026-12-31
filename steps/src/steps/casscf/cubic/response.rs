@@ -30,9 +30,12 @@
 //! group `(3 n_atom)³` in C order as held: `casscf_cubic_response_e2.npy`,
 //! `casscf_cubic_response_e1.npy` and `casscf_cubic_response_e0.npy`,
 //! written under `[casscf_cubic_response] write` and read into the groups
-//! by its load, which makes no pass.
+//! by its load, which makes no pass; and at a state average's root
+//! `casscf_cubic_response.json`, ‖z‖, z^x's products and residuals and the
+//! block's φ and χ, which the load reads too.
 
 mod body;
+mod record;
 mod zx;
 
 pub(super) use body::{At, Averaged, InputSpans, PointSpans, atoms, groups, pack, past};
@@ -139,13 +142,13 @@ impl CasscfCubicResponseOutput {
         &self.moved
     }
 
-    /// z^x's columns' unreduced residuals, empty for one root and loaded.
+    /// z^x's columns' unreduced residuals, empty for one root.
     #[must_use]
     pub fn zx_residuals(&self) -> &[f64] {
         &self.zx_residuals
     }
 
-    /// ‖z‖, the gradient's multiplier's norm, 0 for one root and loaded.
+    /// ‖z‖, the gradient's multiplier's norm, 0 for one root.
     #[must_use]
     pub fn z_norm(&self) -> f64 {
         self.z_norm
@@ -154,20 +157,20 @@ impl CasscfCubicResponseOutput {
     /// At dynamic weights `‖Σ_r (w_r(E) − w_r) g_r‖`, what the weights the
     /// CASSCF held, `w_r`, leave of the orbital gradient at its energies'
     /// own, `w_r(E)` (`docs/casscf_cubic.md`, "The residuals"); 0 at fixed
-    /// weights and loaded.
+    /// weights.
     #[must_use]
     pub fn weights_residual(&self) -> f64 {
         self.weights_residual
     }
 
-    /// z^x's columns' products of H̃, empty for one root and loaded.
+    /// z^x's columns' products of H̃, empty for one root.
     #[must_use]
     pub fn zx_products(&self) -> &[usize] {
         &self.zx_products
     }
 
     /// The block's φ, the largest `|φ^x_Is|` (`docs/casscf_cubic.md`,
-    /// "The pair bound"), beside an eliminated pair; `None` loaded.
+    /// "The pair bound"), beside an eliminated pair.
     #[must_use]
     pub fn phi(&self) -> Option<f64> {
         self.phi
@@ -175,7 +178,7 @@ impl CasscfCubicResponseOutput {
 
     /// The block's χ, the largest `|ℍ^xy_Is| / |E_I − E_s|`
     /// (`docs/casscf_cubic.md`, "The pair bound"), 0 with no eliminated
-    /// pair holding root I, beside an eliminated pair; `None` loaded.
+    /// pair holding root I, beside an eliminated pair.
     #[must_use]
     pub fn chi(&self) -> Option<f64> {
         self.chi
@@ -350,17 +353,19 @@ impl Step<MainBus> for CasscfCubicResponseStep {
     }
 }
 
-/// Its three groups' files (the module doc's "Its files").
+/// Its groups' files and record (the module doc's "Its files").
 impl Entry for CasscfCubicResponseStep {
     type Options = crate::StepTable;
 
-    fn files(_: &Config, dims: &Dims) -> Vec<File<CasscfCubicResponseOutput>> {
+    fn files(config: &Config, dims: &Dims) -> Vec<File<CasscfCubicResponseOutput>> {
         let groups: [(&str, HostArray<CasscfCubicResponseOutput>); 3] = [
             ("casscf_cubic_response_e2.npy", (|o| &o.e2, |o| &mut o.e2)),
             ("casscf_cubic_response_e1.npy", (|o| &o.e1, |o| &mut o.e1)),
             ("casscf_cubic_response_e0.npy", (|o| &o.e0, |o| &mut o.e0)),
         ];
-        cube_files(dims, groups)
+        let mut files = cube_files(dims, groups);
+        files.extend((config.options::<CasscfStep>().nroots > 1).then(record::record));
+        files
     }
 
     /// Beside an eliminated pair, the block's φ and χ (`docs/casscf_cubic.md`,

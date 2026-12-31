@@ -298,7 +298,8 @@ fn a_basis_past_the_cubic_kernels_reach_is_refused() {
 /// At dynamic weights `[casscf_cubic_roots] load`, a step with no files,
 /// and `[casscf_cubic_response] load`, whose z^x `casscf_cubic_roots`
 /// reads and no file holds, each `InvalidConfig` naming its key, the
-/// files the second has all there; at fixed weights the second is taken.
+/// files the second has all there; at fixed weights the second is taken,
+/// and without its record, where `cubic`'s residuals are, refused.
 /// Water's arrays are zeros of the right shapes, whose headers alone a dry
 /// budget reads.
 #[test]
@@ -309,6 +310,8 @@ fn a_load_that_would_leave_an_array_unfilled_is_refused_at_dynamic_weights() {
         let file = input.join(format!("casscf_cubic_response_{group}.npy"));
         fb_io::npy::write_npy_c(&file, &[9; 3], &[0.0; 729]).unwrap();
     }
+    let record = input.join("casscf_cubic_response.json");
+    std::fs::write(&record, "{}").unwrap();
     let dry = |weights: &str, table: &str| {
         let tables = format!("{CASSCF}nroots = 2\n{weights}[cubic]\n[{table}]\nload = true\n");
         let mut config = Config::parse(&text("", &tables), &common::geometry("")).unwrap();
@@ -324,5 +327,13 @@ fn a_load_that_would_leave_an_array_unfilled_is_refused_at_dynamic_weights() {
         let start = format!("[{table}] load = true: ");
         assert!(error.message.starts_with(&start), "{error}");
     }
-    dry("weights = [0.6, 0.4]\n", "casscf_cubic_response").expect("fixed weights take the load");
+    let fixed = || dry("weights = [0.6, 0.4]\n", "casscf_cubic_response");
+    fixed().expect("fixed weights take the load");
+    std::fs::remove_file(&record).unwrap();
+    let Err(error) = fixed() else {
+        panic!("the record's absence is refused");
+    };
+    assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+    let missing = error.message.contains("casscf_cubic_response.json");
+    assert!(missing, "{error}");
 }

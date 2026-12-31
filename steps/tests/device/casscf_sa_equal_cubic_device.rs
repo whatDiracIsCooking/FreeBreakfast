@@ -6,7 +6,8 @@
 //! φ^x reach `casscf_cubic_response`'s eq. elim, every z^x column's
 //! unreduced residual is under `[casscf] response_tolerance`, and
 //! `cubic.json` records the block's φ, under the cubic's bound of 1 per
-//! bohr, its χ, and z^x's products beside the root and the residuals.
+//! bohr, its χ, and z^x's products beside the root and the residuals. A
+//! second run that loads every step past the SCF records the same.
 //!
 //! The harness's total at an equal pair is `casscf_sa_cubic_device.rs`'
 //! nightly check, and this case too is the nightly's (`docs/testing.md`,
@@ -29,10 +30,22 @@ use crate::common;
 /// The cubic's bound on an eliminated pair's mixing rate, per bohr.
 const MIXING: f64 = 1.0;
 
-/// The case's config writing into `output`.
+/// The tables past the SCF and `[casscf]` that the first run writes and
+/// the second loads.
+const TABLES: [&str; 6] = [
+    "casscf_response",
+    "df_hessian",
+    "casscf_hessian_response",
+    "hessian",
+    "df_cubic",
+    "casscf_cubic_response",
+];
+
+/// The case's config writing into `output`, or with `input` reading every
+/// step past the SCF from it.
 // FULL CHAIN: the SCF's guess, the case's small system: the record is the
 // steps' own, with no reference to start from.
-fn config(output: &Path) -> Config {
+fn config(output: &Path, input: Option<&Path>) -> Config {
     // In bohr.
     let reference = serde_json::json!({
         "name": "lih_sto3g",
@@ -46,9 +59,20 @@ fn config(output: &Path) -> Config {
         "aux_basis": "def2-universal-jkfit",
     });
     let mut config = common::reference_config(&reference, "casscf_sa_equal_cubic_");
-    let casscf = "ncas = 2\nnelecas = 2\nnroots = 2\nconv_tol = 1e-12\nconv_tol_grad = 1e-9\n\
-                  response_tolerance = 1e-10\n";
-    config.set_table("casscf", casscf).unwrap();
+    let files = match input {
+        Some(_) => "load = true\n",
+        None => "write = true\n",
+    };
+    let casscf = format!(
+        "ncas = 2\nnelecas = 2\nnroots = 2\nconv_tol = 1e-12\nconv_tol_grad = 1e-9\n\
+         response_tolerance = 1e-10\n{files}"
+    );
+    config.set_table("casscf", &casscf).unwrap();
+    for table in TABLES {
+        // A `[hessian]` table is at the cubic's root.
+        let root = if table == "hessian" { "root = 1\n" } else { "" };
+        config.set_table(table, &format!("{files}{root}")).unwrap();
+    }
     config
         .set_table(
             "scf",
@@ -56,6 +80,7 @@ fn config(output: &Path) -> Config {
         )
         .unwrap();
     config.set_table("cubic", "root = 1\n").unwrap();
+    config.input = input.map(Path::to_path_buf);
     config.output = Some(output.to_path_buf());
     config
 }
@@ -70,7 +95,7 @@ fn the_equal_weight_blocks_cubic_records_its_phi_and_products() {
     let _card = common::hold_the_card();
     let output = common::fresh_output("casscf_sa_equal_cubic_ran");
     let started = std::time::Instant::now();
-    let ran = run(config(&output), Backing::Real).unwrap();
+    let ran = run(config(&output, None), Backing::Real).unwrap();
     println!("the chain in {:.2} s", started.elapsed().as_secs_f64());
     let response = ran.plan.output(CasscfCubicResponseStep);
     let tolerance = 1e-10;
@@ -99,4 +124,20 @@ fn the_equal_weight_blocks_cubic_records_its_phi_and_products() {
         phi > 0.0 && phi <= MIXING,
         "the block's φ {phi:e} mixes the pair, within the cubic's bound"
     );
+    drop(ran);
+
+    let again = common::fresh_output("casscf_sa_equal_cubic_loaded");
+    run(config(&again, Some(&output)), Backing::Real).unwrap();
+    let text = std::fs::read_to_string(again.join("cubic.json")).unwrap();
+    let after: serde_json::Value = serde_json::from_str(&text).unwrap();
+    for key in [
+        "response_residual",
+        "residual_estimate",
+        "response_products",
+        "phi",
+        "chi",
+    ] {
+        println!("{key}: {}, loaded {}", record[key], after[key]);
+        assert_eq!(after[key], record[key], "{key} past the loaded response");
+    }
 }
