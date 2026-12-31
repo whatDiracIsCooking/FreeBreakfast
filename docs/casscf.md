@@ -152,10 +152,14 @@ strings, which hold every even spin. There each new direction is rewritten
 from its pivots, the determinants that fix a singlet over each spatial
 configuration, and the preconditioner's diagonal is its mean over each
 configuration, which keeps a singlet one; a cold start is made of
-singlets. The penalty stays. Each other solve is by the penalty alone: of
+singlets. Its σ is `Sigma::apply_singlets`, over the pivots alone and right
+on singlets alone, with no penalty, S² being zero there; ⟨S²⟩ still
+refuses a root. Each other solve is by the penalty and `Sigma::apply`: of
 another spin or of N_α ≠ N_β, over a restricted space, over more than 14
 open orbitals or of fewer singlets than the subspace, and one whose
-start has a vector of ⟨S²⟩ past 1e-6.
+start has a vector of ⟨S²⟩ past 1e-6. The last is known at the solve
+alone, so it runs in the singlets' smaller scratch, G a block of strings
+at a time.
 
 ## The loop
 
