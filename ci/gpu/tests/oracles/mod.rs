@@ -148,7 +148,7 @@ pub(crate) fn host_trans_rdm1(
 
 /// `d_K[pq] = ⟨c|E_pq|K⟩` of determinant `(ka, kb)` into `d`, `n²`, over
 /// K's lists.
-fn one_replacement(
+pub(crate) fn one_replacement(
     alpha: &StringSet,
     beta: &StringSet,
     c: &[f64],
@@ -173,7 +173,7 @@ fn one_replacement(
 /// `n × n` and Γ_tuvw `n⁴`, both row-major. γ is `Σ_r w_r host_rdm1`; Γ
 /// is `Σ_K w_r d_K[tu] d_K[wv] − δ_uv γ_tw` with `d_K[pq] = ⟨c|E_pq|K⟩`
 /// built per determinant over its lists and its outer product added
-/// element by element, where the device takes a syrk over chunks. The
+/// element by element, where the device takes a gemm over chunks. The
 /// port of `cpp-final:test/ci_oracles`' `host_rdm12`.
 pub(crate) fn host_rdm12(
     alpha: &StringSet,

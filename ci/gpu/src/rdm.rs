@@ -21,11 +21,11 @@
 //! `⟨K|E_vw|c⟩ = ⟨c|E_wv|K⟩`. D is gathered over each determinant's own
 //! lists, one thread a determinant, `a†_p a_q |K⟩ = s |J⟩` being
 //! `⟨J|E_pq|K⟩ = s`, into a `count × n²` column-major block a chunk of
-//! determinants, column `p n + q`. Then per chunk and root
-//! `M += w_r Dᵀ D`, a syrk's lower triangle, and `γ += w_r Dᵀ c_r`, a
-//! gemv; and one kernel writes `Γ_tuvw = M(tu, wv) − δ_uv γ_tw`. A thread
-//! owns its row and nothing is atomic, so a run's result does not depend on
-//! scheduling. The cost is `O(Σ_r dim n⁴)`, in the syrks.
+//! determinants, column `p n + q`. Then per chunk and root `M += w_r Dᵀ D`, a
+//! gemm, and `γ += w_r Dᵀ c_r`, a gemv; and one kernel writes
+//! `Γ_tuvw = M(tu, wv) − δ_uv γ_tw`. A thread owns its row and nothing is
+//! atomic, so a run's result does not depend on scheduling. The cost is
+//! `O(Σ_r dim n⁴)`, in the gemms.
 //!
 //! **The transition RDMs from the same D.** With D^I and D^J gathered over
 //! the bra I and the ket J, `⟨I|E_tu E_vw|J⟩ = Σ_K D^I_K[tu] D^J_K[wv]` and
@@ -35,11 +35,11 @@
 //! coupling's CSF term reads the antisymmetric part of
 //! (`docs/casscf_gradient.md`, "The coupling"). [`trans_rdm12`] is the
 //! symmetrized pair, ½ (PySCF's `trans_rdm12(I, J)` + `trans_rdm12(J, I)`):
-//! `M = ½ (D^Iᵀ D^J + D^Jᵀ D^I)` by a syr2k, its lower triangle as the syrk's, and
-//! `γ = ½ (D^Iᵀ c_J + D^Jᵀ c_I)` by two gemvs, then the same assembly,
-//! which holds for each order and so for their average. So γ is symmetric
-//! and Γ_tuvw = Γ_vwtu = Γ_utwv, what a real Hamiltonian's ⟨I|H|J⟩ reads,
-//! and with I = J both are [`rdm12`]'s at weight 1 on that vector.
+//! `M = ½ (D^Iᵀ D^J + D^Jᵀ D^I)` by two gemms and `γ = ½ (D^Iᵀ c_J +
+//! D^Jᵀ c_I)` by two gemvs, then the same assembly, which holds for each
+//! order and so for their average. So γ is symmetric and
+//! Γ_tuvw = Γ_vwtu = Γ_utwv, what a real Hamiltonian's ⟨I|H|J⟩ reads, and
+//! with I = J both are [`rdm12`]'s at weight 1 on that vector.
 //!
 //! **Its own gather, not the sigma's.** [`crate::sigma`]'s D is packed over
 //! the pairs `v ≥ w` as `D_vw + D_wv`, all σ and γ need, but Γ's q and v are
@@ -73,12 +73,12 @@
 //! intermediate, where a sum through K can need more than one hole below
 //! the ket's least.
 //!
-//! **[`Layout::Symmetric`] halves the gather and the syrk.** For a vector
+//! **[`Layout::Symmetric`] halves the gather and the gemm.** For a vector
 //! symmetric under the swap of the two strings, over one set for both
 //! spins, the spin-summed `E_tu` commutes with the swap, so `D_K` is `D` of
 //! K's mirror, and a sum over every K is a sum over the triangle with
 //! weight 2 off its diagonal: the gather walks the triangle's rows alone,
-//! each off-diagonal one scaled by √2, so the syrk gives M exactly, and the
+//! each off-diagonal one scaled by √2, so the gemm gives M exactly, and the
 //! packed c's own √2 completes γ's product. The same holds pairwise for two
 //! such vectors, so the transition RDMs take it too, both vectors packed.
 //!
@@ -120,7 +120,7 @@ use fb_core::error_handling::Status;
 use fb_core::{eq, le};
 use fb_core_gpu::budget::rows_under;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, LOWER, OP_T, part, part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, part, part_mut, split_at_mut,
 };
 pub use rdm4_f::{rdm4_f, rdm4_f_scratch_len};
 
@@ -243,7 +243,7 @@ pub fn scratch_len(n: usize, rows: usize) -> usize {
 ///
 /// Each vector is `rows` long in `layout` and they lie side by side, root r at
 /// `[r rows, (r + 1) rows)`. Per root of nonzero weight and chunk, the
-/// library's [`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d), the syrk
+/// library's [`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d), the gemm
 /// and the gemv, then [`fb_ci_rdm_assemble`](crate::fb_ci_rdm_assemble).
 /// A single state is `weights = [1.0]`; for γ and Γ to be RDMs the vectors
 /// are unit ones. [`Layout::Symmetric`] takes packed vectors symmetric
@@ -251,11 +251,11 @@ pub fn scratch_len(n: usize, rows: usize) -> usize {
 /// Vectors that are no roots, `c ± z` at the roots' weights, are taken as
 /// they are, the derivative of the RDMs along z being half the difference.
 /// Over a restricted space, whose tables `alpha` carries, the vectors are
-/// the space's, the syrk's D runs over the extended space's rows and the
+/// the space's, the gemm's D runs over the extended space's rows and the
 /// gemv's over the space's (the module's).
 ///
 /// # Errors
-/// The failure of an enqueue, a launch, the syrk or the gemv.
+/// The failure of an enqueue, a launch, the gemm or the gemv.
 #[debug_requires(
     eq!(alpha.n_orbitals(), beta.n_orbitals()) && le!(1, alpha.n_orbitals()),
     "the sets span the same orbitals"
@@ -333,7 +333,12 @@ pub fn rdm12(
                 reason = "gather_pairs' contracts: the rows' end fits an i32, and n is at most 64"
             )]
             let (ci, nni) = (count as i32, nn as i32);
-            gpu.syrk(LOWER, OP_T, nni, ci, w, &dc, ci, 1.0, &mut m, nni)?;
+            // Not the syrk of half the flops, which at D's shape, n² columns
+            // of tens of thousands of rows, is the slower one
+            // (`docs/measured/casscf.md`, "The RDMs' products").
+            gpu.gemm(
+                OP_T, OP_N, nni, nni, ci, w, &dc, ci, &dc, ci, 1.0, &mut m, nni,
+            )?;
             if extended == rows {
                 gpu.gemv(
                     OP_T,
@@ -428,18 +433,18 @@ pub fn trans_rdm1(
 /// `γ = ½ (⟨bra|E_tu|ket⟩ + ⟨ket|E_tu|bra⟩)` goes into `gamma` and Γ alike into
 /// `gamma2`, in [`rdm12`]'s convention and order. Per chunk,
 /// [`fb_ci_rdm_gather_d`](crate::fb_ci_rdm_gather_d) of both vectors' D,
-/// `M += ½ (D_braᵀ D_ket + D_ketᵀ D_bra)` by a syr2k and
+/// `M += ½ (D_braᵀ D_ket + D_ketᵀ D_bra)` by two gemms and
 /// `γ += ½ (D_braᵀ ket + D_ketᵀ bra)` by two gemvs, then
 /// [`fb_ci_rdm_assemble`](crate::fb_ci_rdm_assemble). The same with `bra`
 /// and `ket` swapped, ½ (PySCF's `trans_rdm12(bra, ket)` +
 /// `trans_rdm12(ket, bra)`); with `bra` equal to `ket`, [`rdm12`]'s at
 /// weight 1. [`Layout::Symmetric`] takes two packed vectors, each symmetric
 /// under the swap of the two strings. Over a restricted space, whose tables
-/// `alpha` carries, the syr2k's D runs over the extended space's rows and
+/// `alpha` carries, the gemms' D runs over the extended space's rows and
 /// the gemvs' over the space's (the module's).
 ///
 /// # Errors
-/// The failure of an enqueue, a launch, the syr2k or a gemv.
+/// The failure of an enqueue, a launch, a gemm or a gemv.
 #[debug_requires(
     eq!(alpha.n_orbitals(), beta.n_orbitals()) && le!(1, alpha.n_orbitals()),
     "the sets span the same orbitals"
@@ -512,9 +517,11 @@ pub fn trans_rdm12(
             reason = "gather_pairs' contracts: the rows' end fits an i32, and n is at most 64"
         )]
         let (nn, count_i) = (nn as i32, count as i32);
-        gpu.syr2k(
-            LOWER, OP_T, nn, count_i, 0.5, &db, count_i, &dk, count_i, 1.0, &mut m, nn,
-        )?;
+        for (x, y) in [(&db, &dk), (&dk, &db)] {
+            gpu.gemm(
+                OP_T, OP_N, nn, nn, count_i, 0.5, x, count_i, y, count_i, 1.0, &mut m, nn,
+            )?;
+        }
         if extended == rows {
             let (ket_at, bra_at) = (part(ket, begin, count), part(bra, begin, count));
             for (x, v) in [(&db, &ket_at), (&dk, &bra_at)] {

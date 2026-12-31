@@ -1,7 +1,7 @@
 // The determinant CI's state-averaged 2-RDM on the device: the gather of D,
 // D_K(pq) = <c| E_pq |K>, over each determinant's own replacement lists, and
 // Gamma's assembly from M and gamma, with their launch wrappers (rdm.h). The
-// products between the two, M += w D^T D (a syrk) and gamma += w D^T c (a
+// products between the two, M += w D^T D (a gemm) and gamma += w D^T c (a
 // gemv), are on the crate's side. Forked from cpp-final:src/ci/rdm/ci_rdm.cu;
 // one source for both backends -- nvcc under CUDA, clang -x hip under HIP.
 //

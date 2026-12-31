@@ -13,10 +13,12 @@
 //! The bars, by analysis (`docs/casscf.md`, "The bars"): against the
 //! oracle, 1e-12 of the largest element of each, since both sum the same
 //! products of order one, a few hundred a determinant, in another order (a
-//! syrk over chunks against an outer product per determinant), so the
+//! gemm over chunks against an outer product per determinant), so the
 //! difference is roundoff, ~1e-15 a term; against PySCF, 1e-10 on each
 //! element, the vectors being the stored ones, so the only difference is
-//! PySCF's own summation, roundoff alone.
+//! PySCF's own summation, roundoff alone. `rdm12`'s and `trans_rdm12`'s Γ
+//! at CAS(10,10) are held to the library's `syrk` and `syr2k` of the same D
+//! besides, at the oracle's bar.
 
 #![expect(clippy::unwrap_used, reason = "a test binary")]
 #![expect(
@@ -28,18 +30,18 @@
 
 mod oracles;
 
-use std::f64::consts::FRAC_1_SQRT_2;
+use std::f64::consts::{FRAC_1_SQRT_2, SQRT_2};
 
 use fb_ci::rdm::{rdm12, scratch_len, trans_rdm1, trans_rdm12};
 use fb_ci::sigma::Layout;
 use fb_ci::strings::{DeviceStringSet, Space, StringSet};
-use fb_core::primitives::max_abs;
+use fb_core::primitives::{lower_index, max_abs, triangle_len};
 use fb_core::testing::{Seeded, fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceScratch, Kind, Layout as Scratch, Ledger};
-use fb_core_gpu::device::{GpuResources, Stream};
+use fb_core_gpu::device::{GpuResources, LOWER, OP_T, Stream};
 use fb_core_gpu::testing::{download, upload};
 use oracles::space::{LOWER_SPACES, Ras, host_trans_rdm1_space, host_trans_rdm12_space};
-use oracles::{host_rdm12, host_trans_rdm1, host_trans_rdm12};
+use oracles::{host_rdm12, host_trans_rdm1, host_trans_rdm12, one_replacement};
 
 /// A block of `k` random unit vectors of `dim`.
 fn unit_block(dim: usize, k: usize, rng: &mut Seeded) -> Vec<f64> {
@@ -49,6 +51,25 @@ fn unit_block(dim: usize, k: usize, rng: &mut Seeded) -> Vec<f64> {
         v.iter_mut().for_each(|a| *a /= norm);
     }
     x
+}
+
+/// A block of `k` random unit vectors over `m` strings of either spin,
+/// `m²` each, symmetric under their swap: the mean of a vector and its
+/// mirror, normalized.
+fn swap_symmetric_block(m: usize, k: usize, rng: &mut Seeded) -> Vec<f64> {
+    let mut full = unit_block(m * m, k, rng);
+    for v in full.chunks_mut(m * m) {
+        for a in 0..m {
+            for b in 0..a {
+                let mean = 0.5 * (v[a * m + b] + v[b * m + a]);
+                v[a * m + b] = mean;
+                v[b * m + a] = mean;
+            }
+        }
+        let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
+        v.iter_mut().for_each(|a| *a /= norm);
+    }
+    full
 }
 
 /// The device copy of `set` in `table` on GPU 0, with the tables of
@@ -245,20 +266,7 @@ fn symmetric_layout(sets: &[(usize, usize)]) {
         let set = StringSet::new(n, e).unwrap();
         let m = set.count();
         let mut rng = Seeded::splitmix64(1959 + m as u64);
-        // Swap-symmetric full vectors: the mean of each and its mirror,
-        // normalized.
-        let mut full = unit_block(m * m, weights.len(), &mut rng);
-        for v in full.chunks_mut(m * m) {
-            for a in 0..m {
-                for b in 0..a {
-                    let mean = 0.5 * (v[a * m + b] + v[b * m + a]);
-                    v[a * m + b] = mean;
-                    v[b * m + a] = mean;
-                }
-            }
-            let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
-            v.iter_mut().for_each(|a| *a /= norm);
-        }
+        let full = swap_symmetric_block(m, weights.len(), &mut rng);
         let packed = host_pack(m, &full);
         let (gamma, gamma2) = run(
             &budget,
@@ -518,18 +526,7 @@ fn symmetric_transition_rdms(sets: &[(usize, usize)]) {
         let set = StringSet::new(n, e).unwrap();
         let m = set.count();
         let mut rng = Seeded::splitmix64(3081 + m as u64);
-        let mut full = unit_block(m * m, 2, &mut rng);
-        for v in full.chunks_mut(m * m) {
-            for a in 0..m {
-                for b in 0..a {
-                    let mean = 0.5 * (v[a * m + b] + v[b * m + a]);
-                    v[a * m + b] = mean;
-                    v[b * m + a] = mean;
-                }
-            }
-            let norm = v.iter().map(|a| a * a).sum::<f64>().sqrt();
-            v.iter_mut().for_each(|a| *a /= norm);
-        }
+        let full = swap_symmetric_block(m, 2, &mut rng);
         let packed = host_pack(m, &full);
         let (bra, ket) = full.split_at(m * m);
         let (packed_bra, packed_ket) = packed.split_at(packed.len() / 2);
@@ -571,6 +568,112 @@ fn the_symmetric_transition_rdms_at_cas_10_10_match_the_host_oracles() {
         return;
     }
     symmetric_transition_rdms(&[(10, 5)]);
+}
+
+/// D of the full-layout vector `c` over one set for both spins, column
+/// `p n + q` of determinant K `⟨c|E_pq|K⟩`, column-major: over every
+/// determinant, then over the triangle `a ≥ b` alone, each off-diagonal
+/// row scaled by √2, the symmetric layout's.
+fn host_d(set: &StringSet, c: &[f64]) -> (Vec<f64>, Vec<f64>) {
+    let (m, nn) = (set.count(), set.n_orbitals().pow(2));
+    let (rows, folded) = (m * m, triangle_len(m));
+    let (mut full, mut triangle) = (vec![0.0; rows * nn], vec![0.0; folded * nn]);
+    let mut d = vec![0.0; nn];
+    for a in 0..m {
+        for b in 0..m {
+            one_replacement(set, set, c, (a, b), &mut d);
+            for (pq, &x) in d.iter().enumerate().filter(|(_, x)| **x != 0.0) {
+                full[pq * rows + a * m + b] = x;
+                if a >= b {
+                    let scale = if a == b { 1.0 } else { SQRT_2 };
+                    triangle[pq * folded + lower_index(a, b)] = scale * x;
+                }
+            }
+        }
+    }
+    (full, triangle)
+}
+
+/// `Γ_tuvw = M(tu, wv) − δ_uv γ_tw` from the lower triangle of the
+/// column-major `m`.
+fn host_assemble(n: usize, m: &[f64], gamma: &[f64]) -> Vec<f64> {
+    let nn = n * n;
+    let mut gamma2 = vec![0.0; nn * nn];
+    for (at, x) in gamma2.iter_mut().enumerate() {
+        let (tu, v, w) = (at / nn, at / n % n, at % n);
+        let wv = w * n + v;
+        *x = m[tu.max(wv) + nn * tu.min(wv)];
+        if tu % n == v {
+            *x -= gamma[tu / n * n + w];
+        }
+    }
+    gamma2
+}
+
+/// `rdm12`'s and `trans_rdm12`'s Γ at CAS(10,10), M by gemms, against the
+/// same D's M by the library's `syrk` and `syr2k` in this process, within
+/// 1e-12 of the largest element: two seeded swap-symmetric unit vectors,
+/// averaged at [0.7, 0.3] and as bra and ket, in either layout. The
+/// reference's D is the host's, its γ the call's own, which no product of
+/// M enters. The bar is the oracles', the same products of order one summed
+/// in another order.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_gemms_give_the_rank_k_updates_rdms_at_cas_10_10() {
+    let ledger = ledger();
+    let budget = ledger.budget("test");
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let stream = gpu.stream();
+    let set = StringSet::new(10, 5).unwrap();
+    let (n, m) = (set.n_orbitals(), set.count());
+    let (nn, weights) = (n * n, [0.7, 0.3]);
+    let mut rng = Seeded::splitmix64(7428);
+    let full = swap_symmetric_block(m, 2, &mut rng);
+    let packed = host_pack(m, &full);
+    let (full_d, folded_d): (Vec<_>, Vec<_>) = full.chunks(m * m).map(|c| host_d(&set, c)).unzip();
+    for (layout, x, d) in [
+        (Layout::Full, &full, &full_d),
+        (Layout::Symmetric, &packed, &folded_d),
+    ] {
+        let [k, order] = [d[0].len() / nn, nn].map(|x| i32::try_from(x).unwrap());
+        let on_card = [0, 1].map(|r: usize| upload(&budget, 0, stream, &d[r]).unwrap());
+        let zeros = vec![0.0; nn * nn];
+        let mut by_syrk = upload(&budget, 0, stream, &zeros).unwrap();
+        for (w, d) in weights.into_iter().zip(&on_card) {
+            gpu.syrk(LOWER, OP_T, order, k, w, d, k, 1.0, &mut by_syrk, order)
+                .unwrap();
+        }
+        let mut by_syr2k = upload(&budget, 0, stream, &zeros).unwrap();
+        let [bra, ket] = &on_card;
+        gpu.syr2k(
+            LOWER,
+            OP_T,
+            order,
+            k,
+            0.5,
+            bra,
+            k,
+            ket,
+            k,
+            1.0,
+            &mut by_syr2k,
+            order,
+        )
+        .unwrap();
+        let (gamma, gamma2) = run(&budget, &gpu, (&set, &set), layout, &weights, x);
+        let pair = x.split_at(x.len() / 2);
+        let (_, trans, trans2) = run_trans(&budget, &gpu, (&set, &set), layout, pair);
+        for (call, product, gamma, gamma2) in [
+            ("rdm12", &by_syrk, &gamma, &gamma2),
+            ("trans_rdm12", &by_syr2k, &trans, &trans2),
+        ] {
+            let product = download(&budget, 0, stream, product).unwrap();
+            let err = relative(gamma2, &host_assemble(n, &product, gamma));
+            println!("{call}, {layout:?}: {err:.2e} of the largest element");
+            assert!(err < 1e-12, "{call}, {layout:?}: Gamma off by {err:e}");
+        }
+    }
 }
 
 /// Against PySCF: every ordered pair of the CI vectors `direct_spin1.json`
