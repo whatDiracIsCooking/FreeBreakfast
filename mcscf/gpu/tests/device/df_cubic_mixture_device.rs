@@ -4,9 +4,9 @@
 //! k = 2, 1 and 0, every pair's rotation a parameter, on
 //! `dw_casscf_cubic.json`'s skew H₂CO SA-2 CAS(4,3), STO-3G over
 //! cc-pVDZ-JKFIT, at its committed point, through
-//! [`casscf_dw_plan`](crate::casscf_dw_plan)'s [`thirds_at`] at
-//! [`Thirds::Rho`] (the plan's own λ^x, every pair rotating at the dynamic
-//! weights), ρ the plan's seeded [`rho`](crate::casscf_dw_plan::rho).
+//! [`casscf_dw_plan`](crate::casscf_dw_plan)'s shared plans (the plan's own
+//! λ^x, every pair rotating at the dynamic weights), ρ the plan's seeded
+//! [`rho`](crate::casscf_dw_plan::rho).
 //!
 //! - **Check (a)**: the sum against the harness's per-root `de_xyz[s]`
 //!   combined at ρ (`tools/emit/casscf_cubic_prototype.py`), each entry
@@ -18,19 +18,16 @@
 //!   by `k2_averaged`, `k1` and `k0` at z = 0 in the same run to [`PATH`]
 //!   of their largest element.
 //!
-//! Every case is slow, the nightly's (`docs/testing.md`, "Slow cases"):
-//! β = 10's one entry (2, 2, 2) at coordinate 2, the carbon's z, in the
-//! plan the family shares ([`one_coordinate`]) and from a plan of its own,
-//! coordinates 2 and 4, the carbon's z and the oxygen's y, and the `2³`
-//! entries over them, and the whole tensor at β = 10.
-
-use std::time::Instant;
+//! Both cases are slow, the nightly's (`docs/testing.md`, "Slow cases"),
+//! each in a plan the family shares: the whole tensor at β = 10
+//! ([`whole`]), and `mixture` over one coordinate, the entry (2, 2, 2) at
+//! the carbon's z, at β = 3 ([`one_coordinate`]).
 
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
 
 use crate::casscf_dw_plan::{
-    AVERAGED_ROOT, BODY_ROOT, Kept, TOLERANCE, Thirds, case_of, one_coordinate, thirds_at,
+    AVERAGED_ROOT, BODY_ROOT, Kept, TOLERANCE, case_of, one_coordinate, whole,
 };
 
 /// The harness.
@@ -46,21 +43,7 @@ fn read(file: &str) -> Vec<f64> {
     fb_io::npy::read_npy(&path).expect(file).data
 }
 
-/// D_xyz E_ρ at `beta` over the entries whose indices are all in
-/// `coordinates`, from a plan of its own.
-fn e_rho_matches_the_harness(beta: f64, coordinates: &[usize]) {
-    let start = Instant::now();
-    let plan = thirds_at(
-        "dw_casscf_derivatives.json",
-        beta,
-        ("sto-3g", HARNESS),
-        (coordinates, Thirds::Rho),
-    );
-    println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
-    e_rho_matches(&Kept::of(plan));
-}
-
-/// D_xyz E_ρ in `plan` over the entries whose indices are all in its
+/// D_xyz E_ρ in `kept` over the entries whose indices are all in its
 /// coordinates, against the harness's roots at its β combined at ρ, and
 /// `mixture`'s groups against the roots' own.
 fn e_rho_matches(kept: &Kept) {
@@ -129,44 +112,24 @@ fn e_rho_matches(kept: &Kept) {
     );
 }
 
-/// Slow (`docs/testing.md`, "Slow cases"): the shared plan's nineteen steps;
+/// Slow (`docs/testing.md`, "Slow cases"): the family's shared plan;
 /// `k2_first_order_values_are_the_harness_g_xy_a` and
 /// `k3_at_one_root_is_the_state_specific` are its family's representatives.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn e_rho_matches_the_harness_in_the_shared_plan() {
-    if fast_tests() {
-        return;
-    }
-    e_rho_matches(one_coordinate());
-}
-
-/// Slow ("Slow cases"): the gate checks the entry in the shared plan.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn e_rho_matches_the_harness_at_beta_10_at_one_coordinate() {
-    if fast_tests() {
-        return;
-    }
-    e_rho_matches_the_harness(10.0, &[2]);
-}
-
-/// Slow ("Slow cases"): the gate runs β = 10 at one coordinate.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn e_rho_matches_the_harness_at_beta_10_over_two_coordinates() {
-    if fast_tests() {
-        return;
-    }
-    e_rho_matches_the_harness(10.0, &[2, 4]);
-}
-
-/// Slow ("Slow cases"): the gate runs β = 10 over two coordinates.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn e_rho_matches_the_harness_at_beta_10() {
     if fast_tests() {
         return;
     }
-    e_rho_matches_the_harness(10.0, &(0..12).collect::<Vec<_>>());
+    e_rho_matches(whole());
+}
+
+/// Slow ("Slow cases"): one entry.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn e_rho_matches_the_harness_at_beta_3_at_one_coordinate() {
+    if fast_tests() {
+        return;
+    }
+    e_rho_matches(one_coordinate());
 }

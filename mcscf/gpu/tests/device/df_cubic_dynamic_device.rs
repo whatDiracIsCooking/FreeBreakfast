@@ -20,20 +20,17 @@
 //!   are linear in the three together);
 //! - the total against `cubic`.
 //!
-//! Every case is slow, the nightly's (`docs/testing.md`, "Slow cases").
-//! The products are host arithmetic on each root's path, checked at β = 10
-//! over the whole tensor, in the plan the family shares
-//! ([`one_coordinate`]: the paths do not depend on its coordinate) and from
-//! a plan of its own. The total reads every root's runs over every
-//! coordinate: the whole tensors at β = 3 and 10, which check the products
-//! too.
+//! Both cases are slow, the nightly's (`docs/testing.md`, "Slow cases"),
+//! each in a plan the family shares: at β = 10 the whole tensors
+//! ([`whole`]), and at β = 3 the products whole, host arithmetic on each
+//! root's path, and the total's entry (2, 2, 2) at coordinate 2, the
+//! carbon's z ([`one_coordinate`]). β enters the weights' derivatives and
+//! the solves' weights alone, so one β holds every entry.
 
 #![expect(
     clippy::disallowed_macros,
     reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
 )]
-
-use std::time::Instant;
 
 use fb_core::primitives::max_abs;
 use fb_core::testing::fast_tests;
@@ -43,8 +40,7 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 use serde_json::Value;
 
 use crate::casscf_dw_plan::{
-    AVERAGED_ROOT, BODY_ROOT, Kept, Scalars, TOLERANCE, Thirds, case_of, one_coordinate, paths_at,
-    scalars, thirds_at,
+    AVERAGED_ROOT, BODY_ROOT, Kept, Scalars, TOLERANCE, case_of, one_coordinate, scalars, whole,
 };
 
 /// The harness.
@@ -58,23 +54,38 @@ fn read(file: &str) -> Vec<f64> {
 }
 
 /// `got`, at `(x n + y) n + z`, against the harness's `want`, at
-/// `x + n (y + n z)`, within twice `bar` plus the residual term and the
-/// fit's rounding, printed.
-fn check(name: &str, (got, want): (&[f64], &[f64]), (bar, h): (f64, &Value)) {
+/// `x + n (y + n z)`, over the entries whose indices are all in
+/// `coordinates`, within twice `bar` plus the residual term and the fit's
+/// rounding, printed.
+fn check(
+    name: &str,
+    (got, want): (&[f64], &[f64]),
+    coordinates: &[usize],
+    (bar, h): (f64, &Value),
+) {
     let n = (want.len() as f64).cbrt().round() as usize;
     assert_eq!((got.len(), want.len()), (n * n * n, n * n * n), "{name}");
     let bound =
         2.0 * bar + h["residual_term"].as_f64().expect("residual_term") + FIT * max_abs(want);
-    let off = (0..n * n * n).fold(0.0_f64, |l, at| {
-        let (x, y, z) = (at % n, at / n % n, at / (n * n));
-        l.max((got[(x * n + y) * n + z] - want[at]).abs())
-    });
+    let (mut off, mut top) = (0.0_f64, 0.0_f64);
+    for &x in coordinates {
+        for &y in coordinates {
+            for &z in coordinates {
+                let w = want[x + n * (y + n * z)];
+                off = off.max((got[(x * n + y) * n + z] - w).abs());
+                top = top.max(w.abs());
+            }
+        }
+    }
     println!(
-        "{name}: off {off:.3e} of {:.3e}, bar {bound:.3e}, {:.3} of the bar",
-        max_abs(want),
+        "{name}: off {off:.3e} of {top:.3e}, bar {bound:.3e}, {:.3} of the bar",
         off / bound
     );
-    assert!(off <= bound, "{name}: {:.2} of its bar", off / bound);
+    assert!(
+        top > 0.0 && off <= bound,
+        "{name}: {:.2} of its bar",
+        off / bound
+    );
 }
 
 /// The harness's array `key` and its error bar.
@@ -102,6 +113,7 @@ fn products_match(kept: &Kept, h: &Value) {
         a_xy,
     } = &got;
     let (r, n3) = (s.roots(), 3 * s.n_atom());
+    let every: Vec<usize> = (0..n3).collect();
     let weights = DynamicWeights::new(s.beta).expect("a positive β");
     let (zero_r, zero_x, zero_xy) = (vec![0.0; r], vec![0.0; r * n3], vec![0.0; r * n3 * n3]);
     let at = |a: &[f64], a_x: &[f64], a_xy: &[f64]| {
@@ -125,62 +137,24 @@ fn products_match(kept: &Kept, h: &Value) {
     check(
         "the splits",
         (&at(&zero_r, a_x, a_xy), &splits),
+        &every,
         (splits_bar, h),
     );
     check(
         "the weights' term",
         (&at(a, &zero_x, &zero_xy), &less),
+        &every,
         (w_bar, h),
     );
 }
 
-/// Slow (`docs/testing.md`, "Slow cases"): the shared plan's nineteen steps;
-/// `the_dynamic_cubics_pieces_match_the_harness_at_beta_10` is its family's
-/// representative.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_products_match_the_harness_in_the_shared_plan() {
-    if fast_tests() {
-        return;
-    }
-    let kept = one_coordinate();
-    let (_, h) = case_of(HARNESS, kept.shared.beta);
+/// Eq. dw's total in `kept` over the entries whose indices are all in its
+/// coordinates against the harness's `cubic`, and the products whole.
+fn the_total_matches(kept: &Kept) {
+    let s = &kept.shared;
+    let (_, h) = case_of(HARNESS, s.beta);
     converged(kept);
     products_match(kept, &h);
-}
-
-/// Slow ("Slow cases"): the gate checks the products in the shared plan.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_products_match_the_harness_at_beta_10() {
-    if fast_tests() {
-        return;
-    }
-    let (_, h) = case_of(HARNESS, 10.0);
-    let start = Instant::now();
-    let plan = paths_at("dw_casscf_derivatives.json", 10.0, ("sto-3g", HARNESS));
-    println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
-    let kept = Kept::of(plan);
-    converged(&kept);
-    products_match(&kept, &h);
-}
-
-/// Eq. dw's total at `beta` over every coordinate against the harness's
-/// `cubic`, and the products.
-fn the_total_matches_the_harness(beta: f64) {
-    let (_, h) = case_of(HARNESS, beta);
-    let start = Instant::now();
-    let coordinates: Vec<usize> = (0..12).collect();
-    let plan = thirds_at(
-        "dw_casscf_derivatives.json",
-        beta,
-        ("sto-3g", HARNESS),
-        (&coordinates, Thirds::Whole),
-    );
-    println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
-    let kept = Kept::of(plan);
-    converged(&kept);
-    products_match(&kept, &h);
 
     let sum = |e3: &[f64], groups: &[Vec<f64>; 3]| -> Vec<f64> {
         (0..e3.len())
@@ -192,7 +166,7 @@ fn the_total_matches_the_harness(beta: f64) {
     let term = sum(e3, &groups.got);
     let thirds = [BODY_ROOT, AVERAGED_ROOT]
         .map(|root| sum(&kept.root_third(root, false).e3, &kept.root_cubic(root).got));
-    let got = scalars(&kept);
+    let got = scalars(kept);
     let roots = Roots {
         energies: &kept.z.energies,
         energy_x: &got.energy_x,
@@ -201,28 +175,30 @@ fn the_total_matches_the_harness(beta: f64) {
         a_x: &got.a_x,
         a_xy: &got.a_xy,
     };
-    let weights = DynamicWeights::new(beta).expect("a positive β");
+    let weights = DynamicWeights::new(s.beta).expect("a positive β");
     let total = dynamic(weights, &roots, (&term, &[&thirds[0], &thirds[1]]));
     let (cubic, bar) = array(&h, "cubic");
-    check("the total", (&total, &cubic), (bar, &h));
+    check("the total", (&total, &cubic), &s.coordinates, (bar, &h));
 }
 
-/// Slow ("Slow cases"): the gate checks the products at β = 10.
+/// Slow (`docs/testing.md`, "Slow cases"): the family's shared plan;
+/// `the_dynamic_cubics_pieces_match_the_harness_at_beta_10` is its family's
+/// representative.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_total_matches_the_harness_at_beta_10() {
     if fast_tests() {
         return;
     }
-    the_total_matches_the_harness(10.0);
+    the_total_matches(whole());
 }
 
-/// Slow ("Slow cases").
+/// Slow ("Slow cases"): the total at one entry, the products whole.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_total_matches_the_harness_at_beta_3() {
     if fast_tests() {
         return;
     }
-    the_total_matches_the_harness(3.0);
+    the_total_matches(one_coordinate());
 }

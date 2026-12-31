@@ -71,7 +71,7 @@ integrals/sys code 0 8 0 33
 integrals/sys tests 2 0 0 5
 localization/gpu code 0 2 0 13
 mcscf/gpu code 4 65 7 677
-mcscf/gpu tests 80 2 1 112
+mcscf/gpu tests 80 2 1 109
 mp2/gpu tests 1 0 0 1
 mrpt/gpu code 2 175 51 863
 mrpt/gpu tests 181 35 28 583

@@ -51,7 +51,7 @@ integrals/gpu/tests/device/df_gradient_device.rs 2626
 integrals/gpu/tests/device/df_hessian_device.rs 2286
 integrals/host/src/boys/boys_series.rs 1183
 mcscf/gpu/src/testing/water.rs 1630
-mcscf/gpu/tests/device/casscf_dw_plan.rs 3633
+mcscf/gpu/tests/device/casscf_dw_plan.rs 3579
 mcscf/gpu/tests/device/df_cubic_k3_sa_harness_device.rs 1553
 mcscf/gpu/tests/device/gradient_device.rs 2001
 mcscf/gpu/tests/device/nac_device.rs 2144
