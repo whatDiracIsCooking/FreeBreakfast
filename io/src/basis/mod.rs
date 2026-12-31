@@ -76,7 +76,7 @@ use serde_json::Value;
 /// each set's canonical BSE name, and its document's bytes verbatim.
 /// `kBuiltinBases`. Reached through [`resolve_basis`] alone, which takes a
 /// path too.
-const BUILTIN: [(&str, &str); 19] = [
+const BUILTIN: [(&str, &str); 20] = [
     ("6-31G", include_str!("../../../data/basis/6-31g.json")),
     ("6-31G*", include_str!("../../../data/basis/6-31gstar.json")),
     (
@@ -116,6 +116,10 @@ const BUILTIN: [(&str, &str); 19] = [
         include_str!("../../../data/basis/cc-pCVTZ.json"),
     ),
     ("cc-pVDZ", include_str!("../../../data/basis/cc-pVDZ.json")),
+    (
+        "cc-pVDZ-no-H-p",
+        include_str!("../../../data/basis/cc-pVDZ-no-H-p.json"),
+    ),
     ("cc-pVTZ", include_str!("../../../data/basis/cc-pVTZ.json")),
     (
         "d-aug-cc-pVDZ",

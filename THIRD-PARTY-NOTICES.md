@@ -28,9 +28,10 @@ Everything below is one of five kinds:
 
 Copyright (c) 2020 The Molecular Sciences Software Institute, Virginia Tech
 
-Eighteen of the nineteen documents in `data/basis/` are Basis Set Exchange JSON,
+Nineteen of the twenty documents in `data/basis/` are Basis Set Exchange JSON,
 downloaded by `tools/basis/bse_download.py` from
-<https://www.basissetexchange.org/> and compiled into the binary:
+<https://www.basissetexchange.org/>, or cut from such a download, and compiled
+into the binary:
 
 | File | BSE name | Revision |
 | --- | --- | --- |
@@ -46,6 +47,7 @@ downloaded by `tools/basis/bse_download.py` from
 | `def2-SVPD.json` | def2-SVPD | 2018-09-07 |
 | `def2-TZVP.json` | def2-TZVP | 2018-09-07 |
 | `cc-pVDZ.json` | cc-pVDZ | 2018-10-03 |
+| `cc-pVDZ-no-H-p.json` | cc-pVDZ, modified | 2018-10-03 |
 | `cc-pVTZ.json` | cc-pVTZ | 2018-10-03 |
 | `aug-cc-pVDZ.json` | aug-cc-pVDZ | 2018-10-03 |
 | `aug-cc-pVTZ.json` | aug-cc-pVTZ | 2018-10-03 |
@@ -55,7 +57,7 @@ downloaded by `tools/basis/bse_download.py` from
 
 Each document keeps its own BSE header, including the per-element
 `references` and the revision metadata, so the provenance of every shell
-travels in the file itself. No exponent or coefficient was edited. Two
+travels in the file itself. No exponent or coefficient was edited. Three
 modifications were made. To the seven Pople sets: the `gto_cartesian` d shells
 (K–Kr in `6-31g.json`, Li–Kr in the two starred sets, Li–Ar in the two
 diffuse 6-31 sets, Na–Ar in the two 6-311 sets) are relabelled
@@ -64,7 +66,9 @@ each header's `function_types` and appends a note saying so to its
 `revision_description`. To the two core-valence sets, which BSE defines from
 Li: `tools/basis/add_elements.py` copies H and He, shells and `references`,
 from `cc-pVDZ.json` and `cc-pVTZ.json` (also BSE documents), and appends a
-note saying so to each `revision_description`. `data/basis/README.md` records
+note saying so to each `revision_description`. To `cc-pVDZ-no-H-p.json`, a copy
+of `cc-pVDZ.json`: hydrogen's p shell is deleted, and the header renamed and
+annotated to say so. `data/basis/README.md` records
 the exact commands and the element ranges.
 
 Full licence text: [Appendix B](#appendix-b-bsd-3-clause-licence). Clause 1

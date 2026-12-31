@@ -34,6 +34,7 @@ carries baked densities for (`data/sad/`), and a fitting set needs none.
 | `def2-SVPD.json` | `def2-SVPD` | Z 1–36 (H–Kr) | def2-SVP with Rappoport and Furche's diffuse functions; ECPs from Rb |
 | `def2-TZVP.json` | `def2-TZVP` | Z 1–36 (H–Kr) | all-electron to Kr; the ECPs start at Rb |
 | `cc-pVDZ.json` | `cc-pVDZ` | Z 1–18, 20–36 | no K |
+| `cc-pVDZ-no-H-p.json` | none | Z 1–18, 20–36 | **not a BSE set**: cc-pVDZ without hydrogen's p shell, opt-in; see below |
 | `cc-pVTZ.json` | `cc-pVTZ` | Z 1–18, 20–36 | no K |
 | `aug-cc-pVDZ.json` | `aug-cc-pVDZ` | Z 1–18, 21–36 | no K or Ca |
 | `aug-cc-pVTZ.json` | `aug-cc-pVTZ` | Z 1–18, 21–36 | no K or Ca |
@@ -43,7 +44,8 @@ carries baked densities for (`data/sad/`), and a fitting set needs none.
 | `minao.json` | `MINAO` | Z 1–18, 20–36 | **not from BSE**: converted from PySCF; see below |
 
 Filenames are whatever `tools/basis/bse_download.py` (or, for MINAO,
-`tools/minao_from_pyscf.py`) writes, so the regeneration commands below
+`tools/minao_from_pyscf.py`, and for cc-pVDZ-no-H-p, the script in its section)
+writes, so the regeneration commands below
 reproduce this directory byte for byte. The name a user writes
 in a config is **not** the filename: it is the `name` field inside the
 document, matched with `-`, `_` and spaces dropped and case ignored, so
@@ -74,6 +76,9 @@ tools/basis/add_elements.py data/basis/cc-pCVDZ.json --from data/basis/cc-pVDZ.j
 tools/basis/add_elements.py data/basis/cc-pCVTZ.json --from data/basis/cc-pVTZ.json --elements 1,2
 UV_PROJECT_ENVIRONMENT=$PWD/.venv uv run --group tools tools/minao_from_pyscf.py
 ```
+
+`cc-pVDZ-no-H-p.json` is then cut from `cc-pVDZ.json` by the script in its
+section below.
 
 The eighteen BSE sets are each BSE's latest version: version 1 for thirteen
 (the five 6-31 sets and `sto-3g` revised 2018-06-19, the three def2 sets
@@ -116,6 +121,53 @@ appends `Z = 1, 2 taken from cc-pVDZ by tools/basis/add_elements.py` to the
 element the document already has, so it never overwrites and a second run
 fails instead of changing the file. A PySCF reference reads these two
 documents, as for every other set, never PySCF's own `cc-pcvdz` table.
+
+## cc-pVDZ-no-H-p: cc-pVDZ without hydrogen's p shell
+
+**This is not BSE's cc-pVDZ, nor any published set.** It is `cc-pVDZ.json`
+with one shell deleted, hydrogen's p (exponent 0.727), so hydrogen has 2
+functions instead of 5. Every other element, helium and its p among them, is
+cc-pVDZ's shell for shell; `fb_io::basis`'
+`the_set_without_hydrogens_p_is_cc_pvdz_elsewhere` holds that.
+
+**It is for trajectories, by request only.** No default, example or reference
+uses it. The full L-RSB model has 422 functions in it against cc-pVDZ's 530.
+What that changes in one PC-QD-NEVPT2 step, against cc-pVDZ, the larger of the
+two states' values, with cc-pVDZ-JKFIT as the auxiliary set of both
+([`experimental/step_basis/`](../../experimental/step_basis/README.md)):
+
+| System | Gap, meV | Largest gradient change, hartree/bohr | Mean along X-H bonds | Coupling, largest change |
+|---|---:|---:|---:|---:|
+| PSB3 | -5.1 | 4.4e-3 | -3.4e-3 | 2.0 % |
+| Decapentaene | +8.9 | 3.2e-3 | -2.7e-3 | 0.4 % |
+| The L-RSB geometry, CAS(10,10) | +2.6 | 3.2e-3 | -2.9e-3 | 0.6 % |
+
+- **Keep one set for a whole trajectory**, and never pool its runs with
+  cc-pVDZ's: it is a different surface, with C-H and N-H bonds slightly
+  longer, and the two sets' absolute energies differ by up to 0.35 hartree.
+- **The table holds for cc-pVDZ-JKFIT**, which is fitted to full cc-pVDZ. What
+  that mismatch costs was not measured, nor were vibrations, barriers or where
+  an intersection lies.
+
+It is written from `cc-pVDZ.json`, from the repository root, by
+
+```python
+import json
+from pathlib import Path
+
+basis = Path("data/basis")
+document = json.loads((basis / "cc-pVDZ.json").read_text())
+hydrogen = document["elements"]["1"]
+hydrogen["electron_shells"] = [
+    s for s in hydrogen["electron_shells"] if s["angular_momentum"] == [0]
+]
+document["name"] = "cc-pVDZ-no-H-p"
+document["names"] = [document["name"]]
+document["description"] = "cc-pVDZ without hydrogen's p shell"
+document["revision_description"] += "; hydrogen's p shell left out (data/basis/README.md)"
+text = json.dumps(document, indent=2) + "\n"
+(basis / "cc-pVDZ-no-H-p.json").write_text(text)
+```
 
 ## 6-31G from potassium on: Cartesian, carried spherical
 
