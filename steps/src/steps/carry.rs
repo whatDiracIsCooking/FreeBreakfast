@@ -18,21 +18,22 @@
 //! geometry the file was converged at, Bᵀ S B is the identity to rounding
 //! and the orbitals are unchanged.
 //!
-//! [`Extrapolation`] is the CASSCF's start from two files, the last
-//! step's C₁ and the one's before it, C₀: C = orth(2 C₁′ − C₀′) in this
-//! run's S, the port of `experimental/zvector_solves`' `extrapolate`
-//! (`docs/step_files.md`, "The CASSCF's start").
+//! [`Extrapolation`] is the CASSCF's start from the last steps' files,
+//! C = orth(Σ_j w_j C_j′) in this run's S at [`fit::weights`]' w, the
+//! last's first (`docs/step_files.md`, "The CASSCF's start").
 
 use fb_core::error_handling::{Error, Result, Status};
-use fb_core_gpu::budget::{Layout, Lease, PinnedScratch, Span};
+use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, blas_extent, part, split_at_mut,
-    syevd_lwork,
+    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, blas_extent, part, part_mut,
+    split_at_mut, syevd_lwork,
 };
 use fb_core_gpu::turn_read;
 use fb_scf::Orthogonalizer;
 
 use crate::steps::GPU0;
+
+pub(crate) mod fit;
 
 /// The carry's tenants of gpu0's step scratch: S B, the products' small
 /// matrix and its inverse root, `n_ao²` each, and one [`Orthogonalizer`]
@@ -128,35 +129,42 @@ impl Carry {
 }
 
 /// The extrapolated start's tenants of gpu0's step scratch: S F, the MO
-/// overlap U, three work matrices, `n_ao²` each; the active block's host
-/// end, `ncas²`, and the core's and the virtuals' polar roots, one each a
-/// file; and the [`Carry`] of the difference.
+/// overlap U and two work matrices, `n_ao²` each; a [`File`] a point; the
+/// turn's two reads of the active overlap, `ncas²` each; and the [`Carry`]
+/// of the sum.
 pub(crate) struct Extrapolation {
-    n: usize,
-    core: usize,
-    active: usize,
+    shape: (usize, usize, usize),
     sf: Span<f64>,
     u: Span<f64>,
-    work: [Span<f64>; 3],
-    /// For C₀, then C₁: the active block's host end, and the core's and
-    /// the virtuals' roots, `None` for an empty block.
-    files: [(Span<f64>, [Option<Orthogonalizer>; 2]); 2],
+    work: [Span<f64>; 2],
+    files: Vec<File>,
+    /// Laid from [`fit::TURNED_FROM`] points.
+    turn: Option<[Span<f64>; 2]>,
     carry: Carry,
 }
 
+/// One point's tenants: the active block's host end, and the core's and
+/// the virtuals' polar roots, `None` for an empty block.
+struct File {
+    active: Span<f64>,
+    roots: [Option<Orthogonalizer>; 2],
+}
+
 impl Extrapolation {
-    /// The tenants at `n` AOs, `n_core` core and `n_act` active orbitals,
-    /// appended to the step's `device` and `pinned` layouts; `lwork` is
-    /// syevd's work at an order on gpu0.
+    /// The tenants at `n` AOs, `n_core` core and `n_act` active orbitals
+    /// over `points` files, appended to the step's `device` and `pinned`
+    /// layouts; `lwork` is syevd's work at an order on gpu0.
     ///
     /// # Errors
     /// `lwork`'s.
     pub(crate) fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         (n, n_core, n_act): (usize, usize, usize),
+        points: usize,
         mut lwork: impl FnMut(usize) -> Result<usize>,
     ) -> Result<Self> {
-        let mut file = |device: &mut Layout, pinned: &mut Layout| -> Result<_> {
+        let mut files = Vec::new();
+        for _ in 0..points {
             let mut root = |m: usize| -> Result<Option<Orthogonalizer>> {
                 if m == 0 {
                     return Ok(None);
@@ -165,152 +173,222 @@ impl Extrapolation {
                 Ok(Some(Orthogonalizer::new(device, pinned, (m, work))))
             };
             let roots = [root(n_core)?, root(n - n_core - n_act)?];
-            Ok((pinned.span(n_act * n_act), roots))
-        };
-        let files = [file(device, pinned)?, file(device, pinned)?];
+            let active = pinned.span(n_act * n_act);
+            files.push(File { active, roots });
+        }
+        let mut read = || pinned.span(n_act * n_act);
+        let turn = (points >= fit::TURNED_FROM).then(|| [read(), read()]);
         let sf = device.span(n * n);
         let u = device.span(n * n);
-        let work = [device.span(n * n), device.span(n * n), device.span(n * n)];
+        let work = [device.span(n * n), device.span(n * n)];
         let carry = Carry::new((device, pinned), (n, n_core, n_act), lwork)?;
         Ok(Self {
-            n,
-            core: n_core,
-            active: n_act,
+            shape: (n, n_core, n_act),
             sf,
             u,
             work,
             files,
+            turn,
             carry,
         })
     }
 
-    /// C = orth(2 C₁′ − C₀′) into `f` on `gpu`, gpu0, the tenants carved
+    /// C = orth(Σ_j w_j C_j′) into `f` on `gpu`, gpu0, the tenants carved
     /// from `scratch`. On entry `f` is F, the last file's orbitals carried
-    /// into the overlap `s` ([`Carry::run`]), and `c1` and `c0` the two
-    /// files' orbitals in F's order, which are left as C₁′ and C₀′: each
-    /// C_k rotated into F's frame by its MO overlap U_k = C_kᵀ S F, the
-    /// core and the virtuals by the polar factor of their block of U_k (a
-    /// rotation within either is redundant, so the one nearest F is
-    /// taken), the active orbitals by the permutation and the signs of F's
-    /// each orbital's largest |U_k| (so the CI, in F's order, still
-    /// holds). The difference is carried into `s` as F was.
+    /// into the overlap `s` ([`Carry::run`]); `read` puts the j-th file's,
+    /// the last's first, in F's order into `c`. C_j′ is C_j in F's frame
+    /// ([`Frame::add`]), and the sum is carried into `s` as F was. From
+    /// [`fit::TURNED_FROM`] points its active orbitals are then turned
+    /// among themselves back to F's ([`Frame::turn`]).
+    ///
+    /// Returns whether every file's active orbitals are F's in order and
+    /// sign, so that their CI vectors are over one another's determinants.
     ///
     /// # Errors
-    /// `Unsupported` past an i32 extent; `Numerical` for two of F's
-    /// active orbitals that match one of a file's, and for a block's
-    /// eigensolve that fails ([`Orthogonalizer::run`]); an enqueue's
-    /// failure.
+    /// `read`'s; `Unsupported` past an i32 extent; `Numerical` for two of
+    /// F's active orbitals that match one of a file's, for a turn that is
+    /// not determined or not undone, and for a block's eigensolve that
+    /// fails ([`Orthogonalizer::run`]); an enqueue's failure.
     pub(crate) fn run<C: DeviceSliceMut<f64>>(
         self,
         gpu: &GpuResources,
         scratch: &Lease<'_>,
         s: &impl DeviceSlice<f64>,
-        (c1, c0): (&mut C, &mut C),
+        c: &mut C,
         f: &mut impl DeviceSliceMut<f64>,
-    ) -> Status {
-        let ni = blas_extent("the carry's n_ao", self.n)?;
-        let mut sf = scratch.device(GPU0, self.sf);
-        let [t0, t1, t2] = self.work;
-        let mut u = scratch.device(GPU0, self.u);
-        let mut t = [
-            scratch.device(GPU0, t0),
-            scratch.device(GPU0, t1),
-            scratch.device(GPU0, t2),
-        ];
-        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, s, ni, f, ni, 0.0, &mut sf, ni)?;
-        let shape = (self.n, self.core, self.active);
-        let [earlier, last] = self.files;
-        for (c, (h_active, roots)) in [(&mut *c0, earlier), (&mut *c1, last)] {
-            let h_active = scratch.pinned(GPU0, h_active);
-            frame(
-                gpu,
-                scratch,
-                shape,
-                (&sf, &mut u, &mut t),
-                (h_active, roots),
-                c,
-            )?;
+        mut read: impl FnMut(usize, &mut C) -> Status,
+    ) -> Result<bool> {
+        let ni = blas_extent("the carry's n_ao", self.shape.0)?;
+        let [t0, t1] = self.work.map(|t| scratch.device(GPU0, t));
+        let mut frame = Frame {
+            gpu,
+            scratch,
+            shape: self.shape,
+            sf: scratch.device(GPU0, self.sf),
+            u: scratch.device(GPU0, self.u),
+            t0,
+            t1,
+        };
+        let sf = &mut frame.sf;
+        gpu.gemm(OP_N, OP_N, ni, ni, ni, 1.0, s, ni, f, ni, 0.0, sf, ni)?;
+        let weights = fit::weights(self.files.len());
+        let mut own = true;
+        for (j, (w, file)) in weights.zip(self.files).enumerate() {
+            read(j, c)?;
+            own &= frame.add(file, &*c, w, if j == 0 { 0.0 } else { 1.0 }, f)?;
         }
-        // X = 2 C₁′ − C₀′, carried into S as F was.
-        gpu.geam(OP_N, OP_N, ni, ni, 2.0, &*c1, ni, -1.0, &*c0, ni, f, ni)?;
-        self.carry.run(gpu, scratch, s, f)
+        self.carry.run(gpu, scratch, s, f)?;
+        if let Some(reads) = self.turn {
+            frame.turn(reads, f)?;
+        }
+        Ok(own)
     }
 }
 
-/// `c`, `n_ao × n_ao` in F's order, rotated into F's frame in place
-/// ([`Extrapolation::run`]), `sf` S F, `u` and `t` work, `n_ao²` each;
-/// `h_active` the active block's host end, `roots` the core's and the
-/// virtuals' inverse roots.
-///
-/// # Errors
-/// [`Extrapolation::run`]'s.
-fn frame<D: DeviceSliceMut<f64>>(
-    gpu: &GpuResources,
-    scratch: &Lease<'_>,
-    (n, nc, na): (usize, usize, usize),
-    (sf, u, [t0, t1, t2]): (&impl DeviceSlice<f64>, &mut D, &mut [D; 3]),
-    (h_active, roots): (PinnedScratch<'_, f64>, [Option<Orthogonalizer>; 2]),
-    c: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let ni = blas_extent("the carry's n_ao", n)?;
-    // U = Cᵀ S F.
-    gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, &*c, ni, sf, ni, 0.0, u, ni)?;
-    // The core and the virtuals: C_b ← C_b U_bb (U_bbᵀ U_bb)^(-1/2).
-    for ((first, m), root) in [(0, nc), (nc + na, n - nc - na)].into_iter().zip(roots) {
-        let Some(root) = root else { continue };
-        let mi = blas_extent("a carried polar block's order", m)?;
-        let square = m * m;
-        let at = first * (n + 1);
+/// F's frame on gpu0: S F, and the work of a turn into it.
+struct Frame<'a> {
+    gpu: &'a GpuResources,
+    scratch: &'a Lease<'a>,
+    /// `n_ao`, the core and the active orbitals.
+    shape: (usize, usize, usize),
+    sf: DeviceScratch<'a, f64>,
+    u: DeviceScratch<'a, f64>,
+    t0: DeviceScratch<'a, f64>,
+    t1: DeviceScratch<'a, f64>,
+}
+
+impl<'a> Frame<'a> {
+    /// `x` ← `onto` `x` + `w` C′, C′ the orbitals `c`, `n_ao × n_ao` in
+    /// F's order, each block rotated by its block of U = Cᵀ S F: the core
+    /// and the virtuals by its polar factor (a rotation within either is
+    /// redundant, so the one nearest F is taken), the active orbitals by
+    /// the permutation and the signs of F's each orbital's largest |U| (so
+    /// a CI in F's order still holds). Returns whether that permutation is
+    /// the identity, every sign +.
+    ///
+    /// # Errors
+    /// [`Extrapolation::run`]'s.
+    fn add(
+        &mut self,
+        file: File,
+        c: &impl DeviceSlice<f64>,
+        w: f64,
+        onto: f64,
+        x: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<bool> {
+        let (gpu, (n, nc, na)) = (self.gpu, self.shape);
+        let (u, t0, t1) = (&mut self.u, &mut self.t0, &mut self.t1);
+        let ni = blas_extent("the carry's n_ao", n)?;
+        gpu.gemm(OP_T, OP_N, ni, ni, ni, 1.0, c, ni, &self.sf, ni, 0.0, u, ni)?;
+        // The core and the virtuals: C_b U_bb (U_bbᵀ U_bb)^(-1/2).
+        let outer = [(0, nc), (nc + na, n - nc - na)];
+        for ((first, m), root) in outer.into_iter().zip(file.roots) {
+            let Some(root) = root else { continue };
+            let mi = blas_extent("a carried polar block's order", m)?;
+            let square = m * m;
+            let at = first * (n + 1);
+            let block = part(&*u, at, n * n - at);
+            gpu.gemm(
+                OP_T, OP_N, mi, mi, mi, 1.0, &block, ni, &block, ni, 0.0, t0, mi,
+            )?;
+            root.run(
+                gpu,
+                self.scratch,
+                &part(&*t0, 0, square),
+                &mut part_mut(t1, 0, square),
+            )?;
+            gpu.gemm(
+                OP_N, OP_N, mi, mi, mi, 1.0, &block, ni, &*t1, mi, 0.0, t0, mi,
+            )?;
+            let cb = part(c, first * n, m * n);
+            let mut xb = part_mut(x, first * n, m * n);
+            gpu.gemm(
+                OP_N, OP_N, ni, mi, mi, w, &cb, ni, &*t0, mi, onto, &mut xb, ni,
+            )?;
+        }
+        if na == 0 {
+            return Ok(true);
+        }
+        // The active block: F's orbital i is σ_i times C's π(i), π(i) the
+        // row of column i's largest |U_aa|.
+        let ai = blas_extent("the carry's n_act", na)?;
+        let at = nc * (n + 1);
         let block = part(&*u, at, n * n - at);
+        gpu.geam(OP_N, OP_N, ai, ai, 1.0, &block, ni, 0.0, &block, ni, t0, ai)?;
+        let stream = gpu.stream();
+        let h_active = self.scratch.pinned(GPU0, file.active);
+        let mut p = turn_read!(stream.download(h_active, &part(&*t0, 0, na * na))?)?;
+        let own = fit::signed_permutation(&mut p, na)?;
+        // The upload's host end is a tenant of the lease, and what reads it
+        // is on the same stream.
+        drop(stream.upload(&mut part_mut(t1, 0, na * na), p)?);
+        let ca = part(c, nc * n, na * n);
+        let mut xa = part_mut(x, nc * n, na * n);
         gpu.gemm(
-            OP_T, OP_N, mi, mi, mi, 1.0, &block, ni, &block, ni, 0.0, t0, mi,
+            OP_N, OP_N, ni, ai, ai, w, &ca, ni, &*t1, ai, onto, &mut xa, ni,
         )?;
-        root.run(
-            gpu,
-            scratch,
-            &part(&*t0, 0, square),
-            &mut split_at_mut(t1, square).0,
-        )?;
-        gpu.gemm(
-            OP_N, OP_N, mi, mi, mi, 1.0, &block, ni, &*t1, mi, 0.0, t0, mi,
-        )?;
-        let mut rest = split_at_mut(c, first * n).1;
-        let mut cb = split_at_mut(&mut rest, m * n).0;
-        gpu.gemm(OP_N, OP_N, ni, mi, mi, 1.0, &cb, ni, &*t0, mi, 0.0, t2, ni)?;
-        gpu.stream().copy_device(&mut cb, &part(&*t2, 0, m * n))?;
+        Ok(own)
     }
-    if na == 0 {
-        return Ok(());
+
+    /// `x`'s active orbitals turned among themselves nearest F's, by the
+    /// polar factor of X_aᵀ S F_a ([`fit::polar`]), and their overlap read
+    /// again: a macro iteration has no such rotation, so a turn left here
+    /// is in every later start, and grows. One line of the turn undone and
+    /// the turn left.
+    ///
+    /// # Errors
+    /// [`fit::polar`]'s; `Numerical` for a turn left past
+    /// [`fit::TURN_MOST`]; an enqueue's failure.
+    fn turn(&mut self, [first, again]: [Span<f64>; 2], x: &mut impl DeviceSliceMut<f64>) -> Status {
+        let (gpu, (n, nc, na)) = (self.gpu, self.shape);
+        if na == 0 {
+            return Ok(());
+        }
+        let ni = blas_extent("the carry's n_ao", n)?;
+        let ai = blas_extent("the carry's n_act", na)?;
+        let mut overlap = self.active_overlap(first, &*x)?;
+        let undone = fit::asymmetry(&overlap[..na * na], na);
+        let q = fit::polar(&overlap[..na * na], na)?;
+        overlap[..na * na].copy_from_slice(&q);
+        let stream = gpu.stream();
+        let (t0, t1) = (&mut self.t0, &mut self.t1);
+        drop(stream.upload(&mut part_mut(t1, 0, na * na), overlap)?);
+        let mut xa = part_mut(x, nc * n, na * n);
+        gpu.gemm(OP_N, OP_N, ni, ai, ai, 1.0, &xa, ni, &*t1, ai, 0.0, t0, ni)?;
+        stream.copy_device(&mut xa, &part(&*t0, 0, na * n))?;
+        let overlap = self.active_overlap(again, &*x)?;
+        let left = fit::asymmetry(&overlap[..na * na], na);
+        log::info!(
+            "the extrapolated start: its active orbitals turned back {undone:.1e} radians to the \
+             last step's, {left:.1e} left"
+        );
+        if left.is_nan() || left > fit::TURN_MOST {
+            return Err(Error::numerical(format!(
+                "the extrapolated start: its active orbitals are {left:.1e} radians from the last \
+                 step's once turned back, over {:.0e}",
+                fit::TURN_MOST
+            )));
+        }
+        Ok(())
     }
-    // The active block: F's orbital i is σ_i times C's π(i), π(i) the row
-    // of column i's largest |U_aa|.
-    let ai = blas_extent("the carry's n_act", na)?;
-    let at = nc * (n + 1);
-    let block = part(&*u, at, n * n - at);
-    gpu.geam(OP_N, OP_N, ai, ai, 1.0, &block, ni, 0.0, &block, ni, t0, ai)?;
-    let stream = gpu.stream();
-    let mut p = turn_read!(stream.download(h_active, &part(&*t0, 0, na * na))?)?;
-    // Each column, in place, becomes σ_i at row π(i).
-    for column in p.chunks_mut(na) {
-        let Some((j, x)) =
-            (column.iter().copied().enumerate()).max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
-        else {
-            continue;
-        };
-        column.fill(0.0);
-        column[j] = x.signum();
+
+    /// X_aᵀ S F_a of the orbitals `x`, `n_act × n_act`, read into `into`.
+    ///
+    /// # Errors
+    /// `Unsupported` past an i32 extent; an enqueue's or the read's failure.
+    fn active_overlap(
+        &mut self,
+        into: Span<f64>,
+        x: &impl DeviceSlice<f64>,
+    ) -> Result<PinnedScratch<'a, f64>> {
+        let (n, nc, na) = self.shape;
+        let ni = blas_extent("the carry's n_ao", n)?;
+        let ai = blas_extent("the carry's n_act", na)?;
+        let (xa, sf) = (part(x, nc * n, na * n), part(&self.sf, nc * n, na * n));
+        let t0 = &mut self.t0;
+        self.gpu
+            .gemm(OP_T, OP_N, ai, ai, ni, 1.0, &xa, ni, &sf, ni, 0.0, t0, ai)?;
+        let into = self.scratch.pinned(GPU0, into);
+        turn_read!(self.gpu.stream().download(into, &part(&*t0, 0, na * na))?)
     }
-    if let Some(j) = (0..na).find(|&j| (0..na).filter(|&i| p[j + na * i] != 0.0).count() > 1) {
-        return Err(Error::numerical(format!(
-            "the extrapolated start: two of the carried active orbitals match the file's active \
-             orbital {j}"
-        )));
-    }
-    // The upload's host end is a tenant of the lease, and what reads it is
-    // on the same stream.
-    drop(stream.upload(&mut split_at_mut(t1, na * na).0, p)?);
-    let mut rest = split_at_mut(c, nc * n).1;
-    let mut ca = split_at_mut(&mut rest, na * n).0;
-    gpu.gemm(OP_N, OP_N, ni, ai, ai, 1.0, &ca, ni, &*t1, ai, 0.0, t2, ni)?;
-    stream.copy_device(&mut ca, &part(&*t2, 0, na * n))
 }

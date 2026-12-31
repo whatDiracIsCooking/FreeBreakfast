@@ -39,7 +39,7 @@ refused, since a loaded step writes what it read.
 | `write` | each step's table | Whether the step writes its files. The default is the step's own ("What is written", below) |
 | `type` | `[guess]` | `"sad"` (default) or `"orbitals"` ("The guess's paths", below) |
 | `start` | `[casscf]`, `[rasscf]` | `"scf"` (default) or `"input"` ("The CASSCF's start", below) |
-| `earlier_input` | `[casscf]` | Beside `start = "input"`, the run before `input`'s, whose orbitals the start extrapolates with `input`'s ("The CASSCF's start", below). Relative to the config's directory |
+| `earlier_input` | `[casscf]` | Beside `start = "input"`, the run before `input`'s, or an array of up to three, the later first, over which the start is extrapolated with `input`'s ("The CASSCF's start", below). Each relative to the config's directory |
 
 - **The tables are the request; there is no `calculation` key**, and one
   is refused by name at its line, naming the tables that replace its value
@@ -473,19 +473,36 @@ load: the loop runs from it, and the step writes its own files.
 - **Refusals at setup**, each a config error naming `[casscf] start =
   "input"`: no `input`, either file missing or of another shape, and
   `load = true` beside it.
-- **Two runs' orbitals are extrapolated**, a dynamics step's start:
-  `[casscf] earlier_input` names the run before `input`'s, and the loop
-  starts from C = orth(2 C₁′ − C₀′) in this run's S, C₁ `input`'s
-  orbitals and C₀ its. The frame is F, C₁ carried as above. Each C_k is
+- **The last runs' orbitals are extrapolated**, a dynamics step's start:
+  `[casscf] earlier_input` names the run before `input`'s, or an array of
+  up to three, the later first, and the loop starts from
+  C = orth(Σ_j w_j C_j′) in this run's S, C₁ `input`'s orbitals, C₂ the
+  run's before it, w_j = (−1)^(j+1) C(p, j) over p points: 2 C₁′ − C₂′,
+  3 C₁′ − 3 C₂′ + C₃′ or 4 C₁′ − 6 C₂′ + 4 C₃′ − C₄′, the polynomial
+  through them one step on. The points are taken as one time step apart
+  in the order given, which nothing checks: other points are a worse
+  start, not another answer. The frame is F, C₁ carried as above. Each C_k is
   rotated into it by its MO overlap U_k = C_kᵀ S F: the core and the
   virtuals by the polar factor of their block of U_k, since a rotation
   within either is redundant, and the active orbitals by the permutation
   and signs of each of F's largest |U_k|, so `input`'s CI, in F's order,
-  stays the first CI's guess. The difference is carried into S as F was.
-  The CI is `input`'s, not extrapolated. Refused at setup, a config error naming the key
-  and both files: without `start = "input"`, with its orbitals missing,
-  and with its orbitals, CI or `casscf.json`, where it holds them, of
-  another basis, space or roots than `input`'s.
+  stays the first CI's guess. The sum is carried into S as F was. Over
+  two points the CI is `input`'s, not extrapolated. Refused at setup, a
+  config error naming the key and both files: without `start = "input"`,
+  a fourth directory, and one with its orbitals missing, or with its
+  orbitals, CI or `casscf.json`, where it holds them, of another basis,
+  space or roots than `input`'s.
+- **Over three or four points the active orbitals are turned back to the
+  last step's**, by the polar factor of X_aᵀ S F_a, X the sum carried. A
+  macro iteration has no rotation among them, so the next answer inherits
+  a start's turn and a higher order's extrapolation makes it grow, as the
+  cube of the step count over four points. The turn left, the norm of
+  that overlap's antisymmetric part, is read back, and over 1e-5 radians
+  the step stops, `Numerical`. The CI is then Σ_j w_j c_j too, every
+  root's c_j at the sign of its overlap with `input`'s, its file required
+  of each run; where a run's active orbitals are not F's in order and
+  sign its CI is over other determinants, and the guess is `input`'s
+  alone, in one line of the log.
 - **A carried record holds the space**: where `input` holds a
   `casscf.json`, the step refuses, where it starts and before it reads
   the files, a config error naming `[casscf] start = "input"`, a record

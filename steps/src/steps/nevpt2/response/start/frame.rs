@@ -1,13 +1,13 @@
 //! The frames `[nevpt2_response] start = "input"` reads (`docs/nevpt2_gradient.md`,
 //! "Config"): the shape of this run's columns ([`shape`]), a directory's
-//! files and record checked against them ([`held`]), and the earlier point
+//! files and record checked against them ([`held`]), and the earlier points
 //! the start is extrapolated over ([`earlier`]): with `[casscf]
-//! earlier_input` holding a `nevpt2_response.json`, each column starts
-//! from 2 T(λ₁) − T(λ₀), λ₁ `input`'s and λ₀ that directory's, each
-//! carried straight to this geometry. Without one, the first two steps of
-//! a trajectory among them, the start is `input`'s alone.
+//! earlier_input`'s directories holding a `nevpt2_response.json`, each
+//! column starts from Σ_j w_j T(λ_j), the first `input`'s, each carried
+//! straight to this geometry. Without one, the first two steps of a
+//! trajectory among them, the start is `input`'s alone.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result};
@@ -37,14 +37,16 @@ pub(super) fn shape(config: &Config, dims: &Dims) -> Option<(usize, usize, usize
     Some((dims.n_ao, count, dim))
 }
 
-/// The earlier point's directory, `[casscf] earlier_input`, under `start =
-/// "input"` where it holds a `nevpt2_response.json`; none otherwise.
-pub(super) fn earlier(config: &Config) -> Option<&Path> {
+/// The earlier points' directories, `[casscf] earlier_input`'s, the later
+/// run's first, under `start = "input"`: those before the first that holds
+/// no `nevpt2_response.json`, since the weights are of consecutive points.
+pub(super) fn earlier(config: &Config) -> &[PathBuf] {
     if config.options::<Nevpt2ResponseStep>().start != Nevpt2ResponseStart::Input {
-        return None;
+        return &[];
     }
-    let dir = config.options::<CasscfStep>().earlier_input.as_deref()?;
-    dir.join(RECORD).is_file().then_some(dir)
+    let dirs = &config.options::<CasscfStep>().earlier_input;
+    let held = dirs.iter().take_while(|d| d.join(RECORD).is_file());
+    &dirs[..held.count()]
 }
 
 /// `dir`'s record, its files checked of this run's frame: the CASSCF's

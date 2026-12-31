@@ -27,6 +27,7 @@ pub(crate) mod hessian;
 pub(crate) mod options;
 pub(crate) mod rasscf;
 pub(crate) mod record;
+mod start;
 mod tenants;
 
 use std::path::PathBuf;
@@ -56,8 +57,8 @@ use crate::steps::{Entry, StepKind};
 ///
 /// 1. **The start**: the SCF's orbitals, or with `[casscf] start =
 ///    "input"` an earlier run's `casscf_orbitals.npy`, carried to this
-///    geometry (with `earlier_input`, extrapolated over it and the run's
-///    before), and its `casscf_ci.npy` as the first CI's guess, put in
+///    geometry (with `earlier_input`, extrapolated over it and the runs
+///    before it), and its `casscf_ci.npy` as the first CI's guess, put in
 ///    the active space's order (`[casscf] ncas`, `nelecas` and `active`,
 ///    PySCF's `sort_mo`, 0-based), as `[casci]` puts the SCF's;
 /// 2. **the loop**, [`fb_mcscf::solve`]'s, at `[casscf] nroots`,
@@ -114,10 +115,10 @@ pub struct CasscfOutput {
     /// `[rasscf] hold_ras1`.
     hold_ras1: bool,
     /// The roots asked for, and where the loop starts: with
-    /// `[casscf] earlier_input`, its directory.
+    /// `[casscf] earlier_input`, its directories, the later run's first.
     nroots: usize,
     start: CasscfStart,
-    earlier: Option<PathBuf>,
+    earlier: Vec<PathBuf>,
     /// ‖g‖ at the start, the first macro iteration's; `None` from a
     /// record that does not hold it.
     start_gradient_norm: Option<f64>,

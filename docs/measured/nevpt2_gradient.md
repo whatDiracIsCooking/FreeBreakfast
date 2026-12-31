@@ -303,3 +303,29 @@ the same; the wrapper's fix is #4010.
   ([`nevpt2.md`](nevpt2.md), "Measured"), and its one-root CASSCF is
   134 s of the 230 s run before the gradient begins. Their costs scale as
   decapentaene's do from its one root.
+
+## The carried step's start over four points
+
+Decapentaene SA2-CAS(10,10), QD states 0 and 1 and their coupling, 0.5 fs a
+step, the trajectory `experimental/step_trajectory/trajectory.py` makes
+(seed 7119), on a GH200 480GB, one run each, 2026-12-31, over 260cd77aa. Step 40 of the two-point
+trajectory from two, three and four of its points, each gradient and
+coupling against `cold` at that geometry (bars 1e-6 hartree/bohr and 1e-6
+relative):
+
+| Start | Macro | J/K passes | Products: state 0, state 1, h_PQ | All | First ‖g‖ | First residuals | Max ∣Δg∣ | Coupling | Steps' runs, s |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Two points | 4 | 75 | 10, 10, 11 | 31 | 1.2e-2 | 2.8e-3, 2.8e-3, 2.1e-3 | 5.5e-8 | 5.8e-8 | 4.05 |
+| Three points | 4 | 73 | 8, 8, 9 | 25 | 3.0e-3 | 5.4e-4, 6.6e-4, 6.0e-4 | 6.7e-8 | 9.6e-8 | 3.85 |
+| Four points | 4 | 77 | 6, 7, 8 | 21 | 1.1e-3 | 2.5e-4, 2.5e-4, 2.4e-4 | 9.5e-8 | 8.6e-8 | 3.78 |
+
+The two trajectories, the second from four points at every step from the
+fourth, so each start is fed its own answers:
+
+| Steps 4 to 40 | Macro | J/K passes | Products | Steps' runs, s | The active orbitals' turn from answer to answer, radians |
+|---|---:|---:|---:|---:|---:|
+| Two points | 156 | 3087 | 1291 | 154.7 | 4.3e-5 growing to 4.5e-4 |
+| Four points | 141 | 2703 | 976 | 143.9 | 2.0e-6 to 4.1e-6, no growth |
+
+The two end 2.9e-7 bohr apart, their total energies within 1.1e-8 hartree
+throughout.

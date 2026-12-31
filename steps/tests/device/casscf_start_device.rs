@@ -1,7 +1,8 @@
 //! `[casscf] earlier_input` on a card (tier 4): the CASSCF's start from
 //! orbitals extrapolated over the two points before it along a step,
 //! C = orth(2 C₁′ − C₀′) (`docs/step_files.md`, "The CASSCF's start"),
-//! against the start from the last point's carried alone, through
+//! against the start from the last point's carried alone, and over four
+//! points, the CI too, against over two, through
 //! [`fb_steps::run`]: the step's own start, no method crate's, so its
 //! subject is the chain. The points are x_k = x₀ + k (x₁ − x₀), x₁ one
 //! atom moved +0.02 bohr along x, each converged from the one before
@@ -16,11 +17,15 @@
 //!   prototype's 3.5e-4 on water and 5.6e-4 on decapentaene, against the
 //!   carried start's 1.3e-2 and 2.1e-2, `experimental/zvector_solves`'
 //!   `casscf_start.md`): under 1e-3 and fewer macro iterations.
+//! - **Over four points it is fourth order**, two orders of a 0.02 bohr
+//!   step past two points': under a tenth of their first ‖g‖, in no more
+//!   macro iterations. The step itself refuses a start whose active
+//!   orbitals are turned over 1e-5 radians from the last point's.
 
 use std::path::{Path, PathBuf};
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, run};
+use fb_steps::{CasscfStep, run};
 
 use crate::common;
 
@@ -35,9 +40,11 @@ struct Along<'a> {
     /// The xyz line, 0-based, of the atom moved along x.
     line: usize,
     casscf: &'a str,
+    /// The points behind the last that its two starts are taken over.
+    points: [usize; 2],
 }
 
-/// One start's CASSCF at the step's third point: its weighted energy,
+/// One start's CASSCF at the step's last point: its weighted energy,
 /// its macro iterations, and ‖g‖ at its start and at its end.
 #[derive(Debug)]
 struct Started {
@@ -47,12 +54,12 @@ struct Started {
     gradient_norm: f64,
 }
 
-/// `case`'s three points x_k = x₀ + k (x₁ − x₀), x₁ its atom at `line`
-/// moved +0.02 bohr along x, each a CASSCF in cc-pVDZ over cc-pVDZ-JKFIT,
-/// k = 1 and 2 started from k − 1's files (`start = "input"`, `active`
-/// dropped: the files are in the CASSCF's own order); and k = 2 again
-/// from orbitals extrapolated over k = 0 and 1 (`earlier_input`). The
-/// carried start's and the extrapolated one's runs at k = 2.
+/// `case`'s points x_k = x₀ + k (x₁ − x₀), x₁ its atom at `line` moved
+/// +0.02 bohr along x, each a CASSCF in cc-pVDZ over cc-pVDZ-JKFIT, k ≥ 1
+/// started from k − 1's files (`start = "input"`, `active` dropped: the
+/// files are in the CASSCF's own order); and the last, past the most
+/// points of `case.points`, from each of the two counts of points behind
+/// it (`earlier_input` from two on). The last's two runs.
 // FULL CHAIN: each point's CASSCF starts from the files the point before
 // wrote, and its SCF is that geometry's alone.
 fn along(case: &Along<'_>) -> (Started, Started) {
@@ -78,10 +85,11 @@ fn along(case: &Along<'_>) -> (Started, Started) {
         config
     };
     let from = "start = \"input\"\n";
-    for k in 0..2 {
+    let last = case.points[1];
+    for k in 0..last {
         let (start, input) = match k {
             0 => ("", None),
-            _ => (from, Some(dir.join("k0"))),
+            _ => (from, Some(dir.join(format!("k{}", k - 1)))),
         };
         let ran = run(
             point(k, start, input, Some(dir.join(format!("k{k}")))),
@@ -90,7 +98,10 @@ fn along(case: &Along<'_>) -> (Started, Started) {
         .unwrap_or_else(|e| panic!("{} k = {k}: {e}", case.name));
         ran.write().unwrap();
     }
-    let started = |config: Config| {
+    let started = |points: usize| {
+        let at = |back: usize| dir.join(format!("k{}", last - back));
+        let mut config = point(last, from, Some(at(1)), None);
+        config.options_mut::<CasscfStep>().earlier_input = (2..=points).map(at).collect();
         let ran = run(config, Backing::Real).unwrap_or_else(|e| panic!("{}: {e}", case.name));
         let out = ran.plan.output(CasscfStep);
         Started {
@@ -100,33 +111,38 @@ fn along(case: &Along<'_>) -> (Started, Started) {
             gradient_norm: out.gradient_norm(),
         }
     };
-    let carried = started(point(2, from, Some(dir.join("k1")), None));
-    let mut config = point(2, from, Some(dir.join("k1")), None);
-    config.options_mut::<CasscfStep>().earlier_input = Some(dir.join("k0"));
-    let extrapolated = started(config);
+    let [fewer, more] = case.points.map(started);
     println!(
-        "{} k = 2: carried {carried:?}; extrapolated {extrapolated:?}; |dE| = {:.1e}",
+        "{} k = {last}: over {} points {fewer:?}; over {} {more:?}; |dE| = {:.1e}",
         case.name,
-        (extrapolated.energy - carried.energy).abs()
+        case.points[0],
+        case.points[1],
+        (more.energy - fewer.energy).abs()
     );
-    (carried, extrapolated)
+    (fewer, more)
 }
 
-/// [`along`]'s bars: the extrapolated start reaches the carried start's
-/// weighted energy at [`RESTART_BAR`], converged under `conv_tol_grad`,
-/// from a first ‖g‖ at or under 1e-3, in at most `most` macro
-/// iterations, fewer than the carried start's.
-fn starts_closer(case: &Along<'_>, conv_tol_grad: f64, most: usize) {
-    let (carried, extrapolated) = along(case);
-    let miss = (extrapolated.energy - carried.energy).abs();
+/// [`along`]'s two runs, held to one weighted energy at [`RESTART_BAR`],
+/// each converged under `conv_tol_grad`.
+fn converged_alike(case: &Along<'_>, conv_tol_grad: f64) -> (Started, Started) {
+    let (fewer, more) = along(case);
+    let miss = (more.energy - fewer.energy).abs();
     assert!(miss <= RESTART_BAR, "|dE| = {miss:e} over {RESTART_BAR:e}");
-    for (start, run) in [("carried", &carried), ("extrapolated", &extrapolated)] {
+    for (points, run) in case.points.iter().zip([&fewer, &more]) {
         assert!(
             run.gradient_norm < conv_tol_grad,
-            "{start}: |g| {}",
+            "over {points}: |g| {}",
             run.gradient_norm
         );
     }
+    (fewer, more)
+}
+
+/// The extrapolated start against the carried one, [`converged_alike`],
+/// from a first ‖g‖ at or under 1e-3, in at most `most` macro
+/// iterations, fewer than the carried start's.
+fn starts_closer(case: &Along<'_>, conv_tol_grad: f64, most: usize) {
+    let (carried, extrapolated) = converged_alike(case, conv_tol_grad);
     assert!(
         extrapolated.start <= 1e-3,
         "first |g| {:e}",
@@ -153,8 +169,37 @@ fn waters_extrapolated_start_starts_closer() {
         xyz: Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_cs.xyz"),
         line: 3,
         casscf: "ncas = 4\nnelecas = 4\nnroots = 3\nconv_tol_grad = 1e-8\n",
+        points: [1, 2],
     };
     starts_closer(&case, 1e-8, 3);
+}
+
+/// The same water and step, the start at k = 4 from two points and from
+/// four, its CI fitted and its active orbitals turned back: a first ‖g‖
+/// under a tenth of two points', in no more macro iterations.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn waters_four_point_start_starts_closer_than_two() {
+    let case = Along {
+        name: "water_four",
+        xyz: Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/water_cs.xyz"),
+        line: 3,
+        casscf: "ncas = 4\nnelecas = 4\nnroots = 3\nconv_tol_grad = 1e-8\n",
+        points: [2, 4],
+    };
+    let (two, four) = converged_alike(&case, 1e-8);
+    assert!(
+        four.start <= two.start / 10.0,
+        "first |g| {:e} over four points, {:e} over two",
+        four.start,
+        two.start
+    );
+    assert!(
+        four.macro_iterations <= two.macro_iterations,
+        "{} macro iterations over four points, {} over two",
+        four.macro_iterations,
+        two.macro_iterations
+    );
 }
 
 /// Decapentaene's SA(2)-CAS(10,10) over its π space along a step, its
@@ -174,6 +219,7 @@ fn decapentaenes_extrapolated_start_converges_in_three() {
         line: 2,
         casscf: "ncas = 10\nnelecas = 10\nnroots = 2\n\
                  active = [31, 32, 33, 34, 35, 36, 37, 42, 46, 47]\n",
+        points: [1, 2],
     };
     starts_closer(&case, 1e-6, 3);
 }

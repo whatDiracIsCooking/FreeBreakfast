@@ -2,8 +2,9 @@
 //! "Config"): the last MD step's QD columns, read from `input`, carried to
 //! this geometry as each one's solve's start, and its ρ handed to H̃
 //! ([`fb_mcscf::relaxed_hessian::RelaxedHessian::probed`]), so the step
-//! runs no probe column. With an earlier point ([`earlier`]) each start is
-//! extrapolated over the two, 2 T(λ₁) − T(λ₀). The setup's refusals
+//! runs no probe column. With earlier points ([`earlier`]) each start is
+//! extrapolated over every one, Σ_j w_j T(λ_j) at [`fit::weights`]' w,
+//! 2 T(λ₁) − T(λ₀) over two. The setup's refusals
 //! ([`check`]), the host scratch ([`Spans`]) and the carry ([`carry`]).
 //!
 //! The columns are those [`Nevpt2ResponseOutput::carried`] gives back of
@@ -43,6 +44,7 @@ use super::qd::states;
 use super::{Nevpt2ResponseStep, nac};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::registry::Entry;
+use crate::steps::carry::fit;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::options::ORBITALS;
 use crate::steps::nevpt2::Nevpt2Step;
@@ -68,7 +70,7 @@ fn columns(config: &Config) -> usize {
 /// column's Z and z of another basis, space or roots, a record without
 /// `rho`, or of other `[gradient] roots` or states, or another coupling
 /// (`[nac] states`, `pieces`, or none where the config has one); the
-/// earlier point's alike, `[casscf] earlier_input` named, but `rho`.
+/// earlier points' alike, `[casscf] earlier_input` named, but `rho`.
 pub(super) fn check(config: &Config, dims: &Dims) -> Result<()> {
     let options = config.options::<Nevpt2ResponseStep>();
     if options.start != Nevpt2ResponseStart::Input {
@@ -104,7 +106,7 @@ pub(super) fn check(config: &Config, dims: &Dims) -> Result<()> {
             input.join(RECORD).display()
         )));
     }
-    if let Some(dir) = earlier(config) {
+    for dir in earlier(config) {
         held(config, frame, dir, |why| {
             refused(format!("[casscf] earlier_input: {why}"))
         })?;
@@ -114,7 +116,7 @@ pub(super) fn check(config: &Config, dims: &Dims) -> Result<()> {
 
 /// The carry's host scratch, pinned: S, C and the roots at this geometry
 /// (their downloads), a point's C and roots, the columns' stacks as
-/// [`transport`] takes them, the earlier point's beside them where there
+/// [`transport`] takes them, an earlier point's beside them where there
 /// is one, its work and the roots' overlaps.
 pub(super) struct Spans {
     s: Span<f64>,
@@ -144,7 +146,7 @@ impl Spans {
                 pinned.span(k * r * (r - 1) / 2),
             )
         };
-        let (stacks, earlier) = (stacks(), earlier(config).map(|_| stacks()));
+        let (stacks, earlier) = (stacks(), earlier(config).first().map(|_| stacks()));
         Some(Self {
             s: pinned.span(n * n),
             c: pinned.span(n * n),
@@ -197,7 +199,7 @@ fn refused(why: String) -> Error {
 }
 
 /// The start of the module doc where `spans` are laid, from `input`, and
-/// from the earlier point where there is one, into their scratch on
+/// from each earlier point, into their scratch on
 /// `scratch`: S at this geometry (the overlap step's), the CASSCF's C `c`
 /// (`n_ao × n_ao`) and roots `vectors` at `weights`, and H_eff's
 /// `eigenvectors` here (column k at `k n`), of a coupling its pair; one
@@ -262,30 +264,37 @@ pub(super) fn carry<'s>(
         at,
         (&mut *work.0, &mut *work.1),
     )?;
-    if let (Some(dir), Some(spans)) = (earlier(config), spans.earlier) {
-        let record: Value = read_json(&dir.join(RECORD), refused)?;
-        let mut before = (pin(spans.0), pin(spans.1), pin(spans.2));
-        let at = (&mut before.0[..o], &mut before.1[..c], &mut before.2[..t]);
-        carried((dir, &record), frame, here, from, at, work)?;
-        // 2 T(λ₁) − T(λ₀), each point carried straight here.
-        let both = [
-            (&mut stacks.0[..o], &before.0[..o]),
-            (&mut stacks.1[..c], &before.1[..c]),
-            (&mut stacks.2[..t], &before.2[..t]),
-        ];
-        for (to, from) in both {
-            for (x, x0) in to.iter_mut().zip(from) {
-                *x = 2.0 * *x - x0;
-            }
+    if let Some(spans) = spans.earlier {
+        // Σ_j w_j T(λ_j), each point carried straight here.
+        let points = earlier(config);
+        let mut weights = fit::weights(1 + points.len());
+        let last = weights.next().unwrap_or(1.0);
+        let every = (stacks.0[..o].iter_mut())
+            .chain(&mut stacks.1[..c])
+            .chain(&mut stacks.2[..t]);
+        every.for_each(|x| *x *= last);
+        let mut point = (pin(spans.0), pin(spans.1), pin(spans.2));
+        for (dir, w) in points.iter().zip(weights) {
+            let record: Value = read_json(&dir.join(RECORD), refused)?;
+            carried(
+                (dir, &record),
+                frame,
+                here,
+                (&mut *from.0, &mut *from.1),
+                (&mut point.0[..o], &mut point.1[..c], &mut point.2[..t]),
+                (&mut *work.0, &mut *work.1),
+            )?;
+            fit::add(&mut stacks.0[..o], w, &point.0[..o]);
+            fit::add(&mut stacks.1[..c], w, &point.1[..c]);
+            fit::add(&mut stacks.2[..t], w, &point.2[..t]);
         }
     }
     log::info!(
         "nevpt2_response: the start carried from '{}'{}: ρ {rho:.6e}",
         input.display(),
-        earlier(config).map_or(String::new(), |d| format!(
-            ", extrapolated over '{}'",
-            d.display()
-        ))
+        (earlier(config).iter())
+            .map(|d| format!(", extrapolated over '{}'", d.display()))
+            .collect::<String>()
     );
     Ok(Some(Start {
         rho,
@@ -389,7 +398,7 @@ mod tests {
     //! `start = "input"`'s refusals (tier 3): with no `input`, outside
     //! `quasi_degenerate`, with a CI of another active space, a record
     //! without `rho` and one of another state, and an earlier point's of
-    //! another state, each `InvalidConfig` naming the key and, of a file,
+    //! another state at each place, each `InvalidConfig` naming the key and, of a file,
     //! its path.
 
     use fb_core::error_handling::{Error, ErrorKind};
@@ -411,7 +420,7 @@ mod tests {
     /// The dry run's refusal of `WATER` with `nevpt2` its `[nevpt2]`
     /// table, over `input`.
     fn refused(nevpt2: &str, input: Option<&std::path::Path>) -> Error {
-        refused_over(nevpt2, input, None)
+        refused_over(nevpt2, input, &[])
     }
 
     /// [`refused`] with the CASSCF too started from `input`, and
@@ -419,14 +428,15 @@ mod tests {
     fn refused_over(
         nevpt2: &str,
         input: Option<&std::path::Path>,
-        earlier: Option<&std::path::Path>,
+        earlier: &[&std::path::Path],
     ) -> Error {
         let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/data");
         let mut config = Config::parse(&format!("{WATER}{nevpt2}"), &data).unwrap();
         (config.output, config.input) = (None, input.map(std::path::Path::to_path_buf));
-        if let Some(earlier) = earlier {
+        if !earlier.is_empty() {
             let casscf = config.options_mut::<CasscfStep>();
-            (casscf.start, casscf.earlier_input) = (CasscfStart::Input, Some(earlier.into()));
+            casscf.start = CasscfStart::Input;
+            casscf.earlier_input = earlier.iter().map(|&dir| dir.into()).collect();
         }
         let Err(error) = crate::run(config, Backing::Dry) else {
             panic!("refused");
@@ -495,15 +505,29 @@ mod tests {
         std::fs::copy(dir.join("nevpt2_z_ci.npy"), earlier.join("nevpt2_z_ci.npy")).unwrap();
         std::fs::copy(dir.join(RECORD), earlier.join(RECORD)).unwrap();
         record("{\"rho\": 1e-3, \"quasi_degenerate\": {\"state\": 1, \"mix\": [0.5, 0.5]}}");
-        let error = refused_over(qd, Some(&dir), Some(&earlier));
-        assert!(
-            error.message.contains("[casscf] earlier_input")
-                && error
-                    .message
-                    .contains(&earlier.join(RECORD).display().to_string())
-                && error.message.contains("states [0]"),
-            "{error}"
-        );
+        // At each of the three places, the others `input` itself.
+        let names_it = |points: &[&std::path::Path]| {
+            let error = refused_over(qd, Some(&dir), points);
+            assert!(
+                error.message.contains("[casscf] earlier_input")
+                    && (error.message).contains(&earlier.join(RECORD).display().to_string())
+                    && error.message.contains("states [0]"),
+                "{error}"
+            );
+        };
+        names_it(&[&earlier]);
+        for at in 0..3 {
+            let mut points = [dir.as_path(); 3];
+            points[at] = &earlier;
+            names_it(&points);
+        }
+        // A point past one with no record is not read: the weights are of
+        // consecutive points.
+        let none = dir.join("none");
+        let mut config = Config::parse(&format!("{WATER}{qd}"), &dir).unwrap();
+        config.options_mut::<CasscfStep>().earlier_input =
+            Vec::from([dir.clone(), none, earlier.clone()]);
+        assert_eq!(super::earlier(&config), std::slice::from_ref(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
