@@ -23,7 +23,8 @@
 //! "Layering"), generated from `ci/kernels/fb_ci.h` by
 //! `devtools/rust-bindings.py` and committed; `fb-device-check` regenerates
 //! and diffs it. The header includes one header a kernel family
-//! (`rdm/rdm.h`, `sigma/sigma.h`, `solver/solver.h`, `srsi/srsi.h`), and the safe
+//! (`rdm/rdm.h`, `sigma/sigma.h`, `singlets/singlets.h`, `solver/solver.h`,
+//! `srsi/srsi.h`), and the safe
 //! launches are one file a family under `launch`. `bindings` and `launch`
 //! are the two modules that hold `unsafe` (`docs/programming_model.md`,
 //! "Capabilities are enforced by lints"); every other forbids it.
@@ -34,6 +35,7 @@ mod bindings;
 mod launch;
 pub mod rdm;
 pub mod sigma;
+pub mod singlets;
 pub mod solver;
 pub mod srsi;
 pub mod strings;
