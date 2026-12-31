@@ -68,12 +68,12 @@ use std::f64::consts::PI;
 use contracts::debug_requires;
 use fb_basis::{BasisSet, Shell, SolidHarmonics};
 use fb_core::le;
-use fb_core::primitives::lower_index;
+use fb_core::primitives::{double_factorial_odd, lower_index};
 
 use crate::boys::{MAX_ORDER, boys};
 use crate::hermite::{HermiteCoulomb, hermite_expansion, is_far};
 use crate::shells::{
-    ShellData, centers, harmonic_sum, l_max, mu_min, norm2, per_center, via_cartesian,
+    ShellData, centers, harmonic_sum, l_max, mu_min, norm2, per_center, small, via_cartesian,
 };
 
 /// The one-center Hermite expansion `E^i_t` of
@@ -258,6 +258,47 @@ fn near_block(
     harmonic_sum(va, vb, sign * TWO_PI_POW_5_2, |t, u| top[t * d + u], out);
 }
 
+/// The spherical block of two shells of one momentum `l` on one center,
+/// into `out` as [`near_block`] lays it out, but for the scalar it hands
+/// back, the sum over primitive pairs. `R_tuv` at the origin is
+/// `(-2 alpha)^l / (2l+1) (t-1)!! (u-1)!! (v-1)!!` for even `t`, `u`, `v`
+/// and zero otherwise, so the exponents enter that sum alone and no
+/// primitive pair fills a table. Two harmonics of different momenta are
+/// orthogonal there, their block zero.
+fn one_center_block(
+    a: &ShellData,
+    va: &SolidHarmonics,
+    b: &ShellData,
+    vb: &SolidHarmonics,
+    out: &mut [f64],
+) -> f64 {
+    let l = a.l;
+    let sign = if l.is_multiple_of(2) { 1.0 } else { -1.0 };
+    // (n - 1)!! for an even n, 0 for an odd one.
+    let moment = |n: usize| {
+        if n.is_multiple_of(2) {
+            double_factorial_odd(small(n) - 1)
+        } else {
+            0.0
+        }
+    };
+    harmonic_sum(
+        va,
+        vb,
+        sign * TWO_PI_POW_5_2 / (2 * l + 1) as f64,
+        |t, u| moment(t) * moment(u) * moment(2 * l - t - u),
+        out,
+    );
+    let mut sum = 0.0;
+    for &(ax, wa) in &a.primitives {
+        for &(bx, wb) in &b.primitives {
+            let alpha = ax * bx / (ax + bx);
+            sum += wa * wb / (ax + bx).sqrt() * (-2.0 * alpha).powi(small(l));
+        }
+    }
+    sum
+}
+
 /// Returns the lower triangle of the Coulomb metric `M[P][Q] = (P|Q)` of the
 /// aux basis `aux` over its spherical layout, packed.
 ///
@@ -314,6 +355,12 @@ pub fn metric_into(aux: &BasisSet, m: &mut [f64]) {
                 side,
             } = scratch;
             let (va, vb) = (&views[a.l], &views[b.l]);
+            if ca == cb {
+                return (a.l == b.l).then(|| {
+                    let scale = one_center_block(a, va, b, vb, &mut near.out);
+                    (&near.out[..], scale)
+                });
+            }
             // At the pair's smallest `alpha`, so for every pair of its primitives.
             if !is_far(mu_min(a, b) * norm2(r), a.l + b.l) {
                 near_block(a, va, b, vb, r, near);
@@ -396,6 +443,51 @@ mod tests {
             assert!((TWO_PI_POW_5_2 - 2.0 * PI.powf(2.5)).abs() <= 1e-14);
             assert!((m[1] - want).abs() <= 1e-15 * want, "{} vs {want}", m[1]);
             assert_eq!(m.len(), 3);
+        }
+    }
+
+    /// Two contracted shells on one center against [`near_block`], the same
+    /// pair through the tables, for every pair of momenta through l = 8:
+    /// within 1e-13 of the pair's Schwarz bound, the square root of the two
+    /// shells' largest diagonal elements, under which the elements of a pair
+    /// of different momenta are zero.
+    #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "miri: over 60 s interpreted: every pair of momenta through l = 8 by the tables"
+    )]
+    fn one_center_is_the_full_integral_at_the_origin() {
+        let (ea, eb) = ([0.8, 21.0], [1.3, 0.5]);
+        for la in 0..=8 {
+            for lb in 0..=8 {
+                let aux = BasisSet::new(vec![
+                    place(lb, &eb, &[0.7, 0.4], [0.3, -1.0, 2.0]),
+                    place(la, &ea, &[0.3, 0.9], [0.3, -1.0, 2.0]),
+                ]);
+                let m = metric(&aux);
+                let views = SolidHarmonics::through(&aux);
+                let data = ShellData::all(&aux, weight);
+                let (b, a) = (&data[0], &data[1]);
+                let mut scratch = Scratch::new(views.len() - 1);
+                near_block(a, &views[a.l], b, &views[b.l], [0.0; 3], &mut scratch.near);
+                let diagonal = |s: &ShellData| {
+                    (s.row0..s.row0 + s.nsph())
+                        .map(|p| m[lower_index(p, p)])
+                        .fold(0.0, f64::max)
+                };
+                let scale = (diagonal(a) * diagonal(b)).sqrt();
+                assert!(scale > 0.0);
+                for ia in 0..a.nsph() {
+                    for jb in 0..b.nsph() {
+                        let got = m[lower_index(a.row0 + ia, b.row0 + jb)];
+                        let want = scratch.near.out[ia * b.nsph() + jb];
+                        assert!(
+                            (got - want).abs() <= 1e-13 * scale,
+                            "({la}|{lb}) [{ia}][{jb}]: {got:e} vs {want:e}, bound {scale:e}"
+                        );
+                    }
+                }
+            }
         }
     }
 
