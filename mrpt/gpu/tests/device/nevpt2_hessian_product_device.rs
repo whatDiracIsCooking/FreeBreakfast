@@ -13,7 +13,7 @@
 //! alone, its sign fixed on the host (its largest element positive). So
 //! nothing the checks read rests on a card's eigensolver or random stream:
 //! the directions are seeded on the host, and the root differs between
-//! cards by its solver's 1e-12 residual alone.
+//! cards by its solver's 1e-14 residual alone.
 //!
 //! - **Each of E_corr + Φ's ḣ̄, Λ̇, ẏ, Ẋ and Ȧ against the five-point
 //!   difference of `sc_adjoint` plus `zc::adjoint`**, X = 2 h h̄ + 2 B Λ
@@ -28,8 +28,8 @@
 //!   element within `DIFFERENCE` = 1e-7 of its output's largest element,
 //!   the contraction within 1e-7 of its term scale, Σ |w Λ̇|. The guard is
 //!   the eight class energies and the base adjoint's contractions with
-//!   fixed weights, within 1e-9: the root is its solver's at a 1e-12
-//!   residual, which moves y and Λ by about that, the energies by its
+//!   fixed weights, within 1e-9: the root is its solver's at a relative 1e-14
+//!   residual, which moves y and Λ by about 1e-12, the energies by its
 //!   square. The step and the bar: the bar is the difference's truncation
 //!   `h⁴ A⁽⁵⁾ / 30` and its rounding `~ ε |A| / h`; the generator prints
 //!   its half-step ladder, whose change at `TAKEN.h` against `h / 2` is

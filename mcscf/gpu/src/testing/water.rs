@@ -69,8 +69,8 @@ use crate::zvector::response_tolerance_for;
 pub const MIXED_SEEDS: [u64; 2] = [777, 778];
 /// The active electrons of each spin.
 pub const ELECTRONS: (usize, usize) = (2, 2);
-/// The CASCI's relative residual and its iterations.
-const CI_TOLERANCE: f64 = 1e-12;
+/// The CASCI's relative residual (7.6e-13 Eh on water) and its iterations.
+const CI_TOLERANCE: f64 = 1e-14;
 const CI_ITERATIONS: usize = 200;
 /// `[casscf] response_tolerance`'s default, H̃'s response built for it.
 pub const TOLERANCE: f64 = 1e-10;

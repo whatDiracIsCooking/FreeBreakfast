@@ -27,7 +27,7 @@
 //! generator below) at or under 1e-7 of the source's norm ‖(b_o, b_c)‖,
 //! b_o = g + pack(A) and b_c = Q (y + y^c) from the run's own A and y: the
 //! Z-vector's 1e-10 through the difference. The guard is L and E_corr at
-//! the point, within 1e-9 hartree of the stored ones: the CI's 1e-12
+//! the point, within 1e-9 hartree of the stored ones: the CI's 1e-14
 //! residual enters the energies quadratically, and the rest is the GPU
 //! sums' order, about 1e-13 of E_cas.
 //!
