@@ -31,7 +31,7 @@ mod dynamic;
 mod files;
 pub(crate) mod nac;
 pub(in crate::steps) mod passes;
-mod record;
+pub(in crate::steps) mod record;
 pub(crate) mod response;
 pub(in crate::steps) mod shared;
 pub(crate) mod sum;

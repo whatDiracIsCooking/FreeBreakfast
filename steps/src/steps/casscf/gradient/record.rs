@@ -17,6 +17,8 @@ use super::tenants::multipliers;
 use crate::bus::Shared;
 use crate::files::read_back;
 use crate::steps::Entry;
+use crate::steps::caspt2::Caspt2Step;
+use crate::steps::caspt2::options::Multistate;
 use crate::steps::caspt2::response::{Caspt2ResponseOutput, Caspt2ResponseStep};
 use crate::steps::densities::Scf;
 use crate::steps::gradient::sum::{Gradient, GradientOutput};
@@ -25,13 +27,38 @@ use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 
 /// The fields a record of several states holds once; each other holds a
 /// list, a state each in `[gradient] roots`' order.
-const ONCE: [&str; 5] = [
+const ONCE: [&str; 9] = [
     "roots",
     "gradient_norm",
     "weights",
     "contraction",
     "eigenvalues",
+    "multistate",
+    "frozen_core",
+    "shift",
+    "imaginary_shift",
 ];
+
+/// The records `parts`, one a state, as one: each field a list over them
+/// but `once`'s, the first's.
+pub(in crate::steps) fn joined(parts: &[Value], once: &[&str]) -> Value {
+    let keys = parts[0].as_object().into_iter().flat_map(|o| o.keys());
+    let fields = keys.map(|key| match once.contains(&key.as_str()) {
+        true => (key.clone(), parts[0][key].clone()),
+        false => (key.clone(), parts.iter().map(|p| p[key].clone()).collect()),
+    });
+    Value::Object(fields.collect())
+}
+
+/// State `k`'s record out of the [`joined`] `record`.
+pub(in crate::steps) fn state_of(record: &Value, k: usize, once: &[&str]) -> Value {
+    (record.as_object().into_iter().flatten())
+        .map(|(key, value)| match once.contains(&key.as_str()) {
+            true => (key.clone(), value.clone()),
+            false => (key.clone(), value[k].clone()),
+        })
+        .collect()
+}
 
 /// `gradient.json` of `out`: of several states each one's record, joined
 /// beside `roots`.
@@ -54,7 +81,7 @@ pub(super) fn record(out: &GradientOutput) -> Value {
             record["response_products"] = products.into();
         }
         let nevpt2 = (c.nevpt2.get(k)).map(serde_json::to_value);
-        let caspt2 = c.caspt2.as_ref().map(serde_json::to_value);
+        let caspt2 = (c.caspt2.get(k)).map(serde_json::to_value);
         for fields in nevpt2.into_iter().chain(caspt2) {
             let fields = fields.expect("plain numbers");
             for (key, value) in fields.as_object().into_iter().flatten() {
@@ -72,15 +99,9 @@ pub(super) fn record(out: &GradientOutput) -> Value {
         return of(0);
     }
     let parts: Vec<Value> = (0..c.roots.len()).map(of).collect();
-    let keys = parts[0].as_object().into_iter().flat_map(|o| o.keys());
-    let mut joined: serde_json::Map<_, _> = keys
-        .map(|key| match ONCE.contains(&key.as_str()) {
-            true => (key.clone(), parts[0][key].clone()),
-            false => (key.clone(), parts.iter().map(|p| p[key].clone()).collect()),
-        })
-        .collect();
-    joined.insert("roots".to_owned(), c.roots.clone().into());
-    joined.into()
+    let mut record = joined(&parts, &ONCE);
+    record["roots"] = c.roots.clone().into();
+    record
 }
 
 /// `gradient.json` read back into `out` as step `S` loads it ([`read`]):
@@ -92,6 +113,7 @@ pub(super) fn set<S: Entry>(out: &mut GradientOutput, shared: &Shared, value: Va
         return Ok(());
     };
     c.nevpt2.clear();
+    c.caspt2.clear();
     for (k, r) in records.into_iter().enumerate() {
         if r.root != c.roots[k] || r.weights.len() != c.weights.len() {
             return Err(Error::config(format!(
@@ -120,7 +142,7 @@ pub(super) fn set<S: Entry>(out: &mut GradientOutput, shared: &Shared, value: Va
         c.weights.copy_from_slice(&r.weights);
         c.response = r.response_residual.zip(r.response_products);
         c.nevpt2.extend(r.nevpt2);
-        c.caspt2 = r.caspt2;
+        c.caspt2.extend(r.caspt2);
     }
     Ok(())
 }
@@ -158,8 +180,10 @@ pub(super) struct Nevpt2Record {
 /// (`docs/caspt2_gradient.md`, "Config"): the CASSCF's root energy
 /// `e_casscf` and `e2` (their sum is the record's `energy`), the frozen core
 /// as a count and the two shifts, z^c's `max_zc` and `min_inactive_gap`, the
-/// gate's six `asymmetry` blocks and what each class's cut `dropped`; of a
-/// root of an average `max_zeta` and `root_gap`.
+/// gate's six `asymmetry` blocks and what each class's cut `dropped`; over
+/// an average `max_zeta` and `root_gap`; of a multistate state the form,
+/// its `state`, H_eff's `eigenvalues`, `tau` and `heff_gap`, `e_casscf`
+/// then the reference block's and `energy` the state's eigenvalue.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Caspt2Record {
     pub(super) e_casscf: f64,
@@ -175,13 +199,24 @@ pub(super) struct Caspt2Record {
     max_zeta: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     root_gap: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    multistate: Option<Multistate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    state: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    eigenvalues: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tau: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heff_gap: Option<f64>,
 }
 
 impl Caspt2Record {
-    /// `response`'s.
-    pub(super) fn of(response: &Caspt2ResponseOutput) -> Self {
+    /// `response`'s `k`-th state's, `root` of `[gradient] root` or `roots`.
+    pub(super) fn of(response: &Caspt2ResponseOutput, k: usize, root: usize) -> Self {
         let (frozen_core, shift, imaginary_shift) = response.settings();
-        let r = response.report();
+        let r = response.report(k);
+        let multistate = Some(response.form()).filter(|form| *form != Multistate::None);
         Self {
             e_casscf: r.e_casscf,
             e2: r.e2,
@@ -194,6 +229,28 @@ impl Caspt2Record {
             dropped: r.dropped,
             max_zeta: r.max_zeta,
             root_gap: r.root_gap,
+            multistate,
+            state: multistate.map(|_| root),
+            eigenvalues: response.eigenvalues().to_vec(),
+            tau: r.tau,
+            heff_gap: r.heff_gap,
+        }
+    }
+
+    /// Refuses, in step `S`'s load, a record of another `[caspt2]
+    /// multistate` than the config's `want`: a state's gradient is no
+    /// root's.
+    fn check<S: Entry>(&self, want: Multistate) -> Status {
+        let got = self.multistate.unwrap_or_default();
+        let name = |form| serde_json::to_value(form).unwrap_or_default();
+        match got == want {
+            true => Ok(()),
+            false => Err(Error::config(format!(
+                "[{}] load = true: '{RECORD}' is at [caspt2] multistate = {}, not the config's {}",
+                S::TABLE,
+                name(got),
+                name(want)
+            ))),
         }
     }
 }
@@ -224,7 +281,8 @@ pub(super) struct GradientRecord {
 /// multipliers, a state average's, `response_residual` and
 /// `response_products`; where it takes `nevpt2_response`'s, beside
 /// `[nevpt2]`, the NEVPT2 record ([`Nevpt2Record`]), and where
-/// `caspt2_response`'s the CASPT2 one ([`Caspt2Record`]); at one root none.
+/// `caspt2_response`'s the CASPT2 one ([`Caspt2Record`]), at the config's
+/// `[caspt2] multistate`; at one root none.
 ///
 /// # Errors
 /// `InvalidConfig` naming `S`'s table and the file where its `roots` are
@@ -250,12 +308,7 @@ pub(super) fn read<S: Entry>(shared: &Shared, record: Value) -> Result<Vec<Gradi
     let n = want.map_or(1, |s| s.len());
     let part = |k: usize| match n {
         1 => record.clone(),
-        _ => (record.as_object().into_iter().flatten())
-            .map(|(key, value)| match ONCE.contains(&key.as_str()) {
-                true => (key.clone(), value.clone()),
-                false => (key.clone(), value[k].clone()),
-            })
-            .collect(),
+        _ => state_of(&record, k, &ONCE),
     };
     (0..n)
         .map(|k| {
@@ -266,7 +319,9 @@ pub(super) fn read<S: Entry>(shared: &Shared, record: Value) -> Result<Vec<Gradi
                     r.nevpt2 = Some(read_back::<S, Nevpt2Record>(RECORD, record)?);
                 }
                 Some(name) if name == Caspt2ResponseStep::NAME => {
-                    r.caspt2 = Some(read_back::<S, Caspt2Record>(RECORD, record)?);
+                    let caspt2 = read_back::<S, Caspt2Record>(RECORD, record)?;
+                    caspt2.check::<S>(shared.options::<Caspt2Step>().multistate)?;
+                    r.caspt2 = Some(caspt2);
                 }
                 Some(name) if name == CasscfResponseStep::NAME => require_fields::<S>([
                     ("response_residual", r.response_residual.is_none()),

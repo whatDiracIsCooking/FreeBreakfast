@@ -6,13 +6,14 @@
 //!   CASSCF's derivative steps, and neither the `caspt2` energy step nor
 //!   `casscf_response`, and budgets dry: every electron, with the core
 //!   frozen, at either shift, with the symmetry gate off, and the water
-//!   cation's CAS(3,4); and a root of two at equal, fixed and dynamic
-//!   weights.
+//!   cation's CAS(3,4); a root of two at equal, fixed and dynamic
+//!   weights; and one XMS state and two, at equal and fixed ones.
 //! - The step declares less scratch with the gate off, and with the core
 //!   frozen.
 //! - Refused at setup, each `InvalidConfig` naming its key: what
 //!   `[gradient]` beside `[caspt2]` does not take, and the properties
-//!   CASPT2 has not.
+//!   CASPT2 has not; and `[gradient] load` of the other kind of state's
+//!   record.
 
 use fb_core::error_handling::{ErrorKind, Result};
 use fb_core_gpu::budget::{Backing, Kind};
@@ -70,6 +71,17 @@ fn the_gradient_beside_caspt2_plans_caspt2_response_and_the_derivative_pass() {
             format!(
                 "{CASSCF}nroots = 2\ndynamic_weights_beta = 3.0\n[caspt2]\n\
                  frozen_core = true\n[gradient]\nroot = 1\n"
+            ),
+        ),
+        (
+            "",
+            format!("{CASSCF}nroots = 2\n[caspt2]\nmultistate = \"xms\"\n[gradient]\nroot = 1\n"),
+        ),
+        (
+            "",
+            format!(
+                "{CASSCF}nroots = 2\nweights = [0.7, 0.3]\n[caspt2]\nmultistate = \"xms\"\n\
+                 frozen_core = true\nshift = 0.2\n[gradient]\nroots = [1, 0]\n"
             ),
         ),
     ] {
@@ -155,8 +167,19 @@ fn each_refusal_names_its_key() {
             ["[gradient] root", "roots"],
         ),
         (
-            gradient(&sa2, "multistate = \"xms\"\n"),
-            ["[caspt2]", "multistate"],
+            gradient(
+                &format!("{sa2}dynamic_weights_beta = 3.0\n"),
+                "multistate = \"xms\"\n",
+            ),
+            ["[caspt2] multistate = \"xms\"", "dynamic_weights_beta"],
+        ),
+        (
+            gradient(&sa2, "multistate = \"xdw\"\n"),
+            ["[caspt2] multistate = \"xdw\"", "not built"],
+        ),
+        (
+            gradient(&sa2, "multistate = \"rms\"\n"),
+            ["[caspt2] multistate = \"rms\"", "not built"],
         ),
         (
             format!("{}root = 1\n", gradient(CASSCF, "")),
@@ -164,7 +187,17 @@ fn each_refusal_names_its_key() {
         ),
         (
             format!("{}roots = [0, 1]\n", gradient(&sa2, "")),
-            ["[gradient] roots", "[nevpt2] quasi_degenerate"],
+            ["[gradient] roots", "[caspt2] multistate"],
+        ),
+        (
+            format!(
+                "{}roots = [0, 1]\n",
+                gradient(
+                    &format!("{sa2}dynamic_weights_beta = 3.0\n"),
+                    "multistate = \"xms\"\n"
+                )
+            ),
+            ["[gradient]", "dynamic_weights_beta"],
         ),
         (
             format!("{}[caspt2_response]\nload = true\n", gradient(CASSCF, "")),
@@ -189,6 +222,46 @@ fn each_refusal_names_its_key() {
         println!("{tables}{error}\n");
         assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
         for name in names {
+            assert!(error.message.contains(name), "{name}: {error}");
+        }
+    }
+}
+
+/// `[gradient] load` of a root's record under `multistate = "xms"`, or of
+/// a state's without it, is refused at setup, naming the file and the key:
+/// the two hold the same `root` and the same count of roots.
+#[test]
+fn a_gradient_of_the_other_kind_of_state_is_not_loaded() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("caspt2_gradient_kinds");
+    std::fs::create_dir_all(&dir).unwrap();
+    fb_io::npy::write_npy(&dir.join("gradient.npy"), &[3, 3], &[0.0; 9]).unwrap();
+    let one = r#""energy": -76.1, "gradient_norm": 1e-10, "root": 0, "weights": [0.5, 0.5],
+        "e_casscf": -76.0, "e2": -0.1, "frozen_core": 0, "shift": 0.0, "imaginary_shift": 0.0,
+        "max_zc": 0.0, "min_inactive_gap": 1.0, "asymmetry": [0, 0, 0, 0, 0, 0],
+        "dropped": [0, 0, 0, 0, 0, 0, 0, 0]"#;
+    let state = format!(r#"{one}, "multistate": "xms", "state": 0, "eigenvalues": [-76.1, -75.9]"#);
+    for (record, form, loads) in [
+        (one, "none", true),
+        (one, "xms", false),
+        (&state, "xms", true),
+        (&state, "none", false),
+    ] {
+        std::fs::write(dir.join("gradient.json"), format!("{{{record}}}")).unwrap();
+        let text = format!(
+            "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{CASSCF}nroots = 2\n\
+             [caspt2]\nmultistate = \"{form}\"\n[gradient]\nload = true\n"
+        );
+        let mut config = Config::parse(&text, &common::geometry("")).unwrap();
+        (config.input, config.output) = (Some(dir.clone()), None);
+        let Err(error) = run(config, Backing::Dry) else {
+            assert!(loads, "{form}: {record}");
+            continue;
+        };
+        println!("{form}: {error}");
+        assert!(!loads, "{form}: {error}");
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        for name in ["[gradient] load", "gradient.json", "[caspt2] multistate"] {
             assert!(error.message.contains(name), "{name}: {error}");
         }
     }

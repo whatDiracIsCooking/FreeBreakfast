@@ -74,9 +74,9 @@ pub struct GradientTable {
     /// "Config"). Absent, root 0; refused, `InvalidConfig` at the table's
     /// line, under any other method.
     pub root: Option<usize>,
-    /// Several QD states' gradients from one plan, two or more distinct
-    /// states, 0-based, H_eff's eigenvalues ascending, in the list's order
-    /// (`docs/nevpt2_gradient.md`, "Config"); absent, `root`'s one state.
+    /// Several multistate states' gradients from one plan, two or more
+    /// distinct ones, 0-based, H_eff's eigenvalues ascending, in the
+    /// list's order (`docs/nevpt2_gradient.md`, "Config").
     pub roots: Option<Vec<usize>>,
     /// Whether the `gradient` step reads its files from the run's input
     /// instead of doing its work. Default false.
@@ -129,8 +129,8 @@ impl Table for GradientTable {
         }
         if let Some(roots) = &self.roots {
             return Err(Error::config(format!(
-                "{at}: [gradient] roots = {roots:?}: the roots are QD-NEVPT2's states, and the \
-                 run's method is not [casscf]; remove the key"
+                "{at}: [gradient] roots = {roots:?}: a multistate method's states, and the run's \
+                 method is not [casscf]; remove the key"
             )));
         }
         // The method's own refusal of the reference first: a reference the
@@ -158,26 +158,27 @@ impl GradientTable {
     /// `roots`' refusals at the table's line `at`, each `InvalidConfig`
     /// naming the key: beside `root`; one entry, which is `root`'s; an
     /// entry repeated or past the last of `[casscf]`'s roots; without
-    /// `[nevpt2] quasi_degenerate`, beside `[hessian]`, and with `[casscf]
-    /// dynamic_weights_beta`, the states being QD-NEVPT2's at fixed weights.
+    /// `[nevpt2] quasi_degenerate` or `[caspt2] multistate`, beside
+    /// `[hessian]`, and with `[casscf] dynamic_weights_beta`.
     fn check_roots(&self, config: &Config, at: &str, roots: &[usize]) -> Result<()> {
+        use crate::steps::caspt2::Caspt2Step;
+        use crate::steps::caspt2::options::Multistate;
         use crate::steps::hessian::sum::Hessian;
         use crate::steps::nevpt2::Nevpt2Step;
         let n = config.options::<CasscfStep>().nroots;
         let past = roots.iter().find(|&&k| k >= n);
         let twice = (roots.iter().enumerate()).find(|(k, r)| roots[..*k].contains(r));
-        let qd = config.written::<Nevpt2Step>() && config.options::<Nevpt2Step>().quasi_degenerate;
+        let states = config.options::<Caspt2Step>().multistate != Multistate::None
+            || config.written::<Nevpt2Step>() && config.options::<Nevpt2Step>().quasi_degenerate;
         let beta = config.options::<CasscfStep>().dynamic_weights_beta;
         let why = [
             (self.root).map(|r| format!("beside [gradient] root = {r}: one state's key; set one")),
             (roots.len() < 2).then(|| "one state is spelt [gradient] root".to_owned()),
             past.map(|k| format!("{k} is past the last of [casscf]'s {n} roots, 0-based")),
             twice.map(|(_, r)| format!("{r} is listed twice")),
-            (!qd).then(|| "without [nevpt2] quasi_degenerate: they are QD states".to_owned()),
+            (!states).then(|| "no [nevpt2] quasi_degenerate or [caspt2] multistate".to_owned()),
             (config.written::<Hessian<Scf>>()).then(|| "beside [hessian], one state's".to_owned()),
-            beta.map(|b| {
-                format!("with [casscf] dynamic_weights_beta = {b}: at fixed weights alone")
-            }),
+            beta.map(|b| format!("at [casscf] dynamic_weights_beta = {b}: fixed weights alone")),
         ];
         match why.into_iter().flatten().next() {
             Some(why) => Err(Error::config(format!(

@@ -33,6 +33,7 @@ mod caspt2_ras_xms_start_device;
 mod caspt2_root_gradient_device;
 mod caspt2_xdw_device;
 mod caspt2_xms_device;
+mod caspt2_xms_gradient_device;
 mod casscf_coupled_device;
 mod casscf_cubic_converged_point_device;
 mod casscf_cubic_device;

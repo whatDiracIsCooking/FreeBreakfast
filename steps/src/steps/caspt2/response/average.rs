@@ -1,14 +1,16 @@
-//! What a state average of two roots or more adds to `caspt2_response`
-//! (`docs/caspt2_gradient.md`, "One root of a state average"): the root's
-//! frame R_r and, at dynamic weights, every root's Z-vector
+//! What a state average of two roots or more adds to `caspt2_response`:
+//! of one root (`docs/caspt2_gradient.md`, "One root of a state average")
+//! its frame R_r and, at dynamic weights, every root's Z-vector
 //! (`nevpt2_response`'s `dynamic` module) on tenants of their own
-//! ([`Spans`]), and the root's part of the `Output` ([`Average`]).
+//! ([`Spans`]); and the root's part of the `Output`, or each multistate
+//! state's ([`Average`]).
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Layout, Lease, Span};
 use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
+use fb_mrpt::caspt2::adjoint::XmsEnergy;
 use fb_mrpt::nevpt2::adjoint::{BMo, BRead};
 use fb_mrpt::nevpt2::lagrangian::Point as At;
 
@@ -17,9 +19,13 @@ use super::{Caspt2ResponseReport, Caspt2ResponseStep};
 use crate::bus::Shared;
 use crate::registry::Entry;
 use crate::steps::GPU0;
+use crate::steps::caspt2::Caspt2Step;
+use crate::steps::caspt2::options::Multistate;
 use crate::steps::caspt2::tenants::Over;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::root;
+use crate::steps::densities::Scf;
+use crate::steps::gradient::sum::Gradient;
 use crate::steps::nevpt2::response::dynamic::{self, Active, Ci, Reference, Solve, Weighted};
 use crate::steps::nevpt2::response::multipliers;
 use crate::steps::nevpt2::response::prelude::Point;
@@ -36,7 +42,8 @@ pub(super) struct Spans {
 
 impl Spans {
     /// After what `device` and `pinned` hold, over the reference `over` and
-    /// `count` packed pairs; none at one root.
+    /// `count` packed pairs; none at one root or of a multistate form,
+    /// whose states run in the average's own frame.
     ///
     /// # Errors
     /// [`dynamic::Spans::new`]'s.
@@ -49,7 +56,7 @@ impl Spans {
     ) -> Result<Option<Self>> {
         let (m, roots) = (shared.dims.n_ao, over.roots);
         let space = (over.space.n_core, over.space.n_act);
-        if roots < 2 {
+        if roots < 2 || shared.options::<Caspt2Step>().multistate != Multistate::None {
             return Ok(None);
         }
         let frame = device.span(m * m);
@@ -134,15 +141,18 @@ impl Tenants<'_, '_> {
     }
 }
 
-/// The `Output`'s part of a root of an average of n, as the derivative
-/// pass takes it.
+/// The `Output`'s part over an average of n roots, as the derivative pass
+/// takes it: one root's, or each multistate state's side by side.
 pub(super) struct Average {
-    /// `[gradient] root`.
-    pub(super) root: usize,
-    /// The mix over the roots: one-hot at the root, at dynamic weights u
-    /// with it.
+    /// `[caspt2] multistate`.
+    pub(super) form: Multistate,
+    /// `[gradient] root`, or `roots`: under a multistate form the states.
+    pub(super) states: Vec<usize>,
+    /// The mix over the roots, n a state: one-hot at the root, at dynamic
+    /// weights u with it; of a multistate state diag V.
     pub(super) mix: HeapBuf<f64>,
-    /// ζ's pair matrix, `n²`, ζ_sr at `r + n s` for r < s, 0 elsewhere.
+    /// ζ's pair matrix, `n²` a state, ζ_sr at `r + n s` for r < s, 0
+    /// elsewhere.
     pub(super) pairs: HeapBuf<f64>,
     /// Θ every pair r < s in lexicographic order, 0 at a pair of equal
     /// weights.
@@ -150,7 +160,15 @@ pub(super) struct Average {
     /// At dynamic weights, each root's Z-vector's true residual; else
     /// empty.
     pub(super) residuals: HeapBuf<f64>,
+    /// Of a multistate form H_eff's n eigenvalues, hartree, ascending,
+    /// the nuclear repulsion in them; else empty.
+    pub(super) eigenvalues: HeapBuf<f64>,
 }
+
+/// What a record holds of an [`Average`], or the config asks of it: the
+/// form, the states and, of the first, the mix's, the pairs', Θ's, the
+/// residuals' and the eigenvalues' lengths.
+type Shape = (Multistate, Vec<usize>, [usize; 5]);
 
 impl Average {
     /// Of `[casscf] nroots` past one; none at one root.
@@ -158,87 +176,153 @@ impl Average {
         let casscf = shared.options::<CasscfStep>();
         let n = casscf.nroots;
         let dynamic = casscf.dynamic_weights_beta.map_or(0, |_| n);
+        let form = shared.options::<Caspt2Step>().multistate;
+        let states = states(shared);
+        let k = states.len();
         (n > 1).then(|| Self {
-            root: root(&shared.config),
-            mix: budget.heap(n),
-            pairs: budget.heap(n * n),
-            theta: budget.heap(n * (n - 1) / 2),
+            form,
+            states,
+            mix: budget.heap(k * n),
+            pairs: budget.heap(k * n * n),
+            theta: budget.heap(k * n * (n - 1) / 2),
             residuals: budget.heap(dynamic),
+            eigenvalues: budget.heap(if form == Multistate::None { 0 } else { n }),
         })
     }
 
-    /// The Lagrangian's `mix`, ζ (every pair) and Θ (the rotating pairs')
-    /// at the roots' `weights`; the largest |ζ| back.
-    pub(super) fn set(&mut self, mix: &[f64], weights: &[f64], zeta: &[f64], theta: &[f64]) -> f64 {
-        self.mix.copy_from_slice(mix);
+    /// State `k`'s elements of `buf`, one entry a state side by side.
+    pub(super) fn at(&self, buf: &[f64], k: usize) -> std::ops::Range<usize> {
+        let one = buf.len() / self.states.len();
+        k * one..(k + 1) * one
+    }
+
+    /// State `k`'s Lagrangian's `mix`, ζ (every pair) and Θ (the rotating
+    /// pairs') at the roots' `weights`; the largest |ζ| back.
+    pub(super) fn set(
+        &mut self,
+        k: usize,
+        mix: &[f64],
+        weights: &[f64],
+        zeta: &[f64],
+        theta: &[f64],
+    ) -> f64 {
+        let (at, pairs, rotated) = (
+            self.at(&self.mix, k),
+            self.at(&self.pairs, k),
+            self.at(&self.theta, k),
+        );
+        self.mix[at].copy_from_slice(mix);
         multipliers(
             weights,
             zeta,
             theta,
-            (&mut self.pairs[..], &mut self.theta[..]),
+            (&mut self.pairs[pairs], &mut self.theta[rotated]),
         );
         max_abs(zeta)
     }
 
-    /// `caspt2_response.json`'s `root` and its mix, pairs, Θ and residuals,
-    /// `slabs`, read back `into` the `Output`'s part.
+    /// `energy`'s eigenvalues over the nuclear repulsion `e_nuc`.
+    pub(super) fn set_eigenvalues(&mut self, energy: &XmsEnergy, e_nuc: f64) {
+        for (to, e) in self.eigenvalues.iter_mut().zip(&energy.heff.energies) {
+            *to = e + e_nuc;
+        }
+    }
+
+    /// Refuses a record of `got` where the config asks for `want`'s part.
     ///
     /// # Errors
     /// `InvalidConfig` naming the step's table and the file where they are
-    /// another root's, of another count of roots or at the other kind of
-    /// weights.
-    pub(super) fn read_back(
-        into: Option<&mut Self>,
-        root: Option<usize>,
-        slabs: [&Vec<f64>; 4],
-    ) -> Status {
-        let got = (root, slabs.map(Vec::len));
-        let want = into.as_ref().map_or((None, [0; 4]), |a| {
-            let lens = [&a.mix, &a.pairs, &a.theta, &a.residuals].map(|buf| buf.len());
-            (Some(a.root), lens)
+    /// of another form, of other states, of another count of roots or at
+    /// the other kind of weights.
+    pub(super) fn check(got: &Shape, want: Option<&Self>) -> Status {
+        let want = want.map_or((Multistate::None, Vec::from([0]), [0; 5]), |a| {
+            let one = |buf: &[f64]| buf.len() / a.states.len();
+            let lens = [
+                one(&a.mix),
+                one(&a.pairs),
+                one(&a.theta),
+                a.residuals.len(),
+                a.eigenvalues.len(),
+            ];
+            (a.form, a.states.clone(), lens)
         });
-        if got != want {
-            let of = |(root, lens): (Option<usize>, [usize; 4])| match root {
-                Some(root) => format!(
-                    "root {root} of {}, {} of them with a Z-vector of its own",
-                    lens[0], lens[3]
+        if *got == want {
+            return Ok(());
+        }
+        let of = |(form, states, lens): &Shape| {
+            let form = serde_json::to_value(form).unwrap_or_default();
+            match lens[0] {
+                0 => "the one root".to_owned(),
+                n => format!(
+                    "root {states:?} of {n} at multistate = {form}, {} of them with a Z-vector of \
+                     its own",
+                    lens[3]
                 ),
-                None => "the one root".to_owned(),
-            };
-            return Err(Error::config(format!(
-                "[{}] load = true: '{RECORD}' is of {}, not the config's {} ([gradient] root, \
-                 [casscf] nroots, dynamic_weights_beta)",
-                Caspt2ResponseStep::TABLE,
-                of(got),
-                of(want)
-            )));
-        }
-        if let Some(a) = into {
-            let bufs = [&mut a.mix, &mut a.pairs, &mut a.theta, &mut a.residuals];
-            for (to, from) in bufs.into_iter().zip(slabs) {
-                to.copy_from_slice(from);
             }
-        }
-        Ok(())
+        };
+        Err(Error::config(format!(
+            "[{}] load = true: '{RECORD}' is of {}, not the config's {} ([gradient] root, roots, \
+             [caspt2] multistate, [casscf] nroots, dynamic_weights_beta)",
+            Caspt2ResponseStep::TABLE,
+            of(got),
+            of(&want)
+        )))
     }
 
-    /// The step's line of it, beside its `report`.
-    pub(super) fn line(&self, report: &Caspt2ResponseReport) -> String {
-        let (zeta, gap) = (report.max_zeta, report.root_gap);
+    /// State `k`'s mix, pairs and Θ, and the average's residuals and
+    /// eigenvalues, `slabs`, read back at the lengths [`Self::check`]
+    /// holds.
+    pub(super) fn read_back(&mut self, k: usize, slabs: [&[f64]; 5]) {
+        let whole = |buf: &[f64]| 0..buf.len();
+        let ranges = [
+            self.at(&self.mix, k),
+            self.at(&self.pairs, k),
+            self.at(&self.theta, k),
+            whole(&self.residuals),
+            whole(&self.eigenvalues),
+        ];
+        let bufs = [
+            &mut self.mix,
+            &mut self.pairs,
+            &mut self.theta,
+            &mut self.residuals,
+            &mut self.eigenvalues,
+        ];
+        for ((to, at), from) in bufs.into_iter().zip(ranges).zip(slabs) {
+            to[at].copy_from_slice(from);
+        }
+    }
+
+    /// State `k`'s line of it, beside its `report`.
+    pub(super) fn line(&self, k: usize, report: &Caspt2ResponseReport) -> String {
+        let state = self.states[k];
+        let what = match self.form {
+            Multistate::None => format!("root {state} of {}", self.mix.len()),
+            _ => format!(
+                "state {state} of {:?}, {:.3e} from the next, max |τ| {:.1e}",
+                &self.eigenvalues[..],
+                report.heff_gap.unwrap_or(f64::INFINITY),
+                report.tau.unwrap_or(0.0)
+            ),
+        };
         format!(
-            "caspt2_response: root {} of {}: max |ζ| {:.3e}, the least root gap {:.3e}, the mix \
-             {:?}{}",
-            self.root,
-            self.mix.len(),
-            zeta.unwrap_or(0.0),
-            gap.unwrap_or(f64::INFINITY),
-            &self.mix[..],
+            "caspt2_response: {what}: max |ζ| {:.3e}, the least root gap {:.3e}, the mix {:?}{}",
+            report.max_zeta.unwrap_or(0.0),
+            report.root_gap.unwrap_or(f64::INFINITY),
+            &self.mix[self.at(&self.mix, k)],
             match self.residuals.is_empty() {
                 true => String::new(),
                 false => format!(", the roots' Z-vectors at {:?}", &self.residuals[..]),
             }
         )
     }
+}
+
+/// The states whose Lagrangians the step solves, in order: `[gradient]
+/// roots`, or the one `root`.
+pub(super) fn states(shared: &Shared) -> Vec<usize> {
+    let roots = &shared.options::<Gradient<Scf>>().roots;
+    (roots.clone()).unwrap_or_else(|| Vec::from([root(&shared.config)]))
 }
 
 /// The smallest gap between two roots of `energies`, hartree.

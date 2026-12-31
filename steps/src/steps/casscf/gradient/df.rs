@@ -6,7 +6,7 @@
 //! [`fb_mcscf::gradient::Tenants::lagrangian`]'s at `casscf_response`'s
 //! multipliers and the root's one-hot mix in their place (v = e_I + u with
 //! dynamic weights, "Dynamic weights"), the store `n_occ × n_mo`; beside
-//! `[caspt2]` `caspt2_response`'s, and beside `[nevpt2]`
+//! `[caspt2]` `caspt2_response`'s, of a multistate state at its diag V, ζ and Θ, and beside `[nevpt2]`
 //! `nevpt2_response`'s, of a QD state at its ρ, ζ and Θ, of a QD coupling at h_PQ's (its `Coupling::h_pq`); a state each of
 //! `[gradient] roots`, in its order, at the state's multipliers, adjoint
 //! and mix; with `[gradient]` beside the coupling the states' first and
@@ -206,7 +206,7 @@ impl Step<MainBus> for DfGradient<Casscf> {
         let caspt2 = view.read_optional(Caspt2ResponseStep);
         let given = match (&nevpt2, &caspt2) {
             (Some(o), _) => o.passes(),
-            (None, Some(o)) => Vec::from([o.pass()]),
+            (None, Some(o)) => o.passes(),
             (None, None) => Vec::new(),
         };
         functional_mix(&mut out.mix, response.as_deref(), given.first(), pair, root);

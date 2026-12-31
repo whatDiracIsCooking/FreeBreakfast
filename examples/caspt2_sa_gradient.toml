@@ -33,7 +33,7 @@ conv_tol_grad = 1e-10  # the Lagrangian's orbital gradient is the CASSCF's: tigh
 max_cycle = 200
 
 [caspt2]               # the run's method; with [gradient] no caspt2 energy step runs
-multistate = "none"    # each root on its own; beside [gradient] any other form is refused
+multistate = "none"    # each root on its own; "xms" takes a state's gradient (xms_caspt2_gradient.toml); "xdw" and "rms" are refused
 
 [gradient]             # the root's gradient: caspt2_response, then the CASSCF's derivative steps
 root = 1               # the CASSCF root, 0-based, default 0; past the roots is refused

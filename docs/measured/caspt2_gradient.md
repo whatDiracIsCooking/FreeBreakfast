@@ -98,3 +98,25 @@ multipliers' own error and not the difference's. Along the orbitals and
 every direction that leaves c_1 it is at most 3.5e-9, and at the other
 roots at most 5.5e-9, at 2⁻⁸. The five-point difference at 2⁻⁹ to 2⁻¹³
 scatters between 2e-9 and 1.2e-6 there.
+## XMS states from the step
+
+Skewed H₂CO (cc-pVDZ, SA-3 CAS(4,3), shift 0.2) through `[gradient]`, CUDA,
+one GH200. Each state against the committed differences, the largest component
+of any run, hartree/bohr:
+
+| Weights | State 0 | State 1 | State 2 |
+|---|---|---|---|
+| equal | 1.4e-10 | 6.3e-10 | 3.2e-10 |
+| (0.5, 0.3, 0.2) | 1.4e-10 | not run | 2.5e-10 |
+
+What a state's gradient repeats to, the largest difference of two runs of one
+config, and of a `roots` run from a `root` run:
+
+| Weights | State | `root` twice | `roots` against `root` |
+|---|---|---|---|
+| equal | 0 | 7.0e-13 | 1.6e-12 |
+| equal | 2 | 9.1e-11 | 7.8e-11 |
+| (0.5, 0.3, 0.2) | 0 | 1.6e-10 | 1.4e-10 |
+| (0.5, 0.3, 0.2) | 2 | 4.3e-10 | 3.3e-10 |
+
+A list adds nothing to the spread. The energies repeat to 1.4e-13 hartree.

@@ -9,6 +9,7 @@ use crate::registry::{Entry, Table};
 use crate::steps::casci::CasciStep;
 use crate::steps::caspt2::Caspt2Step;
 use crate::steps::caspt2::options::Multistate;
+use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::Scf;
 use crate::steps::gradient::sum::Gradient;
 
@@ -18,7 +19,8 @@ use crate::steps::gradient::sum::Gradient;
 /// Where the config asks for `[gradient]` beside `[caspt2]`, setup refuses,
 /// each `InvalidConfig` at the `[gradient]` line naming its key
 /// (`docs/caspt2_gradient.md`, "Config"): `ipea` other than 0; a `[casci]`
-/// reference; and `multistate` other than `"none"`. A `[rasscf]` and a `[rasci]` refuse `[gradient]` themselves,
+/// reference; `multistate = "xms"` at `[casscf] dynamic_weights_beta`; and
+/// `"xdw"` and `"rms"`. A `[rasscf]` and a `[rasci]` refuse `[gradient]` themselves,
 /// and `[hessian]`, `[cubic]` and `[nac]` are refused as properties CASPT2
 /// has not. `frozen_core`, `shift` and `imaginary_shift` are taken.
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -63,6 +65,7 @@ impl Table for Caspt2ResponseTable {
         }
         let at = config.tables.at(Gradient::<Scf>::TABLE).unwrap_or_default();
         let caspt2 = config.options::<Caspt2Step>();
+        let beta = config.options::<CasscfStep>().dynamic_weights_beta;
         let form = serde_json::to_value(caspt2.multistate).unwrap_or_default();
         let why = [
             (caspt2.ipea != 0.0).then(|| {
@@ -76,10 +79,16 @@ impl Table for Caspt2ResponseTable {
                  stationary"
                     .to_owned()
             }),
-            (caspt2.multistate != Multistate::None).then(|| {
+            (caspt2.multistate == Multistate::Xms && beta.is_some()).then(|| {
                 format!(
-                    "multistate = {form}: a multistate state has no gradient; set [caspt2] \
-                     multistate = \"none\""
+                    "multistate = {form} with [casscf] dynamic_weights_beta: an XMS state's \
+                     gradient is at fixed weights alone (#7272)"
+                )
+            }),
+            (caspt2.zeta().is_some()).then(|| {
+                format!(
+                    "multistate = {form}: its states' gradient is not built (#7275); set [caspt2] \
+                     multistate = \"xms\" or \"none\""
                 )
             }),
         ];

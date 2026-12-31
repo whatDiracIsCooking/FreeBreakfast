@@ -57,7 +57,7 @@ fn roots_hold(
         config.output = Some(output.clone());
         let tolerance = config.options::<CasscfStep>().response_tolerance;
         let ran = run(config, Backing::Real).expect("the gradient's run");
-        let report = ran.plan.output(Caspt2ResponseStep).report().clone();
+        let report = ran.plan.output(Caspt2ResponseStep).report(0).clone();
         println!("root {root}: {report:?}");
         assert!(report.residual <= tolerance && report.products > 0);
         assert!(report.solves.iter().all(|r| *r <= 1e-10), "{report:?}");

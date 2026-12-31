@@ -8,9 +8,8 @@
 //! dynamically weighted CASSCF's and QD-NEVPT2's response and coupling
 //! chains, beside the refusals and the binary's other cases; every other
 //! example is a slow case, the nightly's (`docs/testing.md`, "Slow cases"),
-//! each naming its fast representative, the device case that holds its
-//! chain's numbers, or a heavy one, the weekly's ("Heavy cases"), naming the
-//! nightly's.
+//! each naming its fast representative, the device case of its chain's
+//! numbers, or a heavy one, the weekly's ("Heavy cases"), naming the nightly's.
 //! Each example runs in its own copy of `examples/` under cargo's
 //! `CARGO_TARGET_TMPDIR`, its products in the copy's `fbf_output`
 //! (`docs/step_files.md`, "Config"), so no run writes into the tree.
@@ -67,7 +66,7 @@ const ORBIT_MEAN: f64 = 5.0 / 6.0;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 84] = [
+const EXAMPLES: [&str; 85] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -113,6 +112,7 @@ const EXAMPLES: [&str; 84] = [
     "caspt2_casci.toml",
     "caspt2_gradient.toml",
     "caspt2_sa_gradient.toml",
+    "xms_caspt2_gradient.toml",
     "xms_caspt2.toml",
     "xdw_caspt2_dw.toml",
     "caspt2_doublet.toml",

@@ -15,6 +15,7 @@ use fb_mrpt::integrals::Counts;
 use super::{Caspt2ResponseStep, average};
 use crate::bus::Shared;
 use crate::steps::caspt2::Caspt2Step;
+use crate::steps::caspt2::options::Multistate;
 use crate::steps::caspt2::tenants::{Over, tile};
 use crate::steps::nevpt2::response::tenants::{self as point, PreludeSpans, point_layout};
 
@@ -33,7 +34,7 @@ pub(super) struct Spans {
     pub(super) adjoint: [Span<f64>; 3],
     /// Z's and z's host ends, on their way up.
     pub(super) multipliers: [Span<f64>; 2],
-    /// Of a state average, the root's frame and the dynamic weights'.
+    /// Of a state average's root, its frame and the dynamic weights'.
     pub(super) average: Option<average::Spans>,
 }
 
@@ -42,7 +43,8 @@ pub(super) struct Spans {
 ///
 /// # Errors
 /// [`point_layout`]'s, the shifts' refusal, [`Pairs::new`]'s,
-/// [`LagrangianSpans::new`]'s and [`average::Spans::new`]'s.
+/// [`LagrangianSpans::new`]'s, of a multistate form [`LagrangianSpans::xms`]'s,
+/// and [`average::Spans::new`]'s.
 pub(super) fn lay(
     shared: &Shared,
     over: &Over,
@@ -75,16 +77,21 @@ pub(super) fn lay(
         },
         shift: options.denominators()?,
     };
+    let multistate = options.multistate != Multistate::None;
     let shape = Shape {
         alpha: &sets.0,
         beta: &sets.1,
         dims: &dims.eri,
         roots,
         width: tile(a, dim),
-        turned: roots > 1,
+        turned: roots > 1 && !multistate,
         gate: shared.options::<Caspt2ResponseStep>().symmetry_gate,
     };
-    let lagrangian = LagrangianSpans::new(&mut device, &mut pinned, &functional, &shape, lwork)?;
+    let ends = (&mut device, &mut pinned);
+    let lagrangian = match multistate {
+        true => LagrangianSpans::xms(ends.0, ends.1, &functional, &shape, lwork)?,
+        false => LagrangianSpans::new(ends.0, ends.1, &functional, &shape, lwork)?,
+    };
     let count = Pairs::new(m, nc, a)?.count();
     let multipliers = [count, roots * dim].map(|len| pinned.span(len));
     let average = average::Spans::new(shared, &mut device, &mut pinned, over, count)?;
