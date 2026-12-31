@@ -64,17 +64,17 @@ core/host tests 0 0 0 1
 core/kernel_abi code 0 0 0 2
 doc_check tests 5 0 1 1
 integrals/gpu code 1 19 8 193
-integrals/gpu tests 18 1 1 46
+integrals/gpu tests 18 1 1 45
 integrals/host code 0 0 0 28
 integrals/host tests 0 0 0 6
 integrals/sys code 0 8 0 33
 integrals/sys tests 2 0 0 5
 localization/gpu code 0 2 0 13
-mcscf/gpu code 4 65 7 681
+mcscf/gpu code 4 65 7 677
 mcscf/gpu tests 80 2 1 112
 mp2/gpu tests 1 0 0 1
-mrpt/gpu code 2 176 51 870
-mrpt/gpu tests 182 35 28 583
+mrpt/gpu code 2 175 51 863
+mrpt/gpu tests 181 35 28 583
 orbital_opt/gpu code 0 1 0 13
 orbital_opt/gpu tests 1 0 0 0
 recipes/gpu code 0 12 0 44
@@ -82,7 +82,7 @@ recipes/gpu tests 5 1 0 11
 scf/gpu code 0 0 0 30
 scf/gpu tests 2 0 0 7
 stamps tests 1 0 0 0
-steps code 1 0 7 210
+steps code 1 0 7 209
 steps tests 26 0 0 71
 ";
 
