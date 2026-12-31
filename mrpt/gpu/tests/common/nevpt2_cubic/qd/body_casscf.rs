@@ -1,7 +1,7 @@
 //! What the cases of `fb_mrpt::nevpt2::cubic::qd_body::casscf`'s parts
 //! share (`docs/nevpt2_cubic.md`, "A QD state", "The κ_oo rows at third
 //! order"), each a device binary's or more: the probe ([`probe_at`],
-//! [`probe_of`]), one plan at a QD point that runs `casscf` and
+//! [`probe_of`]), one plan at the equal-weight point that runs `casscf` and
 //! `zeta_third` at each contraction's inputs and again at each [`Bare`]
 //! asked for; ζ^C along a direction and the CI chart's shift of it
 //! ([`zeta_along`], [`shifted`], [`combined`], [`zeta_shifts`],
@@ -9,14 +9,13 @@
 //! visibility ([`third_seen`], [`seen_in`]); and the committed k = 3 along
 //! the unequal total's rows ([`k3_along_totals`]).
 //!
-//! **Inputs**, plain stacks along the fixtures' own at each point
-//! (`<qd_unequal|qd_equal>`): the CP columns x^A, Θ at every pair
-//! (`share::columns`), and the tangents' κ, the point's; the
-//! Lagrangian's (Z, {z_r}, Θ) and its ζ (zero at unequal), X_N and W^P, each contraction's `Qd`; (Z,
-//! {z_r}, Θ)^C, `<point>_responses_zx_<sc|pc>.npy`; ζ^C,
-//! `qd_equal_responses_zetax_<sc|pc>.npy` at equal weights and zero at
-//! unequal; and b^A's E_ρ, Z and pairs shares,
-//! `<point>_b_shares_<sc|pc>.npy`'s orbital rows. Each root's one-hot
+//! **Inputs**, plain stacks along the fixtures' own at the point
+//! (`qd_equal`): the CP columns x^A, Θ at every pair (`share::columns`),
+//! and the tangents' κ, the point's; the Lagrangian's (Z, {z_r}, Θ) and
+//! its ζ, X_N and W^P, each contraction's `Qd`; (Z, {z_r}, Θ)^C,
+//! `<point>_responses_zx_<sc|pc>.npy`; ζ^C,
+//! `<point>_responses_zetax_<sc|pc>.npy`; and b^A's E_ρ, Z and pairs
+//! shares, `<point>_b_shares_<sc|pc>.npy`'s orbital rows. Each root's one-hot
 //! inputs are its RDMs and Fock at its one-hot weights, built in the
 //! plan.
 
@@ -550,14 +549,7 @@ pub(crate) fn probe_of(p: &Point, at: &str, run: &[usize], bare: &[Bare]) -> Got
         let t = tag(qd.contraction);
         let responses = format!("{at}_responses");
         let (_, zx) = read_in(&responses, &format!("{responses}_zx_{t}.npy"));
-        let (zeta, zetas) = match rotating_pairs(&p.weights).all(|rotates| rotates) {
-            true => (vec![0.0; n_pairs], vec![0.0; n * n_pairs]),
-            false => (
-                qd.zeta.clone(),
-                read_in(&responses, &format!("{responses}_zetax_{t}.npy")).1[..n * n_pairs]
-                    .to_vec(),
-            ),
-        };
+        let (_, zetax) = read_in(&responses, &format!("{responses}_zetax_{t}.npy"));
         let b_shares = format!("{at}_b_shares");
         let (shape, b) = read_in(&b_shares, &format!("{b_shares}_{t}.npy"));
         let n_param = shape[1];
@@ -572,9 +564,9 @@ pub(crate) fn probe_of(p: &Point, at: &str, run: &[usize], bare: &[Bare]) -> Got
         Side {
             w: qd.w.clone(),
             z: [&qd.z_o[..], &qd.z_c[..], &qd.theta[..]].concat(),
-            zeta,
+            zeta: qd.zeta.clone(),
             lambdas: zx[..n * size].to_vec(),
-            zetas,
+            zetas: zetax[..n * n_pairs].to_vec(),
             shifts: zeta_shifts(p, k),
             shares,
             x_n: qd.x.clone(),
