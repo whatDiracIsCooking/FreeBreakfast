@@ -213,15 +213,16 @@ impl Run {
         write_json(&dir.join("timing.json"), &self.timing()?)
     }
 
-    /// `timing.json`'s object.
+    /// `timing.json`'s object, its `cards` empty for a run on the host's
+    /// heap, which took none.
     fn timing(&self) -> Result<Value> {
-        let cards = self
-            .plan
-            .bus()
-            .shared()
-            .config
-            .resources
-            .devices
+        let bus = self.plan.bus();
+        let taken: &[_] = if bus.ledger().backing().reads_cards() {
+            &bus.shared().config.resources.devices
+        } else {
+            &[]
+        };
+        let cards = taken
             .iter()
             .map(|&d| fb_core_gpu::device::name(d))
             .collect::<Result<Vec<String>>>()?;
