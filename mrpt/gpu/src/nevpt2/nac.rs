@@ -64,6 +64,7 @@ mod uniform;
 
 pub use interstate::{Pair, coupling, pair, sum_pieces};
 pub use pc_density::{pc_pt2_transition_density, pc_pt2_transition_density_into, pc_scratch};
+pub(crate) use pc_density::{pc_shape, s1_len, s1_of};
 pub use sc_density::{sc_pt2_transition_density, sc_scratch};
 pub use uniform::uniform_pt2_transition_density;
 
@@ -99,7 +100,7 @@ fn slot(class: Class) -> usize {
 /// `t`, T column-major `n × n` (T_MN at `M + n N`) as `fb_mcscf::nac`
 /// takes it; `InvalidConfig` naming `who` for a T not `n × n`, not finite
 /// or not antisymmetric to [`ANTISYMMETRY`] of its largest element.
-fn weights(who: &str, t: &[f64], n: usize) -> Result<Vec<f64>> {
+pub(crate) fn weights(who: &str, t: &[f64], n: usize) -> Result<Vec<f64>> {
     if t.len() != n * n || t.iter().any(|x| !x.is_finite()) {
         return Err(Error::config(format!(
             "{who}: T is {} finite numbers, a matrix over the {n} states",
@@ -174,7 +175,7 @@ fn rho_len(n: usize) -> usize {
 }
 
 /// The scratch ρ's build takes beside it: dm2_h's two rows.
-fn rho_work(n: usize) -> Result<usize> {
+pub(crate) fn rho_work(n: usize) -> Result<usize> {
     let (two, four) = ([n; 2], [n; 4]);
     Ok(
         einsum_scratch("ab,cd->abcd", &[&two, &two], &four)?.max(einsum_scratch(
@@ -198,13 +199,11 @@ fn rho(
     rho: &mut impl DeviceSliceMut<f64>,
     work: &mut impl DeviceSliceMut<f64>,
 ) -> Status {
-    let (two, four) = ([n; 2], [n; 4]);
     let (mut r1, mut rest) = split_at_mut(rho, n * n);
     let (mut r2, mut h) = split_at_mut(&mut rest, n.pow(4));
     gpu.stream().zero(&mut r1)?;
     gpu.stream().zero(&mut r2)?;
-    gpu.stream().zero(&mut h)?;
-    let (b2, b4) = (Block::whole(&two), Block::whole(&four));
+    let (b2, b4) = (Block::whole(&[n; 2]), Block::whole(&[n; 4]));
     for (&w, entry) in a.iter().zip(row) {
         let Some(pair) = entry.as_ref().filter(|_| w != 0.0) else {
             continue;
@@ -212,16 +211,32 @@ fn rho(
         permute(gpu, w, (&pair.dm1, &b2), 1.0, (&mut r1, &b2))?;
         permute(gpu, w, (&pair.dm2, &b4), 1.0, (&mut r2, &b4))?;
     }
-    let (r1, r2) = (part(&r1, 0, n * n), part(&r2, 0, n.pow(4)));
+    let of = [part(&r1, 0, n * n), part(&r2, 0, n.pow(4))];
+    dm2_hole(gpu, n, of, delta, &mut h, work)
+}
+
+/// `dm2_h(ρ)` of the module's table, over ρ's dm1 and dm2, into `h`,
+/// `n⁴`, δ `delta`; `work` holds [`rho_work`]'s. Enqueue-only.
+#[track_caller]
+pub(crate) fn dm2_hole(
+    gpu: &GpuResources,
+    n: usize,
+    [r1, r2]: [Part<'_, f64>; 2],
+    delta: Part<'_, f64>,
+    h: &mut impl DeviceSliceMut<f64>,
+    work: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let (two, four) = ([n; 2], [n; 4]);
+    gpu.stream().zero(h)?;
     let ops = [(r1, &two[..]), (delta, &two[..])];
-    einsum(gpu, "ab,cd->abcd", &ops, None, 2.0, (&mut h, &four), work)?;
+    einsum(gpu, "ab,cd->abcd", &ops, None, 2.0, (h, &four), work)?;
     einsum(
         gpu,
         "abcd->abdc",
         &[(r2, &four[..])],
         None,
         -1.0,
-        (&mut h, &four),
+        (h, &four),
         work,
     )
 }

@@ -107,7 +107,8 @@ The rows of [`caspt2_gradient.md`](../caspt2_gradient.md).
 | d_PQ = h_PQ / (E_Q − E_P) + d^CAS + d^XMS + d^PT2, antisymmetric in the pair | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7273, #7276) |
 | d^XMS is ⟨F̄, ∇F⟩ at F̄ = U (T̃ ∘ G) Uᵀ, with rows and Φ of its own, no reference-block term and no CSF part | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7273) |
 | Two CASSCF roots within 1e-8 that T couples are refused `Numerical`, folded or not | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7273) |
-| D^PT2 is nonzero on (t, i), (a, t) and (a, i) alone, each XDW or RMS bra's block rotated back from its frame | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7254, #7277) |
+| D^PT2 = Σ T̃_MN ⟨Ψ¹_M̃∣E_xy∣Ñ⟩ for T̃ antisymmetric, nonzero on (t, i), (a, t) and (a, i) alone | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | `mrpt/gpu/tests/device/caspt2_nac_device.rs::each_ordered_pair_is_the_oracles`; `mrpt/gpu/tests/device/caspt2_nac_device.rs::an_antisymmetric_t_is_the_oracles_sum` |
+| Each XDW or RMS bra's D^PT2 block is rotated back from its frame | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7277) |
 | The fold is one solve and one pass over the pieces' sum | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7273) |
 | At dynamic weights h_PQ and d^XMS take q and u, d^CAS and d^PT2 u alone | [`caspt2_gradient.md`](../caspt2_gradient.md), "The coupling" | **unenforced** (not built: #7277) |
 | f̄'s frozen rows are zero and z^c covers the frozen–correlated pairs | [`caspt2_gradient.md`](../caspt2_gradient.md), "Frozen core" | **unenforced** (not built: #7255, #7265) |
