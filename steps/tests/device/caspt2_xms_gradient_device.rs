@@ -151,18 +151,33 @@ fn a_state_of_several_is_its_own_run() {
     assert!(miss <= 1e-10, "|d| = {miss:e}");
 }
 
-/// States 2 and 0 at weights (0.5, 0.3, 0.2), whose pairs Θ rotates. State
-/// 1 is left out: it is all but root 1, which keeps a metric mode at 1e-8
-/// of its largest and carries rounding to the gate's bar
-/// (`docs/measured/caspt2_gradient.md`).
+/// [`states_hold`] at weights (0.5, 0.3, 0.2), whose pairs Θ rotates.
+fn fixed_weights_hold(states: &[usize]) {
+    let case = "h2co_skew_ccpvdz_sa3_weighted";
+    states_hold(W532, case, "weights = [0.5, 0.3, 0.2]\n", states);
+}
+
+/// States 2 and 0; [`the_thin_state_at_fixed_weights_is_the_reference_and_its_energy_caspt2s`]
+/// holds state 1.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn two_states_at_fixed_weights_are_the_reference_and_their_energies_caspt2s() {
-    let (case, keys) = (
-        "h2co_skew_ccpvdz_sa3_weighted",
-        "weights = [0.5, 0.3, 0.2]\n",
-    );
-    states_hold(W532, case, keys, &[2, 0]);
+    fixed_weights_hold(&[2, 0]);
+}
+
+/// State 1, all but root 1, which keeps a metric mode at 1e-8 of its
+/// largest (`docs/measured/caspt2_gradient.md`, "The gate at a thin kept
+/// mode, K_± refined"), after state 0 on the same tenants.
+///
+/// Slow: `two_states_at_fixed_weights_are_the_reference_and_their_energies_caspt2s` is its fast representative.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn the_thin_state_at_fixed_weights_is_the_reference_and_its_energy_caspt2s() {
+    if fast_tests() {
+        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+        return;
+    }
+    fixed_weights_hold(&[0, 1]);
 }
 
 /// `caspt2_response`'s files and `gradient`'s of two states, each through
