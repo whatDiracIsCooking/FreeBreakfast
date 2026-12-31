@@ -18,10 +18,24 @@
 //! - **An active rotation there leaves it**: E2 of the CAS(2,2) is unmoved
 //!   within 1e-10 by a turn of the active orbitals and the CI vector.
 //!
+//! - **Over a state average it is XMS's H_eff** ("The multistate
+//!   functional"): over the multistate goldens' inputs
+//!   (`caspt2_multistate.json`) H_eff, the nuclear repulsion added to its
+//!   diagonal, and its eigenvalues are `fb_mrpt::caspt2::multistate`'s
+//!   within 1e-10 hartree at each shift and set of weights, which reads
+//!   diag(E) where the functional builds R; and E\[W\] at W = u_K u_Kᵀ is
+//!   eigenvalue K.
+//! - **At equal weights, turning the input roots leaves it**, off canonical
+//!   orbitals: φ, H_eff up to its states' signs and its eigenvalues are
+//!   within 1e-10 of the unturned roots', where R is far from diagonal.
+//!
 //! Each compares two solves stopped at a residual r of 1e-10, whose energy
 //! is off by r²/D, under 1e-19 at the least denominator here, so 1e-10 is
 //! the rounding of two orders of one sum, the Fock's bar (`docs/testing.md`,
-//! "Acceptance criteria: one run, a bar from analysis").
+//! "Acceptance criteria: one run, a bar from analysis"). A coupling is
+//! first order in the ket's residual, r times an amplitude's norm over D,
+//! under 1e-10 too; R's sums are of 90 hartree at most, whose rounding is
+//! under 1e-12.
 
 #![expect(
     clippy::disallowed_macros,
@@ -32,20 +46,25 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::{DeviceStringSet, StringSet};
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, Kind, Layout as Scratch};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part};
-use fb_mrpt::caspt2::adjoint::{Ends, Functional, Point, energy};
+use fb_mrpt::caspt2::adjoint::{Ends, Functional, Point, XmsEnergy, energy, xms_energy};
 use fb_mrpt::caspt2::{Options, Shift, Solution, Space};
 
 use crate::caspt2_fixture::{
-    Case, OnCard, Raw, core_and_virtual_turn, device, ledger, runs, solved, state, strings,
+    Case, OnCard, Raw, core_and_virtual_turn, device, ledger, manifest_of, numbers, runs, solved,
+    state, strings,
 };
+use crate::caspt2_multistate_device::run_at;
 use crate::nevpt2_reference::npy;
 
 /// E0, E_shift and E2 against another order of the same sums.
 const SAME: f64 = 1e-10;
 /// Every solve's stop.
 const RESIDUAL: f64 = 1e-10;
+/// The multistate goldens' manifest.
+const MULTISTATE: &str = "caspt2_multistate.json";
 /// The seed of the core's and the virtuals' turn.
 const TURN: u64 = 7241;
 
@@ -55,8 +74,14 @@ struct Value {
     solution: Solution,
 }
 
-/// `energy` at `raw`'s `(h, B)` and its one root, at `shift`.
-fn functional(budget: &Budget<'_>, gpu: &GpuResources, raw: &Raw, shift: Shift) -> Value {
+/// `call` at `raw`'s `(h, B)` and roots on the card, at `shift`.
+fn at_raw<T>(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    raw: &Raw,
+    shift: Shift,
+    call: impl FnOnce(&Functional, &Point<'_>) -> T,
+) -> T {
     let stream = gpu.stream();
     let a = raw.space.counts.act;
     let sets = [raw.electrons.0, raw.electrons.1].map(|k| StringSet::new(a, k).unwrap());
@@ -74,35 +99,62 @@ fn functional(budget: &Budget<'_>, gpu: &GpuResources, raw: &Raw, shift: Shift) 
         space: raw.space,
         shift,
     };
-    let n_det = raw.ci.len();
-    let (len, pinned) = (f.energy_scratch(n_det, n_det, |k| gpu.syevd_lwork(k))).unwrap();
-    let mut arrays = budget.device::<f64>(0, f.arrays_len());
-    let mut scratch = budget.device::<f64>(0, len);
-    let mut info = budget.device::<i32>(0, 1);
-    let mut host = Some(budget.pinned::<f64>(0, pinned));
-    let mut host_info = Some(budget.pinned::<i32>(0, 1));
     let point = Point {
         h: part(&h, 0, h.len()),
         b: part(&b, 0, b.len()),
-        vector: part(&c, 0, n_det),
+        vectors: part(&c, 0, raw.ci.len()),
         parity: Parity::None,
         alpha: &alpha,
         beta: &beta,
     };
-    let options = Options {
+    let out = call(&f, &point);
+    stream.sync().unwrap();
+    out
+}
+
+/// Every solve's options: a stop at [`RESIDUAL`].
+fn options() -> Options {
+    Options {
         tolerance: RESIDUAL,
         ..Options::default()
-    };
-    let ends = Ends {
-        host: &mut host,
-        host_info: &mut host_info,
-        scratch: &mut scratch,
-        info: &mut info,
-    };
-    let (solution, built) = energy(gpu, &f, &point, &options, &mut arrays, ends).unwrap();
-    let e0 = built.inputs().e0;
-    stream.sync().unwrap();
-    Value { e0, solution }
+    }
+}
+
+/// `energy` at `raw`'s `(h, B)` and its one root, at `shift`.
+fn functional(budget: &Budget<'_>, gpu: &GpuResources, raw: &Raw, shift: Shift) -> Value {
+    at_raw(budget, gpu, raw, shift, |f, point| {
+        let n_det = raw.ci.len();
+        let (len, pinned) = (f.energy_scratch(n_det, n_det, |k| gpu.syevd_lwork(k))).unwrap();
+        let mut arrays = budget.device::<f64>(0, f.arrays_len());
+        let ends = Ends {
+            host: &mut Some(budget.pinned::<f64>(0, pinned)),
+            host_info: &mut Some(budget.pinned::<i32>(0, 1)),
+            scratch: &mut budget.device::<f64>(0, len),
+            info: &mut budget.device::<i32>(0, 1),
+        };
+        let (solution, built) = energy(gpu, f, point, &options(), &mut arrays, ends).unwrap();
+        let e0 = built.inputs().e0;
+        Value { e0, solution }
+    })
+}
+
+/// `xms_energy` at `raw`'s `(h, B)` and roots, at `weights` and `shift`.
+fn averaged(gpu: &GpuResources, raw: &Raw, weights: &[f64], shift: Shift) -> XmsEnergy {
+    let ledger = ledger();
+    let budget = &ledger.budget("t");
+    at_raw(budget, gpu, raw, shift, |f, point| {
+        let n = weights.len();
+        let n_det = raw.ci.len() / n;
+        let (len, pinned) = (f.xms_scratch(n, n_det, n_det, |k| gpu.syevd_lwork(k))).unwrap();
+        let mut arrays = budget.device::<f64>(0, f.xms_arrays_len(n, n_det));
+        let ends = Ends {
+            host: &mut Some(budget.pinned::<f64>(0, pinned)),
+            host_info: &mut Some(budget.pinned::<i32>(0, 1)),
+            scratch: &mut budget.device::<f64>(0, len),
+            info: &mut budget.device::<i32>(0, 1),
+        };
+        xms_energy(gpu, f, point, weights, &options(), &mut arrays, ends).unwrap()
+    })
 }
 
 /// The oracle's f of `case` in the orbitals `w` makes of its own, zero at
@@ -252,6 +304,120 @@ fn an_active_rotation_leaves_the_functional_off_canonical_orbitals() {
                 miss <= SAME,
                 "{key}: {what} moves by {miss:e} under an active rotation"
             );
+        }
+    }
+}
+
+/// Every multistate case's shifts, at `cases`: H_eff, its eigenvalues and
+/// E[W] at each eigenvector against `multistate`'s.
+fn is_the_multistate_energy(cases: &[&str]) {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    for &name in cases {
+        let record = &manifest_of(MULTISTATE)["cases"][name];
+        let raw = Raw::multistate(MULTISTATE, name);
+        let (weights, n) = (numbers(&record["weights"]), raw.energies.len());
+        let e_nuc = record["e_nuc"].as_f64().unwrap();
+        for (key, shift, ipea) in runs(record) {
+            if ipea != 0.0 {
+                continue;
+            }
+            let want = run_at(&gpu, &raw, (&weights, None), (shift, 0.0)).heff;
+            let started = std::time::Instant::now();
+            let got = averaged(&gpu, &raw, &weights, shift);
+            let seconds = started.elapsed().as_secs_f64();
+            // The repulsion on H_eff's diagonal.
+            let total: Vec<f64> = (0..n * n)
+                .map(|ij| got.heff.heff[ij] + if ij % (n + 1) == 0 { e_nuc } else { 0.0 })
+                .collect();
+            let energies: Vec<f64> = got.heff.energies.iter().map(|e| e + e_nuc).collect();
+            let at_eigenvectors: Vec<f64> = (0..n)
+                .map(|k| {
+                    let v = |i: usize| got.heff.vectors[i * n + k];
+                    let w: Vec<f64> = (0..n * n).map(|ij| v(ij / n) * v(ij % n)).collect();
+                    got.value(&w) + e_nuc
+                })
+                .collect();
+            for (what, x, y) in [
+                ("H_eff", &total, &want.heff),
+                ("the eigenvalues", &energies, &want.energies),
+                ("E[u u^T]", &at_eigenvectors, &want.energies),
+            ] {
+                let miss = max_abs_diff(x, y);
+                println!("{name} {key}: {what} off by {miss:.1e}, {seconds:.3} s");
+                assert!(miss <= SAME, "{name} {key}: {what} is off by {miss:e}");
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_canonical_orbitals_lih_xms_is_the_multistate_energy() {
+    is_the_multistate_energy(&["lih_631g_cas22_sa3", "lih_631g_cas22_sa3_dw"]);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_canonical_orbitals_water_xms_is_the_multistate_energy() {
+    is_the_multistate_energy(&["h2o_skew_631g_cas44_sa2", "h2o_skew_631g_cas44_sa2_dw"]);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_canonical_orbitals_frozen_water_xms_is_the_multistate_energy() {
+    is_the_multistate_energy(&["h2o_skew_631g_cas44_sa2_fc"]);
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn at_equal_weights_a_turn_of_the_roots_leaves_xms_off_canonical_orbitals() {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let name = "lih_631g_cas22_sa3";
+    let record = &manifest_of(MULTISTATE)["cases"][name];
+    let there = || {
+        let raw = Raw::multistate(MULTISTATE, name);
+        raw.turned(&turn(&raw.space))
+    };
+    let (raw, mut turned) = (there(), there());
+    let n = raw.energies.len();
+    let n_det = raw.ci.len() / n;
+    // Roots 0 and 1 turned by 0.4, then 1 and 2.
+    let (c, s) = (0.4_f64.cos(), 0.4_f64.sin());
+    for r in 0..n - 1 {
+        for k in 0..n_det {
+            let (x, y) = (turned.ci[r * n_det + k], turned.ci[(r + 1) * n_det + k]);
+            turned.ci[r * n_det + k] = c * x - s * y;
+            turned.ci[(r + 1) * n_det + k] = s * x + c * y;
+        }
+    }
+    let weights = numbers(&record["weights"]);
+    let sizes = |x: &[f64]| x.iter().map(|x| x.abs()).collect::<Vec<_>>();
+    for (key, shift, ipea) in runs(record) {
+        if ipea != 0.0 {
+            continue;
+        }
+        let plain = averaged(&gpu, &raw, &weights, shift);
+        let got = averaged(&gpu, &turned, &weights, shift);
+        let far = max_abs_diff(&plain.rotation, &got.rotation);
+        assert!(far > 0.1, "{key}: the roots' turn turns U, {far:e}");
+        for (what, x, y) in [
+            ("phi", got.model.clone(), plain.model.clone()),
+            (
+                "|H_eff|",
+                sizes(&got.unsymmetrized),
+                sizes(&plain.unsymmetrized),
+            ),
+            (
+                "the eigenvalues",
+                got.heff.energies.clone(),
+                plain.heff.energies.clone(),
+            ),
+        ] {
+            let miss = max_abs_diff(&x, &y);
+            println!("{key}: {what} moves by {miss:.1e}");
+            assert!(miss <= SAME, "{key}: {what} moves by {miss:e}");
         }
     }
 }

@@ -42,7 +42,7 @@
 //! [`fb_mcscf::dynamic_weights::DynamicWeights::weights`] at the reference's
 //! energies, which reach here through the converged state average alone.
 
-use std::ops::DerefMut;
+use std::ops::{DerefMut, RangeInclusive};
 
 use contracts::debug_requires;
 use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm1, trans_rdm3};
@@ -360,6 +360,13 @@ pub fn couplings_scratch(
     Ok((device, a2.max(pc_pinned)))
 }
 
+/// The orders of the classes' eigensolves over `c`, whose largest syevd
+/// work is [`couplings_scratch`]'s `lwork`.
+pub(super) fn class_orders(c: &Counts) -> RangeInclusive<usize> {
+    let sizes = CLASSES.iter().map(|&k| class::sizes(k, c).0);
+    1..=sizes.max().unwrap_or(1)
+}
+
 /// The classes with one-body rows, PC's `h1e_v_*`.
 const ROWS: [Class; 3] = [Class::Sr, Class::Si, Class::Sir];
 
@@ -420,12 +427,7 @@ where
     if a == 0 {
         return Ok([0.0; 8]);
     }
-    let largest = CLASSES
-        .iter()
-        .map(|&k| class::sizes(k, &c).0)
-        .max()
-        .unwrap_or(1);
-    let lwork = syevd_lwork(1..=largest, |k| gpu.syevd_lwork(k))?;
+    let lwork = syevd_lwork(class_orders(&c), |k| gpu.syevd_lwork(k))?;
     let n_det = vectors.0.len();
     // trans_rdm3's Φ rows: the vectors', or the extended space's.
     let rows = sets.0.dimensions().map_or(n_det, |[_, extended]| extended);
