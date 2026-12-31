@@ -147,6 +147,9 @@ fn chain(file: &serde_json::Value, variant: &str, state: usize) -> (Run, PathBuf
         casscf.energies(),
         casscf.weights()
     );
+    for line in ran.report() {
+        println!("{line}");
+    }
     for (r, (e, w)) in casscf.energies().iter().zip(&want).enumerate() {
         assert!((e - w).abs() <= ENERGY_GUARD, "root {r}: E {e} against {w}");
     }
