@@ -20,14 +20,19 @@
 //!   SC both are projected on every index (`total::in_plane`'s P), since
 //!   the parts' integral indices are the nuclear Cartesians. The bar is
 //!   the parts' bars added: k = 3's arrays are the same bytes; `z_terms`'
-//!   is the summation bound 2 N u Σ|summands| at the largest, N = n_ao²
-//!   n_aux, its k = 2, 1 and 0 groups' magnitudes and `k2_z`'s stencil's
-//!   (`df_cubic::k2_z_magnitude`) from this plan; each other part's is
-//!   1e-10 of its largest element; under PC each part adds ε / kept of
-//!   it; under SC all through |P| on every index. Agreement with the
-//!   directional reference is the assembly's check (a).
-//! - **Printed, not gated**: the sum's asymmetry and its sum over the
-//!   atoms on each index.
+//!   is ε (N + κ(M)) Σ|summands| at the largest, two evaluations each
+//!   within half of it: N = n_ao² n_aux the longest reduction's, κ(M) the
+//!   aux metric's condition number, by which each stencil point's solve
+//!   moves a fitted coefficient, ε κ(M) of itself, the summands its k = 2,
+//!   1 and 0 groups' magnitudes and `k2_z`'s stencil's
+//!   (`df_cubic::k2_z_magnitude`) from this plan
+//!   (`nevpt2_cubic_one_root_casscf_device`, "`z_terms`' bar"); each other
+//!   part's is 1e-10 of its largest element; under PC each part adds
+//!   ε / kept of it; under SC all through |P| on every index. Agreement
+//!   with the directional reference is the assembly's check (a).
+//! - **Printed, not gated**: `z_terms` alone against its own bar, which
+//!   `nevpt2_cubic_one_root_casscf_device` gates; the sum's asymmetry and
+//!   its sum over the atoms on each index.
 //!
 //! Slow (`docs/testing.md`, "Slow cases"): this plan, SC and PC.
 
@@ -40,10 +45,12 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 use common::nevpt2_cubic::assembly::stored::stored;
-use common::nevpt2_cubic::assembly::{PARTS, in_plane_stack, inputs, projected, split};
+use common::nevpt2_cubic::assembly::{
+    PARTS, condition, in_plane_stack, inputs, plane_projector, projected, split,
+};
 use common::nevpt2_cubic::point::{self, Point};
 use common::nevpt2_cubic::read;
-use common::nevpt2_cubic::total::{self, Reference};
+use common::nevpt2_cubic::total::Reference;
 use common::nevpt2_reference_point::{self as reference_point, GAUGE};
 use common::nevpt2_water::{
     self as water, BATCH, Cas, Contraction, EriS, Run, SA_POINT_TOL_GRAD, Sa, Shared,
@@ -52,6 +59,7 @@ use common::pass::{download_part, upload};
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::{Sigma, SigmaSpans};
 use fb_core::error_handling::{Result, Status};
+use fb_core::testing::max_abs_diff;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Span};
 use fb_core_gpu::device::{GpuResources, Part, PartMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
@@ -114,14 +122,15 @@ struct Extra {
 }
 
 /// What the plan saw: the root, the eight parts, the total and the
-/// returned asymmetries and sum rule, and `z_terms`' summands
-/// elementwise.
+/// returned asymmetries and sum rule, `z_terms`' summands elementwise,
+/// and the aux metric's condition number κ(M).
 struct Got {
     root: Vec<f64>,
     parts: [Vec<f64>; 8],
     total: Vec<f64>,
     sums: (f64, f64, f64),
     summands: Vec<f64>,
+    condition: f64,
 }
 
 /// gpu0's buffers: the functional side's (C and h_AO, the point's h, B,
@@ -657,6 +666,7 @@ impl Step<Run<ProbeOutput, Extra>> for Probe {
                 total,
                 sums,
                 summands,
+                condition: condition(&s.metric, q),
             })
         })?;
         *got.get_mut().expect("unpoisoned") = Some(seen);
@@ -761,7 +771,7 @@ fn the_one_root_bodys_total_is_the_assemblys_sc_and_pc() {
         let water = p.water_at(&vec![0.0; n], p.water.c.clone());
         let plan = water::run_on(water, point::BASES, Probe, extra(p));
         let got = plan.output(Probe).got.lock().expect("unpoisoned").take();
-        let got = got.expect("the probe ran");
+        let mut got = got.expect("the probe ran");
         let overlap: f64 = got.root.iter().zip(&p.root).map(|(u, v)| u * v).sum();
         println!(
             "{contraction:?}: the body's plan, {:.1} s; the roots' overlap {overlap}",
@@ -773,7 +783,7 @@ fn the_one_root_bodys_total_is_the_assemblys_sc_and_pc() {
         );
         let want = committed.summed();
 
-        // The bar elementwise (the module's doc), then through |P| under SC.
+        // The bar (the module's doc), every term through |P| under SC.
         let w = &p.water;
         let (n_ao, n_aux) = (w.c.len() / w.n_mo, p.b_mo.len() / (w.n_mo * w.n_mo));
         let reduction = (n_ao * n_ao * n_aux) as f64;
@@ -786,24 +796,31 @@ fn the_one_root_bodys_total_is_the_assemblys_sc_and_pc() {
                 _ => (SAME + kept) * largest(part),
             };
         }
-        let mut bar: Vec<f64> = (got.summands.iter())
-            .map(|v| 2.0 * reduction * f64::EPSILON / 2.0 * v + constant)
-            .collect();
+        let mut bar = vec![constant; n.pow(3)];
         let (mut mine, mut theirs) = (got.total.clone(), want.total.clone());
+        let [_, z_terms, ..] = &mut got.parts;
         if contraction == Contraction::Sc {
-            let mut proj = vec![0.0; n * n];
-            for x in 0..n {
-                let mut e = vec![0.0; n];
-                e[x] = 1.0;
-                for (y, v) in total::in_plane(p, &e).into_iter().enumerate() {
-                    proj[y * n + x] = v;
-                }
-            }
+            let proj = plane_projector(p);
             mine = projected(&mine, &proj, n);
             theirs = projected(&theirs, &proj, n);
+            *z_terms = projected(z_terms, &proj, n);
             let abs: Vec<f64> = proj.iter().map(|x| x.abs()).collect();
             bar = projected(&bar, &abs, n);
+            got.summands = projected(&got.summands, &abs, n);
         }
+        let summand = largest(&got.summands);
+        let z_bar = f64::EPSILON * (reduction + got.condition) * summand;
+        bar.iter_mut().for_each(|b| *b += z_bar);
+        let z_committed = committed.parts.part("z_terms");
+        let z_miss = max_abs_diff(z_terms, z_committed);
+        let z_own = z_bar + kept * largest(z_committed);
+        println!(
+            "{contraction:?} z_terms: |one_root − the assembly's| {z_miss:.3e}, {:.3} of its own \
+             bar {z_own:.3e}: Σ|summands| at its largest {summand:.3e}, N = n_ao² n_aux = \
+             {reduction:.0}, κ(M) = {:.3e}",
+            z_miss / z_own,
+            got.condition
+        );
         let (asymmetry, sum_asymmetry, sum_rule) = got.sums;
         let total_largest = largest(&theirs);
         println!(
