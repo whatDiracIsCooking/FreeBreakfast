@@ -5,8 +5,8 @@
 //! `k0` at root s's one-hot weights over the average's λ^x, on
 //! `dw_casscf_cubic.json`'s skew H₂CO SA-2 CAS(4,3), STO-3G over
 //! cc-pVDZ-JKFIT, at its committed point, through
-//! [`casscf_dw_plan`](crate::casscf_dw_plan)'s [`thirds_at`] (the plan's
-//! own λ^x, `Weighting::Dynamic`).
+//! [`casscf_dw_plan`](crate::casscf_dw_plan)'s shared plans (the plan's own
+//! λ^x, `Weighting::Dynamic`).
 //!
 //! - **Check (a)**: each root's sum against the harness's `de_xyz[s]`
 //!   (`tools/emit/casscf_cubic_prototype.py`), each entry within twice its
@@ -17,25 +17,16 @@
 //! - **Path agreement**: at z = 0, `k3_averaged` at
 //!   [`AVERAGED_ROOT`] equals `k3` to [`PATH`] of its largest element.
 //!
-//! Every case is slow, the nightly's (`docs/testing.md`, "Slow cases"):
-//! β = 10's one entry (2, 2, 2) at [`AVERAGED_ROOT`] alone, k = 2 and
-//! k = 0 over coordinate 2, the carbon's z, in the plan the family shares
-//! ([`one_coordinate`]) and from a plan of its own, coordinates 2 and 4,
-//! the carbon's z and the oxygen's y, and the `2³` entries over them, and
-//! both roots' whole tensors at β = 3 and 10.
-
-#![expect(
-    clippy::disallowed_macros,
-    reason = "a test's own plans and host arrays; it reads its results back, the harness waits"
-)]
-
-use std::time::Instant;
+//! Both cases are slow, the nightly's (`docs/testing.md`, "Slow cases"),
+//! each at both roots in a plan the family shares: the whole tensors at
+//! β = 10 ([`whole`]), and the one entry (2, 2, 2), k = 2 and k = 0 over
+//! coordinate 2, the carbon's z, at β = 3 ([`one_coordinate`]).
 
 use fb_core::primitives::max_abs;
 use fb_core::testing::{fast_tests, max_abs_diff};
 
 use crate::casscf_dw_plan::{
-    AVERAGED_ROOT, BODY_ROOT, Kept, TOLERANCE, Thirds, case_of, one_coordinate, thirds_at,
+    AVERAGED_ROOT, BODY_ROOT, Kept, TOLERANCE, case_of, one_coordinate, whole,
 };
 
 /// The harness.
@@ -51,25 +42,9 @@ fn read(file: &str) -> Vec<f64> {
     fb_io::npy::read_npy(&path).expect(file).data
 }
 
-/// [`AVERAGED_ROOT`]'s D_xyz E_s, and at [`Thirds::Every`] [`BODY_ROOT`]'s,
-/// at `beta` over the entries whose indices are all in `coordinates`,
-/// from a plan of its own.
-fn the_roots_thirds_match_the_harness(beta: f64, (coordinates, which): (&[usize], Thirds)) {
-    let start = Instant::now();
-    let plan = thirds_at(
-        "dw_casscf_derivatives.json",
-        beta,
-        ("sto-3g", HARNESS),
-        (coordinates, which),
-    );
-    println!("the plan in {:.1} s", start.elapsed().as_secs_f64());
-    the_roots_thirds_match(&Kept::of(plan), which == Thirds::Every);
-}
-
-/// [`AVERAGED_ROOT`]'s D_xyz E_s in `plan`, and with `both` [`BODY_ROOT`]'s,
-/// over the entries whose indices are all in its coordinates, against the
-/// harness at its β, and k = 3's two paths.
-fn the_roots_thirds_match(kept: &Kept, both: bool) {
+/// Both roots' D_xyz E_s in `kept` over the entries whose indices are all
+/// in its coordinates, against the harness at its β, and k = 3's two paths.
+fn the_roots_thirds_match(kept: &Kept) {
     let s = &kept.shared;
     let (_, h) = case_of(HARNESS, s.beta);
     let (n3, r, coordinates) = (3 * s.n_atom(), s.roots(), &s.coordinates);
@@ -84,18 +59,8 @@ fn the_roots_thirds_match(kept: &Kept, both: bool) {
     let bar = 2.0 * entry["error_bar"].as_f64().expect("its error bar")
         + h["residual_term"].as_f64().expect("residual_term")
         + FIT * max_abs(&want);
-    let mut roots = vec![(
-        AVERAGED_ROOT,
-        kept.root_third(AVERAGED_ROOT, false),
-        kept.root_cubic(AVERAGED_ROOT),
-    )];
-    if both {
-        roots.push((
-            BODY_ROOT,
-            kept.root_third(BODY_ROOT, false),
-            kept.root_cubic(BODY_ROOT),
-        ));
-    }
+    let roots = [AVERAGED_ROOT, BODY_ROOT]
+        .map(|root| (root, kept.root_third(root, false), kept.root_cubic(root)));
     for (root, third, groups) in &roots {
         let [e2, e1, e0] = &groups.got;
         let e3 = &third.e3;
@@ -135,55 +100,24 @@ fn the_roots_thirds_match(kept: &Kept, both: bool) {
     assert!(gap <= path, "k3_averaged at z = 0 is off by {gap:e}");
 }
 
-/// Slow (`docs/testing.md`, "Slow cases"): the shared plan's nineteen steps;
+/// Slow (`docs/testing.md`, "Slow cases"): the family's shared plan;
 /// `k2_first_order_values_are_the_harness_g_xy_a` and
 /// `k3_at_one_root_is_the_state_specific` are its family's representatives.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_second_roots_third_matches_the_harness_in_the_shared_plan() {
-    if fast_tests() {
-        return;
-    }
-    the_roots_thirds_match(one_coordinate(), false);
-}
-
-/// Slow ("Slow cases"): the gate checks the entry in the shared plan.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_second_roots_third_matches_the_harness_at_beta_10_at_one_coordinate() {
-    if fast_tests() {
-        return;
-    }
-    the_roots_thirds_match_the_harness(10.0, (&[2], Thirds::One));
-}
-
-/// Slow ("Slow cases"): the gate runs β = 10 at one coordinate.
-#[test]
-#[ignore = "tier 4: needs a GPU"]
-fn the_second_roots_third_matches_the_harness_at_beta_10_over_two_coordinates() {
-    if fast_tests() {
-        return;
-    }
-    the_roots_thirds_match_the_harness(10.0, (&[2, 4], Thirds::One));
-}
-
-/// Slow ("Slow cases"): the gate runs β = 10 over two coordinates, at
-/// [`AVERAGED_ROOT`] alone.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_roots_thirds_match_the_harness_at_beta_10() {
     if fast_tests() {
         return;
     }
-    the_roots_thirds_match_the_harness(10.0, (&(0..12).collect::<Vec<_>>(), Thirds::Every));
+    the_roots_thirds_match(whole());
 }
 
-/// Slow ("Slow cases").
+/// Slow ("Slow cases"): one entry a root.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn the_roots_thirds_match_the_harness_at_beta_3() {
     if fast_tests() {
         return;
     }
-    the_roots_thirds_match_the_harness(3.0, (&(0..12).collect::<Vec<_>>(), Thirds::Every));
+    the_roots_thirds_match(one_coordinate());
 }

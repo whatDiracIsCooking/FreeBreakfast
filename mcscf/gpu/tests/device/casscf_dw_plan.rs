@@ -24,18 +24,17 @@
 //! ([`paths_at`]) [`CpS`] instead runs the whole response, and
 //! [`RootBodyS`] then [`RootPathS`] each root's `df_hessian` and response
 //! terms at its one-hot weights over [Λ, Z^x]. With roots' third
-//! derivatives ([`thirds_at`]) the CP columns alone (at [`Thirds::Whole`]
-//! the whole response and each root's path too), then at
-//! a root s at z = 0 [`RootCubicS`] runs `casscf_cubic_response`'s
-//! groups k = 2, 1 and 0 at s's one-hot weights over the average's λ^x,
-//! [`RootStoreS`] the state-specific `df_hessian` body at root s alone for
-//! its store, and [`RootThirdS`] the `df_cubic` step's k = 3 by `k3` and,
-//! at [`AVERAGED_ROOT`], by `k3_averaged` too, each run its own step;
+//! derivatives (the shared plans, [`whole`] and [`one_coordinate`]) each
+//! root's path too, then at a root s at z = 0 [`RootCubicS`] runs
+//! `casscf_cubic_response`'s groups k = 2, 1 and 0 at s's one-hot weights
+//! over the average's λ^x, [`RootStoreS`] the state-specific `df_hessian`
+//! body at root s alone for its store, and [`RootThirdS`] the `df_cubic`
+//! step's k = 3 by `k3` and, at [`AVERAGED_ROOT`], by `k3_averaged` too,
+//! each run its own step;
 //! root I's with z, [`ZxS`]'s z^x and [`ZS`]'s z of the mix, by
-//! [`ZCubicS`] and [`ZThirdS`] (`k3_average`, then `k3_averaged`). At
-//! [`Thirds::Rho`], beside every root's, [`ERhoS`] runs E_ρ's groups by
-//! `mixture` at [`rho`]'s seeded ρ. [`one_coordinate`] is the plan the
-//! dynamic cubic's cases share, built once for the binary.
+//! [`ZCubicS`] and [`ZThirdS`] (`k3_average`, then `k3_averaged`), and
+//! [`ERhoS`] E_ρ's groups by `mixture` at [`rho`]'s seeded ρ. The dynamic
+//! cubic's cases share the two plans, each built once for the binary.
 
 #![expect(
     clippy::disallowed_macros,
@@ -2970,62 +2969,36 @@ pub(crate) fn paths_at(name: &str, beta: f64, (basis, harness): (&str, &str)) ->
     )
 }
 
-/// [`fixed_point`] at the harness `harness`'s point at the dynamic
-/// weights with roots' third derivatives, k = 2 and k = 0 over
-/// `coordinates`:
-/// [`CpS`] the CP columns alone, then the roots `which` names; at
-/// [`Thirds::Whole`] as [`paths_at`] too.
-pub(crate) fn thirds_at(
-    name: &str,
-    beta: f64,
-    (basis, harness): (&str, &str),
-    (coordinates, which): (&[usize], Thirds),
-) -> Plan<Run> {
-    plan(
-        name,
-        beta,
-        (basis, Some((harness, Weighting::Dynamic))),
-        Past::Thirds(coordinates.to_vec(), which),
-    )
+/// The plan at `dw_casscf_cubic.json`'s point at β = 10 over every
+/// coordinate, run once for the binary and kept on the host: the whole
+/// tensors, which every β = 10 case of the dynamic cubic reads.
+pub(crate) fn whole() -> &'static Kept {
+    static KEPT: OnceLock<Kept> = OnceLock::new();
+    KEPT.get_or_init(|| shared_plan(10.0, (0..12).collect()))
 }
 
-/// Which third derivatives [`thirds_at`] runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Thirds {
-    /// [`AVERAGED_ROOT`]'s at z = 0: [`RootCubicS`], [`RootStoreS`] and
-    /// [`RootThirdS`] by `k3` and by `k3_averaged`.
-    One,
-    /// [`Self::One`]'s and [`BODY_ROOT`]'s at z = 0 by `k3`.
-    Every,
-    /// Root I's with z: [`ZxS`], [`ZCubicS`], [`RootStoreS`] at
-    /// [`BODY_ROOT`] and [`ZThirdS`].
-    WithZ,
-    /// Eq. dw's whole: [`Self::WithZ`]'s, every root's at z = 0 by `k3`
-    /// alone, and [`paths_at`]'s, with [`CpS`] the whole response.
-    Whole,
-    /// E_ρ's: [`Self::Every`]'s and [`ERhoS`].
-    Rho,
-    /// Every one of them: [`Self::Whole`]'s, [`ERhoS`] and [`RootThirdS`]
-    /// at [`AVERAGED_ROOT`] by `k3_averaged`.
-    All,
-}
-
-/// [`thirds_at`] at `dw_casscf_cubic.json`'s point at β = 10 over
-/// coordinate 2, the carbon's z, at [`Thirds::All`], run once for the
-/// binary and kept on the host: the plan the dynamic cubic's cases share.
+/// [`whole`]'s plan at β = 3 with k = 2 and k = 0 over coordinate 2 alone,
+/// the carbon's z: the third derivatives' one entry (2, 2, 2), and the
+/// scalars, each root's path and the products whole.
 pub(crate) fn one_coordinate() -> &'static Kept {
     static KEPT: OnceLock<Kept> = OnceLock::new();
-    KEPT.get_or_init(|| {
-        let start = Instant::now();
-        let plan = thirds_at(
-            "dw_casscf_derivatives.json",
-            10.0,
-            ("sto-3g", "dw_casscf_cubic.json"),
-            (&[2], Thirds::All),
-        );
-        println!("the shared plan in {:.2} s", start.elapsed().as_secs_f64());
-        Kept::of(plan)
-    })
+    KEPT.get_or_init(|| shared_plan(3.0, vec![2]))
+}
+
+/// [`paths_at`] at the dynamic cubic's harness at `beta` with every third
+/// derivative, k = 2 and k = 0 over `coordinates`, kept on the host.
+fn shared_plan(beta: f64, coordinates: Vec<usize>) -> Kept {
+    let start = Instant::now();
+    let harness = Some(("dw_casscf_cubic.json", Weighting::Dynamic));
+    let plan = plan(
+        "dw_casscf_derivatives.json",
+        beta,
+        ("sto-3g", harness),
+        Past::Thirds(coordinates),
+    );
+    let seconds = start.elapsed().as_secs_f64();
+    println!("the shared plan at β = {beta} in {seconds:.2} s");
+    Kept::of(plan)
 }
 
 /// What [`plan`] runs past [`CpS`].
@@ -3034,12 +3007,13 @@ enum Past {
     Columns,
     /// [`paths_at`]'s.
     Paths,
-    /// [`thirds_at`]'s, k = 2 and k = 0 over the coordinates, at the roots
-    /// named.
-    Thirds(Vec<usize>, Thirds),
+    /// [`paths_at`]'s and every third derivative, k = 2 and k = 0 over the
+    /// coordinates: root I's with z, each root's at z = 0 by `k3` and
+    /// [`AVERAGED_ROOT`]'s by `k3_averaged` too, and E_ρ's.
+    Thirds(Vec<usize>),
 }
 
-/// [`fixed_point`], [`paths_at`] or [`thirds_at`], by `past`.
+/// [`fixed_point`], [`paths_at`] or [`shared_plan`]'s, by `past`.
 fn plan(
     name: &str,
     beta: f64,
@@ -3148,10 +3122,7 @@ fn run(
     (cubic, harness): (Option<Weighting>, bool),
     past: Past,
 ) -> Plan<Run> {
-    let paths = matches!(
-        past,
-        Past::Paths | Past::Thirds(_, Thirds::Whole | Thirds::All)
-    );
+    let paths = !matches!(past, Past::Columns);
     fb_core_gpu::check_library().unwrap();
     let At {
         molecule,
@@ -3221,7 +3192,7 @@ fn run(
             columns_only: harness && !paths,
             cubic,
             coordinates: match &past {
-                Past::Thirds(coordinates, _) => coordinates.clone(),
+                Past::Thirds(coordinates) => coordinates.clone(),
                 _ if mixed => (0..every).collect(),
                 _ => Vec::new(),
             },
@@ -3243,43 +3214,18 @@ fn run(
     });
     let mut dag = Dag::new();
     dag.add(EriS).add(ZS).add(BodyS).add(CpS);
-    let zx = !matches!(
-        past,
-        Past::Thirds(_, Thirds::One | Thirds::Every | Thirds::Rho)
-    );
-    if cubic.is_some() && zx {
+    if cubic.is_some() {
         dag.add(ZxS);
     }
-    match past {
-        Past::Thirds(_, Thirds::WithZ) => {
-            dag.add(ZCubicS).add(RootStoreS::<BODY_ROOT>).add(ZThirdS);
-        }
-        Past::Thirds(_, which @ (Thirds::Whole | Thirds::All)) => {
-            dag.add(ZCubicS).add(RootStoreS::<BODY_ROOT>).add(ZThirdS);
-            dag.add(RootCubicS::<BODY_ROOT>)
-                .add(RootThirdS::<BODY_ROOT, false>);
-            dag.add(RootCubicS::<AVERAGED_ROOT>)
-                .add(RootStoreS::<AVERAGED_ROOT>);
-            dag.add(RootThirdS::<AVERAGED_ROOT, false>);
-            if which == Thirds::All {
-                dag.add(ERhoS).add(RootThirdS::<AVERAGED_ROOT, true>);
-            }
-        }
-        Past::Thirds(_, which) => {
-            if which == Thirds::Rho {
-                dag.add(ERhoS);
-            }
-            if matches!(which, Thirds::Every | Thirds::Rho) {
-                dag.add(RootCubicS::<BODY_ROOT>)
-                    .add(RootStoreS::<BODY_ROOT>);
-                dag.add(RootThirdS::<BODY_ROOT, false>);
-            }
-            dag.add(RootCubicS::<AVERAGED_ROOT>);
-            dag.add(RootStoreS::<AVERAGED_ROOT>);
-            dag.add(RootThirdS::<AVERAGED_ROOT, false>);
-            dag.add(RootThirdS::<AVERAGED_ROOT, true>);
-        }
-        _ => {}
+    if let Past::Thirds(_) = past {
+        dag.add(ZCubicS).add(ZThirdS).add(ERhoS);
+        dag.add(RootCubicS::<BODY_ROOT>)
+            .add(RootStoreS::<BODY_ROOT>)
+            .add(RootThirdS::<BODY_ROOT, false>);
+        dag.add(RootCubicS::<AVERAGED_ROOT>)
+            .add(RootStoreS::<AVERAGED_ROOT>)
+            .add(RootThirdS::<AVERAGED_ROOT, false>)
+            .add(RootThirdS::<AVERAGED_ROOT, true>);
     }
     if mixed {
         dag.add(MixThirdS);
@@ -3338,7 +3284,7 @@ pub(crate) fn gradients_through_lambda(plan: &Plan<Run>) -> (Vec<Vec<f64>>, Vec<
 }
 
 /// Each root's scalars eq. dw's products read, from a plan with each
-/// root's path ([`paths_at`], or [`thirds_at`] at [`Thirds::Whole`]), in
+/// root's path ([`paths_at`], [`whole`] or [`one_coordinate`]), in
 /// `fb_mcscf::cubic::dynamic::Roots`' layouts: D_x E_s through λ^x
 /// ([`gradients_through_lambda`]), D_xy E_s, a_s = z·g_s over the mix's
 /// z_o, a_{s,x} and a_{s,xy} (`fb_mcscf::df_hessian::path_hessian`).

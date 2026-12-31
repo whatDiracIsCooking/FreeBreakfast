@@ -26,8 +26,8 @@
 //! weights' sums of the roots', to [`PATH`] of the largest summand.
 //!
 //! Every case is slow, the nightly's (`docs/testing.md`, "Slow cases"):
-//! β = 10 in the plan the family shares ([`one_coordinate`]: the paths do
-//! not depend on its coordinate) and from a plan of its own, and β = 3.
+//! β = 10 in the plan the family shares ([`whole`]) and from a plan of its
+//! own, and β = 3.
 
 #![expect(
     clippy::disallowed_macros,
@@ -41,7 +41,7 @@ use fb_core::testing::fast_tests;
 use fb_mcscf::df_hessian::path_hessian;
 use fb_mcscf::hessian_response::RESPONSE_TERMS;
 
-use crate::casscf_dw_plan::{Kept, TOLERANCE, case_of, one_coordinate, paths_at};
+use crate::casscf_dw_plan::{Kept, TOLERANCE, case_of, paths_at, whole};
 
 /// The harness.
 const HARNESS: &str = "dw_casscf_cubic.json";
@@ -182,7 +182,7 @@ fn the_roots_paths_match(kept: &Kept) {
     check("path agreement", &symmetric, &whole, PATH * summand);
 }
 
-/// Slow (`docs/testing.md`, "Slow cases"): the shared plan's nineteen steps;
+/// Slow (`docs/testing.md`, "Slow cases"): the family's shared plan;
 /// `the_dynamic_cubics_pieces_match_the_harness_at_beta_10` and
 /// `a_state_averages_root_matches_the_fixture` are its family's
 /// representatives.
@@ -192,7 +192,7 @@ fn the_roots_paths_match_the_harness_in_the_shared_plan() {
     if fast_tests() {
         return;
     }
-    the_roots_paths_match(one_coordinate());
+    the_roots_paths_match(whole());
 }
 
 /// Slow ("Slow cases"): the gate checks β = 10 in the shared plan.
