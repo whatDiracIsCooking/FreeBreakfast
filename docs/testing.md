@@ -2104,7 +2104,7 @@ doc comment's:
 - `recipes/gpu/tests/device/hessenberg_qr.rs`: `hessenberg_qr_solves_a_real_spectrum_at_its_largest_order`; representatives `hessenberg_qr_solves_a_real_spectrum`.
 - `recipes/gpu/tests/device/launch.rs`: `trsm_matches_a_host_solve`; representatives `cholesky_matches_a_host_factor`.
 - `scf/gpu/tests/cphf_device.rs`: `gly5s_kept_exchange_is_the_stores_product_within_its_screening`; representatives `waters_inner_outer_solve_is_the_store_solves`.
-- `stamps/src/accd/tests.rs`: `every_committed_set_is_the_generator_at_its_defaults`; representatives `contraction_matches_the_scaled_reference`.
+- `stamps/src/accd/tests.rs`: `every_committed_set_is_the_generator_at_its_thresholds`; representatives `contraction_matches_the_scaled_reference`.
 - `stamps/tests/baked_stamps.rs`: `baked_matches_computed_through_argon`; representatives `baked_matches_computed_for_hco`.
 - `steps/src/steps/nevpt2/hessian/kept_tests.rs`: `the_kept_stacks_through_the_product_give_the_hvp_part_sc_and_pc`, `without_the_request_nothing_is_kept`; representatives `the_sc_hessian_of_skew_h4_over_a_turned_span_matches_the_reference`.
 - `steps/tests/cubic_directional/casscf_dw_cubic_directional_device.rs`: `the_skew_formaldehydes_dynamically_weighted_cubic_is_the_directional_difference`; representatives `at_dynamic_weights_alone_cubic_reads_each_roots_third`.

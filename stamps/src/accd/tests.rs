@@ -127,25 +127,26 @@ fn contraction_matches_the_scaled_reference() {
     eprintln!("largest Coulomb-norm difference: {worst:e}");
 }
 
-/// Each committed acCD set and its orbital set: `data/aux_basis/README.md`'s
-/// commands, `fbf-accd` at its defaults.
-const COMMITTED_SETS: [(&str, &str); 12] = [
-    ("cc-pVDZ-acCD-6-6", "cc-pVDZ"),
-    ("cc-pVTZ-acCD-6-6", "cc-pVTZ"),
-    ("cc-pCVDZ-acCD-6-6", "cc-pCVDZ"),
-    ("cc-pCVTZ-acCD-6-6", "cc-pCVTZ"),
-    ("aug-cc-pVDZ-acCD-6-6", "aug-cc-pVDZ"),
-    ("aug-cc-pVTZ-acCD-6-6", "aug-cc-pVTZ"),
-    ("def2-SVP-acCD-6-6", "def2-SVP"),
-    ("def2-TZVP-acCD-6-6", "def2-TZVP"),
-    ("6-31G**-acCD-6-6", "6-31G**"),
-    ("6-311++G**-acCD-6-6", "6-311++G**"),
-    ("def2-SVPD-acCD-6-6", "def2-SVPD"),
-    ("d-aug-cc-pVDZ-acCD-6-6", "d-aug-cc-pVDZ"),
+/// Each committed acCD set, its orbital set and its threshold, the Cholesky
+/// and the contraction one alike: `data/aux_basis/README.md`'s commands.
+const COMMITTED_SETS: [(&str, &str, f64); 13] = [
+    ("cc-pVDZ-acCD-4-4", "cc-pVDZ", 1e-4),
+    ("cc-pVDZ-acCD-6-6", "cc-pVDZ", 1e-6),
+    ("cc-pVTZ-acCD-6-6", "cc-pVTZ", 1e-6),
+    ("cc-pCVDZ-acCD-6-6", "cc-pCVDZ", 1e-6),
+    ("cc-pCVTZ-acCD-6-6", "cc-pCVTZ", 1e-6),
+    ("aug-cc-pVDZ-acCD-6-6", "aug-cc-pVDZ", 1e-6),
+    ("aug-cc-pVTZ-acCD-6-6", "aug-cc-pVTZ", 1e-6),
+    ("def2-SVP-acCD-6-6", "def2-SVP", 1e-6),
+    ("def2-TZVP-acCD-6-6", "def2-TZVP", 1e-6),
+    ("6-31G**-acCD-6-6", "6-31G**", 1e-6),
+    ("6-311++G**-acCD-6-6", "6-311++G**", 1e-6),
+    ("def2-SVPD-acCD-6-6", "def2-SVPD", 1e-6),
+    ("d-aug-cc-pVDZ-acCD-6-6", "d-aug-cc-pVDZ", 1e-6),
 ];
 
 /// Every element of every committed acCD set is [`contracted_shells`] at the
-/// defaults, the generator `fbf-accd` wrote it with: per
+/// set's thresholds, the generator `fbf-accd` wrote it with: per
 /// (element, l) the committed function count, every exponent within 1e-12
 /// relative and every function within 1e-8 of the committed one in the
 /// Coulomb norm, [`contraction_matches_the_scaled_reference`]'s bar and by
@@ -157,14 +158,19 @@ const COMMITTED_SETS: [(&str, &str); 12] = [
 /// rounding moved across the cut. Each set's smallest margins and largest
 /// distance are printed.
 #[test]
-fn every_committed_set_is_the_generator_at_its_defaults() {
-    // Slow: every element of twelve sets, a few hundred contractions;
+fn every_committed_set_is_the_generator_at_its_thresholds() {
+    // Slow: every element of thirteen sets, a few hundred contractions;
     // contraction_matches_the_scaled_reference is its fast representative.
     if fb_core::testing::fast_tests() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    for (name, orbital) in COMMITTED_SETS {
+    assert_eq!(
+        (PRIMITIVE_CANDIDATE_THRESHOLD, CONTRACTION_THRESHOLD),
+        (1e-6, 1e-6),
+        "the acCD-6-6 sets are the defaults'"
+    );
+    for (name, orbital, threshold) in COMMITTED_SETS {
         let committed = fb_io::basis::resolve_aux_basis(name).expect("a compiled-in aux set");
         let orbital = fb_io::basis::resolve_basis(orbital).expect("a compiled-in set");
         assert_eq!(
@@ -176,19 +182,11 @@ fn every_committed_set_is_the_generator_at_its_defaults() {
         let mut worst: f64 = 0.0;
         for (&z, want) in committed.element_shells() {
             let shells = orbital.shells_for(z).unwrap();
-            let (pivots, selected) =
-                selection(z, shells, PRIMITIVE_CANDIDATE_THRESHOLD, None, None);
-            let (got, contracted) = contraction(shells, &pivots, CONTRACTION_THRESHOLD);
+            let (pivots, selected) = selection(z, shells, threshold, None, None);
+            let (got, contracted) = contraction(shells, &pivots, threshold);
             assert_eq!(
                 got,
-                contracted_shells(
-                    z,
-                    shells,
-                    PRIMITIVE_CANDIDATE_THRESHOLD,
-                    CONTRACTION_THRESHOLD,
-                    None,
-                    None
-                ),
+                contracted_shells(z, shells, threshold, threshold, None, None),
                 "{name} Z={z}: the generator is selection then contraction"
             );
             cholesky_margin = cholesky_margin.min(selected);

@@ -25,6 +25,7 @@ means nothing. `is_builtin_basis` and `resolve_basis` never see these names.
 | `aug-cc-pVTZ-JKFIT.json` | `aug-cc-pVTZ-JKFIT` | the same 19 | 11s 8p 6d 3f 2g |
 | `def2-universal-JKFIT.json` | `def2-universal-JKFIT` | H–Kr (36) | 10s 8p 4d 2f 1g |
 | `<orbital>-acCD-6-6.json` | `<orbital>-acCD-6-6` | each its orbital set's | contracted, to l = 8 at most; [below](#the-accd-6-6-sets) |
+| `cc-pVDZ-acCD-4-4.json` | `cc-pVDZ-acCD-4-4` | H–Ar, Ca–Kr (35) | contracted, to l = 6 at most, opt-in; [below](#cc-pvdz-accd-4-4) |
 
 Weigend's JK fitting sets for Coulomb and exchange (F. Weigend, Phys. Chem.
 Chem. Phys. 4, 4285 (2002)), the ones that pair with cc-pVDZ and cc-pVTZ.
@@ -278,11 +279,27 @@ over aug-cc-pVDZ-JKFIT, aug-cc-pVDZ-JKFIT and aug-cc-pVTZ-JKFIT: one
 to two orders worse than the JKFIT set they would replace. Run those three
 orbital sets over that JKFIT set.
 
-`fb-io`'s `every_accd_six_six_set_covers_its_orbital_set_and_stops_at_l8`
+### cc-pVDZ-acCD-4-4
+
+An opt-in set for cc-pVDZ, chosen by name in `[eri] aux_basis`; no default
+and no reference takes it. It is `fbf-accd`'s with both thresholds, Cholesky
+and contraction, at 1e-4 where the acCD-6-6 sets have 1e-6, and 64 functions
+on C and 14 on H against cc-pVDZ-JKFIT's 70 and 23. On PSB3 (H, C and N),
+at one geometry, its PC-QD-NEVPT2 gradients of the two lowest states are
+within 1.9e-5 and 1.8e-5 hartree/bohr of exact integrals' in the largest
+component, cc-pVDZ-JKFIT's within 5.9e-5 and 7.3e-5, with 501 functions
+against 604; no other molecule or geometry was compared, and no coupling.
+
+It covers cc-pVDZ's own elements, H to Ar and Ca to Kr. K, which cc-pVDZ
+lacks too, and anything past Kr are refused as in every set, an
+`InvalidConfig` naming the Z (`basis has no shells for element Z=19`). One
+trajectory keeps one set: its energies are not another set's.
+
+`fb-io`'s `every_accd_set_covers_its_orbital_set_and_stops_at_l8`
 holds each file to its orbital set's elements and to l <= 8; `fb-stamps`'
-`every_committed_set_is_the_generator_at_its_defaults` (a slow case) to
-`fb_stamps::accd::contracted_shells` at the defaults, function for function;
-`fb-tools-stamps`' `tests/accd.rs` the bin's cc-pVDZ output to its file; and
+`every_committed_set_is_the_generator_at_its_thresholds` (a slow case) to
+`fb_stamps::accd::contracted_shells` at its thresholds, function for function;
+`fb-tools-stamps`' `tests/accd.rs` the bin's two cc-pVDZ outputs to their files; and
 `tests/pytest/test_atomic_cd.py` each set, through PySCF, to Coulomb-orthogonal
 functions per l and to the CO and CH4 fit. By hand, `fbf`'s
 GPU DF-RHF on H2O over each of the seven, and over def2-TZVP /
@@ -298,6 +315,9 @@ for b in cc-pVDZ cc-pVTZ cc-pCVDZ cc-pCVTZ aug-cc-pVDZ aug-cc-pVTZ \
   cargo run --release -p fb-tools-stamps --bin fbf-accd -- \
       $b $b-acCD-6-6 -o data/aux_basis/$b-acCD-6-6.json
 done
+cargo run --release -p fb-tools-stamps --bin fbf-accd -- \
+    cc-pVDZ cc-pVDZ-acCD-4-4 -o data/aux_basis/cc-pVDZ-acCD-4-4.json \
+    --primitive-candidate-threshold 1e-4 --contraction-threshold 1e-4
 cargo run --release -p fb-tools-stamps --bin fbf-accd -- \
     '6-31G**' '6-31G**-acCD-6-6' -o data/aux_basis/6-31gstarstar-acCD-6-6.json
 for b in def2-SVPD d-aug-cc-pVDZ; do

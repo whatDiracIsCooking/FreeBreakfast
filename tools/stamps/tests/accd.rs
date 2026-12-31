@@ -1,6 +1,6 @@
 //! `fbf-accd` run as a process (tier 3: it links no library): its
-//! cc-pVDZ set at the defaults against the committed
-//! `data/aux_basis/cc-pVDZ-acCD-6-6.json`, and its refusals, each its kind's
+//! cc-pVDZ sets, at the defaults and at 1e-4, against the committed
+//! `data/aux_basis/cc-pVDZ-acCD-{6-6,4-4}.json`, and its refusals, each its kind's
 //! pinned exit code and a message naming the cause, with nothing written.
 //!
 //! The bar is not bitwise, for the reason `tests/stamps.rs` gives: the set
@@ -10,7 +10,7 @@
 //! each exponent within 1e-12 relative, and each contracted function within
 //! 1e-8 of the committed one in the Coulomb norm
 //! (`fb_stamps::accd::coulomb_distance`), `fb-stamps`'
-//! `every_committed_set_is_the_generator_at_its_defaults` bar and by its
+//! `every_committed_set_is_the_generator_at_its_thresholds` bar and by its
 //! analysis. Not coefficient-wise: the contraction is
 //! ill-conditioned, so a coefficient moves by more than its function does
 //! (Na s, 1.1e-7 relative on aarch64). One run each.
@@ -70,17 +70,33 @@ fn numbers(value: &Value) -> Vec<f64> {
 
 #[test]
 fn cc_pvdz_is_the_committed_set() {
-    let dir = workdir("accd_cc_pvdz");
+    writes_the_committed("cc-pVDZ-acCD-6-6", &[]);
+}
+
+#[test]
+fn cc_pvdz_at_1e_4_is_the_committed_set() {
+    writes_the_committed(
+        "cc-pVDZ-acCD-4-4",
+        &[
+            "--primitive-candidate-threshold",
+            "1e-4",
+            "--contraction-threshold",
+            "1e-4",
+        ],
+    );
+}
+
+/// `fbf-accd cc-pVDZ <name> <options>` writes `data/aux_basis/<name>.json`,
+/// to the module doc's bar.
+fn writes_the_committed(name: &str, options: &[&str]) {
+    let dir = workdir(name);
     let written = dir.join("set.json");
-    let out = accd(&[
-        "cc-pVDZ",
-        "cc-pVDZ-acCD-6-6",
-        "-o",
-        written.to_str().unwrap(),
-    ]);
-    assert!(out.status.success(), "the run succeeds");
-    let committed =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/aux_basis/cc-pVDZ-acCD-6-6.json");
+    let mut args = vec!["cc-pVDZ", name, "-o", written.to_str().unwrap()];
+    args.extend(options);
+    assert!(accd(&args).status.success(), "the run succeeds");
+    let committed = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../data/aux_basis")
+        .join(format!("{name}.json"));
     let (mine, theirs) = (read(&written), read(&committed));
     let parse = |path: &Path| parse_basis(&std::fs::read_to_string(path).unwrap()).unwrap();
     let (mine_set, committed_set) = (parse(&written), parse(&committed));
