@@ -130,7 +130,7 @@ pub(super) fn held_len(a: usize, roots: usize) -> usize {
 }
 
 /// The doubles of scratch the two traces' adjoints take.
-pub(super) fn trace_scratch(a: usize) -> Result<usize> {
+pub(crate) fn trace_scratch(a: usize) -> Result<usize> {
     let dm1 = einsum_adjoint_scratch(trace_spec(Field::Dm1), &[&[a; 4]], 0, &[a, a])?;
     let dm2 = einsum_adjoint_scratch(trace_spec(Field::Dm2), &[&[a; 6]], 0, &[a; 4])?;
     Ok(dm1.max(dm2))

@@ -63,7 +63,8 @@ mod sizes;
 mod uniform;
 
 pub(super) use body::{Out, Seeded, adjoint_in_seeds};
-pub(super) use dm3_traces::{traces, traces_adjoint};
+pub(super) use dm3_traces::traces;
+pub(crate) use dm3_traces::traces_adjoint;
 pub use entries::{
     Handoff, QdAdjoint, SeedHandoff, qd_adjoint, qd_adjoint_rows, qd_adjoint_rows_seeds,
     qd_adjoint_seeds, qd_adjoint_streamed, qd_adjoint_streamed_seeds,
@@ -74,6 +75,7 @@ pub use model_hamiltonian::{active_hamiltonian, pc_effective_hamiltonian_uniform
 pub(super) use reversal::{off_diagonal, reverse_dm3_onto, reversed};
 pub use reversal::{reversed_f3_adjoint, reversed_f3_adjoint_scratch, reversed_f3_tangent};
 pub(super) use sizes::own_len;
+pub(crate) use sizes::trace_scratch;
 pub use sizes::{adjoint_scratch, arrays_len, streamed_lens, streamed_scratch};
 pub use uniform::{
     qd_adjoint_uniform_streamed, uniform_f3s, uniform_pair_fold, uniform_pair_fold_scratch,

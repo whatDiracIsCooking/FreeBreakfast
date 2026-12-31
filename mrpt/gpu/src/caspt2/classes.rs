@@ -128,15 +128,15 @@ mod pairs;
 
 pub use self::block::class_block;
 pub(crate) use self::block::fill_rows;
-pub(super) use self::block::{delta_up, read_front, regroup, rows_of};
+pub(super) use self::block::{delta_up, one_body_rows, read_front, regroup, rows_of};
 pub(crate) use self::energy::{Held, Level, run};
 pub use self::energy::{class_energy, shifted_class_energy};
 pub use self::layout::{block_scratch, class_scratch};
 pub(super) use self::layout::{
-    build_len, empty, labels, made_len, reads_dm3, reads_dm4f, rows_block, struck,
+    build_len, empty, labels, made_len, reads_dm3, reads_dm4f, rows_block,
 };
 pub(crate) use self::layout::{front_len, rows_len, rows_scratch, zeros_len};
-pub(super) use self::metric::Metric;
+pub(super) use self::metric::{Metric, none_struck};
 pub(crate) use self::pairs::{OrbitalEnergies, paired_shifted, pairs_up, tuple_delta};
 pub use self::pairs::{Paired, paired};
 pub(super) use self::pairs::{exchanged, tuple_orbitals};

@@ -8,8 +8,8 @@ use fb_core_gpu::device::{
     DeviceSliceMut, HostSliceMut, OP_N, OP_T, PartMut, blas_extent, part_mut, split_at_mut,
 };
 
-use super::super::Inputs;
 use super::super::classes::{OrbitalEnergies, exchanged, tuple_delta, tuple_orbitals};
+use super::super::{Inputs, Solved};
 use super::{BASIS, Bars, Form};
 use crate::class::{Class, sizes};
 use crate::integrals::Counts;
@@ -29,6 +29,27 @@ pub(super) struct Pairs<'a> {
     firsts: [Vec<usize>; 2],
     /// Each block's tuples' Δ.
     deltas: [Vec<f64>; 2],
+}
+
+/// V's map's transpose on `linear`, M_b over `basis`' coordinates: PC's
+/// walk's rows' bar z, `m` a tuple, M_b itself where the class has no ±
+/// blocks.
+pub(super) fn linear_rows(basis: &Solved, c: &Counts, linear: &[f64]) -> Vec<f64> {
+    let Some(paired) = &basis.paired else {
+        return linear.to_vec();
+    };
+    let (plus, minus) = linear.split_at(paired.pairs(0) * paired.lambda[0].len());
+    exchanged(basis.class, c, paired.m, &paired.to_tuples([plus, minus]))
+}
+
+/// V's map on PC's walk's rows `y`: V over `basis`' coordinates.
+pub(super) fn coordinates(basis: &Solved, c: &Counts, y: Vec<f64>) -> Vec<f64> {
+    match &basis.paired {
+        None => y,
+        Some(paired) => paired
+            .to_pm(&exchanged(basis.class, c, paired.m, &y))
+            .concat(),
+    }
 }
 
 impl<'a> Pairs<'a> {
@@ -95,16 +116,6 @@ impl<'a> Pairs<'a> {
                 }
             }
         }
-    }
-
-    /// V's map's transpose on M_b: PC's walk's rows' bar z, `m` a tuple,
-    /// M_b itself where the class has no ± blocks.
-    pub(super) fn linear_rows(&self, c: &Counts) -> Vec<f64> {
-        let Some(paired) = &self.of.basis.paired else {
-            return self.of.linear.to_vec();
-        };
-        let m_b = [0, 1].map(|b| self.block(b, self.of.linear));
-        exchanged(self.class, c, paired.m, &paired.to_tuples(m_b))
     }
 
     /// The pairs' `W[Σ_t T_t L_tᵀ]` and `W[Σ_t (Δ_t T_t L_tᵀ + R_t P_tᵀ)]`
