@@ -10,11 +10,19 @@
 //!   ([`Stream::capture`]) while the side copy runs to its end, then
 //!   letting it go: the copy up lands in a slot its last reader has not
 //!   read, the copy down leaves before the products.
+//! - **The fork is there**: with it, a side copy made while the kernels'
+//!   stream is held is held too, so the walk's own wait for it is refused
+//!   ([`refused`]). Without it the copy runs and lands, whatever the
+//!   timing, and the walk goes on to its end.
 //! - **A missing landing** is played by the slot's next user running first
 //!   ([`Plant::Landing`]).
 //!
-//! No case waits a time or repeats: each plant fails by the order alone.
+//! No case waits a time or repeats: each plant, and each fork deleted from
+//! its module, fails by the order alone.
 
+#![expect(clippy::panic_in_result_fn, reason = "a test module")]
+
+use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Budget, DeviceBuf, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, ForkStream, GpuResources, PartMut, Stream, part, part_mut};
 use fb_core_gpu::testing::{download, ledger, upload};
@@ -59,6 +67,28 @@ fn run_out(stream: &Stream) {
     stream.sync().unwrap();
 }
 
+/// Panics unless `walk` stops at the host's wait for a side copy: the copy
+/// is in the hold of the kernels' stream it was forked from, where the
+/// runtime refuses the wait (`ForkStream`'s "Graph capture").
+///
+/// The walk has a thread of its own: the refusal stays the thread's last
+/// error, which the next kernel launch there would return as its status.
+#[track_caller]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a refused wait's last error ends with its thread"
+)]
+fn refused<T: Send>(walk: impl FnOnce() -> Result<T> + Send, what: &str) {
+    let of = std::thread::scope(|s| s.spawn(walk).join());
+    match of.expect("the walk returns") {
+        Ok(_) => panic!("{what}: the side copy landed while the kernels' stream was held"),
+        Err(e) => {
+            let e = e.to_string();
+            assert!(e.contains("wwr_event_synchronize"), "{what}: {e}");
+        }
+    }
+}
+
 /// B's two blocks over every orbital of a `[p][q][Q]` B.
 fn corners() -> [HostBlock; 2] {
     let (q, line) = (COUNTS.aux, N_MO * COUNTS.aux);
@@ -97,12 +127,15 @@ fn run(block: Mo, row: usize) -> Run {
 /// told comes next; `held` holds the kernels' stream over those calls
 /// until the side stream has run out. Each pair's doubles as the products
 /// read them, and as they are in B.
+///
+/// # Errors
+/// A call's, a landing refused in the hold among them.
 fn handed(
     calls: &[([Run; 2], bool)],
     owned: bool,
     beside: bool,
     held: Range<usize>,
-) -> Vec<(Vec<f64>, Vec<f64>)> {
+) -> Result<Vec<(Vec<f64>, Vec<f64>)>> {
     let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -137,16 +170,14 @@ fn handed(
                 capture = Some(gpu.stream().capture().unwrap());
             }
             let next = calls.get(t + 1).filter(|_| *told).map(|(next, _)| next);
-            source
-                .operands(&gpu, &COUNTS, pair.clone(), next, |x, y| {
-                    for (k, of) in [x, y].into_iter().enumerate() {
-                        let at = (2 * t + k) * 30;
-                        let mut to = part_mut(&mut out, at, of.len());
-                        gpu.stream().copy_device(&mut to, &of)?;
-                    }
-                    Ok(())
-                })
-                .unwrap();
+            source.operands(&gpu, &COUNTS, pair.clone(), next, |x, y| {
+                for (k, of) in [x, y].into_iter().enumerate() {
+                    let at = (2 * t + k) * 30;
+                    let mut to = part_mut(&mut out, at, of.len());
+                    gpu.stream().copy_device(&mut to, &of)?;
+                }
+                Ok(())
+            })?;
             if t + 1 == held.end
                 && let Some(capture) = capture.take()
             {
@@ -161,15 +192,14 @@ fn handed(
         "B is home, whole"
     );
     let out = download(&budget, 0, gpu.stream(), &part(&out, 0, out.len())).unwrap();
-    calls
-        .iter()
-        .zip(out.chunks(room))
+    let pairs = calls.iter().zip(out.chunks(room));
+    Ok(pairs
         .map(|((pair, _), got)| {
             let [x, y] = pair.each_ref().map(|r| rows_of(&b, r));
             let read = [&got[..x.len()], &got[30..30 + y.len()]].concat();
             (read, [x, y].concat())
         })
-        .collect()
+        .collect())
 }
 
 /// Two sweeps of B_cv's rows against B_vc's tiles, each told the next.
@@ -186,7 +216,11 @@ fn sweeps() -> Vec<([Run; 2], bool)> {
 fn a_fetch_beside_the_gemms_hands_bs_own_doubles() {
     for owned in [true, false] {
         for beside in [false, true] {
-            for (t, (got, want)) in handed(&sweeps(), owned, beside, 0..0).iter().enumerate() {
+            for (t, (got, want)) in handed(&sweeps(), owned, beside, 0..0)
+                .unwrap()
+                .iter()
+                .enumerate()
+            {
                 assert_eq!(got, want, "owned {owned}, beside {beside}, call {t}");
             }
         }
@@ -194,7 +228,8 @@ fn a_fetch_beside_the_gemms_hands_bs_own_doubles() {
 }
 
 /// B_vc's row 0 is read last in call 2, and call 3's fetch ahead takes its
-/// slot: unforked, the copy runs while call 2's product waits.
+/// slot: forked, the copy waits with call 2's product, so call 4's landing
+/// is refused; unforked, it runs while that product waits.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_fetch_not_forked_from_the_gemms_overwrites_what_they_read() {
@@ -207,11 +242,19 @@ fn a_fetch_not_forked_from_the_gemms_overwrites_what_they_read() {
         (pair(2), false),
     ];
     for owned in [true, false] {
-        for (t, (got, want)) in handed(&calls, owned, true, 0..0).iter().enumerate() {
+        for (t, (got, want)) in handed(&calls, owned, true, 0..0)
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
             assert_eq!(got, want, "forked, owned {owned}, call {t}");
         }
+        refused(
+            || handed(&calls, owned, true, 2..5),
+            &format!("forked, owned {owned}"),
+        );
         PLANT.set(Some(Plant::Fork));
-        let planted = handed(&calls, owned, true, 2..4);
+        let planted = handed(&calls, owned, true, 2..4).unwrap();
         PLANT.set(None);
         let wrong: Vec<bool> = planted.iter().map(|(got, want)| got != want).collect();
         assert_eq!(
@@ -226,7 +269,7 @@ fn a_fetch_not_forked_from_the_gemms_overwrites_what_they_read() {
 #[ignore = "tier 4: needs a GPU"]
 fn a_fetch_read_before_it_lands_is_caught() {
     PLANT.set(Some(Plant::Landing));
-    let planted = handed(&sweeps(), true, true, 0..0);
+    let planted = handed(&sweeps(), true, true, 0..0).unwrap();
     PLANT.set(None);
     let wrong = planted.iter().filter(|(got, want)| got != want).count();
     assert!(
@@ -262,7 +305,10 @@ fn wanted(mut lambda: Vec<f64>, blocks: &[Mo], bars: [&[f64]; 2]) -> Vec<f64> {
 /// Two passes over every row of `blocks`, seed 0 and 1 in turn, onto two
 /// Λ of `on_card` rows on gpu0, `held` with the kernels' stream held until
 /// the last copy down has run.
-fn drained(blocks: &[Mo], on_card: usize, beside: bool, held: bool) -> [Drained; 2] {
+///
+/// # Errors
+/// A drain's, a landing refused in the hold among them.
+fn drained(blocks: &[Mo], on_card: usize, beside: bool, held: bool) -> Result<[Drained; 2]> {
     let ledger = ledger(&[0]).unwrap();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -331,7 +377,7 @@ fn drained(blocks: &[Mo], on_card: usize, beside: bool, held: bool) -> [Drained;
             {
                 let line = m.extents(&COUNTS)[1] * q;
                 for (seed, bars) in bars.iter_mut().enumerate() {
-                    bars.open(&gpu, &COUNTS, m, x..x + 1).unwrap();
+                    bars.open(&gpu, &COUNTS, m, x..x + 1)?;
                     let (mut onto, stride, swapped) = bars.seat(&COUNTS, m, [x, 0]);
                     assert_eq!((stride, swapped), (line, false), "rows with no gap");
                     let from = part(&products[2 * seed + block(m)].1, x * line, line);
@@ -340,7 +386,7 @@ fn drained(blocks: &[Mo], on_card: usize, beside: bool, held: bool) -> [Drained;
             }
         }
         for bars in &mut bars {
-            bars.flush(&gpu).unwrap();
+            bars.flush(&gpu)?;
         }
         if let Some(capture) = capture {
             drop(capture.launch().unwrap());
@@ -349,7 +395,7 @@ fn drained(blocks: &[Mo], on_card: usize, beside: bool, held: bool) -> [Drained;
     assert!(end.is_some(), "the host end is home after the flush");
     let mut wants = wants.into_iter();
     let mut cards = cards.iter();
-    lambdas.map(|mut got| {
+    Ok(lambdas.map(|mut got| {
         let card = cards.next().unwrap();
         let card = download(&budget, 0, gpu.stream(), &part(card, 0, card.len())).unwrap();
         got[..card.len()].copy_from_slice(&card);
@@ -357,7 +403,7 @@ fn drained(blocks: &[Mo], on_card: usize, beside: bool, held: bool) -> [Drained;
             got,
             want: wants.next().unwrap(),
         }
-    })
+    }))
 }
 
 /// The first `n` doubles of `of`, to write.
@@ -375,6 +421,7 @@ fn a_drain_beside_the_gemms_adds_each_seeds_own_bars() {
     for on_card in ON_CARD {
         for beside in [false, true] {
             for (seed, of) in drained(&[Mo::Cv, Mo::Vc], on_card, beside, false)
+                .unwrap()
                 .iter()
                 .enumerate()
             {
@@ -395,7 +442,7 @@ fn a_drain_is_caught(plant: Plant) {
     let row = N_MO * COUNTS.aux;
     for m in [Mo::Cv, Mo::Vc] {
         PLANT.set(Some(plant));
-        let planted = drained(&[m], first, true, plant == Plant::Fork);
+        let planted = drained(&[m], first, true, plant == Plant::Fork).unwrap();
         PLANT.set(None);
         for (seed, of) in planted.iter().enumerate() {
             let wrong: Vec<usize> = (0..N_MO)
@@ -410,6 +457,9 @@ fn a_drain_is_caught(plant: Plant) {
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn a_drain_not_forked_from_the_gemms_is_caught_in_either_block() {
+    for m in [Mo::Cv, Mo::Vc] {
+        refused(|| drained(&[m], 3, true, true), &format!("forked, {m:?}"));
+    }
     a_drain_is_caught(Plant::Fork);
 }
 
