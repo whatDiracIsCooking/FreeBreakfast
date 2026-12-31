@@ -57,12 +57,16 @@ fn chain(average: Option<(&[f64], &Path)>, name: &str) -> (Vec<f64>, PathBuf) {
     (weights, dir)
 }
 
-/// Slow (`docs/testing.md`, "Slow cases").
+/// A heavy case (`docs/testing.md`, "Heavy cases"): two whole QD
+/// cubics, the dynamic and the fixed. `nevpt2_dw_cubic_device.rs`'s
+/// `the_dynamic_qd_cubic_example_is_its_directional_total` holds the
+/// dynamic cubic at this point, and `nevpt2_cubic_qd_body_device.rs`'
+/// `the_dynamic_body_is_the_energies_term_i_and_at_zero_rates_the_fixed_body_sc`
+/// the identity in the body.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn without_the_corrections_the_dynamic_cubic_is_the_fixed_weight_one() {
-    if fb_core::testing::fast_tests() {
-        eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
         return;
     }
     let _card = common::hold_the_card();

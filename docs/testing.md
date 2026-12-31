@@ -2336,6 +2336,7 @@ case that calls `heavy_tests()` and nothing else, one line a file, which
 - `steps/tests/device/qd_nevpt2_lambda_resident_device.rs`: `lambda_resident_gives_the_host_steps_decapentaene`.
 - `steps/tests/device/qd_nevpt2_roots_sum_device.rs`: `decapentaenes_two_states_and_coupling_are_the_joint_runs`.
 - `steps/tests/nevpt2_dw_cubic/nevpt2_pc_cubic_device.rs`: `the_pc_cubic_at_the_harness_point_is_its_directional_total`.
+- `steps/tests/nevpt2_dw_cubic_control/nevpt2_dw_cubic_control_device.rs`: `without_the_corrections_the_dynamic_cubic_is_the_fixed_weight_one`.
 - `steps/tests/nevpt2_open_shell_cubic/nevpt2_open_shell_cubic_device.rs`: `the_doublets_pc_cubic_is_its_directional_total`.
 - `steps/tests/stability/stability_device.rs`: `gly10s_check_converges_at_the_defaults`.
 
