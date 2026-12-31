@@ -113,6 +113,7 @@ pub mod ipea;
 pub mod multistate;
 mod shift;
 pub mod sigma_ia;
+pub mod sigma_ia_adjoint;
 pub mod sigma_it;
 pub mod sigma_it_adjoint;
 pub mod sigma_ta;

@@ -56,7 +56,7 @@ use crate::integrals::Counts;
 /// An operand of a step: the state's, the caller's or a held
 /// intermediate's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Op {
+pub(super) enum Op {
     Dm1,
     Dm2,
     /// f_ia, the correlated core's rows.
@@ -79,13 +79,13 @@ enum Op {
 
 /// One contraction: `out = alpha · a·b + beta · out`.
 #[derive(Clone, Copy)]
-struct Step {
-    alpha: f64,
-    spec: &'static str,
-    a: (Op, Block),
-    b: (Op, Block),
-    beta: f64,
-    out: (Op, Block),
+pub(super) struct Step {
+    pub(super) alpha: f64,
+    pub(super) spec: &'static str,
+    pub(super) a: (Op, Block),
+    pub(super) b: (Op, Block),
+    pub(super) beta: f64,
+    pub(super) out: (Op, Block),
 }
 
 /// The pair `from → to` as its smaller class and whether σ goes to the
@@ -104,7 +104,7 @@ fn pair(from: Class, to: Class) -> Option<(Class, bool)> {
 
 /// `class`'s amplitudes at `m` modes: its tuples, then `m`; Sijrs's
 /// tuples alone.
-fn y_block(class: Class, c: &Counts, m: usize) -> Block {
+pub(super) fn y_block(class: Class, c: &Counts, m: usize) -> Block {
     let (nc, nv) = (c.core, c.virt);
     match class {
         Class::Si => Block::whole(&[nc, m]),
@@ -137,7 +137,12 @@ fn amplitudes(class: Class, c: &Counts, u_len: usize) -> usize {
 
 /// The steps of `small`'s pair, to the larger class when `up`, at the
 /// modes `(m_big, m_small)`, each operand's block.
-fn steps(small: Class, up: bool, space: &Space, (mb, ms): (usize, usize)) -> [Option<Step>; 7] {
+pub(super) fn steps(
+    small: Class,
+    up: bool,
+    space: &Space,
+    (mb, ms): (usize, usize),
+) -> [Option<Step>; 7] {
     let c = &space.counts;
     let (n, nc, nv) = (c.act, c.core, c.virt);
     let w = Block::whole;
@@ -238,7 +243,7 @@ fn pad<const N: usize>(steps: [Step; N]) -> [Option<Step>; 7] {
 /// The held intermediates R, M and Z, in that order, each its doubles at
 /// the modes `(m_big, m_small)`: each step reads only those before the
 /// one it writes.
-fn held(small: Class, c: &Counts, (mb, ms): (usize, usize)) -> [usize; 3] {
+pub(super) fn held(small: Class, c: &Counts, (mb, ms): (usize, usize)) -> [usize; 3] {
     match small {
         Class::Si => [c.act * ms, mb * ms, c.core * mb],
         Class::Sr => [c.act * ms, mb * ms, c.virt * mb],
@@ -248,7 +253,7 @@ fn held(small: Class, c: &Counts, (mb, ms): (usize, usize)) -> [usize; 3] {
 
 /// Where `op`, a held intermediate, lies in the scratch: its offset and
 /// its doubles.
-fn place(op: Op, held: &[usize; 3]) -> (usize, usize) {
+pub(super) fn place(op: Op, held: &[usize; 3]) -> (usize, usize) {
     match op {
         Op::R => (0, held[0]),
         Op::M => (held[0], held[1]),
@@ -302,7 +307,7 @@ pub fn sigma_scratch(space: &Space, from: Class, to: Class) -> Result<usize> {
 }
 
 /// The pair `from → to`, or the refusal naming it.
-fn refuse(from: Class, to: Class) -> Result<(Class, bool)> {
+pub(super) fn refuse(from: Class, to: Class) -> Result<(Class, bool)> {
     pair(from, to).ok_or_else(|| {
         Error::config(format!(
             "caspt2 σ: f_ia couples Si–Sijr, Sr–Srsi and Sir–Sijrs, not {from:?} → {to:?}"
