@@ -3505,8 +3505,9 @@ fn casscf_cubic_example() {
 ///
 /// Heavy, the weekly's (`docs/testing.md`, "Heavy cases"): every night
 /// `the_sc_cubic_at_the_harness_point_is_its_directional_total` holds the
-/// chain, and [`nevpt2_pc_cubic_example`] the files. Fewer `[hessian]
-/// coordinates` would not shorten it: the parts run over every Cartesian.
+/// chain, and [`nevpt2_pc_cubic_example`] the files. The config stays the
+/// whole tensor: its sum over the atoms is zero only where the `[hessian]
+/// coordinates` span the translations.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nevpt2_cubic_example() {
