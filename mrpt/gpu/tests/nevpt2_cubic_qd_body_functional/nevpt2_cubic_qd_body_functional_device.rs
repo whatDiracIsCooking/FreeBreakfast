@@ -33,6 +33,9 @@
 //!     `phi` rows both, the multiplier's `f` share), and each group needs
 //!     one counted row at each point and contraction.
 //!
+//! - **Along the total's rows**, at unequal weights (`qd::invariant_n`):
+//!   (i) again in the same plan along `qd_unequal_total`'s rows (a, b, v)
+//!   and (b, c, v), at its own array and bars, under that set's guard.
 //! - **At dynamic weights** (`docs/nevpt2_cubic.md`, "Dynamic weights"):
 //!   ẇ^C = W′ D_C E beside every tangent, in the Hessian product along t_C,
 //!   the lines and Φ^SA's parts, against the fixtures, which move ω along
@@ -49,7 +52,7 @@
 //!   where at least one row must miss by more than ten without the slot.
 //!
 //! Slow (`docs/testing.md`, "Slow cases"): the harness's fixtures' fast
-//! cases are this set's.
+//! cases are this set's, `qd_unequal_invariant_n`'s for the rows.
 
 #![expect(
     clippy::disallowed_macros,
@@ -59,6 +62,7 @@
 use common::nevpt2_cubic;
 use common::nevpt2_cubic::qd::body::k3_at;
 use common::nevpt2_cubic::qd::body_functional::{Got, Task, array, contract, parts, run, stacks};
+use common::nevpt2_cubic::qd::invariant_n;
 use common::nevpt2_cubic::qd::point::Point;
 use common::nevpt2_cubic::qd::straight::directions;
 use common::nevpt2_cubic::straight::TRIPLES;
@@ -154,6 +158,10 @@ fn check(p: &Point, prefix: &str, contraction: Contraction) {
     let dirs = directions(p);
     let one = |v: &[f64]| v.iter().map(|x| x.abs()).sum::<f64>();
     let stacks = stacks(p);
+    let along_rows = prefix == invariant_n::PREFIX;
+    if along_rows {
+        invariant_n::guard(p);
+    }
     for (qd, tag) in (p.qd.iter().zip(["sc", "pc"])).filter(|(qd, _)| qd.contraction == contraction)
     {
         let start = std::time::Instant::now();
@@ -162,6 +170,12 @@ fn check(p: &Point, prefix: &str, contraction: Contraction) {
         println!("{at}: the plan in {:.1} s", start.elapsed().as_secs_f64());
 
         let kept = kept(prefix, qd.contraction);
+        let past = if along_rows {
+            let parts = [&skeleton[..], &rotation, &product];
+            invariant_n::rows(p, qd.contraction, parts, kept)
+        } else {
+            Vec::new()
+        };
         let largest = |t: &[f64]| t.iter().fold(0.0_f64, |l, v| l.max(v.abs()));
         let third = array(&format!("{prefix}third_{tag}.npy"));
         // The set's row and its bar, and k = 3 itself: the library's at
@@ -257,6 +271,7 @@ fn check(p: &Point, prefix: &str, contraction: Contraction) {
                 multiplier_seen[t][1] >= VISIBLE,
             ));
         }
+        assert!(past.is_empty(), "{at}: past their bars: {past:#?}");
         n_side.hold(&at);
         zc_side.hold(&at);
         if slot.is_some() {
