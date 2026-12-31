@@ -28,7 +28,7 @@
 //!   block's diagonal.
 //! - **The couplings through f_ta** ([`sigma_ta`]): the active–virtual
 //!   Fock block's action between the classes a virtual apart, each way,
-//!   in the classes' bases.
+//!   in the classes' bases, and its adjoint ([`sigma_ta_adjoint`]).
 //! - **The coupled solve** ([`solve`], [`solve_scratch`]): PCG over
 //!   every class's amplitudes in their orthonormal coordinates, the three
 //!   coupling families both ways, and E_shift and E2 by the Hylleraas
@@ -115,6 +115,7 @@ pub mod sigma_ia;
 pub mod sigma_it;
 pub mod sigma_it_adjoint;
 pub mod sigma_ta;
+pub mod sigma_ta_adjoint;
 mod solve;
 pub mod state;
 pub mod xdw;

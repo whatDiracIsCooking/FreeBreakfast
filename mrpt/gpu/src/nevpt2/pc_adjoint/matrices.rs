@@ -243,7 +243,7 @@ pub(super) fn matrix_bars(
 /// `bars`' RDMs'. `z` holds `d²` doubles, `work` the einsums' scratch.
 /// Enqueue-only.
 #[track_caller]
-pub(super) fn metric_back(
+pub(crate) fn metric_back(
     back: &MetricBack<'_, '_>,
     made_bar: &mut PartMut<'_, f64>,
     bars: &mut EnergyBars<'_>,
@@ -291,16 +291,16 @@ pub(super) fn metric_back(
 /// `sym` on S (row-major `d × d`, as the matrix it is the bar of was
 /// built) and `s1_bar` on S₁, and the intermediates `built` (`made`, of
 /// `lens`).
-pub(super) struct MetricBack<'a, 'i> {
-    pub(super) gpu: &'a GpuResources,
-    pub(super) class: Class,
-    pub(super) n: usize,
-    pub(super) inputs: &'a EnergyInputs<'i>,
-    pub(super) sym: Part<'a, f64>,
-    pub(super) s1_bar: Part<'a, f64>,
-    pub(super) built: &'a [Intermediate],
-    pub(super) made: Part<'a, f64>,
-    pub(super) lens: &'a [usize],
+pub(crate) struct MetricBack<'a, 'i> {
+    pub(crate) gpu: &'a GpuResources,
+    pub(crate) class: Class,
+    pub(crate) n: usize,
+    pub(crate) inputs: &'a EnergyInputs<'i>,
+    pub(crate) sym: Part<'a, f64>,
+    pub(crate) s1_bar: Part<'a, f64>,
+    pub(crate) built: &'a [Intermediate],
+    pub(crate) made: Part<'a, f64>,
+    pub(crate) lens: &'a [usize],
 }
 
 impl MetricBack<'_, '_> {

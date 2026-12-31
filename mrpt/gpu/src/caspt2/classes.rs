@@ -123,6 +123,7 @@
 mod block;
 mod energy;
 mod layout;
+mod metric;
 mod pairs;
 
 pub use self::block::class_block;
@@ -132,6 +133,7 @@ pub use self::energy::{class_energy, shifted_class_energy};
 pub(super) use self::layout::labels;
 pub use self::layout::{block_scratch, class_scratch};
 pub(crate) use self::layout::{front_len, rows_len, rows_scratch, zeros_len};
+pub(super) use self::metric::Metric;
 pub(crate) use self::pairs::{OrbitalEnergies, paired_shifted, pairs_up, tuple_delta};
 pub use self::pairs::{Paired, paired};
 #[cfg(doc)]

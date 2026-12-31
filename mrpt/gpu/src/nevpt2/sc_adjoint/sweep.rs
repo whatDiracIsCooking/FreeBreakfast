@@ -31,7 +31,7 @@ use crate::intermediates::{Intermediate, Op, Row, einsum, einsum_scratch, terms}
     reason = "the intermediates and their bars, the state's bars and the scratch"
 )]
 #[track_caller]
-pub(in crate::nevpt2) fn builds_adjoint(
+pub(crate) fn builds_adjoint(
     gpu: &GpuResources,
     n: usize,
     inputs: &EnergyInputs<'_>,

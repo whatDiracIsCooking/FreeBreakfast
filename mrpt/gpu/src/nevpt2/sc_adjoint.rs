@@ -69,5 +69,4 @@ pub(crate) use einsum_bars::{einsum_adjoint, einsum_adjoint_scratch};
 pub(super) use einsum_bars::{term_adjoint, term_adjoint_scratch};
 pub(super) use finish::{Report, Seed, onto_energies, takes_one_function};
 pub(crate) use helpers::{offsets, whole_mut};
-pub(super) use sweep::builds_adjoint;
-pub(crate) use sweep::rows_adjoint_scratch;
+pub(crate) use sweep::{builds_adjoint, rows_adjoint_scratch};

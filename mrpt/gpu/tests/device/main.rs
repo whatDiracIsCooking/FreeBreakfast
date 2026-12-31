@@ -39,6 +39,7 @@ mod caspt2_shift_device;
 mod caspt2_sigma_ia_device;
 mod caspt2_sigma_it_adjoint_device;
 mod caspt2_sigma_it_device;
+mod caspt2_sigma_ta_adjoint_device;
 mod caspt2_sigma_ta_device;
 mod caspt2_solve_device;
 mod caspt2_state_device;
