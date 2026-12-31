@@ -8,7 +8,7 @@
 
 pub(crate) mod b_mo;
 mod coupling;
-pub(in crate::steps::nevpt2) mod dynamic;
+pub(in crate::steps) mod dynamic;
 mod edge;
 mod files;
 mod keep;
@@ -42,7 +42,8 @@ pub(crate) use nac::{solves_state, states as coupling_states};
 pub use options::{Nevpt2ResponseStart, Nevpt2ResponseTable};
 pub use output::Nevpt2ResponseOutput;
 use prelude::prelude;
-pub(in crate::steps::nevpt2) use qd::{derivative_state, multipliers, spectrum};
+pub(in crate::steps) use qd::multipliers;
+pub(in crate::steps::nevpt2) use qd::{derivative_state, spectrum};
 use stages::{Given, Spans, lagrangian};
 use tenants::{functional, layout};
 

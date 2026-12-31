@@ -697,6 +697,12 @@ fn a_run_is_its_tables() {
                 "{scf} casscf caspt2_response df_gradient densities one_electron_gradient gradient"
             ),
         ),
+        (
+            "caspt2_sa_gradient",
+            format!(
+                "{scf} casscf caspt2_response df_gradient densities one_electron_gradient gradient"
+            ),
+        ),
         ("casscf", format!("{scf} casscf")),
         (
             "casscf_cubic",

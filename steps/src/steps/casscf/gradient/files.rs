@@ -170,7 +170,7 @@ impl CasscfResponseOutput {
 
 /// The root whose multipliers `casscf_response` solves: `[gradient]
 /// root`, else `[hessian] root`, else `[cubic] root`, 0 by default.
-pub(in crate::steps::casscf) fn root(config: &Config) -> usize {
+pub(in crate::steps) fn root(config: &Config) -> usize {
     (config.options::<Gradient<Scf>>().root)
         .or(config.options::<Hessian<Scf>>().root)
         .or(config.options::<crate::steps::cubic::Cubic<Scf>>().root)

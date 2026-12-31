@@ -25,7 +25,7 @@ use fb_mcscf::zvector::Dynamic;
 
 pub(super) mod kept;
 
-use super::qd::roles::{Reference, Solve};
+pub(in crate::steps) use super::qd::roles::{Ci, Reference, Solve};
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::casscf::CasscfStep;
@@ -36,7 +36,7 @@ use crate::steps::casscf::CasscfStep;
 /// dots'), the roots' z_o (`count` a root) and z_c (`nroots · dim` a
 /// root); pinned the build's energy end and the roots' Θ, a rotation a
 /// pair of roots a root.
-pub(in crate::steps::nevpt2) struct Spans {
+pub(in crate::steps) struct Spans {
     spans: dynamic_response::Spans,
     weights: DynamicWeights,
     gamma: (Span<f64>, Span<f64>),
@@ -59,7 +59,7 @@ impl Spans {
     ///
     /// # Errors
     /// `InvalidConfig` for a β `DynamicWeights` refuses.
-    pub(super) fn new(
+    pub(in crate::steps) fn new(
         shared: &Shared,
         (device, pinned): (&mut Layout, &mut Layout),
         (n, a): (usize, usize),
@@ -85,7 +85,7 @@ impl Spans {
     }
 
     /// The tenants carved from `scratch` on gpu0, once for the body.
-    pub(in crate::steps::nevpt2) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Roots<'a> {
+    pub(in crate::steps) fn carve<'a>(self, scratch: &'a Lease<'_>) -> Roots<'a> {
         let dev = |span| scratch.device(GPU0, span);
         Roots {
             tenants: self.spans.carve(scratch),
@@ -105,7 +105,7 @@ impl Spans {
 
 /// The roots' side of the dynamic weights, carved: G and the roots'
 /// Z-vectors, which [`Roots::solve`] leaves, and the tenants it takes G on.
-pub(in crate::steps::nevpt2) struct Roots<'a> {
+pub(in crate::steps) struct Roots<'a> {
     tenants: dynamic_response::Tenants<'a>,
     weights: DynamicWeights,
     gamma: (DeviceScratch<'a, f64>, DeviceScratch<'a, f64>),
@@ -121,17 +121,17 @@ pub(in crate::steps::nevpt2) struct Roots<'a> {
 
 /// The point's active space as the roots' Fock builds take it.
 #[derive(Clone, Copy)]
-pub(in crate::steps::nevpt2) struct Active<'i> {
+pub(in crate::steps) struct Active<'i> {
     /// The core and the active orbitals' counts.
-    pub(in crate::steps::nevpt2) n_core: usize,
-    pub(in crate::steps::nevpt2) n_act: usize,
+    pub(in crate::steps) n_core: usize,
+    pub(in crate::steps) n_act: usize,
     /// E_core and the manager's active-space integrals.
-    pub(in crate::steps::nevpt2) integrals: (f64, &'i ActiveSpaceInto<'i>),
+    pub(in crate::steps) integrals: (f64, &'i ActiveSpaceInto<'i>),
 }
 
 /// A QD state's dynamic weights as `qd::solve` takes them: the carved
 /// [`Roots`], and the point's active space.
-pub(super) type Weighted<'a, 'i> = (Roots<'a>, Active<'i>);
+pub(in crate::steps) type Weighted<'a, 'i> = (Roots<'a>, Active<'i>);
 
 impl Roots<'_> {
     /// G, then every root's Z-vector: root r's g_r at its own RDMs over
@@ -152,7 +152,7 @@ impl Roots<'_> {
     /// # Panics
     /// If an earlier call failed partway, which took the energy's host end
     /// with it.
-    pub(in crate::steps::nevpt2) fn solve(
+    pub(in crate::steps) fn solve(
         &mut self,
         held: &mut Held<'_>,
         at: &Reference<'_, '_, '_, '_>,
@@ -224,7 +224,7 @@ impl Roots<'_> {
 
     /// The weights' term over the roots at `energies`, the CASSCF's, as
     /// the QD Lagrangian takes it: W′ there, G and the roots' Z-vectors.
-    pub(in crate::steps::nevpt2) fn dynamic<'d>(&'d self, energies: &'d [f64]) -> Dynamic<'d> {
+    pub(in crate::steps) fn dynamic<'d>(&'d self, energies: &'d [f64]) -> Dynamic<'d> {
         Dynamic {
             weights: (self.weights, energies),
             gradients: part(&self.gradients, 0, self.gradients.len()),

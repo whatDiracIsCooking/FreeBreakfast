@@ -22,7 +22,7 @@ use fb_mrpt::nevpt2::lagrangian::{Tenants, state};
 use fb_mrpt::nevpt2::qd::heff;
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 use report::answered;
-pub(in crate::steps::nevpt2) use report::multipliers;
+pub(in crate::steps) use report::multipliers;
 pub(super) use report::{Reported, set};
 use roles::{Ends, Reference, Seed, Solve, Walk, Walked};
 use seeds::{Both, backwards};

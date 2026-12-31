@@ -15,7 +15,8 @@
 //! `response_residual` and `response_products` (the Z-vector's true
 //! residual, the largest of the roots' with dynamic weights, and H̃'s
 //! products, all of them) and with dynamic weights `dynamic_weights_beta`
-//! (β), `mix` (v = e_I + u, beside `[nevpt2]` ρ + q + u) and
+//! (β), `mix` (v = e_I + u, beside `[nevpt2]` ρ + q + u,
+//! beside `[caspt2]` e_I + u) and
 //! `response_residuals` (each root's solve's) a load reads, and whose
 //! `sum_over_atoms`, `max_abs`, `rms` and `terms` are a report's. A load
 //! requires the fields the run's plan writes, of a state average the
@@ -248,6 +249,9 @@ impl Step<MainBus> for Gradient<Casscf> {
             let r = Caspt2Record::of(&caspt2);
             record.energies.fill(r.e_casscf + r.e2);
             record.caspt2 = Some(r);
+            record.residuals.copy_from_slice(caspt2.residuals());
+            let mix = caspt2.pass().mix;
+            (record.mix.iter_mut().zip(mix)).for_each(|(to, v)| *to = *v);
         }
         record.gradient_norm = casscf.gradient_norm();
         record.weights.copy_from_slice(casscf.weights());

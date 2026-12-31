@@ -158,7 +158,8 @@ pub(super) struct Nevpt2Record {
 /// (`docs/caspt2_gradient.md`, "Config"): the CASSCF's root energy
 /// `e_casscf` and `e2` (their sum is the record's `energy`), the frozen core
 /// as a count and the two shifts, z^c's `max_zc` and `min_inactive_gap`, the
-/// gate's six `asymmetry` blocks and what each class's cut `dropped`.
+/// gate's six `asymmetry` blocks and what each class's cut `dropped`; of a
+/// root of an average `max_zeta` and `root_gap`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Caspt2Record {
     pub(super) e_casscf: f64,
@@ -170,6 +171,10 @@ pub(super) struct Caspt2Record {
     min_inactive_gap: f64,
     asymmetry: [f64; 6],
     dropped: [usize; 8],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_zeta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root_gap: Option<f64>,
 }
 
 impl Caspt2Record {
@@ -187,6 +192,8 @@ impl Caspt2Record {
             min_inactive_gap: r.min_inactive_gap,
             asymmetry: r.asymmetry,
             dropped: r.dropped,
+            max_zeta: r.max_zeta,
+            root_gap: r.root_gap,
         }
     }
 }

@@ -1,8 +1,9 @@
 //! `caspt2_response`'s files (`docs/step_files.md`, "Files"), of its
 //! `Output`: `caspt2_response.json` ([`Record`]), the energies, the
-//! diagnostics and the arrays' names; the multipliers Z
+//! diagnostics, of a root of an average its mix, ζ and Θ, and the arrays'
+//! names; the multipliers Z
 //! (`caspt2_z_orbital.npy`, over the packed pairs), z (`caspt2_z_ci.npy`,
-//! the root's full layout) and z^c (`caspt2_inactive.npy`, `n_mo × n_mo`);
+//! every root's full layout, root r's from `r dim`) and z^c (`caspt2_inactive.npy`, `n_mo × n_mo`);
 //! and the extra MO adjoint, h̄ (`caspt2_adjoint_h.npy`, `n_mo × n_mo`), Λ
 //! (`caspt2_adjoint_lambda.npy`, `n_aux × n_mo × n_mo` in Fortran order,
 //! the aux index fastest) and X (`caspt2_adjoint_x.npy`, `n_mo × n_mo`).
@@ -13,6 +14,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::caspt2::CLASSES;
 use serde::{Deserialize, Serialize};
 
+use super::average::Average;
 use super::{Caspt2ResponseOutput, Caspt2ResponseReport, Caspt2ResponseStep};
 use crate::bus::{Config, Dims, Shared};
 use crate::files::{File, HostArray, read_back};
@@ -20,7 +22,7 @@ use crate::registry::Entry;
 use crate::steps::casscf::CasscfStep;
 
 /// The record's name.
-const RECORD: &str = "caspt2_response.json";
+pub(super) const RECORD: &str = "caspt2_response.json";
 /// The arrays' names: Z's, z's, z^c's, h̄'s, Λ's and X's.
 const ARRAYS: [&str; 6] = [
     "caspt2_z_orbital.npy",
@@ -58,6 +60,24 @@ struct Record {
     residual: f64,
     products: usize,
     asymmetry: [f64; 6],
+    /// `[gradient] root`, of an average alone, as the rest to `arrays`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_zeta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    root_gap: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mix: Vec<f64>,
+    /// ζ's pair matrix, ζ_sr at `r + n s`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pairs: Vec<f64>,
+    /// Θ every pair r < s.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    theta: Vec<f64>,
+    /// At dynamic weights, each root's Z-vector's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    response_residuals: Vec<f64>,
     #[serde(default)]
     arrays: Vec<String>,
 }
@@ -74,6 +94,8 @@ fn record(out: &Caspt2ResponseOutput, _: &Shared) -> serde_json::Value {
             dropped,
         })
         .collect();
+    let average = out.average.as_ref();
+    let of = |slab: fn(&Average) -> &[f64]| average.map_or(Vec::new(), |a| slab(a).to_vec());
     let record = Record {
         frozen_core,
         shift,
@@ -91,6 +113,13 @@ fn record(out: &Caspt2ResponseOutput, _: &Shared) -> serde_json::Value {
         residual: r.residual,
         products: r.products,
         asymmetry: r.asymmetry,
+        root: average.map(|a| a.root),
+        max_zeta: r.max_zeta,
+        root_gap: r.root_gap,
+        mix: of(|a| &a.mix),
+        pairs: of(|a| &a.pairs),
+        theta: of(|a| &a.theta),
+        response_residuals: of(|a| &a.residuals),
         arrays: ARRAYS.map(str::to_owned).to_vec(),
     };
     serde_json::to_value(record).expect("the record is plain numbers")
@@ -98,7 +127,8 @@ fn record(out: &Caspt2ResponseOutput, _: &Shared) -> serde_json::Value {
 
 /// `caspt2_response.json` read back into `out`: refused, `InvalidConfig`
 /// naming the step's table and the file, where its frozen core or shifts
-/// are not the config's or its classes are not eight.
+/// are not the config's, its classes are not eight or it is another root's
+/// ([`Average::read_back`]).
 fn set_record(out: &mut Caspt2ResponseOutput, _: &Shared, value: serde_json::Value) -> Status {
     let r: Record = read_back::<Caspt2ResponseStep, _>(RECORD, value)?;
     let settings = (r.frozen_core, r.shift, r.imaginary_shift);
@@ -111,6 +141,8 @@ fn set_record(out: &mut Caspt2ResponseOutput, _: &Shared, value: serde_json::Val
             out.settings
         )));
     }
+    let slabs = [&r.mix, &r.pairs, &r.theta, &r.response_residuals];
+    Average::read_back(out.average.as_mut(), r.root, slabs)?;
     out.report = Caspt2ResponseReport {
         e_casscf: r.e_casscf,
         e_shift: r.e_shift,
@@ -125,6 +157,8 @@ fn set_record(out: &mut Caspt2ResponseOutput, _: &Shared, value: serde_json::Val
         residual: r.residual,
         products: r.products,
         asymmetry: r.asymmetry,
+        max_zeta: r.max_zeta,
+        root_gap: r.root_gap,
     };
     Ok(())
 }
@@ -139,7 +173,7 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutp
     let dim = space.as_ref().map_or(0, |s| {
         let set = |k: usize| StringSet::new(s.n_act, k).map_or(0, |set| set.count());
         set(s.electrons.0) * set(s.electrons.1)
-    });
+    }) * config.options::<CasscfStep>().nroots;
     let [z_o, z_c, zc, h_bar, lambda, x] = ARRAYS;
     let host = |name, shape: &[usize], array: HostArray<Caspt2ResponseOutput>| {
         File::host(name, shape.to_vec(), false, array)
@@ -172,7 +206,7 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutp
 /// The step's lines: the energies and the solves, then the diagnostics.
 pub(super) fn report(out: &Caspt2ResponseOutput) -> Vec<String> {
     let r = &out.report;
-    Vec::from([
+    let mut lines = Vec::from([
         format!(
             "caspt2_response: E2 = {:.10} Eh over the CASSCF's {:.10}; the amplitudes at {:.1e}, \
              their multiplier at {:.1e}, the Z-vector at {:.3e} in {} products",
@@ -183,5 +217,7 @@ pub(super) fn report(out: &Caspt2ResponseOutput) -> Vec<String> {
              blocks {:?}",
             r.max_zc, r.min_inactive_gap, r.phi, r.asymmetry
         ),
-    ])
+    ]);
+    lines.extend(out.average.as_ref().map(|a| a.line(r)));
+    lines
 }
