@@ -4,11 +4,18 @@
 //!
 //! ```text
 //! L = E[W] + Z · g_SA(w) + Σ_s 2 w_s z_s · (H − E_s) c_s
-//!     + Σ_{r<s} (2 (w_r − w_s) Θ_sr + ζ_sr) ⟨c_s|H|c_r⟩ + ⟨z^c, f^SA(w)⟩
+//!     + Σ_{r<s} (2 (w_r − w_s) Θ_sr + ζ_sr − 2 V_rs) ⟨c_s|H|c_r⟩ + ⟨z^c, f^SA(w)⟩
 //! ```
 //!
 //! at the point's weights or, where the reference is of dynamic ones, at
 //! w(E) of the roots' energies there.
+//!
+//! **The pairs' coefficient.** The library's ζ_sr is all that multiplies
+//! ⟨c_s|H|c_r⟩: E\[W\]'s own Σ_{r<s} 2 V_rs ⟨c_s|H|c_r⟩, the off-diagonal
+//! of its reference block tr(V R), and the condition's multiplier
+//! (`docs/nevpt2_gradient.md`, "The uniform perturber space"). The E\[W\] of
+//! this L is H_eff's, R whole in it, so the condition's is what is left,
+//! ζ_sr − 2 V_rs.
 //!
 //! **The reference holds no multiplier.** [`generated`] differences what L
 //! is made of by the forwards alone, along a random rotation of every
@@ -653,7 +660,9 @@ pub(crate) fn contracted(parts: &[f64], of: &Multipliers<'_>) -> [f64; 6] {
                 true => *rotating.next().expect("a Θ a rotating pair"),
                 false => 0.0,
             };
-            [zeta, theta].map(|x| signs[r] * signs[s] * x)
+            // The condition's own multiplier (the module's doc).
+            let beyond = zeta - 2.0 * of.v[r + n * s];
+            [beyond, theta].map(|x| signs[r] * signs[s] * x)
         })
         .collect();
     let (v, z_f) = (folded(&v), folded(of.inactive));
