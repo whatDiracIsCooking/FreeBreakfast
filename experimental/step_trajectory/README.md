@@ -91,6 +91,7 @@ with this trajectory's. The raw energy's swing would hide a solver's drift.
 | The extrapolated starts along a trajectory | nothing to port: they hold for 40 steps, at 9 to 15 products against `cold`'s 23 to 36 |
 | Today's tolerances | keep `response_tolerance`: its drift is 1e-8's, and the program refuses a looser one. Set `conv_tol` to 1e-9: it saves a macro iteration where the gradient is already converged ([`tolerances.md`](tolerances.md), #7123) |
 | A higher-order start | port four points: 7 to 10 of a step's 31 to 41 Z-vector products fewer ([`predictors.md`](predictors.md), #7124) |
+| Multiple time-stepping | an option at k = 2 or 3, for one state above a gap of 0.076 hartree: 18 and 33 % less time a step, the energy's swing Verlet's and 1.35 times it. Not settled for L-RSB, whose gaps are smaller ([`mts.md`](mts.md), #7704) |
 | Counts from the ledger's step | low for a real step: a decapentaene lever counted on `../step_redundancy/`'s step should be read against this table |
 
 ## The states
