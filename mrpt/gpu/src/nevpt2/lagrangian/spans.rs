@@ -31,13 +31,15 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::BlockSpans;
 
 use super::gate::{GateSpans, fock_at_len};
-use super::{GPU0, Stage, Tenants};
+use super::{GPU0, Shape, Stage, Tenants};
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::{qd_adjoint, zc};
 
 /// The Lagrangian's tenants of the caller's scratch: the one layout
 /// `mem_budget` declares and the body carves ([`Spans::carve`]).
 pub struct Spans {
+    /// The method its messages name ([`Shape::method`]).
+    method: &'static str,
     f: Functional,
     roots: usize,
     seeds: usize,
@@ -75,8 +77,11 @@ pub struct Spans {
 
 /// Which tenants [`Spans::layout`] lays: the string sets and the parity
 /// the roots declare, the manager's dimensions, the roots, the walk's
-/// `(device, pinned)` doubles, the seeds, and the layout's four switches.
+/// `(device, pinned)` doubles, the seeds, and the layout's switches.
 struct Kind<'s> {
+    method: &'static str,
+    /// NEVPT2's builders' arrays, bars and scratch.
+    builders: bool,
     strings: (&'s StringSet, &'s StringSet),
     parity: Parity,
     dims: &'s EriDims,
@@ -128,6 +133,8 @@ impl Spans {
         walk: (usize, usize),
     ) -> Result<Self> {
         let kind = Kind {
+            method: "nevpt2",
+            builders: true,
             strings,
             parity: Parity::None,
             dims,
@@ -166,6 +173,8 @@ impl Spans {
         coupled: bool,
     ) -> Result<Self> {
         let kind = Kind {
+            method: "nevpt2",
+            builders: true,
             strings,
             parity: Parity::None,
             dims,
@@ -224,6 +233,8 @@ impl Spans {
         coupled: bool,
     ) -> Result<Self> {
         let kind = Kind {
+            method: "nevpt2",
+            builders: true,
             strings,
             parity,
             dims,
@@ -238,7 +249,40 @@ impl Spans {
         Self::layout(device, pinned, f, kind)
     }
 
-    /// [`Self::new`]'s, [`Self::qd`]'s and [`Self::streamed`]'s layout, the
+    /// The tenants of the downstream alone ([`Tenants::inactive`],
+    /// [`Tenants::respond`]) after what `device` and `pinned` already hold:
+    /// [`Self::qd`]'s at `shape`'s roots without NEVPT2's builders' arrays,
+    /// their bars and their scratch. The one scratch and the host end hold
+    /// `shape`'s adjoint's doubles in the walk's place ([`Tenants::lend`]).
+    /// Of `f` the orbitals' counts and the tile cap are read.
+    ///
+    /// # Errors
+    /// `InvalidConfig` for orbitals the pairs refuse; the sigma's layout's.
+    pub fn downstream(
+        device: &mut Layout,
+        pinned: &mut Layout,
+        f: &Functional,
+        shape: &Shape<'_>,
+    ) -> Result<Self> {
+        let kind = Kind {
+            method: shape.method,
+            builders: false,
+            strings: (shape.alpha, shape.beta),
+            parity: Parity::None,
+            dims: shape.dims,
+            roots: shape.roots,
+            walk: shape.adjoint,
+            qd: true,
+            streamed: false,
+            seeds: 1,
+            gate: shape.gate,
+            coupled: false,
+        };
+        Self::layout(device, pinned, f, kind)
+    }
+
+    /// [`Self::new`]'s, [`Self::qd`]'s, [`Self::streamed`]'s and
+    /// [`Self::downstream`]'s layout, the
     /// QD tenants with `qd`, the streamed builders' with `streamed` at the
     /// roots' declared `parity`, a set of bars and a ȳ a seed of `seeds`,
     /// the gate's with `gate`, the coupled solve's with `coupled` and `qd`.
@@ -249,6 +293,8 @@ impl Spans {
         kind: Kind<'_>,
     ) -> Result<Self> {
         let Kind {
+            method,
+            builders,
             strings: (alpha, beta),
             dims,
             roots,
@@ -266,34 +312,14 @@ impl Spans {
         let sigma = SigmaSpans::new(device, alpha, beta)?;
         let (sd, sp) = f.source_scratch(n_ao);
         let (zd, zp, zw) = zc::adjoint_batched_scratch(f, roots, &sigma);
-        let ((ad, ap), (mut len, mut bars_len)) = match streamed {
-            true => (f.streamed_scratch(dim, kind.parity)?, f.streamed_lens()),
-            false => (f.adjoint_scratch(dim)?, (f.arrays_len(), f.arrays_len())),
+        // Φ's host work, then the right-hand sides b_o and b_c, and of the
+        // QD layout b_Θ and τ.
+        let pairs = usize::from(qd) * (roots * roots.saturating_sub(1) / 2);
+        let work = zw.max(count + roots * dim + 2 * pairs);
+        let [ad, ap, len, bars_len] = match builders {
+            true => Self::builders(f, &kind, dim)?,
+            false => [0; 4],
         };
-        let (mut ad, mut ap) = (ad, ap);
-        // Φ's host work, then the right-hand sides b_o and b_c.
-        let mut work = zw.max(count + roots * dim);
-        if qd {
-            // The QD layout, which at one root is larger; b_Θ and τ.
-            let pairs = roots * roots.saturating_sub(1) / 2;
-            let ((qa, qb), (qd_d, qd_p)) = match streamed {
-                true => (
-                    qd_adjoint::streamed_lens(f, roots),
-                    qd_adjoint::streamed_scratch(f, roots, seeds, (dim, kind.parity), walk)?,
-                ),
-                false => (
-                    qd_adjoint::arrays_len(f, roots),
-                    qd_adjoint::adjoint_scratch(f, dim, walk)?,
-                ),
-            };
-            (len, bars_len) = (len.max(qa), bars_len.max(qb));
-            (ad, ap) = (ad.max(qd_d), ap.max(qd_p));
-            work = work.max(count + roots * dim + 2 * pairs);
-        }
-        // The builders' batch of B's orbital rows from B's host end, in the
-        // adjoint's share (the builders run inside it); its host end is
-        // the source's batch's size, in `sp`.
-        let ad = ad.max(f.b_rows());
         let gd = usize::from(gate || qd) * fock_at_len(f, n_ao);
         let scratch = ad.max(walk.0).max(sd).max(zd).max(gd);
         let host = [ap, walk.1, sp, zp, m * m, roots * dim, count, roots * roots]
@@ -301,6 +327,7 @@ impl Spans {
             .max()
             .unwrap_or(1);
         Ok(Self {
+            method,
             f: *f,
             roots,
             seeds,
@@ -354,6 +381,36 @@ impl Spans {
                 )
             }),
         })
+    }
+
+    /// The doubles NEVPT2's builders take in `kind`'s layout over a CI
+    /// vector of `dim`: the adjoint's share of the scratch and of the host
+    /// end, the arrays, and a seed's bars. The QD layout holds one root's
+    /// too, which at one root is the smaller.
+    fn builders(f: &Functional, kind: &Kind<'_>, dim: usize) -> Result<[usize; 4]> {
+        let (roots, walk) = (kind.roots, kind.walk);
+        let ((mut ad, mut ap), (mut len, mut bars_len)) = match kind.streamed {
+            true => (f.streamed_scratch(dim, kind.parity)?, f.streamed_lens()),
+            false => (f.adjoint_scratch(dim)?, (f.arrays_len(), f.arrays_len())),
+        };
+        if kind.qd {
+            let ((qa, qb), (qd_d, qd_p)) = match kind.streamed {
+                true => (
+                    qd_adjoint::streamed_lens(f, roots),
+                    qd_adjoint::streamed_scratch(f, roots, kind.seeds, (dim, kind.parity), walk)?,
+                ),
+                false => (
+                    qd_adjoint::arrays_len(f, roots),
+                    qd_adjoint::adjoint_scratch(f, dim, walk)?,
+                ),
+            };
+            (len, bars_len) = (len.max(qa), bars_len.max(qb));
+            (ad, ap) = (ad.max(qd_d), ap.max(qd_p));
+        }
+        // The builders' batch of B's orbital rows from B's host end, in the
+        // adjoint's share (the builders run inside it); its host end is
+        // the source's batch's size, in the source's.
+        Ok([ad.max(f.b_rows()), ap, len, bars_len])
     }
 
     /// The device doubles of the layout's largest tenants, each named, for
@@ -421,12 +478,14 @@ impl Spans {
     ) -> Tenants<'a> {
         if !self.gated {
             log::warn!(
-                "nevpt2 Lagrangian: the symmetry gate is off ([nevpt2_response] symmetry_gate = \
-                 false): X^L's symmetry is not checked"
+                "{0} Lagrangian: the symmetry gate is off ([{0}_response] symmetry_gate = false): \
+                 X^L's symmetry is not checked",
+                self.method
             );
         }
         let dev = |span| scratch.device(GPU0, span);
         Tenants {
+            method: self.method,
             f: self.f,
             roots: self.roots,
             seeds: self.seeds,

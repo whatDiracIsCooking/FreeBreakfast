@@ -48,7 +48,7 @@ The gradient adds:
 - **`solve::multipliers`** and the shifts' terms (#7249).
 - **`xms_adjoint`** (#7251, #7253) and `xdw::weights_adjoint` (#7256).
 - **`lagrangian`** (#7258, #7262, #7263, #7269, #7271), over NEVPT2's
-  downstream made callable with a Fock seed (#7250).
+  downstream (#7250).
 - **`nac`** (#7254, #7270, #7273).
 
 | Piece | What it reuses |
@@ -57,8 +57,8 @@ The gradient adds:
 | dm1 and dm2 as traces of dm3, backwards | `nevpt2::qd_adjoint`'s `traces_adjoint` |
 | dm3's bar onto the CI vectors | `fb_ci::rdm::trans_rdm3_adjoint`, at bra = ket for a state's own |
 | Slab bars onto Λ; the MO blocks' | `integrals::LambdaTarget`, `slab_adjoint`, `mo_blocks_adjoint` |
-| X, A; z^c; Φ's adjoint | `nevpt2::adjoint::orbital_source`; `nevpt2::zc::multipliers`, `zc::adjoint` |
-| The rows, the solve, the gate, q, u and the mix | `nevpt2::lagrangian`'s downstream (#7250) |
+| X, A and f̄'s share; z^c; Φ's adjoint | `nevpt2::lagrangian`'s `Tenants::inactive` |
+| The rows, the solve, the gate, q, u and the mix | `Tenants::respond` there, on `Spans::downstream` |
 | d^CAS and d^PT2 | `fb_mcscf::nac`'s combination |
 
 ## The equations

@@ -20,6 +20,8 @@
 //!   the forms beside it.
 //! - `qd_steps`: "Dynamic weights", and the W form's steps behind `qd`'s
 //!   entry points.
+//! - `downstream`: "The downstream", [`Tenants::inactive`] and
+//!   [`Tenants::respond`], what follows any functional's adjoint.
 //! - `forward`: "The state form", [`Tenants::qd_forward`].
 //! - `gate`: "The symmetry gate", [`Tenants::gate`].
 //! - `spans`: the layout and its carve, [`Spans`].
@@ -38,7 +40,7 @@ use fb_mcscf::coupled;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, ResponseCounts};
 use fb_mcscf::zvector::{BlockTenants, Dynamic};
 
-use super::adjoint::{BRead, Functional, LambdaAt};
+use super::adjoint::{BRead, Functional};
 use super::qd_adjoint::QdAdjoint;
 use super::sc::ClassEnergies;
 use super::zc;
@@ -52,6 +54,9 @@ mod spans;
 mod w_checks;
 
 use gate::Gate;
+pub use qd_steps::downstream::{
+    CasPart, FockSeed, FockTerms, Inactive, Lent, PairRule, Responded, Shape,
+};
 pub use spans::Spans;
 pub use w_checks::state;
 #[cfg(test)]
@@ -142,48 +147,73 @@ pub struct QdLagrangian<T> {
     pub tau: f64,
 }
 
-/// The sums the steps add onto: h̄, Λ and X.
-struct Adjoints<'s, 'l, H, X> {
-    h_bar: &'s mut H,
-    lambda: LambdaAt<'l>,
-    x: &'s mut X,
+/// The sums a Lagrangian's steps add onto: a functional's h̄ and Λ, and X.
+///
+/// Λ is a [`LambdaMo`](super::adjoint::LambdaMo).
+pub struct Adjoints<'s, H, L, X> {
+    /// h̄, `n_mo²` on gpu0.
+    pub h_bar: &'s mut H,
+    /// Λ, `n_aux n_mo²`, on gpu0 or by its rows.
+    pub lambda: L,
+    /// X, `n_mo²` column-major on gpu0.
+    pub x: &'s mut X,
 }
 
-/// The manager's call and the point the rest is taken at: the orbitals,
-/// the core Hamiltonian and Cᵀ h C on gpu0, and the states' string sets,
-/// vectors, weights and energies.
+/// The manager's call and the point a Lagrangian is taken at: the
+/// orbitals, the core Hamiltonian and Cᵀ h C on gpu0, and the average's
+/// roots.
 #[derive(Clone, Copy)]
-struct Point<'p> {
-    manager: &'p EriManager,
-    dims: &'p EriDims,
-    basis: &'p BasisSet,
-    c: Part<'p, f64>,
-    h_ao: Part<'p, f64>,
-    h_mo: Part<'p, f64>,
-    strings: (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
-    roots: Part<'p, f64>,
-    weights: &'p [f64],
-    energies: &'p [f64],
+pub struct Point<'p> {
+    /// The manager B is transformed by.
+    pub manager: &'p EriManager,
+    /// Its dimensions.
+    pub dims: &'p EriDims,
+    /// The orbital basis.
+    pub basis: &'p BasisSet,
+    /// The orbitals C, `n_ao × n_mo` column-major.
+    pub c: Part<'p, f64>,
+    /// The core Hamiltonian over the AOs, `n_ao²`.
+    pub h_ao: Part<'p, f64>,
+    /// Cᵀ h C, `n_mo²`.
+    pub h_mo: Part<'p, f64>,
+    /// The roots' α and β string sets.
+    pub strings: (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
+    /// The roots, unit vectors side by side in the full layout.
+    pub roots: Part<'p, f64>,
+    /// A weight a root.
+    pub weights: &'p [f64],
+    /// An energy a root.
+    pub energies: &'p [f64],
 }
 
-/// The multipliers a Lagrangian writes: z^c, Z, z, Θ and ζ.
-struct Solved<'o> {
-    inactive: &'o mut [f64],
-    z_o: &'o mut [f64],
-    z_c: &'o mut [f64],
-    theta: &'o mut [f64],
-    zeta: &'o mut [f64],
+/// The multipliers a Lagrangian writes.
+pub struct Solved<'o> {
+    /// z^c, `n_mo²`, symmetric.
+    pub inactive: &'o mut [f64],
+    /// Z over the packed pairs.
+    pub z_o: &'o mut [f64],
+    /// z, every root's in the full layout.
+    pub z_c: &'o mut [f64],
+    /// Θ, one a rotating pair.
+    pub theta: &'o mut [f64],
+    /// ζ, one a pair r < s.
+    pub zeta: &'o mut [f64],
 }
 
-/// The Z-vector's solve: H̃, diag(H) over the pairs, the tolerance, the
-/// dynamic weights' term, the start, and the folded solve's (e, s).
-struct Response<'r, 'h, 'i, 'd> {
-    relaxed: &'r mut RelaxedHessian<'h, 'i>,
-    diagonal: &'r [f64],
-    tolerance: f64,
-    dynamic: Option<&'r Dynamic<'d>>,
-    start: Option<(&'r [f64], &'r [f64], &'r [f64])>,
-    extra: Option<(&'r [f64], f64)>,
+/// The Z-vector's solve.
+pub struct Response<'r, 'h, 'i, 'd> {
+    /// H̃ at the weights.
+    pub relaxed: &'r mut RelaxedHessian<'h, 'i>,
+    /// diag(H) over the packed pairs.
+    pub diagonal: &'r [f64],
+    /// The bar on the unreduced residual, `[casscf] response_tolerance`.
+    pub tolerance: f64,
+    /// The dynamic weights' term.
+    pub dynamic: Option<&'r Dynamic<'d>>,
+    /// An earlier (Z, z, Θ) to start from.
+    pub start: Option<(&'r [f64], &'r [f64], &'r [f64])>,
+    /// The folded solve's (e, s): s e joins the orbital rows, and no gate.
+    pub extra: Option<(&'r [f64], f64)>,
 }
 
 /// The state average's roots: their string sets, the vectors side by side,
@@ -227,6 +257,8 @@ struct Stage<'a> {
 /// The Lagrangian's tenants carved from a lease for one body
 /// ([`Spans::carve`]).
 pub struct Tenants<'a> {
+    /// The method its messages name ([`Shape::method`]).
+    method: &'static str,
     f: Functional,
     roots: usize,
     /// The seeds E\[W\] backwards takes at once ([`Spans::streamed`]'s), a
@@ -401,12 +433,12 @@ mod tests {
         let overlaps = [0.0, 0.3, 0.1, 0.0];
         let (mut tau, mut zeta) = ([0.0], [0.0]);
         let close = [-1.0, -1.0 + 5e-9];
-        let at = (&weights[..], &close[..], &coupling[..], 0.0);
+        let at = (&weights[..], &close[..], &coupling[..], true);
         let e = super::uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta)
             .expect_err("a degenerate pair at W^PQ");
         assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
         assert!(e.to_string().contains("roots 0 and 1"), "{e}");
-        let at = (&weights[..], &close[..], &state[..], 1.0);
+        let at = (&weights[..], &close[..], &state[..], false);
         let worst =
             super::uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta).unwrap();
         assert!(
@@ -414,7 +446,7 @@ mod tests {
             "{worst} {zeta:?}"
         );
         // τ = 0.2 + 0.28 · 0.25, ζ = 0.28 − τ / 0.25 = −τ^C / 0.25.
-        let at = (&weights[..], &[-1.0, -0.75][..], &coupling[..], 0.0);
+        let at = (&weights[..], &[-1.0, -0.75][..], &coupling[..], true);
         let worst =
             super::uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta).unwrap();
         assert_eq!(worst, 0.0);
