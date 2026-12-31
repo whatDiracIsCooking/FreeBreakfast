@@ -171,6 +171,21 @@ pub struct RegionInfo {
     pub bytes: u64,
 }
 
+impl RegionInfo {
+    /// The byte past the region's last: no overflow, since finish checked
+    /// it against its pool.
+    fn end(&self) -> u64 {
+        self.offset + self.bytes
+    }
+
+    /// Whether the two hold a byte of one scratch pool in common.
+    fn meets(&self, other: &Self) -> bool {
+        (self.gpu, self.kind) == (other.gpu, other.kind)
+            && self.offset < other.end()
+            && other.offset < self.end()
+    }
+}
+
 /// The caps, the counters, the `over` flag, the per-step table and, after
 /// finish, the scratch pools: one per run, owned by the bus.
 pub struct Ledger {
@@ -192,8 +207,8 @@ pub struct Ledger {
     workspaces: Mutex<Vec<Option<DeviceBuf<u8>>>>,
     claims: Mutex<Vec<UnitClaim>>,
     heaps: Mutex<Vec<ResidentHeap>>,
-    /// The steps holding a lease now.
-    pub(crate) leased: Mutex<Vec<String>>,
+    /// The live leases: each one's step and its regions, no two meeting.
+    pub(crate) leased: Mutex<Vec<(String, Vec<RegionInfo>)>>,
     /// The last execute's peak heap growth, `u64::MAX` before one was
     /// measured.
     heap_growth: AtomicU64,
@@ -848,14 +863,17 @@ impl Ledger {
     /// body. The wrapper makes it; a step is handed a reference.
     ///
     /// # Panics
-    /// On an open ledger, on a dry or refused budget, or while `step`
-    /// already holds a lease.
+    /// On an open ledger, on a dry or refused budget, while `step` already
+    /// holds a lease, or while another step's lease holds bytes of one of
+    /// its regions: two steps the DAG orders, or that share a lock, may be
+    /// packed onto the same bytes, and one's lease is dropped before the
+    /// other's is made.
     #[must_use]
     pub fn lease(&self, step: &str) -> Lease<'_> {
         let pools = self.pools.get().expect("a lease is made after budget mode");
-        let mut regions = Vec::new();
+        let (mut regions, mut records) = (Vec::new(), Vec::new());
         for pool in pools {
-            let Some(&(_, bytes, offset)) = pool.steps.iter().find(|(s, ..)| *s == step) else {
+            let Some(&(name, bytes, offset)) = pool.steps.iter().find(|(s, ..)| *s == step) else {
                 continue;
             };
             if bytes == 0 {
@@ -866,6 +884,13 @@ impl Ledger {
                 .as_ref()
                 .expect("a lease is made on an accepted budget with real bytes");
             let (gpu, kind) = pool.column.gpu_kind();
+            records.push(RegionInfo {
+                step: name,
+                gpu,
+                kind,
+                offset,
+                bytes,
+            });
             #[expect(
                 clippy::cast_possible_truncation,
                 reason = "finish checked every region against its pool"
@@ -882,10 +907,29 @@ impl Ledger {
         {
             let mut leased = locked(&self.leased);
             assert!(
-                !leased.iter().any(|s| s == step),
+                !leased.iter().any(|(s, _)| s == step),
                 "step '{step}' already holds a lease"
             );
-            leased.push(step.to_owned());
+            for r in &records {
+                if let Some(held) = leased
+                    .iter()
+                    .flat_map(|(_, held)| held)
+                    .find(|h| r.meets(h))
+                {
+                    panic!(
+                        "step '{step}' leases bytes {}..{} of the {:?} scratch on gpu {}, which \
+                         meet bytes {}..{} that step '{}' holds a lease of",
+                        r.offset,
+                        r.end(),
+                        r.kind,
+                        r.gpu,
+                        held.offset,
+                        held.end(),
+                        held.step
+                    );
+                }
+            }
+            leased.push((step.to_owned(), records));
         }
         Lease {
             ledger: self,
