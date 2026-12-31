@@ -13,6 +13,9 @@
 //! `[first, first + count)` of one spin, the β with `beta_major` and else
 //! the α, against every string of the other: `count` times the other's
 //! count rows, the major string slowest.
+//!
+//! Over a singlet's pivots ([`gather_d_pivots`], [`sigma_from_g_pivots`])
+//! the rows are [`Tables`]' pivots, over one set for both spins.
 
 use contracts::requires;
 use fb_core::error_handling::Status;
@@ -22,10 +25,12 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, ScopedDevice, launch_status, write_address,
 };
 
+use super::singlets::Tables;
 use crate::strings::DeviceStringSet;
 use crate::{
-    fb_ci_diagonal, fb_ci_gather_d, fb_ci_gather_d_strings, fb_ci_pack, fb_ci_sigma_from_g,
-    fb_ci_sigma_from_g_strings, fb_ci_space, fb_ci_unpack, fb_ci_unpack_rdm1,
+    fb_ci_diagonal, fb_ci_gather_d, fb_ci_gather_d_pivots, fb_ci_gather_d_strings, fb_ci_pack,
+    fb_ci_sigma_from_g, fb_ci_sigma_from_g_pivots, fb_ci_sigma_from_g_strings, fb_ci_space,
+    fb_ci_unpack, fb_ci_unpack_rdm1,
 };
 
 /// The most orbitals a string's `u64` spans, and so a sigma.
@@ -74,6 +79,18 @@ pub(crate) struct Block {
     pub(crate) first: usize,
     /// The block's strings.
     pub(crate) count: usize,
+}
+
+/// What a launch over a singlet's pivots runs over: the orbitals, the one
+/// set for both spins and its singlets' tables.
+#[derive(Clone, Copy)]
+pub(crate) struct Pivots<'a> {
+    /// The orbitals the strings span.
+    pub(crate) n: usize,
+    /// The strings of both spins.
+    pub(crate) set: &'a DeviceStringSet<'a>,
+    /// Their singlets.
+    pub(crate) tables: Tables<'a>,
 }
 
 /// The rows of a vector over `alpha` and `beta`: every determinant, or with
@@ -454,6 +471,144 @@ pub(crate) fn sigma_from_g_strings(
         )
     };
     launch_status("fb_ci_sigma_from_g_strings", launch)
+}
+
+/// `D` of `rows` of `of`'s pivots, each times its pivot's parity, from the
+/// singlet `c` over `set` for both spins, packed over the orbital pairs and
+/// added into `d`, `rows.count × triangle_len(n)` at leading dimension
+/// `rows.count` (`fb_ci_gather_d_pivots`). Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (rows past the pivots); a fault
+/// inside the kernel surfaces at the next sync.
+#[requires(le!(1, of.n) && le!(of.n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(
+    fits_i32!(rows.begin.checked_add(rows.count)) && fits_i32!(of.tables.pivots.len()),
+    "the rows' end and the pivots fit a 32-bit index"
+)]
+#[requires(le!(self::rows(true, of.set, of.set), c.len()), "c holds the vector")]
+#[requires(le!(rows.count * triangle_len(of.n), d.len()), "d holds the rows' D")]
+#[track_caller]
+pub(crate) fn gather_d_pivots(
+    gpu: &GpuResources,
+    of: Pivots<'_>,
+    rows: Rows,
+    c: &impl DeviceSlice<f64>,
+    d: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let d = write_address(d);
+    let Pivots { n, set, tables } = of;
+    let links = set.replacements();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "gather_d_pivots' contracts"
+    )]
+    let [n, n_pivots, row_begin, row_count] =
+        [n, tables.pivots.len(), rows.begin, rows.count].map(|count| count as i32);
+    // SAFETY: `c` holds the triangle's rows over the set's count and `d` the
+    // rows' D (the contracts); the links and the pivots hold their counts'
+    // words, and the kernel skips a link outside the set or the n orbitals
+    // and a pivot past the triangle, so no index passes those counts. `d`
+    // has no other user until the work enqueued here finishes
+    // (DeviceSliceMut's promise), so it is apart from what it reads, on the
+    // guard's live stream.
+    let launch = || unsafe {
+        fb_ci_gather_d_pivots(
+            gpu.stream().raw(),
+            n,
+            string_count(set),
+            links.as_ptr(),
+            per(set),
+            n_pivots,
+            tables.pivots.as_ptr(),
+            row_begin,
+            row_count,
+            c.as_ptr(),
+            d,
+        )
+    };
+    launch_status("fb_ci_gather_d_pivots", launch)
+}
+
+/// σ of the singlet `c` at `of`'s pivots, into their elements of `sigma`
+/// alone, from `g`, the pivots by `triangle_len(n) + 1` at leading dimension
+/// the pivots, each row times its pivot's parity
+/// (`fb_ci_sigma_from_g_pivots`). Enqueue-only.
+///
+/// # Errors
+/// The launch's failure, or its refusal (`of` over another count of
+/// strings than `set`'s); a fault inside the kernel surfaces at the next
+/// sync.
+#[requires(le!(1, of.n) && le!(of.n, MAX_ORBITALS), "one to 64 orbitals")]
+#[requires(
+    fits_i32!(of.tables.rows.len()) && fits_i32!(of.tables.pivots.len()) && fits_i32!(of.tables.patterns.len())
+        && fits_i32!(of.tables.entries.len()),
+    "the tables fit a 32-bit index"
+)]
+#[requires(
+    le!(rows(true, of.set, of.set), c.len()) && le!(rows(true, of.set, of.set), sigma.len()),
+    "c and sigma hold the vector"
+)]
+#[requires(
+    le!(of.tables.pivots.len() * (triangle_len(of.n) + 1), g.len()),
+    "g holds every pivot's G"
+)]
+#[track_caller]
+pub(crate) fn sigma_from_g_pivots(
+    gpu: &GpuResources,
+    of: Pivots<'_>,
+    e_core: f64,
+    c: &impl DeviceSlice<f64>,
+    g: &impl DeviceSlice<f64>,
+    sigma: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let _current = ScopedDevice::new(gpu.physical());
+    let sigma = write_address(sigma);
+    let Pivots { n, set, tables } = of;
+    let links = set.replacements();
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap,
+        reason = "sigma_from_g_pivots' contracts"
+    )]
+    let [n, rows, pivots, patterns, entries] = [
+        n,
+        tables.rows.len(),
+        tables.pivots.len(),
+        tables.patterns.len(),
+        tables.entries.len(),
+    ]
+    .map(|count| count as i32);
+    // SAFETY: `c` and `sigma` hold the triangle's rows and `g` the pivots'
+    // (the contracts); the links and each table hold their counts' words,
+    // the launcher refuses tables of other rows than the triangle's, and the
+    // kernel skips a link, a pivot or an entry past those counts. `sigma`
+    // has no other user until the work enqueued here finishes, so it is
+    // apart from what it reads, on the guard's live stream.
+    let launch = || unsafe {
+        fb_ci_sigma_from_g_pivots(
+            gpu.stream().raw(),
+            n,
+            string_count(set),
+            links.as_ptr(),
+            per(set),
+            rows,
+            tables.rows.as_ptr(),
+            pivots,
+            tables.pivots.as_ptr(),
+            patterns,
+            tables.patterns.as_ptr(),
+            entries,
+            tables.entries.as_ptr(),
+            e_core,
+            c.as_ptr(),
+            g.as_ptr(),
+            sigma,
+        )
+    };
+    launch_status("fb_ci_sigma_from_g_pivots", launch)
 }
 
 /// diag(H) of every determinant over `of`'s sets, or of the space's

@@ -18,6 +18,26 @@ singlets today.**
 | The product inside the Davidson and the response's CG | Not settled here; [`averaged.md`](averaged.md) counts the sweeps, a go, and says what the crates now average. Both preconditioned by each determinant's own diagonal (`ci/gpu/src/solver.rs`, `mcscf/gpu/src/relaxed_hessian.rs`), which takes a singlet out of the singlets, and there this product is wrong, not approximate. It needs a preconditioner equal over a spatial configuration. What settles it: the sweeps a solve takes with the diagonal averaged over each configuration, against today's. At CAS(12,12) the port loses once they grow by more than the ratios above |
 | An orthonormal CSF transform each side of the gemm | No port: its own flops take the saving to 1.37× at CAS(12,12) and 1.30× at CAS(10,10), counted, not built |
 
+## The port
+
+`Sigma::apply_singlets` (`ci/gpu/src/sigma.rs`, #7756) is the product over
+`fb_ci::singlets`' tables. No solver calls it yet. It differs from the
+prototype in one place: σ at the pivots goes straight to their elements of σ,
+and `fb_ci_put_back` gives the rest, so there is no expansion kernel and no
+column for σ at the pivots.
+
+Medians of 100 alternated, synced calls in one process, one run, RTX 3080
+(CUDA). The gfx1200 was not run.
+
+| Library → port | CAS(10,10), 1 root | 2 roots | CAS(12,12), 1 root | 2 roots |
+|---|---|---|---|---|
+| σ, ms | 0.916 → 0.765 | 1.623 → 1.345 | 18.420 → 11.640 | 37.086 → 23.170 |
+| Ratio | 1.20× | 1.21× | 1.58× | 1.60× |
+| Scratch, MiB | 27.0 → 16.4 | 27.0 → 16.4 | 321.6 → 200.5 | 321.6 → 200.5 |
+| σ's error, relative | 5.7e-16 | 7.1e-16 | 1.2e-15 | 1.2e-15 |
+
+The errors are the device tests' (`ci/gpu/tests/sigma_device.rs`).
+
 ## The count
 
 The issue's 1.89× is the packed determinants over the CSFs at CAS(12,12). It

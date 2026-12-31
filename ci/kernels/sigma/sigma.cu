@@ -27,6 +27,11 @@
 // of the other, and the σ gather takes from one block's G only the links that
 // block serves. A restricted space is not blocked.
 //
+// And each comes over a singlet's pivots alone (sigma.h's
+// fb_ci_gather_d_pivots and fb_ci_sigma_from_g_pivots): a row is a pivot, D and
+// G are held times its parity, and G at any other determinant is read through
+// the singlets' tables (ci_singlets.h).
+//
 // Under sigma.h's extern "C", enqueue-only launch wrappers (docs/gpu_layer.md,
 // "From bridge to C ABI"), so the status is the C ABI's wwr_get_last_error()
 // and no vendor code crosses.
@@ -36,6 +41,7 @@
 #include "block_params.h"
 #include "primitives.h"
 
+#include "ci_singlets.h"
 #include "ci_space.h"
 #include "ci_symmetric.h"
 #include "sigma/sigma.h"
@@ -355,6 +361,70 @@ __global__ void __launch_bounds__(kFourWarps)
   sigma[at] += beta_part ? (e_core * c[at]) + sum : sum;
 }
 
+// D of pivots [row_begin, row_begin + rows) of a singlet: gather_d_kernel's
+// symmetric sum at the pivot's determinant, times the pivot's parity.
+__global__ void __launch_bounds__(kFourWarps)
+    gather_d_pivots_kernel(const int32_t n, const int32_t n_strings, const uint64_t *const links,
+                           const int32_t per, const int32_t n_rows, const uint64_t *const pivots,
+                           const int32_t row_begin, const int32_t rows, const double *const c,
+                           double *const d) {
+  const int64_t r = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  if (r >= rows) {
+    return;
+  }
+  const uint64_t word = pivots[row_begin + r];
+  if (low(word) >= static_cast<uint32_t>(n_rows)) {
+    return;
+  }
+  int32_t a = 0;
+  int32_t b = 0;
+  triangle_strings(static_cast<int32_t>(low(word)), a, b);
+  const double scale = parity(word);
+  double *const d_row = d + r;
+  const auto ld = static_cast<size_t>(rows);
+  const fb_ci_space none{};
+  walk_links<Shape::Symmetric>(
+      a, b, n, n_strings, n_strings, links, per, links, per, none,
+      [&](const size_t at, const int32_t pair, const int32_t sign, const double weight) {
+        d_row[static_cast<size_t>(pair) * ld] +=
+            static_cast<double>(sign) * (scale * (weight * c[at]));
+      });
+}
+
+// A singlet's σ at its pivots from G there: sigma_from_g_kernel's symmetric
+// sum at the pivot's determinant, each G_J interpolated from its own
+// configuration's pivots. σ is written at the pivots' elements alone.
+__global__ void __launch_bounds__(kFourWarps)
+    sigma_from_g_pivots_kernel(const int32_t n, const int32_t n_strings,
+                               const uint64_t *const links, const int32_t per,
+                               const SingletTables tables, const double e_core,
+                               const double *const c, const double *const g, double *const sigma) {
+  const int64_t r = (static_cast<int64_t>(blockIdx.x) * blockDim.x) + threadIdx.x;
+  if (r >= tables.n_pivots) {
+    return;
+  }
+  const uint64_t word = tables.pivots[r];
+  const size_t row = low(word);
+  if (row >= static_cast<size_t>(tables.n_rows)) {
+    return;
+  }
+  int32_t a = 0;
+  int32_t b = 0;
+  triangle_strings(static_cast<int32_t>(row), a, b);
+  const auto ld = static_cast<size_t>(tables.n_pivots);
+  const auto n_pairs = math::triangle_len(static_cast<size_t>(n));
+  double sum = parity(word) * g[(n_pairs * ld) + static_cast<size_t>(r)];
+  const fb_ci_space none{};
+  walk_links<Shape::Symmetric>(
+      a, b, n, n_strings, n_strings, links, per, links, per, none,
+      [&](const size_t at, const int32_t pair, const int32_t sign, const double) {
+        const double *const column = g + (static_cast<size_t>(pair) * ld);
+        sum += static_cast<double>(sign) *
+               interpolate(tables, at, [&](const size_t pivot) { return column[pivot]; });
+      });
+  sigma[row] = (e_core * c[row]) + (a == b ? sum : kSqrt2 * sum);
+}
+
 // Whether spin orbital s (orbital s % n, α for s < n) is occupied.
 __device__ bool occupied(const uint64_t alpha, const uint64_t beta, const int32_t n,
                          const int32_t s) {
@@ -635,6 +705,49 @@ fb_ci_sigma_from_g_strings(const wwr_stream stream, const bool symmetric, const 
             n, n_alpha, n_beta, alpha_links, alpha_per, beta_links, beta_per, beta_major, first,
             count, static_cast<int32_t>(rows), e_core, c, g, sigma);
   }
+  return launched();
+}
+
+extern "C" fb_launch_status
+fb_ci_gather_d_pivots(const wwr_stream stream, const int32_t n, const int32_t n_strings,
+                      const uint64_t *const links, const int32_t per, const int32_t n_pivots,
+                      const uint64_t *const pivots, const int32_t row_begin, const int32_t rows,
+                      const double *const c, double *const d) {
+  if (!shape_ok(true, n, n_strings, n_strings) || per < 0 || n_pivots < 0 || row_begin < 0 ||
+      rows < 0 || int64_t{row_begin} + rows > n_pivots ||
+      vector_rows(true, n_strings, n_strings) > int64_t{0x7fffffff} || links == nullptr ||
+      pivots == nullptr || c == nullptr || d == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (rows == 0) {
+    return FB_LAUNCH_SUCCESS;
+  }
+  const auto n_rows = static_cast<int32_t>(vector_rows(true, n_strings, n_strings));
+  gather_d_pivots_kernel<<<item_blocks(rows), free_breakfast::kFourWarps, 0,
+                           static_cast<::wwr::wwrStream_t>(stream)>>>(
+      n, n_strings, links, per, n_rows, pivots, row_begin, rows, c, d);
+  return launched();
+}
+
+extern "C" fb_launch_status fb_ci_sigma_from_g_pivots(
+    const wwr_stream stream, const int32_t n, const int32_t n_strings, const uint64_t *const links,
+    const int32_t per, const int32_t n_rows, const uint64_t *const rows, const int32_t n_pivots,
+    const uint64_t *const pivots, const int32_t n_patterns, const uint64_t *const patterns,
+    const int32_t n_entries, const uint64_t *const entries, const double e_core,
+    const double *const c, const double *const g, double *const sigma) {
+  const SingletTables tables{n_rows,     rows,     n_pivots,  pivots,
+                             n_patterns, patterns, n_entries, entries};
+  if (!shape_ok(true, n, n_strings, n_strings) || per < 0 || !tables_ok(tables) ||
+      n_rows != vector_rows(true, n_strings, n_strings) || links == nullptr || c == nullptr ||
+      g == nullptr || sigma == nullptr) {
+    return FB_LAUNCH_INVALID_ARGUMENT;
+  }
+  if (n_pivots == 0) {
+    return FB_LAUNCH_SUCCESS;
+  }
+  sigma_from_g_pivots_kernel<<<item_blocks(n_pivots), free_breakfast::kFourWarps, 0,
+                               static_cast<::wwr::wwrStream_t>(stream)>>>(
+      n, n_strings, links, per, tables, e_core, c, g, sigma);
   return launched();
 }
 
