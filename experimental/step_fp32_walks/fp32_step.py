@@ -5,6 +5,7 @@ one binary, `FB_ONE_GEMM` and `FB_FP32_WALKS` its switches (#7701).
 `README.md` is the page; its step blocks are written by `table`.
 
     fp32_step.py run --system S --form F --binary B [--name step|cold] [--lrsb DIR]
+    fp32_step.py bits --crate C --binary B
     fp32_step.py table
 
 `run` makes one `step` or `cold` of the harness's own config on the RTX 3080,
@@ -12,8 +13,10 @@ the meter on, under the card's lock (never wrap it), from the `converged`,
 `previous` and `earlier` in `../step_redundancy/runs/<system>/`, into
 `../step_redundancy/runs/fp32_step/<system>/<name>-<form>/`; `unpatched` is a
 binary without the patches, whose second run is the harness's own `step`.
-`table` exits 1 where the switched-off binary moves an answer past 1e-12, or
-another form past the port's 1e-6.
+`bits` runs `seeded.rs`'s example built without its feature from the crate
+(`C`) and from the patched tree (`B`), no switch set, a system a hold.
+`table` exits 1 where the switched-off binary moves an answer past 1e-12 or a
+bit of a seeded walk's bars, or another form an answer past the port's 1e-6.
 Standard library only.
 """
 
@@ -42,6 +45,7 @@ FORMS = {
 }
 OFF, PORT = 1e-12, 1e-6  # the issue's bars, hartree/bohr and relative
 CARD = "cuda"
+BITS = (*seeded.AUX, "psb3", "psb3-slots")  # `seeded.rs`'s systems
 
 
 def cmd_run(args) -> None:
@@ -60,6 +64,26 @@ def cmd_run(args) -> None:
     done = ws.locked_call(CARD, [*sample, CARD, "meter", str(into), binary, str(path)])
     if done.returncode:
         sys.exit(f"{into} failed ({done.returncode}); see {into}/run.log")
+
+
+def cmd_bits(args) -> None:
+    for switch in ("FB_ONE_GEMM", "FB_FP32_WALKS", "FB_WALKS_SCALE", "FB_METER"):
+        os.environ.pop(switch, None)
+    RUNS.mkdir(parents=True, exist_ok=True)
+    for system in BITS:
+        for side, binary in (("crate", args.crate), ("patched", args.binary)):
+            log = RUNS / f"bits-{side}-{system}.log"
+            command = ["timeout", "1200", str(Path(binary).resolve()), "walks", system]
+            with log.open("w") as out:
+                code = ws.locked_call(CARD, command, stdout=out).returncode
+            print(f"{log}: exit {code}", flush=True)
+
+
+def bits(side: str, system: str) -> dict:
+    """A walk's hash of its five bars' bits, by its name."""
+    log = RUNS / f"bits-{side}-{system}.log"
+    rows = [x.split("\t") for x in log.read_text().splitlines()]
+    return {r[1]: r[2] for r in rows if r[0] == "bits"}
 
 
 def answers(out: Path, against: Path) -> dict:
@@ -128,8 +152,12 @@ def read(system: str, run: Path) -> dict:
     }
 
 
-def collect() -> dict:
+def collect() -> tuple[dict, dict]:
     whole = json.loads(RECORD.read_text()) if RECORD.exists() else {}
+    hashes = whole.pop("bits", {})
+    for system in BITS:
+        if (RUNS / f"bits-patched-{system}.log").exists():
+            hashes[system] = {x: bits(x, system) for x in ("crate", "patched")}
     for run in sorted(RUNS.glob("*/*/meta.json")):
         system, (name, form) = run.parent.parent.name, run.parent.name.split("-")
         if form == "unpatched":
@@ -162,8 +190,9 @@ def collect() -> dict:
             for what, (a, b) in pairs.items():
                 if (a / "nac.npy").exists() and (b / "nac.npy").exists():
                     forms["answers"][what] = answers(a, b)
-    RECORD.write_text(json.dumps(eff.rounded(whole), indent=1) + "\n")
-    return whole
+    record = eff.rounded(whole) | {"bits": hashes}
+    RECORD.write_text(json.dumps(record, indent=1) + "\n")
+    return whole, hashes
 
 
 def computed(system: str, shapes: list) -> dict | None:
@@ -226,7 +255,14 @@ def step_block(system: str, name: str, forms: dict) -> list[str]:
 
 
 def cmd_table(_) -> None:
-    whole, bad = collect(), []
+    (whole, hashes), bad = collect(), []
+    for system, sides in hashes.items():
+        a, b = sides["crate"], sides["patched"]
+        walks = a.keys() | b.keys()
+        same = sum(a.get(w) == b.get(w) for w in walks)
+        print(f"{system}: {same} of {len(walks)} walks bit for bit")
+        if not walks or same < len(walks):
+            bad.append(f"{system}: a walk's bits differ")
     lines = [
         "| Run | Compared | Root 0, largest | Root 1, largest | Coupling, largest "
         "| Root 0, norm | Root 1, norm | Coupling, norm |",
@@ -262,6 +298,10 @@ if __name__ == "__main__":
     q.add_argument("--binary", required=True)
     q.add_argument("--name", default="step", choices=("step", "cold"))
     q.add_argument("--lrsb")
+    q = sub.add_parser("bits")
+    q.set_defaults(func=cmd_bits)
+    q.add_argument("--crate", required=True)
+    q.add_argument("--binary", required=True)
     sub.add_parser("table").set_defaults(func=cmd_table)
     args = p.parse_args()
     args.func(args)

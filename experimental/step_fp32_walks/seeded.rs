@@ -21,7 +21,7 @@
 //!
 //! ```bash
 //! with_gpu_card cuda target/cuda/release/examples/fp32_walks \
-//!     walks decapentaene|lrsb-cas10|lrsb
+//!     walks decapentaene|lrsb-cas10|lrsb|psb3|psb3-slots
 //! with_gpu_card cuda target/cuda/release/examples/fp32_walks products AUX FILE
 //! ```
 
@@ -81,11 +81,14 @@ fn walks(gpu: &GpuResources, system: &str) -> bool {
     // The step's counts, the core-virtual columns a slot holds, and the
     // widths of its walks' batches: #7114's logged shapes, and full L-RSB's
     // by step_redundancy/walks.md's slab counts and its slot at three seeds.
+    // PSB3's step walks B_cv whole and, where it streams, in slots of half.
     let (c, columns, [srsi, srs, sijr, sijrs, sir]) = match system {
         "decapentaene" => (counts([976, 31, 10, 159]), 15 * 159, [79, 159, 79, 15, 159]),
         "lrsb-cas10" => (counts([2578, 88, 10, 432]), 7 * 432, [18, 213, 36, 2, 432]),
         "lrsb" => (counts([2578, 87, 12, 431]), 2169, [31, 216, 144, 5, 216]),
-        _ => panic!("walks decapentaene|lrsb-cas10|lrsb"),
+        "psb3" => (counts([604, 19, 6, 99]), 19 * 99, [99, 99, 19, 19, 99]),
+        "psb3-slots" => (counts([604, 19, 6, 99]), 19 * 99 / 2, [99, 99, 19, 19, 99]),
+        _ => panic!("walks decapentaene|lrsb-cas10|lrsb|psb3|psb3-slots"),
     };
     let rows: [(&str, Walk); 11] = [
         ("Srsi", Some((ExtBlock::Srsi, srsi))),

@@ -303,6 +303,12 @@ checked two ways over the bars of all 33 walks (three systems, eleven walks):
 
 The gfx1200 ran the second check alone, and passed it.
 
+**With `fp32_step.patch` and the meter over it** the off path is still the
+crate's, bit for bit, on the 3080. The example built from that tree, no switch
+set, gives the unpatched crate's hash on all 55 walks: those 33, and PSB3's
+eleven at its step's counts and widths with B_cv in whole and in half slots,
+the two ways that step streams it.
+
 ## The step
 
 One binary, two switches: `FB_ONE_GEMM` is the one fp64 gemm and
@@ -466,14 +472,29 @@ estimate leaves out would each raise it:
 Summed over the atoms every error is under 5e-12, so fp32 leaves the answers'
 translational invariance as it was.
 
-**The switch off misses its bar of 1e-12 on PSB3, and so does the unpatched
-binary against itself.** Switched off, the patched step is within 4.8e-13
-hartree/bohr of the unpatched on decapentaene's gradients and 7.8e-12 on
-PSB3's. Two runs of the unpatched binary differ by 7.6e-13 and 2.2e-12. The
-couplings, relative, are within 3.2e-12 and 9.7e-10, where the unpatched pair
-gives 4.7e-12 and 7.0e-10. PSB3's 7.8e-12 is 3.5 times its one unpatched pair,
-so that pair does not prove it is only the run-to-run spread. The walks' own
-products are bitwise the crate's with the switch off ("The switch off").
+**The switch off misses its bar of 1e-12 on PSB3.** Switched off, the patched
+step is within 4.8e-13 hartree/bohr of the unpatched on decapentaene's
+gradients and 7.8e-12 on PSB3's. The couplings, relative, are within 3.2e-12
+and 9.7e-10. The bar lies under the unpatched step's own spread on PSB3: two
+runs of that binary differ by 2.2e-12 on the gradients and 7.0e-10 on the
+coupling. So a whole step there cannot tell the patch from the spread, and two
+other checks were made of what the patch changes:
+
+- **The walks' bars are the crate's bit for bit** with the switch off, PSB3's
+  shapes among them ("The switch off").
+- **PSB3's plan is the unpatched step's.** `budget.txt` gives every buffer,
+  offset, claim and row alike; only the card's and the host's readings and the
+  heap's unbudgeted growth differ. Every scope of `timing.json` has the same
+  count and syncs, and the SCF and the solves the same iterations. The
+  unpatched binary has no meter, so its single calls were not compared.
+
+Neither check covers the step outside the walks, and 7.8e-12 is 3.5 times the
+one unpatched pair's gradient spread.
+
+Decapentaene's plan fills the card, so it follows the free memory read at the
+start: the switched-off run was granted 4 of Λ's 169 other rows and the
+unpatched one none. The two unpatched runs' plans differ as well, 187 and 200
+of 200 Γ stores.
 
 ## The target cards
 
@@ -526,6 +547,7 @@ cd ../step_fp32_walks
 python3 fp32_step.py run --system decapentaene --form fp32 --binary <patched>
 python3 fp32_step.py run --system lrsb-cas10 --form fp32 --name cold \
   --binary <patched> --lrsb ../../.temp/nevpt2/rsb/sim
+python3 fp32_step.py bits --crate <crate's example> --binary <patched example>
 python3 fp32_step.py table                        # exits 1 past a bar, as here
 ```
 
@@ -533,7 +555,8 @@ The L-RSB runs start from milestone 146's `converged` run on the same card.
 
 `run` and `share` take the card's lock themselves. For the crate's own bits,
 apply the patch's `mrpt/gpu/Cargo.toml` alone and build the example without
-the feature.
+the feature. `bits`' patched example is built without it too, all three patches
+applied.
 
 | File | What |
 |---|---|
