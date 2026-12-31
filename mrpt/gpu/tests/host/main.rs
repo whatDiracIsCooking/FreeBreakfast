@@ -20,6 +20,7 @@ mod common;
 
 mod caspt2_core_excited_refusal;
 mod caspt2_xdw_weights;
+mod caspt2_xms_rotation_adjoint;
 mod nevpt2_cubic_dynamic;
 mod nevpt2_cubic_eigenvalue;
 mod nevpt2_cubic_koo;

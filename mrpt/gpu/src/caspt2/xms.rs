@@ -49,7 +49,7 @@ use fb_ci::rdm::{Parity, rdm3_scratch_len, trans_rdm1, trans_rdm3};
 use fb_ci::sigma::Layout;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::dense::{ascending, jacobi};
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::{max_abs, triangle_len};
 use fb_core::{eq, fits_i32, le};
 use fb_core_gpu::device::{
@@ -224,17 +224,7 @@ pub fn rotation(model_fock: &[f64], roots: usize) -> Result<(Vec<f64>, Vec<f64>)
     jacobi(&mut a, &mut vectors, n);
     let order = ascending(&a, n);
     let values: Vec<f64> = order.iter().map(|&k| a[k + n * k]).collect();
-    let largest = max_abs(&values);
-    let floor = 100.0 * f64::EPSILON * n as f64 * largest;
-    if let Some(k) = (1..n).find(|&k| values[k] - values[k - 1] <= floor) {
-        return Err(Error::numerical(format!(
-            "caspt2 XMS: the model Fock's eigenvalues of rotated states {} and {k} are {:e} \
-             and {:e}, within {floor:e}: degenerate, so the rotation is not defined",
-            k - 1,
-            values[k - 1],
-            values[k]
-        )));
-    }
+    check_gaps(&values)?;
     // Column k of `vectors` (column-major) is eigenvector k; U[J n + I]
     // is column order[I]'s component J, signed by its largest.
     let signs: Vec<f64> = (order.iter())
@@ -253,6 +243,27 @@ pub fn rotation(model_fock: &[f64], roots: usize) -> Result<(Vec<f64>, Vec<f64>)
         })
         .collect();
     Ok((values, u))
+}
+
+/// Refuses the ascending `values` of a model Fock when two of them lie
+/// within 100 ε n of the largest in magnitude: [`rotation`]'s test and its
+/// adjoint's.
+///
+/// # Errors
+/// [`rotation`]'s.
+pub(super) fn check_gaps(values: &[f64]) -> Status {
+    let n = values.len();
+    let floor = 100.0 * f64::EPSILON * n as f64 * max_abs(values);
+    if let Some(k) = (1..n).find(|&k| values[k] - values[k - 1] <= floor) {
+        return Err(Error::numerical(format!(
+            "caspt2 XMS: the model Fock's eigenvalues of rotated states {} and {k} are {:e} \
+             and {:e}, within {floor:e}: degenerate, so the rotation is not defined",
+            k - 1,
+            values[k - 1],
+            values[k]
+        )));
+    }
+    Ok(())
 }
 
 /// Writes the rotated roots |Ĩ⟩ = Σ_J |J⟩ U_JI into `rotated` from the

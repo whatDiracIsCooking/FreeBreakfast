@@ -122,6 +122,7 @@ mod solve;
 pub mod state;
 pub mod xdw;
 mod xms;
+pub mod xms_adjoint;
 
 pub use shift::{Shift, ShiftPairs};
 pub use solve::{
