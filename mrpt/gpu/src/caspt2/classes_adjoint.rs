@@ -52,6 +52,7 @@
 
 mod dressing;
 mod pairs;
+mod transition;
 mod walk;
 
 use std::ops::DerefMut;
@@ -61,19 +62,22 @@ use fb_core::eq;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{PinnedBuf, widest};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, PartMut, part, part_mut,
-    split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part,
+    part_mut, split_at_mut,
 };
 use fb_recipes::Parity;
 
 use self::dressing::Back;
-use self::pairs::Pairs;
+use self::pairs::{Pairs, linear_rows};
+pub(super) use self::transition::{
+    Transition, TransitionBars, transition_adjoint, transition_adjoint_scratch,
+};
 use self::walk::{Linear, Reverse, SR_DIAGONAL};
 #[cfg(doc)]
 use super::classes::Paired;
 use super::classes::{
-    Metric, build_len, class_block, empty, fill_rows, front_len, labels, made_len, pairs_up,
-    read_front, reads_dm3, reads_dm4f, regroup, rows_block, rows_len, rows_scratch, struck,
+    Metric, build_len, class_block, empty, fill_rows, front_len, labels, made_len, none_struck,
+    pairs_up, read_front, reads_dm3, reads_dm4f, regroup, rows_block, rows_len, rows_scratch,
 };
 use super::{Inputs, Solved};
 use crate::class::{
@@ -371,12 +375,8 @@ where
     if of.basis.len == 0 {
         return Ok(());
     }
-    if struck(class, inputs).is_some() {
-        return Err(Error::unsupported(format!(
-            "caspt2 {class:?} reverse: a core-excited reference's struck functions have none"
-        )));
-    }
-    let plan = fit(class, &c, scratch.len(), host.as_ref().map_or(0, H::len))?;
+    none_struck(class, inputs)?;
+    let plan = fit(class, &c, ends(scratch, host), plan)?;
     let pairs = Pairs::new(inputs, of);
     pairs.onto_energies(bars);
     let reverse = Reverse {
@@ -384,7 +384,7 @@ where
         inputs,
         class,
         step: plan.step,
-        rows: pairs.linear_rows(&c),
+        rows: linear_rows(of.basis, &c, of.linear),
     };
     if class == Class::Sijrs {
         return reverse.sijrs(lambda, host, scratch);
@@ -444,6 +444,7 @@ where
         t1_bar,
         s1_bar,
         rows_bar,
+        transition: None,
     };
     reverse.linear(&mut walk, &mut at, &mut bars.inactive, lambda, &mut rest)?;
     let Linear {
@@ -472,12 +473,23 @@ where
     back.connected(&mut walk, a_bar, bars, &mut rest)
 }
 
-/// The widest batch whose [`plan`] `device` doubles of scratch and `pinned`
-/// of the host end hold.
+/// The doubles of a scratch and of a host end, 0 one that is not home.
+fn ends(scratch: &impl DeviceSlice<f64>, host: &Option<impl HostSliceMut<f64>>) -> [usize; 2] {
+    [scratch.len(), host.as_ref().map_or(0, HostSlice::len)]
+}
+
+/// The widest batch whose plan by `plan` `ends` hold, the doubles of scratch
+/// and of the host end.
 ///
 /// # Errors
 /// `InvalidConfig` naming the class when a batch of one does not fit.
-fn fit(class: Class, c: &Counts, device: usize, pinned: usize) -> Result<Plan> {
+fn fit(
+    class: Class,
+    c: &Counts,
+    ends: [usize; 2],
+    plan: fn(Class, &Counts, usize) -> Result<Plan>,
+) -> Result<Plan> {
+    let [device, pinned] = ends;
     let widths: Vec<usize> = (1..=sizes(class, c).1.max(1)).collect();
     let bytes = |x: usize| x.saturating_mul(size_of::<f64>());
     let room = (bytes(device) as u64, bytes(pinned) as u64);

@@ -91,13 +91,17 @@ impl Reverse<'_, '_> {
         let m = at.basis.len() / d;
         let (di, mi) = (blas_extent(BASIS, d)?, blas_extent(BASIS, m)?);
         walk.put(&mut at.u, at.basis.iter().copied())?;
-        // T = Sᵀ U, S symmetrized as the solve's, row-major d × m, and
-        // t1 = S₁ᵀ U, row-major n1 × m.
-        fb_recipes::symmetrize(gpu, d, (0.5, Parity::Symmetric), &at.s, &mut at.s_bar)?;
+        // T = Sᵀ U, S symmetrized as the solve's or a transition's as it
+        // is, row-major d × m, and t1 = S₁ᵀ U, row-major n1 × m.
         let (u, to) = (&at.u, &mut at.t);
-        gpu.gemm(
-            OP_T, OP_N, mi, di, di, 1.0, u, di, &at.s_bar, di, 0.0, to, mi,
-        )?;
+        if at.transition.is_some() {
+            gpu.gemm(OP_T, OP_T, mi, di, di, 1.0, u, di, &at.s, di, 0.0, to, mi)?;
+        } else {
+            fb_recipes::symmetrize(gpu, d, (0.5, Parity::Symmetric), &at.s, &mut at.s_bar)?;
+            gpu.gemm(
+                OP_T, OP_N, mi, di, di, 1.0, u, di, &at.s_bar, di, 0.0, to, mi,
+            )?;
+        }
         if n1 > 0 {
             let (ni, to) = (blas_extent(BASIS, n1)?, &mut at.t1);
             gpu.gemm(OP_T, OP_T, mi, ni, di, 1.0, u, di, &at.s1, ni, 0.0, to, mi)?;
@@ -156,6 +160,9 @@ impl Reverse<'_, '_> {
         let (mut z, mut rest) = split_at_mut(scratch, count);
         walk.put(&mut z, self.rows[first..first + count].iter().copied())?;
         let z = (part(&z, 0, count), &out[..]);
+        let forward = usize::from(at.transition.is_some()) * count;
+        let (mut y, mut rest) = split_at_mut(&mut rest, forward);
+        gpu.stream().zero(&mut y)?;
         let row = rows_block(class, &c, range.start, nb);
         let row_dims = row.dims().to_vec();
         let row_len = one_body(class).map_or(0, |_| row_dims.iter().product());
@@ -172,6 +179,13 @@ impl Reverse<'_, '_> {
             let to = (&mut h1_bar, &row_dims[..]);
             einsum(gpu, &swapped(spec, 0)?, &ops, None, 1.0, to, &mut rest)?;
             permute(gpu, 1.0, (&h1_bar, &whole), 1.0, (&mut at.rows_bar, &row))?;
+            if forward > 0 {
+                let ops = [
+                    (part(&h1, 0, row_len), &row_dims[..]),
+                    (part(&at.t1, 0, at.t1.len()), &td[..]),
+                ];
+                einsum(gpu, spec, &ops, None, 1.0, (&mut y, &out), &mut rest)?;
+            }
         }
         // The y share 0 alone: Srsi's exchange rows are the partners',
         // already in z.
@@ -191,6 +205,13 @@ impl Reverse<'_, '_> {
             let ops = [z, (part(&at.t, second * t_len, t_len), &td[..])];
             let to = (&mut x_bar, &dims[..]);
             einsum(gpu, &swapped(spec, 0)?, &ops, None, 1.0, to, &mut work)?;
+            if forward > 0 {
+                let ops = [
+                    (part(&x, 0, len), &dims[..]),
+                    (part(&at.t, second * t_len, t_len), &td[..]),
+                ];
+                einsum(gpu, spec, &ops, None, 1.0, (&mut y, &out), &mut work)?;
+            }
             if class == Class::Sr {
                 // h1 holds −Σ_b (rb|bc), the slab's diagonal over (a, b).
                 let ops = [
@@ -210,6 +231,10 @@ impl Reverse<'_, '_> {
                 &mut *lambda,
                 &mut work,
             )?;
+        }
+        if let Some(rows) = &mut at.transition {
+            let to = &mut rows[first..first + count];
+            walk.read(&y, |y| to.copy_from_slice(y))?;
         }
         Ok(())
     }
@@ -238,4 +263,7 @@ pub(super) struct Linear<'a> {
     pub(super) t1_bar: PartMut<'a, f64>,
     pub(super) s1_bar: PartMut<'a, f64>,
     pub(super) rows_bar: PartMut<'a, f64>,
+    /// Of a transition, whose S is read as it is built: where PC's walk's
+    /// rows y of V itself are written, laid as the bar's.
+    pub(super) transition: Option<&'a mut [f64]>,
 }

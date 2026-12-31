@@ -49,6 +49,7 @@ mod caspt2_solve_device;
 mod caspt2_state_device;
 mod caspt2_xdw_device;
 mod caspt2_xms_adjoint_device;
+mod caspt2_xms_couplings_adjoint_device;
 mod caspt2_xms_device;
 mod casscf_hessian_roots_device;
 mod df_cubic_k3_zeta_device;

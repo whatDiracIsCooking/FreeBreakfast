@@ -54,7 +54,7 @@ const PAIRED: [Class; 5] = [
     Class::Sij,
 ];
 /// The classes, the paired first.
-const CLASSES: [Class; 8] = [
+pub(crate) const CLASSES: [Class; 8] = [
     Class::Sijrs,
     Class::Sijr,
     Class::Srsi,
@@ -70,19 +70,19 @@ const BAR: f64 = 1e-10;
 const ENERGY: f64 = 1e-12;
 /// The difference's step along a direction of the inputs' own scale.
 const STEP: f64 = 0.5;
-const COUNTS: Counts = Counts {
+pub(crate) const COUNTS: Counts = Counts {
     aux: 6,
     core: 2,
     act: 3,
     virt: 3,
 };
 const FROZEN: usize = 1;
-const N_MO: usize = FROZEN + COUNTS.core + COUNTS.act + COUNTS.virt;
+pub(crate) const N_MO: usize = FROZEN + COUNTS.core + COUNTS.act + COUNTS.virt;
 
 /// Every input Q reads, or a direction or a bar of each, in this order:
 /// dm1, dm2, dm3, f_tu, E0^act, the correlated core's and the virtuals'
 /// orbital energies, B_aa, B_ca, B_va, B_cv and B_vc, dm4f and F^I.
-type Point = [Vec<f64>; 14];
+pub(crate) type Point = [Vec<f64>; 14];
 const NAMES: [&str; 14] = [
     "dm1", "dm2", "dm3", "f_tu", "E0^act", "e_core", "e_virt", "B_aa", "B_ca", "B_va", "B_cv",
     "B_vc", "dm4f", "F^I",
@@ -90,7 +90,7 @@ const NAMES: [&str; 14] = [
 
 /// The seeded state, its orbital energies apart enough that no
 /// denominator is near zero.
-fn point(seeded: &mut Seeded) -> Point {
+pub(crate) fn point(seeded: &mut Seeded) -> Point {
     let n = COUNTS.act;
     let mut ci = seeded.uniform(9);
     let norm = ci.iter().map(|c| c * c).sum::<f64>().sqrt();
@@ -133,7 +133,7 @@ fn point(seeded: &mut Seeded) -> Point {
 
 /// dm4f = ⟨c|E_pq E_rs E_tu F|c⟩ of `ci` at (2, 1) electrons over `n`
 /// orbitals and f_tu, row-major.
-fn dm4f(n: usize, ci: &[f64], f: &[f64]) -> Vec<f64> {
+pub(crate) fn dm4f(n: usize, ci: &[f64], f: &[f64]) -> Vec<f64> {
     let sets = [2, 1].map(|k| StringSet::new(n, k).unwrap());
     let on = |k: usize, v: &[f64]| apply(n, (&sets[0], &sets[1]), (k / n, k % n), v);
     let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
@@ -162,7 +162,7 @@ fn moved(at: &Point, along: &Point, k: usize, step: f64) -> Point {
 }
 
 /// A point's arrays on GPU 0 and its host half.
-struct OnCard {
+pub(crate) struct OnCard {
     arrays: [DeviceBuf<f64>; 10],
     /// f, `n_mo²`, its active block f_tu and the rest, which no
     /// class reads, zero.
@@ -172,7 +172,7 @@ struct OnCard {
 }
 
 impl OnCard {
-    fn new(budget: &Budget<'_>, gpu: &GpuResources, p: &Point) -> Self {
+    pub(crate) fn new(budget: &Budget<'_>, gpu: &GpuResources, p: &Point) -> Self {
         let up = |k: usize| device(budget, gpu.stream(), &p[k]);
         let e_core = [vec![-20.0; FROZEN], p[5].clone()].concat();
         let (n, at) = (COUNTS.act, FROZEN + COUNTS.core);
@@ -194,7 +194,7 @@ impl OnCard {
         }
     }
 
-    fn inputs(&self) -> Inputs<'_> {
+    pub(crate) fn inputs(&self) -> Inputs<'_> {
         let [dm1, dm2, dm3, aa, ca, va, cv, vc, dm4f, inactive] =
             self.arrays.each_ref().map(|d| part(d, 0, d.len()));
         Inputs {
@@ -231,7 +231,7 @@ fn basis(class: Class) -> usize {
 
 /// `class`'s bases at `inputs`, as a solve reports them, and its uncoupled
 /// amplitudes −g.
-fn solved(
+pub(crate) fn solved(
     budget: &Budget<'_>,
     gpu: &GpuResources,
     class: Class,

@@ -14,13 +14,26 @@ use fb_core_gpu::device::{
 };
 
 use super::super::Inputs;
-use super::block::{delta_up, make_list, matrix};
+use super::block::{delta_up, make_list, matrix, regroup};
 use super::layout::{build_len, made_len, metric, struck};
 use crate::class::{Class, sizes};
 use crate::integrals::Counts;
 use crate::nevpt2::pc_adjoint::{MetricBack, back_scratch, metric_back};
 use crate::nevpt2::sc::EnergyInputs;
 use crate::nevpt2::sc_adjoint::{EnergyBars, builds_adjoint, rows_adjoint_scratch};
+
+/// No function of `class` is struck at `inputs`.
+///
+/// # Errors
+/// `Unsupported` for a core-excited reference's, which no reverse takes.
+pub(in crate::caspt2) fn none_struck(class: Class, inputs: &Inputs<'_>) -> Status {
+    if struck(class, inputs).is_some() {
+        return Err(Error::unsupported(format!(
+            "caspt2 {class:?} reverse: a core-excited reference's struck functions have none"
+        )));
+    }
+    Ok(())
+}
 
 /// A class's metric at a state: what built it, held for its way back.
 pub(in crate::caspt2) struct Metric<'a> {
@@ -94,17 +107,63 @@ impl<'a> Metric<'a> {
     where
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     {
-        if struck(class, inputs).is_some() {
-            return Err(Error::unsupported(format!(
-                "caspt2 {class:?} reverse: a core-excited reference's struck functions have none"
-            )));
-        }
         let c = inputs.space.counts;
         let n = c.act;
+        let of = Self::reads(gpu, class, inputs, host, delta)?;
+        make_list(gpu, metric(class), n, &of, false, made, work)?;
+        let made: &'a PartMut<'_, f64> = made;
+        let made = part(made, 0, made_len(class, n));
+        matrix(gpu, class, &c, &of, &made, s, work)?;
+        Ok(Self::held(gpu, class, of, made))
+    }
+
+    /// [`Metric::build`] of a transition: `inputs`' RDMs those of a pair of
+    /// orthogonal states, ⟨bra|E…|ket⟩, so S = ⟨Ω_p bra|Ω_q ket⟩, which is
+    /// not symmetric, and no term of δ alone is in it.
+    ///
+    /// # Errors
+    /// [`Metric::build`]'s.
+    #[track_caller]
+    pub(in crate::caspt2) fn build_transition<'h, H>(
+        gpu: &'a GpuResources,
+        class: Class,
+        inputs: &Inputs<'a>,
+        host: &mut Option<H>,
+        [delta, made]: [&'a mut PartMut<'h, f64>; 2],
+        s: &mut impl DeviceSliceMut<f64>,
+        work: &mut impl DeviceSliceMut<f64>,
+    ) -> Result<Self>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    {
+        let c = inputs.space.counts;
+        let of = Self::reads(gpu, class, inputs, host, delta)?;
+        make_list(gpu, metric(class), c.act, &of, true, made, work)?;
+        let made: &'a PartMut<'_, f64> = made;
+        let made = part(made, 0, made_len(class, c.act));
+        matrix(gpu, class, &c, &of, &made, s, work)?;
+        Ok(Self::held(gpu, class, of, made))
+    }
+
+    /// What a metric of `class` reads of `inputs`, δ into `delta` through
+    /// `host`; every other field empty.
+    #[track_caller]
+    fn reads<'h, H>(
+        gpu: &GpuResources,
+        class: Class,
+        inputs: &Inputs<'a>,
+        host: &mut Option<H>,
+        delta: &'a mut PartMut<'h, f64>,
+    ) -> Result<EnergyInputs<'a>>
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+    {
+        none_struck(class, inputs)?;
+        let n = inputs.space.counts.act;
         delta_up(gpu, n, host, delta)?;
         let delta: &'a PartMut<'_, f64> = delta;
         let none = part(delta, 0, 0);
-        let of = EnergyInputs {
+        Ok(EnergyInputs {
             h1e: none,
             h2e: none,
             h1e_v_sr: none,
@@ -118,12 +177,24 @@ impl<'a> Metric<'a> {
             delta: part(delta, 0, n * n),
             e_core: &[],
             e_virt: &[],
-        };
-        make_list(gpu, metric(class), n, &of, false, made, work)?;
-        let made: &'a PartMut<'_, f64> = made;
-        let made = part(made, 0, made_len(class, n));
-        matrix(gpu, class, &c, &of, &made, s, work)?;
-        Ok(Self::held(gpu, class, of, made))
+        })
+    }
+
+    /// What it was built over: the RDMs and δ.
+    pub(in crate::caspt2) fn inputs(&self) -> &EnergyInputs<'a> {
+        &self.inputs
+    }
+
+    /// S again and S₁ of one of Sr, Si and Sir, row-major `d × d` and
+    /// `d × n1`, into `to`'s two; `work` as [`Metric::build`]'s.
+    #[track_caller]
+    pub(in crate::caspt2) fn one_body(
+        &self,
+        c: &Counts,
+        to: [&mut PartMut<'_, f64>; 2],
+        work: &mut impl DeviceSliceMut<f64>,
+    ) -> Status {
+        regroup(self.gpu, self.class, c, &self.inputs, &self.made, to, work)
     }
 
     /// `s_bar`, on S as [`Metric::build`] lays it, and `s1_bar`, on S₁, the

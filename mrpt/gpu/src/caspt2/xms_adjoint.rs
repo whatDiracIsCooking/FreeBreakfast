@@ -1,12 +1,17 @@
-//! XMS's rotation backwards (`docs/caspt2_gradient.md`, "XMS", steps 2 and
-//! 3): the bars on U and on the rotated roots carried onto the roots' CI
-//! vectors and the active block of the average's Fock f^SA.
+//! The multistate forms' couplings and rotation backwards.
 //!
-//! Three functions, each the adjoint of one of the forward's
-//! ([`super::rotate`], [`super::rotation`], [`super::model_fock`] over
-//! [`super::model_dm1`]), in the order a reverse pass calls them:
+//! It is `docs/caspt2_gradient.md`'s "The multistate functional", the
+//! couplings' bars onto the rotated roots and each ket's s̄, and its "XMS",
+//! steps 2 and 3, the bars on U and on the rotated roots carried onto the
+//! roots' CI vectors and the active block of the average's Fock f^SA.
+//!
+//! Four functions, each the adjoint of one of the forward's
+//! ([`super::couplings`], [`super::rotate`], [`super::rotation`],
+//! [`super::model_fock`] over [`super::model_dm1`]), in the order a reverse
+//! pass calls them:
 //!
 //! ```text
+//! couplings_adjoint   s̄_J = Σ_{I≠J} W_IJ V^(IJ)          y_J·s̄_J onto ỹ̄, F^I and Λ
 //! rotate_adjoint      ȳ += ỹ̄ Uᵀ                         cᵀ ỹ̄, a share of Ū
 //! rotation_adjoint    F̄ = U [(Uᵀ Ū) ∘ G]_sym Uᵀ          G_IJ = 1 / (φ_J − φ_I), G_II = 0
 //! model_fock_adjoint  f̄_tu += Σ_IJ F̄_IJ ½ (γ^IJ + γ^JI)_tu
@@ -14,10 +19,13 @@
 //! ```
 //!
 //! The reference block's share of Ū, 2 R U W, is the caller's to add
-//! between the first two. A coupling's d^XMS enters at the second with
-//! Ū = U T̃, which gives F̄ = U (T̃ ∘ G) Uᵀ, and has no rotated bars.
+//! between `rotate_adjoint` and `rotation_adjoint`. A coupling's d^XMS
+//! enters at the latter with Ū = U T̃, which gives F̄ = U (T̃ ∘ G) Uᵀ, and
+//! has no rotated bars.
 //!
 //! Every CI bar is raw, unprojected, in the full layout.
+
+mod couplings;
 
 use std::ops::DerefMut;
 
@@ -33,6 +41,9 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
+pub use self::couplings::{
+    KetCouplings, KetCouplingsBars, couplings_adjoint, couplings_adjoint_scratch,
+};
 use super::solve::{down, up};
 use super::xms::check_gaps;
 use super::{FockBlock, Space};

@@ -169,18 +169,31 @@ pub(crate) fn fill_rows(
 ) -> Result<()> {
     let c = inputs.space.counts;
     let len = rows_len(class, &c);
-    if len == 0 {
+    let mut rows = part_mut(front, front_len(class, &c) - len, len);
+    one_body_rows(gpu, class, inputs, &mut rows, work)
+}
+
+/// [`fill_rows`]' rows into `rows`, [`rows_len`]'s doubles; none is no
+/// class with them.
+#[track_caller]
+pub(in crate::caspt2) fn one_body_rows(
+    gpu: &GpuResources,
+    class: Class,
+    inputs: &Inputs<'_>,
+    rows: &mut PartMut<'_, f64>,
+    work: &mut impl DeviceSliceMut<f64>,
+) -> Status {
+    let c = inputs.space.counts;
+    if rows.is_empty() {
         return Ok(());
     }
-    let at = front_len(class, &c) - len;
-    let mut rows = part_mut(front, at, len);
     let (from, dims) = rows_of(class, &inputs.space);
     permute(
         gpu,
         1.0,
         (&inputs.inactive, &from),
         0.0,
-        (&mut rows, &Block::whole(&dims)),
+        (rows, &Block::whole(&dims)),
     )?;
     if class == Class::Sr {
         let [va, aa, out] = rows_blocks(&c);
@@ -192,7 +205,7 @@ pub(crate) fn fill_rows(
             (&blocks.va, &va),
             (&blocks.aa, &aa),
             1.0,
-            (&mut rows, &out),
+            (rows, &out),
             work,
         )?;
     }

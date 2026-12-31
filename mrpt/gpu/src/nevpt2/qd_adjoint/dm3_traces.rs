@@ -55,7 +55,7 @@ pub(in crate::nevpt2) fn traces(
     clippy::too_many_arguments,
     reason = "its callers are outside this file group"
 )]
-pub(in crate::nevpt2) fn traces_adjoint(
+pub(crate) fn traces_adjoint(
     gpu: &GpuResources,
     (a, per_electron): (usize, f64),
     delta: Part<'_, f64>,
