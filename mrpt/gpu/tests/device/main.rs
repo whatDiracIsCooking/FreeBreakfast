@@ -25,6 +25,7 @@ mod common;
 mod nevpt2_reference;
 
 mod caspt2_adjoint_device;
+mod caspt2_classes_adjoint_device;
 mod caspt2_classes_device;
 mod caspt2_couplings_device;
 mod caspt2_fock_device;

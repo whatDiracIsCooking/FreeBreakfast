@@ -212,15 +212,20 @@ impl Paired {
         })
     }
 
+    /// The first tuple of each pair of block `b`, whose Δ is the pair's.
+    pub(in crate::caspt2) fn firsts(&self, b: usize) -> Vec<usize> {
+        self.entries(b).iter().map(|e| e[0].0).collect()
+    }
+
     /// Each block's unshifted denominators λ_k + Δ, `m_±` a pair in the
     /// blocks' order, Δ its first tuple's over the correlated core's and
     /// the virtuals' orbital energies; Sijrs's its `ε_r + ε_s − ε_i − ε_j`.
     pub(crate) fn denominators(&self, energies: OrbitalEnergies<'_>) -> [Vec<f64>; 2] {
         [0, 1].map(|b| {
-            self.entries(b)
-                .iter()
-                .flat_map(|e| {
-                    let delta = tuple_delta(self.class, energies, e[0].0);
+            self.firsts(b)
+                .into_iter()
+                .flat_map(|first| {
+                    let delta = tuple_delta(self.class, energies, first);
                     self.lambda[b].iter().map(move |l| l + delta)
                 })
                 .collect()
@@ -250,25 +255,39 @@ pub(crate) struct OrbitalEnergies<'a> {
     pub(crate) virt: &'a [f64],
 }
 
+/// The orbitals of PC's tuple `t` of `class` over `(n_core, n_virt)`
+/// ([`tuple_delta`]'s): its virtuals, then its core orbitals, in the order
+/// Δ adds them.
+pub(in crate::caspt2) fn tuple_orbitals(
+    class: Class,
+    [nc, nv]: [usize; 2],
+    t: usize,
+) -> [[Option<usize>; 2]; 2] {
+    let one = |p: usize| [Some(p), None];
+    let two = |p: usize, q: usize| [Some(p), Some(q)];
+    let none = [None, None];
+    match class {
+        Class::Sijr => [one(t / (nc * nc)), two((t / nc) % nc, t % nc)],
+        Class::Srsi => [two(t / (nv * nc), (t / nc) % nv), one(t % nc)],
+        Class::Srs => [two(t / nv, t % nv), none],
+        Class::Sij => [none, two(t / nc, t % nc)],
+        Class::Sr => [one(t), none],
+        Class::Si => [none, one(t)],
+        Class::Sir => [one(t / nc), one(t % nc)],
+        Class::Sijrs => {
+            let (i, r) = (t / (nv * nc * nv), (t / (nc * nv)) % nv);
+            [two(r, t % nv), two(i, (t / nv) % nc)]
+        }
+    }
+}
+
 /// Δ of PC's tuple `t` of `class` over the orbital energies, its pair's;
 /// Sijrs's `(i, r, j, s)` its `ε_r + ε_s − ε_i − ε_j`.
 pub(crate) fn tuple_delta(class: Class, energies: OrbitalEnergies<'_>, t: usize) -> f64 {
     let (ec, ev) = (energies.core, energies.virt);
-    let (nc, nv) = (ec.len(), ev.len());
-    match class {
-        Class::Sijr => ev[t / (nc * nc)] - ec[(t / nc) % nc] - ec[t % nc],
-        Class::Srsi => ev[t / (nv * nc)] + ev[(t / nc) % nv] - ec[t % nc],
-        Class::Srs => ev[t / nv] + ev[t % nv],
-        Class::Sij => -ec[t / nc] - ec[t % nc],
-        Class::Sr => ev[t],
-        Class::Si => -ec[t],
-        Class::Sir => ev[t / nc] - ec[t % nc],
-        Class::Sijrs => {
-            let (i, r) = (t / (nv * nc * nv), (t / (nc * nv)) % nv);
-            let (j, s) = ((t / nv) % nc, t % nv);
-            ev[r] + ev[s] - ec[i] - ec[j]
-        }
-    }
+    let [virt, core] = tuple_orbitals(class, [ec.len(), ev.len()], t);
+    let up = virt.iter().flatten().fold(0.0, |d, &r| d + ev[r]);
+    core.iter().flatten().fold(up, |d, &i| d - ec[i])
 }
 
 /// Returns the ± coordinates of `class` for the state `inputs` (the
@@ -479,8 +498,7 @@ fn sijrs_pm<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 
 /// The per-tuple covariant right-hand side `⟨Ω_t U | H | 0⟩` of `class`
 /// from PC's amplitudes `g` and `lambda`: PC's `y = g (λ + Δ)` at the
-/// shifted denominators, y itself for Srs and Sij, `2 y_t − y_t′` for
-/// Sijr and Srsi, t′ the exchange partner.
+/// shifted denominators, [`exchanged`].
 fn covariant(
     class: Class,
     c: &Counts,
@@ -508,35 +526,43 @@ fn covariant(
                 .collect::<Vec<_>>()
         })
         .collect();
-    match class {
-        Class::Sijr | Class::Srsi => {
-            let (nc, nv) = (c.core, c.virt);
-            let partner = |t: usize| {
-                if class == Class::Sijr {
-                    return (t / (nc * nc)) * nc * nc + (t % nc) * nc + (t / nc) % nc;
-                }
-                let (r, s, i) = (t / (nv * nc), (t / nc) % nv, t % nc);
-                (s * nv + r) * nc + i
-            };
-            (0..y.len())
-                .map(|k| 2.0 * y[k] - y[partner(k / m) * m + k % m])
-                .collect()
+    exchanged(class, c, m, &y)
+}
+
+/// PC's walk's rows `y` (`m` a tuple, `⟨Ω U|H|0⟩` as its slab lays it) as
+/// `class`'s per-tuple covariant: `2 y_t − y_t′` for Sijr and Srsi,
+/// `4 y_t − 2 y_t′` for Sijrs over its slab, `y_t′` for Srs and Sij, t′
+/// the exchange partner, and y itself for the rest. t ↦ t′ is an
+/// involution, so the map is its own transpose.
+pub(in crate::caspt2) fn exchanged(class: Class, c: &Counts, m: usize, y: &[f64]) -> Vec<f64> {
+    let (nc, nv) = (c.core, c.virt);
+    let partner = |t: usize| match class {
+        Class::Sijr => (t / (nc * nc)) * nc * nc + (t % nc) * nc + (t / nc) % nc,
+        Class::Srsi => {
+            let (r, s, i) = (t / (nv * nc), (t / nc) % nv, t % nc);
+            (s * nv + r) * nc + i
         }
-        // PC's walk holds Srs's and Sij's `⟨Ω U|H|0⟩` of a tuple at its
-        // exchange partner's place, (b, a) at (a, b): the same up to the
-        // swap P, which flips a P-odd mode, so the − block's sign. T's
-        // tuples are the oracle's, as every σ's.
-        Class::Srs | Class::Sij => {
-            let e = if class == Class::Srs { c.virt } else { c.core };
-            (0..y.len())
-                .map(|k| {
-                    let t = k / m;
-                    y[((t % e) * e + t / e) * m + k % m]
-                })
-                .collect()
+        Class::Srs => (t % nv) * nv + t / nv,
+        Class::Sij => (t % nc) * nc + t / nc,
+        Class::Sijrs => {
+            let (ir, js) = (t / (nc * nv), t % (nc * nv));
+            ((ir / nv * nv + js % nv) * nc + js / nv) * nv + ir % nv
         }
-        _ => y,
-    }
+        _ => t,
+    };
+    // PC's walk holds Srs's and Sij's `⟨Ω U|H|0⟩` of a tuple at its
+    // exchange partner's place, (b, a) at (a, b): the same up to the
+    // swap P, which flips a P-odd mode, so the − block's sign. T's
+    // tuples are the oracle's, as every σ's.
+    let (own, other) = match class {
+        Class::Sijr | Class::Srsi => (2.0, -1.0),
+        Class::Sijrs => (4.0, -2.0),
+        Class::Srs | Class::Sij => (0.0, 1.0),
+        _ => (1.0, 0.0),
+    };
+    (0..y.len())
+        .map(|k| own * y[k] + other * y[partner(k / m) * m + k % m])
+        .collect()
 }
 
 /// Sijr's and Srsi's ± blocks into `out` from PC's `u` and `lambda`:
@@ -809,7 +835,7 @@ fn amplitudes(rhs: &[f64], of: &EnergyInputs<'_>, out: &mut Paired) {
     let numerators = out.to_pm(rhs);
     for (b, z) in numerators.into_iter().enumerate() {
         let mb = out.lambda[b].len();
-        let firsts: Vec<usize> = out.entries(b).iter().map(|e| e[0].0).collect();
+        let firsts = out.firsts(b);
         let mut g = Vec::with_capacity(z.len());
         for (pair, z) in z.chunks(mb.max(1)).enumerate() {
             let delta = tuple_delta(class, energies, firsts[pair]);

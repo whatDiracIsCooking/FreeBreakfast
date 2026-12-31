@@ -202,11 +202,11 @@ where
 /// `u` is U, `d × m` column-major, `m` modes kept of `d`, beside an S₁ of
 /// `n1` columns.
 #[derive(Clone, Copy)]
-pub(super) struct Basis<'a> {
-    pub(super) u: Part<'a, f64>,
-    pub(super) d: usize,
-    pub(super) m: usize,
-    pub(super) n1: usize,
+pub(crate) struct Basis<'a> {
+    pub(crate) u: Part<'a, f64>,
+    pub(crate) d: usize,
+    pub(crate) m: usize,
+    pub(crate) n1: usize,
 }
 
 /// `T̄ Uᵀ` into `s_bar` (column-major `d × d`: T̄ row-major `d × m` is the
@@ -215,7 +215,7 @@ pub(super) struct Basis<'a> {
 /// symmetrization, and on S₁, through `T = Sᵀ U` and `t1 = S₁ᵀ U` at U
 /// (`basis`) held. Enqueue-only.
 #[track_caller]
-pub(super) fn matrix_bars(
+pub(crate) fn matrix_bars(
     gpu: &GpuResources,
     class: Class,
     basis: Basis<'_>,
