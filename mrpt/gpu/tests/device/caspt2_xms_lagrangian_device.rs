@@ -130,6 +130,8 @@ pub(crate) struct Xms {
     pub at: &'static [Of],
     /// The β of the W′ each W is taken at in turn; `None`, fixed weights.
     pub betas: &'static [Option<f64>],
+    /// Whether each leaves its adjoint for a gradient.
+    pub gradients: bool,
     /// Whether [`Got::norm`] is taken.
     pub source: bool,
     /// Where the amplitudes' solves and the Z-vector's stop.
@@ -141,6 +143,7 @@ pub(crate) const fn gated(at: &'static [Of]) -> Xms {
     Xms {
         at,
         betas: &[None],
+        gradients: true,
         source: false,
         stops: [RESPONSE.tolerance, TOLERANCE],
     }
@@ -289,7 +292,9 @@ impl Method for Xms {
                 if s.extra.method.source {
                     one.norm = Some(source(on, held, p, &host, &mut working, &one)?);
                 }
-                adjoints.push(adjoint);
+                if s.extra.method.gradients {
+                    adjoints.push(adjoint);
+                }
                 got.push(one);
             }
         }

@@ -1,6 +1,6 @@
-//! Builds the Lagrangian of XMS-CASPT2's E\[W\] over a state average at
-//! fixed weights (`docs/caspt2_gradient.md`, "The multistate functional",
-//! "XMS").
+//! Builds the Lagrangian of XMS-CASPT2's E\[W\] over a state average, at
+//! fixed and at dynamic weights (`docs/caspt2_gradient.md`, "The multistate
+//! functional", "XMS", "Dynamic weights").
 //!
 //! [`Tenants::xms_forward`] is H_eff once, on tenants [`Spans::xms`] lays
 //! out; [`Tenants::xms_lagrangian`] then takes any number of W over its
@@ -9,16 +9,19 @@
 //! 1. **E\[W\] backwards** ([`xms_adjoint`]): h̄, Λ, f̄ over f^SA and every
 //!    root's ȳ, with V = U W Uᵀ.
 //! 2. **One z^c and one Φ** ([`Downstream::inactive`]), over f^SA at the
-//!    average's roots and weights, at z = f̄ + z^c.
+//!    average's roots and weights, at z = f̄ + z^c; and at dynamic weights
+//!    p_r = ⟨𝒲, γ_r⟩, E\[W\]'s and Φ's whole derivative in w_r, f^SA being
+//!    all that reads a weight.
 //! 3. **The multipliers** ([`Downstream::respond`]) at V, ω = tr W and
 //!    [`PairRule::Whole`]: V turns with the input roots whatever W is, so
-//!    no pair divides by a CASSCF gap.
+//!    no pair divides by a CASSCF gap. At dynamic weights ([`Response`]'s
+//!    `dynamic`) the mix is diag V + q + u.
 //!
 //! The point is the CASSCF's in its canonical orbitals, f^SA's own frame.
 
 use contracts::debug_requires;
 use fb_ci::sigma::SigmaSpans;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_core::{eq, lt};
 use fb_core_gpu::budget::Layout;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
@@ -162,8 +165,8 @@ impl Tenants<'_> {
         )
     }
 
-    /// E\[W\]'s Lagrangian at the CASSCF `point` of fixed weights, in its
-    /// canonical orbitals (the module's steps), after
+    /// E\[W\]'s Lagrangian at the CASSCF `point`, in its canonical
+    /// orbitals (the module's steps), after
     /// [`Tenants::xms_forward`] there.
     ///
     /// [`Tenants::lagrangian`]'s outputs: `solved` holds every root's z, Θ
@@ -171,8 +174,8 @@ impl Tenants<'_> {
     ///
     /// # Errors
     /// Before anything is enqueued, `InvalidConfig` for a W whose trace is
-    /// neither 1 nor 0, or that is not symmetric to 1e-12 or not finite, for
-    /// a root of no weight, and for dynamic weights. Then [`xms_adjoint`]'s,
+    /// neither 1 nor 0, or that is not symmetric to 1e-12 or not finite, and
+    /// for a root of no weight. Then [`xms_adjoint`]'s,
     /// and [`Tenants::lagrangian`]'s from z^c on.
     ///
     /// # Panics
@@ -207,12 +210,6 @@ impl Tenants<'_> {
         solved: &mut Solved<'_>,
     ) -> Result<MultistateLagrangian> {
         let omega = check_w(of.w, point.weights)?;
-        if response.dynamic.is_some() {
-            return Err(Error::config(
-                "caspt2 Lagrangian: a multistate functional's at dynamic weights is not built \
-                 (#7269)",
-            ));
-        }
         let at = functionals(point, &of.given);
         let (mm, all, ci) = (at.h.len(), at.b.len(), at.vectors.len());
         self.zero(held, sums)?;
@@ -251,7 +248,7 @@ impl Tenants<'_> {
                 bar: part(&self.fock, 0, mm),
             }),
             column: 0,
-            weighted: false,
+            weighted: response.dynamic.is_some(),
         };
         let b = BRead::Lent(BMo::Device(of.given.b));
         let inactive = (self.downstream).inactive(held, point, b, &terms, sums, solved.inactive)?;
