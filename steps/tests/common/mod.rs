@@ -700,6 +700,8 @@ pub(crate) fn hexs_input_with(name: &str, edit: impl FnOnce(&mut serde_json::Val
 ///    loaded `S` and no other step, in [`Run::loaded`] and in
 ///    `timing.json`'s `loaded`, where the first run says none did; and it
 ///    writes like a step that ran, each of `files` the first run's bytes.
+///    A NEVPT2 or CASPT2 response's load takes the CASSCF's beside it, in
+///    whose phases and orbitals it is: the run says it loaded the two.
 /// 3. **The refusals**, each `InvalidConfig` naming `[<S>]` at setup,
 ///    under a dry budget: the load with no `input`, each file missing from
 ///    `input`, and each `.npy` of the wrong shape (one more row).
@@ -753,7 +755,18 @@ pub(crate) fn round_trip_reporting<S: Step<MainBus>>(
         config.output = None;
         config
     };
-    let loads = "load = true\nwrite = true\n";
+    let beside = match step {
+        "nevpt2_response" | "caspt2_response" => Some(CasscfStep::NAME),
+        _ => None,
+    };
+    let loading = |input: Option<&PathBuf>| {
+        let mut config = parse("load = true\nwrite = true\n");
+        config.input = input.cloned();
+        if beside.is_some() {
+            config.options_mut::<CasscfStep>().load = true;
+        }
+        config
+    };
 
     let ran_dir = fresh_output(&format!("{name}_ran"));
     let mut config = parse("write = true\n");
@@ -765,8 +778,7 @@ pub(crate) fn round_trip_reporting<S: Step<MainBus>>(
     }
 
     let loaded_dir = fresh_output(&format!("{name}_loaded"));
-    let mut config = parse(loads);
-    config.input = Some(ran_dir.clone());
+    let mut config = loading(Some(&ran_dir));
     config.output = Some(loaded_dir.clone());
     let loaded = run(config, backing).expect("the run loading the step");
     loaded.write().unwrap();
@@ -778,7 +790,7 @@ pub(crate) fn round_trip_reporting<S: Step<MainBus>>(
         assert!(steps.iter().any(|s| s["name"] == step), "{step} is timed");
         for s in steps {
             let at = s["name"].as_str().unwrap();
-            let want = which == Some(at);
+            let want = which.is_some_and(|w| w == at || beside == Some(at));
             assert_eq!(s["loaded"], want, "{}: {at}'s loaded", dir.display());
             assert_eq!(run.loaded(at), want, "{}: Run::loaded({at})", dir.display());
         }
@@ -801,23 +813,34 @@ pub(crate) fn round_trip_reporting<S: Step<MainBus>>(
             "{why}: {}",
             error.message
         );
-        assert!(
-            error.message.starts_with(&format!("{header} load = true")),
-            "{why}: {}",
-            error.message
-        );
         error.message
     };
-    refused(parse(loads), "a load with no input");
+    let named = |message: &str, table: &str| {
+        assert!(
+            message.starts_with(&format!("{table} load = true")),
+            "{message}"
+        );
+    };
+    let table = beside.map_or(header.clone(), |b| format!("[{b}]"));
+    named(&refused(loading(None), "a load with no input"), &table);
+    let upstream: Vec<PathBuf> = (std::fs::read_dir(&ran_dir).unwrap())
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            let file = p.file_name().unwrap().to_string_lossy().into_owned();
+            beside.is_some_and(|b| file.starts_with(b))
+        })
+        .collect();
     for file in files {
         let input = fresh_output(&format!("{name}_without"));
         std::fs::create_dir(&input).unwrap();
         for other in files.iter().filter(|f| *f != file) {
             std::fs::copy(ran_dir.join(other), input.join(other)).unwrap();
         }
-        let mut config = parse(loads);
-        config.input = Some(input.clone());
-        let message = refused(config, &format!("{file} missing"));
+        for path in &upstream {
+            std::fs::copy(path, input.join(path.file_name().unwrap())).unwrap();
+        }
+        let message = refused(loading(Some(&input)), &format!("{file} missing"));
+        named(&message, &header);
         assert!(
             message.contains(file) && message.contains("missing"),
             "{message}"
@@ -830,9 +853,8 @@ pub(crate) fn round_trip_reporting<S: Step<MainBus>>(
             shape[0] += 1;
             let count = shape.iter().product();
             fb_io::npy::write_npy(&input.join(file), &shape, &vec![0.0; count]).unwrap();
-            let mut config = parse(loads);
-            config.input = Some(input.clone());
-            let message = refused(config, &format!("{file} of the wrong shape"));
+            let message = refused(loading(Some(&input)), &format!("{file} of the wrong shape"));
+            named(&message, &header);
             assert!(message.contains(file), "{message}");
         }
         std::fs::remove_dir_all(&input).unwrap();

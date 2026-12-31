@@ -22,7 +22,7 @@
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{Caspt2ResponseStep, Caspt2Step, Casscf, CasscfStep, Config, Gradient, run};
+use fb_steps::{Caspt2ResponseStep, Caspt2Step, Casscf, CasscfStep, Gradient, Run, run};
 use serde_json::Value;
 
 use crate::common;
@@ -135,11 +135,11 @@ fn waters_gradient_is_the_reference_and_its_energy_is_caspt2s() {
     }
 }
 
-/// `caspt2_response`'s files, written, then loaded beside the CASSCF they
-/// were solved at, the one load of them setup takes: the record and the
-/// arrays bitwise, and the gradient the writing run's within 1e-10
-/// hartree/bohr, one pass over the same bytes; and `gradient`'s through
-/// [`common::round_trip`], bitwise. The core is frozen and the shift real.
+/// `caspt2_response`'s files and `gradient`'s, each through
+/// [`common::round_trip`], the CASSCF loaded beside the response's: the
+/// gradient past the loaded response the writing run's within 1e-10
+/// hartree/bohr, one pass over the same bytes, and a loaded one bitwise.
+/// The core is frozen and the shift real.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, its first run writing what the second reads.
@@ -149,56 +149,39 @@ fn the_response_and_the_gradient_round_trip_through_their_files() {
         eprintln!("skipped: slow case (FREE_BREAKFAST_FAST_TESTS is set)");
         return;
     }
-    let step = || Gradient::<Casscf>(std::marker::PhantomData);
-    let chain = |casscf: &str, last: &str| {
-        format!(
-            "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
-             [eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
-             [casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\n{casscf}\
-             [caspt2]\nshift = 0.2\nfrozen_core = true\n[gradient]\n{last}"
-        )
+    let text = "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
+                [eri]\naux_basis = \"cc-pvdz-jkfit\"\n\
+                [casscf]\nncas = 4\nnelecas = 4\nactive = [2, 3, 5, 6]\n\
+                [caspt2]\nshift = 0.2\nfrozen_core = true\n[gradient]\n";
+    let gradient = |run: &Run| {
+        let step = Gradient::<Casscf>(std::marker::PhantomData);
+        run.plan.output(step).total().to_vec()
     };
-    let config = |text: &str| Config::parse(text, &common::geometry("")).unwrap();
-    let (ran_at, loaded_at) = (
-        common::fresh_output("caspt2_response_ran"),
-        common::fresh_output("caspt2_response_loaded"),
+    let (ran, loaded) = common::round_trip::<Caspt2ResponseStep>(
+        &format!("{text}[caspt2_response]\n"),
+        Backing::Real,
+        "caspt2_response",
+        &[
+            "caspt2_response.json",
+            "caspt2_z_orbital.npy",
+            "caspt2_z_ci.npy",
+            "caspt2_inactive.npy",
+            "caspt2_adjoint_h.npy",
+            "caspt2_adjoint_lambda.npy",
+            "caspt2_adjoint_x.npy",
+        ],
     );
-    let mut first = config(&chain("", "[caspt2_response]\nwrite = true\n"));
-    first.output = Some(ran_at.clone());
-    let ran = run(first, Backing::Real).expect("the run writing the files");
-    let mut second = config(&chain(
-        "load = true\n",
-        "[caspt2_response]\nload = true\nwrite = true\n",
-    ));
-    (second.input, second.output) = (Some(ran_at.clone()), Some(loaded_at.clone()));
-    let loaded = run(second, Backing::Real).expect("the run loading them");
-    assert!(loaded.loaded("casscf") && loaded.loaded("caspt2_response"));
-    assert!(!loaded.loaded("df_gradient"));
-    for file in [
-        "caspt2_response.json",
-        "caspt2_z_orbital.npy",
-        "caspt2_z_ci.npy",
-        "caspt2_inactive.npy",
-        "caspt2_adjoint_h.npy",
-        "caspt2_adjoint_lambda.npy",
-        "caspt2_adjoint_x.npy",
-    ] {
-        let bytes = |dir: &Path| std::fs::read(dir.join(file)).expect(file);
-        assert!(bytes(&ran_at) == bytes(&loaded_at), "{file}'s bytes");
-    }
-    let (a, b) = (ran.plan.output(step()), loaded.plan.output(step()));
-    let miss = fb_core::testing::max_abs_diff(a.total(), b.total());
+    let miss = fb_core::testing::max_abs_diff(&gradient(&ran), &gradient(&loaded));
     println!("the gradient past the loaded response: |d| {miss:.1e}");
     assert!(miss <= 1e-10, "|d| = {miss:e}");
 
     let (ran, loaded) = common::round_trip::<Gradient<Casscf>>(
-        &chain("", ""),
+        text,
         Backing::Real,
         "caspt2_gradient",
         &["gradient.json", "gradient.npy"],
     );
-    let (a, b) = (ran.plan.output(step()), loaded.plan.output(step()));
-    assert_eq!(a.total(), b.total());
+    assert_eq!(gradient(&ran), gradient(&loaded));
 }
 
 /// The CASPT2 gradient's example: `caspt2_response.json`, the solves'

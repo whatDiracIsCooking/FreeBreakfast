@@ -26,7 +26,9 @@
 use std::path::Path;
 
 use fb_core_gpu::budget::Backing;
-use fb_steps::{CasscfStep, Config, Nevpt2ResponseStep, Nevpt2Step, ScfStep, run};
+use fb_steps::{
+    Casscf, CasscfStep, Config, Gradient, Nevpt2ResponseStep, Nevpt2Step, Run, ScfStep, run,
+};
 
 use crate::common;
 
@@ -106,8 +108,10 @@ fn the_lagrangian_solves_passes_its_gate_and_its_energy_is_nevpt2s() {
 }
 
 /// `nevpt2_response`'s files through [`common::round_trip`] on water's
-/// CAS(4,4), SC: the loading run's class energies and diagnostics the
-/// writing run's, bitwise, read from its record.
+/// CAS(4,4), SC, the CASSCF they were solved at loaded beside them: the
+/// loading run's class energies and diagnostics the writing run's, bitwise,
+/// read from its record, and its gradient within 1e-10 hartree/bohr, one
+/// pass over the same bytes.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 // FULL CHAIN: a round trip, its first run writing what the second reads.
@@ -141,4 +145,11 @@ fn nevpt2_response_files_round_trip() {
     assert_eq!(a.asymmetry(0), b.asymmetry(0));
     assert_eq!(a.adjoint(0).h_bar, b.adjoint(0).h_bar);
     assert_eq!(a.adjoint(0).lambda.1, b.adjoint(0).lambda.1);
+    let gradient = |run: &Run| {
+        let step = Gradient::<Casscf>(std::marker::PhantomData);
+        run.plan.output(step).total().to_vec()
+    };
+    let miss = fb_core::testing::max_abs_diff(&gradient(&ran), &gradient(&loaded));
+    println!("the gradient past the loaded response: |d| {miss:.1e}");
+    assert!(miss <= 1e-10, "|d| = {miss:e}");
 }
