@@ -4,12 +4,17 @@
     aux.py sets                              write the generated sets to sets/
     aux.py plans --lrsb DIR                  full L-RSB's plans, no card
     aux.py run --system S [--sets a,b] [--lrsb DIR] [--timeout S]
-    aux.py read --system S [--lrsb DIR]      the runs into aux.json
+               [--card cuda] [--runs a,b] [--held]
+    aux.py read --system S [--card cuda]     the runs into aux.json
     aux.py page                              write tables.md from it
 
 A system is ../step_redundancy's (`workstation.py`). Each set makes its own
 `converged` at x0 and its `cold` at x1, on the gfx1200, one hold of the
 card's lock a run, under runs/aux/<system>/<set>/ of that harness's runs/.
+`--runs earlier,previous,step` are the carried start's: that harness's path
+from the same `converged`. `--card cuda` is a target card (#7746), at its
+default cap, under runs/aux/<system>/cuda/; `--held` is for a caller that
+holds the lock over several runs.
 Needs numpy: `uv run --group numeric python experimental/step_aux/aux.py`.
 """
 
@@ -39,12 +44,12 @@ RECORD, PAGE = HERE / "aux.json", HERE / "tables.md"
 CARD = "hip"
 JKFIT = "jkfit"
 # A set's name here: its thresholds, or None for a set the binary carries.
-GENERATED = {"accd-5": "1e-5", "accd-4": "1e-4", "accd-8": "1e-8"}
+GENERATED = {"accd-5": "1e-5", "accd-8": "1e-8"}
 SETS = {
     JKFIT: "cc-pVDZ-JKFIT",
     "accd-6": "cc-pVDZ-acCD-6-6",
     "accd-5": "acCD, 1e-5",
-    "accd-4": "acCD, 1e-4",
+    "accd-4": "cc-pVDZ-acCD-4-4",
     "accd-8": "acCD, 1e-8",
 }
 MEASURED = (JKFIT, "accd-6", "accd-5", "accd-4")
@@ -55,6 +60,27 @@ SYSTEMS = ("psb3", "decapentaene", "lrsb-cas10")
 CAPS = {"RTX 3080, default": 4987, "either, 8000": 8000, "gfx1200, default": 11930}
 LRSB = (("6", 24), ("7", 1), ("1", 36))  # C24H36N+, an atomic number and a count
 EV = 27.211386245988
+# acCD-4-4 against JKFIT on a target card (#7746): the bars of the `cold`
+# pair, #7430's. meV, hartree/bohr, a part of the largest component.
+PAIR = (JKFIT, "accd-4")
+GAP_BAR, GRADIENT_BAR, COUPLING_BAR, OVERLAP_BAR = 1.5, 7e-5, 1e-3, 0.999999
+STARTS = {"cold": "`cold`", "step": "the carried start, `step`"}
+
+
+def runs_dir(system: str, card: str) -> Path:
+    into = RUNS / system
+    return into if card == CARD else into / card
+
+
+def record_key(system: str, card: str, run: str) -> str:
+    return system if card == CARD else f"{system} {card} {run}"
+
+
+def card_name(card: str) -> str:
+    if card != "cuda":
+        return ws.CARDS[card]
+    ask = ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"]
+    return subprocess.check_output(ask, text=True).splitlines()[0].strip()
 
 
 def aux_basis(name: str) -> str:
@@ -95,27 +121,51 @@ def functions(name: str, element: str) -> int:
 
 
 def cmd_run(args) -> None:
+    card, wanted = args.card, args.runs.split(",")
+    binary = Path(args.binary).resolve() if args.binary else ws.binary_of(card)
     for name in args.sets.split(","):
-        into = RUNS / args.system / name
-        for run, config in ws.configs(args.system, args.lrsb, into, None, CARD):
-            if run not in ("converged", "cold"):
+        into = runs_dir(args.system, card) / name
+        for run, config in ws.configs(args.system, args.lrsb, into, None, card):
+            if run not in wanted:
                 continue
             if (into / run / "timing.json").exists():
                 print(f"{into / run} is there already: not run again")
                 continue
             config["eri"]["aux_basis"] = aux_basis(name)
+            # The harness's cap for a CUDA card is the RTX 3080's.
+            config["resources"].pop("device_cap_mib", None)
             path, log = into / f"{run}.toml", into / f"{run}.log"
             head = f"# {run} of {args.system} over {SETS[name]}: written by aux.py"
             path.write_text(ledger.toml_text(config, head))
+            if args.dry:
+                print(plan_only(binary, path))
+                continue
             # Inside the lock: a wedged card (#477) ends the run, not the queue.
             me = ["timeout", "-k", "30", str(args.timeout), sys.executable]
             me += [str(HERE.parent / "step_redundancy" / "ledger.py"), "exec"]
-            me += [ws.head(), CARD, str(ws.binary_of(CARD)), str(path), str(log)]
-            code = ws.locked_call(CARD, me).returncode
+            me += [args.commit or ws.head(), card, str(binary), str(path), str(log)]
+            if args.held:
+                code = subprocess.run(me, check=False).returncode
+            else:
+                code = ws.locked_call(card, me).returncode
             if code != 0:
                 sys.exit(f"{path} failed ({code}); see {log}")
-            meta = json.loads(log.with_suffix(".meta.json").read_text())
+            told = log.with_suffix(".meta.json")
+            meta = json.loads(told.read_text()) | {"card": card_name(card)}
+            told.write_text(json.dumps(meta, indent=1) + "\n")
             print(f"{args.system} {name} {run}: {meta['seconds']:.1f} s", flush=True)
+
+
+def plan_only(binary: Path, path: Path) -> str:
+    """The first lines of `--budget-only`, whatever its verdict."""
+    ask = [str(binary), str(path), "--budget-only"]
+    run = subprocess.run(ask, capture_output=True, text=True, check=False)
+    text = run.stdout + run.stderr
+    told = [k for k in text.splitlines() if REFUSAL_LINE.search(k)]
+    return "\n".join([f"{path}: exit {run.returncode}", *told])
+
+
+REFUSAL_LINE = re.compile(r"^(total|cap used|remainder)|aux functions|error|refus")
 
 
 # ---------------------------------------------------------------- the plans
@@ -266,17 +316,35 @@ def compare(run: Path, ref: Path) -> dict:
 
 AUX = re.compile(r"(\d+) aux functions, (\d+) aux shells, (\d+) aux primitives")
 
-# A Z-vector's last sweep; the run's last three are states 0 and 1's and h_PQ's.
-RESIDUAL = re.compile(r"'s unreduced residual (\S+) .* products, against (\S+)")
+# A Z-vector's last sweep, not a carried start's residual before its first
+# product; the run's last three are states 0 and 1's and h_PQ's.
+RESIDUAL = re.compile(
+    r"'s unreduced residual (\S+) .* after [1-9]\d* products, against (\S+)"
+)
 
 
-def read_run(into: Path) -> dict:
-    run = ws.Run(into, "cold")
+def jk_seconds(timing: dict) -> dict:
+    """Each step's seconds in the J/K passes' own scopes, the derivative
+    pass's six among them."""
+
+    def under(node: dict) -> float:
+        return sum(
+            c["total"] * ledger.NS if c["name"] in ledger.JK_SCOPES else under(c)
+            for c in node.get("scopes", [])
+        )
+
+    got = {s["name"]: under(s) for s in timing["steps"]}
+    return {k: v for k, v in got.items() if v}
+
+
+def read_run(into: Path, name: str) -> dict:
+    run = ws.Run(into, name)
     log = run.log.read_text()
     e = ledger.qd_energies(run.dir)
     g, d = np.load(run.dir / "gradient.npy"), np.load(run.dir / "nac.npy")
     casscf = json.loads((run.dir / "casscf.json").read_text())
     first = json.loads((into / "converged" / "casscf.json").read_text())
+    split = ledger.pass_split(run.timing)
     naux, shells, primitives = map(int, AUX.search(log).groups())
     return {
         "naux": naux,
@@ -293,6 +361,14 @@ def read_run(into: Path) -> dict:
         "dropped": json.loads((run.dir / "gradient.json").read_text())["dropped"],
         "counts": run.counts(),
         "seconds": run.meta["seconds"],
+        "card": run.meta["card"],
+        "jk_s": jk_seconds(run.timing),
+        "pass_s": {
+            "its kernels": split["kernels"][1],
+            "the fit": sum(s for _, _, s in split["fit"]),
+            "Γ and the rest": sum(s for _, _, s in split["gamma"]) + split["rest"],
+        },
+        "budget_s": run.timing["budget"] * ledger.NS,
         "rows": {r[0]: r[2] for r in ws.stage_rows(run)},
     }
 
@@ -316,17 +392,18 @@ def best_of(names) -> str:
 
 
 def cmd_read(args) -> None:
-    into = RUNS / args.system
-    names = [n for n in SETS if (into / n / "cold" / "timing.json").exists()]
-    got = {n: read_run(into / n) for n in names}
-    best = best_of(names)
-    for n in names:
-        for key, ref in (("jkfit", JKFIT), ("best", best)):
-            if n != ref:
-                got[n][key] = compare(into / n / "cold", into / ref / "cold")
-    save(args.system, got)
-    for n in names:
-        print(n, got[n]["naux"], json.dumps(got[n].get("jkfit"), indent=1))
+    into = runs_dir(args.system, args.card)
+    for run in ("cold",) if args.card == CARD else STARTS:
+        names = [n for n in SETS if (into / n / run / "timing.json").exists()]
+        got = {n: read_run(into / n, run) for n in names}
+        best = best_of(names)
+        for n in names:
+            for key, ref in (("jkfit", JKFIT), ("best", best)):
+                if n != ref and ref in names:
+                    got[n][key] = compare(into / n / run, into / ref / run)
+        save(record_key(args.system, args.card, run), got)
+        for n in names:
+            print(run, n, got[n]["naux"], json.dumps(got[n].get("jkfit"), indent=1))
 
 
 # ---------------------------------------------------------------- the page
@@ -375,7 +452,7 @@ COUNTS = (
     ("Largest gradient component, states 0, 1", lambda r: two(r["gradient_max"])),
     ("Largest coupling component, 1/bohr", lambda r: f"{r['coupling_max']:.4f}"),
     ("CASSCF macros, `converged`", lambda r: r["converged_macro"]),
-    ("CASSCF macros, `cold`", lambda r: r["counts"]["macro"]),
+    ("CASSCF macros, this run", lambda r: r["counts"]["macro"]),
     ("Its orbital gradient at the end", lambda r: f"{r['casscf_gradient']:.1e}"),
     ("Its Hessian products", lambda r: r["counts"]["hessian"]),
     ("Its J/K calls", lambda r: r["counts"]["jk"]),
@@ -410,11 +487,66 @@ COUNTS = (
 )
 
 
-def moved_rows(sets: dict) -> list[str]:
-    """The stages that take 2 % of the reference's run or more."""
+def acceptance(sets: dict) -> list[str]:
+    """The `cold` pair's lines (#7430, #7746), each against its bar."""
+    ref, new = (sets[n]["counts"] for n in PAIR)
+    c = sets[PAIR[1]]["jkfit"]
+    least = min(c["overlap"][k][k] for k in (0, 1))
+    lines = [
+        (f"{what}: {ref[k]} and {new[k]}", ref[k] == new[k])
+        for what, k in (
+            ("CASSCF macro iterations", "macro"),
+            ("Hessian products", "hessian"),
+            ("Z-vector products", "products"),
+        )
+    ]
+    gap, gradient = 1000 * c["gap_ev"], max(c["gradient_max"])
+    lines += [
+        (f"the gap: {gap:+.3f} meV against {GAP_BAR}", abs(gap) <= GAP_BAR),
+        (
+            f"max |Δg|: {gradient:.2e} hartree/bohr against {GRADIENT_BAR:.0e}",
+            gradient <= GRADIENT_BAR,
+        ),
+        (
+            f"the coupling: {100 * c['coupling_max']:.3f} % "
+            f"against {100 * COUPLING_BAR:.1f} %",
+            c["coupling_max"] <= COUPLING_BAR,
+        ),
+        (
+            f"the smaller state overlap: {least:.8f} against {OVERLAP_BAR}",
+            least >= OVERLAP_BAR,
+        ),
+    ]
+    return [f"- {text}: {'pass' if ok else '**FAIL**'}" for text, ok in lines]
+
+
+def split_rows(sets: dict) -> list[str]:
+    """The J/K passes and the derivative pass apart, and the run's time
+    outside the steps."""
+    steps = list(dict.fromkeys(s for r in sets.values() for s in r["jk_s"]))
+    body = [
+        [f"J/K passes in `{s}`", *(f"{r['jk_s'].get(s, 0):.2f}" for r in sets.values())]
+        for s in steps
+    ]
+    for piece in sets[JKFIT]["pass_s"]:
+        cells = (f"{r['pass_s'][piece]:.2f}" for r in sets.values())
+        body.append([f"The derivative pass: {piece}", *cells])
+    for label, cell in (
+        ("**J/K passes, all**", lambda r: sum(r["jk_s"].values())),
+        ("`execute`", lambda r: r["counts"]["execute_s"]),
+        ("The steps' writes, in `execute`", lambda r: r["counts"]["write_s"]),
+        ("The plan and its allocations, before `execute`", lambda r: r["budget_s"]),
+        ("The process, wall", lambda r: r["seconds"]),
+    ):
+        body.append([label, *(f"{cell(r):.2f}" for r in sets.values())])
+    return table(["Of the same seconds", *(SETS[n] for n in sets)], body)
+
+
+def moved_rows(sets: dict, share: float = 0.02) -> list[str]:
+    """The stages that take `share` of the reference's run or more."""
     ref = sets[JKFIT]["rows"]
     whole = sum(ref.values())
-    labels = [k for k in ref if ref[k] >= 0.02 * whole]
+    labels = [k for k in ref if ref[k] and ref[k] >= share * whole]
     body = [[k, *(f"{r['rows'].get(k, 0):.2f}" for r in sets.values())] for k in labels]
     sums = (f"**{sum(r['rows'].values()):.2f}**" for r in sets.values())
     return table(["Stage, s", *(SETS[n] for n in sets)], [*body, ["**Sum**", *sums]])
@@ -470,6 +602,22 @@ def cmd_page(_args) -> None:
             [[k, *(f(r) for r in got.values())] for k, f in COUNTS],
         )
         lines += ["", *moved_rows(got)]
+    for key, got in record.items():
+        system, _, run = key.partition(" cuda ")
+        if not run:
+            continue
+        card = got[JKFIT]["card"]
+        lines += ["", f"## {ws.SYSTEMS[system]}, {card}: {STARTS[run]}", ""]
+        commit = got[JKFIT]["counts"]["commit"]
+        lines += [f"At commit `{commit}`, against {SETS[JKFIT]}:", ""]
+        lines += [*errors(got, "jkfit"), ""]
+        if run == "cold":
+            lines += ["Acceptance (#7746):", "", *acceptance(got), ""]
+        lines += table(
+            [STARTS[run], *(SETS[n] for n in got)],
+            [[k, *(f(r) for r in got.values())] for k, f in COUNTS],
+        )
+        lines += ["", *moved_rows(got, 0.0005), "", *split_rows(got)]
     if "plans" in record:
         lines += ["", "## Full L-RSB's plans", "", *plan_tables(record["plans"])]
     PAGE.write_text("\n".join(lines) + "\n")
@@ -484,7 +632,13 @@ def main() -> None:
             q.add_argument("--lrsb")
         if name in ("run", "read"):
             q.add_argument("--system", choices=SYSTEMS, required=True)
+            q.add_argument("--card", choices=("hip", "cuda"), default=CARD)
         if name == "run":
+            q.add_argument("--runs", default="converged,cold")
+            q.add_argument("--binary", help="the release fbf, when not target/'s")
+            q.add_argument("--commit", help="the binary's commit, when not HEAD's")
+            q.add_argument("--held", action="store_true")
+            q.add_argument("--dry", action="store_true", help="--budget-only alone")
             q.add_argument("--sets", default=",".join(MEASURED))
             q.add_argument("--timeout", type=int, default=600)
     args = p.parse_args()
