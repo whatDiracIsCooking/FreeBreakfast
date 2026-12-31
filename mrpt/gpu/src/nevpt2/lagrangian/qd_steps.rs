@@ -35,23 +35,22 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
-use fb_mcscf::gradient::split_pairs;
 use fb_mcscf::home;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
 use super::forward::inputs_at;
-use super::w_checks::{check_w, uniform_pairs};
+use super::w_checks::check_w;
 use super::{
-    Adjoints, GPU0, QdGiven, QdLagrangian, Response, Seed, Solved, States, Tenants, on_the_host,
+    Adjoints, CasPart, FockTerms, GPU0, PairRule, QdGiven, QdLagrangian, Response, Seed, Solved,
+    States, Tenants, on_the_host,
 };
 use crate::integrals::Streamed;
 use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo, WalkOnto, WalkStage, other_target};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
 use crate::nevpt2::sc_adjoint::EnergyBars;
 
+pub(super) mod downstream;
 mod stages;
-
-use stages::{Rows, WeightTerms};
 
 impl<'a> Tenants<'a> {
     /// [`Self::qd_lagrangian`]'s and [`Self::qd_lagrangian_dynamic`]'s
@@ -73,7 +72,7 @@ impl<'a> Tenants<'a> {
             &mut PartMut<'_, f64>,
         ) -> Result<T>,
         response: Response<'_, '_, '_, '_>,
-        mut sums: Adjoints<'_, '_, H, X>,
+        mut sums: Adjoints<'_, H, LambdaAt<'_>, X>,
         solved: Solved<'_>,
     ) -> Result<QdLagrangian<T>> {
         let QdGiven {
@@ -245,7 +244,7 @@ impl<'a> Tenants<'a> {
         given: QdGiven<'_, '_, '_, '_, '_, 'a>,
         seed: Seed<T>,
         response: Response<'_, '_, '_, '_>,
-        mut sums: Adjoints<'_, '_, H, X>,
+        mut sums: Adjoints<'_, H, LambdaAt<'_>, X>,
         mut solved: Solved<'_>,
     ) -> Result<QdLagrangian<T>> {
         let QdGiven {
@@ -260,91 +259,45 @@ impl<'a> Tenants<'a> {
             omega,
             uniform,
         } = seed;
-        let (weights, energies, roots) = (point.weights, point.energies, point.roots);
-        let (dynamic, extra) = (response.dynamic, response.extra);
-        let n = weights.len();
-        let (len, pairs, count) = (n * self.dim, n * (n - 1) / 2, self.count);
-        let mix: Vec<f64> = (0..n).map(|r| w[r + n * r]).collect();
-
-        // 3. A^corr, z^c over it and ε_SA, Φ^SA added, X and A of the sums.
-        self.source(&point, held, &mut sums)?;
-        let (multipliers, before) =
-            self.qd_inactive(held, &qd.epsilon, solved.inactive, &roots, seed, dynamic)?;
-        let phi = self.qd_phi(held.gpu(GPU0), &point, b_mo, seed, &mut sums)?;
-        self.source(&point, held, &mut sums)?;
-
-        // 4. τ and ζ from M_ij = c_i · ȳ_j.
-        let b_scope = scope!("right-hand side");
-        let along = self.overlaps(held, &roots, seed)?;
-        let without = self.without_q_and_u;
-        let (mut beside, work) = self.beside();
-        let (b_o, rest) = work.split_at_mut(count);
-        let (b_c, rest) = rest.split_at_mut(len);
-        let (b_theta, rest) = rest.split_at_mut(pairs);
-        let tau = &mut rest[..pairs];
-        // The uniform space: E[W]'s reference block whole, its pairs' τ
-        // vanishing analytically at a state's W.
-        let dropped = if uniform {
-            uniform_pairs(&along, weights, energies, w, omega, tau, &mut *solved.zeta)?
-        } else {
-            split_pairs(&along, (weights, energies), (tau, &mut *solved.zeta))?;
-            0.0
+        let column = seed * self.roots;
+        let terms = FockTerms {
+            epsilon: &qd.epsilon,
+            seed: None,
+            column,
+            weighted: response.dynamic.is_some(),
         };
-
-        // With dynamic weights, q = W′ᵀ p, p_r = ⟨γ̄_SA, γ_r⟩ + ⟨𝒲, γ_r⟩,
-        // Φ's from ⟨c_r, y^c_r⟩ = 2 w_r ⟨𝒲, γ_r⟩; b_o's CAS part at ρ + q.
-        let bars = &qd.weight_bars;
-        let terms = WeightTerms::taken(dynamic, &point, &before, &along, bars, &mix, without);
-
-        // 5. b_c,r = ȳ_r − Σ_s (c_s · ȳ_r) c_s, then b_Θ, then b_o.
-        let mut rotations = 0;
-        for (at, rotates) in rotating_pairs(weights).enumerate() {
-            if rotates {
-                b_theta[rotations] = tau[at];
-                rotations += 1;
-            }
-        }
-        let scale = beside.ci_rows(held.gpu(GPU0), &roots, seed, &along, b_c)?;
-        let tau_scaled = if dropped > 0.0 { dropped / scale } else { 0.0 };
-        beside.fock_rows(&point, held, &terms.explicit, omega, solved.zeta, b_o)?;
-        beside.packed_rows(held.gpu(GPU0), b_o, extra)?;
-
-        drop(b_scope);
-        // 6. The Z-vector, one column, its unreduced residual held; with
-        // dynamic weights in the gradient's orientation.
-        let rows = Rows {
-            orbital: &b_o[..],
-            ci: &b_c[..],
-            theta: &b_theta[..rotations],
+        let inactive = self.inactive(held, &point, b_mo, &terms, &mut sums, solved.inactive)?;
+        // p_r = ⟨γ̄_SA, γ_r⟩ + ⟨𝒲, γ_r⟩.
+        let p: Vec<f64> = (inactive.p.iter().zip(&qd.weight_bars))
+            .map(|(phi, bar)| bar + phi)
+            .collect();
+        let cas = CasPart {
+            v: w,
+            omega,
+            pairs: match (uniform, omega == 0.0) {
+                (false, _) => PairRule::Divided,
+                (true, false) => PairRule::Whole,
+                (true, true) => PairRule::WholeDivided,
+            },
+            p: &p,
+            column,
         };
-        let (products, residual) = beside.zvector(held, response, &rows, &point, &mut solved)?;
-
-        // u = W′ᵀ a, a = Gᵀ Z (the solve's), and the mix ρ + q + u.
-        let a = match dynamic {
-            Some(d) => self.along_gradients(held, d, solved.z_o)?,
-            None => Vec::new(),
-        };
-        let (u, mix) = terms.mixed(&a, &mix, without);
-
-        // 7. The gate, on the summed A, at the mix's and ζ's RDMs; not of
-        // a folded solve's multipliers.
-        let folded = extra.is_some();
-        let asymmetry = self.qd_gate(&point, held, &mix, omega, &solved, folded)?;
+        let got = self.respond(held, &point, &cas, response, &mut sums, &mut solved)?;
         Ok(QdLagrangian {
-            asymmetry,
             walked: qd.walked,
             epsilon: qd.epsilon,
-            mix,
-            p: terms.p,
-            a,
-            q: terms.q,
-            u,
+            mix: got.mix,
+            p,
+            a: got.a,
+            q: got.q,
+            u: got.u,
             omega,
-            multipliers,
-            phi,
-            products,
-            residual,
-            tau: tau_scaled,
+            multipliers: inactive.multipliers,
+            phi: inactive.phi,
+            products: got.products,
+            residual: got.residual,
+            asymmetry: got.asymmetry,
+            tau: got.tau,
         })
     }
 
@@ -366,20 +319,22 @@ impl<'a> Tenants<'a> {
             return Ok(());
         };
         Err(Error::config(format!(
-            "nevpt2 QD Lagrangian: the coupled solve takes no {what}: lay the tenants out for \
-             the block solve"
+            "{} QD Lagrangian: the coupled solve takes no {what}: lay the tenants out for the \
+             block solve",
+            self.method
         )))
     }
 
-    /// M = Cᵀ ȳ over the roots, seed `seed`'s ȳ, `n × n` column-major on
-    /// the host, M_ij = c_i · ȳ_j: one gemm on gpu0 and one read.
+    /// M = Cᵀ ȳ over `roots`, the tenants' ȳ from its root `column`, `n × n`
+    /// column-major on the host, M_ij = c_i · ȳ_j: one gemm on gpu0 and one
+    /// read.
     fn overlaps(
         &mut self,
         held: &mut Held<'_>,
         roots: &Part<'_, f64>,
-        seed: usize,
+        column: usize,
     ) -> Result<Vec<f64>> {
-        let (n, dim) = (self.roots, self.dim);
+        let (n, dim) = (roots.len() / self.dim, self.dim);
         let overlaps = self
             .overlaps
             .as_mut()
@@ -396,7 +351,7 @@ impl<'a> Tenants<'a> {
             1.0,
             roots,
             di,
-            &part(&self.y, seed * n * dim, n * dim),
+            &part(&self.y, column * dim, n * dim),
             di,
             0.0,
             overlaps,

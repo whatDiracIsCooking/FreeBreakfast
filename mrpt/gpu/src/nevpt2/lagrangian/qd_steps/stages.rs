@@ -15,10 +15,13 @@ use fb_core_gpu::{scope, turn_read};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::{BlockTenants, Dynamic, Lambda};
 use fb_mcscf::{coupled, home};
+use fb_recipes::einsum::{Block, permute};
 
 use super::super::gate::{Over, Source, refuse};
-use super::super::{Adjoints, GPU0, Gate, Point, Response, Solved, Tenants, log_zvector};
-use crate::nevpt2::adjoint::{BRead, Functional, orbital_source};
+use super::super::{
+    Adjoints, FockTerms, GPU0, Gate, Point, Response, Solved, Tenants, log_zvector,
+};
+use crate::nevpt2::adjoint::{BRead, Functional, LambdaAt, orbital_source};
 use crate::nevpt2::zc;
 
 /// The Z-vector's right-hand sides: the orbital, CI and rotation rows.
@@ -31,6 +34,7 @@ pub(super) struct Rows<'r> {
 /// The tenants' fields the right-hand sides and the solve take beside the
 /// work those are carved from ([`Tenants::beside`]).
 pub(super) struct Beside<'t, 'a> {
+    pub(super) method: &'static str,
     pub(super) f: Functional,
     pub(super) dim: usize,
     pub(super) count: usize,
@@ -46,50 +50,36 @@ pub(super) struct Beside<'t, 'a> {
 }
 
 /// The dynamic weights' terms (the module's "Dynamic weights"): W′, none at
-/// fixed weights, p, q = W′ᵀ p and the explicit mix ρ + q.
+/// fixed weights, q = W′ᵀ p and the explicit mix ρ + q.
 pub(super) struct WeightTerms {
     pub(super) jacobian: Option<Vec<f64>>,
-    pub(super) p: Vec<f64>,
     pub(super) q: Vec<f64>,
     pub(super) explicit: Vec<f64>,
 }
 
 impl WeightTerms {
-    /// The terms at `dynamic`'s W′ from the roots' overlaps with ȳ `before`
-    /// and after (`along`) y^c joined it, E\[W\]'s `weight_bars` and the
-    /// mix ρ; q zero for the control (`without`).
+    /// The terms at `dynamic`'s W′ at the roots' `energies`, the functional's
+    /// explicit derivative `p` and the mix ρ; q zero for the control
+    /// (`without`).
     pub(super) fn taken(
         dynamic: Option<&Dynamic<'_>>,
-        point: &Point<'_>,
-        before: &[f64],
-        along: &[f64],
-        weight_bars: &[f64],
+        energies: &[f64],
+        p: &[f64],
         mix: &[f64],
         without: bool,
     ) -> Self {
-        let (weights, energies, n) = (point.weights, point.energies, point.weights.len());
         let jacobian = dynamic.map(|d| d.weights.0.jacobian(energies));
         let mut terms = Self {
             jacobian,
-            p: Vec::new(),
             q: Vec::new(),
             explicit: Vec::new(),
         };
-        let p: Vec<f64> = before
-            .iter()
-            .step_by(n + 1)
-            .enumerate()
-            .map(|(r, before)| {
-                let phi_r = (along[r + n * r] - before) / (2.0 * weights[r]);
-                weight_bars[r] + phi_r
-            })
-            .collect();
-        let mut q = terms.transposed(n, &p);
+        let mut q = terms.transposed(mix.len(), p);
         if without {
             q.fill(0.0);
         }
         let explicit: Vec<f64> = mix.iter().zip(&q).map(|(m, q)| m + q).collect();
-        (terms.p, terms.q, terms.explicit) = (p, q, explicit);
+        (terms.q, terms.explicit) = (q, explicit);
         terms
     }
 
@@ -125,7 +115,7 @@ impl<'a> Tenants<'a> {
         &mut self,
         point: &Point<'_>,
         held: &mut Held<'_>,
-        sums: &mut Adjoints<'_, '_, H, X>,
+        sums: &mut Adjoints<'_, H, LambdaAt<'_>, X>,
     ) -> Result<()> {
         let f = self.f;
         let mm = f.n_mo() * f.n_mo();
@@ -154,51 +144,56 @@ impl<'a> Tenants<'a> {
         Ok(())
     }
 
-    /// z^c over the tenants' A and `epsilon`, into `inactive` and up into the
-    /// tenants' z, and with `dynamic` weights E\[W\]'s own c_r · ȳ_r at seed
-    /// `seed`, before y^c joins ȳ.
+    /// z^c over the tenants' A, a Fock seed's own share added first, and ε,
+    /// into `inactive`; z = f̄ + z^c up into the tenants' z.
     #[track_caller]
     pub(super) fn qd_inactive(
         &mut self,
         held: &mut Held<'_>,
-        epsilon: &[f64],
+        terms: &FockTerms<'_>,
         inactive: &mut [f64],
-        roots: &Part<'_, f64>,
-        seed: usize,
-        dynamic: Option<&Dynamic<'_>>,
-    ) -> Result<(zc::Multipliers, Vec<f64>)> {
+    ) -> Result<zc::Multipliers> {
         let f = self.f;
         let mm = f.n_mo() * f.n_mo();
         let zc_scope = scope!("z^c");
-        let stream = held.gpu(GPU0).stream();
+        let gpu = held.gpu(GPU0);
+        if let Some(seed) = &terms.seed {
+            zc::add_seed_source(gpu, &f, &seed.fock, &seed.bar, &mut self.a, &mut self.z)?;
+        }
+        let stream = gpu.stream();
         let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
         let mut end = turn_read!(stream.download(end, &part(&self.a, 0, mm))?)?;
-        let multipliers = zc::multipliers(&f, &end[..mm], epsilon, inactive)?;
+        let multipliers =
+            zc::multipliers(&f, &end[..mm], terms.epsilon, inactive).map_err(|e| {
+                match terms.seed {
+                    Some(_) => e.with_context(format!("{} Lagrangian", self.method)),
+                    None => e,
+                }
+            })?;
         end[..mm].copy_from_slice(inactive);
         self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
-        // With dynamic weights, E[W]'s own c_r · ȳ_r, before y^c joins ȳ.
-        let before = match dynamic {
-            Some(_) => self.overlaps(held, roots, seed)?,
-            None => Vec::new(),
-        };
+        if let Some(seed) = &terms.seed {
+            let whole = Block::whole(&[mm]);
+            permute(gpu, 1.0, (&seed.bar, &whole), 1.0, (&mut self.z, &whole))?;
+        }
         drop(zc_scope);
-        Ok((multipliers, before))
+        Ok(multipliers)
     }
 
-    /// Φ^SA backwards at the weights ([`zc::adjoint_batched`]), added onto the
-    /// sums' h̄ and Λ and seed `seed`'s ȳ: Φ.
+    /// Φ^SA backwards at the point's weights ([`zc::adjoint_batched`]), added
+    /// onto the sums' h̄ and Λ and the tenants' ȳ from its root `column`: Φ.
     #[track_caller]
     pub(super) fn qd_phi<H: DeviceSliceMut<f64>, X>(
         &mut self,
         gpu: &GpuResources,
         point: &Point<'_>,
         b_mo: BRead<'_, '_, PinnedScratch<'a, f64>>,
-        seed: usize,
-        sums: &mut Adjoints<'_, '_, H, X>,
+        column: usize,
+        sums: &mut Adjoints<'_, H, LambdaAt<'_>, X>,
     ) -> Result<f64> {
         let f = self.f;
         let (mm, len) = (f.n_mo() * f.n_mo(), point.weights.len() * self.dim);
-        let y_at = seed * len;
+        let y_at = column * self.dim;
         let Point {
             h_mo,
             strings,
@@ -232,6 +227,7 @@ impl<'a> Tenants<'a> {
     /// fields the stages after it take, and the work the rows are carved from.
     pub(super) fn beside(&mut self) -> (Beside<'_, 'a>, &mut PinnedScratch<'a, f64>) {
         let beside = Beside {
+            method: self.method,
             f: self.f,
             dim: self.dim,
             count: self.count,
@@ -278,8 +274,9 @@ impl<'a> Tenants<'a> {
         let (theta, zeta): (&[f64], &[f64]) = (solved.theta, solved.zeta);
         if folded && self.gated && !self.folded {
             log::warn!(
-                "nevpt2 QD Lagrangian: a folded solve's multipliers are not its Lagrangian's: \
-                 its symmetry gate is skipped, its six blocks reported as zeros"
+                "{} QD Lagrangian: a folded solve's multipliers are not its Lagrangian's: \
+                 its symmetry gate is skipped, its six blocks reported as zeros",
+                self.method
             );
             self.folded = true;
         }
@@ -316,26 +313,27 @@ impl<'a> Tenants<'a> {
         // The control's Lagrangian is not stationary: its gate is reported.
         let asymmetry = match self.without_q_and_u {
             true => worst,
-            false => refuse(&worst)?,
+            false => refuse(self.method, &worst)?,
         };
         Ok(asymmetry)
     }
 }
 
 impl Beside<'_, '_> {
-    /// Step 5's CI rows, b_c,r = ȳ_r − Σ_s (c_s · ȳ_r) c_s over seed `seed`'s
-    /// ȳ, into `b_c`: ȳ's largest element, before the projection.
+    /// Step 5's CI rows, b_c,r = ȳ_r − Σ_s (c_s · ȳ_r) c_s over the
+    /// tenants' ȳ from its root `column`, into `b_c`: ȳ's largest element,
+    /// before the projection.
     #[track_caller]
     pub(super) fn ci_rows(
         &mut self,
         gpu: &GpuResources,
         roots: &Part<'_, f64>,
-        seed: usize,
+        column: usize,
         along: &[f64],
         b_c: &mut [f64],
     ) -> Result<f64> {
         let (dim, len) = (self.dim, b_c.len());
-        let (n, y_at) = (len / dim, seed * len);
+        let (n, y_at) = (len / dim, column * dim);
         let stream = gpu.stream();
         let end = home(self.host, "nevpt2 QD Lagrangian's");
         let end = turn_read!(stream.download(end, &part(self.y, y_at, len))?)?;
@@ -501,7 +499,7 @@ impl Beside<'_, '_> {
         };
         drop(solve_scope);
         log_zvector(
-            "nevpt2 QD Lagrangian",
+            &format!("{} QD Lagrangian", self.method),
             products[0],
             before,
             relaxed.counts(),
@@ -509,9 +507,9 @@ impl Beside<'_, '_> {
         let residual = residuals[0];
         if residual.is_nan() || residual > tolerance {
             return Err(Error::numerical(format!(
-                "nevpt2 QD Lagrangian: the Z-vector's unreduced residual is {residual:.3e} after \
-                 {} products, above the response tolerance {tolerance:e}",
-                products[0]
+                "{} QD Lagrangian: the Z-vector's unreduced residual is {residual:.3e} after {} \
+                 products, above the response tolerance {tolerance:e}",
+                self.method, products[0]
             )));
         }
         Ok((products[0], residual))

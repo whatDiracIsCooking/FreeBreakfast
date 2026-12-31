@@ -212,7 +212,7 @@ impl Tenants<'_> {
             room: &mut self.scratch,
         };
         let worst = gate.residues(point, &over, Source::Host(a), z_o, z_c)?;
-        refuse(&worst)
+        refuse(self.method, &worst)
     }
 }
 
@@ -810,13 +810,13 @@ impl Gate<'_> {
     }
 }
 
-/// The gate's refusal of `worst`, the first block past the bar in
+/// `method`'s gate's refusal of `worst`, the first block past the bar in
 /// [`BLOCKS`]' order.
-pub(super) fn refuse(worst: &[f64; 6]) -> Result<[f64; 6]> {
+pub(super) fn refuse(method: &str, worst: &[f64; 6]) -> Result<[f64; 6]> {
     for (k, &(_, _, name)) in BLOCKS.iter().enumerate() {
         if worst[k].is_nan() || worst[k] > ASYMMETRY {
             return Err(Error::numerical(format!(
-                "nevpt2 Lagrangian's gate: X^L is not symmetric on its {name} block, max \
+                "{method} Lagrangian's gate: X^L is not symmetric on its {name} block, max \
                  |X^L − X^Lᵀ| {:.3e} past {ASYMMETRY:e}",
                 worst[k]
             )));

@@ -136,7 +136,7 @@ pub(super) fn uniform_w(w: &[f64], weights: &[f64]) -> Result<f64> {
     Ok(omega)
 }
 
-/// The uniform space's pairs at `w` of trace `omega`
+/// The uniform space's pairs at `w`, `divided` at a coupling's
 /// (`docs/nevpt2_gradient.md`, "The uniform perturber space"), every pair
 /// r < s from `overlaps` (M_ij = c_i · ȳ_j at `i + n j`, ȳ without the
 /// reference block's): into `tau` the whole functional's τ_sr = c_s · ȳ_r
@@ -150,12 +150,11 @@ pub(super) fn uniform_pairs(
     weights: &[f64],
     energies: &[f64],
     w: &[f64],
-    omega: f64,
+    divided: bool,
     tau: &mut [f64],
     zeta: &mut [f64],
 ) -> Result<f64> {
-    let coupling = omega == 0.0;
-    if coupling {
+    if divided {
         split_pairs(overlaps, (weights, energies), (tau, zeta))?;
     }
     let n = weights.len();
@@ -164,11 +163,11 @@ pub(super) fn uniform_pairs(
     for (at, ((r, s), rotates)) in pairs.zip(rotating_pairs(weights)).enumerate() {
         let (w_rs, gap) = (2.0 * w[r + n * s], energies[s] - energies[r]);
         tau[at] = overlaps[s + n * r] - overlaps[r + n * s] + w_rs * gap;
-        zeta[at] = match (rotates, coupling) {
+        zeta[at] = match (rotates, divided) {
             (false, true) => w_rs - tau[at] / gap,
             _ => w_rs,
         };
-        if !rotates && !coupling {
+        if !rotates && !divided {
             worst = worst.max(tau[at].abs());
         }
     }

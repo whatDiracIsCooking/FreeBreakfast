@@ -92,8 +92,10 @@ use fb_recipes::einsum::{Block, permute};
 use super::adjoint::Functional;
 
 mod batched;
+mod seed;
 
 pub use batched::{adjoint_batched, adjoint_batched_scratch};
+pub use seed::add_seed_source;
 
 /// Below this gap (Eh) a core or virtual pair is near-degenerate, and its
 /// z is divided only where A resolves it. The demo's `PC_GAP_FLOOR`.

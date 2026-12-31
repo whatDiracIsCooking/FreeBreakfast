@@ -411,7 +411,7 @@ impl<'a> Tenants<'a> {
         ) -> Result<ClassEnergies>,
         response: Response<'_, '_, '_, '_>,
         gradient: &[f64],
-        mut sums: Adjoints<'_, '_, H, X>,
+        mut sums: Adjoints<'_, H, LambdaAt<'_>, X>,
         solved: Solved<'_>,
     ) -> Result<Lagrangian> {
         let Given {
@@ -535,7 +535,7 @@ impl<'a> Tenants<'a> {
             &mut Option<PinnedScratch<'a, f64>>,
             &mut PartMut<'_, f64>,
         ) -> Result<ClassEnergies>,
-        sums: &mut Adjoints<'_, '_, H, X>,
+        sums: &mut Adjoints<'_, H, LambdaAt<'_>, X>,
     ) -> Result<(ClassEnergies, Vec<f64>)> {
         let (f, dim) = (self.f, self.dim);
         let Root {
@@ -606,7 +606,7 @@ impl<'a> Tenants<'a> {
         call: Call<'_>,
         held: &mut Held<'_>,
         at: At<'_>,
-        sums: &mut Adjoints<'_, '_, H, X>,
+        sums: &mut Adjoints<'_, H, LambdaAt<'_>, X>,
         epsilon: &[f64],
         inactive: &mut [f64],
     ) -> Result<zc::Multipliers> {
@@ -645,7 +645,7 @@ impl<'a> Tenants<'a> {
         h_mo: Part<'_, f64>,
         b: BRead<'_, '_, PinnedScratch<'a, f64>>,
         root: &Root<'_>,
-        sums: &mut Adjoints<'_, '_, H, X>,
+        sums: &mut Adjoints<'_, H, LambdaAt<'_>, X>,
     ) -> Result<f64> {
         let (f, dim) = (self.f, self.dim);
         let mm = f.n_mo() * f.n_mo();
@@ -717,6 +717,6 @@ impl<'a> Tenants<'a> {
             )?,
             _ => [0.0; 6],
         };
-        refuse(&worst)
+        refuse(self.method, &worst)
     }
 }
