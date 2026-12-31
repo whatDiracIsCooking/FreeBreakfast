@@ -89,9 +89,9 @@ const STATIONARY: f64 = 1e-7;
 const TRANSFORM: f64 = 1e-12;
 /// The guard, absolute. κ_oo,pq divides f^(x)_pq, linear in the root's
 /// error with coefficients of order one, by ε_p − ε_q, at least 1.4e-3 Eh
-/// here; the root's error is at most its residual, 7.6e-13 Eh at the
-/// point's relative 1e-14, over the 0.81 Eh to the next state, 9.4e-13,
-/// and the quotient 6.6e-10.
+/// here; the root's error is at most its residual, 6.9e-13 Eh
+/// ([`Cas::tight`]), over the 0.81 Eh to the next state, 8.5e-13, and the
+/// quotient 6.0e-10.
 const GUARD: f64 = 1e-9;
 
 /// What the probe saw: the point's f blocks and ε, each coordinate's
@@ -308,7 +308,7 @@ impl Step<Run<ProbeOutput, Write>> for Probe {
         let f = s.functional();
         let (m, q, dim, count) = (f.n_mo(), f.counts.aux, s.dim(), s.count());
         let (mut device, mut pinned) = (Layout::new(), Layout::new());
-        let cas = Cas::new(s, budget, (&mut device, &mut pinned))?;
+        let cas = Cas::new(s, budget, (&mut device, &mut pinned))?.tight();
         let (need, host) = tangents_scratch(&f, dim, K)?;
         let scratch = device.span(need);
         budget.scratch(0, Kind::Device, device.bytes());

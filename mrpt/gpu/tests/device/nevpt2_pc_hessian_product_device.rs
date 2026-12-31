@@ -48,7 +48,7 @@
 //!
 //! **Backend independence.** Every input the checks read is built on the
 //! host from the committed JSON and fixed seeds; the root differs between
-//! cards by its solver's 1e-14 residual alone, which the guard bounds.
+//! cards by its solver's 1e-12 residual alone, which the guard bounds.
 
 #![expect(
     clippy::disallowed_macros,
