@@ -1,0 +1,2039 @@
+{
+ "psb3": {
+  "dz": {
+   "n_ao": 124,
+   "n_virtual": 99,
+   "n_aux": 604,
+   "energies": [
+    -248.95044604916052,
+    -248.91082144589163,
+    -248.7818420469425
+   ],
+   "gap_ev": 1.0782403843938242,
+   "gradient_max": [
+    0.22283349395496366,
+    0.2684925544571941
+   ],
+   "coupling_max": 0.4154891643755872,
+   "casscf_gradient": 4.350428181812935e-09,
+   "casscf_bar": 1e-07,
+   "z_residuals": [
+    [
+     3.886e-07,
+     1e-06
+    ],
+    [
+     4.429e-07,
+     1e-06
+    ],
+    [
+     6.596e-09,
+     1.303e-08
+    ]
+   ],
+   "converged_macro": 7,
+   "converged_gradient": 3.756392341747441e-09,
+   "counts": {
+    "runs_s": 9.517934744,
+    "execute_s": 9.469823537,
+    "write_s": 0.003588173,
+    "blocked_s": 7.768814128000001,
+    "syncs": 13185,
+    "jk_total": 371,
+    "macro": 6,
+    "jk": 149,
+    "hessian": 48,
+    "casscf_sigmas": 2809,
+    "z_sigmas": 4625,
+    "probe": 0,
+    "products": [
+     25,
+     25,
+     31
+    ],
+    "planned": "1.30 GiB",
+    "cap": "11.65 GiB",
+    "claims": [
+     [
+      "EriRows",
+      604,
+      604,
+      "36.27 MiB"
+     ],
+     [
+      "LambdaCore",
+      19,
+      19,
+      "32.57 MiB"
+     ],
+     [
+      "BMoCorners",
+      118,
+      118,
+      "17.34 MiB"
+     ],
+     [
+      "BMoWhole",
+      1,
+      1,
+      "70.85 MiB"
+     ],
+     [
+      "GammaStores",
+      124,
+      124,
+      "283.42 MiB"
+     ],
+     [
+      "LambdaRest",
+      105,
+      105,
+      "179.99 MiB"
+     ]
+    ],
+    "commit": "e30e0c360",
+    "load_start": 1.72607421875,
+    "vram_before_mib": 57,
+    "vram_peak_mib": 2008
+   },
+   "seconds": 10.177147388458252,
+   "guess": 7.0411e-05,
+   "rows": {
+    "The SCF and B's build (overlap to scf, seven steps)": 0.765177,
+    "The CASSCF": 1.782041202,
+    "H̃'s point: h, B over every pair, F, the Hessian": 0.114177943,
+    "rest: QD forward, H_eff": 1.6900000000000001e-06,
+    "The forward builders: the shared arrays, the rest": 0.043206086000000005,
+    "Each root's `rdm3`": 0.0016001300000000002,
+    "The pair's `trans_rdm3`": 0.0012310250000000002,
+    "E[W]'s walk forward": 0.33433664700000004,
+    "The class walks backwards": 2.7345491550000003,
+    "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off": 0.0032847590000000004,
+    "The builders backwards": 0.040390532,
+    "The RDM adjoints: `rdm3_adjoint`": 0.005347276000000001,
+    "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows": 0.0,
+    "E[W] backwards' held forward arrays": 0.0,
+    "E[W] backwards' walk targets": 0.0,
+    "rest: E[W] backwards": 0.00025470200000000004,
+    "The state's orbital source, z^c and Φ, right-hand side": 0.26832799,
+    "The Lagrangian's Z-vector": 1.0176526780000001,
+    "The Lagrangian's symmetry gate": 6.000000000000001e-08,
+    "h_PQ's orbital source, z^c and Φ, right-hand side": 0.165821579,
+    "h_PQ's Z-vector": 0.614581731,
+    "h_PQ's symmetry gate": 3.0000000000000004e-08,
+    "rest: h_PQ lagrangian": 2.056e-05,
+    "D^PT2's second forward walk of the diagonal pairs' kets": 0.114101029,
+    "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)": 0.009821521000000001,
+    "rest: lagrangian": 0.006644901000000001,
+    "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)": 0.008979829,
+    "The derivative passes' prelude: J/K at the point": 0.035978208000000005,
+    "The derivative pass, an adjoint each": 1.360869981,
+    "rest: df_gradient": 2.002e-05,
+    "densities": 8.358100000000001e-05,
+    "The one-electron gradient, host": 0.065839511,
+    "The host sum: `gradient`'s metric terms": 0.009046491,
+    "rest: gradient": 5.9600000000000005e-06,
+    "The host sum: `nac`'s one-electron terms": 0.014539177,
+    "rest: nac": 1.76e-06
+   }
+  },
+  "dz-no-hp": {
+   "n_ao": 100,
+   "n_virtual": 75,
+   "n_aux": 604,
+   "energies": [
+    -248.86945894587157,
+    -248.83002329292077,
+    -248.70054706539258
+   ],
+   "gap_ev": 1.0730987843069608,
+   "gradient_max": [
+    0.2207425038699391,
+    0.26596227670866135
+   ],
+   "coupling_max": 0.42249319186399026,
+   "casscf_gradient": 7.670484301553052e-09,
+   "casscf_bar": 1e-07,
+   "z_residuals": [
+    [
+     3.743e-07,
+     1e-06
+    ],
+    [
+     4.865e-07,
+     1e-06
+    ],
+    [
+     7.63e-09,
+     1.299e-08
+    ]
+   ],
+   "converged_macro": 7,
+   "converged_gradient": 3.1680630361042252e-09,
+   "counts": {
+    "runs_s": 7.817169886,
+    "execute_s": 7.776843693000001,
+    "write_s": 0.002942001,
+    "blocked_s": 6.1695223630000005,
+    "syncs": 12852,
+    "jk_total": 361,
+    "macro": 6,
+    "jk": 141,
+    "hessian": 44,
+    "casscf_sigmas": 2533,
+    "z_sigmas": 4628,
+    "probe": 0,
+    "products": [
+     24,
+     25,
+     31
+    ],
+    "planned": "915.39 MiB",
+    "cap": "11.65 GiB",
+    "claims": [
+     [
+      "EriRows",
+      604,
+      604,
+      "23.71 MiB"
+     ],
+     [
+      "LambdaCore",
+      19,
+      19,
+      "26.27 MiB"
+     ],
+     [
+      "BMoCorners",
+      94,
+      94,
+      "13.13 MiB"
+     ],
+     [
+      "BMoWhole",
+      1,
+      1,
+      "46.08 MiB"
+     ],
+     [
+      "GammaStores",
+      100,
+      100,
+      "184.33 MiB"
+     ],
+     [
+      "LambdaRest",
+      81,
+      81,
+      "111.98 MiB"
+     ]
+    ],
+    "commit": "e30e0c360",
+    "load_start": 2.080078125,
+    "vram_before_mib": 57,
+    "vram_peak_mib": 1730
+   },
+   "seconds": 8.395199537277222,
+   "guess": 0.001782649,
+   "rows": {
+    "The SCF and B's build (overlap to scf, seven steps)": 0.705616011,
+    "The CASSCF": 1.54106078,
+    "H̃'s point: h, B over every pair, F, the Hessian": 0.09174407700000001,
+    "rest: QD forward, H_eff": 1.8800000000000002e-06,
+    "The forward builders: the shared arrays, the rest": 0.031396485,
+    "Each root's `rdm3`": 0.0016611070000000002,
+    "The pair's `trans_rdm3`": 0.001281804,
+    "E[W]'s walk forward": 0.253049385,
+    "The class walks backwards": 1.8490069150000001,
+    "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off": 0.0033311850000000004,
+    "The builders backwards": 0.032001309,
+    "The RDM adjoints: `rdm3_adjoint`": 0.005380778,
+    "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows": 0.0,
+    "E[W] backwards' held forward arrays": 0.0,
+    "E[W] backwards' walk targets": 0.0,
+    "rest: E[W] backwards": 0.000259614,
+    "The state's orbital source, z^c and Φ, right-hand side": 0.20248792599999998,
+    "The Lagrangian's Z-vector": 0.91180289,
+    "The Lagrangian's symmetry gate": 7e-08,
+    "h_PQ's orbital source, z^c and Φ, right-hand side": 0.127103654,
+    "h_PQ's Z-vector": 0.561316437,
+    "h_PQ's symmetry gate": 3.0000000000000004e-08,
+    "rest: h_PQ lagrangian": 2.021e-05,
+    "D^PT2's second forward walk of the diagonal pairs' kets": 0.111661569,
+    "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)": 0.009006816,
+    "rest: lagrangian": 0.004095725000000001,
+    "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)": 0.007240598000000001,
+    "The derivative passes' prelude: J/K at the point": 0.029324462000000003,
+    "The derivative pass, an adjoint each": 1.2505315430000001,
+    "rest: df_gradient": 2.0271000000000003e-05,
+    "densities": 5.1811e-05,
+    "The one-electron gradient, host": 0.064007031,
+    "The host sum: `gradient`'s metric terms": 0.008634092000000001,
+    "rest: gradient": 5.410000000000001e-06,
+    "The host sum: `nac`'s one-electron terms": 0.014066131,
+    "rest: nac": 1.8800000000000002e-06
+   },
+   "against": {
+    "energy": [
+     0.08098710328894754,
+     0.08079815297085702
+    ],
+    "gap_ev": -0.005141600086863418,
+    "gradient_max": [
+     0.004357435686983546,
+     0.004351830421259972
+    ],
+    "gradient_rms": [
+     0.0017613735003699181,
+     0.0017519980826784895
+    ],
+    "difference_max": 0.0007403926453792842,
+    "along_xh": [
+     -0.003427698471667799,
+     -0.0034009455754859695
+    ],
+    "stretch_part": [
+     0.9054924839573598,
+     0.8772193174646712
+    ],
+    "coupling_max": 0.019636463215532963,
+    "coupling_norm": 0.016116599181594138,
+    "coupling_cos": 0.9999252638049138,
+    "h_max": 0.015017912720004375,
+    "active": [
+     0.9999381755911958,
+     0.9998854668725768,
+     0.9998788994138892,
+     0.9998298619138822,
+     0.999722044056352,
+     0.9996103253040889
+    ],
+    "states": [
+     [
+      0.9999933890984908,
+      0.0005626136345726393
+     ],
+     [
+      0.0005635284010222865,
+      0.9999961445651085
+     ]
+    ]
+   }
+  },
+  "6-31gs": {
+   "n_ao": 100,
+   "n_virtual": 75,
+   "n_aux": 604,
+   "energies": [
+    -248.88365866565084,
+    -248.84382965971568,
+    -248.71485815357053
+   ],
+   "gap_ev": 1.0838024642954123,
+   "gradient_max": [
+    0.21206882418113082,
+    0.26016565267528335
+   ],
+   "coupling_max": 0.41006267439239497,
+   "casscf_gradient": 9.709020118191221e-09,
+   "casscf_bar": 1e-07,
+   "z_residuals": [
+    [
+     5.789e-07,
+     1e-06
+    ],
+    [
+     6.158e-07,
+     1e-06
+    ],
+    [
+     7.605e-09,
+     1.242e-08
+    ]
+   ],
+   "converged_macro": 7,
+   "converged_gradient": 7.883539384554399e-09,
+   "counts": {
+    "runs_s": 7.3055839030000005,
+    "execute_s": 7.2498866820000005,
+    "write_s": 0.0028833500000000002,
+    "blocked_s": 5.747576872000001,
+    "syncs": 12377,
+    "jk_total": 346,
+    "macro": 6,
+    "jk": 135,
+    "hessian": 41,
+    "casscf_sigmas": 2381,
+    "z_sigmas": 4410,
+    "probe": 0,
+    "products": [
+     23,
+     24,
+     29
+    ],
+    "planned": "915.39 MiB",
+    "cap": "11.65 GiB",
+    "claims": [
+     [
+      "EriRows",
+      604,
+      604,
+      "23.71 MiB"
+     ],
+     [
+      "LambdaCore",
+      19,
+      19,
+      "26.27 MiB"
+     ],
+     [
+      "BMoCorners",
+      94,
+      94,
+      "13.13 MiB"
+     ],
+     [
+      "BMoWhole",
+      1,
+      1,
+      "46.08 MiB"
+     ],
+     [
+      "GammaStores",
+      100,
+      100,
+      "184.33 MiB"
+     ],
+     [
+      "LambdaRest",
+      81,
+      81,
+      "111.98 MiB"
+     ]
+    ],
+    "commit": "e30e0c360",
+    "load_start": 1.9736328125,
+    "vram_before_mib": 57,
+    "vram_peak_mib": 1730
+   },
+   "seconds": 8.188949346542358,
+   "guess": 5.249e-05,
+   "rows": {
+    "The SCF and B's build (overlap to scf, seven steps)": 0.863049723,
+    "The CASSCF": 1.4503538610000002,
+    "H̃'s point: h, B over every pair, F, the Hessian": 0.08951323200000001,
+    "rest: QD forward, H_eff": 1.57e-06,
+    "The forward builders: the shared arrays, the rest": 0.031339503000000005,
+    "Each root's `rdm3`": 0.001630226,
+    "The pair's `trans_rdm3`": 0.0012582930000000002,
+    "E[W]'s walk forward": 0.25258467,
+    "The class walks backwards": 1.8505080470000002,
+    "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off": 0.0033109740000000004,
+    "The builders backwards": 0.032311714000000005,
+    "The RDM adjoints: `rdm3_adjoint`": 0.0054733460000000005,
+    "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows": 0.0,
+    "E[W] backwards' held forward arrays": 0.0,
+    "E[W] backwards' walk targets": 0.0,
+    "rest: E[W] backwards": 0.000262922,
+    "The state's orbital source, z^c and Φ, right-hand side": 0.174882808,
+    "The Lagrangian's Z-vector": 0.8625464070000001,
+    "The Lagrangian's symmetry gate": 7e-08,
+    "h_PQ's orbital source, z^c and Φ, right-hand side": 0.114693241,
+    "h_PQ's Z-vector": 0.519371445,
+    "h_PQ's symmetry gate": 3.0000000000000004e-08,
+    "rest: h_PQ lagrangian": 2.078e-05,
+    "D^PT2's second forward walk of the diagonal pairs' kets": 0.111043233,
+    "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)": 0.008966532000000001,
+    "rest: lagrangian": 0.004071334,
+    "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)": 0.007105973000000001,
+    "The derivative passes' prelude: J/K at the point": 0.028022378,
+    "The derivative pass, an adjoint each": 0.8657923000000001,
+    "rest: df_gradient": 2.135e-05,
+    "densities": 5.0900000000000004e-05,
+    "The one-electron gradient, host": 0.015024755,
+    "The host sum: `gradient`'s metric terms": 0.006072622000000001,
+    "rest: gradient": 6.8500000000000005e-06,
+    "The host sum: `nac`'s one-electron terms": 0.006290844,
+    "rest: nac": 1.97e-06
+   },
+   "against": {
+    "energy": [
+     0.06678738350967706,
+     0.06699178617594725
+    ],
+    "gap_ev": 0.005562079901588144,
+    "gradient_max": [
+     0.010764669773832836,
+     0.008326901781910756
+    ],
+    "gradient_rms": [
+     0.00308898963176843,
+     0.002743872366992649
+    ],
+    "difference_max": 0.0024377679919220796,
+    "along_xh": [
+     0.004272102147860809,
+     0.004309601507888649
+    ],
+    "stretch_part": [
+     0.17891887642305035,
+     0.20451406380491924
+    ],
+    "coupling_max": 0.014387705593793489,
+    "coupling_norm": -0.00940352273429701,
+    "coupling_cos": 0.9999288596145183,
+    "h_max": 0.011982014173095488,
+    "active": [
+     0.9996659741053268,
+     0.9995484184379391,
+     0.9994140052640886,
+     0.9993921686443645,
+     0.9992395852256302,
+     0.9991611880941983
+    ],
+    "states": [
+     [
+      0.9999717866261159,
+      0.00030653238054365316
+     ],
+     [
+      0.0003039781888629011,
+      0.9999847633810097
+     ]
+    ]
+   }
+  }
+ },
+ "decapentaene": {
+  "dz": {
+   "n_ao": 200,
+   "n_virtual": 159,
+   "n_aux": 976,
+   "energies": [
+    -386.9621125525374,
+    -386.79677635920257
+   ],
+   "gap_ev": 4.499027017275619,
+   "gradient_max": [
+    0.026425959632717877,
+    0.11896968260688165
+   ],
+   "coupling_max": 0.3277746839064746,
+   "casscf_gradient": 8.390321555816012e-08,
+   "casscf_bar": 1e-06,
+   "z_residuals": [
+    [
+     4.395e-07,
+     1e-06
+    ],
+    [
+     4.641e-07,
+     1e-06
+    ],
+    [
+     7.066e-08,
+     1.653e-07
+    ]
+   ],
+   "converged_macro": 6,
+   "converged_gradient": 5.496328145460629e-08,
+   "counts": {
+    "runs_s": 37.671378484,
+    "execute_s": 37.61516574,
+    "write_s": 0.010181579000000001,
+    "blocked_s": 34.860473222,
+    "syncs": 9419,
+    "jk_total": 150,
+    "macro": 3,
+    "jk": 49,
+    "hessian": 9,
+    "casscf_sigmas": 544,
+    "z_sigmas": 1499,
+    "probe": 0,
+    "products": [
+     6,
+     7,
+     7
+    ],
+    "planned": "5.63 GiB",
+    "cap": "11.65 GiB",
+    "claims": [
+     [
+      "EriRows",
+      976,
+      976,
+      "151.13 MiB"
+     ],
+     [
+      "LambdaCore",
+      31,
+      31,
+      "138.50 MiB"
+     ],
+     [
+      "BMoCorners",
+      190,
+      190,
+      "73.41 MiB"
+     ],
+     [
+      "BMoWhole",
+      1,
+      1,
+      "297.85 MiB"
+     ],
+     [
+      "GammaStores",
+      200,
+      200,
+      "1.16 GiB"
+     ],
+     [
+      "LambdaRest",
+      169,
+      169,
+      "755.05 MiB"
+     ]
+    ],
+    "commit": "e30e0c360",
+    "load_start": 1.861328125,
+    "vram_before_mib": 57,
+    "vram_peak_mib": 6574
+   },
+   "seconds": 40.02263045310974,
+   "guess": 6.501e-05,
+   "rows": {
+    "The SCF and B's build (overlap to scf, seven steps)": 1.3928286710000002,
+    "The CASSCF": 3.524958594,
+    "H̃'s point: h, B over every pair, F, the Hessian": 0.7750787680000001,
+    "rest: QD forward, H_eff": 2.1800000000000003e-06,
+    "The forward builders: the shared arrays, the rest": 0.145459829,
+    "Each root's `rdm3`": 0.635890413,
+    "The pair's `trans_rdm3`": 0.16685417600000002,
+    "E[W]'s walk forward": 1.5897261980000001,
+    "The class walks backwards": 12.209416697,
+    "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off": 0.619932256,
+    "The builders backwards": 0.14176098,
+    "The RDM adjoints: `rdm3_adjoint`": 3.736366518,
+    "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows": 0.0,
+    "E[W] backwards' held forward arrays": 0.0,
+    "E[W] backwards' walk targets": 0.0,
+    "rest: E[W] backwards": 0.000270442,
+    "The state's orbital source, z^c and Φ, right-hand side": 1.629885384,
+    "The Lagrangian's Z-vector": 2.814881728,
+    "The Lagrangian's symmetry gate": 6.000000000000001e-08,
+    "h_PQ's orbital source, z^c and Φ, right-hand side": 1.047261212,
+    "h_PQ's Z-vector": 1.5008319010000002,
+    "h_PQ's symmetry gate": 3.0000000000000004e-08,
+    "rest: h_PQ lagrangian": 3.8e-05,
+    "D^PT2's second forward walk of the diagonal pairs' kets": 0.928182523,
+    "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)": 0.097692071,
+    "rest: lagrangian": 0.027945146,
+    "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)": 0.029284579,
+    "The derivative passes' prelude: J/K at the point": 0.260219818,
+    "The derivative pass, an adjoint each": 4.179332875,
+    "rest: df_gradient": 0.000261213,
+    "densities": 0.000164165,
+    "The one-electron gradient, host": 0.167060337,
+    "The host sum: `gradient`'s metric terms": 0.017728729000000002,
+    "rest: gradient": 5.211000000000001e-06,
+    "The host sum: `nac`'s one-electron terms": 0.03205546,
+    "rest: nac": 2.3200000000000002e-06
+   },
+   "active": [
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    42,
+    46,
+    47
+   ]
+  },
+  "dz-no-hp": {
+   "n_ao": 164,
+   "n_virtual": 123,
+   "n_aux": 976,
+   "energies": [
+    -386.8456835658278,
+    -386.680020090607
+   ],
+   "gap_ev": 4.507932811086139,
+   "gradient_max": [
+    0.02441157131627847,
+    0.11981966453355306
+   ],
+   "coupling_max": 0.328932967869395,
+   "casscf_gradient": 8.75662595392712e-08,
+   "casscf_bar": 1e-06,
+   "z_residuals": [
+    [
+     4.354e-07,
+     1e-06
+    ],
+    [
+     4.613e-07,
+     1e-06
+    ],
+    [
+     7.081e-08,
+     1.657e-07
+    ]
+   ],
+   "converged_macro": 6,
+   "converged_gradient": 5.3918263469214055e-08,
+   "counts": {
+    "runs_s": 31.460090076000004,
+    "execute_s": 31.413900779000002,
+    "write_s": 0.009915229000000001,
+    "blocked_s": 28.982968030000002,
+    "syncs": 8177,
+    "jk_total": 150,
+    "macro": 3,
+    "jk": 49,
+    "hessian": 9,
+    "casscf_sigmas": 543,
+    "z_sigmas": 1501,
+    "probe": 0,
+    "products": [
+     6,
+     7,
+     7
+    ],
+    "planned": "4.19 GiB",
+    "cap": "11.65 GiB",
+    "claims": [
+     [
+      "EriRows",
+      976,
+      976,
+      "101.94 MiB"
+     ],
+     [
+      "LambdaCore",
+      31,
+      31,
+      "113.57 MiB"
+     ],
+     [
+      "BMoCorners",
+      154,
+      154,
+      "56.79 MiB"
+     ],
+     [
+      "BMoWhole",
+      1,
+      1,
+      "200.28 MiB"
+     ],
+     [
+      "GammaStores",
+      164,
+      164,
+      "801.10 MiB"
+     ],
+     [
+      "LambdaRest",
+      133,
+      133,
+      "487.26 MiB"
+     ]
+    ],
+    "commit": "e30e0c360",
+    "load_start": 2.013671875,
+    "vram_before_mib": 57,
+    "vram_peak_mib": 4967
+   },
+   "seconds": 33.27114677429199,
+   "guess": 0.000954387,
+   "rows": {
+    "The SCF and B's build (overlap to scf, seven steps)": 1.219403833,
+    "The CASSCF": 3.05666304,
+    "H̃'s point: h, B over every pair, F, the Hessian": 0.567779975,
+    "rest: QD forward, H_eff": 3.2000000000000003e-06,
+    "The forward builders: the shared arrays, the rest": 0.116956687,
+    "Each root's `rdm3`": 0.6388946480000001,
+    "The pair's `trans_rdm3`": 0.16795355,
+    "E[W]'s walk forward": 1.340775944,
+    "The class walks backwards": 9.169316059,
+    "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off": 0.6230377260000001,
+    "The builders backwards": 0.113597003,
+    "The RDM adjoints: `rdm3_adjoint`": 3.742966931,
+    "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows": 0.0,
+    "E[W] backwards' held forward arrays": 0.0,
+    "E[W] backwards' walk targets": 0.0,
+    "rest: E[W] backwards": 0.000312277,
+    "The state's orbital source, z^c and Φ, right-hand side": 1.160416636,
+    "The Lagrangian's Z-vector": 2.5749040680000004,
+    "The Lagrangian's symmetry gate": 8e-08,
+    "h_PQ's orbital source, z^c and Φ, right-hand side": 0.7513484880000001,
+    "h_PQ's Z-vector": 1.375730844,
+    "h_PQ's symmetry gate": 4e-08,
+    "rest: h_PQ lagrangian": 4.3591e-05,
+    "D^PT2's second forward walk of the diagonal pairs' kets": 0.9197736780000001,
+    "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)": 0.09445499,
+    "rest: lagrangian": 0.019700142,
+    "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)": 0.022341525,
+    "The derivative passes' prelude: J/K at the point": 0.204712143,
+    "The derivative pass, an adjoint each": 3.348292997,
+    "rest: df_gradient": 0.000281547,
+    "densities": 0.000147994,
+    "The one-electron gradient, host": 0.174797272,
+    "The host sum: `gradient`'s metric terms": 0.02161628,
+    "rest: gradient": 1.038e-05,
+    "The host sum: `nac`'s one-electron terms": 0.033853008000000004,
+    "rest: nac": 3.5000000000000004e-06
+   },
+   "active": [
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    42,
+    46,
+    47
+   ],
+   "against": {
+    "energy": [
+     0.11642898670959312,
+     0.11675626859556587
+    ],
+    "gap_ev": 0.008905793810519962,
+    "gradient_max": [
+     0.0031376437802852486,
+     0.003162646531764679
+    ],
+    "gradient_rms": [
+     0.0014172279157791319,
+     0.0014410660101526736
+    ],
+    "difference_max": 0.0004873329249741598,
+    "along_xh": [
+     -0.002703409571206112,
+     -0.0027140307912741687
+    ],
+    "stretch_part": [
+     0.9691823173685972,
+     0.9492550092900851
+    ],
+    "coupling_max": 0.003533781038595849,
+    "coupling_norm": 0.0032802321356100173,
+    "coupling_cos": 0.9999991954760935,
+    "h_max": 0.0055202694285307885,
+    "active": [
+     0.9998706257157199,
+     0.9998686549853264,
+     0.9998672117222815,
+     0.9998649921736359,
+     0.9998640117623696,
+     0.9998614148392239,
+     0.9998510678969698,
+     0.9998459609831621,
+     0.9997299283868721,
+     0.9997219565185173
+    ],
+    "states": [
+     [
+      0.9999981631022432,
+      0.0003527364975484672
+     ],
+     [
+      0.00035241721007612983,
+      0.9999981649690194
+     ]
+    ]
+   }
+  },
+  "6-31gs": {
+   "n_ao": 164,
+   "n_virtual": 123,
+   "n_aux": 976,
+   "energies": [
+    -386.8563150369669,
+    -386.69119460675586
+   ],
+   "gap_ev": 4.493155803576896,
+   "gradient_max": [
+    0.02173181186529405,
+    0.11777225032585478
+   ],
+   "coupling_max": 0.33537798443825495,
+   "casscf_gradient": 6.410833245046364e-08,
+   "casscf_bar": 1e-06,
+   "z_residuals": [
+    [
+     3.993e-07,
+     1e-06
+    ],
+    [
+     6.018e-07,
+     1e-06
+    ],
+    [
+     6.715e-08,
+     1.651e-07
+    ]
+   ],
+   "converged_macro": 6,
+   "converged_gradient": 8.557549173138326e-08,
+   "counts": {
+    "runs_s": 30.926527901000004,
+    "execute_s": 30.881408789,
+    "write_s": 0.009690755,
+    "blocked_s": 28.802889249000003,
+    "syncs": 8103,
+    "jk_total": 148,
+    "macro": 3,
+    "jk": 49,
+    "hessian": 9,
+    "casscf_sigmas": 548,
+    "z_sigmas": 1452,
+    "probe": 0,
+    "products": [
+     6,
+     6,
+     7
+    ],
+    "planned": "4.19 GiB",
+    "cap": "11.65 GiB",
+    "claims": [
+     [
+      "EriRows",
+      976,
+      976,
+      "101.94 MiB"
+     ],
+     [
+      "LambdaCore",
+      31,
+      31,
+      "113.57 MiB"
+     ],
+     [
+      "BMoCorners",
+      154,
+      154,
+      "56.79 MiB"
+     ],
+     [
+      "BMoWhole",
+      1,
+      1,
+      "200.28 MiB"
+     ],
+     [
+      "GammaStores",
+      164,
+      164,
+      "801.10 MiB"
+     ],
+     [
+      "LambdaRest",
+      133,
+      133,
+      "487.26 MiB"
+     ]
+    ],
+    "commit": "e30e0c360",
+    "load_start": 3.35009765625,
+    "vram_before_mib": 57,
+    "vram_peak_mib": 5106
+   },
+   "seconds": 32.758931398391724,
+   "guess": 5.2481e-05,
+   "rows": {
+    "The SCF and B's build (overlap to scf, seven steps)": 1.1938046530000002,
+    "The CASSCF": 3.058841837,
+    "H̃'s point: h, B over every pair, F, the Hessian": 0.5631808110000001,
+    "rest: QD forward, H_eff": 2.28e-06,
+    "The forward builders: the shared arrays, the rest": 0.11464185700000001,
+    "Each root's `rdm3`": 0.6375630250000001,
+    "The pair's `trans_rdm3`": 0.167634092,
+    "E[W]'s walk forward": 1.327830791,
+    "The class walks backwards": 9.160064010000001,
+    "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off": 0.623408001,
+    "The builders backwards": 0.112757755,
+    "The RDM adjoints: `rdm3_adjoint`": 3.74088492,
+    "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows": 0.0,
+    "E[W] backwards' held forward arrays": 0.0,
+    "E[W] backwards' walk targets": 0.0,
+    "rest: E[W] backwards": 0.000275206,
+    "The state's orbital source, z^c and Φ, right-hand side": 1.155724444,
+    "The Lagrangian's Z-vector": 2.423458703,
+    "The Lagrangian's symmetry gate": 7e-08,
+    "h_PQ's orbital source, z^c and Φ, right-hand side": 0.7491087890000001,
+    "h_PQ's Z-vector": 1.377449573,
+    "h_PQ's symmetry gate": 4e-08,
+    "rest: h_PQ lagrangian": 3.4410000000000004e-05,
+    "D^PT2's second forward walk of the diagonal pairs' kets": 0.913489753,
+    "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)": 0.094235698,
+    "rest: lagrangian": 0.018376372000000002,
+    "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)": 0.022004388,
+    "The derivative passes' prelude: J/K at the point": 0.20345927100000002,
+    "The derivative pass, an adjoint each": 3.202035539,
+    "rest: df_gradient": 0.000263976,
+    "densities": 0.000118633,
+    "The one-electron gradient, host": 0.040155773000000006,
+    "The host sum: `gradient`'s metric terms": 0.012829185000000002,
+    "rest: gradient": 7.440000000000001e-06,
+    "The host sum: `nac`'s one-electron terms": 0.012885176000000002,
+    "rest: nac": 1.43e-06
+   },
+   "active": [
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    41,
+    43
+   ],
+   "against": {
+    "energy": [
+     0.10579751557048667,
+     0.1055817524467102
+    ],
+    "gap_ev": -0.005871213698722415,
+    "gradient_max": [
+     0.006078612466252853,
+     0.006016253143330985
+    ],
+    "gradient_rms": [
+     0.003037654933833827,
+     0.0026628795202055917
+    ],
+    "difference_max": 0.003036107188817194,
+    "along_xh": [
+     0.005414353014607452,
+     0.00539732351307614
+    ],
+    "stretch_part": [
+     0.10841571857844906,
+     0.16096602475842336
+    ],
+    "coupling_max": 0.023196729049244882,
+    "coupling_norm": 0.020594772165737796,
+    "coupling_cos": 0.9999880519944043,
+    "h_max": 0.021861461083746137,
+    "active": [
+     0.9995988704153784,
+     0.9995791000729902,
+     0.9995762929685842,
+     0.9995492690081998,
+     0.9995311933227837,
+     0.9995297377456057,
+     0.9995105722515288,
+     0.9995064477522699,
+     0.9993737894953674,
+     0.9993609062958939
+    ],
+    "states": [
+     [
+      0.9999622070473488,
+      0.0014264994668880544
+     ],
+     [
+      0.0014265801813162827,
+      0.9999402537406297
+     ]
+    ]
+   }
+  }
+ },
+ "lrsb-cas10": {
+  "dz": {
+   "n_ao": 530,
+   "n_virtual": 432,
+   "n_aux": 2578,
+   "energies": [
+    -987.5962795410051,
+    -987.5259108957367
+   ],
+   "gap_ev": 1.914828386003482,
+   "gradient_max": [
+    0.03863071379345301,
+    0.01742572154972688
+   ],
+   "coupling_max": 0.3933990795186898,
+   "casscf_gradient": 1.3898796750835755e-08,
+   "casscf_bar": 1e-07,
+   "z_residuals": [
+    [
+     4.157e-11,
+     1e-10
+    ],
+    [
+     6.033e-11,
+     1e-10
+    ],
+    [
+     3.096e-12,
+     6.987e-12
+    ]
+   ],
+   "converged_macro": 8,
+   "converged_gradient": 8.153336499350399e-09,
+   "counts": {
+    "runs_s": 1040.3172537110001,
+    "execute_s": 1040.0780549580002,
+    "write_s": 0.005566174,
+    "blocked_s": 897.7975069380001,
+    "syncs": 206664,
+    "jk_total": 522,
+    "macro": 5,
+    "jk": 185,
+    "hessian": 25,
+    "casscf_sigmas": 1461,
+    "z_sigmas": 7583,
+    "probe": 14,
+    "products": [
+     31,
+     31,
+     34
+    ],
+    "planned": "11.60 GiB",
+    "cap": "11.65 GiB",
+    "claims": [
+     [
+      "EriRows",
+      2578,
+      2578,
+      "2.71 GiB"
+     ],
+     [
+      "LambdaCore",
+      88,
+      88,
+      "2.69 GiB"
+     ],
+     [
+      "BMoCorners",
+      520,
+      520,
+      "1.46 GiB"
+     ],
+     [
+      "BMoWhole",
+      0,
+      1,
+      "0 B"
+     ],
+     [
+      "GammaStores",
+      0,
+      530,
+      "0 B"
+     ],
+     [
+      "LambdaRest",
+      0,
+      442,
+      "0 B"
+     ]
+    ],
+    "commit": "e30e0c360",
+    "load_start": 2.26123046875,
+    "vram_before_mib": 57,
+    "vram_peak_mib": 13317
+   },
+   "seconds": 1049.3980190753937,
+   "guess": 0.005948165,
+   "rows": {
+    "The SCF and B's build (overlap to scf, seven steps)": 20.307480711,
+    "The CASSCF": 115.285158377,
+    "H̃'s point: h, B over every pair, F, the Hessian": 23.820719199000003,
+    "rest: QD forward, H_eff": 3.1900000000000004e-06,
+    "The forward builders: the shared arrays, the rest": 2.360173321,
+    "Each root's `rdm3`": 0.63625432,
+    "The pair's `trans_rdm3`": 0.167279472,
+    "E[W]'s walk forward": 51.459758736000005,
+    "The class walks backwards": 364.87037268200004,
+    "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off": 0.61245187,
+    "The builders backwards": 5.163205568,
+    "The RDM adjoints: `rdm3_adjoint`": 3.784311874,
+    "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows": 0.0,
+    "E[W] backwards' held forward arrays": 0.0,
+    "E[W] backwards' walk targets": 0.0,
+    "rest: E[W] backwards": 0.5098847470000001,
+    "The state's orbital source, z^c and Φ, right-hand side": 68.09791289500001,
+    "The Lagrangian's Z-vector": 120.76356657800001,
+    "The Lagrangian's symmetry gate": 53.611131681,
+    "h_PQ's orbital source, z^c and Φ, right-hand side": 38.39911864300001,
+    "h_PQ's Z-vector": 54.218413247,
+    "h_PQ's symmetry gate": 4e-08,
+    "rest: h_PQ lagrangian": 4.7541000000000004e-05,
+    "D^PT2's second forward walk of the diagonal pairs' kets": 1.337666443,
+    "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)": 0.753822671,
+    "rest: lagrangian": 0.0037979140000000003,
+    "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)": 0.11190511400000001,
+    "The derivative passes' prelude: J/K at the point": 4.296716721,
+    "The derivative pass, an adjoint each": 107.494201371,
+    "rest: df_gradient": 0.00027991400000000003,
+    "densities": 0.0013039100000000001,
+    "The one-electron gradient, host": 1.884375871,
+    "The host sum: `gradient`'s metric terms": 0.13861383300000002,
+    "rest: gradient": 1.2620000000000001e-05,
+    "The host sum: `nac`'s one-electron terms": 0.227309587,
+    "rest: nac": 3.05e-06
+   }
+  },
+  "dz-no-hp": {
+   "n_ao": 422,
+   "n_virtual": 324,
+   "n_aux": 2578,
+   "energies": [
+    -987.2426730057524,
+    -987.1722071478696
+   ],
+   "gap_ev": 1.917473676004395,
+   "gradient_max": [
+    0.03889011174455165,
+    0.019626738072524574
+   ],
+   "coupling_max": 0.3938015444096311,
+   "casscf_gradient": 2.0906720589944928e-08,
+   "casscf_bar": 1e-07,
+   "z_residuals": [
+    [
+     4.134e-11,
+     1e-10
+    ],
+    [
+     5.124e-11,
+     1e-10
+    ],
+    [
+     4.398e-12,
+     6.984e-12
+    ]
+   ],
+   "converged_macro": 8,
+   "converged_gradient": 9.2300132288397e-09,
+   "counts": {
+    "runs_s": 642.2066185680001,
+    "execute_s": 641.980999323,
+    "write_s": 0.004448861,
+    "blocked_s": 574.677638118,
+    "syncs": 122028,
+    "jk_total": 520,
+    "macro": 5,
+    "jk": 185,
+    "hessian": 25,
+    "casscf_sigmas": 1464,
+    "z_sigmas": 7592,
+    "probe": 14,
+    "products": [
+     31,
+     31,
+     33
+    ],
+    "planned": "9.26 GiB",
+    "cap": "11.65 GiB",
+    "claims": [
+     [
+      "EriRows",
+      2578,
+      2578,
+      "1.72 GiB"
+     ],
+     [
+      "LambdaCore",
+      88,
+      88,
+      "2.14 GiB"
+     ],
+     [
+      "BMoCorners",
+      412,
+      412,
+      "1.10 GiB"
+     ],
+     [
+      "BMoWhole",
+      0,
+      1,
+      "0 B"
+     ],
+     [
+      "GammaStores",
+      0,
+      422,
+      "0 B"
+     ],
+     [
+      "LambdaRest",
+      0,
+      334,
+      "0 B"
+     ]
+    ],
+    "commit": "e30e0c360",
+    "load_start": 2.0751953125,
+    "vram_before_mib": 57,
+    "vram_peak_mib": 10515
+   },
+   "seconds": 649.011069059372,
+   "guess": 0.00557765,
+   "rows": {
+    "The SCF and B's build (overlap to scf, seven steps)": 15.313034332,
+    "The CASSCF": 76.488458643,
+    "H̃'s point: h, B over every pair, F, the Hessian": 14.998832207000001,
+    "rest: QD forward, H_eff": 3.12e-06,
+    "The forward builders: the shared arrays, the rest": 1.7509248270000002,
+    "Each root's `rdm3`": 0.635192928,
+    "The pair's `trans_rdm3`": 0.16704791200000002,
+    "E[W]'s walk forward": 29.518890898000002,
+    "The class walks backwards": 214.64718841700002,
+    "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off": 0.614105491,
+    "The builders backwards": 3.5986980650000002,
+    "The RDM adjoints: `rdm3_adjoint`": 3.7829582420000003,
+    "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows": 0.0,
+    "E[W] backwards' held forward arrays": 0.0,
+    "E[W] backwards' walk targets": 0.0,
+    "rest: E[W] backwards": 0.304944439,
+    "The state's orbital source, z^c and Φ, right-hand side": 31.408301960000003,
+    "The Lagrangian's Z-vector": 82.33280144800001,
+    "The Lagrangian's symmetry gate": 36.805900955000006,
+    "h_PQ's orbital source, z^c and Φ, right-hand side": 18.689210971,
+    "h_PQ's Z-vector": 35.838433177,
+    "h_PQ's symmetry gate": 3.0000000000000004e-08,
+    "rest: h_PQ lagrangian": 4.763e-05,
+    "D^PT2's second forward walk of the diagonal pairs' kets": 1.2362403590000002,
+    "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)": 0.578895056,
+    "rest: lagrangian": 0.0027333550000000002,
+    "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)": 0.085074301,
+    "The derivative passes' prelude: J/K at the point": 2.971414456,
+    "The derivative pass, an adjoint each": 68.300407953,
+    "rest: df_gradient": 0.000277715,
+    "densities": 0.0009002630000000001,
+    "The one-electron gradient, host": 1.789856794,
+    "The host sum: `gradient`'s metric terms": 0.13257975500000002,
+    "rest: gradient": 1.4350000000000002e-05,
+    "The host sum: `nac`'s one-electron terms": 0.21324573900000002,
+    "rest: nac": 2.78e-06
+   },
+   "against": {
+    "energy": [
+     0.35360653525265207,
+     0.35370374786714365
+    ],
+    "gap_ev": 0.0026452900009127658,
+    "gradient_max": [
+     0.0031932512179366768,
+     0.0031986261653109693
+    ],
+    "gradient_rms": [
+     0.0015168242173801193,
+     0.0015149999580373154
+    ],
+    "difference_max": 0.0006123795519480391,
+    "along_xh": [
+     -0.002895075903295031,
+     -0.002892982993919027
+    ],
+    "stretch_part": [
+     0.9424380631746225,
+     0.9439614564008942
+    ],
+    "coupling_max": 0.005607695552713024,
+    "coupling_norm": -0.001264992842198942,
+    "coupling_cos": 0.9999609624717951,
+    "h_max": 0.005036905847988361,
+    "active": [
+     0.9999940249718728,
+     0.999993313175989,
+     0.9999914499500872,
+     0.9999867929480271,
+     0.9999742028473966,
+     0.9999171800816962,
+     0.9999046850703842,
+     0.9998997475524012,
+     0.999881287452045,
+     0.9998675013238632
+    ],
+    "states": [
+     [
+      0.999989099078752,
+      0.002682899635485388
+     ],
+     [
+      0.002683684259538768,
+      0.9999867239653988
+     ]
+    ]
+   }
+  },
+  "6-31gs": {
+   "n_ao": 422,
+   "n_virtual": 324,
+   "n_aux": 2578,
+   "energies": [
+    -987.2843550718792,
+    -987.2150762785575
+   ],
+   "gap_ev": 1.8851720037327664,
+   "gradient_max": [
+    0.03850739049170321,
+    0.017870081678649008
+   ],
+   "coupling_max": 0.4019096787558509,
+   "casscf_gradient": 1.9257732387337225e-08,
+   "casscf_bar": 1e-07,
+   "z_residuals": [
+    [
+     6.13e-11,
+     1e-10
+    ],
+    [
+     5.114e-11,
+     1e-10
+    ],
+    [
+     3.387e-12,
+     6.928e-12
+    ]
+   ],
+   "converged_macro": 8,
+   "converged_gradient": 8.435301620925392e-09,
+   "counts": {
+    "runs_s": 637.707319473,
+    "execute_s": 637.579619337,
+    "write_s": 0.004414758,
+    "blocked_s": 572.920330166,
+    "syncs": 121141,
+    "jk_total": 512,
+    "macro": 5,
+    "jk": 183,
+    "hessian": 24,
+    "casscf_sigmas": 1411,
+    "z_sigmas": 7358,
+    "probe": 13,
+    "products": [
+     30,
+     30,
+     33
+    ],
+    "planned": "9.26 GiB",
+    "cap": "11.65 GiB",
+    "claims": [
+     [
+      "EriRows",
+      2578,
+      2578,
+      "1.72 GiB"
+     ],
+     [
+      "LambdaCore",
+      88,
+      88,
+      "2.14 GiB"
+     ],
+     [
+      "BMoCorners",
+      412,
+      412,
+      "1.10 GiB"
+     ],
+     [
+      "BMoWhole",
+      0,
+      1,
+      "0 B"
+     ],
+     [
+      "GammaStores",
+      0,
+      422,
+      "0 B"
+     ],
+     [
+      "LambdaRest",
+      0,
+      334,
+      "0 B"
+     ]
+    ],
+    "commit": "e30e0c360",
+    "load_start": 2.056640625,
+    "vram_before_mib": 57,
+    "vram_peak_mib": 10515
+   },
+   "seconds": 644.2789878845215,
+   "guess": 0.005245762,
+   "rows": {
+    "The SCF and B's build (overlap to scf, seven steps)": 14.675552604000002,
+    "The CASSCF": 75.63254156900001,
+    "H̃'s point: h, B over every pair, F, the Hessian": 15.05145148,
+    "rest: QD forward, H_eff": 2.82e-06,
+    "The forward builders: the shared arrays, the rest": 1.749239218,
+    "Each root's `rdm3`": 0.6356135390000001,
+    "The pair's `trans_rdm3`": 0.16707254700000002,
+    "E[W]'s walk forward": 29.560321812,
+    "The class walks backwards": 214.78230680700003,
+    "The RDM adjoints: `trans_rdm3_adjoint`'s hand-off": 0.613389823,
+    "The builders backwards": 3.5775127810000003,
+    "The RDM adjoints: `rdm3_adjoint`": 3.7837869260000003,
+    "E[W] backwards' zero of its outputs: h̄, ȳ, the bars and Λ's host rows": 0.0,
+    "E[W] backwards' held forward arrays": 0.0,
+    "E[W] backwards' walk targets": 0.0,
+    "rest: E[W] backwards": 0.307651834,
+    "The state's orbital source, z^c and Φ, right-hand side": 31.423378141,
+    "The Lagrangian's Z-vector": 79.19268113300001,
+    "The Lagrangian's symmetry gate": 36.827131527,
+    "h_PQ's orbital source, z^c and Φ, right-hand side": 18.70142694,
+    "h_PQ's Z-vector": 35.886987680000004,
+    "h_PQ's symmetry gate": 3.0000000000000004e-08,
+    "rest: h_PQ lagrangian": 4.9581000000000005e-05,
+    "D^PT2's second forward walk of the diagonal pairs' kets": 1.2332664990000002,
+    "The d^CAS + d^PT2 combination: its right-hand side, solved in h_PQ's Z-vector (#4843)": 0.5788633870000001,
+    "rest: lagrangian": 0.002734067,
+    "rest: nevpt2_response, no scope (reads, M = Cᵀ ȳ)": 0.08486521600000001,
+    "The derivative passes' prelude: J/K at the point": 2.9738836920000002,
+    "The derivative pass, an adjoint each": 69.71145807500001,
+    "rest: df_gradient": 0.000304234,
+    "densities": 0.0008743510000000001,
+    "The one-electron gradient, host": 0.390670795,
+    "The host sum: `gradient`'s metric terms": 0.073124065,
+    "rest: gradient": 1.273e-05,
+    "The host sum: `nac`'s one-electron terms": 0.08916101,
+    "rest: nac": 2.56e-06
+   },
+   "against": {
+    "energy": [
+     0.31192446912587,
+     0.3108346171792391
+    ],
+    "gap_ev": -0.029656382270715737,
+    "gradient_max": [
+     0.005985327688824871,
+     0.005362172582015212
+    ],
+    "gradient_rms": [
+     0.002513143181945899,
+     0.0024956989404685127
+    ],
+    "difference_max": 0.001177307870742772,
+    "along_xh": [
+     0.00491150740101923,
+     0.00491695165268394
+    ],
+    "stretch_part": [
+     0.6893192343911753,
+     0.7020490605818239
+    ],
+    "coupling_max": 0.09956082391232003,
+    "coupling_norm": 0.04490237435693123,
+    "coupling_cos": 0.9987282385813991,
+    "h_max": 0.08753900452657774,
+    "active": [
+     0.9997767186630326,
+     0.9997334234289351,
+     0.9996925962377617,
+     0.9996478426276466,
+     0.9996233280296077,
+     0.9996099818330231,
+     0.9995928970550753,
+     0.9995724690777851,
+     0.9995129163414126,
+     0.9992084213891411
+    ],
+    "states": [
+     [
+      0.9999064633638847,
+      0.009450543179722564
+     ],
+     [
+      0.00945632637264363,
+      0.9999082738714483
+     ]
+    ]
+   }
+  }
+ },
+ "plans": {
+  "dz": {
+   "n_ao": 530,
+   "n_aux": 2578,
+   "least_mib": 7636,
+   "scratch": "6.14 GiB",
+   "outputs": "1.19 GiB",
+   "host": "48.44 GiB",
+   "plans": {
+    "RTX 3080, default cap": {
+     "accepted": false,
+     "cap": "4.87 GiB",
+     "total": "7.46 GiB",
+     "claims": {
+      "EriRows": [
+       0,
+       2578,
+       "0 B"
+      ],
+      "LambdaCore": [
+       0,
+       87,
+       "0 B"
+      ],
+      "BMoCorners": [
+       0,
+       518,
+       "0 B"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       530,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       443,
+       "0 B"
+      ]
+     }
+    },
+    "RTX 3080, 8000 MiB": {
+     "accepted": true,
+     "cap": "7.81 GiB",
+     "total": "7.81 GiB",
+     "claims": {
+      "EriRows": [
+       338,
+       2578,
+       "364.18 MiB"
+      ],
+      "LambdaCore": [
+       0,
+       87,
+       "0 B"
+      ],
+      "BMoCorners": [
+       0,
+       518,
+       "0 B"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       530,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       443,
+       "0 B"
+      ]
+     }
+    },
+    "gfx1200, default cap": {
+     "accepted": true,
+     "cap": "11.65 GiB",
+     "total": "11.63 GiB",
+     "claims": {
+      "EriRows": [
+       2578,
+       2578,
+       "2.71 GiB"
+      ],
+      "LambdaCore": [
+       48,
+       87,
+       "1.47 GiB"
+      ],
+      "BMoCorners": [
+       0,
+       518,
+       "0 B"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       530,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       443,
+       "0 B"
+      ]
+     }
+    },
+    "gfx1200, 8000 MiB": {
+     "accepted": true,
+     "cap": "7.81 GiB",
+     "total": "7.81 GiB",
+     "claims": {
+      "EriRows": [
+       338,
+       2578,
+       "364.18 MiB"
+      ],
+      "LambdaCore": [
+       0,
+       87,
+       "0 B"
+      ],
+      "BMoCorners": [
+       0,
+       518,
+       "0 B"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       530,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       443,
+       "0 B"
+      ]
+     }
+    }
+   }
+  },
+  "dz-no-hp": {
+   "n_ao": 422,
+   "n_aux": 2578,
+   "least_mib": 7029,
+   "scratch": "5.55 GiB",
+   "outputs": "1.19 GiB",
+   "host": "30.69 GiB",
+   "plans": {
+    "RTX 3080, default cap": {
+     "accepted": false,
+     "cap": "4.87 GiB",
+     "total": "6.86 GiB",
+     "claims": {
+      "EriRows": [
+       0,
+       2578,
+       "0 B"
+      ],
+      "LambdaCore": [
+       0,
+       87,
+       "0 B"
+      ],
+      "BMoCorners": [
+       0,
+       410,
+       "0 B"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       422,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       335,
+       "0 B"
+      ]
+     }
+    },
+    "RTX 3080, 8000 MiB": {
+     "accepted": true,
+     "cap": "7.81 GiB",
+     "total": "7.81 GiB",
+     "claims": {
+      "EriRows": [
+       1419,
+       2578,
+       "970.59 MiB"
+      ],
+      "LambdaCore": [
+       0,
+       87,
+       "0 B"
+      ],
+      "BMoCorners": [
+       0,
+       410,
+       "0 B"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       422,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       335,
+       "0 B"
+      ]
+     }
+    },
+    "gfx1200, default cap": {
+     "accepted": true,
+     "cap": "11.65 GiB",
+     "total": "11.65 GiB",
+     "claims": {
+      "EriRows": [
+       2578,
+       2578,
+       "1.72 GiB"
+      ],
+      "LambdaCore": [
+       87,
+       87,
+       "2.12 GiB"
+      ],
+      "BMoCorners": [
+       331,
+       410,
+       "970.23 MiB"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       422,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       335,
+       "0 B"
+      ]
+     }
+    },
+    "gfx1200, 8000 MiB": {
+     "accepted": true,
+     "cap": "7.81 GiB",
+     "total": "7.81 GiB",
+     "claims": {
+      "EriRows": [
+       1419,
+       2578,
+       "970.59 MiB"
+      ],
+      "LambdaCore": [
+       0,
+       87,
+       "0 B"
+      ],
+      "BMoCorners": [
+       0,
+       410,
+       "0 B"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       422,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       335,
+       "0 B"
+      ]
+     }
+    }
+   }
+  },
+  "6-31gs": {
+   "n_ao": 422,
+   "n_aux": 2578,
+   "least_mib": 7029,
+   "scratch": "5.55 GiB",
+   "outputs": "1.19 GiB",
+   "host": "30.69 GiB",
+   "plans": {
+    "RTX 3080, default cap": {
+     "accepted": false,
+     "cap": "4.89 GiB",
+     "total": "6.86 GiB",
+     "claims": {
+      "EriRows": [
+       0,
+       2578,
+       "0 B"
+      ],
+      "LambdaCore": [
+       0,
+       87,
+       "0 B"
+      ],
+      "BMoCorners": [
+       0,
+       410,
+       "0 B"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       422,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       335,
+       "0 B"
+      ]
+     }
+    },
+    "RTX 3080, 8000 MiB": {
+     "accepted": true,
+     "cap": "7.81 GiB",
+     "total": "7.81 GiB",
+     "claims": {
+      "EriRows": [
+       1419,
+       2578,
+       "970.59 MiB"
+      ],
+      "LambdaCore": [
+       0,
+       87,
+       "0 B"
+      ],
+      "BMoCorners": [
+       0,
+       410,
+       "0 B"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       422,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       335,
+       "0 B"
+      ]
+     }
+    },
+    "gfx1200, default cap": {
+     "accepted": true,
+     "cap": "11.65 GiB",
+     "total": "11.65 GiB",
+     "claims": {
+      "EriRows": [
+       2578,
+       2578,
+       "1.72 GiB"
+      ],
+      "LambdaCore": [
+       87,
+       87,
+       "2.12 GiB"
+      ],
+      "BMoCorners": [
+       331,
+       410,
+       "970.23 MiB"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       422,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       335,
+       "0 B"
+      ]
+     }
+    },
+    "gfx1200, 8000 MiB": {
+     "accepted": true,
+     "cap": "7.81 GiB",
+     "total": "7.81 GiB",
+     "claims": {
+      "EriRows": [
+       1419,
+       2578,
+       "970.59 MiB"
+      ],
+      "LambdaCore": [
+       0,
+       87,
+       "0 B"
+      ],
+      "BMoCorners": [
+       0,
+       410,
+       "0 B"
+      ],
+      "BMoWhole": [
+       0,
+       1,
+       "0 B"
+      ],
+      "GammaStores": [
+       0,
+       422,
+       "0 B"
+      ],
+      "LambdaRest": [
+       0,
+       335,
+       "0 B"
+      ]
+     }
+    }
+   }
+  }
+ }
+}
