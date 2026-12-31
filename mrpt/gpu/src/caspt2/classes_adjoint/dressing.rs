@@ -5,34 +5,35 @@
 //! `f̄[w, a] += s Σ_Pc S[P, w, c] Ā[P, a, c]` and `S̄[P, w, c] += s Σ_a
 //! Ā[P, a, c] f[w, a]`: f̄ is raw, the derivative along a symmetric f its
 //! symmetric part. The rest of A is S's expression over
-//! `d1′ = dm2f − E0^act dm1` and `d2′ = dm3f − E0^act dm2`, so Ā goes back
-//! through S's own regrouping and intermediates onto d̄1′ and d̄2′, and
+//! `d1′ = dm2f − E0^act dm1`, `d2′ = dm3f − E0^act dm2` and
+//! `d3′ = dm4f − E0^act dm3`, so Ā goes back through S's own regrouping and
+//! intermediates onto d̄1′, d̄2′ and d̄3′, and
 //!
 //! ```text
 //! dm2f‾ = d̄1′,  dm1‾ −= E0^act d̄1′        dm3f‾ = d̄2′,  dm2‾ −= E0^act d̄2′
-//! E0^act‾ = −⟨d̄1′, dm1⟩ − ⟨d̄2′, dm2⟩
+//! dm4f‾ = d̄3′,  dm3‾ −= E0^act d̄3′
+//! E0^act‾ = −⟨d̄1′, dm1⟩ − ⟨d̄2′, dm2⟩ − ⟨d̄3′, dm3⟩
 //! ```
 //!
-//! S's reverse is PC-NEVPT2's ([`metric_back`], [`builds_adjoint`]), run
-//! once for S̄ onto dm1 to dm3 and once for Ā.
+//! S's reverse is [`Metric::onto_rdms`], run once for S̄ (and S̄₁) onto dm1
+//! to dm3 and once for Ā.
 
 use std::ops::DerefMut;
 
 use fb_core::error_handling::Status;
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut,
-    blas_extent, part, split_at_mut,
+    blas_extent, split_at_mut,
 };
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::classes::metric;
-use super::{Bars, DRESSING, d2_len, label_dims};
+use super::super::classes::Metric;
+use super::{Bars, DRESSING, connected_lens, label_dims};
 use crate::class::Class;
 use crate::intermediates::einsum;
 use crate::nevpt2::pc::Walk;
-use crate::nevpt2::pc_adjoint::{MetricBack, metric_back};
 use crate::nevpt2::sc::EnergyInputs;
-use crate::nevpt2::sc_adjoint::{EnergyBars, builds_adjoint, whole_mut};
+use crate::nevpt2::sc_adjoint::whole_mut;
 
 /// S's expression backwards, from S̄ onto the RDMs and from Ā onto the
 /// connected ones.
@@ -40,8 +41,8 @@ pub(super) struct Back<'a, 'i> {
     pub(super) gpu: &'a GpuResources,
     pub(super) class: Class,
     pub(super) inputs: &'a EnergyInputs<'i>,
-    /// The metric's intermediates.
-    pub(super) made: Part<'a, f64>,
+    /// The class's S as it was built.
+    pub(super) metric: Metric<'a>,
     pub(super) e0_act: f64,
 }
 
@@ -70,86 +71,21 @@ impl Back<'_, '_> {
         Ok(())
     }
 
-    /// `bar`, on a matrix built as S is, row-major `d × d`, back through
-    /// the metric's regrouping and intermediates onto `onto`'s dm1, dm2 and
-    /// dm3; `scratch` the intermediates' bars, a `d²` and the einsums'.
-    #[track_caller]
-    fn through(
-        &self,
-        bar: Part<'_, f64>,
-        onto: [PartMut<'_, f64>; 3],
-        scratch: &mut impl DeviceSliceMut<f64>,
-    ) -> Status {
-        let (gpu, class) = (self.gpu, self.class);
-        let n = self.inputs.delta.len().isqrt();
-        let built = metric(class);
-        let lens: Vec<usize> = built.iter().map(|b| b.len(n)).collect();
-        let (mut none, mut rest) = split_at_mut(scratch, 0);
-        let (mut made_bar, mut rest) = split_at_mut(&mut rest, self.made.len());
-        let (mut z, mut work) = split_at_mut(&mut rest, bar.len());
-        gpu.stream().zero(&mut made_bar)?;
-        let [dm1, dm2, dm3] = onto;
-        let s1_bar = part(&bar, 0, 0);
-        // The metric reads no field but the RDMs.
-        let (h1e, mut rest) = split_at_mut(&mut none, 0);
-        let (h2e, mut rest) = split_at_mut(&mut rest, 0);
-        let (h1e_v_sr, mut rest) = split_at_mut(&mut rest, 0);
-        let (h1e_v_si, mut rest) = split_at_mut(&mut rest, 0);
-        let (h1e_v_sir, mut rest) = split_at_mut(&mut rest, 0);
-        let (f3ca, f3ac) = split_at_mut(&mut rest, 0);
-        let mut bars = EnergyBars {
-            h1e,
-            h2e,
-            h1e_v_sr,
-            h1e_v_si,
-            h1e_v_sir,
-            dm1,
-            dm2,
-            dm3,
-            f3ca,
-            f3ac,
-            e_core: &mut [],
-            e_virt: &mut [],
-        };
-        let back = MetricBack {
-            gpu,
-            class,
-            n,
-            inputs: self.inputs,
-            sym: bar,
-            s1_bar,
-            built,
-            made: self.made,
-            lens: &lens,
-        };
-        metric_back(&back, &mut made_bar, &mut bars, &mut z, &mut work)?;
-        builds_adjoint(
-            gpu,
-            n,
-            self.inputs,
-            built,
-            self.made,
-            &lens,
-            &mut made_bar,
-            &mut bars,
-            &mut work,
-        )
-    }
-
-    /// S̄ onto dm1's, dm2's and dm3's bars.
+    /// S̄ and S̄₁ onto dm1's, dm2's and dm3's bars.
     #[track_caller]
     pub(super) fn metric(
         &self,
         s_bar: Part<'_, f64>,
+        s1_bar: Option<Part<'_, f64>>,
         bars: &mut Bars<'_>,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
         let onto = [&mut bars.dm1, &mut bars.dm2, &mut bars.dm3].map(whole_mut);
-        self.through(s_bar, onto, scratch)
+        self.metric.onto_rdms(s_bar, s1_bar, onto, scratch)
     }
 
-    /// Ā onto d̄1′ and d̄2′, and those onto dm2f's, dm3f's, dm1's, dm2's
-    /// and E0^act's bars (the module's "The bars").
+    /// Ā onto d̄1′, d̄2′ and d̄3′, and those onto the connected RDMs', the
+    /// RDMs' and E0^act's bars (the module's "The bars").
     #[track_caller]
     pub(super) fn connected<H, I>(
         &self,
@@ -164,19 +100,20 @@ impl Back<'_, '_> {
     {
         let gpu = self.gpu;
         let n = self.inputs.delta.len().isqrt();
-        let d2_len = d2_len(self.class, n);
+        let [d1_len, d2_len, d3_len] = connected_lens(self.class, n);
         let (mut e0_bar, mut rest) = split_at_mut(scratch, 1);
-        let (mut d1, mut rest) = split_at_mut(&mut rest, n * n);
+        let (mut d1, mut rest) = split_at_mut(&mut rest, d1_len);
         let (mut d2, mut rest) = split_at_mut(&mut rest, d2_len);
-        for to in [&mut e0_bar, &mut d1, &mut d2] {
+        let (mut d3, mut work) = split_at_mut(&mut rest, d3_len);
+        for to in [&mut e0_bar, &mut d1, &mut d2, &mut d3] {
             gpu.stream().zero(to)?;
         }
-        let (mut no_dm3, mut work) = split_at_mut(&mut rest, 0);
-        let onto = [&mut d1, &mut d2, &mut no_dm3].map(whole_mut);
-        self.through(a_bar, onto, &mut work)?;
+        let onto = [&mut d1, &mut d2, &mut d3].map(whole_mut);
+        self.metric.onto_rdms(a_bar, None, onto, &mut work)?;
         let of = [
             (&d1, self.inputs.dm1, &mut bars.dm2f, &mut bars.dm1),
             (&d2, self.inputs.dm2, &mut bars.dm3f, &mut bars.dm2),
+            (&d3, self.inputs.dm3, &mut bars.dm4f, &mut bars.dm3),
         ];
         for (bar, dm, onto_f, onto) in of {
             if bar.is_empty() {

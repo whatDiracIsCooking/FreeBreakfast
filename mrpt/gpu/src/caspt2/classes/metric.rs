@@ -16,7 +16,7 @@ use fb_core_gpu::device::{
 use super::super::Inputs;
 use super::block::{delta_up, make_list, matrix};
 use super::layout::{build_len, made_len, metric, struck};
-use crate::class::{Class, n1, sizes};
+use crate::class::{Class, sizes};
 use crate::integrals::Counts;
 use crate::nevpt2::pc_adjoint::{MetricBack, back_scratch, metric_back};
 use crate::nevpt2::sc::EnergyInputs;
@@ -41,12 +41,37 @@ impl<'a> Metric<'a> {
     pub(in crate::caspt2) fn scratch(class: Class, c: &Counts) -> Result<(usize, usize)> {
         let (n, d) = (c.act, sizes(class, c).0);
         let made = made_len(class, n);
+        let back = Self::back_scratch(class, n, d)?;
+        Ok((made, (build_len(class, c)? - made).max(back)))
+    }
+
+    /// The scratch [`Metric::onto_rdms`] takes over `n` active orbitals and
+    /// a basis of `d`: the intermediates' bars, a `d²` and the einsums'.
+    ///
+    /// # Errors
+    /// [`Metric::scratch`]'s.
+    pub(in crate::caspt2) fn back_scratch(class: Class, n: usize, d: usize) -> Result<usize> {
         let mut back = back_scratch(class, n)?;
         for &which in metric(class) {
             back = back.max(rows_adjoint_scratch(which, n)?);
         }
-        let back = made + d * d + d * n1(class, n) + back;
-        Ok((made, (build_len(class, c)? - made).max(back)))
+        Ok(made_len(class, n) + d * d + back)
+    }
+
+    /// The metric of `class` whose intermediates `made` hold, laid as
+    /// [`metric`]'s, built over `inputs`' RDMs and δ.
+    pub(in crate::caspt2) fn held(
+        gpu: &'a GpuResources,
+        class: Class,
+        inputs: EnergyInputs<'a>,
+        made: Part<'a, f64>,
+    ) -> Self {
+        Self {
+            gpu,
+            class,
+            inputs,
+            made,
+        }
     }
 
     /// S of `class` for the state `inputs`, row-major `d × d`, into `s`: δ
@@ -98,16 +123,13 @@ impl<'a> Metric<'a> {
         let made: &'a PartMut<'_, f64> = made;
         let made = part(made, 0, made_len(class, n));
         matrix(gpu, class, &c, &of, &made, s, work)?;
-        Ok(Self {
-            gpu,
-            class,
-            inputs: of,
-            made,
-        })
+        Ok(Self::held(gpu, class, of, made))
     }
 
-    /// `s_bar`, on S as [`Metric::build`] lays it, added onto the bars
-    /// `onto` of dm1, dm2 and dm3.
+    /// `s_bar`, on S as [`Metric::build`] lays it, and `s1_bar`, on S₁, the
+    /// one-body right-hand side's metric (row-major `d × n1`; none is
+    /// zero), added onto the bars `onto` of dm1, dm2 and dm3, each its
+    /// RDM's length or, where no matrix with a bar reads it, empty.
     ///
     /// # Errors
     /// An einsum's, a permute's or a zero's failure.
@@ -115,6 +137,7 @@ impl<'a> Metric<'a> {
     pub(in crate::caspt2) fn onto_rdms(
         &self,
         s_bar: Part<'_, f64>,
+        s1_bar: Option<Part<'_, f64>>,
         onto: [PartMut<'_, f64>; 3],
         work: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
@@ -124,11 +147,8 @@ impl<'a> Metric<'a> {
         let lens: Vec<usize> = built.iter().map(|b| b.len(n)).collect();
         let (mut none, mut rest) = split_at_mut(work, 0);
         let (mut made_bar, mut rest) = split_at_mut(&mut rest, self.made.len());
-        let (mut z, mut rest) = split_at_mut(&mut rest, s_bar.len());
-        let (mut s1_bar, mut work) = split_at_mut(&mut rest, s_bar.len().isqrt() * n1(class, n));
+        let (mut z, mut work) = split_at_mut(&mut rest, s_bar.len());
         gpu.stream().zero(&mut made_bar)?;
-        // No bar is on S₁, the one-body right-hand side's metric.
-        gpu.stream().zero(&mut s1_bar)?;
         let [dm1, dm2, dm3] = onto;
         let (h1e, mut rest) = split_at_mut(&mut none, 0);
         let (h2e, mut rest) = split_at_mut(&mut rest, 0);
@@ -156,7 +176,7 @@ impl<'a> Metric<'a> {
             n,
             inputs: &self.inputs,
             sym: s_bar,
-            s1_bar: part(&s1_bar, 0, s1_bar.len()),
+            s1_bar: s1_bar.unwrap_or(part(&s_bar, 0, 0)),
             built,
             made: self.made,
             lens: &lens,

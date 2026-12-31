@@ -300,7 +300,7 @@ where
         }
     }
     let onto = [&mut bars.dm1, &mut bars.dm2, &mut bars.dm3].map(whole_mut);
-    metric.onto_rdms(part(&s_bar, 0, lens.metric), onto, &mut rest)
+    metric.onto_rdms(part(&s_bar, 0, lens.metric), None, onto, &mut rest)
 }
 
 /// Which term of the form: `L_P · σ_P(T_Q)` or `L_Q · σ_Q(T_P)`.

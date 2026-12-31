@@ -1,28 +1,28 @@
-//! `fb_mrpt::caspt2::classes_adjoint` on GPU 0 (tier 4;
-//! `docs/caspt2.md`, "What a gradient will read"): each paired class's
-//! form Q (the module's "The form") at a small seeded state, dm1 to dm3
-//! those of a seeded CI vector, f_tu, E0^act, the orbital energies and the
-//! B blocks seeded, its bases `paired`'s there and held.
+//! `fb_mrpt::caspt2::classes_adjoint` on GPU 0 (tier 4; `docs/caspt2.md`,
+//! "What a gradient will read"): each class's form Q (the module's "The
+//! form") at a small seeded state, dm1 to dm3 those of a seeded CI vector,
+//! f_tu, E0^act, the orbital energies and the B blocks seeded, dm4f that
+//! vector's over f_tu and F^I seeded, its bases the forward's there and
+//! held.
 //!
-//! - **The bars** (`paired_class_bars_are_the_forms_derivative`): ⟨bar,
-//!   direction⟩ against the five-point difference of Q along a seeded
-//!   direction of each input in turn, dm1, dm2, dm3, f_tu (symmetric),
-//!   E0^act, the core and the virtual orbital energies and each B block,
-//!   over two seeded pairs on Ĥ and two on Ŝ, no set equal to
-//!   another, and a seeded M_b, at the widest batch and at a batch of one.
-//!   Q is rebuilt on the host from `class_block`'s S and A, the class's
-//!   slab as a sum over B and `Paired::to_pm`, over S_± and A_± as
-//!   direct ± exchange, so neither the forms' ± factors nor the walk's
-//!   contraction is the reverse's own. Q is a polynomial of degree 3 at
-//!   most in the inputs together, on which the difference is exact at any
-//!   step, so the bar is the rounding of sums of the inputs' own scale:
-//!   1e-10 relative. An input a class does not read has a zero bar and a
-//!   difference of rounding alone.
+//! - **The bars** (`class_bars_are_the_forms_derivative`): ⟨bar, direction⟩
+//!   against the five-point difference of Q along a seeded direction of
+//!   each input in turn, dm1, dm2, dm3, dm4f, f_tu (symmetric), E0^act, the
+//!   core and the virtual orbital energies, F^I and each B block, over two
+//!   seeded pairs on Ĥ and two on Ŝ, no set equal to another, a seeded M_b
+//!   and a seeded symmetric bar on S, at the widest batch and at a batch of
+//!   one. Q is rebuilt on the host from `class_block`'s S and A, the
+//!   class's slabs and one-body rows as sums over B, S₁ out of dm1 and dm2,
+//!   and `Paired::to_pm`, over S_± and A_± as direct ± exchange, so neither
+//!   the forms' ± factors nor the walk's contraction is the reverse's own.
+//!   Q is a polynomial of degree 3 at most in the inputs together, on which
+//!   the difference is exact at any step, so the bar is the rounding of
+//!   sums of the inputs' own scale: 1e-10 relative. An input a class does
+//!   not read has a zero bar and a difference of rounding alone.
 //! - **The energy** (`the_form_at_the_amplitudes_is_the_energy`): the same
 //!   host Q at the uncoupled amplitudes y = −g, the one Ĥ pair (y, y) and
-//!   `M_b = 2 y`, against `Paired::energy`,
-//!   the Hylleraas value the solve reports, within 1e-12 relative: the
-//!   same terms reassociated.
+//!   `M_b = 2 y`, against the class's uncoupled energy, the Hylleraas value
+//!   the solve reports, within 1e-12 relative: the same terms reassociated.
 
 #![expect(
     clippy::disallowed_macros,
@@ -30,11 +30,12 @@
               not a task"
 )]
 
+use fb_ci::strings::StringSet;
 use fb_core::stencil::FIRST_5;
 use fb_core::testing::Seeded;
 use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part, part_mut, syevd_lwork};
-use fb_mrpt::caspt2::classes::{Paired, block_scratch, class_block, class_scratch, paired};
+use fb_mrpt::caspt2::classes::{block_scratch, class_block, class_energy, class_scratch, paired};
 use fb_mrpt::caspt2::classes_adjoint::{
     AmplitudePair, Bars, Form, class_adjoint, class_adjoint_scratch,
 };
@@ -42,7 +43,7 @@ use fb_mrpt::caspt2::{Canonical, Inputs, Refilling, Solved, Space};
 use fb_mrpt::class::{Batch, Class};
 use fb_mrpt::integrals::{Counts, MoBlocks};
 
-use crate::caspt2_fixture::{device, ledger, rdms, read};
+use crate::caspt2_fixture::{apply, device, ledger, rdms, read};
 
 /// The paired classes.
 const PAIRED: [Class; 5] = [
@@ -51,6 +52,17 @@ const PAIRED: [Class; 5] = [
     Class::Srsi,
     Class::Srs,
     Class::Sij,
+];
+/// The classes, the paired first.
+const CLASSES: [Class; 8] = [
+    Class::Sijrs,
+    Class::Sijr,
+    Class::Srsi,
+    Class::Srs,
+    Class::Sij,
+    Class::Sr,
+    Class::Si,
+    Class::Sir,
 ];
 /// A bar against the exact difference, relative.
 const BAR: f64 = 1e-10;
@@ -69,11 +81,11 @@ const N_MO: usize = FROZEN + COUNTS.core + COUNTS.act + COUNTS.virt;
 
 /// Every input Q reads, or a direction or a bar of each, in this order:
 /// dm1, dm2, dm3, f_tu, E0^act, the correlated core's and the virtuals'
-/// orbital energies, B_aa, B_ca, B_va, B_cv and B_vc.
-type Point = [Vec<f64>; 12];
-const NAMES: [&str; 12] = [
+/// orbital energies, B_aa, B_ca, B_va, B_cv and B_vc, dm4f and F^I.
+type Point = [Vec<f64>; 14];
+const NAMES: [&str; 14] = [
     "dm1", "dm2", "dm3", "f_tu", "E0^act", "e_core", "e_virt", "B_aa", "B_ca", "B_va", "B_cv",
-    "B_vc",
+    "B_vc", "dm4f", "F^I",
 ];
 
 /// The seeded state, its orbital energies apart enough that no
@@ -85,6 +97,7 @@ fn point(seeded: &mut Seeded) -> Point {
     ci.iter_mut().for_each(|c| *c /= norm);
     let [dm1, dm2, dm3] = rdms(n, (2, 1), &ci);
     let f = seeded.symmetric(n);
+    let dm4f = dm4f(n, &ci, &f);
     let e0 = f.iter().zip(&dm1).map(|(f, d)| f * d).sum();
     let mut apart = |len: usize, at: f64| {
         let x = seeded.uniform(len);
@@ -113,7 +126,30 @@ fn point(seeded: &mut Seeded) -> Point {
         va,
         cv,
         vc,
+        dm4f,
+        seeded.symmetric(N_MO),
     ]
+}
+
+/// dm4f = ⟨c|E_pq E_rs E_tu F|c⟩ of `ci` at (2, 1) electrons over `n`
+/// orbitals and f_tu, row-major.
+fn dm4f(n: usize, ci: &[f64], f: &[f64]) -> Vec<f64> {
+    let sets = [2, 1].map(|k| StringSet::new(n, k).unwrap());
+    let on = |k: usize, v: &[f64]| apply(n, (&sets[0], &sets[1]), (k / n, k % n), v);
+    let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+    let mut fc = vec![0.0; ci.len()];
+    for (k, f) in f.iter().enumerate() {
+        fc.iter_mut()
+            .zip(on(k, ci))
+            .for_each(|(to, x)| *to += f * x);
+    }
+    let n2 = n * n;
+    let bra: Vec<_> = (0..n2).map(|k| on((k % n) * n + k / n, ci)).collect();
+    let one: Vec<_> = (0..n2).map(|k| on(k, &fc)).collect();
+    let two: Vec<_> = (0..n2 * n2).map(|k| on(k / n2, &one[k % n2])).collect();
+    (0..n2.pow(3))
+        .map(|k| dot(&bra[k / (n2 * n2)], &two[k % (n2 * n2)]))
+        .collect()
 }
 
 /// `at` moved by `step` along `along`'s input `k`.
@@ -127,12 +163,10 @@ fn moved(at: &Point, along: &Point, k: usize, step: f64) -> Point {
 
 /// A point's arrays on GPU 0 and its host half.
 struct OnCard {
-    arrays: [DeviceBuf<f64>; 8],
-    /// f, `n_mo²`, its active block f_tu and the rest, which no paired
+    arrays: [DeviceBuf<f64>; 10],
+    /// f, `n_mo²`, its active block f_tu and the rest, which no
     /// class reads, zero.
     fock: DeviceBuf<f64>,
-    /// F^I, which none reads either.
-    inactive: DeviceBuf<f64>,
     canonical: Canonical,
     e0: f64,
 }
@@ -149,9 +183,8 @@ impl OnCard {
         // E0 = E0^act + 2 Σ ε over the whole core.
         let e0 = p[4][0] + 2.0 * e_core.iter().sum::<f64>();
         Self {
-            arrays: [0, 1, 2, 7, 8, 9, 10, 11].map(up),
+            arrays: [0, 1, 2, 7, 8, 9, 10, 11, 12, 13].map(up),
             fock: device(budget, gpu.stream(), &fock),
-            inactive: device(budget, gpu.stream(), &[0.0; N_MO * N_MO]),
             canonical: Canonical {
                 e_core,
                 f_act: p[3].clone(),
@@ -162,7 +195,7 @@ impl OnCard {
     }
 
     fn inputs(&self) -> Inputs<'_> {
-        let [dm1, dm2, dm3, aa, ca, va, cv, vc] =
+        let [dm1, dm2, dm3, aa, ca, va, cv, vc, dm4f, inactive] =
             self.arrays.each_ref().map(|d| part(d, 0, d.len()));
         Inputs {
             space: Space {
@@ -172,12 +205,12 @@ impl OnCard {
             blocks: MoBlocks { aa, ca, va, cv, vc },
             fock: part(&self.fock, 0, N_MO * N_MO),
             canonical: &self.canonical,
-            inactive: part(&self.inactive, 0, N_MO * N_MO),
+            inactive,
             e0: self.e0,
             dm1,
             dm2,
             dm3,
-            dm4f: None,
+            dm4f: Some(dm4f),
             ras: None,
             refilling: Refilling::default(),
         }
@@ -190,40 +223,66 @@ fn basis(class: Class) -> usize {
     match class {
         Class::Sijr | Class::Srsi => n,
         Class::Srs | Class::Sij => n * n,
-        _ => 0,
+        Class::Sr | Class::Si => n.pow(3),
+        Class::Sir => 2 * n * n,
+        Class::Sijrs => 0,
     }
 }
 
-/// `class`'s bases at `inputs`, as a solve reports them.
-fn solved(budget: &Budget<'_>, gpu: &GpuResources, class: Class, inputs: &Inputs<'_>) -> Solved {
+/// `class`'s bases at `inputs`, as a solve reports them, and its uncoupled
+/// amplitudes −g.
+fn solved(
+    budget: &Budget<'_>,
+    gpu: &GpuResources,
+    class: Class,
+    inputs: &Inputs<'_>,
+) -> (Solved, Vec<f64>) {
     let lwork = syevd_lwork(1..=basis(class), |k| gpu.syevd_lwork(k)).unwrap();
     let (device, pinned) = class_scratch(class, &COUNTS, Batch::Width(0), lwork).unwrap();
     let mut work = budget.device::<f64>(0, device.max(1));
     let mut host = Some(budget.pinned::<f64>(0, pinned.max(1)));
     let mut info = budget.device::<i32>(0, 1);
     let mut host_info = Some(budget.pinned::<i32>(0, 1));
-    let (pc, pm) = paired(
-        gpu,
-        class,
-        inputs,
-        Batch::Budget,
-        0.0,
-        &mut host,
-        &mut host_info,
-        &mut work,
-        &mut info,
-    )
-    .unwrap_or_else(|e| panic!("{class:?}: {e}"));
-    Solved {
+    let (pc, paired) = if PAIRED.contains(&class) {
+        let (pc, pm) = paired(
+            gpu,
+            class,
+            inputs,
+            Batch::Budget,
+            0.0,
+            &mut host,
+            &mut host_info,
+            &mut work,
+            &mut info,
+        )
+        .unwrap_or_else(|e| panic!("{class:?}: {e}"));
+        (pc, Some(pm))
+    } else {
+        let pc = class_energy(
+            gpu,
+            class,
+            inputs,
+            Batch::Budget,
+            &mut host,
+            &mut host_info,
+            &mut work,
+            &mut info,
+        )
+        .unwrap_or_else(|e| panic!("{class:?}: {e}"));
+        (pc, None)
+    };
+    let g = (paired.as_ref()).map_or(pc.g, |pm| pm.g.concat());
+    let at = Solved {
         class,
         at: 0,
-        len: pm.g[0].len() + pm.g[1].len(),
+        len: g.len(),
         u: pc.u,
-        uncoupled: pm.energy,
-        corrected: pm.energy,
-        contribution: pm.energy,
-        paired: Some(pm),
-    }
+        uncoupled: pc.energy,
+        corrected: pc.energy,
+        contribution: pc.energy,
+        paired,
+    };
+    (at, g.iter().map(|g| -g).collect())
 }
 
 /// `class_block`'s S and A of `class`, row-major `d × d`, each
@@ -249,12 +308,14 @@ fn blocks(
 }
 
 /// `X_d ± X_x` of a paired class's S or A: Sijr's and Srsi's 2 X ∓ X,
-/// Srs's and Sij's X ± X P, P the swap of its column pair.
+/// Srs's and Sij's X ± X P, P the swap of its column pair; X itself of a
+/// class with no ± blocks.
 fn plus_minus(class: Class, x: &[f64], sign: f64) -> Vec<f64> {
     let (n, d) = (COUNTS.act, basis(class));
     (0..x.len())
         .map(|k| match class {
             Class::Sijr | Class::Srsi => (2.0 - sign) * x[k],
+            Class::Sr | Class::Si | Class::Sir => x[k],
             _ => {
                 let (row, col) = (k / d, k % d);
                 x[k] + sign * x[row * d + (col % n) * n + col / n]
@@ -274,10 +335,10 @@ fn eri(x: &[f64], [p, a, na]: [usize; 3], y: &[f64], [q, b, nb]: [usize; 3]) -> 
 
 /// PC's per-tuple covariant right-hand side `⟨Ω_t U|H|0⟩` (`classes`'
 /// "The right-hand side"), `m` a tuple in PC's order, over the host's
-/// slab sums and the symmetrized S.
+/// slab sums, the one-body rows, the symmetrized S and S₁.
 fn rhs(class: Class, p: &Point, s: &[f64], u: &[f64]) -> Vec<f64> {
     let (nc, n, nv) = (COUNTS.core, COUNTS.act, COUNTS.virt);
-    let [.., ca, va, cv, vc] = p;
+    let [.., aa, ca, va, cv, vc, _, _] = p;
     if class == Class::Sijrs {
         let at = |i, r, j, s| eri(cv, [i, r, nv], cv, [j, s, nv]);
         return (0..nc * nv * nc * nv)
@@ -311,6 +372,16 @@ fn rhs(class: Class, p: &Point, s: &[f64], u: &[f64]) -> Vec<f64> {
                 let (p, q) = (l / n, l % n);
                 eri(va, [s, q, n], va, [r, p, n])
             }
+            Class::Sr => eri(va, [t, (l / n) % n, n], aa, [l / (n * n), l % n, n]),
+            Class::Si => eri(ca, [t, (l / n) % n, n], aa, [l / (n * n), l % n, n]),
+            Class::Sir => {
+                let (r, i, p, q) = (t / nc, t % nc, (l / n) % n, l % n);
+                if l < n * n {
+                    eri(vc, [r, i, nc], aa, [p, q, n])
+                } else {
+                    eri(va, [r, q, n], ca, [i, p, n])
+                }
+            }
             _ => {
                 let (i, j) = (t / nc, t % nc);
                 let (p, q) = (l / n, l % n);
@@ -331,14 +402,83 @@ fn rhs(class: Class, p: &Point, s: &[f64], u: &[f64]) -> Vec<f64> {
         Class::Sijr => nv * nc * nc,
         Class::Srsi => nv * nv * nc,
         Class::Srs => nv * nv,
+        Class::Sr => nv,
+        Class::Si => nc,
+        Class::Sir => nv * nc,
         _ => nc * nc,
     };
+    let h1 = one_body(class, p, u);
     (0..tuples * m)
-        .map(|k| (0..d).map(|l| row(k / m, l) * su[l * m + k % m]).sum())
+        .map(|k| {
+            let own: f64 = (0..d).map(|l| row(k / m, l) * su[l * m + k % m]).sum();
+            own + h1.get(k).unwrap_or(&0.0)
+        })
         .collect()
 }
 
-/// Δ of `class`'s pairs of ± block `b`, in the module's order: the pairs
+/// The one-body rows' share of [`rhs`], `(S₁ U)ᵀ h1_t`, of Sr, Si and Sir;
+/// empty for the rest. S₁ is ⟨Ω† E_ra⟩'s, ⟨Ω† E_ai⟩'s or ⟨Ω† E_ri⟩'s.
+fn one_body(class: Class, p: &Point, u: &[f64]) -> Vec<f64> {
+    let (nc, n, nv) = (COUNTS.core, COUNTS.act, COUNTS.virt);
+    let [dm1, dm2, .., aa, _, va, _, _, _, fi] = p;
+    let d = basis(class);
+    let tuples = match class {
+        Class::Sr => nv,
+        Class::Si => nc,
+        Class::Sir => nv * nc,
+        _ => return vec![],
+    };
+    let m = u.len() / d;
+    // S₁, d × n1, and each tuple's one-body row over n1.
+    let delta = |a: usize, b: usize| f64::from(u8::from(a == b));
+    let (n1, s1): (usize, Vec<f64>) = match class {
+        Class::Sr | Class::Si => {
+            let at = |[a, b, c, d]: [usize; 4]| ((a * n + b) * n + c) * n + d;
+            let of = |k: usize| {
+                let (p, q, r, a) = (k / n.pow(3), (k / (n * n)) % n, (k / n) % n, k % n);
+                if class == Class::Sr {
+                    dm2[at([r, p, q, a])]
+                } else {
+                    2.0 * dm1[r * n + p] * delta(q, a) - dm2[at([r, p, a, q])]
+                }
+            };
+            (n, (0..d * n).map(of).collect())
+        }
+        _ => {
+            let of = |k: usize| {
+                let scale = if k < n * n { 2.0 } else { -1.0 };
+                scale * dm1[(k % n) * n + (k / n) % n]
+            };
+            (1, (0..d).map(of).collect())
+        }
+    };
+    let (i0, a0, r0) = (FROZEN, FROZEN + nc, FROZEN + nc + n);
+    let one = |t: usize, a: usize| -> f64 {
+        match class {
+            Class::Sr => {
+                let exchange: f64 = (0..n).map(|b| eri(va, [t, b, n], aa, [b, a, n])).sum();
+                fi[(a0 + a) * N_MO + r0 + t] - exchange
+            }
+            Class::Si => fi[(i0 + t) * N_MO + a0 + a],
+            _ => fi[(i0 + t % nc) * N_MO + r0 + t / nc],
+        }
+    };
+    let s1u: Vec<f64> = (0..n1 * m)
+        .map(|k| {
+            (0..d)
+                .map(|l| s1[l * n1 + k / m] * u[(k % m) * d + l])
+                .sum()
+        })
+        .collect();
+    (0..tuples * m)
+        .map(|k| {
+            let (t, k) = (k / m, k % m);
+            (0..n1).map(|a| one(t, a) * s1u[a * m + k]).sum::<f64>()
+        })
+        .collect()
+}
+
+/// Δ of `class`'s tuples, of a paired one's pairs of ± block `b`, in the module's order: the pairs
 /// `i ≤ j` (`<` in the − block) of the exchanged label, Sijr's under each
 /// r and Srsi's over each i, Sijrs's core pairs over its virtual ones.
 fn deltas(class: Class, b: usize, ec: &[f64], ev: &[f64]) -> Vec<f64> {
@@ -362,6 +502,9 @@ fn deltas(class: Class, b: usize, ec: &[f64], ev: &[f64]) -> Vec<f64> {
         Class::Srsi => over(&vv, ec, [1.0, -1.0]),
         Class::Srs => vv,
         Class::Sij => cc.iter().map(|e| -e).collect(),
+        Class::Sr => ev.to_vec(),
+        Class::Si => ec.iter().map(|e| -e).collect(),
+        Class::Sir => over(ev, ec, [1.0, -1.0]),
         _ => over(&cc, &vv, [-1.0, 1.0]),
     }
 }
@@ -371,6 +514,8 @@ struct Seeds {
     fock: Vec<[Vec<f64>; 2]>,
     metric: Vec<[Vec<f64>; 2]>,
     linear: Vec<f64>,
+    /// `d × d`, symmetric.
+    metric_bar: Vec<f64>,
 }
 
 /// `pairs` as [`Form`] borrows them.
@@ -384,7 +529,6 @@ fn borrowed(pairs: &[[Vec<f64>; 2]]) -> Vec<AmplitudePair<'_>> {
 /// `class_block` and the host's right-hand side.
 fn form(budget: &Budget<'_>, gpu: &GpuResources, p: &Point, at: &Solved, x: &Seeds) -> f64 {
     let class = at.class;
-    let pm: &Paired = at.paired.as_ref().unwrap();
     let card = OnCard::new(budget, gpu, p);
     let d = basis(class);
     let [s, a] = if class == Class::Sijrs {
@@ -392,17 +536,29 @@ fn form(budget: &Budget<'_>, gpu: &GpuResources, p: &Point, at: &Solved, x: &See
     } else {
         blocks(budget, gpu, class, &card.inputs())
     };
-    let b = pm.to_pm(&rhs(class, p, &s, &at.u));
-    let mut q = 0.0;
+    let b = rhs(class, p, &s, &at.u);
+    // Each block's U, its modes and its V.
+    let (us, b): ([&[f64]; 2], [Vec<f64>; 2]) = match &at.paired {
+        Some(pm) => (pm.u.each_ref().map(Vec::as_slice), pm.to_pm(&b)),
+        None => ([&at.u, &[]], [b, vec![]]),
+    };
+    let modes = match &at.paired {
+        Some(pm) => pm.lambda.each_ref().map(Vec::len),
+        None => [at.u.len() / d, 0],
+    };
+    let mut q: f64 = x.metric_bar.iter().zip(&s).map(|(y, s)| y * s).sum();
     let mut k0 = 0;
     for (block, sign) in [(0, 1.0), (1, -1.0)] {
-        let m = pm.lambda[block].len();
+        let m = modes[block];
+        if m == 0 {
+            continue;
+        }
         let sandwich = |x: &[f64]| -> Vec<f64> {
             if class == Class::Sijrs {
                 return vec![1.0];
             }
             let x = plus_minus(class, x, sign);
-            let u = |i: usize, k: usize| pm.u[block][k * d + i];
+            let u = |i: usize, k: usize| us[block][k * d + i];
             (0..m * m)
                 .map(|kl| {
                     (0..d * d)
@@ -455,7 +611,8 @@ fn bars(
     let mut work = budget.device::<f64>(0, len);
     let mut host = Some(budget.pinned::<f64>(0, pinned));
     let zeros = |len: usize| device(budget, stream, &vec![0.0; len]);
-    let mut rdm = [2, 4, 6, 2, 4, 2].map(|k| zeros(n.pow(k)));
+    let mut rdm = [2, 4, 6, 2, 4, 6, 2].map(|k| zeros(n.pow(k)));
+    let mut inactive = zeros(N_MO * N_MO);
     let lens = COUNTS.lens();
     let mut slabs = MoBlocks {
         aa: zeros(lens.aa),
@@ -466,7 +623,7 @@ fn bars(
     };
     let mut e0 = 0.0;
     let (mut e_core, mut e_virt) = (vec![0.0; COUNTS.core], vec![0.0; COUNTS.virt]);
-    let [dm1, dm2, dm3, dm2f, dm3f, f_act] = rdm.each_mut().map(|d| {
+    let [dm1, dm2, dm3, dm2f, dm3f, dm4f, f_act] = rdm.each_mut().map(|d| {
         let len = d.len();
         part_mut(d, 0, len)
     });
@@ -476,7 +633,9 @@ fn bars(
         dm3,
         dm2f,
         dm3f,
+        dm4f,
         f_act,
+        inactive: part_mut(&mut inactive, 0, N_MO * N_MO),
         e0_act: &mut e0,
         e_core: &mut e_core,
         e_virt: &mut e_virt,
@@ -491,7 +650,7 @@ fn bars(
         &mut work,
     )
     .unwrap_or_else(|e| panic!("{class:?}: {e}"));
-    let [dm1, mut dm2, mut dm3, dm2f, dm3f, mut f] = rdm.map(|d| read(budget, stream, &d));
+    let [dm1, mut dm2, mut dm3, dm2f, dm3f, dm4f, mut f] = rdm.map(|d| read(budget, stream, &d));
     // dm2f = dm2 · f and dm3f = dm3 · f, over the last pair.
     for (bar, dm, onto) in [(&dm2f, &p[1], &mut dm2), (&dm3f, &p[2], &mut dm3)] {
         for (k, onto) in onto.iter_mut().enumerate() {
@@ -514,12 +673,14 @@ fn bars(
         va,
         cv,
         vc,
+        dm4f,
+        read(budget, stream, &inactive),
     ]
 }
 
 #[test]
 #[ignore = "tier 4: needs a GPU"]
-fn paired_class_bars_are_the_forms_derivative() {
+fn class_bars_are_the_forms_derivative() {
     let ledger = ledger();
     let budget = ledger.budget("test");
     let gpu = GpuResources::new(0, 0);
@@ -528,11 +689,10 @@ fn paired_class_bars_are_the_forms_derivative() {
     let p = point(&mut seeded);
     let mut along: Point = p.each_ref().map(|x| seeded.uniform(x.len()));
     along[3] = seeded.symmetric(COUNTS.act);
-    for class in PAIRED {
+    for class in CLASSES {
         let card = OnCard::new(&budget, &gpu, &p);
-        let at = solved(&budget, &gpu, class, &card.inputs());
-        let pm = at.paired.as_ref().unwrap();
-        assert!(pm.lambda.iter().all(|l| !l.is_empty()), "{class:?}");
+        let (at, _) = solved(&budget, &gpu, class, &card.inputs());
+        assert!(at.len > 0, "{class:?}");
         let x = Seeds {
             fock: (0..2)
                 .map(|_| [0; 2].map(|_| seeded.uniform(at.len)))
@@ -541,15 +701,25 @@ fn paired_class_bars_are_the_forms_derivative() {
                 .map(|_| [0; 2].map(|_| seeded.uniform(at.len)))
                 .collect(),
             linear: seeded.uniform(at.len),
+            metric_bar: seeded.symmetric(basis(class)),
         };
         let (fock, metric) = (borrowed(&x.fock), borrowed(&x.metric));
+        let metric_bar = device(&budget, gpu.stream(), &x.metric_bar);
         let of = Form {
             basis: &at,
             fock: &fock,
             metric: &metric,
             linear: &x.linear,
+            metric_bar: (class != Class::Sijrs).then(|| part(&metric_bar, 0, x.metric_bar.len())),
         };
         let got = [Batch::Width(0), Batch::Budget].map(|b| bars(&budget, &gpu, &p, &of, b));
+        let between: f64 = (x.fock.iter())
+            .flat_map(|[l, t]| l.iter().zip(t).map(|(l, t)| l * t))
+            .sum();
+        println!(
+            "{class:?}: E0^act's bar {} beside −Σ L·T {}",
+            got[0][4][0], -between
+        );
         let base = form(&budget, &gpu, &p, &at, &x).abs();
         for (k, name) in NAMES.iter().enumerate() {
             let want = FIRST_5.accumulate(STEP, |s| {
@@ -581,14 +751,13 @@ fn the_form_at_the_amplitudes_is_the_energy() {
     let gpu = gpu.lock().unwrap();
     let p = point(&mut Seeded::splitmix64(7242));
     let card = OnCard::new(&budget, &gpu, &p);
-    for class in PAIRED {
-        let at = solved(&budget, &gpu, class, &card.inputs());
-        let y: Vec<f64> = at.paired.as_ref().unwrap().g.concat();
-        let y: Vec<f64> = y.iter().map(|g| -g).collect();
+    for class in CLASSES {
+        let (at, y) = solved(&budget, &gpu, class, &card.inputs());
         let x = Seeds {
             linear: y.iter().map(|y| 2.0 * y).collect(),
             fock: vec![[y.clone(), y]],
             metric: vec![],
+            metric_bar: vec![],
         };
         let got = form(&budget, &gpu, &p, &at, &x);
         let miss = ((got - at.uncoupled) / at.uncoupled).abs();

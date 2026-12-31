@@ -92,7 +92,7 @@ pub(in crate::caspt2) fn reads_dm3(class: Class) -> bool {
 }
 
 /// Whether A reads d3′, dm4f less E0^act dm3.
-pub(super) fn reads_dm4f(class: Class) -> bool {
+pub(in crate::caspt2) fn reads_dm4f(class: Class) -> bool {
     matches!(class, Class::Sr | Class::Si)
 }
 
@@ -180,7 +180,7 @@ pub(in crate::caspt2) fn made_len(class: Class, n: usize) -> usize {
 /// intermediates once more over d1′ and d2′, and the most any one's
 /// build takes or, for Sr, Si and Sir, PC's regrouping of S over S₁'s
 /// `d n1`, Sir's `n_act⁴` of S₂₂ and the regrouping's own.
-pub(super) fn build_len(class: Class, c: &Counts) -> Result<usize> {
+pub(in crate::caspt2) fn build_len(class: Class, c: &Counts) -> Result<usize> {
     let n = c.act;
     let most = metric(class)
         .iter()
@@ -236,7 +236,7 @@ pub(in crate::caspt2) fn empty(class: Class, c: &Counts) -> bool {
 
 /// The one-body rows of a batch `[b0, b0 + nb)` of `class`'s batch axis,
 /// as a block of the class's rows ([`rows_len`]).
-pub(super) fn rows_block(class: Class, c: &Counts, b0: usize, nb: usize) -> Block {
+pub(in crate::caspt2) fn rows_block(class: Class, c: &Counts, b0: usize, nb: usize) -> Block {
     match class {
         Class::Sr => Block::of(&[c.virt, c.act], &[b0, 0], &[nb, c.act]),
         Class::Si => Block::of(&[c.act, c.core], &[0, b0], &[c.act, nb]),

@@ -1,19 +1,23 @@
-//! V's reverse: each batch's slab against the bar on its rows, onto Λ and
-//! S̄.
+//! V's reverse: each batch's slabs and one-body rows against the bar on its
+//! rows, onto Λ, F^I, S̄ and S̄₁.
 
-use std::ops::DerefMut;
+use std::ops::{DerefMut, Range};
 
 use fb_core::error_handling::Status;
 use fb_core_gpu::device::{
-    DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut, blas_extent, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, PartMut,
+    blas_extent, part, part_mut, split_at_mut,
 };
 use fb_recipes::Parity;
+use fb_recipes::einsum::{Block, permute};
 
+use super::super::Inputs;
+use super::super::classes::{rows_block, rows_of};
 use super::super::solve::up;
-use super::super::{Inputs, Solved};
 use super::{BASIS, tuples_of};
-use crate::class::{Class, sizes, slab_dims, t_dims, tuples, walked, y_dims};
+use crate::class::{
+    Class, n1, one_body, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
+};
 use crate::integrals::{LambdaTarget, slab, slab_adjoint};
 use crate::intermediates::einsum;
 use crate::nevpt2::pc::Walk;
@@ -64,17 +68,16 @@ impl Reverse<'_, '_> {
         Ok(())
     }
 
-    /// V's bars: each batch's slab x against the rows' bar z, x̄ onto
-    /// `lambda`, and `S̄ = Σ_t x_t z_tᵀ Uᵀ` into `s_bar`, unsymmetrized,
-    /// over the class's `basis` and its raw S; `tenants` U's place, which
-    /// it fills, T's, T̄'s and `s_bar`, `d²` each.
+    /// V's bars: each batch's slabs x and one-body rows h1 against the
+    /// rows' bar z, x̄ onto `lambda`, h̄1 onto F^I's bar `inactive`, and
+    /// `S̄ = Σ_t x_t z_tᵀ Uᵀ` and `S̄₁ = Σ_t h1_t z_tᵀ Uᵀ` into `at`'s,
+    /// unsymmetrized, over `basis`' U and `at`'s raw S and S₁.
     #[track_caller]
     pub(super) fn linear<H, I>(
         &self,
         walk: &mut Walk<'_, '_, H, I>,
-        basis: &Solved,
-        s: Part<'_, f64>,
-        tenants: [&mut PartMut<'_, f64>; 4],
+        at: &mut Linear<'_>,
+        inactive: &mut PartMut<'_, f64>,
         mut lambda: impl LambdaTarget,
         scratch: &mut impl DeviceSliceMut<f64>,
     ) -> Status
@@ -83,73 +86,156 @@ impl Reverse<'_, '_> {
         I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
     {
         let (gpu, class, c) = (self.gpu, self.class, self.inputs.space.counts);
-        let blocks = &self.inputs.blocks;
-        let (n, (d, extent)) = (c.act, sizes(class, &c));
-        let m = basis.u.len() / d;
+        let (d, extent) = sizes(class, &c);
+        let n1 = n1(class, c.act);
+        let m = at.basis.len() / d;
         let (di, mi) = (blas_extent(BASIS, d)?, blas_extent(BASIS, m)?);
-        let [u, t, t_bar, s_bar] = tenants;
-        let (mut u, mut t) = (part_mut(u, 0, d * m), part_mut(t, 0, d * m));
-        let mut t_bar = part_mut(t_bar, 0, d * m);
-        walk.put(&mut u, basis.u.iter().copied())?;
-        // T = Sᵀ U, S symmetrized as the solve's, row-major d × m.
-        fb_recipes::symmetrize(gpu, d, (0.5, Parity::Symmetric), &s, s_bar)?;
+        walk.put(&mut at.u, at.basis.iter().copied())?;
+        // T = Sᵀ U, S symmetrized as the solve's, row-major d × m, and
+        // t1 = S₁ᵀ U, row-major n1 × m.
+        fb_recipes::symmetrize(gpu, d, (0.5, Parity::Symmetric), &at.s, &mut at.s_bar)?;
+        let (u, to) = (&at.u, &mut at.t);
         gpu.gemm(
-            OP_T, OP_N, mi, di, di, 1.0, &u, di, &*s_bar, di, 0.0, &mut t, mi,
+            OP_T, OP_N, mi, di, di, 1.0, u, di, &at.s_bar, di, 0.0, to, mi,
         )?;
-        gpu.stream().zero(&mut t_bar)?;
-        // A paired class's own rows are its first slab's; Srsi's exchange
-        // rows are the partners', already in z.
-        let (block, spec, ..) = walked(class)[0];
-        let (onto_x, onto_t) = (swapped(spec, 0)?, swapped(spec, 1)?);
-        let td = t_dims(class, n, m);
+        if n1 > 0 {
+            let (ni, to) = (blas_extent(BASIS, n1)?, &mut at.t1);
+            gpu.gemm(OP_T, OP_T, mi, ni, di, 1.0, u, di, &at.s1, ni, 0.0, to, mi)?;
+        }
+        for bar in [&mut at.t_bar, &mut at.t1_bar, &mut at.rows_bar] {
+            gpu.stream().zero(bar)?;
+        }
         let mut b0 = 0;
         while b0 < extent {
             let b1 = (b0 + self.step).min(extent);
-            let (first, count) = (tuples(class, &c, b0) * m, tuples(class, &c, b1 - b0) * m);
-            let (dims, out) = (slab_dims(block, &c, b1 - b0), y_dims(class, &c, b1 - b0, m));
+            self.batch(walk, at, b0..b1, m, &mut lambda, scratch)?;
+            b0 = b1;
+        }
+        if n1 > 0 {
+            let (onto, dims) = rows_of(class, &self.inputs.space);
+            let from = (&at.rows_bar, &Block::whole(&dims));
+            permute(gpu, 1.0, from, 1.0, (inactive, &onto))?;
+        }
+        let u = part(&at.u, 0, d * m);
+        let bars = [&at.t_bar, &at.t1_bar].map(|p| part(p, 0, p.len()));
+        let basis = Basis { u, d, m, n1 };
+        matrix_bars(
+            gpu,
+            class,
+            basis,
+            bars[0],
+            bars[1],
+            &mut at.s_bar,
+            &mut at.s1_bar,
+        )
+    }
+
+    /// The batch `range` of [`Reverse::linear`]: T̄, t̄1, h̄1 and Λ's.
+    #[track_caller]
+    fn batch<H, I>(
+        &self,
+        walk: &mut Walk<'_, '_, H, I>,
+        at: &mut Linear<'_>,
+        range: Range<usize>,
+        m: usize,
+        lambda: &mut impl LambdaTarget,
+        scratch: &mut impl DeviceSliceMut<f64>,
+    ) -> Status
+    where
+        H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
+        I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
+    {
+        let (gpu, class, c) = (self.gpu, self.class, self.inputs.space.counts);
+        let (blocks, delta) = (&self.inputs.blocks, walk.inputs.delta);
+        let (n, nb) = (c.act, range.len());
+        let (first, count) = (
+            tuples(class, &c, range.start) * m,
+            tuples(class, &c, nb) * m,
+        );
+        let out = y_dims(class, &c, nb, m);
+        let (mut z, mut rest) = split_at_mut(scratch, count);
+        walk.put(&mut z, self.rows[first..first + count].iter().copied())?;
+        let z = (part(&z, 0, count), &out[..]);
+        let row = rows_block(class, &c, range.start, nb);
+        let row_dims = row.dims().to_vec();
+        let row_len = one_body(class).map_or(0, |_| row_dims.iter().product());
+        let (mut h1, mut rest) = split_at_mut(&mut rest, row_len);
+        let (mut h1_bar, mut rest) = split_at_mut(&mut rest, row_len);
+        if let Some(spec) = one_body(class) {
+            let (whole, td) = (Block::whole(&row_dims), t1_dims(class, n, m));
+            permute(gpu, 1.0, (&at.h1, &row), 0.0, (&mut h1, &whole))?;
+            let ops = [z, (part(&h1, 0, row_len), &row_dims[..])];
+            let to = (&mut at.t1_bar, &td[..]);
+            einsum(gpu, &swapped(spec, 1)?, &ops, None, 1.0, to, &mut rest)?;
+            gpu.stream().zero(&mut h1_bar)?;
+            let ops = [z, (part(&at.t1, 0, at.t1.len()), &td[..])];
+            let to = (&mut h1_bar, &row_dims[..]);
+            einsum(gpu, &swapped(spec, 0)?, &ops, None, 1.0, to, &mut rest)?;
+            permute(gpu, 1.0, (&h1_bar, &whole), 1.0, (&mut at.rows_bar, &row))?;
+        }
+        // The y share 0 alone: Srsi's exchange rows are the partners',
+        // already in z.
+        let td = t_dims(class, n, m);
+        let t_len: usize = td.iter().product();
+        for &(block, spec, _, second) in walked(class).iter().filter(|w| w.2 == 0) {
+            let dims = slab_dims(block, &c, nb);
             let len = dims.iter().product();
-            let (mut z, mut rest) = split_at_mut(scratch, count);
             let (mut x, mut rest) = split_at_mut(&mut rest, len);
             let (mut x_bar, mut work) = split_at_mut(&mut rest, len);
-            walk.put(&mut z, self.rows[first..first + count].iter().copied())?;
-            slab(gpu, &c, blocks, block, b0..b1, &mut x, &mut work)?;
-            let z = (part(&z, 0, count), &out[..]);
+            slab(gpu, &c, blocks, block, range.clone(), &mut x, &mut work)?;
             let ops = [z, (part(&x, 0, len), &dims[..])];
-            einsum(gpu, &onto_t, &ops, None, 1.0, (&mut t_bar, &td), &mut work)?;
+            let mut t_bar = part_mut(&mut at.t_bar, second * t_len, t_len);
+            let to = (&mut t_bar, &td[..]);
+            einsum(gpu, &swapped(spec, 1)?, &ops, None, 1.0, to, &mut work)?;
             gpu.stream().zero(&mut x_bar)?;
-            let ops = [z, (part(&t, 0, d * m), &td[..])];
-            einsum(
-                gpu,
-                &onto_x,
-                &ops,
-                None,
-                1.0,
-                (&mut x_bar, &dims),
-                &mut work,
-            )?;
+            let ops = [z, (part(&at.t, second * t_len, t_len), &td[..])];
+            let to = (&mut x_bar, &dims[..]);
+            einsum(gpu, &swapped(spec, 0)?, &ops, None, 1.0, to, &mut work)?;
+            if class == Class::Sr {
+                // h1 holds −Σ_b (rb|bc), the slab's diagonal over (a, b).
+                let ops = [
+                    (delta, &[n, n][..]),
+                    (part(&h1_bar, 0, row_len), &row_dims[..]),
+                ];
+                let to = (&mut x_bar, &dims[..]);
+                einsum(gpu, SR_DIAGONAL, &ops, None, -1.0, to, &mut work)?;
+            }
             slab_adjoint(
                 gpu,
                 &c,
                 blocks,
                 block,
-                b0..b1,
+                range.clone(),
                 &x_bar,
-                &mut lambda,
+                &mut *lambda,
                 &mut work,
             )?;
-            b0 = b1;
         }
-        let (none, mut no_one) = (part(&t_bar, 0, 0), part_mut(scratch, 0, 0));
-        let u = part(&u, 0, d * m);
-        let basis = Basis { u, d, m, n1: 0 };
-        matrix_bars(
-            gpu,
-            class,
-            basis,
-            part(&t_bar, 0, d * m),
-            none,
-            s_bar,
-            &mut no_one,
-        )
+        Ok(())
     }
+}
+
+/// Sr's one-body exchange's bar onto its slab `[r, a, b, c] = (rb|ac)`.
+pub(super) const SR_DIAGONAL: &str = "ab,rc->rabc";
+
+/// What [`Reverse::linear`] reads and fills, over a class's d functions,
+/// `m` modes and n1 one-body ones.
+pub(super) struct Linear<'a> {
+    /// U on the host, `d × m` column-major.
+    pub(super) basis: &'a [f64],
+    /// S and S₁ as they are built, row-major.
+    pub(super) s: Part<'a, f64>,
+    pub(super) s1: Part<'a, f64>,
+    /// The one-body rows, the forward's.
+    pub(super) h1: Part<'a, f64>,
+    /// U, T and T̄, `d m` each, and S̄, `d²`.
+    pub(super) u: PartMut<'a, f64>,
+    pub(super) t: PartMut<'a, f64>,
+    pub(super) t_bar: PartMut<'a, f64>,
+    pub(super) s_bar: PartMut<'a, f64>,
+    /// t1 and t̄1, `n1 m` each, S̄₁, `d n1`, and h1's bar.
+    pub(super) t1: PartMut<'a, f64>,
+    pub(super) t1_bar: PartMut<'a, f64>,
+    pub(super) s1_bar: PartMut<'a, f64>,
+    pub(super) rows_bar: PartMut<'a, f64>,
 }
