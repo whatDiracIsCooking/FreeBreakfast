@@ -281,3 +281,143 @@ def test_a_run_with_no_host_run_is_every_case_under_the_card(
     )
     assert run.rc == 0 and run.host_seconds == 0.0
     assert calls.read_text().splitlines() == ["held --test-threads=1 --include-ignored"]
+
+
+# A stand-in `cargo` whose host run times each case beside its neighbours:
+# fb-steps' tests/host is 200 gate-set cases read as 1.3 s each, and one
+# slow case, PLANT_SLOW, which returns at once under
+# FREE_BREAKFAST_FAST_TESTS; fb-cc has a target of the same name. On one
+# thread a case of fb-steps' takes PLANT_ALONE seconds, or with
+# PLANT_ALONE `dies` the binary ends after its first. A call goes to
+# PLANT_CALLS as in the stand-in above, with the arguments before `--` that
+# select a target.
+_PARALLEL_CARGO = """
+import json, os, sys
+args = sys.argv[1:]
+if args[0] != "test" or "--no-run" in args:
+    sys.exit(0)
+at = args.index("--") if "--" in args else len(args)
+head, tail = args[:at], args[at + 1:]
+target = head[head.index("--test"):] if "--test" in head else []
+with open(os.environ["PLANT_CALLS"], "a") as f:
+    held = "held" if os.path.exists(os.environ["PLANT_HELD"]) else "free"
+    f.write(" ".join([held, *target, *tail]) + "\\n")
+alone, slow = os.environ["PLANT_ALONE"], os.environ["PLANT_SLOW"]
+one = "--test-threads=1" in tail
+fast = "FREE_BREAKFAST_FAST_TESTS" in os.environ
+for package, exe in (("fb-cc", "/t/deps/host-0123abcd"),
+                     ("fb-steps", "/t/deps/host-4567abcd")):
+    print(json.dumps({"reason": "compiler-artifact", "executable": exe,
+                      "target": {"kind": ["test"], "name": "host"},
+                      "package_id": f"path+file:///ws/x#{package}@0.1.0"}))
+    print(f"     Running tests/host/main.rs ({exe})")
+    if "--ignored" in tail:
+        continue
+    if package == "fb-cc":
+        print("test plans::case_0 ... ok <9.000s>")
+        continue
+    print(f"test plans::{slow} ... ok <{0 if fast else 70}.000s>")
+    for i in range(200):
+        took = "0.190" if alone == "dies" else alone
+        print(f"test plans::case_{i} ... ok <{took if one else '1.300'}s>")
+        if one and alone == "dies":
+            sys.exit(101)
+"""
+
+_HOST = "cargo fb-steps tests/host/main.rs"
+
+
+def _parallel(
+    calls: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    alone: str,
+    options: gates.Tier4Options,
+) -> gates.Tier4Result:
+    """cargo_tier4 over _PARALLEL_CARGO, one device seen."""
+    cargo = tmp_path / "bin" / "cargo"
+    cargo.write_text(f"#!{sys.executable}\n{_PARALLEL_CARGO}")
+    slow, representatives = gates.load_metrics().slow_case_list(
+        (_ROOT / "docs" / "testing.md").read_text()
+    )
+    monkeypatch.setenv("PLANT_SLOW", min(slow - representatives))
+    monkeypatch.setenv("PLANT_ALONE", alone)
+    monkeypatch.setattr(gates, "tier4_crates", lambda files: ["fb-cc", "fb-steps"])
+    monkeypatch.setattr(gates, "case_runner_env", dict)
+    monkeypatch.setattr(gates, "device_probe", lambda _b: (2, "2 device(s) visible"))
+    cfg, files = {"GPU_HIP_PRESETS": "hip"}, ["steps/src/lib.rs"]
+    log = tmp_path / "t4.log"
+    return gates.cargo_tier4("push", cfg, "hip", files, "4", log, options)
+
+
+@pytest.mark.parametrize(
+    "alone, seconds",
+    [
+        ("0.190", None),
+        ("0.000", None),
+        # A regression: the cases grown to five times theirs, each still
+        # under the per-case bar.
+        ("0.950", 190),
+        # A re-time that dies clears no case it did not time.
+        ("dies", 259),
+    ],
+)
+def test_a_host_binarys_budget_is_of_its_cases_one_thread_times(
+    calls: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    alone: str,
+    seconds: int | None,
+) -> None:
+    """A host run whose gate-set cases, timed beside each other, sum to
+    260 s, over the 150 s: the binary's host cases are timed again on one
+    thread, with no card held, and the budget's warning reads those."""
+    options = gates.Tier4Options(stats=True, baseline=None)
+    result = _parallel(calls, tmp_path, monkeypatch, alone, options)
+    assert result.rc == 0
+    assert calls.read_text().splitlines() == [
+        "free",
+        "held --test-threads=1 --ignored",
+        "free --test host --test-threads=1",
+    ]
+    said = capsys.readouterr()
+    assert f"tier 4 re-time: {_HOST}: " in said.out
+    assert ("; the re-time exited 101" in said.out) == (alone == "dies")
+    warning = f"WARNING tier 4: {_HOST}'s gate-set cases took"
+    if seconds is None:
+        assert "WARNING" not in said.err
+        assert result.stats["slow"]["binaries"] == []
+    else:
+        assert f"{warning} {seconds}s, over its 150 s budget" in said.err
+        assert result.stats["slow"]["binaries"] == [_HOST]
+
+
+def test_the_nights_record_has_a_retimed_host_cases_one_thread_time(
+    calls: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The night's record carries the re-timed binary's one-thread times,
+    which the binary budget and the bar read; its slow case, which
+    returned at once in the re-time, keeps the run's, and so does a binary
+    within its budget, one with a target of the same name included."""
+    options = gates.Tier4Options(fast=False, cases=True)
+    result = _parallel(calls, tmp_path, monkeypatch, "0.190", options)
+    seconds = {c["name"]: c["seconds"] for c in result.cases}
+    steps = "fb-steps tests/host/main.rs::plans::"
+    assert len(result.cases) == len(seconds) == 202
+    assert {seconds[f"{steps}case_{i}"] for i in range(200)} == {0.19}
+    assert seconds[steps + os.environ["PLANT_SLOW"]] == 70.0
+    assert seconds["fb-cc tests/host/main.rs::plans::case_0"] == 9.0
+    text = (_ROOT / "docs" / "testing.md").read_text()
+    assert gates.load_metrics().over_budget({"cases": result.cases}, text) == []
+
+
+def test_a_host_binary_within_its_budget_is_not_timed_again(
+    calls: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    metrics = gates.load_metrics()
+    monkeypatch.setattr(metrics, "BINARY_BUDGET", 300.0)
+    monkeypatch.setattr(gates, "load_metrics", lambda: metrics)
+    options = gates.Tier4Options(stats=True, baseline=None)
+    assert _parallel(calls, tmp_path, monkeypatch, "0.190", options).rc == 0
+    assert calls.read_text().splitlines() == ["free", "held --test-threads=1 --ignored"]

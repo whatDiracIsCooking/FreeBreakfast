@@ -1589,7 +1589,7 @@ also has no `peak_rss` or `peak_device` and no cargo case's time):
 | `toolchain` | `clang`, `cmake`, and `nvcc` or `hipcc`: versions, the compilers' read from `build-<backend>`'s own configure |
 | `build` | tier 4's build: `mode` (`clean` when cargo reported no unit fresh, else `incremental`; a push's is incremental, and so is the nightly's, whose checkout keeps its build directories warm), `wrapper` (the `RUSTC_WRAPPER` the crates compiled through, `sccache`, or `null` for none: a cached compile's seconds are not an uncached one's), `cmake_seconds` (the CMake project's build), `cargo_seconds` (`cargo test --no-run`), `compiled` and `fresh` (packages, from cargo's compiler-artifact messages), `crates` (each compiled crate's seconds, the sum of its units' durations in `--timings`' report; `{}` when nothing compiled, `null` when the report could not be read); `null` where tier 4 did not build. Schema 2's is `null`; the C++ tree's records carried its build here: `mode`, `launcher`, `jobs`, `seconds`, and a clean build's per-file `files` |
 | `tier4` | tier 4's test run: `crates` (the crates it ran), `path` (the first path that selected them, as the gate's line names it; `null` for every crate's, the nightly's), `seconds` (the device run's, under the card lock, the budget's clock), `binaries` (each test binary that printed libtest's result line: `binary` as `cases` names it, `package`, a doc-test's its crate, `cases` it ran, passed or failed, and `seconds`, libtest's `finished in`), `skipped` (every case that did not run, `<binary>: <case> -- <reason>` as the gate printed it), `cached` (each crate the push gate's store answered instead of a run, "Gates": `crate`, and the `commit`, `date`, `passed` and `ignored` of the stored pass; empty when the store answered none, and always the nightly's); `null` where tier 4's tests did not run and the store answered no crate |
-| `cases` | per test case (a push record's is empty): `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`, or the nightly's other-backend compile's `devtools/cross-backend-check.sh`, named `devtools/cross-backend-check.sh::<backend>`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary; `null` for a doc-test and a skipped case, which libtest does not time; a pytest case's is its own, less `wait`), `wait` (on a pytest case that ran a generator rerun alone: the seconds its reruns queued for their lock, "The generator reruns"), `answered` (on a pytest case the store of reruns' passes answered alone: the commit of the pass; its `seconds` time no generator). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
+| `cases` | per test case (a push record's is empty): `name` (the pytest node id, or for a cargo case its binary's package and source and the libtest path, `fb-core-arena tests/plan.rs::case`), `binary` (`pytest`, or `cargo <package> <source>`, a doc-test's `cargo <crate> doc-tests`, or the nightly's other-backend compile's `devtools/cross-backend-check.sh`, named `devtools/cross-backend-check.sh::<backend>`), `status` (`pass`, `fail`, `skip`; a cargo case reported ignored is `skip`), `seconds` (a cargo case's is libtest's `--report-time`, its wall time in its binary: a device case's on one thread, a host case's beside its neighbours on libtest's threads, unless its binary was re-timed on one ("Slow cases"); `null` for a doc-test and a skipped case, which libtest does not time; a pytest case's is its own, less `wait`), `wait` (on a pytest case that ran a generator rerun alone: the seconds its reruns queued for their lock, "The generator reruns"), `answered` (on a pytest case the store of reruns' passes answered alone: the commit of the pass; its `seconds` time no generator). From pytest's JUnit XML and the nightly's cargo tests (libtest's output, each binary's package from the compiler-artifact messages of `--message-format=json-render-diagnostics`). The C++ tree's records also carry its gtest cases, with their `slow` |
 | `peak_rss` | the largest peak resident set of any cargo test process, with what it spawned and reaped: `mib`, and `binary`, the test binary (its executable's name less cargo's hash, or `doc-tests`); `null` when the runner measured none |
 | `peak_device` | per card of the backend, by vendor index: `index`, `name`, `peak_mib` (the most memory in use on the card in any sample while tier 4's tests ran), `total_mib`; `null` when no sample read a card |
 | `result` | `pass` or `fail` |
@@ -2241,6 +2241,18 @@ gives its gate-set cases, its families' representatives among them
 (the gates run them) and the cases this checkout no longer defines
 not.
 
+**The budget is of one-thread seconds.** The host run times a case
+beside its neighbours, on libtest's threads, where the same work reads
+several times as long, so its sum clears a binary and never condemns
+one: when a tier 4 binary's gate-set cases sum over the budget, its host
+cases run once more on one thread, the slow ones returning at once, with
+no card held (`retime_host` in `devtools/testpy/slow_cases.py`), said on
+a `tier 4 re-time` line, and the push's warning and the night's record
+take those seconds in place of the host run's. A case the re-time gives
+no time keeps the host run's. The host run's wall time is not the measure: it
+falls with the cores of the machine, and a binary could grow many times
+over before it reached the budget.
+
 **A method crate's test binary has 200 s** (#3911;
 `METHOD_BINARY_BUDGET`, by package name: `fb-scf`, `fb-mp2`, `fb-cc`,
 `fb-mcscf`, `fb-mrpt` and `fb-ci`, the crates a step's test may not call, the
@@ -2284,9 +2296,10 @@ failed push stores no pass, and its `tier4` status says `N new slow
 case(s)`. An old case over the bar is the nightly's, as is a case of a
 binary that record did not run; with no record readable, a line says
 that no case is judged new. A binary over its budget in the push's own
-times is a `WARNING` line and `N binary(ies) over budget` on the
-status, never a failure, like the 300 s. The nightly keeps the strict
-bar, so a case between the bar and twice it is still its catch.
+times, its host cases re-timed, is a `WARNING` line and `N binary(ies)
+over budget` on the status, never a failure, like the 300 s. The nightly
+keeps the strict bar, so a case between the bar and twice it is still its
+catch.
 
 ## Heavy cases
 

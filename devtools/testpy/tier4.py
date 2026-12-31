@@ -71,8 +71,10 @@ from .shared import (
 )
 from .slow_cases import (
     build_facts,
+    retime_host,
     slow_judge,
     slow_verdict,
+    with_host_times,
 )
 
 # A device case is declared once, on the case: `#[ignore = "tier 4: needs a
@@ -293,8 +295,9 @@ def cargo_tier4(
     be built.
     `options` (Tier4Options; the defaults with none): `fast` as
     cargo_half's; with `cases`, each case is recorded and the result
-    carries them (cargo_cases); with `peaks`, the test run is under its
-    runner, as cargo_half's, and the cards are sampled while it runs
+    carries them (cargo_cases), the host cases of a binary over its budget
+    with their one-thread times (retime_host); with `peaks`, the test run is
+    under its runner, as cargo_half's, and the cards are sampled while it runs
     (tier4_tests). With `stats`, both cargo test calls are recorded
     (CARGO_RECORD_FLAG), the build passes `--timings`, and the result's
     `stats` holds a record's `build` once the build passed (build_facts)
@@ -354,7 +357,11 @@ def cargo_tier4(
     run = tier4_tests(tag, cfg, backend, calls, log, options.peaks, judge)
     lines = run.lines
     counts = say_counts(tag, lines, crates, log, fast=options.fast)
-    cases = cargo_cases(lines) if options.cases else []
+    judged = options.baseline is not False
+    reads = options.cases or (judged and run.rc == 0)
+    alone = retime_host(tag, calls.listing, calls.env, lines, log) if reads else None
+    run = run._replace(host_times=alone)
+    cases = with_host_times(cargo_cases(lines), run.host_times) if options.cases else []
     result = Tier4Result(run.rc, counts, cases, stats=stats)
     if run.listed:
         say(f"{tag}: tier 4 FAILED: listing the tier-5 cases", err=True)
@@ -375,7 +382,6 @@ def cargo_tier4(
         say_failure(tag, run, log, recorded=recorded)
         return result
     say_passed(tag, run, build_seconds, log, fast=options.fast)
-    judged = options.baseline is not False
     if judged and slow_verdict(tag, run, lines, log, stats if options.stats else None):
         result.rc = 1
         return result
