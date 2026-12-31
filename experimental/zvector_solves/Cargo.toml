@@ -10,6 +10,10 @@ name = "baseline"
 path = "src/bin/baseline.rs"
 
 [[bin]]
+name = "averaged"
+path = "src/bin/averaged.rs"
+
+[[bin]]
 name = "shared_probe"
 path = "src/bin/shared_probe.rs"
 
