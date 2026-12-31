@@ -1,0 +1,604 @@
+diff --git a/mcscf/gpu/src/zvector.rs b/mcscf/gpu/src/zvector.rs
+index eb762c5f3..d943bc4ff 100644
+--- a/mcscf/gpu/src/zvector.rs
++++ b/mcscf/gpu/src/zvector.rs
+@@ -110,7 +110,7 @@ use fb_core_gpu::turn_read;
+ use fb_recipes::LinearOperator;
+ use fb_recipes::pcg::{Pcg, Solver};
+
+-pub use self::block::{BlockSpans, BlockTenants, Dynamic, Lambda};
++pub use self::block::{recycled, BlockSpans, BlockTenants, Dynamic, Lambda};
+ use self::probe::{Column, precondition, probe_column};
+ use crate::relaxed_hessian::RelaxedHessian;
+ use crate::{OP_N, as_i32};
+diff --git a/mcscf/gpu/src/zvector/block.rs b/mcscf/gpu/src/zvector/block.rs
+index 1fc0ee255..85554be7c 100644
+--- a/mcscf/gpu/src/zvector/block.rs
++++ b/mcscf/gpu/src/zvector/block.rs
+@@ -143,6 +143,7 @@ use crate::dynamic_weights::DynamicWeights;
+ use crate::relaxed_hessian::RelaxedHessian;
+
+ mod solve;
++pub use solve::recycled;
+
+ /// The block solve's host work: Θ's inputs, products and results (five
+ /// of `P k`, P the pairs of roots), the rotations' gaps (P), δ's part
+diff --git a/mcscf/gpu/src/zvector/block/solve.rs b/mcscf/gpu/src/zvector/block/solve.rs
+index e43ca741f..c4bdb5f94 100644
+--- a/mcscf/gpu/src/zvector/block/solve.rs
++++ b/mcscf/gpu/src/zvector/block/solve.rs
+@@ -16,6 +16,7 @@ use crate::as_i32;
+ use crate::relaxed_hessian::RelaxedHessian;
+
+ mod dynamic;
++pub mod recycled;
+ mod schur;
+ mod unreduced;
+
+@@ -249,6 +250,22 @@ impl BlockTenants<'_> {
+                 rotation,
+             }),
+         };
++        if recycled::armed() {
++            let (n, r) = (self.count, self.roots);
++            let l = r * self.full;
++            let at = Extents {
++                n,
++                l,
++                r,
++                p: rotating_pairs(relaxed.weights).filter(|&q| q).count(),
++                k: self.k,
++                full: self.full,
++                ni: as_i32(n)?,
++                li: as_i32(l)?,
++                ri: as_i32(r)?,
++            };
++            return self.compare(held, relaxed, system, diagonal, into, at);
++        }
+         self.oriented(held, relaxed, system, diagonal, into)
+     }
+
+diff --git a/mcscf/gpu/src/zvector/block/solve/recycled.rs b/mcscf/gpu/src/zvector/block/solve/recycled.rs
+new file mode 100644
+index 000000000..fc506f2bf
+--- /dev/null
++++ b/mcscf/gpu/src/zvector/block/solve/recycled.rs
+@@ -0,0 +1,475 @@
++//! The block solve with a recycled Krylov space (#7707), an experiment's
++//! patch: each call solves its column by the library's `pcg`, then again on
++//! the same H̃, right-hand side and start by [`pcg`] below, a host
++//! recurrence deflated by an earlier point's space, and says each one's
++//! products and its λ against the library's. The library's λ is the one
++//! handed back. The environment is its switch:
++//!
++//! - `FB_RECYCLE`: the sizes m to run, `2,4,8`, or nothing for none. Unset,
++//!   the solve is the library's alone.
++//! - `FB_RECYCLE_FROM`: `name=dir:...`, each directory a run's orbitals and
++//!   its space (`space_w.f64`, `space_aw.f64`), carried here by
++//!   `steps/src/steps/nevpt2/response/start.rs`. A space named `exact` is
++//!   run with its images recomputed alone.
++//! - `FB_RECYCLE_KEEP`: the directory the plain solve's directions and
++//!   their products go to, and those of a solve from zero to 1e-10.
++#![allow(missing_docs, clippy::all, clippy::pedantic, clippy::disallowed_methods)]
++
++use std::io::Write;
++use std::sync::Mutex;
++use std::time::Instant;
++
++use fb_core::error_handling::{Error, Result, Status};
++use fb_core_gpu::device::{part, part_mut};
++use fb_core_gpu::flow::Held;
++use fb_core_gpu::turn_read;
++use fb_recipes::LinearOperator;
++
++use super::super::{BlockTenants, GPU0, Lambda};
++use super::{Batch, Extents, INNER_SHARE, Parts, System, UNREDUCED_SHARE};
++use crate::home;
++use crate::relaxed_hessian::RelaxedHessian;
++
++/// A solve past this many products is stopped and said so.
++const CAP: usize = 80;
++
++/// W and its images at this geometry, n a vector, ascending in θ.
++pub struct Space {
++    pub name: String,
++    pub w: Vec<f64>,
++    pub stale: Vec<f64>,
++    pub fresh: Vec<f64>,
++}
++
++#[derive(Clone, Copy, PartialEq, Debug)]
++enum Form {
++    /// The recipe's deflation: x from W E⁻¹ Wᵀ b, p conjugate to W.
++    Project,
++    /// The same space as an SPD preconditioner,
++    /// (1 − W E⁻¹ AWᵀ) M (1 − AW E⁻¹ Wᵀ) + W E⁻¹ Wᵀ.
++    Precondition,
++}
++
++#[derive(Clone, Copy)]
++struct Variant {
++    space: usize,
++    m: usize,
++    fresh: bool,
++    form: Form,
++}
++
++/// What the host recurrence runs by: `None` leaves the library's.
++#[derive(Clone, Copy)]
++struct Run {
++    by: Option<Variant>,
++    keep: Option<&'static str>,
++}
++
++static RUN: Mutex<Option<Run>> = Mutex::new(None);
++pub static SPACES: Mutex<Vec<Space>> = Mutex::new(Vec::new());
++static CALL: Mutex<usize> = Mutex::new(0);
++
++fn dot(a: &[f64], b: &[f64]) -> f64 {
++    a.iter().zip(b).map(|(x, y)| x * y).sum()
++}
++
++fn axpy(a: f64, x: &[f64], y: &mut [f64]) {
++    y.iter_mut().zip(x).for_each(|(y, x)| *y += a * x);
++}
++
++pub(super) fn armed() -> bool {
++    std::env::var("FB_RECYCLE").is_ok()
++}
++
++pub(super) fn hosted() -> bool {
++    RUN.lock().unwrap().is_some()
++}
++
++/// W, AW and E = WᵀAW's Cholesky factor, m square, row-major.
++struct Deflation<'s> {
++    n: usize,
++    m: usize,
++    w: &'s [f64],
++    aw: &'s [f64],
++    l: Vec<f64>,
++}
++
++impl<'s> Deflation<'s> {
++    fn new(n: usize, m: usize, w: &'s [f64], aw: &'s [f64]) -> Result<Self> {
++        let column = |of: &'s [f64], j: usize| &of[j * n..][..n];
++        let mut l = vec![0.0; m * m];
++        for i in 0..m {
++            for j in 0..=i {
++                let e = 0.5
++                    * (dot(column(w, i), column(aw, j)) + dot(column(w, j), column(aw, i)));
++                let sum: f64 = (0..j).map(|k| l[i * m + k] * l[j * m + k]).sum();
++                if i == j {
++                    if e - sum <= 0.0 {
++                        return Err(Error::divergence("recycled: E is not positive definite"));
++                    }
++                    l[i * m + i] = (e - sum).sqrt();
++                } else {
++                    l[i * m + j] = (e - sum) / l[j * m + j];
++                }
++            }
++        }
++        Ok(Self { n, m, w, aw, l })
++    }
++
++    /// E⁻¹ Vᵀ v, V one of W and AW.
++    fn coefficients(&self, v_of: &[f64], v: &[f64]) -> Vec<f64> {
++        let (n, m) = (self.n, self.m);
++        let mut y: Vec<f64> = (0..m).map(|j| dot(&v_of[j * n..][..n], v)).collect();
++        for i in 0..m {
++            let sum: f64 = (0..i).map(|k| self.l[i * m + k] * y[k]).sum();
++            y[i] = (y[i] - sum) / self.l[i * m + i];
++        }
++        for i in (0..m).rev() {
++            let sum: f64 = (i + 1..m).map(|k| self.l[k * m + i] * y[k]).sum();
++            y[i] = (y[i] - sum) / self.l[i * m + i];
++        }
++        y
++    }
++
++    /// y += a V c.
++    fn add(&self, a: f64, v_of: &[f64], c: &[f64], y: &mut [f64]) {
++        for (j, c) in c.iter().enumerate() {
++            axpy(a * c, &v_of[j * self.n..][..self.n], y);
++        }
++    }
++}
++
++/// `A x = b` from zero by the recipe's recurrence on the host, its closing
++/// product at x among `product`'s calls; each direction and its product
++/// into `keep`.
++fn pcg(
++    b: &[f64],
++    inverse: &[f64],
++    tolerance: f64,
++    by: Option<(&Deflation<'_>, Form)>,
++    x: &mut [f64],
++    keep: &mut Option<Vec<f64>>,
++    product: &mut dyn FnMut(&[f64], &mut [f64]) -> Status,
++) -> Status {
++    let n = b.len();
++    let scaled = |r: &[f64]| -> Vec<f64> { r.iter().zip(inverse).map(|(r, i)| r * i).collect() };
++    let project = by.filter(|b| b.1 == Form::Project).map(|b| b.0);
++    let balance = by.filter(|b| b.1 == Form::Precondition).map(|b| b.0);
++    let precondition = |r: &[f64]| -> Vec<f64> {
++        let Some(d) = balance else { return scaled(r) };
++        let coarse = d.coefficients(d.w, r);
++        let mut left = r.to_vec();
++        d.add(-1.0, d.aw, &coarse, &mut left);
++        let mut z = scaled(&left);
++        let along = d.coefficients(d.aw, &z);
++        d.add(-1.0, d.w, &along, &mut z);
++        d.add(1.0, d.w, &coarse, &mut z);
++        z
++    };
++    let mut r = b.to_vec();
++    x.fill(0.0);
++    if let Some(d) = project {
++        let y = d.coefficients(d.w, b);
++        d.add(1.0, d.w, &y, x);
++        d.add(-1.0, d.aw, &y, &mut r);
++    }
++    let mut p = vec![0.0; n];
++    let mut ap = vec![0.0; n];
++    let (mut rs, mut beta, mut sweeps) = (0.0, 0.0, 0);
++    let mut norm = dot(&r, &r).sqrt();
++    while !(norm <= tolerance) {
++        let z = precondition(&r);
++        let next = dot(&r, &z);
++        if sweeps > 0 {
++            beta = next / rs;
++        }
++        rs = next;
++        for (p, z) in p.iter_mut().zip(&z) {
++            *p = z + beta * *p;
++        }
++        if let Some(d) = project {
++            let y = d.coefficients(d.aw, &z);
++            d.add(-1.0, d.w, &y, &mut p);
++        }
++        if sweeps == CAP {
++            return Err(Error::max_iterations_exceeded(format!(
++                "recycled: |r| {norm:.3e} after {CAP} sweeps"
++            )));
++        }
++        product(&p, &mut ap)?;
++        sweeps += 1;
++        if let Some(keep) = keep {
++            keep.extend_from_slice(&p);
++            keep.extend_from_slice(&ap);
++        }
++        let curvature = dot(&p, &ap);
++        if !(curvature > 0.0) {
++            return Err(Error::divergence(format!("recycled: p·Ap {curvature:.3e}")));
++        }
++        let alpha = rs / curvature;
++        axpy(alpha, &p, x);
++        axpy(-alpha, &ap, &mut r);
++        norm = dot(&r, &r).sqrt();
++    }
++    // The closing product: the last one is at x, which λ_c is read off.
++    product(x, &mut ap)
++}
++
++fn write(at: &std::path::Path, values: &[f64]) {
++    let bytes: Vec<u8> = values.iter().flat_map(|x| x.to_le_bytes()).collect();
++    let mut file = std::fs::File::create(at).expect("the kept file");
++    file.write_all(&bytes).expect("the kept file");
++}
++
++impl BlockTenants<'_> {
++    /// `orbital_columns` by [`pcg`], one column a batch.
++    pub(super) fn recycled_columns(
++        &mut self,
++        held: &mut Held<'_>,
++        relaxed: &mut RelaxedHessian<'_, '_>,
++        tolerance: f64,
++        at: Extents,
++        batch: Batch,
++        into: &mut Lambda<'_>,
++    ) -> Status {
++        assert_eq!(batch.kb, 1, "recycled: one column a batch");
++        let run = RUN.lock().unwrap().expect("a run");
++        let n = at.n;
++        let (mut b, mut inverse) = (vec![0.0; n], vec![0.0; n]);
++        {
++            let Parts {
++                minus,
++                inverse: on,
++                h_io,
++                ..
++            } = self.parts(at);
++            let mut host = home(h_io, "block solve's reads");
++            let stream = held.gpu(GPU0).stream();
++            host = turn_read!(stream.download(host, &part(&*minus, 0, n))?)?;
++            b.copy_from_slice(&host[..n]);
++            host = turn_read!(stream.download(host, &part(&*on, 0, n))?)?;
++            inverse.copy_from_slice(&host[..n]);
++            *h_io = Some(host);
++        }
++        let spaces = SPACES.lock().unwrap();
++        let deflation = match run.by {
++            None => None,
++            Some(v) => {
++                let s = &spaces[v.space];
++                let aw = if v.fresh { &s.fresh } else { &s.stale };
++                Some((Deflation::new(n, v.m, &s.w, aw)?, v.form))
++            }
++        };
++        let mut keep = run.keep.map(|_| Vec::new());
++        let mut x = vec![0.0; n];
++        relaxed.bound = INNER_SHARE * tolerance;
++        relaxed.relax(true);
++        let count = &mut into.products[batch.first];
++        let solved = {
++            let mut product = |input: &[f64], output: &mut [f64]| -> Status {
++                *count += 1;
++                self.host_product(held, relaxed, at, input, output)
++            };
++            pcg(
++                &b,
++                &inverse,
++                UNREDUCED_SHARE * tolerance,
++                deflation.as_ref().map(|(d, form)| (d, *form)),
++                &mut x,
++                &mut keep,
++                &mut product,
++            )
++        };
++        relaxed.bound = f64::INFINITY;
++        relaxed.relax(false);
++        solved?;
++        if let (Some(tag), Some(keep)) = (run.keep, keep) {
++            let dir = std::path::PathBuf::from(std::env::var("FB_RECYCLE_KEEP").expect("set"));
++            let call = *CALL.lock().unwrap();
++            // A pass from zero or from the start alone is kept: a
++            // refinement's would overwrite it.
++            let file = dir.join(format!("{tag}_{call}.f64"));
++            if !file.exists() {
++                write(&file, &keep);
++                write(&dir.join("inverse.f64"), &inverse);
++            }
++        }
++        Ok(())
++    }
++
++    /// One product of H̃, `input` left in λ_o.
++    fn host_product(
++        &mut self,
++        held: &mut Held<'_>,
++        relaxed: &mut RelaxedHessian<'_, '_>,
++        at: Extents,
++        input: &[f64],
++        output: &mut [f64],
++    ) -> Status {
++        let n = at.n;
++        let Parts {
++            lambda_o,
++            y_o,
++            h_io,
++            ..
++        } = self.parts(at);
++        let mut host = home(h_io, "block solve's reads");
++        host[..n].copy_from_slice(input);
++        host = turn_read!(
++            held.gpu(GPU0)
++                .stream()
++                .upload(&mut part_mut(lambda_o, 0, n), host)?
++        )?;
++        relaxed.apply(
++            held,
++            &[0],
++            &part(&*lambda_o, 0, n),
++            &mut part_mut(y_o, 0, n),
++            false,
++        )?;
++        host = turn_read!(
++            held.gpu(GPU0)
++                .stream()
++                .download(host, &part(&*y_o, 0, n))?
++        )?;
++        output.copy_from_slice(&host[..n]);
++        *h_io = Some(host);
++        Ok(())
++    }
++
++    /// Every variant on this call's column; the library's λ into `into`.
++    pub(super) fn compare(
++        &mut self,
++        held: &mut Held<'_>,
++        relaxed: &mut RelaxedHessian<'_, '_>,
++        system: System<'_>,
++        diagonal: &[f64],
++        into: &mut Lambda<'_>,
++        at: Extents,
++    ) -> Result<f64> {
++        let call = *CALL.lock().unwrap();
++        let n = at.n;
++        let sizes: Vec<usize> = std::env::var("FB_RECYCLE")
++            .unwrap_or_default()
++            .split(',')
++            .filter_map(|m| m.parse().ok())
++            .collect();
++        let b = (dot(system.rhs.orbital, system.rhs.orbital)
++            + system
++                .rhs
++                .ci
++                .iter()
++                .enumerate()
++                .map(|(i, v)| (v / (2.0 * relaxed.weights[i / at.full])).powi(2))
++                .sum::<f64>())
++        .sqrt();
++        // The library's own, first as the step runs it.
++        let began = (Instant::now(), relaxed.counts());
++        let rho = self.oriented(held, relaxed, system, diagonal, into)?;
++        let say = |name: &str, products: usize, residual: f64, off: f64, began: (Instant, _), counts: crate::relaxed_hessian::ResponseCounts| {
++            let before: crate::relaxed_hessian::ResponseCounts = began.1;
++            log::info!(
++                "recycled: call {call} {name}: products {products} residual {residual:.6e} off \
++                 {off:.6e} b {b:.6e} rho {rho:.6e} tolerance {:.6e} sigmas {} seconds {:.4}",
++                system.tolerance,
++                counts.solve_sigmas + counts.derivative_sigmas
++                    - before.solve_sigmas
++                    - before.derivative_sigmas,
++                began.0.elapsed().as_secs_f64(),
++            );
++        };
++        say("library", into.products[0], into.residuals[0], 0.0, began, relaxed.counts());
++
++        // The images again on this H̃, once a run, one product a vector.
++        if call == 0 {
++            let mut spaces = SPACES.lock().unwrap();
++            for s in spaces.iter_mut() {
++                let began = Instant::now();
++                s.fresh = vec![0.0; s.w.len()];
++                for (w, aw) in s.w.chunks(n).zip(s.fresh.chunks_mut(n)) {
++                    self.host_product(held, relaxed, at, w, aw)?;
++                }
++                let seconds = began.elapsed().as_secs_f64();
++                for (j, ((w, aw), old)) in
++                    (s.w.chunks(n).zip(s.fresh.chunks(n))).zip(s.stale.chunks(n)).enumerate()
++                {
++                    let d: f64 = w.iter().zip(diagonal).map(|(w, d)| w * w * d).sum();
++                    let off: f64 = aw.iter().zip(old).map(|(a, b)| (a - b).powi(2)).sum();
++                    log::info!(
++                        "recycled: space {} vector {j}: theta {:.6e} stale {:.6e} images off {:.3e}",
++                        s.name,
++                        dot(w, aw) / d,
++                        dot(w, old) / d,
++                        (off / dot(aw, aw)).sqrt()
++                    );
++                }
++                log::info!(
++                    "recycled: space {}: {} products to recompute, seconds {seconds:.4}",
++                    s.name,
++                    s.w.len() / n
++                );
++            }
++        }
++        let mut runs = vec![("plain".to_owned(), Run { by: None, keep: None }, system)];
++        if std::env::var("FB_RECYCLE_KEEP").is_ok() {
++            runs[0].1.keep = Some("last");
++            let cold = System { start: None, tolerance: 1e-10, ..system };
++            runs.push(("cold".to_owned(), Run { by: None, keep: Some("cold") }, cold));
++        }
++        for (space, s) in SPACES.lock().unwrap().iter().enumerate() {
++            for &m in &sizes {
++                let forms: &[(bool, Form)] = if s.name == "exact" {
++                    &[(true, Form::Project)]
++                } else {
++                    &[
++                        (true, Form::Project),
++                        (false, Form::Precondition),
++                        (false, Form::Project),
++                    ]
++                };
++                for &(fresh, form) in forms {
++                    let by = Some(Variant { space, m, fresh, form });
++                    let images = if fresh { "fresh" } else { "stale" };
++                    let name = format!("{} {m} {images} {form:?}", s.name);
++                    runs.push((name, Run { by, keep: None }, system));
++                }
++            }
++        }
++        let (mut o, mut c) = (vec![0.0; into.orbital.len()], vec![0.0; into.ci.len()]);
++        let mut t = vec![0.0; into.theta.len()];
++        for (name, run, system) in runs {
++            *RUN.lock().unwrap() = Some(run);
++            let (mut products, mut residuals) = ([0], [f64::NAN]);
++            let began = (Instant::now(), relaxed.counts());
++            let solved = self.oriented(
++                held,
++                relaxed,
++                system,
++                diagonal,
++                &mut Lambda {
++                    orbital: &mut o,
++                    ci: &mut c,
++                    theta: &mut t,
++                    products: &mut products,
++                    residuals: &mut residuals,
++                },
++            );
++            *RUN.lock().unwrap() = None;
++            if let Err(error) = solved {
++                log::info!(
++                    "recycled: call {call} {name}: stopped after {} products: {}",
++                    products[0],
++                    error.message
++                );
++                continue;
++            }
++            let off = |a: &[f64], b: &[f64]| -> f64 {
++                a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum()
++            };
++            let off = (off(&o, into.orbital) + off(&c, into.ci) + off(&t, into.theta)).sqrt();
++            say(&name, products[0], residuals[0], off, began, relaxed.counts());
++        }
++        *CALL.lock().unwrap() += 1;
++        Ok(rho)
++    }
++}
+diff --git a/mcscf/gpu/src/zvector/block/solve/schur.rs b/mcscf/gpu/src/zvector/block/solve/schur.rs
+index 75eb54ea8..593358289 100644
+--- a/mcscf/gpu/src/zvector/block/solve/schur.rs
++++ b/mcscf/gpu/src/zvector/block/solve/schur.rs
+@@ -264,6 +264,9 @@ impl BlockTenants<'_> {
+         batch: Batch,
+         into: &mut Lambda<'_>,
+     ) -> Status {
++        if super::recycled::hosted() {
++            return self.recycled_columns(held, relaxed, tolerance, at, batch, into);
++        }
+         let Parts {
+             solver,
+             minus,
+diff --git a/steps/src/steps/nevpt2/response/start.rs b/steps/src/steps/nevpt2/response/start.rs
+index 932a0ea2c..cecf365c0 100644
+--- a/steps/src/steps/nevpt2/response/start.rs
++++ b/steps/src/steps/nevpt2/response/start.rs
+@@ -262,6 +262,44 @@ pub(super) fn carry<'s>(
+         at,
+         (&mut *work.0, &mut *work.1),
+     )?;
++    // The recycled spaces (#7707), W and its images: each vector an orbital
++    // column with no CI rows, carried from its run's frame.
++    if let Ok(from_runs) = std::env::var("FB_RECYCLE_FROM") {
++        for (name, dir) in from_runs.split(':').filter_map(|s| s.split_once('=')) {
++            let dir = Path::new(dir);
++            read_file_in(dir, ORBITALS, &[n, n], &mut *from.0)?;
++            read_file_in(dir, CI, &[rows / weights.len(), weights.len()], &mut *from.1)?;
++            let mut carry = |file: &str| -> Vec<f64> {
++                let mut v: Vec<f64> = std::fs::read(dir.join(file))
++                    .expect("the space's file")
++                    .chunks(8)
++                    .map(|b| f64::from_le_bytes(b.try_into().expect("8 bytes")))
++                    .collect();
++                for v in v.chunks_mut(lens.0) {
++                    transport(
++                        (&*from.0, here[1]),
++                        here[0],
++                        (&*from.1, here[2]),
++                        (pairs, weights),
++                        &[None],
++                        (v, &mut vec![0.0; rows], &mut vec![0.0; lens.2]),
++                        (&mut *work.0, &mut *work.1),
++                    );
++                }
++                v
++            };
++            let (w, stale) = (carry("space_w.f64"), carry("space_aw.f64"));
++            fb_mcscf::zvector::recycled::SPACES
++                .lock()
++                .expect("one thread")
++                .push(fb_mcscf::zvector::recycled::Space {
++                    name: name.to_owned(),
++                    w,
++                    stale,
++                    fresh: Vec::new(),
++                });
++        }
++    }
+     if let (Some(dir), Some(spans)) = (earlier(config), spans.earlier) {
+         let record: Value = read_json(&dir.join(RECORD), refused)?;
+         let mut before = (pin(spans.0), pin(spans.1), pin(spans.2));
