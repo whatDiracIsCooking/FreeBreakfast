@@ -307,3 +307,35 @@ carried against 470.4 s from SAD (#4145's run against 2026-12-15's),
 its CASSCF and NEVPT2 energies and counts unchanged: the SCF saved 5 s,
 and the CASSCF's 41 s gap is the two binaries' commits, not the guess,
 since its start is the input either way.
+
+## The RDMs' products
+
+`shapes.py` of `experimental/step_efficiency/` times a `syrk` or a `syr2k`
+of the RDMs' D, 100 columns at CAS(10,10), against the one or two gemms
+that hold the same lower triangle (#7114, #7428). GFLOP/s of the rank-k
+call's own flops, a gemm doing twice them; one run a card, the card held:
+
+| Call | Rows | RTX 3080, CUDA | gfx1200, HIP | GH200 480GB, CUDA |
+|---|---:|---:|---:|---:|
+| `syrk` → a gemm | 63504 | 32 → 114 | 20 → 105 | 1434 → 10511 |
+| `syrk` → a gemm | 31878 | 33 → 113 | 24 → 111 | 1087 → 6549 |
+| `syr2k` → two gemms | 41943 | 9 → 114 | 19 → 100 | 749 → 6628 |
+
+The two forms agree within 2.1e-14 of the largest element on the GH200.
+There the carried decapentaene step (SA2-CAS(10,10), PC-QD-NEVPT2, both
+gradients and the coupling, `sync_stages = true`, metered, 087d6b994
+before) ran once each way in one hold. Its 283 rank-k calls, 108 Gflop,
+are 0.095 s at the first rates and 0.015 s at the second, 0.080 s of a
+4.27 s `execute`:
+
+| Scope | Computed saving, s | Before → after, s |
+|---|---:|---:|
+| `df_gradient › pass › rdms` | 0.015 | 0.020 → 0.005 |
+| The two Z-vector scopes | 0.049 | 1.172 → 1.103 |
+| `casscf › loop › step` | 0.007 | 0.183 → 0.176 |
+| Every scope with such a call | 0.080 | 1.400 → 1.308 |
+| Every other scope | none | 2.888 → 2.851 |
+
+The last row is the pair's drift, 1.3 %, which the Z-vector scopes carry
+too; the RDMs' own scope is the clean reading. The plan is the same, 5.63
+GiB on the device: M is a whole `n⁴` either way.

@@ -63,7 +63,7 @@ fb_launch_status fb_ci_rdm_gather_d(wwr_stream stream, bool symmetric, int32_t n
 
 /// Gamma_tuvw = M(tu, wv) - delta_uv gamma_tw into gamma2, n^4 row-major
 /// (t, u, v, w), on stream, in doubles: m is n^2 x n^2, column-major, its
-/// lower triangle alone read (a syrk's), M(tu, wv) taken across the diagonal
+/// lower triangle alone read, M(tu, wv) taken across the diagonal
 /// where wv > tu; gamma is n x n row-major. One thread an element. Every
 /// pointer is a device pointer, and gamma2 overlaps neither of the others.
 ///

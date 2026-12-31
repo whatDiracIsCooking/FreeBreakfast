@@ -240,7 +240,7 @@ unsafe extern "C" {
     pub fn fb_ci_rdm_gather_d(stream: wwr_stream, symmetric: bool, n: i32, n_alpha: i32, n_beta: i32, alpha_links: *const u64, alpha_per: i32, beta_links: *const u64, beta_per: i32, space: *const fb_ci_space, row_begin: i32, rows: i32, c: *const f64, d: *mut f64) -> fb_launch_status;
     /// Gamma_tuvw = M(tu, wv) - delta_uv gamma_tw into gamma2, n^4 row-major
     /// (t, u, v, w), on stream, in doubles: m is n^2 x n^2, column-major, its
-    /// lower triangle alone read (a syrk's), M(tu, wv) taken across the diagonal
+    /// lower triangle alone read, M(tu, wv) taken across the diagonal
     /// where wv > tu; gamma is n x n row-major. One thread an element. Every
     /// pointer is a device pointer, and gamma2 overlaps neither of the others.
     ///
