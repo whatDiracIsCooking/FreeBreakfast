@@ -39,7 +39,7 @@ use super::{
 };
 use crate::caspt2::state::Turn;
 use crate::caspt2::xms_adjoint::model_fock_adjoint_scratch;
-use crate::caspt2::{Options, xdw};
+use crate::caspt2::{Canonical, Options, xdw};
 
 /// What [`xdw_energy`](super::xdw_energy) was given and left, beside its
 /// arrays.
@@ -69,6 +69,8 @@ pub struct DynamicState<'a, 'b, H> {
     pub weights: &'a [f64],
     /// f_I, `n_mo²`.
     pub fock: Part<'a, f64>,
+    /// f_I's diagonal over the core and the virtuals, and its active block.
+    pub canonical: &'a Canonical,
     /// h̄_I, Λ_I and f̄_I over the frame's orbitals, and ỹ̄ of every rotated
     /// state: Φ_I's are added onto all but f̄_I.
     pub bars: AverageBars<'a>,
@@ -192,7 +194,7 @@ struct States<'a> {
 impl States<'_> {
     /// State `i`'s frame into `arrays`: h_I, B_I and the orbitals' run.
     /// Then its solve's and its couplings' bars onto `bars`, whose frame's
-    /// are zeroed first.
+    /// are zeroed first; f_I's canonical blocks beside its report.
     #[track_caller]
     fn adjoint<H>(
         &self,
@@ -201,7 +203,7 @@ impl States<'_> {
         bars: &mut Framed<'_>,
         host: &mut Option<H>,
         scratch: &mut impl DeviceSliceMut<f64>,
-    ) -> Result<super::Reversed>
+    ) -> Result<(super::Reversed, Canonical)>
     where
         H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     {
@@ -272,7 +274,7 @@ impl States<'_> {
             let raw = &bars.inactive;
             inactive_adjoint(gpu, &f.space, &there.b, raw, &mut onto, host, scratch)?;
         }
-        Ok(reversed)
+        Ok((reversed, canonical))
     }
 
     /// State `i`'s h̄_I and Λ_I back by R_I onto `h` and `lambda`.
@@ -418,13 +420,15 @@ where
     };
     let [skip, len, ..] = orbital_lens(&f.space);
     let mut one = |i: usize| {
-        let reversed = states.adjoint(i, &mut arrays, &mut framed, host, &mut scratch)?;
+        let (reversed, canonical) =
+            states.adjoint(i, &mut arrays, &mut framed, host, &mut scratch)?;
         let room = scratch.len();
         let own = phi(DynamicState {
             state: i,
             at: arrays.framed(at),
             weights: &state.omega[i * n..(i + 1) * n],
             fock: part(&arrays.runs, skip, len),
+            canonical: &canonical,
             bars: framed.bars(),
             sigma: &mut *sigma,
             host: &mut *host,
