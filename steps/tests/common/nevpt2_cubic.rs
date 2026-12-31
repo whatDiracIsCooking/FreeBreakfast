@@ -55,11 +55,11 @@ pub(crate) fn along_cube(t: &[f64], (a, b, c): (&[f64], &[f64], &[f64])) -> f64 
 ///   its v, within twice the reference's error bar plus S, under PC plus
 ///   the record's ε / kept of R(v)'s largest;
 /// - the total symmetric bitwise;
+/// - its sum over the atoms on each index under 1e-7 hartree/bohr³,
+///   translational invariance at the device bar;
 /// - `cubic.json`'s `contraction`, `response_residual` under `[casscf]
-///   response_tolerance` and PC's `pc_floor` 1e-10.
-///
-/// Its sum rule is printed, and held by the examples (`examples.rs`'
-/// `nevpt2_cubic_example` and `nevpt2_pc_cubic_example`).
+///   response_tolerance`, its asymmetry under `residual_estimate`, and
+///   PC's `pc_floor` 1e-10.
 pub(crate) fn the_one_root_total(rows: Option<&[Vec<f64>]>, contraction: &str) {
     let coordinates = rows.map_or_else(String::new, |rows| {
         format!("[hessian]\ncoordinates = {rows:?}\n")
@@ -102,6 +102,11 @@ pub(crate) fn the_one_root_total(rows: Option<&[Vec<f64>]>, contraction: &str) {
         out.asymmetry(),
         out.sum_rule()
     );
+    assert!(
+        out.sum_rule() <= 1e-7,
+        "the sum over the atoms {:e}",
+        out.sum_rule()
+    );
     let dir = run.plan.bus().shared().config.output.clone().unwrap();
     let text = std::fs::read_to_string(dir.join("cubic.json")).unwrap();
     let json: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -111,9 +116,12 @@ pub(crate) fn the_one_root_total(rows: Option<&[Vec<f64>]>, contraction: &str) {
         println!("kept {}, lift_step {}", json["kept"], json["lift_step"]);
     }
     let residual = json["response_residual"].as_f64().unwrap();
-    println!(
-        "response residual {residual:.3e}, its estimate S {:.3e}",
-        json["residual_estimate"].as_f64().unwrap()
+    let estimate = json["residual_estimate"].as_f64().unwrap();
+    println!("response residual {residual:.3e}, its estimate S {estimate:.3e}");
+    assert!(
+        out.asymmetry() <= estimate,
+        "the asymmetry {:e} past S = {estimate:e}",
+        out.asymmetry()
     );
     assert!(
         residual <= tau,

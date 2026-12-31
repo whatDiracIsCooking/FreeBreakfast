@@ -292,7 +292,8 @@ binary end to end through the DF-RHF's chain, and
 QD-NEVPT2's response and coupling chains, which no other gate case runs
 from the steps. Every other example is a slow case, run by the nightly,
 each naming the device case on the gate that holds its chain's numbers
-("Slow cases", #4250).
+("Slow cases", #4250), or a heavy one, run by the weekly, naming the
+nightly's ("Heavy cases").
 
 Two rules keep the levels apart. They answer where the C++ tree's tests spend
 most of their card time:
@@ -2332,6 +2333,7 @@ statement and add its name to its file's line below. The list names every
 case that calls `heavy_tests()` and nothing else, one line a file, which
 `fb-doc-check`'s `doc_lists.rs` holds both ways; it ends the section:
 
+- `steps/tests/device/examples.rs`: `casscf_dw_cubic_example`, `nevpt2_cubic_example`.
 - `steps/tests/device/qd_nevpt2_carried_start_device.rs`: `a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene`, `a_carried_start_is_the_cold_steps_in_fewer_products_decapentaene_pc`.
 - `steps/tests/device/qd_nevpt2_extrapolated_start_device.rs`: `an_extrapolated_start_is_the_carried_steps_in_no_more_products_decapentaene`.
 - `steps/tests/device/qd_nevpt2_gamma_stores_resident_device.rs`: `gamma_stores_resident_give_the_host_steps_decapentaene`.

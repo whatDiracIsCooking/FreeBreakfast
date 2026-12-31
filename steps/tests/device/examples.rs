@@ -9,7 +9,8 @@
 //! chains, beside the refusals and the binary's other cases; every other
 //! example is a slow case, the nightly's
 //! (`docs/testing.md`, "Slow cases"), each naming its fast
-//! representative, the device case that holds its chain's numbers.
+//! representative, the device case that holds its chain's numbers, or a
+//! heavy one, the weekly's ("Heavy cases"), naming the nightly's.
 //!
 //! Each example runs in a copy of `examples/`, a directory of its own
 //! under cargo's `CARGO_TARGET_TMPDIR`, its products in the copy's
@@ -3502,14 +3503,14 @@ fn casscf_cubic_example() {
 /// The SC-NEVPT2 cubic's example (`docs/nevpt2_cubic.md`, "The bars"),
 /// [`nevpt2_cubic_examples`]'s checks.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `nevpt2_cubic_response_device.rs`'
-/// `every_coordinate_that_populates_an_empty_perturber_is_named` is its
-/// fast representative, and [`rhf_example`] the gate's run of an example.
+/// Heavy, the weekly's (`docs/testing.md`, "Heavy cases"): every night
+/// `the_sc_cubic_at_the_harness_point_is_its_directional_total` holds the
+/// chain, and [`nevpt2_pc_cubic_example`] the files. Fewer `[hessian]
+/// coordinates` would not shorten it: the parts run over every Cartesian.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn nevpt2_cubic_example() {
-    if fb_core::testing::fast_tests() {
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
         return;
     }
     nevpt2_cubic_examples("nevpt2_cubic", "sc");
@@ -3685,18 +3686,16 @@ fn casscf_sa_cubic_example() {
 /// response_tolerance`, and its asymmetry and sum rule under
 /// `residual_estimate`.
 ///
-/// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
-/// `casscf_cubic_host.rs`' `at_dynamic_weights_alone_cubic_reads_each_roots_third`
-/// is its fast representative.
+/// Heavy, the weekly's (`docs/testing.md`, "Heavy cases"): every night
+/// `root_is_term_through_the_chain_matches_the_harness_at_beta_10` holds
+/// the chain's whole tensor and its `cubic.json`.
 #[test]
 #[ignore = "tier 4: needs a GPU"]
 fn casscf_dw_cubic_example() {
-    if fb_core::testing::fast_tests() {
+    if fb_core::testing::fast_tests() || !fb_core::testing::heavy_tests() {
         return;
     }
-    let started = std::time::Instant::now();
     let dir = ran("example_casscf_dw_cubic", "casscf_dw_cubic.toml");
-    println!("the example in {:.1} s", started.elapsed().as_secs_f64());
     let e = fb_io::npy::read_npy(&dir.join("cubic.npy")).unwrap();
     assert_eq!(e.shape, [9, 9, 9], "water's coordinates cubed");
     let want = fb_io::npy::read_npy(&data("casscf_dw_cubic_example.npy")).unwrap();
