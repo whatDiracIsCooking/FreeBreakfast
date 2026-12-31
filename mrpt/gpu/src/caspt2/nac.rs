@@ -15,6 +15,18 @@
 //! refused here. h_PQ is not divided by E_Q − E_P, is h_QP, and carries
 //! R_P's sign times R_Q's, as T̃ does: both come from one [`Pair`].
 //!
+//! # T over the input roots
+//!
+//! ```text
+//! d^CAS = Σ_MN T_MN ⟨M|∇N⟩        T = U T̃ Uᵀ
+//! ```
+//!
+//! [`over_roots`] is T, `fb_mcscf::nac::Tenants::combination`'s, whose CSF
+//! part comes with it. [`rotation_lagrangian`] is d^XMS's. Their pair terms
+//! `± 2 T_rs / (E_s − E_r)` cancel at equal weights, and each alone diverges
+//! where two CASSCF roots meet, so each alone is refused there
+//! ([`root_gap`]).
+//!
 //! # D^PT2
 //!
 //! ```text
@@ -33,6 +45,8 @@
 //! for (a, t), Si's for (t, i) and Sir's for (a, i). ρ^M is one transition
 //! between M̃ and Σ_N T_MN |Ñ⟩, a ket orthogonal to it.
 
+mod rotation;
+
 use std::ops::DerefMut;
 
 use contracts::debug_requires;
@@ -46,6 +60,7 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
+pub use self::rotation::{Rotation, RotationLagrangian, RotationWork, rotation_lagrangian};
 use super::classes::delta_up;
 use super::solve::up;
 use super::{EffectiveHamiltonian, Solution, Solved, Space};
@@ -61,8 +76,8 @@ use crate::nevpt2::nac::{
 ///
 /// Both matrices are over the **rotated** states, column-major: W^PQ is
 /// what the Lagrangian takes and T̃^PQ [`pt2_transition_density`]'s `t`.
-/// [`Pair::root_gap`] reads its T over the input roots, so it is U T̃ Uᵀ's
-/// and not this pair's own.
+/// [`Pair::root_gap`] would read T̃ as the input roots': the gap is
+/// [`root_gap`]'s at [`over_roots`].
 ///
 /// ```
 /// use fb_mrpt::caspt2::{effective_hamiltonian, nac::pair};
@@ -91,6 +106,64 @@ pub fn pair(heff: &EffectiveHamiltonian, p: usize, q: usize) -> Result<Pair> {
     // `mult_ediff`: a close pair is the eigenvector's `Numerical`, whatever
     // h_PQ is divided by.
     downstream::pair(&heff.energies, &columns, (p, q), true)
+}
+
+/// Returns T = U T̃ Uᵀ over the input roots, T̃ the `pair`'s and `u`
+/// [`rotation`](super::rotation)'s, row-major.
+///
+/// T is column-major as T̃ is, T_MN at `M + n N`, antisymmetric to the bit,
+/// and T̃ itself at U = 1.
+///
+/// ```
+/// use fb_mrpt::caspt2::{effective_hamiltonian, nac::{over_roots, pair}};
+///
+/// let one = [1.0, 0.0, 0.0, 1.0];
+/// let heff = effective_hamiltonian(&[-1.5, 0.0, 0.0, -1.0], &one, &[0.0; 4]);
+/// let pq = pair(&heff, 0, 1).unwrap();
+/// assert_eq!(over_roots(&pq, &one), pq.t);
+/// // A swap of the two roots turns T over.
+/// let swapped = over_roots(&pq, &[0.0, 1.0, 1.0, 0.0]);
+/// assert_eq!((swapped[1], swapped[2]), (pq.t[2], pq.t[1]));
+/// ```
+#[debug_requires(eq!(u.len(), pair.t.len()), "U is over T̃'s states")]
+#[must_use]
+pub fn over_roots(pair: &Pair, u: &[f64]) -> Vec<f64> {
+    let n = u.len().isqrt();
+    let element = |m: usize, k: usize| -> f64 {
+        (0..n)
+            .flat_map(|i| (i + 1..n).map(move |j| (i, j)))
+            .map(|(i, j)| {
+                pair.t[i + n * j] * (u[m * n + i] * u[k * n + j] - u[m * n + j] * u[k * n + i])
+            })
+            .sum()
+    };
+    (0..n * n).map(|at| element(at % n, at / n)).collect()
+}
+
+/// The smallest gap |E_N − E_M| over the input roots' pairs that
+/// [`over_roots`]' `t` of `pair` couples, at the CASSCF's `energies`;
+/// infinite where it couples none.
+///
+/// d^CAS's, d^XMS's and d^PT2's Z-vectors stop at `fb_mcscf::nac::tolerance`
+/// of it.
+///
+/// ```
+/// use fb_mrpt::caspt2::{effective_hamiltonian, nac::{pair, root_gap}};
+///
+/// let one = [1.0, 0.0, 0.0, 1.0];
+/// let heff = effective_hamiltonian(&[-1.5, 0.0, 0.0, -1.0], &one, &[0.0; 4]);
+/// let pq = pair(&heff, 0, 1).unwrap();
+/// assert_eq!(root_gap(&pq, &pq.t, &[-1.25, -1.0]).unwrap(), 0.25);
+/// let e = root_gap(&pq, &pq.t, &[-1.0, -1.0 + 1e-9]).unwrap_err();
+/// assert!(e.to_string().contains("CASSCF roots 0 and 1"));
+/// ```
+///
+/// # Errors
+/// `Numerical` naming both roots for two that T couples under 1e-8 hartree
+/// apart, or whose gap is not finite.
+#[debug_requires(eq!(t.len(), energies.len() * energies.len()), "an energy a root")]
+pub fn root_gap(pair: &Pair, t: &[f64], energies: &[f64]) -> Result<f64> {
+    pair.coupled_gap(t, energies, "caspt2 coupling")
 }
 
 /// The rotated states and their solves, all in one frame.
@@ -353,7 +426,54 @@ where
 mod tests {
     use fb_core::error_handling::ErrorKind;
 
-    use crate::caspt2::effective_hamiltonian;
+    use crate::caspt2::{effective_hamiltonian, rotation};
+
+    /// Three states' (R_P, R_Q) pair over a U none of whose elements is
+    /// zero, and that U.
+    fn mixed() -> (super::Pair, Vec<f64>) {
+        let (_, u) = rotation(&[-1.0, 0.2, 0.1, 0.2, -0.5, 0.3, 0.1, 0.3, -0.1], 3).unwrap();
+        let r = [-1.5, 0.1, 0.2, 0.1, -1.2, 0.3, 0.2, 0.3, -1.0];
+        let heff = effective_hamiltonian(&r, &u, &[0.0; 9]);
+        (super::pair(&heff, 0, 2).unwrap(), u)
+    }
+
+    /// T is ½ [(U R)_P (U R)_Qᵀ − (U R)_Q (U R)_Pᵀ], here by the full product
+    /// U T̃ Uᵀ, antisymmetric to the bit and T̃ to the bit at U = 1, where
+    /// d^CAS is so `fb_mcscf::nac`'s combination at the pair's own T
+    /// (`docs/caspt2_gradient.md`, "The coupling").
+    #[test]
+    fn t_over_the_roots_is_u_t_ut_and_the_pairs_own_at_the_identity() {
+        let (pair, u) = mixed();
+        let t = super::over_roots(&pair, &u);
+        for m in 0..3 {
+            for n in 0..3 {
+                let want: f64 = (0..9)
+                    .map(|ij| u[m * 3 + ij % 3] * pair.t[ij] * u[n * 3 + ij / 3])
+                    .sum();
+                assert!((t[m + 3 * n] - want).abs() <= 1e-15, "T_{m}{n}");
+                assert_eq!(t[m + 3 * n], -t[n + 3 * m], "T_{m}{n}");
+            }
+        }
+        let one = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        assert_eq!(super::over_roots(&pair, &one), pair.t);
+    }
+
+    /// Two input roots within 1e-8 hartree that T couples are refused,
+    /// naming both, and two it does not couple are not
+    /// (`docs/caspt2_gradient.md`, "The coupling").
+    #[test]
+    fn two_coupled_roots_within_the_floor_are_refused_naming_both() {
+        let (pair, u) = mixed();
+        let t = super::over_roots(&pair, &u);
+        let close = [-1.0, -0.5, -0.5 + 5e-9];
+        let e = super::root_gap(&pair, &t, &close).expect_err("a degenerate pair");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        assert!(e.to_string().contains("roots 1 and 2"), "{e}");
+        let mut apart = t;
+        (apart[1 + 3 * 2], apart[2 + 3]) = (0.0, 0.0);
+        let gap = super::root_gap(&pair, &apart, &close).expect("no coupled pair is close");
+        assert!((gap - 0.5).abs() <= 1e-8, "{gap}");
+    }
 
     /// P or Q within 1e-8 hartree of any state is refused, naming both,
     /// under 1e-10 as over it (`docs/caspt2_gradient.md`, "The coupling").
