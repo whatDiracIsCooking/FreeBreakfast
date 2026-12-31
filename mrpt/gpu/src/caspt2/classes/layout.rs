@@ -235,12 +235,14 @@ pub(in crate::caspt2) fn empty(class: Class, c: &Counts) -> bool {
 }
 
 /// The one-body rows of a batch `[b0, b0 + nb)` of `class`'s batch axis,
-/// as a block of the class's rows ([`rows_len`]).
+/// as a block of the class's rows ([`rows_len`]); empty for a class with
+/// none, whose batch may be over more orbitals than the virtuals.
 pub(in crate::caspt2) fn rows_block(class: Class, c: &Counts, b0: usize, nb: usize) -> Block {
     match class {
         Class::Sr => Block::of(&[c.virt, c.act], &[b0, 0], &[nb, c.act]),
         Class::Si => Block::of(&[c.act, c.core], &[0, b0], &[c.act, nb]),
-        _ => Block::of(&[c.virt, c.core], &[b0, 0], &[nb, c.core]),
+        Class::Sir => Block::of(&[c.virt, c.core], &[b0, 0], &[nb, c.core]),
+        _ => Block::whole(&[0, 0]),
     }
 }
 

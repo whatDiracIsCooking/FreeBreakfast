@@ -27,6 +27,7 @@
 //! Lagrangians in the W form are the same two calls with no f̄.
 
 use contracts::debug_requires;
+use fb_ci::sigma::Sigma;
 use fb_ci::strings::StringSet;
 use fb_core::eq;
 use fb_core::error_handling::Result;
@@ -154,6 +155,8 @@ pub struct Lent<'t, 'a> {
     pub scratch: &'t mut DeviceScratch<'a, f64>,
     /// The host end, at least [`Shape::adjoint`]'s, home again after.
     pub host: &'t mut Option<PinnedScratch<'a, f64>>,
+    /// The sigma over the roots' strings; the downstream sets its operator.
+    pub sigma: &'t mut Sigma<'a>,
 }
 
 /// What [`Spans::downstream`] is laid out for.
@@ -186,6 +189,7 @@ impl<'a> Tenants<'a> {
             y: part_mut(&mut self.y, 0, len),
             scratch: &mut self.scratch,
             host: &mut self.host,
+            sigma: &mut self.sigma,
         }
     }
 

@@ -34,3 +34,19 @@ NEVPT2's PC gradient of the same root repeats less closely. The amplitudes' and 
 and 1e-13 leave it where it is, so no solve is behind it, and no mode the
 cut drops is over 6e-16. Over the draws the gate takes, root 1's ‖Z‖ and
 ‖z‖ repeat to 1.5e-8 relative and its E2 to 6e-12 hartree.
+
+XMS's Lagrangian (#7263) there, at the real shift of 0.2, over the same
+draws of the input roots: root 1 is all but state 1.
+
+| Weights | W | The block, least to most |
+|---|---|---|
+| equal | state 1 | 1.1e-10 to 7.9e-10 |
+| equal | coupling of 0 and 1 | 6.1e-11 to 8.4e-10 |
+| equal | coupling of 1 and 2 | 2.9e-10 to 4.7e-8 |
+| (0.5, 0.3, 0.2) | state 0 | 7.1e-12 to 4.1e-10 |
+| (0.5, 0.3, 0.2) | state 1 | 4.7e-9 to 3.3e-8 |
+| (0.5, 0.3, 0.2) | state 2 | 1.1e-10 to 1.6e-9 |
+
+With the gate off, state 1's nuclear gradient at (0.5, 0.3, 0.2) is within
+1.0e-8 hartree/bohr of the energy's five-point differences, whose error
+estimate is 4.1e-8.

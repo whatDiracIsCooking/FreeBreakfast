@@ -58,9 +58,10 @@ pub use qd_steps::downstream::{
     CasPart, FockSeed, FockTerms, Inactive, Lent, PairRule, Responded, Shape,
 };
 pub use spans::Spans;
+pub(crate) use w_checks::check_w;
 pub use w_checks::state;
 #[cfg(test)]
-use w_checks::{check_w, uniform_pairs, uniform_w};
+use w_checks::{uniform_pairs, uniform_w};
 
 /// The GPU the Lagrangian runs on: the privileged one.
 const GPU0: usize = 0;
