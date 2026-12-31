@@ -36,9 +36,7 @@
 //!   and h), so the stencil is exact in arithmetic at any step, and its
 //!   rounding at h = 2⁻⁶ is about 1e-13 (‖f^(x)‖ is about 3 here, so the
 //!   bar about 3e-7). The guard is f's two blocks at the point and t_x's
-//!   projections on fixed random weights, within 1e-9: the projections are
-//!   O(10²), each rounded to about 1e-13 of that in a process, and the
-//!   point's CI is its solver's at a 1e-12 residual.
+//!   projections on fixed random weights, within 1e-9 ([`GUARD`]).
 //! - **The transforms are the host's** (the same check): ḣ against
 //!   h^x + O(h, τ + κ) and Ḃ against W^x + O(B_Q, τ + κ) per Q from the
 //!   run's own κ, at 1e-12 of each one's largest element; κ antisymmetric
@@ -89,7 +87,11 @@ const K: usize = 2;
 const STATIONARY: f64 = 1e-7;
 /// The transforms against the host's, of each one's largest element.
 const TRANSFORM: f64 = 1e-12;
-/// The guard, absolute.
+/// The guard, absolute. κ_oo,pq divides f^(x)_pq, linear in the root's
+/// error with coefficients of order one, by ε_p − ε_q, at least 1.4e-3 Eh
+/// here; the root's error is at most its residual, 7.6e-13 Eh at the
+/// point's relative 1e-14, over the 0.81 Eh to the next state, 9.4e-13,
+/// and the quotient 6.6e-10.
 const GUARD: f64 = 1e-9;
 
 /// What the probe saw: the point's f blocks and ε, each coordinate's
