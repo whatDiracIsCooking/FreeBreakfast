@@ -394,3 +394,36 @@ hartree/bohr³, each run at the product's step of an eighth (#7181):
   which the build profile moves by as much as its size, so 4.9e-8 does
   not show the unequal PC-QD sum held under 1e-7.
 - No QD cubic has run under HIP.
+
+## The converged point's share
+
+Skew H₃⁺ (`nevpt2_hessian_light/h3p_skew_631g_sa2.toml`: 6-31G /
+cc-pVDZ-JKFIT, CAS(2,2)) at three fixed weights, SC, the debug binary on a
+GH200, 2026-12-31 (#7747), one run each, about 90 s a chain. No run here
+has a dynamic weight. Each total against the same point's at the smallest
+‖g‖; "solves" is `residual_estimate` with the solves' share alone at
+‖A⁻¹‖ = 20, "whole" the estimate of [`nevpt2_cubic.md`](../nevpt2_cubic.md),
+"The residuals", at the 1/ρ measured where it is given and at 20
+elsewhere, computed from the looser run's own numbers.
+
+| Weights, state | 1/ρ | ‖g‖ | τ | Largest difference | Solves | Whole |
+|---|---:|---:|---:|---:|---:|---:|
+| 0.964, 0.0354, 6.4e-4; 2 | 40.7 | 8.9e-14, the same start again | 9e-12 | 1.2e-9 | 5.9e-9 | 1.6e-8 |
+| | | 8.8e-14 | 4.7e-9 | 2.7e-7 | 3.0e-6 | 6.1e-6 |
+| | | 3.4e-10 | 1.7e-11 | 1.8e-6 | 2.3e-7 | 3.5e-6 |
+| | | 3.2e-8 | 8.8e-12 | 6.2e-5 | 2.0e-5 | 3.3e-4 |
+| the same; 0 | 40.7 | 3.4e-10 | 4.5e-11 | 1.3e-9 | 9.1e-9 | 3.5e-8 |
+| 0.5, 0.3, 0.2; 2 | | 1.1e-9 | 1.4e-14 | 1.9e-6 | 4.2e-7 | 4.5e-6 |
+
+- The difference follows ‖g‖, not τ: at ‖g‖ 8.8e-14 a τ five hundred times
+  looser stays eleven times under the solves' share.
+- It is between 1.9e3 and 5.3e3 times ‖g‖ over the first weights' runs at
+  state 2, whichever way g points, and 3.7 times at state 0.
+- The weight is not it: at a least weight of 0.2 the solves' share is
+  short by 4.5 times too.
+- In the first weights' Hessians the same ‖g‖ of 3.4e-10 shows 6.3e-8.
+- The identity at W′ = W″ = W‴ = 0 at the first weights, β = 3's converged
+  ones, the control at ‖g‖ 6.4e-11 and the fixed run at 1.3e-12: the total
+  2.2e-7 apart on 21.9, `multiplier_z` 1.0e-7 and `multiplier_zc` 5.2e-8,
+  the other terms the dynamic path forms under 6.2e-9; the two solves'
+  shares sum to 5.1e-8, the two estimates to 7.0e-7.

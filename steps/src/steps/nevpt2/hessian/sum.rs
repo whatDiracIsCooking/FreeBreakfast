@@ -101,7 +101,7 @@ pub(crate) fn mem_budget(shared: &Shared, budget: &Budget<'_>) -> Result<Hessian
         response: budget.heap(x * x),
         contraction,
         energies: (f64::NAN, f64::NAN),
-        multipliers: (f64::NAN, f64::NAN, f64::NAN),
+        multipliers: (f64::NAN, f64::NAN, f64::NAN, None),
         max_lambda: f64::NAN,
         report: Report::default(),
         pc_floor,
@@ -237,7 +237,7 @@ fn sum_parts(out: &mut HessianOutput, view: HessianView<'_, '_>) -> Status {
     let casscf = view.read(CasscfStep);
     record.energies = (casscf.energy(), lagrangian.correlation_energy(0));
     let (max_zc, gap) = lagrangian.inactive(0);
-    record.multipliers = (max_zc, gap, lagrangian.residual(0).0);
+    record.multipliers = (max_zc, gap, lagrangian.residual(0).0, lagrangian.rho());
     let (o, c, t) = cp.lambda();
     record.max_lambda = max_column(o, c, t, shared.dims.n_atom);
     record.report = nevpt2.report();

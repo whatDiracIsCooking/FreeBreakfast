@@ -92,9 +92,10 @@ pub struct CubicOutput {
     /// Beside `[casscf]`, the root (`[cubic] root`), `cubic.json`'s `root`.
     pub(crate) root: Option<usize>,
     /// Beside `[casscf]`, the largest unreduced residual of the solves the
-    /// cubic is first order in and `docs/casscf_cubic.md`'s "The
-    /// residuals" estimate S at it, `cubic.json`'s `response_residual` and
-    /// `residual_estimate`; `None` loaded.
+    /// cubic is first order in and "The residuals"' estimate S at it,
+    /// `docs/casscf_cubic.md`'s or beside `[nevpt2]` `docs/nevpt2_cubic.md`'s,
+    /// `cubic.json`'s `response_residual` and `residual_estimate`; `None`
+    /// loaded.
     pub(crate) residuals: Option<[f64; 2]>,
     /// At a state average's root, z^x's products, `cubic.json`'s
     /// `response_products`, and beside an eliminated pair the block's φ

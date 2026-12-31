@@ -584,16 +584,40 @@ The first-order equations solved to residuals ρ_g^A (the CP columns) and
 ```
 
 x^BC and λ^BC the second-order responses, never formed, each A_cas⁻¹ of a
-right-hand side of the Hessian's scale, so the estimate (not a proven
-bound) is the CASSCF cubic's ([`casscf_cubic.md`](casscf_cubic.md), "The
-residuals"), `S = 3 τ ‖A⁻¹‖ (2 + ‖(Z, z)‖) max|H|`, τ the solves'
-tolerance plus the CASSCF's converged ‖g‖ and max|H| the run's NEVPT2
-Hessian's largest element. The closed forms (eqs. zcx and zetax, μ^A)
+right-hand side of the Hessian's scale. **The converged point's residuals
+enter one order higher.** The CASSCF stops at an orbital gradient g, not
+zero, and the CP columns are exact at the point it stops at, so the
+energy the cubic is the third derivative of is the one on the path that
+keeps the constraint at g, E + λ·g, λ = (Z, z); the Z-vector's own
+residual ρ_z stands likewise against x:
+
+```text
+δE_ABC = λ^ABC·g − ρ_z·x^ABC + O(g²)
+```
+
+x^ABC and λ^ABC the third-order responses, each A_cas⁻¹ of a right-hand
+side of the cubic's scale. So the estimate (not a proven bound) is the
+CASSCF cubic's ([`casscf_cubic.md`](casscf_cubic.md), "The residuals")
+plus the point's share:
+
+```text
+S = ‖A⁻¹‖ (2 + ‖(Z, z)‖) [ 3 (τ + ‖g‖) max|H| + (‖ρ_z‖ + ‖g‖) max|E_ABC| ]
+```
+
+τ the largest residual of the solves, max|H| the run's NEVPT2 Hessian's
+largest element. ‖A⁻¹‖ is the larger of the CASSCF cubic's worked 20 and
+1/ρ, ρ the probe column's Rayleigh quotient on H̃ (`fb_mcscf::zvector`,
+"The block solve"): A⁻¹'s orbital block is H̃⁻¹, so 1/ρ is under ‖A⁻¹‖, and
+where it passes 20 the worked value is short. At skew H₃⁺ under a least
+weight of 6.4e-4 it is 40.7, and the point's share is most of S
+([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md), "The converged
+point's share"). The closed forms (eqs. zcx and zetax, μ^A)
 carry no residual; at a QD state the couplings' error reaches eq. qd3 by
 the pair bound. Hence the ceiling: the cubic's steps request 1e-10 on
 `[casscf] response_tolerance` ([`step.md`](step.md), "Demands and
 requests"), a set value kept, and the device cases run `[casscf]
-conv_tol_grad` at 1e-9.
+conv_tol_grad` at 1e-9. No step requests a `conv_tol_grad`: S is what
+says a loose one shows.
 
 ## Where there is no cubic
 
@@ -753,9 +777,10 @@ one card".
 
 Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 "Acceptance criteria: one run, a bar from analysis"); each issue's own
-row is its Acceptance. S is "The residuals"' estimate at the case's τ,
-‖g‖ and ‖A⁻¹‖, the last the harness's dense operator or the generator's
-record.
+row is its Acceptance. S is the solves' share of "The residuals"'
+estimate, its max|H| term, at the case's τ, ‖g‖ and ‖A⁻¹‖, the last the
+harness's dense operator or the generator's record; `residual_estimate`
+is the whole of it.
 
 | Held | Bar | From | Issue |
 |---|---|---|---|
@@ -782,7 +807,7 @@ record.
 | k = 3 at a QD state's N adjoint, `adjoint_xyz`, along the QD points' five k = 3 rows | the rows' ladders' bars | the rows' rounding, 1.375 σ / h³ | #5246 |
 | The QD body's total against its sides' own calls summed, in one plan | as one root's, the parts' bars added; under PC without `z_terms`' summation bound, under its ε / kept | round-off, the same terms in another order | #5246 |
 | Without eq. qd3's eigenvalue terms; at equal weights without ζ's third share or ζ^A's term; at dynamic weights with W‴ = 0 | misses by more than ten times the bar | the term is what the case tests | #5251, #5252, #5254, #5258 |
-| At W′ = W″ = W‴ = 0 | the fixed-weight cubic at the converged weights: 1e-10 (layer); at the step, its total and each term the dynamic path forms by its own code, the two runs' summed `residual_estimate`, each under 1e-7 | S is the page's estimate of one solve's error, and two solves differ by at most their sum; the step's bar was 1e-8, underived, until a run missed it by 3.5 % ([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md)) | #5249, #5254 |
+| At W′ = W″ = W‴ = 0 | the fixed-weight cubic at the converged weights: 1e-10 (layer); at the step, its total and each term the dynamic path forms by its own code, the two runs' summed `residual_estimate`, each under 1e-7, at skew H₃⁺ under a least weight of 6.4e-4 under 1e-7 of the largest element | it is the page's estimate of one run's error, and two runs differ by at most their sum ([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md)) | #5249, #5254 |
 | A chain run of each example, but a QD state's, whose rounding bound is over the directional bar, against the body's committed total | 1e-9 of the largest element | two independently converged solves | #5248, #5250 |
 | The sum over atoms on each index; printed, not held, at an SC-QD state of equal weights and a PC-QD state of unequal or dynamic ones | zero, 1e-7 hartree/bohr³ | translational invariance at the device bar; round-off passes it there ([`measured/nevpt2_cubic.md`](measured/nevpt2_cubic.md)) | #5248 |
 | The references' ladders | the ratio settles at 4 within the policy's tolerance | the stencil's order | #5202, #5208, #5209, #5221, #5224 |

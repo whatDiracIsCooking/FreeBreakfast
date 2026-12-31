@@ -104,6 +104,12 @@ const STAYS: &[(&str, &str)] = &[
         "its number is the NEVPT2 Hessian chain's sum",
     ),
     (
+        "nevpt2_dw_cubic_control_device",
+        "its number is the difference of two whole dynamically weighted NEVPT2 cubic chains, at \
+         the example's point and at one where the converged point's residual decides the bar \
+         (#7747)",
+    ),
+    (
         "nevpt2_dw_hessian_device",
         "its number is the dynamically weighted NEVPT2 Hessian chain's sum, and its controls \
          the chain's with a correction off (#4158)",
