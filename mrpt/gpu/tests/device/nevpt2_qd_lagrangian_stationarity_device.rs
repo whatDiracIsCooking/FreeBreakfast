@@ -72,11 +72,12 @@
 
 use std::collections::BTreeMap;
 
+use common::caspt2_stationarity::{Along, ci_direction, kappa};
+use common::fd;
 use common::nevpt2_water::{
     self as water, Cas, Contraction, EriS, QdMoved, QdMultipliers, QdTerms, Run, SA_PC_FLOOR, Sa,
     Shared, TOLERANCE,
 };
-use common::{fd, rotated, singlet};
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Result, Status};
 use fb_core::stencil::FIRST_5;
@@ -202,87 +203,6 @@ fn signed_w(w: &[f64], roots: &[f64], dim: usize) -> Vec<f64> {
     (0..n * n)
         .map(|k| w[k] * sign[k % n] * sign[k / n])
         .collect()
-}
-
-/// κ: `seed`'s antisymmetric `m × m`, column-major, of unit Frobenius norm.
-pub(crate) fn kappa(seed: u64, m: usize) -> Vec<f64> {
-    let v = fd::direction(seed, m * m);
-    let mut k = vec![0.0; m * m];
-    for q in 0..m {
-        for p in q + 1..m {
-            k[p + m * q] = v[p + m * q];
-            k[q + m * p] = -v[p + m * q];
-        }
-    }
-    let norm = k.iter().map(|x| x * x).sum::<f64>().sqrt();
-    k.into_iter().map(|x| x / norm).collect()
-}
-
-/// d: `seed`'s singlet direction orthogonal to every root of `roots`
-/// (side by side, `dim` each), unit.
-pub(crate) fn ci_direction<E>(s: &Shared<E>, seed: u64, roots: &[f64], dim: usize) -> Vec<f64> {
-    let mut d = singlet(&s.alpha, &s.beta, &fd::direction(seed, dim));
-    for c in roots.chunks(dim) {
-        let along: f64 = d.iter().zip(c).map(|(d, c)| d * c).sum();
-        for (d, c) in d.iter_mut().zip(c) {
-            *d -= along * c;
-        }
-    }
-    let norm = d.iter().map(|x| x * x).sum::<f64>().sqrt();
-    d.into_iter().map(|x| x / norm).collect()
-}
-
-/// One moved point: the orbitals and the roots.
-pub(crate) enum Along {
-    Orbitals(Vec<f64>),
-    Ci(usize, Vec<f64>),
-    Pair(usize, usize),
-}
-
-impl Along {
-    /// The orbitals and the roots at `t` along the direction from `(c0,
-    /// roots)`.
-    pub(crate) fn at<E>(
-        &self,
-        s: &Shared<E>,
-        (c0, roots): (&[f64], &[f64]),
-        t: f64,
-    ) -> (Vec<f64>, Vec<f64>) {
-        let (n, m, dim) = (s.dims.n_ao, s.water.n_mo, s.dim());
-        match self {
-            Self::Orbitals(k) => (rotated(c0, n, m, k, t), roots.to_vec()),
-            Self::Ci(r, d) => {
-                let mut moved = roots.to_vec();
-                let v = &mut moved[r * dim..(r + 1) * dim];
-                for (v, d) in v.iter_mut().zip(d) {
-                    *v += t * d;
-                }
-                let size = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-                for v in v.iter_mut() {
-                    *v /= size;
-                }
-                (c0.to_vec(), moved)
-            }
-            Self::Pair(r, s_) => {
-                let mut moved = roots.to_vec();
-                let (cos, sin) = (t.cos(), t.sin());
-                for k in 0..dim {
-                    let (cr, cs) = (roots[r * dim + k], roots[s_ * dim + k]);
-                    moved[r * dim + k] = cos * cr + sin * cs;
-                    moved[s_ * dim + k] = cos * cs - sin * cr;
-                }
-                (c0.to_vec(), moved)
-            }
-        }
-    }
-
-    pub(crate) fn name(&self) -> String {
-        match self {
-            Self::Orbitals(_) => "the orbitals".to_owned(),
-            Self::Ci(r, _) => format!("root {r}'s CI"),
-            Self::Pair(r, s) => format!("the pair ({r}, {s})"),
-        }
-    }
 }
 
 impl Step<Run<ProbeOutput, Step_>> for Probe {

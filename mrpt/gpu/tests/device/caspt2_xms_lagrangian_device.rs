@@ -37,7 +37,9 @@
 use common::caspt2_point::{
     Adjoint, Ask, DOUBLET, EQUAL, Method, On, Reference, SHIFT, UNEQUAL, run,
 };
-use common::nevpt2_water::{SA_POINT_TOL_GRAD, SaPoint, Shape as _, Shared, TOLERANCE};
+use common::nevpt2_water::{
+    QdMoved, SA_PC_FLOOR, SA_POINT_TOL_GRAD, SaPoint, Shape as _, Shared, TOLERANCE,
+};
 use common::pass::download_part;
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::{ErrorKind, Result};
@@ -45,7 +47,10 @@ use fb_core::testing::{fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part};
 use fb_core_gpu::flow::Held;
-use fb_mcscf::zvector::rotating_pairs;
+use fb_mcscf::dynamic_response;
+use fb_mcscf::dynamic_weights::DynamicWeights;
+use fb_mcscf::orbital_pairs::Pairs;
+use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 use fb_mrpt::caspt2::adjoint::{Functional, XmsEnergy};
 use fb_mrpt::caspt2::lagrangian::{
     self, Given, Multistate, MultistateLagrangian, RESPONSE, Shape, Spans, Tenants,
@@ -55,6 +60,7 @@ use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Solved};
 
 use crate::caspt2_fixture::{Raw, numbers};
 use crate::caspt2_multistate_device::run_at;
+use crate::caspt2_root_lagrangian_device::{Host, roots_response, source_norm};
 use crate::caspt2_sigma_ta_device::norm;
 use crate::common;
 use crate::nevpt2_nac_antisymmetry_device::matrices;
@@ -87,7 +93,7 @@ const fn tight(at: &'static [Of]) -> Xms {
 
 /// A W over the rotated states.
 #[derive(Clone, Copy, Debug)]
-enum Of {
+pub(crate) enum Of {
     State(usize),
     Coupling(usize, usize),
     /// State p's and the coupling's of p and q, in one.
@@ -117,44 +123,56 @@ impl Of {
 
 /// E\[W\]'s Lagrangian at each W, all-electron at the real shift.
 #[derive(Clone, Copy)]
-struct Xms {
-    at: &'static [Of],
+pub(crate) struct Xms {
+    pub at: &'static [Of],
+    /// The β of the W′ each W is taken at in turn; `None`, fixed weights.
+    pub betas: &'static [Option<f64>],
     /// Whether the gate runs.
-    gate: bool,
+    pub gate: bool,
+    /// Whether [`Got::norm`] is taken.
+    pub source: bool,
     /// Where the amplitudes' solves and the Z-vector's stop.
-    stops: [f64; 2],
+    pub stops: [f64; 2],
 }
 
 /// Every W of a list through the gate, at the solves' own stops.
-const fn gated(at: &'static [Of]) -> Xms {
+pub(crate) const fn gated(at: &'static [Of]) -> Xms {
     Xms {
         at,
+        betas: &[None],
         gate: true,
+        source: false,
         stops: [RESPONSE.tolerance, TOLERANCE],
     }
 }
 
-/// The library's spans and the sums' h̄, Λ and X on gpu0.
-struct Laid {
-    spans: Option<Spans>,
+/// The library's spans, the dynamic weights' and the test's buffers.
+pub(crate) struct Laid {
+    spans: Option<(Spans, dynamic_response::Spans)>,
+    moved: QdMoved,
+    /// h̄, Λ and X.
     sums: [DeviceBuf<f64>; 3],
+    /// G, and the roots' z_o and z_c.
+    dynamic: [DeviceBuf<f64>; 3],
 }
 
-/// One W's results.
-struct Got {
-    lagrangian: MultistateLagrangian,
+/// The results at one W and one β, in the order of the W's.
+pub(crate) struct Got {
+    pub lagrangian: MultistateLagrangian,
     /// z^c, Z, z, Θ and ζ.
-    multipliers: [Vec<f64>; 5],
+    pub multipliers: [Vec<f64>; 5],
+    /// ‖(b_o, b_c, b_Θ)‖, where it is asked for.
+    pub norm: Option<f64>,
 }
 
 /// What a run reports.
-struct Report {
-    energies: Vec<f64>,
+pub(crate) struct Report {
+    pub energies: Vec<f64>,
     /// The point as the bodies' reference, and V_nn.
-    raw: Raw,
-    weights: Vec<f64>,
+    pub raw: Raw,
+    pub weights: Vec<f64>,
     e_nuc: f64,
-    got: Vec<Got>,
+    pub got: Vec<Got>,
     /// The kind of error a W of trace 2 is refused with.
     refused: Option<ErrorKind>,
 }
@@ -176,20 +194,24 @@ impl Method for Xms {
             },
             shift: Shift::Real(SHIFT),
         };
+        let n = s.extra.reference.weights.len();
         let shape = Shape {
             alpha: &s.alpha,
             beta: &s.beta,
             dims: &s.dims,
-            roots: s.extra.reference.weights.len(),
+            roots: n,
             width: s.dim(),
             turned: false,
             gate: s.extra.method.gate,
         };
-        let mm = f.space.n_mo().pow(2);
+        let (mm, count) = (f.space.n_mo().pow(2), s.count());
         let spans = Spans::xms(device, pinned, &f, &shape, |k| s.lwork(k))?;
+        let roots = dynamic_response::Spans::new(device, pinned, count, n);
         Ok(Laid {
-            spans: Some(spans),
+            spans: Some((spans, roots)),
+            moved: QdMoved::new(s, budget, n, SA_PC_FLOOR)?,
             sums: [mm, mm * s.dims.n_aux, mm].map(|len| budget.device(0, len)),
+            dynamic: [count * n, count * n, n * n * s.dim()].map(|len| budget.device(0, len)),
         })
     }
 
@@ -201,7 +223,14 @@ impl Method for Xms {
         p: &mut SaPoint<'_, '_, '_>,
     ) -> Result<(Vec<Adjoint>, Report)> {
         let s = on.shared;
-        let mut tenants = laid.spans.take().expect("laid out once").carve(lease);
+        let Laid {
+            spans,
+            moved,
+            sums,
+            dynamic: buffers,
+        } = laid;
+        let (spans, roots) = spans.take().expect("laid out once");
+        let mut tenants = spans.carve(lease);
         let options = Options {
             tolerance: s.extra.method.stops[0],
             ..RESPONSE
@@ -213,6 +242,31 @@ impl Method for Xms {
         };
         let energies = p.energies.clone();
         let energy = tenants.xms_forward(held, &at(on, p, &energies), &given)?;
+        let host = Host {
+            c: p.host_c.to_vec(),
+            roots: download_part(held, p.staging, &p.roots, p.weights.len() * s.dim())?,
+            b_rows: on.manager.b_whole()?.0,
+        };
+        let theta = match s.extra.method.betas.iter().flatten().next() {
+            Some(_) => {
+                let mut solves = roots.carve(lease);
+                roots_response(on, held, p, &host, moved, &mut solves, buffers)?
+            }
+            None => Vec::new(),
+        };
+        let [g, z_o, z_c] = &*buffers;
+        let at_beta = |beta: f64| -> Result<Dynamic<'_>> {
+            Ok(Dynamic {
+                weights: (DynamicWeights::new(beta)?, &energies),
+                gradients: part(g, 0, g.len()),
+                z: (part(z_o, 0, z_o.len()), part(z_c, 0, z_c.len()), &theta),
+            })
+        };
+        let mut working = Working {
+            tenants,
+            sums,
+            moved,
+        };
         let mut adjoints = Vec::new();
         let mut got = Vec::new();
         for of in s.extra.method.at {
@@ -222,9 +276,15 @@ impl Method for Xms {
                 energy: &energy,
                 w: &w,
             };
-            let (adjoint, one) = solved(on, held, p, &mut tenants, &mut laid.sums, &of)?;
-            adjoints.push(adjoint);
-            got.push(one);
+            for &beta in s.extra.method.betas {
+                let dynamic = beta.map(at_beta).transpose()?;
+                let (adjoint, mut one) = solved(on, held, p, &mut working, &of, dynamic.as_ref())?;
+                if s.extra.method.source {
+                    one.norm = Some(source(on, held, p, &host, &mut working, &one)?);
+                }
+                adjoints.push(adjoint);
+                got.push(one);
+            }
         }
         let twice: Vec<f64> = Of::State(0).w(&energy).iter().map(|w| 2.0 * w).collect();
         let of = Multistate {
@@ -232,7 +292,7 @@ impl Method for Xms {
             energy: &energy,
             w: &twice,
         };
-        let refused = solved(on, held, p, &mut tenants, &mut laid.sums, &of).err();
+        let refused = solved(on, held, p, &mut working, &of, None).err();
         let raw = Raw {
             space: Space {
                 counts: s.functional().counts,
@@ -240,7 +300,7 @@ impl Method for Xms {
             },
             h: p.host_h.to_vec(),
             b: p.host_b.to_vec(),
-            ci: download_part(held, p.staging, &p.roots, p.weights.len() * s.dim())?,
+            ci: host.roots,
             energies: p.energies.clone(),
             electrons: s.water.electrons,
             ras: None,
@@ -273,14 +333,49 @@ fn at<'p>(on: &On<'p, Xms>, p: &SaPoint<'p, '_, '_>, energies: &'p [f64]) -> At<
     }
 }
 
+/// The carved tenants, and the buffers and the CASSCF's terms beside them.
+struct Working<'t, 'a> {
+    tenants: Tenants<'a>,
+    sums: &'t mut [DeviceBuf<f64>; 3],
+    moved: &'t mut QdMoved,
+}
+
+/// ‖(b_o, b_c, b_Θ)‖ of the Lagrangian `got` the tenants stand at.
+fn source(
+    on: &On<'_, Xms>,
+    held: &mut Held<'_>,
+    p: &mut SaPoint<'_, '_, '_>,
+    host: &Host,
+    working: &mut Working<'_, '_>,
+    got: &Got,
+) -> Result<f64> {
+    let Working { tenants, moved, .. } = working;
+    let (s, n) = (on.shared, p.weights.len());
+    let (w, zeta) = (&s.water, &got.multipliers[4]);
+    let a = download_part(held, p.staging, &tenants.a(), w.n_mo.pow(2))?;
+    let y = download_part(held, p.staging, &tenants.y(), n * s.dim())?;
+    let mut of = |mix: &[f64], zeta: &[f64]| {
+        let at = (&host.c[..], &host.roots[..]);
+        moved.cas_gradient(s, on.manager, held, p, &host.b_rows, at, (mix, zeta))
+    };
+    let mut b_o = of(&got.lagrangian.responded.mix, zeta)?;
+    // The core's own gradient, which that takes once, is at ω here.
+    if got.lagrangian.omega == 0.0 {
+        let core = of(&vec![0.0; n], &[])?;
+        b_o.iter_mut().zip(core).for_each(|(b, core)| *b -= core);
+    }
+    let pairs = Pairs::new(w.n_mo, w.n_core, w.n_act)?;
+    Ok(source_norm(p.weights, &host.roots, &pairs, b_o, &a, &y))
+}
+
 /// `of`'s Lagrangian at `p`, and what the derivative pass takes of it.
 fn solved(
     on: &On<'_, Xms>,
     held: &mut Held<'_>,
     p: &mut SaPoint<'_, '_, '_>,
-    tenants: &mut Tenants<'_>,
-    sums: &mut [DeviceBuf<f64>; 3],
+    working: &mut Working<'_, '_>,
     of: &Multistate<'_>,
+    dynamic: Option<&Dynamic<'_>>,
 ) -> Result<(Adjoint, Got)> {
     let s = on.shared;
     let n = p.weights.len();
@@ -293,14 +388,15 @@ fn solved(
         n * (n - 1) / 2,
     ]
     .map(|len| vec![f64::NAN; len]);
-    let [h_bar, lambda, x] = sums;
+    let Working { tenants, sums, .. } = working;
+    let [h_bar, lambda, x] = &mut **sums;
     let energies = p.energies.clone();
     let point = at(on, p, &energies);
     let response = Response {
         relaxed: &mut *p.relaxed,
         diagonal: &p.diagonal,
         tolerance: s.extra.method.stops[1],
-        dynamic: None,
+        dynamic,
         start: None,
         extra: None,
     };
@@ -339,12 +435,13 @@ fn solved(
     let got = Got {
         lagrangian,
         multipliers,
+        norm: None,
     };
     Ok((adjoint, got))
 }
 
 /// The solves' residuals, the gate and, at equal weights, τ of `got`.
-fn holds(what: &str, got: &Got, equal: bool) {
+pub(crate) fn holds(what: &str, got: &Got, equal: bool) {
     let (l, answer) = (&got.lagrangian, &got.lagrangian.responded);
     println!(
         "{what}: max |z^c| {:.3e} over a gap of {:.3}, Φ {:.3e}, V {:.6?}, ζ {:.6?}, Θ {:.6?}",
@@ -356,8 +453,8 @@ fn holds(what: &str, got: &Got, equal: bool) {
         got.multipliers[3],
     );
     println!(
-        "{what}: residual {:.1e} in {} products; the gate {:?}; τ {:.1e}",
-        answer.residual, answer.products, answer.asymmetry, answer.tau
+        "{what}: residual {:.1e} in {} products; the gate {:?}; τ {:.1e}; ‖b‖ {:?}",
+        answer.residual, answer.products, answer.asymmetry, answer.tau, got.norm
     );
     for state in &l.reversed {
         let residual = state.multipliers.residual;

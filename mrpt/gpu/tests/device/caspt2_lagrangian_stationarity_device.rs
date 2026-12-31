@@ -44,7 +44,8 @@
 use std::collections::BTreeMap;
 
 use common::caspt2_point::{Adjoint, Ask, Method, ONE_ROOT, On, Point, run};
-use common::nevpt2_water::{CasTerms, QdMoved, SaPoint, Shared};
+use common::caspt2_stationarity::{inner, lower, orientation};
+use common::nevpt2_water::{Bus, CasTerms, MovedTo, QdMoved, SaPoint, Shared};
 use common::{fd, rotated, singlet};
 use fb_ci::rdm::Parity;
 use fb_core::error_handling::Result;
@@ -94,13 +95,6 @@ fn unshifted(frozen: usize) -> OneRoot {
     }
 }
 
-/// 1 where `c`'s largest component is positive, else −1: g_ci, z and the
-/// path along d are odd in c, whose sign is the solve's.
-fn orientation(c: &[f64]) -> f64 {
-    let largest = c.iter().max_by(|a, b| a.abs().total_cmp(&b.abs()));
-    largest.expect("a determinant").signum()
-}
-
 /// Which of [`KINDS`] the pair `p > q` is of.
 fn kind(space: &Space, p: usize, q: usize) -> usize {
     let (core, occupied) = (space.counts.core, space.counts.core + space.counts.act);
@@ -128,18 +122,9 @@ fn turns(space: &Space) -> [Vec<f64>; 4] {
     })
 }
 
-fn inner(x: &[f64], y: &[f64]) -> f64 {
-    x.iter().zip(y).map(|(x, y)| x * y).sum()
-}
-
 fn normalized(x: &[f64]) -> Vec<f64> {
     let norm = inner(x, x).sqrt();
     x.iter().map(|x| x / norm).collect()
-}
-
-/// f's lower triangle, by columns.
-fn lower(f: &[f64], m: usize) -> impl Iterator<Item = f64> + '_ {
-    (0..m).flat_map(move |q| (q..m).map(move |p| f[p + m * q]))
 }
 
 /// What L is made of at a point: the CASSCF's `[E_cas, g_orb.., g_ci..,
@@ -176,12 +161,22 @@ impl Forwards {
         at: [&[f64]; 2],
     ) -> Result<Parts> {
         let s = on.shared;
+        let bus = Bus {
+            shared: s,
+            manager: on.manager,
+        };
+        let moved_to = MovedTo {
+            c: at[0],
+            roots: at[1],
+            b_rows,
+        };
         let CasTerms {
             energies,
             gradient,
             fock,
             sigma,
-        } = (self.moved).cas_terms(s, on.manager, held, p, b_rows, at)?;
+            ..
+        } = (self.moved).cas_terms(&bus, held, p, &moved_to, None)?;
         let e = energies[0];
         let g_ci = sigma.iter().zip(at[1]).map(|(h, c)| 2.0 * (h - e * c));
         let mut parts = Parts {

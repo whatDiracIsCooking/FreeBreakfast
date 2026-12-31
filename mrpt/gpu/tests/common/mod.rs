@@ -10,7 +10,8 @@
 //! ([`qd_point`]), the NEVPT2 cubic's physical-point harness
 //! ([`nevpt2_cubic`]), and the CASPT2 gradient's converged CASSCF points
 //! with the entry from a Lagrangian to a nuclear gradient
-//! ([`caspt2_point`]).
+//! ([`caspt2_point`]) and the references of the multistate Lagrangians'
+//! stationarity there ([`caspt2_stationarity`]).
 
 #![expect(
     dead_code,
@@ -31,6 +32,7 @@ pub(crate) use fb_mcscf::testing::{
 };
 
 pub(crate) mod caspt2_point;
+pub(crate) mod caspt2_stationarity;
 // `fb-mcscf`'s dynamic-weights plan, a source file of its device binary
 // that cases here are built on too ([`nevpt2_cubic::qd::dynamic_side`]):
 // no crate holds it, so each binary compiles it, over its own `common`.

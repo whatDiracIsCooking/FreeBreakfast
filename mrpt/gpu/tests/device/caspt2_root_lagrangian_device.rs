@@ -62,6 +62,7 @@ use std::collections::BTreeMap;
 use common::caspt2_point::{
     Adjoint, Ask, DYNAMIC, EQUAL, Method, ONE_ROOT, On, Point, Reference, UNEQUAL, run,
 };
+use common::caspt2_stationarity::{Along, ci_direction, kappa};
 use common::fd;
 use common::nevpt2_water::{
     Bus, MovedTo, OwnRoot, QdMoved, QdMultipliers, QdTerms, SA_PC_FLOOR, SaPoint, Shape as _,
@@ -92,7 +93,6 @@ use crate::caspt2_fixture::{numbers, state};
 use crate::caspt2_point_device::raw;
 use crate::common;
 use crate::nevpt2_nac_antisymmetry_device::matrices;
-use crate::nevpt2_qd_lagrangian_stationarity_device::{Along, ci_direction, kappa};
 use crate::nevpt2_reference::json;
 
 const TEST: &str = "caspt2_root_lagrangian_device";
@@ -264,10 +264,10 @@ impl Left {
 }
 
 /// The point on the host: C, the roots side by side and B's rows.
-struct Host {
-    c: Vec<f64>,
-    roots: Vec<f64>,
-    b_rows: Vec<f64>,
+pub(crate) struct Host {
+    pub c: Vec<f64>,
+    pub roots: Vec<f64>,
+    pub b_rows: Vec<f64>,
 }
 
 fn dot(x: &[f64], y: &[f64]) -> f64 {
@@ -280,8 +280,8 @@ fn norm(x: &[f64]) -> f64 {
 
 /// The roots' orbital gradients and Z-vectors into `onto` on gpu0, and Θ:
 /// the dynamic weights' term.
-fn roots_response(
-    on: &On<'_, Roots>,
+pub(crate) fn roots_response<M: Method>(
+    on: &On<'_, M>,
     held: &mut Held<'_>,
     p: &mut SaPoint<'_, '_, '_>,
     host: &Host,
@@ -448,7 +448,7 @@ fn refusal(
 
 /// ‖(b_o, b_c, b_Θ)‖: `b_o`, the CAS gradient at the run's mix and ζ,
 /// plus pack(A), b_c,s = Q ȳ_s, and b_Θ a rotating pair's τ_sr.
-fn source_norm(
+pub(crate) fn source_norm(
     weights: &[f64],
     roots: &[f64],
     pairs: &Pairs,
