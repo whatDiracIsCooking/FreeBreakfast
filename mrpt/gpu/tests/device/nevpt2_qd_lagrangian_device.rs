@@ -98,7 +98,7 @@ use fb_integrals::df_eri::EriManager;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
 use fb_mrpt::class_solve::heff;
-use fb_mrpt::nevpt2::lagrangian::{Spans, Tenants, state};
+use fb_mrpt::nevpt2::lagrangian::{Spans, Tenants};
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;
@@ -818,7 +818,7 @@ impl Step<Run<ProbeOutput, Pass>> for Probe {
                 let mut gap = 0.0;
                 for k in 0..n {
                     let w;
-                    (w, gap) = state(&eigenvalues, &eigenvectors, k)?;
+                    (w, gap) = fb_mrpt::lagrangian::state(&eigenvalues, &eigenvectors, k)?;
                     let call = qd_at(
                         tenants,
                         s,

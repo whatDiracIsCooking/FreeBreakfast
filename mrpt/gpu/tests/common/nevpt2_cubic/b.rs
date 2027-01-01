@@ -35,7 +35,7 @@
 //!   active space's Hamiltonian at C′ (one sigma), H′_Z its derivative
 //!   along the same line. G′_Z and H′_Z are the five-point stencil at max
 //!   |ε K(Z)| = 0.1, exact for F and H, of degree four in C, to rounding
-//!   (the symmetry gate's F′ stencil, `nevpt2::lagrangian`).
+//!   (the symmetry gate's F′ stencil, `fb_mrpt::lagrangian`).
 //!
 //! **The global form** ([`evaluate_nr`] at [`Frame::Global`]): along x^d's κ_nr alone
 //! (its inactive blocks dropped), the multipliers' terms as the CASSCF

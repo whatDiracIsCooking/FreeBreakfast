@@ -94,7 +94,8 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_core_gpu::testing::download_at;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::integrals::{TILE_BYTES, mo_blocks_least};
-use fb_mrpt::nevpt2::lagrangian::{Spans, Tenants, state};
+use fb_mrpt::lagrangian::state;
+use fb_mrpt::nevpt2::lagrangian::{Spans, Tenants};
 use fb_mrpt::nevpt2::nac::{self, Pair};
 use fb_mrpt::nevpt2::state::{self as qd_state, QdResults, Reference, Results};
 

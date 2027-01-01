@@ -1,4 +1,4 @@
-//! `fb_mrpt::nevpt2::lagrangian`'s downstream on GPU 0 (tier 4;
+//! `fb_mrpt::lagrangian`'s downstream on GPU 0 (tier 4;
 //! `docs/caspt2_gradient.md`, "f̄, z^c and Φ", "The Lagrangians"): the
 //! Lagrangian of `E = tr(V R) + ⟨f̄, f⟩`, a functional whose own adjoint
 //! leaves f̄ alone (h̄, Λ and ȳ zero), through `Tenants::inactive` and
@@ -51,10 +51,9 @@ use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mrpt::caspt2::{Space, canonicalize, canonicalize_scratch, fock, fock_scratch};
 use fb_mrpt::integrals::{BMo, BRead};
-use fb_mrpt::nevpt2::lagrangian::downstream::{Spans, Tenants};
-use fb_mrpt::nevpt2::lagrangian::{
+use fb_mrpt::lagrangian::{
     Adjoints, CasPart, FockSeed, FockTerms, PairRule, Point, Responded, Response, Shape as Laid,
-    Solved,
+    Solved, Spans, Tenants,
 };
 
 use crate::common;

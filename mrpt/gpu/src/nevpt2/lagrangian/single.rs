@@ -23,13 +23,13 @@
 //!    the solve's coordinates, z unweighted in PySCF's `gen_g_hop`'s,
 //!    which is what `fb_mcscf::gradient`'s Lagrangian takes.
 //!
-//! 7. **The gate** ([`downstream::Tenants::gate`]): X^L's antisymmetric part
+//! 7. **The gate** ([`lagrangian::Tenants::gate`]): X^L's antisymmetric part
 //!    block by block, refused past 1e-8 (the module's "The symmetry gate").
 //!
 //! The caller's h̄, Λ and X are left the sums' (the extra MO adjoint of the
 //! derivative pass, `docs/nevpt2_gradient.md`, "The derivative pass"); A and
-//! y + y^c stay in the tenants ([`downstream::Tenants::a`],
-//! [`downstream::Tenants::y`]).
+//! y + y^c stay in the tenants ([`lagrangian::Tenants::a`],
+//! [`lagrangian::Tenants::y`]).
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -49,15 +49,14 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Lambda;
 
-#[cfg(doc)]
-use super::downstream;
-use super::gate::{Over, Source, refuse};
-use super::{
-    Adjoints, GPU0, Lagrangian, Response, Solved, Tenants, log_zvector, not_streamed, on_the_host,
-};
+use super::{GPU0, Lagrangian, Tenants, not_streamed, on_the_host};
 use crate::functional::{LambdaAt, LambdaMo, orbital_source};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BMo, BPieces, BRead, Streamed, StreamedBars};
+#[cfg(doc)]
+use crate::lagrangian;
+use crate::lagrangian::gate::{GatePoint, Over, Source, refuse};
+use crate::lagrangian::{Adjoints, Response, Solved, log_zvector};
 use crate::nevpt2::adjoint::{
     Built, WalkOnto, WalkStage, other_target, reverse, sc_adjoint_streamed,
 };
@@ -116,7 +115,7 @@ impl<'a> Tenants<'a> {
     /// unweighted in `gen_g_hop`'s coordinates. The
     /// manager is the one B was transformed from, made at a least holding
     /// `EriManager::lambda_least(dims, (n_mo, n_mo))` and the gate's
-    /// ([`downstream::Tenants::gate`]). The gate's residues come back in
+    /// ([`lagrangian::Tenants::gate`]). The gate's residues come back in
     /// [`Lagrangian`].
     ///
     /// # Errors
@@ -124,13 +123,13 @@ impl<'a> Tenants<'a> {
     /// [`zc::multipliers`]' (`Numerical` for a near-degenerate inactive
     /// pair A resolves), [`zc::adjoint_batched`]'s and [`BlockTenants::solve`]'s;
     /// `Numerical` for a Z-vector whose unreduced residual is past
-    /// `tolerance`; [`downstream::Tenants::gate`]'s, `Numerical` naming the
+    /// `tolerance`; [`lagrangian::Tenants::gate`]'s, `Numerical` naming the
     /// block past 1e-8; a read's, a pack's or an enqueue's failure.
     ///
     /// # Panics
     /// If an earlier read through the tenants failed, which took the host
     /// end with it; [`sc_adjoint`](crate::nevpt2::adjoint::sc_adjoint)'s, [`orbital_source`]'s,
-    /// [`BlockTenants::solve`]'s and [`downstream::Tenants::gate`]'s.
+    /// [`BlockTenants::solve`]'s and [`lagrangian::Tenants::gate`]'s.
     #[debug_requires(
         eq!(c.len(), dims.n_ao * self.downstream.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
@@ -711,7 +710,7 @@ impl<'a> Tenants<'a> {
         };
         let worst = match (self.downstream.gated, self.downstream.gate.as_mut()) {
             (true, Some(gate)) => gate.residues(
-                super::gate::GatePoint {
+                GatePoint {
                     manager,
                     dims,
                     basis,

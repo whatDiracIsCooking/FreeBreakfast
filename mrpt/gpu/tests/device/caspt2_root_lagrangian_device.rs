@@ -92,7 +92,7 @@ use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 use fb_mrpt::caspt2::adjoint::{self, Ends, Functional, energy};
 use fb_mrpt::caspt2::lagrangian::{Given, Lagrangian, RESPONSE, Root, Shape, Spans, Tenants};
 use fb_mrpt::caspt2::{Shift, Space};
-use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Solved};
+use fb_mrpt::lagrangian::{Adjoints, Point as At, Response, Solved};
 
 use crate::caspt2_fixture::{numbers, state};
 use crate::caspt2_point_device::raw;

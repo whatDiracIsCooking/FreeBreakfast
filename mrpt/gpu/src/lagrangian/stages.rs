@@ -21,9 +21,8 @@ use fb_mcscf::zvector::{BlockTenants, Dynamic, Lambda};
 use fb_mcscf::{coupled, home};
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::gate::{Gate, Over, Source, refuse};
-use super::super::{Adjoints, FockTerms, GPU0, Point, Response, Solved, log_zvector};
-use super::Tenants;
+use super::gate::{Gate, Over, Source, refuse};
+use super::{Adjoints, FockTerms, GPU0, Point, Response, Solved, Tenants, log_zvector};
 use crate::functional::{Functional, LambdaAt, orbital_source};
 use crate::integrals::BRead;
 use crate::zc;
@@ -269,7 +268,7 @@ impl<'a> Tenants<'a> {
         let gate_scope = scope!("gate");
         let worst = match (self.gated && !folded, self.gate.as_mut()) {
             (true, Some(gate)) => gate.residues(
-                super::super::gate::GatePoint {
+                super::gate::GatePoint {
                     manager,
                     dims,
                     basis,
@@ -405,7 +404,7 @@ impl Beside<'_, '_> {
         } = *point;
         let gate = (self.gate.as_mut()).expect("the tenants are the QD layout, Spans::qd's");
         gate.rho_gradient(
-            super::super::gate::GatePoint {
+            super::gate::GatePoint {
                 manager,
                 dims,
                 basis,

@@ -21,7 +21,7 @@ use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_mrpt::caspt2::lagrangian::{Given, RESPONSE};
 use fb_mrpt::intermediates::Lowerings;
-use fb_mrpt::nevpt2::lagrangian::Point as At;
+use fb_mrpt::lagrangian::Point as At;
 use files::{files, report};
 pub use options::Caspt2ResponseTable;
 pub use output::{Caspt2ResponseOutput, Caspt2ResponseReport};

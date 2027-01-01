@@ -1,7 +1,7 @@
 //! Runs E\[W\]'s builders and the caller's forward QD walk on the tenants,
 //! and keeps the note of what they left in the arrays.
 //!
-//! **The state form** is [`state`](super::state)'s W. H_eff is the functional's own:
+//! **The state form** is [`state`](crate::lagrangian::state)'s W. H_eff is the functional's own:
 //! [`Tenants::qd_forward`] runs E\[W\]'s builders and the caller's forward
 //! QD walk on the same tenants first (`cpp-final`'s `qd_sc_lagrangian`,
 //! its step 1).

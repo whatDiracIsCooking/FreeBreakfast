@@ -50,7 +50,7 @@ use crate::caspt2::lagrangian::{Multistate, Tenants};
 use crate::caspt2::solve::up;
 use crate::caspt2::{FockBlock, Space};
 #[cfg(doc)]
-use crate::nevpt2::lagrangian::Response;
+use crate::lagrangian::Response;
 #[cfg(doc)]
 use crate::nevpt2::nac::coupling;
 

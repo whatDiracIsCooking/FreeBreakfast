@@ -1,5 +1,6 @@
-//! Checks a QD Lagrangian's W and weights before anything is enqueued, and
-//! makes a QD state's W from H_eff's eigenvectors.
+//! Checks a multistate Lagrangian's W and weights before anything is
+//! enqueued, divides its pairs, and makes a state's W from H_eff's
+//! eigenvectors.
 
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
@@ -8,22 +9,20 @@ use fb_mcscf::gradient::split_pairs;
 use fb_mcscf::zvector::{ROTATION_WEIGHT_TOLERANCE, rotating_pairs};
 
 /// W's symmetry, and its trace's distance from 1 or 0, is held to this.
-const W_SYMMETRY: f64 = 1e-12;
+pub(crate) const W_SYMMETRY: f64 = 1e-12;
 
-/// Below this two QD states are one: u_K has no derivative there.
+/// Below this two states are one: u_K has no derivative there.
 const STATE_GAP: f64 = 1e-8;
 
-/// Returns QD state `k`'s W = u_k u_kᵀ, the state form
-/// [`Tenants::qd_lagrangian`] takes (`docs/nevpt2_gradient.md`, "The QD
-/// functional and its Lagrangian"), and H_eff's smallest gap.
+/// Returns state `k`'s W = u_k u_kᵀ, the state form a multistate
+/// Lagrangian takes (`docs/nevpt2_gradient.md`, "The QD functional and its
+/// Lagrangian"), and H_eff's smallest gap.
 ///
 /// W is `n²`, `W_MN` at `M + n N`, from H_eff's `eigenvalues` and
-/// `eigenvectors` (column k at `k n`), as `nevpt2::state`'s
-/// quasi-degenerate step leaves them; and H_eff's smallest gap, the
-/// `heff_gap` beside it. A sign of u_k drops out of W.
+/// `eigenvectors` (column k at `k n`). A sign of u_k drops out of W.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::lagrangian::state;
+/// use fb_mrpt::lagrangian::state;
 ///
 /// let (s, c) = (0.6_f64, 0.8_f64);
 /// let (w, gap) = state(&[-1.0, -0.5], &[c, s, -s, c], 1).unwrap();
@@ -63,9 +62,8 @@ pub fn state(eigenvalues: &[f64], eigenvectors: &[f64], k: usize) -> Result<(Vec
     Ok((w, gap))
 }
 
-/// W's and the weights' refusal before a multistate Lagrangian (the
-/// module's "The QD Lagrangian in the W form", step 1), CASPT2's too:
-/// ω = tr W, 1 or 0.
+/// W's and the weights' refusal before a multistate Lagrangian: ω = tr W,
+/// 1 or 0.
 pub(crate) fn check_w(w: &[f64], weights: &[f64]) -> Result<f64> {
     let n = weights.len();
     let refuse = |why: String| Err(Error::config(format!("a multistate Lagrangian: {why}")));
@@ -110,34 +108,7 @@ pub(crate) fn check_w(w: &[f64], weights: &[f64]) -> Result<f64> {
     ))
 }
 
-/// Whether the symmetric `n × n` `w` is a state's, W² = W within
-/// [`W_SYMMETRY`] an element: at trace 1, u uᵀ for a unit u.
-fn is_state(w: &[f64], n: usize) -> bool {
-    (0..n * n).all(|at| {
-        let (i, j) = (at % n, at / n);
-        let square: f64 = (0..n).map(|k| w[i + n * k] * w[k + n * j]).sum();
-        (square - w[at]).abs() <= W_SYMMETRY
-    })
-}
-
-/// The uniform Lagrangian's W ([`check_w`]'s ω): a state's, trace 1 and
-/// W² = W within [`W_SYMMETRY`], or a coupling's, trace 0.
-#[expect(
-    clippy::float_cmp,
-    reason = "check_w returns the literal 1.0 for a trace it took as a state's"
-)]
-pub(super) fn uniform_w(w: &[f64], weights: &[f64]) -> Result<f64> {
-    let omega = check_w(w, weights)?;
-    if omega == 1.0 && !is_state(w, weights.len()) {
-        return Err(Error::config(
-            "nevpt2 QD Lagrangian: the uniform perturber space's takes a state's W, u uᵀ, or \
-             a coupling's, of trace 0",
-        ));
-    }
-    Ok(omega)
-}
-
-/// The uniform space's pairs at `w`, `divided` at a coupling's
+/// The pairs at `w` of a functional that turns with the roots, `divided` at a coupling's
 /// (`docs/nevpt2_gradient.md`, "The uniform perturber space"), every pair
 /// r < s from `overlaps` (M_ij = c_i · ȳ_j at `i + n j`, ȳ without the
 /// reference block's): into `tau` the whole functional's τ_sr = c_s · ȳ_r
@@ -146,7 +117,7 @@ pub(super) fn uniform_w(w: &[f64], weights: &[f64]) -> Result<f64> {
 /// a state's W an equal-weight pair takes no ζ of its own, max |τ_sr|
 /// over them returned; at a coupling's, after [`split_pairs`]' refusal,
 /// its ζ_sr is 2 W_rs − τ_sr / (E_s − E_r), and 0 is returned.
-pub(super) fn uniform_pairs(
+pub(crate) fn uniform_pairs(
     overlaps: &[f64],
     weights: &[f64],
     energies: &[f64],

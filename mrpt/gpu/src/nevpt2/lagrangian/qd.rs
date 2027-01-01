@@ -67,16 +67,15 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
-#[cfg(doc)]
-use super::downstream;
 use super::forward::inputs_at;
-use super::w_checks::uniform_w;
-use super::{
-    Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, Tenants, not_streamed,
-};
+use super::qd_steps::uniform_w;
+use super::{GPU0, QdGiven, QdLagrangian, Seed, Tenants, not_streamed};
 use crate::functional::{LambdaAt, LambdaMo};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BMo, BPieces, BRead, Streamed, StreamedBars, lent};
+#[cfg(doc)]
+use crate::lagrangian;
+use crate::lagrangian::{Adjoints, Point, Response, Solved};
 use crate::nevpt2::adjoint::{WalkOnto, WalkStage, other_target};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdBuilt};
 
@@ -97,7 +96,7 @@ impl<'a> Tenants<'a> {
     /// into `z_c` (every root's, the full layout), Θ into `theta` (a
     /// rotating pair each) and ζ into `zeta` (every pair r < s, 0 at a
     /// rotating one). The manager holds [`Self::lagrangian`]'s and
-    /// [`downstream::Tenants::gate`]'s leasts. E\[W\]'s builders are not run
+    /// [`lagrangian::Tenants::gate`]'s leasts. E\[W\]'s builders are not run
     /// again after a [`Self::qd_forward`] over the same inputs ([`Self::qd_forward`]'s
     /// note). With `extra`, (e, s), e over the packed pairs, the solve is
     /// the folded one (the module's step 5): s e joins b_o, and the gate's

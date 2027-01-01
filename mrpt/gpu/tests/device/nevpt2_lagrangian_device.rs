@@ -25,7 +25,7 @@
 //!   six residues [`Tenants::lagrangian`] returns, each under 1e-8 at the
 //!   converged CASSCF; and
 //!   (`z_c_halved_is_refused_naming_the_core_core_block_sc_and_pc`)
-//!   `downstream::Tenants::gate` at A built with z^c halved, A^corr + ½ A^Φ
+//!   `fb_mrpt::lagrangian::Tenants::gate` at A built with z^c halved, A^corr + ½ A^Φ
 //!   (Φ is linear in z^c), at the same Z and z, refused `Numerical` naming the
 //!   core–core block.
 //! - **The gate off**

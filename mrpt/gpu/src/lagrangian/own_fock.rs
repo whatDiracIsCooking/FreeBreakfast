@@ -6,7 +6,7 @@
 //! h, B, h̄ and Λ whole on gpu0 in the Fock's own frame: A there is two
 //! products of theirs, no manager's pass, so it runs on the one GPU's guard
 //! while the caller holds the rest of the tenants
-//! ([`Lent`](super::super::Lent)).
+//! ([`Lent`](super::Lent)).
 
 use std::ops::DerefMut;
 
@@ -23,14 +23,14 @@ use fb_core_gpu::{scope, turn_read};
 use fb_mcscf::home;
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::{FockSeed, FockTerms};
 use super::stages::seeded_multipliers;
+use super::{FockSeed, FockTerms};
 use crate::functional::Functional;
 use crate::integrals::{BMo, BRead};
 use crate::zc;
 
 /// The tenants an own Fock's z^c and Φ take, lent beside the caller's
-/// ([`Lent`](super::super::Lent)).
+/// ([`Lent`](super::Lent)).
 pub struct OwnFocks<'t, 'a> {
     pub(super) method: &'static str,
     pub(super) f: Functional,

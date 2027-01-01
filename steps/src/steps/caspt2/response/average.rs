@@ -13,7 +13,7 @@ use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_mrpt::caspt2::adjoint::XmsEnergy;
 use fb_mrpt::integrals::{BMo, BRead};
-use fb_mrpt::nevpt2::lagrangian::Point as At;
+use fb_mrpt::lagrangian::Point as At;
 
 use super::files::RECORD;
 use super::{Caspt2ResponseReport, Caspt2ResponseStep, coupling};

@@ -25,9 +25,8 @@ use fb_mcscf::coupled;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::BlockSpans;
 
-use super::super::gate::{GateKind, GateSpans, fock_at_len};
-use super::super::{GPU0, Shape};
-use super::Tenants;
+use super::gate::{GateKind, GateSpans, fock_at_len};
+use super::{GPU0, Shape, Tenants};
 use crate::functional::Functional;
 use crate::zc;
 
@@ -51,7 +50,7 @@ pub struct Spans {
     scratch: Span<f64>,
     /// What `scratch` is the most of beside the caller's adjoint: the
     /// orbital source's, z^c's and the gate's Fock builds'.
-    pub(in super::super) users: [usize; 3],
+    pub(crate) users: [usize; 3],
     sigma: SigmaSpans,
     block: BlockSpans,
     /// The coupled solve's tenants at one column and diag(H₀)'s on gpu0,
@@ -66,16 +65,16 @@ pub struct Spans {
 }
 
 /// What [`Spans::laid`] lays past a [`Shape`]: a layout's switches.
-pub(in super::super) struct Switches {
+pub(crate) struct Switches {
     /// The QD tenants.
-    pub(in super::super) qd: bool,
+    pub(crate) qd: bool,
     /// The seeds, a ȳ each.
-    pub(in super::super) seeds: usize,
+    pub(crate) seeds: usize,
     /// The coupled solve's, with `qd`.
-    pub(in super::super) coupled: bool,
+    pub(crate) coupled: bool,
     /// Whether the gate's active-space scratch is the caller's, lent at the
     /// carve, and none laid here.
-    pub(in super::super) lent: bool,
+    pub(crate) lent: bool,
 }
 
 impl Spans {
@@ -109,7 +108,7 @@ impl Spans {
     ///
     /// # Errors
     /// [`Self::downstream`]'s.
-    pub(in super::super) fn laid<B, H>(
+    pub(crate) fn laid<B, H>(
         device: &mut Layout,
         pinned: &mut Layout,
         f: &Functional,
@@ -215,7 +214,7 @@ impl Spans {
 
     /// [`Self::carve`]'s, the gate's active-space scratch `lent` where the
     /// layout lays none ([`Switches::lent`]).
-    pub(in super::super) fn carved<'a>(
+    pub(crate) fn carved<'a>(
         self,
         scratch: &'a Lease<'_>,
         lent: Option<ActiveSpaceScratch<DeviceScratch<'a, f64>>>,

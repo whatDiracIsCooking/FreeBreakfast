@@ -57,7 +57,7 @@ use fb_mrpt::caspt2::lagrangian::{
 };
 use fb_mrpt::caspt2::nac::pair;
 use fb_mrpt::caspt2::{Options, Shift, Space};
-use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Solved};
+use fb_mrpt::lagrangian::{Adjoints, Point as At, Response, Solved};
 
 use crate::caspt2_fixture::{Raw, numbers};
 use crate::caspt2_multistate_device::run_at;

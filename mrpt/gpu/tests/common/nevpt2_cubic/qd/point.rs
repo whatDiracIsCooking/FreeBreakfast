@@ -35,7 +35,7 @@
 //!   by `Tenants::qd_forward` over the contraction's QD walk forward, PC's
 //!   at [`PC_FLOOR`]; its vectors R (`class_solve::heff`), state P the state whose
 //!   smallest gap |E_P − E_Q| is largest, and W^P = R_P R_Pᵀ
-//!   (`lagrangian::state`).
+//!   (`fb_mrpt::lagrangian::state`).
 //! - **Term (i)'s Lagrangian L[W^P]** (`docs/nevpt2_cubic.md`, "A QD
 //!   state"): `Tenants::qd_lagrangian` (at dynamic weights
 //!   `Tenants::qd_lagrangian_dynamic`, Woodbury's term over the roots' G
@@ -83,7 +83,8 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 use fb_mrpt::class_solve::heff;
 use fb_mrpt::functional::Functional;
-use fb_mrpt::nevpt2::lagrangian::{Spans, state};
+use fb_mrpt::lagrangian::state;
+use fb_mrpt::nevpt2::lagrangian::Spans;
 use fb_mrpt::nevpt2::qd;
 use fb_mrpt::nevpt2::qd_adjoint::QdBuilt;
 
