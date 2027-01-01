@@ -194,7 +194,8 @@ At 2⁻⁹ and 2⁻¹⁰ a displaced point gains or loses a mode. From 2⁻⁸ t
 the two runs stay 5e-7 (XDW) and 2e-7 (RMS) apart along root 1's CI
 whatever the step, so that is the multipliers' own error and no stencil
 removes it; the differences' scatter is the others' column. It is held at
-d ε / σ_k there: against the committed reference four runs gave, of the
-source, 0.9e-8 to 8.7e-8 (XDW) and 5.8e-8 to 2.8e-7 (RMS), and at most 0.56
-of 1e-7 along every other direction. States 0 and 2 are at most 0.023 of
+d ε / σ_k there: against the committed reference five runs gave, of the
+source, 0.9e-8 to 3.3e-7 (XDW) and 1.0e-8 to 2.8e-7 (RMS), one on an RTX
+3080 (CUDA) 2.4e-7 and 8.0e-8, and all at most 0.56 of 1e-7 along every
+other direction. States 0 and 2 are at most 0.023 of
 1e-7 along every direction.
