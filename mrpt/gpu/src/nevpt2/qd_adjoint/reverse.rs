@@ -15,8 +15,8 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::sc_adjoint::transition_len;
 use super::adjoint::{
-    BPieces, Field, Functional, LambdaAt, StreamedSeed, WalkOnto, WalkStage, builders_backward,
-    frame_bars, lent, other_target, over_stage, read, tile_of, whole,
+    Field, Functional, LambdaAt, StreamedSeed, WalkOnto, WalkStage, builders_backward, frame_bars,
+    other_target, over_stage, read, whole,
 };
 use super::body::{Out, SeedsBack};
 use super::dm3_traces::traces_adjoint;
@@ -25,7 +25,7 @@ use super::forward::QdBuilt;
 use super::reversal::reverse_dm3_onto;
 use super::sizes::{OWN_RUNS, handoff_tile};
 use crate::inputs::EnergyBars;
-use crate::integrals::{MoBlocks, Streamed};
+use crate::integrals::{BPieces, MoBlocks, Streamed, lent, tile_of};
 
 /// `onto += from`, both `from.len()` long.
 pub(super) fn add(

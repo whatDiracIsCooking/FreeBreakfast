@@ -191,8 +191,8 @@ impl Functional {
     /// block, `n_core²`, and its virtual block, `n_virt²`.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::integrals::Counts;
+    /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -218,8 +218,8 @@ impl Functional {
     /// end, the builders'.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-    /// use fb_mrpt::integrals::Counts;
+    /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },

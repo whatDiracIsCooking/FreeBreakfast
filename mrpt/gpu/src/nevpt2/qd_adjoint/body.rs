@@ -12,7 +12,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_mcscf::cut;
 
-use super::adjoint::{BMo, Functional, LambdaAt, WalkOnto, lent, other_target};
+use super::adjoint::{Functional, LambdaAt, WalkOnto, other_target};
 use super::entries::{Handoff, QdAdjoint, SeedHandoff};
 #[cfg(doc)]
 use super::entries::{qd_adjoint, qd_adjoint_rows, qd_adjoint_streamed};
@@ -25,7 +25,7 @@ use super::sizes::{
     streamed_lens, streamed_scratch,
 };
 use crate::inputs::EnergyBars;
-use crate::integrals::Streamed;
+use crate::integrals::{BMo, Streamed, lent};
 
 /// The rooms an adjoint works in: the arrays, the bars, the scratch and
 /// the pinned host end.

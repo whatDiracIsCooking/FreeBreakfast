@@ -25,7 +25,8 @@ use super::super::gate::{Over, Source, refuse};
 use super::super::{
     Adjoints, FockTerms, GPU0, Gate, Point, Response, Solved, Tenants, log_zvector,
 };
-use crate::nevpt2::adjoint::{BRead, Functional, LambdaAt, orbital_source};
+use crate::integrals::BRead;
+use crate::nevpt2::adjoint::{Functional, LambdaAt, orbital_source};
 use crate::nevpt2::zc;
 
 /// The Z-vector's right-hand sides: the orbital, CI and rotation rows.

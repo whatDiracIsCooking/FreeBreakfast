@@ -12,7 +12,7 @@ use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Layout, Lease, Span};
 use fb_core_gpu::device::Part;
 use fb_core_gpu::flow::Held;
 use fb_mrpt::caspt2::adjoint::XmsEnergy;
-use fb_mrpt::nevpt2::adjoint::{BMo, BRead};
+use fb_mrpt::integrals::{BMo, BRead};
 use fb_mrpt::nevpt2::lagrangian::Point as At;
 
 use super::files::RECORD;

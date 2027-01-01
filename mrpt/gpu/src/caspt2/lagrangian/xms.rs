@@ -44,7 +44,7 @@ use super::super::nac::{
 #[cfg(doc)]
 use super::Downstream;
 use super::{GPU0, Given, Shape, Spans, Tenants, diagonal, functionals};
-use crate::nevpt2::adjoint::{BMo, BRead};
+use crate::integrals::{BMo, BRead};
 use crate::nevpt2::lagrangian::{
     self as downstream, Adjoints, CasPart, FockSeed, FockTerms, Inactive, PairRule, Point,
     Responded, Response, Solved, check_w,

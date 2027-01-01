@@ -15,11 +15,9 @@
 //!
 //! | module | its sections | holds |
 //! |---|---|---|
-//! | `tile` | | the tile cap and the tiles under it |
 //! | `functional` | "The functional", "The frozen core" | [`Functional`] and its lengths |
 //! | `table` | "The builders" | the arrays' fields and the builds' table |
 //! | `layout` | | the arrays' extents and runs, [`Built`], the host end's copies |
-//! | `b_read` | | B's readers: [`BMo`], [`BPieces`], [`BRead`] |
 //! | `lambda` | | Λ's targets and readers, [`LambdaMo`], and Λ by its rows |
 //! | `runs` | "Streamed" | the streamed terms over B_cv and B_cc, a run of core rows at a time |
 //! | `stage` | | the streamed walk's slots and ends, [`WalkStage`] |
@@ -28,7 +26,6 @@
 //! | `backward` | | the builders backwards after the walk |
 //! | `orbital` | "The orbital source term" | [`orbital_source`] |
 
-mod b_read;
 mod backward;
 mod forward;
 mod functional;
@@ -39,9 +36,7 @@ mod reverse;
 mod runs;
 mod stage;
 mod table;
-mod tile;
 
-pub use b_read::{BMo, BPieces, BRead};
 pub(super) use backward::builders_backward;
 pub(super) use forward::build;
 pub use forward::{builders, builders_streamed, sc_energy};
@@ -52,12 +47,9 @@ pub use layout::Built;
 pub(super) use layout::{Dims, Holds, Shape, cut, put, read, split};
 pub use orbital::orbital_source;
 pub(crate) use reverse::symmetrize;
-pub(super) use reverse::{lent, read_write, reverse, source, whole};
+pub(super) use reverse::{read_write, reverse, source, whole};
 pub use reverse::{sc_adjoint, sc_adjoint_rows, sc_adjoint_streamed};
 pub(super) use runs::{runs_forward, terms};
 pub use stage::WalkStage;
 pub(super) use stage::{StreamedSeed, over_stage};
 pub(super) use table::{BUILDS, Build, Field, From, Space, Term};
-pub use tile::TILE_BYTES;
-pub(crate) use tile::rows;
-pub(super) use tile::{capped, tile_of};

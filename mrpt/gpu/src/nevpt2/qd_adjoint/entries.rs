@@ -44,15 +44,13 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part_mut,
 };
 
-use super::adjoint::{
-    BMo, BPieces, Functional, LambdaAt, LambdaMo, WalkOnto, WalkStage, other_target,
-};
+use super::adjoint::{Functional, LambdaAt, LambdaMo, WalkOnto, WalkStage, other_target};
 use super::body::{Out, Rooms, Seeded, Targets, adjoint_at, adjoint_in, adjoint_in_seeds};
 use super::forward::{Inputs, QdBuilt};
 #[cfg(doc)]
 use super::sizes::streamed_scratch;
 use crate::inputs::EnergyBars;
-use crate::integrals::{LambdaRows, MoBlocks, Streamed, StreamedBars};
+use crate::integrals::{BMo, BPieces, LambdaRows, MoBlocks, Streamed, StreamedBars};
 
 /// What [`qd_adjoint`] returns beside h̄, Λ and ȳ.
 #[derive(Clone, Debug)]

@@ -249,9 +249,9 @@ const UNIFORM_WHO: &str = "nevpt2::qd_uniform_adjoint_tangent";
 /// [`uniform_pair_fold_tangent`]'s; pinned, the more of theirs.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_product::qd_uniform_adjoint_tangent_scratch;
-/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional {
 ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },

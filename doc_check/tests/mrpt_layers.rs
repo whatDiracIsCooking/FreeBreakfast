@@ -40,15 +40,14 @@ caspt2/classes_adjoint/turn.rs 1
 caspt2/classes_adjoint/walk.rs 2
 caspt2/classes_adjoint.rs 2
 caspt2/lagrangian/xdw.rs 3
-caspt2/lagrangian/xms.rs 2
+caspt2/lagrangian/xms.rs 1
 caspt2/lagrangian.rs 8
 caspt2/nac/fold.rs 2
-caspt2/nac/rotation.rs 2
+caspt2/nac/rotation.rs 1
 caspt2/nac.rs 2
 caspt2/solve/walks.rs 2
 caspt2/xms.rs 2
 caspt2/xms_adjoint/couplings.rs 1
-integrals/source.rs 1
 ";
 
 /// The lines of `text`, the file at `path` from [`SRC`], that name a theory

@@ -91,6 +91,7 @@
 //! nothing; `n_aux = 0` writes zeros.
 
 mod adjoint;
+mod b_read;
 mod bars;
 #[cfg(test)]
 mod beside_tests;
@@ -100,6 +101,7 @@ mod left_out;
 mod rows;
 mod source;
 mod target;
+mod tile;
 
 use std::ops::Range;
 
@@ -107,6 +109,8 @@ use fb_core::primitives::chunk_ranges;
 use fb_core_gpu::device::{DeviceSliceMut, PartMut, part_mut};
 
 pub use self::adjoint::{h2e_adjoint, mo_blocks_adjoint, mo_blocks_adjoint_rows, slab_adjoint};
+pub(crate) use self::b_read::lent;
+pub use self::b_read::{BMo, BPieces, BRead};
 pub use self::bars::{Drains, StreamedBars};
 pub use self::build::{h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch, slab};
 pub use self::ext::ExtBlock;
@@ -115,6 +119,8 @@ pub(crate) use self::rows::meet;
 pub(crate) use self::source::with_spare;
 pub use self::source::{BHost, BlockSource, HostBlock, Streamed, streamed_scratch};
 pub use self::target::LambdaTarget;
+pub use self::tile::TILE_BYTES;
+pub(crate) use self::tile::{capped, rows, tile_of};
 
 /// The counts the blocks and slabs are sized from: aux functions, and
 /// the correlated core, active and virtual orbitals.

@@ -46,7 +46,7 @@
 //! 1 GiB of each kind and never under one row's. `rdm3` and QD's
 //! `trans_rdm3` tile the determinants in its front, which they leave
 //! before a walk begins, at the widest tile under the gradient path's
-//! tile cap (`[nevpt2] tile_mib`, `adjoint::TILE_BYTES` unset): one cap
+//! tile cap (`[nevpt2] tile_mib`, `integrals::TILE_BYTES` unset): one cap
 //! governs every `rdm3` call of the step, and the walk's span is the
 //! larger of the two.
 
@@ -63,12 +63,11 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::{canonical, fock};
 use fb_recipes::einsum::{Block, contract_bytes};
 
-use super::adjoint::capped;
 use super::{pc, sc};
 use crate::class::Batch;
 #[cfg(doc)]
 use crate::integrals::mo_blocks;
-use crate::integrals::{Counts, h2e_scratch, mo_blocks_scratch, streamed_scratch};
+use crate::integrals::{Counts, capped, h2e_scratch, mo_blocks_scratch, streamed_scratch};
 use crate::intermediates::reversed_f3_scratch;
 
 mod body;

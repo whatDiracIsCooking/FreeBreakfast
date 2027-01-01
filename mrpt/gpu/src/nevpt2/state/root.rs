@@ -19,8 +19,7 @@ use super::naf::Naf;
 use super::{GPU0, Results, Shape};
 use crate::class::Batch;
 use crate::inputs::EnergyInputs;
-use crate::integrals::{Counts, MoBlocks, h2e, mo_blocks};
-use crate::nevpt2::adjoint::tile_of;
+use crate::integrals::{Counts, MoBlocks, h2e, mo_blocks, tile_of};
 use crate::nevpt2::{pc, sc};
 
 /// Root `r`'s γ and Γ at weight 1.

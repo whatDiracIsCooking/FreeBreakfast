@@ -71,8 +71,8 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
-use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+use fb_mrpt::integrals::{Counts, TILE_BYTES};
+use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::hessian_product::{
     product_len, qd_pc_uniform_hessian_product, qd_pc_uniform_hessian_product_pool,
     qd_pc_uniform_hessian_product_scratch,

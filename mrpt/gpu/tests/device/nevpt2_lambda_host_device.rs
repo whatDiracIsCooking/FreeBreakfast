@@ -45,8 +45,8 @@ use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Batch;
-use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES, sc_adjoint, sc_adjoint_rows};
+use fb_mrpt::integrals::{Counts, TILE_BYTES};
+use fb_mrpt::nevpt2::adjoint::{Functional, sc_adjoint, sc_adjoint_rows};
 use fb_mrpt::nevpt2::qd_adjoint::{self, qd_adjoint, qd_adjoint_rows};
 use fb_mrpt::nevpt2::sc_adjoint::{
     class_energies_adjoint, class_energies_adjoint_scratch, sc_effective_hamiltonian_adjoint,

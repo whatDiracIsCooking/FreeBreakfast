@@ -9,8 +9,9 @@ use fb_core_gpu::device::{HostSlice, HostSliceMut, PartMut};
 #[cfg(doc)]
 use super::builders_tangent;
 use super::terms::{F_BLOCKS, H2E, op_dims};
+use crate::integrals::capped;
 use crate::intermediates::{einsum_scratch, reversed_f3_scratch};
-use crate::nevpt2::adjoint::{Field as F, Functional, Shape, capped};
+use crate::nevpt2::adjoint::{Field as F, Functional, Shape};
 
 /// The scratch's head [`builders_tangent`] holds across a call over
 /// `n_det` determinants: B_vv and its tangent, the RDM tangents' second
@@ -22,7 +23,7 @@ pub(super) fn held_len(s: &Shape, n_det: usize) -> usize {
 
 /// The working scratch beside [`held_len`]'s at a tile of `n_det`
 /// determinants: the most of the builders', `rdm3`'s at that tile capped
-/// as the builders' (`adjoint::capped`), h2e's product rule's, f's terms'
+/// as the builders' (`integrals::capped`), h2e's product rule's, f's terms'
 /// and the f3 reversal's and its tangent's.
 pub(super) fn work_len(f: &Functional, n_det: usize) -> Result<usize> {
     let s = Shape::of(f);

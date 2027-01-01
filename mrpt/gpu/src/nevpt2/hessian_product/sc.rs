@@ -97,9 +97,9 @@ pub(super) const UNIT: f64 = 1e-10;
 /// ẏ (`n_det`), Ẋ and Ȧ (`n_mo²` each).
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_product::product_len;
-/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// assert_eq!(product_len(&f, 36), 3 * 121 + 10 * 121 + 36);
@@ -141,9 +141,9 @@ pub struct ScHessianProduct {
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_product::{phi_tangent_scratch, sc_hessian_product_scratch};
-/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();

@@ -50,7 +50,8 @@ use fb_mrpt::caspt2::adjoint::{
 };
 use fb_mrpt::caspt2::{Options, Shift};
 use fb_mrpt::class::Class;
-use fb_mrpt::nevpt2::adjoint::{Functional as Orbitals, TILE_BYTES};
+use fb_mrpt::integrals::TILE_BYTES;
+use fb_mrpt::nevpt2::adjoint::Functional as Orbitals;
 use fb_mrpt::nevpt2::zc;
 
 use crate::caspt2_adjoint_device::at_raw;

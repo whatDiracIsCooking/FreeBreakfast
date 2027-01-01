@@ -14,8 +14,7 @@ use fb_core_gpu::device::Part;
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Dynamic;
-use fb_mrpt::integrals::{Counts, LambdaRows};
-use fb_mrpt::nevpt2::adjoint::BRead;
+use fb_mrpt::integrals::{BRead, Counts, LambdaRows};
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
 /// The CASSCF roots' CI on gpu0.

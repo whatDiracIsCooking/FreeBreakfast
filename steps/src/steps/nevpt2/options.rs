@@ -5,7 +5,7 @@ use std::num::NonZeroUsize;
 
 use fb_core::error_handling::{Error, Result};
 use fb_mrpt::class::Class;
-use fb_mrpt::nevpt2::adjoint::TILE_BYTES;
+use fb_mrpt::integrals::TILE_BYTES;
 use serde::{Deserialize, Serialize};
 
 use super::Nevpt2Step;
@@ -107,7 +107,7 @@ pub struct Nevpt2Table {
     /// declared and built under it, the energy's, the response's and the
     /// Hessian's alike, never under one determinant's, row's or column's
     /// (`docs/nevpt2_gradient.md`, "What it holds"). Unset, 256 MiB
-    /// (`fb_mrpt::nevpt2::adjoint::TILE_BYTES`), a bound that suits many
+    /// (`fb_mrpt::integrals::TILE_BYTES`), a bound that suits many
     /// cards; a card's measured value is set here. Zero is refused as the
     /// config is parsed, naming the key.
     #[serde(deserialize_with = "tile_mib")]

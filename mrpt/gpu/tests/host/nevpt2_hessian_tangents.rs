@@ -12,8 +12,8 @@
 #![expect(clippy::disallowed_macros, reason = "a test's own small host arrays")]
 
 use fb_core::error_handling::ErrorKind;
-use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+use fb_mrpt::integrals::{Counts, TILE_BYTES};
+use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::hessian_tangents::{Degenerate, kappa_oo, theta};
 
 const F: Functional = Functional {

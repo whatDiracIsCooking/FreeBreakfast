@@ -76,9 +76,9 @@ pub use weights::{WEIGHT_FLOOR, weight_tangents};
 /// n_mo²` going up and f's blocks coming down.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_tangents::tangents_scratch;
-/// use fb_mrpt::integrals::Counts;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
 /// let (device, pinned) = tangents_scratch(&f, 36, 3).unwrap();

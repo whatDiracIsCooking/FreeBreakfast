@@ -55,8 +55,8 @@ use fb_core_gpu::budget::{DeviceBuf, Kind, Layout, PinnedBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::download_at;
 use fb_mrpt::class::Class;
-use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+use fb_mrpt::integrals::{Counts, TILE_BYTES};
+use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::sc::{perturbers, transition_norms};
 use fb_mrpt::nevpt2::{pc_adjoint, qd_adjoint, sc, sc_adjoint, zc};
 

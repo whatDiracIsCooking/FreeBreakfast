@@ -46,7 +46,8 @@ use super::super::w_checks::uniform_pairs;
 use super::super::{Adjoints, GPU0, Point, Response, Solved, Tenants};
 use super::own_fock::OwnFocks;
 use super::stages::{Rows, WeightTerms};
-use crate::nevpt2::adjoint::{BRead, LambdaAt, LambdaMo};
+use crate::integrals::BRead;
+use crate::nevpt2::adjoint::{LambdaAt, LambdaMo};
 use crate::nevpt2::zc;
 
 /// A functional's bar on the Fock it reads, and that Fock, each `n_mo²` on

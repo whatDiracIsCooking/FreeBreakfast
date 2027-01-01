@@ -125,8 +125,8 @@ pub struct Multipliers {
 /// orbitals the first, and the virtuals.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::zc::multipliers;
 ///
 /// // Two core orbitals, one active, no virtual.
@@ -212,8 +212,8 @@ pub fn multipliers(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::zc::adjoint_scratch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();

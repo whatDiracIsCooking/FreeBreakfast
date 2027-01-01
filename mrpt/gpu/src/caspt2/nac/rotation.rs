@@ -45,7 +45,7 @@ use crate::caspt2::adjoint::XmsEnergy;
 #[cfg(doc)]
 use crate::caspt2::xms_adjoint::model_fock_adjoint_scratch;
 use crate::caspt2::xms_adjoint::{ModelFock, ModelFockBars, model_fock_adjoint, rotation_adjoint};
-use crate::nevpt2::adjoint::{BMo, BRead};
+use crate::integrals::{BMo, BRead};
 use crate::nevpt2::lagrangian::{
     Adjoints, CasPart, Lent, PairRule, Point, Responded, Response, Solved, Tenants as Downstream,
 };

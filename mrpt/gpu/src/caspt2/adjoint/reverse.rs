@@ -67,8 +67,9 @@ use crate::caspt2::{
     solve_scratch,
 };
 use crate::class::{Batch, Class};
+use crate::integrals::TILE_BYTES;
 use crate::intermediates::adjoint::whole_mut;
-use crate::nevpt2::adjoint::{TILE_BYTES, symmetrize as symmetrize_pairs};
+use crate::nevpt2::adjoint::symmetrize as symmetrize_pairs;
 use crate::nevpt2::qd_adjoint::{trace_scratch, traces_adjoint};
 
 /// What [`energy`](super::energy) left of a state: where, the arrays it

@@ -105,10 +105,10 @@ pub(super) const QD_WHO: &str = "nevpt2::qd_sc_cubic_product";
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::cubic_product::qd_sc_cubic_product_scratch;
 /// use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_scratch;
-/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();

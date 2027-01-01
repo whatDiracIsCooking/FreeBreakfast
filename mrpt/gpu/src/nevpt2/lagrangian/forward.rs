@@ -16,8 +16,8 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, PartMut, part_mut};
 use fb_core_gpu::scope;
 
 use super::{Forward, Tenants, not_streamed};
-use crate::integrals::Streamed;
-use crate::nevpt2::adjoint::{BMo, BPieces, lent, source};
+use crate::integrals::{BMo, BPieces, Streamed, lent};
+use crate::nevpt2::adjoint::source;
 use crate::nevpt2::qd_adjoint::{self, QdBuilt};
 
 /// Where a QD build's inputs lie, [`Forward::at`]'s.

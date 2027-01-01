@@ -11,7 +11,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::GradientInto;
 use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
-use fb_mrpt::nevpt2::adjoint::BRead;
+use fb_mrpt::integrals::BRead;
 use fb_mrpt::nevpt2::lagrangian::QdLagrangian;
 
 use super::super::files::Nevpt2EigenvectorResponseOutput;

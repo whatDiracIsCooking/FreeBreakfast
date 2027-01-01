@@ -18,7 +18,8 @@ use super::qd::{Along, QdOutputs, Stage, qd_outputs, qd_outputs_len};
 use super::scratch::{Spare, check};
 use super::second::{f_second, integrals_second, own_second, table_second};
 use super::terms::{axpby, vv_out};
-use crate::nevpt2::adjoint::{Field as F, Field, Functional, Shape, cut, tile_of};
+use crate::integrals::tile_of;
+use crate::nevpt2::adjoint::{Field as F, Field, Functional, Shape, cut};
 use crate::nevpt2::qd_adjoint::{self, off_diagonal, own_len, traces};
 use crate::nevpt2::sc_adjoint::transition_len;
 

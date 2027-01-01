@@ -20,8 +20,9 @@ use super::first::{
 };
 use super::scratch::{Spare, check};
 use super::terms::vv_out;
+use crate::integrals::tile_of;
 use crate::intermediates::reversed_f3;
-use crate::nevpt2::adjoint::{Built, Field as F, Field, Functional, Shape, cut, tile_of};
+use crate::nevpt2::adjoint::{Built, Field as F, Field, Functional, Shape, cut};
 use crate::nevpt2::qd_adjoint::{self, QdBuilt, off_diagonal, own_len, traces};
 use crate::nevpt2::sc_adjoint::transition_len;
 
@@ -33,8 +34,8 @@ use crate::nevpt2::sc_adjoint::transition_len;
 /// block, `n_core²`, and its virtual block, `n_virt²`.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::qd_adjoint::arrays_len;
 /// use fb_mrpt::nevpt2::tangent::qd_outputs_len;
 ///
@@ -58,8 +59,8 @@ pub fn qd_outputs_len(f: &Functional, roots: usize) -> usize {
 /// transition f3ca and f3ac, `2 n_act⁶` a pair.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::tangent::{qd_outputs_len, qd_uniform_outputs_len};
 ///
 /// let f = Functional {

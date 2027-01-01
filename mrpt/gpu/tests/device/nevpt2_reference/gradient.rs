@@ -120,8 +120,8 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Responding, Response};
 use fb_mcscf::zvector::{Dynamic, response_tolerance_for, rotating_pairs};
 use fb_mcscf::{dynamic_response, nac, solve};
-use fb_mrpt::integrals::{Counts, Streamed};
-use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
+use fb_mrpt::integrals::{Counts, Streamed, TILE_BYTES};
+use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::qd::heff;
 use fb_mrpt::nevpt2::qd_adjoint::{self, QdBuilt};
 use fb_mrpt::nevpt2::{

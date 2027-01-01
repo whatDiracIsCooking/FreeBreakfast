@@ -331,7 +331,7 @@ fn lambda_resident_gives_the_host_steps_carried_water() {
 /// its first C moved: [`resident`]. A heavy case (`docs/testing.md`,
 /// "Heavy cases"): the carried water holds its bars each night, but in one
 /// run of rows. Only here is a seed's Λ past the tile cap
-/// (`fb_mrpt::nevpt2::adjoint::TILE_BYTES`, 256 MiB, 171 of its 200 rows
+/// (`fb_mrpt::integrals::TILE_BYTES`, 256 MiB, 171 of its 200 rows
 /// of 976 aux functions), so the step forms Λ, and the all-host run's
 /// orbital source reads it, in more than one run.
 #[test]

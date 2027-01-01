@@ -10,11 +10,10 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_mcscf::cut;
 
-use super::b_read::BPieces;
 use super::lambda::frame_streamed;
 use super::layout::Built;
 use super::reverse::{source, whole};
-use crate::integrals::{Drains, LambdaRows, Streamed, StreamedBars, with_spare};
+use crate::integrals::{BPieces, Drains, LambdaRows, Streamed, StreamedBars, with_spare};
 
 /// Lends a streamed walk its stage.
 ///

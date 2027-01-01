@@ -5,7 +5,7 @@
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::flow::Held;
-use fb_mrpt::nevpt2::adjoint::BPieces;
+use fb_mrpt::integrals::BPieces;
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
 use super::super::dynamic::{Active, Weighted};

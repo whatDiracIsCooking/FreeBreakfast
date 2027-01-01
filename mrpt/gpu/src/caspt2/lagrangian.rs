@@ -59,8 +59,9 @@ use super::adjoint::{
 };
 use super::state::Turn;
 use super::{Canonical, Options, Solution};
+use crate::integrals::{BMo, BRead, TILE_BYTES};
 use crate::nevpt2;
-use crate::nevpt2::adjoint::{BMo, BRead, TILE_BYTES, symmetrize as symmetrize_pairs};
+use crate::nevpt2::adjoint::symmetrize as symmetrize_pairs;
 use crate::nevpt2::lagrangian::{
     Adjoints, CasPart, FockSeed, FockTerms, Inactive, PairRule, Point, Responded, Response, Solved,
     Tenants as Downstream,

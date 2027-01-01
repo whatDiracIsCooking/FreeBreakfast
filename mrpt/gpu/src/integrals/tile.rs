@@ -30,7 +30,7 @@ pub const TILE_BYTES: usize = 1 << 28;
 /// `len(width) − len(0)`, is under `cap` bytes, at most `n_det` and at
 /// least one: the doubles a scratch length `len` of a tile's width
 /// declares.
-pub(in crate::nevpt2) fn capped(cap: usize, n_det: usize, len: impl Fn(usize) -> usize) -> usize {
+pub(crate) fn capped(cap: usize, n_det: usize, len: impl Fn(usize) -> usize) -> usize {
     let per = len(1) - len(0);
     len(rows_under(cap, per.max(1) * size_of::<f64>(), n_det))
 }
@@ -46,7 +46,7 @@ pub(crate) fn rows(cap: usize, per: usize, total: usize) -> usize {
 /// determinants tiles in under `cap` bytes: [`capped`]'s length, or all
 /// of `scratch` where that is shorter, so the build refuses a scratch
 /// under one determinant's as it would.
-pub(in crate::nevpt2) fn tile_of(
+pub(crate) fn tile_of(
     cap: usize,
     scratch: &mut impl DeviceSliceMut<f64>,
     n_det: usize,

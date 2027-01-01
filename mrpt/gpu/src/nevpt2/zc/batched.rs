@@ -18,7 +18,8 @@ use fb_recipes::einsum::{Block, permute};
 use super::{Extents, Held, Host, Roots, blas, density, operator, y_c};
 #[cfg(doc)]
 use super::{adjoint, adjoint_scratch, lens};
-use crate::nevpt2::adjoint::{BMo, BPieces, BRead, Functional, LambdaAt, LambdaMo, rows};
+use crate::integrals::{BMo, BPieces, BRead, rows};
+use crate::nevpt2::adjoint::{Functional, LambdaAt, LambdaMo};
 
 /// Runs [`adjoint`] with B read a batch of aux rows at a time
 /// (`docs/nevpt2_gradient.md`, "What it holds").
@@ -542,8 +543,8 @@ fn lambda_rows<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mrpt::nevpt2::adjoint::{Functional, TILE_BYTES};
-/// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::zc::{adjoint_batched_scratch, adjoint_scratch};
 ///
 /// let set = StringSet::new(4, 2).unwrap();
