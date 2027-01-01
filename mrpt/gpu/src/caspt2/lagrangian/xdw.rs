@@ -1,5 +1,6 @@
 //! Builds the Lagrangian of XDW- and RMS-CASPT2's E\[W\] over a state
-//! average at fixed weights (`docs/caspt2_gradient.md`, "XDW and RMS").
+//! average, at fixed and at dynamic weights (`docs/caspt2_gradient.md`,
+//! "XDW and RMS", "Dynamic weights").
 //!
 //! [`Tenants::xdw_forward`] is ω and H_eff once, on tenants [`Spans::xdw`]
 //! lays out; [`Tenants::xdw_lagrangian`] then takes any number of W over
@@ -11,15 +12,18 @@
 //!    but for f^SA's share, f^SA's bar, U's alone, and V = U (W + diag H̄)
 //!    Uᵀ.
 //! 2. **Φ^SA** ([`Downstream::phi`]) at that bar, with no z^c: f^SA's
-//!    inactive blocks define nothing here.
+//!    inactive blocks define nothing here. At dynamic weights its 𝒲 gives
+//!    p_r = ⟨𝒲, γ_r⟩, E\[W\]'s and every Φ's whole derivative in w_r: f^SA
+//!    alone reads a weight, ω, each D_I and each Φ_I through its U.
 //! 3. **The multipliers** ([`Downstream::respond`]) at V, ω = tr W and
-//!    [`PairRule::Whole`], as XMS's.
+//!    [`PairRule::Whole`], as XMS's, and at dynamic weights with its mix,
+//!    diag V + q + u.
 //!
 //! W is checked, not V, which H̄ makes no state's.
 
 use contracts::debug_requires;
 use fb_ci::sigma::SigmaSpans;
-use fb_core::error_handling::{Error, Result};
+use fb_core::error_handling::Result;
 use fb_core::{eq, le};
 use fb_core_gpu::budget::{Layout, PinnedScratch};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
@@ -174,9 +178,8 @@ impl Tenants<'_> {
         part(&self.arrays, self.f.xms_arrays_len(roots, dim), roots * mm)
     }
 
-    /// E\[W\]'s Lagrangian at the CASSCF `point` of fixed weights, in its
-    /// canonical orbitals (the module's steps), after
-    /// [`Tenants::xdw_forward`] there.
+    /// E\[W\]'s Lagrangian at the CASSCF `point`, in its canonical orbitals
+    /// (the module's steps), after [`Tenants::xdw_forward`] there.
     ///
     /// [`Tenants::xms_lagrangian`]'s outputs, but that `solved`'s inactive
     /// is every rotated state's z^c, `n n_mo²`, one after another, each in
@@ -222,18 +225,14 @@ impl Tenants<'_> {
         solved: &mut Solved<'_>,
     ) -> Result<FramedLagrangian> {
         let omega = check_w(of.w, point.weights)?;
-        if response.dynamic.is_some() {
-            return Err(Error::config(
-                "caspt2 Lagrangian: XDW's and RMS's at dynamic weights is not built (#7271)",
-            ));
-        }
         self.zero(held, sums)?;
         let (reversed, inactive) = self.framed_states(held, point, of, sums, solved.inactive)?;
 
         let stage = scope!(info, "the average's Fock");
         let b = BRead::Lent(BMo::Device(of.given.b));
         let bar = part(&self.fock, 0, self.fock.len());
-        let (phi, p) = (self.downstream).phi(held, point, b, &bar, false, sums)?;
+        let weighted = response.dynamic.is_some();
+        let (phi, p) = (self.downstream).phi(held, point, b, &bar, weighted, sums)?;
         drop(stage);
 
         let cas = CasPart {

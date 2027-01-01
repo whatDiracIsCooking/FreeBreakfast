@@ -588,7 +588,7 @@ Fixed by analysis, each met in one run ([`testing.md`](testing.md),
 | U's adjoint; ω's | the difference | 1e-7; 1e-8 relative | not polynomial |
 | The gate's six blocks | zero | 1e-8 | the solves' residuals |
 | max \|τ\| at equal weights | zero | `conv_tol_grad` of the largest \|ȳ\| element | the CASSCF's convergence |
-| A Lagrangian's stationarity | a generated reference along seeded directions | 1e-7 of the source; along a direction that moves c_r, d ε / σ_k of it if larger | the difference's; ȳ_r's conditioning, below |
+| A Lagrangian's stationarity | a generated reference along seeded directions | 1e-7 of the source; along the own CI direction of a root whose thin mode misses it, d ε / σ_k of it if larger | the difference's; ȳ_r's conditioning, below |
 | The gradient, every component | the difference of this tree's energy | max(1e-6 hartree/bohr, twice the reference's error bar) | energies converged to 1e-10 over 2.5e-3 bohr, and the solves |
 | Its sum over atoms | zero | 1e-8 | translation |
 | h_PQ and d^XMS | the difference of H_eff and U | max(1e-6, twice the error bar), up to the states' signs | as the gradient |

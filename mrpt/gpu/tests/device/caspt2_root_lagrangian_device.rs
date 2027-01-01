@@ -28,8 +28,8 @@
 //!   (`tests/data/caspt2_root_lagrangian_device_fd.json`, the generator
 //!   below) at or under 1e-7 of the source's norm ‖(b_o, b_c, b_Θ)‖ along a
 //!   random rotation of every orbital pair, each root's singlet CI
-//!   direction and each pair of roots' rotation, but along those that move
-//!   c_r at a thin kept mode ("The thin root", below). At dynamic weights
+//!   direction and each pair of roots' rotation, but along c_r's own CI
+//!   direction at a thin kept mode ("The thin root", below). At dynamic weights
 //!   **the control**, the orbitals' difference at the fixed-weight
 //!   multipliers, without u, is over 100 bars.
 //!
@@ -51,11 +51,11 @@
 //! dynamic weights, where every other root's is over 3e-7. S's d × d
 //! eigensolve is backward stable to d ε of its largest eigenvalue, so 1 / σ_k,
 //! and with it the root's bar ȳ_r, is known to d ε / σ_k relatively
-//! ([`conditioning`], from the solve's own U). A direction that moves c_r
-//! meets that error at first order, so there the bar is the larger of 1e-7
-//! and d ε / σ_k of the source's norm. No other direction reads ȳ_r's
-//! thin part, and the gate's bar stays 1e-8
-//! (`docs/measured/caspt2_gradient.md`).
+//! ([`conditioning`], from the solve's own U). c_r's own CI direction meets
+//! that error at first order, and runs of one point miss 1e-7 by it, so there
+//! the bar is the larger of 1e-7 and d ε / σ_k of the source's norm. Every
+//! other direction, a pair's rotation that moves c_r among them, holds at
+//! 1e-7, and the gate's bar stays 1e-8 (`docs/measured/caspt2_gradient.md`).
 
 #![expect(
     clippy::disallowed_macros,
@@ -67,7 +67,7 @@ use std::collections::BTreeMap;
 use common::caspt2_point::{
     Adjoint, Ask, DYNAMIC, EQUAL, Method, ONE_ROOT, On, Point, Reference, UNEQUAL, run,
 };
-use common::caspt2_stationarity::{Along, ci_direction, kappa};
+use common::caspt2_stationarity::{Along, ci_direction, conditioning, kappa};
 use common::fd;
 use common::nevpt2_water::{
     Bus, MovedTo, OwnRoot, QdMoved, QdMultipliers, QdTerms, SA_PC_FLOOR, SaPoint, Shape as _,
@@ -76,7 +76,7 @@ use common::nevpt2_water::{
 use common::pass::download_part;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
-use fb_core::dense::{jacobi, matmul};
+use fb_core::dense::matmul;
 use fb_core::error_handling::Result;
 use fb_core::primitives::permuted;
 use fb_core::stencil::FIRST_11;
@@ -91,8 +91,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 use fb_mrpt::caspt2::adjoint::{self, Ends, Functional, energy};
 use fb_mrpt::caspt2::lagrangian::{Given, Lagrangian, RESPONSE, Root, Shape, Spans, Tenants};
-use fb_mrpt::caspt2::{Shift, Solution, Solved as ClassSolved, Space};
-use fb_mrpt::class::Class;
+use fb_mrpt::caspt2::{Shift, Space};
 use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Solved};
 
 use crate::caspt2_fixture::{numbers, state};
@@ -800,29 +799,6 @@ fn holds(key: &str, reference: &'static Reference, method: Roots) -> Vec<Vec<f64
     gradients
 }
 
-/// The most d ε / σ_k of `solution`'s classes (the module's "The thin
-/// root"): σ_k a class's least kept eigenvalue over its largest, the
-/// eigenvalues of `UᵀU = Wᵀ σ⁻¹ W` inverted.
-fn conditioning(solution: &Solution, n: usize) -> f64 {
-    let of = |c: &ClassSolved| {
-        let d = match c.class {
-            Class::Sijrs => return 0.0,
-            Class::Sijr | Class::Srsi => n,
-            Class::Srs | Class::Sij => n * n,
-            Class::Sir => 2 * n * n,
-            Class::Sr | Class::Si => n * n * n,
-        };
-        let m = c.u.len() / d;
-        let mut gram = matmul(&permuted(&c.u, &[d, m], &[1, 0]), &c.u, m, d, m);
-        jacobi(&mut gram, &mut vec![0.0; m * m], m);
-        let inverse = gram.iter().step_by(m + 1);
-        let (least, most) =
-            inverse.fold((f64::INFINITY, 0.0_f64), |(l, u), &x| (l.min(x), u.max(x)));
-        d as f64 * f64::EPSILON * most / least
-    };
-    solution.classes.iter().map(of).fold(0.0, f64::max)
-}
-
 /// The stored differences of `g`'s L under its guard (the module's doc).
 fn stationary(key: &str, reference: &Reference, g: &Got) {
     let stored = fd::read(TEST, &TAKEN, key);
@@ -844,20 +820,15 @@ fn stationary(key: &str, reference: &Reference, g: &Got) {
         g.along.names.len(),
         "{key}: directions"
     );
-    let n = g.lagrangian.responded.mix.len();
     let bar = STATIONARY * g.norm;
     let thin = relative.max(STATIONARY) * g.norm;
     println!("{key}: d ε / σ_k {relative:.1e}");
-    let every = (0..n).flat_map(|r| (r + 1..n).map(move |s| [r, s]));
-    let turned = (0..n).map(|r| [r, r]).chain(every);
-    // The orbitals, then each root's CI and each pair: whether c_r moves.
-    let own: Vec<bool> = std::iter::once(false)
-        .chain(turned.map(|of| of.contains(&g.root)))
-        .collect();
+    // The orbitals, then each root's CI and each pair.
+    let own = 1 + g.root;
     let tested = g.along.names.len() - usize::from(reference.beta.is_some());
     for (k, (name, diff)) in g.along.names.iter().zip(&stored.difference).enumerate() {
         let off = diff[0].abs();
-        let bar = if k < tested && own[k] { thin } else { bar };
+        let bar = if k == own { thin } else { bar };
         println!(
             "{key}: dL along {name} {off:.3e} (bar {bar:.3e}); terms {:?}",
             &diff[1..]
