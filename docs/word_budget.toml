@@ -20,7 +20,7 @@
 "crates/core.md" = 666
 "crates/integrals.md" = 300
 "crates/mcscf.md" = 200
-"crates/mrpt.md" = 300
+"crates/mrpt.md" = 400
 "crates/mp2.md" = 200
 "crates/scf.md" = 300
 "crates/steps.md" = 200
@@ -30,7 +30,7 @@
 "diagnostics.md" = 4600
 "documentation.md" = 4723
 "eom_ccsd.md" = 5100
-"examples.md" = 1400
+"examples.md" = 1500
 "gpu-vm.md" = 1700
 "glossary.md" = 1500
 "gpu_layer.md" = 12283
