@@ -26,7 +26,7 @@ use fb_core::{eq, fits_i32, lt};
 use wwr_sys::{wwr_ccl_comm, wwr_ccl_data_type, wwr_ccl_red_op, wwr_ccl_result};
 
 use crate::device::gpu::GpuResources;
-use crate::device::slice::{DeviceSlice, DeviceSliceMut, write_address};
+use crate::device::slice::{DeviceSlice, DeviceSliceMut, device_of, write_address};
 use crate::device::stream::Stream;
 use crate::device::{ScopedDevice, fault, log_destroy};
 
@@ -112,7 +112,7 @@ pub(crate) fn join_clique(gpus: &mut [Mutex<GpuResources>]) {
 /// Each rank's half is enqueued on its GPU's stream
 /// ([`GpuResources::stream`]), so behind what that stream already holds
 /// and ahead of what is enqueued on it next. Each GPU comes
-/// under its lock; `sends[r]` is on GPU `r` and `recv` on GPU `root`.
+/// under its lock.
 ///
 /// The sum's order is the library's, fixed by its algorithm and the
 /// clique's size, so it differs from a sum in rank order by rounding, at
@@ -141,6 +141,14 @@ pub(crate) fn join_clique(gpus: &mut [Mutex<GpuResources>]) {
     gpus.iter().enumerate().all(|(r, g)| g.rank().is_some_and(|k| k.rank == r && k.ranks == gpus.len())),
     "the GPUs are the run's clique, whole and in rank order"
 )]
+#[requires(
+    sends.iter().zip(gpus).all(|(s, g)| device_of(s, g.physical()) == Some(g.physical())),
+    "each send is on its GPU's device"
+)]
+#[requires(
+    eq!(device_of(recv, gpus[root].physical()), Some(gpus[root].physical())),
+    "recv is on the root's device"
+)]
 #[track_caller]
 pub fn reduce(
     gpus: &[impl Deref<Target = GpuResources>],
@@ -166,6 +174,14 @@ pub fn reduce(
 #[requires(
     ranks.iter().enumerate().all(|(r, (k, _))| k.rank == r && k.ranks == ranks.len()),
     "the ranks are a clique, whole and in order"
+)]
+#[requires(
+    sends.iter().zip(ranks).all(|(s, (_, on))| device_of(s, on.physical()) == Some(on.physical())),
+    "each send is on its rank's device"
+)]
+#[requires(
+    eq!(device_of(recv, ranks[root].1.physical()), Some(ranks[root].1.physical())),
+    "recv is on the root's device"
 )]
 #[track_caller]
 fn reduce_on(

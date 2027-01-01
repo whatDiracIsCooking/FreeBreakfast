@@ -186,7 +186,7 @@ impl<'a> Eigensolver<'a> {
     /// The device 1.0 uploaded, at the run's first solve only.
     ///
     /// Nothing rewrites its tenant, so its `Pending` is dropped (the bytes
-    /// stay carved to the step-end sync) and the device 1.0 serves every
+    /// stay carved until the body returns) and the device 1.0 serves every
     /// later solve.
     pub(super) fn upload_one(&mut self, gpu: &GpuResources) -> Status {
         if let Some(mut h_one) = self.h_one.take() {

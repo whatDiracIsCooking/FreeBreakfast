@@ -384,7 +384,7 @@ pub fn intrinsic_atomic_orbitals<'l>(
         },
     };
     // Each `Pending` is dropped: its pinned end is a tenant of the lease,
-    // carved until the lease drops after the wrapper's step-end sync.
+    // carved until the body returns.
     drop(gpu.stream().upload(&mut on.s12, h_s12)?);
     drop(gpu.stream().upload(&mut on.s2, h_s2)?);
 

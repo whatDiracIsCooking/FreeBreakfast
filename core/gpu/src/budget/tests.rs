@@ -603,7 +603,11 @@ fn a_device_buffer_with_a_live_tenant_is_refused_at_the_writers_line() {
 #[ignore = "tier 4: needs a GPU"]
 fn each_stream_write_to_a_carved_buffer_panics_at_its_caller() {
     use crate::device::Stream;
-    let ledger = ledger(ROOMY, ROOMY);
+    let caps = Caps {
+        device: vec![cap(ROOMY)],
+        host: cap(ROOMY),
+    };
+    let ledger = Ledger::new(caps, Backing::Real, vec![0], false);
     let (pinned, mut device) = tenanted(&ledger);
     let (_, other) = tenanted(&ledger);
     let _tenant = device.tenant(&Layout::new().span::<f64>(1));

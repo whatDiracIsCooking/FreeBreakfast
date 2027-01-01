@@ -293,7 +293,7 @@ where
             .host_pool()
             .install(|| metric_first_gather(aux, store.metric_first(), &mut h_m1));
         // Its `Pending` dropped: nothing rewrites the host end, which stays
-        // carved to the step-end sync.
+        // carved until the body returns.
         drop(held.gpu(GPU0).stream().upload(&mut m1, h_m1)?);
         drop(metric);
         out.pairs = if M::SIDE_COLUMNS > 0 { o * o } else { 0 };

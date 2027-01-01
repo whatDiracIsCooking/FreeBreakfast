@@ -12,12 +12,16 @@ use fb_core::le;
 /// An implementor promises that, for as long as `self` is borrowed and
 /// until the device work enqueued during that borrow has finished:
 ///
-/// - `as_ptr()` is valid device memory for `len()` elements of `T`, on the
-///   device of the stream the slice is used with;
+/// - `as_ptr()` is valid device memory for `len()` elements of `T`, on
+///   device `physical()`;
 /// - nothing writes it, unless through the slice's own
 ///   [`DeviceSliceMut::as_mut_ptr`].
 ///
-/// Both methods return the same values on every call.
+/// Every method returns the same value on every call.
+///
+/// This crate's calls each refuse a slice that is not empty and not on
+/// their stream's device. A launch of another crate does not ask, so its
+/// caller hands it slices of the stream's device.
 pub unsafe trait DeviceSlice<T> {
     /// The first element, on the device.
     fn as_ptr(&self) -> *const T;
@@ -25,9 +29,23 @@ pub unsafe trait DeviceSlice<T> {
     /// The length, in elements.
     fn len(&self) -> usize;
 
+    /// The physical device the memory is on; `None` with no device memory,
+    /// an unallocated buffer's or a host-backed plan's.
+    fn physical(&self) -> Option<i32>;
+
     /// Whether it has no elements.
     fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+/// The device a call on device `on` finds `of` on: `on` for an empty
+/// slice, whose memory no call reaches, else its own.
+pub(crate) fn device_of<T>(of: &impl DeviceSlice<T>, on: i32) -> Option<i32> {
+    if of.is_empty() {
+        Some(on)
+    } else {
+        of.physical()
     }
 }
 
@@ -162,6 +180,7 @@ pub unsafe trait HostSliceMut<T>: HostSlice<T> {
 pub struct Part<'a, T> {
     ptr: *const T,
     len: usize,
+    physical: Option<i32>,
     life: PhantomData<&'a [T]>,
 }
 
@@ -180,8 +199,9 @@ unsafe impl<T: Sync> Send for Part<'_, T> {}
 // SAFETY: as above.
 unsafe impl<T: Sync> Sync for Part<'_, T> {}
 
-// SAFETY: a part is `len` elements inside the slice it was cut from, which
-// promised `DeviceSlice` over all of them (`part`'s contract); that slice is
+// SAFETY: a part is `len` elements inside the slice it was cut from, on its
+// device, which promised `DeviceSlice` over all of them (`part`'s
+// contract); that slice is
 // borrowed shared for `'a`, so nothing writes it through its own
 // `as_mut_ptr`, which needs it exclusively, while the part lives. The
 // slice's promise lasts until the work enqueued during its borrow has
@@ -193,6 +213,10 @@ unsafe impl<T> DeviceSlice<T> for Part<'_, T> {
 
     fn len(&self) -> usize {
         self.len
+    }
+
+    fn physical(&self) -> Option<i32> {
+        self.physical
     }
 }
 
@@ -214,6 +238,7 @@ unsafe impl<T> DeviceSlice<T> for Part<'_, T> {
 pub struct PartMut<'a, T> {
     ptr: *mut T,
     len: usize,
+    physical: Option<i32>,
     life: PhantomData<&'a mut [T]>,
 }
 
@@ -221,8 +246,9 @@ pub struct PartMut<'a, T> {
 // `T: Send`.
 unsafe impl<T: Send> Send for PartMut<'_, T> {}
 
-// SAFETY: a part is `len` elements inside the slice it was cut from, which
-// promised `DeviceSlice` over all of them (the contract of `part_mut` or
+// SAFETY: a part is `len` elements inside the slice it was cut from, on its
+// device, which promised `DeviceSlice` over all of them (the contract of
+// `part_mut` or
 // `split_at_mut`); the slice is borrowed exclusively for `'a`, and the
 // promise lasts until the work enqueued during its borrow has finished.
 unsafe impl<T> DeviceSlice<T> for PartMut<'_, T> {
@@ -232,6 +258,10 @@ unsafe impl<T> DeviceSlice<T> for PartMut<'_, T> {
 
     fn len(&self) -> usize {
         self.len
+    }
+
+    fn physical(&self) -> Option<i32> {
+        self.physical
     }
 }
 
@@ -267,6 +297,7 @@ pub fn part<T>(of: &impl DeviceSlice<T>, offset: usize, len: usize) -> Part<'_, 
         // inside the slice.
         ptr: of.as_ptr().wrapping_add(offset),
         len,
+        physical: of.physical(),
         life: PhantomData,
     }
 }
@@ -288,10 +319,12 @@ pub fn part<T>(of: &impl DeviceSlice<T>, offset: usize, len: usize) -> Part<'_, 
 )]
 #[track_caller]
 pub fn part_mut<T>(of: &mut impl DeviceSliceMut<T>, offset: usize, len: usize) -> PartMut<'_, T> {
+    let physical = of.physical();
     PartMut {
         // `wrapping_add`, as in `part`.
         ptr: write_address(of).wrapping_add(offset),
         len,
+        physical,
         life: PhantomData,
     }
 }
@@ -305,11 +338,12 @@ pub fn split_at_mut<T>(
     of: &mut impl DeviceSliceMut<T>,
     mid: usize,
 ) -> (PartMut<'_, T>, PartMut<'_, T>) {
-    let len = of.len();
+    let (len, physical) = (of.len(), of.physical());
     let ptr = write_address(of);
     let cut = |ptr, len| PartMut {
         ptr,
         len,
+        physical,
         life: PhantomData,
     };
     // `wrapping_add`, as in `part`.

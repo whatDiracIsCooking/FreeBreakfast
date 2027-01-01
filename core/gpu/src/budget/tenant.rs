@@ -232,6 +232,9 @@ unsafe impl<U> DeviceSlice<U> for DeviceTenant<U> {
     fn len(&self) -> usize {
         self.0.len
     }
+    fn physical(&self) -> Option<i32> {
+        self.0.tenancy.raw.physical()
+    }
 }
 
 // SAFETY: as above, and `&mut self` is the one user.

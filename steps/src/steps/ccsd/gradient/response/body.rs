@@ -120,7 +120,7 @@ pub(super) fn carve<'a, 'l>(
         let gpu = held.gpu(GPU0);
         let stream = gpu.stream();
         // Nothing rewrites these host ends: the `Pending`s are
-        // dropped, the bytes carved to the step-end sync.
+        // dropped, the bytes carved until the body returns.
         drop(stream.upload(&mut l, h_l)?);
         drop(stream.upload(&mut x, h_x)?);
         drop(stream.upload(&mut p0, h_p0)?);

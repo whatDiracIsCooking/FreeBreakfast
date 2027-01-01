@@ -22,7 +22,7 @@ use wwr_sys::{
 };
 
 use crate::device::ccl::Rank;
-use crate::device::slice::{DeviceSliceMut, write_address};
+use crate::device::slice::{DeviceSlice, DeviceSliceMut, device_of, write_address};
 use crate::device::stream::Stream;
 use crate::device::{ScopedDevice, fault, log_destroy};
 
@@ -108,22 +108,6 @@ fn order(side: wwr_blas_side_mode, m: i32, n: i32) -> i32 {
     }
 }
 
-/// Panic unless a column-major `rows × cols` operand at leading dimension
-/// `ld` fits its slice of `len` elements, with `ld` at least `max(1, rows)`.
-#[track_caller]
-fn check_matrix(routine: &str, name: &str, len: usize, rows: i32, cols: i32, ld: i32) {
-    assert!(
-        rows >= 0 && cols >= 0 && ld >= rows.max(1),
-        "{routine}: {name} is {rows} × {cols} at leading dimension {ld}, which is no matrix"
-    );
-    let need = extent(rows, cols, ld);
-    assert!(
-        need <= len as u64,
-        "{routine}: {name} is {rows} × {cols} at leading dimension {ld}, {need} elements, \
-         but its slice holds {len}"
-    );
-}
-
 /// One GPU's library resources: its stream, a BLAS and a dense-solver
 /// handle made on that stream, and the handle workspace.
 ///
@@ -138,7 +122,8 @@ fn check_matrix(routine: &str, name: &str, len: usize, rows: i32, cols: i32, ld:
 ///   (`GpuResources::bind_workspace`), so no handle manages memory of its
 ///   own.
 /// - **A call takes slices and checks them before it enqueues.** Each BLAS
-///   and solver method holds its operands against the call's own extents,
+///   and solver method holds its operands against the call's own extents
+///   and the GPU's device,
 ///   and a solver call its work slice against the size query repeated at
 ///   the same arguments, panicking at the caller's line with nothing
 ///   enqueued.
@@ -358,6 +343,44 @@ impl GpuResources {
         }
     }
 
+    /// Panic unless a column-major `rows × cols` operand at leading
+    /// dimension `ld` fits its slice `of`, with `ld` at least
+    /// `max(1, rows)`, and `of` is on this GPU's device.
+    #[track_caller]
+    fn check_matrix<T>(
+        &self,
+        routine: &str,
+        name: &str,
+        of: &impl DeviceSlice<T>,
+        rows: i32,
+        cols: i32,
+        ld: i32,
+    ) {
+        self.check_device(routine, name, of);
+        assert!(
+            rows >= 0 && cols >= 0 && ld >= rows.max(1),
+            "{routine}: {name} is {rows} × {cols} at leading dimension {ld}, which is no matrix"
+        );
+        let (need, len) = (extent(rows, cols, ld), of.len());
+        assert!(
+            need <= len as u64,
+            "{routine}: {name} is {rows} × {cols} at leading dimension {ld}, {need} elements, \
+             but its slice holds {len}"
+        );
+    }
+
+    /// Panic unless the operand `of`, if not empty, is on this GPU's
+    /// device.
+    #[track_caller]
+    fn check_device<T>(&self, routine: &str, name: &str, of: &impl DeviceSlice<T>) {
+        let on = self.physical();
+        let at = device_of(of, on);
+        assert!(
+            at == Some(on),
+            "{routine}: {name} is on device {at:?}, not the stream's, {on}"
+        );
+    }
+
     fn current(&self) -> ScopedDevice {
         ScopedDevice::new(self.stream.physical())
     }
@@ -374,6 +397,10 @@ impl GpuResources {
     #[requires(
         eq!(workspace.len(), HANDLE_WORKSPACE_BYTES),
         "the workspace is HANDLE_WORKSPACE_BYTES"
+    )]
+    #[requires(
+        eq!(device_of(&workspace, self.physical()), Some(self.physical())),
+        "the workspace is on this GPU's device"
     )]
     #[track_caller]
     pub(crate) fn bind_workspace(

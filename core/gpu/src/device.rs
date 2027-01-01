@@ -83,20 +83,21 @@ pub use ccl::reduce;
 use fb_core::error_handling::{Error, Result, Status, check_or_abort};
 use fb_core::log::{self, LogLevel};
 use fb_kernel_abi::LaunchStatus;
-pub use fork::ForkStream;
+pub use fork::{ForkStream, upload_each};
 pub use gpu::{
     Blas, GpuResources, HANDLE_WORKSPACE_BYTES, LEFT, LOWER, NON_UNIT, OP_N, OP_T, RIGHT, UPPER,
     blas_extent, extent, syevd_lwork,
 };
 pub use range::Range;
 pub use ring::Ring;
+pub(crate) use slice::device_of;
 pub use slice::{
     DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, Part, PartMut, part, part_mut,
     split_at_mut, write_address,
 };
 #[cfg(feature = "test-support")]
 pub use stream::{Capture, Launched};
-pub use stream::{Event, Pending, Stream, sync_meter, upload_each};
+pub use stream::{Event, Pending, Stream, sync_meter};
 use wwr_sys::wwr_status;
 /// The BLAS mode enums [`GpuResources`]' calls and the recipes take
 /// (`gemm`'s operations, `dgmm`'s and `trsm`'s side, `trsm`'s fill and

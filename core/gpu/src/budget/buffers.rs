@@ -178,6 +178,9 @@ unsafe impl<T> DeviceSlice<T> for DeviceBuf<T> {
     fn len(&self) -> usize {
         allocated(self.raw.as_ref(), self.len)
     }
+    fn physical(&self) -> Option<i32> {
+        self.raw.as_ref().and_then(|t| t.raw.physical())
+    }
 }
 
 // SAFETY: as above, and `&mut self` is the one user. Its refusal is

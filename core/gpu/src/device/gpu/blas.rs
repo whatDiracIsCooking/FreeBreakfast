@@ -5,7 +5,7 @@
 use fb_core::error_handling::Status;
 use wwr_sys::{wwr_blas_fill_mode, wwr_blas_operation, wwr_blas_side_mode};
 
-use crate::device::gpu::{GpuResources, OP_N, OP_T, blas_status, check_matrix, extent, order};
+use crate::device::gpu::{GpuResources, OP_N, OP_T, blas_status, extent, order};
 use crate::device::slice::{DeviceSlice, DeviceSliceMut, part, part_mut, write_address};
 
 /// The element types the BLAS calls of [`GpuResources`] take: `f64`, the
@@ -107,8 +107,8 @@ struct Strides {
     c: i64,
 }
 
-/// One matrix of a batch's operand as it is stored, [`check_matrix`]'s
-/// shape.
+/// One matrix of a batch's operand as it is stored,
+/// [`GpuResources::check_matrix`]'s shape.
 struct Stored {
     rows: i32,
     cols: i32,
@@ -134,7 +134,7 @@ fn column_at(op: wwr_blas_operation, j: i32, ld: i32) -> usize {
     if op == OP_N { j * ld } else { j }
 }
 
-/// Panic unless `batch` operands of [`check_matrix`]'s shape, the `i`-th
+/// Panic unless `batch` operands of [`GpuResources::check_matrix`]'s shape, the `i`-th
 /// `i · stride` elements past the first, fit `len` elements; `stride` is
 /// non-negative, and at least one operand's extent when `apart`, an operand
 /// the call writes.
@@ -196,8 +196,8 @@ impl GpuResources {
     ///
     /// # Panics
     /// If an operand is no matrix (a negative dimension, or a leading
-    /// dimension under its rows or 1) or its slice is shorter than its
-    /// extent, naming it; before anything is enqueued.
+    /// dimension under its rows or 1), or its slice is shorter than its
+    /// extent or on another device, naming it; before anything is enqueued.
     #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn gemm<T: Blas>(
@@ -218,9 +218,9 @@ impl GpuResources {
     ) -> Status {
         let (ra, ca) = stored(op_a, m, k);
         let (rb, cb) = stored(op_b, k, n);
-        check_matrix("gemm", "A", a.len(), ra, ca, lda);
-        check_matrix("gemm", "B", b.len(), rb, cb, ldb);
-        check_matrix("gemm", "C", c.len(), m, n, ldc);
+        self.check_matrix("gemm", "A", a, ra, ca, lda);
+        self.check_matrix("gemm", "B", b, rb, cb, ldb);
+        self.check_matrix("gemm", "C", c, m, n, ldc);
         if n > WIDE && m > 0 && k > 0 {
             for j in (0..n).step_by(WIDE as usize) {
                 let (bj, cj) = (column_at(op_b, j, ldb), column_at(OP_N, j, ldc));
@@ -332,7 +332,7 @@ impl GpuResources {
     ///
     /// # Safety
     /// Each operand's slice covers its extent at its leading dimension, as
-    /// [`check_matrix`] holds it.
+    /// [`GpuResources::check_matrix`] holds it.
     #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     unsafe fn library_gemm<T: Blas>(
@@ -433,8 +433,8 @@ impl GpuResources {
     /// # Panics
     /// If an operand's batch is no batch (as [`Self::gemm`]'s, or a negative
     /// count), a stride is negative, C's is under one C, or a slice is
-    /// shorter than its batch's extent, naming it; before anything is
-    /// enqueued.
+    /// shorter than its batch's extent or on another device, naming it;
+    /// before anything is enqueued.
     #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn gemm_strided_batched<T: Blas>(
@@ -461,6 +461,9 @@ impl GpuResources {
         let (rb, cb) = stored(op_b, k, n);
         let routine = "gemm_strided_batched";
         let shape = |rows, cols, ld| Stored { rows, cols, ld };
+        self.check_device(routine, "A", a);
+        self.check_device(routine, "B", b);
+        self.check_device(routine, "C", c);
         for (name, len, stored, stride, apart) in [
             ("A", a.len(), shape(ra, ca, lda), stride_a, false),
             ("B", b.len(), shape(rb, cb, ldb), stride_b, false),
@@ -562,8 +565,8 @@ impl GpuResources {
     /// The library's refusal.
     ///
     /// # Panics
-    /// If an operand is no matrix or its slice is shorter than its extent,
-    /// naming it; before anything is enqueued.
+    /// If an operand is no matrix or its slice is shorter than its extent
+    /// or on another device, naming it; before anything is enqueued.
     #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn gemv<T: Blas>(
@@ -579,9 +582,9 @@ impl GpuResources {
         y: &mut impl DeviceSliceMut<T>,
     ) -> Status {
         let (nx, ny) = if op == OP_N { (n, m) } else { (m, n) };
-        check_matrix("gemv", "A", a.len(), m, n, lda);
-        check_matrix("gemv", "x", x.len(), nx, 1, nx.max(1));
-        check_matrix("gemv", "y", y.len(), ny, 1, ny.max(1));
+        self.check_matrix("gemv", "A", a, m, n, lda);
+        self.check_matrix("gemv", "x", x, nx, 1, nx.max(1));
+        self.check_matrix("gemv", "y", y, ny, 1, ny.max(1));
         let _current = self.current();
         let y = write_address(y);
         // SAFETY: as `gemm`'s, the vectors at stride 1.
@@ -611,8 +614,8 @@ impl GpuResources {
     /// The library's refusal.
     ///
     /// # Panics
-    /// If an operand is no matrix or its slice is shorter than its extent,
-    /// naming it; before anything is enqueued.
+    /// If an operand is no matrix or its slice is shorter than its extent
+    /// or on another device, naming it; before anything is enqueued.
     #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn symv<T: Blas>(
@@ -626,9 +629,9 @@ impl GpuResources {
         beta: T,
         y: &mut impl DeviceSliceMut<T>,
     ) -> Status {
-        check_matrix("symv", "A", a.len(), n, n, lda);
-        check_matrix("symv", "x", x.len(), n, 1, n.max(1));
-        check_matrix("symv", "y", y.len(), n, 1, n.max(1));
+        self.check_matrix("symv", "A", a, n, n, lda);
+        self.check_matrix("symv", "x", x, n, 1, n.max(1));
+        self.check_matrix("symv", "y", y, n, 1, n.max(1));
         let _current = self.current();
         let y = write_address(y);
         // SAFETY: as `gemm`'s, the vectors at stride 1.
@@ -658,8 +661,8 @@ impl GpuResources {
     /// The library's refusal.
     ///
     /// # Panics
-    /// If an operand is no matrix or its slice is shorter than its extent,
-    /// naming it; before anything is enqueued.
+    /// If an operand is no matrix or its slice is shorter than its extent
+    /// or on another device, naming it; before anything is enqueued.
     #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn symm<T: Blas>(
@@ -678,9 +681,9 @@ impl GpuResources {
         ldc: i32,
     ) -> Status {
         let na = order(side, m, n);
-        check_matrix("symm", "A", a.len(), na, na, lda);
-        check_matrix("symm", "B", b.len(), m, n, ldb);
-        check_matrix("symm", "C", c.len(), m, n, ldc);
+        self.check_matrix("symm", "A", a, na, na, lda);
+        self.check_matrix("symm", "B", b, m, n, ldb);
+        self.check_matrix("symm", "C", c, m, n, ldc);
         let _current = self.current();
         let c = write_address(c);
         // SAFETY: as `gemm`'s.
@@ -710,8 +713,8 @@ impl GpuResources {
     /// The library's refusal.
     ///
     /// # Panics
-    /// If an operand is no matrix or its slice is shorter than its extent,
-    /// naming it; before anything is enqueued.
+    /// If an operand is no matrix or its slice is shorter than its extent
+    /// or on another device, naming it; before anything is enqueued.
     #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn geam(
@@ -731,9 +734,9 @@ impl GpuResources {
     ) -> Status {
         let (ra, ca) = stored(op_a, m, n);
         let (rb, cb) = stored(op_b, m, n);
-        check_matrix("geam", "A", a.len(), ra, ca, lda);
-        check_matrix("geam", "B", b.len(), rb, cb, ldb);
-        check_matrix("geam", "C", c.len(), m, n, ldc);
+        self.check_matrix("geam", "A", a, ra, ca, lda);
+        self.check_matrix("geam", "B", b, rb, cb, ldb);
+        self.check_matrix("geam", "C", c, m, n, ldc);
         let _current = self.current();
         let c = write_address(c);
         // SAFETY: as `gemm`'s.
@@ -764,8 +767,8 @@ impl GpuResources {
     /// The library's refusal.
     ///
     /// # Panics
-    /// If an operand is no matrix or its slice is shorter than its extent,
-    /// naming it; before anything is enqueued.
+    /// If an operand is no matrix or its slice is shorter than its extent
+    /// or on another device, naming it; before anything is enqueued.
     #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn dgmm(
@@ -780,9 +783,9 @@ impl GpuResources {
         ldc: i32,
     ) -> Status {
         let nx = order(side, m, n);
-        check_matrix("dgmm", "A", a.len(), m, n, lda);
-        check_matrix("dgmm", "x", x.len(), nx, 1, nx.max(1));
-        check_matrix("dgmm", "C", c.len(), m, n, ldc);
+        self.check_matrix("dgmm", "A", a, m, n, lda);
+        self.check_matrix("dgmm", "x", x, nx, 1, nx.max(1));
+        self.check_matrix("dgmm", "C", c, m, n, ldc);
         let _current = self.current();
         let c = write_address(c);
         // SAFETY: as `gemm`'s, `x` at stride 1.
@@ -814,8 +817,8 @@ impl GpuResources {
     /// The library's refusal.
     ///
     /// # Panics
-    /// If an operand is no matrix or its slice is shorter than its extent,
-    /// naming it; before anything is enqueued.
+    /// If an operand is no matrix or its slice is shorter than its extent
+    /// or on another device, naming it; before anything is enqueued.
     #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn syrk<T: Blas>(
@@ -836,8 +839,8 @@ impl GpuResources {
             return self.native_syrk(fill, op, n, k, alpha, a, lda, beta, c, ldc);
         }
         let (ra, ca) = stored(op, n, k);
-        check_matrix("syrk", "A", a.len(), ra, ca, lda);
-        check_matrix("syrk", "C", c.len(), n, n, ldc);
+        self.check_matrix("syrk", "A", a, ra, ca, lda);
+        self.check_matrix("syrk", "C", c, n, n, ldc);
         let op_b = if op == OP_N { OP_T } else { OP_N };
         // Emulated for this one call: the mode is the handle's, read at
         // enqueue, so switching it back at once leaves the call emulated.
@@ -874,8 +877,8 @@ impl GpuResources {
         ldc: i32,
     ) -> Status {
         let (ra, ca) = stored(op, n, k);
-        check_matrix("syrk", "A", a.len(), ra, ca, lda);
-        check_matrix("syrk", "C", c.len(), n, n, ldc);
+        self.check_matrix("syrk", "A", a, ra, ca, lda);
+        self.check_matrix("syrk", "C", c, n, n, ldc);
         let _current = self.current();
         let c = write_address(c);
         // SAFETY: as `gemm`'s.
@@ -907,8 +910,8 @@ impl GpuResources {
     /// The library's refusal.
     ///
     /// # Panics
-    /// If an operand is no matrix or its slice is shorter than its extent,
-    /// naming it; before anything is enqueued.
+    /// If an operand is no matrix or its slice is shorter than its extent
+    /// or on another device, naming it; before anything is enqueued.
     #[expect(clippy::too_many_arguments, reason = "the BLAS signature")]
     #[track_caller]
     pub fn syr2k<T: Blas>(
@@ -927,9 +930,9 @@ impl GpuResources {
         ldc: i32,
     ) -> Status {
         let (rows, cols) = stored(op, n, k);
-        check_matrix("syr2k", "A", a.len(), rows, cols, lda);
-        check_matrix("syr2k", "B", b.len(), rows, cols, ldb);
-        check_matrix("syr2k", "C", c.len(), n, n, ldc);
+        self.check_matrix("syr2k", "A", a, rows, cols, lda);
+        self.check_matrix("syr2k", "B", b, rows, cols, ldb);
+        self.check_matrix("syr2k", "C", c, n, n, ldc);
         let _current = self.current();
         let c = write_address(c);
         // SAFETY: as `gemm`'s.
