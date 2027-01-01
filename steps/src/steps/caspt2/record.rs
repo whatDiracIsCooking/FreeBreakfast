@@ -69,7 +69,7 @@ struct Record {
 }
 
 /// `m`, `n × n` row-major, by rows.
-fn rows(m: &[f64]) -> Vec<Vec<f64>> {
+pub(crate) fn rows(m: &[f64]) -> Vec<Vec<f64>> {
     let n = m.len().isqrt();
     m.chunks(n.max(1)).map(<[f64]>::to_vec).collect()
 }

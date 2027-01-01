@@ -22,6 +22,7 @@ use crate::registry::Entry;
 use crate::steps::GPU0;
 use crate::steps::caspt2::Caspt2Step;
 use crate::steps::caspt2::options::Multistate;
+use crate::steps::caspt2::record::rows;
 use crate::steps::caspt2::tenants::Over;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::root;
@@ -180,12 +181,22 @@ pub(super) struct Average {
     /// Of a multistate form H_eff's n eigenvalues, hartree, ascending,
     /// the nuclear repulsion in them; else empty.
     pub(super) eigenvalues: HeapBuf<f64>,
+    /// XDW's ζ; none of another form, RMS's among them, whose ζ is ∞.
+    pub(super) zeta: Option<f64>,
+    /// Of XDW and RMS ω, `n²`, state I's weights in row I; else empty.
+    pub(super) omega: HeapBuf<f64>,
 }
 
-/// What a record holds of an [`Average`], or the config asks of it: the
-/// form, the states and, of the first, the mix's, the pairs', Θ's, the
-/// residuals' and the eigenvalues' lengths.
-type Shape = (Multistate, Vec<usize>, [usize; 5]);
+/// What a record holds of an [`Average`], or the config asks of it.
+#[derive(Default, PartialEq)]
+pub(super) struct Shape {
+    pub(super) form: Multistate,
+    pub(super) zeta: Option<f64>,
+    pub(super) states: Vec<usize>,
+    /// Of one functional the mix's, the pairs' and Θ's lengths, then the
+    /// residuals', the eigenvalues' and ω's.
+    pub(super) lens: [usize; 6],
+}
 
 impl Average {
     /// Of `[casscf] nroots` past one; none at one root.
@@ -193,7 +204,8 @@ impl Average {
         let casscf = shared.options::<CasscfStep>();
         let n = casscf.nroots;
         let dynamic = casscf.dynamic_weights_beta.map_or(0, |_| n);
-        let form = shared.options::<Caspt2Step>().multistate;
+        let caspt2 = shared.options::<Caspt2Step>();
+        let form = caspt2.multistate;
         let states = gradient_states(&shared.config);
         let k = states.len() + coupling::functionals(&shared.config);
         (n > 1).then(|| Self {
@@ -205,6 +217,8 @@ impl Average {
             theta: budget.heap(k * n * (n - 1) / 2),
             residuals: budget.heap(dynamic),
             eigenvalues: budget.heap(if form == Multistate::None { 0 } else { n }),
+            zeta: caspt2.zeta().filter(|zeta| zeta.is_finite()),
+            omega: budget.heap(caspt2.zeta().map_or(0, |_| n * n)),
         })
     }
 
@@ -240,8 +254,10 @@ impl Average {
         max_abs(zeta)
     }
 
-    /// `energy`'s eigenvalues over the nuclear repulsion `e_nuc`.
-    pub(super) fn set_eigenvalues(&mut self, energy: &XmsEnergy, e_nuc: f64) {
+    /// `energy`'s eigenvalues over the nuclear repulsion `e_nuc`, and the
+    /// forward's `omega`, XMS's empty.
+    pub(super) fn set_forward(&mut self, energy: &XmsEnergy, omega: &[f64], e_nuc: f64) {
+        self.omega.copy_from_slice(omega);
         for (to, e) in self.eigenvalues.iter_mut().zip(&energy.heff.energies) {
             *to = e + e_nuc;
         }
@@ -251,47 +267,57 @@ impl Average {
     ///
     /// # Errors
     /// `InvalidConfig` naming the step's table and the file where they are
-    /// of another form, of other states, of another count of roots or at
-    /// the other kind of weights.
+    /// of another form or ζ, of other states, of another count of roots or
+    /// at the other kind of weights.
     pub(super) fn check(got: &Shape, want: Option<&Self>) -> Status {
-        let want = want.map_or((Multistate::None, Vec::from([0]), [0; 5]), |a| {
+        let alone = || Shape {
+            states: Vec::from([0]),
+            ..Shape::default()
+        };
+        let want = want.map_or_else(alone, |a| {
             let one = |buf: &[f64]| buf.len() / a.functionals;
-            let lens = [
-                one(&a.mix),
-                one(&a.pairs),
-                one(&a.theta),
-                a.residuals.len(),
-                a.eigenvalues.len(),
-            ];
-            (a.form, a.states.clone(), lens)
+            Shape {
+                form: a.form,
+                zeta: a.zeta,
+                states: a.states.clone(),
+                lens: [
+                    one(&a.mix),
+                    one(&a.pairs),
+                    one(&a.theta),
+                    a.residuals.len(),
+                    a.eigenvalues.len(),
+                    a.omega.len(),
+                ],
+            }
         });
         if *got == want {
             return Ok(());
         }
-        let of = |(form, states, lens): &Shape| {
-            let form = serde_json::to_value(form).unwrap_or_default();
-            match lens[0] {
+        let of = |s: &Shape| {
+            let form = serde_json::to_value(s.form).unwrap_or_default();
+            let zeta = (s.zeta).map_or(String::new(), |zeta| format!(", zeta = {zeta}"));
+            match s.lens[0] {
                 0 => "the one root".to_owned(),
                 n => format!(
-                    "root {states:?} of {n} at multistate = {form}, {} of them with a Z-vector of \
+                    "root {:?} of {n} at multistate = {form}{zeta}, {} of them with a Z-vector of \
                      its own",
-                    lens[3]
+                    s.states, s.lens[3]
                 ),
             }
         };
         Err(Error::config(format!(
             "[{}] load = true: '{RECORD}' is of {}, not the config's {} ([gradient] root, roots, \
-             [caspt2] multistate, [casscf] nroots, dynamic_weights_beta)",
+             [caspt2] multistate, zeta, [casscf] nroots, dynamic_weights_beta)",
             Caspt2ResponseStep::TABLE,
             of(got),
             of(&want)
         )))
     }
 
-    /// Functional `k`'s mix, pairs and Θ, and the average's residuals and
-    /// eigenvalues, `slabs`, read back at the lengths [`Self::check`]
-    /// holds.
-    pub(super) fn read_back(&mut self, k: usize, slabs: [&[f64]; 5]) {
+    /// Functional `k`'s mix, pairs and Θ, and the average's residuals,
+    /// eigenvalues and ω, `slabs`, read back at the lengths
+    /// [`Self::check`] holds.
+    pub(super) fn read_back(&mut self, k: usize, slabs: [&[f64]; 6]) {
         let whole = |buf: &[f64]| 0..buf.len();
         let ranges = [
             self.at(&self.mix, k),
@@ -299,6 +325,7 @@ impl Average {
             self.at(&self.theta, k),
             whole(&self.residuals),
             whole(&self.eigenvalues),
+            whole(&self.omega),
         ];
         let bufs = [
             &mut self.mix,
@@ -306,6 +333,7 @@ impl Average {
             &mut self.theta,
             &mut self.residuals,
             &mut self.eigenvalues,
+            &mut self.omega,
         ];
         for ((to, at), from) in bufs.into_iter().zip(ranges).zip(slabs) {
             to[at].copy_from_slice(from);
@@ -325,13 +353,17 @@ impl Average {
             ),
         };
         format!(
-            "caspt2_response: {what}: max |ζ| {:.3e}, the least root gap {:.3e}, the mix {:?}{}",
+            "caspt2_response: {what}: max |ζ| {:.3e}, the least root gap {:.3e}, the mix {:?}{}{}",
             report.max_zeta.unwrap_or(0.0),
             report.root_gap.unwrap_or(f64::INFINITY),
             &self.mix[self.at(&self.mix, k)],
             match self.residuals.is_empty() {
                 true => String::new(),
                 false => format!(", the roots' Z-vectors at {:?}", &self.residuals[..]),
+            },
+            match self.omega.is_empty() {
+                true => String::new(),
+                false => format!(", ω {:?}", rows(&self.omega)),
             }
         )
     }

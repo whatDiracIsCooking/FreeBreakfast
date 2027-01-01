@@ -3,7 +3,8 @@
 //! diagnostics, over an average the root's or the state's mix, ζ and Θ,
 //! and the arrays' names; the multipliers Z
 //! (`caspt2_z_orbital.npy`, over the packed pairs), z (`caspt2_z_ci.npy`,
-//! every root's full layout, root r's from `r dim`) and z^c (`caspt2_inactive.npy`, `n_mo × n_mo`);
+//! every root's full layout, root r's from `r dim`) and z^c (`caspt2_inactive.npy`, `n_mo × n_mo`, of
+//! an XDW or RMS state `n_mo × n_mo × n`, each rotated state's);
 //! and the extra MO adjoint, h̄ (`caspt2_adjoint_h.npy`, `n_mo × n_mo`), Λ
 //! (`caspt2_adjoint_lambda.npy`, `n_aux × n_mo × n_mo` in Fortran order,
 //! the aux index fastest) and X (`caspt2_adjoint_x.npy`, `n_mo × n_mo`).
@@ -19,13 +20,15 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::caspt2::CLASSES;
 use serde::{Deserialize, Serialize};
 
-use super::average::{Average, gradient_states};
+use super::average::{Average, Shape, gradient_states};
 use super::coupling::{self, Coupling, CouplingRecord};
 use super::{Caspt2ResponseOutput, Caspt2ResponseReport, Caspt2ResponseStep};
 use crate::bus::{Config, Dims, Shared};
 use crate::files::{File, HostArray, read_back};
 use crate::registry::Entry;
+use crate::steps::caspt2::Caspt2Step;
 use crate::steps::caspt2::options::Multistate;
+use crate::steps::caspt2::record::rows;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::record::{joined, state_of};
 
@@ -69,12 +72,16 @@ struct Record {
     products: usize,
     asymmetry: [f64; 6],
     /// Of an average alone, as the rest to `arrays`: `[gradient] root`,
-    /// under a multistate form `state` with the form, H_eff's eigenvalues
-    /// and gap and max |τ|.
+    /// under a multistate form `state` with the form, XDW's ζ, H_eff's
+    /// eigenvalues and gap, max |τ| and, of XDW and RMS, ω by rows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     root: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     multistate: Option<Multistate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zeta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    omega: Vec<Vec<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     state: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -103,13 +110,15 @@ struct Record {
 }
 
 /// The fields a record of several functionals holds once ([`joined`]).
-const ONCE: [&str; 9] = [
+const ONCE: [&str; 11] = [
     "coupling",
     "states",
     "frozen_core",
     "shift",
     "imaginary_shift",
     "multistate",
+    "zeta",
+    "omega",
     "eigenvalues",
     "response_residuals",
     "arrays",
@@ -176,6 +185,8 @@ fn of(out: &Caspt2ResponseOutput, k: usize) -> serde_json::Value {
             Some(_) => None,
         },
         multistate: multistate.map(|a| a.form),
+        zeta: average.and_then(|a| a.zeta),
+        omega: average.map_or(Vec::new(), |a| rows(&a.omega)),
         state: multistate.and_then(|a| a.states.get(k).copied()),
         eigenvalues: whole(|a| &a.eigenvalues),
         heff_gap: r.heff_gap,
@@ -230,13 +241,15 @@ fn set_record(out: &mut Caspt2ResponseOutput, _: &Shared, value: serde_json::Val
             &r.theta,
             &r.response_residuals,
             &r.eigenvalues,
+            &r.omega.concat(),
         ];
         let one = r.state.or(r.root).unwrap_or(0);
-        let got = (
-            r.multistate.unwrap_or_default(),
-            states.clone().unwrap_or_else(|| Vec::from([one])),
-            lens.map(Vec::len),
-        );
+        let got = Shape {
+            form: r.multistate.unwrap_or_default(),
+            zeta: r.zeta,
+            states: states.clone().unwrap_or_else(|| Vec::from([one])),
+            lens: lens.map(Vec::len),
+        };
         Average::check(&got, out.average.as_ref())?;
     }
     for (k, r) in records.into_iter().enumerate() {
@@ -247,6 +260,7 @@ fn set_record(out: &mut Caspt2ResponseOutput, _: &Shared, value: serde_json::Val
                 &r.theta,
                 &r.response_residuals,
                 &r.eigenvalues,
+                &r.omega.concat(),
             ];
             average.read_back(k, slabs);
         }
@@ -287,6 +301,11 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutp
     }) * config.options::<CasscfStep>().nroots;
     let [z_o, z_c, zc, h_bar, lambda, x] = ARRAYS;
     let states = gradient_states(config).len() + coupling::functionals(config);
+    // Of XDW and RMS each rotated state's.
+    let frames = match config.options::<Caspt2Step>().zeta() {
+        Some(_) => &[m, m, config.options::<CasscfStep>().nroots][..],
+        None => &[m, m],
+    };
     let each = |shape: &[usize]| {
         let axis = (states > 1).then_some(states);
         shape.iter().copied().chain(axis).collect::<Vec<_>>()
@@ -308,7 +327,7 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutp
             |out| std::slice::from_ref(&out.z_c),
             |out| std::slice::from_mut(&mut out.z_c),
         ),
-        host(zc, &[m, m], (|out| &out.zc, |out| &mut out.zc)),
+        host(zc, frames, (|out| &out.zc, |out| &mut out.zc)),
         host(h_bar, &[m, m], (|out| &out.h_bar, |out| &mut out.h_bar)),
         host(
             lambda,

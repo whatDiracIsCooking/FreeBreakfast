@@ -1,0 +1,7 @@
+eri: B is 186 aux x 779 pair columns on the host, built in 6 pair batches of at most 189 columns; J/K calls in aux batches of 186
+scf: E = 0.000000000000 Eh in 0 iterations, |e| = 0.000e0; the guess's factor of rank 0 of 38 AOs
+casscf: CAS(4, 3) over a core of 6, 2 alpha and 2 beta active electrons; E = 0.0000000000 Eh, |g| = 0.000e0; 0 macro iterations, 0 Hessian products, 0 J/K calls
+caspt2_response: E2 = 0.0000000000 Eh over the CASSCF's 0.0000000000; the amplitudes at 0.0e0, their multiplier at 0.0e0, the Z-vector at 0.000e0 in 0 products
+caspt2_response: max |z^c| 0.000e0, min inactive gap 0.000e0, Φ 0.000e0; the gate's blocks [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+caspt2_response: state 1 of [], their least gap inf, max |τ| 0.0e0: max |ζ| 0.000e0, the least root gap inf, the mix []
+gradient: root 1: max |dE/dR| = 0.000000e0, rms -0.000000e0 hartree/bohr, at |g| = NaN

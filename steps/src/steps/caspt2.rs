@@ -19,7 +19,7 @@
 
 pub(crate) mod nac;
 pub(crate) mod options;
-mod record;
+pub(crate) mod record;
 pub(crate) mod response;
 mod tenants;
 

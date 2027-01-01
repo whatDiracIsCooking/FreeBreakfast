@@ -1006,6 +1006,12 @@ fn a_run_is_its_tables() {
         ("stability", format!("{scf} stability")),
         ("two_gpus", scf.to_owned()),
         ("xdw_caspt2_dw", format!("{scf} casscf caspt2")),
+        (
+            "xdw_caspt2_gradient",
+            format!(
+                "{scf} casscf caspt2_response df_gradient densities one_electron_gradient gradient"
+            ),
+        ),
         ("xms_caspt2", format!("{scf} casscf caspt2")),
         (
             "xms_caspt2_dw_gradient",

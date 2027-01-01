@@ -9,8 +9,8 @@ use fb_core_gpu::device::{DeviceSlice, part};
 use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::caspt2::Solution;
-use fb_mrpt::caspt2::adjoint::XmsEnergy;
-use fb_mrpt::caspt2::lagrangian::{Lagrangian, MultistateLagrangian};
+use fb_mrpt::caspt2::adjoint::{Reversed, XmsEnergy};
+use fb_mrpt::caspt2::lagrangian::{FramedLagrangian, Lagrangian, MultistateLagrangian};
 use fb_mrpt::caspt2::nac::RotationLagrangian;
 use fb_mrpt::nevpt2::lagrangian::{Inactive, Responded};
 
@@ -40,7 +40,8 @@ pub struct Caspt2ResponseOutput {
     pub(super) z_o: DeviceBuf<f64>,
     pub(super) z_c: DeviceBuf<f64>,
     /// z^c, `n_mo²`, symmetric; of a root of an average in the root's
-    /// frame, of a multistate state in the average's.
+    /// frame, of an XMS state in the average's, of an XDW or RMS state
+    /// each rotated state's in its own, one after another.
     pub(super) zc: HeapBuf<f64>,
     /// E2 + Φ's h̄, `n_mo²`, Λ, `n_aux n_mo²` the aux index fastest, and X,
     /// `n_mo²` column-major.
@@ -82,11 +83,12 @@ pub struct Caspt2ResponseReport {
     pub solves: [f64; 2],
     /// The smallest unshifted-plus-shift denominator's magnitude.
     pub least_denominator: f64,
-    /// Φ = ⟨f̄ + z^c, f⟩.
+    /// Φ = ⟨f̄ + z^c, f⟩; of an XDW or RMS state its rotated states' Φ_I
+    /// and Φ^SA summed.
     pub phi: f64,
-    /// The largest |z^c_pq|.
+    /// The largest |z^c_pq|, of every frame.
     pub max_zc: f64,
-    /// The smallest inactive |ε_p − ε_q|.
+    /// The smallest inactive |ε_p − ε_q|, of every frame.
     pub min_inactive_gap: f64,
     /// The Z-vector's true residual.
     pub residual: f64,
@@ -155,6 +157,37 @@ impl Caspt2ResponseReport {
         w: &[f64],
         e_nuc: f64,
     ) -> Self {
+        let report = Self {
+            tau: Some(got.responded.tau),
+            ..Self::downstream(&got.inactive, &got.responded)
+        };
+        report.over(&got.reversed, energy, w, e_nuc)
+    }
+
+    /// [`Caspt2ResponseReport::state`]'s of an XDW or RMS state's `got`.
+    pub(super) fn framed(
+        got: &FramedLagrangian,
+        energy: &XmsEnergy,
+        w: &[f64],
+        e_nuc: f64,
+    ) -> Self {
+        let report = Self {
+            phi: got.phi + got.inactive.iter().map(|i| i.phi).sum::<f64>(),
+            max_zc: (got.inactive.iter()).fold(0.0, |m, i| i.multipliers.max_z.max(m)),
+            min_inactive_gap: (got.inactive.iter())
+                .fold(f64::INFINITY, |m, i| i.multipliers.min_gap.min(m)),
+            residual: got.responded.residual,
+            products: got.responded.products,
+            asymmetry: got.responded.asymmetry,
+            tau: Some(got.responded.tau),
+            ..Self::default()
+        };
+        report.over(&got.reversed, energy, w, e_nuc)
+    }
+
+    /// `self` with the energies and the amplitudes' scalars at `w` over the
+    /// rotated states of `energy`, each one's multiplier in `reversed`.
+    fn over(self, reversed: &[Reversed], energy: &XmsEnergy, w: &[f64], e_nuc: f64) -> Self {
         let n = energy.states.len();
         let reference: f64 = (w.iter().zip(&energy.heff.reference))
             .map(|(w, r)| w * r)
@@ -163,10 +196,9 @@ impl Caspt2ResponseReport {
             e_casscf: reference + e_nuc,
             e2: energy.value(w) - reference,
             least_denominator: f64::INFINITY,
-            tau: Some(got.responded.tau),
-            ..Self::downstream(&got.inactive, &got.responded)
+            ..self
         };
-        for (j, (solution, reversed)) in energy.states.iter().zip(&got.reversed).enumerate() {
+        for (j, (solution, reversed)) in energy.states.iter().zip(reversed).enumerate() {
             let weight = w[j * (n + 1)];
             report.e_shift += weight * solution.e_shift;
             for (to, class) in report.classes.iter_mut().zip(classes(solution)) {
@@ -214,7 +246,7 @@ pub(super) fn budget(
         ),
         z_o: budget.device(GPU0, states * count),
         z_c: budget.device(GPU0, states * roots * dim),
-        zc: budget.heap(states * n * n),
+        zc: budget.heap(states * options.zeta().map_or(1, |_| *roots) * n * n),
         h_bar: budget.heap(states * n * n),
         lambda: budget.heap(states * q * n * n),
         x: budget.heap(states * n * n),
@@ -255,12 +287,25 @@ impl Caspt2ResponseOutput {
         self.average.as_ref().map_or(&[], |a| &a.eigenvalues[..])
     }
 
+    /// Under XDW and RMS ω, the rotated states' dynamic weights, `n²`,
+    /// state I's in row I; else empty.
+    #[must_use]
+    pub fn omega(&self) -> &[f64] {
+        self.average.as_ref().map_or(&[], |a| &a.omega[..])
+    }
+
+    /// XDW's ζ; none under another form.
+    pub(in crate::steps) fn zeta(&self) -> Option<f64> {
+        self.average.as_ref().and_then(|a| a.zeta)
+    }
+
     /// `[caspt2] multistate`.
     pub(in crate::steps) fn form(&self) -> Multistate {
         self.average.as_ref().map_or(Multistate::None, |a| a.form)
     }
 
-    /// z^c's place of functional `k`, `n_mo²`.
+    /// z^c's place of functional `k`, `n_mo²`, of XDW and RMS a rotated
+    /// state each.
     pub(super) fn inactive(&mut self, k: usize) -> &mut [f64] {
         let one = self.zc.len() / self.report.len();
         &mut self.zc[k * one..(k + 1) * one]

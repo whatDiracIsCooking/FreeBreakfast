@@ -20,9 +20,8 @@ use crate::steps::nac::Nac;
 /// Where the config asks for `[gradient]` or `[nac]` beside `[caspt2]`,
 /// setup refuses, each `InvalidConfig` at that table's line naming its key
 /// (`docs/caspt2_gradient.md`, "Config"): `ipea` other than 0; a `[casci]`
-/// reference; and `multistate = "xdw"` and `"rms"`. Of `[nac]` besides:
-/// `multistate = "none"`, `frozen_core` and `[casscf]
-/// dynamic_weights_beta`. A `[rasscf]` and a `[rasci]` refuse `[gradient]`
+/// reference. Of `[nac]` besides: `multistate = "none"`, `"xdw"` and
+/// `"rms"`, `frozen_core` and `[casscf] dynamic_weights_beta`. A `[rasscf]` and a `[rasci]` refuse `[gradient]`
 /// themselves, and `[nac]` here; `[hessian]` and `[cubic]` are refused as
 /// properties CASPT2 has not. `shift` and `imaginary_shift` are taken, and
 /// `frozen_core` in the gradient.
@@ -95,7 +94,6 @@ fn refused(config: &Config, table: &str, why: Option<String>) -> Result<()> {
 /// may be.
 fn either(config: &Config) -> Option<String> {
     let caspt2 = config.options::<Caspt2Step>();
-    let form = serde_json::to_value(caspt2.multistate).unwrap_or_default();
     let why = [
         (caspt2.ipea != 0.0).then(|| {
             format!(
@@ -106,12 +104,6 @@ fn either(config: &Config) -> Option<String> {
         (config.written::<CasciStep>()).then(|| {
             "over a [casci]: the reference is a [casscf], whose orbitals are stationary".to_owned()
         }),
-        (caspt2.zeta().is_some()).then(|| {
-            format!(
-                "multistate = {form}: its states' derivatives are not built (#7275, #7277); set \
-                 [caspt2] multistate = \"xms\""
-            )
-        }),
     ];
     why.into_iter().flatten().next()
 }
@@ -119,6 +111,7 @@ fn either(config: &Config) -> Option<String> {
 /// Why the coupling alone is not taken; none where it is.
 fn coupling(config: &Config, dims: &Dims) -> Option<String> {
     let caspt2 = config.options::<Caspt2Step>();
+    let form = serde_json::to_value(caspt2.multistate).unwrap_or_default();
     let frozen = caspt2.frozen(dims);
     let beta = config.options::<CasscfStep>().dynamic_weights_beta;
     let why = [
@@ -129,6 +122,12 @@ fn coupling(config: &Config, dims: &Dims) -> Option<String> {
             "multistate = \"none\": a coupling is between two multistate states; set [caspt2] \
              multistate = \"xms\""
                 .to_owned()
+        }),
+        (caspt2.zeta().is_some()).then(|| {
+            format!(
+                "multistate = {form}: its states' coupling is not built (#7817); set [caspt2] \
+                 multistate = \"xms\""
+            )
         }),
         (frozen > 0).then(|| {
             format!(

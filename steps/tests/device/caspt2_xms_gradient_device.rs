@@ -76,9 +76,11 @@ pub(super) fn hold_states(
     let started = std::time::Instant::now();
     let reference = reference(file, method);
     let alone = alone.plan.output(Caspt2Step);
-    let want = alone.multistate_energies().expect("XMS's energies");
+    let want = alone.multistate_energies().expect("the form's energies");
+    let form = config.options::<Caspt2Step>().multistate;
+    let form = serde_json::to_value(form).expect("the form");
 
-    let output = common::fresh_output(&format!("{}_xms", file.replace('/', "_")));
+    let output = common::fresh_output(&format!("{}_{method}", file.replace('/', "_")));
     config.output = Some(output.clone());
     let tolerance = config.options::<CasscfStep>().response_tolerance;
     let ran = run(config, Backing::Real).expect("the gradients' run");
@@ -93,7 +95,7 @@ pub(super) fn hold_states(
     if several {
         assert_eq!(record["roots"], Value::from(states.to_vec()));
     }
-    assert_eq!(record["multistate"], "xms");
+    assert_eq!(record["multistate"], form);
 
     let total = gradients(&ran);
     let step = Gradient::<Casscf>(std::marker::PhantomData);
@@ -103,7 +105,7 @@ pub(super) fn hold_states(
     let eigenvalues = response.eigenvalues();
     assert_eq!(record["eigenvalues"], Value::from(eigenvalues.to_vec()));
     let apart = max_abs_diff(eigenvalues, want);
-    println!("H_eff's eigenvalues: |d| {apart:.1e} of [caspt2]'s");
+    println!("{form}: H_eff's eigenvalues: |d| {apart:.1e} of [caspt2]'s");
     assert!(apart <= 1e-10, "|d| = {apart:e}");
     let one = total.len() / states.len();
     for (k, &state) in states.iter().enumerate() {
