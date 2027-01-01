@@ -416,3 +416,237 @@ This page measures the base and tries no lever, so no row is ported.
 | Full L-RSB on the gfx1200 | plans at the default cap |
 
 The gfx1200's columns are read in [`hip.md`](hip.md).
+
+## Milestone 154's ports, in whole steps
+
+**The ports take 2.8 % off decapentaene's carried step and 3.7 % off PSB3's:
+24.11 → 23.44 s and 5.98 → 5.76 s (#7761).** The sigma they make cheaper was
+8.2 % and 4.3 % of a step, so a faster product alone could save no more than
+that; fewer CI iterations save the solver's own time too. Every bar holds: `step` against `cold`, and `cold` after against
+`cold` before. The macro iterations, J/K passes and Z-vector products did not
+move.
+
+```bash
+python3 experimental/step_redundancy/ports.py run --system psb3 --before FBF
+python3 experimental/step_redundancy/ports.py trace --system psb3 --before FBF
+uv run --group tools python experimental/step_redundancy/ports.py table
+```
+
+**What ran.** `FBF` is the release binary of 281f7f22d, where the milestone was
+made; "after" is `main` at 0164d200c with the ports in. One RTX 3080, CUDA, one
+run each, under the card's lock, 2027-01-01. HIP was not run. Both sides are
+carried from one CASSCF at x₀, the "before" binary's, and all of a system's runs
+were in one window with the builds on the box held back.
+
+- **No build is known to have run beside a quoted second.** Decapentaene's
+  window, the traces and the overlap's were watched every second, and nothing
+  built in them. PSB3's was checked at its end alone. One `cargo doc` is known
+  to have run in it, for about 7 s during `previous` over cc-pVDZ-no-H-p,
+  00:35:11 to 00:35:16 UTC. None of that run's seconds are quoted, so it was
+  not repeated.
+- **The noise.** The stages that no change touches differ by at most 0.010 s
+  between PSB3's two `step` runs and by at most 0.025 s between decapentaene's.
+- **The sigma's seconds are its kernels' own,** from a second run of each `step`
+  under `nsys`, since the binary has no scope on it. Its share is over the
+  untraced run's seconds.
+
+**Reading it:**
+
+- **Decapentaene's 0.67 s** is 0.42 off the CASSCF, 0.32 of it in the CI
+  solves, and 0.29 off the three Z-vectors. A sigma's kernels take 1.23× less,
+  and the response's CG takes 9 % fewer sweeps.
+- **PSB3's 0.22 s is all in the CI solves,** which fall by 0.27 s. Its orbital
+  steps and Z-vectors gain nothing: 0.04 s slower together.
+- **At CAS(6,6) the sigma over the pivots is the slower one,** a miss:
+  0.032 → 0.042 ms a product. Its gemm is too small to matter there, and σ from
+  G, which reads the other determinants through the interpolation, takes twice
+  as long. The 8 % fewer products do not pay for it: 0.255 → 0.307 s, and
+  0.037 s of put-backs besides.
+- **The CI solves' saving is not the ports' alone.** The logged CI iterations
+  fall from 126 to 51 and from 142 to 66. #7754 keeps the solve in the
+  singlets, and #7775, outside the milestone, takes the spin penalty out of its
+  diagonal. On a GH200 a warm decapentaene solve went 78 → 47 by the first and 47 → 35 by the
+  second ([`casscf.md`](../../docs/measured/casscf.md), "The CI kept in the
+  singlets"). These runs do not separate them.
+- **The opt-in ports save more than the sigma's,** each on its own against the
+  "after" step or energy, and none was run with another:
+  - *No p on hydrogen* (#7731): 21.9 % off decapentaene's step and 13.3 % off
+    PSB3's. It is another model chemistry
+    ([`../step_basis/`](../step_basis/README.md)).
+  - *No coupling, and one QD overlap in its place* (#7728, #7760): 25.8 % and
+    20.2 %. The overlap is 0.129 and 0.011 s on the host, by
+    [`../step_state_overlap/`](../step_state_overlap/README.md)'s functions
+    over the eigenvectors `nevpt2_response.json` now carries. No step calls
+    `qd::state_overlaps`; on this card it takes 0.009 s on decapentaene, and
+    0.016 s for the two points' orbitals
+    ([`nevpt2_gradient.md`](../../docs/measured/nevpt2_gradient.md)). It was
+    not timed on PSB3.
+  - *`naf_threshold = 1e-3`* (#7733): 6.6 % and 4.8 % off the NEVPT2 energy
+    step, the projection counted. It saves nothing of a carried step, which
+    refuses it.
+- **"Before" is blank** where 281f7f22d has no such switch or set.
+
+**What else is in "after".** 281f7f22d..0164d200c is 111 commits. The
+milestone's are #7429, #7431, #7728, #7731, #7733, #7754 to #7760, #7787, #6760
+and #6761. The others that touch code this step runs:
+
+| Issue | Commits | What it can move here |
+|---|---|---|
+| #7775, no spin penalty in the singlets' diagonal | effd9644c, 8cd89490c | The CI iterations, above |
+| #7750, every CI solve's cap is 3500 iterations | 0f30cee28 | Nothing: no solve here reached the old cap |
+| #7425, the streamed walks' copies beside the gemms | 96ac3c253, f0ff8f000 | The class walks, which did not move: 5.669 → 5.694 s and 1.188 → 1.199 s. Their fetches and drains take under 1 ms on these two |
+| #7427, the carried start over up to four points | ec3e426ad, faaec1738, 35e3fb83b | Nothing: the path carries two points, whose start is unchanged |
+| #7250, #7271, the Lagrangian's pieces callable from CASPT2 | 8e415e485, 932955aa3 | No stage of the Lagrangian but the Z-vectors moved |
+| #7790 to #7793, checks on leases, tenants and devices | 6d9c9b0b6, 12d0e1d5f, cb8af54d6, 327ef62d0 | Host checks, not seen |
+| #7736, #7778, #7779, the run's record and refusals at setup | e6afdebf8, 3d063c0ed, 46ba4c5a5, 11efed633 | Nothing |
+
+The rest is CASPT2's gradient (#7234 to #7273), the CASSCF and NEVPT2 cubics
+(#7716, #7747, #7749, #7753, #7772, #7773, #7780, #7781) and the records of
+#7659 and #7746, which this step does not run, and c6675c6c4, a test's counts.
+
+<!-- ledger.py: ports -->
+
+### PSB3 SA3-CAS(6,6), QD states 0 and 1: before `281f7f22d`, after `0164d200c`, RTX 3080
+
+| s | `step` before | `step` after | `cold` before | `cold` after |
+|---|---:|---:|---:|---:|
+| The SCF and B's build (overlap to scf, seven steps) | 0.405 | 0.408 | 0.404 | 0.410 |
+| The CASSCF | 1.491 | 1.234 | 1.494 | 1.159 |
+| of it the CI solves | 0.412 | 0.143 | 0.493 | 0.148 |
+| of it the orbital steps, the CI response in them | 0.863 | 0.877 | 0.800 | 0.810 |
+| H̃'s point: h, B over every pair, F, the Hessian | 0.067 | 0.066 | 0.066 | 0.066 |
+| E[W]'s walk forward | 0.344 | 0.344 | 0.344 | 0.344 |
+| The class walks backwards | 1.188 | 1.199 | 1.189 | 1.198 |
+| The state's orbital source, z^c and Φ, right-hand side | 0.184 | 0.183 | 0.183 | 0.181 |
+| The Lagrangian's Z-vector | 0.858 | 0.875 | 1.680 | 1.694 |
+| The Lagrangian's symmetry gate | 0.000 | 0.000 | 0.324 | 0.324 |
+| h_PQ's orbital source, z^c and Φ, right-hand side | 0.115 | 0.115 | 0.115 | 0.115 |
+| h_PQ's Z-vector | 0.521 | 0.530 | 0.767 | 0.767 |
+| D^PT2's second forward walk of the diagonal pairs' kets | 0.125 | 0.125 | 0.125 | 0.125 |
+| The derivative pass, an adjoint each | 0.494 | 0.495 | 0.498 | 0.494 |
+| The one-electron gradient, host | 0.065 | 0.063 | 0.054 | 0.066 |
+| Every row under 0.05 s | 0.119 | 0.120 | 0.108 | 0.111 |
+| **The steps' runs** | **5.98** | **5.76** | **7.35** | **7.06** |
+
+| Count | `step` before | `step` after | `cold` before | `cold` after |
+|---|---:|---:|---:|---:|
+| CASSCF macro iterations | 6 | 6 | 6 | 6 |
+| CASSCF orbital Hessian products | 48 | 48 | 44 | 44 |
+| J/K passes: the CASSCF, the whole run | 149, 371 | 149, 371 | 141, 505 | 141, 505 |
+| Z-vector products, state 0, state 1, h_PQ (probe) | 25, 25, 31 (0) | 25, 25, 31 (0) | 38, 38, 43 (18) | 38, 38, 43 (18) |
+| CI iterations, the last macro iteration's not logged | 142 | 66 | 168 | 68 |
+| Sweeps of the CI response's CG | 2369 | 2242 | 3681 | 3483 |
+| Sigmas in the CI response: the CASSCF, the Z-vectors | 2809, 4625 | 2603, 4305 | 2564, 8854 | 2372, 8160 |
+| Syncs | 13187 | 12907 | 18777 | 18356 |
+| Device peak, planned | 1.30 GiB | 1.30 GiB | 1.30 GiB | 1.30 GiB |
+| Load average at the start | 1.7 | 0.9 | 1.4 | 0.7 |
+
+| The sigma in `step`, traced | before | after |
+|---|---:|---:|
+| Sigma products, each block of one counted | 7895 | 7268 |
+| Their gathers of D, s | 0.078 | 0.071 |
+| Their gemms, s | 0.109 | 0.101 |
+| σ from G, s | 0.067 | 0.136 |
+| **All three, s** | 0.255 | 0.307 |
+| The mean of them, ms | 0.032 | 0.042 |
+| **The sigma's share of the step's runs** | **4.3 %** | **5.3 %** |
+| The put-back into the singlets, s | 0.000 | 0.037 |
+| Every kernel, s | 5.079 | 4.874 |
+
+| s | before | after | after on before |
+|---|---:|---:|---:|
+| `step` | 5.98 | 5.76 | -3.7 % |
+| `step` without its coupling | 4.83 | 4.59 | -4.9 % |
+| the same against `step` | -19.2 % | -20.2 % |  |
+| one QD overlap, host |  | 0.011 |  |
+| `step` over cc-pVDZ-no-H-p |  | 4.99 |  |
+| the same against `step` |  | -13.3 % |  |
+| `cold` over cc-pVDZ-no-H-p |  | 6.22 |  |
+| `[nevpt2]` alone, its run | 0.438 | 0.434 | -0.8 % |
+| with `naf_threshold = 0.001` |  | 0.413 |  |
+| the walks forward | 0.386 | 0.382 |  |
+| with the threshold, and its projection |  | 0.328 + 0.033 |  |
+
+- `step` after against `cold` after: max |Δg| 4.83e-08 hartree/bohr against 1e-06, the coupling's largest |Δ| 6.81e-08 relative against 1e-06: pass
+- `cold` after against `cold` before: max |Δg| 2.08e-10 hartree/bohr against 1e-06, the coupling's largest |Δ| 3.80e-08 relative against 1e-06: pass
+- `step` before against `cold` before: max |Δg| 5.37e-08 hartree/bohr against 1e-06, the coupling's largest |Δ| 5.68e-08 relative against 1e-06: pass
+- Over cc-pVDZ-no-H-p, `step` against `cold`: max |Δg| 6.65e-08 hartree/bohr against 1e-06, the coupling's largest |Δ| 6.01e-08 relative against 1e-06: pass
+- The step without its coupling, after, against `cold` after: max |Δg| 4.83e-08 hartree/bohr against 1e-06: pass
+- `naf_threshold = 0.001` keeps 316 of 604 functions and moves each state by at most 0.0064 mhartree, the gap of states 0 and 1 by +0.040 meV
+
+### Decapentaene SA2-CAS(10,10): before `281f7f22d`, after `0164d200c`, RTX 3080
+
+| s | `step` before | `step` after | `cold` before | `cold` after |
+|---|---:|---:|---:|---:|
+| The SCF and B's build (overlap to scf, seven steps) | 0.890 | 0.881 | 0.871 | 0.867 |
+| The CASSCF | 2.185 | 1.767 | 2.876 | 2.410 |
+| of it the CI solves | 0.508 | 0.184 | 0.591 | 0.229 |
+| of it the orbital steps, the CI response in them | 1.156 | 1.063 | 1.629 | 1.522 |
+| H̃'s point: h, B over every pair, F, the Hessian | 0.377 | 0.379 | 0.380 | 0.382 |
+| The forward builders: the shared arrays, the rest | 0.068 | 0.068 | 0.068 | 0.068 |
+| Each root's `rdm3` | 0.589 | 0.587 | 0.587 | 0.592 |
+| The pair's `trans_rdm3` | 0.126 | 0.125 | 0.125 | 0.126 |
+| E[W]'s walk forward | 1.172 | 1.176 | 1.179 | 1.175 |
+| The class walks backwards | 5.669 | 5.694 | 5.755 | 5.755 |
+| The RDM adjoints: `trans_rdm3_adjoint`'s hand-off | 0.559 | 0.563 | 0.558 | 0.562 |
+| The builders backwards | 0.228 | 0.227 | 0.228 | 0.228 |
+| The RDM adjoints: `rdm3_adjoint` | 3.115 | 3.127 | 3.130 | 3.141 |
+| The state's orbital source, z^c and Φ, right-hand side | 1.531 | 1.527 | 1.530 | 1.534 |
+| The Lagrangian's Z-vector | 2.093 | 1.909 | 6.170 | 5.543 |
+| The Lagrangian's symmetry gate | 0.000 | 0.000 | 1.891 | 1.898 |
+| h_PQ's orbital source, z^c and Φ, right-hand side | 0.922 | 0.920 | 0.927 | 0.933 |
+| h_PQ's Z-vector | 1.086 | 0.985 | 2.338 | 2.127 |
+| D^PT2's second forward walk of the diagonal pairs' kets | 0.513 | 0.508 | 0.540 | 0.533 |
+| The derivative passes' prelude: J/K at the point | 0.151 | 0.150 | 0.147 | 0.147 |
+| The derivative pass, an adjoint each | 2.507 | 2.506 | 2.516 | 2.486 |
+| The one-electron gradient, host | 0.157 | 0.167 | 0.160 | 0.170 |
+| Every row under 0.05 s | 0.176 | 0.174 | 0.145 | 0.150 |
+| **The steps' runs** | **24.11** | **23.44** | **32.12** | **30.83** |
+
+| Count | `step` before | `step` after | `cold` before | `cold` after |
+|---|---:|---:|---:|---:|
+| CASSCF macro iterations | 3 | 3 | 4 | 4 |
+| CASSCF orbital Hessian products | 9 | 9 | 13 | 13 |
+| J/K passes: the CASSCF, the whole run | 49, 150 | 49, 150 | 71, 286 | 71, 286 |
+| Z-vector products, state 0, state 1, h_PQ (probe) | 6, 7, 7 (0) | 6, 7, 7 (0) | 17, 17, 17 (11) | 17, 17, 17 (11) |
+| CI iterations, the last macro iteration's not logged | 126 | 51 | 167 | 70 |
+| Sweeps of the CI response's CG | 1165 | 1064 | 3189 | 2877 |
+| Sigmas in the CI response: the CASSCF, the Z-vectors | 544, 1498 | 518, 1419 | 769, 4805 | 737, 4498 |
+| Syncs | 9480 | 9081 | 19336 | 18525 |
+| Device peak, planned | 4.93 GiB | 4.92 GiB | 4.93 GiB | 4.92 GiB |
+| Load average at the start | 1.8 | 1.1 | 1.3 | 0.9 |
+
+| The sigma in `step`, traced | before | after |
+|---|---:|---:|
+| Sigma products, each block of one counted | 2348 | 2165 |
+| Their gathers of D, s | 0.240 | 0.157 |
+| Their gemms, s | 1.627 | 1.124 |
+| σ from G, s | 0.107 | 0.197 |
+| **All three, s** | 1.974 | 1.478 |
+| The mean of them, ms | 0.841 | 0.683 |
+| **The sigma's share of the step's runs** | **8.2 %** | **6.3 %** |
+| The put-back into the singlets, s | 0.000 | 0.050 |
+| Every kernel, s | 21.963 | 21.370 |
+
+| s | before | after | after on before |
+|---|---:|---:|---:|
+| `step` | 24.11 | 23.44 | -2.8 % |
+| `step` without its coupling | 17.87 | 17.38 | -2.7 % |
+| the same against `step` | -25.9 % | -25.8 % |  |
+| one QD overlap, host |  | 0.129 |  |
+| `step` over cc-pVDZ-no-H-p |  | 18.31 |  |
+| the same against `step` |  | -21.9 % |  |
+| `cold` over cc-pVDZ-no-H-p |  | 24.41 |  |
+| `[nevpt2]` alone, its run | 2.595 | 2.571 | -0.9 % |
+| with `naf_threshold = 0.001` |  | 2.401 |  |
+| the walks forward | 1.664 | 1.652 |  |
+| with the threshold, and its projection |  | 1.384 + 0.088 |  |
+
+- `step` after against `cold` after: max |Δg| 1.51e-07 hartree/bohr against 1e-06, the coupling's largest |Δ| 6.15e-08 relative against 1e-06: pass
+- `cold` after against `cold` before: max |Δg| 2.33e-10 hartree/bohr against 1e-06, the coupling's largest |Δ| 9.95e-09 relative against 1e-06: pass
+- `step` before against `cold` before: max |Δg| 1.47e-07 hartree/bohr against 1e-06, the coupling's largest |Δ| 8.19e-08 relative against 1e-06: pass
+- Over cc-pVDZ-no-H-p, `step` against `cold`: max |Δg| 1.06e-07 hartree/bohr against 1e-06, the coupling's largest |Δ| 5.67e-08 relative against 1e-06: pass
+- The step without its coupling, after, against `cold` after: max |Δg| 1.52e-07 hartree/bohr against 1e-06: pass
+- `naf_threshold = 0.001` keeps 519 of 976 functions and moves each state by at most 0.0036 mhartree, the gap of states 0 and 1 by -0.062 meV
+
+<!-- end: ports -->
