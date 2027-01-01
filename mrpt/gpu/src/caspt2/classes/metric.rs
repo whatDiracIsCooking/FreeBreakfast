@@ -17,10 +17,10 @@ use super::super::Inputs;
 use super::block::{delta_up, make_list, matrix, regroup};
 use super::layout::{build_len, made_len, metric, struck};
 use crate::class::{Class, sizes};
+use crate::class_solve::adjoint::{MetricBack, back_scratch, metric_back};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::Counts;
 use crate::intermediates::adjoint::{builds_adjoint, rows_adjoint_scratch};
-use crate::nevpt2::pc_adjoint::{MetricBack, back_scratch, metric_back};
 
 /// No function of `class` is struck at `inputs`.
 ///

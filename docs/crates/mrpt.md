@@ -15,7 +15,7 @@ it is its own. The reference is each item's doc comment.
 | `fb_mrpt::integrals` | What both theories read of the fitted B: its MO blocks, the active `h2e` and the external slabs, a batch at a time, and their adjoints; how B is lent and read, `BMo`, `BPieces` and `BRead`, and the tile cap, `TILE_BYTES` |
 | `fb_mrpt::intermediates` | The classes' RDM-only intermediates and the einsum they are written in, each with its reverse |
 | `fb_mrpt::class` | The eight excitation classes, a walk's batch, and a class's layout |
-| `fb_mrpt::class_solve` | A class's metric, its cut and its eigenbasis over a K the caller gives, a batch's finish and its poles, Sijrs's energy, and both theories' answer, `ClassEnergies` |
+| `fb_mrpt::class_solve` | A class's metric, its cut and its eigenbasis over a K the caller gives, a batch's finish and its poles, Sijrs's energy, and both theories' answer, `ClassEnergies`; its `adjoint` takes the bars on the metric back onto the RDMs |
 | `fb_mrpt::nevpt2` | The DF-NEVPT2, strongly and partially contracted and quasi-degenerate: the energy, and the gradient's, coupling's, Hessian's and cubic's pieces |
 | `fb_mrpt::caspt2` | The DF-CASPT2, safe Rust over `integrals`, `class` and `fb-mcscf`'s `canonical`. The energy: a state's or an average's Fock and E0, the classes and their couplings, the coupled solve, the state-specific, XMS, XDW and RMS results |
 | `fb_mrpt::caspt2::adjoint` | The energy as a function of (h, B, c), one state's or an average's E\[W\], and its adjoint |

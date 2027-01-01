@@ -50,11 +50,12 @@ use fb_core::{eq, le};
 use fb_core_gpu::device::{DeviceSliceMut, GpuResources, HostSliceMut};
 
 use super::held::Held;
-use super::plan::{Plan, back_scratch, contraction_scratch};
+use super::plan::Plan;
 use super::uniform_walk::uniform_walk;
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
+use crate::class_solve::adjoint::{back_scratch, contraction_scratch};
 use crate::class_solve::{ClassEnergy, matrices, regroup_scratch};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
