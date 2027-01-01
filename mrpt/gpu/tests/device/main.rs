@@ -65,6 +65,7 @@ mod caspt2_xms_couplings_adjoint_device;
 mod caspt2_xms_device;
 mod caspt2_xms_lagrangian_device;
 mod caspt2_xms_lagrangian_dynamic_device;
+mod caspt2_xms_lagrangian_h2co_stationarity_device;
 mod caspt2_xms_lagrangian_stationarity_device;
 mod casscf_hessian_roots_device;
 mod df_cubic_k3_zeta_device;

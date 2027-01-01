@@ -142,27 +142,69 @@ A list adds nothing to the spread. The energies repeat to 1.4e-13 hartree.
 
 ## Where the CI solve stops, in XMS's references
 
-`caspt2_xms_lagrangian_stationarity_device_fd.json` holds differences at the
-CASSCF's own point, so a CI solve that stops elsewhere gives another file.
-Each was generated again at a changed CI solve and contracted with a run's
+A reference of XMS's holds differences at the CASSCF's own point, so a CI
+solve that stops elsewhere gives another file. The five-point one at 2⁻¹² was
+generated again at a changed CI solve and contracted with a run's
 multipliers. The most that L's derivative moves over the W's and directions
 of the skew H₂CO's two points, and its largest value, of the bar (1e-7 of
 the source):
 
 | The reference | Moves by | Largest |
 |---|---|---|
-| as committed | | 0.038 |
+| the first | | 0.038 |
 | the same, the test run again | 0.008 | 0.042 |
 | generated again | 0.036 | 0.029 |
 | the CI's residual bound 100 times looser | 0.036 | 0.052 |
 | 1000 times looser | 0.034 | 0.020 |
 | the spin penalty in the preconditioner's diagonal | 0.052 | 0.036 |
 
-The water cation's doublets move by at most 0.042. Of them, state 1 and its
-coupling with state 2 miss the bar along root 1's own CI direction, |dL|
-1.5e-8 and 3.9e-8 against 4.3e-9 and 3.8e-8, each the same to 2 % in all
-six; every other direction is at most 0.05 of it. σ_k there, and so
-d ε / σ_k, is not measured.
+The water cation's doublets move by at most 0.042.
+
+## XMS's stencils
+
+L's derivative along root 1's own CI direction at the real shift of 0.2, of
+the bar, 1e-7 of the source, by a stencil's points and step. One gfx1200,
+HIP, 2027-01-01; no displaced point gains or loses a mode from 2⁻⁵ to 2⁻¹⁴.
+
+| Point | W | Points | 2⁻¹⁰ | 2⁻¹¹ | 2⁻¹² | 2⁻¹³ | 2⁻¹⁴ |
+|---|---|---|---|---|---|---|---|
+| The water cation, equal | state 1 | 5 | 852 | 56 | 3.6 | 0.27 | −0.02 |
+| | | 11 | −11 | −0.17 | 0.02 | 0.05 | −0.07 |
+| | coupling of 1 and 2 | 5 | −162 | −15 | −1.03 | −0.06 | −0.01 |
+| | | 11 | −45 | −0.18 | −0.00 | 0.00 | −0.01 |
+
+The five-point misses fall as h⁴ and go at eleven points: they are
+truncation, not a term of L, and not the multipliers' error, since a solve
+with every stop ten to a hundred times tighter gives the same to 0.03 of the
+bar. d ε / σ_k there is 3.5e-5, of Sir's mode at 2e-10 of its largest.
+
+Root 1's own CI direction at the skew H₂CO, by eleven points and two solves,
+the second's stops tighter:
+
+| Weights | W | d ε / σ_k | Solve | 2⁻⁵ | 2⁻⁷ | 2⁻⁸ | 2⁻⁹ | 2⁻¹⁰ | 2⁻¹² |
+|---|---|---|---|---|---|---|---|---|---|
+| equal | state 1 | 5.5e-8 | first | 0.00 | 0.00 | 0.00 | 0.00 | 2.3 | −0.06 |
+| equal | coupling of 1 and 2 | 5.5e-8 | first | −0.00 | −0.00 | −0.00 | −0.00 | 0.17 | −0.01 |
+| (0.5, 0.3, 0.2) | state 1 | 2.4e-7 | first | −0.44 | −0.44 | −0.44 | −0.43 | −0.44 | −1.8 |
+| | | | second | −0.03 | −0.03 | −0.03 | −0.02 | −0.02 | −1.4 |
+
+Over every direction, the largest at eleven points, of two solves at the one
+stop, root 1's own at the thin state beside it:
+
+| Point | W's | 2⁻⁶ | 2⁻⁷ | 2⁻⁸ | 2⁻⁹ | 2⁻¹² | 2⁻¹³ | 2⁻¹⁴ |
+|---|---|---|---|---|---|---|---|---|
+| The water cation | the states, coupling of 1 and 2 | | | | | 0.05 | 0.07 | 0.23 |
+| H₂CO, equal | every state and coupling | 1016 | 35 | 0.03 | 0.01 | | | |
+| H₂CO, (0.5, 0.3, 0.2) | every other state and coupling | 0.01 | 0.00 | 0.00 | 0.00 | | | |
+| | state 1, every other direction | 0.11 | 0.31 | 0.14 | 0.12 | | | |
+| | state 1, root 1's own | 0.20 | 0.20 | 0.20 | 0.21 | | | |
+
+At equal weights the truncation is root 0's own direction's alone.
+
+Against the committed references, root 1's own at the thin state is 0.00 to
+0.28 of the bar over six runs on the gfx1200 and 0.01 to 0.24 over six on an
+RTX 3080 (CUDA, the same day), and its every other direction at most 0.27.
+Every other W is at most 0.05 on either card.
 
 ## XDW's and RMS's thin state at dynamic weights
 

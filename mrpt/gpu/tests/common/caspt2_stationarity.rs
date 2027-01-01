@@ -45,7 +45,7 @@ use fb_ci::strings::StringSet;
 use fb_core::dense::{jacobi, matmul};
 use fb_core::error_handling::Result;
 use fb_core::primitives::permuted;
-use fb_core::stencil::FIRST_5;
+use fb_core::stencil::{FIRST_5, Stencil};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part};
 use fb_core_gpu::flow::Held;
@@ -432,12 +432,13 @@ pub(crate) struct Parts {
     pub modes: Vec<usize>,
 }
 
-/// The generator's method: L's parts at the point, and at −2h, −h, h and 2h
-/// along each direction, κ's seed and root 0's CI direction's `taken`'s and
-/// root s's `s` past it.
+/// The generator's method: L's parts at the point, and at each of the
+/// stencil's offsets of `taken`'s h along each direction, κ's seed and root
+/// 0's CI direction's `taken`'s and root s's `s` past it.
 pub(crate) struct Differences<F> {
     pub forward: F,
     pub taken: fd::Taken,
+    pub stencil: Stencil,
 }
 
 /// The [`Forward`]'s room, and the CASSCF's at a moved point.
@@ -539,8 +540,9 @@ impl<F: Forward> Forwards<F> {
 
 impl<F: Forward> Method for Differences<F> {
     type Tenants = Forwards<F>;
-    /// The parts at the point, then each direction's, by name.
-    type Report = (Parts, Vec<(String, [Parts; 4])>);
+    /// The parts at the point, then each direction's, by name, in the
+    /// stencil's order.
+    type Report = (Parts, Vec<(String, Vec<Parts>)>);
 
     fn lay_out(
         s: &Shared<Ask<Self>>,
@@ -600,49 +602,64 @@ impl<F: Forward> Method for Differences<F> {
             Along::Ci(r, mirror.beside(&roots[r * dim..(r + 1) * dim], d))
         }));
         directions.extend(mirror.pairs(&roots).map(|(r, s)| Along::Pair(r, s)));
-        let mut stencils = Vec::new();
+        let Self { taken, stencil, .. } = &s.extra.method;
+        let mut displaced = Vec::new();
         for along in directions {
-            let mut stencil: [Parts; 4] = Default::default();
-            for (into, k) in stencil.iter_mut().zip([-2.0, -1.0, 1.0, 2.0]) {
-                let (c, moved) = along.at(s, (&c0, &roots), k * s.extra.method.taken.h);
-                (*into, _) = at(held, &c, &moved, Some(&u))?;
+            let mut moved = Vec::new();
+            for &(k, _) in stencil.points() {
+                let (c, roots) = along.at(s, (&c0, &roots), f64::from(k) * taken.h);
+                moved.push(at(held, &c, &roots, Some(&u))?.0);
             }
-            stencils.push((along.name(), stencil));
+            displaced.push((along.name(), moved));
         }
-        Ok((Vec::new(), (base, stencils)))
+        Ok((Vec::new(), (base, displaced)))
     }
 }
 
-/// `forward`'s case at `reference` under the generator: the guard's values
-/// and the five-point difference of L's parts along the orbitals, each
-/// root's CI and each pair in turn ([`Mirror::names`]).
+/// [`generated_by`] at five points.
 ///
 /// # Panics
-/// If a stencil gains or loses a mode.
+/// [`generated_by`]'s.
 pub(crate) fn generated<F: Forward>(
     reference: &'static Reference,
     forward: F,
     taken: fd::Taken,
 ) -> fd::Case {
+    generated_by(reference, forward, taken, FIRST_5)
+}
+
+/// `forward`'s case at `reference` under the generator: the guard's values
+/// and the first difference, by `stencil`, of L's parts along the orbitals,
+/// each root's CI and each pair in turn ([`Mirror::names`]).
+///
+/// # Panics
+/// If a stencil gains or loses a mode.
+pub(crate) fn generated_by<F: Forward>(
+    reference: &'static Reference,
+    forward: F,
+    taken: fd::Taken,
+    stencil: Stencil,
+) -> fd::Case {
     let h = taken.h;
     let started = std::time::Instant::now();
-    let (_, (base, stencils)) = run(reference, Differences { forward, taken });
+    let method = Differences {
+        forward,
+        taken,
+        stencil,
+    };
+    let (_, (base, displaced)) = run(reference, method);
     let took = started.elapsed().as_secs_f64();
     println!("{}: {took:.1} s", reference.name);
-    let along = |(name, e): &(String, [Parts; 4])| {
+    let along = |(name, e): &(String, Vec<Parts>)| {
         for parts in e {
             assert_eq!(parts.modes, base.modes, "{name} gains or loses a mode");
         }
-        FIRST_5.accumulate(h, |k| match k {
-            -2 => &e[0].all,
-            -1 => &e[1].all,
-            1 => &e[2].all,
-            _ => &e[3].all,
-        })
+        let mut at = e.iter();
+        stencil.accumulate(h, |_| &at.next().expect("a point each").all)
     };
     fd::Case {
         value: base.guard.clone(),
-        difference: stencils.iter().map(along).collect(),
+        difference: displaced.iter().map(along).collect(),
     }
 }
 
