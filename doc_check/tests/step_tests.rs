@@ -139,6 +139,12 @@ const STAYS: &[(&str, &str)] = &[
          numbers are fb-mrpt's",
     ),
     (
+        "caspt2_doublet_gradient_device",
+        "its subject is the CASPT2 gradient chain over an open shell, from the ROHF's config to \
+         the sum: one chain run one root and one the XMS states; the Lagrangian's numbers are \
+         fb-mrpt's",
+    ),
+    (
         "nevpt2_empty_core_gradient_device",
         "its subject is the NEVPT2 gradient chain from the config on a space with no core, \
          whose stage the chain lays (#6068), against a committed difference of the chain's \

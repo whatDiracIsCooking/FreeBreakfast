@@ -118,6 +118,15 @@ At dynamic weights, β = 3, one state a run, against the committed differences:
 |---|---|---|---|
 | RTX 3080, CUDA | 7.6e-10 | 3.1e-9 | 1.4e-8 |
 
+The skew water cation's doublets, CAS(5,4), STO-3G, from the ROHF, against the
+committed differences: one root unshifted, and the three XMS states at equal
+weights and the shift of 0.2:
+
+| Card | One root | State 0 | State 1 | State 2 |
+|---|---|---|---|---|
+| RTX 3080, CUDA | 6.1e-11 | 9.0e-10 | 1.1e-9 | 9.8e-10 |
+| gfx1200, HIP | 6.3e-11 | 9.0e-10 | 1.1e-9 | 9.8e-10 |
+
 What a state's gradient repeats to on the GH200, the largest difference of two
 runs of one config, and of a `roots` run from a `root` run:
 

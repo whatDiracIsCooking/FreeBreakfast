@@ -1,0 +1,47 @@
+# The XMS-CASPT2 nuclear gradient of the second of a skewed water cation's
+# three lowest doublets in STO-3G, an open shell: a state-averaged DF-CASSCF
+# at equal weights, CAS(5,4), from the DF-ROHF's own fit in cc-pVDZ-JKFIT,
+# at a real shift. Every root has the molecule's spin and the RDMs are
+# spin-summed, so the steps are the closed shell's.
+# Writes the SCF's and the CASSCF's files, as casscf_sa.toml does;
+# caspt2_response.json (caspt2_sa_gradient.toml's fields, with the state and
+# H_eff's eigenvalues) and the multipliers and the extra MO adjoint as .npy;
+# and gradient.json and gradient.npy (n_atom x 3, hartree/bohr), the record
+# holding tau and heff_gap beside caspt2_sa_gradient.toml's; beside
+# budget.txt and timing.json.
+
+[molecule]
+xyz = "water_cation_skew.xyz" # Angstrom, relative to this file
+charge = 1
+multiplicity = 2       # a doublet: N_alpha - N_beta = 1, the CI at M_S = S
+
+[basis]
+name = "sto-3g"
+
+[eri]                  # required: CASPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0
+
+[scf]                  # the ROHF, tight: the CASSCF starts from its orbitals
+energy_tolerance = 1e-13
+commutator_tolerance = 1e-11
+max_iterations = 200
+
+[casscf]               # the reference: one root with multistate = "none", two or more with "xms"
+ncas = 4
+nelecas = 5
+nroots = 3             # equal weights
+conv_tol = 1e-13
+conv_tol_grad = 1e-11  # the Lagrangian's orbital gradient is the CASSCF's: tighten it
+max_cycle = 200
+
+[caspt2]               # the run's method; with [gradient] no caspt2 energy step runs
+multistate = "xms"     # default "none", one root's own energy; beside [gradient] "xdw" and "rms" are refused
+shift = 0.2            # hartree, a real shift
+
+[gradient]             # the state's gradient: caspt2_response, then the CASSCF's derivative steps
+root = 1               # the state, 0-based, H_eff's eigenvalues ascending; roots = [...] takes several
+
+[caspt2_response]      # load: read its files from the input; write: them, off by default
+load = false
+write = true

@@ -509,7 +509,8 @@ pairs, where A is nonzero.
 
 Every equation is over spin-summed RDMs and spin-free operators at the
 reference's (N_α, N_β) string sets, so none changes
-([`nevpt2_gradient.md`](nevpt2_gradient.md), "Open shells").
+([`nevpt2_gradient.md`](nevpt2_gradient.md), "Open shells"), and
+`[gradient]` takes an open shell, one root and an XMS state alike.
 
 ## Steps
 

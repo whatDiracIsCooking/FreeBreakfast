@@ -60,6 +60,12 @@ fn the_gradient_beside_caspt2_plans_caspt2_response_and_the_derivative_pass() {
             "[casscf]\nncas = 4\nnelecas = 3\n[caspt2]\n[gradient]\n".to_owned(),
         ),
         (
+            doublet,
+            "[casscf]\nncas = 4\nnelecas = 5\nnroots = 3\n[caspt2]\nmultistate = \"xms\"\n\
+             [gradient]\nroots = [0, 1, 2]\n"
+                .to_owned(),
+        ),
+        (
             "",
             format!("{CASSCF}nroots = 2\n[caspt2]\n[gradient]\nroot = 1\n"),
         ),
