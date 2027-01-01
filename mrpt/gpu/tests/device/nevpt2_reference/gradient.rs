@@ -31,7 +31,7 @@
 //! but the third, which is [`qd_lagrangians`]: over a state average's
 //! roots, the point at the weights, E\[W\]'s elements forward
 //! (`lagrangian::Tenants::qd_forward` over `nevpt2::qd`'s SC or PC call at
-//! the energy's floor, 0), H_eff's eigenpairs (`nevpt2::qd::heff`), then
+//! the energy's floor, 0), H_eff's eigenpairs (`class_solve::heff`), then
 //! per state K its W (`lagrangian::state`) and `qd_lagrangian` at it over
 //! the QD walk backwards (`common::water::qd_walk_at`), its mix ρ, ζ's pair
 //! matrix and Θ every pair handed to the pass, as `nevpt2_response` hands
@@ -120,10 +120,9 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Responding, Response};
 use fb_mcscf::zvector::{Dynamic, response_tolerance_for, rotating_pairs};
 use fb_mcscf::{dynamic_response, nac, solve};
-use fb_mrpt::class_solve;
+use fb_mrpt::class_solve::{self, heff};
 use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, Streamed, TILE_BYTES};
-use fb_mrpt::nevpt2::qd::heff;
 use fb_mrpt::nevpt2::qd_adjoint::{self, QdBuilt};
 use fb_mrpt::nevpt2::{
     lagrangian as nevpt2_lagrangian, nac as nevpt2_nac, pc, pc_adjoint, qd as qd_calls, sc,

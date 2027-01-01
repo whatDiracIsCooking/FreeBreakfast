@@ -33,13 +33,13 @@ use fb_core_gpu::device::{
 use fb_recipes::{Parity, symmetrize, symmetrize_in_place};
 
 use super::{
-    Dims, Lift, Lifted, Moved, NO_LIFT, NULL_MODES, Schur, kept_below, lift_at, products_len,
+    Dims, Lift, Lifted, Moved, NO_LIFT, Schur, kept_below, lift_at, products_len,
     transition_metric, transition_scratch, with_rdms,
 };
 #[cfg(doc)]
 use super::{KEPT, schur_overlap};
 use crate::class::{Class, sizes};
-use crate::class_solve::{Walk, dispatch, relative_cut};
+use crate::class_solve::{NULL_MODES, Walk, dispatch, relative_cut};
 use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::nevpt2::pc_adjoint::{class_matrices, class_matrices_scratch, matrices_len};

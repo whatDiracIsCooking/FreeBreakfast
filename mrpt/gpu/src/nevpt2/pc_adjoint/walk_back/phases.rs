@@ -285,7 +285,7 @@ impl<'a, BL: BlockSource, B: HeldField> Phases<'a, '_, '_, BL, B> {
 
     /// Every seed's bars zeroed, then each bra's T = Sᵀ U and
     /// t1 = S₁ᵀ U over its transition metrics, as the forward's
-    /// transition entry (`super::pc`, "A transition entry").
+    /// transition entry (`class_solve::coupling`, "A transition entry").
     #[track_caller]
     fn bras_phase<R, H, I, N>(
         &self,

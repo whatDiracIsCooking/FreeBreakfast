@@ -94,7 +94,7 @@
 //! And a QD state's nuclear gradient, `nevpt2_reference`'s
 //! [`gradient::qd`] harness: the SA-CASSCF converged in the test from
 //! `scf.json`'s rows, the QD forward, H_eff's eigenpairs
-//! (`nevpt2::qd::heff`), each state's `qd_lagrangian`, the derivative pass
+//! (`class_solve::heff`), each state's `qd_lagrangian`, the derivative pass
 //! and the host sum, every state of `qd_nevpt2_gradient/`'s
 //! `h6_631g_sa2` (from `h6_631g`, over `[2, 3, 5]`, which reach the case's
 //! SA-CASSCF), `h2co_ccpvdz_sa2_weighted` (from `h2co_ccpvdz`, 0.7/0.3),
@@ -188,16 +188,15 @@ use fb_core_gpu::testing::upload;
 use fb_io::npy::read_npy;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mrpt::class::{Batch, Class};
-use fb_mrpt::class_solve::ClassEnergies as PcEnergies;
+use fb_mrpt::class_solve::{ClassEnergies as PcEnergies, heff};
 use fb_mrpt::inputs::EnergyInputs;
 use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::qd::{
-    heff, pc_effective_hamiltonian, pc_effective_hamiltonian_host,
-    pc_effective_hamiltonian_uniform, pc_effective_hamiltonian_with_denominator,
-    pc_effective_hamiltonian_with_denominator_into, sc_effective_hamiltonian,
-    sc_effective_hamiltonian_host, sc_effective_hamiltonian_with_denominator,
-    sc_effective_hamiltonian_with_denominator_into,
+    pc_effective_hamiltonian, pc_effective_hamiltonian_host, pc_effective_hamiltonian_uniform,
+    pc_effective_hamiltonian_with_denominator, pc_effective_hamiltonian_with_denominator_into,
+    sc_effective_hamiltonian, sc_effective_hamiltonian_host,
+    sc_effective_hamiltonian_with_denominator, sc_effective_hamiltonian_with_denominator_into,
 };
 use fb_mrpt::nevpt2::sc::{ClassEnergies, class_energies, class_energies_scratch};
 use nevpt2_reference::{Ask, Reference, System, Variant, gradient};
@@ -1057,7 +1056,7 @@ fn diagonal_h(name: &str, n: usize) -> Vec<f64> {
         .collect()
 }
 
-/// H_eff = h + ½ (C + Cᵀ)'s eigenvalues, ascending, through `qd::heff`.
+/// H_eff = h + ½ (C + Cᵀ)'s eigenvalues, ascending, through `class_solve::heff`.
 pub(crate) fn uniform_eigenvalues(h: &[f64], got: &[PcEnergies], n: usize) -> Vec<f64> {
     let diagonal: Vec<f64> = (0..n).map(|k| h[k * (n + 1)]).collect();
     let totals: Vec<f64> = (0..n * n)

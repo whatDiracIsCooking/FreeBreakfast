@@ -3,7 +3,6 @@
 
 use std::ops::{DerefMut, Range};
 
-use Intermediate as I;
 use Src::{Dm1, Dm2, Dm3, H1eV, Made, Slab};
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{
@@ -21,7 +20,7 @@ use super::tables::{
 };
 use super::{ClassEnergy, NUMERICAL_ZERO};
 use crate::class::{Batch, Class};
-use crate::class_solve::{sijrs, sijrs_nearest};
+use crate::class_solve::{sijrs, sijrs_nearest, without_overlap};
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts, slab};
 use crate::intermediates::{Intermediate, make, quadratic};
@@ -482,61 +481,5 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
         }
         let [xy, yy] = self.read(&part(&acc, 0, 2), |a| [a[0], a[1]])?;
         Ok((yy > NUMERICAL_ZERO).then(|| xy / yy))
-    }
-}
-
-/// A transition entry's `which`, built whole into `out`, less its rows
-/// that read δ alone, whose factor is ⟨I|J⟩ = 0: hdm1's `2δ`, and hdm2's
-/// `−2 δ_il δ_jk + 4 δ_ik δ_jl` from δ ⊗ δ, a rank-one gemm into
-/// `scratch`'s first `n_act⁴`, permuted twice. Any other intermediate has
-/// none. Enqueue-only.
-///
-/// # Errors
-/// `InvalidConfig` for `n_act²` past the BLAS's 32-bit dispatch; a
-/// permute's or the gemm's failure.
-#[track_caller]
-pub(in crate::nevpt2) fn without_overlap(
-    gpu: &GpuResources,
-    which: Intermediate,
-    n: usize,
-    delta: Part<'_, f64>,
-    out: &mut impl DeviceSliceMut<f64>,
-    scratch: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    match which {
-        I::Hdm1 => {
-            let two = Block::whole(&[n, n]);
-            permute(gpu, -2.0, (&delta, &two), 1.0, (out, &two))
-        }
-        I::Hdm2 => {
-            // Not `blas_extent`, whose refusal is `Unsupported`.
-            let n2 = i32::try_from(n * n).map_err(|_| {
-                Error::config("nevpt2 Hdm2: n_act² is past the BLAS's 32-bit dispatch")
-            })?;
-            let n4 = n.pow(4);
-            let mut outer = part_mut(scratch, 0, n4);
-            // outer[i, j, k, l] = δ_ij δ_kl.
-            gpu.gemm(
-                OP_N, OP_N, n2, n2, 1, 1.0, &delta, n2, &delta, 1, 0.0, &mut outer, n2,
-            )?;
-            let outer = part(&outer, 0, n4);
-            let four = Block::whole(&[n; 4]);
-            // δ_il δ_jk = outer[i, l, j, k]; δ_ik δ_jl = outer[i, k, j, l].
-            permute(
-                gpu,
-                2.0,
-                (&outer, &four.permuted(&[0, 2, 3, 1])),
-                1.0,
-                (out, &four),
-            )?;
-            permute(
-                gpu,
-                -4.0,
-                (&outer, &four.permuted(&[0, 2, 1, 3])),
-                1.0,
-                (out, &four),
-            )
-        }
-        _ => Ok(()),
     }
 }

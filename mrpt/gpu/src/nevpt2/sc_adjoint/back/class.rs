@@ -20,10 +20,10 @@ use super::super::helpers::{earlier, missing};
 use super::super::sc::{
     ClassEnergy, NUMERICAL_ZERO, Src, Term, builds, extent, h_terms, h1e_v_dims, norm_builds,
     norm_terms, one_function, reads_state, slab_dims, slabs, table_count, whole_count,
-    without_overlap,
 };
 use super::{Back, Seeded, Walked};
 use crate::class::Class;
+use crate::class_solve::without_overlap;
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
 use crate::intermediates::adjoint::{builds_adjoint, dispatch, offsets, term_adjoint, whole_mut};

@@ -50,7 +50,7 @@ pub(crate) fn finish(
 
 /// [`finish`] over the orbital energies `(e_core, e_virt)`, each
 /// amplitude handed to `g` as `(t, k, g_tk)`, `t` the tuple within the
-/// batch, and, with a bra's `y` rows `bra.0` (`nevpt2::pc`'s "A
+/// batch, and, with a bra's `y` rows `bra.0` (`coupling`'s "A
 /// transition entry"), its coupling `−c Σ_tk y_{bra,tk} g_tk` (Sijr's and Srsi's
 /// `−Σ_tk y_{bra,tk} (2 g_tk − g_t′k)`, the partner's amplitude from its
 /// own row and the tuple's Δ, which it shares) added into `bra.1`. A

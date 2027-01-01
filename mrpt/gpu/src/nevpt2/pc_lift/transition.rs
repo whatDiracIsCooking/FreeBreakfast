@@ -7,12 +7,10 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::device::{DeviceSliceMut, HostSliceMut, Part, part, part_mut, split_at_mut};
 
 use crate::class::{Class, n1, sizes};
-use crate::class_solve::{Walk, regroup_scratch};
+use crate::class_solve::{Walk, regroup_scratch, transition_matrices, without_overlap};
 use crate::integrals::Counts;
 use crate::intermediates::adjoint::offsets;
 use crate::intermediates::{Intermediate, make};
-use crate::nevpt2::pc::transition_matrices;
-use crate::nevpt2::sc::without_overlap;
 
 /// The doubles of scratch [`transition_metric`] takes for `class`: its
 /// intermediates, then the larger of their builds (hdm2's δ ⊗ δ among
@@ -30,8 +28,8 @@ pub(super) fn transition_scratch(class: Class, counts: &Counts) -> Result<usize>
 }
 
 /// A transition entry's S and S₁ at `inputs`, unsymmetrized and without
-/// the rows that read δ alone (`super::pc`, "A transition entry"), row-major
-/// into `out`'s first `d²` and the `d n1` after them; `region` holds
+/// the rows that read δ alone (`class_solve::coupling`, "A transition
+/// entry"), row-major into `out`'s first `d²` and the `d n1` after them; `region` holds
 /// [`transition_scratch`]'s doubles. Enqueue-only.
 #[track_caller]
 pub(super) fn transition_metric<H, I>(

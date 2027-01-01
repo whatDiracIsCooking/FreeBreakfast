@@ -86,7 +86,7 @@ use fb_core_gpu::device::{
 
 use super::pc_adjoint::{Held, class_matrices, class_matrices_scratch, matrices_len};
 use crate::class::{Class, n1, sizes};
-use crate::class_solve::{Walk, dispatch, relative_cut};
+use crate::class_solve::{NULL_MODES, Walk, dispatch, relative_cut};
 use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 
@@ -98,10 +98,6 @@ pub use self::schur::schur_overlap;
 use self::schur::{Cut, Dims, Lifted, Moved, Schur, products_len};
 use self::transition::{transition_metric, transition_scratch};
 pub use self::uniform::{class_uniform_lift, uniform_lift_scratch};
-
-/// A dropped mode at or below this multiple of σ's round-off, `ε √d` of
-/// S's largest, is a null mode of S (the C++'s `kPcNullModes`).
-pub const NULL_MODES: f64 = 10.0;
 
 /// The least kept eigenvalue of S, relative to its largest, at which a
 /// class's second derivative is taken (`docs/nevpt2_hessian.md`, "PC").

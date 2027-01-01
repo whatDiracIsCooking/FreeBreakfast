@@ -41,12 +41,11 @@ use fb_core_gpu::device::{
 use super::held::{Held, HeldField, HeldPool, Pooled, Report, Rows, matrices_len};
 use super::walk_back::{Fixed, Kept, Of, Out, Room, walk_back};
 use crate::class::{Batch, Class};
-use crate::class_solve::ClassEnergy;
+use crate::class_solve::{ClassEnergy, without_overlap};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
 use crate::intermediates::adjoint::offsets;
 use crate::intermediates::{Intermediate, make};
-use crate::nevpt2::sc::without_overlap;
 use crate::nevpt2::sc_adjoint::{self, transition_len};
 
 /// Returns the PC energy, cut and amplitudes of `class` for the state

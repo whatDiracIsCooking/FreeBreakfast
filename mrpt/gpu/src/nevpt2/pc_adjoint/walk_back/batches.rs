@@ -16,12 +16,11 @@ use super::super::one_class::Ket;
 use super::super::terms::{BatchOf, Terms, deltas, up};
 use super::totals::Totals;
 use crate::class::{Class, one_body, shares, slab_dims, tuples, walked, y_dims};
-use crate::class_solve::{Solved, Walk, dispatch, finish};
+use crate::class_solve::{Solved, Walk, dispatch, finish, h1e_v_dims};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BlockSource, Counts, LambdaTarget, slab, slab_adjoint};
 use crate::intermediates::adjoint::swapped;
 use crate::intermediates::einsum;
-use crate::nevpt2::pc::h1e_v_dims;
 
 /// What every batch of the walk reads: the class, its blocks and its
 /// ket, a fixed walk's held set, the solve of `m` kept modes over `d`,

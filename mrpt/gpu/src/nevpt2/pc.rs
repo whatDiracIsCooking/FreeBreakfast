@@ -45,14 +45,11 @@
 //! (`fb_core_gpu::budget::widest_in`), as SC's.
 
 #[cfg(doc)]
-use crate::class::Batch;
-use crate::class::Class;
+use crate::class::{Batch, Class};
 #[cfg(doc)]
 use crate::inputs::EnergyInputs;
-use crate::integrals::Counts;
-use crate::intermediates::Intermediate;
 #[cfg(doc)]
-use crate::intermediates::make;
+use crate::intermediates::{Intermediate, make};
 
 mod energy;
 mod plan;
@@ -61,31 +58,8 @@ mod uniform_walk;
 mod walk;
 
 pub use self::energy::{class_energies, class_energy};
-pub(super) use self::energy::{class_energies_coupled, class_energy_each, coupling};
+pub(super) use self::energy::{class_energies_coupled, class_energy_each};
 pub use self::plan::{class_energies_scratch, scratch};
 pub use self::uniform::uniform_scratch;
 pub(super) use self::uniform::{frame, make_pair, right_sides, stack};
 pub(super) use self::uniform_walk::{uniform_class, uniform_class_each};
-
-/// The intermediates a transition entry's S and S₁ are built from, in
-/// order: [`matrices`](crate::class_solve)' less K's.
-pub(super) fn transition_matrices(class: Class) -> &'static [Intermediate] {
-    use Intermediate as I;
-    match class {
-        Class::Si => &[I::Dm3H, I::Dm2H],
-        Class::Sijr => &[I::Hdm1],
-        Class::Srs => &[I::Rm2],
-        Class::Sij => &[I::Dm2b, I::Hdm2],
-        Class::Sr | Class::Srsi | Class::Sir | Class::Sijrs => &[],
-    }
-}
-
-/// A batch's `h1e_v`'s extents at a batch of `nb`, and the doubles of
-/// Si's dense copy of its columns.
-pub(super) fn h1e_v_dims(class: Class, c: &Counts, nb: usize) -> ([usize; 2], usize) {
-    match class {
-        Class::Sr => ([nb, c.act], 0),
-        Class::Si => ([c.act, nb], c.act * nb),
-        _ => ([nb, c.core], 0),
-    }
-}

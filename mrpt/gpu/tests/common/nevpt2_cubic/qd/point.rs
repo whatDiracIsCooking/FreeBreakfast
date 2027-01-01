@@ -33,7 +33,7 @@
 //!   weights' slot ω^A = ẇ^A = W′ D_A E.
 //! - **The QD state** ([`Qd`], SC's and PC's): H_eff = E δ + ½ (C + Cᵀ)
 //!   by `Tenants::qd_forward` over the contraction's QD walk forward, PC's
-//!   at [`PC_FLOOR`]; its vectors R (`qd::heff`), state P the state whose
+//!   at [`PC_FLOOR`]; its vectors R (`class_solve::heff`), state P the state whose
 //!   smallest gap |E_P − E_Q| is largest, and W^P = R_P R_Pᵀ
 //!   (`lagrangian::state`).
 //! - **Term (i)'s Lagrangian L[W^P]** (`docs/nevpt2_cubic.md`, "A QD
@@ -81,9 +81,10 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::gradient::{self, MoAdjoint};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
+use fb_mrpt::class_solve::heff;
 use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::lagrangian::{Spans, state};
-use fb_mrpt::nevpt2::qd::{self, heff};
+use fb_mrpt::nevpt2::qd;
 use fb_mrpt::nevpt2::qd_adjoint::QdBuilt;
 
 use super::super::super::nevpt2_reference_point::{

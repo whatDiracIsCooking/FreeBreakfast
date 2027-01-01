@@ -17,7 +17,7 @@
 //!
 //! **The couplings** ([`couplings`]): each rotated state solved in its
 //! own perturber space ([`super::solve()`]), C_IJ = ⟨Ĩ|H|Ψ1_J̃⟩ is PC's
-//! transition entry (`nevpt2::pc`, "A transition entry"): J̃'s U and
+//! transition entry (`class_solve::coupling`, "A transition entry"): J̃'s U and
 //! amplitudes the ket, the right-hand side over pair (J̃, Ĩ)'s transition
 //! RDMs from `trans_rdm3`, so `C_IJ = Σ_k x_J,k V_k`, V the transition
 //! covariant ⟨Ω_k U_J J̃|H|Ĩ⟩ in J̃'s coordinates. A paired class's
@@ -61,11 +61,9 @@ use fb_core_gpu::turn_read;
 use super::classes::{fill_rows, front_len, rows_len, rows_scratch, zeros_len};
 use super::{CLASSES, Canonical, Inputs, Solution, Space};
 use crate::class::{self, Batch, Class};
-use crate::class_solve;
+use crate::class_solve::{self, coupling, heff as heff_eigen, walks_scratch};
 use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
-use crate::nevpt2::pc;
-use crate::nevpt2::qd::{heff as heff_eigen, pc_effective_hamiltonian};
 
 /// The doubles [`model_dm1`] takes on the device and on the host: one
 /// `n_act²` transition dm1 for each pair I ≤ J of `roots`.
@@ -324,7 +322,7 @@ where
 /// δ the entries' unread fields point at, Sr's, Si's and Sir's one-body
 /// rows in their fronts, and the most of `trans_rdm3`'s at a tile of one,
 /// the rows' contraction and PC's walks
-/// (`nevpt2::pc::class_energies_scratch` at [`Batch::Budget`]); pinned, δ
+/// (`class_solve::walks_scratch` at [`Batch::Budget`]); pinned, δ
 /// and PC's. Nothing at no active orbital.
 ///
 /// ```
@@ -353,7 +351,7 @@ pub fn couplings_scratch(
     }
     let (a2, a4, a6) = (a * a, a.pow(4), a.pow(6));
     let fronts: usize = ROWS.iter().map(|&k| front_len(k, &c)).sum();
-    let (pc_device, pc_pinned) = pc::class_energies_scratch(&c, Batch::Budget, lwork)?;
+    let (pc_device, pc_pinned) = walks_scratch(&c, Batch::Budget, lwork)?;
     let work = (rdm3_scratch_len(a, n_det, 1, parity))
         .max(rows_scratch(Class::Sr, &c)?)
         .max(pc_device);
@@ -392,8 +390,9 @@ fn unread(c: &Counts) -> usize {
 ///
 /// # Errors
 /// `InvalidConfig` for `scratch` or `host` under [`couplings_scratch`]'s;
-/// `trans_rdm3`'s; `nevpt2::qd::pc_effective_hamiltonian`'s, its walk's
-/// with the ket's state in its context; an enqueue's or a read's failure.
+/// `trans_rdm3`'s; `class_solve::coupling`'s, the first class's to
+/// fail, with the ket's state in its context; an enqueue's or a read's
+/// failure.
 ///
 /// # Panics
 /// If `host` is not home: an earlier read failed and took it.
@@ -499,28 +498,30 @@ where
         e_core: &frame.canonical.e_core[space.frozen..],
         e_virt: &frame.canonical.e_virt,
     };
-    // PC's call takes a pair with its transpose; both orders are this one
-    // entry on this one ket, and the first is read.
+    // The one ordered pair class by class; J̃ is its state 1.
     let ket = ket(solution, &c);
-    let kets = [ket.clone(), ket];
-    let out = pc_effective_hamiltonian(
-        gpu,
-        &c,
-        &frame.blocks,
-        &[None, Some(entry), Some(entry), None],
-        &kets,
-        Batch::Budget,
-        0.0,
-        host,
-        host_info,
-        &mut work,
-        info,
-    )
-    .map_err(|e| e.with_context("caspt2 couplings"))?;
-    let element = out[1]
-        .as_ref()
-        .ok_or_else(|| Error::config("caspt2 couplings: the pair's element is missing"))?;
-    Ok(element.classes.each_ref().map(|k| k.energy))
+    let mut out = [0.0; 8];
+    for ((class, of_ket), to) in Class::ALL.into_iter().zip(&ket.classes).zip(&mut out) {
+        *to = coupling(
+            gpu,
+            class,
+            &c,
+            &frame.blocks,
+            &entry,
+            of_ket,
+            Batch::Budget,
+            host,
+            host_info,
+            &mut work,
+            info,
+        )
+        .map_err(|e| {
+            e.with_context("nevpt2::pc_effective_hamiltonian: state 1")
+                .with_context("caspt2 couplings")
+        })?
+        .energy;
+    }
+    Ok(out)
 }
 
 /// The solve `solution` as PC's coupling reads a ket (the module's "The
@@ -605,7 +606,7 @@ pub struct EffectiveHamiltonian {
 /// It is built from `reference` R = ⟨I|H|J⟩ over the input roots (diag(E)
 /// over CASSCF or CASCI roots), [`rotation`]'s `u` and `couplings` C, `n²`
 /// row-major: C_IJ off the diagonal ([`couplings`]' sums) and each rotated
-/// state's [`Solution::e2`] on it. The eigensolve is `nevpt2::qd::heff`'s.
+/// state's [`Solution::e2`] on it. The eigensolve is `class_solve::heff`'s.
 ///
 /// ```
 /// use fb_mrpt::caspt2::effective_hamiltonian;

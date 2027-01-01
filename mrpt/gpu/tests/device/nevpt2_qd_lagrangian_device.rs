@@ -97,8 +97,8 @@ use fb_core_gpu::testing::download_at;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::zvector::{BlockSpans, Dynamic, Lambda, rotating_pairs};
+use fb_mrpt::class_solve::heff;
 use fb_mrpt::nevpt2::lagrangian::{Spans, Tenants, state};
-use fb_mrpt::nevpt2::qd::heff;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;

@@ -60,10 +60,9 @@ use self::phases::{Carved, Phases};
 use super::held::{Held, HeldField, Report, Rows};
 use super::one_class::{Ket, none};
 use crate::class::{Batch, Class, n1, sizes, tuples};
-use crate::class_solve::{ClassEnergy, Walk, dispatch, matrices};
+use crate::class_solve::{ClassEnergy, Walk, dispatch, matrices, transition_matrices};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
-use crate::nevpt2::pc::transition_matrices;
 
 /// The class a walk runs and how: its counts, its blocks and its ket
 /// with its bras, the batch asked for and the conditioning floor.

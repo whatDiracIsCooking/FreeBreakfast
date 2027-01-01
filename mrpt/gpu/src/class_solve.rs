@@ -57,15 +57,26 @@ use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
 
 pub(crate) mod adjoint;
+mod coupling;
+mod entry;
 mod finish;
+mod heff;
+mod pass;
+mod plan;
 mod poles;
 mod sijrs;
 mod solve;
 mod walk;
 
+pub(crate) use self::coupling::coupling;
+pub(crate) use self::entry::{intermediate, make_all, transition_matrices, without_overlap};
 pub(crate) use self::finish::{couple, finish, finish_over, finish_shifted};
+pub use self::heff::heff;
+pub(crate) use self::pass::{Amplitudes, Ket, Pass, Spans, Totals, answer, h1e_v_dims};
+pub(crate) use self::plan::{Plan, plan, step, walks_scratch};
 pub(crate) use self::poles::Poles;
 pub(crate) use self::sijrs::{sijrs, sijrs_nearest, sijrs_scratch};
+pub use self::solve::NULL_MODES;
 pub(crate) use self::solve::{Modes, Sides, regroup_scratch};
 pub(crate) use self::walk::{Solved, Walk, u_at};
 
