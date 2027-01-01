@@ -1454,7 +1454,7 @@ fn body(
         declared(s)
     );
     let mut tenants = lagrangian_spans.carve(lease);
-    tenants.without_q_and_u = without_q_and_u;
+    tenants.downstream.without_q_and_u = without_q_and_u;
     let mut dynamic = (dynamic.map(|d| d.carve(lease)))
         .zip(out.roots.as_mut())
         .zip(beta(s));

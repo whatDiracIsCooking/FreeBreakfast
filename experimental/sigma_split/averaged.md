@@ -185,7 +185,7 @@ What a compressed product would sit behind, and what each needs.
   NEVPT2's, through `BlockTenants::solve`. None divides itself. Their
   right-hand sides must be singlets to the stop's rounding.
 - **The coupled solve's diagonal** comes from
-  `mrpt/gpu/src/nevpt2/lagrangian/qd_steps/stages.rs:483` and
+  `mrpt/gpu/src/nevpt2/lagrangian/downstream/stages.rs:505` and
   `steps/src/steps/casscf/gradient/coupled.rs:81`.
 - **A division by a gap between roots** (`E_s − E_r`) scales a whole root,
   so it keeps a singlet.

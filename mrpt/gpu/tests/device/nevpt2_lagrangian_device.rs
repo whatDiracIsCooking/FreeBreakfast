@@ -25,8 +25,8 @@
 //!   six residues [`Tenants::lagrangian`] returns, each under 1e-8 at the
 //!   converged CASSCF; and
 //!   (`z_c_halved_is_refused_naming_the_core_core_block_sc_and_pc`)
-//!   [`Tenants::gate`] at A built with z^c halved, A^corr + ½ A^Φ (Φ is
-//!   linear in z^c), at the same Z and z, refused `Numerical` naming the
+//!   `downstream::Tenants::gate` at A built with z^c halved, A^corr + ½ A^Φ
+//!   (Φ is linear in z^c), at the same Z and z, refused `Numerical` naming the
 //!   core–core block.
 //! - **The gate off**
 //!   (`with_the_gate_off_z_c_halved_is_not_refused_and_the_log_says_so_sc_and_pc`):
@@ -474,8 +474,8 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                     download(held, &b.h_bar, mm, &mut b.host)?,
                     download(held, &b.lambda, q * mm, &mut b.host)?,
                     download(held, &b.x, mm, &mut b.host)?,
-                    download(held, &tenants.a(), mm, &mut b.host)?,
-                    download(held, &tenants.y(), dim, &mut b.host)?,
+                    download(held, &tenants.downstream.a(), mm, &mut b.host)?,
+                    download(held, &tenants.downstream.y(), dim, &mut b.host)?,
                 ];
                 let (corr, phi, zc, phi_value, energies) =
                     apart(s, manager, held, &mut p, b, walk)?;
@@ -485,7 +485,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                     .zip(&phi[3])
                     .map(|(c, p)| c + 0.5 * p)
                     .collect();
-                let halved = tenants.gate(
+                let halved = tenants.downstream.gate(
                     manager,
                     (&s.dims, &s.basis),
                     held,
@@ -494,7 +494,7 @@ impl Step<Run<ProbeOutput, ()>> for Probe {
                     &a_halved,
                     (&multipliers[1], &multipliers[2]),
                 );
-                let halved_off = ungated.gate(
+                let halved_off = ungated.downstream.gate(
                     manager,
                     (&s.dims, &s.basis),
                     held,

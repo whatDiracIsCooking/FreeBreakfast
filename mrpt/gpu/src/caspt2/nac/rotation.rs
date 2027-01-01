@@ -10,13 +10,13 @@
 //!
 //! 1. **F̄ backwards** ([`rotation_adjoint`], [`model_fock_adjoint`]): f̄_tu
 //!    over f^SA and every root's ȳ.
-//! 2. **Φ^SA** ([`Downstream::phi`]) at f̄, with no z^c: F reads f_tu alone,
-//!    which no rotation within the core or the virtuals moves. Its h̄, Λ
+//! 2. **Φ^SA** ([`downstream::Tenants::phi`]) at f̄, with no z^c: F reads
+//!    f_tu alone, which no rotation within the core or the virtuals moves. Its h̄, Λ
 //!    and X are d^XMS's extra MO adjoint. At dynamic weights
 //!    p_r = ⟨𝒲, γ_r⟩, d^XMS's whole derivative in w_r, f^SA being all that
 //!    reads a weight.
-//! 3. **The multipliers** ([`Downstream::respond`]) at ω = 0 and a mix of
-//!    zeros, at dynamic weights q + u. F has no reference block, so a pair's
+//! 3. **The multipliers** ([`downstream::Tenants::respond`]) at ω = 0 and a
+//!    mix of zeros, at dynamic weights q + u. F has no reference block, so a pair's
 //!    ζ is its rotation's alone, and that is known: F turns with the input
 //!    roots, so at equal weights
 //!
@@ -47,7 +47,7 @@ use crate::caspt2::xms_adjoint::model_fock_adjoint_scratch;
 use crate::caspt2::xms_adjoint::{ModelFock, ModelFockBars, model_fock_adjoint, rotation_adjoint};
 use crate::integrals::{BMo, BRead};
 use crate::nevpt2::lagrangian::{
-    Adjoints, CasPart, Lent, PairRule, Point, Responded, Response, Solved, Tenants as Downstream,
+    Adjoints, CasPart, Lent, PairRule, Point, Responded, Response, Solved, downstream,
 };
 
 /// The GPU the Lagrangian runs on: the privileged one.
@@ -70,10 +70,10 @@ pub struct Rotation<'g> {
 /// Where [`rotation_lagrangian`] runs.
 pub struct RotationWork<'t, 'a, F> {
     /// The downstream's tenants, of
-    /// [`Spans::downstream`](crate::nevpt2::lagrangian::Spans::downstream)
+    /// [`Spans::downstream`](crate::nevpt2::lagrangian::downstream::Spans::downstream)
     /// whose shape's adjoint holds
     /// [`model_fock_adjoint_scratch`]'s.
-    pub downstream: &'t mut Downstream<'a>,
+    pub downstream: &'t mut downstream::Tenants<'a>,
     /// f̄'s `n_mo²` on gpu0.
     pub fock: &'t mut F,
 }
@@ -103,7 +103,8 @@ pub struct RotationLagrangian {
 /// # Errors
 /// Before anything is enqueued, [`root_gap`]'s for two input roots T couples
 /// within 1e-8 hartree. Then [`rotation_adjoint`]'s for two model states,
-/// [`model_fock_adjoint`]'s, [`Downstream::phi`]'s and [`Downstream::respond`]'s, `Numerical` for a Z-vector past the tolerance
+/// [`model_fock_adjoint`]'s, [`downstream::Tenants::phi`]'s and
+/// [`downstream::Tenants::respond`]'s, `Numerical` for a Z-vector past the tolerance
 /// and for a block of the gate past 1e-8.
 ///
 /// # Panics

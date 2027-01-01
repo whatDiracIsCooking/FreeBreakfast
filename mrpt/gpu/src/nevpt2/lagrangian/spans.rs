@@ -1,76 +1,43 @@
-//! Lays out the Lagrangian's tenants in the caller's step scratch, resident,
-//! QD or streamed, and carves them for one body.
+//! Lays out NEVPT2's Lagrangians' tenants in the caller's step scratch,
+//! resident, QD or streamed, and carves them for one body.
 //!
 //! **Its scratch is the caller's step scratch**: laid out by [`Spans::new`]
 //! (B whole on gpu0 or on its host end) or [`Spans::streamed`] (B on its
 //! host end, B_cv, B_vc and B_cc never on gpu0, the rows forms') in
 //! `mem_budget` and carved once a body ([`Spans::carve`]). It holds the
-//! builders' arrays and their bars, y, A, z^c, 𝒲, the packed A, one
-//! scratch the walk, the orbital source, Φ's adjoint and the gate's Fock
-//! builds reuse in turn, Φ's
-//! own sigma tables (H̃ holds the caller's two), the block solve's tenants
-//! at one column, and a host end. H̃ and its tenants are the caller's, built
-//! at the root's RDMs as `casscf_response` builds them.
-//!
-//! **The gate is off** in a layout laid without it ([`Spans::streamed`]'s
-//! `gate`, `[nevpt2_response] symmetry_gate`): no block is checked, each
-//! Lagrangian reports six zeros, [`Tenants::gate`] returns them at once,
-//! and [`Spans::carve`] warns once. The layout then plans none of the
-//! gate's own tenants: of the QD layout it keeps those ρ's orbital
-//! gradient shares, the RDM sums and a Fock build.
+//! downstream's tenants ([`downstream::Spans`]), whose one scratch and host
+//! end the builders and the walk take too, and the builders' arrays, their
+//! bars, the second seed's h̄ and the walk's stage, each at its place among
+//! them. [`Spans::streamed`]'s `gate`, `[nevpt2_response] symmetry_gate`,
+//! is [`Shape::gate`].
 
 use contracts::debug_requires;
 use fb_ci::rdm::Parity;
-use fb_ci::sigma::SigmaSpans;
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, Span};
 use fb_integrals::df_eri::{ActiveSpaceScratch, EriDims};
-use fb_mcscf::coupled;
-use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::zvector::BlockSpans;
+#[cfg(doc)]
+use fb_mcscf::{coupled, zvector::BlockSpans};
 
-use super::gate::{GateSpans, fock_at_len};
+use super::downstream::{self, Switches};
 use super::{GPU0, Shape, Stage, Tenants};
 use crate::functional::Functional;
 use crate::nevpt2::qd_adjoint;
+#[cfg(doc)]
 use crate::zc;
 
-/// The Lagrangian's tenants of the caller's scratch: the one layout
-/// `mem_budget` declares and the body carves ([`Spans::carve`]).
+/// NEVPT2's tenants of the caller's scratch: the one layout `mem_budget`
+/// declares and the body carves ([`Spans::carve`]).
 pub struct Spans {
-    /// The method its messages name ([`Shape::method`]).
-    method: &'static str,
-    f: Functional,
-    roots: usize,
-    seeds: usize,
-    dim: usize,
-    count: usize,
-    /// The roots' overlaps M = Cᵀ ȳ, the QD layout's alone.
-    overlaps: Option<Span<f64>>,
+    downstream: downstream::Spans,
     arrays: Span<f64>,
     bars: Span<f64>,
-    y: Span<f64>,
-    a: Span<f64>,
-    z: Span<f64>,
-    w_act: Span<f64>,
-    packed: Span<f64>,
     /// The second seed's h̄ until its rest, [`Spans::streamed`]' at two.
     h_held: Option<Span<f64>>,
-    scratch: Span<f64>,
-    /// What `scratch` is the most of, [`Spans::parts`]' last five.
-    users: [usize; 5],
-    sigma: SigmaSpans,
-    block: BlockSpans,
-    /// The coupled solve's tenants at one column and diag(H₀)'s on gpu0,
-    /// [`Spans::qd`]'s and [`Spans::streamed`]'s with `coupled`.
-    coupled: Option<(coupled::Spans, Span<f64>)>,
-    host: Span<f64>,
-    work: Span<f64>,
-    /// Whether the gate is checked ([`Spans::streamed`]'s `gate`).
-    gated: bool,
-    /// The gate's tenants; none of a single state's layout without it.
-    gate: Option<GateSpans>,
+    /// What the adjoint and the class walk take of the downstream's one
+    /// scratch, [`Spans::parts`]'.
+    users: [usize; 2],
     /// The streamed walk's four stage slots on gpu0 and their two pinned
     /// ends, [`Spans::streamed`]' alone.
     stage: Option<(Span<f64>, [Span<f64>; 2])>,
@@ -80,9 +47,6 @@ pub struct Spans {
 /// the roots declare, the manager's dimensions, the roots, the walk's
 /// `(device, pinned)` doubles, the seeds, and the layout's switches.
 struct Kind<'s> {
-    method: &'static str,
-    /// NEVPT2's builders' arrays, bars and scratch.
-    builders: bool,
     strings: (&'s StringSet, &'s StringSet),
     parity: Parity,
     dims: &'s EriDims,
@@ -134,8 +98,6 @@ impl Spans {
         walk: (usize, usize),
     ) -> Result<Self> {
         let kind = Kind {
-            method: "nevpt2",
-            builders: true,
             strings,
             parity: Parity::None,
             dims,
@@ -174,8 +136,6 @@ impl Spans {
         coupled: bool,
     ) -> Result<Self> {
         let kind = Kind {
-            method: "nevpt2",
-            builders: true,
             strings,
             parity: Parity::None,
             dims,
@@ -234,8 +194,6 @@ impl Spans {
         coupled: bool,
     ) -> Result<Self> {
         let kind = Kind {
-            method: "nevpt2",
-            builders: true,
             strings,
             parity,
             dims,
@@ -250,40 +208,7 @@ impl Spans {
         Self::layout(device, pinned, f, kind)
     }
 
-    /// The tenants of the downstream alone ([`Tenants::inactive`],
-    /// [`Tenants::respond`]) after what `device` and `pinned` already hold:
-    /// [`Self::qd`]'s at `shape`'s roots without NEVPT2's builders' arrays,
-    /// their bars and their scratch. The one scratch and the host end hold
-    /// `shape`'s adjoint's doubles in the walk's place ([`Tenants::lend`]).
-    /// Of `f` the orbitals' counts and the tile cap are read.
-    ///
-    /// # Errors
-    /// `InvalidConfig` for orbitals the pairs refuse; the sigma's layout's.
-    pub fn downstream(
-        device: &mut Layout,
-        pinned: &mut Layout,
-        f: &Functional,
-        shape: &Shape<'_>,
-    ) -> Result<Self> {
-        let kind = Kind {
-            method: shape.method,
-            builders: false,
-            strings: (shape.alpha, shape.beta),
-            parity: Parity::None,
-            dims: shape.dims,
-            roots: shape.roots,
-            walk: shape.adjoint,
-            qd: true,
-            streamed: false,
-            seeds: 1,
-            gate: shape.gate,
-            coupled: false,
-        };
-        Self::layout(device, pinned, f, kind)
-    }
-
-    /// [`Self::new`]'s, [`Self::qd`]'s, [`Self::streamed`]'s and
-    /// [`Self::downstream`]'s layout, the
+    /// [`Self::new`]'s, [`Self::qd`]'s and [`Self::streamed`]'s layout, the
     /// QD tenants with `qd`, the streamed builders' with `streamed` at the
     /// roots' declared `parity`, a set of bars and a ȳ a seed of `seeds`,
     /// the gate's with `gate`, the coupled solve's with `coupled` and `qd`.
@@ -294,8 +219,6 @@ impl Spans {
         kind: Kind<'_>,
     ) -> Result<Self> {
         let Kind {
-            method,
-            builders,
             strings: (alpha, beta),
             dims,
             roots,
@@ -304,73 +227,41 @@ impl Spans {
             streamed,
             seeds,
             gate,
+            coupled,
             ..
         } = kind;
-        let n_ao = dims.n_ao;
-        let (m, act) = (f.n_mo(), f.counts.act);
         let dim = alpha.count() * beta.count();
-        let count = Pairs::new(m, f.frozen + f.counts.core, act)?.count();
-        let sigma = SigmaSpans::new(device, alpha, beta)?;
-        let (sd, sp) = f.source_scratch(n_ao);
-        let (zd, zp, zw) = zc::adjoint_batched_scratch(f, roots, &sigma);
-        // Φ's host work, then the right-hand sides b_o and b_c, and of the
-        // QD layout b_Θ and τ.
-        let pairs = usize::from(qd) * (roots * roots.saturating_sub(1) / 2);
-        let work = zw.max(count + roots * dim + 2 * pairs);
-        let [ad, ap, len, bars_len] = match builders {
-            true => Self::builders(f, &kind, dim)?,
-            false => [0; 4],
-        };
-        let gd = usize::from(gate || qd) * fock_at_len(f, n_ao);
-        let scratch = ad.max(walk.0).max(sd).max(zd).max(gd);
-        let host = [ap, walk.1, sp, zp, m * m, roots * dim, count, roots * roots]
-            .into_iter()
-            .max()
-            .unwrap_or(1);
-        Ok(Self {
-            method,
-            f: *f,
+        let [ad, ap, len, bars_len] = Self::builders(f, &kind, dim)?;
+        let shape = Shape {
+            method: "nevpt2",
+            alpha,
+            beta,
+            dims,
             roots,
+            adjoint: (ad.max(walk.0), ap.max(walk.1)),
+            gate,
+        };
+        let laid = Switches {
+            qd,
             seeds,
-            dim,
-            count,
-            arrays: device.span(len),
-            bars: device.span(seeds * bars_len),
-            y: device.span(seeds * roots * dim),
-            a: device.span(m * m),
-            z: device.span(m * m),
-            w_act: device.span(act * act),
-            packed: device.span(count),
-            h_held: (seeds > 1).then(|| device.span(m * m)),
-            scratch: device.span(scratch),
-            users: [ad, walk.0, sd, zd, gd],
-            sigma,
-            block: BlockSpans::new(device, pinned, (count, roots, dim), 1),
-            coupled: (kind.coupled && qd).then(|| {
-                (
-                    coupled::Spans::new(device, pinned, (count, roots, dim), 1),
-                    device.span(dim),
-                )
-            }),
-            host: pinned.span(host),
-            work: pinned.span(work),
-            gated: gate,
-            gate: (gate || qd).then(|| {
-                GateSpans::new(
-                    device,
-                    pinned,
-                    f,
-                    dims,
-                    dim,
-                    count,
-                    &super::gate::GateKind {
-                        qd: qd.then_some(roots),
-                        gate,
-                        lent: streamed,
-                    },
-                )
-            }),
-            overlaps: qd.then(|| device.span(roots * roots)),
+            coupled,
+            lent: streamed,
+        };
+        let (downstream, (arrays, bars), h_held) = downstream::Spans::laid(
+            device,
+            pinned,
+            f,
+            &shape,
+            &laid,
+            |device| (device.span(len), device.span(seeds * bars_len)),
+            |device| (seeds > 1).then(|| device.span(f.n_mo().pow(2))),
+        )?;
+        Ok(Self {
+            downstream,
+            arrays,
+            bars,
+            h_held,
+            users: [ad, walk.0],
             stage: streamed.then(|| {
                 // Each seed's bar sub-slot holds a row of B_cv's and B_vc's.
                 let c = &f.counts;
@@ -426,7 +317,7 @@ impl Spans {
     /// builds' (0 where its tenants are not laid).
     #[must_use]
     pub fn parts(&self) -> [(&'static str, usize); 8] {
-        let [adjoint, walk, source, zc, gate] = self.users;
+        let ([adjoint, walk], [source, zc, gate]) = (self.users, self.downstream.users);
         [
             ("the builders' arrays", self.arrays.len()),
             ("their bars", self.bars.len()),
@@ -477,45 +368,17 @@ impl Spans {
         scratch: &'a Lease<'_>,
         lent: Option<ActiveSpaceScratch<DeviceScratch<'a, f64>>>,
     ) -> Tenants<'a> {
-        if !self.gated {
-            log::warn!(
-                "{0} Lagrangian: the symmetry gate is off ([{0}_response] symmetry_gate = false): \
-                 X^L's symmetry is not checked",
-                self.method
-            );
-        }
         let dev = |span| scratch.device(GPU0, span);
         Tenants {
-            method: self.method,
-            f: self.f,
-            roots: self.roots,
-            seeds: self.seeds,
-            dim: self.dim,
-            count: self.count,
-            overlaps: self.overlaps.map(dev),
+            downstream: self.downstream.carved(scratch, lent),
             arrays: dev(self.arrays),
             bars: dev(self.bars),
-            y: dev(self.y),
-            a: dev(self.a),
-            z: dev(self.z),
-            w_act: dev(self.w_act),
-            packed: dev(self.packed),
             h_held: self.h_held.map(dev),
-            scratch: dev(self.scratch),
-            sigma: self.sigma.carve(scratch, GPU0),
-            block: self.block.carve(scratch),
-            coupled: (self.coupled).map(|(spans, d)| (spans.carve(scratch), dev(d))),
-            host: Some(scratch.pinned(GPU0, self.host)),
-            work: scratch.pinned(GPU0, self.work),
-            gated: self.gated,
-            folded: false,
-            gate: self.gate.map(|g| g.carve(scratch, lent)),
             stage: self.stage.map(|(slots, ends)| Stage {
                 slots: dev(slots),
                 ends: ends.map(|end| Some(scratch.pinned(GPU0, end))),
                 beside: None,
             }),
-            without_q_and_u: false,
             forward: None,
         }
     }

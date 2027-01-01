@@ -76,7 +76,8 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_recipes::einsum::{Block, permute};
 use residues::{core_scaled, derivative_fock, lagrangian_rdms, theta_folded, worst_blocks};
 
-use super::{GPU0, Tenants};
+use super::GPU0;
+use super::downstream::Tenants;
 use crate::functional::{Functional, LambdaMo};
 
 /// Past this a block of X^L's antisymmetric part is refused: the Z-vector's
@@ -148,10 +149,10 @@ impl Tenants<'_> {
     /// on gpu0, the root `vector` over `strings`, A on the host (`n_mo²`
     /// column-major, A_pq at `p + n_mo q`) and the multipliers Z over the
     /// packed pairs (`z_o`) and z in the root's full layout (`z_c`), as
-    /// [`Self::lagrangian`] leaves them: the six blocks' largest |A^L_pq|,
-    /// core–core, active–active, virtual–virtual, active–core, virtual–core
-    /// and virtual–active. [`Self::lagrangian`] runs it on its own A; a
-    /// caller passes another A to check one. The manager holds
+    /// the single state's Lagrangian leaves them: the six blocks' largest
+    /// |A^L_pq|, core–core, active–active, virtual–virtual, active–core,
+    /// virtual–core and virtual–active. That Lagrangian runs it on its own A;
+    /// a caller passes another A to check one. The manager holds
     /// `EriManager::active_space_least` and a J/K call of one density, as
     /// [`fock::build`] takes them. With the gate off, six zeros, nothing
     /// checked.

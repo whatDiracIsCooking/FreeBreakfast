@@ -12,40 +12,40 @@
 //! ```
 //!
 //! The tenants, [`Tenants`], are carved from one layout, [`Spans`], and every
-//! form runs on gpu0 over them. Each part is a child module, and its header
-//! holds the section the items' comments cite as the module's:
+//! form runs on gpu0 over them: the downstream's, which CASPT2 lays out
+//! alone, and the builders' beside them. Each part is a child module, and
+//! its header holds the section the items' comments cite as the module's:
 //!
 //! - `single`: [`Tenants::lagrangian`] and its steps, the single state's.
 //! - `qd`: "The QD Lagrangian in the W form", [`Tenants::qd_lagrangian`] and
 //!   the forms beside it.
 //! - `qd_steps`: "Dynamic weights", and the W form's steps behind `qd`'s
 //!   entry points.
-//! - `downstream`: "The downstream", [`Tenants::inactive`] and
-//!   [`Tenants::respond`], what follows any functional's adjoint.
+//! - [`downstream`]: its own [`Tenants`](downstream::Tenants) and
+//!   [`Spans`](downstream::Spans), and "The downstream", what follows any
+//!   functional's adjoint.
 //! - `forward`: "The state form", [`Tenants::qd_forward`].
-//! - `gate`: "The symmetry gate", [`Tenants::gate`].
-//! - `spans`: the layout and its carve, [`Spans`].
+//! - `gate`: "The symmetry gate", [`downstream::Tenants::gate`].
+//! - `spans`: NEVPT2's layout and its carve, [`Spans`].
 //! - `w_checks`: W's refusals, and [`state`], a QD state's W.
 
 use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
-use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Error;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
-use fb_core_gpu::device::{DeviceSlice, ForkStream, Part, part};
+use fb_core_gpu::device::{ForkStream, Part};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::coupled;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, ResponseCounts};
-use fb_mcscf::zvector::{BlockTenants, Dynamic};
+use fb_mcscf::zvector::Dynamic;
 
 use super::qd_adjoint::QdAdjoint;
 use super::sc::ClassEnergies;
-use crate::functional::Functional;
 use crate::integrals::BRead;
 use crate::zc;
 
+pub mod downstream;
 mod forward;
 mod gate;
 mod qd;
@@ -54,11 +54,10 @@ mod single;
 mod spans;
 mod w_checks;
 
-use gate::Gate;
-pub use qd_steps::downstream::{
+pub use downstream::own_fock::{OwnBars, OwnFock, OwnFocks, OwnInactive};
+pub use downstream::steps::{
     CasPart, FockSeed, FockTerms, Inactive, Lent, PairRule, Responded, Shape,
 };
-pub use qd_steps::own_fock::{OwnBars, OwnFock, OwnFocks, OwnInactive};
 pub use spans::Spans;
 pub(crate) use w_checks::check_w;
 pub use w_checks::state;
@@ -257,41 +256,16 @@ struct Stage<'a> {
     beside: Option<[&'a ForkStream; 2]>,
 }
 
-/// The Lagrangian's tenants carved from a lease for one body
-/// ([`Spans::carve`]).
+/// NEVPT2's tenants carved from a lease for one body ([`Spans::carve`]): the
+/// downstream's, and what its builders and its forward take beside them.
 pub struct Tenants<'a> {
-    /// The method its messages name ([`Shape::method`]).
-    method: &'static str,
-    f: Functional,
-    roots: usize,
-    /// The seeds E\[W\] backwards takes at once ([`Spans::streamed`]'s), a
-    /// set of bars and a ȳ each.
-    seeds: usize,
-    dim: usize,
-    count: usize,
-    overlaps: Option<DeviceScratch<'a, f64>>,
+    /// What follows E\[W\]'s adjoint, and the walk's scratch and host end.
+    pub downstream: downstream::Tenants<'a>,
     arrays: DeviceScratch<'a, f64>,
     bars: DeviceScratch<'a, f64>,
-    y: DeviceScratch<'a, f64>,
-    a: DeviceScratch<'a, f64>,
-    z: DeviceScratch<'a, f64>,
-    w_act: DeviceScratch<'a, f64>,
-    packed: DeviceScratch<'a, f64>,
     /// The second seed's h̄ from [`Self::qd_backwards_rows`] until its
     /// [`Self::qd_rest_rows`], [`Spans::streamed`]' at two seeds.
     h_held: Option<DeviceScratch<'a, f64>>,
-    scratch: DeviceScratch<'a, f64>,
-    sigma: Sigma<'a>,
-    block: BlockTenants<'a>,
-    /// [`Spans`]' `coupled`, carved: step 6 takes the coupled solve.
-    coupled: Option<(coupled::Tenants<'a>, DeviceScratch<'a, f64>)>,
-    host: Option<PinnedScratch<'a, f64>>,
-    work: PinnedScratch<'a, f64>,
-    /// [`Spans`]' `gated`.
-    gated: bool,
-    /// Whether a folded solve has said it skips the gate.
-    folded: bool,
-    gate: Option<Gate<'a>>,
     /// The streamed walk's stage slots and their host ends, the streamed
     /// layout's alone.
     stage: Option<Stage<'a>>,
@@ -299,15 +273,6 @@ pub struct Tenants<'a> {
     /// reads it (unless held, [`Tenants::hold_forward`]) or another build
     /// writes them.
     forward: Option<Forward>,
-    /// A control for the steps' tests, false when carved: true takes
-    /// W′ = 0 in [`Tenants::qd_lagrangian_dynamic`], q and u zero and the
-    /// Z-vector the fixed-weight solve's (no `Dynamic` term in H̃; p and a
-    /// still reported), the fixed-weight Lagrangian at the converged
-    /// weights, which misses a dynamically weighted reference
-    /// (`docs/nevpt2_gradient.md`, "The bars"); its gate's blocks are
-    /// returned, not refused.
-    #[doc(hidden)]
-    pub without_q_and_u: bool,
 }
 
 /// A QD forward's build in the tenants' arrays ([`Tenants::qd_forward`]):
@@ -331,21 +296,6 @@ impl<'a> Tenants<'a> {
         if let Some(stage) = &mut self.stage {
             stage.beside = Some(streams);
         }
-    }
-
-    /// A of E_corr + Φ, `n_mo²` column-major on gpu0, A_pq at
-    /// `p + n_mo q`, after [`Self::lagrangian`].
-    #[must_use]
-    pub fn a(&self) -> Part<'_, f64> {
-        part(&self.a, 0, self.a.len())
-    }
-
-    /// y + y^c, raw, the root's CI vector's layout on gpu0, after
-    /// [`Self::lagrangian`]; of a QD Lagrangian every root's, the first
-    /// seed's.
-    #[must_use]
-    pub fn y(&self) -> Part<'_, f64> {
-        part(&self.y, 0, self.roots * self.dim)
     }
 }
 

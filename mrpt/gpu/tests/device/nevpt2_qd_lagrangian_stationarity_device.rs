@@ -342,8 +342,8 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                     }
 
                     // ‖(b_o, b_c, b_Θ)‖ from the run's A and ȳ.
-                    let a = download(held, &tenants.a(), mm, &mut bufs.host)?;
-                    let y = download(held, &tenants.y(), nr * dim, &mut bufs.host)?;
+                    let a = download(held, &tenants.downstream.a(), mm, &mut bufs.host)?;
+                    let y = download(held, &tenants.downstream.y(), nr * dim, &mut bufs.host)?;
                     let dot =
                         |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
                     let root = |r: usize| &roots[r * dim..(r + 1) * dim];

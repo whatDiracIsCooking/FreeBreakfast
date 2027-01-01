@@ -1,4 +1,4 @@
-//! Holds the stages of the W form's rest behind [`Tenants::rest`]: the
+//! Holds the stages behind [`Tenants::inactive`] and [`Tenants::respond`]: the
 //! orbital source, z^c and Φ^SA, the dynamic weights' terms, the right-hand
 //! sides' rows, the Z-vector and the gate.
 //!
@@ -21,10 +21,9 @@ use fb_mcscf::zvector::{BlockTenants, Dynamic, Lambda};
 use fb_mcscf::{coupled, home};
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::gate::{Over, Source, refuse};
-use super::super::{
-    Adjoints, FockTerms, GPU0, Gate, Point, Response, Solved, Tenants, log_zvector,
-};
+use super::super::gate::{Gate, Over, Source, refuse};
+use super::super::{Adjoints, FockTerms, GPU0, Point, Response, Solved, log_zvector};
+use super::Tenants;
 use crate::functional::{Functional, LambdaAt, orbital_source};
 use crate::integrals::BRead;
 use crate::zc;
