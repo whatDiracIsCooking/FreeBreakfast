@@ -188,6 +188,7 @@ use fb_core_gpu::testing::upload;
 use fb_io::npy::read_npy;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::class_solve::ClassEnergies as PcEnergies;
 use fb_mrpt::inputs::EnergyInputs;
 use fb_mrpt::integrals::{Counts, MoBlocks};
 use fb_mrpt::nevpt2::pc;
@@ -240,8 +241,7 @@ pub(crate) fn case(name: &str) -> PathBuf {
     crate::common::data_dir().join("qd_nevpt2").join(name)
 }
 
-/// The golden array `name` under `dir`, its shape and its elements
-/// row-major.
+/// The golden array `name` under `dir`, its shape and its elements row-major.
 pub(crate) fn must(dir: &Path, name: &str) -> (Vec<usize>, Vec<f64>) {
     let a = read_npy(&dir.join(format!("{name}.npy")))
         .unwrap_or_else(|e| panic!("{dir:?} carries {name}: {e}"));
@@ -705,9 +705,9 @@ fn pc_couplings(
     gpu: &GpuResources,
     case: &Case,
     pairs: &[Option<EnergyInputs<'_>>],
-    kets: &[pc::ClassEnergies],
+    kets: &[PcEnergies],
     batch: Batch,
-) -> fb_core::error_handling::Result<Vec<Option<pc::ClassEnergies>>> {
+) -> fb_core::error_handling::Result<Vec<Option<PcEnergies>>> {
     let n = case.counts.act;
     let lwork = syevd_lwork(1..=n.pow(3).max(2 * n * n), |k| gpu.syevd_lwork(k)).unwrap();
     let (dev, pinned) = pc::class_energies_scratch(&case.counts, batch, lwork).unwrap();
@@ -736,7 +736,7 @@ fn pc_class_energies(
     gpu: &GpuResources,
     case: &Case,
     inputs: &EnergyInputs<'_>,
-) -> fb_core::error_handling::Result<pc::ClassEnergies> {
+) -> fb_core::error_handling::Result<PcEnergies> {
     let n = case.counts.act;
     let batch = Batch::Width(0);
     let lwork = syevd_lwork(1..=n.pow(3).max(2 * n * n), |k| gpu.syevd_lwork(k)).unwrap();
@@ -762,7 +762,7 @@ fn pc_class_energies(
 /// Every element of `got` against the case's PC goldens: each class's
 /// coupling and the total within `GOLDEN`, each cut count its ket's. The
 /// largest miss.
-fn pc_against_goldens(name: &str, case: &Case, got: &[Option<pc::ClassEnergies>]) -> f64 {
+fn pc_against_goldens(name: &str, case: &Case, got: &[Option<PcEnergies>]) -> f64 {
     let n = case.n;
     let dir = self::case(name);
     let (couplings, heff2, dropped) = (
@@ -827,7 +827,7 @@ fn pc_couplings_are_the_goldens(names: &[&str]) {
         let three = Batch::Width(3);
         let diagonal =
             pc_couplings(&budget, &gpu, &case, &case.pairs(|i, j| i == j), &[], three).unwrap();
-        let kets: Vec<pc::ClassEnergies> = (0..n)
+        let kets: Vec<PcEnergies> = (0..n)
             .map(|j| diagonal[j * n + j].clone().unwrap())
             .collect();
         let mut split = diagonal.clone();
@@ -1025,7 +1025,7 @@ pub(crate) fn pc_uniform(
     pairs: &[Option<EnergyInputs<'_>>],
     (h, block): (&[f64], bool),
     batch: Batch,
-) -> fb_core::error_handling::Result<Vec<pc::ClassEnergies>> {
+) -> fb_core::error_handling::Result<Vec<PcEnergies>> {
     let (n, roots) = (case.counts.act, case.n);
     let top = roots * n.pow(3).max(2 * n * n);
     let lwork = syevd_lwork(1..=top, |k| gpu.syevd_lwork(k)).unwrap();
@@ -1058,7 +1058,7 @@ fn diagonal_h(name: &str, n: usize) -> Vec<f64> {
 }
 
 /// H_eff = h + ½ (C + Cᵀ)'s eigenvalues, ascending, through `qd::heff`.
-pub(crate) fn uniform_eigenvalues(h: &[f64], got: &[pc::ClassEnergies], n: usize) -> Vec<f64> {
+pub(crate) fn uniform_eigenvalues(h: &[f64], got: &[PcEnergies], n: usize) -> Vec<f64> {
     let diagonal: Vec<f64> = (0..n).map(|k| h[k * (n + 1)]).collect();
     let totals: Vec<f64> = (0..n * n)
         .map(|at| got[at].total + if at % (n + 1) == 0 { 0.0 } else { h[at] })

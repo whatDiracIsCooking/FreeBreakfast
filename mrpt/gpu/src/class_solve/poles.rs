@@ -28,9 +28,9 @@ impl Poles {
         }
     }
 
-    /// The uniform walk's over a span of `dim` (the module's "The uniform
-    /// solve"): a mode whose numerators are at round-off is skipped.
-    pub(in crate::nevpt2) fn uniform(dim: usize) -> Self {
+    /// The uniform walk's over a span of `dim` (`nevpt2::pc`'s "The
+    /// uniform solve"): a mode whose numerators are at round-off is skipped.
+    pub(crate) fn uniform(dim: usize) -> Self {
         Self {
             dead: Some(NOISE * f64::EPSILON * (dim as f64).sqrt()),
             ..Self::new()
@@ -41,7 +41,7 @@ impl Poles {
     /// partner's where the class pairs, counts in a tuple whose largest
     /// numerator is `scale`: always but in the uniform walk, where both at
     /// round-off of `scale` make it carry nothing.
-    pub(in crate::nevpt2) fn live(&self, y: f64, partner: Option<f64>, scale: f64) -> bool {
+    pub(crate) fn live(&self, y: f64, partner: Option<f64>, scale: f64) -> bool {
         self.dead.is_none_or(|dead| {
             let floor = dead * scale;
             y.abs() > floor || partner.is_some_and(|p| p.abs() > floor) || y.is_nan()
@@ -50,13 +50,13 @@ impl Poles {
 
     /// The smallest `|λ + Δ|` added, infinite with none, NaN where one
     /// was NaN.
-    pub(in crate::nevpt2) fn nearest(&self) -> f64 {
+    pub(crate) fn nearest(&self) -> f64 {
         self.nearest.0.abs()
     }
 
     /// One mode of one tuple: its denominator and its amplitude, a NaN
     /// taken as the nearest and the strongest, so it is refused.
-    pub(in crate::nevpt2) fn add(&mut self, den: f64, g: f64) {
+    pub(crate) fn add(&mut self, den: f64, g: f64) {
         if den.is_nan() || den.abs() < self.nearest.0.abs() {
             self.nearest = (den, g);
         }
@@ -68,19 +68,14 @@ impl Poles {
 
     /// The round-off level of a numerator in the uniform walk, `None` in
     /// every other.
-    pub(in crate::nevpt2) fn dead(&self) -> Option<f64> {
+    pub(crate) fn dead(&self) -> Option<f64> {
         self.dead
     }
 
     /// A batch's poles formed on the device, [`fb_ci::srsi::finish`]'s
     /// fields: its nearest and its strongest `(λ + Δ, g)` and its largest
     /// `|λ + Δ|`, taken as [`Poles::add`] takes a mode's.
-    pub(in crate::nevpt2) fn merge(
-        &mut self,
-        nearest: (f64, f64),
-        strongest: (f64, f64),
-        largest: f64,
-    ) {
+    pub(crate) fn merge(&mut self, nearest: (f64, f64), strongest: (f64, f64), largest: f64) {
         if nearest.0.is_nan() || nearest.0.abs() < self.nearest.0.abs() {
             self.nearest = nearest;
         }
@@ -92,7 +87,7 @@ impl Poles {
 
     /// The smallest `|λ + Δ|`, the largest `|g|` and the largest `|λ + Δ|`.
     #[cfg(test)]
-    pub(in crate::nevpt2) fn bounds(&self) -> (f64, f64, f64) {
+    pub(crate) fn bounds(&self) -> (f64, f64, f64) {
         (self.nearest.0.abs(), self.strongest.1.abs(), self.largest)
     }
 

@@ -7,7 +7,8 @@ use fb_core_gpu::device::{DeviceSliceMut, HostSliceMut, PartMut, part, part_mut}
 
 use super::super::held::{Held, HeldField};
 use super::{Stack, Stacked};
-use crate::nevpt2::pc::{Solved, Walk, right_sides};
+use crate::class_solve::{Solved, Walk};
+use crate::nevpt2::pc::right_sides;
 
 /// The forward's pencil over every root's span, its U onto the stack's
 /// tenant; of a fixed walk the held set's U and λ, nothing solved.

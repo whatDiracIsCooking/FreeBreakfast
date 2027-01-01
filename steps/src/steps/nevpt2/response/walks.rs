@@ -10,13 +10,14 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
 use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::class_solve;
 use fb_mrpt::inputs::EnergyBars;
 use fb_mrpt::integrals::{BlockSource, Counts, LambdaTarget};
 use fb_mrpt::nevpt2::adjoint::Built;
 use fb_mrpt::nevpt2::pc_lift::KEPT;
 use fb_mrpt::nevpt2::qd_adjoint::{QdBuilt, SeedHandoff};
 use fb_mrpt::nevpt2::sc::{ClassEnergies, ClassEnergy};
-use fb_mrpt::nevpt2::{pc, pc_adjoint, qd, sc_adjoint};
+use fb_mrpt::nevpt2::{pc_adjoint, qd, sc_adjoint};
 
 /// The class walk backwards over `built`'s inputs and the blocks `blocks`
 /// (`built`'s own, or the streamed source over B's host end), SC's or
@@ -105,7 +106,7 @@ pub(super) fn walk_back(
 ///
 /// # Errors
 /// `Numerical` as above.
-fn thin_kept(classes: &[pc::ClassEnergy; 8]) -> Status {
+fn thin_kept(classes: &[class_solve::ClassEnergy; 8]) -> Status {
     let thin: Vec<String> = (Class::ALL.iter().zip(classes))
         .filter(|(_, c)| c.kept > 0.0 && c.kept < KEPT)
         .map(|(class, c)| format!("{class:?} keeps {:.3e}", c.kept))

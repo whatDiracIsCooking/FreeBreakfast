@@ -26,10 +26,10 @@ use super::layout::{
 #[cfg(doc)]
 use super::pairs::paired;
 use crate::class::{self, Batch, Class};
+use crate::class_solve::{ClassEnergy, Cut, Poles, Solved, Walk, finish_shifted};
 use crate::inputs::EnergyInputs;
 use crate::integrals::{Counts, ExtBlock, MoBlocks, slab};
 use crate::intermediates::Intermediate;
-use crate::nevpt2::pc::{ClassEnergy, Cut, Poles, Solved, Walk, finish_shifted};
 use crate::nevpt2::sc;
 
 /// Returns the uncoupled energy, cut and amplitudes of `class` for the

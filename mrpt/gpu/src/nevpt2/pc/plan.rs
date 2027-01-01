@@ -4,12 +4,13 @@ use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::widest_in;
 
 use super::super::sc::{self};
-use super::{S3_METRIC, S3_ONE_BODY, SIR_S22, SRS_METRIC, h1e_v_dims, matrices};
+use super::h1e_v_dims;
 #[cfg(doc)]
 use super::{class_energies, class_energy};
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
+use crate::class_solve::{matrices, regroup_scratch};
 use crate::integrals::Counts;
 use crate::intermediates::einsum_scratch;
 
@@ -20,29 +21,6 @@ pub(super) struct Plan {
     /// Doubles on gpu0 and pinned.
     pub(super) device: usize,
     pub(super) pinned: usize,
-}
-
-/// The doubles of scratch the regrouping of a class's S, K and S₁ takes
-/// beside the solve's matrices.
-pub(crate) fn regroup_scratch(class: Class, n: usize) -> Result<usize> {
-    let all = [n; 6];
-    Ok(match class {
-        Class::Srs => einsum_scratch(SRS_METRIC, &[&all[..4]], &all[..4])?,
-        Class::Sr | Class::Si => einsum_scratch(S3_METRIC, &[&all], &all)?.max(einsum_scratch(
-            S3_ONE_BODY,
-            &[&all[..4]],
-            &all[..4],
-        )?),
-        Class::Sir => SIR_S22.iter().try_fold(0, |most, &(spec, _)| {
-            let ops: &[&[usize]] = if spec.contains(',') {
-                &[&all[..2], &all[..2]]
-            } else {
-                &[&all[..4]]
-            };
-            Ok::<_, Error>(most.max(einsum_scratch(spec, ops, &all[..4])?))
-        })?,
-        _ => 0,
-    })
 }
 
 /// Returns the `(device, pinned)` doubles of scratch [`class_energy`]

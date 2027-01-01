@@ -7,7 +7,7 @@
 //! **The coordinates** are each class's orthonormal ones, one vector over
 //! the eight in [`CLASSES`]' order: Sr's, Si's and Sir's PC's per-tuple
 //! coordinates over U
-//! ([`ClassEnergy::g`](crate::nevpt2::pc::ClassEnergy::g)'s layout), and
+//! ([`ClassEnergy::g`](crate::class_solve::ClassEnergy::g)'s layout), and
 //! the paired classes' ± ones ([`Paired`], the + block then the −). There
 //! the metric is 1 and the equation is
 //!

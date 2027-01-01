@@ -12,12 +12,12 @@ use fb_core_gpu::device::{
     part_mut, split_at_mut,
 };
 
-use super::super::pc::{dispatch, relative_cut};
 use super::super::pc_adjoint::{Held, HeldField, matrices_len, transition_matrices_len};
 use super::super::pc_hvp::{ENTRY, Rotation, algebra_len, put_with, rows_len};
 use super::super::pc_lift::kept_refusal;
 use super::super::sc_hvp::{line_step, shifted_lens};
 use crate::class::{Batch, Class, shares, sizes, tuples};
+use crate::class_solve::{dispatch, relative_cut};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 

@@ -18,10 +18,10 @@ use super::solve::{FixedT, held_solve, keep_matrices, lend_rows, report_solve, u
 use super::totals::{Totals, held_sums, kept_span, report_sums, srsi_tail};
 use super::{Back, Fixed, Kept, Of, Out};
 use crate::class::{Class, shares, t_dims, t1_dims, tuples};
+use crate::class_solve::{ClassEnergy, Solved, Walk, dispatch};
 use crate::integrals::{BlockSource, LambdaTarget};
 use crate::intermediates::Intermediate;
 use crate::intermediates::adjoint::offsets;
-use crate::nevpt2::pc::{ClassEnergy, Solved, Walk, dispatch};
 
 /// What every phase of a carved walk reads: the class and how it is
 /// walked, a fixed walk's held set, the batch's `step` over `extent`,

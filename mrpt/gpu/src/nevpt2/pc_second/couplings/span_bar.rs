@@ -9,7 +9,6 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, HostSliceMut, OP_N, OP_T, PartMut, part, part_mut, split_at_mut,
 };
 
-use super::super::super::pc::dispatch;
 use super::super::super::pc_adjoint::{Held, HeldField, Rows, couplings_walk};
 use super::super::super::pc_hvp::{FAR, add, at_base, put, put_with, span_bar_dot, with_read};
 use super::super::super::sc_hvp::LINE;
@@ -17,6 +16,7 @@ use super::super::frame::{Bar, Frame, span_bar_second};
 use super::super::rows::{Multiplied, walk_at, walk_base};
 use super::super::span::{Leak, Sink, Turned};
 use super::{Extents, Pass, Walk};
+use crate::class_solve::dispatch;
 
 impl<K, D, B, P, L, H, I, N> Pass<'_, '_, '_, '_, '_, K, D, B, P, L, H, I, N>
 where

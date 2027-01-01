@@ -12,8 +12,8 @@ use super::super::classes::{OrbitalEnergies, exchanged, tuple_delta, tuple_orbit
 use super::super::{Inputs, Solved};
 use super::{BASIS, Bars, Form};
 use crate::class::{Class, sizes};
+use crate::class_solve::Walk;
 use crate::integrals::Counts;
-use crate::nevpt2::pc::Walk;
 
 /// The form over its tuples, on the host: a paired class's two ± blocks,
 /// or the one block of a class with none, over PC's U and its tuples.

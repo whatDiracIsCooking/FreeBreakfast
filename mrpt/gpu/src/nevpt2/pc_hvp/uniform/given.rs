@@ -10,7 +10,7 @@ use fb_core_gpu::device::{DeviceSlice, HostSliceMut, PartMut};
 use super::lends::Lends;
 use super::{Extents, Given};
 use crate::class::{Class, shares, sizes, tuples};
-use crate::nevpt2::pc::relative_cut;
+use crate::class_solve::relative_cut;
 use crate::nevpt2::pc_hvp::energy::{ENTRY, Rotation};
 use crate::nevpt2::pc_hvp::frame_turn::FrameTurn;
 use crate::nevpt2::pc_hvp::uniform_slabs::{shifted_pairs_len, uniform_algebra_len};

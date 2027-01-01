@@ -30,10 +30,10 @@ use fb_recipes::einsum::{Block, permute};
 use super::super::classes::Metric;
 use super::{Bars, DRESSING, connected_lens, label_dims};
 use crate::class::Class;
+use crate::class_solve::Walk;
 use crate::inputs::EnergyInputs;
 use crate::intermediates::adjoint::whole_mut;
 use crate::intermediates::einsum;
-use crate::nevpt2::pc::Walk;
 
 /// S's expression backwards, from S̄ onto the RDMs and from Ā onto the
 /// connected ones.

@@ -48,12 +48,12 @@ use super::qd_line::{QdInputs, QdLineWalks, QdRoom, qd_line_product, qd_line_scr
 #[cfg(doc)]
 use super::qd_sc::{QdScCubicProduct, qd_sc_cubic_product_scratch};
 use crate::class::Batch;
+use crate::class_solve;
 use crate::integrals::Counts;
 use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::hessian_product::{
     pc_hessian_product_pool, pc_qd_walk_back, product_len, store_len,
 };
-use crate::nevpt2::pc;
 use crate::nevpt2::pc_adjoint::{Held, HeldPool, Pooled, pc_effective_hamiltonian_adjoint_scratch};
 use crate::nevpt2::pc_lift::LIFT_OVERLAP;
 use crate::nevpt2::qd_adjoint::{QdAdjoint, QdBuilt};
@@ -72,7 +72,7 @@ pub struct QdPcCubicProduct {
     /// [`qd_adjoint()`](crate::nevpt2::qd_adjoint::qd_adjoint)'s at the point: PC's
     /// pair walk's n² elements at the floor, ε_SA, γ̄_SA and the weights'
     /// bars.
-    pub adjoint: QdAdjoint<Vec<pc::ClassEnergies>>,
+    pub adjoint: QdAdjoint<Vec<class_solve::ClassEnergies>>,
     /// Φ^SA = ⟨z, f^SA⟩ at the point.
     pub phi: f64,
     /// p̈_r a root, as [`QdScCubicProduct::p_ddot`].
@@ -343,7 +343,7 @@ where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
 {
-    type Walked = Vec<pc::ClassEnergies>;
+    type Walked = Vec<class_solve::ClassEnergies>;
     type Report = PcQdLifts;
     type Second = ();
 
@@ -354,7 +354,7 @@ where
         &mut self,
         qd: &QdBuilt<'_>,
         room: QdRoom<'_, '_, '_, '_, '_, H>,
-    ) -> Result<Vec<pc::ClassEnergies>> {
+    ) -> Result<Vec<class_solve::ClassEnergies>> {
         let (elements, walked) = pc_qd_walk_back(
             self.gpu,
             &self.counts,

@@ -27,6 +27,7 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMu
 
 use super::{omissions, states};
 use crate::class::{self, Batch, Class};
+use crate::class_solve;
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 use crate::nevpt2::pc;
@@ -36,7 +37,7 @@ use crate::nevpt2::sc::nearer;
 /// blocks `blocks` on gpu0, as [`sc_effective_hamiltonian`](super::sc_effective_hamiltonian) takes them.
 ///
 /// Either every diagonal entry is given and `kets` is empty, or none is
-/// and `kets` holds the n states' own [`pc::ClassEnergies`], a diagonal
+/// and `kets` holds the n states' own [`class_solve::ClassEnergies`], a diagonal
 /// call's elements, whose U and amplitudes are the kets.
 ///
 /// Each element is the entry's eight classes: at I = J state I's
@@ -54,7 +55,7 @@ use crate::nevpt2::sc::nearer;
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_gpu::device::GpuResources;
 /// use fb_mrpt::integrals::{Counts, MoBlocks};
-/// use fb_mrpt::nevpt2::pc::ClassEnergies;
+/// use fb_mrpt::class_solve::ClassEnergies;
 /// use fb_mrpt::nevpt2::qd::pc_effective_hamiltonian;
 /// use fb_mrpt::class::Batch;
 /// use fb_mrpt::inputs::EnergyInputs;
@@ -120,14 +121,14 @@ pub fn pc_effective_hamiltonian<H, I>(
     counts: &Counts,
     blocks: &impl BlockSource,
     pairs: &[Option<EnergyInputs<'_>>],
-    kets: &[pc::ClassEnergies],
+    kets: &[class_solve::ClassEnergies],
     batch: Batch,
     floor: f64,
     host: &mut Option<H>,
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
-) -> Result<Vec<Option<pc::ClassEnergies>>>
+) -> Result<Vec<Option<class_solve::ClassEnergies>>>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -178,14 +179,14 @@ pub fn pc_effective_hamiltonian_with_denominator<H, I>(
     counts: &Counts,
     blocks: &impl BlockSource,
     pairs: &[Option<EnergyInputs<'_>>],
-    kets: &[pc::ClassEnergies],
+    kets: &[class_solve::ClassEnergies],
     batch: Batch,
     floor: f64,
     host: &mut Option<H>,
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
-) -> Result<(Vec<Option<pc::ClassEnergies>>, f64)>
+) -> Result<(Vec<Option<class_solve::ClassEnergies>>, f64)>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -249,7 +250,7 @@ pub fn pc_effective_hamiltonian_with_denominator_into<H, I>(
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
-) -> Result<(Vec<Option<pc::ClassEnergies>>, f64)>
+) -> Result<(Vec<Option<class_solve::ClassEnergies>>, f64)>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -309,9 +310,9 @@ struct Shared<'c, B, H, I, S, F> {
 fn pc_effective<B, H, I, S, F>(
     shared: Shared<'_, B, H, I, S, F>,
     pairs: &[Option<EnergyInputs<'_>>],
-    kets: &[pc::ClassEnergies],
+    kets: &[class_solve::ClassEnergies],
     mut span: Option<&mut [f64]>,
-) -> Result<(Vec<Option<pc::ClassEnergies>>, f64)>
+) -> Result<(Vec<Option<class_solve::ClassEnergies>>, f64)>
 where
     B: BlockSource,
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
@@ -348,7 +349,7 @@ where
         clippy::disallowed_macros,
         reason = "n² elements of eight classes' sums and the diagonal's kets, the call's answer"
     )]
-    let mut out: Vec<Option<pc::ClassEnergies>> = vec![None; n * n];
+    let mut out: Vec<Option<class_solve::ClassEnergies>> = vec![None; n * n];
     let mut nearest = f64::INFINITY;
     if own {
         // Each ket's couplings summed inside its own walk, from its
@@ -395,7 +396,7 @@ where
                     continue;
                 };
                 let of = &kets[ket];
-                let classes: Vec<pc::ClassEnergy> = Class::ALL
+                let classes: Vec<class_solve::ClassEnergy> = Class::ALL
                     .iter()
                     .zip(&of.classes)
                     .map(|(&class, of_ket)| {
@@ -407,9 +408,9 @@ where
                     })
                     .collect::<Result<_>>()?;
                 let total = classes.iter().map(|c| c.energy).sum();
-                let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+                let classes = <[class_solve::ClassEnergy; 8]>::try_from(classes)
                     .map_err(|_| Error::config("nevpt2 PC: not eight classes"))?;
-                out[bra * n + ket] = Some(pc::ClassEnergies { classes, total });
+                out[bra * n + ket] = Some(class_solve::ClassEnergies { classes, total });
             }
         }
     }
@@ -478,7 +479,7 @@ pub fn pc_effective_hamiltonian_uniform<H, I>(
     host_info: &mut Option<I>,
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
-) -> Result<Vec<pc::ClassEnergies>>
+) -> Result<Vec<class_solve::ClassEnergies>>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -509,7 +510,7 @@ where
             )));
         }
     }
-    let mut columns: Vec<Vec<pc::ClassEnergy>> = Vec::new();
+    let mut columns: Vec<Vec<class_solve::ClassEnergy>> = Vec::new();
     for &class in &Class::ALL {
         columns.push(pc::uniform_class(
             gpu,
@@ -528,11 +529,12 @@ where
     }
     (0..n * n)
         .map(|at| {
-            let classes: Vec<pc::ClassEnergy> = columns.iter().map(|of| of[at].clone()).collect();
+            let classes: Vec<class_solve::ClassEnergy> =
+                columns.iter().map(|of| of[at].clone()).collect();
             let total = classes.iter().map(|c| c.energy).sum();
-            let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+            let classes = <[class_solve::ClassEnergy; 8]>::try_from(classes)
                 .map_err(|_| Error::config("nevpt2 PC: not eight classes"))?;
-            Ok(pc::ClassEnergies { classes, total })
+            Ok(class_solve::ClassEnergies { classes, total })
         })
         .collect()
 }

@@ -11,8 +11,8 @@ use fb_core_gpu::device::{
 use super::super::held::{Held, HeldField, Report};
 use super::super::matrices::{Rebuilt, rebuilt};
 use crate::class::Class;
+use crate::class_solve::{Solved, Walk, dispatch, u_at};
 use crate::intermediates::Intermediate;
-use crate::nevpt2::pc::{Solved, Walk, dispatch, u_at};
 
 /// The solve's S, K and S₁ into `keep`, from where `solve_class` left
 /// them in `region`: S and K symmetrized at 0 and d², S₁ at 7d² + 3d.

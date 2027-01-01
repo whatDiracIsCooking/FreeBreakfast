@@ -56,9 +56,9 @@ use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, PartMut, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::class_solve::ClassEnergy;
 use fb_mrpt::inputs::EnergyBars;
 use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::pc::ClassEnergy;
 use fb_mrpt::nevpt2::pc_adjoint::{
     Held, class_couplings_walk, matrices_len, transition_matrices_len,
 };

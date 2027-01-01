@@ -37,6 +37,7 @@ use super::line::{At, Inputs, LineWalks, Room, line_product, line_scratch};
 #[cfg(doc)]
 use super::sc::sc_cubic_product_scratch;
 use crate::class::{Batch, Class};
+use crate::class_solve;
 use crate::integrals::Counts;
 use crate::nevpt2::adjoint::{Built, Functional};
 use crate::nevpt2::hessian_product::{
@@ -49,7 +50,7 @@ use crate::nevpt2::pc_hvp::{Rotation, class_energy_hvp_at};
 use crate::nevpt2::pc_lift::{Lift, kept_refusal};
 use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
 use crate::nevpt2::sc_second::{class_energy_second, second_scratch};
-use crate::nevpt2::{pc, pc_adjoint, pc_second, sc_hvp};
+use crate::nevpt2::{pc_adjoint, pc_second, sc_hvp};
 
 /// What [`pc_cubic_product`] returns beside the product.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,7 +58,7 @@ use crate::nevpt2::{pc, pc_adjoint, pc_second, sc_hvp};
 pub struct PcCubicProduct {
     /// PC's class energies at the point, as
     /// [`pc_hessian_product`](crate::nevpt2::hessian_product::pc_hessian_product)'s.
-    pub energies: pc::ClassEnergies,
+    pub energies: class_solve::ClassEnergies,
     /// Φ = ⟨z, f⟩ at the point.
     pub phi: f64,
     /// Each class's Schur lift in [`Class::ALL`]'s order along the line's CI
@@ -265,7 +266,7 @@ struct PcLineWalks<'r, 's, I> {
     pool: &'r HeldPool,
     store: PartMut<'s, f64>,
     bases: Vec<Held<Pooled>>,
-    energies: Option<pc::ClassEnergies>,
+    energies: Option<class_solve::ClassEnergies>,
     info: PartMut<'s, i32>,
     host_info: &'s mut Option<I>,
 }
@@ -339,14 +340,14 @@ where
             classes.push(energy);
         }
         let total = classes.iter().map(|c| c.energy).sum();
-        let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+        let classes = <[class_solve::ClassEnergy; 8]>::try_from(classes)
             .map_err(|_| Error::config(format!("{PC_WHO}: not eight classes")))?;
         let sc = classes.clone().map(|c| ClassEnergy {
             norm: 0.0,
             energy: c.energy,
             amplitudes: Vec::new(),
         });
-        self.energies = Some(pc::ClassEnergies { classes, total });
+        self.energies = Some(class_solve::ClassEnergies { classes, total });
         Ok(ClassEnergies { classes: sc, total })
     }
 

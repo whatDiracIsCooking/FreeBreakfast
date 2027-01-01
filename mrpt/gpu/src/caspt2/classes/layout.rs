@@ -9,9 +9,10 @@ use super::super::{Inputs, Refilling};
 #[cfg(doc)]
 use super::{class_block, class_energy};
 use crate::class::{self, Batch, Class};
+use crate::class_solve;
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
-use crate::nevpt2::{pc, sc};
+use crate::nevpt2::sc;
 
 /// The metric's intermediates of a class, each after those it reads: the
 /// last is S itself, or (Srs's) S's regrouping source; Srsi's S is dm1,
@@ -188,7 +189,7 @@ pub(in crate::caspt2) fn build_len(class: Class, c: &Counts) -> Result<usize> {
     let regroup = if class::one_body(class).is_some() {
         let d = class::sizes(class, c).0;
         let s22 = usize::from(class == Class::Sir) * n.pow(4);
-        d * class::n1(class, n) + s22 + pc::regroup_scratch(class, n)?
+        d * class::n1(class, n) + s22 + class_solve::regroup_scratch(class, n)?
     } else {
         0
     };
@@ -274,7 +275,7 @@ fn plan(class: Class, c: &Counts, width: usize, lwork: usize) -> Result<Plan> {
         });
     }
     let n1 = class::n1(class, n);
-    let solve = 7 * d * d + 3 * d + d * n1 + lwork.max(pc::regroup_scratch(class, n)?);
+    let solve = 7 * d * d + 3 * d + d * n1 + lwork.max(class_solve::regroup_scratch(class, n)?);
     let y = class::shares(class) * class::tuples(class, c, step) * d;
     let out = Block::whole(&class::y_dims(class, c, step, d));
     let t = Block::whole(&class::t_dims(class, n, d));

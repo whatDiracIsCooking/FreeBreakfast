@@ -1,7 +1,7 @@
 //! Takes the uniform walk's host sums into and out of the model Hamiltonian's eigenframe: C̄′, h̄ and every pair's C.
 
 use super::super::one_class::none;
-use crate::nevpt2::pc::{ClassEnergy, Solved};
+use crate::class_solve::{ClassEnergy, Solved};
 
 /// C̄′ = Vᵀ W̄ V into `cb`, the multipliers on the eigenframe's C′; `v`
 /// is V_MN, column-major: column N the eigenvector of e_N.

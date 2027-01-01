@@ -51,6 +51,7 @@ use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Class;
+use fb_mrpt::class_solve::ClassEnergies;
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::cubic_product::{
     pc_cubic_product, pc_cubic_product_pool, pc_cubic_product_scratch,
@@ -58,7 +59,6 @@ use fb_mrpt::nevpt2::cubic_product::{
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
 };
-use fb_mrpt::nevpt2::pc::ClassEnergies;
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::pc_lift::Lift;
 

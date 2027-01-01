@@ -20,7 +20,7 @@
 use std::path::{Path, PathBuf};
 
 use fb_mrpt::class::{Batch, Class};
-use fb_mrpt::nevpt2::pc::ClassEnergies;
+use fb_mrpt::class_solve::ClassEnergies;
 
 use crate::nevpt2_qd_device::{Case, card, case, must, pc_uniform, uniform_eigenvalues};
 

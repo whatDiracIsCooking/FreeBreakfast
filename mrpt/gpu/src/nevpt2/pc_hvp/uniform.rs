@@ -56,13 +56,13 @@ use fb_core_gpu::device::{
     part_mut, split_at_mut,
 };
 
-use super::super::pc::dispatch;
 use super::super::pc_adjoint::{Held, HeldPool};
 use super::algebra::put;
 use super::energy::Rotation;
 use super::frame_turn::FrameTurn;
 #[cfg(doc)]
 use super::uniform_slabs::uniform_hvp_scratch;
+use crate::class_solve::dispatch;
 use crate::inputs::{EnergyBars, EnergyInputs};
 mod given;
 mod lends;

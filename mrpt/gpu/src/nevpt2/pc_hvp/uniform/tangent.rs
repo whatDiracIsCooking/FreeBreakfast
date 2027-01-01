@@ -9,7 +9,7 @@ use fb_core_gpu::device::{
 };
 
 use super::Line;
-use crate::nevpt2::pc::{Poles, dispatch};
+use crate::class_solve::{Poles, dispatch};
 use crate::nevpt2::pc_adjoint::Pooled;
 use crate::nevpt2::pc_hvp::algebra::{put, with_read};
 use crate::nevpt2::pc_hvp::multipliers::{Pair, each_tuple, pair_closed};

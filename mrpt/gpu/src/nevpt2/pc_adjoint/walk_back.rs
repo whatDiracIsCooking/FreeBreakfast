@@ -30,7 +30,7 @@
 //!
 //! **The conditioning floor** is the forward's, an argument: the cut drops
 //! S's modes at or below `max(1e-13, 100 ε √d, floor)` of its largest
-//! eigenvalue ([`crate::nevpt2::pc`], "The cut"), the one `solve_class` the energy
+//! eigenvalue ([`crate::class_solve`], "The cut"), the one `solve_class` the energy
 //! and its reverse both run, so each is the other's at any floor.
 //!
 //! **Refusals.** The solve is the forward's, and its poles the forward's,
@@ -60,9 +60,10 @@ use self::phases::{Carved, Phases};
 use super::held::{Held, HeldField, Report, Rows};
 use super::one_class::{Ket, none};
 use crate::class::{Batch, Class, n1, sizes, tuples};
+use crate::class_solve::{ClassEnergy, Walk, dispatch, matrices};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
-use crate::nevpt2::pc::{ClassEnergy, Walk, dispatch, matrices, transition_matrices};
+use crate::nevpt2::pc::transition_matrices;
 
 /// The class a walk runs and how: its counts, its blocks and its ket
 /// with its bras, the batch asked for and the conditioning floor.

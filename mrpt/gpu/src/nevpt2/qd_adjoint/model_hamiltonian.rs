@@ -9,10 +9,10 @@ use fb_core::le;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut};
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::pc;
 use super::super::pc_adjoint::uniform_class_adjoint;
 use super::adjoint::{put, read};
 use crate::class::{Batch, Class};
+use crate::class_solve::{ClassEnergies, ClassEnergy};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, LambdaTarget};
 
@@ -133,7 +133,7 @@ pub fn pc_effective_hamiltonian_uniform_adjoint<H, I>(
     (host, host_info): (&mut Option<H>, &mut Option<I>),
     scratch: &mut impl DeviceSliceMut<f64>,
     info: &mut impl DeviceSliceMut<i32>,
-) -> Result<Vec<pc::ClassEnergies>>
+) -> Result<Vec<ClassEnergies>>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -151,7 +151,7 @@ where
     let given: Vec<&EnergyInputs<'_>> = pairs.iter().collect();
     #[expect(clippy::disallowed_macros, reason = "h̄, n² doubles on the host")]
     let mut h_bar = vec![0.0; n * n];
-    let mut columns: Vec<Vec<pc::ClassEnergy>> = Vec::new();
+    let mut columns: Vec<Vec<ClassEnergy>> = Vec::new();
     for &class in &Class::ALL {
         columns.push(uniform_class_adjoint(
             gpu,
@@ -237,11 +237,11 @@ where
     put(gpu, host, &mut first.h2e, bar.into_iter())?;
     (0..n * n)
         .map(|at| {
-            let classes: Vec<pc::ClassEnergy> = columns.iter().map(|of| of[at].clone()).collect();
+            let classes: Vec<ClassEnergy> = columns.iter().map(|of| of[at].clone()).collect();
             let total = classes.iter().map(|c| c.energy).sum();
-            let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+            let classes = <[ClassEnergy; 8]>::try_from(classes)
                 .map_err(|_| Error::config("nevpt2 PC uniform reverse: not eight classes"))?;
-            Ok(pc::ClassEnergies { classes, total })
+            Ok(ClassEnergies { classes, total })
         })
         .collect()
 }

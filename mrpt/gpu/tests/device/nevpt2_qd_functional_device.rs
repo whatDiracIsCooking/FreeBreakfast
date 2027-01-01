@@ -96,6 +96,7 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
 use fb_mrpt::class::Batch;
+use fb_mrpt::class_solve;
 use fb_mrpt::inputs::EnergyInputs;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
 use fb_mrpt::nevpt2::adjoint::{Functional, WalkStage, sc_adjoint};
@@ -131,13 +132,12 @@ const CI_TOLERANCE: f64 = 1e-12;
 const CI_ITERATIONS: usize = 200;
 /// The active electrons of each spin.
 const ELECTRONS: (usize, usize) = (2, 2);
-/// PC's floor, of S's largest eigenvalue. At the round-off cut a mode
-/// of S that a root's own metric annihilates is lifted by moving the root
-/// off its eigenvector, quadratically, past the cut at the stencil's
-/// points, where its amplitude is O(1): root 1's difference was 0.8
-/// against an adjoint of 8e-3. 1e-8 keeps every such mode dropped over
-/// the stencil, the dropped counts the guard's and constant over it (the
-/// generator asserts it).
+/// PC's floor, of S's largest eigenvalue. At the round-off cut a mode of S that
+/// a root's own metric annihilates is lifted by moving the root off its
+/// eigenvector, quadratically, past the cut at the stencil's points, where its
+/// amplitude is O(1): root 1's difference was 0.8 against an adjoint of 8e-3.
+/// 1e-8 keeps every such mode dropped over the stencil, the dropped counts the
+/// guard's and constant over it (the generator asserts it).
 const FLOOR: f64 = 1e-8;
 /// Every walk at its whole extent.
 const BATCH: Batch = Batch::Width(0);
@@ -727,7 +727,7 @@ fn sc_totals(e: &[ClassEnergies]) -> Vec<f64> {
 }
 
 /// The PC elements' totals.
-fn pc_totals(e: &[pc::ClassEnergies]) -> Vec<f64> {
+fn pc_totals(e: &[class_solve::ClassEnergies]) -> Vec<f64> {
     e.iter().map(|e| e.total).collect()
 }
 
@@ -738,7 +738,7 @@ fn functional_of(totals: &[f64]) -> f64 {
 
 /// PC's elements as SC's, their energies and totals alone, for
 /// `sc_adjoint`'s walk.
-fn as_sc(e: &pc::ClassEnergies) -> ClassEnergies {
+fn as_sc(e: &class_solve::ClassEnergies) -> ClassEnergies {
     let classes = e.classes.clone().map(|c| ClassEnergy {
         norm: 0.0,
         energy: c.energy,
@@ -804,7 +804,7 @@ fn forward(
         .map(|e| e.expect(given).total)
         .collect(),
         Walk::Pc => {
-            let elements: Vec<pc::ClassEnergies> = pc_effective_hamiltonian(
+            let elements: Vec<class_solve::ClassEnergies> = pc_effective_hamiltonian(
                 gpu,
                 &f.counts,
                 &qd.blocks(),

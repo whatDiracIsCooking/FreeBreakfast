@@ -13,9 +13,9 @@ use super::super::held::{Held, HeldField, Report};
 use super::super::one_class::Ket;
 use super::super::span::{span_basis, span_len};
 use crate::class::Class;
+use crate::class_solve::{ClassEnergy, Poles, Solved, Walk};
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
-use crate::nevpt2::pc::{ClassEnergy, Poles, Solved, Walk};
 
 /// The sums a walk keeps on the host: its energy and poles, an own
 /// walk's seed-free terms (each bra's coupling, and the orbital

@@ -180,7 +180,7 @@ F̂\|0⟩ out of the space.
 | Sir | D | E_ai E_tu ⊕ E_ti E_au | 2 n_act² | PC's two blocks | dm3f, dm3 | PC's Sir |
 
 A class's **metric** S, its **right-hand side** b_t = ⟨Ω_t\|H\|0⟩ and its
-basis order are PC-NEVPT2's, read through `nevpt2::pc` under their own
+basis order are PC-NEVPT2's, read through `class_solve` under their own
 names ([`nevpt2.md`](nevpt2.md), "SC and PC"). **The ± coordinates** of
 the paired classes (`classes`' "The ± coordinates" has the orders and
 T): each like pair p ≤ q, p < q for −, has the blocks (Ω_t ± Ω_t′)/√2 of

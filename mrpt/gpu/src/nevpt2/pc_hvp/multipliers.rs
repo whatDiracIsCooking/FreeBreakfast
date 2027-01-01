@@ -8,13 +8,13 @@ use fb_core_gpu::device::{
     DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part, part_mut, split_at_mut,
 };
 
-use super::super::pc::dispatch;
 use super::super::pc_adjoint::{Held, HeldField};
 use super::algebra::{put_with, with_read};
 use super::rows::Mults;
 #[cfg(doc)]
 use super::rows::rows_len;
 use crate::class::{Class, sizes, tuples};
+use crate::class_solve::dispatch;
 use crate::integrals::Counts;
 
 /// What a tuple's energy pairs its row with (the module's "The two

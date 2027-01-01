@@ -59,9 +59,9 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
 };
 
-use super::super::pc::dispatch;
 use super::super::pc_hvp::{Span, put, with_read};
 use crate::class::Class;
+use crate::class_solve::dispatch;
 
 /// The orders of a metric cut into `nd` dropped and `m` kept modes, `d` in
 /// all, and each as the BLAS dispatches it.

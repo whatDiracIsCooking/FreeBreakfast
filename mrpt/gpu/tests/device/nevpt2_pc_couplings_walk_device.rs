@@ -24,9 +24,9 @@ use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{GpuResources, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::class_solve;
 use fb_mrpt::inputs::EnergyBars;
 use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{
     self, class_couplings_walk, matrices_len, pc_effective_hamiltonian_adjoint,
     pc_effective_hamiltonian_adjoint_scratch,
@@ -180,7 +180,7 @@ fn at_the_own_walks_multipliers_it_is_the_couplings_adjoint() {
         let mut theirs = sets(&budget, &gpu, &c, &at);
         let mut their_lambda = upload(&budget, 0, stream, &vec![0.0; at.b.len()]).unwrap();
         let mut handed = Vec::new();
-        let elements: Vec<pc::ClassEnergies> = {
+        let elements: Vec<class_solve::ClassEnergies> = {
             let mut bars: Vec<EnergyBars<'_>> = Vec::new();
             let (first, rest) = theirs.split_at_mut(1);
             bars.push(bars_of(&mut first[0], None));

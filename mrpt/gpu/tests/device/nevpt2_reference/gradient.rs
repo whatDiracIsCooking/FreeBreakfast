@@ -120,6 +120,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, Responding, Response};
 use fb_mcscf::zvector::{Dynamic, response_tolerance_for, rotating_pairs};
 use fb_mcscf::{dynamic_response, nac, solve};
+use fb_mrpt::class_solve;
 use fb_mrpt::integrals::{Counts, Streamed, TILE_BYTES};
 use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::qd::heff;
@@ -150,8 +151,7 @@ pub(crate) struct Gradient {
     pub asymmetry: [f64; 6],
     /// The reference's roots' energies, hartree.
     pub roots: Vec<f64>,
-    /// Of a QD state, H_eff's eigenvalues ascending, hartree; empty
-    /// otherwise.
+    /// Of a QD state, H_eff's eigenvalues ascending, hartree; empty otherwise.
     pub eigenvalues: Vec<f64>,
     /// Of a state-specific SC walk, each class's perturbers the energy's
     /// guard dropped (|N| ≤ 1e-14, its amplitude 0), `Class::ALL`'s
@@ -1051,7 +1051,7 @@ fn uniform_elements<'a>(
     ),
     weights: &[f64],
     (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
-) -> Result<Vec<pc::ClassEnergies>> {
+) -> Result<Vec<class_solve::ClassEnergies>> {
     tenants.qd_forward_rows(
         gpu,
         (h_mo, b),
@@ -1071,7 +1071,7 @@ fn uniform_elements<'a>(
 /// with the couplings.
 fn turned_eigenvalues(
     energies: &[f64],
-    elements: &[pc::ClassEnergies],
+    elements: &[class_solve::ClassEnergies],
     (cos, sin): (f64, f64),
 ) -> Vec<f64> {
     let n = energies.len();
@@ -1216,7 +1216,7 @@ fn uniform_forward<H>(
     ),
     (host, scratch): (&mut Option<H>, &mut PartMut<'_, f64>),
     (host_info, info): (&mut Option<PinnedBuf<i32>>, &mut DeviceBuf<i32>),
-) -> Result<Vec<pc::ClassEnergies>>
+) -> Result<Vec<class_solve::ClassEnergies>>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
 {

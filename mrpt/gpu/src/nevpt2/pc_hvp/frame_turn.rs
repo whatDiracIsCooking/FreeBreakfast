@@ -17,7 +17,8 @@
 
 use fb_core::error_handling::{Error, Result};
 
-use super::super::pc::{frame, relative_cut};
+use super::super::pc::frame;
+use crate::class_solve::relative_cut;
 
 /// The model space's frame and its turn along ḣ (the module's "The
 /// uniform product"), every n × n matrix row-major: `h′ = V e Vᵀ`, the

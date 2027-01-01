@@ -32,13 +32,13 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
 };
 
-use super::super::pc::dispatch;
 use super::super::pc_adjoint::{Held, HeldField, Rows};
 use super::algebra::put_with;
 #[cfg(doc)]
 use super::body::class_couplings_hvp_at;
 use super::multipliers::{Pair, each_tuple};
 use crate::class::{Class, shares, sizes, tuples};
+use crate::class_solve::dispatch;
 use crate::integrals::Counts;
 
 /// The doubles of the rows [`class_couplings_hvp_at`] carries from one

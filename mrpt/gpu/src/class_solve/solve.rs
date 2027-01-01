@@ -17,7 +17,30 @@ use super::{
     Cut, S3_METRIC, S3_ONE_BODY, SIR_S22, SRS_METRIC, THRSHN, THRSHS, dispatch, relative_cut,
 };
 use crate::class::{Class, n1};
-use crate::intermediates::{Intermediate, einsum};
+use crate::intermediates::{Intermediate, einsum, einsum_scratch};
+
+/// The doubles of scratch the regrouping of a class's S, K and S₁ takes
+/// beside the solve's matrices.
+pub(crate) fn regroup_scratch(class: Class, n: usize) -> Result<usize> {
+    let all = [n; 6];
+    Ok(match class {
+        Class::Srs => einsum_scratch(SRS_METRIC, &[&all[..4]], &all[..4])?,
+        Class::Sr | Class::Si => einsum_scratch(S3_METRIC, &[&all], &all)?.max(einsum_scratch(
+            S3_ONE_BODY,
+            &[&all[..4]],
+            &all[..4],
+        )?),
+        Class::Sir => SIR_S22.iter().try_fold(0, |most, &(spec, _)| {
+            let ops: &[&[usize]] = if spec.contains(',') {
+                &[&all[..2], &all[..2]]
+            } else {
+                &[&all[..4]]
+            };
+            Ok::<_, Error>(most.max(einsum_scratch(spec, ops, &all[..4])?))
+        })?,
+        _ => 0,
+    })
+}
 
 /// A solve's tenants of its region, in order.
 struct Tenants<'r> {
@@ -46,15 +69,15 @@ struct Tenants<'r> {
 
 /// A class's basis size and the modes a cut keeps of it.
 #[derive(Clone, Copy)]
-pub(super) struct Modes {
-    pub(super) d: usize,
-    pub(super) m: usize,
+pub(crate) struct Modes {
+    pub(crate) d: usize,
+    pub(crate) m: usize,
 }
 
 /// Where a transition entry's T and t1 are laid.
-pub(super) struct Sides<'s, 'r> {
-    pub(super) t: &'s mut PartMut<'r, f64>,
-    pub(super) t1: &'s mut PartMut<'r, f64>,
+pub(crate) struct Sides<'s, 'r> {
+    pub(crate) t: &'s mut PartMut<'r, f64>,
+    pub(crate) t1: &'s mut PartMut<'r, f64>,
 }
 
 /// What a cut keeps of a metric's eigenvalues.
@@ -517,14 +540,14 @@ where
     }
 
     /// A transition entry's T and t1 against the ket's U `u_ket` (the
-    /// module's "A transition entry"): S and S₁ of the entry,
+    /// "A transition entry" of `nevpt2::pc`'s `energy`): S and S₁ of the entry,
     /// unsymmetrized, from its intermediates `get`; U, `d × m`
     /// column-major, put up;
     /// `T = Sᵀ U` laid row-major `d × m` (the column-major `m × d`
     /// `Uᵀ S`) and `t1 = S₁ᵀ U` laid row-major `n1 × m`. `region` the
     /// rest of the scratch.
     #[track_caller]
-    pub(super) fn transition<'m>(
+    pub(crate) fn transition<'m>(
         &mut self,
         class: Class,
         get: &impl Fn(Intermediate) -> Part<'m, f64>,
@@ -562,7 +585,7 @@ where
         Ok(())
     }
 
-    /// Sir's S and S₁ (the module's "Sir's basis"), row-major, into `s`
+    /// Sir's S and S₁ (the module's Sir blocks), row-major, into `s`
     /// and `s1`, and its K from a12 and a13 into `k` when given, its `S₂₂`
     /// built in `tmp` first, the einsums' scratch `work`.
     #[track_caller]

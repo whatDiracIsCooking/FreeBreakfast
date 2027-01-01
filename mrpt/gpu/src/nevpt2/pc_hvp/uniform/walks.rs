@@ -13,9 +13,10 @@ use fb_core_gpu::device::{
 use super::tangent::{Primed, Sums};
 use super::{Carved, Ends, Line};
 use crate::class::n1;
+use crate::class_solve::dispatch;
 use crate::inputs::EnergyInputs;
 use crate::integrals::MoBlocks;
-use crate::nevpt2::pc::{dispatch, frame, stack};
+use crate::nevpt2::pc::{frame, stack};
 use crate::nevpt2::pc_adjoint::{Pooled, uniform_walk};
 use crate::nevpt2::pc_hvp::algebra::{add, norm, put, with_read};
 use crate::nevpt2::pc_hvp::energy::{Rotation, laid};

@@ -17,10 +17,10 @@ use super::layout::{dyall, empty, front_len, kept, made_len, metric, needs_dm3, 
 #[cfg(doc)]
 use super::{class_block, class_energy, shifted_class_energy};
 use crate::class::{self, Batch, Class};
+use crate::class_solve::{self, ClassEnergy, Cut, Solved, Walk};
 use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
-use crate::nevpt2::pc::{self, ClassEnergy, Cut, Solved, Walk};
 
 /// A paired class's ± coordinates (the module's "The ± coordinates"),
 /// beside PC's per-tuple ones: each field's index 0 is the + block, 1 the
@@ -727,7 +727,7 @@ where
     let whole = Block::whole(&[n; 4]);
     let swapped = whole.permuted(&[0, 1, 3, 2]);
     let joint = largest[0].max(largest[1]);
-    let base = pc::relative_cut(d, of.floor);
+    let base = class_solve::relative_cut(d, of.floor);
     // At an IPEA ε ≠ 0 OpenMolcas's cut of each block over its
     // distinct functions: (p, q) and (q, p) are one at p ≠ q.
     let out_of = struck(class, of.inputs);

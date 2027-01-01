@@ -9,11 +9,11 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part,
 };
 
-use super::super::pc::dispatch;
 use super::super::pc_adjoint::Rows;
 use super::super::pc_hvp::{Span, put_with, span_turn, with_read};
 use super::frame::{Frame, span_turn_second};
 use crate::class::Class;
+use crate::class_solve::dispatch;
 
 /// What the kept span's turn leaves on the host for the span bar's terms,
 /// past the walks that take every tile: the span, E = Vᵀ Ṡ V (`d × d`), Θ,

@@ -10,12 +10,11 @@ use super::span::span_len;
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
+use crate::class_solve::{S3_METRIC, S3_ONE_BODY, SIR_S22, matrices, regroup_scratch};
 use crate::integrals::Counts;
 use crate::intermediates::adjoint::{einsum_adjoint_scratch, rows_adjoint_scratch, swapped};
 use crate::intermediates::einsum_scratch;
-use crate::nevpt2::pc::{
-    S3_METRIC, S3_ONE_BODY, SIR_S22, h1e_v_dims, matrices, regroup_scratch, transition_matrices,
-};
+use crate::nevpt2::pc::{h1e_v_dims, transition_matrices};
 use crate::nevpt2::sc_adjoint;
 
 /// A class's reverse walk: its step and its scratch.

@@ -30,9 +30,9 @@ use fb_core_gpu::device::{
 use super::held::{Held, HeldField};
 use super::matrices::{Rebuilt, rebuilt};
 use crate::class::{Class, n1, sizes};
+use crate::class_solve::{Walk, dispatch};
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
-use crate::nevpt2::pc::{Walk, dispatch};
 
 /// What [`span_at`] reads of a fixed walk.
 ///

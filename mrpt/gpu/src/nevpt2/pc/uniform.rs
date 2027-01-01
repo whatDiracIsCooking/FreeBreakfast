@@ -57,12 +57,13 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, permute};
 
 use super::super::sc;
-use super::plan::{Plan, regroup_scratch};
-use super::walk::{Solved, Walk, intermediate};
-use super::{dispatch, h1e_v_dims, matrices, relative_cut};
+use super::h1e_v_dims;
+use super::plan::Plan;
+use super::walk::intermediate;
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
+use crate::class_solve::{Solved, Walk, dispatch, matrices, regroup_scratch, relative_cut};
 use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::intermediates::{Intermediate, einsum_scratch, make_transition};

@@ -46,6 +46,7 @@ use super::qd_sc::QdScHessianProduct;
 use super::qd_uniform_body::{qd_uniform_adjoint_tangent, qd_uniform_adjoint_tangent_scratch};
 use super::sc::{Directions, Ends, Fields, Lens, Point, Walks, product_len};
 use crate::class::{Batch, Class, shares, sizes, tuples};
+use crate::class_solve;
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::Counts;
 use crate::nevpt2::adjoint::{Functional, put, read};
@@ -60,7 +61,7 @@ use crate::nevpt2::qd_hvp::{
     pc_effective_hamiltonian_uniform_lifts_scratch,
 };
 use crate::nevpt2::tangent::qd_uniform_outputs_len;
-use crate::nevpt2::{pc, zc};
+use crate::nevpt2::zc;
 
 /// What [`qd_pc_uniform_hessian_product`] returns beside the product.
 #[derive(Clone, Debug)]
@@ -68,7 +69,7 @@ use crate::nevpt2::{pc, zc};
 pub struct QdPcUniformHessianProduct {
     /// [`qd_adjoint()`]'s at the point: the uniform walk's n² elements at
     /// the floor, ε_SA, γ̄_SA and the weights' bars.
-    pub adjoint: QdAdjoint<Vec<pc::ClassEnergies>>,
+    pub adjoint: QdAdjoint<Vec<class_solve::ClassEnergies>>,
     /// Φ^SA = ⟨z, f^SA⟩ at the point.
     pub phi: f64,
     /// Per direction, each class's Schur lift of the stacked metric in
@@ -275,7 +276,7 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> UniformWalks<'_, '_, I> {
         qd: &QdBuilt<'_>,
         pairs: &[EnergyInputs<'_>],
         room: UniformRoom<'_, '_, '_, '_, H>,
-    ) -> Result<Vec<pc::ClassEnergies>> {
+    ) -> Result<Vec<class_solve::ClassEnergies>> {
         let UniformRoom {
             bars,
             lambda: (lambda, frozen),
@@ -337,13 +338,13 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> UniformWalks<'_, '_, I> {
         uniform_through_h(self.gpu, pairs, &h_bar, bars, host)?;
         let elements = (0..nn)
             .map(|at| {
-                let classes: Vec<pc::ClassEnergy> =
+                let classes: Vec<class_solve::ClassEnergy> =
                     columns.iter().map(|of| of[at].clone()).collect();
                 let total = classes.iter().map(|c| c.energy).sum();
-                let classes = <[pc::ClassEnergy; 8]>::try_from(classes).map_err(|_| {
+                let classes = <[class_solve::ClassEnergy; 8]>::try_from(classes).map_err(|_| {
                     Error::config(format!("{QD_PC_UNIFORM_WHO}: not eight classes"))
                 })?;
-                Ok(pc::ClassEnergies { classes, total })
+                Ok(class_solve::ClassEnergies { classes, total })
             })
             .collect::<Result<Vec<_>>>()?;
         // The first chunk's base walks are kept; every later chunk's are
