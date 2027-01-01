@@ -145,6 +145,12 @@ const STAYS: &[(&str, &str)] = &[
          fb-mrpt's",
     ),
     (
+        "caspt2_nac_device",
+        "its subject is what `caspt2_response`'s coupling hands the one derivative pass and \
+         `Nac<Caspt2>`'s sum, each piece in its place: one chain run a pair or an option; the \
+         solves' numbers are fb-mrpt's",
+    ),
+    (
         "nevpt2_empty_core_gradient_device",
         "its subject is the NEVPT2 gradient chain from the config on a space with no core, \
          whose stage the chain lays (#6068), against a committed difference of the chain's \

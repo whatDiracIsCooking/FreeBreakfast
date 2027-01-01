@@ -13,7 +13,7 @@ mod edge;
 mod files;
 mod keep;
 pub(crate) mod lambda;
-pub(in crate::steps::nevpt2) mod nac;
+pub(in crate::steps) mod nac;
 pub(crate) mod options;
 mod output;
 mod parts;
@@ -29,7 +29,6 @@ pub(in crate::steps) mod tenants;
 mod uniform;
 mod walks;
 
-pub(crate) use coupling::Coupling;
 pub(crate) use edge::Gaps;
 pub(in crate::steps::nevpt2) use edge::order;
 use fb_core::error_handling::{Result, Status};

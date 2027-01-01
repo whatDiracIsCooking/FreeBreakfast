@@ -1,0 +1,53 @@
+# The XMS-CASPT2 derivative coupling <0|d1/dR> between two states of a
+# skewed formaldehyde in cc-pVDZ: the three lowest singlets of a
+# state-averaged DF-CASSCF at equal weights, CAS(4,3) over the frontier
+# orbitals, the DF-RHF's own fit in cc-pVDZ-JKFIT, at a real shift, every
+# electron correlated. caspt2_response runs the forward once, then solves
+# h_PQ's Lagrangian and d^CAS's, d^XMS's and d^PT2's Z-vectors,
+# df_gradient runs a derivative pass for each (pieces = true; one solve and
+# one pass over their sum without), and nac sums them. Writes the SCF's and
+# the CASSCF's files, as casscf_sa.toml does; caspt2_response.json (H_eff's
+# eigenvalues, the diagnostics, and the pair's coupling record) and its
+# multipliers as .npy; and nac.npy (n_atom x 3, bohr^-1, the xyz file's
+# atom order) and nac.json (the states, H_eff's eigenvalues and R, U, the
+# gaps, the residuals, and the pieces h_PQ, d^CAS, d^XMS, d^PT2 and their
+# CSF part apart), beside budget.txt and timing.json.
+
+[molecule]
+xyz = "h2co_skew.xyz"  # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: CASPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0
+
+[scf]
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[casscf]               # the reference: two roots or more; a [casci] or a [rasscf] is refused
+ncas = 3
+nelecas = 4
+nroots = 3             # equal weights; weights = [...] takes unequal ones; dynamic_weights_beta is refused beside [nac]
+conv_tol = 1e-12
+conv_tol_grad = 1e-10  # the Lagrangians' orbital gradient is the CASSCF's: tighten it
+max_cycle = 200
+
+[caspt2]               # the run's method; with [nac] no caspt2 energy step runs
+multistate = "xms"     # required beside [nac]: "none", "xdw" and "rms" are refused
+shift = 0.2            # hartree, a real shift: unshifted, the third state meets an intruder
+frozen_core = false    # the default, and the only one beside [nac]: the coupling is all-electron
+
+[nac]                  # the states' coupling; [gradient] beside it takes both from one run
+states = [0, 1]        # required: [P, Q], bra and ket, H_eff's eigenvalues ascending: d_PQ = <P|dQ/dR>
+mult_ediff = false     # default false: true gives the total times E_Q - E_P
+use_etfs = false       # default false: true drops the CSF terms (electron-translation factors)
+pieces = true          # default false: true reports h_PQ, d^CAS, d^XMS, d^PT2 and their CSF part apart, four derivative passes
+load = false           # read nac.npy and nac.json from the input instead
+write = true           # nac.npy and nac.json, on by default
+
+[caspt2_response]      # load: read its files from the input; write: them, off by default
+load = false
+write = true

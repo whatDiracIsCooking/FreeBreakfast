@@ -132,6 +132,7 @@ impl Step<MainBus> for Nac<Casscf> {
                 mix: budget.heap(if beta.is_some() { casscf.nroots } else { 0 }),
             }),
             nevpt2: None,
+            caspt2: None,
         })
     }
 

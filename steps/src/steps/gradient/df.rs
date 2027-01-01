@@ -95,7 +95,7 @@ pub struct DfGradientOutput {
     /// under the others.
     pub(crate) mix: HeapBuf<f64>,
     /// The derivative passes, each array a pass's block after another: one,
-    /// or of the QD-NEVPT2 coupling three with `[nac] pieces`, after a state's.
+    /// or of a multistate coupling with `[nac] pieces` one each, after a state's.
     pub(crate) passes: usize,
 }
 

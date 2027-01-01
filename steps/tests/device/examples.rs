@@ -2,13 +2,12 @@
 //! run through the `fbf` binary, its products read back; and the binary's refusals
 //! and a failed run, each its kind's exit code and `completed: 1 errors`, no panic.
 //!
-//! The push gate runs two examples, [`rhf_example`], the binary end to end
-//! through the DF-RHF's chain, and [`qd_nevpt2_dw_nac_example`], the
-//! dynamically weighted CASSCF's and QD-NEVPT2's response and coupling
-//! chains, beside the refusals and the binary's other cases; every other
-//! example is a slow case, the nightly's (`docs/testing.md`, "Slow cases"),
-//! each naming its fast representative, the device case of its chain's
-//! numbers, or a heavy one, the weekly's ("Heavy cases"), naming the nightly's.
+//! The push gate runs two examples, [`rhf_example`], the DF-RHF's chain,
+//! and [`qd_nevpt2_dw_nac_example`], the dynamically weighted CASSCF's and
+//! QD-NEVPT2's response and coupling chains, beside the refusals and the
+//! binary's other cases; every other is a slow case, the nightly's
+//! (`docs/testing.md`, "Slow cases"), naming its fast representative, the
+//! device case of its chain's numbers, or a heavy one, the weekly's ("Heavy cases").
 //! Each example runs in its own copy of `examples/` under cargo's
 //! `CARGO_TARGET_TMPDIR`, its products in the copy's `fbf_output`
 //! (`docs/step_files.md`, "Config"), so no run writes into the tree.
@@ -65,7 +64,7 @@ const ORBIT_MEAN: f64 = 5.0 / 6.0;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 87] = [
+const EXAMPLES: [&str; 88] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -112,6 +111,7 @@ const EXAMPLES: [&str; 87] = [
     "caspt2_gradient.toml",
     "caspt2_sa_gradient.toml",
     "xms_caspt2_gradient.toml",
+    "xms_caspt2_nac.toml",
     "xms_caspt2_dw_gradient.toml",
     "xms_caspt2.toml",
     "xdw_caspt2_dw.toml",

@@ -9,19 +9,23 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_mcscf::zvector::rotating_pairs;
-use fb_mrpt::caspt2::lagrangian::{self, Given, Multistate, RESPONSE, Root};
+use fb_mrpt::caspt2::lagrangian::{self, Given, Multistate, Root};
 use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Solved};
 
 use super::average::root_gap;
+use super::nac::{self, Pairing};
 use super::output::{Caspt2ResponseOutput, Caspt2ResponseReport};
 use super::tenants::Spans;
 use crate::steps::GPU0;
 use crate::steps::caspt2::options::Multistate as Form;
+use crate::steps::nevpt2::response::dynamic::Active;
 use crate::steps::nevpt2::response::prelude::Point;
 
 /// The CASSCF's solution, and what the solve reads beside it.
 pub(super) struct On<'a> {
     pub(super) at: At<'a>,
+    /// B, the roots' parity and the amplitudes' options.
+    pub(super) given: Given<'a>,
     /// The Z-vector's, `[casscf] response_tolerance`.
     pub(super) tolerance: f64,
     /// The nuclear repulsion, which H_eff leaves out.
@@ -29,7 +33,7 @@ pub(super) struct On<'a> {
 }
 
 /// One Lagrangian's sums and multipliers until they are in the `Output`.
-struct Answer<'l> {
+pub(super) struct Answer<'l> {
     /// h̄, Λ and X on gpu0.
     sums: [DeviceScratch<'l, f64>; 3],
     /// Z's and z's host ends.
@@ -46,7 +50,7 @@ type Sums<'s, 'l> =
 
 impl<'l> Answer<'l> {
     /// The parts a Lagrangian writes, z^c into `inactive`.
-    fn parts<'s>(&'s mut self, inactive: &'s mut [f64]) -> (Sums<'s, 'l>, Solved<'s>) {
+    pub(super) fn parts<'s>(&'s mut self, inactive: &'s mut [f64]) -> (Sums<'s, 'l>, Solved<'s>) {
         let [h_bar, lambda, x] = &mut self.sums;
         let [z_o, z_c] = &mut self.multipliers;
         let [theta, zeta] = &mut self.rotations;
@@ -60,13 +64,13 @@ impl<'l> Answer<'l> {
         (Adjoints { h_bar, lambda, x }, solved)
     }
 
-    /// State `k`'s Z and z up into `out`'s, its h̄, Λ and X down, and with
+    /// Functional `k`'s Z and z up into `out`'s, its h̄, Λ and X down, and with
     /// the diagnostics `report` its `mix`, ζ and Θ over an average at the
     /// CASSCF `on`; the host ends home again.
     ///
     /// # Errors
     /// A copy's or a read's failure.
-    fn leave(
+    pub(super) fn leave(
         self,
         out: &mut Caspt2ResponseOutput,
         held: &mut Held<'_>,
@@ -123,17 +127,13 @@ pub(super) fn solve<'l>(
     mut point: Point<'_, 'l>,
 ) -> Status {
     let _stage = scope!(info, "lagrangian");
-    let given = Given {
-        b: point.integrals.1,
-        parity: point.roots.1.1,
-        options: &RESPONSE,
-    };
-    let at = &on.at;
+    let (at, given) = (&on.at, on.given);
     let mut lagrange = t.lagrangian.carve(scratch);
     let mut average = t.average.map(|spans| spans.carve(scratch, &point));
     let mut root = 0;
     if let (Some(turned), Some(to)) = (&mut average, &mut out.average) {
-        root = to.states[0];
+        // A coupling alone has no state, and no multistate form reads a root.
+        root = to.states.first().copied().unwrap_or(0);
         if let Some(frame) = &mut turned.frame {
             lagrange.root_frame(held, at, &given, root, frame)?;
         }
@@ -158,7 +158,22 @@ pub(super) fn solve<'l>(
         extra: None,
     };
     if out.form() != Form::None {
-        return states(out, held, &mut lagrange, on, &given, response, answer);
+        let pairing = t.coupling.map(|mut spans| {
+            let end = scratch.pinned(GPU0, spans.end.take().expect("laid out once"));
+            let counts = t.space.counts;
+            let active = Active {
+                n_core: t.space.n_core(),
+                n_act: counts.act,
+                integrals: (point.e_core, point.into),
+            };
+            let (count, rows) = (answer.multipliers[0].len(), answer.multipliers[1].len());
+            Pairing {
+                combinations: spans.carve(scratch, active, count, rows, t.space.n_mo()),
+                end,
+                space: t.space,
+            }
+        });
+        return states(out, held, &mut lagrange, on, response, answer, pairing);
     }
     let (mut sums, mut solved) = answer.parts(&mut out.zc);
     let got = match average.as_ref().and_then(|turned| turned.frame.as_ref()) {
@@ -175,23 +190,24 @@ pub(super) fn solve<'l>(
 }
 
 /// XMS's forward once, H_eff's eigenvalues into `out`, then each of its
-/// states' Lagrangian in their order over the forward's arrays
-/// (`docs/caspt2_gradient.md`, "Steps").
+/// states' Lagrangian in their order over the forward's arrays, then a
+/// coupling's by [`nac::solve`] (`docs/caspt2_gradient.md`, "Steps").
 ///
 /// # Errors
 /// The forward's; `Numerical` for a state within 1e-8 hartree of another;
-/// each Lagrangian's, naming the state; a copy's or a read's failure.
-fn states(
+/// each Lagrangian's, naming the state, and the coupling's, naming the
+/// pair; a copy's or a read's failure.
+fn states<'l>(
     out: &mut Caspt2ResponseOutput,
     held: &mut Held<'_>,
     lagrange: &mut lagrangian::Tenants<'_>,
     on: &On<'_>,
-    given: &Given<'_>,
     response: Response<'_, '_, '_, '_>,
-    mut answer: Answer<'_>,
+    mut answer: Answer<'l>,
+    pairing: Option<Pairing<'l, '_>>,
 ) -> Status {
-    let at = &on.at;
-    let energy = lagrange.xms_forward(held, at, given)?;
+    let (at, given) = (&on.at, on.given);
+    let energy = lagrange.xms_forward(held, at, &given)?;
     let states = (out.average.as_mut()).map_or(Vec::new(), |average| {
         average.set_eigenvalues(&energy, on.e_nuc);
         average.states.clone()
@@ -199,13 +215,12 @@ fn states(
     for (k, state) in states.into_iter().enumerate() {
         let (w, gap) = lagrangian::state(&energy.heff, state)?;
         let of = Multistate {
-            given: *given,
+            given,
             energy: &energy,
             w: &w,
             rotation: None,
         };
-        let zc = out.zc.len() / out.report.len();
-        let (mut sums, mut solved) = answer.parts(&mut out.zc[k * zc..(k + 1) * zc]);
+        let (mut sums, mut solved) = answer.parts(out.inactive(k));
         let response = Response {
             relaxed: &mut *response.relaxed,
             ..response
@@ -217,5 +232,16 @@ fn states(
         report.heff_gap = Some(gap);
         answer = answer.leave(out, held, on, k, &got.responded.mix, report)?;
     }
-    Ok(())
+    let (Some(pairing), Some(mut k)) = (pairing, out.coupling.take()) else {
+        return Ok(());
+    };
+    let own = nac::Own {
+        response,
+        answer,
+        pairing,
+    };
+    let solved = nac::solve(&mut k, out, held, lagrange, on, &energy, own);
+    let (p, q) = k.states;
+    out.coupling = Some(k);
+    solved.map_err(|e| e.with_context(format!("caspt2_response: [nac] states = [{p}, {q}]")))
 }

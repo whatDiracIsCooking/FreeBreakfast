@@ -172,6 +172,7 @@ impl Step<MainBus> for Nac<Nevpt2> {
             numerator: budget.heap(len),
             csf: budget.heap(len),
             casscf: None,
+            caspt2: None,
             nevpt2: Some(Nevpt2NacRecord {
                 pieces: budget.heap(if nac.pieces { 3 * len } else { 0 }),
                 eigenvalues: budget.heap(r),
@@ -235,7 +236,7 @@ impl Step<MainBus> for Nac<Nevpt2> {
                 (&shared.basis, aux, &shared.molecule),
                 &passes,
                 one_electron,
-                k.motion.split_at(k.motion.len() / 2),
+                k.combined.motion.split_at(k.combined.motion.len() / 2),
                 (ediff, options),
                 (into.0, into.1, into.2, &mut n.pieces[..]),
             );
@@ -246,7 +247,7 @@ impl Step<MainBus> for Nac<Nevpt2> {
         if !n.weights.is_empty() {
             n.weights.copy_from_slice(casscf.weights());
             let mixes = n.mix.chunks_mut(n.weights.len());
-            (mixes.zip([&k.h_pq.mix[..], &k.u[0], &k.u[1]]))
+            (mixes.zip([&k.h_pq.mix[..], &k.combined.u[0], &k.combined.u[1]]))
                 .for_each(|(to, u)| to.copy_from_slice(u));
         }
         let r = &k.report;

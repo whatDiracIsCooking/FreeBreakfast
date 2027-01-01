@@ -1,22 +1,25 @@
 //! `caspt2_response` (`docs/caspt2_gradient.md`, "Steps", "The Lagrangians"): the
-//! CASPT2 Lagrangian of a CASSCF's root or of each multistate state, its
+//! CASPT2 Lagrangian of a CASSCF's root or of each multistate state, and of
+//! a pair's coupling (`nac`), its
 //! Z-vector and the symmetry gate, [`fb_mrpt::caspt2::lagrangian`]'s, over
 //! the point `nevpt2_response` builds. This module is private, so rustdoc publishes
 //! no page for this header; the spec is on [`Caspt2ResponseStep`]'s page.
 
 mod average;
+mod coupling;
 mod files;
+mod nac;
 pub(crate) mod options;
 mod output;
 mod solve;
 mod tenants;
 
+pub(crate) use coupling::pair_states;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::budget::{Budget, Kind, Lease};
 use fb_core_gpu::device::{DeviceSlice, part};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
-#[cfg(doc)]
-use fb_mrpt::caspt2::lagrangian::RESPONSE;
+use fb_mrpt::caspt2::lagrangian::{Given, RESPONSE};
 use fb_mrpt::intermediates::Lowerings;
 use fb_mrpt::nevpt2::lagrangian::Point as At;
 use files::{files, report};
@@ -35,8 +38,8 @@ use crate::steps::nevpt2::response::prelude::{least, prelude};
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 /// The `caspt2_response` step solves the CASPT2 gradient's Lagrangian,
-/// asked for by the CASSCF's `df_gradient` where `[gradient]` is beside
-/// `[caspt2]` (`docs/caspt2_gradient.md`, "Steps").
+/// asked for by the CASSCF's `df_gradient` where `[gradient]` or `[nac]`
+/// is beside `[caspt2]` (`docs/caspt2_gradient.md`, "Steps").
 ///
 /// It runs on gpu0 under the manager's lock and every GPU's, at the CASSCF's
 /// canonical C and `[gradient] root` or `roots`,
@@ -53,7 +56,9 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    ([`Tenants::root_frame`]). Under `[caspt2] multistate = "xms"` it is
 ///    [`Tenants::xms_forward`] once, then [`Tenants::xms_lagrangian`] at
 ///    each state's W in the list's order, on the same tenants. Where the
-///    weights are dynamic every root's Z-vector is solved first.
+///    weights are dynamic every root's Z-vector is solved first. With
+///    `[nac]` beside it the pair's solves follow, one of the folded sum
+///    or with `[nac] pieces` four; without `[gradient]` they are all.
 ///
 /// [`Tenants::root_lagrangian`]: fb_mrpt::caspt2::lagrangian::Tenants::root_lagrangian
 /// [`Tenants::root_frame`]: fb_mrpt::caspt2::lagrangian::Tenants::root_frame
@@ -61,7 +66,7 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// [`Tenants::xms_lagrangian`]: fb_mrpt::caspt2::lagrangian::Tenants::xms_lagrangian
 ///
 /// Its `Output` is (Z, z), z^c and the extra MO adjoint (h̄, Λ, X), over
-/// an average ζ, Θ and the mix besides, a state each, which
+/// an average ζ, Θ and the mix besides, a functional each, which
 /// `df_gradient`'s one pass takes as it takes `nevpt2_response`'s, and the
 /// diagnostics. The forward pass is the energy, so the plan holds no
 /// `caspt2` step.
@@ -172,8 +177,14 @@ impl Step<MainBus> for Caspt2ResponseStep {
                     weights,
                     energies,
                 };
+                let given = Given {
+                    b: point.integrals.1,
+                    parity: point.roots.1.1,
+                    options: &RESPONSE,
+                };
                 let on = On {
                     at,
+                    given,
                     tolerance,
                     e_nuc: shared.e_nuc,
                 };

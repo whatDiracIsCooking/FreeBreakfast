@@ -15,11 +15,12 @@ use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::lagrangian::Tenants;
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
-use super::dynamic::Weighted;
+use super::dynamic::{Active, Weighted};
 use super::output::Nevpt2ResponseOutput;
 use super::qd::{Reported, set};
 use super::walks::Elements;
 use crate::bus::Config;
+use crate::steps::GPU0;
 use crate::steps::densities::{Nevpt2, Scf};
 use crate::steps::gradient::sum::Gradient;
 use crate::steps::nac::Nac;
@@ -29,6 +30,7 @@ mod combinations;
 mod numerator;
 mod stages;
 
+pub(in crate::steps) use combinations::Combinations;
 pub(in crate::steps::nevpt2) use numerator::{LambdaEnd, Numerator, Pq, numerator};
 use stages::{Coupled, Solved};
 
@@ -65,11 +67,11 @@ pub(super) fn seeds(config: &Config, roots: usize) -> usize {
 /// each piece's basis-motion matrix, D^PT2 and a host end, which the step
 /// takes and carves itself (beside a state's solve the state's adjoint
 /// comes down through it first).
-pub(super) struct Spans {
+pub(in crate::steps) struct Spans {
     combination: fb_mcscf::nac::Spans,
     motion: [Span<f64>; 2],
     d_pt2: Span<f64>,
-    pub(super) end: Option<Span<f64>>,
+    pub(in crate::steps) end: Option<Span<f64>>,
 }
 
 impl Spans {
@@ -78,7 +80,7 @@ impl Spans {
     ///
     /// # Errors
     /// [`fb_mcscf::nac::Spans::new`]'s.
-    pub(super) fn new(
+    pub(in crate::steps) fn new(
         (device, pinned): (&mut Layout, &mut Layout),
         (n, nc, a): (usize, usize, usize),
         (roots, dim, count): (usize, usize, usize),
@@ -90,6 +92,29 @@ impl Spans {
             d_pt2: device.span(n * n),
             end: Some(pinned.span((n * n).max(count).max(roots * dim))),
         })
+    }
+
+    /// The combinations' tenants carved from `scratch`, D^PT2's unwritten,
+    /// over the point's active `space`, `count` packed pairs, CI multipliers
+    /// `rows` long and `m` orbitals.
+    pub(in crate::steps) fn carve<'t, 'o>(
+        self,
+        scratch: &'t Lease<'_>,
+        space: Active<'o>,
+        count: usize,
+        rows: usize,
+        m: usize,
+    ) -> Combinations<'t, 'o> {
+        Combinations {
+            tenants: self.combination.carve(scratch),
+            motion: self.motion.map(|span| scratch.device(GPU0, span)),
+            d_pt2: scratch.device(GPU0, self.d_pt2),
+            space: (space.n_core, space.n_act),
+            e_core: space.integrals,
+            count,
+            rows,
+            m,
+        }
     }
 }
 

@@ -45,7 +45,7 @@ impl DfGradientOutput {
     /// `n_aux²` and `n_atom × 3`, as `Nac<Casscf>`'s host terms take them:
     /// one a QD state of `[gradient] roots` in its order, then of the
     /// QD-NEVPT2 coupling with `[nac] pieces` h_PQ's, d^CAS's and d^PT2's
-    /// in that order, after the states' where `[gradient]` is beside it
+    /// in that order, of CASPT2's h_PQ's, d^XMS's, d^CAS's and d^PT2's, after the states' where `[gradient]` is beside it
     /// ([`Self::passes`]), of every other plan the one pass. The CASSCF's.
     #[must_use]
     pub fn pass(&self, k: usize) -> (&[f64], &[f64], &[f64], &[f64]) {
@@ -194,7 +194,7 @@ const CSF_MATRIX: &str = "casscf_csf_matrix.npy";
 /// `DfGradient<Casscf>`'s files: `casscf_three_center_gradient.npy`,
 /// `casscf_metric_weight.npy`, `casscf_densities.npy` and of a coupling
 /// `casscf_csf_matrix.npy` ([`df`](super::df)'s "Its files"); of the
-/// QD-NEVPT2 coupling with `[nac] pieces`, each pass's after another.
+/// multistate coupling with `[nac] pieces`, each pass's after another.
 pub(super) fn df_files(config: &Config, dims: &Dims) -> Vec<File<DfGradientOutput>> {
     let (n, q) = (dims.n_ao, dims.eri.n_aux);
     let three_center: HostArray<DfGradientOutput> =

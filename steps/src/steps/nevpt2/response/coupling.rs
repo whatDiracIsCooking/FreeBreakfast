@@ -25,6 +25,7 @@ use crate::bus::Shared;
 use crate::files::File;
 use crate::registry::Entry;
 use crate::steps::GPU0;
+use crate::steps::casscf::gradient::combined::{Combined, CombinedRecord};
 use crate::steps::densities::Nevpt2;
 use crate::steps::nac::Nac;
 
@@ -47,20 +48,8 @@ pub(crate) struct Coupling {
     pub(crate) eigenvectors: HeapBuf<f64>,
     /// h_PQ's Lagrangian at W^PQ, the derivative pass's first.
     pub(crate) h_pq: HPq,
-    /// d^CAS's then d^PT2's Z over the packed pairs and z every root's,
-    /// on gpu0.
-    pub(crate) z_o: [DeviceBuf<f64>; 2],
-    pub(crate) z_c: [DeviceBuf<f64>; 2],
-    /// d^CAS's then d^PT2's Θ every pair r < s, and the pair coefficients
-    /// P, `n²`, of `fb_mcscf::gradient::Tenants::combination`.
-    pub(crate) theta: [HeapBuf<f64>; 2],
-    pub(crate) pairs: [HeapBuf<f64>; 2],
-    /// d^CAS's then d^PT2's u at dynamic weights, a root each, summing to
-    /// 0 (`docs/nevpt2_gradient.md`, "The coupling"); zero at fixed.
-    pub(crate) u: [HeapBuf<f64>; 2],
-    /// d^CAS's then d^PT2's basis-motion matrix, `n_ao²` each, which the
-    /// host step contracts with the overlap's half derivative.
-    pub(crate) motion: HeapBuf<f64>,
+    /// d^CAS's and d^PT2's multipliers and basis motions.
+    pub(crate) combined: Combined,
     pub(crate) report: CouplingReport,
 }
 
@@ -149,12 +138,7 @@ pub(super) fn budget(
             pairs: budget.heap(roots * roots),
             theta: budget.heap(pairs),
         },
-        z_o: [(); 2].map(|()| budget.device(GPU0, count)),
-        z_c: [(); 2].map(|()| budget.device(GPU0, roots * dim)),
-        theta: [(); 2].map(|()| budget.heap(pairs)),
-        pairs: [(); 2].map(|()| budget.heap(roots * roots)),
-        u: [(); 2].map(|()| budget.heap(roots)),
-        motion: budget.heap(2 * n * n),
+        combined: Combined::budget(budget, roots, dim, count, n),
         report: CouplingReport::default(),
     })
 }
@@ -183,9 +167,8 @@ pub(super) struct CouplingRecord {
     eigenvectors: Vec<f64>,
     /// h_PQ's mix, ζ's pair matrix and Θ.
     numerator: [Vec<f64>; 3],
-    theta: [Vec<f64>; 2],
-    pairs: [Vec<f64>; 2],
-    u: [Vec<f64>; 2],
+    #[serde(flatten)]
+    combined: CombinedRecord,
     #[serde(flatten)]
     report: CouplingReport,
 }
@@ -197,9 +180,7 @@ pub(super) fn record(k: &Coupling) -> CouplingRecord {
         pieces: k.pieces,
         eigenvectors: k.eigenvectors.to_vec(),
         numerator: [&k.h_pq.mix, &k.h_pq.pairs, &k.h_pq.theta].map(|v| v.to_vec()),
-        theta: k.theta.each_ref().map(|t| t.to_vec()),
-        pairs: k.pairs.each_ref().map(|p| p.to_vec()),
-        u: k.u.each_ref().map(|u| u.to_vec()),
+        combined: k.combined.record(),
         report: k.report,
     }
 }
@@ -217,12 +198,7 @@ pub(super) fn read_back(got: Option<CouplingRecord>, into: Option<&mut Coupling>
         (into.as_ref()).map(|k| shape([k.states.0, k.states.1], k.pieces, k.eigenvectors.len()));
     let lengths = got.as_ref().zip(into.as_ref()).is_none_or(|(g, k)| {
         let h = [&k.h_pq.mix, &k.h_pq.pairs, &k.h_pq.theta];
-        (0..3).all(|i| g.numerator[i].len() == h[i].len())
-            && (0..2).all(|i| {
-                g.theta[i].len() == k.theta[i].len()
-                    && g.pairs[i].len() == k.pairs[i].len()
-                    && g.u[i].len() == k.u[i].len()
-            })
+        (0..3).all(|i| g.numerator[i].len() == h[i].len()) && k.combined.fits(&g.combined)
     });
     if have != want || !lengths {
         return Err(Error::config(format!(
@@ -237,11 +213,7 @@ pub(super) fn read_back(got: Option<CouplingRecord>, into: Option<&mut Coupling>
         for (to, from) in h.into_iter().zip(&g.numerator) {
             to.copy_from_slice(from);
         }
-        for i in 0..2 {
-            k.theta[i].copy_from_slice(&g.theta[i]);
-            k.pairs[i].copy_from_slice(&g.pairs[i]);
-            k.u[i].copy_from_slice(&g.u[i]);
-        }
+        k.combined.read_back(&g.combined);
         k.report = g.report;
     }
     Ok(())
@@ -320,20 +292,23 @@ pub(super) fn files(
         File::device_columns(
             "nevpt2_nac_z_orbital.npy",
             Vec::from([count, 2]),
-            |out| &of(out).z_o[..],
-            |out| &mut of_mut(out).z_o[..],
+            |out| &of(out).combined.z_o[..],
+            |out| &mut of_mut(out).combined.z_o[..],
         ),
         File::device_columns(
             "nevpt2_nac_z_ci.npy",
             Vec::from([dim, 2]),
-            |out| &of(out).z_c[..],
-            |out| &mut of_mut(out).z_c[..],
+            |out| &of(out).combined.z_c[..],
+            |out| &mut of_mut(out).combined.z_c[..],
         ),
         File::host(
             "nevpt2_nac_motion.npy",
             Vec::from([n, n, 2]),
             false,
-            (|out| &of(out).motion, |out| &mut of_mut(out).motion),
+            (
+                |out| &of(out).combined.motion,
+                |out| &mut of_mut(out).combined.motion,
+            ),
         ),
     ]
 }

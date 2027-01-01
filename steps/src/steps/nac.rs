@@ -9,6 +9,9 @@
 //! - **`Nac<Nevpt2>`** (`nevpt2/nac.rs`): ⟨P|∂Q/∂R⟩ between two QD-NEVPT2
 //!   states beside `[nevpt2] quasi_degenerate` (`docs/nevpt2_gradient.md`,
 //!   "The coupling"), its part [`Nevpt2NacRecord`].
+//! - **`Nac<Caspt2>`** (`caspt2/nac.rs`): ⟨P|∂Q/∂R⟩ between two XMS-CASPT2
+//!   states beside `[caspt2] multistate = "xms"` (`docs/caspt2_gradient.md`,
+//!   "The coupling"), its part [`Caspt2NacRecord`].
 //!
 //! **Their files** (`docs/step_files.md`, "Files"), on by default where
 //! planned: `nac.npy`, the total, `n_atom × 3` in C order, and `nac.json`,
@@ -22,6 +25,8 @@ use serde::Deserialize;
 
 use crate::bus::{Config, Dims};
 use crate::registry::{Entry, Table};
+use crate::steps::caspt2::Caspt2Step;
+use crate::steps::caspt2::nac::Caspt2NacRecord;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::nac::CasscfNacRecord;
 use crate::steps::densities::{Casscf, Scf};
@@ -29,8 +34,8 @@ use crate::steps::gradient::sum::Gradient;
 use crate::steps::nevpt2::Nevpt2Step;
 use crate::steps::nevpt2::nac::Nevpt2NacRecord;
 
-/// The `nac` step of method `M`, one impl a method: `Nac<Casscf>` and
-/// `Nac<Nevpt2>`.
+/// The `nac` step of method `M`, one impl a method: `Nac<Casscf>`,
+/// `Nac<Nevpt2>` and `Nac<Caspt2>`.
 #[derive(Clone, Copy)]
 pub struct Nac<M>(pub PhantomData<M>);
 
@@ -39,13 +44,14 @@ pub struct Nac<M>(pub PhantomData<M>);
 ///
 /// Its fields are the total by the options, its numerator and its CSF term
 /// apart, each `3 n_atom`, and the method's record, filled by its impl, the
-/// other none.
+/// others none.
 pub struct NacOutput {
     pub(crate) total: HeapBuf<f64>,
     pub(crate) numerator: HeapBuf<f64>,
     pub(crate) csf: HeapBuf<f64>,
     pub(crate) casscf: Option<CasscfNacRecord>,
     pub(crate) nevpt2: Option<Nevpt2NacRecord>,
+    pub(crate) caspt2: Option<Caspt2NacRecord>,
 }
 
 impl NacOutput {
@@ -57,30 +63,38 @@ impl NacOutput {
     }
 
     /// The numerator, hartree/bohr: the CASSCF's h_IJ; NEVPT2's one pass's
-    /// h_PQ + (E_Q − E_P) (d^CAS + d^PT2) less their CSF terms.
+    /// h_PQ + (E_Q − E_P) (d^CAS + d^PT2) less their CSF terms, CASPT2's
+    /// with d^XMS among them.
     #[must_use]
     pub fn numerator(&self) -> &[f64] {
         &self.numerator
     }
 
     /// The CSF term, bohr⁻¹, whatever the options: the CASSCF's d^CSF;
-    /// NEVPT2's d^CAS's plus d^PT2's basis motion.
+    /// NEVPT2's and CASPT2's d^CAS's plus d^PT2's basis motion.
     #[must_use]
     pub fn csf(&self) -> &[f64] {
         &self.csf
     }
 
-    /// The CASSCF's record, `Nac<Casscf>`'s; none under NEVPT2.
+    /// The CASSCF's record, `Nac<Casscf>`'s; none under another method.
     #[must_use]
     pub fn casscf(&self) -> Option<&CasscfNacRecord> {
         self.casscf.as_ref()
     }
 
-    /// The QD-NEVPT2 coupling's record, `Nac<Nevpt2>`'s; none under the
-    /// CASSCF.
+    /// The QD-NEVPT2 coupling's record, `Nac<Nevpt2>`'s; none under
+    /// another method.
     #[must_use]
     pub fn nevpt2(&self) -> Option<&Nevpt2NacRecord> {
         self.nevpt2.as_ref()
+    }
+
+    /// The XMS-CASPT2 coupling's record, `Nac<Caspt2>`'s; none under
+    /// another method.
+    #[must_use]
+    pub fn caspt2(&self) -> Option<&Caspt2NacRecord> {
+        self.caspt2.as_ref()
     }
 }
 
@@ -92,15 +106,18 @@ impl NacOutput {
 /// (`docs/casscf_gradient.md`, "Config"), the table of every [`Nac<M>`].
 /// Beside `[casscf]` it plans the coupling's chain, `casscf_response`,
 /// `DfGradient<Casscf>` and `Nac<Casscf>`; beside `[nevpt2] quasi_degenerate`
-/// `nevpt2_response`, the passes and `Nac<Nevpt2>`; under any other method it
-/// is refused as a property the method has none of. Setup refuses,
+/// `nevpt2_response`, the passes and `Nac<Nevpt2>`, and beside `[caspt2]
+/// multistate = "xms"` `caspt2_response`, the passes and `Nac<Caspt2>`; under
+/// any other method it is refused as a property the method has none of. Setup refuses,
 /// `InvalidConfig` naming the key, a missing `states`, a bra equal to its ket
 /// or a root past the last, a `[casscf] nroots` under two, and `[gradient]`
 /// beside it, which would plan the shared steps' other functional; beside
-/// `[nevpt2] quasi_degenerate` the same but `[gradient]`, its states QD
-/// states, one a root: with `[gradient]` one plan holds both properties over
-/// one `nevpt2_response` (`docs/nevpt2_gradient.md`, "Steps"). `[nevpt2]`
-/// refuses `[nac]` over a `[casci]` and without `quasi_degenerate`.
+/// `[nevpt2] quasi_degenerate` or `[caspt2]` the same but `[gradient]`, its
+/// states multistate states, one a root: with `[gradient]` one plan holds
+/// both properties over one response (`docs/nevpt2_gradient.md`, "Steps").
+/// `[nevpt2]` refuses `[nac]` over a `[casci]` and without
+/// `quasi_degenerate`, and [`Caspt2ResponseTable`](crate::Caspt2ResponseTable)
+/// lists CASPT2's refusals.
 ///
 /// ```
 /// use std::path::Path;
@@ -125,8 +142,9 @@ pub struct NacTable {
     /// Electron-translation factors: the CSF term dropped. Default false.
     pub use_etfs: bool,
     /// Beside `[nevpt2] quasi_degenerate`, h_PQ, d^CAS, d^PT2 and their
-    /// CSF part reported beside the total, three derivative passes; false,
-    /// one pass over their sum (`docs/nevpt2_gradient.md`, "Config").
+    /// CSF part reported beside the total, three derivative passes, and
+    /// beside `[caspt2]` d^XMS too, four; false, one pass over their sum
+    /// (`docs/nevpt2_gradient.md`, "Config").
     /// Under `[casscf]` alone it is refused, naming the key. Default false.
     pub pieces: bool,
     /// Whether the `nac` step reads its files from the run's input
@@ -147,7 +165,7 @@ impl Table for NacTable {
         self.write
     }
 
-    /// Beside `[casscf]`, `[nevpt2]`'s QD among it: `[gradient]` refused
+    /// Beside `[casscf]`, a multistate method's among it: `[gradient]` refused
     /// under `[casscf]` alone, then `[casscf] nroots`
     /// under two, and `states` missing,
     /// equal or past the last root, each naming the key. Under any other
@@ -157,24 +175,30 @@ impl Table for NacTable {
             return Ok(());
         }
         let at = config.tables.at(Nac::<Casscf>::TABLE).unwrap_or_default();
-        // Beside `[nevpt2] quasi_degenerate` the states are QD states, one
-        // a `[casscf]` root.
-        let (method, states) = match config.written::<Nevpt2Step>() {
-            true => ("[nevpt2]", "QD states of [nevpt2], one a [casscf] root"),
-            false => ("[casscf]", "roots of [casscf]"),
+        // Beside a multistate method the states are its own, one a
+        // `[casscf]` root.
+        let (nevpt2, caspt2) = (
+            config.written::<Nevpt2Step>(),
+            config.written::<Caspt2Step>(),
+        );
+        let states = match (nevpt2, caspt2) {
+            (true, _) => "QD states of [nevpt2], one a [casscf] root",
+            (_, true) => "multistate states of [caspt2], one a [casscf] root",
+            _ => "roots of [casscf]",
         };
-        // `nevpt2_response` solves a QD state's and a coupling's in one
-        // step; `casscf_response` one functional.
-        if config.written::<Gradient<Scf>>() && !config.written::<Nevpt2Step>() {
+        // A multistate method's response solves a state's and a coupling's
+        // in one step; `casscf_response` one functional.
+        let alone = !nevpt2 && !caspt2;
+        if config.written::<Gradient<Scf>>() && alone {
             return Err(Error::config(format!(
-                "{at}: [nac] beside [gradient]: a run under {method} plans the gradient of a \
+                "{at}: [nac] beside [gradient]: a run under [casscf] plans the gradient of a \
                  state or the coupling of two, not both; remove one"
             )));
         }
-        if self.pieces && !config.written::<Nevpt2Step>() {
+        if self.pieces && alone {
             return Err(Error::config(format!(
-                "{at}: [nac] pieces = true under [casscf] alone: the pieces are the QD-NEVPT2 \
-                 coupling's, beside [nevpt2] quasi_degenerate"
+                "{at}: [nac] pieces = true under [casscf] alone: the pieces are a multistate \
+                 coupling's, beside [nevpt2] quasi_degenerate or [caspt2] multistate"
             )));
         }
         let casscf = config.options::<CasscfStep>();

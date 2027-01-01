@@ -104,8 +104,8 @@ and one file set ([`step.md`](step.md), "Targets and intermediates"):
   CASSCF's** ([`casscf_cubic.md`](casscf_cubic.md), "Steps"), NEVPT2's
   the CASSCF's behind `nevpt2_response`. They are
   generic so that `[cubic]` under MP2 is refused as every missing
-  property is ("The refusal", below). `Nac<M>` is declared because two methods implement
-  it, `Nac<Casscf>` and `Nac<Nevpt2>` (decided 2026-12-13, replacing "not
+  property is ("The refusal", below). `Nac<M>` is declared because more than one method implements
+  it, `Nac<Casscf>`, `Nac<Nevpt2>` and `Nac<Caspt2>` (decided 2026-12-13, replacing "not
   declared until something implements it").
 
 ### One registry row an instantiation
@@ -131,7 +131,7 @@ method in `requests` ([`step.md`](step.md), "Targets and
 intermediates"). NEVPT2's gradient, Hessian and cubic are
 `Gradient<Casscf>`, `Hessian<Casscf>` and `Cubic<Casscf>` behind
 `nevpt2_response`; NEVPT2's coupling is `Nac<Nevpt2>`. CASPT2's gradient
-is `Gradient<Casscf>` behind `caspt2_response`.
+is `Gradient<Casscf>` behind `caspt2_response`, its coupling `Nac<Caspt2>`.
 
 **The tables fold.** `[mp2_gradient]`, `[ccsd_gradient]` and
 `[casscf_gradient]` fold into `[gradient]`, `[mp2_df_gradient]`,
@@ -358,7 +358,7 @@ after its Hessian's ([`nevpt2_cubic.md`](nevpt2_cubic.md), "Steps").
 | `Gradient<M>` | blanket | blanket, its hook the response residual | blanket, its hook `lambda_update` and `response_residual` | own: the root, the weights, the dynamic weights, a coupling's terms, NEVPT2's record | as the CASSCF |
 | `DfHessian<M>`, `Hessian<M>` | blanket, the hook's | blanket, the hook's | blanket, the hooks'; `DfHessian<Ccsd>` no sides | own: `DfHessian<Casscf>`, the walk and E_xy's pieces past the hook; `Hessian<Casscf>`, the root, the weights, a state average's z, the dynamic weights' mix and the CP record in place of `cphf` | as the CASSCF, reading the NEVPT2 Hessian's own steps: `Hessian<Casscf>` behind `nevpt2_response`, NEVPT2's sum and record |
 | `Multipoles<M>` | own | own | none | none | none |
-| `Nac<M>` | none | none | none | own | own: the QD coupling |
+| `Nac<M>` | none | none | none | own | own: the QD coupling; CASPT2's its own, `Nac<Caspt2>` |
 | `DfCubic<M>`, `Cubic<M>` | own | none | none | own: k = 3 at the root's density; the four groups' sum at the root, its record's `root` | as the CASSCF, reading the NEVPT2 cubic's own steps: k = 3 at the Lagrangian's relaxed density; `Cubic<Casscf>` behind `nevpt2_response`, NEVPT2's sum and record |
 
 A "none" is the refusal's ("The refusal", above).

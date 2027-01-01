@@ -10,7 +10,7 @@
 //! optional read, the three are its stores contracted with D and W
 //! instead, and no integral is computed (`docs/hessian.md`, "The
 //! one-electron store"); a gradient alone plans no store. Where
-//! `densities` also carries the QD-NEVPT2 coupling's passes' D and W
+//! `densities` also carries a multistate coupling's passes' D and W
 //! (`[gradient]` beside `[nac]`), one sweep of the integrals' derivatives
 //! takes the state's and theirs, and the coupling's kinetic, potential and
 //! overlap terms wait here for `nac` (on the store's path, a sweep of

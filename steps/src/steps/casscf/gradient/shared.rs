@@ -1,6 +1,6 @@
 //! `DfGradient<Casscf>`'s with-adjoint passes beside `nevpt2_response` or
 //! `caspt2_response` (`docs/nevpt2_gradient.md`, "The derivative pass",
-//! "Steps"): every state's and h_PQ's ([`PassAdjoint`]) in one
+//! "Steps"): every state's, h_PQ's and d^XMS's ([`PassAdjoint`]) in one
 //! [`gradient::Tenants::with_adjoints`] call ([`adjoint_passes`]), the stores' and partner's leading orbital rows on
 //! gpu0 under the step's claim ([`claim`], `docs/memory.md`, "Batched
 //! only"), in a module of its own beside the step and its passes, which
@@ -15,11 +15,11 @@ use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::{EriDims, EriManager, GradientInto};
 use fb_mcscf::gradient::{self, MoAdjoint};
 
+use super::combined::Combined;
 use super::passes::{download, pieces};
 use super::tenants::extra;
 use crate::bus::Shared;
 use crate::steps::GPU0;
-use crate::steps::nevpt2::response::Coupling;
 use crate::steps::nevpt2::response::lambda::on_host;
 
 /// The claim on gpu0 of the `k` stores' and their partner's leading
@@ -125,8 +125,8 @@ impl<'a> Solution<'a> {
 }
 
 /// One functional's multipliers and extra MO adjoint as the shared pass
-/// takes them, a response step's `Output`'s: a state's or a coupling's
-/// h_PQ's.
+/// takes them, a response step's `Output`'s: a state's, a coupling's h_PQ's
+/// or its d^XMS's.
 pub(in crate::steps) struct PassAdjoint<'a> {
     /// The mix over the roots.
     pub(in crate::steps) mix: &'a [f64],
@@ -161,7 +161,8 @@ pub(super) struct Stores<'a, 'l, 's> {
 ///
 /// Adjoint j's D and W are the j-th `n_ao²` of `into`'s `d` and `w` and its
 /// terms the j-th blocks of its `three_center`, `w_pq` and `densities`; then
-/// of a `coupling` with pieces the [`pieces`] into the blocks after them. `into`'s `store` holds k stores, `partner` one, on
+/// where `combined` is, of a coupling with `[nac] pieces`, the [`pieces`]
+/// into the blocks after them. `into`'s `store` holds k stores, `partner` one, on
 /// the host; `rows` the leading orbital rows on gpu0 the shared call
 /// reads there in their place ([`rows`]), the k stores' then the
 /// partner's. `on` is the step's first pass's.
@@ -173,7 +174,7 @@ pub(super) fn adjoint_passes<'s>(
     body: &mut gradient::Tenants<'_>,
     held: &mut Held<'_>,
     given: &[PassAdjoint<'_>],
-    coupling: Option<&Coupling>,
+    combined: Option<&Combined>,
     into: Stores<'_, '_, 's>,
 ) -> Result<(PinnedScratch<'s, f64>, PinnedScratch<'s, f64>)> {
     let (manager, c, m, nc, a) = (on.manager, on.c, on.m, on.nc, on.a);
@@ -247,7 +248,7 @@ pub(super) fn adjoint_passes<'s>(
         )?;
     }
     ends = read_adjoints(held, d, w, ends.0, ends.1, d_ones.chunks_exact_mut(size.2))?;
-    match coupling.filter(|q| q.pieces) {
+    match combined {
         Some(q) => pieces(
             (body, manager, at, held),
             (((c, m), (nc, a)), solution, fock, q),

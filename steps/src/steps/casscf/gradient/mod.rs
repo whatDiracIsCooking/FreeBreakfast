@@ -24,6 +24,7 @@
 //!
 //! [`EriManager`]: crate::EriManager
 
+pub(in crate::steps) mod combined;
 mod coupled;
 mod coupling;
 pub(crate) mod df;

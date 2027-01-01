@@ -17,12 +17,13 @@ use fb_mrpt::nevpt2::nac::{Pair, pair};
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
 use super::super::coupling::{Coupling, CouplingReport};
-use super::super::dynamic::Roots;
+use super::super::dynamic::{Active, Roots};
 use super::super::qd::multipliers;
 use super::super::qd::roles::{Ends, Reference, Solve, Walk};
 use super::super::uniform::{self, Forward};
 use super::super::walks::qd_forward;
 use super::Spans;
+#[cfg(doc)]
 use super::combinations::Combinations;
 use super::numerator::{Numerator, Pq, Seeded, seeded};
 use crate::steps::GPU0;
@@ -91,7 +92,13 @@ pub(super) fn solves<'a>(
     // D^PT2 at T^PQ, over the held forward: E[W]'s builders are not run
     // again, and neither h_PQ's h̄ nor its ȳ, which a walked rest reads, is
     // the walk's.
-    let mut d_pt2 = scratch.device(GPU0, spans.d_pt2);
+    let space = Active {
+        n_core: own.space.0,
+        n_act: own.space.1,
+        integrals: own.e_core,
+    };
+    let (count, rows) = (own.z_o.len(), own.z_c.len());
+    let mut combined = spans.carve(scratch, space, count, rows, at.dims.n_ao);
     walk_density(
         lagrange,
         held,
@@ -99,18 +106,8 @@ pub(super) fn solves<'a>(
         walk.reborrow(),
         own.uniform,
         &pq.t,
-        &mut d_pt2,
+        &mut combined.d_pt2,
     )?;
-    let mut combined = Combinations {
-        tenants: spans.combination.carve(scratch),
-        motion: spans.motion.map(|span| scratch.device(GPU0, span)),
-        d_pt2,
-        space: own.space,
-        e_core: own.e_core,
-        count: own.z_o.len(),
-        rows: own.z_c.len(),
-        m: at.dims.n_ao,
-    };
 
     // Folded, d^CAS + d^PT2's right-hand side, the one combination at T^PQ
     // and D^X = D^PT2 unsolved, its P and basis motion d^CAS's place's.
@@ -161,14 +158,17 @@ pub(super) fn solves<'a>(
         tolerance: apart,
         ..solve.reborrow()
     };
-    let solved = combined.apart(held, &at, &pq.t, to, k, roots)?;
+    let solved = match k.pieces {
+        true => combined.apart(held, &at, &pq.t, to, &mut k.combined, roots)?,
+        false => [(0.0, 0); 2],
+    };
     // Folded, the pieces' multipliers and u are h_PQ's solve's, their own
     // zeros, and the sum's P joins ζ's pair matrix at E_Q − E_P.
     if let Some((pairs, _)) = &folded {
-        combined.zeroed(held, k, pairs, pq.ediff)?;
+        combined.zeroed(held, &mut k.combined, &mut k.h_pq.pairs, pairs, pq.ediff)?;
     }
     drop(pieces_scope);
-    combined.motions(held, &mut k.motion, end)?;
+    combined.motions(held, &mut k.combined.motion, end)?;
     k.eigenvectors.copy_from_slice(own.eigenvectors);
     let tolerances = match &folded {
         Some((_, to)) => [*to, 0.0, 0.0],

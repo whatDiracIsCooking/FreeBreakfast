@@ -7,9 +7,11 @@
 //! and the extra MO adjoint, h̄ (`caspt2_adjoint_h.npy`, `n_mo × n_mo`), Λ
 //! (`caspt2_adjoint_lambda.npy`, `n_aux × n_mo × n_mo` in Fortran order,
 //! the aux index fastest) and X (`caspt2_adjoint_x.npy`, `n_mo × n_mo`).
-//! Of several `[gradient] roots`, each array has a trailing axis over them,
-//! and the record their `states` beside each state's field as a list, but
-//! [`ONCE`]'s.
+//! Of several functionals, the states of `[gradient] roots` and then a
+//! coupling's ([`coupling::functionals`]), each array has a trailing axis
+//! over them, and the record each functional's field as a list, but
+//! [`ONCE`]'s, beside the `states`; of a coupling it holds `coupling` and
+//! the combinations' arrays besides ([`coupling`]).
 
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::{Error, Result, Status};
@@ -17,7 +19,8 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::caspt2::CLASSES;
 use serde::{Deserialize, Serialize};
 
-use super::average::Average;
+use super::average::{Average, gradient_states};
+use super::coupling::{self, Coupling, CouplingRecord};
 use super::{Caspt2ResponseOutput, Caspt2ResponseReport, Caspt2ResponseStep};
 use crate::bus::{Config, Dims, Shared};
 use crate::files::{File, HostArray, read_back};
@@ -25,8 +28,6 @@ use crate::registry::Entry;
 use crate::steps::caspt2::options::Multistate;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::casscf::gradient::record::{joined, state_of};
-use crate::steps::densities::Scf;
-use crate::steps::gradient::sum::Gradient;
 
 /// The record's name.
 pub(super) const RECORD: &str = "caspt2_response.json";
@@ -101,8 +102,9 @@ struct Record {
     arrays: Vec<String>,
 }
 
-/// The fields a record of several states holds once ([`joined`]).
-const ONCE: [&str; 8] = [
+/// The fields a record of several functionals holds once ([`joined`]).
+const ONCE: [&str; 9] = [
+    "coupling",
     "states",
     "frozen_core",
     "shift",
@@ -113,21 +115,28 @@ const ONCE: [&str; 8] = [
     "arrays",
 ];
 
-/// `caspt2_response.json` from `out`: of several states, each one's record
-/// joined beside `states`.
+/// `caspt2_response.json` from `out`: of several functionals, each one's
+/// record joined; beside several, or a coupling, the `states`.
 fn record(out: &Caspt2ResponseOutput, _: &Shared) -> serde_json::Value {
     let mut parts: Vec<_> = (0..out.report.len()).map(|k| of(out, k)).collect();
-    if parts.len() == 1 {
-        return parts.remove(0);
+    let several = parts.len() > 1;
+    let mut record = match several {
+        true => joined(&parts, &ONCE),
+        false => parts.remove(0),
+    };
+    if several || out.coupling.is_some() {
+        record["states"] = (out.average.as_ref())
+            .map_or(Vec::new(), |a| a.states.clone())
+            .into();
     }
-    let mut record = joined(&parts, &ONCE);
-    record["states"] = (out.average.as_ref())
-        .map_or(Vec::new(), |a| a.states.clone())
-        .into();
+    if let Some(k) = &out.coupling {
+        record["coupling"] = serde_json::to_value(k.record()).expect("plain numbers");
+    }
     record
 }
 
-/// The record of state `k` of `out`'s, without `states`.
+/// The record of functional `k` of `out`'s, without `states`; `state` of a
+/// coupling's none.
 fn of(out: &Caspt2ResponseOutput, k: usize) -> serde_json::Value {
     let r = &out.report[k];
     let (frozen_core, shift, imaginary_shift) = out.settings;
@@ -167,7 +176,7 @@ fn of(out: &Caspt2ResponseOutput, k: usize) -> serde_json::Value {
             Some(_) => None,
         },
         multistate: multistate.map(|a| a.form),
-        state: multistate.map(|a| a.states[k]),
+        state: multistate.and_then(|a| a.states.get(k).copied()),
         eigenvalues: whole(|a| &a.eigenvalues),
         heff_gap: r.heff_gap,
         tau: r.tau,
@@ -177,7 +186,10 @@ fn of(out: &Caspt2ResponseOutput, k: usize) -> serde_json::Value {
         pairs: slab(|a| &a.pairs),
         theta: slab(|a| &a.theta),
         response_residuals: whole(|a| &a.residuals),
-        arrays: ARRAYS.map(str::to_owned).to_vec(),
+        arrays: (ARRAYS.iter())
+            .chain(out.coupling.iter().flat_map(|_| &coupling::ARRAYS))
+            .map(|&name| name.to_owned())
+            .collect(),
     };
     serde_json::to_value(record).expect("the record is plain numbers")
 }
@@ -185,13 +197,19 @@ fn of(out: &Caspt2ResponseOutput, k: usize) -> serde_json::Value {
 /// `caspt2_response.json` read back into `out`: refused, `InvalidConfig`
 /// naming the step's table and the file, where its frozen core or shifts
 /// are not the config's, its classes are not eight or it is of another
-/// root, form or list of states ([`Average::check`]).
+/// root, form or list of states ([`Average::check`]) or coupling
+/// ([`coupling::read_back`]).
 fn set_record(out: &mut Caspt2ResponseOutput, _: &Shared, value: serde_json::Value) -> Status {
     let states = value.get("states").cloned().unwrap_or_default();
     let states: Option<Vec<usize>> = read_back::<Caspt2ResponseStep, _>(RECORD, states)?;
-    let records: Vec<Record> = match &states {
-        None => Vec::from([read_back::<Caspt2ResponseStep, _>(RECORD, value)?]),
-        Some(states) => (0..states.len())
+    let pair = value.get("coupling").cloned().unwrap_or_default();
+    let pair: Option<CouplingRecord> = read_back::<Caspt2ResponseStep, _>(RECORD, pair)?;
+    coupling::read_back(pair.as_ref(), out.coupling.as_mut())?;
+    let count = states.as_ref().map_or(1, Vec::len)
+        + pair.as_ref().map_or(0, |k| 1 + usize::from(k.pieces));
+    let records: Vec<Record> = match count {
+        1 => Vec::from([read_back::<Caspt2ResponseStep, _>(RECORD, value)?]),
+        _ => (0..count)
             .map(|k| read_back::<Caspt2ResponseStep, _>(RECORD, state_of(&value, k, &ONCE)))
             .collect::<Result<_>>()?,
     };
@@ -256,7 +274,7 @@ fn set_record(out: &mut Caspt2ResponseOutput, _: &Shared, value: serde_json::Val
 }
 
 /// The record, the multipliers and the extra adjoint (the module doc), of
-/// several states a trailing axis over them.
+/// several functionals a trailing axis over them, and a coupling's arrays.
 pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutput>> {
     let space = config.options::<CasscfStep>().space(config, dims).ok();
     let (m, q) = (dims.n_ao, dims.eri.n_aux);
@@ -268,7 +286,7 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutp
         set(s.electrons.0) * set(s.electrons.1)
     }) * config.options::<CasscfStep>().nroots;
     let [z_o, z_c, zc, h_bar, lambda, x] = ARRAYS;
-    let states = (config.options::<Gradient<Scf>>().roots.as_ref()).map_or(1, Vec::len);
+    let states = gradient_states(config).len() + coupling::functionals(config);
     let each = |shape: &[usize]| {
         let axis = (states > 1).then_some(states);
         shape.iter().copied().chain(axis).collect::<Vec<_>>()
@@ -276,7 +294,7 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutp
     let host = |name, shape: &[usize], array: HostArray<Caspt2ResponseOutput>| {
         File::host(name, each(shape), false, array)
     };
-    Vec::from([
+    let mut files = Vec::from([
         File::record(RECORD, record, set_record),
         File::device(
             z_o,
@@ -298,14 +316,32 @@ pub(super) fn files(config: &Config, dims: &Dims) -> Vec<File<Caspt2ResponseOutp
             (|out| &out.lambda, |out| &mut out.lambda),
         ),
         host(x, &[m, m], (|out| &out.x, |out| &mut out.x)),
-    ])
+    ]);
+    if coupling::pair_states(config).is_some() {
+        files.extend(coupling::files(count, dim, m));
+    }
+    files
 }
 
-/// The step's lines, a state's: the energies and the solves, the
-/// diagnostics, and over an average its own.
+/// The step's lines: a state's energies and solves, its diagnostics and
+/// over an average its own; then a coupling's, each functional's
+/// diagnostics among them.
 pub(super) fn report(out: &Caspt2ResponseOutput) -> Vec<String> {
     let mut lines = Vec::new();
+    let states = (out.average.as_ref()).map_or(1, |a| a.states.len());
     for (k, r) in out.report.iter().enumerate() {
+        if k >= states {
+            lines.push(format!(
+                "caspt2_response: {}: max |z^c| {:.3e}, Φ {:.3e}, max |ζ| {:.3e}; the gate's \
+                 blocks {:?}",
+                if k == states { "h_PQ" } else { "d^XMS" },
+                r.max_zc,
+                r.phi,
+                r.max_zeta.unwrap_or(0.0),
+                r.asymmetry
+            ));
+            continue;
+        }
         lines.push(format!(
             "caspt2_response: E2 = {:.10} Eh over the CASSCF's {:.10}; the amplitudes at {:.1e}, \
              their multiplier at {:.1e}, the Z-vector at {:.3e} in {} products",
@@ -318,5 +354,6 @@ pub(super) fn report(out: &Caspt2ResponseOutput) -> Vec<String> {
         ));
         lines.extend(out.average.as_ref().map(|a| a.line(k, r)));
     }
+    lines.extend(out.coupling.as_ref().map(Coupling::line));
     lines
 }
