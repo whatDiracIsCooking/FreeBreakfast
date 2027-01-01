@@ -510,7 +510,7 @@ pairs, where A is nonzero.
 Every equation is over spin-summed RDMs and spin-free operators at the
 reference's (N_α, N_β) string sets, so none changes
 ([`nevpt2_gradient.md`](nevpt2_gradient.md), "Open shells"), and
-`[gradient]` takes an open shell, one root and an XMS state alike, and
+`[gradient]` takes an open shell, one root and a multistate state alike, and
 `[nac]` two XMS states.
 
 ## Steps
@@ -536,10 +536,10 @@ adjoint, then d^CAS and d^PT2 in gpu0's combination buffers, as
 `Nac<Caspt2>` (`steps/src/steps/caspt2/nac.rs`) sums them.
 
 Built is the gradient of a `[casscf]`'s root, the only one or one of an
-average at equal, fixed or dynamic weights, of one XMS state at any of
-them, and of several at fixed ones, and the coupling of two at fixed ones:
-`"xdw"` and `"rms"` are refused, naming the key, and `[nac]` at dynamic
-weights. At dynamic weights the step solves every root's Z-vector first, as
+average at equal, fixed or dynamic weights, of one XMS, XDW or RMS state
+at any of them, and of several at fixed ones, and the coupling of two XMS
+states at fixed ones: `[nac]` is refused, naming the key, beside `"xdw"`
+and `"rms"` and at dynamic weights. At dynamic weights the step solves every root's Z-vector first, as
 `nevpt2_response` does.
 `[caspt2_response] load` needs `[casscf] load` from the same run: the
 multipliers are in that CASSCF's CI phases and orbitals.
@@ -567,7 +567,9 @@ states, `states` and each field a list;
 `gradient.json` gains `e_casscf`, `e2`, the frozen core, the shifts,
 `max_zc`, `min_inactive_gap`, `asymmetry` and `dropped`; of a root of an average
 `max_zeta` and `root_gap`; of a multistate state `multistate`, `state`,
-`eigenvalues`, `tau`, `heff_gap` and, for XDW and RMS, ω; at dynamic weights
+`eigenvalues`, `tau`, `heff_gap` and, for XDW and RMS, `omega` by rows,
+with XDW's `zeta`, as `caspt2_response.json` does, whose z^c is then a
+rotated state each, in its frame; at dynamic weights
 `dynamic_weights_beta`, `weights`, `mix` and the solves' residuals.
 
 Of a coupling `caspt2_response.json` holds `coupling`, the pair, R, U, the

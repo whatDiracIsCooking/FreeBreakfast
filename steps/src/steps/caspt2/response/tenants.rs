@@ -48,7 +48,8 @@ pub(super) struct Spans {
 ///
 /// # Errors
 /// [`point_layout`]'s, the shifts' refusal, [`Pairs::new`]'s,
-/// [`LagrangianSpans::new`]'s, of a multistate form [`LagrangianSpans::xms`]'s,
+/// [`LagrangianSpans::new`]'s, of a multistate form
+/// [`LagrangianSpans::xms`]'s or [`LagrangianSpans::xdw`]'s,
 /// [`average::Spans::new`]'s, and of a coupling [`Combinations::new`]'s.
 pub(super) fn lay(
     shared: &Shared,
@@ -93,9 +94,10 @@ pub(super) fn lay(
         gate: shared.options::<Caspt2ResponseStep>().symmetry_gate,
     };
     let ends = (&mut device, &mut pinned);
-    let lagrangian = match multistate {
-        true => LagrangianSpans::xms(ends.0, ends.1, &functional, &shape, lwork)?,
-        false => LagrangianSpans::new(ends.0, ends.1, &functional, &shape, lwork)?,
+    let lagrangian = match (multistate, options.zeta()) {
+        (true, None) => LagrangianSpans::xms(ends.0, ends.1, &functional, &shape, lwork)?,
+        (_, Some(_)) => LagrangianSpans::xdw(ends.0, ends.1, &functional, &shape, lwork)?,
+        (false, None) => LagrangianSpans::new(ends.0, ends.1, &functional, &shape, lwork)?,
     };
     let count = Pairs::new(m, nc, a)?.count();
     let multipliers = [count, roots * dim].map(|len| pinned.span(len));

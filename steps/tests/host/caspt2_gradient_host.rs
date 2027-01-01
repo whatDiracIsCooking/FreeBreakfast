@@ -7,8 +7,8 @@
 //!   `casscf_response`, and budgets dry: every electron, with the core
 //!   frozen, at either shift, with the symmetry gate off, and the water
 //!   cation's CAS(3,4); a root of two at equal, fixed and dynamic
-//!   weights; and one XMS state, at equal and dynamic ones, and two at
-//!   fixed.
+//!   weights; one XMS state, at equal and dynamic ones, and two at
+//!   fixed; and the XDW's and RMS's the same.
 //! - A coupling's plan beside two XMS states, alone and with `[gradient]`.
 //! - The step declares less scratch with the gate off, and with the core
 //!   frozen.
@@ -70,6 +70,26 @@ fn the_gradient_beside_caspt2_plans_caspt2_response_and_the_derivative_pass() {
         (
             "",
             format!("{CASSCF}nroots = 2\n[caspt2]\n[gradient]\nroot = 1\n"),
+        ),
+        (
+            doublet,
+            "[casscf]\nncas = 4\nnelecas = 5\nnroots = 3\n[caspt2]\nmultistate = \"rms\"\n\
+             [gradient]\nroots = [0, 1, 2]\n"
+                .to_owned(),
+        ),
+        (
+            "",
+            format!(
+                "{CASSCF}nroots = 2\ndynamic_weights_beta = 3.0\n[caspt2]\n\
+                 multistate = \"xdw\"\nzeta = 5.0\n[gradient]\nroot = 1\n"
+            ),
+        ),
+        (
+            "",
+            format!(
+                "{CASSCF}nroots = 2\nweights = [0.7, 0.3]\n[caspt2]\nmultistate = \"xdw\"\n\
+                 frozen_core = true\nshift = 0.2\n[gradient]\nroots = [1, 0]\n"
+            ),
         ),
         (
             "",
@@ -237,14 +257,6 @@ fn each_refusal_names_its_key() {
             ["[gradient] root", "roots"],
         ),
         (
-            gradient(&sa2, "multistate = \"xdw\"\n"),
-            ["[caspt2] multistate = \"xdw\"", "not built"],
-        ),
-        (
-            gradient(&sa2, "multistate = \"rms\"\n"),
-            ["[caspt2] multistate = \"rms\"", "not built"],
-        ),
-        (
             format!("{}root = 1\n", gradient(CASSCF, "")),
             ["[gradient] root", "roots"],
         ),
@@ -261,6 +273,13 @@ fn each_refusal_names_its_key() {
                 )
             ),
             ["[gradient] roots", "dynamic_weights_beta"],
+        ),
+        (
+            format!(
+                "{}[nac]\nstates = [0, 1]\n",
+                gradient(&sa2, "multistate = \"xdw\"\n")
+            ),
+            ["[nac]", "[caspt2] multistate = \"xdw\""],
         ),
         (
             format!("{}[caspt2_response]\nload = true\n", gradient(CASSCF, "")),
@@ -289,11 +308,17 @@ fn each_refusal_of_a_coupling_names_its_key() {
         (nac(&sa2, "", "[0, 1]"), ["[nac]", "multistate = \"none\""]),
         (
             nac(&sa2, "multistate = \"xdw\"\n", "[0, 1]"),
-            ["[nac]", "[caspt2] multistate = \"xdw\""],
+            [
+                "[nac]",
+                "[caspt2] multistate = \"xdw\": its states' coupling is not built (#7817)",
+            ],
         ),
         (
             nac(&sa2, "multistate = \"rms\"\n", "[0, 1]"),
-            ["[nac]", "[caspt2] multistate = \"rms\""],
+            [
+                "[nac]",
+                "[caspt2] multistate = \"rms\": its states' coupling is not built (#7817)",
+            ],
         ),
         (
             nac(&sa2, &format!("{XMS}ipea = 0.25\n"), "[0, 1]"),
@@ -329,9 +354,10 @@ fn each_refusal_of_a_coupling_names_its_key() {
     ]);
 }
 
-/// `[gradient] load` of a root's record under `multistate = "xms"`, or of
-/// a state's without it, is refused at setup, naming the file and the key:
-/// the two hold the same `root` and the same count of roots.
+/// `[gradient] load` of a root's record under `multistate = "xms"`, of a
+/// state's without it, or of an XDW state's under another form or ζ is
+/// refused at setup, naming the file and the key: each holds the same
+/// `root` and the same count of roots.
 #[test]
 fn a_gradient_of_the_other_kind_of_state_is_not_loaded() {
     let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("caspt2_gradient_kinds");
@@ -342,17 +368,21 @@ fn a_gradient_of_the_other_kind_of_state_is_not_loaded() {
         "max_zc": 0.0, "min_inactive_gap": 1.0, "asymmetry": [0, 0, 0, 0, 0, 0],
         "dropped": [0, 0, 0, 0, 0, 0, 0, 0]"#;
     let state = format!(r#"{one}, "multistate": "xms", "state": 0, "eigenvalues": [-76.1, -75.9]"#);
+    let xdw = format!("{}, \"zeta\": 5.0", state.replace("xms", "xdw"));
     for (record, form, loads) in [
-        (one, "none", true),
-        (one, "xms", false),
-        (&state, "xms", true),
-        (&state, "none", false),
+        (one, "\"none\"", true),
+        (one, "\"xms\"", false),
+        (&state, "\"xms\"", true),
+        (&state, "\"none\"", false),
+        (&xdw, "\"xdw\"\nzeta = 5.0", true),
+        (&xdw, "\"xdw\"", false),
+        (&xdw, "\"rms\"", false),
     ] {
         std::fs::write(dir.join("gradient.json"), format!("{{{record}}}")).unwrap();
         let text = format!(
             "[molecule]\nxyz = \"h2o.xyz\"\n[basis]\nname = \"cc-pvdz\"\n\
              [eri]\naux_basis = \"cc-pvdz-jkfit\"\n{CASSCF}nroots = 2\n\
-             [caspt2]\nmultistate = \"{form}\"\n[gradient]\nload = true\n"
+             [caspt2]\nmultistate = {form}\n[gradient]\nload = true\n"
         );
         let mut config = Config::parse(&text, &common::geometry("")).unwrap();
         (config.input, config.output) = (Some(dir.clone()), None);

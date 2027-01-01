@@ -31,6 +31,7 @@ use tenants::lay;
 use super::tenants::{Over, space};
 use crate::bus::{Config, Dims, MainBus, Shared};
 use crate::files::{self as step_files, File};
+use crate::steps::caspt2::Caspt2Step;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::eri::EriStep;
@@ -55,7 +56,9 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 ///    [`Tenants::root_lagrangian`], at the root's own Fock in its frame
 ///    ([`Tenants::root_frame`]). Under `[caspt2] multistate = "xms"` it is
 ///    [`Tenants::xms_forward`] once, then [`Tenants::xms_lagrangian`] at
-///    each state's W in the list's order, on the same tenants. Where the
+///    each state's W in the list's order, on the same tenants; under `"xdw"`
+///    and `"rms"` [`Tenants::xdw_forward`] and [`Tenants::xdw_lagrangian`],
+///    each rotated state in its own frame. Where the
 ///    weights are dynamic every root's Z-vector is solved first. With
 ///    `[nac]` beside it the pair's solves follow, one of the folded sum
 ///    or with `[nac] pieces` four; without `[gradient]` they are all.
@@ -64,6 +67,8 @@ use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 /// [`Tenants::root_frame`]: fb_mrpt::caspt2::lagrangian::Tenants::root_frame
 /// [`Tenants::xms_forward`]: fb_mrpt::caspt2::lagrangian::Tenants::xms_forward
 /// [`Tenants::xms_lagrangian`]: fb_mrpt::caspt2::lagrangian::Tenants::xms_lagrangian
+/// [`Tenants::xdw_forward`]: fb_mrpt::caspt2::lagrangian::Tenants::xdw_forward
+/// [`Tenants::xdw_lagrangian`]: fb_mrpt::caspt2::lagrangian::Tenants::xdw_lagrangian
 ///
 /// Its `Output` is (Z, z), z^c and the extra MO adjoint (h̄, Λ, X), over
 /// an average ζ, Θ and the mix besides, a functional each, which
@@ -104,8 +109,9 @@ impl Step<MainBus> for Caspt2ResponseStep {
     }
 
     /// A state each, on gpu0 Z and z, on the heap z^c, h̄, Λ and X, and
-    /// over an average ζ's pair matrix, Θ and the mix; once the roots'
-    /// residuals and H_eff's eigenvalues. Its scratch on gpu0,
+    /// over an average ζ's pair matrix, Θ and the mix, z^c under XDW and
+    /// RMS a rotated state each; once the roots'
+    /// residuals, H_eff's eigenvalues and ω. Its scratch on gpu0,
     /// B and Λ whole among it (the `tenants` module's layout), the files'
     /// staging, the manager's lock and every GPU's.
     ///
@@ -187,6 +193,7 @@ impl Step<MainBus> for Caspt2ResponseStep {
                     given,
                     tolerance,
                     e_nuc: shared.e_nuc,
+                    zeta: shared.options::<Caspt2Step>().zeta(),
                 };
                 solve(out, held, t.spans, scratch, &on, point)
             },

@@ -54,17 +54,16 @@ const PAIR_MEAN: f64 = 0.5;
 /// the largest spread `hi − lo` within an orbit of the index
 /// permutations, then sets each orbit to its six orderings' mean
 /// (`fb_recipes::harmonic::cubic::symmetrize`); each group is written as
-/// summed, none symmetrized on its own, so the groups sum to the raw
-/// element v. The mean m of six values in `[lo, hi]`, v among them, is at
-/// most `(5 hi + v) / 6`, so `m − v ≤ 5 (hi − v) / 6 ≤ 5 (hi − lo) / 6`,
-/// and `v − m` likewise: five sixths, which three distinct indices reach
-/// with v alone at one end. Two equal indices hold three values twice
-/// each, two thirds; three, none.
+/// summed, so the groups sum to the raw element v. The mean m of six
+/// values in `[lo, hi]`, v among them, is at most `(5 hi + v) / 6`, so
+/// `m − v ≤ 5 (hi − v) / 6 ≤ 5 (hi − lo) / 6`, and `v − m` likewise: five
+/// sixths, which three distinct indices reach with v alone at one end.
+/// Two equal indices hold three values twice each, two thirds; three, none.
 const ORBIT_MEAN: f64 = 5.0 / 6.0;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 88] = [
+const EXAMPLES: [&str; 89] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -115,6 +114,7 @@ const EXAMPLES: [&str; 88] = [
     "xms_caspt2_dw_gradient.toml",
     "xms_caspt2.toml",
     "xdw_caspt2_dw.toml",
+    "xdw_caspt2_gradient.toml",
     "caspt2_doublet.toml",
     "caspt2_doublet_gradient.toml",
     "raspt2.toml",

@@ -14,11 +14,12 @@ use serde_json::Value;
 
 use super::response::CasscfResponseStep;
 use super::tenants::multipliers;
-use crate::bus::Shared;
+use crate::bus::{Config, Shared};
 use crate::files::read_back;
 use crate::steps::Entry;
 use crate::steps::caspt2::Caspt2Step;
 use crate::steps::caspt2::options::Multistate;
+use crate::steps::caspt2::record::rows;
 use crate::steps::caspt2::response::{Caspt2ResponseOutput, Caspt2ResponseStep};
 use crate::steps::densities::Scf;
 use crate::steps::gradient::sum::{Gradient, GradientOutput};
@@ -27,13 +28,15 @@ use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 
 /// The fields a record of several states holds once; each other holds a
 /// list, a state each in `[gradient] roots`' order.
-const ONCE: [&str; 9] = [
+const ONCE: [&str; 11] = [
     "roots",
     "gradient_norm",
     "weights",
     "contraction",
     "eigenvalues",
     "multistate",
+    "zeta",
+    "omega",
     "frozen_core",
     "shift",
     "imaginary_shift",
@@ -183,7 +186,8 @@ pub(super) struct Nevpt2Record {
 /// gate's six `asymmetry` blocks and what each class's cut `dropped`; over
 /// an average `max_zeta` and `root_gap`; of a multistate state the form,
 /// its `state`, H_eff's `eigenvalues`, `tau` and `heff_gap`, `e_casscf`
-/// then the reference block's and `energy` the state's eigenvalue.
+/// then the reference block's and `energy` the state's eigenvalue, and of
+/// XDW and RMS `omega` by rows, state I's weights in row I, and XDW's `zeta`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Caspt2Record {
     pub(super) e_casscf: f64,
@@ -201,6 +205,10 @@ pub(super) struct Caspt2Record {
     root_gap: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     multistate: Option<Multistate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    zeta: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    omega: Vec<Vec<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     state: Option<usize>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -230,6 +238,8 @@ impl Caspt2Record {
             max_zeta: r.max_zeta,
             root_gap: r.root_gap,
             multistate,
+            zeta: response.zeta(),
+            omega: rows(response.omega()),
             state: multistate.map(|_| root),
             eigenvalues: response.eigenvalues().to_vec(),
             tau: r.tau,
@@ -238,11 +248,17 @@ impl Caspt2Record {
     }
 
     /// Refuses, in step `S`'s load, a record of another `[caspt2]
-    /// multistate` than the config's `want`: a state's gradient is no
-    /// root's.
-    fn check<S: Entry>(&self, want: Multistate) -> Status {
-        let got = self.multistate.unwrap_or_default();
-        let name = |form| serde_json::to_value(form).unwrap_or_default();
+    /// multistate` or XDW's `zeta` than the config's: a state's gradient is
+    /// no root's.
+    fn check<S: Entry>(&self, config: &Config) -> Status {
+        let caspt2 = config.options::<Caspt2Step>();
+        let zeta = caspt2.zeta().filter(|zeta| zeta.is_finite());
+        let got = (self.multistate.unwrap_or_default(), self.zeta);
+        let want = (caspt2.multistate, zeta);
+        let name = |(form, zeta): (Multistate, Option<f64>)| {
+            let form = serde_json::to_value(form).unwrap_or_default();
+            zeta.map_or(form.to_string(), |zeta| format!("{form} at zeta = {zeta}"))
+        };
         match got == want {
             true => Ok(()),
             false => Err(Error::config(format!(
@@ -282,7 +298,7 @@ pub(super) struct GradientRecord {
 /// `response_products`; where it takes `nevpt2_response`'s, beside
 /// `[nevpt2]`, the NEVPT2 record ([`Nevpt2Record`]), and where
 /// `caspt2_response`'s the CASPT2 one ([`Caspt2Record`]), at the config's
-/// `[caspt2] multistate`; at one root none.
+/// `[caspt2] multistate` and ζ; at one root none.
 ///
 /// # Errors
 /// `InvalidConfig` naming `S`'s table and the file where its `roots` are
@@ -320,7 +336,7 @@ pub(super) fn read<S: Entry>(shared: &Shared, record: Value) -> Result<Vec<Gradi
                 }
                 Some(name) if name == Caspt2ResponseStep::NAME => {
                     let caspt2 = read_back::<S, Caspt2Record>(RECORD, record)?;
-                    caspt2.check::<S>(shared.options::<Caspt2Step>().multistate)?;
+                    caspt2.check::<S>(&shared.config)?;
                     r.caspt2 = Some(caspt2);
                 }
                 Some(name) if name == CasscfResponseStep::NAME => require_fields::<S>([

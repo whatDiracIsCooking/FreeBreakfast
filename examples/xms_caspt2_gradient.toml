@@ -34,7 +34,7 @@ conv_tol_grad = 1e-10  # the Lagrangian's orbital gradient is the CASSCF's: tigh
 max_cycle = 200
 
 [caspt2]               # the run's method; with [gradient] no caspt2 energy step runs
-multistate = "xms"     # one Fock over the average; beside [gradient] "xdw" and "rms" are refused
+multistate = "xms"     # one Fock over the average; "xdw" and "rms" take each rotated state its own (xdw_caspt2_gradient.toml)
 shift = 0.2            # hartree, a real shift: unshifted, the third state meets an intruder
 
 [gradient]             # the states' gradients: caspt2_response, then the CASSCF's derivative steps

@@ -139,6 +139,12 @@ const STAYS: &[(&str, &str)] = &[
          numbers are fb-mrpt's",
     ),
     (
+        "caspt2_xdw_gradient_device",
+        "its subject is what `caspt2_response` hands the one derivative pass of XDW and RMS \
+         states, each rotated state's frame rotated back: one chain run a form and a kind of \
+         weights; the Lagrangian's numbers are fb-mrpt's",
+    ),
+    (
         "caspt2_doublet_gradient_device",
         "its subject is the CASPT2 gradient chain over an open shell, from the ROHF's config to \
          the sum: one chain run one root and one the XMS states; the Lagrangian's numbers are \

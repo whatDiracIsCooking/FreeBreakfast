@@ -1,5 +1,5 @@
 //! `caspt2_response`'s second stage ([`solve`]): the Lagrangian of the
-//! CASSCF's root, or XMS's forward and each state's
+//! CASSCF's root, or a multistate form's forward and each state's
 //! (`docs/caspt2_gradient.md`, "The Lagrangians"), each one's multipliers,
 //! extra adjoint and diagnostics into the `Output` ([`Answer`]).
 
@@ -9,7 +9,7 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_mcscf::zvector::rotating_pairs;
-use fb_mrpt::caspt2::lagrangian::{self, Given, Multistate, Root};
+use fb_mrpt::caspt2::lagrangian::{self, FramedMultistate, Given, Multistate, Root};
 use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Solved};
 
 use super::average::root_gap;
@@ -30,6 +30,8 @@ pub(super) struct On<'a> {
     pub(super) tolerance: f64,
     /// The nuclear repulsion, which H_eff leaves out.
     pub(super) e_nuc: f64,
+    /// Of XDW ζ, of RMS `f64::INFINITY`; else none.
+    pub(super) zeta: Option<f64>,
 }
 
 /// One Lagrangian's sums and multipliers until they are in the `Output`.
@@ -189,8 +191,8 @@ pub(super) fn solve<'l>(
     Ok(())
 }
 
-/// XMS's forward once, H_eff's eigenvalues into `out`, then each of its
-/// states' Lagrangian in their order over the forward's arrays, then a
+/// The form's forward once, XMS's or at [`On::zeta`] XDW's and RMS's,
+/// H_eff's eigenvalues and ω into `out`, then each of its states' Lagrangian in their order over the forward's arrays, then a
 /// coupling's by [`nac::solve`] (`docs/caspt2_gradient.md`, "Steps").
 ///
 /// # Errors
@@ -207,30 +209,57 @@ fn states<'l>(
     pairing: Option<Pairing<'l, '_>>,
 ) -> Status {
     let (at, given) = (&on.at, on.given);
-    let energy = lagrange.xms_forward(held, at, &given)?;
+    let (omega, energy) = match on.zeta {
+        None => (Vec::new(), lagrange.xms_forward(held, at, &given)?),
+        Some(zeta) => lagrange.xdw_forward(held, at, &given, zeta)?,
+    };
     let states = (out.average.as_mut()).map_or(Vec::new(), |average| {
-        average.set_eigenvalues(&energy, on.e_nuc);
+        average.set_forward(&energy, &omega, on.e_nuc);
         average.states.clone()
     });
     for (k, state) in states.into_iter().enumerate() {
         let (w, gap) = lagrangian::state(&energy.heff, state)?;
-        let of = Multistate {
-            given,
-            energy: &energy,
-            w: &w,
-            rotation: None,
-        };
         let (mut sums, mut solved) = answer.parts(out.inactive(k));
         let response = Response {
             relaxed: &mut *response.relaxed,
             ..response
         };
-        let got = lagrange
-            .xms_lagrangian(held, at, &of, response, &mut sums, &mut solved)
-            .map_err(|e| e.with_context(format!("caspt2_response: state {state}")))?;
-        let mut report = Caspt2ResponseReport::state(&got, &energy, &w, on.e_nuc);
+        let (energy, w) = (&energy, &w[..]);
+        let solved = match on.zeta {
+            None => {
+                let of = Multistate {
+                    given,
+                    energy,
+                    w,
+                    rotation: None,
+                };
+                (lagrange.xms_lagrangian(held, at, &of, response, &mut sums, &mut solved)).map(
+                    |got| {
+                        let report = Caspt2ResponseReport::state(&got, energy, w, on.e_nuc);
+                        (report, got.responded.mix)
+                    },
+                )
+            }
+            Some(zeta) => {
+                let of = FramedMultistate {
+                    given,
+                    zeta,
+                    omega: &omega,
+                    energy,
+                    w,
+                };
+                (lagrange.xdw_lagrangian(held, at, &of, response, &mut sums, &mut solved)).map(
+                    |got| {
+                        let report = Caspt2ResponseReport::framed(&got, energy, w, on.e_nuc);
+                        (report, got.responded.mix)
+                    },
+                )
+            }
+        };
+        let (mut report, mix) =
+            solved.map_err(|e| e.with_context(format!("caspt2_response: state {state}")))?;
         report.heff_gap = Some(gap);
-        answer = answer.leave(out, held, on, k, &got.responded.mix, report)?;
+        answer = answer.leave(out, held, on, k, &mix, report)?;
     }
     let (Some(pairing), Some(mut k)) = (pairing, out.coupling.take()) else {
         return Ok(());
