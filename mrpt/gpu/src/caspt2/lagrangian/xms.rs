@@ -89,6 +89,20 @@ pub struct Multistate<'g> {
     pub rotation: Option<&'g Pair>,
 }
 
+/// The D^X [`Tenants::transition_density`] writes of a coupling.
+#[derive(Clone, Copy)]
+pub struct TransitionDensity<'g> {
+    /// What the forward at the point returned, the last on these tenants.
+    pub energy: &'g XmsEnergy,
+    /// Whether it was [`Tenants::xdw_forward`], each state in its frame.
+    pub framed: bool,
+    /// The states' pair, T̃ its `t`.
+    pub pair: &'g Pair,
+    /// [`Folded::level`], whose Σ T_MN γ^MN over the input roots joins the
+    /// active block; `None` for D^PT2 alone.
+    pub level: Option<&'g [f64]>,
+}
+
 /// What [`Tenants::xms_lagrangian`] returns beside the sums and the
 /// multipliers it leaves.
 #[derive(Clone, Debug)]
@@ -181,11 +195,9 @@ impl Tenants<'_> {
         )
     }
 
-    /// D^X of `pair` into `out`, `n_mo²` column-major, after
-    /// [`Tenants::xms_forward`] at `point`, which returned `energy`:
-    /// [`pt2_transition_density`] at T̃, and with `level`
-    /// ([`Folded::level`]) Σ T_MN γ^MN over the input roots on its active
-    /// block.
+    /// D^X into `out`, `n_mo²` column-major over `point`'s orbitals, after
+    /// the form's forward there: [`pt2_transition_density`] at T̃, and
+    /// [`TransitionDensity::level`]'s share.
     ///
     /// # Errors
     /// [`pt2_transition_density`]'s; an upload's or a launch's failure.
@@ -194,43 +206,44 @@ impl Tenants<'_> {
     /// If an earlier read through the tenants failed, which took a host end
     /// with it.
     #[debug_requires(
-        eq!(energy.model.len(), point.weights.len()) && eq!(pair.t.len(), energy.rotation.len())
-            && level.is_none_or(|t| t.len() == pair.t.len()),
+        eq!(of.energy.model.len(), point.weights.len())
+            && eq!(of.pair.t.len(), of.energy.rotation.len())
+            && of.level.is_none_or(|t| t.len() == of.pair.t.len()),
         "the forward and the pair are of the point's roots"
     )]
     #[debug_requires(eq!(out.len(), self.f.space.n_mo().pow(2)), "D is n_mo × n_mo")]
     #[track_caller]
-    pub fn xms_transition_density(
+    pub fn transition_density(
         &mut self,
         held: &mut Held<'_>,
         point: &Point<'_>,
-        energy: &XmsEnergy,
-        pair: &Pair,
-        level: Option<&[f64]>,
+        of: &TransitionDensity<'_>,
         out: &mut impl DeviceSliceMut<f64>,
     ) -> Status {
+        let (space, energy) = (&self.f.space, of.energy);
+        let (n, all) = (point.weights.len(), point.roots.len());
+        // The frames follow the rotated roots, as `Tenants::frames` has them.
+        let frames = (self.f.arrays_len() + all, n * space.n_mo().pow(2));
         let (gpu, lent) = (held.gpu(GPU0), self.downstream.lend());
         let states = RotatedStates {
-            space: &self.f.space,
+            space,
             alpha: point.strings.0,
             beta: point.strings.1,
             parity: Parity::None,
-            rotated: part(&self.arrays, self.f.arrays_len(), point.roots.len()),
+            rotated: part(&self.arrays, self.f.arrays_len(), all),
             solutions: &energy.states,
+            frames: (of.framed).then(|| part(&self.arrays, frames.0, frames.1)),
         };
-        pt2_transition_density(gpu, &states, &pair.t, out, lent.host, lent.scratch)?;
-        match level {
-            Some(t) => {
-                let space = &self.f.space;
-                add_transition_density(gpu, space, energy, t, out, lent.host, lent.scratch)
-            }
+        pt2_transition_density(gpu, &states, &of.pair.t, out, lent.host, lent.scratch)?;
+        match of.level {
+            Some(t) => add_transition_density(gpu, space, energy, t, out, lent.host, lent.scratch),
             None => Ok(()),
         }
     }
 
     /// d^XMS's Lagrangian alone, [`rotation_lagrangian`] on these tenants,
-    /// after [`Tenants::xms_forward`] at `point`, which returned `of`'s
-    /// energy.
+    /// after any form's forward at `point`, which returned `of`'s energy: U
+    /// is XMS's in each.
     ///
     /// # Errors
     /// [`rotation_lagrangian`]'s.

@@ -70,7 +70,7 @@ mod xdw;
 mod xms;
 
 pub use xdw::{FramedInactive, FramedLagrangian, FramedMultistate};
-pub use xms::{Multistate, MultistateLagrangian, state};
+pub use xms::{Multistate, MultistateLagrangian, TransitionDensity, state};
 
 /// The GPU the Lagrangian runs on: the privileged one.
 const GPU0: usize = 0;

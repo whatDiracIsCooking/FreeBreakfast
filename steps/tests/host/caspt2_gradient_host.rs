@@ -142,11 +142,10 @@ fn the_gradient_beside_caspt2_plans_caspt2_response_and_the_derivative_pass() {
     }
 }
 
-/// `[nac]` beside XMS plans `caspt2_response`, the passes and `nac`, and
-/// budgets dry: folded and with its pieces, at unequal and dynamic
-/// weights, and beside
-/// `[gradient]`, whose steps one plan then holds too; the `caspt2` energy
-/// step in none.
+/// `[nac]` beside XMS, XDW and RMS plans `caspt2_response`, the passes and
+/// `nac`, and budgets dry: folded and with its pieces, at unequal and
+/// dynamic weights, and beside `[gradient]`, whose steps one plan then
+/// holds too; the `caspt2` energy step in none.
 #[test]
 fn the_coupling_plans_caspt2_response_the_passes_and_nac() {
     let sa2 = format!("{CASSCF}nroots = 2\n");
@@ -174,6 +173,17 @@ fn the_coupling_plans_caspt2_response_the_passes_and_nac() {
         ),
         (
             format!("{sa2}[caspt2]\n{XMS}{nac}pieces = true\n[gradient]\nroots = [1, 0]\n"),
+            true,
+        ),
+        (
+            format!("{sa2}[caspt2]\nmultistate = \"rms\"\n{nac}pieces = true\n"),
+            false,
+        ),
+        (
+            format!(
+                "{sa2}dynamic_weights_beta = 3.0\n[caspt2]\nmultistate = \"xdw\"\n\
+                 zeta = 50.0\n{nac}[gradient]\nroot = 1\n"
+            ),
             true,
         ),
     ] {
@@ -287,13 +297,6 @@ fn each_refusal_names_its_key() {
             ["[gradient] roots", "dynamic_weights_beta"],
         ),
         (
-            format!(
-                "{}[nac]\nstates = [0, 1]\n",
-                gradient(&sa2, "multistate = \"xdw\"\n")
-            ),
-            ["[nac]", "[caspt2] multistate = \"xdw\""],
-        ),
-        (
             format!("{}[caspt2_response]\nload = true\n", gradient(CASSCF, "")),
             ["[caspt2_response] load", "[casscf] load"],
         ),
@@ -318,28 +321,6 @@ fn each_refusal_of_a_coupling_names_its_key() {
     let ras = "ras = [1, 2, 1]\nnelecas = 4\nmax_holes = 1\nmax_electrons = 1\n";
     refused([
         (nac(&sa2, "", "[0, 1]"), ["[nac]", "multistate = \"none\""]),
-        (
-            nac(&sa2, "multistate = \"xdw\"\n", "[0, 1]"),
-            [
-                "[nac]",
-                "[caspt2] multistate = \"xdw\": its states' coupling is not built (#7817)",
-            ],
-        ),
-        (
-            nac(
-                &format!("{sa2}dynamic_weights_beta = 3.0\n"),
-                "multistate = \"xdw\"\n",
-                "[0, 1]",
-            ),
-            ["[caspt2] multistate = \"xdw\"", "#7817"],
-        ),
-        (
-            nac(&sa2, "multistate = \"rms\"\n", "[0, 1]"),
-            [
-                "[nac]",
-                "[caspt2] multistate = \"rms\": its states' coupling is not built (#7817)",
-            ],
-        ),
         (
             nac(&sa2, &format!("{XMS}ipea = 0.25\n"), "[0, 1]"),
             ["[nac]", "ipea"],

@@ -17,7 +17,7 @@
 //!    neither is formed: no term divides by its gap, which may be zero. A
 //!    pair of unequal weights, `fb_mcscf::zvector::rotating_pairs`', keeps
 //!    d^CAS's.
-//! 2. [`Tenants::xms_transition_density`] is D^X = D^PT2 + Σ T_MN γ^MN over
+//! 2. [`Tenants::transition_density`] is D^X = D^PT2 + Σ T_MN γ^MN over
 //!    the first kind, whose CSF part is d^CAS's there.
 //! 3. `fb_mcscf::nac::Tenants::combination_rhs` at the second kind's T
 //!    ([`Folded::t`]) and D^X is d^CAS's and d^PT2's orbital right-hand side

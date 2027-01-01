@@ -228,7 +228,7 @@ and fields.
 | `gradient` under `[casscf]` | `gradient.json`, `gradient.npy` | yes | C; of several `[gradient] roots` `gradient.npy` `k × n_atom × 3`, the states leading in their order, the record their `roots` and each state's field a list, a load at other `roots` refused | `casscf/gradient/sum.rs`, `casscf/gradient/record.rs` |
 | `nac` under `[casscf]` | `nac.json`, `nac.npy` | under `[casscf]` with `[nac]` | C | `casscf/gradient/nac.rs` |
 | `nac` under `[nevpt2]` | `nac.json`, `nac.npy` | beside `[nevpt2] quasi_degenerate` with `[nac]` | C | `nevpt2/nac.rs` |
-| `nac` under `[caspt2]` | `nac.json`, `nac.npy` | beside `[caspt2] multistate = "xms"` with `[nac]` | C | `caspt2/nac.rs` |
+| `nac` under `[caspt2]` | `nac.json`, `nac.npy` | beside a `[caspt2] multistate` form with `[nac]` | C | `caspt2/nac.rs` |
 | `mo_store` | `mo_store_oo.npy`, `mo_store_vo.npy`, `mo_store_vv.npy` | no | Fortran | `mo_store.rs` |
 
 - **Each `.npy` is in the order its `Output` holds it**, the table's

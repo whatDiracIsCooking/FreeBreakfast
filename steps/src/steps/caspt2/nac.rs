@@ -1,7 +1,7 @@
 //! `Nac<Caspt2>`, CASPT2's `nac` (`docs/caspt2_gradient.md`, "The
-//! coupling", "Steps"), a host step: the XMS-CASPT2 derivative coupling
-//! ⟨P|∂Q/∂R⟩ between the states `[nac] states = [P, Q]`, bra and ket,
-//! beside `[caspt2] multistate = "xms"`, from `df_gradient`'s passes and
+//! coupling", "Steps"), a host step: the derivative coupling ⟨P|∂Q/∂R⟩
+//! between the XMS-, XDW- or RMS-CASPT2 states `[nac] states = [P, Q]`, bra
+//! and ket, from `df_gradient`'s passes and
 //! `caspt2_response`'s basis-motion matrices, by
 //! [`fb_mrpt::caspt2::nac::coupling`], `Nac<Nevpt2>`'s with d^XMS's pass
 //! between d^CAS's and d^PT2's. With `[gradient]` beside it, the passes'
@@ -14,7 +14,8 @@
 //! `nac.json`, whose `states`, `multistate`, `shift`, `imaginary_shift`,
 //! `mult_ediff`, `use_etfs`, `pieces`, H_eff's `eigenvalues` and
 //! `eigenvectors` (R by rows, rotated state I of state P at `I n + P`),
-//! `rotation` (U by rows, root J in rotated state I at `J n + I`), `ediff`
+//! `rotation` (U by rows, root J in rotated state I at `J n + I`), of XDW
+//! and RMS `omega` by rows with XDW's `zeta`, `ediff`
 //! (E_Q − E_P), `heff_gap`, `root_gap` (null where no term divides by one),
 //! `max_zeta`, and h_PQ's, d^CAS's, d^XMS's and d^PT2's `residuals` and
 //! `products` a load reads; with `pieces`, `numerator` (h_PQ), `cas`,
@@ -22,7 +23,7 @@
 //! dynamic_weights_beta`, `dynamic_weights_beta`, the converged `weights`
 //! and `mix`, a root each of h_PQ's diag V + q + u, d^CAS's u, d^XMS's
 //! q + u and d^PT2's u, without `pieces` the folded sum's and zeros. A
-//! record of another pair, form, shift, options or β, or over another count
+//! record of another pair, form, ζ, shift, options or β, or over another count
 //! of roots, is refused.
 
 use std::marker::PhantomData;
@@ -70,9 +71,9 @@ impl Step<MainBus> for Nac<Caspt2> {
     }
 
     /// The total, the numerator and the CSF terms on the heap, `3 n_atom`
-    /// each, with `pieces` four more, H_eff's eigenvalues, R and U, with
-    /// dynamic weights the weights and the four mixes. No scratch: the
-    /// passes are `df_gradient`'s.
+    /// each, with `pieces` four more, H_eff's eigenvalues, R and U, of XDW
+    /// and RMS ω, with dynamic weights the weights and the four mixes. No
+    /// scratch: the passes are `df_gradient`'s.
     ///
     /// # Errors
     /// None past setup's: the pair is `[nac]`'s, checked there.
@@ -98,11 +99,13 @@ impl Step<MainBus> for Nac<Caspt2> {
                 eigenvalues: budget.heap(r),
                 eigenvectors: budget.heap(r * r),
                 rotation: budget.heap(r * r),
+                omega: budget.heap(caspt2.zeta().map_or(0, |_| r * r)),
                 weights: budget.heap(dynamic),
                 mix: budget.heap(4 * dynamic),
                 record: Scalars {
                     states: [p, q],
                     multistate: caspt2.multistate,
+                    zeta: caspt2.zeta().filter(|zeta| zeta.is_finite()),
                     shift: caspt2.shift,
                     imaginary_shift: caspt2.imaginary_shift,
                     mult_ediff: nac.mult_ediff,
@@ -172,6 +175,7 @@ impl Step<MainBus> for Nac<Caspt2> {
         n.eigenvalues.copy_from_slice(response.eigenvalues());
         n.eigenvectors.copy_from_slice(&k.eigenvectors);
         n.rotation.copy_from_slice(&k.rotation);
+        n.omega.copy_from_slice(response.omega());
         if !n.weights.is_empty() {
             n.weights.copy_from_slice(view.read(CasscfStep).weights());
             // The functionals with an extra MO adjoint are the response's

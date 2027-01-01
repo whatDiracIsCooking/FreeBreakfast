@@ -12,8 +12,8 @@ use crate::steps::caspt2::options::Multistate;
 use crate::steps::densities::Caspt2;
 use crate::steps::nac::{Nac, NacOutput, RECORD, rows};
 
-/// CASPT2's part of [`NacOutput`], `Nac<Caspt2>`'s: the XMS-CASPT2 coupling
-/// (`docs/caspt2_gradient.md`, "The coupling"), `n_atom × 3` at `3 A + k`,
+/// CASPT2's part of [`NacOutput`], `Nac<Caspt2>`'s: the coupling of two
+/// multistate states (`docs/caspt2_gradient.md`, "The coupling"), `n_atom × 3` at `3 A + k`,
 /// bohr⁻¹,
 ///
 /// ```text
@@ -32,6 +32,8 @@ pub struct Caspt2NacRecord {
     pub(super) eigenvalues: HeapBuf<f64>,
     pub(super) eigenvectors: HeapBuf<f64>,
     pub(super) rotation: HeapBuf<f64>,
+    /// Of XDW and RMS ω, state I's weights in row I; else empty.
+    pub(super) omega: HeapBuf<f64>,
     /// With dynamic weights the converged weights, and the four functionals'
     /// mixes in `pieces`' order, a root each; else empty.
     pub(super) weights: HeapBuf<f64>,
@@ -44,6 +46,9 @@ pub struct Caspt2NacRecord {
 pub(super) struct Scalars {
     pub(super) states: [usize; 2],
     pub(super) multistate: Multistate,
+    /// XDW's ζ.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) zeta: Option<f64>,
     pub(super) shift: f64,
     pub(super) imaginary_shift: f64,
     pub(super) mult_ediff: bool,
@@ -111,6 +116,8 @@ struct Record {
     eigenvectors: Vec<f64>,
     rotation: Vec<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    omega: Vec<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     numerator: Vec<[f64; 3]>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cas: Vec<[f64; 3]>,
@@ -138,6 +145,9 @@ pub(super) fn coupling_record(out: &NacOutput, _: &Shared) -> serde_json::Value 
         eigenvalues: n.eigenvalues.to_vec(),
         eigenvectors: n.eigenvectors.to_vec(),
         rotation: n.rotation.to_vec(),
+        omega: (n.omega.chunks(n.eigenvalues.len().max(1)))
+            .map(<[f64]>::to_vec)
+            .collect(),
         numerator: piece(0),
         cas: piece(1),
         xms: piece(2),
@@ -152,7 +162,7 @@ pub(super) fn coupling_record(out: &NacOutput, _: &Shared) -> serde_json::Value 
 }
 
 /// `nac.json` read back into `out`: refused, `InvalidConfig` naming the
-/// table and the file, for another pair, form, shift, options or β, over
+/// table and the file, for another pair, form, ζ, shift, options or β, over
 /// another count of roots or atoms.
 pub(super) fn set_coupling_record(
     out: &mut NacOutput,
@@ -166,15 +176,17 @@ pub(super) fn set_coupling_record(
     let of = |s: &Scalars| {
         let options = (s.mult_ediff, s.use_etfs, s.pieces, s.dynamic_weights_beta);
         let shifts = (s.shift, s.imaginary_shift);
-        (s.states, s.multistate, shifts, options)
+        (s.states, (s.multistate, s.zeta), shifts, options)
     };
     let len = out.total.len();
     let atoms = if n.record.pieces { len / 3 } else { 0 };
+    let omega = r.omega.concat();
     let pieces = [&r.numerator, &r.cas, &r.xms, &r.pt2];
     if of(&r.scalars) != of(&n.record)
         || r.eigenvalues.len() != n.eigenvalues.len()
         || r.eigenvectors.len() != n.eigenvectors.len()
         || r.rotation.len() != n.rotation.len()
+        || omega.len() != n.omega.len()
         || r.weights.len() != n.weights.len()
         || r.mix.len() * n.weights.len() != n.mix.len()
         || r.mix.iter().any(|mix| mix.len() != n.weights.len())
@@ -182,8 +194,8 @@ pub(super) fn set_coupling_record(
         || r.csf.len() != atoms
     {
         return Err(Error::config(format!(
-            "[{}] load = true: '{RECORD}' is {:?} (states, multistate, (shift, imaginary_shift), \
-             (mult_ediff, use_etfs, pieces, dynamic_weights_beta)) over {} roots, not the run's \
+            "[{}] load = true: '{RECORD}' is {:?} (states, (multistate, zeta), (shift, \
+             imaginary_shift), (mult_ediff, use_etfs, pieces, dynamic_weights_beta)) over {} roots, not the run's \
              {:?} over {}",
             Nac::<Caspt2>::TABLE,
             of(&r.scalars),
@@ -196,6 +208,7 @@ pub(super) fn set_coupling_record(
     n.eigenvalues.copy_from_slice(&r.eigenvalues);
     n.eigenvectors.copy_from_slice(&r.eigenvectors);
     n.rotation.copy_from_slice(&r.rotation);
+    n.omega.copy_from_slice(&omega);
     n.weights.copy_from_slice(&r.weights);
     let mixes = n.mix.chunks_mut(n.weights.len().max(1)).zip(&r.mix);
     mixes.for_each(|(to, from)| to.copy_from_slice(from));

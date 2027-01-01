@@ -42,7 +42,7 @@ use fb_integrals::df_eri::ActiveSpaceInto;
 use fb_mcscf::nac::{combine, csf_term};
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mrpt::caspt2::adjoint::{Functional, XmsEnergy};
-use fb_mrpt::caspt2::lagrangian::{self, Given, Multistate, RESPONSE};
+use fb_mrpt::caspt2::lagrangian::{self, Given, Multistate, RESPONSE, TransitionDensity};
 use fb_mrpt::caspt2::nac::{Folded, Pair, Rotation, over_roots, pair, root_gap};
 use fb_mrpt::caspt2::{Shift, Space, effective_hamiltonian};
 use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Solved};
@@ -321,7 +321,13 @@ impl Solving<'_, '_, '_> {
         let xms = self.lagrangian(tenants, p, pq, Of::Rotation, tolerance)?;
         let d = &mut self.out[0];
         let point = at(self.on, p, &energies);
-        tenants.xms_transition_density(self.held, &point, self.energy, pq, None, d)?;
+        let of = TransitionDensity {
+            energy: self.energy,
+            framed: false,
+            pair: pq,
+            level: None,
+        };
+        tenants.transition_density(self.held, &point, &of, d)?;
         let zero = vec![0.0; t.len()];
         let (pt2, pt2_csf) = self.combination(combining, p, &zero, true, &energies, tolerance)?;
         Ok(([h, cas, xms, pt2], [cas_csf, pt2_csf]))
@@ -339,8 +345,13 @@ impl Solving<'_, '_, '_> {
         let split = Folded::new(pq, &self.energy.rotation, p.weights, energies)?;
         let d = &mut self.out[0];
         let point = at(self.on, p, energies);
-        let level = Some(&split.level[..]);
-        tenants.xms_transition_density(self.held, &point, self.energy, pq, level, d)?;
+        let of = TransitionDensity {
+            energy: self.energy,
+            framed: false,
+            pair: pq,
+            level: Some(&split.level),
+        };
+        tenants.transition_density(self.held, &point, &of, d)?;
         let (pairs, csf) = self.rhs(combining, p, &split.t, energies)?;
         let len = self.on.shared.count();
         let rhs = download_part(self.held, p.staging, &combining.rhs(), len)?;
