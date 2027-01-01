@@ -18,9 +18,10 @@ use fb_core_gpu::flow::{Held, View};
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::inputs::EnergyBars;
 use fb_mrpt::integrals::{BPieces, BRead};
-use fb_mrpt::nevpt2::adjoint::{Built, Functional};
+use fb_mrpt::nevpt2::adjoint::Built;
 use fb_mrpt::nevpt2::lagrangian::Tenants as Lagrange;
 
 use super::edge::order;

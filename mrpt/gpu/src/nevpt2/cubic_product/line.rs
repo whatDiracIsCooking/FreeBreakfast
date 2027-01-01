@@ -62,11 +62,12 @@ use fb_recipes::einsum::{Block, permute};
 
 mod stages;
 
+use crate::functional::Functional;
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::MoBlocks;
 #[cfg(doc)]
 use crate::nevpt2::adjoint::sc_adjoint;
-use crate::nevpt2::adjoint::{Built, Field, Functional, Shape, read};
+use crate::nevpt2::adjoint::{Built, Field, Shape, read};
 use crate::nevpt2::hessian_product::phi_tangent_scratch;
 #[cfg(doc)]
 use crate::nevpt2::hessian_product::{adjoint_tangent, phi_tangent, source_tangent};
@@ -77,7 +78,7 @@ use crate::nevpt2::sc_hvp::class_energies_hvp_partnered;
 use crate::nevpt2::sc_second::class_energy_second;
 #[cfg(doc)]
 use crate::nevpt2::tangent::{builders_second, builders_tangent};
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// How far |c|² may sit from 1, [`sc_hessian_product`](crate::nevpt2::hessian_product::sc_hessian_product)'s bound.
 const UNIT: f64 = 1e-10;

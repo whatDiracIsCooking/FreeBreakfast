@@ -2,8 +2,9 @@
 //! over the SCF's `EriManager` and its aux set, on gpu0: the port of
 //! `cpp-final:src/nevpt2`, `docs/nevpt2/nevpt2.tex` its derivation.
 //!
-//! Its inputs, integrals and intermediates are the crate's
-//! ([`crate::inputs`], [`crate::integrals`], [`crate::intermediates`]),
+//! Its inputs, integrals, intermediates, functional and inactive
+//! multipliers are the crate's ([`crate::inputs`], [`crate::integrals`],
+//! [`crate::intermediates`], [`crate::functional`], [`crate::zc`]),
 //! CASPT2's too, and its classes [`crate::class`]'s.
 //!
 //! - **Strongly contracted NEVPT2** ([`sc`]): a state's eight
@@ -96,10 +97,6 @@
 //!   piece, for the cubic.
 //! - **The cubic's own parts** ([`cubic`]): the NEVPT2 cubic force
 //!   constants' pieces, one submodule each, for the steps to assemble.
-//! - **The inactive multipliers** ([`zc`]): z^c, one division a core or
-//!   virtual pair from A and ε under the degenerate-pair rule, and
-//!   Φ = ⟨z^c, f⟩ over the generalized Fock at γ_SA with its adjoints, for
-//!   the gradient.
 //! - **The coupling's pieces** ([`nac`]): the PT2 transition density
 //!   D^PT2 = Σ T_MN ⟨Ψ⁽¹⁾_M|E_xy|N⟩ over an antisymmetric T, SC's and
 //!   PC's, from the QD walk's kets and the T-weighted transition dm1 and
@@ -147,4 +144,3 @@ pub mod sc_hvp;
 pub mod sc_second;
 pub mod state;
 pub mod tangent;
-pub mod zc;

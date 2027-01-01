@@ -38,8 +38,9 @@ use super::line::{At, Inputs, LineWalks, Room, line_product, line_scratch};
 use super::sc::sc_cubic_product_scratch;
 use crate::class::{Batch, Class};
 use crate::class_solve;
+use crate::functional::Functional;
 use crate::integrals::Counts;
-use crate::nevpt2::adjoint::{Built, Functional};
+use crate::nevpt2::adjoint::Built;
 use crate::nevpt2::hessian_product::{
     class_lifts, pc_hessian_product_pool, pc_walks, product_len, store_len,
 };
@@ -85,11 +86,11 @@ const PC_WHO: &str = "nevpt2::pc_cubic_product";
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::cubic_product::pc_cubic_product_scratch;
 /// use fb_mrpt::nevpt2::hessian_product::pc_hessian_product_scratch;
-/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -124,9 +125,9 @@ pub fn pc_cubic_product_scratch(
 /// each through its `Budget`; every call hands them back by its return.
 ///
 /// ```
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::cubic_product::pc_cubic_product_pool;
 /// use fb_mrpt::nevpt2::hessian_product::pc_hessian_product_pool;
-/// use fb_mrpt::integrals::Counts;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
 /// let hessian: Vec<usize> = pc_hessian_product_pool(&counts, 1).collect();

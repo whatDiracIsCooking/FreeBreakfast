@@ -18,13 +18,14 @@ use super::phi::qd_phi_tangent;
 use super::qd_body::qd_adjoint_tangent;
 use super::sc::{Directions, Ends, Fields, Point, UNIT, Walks};
 use super::source::source_tangent;
+use crate::functional::Functional;
 use crate::inputs::EnergyBars;
-use crate::nevpt2::adjoint::{Functional, read};
+use crate::nevpt2::adjoint::read;
 #[cfg(doc)]
 use crate::nevpt2::qd_adjoint::qd_adjoint;
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, own_len};
 use crate::nevpt2::tangent::{QdOutputs, qd_builders_tangent, qd_outputs_len};
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// `out = aᵀ x` over the `n` roots' stacked columns of `n_det` (`(n, n_det)`
 /// as the BLAS takes them), `n × n` column-major, read back: element

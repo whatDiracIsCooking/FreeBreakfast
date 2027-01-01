@@ -35,8 +35,9 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use crate::nevpt2::adjoint::{Functional, read};
-use crate::nevpt2::zc;
+use crate::functional::Functional;
+use crate::nevpt2::adjoint::read;
+use crate::zc;
 
 /// Returns the `(device, host end, host work)` doubles [`phi_tangent`]
 /// takes at `f`'s shape over the sigma `sigma` lays out.
@@ -49,10 +50,10 @@ use crate::nevpt2::zc;
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_product::phi_tangent_scratch;
-/// use fb_mrpt::nevpt2::zc::adjoint_scratch;
+/// use fb_mrpt::zc::adjoint_scratch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -156,8 +157,8 @@ pub fn phi_tangent<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_product::{phi_tangent_scratch, qd_phi_tangent_scratch};
 ///
 /// let set = StringSet::new(4, 2).unwrap();

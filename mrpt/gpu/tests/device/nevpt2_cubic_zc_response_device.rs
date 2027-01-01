@@ -29,8 +29,8 @@ use common::nevpt2_cubic::point::Point;
 use common::nevpt2_cubic::{self, straight};
 use common::nevpt2_water::Contraction;
 use fb_core::error_handling::ErrorKind;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::cubic_response::zc_response::zc_response;
 use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
 

@@ -11,8 +11,8 @@ use fb_core_gpu::device::{GpuResources, Part, PartMut, part};
 
 use super::super::response::calls::PcEnds;
 use super::spans::BATCH;
+use crate::functional::Functional;
 use crate::inputs::EnergyBars;
-use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::cubic_product::{qd_pc_cubic_product, qd_sc_cubic_product};
 use crate::nevpt2::hessian_product::{qd_pc_hessian_product, qd_sc_hessian_product};
 use crate::nevpt2::pc_adjoint::{HeldPool, pc_effective_hamiltonian_adjoint};

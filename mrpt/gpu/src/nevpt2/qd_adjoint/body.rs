@@ -12,7 +12,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_mcscf::cut;
 
-use super::adjoint::{Functional, LambdaAt, WalkOnto, other_target};
+use super::adjoint::{WalkOnto, other_target};
 use super::entries::{Handoff, QdAdjoint, SeedHandoff};
 #[cfg(doc)]
 use super::entries::{qd_adjoint, qd_adjoint_rows, qd_adjoint_streamed};
@@ -24,6 +24,7 @@ use super::sizes::{
     adjoint_scratch, arrays_len, handoff_len, handoff_work, held_len, own_lens, own_scratch,
     streamed_lens, streamed_scratch,
 };
+use crate::functional::{Functional, LambdaAt};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BMo, Streamed, lent};
 

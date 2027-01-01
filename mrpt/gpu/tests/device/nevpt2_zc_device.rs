@@ -1,4 +1,4 @@
-//! `fb_mrpt::nevpt2::zc` (tier 4): Φ = ⟨z, f(γ_SA)⟩'s adjoint and the
+//! `fb_mrpt::zc` (tier 4): Φ = ⟨z, f(γ_SA)⟩'s adjoint and the
 //! stationarity the multipliers make, over a real `EriManager`, on
 //! `casscf_fock.json`'s water, cc-pVDZ / cc-pVDZ-JKFIT, CAS(4,4), 3 core
 //! and 17 virtual orbitals, at its converged orbitals with the correlated
@@ -8,7 +8,7 @@
 //! a plan of two steps, as `nevpt2_adjoint_device.rs`'s: one builds the
 //! manager's B, and a probe carries B and h to the orbitals on the host
 //! (B read back whole by `EriManager::b_whole`), solves the roots there,
-//! and runs `zc::adjoint` and `adjoint::orbital_source` over its h̄ and Λ.
+//! and runs `zc::adjoint` and `functional::orbital_source` over its h̄ and Λ.
 //!
 //! - **Φ's adjoint against the five-point difference of Φ**
 //!   (`phis_adjoint_matches_the_difference_of_phi_at_one_and_three_roots`):
@@ -88,9 +88,9 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
 use fb_mcscf::canonical;
+use fb_mrpt::functional::{Functional, orbital_source};
 use fb_mrpt::integrals::{BMo, BPieces, BRead, Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::{Functional, orbital_source};
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::zc;
 
 use crate::common;
 

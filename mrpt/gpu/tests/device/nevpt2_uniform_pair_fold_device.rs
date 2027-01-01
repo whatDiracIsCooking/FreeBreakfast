@@ -42,8 +42,8 @@ use fb_ci::strings::{DeviceStringSet, StringSet};
 use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger};
 use fb_core_gpu::device::{GpuResources, Part, Stream, part, part_mut, split_at_mut};
 use fb_core_gpu::testing::{download, upload};
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::hessian_product::uniform_pair_fold_tangent;
 use fb_mrpt::nevpt2::qd_adjoint::{uniform_pair_fold, uniform_pair_fold_scratch};
 

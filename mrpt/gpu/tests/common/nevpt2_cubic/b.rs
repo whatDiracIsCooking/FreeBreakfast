@@ -68,8 +68,9 @@ use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View}
 use fb_integrals::df_eri::{ActiveSpaceInto, EriManager};
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mrpt::nevpt2::adjoint::{orbital_source, sc_adjoint};
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::functional::orbital_source;
+use fb_mrpt::nevpt2::adjoint::sc_adjoint;
+use fb_mrpt::zc;
 
 use super::super::nevpt2_water::{
     self as water, Cas, Contraction, EriS, Moved, Multipliers, Run, Shared,

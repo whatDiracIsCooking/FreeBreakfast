@@ -57,7 +57,7 @@ use fb_mrpt::nevpt2::sc_adjoint::{
     sc_effective_hamiltonian_adjoint, sc_effective_hamiltonian_adjoint_scratch,
 };
 use fb_mrpt::nevpt2::tangent::qd_outputs_len;
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::zc;
 
 use crate::common;
 use crate::common::fd;

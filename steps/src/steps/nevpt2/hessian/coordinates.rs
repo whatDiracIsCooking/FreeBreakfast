@@ -13,7 +13,7 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::device::Part;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::hessian::Coordinates;
 use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
 pub(super) use stacks::{Scratch, Stacks, stacks};

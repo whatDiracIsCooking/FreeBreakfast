@@ -17,7 +17,7 @@ use fb_mcscf::zvector::BlockSpans;
 use fb_mcscf::{adjoint_xy, derivative, fock, third_derivative};
 
 use crate::class::Batch;
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 use crate::nevpt2::cubic::qd_body;
 use crate::nevpt2::cubic::response::Pc;
 use crate::nevpt2::cubic_product::{qd_pc_cubic_product_scratch, qd_sc_cubic_product_scratch};
@@ -28,7 +28,8 @@ use crate::nevpt2::cubic_response::rho_share::rho_share_scratch;
 use crate::nevpt2::hessian_product::{
     product_len, qd_pc_hessian_product_scratch, qd_sc_hessian_product_scratch,
 };
-use crate::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint, zc};
+use crate::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint};
+use crate::zc;
 
 /// The walks' batch: the widest the product's scratch holds.
 pub(super) const BATCH: Batch = Batch::Budget;

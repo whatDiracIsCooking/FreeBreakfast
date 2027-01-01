@@ -105,12 +105,11 @@ use fb_core_gpu::flow::{
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
 use fb_mrpt::class::Batch;
+use fb_mrpt::functional::{Functional, LambdaRead, orbital_source};
 use fb_mrpt::integrals::{
     Counts, MoBlocks, TILE_BYTES, h2e, h2e_scratch, mo_blocks, mo_blocks_least, mo_blocks_scratch,
 };
-use fb_mrpt::nevpt2::adjoint::{
-    Functional, LambdaRead, builders, orbital_source, sc_adjoint, sc_energy,
-};
+use fb_mrpt::nevpt2::adjoint::{builders, sc_adjoint, sc_energy};
 use fb_mrpt::nevpt2::sc::{ClassEnergies, class_energies};
 use fb_mrpt::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
 

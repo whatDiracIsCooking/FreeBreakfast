@@ -19,14 +19,14 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::sc_adjoint::transition_len;
 use super::adjoint::{
-    BUILDS, Build, Built, Dims, Field, From, Functional, Holds, Shape, read, runs_forward, split,
-    terms,
+    BUILDS, Build, Built, Dims, Field, From, Holds, Shape, read, runs_forward, split, terms,
 };
 use super::dm3_traces::traces;
 use super::reversal::{off_diagonal, reversed};
 use super::sizes::{arrays_len, own_len, own_lens, streamed_lens};
 #[cfg(doc)]
 use super::uniform::uniform_f3s;
+use crate::functional::Functional;
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BMo, MoBlocks, tile_of};
 use crate::intermediates::{einsum, quadratic};

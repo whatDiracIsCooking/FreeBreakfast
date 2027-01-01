@@ -76,8 +76,8 @@ use super::qd_chunk::{QdAlong, QdDirections, QdProduct, QdRoom, QdSets, qd_chunk
 use super::sc::sc_hessian_product;
 use super::sc::{Directions, Ends, Lens, Point, Walks, product_len};
 use crate::class::Batch;
+use crate::functional::Functional;
 use crate::integrals::Counts;
-use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::pc_adjoint::{HeldPool, Report as Lender};
 #[cfg(doc)]
 use crate::nevpt2::qd_adjoint::qd_adjoint;
@@ -91,7 +91,7 @@ use crate::nevpt2::sc_adjoint::{
     sc_effective_hamiltonian_adjoint_seeds_host,
 };
 use crate::nevpt2::tangent::qd_outputs_len;
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// What [`qd_sc_hessian_product`] returns beside the product.
 #[derive(Clone, Debug)]
@@ -132,10 +132,10 @@ const QD_SC_WHO: &str = "nevpt2::qd_sc_hessian_product";
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
-/// use fb_mrpt::nevpt2::hessian_product::{qd_sc_hessian_product_scratch, sc_hessian_product_scratch};
 /// use fb_mrpt::class::Batch;
+/// use fb_mrpt::functional::Functional;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::hessian_product::{qd_sc_hessian_product_scratch, sc_hessian_product_scratch};
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();

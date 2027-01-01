@@ -15,9 +15,9 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 
-use super::super::adjoint::Functional;
 use super::super::hessian_tangents::{Degenerate, REACH};
-use super::super::zc::{GAP_FLOOR, ZERO_SOURCE};
+use crate::functional::Functional;
+use crate::zc::{GAP_FLOOR, ZERO_SOURCE};
 
 /// Writes the response z^c,A into `z` from `koo`, b^A's κ_oo rows in
 /// [`super::n_share::NShare`]'s `koo` layout, and `epsilon`, the orbital
@@ -36,8 +36,8 @@ use super::super::zc::{GAP_FLOOR, ZERO_SOURCE};
 /// floor pair whose f^(A)_pq passes 1e-8.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::cubic_response::zc_response::zc_response;
 ///
 /// // Two core orbitals, one active, no virtual; one coordinate.

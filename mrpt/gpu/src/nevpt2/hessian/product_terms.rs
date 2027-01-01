@@ -28,10 +28,11 @@ use fb_core_gpu::device::{
     part_mut, split_at_mut,
 };
 
-use super::super::adjoint::{Functional, read};
+use super::super::adjoint::read;
 use super::super::hessian_product::{product_len, sc_hessian_product, sc_hessian_product_scratch};
 use super::super::sc_hvp::{EmptyReport, POPULATED};
 use crate::class::Batch;
+use crate::functional::Functional;
 
 /// Returns the pairs (i, j), i < j, of coordinates that both break the
 /// symmetry (the module's "Σ ⟨t_A, product(t_B)⟩ and the partnered
@@ -117,11 +118,11 @@ pub fn sc_product_terms_scratch(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian::sc_product_terms_direction;
 /// use fb_mrpt::nevpt2::hessian_product::sc_hessian_product_scratch;
-/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();

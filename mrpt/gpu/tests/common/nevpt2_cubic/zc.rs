@@ -36,10 +36,12 @@ use fb_core::testing::fd::{self, Ratios};
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, part_mut, split_at_mut, syevd_lwork};
 use fb_core_gpu::testing::download_at;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::{Functional, sc_adjoint};
+use fb_mrpt::nevpt2::adjoint::sc_adjoint;
 use fb_mrpt::nevpt2::tangent::builders_tangent;
-use fb_mrpt::nevpt2::{pc_adjoint, sc_adjoint as sc_walk, zc};
+use fb_mrpt::nevpt2::{pc_adjoint, sc_adjoint as sc_walk};
+use fb_mrpt::zc;
 
 use super::super::nevpt2_water::{self as water, BATCH, Contraction};
 use super::super::qd_point::ledger;

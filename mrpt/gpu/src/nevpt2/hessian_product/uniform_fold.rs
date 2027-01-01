@@ -13,8 +13,9 @@ use fb_core_gpu::device::{
 };
 
 use super::qd_body::add_onto;
+use crate::functional::Functional;
 use crate::integrals::tile_of;
-use crate::nevpt2::adjoint::{Functional, whole};
+use crate::nevpt2::adjoint::whole;
 use crate::nevpt2::qd_adjoint::{self, reverse_dm3_onto, reversed_f3_adjoint};
 
 /// Adds the tangent of [`qd_adjoint::uniform_pair_fold`] (the module's

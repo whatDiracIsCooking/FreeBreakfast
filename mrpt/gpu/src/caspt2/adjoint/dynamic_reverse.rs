@@ -302,7 +302,7 @@ impl States<'_> {
 ///
 /// `phi` runs once a state, in order, with its bars in its frame: it adds
 /// those of Φ_I = ⟨z_I, f_I⟩ at a z_I held, f̄_I or f̄_I with the frame's
-/// z^c_I, over D_I (`crate::nevpt2::zc::adjoint` at
+/// z^c_I, over D_I (`crate::zc::adjoint` at
 /// [`DynamicState::weights`]), and returns 𝒲_I, `n_act²`.
 ///
 /// `bars`' f̄ is f^SA's, U's share alone: at z_I = f̄_I the derivative of

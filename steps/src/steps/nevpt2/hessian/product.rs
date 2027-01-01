@@ -16,7 +16,7 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, OP_N, OP_T, Part, blas_extent, part, part_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::hessian::{ProductTerms, sc_product_terms};
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_scratch, product_len, qd_pc_hessian_product_scratch,

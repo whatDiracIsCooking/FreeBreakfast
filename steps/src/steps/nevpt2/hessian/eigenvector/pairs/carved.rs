@@ -14,8 +14,8 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::{ActiveSpaceInto, ActiveSpaceScratch};
 use fb_mcscf::gradient;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::Counts;
-use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::lagrangian;
 
 use super::super::files::Nevpt2EigenvectorResponseOutput;

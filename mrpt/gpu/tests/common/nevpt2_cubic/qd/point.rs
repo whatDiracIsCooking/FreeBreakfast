@@ -81,7 +81,7 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::gradient::{self, MoAdjoint};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::lagrangian::{Spans, state};
 use fb_mrpt::nevpt2::qd::{self, heff};
 use fb_mrpt::nevpt2::qd_adjoint::QdBuilt;

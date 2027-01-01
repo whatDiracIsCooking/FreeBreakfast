@@ -34,7 +34,7 @@ use fb_mcscf::relaxed_hessian::RelaxedHessian;
 pub use spans::{Pc, Spans};
 use stages::{Carried, Cut, Ends, Extents, Line, Out};
 
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 use crate::nevpt2::cubic::one_root;
 use crate::nevpt2::hessian::accumulate;
 use crate::nevpt2::hessian_tangents::Degenerate;

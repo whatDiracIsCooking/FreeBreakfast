@@ -19,11 +19,11 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use super::functional::Functional;
 use super::layout::{Built, Dims, Holds, Shape, cut, put, read, split};
 use super::runs::{runs_forward, terms};
 use super::table::{BUILDS, Field as F, From, Space};
 use crate::class::Batch;
+use crate::functional::Functional;
 use crate::integrals::{BMo, MoBlocks, h2e, rows, tile_of};
 use crate::intermediates::{einsum, quadratic};
 use crate::nevpt2::sc::{ClassEnergies, class_energies};

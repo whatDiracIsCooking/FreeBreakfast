@@ -45,7 +45,7 @@ use fb_integrals_host::df_metric_hessian::metric_derivative_into;
 use fb_integrals_host::v_potential_en::point_charges;
 use fb_mcscf::adjoint_xy::{self, Skeleton};
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::cubic::product::{line_len, product_terms};
 use fb_mrpt::nevpt2::cubic::qd_body::functional::{Spans, functional};
 use fb_mrpt::nevpt2::cubic_product::{
@@ -57,7 +57,8 @@ use fb_mrpt::nevpt2::hessian_product::{
     qd_sc_hessian_product, qd_sc_hessian_product_pool, qd_sc_hessian_product_scratch,
 };
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
-use fb_mrpt::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint, zc};
+use fb_mrpt::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint};
+use fb_mrpt::zc;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;

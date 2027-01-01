@@ -24,7 +24,7 @@
 //! 4. **h̄, Λ as [`super::adjoint::sc_adjoint`]'s** (its steps 3 to 6):
 //!    B_cc's diagonal, `(tu|vw)` onto h2e onto Λ, the builders' blocks onto
 //!    Λ, h̄ and each Λ_L symmetrized. X and A are then
-//!    [`super::adjoint::orbital_source`]'s, as for one root.
+//!    [`orbital_source`](crate::functional::orbital_source)'s, as for one root.
 //!
 //! ȳ_r is **raw**, at fixed `(h, B)`, every root's, unprojected. **γ̄_SA is
 //! returned** with each root's ⟨γ̄_SA, γ_r⟩ = ∂E\[W\]/∂w_r at fixed `(h, B,
@@ -44,11 +44,12 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, Part, PartMut, part_mut,
 };
 
-use super::adjoint::{Functional, LambdaAt, LambdaMo, WalkOnto, WalkStage, other_target};
+use super::adjoint::{WalkOnto, WalkStage, other_target};
 use super::body::{Out, Rooms, Seeded, Targets, adjoint_at, adjoint_in, adjoint_in_seeds};
 use super::forward::{Inputs, QdBuilt};
 #[cfg(doc)]
 use super::sizes::streamed_scratch;
+use crate::functional::{Functional, LambdaAt, LambdaMo};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BMo, BPieces, LambdaRows, MoBlocks, Streamed, StreamedBars};
 
@@ -97,9 +98,9 @@ pub type Handoff<'h> = dyn FnMut(usize, usize, [Part<'_, f64>; 3]) -> Status + '
 /// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
 /// # use fb_ci::rdm::Parity;
 /// # use fb_ci::strings::DeviceStringSet;
-/// # use fb_mrpt::nevpt2::adjoint::Functional;
-/// # use fb_mrpt::nevpt2::qd_adjoint::{QdAdjoint, qd_adjoint};
 /// # use fb_mrpt::class::Batch;
+/// # use fb_mrpt::functional::Functional;
+/// # use fb_mrpt::nevpt2::qd_adjoint::{QdAdjoint, qd_adjoint};
 /// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint;
 /// # #[expect(clippy::too_many_arguments)]

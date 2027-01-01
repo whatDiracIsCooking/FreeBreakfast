@@ -14,7 +14,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::solve::resolved;
 use fb_mcscf::third_derivative::Rotations;
 use fb_mcscf::{derivative, exy, fock, hessian_explicit, sa_terms, third_derivative};
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use product::{host_ends, product, sizes};
 
 use super::attribution::{Attribution, Composite, Measured, balanced};

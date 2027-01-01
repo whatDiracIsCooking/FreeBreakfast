@@ -5,16 +5,14 @@ use fb_ci::rdm::{Parity, rdm3_adjoint_scratch_len};
 use fb_core::error_handling::Result;
 
 use super::super::sc_adjoint::transition_len;
-use super::adjoint::{Field, Functional};
-use super::dm3_traces::trace_spec;
 #[cfg(doc)]
 use super::entries::{qd_adjoint, qd_adjoint_streamed, qd_adjoint_streamed_seeds};
 #[cfg(doc)]
 use super::forward::{builders, builders_streamed};
+use crate::functional::{Functional, trace_scratch};
 #[cfg(doc)]
 use crate::inputs::EnergyBars;
 use crate::integrals::capped;
-use crate::intermediates::adjoint::einsum_adjoint_scratch;
 
 /// A root's runs of bars: its own dm1, dm2, dm3, f3ca and f3ac, and five
 /// empty ones, the shared fields' its [`EnergyBars`] does not read.
@@ -41,8 +39,8 @@ pub(super) fn own_lens(a: usize) -> [usize; OWN_RUNS] {
 /// takes the first.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::qd_adjoint::arrays_len;
 ///
 /// let f = Functional {
@@ -73,8 +71,8 @@ pub fn arrays_len(f: &Functional, roots: usize) -> (usize, usize) {
 /// transition ones as they are there.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::qd_adjoint::{arrays_len, streamed_lens};
 ///
 /// let f = Functional {
@@ -131,13 +129,6 @@ pub(super) fn held_len(a: usize, roots: usize) -> usize {
     roots * roots.saturating_sub(1) * transition_len(a)
 }
 
-/// The doubles of scratch the two traces' adjoints take.
-pub(crate) fn trace_scratch(a: usize) -> Result<usize> {
-    let dm1 = einsum_adjoint_scratch(trace_spec(Field::Dm1), &[&[a; 4]], 0, &[a, a])?;
-    let dm2 = einsum_adjoint_scratch(trace_spec(Field::Dm2), &[&[a; 6]], 0, &[a; 4])?;
-    Ok(dm1.max(dm2))
-}
-
 /// A root's own reverse's doubles beyond the hand-off: the more of
 /// [`Functional::adjoint_scratch`]'s (`streamed`,
 /// [`Functional::streamed_scratch`]'s at `parity`) and of `rdm3_adjoint`'s
@@ -174,8 +165,8 @@ pub(super) fn own_scratch(
 /// [`Functional::adjoint_scratch`]'s.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::qd_adjoint::adjoint_scratch;
 ///
 /// let f = Functional {
@@ -225,8 +216,8 @@ pub fn adjoint_scratch(
 ///
 /// ```
 /// use fb_ci::rdm::Parity;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::qd_adjoint::streamed_scratch;
 ///
 /// let f = Functional {

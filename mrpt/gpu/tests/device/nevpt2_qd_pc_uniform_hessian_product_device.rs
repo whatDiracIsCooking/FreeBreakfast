@@ -71,9 +71,8 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
-use fb_mrpt::class_solve;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::hessian_product::{
     product_len, qd_pc_uniform_hessian_product, qd_pc_uniform_hessian_product_pool,
     qd_pc_uniform_hessian_product_scratch,
@@ -83,7 +82,7 @@ use fb_mrpt::nevpt2::qd_adjoint::{
     QdAdjoint, active_hamiltonian, arrays_len, builders, pc_effective_hamiltonian_uniform_adjoint,
     qd_adjoint_uniform_streamed, streamed_lens, uniform_streamed_scratch,
 };
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::{class_solve, zc};
 
 use crate::common::qd_point::{case_dir, ledger, must};
 use crate::common::{fd, spin_square};

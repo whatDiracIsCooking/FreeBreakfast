@@ -51,24 +51,23 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_ci::rdm::{Parity, rdm3_adjoint, rdm3_adjoint_scratch_len};
 use fb_ci::strings::DeviceStringSet;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, ForkStream, GpuResources, HostSlice, HostSliceMut, Part, PartMut,
     part, part_mut, split_at_mut,
 };
-use fb_recipes::einsum::{Block, permute};
 
 use super::backward::builders_backward;
 use super::forward::build;
-use super::functional::Functional;
-use super::lambda::{LambdaAt, LambdaMo, WalkOnto, frame_bars, other_target};
+use super::lambda::{WalkOnto, frame_bars, other_target};
 use super::layout::{Built, Holds, Shape, cut};
 use super::stage::{StreamedSeed, WalkStage, over_stage};
 use super::table::{Field, Field as F};
+use crate::functional::{Functional, LambdaAt, LambdaMo};
 use crate::inputs::EnergyBars;
 use crate::integrals::{
-    BHost, BMo, BPieces, HostBlock, MoBlocks, Streamed, StreamedBars, lent, rows, streamed_scratch,
+    BHost, BMo, BPieces, HostBlock, MoBlocks, Streamed, StreamedBars, lent, streamed_scratch,
     tile_of,
 };
 use crate::nevpt2::sc::ClassEnergies;
@@ -100,42 +99,6 @@ pub(in crate::nevpt2) fn whole<'s>(run: &'s mut PartMut<'_, f64>) -> PartMut<'s,
     part_mut(run, 0, len)
 }
 
-/// `x = (x + xᵀ) / 2` over its first two axes, `x` `[n][n][rest]`, through
-/// `copy`'s head, a batch of the last axis at a time, as many as `copy`
-/// holds and [`rows`] admits under `cap` bytes: exactly symmetric, each
-/// pair the same two products summed, so the batches change no element.
-pub(crate) fn symmetrize(
-    gpu: &GpuResources,
-    x: &mut impl DeviceSliceMut<f64>,
-    (n, rest): (usize, usize),
-    copy: &mut impl DeviceSliceMut<f64>,
-    cap: usize,
-) -> Status {
-    let nn = n * n;
-    let width = rows(cap, nn, rest).min(copy.len() / nn.max(1)).max(1);
-    let whole = [n, n, rest];
-    let mut at = 0;
-    while at < rest {
-        let w = width.min(rest - at);
-        let (block, packed) = (
-            Block::of(&whole, &[0, 0, at], &[n, n, w]),
-            Block::whole(&[n, n, w]),
-        );
-        let mut tmp = part_mut(copy, 0, nn * w);
-        permute(
-            gpu,
-            1.0,
-            (&part(&*x, 0, x.len()), &block),
-            0.0,
-            (&mut tmp, &packed),
-        )?;
-        let from = packed.permuted(&[1, 0, 2]);
-        permute(gpu, 0.5, (&tmp, &from), 0.5, (&mut *x, &block))?;
-        at += w;
-    }
-    Ok(())
-}
-
 /// Returns the SC-NEVPT2 correlation energy E(h, B, c) and adds its
 /// adjoints onto the caller's bars (the module's "The reverse pass").
 ///
@@ -161,8 +124,9 @@ pub(crate) fn symmetrize(
 /// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
 /// # use fb_ci::rdm::Parity;
 /// # use fb_ci::strings::DeviceStringSet;
-/// # use fb_mrpt::nevpt2::adjoint::{Functional, sc_adjoint};
 /// # use fb_mrpt::class::Batch;
+/// # use fb_mrpt::functional::Functional;
+/// # use fb_mrpt::nevpt2::adjoint::sc_adjoint;
 /// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::class_energies_adjoint;
 /// # #[expect(clippy::too_many_arguments)]

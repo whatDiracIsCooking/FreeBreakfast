@@ -39,8 +39,8 @@ use fb_ci::rdm::Parity;
 use fb_core::error_handling::Result;
 use fb_core_gpu::device::{GpuResources, part, part_mut};
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::cubic_response::qd_n_share::{QdNShare, qd_n_share};
 use fb_mrpt::nevpt2::cubic_response::rho_share::{QdRhoShare, rho_share, rho_share_scratch};
 use fb_mrpt::nevpt2::hessian_product::{
@@ -48,7 +48,8 @@ use fb_mrpt::nevpt2::hessian_product::{
     qd_sc_hessian_product, qd_sc_hessian_product_pool, qd_sc_hessian_product_scratch,
 };
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
-use fb_mrpt::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint, zc};
+use fb_mrpt::nevpt2::{pc_adjoint, qd_adjoint, sc_adjoint};
+use fb_mrpt::zc;
 
 use crate::common;
 use crate::nevpt2_cubic_qd_unequal_b_shares_device::SET;

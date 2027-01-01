@@ -14,14 +14,12 @@ use fb_core_gpu::device::{
 use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
-use super::functional::Functional;
-use super::lambda::{
-    LambdaAt, diagonal_onto, frame_bars, frame_streamed, onto_rows, symmetrize_rows,
-};
+use super::lambda::{diagonal_onto, frame_bars, frame_streamed, onto_rows, symmetrize_rows};
 use super::layout::{Built, Dims, put};
-use super::reverse::{read_write, symmetrize, whole};
+use super::reverse::{read_write, whole};
 use super::runs::{runs_backward, terms};
 use super::table::{BUILDS, Field, Field as F, From};
+use crate::functional::{Functional, LambdaAt, symmetrize};
 use crate::integrals::{Counts, Drains, MoBlocks, h2e_adjoint, mo_blocks_adjoint};
 use crate::intermediates::adjoint::{einsum_adjoint, term_adjoint};
 

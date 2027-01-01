@@ -10,8 +10,8 @@ use fb_core_gpu::budget::{Budget, Claim, DeviceBuf, PinnedScratch, Rank};
 use fb_core_gpu::device::{DeviceSlice, part, part_mut};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::turn_read;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::BPieces;
-use fb_mrpt::nevpt2::adjoint::Functional;
 
 use super::Nevpt2ResponseOutput;
 use crate::steps::GPU0;

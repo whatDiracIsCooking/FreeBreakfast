@@ -54,7 +54,7 @@ The gradient adds:
 | Piece | What it reuses |
 |---|---|
 | b's and the metrics' adjoints; the transition right-hand side's | `class_solve::adjoint`'s, under their own names |
-| dm1 and dm2 as traces of dm3, backwards | `nevpt2::qd_adjoint`'s `traces_adjoint` |
+| dm1 and dm2 as traces of dm3, backwards | `functional`'s `traces_adjoint` |
 | dm3's bar onto the CI vectors | `fb_ci::rdm::trans_rdm3_adjoint`, at bra = ket for a state's own |
 | Slab bars onto Λ; the MO blocks' | `integrals::LambdaTarget`, `slab_adjoint`, `mo_blocks_adjoint` |
 | X, A and f̄'s share; z^c; Φ's adjoint | `nevpt2::lagrangian`'s `Tenants::inactive`, in a state's own frame `OwnFocks::inactive`, and `Tenants::phi` with no z^c |

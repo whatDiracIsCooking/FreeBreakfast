@@ -59,13 +59,13 @@ use super::adjoint::{
 };
 use super::state::Turn;
 use super::{Canonical, Options, Solution};
+use crate::functional::symmetrize as symmetrize_pairs;
 use crate::integrals::{BMo, BRead, TILE_BYTES};
-use crate::nevpt2;
-use crate::nevpt2::adjoint::symmetrize as symmetrize_pairs;
 use crate::nevpt2::lagrangian::{
     Adjoints, CasPart, FockSeed, FockTerms, Inactive, PairRule, Point, Responded, Response, Solved,
     Tenants as Downstream,
 };
+use crate::{functional, nevpt2};
 
 mod xdw;
 mod xms;
@@ -166,8 +166,8 @@ impl Spans {
     }
 
     /// `f`'s orbitals as the downstream counts them.
-    fn orbitals(f: &Functional, shape: &Shape<'_>) -> nevpt2::adjoint::Functional {
-        nevpt2::adjoint::Functional {
+    fn orbitals(f: &Functional, shape: &Shape<'_>) -> functional::Functional {
+        functional::Functional {
             counts: f.space.counts,
             frozen: f.space.frozen,
             electrons: shape.alpha.n_electrons() + shape.beta.n_electrons(),

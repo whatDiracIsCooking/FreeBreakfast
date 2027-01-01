@@ -28,8 +28,8 @@ use common::nevpt2_cubic::{b_shares, straight};
 use common::nevpt2_water::Contraction;
 use fb_core_gpu::device::{GpuResources, part};
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::cubic_response::n_share::n_share;
 use fb_mrpt::nevpt2::hessian_product::product_len;
 

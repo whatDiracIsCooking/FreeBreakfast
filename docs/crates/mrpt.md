@@ -16,6 +16,8 @@ it is its own. The reference is each item's doc comment.
 | `fb_mrpt::intermediates` | The classes' RDM-only intermediates and the einsum they are written in, each with its reverse |
 | `fb_mrpt::class` | The eight excitation classes, a walk's batch, and a class's layout |
 | `fb_mrpt::class_solve` | A class's metric, its cut and its eigenbasis over a K the caller gives, a batch's finish and its poles, Sijrs's energy, and both theories' answer, `ClassEnergies`; its `adjoint` takes the bars on the metric back onto the RDMs |
+| `fb_mrpt::functional` | An energy's shape as E(h, B, c), `Functional`, and where its Λ lies; the orbital source term and dm3's traces backwards |
+| `fb_mrpt::zc` | The inactive multipliers z^c and Φ = ⟨z^c, f⟩'s adjoint |
 | `fb_mrpt::nevpt2` | The DF-NEVPT2, strongly and partially contracted and quasi-degenerate: the energy, and the gradient's, coupling's, Hessian's and cubic's pieces |
 | `fb_mrpt::caspt2` | The DF-CASPT2, safe Rust over `integrals`, `class` and `fb-mcscf`'s `canonical`. The energy: a state's or an average's Fock and E0, the classes and their couplings, the coupled solve, the state-specific, XMS, XDW and RMS results |
 | `fb_mrpt::caspt2::adjoint` | The energy as a function of (h, B, c), one state's or an average's E\[W\], and its adjoint |
@@ -27,6 +29,6 @@ it is its own. The reference is each item's doc comment.
 ## What the two theories share
 
 Code that `nevpt2` and `caspt2` both use lives at the crate's top, in a
-module of its own beside `class`, `class_solve`, `inputs`, `integrals`
-and `intermediates`. Neither theory's module names the other, and no module
-at the top names either.
+module of its own beside `class`, `class_solve`, `functional`, `inputs`,
+`integrals`, `intermediates` and `zc`. Neither theory's module names the
+other, and no module at the top names either.

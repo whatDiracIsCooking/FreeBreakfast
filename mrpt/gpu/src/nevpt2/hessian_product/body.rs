@@ -67,11 +67,12 @@ use fb_recipes::einsum::{Block, permute};
 use super::back::{
     Arrays, Frame, Line, RdmBars, RdmOnto, Slot, integrals_back, polarized, table_back,
 };
+use crate::functional::Functional;
 use crate::inputs::EnergyBars;
 #[cfg(doc)]
 use crate::integrals::h2e_adjoint;
 use crate::integrals::tile_of;
-use crate::nevpt2::adjoint::{Built, Field as F, Functional, Shape, cut, read, sc_adjoint, whole};
+use crate::nevpt2::adjoint::{Built, Field as F, Shape, cut, read, sc_adjoint, whole};
 use crate::nevpt2::sc::ClassEnergies;
 use crate::nevpt2::tangent::builders_tangent;
 
@@ -109,8 +110,8 @@ impl Functional {
     /// turn; and the host end, the most of theirs.
     ///
     /// ```
+    /// use fb_mrpt::functional::Functional;
     /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -175,9 +176,9 @@ impl Functional {
 /// # use fb_core_gpu::budget::PinnedBuf;
 /// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
 /// # use fb_ci::strings::DeviceStringSet;
-/// # use fb_mrpt::nevpt2::adjoint::Functional;
-/// # use fb_mrpt::nevpt2::hessian_product::adjoint_tangent;
 /// # use fb_mrpt::class::Batch;
+/// # use fb_mrpt::functional::Functional;
+/// # use fb_mrpt::nevpt2::hessian_product::adjoint_tangent;
 /// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::class_energies_adjoint;
 /// # use fb_mrpt::nevpt2::sc_hvp::{EmptyReport, class_energies_hvp_partnered};

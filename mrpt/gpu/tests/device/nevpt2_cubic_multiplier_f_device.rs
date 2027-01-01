@@ -74,7 +74,7 @@ use fb_mrpt::nevpt2::hessian_product::{
     sc_hessian_product, sc_hessian_product_scratch,
 };
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::zc;
 
 use super::nevpt2_cubic_multiplier_device::SCHEMES;
 use super::nevpt2_cubic_multiplier_gcas_device::{TAKEN, at_the_point, own_terms};

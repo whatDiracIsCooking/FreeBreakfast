@@ -46,10 +46,10 @@ use super::qd_sc::QdScHessianProduct;
 use super::qd_uniform_body::{qd_uniform_adjoint_tangent, qd_uniform_adjoint_tangent_scratch};
 use super::sc::{Directions, Ends, Fields, Lens, Point, Walks, product_len};
 use crate::class::{Batch, Class, shares, sizes, tuples};
-use crate::class_solve;
+use crate::functional::Functional;
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::Counts;
-use crate::nevpt2::adjoint::{Functional, put, read};
+use crate::nevpt2::adjoint::{put, read};
 use crate::nevpt2::pc_adjoint::{Held, HeldPool, Pooled, uniform_adjoint_scratch, uniform_walk};
 use crate::nevpt2::pc_lift::Lift;
 #[cfg(doc)]
@@ -61,7 +61,7 @@ use crate::nevpt2::qd_hvp::{
     pc_effective_hamiltonian_uniform_lifts_scratch,
 };
 use crate::nevpt2::tangent::qd_uniform_outputs_len;
-use crate::nevpt2::zc;
+use crate::{class_solve, zc};
 
 /// What [`qd_pc_uniform_hessian_product`] returns beside the product.
 #[derive(Clone, Debug)]
@@ -145,8 +145,8 @@ fn qd_uniform_product_set(f: &Functional, roots: usize, n_det: usize) -> usize {
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_product::{
 ///     qd_pc_hessian_product_scratch, qd_pc_uniform_hessian_product_scratch,
 /// };
@@ -196,8 +196,8 @@ pub fn qd_pc_uniform_hessian_product_scratch(
 /// back by its return.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::hessian_product::qd_pc_uniform_hessian_product_pool;
 /// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::nevpt2::hessian_product::qd_pc_uniform_hessian_product_pool;
 /// use fb_mrpt::nevpt2::qd_hvp::pc_effective_hamiltonian_uniform_hvp_pool;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };

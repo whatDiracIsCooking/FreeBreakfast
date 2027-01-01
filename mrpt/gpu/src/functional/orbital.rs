@@ -1,5 +1,6 @@
 //! Carries a functional's symmetric adjoints h̄ and Λ onto the orbitals:
-//! the orbital source term X and its antisymmetric part A.
+//! the orbital source term X and its antisymmetric part A, and the
+//! symmetrization each adjoint takes first.
 //!
 //! # The orbital source term
 //!
@@ -28,15 +29,15 @@ use fb_basis::BasisSet;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Status};
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, OP_N, OP_T, Part, part, part_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, OP_N, OP_T, Part, part,
+    part_mut,
 };
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_recipes::einsum::{Block, permute};
 
-use super::functional::Functional;
-use super::lambda::LambdaRead;
+use super::{Functional, LambdaRead};
 use crate::integrals::{BMo, rows};
 
 /// Builds the orbital source term of a functional of (h, B) whose adjoints
@@ -73,7 +74,7 @@ use crate::integrals::{BMo, rows};
 /// `EriManager::lambda`'s: the manager's state held elsewhere. If the host
 /// end is not home: an earlier read failed and took it.
 ///
-/// [`sc_adjoint`]: super::sc_adjoint
+/// [`sc_adjoint`]: crate::nevpt2::adjoint::sc_adjoint
 #[debug_requires(eq!(f.counts.aux, dims.n_aux), "the counts are the manager's")]
 #[debug_requires(eq!(c.len(), dims.n_ao * f.n_mo()), "C is n_ao × n_mo")]
 #[debug_requires(
@@ -204,4 +205,40 @@ pub fn orbital_source<'l, H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         1.0,
         (a, &Block::whole(&[m, m])),
     )
+}
+
+/// `x = (x + xᵀ) / 2` over its first two axes, `x` `[n][n][rest]`, through
+/// `copy`'s head, a batch of the last axis at a time, as many as `copy`
+/// holds and [`rows`] admits under `cap` bytes: exactly symmetric, each
+/// pair the same two products summed, so the batches change no element.
+pub(crate) fn symmetrize(
+    gpu: &GpuResources,
+    x: &mut impl DeviceSliceMut<f64>,
+    (n, rest): (usize, usize),
+    copy: &mut impl DeviceSliceMut<f64>,
+    cap: usize,
+) -> Status {
+    let nn = n * n;
+    let width = rows(cap, nn, rest).min(copy.len() / nn.max(1)).max(1);
+    let whole = [n, n, rest];
+    let mut at = 0;
+    while at < rest {
+        let w = width.min(rest - at);
+        let (block, packed) = (
+            Block::of(&whole, &[0, 0, at], &[n, n, w]),
+            Block::whole(&[n, n, w]),
+        );
+        let mut tmp = part_mut(copy, 0, nn * w);
+        permute(
+            gpu,
+            1.0,
+            (&part(&*x, 0, x.len()), &block),
+            0.0,
+            (&mut tmp, &packed),
+        )?;
+        let from = packed.permuted(&[1, 0, 2]);
+        permute(gpu, 0.5, (&tmp, &from), 0.5, (&mut *x, &block))?;
+        at += w;
+    }
+    Ok(())
 }

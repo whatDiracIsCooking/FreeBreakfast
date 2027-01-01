@@ -44,9 +44,10 @@ use super::{
     Adjoints, CasPart, FockTerms, GPU0, PairRule, QdGiven, QdLagrangian, Response, Seed, Solved,
     States, Tenants, on_the_host,
 };
+use crate::functional::{LambdaAt, LambdaMo};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BRead, Streamed};
-use crate::nevpt2::adjoint::{LambdaAt, LambdaMo, WalkOnto, WalkStage, other_target};
+use crate::nevpt2::adjoint::{WalkOnto, WalkStage, other_target};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
 
 pub(super) mod downstream;

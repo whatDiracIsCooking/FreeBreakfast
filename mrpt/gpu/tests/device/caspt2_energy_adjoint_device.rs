@@ -4,7 +4,7 @@
 //! and the virtuals turned off the canonical point.
 //!
 //! Along a seeded direction of unit norm in h, in B and in c,
-//! ⟨bars, direction⟩ with Φ's own added, by `nevpt2::zc::adjoint` at z = f̄,
+//! ⟨bars, direction⟩ with Φ's own added, by `zc::adjoint` at z = f̄,
 //! against the five-point difference of `energy`, within 1e-7 of the
 //! largest term (`docs/caspt2_gradient.md`, "The bars"): of E2, and of
 //! `w E2(y) + s̄·y` at a seeded s̄. All-electron at no shift and at each,
@@ -45,9 +45,9 @@ use fb_mrpt::caspt2::adjoint::{
 use fb_mrpt::caspt2::classes::{block_scratch, class_block};
 use fb_mrpt::caspt2::{Options, Shift, Solution, Solved};
 use fb_mrpt::class::Class;
+use fb_mrpt::functional::Functional as Orbitals;
 use fb_mrpt::integrals::TILE_BYTES;
-use fb_mrpt::nevpt2::adjoint::Functional as Orbitals;
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::zc;
 
 use crate::caspt2_adjoint_device::at_raw;
 use crate::caspt2_fixture::{Case, Raw, core_and_virtual_turn, device, ledger, read, runs};

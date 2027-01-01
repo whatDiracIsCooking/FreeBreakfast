@@ -1,6 +1,6 @@
 //! Φ = ⟨f̄ + z^c, f(h, B, γ)⟩ of a seeded f̄ on GPU 0 (tier 4;
 //! `docs/caspt2_gradient.md`, "f̄, z^c and Φ"), through
-//! `fb_mrpt::nevpt2::zc`'s `add_seed_source`, `multipliers` and `adjoint`,
+//! `fb_mrpt::zc`'s `add_seed_source`, `multipliers` and `adjoint`,
 //! at seeded random h, B and roots over three core, three active and three
 //! virtual orbitals, at one root and at two of unequal weights. h is then
 //! shifted so that f, `caspt2::fock`'s at the roots' γ, is diagonal in the
@@ -43,9 +43,9 @@ use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::caspt2::{Space, fock, fock_host_len, fock_scratch};
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::Functional;
-use fb_mrpt::nevpt2::zc::{add_seed_source, adjoint, adjoint_scratch, multipliers};
+use fb_mrpt::zc::{add_seed_source, adjoint, adjoint_scratch, multipliers};
 
 use crate::caspt2_fixture::{ledger, strings};
 

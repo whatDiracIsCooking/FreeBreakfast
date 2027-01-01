@@ -33,12 +33,13 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{BlockTenants, Lambda};
 
-use super::super::adjoint::{Functional, put, read};
+use super::super::adjoint::{put, read};
 use super::super::hessian_tangents::Degenerate;
-use super::super::zc;
 use super::qd_pairs_share::Ci;
 use super::source::Source;
 use super::zc_response::zc_response;
+use crate::functional::Functional;
+use crate::zc;
 
 /// What [`solve`] returns, each a coordinate's column after another.
 #[derive(Clone, Debug, PartialEq)]

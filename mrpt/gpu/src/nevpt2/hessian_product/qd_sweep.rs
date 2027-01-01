@@ -22,10 +22,11 @@ use super::body::Spares;
 #[cfg(doc)]
 use super::body::adjoint_tangent;
 use super::qd_body::{QD_WHO, add_onto, fold, keep_pair};
+use crate::functional::{Functional, traces_adjoint};
 use crate::inputs::EnergyBars;
 use crate::integrals::tile_of;
-use crate::nevpt2::adjoint::{Built, Field, Field as F, Functional, Shape, read, whole};
-use crate::nevpt2::qd_adjoint::{self, Handoff, QdBuilt, off_diagonal, own_len, traces_adjoint};
+use crate::nevpt2::adjoint::{Built, Field, Field as F, Shape, read, whole};
+use crate::nevpt2::qd_adjoint::{self, Handoff, QdBuilt, off_diagonal, own_len};
 use crate::nevpt2::sc_adjoint::transition_len;
 use crate::nevpt2::tangent::QdOutputs;
 

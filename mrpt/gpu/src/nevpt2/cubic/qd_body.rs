@@ -37,7 +37,7 @@ use fb_mcscf::hessian_response::Columns;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 
 use super::accumulate;
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 use crate::nevpt2::sc_hvp::EmptyReport;
 
 /// Holds [`qd_body`]'s tenants of the caller's step scratch.

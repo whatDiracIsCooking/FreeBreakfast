@@ -74,14 +74,14 @@ mrpt/gpu/src/caspt2/mod.rs 92
 mrpt/gpu/src/caspt2/sigma_ta.rs 69
 mrpt/gpu/src/integrals.rs 91
 mrpt/gpu/src/intermediates.rs 95
-mrpt/gpu/src/nevpt2/mod.rs 122
+mrpt/gpu/src/nevpt2/mod.rs 119
 mrpt/gpu/src/nevpt2/pc_lift.rs 75
 mrpt/gpu/src/nevpt2/pc_second.rs 158
 mrpt/gpu/src/nevpt2/sc.rs 68
 mrpt/gpu/src/nevpt2/sc_hvp.rs 165
 mrpt/gpu/src/nevpt2/sc_second.rs 77
 mrpt/gpu/src/nevpt2/tangent.rs 150
-mrpt/gpu/src/nevpt2/zc.rs 75
+mrpt/gpu/src/zc.rs 75
 mrpt/gpu/tests/common/nevpt2_cubic/qd/point.rs 62
 mrpt/gpu/tests/device/caspt2_ras_device.rs 64
 mrpt/gpu/tests/device/nevpt2_adjoint_device.rs 73

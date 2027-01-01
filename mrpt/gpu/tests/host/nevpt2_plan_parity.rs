@@ -8,8 +8,8 @@
 //! alone: the declarations are arithmetic over the counts.
 
 use fb_ci::rdm::{Parity, rdm3_adjoint_scratch_len, rdm3_scratch_len};
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::qd_adjoint;
 
 /// CAS(`act`, `act`) over `aux`, `core` and `virt`, every electron

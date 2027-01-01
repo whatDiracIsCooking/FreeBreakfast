@@ -77,7 +77,7 @@ use fb_recipes::einsum::{Block, permute};
 use residues::{core_scaled, derivative_fock, lagrangian_rdms, theta_folded, worst_blocks};
 
 use super::{GPU0, Tenants};
-use crate::nevpt2::adjoint::{Functional, LambdaMo};
+use crate::functional::{Functional, LambdaMo};
 
 /// Past this a block of X^L's antisymmetric part is refused: the Z-vector's
 /// 1e-10 through ‖∂g‖, z^c's division to round-off, the CI response's

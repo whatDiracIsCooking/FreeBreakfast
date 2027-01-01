@@ -17,7 +17,7 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::GPU0;
 use super::{BLOCKS, FockPoint, Named, Over, REACH, RdmTenants, Rows, add_rdms, mix_rdms};
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 
 /// z up with Θ folded in, z_r += Θ_sr c_s and z_s −= Θ_sr c_r over the
 /// rotating pairs: `z_c` so in the head of `up`, the roots read through it

@@ -49,11 +49,13 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMu
 
 use super::qd_line::{QdInputs, QdLineWalks, QdRoom, qd_line_product, qd_line_scratch};
 use crate::class::Batch;
+use crate::functional::Functional;
 use crate::integrals::Counts;
-use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::hessian_product::product_len;
 #[cfg(doc)]
 use crate::nevpt2::hessian_product::{qd_adjoint_tangent, qd_adjoint_tangent_scratch};
+#[cfg(doc)]
+use crate::nevpt2::qd_adjoint;
 use crate::nevpt2::qd_adjoint::{QdAdjoint, QdBuilt};
 use crate::nevpt2::qd_hvp::{
     QdEmptyReport, sc_effective_hamiltonian_hvp_partnered, sc_effective_hamiltonian_hvp_scratch,
@@ -68,7 +70,7 @@ use crate::nevpt2::sc_adjoint::{
 #[cfg(doc)]
 use crate::nevpt2::tangent::{qd_builders_second, qd_builders_tangent};
 #[cfg(doc)]
-use crate::nevpt2::{qd_adjoint, zc};
+use crate::zc;
 
 /// What [`qd_sc_cubic_product`] returns beside the product.
 #[derive(Clone, Debug)]
@@ -105,11 +107,11 @@ pub(super) const QD_WHO: &str = "nevpt2::qd_sc_cubic_product";
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::cubic_product::qd_sc_cubic_product_scratch;
 /// use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_scratch;
-/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();

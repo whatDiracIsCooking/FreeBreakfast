@@ -96,7 +96,7 @@ use fb_core_gpu::device::{DeviceSlice, part, part_mut, split_at_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mcscf::zvector::{BlockSpans, Lambda, rotating_pairs};
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::hessian_tangents::{
     QdResponse, qd_tangents, qd_tangents_scratch, tangents, tangents_scratch,
 };

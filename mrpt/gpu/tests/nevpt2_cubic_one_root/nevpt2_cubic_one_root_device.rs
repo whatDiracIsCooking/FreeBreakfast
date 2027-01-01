@@ -84,7 +84,7 @@ use fb_mrpt::nevpt2::hessian_product::{
     sc_hessian_product, sc_hessian_product_scratch,
 };
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::zc;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;

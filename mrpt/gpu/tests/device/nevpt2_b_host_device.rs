@@ -29,8 +29,9 @@ use fb_core::testing::bits;
 use fb_core_gpu::budget::{Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::testing::{download, upload};
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{BMo, Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::{Functional, builders};
+use fb_mrpt::nevpt2::adjoint::builders;
 use fb_mrpt::nevpt2::qd_adjoint;
 
 use crate::common::fd;

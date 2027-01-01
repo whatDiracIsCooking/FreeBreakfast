@@ -32,8 +32,10 @@
 //! d and g are the Coulomb densities of the whole core and of the active
 //! space. 5. ε comes down to the host, whose finish reads it.
 //!
-//! [`Functional::arrays_len`]: super::Functional::arrays_len
+//! [`Functional::arrays_len`]: crate::functional::Functional::arrays_len
 //! [`h2e`]: crate::integrals::h2e
+
+use crate::functional::{DM1_TRACE, DM2_TRACE};
 
 /// One array of the builders', in the order `arrays` lays them out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,12 +183,12 @@ pub(in crate::nevpt2) const BUILDS: &[Build] = &[
     Build {
         out: F::Dm2,
         from: From::Zero,
-        terms: &[trace("pqrstt->pqrs", &[F::Dm3], F::DeltaA, true)],
+        terms: &[trace(DM2_TRACE, &[F::Dm3], F::DeltaA, true)],
     },
     Build {
         out: F::Dm1,
         from: From::Zero,
-        terms: &[trace("pqrr->pq", &[F::Dm2], F::DeltaA, true)],
+        terms: &[trace(DM1_TRACE, &[F::Dm2], F::DeltaA, true)],
     },
     Build {
         out: F::D,

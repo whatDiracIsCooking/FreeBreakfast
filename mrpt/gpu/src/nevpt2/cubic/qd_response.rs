@@ -48,7 +48,7 @@ use super::qd_body;
 use super::response::calls::{PcEnds, coordinate_records};
 use super::response::cartesian::expand;
 use super::response::{project, up};
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 use crate::nevpt2::hessian::accumulate;
 use crate::nevpt2::hessian_tangents::Degenerate;
 use crate::nevpt2::pc_adjoint::HeldPool;
@@ -239,7 +239,7 @@ pub fn equal_rotations(weights: &[f64], (roots, dim): (&[f64], usize), c_dot: &[
 /// floor, both before any device work, and [`qd_dynamic_solve`]'s.
 ///
 /// [`qd_adjoint`]: crate::nevpt2::qd_adjoint::qd_adjoint()
-/// [`zc::adjoint`]: crate::nevpt2::zc::adjoint()
+/// [`zc::adjoint`]: crate::zc::adjoint()
 /// [`qd_n_share`]: crate::nevpt2::cubic_response::qd_n_share::qd_n_share()
 /// [`rho_share`]: crate::nevpt2::cubic_response::rho_share::rho_share()
 /// [`qd_z_share`]: crate::nevpt2::cubic_response::qd_z_share::qd_z_share()

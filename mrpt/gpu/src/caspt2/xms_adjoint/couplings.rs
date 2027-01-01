@@ -19,8 +19,8 @@ use crate::caspt2::classes_adjoint::{
     Transition, TransitionBars, transition_adjoint, transition_adjoint_scratch,
 };
 use crate::caspt2::{CLASSES, Inputs, Solution, Space, Span};
+use crate::functional::{trace_scratch, traces_adjoint};
 use crate::integrals::LambdaTarget;
-use crate::nevpt2::qd_adjoint::{trace_scratch, traces_adjoint};
 
 /// The couplings `Σ_{I≠J} W_IJ C_IJ` of one ket J̃, and where they are.
 #[derive(Clone, Copy)]

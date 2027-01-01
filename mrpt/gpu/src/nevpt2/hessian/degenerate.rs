@@ -54,12 +54,13 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::turn_read;
 
-use super::super::adjoint::{Functional, read};
+use super::super::adjoint::read;
 use super::super::hessian_product::{pc_hessian_product, product_len, qd_pc_hessian_product};
 use super::super::hessian_tangents::{CLUSTER, Degenerate};
 use super::super::pc_adjoint::HeldPool;
 use super::product_terms::{Extents as Pairing, Stacks, pair_with};
 use crate::class::Batch;
+use crate::functional::Functional;
 
 /// Returns the orbitals each cluster of `pairs` joins.
 ///
@@ -167,8 +168,8 @@ pub struct DegenerateTerms {
 /// change and the column and takes U and the direction up.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian::degenerate_scratch;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };

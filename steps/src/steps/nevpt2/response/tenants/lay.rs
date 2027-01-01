@@ -8,7 +8,7 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::{Layout, Span};
 use fb_core_gpu::flow::Step;
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::lagrangian::Spans;
 use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host as seeds_host;
 pub(in crate::steps) use point::Over;

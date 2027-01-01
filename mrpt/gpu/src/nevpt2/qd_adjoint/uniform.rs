@@ -55,8 +55,7 @@ use fb_core_gpu::scope;
 use fb_mcscf::cut;
 use fb_recipes::einsum::{Block, permute};
 
-use super::adjoint::{Field, Functional, LambdaMo, WalkStage, other_target, whole};
-use super::dm3_traces::traces_adjoint;
+use super::adjoint::{Field, WalkStage, other_target, whole};
 use super::entries::{QdAdjoint, qd_adjoint_streamed};
 use super::forward::{Inputs, QdBuilt};
 #[cfg(doc)]
@@ -65,7 +64,8 @@ use super::reversal::{
     off_diagonal, reverse_dm3_onto, reversed_f3_adjoint, reversed_f3_adjoint_scratch,
 };
 use super::reverse::add;
-use super::sizes::{streamed_scratch, trace_scratch};
+use super::sizes::streamed_scratch;
+use crate::functional::{Functional, LambdaMo, trace_scratch, traces_adjoint};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BPieces, Streamed, StreamedBars, capped, tile_of};
 use crate::intermediates::{reversed_f3, reversed_f3_scratch};
@@ -128,8 +128,8 @@ fn uniform_fold_scratch(f: &Functional, n_det: usize, parity: Parity) -> Result<
 ///
 /// ```
 /// use fb_ci::rdm::Parity;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::qd_adjoint::uniform_pair_fold_scratch;
 ///
 /// let f = Functional {
@@ -282,8 +282,8 @@ pub fn uniform_pair_fold(
 ///
 /// ```
 /// use fb_ci::rdm::Parity;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::qd_adjoint::{streamed_scratch, uniform_streamed_scratch};
 ///
 /// let f = Functional {

@@ -39,7 +39,7 @@ use fb_integrals_host::v_potential_en_hessian::potential_en_hessian;
 use fb_mcscf::adjoint_xy::{Skeleton, Tenants};
 use fb_mcscf::gradient::MoAdjoint;
 
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 
 /// The GPU the one-index terms run on, the build's.
 const GPU0: usize = 0;
@@ -49,8 +49,8 @@ const GPU0: usize = 0;
 /// host end reads down.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::cubic::skeleton_second::skeleton_second_scratch;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };

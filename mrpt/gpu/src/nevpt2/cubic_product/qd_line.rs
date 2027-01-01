@@ -18,13 +18,13 @@ mod stages;
 use super::qd_sc::QD_WHO;
 #[cfg(doc)]
 use super::qd_sc::qd_sc_cubic_product;
+use crate::functional::Functional;
 use crate::inputs::EnergyBars;
-use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::hessian_product::qd_adjoint_tangent_scratch;
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt};
 use crate::nevpt2::sc_adjoint::transition_len;
 use crate::nevpt2::tangent::qd_outputs_len;
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// The odd five-point stencil's rungs and weights, exact through degree
 /// four: f′(0) = Σ_k w_k [f(k t) − f(−k t)] / t.

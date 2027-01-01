@@ -12,8 +12,7 @@
 //! unequal ones, 0.6 / 0.4. `n2_ccpvdz_cas44_casscf_df`, `h6_631g_sa2`
 //! and `h2co_ccpvdz_sa2_weighted` commit no C, h_AO or AO B, so no
 //! (h, B, c) can be moved on them. One plan of two
-//! steps, as
-//! `nevpt2_adjoint_device.rs`'s: one builds the manager's B, and a probe
+//! steps, as `nevpt2_adjoint_device.rs`'s: one builds the manager's B, and a probe
 //! carries B and h to the orbitals on the host, solves the CASCI there and
 //! runs the builders and their tangent.
 //!
@@ -106,8 +105,9 @@ use fb_core_gpu::flow::{
 };
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::{Functional, builders};
+use fb_mrpt::nevpt2::adjoint::builders;
 use fb_mrpt::nevpt2::tangent::{
     Outputs, QdOutputs, builders_tangent, qd_builders_tangent, qd_outputs_len,
 };

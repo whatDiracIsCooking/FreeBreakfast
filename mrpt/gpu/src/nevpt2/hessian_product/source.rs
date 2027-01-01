@@ -4,7 +4,7 @@
 //!
 //! [`source_tangent`] forms the orbital source term's tangent in the MO
 //! basis (`cpp-final`'s `add_source`), B whole: X = 2 h h̄ + 2 Σ_L B^L Λ_L
-//! is [`crate::nevpt2::adjoint::orbital_source`]'s X exactly (Cᵀ B_AO C Λ = B_MO Λ),
+//! is [`crate::functional::orbital_source`]'s X exactly (Cᵀ B_AO C Λ = B_MO Λ),
 //! so its tangent is
 //!
 //! ```text
@@ -23,7 +23,7 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 
 /// Writes the orbital source term's tangent in the MO basis into `source`
 /// (the module's "X and A").
@@ -34,7 +34,7 @@ use crate::nevpt2::adjoint::Functional;
 /// Φ's summed, symmetric, in [`sc_adjoint`]'s layouts), direction k's Ẋ
 /// and Ȧ written at `k n_mo²` of `x_dot` and `a_dot`, each `n_mo²`
 /// column-major, X_xy at `x + n_mo y`, as
-/// [`crate::nevpt2::adjoint::orbital_source`] lays X and A out. Four gemms, a copy
+/// [`crate::functional::orbital_source`] lays X and A out. Four gemms, a copy
 /// and a permute a direction, on `gpu`'s stream.
 ///
 /// # Errors

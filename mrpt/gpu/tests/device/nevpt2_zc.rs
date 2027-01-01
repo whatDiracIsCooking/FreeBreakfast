@@ -1,4 +1,4 @@
-//! `fb_mrpt::nevpt2::zc::multipliers` on constructed (A, ε): the division
+//! `fb_mrpt::zc::multipliers` on constructed (A, ε): the division
 //! on the core–core and virtual–virtual pairs and nothing else, and each
 //! branch of the degenerate-pair rule under the 1e-6 Eh gap
 //! (`docs/nevpt2_gradient.md`, "The inactive multipliers z^c"). On the
@@ -10,9 +10,9 @@
 )]
 
 use fb_core::error_handling::ErrorKind;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::Functional;
-use fb_mrpt::nevpt2::zc::multipliers;
+use fb_mrpt::zc::multipliers;
 
 /// Three core orbitals, the first frozen, one active and three virtuals.
 const F: Functional = Functional {

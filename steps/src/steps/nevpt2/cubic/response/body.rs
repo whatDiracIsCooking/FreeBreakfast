@@ -13,7 +13,7 @@ use fb_core_gpu::device::{Part, part};
 use fb_core_gpu::flow::{Held, Step, View};
 use fb_integrals::df_eri::EriManager;
 use fb_integrals_host::v_potential_en::{PointCharge, point_charges};
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::hessian::mixing_step;
 use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;

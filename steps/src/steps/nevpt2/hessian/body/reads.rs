@@ -11,7 +11,7 @@ use fb_core_gpu::flow::View;
 use fb_integrals::df_eri::EriManager;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::third_derivative::Rotations;
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 
 use super::super::files::Nevpt2HessianResponseOutput;
 use super::super::product::Pc;

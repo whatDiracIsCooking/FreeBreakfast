@@ -77,16 +77,17 @@ use super::phi::phi_tangent_scratch;
 use super::phi::{phi_held, phi_tangent};
 use super::source::source_tangent;
 use crate::class::Batch;
+use crate::functional::Functional;
 use crate::inputs::EnergyBars;
 use crate::integrals::Counts;
-use crate::nevpt2::adjoint::{Built, Functional, read};
+use crate::nevpt2::adjoint::{Built, read};
 use crate::nevpt2::sc::ClassEnergies;
 use crate::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint_scratch};
 use crate::nevpt2::sc_hvp::{
     EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch,
 };
 use crate::nevpt2::tangent::{Outputs, builders_tangent};
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// How far |c|² may sit from 1: the Rayleigh normalization's formulas are
 /// taken at a unit vector, and a converged CI root is one to rounding.
@@ -97,8 +98,8 @@ pub(super) const UNIT: f64 = 1e-10;
 /// ẏ (`n_det`), Ẋ and Ȧ (`n_mo²` each).
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_product::product_len;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };
@@ -141,10 +142,10 @@ pub struct ScHessianProduct {
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
-/// use fb_mrpt::nevpt2::hessian_product::{phi_tangent_scratch, sc_hessian_product_scratch};
 /// use fb_mrpt::class::Batch;
+/// use fb_mrpt::functional::Functional;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::hessian_product::{phi_tangent_scratch, sc_hessian_product_scratch};
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();

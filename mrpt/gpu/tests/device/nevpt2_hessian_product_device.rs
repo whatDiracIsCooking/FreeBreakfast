@@ -104,7 +104,7 @@ use fb_mrpt::nevpt2::sc_adjoint::{class_energies_adjoint, class_energies_adjoint
 use fb_mrpt::nevpt2::sc_hvp::{
     EmptyReport, class_energies_hvp_partnered, class_energies_hvp_scratch,
 };
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::zc;
 
 use crate::common;
 use crate::common::nevpt2_water::Shape as _;

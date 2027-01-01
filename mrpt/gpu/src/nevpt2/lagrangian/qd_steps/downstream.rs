@@ -46,9 +46,9 @@ use super::super::w_checks::uniform_pairs;
 use super::super::{Adjoints, GPU0, Point, Response, Solved, Tenants};
 use super::own_fock::OwnFocks;
 use super::stages::{Rows, WeightTerms};
+use crate::functional::{LambdaAt, LambdaMo};
 use crate::integrals::BRead;
-use crate::nevpt2::adjoint::{LambdaAt, LambdaMo};
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// A functional's bar on the Fock it reads, and that Fock, each `n_mo²` on
 /// gpu0 and symmetric, in the frame [`Tenants::inactive`] runs in.
@@ -219,7 +219,7 @@ impl<'a> Tenants<'a> {
     /// without f̄.
     ///
     /// # Errors
-    /// [`orbital_source`](crate::nevpt2::adjoint::orbital_source)'s,
+    /// [`orbital_source`](crate::functional::orbital_source)'s,
     /// [`zc::multipliers`]' (`Numerical` for a near-degenerate inactive
     /// pair A resolves), [`zc::add_seed_source`]'s and
     /// [`zc::adjoint_batched`]'s; a read's or an enqueue's failure.
@@ -365,7 +365,7 @@ impl<'a> Tenants<'a> {
     /// `Numerical` for two equal-weight roots [`PairRule`] refuses, for a
     /// Z-vector whose unreduced residual is past the tolerance, and for a
     /// block of the gate past 1e-8, naming it;
-    /// [`orbital_source`](crate::nevpt2::adjoint::orbital_source)'s, the
+    /// [`orbital_source`](crate::functional::orbital_source)'s, the
     /// Fock build's and
     /// [`BlockTenants::solve`](fb_mcscf::zvector::BlockTenants::solve)'s; a
     /// read's or an enqueue's failure.

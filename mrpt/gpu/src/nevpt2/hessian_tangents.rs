@@ -53,8 +53,9 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_mcscf::orbital_pairs::Pairs;
 
-use super::adjoint::{Functional, read};
+use super::adjoint::read;
 use super::tangent::builders_tangent;
+use crate::functional::Functional;
 
 mod koo;
 mod qd;
@@ -76,8 +77,8 @@ pub use weights::{WEIGHT_FLOOR, weight_tangents};
 /// n_mo²` going up and f's blocks coming down.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_tangents::tangents_scratch;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };

@@ -68,10 +68,11 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::harmonic::cubic::{sum_rule, symmetrize};
 
-use crate::nevpt2::adjoint::{Functional, read};
+use crate::functional::Functional;
+use crate::nevpt2::adjoint::read;
 use crate::nevpt2::hessian::{RotationTerms, rotation_scratch, rotation_terms};
 use crate::nevpt2::hessian_product::{phi_tangent, phi_tangent_scratch};
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// Sums one root's cubic from its parts into `total` and symmetrizes it
 /// (`docs/nevpt2_cubic.md`, "One root, assembled").
@@ -176,8 +177,8 @@ where
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::cubic::phi_parts_scratch;
 /// use fb_mrpt::nevpt2::hessian_product::phi_tangent_scratch;
 ///

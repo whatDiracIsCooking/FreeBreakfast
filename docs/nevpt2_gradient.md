@@ -56,9 +56,10 @@ edges"). The gradient adds:
 - **`integrals`' adjoints** (#3312): h2e's, each slab's and the MO
   blocks', each adding onto Λ.
 - **`adjoint`** (#3323, #3432, #3433): the functional E(h, B, c) and its
-  builders (#3323), their reverse pass (#3432), the orbital source term
-  (#3433); **`qd_adjoint`** (#3328), E[W]'s.
-- **`zc`** (#3315): z^c and Φ = ⟨z^c, f⟩'s adjoint.
+  builders (#3323), their reverse pass (#3432); **`qd_adjoint`** (#3328),
+  E[W]'s. Its shape and the orbital source term (#3433) are
+  `fb_mrpt::functional`.
+- **`fb_mrpt::zc`** (#3315): z^c and Φ = ⟨z^c, f⟩'s adjoint.
 - **`lagrangian`** (#3326, #3507, #3508, #3329, #3532, #3533, #3331): the Lagrangians, their
   Z-vectors and the symmetry gate, at fixed and dynamic weights.
 - **`nac`** (#3317, #3332, #3569, #3570, #3336): the PT2 transition
@@ -789,7 +790,7 @@ partner `n_aux × n_mo × n_mo` on the host (`adjoint_fits`, a too-small
 it does, `gradient.json` holding the NEVPT2 energy and the response's
 record ("Config"). `[nevpt2]` is the response's options, held by the
 plan, and refuses with `[gradient]` the keys of "Config". `frozen_core`'s count is
-the functional's frozen orbitals (`fb_mrpt::nevpt2::adjoint::Functional`),
+the functional's frozen orbitals (`fb_mrpt::functional::Functional`),
 the walk's scratch charged at the correlated frame.
 
 **Built (#3330)**: of QD state K (`[gradient] root` with
@@ -1092,7 +1093,7 @@ halvings and the add are exact wherever they run, so every split gives
 the same doubles, and the bus is crossed only when Λ is split. The
 orbital source term cuts its batches of Λ's columns at the pieces' ends,
 each device piece's batch handed to `EriManager::lambda` as the slab's
-device part and each host batch as before (`adjoint::LambdaRead`).
+device part and each host batch as before (`functional::LambdaRead`).
 **B's pieces** (`fb_mrpt::integrals::BPieces`): the readers that
 take B's pinned host end take two resident pieces on gpu0 beside it,
 either absent. The corners store is B_cv's `n_c` rows, then B_vc's `n_v`,
@@ -1115,7 +1116,7 @@ several GPUs each other GPU's through gpu0's pinned end, the host part's
 up whole into the ERI buffer and permuted where they fit beside the
 batch, else by a blocked host loop, to the same bits), and
 z^c's two products, D B^L and z B^L and then
-D B^L z, a batch of aux rows (`fb_mrpt::nevpt2::zc::adjoint_batched`).
+D B^L z, a batch of aux rows (`fb_mrpt::zc::adjoint_batched`).
 The whole-Λ forms' copy of Λ for its symmetrization on gpu0 is batched
 too, a batch of aux rows at a time; the step's layout declares none, as
 Λ is symmetrized on the host (`Functional::streamed_scratch`). Each, B's

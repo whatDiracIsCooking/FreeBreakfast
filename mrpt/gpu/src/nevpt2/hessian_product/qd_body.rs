@@ -62,10 +62,11 @@ use super::back::Slot;
 use super::body::adjoint_tangent;
 use super::body::{Spares, polarization_steps, spares_len};
 use super::qd_sweep::{QdFolded, QdScratch, QdTriple, QdWhole, qd_sweep};
+use crate::functional::{Functional, traces_adjoint};
 use crate::inputs::{EnergyBars, EnergyInputs};
-use crate::nevpt2::adjoint::{Built, Field as F, Functional, Shape, read};
+use crate::nevpt2::adjoint::{Built, Field as F, Shape, read};
 use crate::nevpt2::qd_adjoint::{
-    self, Handoff, QdAdjoint, QdBuilt, off_diagonal, own_len, qd_adjoint, traces_adjoint,
+    self, Handoff, QdAdjoint, QdBuilt, off_diagonal, own_len, qd_adjoint,
 };
 use crate::nevpt2::sc_adjoint::transition_len;
 use crate::nevpt2::tangent::{qd_builders_tangent, qd_outputs_len};
@@ -93,8 +94,8 @@ fn qd_held_len(s: &Shape, roots: usize, n_det: usize) -> usize {
 /// at the walks', which take the rest in turn; pinned, the more of theirs.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_product::qd_adjoint_tangent_scratch;
 ///
 /// let f = Functional {
@@ -168,11 +169,11 @@ pub fn qd_adjoint_tangent_scratch(
 /// # use fb_core_gpu::budget::PinnedBuf;
 /// # use fb_core_gpu::device::{GpuResources, Part, PartMut};
 /// # use fb_ci::strings::DeviceStringSet;
-/// # use fb_mrpt::nevpt2::adjoint::Functional;
+/// # use fb_mrpt::class::Batch;
+/// # use fb_mrpt::functional::Functional;
 /// # use fb_mrpt::nevpt2::hessian_product::qd_adjoint_tangent;
 /// # use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 /// # use fb_mrpt::nevpt2::qd_hvp::{QdEmptyReport, sc_effective_hamiltonian_hvp_partnered};
-/// # use fb_mrpt::class::Batch;
 /// # use fb_mrpt::nevpt2::sc::ClassEnergies;
 /// # use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint;
 /// # #[expect(clippy::too_many_arguments)]
