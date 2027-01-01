@@ -66,7 +66,7 @@ fn states_hold(file: &str, case: &str, keys: &str, states: &[usize]) -> Run {
 /// `states` of the run of `config` against `file`'s `method`: each state's
 /// gradient, its energy, `alone`'s too, and the diagnostics at the module's
 /// bars, and the record's fields; the run and the record back.
-fn hold_states(
+pub(super) fn hold_states(
     file: &str,
     method: &str,
     alone: &Run,
@@ -112,13 +112,13 @@ fn hold_states(
         assert!(report.residual <= tolerance && report.products > 0);
         assert!(report.solves.iter().all(|r| *r <= 1e-10), "{report:?}");
         assert!(report.asymmetry.iter().all(|b| *b < 1e-8), "{report:?}");
-        hold(&total[k * one..(k + 1) * one], &reference, state);
         let energy = casscf.energy(k);
         let golden = (reference["energies"][state].as_f64()).expect("the state's energy");
         let (miss, apart) = ((energy - golden).abs(), (energy - want[state]).abs());
         println!("E {energy:.12}: |d| {miss:.1e} of the reference's, {apart:.1e} of [caspt2]'s");
         assert!(miss <= 1e-8, "|d| = {miss:e}");
         assert!(apart <= 1e-10, "|d| = {apart:e}");
+        hold(&total[k * one..(k + 1) * one], &reference, state);
         assert_eq!(of("state", k), state);
         for (key, said) in [
             ("max_zeta", report.max_zeta),

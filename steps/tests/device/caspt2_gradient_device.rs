@@ -41,15 +41,18 @@ pub(super) const RESPONSE_FILES: [&str; 7] = [
     "caspt2_adjoint_x.npy",
 ];
 
-/// The committed differences' record of `method` in `case`, a file under
-/// `mrpt/gpu/tests/data/`.
-pub(super) fn reference(case: &str, method: &str) -> Value {
+/// `case`, a file of committed differences under `mrpt/gpu/tests/data/`.
+pub(super) fn document(case: &str) -> Value {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../mrpt/gpu/tests/data")
         .join(format!("{case}.json"));
     let text = std::fs::read_to_string(path).expect("the committed reference");
-    let mut json: Value = serde_json::from_str(&text).expect("the reference parses");
-    json["methods"][method].take()
+    serde_json::from_str(&text).expect("the reference parses")
+}
+
+/// [`document`]'s record of `method`.
+pub(super) fn reference(case: &str, method: &str) -> Value {
+    document(case)["methods"][method].take()
 }
 
 /// `gradient`, `n_atom × 3` at `3 A + k`, held to `reference`'s root `root`

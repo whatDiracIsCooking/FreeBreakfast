@@ -65,7 +65,7 @@ const ORBIT_MEAN: f64 = 5.0 / 6.0;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 86] = [
+const EXAMPLES: [&str; 87] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -116,6 +116,7 @@ const EXAMPLES: [&str; 86] = [
     "xms_caspt2.toml",
     "xdw_caspt2_dw.toml",
     "caspt2_doublet.toml",
+    "caspt2_doublet_gradient.toml",
     "raspt2.toml",
     "xms_raspt2.toml",
     "nevpt2_gradient.toml",
@@ -1495,10 +1496,9 @@ fn xdw_caspt2_dw_example() {
     multistate_record(&dir, "xdw", Some(50.0));
 }
 
-/// The open-shell CASPT2 example, XMS over the LiH cation's two lowest
-/// doublets: `caspt2.json`'s two rotated states and H_eff
-/// ([`multistate_record`]). The values are `caspt2_doublet_device.rs`' to
-/// check, over this example.
+/// The open-shell CASPT2 example, XMS over the LiH cation's two lowest doublets:
+/// `caspt2.json`'s two rotated states and H_eff ([`multistate_record`]). The
+/// values are `caspt2_doublet_device.rs`' to check, over this example.
 ///
 /// Slow, the nightly's (`docs/testing.md`, "Slow cases"):
 /// `caspt2_doublet_device.rs`' `the_doublet_example_is_the_oracles` is its
