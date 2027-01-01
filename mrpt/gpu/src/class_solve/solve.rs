@@ -19,6 +19,10 @@ use super::{
 use crate::class::{Class, n1};
 use crate::intermediates::{Intermediate, einsum, einsum_scratch};
 
+/// A dropped mode at or below this multiple of σ's round-off, `ε √d` of
+/// S's largest, is a null mode of S (the C++'s `kPcNullModes`).
+pub const NULL_MODES: f64 = 10.0;
+
 /// The doubles of scratch the regrouping of a class's S, K and S₁ takes
 /// beside the solve's matrices.
 pub(crate) fn regroup_scratch(class: Class, n: usize) -> Result<usize> {
@@ -539,8 +543,8 @@ where
         Ok(())
     }
 
-    /// A transition entry's T and t1 against the ket's U `u_ket` (the
-    /// "A transition entry" of `nevpt2::pc`'s `energy`): S and S₁ of the entry,
+    /// A transition entry's T and t1 against the ket's U `u_ket`
+    /// (`coupling`'s "A transition entry"): S and S₁ of the entry,
     /// unsymmetrized, from its intermediates `get`; U, `d × m`
     /// column-major, put up;
     /// `T = Sᵀ U` laid row-major `d × m` (the column-major `m × d`

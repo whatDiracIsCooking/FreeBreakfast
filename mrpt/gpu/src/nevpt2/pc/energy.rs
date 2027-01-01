@@ -1,30 +1,9 @@
-//! Walks a state's classes: one class's energy, the eight, and a transition entry's coupling.
+//! Walks a state's classes: one class's energy, the eight, and its bras' couplings beside them.
 //!
-//! # A transition entry
-//!
-//! QD-NEVPT2's coupling `C_IJ = ⟨I|V|Ψ_J⁽¹⁾⟩` of a class reads ket J's
-//! own solve, U_J and its amplitudes `g_J`, and the pair (J, I)'s
-//! transition RDMs (bra J, ket I): `b_{I←J,t} = S^(J,I) x_t + S₁^(J,I) h1_t`,
-//! S and S₁ the class's over those RDMs, **unsymmetrized**, hdm1's `2 δ`
-//! and hdm2's two `δ δ` rows dropped (their factor ⟨I|J⟩ = 0), and no K.
-//! So `y_{I←J,t} = T_{I←J}ᵀ x_t + t1_{I←J}ᵀ h1_t` with `T = Sᵀ U_J` and
-//! `t1 = S₁ᵀ U_J`, the walk's einsums unchanged, and
-//!
-//! ```text
-//! C_IJ = −c Σ_tk y_{I←J,tk} g_{J,tk}
-//! ```
-//!
-//! Sijr's and Srsi's `2 direct − exchange` the bilinear
-//! `−Σ_tk y_{I←J,tk} (2 g_{J,tk} − g_{J,t′k})`, t′ the tuple's exchange
-//! partner, so the walk reads no exchange slab. Nothing is averaged, so C
-//! is not symmetric. Sijrs's is ⟨I|J⟩ = 0 times its energy. The coupling's
-//! cut is the ket's, and its poles were the ket's walk's to refuse. The
-//! QD walk over pairs of states is [`crate::nevpt2::qd`]'s.
-//!
-//! **Inside the ket's walk** the same sum needs no held `g_J`
-//! (`class_energies_coupled`): the ket's own walk contracts each
-//! batch's slabs against a bra's T_{I←J} beside its own T, and the finish
-//! sums `C_IJ` from the batch's own rows, `g_tk = y_tk / (λ_k + Δ_t)`, the
+//! **A coupling inside the ket's walk** is `class_solve::coupling`'s sum
+//! with no held `g_J` (`class_energies_coupled`): the ket's own walk
+//! contracts each batch's slabs against a bra's T_{I←J} beside its own T,
+//! and the finish sums `C_IJ` from the batch's own rows, `g_tk = y_tk / (λ_k + Δ_t)`, the
 //! exchange partner's from its own row (Sijr's) or the exchange rows
 //! (Srsi's) over the same Δ. The bras take turns, one T and t1 at a time,
 //! so the ket's class walks once a bra; the state's energy and poles are
@@ -36,17 +15,18 @@ use std::ops::DerefMut;
 use contracts::debug_requires;
 use fb_core::error_handling::{Error, Result};
 use fb_core::{eq, le};
-use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, HostSlice, HostSliceMut, syevd_lwork,
-};
+use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut};
 
 use super::super::sc;
-use super::plan::{fit, plan};
 use super::walk::Entry;
 #[cfg(doc)]
 use super::{class_energies_scratch, scratch};
 use crate::class::{Batch, Class, sizes, tuples};
-use crate::class_solve::{ClassEnergies, ClassEnergy, Walk, sijrs, sijrs_nearest};
+#[cfg(doc)]
+use crate::class_solve::coupling;
+use crate::class_solve::{
+    Amplitudes, ClassEnergies, ClassEnergy, Walk, sijrs, sijrs_nearest, step,
+};
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 
@@ -178,126 +158,12 @@ where
     };
     let entry = Entry {
         floor,
-        ket: None,
         span: None,
         bras: &[],
         amplitudes: Amplitudes::Held,
     };
     let (energy, nearest, _) = walk.class(class, blocks, step, entry, scratch, info)?;
     Ok((energy, nearest))
-}
-
-/// The step of `class`'s walk at `batch` with `bras` (0 or 1) bras beside
-/// it over `scratch` and `host`, [`plan`]'s at syevd's work over the
-/// class's orders.
-///
-/// # Errors
-/// `InvalidConfig` for `scratch` or `host` under [`scratch`]'s, or a
-/// contraction past the BLAS's 32-bit dispatch.
-fn step<H: HostSliceMut<f64>>(
-    gpu: &GpuResources,
-    class: Class,
-    counts: &Counts,
-    batch: Batch,
-    host: &Option<H>,
-    scratch: &impl DeviceSliceMut<f64>,
-    bras: usize,
-) -> Result<usize> {
-    let d = sizes(class, counts).0;
-    let lwork = syevd_lwork(1..=d, |k| gpu.syevd_lwork(k))?;
-    let host_len = host.as_ref().map_or(0, HostSlice::len);
-    let width = match batch {
-        Batch::Width(w) => w,
-        Batch::Budget => fit(class, counts, (lwork, bras), (scratch.len(), host_len))?,
-    };
-    let plan = plan(class, counts, width, lwork, bras)?;
-    if scratch.len() < plan.device || host_len < plan.pinned {
-        return Err(Error::config(format!(
-            "nevpt2 PC {class:?}: its scratch is {} doubles and its host end {}, under the {} and \
-             {} it takes",
-            scratch.len(),
-            host_len,
-            plan.device,
-            plan.pinned
-        )));
-    }
-    Ok(plan.step)
-}
-
-/// The coupling of `class`, `C_IJ`, of the transition entry `inputs`, the
-/// pair (J, I)'s (bra J, ket I: `⟨J|E_pq|I⟩`), against the ket `ket`,
-/// state J's own [`class_energy`] (the module's "A transition entry"):
-/// its `energy` the coupling, its cut the ket's, its `u` and `g` empty.
-/// Its scratch, host ends and `info` are [`class_energy`]'s; it reads no
-/// eigensolve's flag and refuses no pole, the ket's walk having checked
-/// them. Sijrs's is zero: ⟨I|J⟩ = 0.
-///
-/// # Errors
-/// `InvalidConfig` naming the class, before anything is enqueued, when
-/// the ket's U or amplitudes are not the class's basis by its perturbers
-/// over some kept modes; [`class_energy`]'s otherwise but its
-/// `Numerical`.
-///
-/// # Panics
-/// [`class_energy`]'s.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "class_energy's, the ket for the floor"
-)]
-#[track_caller]
-pub(in crate::nevpt2) fn coupling<H, I>(
-    gpu: &GpuResources,
-    class: Class,
-    counts: &Counts,
-    blocks: &impl BlockSource,
-    inputs: &EnergyInputs<'_>,
-    ket: &ClassEnergy,
-    batch: Batch,
-    host: &mut Option<H>,
-    host_info: &mut Option<I>,
-    scratch: &mut impl DeviceSliceMut<f64>,
-    info: &mut impl DeviceSliceMut<i32>,
-) -> Result<ClassEnergy>
-where
-    H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
-    I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
-{
-    let (d, extent) = sizes(class, counts);
-    let perturbers = tuples(class, counts, extent);
-    if class == Class::Sijrs || perturbers == 0 {
-        return Ok(ClassEnergy {
-            energy: 0.0,
-            u: Vec::new(),
-            g: Vec::new(),
-            ..*ket
-        });
-    }
-    let m = ket.u.len() / d.max(1);
-    if m == 0 || m > d || ket.u.len() != d * m || ket.g.len() != perturbers * m {
-        return Err(Error::config(format!(
-            "nevpt2 PC {class:?}: the ket's U holds {} doubles and its amplitudes {}, not a \
-             basis of {d} by some kept modes and {perturbers} perturbers by them",
-            ket.u.len(),
-            ket.g.len()
-        )));
-    }
-    let step = step(gpu, class, counts, batch, host, scratch, 0)?;
-    let mut walk = Walk {
-        gpu,
-        counts,
-        inputs,
-        host,
-        host_info,
-    };
-    let entry = Entry {
-        floor: 0.0,
-        ket: Some(ket),
-        span: None,
-        bras: &[],
-        amplitudes: Amplitudes::Dropped,
-    };
-    walk.class(class, blocks, step, entry, scratch, info)
-        .map(|(energy, ..)| energy)
 }
 
 /// Runs the eight classes of the state `inputs` in [`Class::ALL`]'s order
@@ -346,8 +212,9 @@ where
 }
 
 /// [`class_energies`] of state J, `inputs`, and the couplings of the
-/// bras `bras` against it (the module's "A transition entry"), each bra
-/// the transition entry of a pair (J, I), bra J and ket I, whose coupling
+/// bras `bras` against it (`class_solve::coupling`'s "A transition
+/// entry"), each bra the transition entry of a pair (J, I), bra J and ket
+/// I, whose coupling
 /// `C_IJ` reads J's solve: each class walks J's slabs once a bra (once
 /// with none), the bra's `y` contracted from the same slabs and its
 /// coupling summed from the batch's amplitudes while they are on the
@@ -419,7 +286,6 @@ where
             };
             let entry = Entry {
                 floor,
-                ket: None,
                 span: span.as_deref_mut(),
                 bras,
                 amplitudes: kept,
@@ -503,23 +369,10 @@ where
     };
     let entry = Entry {
         floor,
-        ket: None,
         span,
         bras: &[],
         amplitudes: Amplitudes::Each(each),
     };
     walk.class(class, blocks, step, entry, scratch, info)
         .map(|(energy, ..)| energy)
-}
-
-/// What a state's own walk does with its amplitudes `g_tk` as its finish
-/// forms them.
-pub(in crate::nevpt2) enum Amplitudes<'e> {
-    /// Held whole, the class's [`ClassEnergy::g`].
-    Held,
-    /// Dropped with their batch.
-    Dropped,
-    /// Handed over, `(U, t, k, g_tk)`, and dropped.
-    #[expect(clippy::type_complexity, reason = "U and one amplitude")]
-    Each(&'e mut dyn FnMut(&[f64], usize, usize, f64)),
 }

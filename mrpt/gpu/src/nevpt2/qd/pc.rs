@@ -2,8 +2,8 @@
 //! couplings, a pair's against a held ket, and the uniform solve's.
 //!
 //! **PC's coupling** of class k is `C_IJ = −c Σ_tk y_{I←J,tk} g_{J,tk}`
-//! (PC's "A transition entry"): ket J's own S, K and S₁, cut and solved
-//! once by its diagonal walk, whose U_J and amplitudes g_J are the ket, and
+//! (`class_solve::coupling`'s "A transition entry"): ket J's own S, K and
+//! S₁, cut and solved once by its diagonal walk, whose U_J and amplitudes g_J are the ket, and
 //! `y_{I←J}` the walk over pair (J, I)'s transition RDMs, unsymmetrized
 //! and with no mean, so C is not symmetric. At I = J it is
 //! [`pc::class_energies`]; a diagonal walk's refusal names the class and
@@ -400,7 +400,7 @@ where
                     .iter()
                     .zip(&of.classes)
                     .map(|(&class, of_ket)| {
-                        pc::coupling(
+                        class_solve::coupling(
                             gpu, class, counts, blocks, inputs, of_ket, batch, host, host_info,
                             scratch, info,
                         )

@@ -11,14 +11,13 @@ use fb_core_gpu::scope;
 use fb_recipes::einsum::{Block, permute};
 
 use super::energy::own_class;
-use super::h1e_v_dims;
 use super::uniform::{frame, right_sides, stack, uniform_step};
 #[cfg(doc)]
 use super::{class_energy, uniform_scratch};
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
-use crate::class_solve::{ClassEnergy, Poles, Solved, Walk, finish_over};
+use crate::class_solve::{ClassEnergy, Poles, Solved, Walk, finish_over, h1e_v_dims};
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts, slab};
 use crate::intermediates::einsum;

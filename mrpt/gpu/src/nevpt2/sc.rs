@@ -98,7 +98,6 @@ pub(super) use self::tables::{
     Src, Term, builds, extent, h_terms, h1e_v_dims, norm_builds, norm_terms, one_function,
     reads_state, slab_dims, slabs, src_dims, table_count, walked, whole_count,
 };
-pub(super) use self::walk::without_overlap;
 use self::walk::{Entry, Tenants, walk};
 
 /// PySCF's `NUMERICAL_ZERO`: a perturber whose norm is at most this is

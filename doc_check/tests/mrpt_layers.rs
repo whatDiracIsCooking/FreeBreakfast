@@ -32,8 +32,6 @@ caspt2/lagrangian.rs 5
 caspt2/nac/fold.rs 2
 caspt2/nac/rotation.rs 1
 caspt2/nac.rs 2
-caspt2/solve/walks.rs 1
-caspt2/xms.rs 2
 ";
 
 /// The lines of `text`, the file at `path` from [`SRC`], that name a theory

@@ -11,11 +11,10 @@ use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
 use crate::class_solve::adjoint::{back_scratch, contraction_scratch};
-use crate::class_solve::{matrices, regroup_scratch};
+use crate::class_solve::{h1e_v_dims, matrices, regroup_scratch, transition_matrices};
 use crate::integrals::Counts;
 use crate::intermediates::adjoint::rows_adjoint_scratch;
 use crate::intermediates::einsum_scratch;
-use crate::nevpt2::pc::{h1e_v_dims, transition_matrices};
 use crate::nevpt2::sc_adjoint;
 
 /// A class's reverse walk: its step and its scratch.

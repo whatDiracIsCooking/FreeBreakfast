@@ -799,7 +799,7 @@ the weights (H̃ at the weighted RDMs over every root) and first runs E[W]'s
 builders and the QD walk **forward** on the Lagrangian's own tenants
 (`lagrangian::Tenants::qd_forward`): H_eff = E δ + ½ (C + Cᵀ) is the
 functional's own, at the orbitals as they are, and its eigenpairs
-(`fb_mrpt::nevpt2::qd::heff`, on the host) give
+(`fb_mrpt::class_solve::heff`, on the host) give
 W = u_K u_Kᵀ (`lagrangian::state`), the state and its gap refused within
 1e-8. `nevpt2_response.json`'s `quasi_degenerate` holds the eigenpairs once
 for the run, with `[nac]` or without: `eigenvalues` ascending, and

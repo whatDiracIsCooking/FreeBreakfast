@@ -3,8 +3,8 @@
 //! # PC-QD
 //!
 //! The coupling of the pair (I, J), `C_IJ = −c Σ_tk y_{I←J,tk} g_{J,tk}`
-//! ([`crate::nevpt2::pc`], "A transition entry"), is bilinear in its two rows over
-//! ket J's one solve, so it runs backwards in ket J's walk: per ket and
+//! (`class_solve::coupling`, "A transition entry"), is bilinear in
+//! its two rows over ket J's one solve, so it runs backwards in ket J's walk: per ket and
 //! class, J's own S, K and S₁ are solved once, each bra I's T and t1
 //! (`T = S^(J,I)ᵀ U_J`, `t1 = S₁^(J,I)ᵀ U_J`, the transition metrics
 //! unsymmetrized) are built beside them, and each slab is contracted into
