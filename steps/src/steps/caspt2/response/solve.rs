@@ -202,6 +202,7 @@ fn states(
             given: *given,
             energy: &energy,
             w: &w,
+            rotation: None,
         };
         let zc = out.zc.len() / out.report.len();
         let (mut sums, mut solved) = answer.parts(&mut out.zc[k * zc..(k + 1) * zc]);

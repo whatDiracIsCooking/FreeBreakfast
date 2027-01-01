@@ -258,6 +258,7 @@ impl Method for Xdw {
                     given,
                     energy: &energy,
                     w: &w,
+                    rotation: None,
                 };
                 let one = solved(on, held, p, laid, &mut average, 1, |t, h, p, r, a, l| {
                     let got = t.xms_lagrangian(h, p, &of_w, r, a, l)?;

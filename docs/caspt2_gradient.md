@@ -478,10 +478,12 @@ Bra P, ket Q: d_PQ = −d_QP, h_PQ = h_QP, up to the states' signs.
   (t, i) from Si, (a, t) from Sr and (a, i) from Sir alone. **For XDW and
   RMS each bra's Ψ¹_M̃ is in its frame R_M**: its block's core and virtual
   indices are rotated back by R_M before the sum over M.
-- **The fold**: without `pieces`, d^CAS, d^XMS and d^PT2 are one
-  right-hand side, joined to h_PQ's at E_Q − E_P, and d^XMS's extra MO
-  adjoint and pair matrix are added to h_PQ's at the same factor: one
-  solve, one pass. With `pieces`, each its own, four of each.
+- **The fold**: without `pieces`, one solve and one pass. d^XMS's f̄_tu and
+  ȳ join h_PQ's at E_Q − E_P before its z^c and Φ; the combination's
+  right-hand side, d^CAS's at unequal pairs and d^PT2's, joins the solve and
+  its P ζ's pair matrix, at the same factor. It runs without the gate, to
+  the tighter of h_PQ's tolerance and the combination's. With `pieces`, four
+  of each.
 - **The options** are NEVPT2's table, d^XMS beside d^CAS in every row; csf
   is d^CAS's CSF part and d^PT2's basis motion.
 

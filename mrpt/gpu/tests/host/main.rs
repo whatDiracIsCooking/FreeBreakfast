@@ -19,6 +19,7 @@
 mod common;
 
 mod caspt2_core_excited_refusal;
+mod caspt2_nac_coupling;
 mod caspt2_xdw_weights;
 mod caspt2_xms_rotation_adjoint;
 mod nevpt2_cubic_dynamic;

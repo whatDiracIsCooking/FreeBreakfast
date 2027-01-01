@@ -269,12 +269,14 @@ pub fn pair(
 /// With one pass, the summed functional's h_PQ + (E_Q − E_P) (d^CAS +
 /// d^PT2), it is `numerator`. With three, h_PQ's, d^CAS's and d^PT2's
 /// (`[nac] pieces`), `pieces` gets h_PQ, d^CAS and d^PT2, the last two with
-/// their CSF terms, and `numerator` their sum as the one pass's. `csf` gets
-/// both CSF terms' sum and `total` the coupling. The integrals' rayon tasks
-/// run in the pool this is called in.
+/// their CSF terms, and `numerator` their sum as the one pass's. A pass
+/// between d^CAS's and d^PT2's, CASPT2's d^XMS, joins the sum at the same
+/// factor, its piece without a CSF term. `csf` gets both CSF terms' sum and
+/// `total` the coupling. The integrals' rayon tasks run in the pool this is
+/// called in.
 #[debug_requires(
-    (passes.len() == 1 && pieces.is_empty()) || (passes.len() == 3 && pieces.len() == 3 * total.len()),
-    "one pass, or three with the three pieces"
+    (passes.len() == 1 && pieces.is_empty()) || (passes.len() >= 3 && Some(pieces.len()) == total.len().checked_mul(passes.len())),
+    "one pass, or three and more with a piece each"
 )]
 #[debug_requires(
     eq!(numerator.len(), total.len()) && eq!(csf.len(), total.len())
@@ -304,11 +306,15 @@ pub fn coupling(
     // d^PT2's CSF term in the total, until the combine.
     fb_mcscf::nac::csf_term(sets.0, motion.1, total);
     if !pieces.is_empty() {
-        let (cas, pt2) = pieces[len..].split_at_mut(len);
+        let last = pieces.len() - len;
         for i in 0..len {
-            numerator[i] += ediff * (cas[i] + pt2[i]);
-            cas[i] += csf[i];
-            pt2[i] += total[i];
+            let beside: f64 = (len + i..pieces.len())
+                .step_by(len)
+                .map(|k| pieces[k])
+                .sum();
+            numerator[i] += ediff * beside;
+            pieces[len + i] += csf[i];
+            pieces[last + i] += total[i];
         }
     }
     for (c, pt2) in csf.iter_mut().zip(&total[..]) {
