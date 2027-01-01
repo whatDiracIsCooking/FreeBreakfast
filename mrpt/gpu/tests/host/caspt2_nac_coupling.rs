@@ -1,4 +1,4 @@
-//! `nac::coupling` over CASPT2's passes on the host, no device (`docs/caspt2_gradient.md`,
+//! `coupling::coupling` over CASPT2's passes on the host, no device (`docs/caspt2_gradient.md`,
 //! "The coupling"): the four passes of `[nac] pieces`, over seeded densities
 //! of a bent water in STO-3G with its JKFIT set, against `fb_mcscf::nac`'s
 //! pass at a time and against the one pass of their sum.
@@ -21,7 +21,7 @@ use fb_core::primitives::max_abs;
 use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core::types::Double3;
 use fb_mcscf::nac::{csf_term, numerator};
-use fb_mrpt::caspt2::nac::coupling;
+use fb_mrpt::coupling::coupling;
 
 /// Of the largest component.
 const ROUNDING: f64 = 1e-12;

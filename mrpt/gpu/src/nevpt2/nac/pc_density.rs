@@ -16,31 +16,17 @@ use fb_core::{eq, le};
 use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, Part, part, split_at_mut,
 };
-use fb_recipes::einsum::{Block, permute};
 
 use super::super::adjoint::read;
 use super::super::pc;
 use super::sc_density::n_mo;
 #[cfg(doc)]
 use super::sc_density::sc_pt2_transition_density;
-use super::{Blocks, CLASSES, S1, block, check, has, parts, rho, rho_len, rho_work};
-use crate::class::{self, Batch, Class};
+use super::{Blocks, CLASSES, check, has, parts, rho, rho_len};
+use crate::class::Batch;
+use crate::coupling::{pc_shape, rho_work, s1_len, s1_of};
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
-use crate::intermediates::{einsum, einsum_scratch};
-
-/// A PC class's basis size `d`, its S₁'s columns and its tuples, from
-/// `pc`'s tables.
-pub(crate) fn pc_shape(class: Class, c: &Counts) -> (usize, usize, usize) {
-    let (d, extent) = class::sizes(class, c);
-    let (rows, cols) = block(class, c);
-    let tuples = if class == Class::Sir {
-        rows * cols
-    } else {
-        extent
-    };
-    (d, class::n1(class, c.act), tuples)
-}
 
 /// The four tenants a class's walk takes.
 pub(super) struct Tenants<'a, H, I, S, F> {
@@ -98,19 +84,6 @@ pub fn pc_scratch(counts: &Counts) -> Result<(usize, usize)> {
         pinned = pinned.max(d * n1);
     }
     Ok((rho_len(n) + device, pinned))
-}
-
-/// The scratch a PC class's S₁ over ρ takes: S₁, `d × n1`, and its
-/// einsum's.
-pub(crate) fn s1_len(class: Class, c: &Counts) -> Result<usize> {
-    let (d, n1, _) = pc_shape(class, c);
-    let four = [c.act; 4];
-    let work = if class == Class::Sir {
-        0
-    } else {
-        einsum_scratch(S1, &[&four], &four)?
-    };
-    Ok(d * n1 + work)
 }
 
 /// Writes the transition density D^PT2 at T `t` over PC's first-order wave
@@ -404,41 +377,4 @@ where
         }
     }
     Ok(s1s)
-}
-
-/// A PC class's S₁ over ρ's parts into the head of `region`, `d × n1`
-/// row-major, as pc's regrouping builds it over a state's RDMs (the
-/// module's table). Enqueue-only.
-#[track_caller]
-pub(crate) fn s1_of(
-    gpu: &GpuResources,
-    class: Class,
-    counts: &Counts,
-    [r1, r2, h]: [Part<'_, f64>; 3],
-    region: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let n = counts.act;
-    let (d, n1, _) = pc_shape(class, counts);
-    let four = [n; 4];
-    let (mut s1, mut work) = split_at_mut(region, d * n1);
-    if class == Class::Sir {
-        // S₁ = [2 ρ1[q,p]; −ρ1[q,p]], d × 1, as pc's Sir regroups it.
-        let dm1_t = Block::whole(&[n, n]).permuted(&[1, 0]);
-        for (x, alpha) in [(0, 2.0), (1, -1.0)] {
-            let to = Block::of(&[2 * n, n], &[x * n, 0], &[n, n]);
-            permute(gpu, alpha, (&r1, &dm1_t), 0.0, (&mut s1, &to))?;
-        }
-        return Ok(());
-    }
-    gpu.stream().zero(&mut s1)?;
-    let from = if class == Class::Sr { r2 } else { h };
-    einsum(
-        gpu,
-        S1,
-        &[(from, &four[..])],
-        None,
-        1.0,
-        (&mut s1, &four),
-        &mut work,
-    )
 }

@@ -25,10 +25,7 @@ const THEORIES: [&str; 2] = ["caspt2", "nevpt2"];
 
 /// Today's sites, one entry a line in path order: the file from [`SRC`]
 /// and its count. It may only shrink.
-const SITES: &str = "\
-caspt2/nac/fold.rs 1
-caspt2/nac.rs 2
-";
+const SITES: &str = "";
 
 /// The lines of `text`, the file at `path` from [`SRC`], that name a theory
 /// the file may not, one for each site.

@@ -2,7 +2,7 @@
 //! `docs/nevpt2_gradient.md`, "The coupling"), `nevpt2_reference`'s
 //! [`gradient::couplings`] harness: the SA-CASSCF converged in the test
 //! from `scf.json`'s rows, then every pair P < Q's three solves, three
-//! derivative passes and `fb_mrpt::nevpt2::nac::coupling`, as `[nac]
+//! derivative passes and `fb_mrpt::coupling::coupling`, as `[nac]
 //! pieces = true` sequences them, against the oracles each case of
 //! `qd_nevpt2_nac/` carries (the data README's "`qd_nevpt2_nac/`"):
 //! `brute_force/`'s Richardson values of the whole coupling and of d^PT2
@@ -15,7 +15,7 @@
 //!   oracles carry: PC, every piece of every pair; and SC's **`pieces =
 //!   false`**, every pair's one pass over the summed functional (h_PQ's
 //!   multipliers with d^CAS's and d^PT2's added at E_Q − E_P,
-//!   `fb_mrpt::nevpt2::nac::sum_pieces`) against the three passes' total
+//!   `fb_mrpt::coupling::sum_pieces`) against the three passes' total
 //!   at 1e-8: the one pass sums the functionals the three take apart, so
 //!   they differ by the arithmetic's rounding through the pass.
 //! - **`h6_631g_sa2`** (from `h6_631g` over `[2, 3, 5]`, which reach the
@@ -469,7 +469,7 @@ fn summed_is_the_total(label: &str, k: &Coupling) {
 }
 
 /// The ring, SC: every pair's `[nac] pieces = false` total, one pass over
-/// the summed functional (`fb_mrpt::nevpt2::nac::sum_pieces`), the three
+/// the summed functional (`fb_mrpt::coupling::sum_pieces`), the three
 /// passes' at 1e-8 (the module's "pieces = false").
 ///
 /// Slow: `h8_ring_pc_coupling_is_the_brute_force_and_the_differences` is its fast

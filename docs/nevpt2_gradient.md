@@ -836,7 +836,7 @@ way, one seed a walk, and D^PT2 over the same forward's f3s.
 **Built (#3334)**: of a QD coupling (`[nac] states = [P, Q]` beside
 `quasi_degenerate`, fixed weights, every electron), `nevpt2_response`
 runs E[W]'s elements forward, H_eff's eigenpairs and the pair
-(`fb_mrpt::nevpt2::nac::pair`), D^PT2 at T^PQ over a second forward walk of the
+(`fb_mrpt::coupling::pair`), D^PT2 at T^PQ over a second forward walk of the
 diagonal pairs' kets, h_PQ's Lagrangian at W^PQ
 (`lagrangian::Tenants::qd_lagrangian`), then d^CAS's and d^PT2's solves
 (`fb_mcscf::nac::Tenants::combination`); the

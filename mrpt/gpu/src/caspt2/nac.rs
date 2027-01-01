@@ -41,7 +41,7 @@
 //! block[t, y] = Σ_M Σ_k y^M_tk (U_Mᵀ S₁(ρ^M))[k, y]        ρ^M = Σ_N T_MN ⟨M̃|E…|Ñ⟩
 //! ```
 //!
-//! S₁ is PC's over ρ^M's dm1 and dm2 ([`crate::nevpt2::nac`]'s table), Sr's
+//! S₁ is PC's over ρ^M's dm1 and dm2 (`coupling::density`'s table), Sr's
 //! for (a, t), Si's for (t, i) and Sir's for (a, i). ρ^M is one transition
 //! between M̃ and Σ_N T_MN |Ñ⟩, a ket orthogonal to it.
 //!
@@ -73,11 +73,8 @@ use super::classes::delta_up;
 use super::solve::up;
 use super::{EffectiveHamiltonian, Solution, Solved, Space};
 use crate::class::Class;
+use crate::coupling::{self, Pair, dm2_hole, pc_shape, rho_work, s1_len, s1_of, weights};
 use crate::integrals::Counts;
-use crate::nevpt2::nac::{
-    self as downstream, dm2_hole, pc_shape, rho_work, s1_len, s1_of, weights,
-};
-pub use crate::nevpt2::nac::{Pair, coupling};
 
 /// Returns the [`Pair`] of `heff`'s states `p` and `q`, bra and ket: W^PQ,
 /// T̃^PQ = ½ (R_P R_Qᵀ − R_Q R_Pᵀ) and the gap E_Q − E_P.
@@ -113,7 +110,7 @@ pub fn pair(heff: &EffectiveHamiltonian, p: usize, q: usize) -> Result<Pair> {
         .collect();
     // `mult_ediff`: a close pair is the eigenvector's `Numerical`, whatever
     // h_PQ is divided by.
-    downstream::pair(&heff.energies, &columns, (p, q), true)
+    coupling::pair(&heff.energies, &columns, (p, q), true)
 }
 
 /// Returns T = U T̃ Uᵀ over the input roots, T̃ the `pair`'s and `u`

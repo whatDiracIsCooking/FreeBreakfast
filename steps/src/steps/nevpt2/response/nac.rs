@@ -154,7 +154,7 @@ pub(super) struct Pairing<'s, 'p, 'l> {
 /// "The coupling", "Steps") at the `reference` and the QD point's spectrum
 /// (`qd::spectrum`'s, which the caller runs once and a state's solve
 /// shares), the roots' solve here and each stage after it
-/// [`stages::solves`]'. First the pair ([`pair`](fb_mrpt::nevpt2::nac::pair))
+/// [`stages::solves`]'. First the pair ([`pair`](fb_mrpt::coupling::pair))
 /// and D^PT2 at T^PQ ([`super::uniform::density`] over `own`'s functional).
 /// Then h_PQ's Z-vector by [`numerator()`] at the coupling's pair (each in
 /// `out`'s perturber space), its Z and z into `own`'s host ends, its z^c, Λ,

@@ -14,7 +14,8 @@ use fb_core_gpu::scope;
 use fb_mcscf::nac::tolerance;
 use fb_mrpt::caspt2::Space;
 use fb_mrpt::caspt2::lagrangian::{Tenants, TransitionDensity};
-use fb_mrpt::caspt2::nac::{Folded, Pair, Rotation, over_roots, pair, root_gap};
+use fb_mrpt::caspt2::nac::{Folded, Rotation, over_roots, pair, root_gap};
+use fb_mrpt::coupling::Pair;
 use fb_mrpt::lagrangian::Response;
 
 use super::average::reference;

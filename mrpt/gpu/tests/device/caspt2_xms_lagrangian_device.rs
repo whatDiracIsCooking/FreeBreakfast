@@ -9,7 +9,7 @@
 //!   c), within 1e-10 hartree.
 //! - **The gate and the Z-vector**, at a state's W and a coupling's: the six
 //!   blocks of A^L at most 1e-8 and the solve's unreduced residual at most
-//!   `water::TOLERANCE`, a coupling's times its gap (`nac::Pair`); the
+//!   `water::TOLERANCE`, a coupling's times its gap (`coupling::Pair`); the
 //!   amplitudes' multipliers at `RESPONSE`'s 1e-10.
 //! - **At equal weights τ is zero** at either W: max |τ_sr|, of the
 //!   largest |ȳ| element, at most `water::SA_POINT_TOL_GRAD`, 1e-11, the

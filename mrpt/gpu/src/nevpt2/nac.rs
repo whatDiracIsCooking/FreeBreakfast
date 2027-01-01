@@ -32,11 +32,13 @@
 //! `⟨φ^M_μ|E_xy|ρ^M⟩ = S₁(ρ^M)[μ, y]`, the class's PC S₁ over ρ^M, and
 //! `⟨χ^M_a|E_xy|ρ^M⟩ = S₁₁(ρ^M)[a, y]`: no dm3, no f3, no 4-RDM.
 //!
-//! | class | block | S₁(ρ) | S₁₁(ρ) |
-//! |---|---|---|---|
-//! | Sr, over r | D[r, u] | `ρ2[r′,p,q,u]` at μ = (p, q, r′) | `ρ1[a, u]` |
-//! | Si, over i | D[u, i] | `dm2_h(ρ)[r,p,q,u]`, `dm2_h[a,b,c,d] = 2 ρ1[a,b] δ_cd − ρ2[a,b,d,c]` | `−ρ1[u, a]` |
-//! | Sir, over (r, i) | D[r, i] | `[2 ρ1[q,p]; −ρ1[q,p]]` at μ = (x, p, q) | 0 |
+//! | class | block | S₁₁(ρ) |
+//! |---|---|---|
+//! | Sr, over r | D[r, u] | `ρ1[a, u]` |
+//! | Si, over i | D[u, i] | `−ρ1[u, a]` |
+//! | Sir, over (r, i) | D[r, i] | 0 |
+//!
+//! S₁(ρ), and Si's dm2_h(ρ) in it, are `coupling::density`'s table.
 //!
 //! D is assembled on the host from the three blocks and put up whole,
 //! `n_mo × n_mo` column-major, D_xy at `x + n_mo y`: the layout
@@ -53,82 +55,24 @@ use fb_recipes::einsum::{Block, permute};
 use super::adjoint::put;
 use super::qd::states;
 use crate::class::Class;
+use crate::coupling::{block, dm2_hole, weights};
 use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
-use crate::intermediates::{einsum, einsum_scratch};
 
-mod interstate;
 mod pc_density;
 mod sc_density;
 mod uniform;
 
-pub use interstate::{Pair, coupling, pair, sum_pieces};
 pub use pc_density::{pc_pt2_transition_density, pc_pt2_transition_density_into, pc_scratch};
-pub(crate) use pc_density::{pc_shape, s1_len, s1_of};
 pub use sc_density::{sc_pt2_transition_density, sc_scratch};
 pub use uniform::uniform_pt2_transition_density;
-
-/// Two CASSCF roots T^PQ couples are refused under this gap, hartree:
-/// `fb_mcscf::nac`'s.
-const ROOT_GAP_FLOOR: f64 = 1e-8;
-
-/// How far T may be from antisymmetric, of its largest element: the C++'s
-/// `kPt2AntisymmetryTol`, and `fb_mcscf::nac`'s.
-const ANTISYMMETRY: f64 = 1e-12;
 
 /// The three classes with a block of D, in the module's table's order.
 const CLASSES: [Class; 3] = [Class::Sr, Class::Si, Class::Sir];
 
-/// Sr's and Si's S₁ over their two-index RDM, `S₁[(p, q, r), a]`.
-const S1: &str = "rpqa->pqra";
-
-/// A class's block of D: its rows, the batch axis, and its columns.
-fn block(class: Class, c: &Counts) -> (usize, usize) {
-    match class {
-        Class::Sr => (c.virt, c.act),
-        Class::Si => (c.core, c.act),
-        _ => (c.virt, c.core),
-    }
-}
-
 /// A class's place in [`Class::ALL`], where a ket's classes are.
 fn slot(class: Class) -> usize {
     Class::ALL.iter().position(|&k| k == class).unwrap_or(0)
-}
-
-/// `a = ½ (T − Tᵀ)`, row-major (`a[M n + N]` the weight of γ^(MN)), from
-/// `t`, T column-major `n × n` (T_MN at `M + n N`) as `fb_mcscf::nac`
-/// takes it; `InvalidConfig` naming `who` for a T not `n × n`, not finite
-/// or not antisymmetric to [`ANTISYMMETRY`] of its largest element.
-pub(crate) fn weights(who: &str, t: &[f64], n: usize) -> Result<Vec<f64>> {
-    if t.len() != n * n || t.iter().any(|x| !x.is_finite()) {
-        return Err(Error::config(format!(
-            "{who}: T is {} finite numbers, a matrix over the {n} states",
-            t.len()
-        )));
-    }
-    let largest = t.iter().fold(0.0_f64, |l, x| l.max(x.abs()));
-    for m in 0..n {
-        for k in m..n {
-            let (upper, lower) = (t[m + n * k], t[k + n * m]);
-            if (upper + lower).abs() > ANTISYMMETRY * largest {
-                return Err(Error::config(format!(
-                    "{who}: T is not antisymmetric: T_{m}{k} = {upper:e} and T_{k}{m} = \
-                     {lower:e}, beyond {ANTISYMMETRY:.0e} of its largest {largest:e}"
-                )));
-            }
-        }
-    }
-    Ok((0..n * n)
-        .map(|at| {
-            let (m, k) = (at / n, at % n);
-            if m == k {
-                0.0
-            } else {
-                0.5 * (t[m + n * k] - t[k + n * m])
-            }
-        })
-        .collect())
 }
 
 /// What both densities check before anything is enqueued: n, the
@@ -174,22 +118,11 @@ fn rho_len(n: usize) -> usize {
     n * n + 2 * n.pow(4)
 }
 
-/// The scratch ρ's build takes beside it: dm2_h's two rows.
-pub(crate) fn rho_work(n: usize) -> Result<usize> {
-    let (two, four) = ([n; 2], [n; 4]);
-    Ok(
-        einsum_scratch("ab,cd->abcd", &[&two, &two], &four)?.max(einsum_scratch(
-            "abcd->abdc",
-            &[&four],
-            &four,
-        )?),
-    )
-}
-
 /// A ρ into `rho`, [`rho_len`] doubles, over the weights `a` and the
 /// entries `row` of one bra (state M's: `a_MN` and `pairs[M n + N]`):
 /// `ρ1 = Σ_N a_N dm1^(N)`, `ρ2` likewise of dm2, then `dm2_h(ρ)` over δ
-/// `delta`. `work` holds [`rho_work`]'s. Enqueue-only.
+/// `delta`. `work` holds [`rho_work`](crate::coupling::rho_work)'s.
+/// Enqueue-only.
 #[track_caller]
 fn rho(
     gpu: &GpuResources,
@@ -213,32 +146,6 @@ fn rho(
     }
     let of = [part(&r1, 0, n * n), part(&r2, 0, n.pow(4))];
     dm2_hole(gpu, n, of, delta, &mut h, work)
-}
-
-/// `dm2_h(ρ)` of the module's table, over ρ's dm1 and dm2, into `h`,
-/// `n⁴`, δ `delta`; `work` holds [`rho_work`]'s. Enqueue-only.
-#[track_caller]
-pub(crate) fn dm2_hole(
-    gpu: &GpuResources,
-    n: usize,
-    [r1, r2]: [Part<'_, f64>; 2],
-    delta: Part<'_, f64>,
-    h: &mut impl DeviceSliceMut<f64>,
-    work: &mut impl DeviceSliceMut<f64>,
-) -> Status {
-    let (two, four) = ([n; 2], [n; 4]);
-    gpu.stream().zero(h)?;
-    let ops = [(r1, &two[..]), (delta, &two[..])];
-    einsum(gpu, "ab,cd->abcd", &ops, None, 2.0, (h, &four), work)?;
-    einsum(
-        gpu,
-        "abcd->abdc",
-        &[(r2, &four[..])],
-        None,
-        -1.0,
-        (h, &four),
-        work,
-    )
 }
 
 /// ρ's three parts in `rho` from `at` on.
@@ -297,59 +204,4 @@ impl Blocks {
 fn has(class: Class, c: &Counts) -> bool {
     let (rows, cols) = block(class, c);
     rows * cols > 0 && c.act > 0
-}
-
-#[cfg(test)]
-mod tests {
-    use fb_core::error_handling::ErrorKind;
-
-    use super::pair;
-
-    /// The coupling's two refusals (`docs/nevpt2_gradient.md`, "The
-    /// coupling", its rules row's check): P ≠ Q under 1e-10 hartree apart is
-    /// `Unsupported` naming both and `mult_ediff` without it; with it, or
-    /// P or Q within 1e-8 of any state, `Numerical` naming the two states.
-    #[test]
-    fn a_degenerate_coupling_is_refused_unsupported_or_numerical() {
-        let r = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
-        let e = pair(&[-1.0, -1.0 + 5e-11, -0.5], &r, (0, 1), false).expect_err("gap 5e-11");
-        assert_eq!(e.kind, ErrorKind::Unsupported, "{e}");
-        assert!(
-            e.to_string().contains("QD states 0 and 1") && e.to_string().contains("mult_ediff"),
-            "{e}"
-        );
-        let e = pair(&[-1.0, -1.0 + 5e-11, -0.5], &r, (0, 1), true).expect_err("mult_ediff");
-        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
-        assert!(e.to_string().contains("states 0 and 1"), "{e}");
-        // P and Q apart, but Q within 1e-8 of a third state.
-        let e = pair(&[-1.0, -0.5, -0.5 + 5e-9], &r, (0, 1), false).expect_err("Q near 2");
-        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
-        assert!(e.to_string().contains("states 1 and 2"), "{e}");
-        assert!(pair(&[-1.0, -0.5, -0.25], &r, (0, 1), false).is_ok());
-    }
-
-    /// d^CAS's and d^PT2's refusal (`docs/nevpt2_gradient.md`, "The
-    /// coupling", its rules row's check): two CASSCF roots T^PQ couples
-    /// within 1e-8 hartree are `Numerical` naming both, two it does not
-    /// couple are taken, and the root gap is the smallest coupled one.
-    #[test]
-    fn two_coupled_roots_within_1e_8_are_refused_naming_both() {
-        // R mixes roots 1 and 2 into QD states 1 and 2; state 0 is root 0.
-        let (s, c) = (0.6_f64, 0.8_f64);
-        let r = [1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c];
-        let mixed = pair(&[-1.0, -0.5, -0.25], &r, (1, 2), false).unwrap();
-        let e = mixed
-            .root_gap(&[-1.0, -0.5, -0.5 + 5e-9])
-            .expect_err("roots 1 and 2 coupled");
-        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
-        assert!(e.to_string().contains("roots 1 and 2"), "{e}");
-        // Roots 0 and 1 that close, but T^12 couples neither with the other.
-        let gap = mixed.root_gap(&[-0.5, -0.5 + 5e-9, -0.25]).unwrap();
-        assert!((gap - 0.25).abs() < 1e-8, "{gap}");
-        let apart = pair(&[-1.0, -0.5, -0.25], &r, (0, 1), false).unwrap();
-        // T^01 couples root 0 with roots 1 and 2: the smaller gap.
-        assert_eq!(apart.root_gap(&[-1.0, -0.5, -0.75]).unwrap(), 0.25);
-        let own = pair(&[-1.0, -0.5, -0.25], &r, (0, 0), false).unwrap();
-        assert_eq!(own.root_gap(&[-1.0, -1.0, -1.0]).unwrap(), f64::INFINITY);
-    }
 }

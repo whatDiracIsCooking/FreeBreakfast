@@ -12,7 +12,7 @@
 //! (`nevpt2::state::Tenants::quasi_degenerate`, the contraction's own, PC
 //! at its floor 0), each root first signed so that its largest component
 //! is positive and each column of R then likewise, so W^PQ does not hang
-//! on the signs the SA solve's run hands back; [`nac::pair`] at each pair
+//! on the signs the SA solve's run hands back; [`coupling::pair`] at each pair
 //! (P, Q) of the three states, P < Q, gives W^PQ, of trace 0, and
 //! `Tenants::qd_lagrangian` at W^PQ and [`Pair::tolerance`] the multipliers
 //! (Z, z, ζ) and z^c at the point, then held. [`water::QdMoved`] rebuilds
@@ -57,7 +57,7 @@
 //! asserted the point's at every point of every stencil.
 //!
 //! **One code path**, in the same test at the same point: at P = Q = 0
-//! [`nac::pair`]'s W is `lagrangian::state`'s at 1e-10, and
+//! [`coupling::pair`]'s W is `lagrangian::state`'s at 1e-10, and
 //! `Tenants::qd_lagrangian` at the pair's W and [`Pair::tolerance`] there
 //! leaves the outputs it leaves at the state's W before its Z-vector, z^c, ζ and the sums h̄, Λ
 //! and X, each at 1e-10 of its norm. The Z-vector's (Z, z) of the two
@@ -93,10 +93,10 @@ use fb_core_gpu::device::{DeviceSlice, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::download_at;
 use fb_mcscf::orbital_pairs::Pairs;
+use fb_mrpt::coupling::{self, Pair};
 use fb_mrpt::integrals::{TILE_BYTES, mo_blocks_least};
 use fb_mrpt::lagrangian::state;
 use fb_mrpt::nevpt2::lagrangian::{Spans, Tenants};
-use fb_mrpt::nevpt2::nac::{self, Pair};
 use fb_mrpt::nevpt2::state::{self as qd_state, QdResults, Reference, Results};
 
 use crate::common;
@@ -570,7 +570,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                 let r = signed_r(&r, &sign);
 
                 // h_PP through the coupling's call against the state form.
-                let own = nac::pair(&eigenvalues, &r, (STATE, STATE), false)?;
+                let own = coupling::pair(&eigenvalues, &r, (STATE, STATE), false)?;
                 let (w_state, _) = state(&eigenvalues, &r, STATE)?;
                 let w_same = own
                     .w
@@ -604,7 +604,7 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                 );
 
                 for (bra, ket) in PAIRS {
-                    let pair = nac::pair(&eigenvalues, &r, (bra, ket), false)?;
+                    let pair = coupling::pair(&eigenvalues, &r, (bra, ket), false)?;
                     println!(
                         "{key} ({bra}, {ket}): H_eff's eigenvalues {eigenvalues:?}, R {r:?}, W^PQ {:?}, \
                          E_Q − E_P {:.6e}, tolerance {:.3e}",

@@ -29,7 +29,7 @@
 //!   and the ratio (D(2h) − D(4h)) / (D(h) − D(2h)).
 //! - **The analytic numerators** ([`numerators`]): at R₀ the QD Lagrangian
 //!   at each W^QQ′, Q ≤ Q′ (`Tenants::qd_lagrangian` at
-//!   `nac::Pair::tolerance`; at a dynamic point
+//!   `coupling::Pair::tolerance`; at a dynamic point
 //!   `Tenants::qd_lagrangian_dynamic` over the roots' orbital gradients G
 //!   at their one-hot weights and their Z-vectors, as the point's own),
 //!   its derivative pass (`point_lagrangian::pass`)
@@ -56,8 +56,8 @@ use fb_mcscf::dynamic_response;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::gradient::{self, MoAdjoint};
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
+use fb_mrpt::coupling::pair;
 use fb_mrpt::nevpt2::lagrangian::Spans;
-use fb_mrpt::nevpt2::nac::pair;
 use fb_mrpt::nevpt2::qd;
 
 use super::super::super::nevpt2_water::{

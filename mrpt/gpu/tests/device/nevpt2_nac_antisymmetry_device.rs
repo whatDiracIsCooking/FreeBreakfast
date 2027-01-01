@@ -9,10 +9,10 @@
 //! weights (1/3 each): R from the QD energy there
 //! (`nevpt2::state::Tenants::quasi_degenerate`, the contraction's own).
 //! For every ordered pair (P, Q), P ≠ Q, of the three QD states, SC and
-//! PC, [`nac::pair`] gives W^PQ, T^PQ and E_Q − E_P, then:
+//! PC, [`coupling::pair`] gives W^PQ, T^PQ and E_Q − E_P, then:
 //!
 //! - **h_PQ**: `lagrangian::Tenants::qd_lagrangian` at W^PQ and
-//!   [`nac::Pair::tolerance`] (the QD walk at
+//!   [`coupling::Pair::tolerance`] (the QD walk at
 //!   `water::SA_PC_FLOOR`), its multipliers, ζ and extra MO
 //!   adjoint (h̄, Λ, X) through one pass, `gradient::Tenants::with_adjoint`
 //!   at its mix ([`common::pass`]); **d^NEV** = h_PQ / (E_Q − E_P);
@@ -20,7 +20,7 @@
 //!   (PC's by the step's form, `pc_pt2_transition_density_into`),
 //!   then `fb_mcscf::nac::Tenants::combination` at T^PQ and at T = 0 with
 //!   D^X = D^PT2, both at `fb_mcscf::nac::tolerance` of
-//!   [`nac::Pair::root_gap`], as the step solves them; each piece's
+//!   [`coupling::Pair::root_gap`], as the step solves them; each piece's
 //!   multipliers through one pass,
 //!   `gradient::Tenants::combination` at its pair coefficients, plus its
 //!   basis-motion matrix's ½ G[M].
@@ -84,10 +84,11 @@ use fb_mcscf::nac::Combination;
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mrpt::class::Batch;
+use fb_mrpt::coupling;
 use fb_mrpt::integrals::{TILE_BYTES, mo_blocks_least};
 use fb_mrpt::nevpt2::lagrangian::Spans;
 use fb_mrpt::nevpt2::nac::{
-    self, pc_pt2_transition_density_into, pc_scratch, sc_pt2_transition_density, sc_scratch,
+    pc_pt2_transition_density_into, pc_scratch, sc_pt2_transition_density, sc_scratch,
 };
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::qd::{pc_effective_hamiltonian_host, sc_effective_hamiltonian};
@@ -385,7 +386,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                     .flat_map(|&(bra, ket)| [(bra, ket), (ket, bra)]);
                 for (bra, ket) in ordered {
                     let label = format!("{contraction:?} ({bra}, {ket})");
-                    let pair = nac::pair(&eigenvalues, &r, (bra, ket), false)?;
+                    let pair = coupling::pair(&eigenvalues, &r, (bra, ket), false)?;
                     let started = Instant::now();
 
                     // h_PQ: the numerator's multipliers and sums, then the pass.
@@ -611,7 +612,7 @@ impl Step<Run<ProbeOutput, Contraction>> for Probe {
                         let unit: Vec<f64> = (0..nr * nr)
                             .map(|at| f64::from(u8::from(at % nr == at / nr)))
                             .collect();
-                        let at_unit = nac::pair(&eigenvalues, &unit, (bra, ket), false)?;
+                        let at_unit = coupling::pair(&eigenvalues, &unit, (bra, ket), false)?;
                         let mut t = vec![0.0; nr * nr];
                         t[bra + nr * ket] = 0.5;
                         t[ket + nr * bra] = -0.5;

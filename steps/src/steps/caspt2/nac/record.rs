@@ -20,7 +20,7 @@ use crate::steps::nac::{Nac, NacOutput, RECORD, rows};
 /// d_PQ = h_PQ / (E_Q − E_P) + d^CAS + d^XMS + d^PT2
 /// ```
 ///
-/// by [`fb_mrpt::caspt2::nac::coupling`], d^CAS and d^PT2 with their
+/// by [`fb_mrpt::coupling::coupling`], d^CAS and d^PT2 with their
 /// basis motion's CSF term. The output's total is by `[nac] mult_ediff` and
 /// `use_etfs`; this is, with `[nac] pieces`, the four apart, H_eff's
 /// spectrum, U, the gaps and the solves' residuals, which `nac.json`
