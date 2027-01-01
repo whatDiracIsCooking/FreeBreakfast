@@ -28,6 +28,8 @@
 //!   adjoint, over [`functional`]'s shape alone.
 //! - **The Lagrangian** ([`lagrangian`]): what follows any functional's
 //!   adjoint, from z^c to the Z-vector and the symmetry gate.
+//! - **The coupling** ([`coupling`]): two states' W^PQ and T^PQ, the sum of
+//!   their nonadiabatic coupling, and what D^PT2 reads.
 //!
 //! **It knows nothing of a step of the run's graph**, as `fb-mcscf` beside
 //! it does not: it takes device slices and the reference's pieces, and its
@@ -43,6 +45,7 @@
 pub mod caspt2;
 pub mod class;
 pub mod class_solve;
+pub mod coupling;
 pub mod functional;
 pub mod inputs;
 pub mod integrals;

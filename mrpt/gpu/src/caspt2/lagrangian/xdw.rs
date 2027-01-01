@@ -37,10 +37,11 @@ use super::super::adjoint::{
     AverageBars, AverageReversed, AverageWork, Dynamic, DynamicForward, DynamicState, Ends, Frames,
     Functional, Reversed, XmsEnergy, xdw_adjoint, xdw_energy,
 };
-use super::super::nac::{Pair, Rotation, pt2_transition_density_scratch, rotation_bars};
+use super::super::nac::{Rotation, pt2_transition_density_scratch, rotation_bars};
 #[cfg(doc)]
 use super::Downstream;
 use super::{GPU0, Given, Shape, Spans, Tenants, diagonal, functionals};
+use crate::coupling::Pair;
 use crate::functional::symmetrize as symmetrize_pairs;
 use crate::integrals::{BMo, BRead, TILE_BYTES};
 use crate::lagrangian::{

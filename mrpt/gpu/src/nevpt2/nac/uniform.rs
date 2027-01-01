@@ -27,11 +27,12 @@ use fb_core_gpu::device::{
 
 use super::super::adjoint::read;
 use super::super::pc;
-use super::pc_density::{Tenants, pc_scratch, pc_shape, s1_of};
+use super::pc_density::{Tenants, pc_scratch};
 #[cfg(doc)]
 use super::sc_density::sc_pt2_transition_density;
 use super::{Blocks, CLASSES, check, has, parts, rho, rho_len};
 use crate::class::{Batch, Class};
+use crate::coupling::{pc_shape, s1_of};
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 

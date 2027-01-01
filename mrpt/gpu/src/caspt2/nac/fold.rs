@@ -43,16 +43,17 @@ use fb_core_gpu::device::{DeviceSliceMut, GpuResources, HostSliceMut, part_mut};
 use fb_mcscf::zvector::rotating_pairs;
 use fb_recipes::einsum::{Block, permute};
 
-use super::{Pair, over_roots, root_gap};
+use super::{over_roots, root_gap};
 use crate::caspt2::adjoint::XmsEnergy;
 #[cfg(doc)]
 use crate::caspt2::lagrangian::{Multistate, Tenants};
 use crate::caspt2::solve::up;
 use crate::caspt2::{FockBlock, Space};
+use crate::coupling::Pair;
+#[cfg(doc)]
+use crate::coupling::coupling;
 #[cfg(doc)]
 use crate::lagrangian::Response;
-#[cfg(doc)]
-use crate::nevpt2::nac::coupling;
 
 /// A pair's T = U T̃ Uᵀ over the input roots by its pairs' weights, each part
 /// `n²` antisymmetric, T_MN at `M + n N` (the module's step 1).

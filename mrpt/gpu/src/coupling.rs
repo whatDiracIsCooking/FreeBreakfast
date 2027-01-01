@@ -1,4 +1,7 @@
-//! Builds a pair of QD states' W^PQ and T^PQ and sums the coupling's three functionals.
+//! Builds two multistate states' W^PQ and T^PQ and sums their nonadiabatic coupling.
+//!
+//! `class_solve::coupling` is another thing: one class's element
+//! of H_eff. Here too is what the theories' D^PT2 share, `density`.
 //!
 //! # The interstate coupling h_PQ
 //!
@@ -13,17 +16,16 @@
 //! ```
 //!
 //! [`pair`] builds W^PQ and T^PQ on the host, with the gap and the
-//! refusals. h_PQ's Lagrangian is the W form
-//! ([`crate::nevpt2::lagrangian::Tenants::qd_lagrangian`]) at W^PQ, the core off (ω = 0), its
-//! Z-vector at [`Pair::tolerance`]. Its multipliers, its
+//! refusals. h_PQ's Lagrangian is the theory's W form at W^PQ, the core
+//! off (ω = 0), its Z-vector at [`Pair::tolerance`]. Its multipliers, its
 //! extra adjoint (h̄, Λ, X) and ζ's pair coefficients are what the
-//! derivative pass takes for h_PQ; d^NEV = h_PQ / (E_Q − E_P). T^PQ is
-//! d^CAS's and D^PT2's (the next section). At P = Q W^PQ is the state's u_P u_Pᵀ bit
-//! for bit (½ (x + x) = x), so a state's Lagrangian and a coupling's are
-//! one code path. h_PQ carries R_P's sign times R_Q's, so a consumer
-//! pairing it with T^PQ takes both from one [`Pair`]; W^PQ is symmetric in
-//! P and Q element by element, so h_QP = h_PQ. This is the pair half of
-//! `cpp-final:src/nevpt2/nac`.
+//! derivative pass takes for h_PQ, divided by E_Q − E_P in d. T^PQ is
+//! d^CAS's and D^PT2's (the next section). At P = Q W^PQ is the state's
+//! u_P u_Pᵀ bit for bit (½ (x + x) = x), so a state's Lagrangian and a
+//! coupling's are one code path. h_PQ carries R_P's sign times R_Q's, so a
+//! consumer pairing it with T^PQ takes both from one [`Pair`]; W^PQ is
+//! symmetric in P and Q element by element, so h_QP = h_PQ. This is the
+//! pair half of `cpp-final:src/nevpt2/nac`.
 //!
 //! # d^CAS and d^PT2
 //!
@@ -37,13 +39,11 @@
 //! ```
 //!
 //! Both are solved at `fb_mcscf::nac::tolerance` of [`Pair::root_gap`],
-//! D^PT2 the caller's at T^PQ, [`sc_pt2_transition_density`] over a
-//! diagonal QD call's kets, [`pc_pt2_transition_density`] over its own
-//! walks or [`uniform_pt2_transition_density`] over the uniform ones. Each hands back its multipliers (Z, z, Θ), its residual and its
-//! basis-motion matrix; d^PT2's
-//! right-hand side is D^PT2's orbital response alone, with no CI and no
-//! rotation rows, and its pair coefficients are zero. T^PQ carries R_P's
-//! sign times R_Q's, as h_PQ does: both come from one [`Pair`].
+//! D^PT2 the theory's at T^PQ. Each hands back its multipliers (Z, z, Θ),
+//! its residual and its basis-motion matrix; d^PT2's right-hand side is
+//! D^PT2's orbital response alone, with no CI and no rotation rows, and its
+//! pair coefficients are zero. T^PQ carries R_P's sign times R_Q's, as h_PQ
+//! does: both come from one [`Pair`].
 //!
 //! # The summed functional
 //!
@@ -68,14 +68,15 @@ use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, part};
 use fb_core_gpu::turn_read;
 
-use super::ROOT_GAP_FLOOR;
-#[cfg(doc)]
-use super::pc_density::pc_pt2_transition_density;
-#[cfg(doc)]
-use super::sc_density::sc_pt2_transition_density;
-#[cfg(doc)]
-use super::uniform::uniform_pt2_transition_density;
 use crate::lagrangian::state;
+
+mod density;
+
+pub(crate) use density::{block, dm2_hole, pc_shape, rho_work, s1_len, s1_of, weights};
+
+/// Two CASSCF roots T^PQ couples are refused under this gap, hartree:
+/// `fb_mcscf::nac`'s.
+const ROOT_GAP_FLOOR: f64 = 1e-8;
 
 /// Below this H_eff gap a coupling divided by it is refused without
 /// `mult_ediff` (`docs/nevpt2_gradient.md`, "The coupling").
@@ -106,7 +107,7 @@ impl Pair {
     /// infinite when T^PQ couples none (P = Q).
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::nac::pair;
+    /// use fb_mrpt::coupling::pair;
     ///
     /// let (s, c) = (0.6_f64, 0.8_f64);
     /// let r = [c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0];
@@ -157,7 +158,7 @@ impl Pair {
     /// solve; at P = Q, a state's, `response_tolerance` itself.
     ///
     /// ```
-    /// use fb_mrpt::nevpt2::nac::pair;
+    /// use fb_mrpt::coupling::pair;
     ///
     /// let r = [1.0, 0.0, 0.0, 1.0];
     /// assert_eq!(pair(&[-1.0, -0.75], &r, (0, 1), false).unwrap().tolerance(1e-10), 0.25e-10);
@@ -183,7 +184,7 @@ impl Pair {
 ///
 /// ```
 /// use fb_mrpt::lagrangian::state;
-/// use fb_mrpt::nevpt2::nac::pair;
+/// use fb_mrpt::coupling::pair;
 ///
 /// let (s, c) = (0.6_f64, 0.8_f64);
 /// let (e, r) = ([-1.0, -0.5], [c, s, -s, c]);
@@ -374,4 +375,59 @@ where
         (to.iter_mut().zip(from)).for_each(|(z, p)| *z += ediff * p);
     }
     Ok(host)
+}
+
+#[cfg(test)]
+mod tests {
+    use fb_core::error_handling::ErrorKind;
+
+    use super::pair;
+
+    /// The coupling's two refusals (`docs/nevpt2_gradient.md`, "The
+    /// coupling", its rules row's check): P ≠ Q under 1e-10 hartree apart is
+    /// `Unsupported` naming both and `mult_ediff` without it; with it, or
+    /// P or Q within 1e-8 of any state, `Numerical` naming the two states.
+    #[test]
+    fn a_degenerate_coupling_is_refused_unsupported_or_numerical() {
+        let r = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+        let e = pair(&[-1.0, -1.0 + 5e-11, -0.5], &r, (0, 1), false).expect_err("gap 5e-11");
+        assert_eq!(e.kind, ErrorKind::Unsupported, "{e}");
+        assert!(
+            e.to_string().contains("QD states 0 and 1") && e.to_string().contains("mult_ediff"),
+            "{e}"
+        );
+        let e = pair(&[-1.0, -1.0 + 5e-11, -0.5], &r, (0, 1), true).expect_err("mult_ediff");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        assert!(e.to_string().contains("states 0 and 1"), "{e}");
+        // P and Q apart, but Q within 1e-8 of a third state.
+        let e = pair(&[-1.0, -0.5, -0.5 + 5e-9], &r, (0, 1), false).expect_err("Q near 2");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        assert!(e.to_string().contains("states 1 and 2"), "{e}");
+        assert!(pair(&[-1.0, -0.5, -0.25], &r, (0, 1), false).is_ok());
+    }
+
+    /// d^CAS's and d^PT2's refusal (`docs/nevpt2_gradient.md`, "The
+    /// coupling", its rules row's check): two CASSCF roots T^PQ couples
+    /// within 1e-8 hartree are `Numerical` naming both, two it does not
+    /// couple are taken, and the root gap is the smallest coupled one.
+    #[test]
+    fn two_coupled_roots_within_1e_8_are_refused_naming_both() {
+        // R mixes roots 1 and 2 into QD states 1 and 2; state 0 is root 0.
+        let (s, c) = (0.6_f64, 0.8_f64);
+        let r = [1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c];
+        let mixed = pair(&[-1.0, -0.5, -0.25], &r, (1, 2), false).unwrap();
+        let e = mixed
+            .root_gap(&[-1.0, -0.5, -0.5 + 5e-9])
+            .expect_err("roots 1 and 2 coupled");
+        assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
+        assert!(e.to_string().contains("roots 1 and 2"), "{e}");
+        // Roots 0 and 1 that close, but T^12 couples neither with the other.
+        let gap = mixed.root_gap(&[-0.5, -0.5 + 5e-9, -0.25]).unwrap();
+        assert!((gap - 0.25).abs() < 1e-8, "{gap}");
+        let apart = pair(&[-1.0, -0.5, -0.25], &r, (0, 1), false).unwrap();
+        // T^01 couples root 0 with roots 1 and 2: the smaller gap.
+        assert_eq!(apart.root_gap(&[-1.0, -0.5, -0.75]).unwrap(), 0.25);
+        let own = pair(&[-1.0, -0.5, -0.25], &r, (0, 0), false).unwrap();
+        assert_eq!(own.root_gap(&[-1.0, -1.0, -1.0]).unwrap(), f64::INFINITY);
+    }
 }

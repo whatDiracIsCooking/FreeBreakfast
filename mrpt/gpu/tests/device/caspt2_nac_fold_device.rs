@@ -43,8 +43,9 @@ use fb_mcscf::nac::{combine, csf_term};
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mrpt::caspt2::adjoint::{Functional, XmsEnergy};
 use fb_mrpt::caspt2::lagrangian::{self, Given, Multistate, RESPONSE, TransitionDensity};
-use fb_mrpt::caspt2::nac::{Folded, Pair, Rotation, over_roots, pair, root_gap};
+use fb_mrpt::caspt2::nac::{Folded, Rotation, over_roots, pair, root_gap};
 use fb_mrpt::caspt2::{Shift, Space, effective_hamiltonian};
+use fb_mrpt::coupling::Pair;
 use fb_mrpt::lagrangian::{Adjoints, Point as At, Response, Solved};
 
 use crate::caspt2_sigma_ta_device::norm;

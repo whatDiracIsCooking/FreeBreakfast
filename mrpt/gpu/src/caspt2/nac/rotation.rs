@@ -39,12 +39,13 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part,
 use fb_core_gpu::flow::Held;
 use fb_mcscf::zvector::rotating_pairs;
 
-use super::{Pair, over_roots, root_gap};
+use super::{over_roots, root_gap};
 use crate::caspt2::Space;
 use crate::caspt2::adjoint::XmsEnergy;
 #[cfg(doc)]
 use crate::caspt2::xms_adjoint::model_fock_adjoint_scratch;
 use crate::caspt2::xms_adjoint::{ModelFock, ModelFockBars, model_fock_adjoint, rotation_adjoint};
+use crate::coupling::Pair;
 use crate::integrals::{BMo, BRead};
 use crate::lagrangian::{
     self, Adjoints, CasPart, Lent, PairRule, Point, Responded, Response, Solved,

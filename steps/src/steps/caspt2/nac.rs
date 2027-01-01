@@ -3,7 +3,7 @@
 //! between the XMS-, XDW- or RMS-CASPT2 states `[nac] states = [P, Q]`, bra
 //! and ket, from `df_gradient`'s passes and
 //! `caspt2_response`'s basis-motion matrices, by
-//! [`fb_mrpt::caspt2::nac::coupling`], `Nac<Nevpt2>`'s with d^XMS's pass
+//! [`fb_mrpt::coupling::coupling`], `Nac<Nevpt2>`'s with d^XMS's pass
 //! between d^CAS's and d^PT2's. With `[gradient]` beside it, the passes'
 //! one-electron terms are `one_electron_gradient`'s, swept there with the
 //! states', an optional read; without, the step sweeps them. Its table is
@@ -33,7 +33,7 @@ use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
-use fb_mrpt::caspt2::nac::coupling;
+use fb_mrpt::coupling::coupling;
 use fb_mrpt::intermediates::Lowerings;
 
 pub use self::record::Caspt2NacRecord;
@@ -118,7 +118,7 @@ impl Step<MainBus> for Nac<Caspt2> {
         })
     }
 
-    /// [`fb_mrpt::caspt2::nac::coupling`] over `df_gradient`'s passes,
+    /// [`fb_mrpt::coupling::coupling`] over `df_gradient`'s passes,
     /// `one_electron_gradient`'s terms of them where it holds them, and the
     /// combinations' basis motions, inside the host pool.
     ///

@@ -11,9 +11,9 @@ use fb_core_gpu::budget::{DeviceScratch, Lease, PinnedScratch};
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_integrals::df_eri::ActiveSpaceInto;
+use fb_mrpt::coupling::{Pair, pair};
 use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::lagrangian::{QdLagrangian, Tenants};
-use fb_mrpt::nevpt2::nac::{Pair, pair};
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
 use super::super::coupling::{Coupling, CouplingReport};

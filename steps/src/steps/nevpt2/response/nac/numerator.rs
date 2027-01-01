@@ -8,8 +8,8 @@ use fb_core::error_handling::Result;
 use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_mcscf::zvector::rotating_pairs;
+use fb_mrpt::coupling::pair;
 use fb_mrpt::nevpt2::lagrangian::{QdLagrangian, Tenants};
-use fb_mrpt::nevpt2::nac::pair;
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 
 pub(in crate::steps::nevpt2) use super::super::qd::roles::LambdaEnd;
@@ -52,7 +52,7 @@ pub(super) struct Seeded<'s> {
 /// and a QD state's solve shares): the pair ([`pair`], refused under
 /// `mult_ediff`'s gap and within 1e-8 of another state) and the Lagrangian
 /// at W^PQ and its
-/// [`Pair::tolerance`](fb_mrpt::nevpt2::nac::Pair::tolerance) of the
+/// [`Pair::tolerance`](fb_mrpt::coupling::Pair::tolerance) of the
 /// solve's (`super::super::uniform::lagrangian`, the uniform space's with
 /// the walk's `uniform`), z^c and the multipliers into the ends, over the
 /// caller's tenants and lease; with dynamic weights at the solve's
@@ -84,7 +84,7 @@ pub(in crate::steps::nevpt2) fn numerator<'a>(
 /// backwards, the Lagrangian's rest alone; with its `fold` the folded
 /// solve (`docs/nevpt2_gradient.md`, "The coupling"), solved to the fold's
 /// tolerance in place of
-/// [`Pair::tolerance`](fb_mrpt::nevpt2::nac::Pair::tolerance); from the
+/// [`Pair::tolerance`](fb_mrpt::coupling::Pair::tolerance); from the
 /// solve's `start`, h_PQ's (Z, z, Θ), its Z-vector starts there.
 ///
 /// # Errors

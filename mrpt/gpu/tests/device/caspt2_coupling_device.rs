@@ -12,7 +12,7 @@
 //!   two may not be that far apart (`tight`), and its sum over the atoms is
 //!   under 1e-8.
 //! - **The gate**: the six blocks at most 1e-8, the Z-vector at
-//!   [`Pair::tolerance`](fb_mrpt::caspt2::nac::Pair::tolerance).
+//!   [`Pair::tolerance`](fb_mrpt::coupling::Pair::tolerance).
 //!
 //! Root 1 of the H₂CO keeps a metric mode near 1e-7 of its class's largest,
 //! which the pair of states 1 and 2 reads; its gate's bar is the others'.

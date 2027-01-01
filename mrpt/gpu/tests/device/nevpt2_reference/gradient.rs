@@ -59,19 +59,19 @@
 //! state's stages as `nevpt2_response`, the CASSCF's `df_gradient` and
 //! the NEVPT2's `nac` sequence `[nac]` with `pieces = true`, every pair P < Q of
 //! one run: its third is [`couple`], the forward and H_eff's eigenpairs
-//! once, then per pair `nevpt2::nac::pair`, h_PQ's `qd_lagrangian` at W^PQ
+//! once, then per pair `coupling::pair`, h_PQ's `qd_lagrangian` at W^PQ
 //! and `Pair::tolerance`, D^PT2 at T^PQ (the QD walk forward over the
 //! diagonal pairs, then `nevpt2::nac`'s SC or PC transition density) and
 //! d^CAS's and d^PT2's combinations (`fb_mcscf::nac::Tenants::combination`); its fourth
 //! h_PQ's pass ([`pass`]) and d^CAS's and d^PT2's (`combination`,
-//! [`piece_pass`]); its fifth `nevpt2::nac::coupling` over the three. The
+//! [`piece_pass`]); its fifth `coupling::coupling` over the three. The
 //! step is [`CouplingS`], the gradient's buffers and body with the
 //! combination's tenants beside the Lagrangian's. At dynamic weights
 //! the roots' Z-vectors come first, as above, h_PQ's Lagrangian
 //! is `qd_lagrangian_dynamic` and each piece is moved by its own u
 //! (`dynamic_response::Tenants::correct`), as `nevpt2_response` calls
 //! them. [`couplings_with`] adds `[nac] pieces = false`'s one pass over
-//! the summed functional (`nevpt2::nac::sum_pieces`, d^CAS + d^PT2 one
+//! the summed functional (`coupling::sum_pieces`, d^CAS + d^PT2 one
 //! combination at T^PQ with D^X = D^PT2, as the step solves it) and each
 //! pair's reverse (Q, P).
 //!
@@ -95,7 +95,7 @@
 //! block, each eigenvalue less its value at the point.
 //! [`uniform_couplings`] goes on instead to each pair P < Q's h_PQ, as
 //! [`couple`] forms a coupling's: `qd_lagrangian_uniform_rows` at W^PQ
-//! (`nevpt2::nac::pair`) and `Pair::tolerance`, its pass, and the pass's
+//! (`coupling::pair`) and `Pair::tolerance`, its pass, and the pass's
 //! terms by `fb_mcscf::nac::numerators`.
 
 use std::ops::DerefMut;
@@ -121,6 +121,7 @@ use fb_mcscf::relaxed_hessian::{RelaxedHessian, Responding, Response};
 use fb_mcscf::zvector::{Dynamic, response_tolerance_for, rotating_pairs};
 use fb_mcscf::{dynamic_response, nac, solve};
 use fb_mrpt::class_solve::{self, heff};
+use fb_mrpt::coupling;
 use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, Streamed, TILE_BYTES};
 use fb_mrpt::nevpt2::qd_adjoint::{self, QdBuilt};
@@ -361,7 +362,7 @@ pub(crate) struct Coupling {
     pub states: (usize, usize),
     /// d_PQ at the default options, `n_atom × 3` at `3 A + k`, bohr⁻¹.
     pub total: Vec<f64>,
-    /// `nevpt2::nac::coupling`'s numerator, h_PQ + (E_Q − E_P) (d^CAS +
+    /// `coupling::coupling`'s numerator, h_PQ + (E_Q − E_P) (d^CAS +
     /// d^PT2) before the CSF terms, and both CSF terms' sum, which
     /// `fb_mcscf::nac::combine` takes at the other options.
     pub numerator: Vec<f64>,
@@ -369,7 +370,7 @@ pub(crate) struct Coupling {
     /// h_PQ, then d^CAS and d^PT2, each with its CSF term.
     pub pieces: [Vec<f64>; 3],
     /// With [`couplings_with`]'s `summed`, d_PQ by `[nac] pieces = false`'s one pass
-    /// over the summed functional (`nevpt2::nac::sum_pieces`); none
+    /// over the summed functional (`coupling::sum_pieces`); none
     /// otherwise.
     pub summed: Option<Vec<f64>>,
     /// h_PQ's mix ρ^PQ (with dynamic weights + q + u), then d^CAS's and
@@ -401,7 +402,7 @@ pub(crate) fn couplings(ask: Ask) -> Vec<Coupling> {
 
 /// [`couplings`], with `summed` each pair's [`Coupling::summed`] too (the
 /// one combination of d^CAS's and d^PT2's sum, its multipliers summed into
-/// h_PQ's at E_Q − E_P, `nevpt2::nac::sum_pieces`, and one more pass, as `[nac] pieces =
+/// h_PQ's at E_Q − E_P, `coupling::sum_pieces`, and one more pass, as `[nac] pieces =
 /// false` sequences it), and with `reversed` each pair (P, Q) followed by
 /// (Q, P), bra and ket swapped.
 ///
@@ -894,7 +895,7 @@ fn uniform_body(
                 let mut pairs = Vec::new();
                 for p in 0..roots {
                     for q in p + 1..roots {
-                        let pq = nevpt2_nac::pair(&eigenvalues, &eigenvectors, (p, q), false)?;
+                        let pq = coupling::pair(&eigenvalues, &eigenvectors, (p, q), false)?;
                         let tolerance = pq.tolerance(TOLERANCE);
                         let h_pq = uniform_multipliers(
                             s,
@@ -1520,7 +1521,7 @@ fn body(
             let (mut total, mut numerator, mut csf) =
                 (vec![0.0; len], vec![0.0; len], vec![0.0; len]);
             let mut pieces = vec![0.0; 3 * len];
-            nevpt2_nac::coupling(
+            coupling::coupling(
                 sets,
                 &terms,
                 None,
@@ -1551,7 +1552,7 @@ fn body(
                     )];
                     let (mut total, mut numerator, mut csf) =
                         (vec![0.0; len], vec![0.0; len], vec![0.0; len]);
-                    nevpt2_nac::coupling(
+                    coupling::coupling(
                         sets,
                         &one,
                         None,
@@ -2498,7 +2499,7 @@ where
 /// `at` over the roots `vectors` at `weights` with their CASSCF
 /// `energies`: with `dynamic` G and the roots' Z-vectors first
 /// ([`roots_at`]); the forward ([`forward`]), H_eff's eigenpairs, then
-/// every pair P < Q: `nevpt2::nac::pair`, h_PQ's `qd_lagrangian` at W^PQ
+/// every pair P < Q: `coupling::pair`, h_PQ's `qd_lagrangian` at W^PQ
 /// and its `Pair::tolerance` ([`qd_multipliers`], with `dynamic` its q and
 /// u), D^PT2 at T^PQ ([`density`]), and d^CAS's combination at T^PQ and
 /// d^PT2's at T = 0, D^X = D^PT2 (`nac::Tenants::combination` at
@@ -2506,7 +2507,7 @@ where
 /// through `bufs` and read down, with `dynamic` each moved by its own u
 /// (`dynamic_response::Tenants::correct`). With `summed`, h_PQ's
 /// multipliers with d^CAS + d^PT2's summed in at E_Q − E_P
-/// (`nevpt2::nac::sum_pieces`), `[nac] pieces = false`'s functional, as
+/// (`coupling::sum_pieces`), `[nac] pieces = false`'s functional, as
 /// the step solves it: one combination at T^PQ with D^X = D^PT2, its
 /// residual under the tolerance and its basis motion the pieces' sum
 /// within 1e-12 of their largest element. With
@@ -2580,7 +2581,7 @@ fn couple(
     let ordered = (0..n).flat_map(|p| (p + 1..n).map(move |q| (p, q)));
     let ordered = ordered.flat_map(|(p, q)| [Some((p, q)), reversed.then_some((q, p))]);
     for (p, q) in ordered.flatten() {
-        let pq = nevpt2_nac::pair(&eigenvalues, &eigenvectors, (p, q), false)?;
+        let pq = coupling::pair(&eigenvalues, &eigenvectors, (p, q), false)?;
         let h_pq = qd_multipliers(
             s,
             (&f, contraction),
@@ -2727,7 +2728,7 @@ fn couple(
                 ),
             );
             let host = end.take().expect("the host end is home");
-            *end = Some(nevpt2_nac::sum_pieces(
+            *end = Some(coupling::sum_pieces(
                 held.gpu(0),
                 pq.ediff,
                 (device, (&theta[..], &got.pairs[..], &u[..])),

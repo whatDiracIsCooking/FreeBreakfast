@@ -38,12 +38,13 @@ use super::super::adjoint::{
 #[cfg(doc)]
 use super::super::nac::Folded;
 use super::super::nac::{
-    Pair, RotatedStates, Rotation, RotationLagrangian, RotationWork, add_transition_density,
+    RotatedStates, Rotation, RotationLagrangian, RotationWork, add_transition_density,
     pt2_transition_density, pt2_transition_density_scratch, rotation_bars, rotation_lagrangian,
 };
 #[cfg(doc)]
 use super::Downstream;
 use super::{GPU0, Given, Shape, Spans, Tenants, diagonal, functionals};
+use crate::coupling::Pair;
 use crate::integrals::{BMo, BRead};
 use crate::lagrangian::{
     self, Adjoints, CasPart, FockSeed, FockTerms, Inactive, PairRule, Point, Responded, Response,

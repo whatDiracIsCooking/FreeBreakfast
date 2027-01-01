@@ -11,7 +11,7 @@ use fb_core_gpu::{scope, turn_read};
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mrpt::caspt2::adjoint::XmsEnergy;
 use fb_mrpt::caspt2::lagrangian::{self, FramedMultistate, Given, Multistate, Root};
-use fb_mrpt::caspt2::nac::Pair;
+use fb_mrpt::coupling::Pair;
 use fb_mrpt::lagrangian::{Adjoints, Point as At, Responded, Response, Solved};
 
 use super::average::root_gap;

@@ -26,8 +26,9 @@ use fb_core_gpu::device::{
 
 use super::super::adjoint::read;
 use super::super::sc::{self, Plan, fit, slab_dims};
-use super::{Blocks, CLASSES, block, check, has, parts, rho, rho_len, rho_work, slot};
+use super::{Blocks, CLASSES, check, has, parts, rho, rho_len, slot};
 use crate::class::{Batch, Class};
+use crate::coupling::{block, rho_work};
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts, slab};
 use crate::intermediates::{einsum, einsum_scratch};
