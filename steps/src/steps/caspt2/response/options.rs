@@ -21,10 +21,10 @@ use crate::steps::nac::Nac;
 /// setup refuses, each `InvalidConfig` at that table's line naming its key
 /// (`docs/caspt2_gradient.md`, "Config"): `ipea` other than 0; a `[casci]`
 /// reference. Of `[nac]` besides: `multistate = "none"`, `"xdw"` and
-/// `"rms"`, `frozen_core` and `[casscf] dynamic_weights_beta`. A `[rasscf]` and a `[rasci]` refuse `[gradient]`
-/// themselves, and `[nac]` here; `[hessian]` and `[cubic]` are refused as
-/// properties CASPT2 has not. `shift` and `imaginary_shift` are taken, and
-/// `frozen_core` in the gradient.
+/// `"rms"`, and `frozen_core`. A `[rasscf]` and a `[rasci]` refuse
+/// `[gradient]` themselves, and `[nac]` here; `[hessian]` and `[cubic]` are
+/// refused as properties CASPT2 has not. `shift` and `imaginary_shift` are
+/// taken, and `frozen_core` in the gradient.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct Caspt2ResponseTable {
@@ -113,7 +113,6 @@ fn coupling(config: &Config, dims: &Dims) -> Option<String> {
     let caspt2 = config.options::<Caspt2Step>();
     let form = serde_json::to_value(caspt2.multistate).unwrap_or_default();
     let frozen = caspt2.frozen(dims);
-    let beta = config.options::<CasscfStep>().dynamic_weights_beta;
     let why = [
         (!config.written::<CasscfStep>()).then(|| {
             "without a [casscf]: the coupling's reference is a [casscf] state average".to_owned()
@@ -133,12 +132,6 @@ fn coupling(config: &Config, dims: &Dims) -> Option<String> {
             format!(
                 "frozen_core, which freezes {frozen} orbitals: the coupling is all-electron; set \
                  [caspt2] frozen_core = false"
-            )
-        }),
-        beta.map(|beta| {
-            format!(
-                "at [casscf] dynamic_weights_beta = {beta}: the coupling at dynamic weights is \
-                 not built (#7277); set fixed weights"
             )
         }),
     ];

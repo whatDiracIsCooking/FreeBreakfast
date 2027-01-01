@@ -538,8 +538,8 @@ adjoint, then d^CAS and d^PT2 in gpu0's combination buffers, as
 Built is the gradient of a `[casscf]`'s root, the only one or one of an
 average at equal, fixed or dynamic weights, of one XMS, XDW or RMS state
 at any of them, and of several at fixed ones, and the coupling of two XMS
-states at fixed ones: `[nac]` is refused, naming the key, beside `"xdw"`
-and `"rms"` and at dynamic weights. At dynamic weights the step solves every root's Z-vector first, as
+states at any: `[nac]` is refused, naming the key, beside `"xdw"` and
+`"rms"`. At dynamic weights the step solves every root's Z-vector first, as
 `nevpt2_response` does.
 `[caspt2_response] load` needs `[casscf] load` from the same run: the
 multipliers are in that CASSCF's CI phases and orbitals.
@@ -575,8 +575,10 @@ rotated state each, in its frame; at dynamic weights
 Of a coupling `caspt2_response.json` holds `coupling`, the pair, R, U, the
 gaps and each solve's residual, products and tolerance; `nac.json` the
 pair, the form, the shifts, the options, H_eff's eigenvalues, R and U, the
-gaps, `max_zeta`, the residuals and products, and with `pieces` h_PQ,
-d^CAS, d^XMS, d^PT2 and csf apart.
+gaps, `max_zeta`, the residuals and products, with `pieces` h_PQ,
+d^CAS, d^XMS, d^PT2 and csf apart, and at dynamic weights
+`dynamic_weights_beta`, `weights` and each functional's `mix`, in that
+order: diag V + q + u, or u alone; the fold's is the first, the rest zeros.
 
 ## What it holds
 

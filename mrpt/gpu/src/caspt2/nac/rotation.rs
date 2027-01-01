@@ -12,11 +12,13 @@
 //!    over f^SA and every root's ȳ.
 //! 2. **Φ^SA** ([`Downstream::phi`]) at f̄, with no z^c: F reads f_tu alone,
 //!    which no rotation within the core or the virtuals moves. Its h̄, Λ
-//!    and X are d^XMS's extra MO adjoint.
+//!    and X are d^XMS's extra MO adjoint. At dynamic weights
+//!    p_r = ⟨𝒲, γ_r⟩, d^XMS's whole derivative in w_r, f^SA being all that
+//!    reads a weight.
 //! 3. **The multipliers** ([`Downstream::respond`]) at ω = 0 and a mix of
-//!    zeros. F has no reference block, so a pair's ζ is its rotation's
-//!    alone, and that is known: F turns with the input roots, so at equal
-//!    weights
+//!    zeros, at dynamic weights q + u. F has no reference block, so a pair's
+//!    ζ is its rotation's alone, and that is known: F turns with the input
+//!    roots, so at equal weights
 //!
 //!    ```text
 //!    τ_sr = c_s · ȳ_r − c_r · ȳ_s = −2 T_sr      ζ_sr = −τ_sr / (E_s − E_r) = 2 T_sr / (E_s − E_r)
@@ -31,7 +33,7 @@
 //! runs it on the multistate Lagrangian's tenants.
 
 use contracts::debug_requires;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, le};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, Part, part, part_mut};
 use fb_core_gpu::flow::Held;
@@ -84,13 +86,13 @@ pub struct RotationLagrangian {
     pub t: Vec<f64>,
     /// Φ = ⟨f̄, f⟩ at the point.
     pub phi: f64,
-    /// The mix, zeros, the Z-vector's products and residual, the gate's
-    /// blocks, and τ's rest (the module's step 3).
+    /// The mix, zeros or at dynamic weights q + u, the Z-vector's products
+    /// and residual, the gate's blocks, and τ's rest (the module's step 3).
     pub responded: Responded,
 }
 
-/// d^XMS's Lagrangian at the CASSCF `point` of fixed weights, in its
-/// canonical orbitals (the module's steps).
+/// d^XMS's Lagrangian at the CASSCF `point`, in its canonical orbitals (the
+/// module's steps).
 ///
 /// `sums`' h̄, Λ and X are overwritten with d^XMS's extra MO adjoint, and
 /// `solved` with Z, every root's z, Θ a rotating pair and ζ a pair; its z^c
@@ -99,10 +101,9 @@ pub struct RotationLagrangian {
 /// no CSF part.
 ///
 /// # Errors
-/// Before anything is enqueued, `InvalidConfig` for dynamic weights and
-/// [`root_gap`]'s for two input roots T couples within 1e-8 hartree. Then
-/// [`rotation_adjoint`]'s for two model states, [`model_fock_adjoint`]'s, [`Downstream::phi`]'s and
-/// [`Downstream::respond`]'s, `Numerical` for a Z-vector past the tolerance
+/// Before anything is enqueued, [`root_gap`]'s for two input roots T couples
+/// within 1e-8 hartree. Then [`rotation_adjoint`]'s for two model states,
+/// [`model_fock_adjoint`]'s, [`Downstream::phi`]'s and [`Downstream::respond`]'s, `Numerical` for a Z-vector past the tolerance
 /// and for a block of the gate past 1e-8.
 ///
 /// # Panics
@@ -122,6 +123,10 @@ pub struct RotationLagrangian {
         && eq!(sums.x.len(), of.space.n_mo().pow(2)),
     "h̄ and X are n_mo², Λ B's length"
 )]
+#[debug_requires(
+    response.dynamic.is_none() || point.weights.iter().all(|&w| w > 0.0),
+    "p divides by each weight"
+)]
 #[track_caller]
 pub fn rotation_lagrangian<H, L, X>(
     held: &mut Held<'_>,
@@ -137,11 +142,6 @@ where
     L: DeviceSliceMut<f64>,
     X: DeviceSliceMut<f64>,
 {
-    if response.dynamic.is_some() {
-        return Err(Error::config(
-            "caspt2 coupling: d^XMS at dynamic weights is not built",
-        ));
-    }
     let RotationWork { downstream, fock } = work;
     let (n, u) = (point.weights.len(), &of.energy.rotation);
     let t = over_roots(of.pair, u);
@@ -159,7 +159,8 @@ where
         rotation_bars(gpu, point, of, 1.0, &mut fock, &mut lent)?;
     }
     let b = BRead::Lent(BMo::Device(of.b));
-    let (phi, _) = downstream.phi(held, point, b, &part(&fock, 0, mm), false, sums)?;
+    let weighted = response.dynamic.is_some();
+    let (phi, p) = downstream.phi(held, point, b, &part(&fock, 0, mm), weighted, sums)?;
 
     // V_rs = T_sr / (E_s − E_r) at a pair T couples and no weight splits.
     let mut v: Vec<f64> = std::iter::repeat_n(0.0, n * n).collect();
@@ -174,7 +175,7 @@ where
         v: &v,
         omega: 0.0,
         pairs: PairRule::Whole,
-        p: &[],
+        p: &p,
         column: 0,
     };
     let responded = downstream.respond(held, point, &cas, response, sums, solved)?;

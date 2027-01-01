@@ -1,0 +1,49 @@
+# The XMS-CASPT2 derivative coupling <0|d2/dR> between two states of a
+# skewed formaldehyde in cc-pVDZ over its dynamically weighted DF-CASSCF:
+# the three lowest singlets, CAS(4,3) over the frontier orbitals, each
+# root's weight sech^2(beta (E_r - E_0)) normalized and set from the roots'
+# energies, the DF-RHF's own fit in cc-pVDZ-JKFIT, at a real shift. The
+# weights move with the energies, so caspt2_response solves one Z-vector a
+# root, and h_PQ and d^XMS, which read the weights through the Fock matrix,
+# take q and u, d^CAS and d^PT2 u alone.
+# Writes the SCF's and the CASSCF's files, as casscf_dw.toml does;
+# caspt2_response.json (xms_caspt2_nac.toml's fields, with each root's
+# residual) and its multipliers as .npy; and nac.npy (n_atom x 3, bohr^-1,
+# the xyz file's atom order) and nac.json, the record holding beta, the
+# converged weights and the four functionals' mixes beside
+# xms_caspt2_nac.toml's; beside budget.txt and timing.json.
+
+[molecule]
+xyz = "h2co_skew.xyz"  # Angstrom, relative to this file
+
+[basis]
+name = "cc-pvdz"
+
+[eri]                  # required: CASPT2 reads the SCF's fitted ERI; mode = "conventional" is refused
+aux_basis = "cc-pvdz-jkfit"
+schwarz_threshold = 0.0
+
+[scf]
+energy_tolerance = 1e-12
+commutator_tolerance = 1e-10
+
+[casscf]               # the reference: two roots or more
+ncas = 3
+nelecas = 4
+nroots = 3
+dynamic_weights_beta = 3.0   # inverse hartree: the weights set from the roots' energies, and moving with them
+conv_tol = 1e-12
+conv_tol_grad = 1e-10  # the Lagrangians' orbital gradient is the CASSCF's: tighten it
+max_cycle = 200
+
+[caspt2]               # the run's method; with [nac] no caspt2 energy step runs
+multistate = "xms"     # required beside [nac]: "none", "xdw" and "rms" are refused
+shift = 0.2            # hartree, a real shift: unshifted, the third state meets an intruder
+
+[nac]                  # the states' coupling; [gradient] root = K beside it takes both from one run
+states = [0, 2]        # required: [P, Q], bra and ket, H_eff's eigenvalues ascending: d_PQ = <P|dQ/dR>
+pieces = true          # h_PQ, d^CAS, d^XMS, d^PT2 and their CSF part apart in nac.json, four derivative passes
+
+[caspt2_response]      # load: read its files from the input; write: them, off by default
+load = false
+write = true

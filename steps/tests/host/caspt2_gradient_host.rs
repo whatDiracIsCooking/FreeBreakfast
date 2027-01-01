@@ -143,7 +143,8 @@ fn the_gradient_beside_caspt2_plans_caspt2_response_and_the_derivative_pass() {
 }
 
 /// `[nac]` beside XMS plans `caspt2_response`, the passes and `nac`, and
-/// budgets dry: folded and with its pieces, at unequal weights, and beside
+/// budgets dry: folded and with its pieces, at unequal and dynamic
+/// weights, and beside
 /// `[gradient]`, whose steps one plan then holds too; the `caspt2` energy
 /// step in none.
 #[test]
@@ -158,6 +159,17 @@ fn the_coupling_plans_caspt2_response_the_passes_and_nac() {
         ),
         (
             format!("{sa2}[caspt2]\n{XMS}{nac}[gradient]\nroot = 1\n"),
+            true,
+        ),
+        (
+            format!("{sa2}dynamic_weights_beta = 3.0\n[caspt2]\n{XMS}{nac}"),
+            false,
+        ),
+        (
+            format!(
+                "{sa2}dynamic_weights_beta = 3.0\n[caspt2]\n{XMS}{nac}pieces = true\n\
+                 [gradient]\nroot = 1\n"
+            ),
             true,
         ),
         (
@@ -314,6 +326,14 @@ fn each_refusal_of_a_coupling_names_its_key() {
             ],
         ),
         (
+            nac(
+                &format!("{sa2}dynamic_weights_beta = 3.0\n"),
+                "multistate = \"xdw\"\n",
+                "[0, 1]",
+            ),
+            ["[caspt2] multistate = \"xdw\"", "#7817"],
+        ),
+        (
             nac(&sa2, "multistate = \"rms\"\n", "[0, 1]"),
             [
                 "[nac]",
@@ -327,10 +347,6 @@ fn each_refusal_of_a_coupling_names_its_key() {
         (
             nac(&sa2, &format!("{XMS}frozen_core = true\n"), "[0, 1]"),
             ["[nac]", "frozen_core"],
-        ),
-        (
-            nac(&format!("{sa2}dynamic_weights_beta = 3.0\n"), XMS, "[0, 1]"),
-            ["[nac]", "dynamic_weights_beta"],
         ),
         (
             nac(

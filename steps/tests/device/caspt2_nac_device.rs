@@ -63,17 +63,17 @@ fn coupling(states: [usize; 2], keys: &str) -> Run {
 }
 
 /// `read` of the run's coupling and its record.
-fn of<T>(run: &Run, read: impl Fn(&NacOutput, &Caspt2NacRecord) -> T) -> T {
+pub(super) fn of<T>(run: &Run, read: impl Fn(&NacOutput, &Caspt2NacRecord) -> T) -> T {
     let nac = run.plan.output(Nac::<Caspt2>(PhantomData));
     read(&nac, nac.caspt2().expect("CASPT2's record"))
 }
 
-fn norm(d: &[f64]) -> f64 {
+pub(super) fn norm(d: &[f64]) -> f64 {
     d.iter().map(|x| x * x).sum::<f64>().sqrt()
 }
 
 /// The doubles of a JSON array, flattened.
-fn doubles(value: &Value) -> Vec<f64> {
+pub(super) fn doubles(value: &Value) -> Vec<f64> {
     match value {
         Value::Array(items) => items.iter().flat_map(doubles).collect(),
         number => Vec::from([number.as_f64().expect("a number")]),
@@ -103,7 +103,7 @@ fn pieces_hold(states: [usize; 2]) {
 /// `reference`'s differences at the sign of the two states' eigenvectors
 /// against its own, each solve at or under its tolerance, and H_eff's
 /// eigenvalues its energies.
-fn are_the_differences(ran: &Run, reference: &Value, [p, q]: [usize; 2]) {
+pub(super) fn are_the_differences(ran: &Run, reference: &Value, [p, q]: [usize; 2]) {
     let (theirs, n) = (doubles(&reference["vectors"]), 3);
     let r = |i: usize, k: usize| theirs[i * n + k];
     of(ran, |_, record| {

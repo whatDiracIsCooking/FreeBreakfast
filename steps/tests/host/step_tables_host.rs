@@ -1020,6 +1020,10 @@ fn a_run_is_its_tables() {
             ),
         ),
         (
+            "xms_caspt2_dw_nac",
+            format!("{scf} casscf caspt2_response df_gradient nac"),
+        ),
+        (
             "xms_caspt2_gradient",
             format!(
                 "{scf} casscf caspt2_response df_gradient densities one_electron_gradient gradient"

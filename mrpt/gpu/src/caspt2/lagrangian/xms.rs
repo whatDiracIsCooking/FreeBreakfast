@@ -11,7 +11,8 @@
 //! 2. **One z^c and one Φ** ([`Downstream::inactive`]), over f^SA at the
 //!    average's roots and weights, at z = f̄ + z^c; and at dynamic weights
 //!    p_r = ⟨𝒲, γ_r⟩, E\[W\]'s and Φ's whole derivative in w_r, f^SA being
-//!    all that reads a weight.
+//!    all that reads a weight; of a coupling's fold
+//!    ([`Multistate::rotation`]) d^XMS's with it, f̄ being the sum's.
 //! 3. **The multipliers** ([`Downstream::respond`]) at V, ω = tr W and
 //!    [`PairRule::Whole`]: V turns with the input roots whatever W is, so
 //!    no pair divides by a CASSCF gap. At dynamic weights ([`Response`]'s
@@ -22,7 +23,7 @@
 use contracts::debug_requires;
 use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
-use fb_core::error_handling::{Error, Result, Status};
+use fb_core::error_handling::{Result, Status};
 use fb_core::{eq, lt};
 use fb_core_gpu::budget::Layout;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
@@ -262,8 +263,8 @@ impl Tenants<'_> {
     ///
     /// # Errors
     /// Before anything is enqueued, `InvalidConfig` for a W whose trace is
-    /// neither 1 nor 0, or that is not symmetric to 1e-12 or not finite, for
-    /// a root of no weight, and for a rotation at dynamic weights. Then
+    /// neither 1 nor 0, or that is not symmetric to 1e-12 or not finite, and
+    /// for a root of no weight. Then
     /// [`xms_adjoint`]'s, and [`Tenants::lagrangian`]'s from z^c on.
     ///
     /// # Panics
@@ -298,11 +299,6 @@ impl Tenants<'_> {
         solved: &mut Solved<'_>,
     ) -> Result<MultistateLagrangian> {
         let omega = check_w(of.w, point.weights)?;
-        if of.rotation.is_some() && response.dynamic.is_some() {
-            return Err(Error::config(
-                "caspt2 coupling: d^XMS at dynamic weights is not built",
-            ));
-        }
         let at = functionals(point, &of.given);
         let (mm, all, ci) = (at.h.len(), at.b.len(), at.vectors.len());
         self.zero(held, sums)?;
