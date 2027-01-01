@@ -38,8 +38,8 @@
 //!
 //! The arrays, f̄ and the eigensolves' flags are this module's tenants, and
 //! with [`Shape::turned`] a frame's C, h and B; the rest
-//! [`Spans::downstream`](nevpt2::lagrangian::Spans::downstream)'s, whose
-//! scratch and host end step 1 borrows.
+//! [`downstream::Spans::downstream`]'s, whose scratch and host end step 1
+//! borrows.
 
 use contracts::debug_requires;
 use fb_ci::rdm::Parity;
@@ -61,9 +61,9 @@ use super::state::Turn;
 use super::{Canonical, Options, Solution};
 use crate::functional::symmetrize as symmetrize_pairs;
 use crate::integrals::{BMo, BRead, TILE_BYTES};
+use crate::nevpt2::lagrangian::downstream::{self, Tenants as Downstream};
 use crate::nevpt2::lagrangian::{
     Adjoints, CasPart, FockSeed, FockTerms, Inactive, PairRule, Point, Responded, Response, Solved,
-    Tenants as Downstream,
 };
 use crate::{functional, nevpt2};
 
@@ -121,7 +121,7 @@ pub struct Shape<'s> {
 /// The Lagrangian's tenants, laid out from the counts.
 pub struct Spans {
     f: Functional,
-    downstream: nevpt2::lagrangian::Spans,
+    downstream: downstream::Spans,
     arrays: Span<f64>,
     fock: Span<f64>,
     /// A frame's C, h and B.
@@ -203,12 +203,7 @@ impl Spans {
         ];
         Ok(Self {
             f: *f,
-            downstream: nevpt2::lagrangian::Spans::downstream(
-                device,
-                pinned,
-                &orbitals,
-                &downstream,
-            )?,
+            downstream: downstream::Spans::downstream(device, pinned, &orbitals, &downstream)?,
             arrays: device.span(arrays),
             fock: device.span(mm),
             frame: shape.turned.then(|| own.map(|len| device.span(len))),

@@ -23,12 +23,13 @@
 //!    the solve's coordinates, z unweighted in PySCF's `gen_g_hop`'s,
 //!    which is what `fb_mcscf::gradient`'s Lagrangian takes.
 //!
-//! 7. **The gate** ([`Tenants::gate`]): X^L's antisymmetric part block by
-//!    block, refused past 1e-8 (the module's "The symmetry gate").
+//! 7. **The gate** ([`downstream::Tenants::gate`]): X^L's antisymmetric part
+//!    block by block, refused past 1e-8 (the module's "The symmetry gate").
 //!
 //! The caller's h̄, Λ and X are left the sums' (the extra MO adjoint of the
 //! derivative pass, `docs/nevpt2_gradient.md`, "The derivative pass"); A and
-//! y + y^c stay in the tenants ([`Tenants::a`], [`Tenants::y`]).
+//! y + y^c stay in the tenants ([`downstream::Tenants::a`],
+//! [`downstream::Tenants::y`]).
 
 use contracts::debug_requires;
 use fb_basis::BasisSet;
@@ -48,6 +49,8 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::Lambda;
 
+#[cfg(doc)]
+use super::downstream;
 use super::gate::{Over, Source, refuse};
 use super::{
     Adjoints, GPU0, Lagrangian, Response, Solved, Tenants, log_zvector, not_streamed, on_the_host,
@@ -113,48 +116,49 @@ impl<'a> Tenants<'a> {
     /// unweighted in `gen_g_hop`'s coordinates. The
     /// manager is the one B was transformed from, made at a least holding
     /// `EriManager::lambda_least(dims, (n_mo, n_mo))` and the gate's
-    /// ([`Self::gate`]). The gate's residues come back in [`Lagrangian`].
+    /// ([`downstream::Tenants::gate`]). The gate's residues come back in
+    /// [`Lagrangian`].
     ///
     /// # Errors
     /// [`sc_adjoint`](crate::nevpt2::adjoint::sc_adjoint)'s, the walk's, [`orbital_source`]'s,
     /// [`zc::multipliers`]' (`Numerical` for a near-degenerate inactive
     /// pair A resolves), [`zc::adjoint_batched`]'s and [`BlockTenants::solve`]'s;
     /// `Numerical` for a Z-vector whose unreduced residual is past
-    /// `tolerance`; [`Self::gate`]'s, `Numerical` naming the block past
-    /// 1e-8; a read's, a pack's or an enqueue's failure.
+    /// `tolerance`; [`downstream::Tenants::gate`]'s, `Numerical` naming the
+    /// block past 1e-8; a read's, a pack's or an enqueue's failure.
     ///
     /// # Panics
     /// If an earlier read through the tenants failed, which took the host
     /// end with it; [`sc_adjoint`](crate::nevpt2::adjoint::sc_adjoint)'s, [`orbital_source`]'s,
-    /// [`BlockTenants::solve`]'s and [`Self::gate`]'s.
+    /// [`BlockTenants::solve`]'s and [`downstream::Tenants::gate`]'s.
     #[debug_requires(
-        eq!(c.len(), dims.n_ao * self.f.n_mo())
+        eq!(c.len(), dims.n_ao * self.downstream.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+            && eq!(h_mo.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo())
+            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.downstream.f.counts.aux * self.downstream.f.n_mo() * self.downstream.f.n_mo()),
         "C is n_ao × n_mo, h_AO n_ao², h n_mo² and B n_aux n_mo²"
     )]
-    #[debug_requires(eq!(vector.len(), self.dim), "the root is the CI dimension long")]
-    #[debug_requires(eq!(self.roots, 1), "the tenants are laid out for one root")]
+    #[debug_requires(eq!(vector.len(), self.downstream.dim), "the root is the CI dimension long")]
+    #[debug_requires(eq!(self.downstream.roots, 1), "the tenants are laid out for one root")]
     #[debug_requires(
         eq!(relaxed.weights.len(), 1) && relaxed.weights[0] == 1.0,
         "H̃ is one root's, at weight 1"
     )]
     #[debug_requires(
-        eq!(gradient.len(), self.count) && eq!(diagonal.len(), self.count),
+        eq!(gradient.len(), self.downstream.count) && eq!(diagonal.len(), self.downstream.count),
         "g and diag(H) are over the packed pairs"
     )]
     #[debug_requires(tolerance > 0.0, "a positive tolerance")]
     #[debug_requires(
-        eq!(h_bar.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(lambda.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo())
-            && eq!(x.len(), self.f.n_mo() * self.f.n_mo()),
+        eq!(h_bar.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo())
+            && eq!(lambda.len(), self.downstream.f.counts.aux * self.downstream.f.n_mo() * self.downstream.f.n_mo())
+            && eq!(x.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo()),
         "h̄ and X are n_mo², Λ n_aux n_mo²"
     )]
     #[debug_requires(
-        eq!(inactive.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(z_o.len(), self.count)
-            && eq!(z_c.len(), self.dim),
+        eq!(inactive.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo())
+            && eq!(z_o.len(), self.downstream.count)
+            && eq!(z_c.len(), self.downstream.dim),
         "z^c is n_mo², Z over the pairs and z the CI dimension"
     )]
     #[expect(
@@ -269,32 +273,32 @@ impl<'a> Tenants<'a> {
     /// # Panics
     /// [`Self::lagrangian`]'s.
     #[debug_requires(
-        eq!(c.len(), dims.n_ao * self.f.n_mo())
+        eq!(c.len(), dims.n_ao * self.downstream.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
+            && eq!(h_mo.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo()),
         "C is n_ao × n_mo, h_AO n_ao² and h n_mo²"
     )]
-    #[debug_requires(eq!(vector.len(), self.dim), "the root is the CI dimension long")]
-    #[debug_requires(eq!(self.roots, 1), "the tenants are laid out for one root")]
+    #[debug_requires(eq!(vector.len(), self.downstream.dim), "the root is the CI dimension long")]
+    #[debug_requires(eq!(self.downstream.roots, 1), "the tenants are laid out for one root")]
     #[debug_requires(
         eq!(relaxed.weights.len(), 1) && relaxed.weights[0] == 1.0,
         "H̃ is one root's, at weight 1"
     )]
     #[debug_requires(
-        eq!(gradient.len(), self.count) && eq!(diagonal.len(), self.count),
+        eq!(gradient.len(), self.downstream.count) && eq!(diagonal.len(), self.downstream.count),
         "g and diag(H) are over the packed pairs"
     )]
     #[debug_requires(tolerance > 0.0, "a positive tolerance")]
     #[debug_requires(
-        eq!(h_bar.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(lambda.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo())
-            && eq!(x.len(), self.f.n_mo() * self.f.n_mo()),
+        eq!(h_bar.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo())
+            && eq!(lambda.len(), self.downstream.f.counts.aux * self.downstream.f.n_mo() * self.downstream.f.n_mo())
+            && eq!(x.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo()),
         "h̄ and X are n_mo², Λ n_aux n_mo²"
     )]
     #[debug_requires(
-        eq!(inactive.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(z_o.len(), self.count)
-            && eq!(z_c.len(), self.dim),
+        eq!(inactive.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo())
+            && eq!(z_o.len(), self.downstream.count)
+            && eq!(z_c.len(), self.downstream.dim),
         "z^c is n_mo², Z over the pairs and z the CI dimension"
     )]
     #[expect(
@@ -426,9 +430,9 @@ impl<'a> Tenants<'a> {
         let (relaxed, diagonal, tolerance) =
             (response.relaxed, response.diagonal, response.tolerance);
         let (inactive, z_o, z_c) = (solved.inactive, solved.z_o, solved.z_c);
-        let f = self.f;
+        let f = self.downstream.f;
         let (m, nc) = (f.n_mo(), f.frozen + f.counts.core);
-        let (mm, dim, count) = (m * m, self.dim, self.count);
+        let (mm, dim, count) = (m * m, self.downstream.dim, self.downstream.count);
 
         // 1. E_corr backwards: h̄, Λ and y, its builders over the arrays.
         self.forward = None;
@@ -450,35 +454,39 @@ impl<'a> Tenants<'a> {
             &f,
             c,
             (h_mo, part(sums.h_bar, 0, mm), sums.lambda.read()),
-            (&mut part_mut(sums.x, 0, mm), &mut self.a),
-            &mut self.host,
-            &mut self.scratch,
+            (&mut part_mut(sums.x, 0, mm), &mut self.downstream.a),
+            &mut self.downstream.host,
+            &mut self.downstream.scratch,
         )?;
 
         // 5. b_o = g + pack(A) and b_c = Q (y + y^c).
         let gpu = held.gpu(GPU0);
-        Pairs::new(m, nc, f.counts.act)?.pack(gpu, &self.a, &mut self.packed)?;
+        Pairs::new(m, nc, f.counts.act)?.pack(
+            gpu,
+            &self.downstream.a,
+            &mut self.downstream.packed,
+        )?;
         let stream = gpu.stream();
-        let end = home(&mut self.host, "nevpt2 Lagrangian's");
-        let (b_o, rest) = self.work.split_at_mut(count);
+        let end = home(&mut self.downstream.host, "nevpt2 Lagrangian's");
+        let (b_o, rest) = self.downstream.work.split_at_mut(count);
         let b_c = &mut rest[..dim];
-        let end = turn_read!(stream.download(end, &part(&self.packed, 0, count))?)?;
+        let end = turn_read!(stream.download(end, &part(&self.downstream.packed, 0, count))?)?;
         for ((b, g), a) in b_o.iter_mut().zip(gradient).zip(&end[..count]) {
             *b = g + a;
         }
-        let end = turn_read!(stream.download(end, &part(&self.y, 0, dim))?)?;
+        let end = turn_read!(stream.download(end, &part(&self.downstream.y, 0, dim))?)?;
         b_c.copy_from_slice(&end[..dim]);
         let end = turn_read!(stream.download(end, &vector)?)?;
         let along: f64 = end[..dim].iter().zip(&*b_c).map(|(c, y)| c * y).sum();
         for (b, c) in b_c.iter_mut().zip(&end[..dim]) {
             *b -= along * c;
         }
-        self.host = Some(end);
+        self.downstream.host = Some(end);
 
         // 6. The Z-vector, one column, its unreduced residual held.
         let before = relaxed.counts();
         let (mut products, mut residuals) = ([0], [0.0]);
-        self.block.solve(
+        self.downstream.block.solve(
             held,
             relaxed,
             (b_o, b_c, &[]),
@@ -537,7 +545,7 @@ impl<'a> Tenants<'a> {
         ) -> Result<ClassEnergies>,
         sums: &mut Adjoints<'_, H, LambdaAt<'_>, X>,
     ) -> Result<(ClassEnergies, Vec<f64>)> {
-        let (f, dim) = (self.f, self.dim);
+        let (f, dim) = (self.downstream.f, self.downstream.dim);
         let Root {
             strings,
             vector,
@@ -563,9 +571,13 @@ impl<'a> Tenants<'a> {
                     walk(gpu, built, None, bars, onto, host, scratch)
                 },
                 (&mut self.arrays, &mut self.bars),
-                (h_bar, lambda.reborrow(), &mut part_mut(&mut self.y, 0, dim)),
-                &mut self.host,
-                &mut self.scratch,
+                (
+                    h_bar,
+                    lambda.reborrow(),
+                    &mut part_mut(&mut self.downstream.y, 0, dim),
+                ),
+                &mut self.downstream.host,
+                &mut self.downstream.scratch,
             )?,
             Some(stage) => {
                 let (BRead::Owned(b), LambdaAt::Rows(at)) = (b.reborrow(), lambda.reborrow())
@@ -584,14 +596,14 @@ impl<'a> Tenants<'a> {
                         walk(gpu, built, Some(source), bars, onto, host, scratch)
                     },
                     (&mut self.arrays, &mut self.bars),
-                    (h_bar, at, &mut part_mut(&mut self.y, 0, dim)),
-                    &mut self.host,
+                    (h_bar, at, &mut part_mut(&mut self.downstream.y, 0, dim)),
+                    &mut self.downstream.host,
                     WalkStage {
                         slots: &mut part_mut(&mut stage.slots, 0, slots),
                         ends: stage.ends.each_mut(),
                         beside: stage.beside,
                     },
-                    &mut self.scratch,
+                    &mut self.downstream.scratch,
                 )?
             }
         };
@@ -610,7 +622,7 @@ impl<'a> Tenants<'a> {
         epsilon: &[f64],
         inactive: &mut [f64],
     ) -> Result<zc::Multipliers> {
-        let f = self.f;
+        let f = self.downstream.f;
         let mm = f.n_mo() * f.n_mo();
         let (manager, dims, basis) = (call.manager, call.dims, call.basis);
         let (c, h_mo) = (at.c, at.h_mo);
@@ -623,16 +635,16 @@ impl<'a> Tenants<'a> {
             &f,
             c,
             (h_mo, part(*h_bar, 0, mm), lambda.read()),
-            (&mut part_mut(*x, 0, mm), &mut self.a),
-            &mut self.host,
-            &mut self.scratch,
+            (&mut part_mut(*x, 0, mm), &mut self.downstream.a),
+            &mut self.downstream.host,
+            &mut self.downstream.scratch,
         )?;
         let stream = held.gpu(GPU0).stream();
-        let end = home(&mut self.host, "nevpt2 Lagrangian's");
-        let mut end = turn_read!(stream.download(end, &part(&self.a, 0, mm))?)?;
+        let end = home(&mut self.downstream.host, "nevpt2 Lagrangian's");
+        let mut end = turn_read!(stream.download(end, &part(&self.downstream.a, 0, mm))?)?;
         let multipliers = zc::multipliers(&f, &end[..mm], epsilon, inactive)?;
         end[..mm].copy_from_slice(inactive);
-        self.host = Some(turn_read!(stream.upload(&mut self.z, end)?)?);
+        self.downstream.host = Some(turn_read!(stream.upload(&mut self.downstream.z, end)?)?);
         Ok(multipliers)
     }
 
@@ -647,7 +659,7 @@ impl<'a> Tenants<'a> {
         root: &Root<'_>,
         sums: &mut Adjoints<'_, H, LambdaAt<'_>, X>,
     ) -> Result<f64> {
-        let (f, dim) = (self.f, self.dim);
+        let (f, dim) = (self.downstream.f, self.downstream.dim);
         let mm = f.n_mo() * f.n_mo();
         let (strings, vector) = (root.strings, root.vector);
         let (h_bar, lambda) = (&mut *sums.h_bar, &mut sums.lambda);
@@ -656,17 +668,17 @@ impl<'a> Tenants<'a> {
             gpu,
             &f,
             (h_mo, b),
-            (&mut self.sigma, strings),
+            (&mut self.downstream.sigma, strings),
             (&[1.0], vector),
-            part(&self.z, 0, mm),
+            part(&self.downstream.z, 0, mm),
             (
                 h_bar,
                 lambda.reborrow(),
-                &mut part_mut(&mut self.y, 0, dim),
-                &mut self.w_act,
+                &mut part_mut(&mut self.downstream.y, 0, dim),
+                &mut self.downstream.w_act,
             ),
-            (&mut self.host, &mut self.work[..]),
-            &mut self.scratch,
+            (&mut self.downstream.host, &mut self.downstream.work[..]),
+            &mut self.downstream.scratch,
         )
     }
 
@@ -682,7 +694,7 @@ impl<'a> Tenants<'a> {
         z_o: &[f64],
         z_c: &[f64],
     ) -> Result<[f64; 6]> {
-        let (f, dim) = (self.f, self.dim);
+        let (f, dim) = (self.downstream.f, self.downstream.dim);
         let mm = f.n_mo() * f.n_mo();
         let (manager, dims, basis) = (call.manager, call.dims, call.basis);
         let (c, h_ao) = (at.c, at.h_ao);
@@ -697,7 +709,7 @@ impl<'a> Tenants<'a> {
             zeta: &[],
             theta: &[],
         };
-        let worst = match (self.gated, self.gate.as_mut()) {
+        let worst = match (self.downstream.gated, self.downstream.gate.as_mut()) {
             (true, Some(gate)) => gate.residues(
                 super::gate::GatePoint {
                     manager,
@@ -708,15 +720,15 @@ impl<'a> Tenants<'a> {
                     c,
                     h_ao,
                     strings,
-                    room: &mut self.scratch,
+                    room: &mut self.downstream.scratch,
                 },
                 &over,
-                Source::Device(part(&self.a, 0, mm)),
+                Source::Device(part(&self.downstream.a, 0, mm)),
                 z_o,
                 z_c,
             )?,
             _ => [0.0; 6],
         };
-        refuse(self.method, &worst)
+        refuse(self.downstream.method, &worst)
     }
 }

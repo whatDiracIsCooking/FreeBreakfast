@@ -2,7 +2,7 @@
 //! f^SA, taken inside the caller's adjoint
 //! (`docs/caspt2_gradient.md`, "XDW and RMS").
 //!
-//! It is [`Tenants::inactive`](super::super::Tenants::inactive)'s step at
+//! It is [`Tenants::inactive`](super::Tenants::inactive)'s step at
 //! h, B, h̄ and Λ whole on gpu0 in the Fock's own frame: A there is two
 //! products of theirs, no manager's pass, so it runs on the one GPU's guard
 //! while the caller holds the rest of the tenants

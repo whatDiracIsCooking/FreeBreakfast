@@ -40,10 +40,11 @@ use fb_integrals::df_eri::EriDims;
 use fb_mcscf::gradient::split_pairs;
 use fb_mcscf::zvector::rotating_pairs;
 
-#[cfg(doc)]
-use super::super::Spans;
 use super::super::w_checks::uniform_pairs;
-use super::super::{Adjoints, GPU0, Point, Response, Solved, Tenants};
+use super::super::{Adjoints, GPU0, Point, Response, Solved};
+#[cfg(doc)]
+use super::Spans;
+use super::Tenants;
 use super::own_fock::OwnFocks;
 use super::stages::{Rows, WeightTerms};
 use crate::functional::{LambdaAt, LambdaMo};
@@ -357,7 +358,8 @@ impl<'a> Tenants<'a> {
     /// adjoint with h̄ and Λ; Z, z, Θ and ζ go into `solved`, its z^c
     /// untouched. The solve is `response`'s, with its `extra` the folded one
     /// and no gate, as
-    /// [`Tenants::qd_lagrangian`] takes it.
+    /// [`nevpt2::lagrangian::Tenants::qd_lagrangian`](super::super::Tenants::qd_lagrangian)
+    /// takes it.
     ///
     /// # Errors
     /// `InvalidConfig` naming the coupled solve, before anything is

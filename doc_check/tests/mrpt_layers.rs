@@ -28,7 +28,7 @@ const THEORIES: [&str; 2] = ["caspt2", "nevpt2"];
 const SITES: &str = "\
 caspt2/lagrangian/xdw.rs 1
 caspt2/lagrangian/xms.rs 1
-caspt2/lagrangian.rs 5
+caspt2/lagrangian.rs 4
 caspt2/nac/fold.rs 2
 caspt2/nac/rotation.rs 1
 caspt2/nac.rs 2

@@ -30,13 +30,10 @@ use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{
-    DeviceSlice, DeviceSliceMut, GpuResources, OP_N, OP_T, Part, PartMut, blas_extent, part,
-    part_mut, split_at_mut,
+    DeviceSlice, DeviceSliceMut, GpuResources, Part, PartMut, part_mut, split_at_mut,
 };
 use fb_core_gpu::flow::Held;
-use fb_core_gpu::{scope, turn_read};
-use fb_mcscf::home;
-use fb_mcscf::zvector::{Dynamic, rotating_pairs};
+use fb_core_gpu::scope;
 
 use super::forward::inputs_at;
 use super::w_checks::check_w;
@@ -49,10 +46,6 @@ use crate::inputs::EnergyBars;
 use crate::integrals::{BRead, Streamed};
 use crate::nevpt2::adjoint::{WalkOnto, WalkStage, other_target};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
-
-pub(super) mod downstream;
-pub(super) mod own_fock;
-mod stages;
 
 impl<'a> Tenants<'a> {
     /// [`Self::qd_lagrangian`]'s and [`Self::qd_lagrangian_dynamic`]'s
@@ -85,7 +78,8 @@ impl<'a> Tenants<'a> {
         } = given;
         let weights = point.weights;
         let (dynamic, start) = (response.dynamic, response.start);
-        self.refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
+        self.downstream
+            .refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
         let omega = check_w(w, weights)?;
         let len = sums.h_bar.len();
         let mut outs = [(part_mut(&mut *sums.h_bar, 0, len), sums.lambda.reborrow())];
@@ -154,12 +148,12 @@ impl<'a> Tenants<'a> {
             parity,
             weights,
         } = *states;
-        let f = self.f;
-        let (k, len) = (outs.len(), weights.len() * self.dim);
-        if k > self.seeds {
+        let f = self.downstream.f;
+        let (k, len) = (outs.len(), weights.len() * self.downstream.dim);
+        if k > self.downstream.seeds {
             return Err(Error::config(format!(
                 "nevpt2 QD Lagrangian: {k} seeds over tenants laid out for {}",
-                self.seeds
+                self.downstream.seeds
             )));
         }
         let host = |o: &(PartMut<'_, f64>, LambdaAt<'_>)| matches!(o.1, LambdaAt::Rows(_));
@@ -178,7 +172,7 @@ impl<'a> Tenants<'a> {
         let _backwards = scope!("E[W] backwards");
         // Each seed's ȳ, a run of the tenants', the first's then the
         // second's.
-        let (first, second) = split_at_mut(&mut self.y, len);
+        let (first, second) = split_at_mut(&mut self.downstream.y, len);
         let ys = [first, second];
         let mut seats: Vec<qd_adjoint::Out<'_>> = outs
             .iter_mut()
@@ -227,9 +221,9 @@ impl<'a> Tenants<'a> {
             },
             (&mut self.arrays, &mut self.bars),
             &mut seats,
-            &mut self.host,
+            &mut self.downstream.host,
             stage,
-            &mut self.scratch,
+            &mut self.downstream.scratch,
             forward,
         )
     }
@@ -261,14 +255,16 @@ impl<'a> Tenants<'a> {
             omega,
             uniform,
         } = seed;
-        let column = seed * self.roots;
+        let column = seed * self.downstream.roots;
         let terms = FockTerms {
             epsilon: &qd.epsilon,
             seed: None,
             column,
             weighted: response.dynamic.is_some(),
         };
-        let inactive = self.inactive(held, &point, b_mo, &terms, &mut sums, solved.inactive)?;
+        let inactive =
+            self.downstream
+                .inactive(held, &point, b_mo, &terms, &mut sums, solved.inactive)?;
         // p_r = ⟨γ̄_SA, γ_r⟩ + ⟨𝒲, γ_r⟩.
         let p: Vec<f64> = (inactive.p.iter().zip(&qd.weight_bars))
             .map(|(phi, bar)| bar + phi)
@@ -284,7 +280,9 @@ impl<'a> Tenants<'a> {
             p: &p,
             column,
         };
-        let got = self.respond(held, &point, &cas, response, &mut sums, &mut solved)?;
+        let got = self
+            .downstream
+            .respond(held, &point, &cas, response, &mut sums, &mut solved)?;
         Ok(QdLagrangian {
             walked: qd.walked,
             epsilon: qd.epsilon,
@@ -301,105 +299,5 @@ impl<'a> Tenants<'a> {
             asymmetry: got.asymmetry,
             tau: got.tau,
         })
-    }
-
-    /// The coupled solve's refusals, before anything is enqueued, on
-    /// tenants laid out with it ([`Spans::qd`](super::Spans::qd)'s `coupled`): `weights`
-    /// that rotate a pair, `dynamic` weights or a `start`, none of which
-    /// it takes (`fb_mcscf::coupled`, "Not taken").
-    pub(super) fn refuse_coupled(&self, weights: &[f64], dynamic: bool, start: bool) -> Result<()> {
-        if self.coupled.is_none() {
-            return Ok(());
-        }
-        let what = if rotating_pairs(weights).any(|r| r) {
-            format!("rotation rows, and the weights {weights:?} rotate a pair")
-        } else if dynamic {
-            "dynamic weights' term".to_owned()
-        } else if start {
-            "start λ₀".to_owned()
-        } else {
-            return Ok(());
-        };
-        Err(Error::config(format!(
-            "{} QD Lagrangian: the coupled solve takes no {what}: lay the tenants out for the \
-             block solve",
-            self.method
-        )))
-    }
-
-    /// M = Cᵀ ȳ over `roots`, the tenants' ȳ from its root `column`, `n × n`
-    /// column-major on the host, M_ij = c_i · ȳ_j: one gemm on gpu0 and one
-    /// read.
-    fn overlaps(
-        &mut self,
-        held: &mut Held<'_>,
-        roots: &Part<'_, f64>,
-        column: usize,
-    ) -> Result<Vec<f64>> {
-        let (n, dim) = (roots.len() / self.dim, self.dim);
-        let overlaps = self
-            .overlaps
-            .as_mut()
-            .expect("the tenants are the QD layout, Spans::qd's");
-        let ni = blas_extent("nevpt2 QD Lagrangian: the roots", n)?;
-        let di = blas_extent("nevpt2 QD Lagrangian: n_det", dim)?;
-        let gpu = held.gpu(GPU0);
-        gpu.gemm(
-            OP_T,
-            OP_N,
-            ni,
-            ni,
-            di,
-            1.0,
-            roots,
-            di,
-            &part(&self.y, column * dim, n * dim),
-            di,
-            0.0,
-            overlaps,
-            ni,
-        )?;
-        let end = home(&mut self.host, "nevpt2 QD Lagrangian's");
-        let end = turn_read!(gpu.stream().download(end, &part(overlaps, 0, n * n))?)?;
-        let got = end[..n * n].to_vec();
-        self.host = Some(end);
-        Ok(got)
-    }
-
-    /// Gᵀ Z over the roots on the host, `dynamic`'s G against the solve's Z
-    /// (`z_o`, over the pairs): Z up into the packed pairs, one gemv on
-    /// gpu0 and one read.
-    fn along_gradients(
-        &mut self,
-        held: &mut Held<'_>,
-        dynamic: &Dynamic<'_>,
-        z_o: &[f64],
-    ) -> Result<Vec<f64>> {
-        let (n, count) = (self.roots, self.count);
-        let ni = blas_extent("nevpt2 QD Lagrangian: the roots", n)?;
-        let ci = blas_extent("nevpt2 QD Lagrangian: the pairs", count)?;
-        let gpu = held.gpu(GPU0);
-        let mut end = home(&mut self.host, "nevpt2 QD Lagrangian's");
-        end[..count].copy_from_slice(z_o);
-        end = turn_read!(gpu.stream().upload(&mut self.packed, end)?)?;
-        let overlaps = self
-            .overlaps
-            .as_mut()
-            .expect("the tenants are the QD layout, Spans::qd's");
-        gpu.gemv(
-            OP_T,
-            ci,
-            ni,
-            1.0,
-            &dynamic.gradients,
-            ci,
-            &part(&self.packed, 0, count),
-            0.0,
-            &mut part_mut(overlaps, 0, n),
-        )?;
-        let end = turn_read!(gpu.stream().download(end, &part(overlaps, 0, n))?)?;
-        let got = end[..n].to_vec();
-        self.host = Some(end);
-        Ok(got)
     }
 }

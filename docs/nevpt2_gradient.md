@@ -915,7 +915,7 @@ solve's, and `gradient.json` holds `dynamic_weights_beta`, the converged
 the `dynamic` module's own γ, Γ and Fock tenants inside `qd::solve`, since
 H holds the step's weighted ones. The steps' tests'
 control takes W′ = 0 by the layer's doc-hidden switch
-(`lagrangian::Tenants::without_q_and_u`, set from
+(`lagrangian::downstream::Tenants::without_q_and_u`, set from
 `fb_steps::DYNAMIC_CORRECTIONS_OFF`): q and u dropped and the Z-vector
 the fixed-weight solve's, the weights' term out of H̃ (#4251), so the
 Lagrangian is the fixed-weight one at the converged weights; its gate

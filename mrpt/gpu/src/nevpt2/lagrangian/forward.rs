@@ -80,12 +80,12 @@ impl<'a> Tenants<'a> {
     ///
     /// # Panics
     /// `qd_adjoint`'s builders'.
-    #[debug_requires(eq!(weights.len(), self.roots), "a weight a root")]
-    #[debug_requires(self.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
+    #[debug_requires(eq!(weights.len(), self.downstream.roots), "a weight a root")]
+    #[debug_requires(self.downstream.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
     #[debug_requires(
-        eq!(roots.len(), self.roots * self.dim)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+        eq!(roots.len(), self.downstream.roots * self.downstream.dim)
+            && eq!(h_mo.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo())
+            && eq!(Into::<BMo<'_>>::into(b_mo).len(), self.downstream.f.counts.aux * self.downstream.f.n_mo() * self.downstream.f.n_mo()),
         "the roots a CI vector each, h n_mo² and B n_aux n_mo²"
     )]
     #[track_caller]
@@ -110,20 +110,26 @@ impl<'a> Tenants<'a> {
             .filter(|was| was.held && was.at == at && was.weights == weights)
             .map(|was| was.epsilon.clone());
         let qd = if let Some(epsilon) = held {
-            qd_adjoint::held(&self.f, false, weights.len(), &self.arrays, epsilon)?
+            qd_adjoint::held(
+                &self.downstream.f,
+                false,
+                weights.len(),
+                &self.arrays,
+                epsilon,
+            )?
         } else {
             let _builders = scope!("builders forward");
             self.forward = None;
             let qd = qd_adjoint::builders(
                 gpu,
-                &self.f,
+                &self.downstream.f,
                 weights,
                 (h_mo, b_mo),
                 strings,
                 (&roots, parity),
                 &mut self.arrays,
-                &mut self.host,
-                &mut self.scratch,
+                &mut self.downstream.host,
+                &mut self.downstream.scratch,
             )?;
             self.forward = Some(Forward {
                 at,
@@ -134,12 +140,12 @@ impl<'a> Tenants<'a> {
             qd
         };
         let _walk = scope!("walk forward");
-        let len = self.scratch.len();
+        let len = self.downstream.scratch.len();
         walk(
             gpu,
             &qd,
-            &mut self.host,
-            &mut part_mut(&mut self.scratch, 0, len),
+            &mut self.downstream.host,
+            &mut part_mut(&mut self.downstream.scratch, 0, len),
         )
     }
 
@@ -156,11 +162,11 @@ impl<'a> Tenants<'a> {
     ///
     /// # Panics
     /// [`qd_adjoint::builders_streamed`]'.
-    #[debug_requires(eq!(weights.len(), self.roots), "a weight a root")]
-    #[debug_requires(self.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
+    #[debug_requires(eq!(weights.len(), self.downstream.roots), "a weight a root")]
+    #[debug_requires(self.downstream.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
     #[debug_requires(
-        eq!(roots.len(), self.roots * self.dim)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
+        eq!(roots.len(), self.downstream.roots * self.downstream.dim)
+            && eq!(h_mo.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo()),
         "the roots a CI vector each and h n_mo²"
     )]
     #[track_caller]
@@ -191,7 +197,8 @@ impl<'a> Tenants<'a> {
             return Err(not_streamed());
         };
         let b: BPieces<'_, '_, _> = b.into();
-        let b_len = self.f.counts.aux * self.f.n_mo() * self.f.n_mo();
+        let b_len =
+            self.downstream.f.counts.aux * self.downstream.f.n_mo() * self.downstream.f.n_mo();
         let at = inputs_at(
             h_mo,
             BMo::Host(lent(b.end, b_len)?),
@@ -203,20 +210,26 @@ impl<'a> Tenants<'a> {
             .filter(|was| was.held && was.at == at && was.weights == weights)
             .map(|was| was.epsilon.clone());
         let qd = if let Some(epsilon) = held {
-            qd_adjoint::held(&self.f, true, weights.len(), &self.arrays, epsilon)?
+            qd_adjoint::held(
+                &self.downstream.f,
+                true,
+                weights.len(),
+                &self.arrays,
+                epsilon,
+            )?
         } else {
             let _builders = scope!("builders forward");
             self.forward = None;
             let qd = qd_adjoint::builders_streamed(
                 gpu,
-                &self.f,
+                &self.downstream.f,
                 weights,
                 (h_mo, lent(b.end, b_len)?),
                 strings,
                 (&roots, parity),
                 &mut self.arrays,
-                &mut self.host,
-                &mut self.scratch,
+                &mut self.downstream.host,
+                &mut self.downstream.scratch,
             )?;
             self.forward = Some(Forward {
                 at,
@@ -233,13 +246,13 @@ impl<'a> Tenants<'a> {
         let side = stage.beside.map(|[up, _]| up);
         let source = source(&qd.built.shape, &qd.built, b, &mut slots, end, side);
         let _walk = scope!("walk forward");
-        let len = self.scratch.len();
+        let len = self.downstream.scratch.len();
         walk(
             gpu,
             &qd,
             &source,
-            &mut self.host,
-            &mut part_mut(&mut self.scratch, 0, len),
+            &mut self.downstream.host,
+            &mut part_mut(&mut self.downstream.scratch, 0, len),
         )
     }
 }

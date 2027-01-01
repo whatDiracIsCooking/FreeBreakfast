@@ -224,7 +224,7 @@ pub(super) fn lagrangian<'a>(
              walks its own seed",
         ));
     };
-    lagrange.without_q_and_u =
+    lagrange.downstream.without_q_and_u =
         solve.dynamic.is_some() && crate::steps::casscf::hessian::corrections_off();
     let w = seed.w;
     lagrange.qd_lagrangian_uniform_rows(

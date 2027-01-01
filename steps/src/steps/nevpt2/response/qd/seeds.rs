@@ -99,7 +99,7 @@ fn rest<'a>(
             "nevpt2_response: a seed's rest after E[W] backwards takes Λ by its rows",
         ));
     };
-    lagrange.without_q_and_u = solve.dynamic.is_some() && corrections_off();
+    lagrange.downstream.without_q_and_u = solve.dynamic.is_some() && corrections_off();
     lagrange.qd_rest_rows(
         at.manager,
         (at.dims, at.basis),
@@ -136,7 +136,7 @@ fn streamed<'a>(
             "nevpt2_response: the streamed Lagrangian takes B's host end",
         ));
     };
-    lagrange.without_q_and_u = solve.dynamic.is_some() && corrections_off();
+    lagrange.downstream.without_q_and_u = solve.dynamic.is_some() && corrections_off();
     let w = seed.w;
     lagrange.qd_lagrangian_rows(
         at.manager,
@@ -190,7 +190,7 @@ fn resident<'a>(
     );
     match solve.dynamic {
         Some(d) => {
-            lagrange.without_q_and_u = corrections_off();
+            lagrange.downstream.without_q_and_u = corrections_off();
             lagrange.qd_lagrangian_dynamic(
                 manager,
                 on,

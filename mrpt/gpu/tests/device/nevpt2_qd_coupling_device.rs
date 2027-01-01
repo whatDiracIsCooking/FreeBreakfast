@@ -627,8 +627,8 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                     let mix: Vec<f64> = (0..nr).map(|r| w[r + nr * r]).collect();
 
                     // ‖(b_o, b_c)‖ from the run's A and ȳ; no pair rotates.
-                    let a = download(held, &tenants.a(), m * m, &mut bufs.host)?;
-                    let y = download(held, &tenants.y(), nr * dim, &mut bufs.host)?;
+                    let a = download(held, &tenants.downstream.a(), m * m, &mut bufs.host)?;
+                    let y = download(held, &tenants.downstream.y(), nr * dim, &mut bufs.host)?;
                     let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(x, y)| x * y).sum::<f64>();
                     let root = |r: usize| &roots[r * dim..(r + 1) * dim];
                     let bar = |r: usize| &y[r * dim..(r + 1) * dim];

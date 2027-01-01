@@ -265,8 +265,8 @@ impl Step<Run<ProbeOutput, Step_>> for Probe {
                 }
 
                 // ‖(b_o, b_c)‖ from the run's A and y.
-                let a = download(held, &tenants.a(), mm, &mut bufs.host)?;
-                let y = download(held, &tenants.y(), dim, &mut bufs.host)?;
+                let a = download(held, &tenants.downstream.a(), mm, &mut bufs.host)?;
+                let y = download(held, &tenants.downstream.y(), dim, &mut bufs.host)?;
                 let mut b_o = p.gradient.clone();
                 for qq in 0..m {
                     for pp in qq + 1..m {

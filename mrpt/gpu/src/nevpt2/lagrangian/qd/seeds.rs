@@ -51,16 +51,16 @@ impl<'a> Tenants<'a> {
     ///
     /// # Panics
     /// [`Self::qd_lagrangian`]'s.
-    #[debug_requires(eq!(weights.len(), self.roots), "a weight a root")]
-    #[debug_requires(self.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
+    #[debug_requires(eq!(weights.len(), self.downstream.roots), "a weight a root")]
+    #[debug_requires(self.downstream.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
     #[debug_requires(eq!(ws.len(), lambdas.len()), "a Λ a seed")]
     #[debug_requires(
-        eq!(roots.len(), self.roots * self.dim)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
+        eq!(roots.len(), self.downstream.roots * self.downstream.dim)
+            && eq!(h_mo.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo()),
         "the roots a CI vector each and h n_mo²"
     )]
     #[debug_requires(
-        h_bar.len() == self.f.n_mo() * self.f.n_mo() && lambdas.iter().all(|l| l.len() == self.f.counts.aux * self.f.n_mo() * self.f.n_mo()),
+        h_bar.len() == self.downstream.f.n_mo() * self.downstream.f.n_mo() && lambdas.iter().all(|l| l.len() == self.downstream.f.counts.aux * self.downstream.f.n_mo() * self.downstream.f.n_mo()),
         "h̄ is n_mo² and each seed's Λ n_aux n_mo²"
     )]
     #[track_caller]
@@ -110,7 +110,7 @@ impl<'a> Tenants<'a> {
             return Err(Error::config(format!(
                 "nevpt2 QD Lagrangian: {} seeds over tenants laid out for {}",
                 ws.len(),
-                self.seeds
+                self.downstream.seeds
             )));
         }
         let got = self.backwards(
@@ -175,38 +175,38 @@ impl<'a> Tenants<'a> {
     /// # Panics
     /// [`Self::qd_lagrangian`]'s.
     #[debug_requires(
-        eq!(weights.len(), self.roots) && eq!(energies.len(), self.roots),
+        eq!(weights.len(), self.downstream.roots) && eq!(energies.len(), self.downstream.roots),
         "the tenants are laid out for the state average's roots, an energy a root"
     )]
-    #[debug_requires(self.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
-    #[debug_requires(lt!(seed, self.seeds), "the seed is among the tenants'")]
+    #[debug_requires(self.downstream.overlaps.is_some(), "the tenants are the QD layout, Spans::qd's")]
+    #[debug_requires(lt!(seed, self.downstream.seeds), "the seed is among the tenants'")]
     #[debug_requires(
-        eq!(roots.len(), self.roots * self.dim)
-            && eq!(c.len(), dims.n_ao * self.f.n_mo())
+        eq!(roots.len(), self.downstream.roots * self.downstream.dim)
+            && eq!(c.len(), dims.n_ao * self.downstream.f.n_mo())
             && eq!(h_ao.len(), dims.n_ao * dims.n_ao)
-            && eq!(h_mo.len(), self.f.n_mo() * self.f.n_mo()),
+            && eq!(h_mo.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo()),
         "the roots a CI vector each, C n_ao × n_mo, h_AO n_ao² and h n_mo²"
     )]
     #[debug_requires(eq!(relaxed.weights, weights), "H̃ is at the weights")]
-    #[debug_requires(eq!(diagonal.len(), self.count), "diag(H) is over the packed pairs")]
+    #[debug_requires(eq!(diagonal.len(), self.downstream.count), "diag(H) is over the packed pairs")]
     #[debug_requires(tolerance > 0.0, "a positive tolerance")]
     #[debug_requires(
-        eq!(h_bar.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(lambda.len(), self.f.counts.aux * self.f.n_mo() * self.f.n_mo())
-            && eq!(x.len(), self.f.n_mo() * self.f.n_mo()),
+        eq!(h_bar.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo())
+            && eq!(lambda.len(), self.downstream.f.counts.aux * self.downstream.f.n_mo() * self.downstream.f.n_mo())
+            && eq!(x.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo()),
         "h̄ and X are n_mo², Λ n_aux n_mo²"
     )]
     #[debug_requires(
-        eq!(inactive.len(), self.f.n_mo() * self.f.n_mo())
-            && eq!(z_o.len(), self.count)
-            && eq!(z_c.len(), self.roots * self.dim)
+        eq!(inactive.len(), self.downstream.f.n_mo() * self.downstream.f.n_mo())
+            && eq!(z_o.len(), self.downstream.count)
+            && eq!(z_c.len(), self.downstream.roots * self.downstream.dim)
             && eq!(theta.len(), rotating_pairs(weights).filter(|&r| r).count())
-            && eq!(zeta.len(), self.roots * (self.roots - 1) / 2),
+            && eq!(zeta.len(), self.downstream.roots * (self.downstream.roots - 1) / 2),
         "z^c n_mo², Z over the pairs, z every root's, Θ a rotating pair and ζ a pair each"
     )]
     #[debug_requires(
         dynamic.is_none_or(|d| d.weights.1 == energies
-            && d.gradients.len() == self.count * self.roots),
+            && d.gradients.len() == self.downstream.count * self.downstream.roots),
         "W′ at the roots' energies, and G a gradient over the pairs a root"
     )]
     #[expect(
@@ -218,7 +218,7 @@ impl<'a> Tenants<'a> {
         reason = "its callers are outside this file group"
     )]
     #[debug_requires(
-        extra.is_none_or(|(e, _)| e.len() == self.count),
+        extra.is_none_or(|(e, _)| e.len() == self.downstream.count),
         "the extra right-hand side is over the packed pairs"
     )]
     #[debug_requires(
@@ -262,7 +262,8 @@ impl<'a> Tenants<'a> {
     where
         'a: 'r,
     {
-        self.refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
+        self.downstream
+            .refuse_coupled(weights, dynamic.is_some(), start.is_some())?;
         let omega = check_w(w, weights)?;
         if let Some(h_held) = self.h_held.as_ref().filter(|_| seed > 0) {
             let len = h_bar.len();
