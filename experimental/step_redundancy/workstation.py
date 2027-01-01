@@ -613,6 +613,18 @@ def summary(record: dict) -> list[str]:
     return lines
 
 
+def record_text(record: dict) -> str:
+    """workstation.json's text, one row a line, so a card's column is a
+    readable diff."""
+    text = json.dumps(record, indent=1, ensure_ascii=False)
+    text = re.sub(
+        r"\[\s+(\"[^\"]*\"),\s+([-\d.e]+),\s+([-\d.e]+),\s+([-\d.e]+|\"[^\"]*\")\s+\]",
+        r"[\1, \2, \3, \4]",
+        text,
+    )
+    return text + "\n"
+
+
 def cmd_page(page: str, args) -> None:
     """`table`, `walks`, `rhs` or `solves` of one system: every card whose
     `cold` and `step` are in runs/ is read into workstation.json, and the
@@ -641,14 +653,7 @@ def cmd_page(page: str, args) -> None:
     cards = {c: mine[c][page] for c in CARDS if page in mine.get(c, {})}
     if not cards:
         sys.exit(f"{args.system}: no `cold` and `step` in {run_dir(args.system)}")
-    # One row a line, so a card's column is a readable diff.
-    text = json.dumps(record, indent=1, ensure_ascii=False)
-    text = re.sub(
-        r"\[\s+(\"[^\"]*\"),\s+([-\d.e]+),\s+([-\d.e]+),\s+([-\d.e]+|\"[^\"]*\")\s+\]",
-        r"[\1, \2, \3, \4]",
-        text,
-    )
-    RECORD.write_text(text + "\n")
+    RECORD.write_text(record_text(record))
     lines = [f"### {SYSTEMS[args.system]}", "", *rows_table(cards, page == "table")]
     failed = False
     if page == "table":
