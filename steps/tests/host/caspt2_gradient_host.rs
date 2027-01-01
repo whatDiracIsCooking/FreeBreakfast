@@ -9,10 +9,11 @@
 //!   cation's CAS(3,4); a root of two at equal, fixed and dynamic
 //!   weights; and one XMS state, at equal and dynamic ones, and two at
 //!   fixed.
+//! - A coupling's plan beside two XMS states, alone and with `[gradient]`.
 //! - The step declares less scratch with the gate off, and with the core
 //!   frozen.
 //! - Refused at setup, each `InvalidConfig` naming its key: what
-//!   `[gradient]` beside `[caspt2]` does not take, and the properties
+//!   `[gradient]` and `[nac]` beside `[caspt2]` do not take, and the properties
 //!   CASPT2 has not; and `[gradient] load` of the other kind of state's
 //!   record.
 
@@ -24,6 +25,7 @@ use fb_steps::{Config, Run, run};
 use crate::common;
 
 const CASSCF: &str = "[casscf]\nncas = 4\nnelecas = 4\n";
+const XMS: &str = "multistate = \"xms\"\n";
 
 /// Water in cc-pVDZ, `molecule` among `[molecule]`'s keys and `tables`
 /// after `[eri]`, planned and budgeted dry.
@@ -120,6 +122,45 @@ fn the_gradient_beside_caspt2_plans_caspt2_response_and_the_derivative_pass() {
     }
 }
 
+/// `[nac]` beside XMS plans `caspt2_response`, the passes and `nac`, and
+/// budgets dry: folded and with its pieces, at unequal weights, and beside
+/// `[gradient]`, whose steps one plan then holds too; the `caspt2` energy
+/// step in none.
+#[test]
+fn the_coupling_plans_caspt2_response_the_passes_and_nac() {
+    let sa2 = format!("{CASSCF}nroots = 2\n");
+    let nac = "[nac]\nstates = [1, 0]\n";
+    for (tables, gradient) in [
+        (format!("{sa2}[caspt2]\n{XMS}{nac}"), false),
+        (
+            format!("{sa2}weights = [0.7, 0.3]\n[caspt2]\n{XMS}{nac}pieces = true\n"),
+            false,
+        ),
+        (
+            format!("{sa2}[caspt2]\n{XMS}{nac}[gradient]\nroot = 1\n"),
+            true,
+        ),
+        (
+            format!("{sa2}[caspt2]\n{XMS}{nac}pieces = true\n[gradient]\nroots = [1, 0]\n"),
+            true,
+        ),
+    ] {
+        let run = dry("", &tables).unwrap();
+        let steps: Vec<&str> = (run.plan.edges().into_iter())
+            .map(|(name, _)| name)
+            .collect();
+        for step in ["casscf", "caspt2_response", "df_gradient", "nac"] {
+            assert!(steps.contains(&step), "{tables}{step}: {steps:?}");
+        }
+        for step in ["densities", "one_electron_gradient", "gradient"] {
+            assert_eq!(steps.contains(&step), gradient, "{tables}{step}: {steps:?}");
+        }
+        for step in ["caspt2", "casscf_response", "nevpt2_response"] {
+            assert!(!steps.contains(&step), "{tables}{step}: {steps:?}");
+        }
+    }
+}
+
 /// The bytes `caspt2_response` declares, device and pinned, with `keys`
 /// after `[caspt2]` and `response` after its own table.
 fn declared(keys: &str, response: &str) -> [u64; 2] {
@@ -155,6 +196,21 @@ fn a_frozen_core_declares_the_correlated_frames_scratch() {
     );
 }
 
+/// Each of `cases`' tables refused when the config is read, naming its
+/// names.
+fn refused<const N: usize>(cases: [(String, [&str; 2]); N]) {
+    for (tables, names) in cases {
+        let Err(error) = dry("", &tables) else {
+            panic!("{tables} is refused");
+        };
+        println!("{tables}{error}\n");
+        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
+        for name in names {
+            assert!(error.message.contains(name), "{name}: {error}");
+        }
+    }
+}
+
 /// Each combination CASPT2 has no gradient or property for, refused when
 /// the config is read, naming its keys.
 #[test]
@@ -162,7 +218,7 @@ fn each_refusal_names_its_key() {
     let gradient = |reference: &str, keys: &str| format!("{reference}[caspt2]\n{keys}[gradient]\n");
     let sa2 = format!("{CASSCF}nroots = 2\n");
     let ras = "ras = [1, 2, 1]\nnelecas = 4\nmax_holes = 1\nmax_electrons = 1\n";
-    for (tables, names) in [
+    refused([
         (gradient(CASSCF, "ipea = 0.25\n"), ["[caspt2]", "ipea"]),
         (
             gradient("[casci]\nncas = 4\nnelecas = 4\n", ""),
@@ -218,20 +274,59 @@ fn each_refusal_names_its_key() {
             format!("{CASSCF}[caspt2]\n[cubic]\n"),
             ["[cubic]", "caspt2"],
         ),
+    ]);
+}
+
+/// As [`each_refusal_names_its_key`], of `[nac]`.
+#[test]
+fn each_refusal_of_a_coupling_names_its_key() {
+    let nac = |reference: &str, keys: &str, states: &str| {
+        format!("{reference}[caspt2]\n{keys}[nac]\nstates = {states}\n")
+    };
+    let sa2 = format!("{CASSCF}nroots = 2\n");
+    let ras = "ras = [1, 2, 1]\nnelecas = 4\nmax_holes = 1\nmax_electrons = 1\n";
+    refused([
+        (nac(&sa2, "", "[0, 1]"), ["[nac]", "multistate = \"none\""]),
         (
-            format!("{sa2}[caspt2]\n[nac]\nstates = [0, 1]\n"),
-            ["[nac]", "caspt2"],
+            nac(&sa2, "multistate = \"xdw\"\n", "[0, 1]"),
+            ["[nac]", "[caspt2] multistate = \"xdw\""],
         ),
-    ] {
-        let Err(error) = dry("", &tables) else {
-            panic!("{tables} is refused");
-        };
-        println!("{tables}{error}\n");
-        assert_eq!(error.kind, ErrorKind::InvalidConfig, "{error}");
-        for name in names {
-            assert!(error.message.contains(name), "{name}: {error}");
-        }
-    }
+        (
+            nac(&sa2, "multistate = \"rms\"\n", "[0, 1]"),
+            ["[nac]", "[caspt2] multistate = \"rms\""],
+        ),
+        (
+            nac(&sa2, &format!("{XMS}ipea = 0.25\n"), "[0, 1]"),
+            ["[nac]", "ipea"],
+        ),
+        (
+            nac(&sa2, &format!("{XMS}frozen_core = true\n"), "[0, 1]"),
+            ["[nac]", "frozen_core"],
+        ),
+        (
+            nac(&format!("{sa2}dynamic_weights_beta = 3.0\n"), XMS, "[0, 1]"),
+            ["[nac]", "dynamic_weights_beta"],
+        ),
+        (
+            nac(
+                "[casci]\nncas = 4\nnelecas = 4\nnroots = 2\n",
+                XMS,
+                "[0, 1]",
+            ),
+            ["[nac]", "[casci]"],
+        ),
+        (
+            nac(&format!("[rasscf]\n{ras}nroots = 2\n"), XMS, "[0, 1]"),
+            ["[nac]", "[rasscf]"],
+        ),
+        (
+            nac(&format!("[rasci]\n{ras}nroots = 2\n"), XMS, "[0, 1]"),
+            ["[nac]", "[rasci]"],
+        ),
+        (format!("{sa2}[caspt2]\n{XMS}[nac]\n"), ["[nac]", "states"]),
+        (nac(&sa2, XMS, "[1, 1]"), ["[nac] states", "[1, 1]"]),
+        (nac(&sa2, XMS, "[0, 2]"), ["[nac] states", "[caspt2]"]),
+    ]);
 }
 
 /// `[gradient] load` of a root's record under `multistate = "xms"`, or of

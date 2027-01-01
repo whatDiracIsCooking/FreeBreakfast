@@ -1,5 +1,5 @@
 //! `DfGradient<Casscf>`'s passes past its first (`docs/nevpt2_gradient.md`,
-//! "The coupling", "Steps"): their counts, of the QD-NEVPT2 coupling with
+//! "The coupling", "Steps"): their counts, of a multistate coupling with
 //! `[nac] pieces` d^CAS's and d^PT2's own derivative passes after the
 //! shared one (`shared::adjoint_passes`) ([`pieces`]), D and W read down into the
 //! `Output` ([`download`]), and of the CASSCF's coupling the CSF term's
@@ -20,52 +20,63 @@ use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::gradient;
 use fb_mcscf::orbital_pairs::Pairs;
 
+use super::combined::Combined;
 use super::tenants::PreludeSpans;
 use crate::bus::Config;
 use crate::steps::GPU0;
+use crate::steps::caspt2::response as caspt2;
 use crate::steps::densities::{Nevpt2, Scf};
 use crate::steps::gradient::sum::Gradient;
 use crate::steps::nac::Nac;
-use crate::steps::nevpt2::response::{Coupling, coupling_states, solves_state};
+use crate::steps::nevpt2::response::coupling_states;
 
-/// The QD states `DfGradient<Casscf>` makes a pass of each (beside a
-/// coupling, where [`solves_state`]): `[gradient] roots`' count, else one.
+/// The states `DfGradient<Casscf>` makes a pass of each (beside a coupling,
+/// where `[gradient]` is): `[gradient] roots`' count, else one.
 pub(in crate::steps) fn states(config: &Config) -> usize {
     let roots = &config.options::<Gradient<Scf>>().roots;
     roots.as_ref().map_or(1, Vec::len)
 }
 
-/// The derivative passes `DfGradient<Casscf>` runs: one a state
-/// ([`states`], in `[gradient] roots`' order), then of the QD-NEVPT2
-/// coupling three with `[nac] pieces` (h_PQ's, d^CAS's and d^PT2's), else
-/// one; of a coupling alone its own alone.
+/// A multistate coupling's passes beside `nevpt2_response` or
+/// `caspt2_response`: those an extra MO adjoint is beside, h_PQ's or the
+/// folded sum's, and with `[nac] pieces` d^XMS's; then the pieces' two,
+/// d^CAS's and d^PT2's ([`pieces`]). None without one.
+fn of_coupling(config: &Config) -> Option<[usize; 2]> {
+    let pieces = usize::from(config.options::<Nac<Nevpt2>>().pieces);
+    let xms = caspt2::pair_states(config).map(|_| [1 + pieces, 2 * pieces]);
+    coupling_states(config).map(|_| [1, 2 * pieces]).or(xms)
+}
+
+/// Whether `DfGradient<Casscf>` takes a multistate coupling's passes.
+pub(super) fn has_coupling(config: &Config) -> bool {
+    of_coupling(config).is_some()
+}
+
+/// The passes `DfGradient<Casscf>` makes: each state's, of a multistate
+/// coupling alone none, then the coupling's ([`of_coupling`]).
 pub(super) fn passes(config: &Config) -> usize {
-    let coupling = match config.options::<Nac<Nevpt2>>().pieces {
-        true => 3,
-        false => 1,
+    let states = match has_coupling(config) && !config.written::<Gradient<Scf>>() {
+        true => 0,
+        false => states(config),
     };
-    match coupling_states(config) {
-        Some(_) => usize::from(solves_state(config)) * states(config) + coupling,
-        None => states(config),
-    }
+    states + of_coupling(config).map_or(0, |of| of.iter().sum())
 }
 
 /// The passes `DfGradient<Casscf>`'s [`adjoint_passes`] takes in one
-/// [`gradient::Tenants::with_adjoints`] call beside `nevpt2_response`:
-/// [`passes`] but the pieces' two, d^CAS's and d^PT2's, which take no extra
-/// adjoint and so another partner.
+/// [`gradient::Tenants::with_adjoints`] call: [`passes`] but the pieces'
+/// two, which take no extra adjoint and so another partner.
+///
+/// [`adjoint_passes`]: super::shared::adjoint_passes
 pub(super) fn adjoints(config: &Config) -> usize {
-    let pieces = coupling_states(config).is_some() && config.options::<Nac<Nevpt2>>().pieces;
-    passes(config) - 2 * usize::from(pieces)
+    passes(config) - of_coupling(config).map_or(0, |of| of[1])
 }
 
-/// The coupling's passes after the states', the QD-NEVPT2 coupling's
-/// where `[gradient]` is beside it ([`passes`] past the states'), whose D
-/// and W `densities` carries for `one_electron_gradient`'s one sweep; none
-/// in every other plan.
+/// The coupling's passes after the states', where `[gradient]` is beside
+/// it, whose D and W `densities` carries for `one_electron_gradient`'s one
+/// sweep; none in every other plan.
 pub(in crate::steps) fn after_state(config: &Config) -> usize {
-    match coupling_states(config) {
-        Some(_) if solves_state(config) => passes(config) - states(config),
+    match of_coupling(config) {
+        Some(of) if config.written::<Gradient<Scf>>() => of.iter().sum(),
         _ => 0,
     }
 }
@@ -197,8 +208,8 @@ pub(in crate::steps) fn download<'s>(
 
 /// d^CAS's and d^PT2's derivative passes, each
 /// [`gradient::Tenants::combination`] at its pair coefficients P, its u
-/// (zero at fixed weights) and its multipliers from `nevpt2_response`
-/// (`coupling`), its three-center term, W_PQ and D then W into the next
+/// (zero at fixed weights) and its multipliers from the response step
+/// (`combined`), its three-center term, W_PQ and D then W into the next
 /// blocks of `three_center`, `w_pq` and `densities`, two each, the passes past h_PQ's; the store and its partner the
 /// occupied rows of the `n_aux × n_mo × n_mo` ones h_PQ's pass takes. Every
 /// other argument is the step's first pass's.
@@ -216,11 +227,11 @@ pub(super) fn pieces<'s>(
         (&EriDims, (&BasisSet, &BasisSet)),
         &mut Held<'_>,
     ),
-    (((c, m), (nc, a)), solution, fock, coupling): (
+    (((c, m), (nc, a)), solution, fock, combined): (
         ((Part<'_, f64>, usize), (usize, usize)),
         ((&DeviceStringSet, &DeviceStringSet), Part<'_, f64>, &[f64]),
         (Part<'_, f64>, Part<'_, f64>, Part<'_, f64>),
-        &Coupling,
+        &Combined,
     ),
     ((store, partner), (d, w)): (
         (&mut [f64], &mut [f64]),
@@ -239,7 +250,7 @@ pub(super) fn pieces<'s>(
         .zip(densities.chunks_mut(blocks.2));
     for k in 0..2 {
         let ((three_center, w_pq), densities) = each.next().expect("two passes past the first");
-        let (z_o, z_c) = (&coupling.z_o[k], &coupling.z_c[k]);
+        let (z_o, z_c) = (&combined.z_o[k], &combined.z_c[k]);
         body.combination(
             manager,
             at,
@@ -247,11 +258,11 @@ pub(super) fn pieces<'s>(
             (c, m),
             (nc, a),
             solution,
-            (&coupling.pairs[k], &coupling.u[k]),
+            (&combined.pairs[k], &combined.u[k]),
             (
                 part(z_o, 0, z_o.len()),
                 part(z_c, 0, z_c.len()),
-                &coupling.theta[k],
+                &combined.theta[k],
             ),
             fock,
             (&mut store[..occupied], &mut partner[..occupied]),

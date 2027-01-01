@@ -148,8 +148,8 @@ Two facts of a method are all a step needs:
   instantiation"). No flat property table maps to a step by hand. Under
   the CASCI (`[casci]`, #3064), which implements no property, under the
   CASSCF for every flat property table but `[gradient]`, `[hessian]` and
-  `[nac]`, and under every other method for `[nac]` but NEVPT2, the table
-  is refused by the missing-property message
+  `[nac]`, and under every other method for `[nac]` but NEVPT2 and CASPT2,
+  the table is refused by the missing-property message
   ([`derivatives.md`](derivatives.md), "The refusal").
 - **A bound step has no trait.** `scf.stability` and `scf.localization`
   are bound to the SCF's solution: fixed `Reads` on their method's step,

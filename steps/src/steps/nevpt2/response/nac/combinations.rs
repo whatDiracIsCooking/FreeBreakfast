@@ -12,27 +12,27 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::{scope, turn_read};
 use fb_integrals::df_eri::ActiveSpaceInto;
 
-use super::super::coupling::Coupling;
 use super::super::dynamic::Roots;
 use super::super::qd::roles::{Reference, Solve};
 use crate::steps::GPU0;
+use crate::steps::casscf::gradient::combined::Combined;
 
 /// The combinations' tenants, each piece's basis-motion matrix and D^PT2
 /// on gpu0, with the active space they are taken over and their extents.
-pub(super) struct Combinations<'t, 'o> {
-    pub(super) tenants: fb_mcscf::nac::Tenants<'t>,
-    pub(super) motion: [DeviceScratch<'t, f64>; 2],
-    pub(super) d_pt2: DeviceScratch<'t, f64>,
+pub(in crate::steps) struct Combinations<'t, 'o> {
+    pub(in crate::steps) tenants: fb_mcscf::nac::Tenants<'t>,
+    pub(in crate::steps) motion: [DeviceScratch<'t, f64>; 2],
+    pub(in crate::steps) d_pt2: DeviceScratch<'t, f64>,
     /// The core and active counts.
-    pub(super) space: (usize, usize),
+    pub(in crate::steps) space: (usize, usize),
     /// E_core and the manager's active-space integrals.
-    pub(super) e_core: (f64, &'o ActiveSpaceInto<'o>),
+    pub(in crate::steps) e_core: (f64, &'o ActiveSpaceInto<'o>),
     /// The packed orbital pairs.
-    pub(super) count: usize,
+    pub(in crate::steps) count: usize,
     /// The CI multipliers' length, every root's.
-    pub(super) rows: usize,
+    pub(in crate::steps) rows: usize,
     /// The orbitals.
-    pub(super) m: usize,
+    pub(in crate::steps) m: usize,
 }
 
 impl Combinations<'_, '_> {
@@ -43,7 +43,7 @@ impl Combinations<'_, '_> {
     ///
     /// # Errors
     /// The combination's; a copy's or a read's failure.
-    pub(super) fn rhs<'e>(
+    pub(in crate::steps) fn rhs<'e>(
         &mut self,
         held: &mut Held<'_>,
         at: &Reference<'_, '_, '_, '_>,
@@ -71,25 +71,24 @@ impl Combinations<'_, '_> {
     /// Apart, d^CAS's at T^PQ `t` and d^PT2's at T = 0 with D^X = D^PT2,
     /// each solved ([`fb_mcscf::nac::Tenants::combination`]) into `k`'s
     /// piece, with dynamic weights moved by its own u ([`Roots::correct`]);
-    /// each piece's residual and products. Nothing of a folded coupling.
+    /// each piece's residual and products.
     ///
     /// # Errors
     /// The combinations' and the corrections'.
-    pub(super) fn apart(
+    pub(in crate::steps) fn apart(
         &mut self,
         held: &mut Held<'_>,
         at: &Reference<'_, '_, '_, '_>,
         t: &[f64],
         solve: Solve<'_, '_, '_>,
-        k: &mut Coupling,
+        k: &mut Combined,
         mut roots: Option<&mut Roots<'_>>,
     ) -> Result<[(f64, usize); 2]> {
         let (count, rows, m) = (self.count, self.rows, self.m);
         let zero: Vec<f64> = t.iter().map(|_| 0.0).collect();
         let solves = [(t, None), (&zero[..], Some(part(&self.d_pt2, 0, m * m)))];
         let mut solved = [(0.0, 0); 2];
-        let apart_solves = if k.pieces { solves.len() } else { 0 };
-        for (piece, (t, d_x)) in solves.into_iter().take(apart_solves).enumerate() {
+        for (piece, (t, d_x)) in solves.into_iter().enumerate() {
             let (z_piece, c_piece) = (
                 &mut part_mut(&mut k.z_o[piece], 0, count),
                 &mut part_mut(&mut k.z_c[piece], 0, rows),
@@ -124,15 +123,16 @@ impl Combinations<'_, '_> {
     }
 
     /// Folded, the pieces' multipliers and u are h_PQ's solve's, their own
-    /// zeros, and the sum's P `pairs` joins ζ's pair matrix at E_Q − E_P
-    /// `ediff`.
+    /// zeros, and the sum's P `pairs` joins ζ's pair matrix `zeta`, h_PQ's, at
+    /// E_Q − E_P `ediff`.
     ///
     /// # Errors
     /// A zero's failure.
-    pub(super) fn zeroed(
+    pub(in crate::steps) fn zeroed(
         &mut self,
         held: &mut Held<'_>,
-        k: &mut Coupling,
+        k: &mut Combined,
+        zeta: &mut [f64],
         pairs: &[f64],
         ediff: f64,
     ) -> Status {
@@ -148,7 +148,7 @@ impl Combinations<'_, '_> {
         stream.zero(&mut part_mut(&mut self.motion[1], 0, m * m))?;
         k.pairs[0].copy_from_slice(pairs);
         k.pairs[1].fill(0.0);
-        for (z, p) in k.h_pq.pairs.iter_mut().zip(pairs) {
+        for (z, p) in zeta.iter_mut().zip(pairs) {
             *z += ediff * p;
         }
         Ok(())
@@ -159,7 +159,7 @@ impl Combinations<'_, '_> {
     ///
     /// # Errors
     /// A copy's or a read's failure.
-    pub(super) fn motions(
+    pub(in crate::steps) fn motions(
         &self,
         held: &mut Held<'_>,
         into: &mut [f64],

@@ -3,8 +3,9 @@
 //! its frame R_r, and at dynamic weights, of a root or a multistate state,
 //! every root's Z-vector (`nevpt2_response`'s `dynamic` module), on tenants
 //! of their own ([`Spans`]); and the root's part of the `Output`, or each multistate
-//! state's ([`Average`]).
+//! functional's ([`Average`]).
 
+use fb_ci::rdm::Parity;
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
 use fb_core_gpu::budget::{Budget, DeviceScratch, HeapBuf, Layout, Lease, Span};
@@ -15,8 +16,8 @@ use fb_mrpt::nevpt2::adjoint::{BMo, BRead};
 use fb_mrpt::nevpt2::lagrangian::Point as At;
 
 use super::files::RECORD;
-use super::{Caspt2ResponseReport, Caspt2ResponseStep};
-use crate::bus::Shared;
+use super::{Caspt2ResponseReport, Caspt2ResponseStep, coupling};
+use crate::bus::{Config, Shared};
 use crate::registry::Entry;
 use crate::steps::GPU0;
 use crate::steps::caspt2::Caspt2Step;
@@ -115,23 +116,7 @@ impl Tenants<'_, '_> {
         let Some((roots, space)) = &mut self.weighted else {
             return Ok(());
         };
-        let b: Part<'_, f64> = point.integrals.1;
-        let reference = Reference {
-            manager: at.manager,
-            dims: at.dims,
-            basis: at.basis,
-            c: at.c,
-            h: at.h_ao,
-            h_mo: at.h_mo,
-            b: BRead::Lent(BMo::Device(b)),
-            ci: Ci {
-                strings: at.strings,
-                vectors: at.roots,
-                parity: point.roots.1.1,
-            },
-            weights: at.weights,
-            energies: at.energies,
-        };
+        let reference = reference(at, point.integrals.1, point.roots.1.1);
         let to = Solve {
             relaxed: &mut point.relaxed,
             diagonal: point.diagonal,
@@ -143,17 +128,47 @@ impl Tenants<'_, '_> {
     }
 }
 
+/// `at` as `nevpt2_response`'s solves take it, at B over every orbital `b`
+/// and the roots' `parity`.
+pub(super) fn reference<'p>(
+    at: &At<'p>,
+    b: Part<'p, f64>,
+    parity: Parity,
+) -> Reference<'p, 'p, 'p, 'p> {
+    Reference {
+        manager: at.manager,
+        dims: at.dims,
+        basis: at.basis,
+        c: at.c,
+        h: at.h_ao,
+        h_mo: at.h_mo,
+        b: BRead::Lent(BMo::Device(b)),
+        ci: Ci {
+            strings: at.strings,
+            vectors: at.roots,
+            parity,
+        },
+        weights: at.weights,
+        energies: at.energies,
+    }
+}
+
 /// The `Output`'s part over an average of n roots, as the derivative pass
-/// takes it: one root's, or each multistate state's side by side.
+/// takes it: one root's, or each multistate functional's side by side, the
+/// states' and then a coupling's.
 pub(super) struct Average {
     /// `[caspt2] multistate`.
     pub(super) form: Multistate,
-    /// `[gradient] root`, or `roots`: under a multistate form the states.
+    /// `[gradient] root`, or `roots`: under a multistate form the states;
+    /// empty of a coupling alone.
     pub(super) states: Vec<usize>,
-    /// The mix over the roots, n a state: one-hot at the root, at dynamic
-    /// weights u with it; of a multistate state diag V.
+    /// The states and the coupling's functionals with an extra MO adjoint
+    /// ([`coupling::functionals`]).
+    pub(super) functionals: usize,
+    /// The mix over the roots, n a functional: one-hot at the root, at
+    /// dynamic weights u with it; of a multistate functional diag V.
     pub(super) mix: HeapBuf<f64>,
-    /// ζ's pair matrix, `n²` a state, ζ_sr at `r + n s` for r < s, 0
+    /// ζ's pair matrix, `n²` a functional, ζ_sr at `r + n s` for r < s, 0
     /// elsewhere.
     pub(super) pairs: HeapBuf<f64>,
     /// Θ every pair r < s in lexicographic order, 0 at a pair of equal
@@ -179,11 +194,12 @@ impl Average {
         let n = casscf.nroots;
         let dynamic = casscf.dynamic_weights_beta.map_or(0, |_| n);
         let form = shared.options::<Caspt2Step>().multistate;
-        let states = states(shared);
-        let k = states.len();
+        let states = gradient_states(&shared.config);
+        let k = states.len() + coupling::functionals(&shared.config);
         (n > 1).then(|| Self {
             form,
             states,
+            functionals: k,
             mix: budget.heap(k * n),
             pairs: budget.heap(k * n * n),
             theta: budget.heap(k * n * (n - 1) / 2),
@@ -192,13 +208,14 @@ impl Average {
         })
     }
 
-    /// State `k`'s elements of `buf`, one entry a state side by side.
+    /// Functional `k`'s elements of `buf`, one entry a functional side by
+    /// side.
     pub(super) fn at(&self, buf: &[f64], k: usize) -> std::ops::Range<usize> {
-        let one = buf.len() / self.states.len();
+        let one = buf.len() / self.functionals;
         k * one..(k + 1) * one
     }
 
-    /// State `k`'s Lagrangian's `mix`, ζ (every pair) and Θ (the rotating
+    /// Functional `k`'s Lagrangian's `mix`, ζ (every pair) and Θ (the rotating
     /// pairs') at the roots' `weights`; the largest |ζ| back.
     pub(super) fn set(
         &mut self,
@@ -238,7 +255,7 @@ impl Average {
     /// the other kind of weights.
     pub(super) fn check(got: &Shape, want: Option<&Self>) -> Status {
         let want = want.map_or((Multistate::None, Vec::from([0]), [0; 5]), |a| {
-            let one = |buf: &[f64]| buf.len() / a.states.len();
+            let one = |buf: &[f64]| buf.len() / a.functionals;
             let lens = [
                 one(&a.mix),
                 one(&a.pairs),
@@ -271,7 +288,7 @@ impl Average {
         )))
     }
 
-    /// State `k`'s mix, pairs and Θ, and the average's residuals and
+    /// Functional `k`'s mix, pairs and Θ, and the average's residuals and
     /// eigenvalues, `slabs`, read back at the lengths [`Self::check`]
     /// holds.
     pub(super) fn read_back(&mut self, k: usize, slabs: [&[f64]; 5]) {
@@ -321,10 +338,13 @@ impl Average {
 }
 
 /// The states whose Lagrangians the step solves, in order: `[gradient]
-/// roots`, or the one `root`.
-pub(super) fn states(shared: &Shared) -> Vec<usize> {
-    let roots = &shared.options::<Gradient<Scf>>().roots;
-    (roots.clone()).unwrap_or_else(|| Vec::from([root(&shared.config)]))
+/// roots`, or the one `root`; none of a coupling alone.
+pub(super) fn gradient_states(config: &Config) -> Vec<usize> {
+    let roots = &config.options::<Gradient<Scf>>().roots;
+    match coupling::pair_states(config).is_some() && !config.written::<Gradient<Scf>>() {
+        true => Vec::new(),
+        false => (roots.clone()).unwrap_or_else(|| Vec::from([root(config)])),
+    }
 }
 
 /// The smallest gap between two roots of `energies`, hartree.

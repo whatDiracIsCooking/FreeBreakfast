@@ -528,13 +528,18 @@ the mix, the extra MO adjoint), one `PassAdjoint` a functional, so
 `df_gradient` takes it unchanged. A
 multistate run solves the forward once, then each state's W in the list's
 order on the same tenants, `df_gradient` taking every state's adjoint in
-one pass; beside `[gradient]` a coupling adds its own.
+one pass. A coupling follows the states over that forward: h_PQ, or the
+fold in its place, and with `[nac] pieces` d^XMS, each with its extra MO
+adjoint, then d^CAS and d^PT2 in gpu0's combination buffers, as
+`nevpt2_response`'s. `df_gradient` takes them in that order, and
+`Nac<Caspt2>` (`steps/src/steps/caspt2/nac.rs`) sums them.
 
 Built is the gradient of a `[casscf]`'s root, the only one or one of an
 average at equal, fixed or dynamic weights, of one XMS state at any of
-them, and of several at fixed ones: `"xdw"` and `"rms"` are refused, naming
-the key, and `[nac]` as a property CASPT2 has not. At dynamic weights the
-step solves every root's Z-vector first, as `nevpt2_response` does.
+them, and of several at fixed ones, and the coupling of two at fixed ones:
+`"xdw"` and `"rms"` are refused, naming the key, and `[nac]` at dynamic
+weights. At dynamic weights the step solves every root's Z-vector first, as
+`nevpt2_response` does.
 `[caspt2_response] load` needs `[casscf] load` from the same run: the
 multipliers are in that CASSCF's CI phases and orbitals.
 
@@ -563,6 +568,12 @@ states, `states` and each field a list;
 `max_zeta` and `root_gap`; of a multistate state `multistate`, `state`,
 `eigenvalues`, `tau`, `heff_gap` and, for XDW and RMS, ω; at dynamic weights
 `dynamic_weights_beta`, `weights`, `mix` and the solves' residuals.
+
+Of a coupling `caspt2_response.json` holds `coupling`, the pair, R, U, the
+gaps and each solve's residual, products and tolerance; `nac.json` the
+pair, the form, the shifts, the options, H_eff's eigenvalues, R and U, the
+gaps, `max_zeta`, the residuals and products, and with `pieces` h_PQ,
+d^CAS, d^XMS, d^PT2 and csf apart.
 
 ## What it holds
 

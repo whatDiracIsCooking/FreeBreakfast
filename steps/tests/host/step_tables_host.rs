@@ -612,7 +612,7 @@ fn each_refusal_names_its_table_at_its_line() {
         ),
         (
             "[mp2]\n[nac]\n",
-            "[nac]: mp2 has no nonadiabatic coupling (implemented by: casscf, nevpt2)",
+            "[nac]: mp2 has no nonadiabatic coupling (implemented by: casscf, nevpt2, caspt2)",
         ),
     ] {
         let (kind, message) = refusal(tables);
@@ -1018,6 +1018,10 @@ fn a_run_is_its_tables() {
             format!(
                 "{scf} casscf caspt2_response df_gradient densities one_electron_gradient gradient"
             ),
+        ),
+        (
+            "xms_caspt2_nac",
+            format!("{scf} casscf caspt2_response df_gradient nac"),
         ),
         ("xms_raspt2", format!("{scf} rasscf caspt2")),
     ];

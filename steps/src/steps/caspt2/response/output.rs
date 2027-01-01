@@ -11,21 +11,27 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mrpt::caspt2::Solution;
 use fb_mrpt::caspt2::adjoint::XmsEnergy;
 use fb_mrpt::caspt2::lagrangian::{Lagrangian, MultistateLagrangian};
+use fb_mrpt::caspt2::nac::RotationLagrangian;
 use fb_mrpt::nevpt2::lagrangian::{Inactive, Responded};
 
-use super::average::{Average, states};
+use super::average::{Average, gradient_states};
+use super::coupling::{self, Coupling};
 use crate::bus::Shared;
 use crate::steps::GPU0;
 use crate::steps::caspt2::Caspt2Step;
 use crate::steps::caspt2::options::Multistate;
 use crate::steps::caspt2::tenants::Over;
+use crate::steps::casscf::gradient::combined::Combined;
 use crate::steps::casscf::gradient::shared::PassAdjoint;
 
 /// Holds the CASPT2 Lagrangian's answer at a CASSCF root or at each
-/// multistate state of `[gradient] roots`, in the list's order.
+/// multistate state of `[gradient] roots`, in the list's order, then a
+/// coupling's.
 ///
 /// Its fields are the multipliers, the extra MO adjoint the derivative
-/// pass takes beside them, and the diagnostics. Each per-state field holds one entry a state side by side.
+/// pass takes beside them, and the diagnostics. Each holds one entry a
+/// functional side by side: the states, then of a coupling h_PQ, or the
+/// folded sum in its place, and with `[nac] pieces` d^XMS.
 pub struct Caspt2ResponseOutput {
     /// `[caspt2] frozen_core`'s count, `shift` and `imaginary_shift`.
     pub(super) settings: (usize, f64, f64),
@@ -43,17 +49,20 @@ pub struct Caspt2ResponseOutput {
     pub(super) x: HeapBuf<f64>,
     /// Over an average, the root's part or the states'.
     pub(super) average: Option<Average>,
-    /// One a state.
+    /// One a functional.
     pub(super) report: Vec<Caspt2ResponseReport>,
+    /// Of a coupling, the pair and its combinations.
+    pub(super) coupling: Option<Coupling>,
 }
 
-/// The scalars of one state of a [`Caspt2ResponseOutput`], energies in
+/// The scalars of one functional of a [`Caspt2ResponseOutput`], energies in
 /// hartree.
 ///
 /// Of a multistate state W = R_K R_Kᵀ weighs the rotated states: `e_shift`
 /// and `classes` are Σ_J W_JJ of theirs, H_eff's couplings not in them, and
 /// each solve's residual, `dropped` and `least_denominator` the worst of
-/// theirs.
+/// theirs. Of h_PQ they are the same at W^PQ, of trace 0; of d^XMS, which
+/// takes no amplitude, zeros.
 #[derive(Clone, Debug, Default)]
 pub struct Caspt2ResponseReport {
     /// The CASSCF root's energy; of a multistate state the reference
@@ -126,6 +135,18 @@ impl Caspt2ResponseReport {
         }
     }
 
+    /// d^XMS's.
+    pub(super) fn rotation(got: &RotationLagrangian) -> Self {
+        Self {
+            phi: got.phi,
+            residual: got.responded.residual,
+            products: got.responded.products,
+            asymmetry: got.responded.asymmetry,
+            tau: Some(got.responded.tau),
+            ..Self::default()
+        }
+    }
+
     /// `got`'s at a state's `w` over the rotated states of `energy`, the
     /// nuclear repulsion `e_nuc` in the reference block's.
     pub(super) fn state(
@@ -183,7 +204,8 @@ pub(super) fn budget(
     let (n, q) = (shared.dims.n_ao, shared.dims.eri.n_aux);
     let options = shared.options::<Caspt2Step>();
     let count = Pairs::new(n, space.n_core, space.n_act)?.count();
-    let states = states(shared).len();
+    let dim = sets.0.count() * sets.1.count();
+    let states = gradient_states(&shared.config).len() + coupling::functionals(&shared.config);
     Ok(Caspt2ResponseOutput {
         settings: (
             options.frozen(&shared.dims),
@@ -191,7 +213,7 @@ pub(super) fn budget(
             options.imaginary_shift,
         ),
         z_o: budget.device(GPU0, states * count),
-        z_c: budget.device(GPU0, states * roots * sets.0.count() * sets.1.count()),
+        z_c: budget.device(GPU0, states * roots * dim),
         zc: budget.heap(states * n * n),
         h_bar: budget.heap(states * n * n),
         lambda: budget.heap(states * q * n * n),
@@ -200,13 +222,15 @@ pub(super) fn budget(
         report: (0..states)
             .map(|_| Caspt2ResponseReport::default())
             .collect(),
+        coupling: Coupling::budget(shared, budget, *roots, dim, count),
     })
 }
 
 impl Caspt2ResponseOutput {
-    /// The k-th state's energies and diagnostics.
+    /// The k-th functional's energies and diagnostics: a state's, then a
+    /// coupling's.
     #[must_use]
-    #[debug_requires(lt!(k, self.report.len()), "k is a state")]
+    #[debug_requires(lt!(k, self.report.len()), "k is a functional")]
     pub fn report(&self, k: usize) -> &Caspt2ResponseReport {
         &self.report[k]
     }
@@ -236,7 +260,25 @@ impl Caspt2ResponseOutput {
         self.average.as_ref().map_or(Multistate::None, |a| a.form)
     }
 
-    /// The functionals the derivative pass is taken at, a state each.
+    /// z^c's place of functional `k`, `n_mo²`.
+    pub(super) fn inactive(&mut self, k: usize) -> &mut [f64] {
+        let one = self.zc.len() / self.report.len();
+        &mut self.zc[k * one..(k + 1) * one]
+    }
+
+    /// Of a coupling, the pair, its combinations and its solves' scalars.
+    pub(in crate::steps) fn coupling(&self) -> Option<&Coupling> {
+        self.coupling.as_ref()
+    }
+
+    /// Of a coupling with `[nac] pieces`, d^CAS's and d^PT2's, which the
+    /// derivative pass takes after [`Self::passes`].
+    pub(in crate::steps) fn combined(&self) -> Option<&Combined> {
+        (self.coupling.as_ref().filter(|k| k.pieces)).map(|k| &k.combined)
+    }
+
+    /// The functionals the derivative pass is taken at beside an extra MO
+    /// adjoint, each state then a coupling's.
     pub(in crate::steps) fn passes(&self) -> Vec<PassAdjoint<'_>> {
         let average = self.average.as_ref();
         let states = self.report.len();

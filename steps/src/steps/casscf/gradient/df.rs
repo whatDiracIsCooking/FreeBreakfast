@@ -6,8 +6,10 @@
 //! [`fb_mcscf::gradient::Tenants::lagrangian`]'s at `casscf_response`'s
 //! multipliers and the root's one-hot mix in their place (v = e_I + u with
 //! dynamic weights, "Dynamic weights"), the store `n_occ × n_mo`; beside
-//! `[caspt2]` `caspt2_response`'s, of a multistate state at its diag V, ζ and Θ, and beside `[nevpt2]`
-//! `nevpt2_response`'s, of a QD state at its ρ, ζ and Θ, of a QD coupling at h_PQ's (its `Coupling::h_pq`); a state each of
+//! `[caspt2]` `caspt2_response`'s, of a multistate state at its diag V, ζ and
+//! Θ, of a coupling at h_PQ's and d^XMS's, and beside `[nevpt2]`
+//! `nevpt2_response`'s, of a QD state at its ρ, ζ and Θ, of a QD coupling at
+//! h_PQ's (its `Coupling::h_pq`); a state each of
 //! `[gradient] roots`, in its order, at the state's multipliers, adjoint
 //! and mix; with `[gradient]` beside the coupling the states' first and
 //! the coupling's after them, every one of these in one shared
@@ -51,7 +53,7 @@ use crate::steps::core_hamiltonian::CoreHamiltonianStep;
 use crate::steps::densities::{Casscf, Method};
 use crate::steps::eri::EriStep;
 use crate::steps::gradient::df::{DfGradient, DfGradientOutput};
-use crate::steps::nevpt2::response::{Nevpt2ResponseStep, coupling_states};
+use crate::steps::nevpt2::response::Nevpt2ResponseStep;
 use crate::steps::{Entry, GPU0, aux_basis, lock_eri_and_every_gpu};
 
 mod pass;
@@ -240,9 +242,11 @@ impl Step<MainBus> for DfGradient<Casscf> {
         // Every with-adjoint pass in one call, then the pieces'.
         if response.is_none() && !given.is_empty() {
             let mut body = t.body.carve(scratch)?;
-            let coupling = nevpt2.as_ref().and_then(|o| o.coupling());
+            let qd = nevpt2.as_ref().and_then(|o| o.coupling());
+            let combined = (qd.filter(|k| k.pieces).map(|k| &k.combined))
+                .or(caspt2.as_ref().and_then(|o| o.combined()));
             let (into, _) = stores(out, &mut d, &mut w, ends, true);
-            adjoint_passes(&at, &mut body, held, &given, coupling, into)?;
+            adjoint_passes(&at, &mut body, held, &given, combined, into)?;
             drop(pass);
             return Ok(());
         }
@@ -306,10 +310,10 @@ impl Entry for DfGradient<Casscf> {
         Vec::from_iter(multipliers(shared))
     }
 
-    /// The CASSCF beside a QD coupling, whose `nac` adds the response's
+    /// The CASSCF beside a multistate coupling, whose `nac` adds the response's
     /// basis motion to the passes.
     fn gauge(config: &Config) -> &'static [&'static str] {
-        match coupling_states(config).is_some() {
+        match passes::has_coupling(config) {
             true => &[CasscfStep::NAME],
             false => &[],
         }

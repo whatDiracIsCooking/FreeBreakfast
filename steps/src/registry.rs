@@ -36,7 +36,7 @@ use serde::de::DeserializeOwned;
 
 use crate::bus::{Config, Dims, MainBus, Shared, StepTable};
 use crate::files::File;
-use crate::steps::densities::{Casscf, Ccsd, Method, Mp2, Nevpt2, Scf};
+use crate::steps::densities::{Caspt2, Casscf, Ccsd, Method, Mp2, Nevpt2, Scf};
 use crate::steps::{
     casci, caspt2, casscf, ccsd, core_hamiltonian, cubic, cubic_response, densities, df_cubic, eom,
     eri, gradient, guess, hessian, hessian_response, hessian_shell, metric, mo_store, mp2,
@@ -437,6 +437,7 @@ steps! {
     gradient::sum::Gradient<Casscf>,
     nac::Nac<Casscf>,
     nac::Nac<Nevpt2>,
+    nac::Nac<Caspt2>,
     hessian::df::DfHessian<Casscf>,
     casscf::hessian::response::CasscfHessianResponseStep,
     nevpt2::hessian::response::Nevpt2HessianResponseStep,
@@ -655,7 +656,7 @@ mod tests {
         steps -= (own.iter())
             .filter(|s| blankets.iter().any(|g| s.starts_with(&format!("{g}<"))))
             .count();
-        assert_eq!(steps, 84, "the steps");
+        assert_eq!(steps, 85, "the steps");
         assert_eq!(STEPS.len(), steps, "a row a step type");
         for (i, a) in STEPS.iter().enumerate() {
             for b in &STEPS[..i] {
@@ -722,7 +723,7 @@ mod tests {
             );
             parsed += 1;
         }
-        assert_eq!(parsed, 84, "the step tables the registry parses");
+        assert_eq!(parsed, 85, "the step tables the registry parses");
         let config = Config::parse(
             &format!("{base}[eri]\naux_basis = \"cc-pvdz-jkfit\"\n[metric]\nwrite = true\n"),
             &examples().join("../tests/data"),

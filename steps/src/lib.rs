@@ -94,6 +94,7 @@ pub use fb_integrals::df_eri::{
 pub use steps::casci::options::{CasciStart, CasciTable};
 pub use steps::casci::rasci::RasciTable;
 pub use steps::casci::{CasciOutput, CasciStep, KeepReference, RasciStep};
+pub use steps::caspt2::nac::Caspt2NacRecord;
 pub use steps::caspt2::options::{Caspt2Table, Multistate};
 pub use steps::caspt2::response::{
     Caspt2ResponseOutput, Caspt2ResponseReport, Caspt2ResponseStep, Caspt2ResponseTable,
@@ -133,7 +134,9 @@ pub use steps::core_hamiltonian::{CoreHamiltonianOutput, CoreHamiltonianStep};
 pub use steps::cubes::CubicTable;
 pub use steps::cubic::{Cubic, CubicOutput};
 pub use steps::cubic_response::{CubicResponseOutput, CubicResponseStep};
-pub use steps::densities::{Casscf, Ccsd, Densities, DensitiesOutput, Method, Mp2, Nevpt2, Scf};
+pub use steps::densities::{
+    Caspt2, Casscf, Ccsd, Densities, DensitiesOutput, Method, Mp2, Nevpt2, Scf,
+};
 pub use steps::df_cubic::{DfCubic, DfCubicOutput};
 pub use steps::eom::left::{EomLeftOutput, EomLeftStep};
 pub use steps::eom::options::EomTable;
@@ -300,7 +303,8 @@ pub fn plan(bus: Arc<MainBus>) -> Result<Plan<MainBus>> {
 /// `[gradient]`, NEVPT2's the CASSCF's behind `nevpt2_response` and CASPT2's
 /// behind `caspt2_response`,
 /// [`Multipoles<Scf>`](Multipoles) or `Multipoles<Mp2>` for
-/// `[multipoles]`, [`Nac<Casscf>`](Nac) or `Nac<Nevpt2>` for `[nac]`,
+/// `[multipoles]`, [`Nac<Casscf>`](Nac), `Nac<Nevpt2>` or `Nac<Caspt2>`
+/// for `[nac]`,
 /// [`Hessian<Scf>`](Hessian), `Hessian<Mp2>`, `Hessian<Ccsd>` or `Hessian<Casscf>` for
 /// `[hessian]`, NEVPT2's the CASSCF's behind `nevpt2_response`,
 /// [`Cubic<Scf>`](Cubic) for `[cubic]`; and under `[eom] properties =
@@ -346,9 +350,10 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
             || config.tables.at(<Hessian<Scf> as Entry>::TABLE).is_some()
             || config.tables.at(<Cubic<Scf> as Entry>::TABLE).is_some()
             || steps::nevpt2::response::coupling_states(config).is_some());
-    // CASPT2's gradient the same way (`docs/caspt2_gradient.md`, "Steps").
+    // CASPT2's gradient and coupling the same way (`docs/caspt2_gradient.md`, "Steps").
     let caspt2_gradient = method.name == Caspt2Step::NAME
-        && config.tables.at(<Gradient<Scf> as Entry>::TABLE).is_some();
+        && (config.tables.at(<Gradient<Scf> as Entry>::TABLE).is_some()
+            || steps::caspt2::response::pair_states(config).is_some());
     let mut out = Vec::new();
     let mut held = Vec::new();
     match nevpt2_gradient || caspt2_gradient {
@@ -377,7 +382,7 @@ fn requests(config: &Config) -> Result<(Vec<&'static registry::Row>, Vec<&'stati
                 r.kind == StepKind::Property && r.table == table && r.method == Some(method)
             })
         };
-        // CASPT2 implements the CASSCF's gradient alone.
+        // CASPT2 implements the CASSCF's gradient alone, its coupling its own.
         let gradient = table == <Gradient<Scf> as Entry>::TABLE;
         let over = registry::over(method).filter(|_| gradient || method != Caspt2Step::NAME);
         of(method).or_else(|| over.and_then(of))

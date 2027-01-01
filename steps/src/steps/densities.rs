@@ -45,6 +45,7 @@ use fb_core_gpu::flow::{Step, StepStreams, upload};
 use crate::bus::{Dims, MainBus, Shared};
 use crate::files::{File, HostArray};
 use crate::steps::GPU0;
+use crate::steps::caspt2::Caspt2Step;
 use crate::steps::casscf::CasscfStep;
 use crate::steps::ccsd::CcsdStep;
 use crate::steps::mp2::Mp2Step;
@@ -89,6 +90,11 @@ pub struct Casscf;
 #[derive(Clone, Copy)]
 pub struct Nevpt2;
 
+/// CASPT2, for what it implements apart from the CASSCF's rows: its
+/// coupling, `Nac<Caspt2>` (`docs/derivatives.md`, "The property steps").
+#[derive(Clone, Copy)]
+pub struct Caspt2;
+
 impl Method for Scf {
     const ENERGY: &'static str = <ScfStep as Step<MainBus>>::NAME;
 }
@@ -107,6 +113,10 @@ impl Method for Casscf {
 
 impl Method for Nevpt2 {
     const ENERGY: &'static str = <Nevpt2Step as Step<MainBus>>::NAME;
+}
+
+impl Method for Caspt2 {
+    const ENERGY: &'static str = <Caspt2Step as Step<MainBus>>::NAME;
 }
 
 /// The `densities` step of method `M`, one impl a method.
@@ -137,7 +147,7 @@ impl DensitiesOutput {
 
     /// The CASSCF's passes' D and W on the host past the first, `(D, W)`
     /// a pass: the other QD states' of `[gradient] roots`, then with
-    /// `[gradient]` beside the QD-NEVPT2 coupling its passes'; none
+    /// `[gradient]` beside a multistate coupling its passes'; none
     /// otherwise.
     pub fn coupling(&self) -> impl Iterator<Item = (&[f64], &[f64])> {
         let len = self.d.len();
