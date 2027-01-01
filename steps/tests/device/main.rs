@@ -28,6 +28,7 @@ mod caspt2_doublet_device;
 mod caspt2_doublet_gradient_device;
 mod caspt2_gradient_device;
 mod caspt2_nac_device;
+mod caspt2_nac_dynamic_device;
 mod caspt2_outside_ras_device;
 mod caspt2_ras_device;
 mod caspt2_ras_xms_device;

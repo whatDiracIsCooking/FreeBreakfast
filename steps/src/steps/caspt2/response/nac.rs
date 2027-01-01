@@ -3,7 +3,9 @@
 //! states` after the states' on the same tenants, over the same forward.
 //! Without `[nac] pieces` one, h_PQ's folded with (E_Q − E_P)
 //! (d^CAS + d^XMS + d^PT2)'s ([`Solves::folded`]); with them h_PQ's,
-//! d^CAS's, d^XMS's and d^PT2's, each its own ([`Solves::apart`]).
+//! d^CAS's, d^XMS's and d^PT2's, each its own ([`Solves::apart`]). At
+//! dynamic weights h_PQ's, d^XMS's and the folded sum's take q and u, and
+//! d^CAS's and d^PT2's are each moved by its own u ([`Roots::correct`]).
 
 use fb_core::error_handling::Status;
 use fb_core_gpu::budget::PinnedScratch;
@@ -20,7 +22,7 @@ use super::average::reference;
 use super::coupling::{Coupling, CouplingReport};
 use super::output::{Caspt2ResponseOutput, Caspt2ResponseReport};
 use super::solve::{Answer, On};
-use crate::steps::nevpt2::response::dynamic::Solve;
+use crate::steps::nevpt2::response::dynamic::{Roots, Solve};
 use crate::steps::nevpt2::response::nac::Combinations;
 
 /// A coupling's tenants and what its solves read beside the states'.
@@ -36,7 +38,10 @@ pub(super) struct Pairing<'l, 'i> {
 
 /// What the states' solves hand the coupling's.
 pub(super) struct Own<'r, 'h, 'p, 'd, 'l, 'i> {
+    /// Its `dynamic` unset: each solve takes the term off `roots`.
     pub(super) response: Response<'r, 'h, 'p, 'd>,
+    /// At dynamic weights, the roots, solved.
+    pub(super) roots: Option<&'r mut Roots<'l>>,
     pub(super) answer: Answer<'l>,
     pub(super) pairing: Pairing<'l, 'i>,
 }
@@ -48,6 +53,7 @@ struct Solves<'a, 'l, 'i> {
     energy: &'a XmsEnergy,
     pq: &'a Pair,
     k: &'a mut Coupling,
+    roots: Option<&'a mut Roots<'l>>,
     answer: Answer<'l>,
     own: Pairing<'l, 'i>,
 }
@@ -80,6 +86,7 @@ pub(super) fn solve(
         energy,
         pq: &pq,
         k,
+        roots: own.roots,
         answer: own.answer,
         own: own.pairing,
     };
@@ -105,6 +112,7 @@ impl Solves<'_, '_, '_> {
             energy,
             pq,
             k,
+            roots,
             mut answer,
             own,
         } = self;
@@ -121,8 +129,10 @@ impl Solves<'_, '_, '_> {
             w: &pq.w,
             rotation: Some(pq),
         };
+        let dynamic = roots.as_ref().map(|roots| roots.dynamic(at.energies));
         let response = Response {
             tolerance: to,
+            dynamic: dynamic.as_ref(),
             extra: Some((&end[..combinations.count], pq.ediff)),
             ..response
         };
@@ -158,13 +168,14 @@ impl Solves<'_, '_, '_> {
         out: &mut Caspt2ResponseOutput,
         held: &mut Held<'_>,
         lagrange: &mut Tenants<'_>,
-        mut response: Response<'_, '_, '_, '_>,
+        response: Response<'_, '_, '_, '_>,
     ) -> Status {
         let Self {
             on,
             energy,
             pq,
             k,
+            roots,
             mut answer,
             own,
         } = self;
@@ -181,10 +192,12 @@ impl Solves<'_, '_, '_> {
             w: &pq.w,
             rotation: None,
         };
+        let dynamic = roots.as_ref().map(|roots| roots.dynamic(at.energies));
         let (mut sums, mut solved) = answer.parts(out.inactive(place));
         let to_h = Response {
             relaxed: &mut *response.relaxed,
             tolerance: of_h,
+            dynamic: dynamic.as_ref(),
             ..response
         };
         let h = lagrange.xms_lagrangian(held, at, &of, to_h, &mut sums, &mut solved)?;
@@ -199,9 +212,10 @@ impl Solves<'_, '_, '_> {
             b: given.b,
         };
         let (mut sums, mut solved) = answer.parts(out.inactive(place + 1));
-        response.tolerance = to;
         let to_xms = Response {
             relaxed: &mut *response.relaxed,
+            tolerance: to,
+            dynamic: dynamic.as_ref(),
             ..response
         };
         let xms = lagrange.xms_rotation(held, at, &of, to_xms, &mut sums, &mut solved)?;
@@ -218,7 +232,7 @@ impl Solves<'_, '_, '_> {
             start: None,
             dynamic: None,
         };
-        let [cas, pt2] = combinations.apart(held, &point, &t, solve, &mut k.combined, None)?;
+        let [cas, pt2] = combinations.apart(held, &point, &t, solve, &mut k.combined, roots)?;
         combinations.motions(held, &mut k.combined.motion, own.end)?;
         k.report = CouplingReport {
             ediff: pq.ediff,

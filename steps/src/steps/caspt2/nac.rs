@@ -18,145 +18,47 @@
 //! (E_Q − E_P), `heff_gap`, `root_gap` (null where no term divides by one),
 //! `max_zeta`, and h_PQ's, d^CAS's, d^XMS's and d^PT2's `residuals` and
 //! `products` a load reads; with `pieces`, `numerator` (h_PQ), `cas`,
-//! `xms`, `pt2` and `csf`, `n_atom` rows of 3 each. A record of another
-//! pair, form, shift or options, or over another count of roots, is
-//! refused.
+//! `xms`, `pt2` and `csf`, `n_atom` rows of 3 each; with `[casscf]
+//! dynamic_weights_beta`, `dynamic_weights_beta`, the converged `weights`
+//! and `mix`, a root each of h_PQ's diag V + q + u, d^CAS's u, d^XMS's
+//! q + u and d^PT2's u, without `pieces` the folded sum's and zeros. A
+//! record of another pair, form, shift, options or β, or over another count
+//! of roots, is refused.
 
 use std::marker::PhantomData;
 
 use fb_core::error_handling::{Error, Result, Status};
 use fb_core::primitives::max_abs;
-use fb_core_gpu::budget::{Budget, HeapBuf, Lease};
+use fb_core_gpu::budget::{Budget, Lease};
 use fb_core_gpu::flow::{Held, Slot, Step, StepStreams, View};
 use fb_core_gpu::scope;
 use fb_mrpt::caspt2::nac::coupling;
 use fb_mrpt::intermediates::Lowerings;
-use serde::{Deserialize, Serialize};
 
+pub use self::record::Caspt2NacRecord;
+use self::record::{Scalars, coupling_record, set_coupling_record};
 use super::Caspt2Step;
-use super::options::Multistate;
 use super::response::{Caspt2ResponseStep, pair_states};
 use crate::bus::{Config, Dims, MainBus, Shared};
-use crate::files::{self, File, HostArray, read_back};
+use crate::files::{self, File, HostArray};
 use crate::steps::casscf::CasscfStep;
 use crate::steps::densities::{Caspt2, Casscf, Method};
 use crate::steps::gradient::df::DfGradient;
-use crate::steps::nac::{FILE, Nac, NacOutput, NacTable, RECORD, rows};
+use crate::steps::nac::{FILE, Nac, NacOutput, NacTable, RECORD};
 use crate::steps::one_electron_gradient::OneElectronGradient;
 use crate::steps::{Entry, StepKind, aux_basis};
+
+mod record;
 
 /// [`coupling`]'s order, h_PQ, d^CAS, d^XMS and d^PT2, in `df_gradient`'s
 /// with `[nac] pieces`, which takes the two with an extra MO adjoint first.
 const APART: [usize; 4] = [0, 2, 1, 3];
 
-/// CASPT2's part of [`NacOutput`], `Nac<Caspt2>`'s: the XMS-CASPT2 coupling
-/// (`docs/caspt2_gradient.md`, "The coupling"), `n_atom × 3` at `3 A + k`,
-/// bohr⁻¹,
-///
-/// ```text
-/// d_PQ = h_PQ / (E_Q − E_P) + d^CAS + d^XMS + d^PT2
-/// ```
-///
-/// by [`fb_mrpt::caspt2::nac::coupling`], d^CAS and d^PT2 with their
-/// basis motion's CSF term. The output's total is by `[nac] mult_ediff` and
-/// `use_etfs`; this is, with `[nac] pieces`, the four apart, H_eff's
-/// spectrum, U, the gaps and the solves' residuals, which `nac.json`
-/// records.
-pub struct Caspt2NacRecord {
-    /// With `pieces` h_PQ, d^CAS, d^XMS and d^PT2, `3 n_atom` each; else
-    /// empty.
-    pieces: HeapBuf<f64>,
-    eigenvalues: HeapBuf<f64>,
-    eigenvectors: HeapBuf<f64>,
-    rotation: HeapBuf<f64>,
-    record: Scalars,
-}
-
-/// What `nac.json` holds beside the arrays.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-struct Scalars {
-    states: [usize; 2],
-    multistate: Multistate,
-    shift: f64,
-    imaginary_shift: f64,
-    mult_ediff: bool,
-    use_etfs: bool,
-    pieces: bool,
-    ediff: f64,
-    heff_gap: f64,
-    root_gap: Option<f64>,
-    max_zeta: f64,
-    residuals: [f64; 4],
-    products: [usize; 4],
-}
-
-impl Caspt2NacRecord {
-    /// With `[nac] pieces`, h_PQ (hartree/bohr), d^CAS, d^XMS and d^PT2
-    /// (bohr⁻¹), the second and the last with their CSF terms; none
-    /// otherwise.
-    #[must_use]
-    pub fn pieces(&self) -> Option<[&[f64]; 4]> {
-        let len = self.pieces.len() / 4;
-        (len > 0).then(|| std::array::from_fn(|k| &self.pieces[k * len..(k + 1) * len]))
-    }
-
-    /// H_eff's eigenvalues, hartree, ascending.
-    #[must_use]
-    pub fn eigenvalues(&self) -> &[f64] {
-        &self.eigenvalues
-    }
-
-    /// R, H_eff's eigenvectors over the rotated states, R_IP at `I n + P`.
-    #[must_use]
-    pub fn eigenvectors(&self) -> &[f64] {
-        &self.eigenvectors
-    }
-
-    /// U, the rotated states over the CASSCF's roots, U_JI at `J n + I`.
-    #[must_use]
-    pub fn rotation(&self) -> &[f64] {
-        &self.rotation
-    }
-
-    /// The smallest gap of two CASSCF roots a term divides by, hartree;
-    /// none where no term does, the folded coupling at equal weights.
-    #[must_use]
-    pub fn root_gap(&self) -> Option<f64> {
-        self.record.root_gap
-    }
-
-    /// h_PQ's, d^CAS's, d^XMS's and d^PT2's true residuals; without
-    /// `pieces` the one solve's and zeros.
-    #[must_use]
-    pub fn residuals(&self) -> [f64; 4] {
-        self.record.residuals
-    }
-}
-
-/// `nac.json`.
-#[derive(Serialize, Deserialize)]
-struct Record {
-    #[serde(flatten)]
-    scalars: Scalars,
-    eigenvalues: Vec<f64>,
-    eigenvectors: Vec<f64>,
-    rotation: Vec<f64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    numerator: Vec<[f64; 3]>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    cas: Vec<[f64; 3]>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    xms: Vec<[f64; 3]>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pt2: Vec<[f64; 3]>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    csf: Vec<[f64; 3]>,
-}
-
 impl Step<MainBus> for Nac<Caspt2> {
     const NAME: &'static str = "nac";
     type Output = NacOutput;
     type Reads = (
+        CasscfStep,
         Caspt2ResponseStep,
         DfGradient<Casscf>,
         Option<OneElectronGradient<Casscf>>,
@@ -168,8 +70,9 @@ impl Step<MainBus> for Nac<Caspt2> {
     }
 
     /// The total, the numerator and the CSF terms on the heap, `3 n_atom`
-    /// each, with `pieces` four more, H_eff's eigenvalues, R and U. No
-    /// scratch: the passes are `df_gradient`'s.
+    /// each, with `pieces` four more, H_eff's eigenvalues, R and U, with
+    /// dynamic weights the weights and the four mixes. No scratch: the
+    /// passes are `df_gradient`'s.
     ///
     /// # Errors
     /// None past setup's: the pair is `[nac]`'s, checked there.
@@ -182,6 +85,8 @@ impl Step<MainBus> for Nac<Caspt2> {
             config.options::<CasscfStep>().nroots,
         );
         let (p, q) = pair_states(config).unwrap_or_default();
+        let beta = config.options::<CasscfStep>().dynamic_weights_beta;
+        let dynamic = beta.map_or(0, |_| r);
         Ok(NacOutput {
             total: budget.heap(len),
             numerator: budget.heap(len),
@@ -193,6 +98,8 @@ impl Step<MainBus> for Nac<Caspt2> {
                 eigenvalues: budget.heap(r),
                 eigenvectors: budget.heap(r * r),
                 rotation: budget.heap(r * r),
+                weights: budget.heap(dynamic),
+                mix: budget.heap(4 * dynamic),
                 record: Scalars {
                     states: [p, q],
                     multistate: caspt2.multistate,
@@ -201,6 +108,7 @@ impl Step<MainBus> for Nac<Caspt2> {
                     mult_ediff: nac.mult_ediff,
                     use_etfs: nac.use_etfs,
                     pieces: nac.pieces,
+                    dynamic_weights_beta: beta,
                     ..Scalars::default()
                 },
             }),
@@ -264,6 +172,22 @@ impl Step<MainBus> for Nac<Caspt2> {
         n.eigenvalues.copy_from_slice(response.eigenvalues());
         n.eigenvectors.copy_from_slice(&k.eigenvectors);
         n.rotation.copy_from_slice(&k.rotation);
+        if !n.weights.is_empty() {
+            n.weights.copy_from_slice(view.read(CasscfStep).weights());
+            // The functionals with an extra MO adjoint are the response's
+            // last: h_PQ's or the fold's, then d^XMS's. Folded, d^CAS's and
+            // d^PT2's own stay zeros.
+            let adjoints = response.passes();
+            let own = adjoints.len() - if k.pieces { 2 } else { 1 };
+            let xms = match k.pieces {
+                true => adjoints[own + 1].mix,
+                false => &k.combined.u[0],
+            };
+            let mixes = [adjoints[own].mix, &k.combined.u[0], xms, &k.combined.u[1]];
+            for (to, mix) in n.mix.chunks_mut(n.weights.len()).zip(mixes) {
+                to.copy_from_slice(mix);
+            }
+        }
         let r = &k.report;
         n.record = Scalars {
             ediff: r.ediff,
@@ -296,73 +220,6 @@ impl Step<MainBus> for Nac<Caspt2> {
     ) -> Status {
         files::write(out, view, held, streams, scratch)
     }
-}
-
-/// `nac.json` from `out`.
-fn coupling_record(out: &NacOutput, _: &Shared) -> serde_json::Value {
-    let Some(n) = &out.caspt2 else {
-        return serde_json::Value::Null;
-    };
-    let pieces = n.pieces();
-    let piece = |k: usize| pieces.map_or_else(Vec::new, |p| rows(p[k]));
-    let record = Record {
-        scalars: n.record,
-        eigenvalues: n.eigenvalues.to_vec(),
-        eigenvectors: n.eigenvectors.to_vec(),
-        rotation: n.rotation.to_vec(),
-        numerator: piece(0),
-        cas: piece(1),
-        xms: piece(2),
-        pt2: piece(3),
-        csf: pieces.map_or_else(Vec::new, |_| rows(&out.csf)),
-    };
-    serde_json::to_value(record).expect("the record is plain numbers")
-}
-
-/// `nac.json` read back into `out`: refused, `InvalidConfig` naming the
-/// table and the file, for another pair, form, shift or options, over
-/// another count of roots or atoms.
-fn set_coupling_record(out: &mut NacOutput, _: &Shared, value: serde_json::Value) -> Status {
-    let r: Record = read_back::<Nac<Caspt2>, _>(RECORD, value)?;
-    let Some(n) = out.caspt2.as_mut() else {
-        return Ok(());
-    };
-    let of = |s: &Scalars| {
-        let options = (s.mult_ediff, s.use_etfs, s.pieces);
-        let shifts = (s.shift, s.imaginary_shift);
-        (s.states, s.multistate, shifts, options)
-    };
-    let len = out.total.len();
-    let atoms = if n.record.pieces { len / 3 } else { 0 };
-    let pieces = [&r.numerator, &r.cas, &r.xms, &r.pt2];
-    if of(&r.scalars) != of(&n.record)
-        || r.eigenvalues.len() != n.eigenvalues.len()
-        || r.eigenvectors.len() != n.eigenvectors.len()
-        || r.rotation.len() != n.rotation.len()
-        || pieces.iter().any(|piece| piece.len() != atoms)
-        || r.csf.len() != atoms
-    {
-        return Err(Error::config(format!(
-            "[{}] load = true: '{RECORD}' is {:?} (states, multistate, (shift, imaginary_shift), \
-             (mult_ediff, use_etfs, pieces)) over {} roots, not the run's {:?} over {}",
-            Nac::<Caspt2>::TABLE,
-            of(&r.scalars),
-            r.eigenvalues.len(),
-            of(&n.record),
-            n.eigenvalues.len()
-        )));
-    }
-    n.record = r.scalars;
-    n.eigenvalues.copy_from_slice(&r.eigenvalues);
-    n.eigenvectors.copy_from_slice(&r.eigenvectors);
-    n.rotation.copy_from_slice(&r.rotation);
-    if atoms > 0 {
-        for (to, piece) in n.pieces.chunks_exact_mut(len).zip(pieces) {
-            to.copy_from_slice(piece.as_flattened());
-        }
-        out.csf.copy_from_slice(r.csf.as_flattened());
-    }
-    Ok(())
 }
 
 /// `nac.json` and `nac.npy` (the module doc's "Its files").

@@ -15,7 +15,8 @@
 //! 1. [`Folded::new`] splits T over the input roots by the pairs' weights.
 //!    A pair of equal weights has d^CAS's and d^XMS's pair terms cancel, and
 //!    neither is formed: no term divides by its gap, which may be zero. A
-//!    pair of unequal weights keeps d^CAS's.
+//!    pair of unequal weights, `fb_mcscf::zvector::rotating_pairs`', keeps
+//!    d^CAS's.
 //! 2. [`Tenants::xms_transition_density`] is D^X = D^PT2 + Σ T_MN γ^MN over
 //!    the first kind, whose CSF part is d^CAS's there.
 //! 3. `fb_mcscf::nac::Tenants::combination_rhs` at the second kind's T
@@ -24,6 +25,10 @@
 //!    [`Response::extra`], and its P joins ζ's pair matrix there.
 //! 4. [`Tenants::xms_lagrangian`] at W^PQ with [`Multistate::rotation`]
 //!    adds d^XMS's bars to its own, and its extra MO adjoint is so the sum's.
+//!
+//! At dynamic weights that solve is the transposed one: by linearity its u is
+//! every functional's, and its q h_PQ's and d^XMS's, the two that read the
+//! weights through f^SA.
 //!
 //! One derivative pass follows, and [`coupling`] of it alone, at the one
 //! basis motion; apart, [`coupling`] takes h_PQ's, d^CAS's, d^XMS's and
@@ -35,6 +40,7 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::device::{DeviceSliceMut, GpuResources, HostSliceMut, part_mut};
+use fb_mcscf::zvector::rotating_pairs;
 use fb_recipes::einsum::{Block, permute};
 
 use super::{Pair, over_roots, root_gap};
@@ -75,6 +81,9 @@ impl Folded {
     /// // At equal weights two roots may meet; at others they may not.
     /// let close = [-1.0, -1.0];
     /// let level = Folded::new(&pq, &one, &[0.5, 0.5], &close).unwrap();
+    /// // Equal is the Z-vector's equal, which rotates no such pair.
+    /// let near = Folded::new(&pq, &one, &[0.5, 0.5 + 1e-10], &close).unwrap();
+    /// assert_eq!(near, level);
     /// assert_eq!((level.level, level.t, level.gap), (pq.t.clone(), vec![0.0; 4], f64::INFINITY));
     /// assert!(Folded::new(&pq, &one, &[0.6, 0.4], &close).is_err());
     /// ```
@@ -88,28 +97,18 @@ impl Folded {
     )]
     pub fn new(pair: &Pair, u: &[f64], weights: &[f64], energies: &[f64]) -> Result<Self> {
         let n = weights.len();
-        let whole = over_roots(pair, u);
-        #[expect(
-            clippy::float_cmp,
-            reason = "a pair rotates where its two weights differ at all, as zvector::rotating_pairs"
-        )]
-        let of = |rotates: bool| -> Vec<f64> {
-            (whole.iter().enumerate())
-                .map(
-                    |(at, t)| match (weights[at % n] != weights[at / n]) == rotates {
-                        true => *t,
-                        false => 0.0,
-                    },
-                )
-                .collect()
-        };
-        let t = of(true);
+        let mut t = over_roots(pair, u);
+        let mut level: Vec<f64> = t.iter().map(|_| 0.0).collect();
+        let pairs = (0..n).flat_map(|r| (r + 1..n).map(move |s| (r, s)));
+        for ((r, s), rotates) in pairs.zip(rotating_pairs(weights)) {
+            if !rotates {
+                for at in [r + n * s, s + n * r] {
+                    level[at] = std::mem::take(&mut t[at]);
+                }
+            }
+        }
         let gap = root_gap(pair, &t, energies)?;
-        Ok(Self {
-            t,
-            level: of(false),
-            gap,
-        })
+        Ok(Self { t, level, gap })
     }
 }
 

@@ -43,9 +43,8 @@ const EPSILON_BAR: f64 = 1e-6;
 /// beside their reassociation. The step sums its terms into H, takes
 /// `asymmetry = max |H_rc − H_cr|`, then sets each pair to its mean
 /// (`fb_integrals_host::df_hessian::symmetrize`); each term is written as
-/// summed, none symmetrized on its own, so the terms sum to the raw
-/// `H_rc`, and `|H_rc − (H_rc + H_cr) / 2| = |H_rc − H_cr| / 2`, at most
-/// half the asymmetry, which the pair that sets it reaches.
+/// summed, so the terms sum to the raw `H_rc`, and `|H_rc − (H_rc + H_cr) / 2|
+/// = |H_rc − H_cr| / 2`, half the asymmetry at most, which its pair reaches.
 const PAIR_MEAN: f64 = 0.5;
 
 /// The most a cubic's symmetrizing moves an element, a fraction of its
@@ -63,7 +62,7 @@ const ORBIT_MEAN: f64 = 5.0 / 6.0;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 89] = [
+const EXAMPLES: [&str; 90] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -111,6 +110,7 @@ const EXAMPLES: [&str; 89] = [
     "caspt2_sa_gradient.toml",
     "xms_caspt2_gradient.toml",
     "xms_caspt2_nac.toml",
+    "xms_caspt2_dw_nac.toml",
     "xms_caspt2_dw_gradient.toml",
     "xms_caspt2.toml",
     "xdw_caspt2_dw.toml",

@@ -30,7 +30,7 @@ commutator_tolerance = 1e-10
 [casscf]               # the reference: two roots or more; a [casci] or a [rasscf] is refused
 ncas = 3
 nelecas = 4
-nroots = 3             # equal weights; weights = [...] takes unequal ones; dynamic_weights_beta is refused beside [nac]
+nroots = 3             # equal weights; weights = [...] takes unequal ones; dynamic_weights_beta sets them (xms_caspt2_dw_nac.toml)
 conv_tol = 1e-12
 conv_tol_grad = 1e-10  # the Lagrangians' orbital gradient is the CASSCF's: tighten it
 max_cycle = 200

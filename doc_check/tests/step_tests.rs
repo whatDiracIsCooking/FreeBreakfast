@@ -157,6 +157,11 @@ const STAYS: &[(&str, &str)] = &[
          solves' numbers are fb-mrpt's",
     ),
     (
+        "caspt2_nac_dynamic_device",
+        "its subject is the same at dynamic weights, each piece with its q and u: one CASSCF, \
+         loaded by a chain run a pair or an option",
+    ),
+    (
         "nevpt2_empty_core_gradient_device",
         "its subject is the NEVPT2 gradient chain from the config on a space with no core, \
          whose stage the chain lays (#6068), against a committed difference of the chain's \
