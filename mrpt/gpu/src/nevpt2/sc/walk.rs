@@ -1,5 +1,5 @@
 //! Walks one class over its batches on gpu0: its intermediates, each batch's
-//! slabs and tables, Sijrs's fold and a one-function class's η.
+//! slabs and tables and a one-function class's η.
 
 use std::ops::{DerefMut, Range};
 
@@ -11,10 +11,9 @@ use fb_core_gpu::device::{
     split_at_mut,
 };
 use fb_core_gpu::turn_read;
-use fb_recipes::divide_t1;
 use fb_recipes::einsum::{Block, permute};
 
-use super::finish::{Tables, Tally, finish, sijrs_nearest};
+use super::finish::{Tables, Tally, finish};
 use super::plan::{fit, plan};
 use super::tables::{
     Src, Term, builds, extent, h_terms, h1e_v_dims, norm_builds, norm_terms, one_function,
@@ -22,8 +21,9 @@ use super::tables::{
 };
 use super::{ClassEnergy, NUMERICAL_ZERO};
 use crate::class::{Batch, Class};
+use crate::class_solve::{sijrs, sijrs_nearest};
 use crate::inputs::EnergyInputs;
-use crate::integrals::{BlockSource, Counts, ExtBlock, slab};
+use crate::integrals::{BlockSource, Counts, slab};
 use crate::intermediates::{Intermediate, make, quadratic};
 
 /// [`class_energy`]'s body, of the state's own entry (`own`) or of a
@@ -59,6 +59,20 @@ pub(super) fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
     if !walked(class, counts) {
         return Ok((ClassEnergy::none(), f64::INFINITY));
     }
+    if class == Class::Sijrs {
+        let (norm, energy) = sijrs(gpu, counts, blocks, inputs, batch, host, scratch)?;
+        let energy = ClassEnergy {
+            norm,
+            energy,
+            amplitudes: Vec::new(),
+        };
+        let nearest = if own {
+            sijrs_nearest(inputs.e_core, inputs.e_virt)
+        } else {
+            f64::INFINITY
+        };
+        return Ok((energy, nearest));
+    }
     let host_len = host.as_ref().map_or(0, HostSlice::len);
     let width = match batch {
         Batch::Width(w) => w,
@@ -84,14 +98,6 @@ pub(super) fn walk<H: HostSliceMut<f64> + DerefMut<Target = [f64]>>(
         own,
         host,
     };
-    if class == Class::Sijrs {
-        let nearest = if own {
-            sijrs_nearest(inputs.e_core, inputs.e_virt)
-        } else {
-            f64::INFINITY
-        };
-        return Ok((walk.sijrs(blocks, plan.step, scratch)?, nearest));
-    }
     let mut kept = None;
     let amplitudes = match into {
         Some(into) => into,
@@ -173,110 +179,6 @@ impl<H: HostSliceMut<f64> + DerefMut<Target = [f64]>> Walk<'_, '_, H> {
         let out = f(&end[..src.len()]);
         *self.host = Some(end);
         Ok(out)
-    }
-
-    /// `values`, `dst.len()` of them, up into `dst` through the host end.
-    #[track_caller]
-    fn put(
-        &mut self,
-        dst: &mut impl DeviceSliceMut<f64>,
-        values: impl Iterator<Item = f64>,
-    ) -> Status {
-        let mut end = fb_mcscf::home(self.host, "nevpt2 SC's");
-        for (to, v) in end[..dst.len()].iter_mut().zip(values) {
-            *to = v;
-        }
-        *self.host = Some(turn_read!(self.gpu.stream().upload(dst, end)?)?);
-        Ok(())
-    }
-
-    /// Sijrs: per slab, `g` permuted to `[j, i, a, b]`, θ, its norm, θ
-    /// over D, its energy (the module's table).
-    #[track_caller]
-    fn sijrs(
-        &mut self,
-        blocks: &impl BlockSource,
-        step: usize,
-        scratch: &mut impl DeviceSliceMut<f64>,
-    ) -> Result<ClassEnergy> {
-        let gpu = self.gpu;
-        let (nc, nv) = (self.counts.core, self.counts.virt);
-        let len = step * nv * nc * nv;
-        let (mut slab_buf, mut rest) = split_at_mut(scratch, len);
-        let (mut gp, mut rest) = split_at_mut(&mut rest, len);
-        let (mut w, mut rest) = split_at_mut(&mut rest, nc * nv * nv);
-        let (mut eps, mut acc) = split_at_mut(&mut rest, nc);
-        // The "virtual" energy of each (i, a, b): ε_a + ε_b − ε_i.
-        let (e_core, e_virt) = (self.inputs.e_core, self.inputs.e_virt);
-        let values = e_core.iter().flat_map(|&ei| {
-            e_virt
-                .iter()
-                .flat_map(move |&ea| e_virt.iter().map(move |&eb| ea + eb - ei))
-        });
-        self.put(&mut w, values)?;
-        self.put(&mut eps, e_core.iter().copied())?;
-        gpu.stream().zero(&mut part_mut(&mut acc, 0, 2))?;
-        let mut b0 = 0;
-        while b0 < nc {
-            let b1 = (b0 + step).min(nc);
-            let nb = b1 - b0;
-            let len = nb * nv * nc * nv;
-            // Not `blas_extent`, whose refusal is `Unsupported`.
-            let k = i32::try_from(len).map_err(|_| {
-                Error::config(format!(
-                    "nevpt2 Sijrs: a slab of {len} is past the BLAS's 32-bit dispatch"
-                ))
-            })?;
-            let mut g = part_mut(&mut slab_buf, 0, len);
-            slab(
-                gpu,
-                self.counts,
-                blocks,
-                ExtBlock::Sijrs,
-                b0..b1,
-                &mut g,
-                &mut part_mut(&mut gp, 0, 0),
-            )?;
-            // gp[j, i, a, b] = g[i, a, j, b]; θ = 2 gp − gp[j, i, b, a],
-            // into the slab's buffer.
-            let laid = Block::whole(&[nc, nb, nv, nv]);
-            let from = Block::whole(&[nb, nv, nc, nv]).permuted(&[2, 0, 1, 3]);
-            let mut gpl = part_mut(&mut gp, 0, len);
-            permute(gpu, 1.0, (&g, &from), 0.0, (&mut gpl, &laid))?;
-            let gpr = part(&gpl, 0, len);
-            permute(gpu, 2.0, (&gpr, &laid), 0.0, (&mut g, &laid))?;
-            let swapped = laid.permuted(&[0, 1, 3, 2]);
-            permute(gpu, -1.0, (&gpr, &swapped), 1.0, (&mut g, &laid))?;
-            // Σ g θ, then θ / D, then Σ g θ / D, each a 1 × 1 gemm, not
-            // `fb_recipes::dot`: it sums onto the slabs before, in its order.
-            let mut norm = part_mut(&mut acc, 0, 1);
-            gpu.gemm(OP_N, OP_N, 1, 1, k, 1.0, &gpr, 1, &g, k, 1.0, &mut norm, 1)?;
-            let eps_vir = part(&w, b0 * nv * nv, nb * nv * nv);
-            divide_t1(gpu, &part(&eps, 0, nc), &eps_vir, &mut g)?;
-            let mut energy = part_mut(&mut acc, 1, 1);
-            gpu.gemm(
-                OP_N,
-                OP_N,
-                1,
-                1,
-                k,
-                1.0,
-                &gpr,
-                1,
-                &g,
-                k,
-                1.0,
-                &mut energy,
-                1,
-            )?;
-            b0 = b1;
-        }
-        let sums = self.read(&part(&acc, 0, 2), |a| [a[0], a[1]])?;
-        Ok(ClassEnergy {
-            norm: sums[0],
-            energy: sums[1],
-            amplitudes: Vec::new(),
-        })
     }
 
     /// Any class but Sijrs: its intermediates, then its walk.

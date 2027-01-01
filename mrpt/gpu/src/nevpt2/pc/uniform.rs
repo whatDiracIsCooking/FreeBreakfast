@@ -56,14 +56,15 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::sc;
 use super::h1e_v_dims;
 use super::plan::Plan;
 use super::walk::intermediate;
 use crate::class::{
     Batch, Class, n1, one_body, shares, sizes, slab_dims, t_dims, t1_dims, tuples, walked, y_dims,
 };
-use crate::class_solve::{Solved, Walk, dispatch, matrices, regroup_scratch, relative_cut};
+use crate::class_solve::{
+    Solved, Walk, dispatch, matrices, regroup_scratch, relative_cut, sijrs_scratch,
+};
 use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::intermediates::{Intermediate, einsum_scratch, make_transition};
@@ -141,7 +142,7 @@ fn uniform_plan(
 /// regrouping, the solve's (three `(roots d)²` matrices, three vectors and
 /// the work) and the walk's (its slabs, every root's `y` and their
 /// contraction); pinned, the larger of `roots d` and every root's `y`.
-/// Sijrs's is `sc::scratch`'s.
+/// Sijrs's is SC's.
 ///
 /// ```
 /// use fb_mrpt::integrals::Counts;
@@ -169,7 +170,7 @@ pub fn uniform_scratch(
     };
     Class::ALL.iter().try_fold((0, 0), |(d, p), &class| {
         let (cd, cp) = if class == Class::Sijrs {
-            sc::scratch(class, counts, batch)?
+            sijrs_scratch(counts, batch)
         } else {
             let p = uniform_plan(class, counts, roots, width, lwork)?;
             (p.device, p.pinned)

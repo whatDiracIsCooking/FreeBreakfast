@@ -55,12 +55,8 @@
 //! order, by `quadratic` where a slab meets itself, another slab or a row
 //! of `h1e_v` through an intermediate or an RDM. `h1e_v` is a batch's
 //! rows of `h1e_v_sr` or `h1e_v_sir`, or its columns of `h1e_v_si`, laid
-//! dense by a permute first. **Sijrs** is `sijrs_kernel`'s
-//! fold: the slab permuted to `[j, i, a, b]`, θ by two permutes, its norm
-//! a dot, θ divided by `fb_recipes::divide_t1` over the occupied `ε_j` and
-//! the "virtual" `ε_a + ε_b − ε_i` of each `(i, a, b)` (the denominator
-//! is `ε_j − (ε_a + ε_b − ε_i)`), and its energy a second dot; PySCF
-//! applies no guard to it.
+//! dense by a permute first. **Sijrs** is the same in every theory: its
+//! two sums are `crate::class_solve`'s `sijrs`.
 //!
 //! **A transition entry** (QD-NEVPT2's (I, J), I ≠ J; [`super::qd`]) walks
 //! the norm table alone, over the pair's transition RDMs: the class's
@@ -79,6 +75,9 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut};
 
 use crate::class::{Batch, Class};
+#[cfg(doc)]
+use crate::class_solve::sijrs_nearest;
+use crate::class_solve::sijrs_scratch;
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 #[cfg(doc)]
@@ -91,7 +90,7 @@ mod plan;
 mod tables;
 mod walk;
 
-pub(super) use self::finish::{nearer, sijrs_nearest};
+pub(super) use self::finish::nearer;
 use self::plan::plan;
 pub(super) use self::plan::{Plan, fit};
 pub use self::tables::perturbers;
@@ -161,6 +160,9 @@ pub struct ClassEnergies {
 /// # Errors
 /// `InvalidConfig` for a contraction past the BLAS's 32-bit dispatch.
 pub fn scratch(class: Class, counts: &Counts, batch: Batch) -> Result<(usize, usize)> {
+    if class == Class::Sijrs {
+        return Ok(sijrs_scratch(counts, batch));
+    }
     let width = match batch {
         Batch::Width(w) => w,
         Batch::Budget => 1,

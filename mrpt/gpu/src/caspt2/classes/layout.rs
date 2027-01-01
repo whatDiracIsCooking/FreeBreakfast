@@ -12,7 +12,6 @@ use crate::class::{self, Batch, Class};
 use crate::class_solve;
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
-use crate::nevpt2::sc;
 
 /// The metric's intermediates of a class, each after those it reads: the
 /// last is S itself, or (Srs's) S's regrouping source; Srsi's S is dm1,
@@ -254,7 +253,7 @@ fn plan(class: Class, c: &Counts, width: usize, lwork: usize) -> Result<Plan> {
     let (d, extent) = class::sizes(class, c);
     let front = front_len(class, c);
     if class == Class::Sijrs {
-        let (device, pinned) = sc::scratch(class, c, Batch::Width(width))?;
+        let (device, pinned) = class_solve::sijrs_scratch(c, Batch::Width(width));
         return Ok(Plan {
             step: width,
             device: front + device,
@@ -315,7 +314,7 @@ fn plan(class: Class, c: &Counts, width: usize, lwork: usize) -> Result<Plan> {
 /// intermediates, S, A and T, then the largest of their build, PC's solve,
 /// the walk (its `y`, its slabs and their contraction) and the one-body
 /// rows' contraction; pinned, U, `y` or δ. Sijrs's is the front and
-/// `sc::scratch`'s. Beside them [`class_energy`] takes one `i32` on gpu0
+/// its own walk's. Beside them [`class_energy`] takes one `i32` on gpu0
 /// and one pinned, the eigensolves' flag. Sr's and Si's `n_act⁶` d3′ and
 /// `d² = n_act⁶` matrices are counted here, so a budget that cannot hold
 /// them refuses the class before anything is allocated.

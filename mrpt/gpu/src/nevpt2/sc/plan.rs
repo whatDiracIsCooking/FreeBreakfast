@@ -22,9 +22,10 @@ pub(in crate::nevpt2) struct Plan {
     pub(in crate::nevpt2) pinned: usize,
 }
 
-/// The forward walk of `class` at a batch of `width`, 0 the whole extent.
+/// The forward walk of `class`, any but Sijrs, at a batch of `width`, 0 the
+/// whole extent.
 pub(super) fn plan(class: Class, counts: &Counts, width: usize) -> Result<Plan> {
-    let (n, nc, nv) = (counts.act, counts.core, counts.virt);
+    let n = counts.act;
     let extent = extent(class, counts);
     let step = if width == 0 {
         extent
@@ -40,14 +41,6 @@ pub(super) fn plan(class: Class, counts: &Counts, width: usize) -> Result<Plan> 
         });
     }
     let slab_len = |b: ExtBlock| slab_dims(b, counts, step).iter().product::<usize>();
-    if class == Class::Sijrs {
-        let len = slab_len(ExtBlock::Sijrs);
-        return Ok(Plan {
-            step,
-            device: 2 * len + nc * nv * nv + nc + 2,
-            pinned: (nc * nv * nv).max(2),
-        });
-    }
     let made: usize = builds(class).iter().map(|b| b.len(n)).sum();
     let build = builds(class)
         .iter()

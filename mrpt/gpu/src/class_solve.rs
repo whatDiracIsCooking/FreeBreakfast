@@ -58,11 +58,13 @@ use crate::intermediates::Intermediate;
 
 mod finish;
 mod poles;
+mod sijrs;
 mod solve;
 mod walk;
 
 pub(crate) use self::finish::{couple, finish, finish_over, finish_shifted};
 pub(crate) use self::poles::Poles;
+pub(crate) use self::sijrs::{sijrs, sijrs_nearest, sijrs_scratch};
 pub(crate) use self::solve::{Modes, Sides, regroup_scratch};
 pub(crate) use self::walk::{Solved, Walk, u_at};
 

@@ -1,5 +1,5 @@
-//! Finishes a class's tables on the host into its norm, energy and amplitudes,
-//! and finds the smallest denominator a walk forms.
+//! Finishes a class's tables on the host into its norm, energy, amplitudes
+//! and smallest denominator.
 
 use super::NUMERICAL_ZERO;
 use crate::class::Class;
@@ -12,33 +12,6 @@ pub(in crate::nevpt2) fn nearer(a: f64, b: f64) -> f64 {
     } else {
         a.min(b)
     }
-}
-
-/// Sijrs's smallest denominator, `min |ε_a + ε_b − ε_i − ε_j|` over every
-/// `(i, j)` of the core energies `e_core` and `(a, b)` of the virtual
-/// `e_virt` (the module's table; PySCF guards none of them): for each
-/// hole pair and each `a`, the `b` nearest `ε_i + ε_j − ε_a` by a search
-/// of the sorted virtual energies, `n_virt` doubles held. Infinite with
-/// either empty, NaN with a NaN energy.
-pub(in crate::nevpt2) fn sijrs_nearest(e_core: &[f64], e_virt: &[f64]) -> f64 {
-    if e_core.iter().chain(e_virt).any(|e| e.is_nan()) {
-        return f64::NAN;
-    }
-    let mut sorted = e_virt.to_vec();
-    sorted.sort_by(f64::total_cmp);
-    let mut nearest = f64::INFINITY;
-    for (i, &e_i) in e_core.iter().enumerate() {
-        for &e_j in &e_core[i..] {
-            let hole = e_i + e_j;
-            for &e_a in &sorted {
-                let at = sorted.partition_point(|&e_b| e_b < hole - e_a);
-                for &e_b in &sorted[at.saturating_sub(1)..(at + 1).min(sorted.len())] {
-                    nearest = nearest.min((e_a + e_b - hole).abs());
-                }
-            }
-        }
-    }
-    nearest
 }
 
 /// One read's norm and H tables and where they sit in the class.
@@ -185,7 +158,8 @@ pub(super) fn finish(
 mod tests {
     use fb_core::testing::Seeded;
 
-    use super::{Class, Counts, Tables, Tally, finish, nearer, sijrs_nearest};
+    use super::{Class, Counts, Tables, Tally, finish, nearer};
+    use crate::class_solve::sijrs_nearest;
 
     /// A constructed spread of `len` values in `[lo, lo + width)`, the
     /// same every run.
