@@ -18,6 +18,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod caspt2_conditioning;
 mod caspt2_core_excited_refusal;
 mod caspt2_nac_coupling;
 mod caspt2_xdw_weights;

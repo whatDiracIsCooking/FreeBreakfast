@@ -85,13 +85,14 @@ and state 1's gradient within 1.3e-9.
 
 |dL| over the source's norm along root 1's own seeded CI direction, by the
 eleven-point difference at four steps, K_± refined; each step's run solves
-its point anew. Same box and day.
+its point anew. Same box and day, but d ε / σ_k, the gfx1200's of
+2027-01-01.
 
 | Weights | d ε / σ_k | h = 2⁻⁵ | 2⁻⁶ | 2⁻⁷ | 2⁻⁸ |
 |---|---|---|---|---|---|
-| equal | 3.1e-8 | +2.1e-8 | −1.0e-8 | +1.4e-8 | +1.5e-8 |
-| (0.5, 0.3, 0.2) | 2.7e-7 | −1.1e-7 | −4.8e-8 | +1.8e-7 | +3.6e-8 |
-| dynamic, β = 3 | 4.7e-7 | +1.3e-7 | +1.2e-7 | −1.6e-7 | +4.7e-8 |
+| equal | 4.7e-8 | +2.1e-8 | −1.0e-8 | +1.4e-8 | +1.5e-8 |
+| (0.5, 0.3, 0.2) | 4.0e-7 | −1.1e-7 | −4.8e-8 | +1.8e-7 | +3.6e-8 |
+| dynamic, β = 3 | 7.1e-7 | +1.3e-7 | +1.2e-7 | −1.6e-7 | +4.7e-8 |
 
 It does not fall with h and changes sign from run to run, so it is the
 multipliers' own error and not the difference's. Along the orbitals and
@@ -162,3 +163,38 @@ coupling with state 2 miss the bar along root 1's own CI direction, |dL|
 1.5e-8 and 3.9e-8 against 4.3e-9 and 3.8e-8, each the same to 2 % in all
 six; every other direction is at most 0.05 of it. σ_k there, and so
 d ε / σ_k, is not measured.
+
+## XDW's and RMS's thin state at dynamic weights
+
+State 1's W of the skew H₂CO SA-3 at β = 3, shift 0.2, CAS(4,3), cc-pVDZ:
+its d ε / σ_k is 6.6e-7, state 0's 2.5e-10 and state 2's 3.3e-13. Two runs'
+multipliers, each from its own solve of the point, against the five-point
+differences generated afresh at each step; |dL| over the source's norm along
+root 1's own CI direction, signed, and the largest along the other six. One
+gfx1200, HIP, 2027-01-01.
+
+| Form | h | Root 1's CI, first run | second | The others, largest |
+|---|---|---|---|---|
+| XDW, ζ = 50 | 2⁻⁵ | +3.4e-6 | +3.9e-6 | 2.8e-6 |
+| | 2⁻⁶ | −6.4e-8 | +4.4e-7 | 1.9e-7 |
+| | 2⁻⁷ | −2.7e-7 | +2.3e-7 | 3.6e-7 |
+| | 2⁻⁸ | −2.8e-7 | +2.2e-7 | 7.6e-8 |
+| | 2⁻¹¹ | −2.9e-7 | +2.2e-7 | 4.3e-8 |
+| | 2⁻¹², three times | −2.4e-7 to −3.2e-7 | +1.9e-7 to +2.6e-7 | 1.0e-7 |
+| | 2⁻¹³ | +8.3e-6 | +8.8e-6 | 1.9e-7 |
+| RMS | 2⁻⁵ | +4.2e-6 | +4.0e-6 | 3.5e-6 |
+| | 2⁻⁶ | +3.2e-7 | +1.2e-7 | 2.3e-7 |
+| | 2⁻⁷ | +8.7e-8 | −1.2e-7 | 2.6e-7 |
+| | 2⁻⁸ | +7.2e-8 | −1.3e-7 | 3.2e-8 |
+| | 2⁻¹¹ | +7.3e-8 | −1.3e-7 | 4.7e-8 |
+| | 2⁻¹², three times | +5.2e-8 to +1.1e-7 | −9.2e-8 to −1.5e-7 | 1.1e-7 |
+| | 2⁻¹³ | −1.1e-5 | −1.1e-5 | 9.5e-8 |
+
+At 2⁻⁹ and 2⁻¹⁰ a displaced point gains or loses a mode. From 2⁻⁸ to 2⁻¹²
+the two runs stay 5e-7 (XDW) and 2e-7 (RMS) apart along root 1's CI
+whatever the step, so that is the multipliers' own error and no stencil
+removes it; the differences' scatter is the others' column. It is held at
+d ε / σ_k there: against the committed reference four runs gave, of the
+source, 0.9e-8 to 8.7e-8 (XDW) and 5.8e-8 to 2.8e-7 (RMS), and at most 0.56
+of 1e-7 along every other direction. States 0 and 2 are at most 0.023 of
+1e-7 along every direction.

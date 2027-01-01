@@ -4,7 +4,8 @@
 //! a form over one forward's arrays: the skew water cation's doublets,
 //! CAS(5,4), STO-3G, at equal weights (RMS's are
 //! `caspt2_xdw_lagrangian_stationarity_device`'s), and the skew H₂CO's SA-3,
-//! CAS(4,3), cc-pVDZ, at equal and at unequal ones.
+//! CAS(4,3), cc-pVDZ, at equal and at unequal ones. The dynamic weights' are
+//! `caspt2_xdw_lagrangian_dynamic_device`'s.
 //!
 //! - **H_eff's eigenvalues are `caspt2::multistate`'s** at the same (h, B,
 //!   c), within 1e-10 hartree.
@@ -45,8 +46,10 @@ use fb_core::testing::{fast_tests, max_abs_diff};
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part};
 use fb_core_gpu::flow::Held;
+use fb_mcscf::dynamic_response;
+use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::orbital_pairs::Pairs;
-use fb_mcscf::zvector::rotating_pairs;
+use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 use fb_mrpt::caspt2::adjoint::{Functional, XmsEnergy};
 use fb_mrpt::caspt2::lagrangian::{
     FramedLagrangian, FramedMultistate, Given, Multistate, RESPONSE, Shape, Spans, Tenants,
@@ -56,7 +59,7 @@ use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Responded, Response, So
 
 use crate::caspt2_fixture::{Raw, numbers};
 use crate::caspt2_multistate_device::run_at;
-use crate::caspt2_root_lagrangian_device::source_norm;
+use crate::caspt2_root_lagrangian_device::{Host, roots_response, source_norm};
 use crate::caspt2_xms_lagrangian_device::Of;
 use crate::common;
 use crate::nevpt2_nac_antisymmetry_device::matrices;
@@ -97,8 +100,12 @@ pub(crate) fn functional<E>(s: &Shared<E>) -> Functional {
 pub(crate) struct Xdw {
     pub zetas: &'static [f64],
     pub at: &'static [Of],
+    /// The β of the W′ each W is taken at in turn; `None`, fixed weights.
+    pub betas: &'static [Option<f64>],
     /// Whether XMS's follow, at the W's of the last ζ.
     pub xms: bool,
+    /// Whether each leaves its adjoint for a gradient.
+    pub gradients: bool,
     /// Whether each reports its source's norm.
     pub source: bool,
     /// Where the amplitudes' solves and the Z-vector's stop.
@@ -106,22 +113,25 @@ pub(crate) struct Xdw {
 }
 
 /// Every W of a list at each ζ, at the solves' own stops.
-const fn gated(zetas: &'static [f64], at: &'static [Of]) -> Xdw {
+pub(crate) const fn gated(zetas: &'static [f64], at: &'static [Of]) -> Xdw {
     Xdw {
         zetas,
         at,
+        betas: &[None],
         xms: false,
+        gradients: true,
         source: false,
         stops: [RESPONSE.tolerance, TOLERANCE],
     }
 }
 
-/// The library's spans, the sums' h̄, Λ and X on gpu0 and the source's CAS
-/// part.
+/// The library's spans, the sums' h̄, Λ and X on gpu0, the source's CAS part
+/// and, with a β, the roots' solves and their G, z_o and z_c.
 pub(crate) struct Laid {
     spans: Option<[Spans; 2]>,
     sums: [DeviceBuf<f64>; 3],
     moved: Option<QdMoved>,
+    roots: Option<(dynamic_response::Spans, [DeviceBuf<f64>; 3])>,
 }
 
 /// One form's forward.
@@ -158,6 +168,53 @@ pub(crate) struct Report {
     pub got: Vec<Got>,
 }
 
+/// The roots' Z-vectors at a point, the dynamic weights' term.
+struct RootsResponse {
+    /// G, z_o and z_c.
+    buffers: [DeviceBuf<f64>; 3],
+    theta: Vec<f64>,
+}
+
+impl RootsResponse {
+    /// The term at β, W′ at the roots' `energies`.
+    fn at<'r>(&'r self, beta: f64, energies: &'r [f64]) -> Result<Dynamic<'r>> {
+        let [g, z_o, z_c] = &self.buffers;
+        Ok(Dynamic {
+            weights: (DynamicWeights::new(beta)?, energies),
+            gradients: part(g, 0, g.len()),
+            z: (
+                part(z_o, 0, z_o.len()),
+                part(z_c, 0, z_c.len()),
+                &self.theta,
+            ),
+        })
+    }
+}
+
+impl Laid {
+    /// The roots' at `p`, where a β was laid out.
+    fn roots_response(
+        &mut self,
+        on: &On<'_, Xdw>,
+        held: &mut Held<'_>,
+        lease: &Lease<'_>,
+        p: &mut SaPoint<'_, '_, '_>,
+    ) -> Result<Option<RootsResponse>> {
+        let Some((roots, mut buffers)) = self.roots.take() else {
+            return Ok(None);
+        };
+        let host = Host {
+            c: p.host_c.to_vec(),
+            roots: download_part(held, p.staging, &p.roots, p.weights.len() * on.shared.dim())?,
+            b_rows: on.manager.b_whole()?.0,
+        };
+        let moved = self.moved.as_mut().expect("laid out with a β");
+        let mut solves = roots.carve(lease);
+        let theta = roots_response(on, held, p, &host, moved, &mut solves, &mut buffers)?;
+        Ok(Some(RootsResponse { buffers, theta }))
+    }
+}
+
 impl Method for Xdw {
     type Tenants = Laid;
     type Report = Report;
@@ -184,13 +241,20 @@ impl Method for Xdw {
             Spans::xdw(device, pinned, &f, &shape, |k| s.lwork(k))?,
             Spans::xms(device, pinned, &f, &shape, |k| s.lwork(k))?,
         ];
-        let moved = (s.extra.method.source)
+        let dynamic = s.extra.method.betas.iter().any(Option::is_some);
+        let roots = dynamic.then(|| {
+            let spans = dynamic_response::Spans::new(device, pinned, s.count(), n);
+            let lens = [s.count() * n, s.count() * n, n * n * s.dim()];
+            (spans, lens.map(|len| budget.device(0, len)))
+        });
+        let moved = (s.extra.method.source || dynamic)
             .then(|| QdMoved::new(s, budget, n, SA_PC_FLOOR))
             .transpose()?;
         Ok(Laid {
             spans: Some(spans),
             sums: [mm, mm * s.dims.n_aux, mm].map(|len| budget.device(0, len)),
             moved,
+            roots,
         })
     }
 
@@ -224,6 +288,11 @@ impl Method for Xdw {
             electrons: s.water.electrons,
             ras: None,
         };
+        let response = laid.roots_response(on, held, lease, p)?;
+        let dynamic = |beta| response.as_ref().expect("a β's").at(beta, &energies);
+        let dynamics = (s.extra.method.betas.iter())
+            .map(|beta| beta.map(dynamic).transpose())
+            .collect::<Result<Vec<_>>>()?;
         let (mut forms, mut got) = (Vec::new(), Vec::new());
         for (form, &zeta) in s.extra.method.zetas.iter().enumerate() {
             let point = at(on, p, &energies);
@@ -238,11 +307,19 @@ impl Method for Xdw {
                     energy: &energy,
                     w: &w,
                 };
-                let one = solved(on, held, p, laid, &mut tenants, n, |t, h, p, r, a, l| {
-                    let got = t.xdw_lagrangian(h, p, &of_w, r, a, l)?;
-                    Ok((got.responded.clone(), Some(got)))
-                })?;
-                got.push(Got { of, form, w, ..one });
+                for dynamic in &dynamics {
+                    let at = Taken {
+                        tenants: &mut tenants,
+                        states: n,
+                        dynamic: dynamic.as_ref(),
+                    };
+                    let one = solved(on, held, p, laid, at, |t, h, p, r, a, l| {
+                        let got = t.xdw_lagrangian(h, p, &of_w, r, a, l)?;
+                        Ok((got.responded.clone(), Some(got)))
+                    })?;
+                    let w = w.clone();
+                    got.push(Got { of, form, w, ..one });
+                }
             }
             forms.push(Form {
                 zeta,
@@ -260,7 +337,12 @@ impl Method for Xdw {
                     w: &w,
                     rotation: None,
                 };
-                let one = solved(on, held, p, laid, &mut average, 1, |t, h, p, r, a, l| {
+                let at = Taken {
+                    tenants: &mut average,
+                    states: 1,
+                    dynamic: None,
+                };
+                let one = solved(on, held, p, laid, at, |t, h, p, r, a, l| {
                     let got = t.xms_lagrangian(h, p, &of_w, r, a, l)?;
                     Ok((got.responded, None))
                 })?;
@@ -268,7 +350,9 @@ impl Method for Xdw {
                 got.push(Got { of, form, w, ..one });
             }
         }
-        let adjoints = got.iter().map(|g| g.adjoint.clone()).collect();
+        let adjoints = (got.iter().filter(|_| s.extra.method.gradients))
+            .map(|g| g.adjoint.clone())
+            .collect();
         let report = Report {
             raw,
             weights: p.weights.to_vec(),
@@ -298,15 +382,22 @@ fn at<'p>(on: &On<'p, Xdw>, p: &SaPoint<'p, '_, '_>, energies: &'p [f64]) -> At<
 
 type Sums<'s> = Adjoints<'s, DeviceBuf<f64>, &'s mut DeviceBuf<f64>, DeviceBuf<f64>>;
 
-/// The Lagrangian `of` runs on `tenants` at `p`, `states` sets of z^c, and
-/// what the derivative pass takes of it; its W and form are the caller's.
+/// What a Lagrangian is taken on: its form's tenants, the sets of z^c it
+/// leaves, and the dynamic weights, `None` at fixed ones.
+struct Taken<'t, 'a> {
+    tenants: &'t mut Tenants<'a>,
+    states: usize,
+    dynamic: Option<&'t Dynamic<'t>>,
+}
+
+/// The Lagrangian `of` runs at `p` on `at_w`'s tenants, and what the
+/// derivative pass takes of it; its W and form are the caller's.
 fn solved<'a>(
     on: &On<'_, Xdw>,
     held: &mut Held<'_>,
     p: &mut SaPoint<'_, '_, '_>,
     laid: &mut Laid,
-    tenants: &mut Tenants<'a>,
-    states: usize,
+    at_w: Taken<'_, 'a>,
     of: impl FnOnce(
         &mut Tenants<'a>,
         &mut Held<'_>,
@@ -316,6 +407,11 @@ fn solved<'a>(
         &mut Solved<'_>,
     ) -> Result<(Responded, Option<FramedLagrangian>)>,
 ) -> Result<Got> {
+    let Taken {
+        tenants,
+        states,
+        dynamic,
+    } = at_w;
     let s = on.shared;
     let (n, m, dim) = (p.weights.len(), s.water.n_mo, s.dim());
     let rotating = rotating_pairs(p.weights).filter(|&r| r).count();
@@ -328,7 +424,7 @@ fn solved<'a>(
         relaxed: &mut *p.relaxed,
         diagonal: &p.diagonal,
         tolerance: s.extra.method.stops[1],
-        dynamic: None,
+        dynamic,
         start: None,
         extra: None,
     };
@@ -345,17 +441,24 @@ fn solved<'a>(
     let (responded, framed) = of(tenants, held, &point, response, &mut sums, &mut answer)?;
     let [_, z_o, z_c, theta, zeta] = &multipliers;
     let source = match &mut laid.moved {
-        Some(moved) => {
+        Some(moved) if s.extra.method.source => {
             let a = download_part(held, p.staging, &tenants.a(), m * m)?;
             let y = download_part(held, p.staging, &tenants.y(), n * dim)?;
             let roots = download_part(held, p.staging, &p.roots, n * dim)?;
             let (c, rows) = (p.host_c.to_vec(), on.manager.b_whole()?.0);
-            let mix = (&responded.mix[..], &zeta[..]);
-            let b_o = moved.cas_gradient(s, on.manager, held, p, &rows, (&c, &roots), mix)?;
+            let mut of = |mix: &[f64], zeta: &[f64]| {
+                moved.cas_gradient(s, on.manager, held, p, &rows, (&c, &roots), (mix, zeta))
+            };
+            let mut b_o = of(&responded.mix, zeta)?;
+            // The core's own gradient, which that takes once, is at ω here.
+            if framed.as_ref().is_some_and(|l| l.omega == 0.0) {
+                let core = of(&vec![0.0; n], &[])?;
+                b_o.iter_mut().zip(core).for_each(|(b, core)| *b -= core);
+            }
             let pairs = Pairs::new(m, s.water.n_core, s.water.n_act)?;
             Some(source_norm(p.weights, &roots, &pairs, b_o, &a, &y))
         }
-        None => None,
+        _ => None,
     };
     let (pairs, full) = matrices(p.weights, zeta, theta);
     let mut down =
@@ -400,7 +503,7 @@ pub(crate) fn turned_out(frames: &[f64], z_c: &[f64], m: usize) -> Vec<Vec<f64>>
 }
 
 /// The solves' residuals, the traces, the gate and, at equal weights, τ.
-fn holds(what: &str, got: &Got, equal: bool) {
+pub(crate) fn holds(what: &str, got: &Got, equal: bool) {
     let answer = &got.responded;
     println!(
         "{what}: residual {:.1e} in {} products; the gate {:?}; τ {:.1e}; Θ {:.6?}",

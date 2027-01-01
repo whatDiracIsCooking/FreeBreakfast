@@ -35,7 +35,6 @@ use common::caspt2_stationarity::{
 };
 use common::fd;
 use common::nevpt2_cubic::qd::point::{DOUBLET_SA3, UNEQUAL as W};
-use common::nevpt2_water::TOLERANCE;
 use fb_ci::sigma::Layout;
 use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
@@ -47,7 +46,7 @@ use fb_mrpt::caspt2::adjoint::{Dynamic, Frames, Functional, XmsEnergy, xdw_energ
 use fb_mrpt::caspt2::lagrangian::RESPONSE;
 use fb_mrpt::caspt2::{Options, Shift, Space, average_dm1, fock, model_dm1, model_dm1_len};
 
-use crate::caspt2_xdw_lagrangian_device::{Got, RMS, Report, Xdw, ZETA, turned_out};
+use crate::caspt2_xdw_lagrangian_device::{Got, RMS, Report, Xdw, ZETA, gated, turned_out};
 use crate::caspt2_xms_lagrangian_device::Of;
 use crate::common;
 
@@ -74,7 +73,7 @@ const TERMS: [&str; 6] = [
     "⟨z^c_I, f(D_I)⟩",
 ];
 /// The forms, each with its key's end.
-const FORMS: [(&str, f64); 2] = [("xdw", ZETA), ("rms", RMS)];
+pub(crate) const FORMS: [(&str, f64); 2] = [("xdw", ZETA), ("rms", RMS)];
 
 /// The doublets at (0.5, 0.3, 0.2), from the equal weights' start.
 static UNEQUAL: Reference = Reference {
@@ -86,11 +85,11 @@ static UNEQUAL: Reference = Reference {
 
 /// XDW's at a ζ, or RMS's, in the point's frames.
 #[derive(Clone, Copy)]
-struct XdwForward(f64);
+pub(crate) struct XdwForward(pub f64);
 
 /// The point's R_I, `n_mo²` each, once the first evaluation has left them,
 /// and room for the rotated roots' γ and for an f.
-struct Framed {
+pub(crate) struct Framed {
     frames: DeviceBuf<f64>,
     left: bool,
     gammas: DeviceBuf<f64>,
@@ -201,66 +200,87 @@ fn own(report: &Report, got: &Got) -> Vec<f64> {
     states.iter().flat_map(fold).collect()
 }
 
-/// Either form's W's at `reference` against the module's bar.
-fn is_stationary(reference: &'static Reference) {
-    let started = std::time::Instant::now();
-    let method = Xdw {
-        zetas: &[ZETA, RMS],
-        at: &[Of::State(1), Of::Coupling(1, 2)],
-        xms: false,
-        source: true,
-        stops: [RESPONSE.tolerance, TOLERANCE],
-    };
-    let (_, report) = run(reference, method);
-    let name = reference.name;
-    println!("{name}: {:.2} s", started.elapsed().as_secs_f64());
+/// The names of `report`'s directions, and L's terms at `got`'s multipliers
+/// along each, off `stored`'s differences at its point and form.
+///
+/// # Panics
+/// If `stored` has not a difference a direction.
+pub(crate) fn along(report: &Report, got: &Got, stored: &fd::Case) -> Vec<(String, [f64; 6])> {
     let raw = &report.raw;
     let strings = |electrons| StringSet::new(raw.space.counts.act, electrons).expect("strings");
     let (alpha, beta) = (strings(raw.electrons.0), strings(raw.electrons.1));
     let names = Mirror::of(&raw.h, &raw.space, [&alpha, &beta]).names(&raw.ci);
+    assert_eq!(stored.difference.len(), names.len(), "a difference each");
     let average: Vec<f64> = std::iter::repeat_n(0.0, raw.space.n_mo().pow(2)).collect();
+    let [_, z_o, z_c, theta, zeta] = &got.multipliers;
+    // ζ_sr is 2 V_rs at V = U (W + diag H̄) Uᵀ, the reference block's
+    // whole bar; H̄'s part is a derivative of ω's, no term of L.
+    let v = conjugated(&report.forms[got.form].energy.rotation, &got.w);
+    let whole = &got.framed.as_ref().expect("a form's").v;
+    let n = report.weights.len();
+    let zeta: Vec<f64> = (pairs(n).zip(zeta))
+        .map(|((r, s), zeta)| zeta - 2.0 * (whole[r * n + s] - v[r * n + s]))
+        .collect();
+    let of = Multipliers {
+        roots: &raw.ci,
+        weights: &report.weights,
+        v: &v,
+        inactive: &average,
+        z_o,
+        z_c,
+        theta,
+        zeta: &zeta,
+        own: &own(report, got),
+    };
+    (names.into_iter().zip(&stored.difference))
+        .map(|(name, parts)| (name, contracted(parts, &of)))
+        .collect()
+}
+
+/// The lines of `got`, `what`, on `stored`'s directions along which L moves
+/// past `bar` of its name, every one printed.
+pub(crate) fn misses(
+    what: &str,
+    report: &Report,
+    got: &Got,
+    stored: &fd::Case,
+    bar: impl Fn(&str) -> f64,
+) -> Vec<String> {
+    let mut missed = Vec::new();
+    for (name, terms) in along(report, got, stored) {
+        let (off, bar) = (terms.iter().sum::<f64>().abs(), bar(&name));
+        let line =
+            format!("{what}: dL along {name} {off:.2e} (bar {bar:.2e}); {TERMS:?} {terms:?}");
+        println!("{line}");
+        if off.is_nan() || off > bar {
+            missed.push(line);
+        }
+    }
+    missed
+}
+
+/// Either form's W's at `reference` against the module's bar.
+fn is_stationary(reference: &'static Reference) {
+    let started = std::time::Instant::now();
+    let method = Xdw {
+        source: true,
+        gradients: false,
+        ..gated(&[ZETA, RMS], &[Of::State(1), Of::Coupling(1, 2)])
+    };
+    let (_, report) = run(reference, method);
+    let name = reference.name;
+    println!("{name}: {:.2} s", started.elapsed().as_secs_f64());
     let mut missed = Vec::new();
     for got in &report.got {
         let (form, energy) = (FORMS[got.form].0, &report.forms[got.form].energy);
         let key = format!("{name}_{form}");
         let stored = fd::read(TEST, &TAKEN, &key);
-        let guard = [&raw.energies[..], &energy.heff.energies].concat();
+        let guard = [&report.raw.energies[..], &energy.heff.energies].concat();
         let moved = fd::guard(TEST, &stored, &guard, GUARD);
         println!("{key}: the guard moved by {moved:.1e}");
-        assert_eq!(stored.difference.len(), names.len(), "a difference each");
-        let [_, z_o, z_c, theta, zeta] = &got.multipliers;
-        // ζ_sr is 2 V_rs at V = U (W + diag H̄) Uᵀ, the reference block's
-        // whole bar; H̄'s part is a derivative of ω's, no term of L.
-        let v = conjugated(&energy.rotation, &got.w);
-        let whole = &got.framed.as_ref().expect("a form's").v;
-        let n = report.weights.len();
-        let zeta: Vec<f64> = (pairs(n).zip(zeta))
-            .map(|((r, s), zeta)| zeta - 2.0 * (whole[r * n + s] - v[r * n + s]))
-            .collect();
-        let of = Multipliers {
-            roots: &raw.ci,
-            weights: &report.weights,
-            v: &v,
-            inactive: &average,
-            z_o,
-            z_c,
-            theta,
-            zeta: &zeta,
-            own: &own(&report, got),
-        };
         let bar = STATIONARY * got.source.expect("asked for");
-        for (along, parts) in names.iter().zip(&stored.difference) {
-            let terms = contracted(parts, &of);
-            let off = terms.iter().sum::<f64>().abs();
-            let line = format!(
-                "{key} {:?}: dL along {along} {off:.2e} (bar {bar:.2e}); {TERMS:?} {terms:?}",
-                got.of
-            );
-            println!("{line}");
-            if off.is_nan() || off > bar {
-                missed.push(line);
-            }
-        }
+        let what = format!("{key} {:?}", got.of);
+        missed.extend(misses(&what, &report, got, &stored, |_| bar));
     }
     assert!(missed.is_empty(), "L moves:\n{}", missed.join("\n"));
 }

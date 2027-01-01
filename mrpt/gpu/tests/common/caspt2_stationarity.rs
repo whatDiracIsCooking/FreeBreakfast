@@ -42,7 +42,9 @@
 
 use fb_ci::rdm::Parity;
 use fb_ci::strings::StringSet;
+use fb_core::dense::{jacobi, matmul};
 use fb_core::error_handling::Result;
+use fb_core::primitives::permuted;
 use fb_core::stencil::FIRST_5;
 use fb_core_gpu::budget::{Budget, DeviceBuf, Layout, Lease, PinnedBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, part};
@@ -50,7 +52,8 @@ use fb_core_gpu::flow::Held;
 use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mrpt::caspt2::adjoint::{Ends, Functional, Point, XmsEnergy, xms_energy};
-use fb_mrpt::caspt2::{Options, Shift, Space};
+use fb_mrpt::caspt2::{Options, Shift, Solution, Solved, Space};
+use fb_mrpt::class::Class;
 
 use super::caspt2_point::{Adjoint, Ask, Method, On, Reference, run};
 use super::nevpt2_water::{
@@ -237,6 +240,41 @@ impl Along {
 pub(crate) fn orientation(c: &[f64]) -> f64 {
     let largest = c.iter().max_by(|a, b| a.abs().total_cmp(&b.abs()));
     largest.expect("a determinant").signum()
+}
+
+/// The most d ε / σ_k of `solution`'s classes over `n` active orbitals:
+/// what 1 / σ_k of a metric's eigensolve, and with it a bar that reads the
+/// amplitudes' bases, is known to relatively.
+pub(crate) fn conditioning(solution: &Solution, n: usize) -> f64 {
+    let of = |c: &Solved| match c.class {
+        Class::Sijrs => 0.0,
+        Class::Sijr | Class::Srsi => basis_conditioning(&c.u, n),
+        Class::Srs | Class::Sij => basis_conditioning(&c.u, n * n),
+        Class::Sir => basis_conditioning(&c.u, 2 * n * n),
+        Class::Sr | Class::Si => basis_conditioning(&c.u, n * n * n),
+    };
+    solution.classes.iter().map(of).fold(0.0, f64::max)
+}
+
+/// d ε / σ_k of a class's U = V σ^−½ W, `d × kept` column-major: σ_k its
+/// metric's least kept eigenvalue over the largest, the eigenvalues of
+/// UᵀU = Wᵀ σ⁻¹ W inverted.
+///
+/// # Panics
+/// If UᵀU is not positive, or `u` is not of `d` rows.
+pub(crate) fn basis_conditioning(u: &[f64], d: usize) -> f64 {
+    let kept = u.len() / d;
+    assert_eq!(u.len(), d * kept, "U is d rows");
+    let mut gram = matmul(&permuted(u, &[kept, d], &[1, 0]), u, kept, d, kept);
+    jacobi(&mut gram, &mut vec![0.0; kept * kept], kept);
+    let inverse: Vec<f64> = gram.iter().step_by(kept + 1).copied().collect();
+    assert!(
+        inverse.iter().all(|x| *x > 0.0),
+        "UᵀU is not positive: {inverse:?}"
+    );
+    let (least, most) =
+        (inverse.iter()).fold((f64::INFINITY, 0.0_f64), |(l, u), &x| (l.min(x), u.max(x)));
+    d as f64 * f64::EPSILON * most / least
 }
 
 /// x · y.
