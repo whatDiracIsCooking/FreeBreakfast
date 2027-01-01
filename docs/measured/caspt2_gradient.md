@@ -112,6 +112,12 @@ hartree/bohr:
 | gfx1200, HIP | equal | 1.4e-10 | 1.8e-10 | 3.0e-10 |
 | gfx1200, HIP | (0.5, 0.3, 0.2) | 1.2e-10 | 1.3e-9 | 2.4e-10 |
 
+At dynamic weights, β = 3, one state a run, against the committed differences:
+
+| Card | State 0 | State 1 | State 2 |
+|---|---|---|---|
+| RTX 3080, CUDA | 7.6e-10 | 3.1e-9 | 1.4e-8 |
+
 What a state's gradient repeats to on the GH200, the largest difference of two
 runs of one config, and of a `roots` run from a `root` run:
 

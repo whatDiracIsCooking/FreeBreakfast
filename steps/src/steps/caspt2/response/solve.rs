@@ -134,7 +134,9 @@ pub(super) fn solve<'l>(
     let mut root = 0;
     if let (Some(turned), Some(to)) = (&mut average, &mut out.average) {
         root = to.states[0];
-        lagrange.root_frame(held, at, &given, root, &mut turned.frame)?;
+        if let Some(frame) = &mut turned.frame {
+            lagrange.root_frame(held, at, &given, root, frame)?;
+        }
         turned.solve(held, at, &mut point, on.tolerance, &mut to.residuals)?;
     }
     let n = at.weights.len();
@@ -145,25 +147,24 @@ pub(super) fn solve<'l>(
         end: point.h_b,
         rotations: [rotating, n * (n - 1) / 2].map(|len| std::iter::repeat_n(0.0, len).collect()),
     };
-    let mut response = Response {
+    let weighted = average.as_ref().and_then(|on| on.weighted.as_ref());
+    let dynamic = weighted.map(|(roots, _)| roots.dynamic(at.energies));
+    let response = Response {
         relaxed: &mut point.relaxed,
         diagonal: point.diagonal,
         tolerance: on.tolerance,
-        dynamic: None,
+        dynamic: dynamic.as_ref(),
         start: None,
         extra: None,
     };
     if out.form() != Form::None {
         return states(out, held, &mut lagrange, on, &given, response, answer);
     }
-    let weighted = average.as_ref().and_then(|on| on.weighted.as_ref());
-    let dynamic = weighted.map(|(roots, _)| roots.dynamic(at.energies));
-    response.dynamic = dynamic.as_ref();
     let (mut sums, mut solved) = answer.parts(&mut out.zc);
-    let got = match &average {
+    let got = match average.as_ref().and_then(|turned| turned.frame.as_ref()) {
         None => lagrange.lagrangian(held, at, &given, response, &mut sums, &mut solved)?,
-        Some(turned) => {
-            let frame = part(&turned.frame, 0, turned.frame.len());
+        Some(frame) => {
+            let frame = part(frame, 0, frame.len());
             let of = Root { given, root, frame };
             lagrange.root_lagrangian(held, at, &of, response, &mut sums, &mut solved)?
         }

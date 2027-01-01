@@ -217,7 +217,7 @@ fn caspt2_sa_gradient_example() {
         return;
     }
     let file = "caspt2_gradient/h2co_skew_ccpvdz_sa3";
-    let [response, record] = an_example_holds("caspt2_sa_gradient", file, 1);
+    let [response, record] = an_example_holds("caspt2_sa_gradient", file, "ss", 1);
     assert_eq!((&record["root"], &response["root"]), (&1.into(), &1.into()));
     assert_eq!(response["mix"], Value::from([0.0, 1.0, 0.0]));
     for key in ["max_zeta", "root_gap"] {

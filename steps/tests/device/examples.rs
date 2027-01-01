@@ -1,7 +1,6 @@
-//! The end-to-end level (`docs/testing.md`, "Levels"): every config of
-//! `examples/` run through the `fbf` binary, its products
-//! read back; and the binary's refusals and a failed run, each its kind's
-//! exit code and `completed: 1 errors`, with no panic.
+//! The end-to-end level (`docs/testing.md`, "Levels"): every config of `examples/`
+//! run through the `fbf` binary, its products read back; and the binary's refusals
+//! and a failed run, each its kind's exit code and `completed: 1 errors`, no panic.
 //!
 //! The push gate runs two examples, [`rhf_example`], the binary end to end
 //! through the DF-RHF's chain, and [`qd_nevpt2_dw_nac_example`], the
@@ -66,7 +65,7 @@ const ORBIT_MEAN: f64 = 5.0 / 6.0;
 
 /// Every config of `examples/`, by file name: [`the_examples_are_listed`]
 /// fails on one missing here.
-const EXAMPLES: [&str; 85] = [
+const EXAMPLES: [&str; 86] = [
     "overlap.toml",
     "guess.toml",
     "rhf.toml",
@@ -113,6 +112,7 @@ const EXAMPLES: [&str; 85] = [
     "caspt2_gradient.toml",
     "caspt2_sa_gradient.toml",
     "xms_caspt2_gradient.toml",
+    "xms_caspt2_dw_gradient.toml",
     "xms_caspt2.toml",
     "xdw_caspt2_dw.toml",
     "caspt2_doublet.toml",
