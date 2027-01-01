@@ -51,6 +51,7 @@ use fb_core_gpu::budget::{DeviceBuf, Kind, Layout};
 use fb_core_gpu::device::{GpuResources, part, part_mut, split_at_mut};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Class;
+use fb_mrpt::class_solve::ClassEnergies;
 use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::nevpt2::cubic_product::{
     qd_pc_cubic_product, qd_pc_cubic_product_pool, qd_pc_cubic_product_scratch,
@@ -59,7 +60,6 @@ use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product_pool, product_len, qd_adjoint_tangent, qd_adjoint_tangent_scratch,
     qd_pc_hessian_product, qd_pc_hessian_product_scratch, source_tangent,
 };
-use fb_mrpt::nevpt2::pc::ClassEnergies;
 use fb_mrpt::nevpt2::pc_adjoint::{
     Held, HeldPool, class_couplings_walk, matrices_len, pc_effective_hamiltonian_adjoint,
     pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len,

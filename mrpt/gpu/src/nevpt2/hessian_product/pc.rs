@@ -53,6 +53,7 @@ use super::sc::{
     product_len, product_set,
 };
 use crate::class::{Batch, Class, shares, sizes, tuples};
+use crate::class_solve;
 use crate::inputs::EnergyInputs;
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::adjoint::{Built, Functional, read};
@@ -64,7 +65,7 @@ use crate::nevpt2::pc_lift::{Lift, class_lift, lift_scratch};
 use crate::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_pool;
 use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
 use crate::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host;
-use crate::nevpt2::{pc, pc_adjoint, pc_hvp, sc_hvp, zc};
+use crate::nevpt2::{pc_adjoint, pc_hvp, sc_hvp, zc};
 
 /// What [`pc_hessian_product`] returns beside the product.
 #[derive(Clone, Debug, PartialEq)]
@@ -72,7 +73,7 @@ use crate::nevpt2::{pc, pc_adjoint, pc_hvp, sc_hvp, zc};
 pub struct PcHessianProduct {
     /// PC's class energies at the point, as `pc_adjoint`'s
     /// `class_energies_adjoint` returns them at the floor.
-    pub energies: pc::ClassEnergies,
+    pub energies: class_solve::ClassEnergies,
     /// Φ = ⟨z, f⟩ at the point.
     pub phi: f64,
     /// Per direction, each class's Schur lift in [`Class::ALL`]'s order
@@ -294,7 +295,7 @@ struct PcWalks<'r, 's, I> {
     pool: &'r HeldPool,
     store: PartMut<'s, f64>,
     bases: Vec<Held<Pooled>>,
-    energies: Option<pc::ClassEnergies>,
+    energies: Option<class_solve::ClassEnergies>,
     info: PartMut<'s, i32>,
     host_info: &'s mut Option<I>,
 }
@@ -346,7 +347,7 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcWalks<'_, '_, I> {
             classes.push(energy);
         }
         let total = classes.iter().map(|c| c.energy).sum();
-        let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+        let classes = <[class_solve::ClassEnergy; 8]>::try_from(classes)
             .map_err(|_| Error::config(format!("{PC_WHO}: not eight classes")))?;
         let sc = classes.clone().map(|c| ClassEnergy {
             norm: 0.0,
@@ -354,7 +355,7 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcWalks<'_, '_, I> {
             amplitudes: Vec::new(),
         });
         self.energies
-            .get_or_insert(pc::ClassEnergies { classes, total });
+            .get_or_insert(class_solve::ClassEnergies { classes, total });
         Ok(ClassEnergies { classes: sc, total })
     }
 
@@ -369,7 +370,7 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcWalks<'_, '_, I> {
         run: Range<usize>,
         state: &State<'_, '_>,
         room: &mut Room<'_, '_, '_, '_, H>,
-    ) -> Result<pc::ClassEnergy> {
+    ) -> Result<class_solve::ClassEnergy> {
         let (at, len) = (run.start, run.len());
         let (mut no_bras, mut scratch) = split_at_mut(room.scratch, 0);
         if own {

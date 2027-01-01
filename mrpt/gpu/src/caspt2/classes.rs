@@ -5,7 +5,7 @@
 //! ([`class_energy`]), and the paired classes' ± coordinates ([`paired`]),
 //! over a state's [`Inputs`].
 //!
-//! **S, b and the walk are PC-NEVPT2's** (`nevpt2::pc`, "The solve"): the
+//! **S, b and the walk are PC-NEVPT2's** (`class_solve`, "The solve"): the
 //! metric's intermediates by `crate::intermediates::make`, its regrouping,
 //! cut and eigenbasis by PC's solve, and the right-hand side walked over
 //! the external slabs a batch at a time into `y_t = Tᵀ x_t + t1ᵀ h1_t`
@@ -57,16 +57,16 @@
 //! `max(1e-13, 100 ε √d)` of S's largest eigenvalue, or a solve's floor.
 //! At an IPEA ε ≠ 0, A carries [`super::ipea`]'s term before the solve,
 //! Sir's on the solve's K, whose regrouping from Z and W cannot hold it,
-//! and the cut is OpenMolcas's (`pc::Cut::Scaled`; `docs/caspt2.md`,
-//! "IPEA"): on S of Si, Sr, Sir, Sijr and Srsi (whose ± blocks, S and
+//! and the cut is OpenMolcas's (`class_solve::Cut::Scaled`;
+//! `docs/caspt2.md`, "IPEA"): on S of Si, Sr, Sir, Sijr and Srsi (whose ± blocks, S and
 //! 3 S, scale alike), and on each of Srs's and Sij's ± blocks over its
 //! distinct functions, their per-tuple S keeping PC's.
 //!
 //! **Over a core-excited reference** the functions that refill the core
 //! are struck (`docs/caspt2.md`, "The classes"; [`super::Refilling`]):
 //! their rows and columns of S and A are 0, and the solve, which reads its
-//! metric from the intermediates, projects them (`pc::Cut::Projected`, or
-//! a multiplicity of 0 at the scaled cut), so their rows of U are 0 and,
+//! metric from the intermediates, projects them
+//! (`class_solve::Cut::Projected`, or a multiplicity of 0 at the scaled cut), so their rows of U are 0 and,
 //! through U, b and both sides of every coupling have none of them.
 //!
 //! # The ± coordinates
@@ -144,4 +144,4 @@ pub(super) use self::pairs::{exchanged, tuple_orbitals};
 use super::Inputs;
 use super::ipea;
 #[cfg(doc)]
-use crate::nevpt2::pc::ClassEnergy;
+use crate::class_solve::ClassEnergy;

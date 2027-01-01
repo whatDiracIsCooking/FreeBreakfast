@@ -13,9 +13,10 @@ use super::super::held::{Held, HeldField, Report};
 use super::super::matrices::{MetricBack, dyall_back, metric_back};
 use super::super::span::{Rotation, span_rotation};
 use super::{Sizes, Stack};
+use crate::class_solve::{Walk, dispatch, matrices};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::intermediates::make_transition_adjoint;
-use crate::nevpt2::pc::{Walk, dispatch, make_pair, matrices};
+use crate::nevpt2::pc::make_pair;
 
 /// What the bars after the walk read: the stack's tenants with their
 /// sums, U of the kept modes (`dropped` cut), the held set of a fixed

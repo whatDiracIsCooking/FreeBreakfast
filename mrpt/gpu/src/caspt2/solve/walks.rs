@@ -13,7 +13,7 @@ use super::super::classes::{
 };
 use super::{CLASSES, Laid, Regions, Solved, Span, down, up};
 use crate::class::{Batch, Class, sizes};
-use crate::nevpt2::pc::ClassEnergy;
+use crate::class_solve::ClassEnergy;
 use crate::nevpt2::pc_lift::NULL_MODES;
 
 /// Every class's bases and the system's host side: each coordinate's

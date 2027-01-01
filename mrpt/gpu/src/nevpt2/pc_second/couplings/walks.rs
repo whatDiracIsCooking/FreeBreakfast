@@ -7,13 +7,13 @@ use std::ops::DerefMut;
 use fb_core::error_handling::Status;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, HostSliceMut, OP_N, part, split_at_mut};
 
-use super::super::super::pc::dispatch;
 use super::super::super::pc_adjoint::{Held, HeldField};
 use super::super::super::pc_hvp::{at_base, norm, put, scale, with_read};
 use super::super::super::sc_hvp::LINE;
 use super::super::rows::{Multiplied, Read, Rung, walk_at, walk_base};
 use super::super::span::Turned;
 use super::{Extents, OrbitalBars, Pass, Walk};
+use crate::class_solve::dispatch;
 
 impl<K, D, B, P, L, H, I, N> Pass<'_, '_, '_, '_, '_, K, D, B, P, L, H, I, N>
 where

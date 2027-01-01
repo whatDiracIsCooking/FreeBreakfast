@@ -7,10 +7,11 @@ use fb_core::error_handling::{Result, Status};
 use fb_core_gpu::device::{DeviceSliceMut, HostSliceMut, Part, part, part_mut, split_at_mut};
 
 use crate::class::{Class, n1, sizes};
+use crate::class_solve::{Walk, regroup_scratch};
 use crate::integrals::Counts;
 use crate::intermediates::adjoint::offsets;
 use crate::intermediates::{Intermediate, make};
-use crate::nevpt2::pc::{Walk, regroup_scratch, transition_matrices};
+use crate::nevpt2::pc::transition_matrices;
 use crate::nevpt2::sc::without_overlap;
 
 /// The doubles of scratch [`transition_metric`] takes for `class`: its

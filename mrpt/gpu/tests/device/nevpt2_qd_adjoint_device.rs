@@ -126,6 +126,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout as Scra
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Batch;
+use fb_mrpt::class_solve;
 use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::integrals::Counts;
 use fb_mrpt::nevpt2::pc;
@@ -857,7 +858,7 @@ fn pc_forward(
     c: &Counts,
     p: &Point,
     floor: f64,
-) -> Vec<pc::ClassEnergies> {
+) -> Vec<class_solve::ClassEnergies> {
     let card = OnCard::new(budget, gpu.stream(), c, p);
     let (dev, pinned) = pc::class_energies_scratch(c, Batch::Width(0), lwork(gpu, c)).unwrap();
     let mut work = budget.device::<f64>(0, dev.max(1));
@@ -885,19 +886,19 @@ fn pc_forward(
 }
 
 /// L = Σ_MN W̄_MN C_MN of PC's elements.
-fn pc_functional(elements: &[pc::ClassEnergies], w: &[f64]) -> f64 {
+fn pc_functional(elements: &[class_solve::ClassEnergies], w: &[f64]) -> f64 {
     elements.iter().zip(w).map(|(e, w)| w * e.total).sum()
 }
 
 /// Every state's dropped counts, class by class: what the stencil keeps.
-fn dropped(elements: &[pc::ClassEnergies], n: usize) -> Vec<f64> {
+fn dropped(elements: &[class_solve::ClassEnergies], n: usize) -> Vec<f64> {
     (0..n)
         .flat_map(|j| elements[j * n + j].classes.iter().map(|k| k.dropped as f64))
         .collect()
 }
 
 /// The reference's guard values: L, then every state's dropped counts.
-fn pc_guard(elements: &[pc::ClassEnergies], w: &[f64], n: usize) -> Vec<f64> {
+fn pc_guard(elements: &[class_solve::ClassEnergies], w: &[f64], n: usize) -> Vec<f64> {
     std::iter::once(pc_functional(elements, w))
         .chain(dropped(elements, n))
         .collect()
@@ -917,7 +918,7 @@ fn pc_adjoint(
     p: &Point,
     (w, floor): (&[f64], f64),
     one_root: bool,
-) -> (Vec<pc::ClassEnergies>, Bars) {
+) -> (Vec<class_solve::ClassEnergies>, Bars) {
     let stream = gpu.stream();
     let card = OnCard::new(budget, stream, c, p);
     let n = p.n;
@@ -1157,7 +1158,7 @@ fn pc_seeded(
     p: &Point,
     ws: &[Vec<f64>],
     (batch, floor): (Batch, f64),
-) -> (Vec<pc::ClassEnergies>, Vec<Bars>) {
+) -> (Vec<class_solve::ClassEnergies>, Vec<Bars>) {
     let stream = gpu.stream();
     let card = OnCard::new(budget, stream, c, p);
     let (n, k) = (p.n, ws.len());

@@ -9,7 +9,7 @@ use super::super::held::{Held, Report};
 use super::Stack;
 use super::bars::SpanReport;
 use super::batch::Tally;
-use crate::nevpt2::pc::Walk;
+use crate::class_solve::Walk;
 
 /// The walk's report where `rep` is on, else an empty one: U, M and M_Δ
 /// read in that order, the pencil's `lambda`, the span's V and σ and the

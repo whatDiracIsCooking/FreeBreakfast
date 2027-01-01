@@ -49,6 +49,7 @@ use super::qd_sc::qd_sc_hessian_product_scratch;
 use super::qd_sc::{qd_product_fixed, qd_product_set};
 use super::sc::{Directions, Ends, Lens, Point, Sets, Walks, product_len};
 use crate::class::{Batch, Class};
+use crate::class_solve;
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
 use crate::nevpt2::adjoint::Functional;
@@ -65,7 +66,7 @@ use crate::nevpt2::qd_hvp::{
     pc_effective_hamiltonian_lifts, pc_effective_hamiltonian_lifts_scratch,
 };
 use crate::nevpt2::sc_adjoint::{Seed, joined, reverse as sc_reverse, transition_len};
-use crate::nevpt2::{pc, pc_adjoint, zc};
+use crate::nevpt2::{pc_adjoint, zc};
 
 /// What [`qd_pc_hessian_product`] returns beside the product.
 #[derive(Clone, Debug)]
@@ -73,7 +74,7 @@ use crate::nevpt2::{pc, pc_adjoint, zc};
 pub struct QdPcHessianProduct {
     /// [`qd_adjoint()`]'s at the point: PC's pair walk's n² elements at the
     /// floor, ε_SA, γ̄_SA and the weights' bars.
-    pub adjoint: QdAdjoint<Vec<pc::ClassEnergies>>,
+    pub adjoint: QdAdjoint<Vec<class_solve::ClassEnergies>>,
     /// Φ^SA = ⟨z, f^SA⟩ at the point.
     pub phi: f64,
     /// Per direction, the Schur lifts on every model state: per ket and
@@ -195,7 +196,7 @@ impl<I: HostSliceMut<i32> + DerefMut<Target = [i32]>> PcQdWalks<'_, '_, I> {
         &mut self,
         qd: &QdBuilt<'_>,
         room: QdRoom<'_, '_, '_, '_, '_, H>,
-    ) -> Result<Vec<pc::ClassEnergies>> {
+    ) -> Result<Vec<class_solve::ClassEnergies>> {
         let (elements, walked) = pc_qd_walk_back(
             self.gpu,
             &self.counts,
@@ -413,7 +414,7 @@ pub(in crate::nevpt2) fn pc_qd_walk_back<H, I>(
         &mut PartMut<'_, f64>,
         &mut PartMut<'_, i32>,
     ),
-) -> Result<(Vec<pc::ClassEnergies>, Vec<Held<Pooled>>)>
+) -> Result<(Vec<class_solve::ClassEnergies>, Vec<Held<Pooled>>)>
 where
     H: HostSliceMut<f64> + DerefMut<Target = [f64]>,
     I: HostSliceMut<i32> + DerefMut<Target = [i32]>,
@@ -499,7 +500,7 @@ struct KetsBack<'r, 'l, 't, 's, 'w, 'i, H, I> {
     host: &'r mut Option<H>,
     host_info: &'r mut Option<I>,
     /// Each element's classes so far, element (i, j) at `i n + j`.
-    elements: Vec<Vec<pc::ClassEnergy>>,
+    elements: Vec<Vec<class_solve::ClassEnergy>>,
     /// The base walks this walk fills, per ket and class.
     bases: Vec<Held<Pooled>>,
 }
@@ -516,7 +517,7 @@ where
     fn ket(&mut self, j: usize, on: &mut EnergyBars<'_>) -> Status {
         let (n, pairs, w) = (self.n, self.pairs, self.w);
         let at = |i: usize, j: usize| i * n + j;
-        let none = || pc::ClassEnergy {
+        let none = || class_solve::ClassEnergy {
             energy: 0.0,
             dropped: 0,
             cut: 0.0,
@@ -543,14 +544,14 @@ where
             }
             let (own, couplings) = self.class(class, j, &bras, on)?;
             for (&i, c) in others.iter().zip(couplings) {
-                self.elements[at(i, j)].push(pc::ClassEnergy {
+                self.elements[at(i, j)].push(class_solve::ClassEnergy {
                     energy: c,
                     u: Vec::new(),
                     g: Vec::new(),
                     ..own
                 });
             }
-            self.elements[at(j, j)].push(pc::ClassEnergy {
+            self.elements[at(j, j)].push(class_solve::ClassEnergy {
                 u: Vec::new(),
                 g: Vec::new(),
                 ..own
@@ -584,7 +585,7 @@ where
         j: usize,
         bras: &[(&EnergyInputs<'_>, f64)],
         on: &mut EnergyBars<'_>,
-    ) -> Result<(pc::ClassEnergy, Vec<f64>)> {
+    ) -> Result<(class_solve::ClassEnergy, Vec<f64>)> {
         let (n, counts) = (self.n, self.counts);
         let of_state = |e: Error| e.with_context(format!("{QD_PC_WHO}: state {j}"));
         let len = matrices_len(class, counts) + (n - 1) * transition_matrices_len(class, counts);
@@ -649,7 +650,7 @@ where
     /// Sijrs once, at tr W, onto the shared bars `shared`, then each
     /// element's eight classes and their sum; returns the n² elements.
     #[track_caller]
-    fn finish(mut self, shared: &mut EnergyBars<'_>) -> Result<Vec<pc::ClassEnergies>> {
+    fn finish(mut self, shared: &mut EnergyBars<'_>) -> Result<Vec<class_solve::ClassEnergies>> {
         let n = self.n;
         let trace: f64 = (0..n).map(|j| self.w[j * n + j]).sum();
         let sijrs = sc_reverse(
@@ -681,9 +682,9 @@ where
                     classes[k].energy = sijrs.energy;
                 }
                 let total = classes.iter().map(|c| c.energy).sum();
-                let classes = <[pc::ClassEnergy; 8]>::try_from(classes)
+                let classes = <[class_solve::ClassEnergy; 8]>::try_from(classes)
                     .map_err(|_| Error::config(format!("{QD_PC_WHO}: not eight classes")))?;
-                Ok(pc::ClassEnergies { classes, total })
+                Ok(class_solve::ClassEnergies { classes, total })
             })
             .collect()
     }

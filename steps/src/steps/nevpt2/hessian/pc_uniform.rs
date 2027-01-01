@@ -12,8 +12,8 @@ use fb_core::error_handling::{Error, Result};
 use fb_core_gpu::budget::PinnedScratch;
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, OP_N, OP_T, blas_extent, part, part_mut};
 use fb_core_gpu::flow::Held;
+use fb_mrpt::class_solve::ClassEnergies;
 use fb_mrpt::nevpt2::hessian_product::{product_len, qd_pc_uniform_hessian_product};
-use fb_mrpt::nevpt2::pc::ClassEnergies;
 use fb_mrpt::nevpt2::pc_lift::Lift;
 
 use super::pc_qd::lift_refusal;

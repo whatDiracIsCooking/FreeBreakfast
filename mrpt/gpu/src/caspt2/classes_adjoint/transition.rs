@@ -21,8 +21,8 @@ use super::{Plan, ends, fit, walk_len};
 use crate::caspt2::classes::{Metric, empty, one_body_rows, rows_len, rows_scratch};
 use crate::caspt2::{Inputs, Solved};
 use crate::class::{Class, n1, sizes, tuples};
+use crate::class_solve::Walk;
 use crate::integrals::{Counts, LambdaTarget};
-use crate::nevpt2::pc::Walk;
 
 /// One class of an ordered pair's coupling `weight · amplitudes · V`.
 pub(in crate::caspt2) struct Transition<'a, 'i> {

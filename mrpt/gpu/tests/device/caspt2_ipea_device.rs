@@ -30,7 +30,7 @@ use fb_mrpt::caspt2::classes::{
 };
 use fb_mrpt::caspt2::{Inputs, Shift, ipea};
 use fb_mrpt::class::{Batch, Class};
-use fb_mrpt::nevpt2::pc::ClassEnergy;
+use fb_mrpt::class_solve::ClassEnergy;
 
 use crate::caspt2_fixture::{CASES, Case, OnCard, ledger, read, relabel};
 use crate::nevpt2_reference::npy;

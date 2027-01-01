@@ -54,9 +54,9 @@ use super::one_class::{Bra, Ket, none, reverse};
 use super::plan::with_bras;
 use super::walk_back::{self, Of, Out};
 use crate::class::{Batch, Class};
+use crate::class_solve::{ClassEnergies, ClassEnergy};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{BlockSource, Counts, LambdaTarget};
-use crate::nevpt2::pc::{ClassEnergies, ClassEnergy};
 use crate::nevpt2::qd::states;
 use crate::nevpt2::sc_adjoint::{self, Seed, joined, transition_len};
 
@@ -179,7 +179,7 @@ pub fn pc_effective_hamiltonian_adjoint_seeds_scratch(
 /// use fb_core_gpu::budget::{DeviceBuf, PinnedBuf};
 /// use fb_core_gpu::device::GpuResources;
 /// use fb_mrpt::integrals::{Counts, MoBlocks};
-/// use fb_mrpt::nevpt2::pc::ClassEnergies;
+/// use fb_mrpt::class_solve::ClassEnergies;
 /// use fb_mrpt::nevpt2::pc_adjoint::pc_effective_hamiltonian_adjoint;
 /// use fb_mrpt::class::Batch;
 /// use fb_mrpt::inputs::EnergyInputs;

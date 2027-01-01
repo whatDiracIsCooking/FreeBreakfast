@@ -42,11 +42,11 @@ use fb_core_gpu::device::{
 
 use super::super::sc;
 use super::plan::{fit, plan};
-use super::walk::{Entry, Walk};
-use super::{ClassEnergies, ClassEnergy};
+use super::walk::Entry;
 #[cfg(doc)]
 use super::{class_energies_scratch, scratch};
 use crate::class::{Batch, Class, sizes, tuples};
+use crate::class_solve::{ClassEnergies, ClassEnergy, Walk};
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
 
@@ -55,8 +55,8 @@ use crate::integrals::{BlockSource, Counts};
 ///
 /// Its slabs are walked `batch` of its batch axis at a time, each read
 /// back through the host end `host` (the module's "The walk"), S cut at
-/// `max(1e-13, 100 ε √d, floor)` of its largest eigenvalue (the module's
-/// "The cut"; 0 the round-off cut alone). `scratch` and `host` hold
+/// `max(1e-13, 100 ε √d, floor)` of its largest eigenvalue
+/// ([`crate::class_solve`]'s "The cut"; 0 the round-off cut alone). `scratch` and `host` hold
 /// [`scratch`]'s doubles at syevd's work over the class's orders, which
 /// this queries on `gpu`; `info` and `host_info` one `i32` each, the
 /// eigensolves' flag. It synchronizes twice for the solve and once a slab.
@@ -67,8 +67,8 @@ use crate::integrals::{BlockSource, Counts};
 /// contraction past the BLAS's 32-bit dispatch, before anything is
 /// enqueued; `Numerical` naming the class for a failed eigensolve, a
 /// metric with no positive eigenvalue, an intruder or a denominator at
-/// round-off (the module's "Poles, not signs"); an intermediate's, a
-/// slab's, a contraction's, a copy's or a gemm's failure.
+/// round-off ([`crate::class_solve`]'s "Poles, not signs"); an
+/// intermediate's, a slab's, a contraction's, a copy's or a gemm's failure.
 ///
 /// # Panics
 /// If `host` or `host_info` is not home: an earlier read failed and took

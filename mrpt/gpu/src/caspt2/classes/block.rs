@@ -21,10 +21,10 @@ use super::layout::{
 #[cfg(doc)]
 use super::layout::{build_len, rows_scratch};
 use crate::class::{self, Class};
+use crate::class_solve::Walk;
 use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::intermediates::{Intermediate, make, make_transition};
-use crate::nevpt2::pc::Walk;
 
 /// The rows and columns of `m`, row-major `d × d`, that `struck` marks set
 /// to 0 out of `zeros`, `n_act⁴` at least.

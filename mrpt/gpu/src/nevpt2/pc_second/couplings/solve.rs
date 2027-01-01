@@ -9,12 +9,12 @@ use fb_core_gpu::device::{
     split_at_mut,
 };
 
-use super::super::super::pc::dispatch;
 use super::super::super::pc_adjoint::HeldField;
 use super::super::super::pc_hvp::{Pair, each_tuple, put_with, with_read};
 use super::super::super::sc_hvp::LINE;
 use super::super::rows::{fill, w_of};
 use super::{Extents, Multipliers, OrbitalBars, Pass, Walk};
+use crate::class_solve::dispatch;
 
 /// The multipliers at the three orders of the line: g, ġ and g̈ of a row by
 /// its index in the rows' layout, and w and a of them.

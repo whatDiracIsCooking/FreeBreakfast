@@ -62,9 +62,10 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::Batch;
+use fb_mrpt::class_solve;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
 use fb_mrpt::nevpt2::adjoint::Functional;
-use fb_mrpt::nevpt2::pc::{self, uniform_scratch};
+use fb_mrpt::nevpt2::pc::uniform_scratch;
 use fb_mrpt::nevpt2::pc_adjoint::uniform_adjoint_scratch;
 use fb_mrpt::nevpt2::qd::pc_effective_hamiltonian_uniform;
 use fb_mrpt::nevpt2::qd_adjoint::{
@@ -110,7 +111,7 @@ const ROTATION: f64 = 1e-10;
 
 /// The adjoint's result, h̄, Λ and ȳ.
 type Adjoint = (
-    QdAdjoint<Vec<pc::ClassEnergies>>,
+    QdAdjoint<Vec<class_solve::ClassEnergies>>,
     Vec<f64>,
     Vec<f64>,
     Vec<f64>,
@@ -480,55 +481,57 @@ fn e_w_bars(at: std::ops::Range<usize>) {
         let mut host = Some(budget.pinned::<f64>(0, fd_pinned));
         let mut host_info = Some(budget.pinned::<i32>(0, 1));
         let mut info = budget.device::<i32>(0, 1);
-        let mut forward = |h: &[f64], b: &[f64], c: &[f64]| -> (Vec<pc::ClassEnergies>, Vec<f64>) {
-            let at: [DeviceBuf<f64>; 3] = [h, b, c].map(|x| upload(&budget, 0, stream, x).unwrap());
-            let mut arrays = budget.device::<f64>(0, arrays_len(&f, n).0);
-            let mut f3s = budget.device::<f64>(0, 2 * n * (n - 1) * counts.act.pow(6));
-            let qd = builders(
-                &gpu,
-                &f,
-                &weights,
-                (part(&at[0], 0, m2), part(&at[1], 0, bq)),
-                sets,
-                (&part(&at[2], 0, vl), Parity::None),
-                &mut arrays,
-                &mut host,
-                &mut scratch,
-            )
-            .unwrap();
-            uniform_f3s(
-                &gpu,
-                &f,
-                &qd,
-                sets,
-                (&part(&at[2], 0, vl), Parity::None),
-                &mut f3s,
-                &mut scratch,
-            )
-            .unwrap();
-            let pairs = qd.uniform_pairs(&f3s);
-            let model = active_hamiltonian(&gpu, &pairs, &mut host).unwrap();
-            let given: Vec<_> = pairs.into_iter().map(Some).collect();
-            let got = pc_effective_hamiltonian_uniform(
-                &gpu,
-                &counts,
-                &qd.blocks(),
-                &given,
-                (&model, false),
-                BATCH,
-                FLOOR,
-                &mut host,
-                &mut host_info,
-                &mut scratch,
-                &mut info,
-            )
-            .unwrap();
-            (got, model)
-        };
-        let e_w = |e: &[pc::ClassEnergies], w: &[f64]| -> f64 {
+        let mut forward =
+            |h: &[f64], b: &[f64], c: &[f64]| -> (Vec<class_solve::ClassEnergies>, Vec<f64>) {
+                let at: [DeviceBuf<f64>; 3] =
+                    [h, b, c].map(|x| upload(&budget, 0, stream, x).unwrap());
+                let mut arrays = budget.device::<f64>(0, arrays_len(&f, n).0);
+                let mut f3s = budget.device::<f64>(0, 2 * n * (n - 1) * counts.act.pow(6));
+                let qd = builders(
+                    &gpu,
+                    &f,
+                    &weights,
+                    (part(&at[0], 0, m2), part(&at[1], 0, bq)),
+                    sets,
+                    (&part(&at[2], 0, vl), Parity::None),
+                    &mut arrays,
+                    &mut host,
+                    &mut scratch,
+                )
+                .unwrap();
+                uniform_f3s(
+                    &gpu,
+                    &f,
+                    &qd,
+                    sets,
+                    (&part(&at[2], 0, vl), Parity::None),
+                    &mut f3s,
+                    &mut scratch,
+                )
+                .unwrap();
+                let pairs = qd.uniform_pairs(&f3s);
+                let model = active_hamiltonian(&gpu, &pairs, &mut host).unwrap();
+                let given: Vec<_> = pairs.into_iter().map(Some).collect();
+                let got = pc_effective_hamiltonian_uniform(
+                    &gpu,
+                    &counts,
+                    &qd.blocks(),
+                    &given,
+                    (&model, false),
+                    BATCH,
+                    FLOOR,
+                    &mut host,
+                    &mut host_info,
+                    &mut scratch,
+                    &mut info,
+                )
+                .unwrap();
+                (got, model)
+            };
+        let e_w = |e: &[class_solve::ClassEnergies], w: &[f64]| -> f64 {
             e.iter().zip(w).map(|(x, w)| w * x.total).sum()
         };
-        let dropped = |e: &[pc::ClassEnergies]| -> Vec<usize> {
+        let dropped = |e: &[class_solve::ClassEnergies]| -> Vec<usize> {
             e.iter()
                 .flat_map(|x| x.classes.iter().map(|k| k.dropped))
                 .collect()
@@ -586,10 +589,11 @@ fn e_w_bars(at: std::ops::Range<usize>) {
             )
             .0
         };
-        let stencil: Vec<Vec<pc::ClassEnergies>> = [-2.0, -1.0, 1.0, 2.0, -4.0, -2.0, 2.0, 4.0]
-            .iter()
-            .map(|&k| along(k * STEP))
-            .collect();
+        let stencil: Vec<Vec<class_solve::ClassEnergies>> =
+            [-2.0, -1.0, 1.0, 2.0, -4.0, -2.0, 2.0, 4.0]
+                .iter()
+                .map(|&k| along(k * STEP))
+                .collect();
         for (k, s) in stencil.iter().enumerate() {
             assert_eq!(
                 dropped(s),

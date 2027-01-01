@@ -59,9 +59,9 @@ use fb_core_gpu::budget::{Budget, DeviceBuf};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Part, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::class_solve::ClassEnergies;
 use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::integrals::{Counts, MoBlocks};
-use fb_mrpt::nevpt2::pc::ClassEnergies;
 use fb_mrpt::nevpt2::pc_adjoint::{
     Held, class_couplings_walk, matrices_len, pc_effective_hamiltonian_adjoint,
     pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len,

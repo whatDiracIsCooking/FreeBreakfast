@@ -10,9 +10,9 @@ use fb_core_gpu::device::{
 };
 
 use super::{Carved, Ends, Line};
+use crate::class_solve::dispatch;
 use crate::inputs::EnergyInputs;
 use crate::integrals::MoBlocks;
-use crate::nevpt2::pc::dispatch;
 use crate::nevpt2::pc_adjoint::{Held, HeldField, class_matrices, couplings_walk};
 use crate::nevpt2::pc_hvp::algebra::{add, at_base, norm, put_with, scale, with_read};
 use crate::nevpt2::pc_hvp::energy::{Rotation, laid};

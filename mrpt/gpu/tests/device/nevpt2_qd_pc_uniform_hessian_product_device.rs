@@ -71,6 +71,7 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger
 use fb_core_gpu::device::{GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::class_solve;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
 use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::hessian_product::{
@@ -82,7 +83,7 @@ use fb_mrpt::nevpt2::qd_adjoint::{
     QdAdjoint, active_hamiltonian, arrays_len, builders, pc_effective_hamiltonian_uniform_adjoint,
     qd_adjoint_uniform_streamed, streamed_lens, uniform_streamed_scratch,
 };
-use fb_mrpt::nevpt2::{pc, zc};
+use fb_mrpt::nevpt2::zc;
 
 use crate::common::qd_point::{case_dir, ledger, must};
 use crate::common::{fd, spin_square};
@@ -562,7 +563,7 @@ fn symmetric_and_the_difference_of_its_gradient(write: Option<&mut BTreeMap<Stri
                     b: &[f64],
                     c: &[f64],
                     weights: &[f64]|
-     -> Result<(Vec<pc::ClassEnergies>, Gradient)> {
+     -> Result<(Vec<class_solve::ClassEnergies>, Gradient)> {
         let (dev, pinned) =
             uniform_streamed_scratch(&f, n, (n_det, Parity::None), (walk_dev, walk_pinned))?;
         let slot = fb_mrpt::integrals::streamed_scratch(&counts, f.tile_bytes);
@@ -585,7 +586,7 @@ fn symmetric_and_the_difference_of_its_gradient(write: Option<&mut BTreeMap<Stri
         let mut host_info = Some(budget.pinned::<i32>(0, 1));
         let mut info = budget.device::<i32>(0, 1);
         let mut scratch = budget.device::<f64>(0, dev.max(zc_lens.0));
-        let got: QdAdjoint<Vec<pc::ClassEnergies>> = qd_adjoint_uniform_streamed(
+        let got: QdAdjoint<Vec<class_solve::ClassEnergies>> = qd_adjoint_uniform_streamed(
             &gpu,
             &f,
             weights,
@@ -656,7 +657,7 @@ fn symmetric_and_the_difference_of_its_gradient(write: Option<&mut BTreeMap<Stri
             .collect();
         Ok((got.walked, (h_bar, lambda, y, p)))
     };
-    let dropped = |e: &[pc::ClassEnergies]| -> Vec<usize> {
+    let dropped = |e: &[class_solve::ClassEnergies]| -> Vec<usize> {
         e.iter()
             .flat_map(|x| x.classes.iter().map(|k| k.dropped))
             .collect()

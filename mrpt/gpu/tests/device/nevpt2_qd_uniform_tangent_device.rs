@@ -57,13 +57,13 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, DeviceScratch, Kind, Layout, Ledger
 use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut, syevd_lwork};
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::class_solve;
 use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
 use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::hessian_product::{
     qd_uniform_adjoint_tangent, qd_uniform_adjoint_tangent_scratch,
 };
-use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{Held, HeldPool, uniform_adjoint_scratch, uniform_class_walk};
 use fb_mrpt::nevpt2::qd_adjoint::{
     QdAdjoint, active_hamiltonian, arrays_len, builders, pc_effective_hamiltonian_uniform_adjoint,
@@ -554,63 +554,65 @@ fn the_uniform_qd_body_is_the_difference_of_the_uniform_adjoint() {
     let (walk_dev, walk_pinned) = uniform_adjoint_scratch(&counts, n, BATCH, lwork).unwrap();
     let (hvp_dev, hvp_pinned) =
         pc_effective_hamiltonian_uniform_hvp_scratch(&counts, n, BATCH, lwork).unwrap();
-    let streamed = |h: &[f64], b: &[f64], c: &[f64]| -> Result<(Vec<pc::ClassEnergies>, Adjoint)> {
-        let (dev, pinned) =
-            uniform_streamed_scratch(&f, n, (n_det, Parity::None), (walk_dev, walk_pinned))?;
-        let slot = fb_mrpt::integrals::streamed_scratch(&counts, f.tile_bytes);
-        let (qa, qb) = streamed_lens(&f, n);
-        let at_dev: [DeviceBuf<f64>; 2] = [h, c].map(|x| upload(&budget, 0, stream, x).unwrap());
-        let mut b_end = Some(budget.pinned::<f64>(0, bq));
-        b_end.as_mut().unwrap()[..bq].copy_from_slice(b);
-        let mut arrays = budget.device::<f64>(0, qa);
-        let mut bars = budget.device::<f64>(0, qb);
-        let mut h_bar = budget.device::<f64>(0, m2);
-        let mut y = budget.device::<f64>(0, ny);
-        let mut lambda = vec![0.0; bq];
-        let mut stage = budget.device::<f64>(0, 4 * slot);
-        let mut ends = [
-            Some(budget.pinned::<f64>(0, slot)),
-            Some(budget.pinned::<f64>(0, slot)),
-        ];
-        let [end, bars_end] = &mut ends;
-        let mut host = Some(budget.pinned::<f64>(0, pinned));
-        let mut host_info = Some(budget.pinned::<i32>(0, 1));
-        let mut info = budget.device::<i32>(0, 1);
-        let mut scratch = budget.device::<f64>(0, dev);
-        let got: QdAdjoint<Vec<pc::ClassEnergies>> = qd_adjoint_uniform_streamed(
-            &gpu,
-            &f,
-            &weights,
-            (part(&at_dev[0], 0, m2), &mut b_end),
-            sets,
-            (&part(&at_dev[1], 0, ny), Parity::None),
-            |_, pairs, source, bars, target, host, scratch| {
-                pc_effective_hamiltonian_uniform_adjoint(
-                    &gpu,
-                    &counts,
-                    source,
-                    pairs,
-                    &w,
-                    BATCH,
-                    FLOOR,
-                    bars,
-                    target,
-                    (host, &mut host_info),
-                    scratch,
-                    &mut info,
-                )
-            },
-            (&mut arrays, &mut bars),
-            (&mut h_bar, &mut lambda[..], &mut y),
-            &mut host,
-            (&mut part_mut(&mut stage, 0, 4 * slot), [end, bars_end]).into(),
-            &mut scratch,
-        )?;
-        let h_bar = download(&budget, 0, stream, &part(&h_bar, 0, m2)).unwrap();
-        let y = download(&budget, 0, stream, &part(&y, 0, ny)).unwrap();
-        Ok((got.walked, (h_bar, lambda, y)))
-    };
-    let dropped = |e: &[pc::ClassEnergies]| -> Vec<usize> {
+    let streamed =
+        |h: &[f64], b: &[f64], c: &[f64]| -> Result<(Vec<class_solve::ClassEnergies>, Adjoint)> {
+            let (dev, pinned) =
+                uniform_streamed_scratch(&f, n, (n_det, Parity::None), (walk_dev, walk_pinned))?;
+            let slot = fb_mrpt::integrals::streamed_scratch(&counts, f.tile_bytes);
+            let (qa, qb) = streamed_lens(&f, n);
+            let at_dev: [DeviceBuf<f64>; 2] =
+                [h, c].map(|x| upload(&budget, 0, stream, x).unwrap());
+            let mut b_end = Some(budget.pinned::<f64>(0, bq));
+            b_end.as_mut().unwrap()[..bq].copy_from_slice(b);
+            let mut arrays = budget.device::<f64>(0, qa);
+            let mut bars = budget.device::<f64>(0, qb);
+            let mut h_bar = budget.device::<f64>(0, m2);
+            let mut y = budget.device::<f64>(0, ny);
+            let mut lambda = vec![0.0; bq];
+            let mut stage = budget.device::<f64>(0, 4 * slot);
+            let mut ends = [
+                Some(budget.pinned::<f64>(0, slot)),
+                Some(budget.pinned::<f64>(0, slot)),
+            ];
+            let [end, bars_end] = &mut ends;
+            let mut host = Some(budget.pinned::<f64>(0, pinned));
+            let mut host_info = Some(budget.pinned::<i32>(0, 1));
+            let mut info = budget.device::<i32>(0, 1);
+            let mut scratch = budget.device::<f64>(0, dev);
+            let got: QdAdjoint<Vec<class_solve::ClassEnergies>> = qd_adjoint_uniform_streamed(
+                &gpu,
+                &f,
+                &weights,
+                (part(&at_dev[0], 0, m2), &mut b_end),
+                sets,
+                (&part(&at_dev[1], 0, ny), Parity::None),
+                |_, pairs, source, bars, target, host, scratch| {
+                    pc_effective_hamiltonian_uniform_adjoint(
+                        &gpu,
+                        &counts,
+                        source,
+                        pairs,
+                        &w,
+                        BATCH,
+                        FLOOR,
+                        bars,
+                        target,
+                        (host, &mut host_info),
+                        scratch,
+                        &mut info,
+                    )
+                },
+                (&mut arrays, &mut bars),
+                (&mut h_bar, &mut lambda[..], &mut y),
+                &mut host,
+                (&mut part_mut(&mut stage, 0, 4 * slot), [end, bars_end]).into(),
+                &mut scratch,
+            )?;
+            let h_bar = download(&budget, 0, stream, &part(&h_bar, 0, m2)).unwrap();
+            let y = download(&budget, 0, stream, &part(&y, 0, ny)).unwrap();
+            Ok((got.walked, (h_bar, lambda, y)))
+        };
+    let dropped = |e: &[class_solve::ClassEnergies]| -> Vec<usize> {
         e.iter()
             .flat_map(|x| x.classes.iter().map(|k| k.dropped))
             .collect()

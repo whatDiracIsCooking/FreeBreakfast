@@ -84,9 +84,9 @@ use fb_core_gpu::device::{
     part_mut, split_at_mut,
 };
 
-use super::pc::{Walk, dispatch, relative_cut};
 use super::pc_adjoint::{Held, class_matrices, class_matrices_scratch, matrices_len};
 use crate::class::{Class, n1, sizes};
+use crate::class_solve::{Walk, dispatch, relative_cut};
 use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 

@@ -15,8 +15,8 @@ use fb_recipes::congruence;
 
 use super::LIFT_STEP;
 use crate::class::Class;
+use crate::class_solve::dispatch;
 use crate::nevpt2::adjoint::read;
-use crate::nevpt2::pc::dispatch;
 
 /// Returns the module's L and one bra's overlap from the matrices
 /// themselves, on gpu0.

@@ -53,9 +53,9 @@ use fb_core_gpu::device::{
     DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMut, OP_N, OP_T, Part, part,
 };
 
-use super::super::pc::dispatch;
 use super::algebra::{put, with_read};
 use crate::class::Class;
+use crate::class_solve::dispatch;
 
 /// The eigenvalues a probe walk holds (the rows' leak at U = V, and the
 /// span bar's derivative at U = 1): far past every Δ, so its amplitudes are

@@ -6,9 +6,10 @@ use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{GpuResources, Part};
 
 use crate::class::Batch;
+use crate::class_solve;
 use crate::inputs::EnergyInputs;
 use crate::integrals::{BlockSource, Counts};
-use crate::nevpt2::{pc, sc};
+use crate::nevpt2::sc;
 
 /// What every call of the couplings reads: the guard, the walks' source,
 /// the inputs every element shares, and (tu|vw) and δ.
@@ -40,13 +41,13 @@ pub(super) struct WalkScratch<'x, 'l> {
 /// One call of the couplings, SC's or PC's: its n × n elements.
 pub(super) enum Coupled {
     Sc(Vec<Option<sc::ClassEnergies>>),
-    Pc(Vec<Option<pc::ClassEnergies>>),
+    Pc(Vec<Option<class_solve::ClassEnergies>>),
 }
 
 /// The kets a diagonal call hands back.
 pub(super) enum Kets {
     Sc(Vec<sc::ClassEnergies>),
-    Pc(Vec<pc::ClassEnergies>),
+    Pc(Vec<class_solve::ClassEnergies>),
 }
 
 impl Coupled {

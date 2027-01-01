@@ -55,11 +55,10 @@ use fb_core_gpu::device::{GpuResources, Part, part, syevd_lwork};
 use fb_core_gpu::testing::upload;
 use fb_io::npy::read_npy;
 use fb_mrpt::class::{Batch, Class};
+use fb_mrpt::class_solve::{ClassEnergies, ClassEnergy};
 use fb_mrpt::inputs::EnergyInputs;
 use fb_mrpt::integrals::{Counts, MoBlocks};
-use fb_mrpt::nevpt2::pc::{
-    ClassEnergies, ClassEnergy, class_energies, class_energies_scratch, class_energy, scratch,
-};
+use fb_mrpt::nevpt2::pc::{class_energies, class_energies_scratch, class_energy, scratch};
 
 /// Every case of `nevpt2/`, the largest last. Stretched water's CAS(2,2) is
 /// the one whose Srs and Sij are one-function classes (two active electrons,

@@ -1,7 +1,7 @@
 //! Takes the bars on a class's S, K and S₁ back onto SC's block bars, over the matrices built again.
 //!
 //! **Onto SC's block bars.** K is SC's Dyall block, S and S₁ RDMs or SC's
-//! metric blocks regrouped ([`crate::nevpt2::pc`]'s table), so each bar goes back
+//! metric blocks regrouped ([`crate::class_solve`]'s table), so each bar goes back
 //! through the regrouping that built its matrix: K̄ onto the Dyall block's
 //! bar (Sir's four blocks onto a12's and a13's), S̄ onto the metric's (Srs's
 //! through the inverse of its permute, Srsi's onto dm1's own, Sr's and
@@ -22,13 +22,13 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::one_class::{Order, build};
 use crate::class::{Class, n1, sizes};
+use crate::class_solve::{
+    S3_METRIC, S3_ONE_BODY, SIR_S22, Walk, dispatch, matrices, regroup_scratch,
+};
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::Counts;
 use crate::intermediates::adjoint::{einsum_adjoint, offsets};
 use crate::intermediates::{Intermediate, einsum_scratch};
-use crate::nevpt2::pc::{
-    S3_METRIC, S3_ONE_BODY, SIR_S22, Walk, dispatch, matrices, regroup_scratch,
-};
 
 /// K̄, the bar on a class's K (row-major `d × d`, as K was built), onto its
 /// Dyall block's bar among the intermediates `built` (of `lens`) in

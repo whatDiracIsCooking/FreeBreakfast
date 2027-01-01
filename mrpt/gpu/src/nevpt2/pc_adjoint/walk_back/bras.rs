@@ -9,9 +9,9 @@ use fb_core_gpu::device::{
 
 use super::super::one_class::{Ket, Order, build};
 use crate::class::{Class, n1, sizes};
+use crate::class_solve::{Walk, dispatch};
 use crate::integrals::Counts;
 use crate::intermediates::Intermediate;
-use crate::nevpt2::pc::{Walk, dispatch};
 
 /// What each bra's T and t1 read: the class and its ket's bras, their
 /// intermediates' list, lengths and offsets, where a bra's matrices lie

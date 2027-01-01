@@ -61,6 +61,7 @@ use fb_core_gpu::turn_read;
 use super::classes::{fill_rows, front_len, rows_len, rows_scratch, zeros_len};
 use super::{CLASSES, Canonical, Inputs, Solution, Space};
 use crate::class::{self, Batch, Class};
+use crate::class_solve;
 use crate::inputs::EnergyInputs;
 use crate::integrals::Counts;
 use crate::nevpt2::pc;
@@ -534,7 +535,7 @@ where
     clippy::disallowed_macros,
     reason = "a class's ket, sized once, as ClassEnergy's g is"
 )]
-fn ket(solution: &Solution, c: &Counts) -> pc::ClassEnergies {
+fn ket(solution: &Solution, c: &Counts) -> class_solve::ClassEnergies {
     let classes = std::array::from_fn(|k| {
         let s = &solution.classes[k];
         let class = s.class;
@@ -567,7 +568,7 @@ fn ket(solution: &Solution, c: &Counts) -> pc::ClassEnergies {
             }
             None => (s.u.clone(), x.iter().map(|x| -x).collect()),
         };
-        pc::ClassEnergy {
+        class_solve::ClassEnergy {
             energy: 0.0,
             dropped: 0,
             cut: 0.0,
@@ -576,7 +577,7 @@ fn ket(solution: &Solution, c: &Counts) -> pc::ClassEnergies {
             g,
         }
     });
-    pc::ClassEnergies {
+    class_solve::ClassEnergies {
         classes,
         total: 0.0,
     }

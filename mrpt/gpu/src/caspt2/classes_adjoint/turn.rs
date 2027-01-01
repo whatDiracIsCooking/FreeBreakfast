@@ -23,7 +23,7 @@ use fb_recipes::{Parity, axpy, symmetrize};
 
 use super::{BASIS, Form};
 use crate::caspt2::Span;
-use crate::nevpt2::pc::Walk;
+use crate::class_solve::Walk;
 
 impl Span {
     /// The kept modes.

@@ -18,7 +18,7 @@ use crate::integrals::Counts;
     clippy::too_many_arguments,
     reason = "the class, its read and what it sums into"
 )]
-pub(in crate::nevpt2) fn finish(
+pub(crate) fn finish(
     counts: &Counts,
     inputs: &EnergyInputs<'_>,
     class: Class,
@@ -50,8 +50,8 @@ pub(in crate::nevpt2) fn finish(
 
 /// [`finish`] over the orbital energies `(e_core, e_virt)`, each
 /// amplitude handed to `g` as `(t, k, g_tk)`, `t` the tuple within the
-/// batch, and, with a bra's `y` rows `bra.0` (the module's "A transition
-/// entry"), its coupling `−c Σ_tk y_{bra,tk} g_tk` (Sijr's and Srsi's
+/// batch, and, with a bra's `y` rows `bra.0` (`nevpt2::pc`'s "A
+/// transition entry"), its coupling `−c Σ_tk y_{bra,tk} g_tk` (Sijr's and Srsi's
 /// `−Σ_tk y_{bra,tk} (2 g_tk − g_t′k)`, the partner's amplitude from its
 /// own row and the tuple's Δ, which it shares) added into `bra.1`. A
 /// mode `poles` holds dead ([`Poles::uniform`]) adds nothing, its
@@ -249,11 +249,11 @@ fn walk_tuples(
 }
 
 /// One read's share of a transition entry's coupling against the ket's
-/// amplitudes `g` (`m` modes a perturber, the tuples in the module's
+/// amplitudes `g` (`m` modes a perturber, the tuples in the class's
 /// order): `−c Σ_tk y_tk g_tk` over the batch `[b0, b1)`, Sijr's and
 /// Srsi's `−Σ_tk y_tk (2 g_tk − g_t′k)`, t′ the exchange partner, (r, i, j)
 /// of (r, j, i) and (s, r, i) of (r, s, i).
-pub(super) fn couple(
+pub(crate) fn couple(
     counts: &Counts,
     class: Class,
     (b0, b1): (usize, usize),
