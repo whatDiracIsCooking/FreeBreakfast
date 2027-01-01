@@ -47,8 +47,7 @@ use fb_mrpt::caspt2::nac::{
 };
 use fb_mrpt::caspt2::xms_adjoint::model_fock_adjoint_scratch;
 use fb_mrpt::caspt2::{Shift, Space};
-use fb_mrpt::nevpt2::lagrangian::downstream::Spans;
-use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Shape, Solved};
+use fb_mrpt::lagrangian::{Adjoints, Point as At, Response, Shape, Solved, Spans};
 
 use crate::caspt2_fixture::numbers;
 use crate::caspt2_sigma_ta_device::norm;

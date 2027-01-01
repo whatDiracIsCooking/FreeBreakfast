@@ -45,9 +45,9 @@ use super::super::nac::{
 use super::Downstream;
 use super::{GPU0, Given, Shape, Spans, Tenants, diagonal, functionals};
 use crate::integrals::{BMo, BRead};
-use crate::nevpt2::lagrangian::{
-    self as downstream, Adjoints, CasPart, FockSeed, FockTerms, Inactive, PairRule, Point,
-    Responded, Response, Solved, check_w,
+use crate::lagrangian::{
+    self, Adjoints, CasPart, FockSeed, FockTerms, Inactive, PairRule, Point, Responded, Response,
+    Solved, check_w,
 };
 
 /// Returns state `k`'s W = R_k R_kᵀ over the rotated states, `n²`, as
@@ -72,7 +72,7 @@ pub fn state(heff: &EffectiveHamiltonian, k: usize) -> Result<(Vec<f64>, f64)> {
     let columns: Vec<f64> = (0..n * n)
         .map(|at| heff.vectors[at % n * n + at / n])
         .collect();
-    downstream::state(&heff.energies, &columns, k)
+    lagrangian::state(&heff.energies, &columns, k)
 }
 
 /// The functional E\[W\] [`Tenants::xms_lagrangian`] is taken of.

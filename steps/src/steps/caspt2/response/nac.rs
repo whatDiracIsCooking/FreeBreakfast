@@ -15,7 +15,7 @@ use fb_mcscf::nac::tolerance;
 use fb_mrpt::caspt2::Space;
 use fb_mrpt::caspt2::lagrangian::{Tenants, TransitionDensity};
 use fb_mrpt::caspt2::nac::{Folded, Pair, Rotation, over_roots, pair, root_gap};
-use fb_mrpt::nevpt2::lagrangian::Response;
+use fb_mrpt::lagrangian::Response;
 
 use super::average::reference;
 use super::coupling::{Coupling, CouplingReport};

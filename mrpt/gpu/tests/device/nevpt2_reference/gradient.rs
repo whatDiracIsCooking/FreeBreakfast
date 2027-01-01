@@ -32,7 +32,7 @@
 //! roots, the point at the weights, E\[W\]'s elements forward
 //! (`lagrangian::Tenants::qd_forward` over `nevpt2::qd`'s SC or PC call at
 //! the energy's floor, 0), H_eff's eigenpairs (`class_solve::heff`), then
-//! per state K its W (`lagrangian::state`) and `qd_lagrangian` at it over
+//! per state K its W (`fb_mrpt::lagrangian::state`) and `qd_lagrangian` at it over
 //! the QD walk backwards (`common::water::qd_walk_at`), its mix ρ, ζ's pair
 //! matrix and Θ every pair handed to the pass, as `nevpt2_response` hands
 //! them to the CASSCF's `df_gradient`. Its tenants are [`lagrangian_spans`]' QD
@@ -917,7 +917,7 @@ fn uniform_body(
             }
             let mut states = Vec::new();
             for k in 0..roots {
-                let (w, _) = nevpt2_lagrangian::state(&eigenvalues, &eigenvectors, k)?;
+                let (w, _) = fb_mrpt::lagrangian::state(&eigenvalues, &eigenvectors, k)?;
                 let mut state = uniform_multipliers(
                     s,
                     &f,
@@ -2161,7 +2161,7 @@ fn qd_lagrangians(
     println!("{contraction:?}: H_eff's eigenvalues {eigenvalues:?}");
     let mut states = Vec::new();
     for k in 0..n {
-        let (w, _) = nevpt2_lagrangian::state(&eigenvalues, &eigenvectors, k)?;
+        let (w, _) = fb_mrpt::lagrangian::state(&eigenvalues, &eigenvectors, k)?;
         let mut state = qd_multipliers(
             s,
             (&f, contraction),

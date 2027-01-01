@@ -12,7 +12,7 @@ use fb_mrpt::caspt2::Solution;
 use fb_mrpt::caspt2::adjoint::{Reversed, XmsEnergy};
 use fb_mrpt::caspt2::lagrangian::{FramedLagrangian, Lagrangian, MultistateLagrangian};
 use fb_mrpt::caspt2::nac::RotationLagrangian;
-use fb_mrpt::nevpt2::lagrangian::{Inactive, Responded};
+use fb_mrpt::lagrangian::{Inactive, Responded};
 
 use super::average::{Average, gradient_states};
 use super::coupling::{self, Coupling};

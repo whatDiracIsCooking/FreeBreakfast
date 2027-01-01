@@ -41,7 +41,7 @@
 //! largest |A^L_pq|; **a block past 1e-8 is refused**, `Numerical`, naming
 //! it, the first in that order.
 //!
-//! **A folded solve skips the gate** (the W form's step 5): the gate
+//! **A folded solve skips the gate** ([`Response::extra`](super::Response::extra)): the gate
 //! checks one Lagrangian's stationarity from its own A and multipliers,
 //! and the folded multipliers are another functional's too. Its six
 //! blocks are zeros, the first folded solve of the tenants warns, and its
@@ -76,8 +76,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_recipes::einsum::{Block, permute};
 use residues::{core_scaled, derivative_fock, lagrangian_rdms, theta_folded, worst_blocks};
 
-use super::GPU0;
-use super::downstream::Tenants;
+use super::{GPU0, Tenants};
 use crate::functional::{Functional, LambdaMo};
 
 /// Past this a block of X^L's antisymmetric part is refused: the Z-vector's
@@ -103,7 +102,7 @@ const BLOCKS: [(usize, usize, &str); 6] = [
 /// the shifted root, κ and the moved C, the root's RDMs, the Lagrangian's
 /// and one more pair, `rdm12`'s scratch, and a Fock build's matrices and
 /// active-space scratch (none in the streamed layout, whose caller lends
-/// its own, [`Spans::carve_lent`](super::Spans::carve_lent)), its integrals and [`fock::build`]'s
+/// its own, [`Switches::lent`](super::Switches::lent)), its integrals and [`fock::build`]'s
 /// scratch in the front of the Lagrangian's one scratch ([`fock_at_len`]);
 /// pinned the
 /// active space's slab, a host end, and F, F′, one point's F and A on the
@@ -118,7 +117,7 @@ pub(super) struct GateSpans {
 }
 
 /// [`GateSpans`] carved.
-pub(super) struct Gate<'a> {
+pub(crate) struct Gate<'a> {
     device: [DeviceScratch<'a, f64>; 12],
     fock: FockAt<'a>,
     host: PinnedScratch<'a, f64>,
@@ -138,7 +137,7 @@ struct FockAt<'a> {
 }
 
 /// Where the gate reads A from.
-pub(super) enum Source<'s> {
+pub(crate) enum Source<'s> {
     Host(&'s [f64]),
     Device(Part<'s, f64>),
 }
@@ -149,7 +148,7 @@ impl Tenants<'_> {
     /// on gpu0, the root `vector` over `strings`, A on the host (`n_mo²`
     /// column-major, A_pq at `p + n_mo q`) and the multipliers Z over the
     /// packed pairs (`z_o`) and z in the root's full layout (`z_c`), as
-    /// the single state's Lagrangian leaves them: the six blocks' largest
+    /// NEVPT2's single-state Lagrangian leaves them: the six blocks' largest
     /// |A^L_pq|, core–core, active–active, virtual–virtual, active–core,
     /// virtual–core and virtual–active. That Lagrangian runs it on its own A;
     /// a caller passes another A to check one. The manager holds
@@ -233,7 +232,7 @@ pub(super) struct GateKind {
 
 impl GateSpans {
     /// The gate's tenants of `kind` at `f`'s shape over `dims`, the CI's
-    /// `dim` and `count` pairs ([`Spans::new`](super::Spans::new)'s).
+    /// `dim` and `count` pairs ([`Spans::laid`](super::Spans::laid)'s).
     pub(super) fn new(
         device: &mut Layout,
         pinned: &mut Layout,
@@ -317,34 +316,32 @@ pub(super) fn fock_at_len(f: &Functional, n_ao: usize) -> usize {
 /// side and `dim` long, the weights, the mix ρ at ω, ζ (a pair each, in
 /// `root_pairs`' order) and Θ (a rotating pair each). One root is
 /// weights, mix and ω all 1, no pair.
-pub(super) struct Over<'s> {
-    pub(super) roots: Part<'s, f64>,
-    pub(super) dim: usize,
-    pub(super) weights: &'s [f64],
-    pub(super) mix: &'s [f64],
-    pub(super) omega: f64,
-    pub(super) zeta: &'s [f64],
-    pub(super) theta: &'s [f64],
+pub(crate) struct Over<'s> {
+    pub(crate) roots: Part<'s, f64>,
+    pub(crate) dim: usize,
+    pub(crate) weights: &'s [f64],
+    pub(crate) mix: &'s [f64],
+    pub(crate) omega: f64,
+    pub(crate) zeta: &'s [f64],
+    pub(crate) theta: &'s [f64],
 }
 
 /// Where the gate's Focks are built: the manager's call, the functional,
 /// the orbitals and the core Hamiltonian on gpu0, the roots' string sets
 /// and the room, the Lagrangian's one scratch ([`FockPoint::run`]'s).
 ///
-/// It names its fields itself, not through `single.rs`' `Call`, `At` and
-/// `Root`: the gate reads no Cᵀ h C and no parity, which `At` and `Root`
-/// hold and [`Tenants::gate`]'s caller does not pass, and the QD caller's
-/// point is one flat [`super::Point`] over every root.
-pub(super) struct GatePoint<'g, 'h, R> {
-    pub(super) manager: &'g EriManager,
-    pub(super) dims: &'g EriDims,
-    pub(super) basis: &'g BasisSet,
-    pub(super) held: &'g mut Held<'h>,
-    pub(super) f: &'g Functional,
-    pub(super) c: Part<'g, f64>,
-    pub(super) h_ao: Part<'g, f64>,
-    pub(super) strings: (&'g DeviceStringSet<'g>, &'g DeviceStringSet<'g>),
-    pub(super) room: &'g mut R,
+/// It names its fields itself, not through [`super::Point`]: the gate reads
+/// no Cᵀ h C, and [`Tenants::gate`]'s caller does not pass one.
+pub(crate) struct GatePoint<'g, 'h, R> {
+    pub(crate) manager: &'g EriManager,
+    pub(crate) dims: &'g EriDims,
+    pub(crate) basis: &'g BasisSet,
+    pub(crate) held: &'g mut Held<'h>,
+    pub(crate) f: &'g Functional,
+    pub(crate) c: Part<'g, f64>,
+    pub(crate) h_ao: Part<'g, f64>,
+    pub(crate) strings: (&'g DeviceStringSet<'g>, &'g DeviceStringSet<'g>),
+    pub(crate) room: &'g mut R,
 }
 
 /// The gate's RDM tenants: one vector, one pair of RDMs, `aa` and `a4`
@@ -630,7 +627,7 @@ impl Gate<'_> {
     /// root's), unrefused: F at the mix's and ζ's RDMs plus z's transition
     /// RDMs at the weights, Θ folded into z, its core ω times; F′ at the
     /// weighted RDMs. Each Fock in the point's room.
-    pub(super) fn residues<R: DeviceSliceMut<f64>>(
+    pub(crate) fn residues<R: DeviceSliceMut<f64>>(
         &mut self,
         point: GatePoint<'_, '_, R>,
         over: &Over<'_>,
@@ -813,7 +810,7 @@ impl Gate<'_> {
 
 /// `method`'s gate's refusal of `worst`, the first block past the bar in
 /// [`BLOCKS`]' order.
-pub(super) fn refuse(method: &str, worst: &[f64; 6]) -> Result<[f64; 6]> {
+pub(crate) fn refuse(method: &str, worst: &[f64; 6]) -> Result<[f64; 6]> {
     for (k, &(_, _, name)) in BLOCKS.iter().enumerate() {
         if worst[k].is_nan() || worst[k] > ASYMMETRY {
             return Err(Error::numerical(format!(

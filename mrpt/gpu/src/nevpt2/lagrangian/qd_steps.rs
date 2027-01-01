@@ -36,14 +36,13 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 
 use super::forward::inputs_at;
-use super::w_checks::check_w;
-use super::{
-    Adjoints, CasPart, FockTerms, GPU0, PairRule, QdGiven, QdLagrangian, Response, Seed, Solved,
-    States, Tenants, on_the_host,
-};
+use super::{GPU0, QdGiven, QdLagrangian, Seed, States, Tenants, on_the_host};
 use crate::functional::{LambdaAt, LambdaMo};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BRead, Streamed};
+use crate::lagrangian::{
+    Adjoints, CasPart, FockTerms, PairRule, Response, Solved, W_SYMMETRY, check_w,
+};
 use crate::nevpt2::adjoint::{WalkOnto, WalkStage, other_target};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, SeedHandoff, Seeded};
 
@@ -300,4 +299,31 @@ impl<'a> Tenants<'a> {
             tau: got.tau,
         })
     }
+}
+
+/// Whether the symmetric `n × n` `w` is a state's, W² = W within
+/// [`W_SYMMETRY`] an element: at trace 1, u uᵀ for a unit u.
+fn is_state(w: &[f64], n: usize) -> bool {
+    (0..n * n).all(|at| {
+        let (i, j) = (at % n, at / n);
+        let square: f64 = (0..n).map(|k| w[i + n * k] * w[k + n * j]).sum();
+        (square - w[at]).abs() <= W_SYMMETRY
+    })
+}
+
+/// The uniform Lagrangian's W ([`check_w`]'s ω): a state's, trace 1 and
+/// W² = W within [`W_SYMMETRY`], or a coupling's, trace 0.
+#[expect(
+    clippy::float_cmp,
+    reason = "check_w returns the literal 1.0 for a trace it took as a state's"
+)]
+pub(super) fn uniform_w(w: &[f64], weights: &[f64]) -> Result<f64> {
+    let omega = check_w(w, weights)?;
+    if omega == 1.0 && !is_state(w, weights.len()) {
+        return Err(Error::config(
+            "nevpt2 QD Lagrangian: the uniform perturber space's takes a state's W, u uᵀ, or \
+             a coupling's, of trace 0",
+        ));
+    }
+    Ok(omega)
 }

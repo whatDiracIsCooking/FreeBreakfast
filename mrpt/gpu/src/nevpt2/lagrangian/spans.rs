@@ -5,7 +5,7 @@
 //! (B whole on gpu0 or on its host end) or [`Spans::streamed`] (B on its
 //! host end, B_cv, B_vc and B_cc never on gpu0, the rows forms') in
 //! `mem_budget` and carved once a body ([`Spans::carve`]). It holds the
-//! downstream's tenants ([`downstream::Spans`]), whose one scratch and host
+//! downstream's tenants ([`lagrangian::Spans`]), whose one scratch and host
 //! end the builders and the walk take too, and the builders' arrays, their
 //! bars, the second seed's h̄ and the walk's stage, each at its place among
 //! them. [`Spans::streamed`]'s `gate`, `[nevpt2_response] symmetry_gate`,
@@ -20,9 +20,9 @@ use fb_integrals::df_eri::{ActiveSpaceScratch, EriDims};
 #[cfg(doc)]
 use fb_mcscf::{coupled, zvector::BlockSpans};
 
-use super::downstream::{self, Switches};
-use super::{GPU0, Shape, Stage, Tenants};
+use super::{GPU0, Stage, Tenants};
 use crate::functional::Functional;
+use crate::lagrangian::{self, Shape, Switches};
 use crate::nevpt2::qd_adjoint;
 #[cfg(doc)]
 use crate::zc;
@@ -30,7 +30,7 @@ use crate::zc;
 /// NEVPT2's tenants of the caller's scratch: the one layout `mem_budget`
 /// declares and the body carves ([`Spans::carve`]).
 pub struct Spans {
-    downstream: downstream::Spans,
+    downstream: lagrangian::Spans,
     arrays: Span<f64>,
     bars: Span<f64>,
     /// The second seed's h̄ until its rest, [`Spans::streamed`]' at two.
@@ -247,7 +247,7 @@ impl Spans {
             coupled,
             lent: streamed,
         };
-        let (downstream, (arrays, bars), h_held) = downstream::Spans::laid(
+        let (downstream, (arrays, bars), h_held) = lagrangian::Spans::laid(
             device,
             pinned,
             f,

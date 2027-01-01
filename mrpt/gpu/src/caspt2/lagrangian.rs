@@ -1,6 +1,6 @@
 //! Builds the CASPT2 gradient's Lagrangian over a CASSCF
 //! (`docs/caspt2_gradient.md`, "The Lagrangians"): the functional's adjoint,
-//! then NEVPT2's downstream at the seed f̄.
+//! then the downstream ([`lagrangian`]) at the seed f̄.
 //!
 //! ```text
 //! L = E_cas + E2 + Z·g_orb + z·g_ci + ⟨z^c, f⟩
@@ -38,7 +38,7 @@
 //!
 //! The arrays, f̄ and the eigensolves' flags are this module's tenants, and
 //! with [`Shape::turned`] a frame's C, h and B; the rest
-//! [`downstream::Spans::downstream`]'s, whose scratch and host end step 1
+//! [`lagrangian::Spans::downstream`]'s, whose scratch and host end step 1
 //! borrows.
 
 use contracts::debug_requires;
@@ -59,13 +59,13 @@ use super::adjoint::{
 };
 use super::state::Turn;
 use super::{Canonical, Options, Solution};
+use crate::functional;
 use crate::functional::symmetrize as symmetrize_pairs;
 use crate::integrals::{BMo, BRead, TILE_BYTES};
-use crate::nevpt2::lagrangian::downstream::{self, Tenants as Downstream};
-use crate::nevpt2::lagrangian::{
-    Adjoints, CasPart, FockSeed, FockTerms, Inactive, PairRule, Point, Responded, Response, Solved,
+use crate::lagrangian::{
+    self, Adjoints, CasPart, FockSeed, FockTerms, Inactive, PairRule, Point, Responded, Response,
+    Solved, Tenants as Downstream,
 };
-use crate::{functional, nevpt2};
 
 mod xdw;
 mod xms;
@@ -121,7 +121,7 @@ pub struct Shape<'s> {
 /// The Lagrangian's tenants, laid out from the counts.
 pub struct Spans {
     f: Functional,
-    downstream: downstream::Spans,
+    downstream: lagrangian::Spans,
     arrays: Span<f64>,
     fock: Span<f64>,
     /// A frame's C, h and B.
@@ -186,7 +186,7 @@ impl Spans {
         adjoint: [usize; 2],
     ) -> Result<Self> {
         let orbitals = Self::orbitals(f, shape);
-        let downstream = nevpt2::lagrangian::Shape {
+        let downstream = lagrangian::Shape {
             method: "caspt2",
             alpha: shape.alpha,
             beta: shape.beta,
@@ -203,7 +203,7 @@ impl Spans {
         ];
         Ok(Self {
             f: *f,
-            downstream: downstream::Spans::downstream(device, pinned, &orbitals, &downstream)?,
+            downstream: lagrangian::Spans::downstream(device, pinned, &orbitals, &downstream)?,
             arrays: device.span(arrays),
             fock: device.span(mm),
             frame: shape.turned.then(|| own.map(|len| device.span(len))),

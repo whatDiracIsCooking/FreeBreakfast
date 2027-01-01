@@ -68,7 +68,6 @@ use fb_core::{eq, le, lt};
 use fb_core_gpu::device::{DeviceSlice, GpuResources, HostSliceMut, Part, part};
 use fb_core_gpu::turn_read;
 
-use super::super::lagrangian::state;
 use super::ROOT_GAP_FLOOR;
 #[cfg(doc)]
 use super::pc_density::pc_pt2_transition_density;
@@ -76,6 +75,7 @@ use super::pc_density::pc_pt2_transition_density;
 use super::sc_density::sc_pt2_transition_density;
 #[cfg(doc)]
 use super::uniform::uniform_pt2_transition_density;
+use crate::lagrangian::state;
 
 /// Below this H_eff gap a coupling divided by it is refused without
 /// `mult_ediff` (`docs/nevpt2_gradient.md`, "The coupling").
@@ -182,7 +182,7 @@ impl Pair {
 /// W^PQ is [`state`]'s W bit for bit and T^PQ zero.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::lagrangian::state;
+/// use fb_mrpt::lagrangian::state;
 /// use fb_mrpt::nevpt2::nac::pair;
 ///
 /// let (s, c) = (0.6_f64, 0.8_f64);

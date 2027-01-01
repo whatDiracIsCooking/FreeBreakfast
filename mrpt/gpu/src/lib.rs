@@ -26,6 +26,8 @@
 //!   backwards.
 //! - **The inactive multipliers** ([`zc`]): z^c, and Φ = ⟨z^c, f⟩'s
 //!   adjoint, over [`functional`]'s shape alone.
+//! - **The Lagrangian** ([`lagrangian`]): what follows any functional's
+//!   adjoint, from z^c to the Z-vector and the symmetry gate.
 //!
 //! **It knows nothing of a step of the run's graph**, as `fb-mcscf` beside
 //! it does not: it takes device slices and the reference's pieces, and its
@@ -45,5 +47,6 @@ pub mod functional;
 pub mod inputs;
 pub mod integrals;
 pub mod intermediates;
+pub mod lagrangian;
 pub mod nevpt2;
 pub mod zc;

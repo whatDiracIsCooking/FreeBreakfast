@@ -40,13 +40,10 @@ use fb_integrals::df_eri::EriDims;
 use fb_mcscf::gradient::split_pairs;
 use fb_mcscf::zvector::rotating_pairs;
 
-use super::super::w_checks::uniform_pairs;
-use super::super::{Adjoints, GPU0, Point, Response, Solved};
 #[cfg(doc)]
 use super::Spans;
-use super::Tenants;
-use super::own_fock::OwnFocks;
 use super::stages::{Rows, WeightTerms};
+use super::{Adjoints, GPU0, OwnFocks, Point, Response, Solved, Tenants, uniform_pairs};
 use crate::functional::{LambdaAt, LambdaMo};
 use crate::integrals::BRead;
 use crate::zc;
@@ -142,8 +139,9 @@ pub struct Responded {
     pub products: usize,
     /// Its unreduced residual, at or under the tolerance.
     pub residual: f64,
-    /// The gate's largest |A^L_pq| a block, in
-    /// [`Lagrangian::asymmetry`](super::super::Lagrangian::asymmetry)'s order.
+    /// The gate's largest |A^L_pq| a block: core–core, active–active,
+    /// virtual–virtual, active–core, virtual–core and virtual–active;
+    /// zeros with the gate off.
     pub asymmetry: [f64; 6],
     /// Under [`PairRule::Whole`], max |τ_sr| over the equal-weight pairs, of
     /// the largest |ȳ| element; 0 otherwise.
@@ -357,9 +355,7 @@ impl<'a> Tenants<'a> {
     /// `sums`' X is left the functional's, the derivative pass's extra MO
     /// adjoint with h̄ and Λ; Z, z, Θ and ζ go into `solved`, its z^c
     /// untouched. The solve is `response`'s, with its `extra` the folded one
-    /// and no gate, as
-    /// [`nevpt2::lagrangian::Tenants::qd_lagrangian`](super::super::Tenants::qd_lagrangian)
-    /// takes it.
+    /// and no gate.
     ///
     /// # Errors
     /// `InvalidConfig` naming the coupled solve, before anything is

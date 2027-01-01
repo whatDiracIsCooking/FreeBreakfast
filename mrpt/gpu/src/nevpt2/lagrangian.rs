@@ -12,8 +12,8 @@
 //! ```
 //!
 //! The tenants, [`Tenants`], are carved from one layout, [`Spans`], and every
-//! form runs on gpu0 over them: the downstream's, which CASPT2 lays out
-//! alone, and the builders' beside them. Each part is a child module, and
+//! form runs on gpu0 over them: the downstream's ([`lagrangian`]) and the
+//! builders' beside them. Each part is a child module, and
 //! its header holds the section the items' comments cite as the module's:
 //!
 //! - `single`: [`Tenants::lagrangian`] and its steps, the single state's.
@@ -21,70 +21,32 @@
 //!   the forms beside it.
 //! - `qd_steps`: "Dynamic weights", and the W form's steps behind `qd`'s
 //!   entry points.
-//! - [`downstream`]: its own [`Tenants`](downstream::Tenants) and
-//!   [`Spans`](downstream::Spans), and "The downstream", what follows any
-//!   functional's adjoint.
 //! - `forward`: "The state form", [`Tenants::qd_forward`].
-//! - `gate`: "The symmetry gate", [`downstream::Tenants::gate`].
 //! - `spans`: NEVPT2's layout and its carve, [`Spans`].
-//! - `w_checks`: W's refusals, and [`state`], a QD state's W.
 
-use fb_basis::BasisSet;
 use fb_ci::rdm::Parity;
 use fb_ci::strings::DeviceStringSet;
 use fb_core::error_handling::Error;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::{ForkStream, Part};
 use fb_core_gpu::flow::Held;
-use fb_integrals::df_eri::{EriDims, EriManager};
-use fb_mcscf::relaxed_hessian::{RelaxedHessian, ResponseCounts};
-use fb_mcscf::zvector::Dynamic;
 
 use super::qd_adjoint::QdAdjoint;
 use super::sc::ClassEnergies;
 use crate::integrals::BRead;
+use crate::lagrangian::{self, Point};
 use crate::zc;
 
-pub mod downstream;
 mod forward;
-mod gate;
 mod qd;
 mod qd_steps;
 mod single;
 mod spans;
-mod w_checks;
 
-pub use downstream::own_fock::{OwnBars, OwnFock, OwnFocks, OwnInactive};
-pub use downstream::steps::{
-    CasPart, FockSeed, FockTerms, Inactive, Lent, PairRule, Responded, Shape,
-};
 pub use spans::Spans;
-pub(crate) use w_checks::check_w;
-pub use w_checks::state;
-#[cfg(test)]
-use w_checks::{uniform_pairs, uniform_w};
 
 /// The GPU the Lagrangian runs on: the privileged one.
 const GPU0: usize = 0;
-
-/// What one Z-vector cost H̃'s CI response, at info: its column's
-/// products, every column of H̃ the solve applied (the probe's among
-/// them), and the response's block solves, sweeps and sigmas over them,
-/// the difference of `relaxed`'s counts `before` and `after` the solve.
-fn log_zvector(what: &str, products: usize, before: ResponseCounts, after: ResponseCounts) {
-    let solves = after.solves - before.solves;
-    let sweeps = after.sweeps - before.sweeps;
-    #[expect(clippy::cast_precision_loss, reason = "counts")]
-    let mean = sweeps as f64 / solves.max(1) as f64;
-    log::info!(
-        "{what}: the Z-vector: {products} products, {} columns of H̃; CI response: solves {solves}  \
-         sweeps {sweeps} (mean {mean:.1}, most {})  sigmas {} in the solves + {} for H'c",
-        after.columns - before.columns,
-        after.most_sweeps,
-        after.solve_sigmas - before.solve_sigmas,
-        after.derivative_sigmas - before.derivative_sigmas,
-    );
-}
 
 /// What [`Tenants::lagrangian`] returns beside the sums it leaves.
 #[derive(Clone, Debug)]
@@ -149,75 +111,6 @@ pub struct QdLagrangian<T> {
     pub tau: f64,
 }
 
-/// The sums a Lagrangian's steps add onto: a functional's h̄ and Λ, and X.
-///
-/// Λ is a [`LambdaMo`](crate::functional::LambdaMo).
-pub struct Adjoints<'s, H, L, X> {
-    /// h̄, `n_mo²` on gpu0.
-    pub h_bar: &'s mut H,
-    /// Λ, `n_aux n_mo²`, on gpu0 or by its rows.
-    pub lambda: L,
-    /// X, `n_mo²` column-major on gpu0.
-    pub x: &'s mut X,
-}
-
-/// The manager's call and the point a Lagrangian is taken at: the
-/// orbitals, the core Hamiltonian and Cᵀ h C on gpu0, and the average's
-/// roots.
-#[derive(Clone, Copy)]
-pub struct Point<'p> {
-    /// The manager B is transformed by.
-    pub manager: &'p EriManager,
-    /// Its dimensions.
-    pub dims: &'p EriDims,
-    /// The orbital basis.
-    pub basis: &'p BasisSet,
-    /// The orbitals C, `n_ao × n_mo` column-major.
-    pub c: Part<'p, f64>,
-    /// The core Hamiltonian over the AOs, `n_ao²`.
-    pub h_ao: Part<'p, f64>,
-    /// Cᵀ h C, `n_mo²`.
-    pub h_mo: Part<'p, f64>,
-    /// The roots' α and β string sets.
-    pub strings: (&'p DeviceStringSet<'p>, &'p DeviceStringSet<'p>),
-    /// The roots, unit vectors side by side in the full layout.
-    pub roots: Part<'p, f64>,
-    /// A weight a root.
-    pub weights: &'p [f64],
-    /// An energy a root.
-    pub energies: &'p [f64],
-}
-
-/// The multipliers a Lagrangian writes.
-pub struct Solved<'o> {
-    /// z^c, `n_mo²`, symmetric.
-    pub inactive: &'o mut [f64],
-    /// Z over the packed pairs.
-    pub z_o: &'o mut [f64],
-    /// z, every root's in the full layout.
-    pub z_c: &'o mut [f64],
-    /// Θ, one a rotating pair.
-    pub theta: &'o mut [f64],
-    /// ζ, one a pair r < s.
-    pub zeta: &'o mut [f64],
-}
-
-/// The Z-vector's solve.
-pub struct Response<'r, 'h, 'i, 'd> {
-    /// H̃ at the weights.
-    pub relaxed: &'r mut RelaxedHessian<'h, 'i>,
-    /// diag(H) over the packed pairs.
-    pub diagonal: &'r [f64],
-    /// The bar on the unreduced residual, `[casscf] response_tolerance`.
-    pub tolerance: f64,
-    /// The dynamic weights' term.
-    pub dynamic: Option<&'r Dynamic<'d>>,
-    /// An earlier (Z, z, Θ) to start from.
-    pub start: Option<(&'r [f64], &'r [f64], &'r [f64])>,
-    /// The folded solve's (e, s): s e joins the orbital rows, and no gate.
-    pub extra: Option<(&'r [f64], f64)>,
-}
-
 /// The state average's roots: their string sets, the vectors side by side,
 /// the parity they declare to the builders, and their weights.
 #[derive(Clone, Copy)]
@@ -260,7 +153,7 @@ struct Stage<'a> {
 /// downstream's, and what its builders and its forward take beside them.
 pub struct Tenants<'a> {
     /// What follows E\[W\]'s adjoint, and the walk's scratch and host end.
-    pub downstream: downstream::Tenants<'a>,
+    pub downstream: lagrangian::Tenants<'a>,
     arrays: DeviceScratch<'a, f64>,
     bars: DeviceScratch<'a, f64>,
     /// The second seed's h̄ from [`Self::qd_backwards_rows`] until its
@@ -317,49 +210,8 @@ fn not_streamed() -> Error {
 mod tests {
     use fb_core::error_handling::ErrorKind;
 
-    use super::check_w;
-
-    /// The W form's refusals (`docs/nevpt2_gradient.md`, "The QD
-    /// functional and its Lagrangian", its rules row's check): each constructed W or weight is
-    /// `InvalidConfig`, naming what is wrong; a W of trace 1 and one of
-    /// trace 0 are taken at ω 1 and 0.
-    /// A QD state within 1e-8 hartree of another is refused, naming both
-    /// (`docs/nevpt2_gradient.md`, "The QD functional and its
-    /// Lagrangian"): a constructed H_eff spectrum 5e-9 apart.
-    #[test]
-    fn a_qd_state_within_the_floor_of_another_is_refused_naming_both() {
-        let u = [1.0, 0.0, 0.0, 1.0];
-        for k in [0, 1] {
-            let e = super::state(&[-1.0, -1.0 + 5e-9], &u, k).expect_err("a degenerate pair");
-            assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
-            assert!(e.to_string().contains("states 0 and 1"), "{e}");
-        }
-        let (w, gap) = super::state(&[-1.0, -1.0 + 2e-8], &u, 0).unwrap();
-        assert_eq!(
-            (w.as_slice(), gap > 1e-8),
-            (&[1.0, 0.0, 0.0, 0.0][..], true)
-        );
-    }
-
-    #[test]
-    fn a_wrong_w_or_weight_is_refused() {
-        let weights = [0.5, 0.5];
-        let good = [0.6, 0.2, 0.2, 0.4];
-        assert_eq!(check_w(&good, &weights).unwrap(), 1.0);
-        assert_eq!(check_w(&[0.3, 0.1, 0.1, -0.3], &weights).unwrap(), 0.0);
-        let cases: [(&[f64], &[f64], &str); 5] = [
-            (&[1.2, 0.2, 0.2, 0.8], &weights, "tr W is 2"),
-            (&good[..3], &weights, "W holds 3 elements"),
-            (&[0.6, 0.2, 0.2 + 1e-11, 0.4], &weights, "not symmetric"),
-            (&[0.6, f64::NAN, f64::NAN, 0.4], &weights, "not finite"),
-            (&good, &[1.0 - 1e-9, 1e-9], "under 1e-8"),
-        ];
-        for (w, weights, why) in cases {
-            let e = check_w(w, weights).expect_err(why);
-            assert_eq!(e.kind, ErrorKind::InvalidConfig, "{e}");
-            assert!(e.to_string().contains(why), "{why}: {e}");
-        }
-    }
+    use super::qd_steps::uniform_w;
+    use crate::lagrangian::uniform_pairs;
 
     /// The uniform Lagrangian's W and pairs (`docs/nevpt2_gradient.md`,
     /// "The uniform perturber space", its rules row's check): a W of
@@ -372,13 +224,13 @@ mod tests {
         let weights = [0.5, 0.5];
         // u = (0.8, 0.6) and v = (−0.6, 0.8): u uᵀ and ½ (u vᵀ + v uᵀ).
         let (state, coupling) = ([0.64, 0.48, 0.48, 0.36], [-0.48, 0.14, 0.14, 0.48]);
-        assert_eq!(super::uniform_w(&state, &weights).unwrap(), 1.0);
-        assert_eq!(super::uniform_w(&coupling, &weights).unwrap(), 0.0);
+        assert_eq!(uniform_w(&state, &weights).unwrap(), 1.0);
+        assert_eq!(uniform_w(&coupling, &weights).unwrap(), 0.0);
         for (w, why) in [
             ([0.25, 0.1, 0.1, 0.25], "tr W is 0.5"),
             ([0.6, 0.2, 0.2, 0.4], "a state's W"),
         ] {
-            let e = super::uniform_w(&w, &weights).expect_err(why);
+            let e = uniform_w(&w, &weights).expect_err(why);
             assert_eq!(e.kind, ErrorKind::InvalidConfig, "{e}");
             assert!(e.to_string().contains(why), "{why}: {e}");
         }
@@ -387,21 +239,19 @@ mod tests {
         let (mut tau, mut zeta) = ([0.0], [0.0]);
         let close = [-1.0, -1.0 + 5e-9];
         let at = (&weights[..], &close[..], &coupling[..], true);
-        let e = super::uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta)
+        let e = uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta)
             .expect_err("a degenerate pair at W^PQ");
         assert_eq!(e.kind, ErrorKind::Numerical, "{e}");
         assert!(e.to_string().contains("roots 0 and 1"), "{e}");
         let at = (&weights[..], &close[..], &state[..], false);
-        let worst =
-            super::uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta).unwrap();
+        let worst = uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta).unwrap();
         assert!(
             (worst - 0.2).abs() < 1e-8 && zeta[0] == 0.96,
             "{worst} {zeta:?}"
         );
         // τ = 0.2 + 0.28 · 0.25, ζ = 0.28 − τ / 0.25 = −τ^C / 0.25.
         let at = (&weights[..], &[-1.0, -0.75][..], &coupling[..], true);
-        let worst =
-            super::uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta).unwrap();
+        let worst = uniform_pairs(&overlaps, at.0, at.1, at.2, at.3, &mut tau, &mut zeta).unwrap();
         assert_eq!(worst, 0.0);
         assert!((tau[0] - 0.27).abs() < 1e-15, "{tau:?}");
         assert!((zeta[0] + 0.8).abs() < 1e-14, "{zeta:?}");

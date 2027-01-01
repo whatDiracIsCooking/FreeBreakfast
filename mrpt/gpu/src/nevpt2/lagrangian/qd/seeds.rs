@@ -18,14 +18,11 @@ use fb_integrals::df_eri::{EriDims, EriManager};
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{Dynamic, rotating_pairs};
 
-use super::super::w_checks::check_w;
-use super::super::{
-    Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, States, Tenants,
-    not_streamed,
-};
+use super::super::{GPU0, QdGiven, QdLagrangian, Seed, States, Tenants, not_streamed};
 use crate::functional::{LambdaAt, LambdaMo};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BPieces, BRead, Streamed, StreamedBars};
+use crate::lagrangian::{Adjoints, Point, Response, Solved, check_w};
 use crate::nevpt2::adjoint::{WalkOnto, other_target};
 use crate::nevpt2::qd_adjoint::{QdAdjoint, QdBuilt, SeedHandoff};
 
