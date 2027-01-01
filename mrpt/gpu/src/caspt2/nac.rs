@@ -44,6 +44,10 @@
 //! S₁ is PC's over ρ^M's dm1 and dm2 ([`crate::nevpt2::nac`]'s table), Sr's
 //! for (a, t), Si's for (t, i) and Sir's for (a, i). ρ^M is one transition
 //! between M̃ and Σ_N T_MN |Ñ⟩, a ket orthogonal to it.
+//!
+//! An XDW or RMS state's y^M is over its own frame's core and virtuals
+//! ([`RotatedStates::frames`]), so M's share is a block in that frame:
+//! D = Σ_M R_M D^M R_Mᵀ.
 
 mod fold;
 mod rotation;
@@ -170,7 +174,7 @@ pub fn root_gap(pair: &Pair, t: &[f64], energies: &[f64]) -> Result<f64> {
     pair.coupled_gap(t, energies, "caspt2 coupling")
 }
 
-/// The rotated states and their solves, all in one frame.
+/// The rotated states and their solves.
 #[derive(Clone, Copy)]
 pub struct RotatedStates<'a> {
     /// The orbital spaces.
@@ -185,6 +189,10 @@ pub struct RotatedStates<'a> {
     pub rotated: Part<'a, f64>,
     /// Each state's solve.
     pub solutions: &'a [Solution],
+    /// The frame each solve is in, as
+    /// [`Frames::Fixed`](super::adjoint::Frames::Fixed) has them; `None`
+    /// where all are in D's orbitals.
+    pub frames: Option<Part<'a, f64>>,
 }
 
 /// The classes with a block of D.
@@ -214,9 +222,9 @@ fn class_len(class: Class, c: &Counts) -> Result<usize> {
 /// The `(device, pinned)` doubles of scratch [`pt2_transition_density`]
 /// takes over `space` and vectors of `n_det` determinants at `parity`.
 ///
-/// On the device: δ, ρ's dm1, dm2 and dm2_h, then the more of the
-/// transition's build, its ket and its dm3 with it, and a class's block;
-/// pinned, a class's U or amplitudes.
+/// On the device: δ, ρ's dm1, dm2 and dm2_h, a framed state's share and
+/// its turn's half, then the more of the transition's build, its ket and its
+/// dm3 with it, and a class's block; pinned, a class's U or amplitudes.
 ///
 /// ```
 /// use fb_ci::rdm::Parity;
@@ -248,7 +256,8 @@ pub fn pt2_transition_density_scratch(
         work = work.max(class_len(class, &c)?);
         pinned = pinned.max(d * d.max(tuples));
     }
-    Ok((2 * a * a + 2 * a.pow(4) + work, pinned))
+    let turned = 2 * space.n_mo().pow(2);
+    Ok((2 * a * a + 2 * a.pow(4) + turned + work, pinned))
 }
 
 /// Writes the transition density D^PT2 of `of` at `t` into `out` (the
@@ -275,6 +284,10 @@ pub fn pt2_transition_density_scratch(
     "a full-layout vector a solve, over the active orbitals"
 )]
 #[debug_requires(eq!(out.len(), of.space.n_mo().pow(2)), "D is n_mo × n_mo")]
+#[debug_requires(
+    of.frames.is_none_or(|r| r.len() == of.solutions.len() * of.space.n_mo().pow(2)),
+    "a frame a state"
+)]
 #[track_caller]
 pub fn pt2_transition_density<H>(
     gpu: &GpuResources,
@@ -311,11 +324,13 @@ where
     if a == 0 {
         return Ok(());
     }
-    let (a2, a4) = (a * a, a.pow(4));
+    let (a2, a4, mo) = (a * a, a.pow(4), of.space.n_mo());
     let (mut delta, mut rest) = split_at_mut(scratch, a2);
     let (mut dm1, mut rest) = split_at_mut(&mut rest, a2);
     let (mut dm2, mut rest) = split_at_mut(&mut rest, a4);
-    let (mut hole, mut work) = split_at_mut(&mut rest, a4);
+    let (mut hole, mut rest) = split_at_mut(&mut rest, a4);
+    let (mut own, mut rest) = split_at_mut(&mut rest, mo * mo);
+    let (mut half, mut work) = split_at_mut(&mut rest, mo * mo);
     delta_up(gpu, a, host, &mut delta)?;
     let vector = |k: usize| part(&of.rotated, k * n_det, n_det);
     for (m, solution) in of.solutions.iter().enumerate() {
@@ -342,17 +357,35 @@ where
         let rho = [part(&dm1, 0, a2), part(&dm2, 0, a4)];
         dm2_hole(gpu, a, rho, part(&delta, 0, a2), &mut hole, &mut work)?;
         let rho = [rho[0], rho[1], part(&hole, 0, a4)];
-        for basis in &solution.classes {
-            if CLASSES.contains(&basis.class) && basis.len > 0 {
-                let share = Share {
-                    space: of.space,
-                    basis,
-                    amplitudes: &solution.amplitudes[basis.at..basis.at + basis.len],
-                    rho,
-                };
+        let shares = (solution.classes.iter())
+            .filter(|basis| CLASSES.contains(&basis.class) && basis.len > 0)
+            .map(|basis| Share {
+                space: of.space,
+                basis,
+                amplitudes: &solution.amplitudes[basis.at..basis.at + basis.len],
+                rho,
+            });
+        let Some(frames) = &of.frames else {
+            for share in shares {
                 add_block(gpu, &share, out, host, &mut work)?;
             }
+            continue;
+        };
+        gpu.stream().zero(&mut own)?;
+        for share in shares {
+            add_block(gpu, &share, &mut own, host, &mut work)?;
         }
+        let r = part(frames, m * mo * mo, mo * mo);
+        fb_recipes::congruence(
+            gpu,
+            (mo, mo, mo, mo),
+            (OP_N, &r),
+            &own,
+            (OP_T, &r),
+            (1.0, 1.0),
+            &mut half,
+            out,
+        )?;
     }
     Ok(())
 }

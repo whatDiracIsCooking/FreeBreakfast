@@ -11,7 +11,8 @@ use fb_core_gpu::{scope, turn_read};
 use fb_mcscf::zvector::rotating_pairs;
 use fb_mrpt::caspt2::adjoint::XmsEnergy;
 use fb_mrpt::caspt2::lagrangian::{self, FramedMultistate, Given, Multistate, Root};
-use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Response, Solved};
+use fb_mrpt::caspt2::nac::Pair;
+use fb_mrpt::nevpt2::lagrangian::{Adjoints, Point as At, Responded, Response, Solved};
 
 use super::average::root_gap;
 use super::nac::{self, Pairing};
@@ -115,6 +116,74 @@ impl<'l> Answer<'l> {
     }
 }
 
+/// A multistate form's forward at [`On`].
+pub(super) struct Forward {
+    /// Of XDW and RMS ω; XMS's empty.
+    omega: Vec<f64>,
+    pub(super) energy: XmsEnergy,
+}
+
+/// E\[W\] of the form at `on`, over its `forward`, which the tenants hold.
+#[derive(Clone, Copy)]
+pub(super) struct Functional<'a> {
+    pub(super) on: &'a On<'a>,
+    pub(super) forward: &'a Forward,
+    /// W over the rotated states.
+    pub(super) w: &'a [f64],
+    /// A fold's pair, whose d^XMS joins at E_Q − E_P.
+    pub(super) rotation: Option<&'a Pair>,
+}
+
+impl Functional<'_> {
+    /// Its Lagrangian, XMS's or at [`On::zeta`] XDW's and RMS's: the report
+    /// and the response.
+    ///
+    /// # Errors
+    /// The Lagrangian's.
+    pub(super) fn lagrangian(
+        &self,
+        lagrange: &mut lagrangian::Tenants<'_>,
+        held: &mut Held<'_>,
+        response: Response<'_, '_, '_, '_>,
+        sums: &mut Sums<'_, '_>,
+        solved: &mut Solved<'_>,
+    ) -> Result<(Caspt2ResponseReport, Responded)> {
+        let Self {
+            on,
+            forward: Forward { omega, energy },
+            w,
+            rotation,
+        } = *self;
+        let (at, given) = (&on.at, on.given);
+        Ok(match on.zeta {
+            None => {
+                let of = Multistate {
+                    given,
+                    energy,
+                    w,
+                    rotation,
+                };
+                let got = lagrange.xms_lagrangian(held, at, &of, response, sums, solved)?;
+                let report = Caspt2ResponseReport::state(&got, energy, w, got.omega * on.e_nuc);
+                (report, got.responded)
+            }
+            Some(zeta) => {
+                let of = FramedMultistate {
+                    given,
+                    zeta,
+                    omega,
+                    energy,
+                    w,
+                    rotation,
+                };
+                let got = lagrange.xdw_lagrangian(held, at, &of, response, sums, solved)?;
+                let report = Caspt2ResponseReport::framed(&got, energy, w, got.omega * on.e_nuc);
+                (report, got.responded)
+            }
+        })
+    }
+}
+
 /// The Lagrangians at `on`, `point`'s, under the scope `lagrangian`: of
 /// the CASSCF's root, or of a multistate form ([`states`]) each state's,
 /// then a coupling's by [`nac::solve`] (`docs/caspt2_gradient.md`, "Steps").
@@ -162,7 +231,7 @@ pub(super) fn solve<'l>(
         extra: None,
     };
     if out.form() != Form::None {
-        let (energy, answer) = states(out, held, &mut lagrange, on, response, answer)?;
+        let (forward, answer) = states(out, held, &mut lagrange, on, response, answer)?;
         let (Some(mut spans), Some(mut k)) = (t.coupling, out.coupling.take()) else {
             return Ok(());
         };
@@ -192,7 +261,7 @@ pub(super) fn solve<'l>(
                 space: t.space,
             },
         };
-        let solved = nac::solve(&mut k, out, held, &mut lagrange, on, &energy, own);
+        let solved = nac::solve(&mut k, out, held, &mut lagrange, on, &forward, own);
         let (p, q) = k.states;
         out.coupling = Some(k);
         return solved
@@ -227,7 +296,7 @@ fn states<'l>(
     on: &On<'_>,
     response: Response<'_, '_, '_, '_>,
     mut answer: Answer<'l>,
-) -> Result<(XmsEnergy, Answer<'l>)> {
+) -> Result<(Forward, Answer<'l>)> {
     let (at, given) = (&on.at, on.given);
     let (omega, energy) = match on.zeta {
         None => (Vec::new(), lagrange.xms_forward(held, at, &given)?),
@@ -237,49 +306,25 @@ fn states<'l>(
         average.set_forward(&energy, &omega, on.e_nuc);
         average.states.clone()
     });
+    let forward = Forward { omega, energy };
     for (k, state) in states.into_iter().enumerate() {
-        let (w, gap) = lagrangian::state(&energy.heff, state)?;
-        let (mut sums, mut solved) = answer.parts(out.inactive(k));
+        let (w, gap) = lagrangian::state(&forward.energy.heff, state)?;
         let response = Response {
             relaxed: &mut *response.relaxed,
             ..response
         };
-        let (energy, w) = (&energy, &w[..]);
-        let solved = match on.zeta {
-            None => {
-                let of = Multistate {
-                    given,
-                    energy,
-                    w,
-                    rotation: None,
-                };
-                (lagrange.xms_lagrangian(held, at, &of, response, &mut sums, &mut solved)).map(
-                    |got| {
-                        let report = Caspt2ResponseReport::state(&got, energy, w, on.e_nuc);
-                        (report, got.responded.mix)
-                    },
-                )
-            }
-            Some(zeta) => {
-                let of = FramedMultistate {
-                    given,
-                    zeta,
-                    omega: &omega,
-                    energy,
-                    w,
-                };
-                (lagrange.xdw_lagrangian(held, at, &of, response, &mut sums, &mut solved)).map(
-                    |got| {
-                        let report = Caspt2ResponseReport::framed(&got, energy, w, on.e_nuc);
-                        (report, got.responded.mix)
-                    },
-                )
-            }
+        let of = Functional {
+            on,
+            forward: &forward,
+            w: &w,
+            rotation: None,
         };
-        let (mut report, mix) =
-            solved.map_err(|e| e.with_context(format!("caspt2_response: state {state}")))?;
+        let (mut sums, mut solved) = answer.parts(out.inactive(k));
+        let (mut report, responded) = of
+            .lagrangian(lagrange, held, response, &mut sums, &mut solved)
+            .map_err(|e| e.with_context(format!("caspt2_response: state {state}")))?;
         report.heff_gap = Some(gap);
-        answer = answer.leave(out, held, on, k, &mix, report)?;
+        answer = answer.leave(out, held, on, k, &responded.mix, report)?;
     }
-    Ok((energy, answer))
+    Ok((forward, answer))
 }

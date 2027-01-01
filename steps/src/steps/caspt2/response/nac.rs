@@ -13,15 +13,14 @@ use fb_core_gpu::flow::Held;
 use fb_core_gpu::scope;
 use fb_mcscf::nac::tolerance;
 use fb_mrpt::caspt2::Space;
-use fb_mrpt::caspt2::adjoint::XmsEnergy;
-use fb_mrpt::caspt2::lagrangian::{Multistate, Tenants};
+use fb_mrpt::caspt2::lagrangian::{Tenants, TransitionDensity};
 use fb_mrpt::caspt2::nac::{Folded, Pair, Rotation, over_roots, pair, root_gap};
 use fb_mrpt::nevpt2::lagrangian::Response;
 
 use super::average::reference;
 use super::coupling::{Coupling, CouplingReport};
 use super::output::{Caspt2ResponseOutput, Caspt2ResponseReport};
-use super::solve::{Answer, On};
+use super::solve::{Answer, Forward, Functional, On};
 use crate::steps::nevpt2::response::dynamic::{Roots, Solve};
 use crate::steps::nevpt2::response::nac::Combinations;
 
@@ -46,11 +45,11 @@ pub(super) struct Own<'r, 'h, 'p, 'd, 'l, 'i> {
     pub(super) pairing: Pairing<'l, 'i>,
 }
 
-/// The coupling `k`'s solves at the pair `pq` of `energy`'s states, over
-/// the forward the tenants hold.
+/// The coupling `k`'s solves at the pair `pq` of the `forward`'s states,
+/// which the tenants hold.
 struct Solves<'a, 'l, 'i> {
     on: &'a On<'a>,
-    energy: &'a XmsEnergy,
+    forward: &'a Forward,
     pq: &'a Pair,
     k: &'a mut Coupling,
     roots: Option<&'a mut Roots<'l>>,
@@ -58,8 +57,7 @@ struct Solves<'a, 'l, 'i> {
     own: Pairing<'l, 'i>,
 }
 
-/// The coupling `k`'s Z-vectors after the states', over `energy`'s forward,
-/// which the tenants hold: each functional with an extra MO adjoint by
+/// The coupling `k`'s Z-vectors after the states', over the `forward`, which the tenants hold: each functional with an extra MO adjoint by
 /// `answer` into `out`'s place after the states', the combinations' into
 /// `k`.
 ///
@@ -73,17 +71,18 @@ pub(super) fn solve(
     held: &mut Held<'_>,
     lagrange: &mut Tenants<'_>,
     on: &On<'_>,
-    energy: &XmsEnergy,
+    forward: &Forward,
     own: Own<'_, '_, '_, '_, '_, '_>,
 ) -> Status {
     let _stage = scope!(info, "coupling");
+    let energy = &forward.energy;
     let pq = pair(&energy.heff, k.states.0, k.states.1)?;
     k.eigenvectors.copy_from_slice(&energy.heff.vectors);
     k.rotation.copy_from_slice(&energy.rotation);
     let apart = k.pieces;
     let solves = Solves {
         on,
-        energy,
+        forward,
         pq: &pq,
         k,
         roots: own.roots,
@@ -109,7 +108,7 @@ impl Solves<'_, '_, '_> {
     ) -> Status {
         let Self {
             on,
-            energy,
+            forward,
             pq,
             k,
             roots,
@@ -117,15 +116,21 @@ impl Solves<'_, '_, '_> {
             own,
         } = self;
         let (at, given, mut combinations) = (&on.at, &on.given, own.combinations);
-        let split = Folded::new(pq, &energy.rotation, at.weights, at.energies)?;
+        let split = Folded::new(pq, &forward.energy.rotation, at.weights, at.energies)?;
         let d_x = &mut combinations.d_pt2;
-        lagrange.xms_transition_density(held, at, energy, pq, Some(&split.level), d_x)?;
+        let of_d = TransitionDensity {
+            energy: &forward.energy,
+            framed: on.zeta.is_some(),
+            pair: pq,
+            level: Some(&split.level),
+        };
+        lagrange.transition_density(held, at, &of_d, d_x)?;
         let point = reference(at, given.b, given.parity);
         let (pairs, end) = combinations.rhs(held, &point, &split.t, own.end)?;
         let to = (pq.tolerance(on.tolerance)).min(tolerance(on.tolerance, split.gap));
-        let of = Multistate {
-            given: *given,
-            energy,
+        let of = Functional {
+            on,
+            forward,
             w: &pq.w,
             rotation: Some(pq),
         };
@@ -138,10 +143,10 @@ impl Solves<'_, '_, '_> {
         };
         let place = out.report.len() - 1;
         let (mut sums, mut solved) = answer.parts(out.inactive(place));
-        let got = lagrange.xms_lagrangian(held, at, &of, response, &mut sums, &mut solved)?;
-        let mut report = Caspt2ResponseReport::state(&got, energy, &pq.w, 0.0);
+        let (mut report, responded) =
+            of.lagrangian(lagrange, held, response, &mut sums, &mut solved)?;
         report.heff_gap = Some(pq.heff_gap);
-        answer.leave(out, held, on, place, &got.responded.mix, report)?;
+        answer.leave(out, held, on, place, &responded.mix, report)?;
         if let Some(average) = &mut out.average {
             let zeta = average.at(&average.pairs, place);
             let zeta = &mut average.pairs[zeta];
@@ -153,8 +158,8 @@ impl Solves<'_, '_, '_> {
             heff_gap: pq.heff_gap,
             root_gap: Some(split.gap).filter(|gap| gap.is_finite()),
             max_zeta: out.report[place].max_zeta.unwrap_or(0.0),
-            residuals: [got.responded.residual, 0.0, 0.0, 0.0],
-            products: [got.responded.products, 0, 0, 0],
+            residuals: [responded.residual, 0.0, 0.0, 0.0],
+            products: [responded.products, 0, 0, 0],
             tolerances: [to, 0.0, 0.0, 0.0],
         };
         Ok(())
@@ -172,7 +177,7 @@ impl Solves<'_, '_, '_> {
     ) -> Status {
         let Self {
             on,
-            energy,
+            forward,
             pq,
             k,
             roots,
@@ -180,15 +185,16 @@ impl Solves<'_, '_, '_> {
             own,
         } = self;
         let (at, given, mut combinations) = (&on.at, &on.given, own.combinations);
+        let energy = &forward.energy;
         let t = over_roots(pq, &energy.rotation);
         // Refused before the first solve.
         let gap = root_gap(pq, &t, at.energies)?;
         let (of_h, to) = (pq.tolerance(on.tolerance), tolerance(on.tolerance, gap));
         let place = out.report.len() - 2;
 
-        let of = Multistate {
-            given: *given,
-            energy,
+        let of = Functional {
+            on,
+            forward,
             w: &pq.w,
             rotation: None,
         };
@@ -200,10 +206,9 @@ impl Solves<'_, '_, '_> {
             dynamic: dynamic.as_ref(),
             ..response
         };
-        let h = lagrange.xms_lagrangian(held, at, &of, to_h, &mut sums, &mut solved)?;
-        let mut report = Caspt2ResponseReport::state(&h, energy, &pq.w, 0.0);
+        let (mut report, h) = of.lagrangian(lagrange, held, to_h, &mut sums, &mut solved)?;
         report.heff_gap = Some(pq.heff_gap);
-        answer = answer.leave(out, held, on, place, &h.responded.mix, report)?;
+        answer = answer.leave(out, held, on, place, &h.mix, report)?;
 
         let of = Rotation {
             space: &own.space,
@@ -223,7 +228,13 @@ impl Solves<'_, '_, '_> {
         answer.leave(out, held, on, place + 1, &xms.responded.mix, report)?;
 
         let d_pt2 = &mut combinations.d_pt2;
-        lagrange.xms_transition_density(held, at, energy, pq, None, d_pt2)?;
+        let of_d = TransitionDensity {
+            energy,
+            framed: on.zeta.is_some(),
+            pair: pq,
+            level: None,
+        };
+        lagrange.transition_density(held, at, &of_d, d_pt2)?;
         let point = reference(at, given.b, given.parity);
         let solve = Solve {
             relaxed: response.relaxed,
@@ -239,8 +250,8 @@ impl Solves<'_, '_, '_> {
             heff_gap: pq.heff_gap,
             root_gap: Some(gap),
             max_zeta: out.report[place].max_zeta.unwrap_or(0.0),
-            residuals: [h.responded.residual, cas.0, xms.responded.residual, pt2.0],
-            products: [h.responded.products, cas.1, xms.responded.products, pt2.1],
+            residuals: [h.residual, cas.0, xms.responded.residual, pt2.0],
+            products: [h.products, cas.1, xms.responded.products, pt2.1],
             tolerances: [of_h, to, to, to],
         };
         Ok(())

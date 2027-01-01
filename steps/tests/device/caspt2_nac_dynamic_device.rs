@@ -25,6 +25,7 @@ use super::caspt2_gradient_device::{RESPONSE_FILES, document, hold, reference};
 use super::caspt2_nac_device::{are_the_differences, doubles, norm, of};
 use crate::common;
 
+const XMS: &str = "multistate = \"xms\"\n";
 const SOLVED: f64 = 1e-8;
 /// d_PQ + d_QP and h_PQ − h_QP, of their norm.
 const ANTISYMMETRIC: f64 = 1e-10;
@@ -54,19 +55,19 @@ fn converged() -> &'static Path {
     })
 }
 
-/// The coupling of `states` over [`converged`], `keys` after them, and its
-/// `nac.json`.
-fn coupling(states: [usize; 2], keys: &str) -> (Run, Value) {
+/// The coupling of `states` of the `[caspt2]` lines `form` over
+/// [`converged`], `keys` after them, and its `nac.json`.
+pub(super) fn coupling(form: &str, states: [usize; 2], keys: &str) -> (Run, Value) {
     let started = std::time::Instant::now();
     let mut config = config(&format!(
-        "[caspt2]\nmultistate = \"xms\"\nshift = 0.2\n[nac]\nstates = {states:?}\n{keys}"
+        "[caspt2]\n{form}shift = 0.2\n[nac]\nstates = {states:?}\n{keys}"
     ));
     let output = common::fresh_output("caspt2_nac_dw");
     (config.input, config.output) = (Some(converged().to_owned()), Some(output.clone()));
     config.options_mut::<CasscfStep>().load = true;
     let ran = run(config, Backing::Real).expect("the coupling's run");
     println!(
-        "{states:?} {keys:?}: {:.2} s",
+        "{form:?} {states:?} {keys:?}: {:.2} s",
         started.elapsed().as_secs_f64()
     );
     let json = std::fs::read_to_string(output.join("nac.json")).expect("the record");
@@ -74,7 +75,7 @@ fn coupling(states: [usize; 2], keys: &str) -> (Run, Value) {
 }
 
 /// The run's total, its pieces end to end and R.
-fn read(ran: &Run) -> [Vec<f64>; 3] {
+pub(super) fn read(ran: &Run) -> [Vec<f64>; 3] {
     of(ran, |nac, record: &Caspt2NacRecord| {
         let pieces = record.pieces().map(|pieces| pieces.concat());
         let vectors = record.eigenvectors().to_vec();
@@ -83,9 +84,39 @@ fn read(ran: &Run) -> [Vec<f64>; 3] {
 }
 
 /// s_P s_Q of the states `[p, q]` between two runs' R, `a` and `b`.
-fn signs(a: &[f64], b: &[f64], [p, q]: [usize; 2]) -> f64 {
+pub(super) fn signs(a: &[f64], b: &[f64], [p, q]: [usize; 2]) -> f64 {
     let dot = |k: usize| (0..3).map(|i| a[i * 3 + k] * b[i * 3 + k]).sum::<f64>();
     (dot(p) * dot(q)).signum()
+}
+
+/// The pair `states`' total of the run `folded` is the run `apart`'s.
+pub(super) fn the_fold_is_the_sum(apart: &Run, folded: &Run, states: [usize; 2]) {
+    let ([sum, _, r], [fold, none, other]) = (read(apart), read(folded));
+    assert!(none.is_empty(), "one pass");
+    let sign = signs(&r, &other, states);
+    let fold: Vec<f64> = fold.iter().map(|x| sign * x).collect();
+    let miss = max_abs_diff(&fold, &sum);
+    println!("{states:?}: the fold is {miss:.1e} off the pieces' sum");
+    assert!(miss <= SOLVED, "|d| = {miss:e}");
+}
+
+/// The run `back` of the pair `[q, p]` against `there`'s `[p, q]`: h_QP is
+/// h_PQ, and the total and every other piece it has change sign.
+pub(super) fn is_minus_the_swapped(there: &Run, back: &Run, states: [usize; 2]) {
+    let [there, back] = [there, back].map(read);
+    let sign = signs(&there[2], &back[2], states);
+    let holds = |what: &str, a: &[f64], b: &[f64], sign: f64| {
+        let off: Vec<f64> = a.iter().zip(b).map(|(a, b)| a + sign * b).collect();
+        let miss = norm(&off) / norm(a);
+        println!("{what}: {miss:.1e} of its norm {:.3e} off", norm(a));
+        assert!(miss <= ANTISYMMETRIC, "{what}: {miss:e}");
+    };
+    holds("the total", &there[0], &back[0], sign);
+    let pieces = there[1].chunks(12).zip(back[1].chunks(12));
+    for (name, (a, b)) in ["h_PQ", "d^CAS", "d^XMS", "d^PT2"].into_iter().zip(pieces) {
+        let turned = if name == "h_PQ" { -sign } else { sign };
+        holds(name, a, b, turned);
+    }
 }
 
 /// Each pair's h_PQ and d^XMS are the differences, its four mixes each sum
@@ -103,7 +134,7 @@ fn each_pair_at_dynamic_weights_is_the_differences_and_its_fold_the_sum() {
     }
     let reference = document("caspt2_nac_dw/h2co_skew_ccpvdz_sa3_dw_xms");
     for states in [[0, 1], [0, 2], [1, 2]] {
-        let (apart, record) = coupling(states, "pieces = true\n");
+        let (apart, record) = coupling(XMS, states, "pieces = true\n");
         are_the_differences(&apart, &reference, states);
         assert_eq!(record["dynamic_weights_beta"], 3.0);
         let miss = max_abs_diff(
@@ -120,17 +151,11 @@ fn each_pair_at_dynamic_weights_is_the_differences_and_its_fold_the_sum() {
             assert!(sum.abs() <= SUM && norm(mix) > SUM, "mix {k}: {mix:?}");
         }
 
-        let (folded, record) = coupling(states, "");
+        let (folded, record) = coupling(XMS, states, "");
         let mixes = doubles(&record["mix"]);
         assert!(norm(&mixes[..3]) > SUM, "{mixes:?}");
         assert!(mixes[3..].iter().all(|x| *x == 0.0), "{mixes:?}");
-        let ([sum, _, r], [fold, none, other]) = (read(&apart), read(&folded));
-        assert!(none.is_empty(), "one pass");
-        let sign = signs(&r, &other, states);
-        let fold: Vec<f64> = fold.iter().map(|x| sign * x).collect();
-        let miss = max_abs_diff(&fold, &sum);
-        println!("{states:?}: the fold is {miss:.1e} off the pieces' sum");
-        assert!(miss <= SOLVED, "|d| = {miss:e}");
+        the_fold_is_the_sum(&apart, &folded, states);
     }
 }
 
@@ -147,23 +172,8 @@ fn a_swapped_pair_at_dynamic_weights_is_minus_it() {
         return;
     }
     for keys in ["", "pieces = true\n"] {
-        let [there, back] = [[0, 2], [2, 0]].map(|states| read(&coupling(states, keys).0));
-        let sign = signs(&there[2], &back[2], [0, 2]);
-        let holds = |what: &str, a: &[f64], b: &[f64], sign: f64| {
-            let off: Vec<f64> = a.iter().zip(b).map(|(a, b)| a + sign * b).collect();
-            let miss = norm(&off) / norm(a);
-            println!(
-                "{keys:?} {what}: {miss:.1e} of its norm {:.3e} off",
-                norm(a)
-            );
-            assert!(miss <= ANTISYMMETRIC, "{what}: {miss:e}");
-        };
-        holds("the total", &there[0], &back[0], sign);
-        let pieces = there[1].chunks(12).zip(back[1].chunks(12));
-        for (name, (a, b)) in ["h_PQ", "d^CAS", "d^XMS", "d^PT2"].into_iter().zip(pieces) {
-            let turned = if name == "h_PQ" { -sign } else { sign };
-            holds(name, a, b, turned);
-        }
+        let [there, back] = [[0, 2], [2, 0]].map(|states| coupling(XMS, states, keys).0);
+        is_minus_the_swapped(&there, &back, [0, 2]);
     }
 }
 
@@ -182,8 +192,8 @@ fn beside_a_gradient_at_dynamic_weights_the_coupling_is_its_own_runs() {
     }
     let reference = reference("caspt2_gradient_dw/h2co_skew_ccpvdz_sa3_dw", "xms");
     for keys in ["", "pieces = true\n"] {
-        let (alone, own) = coupling([0, 2], keys);
-        let (both, beside) = coupling([0, 2], &format!("{keys}[gradient]\nroot = 2\n"));
+        let (alone, own) = coupling(XMS, [0, 2], keys);
+        let (both, beside) = coupling(XMS, [0, 2], &format!("{keys}[gradient]\nroot = 2\n"));
         let gradient = both.plan.output(Gradient::<Casscf>(PhantomData));
         hold(gradient.total(), &reference, 2);
         let (a, b) = (read(&alone), read(&both));

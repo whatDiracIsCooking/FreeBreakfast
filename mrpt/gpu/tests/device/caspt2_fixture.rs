@@ -771,6 +771,12 @@ impl Raw {
     /// CASSCF energies, its inputs `inputs_of`'s where it names one.
     pub(crate) fn multistate(document: &str, name: &str) -> Self {
         let c = &manifest_of(document)["cases"][name];
+        let dir = format!("caspt2/{}", c["inputs_of"].as_str().unwrap_or(name));
+        Self::averaged(c, &dir)
+    }
+
+    /// Record `c`'s state average over the inputs of `dir`.
+    pub(crate) fn averaged(c: &serde_json::Value, dir: &str) -> Self {
         let size = |key: &str| c[key].as_u64().expect(key) as usize;
         let (frozen, n_core) = (size("nfrozen"), size("ncore"));
         let space = Space {
@@ -786,11 +792,10 @@ impl Raw {
             .map(|x| x.as_u64().expect("a count") as usize)
             .collect();
         let energies: Vec<f64> = numbers(&c["casscf_energies"]);
-        let dir = format!("caspt2/{}", c["inputs_of"].as_str().unwrap_or(name));
         let (n, a) = (energies.len(), space.counts.act);
         let (na, nb) = (ci_count(a, electrons[0]), ci_count(a, electrons[1]));
         let rows = na * nb;
-        let ci = npy(&dir, "ci");
+        let ci = npy(dir, "ci");
         assert_eq!(ci.len(), n * rows, "{dir}: one vector a root");
         // ci's npy is (r, I_α, I_β) in Fortran order.
         let ci = (0..n * rows)
@@ -803,8 +808,8 @@ impl Raw {
         // row-major as they stand, B `[p][q][Q]`.
         Self {
             space,
-            h: npy(&dir, "h1"),
-            b: npy(&dir, "b"),
+            h: npy(dir, "h1"),
+            b: npy(dir, "b"),
             ci,
             energies,
             electrons: (electrons[0], electrons[1]),

@@ -20,8 +20,8 @@ use crate::steps::nac::Nac;
 /// Where the config asks for `[gradient]` or `[nac]` beside `[caspt2]`,
 /// setup refuses, each `InvalidConfig` at that table's line naming its key
 /// (`docs/caspt2_gradient.md`, "Config"): `ipea` other than 0; a `[casci]`
-/// reference. Of `[nac]` besides: `multistate = "none"`, `"xdw"` and
-/// `"rms"`, and `frozen_core`. A `[rasscf]` and a `[rasci]` refuse
+/// reference. Of `[nac]` besides: `multistate = "none"` and
+/// `frozen_core`. A `[rasscf]` and a `[rasci]` refuse
 /// `[gradient]` themselves, and `[nac]` here; `[hessian]` and `[cubic]` are
 /// refused as properties CASPT2 has not. `shift` and `imaginary_shift` are
 /// taken, and `frozen_core` in the gradient.
@@ -111,7 +111,6 @@ fn either(config: &Config) -> Option<String> {
 /// Why the coupling alone is not taken; none where it is.
 fn coupling(config: &Config, dims: &Dims) -> Option<String> {
     let caspt2 = config.options::<Caspt2Step>();
-    let form = serde_json::to_value(caspt2.multistate).unwrap_or_default();
     let frozen = caspt2.frozen(dims);
     let why = [
         (!config.written::<CasscfStep>()).then(|| {
@@ -121,12 +120,6 @@ fn coupling(config: &Config, dims: &Dims) -> Option<String> {
             "multistate = \"none\": a coupling is between two multistate states; set [caspt2] \
              multistate = \"xms\""
                 .to_owned()
-        }),
-        (caspt2.zeta().is_some()).then(|| {
-            format!(
-                "multistate = {form}: its states' coupling is not built (#7817); set [caspt2] \
-                 multistate = \"xms\""
-            )
         }),
         (frozen > 0).then(|| {
             format!(

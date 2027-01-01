@@ -1,4 +1,4 @@
-//! What a coupling (`[nac]` beside `[caspt2] multistate = "xms"`,
+//! What a coupling (`[nac]` beside a `[caspt2] multistate` form,
 //! `docs/caspt2_gradient.md`, "The coupling") adds to `caspt2_response`'s
 //! `Output` and files past its functionals' ([`functionals`]), which lie
 //! after the states' in the `Output`'s own arrays: [`Coupling`], the pair,

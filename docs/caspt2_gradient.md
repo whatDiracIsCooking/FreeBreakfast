@@ -479,7 +479,8 @@ Bra P, ket Q: d_PQ = −d_QP, h_PQ = h_QP, up to the states' signs.
   RMS each bra's Ψ¹_M̃ is in its frame R_M**: its block's core and virtual
   indices are rotated back by R_M before the sum over M.
 - **The fold**: without `pieces`, one solve and one pass. d^XMS's f̄_tu and
-  ȳ join h_PQ's at E_Q − E_P before its z^c and Φ; the combination's
+  ȳ join h_PQ's at E_Q − E_P before its z^c and Φ, for XDW and RMS, whose
+  z^c_I read no f^SA, before Φ^SA alone; the combination's
   right-hand side, d^CAS's at unequal pairs and d^PT2's, joins the solve and
   its P ζ's pair matrix, at the same factor. It runs without the gate, to
   the tighter of h_PQ's tolerance and the combination's. With `pieces`, four
@@ -511,7 +512,7 @@ Every equation is over spin-summed RDMs and spin-free operators at the
 reference's (N_α, N_β) string sets, so none changes
 ([`nevpt2_gradient.md`](nevpt2_gradient.md), "Open shells"), and
 `[gradient]` takes an open shell, one root and a multistate state alike, and
-`[nac]` two XMS states.
+`[nac]` two states.
 
 ## Steps
 
@@ -537,9 +538,8 @@ adjoint, then d^CAS and d^PT2 in gpu0's combination buffers, as
 
 Built is the gradient of a `[casscf]`'s root, the only one or one of an
 average at equal, fixed or dynamic weights, of one XMS, XDW or RMS state
-at any of them, and of several at fixed ones, and the coupling of two XMS
-states at any: `[nac]` is refused, naming the key, beside `"xdw"` and
-`"rms"`. At dynamic weights the step solves every root's Z-vector first, as
+at any of them, and of several at fixed ones, and the coupling of two such
+states at any. At dynamic weights the step solves every root's Z-vector first, as
 `nevpt2_response` does.
 `[caspt2_response] load` needs `[casscf] load` from the same run: the
 multipliers are in that CASSCF's CI phases and orbitals.
@@ -574,8 +574,8 @@ rotated state each, in its frame; at dynamic weights
 
 Of a coupling `caspt2_response.json` holds `coupling`, the pair, R, U, the
 gaps and each solve's residual, products and tolerance; `nac.json` the
-pair, the form, the shifts, the options, H_eff's eigenvalues, R and U, the
-gaps, `max_zeta`, the residuals and products, with `pieces` h_PQ,
+pair, the form, the shifts, the options, H_eff's eigenvalues, R and U, for
+XDW and RMS `omega` with XDW's `zeta`, the gaps, `max_zeta`, the residuals and products, with `pieces` h_PQ,
 d^CAS, d^XMS, d^PT2 and csf apart, and at dynamic weights
 `dynamic_weights_beta`, `weights` and each functional's `mix`, in that
 order: diag V + q + u, or u alone; the fold's is the first, the rest zeros.

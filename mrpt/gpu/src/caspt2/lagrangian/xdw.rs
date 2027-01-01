@@ -10,11 +10,12 @@
 //!    own reverse and in its frame R_I, **its own z^c_I and Φ_I**
 //!    ([`OwnFocks::inactive`]) over f_I and D_I. It leaves h̄, Λ and ȳ whole
 //!    but for f^SA's share, f^SA's bar, U's alone, and V = U (W + diag H̄)
-//!    Uᵀ.
+//!    Uᵀ. A coupling's fold ([`FramedMultistate::rotation`]) then adds
+//!    d^XMS's bars onto ȳ and f^SA's, after every z^c_I: no f_I reads them.
 //! 2. **Φ^SA** ([`Downstream::phi`]) at that bar, with no z^c: f^SA's
 //!    inactive blocks define nothing here. At dynamic weights its 𝒲 gives
-//!    p_r = ⟨𝒲, γ_r⟩, E\[W\]'s and every Φ's whole derivative in w_r: f^SA
-//!    alone reads a weight, ω, each D_I and each Φ_I through its U.
+//!    p_r = ⟨𝒲, γ_r⟩, E\[W\]'s, every Φ's and d^XMS's whole derivative in
+//!    w_r: f^SA alone reads a weight, ω, each D_I and each Φ_I through its U.
 //! 3. **The multipliers** ([`Downstream::respond`]) at V, ω = tr W and
 //!    [`PairRule::Whole`], as XMS's, and at dynamic weights with its mix,
 //!    diag V + q + u.
@@ -22,6 +23,7 @@
 //! W is checked, not V, which H̄ makes no state's.
 
 use contracts::debug_requires;
+use fb_ci::rdm::Parity;
 use fb_ci::sigma::SigmaSpans;
 use fb_core::error_handling::Result;
 use fb_core::{eq, le};
@@ -35,6 +37,7 @@ use super::super::adjoint::{
     AverageBars, AverageReversed, AverageWork, Dynamic, DynamicForward, DynamicState, Ends, Frames,
     Functional, Reversed, XmsEnergy, xdw_adjoint, xdw_energy,
 };
+use super::super::nac::{Pair, Rotation, pt2_transition_density_scratch, rotation_bars};
 #[cfg(doc)]
 use super::Downstream;
 use super::{GPU0, Given, Shape, Spans, Tenants, diagonal, functionals};
@@ -58,6 +61,8 @@ pub struct FramedMultistate<'g> {
     pub energy: &'g XmsEnergy,
     /// W over the rotated states, `n²`, symmetric, of trace 1 or 0.
     pub w: &'g [f64],
+    /// [`Multistate::rotation`](super::Multistate::rotation)'s.
+    pub rotation: Option<&'g Pair>,
 }
 
 /// One rotated state's inactive multipliers, its z^c apart.
@@ -91,8 +96,9 @@ pub struct FramedLagrangian {
 }
 
 impl Spans {
-    /// [`Spans::xms`]'s, for [`Tenants::xdw_forward`] and
-    /// [`Tenants::xdw_lagrangian`]: the states' frames beside its arrays.
+    /// [`Spans::xms`]'s, for [`Tenants::xdw_forward`],
+    /// [`Tenants::xdw_lagrangian`] and a coupling's other functionals: the
+    /// states' frames beside its arrays.
     ///
     /// # Errors
     /// [`Spans::new`]'s.
@@ -117,7 +123,10 @@ impl Spans {
         let phi = [phi, phi_pinned.max(f.space.n_mo().pow(2))];
         let forward = f.xdw_scratch(shape.roots, dim, shape.width, lwork)?;
         let back = f.xdw_adjoint_scratch(shape.roots, dim, shape.width, &sigma, phi)?;
-        let adjoint = [forward.0.max(back.0), forward.1.max(back.1)];
+        let density = pt2_transition_density_scratch(&f.space, dim, Parity::None)?;
+        let stages = [forward, back, density];
+        let most = |of: fn(&(usize, usize)) -> usize| stages.iter().map(of).max().unwrap_or(0);
+        let adjoint = [most(|s| s.0), most(|s| s.1)];
         let arrays = f.xdw_arrays_len(shape.roots, dim);
         Self::laid(device, pinned, f, shape, arrays, adjoint)
     }
@@ -285,8 +294,8 @@ impl Tenants<'_> {
         };
         let work = AverageWork {
             arrays: &mut self.arrays,
-            sigma: lent.sigma,
-            host: lent.host,
+            sigma: &mut *lent.sigma,
+            host: &mut *lent.host,
             scratch: &mut *lent.scratch,
         };
         let (own, act) = (&mut lent.own, self.f.space.counts.act);
@@ -300,6 +309,16 @@ impl Tenants<'_> {
         };
         let options = of.given.options;
         let reversed = xdw_adjoint(gpu, &forward, of.w, options, &mut bars, work, phi)?;
+        if let Some(pair) = of.rotation {
+            let rotation = Rotation {
+                space: &self.f.space,
+                energy: of.energy,
+                pair,
+                b: of.given.b,
+            };
+            let fock = &mut part_mut(&mut self.fock, 0, mm);
+            rotation_bars(gpu, point, &rotation, pair.ediff, fock, &mut lent)?;
+        }
 
         // The turns back round the two triangles apart: the derivative pass
         // takes both sums exactly symmetric.

@@ -157,6 +157,11 @@ const STAYS: &[(&str, &str)] = &[
          solves' numbers are fb-mrpt's",
     ),
     (
+        "caspt2_xdw_nac_device",
+        "its subject is the same under XDW and RMS, each form's own differences: a chain run a \
+         pair or an option over one CASSCF, loaded",
+    ),
+    (
         "caspt2_nac_dynamic_device",
         "its subject is the same at dynamic weights, each piece with its q and u: one CASSCF, \
          loaded by a chain run a pair or an option",

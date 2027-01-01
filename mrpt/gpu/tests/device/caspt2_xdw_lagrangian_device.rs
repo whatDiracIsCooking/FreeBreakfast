@@ -301,6 +301,7 @@ impl Method for Xdw {
             for &of in s.extra.method.at {
                 let w = of.w(&energy);
                 let of_w = FramedMultistate {
+                    rotation: None,
                     given,
                     zeta,
                     omega: &omega,

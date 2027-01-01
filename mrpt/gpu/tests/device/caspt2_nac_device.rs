@@ -18,6 +18,15 @@
 //!   orbital frozen, its tuples struck from the same amplitudes, D is the
 //!   same but at that orbital, where it is exactly zero.
 //!
+//! - **XDW's states each in a frame**
+//!   (`a_framed_bras_density_is_turned_back`): from the oracle's inputs in
+//!   core and virtual orbitals turned by a seeded W, at the average's equal
+//!   weights. At ζ = 0 each state's Fock is the average's, so D is the
+//!   oracle's sum turned by W, at the sum's bar; that fixes the way R_M
+//!   turns. At ζ = 50, where each D_I is its own, D is Σ_M R_M D^M R_Mᵀ of
+//!   each bra's alone, D^M taken with no frame and turned here, within
+//!   1e-13: that fixes whose R_M turns it.
+//!
 //! Outside (t, i), (a, t) and (a, i) every element is exactly zero.
 //!
 //! Measured (CUDA, a GH200): each ordered pair within 3.8e-12, of elements up
@@ -35,12 +44,15 @@ use fb_core::error_handling::{ErrorKind, Result};
 use fb_core::testing::{Seeded, max_abs_diff};
 use fb_core_gpu::budget::{Budget, Kind, Layout as Scratch};
 use fb_core_gpu::device::{GpuResources, part};
+use fb_mrpt::caspt2::adjoint::{Dynamic, Ends, Frames, xdw_energy};
 use fb_mrpt::caspt2::nac::{RotatedStates, pt2_transition_density, pt2_transition_density_scratch};
-use fb_mrpt::caspt2::{Shift, Solution, Space};
+use fb_mrpt::caspt2::{Options, Shift, Solution, Space};
 use fb_mrpt::class::Class;
 
+use crate::caspt2_adjoint_device::at_raw;
 use crate::caspt2_fixture::{
-    Case, DENSITY, OnCard, device, dm1_of, ledger, numbers, read, solved, strings,
+    Case, DENSITY, OnCard, Raw, core_and_virtual_turn, device, dm1_of, ledger, numbers, read,
+    solved, strings,
 };
 use crate::common::data_dir;
 use crate::nevpt2_reference::npy;
@@ -51,6 +63,9 @@ const BAR: f64 = 1e-8;
 const RESIDUAL: f64 = 1e-10;
 /// The same arithmetic over fewer tuples, an element of D, which is under 1.
 const SAME: f64 = 1e-14;
+/// The same amplitudes' sum turned on the host, an element: some 1e2 terms
+/// under 1 each.
+const TURNED: f64 = 1e-13;
 const CASE: &str = "h2o_skew_631g_cas44_sa3";
 
 /// The rotated states on the card, their solves and the oracle's density.
@@ -89,6 +104,7 @@ impl States<'_> {
                 parity: Parity::None,
                 rotated: part(&rotated, 0, self.ci.len()),
                 solutions,
+                frames: None,
             },
             t,
             &mut out,
@@ -156,16 +172,21 @@ fn fock(h: &[f64], b: &[f64], gamma: &[f64], n_core: usize) -> Vec<f64> {
     f
 }
 
+/// The case's record.
+fn record() -> serde_json::Value {
+    let path = data_dir().join(format!("{DENSITY}pt2_transition_density.json"));
+    let text = std::fs::read_to_string(path).expect("the manifest");
+    let mut manifest: serde_json::Value = serde_json::from_str(&text).expect("the manifest");
+    manifest["cases"][CASE].take()
+}
+
 /// Runs `check` over the case's states.
 fn over_the_states(check: impl FnOnce(&States<'_>)) {
     let gpu = GpuResources::new(0, 0);
     let gpu = gpu.lock().unwrap();
     let ledger = ledger();
     let budget = ledger.budget("t");
-    let path = data_dir().join(format!("{DENSITY}pt2_transition_density.json"));
-    let text = std::fs::read_to_string(path).expect("the manifest");
-    let manifest: serde_json::Value = serde_json::from_str(&text).expect("the manifest");
-    let c = &manifest["cases"][CASE];
+    let c = &record();
     let dir = format!("{DENSITY}{CASE}");
     let size = |key: &str| c[key].as_u64().expect(key) as usize;
     let (n, act, core) = (size("nroots"), size("nact"), size("ncore"));
@@ -293,10 +314,7 @@ fn modes(class: Class, u: &[f64]) -> usize {
 fn an_antisymmetric_t_is_the_oracles_sum() {
     over_the_states(|states| {
         let n = states.n();
-        let x = Seeded::splitmix64(7254).uniform(n * n);
-        let t: Vec<f64> = (0..n * n)
-            .map(|k| 0.5 * (x[k] - x[(k % n) * n + k / n]))
-            .collect();
+        let t = antisymmetric(n);
         let got = states
             .density(&states.space, &states.solutions, &t)
             .unwrap();
@@ -325,4 +343,127 @@ fn an_antisymmetric_t_is_the_oracles_sum() {
         println!("frozen: off the rest by {miss:.1e}");
         assert!(miss <= SAME, "frozen: off the rest by {miss:e}");
     });
+}
+
+/// A seeded antisymmetric T, `n²`.
+fn antisymmetric(n: usize) -> Vec<f64> {
+    let x = Seeded::splitmix64(7254).uniform(n * n);
+    (0..n * n)
+        .map(|k| 0.5 * (x[k] - x[(k % n) * n + k / n]))
+        .collect()
+}
+
+/// L x R of `m × m` column-major matrices, R transposed.
+fn sandwich(l: &[f64], x: &[f64], r: &[f64], m: usize) -> Vec<f64> {
+    let half: Vec<f64> = (0..m * m)
+        .map(|at| {
+            (0..m)
+                .map(|k| l[at % m + m * k] * x[k + m * (at / m)])
+                .sum()
+        })
+        .collect();
+    (0..m * m)
+        .map(|at| {
+            (0..m)
+                .map(|k| half[at % m + m * k] * r[at / m + m * k])
+                .sum()
+        })
+        .collect()
+}
+
+/// XDW at `zeta` of the turned `raw`'s average: D at `t`, and the sum over
+/// the bras of each one's alone, turned by its frame here.
+fn framed(gpu: &GpuResources, raw: &Raw, t: &[f64], zeta: f64) -> [Vec<f64>; 2] {
+    let ledger = ledger();
+    let budget = &ledger.budget("t");
+    at_raw(budget, gpu, raw, Shift::None, |f, point| {
+        let (n, m, stream) = (raw.energies.len(), raw.space.n_mo(), gpu.stream());
+        let (n_det, mm) = (raw.ci.len() / n, m * m);
+        let (len, pinned) = (f.xdw_scratch(n, n_det, n_det, |k| gpu.syevd_lwork(k))).unwrap();
+        let (own, own_pinned) =
+            pt2_transition_density_scratch(&raw.space, n_det, Parity::None).unwrap();
+        let mut arrays = budget.device::<f64>(0, f.xdw_arrays_len(n, n_det));
+        let mut scratch = budget.device::<f64>(0, len.max(own));
+        let mut host = Some(budget.pinned::<f64>(0, pinned.max(own_pinned)));
+        let form = Dynamic {
+            weights: &vec![1.0 / n as f64; n],
+            zeta,
+            frames: Frames::Canonical,
+        };
+        let options = Options {
+            tolerance: RESIDUAL,
+            ..Options::default()
+        };
+        let ends = Ends {
+            host: &mut host,
+            host_info: &mut Some(budget.pinned::<i32>(0, 2)),
+            scratch: &mut scratch,
+            info: &mut budget.device::<i32>(0, 2),
+        };
+        let (_, energy) = xdw_energy(gpu, f, point, form, &options, &mut arrays, ends).unwrap();
+        let states = RotatedStates {
+            space: &raw.space,
+            alpha: point.alpha,
+            beta: point.beta,
+            parity: Parity::None,
+            rotated: part(&arrays, f.arrays_len(), n * n_det),
+            solutions: &energy.states,
+            frames: Some(part(&arrays, f.xms_arrays_len(n, n_det), n * mm)),
+        };
+        let mut density = |of: &RotatedStates<'_>| -> Vec<f64> {
+            let mut out = device(budget, stream, &vec![1.0; mm]);
+            pt2_transition_density(gpu, of, t, &mut out, &mut host, &mut scratch).unwrap();
+            read(budget, stream, &out)
+        };
+        let whole = density(&states);
+        let frames = read(budget, stream, states.frames.as_ref().unwrap());
+        let mut sum = vec![0.0; mm];
+        for (bra, r) in frames.chunks(mm).enumerate() {
+            let mut alone = energy.states.clone();
+            for (k, solution) in alone.iter_mut().enumerate() {
+                if k != bra {
+                    solution.amplitudes.fill(0.0);
+                }
+            }
+            let d = density(&RotatedStates {
+                solutions: &alone,
+                frames: None,
+                ..states
+            });
+            let d = sandwich(r, &d, r, m);
+            sum.iter_mut().zip(&d).for_each(|(s, d)| *s += d);
+        }
+        [whole, sum]
+    })
+}
+
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn a_framed_bras_density_is_turned_back() {
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let c = &record();
+    let dir = format!("{DENSITY}{CASE}");
+    let raw = Raw::averaged(c, &dir);
+    let (n, m) = (raw.energies.len(), raw.space.n_mo());
+    let w = core_and_virtual_turn(&raw.space, 7817);
+    let raw = raw.turned(&w);
+    let t = antisymmetric(n);
+    // `w` is row-major, so Wᵀ column-major: D turned is Wᵀ D W.
+    let oracle: Vec<f64> = (npy(&dir, "pt2_density").chunks(n * n))
+        .map(|d| d.iter().zip(&t).map(|(d, t)| d * t).sum())
+        .collect();
+    let want = sandwich(&w, &oracle, &w, m);
+
+    let [got, sum] = framed(&gpu, &raw, &t, 0.0);
+    let (miss, unturned) = (max_abs_diff(&got, &want), max_abs_diff(&oracle, &want));
+    println!("at ζ = 0: off the oracle's by {miss:.1e}, W moves it by {unturned:.1e}");
+    assert!(miss <= BAR * (n * (n - 1)) as f64, "off by {miss:e}");
+    assert!(max_abs_diff(&got, &sum) <= TURNED, "ζ = 0's sum");
+
+    let [own, sum] = framed(&gpu, &raw, &t, 50.0);
+    let (miss, apart) = (max_abs_diff(&own, &sum), max_abs_diff(&own, &got));
+    println!("at ζ = 50: off its bras' sum by {miss:.1e}, off ζ = 0's by {apart:.1e}");
+    assert!(miss <= TURNED, "off its bras' sum by {miss:e}");
+    assert!(apart > 1e-5, "ζ = 50 is ζ = 0");
 }

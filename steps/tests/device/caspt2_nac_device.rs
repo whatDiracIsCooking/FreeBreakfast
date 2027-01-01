@@ -43,7 +43,7 @@ const ANTISYMMETRIC: f64 = 1e-10;
 
 /// The run over the run directory [`CASE`], `tables` after its CASSCF,
 /// beside the gradients `roots` of them where there are any.
-fn over(tables: &str, roots: &[usize]) -> Run {
+pub(super) fn over(tables: &str, roots: &[usize]) -> Run {
     let started = std::time::Instant::now();
     let casscf = "[casscf]\nncas = 3\nnelecas = 4\nnroots = 3\nconv_tol = 1e-12\n\
                   conv_tol_grad = 1e-10\n";
