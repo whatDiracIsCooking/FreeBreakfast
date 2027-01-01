@@ -27,7 +27,7 @@ const THREE: &str = "caspt2_gradient_dw/h2o_skew_cation_sto3g_sa3";
 
 /// `file`'s molecule over `nroots` roots at its reference's tolerances,
 /// `tables` from `[caspt2]` on.
-fn config(file: &str, nroots: usize, tables: &[(&str, &str)]) -> Config {
+pub(super) fn config(file: &str, nroots: usize, tables: &[(&str, &str)]) -> Config {
     let mut case = document(file);
     case["name"] = case["molecule"].take();
     let mut config = common::reference_config(&case, "caspt2_doublet_gradient_");
