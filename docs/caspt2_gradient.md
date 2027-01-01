@@ -614,7 +614,11 @@ U_±, which agree to rounding and not to ε / σ_k because K_± is refined
 [`measured/caspt2_gradient.md`](measured/caspt2_gradient.md)). What is left
 is the kept span's conditioning, as PC's ([`nevpt2_gradient.md`](nevpt2_gradient.md),
 "The bars"): the d × d eigensolve gives 1 / σ_k, and so ȳ_r, to d ε / σ_k
-relatively, which no tolerance tightens.
+relatively, which no tolerance tightens. It is an upper bound: it takes
+1e-7's place along a direction only where 1e-7 does not hold for a measured
+reason. The water cation's doublets are far from it: Sir keeps a mode at
+2e-10 of its largest, a bound of 3.5e-5, and two solves there agree to
+1e-8 of the source, so 1e-7 holds.
 
 ## Out of scope
 
