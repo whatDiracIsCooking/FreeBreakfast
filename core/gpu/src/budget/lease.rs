@@ -213,6 +213,7 @@ impl Lease<'_> {
             ptr: r.ptr,
             len: r.bytes,
             host: false,
+            physical: Some(stream.physical()),
             life: PhantomData,
         };
         stream.fill(&mut whole, 0xFF)
@@ -257,7 +258,11 @@ impl Lease<'_> {
     )]
     #[track_caller]
     pub fn device<T: Plain>(&self, gpu: usize, span: Span<T>) -> DeviceScratch<'_, T> {
-        let host = self.region(gpu, Kind::Device).is_some_and(|r| r.host);
+        let region = self.region(gpu, Kind::Device);
+        let host = region.is_some_and(|r| r.host);
+        let physical = region
+            .filter(|r| !r.host)
+            .and_then(|_| self.ledger.physical.get(gpu).copied());
         // The closure invariant: this region overlaps another step's only
         // if the DAG orders the two steps or both hold one manager's lock
         // (`fb_core::pack::pack`), and a finished node is finished device
@@ -269,6 +274,7 @@ impl Lease<'_> {
             ptr: self.carve(gpu, Kind::Device, &span),
             len: span.len,
             host,
+            physical,
             life: PhantomData,
         }
     }
@@ -298,6 +304,7 @@ pub struct DeviceScratch<'a, T> {
     ptr: *mut T,
     len: usize,
     host: bool,
+    physical: Option<i32>,
     life: PhantomData<&'a mut [T]>,
 }
 
@@ -326,6 +333,9 @@ unsafe impl<T> DeviceSlice<T> for DeviceScratch<'_, T> {
     }
     fn len(&self) -> usize {
         self.len
+    }
+    fn physical(&self) -> Option<i32> {
+        self.physical
     }
 }
 

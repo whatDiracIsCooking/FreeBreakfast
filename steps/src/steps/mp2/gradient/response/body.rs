@@ -213,7 +213,7 @@ impl<'l> Body<'l> {
             let gpu = held.gpu(GPU0);
             let stream = gpu.stream();
             // Nothing rewrites these host ends: the `Pending`s are
-            // dropped, the bytes carved to the step-end sync.
+            // dropped, the bytes carved until the body returns.
             drop(stream.upload(&mut l, host.l)?);
             drop(stream.upload(&mut p_ao, host.p0)?);
             drop(stream.upload(&mut g_ao, host.g_ao)?);

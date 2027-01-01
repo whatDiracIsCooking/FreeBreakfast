@@ -1,9 +1,10 @@
 //! A stream forked from, and joined back into, another: the one path by
 //! which work on one stream is ordered against another's.
 
-use fb_core::error_handling::Status;
+use fb_core::error_handling::{Result, Status};
 
-use crate::device::stream::{Event, Stream};
+use crate::device::slice::{DeviceSliceMut, HostSlice};
+use crate::device::stream::{Event, Pending, Stream};
 
 /// A [`Stream`] and two events on its device, timing disabled: the fork event,
 /// recorded on a parent stream and waited on here, and the join event, recorded
@@ -127,4 +128,33 @@ impl ForkStream {
     pub fn join_into(&self, parent: &Stream) -> Status {
         parent.wait(&self.join)
     }
+}
+
+/// One host end broadcast: `host` uploaded into each device end of
+/// `dsts`, each on its own stream, under one [`Pending`] on the first's.
+///
+/// The first copy is a [`Stream::upload`], each later one joined to it ([`Pending::and_upload`]),
+/// so one staging serves every GPU and one wait covers every copy. `None`, with `host` dropped,
+/// when `dsts` is empty.
+///
+/// # Errors
+/// The failure of an enqueue, an event's record or a wait; the host end
+/// is then leaked, since a copy of it may still run.
+///
+/// # Panics
+/// If a device end is longer than the host end (the copies' contract).
+#[track_caller]
+pub fn upload_each<'s, 'd, T: Copy, H: HostSlice<T>, D: DeviceSliceMut<T> + 'd>(
+    host: H,
+    dsts: impl IntoIterator<Item = (&'s ForkStream, &'d mut D)>,
+) -> Result<Option<Pending<'s, H>>> {
+    let mut dsts = dsts.into_iter();
+    let Some((first, dst)) = dsts.next() else {
+        return Ok(None);
+    };
+    let mut copies = first.stream().upload(dst, host)?;
+    for (side, dst) in dsts {
+        copies = copies.and_upload(side, dst)?;
+    }
+    Ok(Some(copies))
 }

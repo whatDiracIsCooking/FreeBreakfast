@@ -14,7 +14,7 @@ use fb_core::{eq, fits_i32, le};
 
 use crate::bindings::fb_unpack_lower;
 use crate::device::{
-    DeviceSlice, DeviceSliceMut, ScopedDevice, Stream, launch_status, write_address,
+    DeviceSlice, DeviceSliceMut, ScopedDevice, Stream, device_of, launch_status, write_address,
 };
 
 #[cfg(test)]
@@ -42,6 +42,11 @@ mod tests;
 #[requires(
     eq!(Some(full.len()), n.checked_mul(n)),
     "fb_unpack_lower: full is the n × n doubles of the matrix"
+)]
+#[requires(
+    eq!(device_of(packed, stream.physical()), Some(stream.physical()))
+        && eq!(device_of(full, stream.physical()), Some(stream.physical())),
+    "fb_unpack_lower: packed and full are on the stream's device"
 )]
 #[track_caller]
 pub fn unpack_lower(
@@ -80,6 +85,11 @@ pub fn unpack_lower(
 #[requires(
     le!(block_reach(m, d, strides, offset).unwrap_or(usize::MAX), out.len()),
     "fb_unpack_lower: the block lies inside out"
+)]
+#[requires(
+    eq!(device_of(packed, stream.physical()), Some(stream.physical()))
+        && eq!(device_of(out, stream.physical()), Some(stream.physical())),
+    "fb_unpack_lower: packed and out are on the stream's device"
 )]
 #[track_caller]
 pub fn unpack_lower_batch(

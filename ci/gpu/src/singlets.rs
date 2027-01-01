@@ -409,7 +409,7 @@ impl DeviceSinglets<'_> {
     /// Enqueue the tables' upload, at the first call only.
     ///
     /// Nothing rewrites the host end, so its `Pending` is dropped: the
-    /// bytes stay carved to the step-end sync.
+    /// bytes stay carved until the body returns.
     ///
     /// # Errors
     /// The enqueue's failure.

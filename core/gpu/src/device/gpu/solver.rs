@@ -4,11 +4,11 @@
 
 use contracts::requires;
 use fb_core::error_handling::{Result, Status};
-use fb_core::{fits_i32, le};
+use fb_core::{eq, fits_i32, le};
 use wwr_sys::{wwr_solver_eig_mode, wwr_solver_fill_mode};
 
 use crate::device::gpu::{GpuResources, solver_status};
-use crate::device::slice::{DeviceSliceMut, write_address};
+use crate::device::slice::{DeviceSliceMut, device_of, write_address};
 
 const EIG_VECTORS: wwr_solver_eig_mode = wwr_solver_eig_mode::WWR_SOLVER_EIG_MODE_VECTOR;
 const EIG_LOWER: wwr_solver_fill_mode = wwr_solver_fill_mode::WWR_SOLVER_FILL_MODE_LOWER;
@@ -100,6 +100,13 @@ impl GpuResources {
     )]
     #[requires(le!(n, w.len()), "w holds the n eigenvalues")]
     #[requires(le!(1, info.len()), "info holds the flag")]
+    #[requires(
+        eq!(device_of(a, self.physical()), Some(self.physical()))
+            && eq!(device_of(w, self.physical()), Some(self.physical()))
+            && eq!(device_of(work, self.physical()), Some(self.physical()))
+            && eq!(device_of(info, self.physical()), Some(self.physical())),
+        "a, w, work and info are on this GPU's device"
+    )]
     #[track_caller]
     pub fn syevd(
         &self,

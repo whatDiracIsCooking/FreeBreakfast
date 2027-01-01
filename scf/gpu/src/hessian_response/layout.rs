@@ -238,7 +238,7 @@ impl ResponseSpans {
     /// `pool`, ε_o tiled from the orbital energies `eps`, `n_ao` of them
     /// ascending, then the CPHF's diagonal
     /// ([`Cphf::carve`]). Their `Pending`s are dropped: nothing rewrites
-    /// their host ends, which stay carved to the step-end sync.
+    /// their host ends, which stay carved until the body returns.
     ///
     /// # Errors
     /// An upload's enqueue's failure.

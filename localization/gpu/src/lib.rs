@@ -317,7 +317,7 @@ where
     let mut h_offsets = scratch.pinned(GPU0, spans.h_offsets);
     atom_offsets(basis, n_atom, ld, &mut h_offsets)?;
     // Each `Pending` is dropped: its pinned end is a tenant of the lease,
-    // carved until the lease drops after the wrapper's step-end sync.
+    // carved until the body returns.
     let (schedule, uploaded) = pm_schedule(
         gpu.stream(),
         m,

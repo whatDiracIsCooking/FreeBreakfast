@@ -12,7 +12,9 @@ use fb_core::{eq, le};
 use wwr_sys::{wwr_event, wwr_memcpy_kind, wwr_stream};
 
 use crate::device::fork::ForkStream;
-use crate::device::slice::{DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, write_address};
+use crate::device::slice::{
+    DeviceSlice, DeviceSliceMut, HostSlice, HostSliceMut, device_of, write_address,
+};
 use crate::device::{ScopedDevice, extent, log_destroy, runtime_status};
 
 /// `cudaStreamNonBlocking` / `hipStreamNonBlocking`: the stream does not
@@ -211,6 +213,10 @@ impl<H> Pending<'_, H> {
     /// The failure of the enqueue, an event's record or the wait; the
     /// host end is then leaked, since a copy of it may still run.
     #[requires(le!(dst.len(), self.host.len()), "the host end holds the device end")]
+    #[requires(
+        eq!(device_of(dst, side.stream().physical), Some(side.stream().physical)),
+        "dst is on side's device"
+    )]
     #[track_caller]
     pub fn and_upload<T: Copy>(
         self,
@@ -222,14 +228,13 @@ impl<H> Pending<'_, H> {
     {
         // No overflow: the device slice promises `len()` elements of memory.
         let bytes = dst.len() * size_of::<T>();
-        // SAFETY: the host end holds at least `bytes` of host memory that
-        // only the value reaches (`HostSlice`'s promise); every copy the
-        // `Pending` covers only reads it (`UPLOAD`), and the `Pending`
-        // returned keeps it, unread and unwritten, until its wait covers
-        // this copy too, or leaks it, as does every error return here (the
-        // `Pending` has no drop); `dst` is `bytes` of device memory with no
-        // other user until the work enqueued here finishes
-        // (`DeviceSliceMut`'s).
+        // SAFETY: the host end holds at least `bytes` of host memory that only
+        // the value reaches (`HostSlice`'s promise); every copy the `Pending`
+        // covers only reads it (`UPLOAD`), and the `Pending` returned keeps
+        // it, unread and unwritten, until its wait covers this copy too, or
+        // leaks it, as does every error return here (the `Pending` has no
+        // drop); `dst` is `bytes` of device memory with no other user until
+        // the work enqueued here finishes (`DeviceSliceMut`'s).
         unsafe {
             side.stream().copy(
                 write_address(dst).cast(),
@@ -243,35 +248,6 @@ impl<H> Pending<'_, H> {
         // Recorded after the wait, so after both copies.
         self.stream.pending(self.host)
     }
-}
-
-/// One host end broadcast: `host` uploaded into each device end of
-/// `dsts`, each on its own stream, under one [`Pending`] on the first's.
-///
-/// The first copy is a [`Stream::upload`], each later one joined to it ([`Pending::and_upload`]),
-/// so one staging serves every GPU and one wait covers every copy. `None`, with `host` dropped,
-/// when `dsts` is empty.
-///
-/// # Errors
-/// The failure of an enqueue, an event's record or a wait; the host end
-/// is then leaked, since a copy of it may still run.
-///
-/// # Panics
-/// If a device end is longer than the host end (the copies' contract).
-#[track_caller]
-pub fn upload_each<'s, 'd, T: Copy, H: HostSlice<T>, D: DeviceSliceMut<T> + 'd>(
-    host: H,
-    dsts: impl IntoIterator<Item = (&'s ForkStream, &'d mut D)>,
-) -> Result<Option<Pending<'s, H>>> {
-    let mut dsts = dsts.into_iter();
-    let Some((first, dst)) = dsts.next() else {
-        return Ok(None);
-    };
-    let mut copies = first.stream().upload(dst, host)?;
-    for (side, dst) in dsts {
-        copies = copies.and_upload(side, dst)?;
-    }
-    Ok(Some(copies))
 }
 
 impl<'s, H, const UPLOAD: bool> Pending<'s, H, UPLOAD> {
@@ -449,6 +425,10 @@ impl Stream {
     ///
     /// # Errors
     /// The enqueue's failure.
+    #[requires(
+        eq!(device_of(dst, self.physical), Some(self.physical)),
+        "dst is on the stream's device"
+    )]
     #[track_caller]
     pub fn fill<T>(&self, dst: &mut impl DeviceSliceMut<T>, byte: u8) -> Status {
         if dst.is_empty() {
@@ -476,6 +456,10 @@ impl Stream {
     /// dropped; or the failure of the event's record after the copy, when
     /// `src` is leaked, since the copy may still run.
     #[requires(le!(dst.len(), src.len()), "the host end holds the device end")]
+    #[requires(
+        eq!(device_of(dst, self.physical), Some(self.physical)),
+        "dst is on the stream's device"
+    )]
     #[track_caller]
     pub fn upload<T: Copy, H: HostSlice<T>>(
         &self,
@@ -511,6 +495,10 @@ impl Stream {
     /// dropped; or the failure of the event's record after the copy, when
     /// `dst` is leaked, since the copy may still run.
     #[requires(le!(src.len(), dst.len()), "the host end holds the device end")]
+    #[requires(
+        eq!(device_of(src, self.physical), Some(self.physical)),
+        "src is on the stream's device"
+    )]
     #[track_caller]
     pub fn download<T: Copy, H: HostSliceMut<T>>(
         &self,
@@ -559,6 +547,11 @@ impl Stream {
     /// # Errors
     /// The enqueue's failure.
     #[requires(le!(src.len(), dst.len()), "the destination holds the source")]
+    #[requires(
+        eq!(device_of(dst, self.physical), Some(self.physical))
+            && eq!(device_of(src, self.physical), Some(self.physical)),
+        "both ends are on the stream's device"
+    )]
     #[track_caller]
     pub fn copy_device<T: Copy>(
         &self,
@@ -618,6 +611,11 @@ impl Stream {
     #[requires(
         le!(extent(rows, cols, ld_src), src.len() as u64),
         "src holds the matrix at ld_src"
+    )]
+    #[requires(
+        eq!(device_of(dst, self.physical), Some(self.physical))
+            && eq!(device_of(src, self.physical), Some(self.physical)),
+        "both ends are on the stream's device"
     )]
     #[track_caller]
     pub fn copy_2d<T: Copy>(
@@ -695,6 +693,10 @@ impl Stream {
         le!(extent(rows, cols, ld_src).saturating_add(at as u64), src.len() as u64),
         "src holds the matrix at ld_src from at"
     )]
+    #[requires(
+        eq!(device_of(dst, self.physical), Some(self.physical)),
+        "dst is on the stream's device"
+    )]
     #[track_caller]
     pub fn upload_2d<T: Copy, H: HostSlice<T>>(
         &self,
@@ -715,14 +717,13 @@ impl Stream {
             let (pitch_dst, pitch_src) = (u(ld_dst) * size, u(ld_src) * size);
             // In bounds: `at` is within `src` (the contract).
             let from = src.as_ptr().wrapping_add(at).cast();
-            // SAFETY: `src` holds the matrix's extent from `at` of host
-            // memory that only the value reaches, and the `Pending` keeps the
-            // value, unread and unwritten, until its wait covers the copy, or
-            // leaks it, as an error return after the enqueue does
-            // (`HostSlice`'s promise); `dst` holds the extent at its own
-            // leading dimension with no other user until the work enqueued
-            // here finishes (the contracts and `DeviceSliceMut`'s); the
-            // stream is live.
+            // SAFETY: `src` holds the matrix's extent from `at` of host memory
+            // that only the value reaches, and the `Pending` keeps the value,
+            // unread and unwritten, until its wait covers the copy, or leaks
+            // it, as an error return after the enqueue does (`HostSlice`'s
+            // promise); `dst` holds the extent at its own leading dimension
+            // with no other user until the work enqueued here finishes (the
+            // contracts and `DeviceSliceMut`'s); the stream is live.
             runtime_status("wwr_memcpy2_d_async", || unsafe {
                 wwr_sys::wwr_memcpy2_d_async(
                     to,
@@ -739,8 +740,7 @@ impl Stream {
         self.pending(ManuallyDrop::new(src))
     }
 
-    /// The one `wwr_memcpy_async` of the three copies; nothing is enqueued
-    /// for no bytes.
+    /// The copies' one `wwr_memcpy_async`; no bytes enqueue nothing.
     ///
     /// # Safety
     /// `src` and `dst` each hold `bytes` of memory of the side `kind` names,

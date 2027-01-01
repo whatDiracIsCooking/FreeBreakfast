@@ -625,6 +625,15 @@ correctness rests on is a contract.
   produces, a recomputation too long for an attribute, or a private
   helper called once per operand whose message names that operand
   ([`testing.md`](testing.md), "Contracts are part of the spec").
+- **An operand is on its stream's device, checked in every build by
+  `fb-core-gpu`'s own calls.** A `DeviceSlice` says which physical device
+  its memory is on, a part its parent's. `Stream`'s copies and fills,
+  `GpuResources`' BLAS and solver calls, `reduce` and `unpack_lower` refuse
+  an operand on another before they enqueue; an empty one passes. So
+  neither `copy_device` nor `copy_2d` copies between two GPUs: that goes
+  through the host or `reduce`. The devices compared are physical, so
+  logical GPUs sharing a card pass. A launch wrapper outside `core/` does
+  not check it, nor does `gemm_raw`, which takes pointers.
 - **What the kernel trusts in device data travels as a type, or is the
   call's own upload.** A kernel that follows indices in device memory (a
   record's shells, a cell's record ranges and destination, a packed

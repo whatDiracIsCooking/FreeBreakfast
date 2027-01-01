@@ -23,6 +23,8 @@ use crate::device::slice::split_at_mut;
 pub(crate) struct DeviceBuf<T> {
     ptr: *mut T,
     len: usize,
+    /// The device it says it is on: `on`'s, unless a case changes it.
+    physical: i32,
 }
 
 impl<T> DeviceBuf<T> {
@@ -45,6 +47,7 @@ impl<T> DeviceBuf<T> {
         Self {
             ptr: ptr.cast(),
             len,
+            physical,
         }
     }
 }
@@ -67,6 +70,9 @@ unsafe impl<T> DeviceSlice<T> for DeviceBuf<T> {
     }
     fn len(&self) -> usize {
         self.len
+    }
+    fn physical(&self) -> Option<i32> {
+        Some(self.physical)
     }
 }
 
@@ -627,6 +633,73 @@ fn an_upload_past_the_host_end_panics() {
     let _ = stream.upload(&mut a, Pinned::from(&[0.0; 3]));
 }
 
+/// Needs a GPU. An operand on another device than the call's stream is
+/// refused by a copy at either end, an upload, a download, a fill, a BLAS
+/// call, the eigensolver and the unpack, and nothing was enqueued: the
+/// operands, all on device 0 whatever one says, hold what they held. An
+/// empty operand passes wherever it says it is, as does one on the
+/// stream's device.
+#[test]
+#[ignore = "tier 4: needs a GPU"]
+fn an_operand_on_another_device_is_refused_before_anything_is_enqueued() {
+    let refused = |what: &str, call: &mut dyn FnMut() -> Status| {
+        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))
+            .expect_err("the call is refused");
+        let message = payload.downcast_ref::<String>().expect("a message");
+        assert!(message.contains(what), "{message}\n  wanted {what}");
+    };
+    let gpu = GpuResources::new(0, 0);
+    let gpu = gpu.lock().unwrap();
+    let on = gpu.stream();
+    let held = [1.0, 2.0, 3.0, 4.0];
+    let [mut here, mut away] = [DeviceBuf::<f64>::new(4), DeviceBuf::new(4)];
+    for of in [&mut here, &mut away] {
+        let _ = on.upload(of, Pinned::from(&held)).unwrap().sync().unwrap();
+    }
+    away.physical = 1;
+
+    let both = "both ends are on the stream's device";
+    refused(both, &mut || on.copy_device(&mut here, &away));
+    refused(both, &mut || on.copy_device(&mut away, &here));
+    refused(both, &mut || on.copy_2d(&mut here, 2, &away, 2, 2, 2));
+    refused("fill violated: dst is on the stream's device", &mut || {
+        on.zero(&mut away)
+    });
+    refused(
+        "upload violated: dst is on the stream's device",
+        &mut || on.upload(&mut away, Pinned::from(&[0.0; 4])).map(drop),
+    );
+    refused(
+        "download violated: src is on the stream's device",
+        &mut || on.download(Pinned::from(&[0.0; 4]), &away).map(drop),
+    );
+    refused("gemm: B is on device Some(1)", &mut || {
+        let a = DeviceBuf::<f64>::new(4);
+        gpu.gemm(OP_N, OP_N, 2, 2, 2, 1.0, &a, 2, &away, 2, 0.0, &mut here, 2)
+    });
+    refused("a, w, work and info are on this GPU's device", &mut || {
+        let mut work = DeviceBuf::<f64>::new(gpu.syevd_lwork(2)?);
+        let mut info = DeviceBuf::<i32>::new(1);
+        gpu.syevd(2, &mut here, &mut away, &mut work, &mut info)
+    });
+    refused("packed and full are on the stream's device", &mut || {
+        let packed = DeviceBuf::<f64>::new(3);
+        crate::launch::unpack_lower(on, 2, &packed, &mut away)
+    });
+
+    let mut empty = DeviceBuf::<f64>::new(0);
+    empty.physical = 1;
+    on.zero(&mut empty).unwrap();
+    on.copy_device(&mut here, &empty).unwrap();
+    away.physical = 0;
+    for of in [&here, &away] {
+        let back = on.download(Pinned::from(&[0.0; 4]), of).unwrap();
+        assert_eq!(back.sync().unwrap().read(), held);
+    }
+    on.copy_device(&mut here, &away).unwrap();
+    on.sync().unwrap();
+}
+
 /// Host memory standing in for device memory: only the pointers and
 /// lengths are looked at, and nothing is dereferenced.
 struct Fake(Vec<f64>);
@@ -638,6 +711,9 @@ unsafe impl DeviceSlice<f64> for Fake {
     }
     fn len(&self) -> usize {
         self.0.len()
+    }
+    fn physical(&self) -> Option<i32> {
+        None
     }
 }
 
@@ -753,6 +829,9 @@ unsafe impl DeviceSlice<f64> for SkewedDevice {
     }
     fn len(&self) -> usize {
         self.0.len()
+    }
+    fn physical(&self) -> Option<i32> {
+        None
     }
 }
 

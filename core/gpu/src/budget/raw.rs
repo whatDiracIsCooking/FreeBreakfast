@@ -86,9 +86,17 @@ impl RawBuf {
         Self { ptr, bytes, mem }
     }
 
+    /// The physical device the bytes are on, `None` for host memory.
+    pub(crate) fn physical(&self) -> Option<i32> {
+        match self.mem {
+            Mem::Device(physical) => Some(physical),
+            Mem::Pinned | Mem::Heap => None,
+        }
+    }
+
     /// Whether the bytes are host memory: pinned, or a host-backed plan's.
     pub(crate) fn is_host(&self) -> bool {
-        !matches!(self.mem, Mem::Device(_))
+        self.physical().is_none()
     }
 }
 
