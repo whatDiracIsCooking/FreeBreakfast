@@ -21,3 +21,9 @@ it is its own. The reference is each item's doc comment.
 | `fb_mrpt::caspt2::xms_adjoint` | The multistate couplings, the rotation U and the model Fock backwards |
 | `fb_mrpt::caspt2::lagrangian` | The Lagrangians over a one-root or an averaged CASSCF, at fixed and dynamic weights: one root's, and one XMS, XDW or RMS state's or coupling's W, over NEVPT2's downstream |
 | `fb_mrpt::caspt2::nac` | The multistate coupling beside h_PQ: W^PQ and T, d^XMS, D^PT2, and the fold of the pieces into one solve |
+
+## What the two theories share
+
+Code that `nevpt2` and `caspt2` both use lives at the crate's top, in a
+module of its own beside `class`, `integrals` and `intermediates`. Neither
+theory's module names the other, and no module at the top names either.
