@@ -51,6 +51,7 @@ BETA = 3.0
 N = 3
 PAIRS = [(0, 1), (0, 2), (1, 2)]
 XMS = 'multistate = "xms"\n'
+XDW = 'multistate = "xdw"\nzeta = 50.0\n'
 H2CO = ("cc-pvdz", 0, 1)
 CATION = ("cc-pvdz", 1, 2)
 # Each file: its basis, charge and multiplicity, its `[caspt2]` lines before
@@ -58,12 +59,8 @@ CATION = ("cc-pvdz", 1, 2)
 # the same config, where there is one.
 FILES = {
     "h2co_skew_ccpvdz_sa3_dw_xms": (H2CO, XMS, True, "sa3_dynamic_xms"),
-    "h2co_skew_ccpvdz_sa3_xdw": (
-        H2CO,
-        'multistate = "xdw"\nzeta = 50.0\n',
-        False,
-        None,
-    ),
+    "h2co_skew_ccpvdz_sa3_xdw": (H2CO, XDW, False, None),
+    "h2co_skew_ccpvdz_sa3_dw_xdw": (H2CO, XDW, True, None),
     "h2co_skew_ccpvdz_sa3_rms": (H2CO, 'multistate = "rms"\n', False, None),
     DOUBLETS: (CATION, XMS, False, None),
 }
@@ -226,14 +223,19 @@ def test_the_doublets_first_state_couples_to_neither_other():
         assert largest(document, key, (1, 2)) > 1e-3
 
 
-def test_xdw_and_rms_share_u_and_not_h_eff():
-    xdw, rms = load("h2co_skew_ccpvdz_sa3_xdw"), load("h2co_skew_ccpvdz_sa3_rms")
-    for a, b in zip(xdw["rotation_coupling"], rms["rotation_coupling"], strict=True):
+@pytest.mark.parametrize(
+    "pair",
+    [("xdw", "rms"), ("dw_xdw", "dw_xms")],
+    ids=["equal weights", "dynamic weights"],
+)
+def test_two_forms_share_u_and_not_h_eff(pair: tuple):
+    one, other = (load(f"h2co_skew_ccpvdz_sa3_{name}") for name in pair)
+    for a, b in zip(one["rotation_coupling"], other["rotation_coupling"], strict=True):
         for x, y in zip(a["value"], b["value"], strict=True):
             assert x == pytest.approx(y, abs=ERROR_BAR)
     apart = [
         abs(abs(x) - abs(y))
-        for a, b in zip(xdw["heff_coupling"], rms["heff_coupling"], strict=True)
+        for a, b in zip(one["heff_coupling"], other["heff_coupling"], strict=True)
         for s, t in zip(a["value"], b["value"], strict=True)
         for x, y in zip(s, t, strict=True)
     ]

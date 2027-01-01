@@ -270,9 +270,9 @@ emit/caspt2_nac_reference_dw.py
                   coupling's second set, h_PQ and U^T dU by five-point
                   differences of this tree's own [caspt2] H_eff and U at
                   a real shift of 0.2: the skew H2CO SA-3's XMS at
-                  dynamic weights, its XDW and its RMS, and the skew water
-                  cation's XMS of doublets, by caspt2_nac_reference.py's
-                  functions. Drives the fbf binary, so it holds the
+                  dynamic weights, its XDW at equal and at dynamic ones and
+                  its RMS, and the skew water cation's XMS of doublets, by
+                  caspt2_nac_reference.py's functions. Drives the fbf binary, so it holds the
                   card. Needs PySCF.
 emit/frozen_core_reference.py
                   Write basis/tests/data/frozen_core.json: PySCF's
