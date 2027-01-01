@@ -48,14 +48,15 @@ use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::root_rotation::{GAP_FLOOR, MAX_CUBIC_ROTATION};
 use fb_mcscf::zvector::{BlockTenants, rotating_pairs};
 
-use super::super::adjoint::{Functional, read};
+use super::super::adjoint::read;
 use super::super::hessian_tangents::Degenerate;
-use super::super::zc;
 use super::qd_pairs_share::{
     Ci, Frame, Point, qd_pairs_gradient, qd_pairs_share_scratch, symmetric,
 };
 use super::solve::{BlockRun, CasRows, Need, Phi, PhiTenants, phi_column, solve_columns};
 use super::zc_response::zc_response;
+use crate::functional::Functional;
+use crate::zc;
 
 /// What [`qd_solve`] returns, each a coordinate's column after another.
 #[derive(Clone, Debug, PartialEq)]

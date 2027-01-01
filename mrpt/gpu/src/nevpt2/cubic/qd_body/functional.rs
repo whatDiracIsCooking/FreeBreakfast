@@ -71,11 +71,12 @@ use super::super::multiplier_z;
 use super::super::product::{line_len, product_terms};
 use super::super::rotation::{rotation_scratch, rotation_terms};
 use super::super::skeleton_second::{skeleton_second, skeleton_second_scratch};
-use crate::nevpt2::adjoint::{Functional, put, read};
+use crate::functional::Functional;
+use crate::nevpt2::adjoint::{put, read};
 use crate::nevpt2::hessian::{self, rotation_scratch as hessian_rotation_scratch};
 use crate::nevpt2::hessian_product::{qd_phi_tangent, qd_phi_tangent_scratch};
 use crate::nevpt2::sc_hvp::EmptyReport;
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// The GPU the parts run on, the build's.
 const GPU0: usize = 0;

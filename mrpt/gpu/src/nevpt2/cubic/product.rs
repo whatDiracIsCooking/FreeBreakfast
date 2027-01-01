@@ -43,7 +43,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_mcscf::home;
 
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 use crate::nevpt2::hessian_product::product_len;
 use crate::nevpt2::sc_hvp::{EmptyReport, POPULATED};
 
@@ -59,8 +59,8 @@ const WHO: &str = "nevpt2::cubic::product_terms";
 /// least one; its host end holds `n` doubles a line of the chunk.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::cubic::product::line_len;
 /// use fb_mrpt::nevpt2::hessian_product::product_len;
 ///

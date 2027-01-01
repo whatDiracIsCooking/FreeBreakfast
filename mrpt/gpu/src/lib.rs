@@ -21,6 +21,11 @@
 //!   batch, and a class's layout in its contracted basis.
 //! - **The class solve** ([`class_solve`]): a class's metric, its cut and
 //!   its eigenbasis over a K the caller gives, and its energy in it.
+//! - **The functional** ([`functional`]): an energy's shape as E(h, B, c),
+//!   where its Λ lies, its orbital source term, and the traces of dm3
+//!   backwards.
+//! - **The inactive multipliers** ([`zc`]): z^c, and Φ = ⟨z^c, f⟩'s
+//!   adjoint, over [`functional`]'s shape alone.
 //!
 //! **It knows nothing of a step of the run's graph**, as `fb-mcscf` beside
 //! it does not: it takes device slices and the reference's pieces, and its
@@ -36,7 +41,9 @@
 pub mod caspt2;
 pub mod class;
 pub mod class_solve;
+pub mod functional;
 pub mod inputs;
 pub mod integrals;
 pub mod intermediates;
 pub mod nevpt2;
+pub mod zc;

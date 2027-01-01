@@ -27,7 +27,7 @@ use fb_mcscf::adjoint_xy::{Skeleton, Tenants};
 use super::product::product_terms;
 use super::rotation::{rotation_scratch, rotation_terms};
 use super::skeleton_second::{skeleton_second, skeleton_second_scratch};
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 use crate::nevpt2::sc_hvp::EmptyReport;
 
 /// The GPU the parts run on, the build's.
@@ -41,8 +41,8 @@ const GPU0: usize = 0;
 /// a line).
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::cubic::n_parts::n_parts_scratch;
 /// use fb_mrpt::nevpt2::cubic::rotation::rotation_scratch;
 /// use fb_mrpt::nevpt2::cubic::skeleton_second::skeleton_second_scratch;

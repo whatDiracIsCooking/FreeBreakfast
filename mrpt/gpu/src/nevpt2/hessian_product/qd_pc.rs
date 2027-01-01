@@ -49,10 +49,10 @@ use super::qd_sc::qd_sc_hessian_product_scratch;
 use super::qd_sc::{qd_product_fixed, qd_product_set};
 use super::sc::{Directions, Ends, Lens, Point, Sets, Walks, product_len};
 use crate::class::{Batch, Class};
-use crate::class_solve;
+use crate::functional::Functional;
 use crate::inputs::{EnergyBars, EnergyInputs};
 use crate::integrals::{Counts, MoBlocks};
-use crate::nevpt2::adjoint::Functional;
+use crate::nevpt2::pc_adjoint;
 use crate::nevpt2::pc_adjoint::{
     Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len,
     pc_effective_hamiltonian_adjoint_scratch, transition_matrices_len,
@@ -66,7 +66,7 @@ use crate::nevpt2::qd_hvp::{
     pc_effective_hamiltonian_lifts, pc_effective_hamiltonian_lifts_scratch,
 };
 use crate::nevpt2::sc_adjoint::{Seed, joined, reverse as sc_reverse, transition_len};
-use crate::nevpt2::{pc_adjoint, zc};
+use crate::{class_solve, zc};
 
 /// What [`qd_pc_hessian_product`] returns beside the product.
 #[derive(Clone, Debug)]
@@ -124,10 +124,10 @@ fn qd_pc_product_work(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
-/// use fb_mrpt::nevpt2::hessian_product::{pc_hessian_product_scratch, qd_pc_hessian_product_scratch};
 /// use fb_mrpt::class::Batch;
+/// use fb_mrpt::functional::Functional;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::hessian_product::{pc_hessian_product_scratch, qd_pc_hessian_product_scratch};
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();

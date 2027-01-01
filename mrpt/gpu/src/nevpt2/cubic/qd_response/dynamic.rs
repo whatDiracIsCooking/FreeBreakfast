@@ -13,7 +13,7 @@ use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
 use fb_mcscf::dynamic_weights::DynamicWeights;
 
 use super::Host;
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 use crate::nevpt2::cubic::dynamic::Roots;
 use crate::nevpt2::cubic::qd_dynamic::{Rates, hold};
 use crate::nevpt2::cubic::response::cartesian::expand;

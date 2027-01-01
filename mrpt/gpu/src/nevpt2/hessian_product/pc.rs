@@ -53,10 +53,10 @@ use super::sc::{
     product_len, product_set,
 };
 use crate::class::{Batch, Class, shares, sizes, tuples};
-use crate::class_solve;
+use crate::functional::Functional;
 use crate::inputs::EnergyInputs;
 use crate::integrals::{Counts, MoBlocks};
-use crate::nevpt2::adjoint::{Built, Functional, read};
+use crate::nevpt2::adjoint::{Built, read};
 use crate::nevpt2::pc_adjoint::{
     Held, HeldPool, Pooled, class_couplings_walk_pooled, matrices_len, transition_matrices_len,
 };
@@ -65,7 +65,8 @@ use crate::nevpt2::pc_lift::{Lift, class_lift, lift_scratch};
 use crate::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_pool;
 use crate::nevpt2::sc::{ClassEnergies, ClassEnergy};
 use crate::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_seeds_host;
-use crate::nevpt2::{pc_adjoint, pc_hvp, sc_hvp, zc};
+use crate::nevpt2::{pc_adjoint, pc_hvp, sc_hvp};
+use crate::{class_solve, zc};
 
 /// What [`pc_hessian_product`] returns beside the product.
 #[derive(Clone, Debug, PartialEq)]
@@ -164,10 +165,10 @@ fn pc_product_work(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
-/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
-/// use fb_mrpt::nevpt2::hessian_product::{pc_hessian_product_scratch, phi_tangent_scratch};
 /// use fb_mrpt::class::Batch;
+/// use fb_mrpt::functional::Functional;
+/// use fb_mrpt::integrals::{Counts, TILE_BYTES};
+/// use fb_mrpt::nevpt2::hessian_product::{pc_hessian_product_scratch, phi_tangent_scratch};
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -206,8 +207,8 @@ pub fn pc_hessian_product_scratch(
 /// `Budget`; every call hands them back by its return.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 /// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::nevpt2::hessian_product::qd_sc_hessian_product_pool;
 /// use fb_mrpt::nevpt2::qd_hvp::sc_effective_hamiltonian_hvp_pool;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 3, virt: 4 };
@@ -242,8 +243,8 @@ pub fn qd_sc_hessian_product_pool(counts: &Counts, roots: usize) -> impl Iterato
 /// back by its return, so one pool serves the calls in turn.
 ///
 /// ```
-/// use fb_mrpt::nevpt2::hessian_product::pc_hessian_product_pool;
 /// use fb_mrpt::integrals::Counts;
+/// use fb_mrpt::nevpt2::hessian_product::pc_hessian_product_pool;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
 /// // Seven classes with a solve, per root four slabs and three of rows

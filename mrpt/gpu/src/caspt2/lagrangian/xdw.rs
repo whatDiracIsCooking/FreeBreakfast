@@ -41,13 +41,13 @@ use super::super::nac::{Pair, Rotation, pt2_transition_density_scratch, rotation
 #[cfg(doc)]
 use super::Downstream;
 use super::{GPU0, Given, Shape, Spans, Tenants, diagonal, functionals};
+use crate::functional::symmetrize as symmetrize_pairs;
 use crate::integrals::{BMo, BRead, TILE_BYTES};
-use crate::nevpt2::adjoint::symmetrize as symmetrize_pairs;
 use crate::nevpt2::lagrangian::{
     Adjoints, CasPart, FockSeed, OwnBars, OwnFock, OwnFocks, PairRule, Point, Responded, Response,
     Solved, check_w,
 };
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// The functional E\[W\] [`Tenants::xdw_lagrangian`] is taken of.
 #[derive(Clone, Copy)]

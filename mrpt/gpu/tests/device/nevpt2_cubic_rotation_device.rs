@@ -46,8 +46,8 @@ use fb_core::testing::fd::extrapolated;
 use fb_core_gpu::budget::{DeviceBuf, Ledger};
 use fb_core_gpu::device::{GpuResources, part};
 use fb_core_gpu::testing::upload;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::cubic::rotation::{rotation_scratch, rotation_terms};
 
 use crate::common::fd;

@@ -7,7 +7,7 @@ use fb_ci::sigma::Sigma;
 use fb_ci::strings::DeviceStringSet;
 use fb_core_gpu::budget::{DeviceScratch, PinnedScratch};
 use fb_core_gpu::device::Part;
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::hessian::Coordinates;
 use fb_mrpt::nevpt2::hessian_tangents::Degenerate;
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;

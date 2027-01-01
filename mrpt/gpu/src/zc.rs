@@ -24,10 +24,10 @@
 //! ```
 //!
 //! ⟨z, f⟩ the full Frobenius sum, A = X − Xᵀ with dE = Σ_{p>q} κ_pq A_pq
-//! along C exp(κ), as [`super::adjoint::orbital_source`] gives it. It takes
-//! A and ε and nothing else, so it is SC's, PC's and QD's alike. The core
-//! is the whole core, a frozen one's included: the orbitals are canonical
-//! over it whole, so a frozen core changes nothing here.
+//! along C exp(κ), as [`crate::functional::orbital_source`] gives it. It
+//! takes A and ε and nothing else, so it is SC's, PC's and QD's alike. The
+//! core is the whole core, a frozen one's included: the orbitals are
+//! canonical over it whole, so a frozen core changes nothing here.
 //!
 //! **The degenerate-pair rule**, under a gap of 1e-6 Eh:
 //!
@@ -58,8 +58,8 @@
 //! ```
 //!
 //! [`adjoint`] adds h̄^Φ, Λ^Φ and y^c onto the caller's, field by field, so
-//! after [`super::adjoint::sc_adjoint`] or [`super::qd_adjoint::qd_adjoint`]
-//! one [`super::adjoint::orbital_source`] over the sums gives X and A of
+//! after an energy's own ([`crate::nevpt2::adjoint::sc_adjoint`]'s) one
+//! [`crate::functional::orbital_source`] over the sums gives X and A of
 //! E + Φ (`docs/nevpt2_gradient.md`, "The reverse pass and the orbital
 //! source term"). Each left product D B^L and z B^L is one strided-batched
 //! gemm over the slow index, B^L's `(L, r)` rows a packed `n_aux n_mo`
@@ -89,7 +89,7 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_recipes::einsum::{Block, permute};
 
-use super::adjoint::Functional;
+use crate::functional::Functional;
 
 mod batched;
 mod seed;
@@ -99,10 +99,10 @@ pub use seed::add_seed_source;
 
 /// Below this gap (Eh) a core or virtual pair is near-degenerate, and its
 /// z is divided only where A resolves it. The demo's `PC_GAP_FLOOR`.
-pub(super) const GAP_FLOOR: f64 = 1e-6;
+pub(crate) const GAP_FLOOR: f64 = 1e-6;
 /// Past this |A_pq| a near-degenerate pair is refused: SC's 1/gap growth,
 /// not PC's limit. The demo's `PC_ZERO_TOL`.
-pub(super) const ZERO_SOURCE: f64 = 1e-8;
+pub(crate) const ZERO_SOURCE: f64 = 1e-8;
 
 /// What [`multipliers`] reports beside z.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,15 +119,15 @@ pub struct Multipliers {
 ///
 /// `z` is `n_mo²`, symmetric, zero off the core–core and the
 /// virtual–virtual pairs and on the diagonal; `a` is `n_mo²` column-major
-/// with A_pq at `p + n_mo q` as [`super::adjoint::orbital_source`] leaves
-/// it; `epsilon` is `n_mo`, the active ones not read. It is the module's
-/// division and its degenerate-pair rule over the whole core, the frozen
-/// orbitals the first, and the virtuals.
+/// with A_pq at `p + n_mo q` as [`crate::functional::orbital_source`]
+/// leaves it; `epsilon` is `n_mo`, the active ones not read. It is the
+/// module's division and its degenerate-pair rule over the whole core, the
+/// frozen orbitals the first, and the virtuals.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
-/// use fb_mrpt::nevpt2::zc::multipliers;
+/// use fb_mrpt::zc::multipliers;
 ///
 /// // Two core orbitals, one active, no virtual.
 /// let f = Functional { counts: Counts { aux: 1, core: 2, act: 1, virt: 0 }, frozen: 0, electrons: 2, tile_bytes: TILE_BYTES };
@@ -212,9 +212,9 @@ pub fn multipliers(
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
-/// use fb_mrpt::nevpt2::zc::adjoint_scratch;
+/// use fb_mrpt::zc::adjoint_scratch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -238,7 +238,7 @@ pub fn adjoint_scratch(f: &Functional, roots: usize, sigma: &SigmaSpans) -> (usi
 }
 
 /// [`adjoint_scratch`]'s, over the sigma's dimension, scratch and staging.
-pub(super) fn lens(
+pub(crate) fn lens(
     f: &Functional,
     roots: usize,
     (n_det, work, staging): (usize, usize, usize),

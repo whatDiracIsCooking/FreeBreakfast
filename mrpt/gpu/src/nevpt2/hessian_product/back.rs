@@ -16,11 +16,10 @@ use fb_core_gpu::device::{
 use fb_recipes::einsum::{Block, permute};
 
 use super::body::Spares;
+use crate::functional::{Functional, symmetrize};
 use crate::integrals::{Counts, MoBlocks, h2e_adjoint, mo_blocks_adjoint, tile_of};
 use crate::intermediates::adjoint::{einsum_adjoint, term_adjoint};
-use crate::nevpt2::adjoint::{
-    BUILDS, Built, Dims, Field, Field as F, From, Functional, Term, put, read_write, symmetrize,
-};
+use crate::nevpt2::adjoint::{BUILDS, Built, Dims, Field, Field as F, From, Term, put, read_write};
 
 /// What a sweep's stages read: the functional and its three array sets.
 #[derive(Clone, Copy)]

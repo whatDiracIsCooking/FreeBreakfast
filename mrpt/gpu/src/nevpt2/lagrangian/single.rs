@@ -52,14 +52,14 @@ use super::gate::{Over, Source, refuse};
 use super::{
     Adjoints, GPU0, Lagrangian, Response, Solved, Tenants, log_zvector, not_streamed, on_the_host,
 };
+use crate::functional::{LambdaAt, LambdaMo, orbital_source};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BMo, BPieces, BRead, Streamed, StreamedBars};
 use crate::nevpt2::adjoint::{
-    Built, LambdaAt, LambdaMo, WalkOnto, WalkStage, orbital_source, other_target, reverse,
-    sc_adjoint_streamed,
+    Built, WalkOnto, WalkStage, other_target, reverse, sc_adjoint_streamed,
 };
 use crate::nevpt2::sc::ClassEnergies;
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// The manager's call: the manager and what its calls take beside it.
 #[derive(Clone, Copy)]

@@ -60,7 +60,8 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use crate::nevpt2::adjoint::{Functional, read};
+use crate::functional::Functional;
+use crate::nevpt2::adjoint::read;
 
 /// How far the roots may be from orthonormal, each element of CᵀC − 1:
 /// the QD product's.
@@ -82,8 +83,8 @@ fn ci_grams_len(k: usize, roots: usize) -> usize {
 /// which the host end reads.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::cubic::rotation::rotation_scratch;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };

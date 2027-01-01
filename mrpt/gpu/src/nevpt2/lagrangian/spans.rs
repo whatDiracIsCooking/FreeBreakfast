@@ -32,8 +32,9 @@ use fb_mcscf::zvector::BlockSpans;
 
 use super::gate::{GateSpans, fock_at_len};
 use super::{GPU0, Shape, Stage, Tenants};
-use crate::nevpt2::adjoint::Functional;
-use crate::nevpt2::{qd_adjoint, zc};
+use crate::functional::Functional;
+use crate::nevpt2::qd_adjoint;
+use crate::zc;
 
 /// The Lagrangian's tenants of the caller's scratch: the one layout
 /// `mem_budget` declares and the body carves ([`Spans::carve`]).

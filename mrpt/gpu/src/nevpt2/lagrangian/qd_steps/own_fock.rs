@@ -25,9 +25,9 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::{FockSeed, FockTerms};
 use super::stages::seeded_multipliers;
+use crate::functional::Functional;
 use crate::integrals::{BMo, BRead};
-use crate::nevpt2::adjoint::Functional;
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// The tenants an own Fock's z^c and Φ take, lent beside the caller's
 /// ([`Lent`](super::super::Lent)).

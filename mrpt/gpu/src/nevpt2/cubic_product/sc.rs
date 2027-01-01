@@ -43,10 +43,11 @@ use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, GpuResources, HostSliceMu
 
 use super::line::{At, Inputs, LineWalks, Room, line_product, line_scratch};
 use crate::class::{Batch, Class};
+use crate::functional::Functional;
 use crate::integrals::Counts;
+use crate::nevpt2::adjoint::Built;
 #[cfg(doc)]
 use crate::nevpt2::adjoint::sc_adjoint;
-use crate::nevpt2::adjoint::{Built, Functional};
 use crate::nevpt2::hessian_product::product_len;
 #[cfg(doc)]
 use crate::nevpt2::hessian_product::{adjoint_tangent, phi_tangent};
@@ -59,7 +60,7 @@ use crate::nevpt2::sc_second::{class_energy_second, second_scratch};
 #[cfg(doc)]
 use crate::nevpt2::tangent::builders_tangent;
 #[cfg(doc)]
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// [`sc_cubic_product`]'s name in its errors.
 const WHO: &str = "nevpt2::sc_cubic_product";
@@ -93,11 +94,11 @@ pub struct ScCubicProduct {
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::cubic_product::sc_cubic_product_scratch;
 /// use fb_mrpt::nevpt2::hessian_product::sc_hessian_product_scratch;
-/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();

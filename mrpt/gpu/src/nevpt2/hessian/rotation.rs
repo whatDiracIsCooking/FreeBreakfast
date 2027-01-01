@@ -37,7 +37,8 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use super::super::adjoint::{Functional, read};
+use super::super::adjoint::read;
+use crate::functional::Functional;
 
 /// The rotation cross terms and the κ_oo rows (the module's "The rotation
 /// cross terms and the κ_oo rows"), each `k × k` column-major and
@@ -58,8 +59,8 @@ pub struct RotationTerms {
 /// `n_mo²`, κ Λ (`n_aux n_mo²`) and a Gram matrix; and a host end of k².
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian::rotation_scratch;
 ///
 /// let f = Functional { counts: Counts { aux: 10, core: 2, act: 4, virt: 5 }, frozen: 0, electrons: 4, tile_bytes: TILE_BYTES };

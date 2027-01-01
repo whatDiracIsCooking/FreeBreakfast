@@ -47,14 +47,15 @@ use fb_core_gpu::budget::{Budget, DeviceBuf, Kind, Layout, Lease, PinnedBuf, Spa
 use fb_core_gpu::device::{DeviceSlice, DeviceSliceMut, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Plan, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::{download_at, upload_at};
-use fb_mrpt::nevpt2::adjoint::{Functional, sc_adjoint};
+use fb_mrpt::functional::Functional;
+use fb_mrpt::nevpt2::adjoint::sc_adjoint;
 use fb_mrpt::nevpt2::cubic_response::n_share::{NShare, n_share};
 use fb_mrpt::nevpt2::hessian_product::{
     pc_hessian_product, pc_hessian_product_pool, pc_hessian_product_scratch, product_len,
     sc_hessian_product, sc_hessian_product_scratch,
 };
 use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::zc;
 
 use super::super::fd;
 use super::super::nevpt2_water::{self as water, BATCH, Cas, Contraction, EriS, Run, Shared};

@@ -32,10 +32,11 @@ use super::calls::{At, cubic_product, walk};
 use super::cartesian::{PartTenants, expand, project};
 use super::stages::{Ends, Line};
 use super::{GPU0, WEIGHTS, up};
-use crate::nevpt2::adjoint::{Functional, sc_adjoint};
+use crate::functional::Functional;
+use crate::nevpt2::adjoint::sc_adjoint;
 use crate::nevpt2::cubic::one_root::{self, one_root};
 use crate::nevpt2::cubic_response::z_share::ZShare;
-use crate::nevpt2::zc;
+use crate::zc;
 
 /// What [`parts`] reads: the run's, the point's and the solves'.
 pub(super) struct Inputs<'a> {

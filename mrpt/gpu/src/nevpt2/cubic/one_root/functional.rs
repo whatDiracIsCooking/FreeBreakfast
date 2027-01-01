@@ -35,7 +35,7 @@ use super::super::n_parts::{n_parts, n_parts_scratch};
 use super::super::product::line_len;
 use super::super::skeleton_second::{skeleton_second, skeleton_second_scratch};
 use super::super::{multiplier_z, phi_parts, phi_parts_scratch};
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 use crate::nevpt2::sc_hvp::EmptyReport;
 
 /// The GPU the parts run on, the build's.

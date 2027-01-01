@@ -16,7 +16,7 @@ use fb_mcscf::derivative::{self, Point};
 use fb_mcscf::fock::Matrices;
 use fb_mcscf::gradient::MoAdjoint;
 use fb_mcscf::{exy, hessian_explicit, sa_terms};
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::hessian::{RotationTerms, mixing_step, rotation_terms};
 
 use super::tenants::{WEIGHTS, copy_up};

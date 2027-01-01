@@ -16,12 +16,13 @@ use super::{
     Carved, Ends, Extents, KeptHosts, ODD, QdLine, QdLineWalks, QdRoom, Walked, keep_sets,
     keep_transition, moved_onto, seed_sets,
 };
+use crate::functional::symmetrize;
 use crate::inputs::EnergyBars;
-use crate::nevpt2::adjoint::{read, symmetrize};
+use crate::nevpt2::adjoint::read;
 use crate::nevpt2::hessian_product::{qd_adjoint_tangent, qd_orthonormal, source_tangent};
 use crate::nevpt2::qd_adjoint::{self, Handoff, QdAdjoint, QdBuilt, off_diagonal};
 use crate::nevpt2::tangent::{qd_builders_second, qd_builders_tangent};
-use crate::nevpt2::zc;
+use crate::zc;
 
 impl QdLine<'_> {
     /// The stages in order over the held head `c`, onto `product`: the

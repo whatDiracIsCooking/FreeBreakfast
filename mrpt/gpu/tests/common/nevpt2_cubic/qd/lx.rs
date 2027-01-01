@@ -62,8 +62,9 @@ use fb_mcscf::dynamic_weights::DynamicWeights;
 use fb_mcscf::fock::{self, Matrices};
 use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::zvector::rotating_pairs;
-use fb_mrpt::nevpt2::adjoint::orbital_source;
-use fb_mrpt::nevpt2::{qd_adjoint, zc};
+use fb_mrpt::functional::orbital_source;
+use fb_mrpt::nevpt2::qd_adjoint;
+use fb_mrpt::zc;
 
 use super::super::super::nevpt2_water::{
     self as water, Cas, Contraction, EriS, QdMoved, QdMultipliers, Run, Sa, SaPoint, Shared,

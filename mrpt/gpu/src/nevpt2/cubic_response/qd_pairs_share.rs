@@ -53,7 +53,8 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_mcscf::orbital_pairs::Pairs;
 
-use super::super::adjoint::{Functional, put, read};
+use super::super::adjoint::{put, read};
+use crate::functional::Functional;
 
 /// What [`qd_pairs_share`] returns, each a coordinate's column after
 /// another.

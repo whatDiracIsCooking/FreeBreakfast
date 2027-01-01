@@ -9,7 +9,7 @@ use fb_core_gpu::device::{
 };
 use fb_recipes::einsum::{Block, permute};
 
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 
 /// Adds `2 (f f̄ − f̄ f)` onto `a`, A of a functional's h̄ and Λ, which makes
 /// it A of the functional and ⟨f̄, f⟩ together on every core–core and

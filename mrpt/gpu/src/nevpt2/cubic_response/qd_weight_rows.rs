@@ -30,8 +30,8 @@ use fb_core::{eq, le};
 use fb_core_gpu::device::{GpuResources, HostSliceMut, PartMut};
 use fb_mcscf::orbital_pairs::Pairs;
 
-use super::super::adjoint::Functional;
 use super::rho_share::{rho_share, rho_share_scratch};
+use crate::functional::Functional;
 
 /// The `(device, host)` doubles [`qd_weight_rows`] takes:
 /// [`rho_share_scratch`]'s.

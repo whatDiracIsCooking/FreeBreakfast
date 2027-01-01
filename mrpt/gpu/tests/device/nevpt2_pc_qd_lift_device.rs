@@ -64,9 +64,10 @@ use fb_core_gpu::device::{DeviceSlice, Part, part, part_mut};
 use fb_core_gpu::flow::{Demands, Held, Placement, Slot, Step, StepStreams, View};
 use fb_core_gpu::testing::{download_at, upload_at};
 use fb_mrpt::class::Class;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::integrals::MoBlocks;
-use fb_mrpt::nevpt2::adjoint::{Functional, builders};
+use fb_mrpt::nevpt2::adjoint::builders;
 use fb_mrpt::nevpt2::pc_adjoint::{
     Held as Base, class_couplings_walk, matrices_len, transition_matrices_len,
 };

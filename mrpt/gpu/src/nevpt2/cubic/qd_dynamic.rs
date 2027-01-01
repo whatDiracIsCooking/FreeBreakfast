@@ -42,7 +42,7 @@ use super::dynamic::{Roots, dynamic_third};
 use super::koo::commutator;
 use super::qd_body::casscf::{Inputs, Parts, Tenants, casscf_turned};
 use super::qd_body::{self, functional};
-use crate::nevpt2::adjoint::Functional;
+use crate::functional::Functional;
 use crate::nevpt2::hessian_tangents::weight_floor;
 use crate::nevpt2::sc_hvp::EmptyReport;
 

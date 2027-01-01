@@ -2,7 +2,7 @@
 //!
 //! # The degenerate-pair rule
 //!
-//! z^c's ([`crate::nevpt2::zc`]) at its constants: under a gap of 1e-6 Eh κ_oo is
+//! z^c's ([`crate::zc`]) at its constants: under a gap of 1e-6 Eh κ_oo is
 //! 0 while |f^(x)_pq| is at most 1e-8, a split the displacement does not
 //! lift. Past that **SC refuses**, `Numerical`, naming the pair, the gap,
 //! f^(x)_pq and the coordinate: SC is not invariant to the rotation, and
@@ -24,10 +24,10 @@ use contracts::debug_requires;
 use fb_core::eq;
 use fb_core::error_handling::{Error, Result};
 
-use super::super::adjoint::Functional;
-use super::super::zc::{GAP_FLOOR, ZERO_SOURCE};
 #[cfg(doc)]
 use super::tangents;
+use crate::functional::Functional;
+use crate::zc::{GAP_FLOOR, ZERO_SOURCE};
 
 /// The largest off-diagonal |f_pq| over the core or the virtuals of
 /// orbitals still canonical; a canonicalized CASSCF's sits at round-off.
@@ -162,8 +162,8 @@ pub struct Response {
 /// Returns the largest |κ_oo| written.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_tangents::kappa_oo;
 ///
 /// // Two core orbitals, one active, none virtual: f_core is 2 × 2.

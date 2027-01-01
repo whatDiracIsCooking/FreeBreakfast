@@ -15,9 +15,10 @@ use fb_ci::rdm::{Parity, rdm3_adjoint_scratch_len, rdm3_scratch_len};
 use fb_ci::sigma::{Layout as CiLayout, SigmaSpans};
 use fb_ci::strings::StringSet;
 use fb_core_gpu::budget::Layout;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::integrals::{Counts, TILE_BYTES, streamed_scratch};
-use fb_mrpt::nevpt2::adjoint::Functional;
-use fb_mrpt::nevpt2::{qd_adjoint, zc};
+use fb_mrpt::nevpt2::qd_adjoint;
+use fb_mrpt::zc;
 
 /// The caps the declarations are held at: the default and an override.
 const CAPS: [usize; 2] = [TILE_BYTES, 512 << 20];

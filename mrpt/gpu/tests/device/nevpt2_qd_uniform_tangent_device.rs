@@ -58,9 +58,9 @@ use fb_core_gpu::device::{DeviceSlice, GpuResources, Stream, part, part_mut, sye
 use fb_core_gpu::testing::{download, upload};
 use fb_mrpt::class::{Batch, Class};
 use fb_mrpt::class_solve;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::inputs::{EnergyBars, EnergyInputs};
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::Functional;
 use fb_mrpt::nevpt2::hessian_product::{
     qd_uniform_adjoint_tangent, qd_uniform_adjoint_tangent_scratch,
 };

@@ -16,9 +16,9 @@ use fb_core_gpu::device::{
 };
 use fb_core_gpu::turn_read;
 
-use super::functional::Functional;
 use super::runs::dims_of;
 use super::table::{Field, Field as F, Space};
+use crate::functional::Functional;
 use crate::inputs::EnergyInputs;
 use crate::integrals::{Counts, MoBlocks};
 

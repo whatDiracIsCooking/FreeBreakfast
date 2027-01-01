@@ -1451,8 +1451,8 @@ fn writes_the_difference_references() {
     reason = "one card, tables and reference, then each split against them"
 )]
 fn the_streamed_qd_adjoint_onto_lambda_by_rows_is_the_all_host_ones_at_four_splits() {
+    use fb_mrpt::functional::Functional;
     use fb_mrpt::integrals::{LambdaRows, streamed_scratch};
-    use fb_mrpt::nevpt2::adjoint::Functional;
     use fb_mrpt::nevpt2::qd_adjoint::{self, qd_adjoint_streamed};
 
     use crate::nevpt2_adjoint_device::{lambda_splits, same_split, split_inputs};

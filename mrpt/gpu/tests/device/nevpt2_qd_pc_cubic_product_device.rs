@@ -70,7 +70,7 @@ use fb_mrpt::nevpt2::qd_hvp::{
     PcQdLifts, pc_effective_hamiltonian_hvp, pc_effective_hamiltonian_hvp_scratch,
 };
 use fb_mrpt::nevpt2::tangent::qd_outputs_len;
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::zc;
 
 use crate::common::fd;
 use crate::nevpt2_pc_cubic_product_device::{lwork, pc_point};

@@ -6,7 +6,7 @@
 //!
 //! - **The bars are E\[W\]'s derivative.** Along a seeded direction of unit
 //!   norm in h, in B, in the roots and in the weights, ⟨bars, direction⟩
-//!   with Φ's own at z = f̄ added (`nevpt2::zc::adjoint`) is the five-point
+//!   with Φ's own at z = f̄ added (`zc::adjoint`) is the five-point
 //!   difference of the forward within 1e-7 of the largest term
 //!   (`docs/caspt2_gradient.md`, "The bars"), at a seeded symmetric W of
 //!   trace 1 and at one of trace 0. The reference block's derivative at V
@@ -50,9 +50,9 @@ use fb_mrpt::caspt2::adjoint::{
 };
 use fb_mrpt::caspt2::{Options, Shift};
 use fb_mrpt::class::Class;
+use fb_mrpt::functional::Functional as Orbitals;
 use fb_mrpt::integrals::TILE_BYTES;
-use fb_mrpt::nevpt2::adjoint::Functional as Orbitals;
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::zc;
 
 use crate::caspt2_adjoint_device::at_raw;
 use crate::caspt2_fixture::{Raw, core_and_virtual_turn, device, ledger, manifest_of, read, runs};

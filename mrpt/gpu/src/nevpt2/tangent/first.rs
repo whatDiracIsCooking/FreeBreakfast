@@ -13,8 +13,9 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::scratch::Spare;
 use super::terms::{H2E, Op, Term, axpby, blocks_out, f_blocks, start, term_into};
+use crate::functional::Functional;
 use crate::integrals::tile_of;
-use crate::nevpt2::adjoint::{BUILDS, Field as F, Field, Functional, Shape, read, split};
+use crate::nevpt2::adjoint::{BUILDS, Field as F, Field, Shape, read, split};
 
 /// Names the CI side an RDM build reads.
 #[derive(Clone, Copy)]

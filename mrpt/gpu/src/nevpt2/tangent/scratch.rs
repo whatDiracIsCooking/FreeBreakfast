@@ -9,9 +9,10 @@ use fb_core_gpu::device::{HostSlice, HostSliceMut, PartMut};
 #[cfg(doc)]
 use super::builders_tangent;
 use super::terms::{F_BLOCKS, H2E, op_dims};
+use crate::functional::Functional;
 use crate::integrals::capped;
 use crate::intermediates::{einsum_scratch, reversed_f3_scratch};
-use crate::nevpt2::adjoint::{Field as F, Functional, Shape};
+use crate::nevpt2::adjoint::{Field as F, Shape};
 
 /// The scratch's head [`builders_tangent`] holds across a call over
 /// `n_det` determinants: B_vv and its tangent, the RDM tangents' second

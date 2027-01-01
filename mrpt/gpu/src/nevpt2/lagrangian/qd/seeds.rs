@@ -23,9 +23,10 @@ use super::super::{
     Adjoints, GPU0, Point, QdGiven, QdLagrangian, Response, Seed, Solved, States, Tenants,
     not_streamed,
 };
+use crate::functional::{LambdaAt, LambdaMo};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BPieces, BRead, Streamed, StreamedBars};
-use crate::nevpt2::adjoint::{LambdaAt, LambdaMo, WalkOnto, other_target};
+use crate::nevpt2::adjoint::{WalkOnto, other_target};
 use crate::nevpt2::qd_adjoint::{QdAdjoint, QdBuilt, SeedHandoff};
 
 impl<'a> Tenants<'a> {

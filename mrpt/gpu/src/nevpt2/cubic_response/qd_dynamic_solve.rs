@@ -42,11 +42,12 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::relaxed_hessian::RelaxedHessian;
 use fb_mcscf::zvector::{BlockTenants, rotating_pairs};
 
-use super::super::adjoint::{Functional, read};
+use super::super::adjoint::read;
 use super::super::hessian_tangents::Degenerate;
 use super::qd_pairs_share::Ci;
 use super::qd_solve::{QdResponses, qd_solve, qd_solve_scratch};
 use super::solve::{BlockRun, BlockSolved, CasRows, solve_columns};
+use crate::functional::Functional;
 
 /// What [`qd_dynamic_solve`] returns.
 #[derive(Clone, Debug, PartialEq)]

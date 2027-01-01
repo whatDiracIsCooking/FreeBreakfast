@@ -49,8 +49,8 @@ use super::qd_line::{QdInputs, QdLineWalks, QdRoom, qd_line_product, qd_line_scr
 use super::qd_sc::{QdScCubicProduct, qd_sc_cubic_product_scratch};
 use crate::class::Batch;
 use crate::class_solve;
+use crate::functional::Functional;
 use crate::integrals::Counts;
-use crate::nevpt2::adjoint::Functional;
 use crate::nevpt2::hessian_product::{
     pc_hessian_product_pool, pc_qd_walk_back, product_len, store_len,
 };
@@ -104,11 +104,11 @@ const QD_PC_WHO: &str = "nevpt2::qd_pc_cubic_product";
 /// use fb_ci::sigma::SigmaSpans;
 /// use fb_ci::strings::StringSet;
 /// use fb_core_gpu::budget::Layout;
+/// use fb_mrpt::class::Batch;
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::cubic_product::qd_pc_cubic_product_scratch;
 /// use fb_mrpt::nevpt2::hessian_product::qd_pc_hessian_product_scratch;
-/// use fb_mrpt::class::Batch;
 ///
 /// let set = StringSet::new(4, 2).unwrap();
 /// let sigma = SigmaSpans::new(&mut Layout::new(), &set, &set).unwrap();
@@ -148,9 +148,9 @@ pub fn qd_pc_cubic_product_scratch(
 /// [`pc_cubic_product_pool`]'s at one root.
 ///
 /// ```
+/// use fb_mrpt::integrals::Counts;
 /// use fb_mrpt::nevpt2::cubic_product::{pc_cubic_product_pool, qd_pc_cubic_product_pool};
 /// use fb_mrpt::nevpt2::hessian_product::pc_hessian_product_pool;
-/// use fb_mrpt::integrals::Counts;
 ///
 /// let counts = Counts { aux: 10, core: 2, act: 4, virt: 5 };
 /// let hessian: Vec<usize> = pc_hessian_product_pool(&counts, 2).collect();

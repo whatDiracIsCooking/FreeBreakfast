@@ -66,7 +66,7 @@ use fb_mcscf::orbital_pairs::Pairs;
 use fb_mcscf::root_rotation::{GAP_FLOOR as ROOT_GAP_FLOOR, MAX_ROTATION};
 use fb_mcscf::zvector::rotating_pairs;
 
-use super::super::adjoint::{Field, Functional, read};
+use super::super::adjoint::{Field, read};
 use super::super::tangent::{qd_builders_tangent, qd_outputs_len};
 use super::koo::Response;
 #[cfg(doc)]
@@ -76,6 +76,7 @@ use super::weights::weight_tangents;
 use super::{Blocks, Fock, Run, Sizes, Stacks, Transform};
 #[cfg(doc)]
 use super::{tangents, tangents_scratch};
+use crate::functional::Functional;
 
 /// What [`qd_tangents`] reports beside the stacks.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -181,8 +182,8 @@ pub fn theta(
 /// builders' tangent's, the uploads' and the reads'.
 ///
 /// ```
+/// use fb_mrpt::functional::Functional;
 /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-/// use fb_mrpt::nevpt2::adjoint::Functional;
 /// use fb_mrpt::nevpt2::hessian_tangents::{qd_tangents_scratch, tangents_scratch};
 /// use fb_mrpt::nevpt2::tangent::qd_outputs_len;
 ///

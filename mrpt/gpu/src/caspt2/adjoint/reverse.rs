@@ -23,7 +23,7 @@
 //!
 //! **f is a variable of its own here.** f̄ is the functional's whole bar on
 //! it, and what f owes to h, B and γ is in no other bar: that is Φ's,
-//! `crate::nevpt2::zc::adjoint` at z = f̄, which a caller runs once at f̄ +
+//! `crate::zc::adjoint` at z = f̄, which a caller runs once at f̄ +
 //! z^c. The bars and Φ's together are the functional's derivative.
 //!
 //! **The kept span turns with S** where a class's cut drops a function of
@@ -67,10 +67,9 @@ use crate::caspt2::{
     solve_scratch,
 };
 use crate::class::{Batch, Class};
+use crate::functional::{symmetrize as symmetrize_pairs, trace_scratch, traces_adjoint};
 use crate::integrals::TILE_BYTES;
 use crate::intermediates::adjoint::whole_mut;
-use crate::nevpt2::adjoint::symmetrize as symmetrize_pairs;
-use crate::nevpt2::qd_adjoint::{trace_scratch, traces_adjoint};
 
 /// What [`energy`](super::energy) left of a state: where, the arrays it
 /// built and its solve.

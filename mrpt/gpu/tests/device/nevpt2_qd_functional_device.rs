@@ -44,11 +44,10 @@
 //!   `adjoint::sc_adjoint`'s within 1e-12 of the largest element of each,
 //!   over SC's `class_energies_adjoint` and over PC's, and γ̄_SA's
 //!   ⟨γ̄_SA, γ⟩ is the one weight bar.
-//! - **At two seeds**, `qd_adjoint_seeds` and
-//!   `qd_adjoint_rows_seeds` over the SC and PC seeds walks at W and a
-//!   fixed random traceless W are two one-seed `qd_adjoint` calls: each
-//!   seed's h̄, Λ, ȳ, weight bars and elements within 1e-10 of the largest
-//!   of each, all-electron and frozen. The walk runs each seed's own
+//! - **At two seeds**, `qd_adjoint_seeds` and `qd_adjoint_rows_seeds` over
+//!   the SC and PC seeds walks at W and a fixed random traceless W are two
+//!   one-seed `qd_adjoint` calls: each seed's h̄, Λ, ȳ, weight bars and
+//!   elements within 1e-10 of the largest of each, all-electron and frozen. The walk runs each seed's own
 //!   operations on the same inputs but SC's Sijrs orbital-energy sums,
 //!   formed once and scaled per seed, and the host Λ's own sums and
 //!   symmetrization: a few roundings; 1e-10 is the split's bar.
@@ -97,9 +96,10 @@ use fb_core_gpu::testing::{download_at, upload_at};
 use fb_integrals::df_eri::{Bases, EriDims, EriManager, pair_columns};
 use fb_mrpt::class::Batch;
 use fb_mrpt::class_solve;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::inputs::EnergyInputs;
 use fb_mrpt::integrals::{Counts, TILE_BYTES};
-use fb_mrpt::nevpt2::adjoint::{Functional, WalkStage, sc_adjoint};
+use fb_mrpt::nevpt2::adjoint::{WalkStage, sc_adjoint};
 use fb_mrpt::nevpt2::pc;
 use fb_mrpt::nevpt2::pc_adjoint::{
     self, pc_effective_hamiltonian_adjoint, pc_effective_hamiltonian_adjoint_scratch,

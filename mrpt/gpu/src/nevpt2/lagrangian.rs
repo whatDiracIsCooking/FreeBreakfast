@@ -40,11 +40,11 @@ use fb_mcscf::coupled;
 use fb_mcscf::relaxed_hessian::{RelaxedHessian, ResponseCounts};
 use fb_mcscf::zvector::{BlockTenants, Dynamic};
 
-use super::adjoint::Functional;
 use super::qd_adjoint::QdAdjoint;
 use super::sc::ClassEnergies;
-use super::zc;
+use crate::functional::Functional;
 use crate::integrals::BRead;
+use crate::zc;
 
 mod forward;
 mod gate;
@@ -152,7 +152,7 @@ pub struct QdLagrangian<T> {
 
 /// The sums a Lagrangian's steps add onto: a functional's h̄ and Λ, and X.
 ///
-/// Λ is a [`LambdaMo`](super::adjoint::LambdaMo).
+/// Λ is a [`LambdaMo`](crate::functional::LambdaMo).
 pub struct Adjoints<'s, H, L, X> {
     /// h̄, `n_mo²` on gpu0.
     pub h_bar: &'s mut H,

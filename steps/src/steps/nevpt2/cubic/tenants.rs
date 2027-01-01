@@ -12,7 +12,7 @@ use fb_ci::strings::StringSet;
 use fb_core::error_handling::Result;
 use fb_core_gpu::budget::Layout;
 use fb_core_gpu::device::syevd_lwork;
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::cubic::response::{Pc, Spans};
 use fb_mrpt::nevpt2::cubic::{one_root, qd_body, qd_response};
 

@@ -11,7 +11,7 @@ use fb_core::error_handling::{Error, Result, Status};
 use fb_core_gpu::budget::{DeviceScratch, Layout, Lease, PinnedScratch, Span};
 use fb_core_gpu::flow::Held;
 use fb_integrals::df_eri::ActiveSpaceInto;
-use fb_mrpt::nevpt2::adjoint::Functional;
+use fb_mrpt::functional::Functional;
 use fb_mrpt::nevpt2::lagrangian::Tenants;
 use fb_mrpt::nevpt2::qd_adjoint::QdAdjoint;
 

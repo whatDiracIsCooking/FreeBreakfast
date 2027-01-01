@@ -167,7 +167,8 @@ use self::first::{
 };
 use self::scratch::{Spare, check, held_len, work_len};
 use self::terms::vv_out;
-use crate::nevpt2::adjoint::{Built, Field as F, Field, Functional, Shape, builders, cut};
+use crate::functional::Functional;
+use crate::nevpt2::adjoint::{Built, Field as F, Field, Shape, builders, cut};
 #[cfg(doc)]
 use crate::nevpt2::qd_adjoint;
 
@@ -191,8 +192,8 @@ impl Functional {
     /// block, `n_core²`, and its virtual block, `n_virt²`.
     ///
     /// ```
+    /// use fb_mrpt::functional::Functional;
     /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },
@@ -218,8 +219,8 @@ impl Functional {
     /// end, the builders'.
     ///
     /// ```
+    /// use fb_mrpt::functional::Functional;
     /// use fb_mrpt::integrals::{Counts, TILE_BYTES};
-    /// use fb_mrpt::nevpt2::adjoint::Functional;
     ///
     /// let f = Functional {
     ///     counts: Counts { aux: 10, core: 2, act: 4, virt: 5 },

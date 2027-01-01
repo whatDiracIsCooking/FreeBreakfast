@@ -15,15 +15,15 @@ use fb_recipes::einsum::{Block, permute};
 
 use super::super::sc_adjoint::transition_len;
 use super::adjoint::{
-    Field, Functional, LambdaAt, StreamedSeed, WalkOnto, WalkStage, builders_backward, frame_bars,
-    other_target, over_stage, read, whole,
+    Field, StreamedSeed, WalkOnto, WalkStage, builders_backward, frame_bars, other_target,
+    over_stage, read, whole,
 };
 use super::body::{Out, SeedsBack};
-use super::dm3_traces::traces_adjoint;
 use super::entries::SeedHandoff;
 use super::forward::QdBuilt;
 use super::reversal::reverse_dm3_onto;
 use super::sizes::{OWN_RUNS, handoff_tile};
+use crate::functional::{Functional, LambdaAt, traces_adjoint};
 use crate::inputs::EnergyBars;
 use crate::integrals::{BPieces, MoBlocks, Streamed, lent, tile_of};
 

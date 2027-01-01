@@ -40,7 +40,7 @@ use crate::nevpt2::hessian_tangents::Degenerate;
 use crate::nevpt2::pc_adjoint::HeldPool;
 use crate::nevpt2::qd_adjoint::qd_adjoint;
 use crate::nevpt2::qd_hvp::QdEmptyReport;
-use crate::nevpt2::zc;
+use crate::zc;
 
 mod solve;
 

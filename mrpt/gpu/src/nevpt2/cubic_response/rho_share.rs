@@ -57,8 +57,9 @@ use fb_core_gpu::device::{
 use fb_core_gpu::turn_read;
 use fb_mcscf::orbital_pairs::Pairs;
 
-use super::super::adjoint::{Functional, put, read};
+use super::super::adjoint::{put, read};
 use super::qd_pairs_share::{ActiveSide, Ci, Frame, Point, Rows, Tenants, active_side, rows_of};
+use crate::functional::Functional;
 
 /// What [`rho_share`] returns, each a coordinate's column after
 /// another.

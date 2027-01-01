@@ -68,7 +68,7 @@ use fb_mrpt::nevpt2::pc_adjoint::HeldPool;
 use fb_mrpt::nevpt2::qd_adjoint::{adjoint_scratch, arrays_len};
 use fb_mrpt::nevpt2::qd_hvp::QdEmptyReport;
 use fb_mrpt::nevpt2::sc_adjoint::sc_effective_hamiltonian_adjoint_scratch;
-use fb_mrpt::nevpt2::zc;
+use fb_mrpt::zc;
 
 use super::nevpt2_qd_hessian_product_device::{
     Bufs, Fields, GAUGE, Held3, SA2, SEED, W, adjoint, direction, dot, download, fields, held3,

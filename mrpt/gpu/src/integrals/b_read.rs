@@ -30,8 +30,8 @@ use fb_core_gpu::device::{DeviceSlice, Part};
 /// ```
 ///
 /// [`builders`]: crate::nevpt2::adjoint::builders
-/// [`adjoint_batched`]: crate::nevpt2::zc::adjoint_batched
-/// [`Functional::tile_bytes`]: crate::nevpt2::adjoint::Functional::tile_bytes
+/// [`adjoint_batched`]: crate::zc::adjoint_batched
+/// [`Functional::tile_bytes`]: crate::functional::Functional::tile_bytes
 #[derive(Clone, Copy)]
 pub enum BMo<'a> {
     /// Whole on gpu0.

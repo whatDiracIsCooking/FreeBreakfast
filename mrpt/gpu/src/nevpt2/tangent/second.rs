@@ -17,8 +17,9 @@ use super::first::{Ci, Dual, Point, Rdms, correlated_columns, epsilon_down};
 use super::scratch::{Spare, check};
 use super::terms::{F_BLOCKS, H2E, Op, Term, axpby, op_dims, term_into, vv_out};
 use super::{Outputs, outputs};
+use crate::functional::Functional;
 use crate::integrals::tile_of;
-use crate::nevpt2::adjoint::{BUILDS, Field as F, Field, Functional, Shape, cut, split};
+use crate::nevpt2::adjoint::{BUILDS, Field as F, Field, Shape, cut, split};
 
 /// Whether `field` has no second tangent along a line: B's blocks and
 /// diagonals, linear in B, and the δs, constants.
